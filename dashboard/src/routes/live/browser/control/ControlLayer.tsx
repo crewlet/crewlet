@@ -12,12 +12,16 @@
  * line; what a press asks, the warning before a take or the hand-back's form;
  * one row of at most two presses; and what is so meanwhile: how control ended,
  * what the state is or waits for, why a press is held, a refusal, a note kept
- * for the person, the page while held, a late take, the idle warning, an
- * interruption, a picture not shown, who else watches. All the engine says
- * stands under the row, so none of it moves a button from under the pointer.
+ * for the person, the idle warning, the page while held, a late take, an
+ * interruption, a picture not shown, who else watches. The idle warning stands
+ * with the facts of control, near the picture, never past the page's text
+ * field and tabs, out of view; the page's presses take a pointer's press only
+ * once they have stood where they are (`presses.ts`), since it moves them.
  *
- * The row's first place goes on and its second steps back, in every state, so
- * a button that changes as it is reached for does what was meant or less:
+ * All the engine says stands under the row but who has the browser, which
+ * leads every state and can take another line as it changes. So the row's
+ * first place goes on and its second steps back, in every state, and a button
+ * that moves or changes as it is reached for does what was meant or less:
  * Cancel becomes Let go, which ends the same hold, and the take waited for
  * becomes Hand back, which opens its form. What a press asks begins in the
  * row's own place, with words, so the second click of a double click confirms
@@ -53,7 +57,11 @@
  * While the reader holds the browser, what they act on the page by stands
  * under the row and what it says (`Holding.tsx`): the page's bar, what the
  * page asks, what became of their input, the text field and the tabs, its
- * picture's props handed to the panel ([ControlLayerProps.onPicture]). A box
+ * picture's props handed to the panel ([ControlLayerProps.onPicture]), whose
+ * own list of the tabs gives way to the page's ([ControlLayerProps.onTabs]).
+ * Meanwhile the picture is kept where the reader sees it, whatever is drawn
+ * above the panel, and a press counts only once it stood there (`steady.ts`,
+ * [ControlLayerProps.frame]). A box
  * that plays no input leaves Hand back alone ([useWatchOnly]), and the idle
  * warning says to hand it back.
  *
@@ -68,7 +76,9 @@
  * to what its state asks next: the warning, which a repeated Enter cannot
  * confirm, the form's first answer, or the controls themselves once control
  * has ended. A state that changes by itself moves focus only where the control
- * that held it went with it (`lib/focusLanding.ts`).
+ * that held it went with it (`lib/focusLanding.ts`); where that was the
+ * picture's own keyboard, as its picture stops being live, to the controls
+ * and none of their presses, since the keys still coming would press one.
  */
 
 import {
@@ -82,6 +92,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
   type Ref,
+  type RefObject,
 } from "react";
 import { Button, Callout, ConsequenceList, RefusalStrip } from "@crewlethq/ui";
 
@@ -101,6 +112,8 @@ import { HandBackForm, handBackHeld, type HandBackDraft } from "./HandBackForm.t
 import { Holding, type Fact, type PictureProps } from "./Holding.tsx";
 import { outboxOf } from "./outbox.ts";
 import { WhoHasIt, usePeople, type People, type Somebody } from "./people.tsx";
+import { PictureStood } from "./presses.ts";
+import { useSteady } from "./steady.ts";
 import { Said } from "./Said.tsx";
 import {
   controlOf,
@@ -120,6 +133,7 @@ import {
   HELD_WORDS,
   IDLE_TITLE,
   KEPT_NEXT,
+  LEAVING_WORDS,
   NOTE_KEPT,
   SUSPENDED_WORDS,
   TAKE_HELD,
@@ -154,6 +168,8 @@ export interface ControlLayerProps {
   watch: Pick<BrowserWatch, "answer" | "screen">;
   /** Whether the panel's picture is live: drawn, and not dimmed. */
   live: boolean;
+  /** The box the panel draws its picture in, kept where the reader sees it while held. */
+  frame: RefObject<HTMLElement | null>;
   /**
    * What the panel calls the press it draws that shows a stopped picture again,
    * or null where it draws none: a reload is none, since it lets go.
@@ -164,6 +180,8 @@ export interface ControlLayerProps {
    * spread on its `<img>`, and null once it does not.
    */
   onPicture?: ((picture: PictureProps | null) => void) | undefined;
+  /** Told whether the held page draws the browser's tabs, as presses, in place of the panel's list. */
+  onTabs?: ((drawn: boolean) => void) | undefined;
 }
 
 /** The controls of one launch's browser: a later launch's start afresh. */
@@ -334,7 +352,17 @@ interface Press {
 
 const NO_DRAFT: HandBackDraft = { result: null, note: "" };
 
-function Layer({ turnId, launchId, agent, watch, live, again, onPicture }: ControlLayerProps) {
+function Layer({
+  turnId,
+  launchId,
+  agent,
+  watch,
+  live,
+  frame,
+  again,
+  onPicture,
+  onTabs,
+}: ControlLayerProps) {
   const store = controlOf(turnId, launchId);
   const state = useSyncExternalStore(store.subscribe, store.state);
   const people = usePeople();
@@ -343,15 +371,15 @@ function Layer({ turnId, launchId, agent, watch, live, again, onPicture }: Contr
   const said = answer?.kind === "answer" ? answer.answer : null;
   const control = said?.control ?? null;
   const mayControl = said?.may_control === true;
-  // The stream's view where the answer is it, which names its boot.
-  const view = said !== null && said === watch.screen.view ? watch.screen.view : null;
 
   useEffect(() => store.retain(), [store]);
-  // BEFORE THE PAINT, so no frame draws a view beside a state it has ended.
-  // A status answer names no boot, and leaves the last a view named.
+  // THE STREAM'S VIEWS ALONE FEED THE STORE, each as it arrived (its module
+  // doc), and BEFORE THE PAINT, so no frame draws a view beside a state it has
+  // ended.
+  const { stop, view, viewedAt } = watch.screen;
   useLayoutEffect(() => {
-    if (answer !== null) store.viewed(control, view?.boot ?? store.boot());
-  }, [store, answer, control, view]);
+    if (view !== null) store.viewed(view.control, view.boot, viewedAt);
+  }, [store, view, viewedAt]);
 
   // THE HAND-BACK'S FORM, kept through an interruption and a refusal, and the
   // notes an end leaves the agent without, kept from the render that draws it.
@@ -374,6 +402,9 @@ function Layer({ turnId, launchId, agent, watch, live, again, onPicture }: Contr
   const first = useRef<HTMLButtonElement>(null);
   const focus = useKeptFocus();
   const pressed = useRef(false);
+  /** Where the held page reads the picture's keys, and whether it last took focus here. */
+  const sink = useRef<HTMLTextAreaElement>(null);
+  const typing = useRef(false);
   const holding = state.phase === "held" || state.phase === "suspended";
   const watchOnly = useWatchOnly(store, holding);
   const form = (holding || state.phase === "handing_back") && open;
@@ -381,6 +412,7 @@ function Layer({ turnId, launchId, agent, watch, live, again, onPicture }: Contr
   // only of the take, and the layer's step, it was drawn beside, and dropped
   // with the take.
   const take = holding || state.phase === "handing_back" ? state.take : null;
+  const steady = useSteady(frame, take !== null);
   const [page, setPage] = useState<PageHeard | null>(null);
   if (page !== null && page.take !== take) setPage(null);
   const onHeard = useCallback(
@@ -405,14 +437,18 @@ function Layer({ turnId, launchId, agent, watch, live, again, onPicture }: Contr
     pressed.current = false;
     if (!ofPress && !(focus.gone() && focusOnPage())) return;
     const answers = form ? asked.current : null;
+    // A PICTURE THAT LETS GO OF THE KEYBOARD BY ITSELF hands it to the controls
+    // and to none of their presses: the keys still coming would press one.
     const next =
-      state.phase === "confirming"
-        ? asked.current
-        : state.phase === "ended"
-          ? root.current
-          : (answers?.querySelector<HTMLElement>("input:checked") ??
-            answers?.querySelector<HTMLElement>("input") ??
-            first.current);
+      !ofPress && typing.current
+        ? root.current
+        : state.phase === "confirming"
+          ? asked.current
+          : state.phase === "ended"
+            ? root.current
+            : (answers?.querySelector<HTMLElement>("input:checked") ??
+              answers?.querySelector<HTMLElement>("input") ??
+              first.current);
     // A press shows what it asks; what went by itself scrolls nothing.
     (next ?? root.current)?.focus({ preventScroll: !ofPress });
   });
@@ -527,8 +563,9 @@ function Layer({ turnId, launchId, agent, watch, live, again, onPicture }: Contr
         const line = [
           ...(state.phase === "suspended" ? [] : [HELD_WORDS]),
           ...(watchOnly ? [] : [WAYS_OUT_WORDS]),
+          LEAVING_WORDS,
         ];
-        if (line.length > 0) says = <p className="browser-control-says">{line.join(" ")}</p>;
+        says = <p className="browser-control-says">{line.join(" ")}</p>;
       }
       break;
     }
@@ -543,7 +580,6 @@ function Layer({ turnId, launchId, agent, watch, live, again, onPicture }: Contr
     );
   // A STREAM THAT ENDED WITH ITS JOB is no picture to bring back: control
   // ends with the job, which the store finds at its next renewal.
-  const { stop } = watch.screen;
   const hidden = holding && stop !== null && stop.code !== "ended" ? unseenWords(again) : null;
   const facts: Fact[] = [];
   const fact = (words: string, key?: string) => facts.push(key ? { words, key } : { words });
@@ -585,7 +621,11 @@ function Layer({ turnId, launchId, agent, watch, live, again, onPicture }: Contr
       aria-label={controlsLabel(agent)}
       tabIndex={-1}
       className="browser-control-layer"
-      onFocus={focus.onFocus}
+      onFocus={(event) => {
+        focus.onFocus(event);
+        const target: EventTarget = event.target;
+        typing.current = target === sink.current;
+      }}
       onBlur={focus.onBlur}
     >
       {has && <WhoHasIt who={has.who} sentence={has.sentence} />}
@@ -607,27 +647,31 @@ function Layer({ turnId, launchId, agent, watch, live, again, onPicture }: Contr
       {kept.length > 0 && (
         <Kept kept={kept} next={mayControl || state.phase === "taking" || holding} />
       )}
+      {idle && (
+        <Callout variant="warning" title={IDLE_TITLE}>
+          {idle}
+        </Callout>
+      )}
       {(holding || state.phase === "handing_back") && (
-        <Holding
-          key={state.take}
-          store={store}
-          phase={state.phase}
-          checking={state.phase !== "handing_back" && state.checking}
-          screen={watch.screen}
-          live={live}
-          onPicture={onPicture}
-          step={step}
-          onHeard={onHeard}
-        />
+        <PictureStood value={steady.stood}>
+          <Holding
+            key={state.take}
+            store={store}
+            phase={state.phase}
+            checking={state.phase !== "handing_back" && state.checking}
+            screen={watch.screen}
+            live={live}
+            onPicture={onPicture}
+            onTabs={onTabs}
+            sink={sink}
+            step={step}
+            onHeard={onHeard}
+          />
+        </PictureStood>
       )}
       {state.phase === "taking" && state.overdue && (
         <Callout variant="warning" title={ARMING_TITLE}>
           {ARMING_WORDS}
-        </Callout>
-      )}
-      {idle && (
-        <Callout variant="warning" title={IDLE_TITLE}>
-          {idle}
         </Callout>
       )}
       {state.phase === "suspended" && <Callout variant="info">{SUSPENDED_WORDS}</Callout>}

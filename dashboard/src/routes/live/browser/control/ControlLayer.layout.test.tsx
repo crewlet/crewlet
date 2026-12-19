@@ -515,6 +515,75 @@ test.each(["Send", "a tab"])(
   },
 );
 
+/** The panel's newest frame, of the held view's boot: a laptop's page, drawn whole. */
+const PICTURE = {
+  url: "data:,",
+  meta: {
+    v: 1,
+    boot: "0123456789abcdef",
+    seq: 3,
+    tab: "t1",
+    capture: "screencast",
+    at_ms: 0,
+    width: 1280,
+    height: 800,
+    device_width: 1280,
+    device_height: 800,
+    offset_top: 0,
+    page_scale: 1,
+    bytes: 1,
+  },
+} as const;
+
+// WHAT IS DRAWN ABOVE THE PANEL MOVES THE PICTURE WHERE NOTHING SCROLLS IT
+// BACK, as here, where the page cannot scroll up past its top: a press of the
+// picture, or of what moved with it, is taken only once the picture has stood
+// where it is (`steady.ts`), as a press of what the idle warning moves is.
+// Mutations: send a press on the picture whatever it did; judge a control's
+// press by its own place alone.
+test.each(["the picture", "Send"])(
+  "%s takes a press only once the picture has stood where it is",
+  async (name) => {
+    const above = document.createElement("div");
+    above.style.height = "120px";
+    host.before(above);
+    try {
+      const at = await mounted(1100);
+      await hold(at);
+      at.show({ ...showing({}), frame: PICTURE });
+      await painted();
+      await at.pass(SEEN_MS);
+      at.write("hello");
+      const target = () =>
+        name === "Send" ? button("Send") : host.querySelector<HTMLElement>(".browser-frame img")!;
+      const pressed = () =>
+        engine
+          .batches()
+          .flat()
+          .filter((e) => (e.kind === "mouse" && e.action === "down") || e.kind === "text");
+      const before = target().getBoundingClientRect().top;
+      above.style.height = "0px";
+      await painted();
+      expect(target().getBoundingClientRect().top).toBeCloseTo(before - 120, 0);
+      engine.forget();
+      await userEvent.click(target());
+      await at.pass();
+      expect(pressed()).toEqual([]);
+      await painted();
+      await at.pass(SEEN_MS);
+      await userEvent.click(target());
+      await at.pass();
+      expect(pressed()).toEqual([
+        name === "Send"
+          ? { kind: "text", text: "hello", source: "typed" }
+          : expect.objectContaining({ kind: "mouse", action: "down", button: "left", clicks: 1 }),
+      ]);
+    } finally {
+      above.remove();
+    }
+  },
+);
+
 // Mutation: draw what the page asks over the picture, or above it.
 test.each([1100, 390])("at %ipx what the page asks moves no part of the picture", async (width) => {
   const at = await mounted(width);
@@ -569,9 +638,11 @@ test("the page's list is shown as it opens from the picture on a phone", async (
   await at.pass();
   const list = host.querySelector<HTMLElement>(".browser-control-options")!;
   expect(document.activeElement).toBe(list);
+  // Within the fold, to the pixel a scroll comes to rest on: a list whose
+  // edge stands at a fraction of one is scrolled to the whole pixel short of it.
   const fold = host.getBoundingClientRect();
   const { top, bottom } = list.getBoundingClientRect();
-  expect([top >= fold.top, bottom <= fold.bottom]).toEqual([true, true]);
+  expect([fold.top - top < 1, bottom - fold.bottom < 1]).toEqual([true, true]);
 });
 
 // A PAGE'S LONG MESSAGE SCROLLS WITHIN A THIRD OF THE VIEW, so its answers

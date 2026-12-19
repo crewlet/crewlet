@@ -4,7 +4,10 @@
  * and of a copy, the text field and the tabs, and the capture of their keys
  * and pointer (`capture.ts`), whose picture's props go to the panel
  * ([HoldingProps.onPicture]). One is drawn for each hold, so nothing of one
- * hold's, typed, copied or asked, outlives it.
+ * hold's, typed, copied or asked, outlives it. While the page's parts are
+ * drawn, its tabs among them, the panel's own list of the tabs gives way
+ * ([HoldingProps.onTabs]), so one list of them is drawn: the newest view's
+ * read, held with the rest while the page takes nothing.
  *
  * # When the page takes input
  *
@@ -13,13 +16,15 @@
  * of the boot the outbox sends under, since a dialog's or a select's id names
  * another in another boot, and a stream behind another panel's can show a
  * boot the browser has left. Meanwhile the page's parts are held, and one
- * line says why. While the picture is not live, only the answers to what the
- * page asks go: they need no picture, and a page's dialog can hold its frames
- * up until it is answered, but the pointer, the keys, the bar, the tabs and
- * the text field would act on a page the person cannot see. A picture not
- * seen here, its stream stopped, draws none of it, the layer saying how to see
- * it again; nor does a box that plays no input, which says so while the hold
- * lasts, Hand back alone left beside it.
+ * line says why: a view this build cannot read as that, since its picture is
+ * live, and with what reloading the dashboard costs. While the picture is not
+ * live, only the answers to what the page asks go: they need no picture, and
+ * a page's dialog can hold its frames up until it is answered, but the
+ * pointer, the keys, the bar, the tabs and the text field would act on a page
+ * the person cannot see. A picture not seen here, its stream stopped, draws
+ * none of it, the layer saying how to see it again; nor does a box that plays
+ * no input, which says so while the hold lasts, Hand back alone left beside
+ * it.
  *
  * # In this order
  *
@@ -27,7 +32,9 @@
  * itself, what the page asks first, so it stands near the picture even on a
  * phone; then the text field and the tabs, which what comes by itself moves:
  * a pointer's press of them is taken only once they have stood where they are
- * (`presses.ts`). On a phone the tabs fold under their count.
+ * (`presses.ts`), and of the bar alike, which what the layer says above it
+ * moves, the idle warning for one. On a phone the tabs fold under their
+ * count.
  *
  * # When the person did it
  *
@@ -46,6 +53,13 @@
  * it was drawn beside ([HoldingProps.step]), so the layer says a change of
  * both whole.
  *
+ * # How fast it shows
+ *
+ * While the hold lives, each picture the panel paints tells the outbox which
+ * batches it is the first to show ([BrowserScreen.onPaint], [Outbox.painted]),
+ * which times them; a panel nobody holds from asks for no paints, so a
+ * watcher's stream keeps no tags.
+ *
  * Nothing a person types, pastes or copies is logged here, nor kept past its
  * use: the text field's words go as they are sent, a prompt's with its dialog,
  * a copy's at the next copy, and all of them with the hold.
@@ -53,12 +67,15 @@
 
 import {
   useCallback,
+  useContext,
+  useEffect,
   useId,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
   useSyncExternalStore,
+  type RefObject,
 } from "react";
 import { Button, Callout, FormField, RefusalStrip, Textarea } from "@crewlethq/ui";
 
@@ -69,6 +86,7 @@ import { useCapture, type Capture, type CaptureOutbox } from "./capture.ts";
 import { ByHand, useCopying } from "./Copying.tsx";
 import {
   acted,
+  actedAt,
   outboxOf,
   type CopyAnswer,
   type InputAsk,
@@ -96,7 +114,7 @@ import {
   keptOutWords,
   refusedWords,
 } from "./pageWords.ts";
-import { useStillPresses } from "./presses.ts";
+import { PictureStood, useStillPresses } from "./presses.ts";
 import type { ControlStore } from "./store.ts";
 
 /** The picture's props while the person's pointer acts on the page: spread on its `<img>`. */
@@ -118,11 +136,15 @@ export interface HoldingProps {
   phase: "held" | "suspended" | "handing_back";
   /** The store waits on a renewal to say the hold lives. */
   checking: boolean;
-  screen: Pick<BrowserScreen, "frame" | "view" | "viewRefused" | "state" | "stop">;
+  screen: Pick<BrowserScreen, "frame" | "view" | "viewRefused" | "state" | "stop" | "onPaint">;
   /** Whether the panel's picture is live: drawn, and not dimmed. */
   live: boolean;
   /** The picture's props while the pointer acts on the page, null while it does not. */
   onPicture?: ((picture: PictureProps | null) => void) | undefined;
+  /** Whether the page's parts are drawn, its tabs as presses among them: false once they are not. */
+  onTabs?: ((drawn: boolean) => void) | undefined;
+  /** Where the picture's keys are read while they are: the layer knows them leaving by it. */
+  sink: RefObject<HTMLTextAreaElement | null>;
   /** The layer's own facts as it draws this, by their keys: each report names them. */
   step: string;
   /** What the layer's live region is to say of this, beside step: as drawn, and at each change. */
@@ -164,14 +186,14 @@ function noticeWords(notice: InputNotice): string {
 }
 
 /**
- * The outbox as the panel sends by it: an act goes at the instant the person
- * made it, so a push, a copy and the word each require one, where the outbox
+ * The outbox as the panel sends by it, and tells of its paints: an act goes at
+ * the instant the person made it, so a push, a copy and the word each require one, where the outbox
  * would date an act given none as now. A release may go with none, as the
  * person's hands leave, which is nothing they did on the page.
  */
 interface Sender extends Pick<
   Outbox,
-  "state" | "subscribe" | "accepting" | "release" | "dismissAsk"
+  "state" | "subscribe" | "accepting" | "release" | "dismissAsk" | "painted"
 > {
   push(events: BrowserInputEvent[], at: number): boolean;
   copy(after: BrowserInputEvent[], at: number): Promise<CopyAnswer>;
@@ -185,11 +207,17 @@ export function Holding({
   screen,
   live,
   onPicture,
+  onTabs,
+  sink,
   step,
   onHeard,
 }: HoldingProps) {
   const outbox: Sender = outboxOf(store);
   const box = useSyncExternalStore(outbox.subscribe, outbox.state);
+  // EACH PICTURE PAINTED times the batches it is the first to show (the module
+  // doc's "How fast it shows").
+  const { onPaint } = screen;
+  useEffect(() => onPaint(outbox.painted), [onPaint, outbox]);
   // NOT SEEN HERE, its stream stopped, the page is not this panel's to act
   // on: the layer says how to see it again. Nor is it where the box plays no
   // input: then only that is said.
@@ -201,7 +229,13 @@ export function Holding({
   const capturing = answering && live;
   /** Why nothing goes now, or undefined where the answers to what the page asks do. */
   const paused =
-    held && !answering ? (checking ? PAUSED_WORDS.checking : PAUSED_WORDS.waiting) : undefined;
+    held && !answering
+      ? checking
+        ? PAUSED_WORDS.checking
+        : screen.state === "live" && screen.viewRefused
+          ? PAUSED_WORDS.unreadable
+          : PAUSED_WORDS.waiting
+      : undefined;
   /** Why the picture, the keys, the bar, the tabs and the text field act on nothing now. */
   const blind = paused ?? (capturing ? undefined : PAUSED_WORDS.blind);
 
@@ -236,25 +270,26 @@ export function Holding({
   const askEl = useRef<HTMLDivElement | null>(null);
   const asking = useRef(false);
   const keys = useRef<HTMLButtonElement | null>(null);
+  const pictureStood = useContext(PictureStood);
   const capture = useCapture({
     outbox: capturing ? acting : unseeing,
     frame: () => screen.frame?.meta ?? null,
+    stood: (at) => pictureStood(actedAt(at)),
     onCopy: copying.onCopy,
     onLeave: () => keys.current?.focus(),
     asked: () => (asking.current ? askEl.current : null),
   });
-  const sinkEl = useRef<HTMLTextAreaElement | null>(null);
   const sinkRef = capture.sink.ref;
   const attachSink = useCallback(
     (el: HTMLTextAreaElement | null) => {
-      sinkEl.current = el;
+      sink.current = el;
       const detach = sinkRef(el);
       return () => {
-        sinkEl.current = null;
+        sink.current = null;
         detach?.();
       };
     },
-    [sinkRef],
+    [sink, sinkRef],
   );
   const { picture, leave } = capture;
   useLayoutEffect(() => {
@@ -263,6 +298,10 @@ export function Holding({
     if (!capturing) leave();
   }, [onPicture, capturing, picture, leave]);
   useLayoutEffect(() => () => onPicture?.(null), [onPicture]);
+  useLayoutEffect(() => {
+    onTabs?.(held);
+  }, [onTabs, held]);
+  useLayoutEffect(() => () => onTabs?.(false), [onTabs]);
 
   const asks = held ? pageAsks(view, box.ask) : [];
   asking.current = asks[0] !== undefined && blocking(asks[0]);
@@ -302,7 +341,7 @@ export function Holding({
       else outbox.dismissAsk(ask);
     },
     back: capture.focus,
-    onPicture: () => sinkEl.current !== null && document.activeElement === sinkEl.current,
+    onPicture: () => sink.current !== null && document.activeElement === sink.current,
     draft: (key) => drafts.get(key) ?? "",
     setDraft: (key, text) => setDrafts((was) => new Map(was).set(key, text)),
   };
@@ -441,7 +480,7 @@ export function Holding({
         )}
       </FormField>
       <PageTabs
-        tabs={view?.tabs ?? []}
+        tabs={screen.view?.tabs ?? []}
         held={blind}
         onTab={(tab, at) => push([{ kind: "tab", tab }], at)}
       />

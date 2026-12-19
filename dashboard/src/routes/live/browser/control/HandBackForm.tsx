@@ -11,6 +11,9 @@
  * the contract's bound, which is never a `maxLength`: what is typed past it
  * stays, and the hand-back waits for it to be shortened.
  *
+ * LEAVING THE SCREEN LETS GO, and the note with it, which the form says, since
+ * a person may step away to look something up as they write it.
+ *
  * WORDS BEING DICTATED ARE NOT YET IN THE NOTE: the kit keeps them aside until
  * Accept, and hides the composer's own send meanwhile. So the form says when a
  * dictation starts and ends ([HandBackForm]'s `onDictating`), and the row's
@@ -27,6 +30,7 @@ import { noteOf, type HandBackResult } from "./store.ts";
 import {
   HANDING_WORDS,
   HAND_BACK_HELD,
+  LEAVING_NOTE_WORDS,
   NOTE_HELPER,
   NOTE_LABEL,
   RESULT_QUESTION,
@@ -128,6 +132,7 @@ export function HandBackForm({
           />
         )}
       </FormField>
+      <p className="browser-control-says">{LEAVING_NOTE_WORDS}</p>
     </div>
   );
 }

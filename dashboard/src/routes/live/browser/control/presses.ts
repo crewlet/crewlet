@@ -20,7 +20,9 @@
  * The tabs and the text field's Send stand below what comes by itself, which
  * moves them, so a pointer's press of them is taken alike only once they have
  * stood where they are ([useStillPresses]); a key's press is the focused
- * control's, wherever it stands.
+ * control's, wherever it stands. What is drawn above the panel moves them too,
+ * with the picture, where it cannot be kept from it (`steady.ts`): a press is
+ * taken only once the picture has stood alike ([PictureStood]).
  *
  * # Stood from the frame that shows it
  *
@@ -52,6 +54,8 @@
  */
 
 import {
+  createContext,
+  useContext,
   useLayoutEffect,
   useRef,
   type FocusEvent,
@@ -86,7 +90,7 @@ function madeAt(e: { timeStamp: number }): number {
  * painted (a timer's task can come later, clamped or aligned). A page that
  * draws no frame, as a hidden tab, runs no animation callback.
  */
-function afterPaint(painted: () => void): () => void {
+export function afterPaint(painted: () => void): () => void {
   let port: MessagePort | null = null;
   const frame = requestAnimationFrame(() => {
     const { port1, port2 } = new MessageChannel();
@@ -107,11 +111,18 @@ function afterPaint(painted: () => void): () => void {
 }
 
 /**
+ * Whether a press begun at an instant came once the held picture stood where
+ * the person's screen shows it (`steady.ts`), since what moves the panel from
+ * outside it moves every control in it: always, outside a hold.
+ */
+export const PictureStood = createContext<(began: number) => boolean>(() => true);
+
+/**
  * Whether a press that began at a time was made once el had stood, ready,
  * where it is for [SEEN_MS], counted from the frame that shows it so (the
  * module doc's "Stood from the frame that shows it"): never while it is not
  * ready, and again from each commit that moves it, since a sibling drawn above
- * it does.
+ * it does, and from each move of the held picture ([PictureStood]).
  */
 function useStood(el: RefObject<HTMLElement | null>, ready: boolean): (began: number) => boolean {
   /** When el was first known painted where it stands, ready: Infinity until then. */
@@ -154,7 +165,8 @@ function useStood(el: RefObject<HTMLElement | null>, ready: boolean): (began: nu
   // Unmounted, or unmounted to be mounted again as StrictMode does: nothing
   // waits on a frame for it, and a mount waits afresh.
   useLayoutEffect(() => callOff, []);
-  return (began) => began - since.current >= SEEN_MS;
+  const pictureStood = useContext(PictureStood);
+  return (began) => began - since.current >= SEEN_MS && pictureStood(began);
 }
 
 /** The pointer's presses on an element: each read by the click it makes, and forgotten. */

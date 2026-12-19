@@ -9,7 +9,7 @@ import { isModalLayerOpen, layerCount } from "@crewlethq/ui";
 import { act, cleanup, createEvent, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-import { useKeymap } from "~/app/keymap.ts";
+import { KEYMAP, layerScoped, useKeymap, type Press } from "~/app/keymap.ts";
 import { BROWSER_WHEEL_MAX } from "~/contract/browser.ts";
 import type { BrowserFrameMeta, BrowserInputEvent, BrowserModifier } from "~/protocol/types.ts";
 import { useCapture, type CaptureOutbox } from "./capture.ts";
@@ -49,6 +49,13 @@ const onCopy = vi.fn<(answer: Promise<CopyAnswer>) => void>();
 const onLeave = vi.fn<() => void>();
 /** Whether the page asks something that holds its input up, which the panel draws as the case's ask. */
 let asking: boolean;
+/** Whether the picture had stood where the screen shows it when a press began, and each instant asked. */
+let standing: boolean;
+let began: number[];
+const stood = (at: number) => {
+  began.push(at);
+  return standing;
+};
 const asked = () => (asking ? document.querySelector<HTMLElement>("[data-ask]") : null);
 
 const outbox: CaptureOutbox = {
@@ -72,7 +79,7 @@ const outbox: CaptureOutbox = {
 
 /** A held browser's picture, its sink and the text-input mode's field, as a panel lays them out. */
 function Held() {
-  const capture = useCapture({ outbox, frame: () => FRAME, onCopy, onLeave, asked });
+  const capture = useCapture({ outbox, frame: () => FRAME, onCopy, onLeave, asked, stood });
   return (
     <>
       <img alt="the page" {...capture.picture} />
@@ -170,6 +177,8 @@ beforeEach(() => {
   releases = 0;
   accepting = true;
   asking = false;
+  standing = true;
+  began = [];
 });
 
 afterEach(() => {
@@ -213,6 +222,61 @@ test("every captured key is claimed, and no page chord acts on it", () => {
     [key("ArrowDown")],
     [key("F5")],
   ]);
+});
+
+/**
+ * What a browser reports of each key but a letter that a page key bound while
+ * typing is on, by the keymap's name of it: its key, and its place on a US
+ * keyboard.
+ */
+const REPORTED: Record<string, { key: string; code: string }> = {
+  escape: { key: "Escape", code: "Escape" },
+  enter: { key: "Enter", code: "Enter" },
+  arrowup: { key: "ArrowUp", code: "ArrowUp" },
+  arrowdown: { key: "ArrowDown", code: "ArrowDown" },
+  ".": { key: ".", code: "Period" },
+  "\\": { key: "\\", code: "Backslash" },
+  "/": { key: "/", code: "Slash" },
+  " ": { key: " ", code: "Space" },
+};
+
+/** A press of the keymap's as a browser reports it, Command or Control its command key. */
+function pressOf(p: Press, apple: boolean): KeyboardEventInit {
+  const letter = /^[a-z]$/.test(p.key) ? { key: p.key, code: `Key${p.key.toUpperCase()}` } : null;
+  const reported = letter ?? REPORTED[p.key];
+  if (!reported) throw new Error(`no report of "${p.key}": add it to REPORTED`);
+  return {
+    ...reported,
+    ctrlKey: Boolean(p.mod) && !apple,
+    metaKey: Boolean(p.mod) && apple,
+    altKey: Boolean(p.alt),
+    shiftKey: Boolean(p.shift),
+  };
+}
+
+// EVERY PRESS A PAGE KEY BOUND WHILE TYPING ANSWERS IS CLAIMED, the table's
+// whole list on a Mac and elsewhere: the sink is a field, where no other page
+// key hears a press, so none of the dashboard's keys acts while the picture
+// has the keyboard, and the keymap keeps the held browser's scope apart from
+// every page's (`app/keymap.ts`). A row bound to a press the capture leaves
+// to the browser, a character's or a paste's, fails here.
+//
+// Mutation: bind a row bound while typing to a paste's press, Mod+V.
+test("every press a page key bound while typing answers is claimed", () => {
+  const rows = KEYMAP.filter((row) => row.whileTyping && !layerScoped(row.scope));
+  expect(rows.map((row) => row.id)).toContain("palette");
+  for (const apple of [false, true]) {
+    if (apple) onAMac();
+    const { view, sink } = mount();
+    for (const row of rows) {
+      for (const p of row.presses) {
+        const init = pressOf(p, apple);
+        expect(press(sink, init), `${row.id} ${JSON.stringify(p)}, apple ${apple}`).toBe(true);
+        fireEvent.keyUp(sink, init);
+      }
+    }
+    view.unmount();
+  }
 });
 
 // A MAC'S COMMAND IS CONTROL on the box, whose Chromium runs on Linux, where
@@ -1038,6 +1102,51 @@ test("a line-mode wheel scrolls 40 px a line", () => {
   ]);
 });
 
+// A FINGER TAPS AS THE MOUSE EVENTS ITS BROWSER MAKES OF A TAP SAY, and one
+// dragged past a tap scrolls the page instead, by the page's pixels it moved
+// over and at the point under it, so the page follows the finger. A second
+// finger, which pinches the dashboard, scrolls nothing, nor does one let go
+// or taken by the browser.
+//
+// Mutations: scroll from a finger's first move, within a tap; scroll against
+// the finger; scroll by every finger, or by one the browser took.
+test("a finger dragged past a tap scrolls the page with it, and a tap scrolls nothing", () => {
+  const { picture } = mount();
+  const finger = { pointerId: 9, pointerType: "touch", isPrimary: true };
+  const second = { pointerId: 10, pointerType: "touch", isPrimary: false };
+  fireEvent.pointerDown(picture, { ...finger, clientX: 100, clientY: 300 });
+  fireEvent.pointerMove(picture, { ...finger, clientX: 100, clientY: 285 });
+  fireEvent.pointerUp(picture, { ...finger, clientX: 100, clientY: 285 });
+  expect(pushed).toEqual([]);
+
+  fireEvent.pointerDown(picture, { ...finger, clientX: 100, clientY: 300 });
+  fireEvent.pointerMove(picture, { ...finger, clientX: 100, clientY: 280 });
+  fireEvent.pointerMove(picture, { ...finger, clientX: 90, clientY: 230 });
+  fireEvent.pointerDown(picture, { ...second, clientX: 300, clientY: 300 });
+  fireEvent.pointerMove(picture, { ...second, clientX: 300, clientY: 200 });
+  fireEvent.pointerCancel(picture, { ...finger, clientX: 90, clientY: 230 });
+  fireEvent.pointerMove(picture, { ...finger, clientX: 90, clientY: 100 });
+  // The page's pixels, as the mapping reckons them, to within a thousandth.
+  const scrolled = pushed.map((events) =>
+    events.map((e) =>
+      e.kind === "wheel"
+        ? { ...e, x: round(e.x), y: round(e.y), dx: round(e.dx), dy: round(e.dy) }
+        : e,
+    ),
+  );
+  const wheel = (x: number, y: number, dx: number, dy: number) => ({
+    kind: "wheel",
+    x,
+    y,
+    dx,
+    dy,
+    frame: REF,
+  });
+  expect(scrolled).toEqual([[wheel(200, 560, 0, 40)], [wheel(180, 460, 20, 100)]]);
+});
+
+const round = (n: number) => Math.round(n * 1000) / 1000;
+
 // ESCAPE IS THE PAGE'S UNLESS HELD: let go within 2 s it reaches the page at
 // its let go, and so it does where another key cuts its hold short, before
 // that key; held 2 s it leaves capture, sending nothing, the sink losing focus
@@ -1210,6 +1319,51 @@ test("a press is read on the picture, and its let go anywhere ends it", () => {
   expect(taken).toHaveBeenCalledTimes(1);
   expect(fireEvent.mouseDown(picture, { ...at, button: 0 })).toBe(true);
   expect(fireEvent.contextMenu(picture, at)).toBe(true);
+});
+
+// A PRESS MADE AS THE PICTURE MOVED GOES NOWHERE, aimed at a point of the page
+// the picture no longer shows, and nor does the rest of its click, even once
+// the picture stands, so no page reads a double click it never had the first
+// of; a later press of a click that went goes only while the picture still
+// stood. Each is judged by when it began, and still gives the page the
+// keyboard.
+//
+// Mutations: send a press whatever the picture did; judge a click's later
+// presses by its first alone.
+test("a press goes only once the picture has stood where it is, and its click with it", () => {
+  const { picture, sink } = mount();
+  act(() => sink.blur());
+  releases = 0;
+  const at = { clientX: 100, clientY: 50 };
+  const down = (detail: number) => ({
+    kind: "mouse",
+    action: "down",
+    x: 200,
+    y: 100,
+    button: "left",
+    clicks: detail,
+    frame: REF,
+  });
+  const up = { kind: "mouse", action: "up", x: 200, y: 100, button: "left", frame: REF };
+  standing = false;
+  const moved = createEvent.mouseDown(picture, { ...at, button: 0, detail: 1 });
+  fireEvent(picture, moved);
+  expect(moved.defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(sink);
+  expect(began).toEqual([moved.timeStamp]);
+  fireEvent.mouseUp(picture, { ...at, button: 0 });
+  standing = true;
+  fireEvent.mouseDown(picture, { ...at, button: 0, detail: 2 });
+  fireEvent.mouseUp(picture, { ...at, button: 0 });
+  expect(pushed).toEqual([]);
+  expect(releases).toBe(0);
+
+  fireEvent.mouseDown(picture, { ...at, button: 0, detail: 1 });
+  fireEvent.mouseUp(picture, { ...at, button: 0 });
+  standing = false;
+  fireEvent.mouseDown(picture, { ...at, button: 0, detail: 2 });
+  fireEvent.mouseUp(picture, { ...at, button: 0 });
+  expect(pushed).toEqual([[down(1)], [up]]);
 });
 
 // A MIDDLE LET GO IS CLAIMED, and its auxclick, since on Linux the person's

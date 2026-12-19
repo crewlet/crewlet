@@ -7,6 +7,8 @@
  * answering from the case, on a faked clock. Object URLs are counted, never
  * made, and each picture is decoded as soon as it is asked (`standInDecode`),
  * since jsdom decodes none; a case that says otherwise answers each itself.
+ * The control routes are an engine that takes the browser (`browserControl.ts`),
+ * and the controls' code arrives the moment it is asked, each ask counted.
  */
 
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
@@ -18,6 +20,7 @@ import { REDUCED_MOTION } from "~/components/time/SpanBar.tsx";
 import { BROWSER_RUN_STATES, BROWSER_SUPERVISOR_PRESENCES } from "~/contract/browser.ts";
 import { ClientContext } from "~/lib/store-hooks.ts";
 import { RUNS_POLL_MS } from "~/lib/runs.ts";
+import { ViewerProvider } from "~/lib/viewer.ts";
 import { LiveSocket, Store, setTabReader } from "~/protocol/index.ts";
 import type { BrowserView, ExecutorBrowserAnswer } from "~/protocol/index.ts";
 import {
@@ -31,17 +34,37 @@ import {
   view,
   type HeldDecode,
 } from "~/test/browserStream.ts";
+import { TAKEN, controlEngine, controlView, refusal } from "~/test/browserControl.ts";
 import { engineJson } from "~/test/engineAnswer.ts";
+import { withDerived } from "~/test/org.ts";
 import { BrowserPanel } from "./BrowserPanel.tsx";
+import * as controlCode from "./control/index.ts";
+import { KEYS_HELP, PAUSED_WORDS, SINK_LABEL, TABS_LABEL } from "./control/pageWords.ts";
+import {
+  CONTROL_ACTIONS,
+  NOTE_LABEL,
+  TAKE_HELD,
+  UNSEEN_TITLE,
+  controllingWords,
+  controlsLabel,
+  endedWords,
+  interruptedWords,
+  plain,
+  takingWords,
+  unseenWords,
+} from "./control/words.ts";
+import { loadControlsForTest } from "./controls.ts";
 import { useBrowserWatch, type BrowserWatch } from "./watch.ts";
 import {
   ASKING_WORDS,
   CAUSE_WORDS,
+  CONTROLS_FAILED_WORDS,
   HALTED_WORDS,
   KEPT_WORDS,
   LAUNCHING_WORDS,
   MALFORMED_WORDS,
   NO_BROWSER_WORDS,
+  PANEL_ACTIONS,
   PANEL_PRESENCE_WORDS,
   PRESENCE_WORDS,
   REASON_CLAUSES,
@@ -63,7 +86,30 @@ const LAUNCH = "6f2d9c1e-4b7a-4e3f-8a5d-1c9e7b3f2a60";
 const AGENT = "Ada";
 const JPEG = new Uint8Array([0xff, 0xd8, 1, 2, 3, 0xff, 0xd9]);
 
+/** The reader, as the engine's `viewer` answers them, and the chart naming whoever has the browser. */
+const READER = {
+  login: "jane.founder",
+  grants: ["admin"],
+  admin: true,
+  handle: "jane",
+  owner: "jane",
+};
+const ORG = {
+  name: "Acme",
+  timezone: "UTC",
+  roles: [
+    { name: "Jane Founder", handle: "jane", kind: "human" },
+    { name: "Sam Lee", handle: "sam", kind: "human" },
+    { name: AGENT, handle: "ada", kind: "agent", role: "SRE" },
+  ],
+  units: [],
+};
+
 const { createObjectURL, revokeObjectURL } = URL;
+const engine = controlEngine();
+/** How often the controls' code was asked for. */
+let loads: number;
+let unloadControls: () => void;
 let uninstall: () => void;
 let restoreDecode: () => void;
 /** The bodies the engine answered, one a request, fed by the case. */
@@ -85,9 +131,19 @@ beforeEach(() => {
   });
   bodies = [];
   refuse = null;
+  engine.forget();
+  engine.settle();
+  loads = 0;
+  unloadControls = loadControlsForTest(() => {
+    loads++;
+    return Promise.resolve(controlCode);
+  });
   vi.stubGlobal(
     "fetch",
-    vi.fn(async () => {
+    vi.fn(async (url: string, init: RequestInit) => {
+      if (/\/browser\/(control|input)/.test(new URL(url, location.href).pathname)) {
+        return engine.fetch(url, init);
+      }
       if (refuse) return refuse();
       const body = fedBody();
       bodies.push(body);
@@ -96,8 +152,13 @@ beforeEach(() => {
   );
 });
 
-afterEach(() => {
+afterEach(async () => {
+  // A hold a case left lets go as its panel goes, and is answered before the
+  // next case, which shows the same job.
+  engine.settle();
   cleanup();
+  await vi.runOnlyPendingTimersAsync();
+  unloadControls();
   Object.assign(URL, { createObjectURL, revokeObjectURL });
   restoreDecode();
   uninstall();
@@ -161,25 +222,34 @@ function mount(
   }: Partial<{ row: boolean; running: boolean; onReplaced: () => void }> = {},
 ) {
   const store = new Store();
+  store.applyOrg(withDerived(ORG) as never);
   const socket = new LiveSocket(store);
   const asked: Record<string, unknown>[] = [];
   socket.query = ((what: string, params?: Record<string, unknown>) => {
+    if (what === "viewer") return Promise.resolve(READER);
     if (what !== "executor_browser") return Promise.resolve({});
     asked.push(params ?? {});
     const answer = answers[Math.min(asked.length, answers.length) - 1];
     if (answer === PENDING) return new Promise(() => {});
     return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer);
   }) as typeof socket.query;
-  function Place() {
-    const watch = useBrowserWatch(TURN, LAUNCH, { enabled: true, running, row, onReplaced });
+  function Place({ launch }: { launch: string }) {
+    const watch = useBrowserWatch(TURN, launch, { enabled: true, running, row, onReplaced });
     return <BrowserPanel watch={watch} agent={AGENT} />;
   }
-  render(
+  const page = (place: number, launch: string) => (
     <ClientContext.Provider value={{ store, socket }}>
-      <Place />
-    </ClientContext.Provider>,
+      <ViewerProvider>
+        <Place key={place} launch={launch} />
+      </ViewerProvider>
+    </ClientContext.Provider>
   );
-  return { asked };
+  const { rerender } = render(page(0, LAUNCH));
+  /** Draws the panel in a place of its own, the last one going in the same commit. */
+  const move = (place: number) => act(() => rerender(page(place, LAUNCH)));
+  /** The place follows launch, a later one of the run. */
+  const follow = (launch: string) => act(() => rerender(page(0, launch)));
+  return { asked, move, follow };
 }
 
 /** Let what the clock and the bodies started land. */
@@ -970,4 +1040,429 @@ test("a view and the end the stream sent after it, read together, say the end", 
   for (const d of stopped) {
     expect(d).toEqual({ notices: [says], spoken: says, buttons: [], stop: "ended" });
   }
+});
+
+/**
+ * The panel's buttons, as text, in its order: its own and the controls', but
+ * the held page's and the place Stop watching keeps, unseen, while held.
+ */
+const buttons = () =>
+  [...panel().querySelectorAll("button:not(.browser-control-page *, [inert])")].map(
+    (b) => b.textContent ?? "",
+  );
+/** The picture's attributes: a picture nobody acts in carries its own three alone. */
+const pictureAttributes = () => frameBox()!.querySelector("img")!.getAttributeNames().sort();
+/** The controls drawn in the panel, or null. */
+const controls = () => within(panel()).queryByRole("group", { name: controlsLabel(AGENT) });
+/** Who the controls say has the browser, wherever they are drawn. */
+const who = () =>
+  screen
+    .queryByRole("group", { name: controlsLabel(AGENT) })
+    ?.querySelector(".browser-control-who > span:last-child")?.textContent;
+/** Presses a press of the controls by its words, wherever they are drawn. */
+const pressing = async (name: string) => {
+  act(() => screen.getByRole("button", { name }).click());
+  await settle();
+};
+
+/** A browser nobody holds, which the reader may take. */
+const FREE = { control: controlView("free"), may_control: true } as const;
+
+/** A panel of a browser the reader takes, and holds by the view that says so. */
+async function holding() {
+  const mounted = mount([status(FREE)]);
+  await settle();
+  await say(hello(TURN, LAUNCH), view(ready(FREE)), frame(JPEG));
+  // The press, then the warning's confirmation.
+  await pressing(CONTROL_ACTIONS.take);
+  await pressing(CONTROL_ACTIONS.take);
+  await say(view(ready({ ...FREE, control: controlView("held") })));
+  expect(who()).toBe(plain(controllingWords(AGENT)));
+  return mounted;
+}
+
+// A PANEL WHOSE BROWSER CANNOT BE TAKEN, by anybody, is drawn as it always
+// was: none of the controls' code is fetched for it, and nothing of theirs is
+// on the panel or its picture.
+//
+// Mutation: fetch the controls whatever the answer says.
+test("a panel whose answer carries no control loads none of the controls, and is drawn as before", async () => {
+  await watching();
+  await say(view(ready()));
+  expect(loads).toBe(0);
+  expect(controls()).toBeNull();
+  expect(panel().querySelector("[class*='browser-control'], textarea")).toBeNull();
+  expect(pictureAttributes()).toEqual(["alt", "draggable", "src"]);
+  expect(buttons()).toEqual([PANEL_ACTIONS.stop]);
+});
+
+// EVERY READER OF A BROWSER THAT CAN BE TAKEN IS TOLD WHO HAS IT, one who may
+// only watch among them: their controls say who, by the chart's name, and
+// draw Take held with why they cannot take it, as every write control is
+// drawn; the picture takes nothing. The code comes once for the page, however
+// many views follow.
+//
+// Mutations: fetch the controls only where the answer offers the reader a
+// take; leave Take out where they cannot take it.
+test("a reader who may only watch is told who has the browser, and why they cannot take it", async () => {
+  const sams = { control: controlView("held", { holder: "sam", you: false }), may_control: false };
+  mount([status(sams)]);
+  await settle();
+  await say(hello(TURN, LAUNCH), view(ready(sams)), frame(JPEG));
+  expect(who()).toBe("Sam Lee is controlling this browser.");
+  expect(buttons()).toEqual([PANEL_ACTIONS.stop, CONTROL_ACTIONS.take]);
+  const take = within(panel()).getByRole("button", {
+    name: CONTROL_ACTIONS.take,
+    description: TAKE_HELD.refused,
+  });
+  expect(take.getAttribute("aria-disabled")).toBe("true");
+  expect(pictureAttributes()).toEqual(["alt", "draggable", "src"]);
+  expect(panel().querySelector("textarea")).toBeNull();
+  await say(view(ready(sams)), view(ready({ ...sams, control: controlView("free") })));
+  expect(loads).toBe(1);
+});
+
+// WHILE THIS TAB HOLDS THE BROWSER, Stop watching gives way to the controls'
+// ways out, since a hold without its picture is blind, and the picture takes
+// the pointer, a press on it handing the keyboard to the sink its keys are
+// read on. An Escape in the panel is claimed while it holds, whatever is held
+// with it, so nothing round the panel closes it; let go, the panel is what it
+// was.
+//
+// Mutations: draw Stop watching whatever the controls hold; leave the
+// picture's handlers off it; drop the panel's claim of Escape, or claim only
+// one with nothing held.
+test("held, Stop watching gives way to Hand back, and the picture takes the pointer and the keyboard", async () => {
+  await holding();
+  expect(buttons()).toEqual([CONTROL_ACTIONS.handBack, CONTROL_ACTIONS.letGo]);
+  expect(within(controls()!).getByText(KEYS_HELP)).toBeTruthy();
+  const sink = within(panel()).getByRole("textbox", { name: SINK_LABEL });
+  const picture = frameBox()!.querySelector("img")!;
+  act(() => {
+    fireEvent.mouseDown(picture, { button: 0, clientX: 4, clientY: 4 });
+  });
+  expect(document.activeElement).toBe(sink);
+  const escape = (at: Element, held: KeyboardEventInit = {}) =>
+    !fireEvent.keyDown(at, { key: "Escape", code: "Escape", ...held });
+  expect(escape(button(CONTROL_ACTIONS.handBack)!)).toBe(true);
+  for (const held of [{ ctrlKey: true }, { altKey: true }, { metaKey: true }, { shiftKey: true }]) {
+    expect(escape(button(CONTROL_ACTIONS.handBack)!, held), JSON.stringify(held)).toBe(true);
+  }
+
+  act(() => button(CONTROL_ACTIONS.letGo)!.click());
+  await settle();
+  expect(engine.of("release")).toHaveLength(1);
+  expect(buttons()).toContain(PANEL_ACTIONS.stop);
+  expect(pictureAttributes()).toEqual(["alt", "draggable", "src"]);
+  expect(escape(button(PANEL_ACTIONS.stop)!)).toBe(false);
+});
+
+// THE TABS ARE LISTED ONCE: while the controls draw them, as presses that put
+// a tab in view, the panel's own list of them, as text, gives way, and it
+// comes back as the hold ends.
+//
+// Mutation: draw the panel's list whatever the controls draw.
+test("while this tab holds the browser, its tabs are listed once, as presses", async () => {
+  await holding();
+  const pressed = () => within(panel()).queryByRole("list", { name: TABS_LABEL });
+  expect(pressed()).not.toBeNull();
+  expect(panel().querySelector(".browser-tabs")).toBeNull();
+  act(() => button(CONTROL_ACTIONS.letGo)!.click());
+  await settle();
+  expect(pressed()).toBeNull();
+  expect(panel().querySelector(".browser-tabs")).not.toBeNull();
+});
+
+// FOCUS A PRESS OF THE CONTROLS MOVES STAYS IN THEM: the press that ends the
+// hold lands it on their group, and Stop watching, drawn again in the same
+// commit, takes none of it.
+//
+// Mutation: land nothing as control ends, and focus falls to the page, which
+// the panel hands to Stop watching.
+test("a press of the controls that ends the hold keeps focus in them", async () => {
+  await holding();
+  const letGo = button(CONTROL_ACTIONS.letGo)!;
+  act(() => letGo.focus());
+  act(() => letGo.click());
+  await settle();
+  expect(button(PANEL_ACTIONS.stop)).not.toBeNull();
+  expect(document.activeElement).toBe(controls());
+});
+
+// A STREAM ANOTHER TAB TOOK OVER leaves this tab's hold without its picture:
+// the controls stay, with no capture, beside the panel's Watch here that shows
+// it again, and both ways out.
+//
+// Mutation: take the controls down with the stream, or leave the capture up.
+test("a stream superseded while this tab holds the browser keeps its ways out, and no capture", async () => {
+  await holding();
+  await say(end("superseded"));
+  expect(buttons()).toEqual([CONTROL_ACTIONS.handBack, CONTROL_ACTIONS.letGo, PANEL_ACTIONS.here]);
+  expect(controls()?.textContent).toContain(`${UNSEEN_TITLE}${unseenWords(PANEL_ACTIONS.here)}`);
+  expect(panel().querySelector("textarea")).toBeNull();
+  expect(pictureAttributes()).toEqual(["alt", "draggable", "src"]);
+  expect(engine.of("release")).toEqual([]);
+});
+
+// A PANEL MOVED WITHIN ONE SCREEN UPDATE, its place drawn anew, keeps the
+// hold: the new panel shows the job's controls before any answer of its own,
+// so the hold is never left with no panel showing it.
+//
+// Mutation: find the controls by the panel's answer alone, and the moved
+// panel draws none until it is answered, the hold let go meanwhile.
+test("a panel moved within one screen update keeps this tab's hold", async () => {
+  const { move } = await holding();
+  move(1);
+  await settle();
+  expect(who()).toBe(plain(controllingWords(AGENT)));
+  expect(engine.of("release")).toEqual([]);
+});
+
+// STOP WATCHING GIVES WAY FROM THE CONFIRM UNTIL THE HAND-BACK IS ANSWERED:
+// while the take is asked, while the hold is interrupted and while the
+// hand-back is out, as while held, and an Escape in the panel is claimed
+// throughout.
+//
+// Mutations: offer Stop watching, and leave Escape unclaimed, while the take
+// is asked, interrupted, or handed back.
+test("Stop watching gives way while this tab takes, is interrupted or hands the browser back", async () => {
+  const away = (state: string) => {
+    expect(buttons(), state).not.toContain(PANEL_ACTIONS.stop);
+    expect(!fireEvent.keyDown(panel(), { key: "Escape", code: "Escape" }), state).toBe(true);
+  };
+  mount([status(FREE)]);
+  await settle();
+  await say(hello(TURN, LAUNCH), view(ready(FREE)), frame(JPEG));
+  await pressing(CONTROL_ACTIONS.take);
+  await pressing(CONTROL_ACTIONS.take);
+  expect(who()).toBe(plain(takingWords(AGENT)));
+  away("taking");
+  await say(view(ready({ ...FREE, control: controlView("held") })));
+  await say(view(ready({ ...FREE, control: controlView("taking") })));
+  expect(who()).toBe(plain(interruptedWords(AGENT)));
+  away("interrupted");
+  await say(view(ready({ ...FREE, control: controlView("held") })));
+  engine.answer("handBack", "hang");
+  await pressing(CONTROL_ACTIONS.handBack);
+  act(() => screen.getByRole("radio", { name: "Done" }).click());
+  await pressing(CONTROL_ACTIONS.handBack);
+  expect(engine.of("handBack")).toHaveLength(1);
+  away("handing back");
+});
+
+// A HOLD KEEPS ITS CONTROLS AS THE RUN MOVES ON: the place follows a later
+// launch, and until that one answers the panel shows the held launch's last
+// picture, said replaced, with its controls, so nobody lets the hold go
+// unannounced, and the end the engine then gives it is said there.
+//
+// Mutation: hand the controls the launch the place follows, rather than the
+// one it shows.
+test("a later launch keeps the held launch's controls until the hold's end is said", async () => {
+  const { follow } = await holding();
+  follow("0c4b1d2e-7f6a-4c3b-9e8d-5a2f1b0c9d8e");
+  await settle(1_000);
+  expect(notices()).toContain(notRunningWords("replaced"));
+  expect(who()).toBe(plain(controllingWords(AGENT)));
+  expect(engine.of("release")).toEqual([]);
+  engine.answer("renew", refusal(409, "control_not_held", { ended_by: "job_ended" }));
+  await settle(TAKEN.renew_every_ms);
+  expect(controls()?.textContent).toContain(endedWords("job_ended", null, TAKEN));
+});
+
+// WHILE THIS TAB HOLDS THE BROWSER ITS TABS ARE LISTED ONCE, whatever the
+// stream does: the held page draws the newest view's as presses, held with
+// why the page takes nothing, as the stream reconnects, or as its newest view
+// is one this build cannot read, which is said as such beside a picture still
+// live, with what reloading the dashboard costs.
+//
+// Mutations: draw the held page's tabs only from a view of the stream live
+// now; say a view this build cannot read is a picture not live.
+test("while held, the tabs stay listed as held presses as the stream reconnects or sends a view this build cannot read", async () => {
+  await holding();
+  const second = { ...ready().tabs[0]!, id: "t2", title: "Invoices", front: false };
+  const heldView = ready({ ...FREE, control: controlView("held") });
+  const twoTabs = { ...heldView, tabs: [...heldView.tabs, second] };
+  await say(view(twoTabs));
+  const pressed = () => within(panel()).queryByRole("list", { name: TABS_LABEL });
+  const listedOnce = (state: string) => {
+    expect(pressed(), state).not.toBeNull();
+    expect(panel().querySelector(".browser-tabs"), state).toBeNull();
+    const other = within(pressed()!).getAllByRole("button")[1]!;
+    expect(other.getAttribute("aria-disabled"), state).toBe("true");
+  };
+  await say(end("draining"));
+  listedOnce("reconnecting");
+  expect(controls()?.textContent).toContain(PAUSED_WORDS.waiting);
+  await settle(1_000);
+  await say(hello(TURN, LAUNCH), view(twoTabs), frame(JPEG));
+  await say(view({ ...twoTabs, outcome: "streaming" } as unknown as BrowserView));
+  expect(dimmed()).toBe(false);
+  listedOnce("a view this build cannot read");
+  expect(controls()?.textContent).toContain(PAUSED_WORDS.unreadable);
+  expect(controls()?.textContent).not.toContain(PAUSED_WORDS.waiting);
+});
+
+// NOBODY TAKES OR ACTS IN A BROWSER THEY CANNOT SEE: while the picture is
+// dimmed, its supervisor gone quiet, Take waits for it to be live, and a held
+// picture takes neither the pointer nor the keys.
+//
+// Mutation: tell the controls the picture is live wherever one is drawn,
+// dimmed or not.
+test("a dimmed picture takes nothing, and Take waits for it to be live", async () => {
+  const absent = supervised("absent") as Partial<BrowserView>;
+  mount([status(FREE)]);
+  await settle();
+  await say(hello(TURN, LAUNCH), view(ready({ ...FREE, ...absent })), frame(JPEG));
+  expect(dimmed()).toBe(true);
+  const take = within(panel()).getByRole("button", {
+    name: CONTROL_ACTIONS.take,
+    description: TAKE_HELD.unseen,
+  });
+  expect(take.getAttribute("aria-disabled")).toBe("true");
+  cleanup();
+  await settle();
+
+  bodies = [];
+  await holding();
+  const sink = () => panel().querySelector("textarea.browser-control-sink");
+  expect(sink()).not.toBeNull();
+  await say(view(ready({ ...FREE, ...absent, control: controlView("held") })));
+  expect(dimmed()).toBe(true);
+  expect(sink()).toBeNull();
+  act(() => {
+    fireEvent.mouseDown(frameBox()!.querySelector("img")!, { button: 0, clientX: 4, clientY: 4 });
+  });
+  await settle(1_000);
+  expect(engine.of("input")).toEqual([]);
+});
+
+// A LOAD OF THE CONTROLS THAT FAILS IS SAID, on the page and to a screen
+// reader, with Reload and Try again. Try again asks again, the panel taking
+// its focus while the load is out, never Stop watching, whose next press
+// would end the watch; and the failure goes with the last panel, so the next
+// panel never says it before a load of its own fails.
+//
+// Mutations: never say a failure, or say it on the page alone; make Try
+// again ask nothing; land its focus on Stop watching; keep a failure past the
+// last panel.
+test("a load of the controls that fails says so, asks again, and goes with the last panel", async () => {
+  let next: "fail" | "load" | "wait" = "fail";
+  const loader = () => {
+    loads++;
+    if (next === "fail") return Promise.reject(new Error("The controls' chunk did not load."));
+    return next === "load"
+      ? Promise.resolve(controlCode)
+      : new Promise<typeof controlCode>(() => {});
+  };
+  const watched = async () => {
+    bodies = [];
+    mount([status(FREE)]);
+    await settle();
+    await say(hello(TURN, LAUNCH), view(ready(FREE)), frame(JPEG));
+  };
+  loadControlsForTest(loader);
+  await watched();
+  expect(notices()).toContain(
+    `${CONTROLS_FAILED_WORDS}${PANEL_ACTIONS.reload}${PANEL_ACTIONS.retry}`,
+  );
+  expect(spoken()).toContain(CONTROLS_FAILED_WORDS);
+  expect(controls()).toBeNull();
+  const retry = button(PANEL_ACTIONS.retry)!;
+  act(() => retry.focus());
+  next = "load";
+  fireEvent.click(retry);
+  await settle();
+  expect(controls()).not.toBeNull();
+  expect(notices().join(" ")).not.toContain(CONTROLS_FAILED_WORDS);
+  expect(document.activeElement).toBe(panel());
+  expect(loads).toBe(2);
+  cleanup();
+
+  loadControlsForTest(loader);
+  next = "fail";
+  await watched();
+  expect(spoken()).toContain(CONTROLS_FAILED_WORDS);
+  cleanup();
+  next = "wait";
+  // Every node drawn from here on, kept as it was drawn: a notice drawn and
+  // taken down at once is among them.
+  const drawn: Node[] = [];
+  const keep = (records: MutationRecord[]) => {
+    for (const record of records) drawn.push(...record.addedNodes);
+  };
+  const watcher = new MutationObserver(keep);
+  watcher.observe(document.body, { childList: true, subtree: true });
+  await watched();
+  keep(watcher.takeRecords());
+  watcher.disconnect();
+  expect(drawn.map((node) => node.textContent ?? "").join("\n")).not.toContain(
+    CONTROLS_FAILED_WORDS,
+  );
+  expect(loads).toBe(4);
+});
+
+// THE CONTROLS AND THE HAND-BACK'S FORM ARE THE PANEL'S, never part of the
+// page outline Ask Crewlet is sent: what a person writes the agent, and what
+// they hold, stay out of every question, as the page in the picture does.
+//
+// Mutation: draw the controls beside the panel's root rather than inside it.
+test("the controls and the hand-back's form are never part of the page outline Ask Crewlet is sent", async () => {
+  await holding();
+  await pressing(CONTROL_ACTIONS.handBack);
+  const note = screen.getByRole("textbox", { name: NOTE_LABEL });
+  fireEvent.change(note, { target: { value: "SECRET-NOTE for the agent" } });
+  const outline = JSON.stringify(buildPageView(document.body));
+  for (const word of [
+    "SECRET-NOTE",
+    NOTE_LABEL,
+    CONTROL_ACTIONS.handBack,
+    CONTROL_ACTIONS.keep,
+    controlsLabel(AGENT),
+    SINK_LABEL,
+    KEYS_HELP,
+    plain(controllingWords(AGENT)),
+  ]) {
+    expect(outline, word).not.toContain(word);
+  }
+});
+
+// HOW FAST A HELD BROWSER SHOWS INPUT IS TIMED BY THE PANEL'S OWN PAINTS: the
+// frame first to show a batch, once painted (the animation frame that draws
+// it, then the task after it), gives the batch its sample, from the person's
+// act to that paint, and the sample rides the next batch.
+//
+// Mutation: leave the outbox unfed by the panel's paints.
+test("a held browser's batch is timed from the person's act to the paint first showing it", async () => {
+  const draws: (() => void)[] = [];
+  const tasks: (() => void)[] = [];
+  vi.stubGlobal("requestAnimationFrame", (draw: () => void) => draws.push(draw));
+  vi.stubGlobal("cancelAnimationFrame", () => {});
+  vi.stubGlobal(
+    "MessageChannel",
+    class {
+      port1 = { onmessage: () => {}, close: () => {} };
+      port2 = { postMessage: () => tasks.push(() => this.port1.onmessage()) };
+    },
+  );
+  await holding();
+  /** Presses a press of the held page's at the instant its click says, on the panel's clock. */
+  const pressAt = async (name: string) => {
+    const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+    Object.defineProperty(click, "timeStamp", { value: performance.now() });
+    act(() => void button(name)!.dispatchEvent(click));
+    await settle();
+    return click.timeStamp;
+  };
+  const pressed = await pressAt("Back");
+  await say(frame(JPEG, { seq: 2, batch: { epoch: TAKEN.epoch, seqs: [1], box_ms: 90 } }));
+  await settle(40);
+  const painted = performance.now();
+  act(() => {
+    for (const draw of draws.splice(0)) draw();
+    for (const task of tasks.splice(0)) task();
+  });
+  await pressAt("Forward");
+  const [first, second] = engine.of("input").map((sent) => sent.body);
+  expect(first).not.toHaveProperty("latency");
+  expect(second?.latency).toEqual([{ seq: 1, key_to_paint_ms: Math.round(painted - pressed) }]);
 });

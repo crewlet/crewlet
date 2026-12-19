@@ -7,28 +7,35 @@
  *
  * On the picture, through its element's props: the mouse's presses, moves and
  * let gos, each read on the frame drawn (`mapping.ts`), a press taking the
- * pointer so its let go comes back wherever it lands. A Mac's main button
+ * pointer so its let go comes back wherever it lands. A press goes only once
+ * the picture has stood where the person's screen shows it for half a second,
+ * as what is drawn above the panel can move it (`steady.ts`), and the rest of
+ * its click goes where it went. A finger taps as the mouse events its browser
+ * makes of a tap say, and one dragged past that browser's tap ([TOUCH_SLOP_PX])
+ * scrolls the page instead, as the wheel at the point under it, by as far as it
+ * moved there: while it takes input the picture claims a finger's pan
+ * (`touch-action`, in the controls' sheet), so the dashboard does not scroll
+ * under it, and leaves a pinch, which zooms the dashboard. A Mac's main button
  * pressed under Control is its secondary click, which opens a context menu: it
  * goes as the right button with Control held, and its let go as the right's,
  * since Chromium on Linux opens the menu for the right one alone, the main one
- * under Control opening a link in a new tab there. A middle let go is
- * claimed, and its auxclick, since on Linux the person's browser would paste
- * their own selection into whatever holds the focus, the sink among them,
- * wherever on the picture it lands (Chromium at the mouseup, Firefox at the
- * auxclick); the box pastes none of its own either. The wheel and the text
- * an edit puts in are read by listeners of their own, since React's wheel
- * listener is passive, so the dashboard would scroll too, and its
- * `onBeforeInput` carries no `inputType`, so a phone's Backspace would read as
- * nothing. Keys and text are read on a sink, a hidden text area a press on
- * the picture focuses, so an input method composes in it; it brings up no
- * keyboard on a phone, whose words go through the text-input mode's field.
- * Every key it reads is claimed (`preventDefault`), so the dashboard's
- * chords, which skip a claimed key, stand aside, but those it leaves to the
- * browser: a character it types, a paste, every key while an input method
- * composes, and a key the box names nothing for pressed with no shortcut's
- * modifier (a keyboard's Copy and Cut keys among them, whose copy and cut the
- * sink then reads). It never joins the kit's layer stack, which would cover
- * the page and close its stream.
+ * under Control opening a link in a new tab there. A middle let go is claimed,
+ * and its auxclick, since on Linux the person's browser would paste their own
+ * selection into whatever holds the focus, the sink among them, wherever on the
+ * picture it lands (Chromium at the mouseup, Firefox at the auxclick); the box
+ * pastes none of its own either. The wheel and the text an edit puts in are
+ * read by listeners of their own, since React's wheel listener is passive, so
+ * the dashboard would scroll too, and its `onBeforeInput` carries no
+ * `inputType`, so a phone's Backspace would read as nothing. Keys and text are
+ * read on a sink, a hidden text area a press on the picture focuses, so an
+ * input method composes in it; it brings up no keyboard on a phone, whose words
+ * go through the text-input mode's field. Every key it reads is claimed
+ * (`preventDefault`), so the dashboard's chords, which skip a claimed key,
+ * stand aside, but those it leaves to the browser: a character it types, a
+ * paste, every key while an input method composes, and a key the box names
+ * nothing for pressed with no shortcut's modifier (a keyboard's Copy and Cut
+ * keys among them, whose copy and cut the sink then reads). It never joins the
+ * kit's layer stack, which would cover the page and close its stream.
  *
  * Each event goes with when the person did it, as its DOM event says
  * (`timeStamp`), so the outbox counts a busy page's wait to read it: a button
@@ -130,17 +137,18 @@
  *
  * # Leaving
  *
- * Escape held 2 s leaves capture, the browser's own way out of keyboard lock;
- * let go sooner, or cut short by another key, it reaches the page. While the
- * page asks something that holds its input up (a dialog, the ask before
- * typing), Tab and Shift+Tab go to the ask instead ([CaptureOptions.asked]),
- * the keyboard's one way from the picture to it, and an answer hands focus
- * back ([Capture.focus]). As the person's hands leave the browser (the sink
- * losing focus, the leave hold, the panel leaving view, [Capture.leave]),
- * what the box holds down, a button or a modifier an event played with, is
- * let go ([CaptureOutbox.release]). The panel coming down sends nothing: the
- * person's own end of the hold takes it down, and the box lets go of
- * everything at every end.
+ * Escape held 2 s leaves capture, the browser's own way out of keyboard lock
+ * (`browser.leave`, the one row of `app/keymap.ts` read here, as it goes down
+ * and as it is let go); let go sooner, or cut short by another key, it reaches
+ * the page. While the page asks something that holds its input up (a dialog,
+ * the ask before typing), Tab and Shift+Tab go to the ask instead
+ * ([CaptureOptions.asked]), the keyboard's one way from the picture to it, and
+ * an answer hands focus back ([Capture.focus]). As the person's hands leave the
+ * browser (the sink losing focus, the leave hold, the panel leaving view,
+ * [Capture.leave]), what the box holds down, a button or a modifier an event
+ * played with, is let go ([CaptureOutbox.release]). The panel coming down sends
+ * nothing: the person's own end of the hold takes it down, and the box lets go
+ * of everything at every end.
  *
  * Nothing a person types, pastes or copies is logged here.
  */
@@ -157,6 +165,7 @@ import {
   type MouseEvent,
   type PointerEvent,
 } from "react";
+import { isRowKey, matchesRow } from "~/app/keymap.ts";
 import {
   BROWSER_KEY_CHARACTERS,
   BROWSER_KEY_CODES,
@@ -204,6 +213,11 @@ export interface CaptureOptions {
   onLeave: () => void;
   /** What the page asks that holds its input up, where Tab goes from the sink; null with none. */
   asked: () => HTMLElement | null;
+  /**
+   * Whether a press begun at an instant (its event's `timeStamp`) came once
+   * the picture stood where the person's screen shows it (`steady.ts`).
+   */
+  stood: (began: number) => boolean;
 }
 
 /**
@@ -214,6 +228,16 @@ const LEAVE_HOLD_MS = 2_000;
 
 /** A wheel's line, in CSS pixels: Blink's own step, so a mouse scrolling by lines (Firefox's) scrolls as far. */
 const WHEEL_LINE_PX = 40;
+
+/**
+ * How far a finger moves on the picture, in CSS pixels, before it scrolls the
+ * page rather than tapping it. FIFTEEN, the farthest Chromium lets a finger
+ * move and still tap, as measured on the pinned one (15 px clicks, 16 does
+ * not): there a touch the browser clicks with never scrolls, and one that
+ * scrolls never clicks. A browser that ends a tap sooner leaves a shorter
+ * move doing neither, which is safer than a click no one meant.
+ */
+const TOUCH_SLOP_PX = 15;
 
 type Kind<K extends BrowserInputEvent["kind"]> = Extract<BrowserInputEvent, { kind: K }>;
 type NamedKey = NonNullable<Kind<"key">["key"]>;
@@ -508,6 +532,8 @@ class Capturer {
   private sinkEl: HTMLTextAreaElement | null = null;
   /** The buttons the person holds down on the picture, as sent, by the DOM's: a let go is its press's. */
   private readonly buttons = new Map<number, MouseButton>();
+  /** Whether the click last pressed is the person's, aimed at a picture that stood: its later presses go only where it did. */
+  private aimed = true;
   /** Escape held: its modifiers, and whether another key cut its hold short and sent it. */
   private escape: { modifiers: BrowserModifier[]; sent: boolean } | null = null;
   private leaveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -515,6 +541,11 @@ class Capturer {
   private readonly down = new Set<string>();
   /** An input method is composing in the sink, whose words stay there until it commits. */
   private composing = false;
+  /**
+   * The finger on the picture: its pointer, where it went down on the screen,
+   * and, once it moved past a tap, the page's point it last scrolled from.
+   */
+  private finger: { id: number; x: number; y: number; from: Point | null } | null = null;
   /** Whether the key last gone down is a space under Shift left to the sink, whose text says so. */
   private shiftSpace = false;
   /**
@@ -581,9 +612,10 @@ class Capturer {
     this.escape = null;
   };
 
-  /** Capture ends: focus leaves the sink, and what the box holds down is let go. */
+  /** Capture ends: focus leaves the sink, a finger scrolls no more, and what the box holds down is let go. */
   readonly leave = (): void => {
     this.stop();
+    this.finger = null;
     // The sink's blur lets go (its onBlur); one without focus lets go here.
     if (this.sinkEl && this.sinkEl === document.activeElement) this.sinkEl.blur();
     else this.letGo();
@@ -640,19 +672,53 @@ class Capturer {
     } else this.options.outbox.push([{ kind: "text", text, source: "typed" }], at);
   };
 
+  /** A finger let go of the picture, or taken by the browser for a pinch: it scrolls no more. */
+  private readonly lift = (e: PointerEvent<HTMLElement>): void => {
+    if (this.finger?.id === e.pointerId) this.finger = null;
+  };
+
   readonly picture = {
     ref: (el: HTMLElement | null) => {
       el?.addEventListener("wheel", this.wheel, { passive: false });
       return () => el?.removeEventListener("wheel", this.wheel);
     },
     onPointerDown: (e: PointerEvent<HTMLElement>): void => {
-      if (this.options.outbox.accepting()) e.currentTarget.setPointerCapture?.(e.pointerId);
+      if (!this.options.outbox.accepting()) return;
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      if (e.pointerType === "touch" && e.isPrimary) {
+        this.finger = { id: e.pointerId, x: e.clientX, y: e.clientY, from: null };
+      }
     },
+    // A FINGER DRAGGED SCROLLS THE PAGE, as a wheel turned where it is, by the
+    // page's pixels it moved over: the page follows the finger.
+    onPointerMove: (e: PointerEvent<HTMLElement>): void => {
+      const finger = this.finger;
+      if (finger?.id !== e.pointerId) return;
+      const el = e.currentTarget;
+      if (finger.from === null) {
+        if (Math.hypot(e.clientX - finger.x, e.clientY - finger.y) <= TOUCH_SLOP_PX) return;
+        finger.from = this.point(el, finger.x, finger.y);
+      }
+      const at = this.point(el, e.clientX, e.clientY);
+      const from = finger.from;
+      if (!at || !from || !this.options.outbox.accepting()) return;
+      finger.from = at;
+      const dx = wheelDelta(from.x - at.x);
+      const dy = wheelDelta(from.y - at.y);
+      if (dx === 0 && dy === 0) return;
+      this.options.outbox.push([{ kind: "wheel", ...at, dx, dy }], e.timeStamp);
+    },
+    onPointerUp: this.lift,
+    onPointerCancel: this.lift,
     onMouseDown: (e: MouseEvent<HTMLElement>): void => {
       const { outbox } = this.options;
       if (!outbox.accepting()) return;
       e.preventDefault();
       this.sinkEl?.focus({ preventScroll: true });
+      // A PRESS MADE AS THE PICTURE MOVED was aimed at a point it no longer
+      // shows: it goes nowhere, nor does the rest of its click.
+      this.aimed = (e.detail <= 1 || this.aimed) && this.options.stood(e.timeStamp);
+      if (!this.aimed) return;
       const button = buttonOf(e);
       const at = this.point(e.currentTarget, e.clientX, e.clientY);
       if (!button || !at) return;
@@ -724,7 +790,7 @@ class Capturer {
       }
       this.down.add(place);
       const held = modifiersOf(e);
-      if (e.key === "Escape") {
+      if (matchesRow("browser.leave", e.nativeEvent)) {
         e.preventDefault();
         if (this.escape) return;
         this.escape = { modifiers: held, sent: false };
@@ -768,7 +834,8 @@ class Capturer {
       this.down.delete(e.code || e.key);
       this.keyAt = null;
       const escape = this.escape;
-      if (e.key !== "Escape" || !escape) return;
+      // The hold's key let go, whatever is held now: a modifier may have gone down since.
+      if (!escape || !isRowKey("browser.leave", e.nativeEvent)) return;
       e.preventDefault();
       this.stop();
       if (!escape.sent) this.sendEscape(escape.modifiers, e.timeStamp);

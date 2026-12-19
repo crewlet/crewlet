@@ -13,7 +13,7 @@ import type { ReactNode } from "react";
 import { expect } from "vitest";
 
 import { buildWaterfall } from "~/lib/waterfall.ts";
-import type { EventRecord } from "~/protocol/index.ts";
+import type { EventRecord, ExecutorBrowserAnswer } from "~/protocol/index.ts";
 import { browserView } from "~/test/browserStream.ts";
 import { LayoutClient } from "~/test/layout.tsx";
 import { eventually } from "~/test/settle.ts";
@@ -28,10 +28,16 @@ export const PLACE_TURN = "turn-1";
 /** The launch a place shows unless a case names its own. */
 export const PLACE_LAUNCH = "6f2d9c1e-4b7a-4e3f-8a5d-1c9e7b3f2a60";
 
-/** What a place shows: the launch, and what the chart calls its seat. */
+/**
+ * What a place shows: the launch, what the chart calls its seat, what its
+ * browser's answer says besides, and how tall what the page column draws
+ * above the place stands, in CSS pixels ([drawnAbove]).
+ */
 export interface PlaceShown {
   launch?: string;
   seat?: string;
+  answer?: Partial<ExecutorBrowserAnswer>;
+  above?: number;
 }
 
 const VIEWER = {
@@ -194,6 +200,15 @@ export const BROWSER_PLACES: readonly BrowserPlace[] = [
 /** What takes down each place mounted and not yet taken down. */
 const mounted = new Set<() => void>();
 
+/** What the page column of the place mounted last draws above it, which a case may grow or shrink. */
+let above: HTMLElement | null = null;
+
+/** What the page column draws above the place mounted last, in the column's scroller. */
+export function drawnAbove(): HTMLElement {
+  if (!above) throw new Error("no place is mounted");
+  return above;
+}
+
 /** Takes down every place a case mounted: called after each case, and between two places of one. */
 export function unmountPlaces(): void {
   for (const takeDown of mounted) takeDown();
@@ -204,17 +219,31 @@ export function unmountPlaces(): void {
 export async function mountPlace(
   place: BrowserPlace,
   width: number,
-  { launch = PLACE_LAUNCH, seat = "Site Reliability Engineer" }: PlaceShown = {},
+  {
+    launch = PLACE_LAUNCH,
+    seat = "Site Reliability Engineer",
+    answer = {},
+    above: tall = 0,
+  }: PlaceShown = {},
 ): Promise<HTMLElement> {
   location.hash = place.hash;
   const host = document.createElement("div");
-  // THE PAGE COLUMN the panel folds by (`@container page`).
-  host.style.cssText = `width: ${width}px; container: page / inline-size;`;
+  // THE PAGE COLUMN the panel folds by (`@container page`), and the page's
+  // scroller, as the shell's `main` is: the document itself never scrolls
+  // (`styles/base.css`). The screen is drawn under what the column draws
+  // above it.
+  host.style.cssText = `width: ${width}px; container: page / inline-size; height: 100dvh; overflow-y: auto;`;
+  const drawn = document.createElement("div");
+  drawn.style.height = `${tall}px`;
+  const screen = document.createElement("div");
+  host.append(drawn, screen);
   document.body.append(host);
-  const root = createRoot(host);
+  above = drawn;
+  const root = createRoot(screen);
   mounted.add(() => {
     flushSync(() => root.unmount());
     host.remove();
+    if (above === drawn) above = null;
   });
   const { tabs: _tabs, boot: _boot, rev: _rev, ...ready } = browserView(PLACE_TURN, launch);
   const answers = {
@@ -223,7 +252,7 @@ export async function mountPlace(
     executors: { runs: [runOf(launch)] },
     turn: { turn_id: PLACE_TURN, events: eventsOf(launch), truncated: false, nodes: [] },
     executor_tail: tailOf(launch),
-    executor_browser: ready,
+    executor_browser: { ...ready, ...answer },
   };
   flushSync(() =>
     root.render(

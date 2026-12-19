@@ -428,6 +428,24 @@ describe("taking", () => {
     expect(lost.state()).toMatchObject({ phase: "ended", end: "unknown", note: "unknown" });
   });
 
+  // EVERY PANEL OF THE JOB FEEDS IT, and one hands it the last view of a
+  // stream it closed, or of one it had before its controls loaded: a view is
+  // told with when it arrived, and one older than the newest told says
+  // nothing, neither of the hold nor of the boot.
+  //
+  // Mutation: drop the arrival's check, and the held store is suspended by the
+  // older view and its boot taken for the newest.
+  test("a view older than the newest told says nothing", async () => {
+    const store = await holding();
+    const now = performance.now();
+    store.viewed(view("held"), BOOT, now + 20);
+    store.viewed(view("free"), "fedcba9876543210", now + 10);
+    expect(store.state().phase).toBe("held");
+    expect(store.boot()).toBe(BOOT);
+    store.viewed(view("free"), BOOT, now + 30);
+    expect(store.state().phase).toBe("suspended");
+  });
+
   // Mutation: count the arming notice from the arm limit alone.
   test("the arming notice comes only past arm_limit_ms and renew_every_ms after the 202", async () => {
     const store = newStore();
