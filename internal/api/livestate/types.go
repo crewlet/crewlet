@@ -558,7 +558,7 @@ type ExecutorEntry struct {
 	// ([sandbox.PendingRun.QuestionWaits]): parked on it, or held with it put
 	// while the run still works (ADR-0213), which Status alone does not say.
 	// A status, not the body: never withheld.
-	QuestionWaits bool `json:"question_waits,omitempty"`
+	QuestionWaits bool `json:"question_waits"`
 
 	// AudienceHandles are the seats the parked question may be answered by
 	// ([sandbox.PendingRun.AudienceHandles]), which is who is shown the
