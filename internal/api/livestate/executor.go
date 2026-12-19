@@ -93,11 +93,13 @@ func (s *LiveState) applySandbox(env Envelope, payload map[string]any) runEnd {
 		return endHeld
 
 	case "executor_answered":
-		// AN ANSWER THE RUN CARRIES ON WITH: its question waits on nobody now,
-		// which a run held open shows at once rather than at the next reconcile,
-		// its status running throughout (ADR-0213). Only the question it answers.
+		// AN ANSWER THE RUN CARRIES ON WITH, or its question withdrawn as the
+		// engine ended it: its question waits on nobody now, which a run held
+		// open shows at once rather than at the next reconcile, its status
+		// running throughout (ADR-0213). Only the question it answers.
 		held := s.executors[turnID]
-		if held != nil && str(payload, "outcome") == "resumed" && str(payload, "launch_id") == held.entry.LaunchID {
+		if outcome := str(payload, "outcome"); held != nil && (outcome == "resumed" || outcome == "withdrawn") &&
+			str(payload, "launch_id") == held.entry.LaunchID {
 			held.entry.QuestionWaits = false
 		}
 		return endUnheld

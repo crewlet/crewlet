@@ -257,7 +257,7 @@ func TestAClarificationFlipsARunToAwaitingAPerson(t *testing.T) {
 // second announcement says (ADR-0213).
 //
 // Mutation: flip a held put to awaiting, or leave its question not waiting;
-// leave it waiting once answered.
+// leave it waiting once answered, or once withdrawn.
 func TestAQuestionPutWhileHeldLeavesTheRunRunning(t *testing.T) {
 	t.Parallel()
 	s := sandboxState(t)
@@ -282,6 +282,14 @@ func TestAQuestionPutWhileHeldLeavesTheRunRunning(t *testing.T) {
 	s.Apply(env("executor_answered", map[string]any{"turn_id": "tn-1", "launch_id": launch, "outcome": "resumed"}))
 	if runs := s.ActiveExecutors(); runs[0].QuestionWaits || runs[0].Status != livestate.ExecutorRunning {
 		t.Errorf("answered: %+v, want it running with nothing waiting", runs[0])
+	}
+	// WITHDRAWN as the engine ended it at its turn's cap: waited on by nobody.
+	s.Apply(env("executor_asked", map[string]any{
+		"turn_id": "tn-1", "question": "which tag?", "audience": "author", "held": true,
+	}))
+	s.Apply(env("executor_answered", map[string]any{"turn_id": "tn-1", "launch_id": launch, "outcome": "withdrawn"}))
+	if runs := s.ActiveExecutors(); runs[0].QuestionWaits {
+		t.Errorf("withdrawn: %+v, want nothing waiting", runs[0])
 	}
 	rec := executorRecord("tn-1", "Coder", livestate.ExecutorAwaiting, fixtureNow)
 	rec.Entry.QuestionWaits, rec.Entry.Question = true, "which branch?"
