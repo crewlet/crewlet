@@ -220,22 +220,30 @@ func (w *Writer) writeHarness(ctx context.Context, c Call, handle, harness strin
 		if err != nil {
 			return HarnessResult{}, err
 		}
-		planner := &harnessPlanner{ctx: ctx, objects: objects, formats: w.formats, snap: snap,
-			turn: turn, op: op, contents: map[string]string{}}
-		if err = edit(planner); err != nil {
-			return HarnessResult{}, err
-		}
-		if err = planner.finish(); err != nil {
-			return HarnessResult{}, err
-		}
-		record, crowded, err := w.packHarness(ctx, c, objects, planner, uploaded)
-		for err == nil && crowded != "" {
-			if err = planner.dropForRoom(crowded); err == nil {
-				record, crowded, err = w.packHarness(ctx, c, objects, planner, uploaded)
+		// A CROWDED CHANGE IS PLANNED AGAIN WITHOUT IT, from the snapshot,
+		// so nothing the plan did for it stays: a file it evicted or an
+		// index entry it unlinked. Each round names a file no earlier one
+		// did ([harnessPlanner.noRoom]), so the rounds end.
+		var planner *harnessPlanner
+		var record HarnessFiles
+		noRoom := map[string]bool{}
+		for {
+			planner = &harnessPlanner{ctx: ctx, objects: objects, formats: w.formats, snap: snap,
+				turn: turn, op: op, contents: map[string]string{}, noRoom: noRoom}
+			if err = edit(planner); err != nil {
+				return HarnessResult{}, err
 			}
-		}
-		if err != nil {
-			return HarnessResult{}, err
+			if err = planner.finish(); err != nil {
+				return HarnessResult{}, err
+			}
+			var crowded string
+			if record, crowded, err = w.packHarness(ctx, c, objects, planner, uploaded); err != nil {
+				return HarnessResult{}, err
+			}
+			if crowded == "" {
+				break
+			}
+			noRoom[crowded] = true
 		}
 		out := HarnessResult{LeftOut: record.LeftOut, RecordsKept: planner.recordsKept}
 		if len(record.Put)+len(record.Remove) == 0 && (op != OpHarnessApply ||
@@ -340,7 +348,8 @@ func readHarnessBasis(ctx context.Context, tx *sql.Tx, handle, harness string) (
 }
 
 // harnessRecorded reports whether the set holds every file record wrote, at
-// its digest and executable bit, and none it removed.
+// its digest and executable bit, and none it removed. Not its unloaded bit,
+// which follows from its path alone, as each runner's row declares it.
 func (w *Writer) harnessRecorded(ctx context.Context, record HarnessFiles) (bool, error) {
 	recorded := true
 	err := w.db.Read(ctx, func(tx *sql.Tx) error {
@@ -380,8 +389,8 @@ func (w *Writer) harnessRecorded(ctx context.Context, record HarnessFiles) (bool
 // every content is in one and it is still past, the largest change left out
 // ([executorkeep.LeftNoRoom]), or the write refused when it is no apply.
 //
-// CROWDED NAMES THAT CHANGE, not an error: the caller leaves it out
-// ([harnessPlanner.dropForRoom]) and packs again, so it never leaves the writer.
+// CROWDED NAMES THAT CHANGE, not an error: the caller plans the change again
+// without it ([harnessPlanner.noRoom]), so it never leaves the writer.
 func (w *Writer) packHarness(ctx context.Context, c Call, objects HarnessObjects, p *harnessPlanner,
 	uploaded map[string]executorkeep.SealedObject) (record HarnessFiles, crowded string, err error) {
 
@@ -507,6 +516,12 @@ type harnessPlanner struct {
 	// gone is every path the change removed or left out with none stored:
 	// what the index rule unlinks.
 	gone map[string]bool
+
+	// noRoom is every path an earlier plan of the change could not fit in one
+	// record ([executorkeep.LeftNoRoom]): this plan never writes it, so it
+	// takes no room of the set's ([harnessPlanner.write]), and saidNoRoom is
+	// each of them it has named.
+	noRoom, saidNoRoom map[string]bool
 }
 
 // plannedPut is one file the plan writes whole.
@@ -594,6 +609,16 @@ func (p *harnessPlanner) write(file plannedPut, m executorkeep.Merged, wroteBy s
 		for _, e := range f.Entries {
 			turns[e.Key] = e.Turn
 		}
+	}
+	if m.Content != nil && p.noRoom[path] {
+		if !p.saidNoRoom[path] {
+			if p.saidNoRoom == nil {
+				p.saidNoRoom = map[string]bool{}
+			}
+			p.saidNoRoom[path] = true
+			p.leave(path, executorkeep.LeftNoRoom)
+		}
+		return
 	}
 	if m.Content == nil {
 		if at >= 0 {
@@ -690,6 +715,8 @@ func (p *harnessPlanner) applyTurn(t HarnessTurn) error {
 			return err
 		}
 		executable := executorkeep.MergeExecutable(wasExecutable, f.Base, f.Executable)
+		// AN UNCHANGED FILE IS SKIPPED whatever its unloaded bit, which
+		// follows from its path alone, as each runner's row declares it.
 		if !m.Changed && (m.Content == nil || was == nil || was.Executable == executable) {
 			continue
 		}
@@ -721,15 +748,6 @@ func (p *harnessPlanner) captured(t HarnessTurn, f executorkeep.FileChange) (*st
 			t.Harness, f.Path, err)
 	}
 	return &c, nil
-}
-
-// dropForRoom leaves out a planned file its record has no room for, and
-// finishes the plan again, so no index entry names it where the set keeps
-// none.
-func (p *harnessPlanner) dropForRoom(path string) error {
-	p.puts = slices.DeleteFunc(p.puts, func(put plannedPut) bool { return put.path == path })
-	p.leave(path, executorkeep.LeftNoRoom)
-	return p.finish()
 }
 
 // removeFile plans one file's removal, or a skill directory's: every file
@@ -879,11 +897,11 @@ func (p *harnessPlanner) removeEntry(path, key string) error {
 // bound leaves out each planned file the set's bounds have no room for once
 // every removal has freed its own ([executorkeep.LeftOverSet]), filling with
 // the change's files its harness loads first, then those it only keeps
-// ([executorkeep.FileChange]'s Unloaded), each in path order. A loaded file
-// the set has no room for takes the room of the stored files its harness
-// never loads, oldest written first, each removed and named
-// ([executorkeep.LeftEvicted]), so a seat's notes it never loads do not keep
-// out one it does; a stored loaded file is never displaced.
+// ([executorkeep.FileChange]'s Unloaded), each in path order. A file the set
+// has no room for takes the room of the stored files its harness never loads,
+// oldest written first, each removed and named ([executorkeep.LeftEvicted]),
+// where that makes room: a set ages as the harness's own home does, its oldest
+// notes making way for newer ones; a stored loaded file is never displaced.
 func (p *harnessPlanner) bound() {
 	kept, files, keyed := int64(0), 0, 0
 	removed := map[string]bool{}
@@ -939,7 +957,7 @@ func (p *harnessPlanner) bound() {
 				}
 			}
 		}
-		if over(cost, n, 0) && !put.unloaded {
+		if over(cost, n, 0) {
 			// EVICTED ONLY WHERE THAT MAKES ROOM: a file past what every
 			// unloaded one frees stays out, and they all stay.
 			at := 1
@@ -988,6 +1006,9 @@ func (p *harnessPlanner) finish() error {
 	for changed := len(p.gone) > 0; changed; {
 		changed = false
 		for _, path := range p.keptPaths() {
+			if p.noRoom[path] {
+				continue // NEVER WRITTEN: a stored copy stays as it was
+			}
 			index, ok := p.format(p.formatAt(path)).(executorkeep.Index)
 			if !ok {
 				continue // NAMES NO FILE, so it is never read to unlink one

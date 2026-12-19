@@ -206,7 +206,7 @@ func FileDigest(content string) string {
 // a skill's script the harness runs by its path runs only with it. Unloaded
 // is a file its harness keeps and never loads (Hermes's archived skills,
 // Grok's observations): the writer gives the set's room to every loaded file
-// of the turn first, and a full set's to a loaded file over the oldest stored
+// of the turn first, and a full set's to a newer file over the oldest stored
 // unloaded one ([LeftEvicted]).
 type FileChange struct {
 	Path       string
@@ -350,7 +350,7 @@ const (
 	LeftNoRoom LeftOutReason = "no_room"
 
 	// LeftEvicted is a stored file its harness never loads, the oldest
-	// written, taken out of a full set for a file its harness loads.
+	// written, taken out of a full set for a newer file of the turn.
 	LeftEvicted LeftOutReason = "evicted"
 
 	// LeftDelivered is a file the harness wrote at a path its launch

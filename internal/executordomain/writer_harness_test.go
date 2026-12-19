@@ -759,70 +759,161 @@ func TestTheFilesAHarnessLoadsTakeTheSetsRoomFirst(t *testing.T) {
 	}
 }
 
-// A FILE ITS HARNESS LOADS TAKES A FULL SET'S ROOM FROM THE OLDEST STORED FILE
-// IT NEVER LOADS, across turns: a topic evicts the oldest of two observations
-// kept by earlier turns, removed and named evicted, and the newer stays; an
-// observation never evicts, left out past the bound itself; a live skill
-// evicts an archived one the same way.
+// unloadedOf is c as a file its harness keeps and never loads.
+func unloadedOf(c executorkeep.FileChange) executorkeep.FileChange {
+	c.Unloaded = true
+	return c
+}
+
+// A FULL SET GIVES THE ROOM OF ITS OLDEST STORED FILES ITS HARNESS NEVER LOADS
+// TO A NEWER FILE, across turns, where that makes room: a topic, a newly
+// archived skill or a new observation evicts the oldest of them, removed and
+// named evicted, the newer staying; a stored loaded file is never displaced,
+// however old, so a new observation with none of them left is over the set; at
+// the 256-file bound the oldest goes for one more file; and where evicting all
+// of them would not make room, nothing goes.
 //
-// Mutation, red: never evict (the topic is left out), evict the newest, let an
-// unloaded file evict, or leave the bit off the row.
-func TestALoadedFileEvictsTheOldestStoredUnloadedOne(t *testing.T) {
+// Mutation, red: never evict; evict for a loaded file alone; evict the newest;
+// let a loaded file be evicted; leave the file count out of the room evicting
+// makes; evict where it makes no room; leave the bit off the row.
+func TestANewerFileEvictsTheOldestStoredUnloadedOnes(t *testing.T) {
 	t.Parallel()
-	part := strings.Repeat("p", 900<<10)
-	unloaded := func(c executorkeep.FileChange) executorkeep.FileChange {
-		c.Unloaded = true
-		return c
+	part := func(kib int) string { return strings.Repeat("p", kib<<10) }
+	obs := func(path string, kib int) executorkeep.FileChange {
+		return unloadedOf(memory(path, nil, some(part(kib))))
+	}
+	topic := func(path string, kib int) executorkeep.FileChange { return memory(path, nil, some(part(kib))) }
+	const ws = "workspaces/crewlet-workspace/"
+	var many []executorkeep.FileChange
+	for i := range executorkeep.HarnessSetMaxFiles {
+		many = append(many, unloadedOf(memory(fmt.Sprintf("global/observations/_inbox/%03d.md", i), nil, some("o"))))
 	}
 	for name, c := range map[string]struct {
-		earlier         []executorkeep.FileChange
-		loaded, another executorkeep.FileChange
-		evicted, kept   string
+		earlier [][]executorkeep.FileChange
+		last    executorkeep.FileChange
+		left    []executorkeep.LeftOut
+		kept    map[string]bool // each path the set keeps: whether it reads unloaded
+		gone    []string
 	}{
 		"a topic, observations": {
-			earlier: []executorkeep.FileChange{
-				unloaded(memory("workspaces/crewlet-workspace/observations/_inbox/a.md", nil, some(part))),
-				unloaded(memory("global/observations/_inbox/b.md", nil, some(part)))},
-			loaded:  memory("workspaces/crewlet-workspace/topics/deploys.md", nil, some(part)),
-			another: unloaded(memory("global/observations/_inbox/c.md", nil, some(part))),
-			evicted: "workspaces/crewlet-workspace/observations/_inbox/a.md",
-			kept:    "global/observations/_inbox/b.md",
+			earlier: [][]executorkeep.FileChange{{obs(ws+"observations/_inbox/a.md", 900)},
+				{obs("global/observations/_inbox/b.md", 900)}},
+			last: topic(ws+"topics/deploys.md", 900),
+			left: []executorkeep.LeftOut{{Path: ws + "observations/_inbox/a.md", Why: executorkeep.LeftEvicted}},
+			kept: map[string]bool{"global/observations/_inbox/b.md": true, ws + "topics/deploys.md": false},
+			gone: []string{ws + "observations/_inbox/a.md"},
+		},
+		"a new observation, the oldest observation": {
+			earlier: [][]executorkeep.FileChange{{obs("global/observations/_inbox/a.md", 900)},
+				{obs("global/observations/_inbox/b.md", 900)}},
+			last: obs("global/observations/_inbox/c.md", 900),
+			left: []executorkeep.LeftOut{{Path: "global/observations/_inbox/a.md", Why: executorkeep.LeftEvicted}},
+			kept: map[string]bool{"global/observations/_inbox/b.md": true, "global/observations/_inbox/c.md": true},
+			gone: []string{"global/observations/_inbox/a.md"},
 		},
 		"a live skill, archived ones": {
-			earlier: []executorkeep.FileChange{unloaded(skill("skills/.archive/z/SKILL.md", part)),
-				unloaded(skill("skills/.archive/a/SKILL.md", part))},
-			loaded:  skill("skills/live/SKILL.md", part),
-			another: unloaded(skill("skills/.archive/b/SKILL.md", part)),
-			evicted: "skills/.archive/z/SKILL.md",
-			kept:    "skills/.archive/a/SKILL.md",
+			earlier: [][]executorkeep.FileChange{{unloadedOf(skill("skills/.archive/z/SKILL.md", part(900)))},
+				{unloadedOf(skill("skills/.archive/a/SKILL.md", part(900)))}},
+			last: skill("skills/live/SKILL.md", part(900)),
+			left: []executorkeep.LeftOut{{Path: "skills/.archive/z/SKILL.md", Why: executorkeep.LeftEvicted}},
+			kept: map[string]bool{"skills/.archive/a/SKILL.md": true, "skills/live/SKILL.md": false},
+			gone: []string{"skills/.archive/z/SKILL.md"},
+		},
+		"an older topic stays": {
+			earlier: [][]executorkeep.FileChange{{topic(ws+"topics/old.md", 900)},
+				{obs(ws+"observations/_inbox/a.md", 900)}},
+			last: topic(ws+"topics/new.md", 900),
+			left: []executorkeep.LeftOut{{Path: ws + "observations/_inbox/a.md", Why: executorkeep.LeftEvicted}},
+			kept: map[string]bool{ws + "topics/old.md": false, ws + "topics/new.md": false},
+			gone: []string{ws + "observations/_inbox/a.md"},
+		},
+		"no observation left to evict": {
+			earlier: [][]executorkeep.FileChange{{topic(ws+"topics/old.md", 900)}, {topic(ws+"topics/new.md", 900)}},
+			last:    obs(ws+"observations/_inbox/c.md", 900),
+			left:    []executorkeep.LeftOut{{Path: ws + "observations/_inbox/c.md", Why: executorkeep.LeftOverSet}},
+			kept:    map[string]bool{ws + "topics/old.md": false, ws + "topics/new.md": false},
+			gone:    []string{ws + "observations/_inbox/c.md"},
+		},
+		"the file bound": {
+			earlier: [][]executorkeep.FileChange{many},
+			last:    topic(ws+"topics/deploys.md", 1),
+			left:    []executorkeep.LeftOut{{Path: "global/observations/_inbox/000.md", Why: executorkeep.LeftEvicted}},
+			kept:    map[string]bool{"global/observations/_inbox/001.md": true, ws + "topics/deploys.md": false},
+			gone:    []string{"global/observations/_inbox/000.md"},
+		},
+		"no room even evicting": {
+			earlier: [][]executorkeep.FileChange{{topic(ws+"topics/t1.md", 900)}, {topic(ws+"topics/t2.md", 900)},
+				{obs(ws+"observations/_inbox/a.md", 100)}},
+			last: topic(ws+"topics/t3.md", 900),
+			left: []executorkeep.LeftOut{{Path: ws + "topics/t3.md", Why: executorkeep.LeftOverSet}},
+			kept: map[string]bool{ws + "observations/_inbox/a.md": true, ws + "topics/t1.md": false,
+				ws + "topics/t2.md": false},
+			gone: []string{ws + "topics/t3.md"},
 		},
 	} {
 		n := newWriteNode(t, openExecutorLog(t), "node-a")
 		objects, _ := sessionStore(t, "k1")
 		w := harnessWriter(t, n, objects)
-		for _, f := range c.earlier {
-			applyTurn(t, w, turnOf(newTurnID(), f))
+		for _, files := range c.earlier {
+			applyTurn(t, w, turnOf(newTurnID(), files...))
 		}
-		res := applyTurn(t, w, turnOf(newTurnID(), c.loaded))
-		want := []executorkeep.LeftOut{{Path: c.evicted, Why: executorkeep.LeftEvicted}}
-		if !slices.Equal(res.LeftOut.Files, want) {
-			t.Errorf("%s: the loaded file's apply left out %+v; want %+v", name, res.LeftOut.Files, want)
+		if res := applyTurn(t, w, turnOf(newTurnID(), c.last)); !slices.Equal(res.LeftOut.Files, c.left) {
+			t.Errorf("%s: the apply left out %+v; want %+v", name, res.LeftOut.Files, c.left)
 		}
 		set := harnessSet(t, n)
-		if _, ok := fileIn(set, c.evicted); ok {
-			t.Errorf("%s: the set still holds the evicted %s", name, c.evicted)
-		}
-		for path, unloaded := range map[string]bool{c.loaded.Path: false, c.kept: true} {
+		for path, unloaded := range c.kept {
 			if f, ok := fileIn(set, path); !ok || f.Unloaded != unloaded {
 				t.Errorf("%s: the set holds %s: %v, unloaded %v; want held, unloaded %v", name, path, ok,
 					f.Unloaded, unloaded)
 			}
 		}
-		res = applyTurn(t, w, turnOf(newTurnID(), c.another))
-		want = []executorkeep.LeftOut{{Path: c.another.Path, Why: executorkeep.LeftOverSet}}
-		if !slices.Equal(res.LeftOut.Files, want) {
-			t.Errorf("%s: an unloaded file's apply left out %+v; want %+v, evicting nothing", name,
-				res.LeftOut.Files, want)
+		for _, path := range c.gone {
+			if _, ok := fileIn(set, path); ok {
+				t.Errorf("%s: the set still holds %s", name, path)
+			}
+		}
+	}
+}
+
+// A FILE LEFT OUT FOR THE RECORD'S ROOM EVICTS NOTHING: an index whose keys
+// alone push its turn's record past the log's bound is left out (no_room), and
+// the stored observation it would have evicted stays, named nowhere, while the
+// turn's other files are kept.
+//
+// Mutation: leave the crowded file out of the plan as it stands, its
+// evictions kept, and the observation goes.
+func TestAFileLeftOutForTheRecordsRoomEvictsNothing(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	big := strings.Repeat("p", 1000<<10)
+	old := unloadedOf(memory("global/observations/_inbox/old.md", nil, some(big)))
+	applyTurn(t, w, turnOf(newTurnID(), old))
+	applyTurn(t, w, turnOf(newTurnID(), unloadedOf(memory("global/observations/_inbox/new.md", nil, some(big)))))
+	// The index's 512 keys take some 34 KiB of a record, its 94 KiB past the
+	// set's room; sixty paths of escaped "&" (`\u0026`, six bytes) some 110.
+	var lines strings.Builder
+	for i := range executorkeep.HarnessSetMaxEntries {
+		fmt.Fprintf(&lines, "- t/%058d.md %s\n", i, strings.Repeat("n", 120))
+	}
+	files := []executorkeep.FileChange{index(nil, some(lines.String()))}
+	for i := range 60 {
+		files = append(files, memory(fmt.Sprintf("memory/%s%03d.md", strings.Repeat("&", 240), i), nil, some("x")))
+	}
+	res := applyTurn(t, w, turnOf(newTurnID(), files...))
+	if !slices.Contains(res.LeftOut.Files, executorkeep.LeftOut{Path: "MEMORY.md", Why: executorkeep.LeftNoRoom}) {
+		t.Fatalf("the apply left out %+v; want MEMORY.md, for the record's room", res.LeftOut.Files)
+	}
+	for _, l := range res.LeftOut.Files {
+		if l.Why == executorkeep.LeftEvicted {
+			t.Errorf("the apply evicted %s for a file it left out", l.Path)
+		}
+	}
+	set := harnessSet(t, n)
+	for path, want := range map[string]bool{old.Path: true, "MEMORY.md": false, files[60].Path: true} {
+		if _, ok := fileIn(set, path); ok != want {
+			t.Errorf("the set holds %s: %v; want %v", path, ok, want)
 		}
 	}
 }
