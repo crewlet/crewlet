@@ -1480,9 +1480,10 @@ func (c *Coordinator) collectionSlot(ctx context.Context, turnID string) (func()
 var errReadUnstarted = errors.New("sandbox: the read of the run's box did not start")
 
 // errAnnounceUnsent is a record a collection owes a person that the queue did
-// not take: a put question withdrawn as its run ended ([Coordinator.withdrawAsked]).
-// Decided on the row before it is published, so the claim goes back uncounted
-// and the retry publishes it again under the same identity.
+// not take: a put question withdrawn as its run ended ([Coordinator.withdrawAsked])
+// or a held answer its agent took ([Coordinator.heldAnswerTaken]). Decided on the
+// row before it is published, so the claim goes back uncounted and the retry
+// publishes it again under the same identity.
 var errAnnounceUnsent = errors.New("sandbox: the queue did not take a record owed to a person")
 
 // SeatRuns is what this node knows about one seat's detached runs: whether one
@@ -1884,6 +1885,13 @@ func (c *Coordinator) completeAdmitted(adm admitted, ev types.ExecutorFinished,
 	// again: the run finishes as any other (ADR-0213).
 	if run.heldAnswerSaid() && result.HoldSaid >= run.JobHold().AnswerSaid {
 		if run, err = c.heldAnswerTaken(ctx, run, fence); err != nil {
+			// HANDED BACK, as a park's announcement that did not land is: a claim
+			// kept would leave the retried completion nothing to claim.
+			if unclaimErr := c.unclaim(ctx, run, collectUnrevertedDetail); unclaimErr != nil {
+				//nolint:nilerr // Deliberate, as at the park: the claim did not go
+				// back, so the run has been ended.
+				return nil
+			}
 			return err
 		}
 	}

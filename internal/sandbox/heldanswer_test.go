@@ -696,3 +696,59 @@ func TestAQuestionMarkedWithdrawnIsNeverKept(t *testing.T) {
 	}
 }
 
+// takeWatch is a store that calls before as a held answer's take is asked.
+type takeWatch struct {
+	PendingStore
+	before func()
+}
+
+func (s takeWatch) TakeHeldAnswer(ctx context.Context, turnID, launch string, fence Fence) (bool, error) {
+	s.before()
+	return s.PendingStore.TakeHeldAnswer(ctx, turnID, launch, fence)
+}
+
+// A HELD ANSWER IS ON THE PERSON'S RECORD BEFORE ITS TAKE IS WRITTEN: a retry
+// finds a taken answer and announces nothing, so a node that died once the take
+// landed would leave an announcement lost at the record lost for good. One whose
+// announcement the queue did not take writes no take and hands its claim back.
+//
+// Mutations: announce after the take; take on a failed announcement.
+func TestAHeldAnswerIsAnnouncedBeforeItsTake(t *testing.T) {
+	t.Parallel()
+	rig := heldAsking(t)
+	if err := rig.coordinator.PutHeld(t.Context(), "t1", rig.get("t1").LaunchID); err != nil {
+		t.Fatalf("PutHeld: %v", err)
+	}
+	rig.failPublishes(errors.New("the broker is away"))
+	if d, err := rig.coordinator.TryResumeFromAnswer(t.Context(), "swe",
+		chatReply(answerOnTheDM, "use main", nil)); err != nil || d != AnswerConsumed {
+		t.Fatalf("the reply = %q, %v", d, err)
+	}
+	said := rig.stepped(atRest(1, subWork)).Said
+	rig.runner.Tries = func() (HoldTries, error) { return HoldTries{Given: said}, nil }
+	rig.runner.PollFunc = nil
+	rig.runner.Finish(Result{Text: "surveyed", Success: true})
+	var atTake atomic.Int32
+	atTake.Store(-1)
+	rig.coordinator.pending = takeWatch{PendingStore: rig.coordinator.pending,
+		before: func() { atTake.Store(int32(len(rig.answeredEvents()))) }}
+	payload, ev := rig.completion("t1")
+	if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err != nil {
+		t.Logf("OnCompleted: %v", err)
+	}
+	if row := rig.get("t1"); atTake.Load() != -1 || row.JobHold().AnswerTaken || row.Status != StatusRunning {
+		t.Fatalf("the take was asked with the announcement unsent (the run %q, hold %+v); want no take and "+
+			"the claim handed back", row.Status, row.JobHold())
+	}
+	rig.failPublishes(nil)
+	if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err != nil {
+		t.Fatalf("OnCompleted again: %v", err)
+	}
+	rig.fireRetries()
+	if n := atTake.Load(); n != 1 {
+		t.Errorf("the take was asked with %d announcements out, want the answer's one record first", n)
+	}
+	if got := rig.answeredEvents(); len(got) != 1 {
+		t.Errorf("published %d announcements of the answer, want one", len(got))
+	}
+}

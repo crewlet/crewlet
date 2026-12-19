@@ -258,12 +258,24 @@ func (r *PendingRun) takeGivenAnswer(at time.Time) {
 // stands is the error: the completion is retried, never parked on an answer
 // its agent had.
 //
-// THE PERSON'S ANSWERED DECISION IS ANNOUNCED AGAIN here, under its record's
+// THE PERSON'S ANSWERED DECISION IS ANNOUNCED AGAIN first, under its record's
 // identity ([heldAnswerRecord]), so it is one row with the announcement at its
 // record, which a node dying after the record or a failed publish would lose.
-// Only by the person its opened seal names: a node holding no key leaves it to
-// the announcement at the record.
+// BEFORE THE TAKE, since a retry finds a taken answer and announces nothing: a
+// publish that failed is the error ([errAnnounceUnsent]), taking nothing. By the
+// person the opened seal names, else as the delivery does, as at the record.
 func (c *Coordinator) heldAnswerTaken(ctx context.Context, run PendingRun, fence Fence) (PendingRun, error) {
+	if run.Answer != nil {
+		by := chatAnswerer(run.Answer.trigger())
+		if words, err := c.answers.Open(run); err == nil {
+			by = words.answerer()
+		}
+		if err := c.publishAnswered(ctx, run, run.Answer.Via, types.AnswerResumed, by,
+			heldAnswerRecord(run)); err != nil {
+			return run, fmt.Errorf("sandbox: announcing the answer run %s's agent was given: %w: %w",
+				run.TurnID, errAnnounceUnsent, err)
+		}
+	}
 	won, err := c.pending.TakeHeldAnswer(ctx, run.TurnID, run.LaunchID, fence)
 	switch {
 	case err != nil:
@@ -271,9 +283,6 @@ func (c *Coordinator) heldAnswerTaken(ctx context.Context, run PendingRun, fence
 	case !won:
 		return run, fmt.Errorf("sandbox: recording the answer run %s's agent was given: the claim collecting "+
 			"it no longer holds the run", run.TurnID)
-	}
-	if words, err := c.answers.Open(run); err == nil {
-		c.announceAnsweredAs(ctx, run, run.Answer.Via, types.AnswerResumed, words.answerer(), heldAnswerRecord(run))
 	}
 	run.takeGivenAnswer(c.now().UTC())
 	return run, nil
