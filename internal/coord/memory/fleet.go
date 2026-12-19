@@ -210,6 +210,9 @@ type Fleet struct {
 	// accepted are the definitions MCP tools' levels were decided on, by
 	// their whole key.
 	accepted entryRecords[coord.MCPAcceptedTool, coord.MCPAcceptedUpdate]
+	// repoConfigTrusts are the repository configs each seat trusts, by their
+	// whole key.
+	repoConfigTrusts entryRecords[coord.RepoConfigTrust, coord.RepoConfigTrust]
 
 	// oauth are each family's OAuth grants and sign-ins in progress, by
 	// the grant's name.
@@ -365,6 +368,7 @@ func NewFleet() *Fleet {
 		oauth:             newGrantFamilies(),
 		googleIdentities:  newGoogleIdentityRecords(),
 		accepted:          newAcceptedRecords(),
+		repoConfigTrusts:  newRepoConfigTrustRecords(),
 		bodies:            map[string]storedBody{},
 	}
 }

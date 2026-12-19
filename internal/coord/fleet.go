@@ -1799,6 +1799,7 @@ type Fleet interface {
 	StorageCounts
 	UsageTotalsRecords
 	MCPAccepted
+	RepoConfigTrusts
 	PositionRegister
 	HoldRegister
 	FloorRegister

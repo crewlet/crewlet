@@ -90,6 +90,7 @@ func RunFleet(t *testing.T, newFleet func(t *testing.T) (node func() coord.Fleet
 		{"operator_limits", operatorLimitsCases},
 		{"usage_totals", usageTotalsCases},
 		{"mcp_accepted", mcpAcceptedCases},
+		{"repo_config_trusts", repoConfigTrustCases},
 		{"maintenance", maintenanceCases},
 		{"retirements", retirementCases},
 		{"capture_stamps", captureStampCases},
