@@ -199,6 +199,9 @@ describe("what it surfaces", () => {
       agent_handle: "dev-a",
       status,
       question_waits: status === "awaiting_clarification" || status === "reseed",
+      // THE ENGINE'S DATE of the wait, which for a parked run is its pause.
+      waiting_since:
+        status === "awaiting_clarification" || status === "reseed" ? "2026-01-01T11:00:00Z" : "",
       harness: "claude-code",
       placement: "direct",
       task_description: "",

@@ -75,6 +75,7 @@ test("an executor whose ending is decided is over, whatever its status says", ()
     launch_id: "q1",
     declined_answers: [] as string[],
     ending: { at: "2026-11-02T10:00:00Z", reason: "resume_broken", stopped_by: "" },
+    question_waits: false,
   };
   expect(answerFate(given, ended, true)).toBe("ended");
   expect(answerFate(given, ended, true, true)).toBe("taken");
@@ -108,6 +109,7 @@ test("a reply too long for the executor closed its question with no answer", () 
     declined_answers: [] as string[],
     answer_ids: ["r1", "r2"],
     answer_refused: { messages: 2, bytes: 600 << 10, max_bytes: 512 << 10 },
+    question_waits: false,
   };
   expect(answerFate(given, closed, true)).toBe("refused");
   expect(answerFate(given, { ...closed, status: "resumed" as const }, true)).toBe("refused");

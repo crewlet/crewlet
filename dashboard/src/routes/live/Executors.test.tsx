@@ -72,6 +72,7 @@ function render(ui: ReactElement) {
 
 function run(extra: Partial<ExecutorRow> = {}): ExecutorRow {
   return {
+    question_waits: false,
     turn_id: "turn-1",
     agent_handle: "ada",
     role: "SWE",

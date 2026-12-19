@@ -539,7 +539,7 @@ export function attentionQueue(input: AttentionInput): Attention[] {
       // not when it started: what this row is about is how
       // long somebody has been waited on, and a run that worked for an hour
       // before asking has been waiting for none of it.
-      at: run.waiting_since || run.paused_at || run.started_at,
+      at: run.waiting_since || run.started_at,
       who: run.agent_handle,
     });
   }
