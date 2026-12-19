@@ -313,6 +313,86 @@ test("a Mac's caret and deletion chords go as Linux's that do the same", () => {
   expect(pushed).toEqual([[key("ArrowLeft", ["Alt"])], [key("Backspace", ["Meta"])]]);
 });
 
+// A MAC'S OTHER BINDINGS WHOSE SHIFT FORM IS THEIR OWN do on the box what they
+// do on the Mac: Shift+Home and End select to the text's ends (Linux's
+// Control+Shift+Home and End), Home and End alone, which scroll a Mac's field
+// leaving its caret, going as themselves; Option+Page Up and Down move the
+// caret a page, Shift or not (Linux's Page Up and Down); and Shift+Option+Up
+// and Down go by the paragraph (Linux's Control+Shift+Up and Down), Option+Up
+// and Down alone going as themselves, which the box scrolls a page for and
+// pages bind. Page Up and Down go as themselves, and off a Mac each as pressed.
+//
+// Mutation: read a binding's Shift form as its own with Shift added, and
+// Shift+Home selects to the line's start; drop Option+Page Up's binding; or
+// play Option+Up alone as a move, and a page jumps to its top.
+test("a Mac's other bindings go as Linux's chords doing the same, their Shift form their own", () => {
+  onAMac();
+  const { sink } = mount();
+  const bindings: [string, KeyboardEventInit, ReturnType<typeof key>][] = [
+    ["Home", {}, key("Home")],
+    ["Home", { shiftKey: true }, key("Home", ["Control", "Shift"])],
+    ["End", {}, key("End")],
+    ["End", { shiftKey: true }, key("End", ["Control", "Shift"])],
+    ["PageUp", { altKey: true }, key("PageUp")],
+    ["PageUp", { altKey: true, shiftKey: true }, key("PageUp")],
+    ["PageDown", { altKey: true }, key("PageDown")],
+    ["PageDown", { altKey: true, shiftKey: true }, key("PageDown")],
+    ["ArrowUp", { altKey: true }, key("ArrowUp", ["Alt"])],
+    ["ArrowUp", { altKey: true, shiftKey: true }, key("ArrowUp", ["Control", "Shift"])],
+    ["ArrowDown", { altKey: true }, key("ArrowDown", ["Alt"])],
+    ["ArrowDown", { altKey: true, shiftKey: true }, key("ArrowDown", ["Control", "Shift"])],
+    ["PageUp", {}, key("PageUp")],
+    ["PageDown", { shiftKey: true }, key("PageDown", ["Shift"])],
+  ];
+  for (const [name, held, sent] of bindings) {
+    pushed = [];
+    const claimed = press(sink, { key: name, code: name, ...held });
+    expect({ name, held, claimed, pushed }).toEqual({
+      name,
+      held,
+      claimed: true,
+      pushed: [[sent]],
+    });
+  }
+  expect(copies).toEqual([]);
+
+  delete (navigator as { platform?: string }).platform;
+  pushed = [];
+  press(sink, { key: "Home", code: "Home", shiftKey: true });
+  press(sink, { key: "ArrowUp", code: "ArrowUp", altKey: true, shiftKey: true });
+  press(sink, { key: "PageUp", code: "PageUp", altKey: true, shiftKey: true });
+  expect(pushed).toEqual([
+    [key("Home", ["Shift"])],
+    [key("ArrowUp", ["Alt", "Shift"])],
+    [key("PageUp", ["Alt", "Shift"])],
+  ]);
+});
+
+// A MAC'S BINDING GOES WITH WHEN ITS KEY WENT DOWN, as its DOM event says,
+// whatever Linux chord it goes as, a named key's (Shift+Home, Option+Page Up,
+// Shift+Option+Up) as a letter's (Control+A): the outbox counts a busy page's
+// wait to read it from there.
+//
+// Mutation: push a binding's chord with no instant, or with the one its
+// handler runs at, and its batch dates from nothing the person did.
+test("a Mac's binding goes with when its key went down", () => {
+  onAMac();
+  const { sink } = mount();
+  const bindings: [number, KeyboardEventInit, ReturnType<typeof key>][] = [
+    [5, { key: "Home", code: "Home", shiftKey: true }, key("Home", ["Control", "Shift"])],
+    [9, { key: "PageUp", code: "PageUp", altKey: true }, key("PageUp")],
+    [
+      14,
+      { key: "ArrowUp", code: "ArrowUp", altKey: true, shiftKey: true },
+      key("ArrowUp", ["Control", "Shift"]),
+    ],
+    [20, { key: "a", code: "KeyA", ctrlKey: true }, key("Home")],
+  ];
+  for (const [ms, held] of bindings) fireEvent(sink, at(createEvent.keyDown(sink, held), ms));
+  expect(pushed).toEqual(bindings.map(([, , sent]) => [sent]));
+  expect(instants).toEqual([5, 9, 14, 20]);
+});
+
 // A MAC'S CONTROL BINDINGS, after Emacs's, do on the box what they do on the
 // Mac, though the box's Chromium on Linux binds them otherwise (Control+A
 // selects all, B bolds, V pastes) or not at all: each goes as the Linux chord

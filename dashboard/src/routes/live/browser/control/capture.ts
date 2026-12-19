@@ -63,22 +63,32 @@
  * Command goes as Control, the box being Chromium on Linux, whose shortcuts
  * are Control's. Of a Mac's key bindings, which that Chromium binds otherwise
  * or not at all, Command's and Option's to a line's, the text's and a word's
- * ends and for deleting go as the Linux chords doing the same ([MAC_CHORDS]),
- * and so does each of Control's, after Emacs's (A to a line's start, B back a
- * character, V down a page), that a Linux chord does too. A page reading keys
- * hears those Linux chords, not the one pressed: a web terminal hears Home for
- * Control+A, ArrowLeft for B (tmux's prefix) and Delete for D, which ends no
- * input. Sent as pressed, each would do Linux's binding in a field instead
- * (Control+A selects all), the route carrying keys alone, never the Mac's
- * editing command Chromium could run where the page takes no key. Any other
- * Control chord of a Mac's goes as Control with its key, so the page hears the
- * chord pressed, as a terminal hears Control+C; where Linux binds it in a
- * field (Control+X cuts there, Z undoes, Y redoes), that binding acts. Two go
- * otherwise: Control+Insert copies, as in Chrome on a Mac, and a chord on a
- * key with no code goes nowhere. Command and Control held together go as
- * Control, the box having one, and C, X and V under them are the clipboard's,
- * as under Command alone: a Mac binds the two to no caret or text, and
- * Control+V as keys would paste the box's own clipboard.
+ * ends and for deleting, Option's a page up and down, Shift and Option's with
+ * Up and Down, by the paragraph, and Shift's with Home and End, to the text's
+ * ends, go each as one Linux chord doing the same ([MAC_CHORDS]), and so does
+ * each of Control's, after Emacs's (A to a line's start, B back a character, V
+ * down a page), that a Linux chord does too. Home, End, Page Up and Page Down
+ * alone, which scroll a Mac's field without moving its caret, as no Linux
+ * chord does, go as themselves, and so do Option+Up and Down alone, which the
+ * box's Chromium scrolls a page for, as a Mac does, and pages bind (an
+ * editor's move of a line), though in a field they scroll where a Mac moves to
+ * a paragraph's start or end. A page reading keys hears those Linux chords,
+ * not the one pressed: a web terminal hears Home for Control+A, ArrowLeft for
+ * B (tmux's prefix) and Delete for D, which ends no input; a code editor hears
+ * Control+Shift+Home for Shift+Home and selects to the top of its text, where
+ * on a Mac too it selects to the line's start (Monaco, CodeMirror), and
+ * CodeMirror hears Control+Shift+Up for Shift+Option+Up, its copy of a line.
+ * Sent as pressed, each would do Linux's binding in a field instead (Control+A
+ * selects all, Option+Page Up does nothing), the route carrying keys alone,
+ * never the Mac's editing command Chromium could run where the page takes no
+ * key. Any other Control chord of a Mac's goes as Control with its key, so the
+ * page hears the chord pressed, as a terminal hears Control+C; where Linux
+ * binds it in a field (Control+X cuts there, Z undoes, Y redoes), that binding
+ * acts. Two go otherwise: Control+Insert copies, as in Chrome on a Mac, and a
+ * chord on a key with no code goes nowhere. Command and Control held together
+ * go as Control, the box having one, and C, X and V under them are the
+ * clipboard's, as under Command alone: a Mac binds the two to no caret or
+ * text, and Control+V as keys would paste the box's own clipboard.
  *
  * No chord the person copies, cuts or pastes with goes as its keys alone,
  * which the box's Chromium would play on its own clipboard, never the person's
@@ -252,16 +262,34 @@ interface Chord {
   modifiers?: BrowserModifier[];
 }
 
+/** key pressed with modifiers, as the box takes it: in their order, left out with none. */
+function chord(key: NamedKey, ...modifiers: BrowserModifier[]): Chord {
+  return { key, ...holding(BROWSER_MODIFIERS.filter((m) => modifiers.includes(m))) };
+}
+
 /**
- * The Linux chord a Mac's binding goes as, and what Shift beside the Mac's
- * chord is there: the binding's form extending the selection, as Shift beside
- * the Linux chord is too (`select`), or the binding itself (`same`). Left out,
- * the Mac binds nothing to the chord with Shift, which goes as its keys.
+ * What a Mac's binding of one chord does, as the Linux chord doing the same:
+ * with the chord alone (`plain`), and with Shift held beside it (`shifted`),
+ * each left out where the chord goes as its keys.
  */
-interface MacChord {
-  key: NamedKey;
-  modifiers: BrowserModifier[];
-  shift?: "select" | "same";
+interface MacBinding {
+  plain?: Chord;
+  shifted?: Chord;
+}
+
+/** A binding moving the caret, whose Shift form extends the selection, as Shift beside the Linux chord does. */
+function moves(key: NamedKey, ...modifiers: BrowserModifier[]): MacBinding {
+  return { plain: chord(key, ...modifiers), shifted: chord(key, ...modifiers, "Shift") };
+}
+
+/** A binding Shift beside it leaves as it is. */
+function ignoresShift(key: NamedKey, ...modifiers: BrowserModifier[]): MacBinding {
+  return { plain: chord(key, ...modifiers), shifted: chord(key, ...modifiers) };
+}
+
+/** A binding with no Shift form. */
+function noShift(key: NamedKey, ...modifiers: BrowserModifier[]): MacBinding {
+  return { plain: chord(key, ...modifiers) };
 }
 
 /**
@@ -269,50 +297,61 @@ interface MacChord {
  * in a field, but where an entry says otherwise) that the box's Chromium on
  * Linux binds otherwise or not at all, by the Mac's own modifiers held but
  * Shift (Command as `Meta`, Option as `Alt`) and the key, as the chord doing
- * the same there, as measured on it: Command's and Option's to a line's, the
- * text's and a word's ends and for deleting, and each of Control's a Linux
- * chord does too. A page reading keys hears that chord, not the Mac's (the
- * module doc). A Mac reads Shift beside Backspace or Delete as the chord
- * without it ([namedKey]), so Shift with Delete deletes forward there, where
- * Linux's cuts. Any other chord goes as its keys, Command as Control.
+ * the same there, as measured on it ([MacBinding]), which a page reading keys
+ * hears. Every other binding in Playwright's copy of Cocoa's does the same in
+ * Blink's Linux key table or has no Linux chord, and goes as its keys, Command
+ * as Control. A Mac reads Shift beside Backspace or Delete as the chord
+ * without it ([namedKey]), so Shift+Delete deletes forward there, not cuts.
  */
-const MAC_CHORDS: Partial<Record<string, MacChord>> = {
+const MAC_CHORDS: Partial<Record<string, MacBinding>> = {
   // Command: to a line's ends and the text's, and deleting to the line's start.
-  "Meta ArrowLeft": { key: "Home", modifiers: [], shift: "select" },
-  "Meta ArrowRight": { key: "End", modifiers: [], shift: "select" },
-  "Meta ArrowUp": { key: "Home", modifiers: ["Control"], shift: "select" },
-  "Meta ArrowDown": { key: "End", modifiers: ["Control"], shift: "select" },
-  "Meta Backspace": { key: "Backspace", modifiers: ["Control", "Shift"] },
+  "Meta ArrowLeft": moves("Home"),
+  "Meta ArrowRight": moves("End"),
+  "Meta ArrowUp": moves("Home", "Control"),
+  "Meta ArrowDown": moves("End", "Control"),
+  "Meta Backspace": noShift("Backspace", "Control", "Shift"),
   // Option, and Control and Option with B, F or Backspace: by the word.
-  "Alt ArrowLeft": { key: "ArrowLeft", modifiers: ["Control"], shift: "select" },
-  "Alt ArrowRight": { key: "ArrowRight", modifiers: ["Control"], shift: "select" },
-  "Alt Backspace": { key: "Backspace", modifiers: ["Control"] },
-  "Alt Delete": { key: "Delete", modifiers: ["Control"] },
-  "Alt+Control KeyB": { key: "ArrowLeft", modifiers: ["Control"], shift: "select" },
-  "Alt+Control KeyF": { key: "ArrowRight", modifiers: ["Control"], shift: "select" },
-  "Alt+Control Backspace": { key: "Backspace", modifiers: ["Control"] },
+  "Alt ArrowLeft": moves("ArrowLeft", "Control"),
+  "Alt ArrowRight": moves("ArrowRight", "Control"),
+  "Alt Backspace": noShift("Backspace", "Control"),
+  "Alt Delete": noShift("Delete", "Control"),
+  "Alt+Control KeyB": moves("ArrowLeft", "Control"),
+  "Alt+Control KeyF": moves("ArrowRight", "Control"),
+  "Alt+Control Backspace": noShift("Backspace", "Control"),
+  // Option with Up and Down alone go as their keys, which the box's Chromium scrolls a page for,
+  // as a Mac does, and pages bind (an editor's move of a line). With Shift, Chromium on a Mac
+  // runs Blink's own move by the paragraph, Linux's Control's.
+  "Alt ArrowUp": { shifted: chord("ArrowUp", "Control", "Shift") },
+  "Alt ArrowDown": { shifted: chord("ArrowDown", "Control", "Shift") },
+  // Option with Page Up and Page Down: the caret a page, Shift or not, as Linux's keys alone.
+  "Alt PageUp": ignoresShift("PageUp"),
+  "Alt PageDown": ignoresShift("PageDown"),
+  // Home and End alone scroll on a Mac, leaving the caret, as no Linux chord does, so go as
+  // themselves; with Shift they select to the text's ends, as Linux's do under Control.
+  Home: { shifted: chord("Home", "Control", "Shift") },
+  End: { shifted: chord("End", "Control", "Shift") },
   // Control: back, forward, up and down a character or a line; to a line's ends, which for A
   // and E are a paragraph's on a Mac, Linux's Home and End stopping where a line wraps; and V
   // down a page, never a paste.
-  "Control KeyB": { key: "ArrowLeft", modifiers: [], shift: "select" },
-  "Control KeyF": { key: "ArrowRight", modifiers: [], shift: "select" },
-  "Control KeyP": { key: "ArrowUp", modifiers: [], shift: "select" },
-  "Control KeyN": { key: "ArrowDown", modifiers: [], shift: "select" },
-  "Control KeyA": { key: "Home", modifiers: [], shift: "select" },
-  "Control KeyE": { key: "End", modifiers: [], shift: "select" },
-  "Control ArrowLeft": { key: "Home", modifiers: [], shift: "select" },
-  "Control ArrowRight": { key: "End", modifiers: [], shift: "select" },
-  "Control KeyV": { key: "PageDown", modifiers: [], shift: "select" },
+  "Control KeyB": moves("ArrowLeft"),
+  "Control KeyF": moves("ArrowRight"),
+  "Control KeyP": moves("ArrowUp"),
+  "Control KeyN": moves("ArrowDown"),
+  "Control KeyA": moves("Home"),
+  "Control KeyE": moves("End"),
+  "Control ArrowLeft": moves("Home"),
+  "Control ArrowRight": moves("End"),
+  "Control KeyV": moves("PageDown"),
   // Scrolling a page, as Safari and Firefox on a Mac do, Chrome there doing nothing, and as
   // Linux's keys do, which in a field move the caret with it.
-  "Control ArrowUp": { key: "PageUp", modifiers: [], shift: "same" },
-  "Control ArrowDown": { key: "PageDown", modifiers: [], shift: "same" },
+  "Control ArrowUp": ignoresShift("PageUp"),
+  "Control ArrowDown": ignoresShift("PageDown"),
   // Deleting a character: back with H or Backspace, forward with D. Backspace's binding would
   // first take an accent off the character, which Chromium does not; Firefox on a Mac does
   // nothing with it.
-  "Control KeyH": { key: "Backspace", modifiers: [] },
-  "Control KeyD": { key: "Delete", modifiers: [] },
-  "Control Backspace": { key: "Backspace", modifiers: [] },
+  "Control KeyH": noShift("Backspace"),
+  "Control KeyD": noShift("Delete"),
+  "Control Backspace": noShift("Backspace"),
   // No Linux chord kills to a paragraph's end (K) or yanks it back (Y), and the box's Chromium
   // keeps nothing it kills, Blink keeping a kill ring on a Mac alone; transposes (T); opens a
   // line (O), an Enter pressed for it being the field's own, which may submit a form or send a
@@ -331,13 +370,9 @@ function macChord(name: NamedKey | KeyCode, e: Held): Chord | null {
     Meta: e.metaKey,
     Shift: false,
   };
-  const mac = MAC_CHORDS[`${BROWSER_MODIFIERS.filter((m) => own[m]).join("+")} ${name}`];
-  if (!mac || (e.shiftKey && !mac.shift)) return null;
-  const select = e.shiftKey && mac.shift === "select";
-  const held = BROWSER_MODIFIERS.filter(
-    (m) => mac.modifiers.includes(m) || (m === "Shift" && select),
-  );
-  return { key: mac.key, ...holding(held) };
+  const held = BROWSER_MODIFIERS.filter((m) => own[m]);
+  const mac = MAC_CHORDS[held.length > 0 ? `${held.join("+")} ${name}` : name];
+  return (e.shiftKey ? mac?.shifted : mac?.plain) ?? null;
 }
 
 /**
