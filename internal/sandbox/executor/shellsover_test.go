@@ -154,12 +154,12 @@ func TestACopilotRunIsNotOverWithWorkJustGiven(t *testing.T) {
 // work, nor with one ended that the main agent is yet to answer; and once its
 // latest turn failed or met the run's turn cap, as no answer is to come of it;
 // never while a capture job is out (the interrupt would end it unsaved), unless
-// for its whole bound since a look last found none, so a later one waits its own.
-//
-// Mutations, each red: judge by the transcripts alone, or by the store alone;
-// take any failed turn for the latest; pass over a failed one, or one at its cap;
-// end one no shell holds; end it over a capture still out, wait past the bound,
-// or keep an earlier capture's wait.
+// for its whole bound since a look last found none or others: a later one waits
+// its own. Mutations, each red: judge by the transcripts alone, or by the store
+// alone; take any failed turn for the latest; pass over a failed one, or one at
+// its cap; end one no shell holds; end it over a capture still out, wait past
+// the bound, or keep an earlier capture's wait, through a look finding none or
+// one finding another job.
 func TestAGrokRunIsOverOnceOnlyShellsAreLeft(t *testing.T) {
 	t.Parallel()
 	const (
@@ -183,8 +183,9 @@ func TestAGrokRunIsOverOnceOnlyShellsAreLeft(t *testing.T) {
 		store, stream, transcript, log string
 		over                           bool
 		capture                        string
-		// wait is a capture's wait before the look: none, past its bound
-		// (long), or past it and then cleared by a look that found none (then).
+		// wait is a capture's wait before the look: none, past its bound for
+		// this job (long) or for another (other), or long and then cleared by
+		// a look that found none (then).
 		wait string
 	}{
 		"a shell left":                 {"heard", spawned + shell, ended, began + answered, true, "", ""},
@@ -194,6 +195,7 @@ func TestAGrokRunIsOverOnceOnlyShellsAreLeft(t *testing.T) {
 		"a capture failed for good":    {"heard", spawned + shell, ended, began + answered, true, "failed", ""},
 		"a capture waited for long":    {"heard", spawned + shell, ended, began + answered, true, "pending", "long"},
 		"a later capture":              {"heard", spawned + shell, ended, began + answered, false, "pending", "then"},
+		"another capture":              {"heard", spawned + shell, ended, began + answered, false, "pending", "other"},
 		"a failed turn, its capture":   {"owed", spawned + shell, ended, began + failed, false, "running", ""},
 		"no shell":                     {"heard", spawned, ended, began + answered, false, "", ""},
 		"a sub-agent at work":          {"heard", spawned + shell, said, began + answered, false, "", ""},
@@ -223,7 +225,7 @@ func TestAGrokRunIsOverOnceOnlyShellsAreLeft(t *testing.T) {
 				}
 				waited := ""
 				if tc.wait != "" {
-					waited = "gw=$(( $(date +%s) - 241 )); "
+					waited = "gw=$(( $(date +%s) - 241 )); gwj=" + map[bool]string{true: "cap_0", false: "cap_1"}[tc.wait == "other"] + "; "
 				}
 				store, err := os.ReadFile(filepath.Join(dir, tc.store+".sqlite"))
 				if err != nil {
