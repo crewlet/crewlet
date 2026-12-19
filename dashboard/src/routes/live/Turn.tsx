@@ -68,7 +68,6 @@ import { useTurnOrdinal } from "./trace/useTurnOrdinal.ts";
 import { browserHolds } from "./trace/holds.ts";
 import { LiveOutput, NoJobCaption, steerMarks, Waterfall } from "./trace/Waterfall.tsx";
 import { BrowserPanel } from "./browser/BrowserPanel.tsx";
-import { onHoldRecordDue } from "./browser/holdEnds.ts";
 import { useBrowserWatch } from "./browser/watch.ts";
 import { QueryState, SeatChip } from "~/components/common.tsx";
 import { withoutActor } from "~/lib/words.ts";
@@ -162,7 +161,7 @@ import {
 import { DelegatedMark } from "~/components/Delegation.tsx";
 import { delegatedRuleOf } from "~/lib/delegation.ts";
 import { TURN_STOP } from "~/contract/turnbands.ts";
-import { useAgents, useConnection, usePhaseEvents } from "~/lib/store-hooks.ts";
+import { useAgents, useClient, useConnection, usePhaseEvents } from "~/lib/store-hooks.ts";
 import { callOfTurn, turnById } from "~/lib/seatturn.ts";
 import { seatOnTurn, UNSETTLED, WATCH_TAB } from "~/lib/turns.ts";
 import { itemAddress, turnItem } from "~/lib/work.ts";
@@ -450,6 +449,7 @@ export function useTurnView(turnId: string): TurnView {
   const agents = useAgents();
   const { connected } = useConnection();
   const phaseEvents = usePhaseEvents();
+  const { store } = useClient();
 
   // THE SEAT THIS TURN IS ON, off its live overlay: where in the turn it is,
   // its node, and the call running now. `turns` is the overlay's own record of
@@ -479,21 +479,20 @@ export function useTurnView(turnId: string): TurnView {
     turnMoved();
   }, [landed, stage, turnMoved]);
 
-  const events = useMemo(() => [...(data?.events ?? [])].sort(oldestFirst), [data]);
-
-  // AND ONCE THE RECORD OF A PERSON'S HOLD OF ITS SEAT'S BROWSER IS DUE, where a
-  // panel in this tab saw the hold end: no phase lands with it
-  // (`browser/holdEnds.ts`). An answer since may have it already.
+  // AND AS THE LIVE FEED SAYS AN EVENT LOG WROTE A ROW OF IT that nothing else
+  // moves the trace for (`StoreState.recorded`): a person's hold of its
+  // browser, recorded while the agent's launch runs on in its box. The word
+  // comes once the row can be read, so the answer has it; each is heard as
+  // it lands, since the next replaces it.
   useEffect(
     () =>
-      onHoldRecordDue(turnId, ({ launchId, epoch }) => {
-        const recorded = browserHolds(events).read.some(
-          (hold) => hold.launchId === launchId && hold.epoch === epoch,
-        );
-        if (!recorded) turnMoved();
+      store.subscribe(["recorded"], () => {
+        if (store.state.recorded?.payload?.turn_id === turnId) turnMoved();
       }),
-    [turnId, events, turnMoved],
+    [store, turnId, turnMoved],
   );
+
+  const events = useMemo(() => [...(data?.events ?? [])].sort(oldestFirst), [data]);
 
   // EVERY TRACE THIS TURN TOUCHED, not the first one to arrive.
   //

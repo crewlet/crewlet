@@ -1,1 +1,0 @@
-import{Xn as e}from"./index-BTIE2Mab.js";var t={executor:{label:`Model`},review:{label:`Reviewer`,runs:`Checks the executor’s work before the turn ends.`},triage:{label:`Wake triage`,runs:`Sorts a message to this seat from someone else while its run works. A fast model keeps it cheap.`}};function n(t){return Object.entries(e).find(([,e])=>e===t)[0]}export{n,t};

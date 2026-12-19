@@ -26,12 +26,6 @@
  * next launch's record and first answer exist. A failure to answer leaves it,
  * as it leaves a read's last good answer.
  *
- * A HOLD THE ANSWERS SHOWED LIVE THAT THEY NOW SHOW OVER is told to who reads
- * the turn (`holdEnds.ts`), where its record lands later: its browser free, or
- * held at another epoch, or its job parked or over, which ends any hold of it.
- * Any other answer with no word of control (a silent node's) ends nothing, so
- * what was shown stands until one has it.
- *
  * ONLY WHILE SEEN: the panel's root is in the viewport, the tab is in front and
  * nothing stands over the page (`usePageInView`). A page with no box card
  * (`row` false) asks the state only while its panel is seen, the one place it
@@ -42,7 +36,7 @@
  * start.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
 import { usePageInView } from "~/app/Shell.tsx";
 import { REDUCED_MOTION } from "~/components/time/SpanBar.tsx";
@@ -59,18 +53,11 @@ import type {
   LogRefusal,
   QueryRefusal,
 } from "~/protocol/index.ts";
-import { holdSeenToEnd } from "./holdEnds.ts";
 import { useBrowserStatus } from "./status.ts";
 import type { BrowserOutcome } from "./words.ts";
 
 /** The outcomes a stream can serve: the only ones a panel opens one for. */
 const SERVED: readonly BrowserOutcome[] = ["ready", "launching", "helper_silent", "owner_silent"];
-
-/**
- * The outcomes of a job whose browser is nobody's to hold: parked or collected,
- * its box kept, or over. Each ends a person's hold, and says nothing of one.
- */
-const NOBODYS: readonly BrowserOutcome[] = ["box_paused", "not_running"];
 
 /**
  * What the panel says of a job's browser: a status answer or a view this build
@@ -277,20 +264,6 @@ export function useBrowserWatch(
   useEffect(() => {
     if (toldReplaced) onReplaced?.();
   }, [toldReplaced, onReplaced]);
-
-  // THE HOLD THE NEWEST ANSWER SHOWS LIVE, by its epoch: 0 for none, and null
-  // where the answer does not say.
-  const control = answer?.kind === "answer" ? answer.answer.control : null;
-  const live = answer && NOBODYS.includes(outcomeOf(answer)) ? 0 : (control?.epoch ?? null);
-  const shownLive = useRef({ launchId, epoch: 0 });
-  useEffect(() => {
-    if (live === null) return;
-    const was = shownLive.current;
-    shownLive.current = { launchId, epoch: live };
-    if (was.launchId === launchId && was.epoch > 0 && was.epoch !== live) {
-      holdSeenToEnd(turnId, was);
-    }
-  }, [turnId, launchId, live]);
 
   return {
     ref,

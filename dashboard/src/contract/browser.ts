@@ -73,15 +73,6 @@ export const BROWSER_CONTROL_ENDS = [
 export const BROWSER_CONTROL_TTL_MS = 30_000;
 
 /**
- * How long past a person's hold of a seat's browser the engine waits for the
- * box's report of it before it records the hold on its turn's trace with none,
- * in ms — `control.HoldReportWait`: by then the record is on its way, so an
- * open trace asks for its turn again. HELD BY
- * `internal/browser/control.TestTheDashboardAsksForAHoldsRecordOnceItIsDue`.
- */
-export const BROWSER_HOLD_REPORT_WAIT_MS = 10_000;
-
-/**
  * What a person says of what they did as they hand a seat's browser back —
  * `browser.HandBackResults()`: they did what they took it for, or could not.
  * The hold's record on its turn's trace says it as they did. HELD BY
