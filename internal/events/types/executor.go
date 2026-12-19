@@ -966,12 +966,22 @@ const (
 	// internal/sandbox's MaxAnswerTextBytes (as `answer_executor` measures it):
 	// spent unrecorded, the question still waiting.
 	AnswerTooLarge AnswerOutcome = "too_large"
+
+	// AnswerWithdrawn is no answer: a question put to a person while its run
+	// was held (ADR-0213), withdrawn unanswered as the engine ended the run at
+	// its turn cap or wall-clock deadline, which leave no turn to act on an
+	// answer. The question no longer waits, and nothing later is taken for its
+	// answer. No route and nobody gave it (`via` and `answered_by` empty). ONE
+	// RECORD per question: its id derived from the put's and its instant the
+	// put's own, so every collection that withdraws it publishes the same row.
+	AnswerWithdrawn AnswerOutcome = "withdrawn"
 )
 
-// Valid reports whether o is one of the six outcomes.
+// Valid reports whether o is one of the seven outcomes.
 func (o AnswerOutcome) Valid() bool {
 	switch o {
-	case AnswerResumed, AnswerNotAwaiting, AnswerGone, AnswerDeclined, AnswerUnoffered, AnswerTooLarge:
+	case AnswerResumed, AnswerNotAwaiting, AnswerGone, AnswerDeclined, AnswerUnoffered, AnswerTooLarge,
+		AnswerWithdrawn:
 		return true
 	}
 	return false
@@ -1080,6 +1090,9 @@ func (e ExecutorAnswered) SummaryFor(actor string) string {
 		return lead(actor, "was answered, but its executor could not carry on with the answer")
 	case AnswerUnoffered:
 		return lead(actor, "was answered with a choice its executor's question does not offer")
+	case AnswerWithdrawn:
+		return lead(actor, "had its executor's question withdrawn unanswered: the executor was ended at "+
+			"its turn's cap, and no answer is waited for")
 	case AnswerTooLarge:
 		// WHAT IT CAME TO ROUNDED UP ([kept.SizeUp]), beside the bound in
 		// [kept.Size]'s: rounded down like the bound, a reply one byte past

@@ -220,6 +220,14 @@ func TestSummaries(t *testing.T) {
 		want: "Dev was answered with an answer of 17 KiB, past the 16 KiB an answer may be; the " +
 			"question is still waiting for a shorter one",
 	}, {
+		// A WITHDRAWN QUESTION WAS NOBODY'S ANSWER (ADR-0213). Mutation: let
+		// it fall through to "was answered", and the feed says a person
+		// answered a question nobody did.
+		name:    "a question withdrawn at the turn's cap reads as no answer",
+		payload: ExecutorAnswered{RoleName: "Dev", Outcome: AnswerWithdrawn},
+		want: "Dev had its executor's question withdrawn unanswered: the executor was ended at its " +
+			"turn's cap, and no answer is waited for",
+	}, {
 		name:    "a guard breach names the invariant",
 		payload: TurnGuardBreach{RoleName: "Dev", Kind: GuardStall, Detail: "unchanged artifact"},
 		want:    "Dev guard stall: unchanged artifact",

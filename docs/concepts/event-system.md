@@ -577,7 +577,9 @@ executor_stopped        # a run a person ended by pausing its seat with
                            # recorded, like a loss — but never a failure
 executor_answered       # what an answer to a parked run's question became
                            # (resumed | not_awaiting | gone | declined |
-                           # unoffered | too_large, with answer_bytes and
+                           # unoffered | withdrawn, a held run's put question
+                           # the turn's cap ended it with, once, with no
+                           # route and nobody | too_large, with answer_bytes and
                            # answer_max_bytes: a chat reply too large is the
                            # question's refusal, one record per run, question
                            # and delivery under an id and the reply's own
