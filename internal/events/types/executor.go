@@ -1092,7 +1092,7 @@ func (e ExecutorAnswered) SummaryFor(actor string) string {
 		return lead(actor, "was answered with a choice its executor's question does not offer")
 	case AnswerWithdrawn:
 		return lead(actor, "had its executor's question withdrawn unanswered: the executor was ended at "+
-			"its turn's cap, and no answer is waited for")
+			"its turn's cap or wall-clock deadline, and no answer is waited for")
 	case AnswerTooLarge:
 		// WHAT IT CAME TO ROUNDED UP ([kept.SizeUp]), beside the bound in
 		// [kept.Size]'s: rounded down like the bound, a reply one byte past
