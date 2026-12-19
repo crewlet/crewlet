@@ -571,6 +571,14 @@ type Result struct {
 	// to the node that collects, which could not tell it from a cap's.
 	AskedPastHarness bool
 
+	// EndedAtDeadline says the read judged the job it ended ended at its turn's
+	// deadline: recorded so, or past it on the fleet's clock as the read began.
+	// Set by the read of the box, never by a runner, and carried to the node
+	// that collects: ONE JUDGMENT of the end ([engineEndOf]), never made again at
+	// a later clock reading, where a deadline passing mid-collection would turn
+	// an end the read kept a question for into one that withdraws it.
+	EndedAtDeadline bool
+
 	// Kept is what the read that collected this result kept of the job's
 	// session ([Coordinator.takeCapture]), made on the node whose host the
 	// box is on and carried back with the result to whichever node collects,

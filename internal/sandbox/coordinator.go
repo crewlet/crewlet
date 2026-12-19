@@ -1962,7 +1962,7 @@ func (c *Coordinator) settledConnect(ctx context.Context, run PendingRun, read B
 func (c *Coordinator) collectClaimed(ctx context.Context, run PendingRun) (PendingRun, Result, bool, error) {
 	// THE CLAIM AS THE READ LEAVES IT, marked once its box answered
 	// ([Coordinator.collect]): every later hand-back carries it.
-	run, result, ended, err := c.collect(ctx, run)
+	run, result, end, err := c.collect(ctx, run)
 	if err != nil {
 		// ONE VERDICT ON THE READ'S FAILURE ([collectVerdict]), acted on as it is,
 		// never re-judged at a later clock reading. A read only the box's host
@@ -1983,7 +1983,7 @@ func (c *Coordinator) collectClaimed(ctx context.Context, run PendingRun) (Pendi
 	if err = c.drainCalls(ctx, run); err != nil {
 		return run, Result{}, false, c.collectFailed(ctx, run, err)
 	}
-	if end := engineEndOf(run, result, ended, c.fleet()); ended && !keepsQuestion(run, end) {
+	if end != endNone && !keepsQuestion(run, end) {
 		// NO QUESTION, whatever it asked on its way: a run being stopped is not
 		// one a person's answer could continue ([endedAtDeadline]), so it is
 		// collected and resumed like any ending, nothing parked, and its row
@@ -2196,13 +2196,14 @@ type runOutcome struct {
 // collect reconnects, reads the result, and pauses the box rather than tearing
 // it down: a relaunch continues in it, a parked run waits in it, a retried
 // resume reads it again; the pause reaper bounds it ([PendingRun.HeldSince]).
-// ended reports a run its turn's wall-clock cap ended ([PendingRun.Deadline]), or
-// the node that launched it ([LaunchRecord.beingEnded]): the read ends the job
-// first, its bridge session closed before ([CoordinatorOptions.Ended]), and the
-// result says what cut it off. The claim is
-// marked the moment the box answered ([PendingRun.BoxAnswered]). See the
-// package doc, "Collecting a box".
-func (c *Coordinator) collect(ctx context.Context, run PendingRun) (PendingRun, Result, bool, error) {
+// end is why the engine ended the job, if it did ([engineEndOf]): its turn's
+// wall-clock cap ([PendingRun.Deadline]) or the node that launched it
+// ([LaunchRecord.beingEnded]). The read ends the job first, its bridge session
+// closed before ([CoordinatorOptions.Ended]), and the result says what cut it
+// off. DECIDED ONCE, here, and carried: the collection acts on this end, never
+// one judged again. The claim is marked the moment the box answered
+// ([PendingRun.BoxAnswered]). See the package doc, "Collecting a box".
+func (c *Coordinator) collect(ctx context.Context, run PendingRun) (PendingRun, Result, engineEnd, error) {
 	if c.ended != nil && (run.PastDeadline(c.fleet()) || run.Launch.beingEnded()) {
 		c.ended(run.TurnID)
 	}
@@ -2210,7 +2211,7 @@ func (c *Coordinator) collect(ctx context.Context, run PendingRun) (PendingRun, 
 	// node's work under the turn the result is fitted for.
 	result, ended, err := c.boxResult(ctx, run, BoxReadCollect)
 	if err != nil {
-		return run, Result{}, false, err
+		return run, Result{}, endNone, err
 	}
 	// THE BOX ANSWERED, ending the run of failed collections behind this one
 	// whatever a later step does ([Release.BoxAnswered], [Release.HarnessEnd]).
@@ -2219,7 +2220,7 @@ func (c *Coordinator) collect(ctx context.Context, run PendingRun) (PendingRun, 
 	// it reads no row for what the host's store says (renew.go).
 	run.BoxAnswered, run.BoxHarnessEnd = true, result.HarnessEnd
 	readTheBox(ctx)
-	end := engineEndOf(run, result, ended, c.fleet())
+	end := engineEndOf(run, result, ended)
 	asked := askedSaid(run, end)
 	switch end {
 	case endNone:
@@ -2241,11 +2242,11 @@ func (c *Coordinator) collect(ctx context.Context, run PendingRun) (PendingRun, 
 	// WHAT IT PUSHED, read here, where the result is used: the push record is
 	// Gitlet's, which the seat's node reaches ([RunPushes]).
 	if result, err = c.readPushes(ctx, run, result); err != nil {
-		return run, Result{}, false, err
+		return run, Result{}, endNone, err
 	}
 	// HELD TO THE RECORD'S BOUND here, where every collected result enters,
 	// so the launch's record, the park and the run's report carry one text.
-	return run, fitText(result), ended, nil
+	return run, fitText(result), end, nil
 }
 
 // noteReader is a [Runner] whose harness takes a person's notes to its run's turn
@@ -2324,7 +2325,8 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	// A JOB THE LAUNCHING NODE IS ENDING ([LaunchRecord.beingEnded]) is ended so
 	// too, recorded before it was announced.
 	recorded := run.Launch.EndedAtDeadline || run.Launch.beingEnded()
-	capped := read == BoxReadCollect && (recorded || run.PastDeadline(c.fleet()))
+	past := run.PastDeadline(c.fleet())
+	capped := read == BoxReadCollect && (recorded || past)
 	ended, over, working := capped && recorded, true, false
 	sawWorking := func() {
 		working = true
@@ -2393,6 +2395,9 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	if run.Launch.finishedItself(result, working) {
 		ended = false
 	}
+	// WHETHER THE DEADLINE ENDED IT, judged here once on the clock reading the
+	// cap was judged on ([Result.EndedAtDeadline]).
+	result.EndedAtDeadline = ended && read == BoxReadCollect && (run.Launch.EndedAtDeadline || past)
 	result = result.gapJudged(ended || working)
 	// WHAT THE RUN SAYS IT SPENT IS NEVER A REFUND — see [Result.usageFloored].
 	var floored bool
@@ -2418,7 +2423,7 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	// records it ([asCollected]): a run its cap ended drops its parting
 	// question, so judged on the claimed row its session would be kept and then
 	// retired by the same collection.
-	at.spent = sessionSpent(asCollected(run, result, ended, c.fleet()))
+	at.spent = sessionSpent(asCollected(run, result, ended))
 	// THE JOB'S MAIN THREAD, read once on the box's host before the take
 	// (mainthread.go): the harness's count of the session and its provider (an
 	// OpenCode count's reply), and its next-request estimate, kept on the result

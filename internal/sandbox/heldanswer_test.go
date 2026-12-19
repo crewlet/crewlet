@@ -325,9 +325,9 @@ func TestAReplyBeforeAHeldRunParksIsItsAnswer(t *testing.T) {
 // and the turn resumes carrying none.
 //
 // Mutations: drop a put question at every engine ending; park one at the cap or
-// the deadline; drop one an unexplained end ended, or read that end as the
-// deadline's before it passed; keep only a put marked; leave the withdrawal out
-// of the report or the mark off the row; announce it again, or afresh, at the park.
+// deadline; drop one an unexplained end ended, or read it as the deadline's before
+// it passed or once the box was read; keep only a put marked; leave the withdrawal
+// out of the report or the mark off the row; announce it again, or afresh, at the park.
 func TestAQuestionPutWhileHeldOutlivesAnEndingThatCanParkIt(t *testing.T) {
 	t.Parallel()
 	past := func(r *PendingRun) {
@@ -337,6 +337,10 @@ func TestAQuestionPutWhileHeldOutlivesAnEndingThatCanParkIt(t *testing.T) {
 	elsewhereBeforeItsDeadline := func(r *PendingRun) {
 		elsewhere(r)
 		r.Deadline = fleettime.StoredDeadline(time.Date(2999, 1, 1, 0, 0, 0, 0, time.UTC))
+	}
+	elsewhereJustBeforeItsDeadline := func(r *PendingRun) {
+		elsewhere(r)
+		r.Deadline = fleettime.StoredDeadline(time.Date(2026, 8, 23, 12, 0, 30, 0, time.UTC))
 	}
 	silent := func(rig *coordRig, launch string) (bool, error) {
 		return rig.pending.MarkEndedHeld(rig.t.Context(), "t1", launch, HeldSilent, 0)
@@ -352,6 +356,7 @@ func TestAQuestionPutWhileHeldOutlivesAnEndingThatCanParkIt(t *testing.T) {
 		claimOnly bool // the put claimed, its mark never landed
 		working   bool // the job still works when it is collected
 		host      bool // the box's host says it ended the job
+		passes    bool // the turn's deadline passes as the box is read
 		parks     bool
 	}{
 		{name: "its job finishing", end: finished, parks: true},
@@ -360,6 +365,8 @@ func TestAQuestionPutWhileHeldOutlivesAnEndingThatCanParkIt(t *testing.T) {
 		{name: "an end no record explains", edit: elsewhere, end: finished, host: true, parks: true},
 		{name: "an end no record explains, before its turn's deadline", edit: elsewhereBeforeItsDeadline,
 			end: finished, host: true, parks: true},
+		{name: "an end no record explains, its deadline passing as its box is read",
+			edit: elsewhereJustBeforeItsDeadline, end: finished, host: true, passes: true, parks: true},
 		{name: "its turn cap", end: capped},
 		{name: "its turn cap, its put only claimed", end: capped, claimOnly: true},
 		{name: "its turn's deadline", edit: past, end: finished, working: true},
@@ -372,7 +379,11 @@ func TestAQuestionPutWhileHeldOutlivesAnEndingThatCanParkIt(t *testing.T) {
 			}
 			rig := heldAskingWith(t, edit)
 			if c.host {
-				rig.onNode(t, "node-a", endedElsewhere{Result{Text: "halfway through"}}, nil)
+				var host BoxReader = endedElsewhere{Result{Text: "halfway through"}}
+				if c.passes {
+					host = readingThen{host, func() { rig.now = rig.now.Add(2 * time.Minute) }}
+				}
+				rig.onNode(t, "node-a", host, nil)
 			}
 			launch := rig.get("t1").LaunchID
 			if c.claimOnly {
@@ -436,6 +447,18 @@ func TestAQuestionPutWhileHeldOutlivesAnEndingThatCanParkIt(t *testing.T) {
 			}
 		})
 	}
+}
+
+// readingThen is a box host whose read of a box lasts until then has happened.
+type readingThen struct {
+	BoxReader
+	then func()
+}
+
+func (h readingThen) ReadBox(ctx context.Context, run PendingRun, read BoxRead) (Result, bool, error) {
+	result, ended, err := h.BoxReader.ReadBox(ctx, run, read)
+	h.then()
+	return result, ended, err
 }
 
 // withdrawals is every `executor_answered` the rig published as withdrawn.

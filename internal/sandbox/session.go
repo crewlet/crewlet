@@ -19,7 +19,6 @@ import (
 	"github.com/crewlet/crewlet/internal/backoff"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/executorkeep"
-	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/secrets"
@@ -1625,8 +1624,8 @@ func ranOutOfContext(run PendingRun, result Result) bool {
 // ([endedAtDeadline]), whatever its box said. Judged on the row as claimed, a
 // capped run that asked on its way out and ran out of context had its session
 // taken and kept by the read, and retired by the collection right after.
-func asCollected(run PendingRun, result Result, ended bool, clock fleettime.Clock) (PendingRun, Result) {
-	if ended && !keepsQuestion(run, engineEndOf(run, result, ended, clock)) {
+func asCollected(run PendingRun, result Result, ended bool) (PendingRun, Result) {
+	if ended && !keepsQuestion(run, engineEndOf(run, result, ended)) {
 		run, result.Success = withoutQuestion(run), false
 	}
 	return run, result
