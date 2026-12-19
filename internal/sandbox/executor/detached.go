@@ -661,6 +661,11 @@ func (r *Runner) ClearArtifacts(ctx context.Context, box sandbox.Sandbox) error 
 	if out.Stdout != p.Result() {
 		files = append(files, out.Stdout)
 	}
+	// A TURN'S BEAT THE RUN'S SCRIPT LEFT RUNNING is ended first, waiting for
+	// its last try ([holdBeatStop]), so it writes none into this job's files.
+	if _, err := box.Exec(ctx, holdBeatStop(p), sandbox.ExecOptions{}); err != nil {
+		return fmt.Errorf("executor: ending the prior run's turn beat: %w", err)
+	}
 	// Only directories are removed recursively, in separate statements rather
 	// than joined by `&&`, so a file that will not go never keeps a directory.
 	// Saves ([Paths.SessionSave]) and on-demand pack staging with its held

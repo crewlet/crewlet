@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/prereqtest"
+	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
 // THE SCRIPT'S END STOPS A TURN'S BEAT LEFT RUNNING, under the box's sh and
@@ -104,4 +105,44 @@ func startedBeat(t *testing.T, p Paths) (exited <-chan error, tries <-chan struc
 	}
 	<-beats
 	return done, beats
+}
+
+// THE NEXT JOB'S CLEAR ENDS A TURN'S BEAT LEFT RUNNING, whatever runner the box
+// is cleared for: a beat the run's script did not end (the script killed, or a
+// box whose /proc and ps could not name it) would write its tries into the
+// next job's work directory for up to five minutes, so the clear ends it,
+// waiting for its last try, before it removes the run's files.
+//
+// Mutation: a clear that only removes the beat's file.
+func TestTheNextJobsClearEndsATurnsBeatLeftRunning(t *testing.T) {
+	t.Parallel()
+	local, err := sandbox.NewLocal(sandbox.LocalOptions{Placement: sandbox.Direct, StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("NewLocal: %v", err)
+	}
+	box, err := local.Create(t.Context(), sandbox.Spec{})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	t.Cleanup(func() { box.Close(t.Context()) })
+	p := PathsFor(box)
+	if err := os.MkdirAll(p.WorkDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	exited, tries := startedBeat(t, p)
+	if err := NewOpenCode().ClearArtifacts(t.Context(), box); err != nil {
+		t.Fatalf("ClearArtifacts: %v", err)
+	}
+	// Every try the beat made before its end landed before the clear returned.
+	for len(tries) > 0 {
+		<-tries
+	}
+	select {
+	case err := <-exited:
+		if err != nil {
+			t.Errorf("the beat ended %v, want an exit of its own on being told", err)
+		}
+	case <-tries:
+		t.Fatal("the beat tried again once the next job's clear had returned")
+	}
 }
