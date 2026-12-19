@@ -189,6 +189,10 @@ func (t *AskAndWait) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		return refused(tools.RefusalNotRunning, onCall+" still running, so this run is parked on it and "+
 			"asks nothing now. END YOUR TURN NOW: you will be resumed with its result, and can ask then if "+
 			"you still need to."), nil
+	case outcome == sandbox.AskAlreadyAsked && t.answeredHeld(ctx, runID, launch):
+		return refused(tools.RefusalNotRunning, "A person answered the question you asked in this run, "+
+			"and their answer is your next prompt. END YOUR TURN NOW: read their answer, and ask again "+
+			"then if you still need to."), nil
 	case outcome == sandbox.AskAlreadyAsked:
 		// NOT RUNNING, not a conflict: a conflict clears on a retry, and this
 		// never does, since the job stays parked on the question it asked.
@@ -206,6 +210,14 @@ func (t *AskAndWait) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		"give it; otherwise on this machine or, if it is " +
 		"gone by then, on a fresh one from your branch; only where this session cannot be " +
 		"continued does a fresh run start from your branch with your question and their answer."}, nil
+}
+
+// answeredHeld reports whether job launch of run runID asked while held and
+// was answered, the answer not yet said to it (ADR-0213); a row it cannot
+// read is no such job, and the refusal is the usual one.
+func (t *AskAndWait) answeredHeld(ctx context.Context, runID, launch string) bool {
+	run, found, err := t.deps.Desk.Get(ctx, runID)
+	return err == nil && found && run.LaunchID == launch && run.JobHold().Answered
 }
 
 // parkedOnCall names the calls job of run runID is parked on alone
@@ -332,6 +344,13 @@ func (g *submitGate) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 				return nodeFailure(ctx, g.submit.Name(), err, g.submit.Name()+" could not "+
 					"read whether this run is waiting on a person", "Nothing was submitted: "+
 					"call it again."), nil
+			case found && run.AnswerSaidWhileHeld(launch):
+				// THE TURN A HELD ANSWER GAVE (ADR-0213): the agent acts on the
+				// answer, and the question it answered waits on nobody.
+			case found && run.AskedBy(launch) && run.JobHold().Answered:
+				return refused(tools.RefusalNotRunning, "A person answered the question you asked in this "+
+					"run, and their answer is your next prompt, so this run takes no submission yet. END YOUR "+
+					"TURN NOW: you submit your work once you have read their answer and finished it."), nil
 			case found && run.AskedBy(launch) && run.HeldCall != nil:
 				// A CALL HELD FOR APPROVAL parks the job as its own question
 				// does (ADR-0077), and is said as the call it is.
