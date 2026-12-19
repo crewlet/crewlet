@@ -223,18 +223,18 @@ def schema_digest(ddl):
 
 
 def search(db_path, title, archives, held_path, out_path):
-    """The store at db_path made to hold the session titled title's tree ([tree]; none where title is empty, a
-    run starting a session of its own) and the sessions of each archive in the directory archives, AND NO OTHER,
+    """The store at db_path made to hold the session titled title's tree ([tree]; none where title is empty, a run
+    starting a session of its own) and the sessions of each archive in the directory archives, AND NO OTHER,
     reconciled in place against what held_path says earlier runs took in ([held]): an archive held under the same
     name and digest is kept as it is, unread; one no longer handed, or changed, has its sessions deleted
     ([forget]); and only the rest are read and taken in ([adopt]), each read and removed before the next. No id of
     the tree is ever deleted, so a session an earlier run took in and this run continues stays. A session neither
     the tree nor held_path names, an earlier run's own, is deleted in the same transaction, so every fresh run
-    starts from a store of its own. A store whose deletes are refused, said as `unremoved WHY`, is built again
-    from the tree's dump as a restore builds one, or removed where there is no tree; and a fresh run's store left
-    holding none is removed. A rebuild or a copy an earlier run left half done is removed first. out_path gets `taken NAME
-    ID...`, `kept NAME ID...`, `removed NAME` and `skipped NAME WHY`, each written as it is decided. Answers `ok
-    N`, N the archives taken in or kept."""
+    starts from a store of its own. A store whose deletes are refused, or whose record this build cannot verify
+    ([held]), said as `unremoved WHY`, is built again from the tree's dump as a restore builds one, or removed
+    where there is no tree; and a fresh run's store left holding none is removed. A rebuild or a copy an earlier
+    run left half done is removed first. out_path gets `taken NAME ID...`, `kept NAME ID...`, `removed NAME` and
+    `skipped NAME WHY`, each written as it is decided. Answers `ok N`, N the archives taken in or kept."""
     rebuilt, staged, policy = db_path + ".searched", db_path + ".searched.jsonl", db_path + ".searched.policy"
     for path in (rebuilt, staged, policy, db_path + ".scrubbed"):
         if os.path.lexists(path):
@@ -242,19 +242,17 @@ def search(db_path, title, archives, held_path, out_path):
     handed = {name: os.path.join(archives, name) for name in sorted(os.listdir(archives))}
     digests = {name: file_digest(path) for name, path in handed.items()}
     was = held(held_path)
-    own, present = set(), set()
-    if there(db_path):
-        with sqlite3.connect(db_path) as db:
-            if store_has(db, "sessions"):
-                own = set(tree(db, title)) if title else set()
-                present = {r[0] for r in db.execute("select id from sessions")}
-        db.close()
-        if title and not own:
-            return "none"
+    own, present = sessions_of(db_path, title)
+    if title and not own:
+        return "none"
     with open(out_path, "w", encoding="utf-8") as out:
         def say(line):
             out.write(line + "\n")
             out.flush()
+        if was is None:
+            say("unremoved the record of what the store took in is not one this build reads")
+            was = alone(db_path, title, held_path, rebuilt, staged, policy)
+            own, present = sessions_of(db_path, title)
         # Every id the tree holds is the run's own, whoever took it in first.
         was = {name: (digest, [i for i in ids if i not in own]) for name, (digest, ids) in was.items()}
         # A session neither the tree nor the record names is an earlier run's own: deleted with the rest.
@@ -315,6 +313,19 @@ def alone(db_path, title, held_path, rebuilt, staged, policy):
     return {}
 
 
+def sessions_of(db_path, title):
+    """(own, present): the ids of the session titled title's tree ([tree]; none where title is empty) and of every
+    session the store at db_path holds; none where there is no store."""
+    own, present = set(), set()
+    if there(db_path):
+        with sqlite3.connect(db_path) as db:
+            if store_has(db, "sessions"):
+                own = set(tree(db, title)) if title else set()
+                present = {r[0] for r in db.execute("select id from sessions")}
+        db.close()
+    return own, present
+
+
 def store_has(db, table):
     return db.execute("select 1 from sqlite_master where type = 'table' and name = ?", (table,)).fetchone() is not None
 
@@ -334,24 +345,37 @@ def file_digest(path):
     return digest.hexdigest()
 
 
+# The version of the record [held] reads and [put_held] writes: a build that changes what it holds moves it, and
+# a record of any other, or of none, is one this build cannot verify, so the store is built again ([search]).
+HELD_VERSION = 1
+
+
 def held(held_path):
     """What earlier runs in this box took into its store ([search]): each archive's name, the digest of the archive
-    it was taken from, and the ids of the sessions it brought. Nothing where the record is not there or cannot be
-    read: a store holding sessions it does not name is then built again ([alone])."""
+    it was taken from, and the ids of the sessions it brought. Nothing where there is no record; None where there is
+    one this build cannot verify: unreadable, of another version than [HELD_VERSION], or an entry malformed."""
     try:
         if not there(held_path):
             return {}
         with open(held_path, encoding="utf-8") as f:
-            entries = json.load(f)
-        return {e["name"]: (e["digest"], [i for i in e["ids"] if isinstance(i, str)]) for e in entries
-                if isinstance(e.get("name"), str) and isinstance(e.get("digest"), str) and isinstance(e.get("ids"), list)}
+            record = json.load(f)
+        if not isinstance(record, dict) or record.get("version") != HELD_VERSION:
+            return None
+        entries = {}
+        for e in record["archives"]:
+            if not (isinstance(e["name"], str) and isinstance(e["digest"], str) and isinstance(e["ids"], list) and
+                    all(isinstance(i, str) for i in e["ids"])):
+                return None
+            entries[e["name"]] = (e["digest"], e["ids"])
+        return entries
     except (Unread, OSError, ValueError, AttributeError, TypeError, KeyError):
-        return {}
+        return None
 
 
 def put_held(held_path, entries):
     """held_path written whole, in place of what it held, so a run killed while writing it leaves the old one."""
-    put(held_path, json.dumps([{"name": n, "digest": d, "ids": ids} for n, (d, ids) in sorted(entries.items())]).encode())
+    put(held_path, json.dumps({"version": HELD_VERSION, "archives": [
+        {"name": n, "digest": d, "ids": ids} for n, (d, ids) in sorted(entries.items())]}).encode())
 
 
 def archived_lines(archive):

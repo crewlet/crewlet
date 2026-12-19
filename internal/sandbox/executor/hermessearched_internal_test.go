@@ -2,6 +2,8 @@ package executor
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -212,12 +214,13 @@ print(db.execute("select count(*) from async_delegations").fetchone()[0])`
 // takes the new one in its place, and one handing none deletes it, messages,
 // index entries and system prompts with it, in place (a row no pack carries
 // survives). No session of the run's own tree is deleted, whatever the record
-// says; a delete the store refuses is said, and the store built again.
+// says; a delete the store refuses, or a record this build does not write, is
+// said, and the store built again.
 //
 // Mutation: read an archive held unchanged again, keep one changed, skip the
 // delete's message deletes, delete the sessions before their messages, leave
-// the system prompts, delete an id of the run's tree, or say nothing of a
-// refused delete, and a row goes red.
+// the system prompts, delete an id of the run's tree, say nothing of a refused
+// delete, or keep a store whose record names no version or another: red.
 func TestAHermesStoreKeepsTheSessionsItTookInReconciledInPlace(t *testing.T) {
 	t.Parallel()
 	python := prereqtest.OnPath(t, "python3", "the case reads the store", "install python3")
@@ -267,7 +270,7 @@ print(db.execute("select count(*) from system_prompts").fetchone()[0])`
 
 	t.Run("an id of the run's own tree", func(t *testing.T) {
 		db := hermesRestored(t)
-		record := fmt.Sprintf(`[{"name": "a0", "digest": "d", "ids": [%q]}]`, hermesContinuedID)
+		record := fmt.Sprintf(`{"version": 1, "archives": [{"name": "a0", "digest": "d", "ids": [%q]}]}`, hermesContinuedID)
 		if err := os.WriteFile(hermesHeld(db), []byte(record), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -277,8 +280,35 @@ print(db.execute("select count(*) from system_prompts").fetchone()[0])`
 			t.Errorf("search answered %q, wrote %q and the store holds %q, want the run's own session kept untouched",
 				got, out, hermesStoreIDs(t, db))
 		}
-		if held, err := os.ReadFile(hermesHeld(db)); err != nil || string(held) != "[]" {
+		if held, err := os.ReadFile(hermesHeld(db)); err != nil || string(held) != `{"version": 1, "archives": []}` {
 			t.Errorf("the record holds %q (%v), want nothing: the session is the run's own now", held, err)
+		}
+	})
+	t.Run("a record this build cannot verify", func(t *testing.T) {
+		for _, record := range []string{
+			`{"archives": [{"name": "a0", "digest": "%s", "ids": [%q]}]}`,
+			`{"version": 2, "archives": [{"name": "a0", "digest": "%s", "ids": [%q]}]}`,
+		} {
+			db := hermesRestored(t)
+			py(t, hermesDelegation, db, "add", hermesContinuedID)
+			dir := hermesArchiveDir(t, compacted)
+			archive, err := os.ReadFile(filepath.Join(dir, "a0"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The record as this build writes it but for its version: the archive is held unchanged.
+			digest := sha256.Sum256(archive)
+			hermesSearch(t, db, hermesFixtureTitle, hermesArchiveDir(t, compacted))
+			if err := os.WriteFile(hermesHeld(db), fmt.Appendf(nil, record, hex.EncodeToString(digest[:]), hermesSearchedID), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			want := "unremoved the record of what the store took in is not one this build reads\ntaken a0 " + hermesSearchedID + "\n"
+			if got, out := hermesSearch(t, db, hermesFixtureTitle, dir); got != "crewlet-carry ok 1\n" || out != want {
+				t.Errorf("record %s: search answered %q and wrote %q, want the store built again and the session taken anew", record, got, out)
+			}
+			if n := py(t, hermesDelegation, db, "count"); n != "0" {
+				t.Errorf("record %s: the store keeps the run's %s delegations, want it built again", record, n)
+			}
 		}
 	})
 	t.Run("a delete the store refuses", func(t *testing.T) {

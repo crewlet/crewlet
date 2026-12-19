@@ -7129,7 +7129,9 @@ store schema of the release it pins alone and only each archive's own
 sessions, messages and system prompts; the full-text index's own triggers file
 them. It records each with its archive's digest in a file the box keeps
 between runs (`executor.Paths.HermesSearchedHeld`), written before each is
-committed, so a killed run leaves none unrecorded. The next run's search keeps
+committed, so a killed run leaves none unrecorded. The record carries its
+version: one of another version, or of none, is not trusted, and the store
+is built again. The next run's search keeps
 one handed again unchanged, unread; deletes in place one no longer handed or
 changed, its messages and the system prompts no other session names with it,
 under the store's own foreign keys and triggers; and takes in only the rest.
