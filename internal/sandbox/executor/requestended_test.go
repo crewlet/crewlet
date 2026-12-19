@@ -729,7 +729,7 @@ func TestAStoppedClaudeCodeRunIsChargedItsSessionsTotals(t *testing.T) {
 // as a compaction's trim does, written over it in place, or appended, as how
 // says; then the read once the harness is over. It answers what the read added.
 func claudeSelectorRun(t *testing.T, release string, before, written func(p executor.Paths) map[string]string,
-	later func(p executor.Paths) string, how string) string {
+	later func(p executor.Paths) string, how string, aged bool) string {
 	t.Helper()
 	p := executor.Paths{Home: t.TempDir()}
 	if err := os.MkdirAll(p.WorkDir(), 0o700); err != nil {
@@ -757,6 +757,9 @@ func claudeSelectorRun(t *testing.T, release string, before, written func(p exec
 	default:
 		script += "cat > " + q(main+".trim") + " <<'LINES'\n" + later(p) + "LINES\nmv " + q(main+".trim") + " " + q(main) + "\n"
 	}
+	if aged { // its mtime before the run's, as a write in the tick of a look or the launch leaves it
+		script += "touch -t 200001010000 " + q(main) + "\n"
+	}
 	out, err := exec.CommandContext(t.Context(), "sh", "-c", script+read).Output() //nolint:gosec // the script under test
 	if err != nil {
 		t.Fatalf("the script's parts failed: %v", err)
@@ -771,11 +774,11 @@ func claudeSelectorRun(t *testing.T, release string, before, written func(p exec
 // it out. Never off an earlier run's records, another file's AutoMem entry or
 // change, an index with no topic, or a harness that wrote nothing; a trace a
 // trim dropped counts, the watcher having noted it, re-read whole where its
-// record shrank or was replaced (claudeMemorySelected).
+// record shrank or was replaced, whatever its mtime (claudeMemorySelected).
 //
-// Mutation: read every record or an earlier subagent pick; read a change as
-// out, or a look's half line; drop the fold's removal, the index, topic or
-// written check, the AutoMem path, the notes, a re-read or the release gate.
+// Mutation: read every record, an earlier subagent pick, a change as out, a
+// half line or only what is newer than a stamp; drop the fold's removal, the
+// index, topic or written check, the AutoMem path, notes, re-reads or gate.
 func TestAClaudeRunWhoseMemorySelectorRanIsMarked(t *testing.T) {
 	t.Parallel()
 	const earlier, now = "2000-01-01T00:00:00.000Z", "2999-01-01T00:00:00.000Z"
@@ -834,6 +837,7 @@ func TestAClaudeRunWhoseMemorySelectorRanIsMarked(t *testing.T) {
 		before, run, sub func(p executor.Paths) string
 		later            func(p executor.Paths) string
 		how              string
+		aged             bool
 		want             bool
 	}{
 		"a file picked":                   {run: lines(asked, picked(now)), want: true},
@@ -857,7 +861,11 @@ func TestAClaudeRunWhoseMemorySelectorRanIsMarked(t *testing.T) {
 		"an index with no topic beside it": {index: true, run: lines(asked)},
 		"a topic with no index":            {topic: true, run: lines(asked)},
 		"no record written":                {index: true, topic: true},
-		"a pick a trim dropped":            {run: lines(asked, picked(now)), later: lines(asked), want: true},
+		"the index left out in a record aged past its run": {index: true, topic: true, run: lines(asked), aged: true,
+			want: true},
+		"a pick appended to a record aged past its look": {run: lines(asked), later: lines(picked(now)),
+			how: "appended", aged: true, want: true},
+		"a pick a trim dropped": {run: lines(asked, picked(now)), later: lines(asked), want: true},
 		"a record cut in place to a pick": {run: lines(strings.Repeat(asked, 20)), later: lines(picked(now)),
 			how: "in place", want: true},
 		"a longer record with a pick renamed over it": {run: lines(asked),
@@ -901,7 +909,7 @@ func TestAClaudeRunWhoseMemorySelectorRanIsMarked(t *testing.T) {
 			}
 			return got
 		}
-		added := claudeSelectorRun(t, release, before, written, c.later, c.how)
+		added := claudeSelectorRun(t, release, before, written, c.later, c.how, c.aged)
 		if marked := strings.Contains(added, `{"type":"`+executor.ClaudeMemoryEvent+`"}`); marked != c.want {
 			t.Errorf("%s: marked %v, want %v\nadded %s", how, marked, c.want, added)
 		}
