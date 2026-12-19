@@ -44,8 +44,13 @@
 // extensions with SIGTERM as it is ended itself, then SIGKILL after its grace
 // (one second; five on a reload), and a workflow settling in that grace wakes
 // the main agent too (measured: one request past the cap after the engine's
-// end): a spent run's process stays for it, sending and keeping nothing; any
-// other exits as SIGTERM's default would.
+// end). So the process stays past SIGTERM where the run is ENDING: the
+// engine's end (its script writes the mark `ending` names before it signals
+// Copilot, whatever ended the run: the cap, a deadline, a person's stop),
+// where every main prompt is refused, or a spent run, where the cap refuses
+// them. It sends and keeps nothing more, and exits at `graceMs`, the engine's
+// stop grace, should Copilot not have killed it first. Any other SIGTERM, a
+// reload's, exits as its default would: a reload limits nothing.
 //
 // THE BRIDGE'S NAMES. A custom agent's own `mcp-servers` entry named as one of
 // Crewlet's own servers (`bridges`: the bridge's `crewlet`) connects for that
@@ -96,7 +101,7 @@
 // and sent notes count nothing, and a note it sent is sent again.
 
 import { execFileSync } from "node:child_process"
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { joinSession } from "@microsoft/copilot-sdk/extension"
 
 // config is the run's: {url, cap, state, run}, written over the placeholder by
@@ -128,8 +133,12 @@ const turnPrefix = "crewlet-note:"
 const capMessage = "crewlet: this run reached its turn cap of "
 
 // spentMessage is the reason a prompt or a tool call of the main agent past the
-// cap is refused with.
+// cap is refused with (copilotsteer.go's copilotSpentMessage).
 const spentMessage = "crewlet: this run has made every model request its turn cap allows"
+
+// endingMessage is the reason a main prompt is refused with once the engine
+// has ended the run.
+const endingMessage = "crewlet: this run was ended"
 
 // unkeptMessage is the log line written as a capped run is stopped because
 // its count cannot be kept or read back: the abort, without the cap's line, is
@@ -180,7 +189,21 @@ if (config !== null && typeof config === "object") {
   await arm(config)
 }
 
-async function arm({ url, cap, bridges, state, run, helper, nested, attempt, kept: keptFile, sessions, armed }) {
+async function arm({
+  url,
+  cap,
+  bridges,
+  state,
+  run,
+  helper,
+  nested,
+  attempt,
+  kept: keptFile,
+  sessions,
+  armed,
+  ending: endMark,
+  graceMs: grace,
+}) {
   // kept is what an earlier process of this launch left (A RESTART RESUMES THE
   // RUN, above): the requests counted, the cursor, and the inbox ids sent; or
   // broken, a file this process cannot read, which sends no note. The launch
@@ -199,9 +222,10 @@ async function arm({ url, cap, bridges, state, run, helper, nested, attempt, kep
   let cursor = kept.cursor
   let turns = kept.turns
   const sent = new Set(kept.sent)
-  // leaving is a spent run's process Copilot asked to end (STOPPED IS
-  // STOPPED, above): it keeps nothing more, the next process's file to keep.
+  // leaving is a process Copilot asked to end that stays (STOPPED IS
+  // STOPPED, above), ended where the engine ended the run: it keeps nothing.
   let leaving = false
+  let ended = false
   const save = () => leaving || (launch !== null && keep(state, launch, { turns, cursor, sent: [...sent] }))
   // unkept is a capped run whose count was not kept, or not read back.
   let unkept = capped && kept.broken
@@ -456,8 +480,9 @@ async function arm({ url, cap, bridges, state, run, helper, nested, attempt, kep
       onUserPromptSubmitted: async (input) => {
         // REFUSED, NOT ABORTED (STOPPED IS STOPPED, above): an abort awaited
         // here held the session until Copilot gave the hook up, 136 s later.
-        if (mainAgent(input) === false || !spent()) return
-        return { decision: "block", reason: spentMessage }
+        if (mainAgent(input) === false) return
+        if (ended) return { decision: "block", reason: endingMessage }
+        if (spent()) return { decision: "block", reason: spentMessage }
       },
       onPreToolUse: async (input) => {
         if (mainAgent(input) !== false && stopped) {
@@ -517,19 +542,20 @@ async function arm({ url, cap, bridges, state, run, helper, nested, attempt, kep
         return
     }
   })
-  if (capped) {
-    const ending = () => {
-      if (spent()) {
-        leaving = true
-        life.abort()
-        close()
-        return
-      }
-      process.off("SIGTERM", ending)
-      process.kill(process.pid, "SIGTERM")
-    }
-    process.on("SIGTERM", ending)
+  const exit = () => {
+    process.off("SIGTERM", ending)
+    process.kill(process.pid, "SIGTERM")
   }
+  const ending = () => {
+    if (leaving) return
+    ended = typeof endMark === "string" && endMark !== "" && existsSync(endMark)
+    if (!ended && !spent()) return exit()
+    leaving = true
+    life.abort()
+    close()
+    setTimeout(exit, Number.isSafeInteger(grace) && grace > 0 ? grace : 0).unref()
+  }
+  process.on("SIGTERM", ending)
   quietly(session.log(armedMessage, { level: "info" }))
   if (unkept) quietly(capNow())
 }

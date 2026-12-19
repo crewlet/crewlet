@@ -207,7 +207,7 @@ func copilotScript(req sandbox.RunRequest, session Session, paths Paths, configP
 	// once per run, whatever its attempts.
 	line(`cput() { %s; %s; }; trap cput EXIT`, Copilot{}.checkoutHome(paths).saySkipped(), Copilot{}.homeRestore(paths))
 	b.WriteString(endPrologue(paths, stop))
-	b.WriteString(endHarness(""))
+	b.WriteString(copilotEndHarness(paths))
 	b.WriteString(copilotRelease)
 	line(`if ! at %s; then printf 'crewlet: this box runs GitHub Copilot CLI %%s, older than %s, the oldest a run is started on\n' "$n" >&2; exit 1; fi`,
 		floorArgs(copilotFloor()), copilotFloor())
@@ -796,7 +796,8 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 		// THIS LAUNCH'S OWN KEY, never the session's: a continued session keeps
 		// its id across runs, and a state an earlier run left must count nothing.
 		settings := copilotExtensionSettings{Cap: req.Limits.MaxTurns, Bridges: bridges,
-			State: paths.CopilotNotesState(), Run: uuid.NewString(), Attempt: paths.CopilotAttempt()}
+			State: paths.CopilotNotesState(), Run: uuid.NewString(), Attempt: paths.CopilotAttempt(),
+			Ending: paths.CopilotEnding(), GraceMs: sandbox.JobStopGrace.Milliseconds()}
 		if extended {
 			settings.Helper, settings.Nested = paths.CopilotNoteHelper(), paths.CopilotRepo()+"/nested.json"
 			settings.Kept = paths.CopilotRepo() + "/kept"
@@ -926,7 +927,17 @@ func (Copilot) exportsTelemetry() bool { return true }
 func (Copilot) artifactFiles(p Paths) []string {
 	return []string{p.CopilotExtensionFresh(), p.CopilotNotesState(), p.CopilotNotesState() + ".tmp",
 		p.CopilotGuardSettings(), p.CopilotRunInstructions(), p.CopilotNoteHelper(), p.CopilotCheckoutLaunch(),
-		p.CopilotRepoInstructions(), p.CopilotAttempt(), p.CopilotStoreCheck(), p.CopilotExtensionOff(), p.CopilotArmed()}
+		p.CopilotRepoInstructions(), p.CopilotAttempt(), p.CopilotStoreCheck(), p.CopilotExtensionOff(), p.CopilotArmed(),
+		p.CopilotEnding()}
+}
+
+// copilotEndHarness is the script's `endharness` ([endHarness]) with the
+// engine's end marked before Copilot is signalled: Copilot sends its
+// extension SIGTERM as it is ended, and the mark is how the extension tells
+// that end from a reload's and stays to refuse the main agent's prompts
+// (copilot_steer.js, STOPPED IS STOPPED).
+func copilotEndHarness(paths Paths) string {
+	return endHarness("{ : > " + shellword.Quote(paths.CopilotEnding()) + "; } 2> /dev/null")
 }
 
 var _ homeKeeper = Copilot{}

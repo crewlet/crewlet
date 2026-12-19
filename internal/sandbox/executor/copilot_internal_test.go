@@ -1354,7 +1354,8 @@ func TestCopilotWriteConfigWritesItsHomeAndKeepsTheLogin(t *testing.T) {
 		t.Helper()
 		m := regexp.MustCompile(`const config = \{"url":"http://engine/mcp/tok/steer","cap":7,"state":"` +
 			regexp.QuoteMeta(paths.CopilotNotesState()) + `","run":"([^"]+)","helper":"","nested":"","attempt":"` +
-			regexp.QuoteMeta(paths.CopilotAttempt()) + `","kept":"","sessions":"","armed":""\}`).FindStringSubmatch(ext)
+			regexp.QuoteMeta(paths.CopilotAttempt()) + `","kept":"","sessions":"","armed":"","ending":"` +
+			regexp.QuoteMeta(paths.CopilotEnding()) + `","graceMs":5000\}`).FindStringSubmatch(ext)
 		if m == nil || strings.Contains(ext, copilotExtensionConfig) {
 			t.Fatalf("the extension's settings are not its own:\n%s", firstLine(ext[strings.Index(ext, "const config"):], 200))
 		}
@@ -1411,7 +1412,7 @@ func TestACopilotRunsArtifactsAreItsHomesOwnFiles(t *testing.T) {
 		paths.CopilotNotesState() + ".tmp", paths.CopilotGuardSettings(), paths.CopilotRunInstructions(),
 		paths.CopilotNoteHelper(), paths.CopilotCheckoutLaunch(), paths.CopilotRepoInstructions(),
 		paths.CopilotAttempt(), paths.CopilotStoreCheck(), paths.CopilotExtensionOff(),
-		paths.CopilotArmed()}) ||
+		paths.CopilotArmed(), paths.CopilotEnding()}) ||
 		!slices.Equal(dirs, []string{paths.CopilotExtension()}) {
 		t.Fatalf("artifacts = %v, %v", files, dirs)
 	}
@@ -1482,20 +1483,22 @@ func TestACopilotNoteIsConfirmedOffTheBoxsRecord(t *testing.T) {
 // Mutation: a second placeholder in copilot_steer.js — rendering refuses.
 func TestTheCopilotExtensionHoldsItsPlaceholderOnce(t *testing.T) {
 	if _, err := copilotExtension(copilotExtensionSettings{Cap: 1, State: "/box/.crewlet/s.json",
-		Run: "launch-1"}); err != nil {
+		Run: "launch-1", GraceMs: 5000}); err != nil {
 		t.Fatal(err)
 	}
 }
 
 // AN EXTENSION WIRED TO NOTES OR A CAP IS NEVER WRITTEN WITHOUT ITS STATE: it
 // would send no note and stop a capped run at its first request, so the run
-// is refused before it starts, saying so.
+// is refused before it starts, saying so. Nor is one without its stop grace,
+// which bounds its stay past Copilot's SIGTERM.
 //
 // Mutation: render whatever the settings hold, and a row renders.
-func TestACopilotExtensionWithoutItsStateIsRefused(t *testing.T) {
+func TestACopilotExtensionWithoutItsStateOrGraceIsRefused(t *testing.T) {
 	for name, settings := range map[string]copilotExtensionSettings{
-		"notes, no state":  {URL: "http://engine/mcp/tok/steer", Run: "launch-1"},
-		"a cap, no launch": {Cap: 3, State: "/box/.crewlet/s.json"},
+		"notes, no state":  {URL: "http://engine/mcp/tok/steer", Run: "launch-1", GraceMs: 5000},
+		"a cap, no launch": {Cap: 3, State: "/box/.crewlet/s.json", GraceMs: 5000},
+		"a cap, no grace":  {Cap: 3, State: "/box/.crewlet/s.json", Run: "launch-1"},
 	} {
 		if _, err := copilotExtension(settings); err == nil {
 			t.Errorf("%s: rendered an extension that keeps no state", name)

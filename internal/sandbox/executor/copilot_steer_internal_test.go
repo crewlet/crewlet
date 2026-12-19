@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/prereqtest"
+	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
 // copilotRouteCall is one request the extension made of the stand-in notes
@@ -124,6 +125,9 @@ func startCopilotProbe(t *testing.T, settings copilotExtensionSettings) *copilot
 		// not about it keeps it beside the extension.
 		settings.State, settings.Run = filepath.Join(dir, "copilot-notes-state.json"), "launch-1"
 	}
+	if settings.GraceMs == 0 {
+		settings.GraceMs = sandbox.JobStopGrace.Milliseconds()
+	}
 	source, err := copilotExtension(settings)
 	if err != nil {
 		t.Fatal(err)
@@ -220,13 +224,23 @@ func (p *copilotProbe) terminate() {
 // expectGone waits for the extension's process to end, reporting nothing more.
 func (p *copilotProbe) expectGone() {
 	p.t.Helper()
+	if !p.gone() {
+		p.t.Fatal("waited 10s for the probe to end")
+	}
+}
+
+// gone is whether the extension's process ends within a liveness bound,
+// reporting nothing more.
+func (p *copilotProbe) gone() bool {
+	p.t.Helper()
 	select {
 	case r, ok := <-p.reports:
 		if ok {
 			p.t.Fatalf("the probe reported %s (%+v), want it gone", r.Op, r)
 		}
+		return true
 	case <-time.After(10 * time.Second): //fixedwait:liveness
-		p.t.Fatal("waited 10s for the probe to end")
+		return false
 	}
 }
 
@@ -539,8 +553,10 @@ func TestTheCopilotExtensionStopsTheMainAgentEachTimeItGoesPastItsCap(t *testing
 	}
 	p.hook("onPreToolUse", map[string]any{"toolName": "run_dynamic_workflow"})
 	p.expect("abort")
-	if hooked := p.expect("hooked"); hooked.Output["permissionDecision"] != "deny" {
-		t.Fatalf("a main tool call past the stop: answered %v, want it refused", hooked.Output)
+	if hooked := p.expect("hooked"); hooked.Output["permissionDecision"] != "deny" ||
+		hooked.Output["permissionDecisionReason"] != copilotSpentMessage {
+		t.Fatalf("a main tool call past the stop: answered %v, want it refused: %s", hooked.Output,
+			copilotSpentMessage)
 	}
 	p.event("assistant.turn_start", "", nil)
 	p.expect("abort")
@@ -564,15 +580,31 @@ func TestTheCopilotExtensionStopsTheMainAgentEachTimeItGoesPastItsCap(t *testing
 	q.quiet(300*time.Millisecond, "the main agent was stopped")
 }
 
-// A SPENT RUN'S EXTENSION OUTLIVES COPILOT'S TEARDOWN: Copilot ends its
+// AN ENDING RUN'S EXTENSION OUTLIVES COPILOT'S TEARDOWN: Copilot ends its
 // extensions with SIGTERM as the engine ends it, then wakes the main agent as
-// a workflow settles in its grace (measured on 1.0.114), so the extension of a
-// run past its cap stays to refuse that prompt. One within its cap exits as
-// SIGTERM's default would: on a reload the next process takes over.
+// a workflow settles in its grace (measured on 1.0.114). So the extension
+// stays to refuse that prompt where the engine marked the end, a run within
+// its cap included (its workflow's agents may have passed the cap), and where
+// the run is spent; it exits at its stop grace should nothing kill it. A run
+// within its cap with no mark, as on a reload, exits as SIGTERM's default
+// would.
 //
-// Mutation: leave SIGTERM to its default, or stay whether spent or not, and
-// a case fails.
-func TestASpentCopilotExtensionOutlivesCopilotsTeardown(t *testing.T) {
+// Mutation: leave SIGTERM to its default, ignore the mark, stay whatever
+// either says, or stay with no bound, and a case fails.
+func TestAnEndingCopilotExtensionOutlivesCopilotsTeardown(t *testing.T) {
+	// TWICE: the first answer shows the process outlived SIGTERM's delivery,
+	// which kills before any later read where nothing handles it, and may come
+	// before the handler has run (the signal and the hook ready at once); the
+	// second comes after it has.
+	refused := func(p *copilotProbe, reason string) {
+		t.Helper()
+		p.hook("onUserPromptSubmitted", map[string]any{"prompt": "<system_notification>"})
+		p.expect("hooked")
+		p.hook("onUserPromptSubmitted", map[string]any{"prompt": "<system_notification>"})
+		if hooked := p.expect("hooked"); hooked.Output["decision"] != "block" || hooked.Output["reason"] != reason {
+			t.Fatalf("the settle's prompt after SIGTERM: answered %v, want it blocked: %s", hooked.Output, reason)
+		}
+	}
 	spent := startCopilotProbe(t, copilotExtensionSettings{Cap: 1})
 	spent.expect("joined")
 	spent.expectArmed()
@@ -582,22 +614,34 @@ func TestASpentCopilotExtensionOutlivesCopilotsTeardown(t *testing.T) {
 	spent.expect("abort")
 	spent.expect("hooked")
 	spent.terminate()
-	// TWICE: the first answer shows the process outlived SIGTERM's delivery,
-	// which kills before any later read where nothing handles it; the second
-	// comes after the handler has run.
-	for range 2 {
-		spent.hook("onUserPromptSubmitted", map[string]any{"prompt": "<system_notification>"})
-		if hooked := spent.expect("hooked"); hooked.Output["decision"] != "block" {
-			t.Fatalf("the settle's prompt after SIGTERM: answered %v, want it blocked", hooked.Output)
+	refused(spent, copilotSpentMessage)
+
+	mark := filepath.Join(t.TempDir(), "copilot-ending")
+	if err := os.WriteFile(mark, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ended := startCopilotProbe(t, copilotExtensionSettings{Cap: 10, Ending: mark, GraceMs: 500})
+	ended.expect("joined")
+	ended.expectArmed()
+	ended.event("assistant.turn_start", "", nil)
+	ended.terminate()
+	refused(ended, "crewlet: this run was ended")
+	ended.expectGone()
+
+	// A GRACE PAST THE LIVENESS BOUND, so only an exit at SIGTERM ends it in time.
+	for name, settings := range map[string]copilotExtensionSettings{
+		"no mark":         {Cap: 10, Ending: filepath.Join(t.TempDir(), "copilot-ending"), GraceMs: 60_000},
+		"no mark written": {Cap: 10, GraceMs: 60_000},
+	} {
+		within := startCopilotProbe(t, settings)
+		within.expect("joined")
+		within.expectArmed()
+		within.event("assistant.turn_start", "", nil)
+		within.terminate()
+		if !within.gone() {
+			t.Fatalf("%s: the extension of a run within its cap outlived SIGTERM", name)
 		}
 	}
-
-	within := startCopilotProbe(t, copilotExtensionSettings{Cap: 2})
-	within.expect("joined")
-	within.expectArmed()
-	within.event("assistant.turn_start", "", nil)
-	within.terminate()
-	within.expectGone()
 }
 
 // A refusal of the route ends the extension's asking for the rest of the run.
