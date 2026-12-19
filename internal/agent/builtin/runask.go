@@ -206,8 +206,8 @@ func (t *AskAndWait) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	return tools.Result{Output: "Your question is recorded, and is put to a person once this run has ended, " +
 		"or at once while work you keep running with `" + FinishRunTool + "` holds it open. " +
 		"END YOUR TURN NOW: stop working and do not call `" + toolname.SubmitWork + "`. Their " +
-		"answer arrives as your next prompt in this session: while that work runs, as soon as they " +
-		"give it; otherwise on this machine or, if it is " +
+		"answer arrives as your next prompt in this session: while that work runs, within about half a " +
+		"minute of their giving it; otherwise on this machine or, if it is " +
 		"gone by then, on a fresh one from your branch; only where this session cannot be " +
 		"continued does a fresh run start from your branch with your question and their answer."}, nil
 }

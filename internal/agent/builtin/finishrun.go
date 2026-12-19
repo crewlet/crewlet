@@ -58,7 +58,7 @@ func (t *FinishRun) Description() string {
 		"` keeps the run open and gives you another turn once what you wait for finishes. While it is open your " +
 		"seat is busy with it, so keep it open only for a result this work needs. A question you asked " +
 		"with `" + AskAndWaitTool + "` is put to the person while it is open, and their answer gives you a " +
-		"turn as soon as it comes. Without a choice " +
+		"turn within about half a minute of their giving it. Without a choice " +
 		"you are asked; if you still make none, sub-agents are waited for and shells are stopped. With " +
 		"nothing left running, end your turn as usual and do not call this."
 }

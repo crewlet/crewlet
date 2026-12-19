@@ -185,11 +185,12 @@ func TestAnEndSaysWhy(t *testing.T) {
 
 // A RUN HELD OPEN THAT ASKED A PERSON PUTS THE QUESTION AT ONCE AND HOLDS ON
 // for what still runs, its agent heard from within a beat, the longest a box
-// goes without a report; it is ended for the question as its agent rests with
-// nothing running (ADR-0213).
+// goes without a report, and within [sandbox.HeldAnswerBeat] once the question
+// is put, so the answer is not left unread; it is ended for the question as its
+// agent rests with nothing running (ADR-0213).
 //
 // Mutations: put nothing until the run parks; end it for the question over
-// running work; hold on with nothing running.
+// running work; hold on with nothing running; wait a whole beat for the answer.
 func TestAQuestionIsPutAndARunHeldOpenHoldsOn(t *testing.T) {
 	t.Parallel()
 	store, job, report := heldRun(t)
@@ -215,6 +216,11 @@ func TestAQuestionIsPutAndARunHeldOpenHoldsOn(t *testing.T) {
 	}
 	if row, _, err := store.Get(t.Context(), "run-1"); err != nil || !row.JobHold().Put || !row.QuestionWaits() {
 		t.Errorf("the question is put: %v (%v), want it put while the run holds", row.JobHold().Put, err)
+	}
+	if word := report(working(0)); word.Do != sandbox.HoldWait ||
+		word.WaitSeconds != int(sandbox.HeldAnswerBeat/time.Second) {
+		t.Errorf("with its question put answered %+v, want it heard from within %v for the answer", word,
+			sandbox.HeldAnswerBeat)
 	}
 	rested := working(0)
 	rested.Work = nil

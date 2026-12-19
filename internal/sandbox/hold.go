@@ -370,7 +370,7 @@ func (h RunHold) Next(report HoldReport, check time.Duration, now coord.StoreNow
 	}
 	h.HeardAt = coord.StoredOn[coord.InRuns](now.Shown())
 	if report.Working {
-		return h, HoldAnswer{Do: HoldWait, Wait: check}
+		return h, h.paced(HoldAnswer{Do: HoldWait, Wait: check})
 	}
 	report.Work = keptWork(report.Work)
 	next, answer := h.decide(report, check, now)
@@ -383,7 +383,24 @@ func (h RunHold) Next(report HoldReport, check time.Duration, now coord.StoreNow
 		next.HeldFor, next.HeldForMore, next.HoldBy = nil, 0, ""
 		next.Ended = answer.Why
 	}
-	return next, answer
+	return next, next.paced(answer)
+}
+
+// HeldAnswerBeat is the longest a box waits between reports while its run's
+// question is put to a person and unanswered: their answer is said at the next
+// report, so this is how late it reaches the agent. THIRTY SECONDS, the live
+// views' own reconcile interval, at about ten writes of the row per five
+// minutes for each run that asks, where [HoldBeat] alone would leave a person's
+// answer up to five minutes unread.
+const HeldAnswerBeat = 30 * time.Second
+
+// paced is answer with its wait held to [HeldAnswerBeat] while the hold's put
+// question waits on its answer.
+func (h RunHold) paced(answer HoldAnswer) HoldAnswer {
+	if answer.Do != HoldStop && h.personAsked() && h.Put && h.Ended == "" {
+		answer.Wait = min(answer.Wait, HeldAnswerBeat)
+	}
+	return answer
 }
 
 // decide is [RunHold.Next] before an ended hold's shown state is cleared.
