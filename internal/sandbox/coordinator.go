@@ -2075,7 +2075,9 @@ func (c *Coordinator) collectClaimed(ctx context.Context, run PendingRun) (Pendi
 		// that succeeds, so the charge is recorded in a write of its own, landed
 		// before the turn resumes, or the passes' collection charges it again.
 		// The launch's record waits for that collection, which reads the
-		// whole job ([Coordinator.collectPasses]).
+		// whole job ([Coordinator.collectPasses]). A FALSE NEEDS NOTHING: the write
+		// is fenced by the claim's lease (a newer one is the error), and a row of
+		// another job, or one already charged as high, has nothing to take.
 		read := AnswerRead{Charge: run.Charge, Spend: spendOf(result)}
 		if _, err := c.pending.RecordAnswerRead(ctx, run.TurnID, run.LaunchID, fenceOf(run), read); err != nil {
 			return run, Result{}, false, c.collectFailed(ctx, run, storeSilent(ctx, err))
