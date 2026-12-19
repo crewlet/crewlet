@@ -164,6 +164,8 @@ func Run(t *testing.T, newStore func(t *testing.T) (sandbox.PendingStore, coord.
 		{"ARelaunchAndADeleteWaitForThePassesCollected", testARelaunchAndADeleteWaitForThePassesCollected},
 		{"AnEndingWaitsForItsPassesInFinishing", testAnEndingWaitsForItsPassesInFinishing},
 		{"OneCollectionClaimsAJobsPassesAtATime", testOneCollectionClaimsAJobsPassesAtATime},
+		{"AReleaseKeepsWhatItsCollectionCharged", testAReleaseKeepsWhatItsCollectionCharged},
+		{"ACompletionNeverTakesPassesAnEndingCollects", testACompletionNeverTakesPassesAnEndingCollects},
 		{"CollectPublishesThePhase", testCollectPublishesThePhase},
 		{"LiveLaunchSaysWhetherAJobIsRunning", testLiveLaunchSaysWhetherAJobIsRunning},
 		{"ParkingCarriesTheBranch", testParkingCarriesTheBranch},

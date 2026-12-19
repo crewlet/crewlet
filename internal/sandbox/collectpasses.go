@@ -149,15 +149,18 @@ func (c *Coordinator) collectPasses(ctx context.Context, run PendingRun, at pass
 	case !won:
 		return current, errPassesBusy
 	}
-	wrote := false
-	defer func() {
-		if !wrote {
-			c.releasePasses(ctx, claimed, collector.ID)
-		}
-	}()
 	run = claimed
 	p := *run.JobPasses()
 	collection := PassCollection{Launch: run.LaunchID, Over: p.Over, Why: p.Why, Collector: collector.ID}
+	wrote := false
+	defer func() {
+		// WHAT IT CHARGED AND PUBLISHED GOES BACK WITH THE CLAIM, so the next
+		// collection counts and publishes none of it again.
+		if !wrote {
+			c.releasePasses(ctx, run.TurnID, PassRelease{Launch: run.LaunchID, Collector: collector.ID,
+				Charge: collection.Charge, Published: collection.Published})
+		}
+	}()
 	if run.Ending != nil {
 		collection.Ending = run.Ending.ID
 	}
@@ -206,7 +209,9 @@ func (c *Coordinator) collectPasses(ctx context.Context, run PendingRun, at pass
 		wrote = true
 		return written, nil
 	}
-	// MOVED SINCE THE READ (an ending decided, another collection): what the
+	// THE CLAIM WAS LOST (a newer lease's collection took it): passes still
+	// running are that collection's, so this one is [errPassesBusy] and its
+	// caller neither keeps nor reclaims the box under it. Otherwise what the
 	// row holds now is what the caller goes on from, never this attempt's view.
 	readCtx, readDone = c.endingRead(ctx)
 	current, found, err = c.pending.Get(readCtx, run.TurnID)
@@ -219,18 +224,21 @@ func (c *Coordinator) collectPasses(ctx context.Context, run PendingRun, at pass
 		collected.Collected = true
 		run.Passes = &collected
 		return run, nil
+	case current.LaunchID == run.LaunchID && current.passesRunning():
+		return current, errPassesBusy
 	}
 	return current, nil
 }
 
-// releasePasses drops this coordinator's claim on run's passes, taken by a
-// collection that wrote nothing, past its context's end: a claim left stands
-// until this coordinator's next attempt, or the seat's next holder, takes it.
-func (c *Coordinator) releasePasses(ctx context.Context, run PendingRun, collector string) {
+// releasePasses drops this coordinator's claim on turnID's passes, taken by a
+// collection that recorded nothing, with what it charged and published, past
+// its context's end: a claim left stands until this coordinator's next attempt,
+// or the seat's next holder, takes it.
+func (c *Coordinator) releasePasses(ctx context.Context, turnID string, r PassRelease) {
 	callCtx, callDone := c.endingCall(context.WithoutCancel(ctx))
 	defer callDone()
-	if _, err := c.pending.ReleasePasses(callCtx, run.TurnID, run.LaunchID, collector); err != nil {
-		log.WarnContext(ctx, "sandbox_passes_claim_kept", "turn_id", run.TurnID, "launch_id", run.LaunchID,
+	if _, err := c.pending.ReleasePasses(callCtx, turnID, r); err != nil {
+		log.WarnContext(ctx, "sandbox_passes_claim_kept", "turn_id", turnID, "launch_id", r.Launch,
 			"error", err.Error(), "detail", "the claim on the passes' collection stands until this node's "+
 				"next attempt or the seat's next holder takes it")
 	}

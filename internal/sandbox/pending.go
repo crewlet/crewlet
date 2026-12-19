@@ -541,6 +541,20 @@ type PassCollection struct {
 	Collector string
 }
 
+// PassRelease is what a collection of a job's passes that recorded nothing
+// hands back with its claim ([PendingStore.ReleasePasses]).
+type PassRelease struct {
+	// Launch is the job whose passes were claimed ([PendingRun.LaunchID]).
+	Launch string
+	// Collector is the claim dropped ([PendingStore.ClaimPasses]).
+	Collector string
+	// Charge is what the collection's charges counted before it stopped
+	// ([PendingRun.Charge]), and Published whether it published the launch's
+	// record ([LaunchRecord.Published]).
+	Charge    ChargedMark
+	Published bool
+}
+
 // announces reports whether a run's decided ending makes an announcement: a
 // loss names its reason, and a stop names who stopped it.
 func (r PendingRun) announces() bool {
@@ -2460,10 +2474,14 @@ type PendingStore interface {
 	// FALSE IS NOT AN ERROR: another's collection, collected, or another job's.
 	ClaimPasses(ctx context.Context, turnID, launch string, collector PassCollector) (PendingRun, bool, error)
 
-	// ReleasePasses drops collector's claim on job launch's passes, made by a
-	// collection that wrote nothing ([PendingStore.ClaimPasses]). FALSE IS NOT
-	// AN ERROR: no such claim.
-	ReleasePasses(ctx context.Context, turnID, launch, collector string) (bool, error)
+	// ReleasePasses drops r.Collector's claim on job r.Launch's passes, made by
+	// a collection that recorded nothing ([PendingStore.ClaimPasses]), and
+	// keeps what it did before it stopped: the charge RAISED, NEVER LOWERED
+	// ([ChargedMark]), and the launch's record published. Those land whoever
+	// holds the claim now, as the counters moved either way, so no later
+	// collection charges or publishes them again. FALSE IS NOT AN ERROR:
+	// another job's, or nothing to drop or keep.
+	ReleasePasses(ctx context.Context, turnID string, r PassRelease) (bool, error)
 
 	// CollectPasses records that the collection at OVER read job c.Launch's box
 	// ([RunPasses.Collected]) and what its passes' spend left charged and whether

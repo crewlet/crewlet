@@ -21,6 +21,8 @@
   - `internal/sandbox.TestAJobInItsPassesIsHeldToItsTurnCap`
   - `internal/sandbox.TestTwoNodesCollectingOneJobsPassesChargeAndPublishThemOnce`
   - `internal/sandbox.TestThePassesPollWritesTheirVerdictThenAnnouncesIt`
+  - `internal/sandbox.TestAPassesCollectionWhoseRecordFailsHandsItsChargeBack`
+  - `internal/sandbox.TestACollectionWhoseClaimWasTakenOverIsBusyAndHandsItsChargeBack`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -56,13 +58,16 @@ on the capture tick, collects them once they hold a verdict or pass their bound
 that bound, the job-end budget and the host grace, and opens again. It occupies
 the seat's control loop as a resumed turn's run does; only the turn's deadline
 fails it. A charge or record the frame made lands whatever ending was decided
-under it, so nothing is charged or published twice.
+under it, so the ending charges and publishes none of it again.
 
 **One collection at a time.** Every collection of the passes claims them on
 the row before it reads the box, under the seat's lease, and writes its charge
 and record only under that claim. Another collection, on this node or another,
 finds them busy and is retried; the seat's next holder takes a claim over as it
-takes a claimed run.
+takes a claimed run. A collection that records nothing hands back what it
+charged and published with its claim. So the job is charged and published
+once, but for a holder whose lease lapses mid-read, whose charge the next
+holder makes again, as it does an answer read's (#2872).
 
 **The cap holds the passes.** Their requests are the job's, so the turn cap's
 watch counts a job in its passes as it counts a working one, and cuts them past

@@ -714,3 +714,113 @@ func (s *answerReadFails) RecordAnswerRead(ctx context.Context, turnID, launch s
 	}
 	return s.PendingStore.RecordAnswerRead(ctx, turnID, launch, fence, read)
 }
+
+// A PASSES COLLECTION WHOSE RECORD FAILS HANDS ITS CHARGE BACK WITH ITS CLAIM
+// (ADR-0214): the read charged the passes past the answer and published the
+// launch's record, and the claim's release carries both, so the next
+// collection charges and publishes nothing again.
+//
+// Mutation: release the claim without its charge and record, and the passes
+// are charged twice and the launch published twice.
+func TestAPassesCollectionWhoseRecordFailsHandsItsChargeBack(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	rig := newCoordRig(t)
+	run := answeredAndFinishing(t, rig, Result{Success: true, Text: "fixed it", InputTokens: 100, OutputTokens: 10})
+	failing := &collectPassesFails{PendingStore: rig.pending}
+	failing.fails.Store(true)
+	rig.coordinator.pending = failing
+	if won, err := rig.pending.EndPasses(ctx, "t1", run.LaunchID, PassDone, ""); err != nil || !won {
+		t.Fatalf("EndPasses = %v, %v", won, err)
+	}
+	box := Result{Success: true, Text: "fixed it", InputTokens: 150, OutputTokens: 20}
+	over := types.ExecutorPassesOver{Agent: run.AgentID, AgentHandle: run.AgentHandle, TurnID: "t1",
+		LaunchID: run.LaunchID, Over: string(PassDone)}
+	rig.runner.Finish(box)
+	_ = rig.coordinator.OnPassesOver(ctx, over, nil)
+	got := rig.get("t1")
+	if got.Charge.Company != 170 || !got.Launch.Published || got.JobPasses().Collector != nil ||
+		got.JobPasses().Collected {
+		t.Fatalf("the failed record left charge %+v, published %v, passes %+v; want the job's 170 and its "+
+			"record kept, the claim dropped and the passes uncollected", got.Charge, got.Launch.Published,
+			got.JobPasses())
+	}
+	failing.fails.Store(false)
+	rig.runner.Finish(box)
+	if err := rig.coordinator.OnPassesOver(ctx, over, nil); err != nil {
+		t.Fatalf("the next collection: %v", err)
+	}
+	if total, recs := rig.accountant.total(), rig.collected(); total != 170 || len(recs) != 1 {
+		t.Fatalf("the job was charged %d in all and published %d times, want its 170 once and one record",
+			total, len(recs))
+	}
+}
+
+// collectPassesFails is a store whose record of a passes collection fails
+// while fails holds.
+type collectPassesFails struct {
+	PendingStore
+	fails atomic.Bool
+}
+
+func (s *collectPassesFails) CollectPasses(ctx context.Context, turnID string, c PassCollection,
+) (PendingRun, bool, error) {
+	if s.fails.Load() {
+		return PendingRun{}, false, errors.New("the store did not answer")
+	}
+	return s.PendingStore.CollectPasses(ctx, turnID, c)
+}
+
+// A COLLECTION WHOSE CLAIM A NEWER LEASE TOOK OVER IS BUSY (ADR-0214): the
+// passes are the new holder's to collect, so its caller neither keeps nor
+// reclaims the box under that read, and what it charged and published goes
+// back on the row for the new holder to count past.
+//
+// Mutation: go on from the row as found after the lost write, and the caller
+// ends the box under the new holder's read; release without the charge, and
+// the new holder charges the passes again.
+func TestACollectionWhoseClaimWasTakenOverIsBusyAndHandsItsChargeBack(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	rig := newCoordRig(t)
+	run := inItsPasses(t, rig)
+	if _, won, err := rig.pending.ClaimForResume(ctx, "t1", CompletionTail(run.LaunchID), rigLease); err != nil || !won {
+		t.Fatalf("ClaimForResume = %v, %v", won, err)
+	}
+	if won, err := rig.pending.EndPasses(ctx, "t1", run.LaunchID, PassDone, ""); err != nil || !won {
+		t.Fatalf("EndPasses = %v, %v", won, err)
+	}
+	rig.runner.Finish(Result{Success: true, Text: "fixed it", InputTokens: 40, OutputTokens: 2})
+	rig.coordinator.pending = &claimTakenOver{PendingStore: rig.pending, t: t}
+
+	if _, err := rig.coordinator.collectPasses(ctx, rig.get("t1"), passesAt{}); !errors.Is(err, errPassesBusy) {
+		t.Fatalf("the collection whose claim was taken over = %v, want errPassesBusy", err)
+	}
+	got := rig.get("t1")
+	if p := got.JobPasses(); p == nil || p.Collected || p.Collector == nil || p.Collector.ID != "next-holder" {
+		t.Fatalf("the passes read %+v, want them uncollected under the new holder's claim", p)
+	}
+	if got.Charge.Company != 42 || !got.Launch.Published {
+		t.Fatalf("the row reads charge %+v, published %v; want the lost collection's 42 and record kept",
+			got.Charge, got.Launch.Published)
+	}
+}
+
+// claimTakenOver is a store whose first collection's write finds its claim
+// taken over by a newer lease, as the seat's next holder takes it.
+type claimTakenOver struct {
+	PendingStore
+	t    *testing.T
+	once sync.Once
+}
+
+func (s *claimTakenOver) CollectPasses(ctx context.Context, turnID string, c PassCollection,
+) (PendingRun, bool, error) {
+	s.once.Do(func() {
+		next := PassCollector{ID: "next-holder", Owner: rigLease.Owner, Epoch: rigLease.Epoch + 1}
+		if _, won, err := s.PendingStore.ClaimPasses(ctx, turnID, c.Launch, next); err != nil || !won {
+			s.t.Errorf("the newer lease's claim = %v, %v", won, err)
+		}
+	})
+	return s.PendingStore.CollectPasses(ctx, turnID, c)
+}

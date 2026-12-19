@@ -1875,11 +1875,11 @@ func (s *refusingStore) ClaimPasses(ctx context.Context, turnID, launch string, 
 	return s.inner.ClaimPasses(ctx, turnID, launch, collector)
 }
 
-func (s *refusingStore) ReleasePasses(ctx context.Context, turnID, launch, collector string) (bool, error) {
+func (s *refusingStore) ReleasePasses(ctx context.Context, turnID string, r PassRelease) (bool, error) {
 	if s.called("ReleasePasses") {
 		return false, errRefusedCall
 	}
-	return s.inner.ReleasePasses(ctx, turnID, launch, collector)
+	return s.inner.ReleasePasses(ctx, turnID, r)
 }
 
 func (s *refusingStore) CollectPasses(ctx context.Context, turnID string, c PassCollection) (PendingRun, bool, error) {

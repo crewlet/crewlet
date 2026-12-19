@@ -1927,17 +1927,26 @@ func (s *CoordStore) ClaimPasses(ctx context.Context, turnID, launch string, col
 	})
 }
 
-// ReleasePasses drops a collection's claim on a job's passes. See the contract
-// on [PendingStore].
-func (s *CoordStore) ReleasePasses(ctx context.Context, turnID, launch, collector string) (bool, error) {
+// ReleasePasses drops a collection's claim on a job's passes, keeping what it
+// charged and published. See the contract on [PendingStore].
+func (s *CoordStore) ReleasePasses(ctx context.Context, turnID string, r PassRelease) (bool, error) {
 	_, won, err := s.mutateAny(ctx, turnID, func(run *PendingRun) bool {
 		p := run.JobPasses()
-		if run.LaunchID != launch || p == nil || p.Collector == nil || p.Collector.ID != collector {
+		if run.LaunchID != r.Launch || p == nil {
 			return false
 		}
-		next := *p
-		next.Collector = nil
-		run.Passes = &next
+		raised := run.Charge.raised(r.Charge)
+		published := run.Launch.Published || r.Published
+		drop := p.Collector != nil && p.Collector.ID == r.Collector
+		if !drop && published == run.Launch.Published && reflect.DeepEqual(raised, run.Charge) {
+			return false
+		}
+		run.Charge, run.Launch.Published = raised, published
+		if drop {
+			next := *p
+			next.Collector = nil
+			run.Passes = &next
+		}
 		return true
 	})
 	return won, err
