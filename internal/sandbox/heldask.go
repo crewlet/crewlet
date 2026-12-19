@@ -242,6 +242,12 @@ func (r *PendingRun) takeGivenAnswer(at time.Time) {
 // the run finishes rather than resuming with it again. A claim that no longer
 // stands is the error: the completion is retried, never parked on an answer
 // its agent had.
+//
+// THE PERSON'S ANSWERED DECISION IS ANNOUNCED AGAIN here, under its record's
+// identity ([heldAnswerRecord]), so it is one row with the announcement at its
+// record, which a node dying after the record or a failed publish would lose.
+// Only by the person its opened seal names: a node holding no key leaves it to
+// the announcement at the record.
 func (c *Coordinator) heldAnswerTaken(ctx context.Context, run PendingRun, fence Fence) (PendingRun, error) {
 	won, err := c.pending.TakeHeldAnswer(ctx, run.TurnID, run.LaunchID, fence)
 	switch {
@@ -250,6 +256,9 @@ func (c *Coordinator) heldAnswerTaken(ctx context.Context, run PendingRun, fence
 	case !won:
 		return run, fmt.Errorf("sandbox: recording the answer run %s's agent was given: the claim collecting "+
 			"it no longer holds the run", run.TurnID)
+	}
+	if words, err := c.answers.Open(run); err == nil {
+		c.announceAnsweredAs(ctx, run, run.Answer.Via, types.AnswerResumed, words.answerer(), heldAnswerRecord(run))
 	}
 	run.takeGivenAnswer(c.now().UTC())
 	return run, nil

@@ -510,3 +510,56 @@ func TestAHeldAnswerIsAnnouncedAtItsRecordAndOwesNoResume(t *testing.T) {
 		})
 	}
 }
+
+// A HELD ANSWER ITS AGENT TOOK IS ANNOUNCED AGAIN AT ITS COLLECTION, under the
+// identity of its record, so the person's answered decision is on the record
+// even where the announcement at the record did not land, and one row where it
+// did.
+//
+// Mutations: announce nothing at the collection; announce it under a fresh id
+// or instant.
+func TestAHeldAnswerTakenIsAnnouncedAgainAtItsCollection(t *testing.T) {
+	t.Parallel()
+	for _, lost := range []bool{true, false} {
+		t.Run(map[bool]string{true: "its record's announcement lost", false: "announced at its record"}[lost],
+			func(t *testing.T) {
+				t.Parallel()
+				rig := heldAsking(t)
+				launch := rig.get("t1").LaunchID
+				if err := rig.coordinator.PutHeld(t.Context(), "t1", launch); err != nil {
+					t.Fatalf("PutHeld: %v", err)
+				}
+				if lost {
+					rig.failPublishes(errors.New("the broker is away"))
+				}
+				if d, err := rig.coordinator.TryResumeFromAnswer(t.Context(), "swe",
+					chatReply(answerOnTheDM, "use main", nil)); err != nil || d != AnswerConsumed {
+					t.Fatalf("the reply = %q, %v", d, err)
+				}
+				rig.failPublishes(nil)
+				want := heldAnswerRecord(rig.get("t1"))
+				said := rig.stepped(atRest(1, subWork)).Said
+				rig.runner.Tries = func() (HoldTries, error) { return HoldTries{Given: said}, nil }
+				rig.runner.PollFunc = nil
+				rig.runner.Finish(Result{Text: "surveyed", Success: true})
+				payload, ev := rig.completion("t1")
+				if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err != nil {
+					t.Fatalf("OnCompleted: %v", err)
+				}
+				rig.fireRetries()
+				got := rig.answeredEvents()
+				if len(got) == 0 {
+					t.Fatal("the answer its agent took was never announced")
+				}
+				for _, e := range got {
+					if e.ID != want.id || !e.Timestamp.Equal(want.at) {
+						t.Errorf("announced %v at %v, want the record's %v at %v", e.ID, e.Timestamp, want.id, want.at)
+					}
+				}
+				if want := map[bool]int{true: 1, false: 2}[lost]; len(got) != want {
+					t.Errorf("published %d announcements, want %d (at its record, and again at its collection)",
+						len(got), want)
+				}
+			})
+	}
+}
