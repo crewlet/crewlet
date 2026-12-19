@@ -1,0 +1,215 @@
+package sandbox
+
+import (
+	"errors"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/events/types"
+)
+
+// heldAsking is a rig whose run t1 is held for a sub-agent and has asked a
+// person, the question not yet put, its agent asked about the sub-agent as
+// note 1, not yet taken.
+func heldAsking(t *testing.T) *coordRig {
+	t.Helper()
+	rig := newCoordRig(t)
+	rig.launch("t1")
+	rig.coordinator.countRun("swe", StatusRunning)
+	state := JobRunning
+	rig.polls(&state)
+	rig.reports("t1", atRest(0, subWork))
+	rig.ask("t1", whichBranch())
+	return rig
+}
+
+// stepped has t1's box say report, as its hold route does, and is the hold's word.
+func (r *coordRig) stepped(report HoldReport) HoldAnswer {
+	r.t.Helper()
+	var said HoldAnswer
+	_, live, err := r.pending.StepHold(r.t.Context(), "t1", r.get("t1").LaunchID,
+		func(h RunHold, now coord.StoreNow[coord.InRuns]) RunHold {
+			h, said = h.Next(report, testCheck, now)
+			return h
+		})
+	if err != nil || !live {
+		r.t.Fatalf("the report = %v, %v", live, err)
+	}
+	return said
+}
+
+// heldQuestions is every announcement of a question asked while its run was held.
+func (r *coordRig) heldQuestions() []*events.Event {
+	r.queue.mu.Lock()
+	defer r.queue.mu.Unlock()
+	var held []*events.Event
+	for _, p := range r.queue.published {
+		if ask, ok := p.event.Data.(*types.ExecutorAsked); ok && ask.Held {
+			held = append(held, p.event)
+		}
+	}
+	return held
+}
+
+// A HELD RUN'S QUESTION IS PUT ONCE, ACROSS A FAILED PUBLISH: the claim outlives
+// the failure, the next report's put finishes it under the job's own event id,
+// which the broker collapses with any earlier copy, and every put after finds
+// it put. The run is announced held, not paused, and goes on running.
+//
+// Mutations: give up a claim whose publish failed; publish under a fresh id;
+// publish on a put already made; park the run on its put.
+func TestAHeldRunsQuestionIsPutOnceAcrossAFailedPublish(t *testing.T) {
+	t.Parallel()
+	rig := heldAsking(t)
+	launch := rig.get("t1").LaunchID
+	rig.failPublishes(errors.New("the broker is away"))
+	if err := rig.coordinator.PutHeld(t.Context(), "t1", launch); err == nil {
+		t.Fatal("a put whose publish failed said nothing")
+	}
+	rig.failPublishes(nil)
+	for range 2 {
+		if err := rig.coordinator.PutHeld(t.Context(), "t1", launch); err != nil {
+			t.Fatalf("PutHeld: %v", err)
+		}
+	}
+	held := rig.heldQuestions()
+	if len(held) != 1 || held[0].Data.(*types.ExecutorAsked).Question != whichBranch().Question {
+		t.Fatalf("put %d questions, want the question once", len(held))
+	}
+	if held[0].ID != heldPutEventID("t1", launch) {
+		t.Errorf("the put was published as %v, want the job's own id %v", held[0].ID, heldPutEventID("t1", launch))
+	}
+	if got := rig.get("t1"); got.Status != StatusRunning || !got.JobHold().Put || !got.QuestionWaits() {
+		t.Errorf("the put left the run %q, put %v; want it running with its question waiting", got.Status,
+			got.JobHold().Put)
+	}
+}
+
+// AN ANSWER TO A HELD RUN IS ITS AGENT'S NEXT TURN, NEVER A RESUME: recorded
+// with the run running, spending the reply, and said by the hold once its box
+// rests, under a number of its own, said again while the box reports an older
+// one (a restart between the say and the take), and taken once the box reports
+// it, which closes the question.
+//
+// Mutations: resume the run on it; never say it, or say it under a new number
+// each time; close the question at the record.
+func TestAnAnswerToAHeldRunIsItsAgentsNextTurn(t *testing.T) {
+	t.Parallel()
+	rig := heldAsking(t)
+	launch := rig.get("t1").LaunchID
+	if err := rig.coordinator.PutHeld(t.Context(), "t1", launch); err != nil {
+		t.Fatalf("PutHeld: %v", err)
+	}
+	if d, err := rig.coordinator.TryResumeFromAnswer(t.Context(), "swe", chatReply(answerOnTheDM, "use main", nil)); err != nil ||
+		d != AnswerConsumed {
+		t.Fatalf("the reply = %q, %v, want it the held run's answer", d, err)
+	}
+	if got := rig.get("t1"); got.Status != StatusRunning || !got.JobHold().Answered || got.Question == "" ||
+		len(rig.resumer.calls()) != 0 {
+		t.Fatalf("the answer left the run %q, answered %v, question %q, resumed %d times; want it running with "+
+			"the answer to say", got.Status, got.JobHold().Answered, got.Question, len(rig.resumer.calls()))
+	}
+	if first := rig.stepped(atRest(0, subWork)); first.Why != WhyUnchosen {
+		t.Fatalf("with the earlier note untaken the hold answered %+v, want that note again first", first)
+	}
+	said := rig.stepped(atRest(1, subWork))
+	if said.Do != HoldSay || said.Why != WhyAnswered || said.Said != 2 {
+		t.Fatalf("at rest the hold answered %+v, want the answer said as note 2", said)
+	}
+	if again := rig.stepped(atRest(said.Said-1, subWork)); again.Do != HoldSay || again.Why != WhyAnswered ||
+		again.Said != said.Said {
+		t.Errorf("a box reporting an older note was answered %+v, want the answer again as note %d", again, said.Said)
+	}
+	rig.stepped(atRest(said.Said, subWork))
+	if got := rig.get("t1"); got.Question != "" || got.Answer == nil || !got.Answer.Taken() || got.QuestionWaits() {
+		t.Errorf("the answer taken left question %q, answer %+v; want the question closed", got.Question, got.Answer)
+	}
+}
+
+// A HELD RUN THAT ENDS WITH ITS ANSWER RECORDED IS RESUMED ONCE, AND WITH THE
+// ANSWER ONLY WHERE ITS AGENT NEVER HAD IT: never both a note and a resume
+// carrying it. What says it had it is the box's record of the notes its agent
+// was given, read as the job is collected, or the run's own stream; an answer
+// never said, or said and never given, resumes the run with it.
+//
+// Mutations: resume with an answer the box records given; finish a run whose
+// answer it never had; resume twice.
+func TestAHeldRunsAnswerIsResumedOnlyWhereItsAgentNeverHadIt(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name          string
+		say           bool
+		given, stream int
+		resumed       bool
+	}{
+		{"never said", false, 0, 0, true},
+		{"said and never given", true, 0, 0, true},
+		{"given, as the box recorded", true, 1, 0, false},
+		{"given, as the run's stream said", true, 0, 1, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			rig := heldAsking(t)
+			launch := rig.get("t1").LaunchID
+			if err := rig.coordinator.PutHeld(t.Context(), "t1", launch); err != nil {
+				t.Fatalf("PutHeld: %v", err)
+			}
+			if d, err := rig.coordinator.TryResumeFromAnswer(t.Context(), "swe",
+				chatReply(answerOnTheDM, "use main", nil)); err != nil || d != AnswerConsumed {
+				t.Fatalf("the reply = %q, %v", d, err)
+			}
+			said := 0
+			if c.say {
+				said = rig.stepped(atRest(1, subWork)).Said
+			}
+			given := func(n int) int {
+				if n > 0 {
+					return said
+				}
+				return 0
+			}
+			rig.runner.Tries = func() (HoldTries, error) { return HoldTries{Given: given(c.given)}, nil }
+			rig.runner.PollFunc = nil
+			rig.runner.Finish(Result{Text: "surveyed", Success: true, HoldSaid: given(c.stream)})
+			payload, ev := rig.completion("t1")
+			if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err != nil {
+				t.Fatalf("OnCompleted: %v", err)
+			}
+			rig.fireRetries()
+			calls := rig.resumer.calls()
+			if len(calls) != 1 {
+				t.Fatalf("resumed %d times, want once", len(calls))
+			}
+			if answered := askedOf(calls[0]).Answer == "use main"; answered != c.resumed {
+				t.Errorf("the run was resumed %+v, want the answer carried: %v", askedOf(calls[0]), c.resumed)
+			}
+		})
+	}
+}
+
+// A HELD RUN THAT ASKED IS NOT ENDED FOR ITS QUESTION ONCE THE QUESTION IS PUT:
+// the person has it, and the run goes on for its work, parked by the hold once
+// nothing runs. Nor is its box read for when it rested, which decides nothing.
+//
+// Mutations: end it for the question whatever was put; read the box for it.
+func TestAHeldRunWhoseQuestionWasPutIsNotEndedForIt(t *testing.T) {
+	t.Parallel()
+	rig := heldAsking(t)
+	if err := rig.coordinator.PutHeld(t.Context(), "t1", rig.get("t1").LaunchID); err != nil {
+		t.Fatalf("PutHeld: %v", err)
+	}
+	rig.runner.HoldAsks = true
+	var reads atomic.Int32
+	rig.runner.Tries = func() (HoldTries, error) {
+		reads.Add(1)
+		return HoldTries{Last: new(time.Second), TurnedAway: new(time.Second), Answered: 503, Rested: new(time.Second)}, nil
+	}
+	rig.now = rig.now.Add(time.Minute)
+	if fired := rig.tick(); fired != 0 || rig.get("t1").Launch.EndedHeld != "" || reads.Load() != 0 {
+		t.Errorf("fired %d, recorded %q, read the box %d times; want the run held on, its box unread", fired,
+			rig.get("t1").Launch.EndedHeld, reads.Load())
+	}
+}

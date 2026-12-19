@@ -8,12 +8,14 @@
   - `internal/sandbox.TestAnAgentsOwnWaitNeverPutsTheCheckOff`
   - `internal/sandbox.TestAnAgentThatCannotAnswerIsNotAsked`
   - `internal/sandbox.TestARunWhoseBoxStopsReportingIsEnded`
-  - `internal/sandbox.TestAQuestionEndsTheHold`
+  - `internal/sandbox.TestAPersonsQuestionKeepsTheHold`
   - `internal/sandbox.TestAHeldRunThatAskedAPersonEndsOnceItsBoxRestsSince`
   - `internal/api/mcpbridge.TestAHoldThatCannotBeAnsweredIsAskedAgain`
   - `internal/api/mcpbridge.TestTheChoiceIsListedOnlyToARunThatIsAsked`
   - `internal/engine.TestAHoldIsCheckedAsTheSeatSays`
   - `internal/config.TestAHeldRunIsAlwaysChecked`
+  - `internal/sandbox.TestAHeldRunsQuestionIsPutOnceAcrossAFailedPublish`
+  - `internal/sandbox.TestAHeldRunsAnswerIsResumedOnlyWhereItsAgentNeverHadIt`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -43,14 +45,21 @@ item and a schedule each start the seat's next turn already, so an agent that
 wants one sets it and ends its run. A third value would be a second way to
 write the same record.
 
-**A question to a person ends the hold.** It reaches them only once the run has
-ended and parked, so held on, they would wait for the work instead of it. The
-work is lost, as `ask_and_wait` says before the agent asks. A report the engine
-turns away holds the question no longer: once the box has tried to report at
-rest since it was asked, the node that launched the run ends it, and it parks
-as if the box had been told to end. A run that stopped
-for its own call or another run keeps nobody waiting and had no warning: its
-sub-agents get one check interval.
+**A question to a person keeps the hold.** It is put to them at once, once
+across engines (a claim, a publish keyed by the job, a mark), and the run holds
+on for its work; with nothing left running it parks on the question as an
+unheld run does. Their answer, recorded in one write that finds the run held or
+parked, is the agent's next note. A run that ends before its box records that
+note given is resumed with the answer instead, so the agent has it once, never
+twice. The question stays on the record until the box takes the answer, so a
+run that parks first still waits on it.
+
+**A question only the run's end puts ends the hold**: a held call, or a
+person's question no landed report put. A report the engine turns away holds
+it no longer: once the box has tried to report at rest since it was asked, the
+node that launched the run ends it, and it parks as if the box had been told to
+end. A run that stopped for its own call or another run keeps nobody waiting
+and had no warning: its sub-agents get one check interval.
 
 ## Why the engine answers, and not the box
 
@@ -87,4 +96,5 @@ held for everything.
   resting agent and end its harness cleanly. Until then its run ends as its own
   script and its harness have it, which wait for sub-agents to differing
   degrees, and `finish_run` is not listed to it.
-- A held seat is busy: its next message waits or reaches the run as a note.
+- A held seat is busy: its next message waits or reaches the run as a note, and
+  a reply answering the question it put is the run's answer, not a message.

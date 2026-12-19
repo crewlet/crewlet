@@ -86,9 +86,11 @@ func (t *AskAndWait) Description() string {
 		"the person answers with one press, the one you `recommended` and your " +
 		"`rationale`, never options written into the context: a question you would " +
 		"ask in words still has answers you expect, and the person can always answer " +
-		"in their own words instead. Asking ends this run, whoever in it asks: " +
-		"once its main agent ends its turn, every sub-agent and shell still running is stopped, " +
-		"so finish or wait for any whose work is needed before you ask. After it is recorded, " +
+		"in their own words instead. Asking ends this run, whoever in it asks, once its main agent " +
+		"ends its turn: every sub-agent and shell still running is stopped, so finish or wait for any " +
+		"whose work is needed before you ask, unless you keep it running with `" + FinishRunTool + "`, " +
+		"where you have it. Then the question is put to them at once, and the run ends when that work " +
+		"does, or goes on with their answer if it comes first. After it is recorded, " +
 		"END YOUR TURN at once: do not call " +
 		"`" + toolname.SubmitWork + "`. Their answer arrives as your next prompt in this session, " +
 		"on this machine or, if it is gone by then, on a fresh one from your branch; only " +
@@ -197,9 +199,11 @@ func (t *AskAndWait) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		return refused(tools.RefusalNotRunning, "This run is no longer running, so "+
 			"nothing can wait on a question here. End your turn."), nil
 	}
-	return tools.Result{Output: "Your question is recorded, and is put to a person once this run has ended. " +
+	return tools.Result{Output: "Your question is recorded, and is put to a person once this run has ended, " +
+		"or at once while work you keep running with `" + FinishRunTool + "` holds it open. " +
 		"END YOUR TURN NOW: stop working and do not call `" + toolname.SubmitWork + "`. Their " +
-		"answer arrives as your next prompt in this session, on this machine or, if it is " +
+		"answer arrives as your next prompt in this session: while that work runs, as soon as they " +
+		"give it; otherwise on this machine or, if it is " +
 		"gone by then, on a fresh one from your branch; only where this session cannot be " +
 		"continued does a fresh run start from your branch with your question and their answer."}, nil
 }
@@ -349,6 +353,13 @@ func (g *submitGate) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 					" to leave its seat, so this run is parked and takes no submission. END YOUR TURN "+
 					"NOW: how that run went arrives as your next prompt, and you submit your work once "+
 					"you have finished it."), nil
+			case found && run.AskedBy(launch) && run.AwaitsHeldAnswer(launch):
+				// PUT WHILE THE RUN HOLDS (ADR-0213): not parked yet, and the
+				// answer still comes before the work is done.
+				return refused(tools.RefusalNotRunning, "You asked a person a question in this run, and it "+
+					"is with them while the work you kept the run open for goes on, so it takes no submission "+
+					"yet. END YOUR TURN NOW: their answer arrives as your next prompt, and you submit your "+
+					"work once you have finished it."), nil
 			case found && run.AskedBy(launch):
 				return refused(tools.RefusalNotRunning, "You asked a person a question in "+
 					"this run, so it is parked on their answer and takes no submission. "+

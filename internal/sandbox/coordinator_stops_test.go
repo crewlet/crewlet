@@ -1250,6 +1250,22 @@ func (s *refusingStore) RecordAsk(ctx context.Context, turnID, launch string, as
 	return s.inner.RecordAsk(ctx, turnID, launch, ask)
 }
 
+func (s *refusingStore) ClaimPut(ctx context.Context, turnID, launch string) (HeldPut, error) {
+	if s.called("ClaimPut") {
+		return "", errRefusedCall
+	}
+	return s.inner.ClaimPut(ctx, turnID, launch)
+}
+
+func (s *refusingStore) MarkPut(ctx context.Context, turnID, launch string, answerers Audience,
+	askedAt time.Time,
+) (bool, error) {
+	if s.called("MarkPut") {
+		return false, errRefusedCall
+	}
+	return s.inner.MarkPut(ctx, turnID, launch, answerers, askedAt)
+}
+
 func (s *refusingStore) ListActive(ctx context.Context) ([]PendingRun, error) {
 	if s.called("ListActive") {
 		return nil, errRefusedCall
@@ -1373,6 +1389,13 @@ func (s *refusingStore) TakeAnswer(ctx context.Context, turnID, launch string, f
 		return false, errRefusedCall
 	}
 	return s.inner.TakeAnswer(ctx, turnID, launch, fence)
+}
+
+func (s *refusingStore) TakeHeldAnswer(ctx context.Context, turnID, launch string, fence Fence) (bool, error) {
+	if s.called("TakeHeldAnswer") {
+		return false, errRefusedCall
+	}
+	return s.inner.TakeHeldAnswer(ctx, turnID, launch, fence)
 }
 
 func (s *refusingStore) ClaimWaitOver(ctx context.Context, turnID, launch string, fence Fence,

@@ -1,0 +1,266 @@
+package sandbox
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/queue/topics"
+)
+
+// A PERSON'S QUESTION ASKED WHILE THE RUN IS HELD is put at once, its answer
+// the running job's next turn (ADR-0213). PUT ONCE, ACROSS ENGINES: a claim
+// ([PendingStore.ClaimPut]), a publish keyed by the job, a mark
+// ([PendingStore.MarkPut]); one engine stopping between them leaves the claim
+// to whichever hears the box next, whose publish the key makes the same one.
+// ANSWERED IN ONE WRITE ([PendingStore.RecordAnswer]), whose status decides
+// between the held job and the parked run, so no answer is both; its words
+// are sealed in [PendingRun.Answer] alone. The hold says it ([WhyAnswered]);
+// a run that ends before its agent was given it is resumed on it
+// ([PendingRun.HeldAnswerUntaken]), and one whose agent was is not
+// ([PendingStore.TakeHeldAnswer]).
+
+// HeldPut is what a claim found of a held job's question.
+type HeldPut string
+
+// What [PendingStore.ClaimPut] found.
+const (
+	// HeldPutClaimed: the question is this caller's to put, or was claimed
+	// and never put, which any engine finishes.
+	HeldPutClaimed HeldPut = "claimed"
+	// HeldPutDone: it was put already.
+	HeldPutDone HeldPut = "put"
+	// HeldPutNone: the row holds no such job running with a person's question
+	// unanswered, so there is nothing to put.
+	HeldPutNone HeldPut = "none"
+)
+
+// heldAskOpen reports whether run's job launch is running with a person's
+// question unanswered, its hold not ended: what a put and a held answer need.
+func heldAskOpen(run *PendingRun, launch string) bool {
+	h := run.JobHold()
+	return launch != "" && run.LaunchID == launch &&
+		(run.Status == StatusLaunching || run.Status == StatusRunning) &&
+		h.personAsked() && h.Ended == "" && run.Answer == nil
+}
+
+// ClaimPut claims putting job launch's question to its audience while the run
+// is held. See the contract on [PendingStore].
+func (s *CoordStore) ClaimPut(ctx context.Context, turnID, launch string) (HeldPut, error) {
+	now, err := s.RunsNow(ctx)
+	if err != nil {
+		return "", fmt.Errorf("sandbox: reading the clock run %s's question is put by: %w", turnID, err)
+	}
+	found := HeldPutNone
+	_, _, err = s.mutateLive(ctx, turnID, func(run *PendingRun) bool {
+		found = HeldPutNone
+		if !heldAskOpen(run, launch) {
+			return false
+		}
+		hold := run.JobHold()
+		if hold.Put {
+			found = HeldPutDone
+			return false
+		}
+		found = HeldPutClaimed
+		if !hold.PutAt.IsZero() {
+			return false
+		}
+		hold.PutAt = coord.StoredOn[coord.InRuns](now.Shown())
+		run.Hold = &hold
+		return true
+	})
+	if errors.Is(err, ErrRunEnding) {
+		return HeldPutNone, nil
+	}
+	return found, err
+}
+
+// MarkPut records job launch's question as put, to answerers, asked at
+// askedAt. See the contract on [PendingStore].
+func (s *CoordStore) MarkPut(ctx context.Context, turnID, launch string, answerers Audience, askedAt time.Time,
+) (bool, error) {
+	if askedAt.IsZero() {
+		return false, fmt.Errorf("sandbox: putting run %s's question with no instant it was asked at", turnID)
+	}
+	_, won, err := s.mutateLive(ctx, turnID, func(run *PendingRun) bool {
+		hold := run.JobHold()
+		if !heldAskOpen(run, launch) || hold.Put || hold.PutAt.IsZero() {
+			return false
+		}
+		// THE AUDIENCE A PARK WRITES, bounded as it bounds it ([CoordStore.MarkAwaiting]).
+		run.AudienceHandles = slices.Clone(answerers.Handles[:min(len(answerers.Handles), MaxAudienceHandles)])
+		run.AudienceFallback = answerers.Fallback
+		run.AskedAt = askedAt
+		hold.Put = true
+		run.Hold = &hold
+		return true
+	})
+	if errors.Is(err, ErrRunEnding) {
+		return false, nil
+	}
+	return won, err
+}
+
+// AwaitsHeldAnswer reports whether job launch is held with its question put
+// and open, so an answer is the job's ([PendingStore.RecordAnswer]).
+func (r PendingRun) AwaitsHeldAnswer(launch string) bool {
+	return heldAskOpen(&r, launch) && r.JobHold().Put && r.Ending == nil
+}
+
+// AnswerHeldReply is [Coordinator.TryResumeFromAnswer] for a delivery the
+// seat's held inbox holds while a run holds the seat: offered to a run held
+// with its question put alone, never to a parked one, which takes its answers
+// once the seat is free, as it always has.
+func (c *Coordinator) AnswerHeldReply(ctx context.Context, handle string, reply Reply) (AnswerDisposition, error) {
+	reply.heldOnly = true
+	return c.TryResumeFromAnswer(ctx, handle, reply)
+}
+
+// takeHeldAnswer closes the question of a run whose box took the answer it was
+// given while held ([RunHold.AnswerTaken]): the answer is spent at at, so no
+// ending hands the person's words back to the seat, and the run parks on
+// nothing.
+func (r *PendingRun) takeHeldAnswer(at time.Time) {
+	if !r.JobHold().AnswerTaken || r.Answer == nil || r.Answer.Taken() {
+		return
+	}
+	answer := *r.Answer
+	answer.TakenAt = at
+	r.Answer = &answer
+	r.Question, r.QuestionContext, r.Decision, r.Audience = "", "", nil, ""
+	r.WaitsFor, r.AudienceHandles, r.AudienceFallback = nil, nil, false
+}
+
+// TakeHeldAnswer records that the agent of the job a claim collects was given
+// the answer recorded while its run was held. See the contract on [PendingStore].
+func (s *CoordStore) TakeHeldAnswer(ctx context.Context, turnID, launch string, fence Fence) (bool, error) {
+	_, won, err := s.mutate(ctx, turnID, func(run *PendingRun) bool {
+		if run.Status != StatusResumed || run.LaunchID != launch || superseded(*run, fence) ||
+			!run.heldAnswerSaid() {
+			return false
+		}
+		run.takeGivenAnswer(s.clock())
+		return true
+	})
+	return won, err
+}
+
+// takeGivenAnswer marks run's held answer taken by its agent, and closes the
+// question it answered.
+func (r *PendingRun) takeGivenAnswer(at time.Time) {
+	hold := r.JobHold()
+	hold.AnswerTaken = true
+	r.Hold = &hold
+	r.takeHeldAnswer(at)
+}
+
+// heldAnswerTaken is the collection's word that run's agent was given its
+// answer ([Result.HoldSaid]), recorded under its claim on the row and on run, so
+// the run finishes rather than resuming with it again. A claim that no longer
+// stands is the error: the completion is retried, never parked on an answer
+// its agent had.
+func (c *Coordinator) heldAnswerTaken(ctx context.Context, run PendingRun, fence Fence) (PendingRun, error) {
+	won, err := c.pending.TakeHeldAnswer(ctx, run.TurnID, run.LaunchID, fence)
+	switch {
+	case err != nil:
+		return run, fmt.Errorf("sandbox: recording the answer run %s's agent was given: %w", run.TurnID, err)
+	case !won:
+		return run, fmt.Errorf("sandbox: recording the answer run %s's agent was given: the claim collecting "+
+			"it no longer holds the run", run.TurnID)
+	}
+	run.takeGivenAnswer(c.now().UTC())
+	return run, nil
+}
+
+// heldAnswerSaid reports whether the run's answer, given while it was held, was
+// said to its agent and no report has said it taken ([RunHold.AnswerTaken]).
+func (r PendingRun) heldAnswerSaid() bool {
+	h := r.JobHold()
+	return h.Answered && h.AnswerSaid > 0 && !h.AnswerTaken
+}
+
+// QuestionWaits reports whether run's question waits for a person's answer
+// now: parked on it ([Awaiting]), or held with it put to them
+// ([PendingRun.AwaitsHeldAnswer]), and not ending. What a surface offering the
+// question to its answerers reads; a held run is still a running turn
+// ([PendingRun.WaitsOnPerson]).
+func (r PendingRun) QuestionWaits() bool {
+	return r.Ending == nil && (slices.Contains(Awaiting, r.Status) || r.AwaitsHeldAnswer(r.LaunchID))
+}
+
+// AnsweredHeld reports whether the run's answer was given while it was held
+// and the run goes on: the hold hands it to the agent, and no resume takes it
+// unless the run parks on it ([PendingRun.HeldAnswerUntaken]).
+func (r PendingRun) AnsweredHeld() bool {
+	return r.Answer != nil && r.JobHold().Answered && r.Status != StatusAnswered && r.Status != StatusResumed
+}
+
+// HeldAnswerUntaken reports whether the job was answered while held and its
+// box never took the say that hands the answer over ([RunHold.AnswerTaken]):
+// a run that ended so is resumed on its answer, as a parked one is.
+func (r PendingRun) HeldAnswerUntaken() bool {
+	h := r.JobHold()
+	return h.Answered && !h.AnswerTaken && r.Answer != nil
+}
+
+// heldPutNamespace derives the ids a held run's question is announced under.
+var heldPutNamespace = uuid.MustParse("8b2d6f1e-4c7a-5e93-9a1d-6f0c3b8e2d57")
+
+// heldPutEventID is the id job launch's question is announced under while its
+// run is held: one per job, so every engine that finishes the put publishes
+// the same event, which the broker collapses ([queue.EventRepeatWindow]).
+func heldPutEventID(turnID, launch string) uuid.UUID {
+	return uuid.NewSHA1(heldPutNamespace, []byte(turnID+"/"+launch))
+}
+
+// PutHeld puts the question job launch of run turnID asked a person to its
+// audience while the run is held ([RunHold.ToPut]): claimed, announced under
+// the job's own event id, and marked put with whom it is put to. Nothing to put
+// is no error; a failure leaves the claim for the next report to finish.
+func (c *Coordinator) PutHeld(ctx context.Context, turnID, launch string) error {
+	found, err := c.pending.ClaimPut(ctx, turnID, launch)
+	if err != nil || found != HeldPutClaimed {
+		return err
+	}
+	run, ok, err := c.pending.Get(ctx, turnID)
+	if err != nil || !ok {
+		return err
+	}
+	// THE ANCHOR, taken before the announcement, as a park takes it: nobody can
+	// answer before this instant ([PendingRun.AskedAt]).
+	asked := c.now()
+	announcement := askedAnnouncement(run)
+	announcement.Held = true
+	ev := events.New(announcement, events.TraceContext{TraceID: run.TraceID, ParentSpanID: run.SpanID})
+	ev.Source, ev.ID = run.Role, heldPutEventID(turnID, launch)
+	if err := c.queue.Publish(ctx, topics.Event(announcement.EventType()), ev); err != nil {
+		return fmt.Errorf("sandbox: announcing the question held run %s asked: %w", turnID, err)
+	}
+	if _, err := c.pending.MarkPut(ctx, turnID, launch, c.audience.ResolveAudience(run, run.Audience), asked); err != nil {
+		return fmt.Errorf("sandbox: recording the question held run %s asked as put: %w", turnID, err)
+	}
+	return nil
+}
+
+// HeldAnswer is the answer given to run while it was held, opened from its
+// seal as a resume opens one ([AnswerSeal.Open]), for the hold to say to its
+// agent: a refusal in its place as a resume tells it (ADR-0114). An answer
+// this node cannot open is the error, and the box's next report says it again
+// ([RunHold.Next]), where a node holding the key may open it.
+func (c *Coordinator) HeldAnswer(run PendingRun) (*AskedRun, error) {
+	if !run.JobHold().Answered || run.Answer == nil {
+		return nil, fmt.Errorf("sandbox: run %s holds no answer given while held", run.TurnID)
+	}
+	words, err := c.answers.Open(run)
+	if err != nil {
+		return nil, fmt.Errorf("sandbox: opening the answer run %s was given while held: %w", run.TurnID, err)
+	}
+	return askedRun(run, words), nil
+}

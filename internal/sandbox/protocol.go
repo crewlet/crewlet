@@ -587,6 +587,14 @@ type Result struct {
 	// which is never read as an own run.
 	HarnessEnd HarnessEnd
 
+	// HoldSaid is the newest note of the hold its agent was given, by its number:
+	// the run's own stream where its harness says it there, and its record of
+	// tries ([HoldTries.Given]), read only for a run whose answer was said while
+	// it was held and not yet reported taken: what tells an answer the agent had
+	// from one it never saw, so a run is never both told and resumed with it
+	// (ADR-0213). Zero, from a host of an older build too, is no note given.
+	HoldSaid int `json:"hold_said,omitempty"`
+
 	// LastRequest is what the newest request of the session the job's box ran
 	// carried, as the run's own account measured it once the job was over
 	// (internal/sandbox/executor: Claude Code's event stream, OpenCode's
@@ -1273,6 +1281,10 @@ type HoldTries struct {
 	// Rested is the last try made with the main agent at rest, a turn's beat
 	// never: what says a run that asked a person may end ([HeldAsked]).
 	Rested *time.Duration
+	// Given is the number of the newest note the box's agent was given, written
+	// as its harness puts the note in the session, before the agent acts on
+	// it; zero for none.
+	Given int
 }
 
 // HoldAsker is the optional word of a runner whose box asks the engine what to

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
@@ -433,6 +434,18 @@ func TestAJobThatAskedCannotSubmit(t *testing.T) {
 		!strings.Contains(parked.Output, "END YOUR TURN") || inner.called != 1 {
 		t.Fatalf("the asking job's submission answered %+v (called %d); want a not-running "+
 			"refusal telling it to end its turn", parked, inner.called)
+	}
+	// PUT WHILE THE RUN HOLDS (ADR-0213), it is refused as not parked yet.
+	if got, err := store.ClaimPut(t.Context(), "run-1", run.LaunchID); err != nil || got != sandbox.HeldPutClaimed {
+		t.Fatalf("ClaimPut = %q, %v", got, err)
+	}
+	if ok, err := store.MarkPut(t.Context(), "run-1", run.LaunchID, sandbox.Audience{}, time.Now()); err != nil || !ok {
+		t.Fatalf("MarkPut = %v, %v", ok, err)
+	}
+	if held := call(job, turn); !held.Failed || !strings.Contains(held.Output, "while the work you kept the run "+
+		"open for goes on") || strings.Contains(held.Output, "parked") || inner.called != 1 {
+		t.Fatalf("the held job's submission answered %+v (called %d); want it refused as not parked yet",
+			held, inner.called)
 	}
 	if got := call(turnctx.WithJob(t.Context(), "an-earlier-job"), turn); got.Failed || inner.called != 2 {
 		t.Fatalf("a job the row no longer holds was refused for the next job's question: %+v", got)

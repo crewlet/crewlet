@@ -192,6 +192,10 @@ type Reply struct {
 	// ([Reply.putTo]), and the engine's answers none, its writer holding no
 	// seat (Writer).
 	WorkingFor *types.WorkingFor
+
+	// heldOnly offers the reply to a held run's put question alone
+	// ([Coordinator.AnswerHeldReply]).
+	heldOnly bool
 }
 
 // Posted is when the delivery's NEWEST event was posted — the vendor's own
@@ -262,12 +266,12 @@ func (r Reply) qualifies(run PendingRun) bool {
 	return true
 }
 
-// Best is the parked run this delivery answers, out of a seat's runs: the
-// conversation decides which questions it may answer and which of them it
-// does ([ConversationRef.Best]), among the ones still waiting that it
+// Best is the run this delivery answers, parked or held with its question put,
+// out of a seat's runs: the conversation decides which questions it may answer
+// and which of them it does ([ConversationRef.Best]), among the ones still waiting that it
 // QUALIFIES for and whose question its writer was PUT TO ([Reply.putTo]).
 //
-// STILL WAITING BY THE STORE'S OWN RULE ([PendingRun.WaitsOn]), never by the
+// STILL WAITING BY THE STORE'S OWN RULE ([PendingRun.AwaitsAnswer]), never by the
 // status alone: a run whose ending is decided keeps its status until the
 // ending deletes its row, and the store records no answer on it. Matched on
 // its status, a reply to it lost the record, was matched again to the same
@@ -277,7 +281,11 @@ func (r Reply) qualifies(run PendingRun) bool {
 func (r Reply) Best(runs []PendingRun) (PendingRun, bool) {
 	var parked []PendingRun
 	for _, run := range runs {
-		if run.WaitsOn(run.LaunchID) && r.qualifies(run) && r.putTo(run) {
+		awaits := run.AwaitsAnswer(run.LaunchID)
+		if r.heldOnly {
+			awaits = run.AwaitsHeldAnswer(run.LaunchID)
+		}
+		if awaits && r.qualifies(run) && r.putTo(run) {
 			parked = append(parked, run)
 		}
 	}

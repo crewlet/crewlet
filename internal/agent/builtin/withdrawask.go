@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -184,7 +183,7 @@ func (t *withdrawAsk) withdrawRun(ctx context.Context, ceiling authz.Ceiling, se
 	if refusal := t.mayWithdrawRun(ctx, ceiling, run); refusal != nil {
 		return *refusal, nil
 	}
-	if run.Ending != nil || !slices.Contains(sandbox.Awaiting, run.Status) ||
+	if !run.QuestionWaits() ||
 		(run.HeldCall == nil && run.Question == "") {
 		return refused(tools.RefusalNotRunning, fmt.Sprintf("Run %s does not wait on a person "+
 			"now: it was answered, or it moved on. Nothing is withdrawn.", run.TurnID)), nil

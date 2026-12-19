@@ -473,6 +473,10 @@ type ExecutorAsked struct {
 	// question is answered through the approvals route, which a surface can
 	// only offer once it knows the call is held.
 	HeldCall *HeldCallRef `json:"held_call,omitempty"`
+	// Held is a question put while its run is held open for work still
+	// running (ADR-0213): the run goes on, its box kept, and the answer
+	// reaches it as a note. Absent for a run that parked on its question.
+	Held bool `json:"held,omitempty"`
 }
 
 // HeldCallRef names a tool call a run holds for a person's approval: the id

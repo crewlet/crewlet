@@ -56,7 +56,9 @@ func (t *FinishRun) Description() string {
 		"with them. `" + string(sandbox.HoldEnd) + "` ends the run with your turn and stops all of them for good: " +
 		"a later run may find the files they left, never the processes. `" + string(sandbox.HoldKeepOpen) +
 		"` keeps the run open and gives you another turn once what you wait for finishes. While it is open your " +
-		"seat is busy with it, so keep it open only for a result this work needs. Without a choice " +
+		"seat is busy with it, so keep it open only for a result this work needs. A question you asked " +
+		"with `" + AskAndWaitTool + "` is put to the person while it is open, and their answer gives you a " +
+		"turn as soon as it comes. Without a choice " +
 		"you are asked; if you still make none, sub-agents are waited for and shells are stopped. With " +
 		"nothing left running, end your turn as usual and do not call this."
 }
@@ -177,18 +179,26 @@ func (t *FinishRun) CallForTurn(ctx context.Context, turn *turnctx.Turn, args ma
 	case !recorded:
 		return refused(tools.RefusalNotRunning, "This run is no longer running, so there is nothing to keep open "+
 			"or end. End your turn."), nil
-	case held.Asked():
+	case held.ParksOnAnswer() || held.Asked() && held.Ended == sandbox.WhyAsked:
 		// Before an ended hold: the question is why it ended, and its answer is
-		// what comes next.
+		// what comes next. A person's question asked while the run holds leaves
+		// the choice to the agent.
 		return refused(tools.RefusalNotRunning, "This run already stopped for an answer, so it ends with this turn "+
 			"whatever still runs, and the answer arrives as your next prompt. Nothing was chosen. END YOUR TURN NOW."), nil
 	case held.Ended != "":
 		return refused(tools.RefusalNotRunning, "This run is no longer running, so there is nothing to keep open "+
 			"or end. End your turn."), nil
+	case in.Then == sandbox.HoldEnd && held.Asked():
+		return tools.Result{Output: "Recorded: the run ends with this turn, and everything still running is stopped. " +
+			"Your question stays with the person, and their answer arrives as your next prompt. End your turn."}, nil
 	case in.Then == sandbox.HoldEnd:
 		return tools.Result{Output: "Recorded: the run ends with this turn, and everything still running is stopped. " +
 			"Finish what you have to say and end your turn."}, nil
 	}
+	answer := ""
+	if held.Asked() {
+		answer = ", or when the answer to your question comes"
+	}
 	return tools.Result{Output: "Recorded: the run stays open. END YOUR TURN NOW rather than wait or poll inside it: " +
-		"you get another turn when something you wait for finishes, or when you are asked again."}, nil
+		"you get another turn when something you wait for finishes" + answer + ", or when you are asked again."}, nil
 }
