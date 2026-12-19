@@ -2,10 +2,12 @@ package executor
 
 import (
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // A CLAUDE CODE RUN'S SELECTOR WATCHER STARTS ONCE THE RUN'S MARK HAS ITS START
@@ -36,23 +38,27 @@ func TestAClaudeRunsSelectorWatcherStartsBeforeItsHarnessAndStopsAtItsEnd(t *tes
 }
 
 // A CLAUDE CODE RUN STARTS ITS SELECTOR WATCHER ONLY FROM [claudeLocalGCFloor]
-// ON: only a trim drops a trace before the run's end reads it, and an older
-// release's transcript, never trimmed, would be read by the watcher for nothing.
+// ON, ON THE SESSION'S OWN RECORD: only a trim drops a trace before the run's
+// end reads it, and an older release's transcript is never trimmed, nor ever a
+// subagent's.
 //
-// Mutation: start the watcher whatever the release, or never, and a row goes red.
+// Mutation: start the watcher whatever the release, or never, or scan every
+// record, and a row goes red.
 func TestAClaudeRunWatchesItsSelectorOnlyWhereItsTranscriptIsTrimmed(t *testing.T) {
 	t.Parallel()
-	for release, want := range map[string]bool{"2.1.303": false, claudeLocalGCFloor: true, "2.1.330": true} {
+	for release, want := range map[string]string{"2.1.303": "", claudeLocalGCFloor: "main", "2.1.330": "main"} {
+		looked := filepath.Join(t.TempDir(), "looked")
 		script := `claude() { echo '` + release + ` (Claude Code)'; }
-` + claudeRelease + `cmscan() { :; }
-` + claudeMemoryWatch() + `echo "w=$cmw"; [ -z "$cmw" ] || kill "$cmw"
+` + claudeRelease + `cmmain() { echo main > ` + shellword.Quote(looked) + `; exit; }
+cmscan() { echo all > ` + shellword.Quote(looked) + `; exit; }
+` + claudeMemoryWatch() + `[ -z "$cmw" ] || wait "$cmw"; cat ` + shellword.Quote(looked) + ` 2> /dev/null; :
 `
-		out, err := exec.CommandContext(t.Context(), "sh", "-c", script).Output() //nolint:gosec // the script under test
+		out, err := exec.CommandContext(t.Context(), "sh", "-c", script).CombinedOutput() //nolint:gosec // the script under test
 		if err != nil {
 			t.Fatalf("%s: the script failed: %v", release, err)
 		}
-		if watched := strings.TrimSpace(string(out)) != "w="; watched != want {
-			t.Errorf("%s: watched %v, want %v (%q)", release, watched, want, out)
+		if got := strings.TrimSpace(string(out)); got != want {
+			t.Errorf("%s: the watcher wrote and looked at %q, want %q", release, got, want)
 		}
 	}
 }

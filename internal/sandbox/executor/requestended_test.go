@@ -724,10 +724,11 @@ func TestAStoppedClaudeCodeRunIsChargedItsSessionsTotals(t *testing.T) {
 
 // claudeSelectorRun runs the parts of a Claude Code run's script that mark its
 // memory selector, as release, around a harness that writes written, the run's
-// records, after before, what they held as it began: the watcher looks once,
-// then, where later is set, the transcript takes it: renamed over the old one
-// as a compaction's trim does, written over it in place, or appended, as how
-// says; then the read once the harness is over. It answers what the read added.
+// records, after before, what they held as it began: the watcher looks once at
+// the session's own, then, where later is set, the transcript takes it: renamed
+// over the old one as a compaction's trim does, written over it in place, or
+// appended, as how says; then the read once the harness is over. It answers
+// what the read added.
 func claudeSelectorRun(t *testing.T, release string, before, written func(p executor.Paths) map[string]string,
 	later func(p executor.Paths) string, how string, aged bool) string {
 	t.Helper()
@@ -747,7 +748,7 @@ func claudeSelectorRun(t *testing.T, release string, before, written func(p exec
 	}
 	launch, read := executor.RecordParts(t, harnessOf(t, executor.ClaudeCodeName), p, fixtureSession)
 	main := endedRows[executor.ClaudeCodeName].in(p)[0]
-	script := "cd " + q(p.Home) + "\ncrrelease=" + q(release) + "\n" + puts(before) + launch + puts(written) + "cmscan\n"
+	script := "cd " + q(p.Home) + "\ncrrelease=" + q(release) + "\n" + puts(before) + launch + puts(written) + "cmmain\n"
 	switch {
 	case later == nil:
 	case how == "in place":
@@ -765,6 +766,61 @@ func claudeSelectorRun(t *testing.T, release string, before, written func(p exec
 		t.Fatalf("the script's parts failed: %v", err)
 	}
 	return string(out)
+}
+
+// A LOOK AT A CLAUDE CODE RECORD WHOSE FILE AND SIZE ARE UNCHANGED READS
+// NOTHING OF IT: the watcher looks at the session's record every second, and a
+// look that re-read it would cost a box's CPU for nothing (claudeMemorySelected).
+// A record that grew is read again.
+//
+// Mutation: drop the early return and the unchanged look runs a reader; key it
+// on the file alone and the grown one reads nothing.
+func TestALookAtAnUnchangedClaudeRecordReadsNothing(t *testing.T) {
+	t.Parallel()
+	p := executor.Paths{Home: t.TempDir()}
+	if err := os.MkdirAll(p.WorkDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	q := shellword.Quote
+	shims, ran := t.TempDir(), filepath.Join(t.TempDir(), "ran")
+	for _, name := range []string{"awk", "grep", "head", "mktemp", "tail", "tr", "wc"} {
+		real, err := exec.LookPath(name)
+		if err != nil {
+			t.Fatalf("finding %s: %v", name, err)
+		}
+		shim := "#!/bin/sh\necho " + name + " >> " + q(ran) + "\nexec " + q(real) + ` "$@"` + "\n"
+		if err := os.WriteFile(filepath.Join(shims, name), []byte(shim), 0o700); err != nil { //nolint:gosec // the shim runs
+			t.Fatal(err)
+		}
+	}
+	launch, _ := executor.RecordParts(t, harnessOf(t, executor.ClaudeCodeName), p, fixtureSession)
+	main := endedRows[executor.ClaudeCodeName].in(p)[0]
+	line := `{"type":"attachment","attachment":{"type":"relevant_memories","memories":[]},"timestamp":"2999-01-01T00:00:00.000Z"}`
+	looked := func(label string) string {
+		return "cmmain; echo " + label + ":$(tr -d '\\n' 2> /dev/null < " + q(ran) + "); rm -f " + q(ran) + "\n"
+	}
+	script := "cd " + q(p.Home) + "\ncrrelease=2.1.330\n" + launch + "{ " + appendTo(main) + "; } <<'L'\n" + line + "\nL\n" +
+		"PATH=" + q(shims) + ":$PATH\n" + looked("first") + looked("unchanged") +
+		"echo " + q(line) + " >> " + q(main) + "\n" + looked("grown") + "touch " + q(main) + "\n" + looked("touched")
+	var stderr strings.Builder
+	cmd := exec.CommandContext(t.Context(), "sh", "-c", script) //nolint:gosec // the script under test
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("the script failed: %v\n%s", err, stderr.String())
+	}
+	got := map[string]string{}
+	for l := range strings.Lines(string(out)) {
+		if label, readers, ok := strings.Cut(strings.TrimSpace(l), ":"); ok {
+			got[label] = readers
+		}
+	}
+	if got["first"] == "" || got["grown"] == "" {
+		t.Errorf("a first look or one at a grown record read nothing: %q", out)
+	}
+	if got["unchanged"] != "" || got["touched"] != "" {
+		t.Errorf("a look at an unchanged record ran %q (a touched one %q), want nothing", got["unchanged"], got["touched"])
+	}
 }
 
 // A CLAUDE CODE RUN WHOSE MEMORY SELECTOR RAN IS MARKED, off its session's own
