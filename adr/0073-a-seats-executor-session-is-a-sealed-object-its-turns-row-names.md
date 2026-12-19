@@ -1180,6 +1180,7 @@
   - `internal/sandbox/executor.TestAFreshRunInABoxThatRanBeforePaysOnlyTheDelta`
   - `internal/sandbox/executor.TestASessionDeletedFromAHermesStoreLeavesNoByteOfItsWords`
   - `internal/sandbox/executor.TestAHermesBoxContinuingAnotherConversationKeepsItsSearchedSessionsInPlace`
+  - `internal/sandbox/executor.TestAStopAtAnyStepOfAHermesStoreSwapLeavesOneWholeStore`
   - `internal/sandbox.TestALaunchTellsItsDecisionBeforeItReadsTheSearchedSessions`
   - `internal/sandbox/executor.TestASearchedSessionIsTakenInOnlyUnderThePinnedSchemaAndOnlyItsOwnRows`
   - `internal/sandbox/executor.TestAHermesRunsScriptTakesItsSearchedSessionsIn`
@@ -7157,7 +7158,14 @@ continues. A delete leaves none of a deleted session's words in the store's
 file: each full-text index is merged into one segment of its live rows (FTS5's
 `optimize`), and the store is then copied into a new file holding only its
 live rows, because the pinned release's SQLite frees pages without overwriting
-them (measured, below). A delete the store refuses, one after which a column
+them (measured, below). The copy, like a store built again, takes the
+store's place in an order a stop at any step survives: the old store's
+write-ahead log checkpointed into it and emptied (where a reader keeps its
+frames, no swap: the store is built again), the new file written and synced,
+the emptied log removed, the new file renamed over the old and the directory
+synced; so a stopped box holds the old store or the new, whole, never one
+missing a commit or a stale log read against the new. A delete the store
+refuses, one after which a column
 naming a session by its name still names one deleted, or one after which the
 store's rows, counted, are not those a store built again holds, makes none:
 the store is built again from the run's session, and why is named on

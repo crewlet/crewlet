@@ -350,8 +350,8 @@ func hermesInstallOverlay(paths Paths, overlay string, hosts, guarded []string) 
 // stopped, and the store made to hold it by the carry script's `reseat`: in
 // place, in one transaction, where the store holds searched sessions to keep
 // ([Paths.HermesSearchedHeld]), else a NEW store built beside the old and moved
-// over it LAST, so a box that holds it holds it whole; the restored session
-// indexed.
+// over it LAST, in the script's crash-safe order (swapped), so a box that holds
+// it holds it whole; the restored session indexed.
 func hermesRestore(paths Paths) string {
 	q := shellword.Quote
 	in := paths.SessionStaging() + "/in"

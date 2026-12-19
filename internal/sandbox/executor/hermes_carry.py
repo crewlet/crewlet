@@ -213,8 +213,8 @@ def reseat(member, db_path, policy_path, title, held_path):
     """The session titled title that the dump at member holds made the store's at db_path, as [restore] makes one,
     keeping the searched sessions held_path names ([held]) that the store holds and the dump does not: in place
     where the store is of the dump's schema ([schema]) and holds one, so none is taken in again ([reseated]);
-    otherwise, or where that fails, a new store built from the dump beside it and moved over it, the old write-ahead
-    log removed first. Answers as restore does, the store untouched where there is no such session."""
+    otherwise, or where that fails, a new store built from the dump beside it and moved over it ([swapped]). Answers
+    as restore does, the store untouched where there is no such session."""
     with open(member, encoding="utf-8") as f:
         lines = [json.loads(line) for line in f if line.strip()]
     stored = next((line["r"].get("id") for line in lines
@@ -227,14 +227,13 @@ def reseat(member, db_path, policy_path, title, held_path):
             with open(policy_path, "w", encoding="utf-8") as f:
                 f.write(policy)
         return "ok " + stored
-    built = db_path + ".restored"
-    answer = restore(member, built, policy_path, title)
-    if answer.startswith("ok"):
-        for path in (db_path + "-wal", db_path + "-shm"):
-            if os.path.lexists(path):
-                os.remove(path)
-        os.replace(built, db_path)
-    return answer
+    answer = []
+
+    def restored(built):
+        answer.append(restore(member, built, policy_path, title))
+        return answer[0].startswith("ok")
+    swapped(db_path, db_path + ".restored", restored)
+    return answer[0]
 
 
 def reseated(db_path, lines, held_path):
@@ -416,12 +415,12 @@ def alone(db_path, title, held_path, rebuilt, staged, policy):
     removed where there is no tree, held_path then naming nothing: no session of it is left to keep."""
     put_held(held_path, {})
     if title:
-        if dump(db_path, title, policy, staged) != "ok" or not restore(staged, rebuilt, policy, title).startswith("ok"):
+        if not swapped(db_path, rebuilt, lambda built: dump(db_path, title, policy, staged) == "ok" and
+                       restore(staged, built, policy, title).startswith("ok")):
             raise RuntimeError("the session %s could not be kept alone in its store" % title)
-        for path in (staged, policy, db_path + "-wal", db_path + "-shm"):
+        for path in (staged, policy):
             if os.path.exists(path):
                 os.remove(path)
-        os.replace(rebuilt, db_path)
     else:
         for path in (db_path, db_path + "-wal", db_path + "-shm", db_path + "-journal"):
             if os.path.lexists(path):
@@ -752,23 +751,77 @@ def fts_merged(db):
 
 
 def scrubbed(db_path):
-    """The store at db_path copied into a new file in its place, holding only its live rows: a page or a cell's
-    space freed and not overwritten keeps the bytes it held, and Hermes's own SQLite frees without overwriting
-    (secure_delete off, measured: searched/measured.txt), so its merges of the full-text indexes and its rewrites
-    of a row leave copies of words no row holds. The old write-ahead log goes before the copy takes the store's
-    name, so none of its frames is ever read against the copy."""
-    fresh = db_path + ".scrubbed"
-    if os.path.lexists(fresh):
-        os.remove(fresh)
-    db = sqlite3.connect(db_path)
-    try:
-        db.execute("vacuum into ?", (fresh,))
-    finally:
-        db.close()
+    """The store at db_path copied into a new file in its place, holding only its live rows ([swapped]): a page or a
+    cell's space freed and not overwritten keeps the bytes it held, and Hermes's own SQLite frees without
+    overwriting (secure_delete off, measured: searched/measured.txt), so its merges of the full-text indexes and its
+    rewrites of a row leave copies of words no row holds."""
+    def copied(built):
+        db = sqlite3.connect(db_path)
+        try:
+            db.execute("vacuum into ?", (built,))
+        finally:
+            db.close()
+        return True
+    swapped(db_path, db_path + ".scrubbed", copied)
+
+
+def swapped(db_path, built, build):
+    """Whether build(built) made a new store that then took the store's place at db_path, in an order a stop at any
+    step leaves one whole store there, the old or the new: the old one's write-ahead log checkpointed into its file
+    and emptied, or the swap refused ([checkpointed]), as a log removed while it holds a commit loses it; the new
+    one built and synced; the emptied log and its index removed, so none is read against the new file; the new one
+    renamed over the old, and the directory synced so the rename outlives a power cut. A build answering false
+    leaves the store as it was."""
+    if os.path.lexists(built):
+        os.remove(built)
+    if os.path.lexists(db_path):
+        checkpointed(db_path)
+    stop_after("checkpointed")
+    if not build(built):
+        if os.path.lexists(built):
+            os.remove(built)
+        return False
+    synced(built)
+    stop_after("built")
     for path in (db_path + "-wal", db_path + "-shm"):
         if os.path.lexists(path):
             os.remove(path)
-    os.replace(fresh, db_path)
+    stop_after("unlogged")
+    os.replace(built, db_path)
+    synced(os.path.dirname(os.path.abspath(db_path)))
+    stop_after("renamed")
+    return True
+
+
+def checkpointed(db_path):
+    """The store at db_path's write-ahead log copied into its file and truncated; OperationalError where a reader
+    keeps any of its frames, the store as it was."""
+    db = sqlite3.connect(db_path)
+    try:
+        busy, logged, moved = db.execute("pragma wal_checkpoint(TRUNCATE)").fetchone()
+    finally:
+        db.close()
+    if busy or logged != moved:
+        raise sqlite3.OperationalError("the store's write-ahead log could not be emptied into it (%d of %d frames, "
+                                       "busy %d): another process reads it" % (moved, logged, busy))
+
+
+def synced(path):
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+# Exit status of a stop a test asks for (stop_after).
+STOPPED = 86
+
+
+def stop_after(step):
+    # A test's stand-in for a crash once a swap's step is done (TestAStopAtAnyStepOfAHermesStoreSwapLeavesOneWholeStore).
+    if os.environ.get("HCARRY_STOP_AFTER") == step:
+        os._exit(STOPPED)
 
 
 # A column holding a session's id or key by its name: what a row naming a session is told by, wherever no foreign
