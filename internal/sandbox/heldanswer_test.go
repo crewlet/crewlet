@@ -325,14 +325,19 @@ func TestAReplyBeforeAHeldRunParksIsItsAnswer(t *testing.T) {
 // and the turn resumes carrying none.
 //
 // Mutations: drop a put question at every engine ending; park one at the cap or
-// the deadline; drop one an unexplained end ended; keep only a put marked; leave
-// the withdrawal out of the report; announce it again, or afresh, at the park.
+// the deadline; drop one an unexplained end ended, or read that end as the
+// deadline's before it passed; keep only a put marked; leave the withdrawal out
+// of the report; announce it again, or afresh, at the park.
 func TestAQuestionPutWhileHeldOutlivesAnEndingThatCanParkIt(t *testing.T) {
 	t.Parallel()
 	past := func(r *PendingRun) {
 		r.Deadline = fleettime.StoredDeadline(time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC))
 	}
 	elsewhere := func(r *PendingRun) { r.LaunchNode = "node-b" }
+	elsewhereBeforeItsDeadline := func(r *PendingRun) {
+		elsewhere(r)
+		r.Deadline = fleettime.StoredDeadline(time.Date(2999, 1, 1, 0, 0, 0, 0, time.UTC))
+	}
 	silent := func(rig *coordRig, launch string) (bool, error) {
 		return rig.pending.MarkEndedHeld(rig.t.Context(), "t1", launch, HeldSilent, 0)
 	}
@@ -353,6 +358,8 @@ func TestAQuestionPutWhileHeldOutlivesAnEndingThatCanParkIt(t *testing.T) {
 		{name: "a box gone silent", end: silent, parks: true},
 		{name: "a box gone silent, its put only claimed", end: silent, claimOnly: true, parks: true},
 		{name: "an end no record explains", edit: elsewhere, end: finished, host: true, parks: true},
+		{name: "an end no record explains, before its turn's deadline", edit: elsewhereBeforeItsDeadline,
+			end: finished, host: true, parks: true},
 		{name: "its turn cap", end: capped},
 		{name: "its turn cap, its put only claimed", end: capped, claimOnly: true},
 		{name: "its turn's deadline", edit: past, end: finished, working: true},

@@ -3,6 +3,8 @@ package sandbox
 import (
 	"context"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
 // # A script that outlives its harness
@@ -54,8 +56,11 @@ const (
 	endDeadline engineEnd = "deadline"
 )
 
-// engineEndOf is why the engine ended run's job, read with result, if ended.
-func engineEndOf(run PendingRun, result Result, ended bool) engineEnd {
+// engineEndOf is why the engine ended run's job, read with result, if ended,
+// its turn's deadline judged on clock: the deadline only where a collection
+// recorded it or it has passed, so a turn that has one and was ended for a
+// reason this build does not know is no deadline's.
+func engineEndOf(run PendingRun, result Result, ended bool, clock fleettime.Clock) engineEnd {
 	l := run.Launch
 	switch {
 	case !ended:
@@ -66,10 +71,10 @@ func engineEndOf(run PendingRun, result Result, ended bool) engineEnd {
 		return endHeld
 	case l.EndedPastHarness || result.AskedPastHarness:
 		return endPastHarness
-	case run.Deadline.IsZero():
-		return endUnexplained
-	default:
+	case l.EndedAtDeadline || run.PastDeadline(clock):
 		return endDeadline
+	default:
+		return endUnexplained
 	}
 }
 

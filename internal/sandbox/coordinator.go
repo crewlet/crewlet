@@ -1969,7 +1969,7 @@ func (c *Coordinator) collectClaimed(ctx context.Context, run PendingRun) (Pendi
 	if err = c.drainCalls(ctx, run); err != nil {
 		return run, Result{}, false, c.collectFailed(ctx, run, err)
 	}
-	if ended && !keepsQuestion(run, engineEndOf(run, result, ended)) {
+	if ended && !keepsQuestion(run, engineEndOf(run, result, ended, c.fleet())) {
 		// NO QUESTION, whatever it asked on its way: a run being stopped is not
 		// one a person's answer could continue ([endedAtDeadline]), so it is
 		// collected and resumed like any ending, nothing parked, and its row
@@ -2193,7 +2193,7 @@ func (c *Coordinator) collect(ctx context.Context, run PendingRun) (PendingRun, 
 	// it reads no row for what the host's store says (renew.go).
 	run.BoxAnswered, run.BoxHarnessEnd = true, result.HarnessEnd
 	readTheBox(ctx)
-	end := engineEndOf(run, result, ended)
+	end := engineEndOf(run, result, ended, c.fleet())
 	asked := askedSaid(run, end)
 	switch end {
 	case endNone:
@@ -2392,7 +2392,7 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	// records it ([asCollected]): a run its cap ended drops its parting
 	// question, so judged on the claimed row its session would be kept and then
 	// retired by the same collection.
-	at.spent = sessionSpent(asCollected(run, result, ended))
+	at.spent = sessionSpent(asCollected(run, result, ended, c.fleet()))
 	// THE JOB'S MAIN THREAD, read once on the box's host before the take
 	// (mainthread.go): the harness's count of the session and its provider (an
 	// OpenCode count's reply), and its next-request estimate, kept on the result
