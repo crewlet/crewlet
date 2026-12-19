@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 // The measure is part of the contract: someone "simplifying" it to len(s)/4
@@ -106,9 +107,9 @@ func referenceExecutor(t *testing.T) ExecutorInput {
 			escalationTool, "create_work_item", "submit_work",
 		}, slices.Concat(CodeHistoryTools(), CodeSearchTools(), CodeWriteTools(), CodeMergeTools())...),
 		// The longest "## Your memory": every harness that keeps a seat's
-		// memory named, a member that keeps none and a keeper's cell where it
-		// keeps none, and the two kinds of note at the most they may take
-		// together.
+		// memory named (MemoryKeepersRunes), a member that keeps none and a
+		// keeper's cell where it keeps none, and the two kinds of note at the
+		// most they may take together.
 		Memory: SeatMemory{
 			Keepers:    []string{"Antigravity CLI", "Claude Code", "Grok Build", "Hermes Agent", "Muse Code", "Qwen Code"},
 			Unkept:     true,
@@ -117,6 +118,20 @@ func referenceExecutor(t *testing.T) ExecutorInput {
 			Elsewhere:  strings.Repeat("else", MemoryNoteTokens-MemoryNoteTokens/2),
 		},
 		AsksHold: true,
+	}
+}
+
+// THE REFERENCE'S KEEPERS FILL THEIR ROOM: internal/sandbox/executor holds
+// every runner that keeps memory to MemoryKeepersRunes, so the budget is
+// measured on names at least as long as any chain's.
+//
+// Mutation, red: drop a keeper from the reference, or raise the room alone.
+func TestTheBudgetReferencesKeepersFillTheirRoom(t *testing.T) {
+	t.Parallel()
+	keepers := referenceExecutor(t).Memory.Keepers
+	if got := utf8.RuneCountInString(harnesses(keepers)); got != MemoryKeepersRunes {
+		t.Errorf("the reference's keepers, %q, take %d runes listed, and their room is %d: name every "+
+			"keeper and set MemoryKeepersRunes to what they take", keepers, got, MemoryKeepersRunes)
 	}
 }
 

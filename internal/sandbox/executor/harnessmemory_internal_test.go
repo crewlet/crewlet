@@ -839,6 +839,32 @@ func TestEveryRunnersMemoryNoteFitsThePromptsRoomTogether(t *testing.T) {
 	t.Logf("the runners' memory notes together: ~%d tokens (room %d)", len([]rune(all))/4, prompts.MemoryNoteTokens)
 }
 
+// EVERY RUNNER THAT KEEPS MEMORY FITS THE ROOM THE PROMPT'S BUDGET CHARGES ITS
+// NAME ([prompts.MemoryKeepersRunes]): a chain may name every keeper, so a
+// runner turned on later fails here rather than past the executor prompt's
+// budget, which is measured with the reference's keepers and no more. The
+// roll is memoryKeepers' own, held to name every memoryOn row.
+//
+// Mutation, red: add a memoryOn row the reference does not name.
+func TestEveryRunnerThatKeepsMemoryFitsThePromptsRoom(t *testing.T) {
+	t.Parallel()
+	keepers, _, _ := memoryKeepers(harnessMemory, membersOf(Names()))
+	var on int
+	for _, row := range harnessMemory {
+		if row.State == memoryOn {
+			on++
+		}
+	}
+	if len(keepers) != on {
+		t.Fatalf("the chain of every runner names %d keepers %q, but %d rows keep memory", len(keepers), keepers, on)
+	}
+	if !prompts.MemoryKeepersFit(keepers) {
+		t.Errorf("the runners that keep memory, %q, are past the %d runes the executor prompt's budget "+
+			"charges for their names (prompts.MemoryKeepersRunes): name the new keeper in the budget's "+
+			"reference and re-measure it", keepers, prompts.MemoryKeepersRunes)
+	}
+}
+
 // AGY CARRIES THE RULES AND SKILLS IT WRITES FOR ITSELF, AND NOTHING ELSE IT
 // LOADS: a rule file and every file of a skill's directory under
 // ~/.gemini/config are the seat's; a hook or server file, a discovery index

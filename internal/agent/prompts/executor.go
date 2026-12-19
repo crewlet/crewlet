@@ -3,6 +3,7 @@ package prompts
 import (
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/toolname"
@@ -172,6 +173,21 @@ const MemoryNoteTokens = 285
 // MemoryNoteFits reports whether note is within [MemoryNoteTokens]. Exported
 // for internal/sandbox/executor's test, which holds every runner's note to it.
 func MemoryNoteFits(note string) bool { return approxTokens(note) <= MemoryNoteTokens }
+
+// MemoryKeepersRunes is the most the harnesses that carry a seat's memory may
+// take, listed as [SeatMemory.Keepers] renders them: the room
+// TestTheExecutorPromptStaysUnderBudget's reference fills, so a runner turned
+// on fails internal/sandbox/executor's roll of them rather than passing the
+// budget unmeasured. Counted in runes, not tokens, so a short name fails too.
+// The six keepers' names fill it.
+const MemoryKeepersRunes = 79
+
+// MemoryKeepersFit reports whether keepers, listed, are within
+// [MemoryKeepersRunes]. Exported for internal/sandbox/executor's test, which
+// holds every runner that keeps memory to it.
+func MemoryKeepersFit(keepers []string) bool {
+	return utf8.RuneCountInString(harnesses(keepers)) <= MemoryKeepersRunes
+}
 
 // KeyWorkLeftRunning is the outline key of what becomes of the work a run's
 // main agent leaves running.
