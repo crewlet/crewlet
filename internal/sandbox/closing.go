@@ -201,11 +201,14 @@ func endedPastHarness(result Result, asked string) Result {
 
 // endedByEngine is what a run ended for a reason this build does not know
 // reports: no cap is named, since none is known to have ended it. Reached only
-// where the box's host says it ended the job and no record this node read says
-// why: a newer build's reason, or a cap or held end recorded after this node
-// read the row. A person's stop never reaches it, since a stopped run's box is
-// read for its spend and never collected ([BoxReadStop]). An engine-side end,
-// so a question put to a person is kept, as a silent box keeps it.
+// where the box's host says it ended the job and the row says why in a key this
+// build does not read: a newer build's reason. Never a cap or held end recorded
+// after the row was read, since the claim moved the run off running, which
+// those marks need ([CoordStore.markBeingEnded]). Nor a person's stop: one
+// decided before the claim reads the box for its spend and never collects it
+// ([BoxReadStop]), and one decided while the claim holds the job rides that
+// collection as no end of the engine's ([endNone]). An engine-side end, so a
+// question put to a person is kept, as a silent box keeps it.
 func endedByEngine(result Result, asked string) Result {
 	return cutShort(result, "the engine ended the run before it finished; what it had done by then is collected",
 		asked)
