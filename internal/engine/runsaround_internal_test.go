@@ -387,12 +387,14 @@ func (w *waitsRig) answers() []wokenRun {
 // recorded on its job as a question put to nobody, and nothing answers it while
 // the run it waits for holds its slot; once that run parks on a person, ends
 // with its end owed (the first lines of its reviewer's account told only to a
-// run of the same requester), finishes (its turn over and its end owed, its
-// harness's passes after it running), or is gone with nothing on record, the
+// run of the same requester), finishes (its turn over and its end owed, or
+// logged where it could not be owed, its harness's passes after it running), or
+// is gone with nothing on record, the
 // wait's own job is woken once, its holder reading how.
 //
-// Mutation: answer a wait while its run still holds a slot (answer-early), or
-// tell another requester's report, and this goes red.
+// Mutation: answer a wait while its run still holds a slot (answer-early), tell
+// another requester's report, or read a finishing run's end off its row alone,
+// and this goes red.
 func TestAWaitParksAndIsAnsweredOnEachWayItsRunLeaves(t *testing.T) {
 	t.Parallel()
 	owed, err := json.Marshal(executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted,
@@ -402,6 +404,7 @@ func TestAWaitParksAndIsAnsweredOnEachWayItsRunLeaves(t *testing.T) {
 	}
 	for name, tc := range map[string]struct {
 		requester string
+		logged    bool
 		leave     func(*testing.T, *waitsRig, string)
 		left      types.RunLeft
 		outcome   string
@@ -440,6 +443,16 @@ func TestAWaitParksAndIsAnsweredOnEachWayItsRunLeaves(t *testing.T) {
 					return true
 				}
 			}},
+		"finishes, its end logged as it could not be owed": {requester: "ana", logged: true,
+			left: types.RunLeftEnded, outcome: "completed", report: "landed the logout button\non branch logout",
+			leave: func(_ *testing.T, w *waitsRig, _ string) {
+				w.mu.Lock()
+				defer w.mu.Unlock()
+				w.edit["run-t"] = func(run *sandbox.PendingRun) bool {
+					run.Ending, run.Status = &sandbox.RecordedEnding{ID: "e-1"}, sandbox.StatusFinishing
+					return true
+				}
+			}},
 		"is gone": {requester: "ana", left: types.RunLeftGone,
 			leave: func(_ *testing.T, w *waitsRig, _ string) {
 				w.mu.Lock()
@@ -451,6 +464,13 @@ func TestAWaitParksAndIsAnsweredOnEachWayItsRunLeaves(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
 			w := newWaitsRig(t)
+			w.e.runWaits.logged = func(_ context.Context, _, turn string) (executorkeep.Ending, bool) {
+				if !tc.logged || turn != "run-t" {
+					return executorkeep.Ending{}, false
+				}
+				return executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted,
+					CompletedWork: "landed the logout button\non branch logout"}, true
+			}
 			waiter := w.launch(t, "run-w", "ana", "claude-code", "fix the login page", "ENG-1")
 			target := w.launch(t, "run-t", tc.requester, "claude-code", "add the logout button", "ENG-1")
 			if err := w.desk.Wait(ctx, "run-w", waiter, "run-t", "it pushes the branch I need", "login"); err != nil {
