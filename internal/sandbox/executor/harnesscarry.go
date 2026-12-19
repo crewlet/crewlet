@@ -112,6 +112,10 @@ type memoryLaunch struct {
 	// the scope neither restored nor taken ([executorkeep.LeftSetupUnknown]).
 	SetupLost []string `json:"setup_lost,omitempty"`
 
+	// Uncleared is each scope, stored, whose directory the launch could not
+	// empty: neither restored nor taken ([executorkeep.LeftPlaceUnusable]).
+	Uncleared []string `json:"uncleared,omitempty"`
+
 	// Unlisted is each scope, stored, the launch's listing did not reach the
 	// end of: what the launch delivered into it is not known, so it was
 	// neither restored nor is taken ([executorkeep.LeftUnlisted]).
@@ -584,7 +588,7 @@ func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 	}
 	q := shellword.Quote
 	cmd := "rm -f -- " + q(paths.memoryLaunchRecord()) + " " + q(paths.memoryListing()) + " " +
-		q(paths.memoryOwnerRead()) + " " + q(paths.memorySetupRead()) + " " + q(paths.memoryAnnounced())
+		q(paths.memoryOwnerRead()) + " " + q(paths.memorySetupRead()) + " " + q(paths.memoryAnnounced()) + " || exit 1"
 	if on {
 		for _, s := range row.Scopes {
 			dirs := []string{s.Dir}
@@ -605,14 +609,28 @@ func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 				if checkout := memoryInCheckout(paths, dir); checkout != "" {
 					rm = "{ " + checkout + " || " + rm + "; }"
 				}
-				cmd += " && " + rm
+				// A DIRECTORY THE CLEAR CANNOT EMPTY leaves its scope out, never the
+				// launch: it is the run's to break, and the rest of the memory stands.
+				cmd += "\n" + rm + " || printf '%s\\n' " + q(s.stored())
 			}
 		}
 	}
-	if err := execOK(ctx, box, cmd, "emptying the seat's memory"); err != nil || !on {
-		return setup, err
+	res, err := box.Exec(ctx, cmd, sandbox.ExecOptions{})
+	if err == nil && res.ExitCode != 0 {
+		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
 	}
-	if err := r.placeAlso(ctx, box, paths, row, req.Memory.Placed, stated, prior, &setup.placing); err != nil {
+	if err != nil {
+		return setup, fmt.Errorf("executor: emptying the seat's memory: %w", err)
+	}
+	if !on {
+		return setup, nil
+	}
+	for line := range strings.SplitSeq(res.Stdout, "\n") {
+		if line != "" && !slices.Contains(setup.uncleared, line) {
+			setup.uncleared = append(setup.uncleared, line)
+		}
+	}
+	if err = r.placeAlso(ctx, box, paths, row, stated, prior, &setup.placing); err != nil {
 		return memoryCleared{}, err
 	}
 	if setup.Files == nil {
@@ -628,6 +646,11 @@ func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 type memoryCleared struct {
 	setupState
 	placing memoryPlacing
+
+	// uncleared is each scope, stored, whose directory the clear could not
+	// empty (a subdirectory it cannot enter): neither restored nor taken
+	// ([memoryLaunch.Uncleared]).
+	uncleared []string
 }
 
 // priorMemory is where the box's last launch placed row's placed scopes, and
@@ -933,6 +956,9 @@ func (r *Runner) restoreMemory(ctx context.Context, box sandbox.Sandbox, paths P
 		return "", err
 	}
 	passed := setup.passedOver(row)
+	for _, u := range setup.uncleared {
+		passed[u] = true
+	}
 	delivered, err := listMemory(ctx, box, paths, row, placing.places, passed)
 	if err != nil {
 		return "", err
@@ -940,7 +966,7 @@ func (r *Runner) restoreMemory(ctx context.Context, box sandbox.Sandbox, paths P
 	rec := memoryLaunch{Harness: r.harness.Name(), Delivered: map[string]string{},
 		Base: map[string]executorkeep.FileBase{}, Places: placing.places, Left: placing.left, Dirs: placing.dirs,
 		Home: placing.home, Setup: setup.Files, SetupLost: slices.Sorted(maps.Keys(setup.Lost)),
-		Unlisted: delivered.unlisted}
+		Unlisted: delivered.unlisted, Uncleared: setup.uncleared}
 	if len(placing.also) > 0 {
 		rec.Also, rec.AlsoFiles = placing.also, map[string][]string{}
 	}
@@ -1255,7 +1281,13 @@ func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 		take.LeftOut.Add(s, executorkeep.LeftSetupUnknown)
 	}
 	for _, s := range row.Scopes {
-		if p := s.stored(); slices.Contains(rec.Unlisted, p) && !skipped[p] {
+		p := s.stored()
+		switch {
+		case skipped[p]:
+		case slices.Contains(rec.Uncleared, p):
+			skipped[p] = true
+			take.LeftOut.Add(p, executorkeep.LeftPlaceUnusable)
+		case slices.Contains(rec.Unlisted, p):
 			skipped[p] = true
 			take.LeftOut.Add(p, executorkeep.LeftUnlisted)
 		}
@@ -1302,6 +1334,11 @@ func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 	}
 	maps.Copy(launched, rec.Installed)
 	shadowing := row.shadowing(paths, read, launched)
+	fresh, err := row.firstAtStated(ctx, box, paths, places, atAlso, slices.Collect(maps.Keys(read.files)))
+	if err != nil {
+		return sandbox.MemoryTake{}, err
+	}
+	formats := executorkeep.BuiltinFormats()
 	scrubber := newScrubber(scrub)
 	for _, p := range slices.Sorted(maps.Keys(read.files)) {
 		content := read.files[p]
@@ -1335,15 +1372,28 @@ func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 			continue
 		}
 		scope, _ := row.scopeOf(paths, p)
-		if s, at := atAlso[scope.Dir]; at &&
-			!alsoCarries(path.Join(s, strings.TrimPrefix(p, scope.stored())), read.executable[p], loads) {
+		st, at := atAlso[scope.Dir]
+		if at && !alsoCarries(path.Join(st.place, strings.TrimPrefix(p, scope.stored())), read.executable[p], loads) {
 			take.LeftOut.Add(p, executorkeep.LeftNeverCarried)
 			continue
+		}
+		if st.first && !fresh[p] {
+			continue // the box's before the run: never the seat's
 		}
 		content = redact.Secrets(scrubber.apply(content))
 		base, had := rec.Base[p]
 		digest := executorkeep.FileDigest(content)
-		if had && base.Digest == digest && base.Executable == read.executable[p] {
+		switch {
+		case had && st.first:
+			kept, changed, added := heldOnly(formats[row.formatOf(p)], base, content, read.executable[p])
+			if changed {
+				take.LeftOut.Add(p, executorkeep.LeftHeldBySeat)
+			}
+			if !added {
+				continue
+			}
+			base = kept
+		case had && base.Digest == digest && base.Executable == read.executable[p]:
 			continue
 		}
 		change := executorkeep.FileChange{Path: p, Kind: scope.Kind, Format: row.formatOf(p), Digest: digest,
@@ -1384,11 +1434,13 @@ func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 	listed := read.listed()
 	for _, p := range slices.Sorted(maps.Keys(rec.Base)) {
 		scope, _ := row.scopeOf(paths, p)
-		_, at := atAlso[scope.Dir]
+		st, at := atAlso[scope.Dir]
 		// A TAKE AT A STATED PLACE judges removals only among the files the
 		// launch restored there: one it restored where it placed the scope
-		// alone is not missing from where the harness kept it.
-		if listed[p] || skipped[scope.stored()] || (at && !slices.Contains(rec.AlsoFiles[scope.Dir], p)) {
+		// alone is not missing from where the harness kept it. A first take
+		// there judges none: the launch restored nothing there.
+		if listed[p] || skipped[scope.stored()] ||
+			(at && (st.first || !slices.Contains(rec.AlsoFiles[scope.Dir], p))) {
 			continue
 		}
 		base := rec.Base[p]
@@ -1398,26 +1450,35 @@ func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 	return take, nil
 }
 
+// statedAt is where a take reads a stated scope: the place, and whether it is
+// the first take there, the launch having restored nowhere at it.
+type statedAt struct {
+	place string
+	first bool
+}
+
 // heldToStated holds the launch's place of row's stated scope to where its
 // harness said it kept it ([memoryStore.Stated]), in places and left, and
-// answers the stated places the take is at, by Dir. Where the harness kept it
-// at the place it also restored it to ([memoryLaunch.Also]), it is taken there.
-// Where elsewhere, the scope is left out, its stored copy standing and nothing
-// of the box's taken: elsewhere under the home [executorkeep.LeftPlacedElsewhere]
-// (or why the launch would not restore it there), since no launch restored or
-// cleared it, so a take would carry back what a person deleted, and that place
-// is recorded for the next launch where one may lie there (take.Placed); else
-// why it may not lie there. Where the harness said nothing a take reads, it is
-// taken where the launch placed it and named [executorkeep.LeftPlaceUnchecked].
+// answers where the take reads it, by Dir, keeping that place for the box's
+// next launch ([keepStated]). Where the harness kept it where the launch also
+// restored it ([memoryLaunch.Also]), it is taken there. Where elsewhere under
+// the home and the place passes every check a launch makes, by name and in
+// the box, it is the first take there: what the run added is taken and the
+// seat's own notes stand ([firstAtStated]). Else the scope is left out, its
+// stored copy standing, named why. Where the harness said nothing a take
+// reads, it is taken where the launch placed it, [executorkeep.LeftPlaceUnchecked].
 func (row memoryStore) heldToStated(ctx context.Context, box sandbox.Sandbox, paths Paths, rec memoryLaunch,
 	places map[string]string, left map[string]executorkeep.LeftOutReason, also map[string]string,
-	take *sandbox.MemoryTake) (map[string]string, error) {
+	take *sandbox.MemoryTake) (map[string]statedAt, error) {
 	at := slices.IndexFunc(row.Scopes, func(s memoryScope) bool { return s.Dir == row.StatedScope })
 	if row.Stated == nil || at < 0 {
 		return nil, nil
 	}
 	sc := row.Scopes[at]
 	stated, checked, err := row.Stated(ctx, box, paths)
+	if err == nil {
+		_, err = keepStated(ctx, box, paths, rec.Harness, stated, checked)
+	}
 	switch {
 	case err != nil:
 		return nil, err
@@ -1438,28 +1499,30 @@ func (row memoryStore) heldToStated(ctx context.Context, box sandbox.Sandbox, pa
 	rel, under := homeRelative(paths.Home, stated)
 	if s, ok := also[sc.Dir]; ok && under && rel == s {
 		places[sc.Dir] = s
-		return map[string]string{sc.Dir: s}, nil
+		return map[string]statedAt{sc.Dir: {place: s}}, nil
 	}
-	recordable := under && row.alsoRefuses(sc, rel, places, allHomeLoads(paths)) == ""
-	delete(places, sc.Dir)
-	left[sc.Dir] = executorkeep.LeftOutsideHome
-	if stated == paths.Home {
-		left[sc.Dir] = executorkeep.LeftHoldsHarnessFiles
-	}
-	if under {
-		left[sc.Dir] = executorkeep.LeftPlacedElsewhere
-		if why := sc.refuses(rel); why != "" {
-			left[sc.Dir] = why
+	why := executorkeep.LeftOutsideHome
+	switch {
+	case stated == paths.Home:
+		why = executorkeep.LeftHoldsHarnessFiles
+	case under:
+		why = row.alsoRefuses(sc, rel, places, allHomeLoads(paths))
+		if r := rec.AlsoRefused[sc.Dir]; why == "" && r.Place == rel && r.Why.Valid() {
+			why = r.Why
+		}
+		if why == "" {
+			if why, err = runAlso(ctx, box, paths.Home, rel, alsoCheck); err != nil {
+				return nil, err
+			}
+		}
+		if why == "" {
+			places[sc.Dir] = rel
+			return map[string]statedAt{sc.Dir: {place: rel, first: true}}, nil
 		}
 		row.overlapping(rel, sc.Dir, places, left)
-		if r := rec.AlsoRefused[sc.Dir]; left[sc.Dir] == executorkeep.LeftPlacedElsewhere && r.Place == rel &&
-			r.Why.Valid() {
-			left[sc.Dir] = r.Why
-		}
 	}
-	if recordable {
-		take.Placed = map[string]string{sc.stored(): rel}
-	}
+	delete(places, sc.Dir)
+	left[sc.Dir] = why
 	return nil, nil
 }
 

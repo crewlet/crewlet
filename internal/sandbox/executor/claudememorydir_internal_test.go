@@ -378,15 +378,14 @@ func TestAClaudeMemoryMovedBetweenLaunchesIsEmptiedWhereItWas(t *testing.T) {
 
 // A CLAUDE CODE TAKE HOLDS ITS PLACE TO WHERE THE HARNESS SAID IT KEPT ITS
 // MEMORY, its stream's init line as Claude Code prints it (absolute, a slash
-// at its end; `~/` too): elsewhere, the scope is left out, the stored copy
-// standing (placed elsewhere under the home, outside the home beyond it), and
-// so again after a relaunch: a directory no launch restored holds no base, so
-// a take there would bring back what a person deleted and overwrite what
-// another box saved since. A line naming no memory (memory off) names nothing;
-// no line names the scope unchecked and takes it where the launch placed it.
+// at its end; `~/` too): outside the home, the scope is left out, the stored
+// copy standing, and so again after a relaunch. A line naming no memory
+// (memory off) names nothing; no line names the scope unchecked and takes it
+// where the launch placed it. A place elsewhere under the home is
+// [TestABoxsFirstRunAtAStatedPlaceAddsAndLosesNothing]'s.
 //
 // Mutations, each red: skip the check; compare the printed form uncleaned;
-// take a moved scope; name an unchecked take nothing.
+// take a scope outside the home; name an unchecked take nothing.
 func TestAClaudeTakeHoldsItsPlaceToWhereTheHarnessSaidItKeptIt(t *testing.T) {
 	t.Parallel()
 	mem := &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{{Path: cm + "a.md", Content: "a\n"},
@@ -398,8 +397,6 @@ func TestAClaudeTakeHoldsItsPlaceToWhereTheHarnessSaidItKeptIt(t *testing.T) {
 		left    executorkeep.LeftOutReason
 		changes []string // each change's path, and "-" before a removal's
 	}{
-		{name: "moved under the home", stream: func(h string) string { return init(h + "/moved/") },
-			left: executorkeep.LeftPlacedElsewhere},
 		{name: "moved outside the home", stream: func(string) string { return init("/srv/memory/") },
 			left: executorkeep.LeftOutsideHome},
 		{name: "where the launch placed it",
