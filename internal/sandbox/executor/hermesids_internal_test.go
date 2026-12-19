@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -24,6 +25,53 @@ print(db.execute("select max(id) from messages").fetchone()[0])
 for (i,) in db.execute("select m.id from messages m where m.display_order is not null and not exists "
                        "(select 1 from messages p where p.id = m.display_order and p.session_id = m.session_id)"):
     print(i)`
+
+// hermesShownWith answers each session of the dump at argv[1] whose messages
+// the store at argv[2] shows in other groups, or its groups in another order:
+// each message, in id order, as its display order's rank in its session's.
+const hermesShownWith = `import json, sqlite3, sys
+def shape(rows):
+    ranks = {v: i for i, v in enumerate(sorted({d for _, d in rows if d is not None}))}
+    return [None if d is None else ranks[d] for _, d in sorted(rows)]
+dumped = {}
+with open(sys.argv[1], encoding="utf-8") as f:
+    for line in map(json.loads, f):
+        if line.get("t") == "messages":
+            dumped.setdefault(line["r"]["session_id"], []).append((line["r"]["id"], line["r"].get("display_order")))
+db = sqlite3.connect(sys.argv[2])
+for sid, rows in sorted(dumped.items()):
+    if shape(rows) != shape(db.execute("select id, display_order from messages where session_id = ?", (sid,)).fetchall()):
+        print(sid)`
+
+// hermesGrouped is dump with every third message of each session shown with
+// the one before it, as Hermes shows a message with its earliest peer
+// (messages_display_order_insert), which no recorded dump does.
+func hermesGrouped(t *testing.T, dump []byte) []byte {
+	t.Helper()
+	var grouped []byte
+	seen, last := map[string]int{}, map[string]json.RawMessage{}
+	for line := range bytes.Lines(dump) {
+		var row struct {
+			T string                     `json:"t"`
+			R map[string]json.RawMessage `json:"r"`
+		}
+		if json.Unmarshal(line, &row) == nil && row.T == "messages" {
+			sid := string(row.R["session_id"])
+			if seen[sid]%3 == 2 {
+				row.R["display_order"] = last[sid]
+			}
+			seen[sid]++
+			last[sid] = row.R["display_order"]
+			raw, err := json.Marshal(row)
+			if err != nil {
+				t.Fatal(err)
+			}
+			line = append(raw, '\n')
+		}
+		grouped = append(grouped, line...)
+	}
+	return grouped
+}
 
 // hermesDumpMessages answers how many messages a dump holds and the highest
 // id among them.
@@ -57,12 +105,12 @@ func hermesDumpMessages(t *testing.T, dump string) (n, high int) {
 // conversations that search each other, launch after launch, in fresh boxes
 // or in one box beside a third session searched throughout, never take a
 // launch's highest id past the highest any store or dump held before it by
-// more than the messages taken in or moved and the turn's own; and every
-// message's display order still names a message of its own session.
+// more than the messages taken in or moved and the turn's own; and a taken or
+// moved session shows its messages in the groups its dump does, in its order.
 //
 // Mutation: number a taken or moved session's messages on by the ids they had
-// (each id plus the highest used), or leave their display order, and a launch
-// goes red.
+// (each id plus the highest used), leave their display order, or show each
+// message alone, and a launch goes red.
 func TestAHermesStoresMessageIdsGrowByTheMessagesTakenIn(t *testing.T) {
 	t.Parallel()
 	python := prereqtest.OnPath(t, "python3", "the case reads the store", "install python3")
@@ -73,8 +121,8 @@ func TestAHermesStoresMessageIdsGrowByTheMessagesTakenIn(t *testing.T) {
 	type conversation struct{ title, dump string }
 	fixtures := func(t *testing.T) []*conversation {
 		return []*conversation{
-			{hermesFixtureTitle, string(hermesFixture(t, "0.23.3", "session-steered.jsonl"))},
-			{hermesOtherTitle, string(hermesFixture(t, "0.23.3", "session-compacted-twice.jsonl"))},
+			{hermesFixtureTitle, string(hermesGrouped(t, hermesFixture(t, "0.23.3", "session-steered.jsonl")))},
+			{hermesOtherTitle, string(hermesGrouped(t, hermesFixture(t, "0.23.3", "session-compacted-twice.jsonl")))},
 		}
 	}
 	// turn runs x's turn in the store at db, its session sid, and answers the
@@ -95,6 +143,18 @@ func TestAHermesStoresMessageIdsGrowByTheMessagesTakenIn(t *testing.T) {
 			t.Fatal(err)
 		}
 		return high
+	}
+	// shown fails the case where the store at db shows a session of dump's
+	// messages in other groups than dump does ([hermesShownWith]).
+	shown := func(t *testing.T, dump, db string) {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "dump.jsonl")
+		if err := os.WriteFile(path, []byte(dump), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := exec.Command(python, "-I", "-c", hermesShownWith, path, db).CombinedOutput(); err != nil || len(out) != 0 {
+			t.Fatalf("the store shows these sessions' messages otherwise than their dump does (%v): %s", err, out)
+		}
 	}
 	member := func(t *testing.T, x *conversation) string {
 		t.Helper()
@@ -126,6 +186,7 @@ func TestAHermesStoresMessageIdsGrowByTheMessagesTakenIn(t *testing.T) {
 			if _, out := hermesSearch(t, db, x.title, hermesArchiveDir(t, []byte(y.dump))); !strings.HasPrefix(out, "taken a0 ") {
 				t.Fatalf("launch %d's search wrote %q, want the other conversation taken in", launch, out)
 			}
+			shown(t, y.dump, db)
 			taken, _ := hermesDumpMessages(t, y.dump)
 			got := turn(t, db, sid, x)
 			if got > high+taken+1 {
@@ -138,7 +199,7 @@ func TestAHermesStoresMessageIdsGrowByTheMessagesTakenIn(t *testing.T) {
 	t.Run("in one box, beside a session searched throughout", func(t *testing.T) {
 		t.Parallel()
 		c := fixtures(t)
-		searched := hermesFixture(t, "0.23.3", "session-compacted.jsonl")
+		searched := hermesGrouped(t, hermesFixture(t, "0.23.3", "session-compacted.jsonl"))
 		moved, _ := hermesDumpMessages(t, string(searched))
 		db := filepath.Join(t.TempDir(), "state.db")
 		policy := filepath.Join(filepath.Dir(db), "policy")
@@ -156,6 +217,7 @@ func TestAHermesStoresMessageIdsGrowByTheMessagesTakenIn(t *testing.T) {
 			if _, out := hermesSearch(t, db, x.title, hermesArchiveDir(t, searched)); !strings.HasPrefix(out, want) {
 				t.Fatalf("launch %d's search wrote %q, want %q", launch, out, want)
 			}
+			shown(t, string(searched), db)
 			got := turn(t, db, sid, x)
 			if got > high+moved+1 {
 				t.Fatalf("launch %d's store reached message id %d, past the %d before it by more than the %d messages moved and its turn's", launch, got, high, moved)
