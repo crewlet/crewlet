@@ -184,9 +184,9 @@ func (c *Coordinator) collectStopped(ctx context.Context, run PendingRun, rowRea
 		collection.InputTokens, collection.OutputTokens = result.InputTokens, result.OutputTokens
 		collection.CacheReadTokens, collection.CacheWriteTokens = result.CacheReadTokens, result.CacheWriteTokens
 		collection.SpendGap = result.SpendGap
-		collection.Charged, collection.CompanyCharged, collection.ChargedIn = c.charge(ctx, run, result)
+		collection.Charge = c.charge(ctx, run, result)
 		charged := run
-		charged.ChargedIn = collection.ChargedIn
+		charged.Charge = collection.Charge
 		collection.Published = c.publishCollected(ctx, charged, result).Published
 	} else if unread.err != nil {
 		// A JOB THAT RAN AND COULD NOT BE READ spent what nobody read: unknown,

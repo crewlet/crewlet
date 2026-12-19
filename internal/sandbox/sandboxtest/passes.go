@@ -1,0 +1,203 @@
+package sandboxtest
+
+import (
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/sandbox"
+)
+
+// passBound is the bound a case's box says its passes keep to.
+const passBound = 5 * time.Minute
+
+// mustFinishing marks a launched run's job finishing, its memory pass bound to
+// passBound.
+func mustFinishing(t *testing.T, s sandbox.PendingStore, turnID, launch string) sandbox.PendingRun {
+	t.Helper()
+	marked, won, err := s.MarkFinishing(t.Context(), turnID, launch,
+		[]sandbox.HarnessPass{sandbox.PassMemory}, passBound)
+	if err != nil || !won {
+		t.Fatalf("MarkFinishing %s = %v, %v, want the passes recorded", turnID, won, err)
+	}
+	return marked
+}
+
+// A JOB IS MARKED FINISHING ONCE, its bound counted on the store's clock from
+// that write: a second mark (a host that restarted, the seat's next holder)
+// keeps the first's times, or a box could run its passes as long as it was
+// polled.
+func testAJobIsMarkedFinishingOnce(t *testing.T, s sandbox.PendingStore) {
+	ctx := t.Context()
+	launch := mustLaunched(t, s, run("t1"))
+	if _, won, err := s.MarkFinishing(ctx, "t1", "another-job", nil, passBound); err != nil || won {
+		t.Fatalf("a mark naming another job = %v, %v, want refused", won, err)
+	}
+	marked := mustFinishing(t, s, "t1", launch)
+	p := marked.JobPasses()
+	if p == nil || len(p.Passes) != 1 || p.Passes[0] != sandbox.PassMemory || p.Until.Since(p.Since) != passBound {
+		t.Fatalf("the mark wrote %+v, want the memory pass bound to %s from the write", p, passBound)
+	}
+	if _, won, err := s.MarkFinishing(ctx, "t1", launch, nil, time.Hour); err != nil || won {
+		t.Fatalf("a second mark = %v, %v, want refused", won, err)
+	}
+	if again := mustGet(t, s, "t1").JobPasses(); again == nil || !again.Until.Equal(p.Until) || len(again.Passes) != 1 {
+		t.Fatalf("a second mark left %+v, want the first's %+v", again, p)
+	}
+}
+
+// ONLY A RUNNING JOB FINISHES: one still launching has no harness to say so,
+// and one whose ending is decided is the ending's to read.
+func testOnlyARunningJobIsMarkedFinishing(t *testing.T, s sandbox.PendingStore) {
+	ctx := t.Context()
+	launching := mustBeginLaunch(t, s, run("t1"))
+	if _, won, err := s.MarkFinishing(ctx, "t1", launching, nil, passBound); err != nil || won {
+		t.Fatalf("a launching job's mark = %v, %v, want refused", won, err)
+	}
+	launch := mustLaunched(t, s, run("t2"))
+	decide(t, s, "t2", everyJob(sandbox.Fence{}, sandbox.Active))
+	if _, won, err := s.MarkFinishing(ctx, "t2", launch, nil, passBound); err != nil || won {
+		t.Fatalf("an ending run's mark = %v, %v, want refused without an error", won, err)
+	}
+}
+
+// THE BOX RUNS ONE JOB AT A TIME: a relaunch, and a delete, wait for the
+// collection at OVER, which reads what the passes wrote and spent. Ended is not
+// enough; collected is.
+func testARelaunchAndADeleteWaitForThePassesCollected(t *testing.T, s sandbox.PendingStore) {
+	ctx := t.Context()
+	launch := mustLaunched(t, s, run("t1"))
+	mustFinishing(t, s, "t1", launch)
+	mustClaim(t, s, "t1")
+	if _, err := s.BeginLaunch(ctx, run("t1"), sandbox.Fence{}); !errors.Is(err, sandbox.ErrPassesRunning) {
+		t.Fatalf("a relaunch while the passes run = %v, want ErrPassesRunning", err)
+	}
+	if won, err := s.EndPasses(ctx, "t1", launch, sandbox.PassDone, ""); err != nil || !won {
+		t.Fatalf("EndPasses = %v, %v", won, err)
+	}
+	if _, err := s.BeginLaunch(ctx, run("t1"), sandbox.Fence{}); !errors.Is(err, sandbox.ErrPassesRunning) {
+		t.Fatalf("a relaunch before the collection = %v, want ErrPassesRunning", err)
+	}
+	if _, won, err := s.CollectPasses(ctx, "t1", sandbox.PassCollection{Launch: launch}); err != nil || !won {
+		t.Fatalf("CollectPasses = %v, %v", won, err)
+	}
+	relaunched, err := s.BeginLaunch(ctx, run("t1"), sandbox.Fence{})
+	if err != nil {
+		t.Fatalf("a relaunch after the collection: %v", err)
+	}
+	if relaunched.Passes != nil || mustGet(t, s, "t1").Passes != nil {
+		t.Fatalf("the relaunch kept the last job's passes: %+v", relaunched.Passes)
+	}
+
+	launch = mustLaunched(t, s, run("t2"))
+	mustFinishing(t, s, "t2", launch)
+	ending := decide(t, s, "t2", everyJob(sandbox.Fence{}, sandbox.Active)).Ending.ID
+	if _, _, err := s.Finish(ctx, "t2", ending); !errors.Is(err, sandbox.ErrPassesRunning) {
+		t.Fatalf("a delete while the passes run = %v, want ErrPassesRunning", err)
+	}
+	if _, won, err := s.CollectPasses(ctx, "t2", sandbox.PassCollection{Launch: launch, Ending: ending}); err != nil || !won {
+		t.Fatalf("CollectPasses = %v, %v", won, err)
+	}
+	if _, won, err := s.Finish(ctx, "t2", ending); err != nil || !won {
+		t.Fatalf("a delete after the collection = %v, %v", won, err)
+	}
+}
+
+// AN ENDING WAITS FOR ITS PASSES IN FINISHING, moved once and only while they
+// run; the passes' end stands as the first writer recorded it, and the
+// collection that comes after records its own reading only where none did.
+func testAnEndingWaitsForItsPassesInFinishing(t *testing.T, s sandbox.PendingStore) {
+	ctx := t.Context()
+	launch := mustLaunched(t, s, run("t1"))
+	mustFinishing(t, s, "t1", launch)
+	ending := decide(t, s, "t1", everyJob(sandbox.Fence{}, sandbox.Active)).Ending.ID
+	if won, err := s.MoveToFinishing(ctx, "t1", "another-ending"); err != nil || won {
+		t.Fatalf("a move naming another ending = %v, %v, want refused", won, err)
+	}
+	if won, err := s.MoveToFinishing(ctx, "t1", ending); err != nil || !won {
+		t.Fatalf("MoveToFinishing = %v, %v", won, err)
+	}
+	if got := mustGet(t, s, "t1"); got.Status != sandbox.StatusFinishing {
+		t.Fatalf("the moved run reads %q, want %q", got.Status, sandbox.StatusFinishing)
+	}
+	if won, err := s.MoveToFinishing(ctx, "t1", ending); err != nil || won {
+		t.Fatalf("a second move = %v, %v, want refused", won, err)
+	}
+	if won, err := s.EndPasses(ctx, "t1", launch, sandbox.PassCut, "past its bound"); err != nil || !won {
+		t.Fatalf("EndPasses = %v, %v", won, err)
+	}
+	if won, err := s.EndPasses(ctx, "t1", launch, sandbox.PassStopped, "stopped"); err != nil || won {
+		t.Fatalf("a second end = %v, %v, want refused", won, err)
+	}
+	if _, won, err := s.CollectPasses(ctx, "t1", sandbox.PassCollection{Launch: launch}); err != nil || won {
+		t.Fatalf("a collection naming no ending of an ending run = %v, %v, want refused", won, err)
+	}
+	collected, won, err := s.CollectPasses(ctx, "t1", sandbox.PassCollection{
+		Launch: launch, Ending: ending, Over: sandbox.PassDone,
+		Charge: sandbox.ChargedMark{Seat: 300, Company: 300}, Published: true,
+	})
+	if err != nil || !won {
+		t.Fatalf("CollectPasses = %v, %v", won, err)
+	}
+	if p := collected.JobPasses(); p == nil || !p.Collected || p.Over != sandbox.PassCut || p.Why != "past its bound" {
+		t.Fatalf("the collection left %+v, want the first end, cut, standing", p)
+	}
+	if collected.Charge.Seat != 300 || !collected.Launch.Published {
+		t.Fatalf("the collection recorded charge %+v published %v, want both", collected.Charge,
+			collected.Launch.Published)
+	}
+	if _, won, err := s.CollectPasses(ctx, "t1", sandbox.PassCollection{Launch: launch, Ending: ending}); err != nil || won {
+		t.Fatalf("a second collection = %v, %v, want refused", won, err)
+	}
+	if won, err := s.MoveToFinishing(ctx, "t1", ending); err != nil || won {
+		t.Fatalf("a move after the collection = %v, %v, want refused", won, err)
+	}
+}
+
+// THE ANSWER READ WHILE THE PASSES RUN IS RECORDED ON THE CLAIMED JOB, its
+// charge RAISED, NEVER LOWERED, and its spend the first read's: a turn that
+// resumes while its box runs on has no release to carry them, the collection at
+// OVER charges only past the charge, and one that cannot read the box publishes
+// the spend as what is known.
+func testAnAnswerReadIsRecordedOnTheClaimedJob(t *testing.T, s sandbox.PendingStore) {
+	ctx := t.Context()
+	launch := mustLaunched(t, s, run("t1"))
+	mustFinishing(t, s, "t1", launch)
+	read := sandbox.AnswerRead{Charge: sandbox.ChargedMark{Seat: 100, Company: 100},
+		Spend: sandbox.ReadSpend{InputTokens: 70, OutputTokens: 30, Turns: 4}}
+	if won, err := s.RecordAnswerRead(ctx, "t1", launch, sandbox.Fence{}, read); err != nil || won {
+		t.Fatalf("a record on an unclaimed run = %v, %v, want refused", won, err)
+	}
+	mustClaim(t, s, "t1")
+	if won, err := s.RecordAnswerRead(ctx, "t1", "another-job", sandbox.Fence{}, read); err != nil || won {
+		t.Fatalf("a record naming another job = %v, %v, want refused", won, err)
+	}
+	if won, err := s.RecordAnswerRead(ctx, "t1", launch, sandbox.Fence{}, read); err != nil || !won {
+		t.Fatalf("RecordAnswerRead = %v, %v", won, err)
+	}
+	lower := sandbox.AnswerRead{Charge: sandbox.ChargedMark{Seat: 40, Company: 40},
+		Spend: sandbox.ReadSpend{InputTokens: 1}}
+	if won, err := s.RecordAnswerRead(ctx, "t1", launch, sandbox.Fence{}, lower); err != nil || won {
+		t.Fatalf("a lower record = %v, %v, want refused", won, err)
+	}
+	got := mustGet(t, s, "t1")
+	if got.Charge.Seat != 100 || got.Charge.Company != 100 {
+		t.Fatalf("the row's charge reads %+v, want %+v", got.Charge, read.Charge)
+	}
+	if p := got.JobPasses(); p == nil || p.Answer == nil || *p.Answer != read.Spend {
+		t.Fatalf("the row's passes read %+v, want the first read's spend %+v", p, read.Spend)
+	}
+	// A CLAIMANT WHOSE LEASE MOVED writes nothing over its successor's record.
+	if _, err := s.ClaimOwnership(ctx, "t1", "node-b:2", 5); err != nil {
+		t.Fatalf("take over: %v", err)
+	}
+	stale := sandbox.Fence{Owner: "node-a:1", Epoch: 3}
+	won, err := s.RecordAnswerRead(ctx, "t1", launch, stale,
+		sandbox.AnswerRead{Charge: sandbox.ChargedMark{Seat: 500, Company: 500}})
+	if !errors.Is(err, sandbox.ErrSeatNotHeld) || won {
+		t.Fatalf("a stale claimant's record = %v, %v, want ErrSeatNotHeld", won, err)
+	}
+	if got := mustGet(t, s, "t1").Charge; got.Seat != 100 {
+		t.Fatalf("a stale claimant's record landed: %+v", got)
+	}
+}

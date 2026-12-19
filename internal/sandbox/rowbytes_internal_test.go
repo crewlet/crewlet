@@ -1088,10 +1088,19 @@ func worstRow(t *testing.T) PendingRun {
 			SpanID: plain(16), ParentSpanID: plain(16),
 			WorkingFor: workingFor()}.WithQuestion(keptQuestion(markup(1 << 20)))),
 		TraceID: plain(32), SpanID: plain(16), DelegationDepth: math.MaxInt, DelegationChain: handles(32),
-		ExecuteState: json.RawMessage(state), Charged: true, CompanyCharged: true,
-		// The widest labels each period spells.
-		ChargedIn: []BudgetWindow{{Period: period.Day, Label: "2026-09-23"},
-			{Period: period.Week, Label: "2026-W39"}, {Period: period.Month, Label: "2026-09"}},
+		ExecuteState: json.RawMessage(state),
+		// THE JOB'S PASSES AFTER ITS TURN at their bound: every pass listed by
+		// the longest name, the engine's sentence at its bound in the bytes
+		// that escape the most, and the answer's spend at the widest counts.
+		Passes: &RunPasses{Launch: uuid.NewString(), Passes: worstPasses(),
+			Since: coord.StoredOn[coord.InRuns](worstAt), Until: coord.StoredOn[coord.InRuns](worstAt),
+			Over: PassStopped, Why: markup(PassWhyMax), Collected: true,
+			Answer: &ReadSpend{InputTokens: math.MaxInt, OutputTokens: math.MaxInt,
+				CacheReadTokens: math.MaxInt, CacheWriteTokens: math.MaxInt, Turns: math.MaxInt}},
+		// The widest labels each period spells, and the most tokens either counter holds.
+		Charge: ChargedMark{Seat: math.MaxInt64, Company: math.MaxInt64, In: []BudgetWindow{
+			{Period: period.Day, Label: "2026-09-23"}, {Period: period.Week, Label: "2026-W39"},
+			{Period: period.Month, Label: "2026-09"}}},
 		MemoryAuthors: worstMemoryAuthors(), MemoryLeftOut: worstMemoryLeftOut(),
 		CodeHolds: holds, Repos: repos, CodeFloor: floor, CodeLaunch: floor, CodeCeiling: plain(64),
 		CodeWorkingFor: workingFor(), PauseTTLSeconds: math.MaxFloat64,
@@ -1439,6 +1448,12 @@ var zeroInTheWorstRow = func() map[string]string {
 // worst row sets, and the reason fails; let approvedCall keep the held mark or
 // output size, or keptCall a runner, and a named reason fails; widen the panel
 // (panel-widened) or narrow it (panel-of-one), and it is not at its worst.
+// worstPasses is [PassesMax] passes, each by the longest name this build has.
+func worstPasses() []HarnessPass {
+	longest := slices.MaxFunc(HarnessPasses, func(a, b HarnessPass) int { return len(a) - len(b) })
+	return slices.Repeat([]HarnessPass{longest}, PassesMax)
+}
+
 func TestTheWorstRowSetsEveryField(t *testing.T) {
 	t.Parallel()
 	everyFieldSet(t, "row", worstRow(t), zeroInTheWorstRow)

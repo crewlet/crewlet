@@ -128,6 +128,12 @@ var ErrAnswerOwed = errors.New("sandbox: the run still holds a person's reply th
 // ([Coordinator.publishEnd]), clear it ([PendingStore.ClearEnd]) and ask again.
 var ErrEndOwed = errors.New("sandbox: the run still owes the executor log its turn's end")
 
+// ErrPassesRunning is a store's refusal to delete, or launch again in, a run whose
+// job's box still runs its harness's own passes after the turn ([RunPasses]):
+// the collection at OVER is still to read what they wrote and spent. The answer
+// is to wait for it ([Coordinator.collectPasses]).
+var ErrPassesRunning = errors.New("sandbox: the run's harness still runs its own passes after the turn")
+
 // ErrAnswerTaken is a store's refusal to let go of a recorded answer a resumed
 // turn already took ([PendingStore.OweHandBack]): the reply has been used, and
 // a copy handed back now would answer the person twice.
@@ -317,13 +323,13 @@ type RunEnding struct {
 // The charge comes AFTER the spend, so it stops nothing, and is RECORDED
 // whatever the caps say: a dropped spend would under-state the company when its
 // cap bound. The boolean says the run took a counter PAST its cap; both counters
-// hold it either way. in names the windows a charge counts in; none for a first
-// charge, which counts in the windows of now. seatOnly charges the SEAT's
-// counter alone, in them: the share a charge that reached the company failed
-// to put on the seat. A [coord.SeatUncountedError] is that partial, reached
-// now. Any other error records nothing the caller can count on. The windows
-// answered are the ones the charge counted in, an error's included
-// ([PendingRun.ChargedIn]).
+// hold it either way. in names the windows the launch's first charge counted in
+// ([ChargedMark.In]), so a later share of the same launch counts there too; none
+// for a first charge, which counts in the windows of now. seatOnly charges the
+// SEAT's counter alone, in them: the share a charge that reached the company
+// failed to put on the seat. A [coord.SeatUncountedError] is that partial,
+// reached now. Any other error records nothing the caller can count on. The
+// windows answered are the ones the charge counted in, an error's included.
 type Accountant interface {
 	Charge(ctx context.Context, agentID, handle string, tokens int, in []BudgetWindow,
 		seatOnly bool) (counted []BudgetWindow, refused bool, err error)
@@ -2057,7 +2063,7 @@ func (c *Coordinator) collectClaimed(ctx context.Context, run PendingRun) (Pendi
 	run.Launch.ResumedCount, run.Launch.CountProvider, run.Launch.CountRelease = run.Launch.counted(
 		result.ResumedCount, result.CountProvider, result.HarnessVersion)
 	run.Launch.setNextRequest(run.Launch.nextRequested(result.NextRequest))
-	run.Charged, run.CompanyCharged, run.ChargedIn = c.charge(ctx, run, result)
+	run.Charge = c.charge(ctx, run, result)
 	run.Launch = c.publishCollected(ctx, run, result)
 	return run, result, true, nil
 }
@@ -2755,64 +2761,106 @@ func withUnopened(run PendingRun, result Result, finished bool) Result {
 	return result
 }
 
-// charge post-accounts a collected run's tokens, ONCE per launch, and reports
-// whether the run's spend is on the counter.
+// charge post-accounts a collected run's tokens PAST WHAT THE LAUNCH'S CHARGES
+// HAVE COUNTED ([PendingRun.Charge]), and answers the mark they leave.
 //
 // The charge sits in the retried tail (a failed resume hands the claim back and the
-// retry collects the same job again), so the run's row records it and a retry finding
-// it charges nothing (memory would be lost to a retry elsewhere or after a restart).
-// THE RECORD RIDES ON THE RELEASE, the only write letting a retry reach this charge
-// ([PendingRun.Charged]). A CHARGE THE COUNTER NEVER ANSWERED IS NOT
-// RECORDED (re-offering can only trip a cap early). One that reached the COMPANY and
-// failed on the seat is recorded as that ([PendingRun.CompanyCharged]), the retry
-// finishing the seat's alone. One OVER A CAP is recorded like any other
-// ([Accountant]): "unrecorded" would charge an over-cap run once per retry.
-func (c *Coordinator) charge(ctx context.Context, run PendingRun, result Result) (charged, companyCharged bool,
-	in []BudgetWindow) {
-	tokens := result.InputTokens + result.OutputTokens
-	if run.Charged {
+// retry collects the same job again), and a launch is collected more than once (its
+// answer while its box runs on, then its passes at OVER; a stop's or a loss's read
+// after a resume), so the row records what is counted and each charge adds only the
+// rest (memory would be lost to a retry elsewhere or after a restart). THE MARK RIDES
+// ON THE WRITE that lets a retry, or the next collection, reach this charge
+// ([ChargedMark]). A CHARGE THE COUNTER NEVER ANSWERED IS NOT RECORDED (re-offering
+// can only trip a cap early). One that reached the COMPANY and failed on the seat is
+// recorded as that, the next charge settling the seat's share first. One OVER A CAP
+// is recorded like any other ([Accountant]): "unrecorded" would charge an over-cap
+// run once per retry. A read that found less than is counted charges nothing,
+// logged: the counters keep what they hold.
+func (c *Coordinator) charge(ctx context.Context, run PendingRun, result Result) ChargedMark {
+	mark := run.Charge
+	total := int64(result.InputTokens + result.OutputTokens)
+	switch {
+	case total < mark.Company:
+		log.WarnContext(ctx, "sandbox_charge_below_mark", "agent_id", run.AgentID, "turn_id", run.TurnID,
+			"tokens", total, "charged", mark.Company,
+			"detail", "the run's read found fewer tokens than its launch's charges counted; nothing more is charged")
+	case total == mark.Seat && mark.Seat > 0:
 		log.InfoContext(ctx, "sandbox_charge_already_recorded",
-			"agent_id", run.AgentID, "turn_id", run.TurnID, "tokens", tokens)
-		return true, run.CompanyCharged, run.ChargedIn
+			"agent_id", run.AgentID, "turn_id", run.TurnID, "tokens", total)
+		return mark
 	}
-	if c.account == nil || tokens == 0 {
-		return false, run.CompanyCharged, run.ChargedIn
+	if c.account == nil {
+		return mark
 	}
-	var companyIn []BudgetWindow
-	if run.CompanyCharged {
-		companyIn = run.ChargedIn
+	// THE SEAT'S SHARE A PARTIAL LEFT OWED, first and in the partial's windows.
+	if owed := mark.Company - mark.Seat; owed > 0 {
+		var ok bool
+		if mark, ok = c.chargeShare(ctx, run, mark, owed, true); !ok {
+			return mark
+		}
 	}
-	in, over, err := c.account.Charge(ctx, run.AgentID, run.AgentHandle, tokens, companyIn,
-		run.CompanyCharged)
+	if more := total - mark.Company; more > 0 {
+		mark, _ = c.chargeShare(ctx, run, mark, more, false)
+	}
+	return mark
+}
+
+// chargeShare charges tokens of run's launch, to the seat alone or to both
+// counters, and answers the mark it leaves and whether the seat's counter took
+// it.
+func (c *Coordinator) chargeShare(ctx context.Context, run PendingRun, mark ChargedMark, tokens int64,
+	seatOnly bool) (ChargedMark, bool) {
+	counted, over, err := c.account.Charge(ctx, run.AgentID, run.AgentHandle, int(tokens), mark.In, seatOnly)
 	var partial *coord.SeatUncountedError
 	switch {
-	case errors.As(err, &partial):
+	case errors.As(err, &partial) && !seatOnly:
 		log.WarnContext(ctx, "sandbox_accounting_partial", "turn_id", run.TurnID,
 			"agent_id", run.AgentID, "tokens", tokens, "error", err.Error(),
-			"detail", "the company's counter holds this run and the seat's does not; a "+
-				"retry of the completion records the seat's share alone, in the same windows")
-		return false, true, in
+			"detail", "the company's counter holds this run and the seat's does not; the "+
+				"launch's next charge records the seat's share alone, in the same windows")
+		mark.Company += tokens
+		if len(mark.In) == 0 {
+			mark.In = counted
+		}
+		return mark, false
 	case err != nil:
 		log.WarnContext(ctx, "sandbox_accounting_failed", "turn_id", run.TurnID, "error", err.Error())
-		return false, run.CompanyCharged, run.ChargedIn
+		return mark, false
 	}
 	if over {
+		// THE WINDOW NAMED: a later share counts in the launch's first windows,
+		// which may be a day past.
 		log.WarnContext(ctx, "sandbox_spend_over_budget",
-			"agent_id", run.AgentID, "turn_id", run.TurnID, "tokens", tokens)
+			"agent_id", run.AgentID, "turn_id", run.TurnID, "tokens", tokens, "day", dayOf(counted))
 	}
 	// RECORDED EITHER WAY, because the counters moved either way.
-	return true, true, in
+	mark.Seat += tokens
+	if !seatOnly {
+		mark.Company += tokens
+	}
+	if len(mark.In) == 0 {
+		mark.In = counted
+	}
+	return mark, true
+}
+
+// dayOf is the label of the day period among in, "" where none.
+func dayOf(in []BudgetWindow) string {
+	for _, w := range in {
+		if w.Period == period.Day {
+			return w.Label
+		}
+	}
+	return ""
 }
 
 // spendDay is the day a launch's record counts its spend in: the day its
 // charge counted in, off the row, so a publish retried a day later or on
-// another node names the counters' day ([PendingRun.ChargedIn]); for a launch
+// another node names the counters' day ([ChargedMark.In]); for a launch
 // no charge carried, the day the accountant would charge now.
 func (c *Coordinator) spendDay(run PendingRun) string {
-	for _, w := range run.ChargedIn {
-		if w.Period == period.Day {
-			return w.Label
-		}
+	if day := dayOf(run.Charge.In); day != "" {
+		return day
 	}
 	if c.account == nil {
 		return ""
