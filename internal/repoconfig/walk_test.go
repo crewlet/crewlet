@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -231,5 +232,26 @@ func TestALinkIsJudgedWhereTheKernelResolvesIt(t *testing.T) {
 	}
 	if _, err := repoconfig.Walk(os.DirFS(dir).(fs.ReadLinkFS), repoconfig.AntigravityCLI); !errors.Is(err, repoconfig.ErrUntrustable) {
 		t.Errorf("a real checkout's .. after a link: %v, want %v", err, repoconfig.ErrUntrustable)
+	}
+}
+
+// A WALK HASHES THROUGH ONE BUFFER, never one per file: the per-file cost
+// [repoconfig.MaxFiles] is measured at (BenchmarkWalkAndDigest). Not parallel,
+// so no other test allocates while it reads the heap's total.
+// Mutation, red: io.Copy, which allocates 32 KiB a file here.
+func TestAWalkHashesThroughOneBuffer(t *testing.T) {
+	const n = 256
+	fsys := fstest.MapFS{}
+	for i := range n {
+		fsys[fmt.Sprintf(".agents/skills/f%03d.md", i)] = &fstest.MapFile{Data: []byte("x"), Mode: 0o644}
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	if _, err := repoconfig.Walk(fsys, repoconfig.AntigravityCLI); err != nil {
+		t.Fatal(err)
+	}
+	runtime.ReadMemStats(&after)
+	if got, most := after.TotalAlloc-before.TotalAlloc, uint64(n*(8<<10)); got > most {
+		t.Errorf("walking %d files allocated %d bytes, more than %d: a buffer per file", n, got, most)
 	}
 }

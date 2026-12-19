@@ -24,7 +24,7 @@ func Walk(fsys fs.ReadLinkFS, h Harness) ([]File, error) {
 	if roots == nil {
 		return nil, fmt.Errorf("%w: %q", ErrUnknownHarness, h)
 	}
-	w := walker{fsys: fsys, roots: roots}
+	w := walker{fsys: fsys, roots: roots, buf: make([]byte, copyBufferBytes)}
 	for _, root := range roots {
 		info, err := fsys.Lstat(root)
 		switch {
@@ -59,12 +59,18 @@ func Walk(fsys fs.ReadLinkFS, h Harness) ([]File, error) {
 	return w.files, nil
 }
 
+// copyBufferBytes is io.Copy's own buffer size, allocated once per walk: a
+// fresh one per file (io.Copy's, since a limited reader hides the file's
+// WriterTo) cost a 16k-file walk half a gigabyte.
+const copyBufferBytes = 32 << 10
+
 // walker gathers one [Walk]'s manifest and its running total of bytes.
 type walker struct {
 	fsys  fs.ReadLinkFS
 	roots []string
 	files []File
 	total int64
+	buf   []byte
 }
 
 // add appends the file at p, described by its own (never its target's) info.
@@ -194,7 +200,7 @@ func (w *walker) regular(p string, kind Kind, size int64) (File, error) {
 	}
 	defer func() { _ = file.Close() }()
 	d := sha256.New()
-	n, err := io.Copy(d, io.LimitReader(file, MaxBytes-w.total+1))
+	n, err := io.CopyBuffer(d, io.LimitReader(file, MaxBytes-w.total+1), w.buf)
 	if err != nil {
 		return File{}, fmt.Errorf("repoconfig: reading %s: %w", p, err)
 	}
