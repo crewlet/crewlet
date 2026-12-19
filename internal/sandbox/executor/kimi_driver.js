@@ -41,7 +41,9 @@
 // the prompt it holds (40927 where they conflict), so a note admitted twice
 // lands once. Kimi hands it over as a user message opening a turn after the
 // running tool's result; one sent while the model answers cuts that request
-// short, and at idle a steer starts a turn (measured on 2.7.2). THIS DRIVER
+// short, and at idle a steer starts a turn (measured on 2.7.2). One that comes
+// while the main agent is in a turn Kimi opened itself goes to `/prompts`
+// instead, queued behind that turn (kimiOwnTurn). THIS DRIVER
 // CONFIRMS NOTHING: a note counts as read only once the runner finds it in the
 // session's own record (kimitranscript.go), so it never posts the route's /read.
 // As the session goes idle the route is asked once more, briefly (stopAskMs),
@@ -199,12 +201,17 @@ function requests() {
 
 // readRecords reads what every agent's record has gained, then judges the count.
 function readRecords() {
+  readAgents()
+  judged()
+}
+
+// readAgents reads what every agent's record has gained.
+function readAgents() {
   try {
     for (const [agent, file] of agentRecords()) if (fs.existsSync(file)) readRecord(agent, file)
   } catch {
     // Not written yet, or gone: the next read tries again.
   }
-  judged()
 }
 
 // judged cancels the main agent's turn as the count rises to the cap. A cap-th
@@ -317,6 +324,9 @@ const recordLines = new Map()
 const atWork = new Map()
 const turning = new Map([["main", true]])
 const shells = new Map()
+// mainPrompt is the prompt_id of the main agent's newest turn as its record
+// shows it, "" before the first.
+let mainPrompt = ""
 
 const say = (line) => process.stdout.write(JSON.stringify(line) + "\n")
 const fail = (why) => {
@@ -899,7 +909,11 @@ function noteRecord(agent, line) {
   }
   if (!/^\{"type":"(task\.started|task\.terminated|turn\.prompt|turn\.ended)"/.test(line)) return
   if (line.startsWith('{"type":"turn.')) {
-    turning.set(agent, line.startsWith('{"type":"turn.prompt"'))
+    const prompt = line.startsWith('{"type":"turn.prompt"')
+    turning.set(agent, prompt)
+    // THE KEY'S OWN QUOTES ARE BARE: the prompt's text before it holds each
+    // escaped, so no text it quotes is taken for the key.
+    if (agent === "main" && prompt) mainPrompt = /"promptId":"([^"\\]*)"/.exec(line)?.[1] ?? ""
     return
   }
   let event
@@ -927,6 +941,14 @@ function parsed(line) {
   } catch {
     return undefined
   }
+}
+
+// kimiOwnTurn is whether the main agent is in a turn Kimi opened itself, its
+// prompt none of the run's: a background task's notice (`task:<id>:<status>`)
+// or a cron job's fire (measured on 2.7.2), read off its record now.
+function kimiOwnTurn() {
+  readAgents()
+  return turning.get("main") === true && mainPrompt !== "" && !ours.has(mainPrompt) && !hands.has(mainPrompt)
 }
 
 // settled is whether the session holds no active or queued prompt.
@@ -1005,7 +1027,11 @@ function poller(url) {
         // overlap, and both would otherwise steer one note.
         admitted.add(note.inbox)
         ours.add(notePrefix + note.inbox)
-        const steered = await call("POST", `/api/v1/sessions/${sid}/steer`, { prompt_id: notePrefix + note.inbox, content: [{ type: "text", text: note.message }], disabled_tools: disabledTools() })
+        // A NOTE NEVER CUTS A TURN KIMI OPENED ITSELF: steered into one, it
+        // dropped that turn's request and its answer (measured on 2.7.2), so it
+        // is queued behind it as a prompt, which Kimi runs as that turn ends.
+        const sent = kimiOwnTurn() ? "prompts" : "steer"
+        const steered = await call("POST", `/api/v1/sessions/${sid}/${sent}`, { prompt_id: notePrefix + note.inbox, content: [{ type: "text", text: note.message }], disabled_tools: disabledTools() })
         // 40927: the prompt_id is taken, so the note was admitted already.
         if (!steered.ok && steered.code !== 40927) {
           admitted.delete(note.inbox)

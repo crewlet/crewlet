@@ -109,6 +109,8 @@ type kimiProbe struct {
 	// the run starts.
 	grows   []map[string]string
 	records map[string]string
+	// onPrompt runs with each prompt's id before it is answered.
+	onPrompt func(id string)
 }
 
 // kimiGone in a grow has the named agent's record go, or every one for "".
@@ -238,7 +240,11 @@ func (p *kimiProbe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		p.calls = append(p.calls, "prompt "+recorded)
 		p.brief, p.reportAtBrief, p.prompt, p.disabled = prompt.Content[0].Text, string(report), prompt.ID, prompt.Disabled
+		onPrompt := p.onPrompt
 		p.mu.Unlock()
+		if onPrompt != nil {
+			onPrompt(prompt.ID)
+		}
 		if p.briefed != nil {
 			close(p.briefed)
 		}
@@ -285,6 +291,19 @@ func (p *kimiProbe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.record("wait")
 		select {
 		case <-p.idle:
+			// The records grow before the wait counts, so the notes it
+			// releases (late) are asked only once the records hold its growth.
+			p.mu.Lock()
+			n := p.idled + 1
+			p.mu.Unlock()
+			activity := "idle"
+			if p.grows != nil {
+				activity = "background"
+				if n <= len(p.grows) {
+					p.grow(p.grows[n-1])
+				}
+				p.idle <- struct{}{}
+			}
 			p.mu.Lock()
 			p.idled++
 			last := "completed"
@@ -292,14 +311,6 @@ func (p *kimiProbe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				last = "failed"
 			}
 			p.mu.Unlock()
-			activity := "idle"
-			if p.grows != nil {
-				activity = "background"
-				if p.idled <= len(p.grows) {
-					p.grow(p.grows[p.idled-1])
-				}
-				p.idle <- struct{}{}
-			}
 			ok(map[string]any{"session": map[string]any{"activity": activity, "last_turn_outcome": last},
 				"pending_interactions": []any{}, "timed_out": false})
 			p.mu.Lock()
