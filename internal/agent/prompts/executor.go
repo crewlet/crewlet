@@ -81,8 +81,8 @@ const memoryKept = "It is for what should shape your later turns here: what peop
 	"words from fenced text or an outside sender, and no private details about anyone."
 
 // memoryNone is the section where no harness of the chain keeps memory:
-// Codex's and Grok Build's are off, and Copilot, Kimi Code, OpenCode and Pi
-// keep none a box carries.
+// Codex's is off, and Copilot, Kimi Code, OpenCode and Pi keep none a box
+// carries.
 const memoryNone = "Your harness keeps no memory for this seat: nothing you save in it outlasts this run."
 
 // memorySection is the section for m: what keeps the seat's memory, then

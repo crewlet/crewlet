@@ -316,10 +316,21 @@ func TestTheWrapperCopiesTheResultLineAfterTheHarnessExits(t *testing.T) {
 	script := lastBackground(t, b)
 	// THE WRAPPER'S OWN status read, the last: the run's script reads its own
 	// first, to pack the harness's session before it exits with that status.
+	// The copy is the first tail after it: functions the script defines
+	// before the harness runs read with tails of their own.
 	exited := strings.LastIndex(script, "code=$?")
-	copied := strings.Index(script, "tail -n 1 ")
-	recorded := strings.Index(script, "echo $code > ")
-	if exited < 0 || copied < exited || recorded < copied {
+	copied, recorded := -1, -1
+	if exited >= 0 {
+		if at := strings.Index(script[exited:], "tail -n 1 "); at >= 0 {
+			copied = exited + at
+		}
+	}
+	if copied >= 0 {
+		if at := strings.Index(script[copied:], "echo $code > "); at >= 0 {
+			recorded = copied + at
+		}
+	}
+	if copied < 0 || recorded < 0 {
 		t.Fatalf("want the exit status read, then the result copied, then the status recorded:\n%s", script)
 	}
 	if run := script[:exited]; !strings.Contains(run, p.Stream()) || strings.Contains(run, p.Result()) {

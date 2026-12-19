@@ -7,7 +7,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,9 +19,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BurntSushi/toml"
+
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // A GROK RUN'S STREAM READS AS THE RUN ENDED, off real 2.0.15 captures: the
@@ -601,6 +606,10 @@ const grokStream = `{"type":"usage","usage":{"input_tokens":601,"output_tokens":
 func TestAGrokRunIsChargedAndCountedOffItsDaemonLogs(t *testing.T) {
 	a, b := grokFixture(t, "compacted-cached.daemon-log.txt"), grokFixture(t, "resumed-subagent.daemon-log.txt")
 	const aName, bName = "daemon-105-df10d70ef90aff7a.log", "daemon-257-effcc2d8460e694c.log"
+	// A MEMORY CAPTURE AND ITS RETRY, each a request of its own id (measured: a
+	// capture answered unreadably twice), are both charged.
+	retried := grokFixture(t, "capture-retried.daemon-log.txt")
+	const retriedName = "daemon-1510-6a1f0e9c3b2d4875.log"
 	// The BUILT launch of a log that then grew: it as it stood once its
 	// third request's line was written; and a log with its first request's
 	// line written again at its end.
@@ -629,6 +638,7 @@ func TestAGrokRunIsChargedAndCountedOffItsDaemonLogs(t *testing.T) {
 		{"a log grown since the launch", map[string][]byte{aName: a[:third]}, map[string][]byte{aName: a},
 			7, 7 * 1900006, 7 * 400, 10 + 11 + 12 + 13 + 14 + 15 + 16},
 		{"a line written twice", map[string][]byte{aName: a}, map[string][]byte{bName: twice}, 4, 4006, 1600, 34},
+		{"a capture and its retry", nil, map[string][]byte{retriedName: retried}, 4, 40, 0, 20},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p, added := grokDaemonRun(t, tc.launch, tc.after)
@@ -798,13 +808,19 @@ func TestEveryGrokLaunchIsEndedByItsScriptAlone(t *testing.T) {
 	}
 }
 
-// NO MEMORY-V2 STORE AND NO CAPTURE CALL IN A SEAT'S BOX: every launch, new
-// or resumed, web denied or not, capped or not, passes --no-memory, which
-// outranks GROK_MEMORY and every config layer (measured on 2.0.15), and the
-// runner never sets GROK_MEMORY itself.
+// EVERY GROK LAUNCH WAITS FOR ITS CAPTURE AND TURNS MEMORY-V2 ON BELOW THE
+// PERSON'S OWN SETTINGS: every launch passes --memory-flush, without which
+// 2.0.15 cancels a capture still out as it exits (measured), never --no-memory,
+// and neither pins nor unsets GROK_MEMORY, which outranks every settings file
+// (measured: a box's 0 over a file's true). Its settings file turns
+// memory_v2.enabled on only where neither the box's config.toml nor a
+// managed_config.toml sets memory_v2.enabled or memory.enabled (measured: a
+// file's false keeps memory off); every other memory key stays the box's.
 //
-// Mutation, red: drop --no-memory from the launch.
-func TestEveryGrokLaunchKeepsMemoryOff(t *testing.T) {
+// Mutation, red: drop --memory-flush, put --no-memory or the GROK_MEMORY pin
+// back, unset GROK_MEMORY, write the switch over the box's own, or read neither
+// managed file.
+func TestEveryGrokLaunchKeepsMemoryOnAndCaptured(t *testing.T) {
 	t.Parallel()
 	paths := PathsFor(sandbox.NewFakeSandbox("b"))
 	const session = "11111111-2222-4333-8444-00000000a001"
@@ -828,15 +844,263 @@ func TestEveryGrokLaunchKeepsMemoryOff(t *testing.T) {
 			t.Fatalf("the %s launch's script runs no grok", name)
 		}
 		for _, line := range lines {
-			if !slices.Contains(strings.Fields(line), "--no-memory") {
-				t.Errorf("the %s launch runs grok without --no-memory: %s", name, line)
+			fields := strings.Fields(line)
+			if !slices.Contains(fields, "--memory-flush") || slices.Contains(fields, "--no-memory") {
+				t.Errorf("the %s launch runs grok without --memory-flush, or with --no-memory: %s", name, line)
 			}
 		}
 		for _, pin := range (Grok{}).Pins(t.Context(), launch.req, paths) {
 			if pin.Name == "GROK_MEMORY" {
-				t.Errorf("the runner pins GROK_MEMORY=%s, which --no-memory alone decides", pin.Value)
+				t.Errorf("the %s launch pins %s=%s, over the person's own settings", name, pin.Name, pin.Value)
 			}
 		}
+		if slices.Contains((Grok{}).Output(paths).Unset, "GROK_MEMORY") {
+			t.Errorf("the %s launch unsets GROK_MEMORY, so the box's own word on memory is lost", name)
+		}
+	}
+	managedHome := paths.GrokHome() + "/managed_config.toml"
+	for _, c := range []struct {
+		name    string
+		files   map[string]string
+		enabled string
+		kept    map[string]string
+	}{
+		{"nothing set", nil, "true", nil},
+		{"the box's memory_v2 false", map[string]string{"": "[memory_v2]\nenabled = false\n"}, "false", nil},
+		{"the box's memory_v2 true", map[string]string{"": "[memory_v2]\nenabled = true\n"}, "true", nil},
+		{"the box's memory false", map[string]string{"": "[memory]\nenabled = false\n"}, "",
+			map[string]string{"memory.enabled": "false"}},
+		{"another memory_v2 key", map[string]string{"": "[memory_v2]\nbatch_dream_enabled = true\n"}, "true",
+			map[string]string{"memory_v2.batch_dream_enabled": "true"}},
+		{"~/.grok's managed false", map[string]string{managedHome: "[memory]\nenabled = false\n"}, "", nil},
+		{"the machine's managed false", map[string]string{grokSystemManaged: "[memory_v2]\nenabled = false\n"}, "",
+			nil},
+		{"a managed file setting nothing of memory", map[string]string{grokSystemManaged: "[models]\ndefault = \"x\"\n"},
+			"true", nil},
+	} {
+		box := sandbox.NewFakeSandbox("b")
+		p := PathsFor(box)
+		for file, content := range c.files {
+			if file == "" {
+				file = p.GrokConfigBox()
+			}
+			if err := box.WriteFile(t.Context(), file, []byte(content)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// THE BOX'S OWN VIEW OF ITS MANAGED FILES, as its user reads them.
+		read := boxFilesCommand([]string{managedHome, grokSystemManaged})
+		box.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
+			var out strings.Builder
+			for _, f := range []string{managedHome, grokSystemManaged} {
+				if content, held := c.files[f]; held && cmd == read {
+					fmt.Fprintf(&out, "%s%d %s\n%s", boxFilesMark, len(content), f, content)
+				}
+			}
+			return sandbox.ExecResult{Stdout: out.String()}, nil
+		}
+		if _, err := (Grok{}).WriteConfig(t.Context(), box, fresh, Session{ID: session}, p); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		settings := map[string]any{}
+		if _, err := toml.Decode(readBox(t, box, p.GrokConfig()), &settings); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		flat := flatSettings(t, settings)
+		if got := flat["memory_v2.enabled"]; got != c.enabled {
+			t.Errorf("%s: the run's settings hold memory_v2.enabled %q, want %q", c.name, got, c.enabled)
+		}
+		for k, v := range c.kept {
+			if flat[k] != v {
+				t.Errorf("%s: the run's settings hold %s %q, want the box's %q", c.name, k, flat[k], v)
+			}
+		}
+	}
+}
+
+// A CUT-OFF GROK RUN'S MEMORY SWITCH LEAVES THE BOX'S SETTINGS WITH ITS TABLES:
+// the run turned memory_v2.enabled on only where the box's own set no memory
+// key, so there it is taken out, its table too where the box had none, and
+// where the box's own set one, the switch stands as live holds it.
+//
+// Mutation, red: keep the run's switch, or take out the box's own.
+func TestACutOffGrokRunsMemorySwitchLeavesTheBoxsSettings(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, kept, live string
+		want             map[string]string
+	}{
+		{"the run's alone", "", "[memory_v2]\nenabled = true\n", map[string]string{}},
+		{"beside the box's other key", "[memory_v2]\nbatch_dream_enabled = true\n",
+			"[memory_v2]\nenabled = true\nbatch_dream_enabled = true\n",
+			map[string]string{"memory_v2.batch_dream_enabled": "true"}},
+		{"the box's own", "[memory_v2]\nenabled = false\n", "[memory_v2]\nenabled = false\n",
+			map[string]string{"memory_v2.enabled": "false"}},
+		{"the box's memory key", "[memory]\nenabled = true\n", "[memory]\nenabled = true\n",
+			map[string]string{"memory.enabled": "true"}},
+	} {
+		out, err := grokLeftOut([]byte(c.kept), []byte(c.live+"[paths]\nx = 1\n"), nil, nil, "/helper")
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		settings := map[string]any{}
+		if _, err := toml.Decode(string(out), &settings); err != nil {
+			t.Fatal(err)
+		}
+		flat := flatSettings(t, settings)
+		delete(flat, "paths.x")
+		if !maps.Equal(flat, c.want) {
+			t.Errorf("%s: the box's settings left %v, want %v", c.name, flat, c.want)
+		}
+	}
+}
+
+// A TURN GROK COMPLETED IS A CLEAN EXIT THOUGH ITS MEMORY FLUSH DID NOT FINISH OR
+// FOUND MEMORY OFF: 2.0.15 exits 1 then, its error stream ending on one of the
+// flush's two lines (measured), and the script records 0 and marks the stream
+// with which, and for memory off with the launch's word on a temporary home;
+// the decoder puts the matching note in the run's transcript. An exit 1 of any
+// other kind (another last line, none at all, a turn not completed or never
+// settled) and any other status stay as they were, unmarked.
+//
+// Mutation: drop the turn's outcome, the status or either line from the test,
+// read the line anywhere in the error stream, swap the marks, ignore the
+// temporary home's record, or drop a mark's note, and a case goes red.
+func TestAGrokTurnWhoseFlushGaveUpExitsClean(t *testing.T) {
+	t.Parallel()
+	unsaved := `{"type":"` + grokUnsavedMark + `"}`
+	off, temp := `{"type":"`+grokMemoryOffMark+`"}`, `{"type":"`+grokMemoryOffMark+`","why":"temp"}`
+	skipped := "Error: memory flush skipped: Memory flush did not finish; capture will retry in the background.\n"
+	offLine := "Error: memory flush skipped: Memory is turned off for this session.\n"
+	completed, failed := `{"msg":"agent-host live turn settled","outcome":"Completed"}`, `{"outcome":"Failed"}`
+	for _, c := range []struct {
+		name, code, turn, errs, recorded, want, mark string
+	}{
+		{"flush gave up", "1", completed, "warn\n" + skipped, "", "0", unsaved},
+		{"memory off", "1", completed, offLine, "", "0", off},
+		{"memory off for a temporary home", "1", completed, offLine, "temp", "0", temp},
+		{"another failure", "1", completed, "Error: something else\n", "temp", "1", ""},
+		{"a failed flush", "1", completed, "Error: memory flush failed: memory: a request to Grok's background " +
+			"service failed: transport error\n", "", "1", ""},
+		{"no error stream", "1", completed, "", "", "1", ""},
+		{"the line not last", "1", completed, skipped + "Error: then this\n", "", "1", ""},
+		{"the off line not last", "1", completed, offLine + "Error: then this\n", "", "1", ""},
+		{"the turn failed", "1", failed, skipped, "", "1", ""},
+		{"the turn never settled", "1", "", offLine, "", "1", ""},
+		{"a signal", "143", completed, skipped, "", "143", ""},
+		{"a clean exit", "0", completed, "", "temp", "0", ""},
+	} {
+		paths := Paths{Home: t.TempDir()}
+		if err := os.MkdirAll(paths.WorkDir(), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(paths.Err(), []byte(c.errs), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(paths.GrokMemoryTemp(), []byte(c.recorded), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		turn := ":"
+		if c.turn != "" {
+			turn = "printf '%s\\n' " + shellword.Quote(c.turn)
+		}
+		script := "code=" + c.code + "; grokturn() { " + turn + "; }\n" + grokFlushSkipped(paths) + `echo "code=$code"`
+		out := string(runSh(t, script))
+		if !strings.Contains(out, "code="+c.want+"\n") {
+			t.Errorf("%s: the script left %q, want code=%s", c.name, out, c.want)
+		}
+		for _, m := range []string{unsaved, off, temp} {
+			if marked := strings.Contains(out, "\n"+m+"\n"); marked != (m == c.mark) {
+				t.Errorf("%s: the script marked %s: %v", c.name, m, marked)
+			}
+		}
+	}
+	paths := Paths{Home: "/home/crewlet"}
+	script := grokScript(sandbox.RunRequest{}, Session{ID: "11111111-2222-4333-8444-00000000a001"}, paths, time.Minute)
+	if at, exit := strings.Index(script, grokFlushSkipped(paths)), strings.LastIndex(script, `exit "$code"`); at < 0 ||
+		at < strings.Index(script, "wait \"$harness\"; code=$?") || at > exit ||
+		at > strings.Index(script, grokDaemonUsage(paths)) {
+		t.Errorf("the run's script reads a skipped flush at %d: want it after the harness exits, before the "+
+			"daemon lines' mark and the script's exit", at)
+	}
+	stream := `{"type":"text","data":"done"}` + "\n" + `{"type":"usage","usage":{"input_tokens":1,"output_tokens":1}}` +
+		"\n" + `{"type":"end","stopReason":"end_turn"}` + "\n"
+	notes := map[string]string{unsaved: grokUnsavedNote, off: grokMemoryOffNote, temp: grokMemoryTempNote}
+	for _, mark := range []string{"", unsaved, off, temp} {
+		d := &grokEvents{}
+		text := stream
+		if mark != "" {
+			text += mark + "\n"
+		}
+		decodeAll(d, []byte(text))
+		for m, note := range notes {
+			if got := strings.Contains(d.Result().Transcript, note); got != (m == mark) {
+				t.Errorf("a stream marked %q: the run's transcript says %q: %v", mark, note, got)
+			}
+		}
+	}
+}
+
+// A GROK LAUNCH RECORDS WHETHER GROK STARTS IN A TEMPORARY DIRECTORY, the box's
+// home, where 2.0.15 keeps its memory off (measured, by the start directory and
+// not the home, testdata/grok/2.0.15/memory/measured.txt): a start under /tmp,
+// /var/tmp or TMPDIR, one equal to one, and one reached through a link into one
+// are; one beside TMPDIR, sharing its name's prefix, or holding it, is not.
+//
+// Mutation: drop /var/tmp or TMPDIR from the check, compare the paths unresolved,
+// or match a sibling sharing a prefix, and a case goes red.
+func TestAGrokLaunchRecordsAStartInATemporaryDirectory(t *testing.T) {
+	t.Parallel()
+	if !slices.Equal(grokTempDirs, []string{"/tmp", "/var/tmp"}) {
+		t.Errorf("the launch looks for a temporary start under %q, want /tmp and /var/tmp as measured", grokTempDirs)
+	}
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mk := func(rel string) string {
+		dir := filepath.Join(base, rel)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	link := filepath.Join(mk("links"), "into-tmpdir")
+	if err := os.Symlink(mk("t2"), link); err != nil {
+		t.Fatal(err)
+	}
+	fixed := mk("fixed")
+	for _, c := range []struct {
+		name, home, tmpdir string
+		want               bool
+	}{
+		{"under TMPDIR", mk("t1/home"), filepath.Join(base, "t1"), true},
+		{"TMPDIR itself", mk("t3"), filepath.Join(base, "t3"), true},
+		{"through a link into TMPDIR", link, filepath.Join(base, "t2"), true},
+		{"under a fixed one", mk("fixed/home"), mk("elsewhere"), true},
+		{"beside TMPDIR", mk("box/home"), mk("box/.tmp"), false},
+		{"sharing TMPDIR's prefix", mk("t4x/home"), mk("t4"), false},
+		{"sharing a fixed one's prefix", mk("fixedx/home"), mk("elsewhere"), false},
+		{"holding TMPDIR", mk("h5"), mk("h5/tmp"), false},
+		{"TMPDIR unset", mk("h6"), "", false},
+	} {
+		env := append(os.Environ(), "TMPDIR="+c.tmpdir)
+		cmd := exec.Command(prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell"), "-c", grokTempScript(c.home, []string{fixed, filepath.Join(base, "absent")}))
+		cmd.Env = env
+		out, err := cmd.Output()
+		if got := strings.TrimSpace(string(out)) == "temp"; err != nil || got != c.want {
+			t.Errorf("%s: a temporary start %v (%v), want %v", c.name, got, err, c.want)
+		}
+	}
+	box := sandbox.NewFakeSandbox("b")
+	box.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
+		if cmd != grokTempScript("/home/crewlet", grokTempDirs) {
+			return sandbox.ExecResult{}, fmt.Errorf("unexpected command %q", cmd)
+		}
+		return sandbox.ExecResult{Stdout: "temp\n"}, nil
+	}
+	if got, err := grokTempStart(t.Context(), box, Paths{Home: "/home/crewlet"}); err != nil || !got {
+		t.Errorf("the box said its home is temporary, and the launch read %v (%v)", got, err)
 	}
 }
 
@@ -887,59 +1151,131 @@ func readBox(t *testing.T, b sandbox.Sandbox, path string) string {
 	return string(raw)
 }
 
-// A RUN THAT WRITES UNDER ~/.grok/memory-v2 MARKS ITS STREAM, and only one that
-// does: a file newer than where the run began is the run's, an older one a
-// former run's; where the start was not recorded any file counts, a short
-// figure said rather than unsaid. The decoder then marks the run's spend cut,
-// or unknown where nothing stated spend.
-//
-// Mutation: compare against nothing, drop the fallback, print the mark after
-// the daemon lines' or let a whole daemon figure clear it, and a case goes red.
-func TestARunThatWritesGrokMemoryMarksItsSpendShort(t *testing.T) {
-	t.Parallel()
-	mark := `{"type":"` + grokMemoryMark + `"}`
-	for _, c := range []struct {
-		name               string
-		started, old, file bool
-		want               bool
-	}{
-		{name: "a file the run wrote", started: true, file: true, want: true},
-		{name: "a former run's file", started: true, old: true},
-		{name: "no file", started: true},
-		{name: "a file, the start unrecorded", file: true, want: true},
-	} {
-		paths := Paths{Home: t.TempDir()}
-		memory := paths.GrokHome() + "/memory-v2/topics"
-		if err := os.MkdirAll(memory, 0o700); err != nil {
+// grokMemoryDB makes a memory-v2 scope's memory_state.sqlite under scope with
+// node: from 2.0.15's schema (testdata/grok/2.0.15/memory/schema.sql), or from
+// meta alone as 2.0.15 makes the global one, then runs statements on it.
+func grokMemoryDB(t *testing.T, node, scope string, full bool, statements ...string) {
+	t.Helper()
+	schema := "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);"
+	if full {
+		raw, err := os.ReadFile(filepath.Join("testdata", "grok", "2.0.15", "memory", "schema.sql"))
+		if err != nil {
 			t.Fatal(err)
 		}
-		if c.old {
-			if err := os.WriteFile(memory+"/old.md", []byte("x"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			past := time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)
-			if err := os.Chtimes(memory+"/old.md", past, past); err != nil {
-				t.Fatal(err)
-			}
+		// The file holds a workspace scope's database, then the global one's.
+		workspace, global, ok := strings.Cut(string(raw), "-- The global scope's")
+		if !ok {
+			t.Fatal("schema.sql holds no global scope's database")
 		}
-		if c.started {
-			// The script's own record of the launch, so the two parts agree on it.
-			if err := os.MkdirAll(filepath.Dir(paths.GrokDaemonStart()), 0o700); err != nil {
-				t.Fatal(err)
-			}
-			runSh(t, grokRunStart(paths))
+		schema = workspace
+		if filepath.Base(scope) == "global" {
+			schema = global[strings.IndexByte(global, '\n')+1:]
 		}
-		if c.file {
-			if err := os.WriteFile(memory+"/new.md", []byte("x"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			later := time.Date(2101, 1, 1, 0, 0, 0, 0, time.UTC)
-			if err := os.Chtimes(memory+"/new.md", later, later); err != nil {
-				t.Fatal(err)
-			}
+	}
+	if err := os.MkdirAll(scope, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	made := exec.Command(node, "--no-warnings", "-e", `const { DatabaseSync } = require('node:sqlite')
+const d = new DatabaseSync(process.argv[1])
+for (const sql of process.argv.slice(2)) d.exec(sql)
+d.close()`, filepath.Join(scope, "memory_state.sqlite"), schema)
+	made.Args = append(made.Args, statements...)
+	if out, err := made.CombinedOutput(); err != nil {
+		t.Fatalf("making %s's database: %v %s", scope, err, out)
+	}
+}
+
+// A RUN WHOSE GROK DREAM STARTED MARKS ITS STREAM, and only one whose did: a
+// Dream claims its notes in a scope's database before any request (schema.sql),
+// and a launch starts every database afresh, so any claim is the run's, ended
+// or not. No claim is no Dream, an archived note beside it too; where the
+// helper cannot say (an unreadable database, a link, no node) it is said short.
+// A whole daemon figure is marked cut for memory, which raises nothing, never
+// named over daemon logs unread, which raise.
+//
+// Mutation, red: mark on an archived note's time or any memory file, read the
+// global scope alone, leave the mark out where the helper cannot say, print it
+// after the daemon lines', let a whole daemon figure clear it, or name memory
+// first.
+func TestARunWhoseGrokDreamRanMarksItsSpendShort(t *testing.T) {
+	t.Parallel()
+	mark := `{"type":"` + grokMemoryMark + `"}`
+	rt := grokNodeRuntime(t)
+	node := filepath.Join(rt, "build", "node", "bin", "node")
+	const ws = "workspaces/home-32e2a881"
+	store := func(t *testing.T, scope string, full bool, claims ...string) {
+		t.Helper()
+		var rows []string
+		for i, st := range claims {
+			rows = append(rows, fmt.Sprintf("INSERT INTO consolidation_operations(operation_id, status, owner, "+
+				"generation, created_at) VALUES ('op%d', '%s', 'o', 1, 0)", i, st))
 		}
-		out := string(runSh(t, grokMemoryWritten(paths)))
-		if strings.Contains(out, mark) != c.want {
+		grokMemoryDB(t, node, scope, full, rows...)
+	}
+	archived := func(t *testing.T, scope string) {
+		t.Helper()
+		note := filepath.Join(scope, "archive", "old.md")
+		writeHere(t, note)
+		past := time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)
+		if err := os.Chtimes(note, past, past); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		name    string
+		make    func(t *testing.T, memory string)
+		runtime string
+		want    bool
+	}{
+		{"a Dream cancelled at the exit", func(t *testing.T, m string) { store(t, m+"/"+ws, true, "claimed") }, rt,
+			true},
+		{"a Dream that folded restored notes", func(t *testing.T, m string) {
+			store(t, m+"/"+ws, true, "completed")
+			archived(t, m+"/"+ws)
+		}, rt, true},
+		{"a Dream that failed, beside a global store", func(t *testing.T, m string) {
+			store(t, m+"/global", false)
+			store(t, m+"/"+ws, true, "failed")
+		}, rt, true},
+		{"no claim, an archived note", func(t *testing.T, m string) {
+			store(t, m+"/global", false)
+			store(t, m+"/"+ws, true)
+			archived(t, m+"/"+ws)
+			writeHere(t, m+"/"+ws+"/topics/t.md")
+			writeHere(t, m+"/"+ws+"/observations/_inbox/o.md")
+		}, rt, false},
+		{"no memory-v2", func(*testing.T, string) {}, rt, false},
+		// Past one page: SQLite reads a file shorter than a page as empty.
+		{"a database that does not read", func(t *testing.T, m string) {
+			writeHere(t, m+"/"+ws+"/memory_state.sqlite")
+			if err := os.WriteFile(m+"/"+ws+"/memory_state.sqlite", bytes.Repeat([]byte("x"), 8192), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}, rt, true},
+		{"a linked memory-v2", func(t *testing.T, m string) {
+			if err := os.MkdirAll(filepath.Dir(m), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(t.TempDir(), m); err != nil {
+				t.Fatal(err)
+			}
+		}, rt, true},
+		{"no node", func(t *testing.T, m string) { store(t, m+"/"+ws, true) }, t.TempDir(), true},
+	} {
+		paths := Paths{Home: t.TempDir()}
+		c.make(t, paths.GrokHome()+"/memory-v2")
+		writeHere(t, paths.GrokHelper())
+		if err := os.WriteFile(paths.GrokHelper(), grokHelperScript, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		run := exec.Command(prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell"),
+			"-c", grokMemoryWritten(paths))
+		run.Env = append(os.Environ(), "GROK_AGENT_HOST_RUNTIME_DIR="+c.runtime)
+		out, err := run.Output()
+		if err != nil {
+			t.Fatalf("%s: the script failed: %v", c.name, err)
+		}
+		if strings.Contains(string(out), mark) != c.want {
 			t.Errorf("%s: the script printed %q, want the mark %v", c.name, out, c.want)
 		}
 	}
@@ -955,19 +1291,19 @@ func TestARunThatWritesGrokMemoryMarksItsSpendShort(t *testing.T) {
 	for name, c := range map[string]struct {
 		stream string
 		gap    types.SpendGap
+		why    types.SpendGapWhy
 	}{
-		"daemon logs whole": {mark + "\n" + whole, types.SpendCut},
-		"spend stated":      {`{"type":"usage","usage":{"input_tokens":10,"output_tokens":2}}` + "\n" + mark + "\n", types.SpendCut},
-		"none stated":       {mark + "\n", types.SpendUnknown},
+		"daemon logs whole": {mark + "\n" + whole, types.SpendCut, types.SpendWhyMemoryUncounted},
+		"spend stated": {`{"type":"usage","usage":{"input_tokens":10,"output_tokens":2}}` + "\n" + mark + "\n",
+			types.SpendCut, types.SpendWhyRequestLogsUnread},
+		"none stated": {mark + "\n", types.SpendUnknown, types.SpendWhyRequestLogsUnread},
 	} {
-		gap, why := gapOf(&grokEvents{}, c.stream)
-		if gap != c.gap || why != types.SpendWhyMemoryUncounted {
-			t.Errorf("%s: a run that wrote memory marks (%q, %q), want (%q, %q)", name, gap, why, c.gap,
-				types.SpendWhyMemoryUncounted)
+		if gap, why := gapOf(&grokEvents{}, c.stream); gap != c.gap || why != c.why {
+			t.Errorf("%s: a run whose Dream ran marks (%q, %q), want (%q, %q)", name, gap, why, c.gap, c.why)
 		}
 	}
 	if gap, _ := gapOf(&grokEvents{}, whole); gap != "" {
-		t.Errorf("a run that wrote no memory marks %q, want no gap", gap)
+		t.Errorf("a run whose Dream did not run marks %q, want no gap", gap)
 	}
 }
 
