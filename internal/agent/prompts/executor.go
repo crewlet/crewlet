@@ -155,8 +155,8 @@ func harnesses(names []string) string {
 // TestTheExecutorPromptStaysUnderBudget charges its reference with, so a
 // longer note fails internal/sandbox/executor's sum of them rather than
 // slipping past the budget. Antigravity CLI's (~101) and GitHub Copilot
-// CLI's (~181, the scopes it may be offered and where, who reads it and wrote
-// its recall), ~282 together, with a few to spare.
+// CLI's (~184, the scopes it may be offered and where, who reads it and wrote
+// its recall), ~285 together, which fills it.
 const MemoryNoteTokens = 285
 
 // MemoryNoteFits reports whether note is within [MemoryNoteTokens]. Exported

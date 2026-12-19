@@ -540,7 +540,7 @@ func TestCopilotsMemoryIsGitHubsAndItsNoteLetsTheSeatJudgeExposure(t *testing.T)
 		{"outside the company", "that the memory leaves the company"},
 		{`as a "user" preference`, "the one scope a run is offered, by its name in the tool"},
 		{`"repository", offered only to a run started inside a github.com checkout`, "where the other scope is offered"},
-		{"kept for everyone in that repository", "who a repository fact reaches"},
+		{"kept for everyone who can read that repository", "who a repository fact reaches"},
 		{"GitHub account this run signs in as", "whose a preference is"},
 		{"shared with other seats", "that seats signed in as one account share it"},
 		{"every seat and person on that account recalls it", "who recalls a preference"},
@@ -609,7 +609,7 @@ func TestACopilotEntryOnItsOwnProviderIsToldOfNoMemory(t *testing.T) {
 // rather than past the executor prompt's budget, which is measured with that
 // room and no more. Antigravity CLI's is ~101: its two places, their
 // frontmatter and the 20,000-token rules budget it measured
-// (testdata/agy/1.5.30/memory); GitHub Copilot CLI's ~181: the scopes it may
+// (testdata/agy/1.5.30/memory); GitHub Copilot CLI's ~184: the scopes it may
 // be offered and where, whose account that is, who reads it and wrote its recall.
 func TestEveryRunnersMemoryNoteFitsThePromptsRoomTogether(t *testing.T) {
 	t.Parallel()

@@ -346,11 +346,12 @@ func copilotProviderModel(model string, env map[string]string) bool {
 // read, GitHub's copilot-memory and `copilot help config`.
 const copilotMemoryTold = "Where GitHub Copilot CLI offers you store_memory, what you save is kept on GitHub, " +
 	"outside the company, as a \"user\" preference (\"repository\", offered only to a run started inside a " +
-	"github.com checkout, is kept for everyone in that repository). A preference sits on the GitHub account this run signs in as, usually its model " +
-	"entry's and so shared with other seats: every seat and person on that account recalls it, the account " +
-	"deletes it at github.com/settings/copilot/memory, and on Copilot Business or Enterprise its organization's " +
-	"or enterprise's admins can see, export and delete it. What Copilot recalls under <memories> was written by " +
-	"anyone on that account, not only this seat. Choose what to save with that in mind."
+	"github.com checkout, is kept for everyone who can read that repository). A preference sits on the GitHub " +
+	"account this run signs in as, usually its model entry's and so shared with other seats: every seat and " +
+	"person on that account recalls it, the account deletes it at github.com/settings/copilot/memory, and on " +
+	"Copilot Business or Enterprise its organization's or enterprise's admins can see, export and delete it. " +
+	"What Copilot recalls under <memories> was written by anyone on that account, not only this seat. Choose " +
+	"what to save with that in mind."
 
 // claudeMemoryIndex is Claude Code's memory index, under its memory directory.
 const claudeMemoryIndex = "MEMORY.md"
