@@ -862,7 +862,9 @@ func worstRow(t *testing.T) PendingRun {
 		NextCheckAt: coord.StoredOn[coord.InRuns](worstAt), HoldBy: HeldByDefault, Choice: HoldKeepOpen, WaitFor: workIDs,
 		Covers: workIDs, Covered: true, Since: coord.StoredOn[coord.InRuns](worstAt), AskAfter: math.MaxInt, Said: math.MaxInt,
 		Why: WhyUnchosen, Open: true, Named: workIDs, Unanswered: math.MaxInt,
-		SaidAt: coord.StoredOn[coord.InRuns](worstAt), Ended: WhyUnchosen}
+		SaidAt: coord.StoredOn[coord.InRuns](worstAt), Ended: WhyUnchosen,
+		PutAt: coord.StoredOn[coord.InRuns](worstAt), Put: true, Answered: true, AnswerSaid: math.MaxInt,
+		AnswerTaken: true, Withdrawn: markup(decision.MaxQuestion)}
 	for _, id := range workIDs[:MaxShellsNamed] {
 		hold.HeldFor = append(hold.HeldFor, HeldWork{ID: id, Kind: WorkSubagent, Name: markup(MaxShellNameRunes)})
 	}
@@ -1314,8 +1316,9 @@ func TestTheWholeRowFitsItsBudget(t *testing.T) {
 	}
 	withoutHold := run
 	withoutHold.Hold = nil
-	if held := whole - encoded(t, withoutHold); held > holdRowBytes {
-		t.Errorf("the job's hold weighs %d, past its figure %d", held, holdRowBytes)
+	if held := whole - encoded(t, withoutHold); held > holdRowBytes || held != measuredHold {
+		t.Errorf("the job's hold weighs %d against its figure %d, and rowbytes.go states %d: restate "+
+			"measuredHold, and keep it within holdRowBytes", held, holdRowBytes, measuredHold)
 	}
 	withoutMedia := run
 	for _, section := range []**SessionCapture{&withoutMedia.Capture, &withoutMedia.Kept, &withoutMedia.Saving} {

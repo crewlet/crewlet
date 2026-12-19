@@ -84,7 +84,7 @@ import { useQuery } from "~/lib/useQuery.ts";
 import { useViewer } from "~/lib/viewer.ts";
 import { ADMIN } from "~/lib/access.ts";
 import { GrantRequired } from "~/app/frame/GrantRequired.tsx";
-import { awaitingPerson, indexOrg, seatBadgeOf, workingLongestFirst } from "~/lib/seats.ts";
+import { indexOrg, parked, questionWaits, seatBadgeOf, workingLongestFirst } from "~/lib/seats.ts";
 import { callOf, callsOf, turnOf } from "~/lib/seatturn.ts";
 import { turnIdOf } from "~/lib/turns.ts";
 import { phaseKey, type PhaseRecord } from "~/lib/phases.ts";
@@ -257,8 +257,10 @@ export function LiveNow() {
   // query's answer and the live set the snapshot brings, and "nothing is
   // running" over neither is a claim nobody made.
   const runsKnown = org !== null && !runs.loading;
-  const waiting = inFlight.filter((r) => awaitingPerson(r.status));
-  const boxed = inFlight.filter((r) => !awaitingPerson(r.status));
+  const waiting = inFlight.filter((r) => questionWaits(r));
+  // A HELD RUN WHOSE QUESTION IS PUT is in both: it waits on a person and
+  // still works in its box (ADR-0213).
+  const boxed = inFlight.filter((r) => !parked(r.status));
 
   // --- activity ----------------------------------------------------------
   const { cell, cells } = cutInto(spanOf(range.window), STRIP_CELLS);

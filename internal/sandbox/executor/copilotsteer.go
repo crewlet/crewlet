@@ -39,6 +39,12 @@ const copilotTurnPrefix = "crewlet-note:"
 // ([copilotEvents]).
 const copilotCapMessage = "crewlet: this run reached its turn cap of "
 
+// copilotSpentMessage is the reason copilot_steer.js refuses a tool call of
+// the main agent's past its stop with (its spentMessage): a seat tool so
+// refused in a run that reads as capped is the cap's doing, never a hook's
+// ([copilotEvents]).
+const copilotSpentMessage = "crewlet: this run has made every model request its turn cap allows"
+
 // copilotUnkeptMessage is the line copilot_steer.js logs as it stops a capped
 // run whose turn count it cannot keep or read back, which the run's failure
 // says ([copilotEvents]).
@@ -94,6 +100,11 @@ type copilotExtensionSettings struct {
 	Kept     string   `json:"kept"`
 	Sessions string   `json:"sessions"`
 	Armed    string   `json:"armed"`
+	// Ending is the mark the script writes as the engine ends the run
+	// ([Paths.CopilotEnding]); GraceMs the most the extension stays past
+	// Copilot's SIGTERM ([sandbox.JobStopGrace]).
+	Ending  string `json:"ending"`
+	GraceMs int64  `json:"graceMs"`
 }
 
 // copilotUnbridgedMessage opens the error copilot_steer.js logs as it stops a
@@ -120,6 +131,10 @@ func copilotExtension(settings copilotExtensionSettings) (string, error) {
 	if (settings.URL != "" || settings.Cap > 0) && (settings.State == "" || settings.Run == "") {
 		return "", fmt.Errorf("executor: the Copilot extension is wired to notes or a cap with no state file or "+
 			"launch (state %q, launch %q)", settings.State, settings.Run)
+	}
+	// A STAY WITH NO BOUND would rest on Copilot's kill alone.
+	if settings.GraceMs <= 0 {
+		return "", fmt.Errorf("executor: the Copilot extension has no stop grace (%d ms)", settings.GraceMs)
 	}
 	if n := strings.Count(copilotNotesExtension, copilotExtensionConfig); n != 1 {
 		return "", fmt.Errorf("executor: the embedded Copilot extension holds its settings' placeholder %d times, not once", n)

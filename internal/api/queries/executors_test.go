@@ -863,3 +863,45 @@ func TestARunsAskHasOneShapeOnTheBoard(t *testing.T) {
 		t.Errorf("decision is %s on an open question, want it absent", d)
 	}
 }
+
+// A HELD RUN'S PUT QUESTION WAITS ON A PERSON, the run still running: the board
+// is told it waits, since when (the instant it was put, which no pause marks),
+// and to whom; a running run asking nothing waits on nobody (ADR-0213).
+//
+// Mutation: read only a parked run's question as waiting, or date it by the row.
+func TestAHeldRunsPutQuestionWaitsOnAPerson(t *testing.T) {
+	ctx := context.Background()
+	put := runBase.Add(time.Minute)
+	store := seedRuns(t, sandbox.PendingRun{
+		TurnID: "t1", AgentHandle: "swe", Status: sandbox.StatusRunning, CreatedAt: runBase,
+	}, sandbox.PendingRun{
+		TurnID: "t2", AgentHandle: "swe", Status: sandbox.StatusRunning, CreatedAt: runBase,
+	})
+	held, _, err := store.Get(ctx, "t1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ask := sandboxtest.Question("which branch?", sandbox.AskToManager)
+	if got, err := store.RecordAsk(ctx, "t1", held.LaunchID, ask); err != nil || got != sandbox.AskRecorded {
+		t.Fatalf("RecordAsk = %q, %v", got, err)
+	}
+	if got, err := store.ClaimPut(ctx, "t1", held.LaunchID); err != nil || got != sandbox.HeldPutClaimed {
+		t.Fatalf("ClaimPut = %q, %v", got, err)
+	}
+	if ok, err := store.MarkPut(ctx, "t1", held.LaunchID, sandbox.Audience{Handles: []string{"cto"}}, put); err != nil || !ok {
+		t.Fatalf("MarkPut = %v, %v", ok, err)
+	}
+	byTurn := map[string]map[string]any{}
+	for _, row := range askRuns(t, store) {
+		byTurn[row["turn_id"].(string)] = row
+	}
+	if got := byTurn["t1"]; got["question_waits"] != true || got["waiting_since"] != put.UTC().Format(time.RFC3339Nano) ||
+		got["status"] != sandbox.StatusRunning {
+		t.Errorf("the held run reads %v, waiting since %v, status %v; want it running with its question waiting "+
+			"since %v", got["question_waits"], got["waiting_since"], got["status"], put)
+	}
+	if got := byTurn["t2"]; got["question_waits"] == true || got["waiting_since"] != "" {
+		t.Errorf("a run asking nothing reads %v, waiting since %v; want it waiting on nobody",
+			got["question_waits"], got["waiting_since"])
+	}
+}

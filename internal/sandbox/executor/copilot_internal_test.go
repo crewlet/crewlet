@@ -478,6 +478,59 @@ func TestACopilotRunWhoseSeatToolAHookRefusedFails(t *testing.T) {
 	}
 }
 
+// A SEAT TOOL THE CAP REFUSED IS NO HOOK'S REFUSAL: past its stop the run's
+// extension refuses the main agent's tools (copilotSpentMessage), and a run so
+// stopped reads as capped, never as a hook keeping it from its seat. A
+// repository's hook refusing the same call still fails the run, and so does
+// one refusing it in the cap's words in a run that does not read as capped:
+// a hook never hides behind Crewlet's text.
+//
+// Mutation: read every refused seat tool as a hook's — the first case fails;
+// read every refusal past the stop as the cap's — the second does; drop the
+// cap's words whether the run reads as capped or not — the third does.
+func TestACopilotSeatToolRefusedPastTheStopReadsAsTheCap(t *testing.T) {
+	var start, complete []byte
+	for l := range bytes.Lines(copilotFixture(t, "hook-denied.stream.jsonl")) {
+		switch {
+		case bytes.Contains(l, []byte(`"type":"tool.execution_start"`)) && bytes.Contains(l, []byte(`"crewlet-echo"`)):
+			start = l
+		case bytes.Contains(l, []byte(`"type":"tool.execution_complete"`)) && bytes.Contains(l, []byte(`"code":"denied"`)):
+			complete = l
+		}
+	}
+	if start == nil || complete == nil {
+		t.Fatal("hook-denied holds no refused seat call to stand in")
+	}
+	read := func(reason string) sandbox.Result {
+		t.Helper()
+		refused := bytes.Replace(complete, []byte("no crewlet here"), []byte(reason), 1)
+		var stream []byte
+		for l := range bytes.Lines(copilotFixture(t, "capped.result.jsonl")) {
+			stream = append(stream, l...)
+			if bytes.Contains(l, []byte(`"type":"abort"`)) {
+				stream = append(append(stream, start...), refused...)
+			}
+		}
+		dec := &copilotEvents{}
+		_ = eachLine(bytes.NewReader(stream), dec, maxLineBytes)
+		return dec.Result()
+	}
+	if res := read(copilotSpentMessage); res.Success || !res.StoppedAtCap {
+		t.Errorf("the cap's refusal: result = %+v, want a run capped at 3", res)
+	}
+	if res := read("no crewlet here"); res.Success || res.StoppedAtCap || !strings.Contains(res.Error, "a hook refused") {
+		t.Errorf("a hook's refusal past the stop: result = %+v, want the hook's", res)
+	}
+	uncapped := bytes.Replace(copilotFixture(t, "hook-denied.stream.jsonl"), []byte("no crewlet here"),
+		[]byte(copilotSpentMessage), 1)
+	dec := &copilotEvents{}
+	_ = eachLine(bytes.NewReader(uncapped), dec, maxLineBytes)
+	if res := dec.Result(); res.Success || res.StoppedAtCap || !strings.Contains(res.Error, "a hook refused") ||
+		!strings.Contains(res.Error, copilotSpentMessage) {
+		t.Errorf("the cap's words in a run not capped: result = %+v, want the hook's refusal", res)
+	}
+}
+
 // A conversation past its model's prompt reads as context exhausted: the
 // provider's own refusal (refused-note, errorType context_limit), and
 // Copilot's refusal before it sends the request (budget-refused, errorType
@@ -1172,12 +1225,17 @@ func TestACopilotRunHandsItsSignInUnderOneName(t *testing.T) {
 	}
 }
 
-// A COPILOT RUN HAS NO WORKFLOW TOOL, AND NO WEB TOOL WHERE THE ENTRY DENIES IT
-// (web_fetch, web_search and GitHub's code search): all on --excluded-tools, each
-// value after a flag of its own (a list flag reads a second value into its list),
-// which on 1.0.114 under --yolo left none of them to the run or its subagents.
+// A COPILOT RUN HAS NO WORKFLOW TOOL UNLESS ITS ENTRY TURNS THEM ON, AND NO WEB
+// TOOL WHERE THE ENTRY DENIES IT (web_fetch, web_search and GitHub's code
+// search): all on --excluded-tools, each value after a flag of its own (a list
+// flag reads a second value into its list), which on 1.0.114 under --yolo left
+// none of them to the run or its subagents. A run that excludes nothing has no
+// such flag. A run with no turn cap excludes the workflows whatever its entry
+// says: the cap is all that holds their agents.
 //
-// Mutation: drop the exclusion, or leave a tool off it, and this fails.
+// Mutation: drop the exclusion, leave a tool off it, exclude the workflows of a
+// capped run that turns them on, or offer them to an uncapped one, and this
+// fails.
 func TestACopilotRunHasNoWorkflowToolNorADeniedWeb(t *testing.T) {
 	excluded := func(req sandbox.RunRequest) []string {
 		script := copilotScript(req, Session{ID: "s-1"}, Paths{Home: "/box"}, "", time.Second)
@@ -1198,9 +1256,23 @@ func TestACopilotRunHasNoWorkflowToolNorADeniedWeb(t *testing.T) {
 	if got := excluded(sandbox.RunRequest{}); !slices.Equal(got, workflows) {
 		t.Errorf("a run excludes %q, want %q", got, workflows)
 	}
-	want := append(workflows, "web_fetch", "web_search", "semantic_code_search")
+	web := []string{"web_fetch", "web_search", "semantic_code_search"}
+	want := append(slices.Clone(workflows), web...)
 	if got := excluded(sandbox.RunRequest{WebDenied: true}); !slices.Equal(got, want) {
 		t.Errorf("the web-denied run excludes %q, want %q", got, want)
+	}
+	capped := sandbox.Limits{MaxTurns: 5}
+	if got := excluded(sandbox.RunRequest{Workflows: true, Limits: capped}); len(got) != 0 {
+		t.Errorf("a capped run with its workflows on excludes %q, want nothing", got)
+	}
+	if got := excluded(sandbox.RunRequest{Workflows: true, WebDenied: true, Limits: capped}); !slices.Equal(got, web) {
+		t.Errorf("the web-denied capped run with its workflows on excludes %q, want %q", got, web)
+	}
+	if got := excluded(sandbox.RunRequest{Workflows: true}); !slices.Equal(got, workflows) {
+		t.Errorf("an uncapped run with its workflows on excludes %q, want %q", got, workflows)
+	}
+	if got := excluded(sandbox.RunRequest{Workflows: true, WebDenied: true}); !slices.Equal(got, want) {
+		t.Errorf("the web-denied uncapped run with its workflows on excludes %q, want %q", got, want)
 	}
 }
 
@@ -1335,7 +1407,8 @@ func TestCopilotWriteConfigWritesItsHomeAndKeepsTheLogin(t *testing.T) {
 		t.Helper()
 		m := regexp.MustCompile(`const config = \{"url":"http://engine/mcp/tok/steer","cap":7,"state":"` +
 			regexp.QuoteMeta(paths.CopilotNotesState()) + `","run":"([^"]+)","helper":"","nested":"","attempt":"` +
-			regexp.QuoteMeta(paths.CopilotAttempt()) + `","kept":"","sessions":"","armed":""\}`).FindStringSubmatch(ext)
+			regexp.QuoteMeta(paths.CopilotAttempt()) + `","kept":"","sessions":"","armed":"","ending":"` +
+			regexp.QuoteMeta(paths.CopilotEnding()) + `","graceMs":5000\}`).FindStringSubmatch(ext)
 		if m == nil || strings.Contains(ext, copilotExtensionConfig) {
 			t.Fatalf("the extension's settings are not its own:\n%s", firstLine(ext[strings.Index(ext, "const config"):], 200))
 		}
@@ -1392,7 +1465,7 @@ func TestACopilotRunsArtifactsAreItsHomesOwnFiles(t *testing.T) {
 		paths.CopilotNotesState() + ".tmp", paths.CopilotGuardSettings(), paths.CopilotRunInstructions(),
 		paths.CopilotNoteHelper(), paths.CopilotCheckoutLaunch(), paths.CopilotRepoInstructions(),
 		paths.CopilotAttempt(), paths.CopilotStoreCheck(), paths.CopilotExtensionOff(),
-		paths.CopilotArmed()}) ||
+		paths.CopilotArmed(), paths.CopilotEnding()}) ||
 		!slices.Equal(dirs, []string{paths.CopilotExtension()}) {
 		t.Fatalf("artifacts = %v, %v", files, dirs)
 	}
@@ -1463,20 +1536,22 @@ func TestACopilotNoteIsConfirmedOffTheBoxsRecord(t *testing.T) {
 // Mutation: a second placeholder in copilot_steer.js — rendering refuses.
 func TestTheCopilotExtensionHoldsItsPlaceholderOnce(t *testing.T) {
 	if _, err := copilotExtension(copilotExtensionSettings{Cap: 1, State: "/box/.crewlet/s.json",
-		Run: "launch-1"}); err != nil {
+		Run: "launch-1", GraceMs: 5000}); err != nil {
 		t.Fatal(err)
 	}
 }
 
 // AN EXTENSION WIRED TO NOTES OR A CAP IS NEVER WRITTEN WITHOUT ITS STATE: it
 // would send no note and stop a capped run at its first request, so the run
-// is refused before it starts, saying so.
+// is refused before it starts, saying so. Nor is one without its stop grace,
+// which bounds its stay past Copilot's SIGTERM.
 //
 // Mutation: render whatever the settings hold, and a row renders.
-func TestACopilotExtensionWithoutItsStateIsRefused(t *testing.T) {
+func TestACopilotExtensionWithoutItsStateOrGraceIsRefused(t *testing.T) {
 	for name, settings := range map[string]copilotExtensionSettings{
-		"notes, no state":  {URL: "http://engine/mcp/tok/steer", Run: "launch-1"},
-		"a cap, no launch": {Cap: 3, State: "/box/.crewlet/s.json"},
+		"notes, no state":  {URL: "http://engine/mcp/tok/steer", Run: "launch-1", GraceMs: 5000},
+		"a cap, no launch": {Cap: 3, State: "/box/.crewlet/s.json", GraceMs: 5000},
+		"a cap, no grace":  {Cap: 3, State: "/box/.crewlet/s.json", Run: "launch-1"},
 	} {
 		if _, err := copilotExtension(settings); err == nil {
 			t.Errorf("%s: rendered an extension that keeps no state", name)

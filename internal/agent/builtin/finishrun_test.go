@@ -107,17 +107,26 @@ func TestAChoiceAfterTheEndIsRefused(t *testing.T) {
 	}
 }
 
-// A RUN THAT STOPPED FOR AN ANSWER CHOOSES NOTHING MORE, whether a person's or its
-// own call's: told its run stays open, the agent would count on work being stopped.
-// Its box told to end for it, it is told the same, and what comes next.
+// A RUN THAT STOPPED FOR AN ANSWER CHOOSES NOTHING MORE: parked on its own call,
+// or told to end for a person's question with nothing running; told its run
+// stays open, the agent would count on work being stopped. It is told so, and
+// what comes next. A person's question asked while work runs leaves the choice
+// to the agent, either one telling it the answer still comes (ADR-0213).
 //
-// Mutation: answer an ended hold before an asked one.
-func TestAChoiceAfterAQuestionIsRefused(t *testing.T) {
+// Mutations: refuse a choice after a person's question; take one on a parked
+// call or an ended hold; drop the answer from what either choice says.
+func TestAChoiceAfterAQuestionIsTakenOnlyWhileTheRunHolds(t *testing.T) {
 	t.Parallel()
-	for name, ask := range map[string]sandbox.Ask{
-		"a person": sandboxtest.Question("Which branch?", sandbox.AskToRequester),
-		"its call": {Call: &sandbox.CallWait{Tool: "run_report", Seq: 2}},
-		"ended":    sandboxtest.Question("Which branch?", sandbox.AskToRequester),
+	for name, c := range map[string]struct {
+		ask   sandbox.Ask
+		ended bool
+		then  string
+		want  string
+	}{
+		"its call":            {ask: sandbox.Ask{Call: &sandbox.CallWait{Tool: "run_report", Seq: 2}}, then: "keep_open"},
+		"a person, ended":     {ask: sandboxtest.Question("Which branch?", sandbox.AskToRequester), ended: true, then: "keep_open"},
+		"a person, kept open": {ask: sandboxtest.Question("Which branch?", sandbox.AskToRequester), then: "keep_open", want: "when the answer to your question comes"},
+		"a person, ended now": {ask: sandboxtest.Question("Which branch?", sandbox.AskToRequester), then: "end", want: "their answer arrives as your next prompt"},
 	} {
 		store := sandbox.NewCoordStore(memory.NewFleet(), unmeasuredFleet)
 		run, err := store.BeginLaunch(t.Context(), sandbox.PendingRun{TurnID: "run-1", AgentHandle: "swe",
@@ -125,10 +134,10 @@ func TestAChoiceAfterAQuestionIsRefused(t *testing.T) {
 		if err != nil {
 			t.Fatalf("BeginLaunch: %v", err)
 		}
-		if err = sandboxtest.RecordAsk(t.Context(), store, "run-1", ask); err != nil {
+		if err = sandboxtest.RecordAsk(t.Context(), store, "run-1", c.ask); err != nil {
 			t.Fatal(err)
 		}
-		if name == "ended" {
+		if c.ended {
 			if _, ok, err := store.StepHold(t.Context(), "run-1", run.LaunchID,
 				func(h sandbox.RunHold, _ coord.StoreNow[coord.InRuns]) sandbox.RunHold {
 					h.Ended = sandbox.WhyAsked
@@ -138,10 +147,13 @@ func TestAChoiceAfterAQuestionIsRefused(t *testing.T) {
 			}
 		}
 		got, err := builtin.NewFinishRun(store).CallForTurn(turnctx.WithJob(t.Context(), run.LaunchID),
-			&turnctx.Turn{RunID: "run-1"}, map[string]any{"then": "keep_open"})
-		if err != nil || !got.Failed || tools.RefusalOf(got) != tools.RefusalNotRunning ||
-			!strings.Contains(got.Output, "stopped for an answer") || !strings.Contains(got.Output, "next prompt") {
+			&turnctx.Turn{RunID: "run-1"}, map[string]any{"then": c.then})
+		switch {
+		case c.want == "" && (err != nil || !got.Failed || tools.RefusalOf(got) != tools.RefusalNotRunning ||
+			!strings.Contains(got.Output, "stopped for an answer") || !strings.Contains(got.Output, "next prompt")):
 			t.Errorf("%s: finish_run answered %+v (%v), want it refused, why and what comes next", name, got, err)
+		case c.want != "" && (err != nil || got.Failed || !strings.Contains(got.Output, c.want)):
+			t.Errorf("%s: finish_run answered %+v (%v), want the choice recorded, saying %q", name, got, err, c.want)
 		}
 	}
 }

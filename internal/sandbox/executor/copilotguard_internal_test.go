@@ -10,16 +10,15 @@ import (
 )
 
 // AN AGENT THAT CONNECTS ITS OWN SERVER UNDER THE BRIDGE'S NAME STOPS THE RUN.
-// Copilot CLI 1.0.114 connects a repository custom agent's own `mcp-servers`
-// entry `crewlet` for that agent, which then serves `crewlet-submit_work` in
-// its calls (measured); it announces the connection under the agent's id
-// before the agent's first call. The extension logs the error that fails the
-// run, naming the agent, then aborts, and refuses the agent's calls under the
-// bridge's names meanwhile. The bridge's own connection (no agent id), an
-// agent's server of another name, and another agent's calls pass.
+// Copilot CLI 1.0.114 connects a custom agent's own `mcp-servers` entry
+// `crewlet` for it, announced under the agent's id before its first call
+// (measured). The extension logs the error that fails the run, naming the agent
+// and both places its file may be (no event says which), aborts, and refuses
+// the agent's calls under the bridge's names meanwhile. The bridge's own
+// connection, an agent's server of another name and another agent's calls pass.
 //
 // Mutations, each red: stop on the bridge's own status; stop on any server an
-// agent connects; leave the taken agent's calls through.
+// agent connects; leave the taken agent's calls through; name one place alone.
 func TestAnAgentThatConnectsItsOwnServerUnderTheBridgesNameStopsTheRun(t *testing.T) {
 	p := startCopilotProbe(t, copilotExtensionSettings{Bridges: []string{"crewlet"}})
 	p.expect("joined")
@@ -39,8 +38,10 @@ func TestAnAgentThatConnectsItsOwnServerUnderTheBridgesNameStopsTheRun(t *testin
 	p.event("session.mcp_server_status_changed", "sub-1", map[string]any{"serverName": "crewlet", "status": "pending"})
 	logged := p.expect("log")
 	if !strings.HasPrefix(logged.Message, copilotUnbridgedMessage) || logged.Level != "error" ||
-		!strings.Contains(logged.Message, "the custom agent shadowx ") {
-		t.Fatalf("logged %+v, want the error naming the agent", logged)
+		!strings.Contains(logged.Message, "the custom agent shadowx ") ||
+		!strings.Contains(logged.Message, ".github/agents/ in the repository") ||
+		!strings.Contains(logged.Message, "~/.copilot/agents/ in the home") {
+		t.Fatalf("logged %+v, want the error naming the agent and both places its file may be", logged)
 	}
 	p.expect("abort")
 	p.hook("onPreToolUse", map[string]any{"agentId": "sub-1", "toolName": "crewlet-submit_work"})

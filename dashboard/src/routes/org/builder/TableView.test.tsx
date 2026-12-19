@@ -1084,6 +1084,7 @@ describe("selecting agents", () => {
       harness: "claude-code",
       sandbox_id: "s1",
       status: "awaiting_clarification",
+      question_waits: true,
       started_at: "2026-01-01T00:00:00Z",
       question: "Which gauge?",
       question_context: "",

@@ -12,6 +12,7 @@ const run = (turn: string, needs: boolean): ExecutorRow =>
     turn_id: turn,
     agent_handle: "pm",
     status: "awaiting_clarification",
+    question_waits: true,
     put_to_you: needs,
     may_answer: true,
     needs_you: needs,

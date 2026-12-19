@@ -1625,7 +1625,7 @@ func ranOutOfContext(run PendingRun, result Result) bool {
 // capped run that asked on its way out and ran out of context had its session
 // taken and kept by the read, and retired by the collection right after.
 func asCollected(run PendingRun, result Result, ended bool) (PendingRun, Result) {
-	if ended && !run.Launch.endedToAsk() {
+	if ended && !keepsQuestion(run, engineEndOf(run, result, ended)) {
 		run, result.Success = withoutQuestion(run), false
 	}
 	return run, result
