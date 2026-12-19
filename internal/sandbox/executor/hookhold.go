@@ -135,8 +135,8 @@ func freshRoute(url, fresh string) string {
 // mark names its process by id and nonce (internal/notehelper's procMark), and
 // a process is ended only where /proc's command line has the mark's flag and
 // this box's file and its nonce, as a Direct box shares its host's ids, or,
-// where /proc has no such process (a darwin box), where ps's whole line (-ww,
-// darwin's cut to 79 columns without) has the nonce, listed as written where a
+// where /proc has no such process (a darwin box), where ps's whole line (-ww: a
+// ps may cut at the terminal's width) has the nonce, listed as written where a
 // path may be escaped; a ps without -p or -ww (busybox's) says nothing. /proc's
 // line is read whole, its NULs made line breaks: no grep, busybox's stopping at
 // a NUL. Each is told, then killed once its file stood five seconds more.

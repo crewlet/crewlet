@@ -410,7 +410,7 @@ func TestACappedRunThatAsksReportsItsRequestsLeft(t *testing.T) {
 
 // WITH NO /proc, A STOP HOOK OR A TURN'S BEAT IS FOUND BY PS: a box whose /proc
 // has no such process (a darwin box) reads the pid's command line off `ps -ww
-// -o args= -p`, whole, as darwin's cuts it to 79 columns without -ww, by the
+// -o args= -p`, whole where a ps may cut it at the terminal's width, by the
 // nonce its mark names, which ps lists as written where it escapes a path
 // (darwin's strvis), so the process is ended; and a process of its id that is
 // no such, an earlier one's id taken again, another box's (a Direct box shares
@@ -469,8 +469,8 @@ func TestWithNoProcAStopHookOrATurnsBeatIsFoundByPs(t *testing.T) {
 				}
 				args := strings.NewReplacer("MARK", file, "FLAG", mark.flag, "NONCE", nonce).Replace(c.args)
 				bin := t.TempDir()
-				// Darwin's ps with no terminal: the line cut to 79 columns but
-				// with -ww.
+				// A ps that cuts at the terminal's width, 79 columns, unless
+				// asked with -ww.
 				ps := "#!/bin/sh\ncase \"$*\" in\n" +
 					shellword.Quote("-ww -o args= -p "+pid) + ") printf '%s\\n' " + shellword.Quote(args) + " ;;\n" +
 					shellword.Quote("-o args= -p "+pid) + ") printf '%s\\n' " + shellword.Quote(args) + " | cut -c 1-79 ;;\n" +

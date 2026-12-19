@@ -92,9 +92,9 @@ func TestTheGatewaysStopEndsItsGroupAndOnlyAGateway(t *testing.T) {
 
 // WITH NO /proc, THE GATEWAY IS KNOWN BY ITS WHOLE PS LINE: a box with no
 // /proc (a darwin box) reads the pid's command line off `ps -ww -o args= -p`,
-// as darwin's cuts it to 79 columns without -ww, and a gateway whose `gateway
-// run` comes past them (a venv's python under a long home) is ended too; a
-// process that is no gateway is left alone.
+// whole where a ps may cut it at the terminal's width, and a gateway whose
+// `gateway run` comes past that width (a venv's python under a long home) is
+// ended too; a process that is no gateway is left alone.
 //
 // Mutations: ps asked without -ww; any process taken for a gateway.
 func TestWithNoProcTheGatewayIsKnownByItsWholePsLine(t *testing.T) {
@@ -127,8 +127,8 @@ func TestWithNoProcTheGatewayIsKnownByItsWholePsLine(t *testing.T) {
 			if err := os.WriteFile(paths.HermesGatewayPID(), []byte(pidFile), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			// Darwin's ps with no terminal: the line cut to 79 columns but with
-			// -ww.
+			// A ps that cuts at the terminal's width, 79 columns, unless asked
+			// with -ww.
 			bin := t.TempDir()
 			ps := "#!/bin/sh\ncase \"$*\" in\n" +
 				shellword.Quote("-ww -o args= -p "+pid) + ") printf '%s\\n' " + shellword.Quote(c.args) + " ;;\n" +

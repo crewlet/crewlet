@@ -306,7 +306,7 @@ const hermesRequestEvent = "crewlet.hermes_request"
 // then SIGKILL. 0 where there was none. A pid file naming another process (a
 // gateway killed and its pid reused) is left alone: the kernel's start time of
 // the pid must be the one the file records, or, with no /proc, its command
-// line, read whole (darwin's ps cuts it to 79 columns without -ww), must be a
+// line, read whole (-ww, for a ps that cuts at the terminal's width), must be a
 // `gateway run`. A gateway that exited is gone though its parent, the client,
 // has not reaped it yet, and one whose main thread alone has exited is not
 // ([goneFunction]).
