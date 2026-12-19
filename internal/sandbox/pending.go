@@ -2449,10 +2449,12 @@ type PendingStore interface {
 	// CollectPasses records that the collection at OVER read job c.Launch's box
 	// ([RunPasses.Collected]) and what its passes' spend left charged and whether
 	// the launch's record is published, in ONE WRITE as [PendingStore.CollectStop]
-	// does, returning the row IFF THIS CALL WROTE IT. A STEP of the decided ending
-	// named, or, named none, of a run with none decided (its turn resumed while its
-	// box ran on). FALSE IS NOT AN ERROR: collected already, another job's, or
-	// another ending's.
+	// does, returning the row IFF THIS CALL WROTE IT. The collection is a STEP of
+	// the decided ending named, or, named none, of a run with none decided (its
+	// turn resumed while its box ran on). THE CHARGE AND THE RECORD LAND ON ANY
+	// ROW OF THE JOB, whatever its ending: they were made, and an ending decided
+	// since must not make them again. FALSE IS NOT AN ERROR: nothing new, or
+	// another job's.
 	CollectPasses(ctx context.Context, turnID string, c PassCollection) (PendingRun, bool, error)
 
 	// Finish deletes the record of a run whose ending is decided (the ending named,

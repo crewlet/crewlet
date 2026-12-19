@@ -192,8 +192,9 @@ func TestAnAnnouncingEndingCutsThePassesInItsOwnRead(t *testing.T) {
 // write.
 type passesSpy struct {
 	PendingStore
-	mu   sync.Mutex
-	ends []PassOutcome
+	mu          sync.Mutex
+	ends        []PassOutcome
+	collections []PassOutcome
 }
 
 func (s *passesSpy) EndPasses(ctx context.Context, turnID, launch string, outcome PassOutcome,
@@ -204,6 +205,21 @@ func (s *passesSpy) EndPasses(ctx context.Context, turnID, launch string, outcom
 	return s.PendingStore.EndPasses(ctx, turnID, launch, outcome, why)
 }
 
+// CollectPasses records the verdict each collection names, then writes it.
+func (s *passesSpy) CollectPasses(ctx context.Context, turnID string, c PassCollection) (PendingRun, bool, error) {
+	s.mu.Lock()
+	s.collections = append(s.collections, c.Over)
+	s.mu.Unlock()
+	return s.PendingStore.CollectPasses(ctx, turnID, c)
+}
+
+// collectedAs is the verdict each collection named, in order.
+func (s *passesSpy) collectedAs() []PassOutcome {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.collections)
+}
+
 func (s *passesSpy) ended() []PassOutcome {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -212,18 +228,25 @@ func (s *passesSpy) ended() []PassOutcome {
 
 // A RELAUNCH WAITS FOR ITS TURN'S PASSES AND COLLECTS THEM (ADR-0214). The
 // store refuses to launch over a job whose passes run; the frame waits on the
-// row, collects them once their verdict is there (charged and published), and
-// launches again. Without a verdict by the turn's cap it fails the launch,
-// saying so, and launches nothing.
+// row, collects them once their verdict is there or they are past their bound
+// (charged and published), and launches again. Past the turn's cap it fails the
+// launch, saying so, and launches nothing.
 //
 // Mutation: launch over the refusal's job (no wait), and the passes are never
-// charged; wait past the cap, and the frame never returns.
+// charged; wait past the cap, and the frame never returns; fail or wait at the
+// passes' bound, and the bound's case goes red.
 func TestARelaunchWaitsForItsTurnsPassesAndCollectsThem(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		verdict bool
-	}{{"their verdict recorded", true}, {"no verdict by the turn's cap", false}} {
+		after   time.Duration
+		fails   bool
+	}{
+		{name: "their verdict recorded", verdict: true},
+		{name: "past their bound with no verdict", after: 2 * time.Minute},
+		{name: "no verdict by the turn's cap", after: 2 * time.Hour, fails: true},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
@@ -248,16 +271,17 @@ func TestARelaunchWaitsForItsTurnsPassesAndCollectsThem(t *testing.T) {
 				if won, err := rig.pending.EndPasses(ctx, "t1", made.LaunchID, PassDone, ""); err != nil || !won {
 					t.Fatalf("EndPasses = %v, %v", won, err)
 				}
-			} else {
-				rig.now = rig.now.Add(2 * time.Hour)
 			}
+			rig.now = rig.now.Add(tc.after)
 			rig.runner.Finish(Result{Success: true, Text: "fixed it", InputTokens: 40, OutputTokens: 2})
+			spy := &passesSpy{PendingStore: rig.pending}
+			c.pending = spy
 
 			// FROM THE TURN'S RESUMED FRAME, where every relaunch of a turn is made.
 			c.frameBegins("t1")
 			again, err := c.Launch(ctx, rig.manager, launchReq("t1"))
 			c.frameEnds("t1")
-			if !tc.verdict {
+			if tc.fails {
 				if !errors.Is(err, ErrPassesRunning) {
 					t.Fatalf("a relaunch over passes with no verdict past the cap = %+v, %v; want "+
 						"ErrPassesRunning", again, err)
@@ -275,6 +299,13 @@ func TestARelaunchWaitsForItsTurnsPassesAndCollectsThem(t *testing.T) {
 			}
 			if recs := rig.collected(); len(recs) != 1 || recs[0].LaunchID != made.LaunchID {
 				t.Fatalf("published %+v, want the first job's record once", recs)
+			}
+			want := PassDone
+			if !tc.verdict {
+				want = PassCut
+			}
+			if got := spy.collectedAs(); len(got) != 1 || got[0] != want {
+				t.Fatalf("the passes were collected as %v, want %q once", got, want)
 			}
 		})
 	}
@@ -343,4 +374,68 @@ func TestAJobItsBoxSaysIsFinishingIsRecordedInItsPassesThenAnswered(t *testing.T
 	if n := saves.Load(); n != 0 {
 		t.Fatalf("a finishing job was offered %d saves, want none", n)
 	}
+}
+
+// A FRAME'S COLLECTION AND AN ENDING DECIDED UNDER IT CHARGE AND PUBLISH ONCE
+// (ADR-0214). The frame reads the box, charges and publishes, and its write
+// finds an ending decided since: the charge and the record land all the same,
+// and the ending's own collection charges nothing more and publishes nothing
+// again.
+//
+// Mutation: land the charge or the record only with the collection's ending,
+// and the ending's collection charges the passes twice and publishes twice.
+func TestAFrameAndAnEndingDecidedUnderItChargeAndPublishOnce(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	rig := newCoordRig(t)
+	run := inItsPasses(t, rig)
+	if _, won, err := rig.pending.ClaimForResume(ctx, "t1", CompletionTail(run.LaunchID), rigLease); err != nil || !won {
+		t.Fatalf("ClaimForResume = %v, %v", won, err)
+	}
+	if won, err := rig.pending.EndPasses(ctx, "t1", run.LaunchID, PassDone, ""); err != nil || !won {
+		t.Fatalf("EndPasses = %v, %v", won, err)
+	}
+	rig.runner.Finish(Result{Success: true, Text: "fixed it", InputTokens: 40, OutputTokens: 2})
+	rig.coordinator.pending = &endingRace{PendingStore: rig.pending, t: t}
+
+	left, err := rig.coordinator.collectPasses(ctx, rig.get("t1"), passesAt{})
+	if err != nil || left.Ending == nil || left.JobPasses() == nil || left.JobPasses().Collected {
+		t.Fatalf("the frame's collection left %+v, %v; want the row as the ending left it, uncollected", left, err)
+	}
+	if _, err := rig.coordinator.endRun(ctx, rig.get("t1"), ending{fence: rigLease, whileIn: Active,
+		launch: EveryLaunch, note: &failureNote{reason: types.ExecutorFailureSeatRemoved,
+			detail: "the seat left the company"}}, true); err != nil {
+		t.Fatalf("endRun: %v", err)
+	}
+	if got := rig.accountant.total(); got != 42 {
+		t.Fatalf("the job's charges came to %d, want its 42 tokens once", got)
+	}
+	if recs := rig.collected(); len(recs) != 1 || recs[0].LaunchID != run.LaunchID {
+		t.Fatalf("published %+v, want the job's record once", recs)
+	}
+	if _, found, err := rig.pending.Get(ctx, "t1"); err != nil || found {
+		t.Fatalf("the ended run's record is found %v (%v), want it gone", found, err)
+	}
+}
+
+// endingRace is a store that decides t1's ending just before the first
+// collection naming none lands, as a retirement on another node would.
+type endingRace struct {
+	PendingStore
+	t    *testing.T
+	once sync.Once
+}
+
+func (s *endingRace) CollectPasses(ctx context.Context, turnID string, c PassCollection) (PendingRun, bool, error) {
+	if c.Ending == "" {
+		s.once.Do(func() {
+			if _, ok, err := s.PendingStore.DecideEnding(ctx, turnID, Decision{
+				License: License{WhileIn: Active, Launch: EveryLaunch},
+				Reason:  types.ExecutorFailureSeatRemoved, Detail: "the seat left the company",
+			}); err != nil || !ok {
+				s.t.Errorf("the ending decided between the read and the write = %v, %v", ok, err)
+			}
+		})
+	}
+	return s.PendingStore.CollectPasses(ctx, turnID, c)
 }

@@ -59,7 +59,7 @@ func (c *Coordinator) passesStep(ctx context.Context, run PendingRun, mayAsk boo
 	if !mayAsk {
 		return run, errAskAway
 	}
-	return c.collectPasses(ctx, run)
+	return c.collectPasses(ctx, run, passesAt{})
 }
 
 // moveToFinishing is [PendingStore.MoveToFinishing] as a counted write: the
@@ -88,6 +88,14 @@ func (c *Coordinator) moveToFinishing(ctx context.Context, run PendingRun) error
 	return nil
 }
 
+// passesPastBound is the engine's sentence for passes cut at their bound.
+const passesPastBound = "past the bound its harness gave them"
+
+// passesAt is what a relaunch's frame found of passes it collects with no
+// verdict on the row ([Coordinator.framePasses]): past their bound, and past
+// the time to end them and the host grace after it (giveUp).
+type passesAt struct{ pastBound, giveUp bool }
+
 // collectPasses is the collection at OVER of the passes of run's job: the box
 // read whole ([BoxReadPasses], which ends a job still running gracefully), the
 // spend charged past what the launch's charges counted ([Coordinator.charge]),
@@ -95,9 +103,10 @@ func (c *Coordinator) moveToFinishing(ctx context.Context, run PendingRun) error
 // recorded in one write ([PendingStore.CollectPasses]), a step of run's decided
 // ending or, with none, of a run whose turn resumed while its box ran on. THE
 // ROW'S VERDICT FIRST: passes recorded lost are not read, and their record says
-// the turn's answer's spend, a lower bound. It returns the row as left; ONE
-// ATTEMPT ON THIS NODE AT A TIME ([errPassesBusy]).
-func (c *Coordinator) collectPasses(ctx context.Context, run PendingRun) (PendingRun, error) {
+// the turn's answer's spend, a lower bound; at says what a frame found of
+// passes with none. It returns the row as left, read again where the write
+// found it moved; ONE ATTEMPT ON THIS NODE AT A TIME ([errPassesBusy]).
+func (c *Coordinator) collectPasses(ctx context.Context, run PendingRun, at passesAt) (PendingRun, error) {
 	c.mu.Lock()
 	if c.passesCollecting[run.TurnID] {
 		c.mu.Unlock()
@@ -139,12 +148,21 @@ func (c *Coordinator) collectPasses(ctx context.Context, run PendingRun) (Pendin
 			if collection.Over == "" {
 				collection.Over, collection.Why = PassLost, "its box was gone when they were collected"
 			}
+		case err != nil && at.giveUp:
+			read = false
+			if collection.Over == "" {
+				collection.Over, collection.Why = PassLost, "its box's host did not answer past their bound"
+			}
 		case err != nil:
 			return run, fmt.Errorf("sandbox: collecting run %s's harness's passes: %w", run.TurnID, err)
 		}
 	}
 	if read {
-		if collection.Over == "" {
+		switch {
+		case collection.Over != "":
+		case at.pastBound:
+			collection.Over, collection.Why = PassCut, passesPastBound
+		default:
 			collection.Over = PassDone
 		}
 		collection.Charge = c.charge(ctx, run, result)
@@ -164,10 +182,21 @@ func (c *Coordinator) collectPasses(ctx context.Context, run PendingRun) (Pendin
 	if won {
 		return written, nil
 	}
-	collected := p
-	collected.Collected = true
-	run.Passes = &collected
-	return run, nil
+	// MOVED SINCE THE READ (an ending decided, another collection): what the
+	// row holds now is what the caller goes on from, never this attempt's view.
+	readCtx, readDone = c.endingRead(ctx)
+	current, found, err = c.pending.Get(readCtx, run.TurnID)
+	readDone()
+	switch {
+	case err != nil:
+		return run, fmt.Errorf("sandbox: reading run %s after collecting its harness's passes: %w", run.TurnID, err)
+	case !found:
+		collected := p
+		collected.Collected = true
+		run.Passes = &collected
+		return run, nil
+	}
+	return current, nil
 }
 
 // answerOnly is the spend of a job whose passes' box was never read: what the
@@ -217,31 +246,25 @@ func (c *Coordinator) OnPassesOver(ctx context.Context, over types.ExecutorPasse
 // awaitPasses is a relaunch's wait, on its turn's frame, for the harness's
 // passes of the turn's previous job, which still run in the box the relaunch
 // would take ([ErrPassesRunning]). THE FRAME WAITS ON THE ROW: read on the
-// capture tick until it holds their verdict, which the waiter records
-// ([Waiter.pollPasses]), then collected here ([Coordinator.collectPasses]). It
-// occupies the seat's control loop as a resumed turn's run does, bounded as
-// one: by the passes' own bound plus [JobEndBudget] and the host grace, on the
-// store's clock, and by the turn's cap. Past either it fails the relaunch with
-// [ErrPassesRunning], as any launch fails.
+// capture tick until the passes are collected, by this frame once they are over
+// or past their bound ([Coordinator.framePasses]), or by an ending decided
+// since, whose own step they are. It occupies the seat's control loop as a
+// resumed turn's run does; a read that fails is the next tick's to retry, and
+// only the turn's cap fails the relaunch, with [ErrPassesRunning], as any
+// launch fails.
 func (c *Coordinator) awaitPasses(ctx context.Context, m *Manager, turnID string) error {
 	for {
 		run, found, err := c.pending.Get(ctx, turnID)
 		switch {
 		case err != nil:
-			return fmt.Errorf("sandbox: reading run %s while its harness's passes run: %w", turnID, err)
+			log.WarnContext(ctx, "sandbox_passes_unread", "turn_id", turnID, "error", err.Error())
 		case !found || !run.passesRunning():
 			return nil
-		}
-		if p := run.JobPasses(); p.Over != "" {
-			if _, err := c.collectPasses(ctx, run); !errors.Is(err, errPassesBusy) {
-				return err
-			}
-		} else {
-			now, err := c.pending.RunsNow(ctx)
-			if err == nil && p.Until.StoodFor(now, JobEndBudget+m.HostGrace()) || run.PastDeadline(c.fleet()) {
-				return fmt.Errorf("sandbox: relaunching run %s: its harness's passes after the turn did "+
-					"not end within their bound: %w", turnID, ErrPassesRunning)
-			}
+		case run.PastDeadline(c.fleet()):
+			return fmt.Errorf("sandbox: relaunching run %s: its harness's passes after the turn did "+
+				"not end within the turn's cap: %w", turnID, ErrPassesRunning)
+		case run.Ending == nil:
+			c.framePasses(ctx, m, run)
 		}
 		tick := time.NewTimer(c.captureTick)
 		select {
@@ -250,5 +273,26 @@ func (c *Coordinator) awaitPasses(ctx context.Context, m *Manager, turnID string
 			return fmt.Errorf("sandbox: waiting for run %s's harness's passes: %w", turnID, ctx.Err())
 		case <-tick.C:
 		}
+	}
+}
+
+// framePasses is one look of a relaunch's frame at run's passes: collected once
+// the row holds their verdict or they are past their bound, whose box read ends
+// a job still running them, and recorded lost where the box stays out of reach
+// past that bound, [JobEndBudget] and the host grace. A collection that fails is
+// the next tick's to retry.
+func (c *Coordinator) framePasses(ctx context.Context, m *Manager, run PendingRun) {
+	p := run.JobPasses()
+	now, err := c.pending.RunsNow(ctx)
+	if err != nil {
+		return
+	}
+	at := passesAt{pastBound: p.Until.StoodFor(now, 0), giveUp: p.Until.StoodFor(now, JobEndBudget+m.HostGrace())}
+	if p.Over == "" && !at.pastBound {
+		return
+	}
+	if _, err := c.collectPasses(ctx, run, at); err != nil && !errors.Is(err, errPassesBusy) {
+		log.WarnContext(ctx, "sandbox_passes_uncollected", "turn_id", run.TurnID,
+			"launch_id", run.LaunchID, "error", err.Error())
 	}
 }

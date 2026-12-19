@@ -132,6 +132,15 @@ func testAnEndingWaitsForItsPassesInFinishing(t *testing.T, s sandbox.PendingSto
 	if _, won, err := s.CollectPasses(ctx, "t1", sandbox.PassCollection{Launch: launch}); err != nil || won {
 		t.Fatalf("a collection naming no ending of an ending run = %v, %v, want refused", won, err)
 	}
+	// A FRAME'S COLLECTION UNDER AN ENDING DECIDED SINCE: its charge and record
+	// land, and the passes stay the ending's to collect.
+	raised, won, err := s.CollectPasses(ctx, "t1", sandbox.PassCollection{Launch: launch,
+		Charge: sandbox.ChargedMark{Seat: 200, Company: 200}, Published: true})
+	if err != nil || !won || raised.Charge.Seat != 200 || !raised.Launch.Published ||
+		raised.JobPasses() == nil || raised.JobPasses().Collected {
+		t.Fatalf("a charged collection naming no ending of an ending run = %+v, %v, %v; want its charge "+
+			"and record landed and the passes uncollected", raised, won, err)
+	}
 	collected, won, err := s.CollectPasses(ctx, "t1", sandbox.PassCollection{
 		Launch: launch, Ending: ending, Over: sandbox.PassDone,
 		Charge: sandbox.ChargedMark{Seat: 300, Company: 300}, Published: true,

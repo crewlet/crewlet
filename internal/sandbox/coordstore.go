@@ -1889,18 +1889,21 @@ func (s *CoordStore) CollectPasses(ctx context.Context, turnID string, c PassCol
 		if run.Ending != nil {
 			ending = run.Ending.ID
 		}
-		if run.LaunchID != c.Launch || ending != c.Ending || p == nil || p.Collected {
+		if run.LaunchID != c.Launch || p == nil {
 			return false
 		}
-		next := *p
-		next.Collected = true
-		if next.Over == "" {
-			next.Over, next.Why = c.Over, textcut.Within(c.Why, PassWhyMax)
-		}
-		run.Passes = &next
+		before := *run
 		run.Charge = run.Charge.raised(c.Charge)
 		run.Launch.Published = run.Launch.Published || c.Published
-		return true
+		if ending == c.Ending && !p.Collected {
+			next := *p
+			next.Collected = true
+			if next.Over == "" {
+				next.Over, next.Why = c.Over, textcut.Within(c.Why, PassWhyMax)
+			}
+			run.Passes = &next
+		}
+		return !reflect.DeepEqual(before, *run)
 	})
 }
 
