@@ -60,7 +60,8 @@ func (r *coordRig) heldQuestions() []*events.Event {
 // it put. The run is announced held, not paused, and goes on running.
 //
 // Mutations: give up a claim whose publish failed; publish under a fresh id;
-// publish on a put already made; park the run on its put.
+// publish on a put already made; park the run on its put; anchor replies at
+// the finishing engine's clock rather than the claim's.
 func TestAHeldRunsQuestionIsPutOnceAcrossAFailedPublish(t *testing.T) {
 	t.Parallel()
 	rig := heldAsking(t)
@@ -70,6 +71,8 @@ func TestAHeldRunsQuestionIsPutOnceAcrossAFailedPublish(t *testing.T) {
 		t.Fatal("a put whose publish failed said nothing")
 	}
 	rig.failPublishes(nil)
+	claimedAt := rig.get("t1").JobHold().PutAt.Shown()
+	rig.coordinator.now = func() time.Time { return claimedAt.Add(time.Hour) } // another engine finishes it
 	for range 2 {
 		if err := rig.coordinator.PutHeld(t.Context(), "t1", launch); err != nil {
 			t.Fatalf("PutHeld: %v", err)
@@ -85,6 +88,9 @@ func TestAHeldRunsQuestionIsPutOnceAcrossAFailedPublish(t *testing.T) {
 	if got := rig.get("t1"); got.Status != StatusRunning || !got.JobHold().Put || !got.QuestionWaits() {
 		t.Errorf("the put left the run %q, put %v; want it running with its question waiting", got.Status,
 			got.JobHold().Put)
+	}
+	if got := rig.get("t1").AskedAt; !got.Equal(claimedAt) {
+		t.Errorf("replies are taken from %v, want the claim's instant %v", got, claimedAt)
 	}
 }
 

@@ -261,9 +261,10 @@ func (c *Coordinator) PutHeld(ctx context.Context, turnID, launch string) error 
 	if err != nil || !ok {
 		return err
 	}
-	// THE ANCHOR, taken before the announcement, as a park takes it: nobody can
-	// answer before this instant ([PendingRun.AskedAt]).
-	asked := c.now()
+	// THE ANCHOR is the claim's instant, before any announcement and stamped
+	// once, so an engine finishing another's put never moves it past the first
+	// publish: nobody can answer before it ([PendingRun.AskedAt]).
+	asked := run.JobHold().PutAt.Shown()
 	announcement := askedAnnouncement(run)
 	announcement.Held = true
 	ev := events.New(announcement, events.TraceContext{TraceID: run.TraceID, ParentSpanID: run.SpanID})
