@@ -161,7 +161,9 @@ func busyboxApplets(t *testing.T) (sh, env []string) {
 	return []string{bb, "sh"}, []string{"PATH=" + bin}
 }
 
-// boxHelper is the box's build of the note helper, written to run here.
+// boxHelper is the box's build of the note helper, written to run here by
+// [writeHostProgram]: written by this process, a fork of a parallel case could
+// hold it open for writing as it runs (text file busy).
 func boxHelper(t *testing.T) string {
 	t.Helper()
 	build, err := noteHelperBinary(linuxBuild(runtime.GOARCH))
@@ -169,9 +171,7 @@ func boxHelper(t *testing.T) string {
 		t.Fatal(err)
 	}
 	helper := filepath.Join(t.TempDir(), "notehelper")
-	if err := os.WriteFile(helper, build, 0o700); err != nil { //nolint:gosec // the box's own build, run here
-		t.Fatal(err)
-	}
+	writeHostProgram(t, helper, build, 0o700)
 	return helper
 }
 
