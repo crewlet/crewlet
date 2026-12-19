@@ -289,11 +289,12 @@ func untar(t *testing.T, archive []byte, dir string) {
 
 // THE HELPER EXPORTS A GROK STORE AS ITS RECORD AND COPIES IT WHOLE: the
 // export of a real 2.0.15 session's store is the record its archive carries,
-// and its copy exports the same; a store it cannot read, or a command it does
-// not know, fails closed.
+// and its copy exports the same; a store it cannot read, a command it does
+// not know, or an error it did not foresee (an output under a file) fails
+// closed, exit 3 with its reason.
 //
 // Mutations, each red: walk the root's messages out of order; keep the system
-// prompt; copy the store with cp.
+// prompt; copy the store with cp; answer an unforeseen error with exit 1.
 func TestTheGrokHelperExportsAStoreAsItsRecord(t *testing.T) {
 	t.Parallel()
 	rt, dir := grokNodeRuntime(t), t.TempDir()
@@ -333,6 +334,10 @@ func TestTheGrokHelperExportsAStoreAsItsRecord(t *testing.T) {
 	}
 	if code, _ := run("renew", store); code != 3 {
 		t.Errorf("an unknown command exit %d, want 3", code)
+	}
+	if code, out := run("export", store, dir+"/out.jsonl/x.jsonl"); code != 3 ||
+		!strings.Contains(out, "crewlet: the helper failed: ") {
+		t.Errorf("an export under a file exit %d, saying %q: want 3 and the helper's reason", code, out)
 	}
 }
 
