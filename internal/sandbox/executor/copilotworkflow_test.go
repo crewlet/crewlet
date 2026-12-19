@@ -26,14 +26,13 @@ func copilotWorkflowFixture(t *testing.T, parts ...string) string {
 }
 
 // A COPILOT WORKFLOW RUN IS CHARGED ITS AGENTS, AND THE ENGINE'S CAP, NOT ITS
-// OWN, HOLDS THEM: the run's usage records hold every agent's request, charged
-// once (39,300 input tokens of 24 requests, the stand-in's own sum). Crewlet's
-// extension stops the main session at a cap of 3, its third request its last,
-// and the agents go on: the run reaches 15 requests, past its cap though
-// stopped at it. One the engine's watch ended at that cap is charged what was
-// recorded, 16,021 input of the 18,045 the stand-in answered (four agent
-// requests answered as the end came are in no record), its spend marked cut,
-// never exact.
+// OWN, HOLDS THEM: every agent's request is charged once (39,300 input tokens
+// of 24, the stand-in's own sum). The extension stops the main session at a
+// cap of 3 and the agents take the run to 15. One the watch ended at that cap
+// is charged what was recorded, 16,021 of the 18,045 answered (two task
+// agents' requests out at the extension's stop, two workflow agents' at the
+// engine's end), cut, never exact; one its agents took past a cap of 6 with
+// the main session at four requests, 22,036 of 24,078 (four out at the end).
 //
 // Mutation: charge the main session alone, take the extension's stop for the
 // cap held, or call the ended run's spend exact, and a case goes red.
@@ -49,6 +48,7 @@ func TestACopilotWorkflowRunIsChargedItsAgentsAndHeldByTheEnginesCap(t *testing.
 		{"wftwo", 50, 39300, 726, false, false, ""},
 		{"wfcapped", 3, 21146, 384, true, true, types.SpendCut},
 		{"wfcut", 3, 16021, 314, true, false, types.SpendCut},
+		{"wfended", 6, 22036, 428, true, false, types.SpendCut},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -71,12 +71,13 @@ func TestACopilotWorkflowRunIsChargedItsAgentsAndHeldByTheEnginesCap(t *testing.
 // session's own record, as Copilot 1.0.114 wrote it in the box, read by the live
 // count the watch reads and judged by the one predicate its tick ends a run on
 // ([sandbox.RequestCount.PastCap]). Through a cap of 3 the watch ended the run
-// at five requests, the main session's three and two of its agents'; with no
-// cap the run makes 24, the main session's six among them, as its collection
-// does (TestACopilotWorkflowRunIsChargedItsAgentsAndHeldByTheEnginesCap).
+// at five requests, the main session's three and two of its agents'; through
+// a cap of 6, at eight, the main session's four; at a cap of 50 the run makes
+// 24, the main session's six among them, as its collection does
+// (TestACopilotWorkflowRunIsChargedItsAgentsAndHeldByTheEnginesCap).
 //
-// Mutation: count the main session's requests alone, and both cases go red,
-// at three and six; the first is within its cap of 3.
+// Mutation: count the main session's requests alone, and every case goes red,
+// at three, four and six; the first two within their caps.
 func TestACopilotWorkflowRunsAgentsAreInTheCountTheWatchReads(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -84,6 +85,7 @@ func TestACopilotWorkflowRunsAgentsAreInTheCountTheWatchReads(t *testing.T) {
 		requests, turnCap int
 	}{
 		{"wfcut", "83a524da-2158-4087-af5f-601e34db9324", 5, 3},
+		{"wfended", "6945ae42-d7d5-4798-b80f-96668035c806", 8, 6},
 		{"wftwo", "770c6007-f13e-4e7b-bddc-7d62e30ead8f", 24, 50},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -103,6 +105,51 @@ func TestACopilotWorkflowRunsAgentsAreInTheCountTheWatchReads(t *testing.T) {
 					c.requests)
 			}
 		})
+	}
+}
+
+// A COPILOT RUN THE ENGINE ENDED MAKES NO MAIN REQUEST AFTER ITS END, though
+// its main session never reached the cap: its workflow's agents took the run
+// past a cap of 6 while the main session had made four requests, the engine's
+// watch ended it, and the workflow, cancelled, woke the main session as it
+// settled in Copilot's teardown. The run's extension, told of the end by the
+// script's mark, refused that prompt, and no request of the main session's
+// follows the end in its record (measured on 1.0.114 through the runner's own
+// launch).
+//
+// Mutation: none in this tree; a release or an extension that lets the
+// woken prompt through, re-recorded, goes red. The extension's half is
+// TestAnEndingCopilotExtensionOutlivesCopilotsTeardown.
+func TestACopilotRunTheEngineEndedMakesNoMainRequestAfterItsEnd(t *testing.T) {
+	t.Parallel()
+	ended, refused, after := false, false, 0
+	for line := range strings.SplitSeq(copilotWorkflowFixture(t, "copilot", "1.0.114", "wfended.events.jsonl"), "\n") {
+		var ev struct {
+			Type    string `json:"type"`
+			AgentID string `json:"agentId"`
+			Data    struct {
+				Reason   string `json:"reason"`
+				HookType string `json:"hookType"`
+				Output   struct {
+					Decision string `json:"decision"`
+				} `json:"output"`
+			} `json:"data"`
+		}
+		if json.Unmarshal([]byte(line), &ev) != nil || ev.AgentID != "" {
+			continue
+		}
+		switch {
+		case ev.Type == "abort" && ev.Data.Reason == "user_abort":
+			ended = true
+		case ended && ev.Type == "hook.end" && ev.Data.HookType == "userPromptSubmitted":
+			refused = refused || ev.Data.Output.Decision == "block"
+		case ended && ev.Type == "session.usage_record":
+			after++
+		}
+	}
+	if !ended || !refused || after != 0 {
+		t.Errorf("ended %v, the woken prompt refused %v, main requests after the end %d; want true, true, 0",
+			ended, refused, after)
 	}
 }
 
