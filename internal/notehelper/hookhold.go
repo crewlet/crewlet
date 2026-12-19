@@ -171,10 +171,10 @@ func markEnded(f flags, why string) error { return markEndedBy(f, why, os.Link) 
 
 // markEndedBy is [markEnded] with link the hard link it marks by: written
 // whole beside the mark, then linked, never renamed, as a link fails on a
-// standing mark, which it keeps. Where the directory takes no link, the mark
-// is created only where none stands and written in one write: a reader takes
-// an empty mark for none yet (internal/sandbox/executor's grokOver and
-// museHeldOpen).
+// standing mark, which it keeps. Where the directory takes no link
+// ([refusesLinks]), the mark is created only where none stands and written in
+// one write: a reader takes an empty mark for none yet
+// (internal/sandbox/executor's grokOver and museHeldOpen).
 func markEndedBy(f flags, why string, link func(oldname, newname string) error) error {
 	size := "-"
 	if info, err := os.Stat(f.report); err == nil {
@@ -193,7 +193,7 @@ func markEndedBy(f flags, why string, link func(oldname, newname string) error) 
 	}
 	if err == nil {
 		err = link(name, f.ended)
-		if err != nil && !errors.Is(err, fs.ErrExist) {
+		if refusesLinks(err) {
 			err = createOnce(f.ended, mark)
 		}
 		if errors.Is(err, fs.ErrExist) {
@@ -204,6 +204,14 @@ func markEndedBy(f flags, why string, link func(oldname, newname string) error) 
 		return fmt.Errorf("writing %s: %w", f.ended, err)
 	}
 	return nil
+}
+
+// refusesLinks reports whether a link failed as its directory takes no hard
+// link. Any other failure is the mark's: a temp file the next job's clear
+// removed (ENOENT) must not mark that job's directory.
+func refusesLinks(err error) bool {
+	return errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.ENOTSUP) || errors.Is(err, syscall.EOPNOTSUPP) ||
+		errors.Is(err, syscall.EMLINK)
 }
 
 // createOnce creates path, failing with [fs.ErrExist] where it stands, and

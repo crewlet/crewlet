@@ -229,9 +229,11 @@ func TestOnlyARunsFirstEndMarksItWithItsStdoutSize(t *testing.T) {
 // A RUN'S END IS MARKED WHERE ITS DIRECTORY TAKES NO HARD LINK: the mark is
 // then created only where none stands and written whole in one write, so the
 // first end still marks and a later end keeps it, and no file is left beside.
+// A link that failed otherwise, its file removed by the next job's clear,
+// marks nothing: that directory is the next job's.
 //
 // Mutations: no fallback, so the end goes unmarked; a fallback that writes
-// over a standing mark.
+// over a standing mark; a fallback on any failure.
 func TestARunsEndIsMarkedWhereItsDirectoryTakesNoLink(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -250,6 +252,15 @@ func TestARunsEndIsMarkedWhereItsDirectoryTakesNoLink(t *testing.T) {
 	}
 	if left, _ := filepath.Glob(filepath.Join(dir, ".hold-ended-*")); len(left) != 0 {
 		t.Errorf("the marks left %v behind", left)
+	}
+
+	cleared := flags{ended: filepath.Join(t.TempDir(), "hold-ended"), report: f.report}
+	gone := func(string, string) error { return &os.LinkError{Op: "link", Err: syscall.ENOENT} }
+	if err := markEndedBy(cleared, "chosen", gone); err == nil {
+		t.Error("an end whose file went before its link marked without an error")
+	}
+	if _, err := os.Stat(cleared.ended); !os.IsNotExist(err) {
+		t.Errorf("an end whose file went before its link left a mark: %v", err)
 	}
 }
 
