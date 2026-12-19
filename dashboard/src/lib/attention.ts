@@ -31,6 +31,7 @@ import type { AtlasReviewItem } from "~/contract/atlas.ts";
 import type { GlyphName } from "@crewlethq/icons/glyphs";
 import {
   failureWords,
+  questionWaits,
   roundLabel,
   shownStateOf,
   staleness,
@@ -516,14 +517,11 @@ export function attentionQueue(input: AttentionInput): Attention[] {
   // --- executors -----------------------------------------------------------
   // FROM THE DURABLE ROWS, not from the projection: see `runs` above.
   for (const run of runs) {
-    // THE ENGINE'S OWN WORDS. `awaiting_input` is not one of them, so this
-    // condition never fired and a run parked on a question reached the queue
-    // through no path at all. `reseed` is the same fact one step worse — the
-    // box was reaped past its pause TTL and only the question survives.
-    if (run.status !== "awaiting_clarification" && run.status !== "reseed") continue;
-    // NOR ONE WHOSE ENDING IS DECIDED, whatever status it was ended in: it is
-    // over, and no answer reaches it.
-    if (run.ending) continue;
+    // THE ENGINE'S OWN WORD (`question_waits`): parked on its question, the
+    // box reaped past its pause TTL included, or held with it put while the
+    // run still works (ADR-0213). Never derived from the status, which no
+    // longer says it; a run whose ending is decided waits on nobody.
+    if (!questionWaits(run)) continue;
     out.push({
       id: `executor-${run.turn_id}`,
       severity: "caution",
@@ -537,10 +535,11 @@ export function attentionQueue(input: AttentionInput): Attention[] {
       path: ["live", "executors", run.turn_id],
       action: "Open the run",
       clears: "Clears once someone answers its question.",
-      // WHEN IT PARKED, not when it started: what this row is about is how
+      // WHEN SOMEBODY BEGAN TO BE WAITED ON (its park, or a held run's put),
+      // not when it started: what this row is about is how
       // long somebody has been waited on, and a run that worked for an hour
       // before asking has been waiting for none of it.
-      at: run.paused_at || run.started_at,
+      at: run.waiting_since || run.started_at,
       who: run.agent_handle,
     });
   }

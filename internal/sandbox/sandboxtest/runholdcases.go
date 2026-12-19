@@ -110,13 +110,25 @@ func testTheNextJobOpensWithNoHold(t *testing.T, s sandbox.PendingStore) {
 }
 
 func testAQuestionIsItsJobsAlone(t *testing.T, s sandbox.PendingStore) {
-	// THE JOB THAT ASKED ENDS, and the one its answer starts holds its run open as
-	// any other does.
+	// THE JOB THAT ASKED A PERSON (ADR-0213): with work it keeps running, it holds
+	// on, its choice kept and its question to be put at once; with nothing left
+	// running, it is told to end for the question, which parks the run. The job
+	// a later launch starts carries neither the question nor the choice, and
+	// holds its run open as any other does.
 	first := mustLaunched(t, s, run("t1"))
 	Ask(t, s, "t1", Question("which branch?", sandbox.AskToRequester))
-	if h, ok, err := s.StepHold(t.Context(), "t1", first, keepOpen); !ok || err != nil || h.Choice != "" ||
-		h.Ended != sandbox.WhyAsked {
-		t.Errorf("the job that asked is held as %+v (%v, %v), want it told to end", h, ok, err)
+	if h, ok, err := s.StepHold(t.Context(), "t1", first, keepOpen); !ok || err != nil || !h.Asked() ||
+		h.Choice != sandbox.HoldKeepOpen || h.Ended != "" || !h.ToPut() {
+		t.Errorf("the job that asked, its work running, is held as %+v (%v, %v), want it held on with its "+
+			"question to put", h, ok, err)
+	}
+	rests := func(h sandbox.RunHold, now coord.StoreNow[coord.InRuns]) sandbox.RunHold {
+		h, _ = h.Next(sandbox.HoldReport{RequestsLeft: -1}, time.Hour, now)
+		return h
+	}
+	if h, ok, err := s.StepHold(t.Context(), "t1", first, rests); !ok || err != nil || h.Ended != sandbox.WhyAsked {
+		t.Errorf("the job that asked, nothing running, is held as %+v (%v, %v), want it told to end for its "+
+			"question", h, ok, err)
 	}
 	second := mustBeginLaunch(t, s, run("t1"))
 	if h, ok, err := s.StepHold(t.Context(), "t1", second, keepOpen); !ok || err != nil || h.Asked() ||

@@ -27,11 +27,12 @@ func (p Paths) HoldURLFresh() string { return p.WorkDir() + "/hold-url-fresh" }
 
 // HoldTries is the box's record of its reports to the hold route: one line,
 // written whole beside it and moved over it after each try, whatever that was
-// answered — `LAST AWAY ANSWERED RESTED`, the last try's [holdClock] reading,
-// that of the last try the engine turned away (`-` for none), the HTTP status
-// the last was answered (0 for no answer), and the reading of the last made
-// with the main agent at rest, a turn's beat never (`-` for none). No file is
-// no try.
+// answered, and as a note reaches the agent — `LAST AWAY ANSWERED RESTED GIVEN`,
+// the last try's [holdClock] reading, that of the last try the engine turned
+// away (`-` for none), the HTTP status the last was answered (0 for no answer),
+// the reading of the last made with the main agent at rest, a turn's beat never
+// (`-` for none), and the newest note put in front of the agent (0 for none).
+// No file is no try.
 func (p Paths) HoldTries() string { return p.WorkDir() + "/hold-tries" }
 
 // holdFiles is what a job's hold leaves in its box, cleared before the next: an
@@ -78,8 +79,8 @@ func parseHoldTries(out string) (sandbox.HoldTries, error) {
 	if len(fields) == 0 {
 		return sandbox.HoldTries{}, nil
 	}
-	if len(fields) != 4 {
-		return sandbox.HoldTries{}, fmt.Errorf("executor: the box's record of its reports is %q, not four fields", record)
+	if len(fields) != 5 {
+		return sandbox.HoldTries{}, fmt.Errorf("executor: the box's record of its reports is %q, not five fields", record)
 	}
 	ago := func(field string) (*time.Duration, error) {
 		at, ferr := holdSeconds(field)
@@ -104,6 +105,10 @@ func parseHoldTries(out string) (sandbox.HoldTries, error) {
 		if tries.Rested, err = ago(fields[3]); err != nil {
 			return sandbox.HoldTries{}, err
 		}
+	}
+	if tries.Given, err = strconv.Atoi(fields[4]); err != nil || tries.Given < 0 {
+		return sandbox.HoldTries{}, fmt.Errorf("executor: the box's record of its reports is %q: no note's number",
+			record)
 	}
 	return tries, nil
 }

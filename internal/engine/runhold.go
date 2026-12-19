@@ -22,7 +22,8 @@ const holdNamed = 20
 // runHold is [mcpbridge.Session.Hold] for job of run turnID in handle's seat:
 // the row's hold moved by the box's report ([sandbox.RunHold.Next]) and, where
 // the agent is to be asked or told, the words for it, what it named drawn
-// under boundary. A run the row no longer has working is told to end.
+// under boundary. A run the row no longer has working is told to end; a
+// person's question asked while it is held is put to them.
 func (e *Engine) runHold(turnID, job, handle string, boundary provenance.Boundary,
 ) func(context.Context, sandbox.HoldReport) (mcpbridge.HoldWord, error) {
 	return func(ctx context.Context, report sandbox.HoldReport) (mcpbridge.HoldWord, error) {
@@ -34,7 +35,7 @@ func (e *Engine) runHold(turnID, job, handle string, boundary provenance.Boundar
 		check := holdCheckOf(e.Company(), handle)
 		var answer sandbox.HoldAnswer
 		var held time.Duration
-		_, live, err := rt.pending.StepHold(ctx, turnID, job,
+		hold, live, err := rt.pending.StepHold(ctx, turnID, job,
 			func(h sandbox.RunHold, now coord.StoreNow[coord.InRuns]) sandbox.RunHold {
 				h, answer = h.Next(report, check, now)
 				held = 0
@@ -49,18 +50,54 @@ func (e *Engine) runHold(turnID, job, handle string, boundary provenance.Boundar
 		case !live:
 			return mcpbridge.HoldWord{Do: sandbox.HoldStop}, nil
 		}
+		if hold.ToPut() {
+			// A PERSON'S QUESTION ASKED WHILE HELD is put to them now, not once the
+			// run parks; a put that fails is finished at the next report (ADR-0213).
+			if putErr := rt.coordinator.PutHeld(ctx, turnID, job); putErr != nil {
+				log.WarnContext(ctx, "seat_run_question_unput", "turn_id", turnID, "error", putErr.Error(),
+					"detail", "the question the held run asked was not put to its audience; the box's next "+
+						"report tries again")
+			}
+		}
 		word := mcpbridge.HoldWord{Do: answer.Do}
 		if answer.Do != sandbox.HoldStop {
 			word.WaitSeconds = max(int(min(answer.Wait, sandbox.HoldBeat)/time.Second), 1)
 		}
 		switch answer.Do {
 		case sandbox.HoldSay:
-			word.Said, word.Say = answer.Said, holdMessage(answer, report.Work, held, handle, boundary)
+			say := holdMessage(answer, report.Work, held, handle, boundary)
+			if answer.Why == sandbox.WhyAnswered {
+				if say, err = e.heldAnswerSay(ctx, rt, turnID, boundary); err != nil {
+					return mcpbridge.HoldWord{}, err
+				}
+			}
+			word.Said, word.Say = answer.Said, say
 		case sandbox.HoldStop:
 			word.Why = answer.Why
 		}
 		return word, nil
 	}
+}
+
+// heldAnswerSay is what the agent of run turnID is told of the answer its
+// question was given while it was held: what a resume tells a run carried on
+// with an answer ([runner.Asked.Continuation]), so the words do not depend on
+// whether the run was still held when they came.
+func (e *Engine) heldAnswerSay(ctx context.Context, rt *sandboxRuntime, turnID string,
+	boundary provenance.Boundary) (string, error) {
+
+	run, ok, err := rt.pending.Get(ctx, turnID)
+	switch {
+	case err != nil:
+		return "", err
+	case !ok:
+		return "", fmt.Errorf("engine: run %s left its row before its answer was said", turnID)
+	}
+	asked, err := rt.coordinator.HeldAnswer(run)
+	if err != nil {
+		return "", err
+	}
+	return runnerAsked(asked, nil).Continuation(boundary), nil
 }
 
 // holdCheckOf is how often a held run of handle's seat is asked about again:

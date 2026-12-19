@@ -197,10 +197,12 @@ var failureEvents = map[string]struct{}{
 }
 
 // executorEvents feed the running-executors panel: started → tracked;
-// clarification → awaiting a person; completed, failed or stopped → dropped.
+// clarification → awaiting a person; answered → waiting on nobody; completed,
+// failed or stopped → dropped.
 var executorEvents = map[string]struct{}{
 	"executor_launched": {},
 	"executor_asked":    {},
+	"executor_answered": {},
 	"executor_finished": {},
 	"executor_failed":   {},
 	"executor_stopped":  {},

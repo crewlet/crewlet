@@ -226,7 +226,8 @@ func TestATryNothingAnsweredIsAskedAgainNoSoonerThanItSays(t *testing.T) {
 				synctest.Wait()
 				kept, _ := os.ReadFile(h.c.tries)
 				fields := strings.Fields(string(kept))
-				if len(fields) != 4 || fields[2] != c.answered || (fields[1] != "-") != c.away || fields[3] != fields[0] {
+				if len(fields) != 5 || fields[2] != c.answered || (fields[1] != "-") != c.away || fields[3] != fields[0] ||
+					fields[4] != "0" {
 					t.Errorf("it kept %q, want status %s, turned away: %v, made at rest", kept, c.answered, c.away)
 				}
 				if word := cameWithin(t, done); word.Do != "end" {
@@ -312,8 +313,8 @@ func TestWhatEndsARunIsTheEnginesWord(t *testing.T) {
 	})
 }
 
-// EVERY TRY IS KEPT, the last turned away and the last made at rest carried
-// over from the record an earlier process of the run left, and a turn's beat
+// EVERY TRY IS KEPT, the last turned away, the last made at rest and the note
+// given carried over from the record an earlier process of the run left, and a turn's beat
 // is never a try at rest. A report says the runner's own `tells` and `deaf`.
 //
 // Mutations: start from no record; keep a beat as a rest; drop the flags.
@@ -321,7 +322,7 @@ func TestEveryTryIsKeptAcrossTheRunsProcesses(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		tries := filepath.Join(t.TempDir(), "hold-tries")
-		if err := os.WriteFile(tries, []byte("50 30 503 40\n"), 0o600); err != nil {
+		if err := os.WriteFile(tries, []byte("50 30 503 40 3\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		e := &bubbleEngine{answers: []engineAnswer{told(`{"do":"end"}`)}}
@@ -332,8 +333,8 @@ func TestEveryTryIsKeptAcrossTheRunsProcesses(t *testing.T) {
 		done, stop := holding(t.Context(), h, src, false, nil)
 		defer stop()
 		cameWithin(t, done)
-		if got, _ := os.ReadFile(tries); string(got) != "60 30 200 40\n" {
-			t.Errorf("after a beat the record holds %q, want the earlier away and rest kept", got)
+		if got, _ := os.ReadFile(tries); string(got) != "60 30 200 40 3\n" {
+			t.Errorf("after a beat the record holds %q, want the earlier away, rest and note kept", got)
 		}
 		if r := e.all()[0].report; !r.Tells || !r.Deaf {
 			t.Errorf("it reported %+v, want the runner's tells and deaf", r)
@@ -344,11 +345,12 @@ func TestEveryTryIsKeptAcrossTheRunsProcesses(t *testing.T) {
 		done, stop = holding(t.Context(), h, src, true, nil)
 		defer stop()
 		cameWithin(t, done)
-		if got, _ := os.ReadFile(tries); string(got) != "70 30 200 70\n" {
+		if got, _ := os.ReadFile(tries); string(got) != "70 30 200 70 3\n" {
 			t.Errorf("after a rest the record holds %q, want the rest taken", got)
 		}
 	})
-	if away, rested := lastTries(filepath.Join(t.TempDir(), "none")); away != "-" || rested != "-" {
+	if last, away, _, rested, given := lastTries(filepath.Join(t.TempDir(), "none")); last != "" || away != "-" ||
+		rested != "-" || given != 0 {
 		t.Errorf("with no record the last turned away is %q and the last at rest %q", away, rested)
 	}
 }
@@ -613,7 +615,7 @@ func TestAHeldNameLeavesTheBoxRedacted(t *testing.T) {
 		}
 		src := newHoldSource()
 		line, _ := json.Marshal(map[string]any{"report": holdReport{Work: []heldWork{{ID: "sh_1", Kind: "shell", Name: name}}}})
-		readHoldLines(bytes.NewReader(append(line, '\n')), src, make(chan bool, 1), io.Discard)
+		readHoldLines(bytes.NewReader(append(line, '\n')), src, make(chan bool, 1), func(int) {}, io.Discard)
 		if r, _, err := src.now(); err != nil || r == nil || len(r.Work) != 1 || strings.Contains(r.Work[0].Name, s.Sample) {
 			t.Errorf("%s: hold-stdio took the plugin's report as %+v (%v)", s.Name, r, err)
 		}
@@ -622,5 +624,62 @@ func TestAHeldNameLeavesTheBoxRedacted(t *testing.T) {
 	straddling := strings.Repeat("a ", (holdNameBytes-20)/2) + key + strings.Repeat("Q", 40)
 	if got := holdName(straddling); strings.Contains(got, key) || len(got) > holdNameBytes {
 		t.Errorf("a key across the bound went out as %q", got[max(len(got)-40, 0):])
+	}
+}
+
+// A NOTE PUT IN FRONT OF THE AGENT IS KEPT AT ONCE, not with the next try: a
+// run that ends before reporting it is otherwise resumed with an answer it
+// already had. Never one before any try (no note comes before one), never a
+// number going back, and read again by a later process of the run.
+//
+// Mutations: keep it only with the next try; keep an older number over a
+// newer; forget it across processes; write a record before any try.
+func TestANoteDeliveredIsKeptAtOnce(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "hold-tries")
+	h := &holder{c: holdConfig{tries: path, name: "test"}, away: "-", rested: "-", warn: io.Discard,
+		clock: func() string { return "12.50" }}
+	h.delivered(2)
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a note before any try wrote a record (%v)", err)
+	}
+	h.keep(200, false, false)
+	read := func() []string {
+		raw, _ := os.ReadFile(path)
+		return strings.Fields(string(raw))
+	}
+	if got := read(); len(got) != 5 || got[4] != "2" {
+		t.Fatalf("the first try kept %q, want the note given before it", got)
+	}
+	h.delivered(5)
+	if got := read(); len(got) != 5 || got[4] != "5" || got[2] != "200" || got[0] != "12.50" {
+		t.Errorf("a note delivered kept %q, want note 5 beside the last try as it was", got)
+	}
+	h.delivered(4)
+	h.keep(200, false, true)
+	if got := read(); got[4] != "5" {
+		t.Errorf("an older note or a later try kept %q, want note 5 still", got)
+	}
+	if last, _, status, _, given := lastTries(path); given != 5 || last != "12.50" || status != 200 {
+		t.Errorf("a later process reads note %d as given beside try %q (%d), want 5 beside 12.50 (200)",
+			given, last, status)
+	}
+}
+
+// A DELIVERY IS A LINE OF ITS OWN carrying a note's number: one beside a
+// report, or that names no note, is left, never read as a delivery.
+//
+// Mutation: read `delivered` beside another key, or a number below 1.
+func TestHoldStdioReadsADeliveryAlone(t *testing.T) {
+	t.Parallel()
+	var got []int
+	in := strings.Join([]string{
+		`{"delivered":3}`, `{"delivered":0}`, `{"delivered":"4"}`, `{"delivered":5,"given":true}`,
+		`{"delivered":6,"report":null}`, `{"delivered":7}`,
+	}, "\n") + "\n"
+	readHoldLines(strings.NewReader(in), newHoldSource(), make(chan bool, 1), func(n int) { got = append(got, n) },
+		io.Discard)
+	if !reflect.DeepEqual(got, []int{3, 7}) {
+		t.Errorf("it read deliveries %v, want [3 7]", got)
 	}
 }

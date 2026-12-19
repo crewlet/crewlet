@@ -921,9 +921,23 @@ func askedAt(run sandbox.PendingRun) time.Time {
 	return run.AskedAt
 }
 
+// waitingSinceOf is [waitingSince] on the wire, empty for a run whose question
+// waits on nobody.
+func waitingSinceOf(run sandbox.PendingRun) string {
+	if !run.QuestionWaits() {
+		return ""
+	}
+	return isoOrEmpty(waitingSince(run))
+}
+
+// waitingSince is when a person began to be waited on by run: its pause, or for
+// a held run, when its question was put (ADR-0213), which no pause marks.
 func waitingSince(run sandbox.PendingRun) time.Time {
 	if held, ok := run.HeldSince(); ok {
 		return held
+	}
+	if run.AwaitsHeldAnswer(run.LaunchID) && !run.AskedAt.IsZero() {
+		return run.AskedAt
 	}
 	return run.UpdatedAt
 }
