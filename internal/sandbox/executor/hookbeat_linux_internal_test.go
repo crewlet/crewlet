@@ -11,20 +11,23 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // THE SCRIPT'S END STOPS A TURN'S BEAT LEFT RUNNING, under the box's sh and
-// under busybox's (Alpine's), its applets alone on PATH: once the harness is
-// over, a beat the last note's turn started (the note helper's hook-beat, the
-// box's build) is told to stop, makes no try after it, removes its file and
-// exits by itself, so no try is kept after the run.
+// under busybox's (Alpine's), its applets alone on PATH, its grep's too or one
+// reading a line to its first NUL (busybox's fixed-string match): once the
+// harness is over, a beat the last note's turn started (the note helper's
+// hook-beat, the box's build) is told to stop, makes no try after it, removes
+// its file and exits by itself, so no try is kept after the run.
 //
 // Mutations: a script that leaves the beat running; one that greps /proc's
-// command line as it stands, which busybox reads to argv[0] alone.
+// command line as it stands, which such a grep reads to argv[0] alone.
 func TestTheScriptsEndStopsATurnsBeatLeftRunning(t *testing.T) {
 	t.Parallel()
 	for name, argv := range map[string]func(t *testing.T) ([]string, []string){
@@ -32,6 +35,18 @@ func TestTheScriptsEndStopsATurnsBeatLeftRunning(t *testing.T) {
 			return []string{prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")}, nil
 		},
 		"busybox": busyboxApplets,
+		"busybox, its grep reading to a NUL": func(t *testing.T) ([]string, []string) {
+			sh, env := busyboxApplets(t)
+			grep := filepath.Join(strings.TrimPrefix(env[0], "PATH="), "grep")
+			script := "#!" + sh[0] + " sh\nexec " + shellword.Quote(sh[0]) + " grep -F \"$@\"\n"
+			if err := os.Remove(grep); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(grep, []byte(script), 0o700); err != nil { //nolint:gosec // the stand-in run here
+				t.Fatal(err)
+			}
+			return sh, env
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
