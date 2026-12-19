@@ -10,11 +10,12 @@
 #                                                   titled TITLE, in place of the ones Hermes froze with it
 #   hermes_carry.py restore MEMBER DB POLICY TITLE  a new session store at DB from MEMBER, the launch kept at
 #                                                   POLICY
-#   hermes_carry.py search DB TITLE ARCHIVES OUT    the store at DB made to hold the session titled TITLE
+#   hermes_carry.py search DB TITLE ARCHIVES HELD OUT
+#                                                   the store at DB made to hold the session titled TITLE
 #                                                   (none where empty) and the sessions of the archives in
-#                                                   the directory ARCHIVES, no other, each archive's outcome
-#                                                   written to OUT
-#   hermes_carry.py unsearch DB OUT                 the sessions OUT says search took in deleted from DB
+#                                                   the directory ARCHIVES, no other, reconciled in place
+#                                                   against what HELD says earlier runs took in, each
+#                                                   archive's outcome written to OUT
 #   hermes_carry.py overlay STAGED MANAGED HOSTS    the run's managed scope at MANAGED: the box's own with
 #                                                   STAGED's keys over it, and HOSTS (comma-separated) direct
 #   hermes_carry.py top DB                          the store's newest message id (0 for none), where a
@@ -221,55 +222,142 @@ def schema_digest(ddl):
     return hashlib.sha256(json.dumps(ddl, ensure_ascii=False).encode()).hexdigest()
 
 
-def search(db_path, title, archives, out_path):
+def search(db_path, title, archives, held_path, out_path):
     """The store at db_path made to hold the session titled title's tree ([tree]; none where title is empty, a
-    run starting a session of its own) and the sessions of each archive in the directory archives, in name
-    order, each archive read and removed before the next ([adopt]). A store holding a session outside the tree,
-    one an earlier run's finish could not take out ([unsearch]), is built again from the tree's dump as a
-    restore builds one; with no tree it is removed, so every fresh run starts from a store of its own. A
-    rebuild an earlier run left half done is removed first. out_path gets `taken NAME ID...` for an archive
-    taken in and `skipped NAME WHY` for one that was not, each written as it is decided. Answers `ok N`, N the
-    archives taken in."""
+    run starting a session of its own) and the sessions of each archive in the directory archives, AND NO OTHER,
+    reconciled in place against what held_path says earlier runs took in ([held]): an archive held under the same
+    name and digest is kept as it is, unread; one no longer handed, or changed, has its sessions deleted
+    ([forget]); and only the rest are read and taken in ([adopt]), each read and removed before the next. No id of
+    the tree is ever deleted, so a session an earlier run took in and this run continues stays. A store holding a
+    session neither the tree nor held_path names is built again from the tree's dump as a restore builds one, or
+    removed where there is no tree, so every fresh run starts from a store of its own; so is one whose deletes
+    are refused, said as `unremoved WHY`; and a fresh run's store left holding none is removed. A rebuild an
+    earlier run left half done is removed first. out_path gets `taken NAME ID...`, `kept NAME ID...`, `removed
+    NAME` and `skipped NAME WHY`, each written as it is decided. Answers `ok N`, N the archives taken in or kept."""
     rebuilt, staged, policy = db_path + ".searched", db_path + ".searched.jsonl", db_path + ".searched.policy"
     for path in (rebuilt, staged, policy):
         if os.path.lexists(path):
             os.remove(path)
-    if title and there(db_path):
+    handed = {name: os.path.join(archives, name) for name in sorted(os.listdir(archives))}
+    digests = {name: file_digest(path) for name, path in handed.items()}
+    was = held(held_path)
+    own, present = set(), set()
+    if there(db_path):
         with sqlite3.connect(db_path) as db:
-            kept = set(tree(db, title))
-            foreign = [r[0] for r in db.execute("select id from sessions") if r[0] not in kept]
+            if store_has(db, "sessions"):
+                own = set(tree(db, title)) if title else set()
+                present = {r[0] for r in db.execute("select id from sessions")}
         db.close()
-        if not kept:
+        if title and not own:
             return "none"
-        if foreign:
-            if dump(db_path, title, policy, staged) != "ok" or not restore(staged, rebuilt, policy, title).startswith("ok"):
-                raise RuntimeError("the session %s could not be kept alone in its store" % title)
-            for path in (staged, policy, db_path + "-wal", db_path + "-shm"):
-                if os.path.exists(path):
+    with open(out_path, "w", encoding="utf-8") as out:
+        def say(line):
+            out.write(line + "\n")
+            out.flush()
+        # Every id the tree holds is the run's own, whoever took it in first.
+        was = {name: (digest, [i for i in ids if i not in own]) for name, (digest, ids) in was.items()}
+        if present - own - {i for _, ids in was.values() for i in ids}:
+            was = alone(db_path, title, held_path, rebuilt, staged, policy)
+        keep, drop = {}, []
+        for name, (digest, ids) in was.items():
+            if ids and digests.get(name) == digest and set(ids) <= present:
+                keep[name] = (digest, ids)
+            else:
+                gone = [(name, i) for i in ids if i in present]
+                drop.extend(gone)
+                if gone and (name not in handed or digests.get(name) != digest):
+                    say("removed %s" % name)
+        if drop:
+            try:
+                forget(db_path, [i for _, i in drop])
+            except sqlite3.Error as err:
+                say("unremoved %s" % " ".join(str(err).split()))
+                keep = alone(db_path, title, held_path, rebuilt, staged, policy)
+        put_held(held_path, keep)
+        taken = 0
+        for name, path in handed.items():
+            try:
+                if name in keep:
+                    say("kept %s %s" % (name, " ".join(keep[name][1])))
+                    taken += 1
+                    continue
+                why, ids = adopt(path, db_path, lambda ids, name=name: put_held(
+                    held_path, dict(keep, **{name: (digests.get(name), ids)})))
+            finally:
+                if os.path.lexists(path):
                     os.remove(path)
-            os.replace(rebuilt, db_path)
-    elif not title:
+            if why is None:
+                keep[name] = (digests.get(name), ids)
+            say(("skipped %s %s" % (name, why)) if why else ("taken %s %s" % (name, " ".join(ids))))
+            taken += why is None
+        put_held(held_path, keep)
+    if not title and not keep:
+        # A fresh run's store holding none of the seat's sessions holds nothing: it starts with none.
+        alone(db_path, title, held_path, rebuilt, staged, policy)
+    return "ok %d" % taken
+
+
+def alone(db_path, title, held_path, rebuilt, staged, policy):
+    """The store at db_path made to hold title's tree alone, built again from its dump as a restore builds one, or
+    removed where there is no tree, held_path then naming nothing: no session of it is left to keep."""
+    put_held(held_path, {})
+    if title:
+        if dump(db_path, title, policy, staged) != "ok" or not restore(staged, rebuilt, policy, title).startswith("ok"):
+            raise RuntimeError("the session %s could not be kept alone in its store" % title)
+        for path in (staged, policy, db_path + "-wal", db_path + "-shm"):
+            if os.path.exists(path):
+                os.remove(path)
+        os.replace(rebuilt, db_path)
+    else:
         for path in (db_path, db_path + "-wal", db_path + "-shm", db_path + "-journal"):
             if os.path.lexists(path):
                 os.remove(path)
-    taken = 0
-    with open(out_path, "w", encoding="utf-8") as out:
-        for name in sorted(os.listdir(archives)):
-            archive = os.path.join(archives, name)
-            try:
-                why, ids = adopt(archive, db_path)
-            finally:
-                if os.path.lexists(archive):
-                    os.remove(archive)
-            out.write(("skipped %s %s\n" % (name, why)) if why else ("taken %s %s\n" % (name, " ".join(ids))))
-            out.flush()
-            taken += why is None
-    return "ok %d" % taken
+    return {}
+
+
+def store_has(db, table):
+    return db.execute("select 1 from sqlite_master where type = 'table' and name = ?", (table,)).fetchone() is not None
+
+
+def file_digest(path):
+    """The SHA-256 of the regular file at path, None where it is not one or cannot be read: [adopt] then names
+    it not taken."""
+    digest = hashlib.sha256()
+    try:
+        if not there(path):
+            return None
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                digest.update(chunk)
+    except (Unread, OSError):
+        return None
+    return digest.hexdigest()
+
+
+def held(held_path):
+    """What earlier runs in this box took into its store ([search]): each archive's name, the digest of the archive
+    it was taken from, and the ids of the sessions it brought. Nothing where the record is not there or cannot be
+    read: a store holding sessions it does not name is then built again ([alone])."""
+    try:
+        if not there(held_path):
+            return {}
+        with open(held_path, encoding="utf-8") as f:
+            entries = json.load(f)
+        return {e["name"]: (e["digest"], [i for i in e["ids"] if isinstance(i, str)]) for e in entries
+                if isinstance(e.get("name"), str) and isinstance(e.get("digest"), str) and isinstance(e.get("ids"), list)}
+    except (Unread, OSError, ValueError, AttributeError, TypeError, KeyError):
+        return {}
+
+
+def put_held(held_path, entries):
+    """held_path written whole, in place of what it held, so a run killed while writing it leaves the old one."""
+    put(held_path, json.dumps([{"name": n, "digest": d, "ids": ids} for n, (d, ids) in sorted(entries.items())]).encode())
 
 
 def archived_lines(archive):
     """The lines of the dump the gzipped tar at archive holds as ARCHIVE_MEMBER, read as they are needed, never
-    unpacked: a regular file of that name alone, so no link or other entry is followed."""
+    unpacked: a regular file of that name alone, so no link or other entry is followed. Each is a JSON object, or
+    the read fails (ValueError)."""
     if not there(archive):
         raise Unread("%s is not there" % archive)
     with tarfile.open(archive, "r|gz") as tar:
@@ -288,16 +376,17 @@ def archived_lines(archive):
     raise Unread("%s holds no %s" % (archive, ARCHIVE_MEMBER))
 
 
-def adopt(archive, db_path):
+def adopt(archive, db_path, before_commit):
     """(why, ids): the sessions of the archive at archive taken into the store at db_path beside those it holds,
     one line at a time, under 0.23.3's schema ([SEARCHED_SCHEMA]), the store built from it where there is none.
     Only the archive's own rows: a session whose parent is none or one of its own taken before it (a dump lists
     a lineage oldest first), those sessions' messages and the system prompts they name ([SEARCHED_ROWS]), each
     naming only its table's columns, never its bookkeeping. Its messages are numbered on past every id the store
     has used, their display order with them, so the full-text index's triggers file each under its new id. why is
-    None and ids the sessions taken where it was; else IN_STORE where a session of it, by id or title, is there
-    already, OTHER_SCHEMA, or NOT_TAKEN where it cannot be read or the store refuses a row, the store as it was
-    (a new one removed)."""
+    None and ids the sessions taken where it was, before_commit(ids) called first, so what [held] says never
+    misses a session the store holds; else IN_STORE where a session of it, by id or title, is there already,
+    OTHER_SCHEMA, or NOT_TAKEN where it cannot be read or the store refuses a row, the store as it was (a new
+    one removed)."""
     db = sqlite3.connect(db_path)
     fresh = db.execute("select 1 from sqlite_master where name = 'sessions'").fetchone() is None
     ddl, ids, hashes, shift, why = [], [], set(), None, None
@@ -352,6 +441,7 @@ def adopt(archive, db_path):
     except (Unread, OSError, tarfile.TarError, EOFError, ValueError, sqlite3.Error, KeyError, TypeError):
         why = NOT_TAKEN
     if why is None:
+        before_commit(ids)
         db.commit()
         db.close()
         return None, ids
@@ -364,21 +454,12 @@ def adopt(archive, db_path):
     return why, []
 
 
-def unsearch(db_path, out_path):
-    """The sessions out_path's `taken` lines name ([search]) deleted from the store at db_path, with their
-    messages, their usage and the system prompts no session left names, in one transaction, foreign keys held:
-    Hermes's own triggers take each message out of the full-text indexes as it goes (before its session, which
-    the trigram index's trigger reads), and its runtime ledger's guard refuses a session an admission or a
-    worker names, which a taken one never is. Where any delete is refused none is made, and the next search
-    builds the store again. Answers `ok N`, N the sessions deleted."""
-    ids = []
-    with open(out_path, encoding="utf-8") as f:
-        for line in f:
-            words = line.split()
-            if len(words) > 2 and words[0] == "taken":
-                ids.extend(words[2:])
-    if not ids:
-        return "ok 0"
+def forget(db_path, ids):
+    """The sessions ids deleted from the store at db_path, with their messages, their usage and the system prompts
+    no session left names, in one transaction, foreign keys held: Hermes's own triggers take each message out of
+    the full-text indexes as it goes (before its session, which the trigram index's trigger reads), and its
+    runtime ledger's guard refuses a session an admission or a worker names, which a taken one never is. Where
+    any delete is refused none is made, and the error is raised. Answers how many sessions were deleted."""
     marks = ",".join("?" * len(ids))
     db = sqlite3.connect(db_path, isolation_level=None)
     try:
@@ -399,7 +480,7 @@ def unsearch(db_path, out_path):
         raise
     finally:
         db.close()
-    return "ok %d" % deleted
+    return deleted
 
 
 # What 0.23.3's own retirement drops of a settled admission's stored result, its copies of the turn's
@@ -1402,7 +1483,7 @@ def guard(plugin, servers, skills):
     return "ok" if not found else "refused " + " | ".join(found).replace("\n", " ")
 
 
-COMMANDS = {"dump": (dump, 4), "trim": (trim, 2), "renew": (renew, 3), "restore": (restore, 4), "search": (search, 4), "unsearch": (unsearch, 2), "overlay": (overlay, 3),
+COMMANDS = {"dump": (dump, 4), "trim": (trim, 2), "renew": (renew, 3), "restore": (restore, 4), "search": (search, 5), "overlay": (overlay, 3),
             "top": (top, 1), "requests": (requests, 4), "route": (route, 3), "live": (live, 3), "servers": (servers, 2),
             "guard": (guard, 3), "plugoff": (plugoff, 1), "gate": (gate, 4)}
 
@@ -1410,7 +1491,7 @@ if __name__ == "__main__":
     command = COMMANDS.get(sys.argv[1] if len(sys.argv) > 1 else "")
     if command is None or len(sys.argv) != command[1] + 2:
         sys.stderr.write("usage: hermes_carry.py dump DB TITLE POLICY OUT | trim SRC DST | renew DB TITLE SYSTEM | "
-                         "restore MEMBER DB POLICY TITLE | search DB TITLE ARCHIVES OUT | unsearch DB OUT | overlay STAGED MANAGED HOSTS | top DB | requests DB TITLE AFTER RECORD | "
+                         "restore MEMBER DB POLICY TITLE | search DB TITLE ARCHIVES HELD OUT | overlay STAGED MANAGED HOSTS | top DB | requests DB TITLE AFTER RECORD | "
                          "route DB TITLE MODEL | live DB TITLE LIMIT | "
                          "servers STAGED GUARDED | guard PLUGIN SERVERS SKILLS | plugoff PLUGIN | "
                          "gate PEEK OUT MODEL BOUND\n")

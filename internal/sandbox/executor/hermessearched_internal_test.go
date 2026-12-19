@@ -89,18 +89,22 @@ func hermesArchiveDir(t *testing.T, members ...[]byte) string {
 }
 
 // hermesSearch runs the carry script's search of the archives in dir into the
-// store at db for title, and answers its answer and what it wrote of each
-// archive.
+// store at db for title, what it holds of earlier searches named beside it
+// ([hermesHeld]), and answers its answer and what it wrote of each archive.
 func hermesSearch(t *testing.T, db, title, dir string) (answer, out string) {
 	t.Helper()
 	outPath := filepath.Join(t.TempDir(), "searched")
-	answer = hermesCarry(t, "search", db, title, dir, outPath)
+	answer = hermesCarry(t, "search", db, title, dir, hermesHeld(db), outPath)
 	raw, err := os.ReadFile(outPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return answer, string(raw)
 }
+
+// hermesHeld is where a case's search names what the store at db holds of the
+// seat's other sessions, beside it as a box keeps it beside its store.
+func hermesHeld(db string) string { return db + ".held" }
 
 // hermesRestored is a store holding the steered fixture's session alone, as a
 // restore builds it, at db in a directory of its own.
@@ -119,14 +123,15 @@ func hermesRestored(t *testing.T) (db string) {
 // A HERMES STORE HOLDS THE RUN'S SESSION AND THE SESSIONS ITS LAUNCH HANDED,
 // AND NO OTHER: a searched session is taken in beside the continued one, its
 // messages numbered past the store's, so both full-text indexes find its
-// words; one already there is named in_store; a copy an earlier run could not
-// take out is gone; a fresh session's store holds the searched ones alone, or
-// none; and the run's pack carries nothing of another's, not even a key.
+// words; one already there is named in_store; one an earlier run took in that
+// this launch does not hand is gone; a session no record names is built away;
+// a fresh session's store holds the searched ones alone, or none; and the
+// run's pack carries nothing of another's, not even a key.
 //
-// Mutation: skip the rebuild of a store holding a foreign session, number the
-// messages from their archive's ids, keep the store of a fresh run, take or
-// misname a member a session of which is there, or drop the dump's filter on
-// keys naming another session, and a row goes red.
+// Mutation: skip the rebuild of a store holding a session nothing names,
+// number the messages from their archive's ids, keep the store of a fresh
+// run, take or misname a member a session of which is there, or drop the
+// dump's filter on keys naming another session, and a row goes red.
 func TestAHermesStoreHoldsItsSessionAndTheSessionsItWasHandedAlone(t *testing.T) {
 	t.Parallel()
 	db := hermesRestored(t)
@@ -135,7 +140,7 @@ func TestAHermesStoreHoldsItsSessionAndTheSessionsItWasHandedAlone(t *testing.T)
 		t.Fatalf("search answered %q, want the one archive taken", got)
 	}
 	got, out := hermesSearch(t, db, hermesFixtureTitle, hermesSearchDir(t, "session-compacted.jsonl", "session-steered.jsonl"))
-	if got != "crewlet-carry ok 1\n" || out != "taken a0 "+hermesSearchedID+"\nskipped a1 in_store\n" {
+	if got != "crewlet-carry ok 1\n" || out != "removed a0\ntaken a0 "+hermesSearchedID+"\nskipped a1 in_store\n" {
 		t.Fatalf("search answered %q and wrote %q, want the searched session taken and the continued one not again",
 			got, out)
 	}
@@ -163,6 +168,15 @@ db.commit()`
 	}
 	if !strings.Contains(dump, "steer me") {
 		t.Error("the pack of the run's session lost its own rows")
+	}
+	// A SESSION NO RECORD NAMES, such as one an older run left: built away.
+	if err := os.Remove(hermesHeld(db)); err != nil {
+		t.Fatal(err)
+	}
+	if got, out := hermesSearch(t, db, hermesFixtureTitle, t.TempDir()); got != "crewlet-carry ok 0\n" || out != "" ||
+		hermesStoreIDs(t, db) != hermesContinuedID {
+		t.Fatalf("search answered %q and wrote %q, and the store holds %q: want the run's session alone", got, out,
+			hermesStoreIDs(t, db))
 	}
 
 	t.Run("a session of its own", func(t *testing.T) {
@@ -192,74 +206,103 @@ if sys.argv[2] == "add":
     db.commit()
 print(db.execute("select count(*) from async_delegations").fetchone()[0])`
 
-// A HERMES STORE IS LEFT AS ITS RUN FOUND IT: the sessions a search took in
-// are deleted again (unsearch), their messages out of both full-text indexes
-// and their system prompts gone, so the next run in the box searches the same
-// store without building it again, and a row no pack carries survives both
-// launches. A store whose earlier run could not take its searched sessions
-// out is built again from the run's session, which keeps only what a dump
-// carries.
+// hermesAdmission adds a row of the store's session_admissions naming the
+// session argv[2], which Hermes's runtime ledger guard holds a session to:
+// one named so is never deleted.
+const hermesAdmission = `import sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+db.execute("insert into session_admissions (admission_id, request_id, principal_id, target_session_id, "
+           "lineage_json, payload_json, payload_digest, intent, status) "
+           "values ('a-1', 'r-1', 'p-1', ?, '[]', '{}', 'd', 'queue', 'queued')", (sys.argv[2],))
+db.commit()`
+
+// A HERMES STORE KEEPS THE SESSIONS IT TOOK IN, RECONCILED IN PLACE: a launch
+// handing the same archive keeps its session unread, one handing it changed
+// takes the new one in its place, and one handing none deletes it, messages,
+// index entries and system prompts with it, in place (a row no pack carries
+// survives). No session of the run's own tree is deleted, whatever the record
+// says; a delete the store refuses is said, and the store built again.
 //
-// Mutation: skip unsearch's message deletes (the indexes still find the
-// words), delete the sessions before their messages (the trigram trigger is
-// refused), leave the system prompts, or rebuild a store holding the tree
-// alone, and a row goes red.
-func TestAHermesStoreIsLeftAsItsRunFoundIt(t *testing.T) {
+// Mutation: read an archive held unchanged again, keep one changed, skip the
+// delete's message deletes, delete the sessions before their messages, leave
+// the system prompts, delete an id of the run's tree, or say nothing of a
+// refused delete, and a row goes red.
+func TestAHermesStoreKeepsTheSessionsItTookInReconciledInPlace(t *testing.T) {
 	t.Parallel()
 	python := prereqtest.OnPath(t, "python3", "the case reads the store", "install python3")
-	delegations := func(t *testing.T, db, op string) string {
+	py := func(t *testing.T, script string, args ...string) string {
 		t.Helper()
-		out, err := exec.Command(python, "-I", "-c", hermesDelegation, db, op, hermesContinuedID).CombinedOutput()
+		out, err := exec.Command(python, append([]string{"-I", "-c", script}, args...)...).CombinedOutput()
 		if err != nil {
 			t.Fatalf("%v: %s", err, out)
 		}
 		return strings.TrimSpace(string(out))
 	}
-	prompts := func(t *testing.T, db string) string {
-		t.Helper()
-		out, err := exec.Command(python, "-I", "-c", `import sqlite3, sys
+	prompts := `import sqlite3, sys
 db = sqlite3.connect(sys.argv[1])
-print(db.execute("select count(*) from system_prompts").fetchone()[0])`, db).CombinedOutput()
-		if err != nil {
-			t.Fatalf("%v: %s", err, out)
-		}
-		return strings.TrimSpace(string(out))
-	}
+print(db.execute("select count(*) from system_prompts").fetchone()[0])`
 	db := hermesRestored(t)
-	before, ownPrompts := hermesStoreHolds(t, db), prompts(t, db)
-	delegations(t, db, "add")
-	for launch := range 2 {
-		_, out := hermesSearch(t, db, hermesFixtureTitle, hermesSearchDir(t, "session-compacted.jsonl"))
-		if held := strings.Fields(hermesStoreHolds(t, db)); len(held) != 5 || held[1] != hermesSearchedID {
-			t.Fatalf("launch %d: the store holds %q, want the searched session beside the run's", launch, held)
+	before, ownPrompts := hermesStoreHolds(t, db), py(t, prompts, db)
+	py(t, hermesDelegation, db, "add", hermesContinuedID)
+	compacted := hermesFixture(t, "0.23.3", "session-compacted.jsonl")
+	for _, step := range []struct {
+		name   string
+		member []byte
+		out    string
+	}{
+		{"taken", compacted, "taken a0 " + hermesSearchedID + "\n"},
+		{"held unchanged", compacted, "kept a0 " + hermesSearchedID + "\n"},
+		{"changed", append(bytes.Clone(compacted), '\n'), "removed a0\ntaken a0 " + hermesSearchedID + "\n"},
+	} {
+		dir := hermesArchiveDir(t, step.member)
+		if got, out := hermesSearch(t, db, hermesFixtureTitle, dir); got != "crewlet-carry ok 1\n" || out != step.out {
+			t.Fatalf("%s: search answered %q and wrote %q, want %q", step.name, got, out, step.out)
 		}
-		if n := delegations(t, db, "count"); n != "1" {
-			t.Errorf("launch %d: the store holds %s delegations, want the run's one: it was built again", launch, n)
+		if held := strings.Fields(hermesStoreHolds(t, db)); len(held) != 5 || held[1] != hermesSearchedID || held[2] == "0" {
+			t.Fatalf("%s: the store holds %q, want the searched session beside the run's, found", step.name, held)
 		}
-		outPath := filepath.Join(t.TempDir(), "searched")
-		if err := os.WriteFile(outPath, []byte(out), 0o600); err != nil {
-			t.Fatal(err)
+		if n := py(t, hermesDelegation, db, "count"); n != "1" {
+			t.Errorf("%s: the store holds %s delegations, want the run's one: it was built again", step.name, n)
 		}
-		if got := hermesCarry(t, "unsearch", db, outPath); got != "crewlet-carry ok 1\n" {
-			t.Fatalf("launch %d: unsearch answered %q, want the one session deleted", launch, got)
-		}
-		if after := hermesStoreHolds(t, db); after != before || prompts(t, db) != ownPrompts {
-			t.Errorf("launch %d: the store holds %q and %s system prompts after its run, want %q and %s as it was found",
-				launch, after, prompts(t, db), before, ownPrompts)
-		}
+	}
+	if got, out := hermesSearch(t, db, hermesFixtureTitle, t.TempDir()); got != "crewlet-carry ok 0\n" || out != "removed a0\n" {
+		t.Fatalf("handing none: search answered %q and wrote %q, want the one held removed", got, out)
+	}
+	if after := hermesStoreHolds(t, db); after != before || py(t, prompts, db) != ownPrompts ||
+		py(t, hermesDelegation, db, "count") != "1" {
+		t.Errorf("the store holds %q and %s system prompts once none is handed, want %q and %s as it was, in place",
+			after, py(t, prompts, db), before, ownPrompts)
 	}
 
-	// THE FALLBACK: a store whose searched sessions were not taken out.
-	hermesSearch(t, db, hermesFixtureTitle, hermesSearchDir(t, "session-compacted.jsonl"))
-	hermesSearch(t, db, hermesFixtureTitle, hermesSearchDir(t, "session-failed.jsonl"))
-	if held := strings.Fields(hermesStoreHolds(t, db)); len(held) != 5 || held[0] != hermesContinuedID ||
-		held[2] != "0" || held[4] == "0" {
-		t.Errorf("the store left holding a searched session holds %q, want it built again with the run's and "+
-			"the newly searched one", held)
-	}
-	if n := delegations(t, db, "count"); n != "0" {
-		t.Errorf("the store built again holds %s delegations, want none: a dump carries none", n)
-	}
+	t.Run("an id of the run's own tree", func(t *testing.T) {
+		db := hermesRestored(t)
+		record := fmt.Sprintf(`[{"name": "a0", "digest": "d", "ids": [%q]}]`, hermesContinuedID)
+		if err := os.WriteFile(hermesHeld(db), []byte(record), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		// Nothing is deleted or rebuilt: a rebuild brings the session back and hides the attempt.
+		if got, out := hermesSearch(t, db, hermesFixtureTitle, t.TempDir()); got != "crewlet-carry ok 0\n" || out != "" ||
+			hermesStoreIDs(t, db) != hermesContinuedID {
+			t.Errorf("search answered %q, wrote %q and the store holds %q, want the run's own session kept untouched",
+				got, out, hermesStoreIDs(t, db))
+		}
+		if held, err := os.ReadFile(hermesHeld(db)); err != nil || string(held) != "[]" {
+			t.Errorf("the record holds %q (%v), want nothing: the session is the run's own now", held, err)
+		}
+	})
+	t.Run("a delete the store refuses", func(t *testing.T) {
+		db := hermesRestored(t)
+		py(t, hermesDelegation, db, "add", hermesContinuedID)
+		hermesSearch(t, db, hermesFixtureTitle, hermesSearchDir(t, "session-compacted.jsonl"))
+		py(t, hermesAdmission, db, hermesSearchedID)
+		got, out := hermesSearch(t, db, hermesFixtureTitle, t.TempDir())
+		if got != "crewlet-carry ok 0\n" || !strings.HasPrefix(out, "removed a0\nunremoved Refused to delete a session") {
+			t.Errorf("search answered %q and wrote %q, want the refused delete said", got, out)
+		}
+		if ids := hermesStoreIDs(t, db); ids != hermesContinuedID || py(t, hermesDelegation, db, "count") != "0" {
+			t.Errorf("the store holds %q, want it built again from the run's session alone", ids)
+		}
+	})
 }
 
 // hermesSchemaProbe answers, for the carry script at argv[1], whether each
@@ -394,17 +437,18 @@ print(sum(db.execute('select count(*) from "%s"' % t).fetchone()[0] for t in ("s
 	}
 }
 
-// A HERMES RUN'S SCRIPT TAKES THE SEARCHED ARCHIVES INTO ITS STORE AND OUT
-// AGAIN: after the session gate continues the carried session, each archive's
-// session is beside it, one already there named in_store on the run's record,
-// and the index names the continued one alone; the run's finish leaves the
-// continued session alone. A fresh run's store holds the searched sessions; a
-// box of another release takes none in and names each box_release.
+// A HERMES RUN'S SCRIPT TAKES THE SEARCHED ARCHIVES INTO ITS STORE, AND KEEPS
+// THEM: after the session gate continues the carried session, each archive's
+// is beside it (one there already named in_store), the index names the
+// continued one alone, and the record of what the store holds, kept between
+// runs, names the searched one; no step deletes them. A refused delete is on
+// the run's record. A fresh run's store holds the searched ones; a box of
+// another release takes none in and names each box_release.
 //
-// Mutation: drop [hermesSearched] from the script or move it before the
-// session gate, take in a box of another release, unpack a member from
-// another path, drop the skips from srch, keep another session's index line,
-// or drop hunsearch from finish, and this goes red.
+// Mutation: drop [hermesSearched] or move it before the session gate, take in
+// another release's box, unpack another member, drop the skips or a refused
+// delete from the record, keep another session's index line, or clear the
+// held record between runs, and this goes red.
 func TestAHermesRunsScriptTakesItsSearchedSessionsIn(t *testing.T) {
 	t.Parallel()
 	searched := []sandbox.SearchedSession{{Archive: sandbox.SessionArchive{SessionID: hermesSearchedID}},
@@ -418,14 +462,16 @@ func TestAHermesRunsScriptTakesItsSearchedSessionsIn(t *testing.T) {
 		t.Errorf("the run's script takes its searched sessions in at %d, want after its session gate (%d) "+
 			"and before its guard (%d)", taken, gate, guard)
 	}
-	if finish := strings.Index(script, "finish() {\nhunsearch\n"); finish < 0 ||
-		!strings.Contains(script, "trap 'endgw; hput; hunsearch' EXIT") {
-		t.Error("the run's script takes the searched sessions out neither before its pack nor on its way out")
+	if strings.Contains(script, "unsearch") || !strings.Contains(script, "trap 'endgw; hput' EXIT") {
+		t.Error("the run's script deletes the searched sessions on its way out, want them kept for the next run")
+	}
+	if slices.Contains(Hermes{}.artifactFiles(p), p.HermesSearchedHeld()) {
+		t.Error("the record of what the store holds is cleared between runs")
 	}
 	archives := [][]byte{
 		kimiArchive(t, map[string][]byte{hermesArchiveMember: hermesFixture(t, "0.23.3", "session-compacted.jsonl")}),
 		kimiArchive(t, map[string][]byte{hermesArchiveMember: hermesFixture(t, "0.23.3", "session-steered.jsonl")})}
-	run := func(t *testing.T, release string, member []byte) (paths Paths, srch, searchedStore string) {
+	run := func(t *testing.T, release string, member []byte, refused bool) (paths Paths, srch, searchedStore string) {
 		t.Helper()
 		home := t.TempDir()
 		paths = Paths{Home: home}
@@ -446,10 +492,17 @@ func TestAHermesRunsScriptTakesItsSearchedSessionsIn(t *testing.T) {
 			member = append(bytes.Clone(hermesFixture(t, "0.23.3", "session-steered.jsonl")), append(policy, '\n')...)
 		}
 		srchAt, storeAt := filepath.Join(home, "srch"), filepath.Join(home, "searched.db")
-		after := hermesSearched(paths, searched) + fmt.Sprintf("printf '%%s' \"$srch\" > %s\n", shellword.Quote(srchAt)) +
-			fmt.Sprintf("[ ! -f %[1]s ] || cp %[1]s %[2]s\n", shellword.Quote(paths.HermesStateDB()), shellword.Quote(storeAt)) +
-			hermesUnsearch(paths) + "hunsearch\n"
-		hermesGateWith(t, home, release, hermesFixtureRoute, req, member, hermesCarryRun(paths), after)
+		after := hermesSearched(paths, searched) +
+			fmt.Sprintf("printf '%%s' \"$srch\" > %s; printf '%%s' \"$srchun\" > %s.un\n", shellword.Quote(srchAt),
+				shellword.Quote(srchAt)) +
+			fmt.Sprintf("[ ! -f %[1]s ] || cp %[1]s %[2]s\n", shellword.Quote(paths.HermesStateDB()), shellword.Quote(storeAt))
+		carry := hermesCarryRun(paths)
+		if refused {
+			// The carry script's search as one whose delete the store refused.
+			carry = strings.Replace(carry, "hcarry()", "hcarryreal()", 1) + `hcarry() { r=$(hcarryreal "$@"); ` +
+				`[ "$1" != search ] || echo 'unremoved the store refused it' >> "$6"; printf '%s\n' "$r"; }` + "\n"
+		}
+		hermesGateWith(t, home, release, hermesFixtureRoute, req, member, carry, after)
 		for i := range archives {
 			if _, err := os.Stat(paths.SessionSearched(i)); !errors.Is(err, fs.ErrNotExist) {
 				t.Errorf("searched archive %d was left in the box: %v", i, err)
@@ -459,33 +512,42 @@ func TestAHermesRunsScriptTakesItsSearchedSessionsIn(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return paths, strings.TrimSpace(string(raw)), storeAt
+		unremoved, err := os.ReadFile(srchAt + ".un")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return paths, strings.TrimSpace(string(raw)) + "|" + string(unremoved), storeAt
 	}
 	t.Run("continued", func(t *testing.T) {
-		paths, srch, store := run(t, hermesFloor(), nil)
+		paths, srch, store := run(t, hermesFloor(), nil, false)
 		if held := strings.Fields(hermesStoreHolds(t, store)); len(held) != 5 || held[0] != hermesContinuedID ||
 			held[1] != hermesSearchedID || held[2] == "0" {
 			t.Errorf("the store holds %q, want the continued session and the searched one, its words found", held)
 		}
-		if srch != hermesContinuedID+":in_store" {
+		if srch != hermesContinuedID+":in_store|" {
 			t.Errorf("the run's record names %q not taken, want the continued session in_store", srch)
 		}
 		index, err := os.ReadFile(paths.HermesSessions())
 		if err != nil || !strings.HasPrefix(string(index), hermesFixtureTitle+" local-") || strings.Count(string(index), "\n") != 1 {
 			t.Errorf("index = %q (%v), want the continued session alone", index, err)
 		}
-		if held := strings.Fields(hermesStoreHolds(t, paths.HermesStateDB())); len(held) != 4 || held[0] != hermesContinuedID ||
-			held[1] != "0" {
-			t.Errorf("the store holds %q once the run finished, want the continued session alone", held)
+		if held, err := os.ReadFile(paths.HermesSearchedHeld()); err != nil || !strings.Contains(string(held), hermesSearchedID) ||
+			strings.Contains(string(held), hermesContinuedID) {
+			t.Errorf("the record of what the store holds is %q (%v), want the searched session alone", held, err)
+		}
+	})
+	t.Run("a refused delete", func(t *testing.T) {
+		if _, srch, _ := run(t, hermesFloor(), nil, true); srch != hermesContinuedID+":in_store|the store refused it" {
+			t.Errorf("the run's record names %q, want the refused delete beside what it did not take", srch)
 		}
 	})
 	t.Run("fresh", func(t *testing.T) {
-		paths, srch, store := run(t, hermesFloor(), []byte("not a dump\n"))
+		paths, srch, store := run(t, hermesFloor(), []byte("not a dump\n"), false)
 		if held := strings.Fields(hermesStoreHolds(t, store)); len(held) != 5 || held[0] != hermesContinuedID ||
 			held[1] != hermesSearchedID {
 			t.Errorf("the fresh run's store holds %q, want the searched sessions alone", held)
 		}
-		if srch != "" {
+		if srch != "|" {
 			t.Errorf("the run's record names %q not taken, want none", srch)
 		}
 		if index, err := os.ReadFile(paths.HermesSessions()); err != nil || len(index) != 0 {
@@ -493,11 +555,11 @@ func TestAHermesRunsScriptTakesItsSearchedSessionsIn(t *testing.T) {
 		}
 	})
 	t.Run("another release", func(t *testing.T) {
-		paths, srch, _ := run(t, "0.23.4", nil)
+		paths, srch, _ := run(t, "0.23.4", nil, false)
 		if ids := hermesStoreIDs(t, paths.HermesStateDB()); strings.Contains(ids, hermesSearchedID) {
 			t.Errorf("a box of another release took a searched session in: %q", ids)
 		}
-		if want := hermesContinuedID + ":box_release " + hermesSearchedID + ":box_release"; srch != want {
+		if want := hermesContinuedID + ":box_release " + hermesSearchedID + ":box_release|"; srch != want {
 			t.Errorf("the run's record names %q not taken, want %q", srch, want)
 		}
 	})

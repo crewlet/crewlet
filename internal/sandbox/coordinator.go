@@ -2929,6 +2929,9 @@ func collectedRecord(run PendingRun, facts LaunchRecord, result Result, pinned i
 		// AND THE SEAT'S OTHER SESSIONS ITS BOX DID NOT TAKE IN, by the box's
 		// word, each held to its shape where it was read.
 		SessionsSearchSkipped: result.SearchSkipped,
+		// AND A DELETE ITS STORE REFUSED, at the executor log's bound for a
+		// reason: the box's word, which its agent can write.
+		SessionsSearchUnremoved: unkeptReason(result.SearchUnremoved),
 	}
 	// The window the run was pinned to, as its runner pins the model its launch
 	// recorded ([windowPinner]), none for a runner that pins none.

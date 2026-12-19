@@ -106,23 +106,25 @@ func TestARunHandedSearchedSessionsItCannotTakeInIsRefused(t *testing.T) {
 }
 
 // A RUN'S RECORD NAMES THE SEARCHED SESSIONS ITS BOX DID NOT TAKE IN, each an
-// id a harness mints beside a why this build names, at most the bound; any
-// other word on the line is passed over, and a line after the release is the
-// harness's, not the script's.
+// id a harness mints beside a why this build names, at most the bound, and a
+// delete its store refused; any other word on the line is passed over, and a
+// line after the release is the harness's, not the script's.
 //
-// Mutation: read the line after the release, keep an unnamed why or an
-// unminted id, or lift the bound, and a case goes red.
+// Mutation: read either line after the release, keep an unnamed why or an
+// unminted id, lift the bound, or drop the refused delete, and a case goes
+// red.
 func TestARunsRecordNamesTheSearchedSessionsItsBoxDidNotTakeIn(t *testing.T) {
 	t.Parallel()
 	many := strings.Repeat(" s-x:in_store", executorkeep.SearchedMaxSessions+1)
 	for name, tc := range map[string]struct {
-		record string
-		want   []executorkeep.SearchedLeftOut
+		record    string
+		want      []executorkeep.SearchedLeftOut
+		unremoved string
 	}{
-		"named": {record: "id s\ncontinued yes\nwhy \nrefused \nsearched  s-a:in_store s-b:box_release ../c:not_taken s-d:lost s-e\nrelease 0.23.3\n",
+		"named": {record: "id s\ncontinued yes\nwhy \nrefused \nsearched  s-a:in_store s-b:box_release ../c:not_taken s-d:lost s-e\nunremoved the store refused it\nrelease 0.23.3\n",
 			want: []executorkeep.SearchedLeftOut{{Session: "s-a", Why: executorkeep.SearchedInStore},
-				{Session: "s-b", Why: executorkeep.SearchedBoxRelease}}},
-		"after the release": {record: "id s\ncontinued yes\nrelease 0.23.3\nsearched s-a:in_store\n"},
+				{Session: "s-b", Why: executorkeep.SearchedBoxRelease}}, unremoved: "the store refused it"},
+		"after the release": {record: "id s\ncontinued yes\nrelease 0.23.3\nsearched s-a:in_store\nunremoved no\n"},
 		"past the bound": {record: "id s\ncontinued yes\nsearched" + many + "\nrelease 0.23.3\n",
 			want: slices.Repeat([]executorkeep.SearchedLeftOut{{Session: "s-x", Why: executorkeep.SearchedInStore}},
 				executorkeep.SearchedMaxSessions)},
@@ -137,8 +139,9 @@ func TestARunsRecordNamesTheSearchedSessionsItsBoxDidNotTakeIn(t *testing.T) {
 			b.Put(p.ExitCode(), "0")
 			b.Put(p.SessionRecord(), tc.record)
 			res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{}, queue.NewAnswerBudget(nil))
-			if err != nil || !slices.Equal(res.SearchSkipped, tc.want) {
-				t.Errorf("the record names %+v (%v), want %+v", res.SearchSkipped, err, tc.want)
+			if err != nil || !slices.Equal(res.SearchSkipped, tc.want) || res.SearchUnremoved != tc.unremoved {
+				t.Errorf("the record names %+v and %q unremoved (%v), want %+v and %q", res.SearchSkipped,
+					res.SearchUnremoved, err, tc.want, tc.unremoved)
 			}
 		})
 	}

@@ -371,6 +371,12 @@ type ExecutorCollected struct {
 	// into its harness's store, named by session id, and why, as its script
 	// recorded it. Absent where it took every one, or was handed none.
 	SessionsSearchSkipped []executorkeep.SearchedLeftOut `json:"sessions_search_skipped,omitempty"`
+	// SessionsSearchUnremoved is why the box could not delete from its
+	// harness's store the seat's other sessions an earlier run took in that
+	// this launch did not hand again, or handed changed, so its store was built
+	// again from the run's own session; redacted and cut to a KiB. Absent
+	// where it deleted every one, or none was to be.
+	SessionsSearchUnremoved string `json:"sessions_search_unremoved,omitempty"`
 }
 
 // The kinds of a launch that did not succeed ([ExecutorCollected.ErrorKind]).

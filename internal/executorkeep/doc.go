@@ -130,9 +130,11 @@
 // what the box can take in is left out and named with why ([SearchedWhy]), on
 // the launch's record ([SessionsSearched]) or, for the box's own skips, on
 // its collection's; the run starts without it. The box takes them in under the
-// pinned release's schema alone and only their own rows, deletes them again
-// when its harness exits, before the pack, and its pack dumps the run's
-// lineage alone, so the store is left as the run found it.
+// pinned release's schema alone and only their own rows, keeps them in its
+// store between runs, and reconciles them in place at the next launch: one
+// handed again unchanged is kept unread, one no longer handed or changed is
+// deleted, and only the rest are taken in. Its pack dumps the run's lineage
+// alone.
 //
 // THE HARNESS READS THEM UNFENCED, as its search hands them, where
 // read_session fences every word: an exception to ADR-0040 that ADR-0073's

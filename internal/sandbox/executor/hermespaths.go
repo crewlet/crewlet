@@ -115,9 +115,14 @@ func (p Paths) HermesRecordRead() string { return p.WorkDir() + "/hermes-record-
 func (p Paths) HermesCarryErrors() string { return p.WorkDir() + "/hermes-carry.err" }
 
 // HermesSearched is what the carry script's search did with each of the seat's
-// other sessions a run was handed ([hermesSearched]): those it took into the
-// store, which [hermesUnsearch] deletes again, and those it did not.
+// other sessions a run was handed ([hermesSearched]): taken, kept from an
+// earlier run, removed, or not taken and why.
 func (p Paths) HermesSearched() string { return p.WorkDir() + "/hermes-searched" }
+
+// HermesSearchedHeld names what the store holds of the seat's other sessions,
+// each archive's name, digest and session ids ([hermesSearched]): KEPT BETWEEN
+// RUNS, as the store is, so a run reconciles the store against it in place.
+func (p Paths) HermesSearchedHeld() string { return p.WorkDir() + "/hermes-searched-held" }
 
 // HermesEnabled marks that the box's Hermes configuration enables the runner's
 // plugin, so later runs in the box skip the enabling command.

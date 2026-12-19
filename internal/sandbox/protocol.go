@@ -530,6 +530,13 @@ type Result struct {
 	// build names, at most [executorkeep.SearchedMaxSessions].
 	SearchSkipped []executorkeep.SearchedLeftOut
 
+	// SearchUnremoved is why the run's script could not delete from its
+	// harness's store the sessions an earlier run in the box took in that this
+	// run was not handed, or holds changed, so it built the store again from
+	// the run's own session: the box's word, unbounded here and held to its
+	// bound where the record is published. "" where it deleted them, or none.
+	SearchUnremoved string
+
 	// HarnessVersion is the release of the harness that ran, as its `--version` gave
 	// it ("2.1.310"), read by the run's script in the box; "" where it
 	// recorded none this build can read, one longer than the executor log

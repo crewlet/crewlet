@@ -22,7 +22,7 @@ import (
 // only spend record. Worst case, measured redacted ([fitText],
 // [boundTranscript]): (3 × 256 KiB + 16 of refs [MaxDeliveredRefBytes] + 1 of
 // question [decision.MaxQuestion] + 64 of diagnostic [events.MaxDiagnosticBytes] +
-// 2 of reasons [MaxFellBackBytes], [boundReason]) × 6 for JSON ≈ 5 MiB, plus
+// 3 of reasons [MaxFellBackBytes], [boundReason]) × 6 for JSON ≈ 5 MiB, plus
 // a few KiB of identifiers; a new field of box-written text needs a term here.
 // Past it the report keeps whole lines from its start, the failure both ends,
 // each with a note where the rest was ([wholeLines]); the transcript whole

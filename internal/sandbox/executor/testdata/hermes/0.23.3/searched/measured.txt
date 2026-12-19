@@ -39,18 +39,25 @@ case fresh
 case hidden source
   search: crewlet-carry ok 1 taken a0 local-ea1f3946d3520be16f611ee7367518e570e846c06e424cd32a9a70382b40fccb;
   query 'lorem3' over a session of source subagent: sessions []
-# At the bound, on four dedicated VM cores, two runs: sixteen archives of session-compacted.jsonl under ids of
+# At the bound, on two VM cores of their own, two runs: sixteen archives of session-compacted.jsonl under ids of
 # their own, each grown with user messages of 4 KiB of words (each its own display identity and uid) to 16 MiB,
-# 256 MiB of dumps in all (SearchedMaxSessions, SearchedPlainMaxBytes), taken in by search and deleted by
-# unsearch; then one such session of 256 MiB restored as a continued session is (SessionPlainMaxBytes).
+# 256 MiB of dumps in all (SearchedMaxSessions, SearchedPlainMaxBytes). Each store, fresh and continued, is
+# searched three times, its record of what it holds kept between them as a box keeps it: a first launch's; the
+# next launch's, handed the same sixteen; and the next, with one of them grown by 4 KiB, so its digest changed.
+# Then one such session of 256 MiB restored as a continued session is (SessionPlainMaxBytes).
 bound: 16 archives, 256 MiB of dumps, 5 MiB gzipped
-  fresh: search crewlet-carry ok 16 in 134.5 s, store 699 MiB
-  fresh: unsearch crewlet-carry ok 16 in 49.2 s
-  continued: search crewlet-carry ok 16 in 140.3 s, store 699 MiB
-  continued: unsearch crewlet-carry ok 16 in 42.3 s
+  fresh, first launch: search crewlet-carry ok 16 in 146.2 s, store 699 MiB (16 taken, 0 kept, 0 removed, 0 skipped, 0 unremoved)
+  fresh, next, unchanged: search crewlet-carry ok 16 in 0.1 s, store 699 MiB (0 taken, 16 kept, 0 removed, 0 skipped, 0 unremoved)
+  fresh, next, one changed: search crewlet-carry ok 16 in 11.5 s, store 735 MiB (1 taken, 15 kept, 1 removed, 0 skipped, 0 unremoved)
+  continued, first launch: search crewlet-carry ok 16 in 157.9 s, store 699 MiB (16 taken, 0 kept, 0 removed, 0 skipped, 0 unremoved)
+  continued, next, unchanged: search crewlet-carry ok 16 in 0.1 s, store 699 MiB (0 taken, 16 kept, 0 removed, 0 skipped, 0 unremoved)
+  continued, next, one changed: search crewlet-carry ok 16 in 20.9 s, store 735 MiB (1 taken, 15 kept, 1 removed, 0 skipped, 0 unremoved)
+  restore of one session of 256 MiB: crewlet-carry ok local-ea1f3946d3520be16f611ee7367518e570e846c06e424cd32a9a70382b400016 in 157.4 s, store 702 MiB
 bound: 16 archives, 256 MiB of dumps, 5 MiB gzipped
-  fresh: search crewlet-carry ok 16 in 109.4 s, store 699 MiB
-  fresh: unsearch crewlet-carry ok 16 in 34.0 s
-  continued: search crewlet-carry ok 16 in 109.4 s, store 699 MiB
-  continued: unsearch crewlet-carry ok 16 in 33.9 s
-  restore of one session of 256 MiB: crewlet-carry ok local-ea1f3946d3520be16f611ee7367518e570e846c06e424cd32a9a70382b400016 in 104.1 s, store 702 MiB
+  fresh, first launch: search crewlet-carry ok 16 in 163.6 s, store 699 MiB (16 taken, 0 kept, 0 removed, 0 skipped, 0 unremoved)
+  fresh, next, unchanged: search crewlet-carry ok 16 in 0.1 s, store 699 MiB (0 taken, 16 kept, 0 removed, 0 skipped, 0 unremoved)
+  fresh, next, one changed: search crewlet-carry ok 16 in 14.4 s, store 735 MiB (1 taken, 15 kept, 1 removed, 0 skipped, 0 unremoved)
+  continued, first launch: search crewlet-carry ok 16 in 115.8 s, store 699 MiB (16 taken, 0 kept, 0 removed, 0 skipped, 0 unremoved)
+  continued, next, unchanged: search crewlet-carry ok 16 in 0.1 s, store 699 MiB (0 taken, 16 kept, 0 removed, 0 skipped, 0 unremoved)
+  continued, next, one changed: search crewlet-carry ok 16 in 11.0 s, store 735 MiB (1 taken, 15 kept, 1 removed, 0 skipped, 0 unremoved)
+  restore of one session of 256 MiB: crewlet-carry ok local-ea1f3946d3520be16f611ee7367518e570e846c06e424cd32a9a70382b400016 in 105.1 s, store 702 MiB
