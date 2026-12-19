@@ -1671,13 +1671,23 @@ func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 				t.Errorf("the seat is told %+v, want %+v", got, tc.want)
 			}
 			// AND A PERSON READING ITS HARNESS MEMORY IS TOLD THE SAME, of
-			// the same members, by the vendor's words for a person.
+			// the same members, by the vendor's words for a person, and
+			// nothing of a human seat or a handle no seat holds.
 			var kept []string
 			if tc.want.Elsewhere != "" {
 				kept = executor.VendorMemoryKept([]string{executor.CopilotName})
 			}
-			if got := executor.VendorMemoryKept(e.vendorMemory(c, seat, chainAgents(c, seat))); !reflect.DeepEqual(got, kept) {
+			human := &org.Role{Name: "Ana", Kind: org.KindHuman}
+			c.Org.Roles = append(c.Org.Roles, human)
+			e.epoch.current.Store(c)
+			reads := SeatHarnessMemory{engine: e}
+			if got := reads.VendorKept(seat.Handle()); !reflect.DeepEqual(got, kept) {
 				t.Errorf("a reader of the seat's harness memory is told %q, want %q", got, kept)
+			}
+			for _, handle := range []string{human.Handle(), "nobody"} {
+				if got := reads.VendorKept(handle); got != nil {
+					t.Errorf("a reader of %q's harness memory is told %q, want nothing", handle, got)
+				}
 			}
 			// AND WHETHER IT IS TOLD OF THE CHOICE, which counts only where a
 			// harness of its chain asks.
