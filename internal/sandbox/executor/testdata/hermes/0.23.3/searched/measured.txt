@@ -167,3 +167,8 @@ residue of the earlier run's ['b6eb400d731743c9b1f5de59b0ab42e1', 'local-507622d
 # The dropped conversation's words in the bytes of the store and its log: after B's launch (A's session deleted
 # by its search) MAINBRIEF 0; on copies of the store B started from, MAINBRIEF 1 without the copy into a new
 # file, 0 without the indexes' merge, 1 without either; after the reseat, B's OTHERBRIEF 0.
+# What the four launches wrote, by table (all 27, and the two full-text indexes): sessions, messages and both
+# indexes, session_model_usage, session_admissions, state_meta, system_prompts, gateway_routing,
+# gateway_heartbeats, runtime_epoch and schema_version. None left a row in async_delegations, compression_locks,
+# conversation_generations, delivery_obligations, gateway_hygiene_state, the eight hosted_room tables,
+# resumable_subagents, session_turn_leases, worker_executions or worker_receipts: a real turn wrote none of them.
