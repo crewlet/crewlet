@@ -251,18 +251,22 @@ grokturn() { tail -c +"$gls" "$gl" 2> /dev/null | grep -F '"sid":"'"$s"'"' | gre
 // grokOver is [overWatch]'s condition for a Grok Build run, whose stream tags
 // no line with its agent: a background shell was started, since Grok leaves by
 // itself where none runs; its Stop hook does not ask, while the process its
-// mark names runs ([markGone]); every background sub-agent has ended; and the
-// main agent's latest turn failed or met its own turn cap, by Grok's log, or,
-// with no note's beat standing, it answered the last message, by its session's
-// record: GROK WAITS ON A SHELL after either. Or the engine's hold told the run
-// it is over ([Paths.HoldEnded]). A NATURAL END WAITS ON THE CAPTURE UP TO ITS
-// BOUND; AN ORDERED END CUTS IT: either end above then waits for no capture
-// still to settle ([grokCaptureWait]), and a stop, the engine's cap, the
-// deadline or a retire is the script's end request, which no watch holds.
+// mark names runs ([markGone]), Grok resting in the hook; every background
+// sub-agent has ended; and the main agent's latest turn failed or met its own
+// turn cap, by Grok's log, or, with no note's beat standing, it answered the
+// last message, by its session's record, read by the run's helper on the node
+// Grok unpacks: GROK WAITS ON A SHELL after either, and opens a turn on a
+// sub-agent's end at once. Or the engine's hold told the run it is over
+// ([Paths.HoldEnded]), as Grok never is itself. A NATURAL END WAITS ON THE
+// CAPTURE UP TO ITS BOUND ([grokCaptureWait]); AN ORDERED END CUTS IT: a stop,
+// the engine's cap, the deadline or a retire is the end request no watch holds.
 func grokOver(paths Paths) string {
 	// A block opens no turn, which settles only after its last Stop, so one
 	// failed under a beat is the note's own (measured on 2.0.15; unheld, the
-	// watch interrupted Grok 2.2 s after the answer, its hook mid-ask).
+	// watch interrupted Grok 2.2 s after the answer, its hook mid-ask and the
+	// engine having answered only `hold`). HOLD-ENDED IS MARKED ON ANY `end`
+	// WORD, a 401 or 404 for a token the engine no longer knows among them:
+	// harmless, as the engine's own end request, its SIGTERM, wins.
 	// THE ENGINE'S END WAITS ON NO REPORT, unlike Muse's ([museEndGrace]):
 	// Grok writes the turn's answer to its stream before the Stop hook asks,
 	// and nothing more until the interrupt, whose `cancelled` end the stream
