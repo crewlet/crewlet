@@ -919,10 +919,10 @@ func TestAnEventItsPageCannotTakeIsRefusedWithWhy(t *testing.T) {
 // events before it this build reads, and takes its place, so the next batch
 // applies. A person's text is 1 to control.text_chars code points, well formed,
 // its only controls LF and TAB, its only modifier Shift on one space typed; a
-// key names a key that types no text, or a letter's or digit's place under Alt,
-// Control or Meta. On each Node. Mutations, each red: apply the events it
-// reads; count text in UTF-16 units; read a code without a modifier that makes
-// it a shortcut, or modifiers on any text.
+// key names a key that types no text, or under Alt, Control or Meta the place
+// of one that types a character. On each Node. Mutations, each red: apply the
+// events it reads; count text in UTF-16 units; read a code without a modifier
+// that makes it a shortcut, or modifiers on any text.
 func TestABatchThisBuildCannotReadIsRefusedWhole(t *testing.T) {
 	with := func(e map[string]any, k string, v any) map[string]any {
 		out := maps.Clone(e)
@@ -959,7 +959,7 @@ func TestABatchThisBuildCannotReadIsRefusedWhole(t *testing.T) {
 		"a key naming neither":                       map[string]any{"kind": "key", "action": "press"},
 		"a code under no modifier":                   with(code, "modifiers", []string{}),
 		"a code under Shift alone":                   with(code, "modifiers", []string{"Shift"}),
-		"a code off the list":                        with(code, "code", "Space"),
+		"a code off the list":                        with(code, "code", "IntlBackslash"),
 		"a dismissal with text":                      with(with(accept, "action", "dismiss"), "text", "a"),
 		"a prompt's answer of no code point":         with(accept, "text", ""),
 		"a confirm_field naming no field":            map[string]any{"kind": "confirm_field", "field": "s1"},
