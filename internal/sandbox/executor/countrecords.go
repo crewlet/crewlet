@@ -4,10 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"regexp"
-	"slices"
 	"strings"
 	"sync"
 
@@ -45,38 +43,33 @@ func (Codex) threadsCount(root *recordCount) boxCount { return &codexThreadsCoun
 // many of its lines the rollout holds.
 type codexThreadsCount struct {
 	root    *recordCount
-	spawned []*recordCount
+	spawned spawnedRecords
 	most    sandbox.RequestCount
 }
 
 // Read implements [boxCount]: a rollout that could not be read fails the read,
 // the others' count still standing.
 func (c *codexThreadsCount) Read(ctx context.Context, box sandbox.Sandbox) (sandbox.RequestCount, error) {
-	_, err := c.root.Read(ctx, box)
-	errs := []error{err, c.name(ctx, box)}
-	for _, s := range c.spawned {
-		_, err := s.Read(ctx, box)
-		errs = append(errs, err)
-	}
+	err := c.spawned.read(ctx, box, false, c.root, func() error { return c.name(ctx, box) })
 	own, _ := c.root.rec.(*codexRolloutCount)
 	if own == nil {
-		return c.most, errors.Join(errs...)
+		return c.spawned.unread(c.most), err
 	}
-	requests, undecided := own.requests(), own.undecided()
-	for _, s := range c.spawned {
+	requests, undecided := own.requests(), own.undecided()+c.root.lost+c.spawned.past
+	for _, s := range c.spawned.records {
 		if sub, _ := s.rec.(*codexRolloutCount); sub != nil {
 			requests += sub.responses.spawnedUnder(own.responses.turns) + sub.skipped
-			undecided += sub.undecided()
+			undecided += sub.undecided() + s.lost
 		}
 	}
 	c.most = sandbox.RequestCount{Requests: max(c.most.Requests, requests), InFlight: c.root.inFlight,
 		Undecided: max(c.most.Undecided, undecided)}
-	return c.most, errors.Join(errs...)
+	return c.spawned.unread(c.most), err
 }
 
 // name starts a count of each sub-agent's rollout the script newly named, held
 // to the place Codex keeps them ([recordPlace.holds]), as the run can write the
-// names too; and to [spawnedRecordsMost] of them.
+// names too; and to [spawnedRecordsMost] of them ([spawnedRecords]).
 func (c *codexThreadsCount) name(ctx context.Context, box sandbox.Sandbox) error {
 	paths := PathsFor(box)
 	raw, err := box.ReadFile(ctx, paths.CodexSpawnedRecords())
@@ -88,16 +81,15 @@ func (c *codexThreadsCount) name(ctx context.Context, box sandbox.Sandbox) error
 	if !codexSessionID().MatchString(session) {
 		return nil
 	}
+	c.spawned.past = 0
 	for _, path := range lines[1:] {
-		if len(c.spawned) >= spawnedRecordsMost {
-			return nil
-		}
-		if !codexRolloutPlace(paths).holds(path) || path == c.root.path || slices.ContainsFunc(c.spawned,
-			func(s *recordCount) bool { return s.path == path }) {
+		if !codexRolloutPlace(paths).holds(path) || path == c.root.path || c.spawned.followed(path) {
 			continue
 		}
-		c.spawned = append(c.spawned, &recordCount{harness: codexSpawnedRollout{session: session}, path: path,
-			bound: c.root.bound, readBytes: c.root.readBytes, inFlight: c.root.inFlight})
+		if !c.spawned.follow(&recordCount{harness: codexSpawnedRollout{session: session}, path: path,
+			bound: c.root.bound, readBytes: c.root.readBytes, inFlight: c.root.inFlight}, false) {
+			c.spawned.past++
+		}
 	}
 	return nil
 }
@@ -106,12 +98,6 @@ func (c *codexThreadsCount) name(ctx context.Context, box sandbox.Sandbox) error
 var codexSessionID = sync.OnceValue(func() *regexp.Regexp {
 	return regexp.MustCompile(`^[0-9A-Za-z-]+$`)
 })
-
-// spawnedRecordsMost is how many sub-agents' records a live count reads, each
-// opened at every 2-second read of the watch. Each has made a request, so a run
-// of 256 is past any cap but one larger still, and the bound is what a run that
-// writes the names itself can cost its node. The collection counts every one.
-const spawnedRecordsMost = 256
 
 // codexSpawnedRollout is a sub-agent's rollout as a record: its place is in the
 // names the script wrote, and it counts the session's records alone, as the

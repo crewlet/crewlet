@@ -478,6 +478,7 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 		Model:     run.model,
 		Effort:    run.effort,
 		WebDenied: run.webDenied,
+		Workflows: run.workflows,
 		// THE SEAT'S OWN MEMORY FOR ITS HARNESS, and who woke the turn, for
 		// what the run then saves of it (harnessmemory.go).
 		Memory:        e.launchMemory(ctx, handle, agent.Harness()),

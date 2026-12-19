@@ -2,6 +2,7 @@ package executor
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -101,17 +102,21 @@ func (m *maxCount) Read(ctx context.Context, box sandbox.Sandbox, stream sandbox
 	return out, errors.Join(errs...)
 }
 
-// reachOf is counts read as one: the most requests any shows, and undecided
-// lines enough that requests and undecided together are the most any shows.
+// reachOf is counts read as one: the most requests any shows, undecided lines
+// enough that requests and undecided together are the most any shows, and
+// unread enough that the three together are ([sandbox.RequestCount.Unread]),
+// unjudgeable where any is.
 func reachOf(counts ...sandbox.RequestCount) sandbox.RequestCount {
 	var out sandbox.RequestCount
-	reach := 0
+	reach, unread := 0, 0
 	for _, c := range counts {
 		out.Requests = max(out.Requests, c.Requests)
 		out.InFlight = max(out.InFlight, c.InFlight)
+		out.Unjudgeable = out.Unjudgeable || c.Unjudgeable
 		reach = max(reach, c.Requests+c.Undecided)
+		unread = max(unread, c.Requests+c.Undecided+c.Unread)
 	}
-	out.Undecided = reach - out.Requests
+	out.Undecided, out.Unread = reach-out.Requests, unread-reach
 	return out
 }
 
@@ -228,6 +233,18 @@ type recordCount struct {
 	// the session's earlier runs recorded, which the collection alone reads.
 	earlier bool
 	before  recordTally
+	// lost is the lines dropped for room ([streamLines.drop]) that there was
+	// no room to read again whole and whose ends showed nothing: each undecided.
+	lost int
+	// rewoundFrom is where the record's place stood when a re-read that failed
+	// rewound it ([streamLines.rewind]), 0 once a read that did not fail has
+	// passed it ([recordCount.readPast]) or the record is read again from its
+	// start ([recordCount.restart]); a read past it that failed leaves it.
+	rewoundFrom int64
+	// measured is what the count keeps besides its reader's buffers, as a
+	// live count last measured it ([heldBytes]), and rereadRoom the bytes its
+	// read may take to read a dropped line again ([spawnedHeldBytes]).
+	measured, rereadRoom int
 }
 
 // Read implements [boxCount].
@@ -252,8 +269,9 @@ func (c *recordCount) read(ctx context.Context, box sandbox.Sandbox, end bool) (
 		}
 	}
 	body, size, err := box.OpenRange(ctx, c.path, c.lines.taken, c.readBytes)
-	if err == nil && size < c.lines.taken {
-		// SHRUNK: the record was written anew, and is read again from its start.
+	if err == nil && size < max(c.lines.taken, c.rewoundFrom) {
+		// SHRUNK below what it held, a line read again included: the record was
+		// written anew, and is read again from its start.
 		_ = body.Close()
 		if err = c.restart(ctx, box, paths); err == nil {
 			body, size, err = box.OpenRange(ctx, c.path, 0, c.readBytes)
@@ -271,15 +289,39 @@ func (c *recordCount) read(ctx context.Context, box sandbox.Sandbox, end bool) (
 			return nil
 		},
 		func(n int64, head, tail []byte) error {
-			if t := c.next(); t != nil {
-				t.Skipped(LongLine{Size: n, Bound: c.bound, Head: head, Tail: tail})
+			t := c.next()
+			if t == nil {
+				return nil
+			}
+			// A LINE WITHIN THE BOUND reached here only dropped for room: read
+			// again whole, it counts as every line does; with no room for
+			// that, one its ends show nothing of may hide a request.
+			dropped := n <= int64(c.bound)
+			if dropped && n <= int64(c.rereadRoom-c.lines.kept()) {
+				line, rerr := c.reread(ctx, box, c.lines.taken-n, n)
+				if rerr != nil {
+					// A RE-READ THAT FAILED leaves the line to the next read,
+					// the record rewound to the line's start.
+					c.seen--
+					c.rewoundFrom = max(c.rewoundFrom, c.lines.taken)
+					c.lines.rewind(n)
+					return fmt.Errorf("executor: reading again a line of the run's record dropped for room: %w",
+						rerr)
+				}
+				t.Line(bytes.TrimRight(line, "\r\n"))
+				return nil
+			}
+			shown := t.requests() + t.undecided()
+			t.Skipped(LongLine{Size: n, Bound: c.bound, Head: head, Tail: tail})
+			if dropped && t.requests()+t.undecided() == shown {
+				c.lost++
 			}
 			return nil
 		})
 	c.most = sandbox.RequestCount{
 		Requests:  max(c.most.Requests, c.rec.requests()),
 		InFlight:  c.inFlight,
-		Undecided: max(c.most.Undecided, c.rec.undecided()),
+		Undecided: max(c.most.Undecided, c.rec.undecided()+c.lost),
 	}
 	if t, ok := c.rec.(stepTally); ok {
 		c.mostSteps = max(c.mostSteps, t.steps())
@@ -291,6 +333,31 @@ func (c *recordCount) read(ctx context.Context, box sandbox.Sandbox, end bool) (
 		return c.most, c.oneVersion(body, size)
 	}
 	return c.most, nil
+}
+
+// reread is the n bytes of the record from off, read again.
+func (c *recordCount) reread(ctx context.Context, box sandbox.Sandbox, off, n int64) ([]byte, error) {
+	body, _, err := box.OpenRange(ctx, c.path, off, n)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = body.Close() }()
+	line := make([]byte, n)
+	if _, err := io.ReadFull(body, line); err != nil {
+		return nil, err
+	}
+	return line, nil
+}
+
+// readPast reports whether the record's place is past where a re-read that
+// failed rewound it ([recordCount.rewoundFrom]), forgetting that place once it
+// is: until then, the record's wait runs on ([spawnedWaitMost]).
+func (c *recordCount) readPast() bool {
+	if c.lines.taken < c.rewoundFrom {
+		return false
+	}
+	c.rewoundFrom = 0
+	return true
 }
 
 // steps is the most steps the record showed ([recordCount.mostSteps]), every
@@ -551,7 +618,7 @@ func (c *recordCount) restart(ctx context.Context, box sandbox.Sandbox, paths Pa
 			return err
 		}
 	}
-	c.rec, c.seen = rec, 0
+	c.rec, c.seen, c.lost, c.rewoundFrom = rec, 0, 0, 0
 	c.lines = streamLines{bound: c.bound, ends: true}
 	return nil
 }

@@ -249,6 +249,10 @@ type LaunchRequest struct {
 	// ([RunRequest.WebDenied]).
 	WebDenied bool
 
+	// Workflows is whether the run may start its harness's own workflows
+	// ([RunRequest.Workflows]).
+	Workflows bool
+
 	// Memory is the seat's memory for its harness ([RunRequest.Memory]), and
 	// MemoryAuthors the senders that woke its turn, for that memory's
 	// provenance ([PendingRun.MemoryAuthors]).
@@ -1308,6 +1312,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		Model:     req.Model,
 		Effort:    req.Effort,
 		WebDenied: req.WebDenied,
+		Workflows: req.Workflows,
 		Memory:    req.Memory,
 		// WHERE THE LISTING OF WHAT THE BOX'S SETUP LEFT COMES FROM: the box,
 		// made for this job, or the record of the job it was made for.
