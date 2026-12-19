@@ -20,6 +20,7 @@
   - `internal/sandbox.TestAFrameAndAnEndingDecidedUnderItChargeAndPublishOnce`
   - `internal/sandbox.TestAJobInItsPassesIsHeldToItsTurnCap`
   - `internal/sandbox.TestTwoNodesCollectingOneJobsPassesChargeAndPublishThemOnce`
+  - `internal/sandbox.TestThePassesPollWritesTheirVerdictThenAnnouncesIt`
 - **Tag-status:** unreleased
 
 ## The decision

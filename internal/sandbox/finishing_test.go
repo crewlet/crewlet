@@ -229,23 +229,31 @@ func (s *passesSpy) ended() []PassOutcome {
 // A RELAUNCH WAITS FOR ITS TURN'S PASSES AND COLLECTS THEM (ADR-0214). The
 // store refuses to launch over a job whose passes run; the frame waits on the
 // row, collects them once their verdict is there or they are past their bound
-// (charged and published), and launches again. Past the turn's cap it fails the
-// launch, saying so, and launches nothing.
+// (charged and published), or records them lost where their box's host does
+// not answer past that bound, the job's end and the host grace, and launches
+// again. Past the turn's deadline it
+// fails the launch, saying so, and launches nothing.
 //
 // Mutation: launch over the refusal's job (no wait), and the passes are never
-// charged; wait past the cap, and the frame never returns; fail or wait at the
-// passes' bound, and the bound's case goes red.
+// charged; wait past the deadline, or at the passes' bound, and the frame's
+// case fails at its bound; fail at the passes' bound, or on a box unread past
+// the host grace, and that case goes red.
 func TestARelaunchWaitsForItsTurnsPassesAndCollectsThem(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		verdict bool
 		after   time.Duration
+		unread  bool
 		fails   bool
+		want    PassOutcome
+		charged int
 	}{
-		{name: "their verdict recorded", verdict: true},
-		{name: "past their bound with no verdict", after: 2 * time.Minute},
-		{name: "no verdict by the turn's cap", after: 2 * time.Hour, fails: true},
+		{name: "their verdict recorded", verdict: true, want: PassDone, charged: 42},
+		{name: "past their bound with no verdict", after: 2 * time.Minute, want: PassCut, charged: 42},
+		{name: "past their bound, the job's end and the host grace, their box unread", unread: true,
+			want: PassLost},
+		{name: "no verdict by the turn's deadline", after: 2 * time.Hour, fails: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -272,18 +280,28 @@ func TestARelaunchWaitsForItsTurnsPassesAndCollectsThem(t *testing.T) {
 					t.Fatalf("EndPasses = %v, %v", won, err)
 				}
 			}
-			rig.now = rig.now.Add(tc.after)
+			after := tc.after
+			if tc.unread {
+				after = time.Minute + JobEndBudget + rig.manager.HostGrace() + time.Second
+				rig.runner.CollectErr = errors.New("the box's host did not answer")
+			}
+			rig.now = rig.now.Add(after)
 			rig.runner.Finish(Result{Success: true, Text: "fixed it", InputTokens: 40, OutputTokens: 2})
 			spy := &passesSpy{PendingStore: rig.pending}
 			c.pending = spy
 
 			// FROM THE TURN'S RESUMED FRAME, where every relaunch of a turn is made.
+			// A LIVENESS BOUND, deciding nothing that passes: each case's frame
+			// returns on its first look, and one that waits on fails here, not at
+			// the suite's timeout.
+			bounded, stop := context.WithTimeout(ctx, 30*time.Second)
+			defer stop()
 			c.frameBegins("t1")
-			again, err := c.Launch(ctx, rig.manager, launchReq("t1"))
+			again, err := c.Launch(bounded, rig.manager, launchReq("t1"))
 			c.frameEnds("t1")
 			if tc.fails {
 				if !errors.Is(err, ErrPassesRunning) {
-					t.Fatalf("a relaunch over passes with no verdict past the cap = %+v, %v; want "+
+					t.Fatalf("a relaunch over passes with no verdict past the deadline = %+v, %v; want "+
 						"ErrPassesRunning", again, err)
 				}
 				if got := rig.get("t1"); got.LaunchID != made.LaunchID {
@@ -294,18 +312,14 @@ func TestARelaunchWaitsForItsTurnsPassesAndCollectsThem(t *testing.T) {
 			if err != nil || again.LaunchID == made.LaunchID {
 				t.Fatalf("the relaunch = %+v, %v; want a new job once the passes were collected", again, err)
 			}
-			if got := rig.accountant.total(); got != 42 {
-				t.Fatalf("the first job's charges came to %d, want its 42 tokens", got)
+			if got := rig.accountant.total(); got != tc.charged {
+				t.Fatalf("the first job's charges came to %d, want %d", got, tc.charged)
 			}
 			if recs := rig.collected(); len(recs) != 1 || recs[0].LaunchID != made.LaunchID {
 				t.Fatalf("published %+v, want the first job's record once", recs)
 			}
-			want := PassDone
-			if !tc.verdict {
-				want = PassCut
-			}
-			if got := spy.collectedAs(); len(got) != 1 || got[0] != want {
-				t.Fatalf("the passes were collected as %v, want %q once", got, want)
+			if got := spy.collectedAs(); len(got) != 1 || got[0] != tc.want {
+				t.Fatalf("the passes were collected as %v, want %q once", got, tc.want)
 			}
 		})
 	}
@@ -592,22 +606,26 @@ func TestPassesWhoseHostIsGoneAreRecordedLostAndAnnounced(t *testing.T) {
 // THE PASSES' POLL WRITES THEIR VERDICT, THEN ANNOUNCES THEIR END (ADR-0214):
 // done once the job ends, cut at their bound or the turn's deadline, each on
 // the row before executor_passes_over goes out; passes still within both are
-// left running and nothing is announced.
+// left running and nothing is announced, and a verdict the store refused is
+// announced only once a later poll writes it.
 //
 // Mutation: announce before the verdict lands, time the bound off anything
 // but the row, or skip the deadline, and a case goes red.
 func TestThePassesPollWritesTheirVerdictThenAnnouncesIt(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name  string
-		state JobState
-		after time.Duration
-		over  PassOutcome
-		why   string
+		name     string
+		state    JobState
+		after    time.Duration
+		over     PassOutcome
+		why      string
+		endFails bool
 	}{
 		{name: "running within both", state: JobRunning, after: 30 * time.Second},
 		{name: "ended", state: JobEnded, over: PassDone},
 		{name: "past their bound", state: JobRunning, after: 2 * time.Minute, over: PassCut, why: passesPastBound},
+		{name: "past their bound, the first write refused", state: JobRunning, after: 2 * time.Minute,
+			over: PassCut, why: passesPastBound, endFails: true},
 		{name: "past the turn's deadline", state: JobRunning, after: 3 * time.Hour, over: PassCut,
 			why: "past the turn's wall-clock cap"},
 	} {
@@ -625,6 +643,16 @@ func TestThePassesPollWritesTheirVerdictThenAnnouncesIt(t *testing.T) {
 			state := tc.state
 			rig.polls(&state)
 			rig.now = rig.now.Add(tc.after)
+			if tc.endFails {
+				pending := rig.waiter.pending
+				rig.waiter.pending = endPassesFails{PendingStore: pending}
+				fired := rig.tick()
+				if out := passesOverPublished(rig.queue); out != 0 || fired != 0 || rig.get("t1").JobPasses().Over != "" {
+					t.Fatalf("a verdict the store refused: %d ends announced, %d fired, the row reads %+v; "+
+						"want nothing", out, fired, rig.get("t1").JobPasses())
+				}
+				rig.waiter.pending = pending
+			}
 			fired := rig.tick()
 			p := rig.get("t1").JobPasses()
 			if p == nil || p.Over != tc.over || p.Why != tc.why {
@@ -635,6 +663,13 @@ func TestThePassesPollWritesTheirVerdictThenAnnouncesIt(t *testing.T) {
 			}
 		})
 	}
+}
+
+// endPassesFails is a store that refuses every end of a job's passes.
+type endPassesFails struct{ PendingStore }
+
+func (endPassesFails) EndPasses(context.Context, string, string, PassOutcome, string) (bool, error) {
+	return false, errors.New("the store did not answer")
 }
 
 // AN ANSWER READ WHOSE RECORD FAILS HANDS ITS CHARGE BACK WITH THE CLAIM
