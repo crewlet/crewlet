@@ -70,7 +70,7 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 	// The files whose scripts the case reads: a new one whose scripts read a
 	// number joins them, its scripts above.
 	read := map[string]bool{"boxread.go": true, "carry.go": true, "chatcarry.go": true, "chatpoint.go": true,
-		"chattrim.go": true, "claudecode.go": true, "claudeguard.go": true, "codex.go": true, "codexcarry.go": true, "codexsubagents.go": true,
+		"chattrim.go": true, "claudecode.go": true, "claudememoryselected.go": true, "claudeguard.go": true, "codex.go": true, "codexcarry.go": true, "codexsubagents.go": true,
 		"codexguard.go": true, "copilot.go": true, "copilotrepo.go": true, "end.go": true,
 		"grok.go": true, "grokside.go": true, "harnesscarry.go": true, "hermes.go": true,
 		"hermesrepo.go": true, "kimi.go": true,

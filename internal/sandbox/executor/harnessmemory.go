@@ -8,6 +8,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/toolname"
 )
 
 // A HARNESS'S OWN MEMORY is the seat's only memory, and travels with the seat
@@ -77,6 +78,9 @@ type memoryPin struct {
 	// Above is why no layer above Layer flips it: what outranks it, and why
 	// that is no checkout's.
 	Above string
+	// Off is whether the pin keeps a store or a pass off, which the row's Off
+	// then says why.
+	Off bool
 }
 
 // memoryBackground is whether a runner's harness makes model calls of its
@@ -91,12 +95,19 @@ const (
 	// backgroundCounted is calls that run and are charged, the row naming
 	// the spend reader that counts them.
 	backgroundCounted memoryBackground = "counted"
+	// backgroundUncounted is calls that run and that no run's stream counts.
+	// The row's MarkedBy names the spend reader that marks the run's figure cut
+	// (types.SpendWhyMemoryUncounted) wherever the calls may have run, so the
+	// run is charged a lower bound that says it is one; the feature stays on.
+	// Where some of the harness's memory calls are counted, CountedBy names
+	// their reader too.
+	backgroundUncounted memoryBackground = "uncounted"
 )
 
 // Valid reports whether b is one of the answers.
 func (b memoryBackground) Valid() bool {
 	switch b {
-	case backgroundNone, backgroundOff, backgroundCounted:
+	case backgroundNone, backgroundOff, backgroundCounted, backgroundUncounted:
 		return true
 	}
 	return false
@@ -137,9 +148,10 @@ type memoryStore struct {
 	// name under it ([memoryStore.neverCarried]).
 	Carried []string
 
-	// Unloaded are paths under the box's home holding files the harness keeps
-	// and never loads: a take marks each file under one so, and the writer
-	// gives the set's room to every loaded file first ([executorkeep.FileChange]).
+	// Unloaded are paths under the box's home, each name a [path.Match]
+	// pattern, holding files the harness keeps and never loads: a take marks
+	// each file under one so, and the writer gives the set's room to every
+	// loaded file first ([executorkeep.FileChange], [executorkeep.LeftEvicted]).
 	Unloaded []string
 
 	// Others, where set, names the files a take lists that are not the
@@ -151,6 +163,32 @@ type memoryStore struct {
 	// one: a seat's skill under a launched skill's name is not the seat's
 	// ([memoryStore.shadowing]).
 	SkillName func(content, dir string) string
+
+	// HomeOff, where set, reports whether the harness keeps its memory off in a
+	// box whose home lies at or under home, a cell's ([MemoryMember]), so the
+	// seat's prompt does not name it a keeper there.
+	HomeOff func(home string) bool
+
+	// StartsIn, where set, is the directory the harness starts in, whose
+	// realpath a placed scope is placed by; the box's workspace where nil
+	// ([readMemoryFacts]).
+	StartsIn func(Paths) string
+
+	// Reads, where set, is what a launch reads beside that realpath to place
+	// the row's placed scopes ([memoryFacts]).
+	Reads *memoryReads
+
+	// Stated, where set, reads where the run's harness said it kept the scope
+	// StatedScope (a stored Dir) names: an absolute path, or one under the
+	// home it ran with as `~/`, "" where it kept none; checked false where it
+	// said nothing a take can read. A take holds the launch's place to it.
+	Stated      func(ctx context.Context, box sandbox.Sandbox, paths Paths) (dir string, checked bool, err error)
+	StatedScope string
+
+	// Announces, where set, is the stored Dir of the scope whose directory
+	// the launch writes, absolute, to [Paths.memoryAnnounced], for the run's
+	// script to find the harness's memory by ([claudeMemorySelected]).
+	Announces string
 
 	// Installs, where set, is what the run's script writes into a scope
 	// after the restore, from its request: each file by stored path, with
@@ -168,10 +206,19 @@ type memoryStore struct {
 	// never both; no other row says it, an off row being off by its pins.
 	Unswitched string
 
-	// Background is whether the harness's memory makes calls of its own, and
-	// CountedBy the spend reader that counts them where they run.
+	// Background is whether the harness's memory makes calls of its own;
+	// CountedBy the spend reader that counts them where they run; MarkedBy, for
+	// backgroundUncounted, the spend reader that marks the run's figure cut
+	// where the uncounted calls may have run.
 	Background memoryBackground
 	CountedBy  string
+	MarkedBy   string
+
+	// Off is what of the harness's memory the launch keeps off, each store or
+	// pass by name, and why: set exactly where something is (an off State or
+	// Background, or a pin that keeps something off), so every switch ADR-0211's
+	// amendment has yet to turn on says why it is still off.
+	Off string
 
 	// Loader is what the harness reads of the store into a run, as bounded.
 	Loader string
@@ -207,25 +254,77 @@ type memoryOthers func(ctx context.Context, box sandbox.Sandbox, paths Paths, re
 
 // memoryScope is one carried directory of a runner's memory.
 type memoryScope struct {
+	// Dir is where the set keeps the scope under Root ([memoryScope.stored]),
+	// and where a box holds it unless the scope is placed.
 	Dir  string
 	Kind executorkeep.FileKind
 
 	// Key, on a keyed scope, is the directory under Dir its harness keeps
-	// the box's memory in, named from the realpath of the box's workspace,
-	// and false where the harness's rule is not measured for that path
-	// ([executorkeep.LeftUnkeyed]). The set holds the directory as
-	// [memoryKeyToken], so the seat's memory follows it into any box.
+	// the box's memory in, named from the realpath of the harness's start
+	// directory, and false where the harness's rule is not measured for that
+	// path ([executorkeep.LeftUnkeyed]). The set holds the directory as
+	// [memoryKeyToken], and a take names each one beside it.
 	Key func(realpath string) (string, bool)
+
+	// Place, on a placed scope, is where its harness keeps it in a box, from
+	// the launch's facts ([memoryFacts]): a directory under Root, or why the
+	// launch neither restores nor takes it. The set holds it at Dir whatever
+	// the box's directory, so the seat's memory follows it into any box.
+	Place func(memoryFacts) memoryPlace
+
+	// Refuses, on a placed scope, is why a directory under Root may not hold
+	// it, "" where one may. A launch's own place and a recorded one are held
+	// to it alike: the record is the box's to rewrite.
+	Refuses func(dir string) executorkeep.LeftOutReason
 
 	// Shared is a scope the harness, the box's setup and the run's script
 	// put files in beside the seat. A launch's clear keeps in it only what
 	// one of them is shown to own ([Runner.clearShared]) and removes the
-	// rest, where it empties an unshared scope whole. Never keyed.
+	// rest, where it empties an unshared scope whole. Never placed.
 	Shared bool
+}
+
+// memoryPlace is where a placed scope lies in a box, a directory under its
+// row's root, or why a launch neither restores nor takes it; Abs is the
+// directory as its harness names it, absolute, where known.
+type memoryPlace struct {
+	Dir  string
+	Left executorkeep.LeftOutReason
+	Abs  string
 }
 
 // memoryKeyToken is what a stored set names a keyed scope's directory.
 const memoryKeyToken = "crewlet-workspace"
+
+// placed reports whether a launch finds s's directory in each box.
+func (s memoryScope) placed() bool { return s.Key != nil || s.Place != nil }
+
+// place is where s lies in a box whose launch read facts.
+func (s memoryScope) place(f memoryFacts) memoryPlace {
+	if s.Key == nil {
+		return s.Place(f)
+	}
+	if k, ok := s.Key(f.Realpath); ok {
+		return memoryPlace{Dir: path.Join(s.Dir, k)}
+	}
+	return memoryPlace{Left: executorkeep.LeftUnkeyed}
+}
+
+// refuses is why dir may not hold s, "" where it may: a keyed scope's is one
+// path element under Dir, a placed one's what its Refuses says.
+func (s memoryScope) refuses(dir string) executorkeep.LeftOutReason {
+	switch {
+	case dir == "" || !executorkeep.ValidHarnessPath(dir):
+		return executorkeep.LeftBadPath
+	case s.Key != nil:
+		if k := path.Base(dir); path.Dir(dir) != s.Dir || k == "." || k == ".." {
+			return executorkeep.LeftBadPath
+		}
+	case s.Refuses != nil:
+		return s.Refuses(dir)
+	}
+	return ""
+}
 
 // stored is where the set keeps s's files, under Root.
 func (s memoryScope) stored() string {
@@ -235,21 +334,21 @@ func (s memoryScope) stored() string {
 	return s.Dir
 }
 
-// inBox is where s's files lie in a box whose keyed scopes keys names, by
-// Dir, and false for a keyed scope keys names no directory for.
-func (s memoryScope) inBox(keys map[string]string) (string, bool) {
-	if s.Key == nil {
+// inBox is where s's files lie in a box whose placed scopes places names, by
+// Dir, and false for a placed scope places names no directory for.
+func (s memoryScope) inBox(places map[string]string) (string, bool) {
+	if !s.placed() {
 		return s.Dir, true
 	}
-	k, ok := keys[s.Dir]
-	return path.Join(s.Dir, k), ok && k != ""
+	d, ok := places[s.Dir]
+	return d, ok && d != ""
 }
 
-// toStored is the stored path of rel, a path in the box: a keyed scope's
-// key directory named by its token.
-func (row memoryStore) toStored(rel string, keys map[string]string) string {
+// toStored is the stored path of rel, a path in the box: a placed scope's
+// directory named by its stored one.
+func (row memoryStore) toStored(rel string, places map[string]string) string {
 	for _, s := range row.Scopes {
-		if box, ok := s.inBox(keys); ok && s.Key != nil && within(rel, box) {
+		if box, ok := s.inBox(places); ok && s.placed() && within(rel, box) {
 			return s.stored() + strings.TrimPrefix(rel, box)
 		}
 	}
@@ -257,11 +356,11 @@ func (row memoryStore) toStored(rel string, keys map[string]string) string {
 }
 
 // toBox is where the stored path rel lies in the box, and false for one in
-// a keyed scope keys names no directory for.
-func (row memoryStore) toBox(rel string, keys map[string]string) (string, bool) {
+// a placed scope places names no directory for.
+func (row memoryStore) toBox(rel string, places map[string]string) (string, bool) {
 	for _, s := range row.Scopes {
-		if s.Key != nil && within(rel, s.stored()) {
-			box, ok := s.inBox(keys)
+		if s.placed() && within(rel, s.stored()) {
+			box, ok := s.inBox(places)
 			return box + strings.TrimPrefix(rel, s.stored()), ok
 		}
 	}
@@ -278,16 +377,6 @@ func within(rel, dir string) bool { return dir == "" || rel == dir || strings.Ha
 func (p Paths) claudeMemoryDir() string {
 	return p.ClaudeConfigDir() + "/projects/" + claudeProjectDir + "/memory"
 }
-
-// claudeFlagAbove is why nothing but managed settings flips a switch the run's
-// `--settings` pins, Claude Code's flagSettings (2.1.330, read): its settings
-// merge user, project, local, flag and policy, the later winning, and its
-// environment applies flagSettings' `env` after the process's and every file's
-// but policy's (envAboveProjectSettings), so a checkout's .claude/settings.json
-// and settings.local.json lose to it. Policy, above it, is server-managed (the
-// login's organization), MDM or a managed-settings.json: never a checkout's.
-const claudeFlagAbove = "the run's --settings (flagSettings), after the user's, a checkout's project and local " +
-	"settings and their env; only policy settings (server-managed, MDM, managed-settings.json) are above"
 
 // qwenSystemAbove is why nothing flips a switch the run's settings pin: they
 // are Qwen Code's system tier (QWEN_CODE_SYSTEM_SETTINGS_PATH, [Paths.QwenSettings]).
@@ -334,37 +423,46 @@ var harnessMemory = map[string]memoryStore{
 			"~/.gemini/skills, which it loads but never writes its own skills to; ~/.gemini/AGENTS.md, " +
 			"GEMINI.md and the home's own, which the runner neither holds nor restores around a run; and the " +
 			"home's agent-definition places"},
-	ClaudeCodeName: {State: memoryOn, Name: "Claude Code", Root: Paths.claudeMemoryDir,
-		Scopes:  []memoryScope{{Dir: "", Kind: executorkeep.FileMemory}},
-		Formats: map[string]string{claudeMemoryIndex: executorkeep.ClaudeMemoryIndex.Name()},
-		// CLAUDE_CODE_DISABLE_AUTO_MEMORY=0 is forced on, outranking every
-		// setting, so autoMemoryEnabled is not set: the env outranks it (read
-		// from 2.1.330). Below 2.1.310, handed no pinned copy, memory stays off.
-		Pins: []memoryPin{
-			{Setting: "env.CLAUDE_CODE_DISABLE_AUTO_MEMORY", Value: "0", Layer: layerSettingsFile, Above: claudeFlagAbove},
-			{Setting: "env.CLAUDE_CODE_POST_TURN_MEMORY", Value: "", Layer: layerSettingsFile, Above: claudeFlagAbove},
-			{Setting: "env.CLAUDE_CODE_POST_TURN_MEMORY_CONFIG", Value: "", Layer: layerSettingsFile,
-				Above: claudeFlagAbove},
-			{Setting: "env.CLAUDE_CODE_POST_TURN_MEMORY_SYNC", Value: "", Layer: layerSettingsFile,
-				Above: claudeFlagAbove},
-			{Setting: "autoDreamEnabled", Value: "false", Layer: layerSettingsFile, Above: claudeFlagAbove},
-		},
-		// The consolidation pass (autoDream) and the post-turn pass are model
-		// calls on the server's default, whose spend no run's stream counts.
-		// The memory selector is too, and is left as a person's session has it
-		// (its Why).
-		Background: backgroundOff,
-		Loader:     "MEMORY.md, its first 200 lines or 25,000 characters; topic files on demand",
-		WebMarks:   []string{`"name":"WebFetch"`, `"name":"WebSearch"`},
-		Why: "read from the 2.1.330 linux-x64 binary (its passes need a login to run): the directory " +
-			"(<config>/projects/<project>/memory under CLAUDE_CONFIG_DIR and CLAUDE_CODE_PROJECT_DIR_NAME), the " +
-			"index's `- [Title](file.md)` lines, the loader's 200 lines and 25,000 characters, the env switch's " +
-			"forced_on and the dream setting (both also read in 2.1.310 and 2.1.322), the post-turn pass " +
-			"running only when CLAUDE_CODE_POST_TURN_MEMORY is set, no variable switching the dream pass, and " +
-			"the settings' precedence (claudeFlagAbove); and measured against a stand-in, the selector " +
-			"(selectRelevantMemories), which runs where Anthropic's flag tengu_moth_copse (off by default) " +
-			"or CLAUDE_MEMORY_STORES is set, neither pinned, and whose request the result's usage, per-model " +
-			"usage and cost leave out"},
+	ClaudeCodeName: {State: memoryOn, Name: "Claude Code", Root: func(p Paths) string { return p.Home },
+		Scopes: claudeMemoryScopes,
+		Formats: map[string]string{claudeAutoMemoryStored + "/" + claudeMemoryIndex: executorkeep.ClaudeMemoryIndex.Name(),
+			claudeUserAgentStored + "/*/" + claudeMemoryIndex:    executorkeep.ClaudeMemoryIndex.Name(),
+			claudeProjectAgentStored + "/*/" + claudeMemoryIndex: executorkeep.ClaudeMemoryIndex.Name(),
+			claudeLocalAgentStored + "/*/" + claudeMemoryIndex:   executorkeep.ClaudeMemoryIndex.Name()},
+		Reads:       &claudeMemoryReads,
+		Stated:      claudeStatedMemory,
+		StatedScope: claudeAutoMemoryStored,
+		Announces:   claudeAutoMemoryStored,
+		Unswitched: "on by 2.1.330's own default (autoMemoryEnabled true, CLAUDE_CODE_DISABLE_AUTO_MEMORY " +
+			"unset), the run's settings naming no switch, so a person's setting in the box's home, its " +
+			"policy or the start directory's .claude decides as it would in their own session (read, the " +
+			"binary; measured, TestAClaudeRunsMemoryIsSwitchedAsAPersonsSessionIs)",
+		// The selector's request; the dream and post-turn passes a box cannot
+		// run (the Why).
+		Background: backgroundUncounted,
+		MarkedBy: "claudeEvents.spendGap: a run whose script found, in its session's record, a file the " +
+			"selector picked reach the model or the selector's gate keep the index out (claudeMemorySelected)",
+		Loader: "the auto memory's MEMORY.md, its first 200 lines or 25,000 characters; topic files on demand; " +
+			"a subagent with a memory scope, its own directory's MEMORY.md (read)",
+		WebMarks: []string{`"name":"WebFetch"`, `"name":"WebSearch"`},
+		Why: "read from the 2.1.330 linux-x64 binary and measured against a stand-in: the directories (the " +
+			"auto memory at <config>/projects/<project>/memory under CLAUDE_CONFIG_DIR and " +
+			"CLAUDE_CODE_PROJECT_DIR_NAME, one per seat since a fresh launch holds no repository until " +
+			toolname.CodeCheckout + ", ADR-0093, moved by autoMemoryDirectory, CLAUDE_COWORK_MEMORY_PATH_OVERRIDE " +
+			"and CLAUDE_CODE_REMOTE_MEMORY_DIR as testdata/claudememorydir/measured.jsonl records; the agent " +
+			"memories under the configuration and start directories, read), the " +
+			"index's `- [Title](file.md)` lines and the loader's 200 lines and 25,000 characters. Three " +
+			"passes of its own: the selector (selectRelevantMemories), which runs where Anthropic's flag " +
+			"tengu_moth_copse or CLAUDE_MEMORY_STORES is set, a request no result, per-model usage, cost " +
+			"or session total counts; the dream pass (autoDream), which refuses every SDK entrypoint, and " +
+			"-p always runs as sdk-cli (measured: no request with its flag seeded); and the post-turn " +
+			"pass, which runs only with Anthropic's hosted memory server mounted, as only its hosted carrier " +
+			"(CLAUDE_CODE_REMOTE, which the wrapper unsets) mounts it: with CLAUDE_CODE_POST_TURN_MEMORY " +
+			"and its config set, a seat's own server named memory listing memory_write, with or without " +
+			"the hosted server's x-mcp-server-id, was connected and the pass still found no write tool " +
+			"(measured); an account's connectors are named claude.ai, never memory. Either of the last " +
+			"two runs by itself, unmarked, if a later release opens it, since the script reads a release " +
+			"past 2.1.330 as 2.1.330"},
 	CodexName: {State: memoryOff,
 		Pins: []memoryPin{{Setting: "features.memories", Value: "false", Layer: layerCLIFlag,
 			Above: "a `-c` on the app-server's command line (codexPosture), the session-flags layer " +
@@ -372,9 +470,11 @@ var harnessMemory = map[string]memoryStore{
 				".codex/config.toml (project, 25), which may turn the feature on; only the legacy " +
 				"managed_config.toml and its MDM form (40, 50) are above, the box image's and the device's, " +
 				"never a checkout's (read, config/src/config_layer_source.rs:80-97 at rust-v0.171.0; the key, " +
-				"features/src/lib.rs:1485)"}},
+				"features/src/lib.rs:1485)", Off: true}},
 		// The pipeline's two phases are model calls of their own.
 		Background: backgroundOff,
+		Off: "the store and its pipeline: memories/ is rebuilt by the pipeline from a database of rollouts and " +
+			"a .git baseline the box does not carry, so carried files alone would be overwritten or orphaned",
 		Why: "not carried: derived from an uncarried database. memories/ is regenerated by a background pipeline " +
 			"from a SQLite database of rollouts and a .git baseline, so the files alone would be overwritten " +
 			"or orphaned (read, codex-rs memories/README.md at rust-v0.171.0); features.memories and the " +
@@ -386,18 +486,64 @@ var harnessMemory = map[string]memoryStore{
 			"through the root agent's store_memory tool, and a programmatic session keeps it off unless " +
 			"--enable-memory is passed, which the box never passes (read, " +
 			"docs.github.com/en/copilot/concepts/agents/copilot-memory)"},
-	GrokName: {State: memoryOff,
-		Pins: []memoryPin{{Setting: "--no-memory", Value: "", Layer: layerCLIFlag,
-			Above: "the flag on the run's command line (grokScript) outranks GROK_MEMORY, every config layer " +
-				"and the remote managed setting below them (measured on 2.0.15); only a requirements.toml " +
-				"is above it, an organization's signed one or /etc/grok's, the box image's, never a " +
-				"checkout's, and an unsigned ~/.grok/requirements.toml for the one launch Grok then deletes " +
-				"it at, whose writes the run's stream marks (grokMemoryWritten)"}},
-		// Memory-v2's capture after every turn and its Dream.
-		Background: backgroundOff,
-		Why: "not carried: memory-v2 (~/.grok/memory-v2) is written only by its capture, a model request " +
-			"after every turn, and its Dream, which the session's count leaves out (measured on 2.0.15: 0 " +
-			"capture calls under --no-memory), so its store would cost spend no run is charged"},
+	GrokName: {State: memoryOn, Name: "Grok Build", Root: Paths.grokMemoryDir,
+		Scopes: []memoryScope{{Dir: "global", Kind: executorkeep.FileMemory},
+			{Dir: "workspaces", Kind: executorkeep.FileMemory, Key: grokWorkspaceKey}},
+		// The box home: Grok runs there (grokScript), outside any repository.
+		StartsIn: func(p Paths) string { return p.Home },
+		HomeOff:  grokTempCell,
+		// What Grok keeps beside each scope's topics/ and observations/_inbox/:
+		// the index it rebuilds from topics/ at every start, its database of
+		// capture jobs and sessions, its search index and the notes Dream archived.
+		Never: []string{".grok/memory-v2/*/MEMORY.md", ".grok/memory-v2/workspaces/*/MEMORY.md",
+			".grok/memory-v2/**/*.sqlite*", ".grok/memory-v2/*/archive", ".grok/memory-v2/workspaces/*/archive"},
+		// What capture writes: Grok loads topics/ (its MEMORY.md lists them)
+		// and never an observation, which the main request names as a place
+		// alone; a full set gives an observation's room to a topic.
+		Unloaded: []string{".grok/memory-v2/global/observations", ".grok/memory-v2/workspaces/*/observations"},
+		Pins: []memoryPin{
+			// Written only where the box's own settings set no memory key
+			// (grokMergeConfig), so a person's setting either way stands.
+			{Setting: "memory_v2.enabled", Value: "true", Layer: layerSettingsFile, Above: "the person's own, " +
+				"left standing: written only where neither the box's config.toml nor a managed_config.toml " +
+				"sets a memory key (grokMemoryUnset); above the file GROK_MEMORY, --no-memory, which no run " +
+				"passes, and a requirements.toml, each the seat's environment's, the box image's or the " +
+				"organization's, never a checkout's (a project .grok/config.toml sets no memory key); the " +
+				"remote managed setting below it (read, the 2.0.15 user guide's priority order; measured on " +
+				"2.0.15: the file's [memory_v2] or [memory] false keeps memory off, GROK_MEMORY=0 over its true)"},
+			// Capture waits for the turn's end, so without the flag a capture
+			// slower than the exit is cancelled and saves nothing (measured).
+			{Setting: "--memory-flush", Value: "", Layer: layerCLIFlag, Above: "the run's own command line " +
+				"(grokScript); no setting turns the wait off (read, the 2.0.15 user guide)"},
+		},
+		// Capture, after every turn, is counted: each attempt answered is a usage
+		// line of the daemon logs (measured); one cancelled or timed out is a
+		// request left unanswered, which the logs' reader marks. Dream was never
+		// seen to run, so its requests are not shown counted, and a run whose
+		// Dream started is marked cut.
+		Background: backgroundUncounted,
+		CountedBy:  "grokDaemonUsage: the run's daemon log lines, every capture attempt's among them",
+		MarkedBy: "grokEvents.spendGap: a run whose Dream claimed notes in a scope's database " +
+			"(grokMemoryWritten), Dream's requests never measured",
+		Loader: "each scope's MEMORY.md, the index of its topics' titles and paths Grok rebuilds at the " +
+			"session's start, up to 8 KiB a scope, once per session; a topic when the model reads it; no " +
+			"observation",
+		WebMarks: []string{`"toolName":"web_search"`},
+		Why: "measured on 2.0.15 in a home outside any repository against a stand-in " +
+			"(testdata/grok/2.0.15/memory/measured.txt): memory on by config.toml's [memory_v2] or [memory] " +
+			"enabled or GROK_MEMORY, the variable over the file and memory_v2 over memory, off with none; " +
+			"memory-v2 under ~/.grok, scopes global/ and workspaces/<key>/ " +
+			"(testdata/grok/2.0.15/key/measured.txt), each topics/*.md written by the model's own file tools, " +
+			"whose main request names both places and what goes in each, and observations/_inbox/*.md by " +
+			"capture, a record_observations request after every turn, one whose model wrote nothing too, " +
+			"whose every answered attempt the daemon logs as a usage line (4 requests, 4 lines), tried twice " +
+			"at 120 s each, and cancelled where the run exits or is interrupted before it answers unless " +
+			"--memory-flush waits; MEMORY.md rebuilt from topics/ at the start; no Dream in a session over " +
+			"120 notes 40 days old, nor from /dream as a headless prompt or [memory_v2] dream keys in " +
+			"config.toml, so whether the daemon logs count Dream is unmeasured and a run whose Dream started " +
+			"is marked cut; memory off where it starts at or under /tmp, /var/tmp or TMPDIR, a link into one " +
+			"too; its web tool's name; read, the database's tables (testdata/grok/2.0.15/memory/schema.sql), " +
+			"Auto-Dream's switch a remote key alone (the binary) and the index's 8 KiB (the user guide)"},
 	HermesName: {State: memoryOn, Name: "Hermes Agent", Root: Paths.HermesHome,
 		Scopes: []memoryScope{{Dir: "memories", Kind: executorkeep.FileMemory},
 			{Dir: hermesSkillsDir, Kind: executorkeep.FileSkill, Shared: true}},
@@ -494,12 +640,15 @@ var harnessMemory = map[string]memoryStore{
 		// Memory off where the box's key would end the session ([qwenMemoryFits]).
 		Pins: []memoryPin{
 			{Setting: "memory.enableManagedAutoMemory", Value: "true", Layer: layerSettingsFile, Above: qwenSystemAbove},
-			{Setting: "memory.enableManagedAutoDream", Value: "false", Layer: layerSettingsFile, Above: qwenSystemAbove},
+			{Setting: "memory.enableManagedAutoDream", Value: "false", Layer: layerSettingsFile,
+				Above: qwenSystemAbove, Off: true},
 		},
 		// Extraction and recall are model calls of their own, which its usage
 		// file counts with the turn's ([markTotal]); the dream stays off.
 		Background: backgroundCounted,
 		CountedBy:  "the run's line of ~/.qwen/usage_record.jsonl (qwenUsageBefore, markTotal)",
+		Off: "the dream: requests neither a session/update nor the usage file counts whole (measured on 0.28.4), " +
+			"kept off from before ADR-0211's amendment, which turns it on with the run's spend marked cut",
 		Loader: "each root's MEMORY.md, its first 200 lines of 150 characters or 25,000 in all, in its prompt at the " +
 			"session's start; a note's body as recall picks it",
 		WebMarks: []string{`"toolName":"web_fetch"`, `"toolName":"web_search"`},
@@ -535,50 +684,64 @@ func (row memoryStore) neverCarried(rel string) bool {
 	return false
 }
 
+// MemoryMember is a member of a seat's executor chain as its memory is kept:
+// its runner, and the directory its cell's boxes keep their homes at or under
+// ([sandbox.Manager.BoxHome]), "" where not known.
+type MemoryMember struct {
+	Runner string
+	Home   string
+}
+
 // MemoryNotes is the note the seat's prompt carries for its executor chain's
-// runners, in chain order: each carrying runner's Told, once, however often
+// members, in chain order: each carrying runner's Told, once, however often
 // the chain names it ([prompts.SeatMemory.Note]).
-func MemoryNotes(runners []string) string {
-	return memoryNotes(harnessMemory, runners)
+func MemoryNotes(members []MemoryMember) string {
+	return memoryNotes(harnessMemory, members)
 }
 
 // memoryNotes is [MemoryNotes] over rows.
-func memoryNotes(rows map[string]memoryStore, runners []string) string {
+func memoryNotes(rows map[string]memoryStore, members []MemoryMember) string {
 	var notes []string
 	seen := map[string]bool{}
-	for _, r := range runners {
-		row, ok := rows[r]
-		if !ok || seen[r] || row.State != memoryOn || row.Told == "" {
+	for _, m := range members {
+		row, ok := rows[m.Runner]
+		if !ok || seen[m.Runner] || !row.keptAt(m.Home) || row.Told == "" {
 			continue
 		}
-		seen[r] = true
+		seen[m.Runner] = true
 		notes = append(notes, row.Told)
 	}
 	return strings.Join(notes, "\n")
 }
 
 // MemoryKeepers is how the seat's executor chain keeps its memory: the Name
-// of each runner whose memory travels with the seat, in chain order and once
-// each, and whether another runner of the chain keeps none
+// of each member's runner whose memory travels with the seat in its cell, in
+// chain order and once each, and whether another member keeps none
 // ([prompts.SeatMemory]).
-func MemoryKeepers(runners []string) (keepers []string, unkept bool) {
-	return memoryKeepers(harnessMemory, runners)
+func MemoryKeepers(members []MemoryMember) (keepers []string, unkept bool) {
+	return memoryKeepers(harnessMemory, members)
 }
 
 // memoryKeepers is [MemoryKeepers] over rows.
-func memoryKeepers(rows map[string]memoryStore, runners []string) (keepers []string, unkept bool) {
+func memoryKeepers(rows map[string]memoryStore, members []MemoryMember) (keepers []string, unkept bool) {
 	seen := map[string]bool{}
-	for _, r := range runners {
-		row, ok := rows[r]
+	for _, m := range members {
+		row, ok := rows[m.Runner]
 		switch {
-		case !ok || row.State != memoryOn:
+		case !ok || !row.keptAt(m.Home):
 			unkept = true
-		case !seen[r]:
-			seen[r] = true
+		case !seen[m.Runner]:
+			seen[m.Runner] = true
 			keepers = append(keepers, row.Name)
 		}
 	}
 	return keepers, unkept
+}
+
+// keptAt reports whether the store is on in a box whose home lies at or under
+// home: on, and not kept off there by its harness ([memoryStore.HomeOff]).
+func (row memoryStore) keptAt(home string) bool {
+	return row.State == memoryOn && (row.HomeOff == nil || !row.HomeOff(home))
 }
 
 // globMatch reports whether glob, name by name, matches names whole: `**`
@@ -615,10 +778,17 @@ func CarriesMemory(runner string) bool {
 }
 
 // formatOf is the format a file of row is merged by, the whole file where
-// the row names none.
+// the row names none: a path of Formats, or one its names match as
+// [path.Match] has them, name by name.
 func (row memoryStore) formatOf(rel string) string {
 	if f, ok := row.Formats[rel]; ok {
 		return f
+	}
+	names := strings.Split(rel, "/")
+	for glob, f := range row.Formats {
+		if g := strings.Split(glob, "/"); len(g) == len(names) && globMatch(g, names) {
+			return f
+		}
 	}
 	return executorkeep.WholeFile.Name()
 }

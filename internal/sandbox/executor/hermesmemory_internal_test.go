@@ -990,7 +990,7 @@ func TestASharedScopeWhoseSetupIsUnknownIsLeftAlone(t *testing.T) {
 	if _, err := r.clearMemory(ctx, box, paths, req); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.restoreMemory(ctx, box, paths, req, setupState{}); err != nil {
+	if _, err := r.restoreMemory(ctx, box, paths, req, memoryCleared{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(home, "skills/placed/SKILL.md")); err != nil {

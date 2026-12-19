@@ -759,6 +759,74 @@ func TestTheFilesAHarnessLoadsTakeTheSetsRoomFirst(t *testing.T) {
 	}
 }
 
+// A FILE ITS HARNESS LOADS TAKES A FULL SET'S ROOM FROM THE OLDEST STORED FILE
+// IT NEVER LOADS, across turns: a topic evicts the oldest of two observations
+// kept by earlier turns, removed and named evicted, and the newer stays; an
+// observation never evicts, left out past the bound itself; a live skill
+// evicts an archived one the same way.
+//
+// Mutation, red: never evict (the topic is left out), evict the newest, let an
+// unloaded file evict, or leave the bit off the row.
+func TestALoadedFileEvictsTheOldestStoredUnloadedOne(t *testing.T) {
+	t.Parallel()
+	part := strings.Repeat("p", 900<<10)
+	unloaded := func(c executorkeep.FileChange) executorkeep.FileChange {
+		c.Unloaded = true
+		return c
+	}
+	for name, c := range map[string]struct {
+		earlier         []executorkeep.FileChange
+		loaded, another executorkeep.FileChange
+		evicted, kept   string
+	}{
+		"a topic, observations": {
+			earlier: []executorkeep.FileChange{
+				unloaded(memory("workspaces/crewlet-workspace/observations/_inbox/a.md", nil, some(part))),
+				unloaded(memory("global/observations/_inbox/b.md", nil, some(part)))},
+			loaded:  memory("workspaces/crewlet-workspace/topics/deploys.md", nil, some(part)),
+			another: unloaded(memory("global/observations/_inbox/c.md", nil, some(part))),
+			evicted: "workspaces/crewlet-workspace/observations/_inbox/a.md",
+			kept:    "global/observations/_inbox/b.md",
+		},
+		"a live skill, archived ones": {
+			earlier: []executorkeep.FileChange{unloaded(skill("skills/.archive/z/SKILL.md", part)),
+				unloaded(skill("skills/.archive/a/SKILL.md", part))},
+			loaded:  skill("skills/live/SKILL.md", part),
+			another: unloaded(skill("skills/.archive/b/SKILL.md", part)),
+			evicted: "skills/.archive/z/SKILL.md",
+			kept:    "skills/.archive/a/SKILL.md",
+		},
+	} {
+		n := newWriteNode(t, openExecutorLog(t), "node-a")
+		objects, _ := sessionStore(t, "k1")
+		w := harnessWriter(t, n, objects)
+		for _, f := range c.earlier {
+			applyTurn(t, w, turnOf(newTurnID(), f))
+		}
+		res := applyTurn(t, w, turnOf(newTurnID(), c.loaded))
+		want := []executorkeep.LeftOut{{Path: c.evicted, Why: executorkeep.LeftEvicted}}
+		if !slices.Equal(res.LeftOut.Files, want) {
+			t.Errorf("%s: the loaded file's apply left out %+v; want %+v", name, res.LeftOut.Files, want)
+		}
+		set := harnessSet(t, n)
+		if _, ok := fileIn(set, c.evicted); ok {
+			t.Errorf("%s: the set still holds the evicted %s", name, c.evicted)
+		}
+		for path, unloaded := range map[string]bool{c.loaded.Path: false, c.kept: true} {
+			if f, ok := fileIn(set, path); !ok || f.Unloaded != unloaded {
+				t.Errorf("%s: the set holds %s: %v, unloaded %v; want held, unloaded %v", name, path, ok,
+					f.Unloaded, unloaded)
+			}
+		}
+		res = applyTurn(t, w, turnOf(newTurnID(), c.another))
+		want = []executorkeep.LeftOut{{Path: c.another.Path, Why: executorkeep.LeftOverSet}}
+		if !slices.Equal(res.LeftOut.Files, want) {
+			t.Errorf("%s: an unloaded file's apply left out %+v; want %+v, evicting nothing", name,
+				res.LeftOut.Files, want)
+		}
+	}
+}
+
 // usageOf is Hermes's skill usage record naming each of names, as Hermes
 // writes it, each member padded by pad bytes.
 func usageOf(pad int, names ...string) string {

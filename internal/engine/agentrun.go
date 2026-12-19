@@ -1318,13 +1318,13 @@ func (l *agentLauncher) member(ctx context.Context, manager *sandbox.Manager,
 var _ runner.MemoryTeller = (*agentLauncher)(nil)
 
 // SeatMemory is [runner.MemoryTeller]: which harnesses of the seat's executor
-// chain keep its memory ([executor.MemoryKeepers]) and their notes
-// ([executor.MemoryNotes]), whichever a launch picks. None where the chain
+// chain keep its memory in their cells ([executor.MemoryKeepers]) and their
+// notes ([executor.MemoryNotes]), whichever a launch picks. None where the chain
 // cannot be walked, which the launch then refuses with its own reason.
 func (l *agentLauncher) SeatMemory(context.Context) prompts.SeatMemory {
-	runners := l.chainHarnesses()
-	keepers, unkept := executor.MemoryKeepers(runners)
-	return prompts.SeatMemory{Keepers: keepers, Unkept: unkept, Note: executor.MemoryNotes(runners)}
+	members := l.chainMemory()
+	keepers, unkept := executor.MemoryKeepers(members)
+	return prompts.SeatMemory{Keepers: keepers, Unkept: unkept, Note: executor.MemoryNotes(members)}
 }
 
 var _ runner.HoldAsker = (*agentLauncher)(nil)
@@ -1337,6 +1337,28 @@ func (l *agentLauncher) AsksHold(context.Context) bool {
 		asker, ok := r.(sandbox.HoldAsker)
 		return err == nil && ok && asker.AsksHold()
 	})
+}
+
+// chainMemory is each member of the seat's executor chain as its memory is
+// kept, in order: its harness and where its cell's boxes keep their homes
+// ([sandbox.Manager.BoxHome]); none where the chain cannot be walked.
+func (l *agentLauncher) chainMemory() []executor.MemoryMember {
+	manager := l.company.catalogue
+	if manager == nil {
+		return nil
+	}
+	members, err := executorRunners(l.company, l.seat, manager)
+	if err != nil {
+		return nil
+	}
+	out := make([]executor.MemoryMember, 0, len(members))
+	for _, m := range members {
+		if agent, ok := m.Provider.(*harness.Provider); ok {
+			out = append(out, executor.MemoryMember{Runner: agent.Harness(),
+				Home: manager.BoxHome(memberCell(l.company, manager, m.Key))})
+		}
+	}
+	return out
 }
 
 // chainHarnesses is the harness of each member of the seat's executor chain, in
