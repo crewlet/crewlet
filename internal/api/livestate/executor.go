@@ -92,6 +92,16 @@ func (s *LiveState) applySandbox(env Envelope, payload map[string]any) runEnd {
 		delete(s.executors, turnID)
 		return endHeld
 
+	case "executor_answered":
+		// AN ANSWER THE RUN CARRIES ON WITH: its question waits on nobody now,
+		// which a run held open shows at once rather than at the next reconcile,
+		// its status running throughout (ADR-0213). Only the question it answers.
+		held := s.executors[turnID]
+		if held != nil && str(payload, "outcome") == "resumed" && str(payload, "launch_id") == held.entry.LaunchID {
+			held.entry.QuestionWaits = false
+		}
+		return endUnheld
+
 	case "executor_launched":
 		s.executors[turnID] = &heldExecutor{seen: s.clock(), entry: ExecutorEntry{
 			TurnID:      turnID,

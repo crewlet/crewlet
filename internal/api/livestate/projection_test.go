@@ -256,7 +256,8 @@ func TestAClarificationFlipsARunToAwaitingAPerson(t *testing.T) {
 // all the same: the run is paused once its record says it parked, which no
 // second announcement says (ADR-0213).
 //
-// Mutation: flip a held put to awaiting, or leave its question not waiting.
+// Mutation: flip a held put to awaiting, or leave its question not waiting;
+// leave it waiting once answered.
 func TestAQuestionPutWhileHeldLeavesTheRunRunning(t *testing.T) {
 	t.Parallel()
 	s := sandboxState(t)
@@ -268,6 +269,19 @@ func TestAQuestionPutWhileHeldLeavesTheRunRunning(t *testing.T) {
 	if len(runs) != 1 || runs[0].Status != livestate.ExecutorRunning || runs[0].PausedAt != "" ||
 		!runs[0].QuestionWaits || runs[0].Question != "which branch?" {
 		t.Fatalf("runs = %+v, want it running with its question waiting", runs)
+	}
+	// ANSWERED AND CARRYING ON: its question waits on nobody at once; an answer
+	// to another of its questions moves nothing.
+	launch := runs[0].LaunchID
+	s.Apply(env("executor_answered", map[string]any{
+		"turn_id": "tn-1", "launch_id": "another-job", "outcome": "resumed",
+	}))
+	if runs := s.ActiveExecutors(); !runs[0].QuestionWaits {
+		t.Errorf("an answer to another question cleared the wait: %+v", runs[0])
+	}
+	s.Apply(env("executor_answered", map[string]any{"turn_id": "tn-1", "launch_id": launch, "outcome": "resumed"}))
+	if runs := s.ActiveExecutors(); runs[0].QuestionWaits || runs[0].Status != livestate.ExecutorRunning {
+		t.Errorf("answered: %+v, want it running with nothing waiting", runs[0])
 	}
 	rec := executorRecord("tn-1", "Coder", livestate.ExecutorAwaiting, fixtureNow)
 	rec.Entry.QuestionWaits, rec.Entry.Question = true, "which branch?"
