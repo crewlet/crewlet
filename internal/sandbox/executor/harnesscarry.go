@@ -1049,7 +1049,7 @@ func (r *Runner) placeMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 	if !slices.ContainsFunc(row.Scopes, memoryScope.placed) {
 		return memoryPlacing{}, nil
 	}
-	switches, err := harnessSwitches(r.harness.Output(paths), r.harness.Pins(ctx, sandbox.RunRequest{}, paths))
+	switches, err := unrequestedSwitches(ctx, r.harness, paths)
 	if err != nil {
 		return memoryPlacing{}, err
 	}
@@ -1193,8 +1193,7 @@ func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 		return sandbox.MemoryTake{}, nil // nothing was restored, so nothing is the seat's to take
 	}
 	places, left := row.recordedPlaces(rec.Places, rec.Left)
-	unbased, err := row.heldToStated(ctx, box, paths, rec, places, left, &take.LeftOut)
-	if err != nil {
+	if err = row.heldToStated(ctx, box, paths, rec, places, left, &take.LeftOut); err != nil {
 		return sandbox.MemoryTake{}, err
 	}
 	setup := setupState{Files: rec.Setup, Lost: map[string]bool{}}
@@ -1288,7 +1287,6 @@ func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 		content = redact.Secrets(scrubber.apply(content))
 		base, had := rec.Base[p]
 		scope, _ := row.scopeOf(paths, p)
-		had = had && !unbased[scope.Dir]
 		digest := executorkeep.FileDigest(content)
 		if had && base.Digest == digest && base.Executable == read.executable[p] {
 			continue
@@ -1331,7 +1329,7 @@ func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 	listed := read.listed()
 	for _, p := range slices.Sorted(maps.Keys(rec.Base)) {
 		scope, _ := row.scopeOf(paths, p)
-		if listed[p] || skipped[scope.stored()] || unbased[scope.Dir] {
+		if listed[p] || skipped[scope.stored()] {
 			continue
 		}
 		base := rec.Base[p]
@@ -1342,55 +1340,51 @@ func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 }
 
 // heldToStated holds the launch's place of row's stated scope to where its
-// harness said it kept it ([memoryStore.Stated]), in places and left,
-// naming the scope in out where they differ: elsewhere under the home, where
-// the scope may lie, it is taken there ([executorkeep.LeftPlacedElsewhere]),
-// with no base, so what the run wrote is taken and nothing is read as
-// deleted; elsewhere, it is left out for why it may not lie there. Where the
+// harness said it kept it ([memoryStore.Stated]), in places and left. Where
+// they differ the scope is left out, its stored copy standing and nothing of
+// the box's taken: elsewhere under the home [executorkeep.LeftPlacedElsewhere],
+// since a directory no launch restored or cleared holds no base to diff, and a
+// take without one would carry back what a person deleted and overwrite what
+// another box saved since; elsewhere, for why it may not lie there. Where the
 // harness said nothing a take reads, the scope is taken where the launch
-// placed it and named unchecked ([executorkeep.LeftPlaceUnchecked]). It answers
-// the scopes, by Dir, taken with no base.
+// placed it and named unchecked ([executorkeep.LeftPlaceUnchecked]).
 func (row memoryStore) heldToStated(ctx context.Context, box sandbox.Sandbox, paths Paths, rec memoryLaunch,
-	places map[string]string, left map[string]executorkeep.LeftOutReason, out *executorkeep.LeftOuts) (
-	map[string]bool, error) {
+	places map[string]string, left map[string]executorkeep.LeftOutReason, out *executorkeep.LeftOuts) error {
 	at := slices.IndexFunc(row.Scopes, func(s memoryScope) bool { return s.Dir == row.StatedScope })
 	if row.Stated == nil || at < 0 {
-		return nil, nil
+		return nil
 	}
 	sc := row.Scopes[at]
 	stated, checked, err := row.Stated(ctx, box, paths)
 	switch {
 	case err != nil:
-		return nil, err
+		return err
 	case !checked:
 		if _, ok := places[sc.Dir]; ok {
 			out.Add(sc.stored(), executorkeep.LeftPlaceUnchecked)
 		}
-		return nil, nil
+		return nil
 	case stated == "":
-		return nil, nil // the harness kept no such memory: nothing it wrote is elsewhere
+		return nil // the harness kept no such memory: nothing it wrote is elsewhere
 	}
 	if rest, ok := strings.CutPrefix(stated, "~/"); ok {
 		stated = path.Join(cmp.Or(rec.Home, paths.Home), rest)
 	}
 	if stated = path.Clean(stated); stated == path.Clean(rec.Dirs[sc.Dir]) {
-		return nil, nil
+		return nil
 	}
 	delete(places, sc.Dir)
 	left[sc.Dir] = executorkeep.LeftOutsideHome
 	if stated == paths.Home {
 		left[sc.Dir] = executorkeep.LeftHoldsHarnessFiles
 	}
-	if rel, under := homeRelative(paths.Home, stated); under {
-		places[sc.Dir] = rel
-		delete(left, sc.Dir)
-		row.settle(places, left)
+	if rel, under := homeRelative(paths.Home, stated); under && stated != paths.Home {
+		left[sc.Dir] = executorkeep.LeftPlacedElsewhere
+		if why := sc.refuses(rel); why != "" {
+			left[sc.Dir] = why
+		}
 	}
-	if _, ok := places[sc.Dir]; !ok {
-		return nil, nil
-	}
-	out.Add(sc.stored(), executorkeep.LeftPlacedElsewhere)
-	return map[string]bool{sc.Dir: true}, nil
+	return nil
 }
 
 // streamShows reports whether the run's stream at stream holds any of marks.

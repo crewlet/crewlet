@@ -954,6 +954,7 @@ func TestAClaudeRunWhoseMemorySelectorRanIsMarked(t *testing.T) {
 		release          string
 		index, topic     bool
 		moved            bool
+		said             string // where the stream's init line says the memory is: "moved", "default" or none
 		before, run, sub func(p executor.Paths) string
 		later            func(p executor.Paths) string
 		how              string
@@ -1006,6 +1007,10 @@ func TestAClaudeRunWhoseMemorySelectorRanIsMarked(t *testing.T) {
 			want: true},
 		"the index loaded where the launch moved it": {moved: true, index: true, topic: true,
 			run: lines(inMoved(now), asked)},
+		"the index left out where the launch and the harness put it": {moved: true, said: "moved", index: true,
+			topic: true, run: lines(asked), want: true},
+		"the index loaded where the harness said, not where the launch named": {moved: true, said: "default",
+			index: true, topic: true, run: lines(in(now), asked)},
 	}
 	for _, sh := range selectorShells(t) {
 		t.Run(sh.name, func(t *testing.T) {
@@ -1036,6 +1041,11 @@ func TestAClaudeRunWhoseMemorySelectorRanIsMarked(t *testing.T) {
 				written := func(p executor.Paths) map[string]string {
 					got := map[string]string{}
 					at := endedRows[executor.ClaudeCodeName].in(p)
+					if dir := map[string]string{"moved": filepath.Dir(moved(p)),
+						"default": filepath.Dir(p.ClaudeMemoryIndex())}[c.said]; dir != "" {
+						got[p.Stream()] = `{"type":"system","subtype":"init","cwd":"/w","memory_paths":{"auto":"` + dir +
+							`/"}}` + "\n"
+					}
 					if c.run != nil {
 						got[at[0]] = c.run(p)
 					}

@@ -28,6 +28,7 @@ type claudeMemoryCase struct {
 	Unset   []string          `json:"unset"`
 	Files   map[string]string `json:"files"`
 	Auto    *string           `json:"auto"`
+	Agent   []string          `json:"agent_dirs"`
 }
 
 // facts is c as a launch reads it, under the run's pins.
@@ -73,20 +74,23 @@ func claudeMemoryCases(t *testing.T) []claudeMemoryCase {
 	return out
 }
 
-// CLAUDE CODE'S AUTO MEMORY IS PLACED WHERE ITS OWN INIT LINE SAID, in every
-// measured case: the absolute override; then the first source setting
-// autoMemoryDirectory (local, project, home), a null or another type passed
-// over and an invalid string deciding the default; the default under the
-// remote or configuration directory, keyed by the start's checkout or itself,
-// or named by the pinned project name; and the home settings' `env` moving
-// the override and the remote directory, never the start directory's.
+// CLAUDE CODE'S MEMORY IS PLACED WHERE IT SAID IT WAS, in every measured case:
+// the auto memory where its init line said (the absolute override; the first
+// source setting autoMemoryDirectory, managed (a later drop-in first), local,
+// project, home, a null or another type passed over and an invalid string
+// deciding the default; the default under the remote or configuration
+// directory, keyed or named by the pinned name; `env` from the managed and home
+// settings only), and each agent memory where a subagent was told it is.
 //
-// Mutations, each red: the settings before the override; another source
-// order; past an invalid value, or stopping at a null; `~/` in the override;
-// keying past the checkout; the pinned name under the remote directory; a
-// refused name; the start directory's `env`; no hash cut.
-func TestClaudesAutoMemoryIsWhereEveryMeasuredCaseSaidItWas(t *testing.T) {
+// Mutations, each red: reorder the override or the sources or the drop-ins;
+// pass an invalid value or stop at a null; `~/` in the override; key past the
+// checkout; the pinned name under the remote; a refused name; the start's
+// `env`; no hash cut; the local agent memory under the start with a remote.
+func TestClaudesMemoryIsWhereEveryMeasuredCaseSaidItWas(t *testing.T) {
 	t.Parallel()
+	agents := map[string]string{"agent_user": claudeUserAgentStored, "agent_project": claudeProjectAgentStored,
+		"agent_local": claudeLocalAgentStored}
+	placedAgents := 0
 	for _, c := range claudeMemoryCases(t) {
 		if c.Auto == nil {
 			continue // memory off: no directory to place
@@ -98,6 +102,25 @@ func TestClaudesAutoMemoryIsWhereEveryMeasuredCaseSaidItWas(t *testing.T) {
 		if got := claudeAutoMemoryDir(c.facts()); got != want {
 			t.Errorf("%s (%s): placed at %s, Claude Code said %s", c.Case, c.Release, got, want)
 		}
+		for _, told := range c.Agent {
+			scope := ""
+			for prefix, dir := range agents {
+				if strings.HasPrefix(c.Case, prefix) {
+					scope = dir
+				}
+			}
+			at := slices.IndexFunc(claudeMemoryScopes, func(s memoryScope) bool { return s.Dir == scope })
+			if at < 0 {
+				t.Fatalf("%s: no agent scope for the case", c.Case)
+			}
+			placedAgents++
+			if got, want := claudeMemoryScopes[at].Place(c.facts()).Abs, path.Dir(strings.TrimSuffix(told, "/")); got != want {
+				t.Errorf("%s: agent memory placed at %s, its subagent was told %s", c.Case, got, want)
+			}
+		}
+	}
+	if placedAgents < 3 {
+		t.Errorf("held %d agent memories to a measured place", placedAgents)
 	}
 }
 
@@ -145,6 +168,31 @@ func TestAClaudeMemoryDirectoryAroundTheHarnessesOwnFilesIsNeverCarried(t *testi
 		if got := places[claudeAutoMemoryStored]; got != c.place || left[claudeAutoMemoryStored] != c.left {
 			t.Errorf("auto memory at %s: placed %q, left %q; want %q, %q", c.dir, got,
 				left[claudeAutoMemoryStored], c.place, c.left)
+		}
+	}
+}
+
+// EVERY DIRECTORY HOLDING ONE OF CLAUDE CODE'S OWN FILES IS REFUSED, the home
+// and each directory above the file: a scope there would carry the file as
+// the seat's memory, and its clear would empty it. claudeRefuses checks only
+// that a directory is or lies in a file, so this holds for a listed file that
+// lies in .claude or in the home itself, and no other.
+//
+// Mutation: list a file under another directory of the home; red.
+func TestEveryDirectoryHoldingAClaudeHarnessFileIsRefused(t *testing.T) {
+	t.Parallel()
+	for _, f := range claudeHarnessFiles {
+		for dir := path.Dir(f); ; dir = path.Dir(dir) {
+			at := dir
+			if at == "." {
+				at = "" // the home
+			}
+			if claudeRefuses(at) == "" {
+				t.Errorf("a memory directory at %q holds %s and is not refused", at, f)
+			}
+			if dir == "." {
+				break
+			}
 		}
 	}
 }
@@ -325,14 +373,16 @@ func TestAClaudeMemoryMovedBetweenLaunchesIsEmptiedWhereItWas(t *testing.T) {
 }
 
 // A CLAUDE CODE TAKE HOLDS ITS PLACE TO WHERE THE HARNESS SAID IT KEPT ITS
-// MEMORY, its stream's init line: elsewhere under the home, what the run wrote
-// there is taken with no base, so nothing reads as deleted, and the scope is
-// named placed elsewhere; outside the home, nothing of it is taken; a line
-// naming no memory (memory off) names nothing; no line names the scope
-// unchecked and takes it where the launch placed it.
+// MEMORY, its stream's init line: elsewhere, the scope is left out, the stored
+// copy standing (placed elsewhere under the home, outside the home beyond it),
+// and a second take of the box leaves it out again: a directory no launch
+// restored holds no base, so a take there would bring back what a person
+// deleted and overwrite what another box saved since. A line naming no memory
+// (memory off) names nothing; no line names the scope unchecked and takes it
+// where the launch placed it.
 //
-// Mutations, each red: skip the check; take a moved scope against its bases;
-// read the moved scope's deletions; name an unchecked take nothing.
+// Mutations, each red: skip the check; take a moved scope; name an unchecked
+// take nothing.
 func TestAClaudeTakeHoldsItsPlaceToWhereTheHarnessSaidItKeptIt(t *testing.T) {
 	t.Parallel()
 	mem := &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{{Path: cm + "a.md", Content: "a\n"},
@@ -343,8 +393,7 @@ func TestAClaudeTakeHoldsItsPlaceToWhereTheHarnessSaidItKeptIt(t *testing.T) {
 		left         executorkeep.LeftOutReason
 		changes      []string // each change's path, and "-" before a removal's
 	}{
-		{name: "moved under the home", stream: init("~/moved/"), left: executorkeep.LeftPlacedElsewhere,
-			changes: []string{cm + "a.md", cm + "n.md"}},
+		{name: "moved under the home", stream: init("~/moved/"), left: executorkeep.LeftPlacedElsewhere},
 		{name: "moved outside the home", stream: init("/srv/memory/"), left: executorkeep.LeftOutsideHome},
 		{name: "where the launch placed it", stream: init("~/.claude/projects/crewlet/memory/"),
 			changes: []string{"-" + cm + "b.md"}},
@@ -360,30 +409,30 @@ func TestAClaudeTakeHoldsItsPlaceToWhereTheHarnessSaidItKeptIt(t *testing.T) {
 			if err := os.Remove(filepath.Join(dir, "b.md")); err != nil {
 				t.Fatal(err)
 			}
-			put(t, paths.Home, "moved/a.md", "a, moved\n")
+			put(t, paths.Home, "moved/a.md", "a, as another box had it\n")
+			put(t, paths.Home, "moved/b.md", "b, which a person deleted\n")
 			put(t, paths.Home, "moved/n.md", "new\n")
 			if err := box.WriteFile(t.Context(), paths.Stream(), []byte(c.stream)); err != nil {
 				t.Fatal(err)
 			}
-			take, err := r.TakeMemory(t.Context(), box, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var got []string
-			for _, ch := range take.Changes {
-				switch {
-				case ch.Removed():
-					got = append(got, "-"+ch.Path)
-				case c.left == executorkeep.LeftPlacedElsewhere && ch.Base != nil:
-					t.Errorf("%s came back against a base the moved scope never had", ch.Path)
-					fallthrough
-				default:
-					got = append(got, ch.Path)
+			for _, round := range []string{"first", "second"} {
+				take, err := r.TakeMemory(t.Context(), box, nil)
+				if err != nil {
+					t.Fatal(err)
 				}
-			}
-			slices.Sort(got)
-			if !slices.Equal(got, c.changes) || leftByPath(take)[claudeAutoMemoryStored] != c.left {
-				t.Errorf("took %v, left %v; want %v and the scope %q", got, take.LeftOut, c.changes, c.left)
+				var got []string
+				for _, ch := range take.Changes {
+					if ch.Removed() {
+						got = append(got, "-"+ch.Path)
+					} else {
+						got = append(got, ch.Path)
+					}
+				}
+				slices.Sort(got)
+				if !slices.Equal(got, c.changes) || leftByPath(take)[claudeAutoMemoryStored] != c.left {
+					t.Errorf("%s take: took %v, left %v; want %v and the scope %q", round, got, take.LeftOut,
+						c.changes, c.left)
+				}
 			}
 		})
 	}

@@ -22,7 +22,8 @@ import (
 // measured, testdata/claudememorydir/measured.jsonl): the auto memory, moved by
 // autoMemoryDirectory or CLAUDE_COWORK_MEMORY_PATH_OVERRIDE; the user's agent
 // memory, under CLAUDE_CODE_REMOTE_MEMORY_DIR where set; and the start
-// directory's project and local agent memory. Each is stored at the directory
+// directory's project and local agent memory, the local one under the remote
+// directory where set. Each is stored at the directory
 // a box holds it in by default, so a seat's memory follows it into a box that
 // places it anywhere else.
 const (
@@ -97,8 +98,8 @@ func claudeManagedFiles(f memoryFacts) [][]byte {
 // by: the launch's, with the `env` of the home's settings and then the managed
 // ones over it for the two variables a settings `env` moves. Measured: the
 // start directory's files move nothing by `env`, nor does any file move
-// CLAUDE_CODE_PROJECT_DIR_NAME; the managed files' order is read, the box
-// that measured it holding no writable /etc.
+// CLAUDE_CODE_PROJECT_DIR_NAME; the managed files' `env` is over the home's,
+// and a later drop-in's over an earlier one's.
 func claudeMemoryEnv(f memoryFacts) map[string]string {
 	set := settingsEnv(map[string]string{},
 		append([][]byte{f.Settings[f.Paths.ClaudeConfigDir()+"/settings.json"]}, claudeManagedFiles(f)...)...)
@@ -231,17 +232,19 @@ func claudeProjectKey(dir string) string {
 var claudeHarnessDirs = []string{".claude", ".claude/projects", ".claude/projects/" + claudeProjectDir}
 
 // claudeHarnessFiles are the paths under the box's home a Claude Code memory
-// directory may neither be, hold nor lie in, since its clear empties it: the
-// state and credentials, the home's settings, instructions and the config
-// the seat carries apart (hooks, plugins, agents, commands, output styles and
-// skills), and the executor's own directory.
+// directory may neither be nor lie in, since its clear empties it: the state
+// and credentials, the home's settings, instructions and the config the seat
+// carries apart (hooks, plugins, agents, commands, output styles and skills),
+// and the executor's own directory. Each lies in .claude or in the home
+// itself, so a directory holding one holds .claude or is the home, both
+// refused already (TestEveryDirectoryHoldingAClaudeHarnessFileIsRefused).
 var claudeHarnessFiles = []string{".claude.json", ".claude/.credentials.json", ".claude/settings.json",
 	".claude/settings.local.json", ".claude/CLAUDE.md", ".claude/hooks", ".claude/plugins", ".claude/agents",
 	".claude/commands", ".claude/output-styles", ".claude/skills", workDirName}
 
 // claudeRefuses is why dir, under the box's home, may not hold a scope of
-// Claude Code's memory: it is or holds one of the harness's own directories
-// or files, or lies in one of its files ([executorkeep.LeftHoldsHarnessFiles]),
+// Claude Code's memory: it is or holds one of the harness's own directories,
+// or is or lies in one of its files ([executorkeep.LeftHoldsHarnessFiles]),
 // or holds the workspace and so its checkouts ([executorkeep.LeftInCheckout]).
 // One lying in a checkout is found so where it is listed ([memoryInCheckout]).
 func claudeRefuses(dir string) executorkeep.LeftOutReason {
@@ -251,7 +254,7 @@ func claudeRefuses(dir string) executorkeep.LeftOutReason {
 		}
 	}
 	for _, f := range claudeHarnessFiles {
-		if within(f, dir) || within(dir, f) {
+		if within(dir, f) {
 			return executorkeep.LeftHoldsHarnessFiles
 		}
 	}
@@ -295,10 +298,11 @@ var claudeMemoryScopes = []memoryScope{
 		Place: func(f memoryFacts) memoryPlace { return claudePlace(f, path.Join(f.Realpath, ".claude/agent-memory")) }},
 	{Dir: claudeLocalAgentStored, Kind: executorkeep.FileMemory, Refuses: claudeRefuses,
 		Place: func(f memoryFacts) memoryPlace {
-			// UNDER THE REMOTE DIRECTORY, keyed by a project root this build
-			// has not read, where CLAUDE_CODE_REMOTE_MEMORY_DIR is set.
-			if claudeMemoryEnv(f)[claudeRemoteMemory] != "" {
-				return memoryPlace{Left: executorkeep.LeftUnkeyed}
+			// Under the remote directory where one is set, keyed as the auto
+			// memory's default there is (measured).
+			if remote := claudeMemoryEnv(f)[claudeRemoteMemory]; remote != "" {
+				key := claudeProjectKey(cmp.Or(f.GitRoot, f.Realpath))
+				return claudePlace(f, path.Join(remote, "projects", key, "agent-memory-local"))
 			}
 			return claudePlace(f, path.Join(f.Realpath, ".claude/agent-memory-local"))
 		}},

@@ -428,9 +428,9 @@ const (
 	// LeftPlacedElsewhere is a memory directory its harness said it kept
 	// elsewhere than its launch placed it, by a setting the box could not read
 	// (a device's or an account's managed settings) or a release past the one
-	// read: what the run wrote there is taken, but no file is read as deleted,
-	// and the next launch restores where this one did, which the harness may
-	// not read.
+	// read. It is not carried until its place is: no launch restored or
+	// cleared it, so a take there has no base to diff against and would bring
+	// back what a person deleted. The stored copy stands.
 	LeftPlacedElsewhere LeftOutReason = "placed_elsewhere"
 
 	// LeftPlaceUnchecked is a memory directory its harness did not say where

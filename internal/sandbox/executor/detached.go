@@ -1154,17 +1154,23 @@ func harnessSwitches(out Output, pins []Pinned) (string, error) {
 }
 
 // releaseAsk is h's version command (version) run in a box as h's launch runs
-// h: under [harnessSwitches] of h's [Harness.Output] and its pins for a request
-// naming nothing, since a read of the release precedes any run and no pin a
-// request moves picks the release (package doc, "A box's release is pinned").
-// A subshell, so the switches end with the read and a script that goes on
-// sees its own environment.
+// h, under [unrequestedSwitches]: a read of the release precedes any run and
+// no pin a request moves picks the release (package doc, "A box's release is
+// pinned"). A subshell, so the switches end with the read and a script that
+// goes on sees its own environment.
 func releaseAsk(ctx context.Context, h Harness, paths Paths, version string) (string, error) {
-	switches, err := harnessSwitches(h.Output(paths), h.Pins(ctx, sandbox.RunRequest{}, paths))
+	switches, err := unrequestedSwitches(ctx, h, paths)
 	if err != nil {
 		return "", fmt.Errorf("executor: asking the box's %s for its release: %w", h.Name(), err)
 	}
 	return "(" + switches + "exec " + version + " < /dev/null)", nil
+}
+
+// unrequestedSwitches are the [harnessSwitches] h's launch sets whatever its
+// request: of h's [Harness.Output] and its pins for a request naming nothing,
+// for a read of the box as h will start in it, before any run.
+func unrequestedSwitches(ctx context.Context, h Harness, paths Paths) (string, error) {
+	return harnessSwitches(h.Output(paths), h.Pins(ctx, sandbox.RunRequest{}, paths))
 }
 
 // finalSystem appends the report instruction, addressed at this box, to the

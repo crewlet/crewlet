@@ -27,9 +27,9 @@ export const LEFT_OUT_WHY: Record<HarnessLeftOutWhy, string> = {
   evicted: "the oldest of the files its harness never loads, dropped for one it loads",
   outside_home: "a setting keeps it outside the box's home, which the seat's memory does not hold",
   holds_harness_files:
-    "a setting put it at or around the harness's own files, which the seat does not carry",
+    "a setting put it at or around the harness's own files or another directory the seat carries",
   placed_elsewhere:
-    "its harness kept it elsewhere than the box placed it: what it wrote is kept, nothing it deleted, and its next run may not find it",
+    "its harness kept it elsewhere than the box placed it, so it is not carried until its place is",
   place_unchecked:
     "its harness did not say where it kept it, so it was taken where the box placed it",
 };

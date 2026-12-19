@@ -443,14 +443,14 @@ var harnessMemory = map[string]memoryStore{
 		MarkedBy: "claudeEvents.spendGap: a run whose script found, in its session's record, a file the " +
 			"selector picked reach the model or the selector's gate keep the index out (claudeMemorySelected)",
 		Loader: "the auto memory's MEMORY.md, its first 200 lines or 25,000 characters; topic files on demand; " +
-			"a subagent with a memory scope, its own directory's MEMORY.md (read)",
+			"a subagent with a memory scope, its own directory's MEMORY.md (read; measured, its directory)",
 		WebMarks: []string{`"name":"WebFetch"`, `"name":"WebSearch"`},
 		Why: "read from the 2.1.330 linux-x64 binary and measured against a stand-in: the directories (the " +
 			"auto memory at <config>/projects/<project>/memory under CLAUDE_CONFIG_DIR and " +
 			"CLAUDE_CODE_PROJECT_DIR_NAME, one per seat since a fresh launch holds no repository until " +
 			toolname.CodeCheckout + ", ADR-0093, moved by autoMemoryDirectory, CLAUDE_COWORK_MEMORY_PATH_OVERRIDE " +
 			"and CLAUDE_CODE_REMOTE_MEMORY_DIR as testdata/claudememorydir/measured.jsonl records; the agent " +
-			"memories under the configuration and start directories, read), the " +
+			"memories under the configuration, remote and start directories, measured the same way), the " +
 			"index's `- [Title](file.md)` lines and the loader's 200 lines and 25,000 characters. Three " +
 			"passes of its own: the selector (selectRelevantMemories), which runs where Anthropic's flag " +
 			"tengu_moth_copse or CLAUDE_MEMORY_STORES is set, a request no result, per-model usage, cost " +
