@@ -4957,9 +4957,10 @@ var errAskAway = errors.New("sandbox: the ending's next step is made off this fr
 // finishEnding does what a decided ending ([PendingRun.Ending]) still has to do,
 // in a fixed order, deleting the record last: let a held reply go, publish owed
 // copies, end and read a stopped or lost job before its box goes (a lost one's
-// served notes settled, then the row read again), reclaim the box, announce, hand
-// a loss to the engine or close a stopped turn, publish unreported notes, record
-// the turn's end on the executor log, delete. Waits not the frame's own run only
+// served notes settled, then the row read again), reclaim the box, announce (and
+// say a question a collection withdrew withdrawn, a refused publish holding the
+// ending), hand a loss to the engine or close a stopped turn, publish unreported
+// notes, record the turn's end on the executor log, delete. Waits not the frame's own run only
 // on the ending's retry (mayAsk); elsewhere it is handed over ([errAskAway]).
 // Every step is harmless repeated, so a crash resumes where it stopped; a refused
 // delete ([ErrHandBackOwed], [ErrAnswerOwed], [ErrEndOwed]) reruns the steps. See
