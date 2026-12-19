@@ -280,8 +280,9 @@ func (w *runWaits) forget(run sandbox.PendingRun) {
 }
 
 // waitedOf is how the run run waits for left its seat's slots, and false
-// where it still holds one: target is its row where found. One whose ending
-// is decided has ended, read off the end its row owes; one parked has parked;
+// where it still holds one: target is its row where found. One finishing has
+// ended, its end on the executor log (ADR-0214); one whose ending is decided
+// has ended, read off the end its row owes; one parked has parked;
 // one whose row is gone has ended as the executor log says, or is gone with
 // nothing said. Its report is told only for a run of the waiting run's
 // requester ([sandbox.RunWait.SameRequester]).
@@ -300,6 +301,14 @@ func (e *Engine) waitedOf(ctx context.Context, run, target sandbox.PendingRun, f
 		return out, true
 	}
 	switch {
+	case target.Status == sandbox.StatusFinishing:
+		// ITS TURN IS OVER, its harness's own passes after it still running in
+		// the box (ADR-0214): ended, as the executor log says where it can be
+		// read, its outcome unsaid where not.
+		out.Left = types.RunLeftEnded
+		if ending, ok := e.loggedEnd(ctx, wait.Seat, wait.Turn); ok {
+			out.Outcome, out.Report = string(ending.Outcome), waitReport(wait, ending)
+		}
 	case target.Ending != nil:
 		var ending executorkeep.Ending
 		if len(target.OwedEnd) == 0 || json.Unmarshal(target.OwedEnd, &ending) != nil {

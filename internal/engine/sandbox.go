@@ -786,7 +786,7 @@ func secondsPtr(v *float64) *time.Duration {
 // the seat's window as turning a round away for a charge nobody was deciding.
 //
 // The run is counted in the windows of COLLECTION on the company's clock. Once
-// per launch ([sandbox.PendingRun.Charged]) and a charge that reached the
+// per launch ([sandbox.PendingRun.Charge]) and a charge that reached the
 // company but not the seat ([coord.SeatUncountedError]) are the coordinator's.
 type sandboxAccountant struct {
 	budgets postCharger
