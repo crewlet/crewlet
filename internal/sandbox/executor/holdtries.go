@@ -45,6 +45,12 @@ func (p Paths) holdFiles() []string {
 		p.HoldBeat(), p.HoldEnded(), p.HoldAsking(), p.AgyTranscriptStart()}
 }
 
+// holdEndedTemps is what a Stop hook killed while it marked the run's end
+// leaves beside the mark (internal/notehelper's markEnded), cleared before the
+// next job as [Paths.holdFiles] are; relative to the work directory, which the
+// clear quotes.
+const holdEndedTemps = ".hold-ended-*"
+
 // holdClock prints the seconds [Paths.HoldTries] is timed by: since the box's
 // start, which no step of its clock moves, or its clock where it keeps no such
 // count (macOS). What writes the record reads the same, by the same rule.

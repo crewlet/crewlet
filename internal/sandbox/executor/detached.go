@@ -668,13 +668,15 @@ func (r *Runner) ClearArtifacts(ctx context.Context, box sandbox.Sandbox) error 
 	}
 	// Only directories are removed recursively, in separate statements rather
 	// than joined by `&&`, so a file that will not go never keeps a directory.
-	// Saves ([Paths.SessionSave]) and on-demand pack staging with its held
-	// archive ([Paths.SessionPackStaging]) are named per taker or per pack, so
-	// they cannot be listed and are matched by a glob outside the quotes: one
-	// whose node stopped part way would otherwise stay for the box's life.
+	// Saves ([Paths.SessionSave]), on-demand pack staging with its held
+	// archive ([Paths.SessionPackStaging]) and an end mark's leftovers
+	// ([holdEndedTemps]) are named per taker, per pack or per write, so they
+	// cannot be listed and are matched by a glob outside the quotes: one whose
+	// writer stopped part way would otherwise stay for the box's life.
 	cmd := "rm -f " + shellQuoteAll(files) + "; rm -rf " + shellQuoteAll(dirs) +
 		"; rm -rf " + shellword.Quote(p.WorkDir()) + "/" + saveFiles +
-		"; rm -rf " + shellword.Quote(p.WorkDir()) + "/" + packStagingFiles
+		"; rm -rf " + shellword.Quote(p.WorkDir()) + "/" + packStagingFiles +
+		"; rm -f " + shellword.Quote(p.WorkDir()) + "/" + holdEndedTemps
 	if _, err := box.Exec(ctx, cmd, sandbox.ExecOptions{}); err != nil {
 		return fmt.Errorf("executor: clearing the prior run's artefacts: %w", err)
 	}

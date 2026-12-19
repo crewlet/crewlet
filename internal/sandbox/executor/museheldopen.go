@@ -131,7 +131,7 @@ func museHeldOpen(paths Paths) string {
 	pointer := q(paths.CountRecord())
 	return fmt.Sprintf(`museheld() { hm=$(sed -n 1p %[1]s 2> /dev/null); hs=$(sed -n 2p %[1]s 2> /dev/null); [ -n "$hm" ] || return 1; find "${hm%%/session.jsonl}/subagent" -type f -name session.jsonl 2> /dev/null | awk -v main="$hm" -v skip="${hs:-0}" -v lines=%[5]s %[2]s; }
 musepast() { ho=$(sed -n 1p %[6]s 2> /dev/null); [ -n "${ho##*[!0-9]*}" ] && tail -c +"$ho" %[9]s 2> /dev/null; }
-museshells() { hp=; hg=0; while [ -z "$endhalted" ] && kill -0 "$harness" 2> /dev/null; do if [ -e %[6]s ]; then if [ "$hg" -ge %[7]s ] || musepast | grep -qF %[8]s; then end "$harness" && : > %[3]s; return 0; fi; hg=$((hg + 1)); elif hn=$(museheld); then if [ "$hn" = "$hp" ]; then end "$harness" && : > %[3]s; return 0; fi; hp=$hn; else hp=; fi; sleep %[4]s; done; }
+museshells() { hp=; hg=0; while [ -z "$endhalted" ] && kill -0 "$harness" 2> /dev/null; do if [ -s %[6]s ]; then if [ "$hg" -ge %[7]s ] || musepast | grep -qF %[8]s; then end "$harness" && : > %[3]s; return 0; fi; hg=$((hg + 1)); elif hn=$(museheld); then if [ "$hn" = "$hp" ]; then end "$harness" && : > %[3]s; return 0; fi; hp=$hn; else hp=; fi; sleep %[4]s; done; }
 `, pointer, q(museHeldJudge), q(paths.MuseHeldOpen()), museHeldPoll, q(paths.MuseChildLines()), q(paths.HoldEnded()),
 		museEndGrace, q(museReported), q(Muse{}.Output(paths).Stdout))
 }

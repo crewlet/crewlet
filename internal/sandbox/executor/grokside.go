@@ -264,7 +264,7 @@ func grokOver(paths Paths) string {
 	// takes as the over-marked end; 5 of 5 runs ended so kept their answer
 	// (measured on 2.0.15).
 	q := shellword.Quote
-	return fmt.Sprintf(`[ -e %s ] || { grep -qF '"type":"BackgroundTaskStarted"' %s && %s && ! grokagents | grep -q ' working$' && {
+	return fmt.Sprintf(`[ -s %s ] || { grep -qF '"type":"BackgroundTaskStarted"' %s && %s && ! grokagents | grep -q ' working$' && {
     grokturn | grep -qF -e '"outcome":"Failed"' -e '"outcome":"MaxStepsReached"' || { %s && {
     %s    [ -n "$gn" ] && "$gn" --no-warnings %s over %s/"$s"/session.sqlite %s %s 2> /dev/null; }; }; }; }`,
 		q(paths.HoldEnded()), q(Grok{}.Output(paths).Stdout), markGone(paths.HoldAsking()), markGone(paths.HoldBeat()),

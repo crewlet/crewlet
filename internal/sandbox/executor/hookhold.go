@@ -37,7 +37,8 @@ func (p Paths) HoldSaid() string { return p.WorkDir() + "/hold-said" }
 func (p Paths) HoldBeat() string { return p.WorkDir() + "/hold-beat" }
 
 // HoldEnded is marked by a Stop hook the engine told the run is over: the
-// script then ends a harness that would wait on its work.
+// script then ends a harness that would wait on its work. An empty mark is
+// one still being written (internal/notehelper's markEnded), read as none yet.
 func (p Paths) HoldEnded() string { return p.WorkDir() + "/hold-ended" }
 
 // HoldAsking is marked by a Stop hook for as long as it runs, so the script's

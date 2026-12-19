@@ -140,16 +140,16 @@ func TestAStopHookThatAsksOutlastsTheLongestHold(t *testing.T) {
 
 // AN END THE ENGINE GAVE ENDS A HARNESS THAT WOULD WAIT ON ITS WORK: Grok
 // Build and Muse Code wait on a sub-agent at work once their Stop hook answers
-// nothing, so each run's script ends its harness once the hook marked the end;
-// and a turn's beat still running once the harness is over is ended, so no try
-// is kept after the run.
+// nothing, so each run's script ends its harness once the hook marked the end,
+// an empty mark being one still written; and a turn's beat still running once
+// the harness is over is ended, so no try is kept after the run.
 //
-// Mutations: either harness's watch blind to the mark; a script that leaves
-// the beat running.
+// Mutations: either harness's watch blind to the mark, or taking an empty one
+// for it; a script that leaves the beat running.
 func TestAnEndTheEngineGaveEndsAHarnessThatWouldWait(t *testing.T) {
 	t.Parallel()
 	paths := PathsFor(sandbox.NewFakeSandbox("b"))
-	mark := "[ -e '" + paths.HoldEnded() + "' ]"
+	mark := "[ -s '" + paths.HoldEnded() + "' ]"
 	if over := grokOver(paths); !strings.HasPrefix(over, mark+" || ") {
 		t.Errorf("Grok's over-watch %q is not ended by the mark %s", over, mark)
 	}
@@ -265,10 +265,11 @@ func TestAnAntigravityRunNamesItsContinuedTranscriptsStart(t *testing.T) {
 // once the turn's beat is gone, each mark only while the process it names runs.
 // A turn that failed or met the cap ends it under a standing beat: a block opens
 // no turn and a turn settles after its last Stop, so it is the note's own, with
-// no Stop to come (measured on 2.0.15). The engine's end still ends it.
+// no Stop to come (measured on 2.0.15). The engine's end still ends it, once
+// its mark holds what the hook wrote.
 //
 // Mutations: an over-watch blind to the ask, or to the beat; a beat that holds
-// a failed turn; a mark held whatever its process.
+// a failed turn; a mark held whatever its process; an empty end mark taken.
 func TestGrokIsNeverEndedUnderItsStopHooksAsk(t *testing.T) {
 	t.Parallel()
 	p := museScriptHome(t, nil)
@@ -319,6 +320,8 @@ func TestGrokIsNeverEndedUnderItsStopHooksAsk(t *testing.T) {
 		{name: "a turn still working", turn: started, want: "held"},
 		{name: "the engine ended it", turn: started, marks: map[string]string{p.HoldAsking(): live,
 			p.HoldBeat(): live, p.HoldEnded(): ""}, want: "over"},
+		{name: "an end still being marked", turn: started, marks: map[string]string{p.HoldAsking(): live,
+			p.HoldBeat(): live, p.HoldEnded(): "-"}, want: "held"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, path := range []string{p.HoldAsking(), p.HoldBeat(), p.HoldEnded()} {
@@ -327,7 +330,12 @@ func TestGrokIsNeverEndedUnderItsStopHooksAsk(t *testing.T) {
 				}
 			}
 			for path, pid := range tc.marks {
-				if err := os.WriteFile(path, []byte(pid+"\n"), 0o600); err != nil {
+				if pid == "-" { // created, its one write not yet made
+					pid = ""
+				} else {
+					pid += "\n"
+				}
+				if err := os.WriteFile(path, []byte(pid), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			}
