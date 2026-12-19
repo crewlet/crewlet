@@ -2,6 +2,7 @@ package executor
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -108,6 +109,33 @@ func TestAFinishingMarkersBoundIsTheBoxsNeverPastItsRunners(t *testing.T) {
 		if c.refuse != (err != nil) || !c.refuse && mark.Bound != c.want {
 			t.Errorf("%s: parse = %+v, %v; want bound %v, refused %v", c.name, mark, err, c.want, c.refuse)
 		}
+	}
+}
+
+// A BOX'S MARKERS GIVE THE ENGINE ONLY THE PASSES IT NAMES, each once: the
+// agent can write both files, and the row's budget holds only named passes. A
+// marker naming none is no marker; a record's unnamed pass or outcome is
+// dropped.
+//
+// Mutation: take a marker's or a record's names as the box wrote them, or keep
+// a pass twice, and it goes red.
+func TestABoxsMarkersGiveOnlyThePassesTheEngineNames(t *testing.T) {
+	t.Parallel()
+	mark, err := parseFinishingMarker([]byte(`{"v":1,"code":0,"passes":["memory","forged","memory",`+
+		`"skill_review"],"bound_s":150}`), time.Hour)
+	if err != nil || !slices.Equal(mark.Passes, []sandbox.HarnessPass{sandbox.PassMemory, sandbox.PassSkillReview}) {
+		t.Errorf("the marker's passes = %v, %v; want memory and skill_review, once each", mark.Passes, err)
+	}
+	if mark, err := parseFinishingMarker([]byte(`{"v":1,"code":0,"passes":["forged"],"bound_s":150}`),
+		time.Hour); err == nil {
+		t.Errorf("a marker naming no pass this build names = %+v, want refused", mark)
+	}
+	report, err := parsePassesEnded([]byte(`{"v":1,"passes":[{"pass":"memory","outcome":"done"},` +
+		`{"pass":"forged","outcome":"done"},{"pass":"skill_review","outcome":"exploded"},` +
+		`{"pass":"memory","outcome":"cut"}]}`))
+	want := []sandbox.PassEnd{{Pass: sandbox.PassMemory, Outcome: sandbox.PassDone}}
+	if err != nil || report == nil || !slices.Equal(report.Passes, want) {
+		t.Errorf("the record's passes = %+v, %v; want memory done alone", report, err)
 	}
 }
 

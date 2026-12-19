@@ -45,6 +45,19 @@ var HarnessPasses = []HarnessPass{PassMemory, PassSkillReview}
 // Valid reports whether p is a pass this build names.
 func (p HarnessPass) Valid() bool { return slices.Contains(HarnessPasses, p) }
 
+// NamedPasses is passes as the engine takes them from a box: those this build
+// names, each once, in their order. A box's file is one its agent could write
+// too, and the row's budget holds only named passes (rowbytes.go).
+func NamedPasses(passes []HarnessPass) []HarnessPass {
+	var named []HarnessPass
+	for _, p := range passes {
+		if p.Valid() && !slices.Contains(named, p) {
+			named = append(named, p)
+		}
+	}
+	return named
+}
+
 // PassesMax bounds the passes a marker or the box's record of them lists: no runner
 // runs more than two, and a box's file is no list to read without end.
 const PassesMax = 8

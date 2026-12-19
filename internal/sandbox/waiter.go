@@ -1177,6 +1177,9 @@ func (w *Waiter) pollOne(ctx context.Context, manager *Manager, run PendingRun) 
 		return w.closing(ctx, run, box, runner)
 	}
 	w.notClosing(run)
+	if state == JobFinishing {
+		return w.enterFinishing(ctx, run, box, runner)
+	}
 	if w.heldOver(ctx, run, box, runner, manager.HostGrace()) {
 		return pollDone
 	}

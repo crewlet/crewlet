@@ -63,6 +63,39 @@ func (w *Waiter) pollPasses(ctx, taskCtx context.Context, manager *Manager, run 
 	return false
 }
 
+// enterFinishing is a poll that found run's job FINISHING ([JobFinishing]): its
+// agent done, its harness's own passes alone running. It records them on the
+// row from the box's marker ([PendingStore.MarkFinishing]), bound at the
+// runner's, and answers the turn's answer due, which the claim reads while
+// they run ([BoxReadAnswer]). A marker not read or not recorded leaves the job
+// to the next poll, offered for no save: a save pauses a harness at work.
+func (w *Waiter) enterFinishing(ctx context.Context, run PendingRun, box Sandbox, runner Runner) pollState {
+	passer, ok := runner.(PassRunner)
+	if !ok {
+		return pollRunning
+	}
+	mark, ok, err := passer.PassMark(ctx, box, run.Handle())
+	if err != nil {
+		log.WarnContext(ctx, "sandbox_finishing_marker_unread", "turn_id", run.TurnID, "error", err.Error())
+	}
+	passes, bound := NamedPasses(mark.Passes), min(mark.Bound, passer.PassBound())
+	if !ok || len(passes) == 0 || bound <= 0 {
+		return pollRunning
+	}
+	_, won, err := w.pending.MarkFinishing(ctx, run.TurnID, run.LaunchID, passes, bound)
+	if err != nil {
+		log.WarnContext(ctx, "sandbox_passes_unrecorded", "turn_id", run.TurnID,
+			"launch_id", run.LaunchID, "error", err.Error())
+		return pollRunning
+	}
+	if !won {
+		// Marked already, or the run moved on: the next pass reads the row
+		// as it stands, and a job marked in its passes is theirs to announce.
+		return pollRunning
+	}
+	return pollDone
+}
+
 // passesState is how this poll finds a job's passes: over (done, lost, or cut at
 // their bound or the turn's cap) with why, or "" while they run. A box this node
 // cannot reach for the give-up window has lost them, as a running job's poll

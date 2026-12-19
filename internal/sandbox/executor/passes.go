@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"time"
 
@@ -73,7 +74,11 @@ func parseFinishingMarker(raw []byte, ceiling time.Duration) (sandbox.PassMark, 
 	case m.BoundS <= 0:
 		return sandbox.PassMark{}, fmt.Errorf("%w: a bound of %d s", errFinishingMarker, m.BoundS)
 	}
-	return sandbox.PassMark{Code: *m.Code, Passes: m.Passes,
+	named := sandbox.NamedPasses(m.Passes)
+	if len(named) == 0 {
+		return sandbox.PassMark{}, fmt.Errorf("%w: no pass this build names", errFinishingMarker)
+	}
+	return sandbox.PassMark{Code: *m.Code, Passes: named,
 		Bound: min(time.Duration(m.BoundS)*time.Second, ceiling)}, nil
 }
 
@@ -119,8 +124,9 @@ type passesEnded struct {
 	Passes []sandbox.PassEnd `json:"passes"`
 }
 
-// parsePassesEnded reads the box's record of its passes, nil for none. One this
-// build cannot read is an error the collection reports beside what it read.
+// parsePassesEnded reads the box's record of its passes, nil for none, keeping
+// each named pass's first named outcome ([sandbox.NamedPasses]). One this build
+// cannot read is an error the collection reports beside what it read.
 func parsePassesEnded(raw []byte) (*sandbox.PassReport, error) {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return nil, nil
@@ -133,7 +139,14 @@ func parsePassesEnded(raw []byte) (*sandbox.PassReport, error) {
 		return nil, fmt.Errorf("executor: the box's record of its passes is version %d with %d passes, "+
 			"not one this build reads", e.V, len(e.Passes))
 	}
-	return &sandbox.PassReport{Passes: e.Passes}, nil
+	var ends []sandbox.PassEnd
+	for _, end := range e.Passes {
+		taken := slices.ContainsFunc(ends, func(e sandbox.PassEnd) bool { return e.Pass == end.Pass })
+		if end.Pass.Valid() && end.Outcome.Valid() && !taken {
+			ends = append(ends, end)
+		}
+	}
+	return &sandbox.PassReport{Passes: ends}, nil
 }
 
 // markerMaxBytes bounds a read of the job's markers ([Paths.Finishing],

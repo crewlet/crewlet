@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -305,5 +306,41 @@ func TestARetiredSeatsRunHasItsPassesCut(t *testing.T) {
 	}
 	if recs := rig.collected(); len(recs) != 1 || recs[0].SpendGapWhy != types.SpendWhyBoxLost {
 		t.Fatalf("published %+v, want one record saying its box was lost", recs)
+	}
+}
+
+// A JOB ITS BOX SAYS IS FINISHING IS RECORDED IN ITS PASSES, THEN ANSWERED, and
+// offered for no save: the poll records the passes the box names that this
+// build names, each once, bound at the runner's, before the turn's answer goes
+// out. A marker naming none leaves the job to the next poll.
+//
+// Mutation: poll a finishing job as a running one, record a pass this build
+// does not name, bound the passes past the runner's, or offer a save, and it
+// goes red.
+func TestAJobItsBoxSaysIsFinishingIsRecordedInItsPassesThenAnswered(t *testing.T) {
+	t.Parallel()
+	rig := newWaiterRig(t)
+	rig.launch("t1")
+	var saves atomic.Int32
+	rig.waiter.save = func(context.Context, PendingRun, Runner) { saves.Add(1) }
+	state := JobFinishing
+	rig.polls(&state)
+	rig.runner.PassCeiling = time.Hour
+	rig.runner.Finishes(PassMark{Passes: []HarnessPass{"forged"}, Bound: time.Minute})
+	if fired := rig.tick(); fired != 0 || rig.get("t1").Passes != nil {
+		t.Fatalf("a marker naming no pass this build names fired %d and recorded %+v, want neither",
+			fired, rig.get("t1").Passes)
+	}
+	rig.runner.Finishes(PassMark{Passes: []HarnessPass{PassMemory, "forged", PassMemory}, Bound: 2 * time.Hour})
+	if fired := rig.tick(); fired != 1 {
+		t.Fatalf("a finishing job fired %d, want its answer announced", fired)
+	}
+	p := rig.get("t1").JobPasses()
+	if p == nil || !slices.Equal(p.Passes, []HarnessPass{PassMemory}) ||
+		!p.Until.Shown().Equal(p.Since.Shown().Add(time.Hour)) {
+		t.Fatalf("recorded %+v, want the memory pass alone, bound at the runner's hour", p)
+	}
+	if n := saves.Load(); n != 0 {
+		t.Fatalf("a finishing job was offered %d saves, want none", n)
 	}
 }

@@ -940,6 +940,11 @@ type FakeRunner struct {
 	// such ceiling. Set it before the launch that should read it.
 	Ceiling time.Duration
 
+	// PassCeiling is what [FakeRunner.PassBound] answers. finishes is what
+	// [FakeRunner.PassMark] answers ([FakeRunner.Finishes]), nil for no marker.
+	PassCeiling time.Duration
+	finishes    *PassMark
+
 	// StartErr, when set, fails every Start.
 	StartErr error
 	// PollErr, when set, fails every Poll — the transient case the waiter
@@ -1322,6 +1327,27 @@ func (r *FakeRunner) TakeMemory(ctx context.Context, box Sandbox, _ []string) (M
 		return MemoryTake{}, nil
 	}
 	return r.Memory(ctx, box), nil
+}
+
+// Finishes has every box say its job is FINISHING with mark ([PassRunner]).
+func (r *FakeRunner) Finishes(mark PassMark) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.finishes = &mark
+}
+
+// PassBound is [PassRunner.PassBound]: PassCeiling.
+func (r *FakeRunner) PassBound() time.Duration { return r.PassCeiling }
+
+// PassMark is [PassRunner.PassMark]: what [FakeRunner.Finishes] set, no marker
+// before it.
+func (r *FakeRunner) PassMark(context.Context, Sandbox, RunHandle) (PassMark, bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.finishes == nil {
+		return PassMark{}, false, nil
+	}
+	return *r.finishes, true, nil
 }
 
 // Poll reports the job ended once [FakeRunner.Finish] has been called — or,
