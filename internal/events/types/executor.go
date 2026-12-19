@@ -162,7 +162,7 @@ type ExecutorFinished struct {
 	// Finishing says the job's harness runs its own passes after this turn
 	// ([ExecutorPassesOver] says when they are over): the turn's answer is
 	// ready, and its box is not yet free.
-	Finishing bool `json:"finishing,omitempty"`
+	Finishing bool `json:"finishing"`
 }
 
 // EventType is the "executor_finished" wire type.
