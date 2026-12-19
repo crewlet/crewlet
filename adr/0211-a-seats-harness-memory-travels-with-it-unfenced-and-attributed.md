@@ -58,12 +58,18 @@ an organization puts there) turns it either way, and at a layer every setting
 above it outranks (Grok Build's GROK_MEMORY, its `--no-memory` and its
 `requirements.toml`), so a person who turned their harness's memory off keeps
 it off. An organization's binding off is the layer that outranks every other
-(Grok Build's `requirements.toml` pin), which Crewlet honours. A remote
-managed value that ranks below the person's own file is a default, outranked
-by Crewlet's as by theirs on their laptop: Grok Build's (`Managed: user`)
-ranks below `[memory_v2] enabled` in any config file (read from the priority
-order in the guide Grok 2.0.15 bundles, not measured: that takes a team
-login). Crewlet neither carries nor fetches a remote snapshot.
+(Grok Build's `requirements.toml` pin), which Crewlet honours; it binds only
+where Grok accepts the file: the system-wide one, never an unsigned one in the
+home, which Grok deletes (measured). A remote managed value that ranks below
+the person's own file is a default, outranked by Crewlet's as by theirs on
+their laptop: Grok Build's (`Managed: user`) ranks below `[memory_v2] enabled`
+in any config file (read from the priority order in the guide Grok 2.0.15
+bundles, not measured: that takes a team login). Crewlet neither carries nor
+fetches a remote snapshot. Grok Build's `GROK_CONFIG` overlay (`env_overlay`)
+merges above `config.toml` and below `requirements.toml` (read from the same
+guide's configuration page; the binary's list of layers is no precedence
+order, naming `managed_config` before `user_config`), but its allowlist holds
+no memory key, so it cannot set memory either way.
 A switch Crewlet keeps off is pinned at the layer that wins, one no checkout's
 own settings outrank. Each runner says whether its memory makes model calls of
 its own: none, off, counted or uncounted.
