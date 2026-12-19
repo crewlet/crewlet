@@ -131,33 +131,6 @@ test("deleting an entry sends its key and says an emptied file goes", async () =
   expect(sent[0]!.body.args).toEqual(target);
 });
 
-// A PLACE'S DELETE SENDS ITS DIRECTORY WITH `place`, never the place's own
-// path, and says nothing kept for the directory goes with it.
-test("deleting a place sends its directory with place and says no file goes", async () => {
-  const target = {
-    handle: "ana",
-    harness: "claude-code",
-    path: ".claude/projects/crewlet/memory",
-    place: "notes",
-  };
-  expect(deleteMemoryWords(target)).toContain("none of the files kept for");
-  mount(<DeleteMemoryButton target={target} />);
-  fireEvent.click(
-    screen.getByRole("button", {
-      name: "Delete the place notes of .claude/projects/crewlet/memory",
-    }),
-  );
-  const dialog = await screen.findByRole("dialog");
-  fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
-  await waitFor(() => expect(sent).toHaveLength(1));
-  expect(sent[0]!.body.args).toEqual({
-    handle: "ana",
-    harness: "claude-code",
-    path: ".claude/projects/crewlet/memory",
-    place: true,
-  });
-});
-
 // A SKILL'S DELETE SENDS ITS DIRECTORY ALONE, the one path the engine deletes a
 // skill by, with no `entry` and nothing naming a file inside it, and says every
 // file in it goes.

@@ -670,7 +670,6 @@ func TestTheHarnessMemoryViewDeclaresEveryHarnessWrittenField(t *testing.T) {
 // Hermes's skill usage record (skills/.usage.json), so the skill names it.
 type contractHarness struct {
 	files map[string]executordomain.HarnessFile
-	read  *executorkeep.TurnProvenance
 }
 
 func newContractHarness() *contractHarness {
@@ -690,7 +689,7 @@ func newContractHarness() *contractHarness {
 	skill.Kind = executorkeep.FileSkill
 	usage := file("skills/.usage.json", executorkeep.HermesSkillUsage.Name(), "{}", true, byTurn)
 	usage.Kind = executorkeep.FileSkill
-	return &contractHarness{read: read, files: map[string]executordomain.HarnessFile{
+	return &contractHarness{files: map[string]executordomain.HarnessFile{
 		"skills/.usage.json":     usage,
 		"CLAUDE.md":              file("CLAUDE.md", whole, "answer in English", true, byTurn),
 		"AGENTS.md":              file("AGENTS.md", whole, "run the tests first", true, executordomain.HarnessEntry{}),
@@ -705,10 +704,7 @@ func (c *contractHarness) HarnessSets(context.Context, string, string,
 	set := executordomain.HarnessSet{Handle: "ana", Harness: "claude-code",
 		LeftOut: &executordomain.HarnessLeftOut{Turn: uuid.NewString(), At: time.Now().UTC(),
 			LeftOuts: executorkeep.LeftOuts{Files: []executorkeep.LeftOut{{Path: "skills/x/SKILL.md",
-				Why: executorkeep.LeftDelivered}}, More: 1}},
-		Places: []executordomain.HarnessPlace{{Dir: ".claude/projects/crewlet/memory", Place: "notes",
-			Turn: c.read.Turn, At: time.Now().UTC(), Provenance: c.read},
-			{Dir: ".claude/agent-memory", Place: "agents", Turn: uuid.NewString(), At: time.Now().UTC()}}}
+				Why: executorkeep.LeftDelivered}}, More: 1}}}
 	for _, path := range slices.Sorted(maps.Keys(c.files)) {
 		set.Files = append(set.Files, c.files[path])
 	}
@@ -751,11 +747,6 @@ func TestTheHarnessMemoryScreenReadsWhatTheAnswersSend(t *testing.T) {
 		}
 	}
 	holdShape(t, "HarnessMemoryLeftOut", leftOuts, false)
-	var places []map[string]any
-	for _, set := range sets {
-		places = append(places, rowsOf(t, set["places"])...)
-	}
-	holdShape(t, "HarnessMemoryPlace", places, false)
 	holdShape(t, "HarnessLeftOutFile", leftFiles, false)
 	var files, entries, reads, authors []map[string]any
 	collect := func(entryRows []map[string]any) {
@@ -773,7 +764,6 @@ func TestTheHarnessMemoryScreenReadsWhatTheAnswersSend(t *testing.T) {
 		entries = append(entries, rowsOf(t, f["entries"])...)
 	}
 	collect(entries)
-	collect(places)
 	holdShape(t, "HarnessMemoryFile", files, false)
 	holdShape(t, "HarnessMemoryEntry", entries, false)
 

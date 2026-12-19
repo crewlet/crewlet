@@ -34,7 +34,7 @@ func TestTheExecutorStatementsArePlanned(t *testing.T) {
 	covered := []string{"executor_sessions", "executor_session_tombs", "executor_seat_removals",
 		"executor_session_serves", "executor_session_media", "executor_session_summaries",
 		"executor_box_archives", "executor_harness_files", "executor_harness_entries",
-		"executor_harness_turns", "executor_harness_left_out", "executor_harness_places", "executor_plan_resets",
+		"executor_harness_turns", "executor_harness_left_out", "executor_plan_resets",
 		"executor_followups"}
 
 	used := map[string]bool{}
@@ -294,10 +294,6 @@ func executorReads(t *testing.T) map[string]executorIndexed {
 		"a harness turn forgotten":        seek(harnessTurnsKey, forgetHarnessTurnStatement, seat, "claude-code", turn),
 		"a harness set's left-out files":  seek(harnessLeftKey, harnessLeftOutStatement, seat, "claude-code"),
 		"a harness set's left-out forgot": seek(harnessLeftKey, clearLeftOutStatement, seat, "claude-code", 1),
-		"a harness set's places":          inOrder(harnessPlacesKey, harnessPlacesStatement, seat, "claude-code"),
-		"a harness place":                 seek(harnessPlacesKey, harnessPlaceStatement, seat, "claude-code", "m"),
-		"a harness place deleted":         seek(harnessPlacesKey, unplaceStatement, seat, "claude-code", "m", 1),
-		"whether a place names a turn":    seek(harnessPlacesKey, harnessTurnPlacedStatement, seat, "claude-code", turn),
 	}
 	// THE COLLECTOR'S, THE AUDIT'S AND THE BACKUP'S, as the object store
 	// builds them from the table's declaration: the row naming a key, and a
@@ -386,7 +382,6 @@ func executorCensuses() map[string]executorPlanned {
 		"a removed seat's harness entries":     {seatHarnessEntriesStatement, []any{"ana"}},
 		"a removed seat's harness turns":       {seatHarnessTurnsStatement, []any{"ana"}},
 		"a removed seat's harness left-out":    {seatHarnessLeftOutStatement, []any{"ana"}},
-		"a removed seat's harness places":      {seatHarnessPlacesStatement, []any{"ana"}},
 		"a removed seat's box archives":        {seatArchivesStatement, []any{"ana"}},
 		"a removed seat's plan resets":         {seatPlanResetsStatement, []any{"ana"}},
 		"a seat's follow-ups counted":          {seatFollowUpCountStatement, []any{"ana"}},

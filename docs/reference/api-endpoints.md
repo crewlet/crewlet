@@ -5078,11 +5078,11 @@ It answers `{"handle", "turn_id", "conversation", "harness", "outcome", "recorde
 
 | Tool | Arguments |
 |---|---|
-| `delete_seat_memory` | `handle` — the agent seat; `harness` — the harness keeping the file (`claude-code`); `path` — the file's path in its harness's home, or a skill's directory (`skills/<name>`); `entry` — one entry's key, optional, to delete that entry alone; `place` — `true` to delete instead the place a memory directory (`path`) is also restored to, never with `entry`. Each as [`seat_harness_memory`](#get-agentsidmemoryharness) lists it |
+| `delete_seat_memory` | `handle` — the agent seat; `harness` — the harness keeping the file (`claude-code`); `path` — the file's path in its harness's home, or a skill's directory (`skills/<name>`); `entry` — one entry's key, optional, to delete that entry alone. Each as [`seat_harness_memory`](#get-agentsidmemoryharness) lists it |
 
 **Who may**: the seat's holder, whoever leads it, or `admin`; never a seat. Ask Crewlet proposes it (`delete_agent_memory`) for the person to approve.
 
-It answers `{"handle", "harness", "path", "entry", "outcome", "position", "recorded", "applies", "records_kept", "records_kept_why"}` (`entry` only where one was named, `records_kept` only where a deleted skill's record file still holds its record because the delete could not read or key it, or could not read a kept skill's `SKILL.md` to tell the name, with why): `applied` means the delete is on the executor log, written by the engine for the caller, who is recorded on it, and announced as `seat_memory_deleted`; `recorded` is false where a later write brought the file back. The request's `Idempotency-Key` names the delete, so the request sent again is the same record. It refuses `not_found` for a handle naming no agent seat, a harness keeping no files, a path its harness does not hold, an entry its file lacks and a place its harness records none for, each naming what to check, and a delete of what is already gone the same way; `invalid` for a harness or path no seat's memory can name, or `place` with `entry`; and `unavailable` while a node applying the executor log does not read a seat's harness files yet, or a place's delete, during a rolling upgrade.
+It answers `{"handle", "harness", "path", "entry", "outcome", "position", "recorded", "applies", "records_kept", "records_kept_why"}` (`entry` only where one was named, `records_kept` only where a deleted skill's record file still holds its record because the delete could not read or key it, or could not read a kept skill's `SKILL.md` to tell the name, with why): `applied` means the delete is on the executor log, written by the engine for the caller, who is recorded on it, and announced as `seat_memory_deleted`; `recorded` is false where a later write brought the file back. The request's `Idempotency-Key` names the delete, so the request sent again is the same record. It refuses `not_found` for a handle naming no agent seat, a harness keeping no files, a path its harness does not hold and an entry its file lacks, each naming what to check, and a delete of what is already gone the same way; `invalid` for a harness or path no seat's memory can name; and `unavailable` while a node applying the executor log does not read a seat's harness files yet, during a rolling upgrade.
 
 ### Running a schedule now
 
@@ -7467,9 +7467,7 @@ estate router, so any node answers, at the caller's freshness (`read_level`).
                         "outside": false, "web": true } } ] } ],
       "left_out": { "turn_id": "<turn>", "at": "2026-12-14T09:12:03Z",
                     "files": [ { "path": "skills/deploy/SKILL.md", "why": "delivered" } ],
-                    "more": 0 },
-      "places": [ { "dir": "memory", "place": "notes", "turn_id": "<turn>",
-                    "at": "2026-12-14T09:12:03Z", "read": null } ] }
+                    "more": 0 } }
   ],
   "next_cursor": "claude-code",
   "read_level": "follower"
@@ -7493,13 +7491,8 @@ harness's `left_out` is what its newest apply left out, kept on the log beside
 its files so it outlives the run (`null` where it left nothing out): the turn
 whose take it was, when it was applied, each file with why (the reasons are
 [the take's](../concepts/code-sandbox.md#where-a-seats-harness-files-are-kept); a
-newer build's is sent as it came) and how many `more`. A harness's `places` are
-where its harness said it kept a memory directory (`dir`, as the set keeps it),
-when that is not where a launch places it: each launch restores the directory
-at `place` (under the box's home) as well, unless the box refuses it
-([Code Sandbox](../concepts/code-sandbox.md#where-a-seats-harness-files-are-kept)),
-with the turn that stated it, when, and what that turn had read. No text: one
-file's is the next route.
+newer build's is sent as it came) and how many `more`. No text: one file's is
+the next route.
 
 ### `GET /agents/{id}/memory/harness/{harness}/file`
 

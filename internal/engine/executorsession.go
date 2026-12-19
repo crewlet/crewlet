@@ -269,12 +269,9 @@ type mediaAnswer struct {
 
 // harnessReaders is the media gate's three-valued answer for a record of a
 // seat's harness files: every log reader reads it, or below names the first
-// that reads short of it, or unread says why which could not be told; and
-// places, whether every one also reads a set's places
-// (executordomain.HarnessPlaceRecordVersion), without which a take is applied
-// with no place rather than held behind it.
+// that reads short of it, or unread says why which could not be told.
 type harnessReaders struct {
-	reads, places bool
+	reads         bool
 	below, unread string
 }
 
@@ -343,8 +340,7 @@ func (e *Engine) executorMediaReaders(ctx context.Context) mediaAnswer {
 	_, _, keptOnBelow := firstBelow(readers, 0, executordomain.KeptOnEndVersion)
 	_, _, boxArchiveBelow := firstBelow(readers, 0, executordomain.BoxArchiveVersion)
 	_, _, shedBelow := firstBelow(readers, 0, executordomain.ShedCaptureVersion)
-	_, _, placesBelow := firstBelow(readers, 0, executordomain.HarnessPlaceRecordVersion)
-	harness := harnessReaders{reads: true, places: !placesBelow}
+	harness := harnessReaders{reads: true}
 	if node, version, ok := firstBelow(readers, 1, executordomain.HarnessRecordVersion); ok {
 		harness = harnessReaders{below: fmt.Sprintf("node %s reads the executor log to record version %d, "+
 			"below the %d a seat's harness files are recorded at", node, version, executordomain.HarnessRecordVersion)}

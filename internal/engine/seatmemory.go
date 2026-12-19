@@ -43,11 +43,7 @@ func (e *Engine) RemoveSeatMemory(ctx context.Context, by iam.Actor,
 	}
 	return seatMemoryDelete{
 		writes: e.router.ExecutorWrites(), reads: e.router.ExecutorReads(), now: e.now,
-		readers: func(ctx context.Context, place bool) string {
-			if place {
-				return e.executorRecordReaders(ctx, executordomain.HarnessPlaceRecordVersion,
-					"a delete of where a seat's harness kept its memory is")
-			}
+		readers: func(ctx context.Context) string {
 			return e.executorRecordReaders(ctx, executordomain.HarnessRecordVersion,
 				"a seat's harness files are")
 		},
@@ -55,10 +51,8 @@ func (e *Engine) RemoveSeatMemory(ctx context.Context, by iam.Actor,
 	}.remove(ctx, by, t)
 }
 
-// seatMemoryWrites is the executor log's three deletes: the estate router's.
+// seatMemoryWrites is the executor log's two deletes: the estate router's.
 type seatMemoryWrites interface {
-	RemoveHarnessPlace(ctx context.Context, c executordomain.Call,
-		handle, harness, dir string) (executordomain.HarnessResult, error)
 	RemoveHarnessFile(ctx context.Context, c executordomain.Call,
 		handle, harness, path string) (executordomain.HarnessResult, error)
 	RemoveHarnessEntry(ctx context.Context, c executordomain.Call,
@@ -78,10 +72,9 @@ type seatMemoryDelete struct {
 	reads  seatMemoryReads
 	now    func() time.Time
 
-	// readers is why a seat's harness record (a place's delete, where place)
-	// may not be written yet, "" once every node the log counts reads it
-	// ([Engine.executorRecordReaders]).
-	readers func(ctx context.Context, place bool) string
+	// readers is why a seat's harness record may not be written yet, "" once
+	// every node the log counts reads it ([Engine.executorRecordReaders]).
+	readers func(ctx context.Context) string
 
 	// announce publishes a delete that landed.
 	announce func(ctx context.Context, ev types.SeatMemoryDeleted)
@@ -94,7 +87,7 @@ type seatMemoryDelete struct {
 func (d seatMemoryDelete) remove(ctx context.Context, by iam.Actor,
 	t builtin.SeatMemoryTarget) (builtin.SeatMemoryRemoved, error) {
 
-	if why := d.readers(ctx, t.Place); why != "" {
+	if why := d.readers(ctx); why != "" {
 		return builtin.SeatMemoryRemoved{}, &builtin.SeatMemoryNotYet{Why: why}
 	}
 	ask, asked := t.Ask, t.AskedAt
@@ -105,13 +98,9 @@ func (d seatMemoryDelete) remove(ctx context.Context, by iam.Actor,
 		OpID: executordomain.HarnessRemoveOpID(asked, ask, by, t.Handle, t.Harness, t.Path, t.Entry)}
 	var res executordomain.HarnessResult
 	var err error
-	switch {
-	case t.Place:
-		call.OpID = executordomain.HarnessUnplaceOpID(asked, ask, by, t.Handle, t.Harness, t.Path)
-		res, err = d.writes.RemoveHarnessPlace(ctx, call, t.Handle, t.Harness, t.Path)
-	case t.Entry == "":
+	if t.Entry == "" {
 		res, err = d.writes.RemoveHarnessFile(ctx, call, t.Handle, t.Harness, t.Path)
-	default:
+	} else {
 		res, err = d.writes.RemoveHarnessEntry(ctx, call, t.Handle, t.Harness, t.Path, t.Entry)
 	}
 	out := builtin.SeatMemoryRemoved{Outcome: res.Outcome, Position: res.Position, Recorded: res.Recorded,
@@ -124,7 +113,7 @@ func (d seatMemoryDelete) remove(ctx context.Context, by iam.Actor,
 	}
 	if res.Outcome == statelog.OutcomeApplied {
 		d.announce(ctx, types.SeatMemoryDeleted{AgentHandle: t.Handle, Harness: t.Harness, Path: t.Path,
-			Entry: t.Entry, Place: t.Place, By: by.Name, ByKind: string(by.Kind), OperatorID: by.OperatorID,
+			Entry: t.Entry, By: by.Name, ByKind: string(by.Kind), OperatorID: by.OperatorID,
 			Position: res.Position.String(), RecordsKept: res.RecordsKept})
 	}
 	return out, nil
@@ -135,10 +124,7 @@ func (d seatMemoryDelete) remove(ctx context.Context, by iam.Actor,
 // part the writer's own refusal implies: the entry where one was named.
 func (d seatMemoryDelete) notHeld(ctx context.Context, t builtin.SeatMemoryTarget, writeErr error) error {
 	part := builtin.SeatMemoryFile
-	switch {
-	case t.Place:
-		part = builtin.SeatMemoryPlace
-	case t.Entry != "":
+	if t.Entry != "" {
 		part = builtin.SeatMemoryEntry
 	}
 	read, err := d.reads.HarnessSet(ctx, t.Handle, t.Harness, statelog.Freshness{Level: statelog.ReadLinearizable})
@@ -146,9 +132,8 @@ func (d seatMemoryDelete) notHeld(ctx context.Context, t builtin.SeatMemoryTarge
 	case err != nil:
 		log.WarnContext(ctx, "seat_memory_delete_unread", "seat", t.Handle, "harness", t.Harness,
 			"error", err.Error(), "detail", "the delete found nothing to delete: "+writeErr.Error())
-	case len(read.Set.Files) == 0 && len(read.Set.Places) == 0:
+	case len(read.Set.Files) == 0:
 		part = builtin.SeatMemoryHarness
-	case t.Place:
 	case !slices.ContainsFunc(read.Set.Files, func(f executordomain.HarnessFile) bool { return f.Path == t.Path }):
 		part = builtin.SeatMemoryFile
 	}

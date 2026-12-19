@@ -47,10 +47,6 @@ type SeatMemoryDeleted struct {
 	Path    string `json:"path" untrusted:"name"`
 	Entry   string `json:"entry,omitempty" untrusted:"name"`
 
-	// Place says what went is where the harness said it kept the memory
-	// directory Path, not a file.
-	Place bool `json:"place,omitempty"`
-
 	// By, ByKind and OperatorID are who deleted it — see the file's doc for
 	// the three halves.
 	By         string `json:"deleted_by"`
@@ -78,10 +74,7 @@ func (e SeatMemoryDeleted) AgentID() string { return e.Agent }
 // SummaryFor names who deleted it.
 func (e SeatMemoryDeleted) SummaryFor(actor string) string {
 	what := "a file of its " + e.Harness + " memory"
-	switch {
-	case e.Place:
-		what = "the place of a directory of its " + e.Harness + " memory"
-	case e.Entry != "":
+	if e.Entry != "" {
 		what = "an entry of its " + e.Harness + " memory"
 	}
 	return lead(actor, "had "+what+" deleted by "+e.By)

@@ -83,28 +83,13 @@ type HarnessMemoryAnswer struct {
 	ReadLevel statelog.ReadLevel `json:"read_level"`
 }
 
-// HarnessMemorySet is one harness's files of a seat, in path order, what its
-// newest apply left out (null where it left nothing out), and where its
-// harness last said it kept each memory directory: kept on the executor log
-// beside the set, so it outlives the run whose take it was.
+// HarnessMemorySet is one harness's files of a seat, in path order, and what
+// its newest apply left out (null where it left nothing out): kept on the
+// executor log beside the set, so it outlives the run whose take it was.
 type HarnessMemorySet struct {
 	Harness string                `json:"harness"`
 	Files   []HarnessMemoryFile   `json:"files"`
 	LeftOut *HarnessMemoryLeftOut `json:"left_out"`
-	Places  []HarnessMemoryPlace  `json:"places"`
-}
-
-// HarnessMemoryPlace is where a set's harness said it kept a memory directory
-// (dir, its stored path), relative to the box's home, which the seat's next
-// launch restores it to as well; the turn whose run said so, when the log
-// applied it, and what that turn had read (null where the log names nothing
-// of it). A person deletes it with delete_seat_memory's `place`.
-type HarnessMemoryPlace struct {
-	Dir   string           `json:"dir" untrusted:"name"`
-	Place string           `json:"place" untrusted:"name"`
-	Turn  string           `json:"turn_id"`
-	At    time.Time        `json:"at"`
-	Read  *HarnessTurnRead `json:"read"`
 }
 
 // HarnessMemoryLeftOut is what a set's newest apply left out: each file by
@@ -273,13 +258,7 @@ func (s Sources) seatHarnessMemory(ctx context.Context, p Params) (any, error) {
 			}
 			files = append(files, row)
 		}
-		places := make([]HarnessMemoryPlace, 0, len(set.Places))
-		for _, pl := range set.Places {
-			places = append(places, HarnessMemoryPlace{Dir: pl.Dir, Place: pl.Place, Turn: pl.Turn,
-				At: pl.At.UTC(), Read: turnRead(pl.Provenance)})
-		}
-		sets = append(sets, HarnessMemorySet{Harness: set.Harness, Files: files, LeftOut: leftOutRow(set.LeftOut),
-			Places: places})
+		sets = append(sets, HarnessMemorySet{Harness: set.Harness, Files: files, LeftOut: leftOutRow(set.LeftOut)})
 	}
 	return HarnessMemoryAnswer{Handle: seat.Handle, Harnesses: sets, Next: page.Next,
 		ReadLevel: fresh.Level}, nil

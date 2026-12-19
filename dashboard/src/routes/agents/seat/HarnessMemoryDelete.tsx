@@ -1,7 +1,7 @@
 /**
- * Deleting what a seat's harness keeps: one file, one entry of it, one skill
+ * Deleting what a seat's harness keeps: one file, one entry of it, or one skill
  * with every file in it, a skill being one entry kept and deleted by its
- * directory alone, or where its harness said it kept a memory directory (`delete_seat_memory`, docs/concepts/code-sandbox.md,
+ * directory alone (`delete_seat_memory`, docs/concepts/code-sandbox.md,
  * "Deleting a seat's harness memory").
  *
  * ASKED FIRST, NEVER OPTIMISTIC: the dialog says what goes with the delete
@@ -20,11 +20,9 @@ import { Modal } from "~/components/Modal.tsx";
 import { RefusalNote, WriteButton, pressable } from "~/components/WriteButton.tsx";
 import { useAct } from "~/lib/useAct.ts";
 
-/** What one delete names: a file, one entry of it where `entry` is set, a
+/** What one delete names: a file, one entry of it where `entry` is set, or a
  *  skill where `skill` is set and `path` is its directory, with the files its
- *  delete takes its record out of (`records`, the listing's `skill_records`),
- *  or where `place` is set the place the harness said it kept the memory
- *  directory `path` at. */
+ *  delete takes its record out of (`records`, the listing's `skill_records`). */
 export interface MemoryTarget {
   handle: string;
   harness: string;
@@ -32,12 +30,10 @@ export interface MemoryTarget {
   entry?: string;
   skill?: boolean;
   records?: readonly string[];
-  place?: string;
 }
 
 /** The delete's object, as a sentence names it. */
 export function memoryTargetLabel(t: MemoryTarget): string {
-  if (t.place !== undefined) return `the place ${t.place} of ${t.path}`;
   if (t.skill) return `the skill ${t.path}`;
   return t.entry ? `the entry “${t.entry}” of ${t.path}` : t.path;
 }
@@ -47,13 +43,6 @@ export function deleteMemoryWords(t: MemoryTarget): string {
   const loaded =
     "A job running now keeps what its harness already loaded until its next launch. " +
     "Nothing brings it back.";
-  if (t.place !== undefined) {
-    return (
-      `${t.handle}'s next launch restores ${t.path} only where its launch places it, no longer ` +
-      `at ${t.place}, until a run says again that its harness keeps it elsewhere. Nothing at ` +
-      `${t.place} in a box is deleted, and none of the files kept for ${t.path} go.`
-    );
-  }
   if (t.skill) {
     const record = t.records?.length
       ? `, and its record in ${t.records.join(", ")}, unless another skill it keeps carries its name`
@@ -131,13 +120,7 @@ function DeleteMemoryDialog({
   const submit = async () => {
     if (!pressable(write, undefined)) return;
     const args = { handle: target.handle, harness: target.harness, path: target.path };
-    const asked =
-      target.place !== undefined
-        ? { ...args, place: true }
-        : target.entry
-          ? { ...args, entry: target.entry }
-          : args;
-    const result = await write.run(asked, {
+    const result = await write.run(target.entry ? { ...args, entry: target.entry } : args, {
       done: `Deleted ${label} from ${target.handle}'s memory`,
       landed: recordsKeptWords,
     });

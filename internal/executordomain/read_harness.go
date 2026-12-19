@@ -28,7 +28,6 @@ const (
 	harnessEntriesKey = "sqlite_autoindex_executor_harness_entries_1"
 	harnessTurnsKey   = "sqlite_autoindex_executor_harness_turns_1"
 	harnessLeftKey    = "sqlite_autoindex_executor_harness_left_out_1"
-	harnessPlacesKey  = "sqlite_autoindex_executor_harness_places_1"
 
 	// harnessTurnIdx is a set's entries by the turn that wrote them:
 	// whether any still names a turn.
@@ -78,11 +77,6 @@ const (
 		INDEXED BY ` + harnessTurnsKey + ` WHERE agent_handle = ? AND harness = ?`
 	harnessTurnStatement = `SELECT turn_id, authors, more_authors, outside, web FROM executor_harness_turns
 		INDEXED BY ` + harnessTurnsKey + ` WHERE agent_handle = ? AND harness = ? AND turn_id = ?`
-
-	// harnessPlacesStatement is where a set's harness last said it kept each
-	// memory directory, and the turn that said so.
-	harnessPlacesStatement = `SELECT dir, place, turn_id, at FROM executor_harness_places INDEXED BY ` +
-		harnessPlacesKey + ` WHERE agent_handle = ? AND harness = ? ORDER BY dir`
 
 	// harnessLeftOutStatement is what a set's newest apply left out.
 	harnessLeftOutStatement = `SELECT turn_id, files, more, at FROM executor_harness_left_out INDEXED BY ` +
@@ -145,40 +139,13 @@ type HarnessLeftOut struct {
 	executorkeep.LeftOuts
 }
 
-// HarnessSet is one harness's files of a seat, in path order, what its
-// newest apply left out (nil where it left nothing), and where its harness
-// last said it kept each memory directory, in Dir order.
+// HarnessSet is one harness's files of a seat, in path order, and what its
+// newest apply left out (nil where it left nothing).
 type HarnessSet struct {
 	Handle  string
 	Harness string
 	Files   []HarnessFile
 	LeftOut *HarnessLeftOut
-	Places  []HarnessPlace
-}
-
-// HarnessPlace is where a set's harness last said it kept a memory directory
-// (Dir, its stored path): Place, relative to the box's home, which a launch
-// restores the directory to as well as where it places it. Turn is the turn
-// whose run said so, At its apply's instant, and Provenance what that turn
-// had read, so a person sees who could have steered it and can delete it.
-type HarnessPlace struct {
-	Dir        string `untrusted:"name"`
-	Place      string `untrusted:"name"`
-	Turn       string
-	At         time.Time
-	Provenance *executorkeep.TurnProvenance
-}
-
-// Placed is the set's places by stored path, nil where it holds none.
-func (s HarnessSet) Placed() map[string]string {
-	var out map[string]string
-	for _, p := range s.Places {
-		if out == nil {
-			out = map[string]string{}
-		}
-		out[p.Dir] = p.Place
-	}
-	return out
 }
 
 // Bytes is what the set keeps, as its bound counts it.
@@ -371,40 +338,8 @@ func readHarnessSet(ctx context.Context, tx *sql.Tx, handle, harness, statement 
 	if err = withHarnessEntries(ctx, tx, handle, harness, set.Files, harnessEntriesStatement); err != nil {
 		return HarnessSet{}, err
 	}
-	if set.LeftOut, err = readLeftOut(ctx, tx, handle, harness); err != nil {
-		return HarnessSet{}, err
-	}
-	if set.Places, err = readPlaces(ctx, tx, handle, harness); err != nil || len(set.Places) == 0 {
-		return set, err
-	}
-	turns, err := readHarnessTurns(ctx, tx, handle, harness)
-	for i, p := range set.Places {
-		if prov, ok := turns[p.Turn]; ok {
-			set.Places[i].Provenance = &prov
-		}
-	}
+	set.LeftOut, err = readLeftOut(ctx, tx, handle, harness)
 	return set, err
-}
-
-// readPlaces is where a set's harness last said it kept each memory directory,
-// in Dir order, without the turns' provenance.
-func readPlaces(ctx context.Context, tx *sql.Tx, handle, harness string) ([]HarnessPlace, error) {
-	rows, err := tx.QueryContext(ctx, harnessPlacesStatement, handle, harness)
-	if err != nil {
-		return nil, err
-	}
-	var places []HarnessPlace
-	for rows.Next() {
-		var p HarnessPlace
-		var at int64
-		if err = rows.Scan(&p.Dir, &p.Place, &p.Turn, &at); err != nil {
-			_ = rows.Close()
-			return nil, err
-		}
-		p.At = store.DecodeTime(at)
-		places = append(places, p)
-	}
-	return places, errors.Join(rows.Err(), rows.Close())
 }
 
 // scanHarnessFile reads one file row in [harnessColumns]' order.

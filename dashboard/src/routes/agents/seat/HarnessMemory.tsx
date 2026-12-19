@@ -53,7 +53,6 @@ import type {
   HarnessMemoryAnswer,
   HarnessMemoryFile,
   HarnessMemoryLeftOut,
-  HarnessMemoryPlace,
   HarnessMemorySet,
   HarnessTurnRead,
 } from "~/contract/harnessMemory.ts";
@@ -152,9 +151,6 @@ export function HarnessSets({
             <span className="t-caption">{plural(set.files.length, "file")}</span>
           </div>
           {set.left_out && <SetLeftOut left={set.left_out} now={now} />}
-          {set.places.length > 0 && (
-            <SetPlaces handle={handle} harness={set.harness} places={set.places} now={now} />
-          )}
           <div className="list">
             {bySkill(set.files).map((item) =>
               "skill" in item ? (
@@ -202,45 +198,6 @@ export function SetLeftOut({ left, now }: { left: HarnessMemoryLeftOut; now: num
         <span className="t-caption">{relTime(left.at, now)}</span>
       </div>
     </Callout>
-  );
-}
-
-/**
- * Where the set's harness said it kept each memory directory, which the seat's
- * next launch restores it to as well: the turn whose run said so and what that
- * turn had read, so a place a run was steered into is seen and deleted.
- */
-export function SetPlaces({
-  handle,
-  harness,
-  places,
-  now,
-}: {
-  handle: string;
-  harness: string;
-  places: readonly HarnessMemoryPlace[];
-  now: number;
-}) {
-  return (
-    <div className="col gap-1" aria-label={`Where ${harness} keeps its memory`}>
-      {places.map((p) => (
-        <div key={p.dir} className="thread-entry">
-          <div className="row gap-1 wrap">
-            <span className="t-caption">
-              <span className="mono">{p.dir}</span> is also restored at{" "}
-              <span className="mono">~/{p.place}</span>
-            </span>
-            <span className="spacer" />
-            <span className="t-caption" title={fmtDateTime(p.at)}>
-              {relTime(p.at, now)}
-            </span>
-            <DeleteMemoryButton target={{ handle, harness, path: p.dir, place: p.place }} />
-          </div>
-          <TurnLink turn={p.turn_id} words="Said by turn" />
-          {p.read && <TurnReadMarks read={p.read} />}
-        </div>
-      ))}
-    </div>
   );
 }
 

@@ -229,18 +229,6 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		h.Put[0].Unloaded = true
 		subject, op, scope, payload = executordomain.HarnessSubject(id, "claude-code"),
 			executordomain.OpHarnessApply, seatScope(id), h
-	case "HarnessFiles.Placed":
-		h := harnessOf(id)
-		h.Placed = map[string]string{".claude/projects/crewlet/memory": "notes"}
-		subject, op, scope, payload = executordomain.HarnessSubject(id, "claude-code"),
-			executordomain.OpHarnessApply, seatScope(id), h
-	case "RecordEnvelope.Op harness_unplace", "HarnessFiles.Unplaced":
-		// An unplace names the directory it deletes the place of: neither
-		// rides without the other.
-		subject, op, scope = executordomain.HarnessSubject(id, "claude-code"),
-			executordomain.OpHarnessUnplace, seatScope(id)
-		payload = executordomain.HarnessFiles{V: 1, Handle: id, Harness: "claude-code",
-			Unplaced: ".claude/projects/crewlet/memory"}
 	case "RecordEnvelope.Op harness_remove":
 		subject, op, scope = executordomain.HarnessSubject(id, "claude-code"),
 			executordomain.OpHarnessRemove, seatScope(id)
@@ -501,10 +489,9 @@ func suiteWrite(ctx context.Context, pub *statelog.Publisher, db store.Replicate
 // build before them defers the seat's records rather than apply an op it has
 // no case for, one writing an executable file at the bit's version and one
 // writing an unloaded file at HarnessRecordVersion itself, so a build with no
-// column for either never applies it without; a memory's place at its own
-// version, above, which its own gate asks, as is a person's delete of a place.
-// Mutations, each red: drop one op's row from the versioned-field table; drop a
-// field's; gate the place with the files.
+// column for either never applies it without. Mutations, each red: drop one
+// op's row from the versioned-field table; drop either file's; leave
+// HarnessRecordVersion below the unloaded file's.
 func TestEveryHarnessRecordIsStampedAboveTheBuildsBeforeIt(t *testing.T) {
 	t.Parallel()
 	const ops, executable = 16, 20
@@ -514,9 +501,6 @@ func TestEveryHarnessRecordIsStampedAboveTheBuildsBeforeIt(t *testing.T) {
 		"RecordEnvelope.Op " + string(executordomain.OpHarnessRemoveEntry): ops,
 		"HarnessFiles.Put.Executable":                                      executable,
 		"HarnessFiles.Put.Unloaded":                                        executordomain.HarnessRecordVersion,
-		"HarnessFiles.Placed":                                              executordomain.HarnessPlaceRecordVersion,
-		"RecordEnvelope.Op " + string(executordomain.OpHarnessUnplace):     executordomain.HarnessPlaceRecordVersion,
-		"HarnessFiles.Unplaced":                                            executordomain.HarnessPlaceRecordVersion,
 	} {
 		raw, err := carryingSuiteRecord(statelog.VersionedField{Name: name})
 		if err != nil {
@@ -526,14 +510,13 @@ func TestEveryHarnessRecordIsStampedAboveTheBuildsBeforeIt(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: decode: %v", name, err)
 		}
-		if env.V != want {
-			t.Errorf("a record carrying %s is stamped %d; want %d", name, env.V, want)
+		if env.V != want || env.V > executordomain.HarnessRecordVersion {
+			t.Errorf("a record carrying %s is stamped %d; want %d, at most the %d its writers' gate asks",
+				name, env.V, want, executordomain.HarnessRecordVersion)
 		}
 	}
-	if executordomain.HarnessRecordVersion <= executable ||
-		executordomain.HarnessPlaceRecordVersion <= executordomain.HarnessRecordVersion {
-		t.Errorf("HarnessRecordVersion is %d, where a build with no column for an unloaded file reads it, or "+
-			"at or above the place's, whose readers it would then wait on",
+	if executordomain.HarnessRecordVersion <= executable {
+		t.Errorf("HarnessRecordVersion is %d, where a build with no column for an unloaded file reads it",
 			executordomain.HarnessRecordVersion)
 	}
 }

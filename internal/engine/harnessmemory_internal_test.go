@@ -3,7 +3,6 @@ package engine
 import (
 	"context"
 	"encoding/json"
-	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -66,7 +65,7 @@ func capturedOf(n, size int) sandbox.MemoryCapture {
 // reading harness records where readers is true and one below them where it
 // is false.
 func writesOver(log *harnessLog, seals *harnessSeals, readers bool) harnessMemoryWrites {
-	answer := harnessReaders{reads: true, places: true}
+	answer := harnessReaders{reads: true}
 	if !readers {
 		answer = harnessReaders{below: "node n2 reads to record version 15"}
 	}
@@ -244,30 +243,5 @@ func TestALaunchHandsItsBoxEachFilesExecutableBit(t *testing.T) {
 		{Path: "skills/deploy/run.sh", Content: "b", Executable: true}}
 	if !slices.Equal(mem.Files, want) {
 		t.Errorf("the box is handed %+v, want %+v", mem.Files, want)
-	}
-}
-
-// A PLACE GOES ONLY WHERE EVERY READER READS ONE, AND ITS FILES GO REGARDLESS:
-// with every log reader past the place's version the take's place rides its
-// apply; with one between the files' version and the place's, the files apply
-// and the place is dropped, never held. Mutations, each red: send the place
-// past a reader below it; hold the files behind the place's gate.
-func TestAPlaceGoesOnlyWhereEveryReaderReadsOne(t *testing.T) {
-	t.Parallel()
-	placed := map[string]string{".claude/projects/crewlet/memory": "notes"}
-	for name, tc := range map[string]struct {
-		places bool
-		want   map[string]string
-	}{"every reader reads a place": {true, placed}, "a reader below the place's version": {false, nil}} {
-		log := &harnessLog{}
-		c := capturedOf(1, 10)
-		c.Placed = placed
-		left, err := writesWith(log, &harnessSeals{}, harnessReaders{reads: true, places: tc.places}).
-			ApplyMemory(t.Context(), c)
-		if err != nil || !left.Empty() || len(log.turns) != 1 || len(log.turns[0].Files) != 1 ||
-			!maps.Equal(log.turns[0].Placed, tc.want) {
-			t.Errorf("%s: applied %+v leaving %+v (%v), want the file with places %v", name, log.turns, left,
-				err, tc.want)
-		}
 	}
 }

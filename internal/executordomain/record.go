@@ -19,7 +19,7 @@ import (
 // end applies ([wentOnVersion]). A record above it is RETAINED rather than
 // skipped (the framework's deferral contract), so a rolling upgrade reduces
 // coverage rather than causing an outage.
-const RecordVersion = harnessPlacedVersion
+const RecordVersion = harnessUnloadedVersion
 
 // baseRecordVersion is version 1, the base format.
 const baseRecordVersion = 1
@@ -178,19 +178,6 @@ const followUpVersion = 22
 // file the harness loads. Gated as [HarnessRecordVersion] is.
 const harnessUnloadedVersion = 23
 
-// harnessPlacedVersion stamps an apply recording where its harness kept a
-// memory directory ([HarnessFiles.Placed]) and a person's delete of one
-// ([OpHarnessUnplace]). An older build retains either: applied without it, the
-// set would keep no place, or keep one a person deleted.
-const harnessPlacedVersion = 24
-
-// HarnessPlaceRecordVersion is what a record writing a set's places is stamped
-// at, exported for the gates that send a place, or a person's delete of one,
-// only once every reader reads it. Gated apart from [HarnessRecordVersion]:
-// while one reader is below, a take loses its place and still applies its
-// files, and a person's delete is refused.
-const HarnessPlaceRecordVersion = harnessPlacedVersion
-
 // FollowUpRecordVersion is what every follow-up record is stamped at, exported
 // for the gate that writes one only once every reader reads it.
 const FollowUpRecordVersion = followUpVersion
@@ -288,10 +275,6 @@ var versionedFields = statelog.RecordFields{
 		Path: []string{"mutation", "put", "executable"}},
 	{Name: "HarnessFiles.Put.Unloaded", Since: harnessUnloadedVersion,
 		Path: []string{"mutation", "put", "unloaded"}},
-	{Name: "HarnessFiles.Placed", Since: harnessPlacedVersion, Path: []string{"mutation", "placed"}},
-	{Name: "RecordEnvelope.Op harness_unplace", Since: harnessPlacedVersion, Path: []string{"op"},
-		Equals: string(OpHarnessUnplace)},
-	{Name: "HarnessFiles.Unplaced", Since: harnessPlacedVersion, Path: []string{"mutation", "unplaced"}},
 	{Name: "BoxArchive.MemoryLaunch", Since: boxArchiveMemoryVersion, Op: string(OpBoxArchive),
 		Path: []string{"mutation", "memory_launch"}},
 	{Name: "RecordEnvelope.Op followup_set", Since: followUpVersion, Path: []string{"op"},
@@ -360,10 +343,6 @@ const (
 	// its entries is left.
 	OpHarnessRemoveEntry OpKind = "harness_remove_entry"
 
-	// OpHarnessUnplace is a person's delete of where a seat's harness said it
-	// kept a memory directory ([HarnessFiles.Unplaced]).
-	OpHarnessUnplace OpKind = "harness_unplace"
-
 	// OpBoxArchive names, takes or releases the sealed box a turn left
 	// ([BoxArchive]), on its conversation's subject.
 	OpBoxArchive OpKind = "box_archive"
@@ -391,7 +370,7 @@ const (
 // OpKinds are every op, in the order they are documented.
 var OpKinds = []OpKind{
 	OpBegin, OpCapture, OpEnd, OpDelete, OpSeatDelete, OpEviction, OpGeneration, OpBarrier,
-	OpTrimmed, OpHarnessApply, OpHarnessRemove, OpHarnessRemoveEntry, OpHarnessUnplace,
+	OpTrimmed, OpHarnessApply, OpHarnessRemove, OpHarnessRemoveEntry,
 	OpBoxArchive, OpPlansReset, OpFollowUpSet, OpFollowUpCancel, OpFollowUpFired,
 }
 
