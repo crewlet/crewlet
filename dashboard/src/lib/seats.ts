@@ -1345,15 +1345,25 @@ export function turnItemKey(row: AgentRow | null | undefined): string {
 }
 
 /**
- * Whether an executor is waiting on a person.
+ * Whether an executor is parked: stopped in its box until a person answers.
  *
  * THE ENGINE'S OWN TWO WORDS: `awaiting_clarification`, and `reseed` — the box
  * was reaped past its pause TTL, so the work is gone and only the question
  * survives (`sandbox.Awaiting` counts it too). It classifies a RUN for the
- * runs panel; what a SEAT is doing is `activity`.
+ * runs panel; what a SEAT is doing is `activity`. Whether a person is waited
+ * on is `questionWaits`: a held run's question is put while it still works.
  */
-export function awaitingPerson(status: string | undefined): boolean {
+export function parked(status: string | undefined): boolean {
   return status === "awaiting_clarification" || status === "reseed";
+}
+
+/**
+ * Whether an executor's question waits on a person: parked on it, or held with
+ * it put while the run still works (ADR-0213). THE ENGINE'S WORD
+ * (`question_waits`), never derived here from the status.
+ */
+export function questionWaits(run: { question_waits?: boolean }): boolean {
+  return run.question_waits === true;
 }
 
 /**

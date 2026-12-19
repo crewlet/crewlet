@@ -23,8 +23,8 @@ import (
 // wire's rule for what an operation takes (crewlet#910). It carries Worklet's
 // provenance beside its kind: an agent's actor stated for nobody goes out with
 // an empty provenance (being stated is no zero, and nothing of it crosses),
-// one stated for somebody carries them. Decoded as the serving node decodes a
-// request's inputs, each arrives stated as sent, and a member a newer build
+// one stated for somebody carries them, an empty pin as `[]`. Each arrives as
+// sent, decoded as a serving node decodes inputs, and a member a newer build
 // added, beside the carrier or inside it, is named where it is, not dropped.
 //
 // Mutation: give the actor a MarshalJSON over encoding/json, and the actor
@@ -34,6 +34,10 @@ import (
 func TestATrackerActorCrossesTheWireAsItWasStated(t *testing.T) {
 	t.Parallel()
 	ada := &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada"}
+	none, tracker := []iam.Grant{}, []iam.Grant{iam.GrantWorklet}
+	pinned := func(grants *[]iam.Grant) *types.WorkingFor {
+		return &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada", Grants: grants}
+	}
 	for name, c := range map[string]struct {
 		writtenFor types.WrittenFor
 		wire       string
@@ -41,6 +45,10 @@ func TestATrackerActorCrossesTheWireAsItWasStated(t *testing.T) {
 		"an agent stated for nobody": {types.ForTurn(nil), `{"handle":"swe","kind":"agent","provenance":{}}`},
 		"an agent stated for ada": {types.ForTurn(ada),
 			`{"handle":"swe","kind":"agent","provenance":{"WrittenFor":{"kind":"seat","seat":"ada"}}}`},
+		"an agent stated for ada pinned to none": {types.ForTurn(pinned(&none)),
+			`{"handle":"swe","kind":"agent","provenance":{"WrittenFor":{"kind":"seat","seat":"ada","grants":[]}}}`},
+		"an agent stated for ada pinned to worklet": {types.ForTurn(pinned(&tracker)),
+			`{"handle":"swe","kind":"agent","provenance":{"WrittenFor":{"kind":"seat","seat":"ada","grants":["worklet"]}}}`},
 	} {
 		raw, err := encodeInput(Actor{Handle: "swe", Kind: worklet.AuthorAgent,
 			Provenance: worklet.Provenance{WrittenFor: c.writtenFor}})

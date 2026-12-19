@@ -625,6 +625,11 @@ describe("the list", () => {
       launch_id: "q11",
       agent_handle: "cto",
       status: "awaiting_clarification",
+      question_waits: true,
+      declined_answers: [] as string[],
+      answer_ids: [] as string[],
+      answered_by: "",
+      answered_at: "",
       question: "May I rotate the staging keys?",
       question_context: "",
       audience_handles: ["ops"],
@@ -1969,6 +1974,11 @@ describe("the pane", () => {
       launch_id: "q1",
       agent_handle: "cto",
       status: "awaiting_clarification",
+      question_waits: true,
+      declined_answers: [] as string[],
+      answer_ids: [] as string[],
+      answered_by: "",
+      answered_at: "",
       question: "May I delete the fixtures directory?",
       question_context: "",
       audience_handles: ["jane"],
@@ -1990,7 +2000,7 @@ describe("the pane", () => {
           Promise.resolve({
             runs: [
               posted.some((p) => p.tool === "answer_executor")
-                ? { ...run, status: "answered", answer_ids: ["a1"] }
+                ? { ...run, status: "answered", question_waits: false, answer_ids: ["a1"] }
                 : run,
             ],
           }),
@@ -2024,6 +2034,11 @@ describe("the pane", () => {
       launch_id: "q1",
       agent_handle: "cto",
       status: "awaiting_clarification",
+      question_waits: true,
+      declined_answers: [] as string[],
+      answer_ids: [] as string[],
+      answered_by: "",
+      answered_at: "",
       question: "May I delete the fixtures directory?",
       question_context: "",
       audience_handles: ["jane"],
@@ -2687,6 +2702,11 @@ describe("the pane", () => {
         launch_id: "q9",
         agent_handle: "cto",
         status: "awaiting_clarification",
+        question_waits: true,
+        declined_answers: [] as string[],
+        answer_ids: [] as string[],
+        answered_by: "",
+        answered_at: "",
         question: WHOLE.question,
         question_context: "Allow once runs exactly this command, once.",
         decision: {
@@ -3207,6 +3227,11 @@ describe("the pane", () => {
         launch_id: "q1",
         agent_handle: "cto",
         status: "awaiting_clarification",
+        question_waits: true,
+        declined_answers: [] as string[],
+        answer_ids: [] as string[],
+        answered_by: "",
+        answered_at: "",
         question_context: "",
         paused_at: new Date(Date.now() - 5 * 60_000).toISOString(),
         updated_at: new Date(Date.now() - 5 * 60_000).toISOString(),
@@ -3245,7 +3270,7 @@ describe("the pane", () => {
             Promise.resolve({
               runs: [
                 posted.some((p) => p.tool === "answer_executor")
-                  ? { ...run.run, status: "resumed", answer_ids: ["a1"] }
+                  ? { ...run.run, status: "resumed", question_waits: false, answer_ids: ["a1"] }
                   : run.run,
               ],
             }),
@@ -3537,6 +3562,10 @@ describe("the pane", () => {
       launch_id: "q1",
       agent_handle: "cto",
       status: "awaiting_clarification",
+      question_waits: true,
+      answer_ids: [] as string[],
+      answered_by: "",
+      answered_at: "",
       question: "May I delete the fixtures directory?",
       question_context: "",
       paused_at: new Date(Date.now() - 5 * 60_000).toISOString(),
@@ -3608,7 +3637,7 @@ describe("the pane", () => {
     });
 
     test("is answered once the run was resumed with it", async () => {
-      await answerRun({ status: "resumed", answer_ids: ["a1"] });
+      await answerRun({ status: "resumed", question_waits: false, answer_ids: ["a1"] });
       expect(
         document.querySelector(".crewlet-reading-pane__outcome")?.getAttribute("data-tone"),
       ).toBe("done");
@@ -3624,7 +3653,7 @@ describe("the pane", () => {
         role: "Senior Backend Engineer",
         work_item: { backend: "native", id: "t-4", key: "GP-4", project: "GP" },
       };
-      await answerRun({ status: "answered", answer_ids: ["a1"] }, [busy]);
+      await answerRun({ status: "answered", question_waits: false, answer_ids: ["a1"] }, [busy]);
       expect(
         document.querySelector(".crewlet-reading-pane__outcome")?.getAttribute("data-tone"),
       ).toBe("pending");
@@ -3648,7 +3677,7 @@ describe("the pane", () => {
         work_item: { backend: "native", id: "t-4", key: "GP-4", project: "GP" },
         ending: { at: "2026-06-15T12:06:00Z", reason: "", stopped_by: "" },
       };
-      await answerRun({ status: "answered", answer_ids: ["a1"] }, [ending]);
+      await answerRun({ status: "answered", question_waits: false, answer_ids: ["a1"] }, [ending]);
       expect(outcome()).toBe(
         "Answer recorded. The Senior Backend Engineer is finishing its turn on GP-4 and picks this up next.",
       );
@@ -3719,6 +3748,7 @@ describe("the pane", () => {
     test("is refused, naming whose answer was used, when another was recorded first", async () => {
       await answerRun({
         status: "answered",
+        question_waits: false,
         answer_ids: ["a0"],
         answered_by: "jane",
         answered_at: "2026-09-30T11:35:00Z",
@@ -4483,6 +4513,11 @@ describe("what was answered", () => {
           launch_id: "q1",
           agent_handle: "cto",
           status: "awaiting_clarification",
+          question_waits: true,
+          declined_answers: [] as string[],
+          answer_ids: [] as string[],
+          answered_by: "",
+          answered_at: "",
           question: "Which branch should the fix target?",
           question_context: "",
           paused_at: new Date(Date.now() - 70 * 60_000).toISOString(),
@@ -4528,6 +4563,11 @@ describe("what was answered", () => {
         run: {
           ...answeredRun().run,
           status: "awaiting_clarification",
+          question_waits: true,
+          declined_answers: [] as string[],
+          answer_ids: [] as string[],
+          answered_by: "",
+          answered_at: "",
           paused_at: new Date(Date.now() - 5 * 60_000).toISOString(),
           updated_at: new Date(Date.now() - 5 * 60_000).toISOString(),
           pause_ttl_seconds: 3_600,
@@ -4547,7 +4587,9 @@ describe("what was answered", () => {
           executors: () =>
             Promise.resolve({
               runs: [
-                sent() ? { ...parked.run, status: "resumed", answer_ids: ["a1"] } : parked.run,
+                sent()
+                  ? { ...parked.run, status: "resumed", question_waits: false, answer_ids: ["a1"] }
+                  : parked.run,
               ],
             }),
         },
@@ -4770,6 +4812,11 @@ describe("every item has its own address", () => {
       launch_id: "q1",
       agent_handle: "cto",
       status: "awaiting_clarification",
+      question_waits: true,
+      declined_answers: [] as string[],
+      answer_ids: [] as string[],
+      answered_by: "",
+      answered_at: "",
       question: "May I delete the fixtures directory?",
       question_context: "",
       paused_at: new Date(Date.now() - 5 * 60_000).toISOString(),
@@ -4778,33 +4825,11 @@ describe("every item has its own address", () => {
       work_item: { backend: "native", id: "t-12", key: "LEAD-12", project: "LEAD" },
     },
   };
-  const FOLD_IN = {
-    kind: "fold_in",
-    at: new Date(Date.now() - 8 * 60_000).toISOString(),
-    fold_in: {
-      id: "fold-1",
-      turn_id: "turn-8",
-      launch_id: "job-8",
-      seat: "cto",
-      requester: "jane",
-      asker: "ceo",
-      asker_kind: "human",
-      conversation: "chat:C1",
-      words: "also redo the logo",
-      cut: 0,
-      put_to: ["jane"],
-      asked_at: new Date(Date.now() - 8 * 60_000).toISOString(),
-      decision: { question: "ceo asked cto for work of their own", options: [], role: "approver" },
-    },
-    put_to_you: true,
-    may_answer: true,
-    needs_you: true,
-  };
   /** An inbox holding a row of every kind. */
   const everyKind = () => ({
     agents: [LIMITED, BUDGET],
     answers: {
-      decisions: decisionsOf(askItem(), RUN, FOLD_IN),
+      decisions: decisionsOf(askItem(), RUN),
       answered_decisions: { handle: "jane", items: [answeredItem()] },
       inbox: inboxes({ unread: [notice("r-1"), codeNotice("c-5"), artifactNotice("a-5")] }),
     },
@@ -4840,7 +4865,6 @@ describe("every item has its own address", () => {
     for (const want of [
       "#/inbox/ask/c-12",
       "#/inbox/run/turn-7",
-      "#/inbox/fold_in/fold-1",
       "#/inbox/seat/pm",
       "#/inbox/notice/r-1",
       "#/inbox/change/c-5",
@@ -4871,42 +4895,12 @@ describe("every item has its own address", () => {
     for (const row of rows()) {
       const address = decodeURIComponent(row.getAttribute("href")!);
       expect(address).toMatch(
-        /^#\/inbox\/(ask|run|fold_in|seat|condition|notice|change|artifact)(\/[A-Za-z0-9_.:-]+)+$/,
+        /^#\/inbox\/(ask|run|seat|condition|notice|change|artifact)(\/[A-Za-z0-9_.:-]+)+$/,
       );
       for (const said of ["fixtures", "release", "Q3", "upload", "something about", "Ship"]) {
         expect(address).not.toContain(said);
       }
     }
-  });
-
-  // A FOLD-IN REQUEST is a row like any other: its own address, opened on a press, left by Back.
-  test("a fold-in row opens at its own address, and Back returns to the item before", async () => {
-    location.hash = "#/inbox/ask/c-12";
-    mount(everyKind());
-    await settle();
-    expect(current()).toBe("#/inbox/ask/c-12");
-    expect(press("#/inbox/fold_in/fold-1")).toBe(true);
-    await settle();
-    expect(location.hash).toBe("#/inbox/fold_in/fold-1");
-    expect(current()).toBe("#/inbox/fold_in/fold-1");
-    expect(screen.queryByText(MISSING)).toBeNull();
-    act(() => history.back());
-    await waitFor(() => expect(location.hash).toBe("#/inbox/ask/c-12"));
-    await settle();
-    expect(current()).toBe("#/inbox/ask/c-12");
-  });
-
-  // A FOLD-IN'S CAPTION SAYS WHAT APPROVING WOULD DO, as a condition: nothing
-  // has happened until the person approves.
-  test("a fold-in's caption says what happens if it is approved", async () => {
-    location.hash = "#/inbox/fold_in/fold-1";
-    mount(everyKind());
-    await settle();
-    const pane = document.querySelector<HTMLElement>(".crewlet-reading-pane")!;
-    expect(pane.textContent).toMatch(
-      /If approved, \S.* works on it as part of what it is doing for /,
-    );
-    expect(pane.textContent).not.toMatch(/(^|[^f] )Approved, /);
   });
 
   test("opening an item pushes, so Back and Forward step between the items read", async () => {

@@ -63,12 +63,20 @@ const (
 	// serves', the calls those answered, an item's late call or wakes, the notes'
 	// tellings, and [BrowserHolds.Extra] and its holds'), carried without reading:
 	// STATED HERE, so the next field a build adds is added inside it, and that
-	// build moves its own figure out, as the wake items, fold-ins, writes,
-	// captures' media and browser holds took theirs ([wakeRowBytes],
-	// [foldInRowBytes], [wroteRowBytes], [mediaRowBytes], [browserHoldRowBytes]).
+	// build moves its own figure out, as the wake items, writes, captures'
+	// media and browser holds took theirs ([wakeRowBytes], [wroteRowBytes],
+	// [mediaRowBytes], [browserHoldRowBytes]).
 	// The conversation's read ([PendingRun.Base]) is at [ConversationBaseMaxBytes].
-	ExtraRowBytes = 256<<10 - wakeRowBytes - foldInRowBytes - wroteRowBytes - parkedRowBytes - mediaRowBytes -
-		browserHoldRowBytes - memoryRowBytes
+	ExtraRowBytes = 256<<10 - wakeRowBytes - wroteRowBytes - parkedRowBytes - mediaRowBytes -
+		browserHoldRowBytes - memoryRowBytes - holdRowBytes
+
+	// holdRowBytes is the figure of the job's hold ([PendingRun.Hold]), moved
+	// out of the room a later build adds keys in: three lists of [MaxHeldWork]
+	// ids, [MaxShellsNamed] pieces of work shown with their names at
+	// [MaxShellNameRunes], a withdrawn question at [decision.MaxQuestion]
+	// ([RunHold.Withdrawn]), and the hold's own fields. 26 KiB for the worst
+	// hold ([measuredHold]), the headroom the figure kept before the question.
+	holdRowBytes = 26 << 10
 
 	// memoryRowBytes is the figure of the turn's harness memory fields
 	// ([PendingRun.MemoryAuthors], [PendingRun.MemoryLeftOut],
@@ -85,10 +93,6 @@ const (
 	// KiB, which the 102,192 bytes TestTheWholeRowFitsItsBudget weighs them at
 	// leave a little over.
 	wakeRowBytes = 100 << 10
-
-	// foldInRowBytes is the job's fold-ins' figure, moved out of the room a
-	// later build adds keys in: [MaxJobFoldIns] at [MaxFoldInBytes] each.
-	foldInRowBytes = MaxJobFoldIns * MaxFoldInBytes
 
 	// wroteRowBytes is the figure of the keys of what the turn's calls wrote
 	// ([PendingRun.WroteKeys]), moved out of the room a later build adds keys
@@ -258,27 +262,6 @@ const (
 	// delivery. [MaxTurnWakes] items at it fit [wakeRowBytes] of the row.
 	MaxWakeItemBytes = 8 << 10
 
-	// MaxJobFoldIns bounds the fold-ins one job asks ([PendingRun.FoldIns]),
-	// answered or not: FOUR, [MaxJobWakes]. Each puts a request in front of a
-	// person who decides it by hand while the run works, so four other
-	// requests behind one job is already a queue that belongs in turns of its
-	// own, which is where a fifth waits; and four at [MaxFoldInBytes] is
-	// sixteen KiB of a row read and written whole on every flip.
-	MaxJobFoldIns = MaxJobWakes
-
-	// MaxFoldInBytes bounds one fold-in as the row writes it ([FoldIn]): FOUR
-	// KIB, an excerpt of the asker's words an approver reads beside who asked,
-	// where and whom it is put to. The words are display alone (the delivery
-	// on the inbox is what joins), so the engine cuts them to fit and says how
-	// much more is where they were written ([FoldIn.Cut]).
-	MaxFoldInBytes = 4 << 10
-
-	// MaxFoldInPutTo bounds the seats a fold-in is put to ([FoldIn.PutTo]):
-	// EIGHT, the run's requester and the seven nearest of the seat's leads. A
-	// lead further up still answers it; a question put to the whole top of a
-	// deep chart is put to nobody in particular.
-	MaxFoldInPutTo = 8
-
 	// MaxWakeIDBytes bounds a wake's id ([SealedWake.ID]), of the id charset
 	// so it is written as itself: SIXTY-FOUR BYTES, past the delivery's UUID
 	// its filer names it by.
@@ -298,19 +281,21 @@ const (
 	MaxAudienceHandles = 256
 )
 
-// The two figures the table above measures rather than shares out: what every
-// other field of the row weighs at its worst, and what the rest's share leaves
-// to spare beside it and the room a later build adds fields in, each as
-// TestTheWholeRowFitsItsBudget measures its model of the worst row.
+// The figures the table above measures rather than shares out: what every
+// other field of the row weighs at its worst, what the rest's share leaves to
+// spare beside it and the room a later build adds fields in, and what the
+// worst job's hold weighs, each as TestTheWholeRowFitsItsBudget measures its
+// model of the worst row.
 //
-// PINNED, so they cannot go stale: that test compares both with what the model
-// weighs, exactly, and fails until a change that moves either (a field the row
-// gains, above all) restates both here and in the table. The figure the table
+// PINNED, so they cannot go stale: that test compares each with what the model
+// weighs, exactly, and fails until a change that moves one (a field the row
+// gains, above all) restates it here and in the table. The figure the table
 // stated before them was read by nothing, and stayed what it was while the row
 // grew.
 const (
-	measuredOtherFields = 2_470_522
-	measuredSpare       = 346_886
+	measuredOtherFields = 2_479_477
+	measuredSpare       = 348_171
+	measuredHold        = 25_076
 )
 
 // The per-call bounds of the bridged call log. See [MaxBridgeCallBytes].

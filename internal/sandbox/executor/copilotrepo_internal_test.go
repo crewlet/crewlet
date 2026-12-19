@@ -24,7 +24,7 @@ func copilotRepoLaunched(t *testing.T, files map[string]string) (Paths, string) 
 	if err := os.MkdirAll(p.CopilotSkills(), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	bin, err := noteHelperBinary(runtime.GOARCH)
+	bin, err := noteHelperBinary(linuxBuild(runtime.GOARCH))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +132,7 @@ func TestARefusedCopilotLaunchIsDeletedOnlyWhereItIsANewSessionOfItsOwn(t *testi
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := startCopilotProbe(t, copilotExtensionSettings{Helper: "/no/helper", Nested: "/no/nested.json"})
-			if joined := p.expect("joined"); strings.Join(joined.Hooks, ",") != "onAgentStop,onPostToolUse,onPostToolUseFailure,onPreToolUse,onSessionStart" {
+			if joined := p.expect("joined"); strings.Join(joined.Hooks, ",") != "onAgentStop,onPostToolUse,onPostToolUseFailure,onPreToolUse,onSessionStart,onUserPromptSubmitted" {
 				t.Fatalf("hooks = %v", joined.Hooks)
 			}
 			p.expectArmed()

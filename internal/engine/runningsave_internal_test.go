@@ -11,6 +11,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/org"
 	queuememory "github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -42,6 +43,41 @@ func TestTheWaiterTheEngineBuildsOffersItsBoxesForASave(t *testing.T) {
 	if opts.Save == nil || reflect.ValueOf(opts.Save).Pointer() != want {
 		t.Errorf("the waiter's Save is set %v, and is not the coordinator's SaveRunning: the boxes "+
 			"it polls are offered for no save", opts.Save != nil)
+	}
+}
+
+// A HELD RUN'S WAITER KNOWS ITS SEAT'S CHECK INTERVAL, read at each judgement off
+// the company this node runs: without it a run whose box's reports never land is
+// held for good.
+//
+// Mutation: leave HoldCheck off the options, or read it once, and this goes red.
+func TestTheWaiterTheEngineBuildsKnowsWhenAHoldIsDue(t *testing.T) {
+	t.Parallel()
+	e := &Engine{backends: &Backends{Queue: queuememory.New()}, id: "node-a", answers: testAnswers()}
+	manager, err := sandbox.NewManager(sandbox.ManagerOptions{
+		Providers:        map[sandbox.Placement]sandbox.Provider{sandbox.Direct: sandbox.NewFakeProvider()},
+		DefaultPlacement: sandbox.Direct,
+		Runners:          map[string]sandbox.Runner{"claude-code": sandbox.NewFakeRunner("claude-code")},
+	})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	rt, err := e.sandboxRuntimeOn(sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet), manager)
+	if err != nil {
+		t.Fatalf("sandboxRuntimeOn: %v", err)
+	}
+	t.Cleanup(rt.coordinator.Stop)
+	opts := e.sandboxWaiterOptions(rt, time.Minute)
+	if opts.HoldCheck == nil {
+		t.Fatal("the waiter is told no check interval")
+	}
+	for _, seconds := range []int{600, 120} {
+		c := &Company{Config: &config.Company{}, Org: &org.Organization{}}
+		c.Org.Roles = []*org.Role{{DeclaredHandle: "swe", Sandbox: &org.RoleSandbox{HoldCheckSeconds: &seconds}}}
+		e.epoch.current.Store(c)
+		if got, want := opts.HoldCheck("swe"), time.Duration(seconds)*time.Second; got != want {
+			t.Errorf("a hold of the seat is due every %s, want %s", got, want)
+		}
 	}
 }
 

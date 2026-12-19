@@ -98,37 +98,66 @@ func TestAnEntrysEffortReachesTheBoxsHarness(t *testing.T) {
 	}
 }
 
-// A WEB-DENIED ENTRY'S CLAUDE CODE RUN HAS NO WEB TOOL: both of Claude Code's
-// own web tools on --disallowedTools, which on 2.1.330 refused them under
-// bypassPermissions, in subagents too, whatever the repository's settings
-// allowed. The list takes values until the next flag, so a flag follows it.
-// A run on an entry that keeps the web names no such list.
+// A CLAUDE CODE RUN IS REFUSED ITS WORKFLOWS UNLESS ITS ENTRY TURNS THEM ON AND
+// IT HAS A TURN CAP, AND ITS WEB WHERE THE ENTRY DENIES IT, all on one
+// --disallowedTools, which on 2.1.322 and 2.1.330 refused them in subagents and
+// a workflow's agents too (TestAWorkflowAgentIsRefusedTheWebWhenItsEntryDeniesIt).
+// The list takes values until the next flag, so only those names stand before
+// one; a run refused nothing has none. Read off the argv the harness started
+// with, since a run's script adds flags of its own.
 //
-// Mutation: drop the list, or leave a web tool off it, and this fails.
-func TestAWebDeniedClaudeRunHasNoWebTool(t *testing.T) {
+// Mutation: drop the list, leave a tool off it, refuse the workflows of a capped
+// run that turns them on, offer them to an uncapped one, or add a second list,
+// in either spelling, and a case goes red.
+func TestAClaudeRunIsRefusedItsWorkflowsAndADeniedWeb(t *testing.T) {
 	t.Parallel()
-	argv := func(cmd string) []string {
-		i := strings.Index(cmd, "claude -p ")
-		if i < 0 {
-			t.Fatalf("no claude invocation in:\n%s", cmd)
+	for _, c := range []struct {
+		denied, workflows bool
+		turns             int
+		want              []string
+	}{{false, false, 5, []string{"Workflow"}}, {true, false, 5, []string{"Workflow", "WebFetch", "WebSearch"}},
+		{true, true, 5, []string{"WebFetch", "WebSearch"}}, {false, true, 5, nil},
+		{false, true, 0, []string{"Workflow"}}, {true, true, 0, []string{"Workflow", "WebFetch", "WebSearch"}}} {
+		for _, release := range []string{"2.1.322", "2.1.330"} {
+			claudeRefusal(t, release, c.denied, c.workflows, c.turns, c.want)
 		}
-		return strings.Fields(cmd[i:])
 	}
-	denied := argv(scriptOf(t, commandOf(claude(), sandbox.RunRequest{Brief: "x", WebDenied: true},
-		executor.Paths{}, "")))
-	at := slices.Index(denied, "--disallowedTools")
-	if at < 0 || at+3 >= len(denied) {
-		t.Fatalf("the web-denied run names no --disallowedTools list: %q", denied)
+}
+
+// claudeRefusal checks the --disallowedTools a run on release, its web denied,
+// its workflows on or not and its turn cap turns, is started with against want.
+func claudeRefusal(t *testing.T, release string, denied, workflows bool, turns int, want []string) {
+	t.Helper()
+	runner, b := sessionBox(t, release)
+	runToEnd(t, runner, b, sandbox.RunRequest{Brief: "x", WebDenied: denied, Workflows: workflows,
+		Limits: sandbox.Limits{MaxTurns: turns}})
+	argv := argvOf(t, b)
+	var lists [][]string
+	for i, arg := range argv {
+		flag, value, joined := strings.Cut(arg, "=")
+		if flag != "--disallowedTools" && flag != "--disallowed-tools" {
+			continue
+		}
+		var list []string
+		if joined {
+			list = append(list, value)
+		}
+		for _, name := range argv[i+1:] {
+			if strings.HasPrefix(name, "-") {
+				break
+			}
+			list = append(list, name)
+		}
+		lists = append(lists, list)
 	}
-	if got := denied[at+1 : at+3]; !slices.Equal(got, []string{"WebFetch", "WebSearch"}) {
-		t.Errorf("--disallowedTools lists %q, want WebFetch and WebSearch", got)
-	}
-	if next := denied[at+3]; !strings.HasPrefix(next, "-") && next != `"$@"` {
-		t.Errorf("--disallowedTools is followed by %q, which its list would take", next)
-	}
-	allowed := argv(scriptOf(t, commandOf(claude(), sandbox.RunRequest{Brief: "x"}, executor.Paths{}, "")))
-	if slices.Contains(allowed, "--disallowedTools") {
-		t.Errorf("a run that keeps the web denies tools: %q", allowed)
+	// ONE FLAG: nothing here says whether Claude Code joins a second list or drops the first.
+	switch {
+	case want == nil && len(lists) != 0:
+		t.Errorf("%s, web denied %v, workflows %v, cap %d: the run is refused %q, want no list: %q", release,
+			denied, workflows, turns, lists, argv)
+	case want != nil && (len(lists) != 1 || !slices.Equal(lists[0], want)):
+		t.Errorf("%s, web denied %v, workflows %v, cap %d: the run is refused %q, want one list of %q: %q",
+			release, denied, workflows, turns, lists, want, argv)
 	}
 }
 
@@ -203,21 +232,21 @@ func TestARunThatHitItsCapIsNotASuccess(t *testing.T) {
 	if res.Error != "error_max_turns" {
 		t.Fatalf("the failure says %q; want how the run ended", res.Error)
 	}
-	if !res.RoundCapped {
-		t.Fatal("a run that exhausted its turns is not marked as ended on its round cap")
+	if !res.StoppedAtCap {
+		t.Fatal("a run that exhausted its turns is not marked as stopped at its round cap")
 	}
 }
 
-// ONLY THE CAP'S OWN SUBTYPE marks a run round-capped: another failure, and a
-// success, are not.
-func TestOnlyTheCapsSubtypeMarksARunRoundCapped(t *testing.T) {
+// ONLY THE CAP'S OWN SUBTYPE marks a run stopped at its round cap: another
+// failure, and a success, are not.
+func TestOnlyTheCapsSubtypeMarksARunStoppedAtItsCap(t *testing.T) {
 	t.Parallel()
 	for _, line := range []string{
 		`{"type":"result","subtype":"error_during_execution","is_error":true}`,
 		`{"type":"result","subtype":"success","is_error":false,"result":"done","num_turns":30}`,
 	} {
-		if res := claude().Parse([]byte(line)); res.RoundCapped {
-			t.Errorf("%s read as ended on its round cap", line)
+		if res := claude().Parse([]byte(line)); res.StoppedAtCap {
+			t.Errorf("%s read as stopped at its round cap", line)
 		}
 	}
 }
@@ -360,7 +389,12 @@ func writeOpenCodeConfig(t *testing.T, req sandbox.RunRequest) (openCodeConfig, 
 // writeOpenCodeConfigIn is [writeOpenCodeConfig], with the box it wrote to.
 func writeOpenCodeConfigIn(t *testing.T, req sandbox.RunRequest) (openCodeConfig, string, *sandbox.FakeSandbox) {
 	t.Helper()
-	b := sandbox.NewFakeSandbox("box-1")
+	return writeOpenCodeConfigOn(t, sandbox.NewFakeSandbox("box-1"), req)
+}
+
+// writeOpenCodeConfigOn is writeOpenCodeConfigIn in box b.
+func writeOpenCodeConfigOn(t *testing.T, b *sandbox.FakeSandbox, req sandbox.RunRequest) (openCodeConfig, string, *sandbox.FakeSandbox) {
+	t.Helper()
 	path, err := opencode().WriteConfig(t.Context(), b, req, executor.Session{}, executor.PathsFor(b))
 	if err != nil || path == "" {
 		t.Fatalf("WriteConfig = %q, %v", path, err)

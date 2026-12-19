@@ -585,6 +585,7 @@ function parked(over: Partial<ExecutorEntry> = {}): ExecutorEntry {
     harness: "claude-code",
     sandbox_id: "sb-1",
     status: "awaiting_clarification",
+    question_waits: true,
     started_at: "2031-05-01T08:00:00Z",
     question: "Drop the fallback?",
     question_context: "",
@@ -697,7 +698,7 @@ test("a run the engine has recorded answered is not drawn as waiting from a push
   const reader = { ...OPERATOR, acts: ["create_work_item", "answer_executor"] };
   await mount(reader, {
     executors: [parked()],
-    durable: [{ ...durableOf(parked(), true), status: "answered" }],
+    durable: [{ ...durableOf(parked(), true), status: "answered", question_waits: false }],
   });
   await afterMicrotasks();
   await afterMicrotasks();

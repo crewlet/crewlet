@@ -97,8 +97,11 @@ const (
 	SpendWhySubagentCut        SpendGapWhy = "sub-agent cut while working"
 	SpendWhySummaryUnstated    SpendGapWhy = "step limit's summary states no usage"
 	SpendWhyDeliveryFailed     SpendGapWhy = "sub-agents' delivery turn failed"
+	SpendWhyNoteTurnFailed     SpendGapWhy = "turn given the engine's note failed"
 	SpendWhyRequestLost        SpendGapWhy = "lost request sent again"
 	SpendWhyReplyDropped       SpendGapWhy = "reply dropped for a newer message"
+	SpendWhySideUnanswered     SpendGapWhy = "side request left unanswered"
+	SpendWhyRecallLogMissing   SpendGapWhy = "recall log missing"
 	SpendWhyLostUnread         SpendGapWhy = "lost requests not read on this release"
 	SpendWhyJobKilled          SpendGapWhy = "closing record lost when its job was killed"
 )
@@ -113,8 +116,9 @@ var SpendGapWhys = []SpendGapWhy{SpendWhyNoResult, SpendWhyModelUsageUnread, Spe
 	SpendWhyRecordTokensUnread,
 	SpendWhyUsageLineUnread, SpendWhyEndedUnsaid, SpendWhyInterrupted, SpendWhyStreamMissing, SpendWhyBoxLost, SpendWhyStopUnread,
 	SpendWhyMemoryUncounted, SpendWhyUsageLineMissing, SpendWhyCompactionUnread, SpendWhyRequestLogsUnread, SpendWhyRequestLogPartial,
-	SpendWhySubagentCut, SpendWhySummaryUnstated, SpendWhyDeliveryFailed, SpendWhyRequestLost, SpendWhyReplyDropped,
-	SpendWhyLostUnread, SpendWhyJobKilled}
+	SpendWhySubagentCut, SpendWhySummaryUnstated, SpendWhyDeliveryFailed, SpendWhyNoteTurnFailed, SpendWhyRequestLost,
+	SpendWhyReplyDropped,
+	SpendWhySideUnanswered, SpendWhyRecallLogMissing, SpendWhyLostUnread, SpendWhyJobKilled}
 
 // Valid reports whether w is one of [SpendGapWhys]: a reason a newer build
 // writes is a value this one shows as it stands, never a panic.
@@ -123,14 +127,14 @@ func (w SpendGapWhy) Valid() bool { return slices.Contains(SpendGapWhys, w) }
 // Expected reports whether a gap for w is what its run's own end or a message to
 // it makes, every request it finished read, so it asks nothing of anybody and
 // raises no `spend_unread`: a reply dropped for a message always; a request cut
-// off where the run was stopped, by a person or a limit, or finished by itself;
-// and a sub-agent cut off where it was stopped. The same cut by a crash or the
-// kernel's kill is not, nor is any other.
+// off, or a side request given up, where the run was stopped, by a person or a
+// limit, or finished by itself; and a sub-agent cut off where it was stopped. The
+// same cut by a crash or the kernel's kill is not, nor is any other.
 func (w SpendGapWhy) Expected(stopped, finished bool) bool {
 	switch w {
 	case SpendWhyReplyDropped:
 		return true
-	case SpendWhyInterrupted:
+	case SpendWhyInterrupted, SpendWhySideUnanswered:
 		return stopped || finished
 	case SpendWhySubagentCut:
 		return stopped

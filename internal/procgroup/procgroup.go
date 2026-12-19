@@ -1,4 +1,5 @@
-// Package procgroup addresses a child process TREE with one signal.
+// Package procgroup ends a child process TREE: by one signal to its group, and
+// by finding what left the group.
 //
 // Every long-running child this engine starts is launched through something
 // that forks: an MCP server behind `uvx` or `npx`, a harness behind a Node
@@ -8,8 +9,7 @@
 // on holding whatever it held.
 //
 // Putting the child in its own process group makes the whole tree addressable
-// as one negative pid. That is most of this package, and it lives here rather
-// than beside any one caller because two copies of a platform-conditional
+// as one negative pid. It lives here rather than beside any one caller because two copies of a platform-conditional
 // signal helper is how one of them quietly stops matching the other.
 //
 // The rest is the question a caller has to answer before it signals a pid it
@@ -26,6 +26,48 @@
 // of the group the caller recorded ([Leader.SignalMember]), because the job
 // could have written any pid of its user's there. On Linux the pid is held as a
 // pidfd BEFORE it is checked, so a pid reissued in between reaches nobody.
+//
+// # What left the group
+//
+// A process that starts a session of its own is in no group its starter can
+// signal, so a tree somebody else controls is LISTED instead: what descends from
+// a process that its orphans are handed to ([Under], for internal/jobsupervisor),
+// or what was started with a variable ([WithEnv], for what no living ancestor
+// ties to it). Each listed process is a [Running], its pid AND its start time,
+// checked as it is signalled, since a listing is old the moment it is read.
+//
+// A LISTING SETTLES. No platform copies its process table at one instant:
+// Linux reads /proc entry by entry, and macOS's kern.proc takes the pids under
+// a lock and fills each record after it. A process can fork and exit between
+// the two, leaving a child no reading names. So the table is read again, until
+// a reading adds nothing: a process born after that had a parent it holds. What
+// any reading named is kept, as /proc's scan keeps what it read: a reading that
+// lacks a pid says nothing of it ([settle]). So one that ended meanwhile is
+// listed, with what its group and descent tie to it, until its signal or its
+// reading finds it gone.
+//
+// [End] ends what a listing names: SIGTERM, a grace, SIGKILL. SIGTERM goes to
+// the first listing alone, as one to a group goes to its members of that moment:
+// what starts after it is the ending's own work, and has the grace. It lists
+// again until two listings in a row are empty, for a tree that forks while it is
+// read: one listing can miss a child born behind it, and one signal reaches no
+// child born after it. A process it signalled is left until it has EXITED,
+// whatever the listing says: one being taken down loses its environment first.
+// [EndUntil] is for a caller the kernel tells when what it waits on is gone (a
+// wait's ECHILD: for a child subreaper nothing descends from it, for any other
+// process its own children are gone): empty listings do not end it before then.
+//
+// An environment is empty while a process replaces its program, too, so
+// [WithEnv] reads it again until the execve is over: on Linux while the
+// process's record says one is under way, on macOS, which records none, until
+// a reading names the program and holds every argument: a torn one says the
+// process is there, and only a reading that fails is asked whether it lives.
+// Both kernels read the environment from the process's memory, where bash,
+// importing it, writes a NUL over each variable's '=' for a moment: a name and
+// its value as two words in a row are the variable too, so [WithEnv] takes
+// only a non-empty value holding no '=' ([envEntry]).
+//
+// # What a group spent
 //
 // And one figure about a group: the CPU its members have spent ([GroupCPU]),
 // read from the same process records, because a group signalled as one dies

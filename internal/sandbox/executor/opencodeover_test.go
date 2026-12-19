@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -151,5 +152,37 @@ func TestAnOpenCodeScriptEndsAClientOnlyAShellHolds(t *testing.T) {
 		if run.code != 1 || res.Success || !strings.Contains(res.Error, "the key was refused") {
 			t.Errorf("exit %d, success %v, error %q; want the failed turn's", run.code, res.Success, res.Error)
 		}
+	})
+}
+
+// A RUN THE ENGINE TOLD TO END ENDS WHATEVER STILL RUNS: the script does not wait
+// for a subagent, and stops it, then the agent its end wakes, before it reads what
+// the run spent. One nobody told to end waits for it.
+//
+// Mutations: wait for the subagent all the same; stop none; leave the main agent
+// its last request; read the usage first; call the subagent a shell.
+func TestAnOpenCodeScriptToldToEndStopsItsSubagents(t *testing.T) {
+	t.Parallel()
+	forEachShell(t, func(t *testing.T, sh boxShell) {
+		run := runScript(t, scriptOpts{shell: sh, env: []string{"FAKE_OVER=msg_last ended\n", "FAKE_JOBS_SUB=ses_sub"}})
+		res := executor.OpenCode{}.Parse([]byte(run.stdout))
+		if run.code != 0 || !res.Success || res.Text != "done" {
+			t.Errorf("exit %d, %+v, want the run's success\n%s", run.code, res, run.stderr)
+		}
+		if shells := executor.ShellsStopped(executor.OpenCode{}, []byte(run.stdout)); !slices.Equal(shells, []string{"sh_1"}) {
+			t.Errorf("it says it stopped the shells %q, want the one shell", shells)
+		}
+		const api = "api --server http://127.0.0.1:4242 "
+		var got []string
+		for _, call := range run.calls[:max(run.callIndex(api+"session.list "), 0)] {
+			if of, ok := strings.CutPrefix(call, api+"session.interrupt --param sessionID="); ok {
+				got = append(got, of)
+			}
+		}
+		if len(got) != 3 || got[0] != "ses_sub" || got[1] != "ses_sub" || got[2] == "ses_sub" {
+			t.Errorf("before it read the usage it stopped %v, want its subagent, again, then its main agent:\n%s",
+				got, strings.Join(run.calls, "\n"))
+		}
+		assertServerStopped(t, run)
 	})
 }

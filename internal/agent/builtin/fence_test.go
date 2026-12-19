@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/chatlet"
@@ -323,6 +325,29 @@ func TestEveryUntrustedReadIsFenced(t *testing.T) {
 		got = callIn(t, reg, turn, builtin.ListSessionsTool, map[string]any{"query": "asked"})
 		seen, answer = fencesIn(t, b, got.Output)
 		assertFences(t, seen, append(want, wantFence{nobody, "snippet"}))
+		assertEnvelope(t, answer, provenance.TrustExternal, 0)
+	})
+
+	// A FOLLOW-UP'S TASK is the seat's model's words, which may carry what it
+	// read: fenced as naming nobody, as a kept session's ask is.
+	t.Run("list_followups", func(t *testing.T) {
+		t.Parallel()
+		turn, b := readerTurn(t)
+		ledger := &followUpLedger{pending: map[string][]executordomain.FollowUp{"agent-cto": {{
+			ID: uuid.New(), Handle: "agent-cto", Turn: uuid.NewString(), Task: attack(b, "task"),
+			Cron: "0 9 * * 1", Until: followUpsAt.Add(24 * time.Hour), Next: followUpsAt.Add(time.Hour),
+			ScheduledAt: followUpsAt}}}}
+		reg := tools.NewRegistry()
+		if _, err := builtin.Register(reg, gated(builtin.Deps{FollowUps: ledger.deps()})); err != nil {
+			t.Fatal(err)
+		}
+		got := callIn(t, reg, turn, builtin.ListFollowUpsTool, nil)
+		seen, answer := fencesIn(t, b, got.Output)
+		const nobody = "source=executor_session trust=external authors=unknown"
+		assertFences(t, seen, []wantFence{{nobody, "task"}})
+		if len(seen) != 1 {
+			t.Errorf("list_followups answered %d fences, want 1", len(seen))
+		}
 		assertEnvelope(t, answer, provenance.TrustExternal, 0)
 	})
 

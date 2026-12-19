@@ -163,7 +163,7 @@ func TestAFailedQwenRunSaysHow(t *testing.T) {
 // the engine records as ExecutorErrorMaxTurns.
 //
 // Mutations, each red: leave the cap out of the settings; write it at 0;
-// read max_turn_requests as any other stop (not RoundCapped).
+// read max_turn_requests as any other stop (not StoppedAtCap).
 func TestAQwenRunsRoundCapIsItsSessionTurnCapAndReadsAsCapped(t *testing.T) {
 	t.Parallel()
 	capped := sandbox.RunRequest{System: "SYSTEM", Brief: "x", Limits: sandbox.Limits{MaxTurns: 2}}
@@ -176,9 +176,9 @@ func TestAQwenRunsRoundCapIsItsSessionTurnCapAndReadsAsCapped(t *testing.T) {
 		t.Errorf("an uncapped run writes model.maxSessionTurns %v, want none", got)
 	}
 	res := executor.QwenCode{}.Parse(qwenFixture(t, "0.28.4", "stream-cap.jsonl"))
-	if res.Success || !res.RoundCapped || !strings.Contains(res.Error, "turn cap") {
+	if res.Success || !res.StoppedAtCap || !strings.Contains(res.Error, "turn cap") {
 		t.Errorf("a run ended at its cap reads %q (success %v, capped %v), want it failed at its turn cap",
-			res.Error, res.Success, res.RoundCapped)
+			res.Error, res.Success, res.StoppedAtCap)
 	}
 	if res.Turns != 2 {
 		t.Errorf("the capped run made %d requests, want the 2 its cap allowed", res.Turns)
@@ -327,8 +327,7 @@ echo '{"type":"crewlet_qwen_end","stop_reason":"end_turn"}'
 // the run is charged what the stand-in model was asked, while the subagent's
 // words stay out of the run's answer. A run killed with a subagent working in
 // the background streams none of the subagent's: its chat file's count is the
-// run's, marked for the subagent cut at work, which only its launch's result
-// calls a background one.
+// run's, marked for the usage line its kill left unwritten.
 //
 // Mutation: pass a subagent's update over before its usage is counted, take its
 // words for the answer, or charge the stream alone, and a case goes red.
@@ -343,7 +342,7 @@ func TestAQwenSubagentsRequestIsTheRuns(t *testing.T) {
 	}{
 		{name: "inline", streamed: 7, requests: 8, in: 404036, out: 428, text: "MAIN-DONE", exit: "0"},
 		{name: "killed", streamed: 2, requests: 4, in: 202010, out: 214, gap: types.SpendCut,
-			why: types.SpendWhySubagentCut},
+			why: types.SpendWhyUsageLineMissing},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()

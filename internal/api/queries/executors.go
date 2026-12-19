@@ -343,8 +343,9 @@ func (s Sources) runReach(ctx context.Context) func(sandbox.PendingRun) livestat
 // putTo reports whether a run's question is put to this record and is still
 // waiting for it.
 //
-// STILL WAITING, because "what is waiting on me" is the question: an answered
-// ([sandbox.StatusAnswered]) or resuming run keeps its audience, and an
+// STILL WAITING ([sandbox.PendingRun.QuestionWaits]), because "what is waiting
+// on me" is the question: an answered ([sandbox.StatusAnswered]) or resuming
+// run, or a held one whose answer came, keeps its audience, and an
 // answered question must not be shown again; a run whose ending is decided
 // takes no answer. The home screen's decisions ask the same, through this.
 //
@@ -352,7 +353,7 @@ func (s Sources) runReach(ctx context.Context) func(sandbox.PendingRun) livestat
 // caller's name is resolved to one record first ([Sources.audienceOf],
 // [iam.OwnerOf]). An empty record is put nothing.
 func putTo(run sandbox.PendingRun, record string, delegating func(sandbox.PendingRun) bool) bool {
-	return record != "" && run.Ending == nil && slices.Contains(sandbox.Awaiting, run.Status) &&
+	return record != "" && run.QuestionWaits() &&
 		slices.Contains(run.AudienceHandles, record) && !delegating(run)
 }
 
@@ -367,7 +368,7 @@ func putTo(run sandbox.PendingRun, record string, delegating func(sandbox.Pendin
 // say whether a lead may answer, and drawing their run as one they may not
 // would hide exactly what they came to unblock.
 func (s Sources) waiting(ctx context.Context, run sandbox.PendingRun, record string) (runanswer.Waiting, error) {
-	if run.Ending != nil || !slices.Contains(sandbox.Awaiting, run.Status) {
+	if !run.QuestionWaits() {
 		return runanswer.Waiting{}, nil
 	}
 	now := s.clock()
@@ -530,6 +531,7 @@ var runKeys = map[string]runShown{
 	"paused_at":           runStatus,
 	"pause_ttl_seconds":   runStatus,
 	"memory_wait_since":   runStatus, // that its launch waits for the node's memory, and since when
+	"hold":                runStatus, // that it is held open, for what kinds; what each is, [shownHold]
 	"memory_left_out":     runBody,   // the seat's memory file names: read where its memory is
 	"started_at":          runStatus,
 	"updated_at":          runStatus,
@@ -538,6 +540,7 @@ var runKeys = map[string]runShown{
 	"answer_ids":          runStatus, // the recorded answer's delivery ids, not its text
 	"answered_by":         runStatus,
 	"answered_at":         runStatus,
+	"answer_taken":        runStatus,
 	"answer_refused":      runStatus, // a refused reply's figures and message count, never its words
 	"ending":              runStatus, // that the run is over and when, never what its turn did
 	"reply":               runBody,
@@ -553,6 +556,8 @@ var runKeys = map[string]runShown{
 	"put_to_you":          runStatus, // whether [putTo] puts it to the reader
 	"may_answer":          runStatus, // whether the reader may answer it: [runanswer.May]
 	"needs_you":           runStatus, // whether it waits on the reader: [runanswer.Waiting.NeedsYou]
+	"question_waits":      runStatus, // whether its question waits on a person: [sandbox.PendingRun.QuestionWaits]
+	"waiting_since":       runStatus,
 }
 
 // serialiseRun is one executor's row as reader r receives it: [runRow], with
@@ -592,12 +597,46 @@ func serialiseRun(run sandbox.PendingRun, calls sandbox.BridgeLog, r livestate.R
 			delete(row, key)
 		}
 	}
+	if !r.Body {
+		row["hold"] = shownHold(run, false)
+	}
 	row["body_withheld"] = !r.Body
 	row["put_to"] = nonNil(waiting.PutTo)
 	row["put_to_you"] = waiting.PutToYou
 	row["may_answer"] = waiting.MayAnswer
 	row["needs_you"] = waiting.NeedsYou()
 	return row
+}
+
+// runHold is a held run's hold as its row carries it: the part of
+// [sandbox.RunHold] a person is shown.
+type runHold struct {
+	HeldSince   string             `json:"held_since"`
+	HeldFor     []sandbox.HeldWork `json:"held_for"`
+	HeldForMore int                `json:"held_for_more"`
+	NextCheckAt string             `json:"next_check_at"`
+	HoldBy      sandbox.HoldBy     `json:"hold_by"`
+}
+
+// shownHold is what run is held open for, nil for a run that is not. A command
+// line and a sub-agent's name are the seat's trail, so a reader not shown its
+// body is told the kind of each piece and nothing it is called.
+func shownHold(run sandbox.PendingRun, body bool) *runHold {
+	hold := run.JobHold()
+	if hold.HeldSince.IsZero() || run.Ending != nil {
+		return nil
+	}
+	shown := &runHold{
+		HeldSince: isoOrEmpty(hold.HeldSince.Shown()), NextCheckAt: isoOrEmpty(hold.NextCheckAt.Shown()),
+		HeldFor: make([]sandbox.HeldWork, len(hold.HeldFor)), HeldForMore: hold.HeldForMore, HoldBy: hold.HoldBy,
+	}
+	for i, work := range hold.HeldFor {
+		if !body {
+			work = sandbox.HeldWork{Kind: work.Kind}
+		}
+		shown.HeldFor[i] = work
+	}
+	return shown
 }
 
 // runOpened is what a row reads out of a run's seals ([Sources.opened]): who
@@ -694,13 +733,19 @@ func runRow(run sandbox.PendingRun, calls sandbox.BridgeLog, opened runOpened) m
 		// WHO THE QUESTION IS PUT TO, resolved against the chart when the
 		// run parked, and whether that is a fallback — the seat's lead
 		// chain — because the audience above named nobody the chart has.
-		// Always an array, empty on a run that is not parked on a
-		// question.
+		// Always an array, empty on a run whose question waits on
+		// nobody.
 		"audience_handles":  nonNil(run.AudienceHandles),
 		"audience_fallback": run.AudienceFallback,
-		"branch":            run.Branch,
-		"trace_id":          run.TraceID,
-		"owner":             run.Owner,
+		// WHETHER A PERSON IS WAITED ON, which the status alone no longer says:
+		// a held run's question is put while it still works (ADR-0213).
+		"question_waits": run.QuestionWaits(),
+		// SINCE WHEN A PERSON IS WAITED ON ([waitingSince]): the pause, or a held
+		// run's put; empty where nobody is.
+		"waiting_since": waitingSinceOf(run),
+		"branch":        run.Branch,
+		"trace_id":      run.TraceID,
+		"owner":         run.Owner,
 		// The two facts the board draws, rather than the ids themselves: a
 		// non-empty sandbox id means a box exists, and a set paused_at
 		// means it is currently paused, holding its node's disk and
@@ -711,6 +756,10 @@ func runRow(run sandbox.PendingRun, calls sandbox.BridgeLog, opened runOpened) m
 		// AND A LAUNCH WAITING FOR ITS NODE'S MEMORY for its box's harness
 		// run, since when: empty on every other row.
 		"memory_wait_since": isoOrEmpty(run.MemoryWaitSince),
+		// AND A RUN HELD OPEN for work its agent left running: for what, since
+		// when, when its agent is next asked and whose choice it is. Null on
+		// every other row.
+		"hold": shownHold(run, true),
 		// WHAT THE NEWEST TAKE OF ITS HARNESS'S OWN MEMORY LEFT OUT, each file
 		// by why (executorkeep.LeftOutReason): an apply no data node took, a
 		// box whose restore record changed, a bound. Null where it left
@@ -734,6 +783,9 @@ func runRow(run sandbox.PendingRun, calls sandbox.BridgeLog, opened runOpened) m
 		"answer_ids":  answerIDs(run.Answer),
 		"answered_by": answeredBy,
 		"answered_at": answeredAt(run.Answer),
+		// WHETHER ITS AGENT HAS IT: a held run's answer is recorded while the run
+		// still works, and reaches the agent later (ADR-0213).
+		"answer_taken": run.Answer != nil && (run.Answer.Taken() || run.JobHold().AnswerTaken),
 		// AND WHETHER THAT ANSWER IS A REFUSAL (ADR-0114): a reply too large
 		// for the run to take, recorded as the question's outcome in the
 		// answer's place, with what it came to and what an answer may and

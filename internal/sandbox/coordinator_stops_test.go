@@ -52,6 +52,45 @@ type entryDrive struct {
 	call func(t *testing.T, rig *coordRig)
 }
 
+// heldAsked has t1's job ask a person, as one held open does.
+func heldAsked(t *testing.T, rig *coordRig) {
+	run, _, _ := rig.pending.Get(t.Context(), "t1")
+	if _, err := rig.pending.RecordAsk(t.Context(), "t1", run.LaunchID, whichBranch()); err != nil {
+		t.Logf("RecordAsk: %v", err)
+	}
+}
+
+// heldPut is [heldAsked] with the question put to its audience.
+func heldPut(t *testing.T, rig *coordRig) {
+	heldAsked(t, rig)
+	run, _, _ := rig.pending.Get(t.Context(), "t1")
+	if err := rig.coordinator.PutHeld(t.Context(), "t1", run.LaunchID); err != nil {
+		t.Logf("PutHeld: %v", err)
+	}
+}
+
+// answersHeld is a reply to t1 read off its seat's held inbox.
+func answersHeld(t *testing.T, rig *coordRig) {
+	if _, err := rig.coordinator.AnswerHeldReply(t.Context(), "swe",
+		chatReply(answerOnTheDM, "the release branch", nil)); err != nil {
+		t.Logf("AnswerHeldReply: %v", err)
+	}
+}
+
+// putsHeld puts t1's question while it is held, and holds the put, landed or
+// not, to its one invariant: never marked put without its announcement out, or
+// the person is never asked.
+func putsHeld(t *testing.T, rig *coordRig) {
+	run, _, _ := rig.pending.Get(t.Context(), "t1")
+	if err := rig.coordinator.PutHeld(t.Context(), "t1", run.LaunchID); err != nil {
+		t.Logf("PutHeld: %v", err)
+	}
+	after, found, err := rig.pending.Get(t.Context(), "t1")
+	if err == nil && found && after.JobHold().Put && len(rig.heldQuestions()) == 0 {
+		t.Errorf("the question was marked put with nothing announced: %+v", after.JobHold())
+	}
+}
+
 // coordinatorEntries is EVERY exported [Coordinator] method, with the drives
 // that put a run in front of it.
 //
@@ -129,6 +168,54 @@ var coordinatorEntries = map[string][]entryDrive{
 			if _, err := rig.coordinator.TryResumeFromAnswer(t.Context(), "swe",
 				chatReply(answerOnTheDM, "the release branch", nil)); err != nil {
 				t.Logf("TryResumeFromAnswer: %v", err)
+			}
+		},
+	}},
+	"AnswerHeldReply": {
+		{
+			// A HELD RUN'S PUT QUESTION alone takes it: any other run reads the
+			// reply as no answer, and a refused write leaves it to the next read.
+			name: "a reply on the run's own conversation, read off a busy seat's held inbox",
+			call: answersHeld,
+		},
+		{
+			// THE QUESTION PUT while the run is held, so the record is the held
+			// answer's own: recorded on the running job, or left to the next read.
+			name:    "a reply to a held run's put question",
+			arrange: heldPut,
+			call:    answersHeld,
+		},
+	},
+	"PutHeld": {
+		{
+			// THE QUESTION A HELD RUN ASKED, put to its audience: the claim and
+			// the mark are the run's only writes, and a refused one leaves the
+			// question to put at the next report.
+			name:    "a question asked while the run is held",
+			arrange: heldAsked,
+			call:    putsHeld,
+		},
+		{
+			// CLAIMED BY AN ENGINE THAT STOPPED before its mark: finished here, or
+			// left to put again.
+			name: "a question whose put another engine claimed",
+			arrange: func(t *testing.T, rig *coordRig) {
+				heldAsked(t, rig)
+				run, _, _ := rig.pending.Get(t.Context(), "t1")
+				if _, err := rig.pending.ClaimPut(t.Context(), "t1", run.LaunchID); err != nil {
+					t.Logf("ClaimPut: %v", err)
+				}
+			},
+			call: putsHeld,
+		},
+	},
+	"HeldAnswer": {{
+		// A READ OF THE ROW IT IS HANDED, writing nothing: it cannot move a run.
+		name: "the answer a held run was given, opened for its hold to say",
+		call: func(t *testing.T, rig *coordRig) {
+			run, _, _ := rig.pending.Get(t.Context(), "t1")
+			if _, err := rig.coordinator.HeldAnswer(run); err != nil {
+				t.Logf("HeldAnswer: %v", err)
 			}
 		},
 	}},
@@ -1234,11 +1321,36 @@ func (s *refusingStore) AppendBridgeCall(ctx context.Context, turnID string, a B
 	return s.inner.AppendBridgeCall(ctx, turnID, a)
 }
 
+func (s *refusingStore) StepHold(ctx context.Context, turnID, launch string,
+	step func(RunHold, coord.StoreNow[coord.InRuns]) RunHold) (RunHold, bool, error) {
+
+	if s.called("StepHold") {
+		return RunHold{}, false, errRefusedCall
+	}
+	return s.inner.StepHold(ctx, turnID, launch, step)
+}
+
 func (s *refusingStore) RecordAsk(ctx context.Context, turnID, launch string, ask Ask) (AskOutcome, error) {
 	if s.called("RecordAsk") {
 		return "", errRefusedCall
 	}
 	return s.inner.RecordAsk(ctx, turnID, launch, ask)
+}
+
+func (s *refusingStore) ClaimPut(ctx context.Context, turnID, launch string) (HeldPut, error) {
+	if s.called("ClaimPut") {
+		return "", errRefusedCall
+	}
+	return s.inner.ClaimPut(ctx, turnID, launch)
+}
+
+func (s *refusingStore) MarkPut(ctx context.Context, turnID, launch string, answerers Audience,
+	askedAt time.Time,
+) (bool, error) {
+	if s.called("MarkPut") {
+		return false, errRefusedCall
+	}
+	return s.inner.MarkPut(ctx, turnID, launch, answerers, askedAt)
 }
 
 func (s *refusingStore) ListActive(ctx context.Context) ([]PendingRun, error) {
@@ -1366,6 +1478,22 @@ func (s *refusingStore) TakeAnswer(ctx context.Context, turnID, launch string, f
 	return s.inner.TakeAnswer(ctx, turnID, launch, fence)
 }
 
+func (s *refusingStore) TakeHeldAnswer(ctx context.Context, turnID, launch string, fence Fence) (bool, error) {
+	if s.called("TakeHeldAnswer") {
+		return false, errRefusedCall
+	}
+	return s.inner.TakeHeldAnswer(ctx, turnID, launch, fence)
+}
+
+func (s *refusingStore) WithdrawQuestion(ctx context.Context, turnID, launch string, fence Fence,
+	atDeadline bool,
+) (bool, error) {
+	if s.called("WithdrawQuestion") {
+		return false, errRefusedCall
+	}
+	return s.inner.WithdrawQuestion(ctx, turnID, launch, fence, atDeadline)
+}
+
 func (s *refusingStore) ClaimWaitOver(ctx context.Context, turnID, launch string, fence Fence,
 ) (PendingRun, bool, error) {
 	if s.called("ClaimWaitOver") {
@@ -1454,20 +1582,6 @@ func (s *refusingStore) ListActiveOn(ctx context.Context, on RunsOn) ([]PendingR
 		return nil, errRefusedCall
 	}
 	return s.inner.ListActiveOn(ctx, on)
-}
-
-func (s *refusingStore) AskFoldIn(ctx context.Context, turnID string, f FoldIn) (FoldIn, error) {
-	if s.called("AskFoldIn") {
-		return FoldIn{}, errRefusedCall
-	}
-	return s.inner.AskFoldIn(ctx, turnID, f)
-}
-
-func (s *refusingStore) AnswerFoldIn(ctx context.Context, turnID, id string, a FoldInAnswered) (FoldIn, error) {
-	if s.called("AnswerFoldIn") {
-		return FoldIn{}, errRefusedCall
-	}
-	return s.inner.AnswerFoldIn(ctx, turnID, id, a)
 }
 
 func (s *refusingStore) TakeNotes(ctx context.Context, turnID string, take NoteTake) ([]RunNote, error) {
@@ -1575,6 +1689,22 @@ func (s *refusingStore) MarkEndedPastHarness(ctx context.Context, turnID, launch
 		return false, errRefusedCall
 	}
 	return s.inner.MarkEndedPastHarness(ctx, turnID, launch)
+}
+
+func (s *refusingStore) MarkEndedHeld(ctx context.Context, turnID, launch string, why HeldEnd, answered int) (bool, error) {
+	if s.called("MarkEndedHeld") {
+		return false, errRefusedCall
+	}
+	return s.inner.MarkEndedHeld(ctx, turnID, launch, why, answered)
+}
+
+func (s *refusingStore) MarkEndedAsked(ctx context.Context, turnID, launch string, rested time.Duration,
+	read time.Time) (bool, error) {
+
+	if s.called("MarkEndedAsked") {
+		return false, errRefusedCall
+	}
+	return s.inner.MarkEndedAsked(ctx, turnID, launch, rested, read)
 }
 
 func (s *refusingStore) MarkHarnessEnd(ctx context.Context, turnID, launch string, read EndRead) (bool, error) {

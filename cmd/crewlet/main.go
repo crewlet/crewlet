@@ -47,6 +47,7 @@ import (
 	"github.com/crewlet/crewlet/internal/insights"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/issuereport"
+	"github.com/crewlet/crewlet/internal/jobsupervisor"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/mcprelay"
 	"github.com/crewlet/crewlet/internal/observe"
@@ -160,7 +161,8 @@ func runIn(inv invocation, args []string, stdout, stderr io.Writer) (err error) 
 	// environment variable because it belongs to the invocation), and no
 	// WARNING is silenced. `run` sets its own level from its flag. The relay is
 	// excluded too: its stdout IS the MCP protocol stream (internal/mcprelay).
-	if cmd != "run" && cmd != mcprelay.Command {
+	// So is a job's supervisor, whose environment is its box's.
+	if cmd != "run" && cmd != mcprelay.Command && cmd != jobsupervisor.Command {
 		// The level, not the destination: installing `stderr` as the
 		// process-wide sink races between parallel tests pointing the global at
 		// their own buffers. See [logging.Configure].
@@ -244,6 +246,9 @@ func runIn(inv invocation, args []string, stdout, stderr io.Writer) (err error) 
 		// The literal is mcprelay.Command; a case is read as the command list
 		// ([TestTheRelayIsDispatchedUnderItsOwnName] holds the two together).
 		return mcprelay.Run(rest, os.Stdin, stdout, stderr)
+	case "job-supervisor":
+		// The literal is jobsupervisor.Command, held together as mcp-relay's.
+		return jobsupervisor.Run(rest, stderr)
 	case "speech":
 		return runSpeech(rest, stdout, stderr)
 	case "speech-worker":
@@ -315,6 +320,9 @@ Usage:
                               on their own scripts or against a candidate model
   crewlet mcp-relay SOCKET    Not for people: the MCP server a seat's harness
                               starts, relaying its stdio to the engine's tools
+  crewlet job-supervisor GRACE COMMAND...
+                              Not for people: what a direct box's job runs under,
+                              ending with it every process it started
   crewlet speech prepare -dir DIR
                               Download and verify the dictation recognizer into
                               DIR, for dictation.recognizer_dir or an image
@@ -2132,7 +2140,9 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			// node without `data` answers as one with it), sealed bytes
 			// through the fleet's object store under this node's keyring.
 			ExecutorSessions: executorSessionReads(e),
-			SessionObjects:   sessionObjects(e, log),
+			// A seat's pending follow-ups, through the estate router.
+			FollowUps:      followUpReads(e),
+			SessionObjects: sessionObjects(e, log),
 			// A seat's harness files: rows through the estate router, a
 			// file kept in an object opened under this node's keyring.
 			HarnessMemory: harnessMemoryReads(e),
@@ -3073,6 +3083,15 @@ func feedDeadLetters(e *engine.Engine) api.FeedDeadLetters {
 // router, or nil on an engine with no router, leaving the sessions questions
 // unregistered rather than registered over a reader that cannot answer.
 func executorSessionReads(e *engine.Engine) queries.ExecutorSessions {
+	if reads, ok := engine.ExecutorSessionReads(e); ok {
+		return reads
+	}
+	return nil
+}
+
+// followUpReads is the seats' follow-ups through this node's estate router, or
+// nil (for [executorSessionReads]' reason) on an engine with no router.
+func followUpReads(e *engine.Engine) queries.FollowUps {
 	if reads, ok := engine.ExecutorSessionReads(e); ok {
 		return reads
 	}

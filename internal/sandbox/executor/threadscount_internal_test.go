@@ -12,7 +12,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/prereqtest"
+	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -66,17 +68,36 @@ var kimiThreadsRuns = []struct {
 }{{"two", 2, 14}, {"bgtwo", 2, 18}, {"cut", 1, 7}}
 
 // kimiThreadsCounted is a measured run collected and counted live in a real
-// box, its records holding earlier's lines as its driver started: the
-// collection's decoder over the stream and what the script added to it, and
-// the live count off the records the script named.
+// box ([kimiCounted]).
 func kimiThreadsCounted(t *testing.T, name string, agents int, earlier func(map[string][]byte) map[string]int) (*kimiEvents, sandbox.RequestCount) {
+	t.Helper()
+	records := map[string][]byte{kimiMain: threadsFixture(t, "kimi/2.7.2/subagents", name+".main.wire.jsonl")}
+	for i := range agents {
+		agent := "agent-" + strconv.Itoa(i)
+		records[agent] = threadsFixture(t, "kimi/2.7.2/subagents", name+"."+agent+".wire.jsonl")
+	}
+	return kimiCounted(t, records, threadsFixture(t, "kimi/2.7.2/subagents", name+".stream.jsonl"), earlier)
+}
+
+// kimiCounted is a run collected and counted live in a real box, its agents'
+// records by agent, its records holding earlier's lines as its driver started:
+// the collection's decoder over the stream and what the script added to it, and
+// the live count off the records the script named beside the stream's count.
+// A continued run's stream is the whole run's, so its live count is its
+// records' alone.
+func kimiCounted(t *testing.T, agents map[string][]byte, stream []byte, earlier func(map[string][]byte) map[string]int) (*kimiEvents, sandbox.RequestCount) {
 	t.Helper()
 	box, p := threadsBox(t)
 	dir := p.KimiSessions() + "/wd_workspace/" + kimiThreadsSession + "/agents/"
-	records := map[string][]byte{dir + "main/wire.jsonl": threadsFixture(t, "kimi/2.7.2/subagents", name+".main.wire.jsonl")}
-	for i := range agents {
-		agent := "agent-" + strconv.Itoa(i)
-		records[dir+agent+"/wire.jsonl"] = threadsFixture(t, "kimi/2.7.2/subagents", name+"."+agent+".wire.jsonl")
+	records := map[string][]byte{}
+	for agent, body := range agents {
+		records[dir+agent+"/wire.jsonl"] = body
+	}
+	streamed := &kimiEvents{}
+	if earlier == nil {
+		if err := eachLine(bytes.NewReader(stream), streamed, maxLineBytes); err != nil {
+			t.Fatal(err)
+		}
 	}
 	head := "s=\n"
 	if earlier != nil {
@@ -90,12 +111,12 @@ func kimiThreadsCounted(t *testing.T, name string, agents int, earlier func(map[
 		t.Fatal(err)
 	}
 	runSh(t, unreadRecordShell+head+kimiThreads(p)+"crthreads\n")
-	live, err := NewKimi().Count(sandbox.RunHandle{}).Read(t.Context(), box, sandbox.RequestCount{})
+	live, err := NewKimi().Count(sandbox.RunHandle{}).Read(t.Context(), box,
+		sandbox.RequestCount{Requests: streamed.Requests(), Main: mainRequests(streamed)})
 	if err != nil {
 		t.Fatalf("the live count: %v", err)
 	}
 	dec := &kimiEvents{}
-	stream := threadsFixture(t, "kimi/2.7.2/subagents", name+".stream.jsonl")
 	added := recordsAdded(t, runSh(t, head+kimiSessionOf(p)+kimiUsage(p)))
 	if err := eachLine(bytes.NewReader(append(stream, added...)), dec, maxLineBytes); err != nil {
 		t.Fatal(err)
@@ -129,6 +150,104 @@ func TestAKimiRunIsCountedWithItsSubAgentsRequests(t *testing.T) {
 	}
 }
 
+// KIMI'S DRIVER, ITS LIVE WATCH AND ITS COLLECTION COUNT ONE COUNT
+// ([kimiRequests]): each agent's steps, the larger of its stream's and its
+// record's, then its compactions, which no step holds, and every sub-agent's
+// request. The driver, its records written as the session works, says its cap
+// as the count reaches it and not one request sooner. A record behind its
+// stream (a compacted run's, its last step's beginning cut off) still adds its
+// compaction to the steps the stream shows.
+//
+// Mutation: count a compaction inside the max at any end, leave the stream's
+// steps out of the live count, or leave the sub-agents out of the driver's, and
+// a case goes red.
+func TestKimisDriverWatchAndCollectionCountAlike(t *testing.T) {
+	t.Parallel()
+	behind, stream := kimiRecordBehind(t)
+	for _, c := range []struct {
+		name    string
+		records map[string][]byte
+		stream  []byte
+		want    int
+	}{
+		{"sub-agents", map[string][]byte{kimiMain: threadsFixture(t, "kimi/2.7.2/subagents", "two.main.wire.jsonl"),
+			"agent-0": threadsFixture(t, "kimi/2.7.2/subagents", "two.agent-0.wire.jsonl"),
+			"agent-1": threadsFixture(t, "kimi/2.7.2/subagents", "two.agent-1.wire.jsonl")},
+			threadsFixture(t, "kimi/2.7.2/subagents", "two.stream.jsonl"), 14},
+		{"a compaction, its record behind its stream", map[string][]byte{kimiMain: behind}, stream, 3},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			dec, live := kimiCounted(t, c.records, c.stream, nil)
+			if dec.Requests() != c.want || live.Requests != c.want {
+				t.Errorf("collection counts %d, live %+v; want %d", dec.Requests(), live, c.want)
+			}
+			grown := map[string]string{}
+			for agent, body := range c.records {
+				grown[agent] = string(body)
+			}
+			for _, turnCap := range []int{c.want, c.want + 1} {
+				probe := &kimiProbe{t: t, idle: make(chan struct{}, 64), turnCap: turnCap, idleWhenSent: true,
+					events: kimiMainFrames(c.stream), grows: []map[string]string{grown}}
+				cmd, stdout := kimiDriverRun(t, probe, "")
+				if code := kimiDriverEnds(t, cmd); code != 0 && code != 1 {
+					t.Fatalf("the driver exited %d, want the run judged:\n%s%s", code, stdout, &probe.stderr)
+				}
+				said := fmt.Sprintf(`{"type":"crewlet.turn_cap","requests":%d}`, c.want)
+				if capped := strings.Contains(stdout.String(), said); capped != (turnCap == c.want) ||
+					strings.Count(stdout.String(), `"crewlet.turn_cap"`) > 1 {
+					t.Errorf("at a cap of %d the driver said:\n%s\nwant %s only at a cap of %d", turnCap, stdout, said, c.want)
+				}
+			}
+		})
+	}
+}
+
+// A KIMI RECORD WRITTEN ANEW IS NO SECOND RUN'S: the live count reads a record
+// that shrank from its start again, and the main agent's steps it showed before
+// stay its steps, never the requests beside them. Read whole, cut back to its
+// first step, then grown whole again, the compacted run's record counts what the
+// run made at every read, never more than its collection.
+//
+// Mutation: take the steps beside the count off the record's tally as it stands
+// (it restarts at the shrink) while its count holds, and a read goes past it.
+func TestAKimiRecordWrittenAnewCountsNoMore(t *testing.T) {
+	t.Parallel()
+	whole := kimiFixture(t, kimiSupported(), "compacted.wire.jsonl")
+	cut := bytes.Join(bytes.SplitAfter(whole, []byte("\n"))[:20], nil)
+	if bytes.Count(cut, []byte(kimiStepNeedle)) != 1 || bytes.Contains(cut, []byte(`"usageScope":"session"`)) {
+		t.Fatal("the premise: the cut record holds one step and no compaction")
+	}
+	stream := kimiFixture(t, kimiSupported(), "compacted.stream.jsonl")
+	stream = stream[:bytes.Index(stream, []byte(`{"type":"`+kimiUsageMark+`"}`))]
+	dec, _ := kimiCounted(t, map[string][]byte{kimiMain: whole}, stream, nil)
+	collected := dec.Requests()
+
+	box, p := threadsBox(t)
+	record := p.KimiSessions() + "/wd_workspace/" + kimiThreadsSession + "/agents/main/wire.jsonl"
+	runSh(t, "s=\n"+kimiLinesBefore(p))
+	if err := os.WriteFile(p.SessionReport(), []byte(kimiThreadsSession+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	streamed := &kimiEvents{}
+	if err := eachLine(bytes.NewReader(stream), streamed, maxLineBytes); err != nil {
+		t.Fatal(err)
+	}
+	counter := NewKimi().Count(sandbox.RunHandle{})
+	for i, body := range [][]byte{whole, cut, whole} {
+		writeLines(t, map[string][]byte{record: body}, func(string) int { return -1 })
+		runSh(t, unreadRecordShell+"s=\n"+kimiThreads(p)+"crthreads\n")
+		live, err := counter.Read(t.Context(), box, sandbox.RequestCount{Requests: streamed.Requests(), Main: mainRequests(streamed)})
+		if err != nil {
+			t.Fatalf("read %d: %v", i, err)
+		}
+		if live.Requests != collected {
+			t.Errorf("read %d of the record (%d bytes): live %+v, want the %d the run made and its collection counts",
+				i, len(body), live, collected)
+		}
+	}
+}
+
 // A CONTINUED KIMI SESSION'S EARLIER REQUESTS ARE NEVER THIS RUN'S, whichever
 // agent made them.
 //
@@ -152,7 +271,7 @@ func TestAContinuedKimiRunCountsNoEarlierRunsRequests(t *testing.T) {
 	if before == 0 {
 		t.Fatal("the premise: the earlier lines hold no request")
 	}
-	if got, want := dec.made+dec.spawned, 14-before; got != want || live.Requests != want {
+	if got, want := dec.made+dec.compacted+dec.spawned, 14-before; got != want || live.Requests != want {
 		t.Errorf("the records show %d at collection, live %+v; want the %d this run made", got, live, want)
 	}
 }
@@ -177,20 +296,44 @@ func TestAKimiRecordCountsStepsAndCompactions(t *testing.T) {
 const claudeThreadsSession = "0b5e0000-0000-4000-8000-0000000027a2"
 
 // claudeThreadsRuns are measured Claude Code runs: a foreground sub-agent, two of
-// them, a workflow's agent, and a fork, whose transcript repeats the reply that
-// started it, with what the stream names and what the stand-in model answered.
+// them, a workflow's agent, a workflow of two agents run through the runner's
+// own launch, and a fork, whose transcript repeats the reply that started it,
+// with what the stream names and what the stand-in model answered.
 var claudeThreadsRuns = []struct {
 	release, name      string
 	agents             int
 	workflow           bool
 	streamed, answered int
 }{{"2.1.310", "fg", 1, false, 6, 7}, {"2.1.310", "fgtwo", 2, false, 12, 14}, {"2.1.310", "wf", 1, true, 4, 8},
-	{"2.1.330", "fork", 1, false, 6, 7}}
+	{"2.1.330", "fork", 1, false, 6, 7}, {"2.1.330", "wftwo", 2, true, 4, 15}}
 
 // claudeThreadsCounted is a measured run counted live and by its collection in
 // a real box, its sub-agents' transcripts holding earlier's lines as its harness
 // started.
 func claudeThreadsCounted(t *testing.T, release, name string, agents int, workflow bool, earlier func(map[string][]byte) map[string]int) (stream, live, collected sandbox.RequestCount) {
+	t.Helper()
+	box := claudeThreadsBox(t, release, name, agents, workflow, earlier)
+	dec := ClaudeCode{}.Events()
+	if err := eachLine(bytes.NewReader(threadsFixture(t, "subagents/claude-code-"+release+"/threads", name+".stream.jsonl")), dec, maxLineBytes); err != nil {
+		t.Fatal(err)
+	}
+	stream = decoderCount(dec)
+	r := NewClaudeCode()
+	var err error
+	if live, err = r.Count(sandbox.RunHandle{}).Read(t.Context(), box, stream); err != nil {
+		t.Fatalf("the live count: %v", err)
+	}
+	got, err := r.collectedRecords(t.Context(), box, stream, 1)
+	if err != nil || got.unread != "" || got.unheld != "" {
+		t.Fatalf("the collection's count: %+v (%v)", got, err)
+	}
+	return stream, live, got.count
+}
+
+// claudeThreadsBox is a real box holding a measured run's sub-agents'
+// transcripts, named as its script names them, holding earlier's lines as its
+// harness started.
+func claudeThreadsBox(t *testing.T, release, name string, agents int, workflow bool, earlier func(map[string][]byte) map[string]int) sandbox.Sandbox {
 	t.Helper()
 	box, p := threadsBox(t)
 	dir := p.ClaudeConfigDir() + "/projects/" + claudeProjectDir + "/" + claudeThreadsSession + "/subagents"
@@ -215,21 +358,7 @@ func claudeThreadsCounted(t *testing.T, release, name string, agents int, workfl
 	}
 	// THE LAUNCH'S COUNT STANDS: naming them again counts no lines anew.
 	runSh(t, head+claudeThreads(p)+"cat > "+p.ClaudeThreadLines()+" <<'LINES'\n"+string(raw)+"LINES\ncrthreads\n")
-
-	dec := ClaudeCode{}.Events()
-	if err := eachLine(bytes.NewReader(threadsFixture(t, "subagents/claude-code-"+release+"/threads", name+".stream.jsonl")), dec, maxLineBytes); err != nil {
-		t.Fatal(err)
-	}
-	stream = decoderCount(dec)
-	r := NewClaudeCode()
-	if live, err = r.Count(sandbox.RunHandle{}).Read(t.Context(), box, stream); err != nil {
-		t.Fatalf("the live count: %v", err)
-	}
-	got, err := r.collectedRecords(t.Context(), box, stream, 1)
-	if err != nil || got.unread != "" || got.unheld != "" {
-		t.Fatalf("the collection's count: %+v (%v)", got, err)
-	}
-	return stream, live, got.count
+	return box
 }
 
 // A CLAUDE CODE RUN IS COUNTED WITH EVERY SUB-AGENT'S REQUESTS, live and at its
@@ -252,6 +381,55 @@ func TestAClaudeRunIsCountedWithItsSubAgentsRequests(t *testing.T) {
 				t.Errorf("live %+v, collected %+v; want the %d the model answered", live, collected, run.answered)
 			}
 		})
+	}
+}
+
+// A CLAUDE CODE RUN WHOSE WORKFLOW'S AGENTS GO PAST ITS CAP IS PAST IT TO THE
+// WATCH: --max-turns stops none of them, so the engine's watch holds the run to
+// its cap on the live count, by the one predicate its tick ends a run on
+// ([sandbox.RequestCount.PastCap]). The recorded run's records as the watch
+// ended it at a cap of 3 (2.1.330, through the runner's own launch): its main
+// agent's three requests and one of an agent's, past a cap of 3 and within 4.
+//
+// Mutation: count the stream alone, and the run is within its cap to the watch.
+func TestAClaudeWorkflowRunPastItsCapIsPastItToTheWatch(t *testing.T) {
+	t.Parallel()
+	_, live, collected := claudeThreadsCounted(t, "2.1.330", "wfcut", 2, true, nil)
+	if live.Requests != 4 || collected.Requests != 4 || !live.PastCap(3) || live.PastCap(4) {
+		t.Errorf("live %+v, collected %+v; want 4 each, past a cap of 3 and within 4", live, collected)
+	}
+}
+
+// A CLAUDE CODE WORKFLOW RUN THE WATCH ENDED AT ITS CAP IS COLLECTED AS PAST
+// IT: the run measured ended at a cap of 3 is collected under that cap, its
+// agents' transcripts beside its stream, as failed past its turn cap, never
+// stopped there by Claude Code, its spend cut by its agents at work.
+//
+// Mutation: leave the agents' requests out of the collection's count, or call
+// the run's spend exact, and it goes red.
+func TestAClaudeWorkflowRunEndedAtItsCapIsCollectedPastIt(t *testing.T) {
+	t.Parallel()
+	box := claudeThreadsBox(t, "2.1.330", "wfcut", 2, true, nil)
+	p := PathsFor(box)
+	out := ClaudeCode{}.Output(p)
+	for path, body := range map[string][]byte{
+		out.Stdout:   threadsFixture(t, "subagents/claude-code-2.1.330/threads", "wfcut.stream.jsonl"),
+		out.Result:   threadsFixture(t, "subagents/claude-code-2.1.330", "wfcut.result.json"),
+		p.Findings(): []byte("Outcome: succeeded"),
+		p.ExitCode(): []byte("0"),
+	} {
+		if err := os.WriteFile(path, body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res, err := NewClaudeCode().Collect(t.Context(), box, sandbox.RunHandle{TurnCap: 3}, queue.NewAnswerBudget(nil))
+	if err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	if res.Success || !res.TurnCapExceeded || res.StoppedAtCap || res.SpendGap != types.SpendCut ||
+		res.SpendGapWhy != types.SpendWhySubagentCut {
+		t.Errorf("success %v, past its cap %v, stopped %v, gap %q (%q); want failed past its cap, not stopped, "+
+			"cut by its agents", res.Success, res.TurnCapExceeded, res.StoppedAtCap, res.SpendGap, res.SpendGapWhy)
 	}
 }
 

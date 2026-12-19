@@ -697,7 +697,8 @@ func (c *countingTaker) await(t *testing.T, what string) {
 // another the peers have no donor. The loop is parked behind its interval
 // first, so only a nudge runs it again: the event's own, or the first drain
 // of an applier it relaunched ([stateLog.snapshotNudge]); this fails only
-// when the event gives neither.
+// when the event gives neither. Mutation, red: drop the reanchor's nudge and
+// the drains'.
 func TestEveryEventThatStrandsTheArtefactWakesTheSnapshotLoop(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -764,12 +765,20 @@ func TestEveryEventThatStrandsTheArtefactWakesTheSnapshotLoop(t *testing.T) {
 			e, event := c.event(t)
 			parked := parkSnapshotLoop(t, e)
 			event()
-			waitUntil(t, 10*time.Second, "the snapshot loop to wake", func() bool {
+			waitUntil(t, snapshotTakeWithin, "the snapshot loop to wake", func() bool {
 				return e.core.Load().log.snapshot.Load() != parked
 			})
 		})
 	}
 }
+
+// snapshotTakeWithin bounds a wait for a running node's snapshot loop to take
+// an artefact and publish it. Liveness: the loop runs only when woken, parked
+// behind a day's interval, so a lost wake never meets it. A woken loop
+// publishes only once its take ends, and a take copies the replicated estate,
+// which ran 9.7 s on a loaded race shard: a wake bounded near that is red on
+// a healthy build.
+const snapshotTakeWithin = time.Minute
 
 // parkSnapshotLoop leaves a running node's snapshot loop waiting out its
 // interval (a day) behind a snapshot it just took, and returns what the loop
@@ -800,7 +809,7 @@ func parkSnapshotLoop(t *testing.T, e *Engine) *snapshotHeld {
 		t.Fatalf("publish a counted peer: %v", err)
 	}
 	s.nudgeSnapshot()
-	waitUntil(t, 20*time.Second, "the snapshot loop to take one", func() bool {
+	waitUntil(t, snapshotTakeWithin, "the snapshot loop to take one", func() bool {
 		held := s.snapshot.Load()
 		return held != nil && held.Have && held.Skip == "" &&
 			!held.Manifest.TakenAt.Before(counted)

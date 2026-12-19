@@ -161,6 +161,9 @@ var _ = holdsScrubTerm("rewrites", "TestAJSONRewriteHoldsItsScannerItsBufferAndA
 //
 // Mutation: count the term without its frames, and the rewrite holds past it.
 func TestAJSONRewriteHoldsItsScannerItsBufferAndAFrameADepth(t *testing.T) {
+	if !measuredApart(t) {
+		return
+	}
 	figure := termFigure(t, "rewrites", 0, 0) / 2
 	depth := jsonscan.MaxDepth/2 - 1
 	doc := strings.Repeat(`{"a":[`, depth) + `1` + strings.Repeat(`]}`, depth)
@@ -200,6 +203,9 @@ var _ = holdsScrubTerm("archive", "TestAnArchivesReadersAndWritersHoldItsTerm")
 //
 // Mutation: count the term at half, and the compressor alone passes it.
 func TestAnArchivesReadersAndWritersHoldItsTerm(t *testing.T) {
+	if !measuredApart(t) {
+		return
+	}
 	figure := termFigure(t, "archive", 0, 0)
 	body := []byte(randomBase64(1173, 4<<20))
 	archive := tarOf(t, map[string]string{"projects/p/s.jsonl": string(body)})

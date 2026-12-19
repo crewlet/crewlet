@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -34,7 +35,8 @@ func raisedOn(r statelog.Reading, kind statelog.Kind) bool {
 // the line resumes. A node whose boxes hold none of its memory (a container
 // with memory of its own) never raises it, nor does one keeping no line, and
 // a revision moving the heavy harness off the host clears it. Claude Code
-// resumes its largest session at 2,737 MiB; the line is 2 GiB.
+// resumes its largest session at 2,737 MiB and a direct job's supervisor
+// beside it; the line is 2 GiB.
 //
 // Mutations, each red: judge a bounded container's harness, judge a node
 // keeping no line, read the company the node started with, or name the
@@ -42,7 +44,7 @@ func raisedOn(r statelog.Reading, kind statelog.Kind) bool {
 func TestBoxLineShortNamesTheHostHarnessTheLineCannotResume(t *testing.T) {
 	t.Parallel()
 	const line = int64(2 << 30)
-	claude, _ := executor.ResidentPeakOf(executor.ClaudeCodeName)
+	claude, _ := executor.ResidentPeakOn(executor.ClaudeCodeName, sandbox.Direct)
 	e := &Engine{}
 	e.boxMemory.Store(&boxMemory{line: line})
 	read := func(doc string) statelog.Reading {
@@ -75,13 +77,14 @@ func TestBoxLineShortNamesTheHarnessFurthestPastTheLine(t *testing.T) {
 	const line = int64(256 << 20)
 	var want string
 	var most int64
-	names := []string{executor.ClaudeCodeName, executor.CodexName, executor.OpenCodeName}
-	for _, name := range names {
-		if p, _ := executor.ResidentPeakOf(name); p.MostResumed() > most {
+	var runs []config.HostRun
+	for _, name := range []string{executor.ClaudeCodeName, executor.CodexName, executor.OpenCodeName} {
+		runs = append(runs, config.HostRun{Harness: name, Cell: config.PlacementDirect})
+		if p, _ := executor.ResidentPeakOn(name, sandbox.Direct); p.MostResumed() > most {
 			want, most = name, p.MostResumed()
 		}
 	}
-	for _, order := range [][]string{names, {names[2], names[1], names[0]}} {
+	for _, order := range [][]config.HostRun{runs, {runs[2], runs[1], runs[0]}} {
 		var r statelog.Reading
 		boxLineShort(order, line, &r)
 		if r.BoxLineHarness != want || r.BoxLineMost != most {
@@ -110,6 +113,26 @@ func TestBoxMemoryHeldReadsTheLaunchesWaitingNow(t *testing.T) {
 	if none.BoxMemoryHeld != 0 || none.BoxMemoryHeldSeat != "" || none.BoxMemoryHeldFor != 0 {
 		t.Errorf("no waiting launch filled %d, %q, %s", none.BoxMemoryHeld, none.BoxMemoryHeldSeat,
 			none.BoxMemoryHeldFor)
+	}
+}
+
+// RUN_HOLD_TURNED_AWAY READS THE HELD RUNS NO REPORT OF WHICH IS TAKEN: how many,
+// and the seat and the time of the one longest so; nothing where there is none.
+//
+// Mutation: fill a reading where there is none, or leave the seat out.
+func TestHoldsTurnedAwayReadsTheRunsNoReportOfWhichIsTaken(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	var r statelog.Reading
+	holdsTurnedAway(sandbox.HoldsTurnedAway{Runs: 2, Seat: "qa", Since: now.Add(-3 * time.Hour)}, now, &r)
+	if r.HoldsTurnedAway != 2 || r.HoldsTurnedAwaySeat != "qa" || r.HoldsTurnedAwayFor != 3*time.Hour ||
+		!raisedOn(r, statelog.KindRunHoldTurnedAway) {
+		t.Errorf("two held runs, qa's for 3h, read %+v, want them raised", r)
+	}
+	var none statelog.Reading
+	holdsTurnedAway(sandbox.HoldsTurnedAway{}, now, &none)
+	if raisedOn(none, statelog.KindRunHoldTurnedAway) || none.HoldsTurnedAwayFor != 0 {
+		t.Errorf("no held run turned away reads %+v", none)
 	}
 }
 

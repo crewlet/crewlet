@@ -899,6 +899,54 @@ func TestNoSettingsFileHoldsAKeyNewerThanTheOldestReleaseItIsHanded(t *testing.T
 	}
 }
 
+// A CLAUDE CODE RUN'S PINNED SETTINGS HOLD ITS WORKFLOWS AS ITS ENTRY SAYS:
+// every pinned settings copy, and every guarded copy a run handed the bridge
+// gets in their place, pins CLAUDE_CODE_DISABLE_WORKFLOWS to 1 over a
+// repository's own where the run is not offered them (its entry does not turn
+// them on, or it has no turn cap), and names it not at all where it is.
+//
+// Mutation: pin either copy's switch whatever the entry says, pin it off the
+// entry alone, or leave it off the guarded copies, and a case goes red.
+func TestAClaudeRunsPinnedSettingsHoldItsWorkflowsSwitch(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		workflows bool
+		maxTurns  int
+		on        bool
+	}{
+		{workflows: false, maxTurns: 5},
+		{workflows: true, maxTurns: 5, on: true},
+		{workflows: true, maxTurns: 0},
+	} {
+		on := tc.on
+		b := sandbox.NewFakeSandbox("box-1")
+		p := executor.PathsFor(b)
+		if _, err := claude().WriteConfig(t.Context(), b, sandbox.RunRequest{Brief: "x", Workflows: tc.workflows,
+			Limits: sandbox.Limits{MaxTurns: tc.maxTurns}, Steer: steerWiring, MCPServers: map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP,
+				URL: "http://127.0.0.1:7/mcp/tok", AlwaysLoaded: true}}}, executor.Session{}, p); err != nil {
+			t.Fatalf("WriteConfig: %v", err)
+		}
+		for _, file := range []string{p.ClaudeSettingsPinned(), p.ClaudeNotesSettingsPinned(),
+			p.ClaudeSettingsGuarded(), p.ClaudeNotesSettingsGuarded()} {
+			raw, err := b.ReadFile(t.Context(), file)
+			if err != nil {
+				t.Fatalf("read %s: %v", file, err)
+			}
+			var doc struct {
+				Env map[string]*string `json:"env"`
+			}
+			if err = json.Unmarshal(raw, &doc); err != nil {
+				t.Fatalf("%s is not JSON: %v", file, err)
+			}
+			got, named := doc.Env["CLAUDE_CODE_DISABLE_WORKFLOWS"]
+			if named == on || !on && (got == nil || *got != "1") {
+				t.Errorf("workflows %v at a turn cap of %d: %s names CLAUDE_CODE_DISABLE_WORKFLOWS %v (%v), "+
+					"want it 1 off, unnamed on", tc.workflows, tc.maxTurns, file, named, got)
+			}
+		}
+	}
+}
+
 // pinnedOf is the pinned copy of one of a run's settings files: the file a
 // release that takes the pin is handed in its place ([claudePinGate]).
 func pinnedOf(p executor.Paths, file string) string {
@@ -936,6 +984,7 @@ func TestEverySettingsFileHasAPinnedCopyHoldingTheEnginesCompactionPoint(t *test
 		"CLAUDE_CODE_RESUME_INTERRUPTED_TURN":  "",
 		"CLAUDE_CODE_DISABLE_PRECOMPACT_SKIP":  "",
 		"DISABLE_AUTOUPDATER":                  "1",
+		"CLAUDE_CODE_DISABLE_WORKFLOWS":        "1",
 		"CLAUDE_CODE_DISABLE_AUTO_MEMORY":      "0",
 		"CLAUDE_CODE_POST_TURN_MEMORY":         "",
 		"CLAUDE_CODE_POST_TURN_MEMORY_CONFIG":  "",

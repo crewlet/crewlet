@@ -13,17 +13,28 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/jobsupervisor"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/kubetest"
 	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 )
 
+// undispatchedEnv starts this binary as one that dispatches no supervisor
+// ([TestAStartFromABinaryThatDispatchesNoSupervisorFails]).
+const undispatchedEnv = "CREWLET_TEST_UNDISPATCHED"
+
 // TestMain silences the engine logger: every Open logs a line per applied
 // schema file, hundreds of lines ahead of the one that says what failed. It
 // also runs a box's teardown loop when re-executed as one
 // ([runWriteBackWriter]), and a stand-in pod's reaper (kubetest).
 func TestMain(m *testing.M) {
+	// A binary that dispatches no supervisor runs something else in its place.
+	if os.Getenv(undispatchedEnv) != "" {
+		os.Exit(0)
+	}
+	// A direct box's job runs under this binary as its supervisor.
+	jobsupervisor.DispatchIfSupervisor()
 	kubetest.RunReaper()
 	logging.Configure(slog.LevelError, logging.FormatText, io.Discard)
 	if dir := os.Getenv(writeBackWriterEnv); dir != "" {

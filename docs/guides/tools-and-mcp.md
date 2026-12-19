@@ -13,6 +13,9 @@ Registered into each epoch's tool registry with origin `builtin`. A tool whose d
 | `lookup_colleague` | Resolve a colleague identifier (handle, name, title, a human's contact ID) to one seat, case-insensitively, with partial and fuzzy fallbacks; an ambiguous query returns the candidates so the LLM picks. A person the identity directory withholds shows no accounts, and their ids name nobody |
 | `list_sessions` | List the agent's own [executor sessions](../concepts/code-sandbox.md#a-seat-reads-its-own), latest begun first, or search them by the words of what each turn was asked, its conversation and how it ended. Registered where the company keeps executor sessions, on a node with an object store |
 | `read_session` | Read a page of one of the agent's own session transcripts, narrowed to some entry kinds or to entries holding every word of `match`, or with `plans` the session's plans and task lists, whole. Registered beside `list_sessions` |
+| `schedule_followup` | Schedule a later turn of the agent's own: `task`, and `at` (an instant, a date or a relative word on the company's clock) or `after` (`45m`, `2h`, `3d`) for one turn, or a five-field `cron` (on the company's clock unless `timezone` names one) until `until`. It continues the conversation this turn is on and works for whoever this turn works for, never an argument; every fault is told at once, and nothing is written for a refused call. The way to come back to work later: a harness's own scheduling tools are off in a seat's run ([A seat's follow-ups](../concepts/scheduling.md#a-seats-follow-ups)). Registered on a node with the executor log |
+| `list_followups` | List the agent's own pending follow-ups, soonest first: each one's task (fenced as the model's words it is), next fire, recurrence, end and the conversation it continues. Registered beside `schedule_followup` |
+| `cancel_followup` | Take off one of the agent's own follow-ups by its id: the same tool a person cancels one with, and an agent's call is about its own seat alone. Registered beside `schedule_followup` |
 | `a2a_ask` | Ask one AI colleague one question over the private A2A channel (see [Turn Engine § Colleague-surface tools](../concepts/turn-engine.md#colleague-surface-tools)) |
 | `search_knowledge` | Search the company knowledge base on a query the agent writes; no turn starts with pages searched for it. `mode` is `hybrid` (default), `keyword` or `semantic` (see [Search](search.md#three-modes-and-what-an-answer-says-it-served)); an answer ranked other than asked says so: a `semantic` search with nothing to rank by meaning runs nothing, and says that tells the seat nothing about whether a page exists. Registered wherever the company has a knowledge backend |
 | `load_tool_skill` | Load the full body of a [Tool Skill](../concepts/tool-skills.md) by key. An unpublished key is answered with near keys ("did you mean") and the keys that exist, at most 30 |
@@ -887,12 +890,12 @@ and has a **gate**, which its authority row decides:
 | Servers | `servers` | The company's servers over SSH: `ssh_read`, `ssh_operate` and `ask_to_operate` ([SSH](../integrations/ssh.md#the-agents-tools)) |
 | Growth | `growth` | Each growth product's tools, filed from its catalog: reads, recorded changes, and spend, publishing and account changes an administrator approves first ([The sixteen rules](../concepts/identity-and-access.md#the-sixteen-rules)) |
 | Colleagues | `colleagues` | Finding a colleague, asking another agent a question |
-| Memory and skills | `memory` | The agent's own sessions, and skills |
+| Memory and skills | `memory` | The agent's own sessions and follow-ups, and skills |
 
 | `gate` | Who may call it |
 |---|---|
 | `everybody` | Any agent: `ask_to_merge` and `ask_to_deploy` among them, each call waiting for the company's delegate or a person who may approve it |
-| `self` | The calling agent, about its own sessions and skills only |
+| `self` | The calling agent, about its own sessions, follow-ups and skills only |
 | `worklet` | An agent that uses Worklet. `my_work` is here too: it reads the caller's own day only |
 | `worklet_asked` | An agent that uses Worklet, or one an open ask on the item names |
 | `project_lead` | The lead of the project the work item or file is in |
@@ -1478,13 +1481,6 @@ server's **Activity** tab lists calls held for approval, with how each was
 answered, while its run still holds it. The **Servers** tab's **Waiting on
 you** figure counts calls waiting and servers whose changed tools wait for a
 review.
-
-The same Inbox row asks a running agent's requester and its leads whether
-somebody else's request may join that agent's work, in a held call's shape:
-who asked, their words, the work it would join and whose apps it would run on,
-answered **Add it to the running work** or **Run it on its own** with
-`answer_executor` ([Folding another writer's request
-in](../concepts/code-sandbox.md#folding-another-writers-request-in)).
 
 ### Narrowing a server for a team
 

@@ -173,6 +173,12 @@ type WaiterOptions struct {
 	// engine. Nil offers nothing.
 	Save SaveFunc
 
+	// HoldCheck is how often the agent of a held run of the seat is asked about
+	// it, read at each judgement: a hold none of whose box's reports landed for
+	// as long is over (heldsilent.go). Nil is a waiter none of whose runs is
+	// held, a test's.
+	HoldCheck func(handle string) time.Duration
+
 	// Boxes is the node's box budget's part of each pass ([BoxPasser]): the
 	// coordinator in the engine. Nil keeps no budget.
 	Boxes BoxPasser
@@ -271,11 +277,13 @@ type Waiter struct {
 	mint      func() fleettime.Started
 	refresh   RefreshFunc
 
-	record   func(ctx context.Context, run PendingRun, value string, expires time.Time) error
-	save     SaveFunc
-	boxes    BoxPasser
-	readings RunReadings
-	kept     KeptHost
+	record func(ctx context.Context, run PendingRun, value string, expires time.Time) error
+	save   SaveFunc
+	boxes  BoxPasser
+	// holdCheck is [WaiterOptions.HoldCheck].
+	holdCheck func(handle string) time.Duration
+	readings  RunReadings
+	kept      KeptHost
 
 	// pollBound is [pollBound], held on the value so a test can watch a box
 	// at its bound without waiting a minute for it.
@@ -314,6 +322,10 @@ type Waiter struct {
 	// closings is the job of each turn the poll found closing, and since when
 	// ([Waiter.closing]).
 	closings map[string]closingSince
+
+	// heard is the job of each turn held open, and since when its record has
+	// held the report it does (heldsilent.go).
+	heard map[string]heardFrom
 	// walk stops the walk still handing out slots; the next pass replaces
 	// it with one over a fresher listing.
 	walk context.CancelFunc
@@ -386,6 +398,7 @@ func NewWaiter(opts WaiterOptions) (*Waiter, error) {
 		record:    opts.Record,
 		save:      opts.Save,
 		readings:  opts.Readings,
+		holdCheck: opts.HoldCheck,
 		boxes:     opts.Boxes,
 		kept:      opts.Kept,
 		pollBound: pollBound,
@@ -395,6 +408,7 @@ func NewWaiter(opts WaiterOptions) (*Waiter, error) {
 		settled:   map[string]uint64{},
 		announced: map[string]announced{},
 		closings:  map[string]closingSince{},
+		heard:     map[string]heardFrom{},
 		following: map[string]bool{},
 		absent:    map[string]time.Time{},
 		watched:   map[string]*capWatch{},
@@ -557,6 +571,7 @@ func (w *Waiter) pass(ctx context.Context) (*round, error) {
 		return nil, err
 	}
 	w.forget(runs)
+	w.forgetSilence(listed)
 	w.track(runs, listed, gen)
 	w.mu.Lock()
 	w.listed, w.listingAt = runs, listed
@@ -685,6 +700,13 @@ func (w *Waiter) acquireSlot(walkCtx context.Context) bool {
 	return true
 }
 
+// polls reports whether run's job is one this waiter asks after: running, in a box
+// its node launched, its ending undecided and its resume not held.
+func (w *Waiter) polls(run PendingRun) bool {
+	return w.drivesRun(run) && run.Ending == nil && run.Status == StatusRunning && run.SandboxID != "" &&
+		!run.Held(w.fleet())
+}
+
 // order is the runs needing a task, the one whose last task ended longest ago
 // first and the listing's own order between equals; listed is when the store
 // was asked for that listing.
@@ -703,7 +725,7 @@ func (w *Waiter) order(runs []PendingRun, listed time.Time) []task {
 			// refused its claim, a keepalive would keep alive the very box
 			// the ending is reclaiming, and a reap would race the ending's
 			// own reclaim.
-		case run.Status == StatusRunning && run.SandboxID != "" && !run.Held(w.fleet()):
+		case w.polls(run):
 			work = append(work, task{run: run, listed: listed})
 		case pauseExpired(run, now):
 			work = append(work, task{run: run, reap: true})
@@ -930,8 +952,12 @@ type connectStreak struct {
 // active, so a reused turn id never inherits a dead run's streak or place.
 func (w *Waiter) forget(runs []PendingRun) {
 	active := make(map[string]bool, len(runs))
+	polled := make(map[string]string, len(runs))
 	for _, run := range runs {
 		active[run.TurnID] = true
+		if w.polls(run) {
+			polled[run.TurnID] = run.LaunchID
+		}
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -953,6 +979,13 @@ func (w *Waiter) forget(runs []PendingRun) {
 	for id := range w.closings {
 		if !active[id] {
 			delete(w.closings, id)
+		}
+	}
+	// A PARKED RUN'S BOX IS SILENT BY DESIGN, so what was timed of it goes as it
+	// stops being polled, or its alarm would stand for as long as the person takes.
+	for id, seen := range w.heard {
+		if polled[id] != seen.launch {
+			delete(w.heard, id)
 		}
 	}
 }
@@ -1086,6 +1119,11 @@ func (w *Waiter) pollOne(ctx context.Context, manager *Manager, run PendingRun) 
 		if run.Launch.beingEnded() {
 			return pollDone
 		}
+		// A HELD RUN'S BOX THAT CANNOT BE POLLED is timed as one that can: its
+		// poll failing for good would otherwise hold its run for good.
+		if w.heldOver(ctx, run, box, runner, manager.HostGrace()) {
+			return pollDone
+		}
 		return pollRunning
 	}
 	switch state {
@@ -1098,8 +1136,8 @@ func (w *Waiter) pollOne(ctx context.Context, manager *Manager, run PendingRun) 
 	}
 	if run.Launch.beingEnded() {
 		// ITS TURN CAP'S WATCH ENDED IT (capwatch.go), or this poll did once its
-		// script outlived its harness (closing.go), as a passed deadline does
-		// below, and said so when it did: announced again until a collection
+		// script outlived its harness (closing.go) or its held box went silent
+		// (heldsilent.go), as a passed deadline does below, and said so when it did: announced again until a collection
 		// claims it, which ends the job.
 		return pollDone
 	}
@@ -1121,6 +1159,9 @@ func (w *Waiter) pollOne(ctx context.Context, manager *Manager, run PendingRun) 
 		return w.closing(ctx, run, box, runner)
 	}
 	w.notClosing(run)
+	if w.heldOver(ctx, run, box, runner, manager.HostGrace()) {
+		return pollDone
+	}
 	if offerer := w.offerer(ctx); w.save != nil && offerer.Err() == nil {
 		w.save(offerer, run, runner)
 	}

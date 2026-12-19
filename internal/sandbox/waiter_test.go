@@ -25,6 +25,9 @@ type recorder struct {
 	mu        sync.Mutex
 	published []publication
 	err       error
+	// refuse, when set, is the error a publish of an event gets, nil to take
+	// it: a queue that refuses one kind of record and takes the rest.
+	refuse func(*events.Event) error
 
 	// before, when set, runs at the top of every Publish, OUTSIDE this
 	// recorder's own lock so the hook can read the rest of the world.
@@ -57,6 +60,11 @@ func (r *recorder) Publish(_ context.Context, topic string, ev *events.Event) er
 	defer r.mu.Unlock()
 	if r.err != nil {
 		return r.err
+	}
+	if r.refuse != nil {
+		if err := r.refuse(ev); err != nil {
+			return err
+		}
 	}
 	ev = r.stamp.Stamp(ev)
 	r.published = append(r.published, publication{topic: topic, event: ev})

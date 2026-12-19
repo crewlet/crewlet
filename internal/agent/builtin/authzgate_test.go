@@ -291,7 +291,7 @@ func operatorDeps(t *testing.T) builtin.OperatorDeps {
 		Org: orgOf,
 		// The operator-only verbs (a parked run's answer, a seat's pause
 		// and resume, a note to a running turn, a plan reset, a memory
-		// delete), each its own
+		// delete, a follow-up's cancel), each its own
 		// seam: left nil, no walk would see it.
 		Runs: builtin.RunDeps{Desk: &deskFake{}, Actor: builtin.PrincipalActor},
 		Pauses: builtin.SeatPauseDeps{Pauses: coordmem.NewFleet(), Announce: &announced{},
@@ -300,6 +300,8 @@ func operatorDeps(t *testing.T) builtin.OperatorDeps {
 		PlanResets: builtin.SessionPlanResetDeps{Resetter: &resetter{}, Org: orgOf,
 			Actor: builtin.PrincipalActor},
 		SeatMemory: builtin.SeatMemoryDeleteDeps{Remover: &remover{}, Org: orgOf,
+			Actor: builtin.PrincipalActor},
+		FollowUps: builtin.FollowUpCancelDeps{Canceller: &canceller{}, Org: orgOf,
 			Actor: builtin.PrincipalActor},
 		ScheduleRuns: builtin.ScheduleRunDeps{Runner: stillRunner{}, Org: orgOf,
 			Actor: builtin.PrincipalActor},

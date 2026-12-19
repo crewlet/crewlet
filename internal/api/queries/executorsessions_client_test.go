@@ -34,7 +34,7 @@ import (
 //
 // Mutation: rename a JSON key on either answer, add one, add a state or a kind
 // on one side only, drop the schedule's row or the row in progress, or respell
-// the schedule's prefix or the live words on one side, and this names it.
+// a schedule's or follow-up's prefix or the live words on one side: red.
 func TestTheSessionsScreenReadsWhatTheAnswersSend(t *testing.T) {
 	t.Parallel()
 	store, backend := sessionObjectStore(t)
@@ -199,6 +199,15 @@ func TestTheSessionsScreenReadsWhatTheAnswersSend(t *testing.T) {
 	if prefix != notify.SchedulePrefix {
 		t.Errorf("the dashboard knows a schedule's conversation by %q; the engine keys one %q", prefix,
 			notify.SchedulePrefix)
+	}
+	// AND A FOLLOW-UP'S OWN KEY BY ITS PREFIX, which a row prints decoded too.
+	followUp, err := clientsource.Scalar(clientsource.Tree(t), "FOLLOWUP_CONVERSATION_PREFIX")
+	if err != nil {
+		t.Fatalf("%v — this gate cannot run without the client's declaration", err)
+	}
+	if followUp != notify.FollowUpPrefix {
+		t.Errorf("the dashboard knows a follow-up's own conversation by %q; the engine keys one %q",
+			followUp, notify.FollowUpPrefix)
 	}
 	// AND A SESSION IN PROGRESS KEPT AGAIN BY THE ENGINE'S OWN WORDS, which the
 	// screen's banners say of a transcript a newer capture has passed: under

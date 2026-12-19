@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/queue/topics"
@@ -404,6 +405,70 @@ func TestAnAnswerByTurnToARunAlreadyAnsweredIsNotMine(t *testing.T) {
 	}
 	if got := rig.get("t1"); got.Answer == nil || !slices.Equal(got.Answer.EventIDs, []string{firstEv.ID.String()}) {
 		t.Errorf("the run's answer is %+v, want the first one still recorded", got.Answer)
+	}
+}
+
+// A QUESTION ASKED WHILE THE RUN WAS HELD OPEN GOES OUT ONCE AND IS ANSWERED ONCE,
+// BY TURN AS IN CHAT: an answer before it is put is nobody's; once put, the
+// first is the held job's, recorded with the run at work and said by its hold
+// as its agent's next turn, never a resume; a second finds it answered (ADR-0213).
+//
+// Mutations: take an answer before the put; let a second land; resume the run.
+func TestAQuestionAskedWhileHeldIsAnsweredOnceByTurn(t *testing.T) {
+	t.Parallel()
+	rig := newCoordRig(t)
+	launchWithNoConversation(t, rig, "t1")
+	report := func(choose bool) (answer HoldAnswer) {
+		t.Helper()
+		if _, ok, err := rig.pending.StepHold(t.Context(), "t1", rig.get("t1").LaunchID,
+			func(h RunHold, now coord.StoreNow[coord.InRuns]) RunHold {
+				if choose {
+					h = h.Choose(HoldKeepOpen, nil, 0, now)
+				}
+				h, answer = h.Next(atRest(0, subWork), testCheck, now)
+				return h
+			}); !ok || err != nil {
+			t.Fatalf("the report = %v, %v", ok, err)
+		}
+		return answer
+	}
+	if got := report(true); got.Do != HoldWait {
+		t.Fatalf("the premise: held, the box is told %+v", got)
+	}
+	rig.ask("t1", Ask{Question: "which branch?", To: AskToManager, Decision: choosing("which branch?")})
+	early, earlyEv := givenAgainst(t, rig, "t1")
+	if d, err := rig.coordinator.AnswerByTurn(t.Context(), early, earlyEv); err != nil || d != AnswerNotMine {
+		t.Fatalf("an answer before the put = %q, %v, want it refused", d, err)
+	}
+	if got := rig.answeredRecords(); len(got) != 1 || got[0].Outcome != types.AnswerNotAwaiting {
+		t.Errorf("the early answer is recorded as %+v, want not_awaiting", got)
+	}
+	if err := rig.coordinator.PutHeld(t.Context(), "t1", rig.get("t1").LaunchID); err != nil {
+		t.Fatalf("PutHeld: %v", err)
+	}
+	if got := report(false); got.Do != HoldWait {
+		t.Fatalf("its agent at rest with work running, the box is told %+v, want it held", got)
+	}
+	var dispositions []AnswerDisposition
+	for range 2 {
+		given, givenEv := givenAgainst(t, rig, "t1")
+		d, err := rig.coordinator.AnswerByTurn(t.Context(), given, givenEv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dispositions = append(dispositions, d)
+	}
+	rig.fireRetries()
+	if got := rig.get("t1"); dispositions[0] != AnswerConsumed || dispositions[1] == AnswerConsumed ||
+		got.Status != StatusRunning || !got.JobHold().Answered || len(rig.resumer.calls()) != 0 {
+		t.Fatalf("the answers were %v, the run left %q answered %v and resumed %d times; want the first the "+
+			"held job's, the run at work", dispositions, got.Status, got.JobHold().Answered, len(rig.resumer.calls()))
+	}
+	if got := report(false); got.Do != HoldSay || got.Why != WhyAnswered {
+		t.Errorf("at rest the box is told %+v, want the answer said", got)
+	}
+	if asked := rig.questions(); len(asked) != 1 || asked[0].Question != "which branch?" {
+		t.Errorf("asked %+v, want the question out once", asked)
 	}
 }
 

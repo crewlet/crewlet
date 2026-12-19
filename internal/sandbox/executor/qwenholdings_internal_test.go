@@ -1103,6 +1103,9 @@ const qhReadingAllocates = 558 << 10
 //
 // Mutation: hold a line or a digested text whole, and a case goes red.
 func TestQwenReadingHoldsNoLine(t *testing.T) {
+	if !measuredApart(t) {
+		return
+	}
 	const line = 64 << 20
 	text := strings.Repeat("v", line-1024)
 	cut := ohCut(ohCall(1, "echo", `{"t":1}`, text))

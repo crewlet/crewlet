@@ -4,11 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"regexp"
-	"slices"
 	"strings"
+	"sync"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -19,11 +18,13 @@ import (
 // ([recordCollected]).
 
 // codexRolloutName is a rollout's file name, `rollout-<time>-<thread>.jsonl`.
-var codexRolloutName = regexp.MustCompile(`^rollout-[0-9A-Za-z.:-]+\.jsonl$`)
+var codexRolloutName = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^rollout-[0-9A-Za-z.:-]+\.jsonl$`)
+})
 
 // codexRolloutPlace is where Codex keeps its rollouts.
 func codexRolloutPlace(paths Paths) recordPlace {
-	return recordPlace{root: paths.CodexSessions(), depth: 3, name: codexRolloutName}
+	return recordPlace{root: paths.CodexSessions(), depth: 3, name: codexRolloutName()}
 }
 
 // liveRecord implements [recordCounted]: the rollout the script found for the
@@ -42,38 +43,33 @@ func (Codex) threadsCount(root *recordCount) boxCount { return &codexThreadsCoun
 // many of its lines the rollout holds.
 type codexThreadsCount struct {
 	root    *recordCount
-	spawned []*recordCount
+	spawned spawnedRecords
 	most    sandbox.RequestCount
 }
 
 // Read implements [boxCount]: a rollout that could not be read fails the read,
 // the others' count still standing.
 func (c *codexThreadsCount) Read(ctx context.Context, box sandbox.Sandbox) (sandbox.RequestCount, error) {
-	_, err := c.root.Read(ctx, box)
-	errs := []error{err, c.name(ctx, box)}
-	for _, s := range c.spawned {
-		_, err := s.Read(ctx, box)
-		errs = append(errs, err)
-	}
+	err := c.spawned.read(ctx, box, false, c.root, func() error { return c.name(ctx, box) })
 	own, _ := c.root.rec.(*codexRolloutCount)
 	if own == nil {
-		return c.most, errors.Join(errs...)
+		return c.spawned.unread(c.most), err
 	}
-	requests, undecided := own.requests(), own.undecided()
-	for _, s := range c.spawned {
+	requests, undecided := own.requests(), own.undecided()+c.root.lost+c.spawned.past
+	for _, s := range c.spawned.records {
 		if sub, _ := s.rec.(*codexRolloutCount); sub != nil {
 			requests += sub.responses.spawnedUnder(own.responses.turns) + sub.skipped
-			undecided += sub.undecided()
+			undecided += sub.undecided() + s.lost
 		}
 	}
 	c.most = sandbox.RequestCount{Requests: max(c.most.Requests, requests), InFlight: c.root.inFlight,
 		Undecided: max(c.most.Undecided, undecided)}
-	return c.most, errors.Join(errs...)
+	return c.spawned.unread(c.most), err
 }
 
 // name starts a count of each sub-agent's rollout the script newly named, held
 // to the place Codex keeps them ([recordPlace.holds]), as the run can write the
-// names too; and to [spawnedRecordsMost] of them.
+// names too; and to [spawnedRecordsMost] of them ([spawnedRecords]).
 func (c *codexThreadsCount) name(ctx context.Context, box sandbox.Sandbox) error {
 	paths := PathsFor(box)
 	raw, err := box.ReadFile(ctx, paths.CodexSpawnedRecords())
@@ -82,31 +78,26 @@ func (c *codexThreadsCount) name(ctx context.Context, box sandbox.Sandbox) error
 	}
 	lines := strings.Split(string(raw), "\n")
 	session := lines[0]
-	if !codexSessionID.MatchString(session) {
+	if !codexSessionID().MatchString(session) {
 		return nil
 	}
+	c.spawned.past = 0
 	for _, path := range lines[1:] {
-		if len(c.spawned) >= spawnedRecordsMost {
-			return nil
-		}
-		if !codexRolloutPlace(paths).holds(path) || path == c.root.path || slices.ContainsFunc(c.spawned,
-			func(s *recordCount) bool { return s.path == path }) {
+		if !codexRolloutPlace(paths).holds(path) || path == c.root.path || c.spawned.followed(path) {
 			continue
 		}
-		c.spawned = append(c.spawned, &recordCount{harness: codexSpawnedRollout{session: session}, path: path,
-			bound: c.root.bound, readBytes: c.root.readBytes, inFlight: c.root.inFlight})
+		if !c.spawned.follow(&recordCount{harness: codexSpawnedRollout{session: session}, path: path,
+			bound: c.root.bound, readBytes: c.root.readBytes, inFlight: c.root.inFlight}, false) {
+			c.spawned.past++
+		}
 	}
 	return nil
 }
 
 // codexSessionID is a session's id as the script names one.
-var codexSessionID = regexp.MustCompile(`^[0-9A-Za-z-]+$`)
-
-// spawnedRecordsMost is how many sub-agents' records a live count reads, each
-// opened at every 2-second read of the watch. Each has made a request, so a run
-// of 256 is past any cap but one larger still, and the bound is what a run that
-// writes the names itself can cost its node. The collection counts every one.
-const spawnedRecordsMost = 256
+var codexSessionID = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[0-9A-Za-z-]+$`)
+})
 
 // codexSpawnedRollout is a sub-agent's rollout as a record: its place is in the
 // names the script wrote, and it counts the session's records alone, as the
@@ -140,7 +131,7 @@ type codexRolloutCount struct {
 
 // Line counts a response the script would append ([codexKept]).
 func (c *codexRolloutCount) Line(line []byte) {
-	if codexKept.Match(line) && bytes.Contains(line, c.session) {
+	if codexKept().Match(line) && bytes.Contains(line, c.session) {
 		c.responses.add(line)
 	}
 }
@@ -148,7 +139,7 @@ func (c *codexRolloutCount) Line(line []byte) {
 // Skipped judges the line as the script wraps it, and only where the script
 // would append it: its kind opens it ([codexRolloutKinds]).
 func (c *codexRolloutCount) Skipped(line LongLine) {
-	if !codexKept.Match(line.Head) || !bytes.Contains(line.Head, c.session) {
+	if !codexKept().Match(line.Head) || !bytes.Contains(line.Head, c.session) {
 		return
 	}
 	response, undecided := codexRolloutSkipped(wrapped(line, `{"type":"`+codexRolloutEvent+`","line":`, "}"))
@@ -317,12 +308,14 @@ type qwenChatRecord struct{}
 
 // qwenChatName is a session's chat file name, `<session>.jsonl`, its session
 // a UUID as the runner mints one.
-var qwenChatName = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jsonl$`)
+var qwenChatName = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jsonl$`)
+})
 
 // liveRecord implements [recordCounted]: the chat file the script found for
 // the run's session, and its lines as the run began ([qwenPointer]).
 func (qwenChatRecord) liveRecord(ctx context.Context, box sandbox.Sandbox, paths Paths) (string, int, bool, error) {
-	return recordPlace{root: paths.QwenDir() + "/projects", depth: 2, name: qwenChatName}.named(ctx, box, paths)
+	return recordPlace{root: paths.QwenDir() + "/projects", depth: 2, name: qwenChatName()}.named(ctx, box, paths)
 }
 
 // recordTally implements [recordCounted].

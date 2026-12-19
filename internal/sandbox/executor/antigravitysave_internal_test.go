@@ -41,7 +41,7 @@ func agySaveBox(t *testing.T, name string, helper bool) Paths {
 		t.Fatal(err)
 	}
 	if helper {
-		bin, err := noteHelperBinary(runtime.GOARCH)
+		bin, err := noteHelperBinary(linuxBuild(runtime.GOARCH))
 		if err != nil {
 			t.Fatal(err)
 		}

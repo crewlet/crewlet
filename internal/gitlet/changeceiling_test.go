@@ -393,17 +393,17 @@ func TestACodeWriteWhoseCarrierAndCeilingDisagreeIsRefused(t *testing.T) {
 }
 
 // WHOM A CODE WRITE IS MADE FOR IS A SEAT OR A CREDENTIAL, WELL FORMED (ADR-0109): a
-// seat by its handle alone; a credential acting as no seat by its coloned machine
-// login and the apps its turn was held to, none twice and at least one (naming none,
-// it is a stranger's to every reader); never the zero kind. So a record's carrier
-// stays bounded; anything else is refused naming the member. A kind or app this
-// build does not know is a newer build's, not malformed: Validate and
-// EngineWrite.WrittenForOn answer it as unknown, never ErrInvalidProposal or
-// ErrInvalid, so the walk asks a node that knows it (internal/estate's
-// TestAnInProcessCommitterAnswersAStoredCarriersUnknownAppAsAnotherBuild).
+// seat by its handle, any grants its turn held as a seat's expanded grants, each once;
+// a credential acting as no seat by its coloned machine login and the apps its turn was
+// held to, none twice and at least one (naming none, it is a stranger's to every
+// reader); never the zero kind. Anything else is refused naming the member. A kind or
+// app this build does not know is a newer build's: Validate and EngineWrite.WrittenForOn
+// answer it as unknown, never ErrInvalidProposal or ErrInvalid, so the walk asks a node
+// that knows it (internal/estate's TestAnInProcessCommitterAnswersAStoredCarriersUnknownAppAsAnotherBuild).
 //
 // Mutations: admit admin as an app or the zero kind, refuse an unknown value as
-// malformed, or drop or wrap (refusedCarrier) the rule's check of one: each red.
+// malformed, or drop or wrap (refusedCarrier) the rule's check of one: each red;
+// admit a seat's grants unexpanded, twice or on a credential, likewise.
 func TestWhomACodeWriteIsMadeForIsWellFormed(t *testing.T) {
 	t.Parallel()
 	nobody := &gitlet.WriteCeiling{Kind: gitlet.WriteCeilingNobody}
@@ -411,6 +411,11 @@ func TestWhomACodeWriteIsMadeForIsWellFormed(t *testing.T) {
 	credential := func(login string, apps ...iam.Grant) types.WorkingFor {
 		return types.WorkingFor{Kind: types.WorkingForCredential, Login: login, Apps: apps}
 	}
+	pinned := func(grants ...iam.Grant) types.WorkingFor {
+		held := append([]iam.Grant{}, grants...)
+		return types.WorkingFor{Kind: types.WorkingForSeat, Seat: "reader", Grants: &held}
+	}
+	every := iam.Expand([]iam.Grant{iam.GrantAdmin})
 	for _, tc := range []struct {
 		name    string
 		ceiling *gitlet.WriteCeiling
@@ -422,6 +427,16 @@ func TestWhomACodeWriteIsMadeForIsWellFormed(t *testing.T) {
 	}{
 		{"a colleague's seat", reader, types.WorkingFor{Kind: types.WorkingForSeat, Seat: "reader"}, "", false},
 		{"a credential", nobody, credential("token:ci", iam.GrantGitlet, iam.GrantDoclet), "", false},
+		{"a seat pinned to its turn's grants", reader, pinned(iam.GrantGitlet, iam.GrantDoclet), "", false},
+		{"a seat pinned to none", reader, pinned(), "", false},
+		{"a seat pinned to every grant", reader, pinned(every...), "", false},
+		{"a seat pinned to admin unexpanded", reader, pinned(iam.GrantAdmin), "written_for.grants", false},
+		{"a seat pinned to a grant twice", reader, pinned(iam.GrantGitlet, iam.GrantGitlet), "written_for.grants",
+			false},
+		{"a seat pinned to no grant's name", reader, pinned(""), "written_for.grants", false},
+		{"a seat pinned to a grant this build does not know", reader, pinned(iam.GrantGitlet, "ledger"), "", true},
+		{"a credential naming grants", nobody, types.WorkingFor{Kind: types.WorkingForCredential,
+			Login: "token:ci", Apps: []iam.Grant{iam.GrantGitlet}, Grants: &every}, "written_for.grants", false},
 		{"a seat by no handle", nil, types.WorkingFor{Kind: types.WorkingForSeat, Seat: "Reader!"},
 			"written_for.seat", false},
 		{"a seat naming a login", reader, types.WorkingFor{Kind: types.WorkingForSeat, Seat: "reader",

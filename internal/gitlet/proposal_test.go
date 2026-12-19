@@ -221,8 +221,8 @@ func TestTheCommandsBoundHoldsWhateverAPushsWorkAdds(t *testing.T) {
 }
 
 // A PUSH MEASURED FOR ITS RECORD COUNTS WHOM IT WAS MADE FOR (ADR-0109): with
-// the widest carrier (an iam.MaxLogin credential with every app, within
-// MaxCarrierBytes), the most commands ValidateCommands admits complete to an
+// the widest carrier (an iam.MaxLogin seat pinned to every grant, wider than an
+// iam.MaxLogin credential with every app, each within MaxCarrierBytes), the most commands ValidateCommands admits complete to an
 // entry that carries it, fits its measure and passes Validate; measured
 // without it the push is short. A landing's push rows keep their entries'
 // carriers, read from the entries' rows since the land record carries none: at
@@ -234,15 +234,22 @@ func TestTheCommandsBoundHoldsWhateverAPushsWorkAdds(t *testing.T) {
 // landing's push rows taking no carrier from their entries' rows, red.
 func TestAPushMeasuredForItsRecordCountsWhomItWasMadeFor(t *testing.T) {
 	t.Parallel()
-	widest := &types.WorkingFor{Kind: types.WorkingForCredential,
+	every := iam.Expand([]iam.Grant{iam.GrantAdmin})
+	widest := &types.WorkingFor{Kind: types.WorkingForSeat, Seat: strings.Repeat("r", iam.MaxLogin),
+		Grants: &every}
+	credential := &types.WorkingFor{Kind: types.WorkingForCredential,
 		Login: "ci:" + strings.Repeat("c", iam.MaxLogin-len("ci:")), Apps: slices.Clone(iam.Apps)}
 	encoded, err := json.Marshal(widest)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(encoded) > gitlet.MaxCarrierBytes {
-		t.Fatalf("the widest carrier a code write is made for encodes to %d bytes, past MaxCarrierBytes (%d)",
-			len(encoded), gitlet.MaxCarrierBytes)
+	other, err := json.Marshal(credential)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(encoded) > gitlet.MaxCarrierBytes || len(other) > len(encoded) {
+		t.Fatalf("the widest carrier a code write is made for encodes to %d bytes (a credential's, %d), past "+
+			"MaxCarrierBytes (%d) or narrower than another", len(encoded), len(other), gitlet.MaxCarrierBytes)
 	}
 	madeFor := types.ForTurn(widest)
 	costliest := strings.Repeat("&", gitlet.MaxProvenanceBytes)

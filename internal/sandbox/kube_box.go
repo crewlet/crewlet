@@ -38,26 +38,33 @@ func (b *kubeBox) Home() string { return DefaultHome }
 // cannot change, so the read that reached the box answers for its life.
 func (b *kubeBox) SharesNodeNetwork() bool { return b.nodeNetwork }
 
-// kubeJobFile records the running job's process group and first pid, "g p",
-// in the box's state directory, where only a start whose exec shell leads its
-// own session (runc's every exec) writes it ([kubeBox.StartBackground]).
+// kubeJobFile records the running job as its start reported it, "start group
+// pid" ([startReport]), in the box's state directory; a start that named none
+// writes none, so no sweep reads the group or the pid as the job's start.
 const kubeJobFile = KubeBoxStateDir + "/job"
 
-// kubeGroupReport is [groupReport] that also records the job's group where it
-// is the exec shell's own.
-var kubeGroupReport = `p=$!; read -r s < /proc/$p/stat; s=${s##*) }; set -- $s; ` +
-	`if [ "$3" = "$$" ]; then echo "$3 $p" > ` + shellword.Quote(kubeJobFile) + `; fi; ` +
-	`echo "` + groupLine + ` $$ $3"; echo "$p"`
+// kubeSweep is a sweep of the recorded job, then; nothing where none is.
+func kubeSweep(then string) string {
+	return "if read -r since group first < " + shellword.Quote(kubeJobFile) + "; then (\n" +
+		sweepScan + sweepReady + then + ") fi 2> /dev/null\n"
+}
+
+// kubeStart is the body of the exec that starts cmd as a pod's job, recording
+// it in [kubeJobFile] as [startReport] reports it. THE LAST JOB'S RECORD GOES
+// BEFORE THIS ONE STARTS, so a start failing part way leaves this job with
+// none, never with that one's.
+func kubeStart(cmd string) string {
+	q := shellword.Quote
+	return "rm -f " + q(kubeJobFile) + "; " + startJob("/bin/sh -c "+q(cmd)+" </dev/null >/dev/null 2>&1") +
+		`; [ -z "$start" ] || echo "$start $g $p" > ` + q(kubeJobFile)
+}
 
 // StartBackground starts the job in the background of one exec and answers
 // its pid; the exec returns at once, the job's streams on /dev/null so none
 // holds it open, and the pod's pause process (sharing the pod's process
 // namespace) takes the job as its shell exits, and reaps it.
 func (b *kubeBox) StartBackground(ctx context.Context, cmd string, opts ExecOptions) (string, error) {
-	q := shellword.Quote
-	// THE LAST JOB'S GROUP GOES BEFORE THIS ONE STARTS, so a start failing part
-	// way leaves this job with none, never with that one's.
-	body := "rm -f " + q(kubeJobFile) + "; /bin/sh -c " + q(cmd) + " </dev/null >/dev/null 2>&1 & " + kubeGroupReport
+	body := kubeStart(cmd)
 	ctx, cancel := context.WithTimeout(ctx, ControlTimeout)
 	defer cancel()
 	var stdout, stderr capture
@@ -70,10 +77,9 @@ func (b *kubeBox) StartBackground(ctx context.Context, cmd string, opts ExecOpti
 		return "", fmt.Errorf("sandbox: kubernetes box %s could not start a background job (exit %d): %s", b.id,
 			code, strings.TrimSpace(stderr.String()+" "+stdout.String()))
 	}
-	if shell, group, ok := reportedGroup(stdout.String()); !ok || group != shell || group < 2 {
-		log.InfoContext(ctx, "kubernetes_box_job_group_unrecorded", "sandbox_id", b.id, "pid", pid,
-			"detail", "the box's exec did not lead a process group of its own, so a kill of the job signals "+
-				"nothing of it unless its first process is in a group an exec's own session leads")
+	if _, ok := reportedStart(stdout.String()); !ok {
+		log.WarnContext(ctx, "kubernetes_box_job_start_unrecorded", "sandbox_id", b.id, "pid", pid,
+			"detail", "the box's exec named no start of the job, so its kill reads it off the job's first process")
 	}
 	log.InfoContext(ctx, "kubernetes_box_job_started", "sandbox_id", b.id, "pid", pid)
 	return pid, nil
@@ -100,47 +106,35 @@ func (b *kubeBox) EndJob(ctx context.Context, _ string, script int) error {
 	return endByKill(ctx, b, script)
 }
 
-// KillJob implements [Sandbox] in the pod: the job's group as its start
-// recorded it, continued first where a pause stopped it, or else the group its
-// first process is in where an exec's own session leads it
-// ([killFirstProcessGroup]); [ErrNoJobGroup] where neither names one.
-// Read and signalled in one exec, so a reissued pid is never taken for it.
+// KillJob implements [Sandbox] in the pod, by one sweep of it (sweep.go), by
+// what its start recorded where that is this job's.
 func (b *kubeBox) KillJob(ctx context.Context, commandID string) error {
 	pid, err := strconv.Atoi(commandID)
 	if err != nil || pid <= 1 {
 		return fmt.Errorf("sandbox: kubernetes box %s: job handle %q is not a process id", b.id, commandID)
 	}
-	script := "if read -r g p < " + shellword.Quote(kubeJobFile) + " 2> /dev/null && [ \"$p\" = " +
-		strconv.Itoa(pid) + " ] && [ \"$g\" -ge 2 ] 2> /dev/null; then\nkill -CONT \"-$g\" 2> /dev/null\n" +
-		killScript(`"-$g"`) + "else\n" + killFirstProcessGroup(pid) + "fi\n"
+	first := strconv.Itoa(pid)
+	script := "since=; { read -r since group first < " + shellword.Quote(kubeJobFile) + "; } 2> /dev/null\n" +
+		"[ \"${first:-}\" = " + first + " ] || { since=; group=; first=" + first + "; }\n" +
+		sweepScan + sweepReady + sweepEnd
 	res, err := b.Exec(ctx, script, ExecOptions{Cwd: DefaultHome})
 	if err != nil {
 		return fmt.Errorf("sandbox: kubernetes box %s: ending its job: %w", b.id, err)
 	}
-	if lastLine(res.Stdout) == killUngrouped {
-		return fmt.Errorf("sandbox: kubernetes box %s: job %d recorded no process group as it started, and its "+
-			"first process is gone or in a group no exec's own session leads: %w", b.id, pid, ErrNoJobGroup)
-	}
-	if res.ExitCode != 0 {
-		return fmt.Errorf("sandbox: kubernetes box %s: ending its job failed with exit %d: %s", b.id,
-			res.ExitCode, strings.TrimSpace(res.Stderr))
-	}
-	return nil
+	return swept(b.id, pid, res)
 }
 
-// kubePause stops the recorded job's group, and kubeResume continues it; a
-// box with no job recorded has nothing to stop.
+// kubePause stops every process of the recorded job, and kubeResume continues
+// them; a box with no job recorded has nothing to stop.
 var (
-	kubePause = "if read -r g p < " + shellword.Quote(kubeJobFile) + " 2> /dev/null; then " +
-		"kill -STOP \"-$g\" 2> /dev/null; fi; exit 0"
-	kubeResume = "if read -r g p < " + shellword.Quote(kubeJobFile) + " 2> /dev/null; then " +
-		"kill -CONT \"-$g\" 2> /dev/null; fi; exit 0"
+	kubePause  = sync.OnceValue(func() string { return kubeSweep(sweepTell("STOP")) + "exit 0" })
+	kubeResume = sync.OnceValue(func() string { return kubeSweep(sweepTell("CONT")) + "exit 0" })
 )
 
 // Pause stops the box's job where it stands, its pod and files kept, so its
 // room in the namespace's quota stays held; [KubeBoxes.Connect] continues it.
 func (b *kubeBox) Pause(ctx context.Context) error {
-	err := b.control(ctx, "pause its job", kubePause)
+	err := b.control(ctx, "pause its job", kubePause())
 	return err
 }
 

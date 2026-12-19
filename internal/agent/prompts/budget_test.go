@@ -34,12 +34,12 @@ func withinBudget(t *testing.T, name, prompt string, budget int) {
 
 // Reference role: a lead with a roster and a production executor's surface
 // (referenceExecutor), measured with EVERY section a tool on it turns on
-// (escalation, which a lead on the default tracker carries every turn, and
-// the code guidance) and no tool catalogue, which the harness delivers. The
-// code sections render only for a company hosting code, so their room is
-// charged to those prompts alone. Measured at ~1,139, with `## Your
-// memory` (~77, ADR-0211) and the notes' room (MemoryNoteTokens; agy's note,
-// today's one, ~101): ~3% headroom, so the next sentence must justify a raise.
+// (escalation, every turn's for a lead on the default tracker, and the code
+// guidance, only a company hosting code's) and no tool catalogue, which the
+// harness delivers. Measured at ~1,284, with `## Your memory` at its longest
+// (~149, ADR-0211: five keepers and an unkept harness), the work left running
+// (~73, ADR-0213: chosen before the turn ends, so no tool's answer can teach
+// it) and the notes' room (MemoryNoteTokens, ~101): ~3% headroom.
 //
 // IT BOUNDS THE PROSE, NOT THE ROSTER: the reference lead has one report. A
 // roster grows with the company, so rosterAllowanceTokens bounds it instead,
@@ -47,7 +47,7 @@ func withinBudget(t *testing.T, name, prompt string, budget int) {
 func TestTheExecutorPromptStaysUnderBudget(t *testing.T) {
 	t.Parallel()
 	p := BuildExecutor(lead(), referenceExecutor(t)).Text
-	withinBudget(t, "executor", p, 1175)
+	withinBudget(t, "executor", p, 1322)
 }
 
 // THE REFERENCE RENDERS EVERY GATED SECTION: a budget measured on an input
@@ -56,7 +56,7 @@ func TestTheExecutorPromptStaysUnderBudget(t *testing.T) {
 func TestTheBudgetReferenceRendersEveryGatedSection(t *testing.T) {
 	t.Parallel()
 	p := BuildExecutor(lead(), referenceExecutor(t))
-	for _, key := range []string{"escalation", KeyCodeHistory, KeyCodeSearch, KeyCodeWrites, KeyCodeMerging} {
+	for _, key := range []string{"escalation", KeyWorkLeftRunning, KeyCodeHistory, KeyCodeSearch, KeyCodeWrites, KeyCodeMerging} {
 		if _, ok := slice(p, key); !ok {
 			t.Errorf("the reference executor renders no %q section, so the budgets "+
 				"below are measured on a smaller prompt than production's", key)
@@ -105,8 +105,15 @@ func referenceExecutor(t *testing.T) ExecutorInput {
 		AvailableTools: append([]string{
 			escalationTool, "create_work_item", "submit_work",
 		}, slices.Concat(CodeHistoryTools(), CodeSearchTools(), CodeWriteTools(), CodeMergeTools())...),
-		// The harness notes at the most they may take together.
-		MemoryNote: strings.Repeat("note", MemoryNoteTokens),
+		// The longest "## Your memory": every harness that keeps a seat's
+		// memory named, a member that keeps none, and the notes at the most
+		// they may take together.
+		Memory: SeatMemory{
+			Keepers: []string{"Antigravity CLI", "Claude Code", "Hermes Agent", "Muse Code", "Qwen Code"},
+			Unkept:  true,
+			Note:    strings.Repeat("note", MemoryNoteTokens),
+		},
+		AsksHold: true,
 	}
 }
 
@@ -115,7 +122,7 @@ func referenceExecutor(t *testing.T) ExecutorInput {
 // IT IS MEASURED ON A LEAD OF 500, because the roster is the one section that
 // grows with the company rather than with the diff.
 //
-// Measured at ~2,714 (the prose of both prompts with every gated section, the
+// Measured at ~2,860 (the prose of both prompts with every gated section, the
 // ~1,000-token roster allowance, the `## Human colleagues` note this fixture
 // triggers and the notes' MemoryNoteTokens), ~0.8% under wholeTurnBudget: the
 // next thing that wants room takes it out of the allowance, or raises the
@@ -144,7 +151,7 @@ func TestTheWholeTurnStaysUnderBudget(t *testing.T) {
 // wholeTurnBudget is the budget TestTheWholeTurnStaysUnderBudget holds the
 // turn to, and the size its control has to exceed: one number, so the control
 // cannot go on proving the allowance against a budget the assertion left.
-const wholeTurnBudget = 2735
+const wholeTurnBudget = 2883
 
 // THE LADDER, and it is an order rather than a set: a lead reads profiles,
 // then names, then one line telling it where the rest of its team went. A

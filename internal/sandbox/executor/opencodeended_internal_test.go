@@ -35,10 +35,15 @@ func TestAnOpenCodeRunEndedInARequestIsMarked(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		res := decodeAll(&openCodeEvents{}, raw)
+		dec := &openCodeEvents{}
+		res := decodeAll(dec, raw)
+		res = lostShort(res, lostOn(OpenCodeName, res, true, lostSignsOf(dec, recordMarks{})))
 		why := types.SpendWhyInterrupted
-		if c.want == "" {
+		switch c.stream {
+		case "tool-call":
 			why = ""
+		case "subagent-request":
+			why = types.SpendWhySubagentCut
 		}
 		if res.SpendGap != c.want || res.SpendGapWhy != why || res.InputTokens != c.input {
 			t.Errorf("%s: charged %d input, marked %q (%q), want %d, %q (%q)", c.stream, res.InputTokens,
@@ -78,20 +83,24 @@ func TestWhatAStoppedOpenCodeSessionDoesNotSayMarksItsRun(t *testing.T) {
 	for _, c := range []struct {
 		name  string
 		lines []string
-		want  types.SpendGap
+		want  bool
 	}{
-		{"interrupted, its request stating none", []string{usage(interrupted), page(unstated)}, types.SpendCut},
-		{"interrupted, its request stating its tokens", []string{usage(interrupted), page(stated)}, ""},
-		{"interrupted before any request", []string{usage(interrupted), page(`{"data":[]}`)}, ""},
-		{"interrupted, no page read", []string{usage(interrupted)}, types.SpendCut},
-		{"interrupted, its page no list", []string{usage(interrupted), page(`{"error":"gone"}`)}, types.SpendCut},
-		{"never settled", []string{usage(unsettled), page(unstated)}, types.SpendCut},
-		{"settled", []string{usage(settled)}, ""},
-		{"the request an earlier run's", []string{before(60), usage(interrupted), page(unstated)}, ""},
-		{"the request this run's", []string{before(59), usage(interrupted), page(unstated)}, types.SpendCut},
+		{"interrupted, its request stating none", []string{usage(interrupted), page(unstated)}, true},
+		{"interrupted, its request stating its tokens", []string{usage(interrupted), page(stated)}, false},
+		{"interrupted before any request", []string{usage(interrupted), page(`{"data":[]}`)}, false},
+		{"interrupted, no page read", []string{usage(interrupted)}, true},
+		{"interrupted, its page no list", []string{usage(interrupted), page(`{"error":"gone"}`)}, true},
+		{"never settled", []string{usage(unsettled), page(unstated)}, true},
+		{"settled", []string{usage(settled)}, false},
+		{"the request an earlier run's", []string{before(60), usage(interrupted), page(unstated)}, false},
+		{"the request this run's", []string{before(59), usage(interrupted), page(unstated)}, true},
 	} {
-		if got, _ := gapOf(&openCodeEvents{}, strings.Join(c.lines, "\n")); got != c.want {
-			t.Errorf("%s: marked %q, want %q", c.name, got, c.want)
+		dec := &openCodeEvents{}
+		if got, why := gapOf(dec, strings.Join(c.lines, "\n")); got != "" {
+			t.Errorf("%s: marked %q (%q) beside its request, want none", c.name, got, why)
+		}
+		if got := dec.unanswered(); got != c.want {
+			t.Errorf("%s: a request is unanswered: %v, want %v", c.name, got, c.want)
 		}
 	}
 }

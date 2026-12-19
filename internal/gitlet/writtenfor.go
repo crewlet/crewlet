@@ -129,13 +129,18 @@ func unknownToThisBuild(at jsontext.Pointer, f types.WrittenFor) error {
 		return nil
 	case KindUnknownToThisBuild(carrier):
 		return &jsonv2.SemanticError{Err: jsonv2.ErrUnknownName, JSONPointer: at.AppendToken("kind")}
+	}
+	member, named := "apps", carrier.Apps
+	switch {
+	case carrier.Kind == types.WorkingForSeat && carrier.Grants != nil:
+		member, named = "grants", *carrier.Grants
 	case carrier.Kind != types.WorkingForCredential:
 		return nil
 	}
-	for i, app := range carrier.Apps {
-		if app != "" && !app.Valid() {
+	for i, grant := range named {
+		if grant != "" && !grant.Valid() {
 			return &jsonv2.SemanticError{Err: jsonv2.ErrUnknownName,
-				JSONPointer: at.AppendToken("apps").AppendToken(strconv.Itoa(i))}
+				JSONPointer: at.AppendToken(member).AppendToken(strconv.Itoa(i))}
 		}
 	}
 	return nil
@@ -210,15 +215,16 @@ func handedOn(err error) bool { return errors.Is(err, ErrNotServing) || IsUnknow
 // internal/worklet's history row, replicated 0160).
 
 // keptCarrier is whom a record's write was made for as the rows its apply
-// writes keep it: f from a record at [WorkingForVersion] or above, and nobody
-// from one below it, whatever it holds — a build before the carrier applies
+// writes keep it: f from a record at [WorkingForVersion] or above (a stranger's
+// where its pin is faulty, [types.WorkingFor.Kept]), and nobody from one below
+// it, whatever it holds — a build before the carrier applies
 // such a record with no field to read, so a node of this build that kept f
 // would hold a row no older node holds for the same record.
 func keptCarrier(at applyContext, f *types.WorkingFor) *types.WorkingFor {
 	if at.record.V < WorkingForVersion {
 		return nil
 	}
-	return f
+	return f.Kept()
 }
 
 // carrierColumn is f as a working_for column holds it: its JSON, and NULL for

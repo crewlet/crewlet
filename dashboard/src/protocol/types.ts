@@ -135,6 +135,7 @@ import type {
   ExecutorSessionsAnswer,
 } from "../contract/sessions.ts";
 import type { HarnessFileAnswer, HarnessMemoryAnswer } from "../contract/harnessMemory.ts";
+import type { FollowUpsAnswer, FollowUpsForMeAnswer } from "../contract/followups.ts";
 import type {
   LinkedFromStatus,
   PageBacklinks,
@@ -299,6 +300,9 @@ export interface EventRecord {
  */
 export interface ExecutorAnswerPayload {
   delegated_rule?: number;
+  /** What the answer became; `withdrawn` is no answer, but a question the
+   *  engine withdrew as it ended its run at the turn's cap (ADR-0213). */
+  outcome?: string;
 }
 
 export interface EventsPage {
@@ -934,6 +938,10 @@ export interface ExecutorEntry {
    *  never null, on an open question. */
   decision?: WorkDecision;
   audience?: string;
+  /** Whether the question waits on a person: the run is parked on it, or held
+   *  with it put while it still works (ADR-0213), which `status` alone does not
+   *  say. */
+  question_waits: boolean;
   /** The item the launching turn is charged to, when it is on one. */
   work_item?: WorkItemRef | null;
   /** The node driving the run. */
@@ -978,6 +986,26 @@ export interface MemoryLeftOutFile {
 export interface MemoryLeftOut {
   files?: MemoryLeftOutFile[];
   more: number;
+}
+
+/** One piece of work a run is held open for. Its id and name are empty for a
+ *  reader not shown the run's body. */
+export interface HeldWork {
+  id: string;
+  /** `unknown` is a newer runner's kind this engine does not know. */
+  kind: "subagent" | "shell" | "unknown";
+  name?: string;
+}
+
+/** What a run whose agent ended its turn with work still running is held open
+ *  for: since when, whose choice it is, and when its agent is next asked. */
+export interface RunHold {
+  held_since: string;
+  held_for: HeldWork[];
+  /** How many more pieces than `held_for` names. */
+  held_for_more: number;
+  next_check_at: string;
+  hold_by: "agent" | "default";
 }
 
 export interface ExecutorRow {
@@ -1046,6 +1074,9 @@ export interface ExecutorRow {
   /** When the launch began waiting for its node's memory for its box's
    *  harness run, which other runs hold; empty on every other row. */
   memory_wait_since?: string;
+  /** What the run is held open for; null for one that is not, and absent on a
+   *  live entry whose durable row has not been read yet. */
+  hold?: RunHold | null;
   /** What the newest take of the run's harness memory left out, each file by
    *  why; null where it left nothing out. Absent for a reader the seat's
    *  trail is withheld from. */
@@ -1056,21 +1087,24 @@ export interface ExecutorRow {
   /**
    * The answers the run's question let go of, by the id of the delivery each
    * arrived in (`answer_executor` answers it as `answer_id`): an answer here was
-   * not used, and the run waits on its question again. Absent on a row from an
-   * engine that does not say.
+   * not used, and the run waits on its question again. Always sent.
    */
-  declined_answers?: string[];
+  declined_answers: string[];
   /**
    * The answer recorded on the run, by the deliveries it arrived in, who gave
    * it and when. The first recorded answer wins: an answer whose id is not
    * here was not used. Empty on a run with no recorded answer. Where
    * `answer_refused` is set, what these name is a reply too large for the
    * executor to take, which closed the question with none of it reaching the
-   * executor: no answer at all.
+   * executor: no answer at all. Always sent, empty strings for no answer.
    */
-  answer_ids?: string[];
-  answered_by?: string;
-  answered_at?: string;
+  answer_ids: string[];
+  answered_by: string;
+  answered_at: string;
+  /** Whether the executor's agent has the recorded answer: a run held open
+   *  for work records its answer while it still runs, and is given it at its
+   *  box's next report (ADR-0213). Always sent. */
+  answer_taken: boolean;
   /**
    * Set where the reply recorded on the run was REFUSED as too large for the
    * executor to take (ADR-0114): it closed the question, the executor is
@@ -1120,6 +1154,13 @@ export interface ExecutorRow {
   put_to_you?: boolean;
   may_answer?: boolean;
   needs_you?: boolean;
+  /** Whether the question waits on a person: parked on it, or held with it put
+   *  while the run still works (ADR-0213). The engine's word; `status` alone
+   *  no longer says it. */
+  question_waits: boolean;
+  /** Since when a person is waited on: the pause, or a held run's put. Empty
+   *  where nobody is. */
+  waiting_since?: string;
 
   /**
    * What this run called through the MCP bridge, in order.
@@ -6931,8 +6972,9 @@ export interface TurnRow {
  *  its name), `colleague_ask` (`id` the colleague channel's), `code_change`
  *  (`id` the change as the Gitlet screens name it, `web!42`, `reason` the code
  *  notice's), `alarm` (`id` the alarm instance as the alarms page names it,
- *  `reason` its transition: `fired` or `cleared`) or `delegated_request`
- *  (`id` the request a delegate decides, `reason` its act). OPEN, for
+ *  `reason` its transition: `fired` or `cleared`), `delegated_request`
+ *  (`id` the request a delegate decides, `reason` its act) or `followup`
+ *  (`id` the follow-up the seat scheduled for itself). OPEN, for
  *  a kind a newer engine adds. */
 export interface TurnOrigin {
   kind:
@@ -6943,6 +6985,7 @@ export interface TurnOrigin {
     | "code_change"
     | "alarm"
     | "delegated_request"
+    | "followup"
     | (string & {});
   id: string;
   reason?: string;
@@ -7287,40 +7330,12 @@ export interface CompanyFeedAnswer {
   complete: boolean;
 }
 
-/**
- * A fold-in waiting on a person's decision: whether another person's request,
- * waiting behind a running executor, joins that executor's work on the apps of
- * whom the work is for. Answered with `answer_executor{turn_id, launch_id,
- * fold_in, choice}`, `choice` one of the decision's options.
- */
-export interface FoldInItem {
-  id: string;
-  turn_id: string;
-  launch_id: string;
-  /** The busy seat, and whom its running work is for. */
-  seat: string;
-  requester: string;
-  /** Who asked, where, and their words as the row keeps them; `cut` more
-   *  characters are where they were written. */
-  asker: string;
-  asker_kind: string;
-  conversation: string;
-  words: string;
-  cut: number;
-  /** Whom it was put to, the requester first. */
-  put_to: string[];
-  asked_at: string;
-  decision: WorkDecision;
-  work_item?: WorkItemRef | null;
-}
-
 /** One thing waiting on a person's decision. */
 export interface DecisionItem {
-  kind: "ask" | "run" | "fold_in";
+  kind: "ask" | "run";
   at: string;
   ask?: WorkAskRow;
   run?: ExecutorRow;
-  fold_in?: FoldInItem;
   /**
    * The agent that asked was asked under access it no longer holds: what
    * changed in its access since, as the lines it is told. Empty where the
@@ -9044,6 +9059,12 @@ export interface QueryMap {
   seat_harness_memory: HarnessMemoryAnswer;
   /** One harness file's text, part by part with the turn that wrote each. */
   seat_harness_file: HarnessFileAnswer;
+  /** A seat's pending follow-ups — its trail, since each task is its
+   *  model's words. */
+  seat_followups: FollowUpsAnswer;
+  /** Every seat's pending follow-ups working for the reader, in one read — a
+   *  person's own, whichever seat's trail they may not read. */
+  followups_for_me: FollowUpsForMeAnswer;
   retention: RetentionReport;
   sign_in_policy: SignInPolicyAnswer;
   limits: LimitsAnswer;

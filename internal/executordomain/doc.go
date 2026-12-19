@@ -14,12 +14,10 @@
 // the replicated estate, which only this domain's applier writes. The bytes are not here at all. A
 // session is tens of mebibytes, so it lives in the object store as one sealed
 // object per capture under a key the store mints, and a row names it; the
-// collector keeps every object a row names and deletes one no row names at its
-// first pass once both the object's upload and its key's minting are more than
-// a day old (ADR-0027). So an object the last row stops naming may go within
-// the hour, which is why a session a live turn still means to continue is held
-// by a row rather than trusted to linger ("A turn's first read holds its
-// base"). The rows are a REQUIRED reference
+// collector deletes an object no row names once its upload and key are a day
+// old (ADR-0027), so one the last row stops naming may go within the hour: a
+// session a live turn still means to continue is held by a row ("A turn's
+// first read holds its base"). The rows are a REQUIRED reference
 // ([SessionObjectReferences]): the collector's audit reports a session whose
 // object is gone, and every backup carries the sessions the rows name, reading
 // this log past its store copy through the applier's own decoder for the
@@ -241,10 +239,9 @@
 // holding two chunk buffers rather than the session. What a restore hands out
 // is provisional until it reads to the end ([SessionStore.Open]). An object
 // that is missing, corrupt or sealed under a key the keyring no longer holds
-// is [ErrUnreadable], which a restorer reads as no session. Every bound is
-// this package's but those the sandbox stops at too (a session's archive and
-// objects, an ending's fields), which are internal/executorkeep's, the leaf
-// both read; the largest record they admit is held under [MaxRecordBytes].
+// is [ErrUnreadable], which a restorer reads as no session. The bounds are
+// stated beside [MaxRecordBytes], or in internal/executorkeep where the
+// sandbox stops at them too.
 //
 // # A session's large media is kept apart
 //
@@ -317,9 +314,16 @@
 // ([Reader.Search]) — in one read of the node that holds the rows, which
 // answers its hits alone, so no row is shipped to be filtered and no object is
 // opened. Every term is matched whole, as internal/textindex's analyzer makes
-// it, against what the row's one redaction leaves ([Session.Redacted]), newest
-// begun first, at most [SearchScanRows] rows a page; and a page says how many
-// it examined and whether it reached the seat's oldest, so one that stopped
-// short is never read as one that found nothing. A transcript is searched one
-// session at a time, by a read of that session.
+// it, against what the row's one redaction leaves ([Session.Redacted]), a page
+// at a time. A transcript is searched one session at a time, by a read of that
+// session.
+//
+// # A seat's follow-ups
+//
+// A seat schedules turns of its own ([Writer.SetFollowUp], ADR-0212), a row
+// each while pending, every record on the SEAT's subject: its cap is decided
+// in one snapshot. The scheduler's duty fires the due ones and records each
+// fire ([Writer.FollowUpFired]): a one-shot goes, a recurrence moves to the
+// next fire its writer computed (an applier reads no zones). A cancel, by the
+// seat or a person, or the seat's removal takes one off.
 package executordomain

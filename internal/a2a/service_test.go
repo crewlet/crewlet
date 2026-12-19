@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -16,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/redact/redacttest"
@@ -333,6 +335,36 @@ func TestAppendingToTheChainDoesNotRewriteTheCallersRecord(t *testing.T) {
 	reply := rec.onlyTo(inbox("alice"))[0]
 	if len(reply.DelegationChain) != 2 || reply.DelegationChain[1] != "bob" {
 		t.Errorf("reply chain = %v, want [alice bob]", reply.DelegationChain)
+	}
+}
+
+// AN ASK'S WAKE AND AN ANSWER'S CARRY A PIN OF THEIR OWN (ADR-0109): the
+// wake is published and outlives the call, so a caller's frame changing the
+// carrier's grants afterwards changes neither, nor the other way round.
+//
+// Mutation: copy the carrier with its apps alone, sharing its grants, and the
+// caller's change reaches the published wake.
+func TestAnAskAndItsAnswerCarryAPinOfTheirOwn(t *testing.T) {
+	t.Parallel()
+	svc, _, rec := service(t, dir{"bob": true, "alice": true})
+	held := []iam.Grant{iam.GrantWorklet}
+	carrier := &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "dana", Grants: &held}
+	id, err := svc.Open(context.Background(), a2a.Ask{Requester: "alice", Target: "bob", Brief: "?",
+		WorkingFor: carrier})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if err := svc.Reply(context.Background(), a2a.Answer{ChannelID: id, Sender: "bob", Content: "yes",
+		WorkingFor: carrier}); err != nil {
+		t.Fatalf("Reply: %v", err)
+	}
+	held[0] = iam.GrantAdmin
+	ask, _ := events.DataAs[*types.A2ARequest](rec.onlyTo(inbox("bob"))[0])
+	answer, _ := events.DataAs[*types.A2AMessage](rec.onlyTo(inbox("alice"))[0])
+	for name, w := range map[string]*types.WorkingFor{"the ask": ask.WorkingFor, "the answer": answer.WorkingFor} {
+		if w == nil || w.Grants == nil || !slices.Equal(*w.Grants, []iam.Grant{iam.GrantWorklet}) {
+			t.Errorf("%s's wake carries %+v after the caller changed its grants, want its own [worklet]", name, w)
+		}
 	}
 }
 

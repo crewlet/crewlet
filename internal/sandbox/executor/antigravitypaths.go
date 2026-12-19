@@ -90,3 +90,11 @@ func (p Paths) AgyCheckoutCopied() string { return p.WorkDir() + "/agy-checkout-
 // AgyDenied is where the run's watch writes the refused tool it saw run, the
 // script appending it to the stream once the harness is over ([agyWatch]).
 func (p Paths) AgyDenied() string { return p.WorkDir() + "/agy-denied" }
+
+// AgyAtRest is the record that the run's agent ended its turn with work still
+// running, kept until its next request; AgyEnding the same one taken by the
+// script that is ending the run, until the shells are gone ([agyOver]).
+func (p Paths) AgyAtRest() string { return p.WorkDir() + "/agy-at-rest" }
+
+// AgyEnding is [Paths.AgyAtRest] once the run is being ended.
+func (p Paths) AgyEnding() string { return p.WorkDir() + "/agy-ending" }

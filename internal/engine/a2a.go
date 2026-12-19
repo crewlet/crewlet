@@ -66,9 +66,7 @@ func answeredFor(ask *events.Event) *types.WorkingFor {
 	case !ok || req == nil:
 		return nil
 	case req.WorkingFor != nil:
-		w := *req.WorkingFor
-		w.Apps = slices.Clone(req.WorkingFor.Apps)
-		return &w
+		return req.WorkingFor.Clone()
 	case strings.TrimSpace(req.Requester) != "":
 		return &types.WorkingFor{Kind: types.WorkingForSeat, Seat: strings.TrimSpace(req.Requester)}
 	}

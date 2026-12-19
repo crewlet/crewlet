@@ -2,7 +2,12 @@ package jetstream
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
@@ -78,6 +83,20 @@ func OpenCoordination(ctx context.Context, cfg Config) (*Coordination, error) {
 	return c, nil
 }
 
+// OpenRestore is [OpenCoordination] for a restore into the broker: this node's
+// embedded one starts with no fsync per write, and [Coordination.Seal] makes
+// what it stored durable once, at the end. nats-server ends a stream restore
+// whose next chunk it has not taken in five seconds, and it takes none while
+// it stores the messages of the block before (server/jetstream_api.go
+// processStreamRestore, v2.15.3): an fsync per message made every events
+// stream of a few megabytes stall past that (crewlet/crewlet#2780). Nothing
+// is acknowledged to anybody mid-restore; internal/engine's restore marker
+// stands for an unsealed one. An external broker's sync is its own.
+func OpenRestore(ctx context.Context, cfg Config) (*Coordination, error) {
+	cfg.SyncAlways = false
+	return OpenCoordination(ctx, cfg)
+}
+
 // JetStream is the client the coordination store is built over, in the API
 // the broker speaks ([Config.API]).
 func (c *Coordination) JetStream() jetstream.JetStream { return c.js }
@@ -98,6 +117,76 @@ func (c *Coordination) API() jsapi.API { return c.api }
 // stream.url itself, which may carry a password) or this node's store
 // directory.
 func (c *Coordination) Where() string { return c.where }
+
+// Seal is [Coordination.Close] that makes everything the broker this started
+// wrote durable before it returns: every file and directory of its store
+// directory is synced once the server has stopped, while its lock is still
+// held. An external broker is only closed: its durability is its own.
+func (c *Coordination) Seal() error {
+	if c == nil {
+		return nil
+	}
+	owned := c.owned
+	c.owned = nil
+	c.Close()
+	if owned == nil {
+		return nil
+	}
+	if err := owned.shutdownSynced(func(dir string) error { return syncTree(dir, syncPath) }); err != nil {
+		return fmt.Errorf("jetstream: make the broker's store durable: %w", err)
+	}
+	return nil
+}
+
+// syncTree hands sync every regular file under dir, then every directory,
+// deepest first, so each file's bytes and each entry naming it are on the
+// disk. A file gone before it is synced is one the server's late write
+// replaced ([Server.Shutdown]): its directory's sync covers the rename.
+func syncTree(dir string, sync func(path string) error) error {
+	var dirs []string
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		switch {
+		case errors.Is(err, fs.ErrNotExist) && path != dir:
+			return nil
+		case err != nil:
+			return err
+		case d.IsDir():
+			dirs = append(dirs, path)
+			return nil
+		case d.Type().IsRegular():
+			return sync(path)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	for _, d := range slices.Backward(dirs) {
+		if err := sync(d); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// syncPath syncs the file or directory at path, if it is still there.
+func syncPath(path string) error {
+	f, err := os.Open(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	err = f.Sync()
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return fmt.Errorf("sync %s: %w", path, err)
+	}
+	return nil
+}
 
 // Close closes the connection and stops the broker this started, if it
 // started one. Safe on nil and safe twice.

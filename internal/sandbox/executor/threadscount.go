@@ -4,11 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
@@ -43,7 +43,7 @@ type threadRecordsCount struct {
 	root    *recordCount
 	as      recordCount
 	of      threadRecords
-	spawned []*recordCount
+	spawned spawnedRecords
 	most    sandbox.RequestCount
 }
 
@@ -63,28 +63,28 @@ func (c *threadRecordsCount) Read(ctx context.Context, box sandbox.Sandbox) (san
 // read is [threadRecordsCount.Read]; with end the job is over, and each record
 // is read as one version ([recordCount.oneVersion]).
 func (c *threadRecordsCount) read(ctx context.Context, box sandbox.Sandbox, end bool) (sandbox.RequestCount, error) {
-	var errs []error
-	under, records := "", []*recordCount{}
+	records := []*recordCount{}
 	if c.root != nil {
-		_, err := c.root.read(ctx, box, end)
-		errs = append(errs, err)
-		under, records = c.root.path, append(records, c.root)
+		records = append(records, c.root)
 	}
-	if c.root == nil || under != "" {
-		errs = append(errs, c.name(ctx, box, under, end))
-	}
-	for _, s := range c.spawned {
-		_, err := s.read(ctx, box, end)
-		errs = append(errs, err)
-	}
-	requests, undecided := 0, 0
-	for _, r := range append(records, c.spawned...) {
+	err := c.spawned.read(ctx, box, end, c.root, func() error {
+		if c.root != nil && c.root.path == "" {
+			return nil
+		}
+		under := ""
+		if c.root != nil {
+			under = c.root.path
+		}
+		return c.name(ctx, box, under, end)
+	})
+	requests, undecided := 0, c.spawned.past
+	for _, r := range append(records, c.spawned.records...) {
 		requests += r.most.Requests
 		undecided += r.most.Undecided
 	}
 	c.most = sandbox.RequestCount{Requests: max(c.most.Requests, requests), InFlight: c.as.inFlight,
 		Undecided: max(c.most.Undecided, undecided)}
-	return c.most, errors.Join(errs...)
+	return c.spawned.unread(c.most), err
 }
 
 // name starts a count of each sub-agent's record the script newly named, held
@@ -95,18 +95,17 @@ func (c *threadRecordsCount) name(ctx context.Context, box sandbox.Sandbox, root
 	if err != nil {
 		return fmt.Errorf("executor: reading the names of the run's sub-agents' records: %w", err)
 	}
+	c.spawned.past = 0
 	for line := range strings.SplitSeq(string(raw), "\n") {
-		if !end && len(c.spawned) >= spawnedRecordsMost {
-			return nil
-		}
 		before, named, ok := strings.Cut(line, " ")
 		skip := lineCount(before)
-		if !ok || skip < 0 || !c.of.holds(paths, root, named) || slices.ContainsFunc(c.spawned,
-			func(r *recordCount) bool { return r.path == named }) {
+		if !ok || skip < 0 || !c.of.holds(paths, root, named) || c.spawned.followed(named) {
 			continue
 		}
-		c.spawned = append(c.spawned, &recordCount{harness: c.of.record, path: named, skip: skip,
-			bound: c.as.bound, readBytes: c.as.readBytes, inFlight: c.as.inFlight})
+		if !c.spawned.follow(&recordCount{harness: c.of.record, path: named, skip: skip, bound: c.as.bound,
+			readBytes: c.as.readBytes, inFlight: c.as.inFlight}, end) {
+			c.spawned.past++
+		}
 	}
 	return nil
 }
@@ -127,11 +126,38 @@ func partsUnder(under, p string) ([]string, bool) {
 }
 
 // threadsBesideStream is a [threadsCounted] harness whose stream shows its main
-// agent's requests as they are made too, so its live count is the larger of the
-// two: a record the script could not name costs nothing the stream shows.
+// agent's steps as they are made too, each a request its record shows as well,
+// beside requests no step holds ([besideThreads]), so a record the script could
+// not name costs nothing the stream shows.
 type threadsBesideStream interface {
 	threadsCounted
-	besideStream()
+	// besideStream is the run's count, as its collection counts it, off the
+	// main agent's steps its stream showed and its record began, and every
+	// other request the records show.
+	besideStream(streamed, recorded, beside int) int
+}
+
+// stepTally is a [recordTally] that tells its agent's steps among its requests.
+type stepTally interface{ steps() int }
+
+// besideThreads is the live count of a [threadsBesideStream] harness's run: root
+// is the main agent's record's count, and threads every agent's.
+type besideThreads struct {
+	of      threadsBesideStream
+	root    *recordCount
+	threads boxCount
+}
+
+// Sources implements [sandbox.Counter].
+func (besideThreads) Sources() (streamed, boxed bool) { return true, true }
+
+// Read implements [sandbox.Counter]: the stream's main-agent steps
+// ([sandbox.RequestCount.Main]) beside every agent's records.
+func (b besideThreads) Read(ctx context.Context, box sandbox.Sandbox, stream sandbox.RequestCount) (sandbox.RequestCount, error) {
+	threads, err := b.threads.Read(ctx, box)
+	steps := b.root.steps()
+	threads.Requests = b.of.besideStream(stream.Main, steps, threads.Requests-steps)
+	return reachOf(stream, threads), err
 }
 
 // mainRequester is a decoder that tells its main agent's requests from its
@@ -178,7 +204,8 @@ func (c childCounter) Read(ctx context.Context, box sandbox.Sandbox, stream sand
 func (c childCounter) read(ctx context.Context, box sandbox.Sandbox, stream sandbox.RequestCount, end bool) (sandbox.RequestCount, error) {
 	children, err := c.children.read(ctx, box, end)
 	return reachOf(stream, sandbox.RequestCount{Requests: stream.Main + children.Requests, InFlight: stream.InFlight,
-		Undecided: stream.Undecided + children.Undecided}), err
+		Undecided: stream.Undecided + children.Undecided, Unread: stream.Unread + children.Unread,
+		Unjudgeable: stream.Unjudgeable || children.Unjudgeable}), err
 }
 
 // threadsNamed defines the script's `crthreads`, which names every agent's
@@ -259,9 +286,10 @@ func (Kimi) threadsCount(root *recordCount) boxCount {
 	return threadRecordsOf(root, threadRecords{names: Paths.KimiAgentRecords, holds: kimiAgentPlace, record: Kimi{}})
 }
 
-// besideStream implements [threadsBesideStream]: the stream shows the main
-// agent's turns alone.
-func (Kimi) besideStream() {}
+// besideStream implements [threadsBesideStream]: [kimiRequests].
+func (Kimi) besideStream(streamed, recorded, beside int) int {
+	return kimiRequests(streamed, recorded, beside)
+}
 
 // kimiAgentPlace reports whether p is a sub-agent's record of the session whose
 // main agent's is root: `agents/<id>/wire.jsonl` beside it.
@@ -275,12 +303,17 @@ func kimiAgentPlace(_ Paths, root, p string) bool {
 }
 
 // kimiWireCount counts one agent's wire.jsonl as the collection counts the
-// lines the script appends of it ([kimiRequest], [kimiUsage]).
-type kimiWireCount struct{ n, unread int }
+// lines the script appends of it ([kimiRequest], [kimiUsage]): its steps
+// ([stepTally]) and its compactions apart.
+type kimiWireCount struct{ stepped, compacted, unread int }
 
 func (k *kimiWireCount) Line(line []byte) {
-	if kimiRequest(line) {
-		k.n++
+	switch {
+	case !kimiRequest(line):
+	case bytes.HasPrefix(line, []byte(kimiLoopPrefix)):
+		k.stepped++
+	default:
+		k.compacted++
 	}
 }
 
@@ -290,20 +323,21 @@ func (k *kimiWireCount) Skipped(line LongLine) {
 	switch {
 	case bytes.HasPrefix(line.Head, []byte(kimiLoopPrefix)):
 		if bytes.Contains(line.Head, []byte(kimiStepNeedle)) {
-			k.n++
+			k.stepped++
 		}
 	case bytes.HasPrefix(line.Head, []byte(`{"type":"usage.record"`)):
 		switch windowField(line.Head, "usageScope", false) {
 		case "session":
-			k.n++
+			k.compacted++
 		case "":
 			k.unread++
 		}
 	}
 }
 
-func (k *kimiWireCount) requests() int  { return k.n }
+func (k *kimiWireCount) requests() int  { return k.stepped + k.compacted }
 func (k *kimiWireCount) undecided() int { return k.unread }
+func (k *kimiWireCount) steps() int     { return k.stepped }
 
 // kimiThreads is the part of a run's script that defines what its watcher names
 // every agent's record by ([threadsNamed]): those of the run's session, once
@@ -318,7 +352,9 @@ func kimiThreads(paths Paths) string {
 // CLAUDE CODE.
 
 // claudeAgentName is a sub-agent's transcript's file name.
-var claudeAgentName = regexp.MustCompile(`^agent-[0-9A-Za-z_-]+\.jsonl$`)
+var claudeAgentName = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^agent-[0-9A-Za-z_-]+\.jsonl$`)
+})
 
 // childRecords implements [childrenBesideStream]. THE STREAM LEAVES OUT a
 // foreground sub-agent's last reply and every request of a workflow's agents
@@ -336,7 +372,7 @@ func (ClaudeCode) childRecords() threadRecords {
 func claudeAgentPlace(paths Paths, _, p string) bool {
 	parts, ok := partsUnder(paths.ClaudeConfigDir()+"/projects", p)
 	return ok && (len(parts) == 4 || len(parts) == 6 && parts[3] == "workflows") && parts[2] == "subagents" &&
-		claudeAgentName.MatchString(parts[len(parts)-1])
+		claudeAgentName().MatchString(parts[len(parts)-1])
 }
 
 // claudeAgentRecord is a sub-agent's transcript as a record: its place is in the
@@ -401,12 +437,14 @@ func (c *claudeAgentCount) Line(line []byte) {
 
 // claudeLongID is a reply's id where a transcript line opens its message with
 // it, as 2.1.330 writes one.
-var claudeLongID = regexp.MustCompile(`"message":\{"id":"([0-9A-Za-z_-]+)"`)
+var claudeLongID = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`"message":\{"id":"([0-9A-Za-z_-]+)"`)
+})
 
 // Skipped reads a reply too long to decode at its opening, where its message's
 // id is; a reply whose opening names none may be a request of its own.
 func (c *claudeAgentCount) Skipped(line LongLine) {
-	switch id := claudeLongID.FindSubmatch(line.Head); {
+	switch id := claudeLongID().FindSubmatch(line.Head); {
 	case bytes.Contains(line.Head, []byte(`"role":"user"`)):
 		c.parents = false
 	case c.parents:

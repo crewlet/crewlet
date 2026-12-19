@@ -8,6 +8,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -203,6 +204,9 @@ func testAJobItsCapEndedIsRecordedOnceForItsOwnJob(t *testing.T, s sandbox.Pendi
 // Mutation: record it on another job's row or on a row not running, record one
 // as the other or beside it, or carry it across a relaunch, and a check goes red.
 func testARunningJobItsNodeEndedIsRecordedOnceForItsOwnJob(t *testing.T, s sandbox.PendingStore) {
+	held := func(ctx context.Context, turnID, launch string) (bool, error) {
+		return s.MarkEndedHeld(ctx, turnID, launch, sandbox.HeldUnchecked, 500)
+	}
 	for _, end := range []struct {
 		name string
 		mark func(ctx context.Context, turnID, launch string) (bool, error)
@@ -210,13 +214,15 @@ func testARunningJobItsNodeEndedIsRecordedOnceForItsOwnJob(t *testing.T, s sandb
 	}{
 		{"turn-cap", s.MarkEndedAtTurnCap, sandbox.LaunchRecord{EndedAtTurnCap: true}},
 		{"past-harness", s.MarkEndedPastHarness, sandbox.LaunchRecord{EndedPastHarness: true}},
+		{"held", held, sandbox.LaunchRecord{EndedHeld: sandbox.HeldUnchecked, EndedHeldAnswer: 500}},
 	} {
 		t.Run(end.name, func(t *testing.T) {
 			ctx := t.Context()
 			id := func(state string) string { return "t-" + end.name + "-" + state }
 			said := func(turnID string) sandbox.LaunchRecord {
 				l := mustGet(t, s, turnID).Launch
-				return sandbox.LaunchRecord{EndedAtTurnCap: l.EndedAtTurnCap, EndedPastHarness: l.EndedPastHarness}
+				return sandbox.LaunchRecord{EndedAtTurnCap: l.EndedAtTurnCap, EndedPastHarness: l.EndedPastHarness,
+					EndedHeld: l.EndedHeld, EndedHeldAnswer: l.EndedHeldAnswer}
 			}
 			launching := mustBeginLaunch(t, s, run(id("launching")))
 			if ok, err := end.mark(ctx, id("launching"), launching); err != nil || ok {
@@ -233,7 +239,7 @@ func testARunningJobItsNodeEndedIsRecordedOnceForItsOwnJob(t *testing.T, s sandb
 				t.Errorf("a second record of the end = %v, %v, want nothing written", ok, err)
 			}
 			for _, mark := range []func(context.Context, string, string) (bool, error){
-				s.MarkEndedAtTurnCap, s.MarkEndedPastHarness} {
+				s.MarkEndedAtTurnCap, s.MarkEndedPastHarness, held} {
 				if ok, err := mark(ctx, id("ended"), launch); err != nil || ok {
 					t.Errorf("recording an end beside the one recorded = %v, %v, want nothing written", ok, err)
 				}
@@ -256,6 +262,67 @@ func testARunningJobItsNodeEndedIsRecordedOnceForItsOwnJob(t *testing.T, s sandb
 			}
 		})
 	}
+}
+
+// A RUN THAT ASKED A PERSON IS ENDED FOR IT ONLY ONCE ITS BOX RESTED SINCE.
+// The question's recording dates it on the store's clock, and the launching node
+// may end the job for it ([sandbox.HeldAsked]) once its box tried to report at
+// rest after that: never for a job that asked nothing, a try from before the
+// question or a box told to end already, whose own end decides; once; and only
+// through this write, which judges the order.
+//
+// Mutation: date no question, end the job whenever the box rested, or beside the
+// box's own end, and a check goes red.
+func testARunThatAskedAPersonIsEndedOnlyOnceItRestedSince(t *testing.T, s sandbox.PendingStore) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		launch := mustLaunched(t, s, run("t-asked"))
+		end := func(rested time.Duration) bool {
+			t.Helper()
+			ok, err := s.MarkEndedAsked(ctx, "t-asked", launch, rested, time.Now())
+			if err != nil {
+				t.Fatalf("MarkEndedAsked: %v", err)
+			}
+			return ok
+		}
+		if end(0) {
+			t.Fatal("a job that asked nothing was ended for its question")
+		}
+		if got, err := s.RecordAsk(ctx, "t-asked", launch, branchAsk()); err != nil || got != sandbox.AskRecorded {
+			t.Fatalf("RecordAsk = %q, %v", got, err)
+		}
+		time.Sleep(time.Minute)
+		if end(2 * time.Minute) {
+			t.Error("a job was ended for a rest before its question")
+		}
+		if !end(time.Second) {
+			t.Fatal("a job that rested after its question was not ended for it")
+		}
+		if end(0) {
+			t.Error("a second end was written")
+		}
+		if got := mustGet(t, s, "t-asked").Launch.EndedHeld; got != sandbox.HeldAsked {
+			t.Errorf("the job's record says it ended for %q, want %q", got, sandbox.HeldAsked)
+		}
+		if _, err := s.MarkEndedHeld(ctx, "t-asked", launch, sandbox.HeldAsked, 0); err == nil {
+			t.Error("an end for a question was written without its order judged")
+		}
+		told := mustLaunched(t, s, run("t-told"))
+		if got, err := s.RecordAsk(ctx, "t-told", told, branchAsk()); err != nil || got != sandbox.AskRecorded {
+			t.Fatalf("RecordAsk = %q, %v", got, err)
+		}
+		if _, ok, err := s.StepHold(ctx, "t-told", told,
+			func(h sandbox.RunHold, _ coord.StoreNow[coord.InRuns]) sandbox.RunHold {
+				h.Ended = sandbox.WhyAsked
+				return h
+			}); err != nil || !ok {
+			t.Fatalf("StepHold = %v, %v", ok, err)
+		}
+		time.Sleep(time.Minute)
+		if ok, err := s.MarkEndedAsked(ctx, "t-told", told, time.Second, time.Now()); err != nil || ok {
+			t.Errorf("a box told to end for its question was ended for it again = %v, %v", ok, err)
+		}
+	})
 }
 
 // HOW A JOB'S HARNESS ENDED IS RECORDED FOR ITS OWN JOB, AND CUT OFF STANDS. The

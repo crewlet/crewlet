@@ -3,12 +3,14 @@
 - **Status:** accepted
 - **Authority:** `internal/authz`
 - **Enforced-by:**
-  - `internal/engine.TestAnotherWritersRequestAsksOneFoldInOfTheRequesterAndTheLeads`
-  - `internal/engine.TestOnlyAnotherPersonsOrSeatsRequestIsAFoldInAndOnlyWithAnApprover`
-  - `internal/engine.TestAnApprovedFoldInJoinsAsASteerNamingBothClaimedAndBindingTheTurn`
-  - `internal/engine.TestARefusedOrExpiredFoldInLeavesTheWakeForATurnOfItsOwn`
-  - `internal/engine.TestAJobsFoldInsStopAtTheirBound`
-  - `internal/agent/builtin.TestAFoldInIsAnsweredByTheRequesterOrALeadNeverItsAskerAndOnce`
+  - `internal/engine.TestAnotherWritersRequestIsATurnOfItsOwn`
+  - `internal/engine.TestTheRequestersOwnWakeJoins`
+  - `internal/engine.TestATurnNobodyWokeIsJoinedOnlyByALead`
+  - `internal/engine.TestAnotherWritersWordsNeverReachTheRunningTurn`
+  - `internal/engine.TestASeatWritingForSomebodyIsWeighedAsThem`
+  - `internal/engine.TestASeatWritingForTheRequesterIsTheRequester`
+  - `internal/engine.TestTheFixedRuleAndTheTriageAgreeOnTheRequester`
+  - `internal/engine.TestAWriterWhoseCarrierComposesToNobodyIsNeitherLeadNorRequester`
   - `internal/sandbox.TestPendingStoreContract`
   - `internal/authz.TestARequesterWithoutTheAppRefusesItsVerbs`
   - `internal/authz.TestTheAskedArmAdmitsTheRequesterTheAskNames`
@@ -41,6 +43,18 @@
   - `internal/agent/builtin.TestWhoAHandOnWorksForIsTheHandingTurnsOwnCeiling`
   - `internal/agent/builtin.TestAHandedOnTurnIsHeldToWhoeverItCarried`
   - `internal/agent/builtin.TestAColleaguesAskCarriesWhoeverTheAskingTurnWorksFor`
+  - `internal/agent/builtin.TestAnAgentsCommentAndResolveCarryWhomItsTurnWorksForPinned`
+  - `internal/sandbox.TestARunIsCarriedAsWhateverHandedItOnPinIncluded`
+  - `internal/gitlet.TestWhomACodeWriteIsMadeForIsWellFormed`
+  - `internal/notify.TestWorkingForKeyKeysACarrierAsThePartitionSplitsIt`
+  - `internal/events/types.TestAnEmptyPinArrivesAPinOfNone`
+  - `internal/events/types.TestAPinIsASeatsExpandedGrantsOrAStrangers`
+  - `internal/a2a.TestAnAskAndItsAnswerCarryAPinOfTheirOwn`
+  - `internal/engine.TestOnlyTheRunsRequesterJoinsItAndOnlyAboutItsWork`
+  - `internal/engine.TestAWriteForTheRequesterUnderAnotherPinIsNeverALeads`
+  - `internal/sandbox.TestAReplyAnswersOnlyARunWorkingForWhomItWasWrittenFor`
+  - `internal/sandbox.TestTwoRunsShareARequesterOnlyUnderOnePin`
+  - `internal/engine.TestNoWordsPassBetweenRunsForOnePersonUnderTwoPins`
   - `internal/engine.TestAHandOnWakesATurnWorkingForWhoeverItCarried`
   - `internal/engine.TestAnAnswerIsWorkedForWhoeverItsAskWasWorkedFor`
   - `internal/events/types.TestAnAgentsWriteStatesWhomItWasMadeFor`
@@ -122,7 +136,7 @@
   - `internal/estate.TestAHomesQueueReadIsReadWholeOrRefused`
   - `internal/gitlet/host.TestABoxPushCarriesWhomItsRunWorksFor`
   - `internal/gitlet/host.TestABoxACredentialsTurnLaunchedPushesOnlyItsSeatsOwnWork`
-  - `internal/engine.TestAnInputWakeFromAnotherWriterJoinsAsInformationAndBindsTheTurn`
+  - `internal/engine.TestAnInputWakeFromALeadJoinsAsInformationAndBindsTheTurn`
   - `internal/agent/prompts.TestAnotherWritersWakeIsToldAsInformation`
 - **Measured:** `iamdomain.BenchmarkRequester`: one seat's requester, its holder and the holder's grants, is about 75 µs a question at people=100 and at people=10000 alike (beside as many removal tombstones), against about 64 µs for the seat's holder alone before. The document's decode adds about a fifth to the seeks, which still dominate. So the grants are read from the document the row already carries, and no column holds them apart.
 - **Cost-when-tried:** the ceiling before this gave every person every app (`internal/engine/requesters.go`: "holding every app and never admin … and never the grants"). A person the company kept off Worklet, Doclet, Chatlet or authoring artifacts could message any agent and have it use the app for them. ADR-0034's "writes for them only what they could write" was false for the authoring app. Worklet, Doclet and Chatlet tools were never decided for the requester at all.
@@ -213,29 +227,30 @@ amendment.
 ## Amendment: a turn may read another writer's input
 
 A turn still works for one requester: its apps, the `WorkingFor` its writes carry and the requester its
-asks hand on are that one's. But a running run may READ another writer's message about its work that the
-busy seat's triage found to be input ([ADR-0168](0168-a-busy-seats-other-wakes-are-triaged-and-the-engine-gates-the-choice.md)):
+asks hand on are that one's. But a running run may READ a message about its work from a lead of the seat
+(a person or a seat the chart places above it) that the busy seat's triage found to be input ([ADR-0168](0168-a-busy-seats-other-wakes-are-triaged-and-the-engine-gates-the-choice.md)):
 handed as a wake item told as somebody else's information and never a request, claimed once a step reads
 it, its delivery dropped `joined`, and the answer it was owed binding the turn, which answers it in that
-writer's conversation. The turn never acts on another writer's request on its own word: a request waits for
-a turn of its own, held to its own writer.
+writer's conversation. Any other writer's message is a turn of its own (the amendment below).
 
-## Amendment: another writer's request joins only on approval
+## Amendment: another writer's request is a turn of its own
 
-A request from somebody the running turn does not work for joins that turn only on the approval of a person
-who may decide for its work: the turn's requester, or a lead of the seat (the precedent of a held call,
-[ADR-0077](0077-a-tool-call-that-needs-approval-parks-its-run-in-the-shape-a-runs-ask-does.md)). The engine
-puts it once per job and wake as a fold-in on the run's record, to the requester where a person holds that
-seat and to the people among the seat's leads, never the asker; it is answered with `answer_executor` under
-a run's question's authority (`runanswer.FoldIn`: the requester by the self arm, a lead of the seat, or an
-administrator), and never by its asker or a model. Approved, it joins as a steer note under the approver's
-name saying who asked and who approved, the asker's words in their fence, read from the delivery waiting on
-the inbox and never from the record's copy; the turn then works on it with its requester's apps, and the
-answer it was owed binds the turn. Refused, or unanswered when its job ends (the next job's opening clears
-it, so no later approval reaches later work), it waits for a turn of its own. A credential acting as no seat
-has nobody to be asked for, so its request is never one; with nobody to put it to, none is asked. The turn
-still works for one requester: the approval decides that their apps serve this request, and nothing the
-model wrote takes part in deciding it.
+A request runs with its own writer's authority. A wake joins a running turn where its writer is that
+turn's requester, the same principal its carrier composes
+([ADR-0167](0167-a-busy-seats-wake-from-its-requester-joins-the-running-run.md)), or a lead of the seat,
+weighed as [ADR-0168](0168-a-busy-seats-other-wakes-are-triaged-and-the-engine-gates-the-choice.md) says.
+**A lead's message to a busy seat joins the running work and runs with the reach of whoever that work is
+for: leads are trusted with their seat's work by design.** The chart that makes a person or a seat a
+lead already lets it steer the seat's turns, so its input and a person lead's steer join the running
+turn as they find it, a turn nobody woke included. A lead counts as a lead when it writes as itself; a
+seat writing for someone else writes as that person, composed as a turn's requester is (its carrier
+first), so it is a lead only where that person leads the seat and the requester only where that person
+is the turn's requester, and a carrier that composes to nobody makes it neither. A wake from any other writer is decided before the
+triage: it is never triaged, filed or absorbed, and no person is asked about it. It waits for a turn of
+its own, worked for its own writer, which takes the seat's other run where it relates to no run and
+otherwise starts once the run it relates to ends
+([ADR-0169](0169-a-seat-runs-up-to-its-cap-of-runs-one-per-conversation.md)). A turn nobody woke has no
+requester, so only a lead's wake joins it.
 
 ## Amendment: a requester crosses every ask
 
@@ -560,3 +575,59 @@ nothing.
 - **The reply.** A seat whose deliveries land on an older node matches by its writer alone, and a
   reply written on a seat node of a build before the carrier carries nobody and matches as the nil
   edge, until the roll completes.
+
+## Amendment: a hand-on carries what its turn held
+
+A seat's carrier names its requester and the grants the handing turn held for them
+(`types.WorkingFor.Grants`, expanded through `iam.Expand`), on every hand-on: an ask, its answer and
+every write made for somebody, on Worklet, Doclet, Chatlet, the artifacts' comments and Gitlet.
+`builtin.workingForOf` takes them from the call's bound ceiling, whose grants are the handing turn's
+whole reach: the directory read at the call, within whatever the turn's own carrier pinned
+(`builtin.heldThen`). The woken turn keeps only those of the requester's current grants, so a chain
+of hand-ons never holds more than its first turn did, and a revocation since still applies.
+
+**Every seat hand-on pins, not only one from a pinned turn.** The alternative needs a ceiling to
+remember whether it was pinned, a second state every composer must set. The cost is a tightening on
+every ask and write, follow-up or not: an app the requester gains between the hand-on and the woken
+turn no longer reaches that turn, which reads them as the hand-on found them.
+
+Where nothing carried a pin, a carrier is built from the run or the ask itself (an ask that carried
+nobody answers for its asking seat; a run's own requester stands for it), with no grants: no ceiling
+was there to read, so the woken turn reads the directory now, as that origin would. A pinned
+carrier always reaches the turn it wakes, never one of those (`sandbox.CarrierOf`, the engine's
+`answeredFor`).
+
+**One pin, one turn.** A partition keys a seat's carrier by its pin too (`notify.WorkingForKey`):
+two writes for one requester under two pins wake two turns, each held to its own, never the first
+write's pin for both. An empty pin is a pin of none, never an absent one: the field is omitted only
+when nil (`omitzero`), so no encoder reads `[]` as unpinned.
+
+**The pin is a seat's, bounded and stamped.** A pin is a seat's grants, each named once, none empty,
+those this build knows their own expansion (`types.WorkingFor.PinFault`); a grant a later build adds
+passes, matching nothing this build gives. Every writer refuses another (`types.WrittenFor.For`, the
+artifacts' `checkNotify`, a follow-up's `FollowUpCarrierFault`), every reader takes one as a
+stranger's (`types.ActingAs`), and every apply that keeps a carrier on a row (Worklet's history,
+Chatlet's messages, Gitlet's code rows) keeps one as a stranger's (`types.WorkingFor.Kept`); Doclet
+and the artifacts' comments keep none, handing the carrier on to the turn they wake, where `ActingAs`
+reads it. A follow-up's
+apply writes no row for one. So a faulty node's carrier widens nothing.
+
+**A run takes in only its own pin.** Every path that hands one turn's words or answer to another
+holds both to one pin (`types.SamePin`, spelled as the partition key spells it): a wake joins a busy
+seat's run only from the run's requester under the run's pin, and a write for the requester under
+another is another writer's, never weighed as a lead's either (`engine.pinApart`); a reply answers a
+parked run only written under its pin (`sandbox.Reply`); and two runs share a requester only under
+one pin (`sandbox.SameRequester`), so no message passes to a run under another pin, and no run waits
+on another seat's such run. A person's own message carries no carrier, and at most what they hold
+now, so it joins as before.
+
+The widest carrier, a seat at `iam.MaxLogin` pinned to every grant, is 166 bytes, within Gitlet's
+`MaxCarrierBytes`. Every domain whose records keep a
+carrier stamps one carrying grants at a version of its own (`CarrierGrantsVersion`), so an older
+node retains it rather than keep the carrier without them.
+
+**During a roll**, an older node still reads an ask's or a run's carrier without its grants, as it
+reads every carrier, and holds the woken turn to the directory now, the rule before this amendment.
+An older seat node keys a pinned carrier by its seat alone, so until the roll completes its marks of
+a chat edit worked through match no newer node's wake for the same edit, which then runs again (a
+duplicate, the safe direction).

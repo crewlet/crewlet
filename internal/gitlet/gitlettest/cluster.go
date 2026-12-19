@@ -97,8 +97,9 @@ type Cluster interface {
 	// log's state (DataNode.LogStats), its applier held or not: the read its
 	// committer's admission makes before every ordinary append
 	// (statelog.Reserve). Until the elections a death causes end, a broker
-	// with no meta leader answers it 503, err_code 10008, which the committer
-	// refuses `usage_unknown` and its asker takes to the next member (F55):
+	// with no meta leader answers it 503, err_code 10008; asked again for one
+	// election, then the committer refuses `usage_unknown` and its asker takes
+	// it to the next member (F55):
 	// so a case asks the survivors for a write only once this returns, or the
 	// write is decided past the runner-up, or by none. Never Fleet.Level for
 	// it, which also waits on each member's applier, a held one included.

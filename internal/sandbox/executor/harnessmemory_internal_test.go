@@ -7,6 +7,7 @@ import (
 	"path"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -16,18 +17,17 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
-// EVERY REGISTERED RUNNER DECLARES ITS MEMORY STORE: a row of [harnessMemory]
-// of a valid state, saying what was measured or read and where. An on row
-// names its root, its scopes and a format the log's writer keeps
-// ([executorkeep.BuiltinFormats]), no other row any; an on row pins its
-// switches or says why it has none (Unswitched), and an off row pins. Every
-// row says whether its memory makes calls of its own (a counted one names its
-// spend reader); every pin names its layer and what is above it; an on row
-// names its stream's web marks, or why it has none (NoWebMarks).
+// EVERY REGISTERED RUNNER DECLARES ITS MEMORY STORE ([harnessMemory]): what
+// was measured or read; an on row's root, scopes and a kept format
+// ([executorkeep.BuiltinFormats]), no other row any; an on row's pins or why
+// it has none (Unswitched), an off row's pins; whether its memory makes calls
+// of its own (a counted one naming its reader); each pin's layer and what is
+// above it; a carried path a Never glob names; an on row's web marks, or why none (NoWebMarks).
 //
-// Mutations, each red: drop a row; empty a Why; name an unkept format; scope a
-// memoryNone row; leave a background unsaid; give an on row neither pins nor
-// Unswitched, or both, or an off row one; drop an on row's WebMarks unsaid.
+// Mutations, each red: drop a row; empty a Why or an on row's Name; name an
+// unkept format; scope a none row; leave a background unsaid; give an on row
+// neither pins nor Unswitched, or both, or an off row one; drop WebMarks;
+// carry a path no glob names.
 func TestEveryRegisteredRunnerDeclaresItsMemoryStore(t *testing.T) {
 	t.Parallel()
 	formats := executorkeep.BuiltinFormats()
@@ -52,6 +52,10 @@ func TestEveryRegisteredRunnerDeclaresItsMemoryStore(t *testing.T) {
 		if on != (row.Root != nil) || on != (len(row.Scopes) > 0) || (!on && len(row.Formats) > 0) {
 			t.Errorf("%s's %s row names root %v, %d scopes and %d formats: an on row names a root and its "+
 				"scopes, no other row any", name, row.State, row.Root != nil, len(row.Scopes), len(row.Formats))
+		}
+		if on != (row.Name != "") {
+			t.Errorf("%s's %s row is named %q: an on row names its harness for the seat's prompt, no other row",
+				name, row.State, row.Name)
 		}
 		if on && row.Loader == "" {
 			t.Errorf("%s's memory is on and its row says not what its loader reads", name)
@@ -84,6 +88,13 @@ func TestEveryRegisteredRunnerDeclaresItsMemoryStore(t *testing.T) {
 			if p.Setting == "" || !p.Layer.Valid() || p.Above == "" {
 				t.Errorf("%s pins %q at layer %q, saying %q of what is above it: a pin names its setting, its "+
 					"layer and why no layer above flips it", name, p.Setting, p.Layer, p.Above)
+			}
+		}
+		for _, c := range row.Carried {
+			if !slices.ContainsFunc(row.Never, func(n string) bool {
+				return globMatch(strings.Split(n, "/"), strings.Split(c, "/"))
+			}) {
+				t.Errorf("%s carries %s, which no Never glob names: Carried excepts only what a glob names", name, c)
 			}
 		}
 		for file, format := range row.Formats {
@@ -193,22 +204,24 @@ func memoryScopePaths(paths Paths) []string {
 // EVERY MEMORY PIN IS WHERE ITS LAYER SAYS: each switch a row of
 // [harnessMemory] pins is in what its runner's launch writes at that layer,
 // at the row's value: Claude Code's pinned `--settings` copy, Qwen Code's
-// system-tier settings, Codex's `-c` command line and Hermes's managed overlay. A row's word for its
-// layer is thus the launch's, not a claim beside it.
+// system-tier settings, Codex's `-c` command line, Grok's command line and
+// Hermes's managed overlay. A row's word for its layer is thus the launch's,
+// not a claim beside it.
 //
-// Mutations, each red: drop `features.memories=false` from codexPosture;
-// leave autoDreamEnabled out of Claude Code's pinned copy; pin a row's switch
-// at a layer its launch does not write.
+// Mutations, each red: drop `features.memories=false` from codexPosture; drop
+// `--no-memory` from grokScript; leave autoDreamEnabled out of Claude Code's
+// pinned copy; pin a row's switch at a layer its launch does not write.
 func TestEveryMemoryPinIsWhereItsLayerSays(t *testing.T) {
 	t.Parallel()
 	paths := Paths{Home: "/home/crewlet"}
 	req := sandbox.RunRequest{Brief: "x", Model: "m"}
 	written := map[string]map[memoryLayer]map[string]string{
 		ClaudeCodeName: {layerSettingsFile: flatSettings(t,
-			newClaudePinnedSettings(claudeSettingsPin(sandbox.ExecutorWindow{Tokens: 200_000})))},
+			newClaudePinnedSettings(claudeSettingsPin(sandbox.ExecutorWindow{Tokens: 200_000}, false)))},
 		QwenCodeName: {layerSettingsFile: flatSettings(t, qwenSettings(req, paths, false, true))},
 		CodexName:    {layerCLIFlag: codexOverrides(codexPosture(req))},
 		HermesName:   {layerManaged: flatSettings(t, hermesOverlayOf(t))},
+		GrokName:     {layerCLIFlag: grokFlags(t, grokScript(req, Session{ID: "s"}, paths, sandbox.JobStopGrace))},
 	}
 	pins := 0
 	for name, row := range harnessMemory {
@@ -275,6 +288,27 @@ func codexOverrides(argv []string) map[string]string {
 	return out
 }
 
+// grokFlags is each `--` flag of the grok command line in a Grok run's
+// script, valued "": a pin at Grok's command line is a flag the launch passes.
+func grokFlags(t *testing.T, script string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	for line := range strings.Lines(script) {
+		if !strings.Contains(line, "grok --output-format") {
+			continue
+		}
+		for _, f := range strings.Fields(line) {
+			if strings.HasPrefix(f, "--") {
+				out[f] = ""
+			}
+		}
+	}
+	if len(out) == 0 {
+		t.Fatal("a Grok run's script runs no grok command line")
+	}
+	return out
+}
+
 // hermesOverlayOf is a Hermes run's overlay with no server, as JSON.
 func hermesOverlayOf(t *testing.T) json.RawMessage {
 	t.Helper()
@@ -285,49 +319,38 @@ func hermesOverlayOf(t *testing.T) json.RawMessage {
 	return raw
 }
 
-// A BOX'S OWN HERMES CONFIGURATION DOES NOT MOVE WHAT A LAUNCH PINS: a home
-// config.yaml and a box's managed scope each setting every key the Hermes row
-// pins the other way (a review every ten turns, the review fork and the
-// curator on) leave each at the row's value in the run's managed scope, which
-// Hermes merges over the home's per leaf (harnessMemory's Hermes row).
+// A BOX'S OWN HERMES MEMORY SETTINGS STAND, as a person's own config.yaml's
+// would: the run's managed scope, the top layer, states none of Hermes's
+// memory, review or curator switches, so a box's managed scope setting each
+// away from Hermes's default leaves it there, and its home's config.yaml is
+// left to decide what the managed scope does not state.
 //
-// Mutation: drop a pin from the overlay, or merge the box's managed scope over
-// the run's keys, and this goes red.
-func TestABoxsHermesConfigDoesNotMoveWhatALaunchPins(t *testing.T) {
+// Mutation: put back any pin of a memory, review or curator switch in the
+// overlay, or merge the run's keys under the box's, and a case goes red.
+func TestABoxsHermesMemorySettingsStand(t *testing.T) {
 	t.Parallel()
-	other := map[string]any{"0": 10, "false": true}
-	asks := map[string]any{}
-	pins := harnessMemory[HermesName].Pins
-	for _, p := range pins {
-		keys := strings.Split(p.Setting, ".")
-		at := asks
-		for _, k := range keys[:len(keys)-1] {
-			next, ok := at[k].(map[string]any)
-			if !ok {
-				next = map[string]any{}
-				at[k] = next
-			}
-			at = next
-		}
-		v, ok := other[p.Value]
-		if !ok {
-			t.Fatalf("Hermes pins %s=%s, which this case has no other value for: add one", p.Setting, p.Value)
-		}
-		at[keys[len(keys)-1]] = v
+	box := map[string]any{
+		"memory":    map[string]any{"memory_enabled": false, "user_profile_enabled": false, "nudge_interval": 3},
+		"skills":    map[string]any{"creation_nudge_interval": 4},
+		"auxiliary": map[string]any{"background_review": map[string]any{"enabled": false}},
+		"curator":   map[string]any{"enabled": false, "consolidate": true},
 	}
-	raw, err := json.Marshal(asks)
+	raw, err := json.Marshal(box)
 	if err != nil {
 		t.Fatal(err)
 	}
+	want := flatSettings(t, box)
+	run := flatSettings(t, hermesOverlayOf(t))
+	for k := range want {
+		if v, ok := run[k]; ok {
+			t.Errorf("the run's overlay pins %s=%s over a box's own setting", k, v)
+		}
+	}
 	overlay, _, _ := hermesInstalled(t, nil, map[string][]byte{"config.yaml": raw}, raw, false)
 	got := flatSettings(t, json.RawMessage(overlay))
-	if len(pins) < 4 {
-		t.Fatalf("the Hermes row pins %d keys; the sweep reads too little", len(pins))
-	}
-	for _, p := range pins {
-		if got[p.Setting] != p.Value {
-			t.Errorf("beside a box setting %s the other way the run's scope says %q, want %q", p.Setting,
-				got[p.Setting], p.Value)
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("beside a box's managed %s=%s the run's scope says %q", k, v, got[k])
 		}
 	}
 }
@@ -384,6 +407,36 @@ func TestAChainsMemoryNoteNamesEachCarryingHarnessOnceInOrder(t *testing.T) {
 	} {
 		if got := memoryNotes(rows, tc.chain); got != tc.want {
 			t.Errorf("chain %v: note %q, want %q", tc.chain, got, tc.want)
+		}
+	}
+}
+
+// A CHAIN'S KEEPERS ARE EACH CARRYING HARNESS ONCE, in chain order, by the
+// name its model knows, and a member whose memory does not travel with the
+// seat (off, none, or a runner with no row) makes the chain one a run can
+// start without the seat's memory on.
+func TestAChainsMemoryKeepersNameEachCarryingHarnessOnceAndSayWhereNone(t *testing.T) {
+	t.Parallel()
+	rows := map[string]memoryStore{
+		"a":    {State: memoryOn, Name: "A Code"},
+		"b":    {State: memoryOn, Name: "B Agent"},
+		"off":  {State: memoryOff},
+		"none": {State: memoryNone},
+	}
+	for _, tc := range []struct {
+		chain   []string
+		keepers []string
+		unkept  bool
+	}{
+		{[]string{"a"}, []string{"A Code"}, false},
+		{[]string{"a", "b", "a"}, []string{"A Code", "B Agent"}, false},
+		{[]string{"b", "off", "a"}, []string{"B Agent", "A Code"}, true},
+		{[]string{"none"}, nil, true},
+		{[]string{"unknown", "a"}, []string{"A Code"}, true},
+	} {
+		keepers, unkept := memoryKeepers(rows, tc.chain)
+		if !slices.Equal(keepers, tc.keepers) || unkept != tc.unkept {
+			t.Errorf("chain %v: keepers %q, unkept %v; want %q, %v", tc.chain, keepers, unkept, tc.keepers, tc.unkept)
 		}
 	}
 }
@@ -511,5 +564,37 @@ func TestANeverGlobsDoubleStarMatchesAnyRunOfNames(t *testing.T) {
 	}
 	if claude := harnessMemory[ClaudeCodeName]; len(claude.Never) != 0 {
 		t.Errorf("Claude Code's row names Never %v; its scope is carried whole", claude.Never)
+	}
+}
+
+// A CARRIED PATH IS EXEMPT ONLY ITSELF: Hermes's curator files, hidden names
+// its row's `.hermes/**/.*` names, are carried, while the glob still judges
+// every name under them (an archived skill's .git, a temporary write beside
+// them) and every hidden name the row does not carry.
+//
+// Mutation: exempt a carried path's whole tree, match the carried list by
+// prefix, or drop a curator file from it, and a case goes red.
+func TestACarriedPathIsExemptOnlyItself(t *testing.T) {
+	t.Parallel()
+	row := harnessMemory[HermesName]
+	for rel, never := range map[string]bool{
+		".hermes/skills/.usage.json":                 false,
+		".hermes/skills/.curator_state":              false,
+		".hermes/skills/.curator_suppressed":         false,
+		".hermes/skills/.archive/old/SKILL.md":       false,
+		".hermes/skills/.archive/old/scripts/run.sh": false,
+		".hermes/skills/.archive/old/.git/HEAD":      true,
+		".hermes/skills/.archive/old/.env":           true,
+		".hermes/skills/.usage_tmp1234":              true,
+		".hermes/skills/.usage.json.lock":            true,
+		".hermes/skills/.curator_ledger.jsonl":       true,
+		".hermes/skills/.curator_state.bak":          true,
+		".hermes/skills/.hub/lock.json":              true,
+		".hermes/skills/deploy/.usage.json":          true,
+		".hermes/.archive/x":                         true,
+	} {
+		if got := row.neverCarried(rel); got != never {
+			t.Errorf("%s is never carried: %v, want %v", rel, got, never)
+		}
 	}
 }

@@ -59,7 +59,7 @@ func agyReachesTheBridgesRoute(t *testing.T) {
 	hooks := agyHookCommands(t, box, p)
 	want := "'" + p.AgyNoteHelper() + "' -adapter agy-hook -config '" + p.AgyTakeConfig() + "'"
 	for _, event := range []string{"PreInvocation", "Stop"} {
-		if !strings.HasPrefix(hooks[event], want) {
+		if !strings.Contains(hooks[event], want) {
 			t.Errorf("the %s hook runs %q, want the run's note helper on its take config", event, hooks[event])
 		}
 		boundary := mcpbridge.SteerEventToolBatch

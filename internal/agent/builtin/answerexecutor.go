@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -36,10 +35,6 @@ type RunDesk interface {
 	// Answered is run's recorded answer as its seal opens, zero where it
 	// does not open here.
 	Answered(run sandbox.PendingRun) sandbox.AnswerWords
-	// AnswerFoldIn records an answer to fold-in id on run's row and tells the
-	// seat holding it ([sandbox.AnswerDesk.AnswerFoldIn]).
-	AnswerFoldIn(ctx context.Context, run sandbox.PendingRun, id string, a sandbox.FoldInAnswered) (sandbox.FoldIn,
-		error)
 }
 
 // RunDeps are answer_executor's dependencies.
@@ -91,10 +86,7 @@ func (t *answerExecutor) Description() string {
 		"seat, as soon as that seat is free of any other turn's executor. Use " +
 		"this for any parked executor, including one started by a schedule, an " +
 		"assignment or a colleague, which has no conversation to reply in. Find " +
-		"parked executors and their questions on the executors board. With " +
-		"`fold_in`, it instead answers whether another person's request, waiting " +
-		"behind a running executor, joins that executor's work: `choice` approve " +
-		"or refuse, found among the caller's decisions."
+		"parked executors and their questions on the executors board."
 }
 
 func (t *answerExecutor) Parameters() map[string]any {
@@ -116,12 +108,6 @@ func (t *answerExecutor) Parameters() map[string]any {
 				"type": "string",
 				"description": "The id of the option chosen, where the executor's question " +
 					"offers options: one of its `decision.options` on the executors board.",
-			},
-			"fold_in": map[string]any{
-				"type": "string",
-				"description": "The fold-in you are answering, by its `id` among your decisions: " +
-					"whether another person's request joins the running executor's work. " +
-					"`launch_id` is then the running job's, and `choice` approve or refuse.",
 			},
 			"answer": map[string]any{
 				"type": "string",
@@ -163,9 +149,6 @@ func (t *answerExecutor) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	}
 	answer := strings.TrimSpace(argString(args, "answer"))
 	choice := strings.TrimSpace(argString(args, "choice"))
-	if foldIn := strings.TrimSpace(argString(args, "fold_in")); foldIn != "" {
-		return t.answerFoldIn(ctx, actor, turnID, launchID, foldIn, choice, answer), nil
-	}
 	switch {
 	case answer == "" && choice == "":
 		return failed(AnswerExecutorTool + " needs a `choice` naming the option chosen, or an " +
@@ -194,7 +177,7 @@ func (t *answerExecutor) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		return refused(tools.RefusalNotRunning, fmt.Sprintf("No executor is "+
 			"parked under turn %s: it has finished or ended, or the id names no turn "+
 			"with one.", clip(turnID))), nil
-	case !slices.Contains(sandbox.Awaiting, run.Status) && run.Answer != nil:
+	case !run.QuestionWaits() && run.Answer != nil:
 		// The first recorded answer wins, and a later one is told whose and
 		// when. A refused oversized reply closed the question the same way,
 		// and is never told as an answer the executor resumes with (ADR-0114).
@@ -212,7 +195,7 @@ func (t *answerExecutor) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		}
 		return toPerson(refused(tools.RefusalAlreadyAnswered, answeredAlready(run, by)),
 			caveat.AnsweredAlready(by)), nil
-	case !slices.Contains(sandbox.Awaiting, run.Status):
+	case !run.QuestionWaits():
 		return refused(tools.RefusalNotRunning, fmt.Sprintf("The executor of turn %s is "+
 			"%s, not waiting for an answer, so there is no question for this to answer.",
 			clip(turnID), run.Status)), nil

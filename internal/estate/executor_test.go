@@ -12,6 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -368,6 +371,64 @@ func (l *logbook) ResetPlans(_ context.Context, c executordomain.Call, handle, c
 		Position: res.Position, ByKind: string(c.By.Kind), By: c.By.Name, At: crossedAt}}, nil
 }
 
+// followUpID is the follow-up every case names.
+var followUpID = uuid.MustParse("0192f3c4-1d2e-7a8b-9c0d-1e2f3a4b5c70")
+
+// followUpOf is a pending follow-up of handle's, with every field set.
+func followUpOf(handle string) executordomain.FollowUp {
+	return executordomain.FollowUp{ID: followUpID, Handle: handle, Turn: endedTurn, ConversationKey: conversation,
+		Task: "Check the deploy.", At: crossedAt.Add(time.Hour), Cron: "0 9 * * *", Timezone: "Europe/Paris",
+		Until: crossedAt.Add(48 * time.Hour), WorkingFor: &types.WorkingFor{Kind: types.WorkingForCredential,
+			Seat: "ci", Login: "ci-bot", Apps: []iam.Grant{"github"}, Grants: &[]iam.Grant{"github"}},
+		ByKind: string(iam.ActorAgent), By: handle, ScheduledAt: crossedAt, Position: atLog(8),
+		Next: crossedAt.Add(2 * time.Hour), LastFire: crossedAt.Add(time.Minute), LastLabel: "20231114T2214"}
+}
+
+func (l *logbook) FollowUps(_ context.Context, handle string,
+	fresh statelog.Freshness) ([]executordomain.FollowUp, error) {
+	l.asked("followups", fresh)
+	return []executordomain.FollowUp{followUpOf(handle)}, nil
+}
+
+func (l *logbook) FollowUpsWorkingFor(_ context.Context, seat, cursor string,
+	fresh statelog.Freshness) (executordomain.FollowUpsPage, error) {
+	l.asked("followups_working_for", fresh)
+	f := followUpOf(cursor)
+	f.WorkingFor = &types.WorkingFor{Kind: types.WorkingForSeat, Seat: seat, Grants: &[]iam.Grant{"github"}}
+	return executordomain.FollowUpsPage{FollowUps: []executordomain.FollowUp{f}, Next: "next/" + seat}, nil
+}
+
+func (l *logbook) DueFollowUps(_ context.Context, at time.Time,
+	after executordomain.FollowUpCursor) ([]executordomain.FollowUp, error) {
+	f := followUpOf(after.Handle)
+	f.Next, f.LastFire = at, after.Next
+	return []executordomain.FollowUp{f}, nil
+}
+
+func (l *logbook) SetFollowUp(_ context.Context, c executordomain.Call,
+	n executordomain.NewFollowUp) (executordomain.FollowUpResult, error) {
+	if n.Task == "" {
+		return executordomain.FollowUpResult{}, fmt.Errorf("%w: task is blank", executordomain.ErrInvalid)
+	}
+	res := l.wrote(fmt.Sprintf("set_followup:%s:%s:%s:%s", n.Handle, n.ID, c.By.Kind, c.By.Name), c)
+	f := followUpOf(n.Handle)
+	f.Position = res.Position
+	return executordomain.FollowUpResult{Result: res, FollowUp: f, Recorded: true}, nil
+}
+
+func (l *logbook) CancelFollowUp(_ context.Context, c executordomain.Call, handle string,
+	id uuid.UUID) (statelog.Result, error) {
+	if id != followUpID {
+		return statelog.Result{}, fmt.Errorf("%w: %s's follow-up %s", executordomain.ErrNotFound, handle, id)
+	}
+	return l.wrote(fmt.Sprintf("cancel_followup:%s:%s:%s:%s", handle, id, c.By.Kind, c.By.Name), c), nil
+}
+
+func (l *logbook) FollowUpFired(_ context.Context, c executordomain.Call, handle string, id uuid.UUID,
+	fire time.Time, label string) (statelog.Result, error) {
+	return l.wrote(fmt.Sprintf("followup_fired:%s:%s:%s:%s", handle, id, fire.Format(time.RFC3339), label), c), nil
+}
+
 func (l *logbook) ReleaseBoxArchive(_ context.Context, c executordomain.Call, handle, conversationKey,
 	turn string, object objstore.Key, reason executorkeep.BoxRelease) (statelog.Result, error) {
 	return l.wrote(fmt.Sprintf("release_box:%s:%s:%s:%s:%s", handle, conversationKey, turn, object, reason),
@@ -477,7 +538,8 @@ func harnessTurnOf(harness string) executordomain.HarnessTurn {
 	return executordomain.HarnessTurn{Handle: "swe", Harness: harness, Provenance: harnessProvenance(),
 		Files: []executorkeep.FileChange{{Path: "MEMORY.md", Kind: executorkeep.FileMemory,
 			Format: executorkeep.WholeFile.Name(), Base: &base, Digest: executorkeep.FileDigest(captured),
-			Size: int64(len(captured)), Executable: true, Captured: &captured, Object: &sealed}},
+			Size: int64(len(captured)), Executable: true, Captured: &captured, Object: &sealed,
+			Unloaded: true}},
 		LeftOut: harnessLeftOuts()}
 }
 
@@ -507,7 +569,8 @@ func (l *logbook) HarnessFile(_ context.Context, handle, harness, path string,
 // harnessWrote records a harness write and answers it recorded, with what an
 // apply left out.
 func (l *logbook) harnessWrote(op string, c executordomain.Call) executordomain.HarnessResult {
-	return executordomain.HarnessResult{Result: l.wrote(op, c), LeftOut: harnessLeftOuts(), Recorded: true}
+	return executordomain.HarnessResult{Result: l.wrote(op, c), LeftOut: harnessLeftOuts(), Recorded: true,
+		RecordsKept: []string{"skills/.usage.json"}}
 }
 
 func (l *logbook) ApplyHarnessTurn(_ context.Context, c executordomain.Call,
@@ -719,6 +782,33 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 	hereAged, err := here.AgedBoxArchives(ctx, crossedAt, 5)
 	sameHere(t, "aged box archives", aged, hereAged, err)
 
+	follows, err := reads.FollowUps(ctx, "swe", linearizable)
+	if err != nil || len(follows) != 1 || !reflect.DeepEqual(follows[0], followUpOf("swe")) {
+		t.Errorf("followups = (%+v, %v)", follows, err)
+	}
+	whole(t, "a follow-up", follows[0])
+	whole(t, "a follow-up's requester", *follows[0].WorkingFor)
+	hereFollows, err := here.FollowUps(ctx, "swe", linearizable)
+	sameHere(t, "followups", follows, hereFollows, err)
+	cursor := followUpOf("cto").Cursor()
+	due, err := reads.DueFollowUps(ctx, crossedAt, cursor)
+	if err != nil || len(due) != 1 || !due[0].Next.Equal(crossedAt) || due[0].Handle != "cto" ||
+		!due[0].LastFire.Equal(cursor.Next) {
+		t.Errorf("due followups = (%+v, %v)", due, err)
+	}
+	whole(t, "a cursor", cursor)
+	hereDue, err := here.DueFollowUps(ctx, crossedAt, cursor)
+	sameHere(t, "due followups", due, hereDue, err)
+
+	mine, err := reads.FollowUpsWorkingFor(ctx, "ada", "swe", linearizable)
+	if err != nil || len(mine.FollowUps) != 1 || mine.FollowUps[0].Handle != "swe" ||
+		mine.FollowUps[0].WorkingFor.Seat != "ada" || mine.Next != "next/ada" {
+		t.Errorf("followups working for ada = (%+v, %v)", mine, err)
+	}
+	whole(t, "a page of follow-ups", mine)
+	hereMine, err := here.FollowUpsWorkingFor(ctx, "ada", "swe", linearizable)
+	sameHere(t, "followups working for", mine, hereMine, err)
+
 	writes, hereWrites := f.client.ExecutorWrites(), local.ExecutorWrites()
 	begin := beginOf(liveTurn)
 	whole(t, "the case's begin", begin)
@@ -835,6 +925,48 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 		t.Errorf("a reset of a turn no conversation holds crossed as %v", err)
 	}
 
+	seat := executordomain.Call{By: iam.Actor{Name: "swe", Kind: iam.ActorAgent}, OpID: call.OpID}
+	newFollowUp := executordomain.NewFollowUp{ID: followUpID, Handle: "swe", Turn: liveTurn,
+		ConversationKey: conversation, Task: "Check the deploy.", At: crossedAt.Add(time.Hour),
+		Cron: "0 9 * * *", Timezone: "Europe/Paris", Until: crossedAt.Add(48 * time.Hour),
+		WorkingFor: &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "founder",
+			Grants: &[]iam.Grant{iam.GrantWorklet}}}
+	whole(t, "the case's follow-up", newFollowUp)
+	scheduled, err := writes.SetFollowUp(ctx, seat, newFollowUp)
+	if err != nil || !scheduled.Recorded || scheduled.Outcome != statelog.OutcomeApplied ||
+		scheduled.FollowUp.ID != followUpID {
+		t.Errorf("set_followup = (%+v, %v)", scheduled, err)
+	}
+	whole(t, "a follow-up's answer", scheduled)
+	hereScheduled, err := hereWrites.SetFollowUp(ctx, seat, newFollowUp)
+	sameHere(t, "set_followup", scheduled, hereScheduled, err)
+	if _, err := writes.SetFollowUp(ctx, seat, executordomain.NewFollowUp{Handle: "swe"}); !errors.Is(err,
+		executordomain.ErrInvalid) {
+		t.Errorf("a refused follow-up crossed as %v", err)
+	}
+	for name, write := range map[string]func() (statelog.Result, error){
+		"cancel_followup:swe:" + followUpID.String() + ":human:ada": func() (statelog.Result, error) {
+			return writes.CancelFollowUp(ctx, person, "swe", followUpID)
+		},
+		"followup_fired:swe:" + followUpID.String() + ":2023-11-14T22:13:20Z:once": func() (statelog.Result, error) {
+			return writes.FollowUpFired(ctx, call, "swe", followUpID, crossedAt, "once")
+		},
+	} {
+		if res, err := write(); err != nil || res.Outcome != statelog.OutcomeApplied {
+			t.Errorf("%s = (%+v, %v)", name, res, err)
+		}
+		book.mu.Lock()
+		ran := slices.Contains(book.writes, name)
+		book.mu.Unlock()
+		if !ran {
+			t.Errorf("the serving node never ran %s with the arguments the engine gave it", name)
+		}
+	}
+	if _, err := writes.CancelFollowUp(ctx, person, "swe", uuid.New()); !errors.Is(err,
+		executordomain.ErrNotFound) {
+		t.Errorf("a cancel of a follow-up the seat does not hold crossed as %v", err)
+	}
+
 	turn := harnessTurnOf("claude-code")
 	whole(t, "the case's harness turn", turn)
 	whole(t, "the case's turn provenance", turn.Provenance)
@@ -881,7 +1013,7 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 	for _, want := range []string{"head:linearizable", "session:session", "sessions:consistent_prefix",
 		"search:linearizable", "handles:linearizable", "handles:stale", "session_held:linearizable",
 		"box_archive:linearizable", "harness_set:linearizable", "harness_sets:linearizable",
-		"harness_file:linearizable"} {
+		"harness_file:linearizable", "followups_working_for:linearizable"} {
 		if !slices.Contains(book.heard, want) {
 			t.Errorf("the serving node never read %s, as the caller asked: heard %v", want, book.heard)
 		}
@@ -907,9 +1039,16 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 		}
 	}
 	for i, got := range book.calls {
-		if strings.HasPrefix(book.writes[i], "reset_plans:") {
+		if strings.HasPrefix(book.writes[i], "reset_plans:") ||
+			strings.HasPrefix(book.writes[i], "cancel_followup:") {
 			if got != person {
 				t.Errorf("write %s ran under %+v, want the person's call %+v", book.writes[i], got, person)
+			}
+			continue
+		}
+		if strings.HasPrefix(book.writes[i], "set_followup:") {
+			if got.By != seat.By {
+				t.Errorf("write %s ran under %+v, want the seat's call %+v", book.writes[i], got, seat)
 			}
 			continue
 		}

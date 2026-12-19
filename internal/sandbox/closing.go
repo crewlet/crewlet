@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"cmp"
 	"context"
 	"time"
 )
@@ -27,7 +28,82 @@ type closingSince struct {
 
 // beingEnded reports whether the launching node recorded that it is ending the
 // job, whose collection then ends it before it reads it.
-func (l LaunchRecord) beingEnded() bool { return l.EndedAtTurnCap || l.EndedPastHarness }
+func (l LaunchRecord) beingEnded() bool {
+	return l.EndedAtTurnCap || l.EndedPastHarness || l.EndedHeld != ""
+}
+
+// endedToAsk reports whether the launching node ended the job for the person it
+// asked ([HeldAsked]): its question is kept, so it parks on it.
+func (l LaunchRecord) endedToAsk() bool { return l.EndedHeld == HeldAsked }
+
+// engineEnd is why the engine ended a collected job, as its collection reads
+// it, in the order the reasons are judged ([Coordinator.collect]).
+type engineEnd string
+
+const (
+	// endNone is a job the engine did not end.
+	endNone engineEnd = ""
+	// endTurnCap is a job its stream took past its turn cap ([endedAtTurnCap]).
+	endTurnCap engineEnd = "turn_cap"
+	// endHeld is a held job the launching node ended ([endedHeld]).
+	endHeld engineEnd = "held"
+	// endPastHarness is a script still running past its harness ([endedPastHarness]).
+	endPastHarness engineEnd = "past_harness"
+	// endUnexplained is an end no record this node read explains ([endedByEngine]).
+	endUnexplained engineEnd = "unexplained"
+	// endDeadline is a job its turn's wall-clock cap ended ([endedAtDeadline]).
+	endDeadline engineEnd = "deadline"
+)
+
+// engineEndOf is why the engine ended run's job, read with result, if ended:
+// the deadline only where the read judged it so ([Result.EndedAtDeadline]),
+// recorded or passed, so a turn that has one and was ended for a reason this
+// build does not know is no deadline's.
+func engineEndOf(run PendingRun, result Result, ended bool) engineEnd {
+	l := run.Launch
+	switch {
+	case !ended:
+		return endNone
+	case l.EndedAtTurnCap:
+		return endTurnCap
+	case l.EndedHeld != "":
+		return endHeld
+	case l.EndedPastHarness || result.AskedPastHarness:
+		return endPastHarness
+	case l.EndedAtDeadline || result.EndedAtDeadline:
+		return endDeadline
+	default:
+		return endUnexplained
+	}
+}
+
+// spendsTurn reports whether the end spent what the run's turn may do, its cap
+// or its deadline: no resume could act on a person's answer, so a question put
+// to one is withdrawn rather than parked on (ADR-0213).
+func (e engineEnd) spendsTurn() bool { return e == endTurnCap || e == endDeadline }
+
+// keepsQuestion reports whether run's job, ended by the engine (end), parks on
+// its question: one it ended to ask, or one put to a person while held (claimed,
+// so its announcement may be out), at every end but one that spent the turn.
+// Never one a collection withdrew ([RunHold.Withdrawn]), however a retry reads
+// the end. Any other question parks nothing ([Coordinator.withdrawAsked]); a put
+// one is said withdrawn in the run's report ([askedSaid]) and to the person.
+func keepsQuestion(run PendingRun, end engineEnd) bool {
+	h := run.JobHold()
+	return h.Withdrawn == "" && (run.Launch.endedToAsk() || h.putClaimed() && !end.spendsTurn())
+}
+
+// askedSaid is the question run's report names as asked when the engine ended
+// it (end, [cutShort]), the row's or the one a collection withdrew, saying a
+// question put to a person is withdrawn.
+func askedSaid(run PendingRun, end engineEnd) string {
+	h := run.JobHold()
+	asked := cmp.Or(run.Question, h.Withdrawn)
+	if asked == "" || !h.putClaimed() || keepsQuestion(run, end) {
+		return asked
+	}
+	return asked + " (put to a person while the run was held, and withdrawn as it ended)"
+}
 
 // closing is the poll's answer for run's job in box, found closing: running
 // until [JobEndWait] has passed since this waiter first found it so, then
@@ -112,13 +188,13 @@ func (w *Waiter) notClosing(run PendingRun) {
 	delete(w.closings, run.TurnID)
 }
 
-// finishedItself reports whether a job whose end past its harness was recorded
-// finished before its collection could end it, so that its result is its own:
+// finishedItself reports whether a job whose end past its harness, or for its
+// box's silence, was recorded finished before its collection could end it, so that its result is its own:
 // its wrapper recorded its exit, this read never saw it working, and no request
 // cut it off. The wrapper's record, and not a job found over, since one an
 // earlier read killed and did not collect is over too.
 func (l LaunchRecord) finishedItself(result Result, working bool) bool {
-	return l.EndedPastHarness && !working && result.ScriptFinished && result.JobEnd == ""
+	return (l.EndedPastHarness || l.EndedHeld != "") && !working && result.ScriptFinished && result.JobEnd == ""
 }
 
 // endedPastHarness is what a run whose script outlived its harness reports
@@ -132,7 +208,15 @@ func endedPastHarness(result Result, asked string) Result {
 }
 
 // endedByEngine is what a run ended for a reason this build does not know
-// reports: no cap is named, since none is known to have ended it.
+// reports: no cap is named, since none is known to have ended it. Reached only
+// where the box's host says it ended the job and the row says why in a key this
+// build does not read: a newer build's reason. Never a cap or held end recorded
+// after the row was read, since the claim moved the run off running, which
+// those marks need ([CoordStore.markBeingEnded]). Nor a person's stop: one
+// decided before the claim reads the box for its spend and never collects it
+// ([BoxReadStop]), and one decided while the claim holds the job rides that
+// collection as no end of the engine's ([endNone]). An engine-side end, so a
+// question put to a person is kept, as a silent box keeps it.
 func endedByEngine(result Result, asked string) Result {
 	return cutShort(result, "the engine ended the run before it finished; what it had done by then is collected",
 		asked)

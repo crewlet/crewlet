@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -750,36 +751,43 @@ func homeHoldsNo(t *testing.T, box sandbox.Sandbox, token string) {
 // NO COMMAND LINE AND NO MODEL SHELL CARRIES THE BRIDGE'S TOKEN, which is in
 // the path of every bridge URL: the run's script, the app-server's and exec's
 // argv, and the helper's command line name files and variables, never a
-// route's value; the notes and skill routes reach the helper's environment
-// alone, never Codex's, and the model's shell policy excludes them by name,
+// route's value; the notes, skill and hold routes reach the helper's
+// environment alone, never Codex's, and the model's shell policy excludes them by name,
 // beside Crewlet's other variables, the runner's shared strip.
 //
-// Mutation: put the MCP url or the notes route on a command line, export the
+// Mutation: put the MCP url or the notes route on a command line, export a
 // route to Codex, drop a route from the shell policy's exclude list, or hand
 // the helper no digest of the skill as written, and this goes red.
 func TestNoCodexCommandLineCarriesTheBridgesToken(t *testing.T) {
 	t.Parallel()
 	const token = "run-token-placeholder"
-	req := sandbox.RunRequest{Brief: "go", MCPServers: map[string]sandbox.MCPServer{
-		"crewlet": {Transport: sandbox.TransportHTTP, URL: codexBridgeURL, AlwaysLoaded: true}},
+	// The hold route names the run's token in its path, as the engine's does.
+	route := newHoldRoute(t, `{"do":"say","say":"HOLDNOTE 1: anything?","said":1}`, `{"do":"end","why":"finished"}`)
+	req := sandbox.RunRequest{Brief: "go", Hold: strings.Replace(route.url, "/mcp/tok/", "/mcp/"+token+"/", 1),
+		MCPServers: map[string]sandbox.MCPServer{
+			"crewlet": {Transport: sandbox.TransportHTTP, URL: codexBridgeURL, AlwaysLoaded: true}},
 		Steer:      sandbox.SteerWiring{Server: "crewlet", Tool: mcpbridge.SteerTool, URL: codexBridgeURL + "/steer"},
 		Skills:     []sandbox.Skill{{Name: "deploy", Description: "How we deploy.", Body: "Run make deploy.", Required: true}},
 		SkillLoads: sandbox.SkillWiring{Server: "crewlet", Tool: mcpbridge.SkillTool, URL: codexBridgeURL + "/skills"}}
 	if script := (executor.Codex{}).Command(req, executor.Session{}, executor.Paths{Home: "/home/box"}, ""); strings.Contains(script, token) {
 		t.Errorf("the run's script carries the token:\n%s", script)
 	}
-	runner, box, record := codexBox(t, "0.171.0")
+	runner, box, record := codexSubAgentBox(t, nil)
 	runToEnd(t, runner, box, req)
+	if execs := recorded(t, record, "execs"); len(execs) != 2 {
+		t.Fatalf("execs %q; want the run's turn and the engine's note's, whose environment is read too", execs)
+	}
 	// A VALUE, NEVER A NAME: the shell policy on the server's argv names the
 	// routes' variables to exclude them, and carries neither route.
-	for _, file := range []string{"server-argv", "exec-argv", "env"} {
+	for _, file := range []string{"server-argv", "exec-argv", "env", "env-every"} {
 		if got := strings.Join(recorded(t, record, file), "\n"); strings.Contains(got, token) ||
 			strings.Contains(got, codexBridgeURL) {
 			t.Errorf("%s carries the bridge's token or a route:\n%s", file, got)
 		}
 	}
-	for _, kv := range recorded(t, record, "env") {
-		if strings.HasPrefix(kv, "CREWLET_NOTES_URL=") || strings.HasPrefix(kv, "CREWLET_SKILLS_URL=") {
+	for _, kv := range recorded(t, record, "env-every") {
+		if strings.HasPrefix(kv, "CREWLET_NOTES_URL=") || strings.HasPrefix(kv, "CREWLET_SKILLS_URL=") ||
+			strings.HasPrefix(kv, "CREWLET_HOLD_URL=") {
 			t.Errorf("Codex's environment carries a route meant for the helper alone: %s", kv)
 		}
 	}
@@ -788,7 +796,7 @@ func TestNoCodexCommandLineCarriesTheBridgesToken(t *testing.T) {
 	// SERVER'S LOG FILTER: those are what Codex's shell_environment_policy
 	// excludes, and nothing else, the sign-in and every OTEL_ variable included.
 	excluded := codexShellExcluded(t, recorded(t, record, "server-argv"))
-	if want := []string{"CREWLET_NOTES_URL", "CREWLET_SKILLS_URL", "RUST_LOG", "LOG_FORMAT"}; !slices.Equal(excluded, want) {
+	if want := []string{"CREWLET_NOTES_URL", "CREWLET_SKILLS_URL", "CREWLET_HOLD_URL", "RUST_LOG", "LOG_FORMAT"}; !slices.Equal(excluded, want) {
 		t.Errorf("the commands the model runs start without %q, want %q", excluded, want)
 	}
 	if got := boxFile(t, box, p.CodexNotesURL()); got != codexBridgeURL+"/steer" {
@@ -812,22 +820,29 @@ func TestNoCodexCommandLineCarriesTheBridgesToken(t *testing.T) {
 	}
 }
 
-// A CODEX RUN TORN DOWN ENDS IN ORDER WITHIN ITS GRACE: on the group's
-// SIGTERM, the script's teardown ends exec first, then the app-server, and the
-// session is packed before the run exits. The stand-in exec runs in a process
-// group of its own, so the group's SIGTERM misses it and the script's own ends
-// it: the order is the script's, never the group's.
+// A CODEX RUN TORN DOWN ENDS IN ORDER WITHIN ITS GRACE: on the box's SIGTERM,
+// the script's teardown ends exec first, then the app-server, and the session
+// is packed before the run exits. The box's ending signals every process of
+// the job at once (internal/procgroup), so the stand-in exec stands that first
+// SIGTERM, as the app-server does, and stops once, on the script's: the order
+// is the script's, never the box's. The pack's tar takes half a second, so it
+// is at work through several listings of the job's processes.
 //
-// Mutation: stop the app-server before exec in the teardown, or drop the pack
-// from it, and this goes red.
+// Mutation: stop the app-server before exec in the teardown, drop the pack from
+// it, or send SIGTERM to what the teardown starts, and this goes red.
 func TestACodexRunTornDownEndsInOrderAndPacksItsSession(t *testing.T) {
 	t.Parallel()
 	runner, box, record := codexBox(t, "0.171.0")
-	for name, body := range map[string]string{"block": "", "own-group": ""} {
+	for name, body := range map[string]string{"block": "", "stand-one": ""} {
 		if err := os.WriteFile(filepath.Join(record, name), []byte(body), 0o600); err != nil {
 			t.Fatalf("arm the stand-in: %v", err)
 		}
 	}
+	packer, err := exec.LookPath("tar")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeBoxStandIn(t, box, executor.PathsFor(box).BinDir()+"/tar", "#!/bin/sh\nsleep 0.5\nexec "+packer+" \"$@\"\n")
 	handle, err := runner.Start(t.Context(), box, sandbox.RunRequest{Brief: "go"})
 	if err != nil {
 		t.Fatalf("Start: %v", err)
@@ -1060,6 +1075,42 @@ func TestACodexRunWhoseHelperEndsBeforeItsTurnStartsFailsAtOnce(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(record, "interrupted")); err == nil {
 		t.Error("the guard interrupted a turn the stand-in never ran")
+	}
+}
+
+// A CODEX RUN WHOSE HELPER ENDS BESIDE A LIVE SERVER WITH NO SOCKET FAILS
+// CLOSED: a dial refused is no server gone while its process still runs, so
+// the guard marks the helper lost and stops the server, as for any helper lost.
+//
+// Mutation: take a refused dial alone for the server gone, and the run's turn
+// runs on unhelped.
+func TestACodexRunWhoseHelperEndsBesideALiveServerWithNoSocketFailsClosed(t *testing.T) {
+	t.Parallel()
+	runner, box, record := codexBox(t, "0.171.0")
+	if err := os.WriteFile(filepath.Join(record, "block"), nil, 0o600); err != nil {
+		t.Fatalf("arm the stand-in: %v", err)
+	}
+	p := executor.PathsFor(box)
+	handle, err := runner.Start(t.Context(), box, sandbox.RunRequest{Brief: "go", Limits: sandbox.Limits{MaxTurns: 50}})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	waitForFile(t, filepath.Join(record, "working"), "the stand-in to work")
+	if err := os.Remove(p.CodexSocket()); err != nil {
+		t.Fatalf("remove the server's socket: %v", err)
+	}
+	killProcess(t, p.CodexNoteHelper()+" -adapter")
+	awaitOver(t, runner, box, handle, 15*time.Second, "the helper was killed beside a server with no socket")
+	res, err := runner.Collect(t.Context(), box, handle, queue.NewAnswerBudget(nil))
+	if err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	if res.Success || !strings.Contains(res.Error, "note helper ended") ||
+		strings.Contains(res.Transcript, "app-server was gone") {
+		t.Errorf("the run collects success %v, %q; want it failed as one whose helper ended", res.Success, res.Error)
+	}
+	if !slices.Contains(recorded(t, record, "order"), "server") {
+		t.Error("the guard left the app-server running")
 	}
 }
 

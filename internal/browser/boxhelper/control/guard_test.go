@@ -124,17 +124,33 @@ func (g *guarding) focused(t *testing.T, what string) finding {
 	return *got.Focused
 }
 
-// awaitUnknown waits until the guard finds an unknown field focused: the focus
-// a click moves into another process's frame crosses after the click's call
-// has returned.
-func (g *guarding) awaitUnknown(t *testing.T, what string) {
+// clickUntilUnknown clicks at x, y on the newest frame until the guard finds
+// an unknown field focused, the viewer having taken a click. A load beacon
+// does not say the viewer takes focus yet: a press before then lands on the
+// page (pdfPage's pressed-) or, while the viewer loads, on neither, the
+// focus left on the page either way (#2715). So it clicks again at every
+// finding off the viewer: one more click there, while the focus crosses into
+// it, leaves it there. Within focusWithin.
+func (g *guarding) clickUntilUnknown(t *testing.T, c *panel, what string, x, y float64) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), focusWithin)
 	defer cancel()
+	taken := func() int {
+		n := 0
+		for slices.Contains(g.page.Beacons(0), "pressed-"+strconv.Itoa(n+1)) {
+			n++
+		}
+		return n
+	}
+	before, clicks := taken(), 0
 	for got := g.focused(t, what); got.Class != "unknown"; got = g.focused(t, what) {
 		if ctx.Err() != nil {
-			t.Fatalf("%s: the guard finds %+v focused %s on, want an unknown field", what, got, focusWithin)
+			t.Fatalf("%s: the guard finds %+v focused %s on, want an unknown field; the page took %d of %d clicks",
+				what, got, focusWithin, taken()-before, clicks)
 		}
+		at := c.latest(t, c.tab, func(browser.FrameMeta) bool { return true })
+		ok(t, what, c.apply(t, at, clickAt(x, y)), 1)
+		clicks++
 	}
 }
 
@@ -525,18 +541,21 @@ trailer<</Root 1 0 R>>
 
 // pdfPage is a page embedding the PDF at one, 600 by 400 at its corner, the
 // right half the PDF's page, above a frame of /beside, which beacons pdf- and
-// a number as the embed's viewer says each PDF has loaded. As the case lets
-// each request go, the frame goes on to /beside2 (beside), the page takes it
-// away (gone), and the embed shows the PDF at another (another).
+// a number as the embed's viewer says each PDF has loaded, and pressed- and a
+// number as the page itself takes each press, which one the viewer's frame
+// takes never reaches. As the case lets each request go, the frame goes on to
+// /beside2 (beside), the page takes it away (gone), and the embed shows the
+// PDF at another (another).
 func pdfPage(one, another string) string {
 	return `<!doctype html><title>PDF</title><style>body{margin:0}</style>
 <embed type="application/pdf" src="` + one + `" style="display:block;width:600px;height:400px">
 <iframe src="/beside"></iframe>
 <script>
 const pdf = document.querySelector('embed'), beside = document.querySelector('iframe')
-let loaded = 0
+let loaded = 0, pressed = 0
 pdf.addEventListener('load', () => pdf.postMessage({ type: 'initialize' }, '*'))
 addEventListener('message', (e) => { if (e.data?.type === 'documentLoaded') fetch('/beacon/pdf-' + ++loaded) })
+addEventListener('mousedown', () => fetch('/beacon/pressed-' + ++pressed), true)
 fetch('/held/beside').then(() => { beside.src = '/beside2' })
 fetch('/held/gone').then(() => beside.remove())
 fetch('/held/another').then(() => { pdf.src = '` + another + `' })
@@ -572,9 +591,7 @@ func TestAWordOnAPDFLastsAsLongAsThatPDF(t *testing.T) {
 		into := func(pdf string, was ...string) string {
 			t.Helper()
 			awaitBeacon(t, g.page, pdf)
-			at := c.latest(t, c.tab, func(browser.FrameMeta) bool { return true })
-			ok(t, "a click into "+pdf, c.apply(t, at, clickAt(450, 250)), 1)
-			g.awaitUnknown(t, "a click into "+pdf)
+			g.clickUntilUnknown(t, c, "a click into "+pdf, 450, 250)
 			return askedFor(t, "a key into "+pdf, c.apply(t, f, key), 0, fieldID, was...)
 		}
 

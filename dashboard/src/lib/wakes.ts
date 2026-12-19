@@ -67,6 +67,13 @@ const KINDS: Record<WakeKind, (reason: string, seat: string) => WakeWords> = {
     who: "An admin, by changing the delegated decisions rules",
     path: ["settings", "delegated-decisions"],
   }),
+  // A FOLLOW-UP IT SCHEDULED FOR ITSELF (ADR-0212): fewer come by its lead
+  // cancelling them, which its seat's page lists.
+  followup: (_, seat) => ({
+    label: "Follow-ups it scheduled for itself",
+    who: "The agent itself, or its lead, by cancelling them",
+    path: ["company", "org", "seats", seat],
+  }),
 };
 
 function why(reason: string): string {

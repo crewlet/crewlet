@@ -39,8 +39,8 @@ func TestAHermesRunIsShortOfTheSummaryAStepLimitAsksFor(t *testing.T) {
 			if spent.input != run.input || gap != run.gap || why != run.why {
 				t.Errorf("charged %d, %q (%q); want %d, %q (%q)", spent.input, gap, why, run.input, run.gap, run.why)
 			}
-			if res := (Hermes{}).Parse([]byte(strings.Join(lines, "\n"))); res.RoundCapped != run.capped {
-				t.Errorf("the run reads as capped %v (%s), want %v", res.RoundCapped, res.Error, run.capped)
+			if res := (Hermes{}).Parse([]byte(strings.Join(lines, "\n"))); res.StoppedAtCap != run.capped {
+				t.Errorf("the run reads as capped %v (%s), want %v", res.StoppedAtCap, res.Error, run.capped)
 			}
 		})
 	}

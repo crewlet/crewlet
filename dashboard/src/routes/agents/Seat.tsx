@@ -133,19 +133,19 @@ import { relTime } from "~/lib/format.ts";
 import { unitPath } from "~/lib/orgchart.ts";
 import {
   activityOf,
-  awaitingPerson,
+  failureWords,
   handleLabel,
   indexOrg,
   isOwnSeat,
   nameOfIn,
-  statusOf,
+  pauserOf,
+  questionWaits,
   seatPath,
   seatResolvers,
   seatWord,
   shownStateOf,
-  pauserOf,
+  statusOf,
   stoppedLine,
-  failureWords,
   toneOf,
   useSeatSetup,
   type Seat,
@@ -191,6 +191,7 @@ import {
   type SeatTab,
 } from "./seat/profile.ts";
 import { Schedules } from "./seat/Schedules.tsx";
+import { SeatFollowUps } from "./FollowUps.tsx";
 import { Sessions } from "./seat/Sessions.tsx";
 import { SeatCode } from "./seat/Code.tsx";
 import { Settings } from "./seat/Settings.tsx";
@@ -627,7 +628,10 @@ export function SeatScreen({ handle }: { handle: string }) {
               <Settings seat={seat} agent={agent} setup={setup} />
               {!human && (
                 <SeatSectionBlock section="schedules" title="Schedules">
-                  <Schedules seat={seat} index={index} now={now} />
+                  <div className="col gap-4">
+                    <Schedules seat={seat} index={index} now={now} />
+                    <SeatFollowUps seat={seat} index={index} trail={trail} now={now} />
+                  </div>
                 </SeatSectionBlock>
               )}
               {!human && (
@@ -826,7 +830,7 @@ function Notices({
   const paused = agent.paused ?? null;
   const failure = agent.last_error ?? null;
   const sandbox = shared;
-  const asking = !!sandbox && awaitingPerson(sandbox.status);
+  const asking = !!sandbox && questionWaits(sandbox);
   const standing = sandbox ? runStanding(sandbox, nameOf) : null;
   // A PAUSE THE SEAT HAS NOT REACHED YET: its turn still finishing, or its executor asking.
   const note = pauseNoteOf(agent);

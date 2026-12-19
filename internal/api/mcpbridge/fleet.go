@@ -127,6 +127,7 @@ func (b *Bridge) relayed() http.Handler {
 	mux.Handle(SteerPattern, b.heldOnly(b.serveSteer))
 	mux.Handle(SkillPattern, b.heldOnly(b.serveSkill))
 	mux.Handle(BrowserPattern, b.heldOnly(b.serveBrowser))
+	mux.Handle(HoldPattern, b.heldOnly(b.serveHold))
 	return mux
 }
 

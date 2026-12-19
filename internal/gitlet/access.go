@@ -615,14 +615,14 @@ func (c WriteCeiling) invalid(asker Principal) string {
 	return ""
 }
 
-// writtenForInvalid is why a request asker makes may not state f as whom it
-// is made for (ADR-0109), or nil: every code-write request's Validate holds
-// it, so every node holding the request does, each wrapping it ([refusedCarrier]).
+// writtenForInvalid is why a request asker makes may not state f as whom it is
+// made for (ADR-0109), or nil, held by every node's Validate ([refusedCarrier]).
 //
 //   - first, a kind or app unknown here is a newer build's, never malformed:
 //     [unknownToThisBuild] answers it as on the wire, asking a node that knows;
-//   - an agent's request states a carrier or nobody, any other carries nobody
-//     ([Principal.WriterKind], [types.WrittenFor.For]);
+//   - an agent's request states a carrier or nobody, any other carries nobody,
+//     and only a seat's carrier pins its grants, expanded, each once
+//     ([Principal.WriterKind], [types.WrittenFor.For], [types.ErrPinInvalid]);
 //   - a carrier is a seat's handle, or a machine login (iam.ValidLoginFor) with
 //     its turn's apps, known and distinct, so at most [MaxCarrierBytes];
 //   - never a stranger's (ADR-0110), nor a credential's naming no app, which
@@ -633,6 +633,8 @@ func writtenForInvalid(asker Principal, f types.WrittenFor) error {
 	}
 	carrier, err := f.For(asker.WriterKind())
 	switch {
+	case errors.Is(err, types.ErrPinInvalid):
+		return fmt.Errorf("written_for.grants: %w", err)
 	case err != nil:
 		return fmt.Errorf("written_for: %w", err)
 	case carrier == nil:

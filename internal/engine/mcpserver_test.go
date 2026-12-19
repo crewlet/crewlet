@@ -12,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/gitlet/gitlettest"
+	"github.com/crewlet/crewlet/internal/jobsupervisor"
 	"github.com/crewlet/crewlet/internal/mcprelay"
 )
 
@@ -82,6 +83,8 @@ const (
 var thisLaunch int
 
 func TestMain(m *testing.M) {
+	// A direct box's job runs under this binary as its supervisor.
+	jobsupervisor.DispatchIfSupervisor()
 	// GITLET'S HOOK FIRST: an engine test that pushes for real names this
 	// binary as its proc-receive hook (gitlettest.HookCommand).
 	if status, ok := gitlettest.RunHookIfAsked(); ok {

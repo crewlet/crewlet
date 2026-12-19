@@ -2,6 +2,7 @@ package executor
 
 import (
 	"bufio"
+	"cmp"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -19,12 +20,14 @@ var subagentRuns = []struct {
 	release string
 	name    string
 	gap     types.SubagentGap
-	unpaid  bool
+	worked  bool
 	what    string
 }{
 	{ClaudeCode{}, "2.1.310", "default", "", false, "a background sub-agent's answer reached the main agent"},
 	{ClaudeCode{}, "2.1.310", "fg", "", false, "a foreground one's did"},
 	{ClaudeCode{}, "2.1.310", "wf", "", false, "a workflow's did"},
+	{ClaudeCode{}, "2.1.330", "wftwo", "", false, "a workflow's two agents' did, its entry turning workflows on"},
+	{ClaudeCode{}, "2.1.330", "wfcut", types.SubagentCut, true, "the engine ended the run at its cap with a workflow's agents at work"},
 	{ClaudeCode{}, "2.1.310", "ceiling", types.SubagentCut, true, "Claude Code's own wait ran out, its result a success"},
 	{ClaudeCode{}, "2.1.310", "cut", types.SubagentCut, true, "the run was ended with one at work"},
 	{ClaudeCode{}, "2.1.310", "kill", types.SubagentCut, true, "Claude Code was killed with one at work, its result a success"},
@@ -34,6 +37,8 @@ var subagentRuns = []struct {
 	{Copilot{}, "1.0.114", "failed", "", false, "the main agent was told of one that failed"},
 	{Copilot{}, "1.0.114", "bg", "", false, "a background one's answer reached the main agent"},
 	{Copilot{}, "1.0.114", "wf", "", false, "a workflow's did"},
+	{Copilot{}, "1.0.114", "wftwo", "", false, "a workflow's two agents' did, its entry turning workflows on"},
+	{Copilot{}, "1.0.114", "wfcut", types.SubagentCut, true, "the engine ended the run at its cap with a workflow's agents at work"},
 	{Copilot{}, "1.0.114", "foreground", "", false, "a foreground one answered in its call, and its own sub-agent to it"},
 	{Copilot{}, "1.0.114", "grand", "", false, "a background one was heard, whose own sub-agent answered it"},
 	{Copilot{}, "1.0.114", "mid", "", false, "the main agent was handed it as its turn began, its request yet to be made"},
@@ -80,6 +85,8 @@ var subagentRuns = []struct {
 	{Grok{}, "2.0.15", "shell", "", false, "one was answered, and Grok stopped a background shell at its end"},
 	{Grok{}, "2.0.15", "server", "", false, "one was answered, a shell running beside it to the end"},
 	{Grok{}, "2.0.15", "grand", types.SubagentCut, true, "a background one left its own sub-agent at work, which its end stopped"},
+	{Grok{}, "2.0.15", "ownendasking", types.SubagentCut, true, "Grok ended by itself, such a one waiting on its model"},
+	{Grok{}, "2.0.15", "ownendintool", types.SubagentCut, true, "Grok ended by itself, such a one inside a tool"},
 	{Grok{}, "2.0.15", "woken", "", false, "one was heard, and its own sub-agent's end woke it to finish"},
 	{Grok{}, "2.0.15", "wokencut", types.SubagentCut, true, "one was heard, and the run was ended as it worked on, woken so"},
 	{Grok{}, "2.0.15", "refused", types.SubagentCut, true, "it ended, and the model refused the turn that carried its answer"},
@@ -107,25 +114,20 @@ func subagentLines(t *testing.T, h Harness, release, name string) []string {
 	return strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
 }
 
-// subagentsOf decodes lines as a collection does, whole.
-func subagentsOf(h Harness, lines []string) (types.SubagentGap, types.SpendGap, types.SpendGapWhy) {
+// subagentsOf decodes lines as a collection does, whole: the run's gap, and
+// whether one of its sub-agents was cut at work.
+func subagentsOf(h Harness, lines []string) (gap types.SubagentGap, worked bool) {
 	dec := h.Events()
 	for _, line := range lines {
 		dec.Line([]byte(line))
 	}
-	agents := dec.(subagentGapper)
-	gap := agents.subagentGap()
-	if agents.subagentUnpaid() {
-		spend, why := shortBy(runSpend{input: 1}, types.SpendWhySubagentCut)
-		return gap, spend, why
-	}
-	return gap, "", ""
+	return dec.(subagentGapper).subagentGap(), dec.(subagentWorker).subagentWorked()
 }
 
 // A RUN THAT ENDED WITHOUT A SUB-AGENT'S ANSWER REACHING ITS MAIN AGENT SAYS SO:
 // one cut at work, by the run's end or its harness's own time limit, and one that
 // ended after its main agent was stopped; never one the main agent replied to,
-// whatever it ended on. A cut one's request in flight marks the charge too.
+// whatever it ended on.
 //
 // Mutation: take an ended sub-agent as heard, take a reply for one to a later
 // request, or a request for its reply, or every stop as the main agent's, and a
@@ -135,10 +137,9 @@ func TestARunSaysASubAgentsAnswerNeverReachedItsMainAgent(t *testing.T) {
 	for _, run := range subagentRuns {
 		t.Run(run.harness.Name()+"/"+run.name, func(t *testing.T) {
 			t.Parallel()
-			gap, spend, _ := subagentsOf(run.harness, subagentLines(t, run.harness, run.release, run.name))
-			if gap != run.gap || (spend == types.SpendCut) != run.unpaid {
-				t.Errorf("%s: sub-agents %q, charge cut %v; want %q, %v", run.what, gap, spend == types.SpendCut,
-					run.gap, run.unpaid)
+			gap, worked := subagentsOf(run.harness, subagentLines(t, run.harness, run.release, run.name))
+			if gap != run.gap || worked != run.worked {
+				t.Errorf("%s: sub-agents %q, one cut at work %v; want %q, %v", run.what, gap, worked, run.gap, run.worked)
 			}
 		})
 	}
@@ -167,49 +168,75 @@ func TestASubAgentItsMainAgentStoppedLeavesNoGap(t *testing.T) {
 			if at < 0 {
 				t.Fatalf("the record holds no stop of the main agent's: %s", run.stop)
 			}
-			if gap, _, _ := subagentsOf(run.harness, lines[:at]); gap != types.SubagentCut {
+			if gap, _ := subagentsOf(run.harness, lines[:at]); gap != types.SubagentCut {
 				t.Errorf("cut before the stop, the run is marked %q, want %q", gap, types.SubagentCut)
 			}
-			if gap, spend, _ := subagentsOf(run.harness, lines[:at+1]); gap != "" || spend != "" {
-				t.Errorf("cut after the stop, the run is marked %q and its charge %q; want none", gap, spend)
+			if gap, worked := subagentsOf(run.harness, lines[:at+1]); gap != "" || worked {
+				t.Errorf("cut after the stop, the run is marked %q, one cut at work %v; want none", gap, worked)
 			}
 		})
 	}
 }
 
-// A COLLECTION TAKES THE MARK off the stream, whatever its runner's result file
-// says: Claude Code's says success where its own wait ran out on a sub-agent. It
-// names the spend's gap too, before the request still out, that sub-agent's,
-// which OpenCode's decoder reads off its sessions.
+// A SUB-AGENT CUT AT WORK LEAVES THE SPEND SHORT ONLY WHERE A REQUEST WAS OUT, off
+// what each harness's own run left: its answer is missing either way, but one ended
+// inside a tool had every request answered and charged. A run cut as one asked is
+// named for the sub-agent, not for a request still out, so one its harness finished
+// over it raises. OpenCode's main agent, told its tool was stopped, asks again.
+// Grok's `ownend` runs ended by themselves, over a sub-agent's own sub-agent.
 //
-// Mutations: leave the mark with the stream's result, and Claude Code's is lost;
-// let the request name the gap, and OpenCode's is.
-func TestACollectionMarksARunWhoseSubAgentWasCut(t *testing.T) {
+// Mutations, each red: mark every run with one at work, or name its request
+// unanswered alone; or leave Qwen Code's background sub-agent's request unread.
+func TestASubAgentCutAtWorkShortensTheSpendOnlyAsItAsks(t *testing.T) {
 	t.Parallel()
 	for _, run := range []struct {
-		harness       Harness
-		release, name string
-		// own is the gap the decoder names by itself.
-		own types.SpendGapWhy
+		harness Harness
+		release string
+		inTool  types.SpendGapWhy
 	}{
-		{ClaudeCode{}, "2.1.310", "ceiling", ""},
-		{OpenCode{}, "2.3.2", "cut", types.SpendWhyInterrupted},
+		{ClaudeCode{}, "2.1.310", ""}, {Copilot{}, "1.0.114", ""}, {Grok{}, "2.0.15", ""}, {Hermes{}, "0.23.3", ""},
+		{Kimi{}, "2.7.2", ""}, {OpenCode{}, "2.3.2", types.SpendWhySubagentCut}, {QwenCode{}, "0.28.4", ""},
 	} {
-		t.Run(run.harness.Name(), func(t *testing.T) {
-			t.Parallel()
-			reading := &eventReading{dec: run.harness.Events()}
-			for _, line := range subagentLines(t, run.harness, run.release, run.name) {
-				reading.dec.Line([]byte(line))
-			}
-			if _, why := reading.dec.(spendGapper).spendGap(); why != run.own {
-				t.Fatalf("the decoder names %q itself, want %q", why, run.own)
-			}
-			out := reading.decodedOf(true)
-			if out.subagents != types.SubagentCut || out.gapWhy != types.SpendWhySubagentCut {
-				t.Errorf("the stream read is sub-agents %q, spend %q; want %q, %q", out.subagents, out.gapWhy,
-					types.SubagentCut, types.SpendWhySubagentCut)
-			}
-		})
+		runs := map[string]types.SpendGapWhy{"intool": run.inTool, "asking": types.SpendWhySubagentCut}
+		if run.harness.Name() == GrokName {
+			runs["ownendintool"], runs["ownendasking"] = "", types.SpendWhySubagentCut
+		}
+		for name, want := range runs {
+			t.Run(run.harness.Name()+"/"+name, func(t *testing.T) {
+				t.Parallel()
+				reading := (&Runner{harness: run.harness, lineBound: maxLineBytes}).newEventReading(false)
+				lines := strings.Join(subagentLines(t, run.harness, run.release, name), "\n") + "\n"
+				if err := reading.feed(bufio.NewReader(strings.NewReader(lines)), true); err != nil {
+					t.Fatal(err)
+				}
+				out := reading.decodedOf(true)
+				why := cmp.Or(out.gapWhy, lostOn(run.harness.Name(), chargedOn(run.release), true, out.lost))
+				if out.subagents != types.SubagentCut || why != want {
+					t.Errorf("sub-agents %q, spend %q; want %q, %q", out.subagents, why, types.SubagentCut, want)
+				}
+			})
+		}
+	}
+}
+
+// AN OPENCODE SUB-AGENT ENDED IN A TOOL CUTS NO SPEND WHERE NOTHING WAS OUT. The
+// recorded runs all have the main agent asking again, so this is one with that
+// request's page in its place stating tokens, as where the end comes first.
+//
+// Mutation: cut the spend of every run with a sub-agent at work, and it is cut.
+func TestAnOpenCodeSubAgentInAToolCutsNoSpendWhereNothingWasOut(t *testing.T) {
+	t.Parallel()
+	const asked = `"finish":"error","error":{"type":"aborted","message":"Step interrupted"}`
+	lines := strings.Join(subagentLines(t, OpenCode{}, "2.3.2", "intool"), "\n")
+	if strings.Count(lines, asked) != 1 {
+		t.Fatalf("the recorded run has %d requests out, want the main agent's alone", strings.Count(lines, asked))
+	}
+	dec := &openCodeEvents{}
+	gap, why := gapOf(dec, strings.Replace(lines, asked, `"finish":"stop","tokens":{"input":5004,"output":100}`, 1))
+	lost := lostOn(OpenCodeName, chargedOn("2.3.2"), true, lostSignsOf(dec, recordMarks{}))
+	if !dec.subagentWorked() || dec.subagentGap() != types.SubagentCut || gap != "" || lost != "" {
+		t.Errorf("a sub-agent at work %v, its answer %q, the spend %q (%q), lost %q; want true, %q and no mark",
+			dec.subagentWorked(), dec.subagentGap(), gap, why, lost, types.SubagentCut)
 	}
 }
 
@@ -271,15 +298,15 @@ func TestAnOpenCodeSubAgentGivenMoreWorkIsJudgedByItsSession(t *testing.T) {
 	for name, tc := range map[string]struct {
 		lines  []string
 		want   types.SubagentGap
-		unpaid bool
+		worked bool
 	}{
 		"at work as the run ended": {lines, types.SubagentCut, true},
 		"over as the run ended":    {append(slices.Clone(lines[:last]), ended), "", false},
 		"its sessions unread":      {lines[:last], types.SubagentUnknown, true},
 	} {
-		gap, spend, _ := subagentsOf(OpenCode{}, tc.lines)
-		if gap != tc.want || (spend == types.SpendCut) != tc.unpaid {
-			t.Errorf("%s: sub-agents %q, charge cut %v; want %q, %v", name, gap, spend == types.SpendCut, tc.want, tc.unpaid)
+		gap, worked := subagentsOf(OpenCode{}, tc.lines)
+		if gap != tc.want || worked != tc.worked {
+			t.Errorf("%s: sub-agents %q, one cut at work %v; want %q, %v", name, gap, worked, tc.want, tc.worked)
 		}
 	}
 }
@@ -299,10 +326,10 @@ func TestACopilotSubAgentGivenMoreWorkIsOwedAnAnswerAtOnce(t *testing.T) {
 	if asked < 0 || given < asked {
 		t.Fatalf("the record's write_agent call is at line %d and its result at %d", asked+1, given+1)
 	}
-	if gap, _, _ := subagentsOf(Copilot{}, lines[:given]); gap != "" {
+	if gap, _ := subagentsOf(Copilot{}, lines[:given]); gap != "" {
 		t.Errorf("cut before the sub-agent was given more work, the run is marked %q, want none", gap)
 	}
-	if gap, _, _ := subagentsOf(Copilot{}, lines[:given+1]); gap != types.SubagentCut {
+	if gap, _ := subagentsOf(Copilot{}, lines[:given+1]); gap != types.SubagentCut {
 		t.Errorf("cut after it, the run is marked %q, want %q", gap, types.SubagentCut)
 	}
 	turn := slices.IndexFunc(lines[given:], func(l string) bool {
@@ -312,7 +339,7 @@ func TestACopilotSubAgentGivenMoreWorkIsOwedAnAnswerAtOnce(t *testing.T) {
 		t.Fatal("the record's sub-agent starts no turn after the message")
 	}
 	queued := append(slices.Clone(lines[:asked]), lines[given+1:given+turn+1]...)
-	if gap, _, _ := subagentsOf(Copilot{}, queued); gap != types.SubagentCut {
+	if gap, _ := subagentsOf(Copilot{}, queued); gap != types.SubagentCut {
 		t.Errorf("cut in the turn a message that waited opened, the run is marked %q, want %q", gap, types.SubagentCut)
 	}
 }

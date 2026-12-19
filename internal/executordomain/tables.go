@@ -26,6 +26,8 @@ var ReproducibleTables = []string{
 	"executor_box_archives",
 	// A conversation's newest plan reset, which goes with its last row.
 	"executor_plan_resets",
+	// A seat's pending follow-ups, which go when done and with the seat.
+	"executor_followups",
 
 	// A seat's harness files, the turn that wrote each entry, what each
 	// such turn had read, and what a set's newest apply left out.

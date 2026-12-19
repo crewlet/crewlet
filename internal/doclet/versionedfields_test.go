@@ -23,6 +23,7 @@ func TestAClosedPagesRecordVersionGainsNoField(t *testing.T) {
 		2: {"MutationRecord.ActorApps"},
 		3: {"CommentPatch.Asks", "CommentPatch.Closes", "Notify.Asks", "Notify.Awaiting"},
 		4: {"MutationRecord.WorkingFor"},
+		5: {"WorkingFor.Grants"},
 	}
 	got := map[int][]string{}
 	for _, field := range doclet.VersionedFields() {
