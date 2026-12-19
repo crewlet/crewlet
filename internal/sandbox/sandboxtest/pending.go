@@ -93,6 +93,7 @@ func Run(t *testing.T, newStore func(t *testing.T) (sandbox.PendingStore, coord.
 		{"AHeldQuestionIsPutOnceByWhicheverEngineHearsItsBox", testAHeldQuestionIsPutOnceByWhicheverEngineHearsItsBox},
 		{"AHeldJobsAnswerIsItsOwnAndTheRunGoesOn", testAHeldJobsAnswerIsItsOwnAndTheRunGoesOn},
 		{"AHeldAnswerGivenIsTakenUnderItsCollectionsClaim", testAHeldAnswerGivenIsTakenUnderItsCollectionsClaim},
+		{"AQuestionInAHeldAnswersTurnIsPutAndAnsweredAfresh", testAQuestionInAHeldAnswersTurnIsPutAndAnsweredAfresh},
 		{"AJobsHarnessEndIsRecordedForItsOwnJobAndCutOffStands", testAJobsHarnessEndIsRecordedForItsOwnJobAndCutOffStands},
 		{"AJobsHarnessEndRidesEveryWriteOfItsRecord", testAJobsHarnessEndRidesEveryWriteOfItsRecord},
 		{"AReleaseRecordsTheHarnessEndByTheRecordsRule", testAReleaseRecordsTheHarnessEndByTheRecordsRule},

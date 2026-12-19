@@ -2869,6 +2869,7 @@ func (s *CoordStore) RecordAsk(ctx context.Context, turnID, launch string, ask A
 			if full = len(run.ParkedCalls) >= MaxParkedCalls; full {
 				return false
 			}
+			run.askAgain()
 			call := *ask.Call
 			call.Ask, call.Job = !run.asked(), launch
 			if call.Ask {
@@ -2876,10 +2877,11 @@ func (s *CoordStore) RecordAsk(ctx context.Context, turnID, launch string, ask A
 			}
 			run.ParkedCalls = append(slices.Clip(run.ParkedCalls), call)
 			return true
-		case run.asked():
+		case run.asked() && !run.AnswerSaidWhileHeld(launch):
 			refusal = AskAlreadyAsked
 			return false
 		}
+		run.askAgain() // a question in the turn a held answer gave spends that answer
 		run.Question, run.QuestionContext = ask.Question, ask.Context
 		run.Decision, run.Audience = ask.Decision, ask.To
 		run.WaitsFor = ask.Wait

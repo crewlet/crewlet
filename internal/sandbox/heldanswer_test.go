@@ -79,8 +79,8 @@ func TestAHeldRunsQuestionIsPutOnceAcrossAFailedPublish(t *testing.T) {
 	if len(held) != 1 || held[0].Data.(*types.ExecutorAsked).Question != whichBranch().Question {
 		t.Fatalf("put %d questions, want the question once", len(held))
 	}
-	if held[0].ID != heldPutEventID("t1", launch) {
-		t.Errorf("the put was published as %v, want the job's own id %v", held[0].ID, heldPutEventID("t1", launch))
+	if want := heldPutEventID("t1", launch, rig.get("t1").JobHold().AskedAt); held[0].ID != want {
+		t.Errorf("the put was published as %v, want the question's own id %v", held[0].ID, want)
 	}
 	if got := rig.get("t1"); got.Status != StatusRunning || !got.JobHold().Put || !got.QuestionWaits() {
 		t.Errorf("the put left the run %q, put %v; want it running with its question waiting", got.Status,

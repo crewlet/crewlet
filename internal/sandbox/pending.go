@@ -2560,11 +2560,12 @@ type PendingStore interface {
 	// [PendingRun.Audience], [PendingRun.Branch]), as [Ask.Redacted] has it. The run
 	// parks on it when its harness ends and the job is collected.
 	//
-	// PINNED TO THE JOB AND ITS RUNNING, like a bridged call: recorded only while the row
-	// holds that job launching or running ([AskNotRunning]), so a call outliving its job
-	// never parks the next. ONE QUESTION PER JOB ([AskAlreadyAsked]); the first stands. An
-	// invalid ask ([Ask.Validate]) is an error, as is a held call whose sealed arguments
-	// exceed their share of the row ([ErrHeldCallTooLarge], [HeldArgsFit]).
+	// PINNED TO THE JOB AND ITS RUNNING, like a bridged call: recorded only while the row holds
+	// that job launching or running ([AskNotRunning]), so a call outliving its job never parks
+	// the next. ONE QUESTION AT A TIME PER JOB ([AskAlreadyAsked]): the first stands until its
+	// answer is said to the job held ([PendingRun.AnswerSaidWhileHeld]), which a new one spends
+	// (ADR-0213). An invalid ask ([Ask.Validate]) is an error, as is a held call whose sealed
+	// arguments exceed their share of the row ([ErrHeldCallTooLarge], [HeldArgsFit]).
 	RecordAsk(ctx context.Context, turnID, launch string, ask Ask) (AskOutcome, error)
 
 	// ClaimPut claims putting the question job `launch` asked a person while its

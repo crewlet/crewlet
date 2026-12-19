@@ -206,3 +206,71 @@ func testAHeldAnswerGivenIsTakenUnderItsCollectionsClaim(t *testing.T, s sandbox
 		t.Errorf("a released collection left the answer %+v; want it still taken", row.Answer)
 	}
 }
+
+// A QUESTION ASKED IN THE TURN A HELD ANSWER GAVE IS PUT AND ANSWERED AFRESH:
+// the answer it follows is spent, and the new question waits on a person as
+// the first did. Asked before that answer was said, it is refused: the agent
+// has not seen the answer yet (ADR-0213).
+//
+// Mutations: keep the first question's put or answer on the job; let a
+// question in before its answer was said; leave a later call joined to it.
+func testAQuestionInAHeldAnswersTurnIsPutAndAnsweredAfresh(t *testing.T, s sandbox.PendingStore) {
+	ctx := t.Context()
+	launch := mustLaunched(t, s, run("t1"))
+	putAndAnswer := func(question, reply string) {
+		t.Helper()
+		if got, err := s.RecordAsk(ctx, "t1", launch, Question(question, sandbox.AskToRequester)); err != nil ||
+			got != sandbox.AskRecorded {
+			t.Fatalf("RecordAsk(%q) = %q, %v", question, got, err)
+		}
+		if got, err := s.ClaimPut(ctx, "t1", launch); err != nil || got != sandbox.HeldPutClaimed {
+			t.Fatalf("ClaimPut for %q = %q, %v", question, got, err)
+		}
+		if ok, err := s.MarkPut(ctx, "t1", launch, sandbox.Audience{Handles: []string{"cto"}}, base); err != nil || !ok {
+			t.Fatalf("MarkPut for %q = %v, %v", question, ok, err)
+		}
+		if _, ok, err := s.RecordAnswer(ctx, "t1", launch, answerOf(reply, reply), sandbox.Fence{}); err != nil || !ok {
+			t.Fatalf("RecordAnswer %q = %v, %v", reply, ok, err)
+		}
+	}
+	putAndAnswer("which branch?", "main")
+	if got, err := s.RecordAsk(ctx, "t1", launch, Question("and the tag?", sandbox.AskToRequester)); err != nil ||
+		got != sandbox.AskAlreadyAsked {
+		t.Errorf("a question before the answer was said = %q, %v; want it refused as asked", got, err)
+	}
+	if _, ok, err := s.StepHold(ctx, "t1", launch,
+		func(h sandbox.RunHold, _ coord.StoreNow[coord.InRuns]) sandbox.RunHold {
+			h.Said, h.AnswerSaid, h.Why, h.Open = 1, 1, sandbox.WhyAnswered, true
+			return h
+		}); err != nil || !ok {
+		t.Fatalf("StepHold = %v, %v", ok, err)
+	}
+	if !mustGetIn(ctx, t, s, "t1").AnswerSaidWhileHeld(launch) {
+		t.Fatal("the said answer does not read as said")
+	}
+	putAndAnswer("and the tag?", "v2")
+	row := mustGetIn(ctx, t, s, "t1")
+	if h := row.JobHold(); !h.Put || !h.Answered || h.AnswerSaid != 0 || h.AnswerTaken || h.Open ||
+		row.Question != "and the tag?" || row.Answer == nil || row.Answer.EventIDs[0] != "v2" {
+		t.Errorf("the second question left question %q, answer %+v, hold %+v; want it put and answered on its own "+
+			"with the first answer's note closed", row.Question, row.Answer, h)
+	}
+	// A CALL PARKED IN THE SECOND ANSWER'S TURN is the job's own ask, not one
+	// joined to a question already answered.
+	if _, ok, err := s.StepHold(ctx, "t1", launch,
+		func(h sandbox.RunHold, _ coord.StoreNow[coord.InRuns]) sandbox.RunHold {
+			h.Said, h.AnswerSaid = 2, 2
+			return h
+		}); err != nil || !ok {
+		t.Fatalf("StepHold = %v, %v", ok, err)
+	}
+	call := sandbox.Ask{Call: &sandbox.CallWait{Tool: "delegate", Seq: 1}}
+	if got, err := s.RecordAsk(ctx, "t1", launch, call); err != nil || got != sandbox.AskRecorded {
+		t.Fatalf("RecordAsk of a call = %q, %v", got, err)
+	}
+	if row := mustGetIn(ctx, t, s, "t1"); len(row.ParkedCalls) != 1 || !row.ParkedCalls[0].Ask ||
+		row.JobHold().Answered || row.Answer != nil {
+		t.Errorf("a call after the said answer parked %+v with hold %+v; want it the job's ask, the answer spent",
+			row.ParkedCalls, row.JobHold())
+	}
+}

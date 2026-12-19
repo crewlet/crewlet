@@ -179,6 +179,33 @@ func (c *Coordinator) heldAnswerTaken(ctx context.Context, run PendingRun, fence
 	return run, nil
 }
 
+// AnswerSaidWhileHeld reports whether job launch was told the answer to the
+// question it asked while held ([RunHold.AnswerSaid]): its agent acts on it in
+// the turn that note gave it, so the job neither waits on the question nor is
+// refused a submission or a new question for it. The question stays on the row
+// only for a park or a decline ([RunHold.AnswerTaken]).
+func (r PendingRun) AnswerSaidWhileHeld(launch string) bool {
+	h := r.JobHold()
+	return launch != "" && r.LaunchID == launch && h.Answered && h.AnswerSaid > 0
+}
+
+// askAgain readies the job's hold for a question or call parked in the turn
+// its held answer gave it ([PendingRun.AnswerSaidWhileHeld]): that answer and
+// its question are spent, its note never said again, and what comes next is
+// put and answered as the first was (ADR-0213). The branch stays the job's.
+func (r *PendingRun) askAgain() {
+	h := r.JobHold()
+	if !h.Answered || h.AnswerSaid == 0 {
+		return
+	}
+	r.Question, r.QuestionContext, r.Decision, r.Audience, r.WaitsFor = "", "", nil, "", nil
+	h.Open = h.Open && h.Why != WhyAnswered
+	h.PutAt, h.Put, h.Answered, h.AnswerSaid, h.AnswerTaken = coord.Stored[coord.InRuns]{}, false, false, 0, false
+	r.Hold = &h
+	r.Answer, r.DeclinedAnswers, r.AnswerRefusal = nil, nil, nil
+	r.AudienceHandles, r.AudienceFallback = nil, false
+}
+
 // heldAnswerSaid reports whether the run's answer, given while it was held, was
 // said to its agent and no report has said it taken ([RunHold.AnswerTaken]).
 func (r PendingRun) heldAnswerSaid() bool {
@@ -213,11 +240,12 @@ func (r PendingRun) HeldAnswerUntaken() bool {
 // heldPutNamespace derives the ids a held run's question is announced under.
 var heldPutNamespace = uuid.MustParse("8b2d6f1e-4c7a-5e93-9a1d-6f0c3b8e2d57")
 
-// heldPutEventID is the id job launch's question is announced under while its
-// run is held: one per job, so every engine that finishes the put publishes
-// the same event, which the broker collapses ([queue.EventRepeatWindow]).
-func heldPutEventID(turnID, launch string) uuid.UUID {
-	return uuid.NewSHA1(heldPutNamespace, []byte(turnID+"/"+launch))
+// heldPutEventID is the id the question job launch asked at asked is
+// announced under while its run is held: one per question, so every engine
+// that finishes the put publishes the same event, which the broker collapses
+// ([queue.EventRepeatWindow]), and a later question of the same job is its own.
+func heldPutEventID(turnID, launch string, asked coord.Stored[coord.InRuns]) uuid.UUID {
+	return uuid.NewSHA1(heldPutNamespace, []byte(turnID+"/"+launch+"/"+asked.Shown().UTC().Format(time.RFC3339Nano)))
 }
 
 // PutHeld puts the question job launch of run turnID asked a person to its
@@ -239,7 +267,7 @@ func (c *Coordinator) PutHeld(ctx context.Context, turnID, launch string) error 
 	announcement := askedAnnouncement(run)
 	announcement.Held = true
 	ev := events.New(announcement, events.TraceContext{TraceID: run.TraceID, ParentSpanID: run.SpanID})
-	ev.Source, ev.ID = run.Role, heldPutEventID(turnID, launch)
+	ev.Source, ev.ID = run.Role, heldPutEventID(turnID, launch, run.JobHold().AskedAt)
 	if err := c.queue.Publish(ctx, topics.Event(announcement.EventType()), ev); err != nil {
 		return fmt.Errorf("sandbox: announcing the question held run %s asked: %w", turnID, err)
 	}
