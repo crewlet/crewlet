@@ -47,9 +47,11 @@ func (p copilotPolicy) path() string {
 	return p.file
 }
 
-// copilotGuardWait bounds the guard's two starts of the box's copilot, each
-// 0.6 to 1 s on the build VM (1.0.114, no network): a loaded box has room,
-// and a box that cannot answer in that time cannot start the run either.
+// copilotGuardWait bounds the guard's starts of the box's copilot, each 0.6 to
+// 1 s on the build VM (1.0.114, no network): one for the user settings, one
+// more for the home's MCP file where the run has servers, two more for a
+// repository's where it starts in one. A loaded box has room, and a box that
+// cannot answer in that time cannot start the run either.
 const copilotGuardWait = 30 * time.Second
 
 // copilotGuardMark opens each section of the guard's answer: what Copilot says
@@ -110,9 +112,10 @@ func copilotGuard(ctx context.Context, box sandbox.Sandbox, req sandbox.RunReque
 
 // copilotGuardCommand is the shell printing, each after its mark, what the
 // box's Copilot says of the user settings ([Paths.CopilotGuardSettings], moved
-// into a home of its own) and the repository's (`--repo`, `--local`) with
-// `config --list`; where mcp, the errors of `mcp list` in the run's home; and
-// the policy file's kind, owner and content.
+// into a home of its own) and, where the start directory is in a repository,
+// the repository's (`--repo`, `--local`) with `config --list`; where mcp, the
+// errors of `mcp list` in the run's home; and the policy file's kind, owner and
+// content.
 func copilotGuardCommand(paths Paths, policy string, mcp bool) string {
 	q := shellword.Quote
 	var b strings.Builder
@@ -129,10 +132,16 @@ func copilotGuardCommand(paths Paths, policy string, mcp bool) string {
 		line(`  echo %s`, q(copilotGuardMark+"mcp"))
 		line(`  COPILOT_HOME=%s copilot mcp list < /dev/null 2>&1 > /dev/null`, q(paths.CopilotHome()))
 	}
-	line(`  echo %s`, q(copilotGuardMark+"repo"))
-	line(`  COPILOT_HOME="$gt" copilot config --list --repo < /dev/null 2>&1`)
-	line(`  echo %s`, q(copilotGuardMark+"local"))
-	line(`  COPILOT_HOME="$gt" copilot config --list --local < /dev/null 2>&1`)
+	// A REPOSITORY'S TIERS ONLY UNDER A `.git`, of any kind, as Copilot finds
+	// one (measured on 1.0.114: a file, an empty directory, git off PATH);
+	// the workspace a run starts in has none, which saves two starts.
+	line(`  d=$PWD; while [ -n "$d" ] && [ ! -e "$d/.git" ]; do d=${d%%/*}; done`)
+	line(`  if [ -e "$d/.git" ]; then`)
+	line(`    echo %s`, q(copilotGuardMark+"repo"))
+	line(`    COPILOT_HOME="$gt" copilot config --list --repo < /dev/null 2>&1`)
+	line(`    echo %s`, q(copilotGuardMark+"local"))
+	line(`    COPILOT_HOME="$gt" copilot config --list --local < /dev/null 2>&1`)
+	line(`  fi`)
 	line(`fi`)
 	line(`echo %s`, q(copilotGuardMark+"policy"))
 	line(`gp=%s`, q(policy))

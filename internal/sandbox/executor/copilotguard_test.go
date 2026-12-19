@@ -37,15 +37,15 @@ printf '{"type":"result","sessionId":"%s","exitCode":0}\n' "$s"
 // A HOME OR A MACHINE'S POLICY CANNOT SWITCH COPILOT'S BRIDGE OR NOTES
 // EXTENSION OFF UNSEEN (1.0.114 ranks nothing of the run's above them). Before
 // anything is written, a run is refused naming file, key and entry where its
-// user or repository settings disable the bridge, switch the extension or
-// --yolo off or are ignored whole, Copilot rejects mcp-config.json, or the
-// policy blocks either or is rejected whole; what does not match starts it.
+// user or repository settings (asked only under a .git) disable the bridge,
+// switch the extension or --yolo off or are ignored whole, Copilot rejects
+// mcp-config.json, or the policy blocks either; what does not match starts it.
 // Settings turning Copilot Memory off start it without --enable-memory, which
-// would outrank them, a run with neither bridge nor notes too. Mutations, each
-// red: drop the guard; ask without the run's key; check what the run lacks;
-// drop any check; fold a name's case or a URL's path; read an allow list's
-// names beside its URLs; name no entry; pass the flag over memory=false or
-// drop it where unset.
+// would outrank them, a plain run too. Mutations, each red: drop the guard or
+// any check; ask without the run's key; check what the run lacks; fold a
+// name's case or a URL's path; read an allow list's names beside its URLs;
+// name no entry; pass the flag over memory=false or drop it where unset; ask
+// a repository's tiers outside one, or not inside one.
 func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 	t.Parallel()
 	const (
@@ -60,6 +60,7 @@ func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 		linked, notOwned            bool
 		bridgeOnly, notesOnly       bool
 		plain                       bool // neither bridge nor notes
+		outside                     bool // no .git above the start directory, repo or local planted
 		memoryOff                   bool // the run starts without --enable-memory
 		switchOffCase
 	}{
@@ -90,6 +91,9 @@ func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 			memoryOff: true},
 		"memory on, and unset, keep the flag":          {settings: "memory=true\n", repo: "memorySomething=false\n"},
 		"unset on a run with neither bridge nor notes": {plain: true},
+		// NO REPOSITORY, NO REPOSITORY TIER: Copilot reads none there.
+		"a repository's tiers outside a repository are not asked": {outside: true, repo: "memory=false\n",
+			local: "disabledMcpServers=crewlet\n"},
 		"the home disables the bridge": {settings: "experimental=true\ndisabledMcpServers=other\ndisabledMcpServers=crewlet\n",
 			switchOffCase: switchOffCase{fails: []string{settings + " lists crewlet, Crewlet's own MCP server, in disabledMcpServers"}}},
 		"the repository disables the bridge": {repo: "disabledMcpServers=crewlet\n",
@@ -167,6 +171,9 @@ func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 			}
 			plant(t, box, map[string]string{"answer.settings": tc.settings, "answer.mcp": at.Replace(tc.mcp),
 				"answer.repo": tc.repo, "answer.local": tc.local})
+			if (tc.repo != "" || tc.local != "") && !tc.outside {
+				plant(t, box, map[string]string{".git/HEAD": "ref: refs/heads/main\n"})
+			}
 			if tc.policy != "" {
 				target := "policy/managed-settings.json"
 				if tc.linked {
