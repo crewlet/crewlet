@@ -42,8 +42,10 @@ func (c *agyFiredCount) Read(ctx context.Context, box sandbox.Sandbox,
 	tail, err := box.ReadTail(ctx, c.harness.firingsFile(PathsFor(box)), 0)
 	if err != nil {
 		err = fmt.Errorf("executor: reading the run's record of the requests it sent: %w", err)
+	} else if n := tail.Size; n > math.MaxInt32 {
+		c.fired = math.MaxInt32
 	} else {
-		c.fired = max(c.fired, int(min(tail.Size, math.MaxInt32)))
+		c.fired = max(c.fired, int(n))
 	}
 	return reachOf(stream, sandbox.RequestCount{Requests: c.fired + stream.Requests - stream.Main,
 		InFlight: stream.InFlight}), err
