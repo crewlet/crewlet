@@ -410,9 +410,11 @@ func TestACappedRunThatAsksReportsItsRequestsLeft(t *testing.T) {
 // WITH NO /proc, A TURN'S BEAT IS FOUND BY PS: a box whose /proc has no such
 // process (a darwin box) reads the pid's command line off `ps -o args= -p`,
 // so the beat is ended, and a process of its id that is no beat, an earlier
-// one's id taken again, or a ps that takes no -p (busybox's) is left alone.
+// one's id taken again, another box's beat (a Direct box shares its host's
+// ids), or a ps that takes no -p (busybox's) is left alone.
 //
-// Mutations: no ps read, so the beat runs on; any process taken for a beat.
+// Mutations: no ps read, so the beat runs on; any process taken for a beat;
+// any beat taken for this box's.
 func TestWithNoProcATurnsBeatIsFoundByPs(t *testing.T) {
 	t.Parallel()
 	const probe = `[ -r "/proc/$hb/cmdline" ]`
@@ -421,10 +423,13 @@ func TestWithNoProcATurnsBeatIsFoundByPs(t *testing.T) {
 		noP   bool
 		ended bool
 	}{
-		"a beat":                  {args: "/home/user/.crewlet/notehelper -adapter hook-beat -hold-file /w/hold-url", ended: true},
+		"a beat": {args: "/home/user/.crewlet/notehelper -adapter hook-beat -hold-file /w/hold-url -beat BEAT",
+			ended: true},
 		"its id taken again":      {args: "sleep 300"},
 		"a ps that takes no -p":   {noP: true},
-		"a word holding its name": {args: "/usr/bin/grep hook-beats"},
+		"a word holding its name": {args: "/usr/bin/grep hook-beats -beat BEAT"},
+		"another box's beat":      {args: "/home/other/.crewlet/notehelper -adapter hook-beat -beat /home/other/w/hold-beat"},
+		"a beat of a longer name": {args: "/home/user/.crewlet/notehelper -adapter hook-beat -beat BEAT.old"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -443,7 +448,7 @@ func TestWithNoProcATurnsBeatIsFoundByPs(t *testing.T) {
 			}
 			bin := t.TempDir()
 			ps := "#!/bin/sh\n[ \"$*\" = " + shellword.Quote("-o args= -p "+pid) + " ] || { echo \"ps asked $*\" >&2; exit 2; }\n" +
-				"printf '%s\\n' " + shellword.Quote(c.args) + "\n"
+				"printf '%s\\n' " + shellword.Quote(strings.ReplaceAll(c.args, "BEAT", p.HoldBeat())) + "\n"
 			if c.noP {
 				ps = "#!/bin/sh\necho 'ps: invalid option -- p' >&2; exit 1\n"
 			}

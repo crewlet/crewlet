@@ -116,15 +116,16 @@ func freshRoute(url, fresh string) string {
 
 // holdBeatStop is the part of a run's script, once its harness is over, that
 // ends a turn's beat still running ([Paths.HoldBeat]): only a process whose
-// command line has the word hook-beat, waiting for it to remove its file after
-// its last try, so no try is kept after the run. The line is read whole, its
-// NULs made breaks (a grep may stop at /proc's cmdline's first NUL, argv[0], as
-// busybox's does for a fixed string), or off ps where /proc has no such process
+// command line has the word hook-beat and the words -beat and this box's file,
+// as a Direct box shares its host's ids with another box's beat, waiting for it
+// to remove its file after its last try, so no try is kept after the run. The
+// line is read whole, its NULs made line breaks (no grep: busybox's stops at
+// the first NUL for a fixed string), or off ps where /proc has no such process
 // (a darwin box): a ps without -p (busybox's) says nothing, so a pid taken
 // again is never ended.
 func holdBeatStop(paths Paths) string {
 	beat := shellword.Quote(paths.HoldBeat())
-	return fmt.Sprintf(`hb=$(cat %[1]s 2> /dev/null) && case "$hb" in ''|*[!0-9]*) false;; esac && if [ -r "/proc/$hb/cmdline" ]; then tr '\000' '\n' < "/proc/$hb/cmdline" | grep -qx hook-beat; else case " $(ps -o args= -p "$hb" 2> /dev/null) " in *' hook-beat '*) ;; *) false;; esac; fi && kill "$hb" 2> /dev/null && for hw in 1 2 3 4 5; do [ -e %[1]s ] || break; sleep 1; done
+	return fmt.Sprintf(`hb=$(cat %[1]s 2> /dev/null) && case "$hb" in ''|*[!0-9]*) false;; esac && if [ -r "/proc/$hb/cmdline" ]; then hbn=$(printf '\nx') && hbn=${hbn%%x} && hbc=$(tr '\000' '\n' < "/proc/$hb/cmdline") && case "$hbn$hbc$hbn" in *"$hbn"hook-beat"$hbn"*) ;; *) false;; esac && case "$hbn$hbc$hbn" in *"$hbn"-beat"$hbn"%[1]s"$hbn"*) ;; *) false;; esac; else hbc=$(ps -o args= -p "$hb" 2> /dev/null) && case " $hbc " in *' hook-beat '*) ;; *) false;; esac && case " $hbc " in *' -beat '%[1]s' '*) ;; *) false;; esac; fi && kill "$hb" 2> /dev/null && for hw in 1 2 3 4 5; do [ -e %[1]s ] || break; sleep 1; done
 `, beat)
 }
 

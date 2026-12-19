@@ -24,10 +24,13 @@ import (
 // reading a line to its first NUL (busybox's fixed-string match): once the
 // harness is over, a beat the last note's turn started (the note helper's
 // hook-beat, the box's build) is told to stop, makes no try after it, removes
-// its file and exits by itself, so no try is kept after the run.
+// its file and exits by itself, so no try is kept after the run. Another box's
+// beat under the id this box's file names (a Direct box shares its host's ids)
+// is left running.
 //
-// Mutations: a script that leaves the beat running; one that greps /proc's
-// command line as it stands, which such a grep reads to argv[0] alone.
+// Mutations: a script that leaves the beat running; one that reads /proc's
+// command line as it stands, its words run together; one that takes any beat
+// for this box's.
 func TestTheScriptsEndStopsATurnsBeatLeftRunning(t *testing.T) {
 	t.Parallel()
 	for name, argv := range map[string]func(t *testing.T) ([]string, []string){
@@ -53,16 +56,40 @@ func TestTheScriptsEndStopsATurnsBeatLeftRunning(t *testing.T) {
 			sh, env := argv(t)
 			p := museScriptHome(t, nil)
 			exited, _ := startedBeat(t, p)
-			cmd := exec.Command(sh[0], append(sh[1:], "-c", holdBeatStop(p))...) //nolint:gosec // the script under test
-			cmd.Env = append(os.Environ(), env...)
-			if out, err := cmd.CombinedOutput(); err != nil {
-				t.Logf("the script's end: %v\n%s", err, out)
+			// Another box's beat, its id in a file of this box's left by a
+			// beat killed hard whose id the other box's took again.
+			other := museScriptHome(t, nil)
+			otherExited, otherTries := startedBeat(t, other)
+			stale := museScriptHome(t, nil)
+			raw, err := os.ReadFile(other.HoldBeat())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(stale.HoldBeat(), raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			for _, box := range []Paths{p, stale} {
+				cmd := exec.Command(sh[0], append(sh[1:], "-c", holdBeatStop(box))...) //nolint:gosec // the script under test
+				cmd.Env = append(os.Environ(), env...)
+				if out, err := cmd.CombinedOutput(); err != nil {
+					t.Logf("the script's end: %v\n%s", err, out)
+				}
 			}
 			if _, err := os.Stat(p.HoldBeat()); !os.IsNotExist(err) {
 				t.Fatalf("the beat's file stands once the script ended it: %v", err)
 			}
 			if err := <-exited; err != nil {
 				t.Errorf("the beat ended %v, want an exit of its own on being told", err)
+			}
+			// A told beat tries no more, so a try after the scripts' ends is
+			// the other box's beat left running.
+			for len(otherTries) > 0 {
+				<-otherTries
+			}
+			select {
+			case err := <-otherExited:
+				t.Fatalf("another box's beat ended (%v) by this box's script", err)
+			case <-otherTries:
 			}
 		})
 	}
