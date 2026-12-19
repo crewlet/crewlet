@@ -161,7 +161,8 @@ func (b besideThreads) Read(ctx context.Context, box sandbox.Sandbox, stream san
 }
 
 // mainRequester is a decoder that tells its main agent's requests from its
-// sub-agents' ([childrenBesideStream]).
+// sub-agents' ([childrenBesideStream]), or its main loop's from its summaries'
+// ([agyFiredCount]).
 type mainRequester interface{ mainRequests() int }
 
 // mainRequests is the main agent's own requests dec shows, 0 where it does not

@@ -53,8 +53,8 @@ type RequestCount struct {
 	Unjudgeable bool
 
 	// Main is the main agent's own among Requests, where a stream tells them
-	// from its sub-agents' and the count goes on to those agents' own records;
-	// 0 elsewhere.
+	// from its sub-agents' or its summaries' and the count goes on to another
+	// record of either; 0 elsewhere.
 	Main int
 }
 
@@ -359,12 +359,13 @@ func (w *Waiter) countOne(ctx, taskCtx context.Context, manager *Manager, c *cap
 	return w.endAtTurnCap(ctx, taskCtx, run, listed, count)
 }
 
-// endAtTurnCap records on run's job's record that its stream showed it past its
-// turn cap while it ran ([PendingStore.MarkEndedAtTurnCap]), before anything is
-// asked of the job, and announces its completion as a poll past a deadline
-// does: its collection then ends the job and fails the run at its cap
-// ([Coordinator.readBox]). A record that does not land is asked for again by
-// the next tick; a row that moved on is the poll's.
+// endAtTurnCap marks run's job as ended at its turn cap, the count of the
+// run's record having shown it past the cap while it ran
+// ([PendingStore.MarkEndedAtTurnCap]), before anything is asked of the job, and
+// announces its completion as a poll past a deadline does: its collection then
+// ends the job and fails the run at its cap ([Coordinator.readBox]). A mark
+// that does not land is asked for again by the next tick; a row that moved on
+// is the poll's.
 func (w *Waiter) endAtTurnCap(ctx, taskCtx context.Context, run PendingRun, listed time.Time,
 	count RequestCount) bool {
 

@@ -247,19 +247,36 @@ grokturn() { tail -c +"$gls" "$gl" 2> /dev/null | grep -F '"sid":"'"$s"'"' | gre
 
 // grokOver is [overWatch]'s condition for a Grok Build run, whose stream tags
 // no line with its agent: a background shell was started, since Grok leaves by
-// itself where none runs; every sub-agent left in the background has ended;
-// and the main agent has answered the last one, by its session's record, read
-// by the run's helper on the node Grok unpacks as it first starts, or its latest
-// turn failed or met the run's turn cap, by Grok's log: GROK WAITS ON A SHELL
-// AFTER EITHER as after any other, and opens a turn on a sub-agent's end at once
-// (measured on 2.0.15).
+// itself where none runs; its Stop hook does not ask, while the process its
+// mark names runs ([markGone]), Grok resting in the hook; every sub-agent left
+// in the background has ended; and the main agent's latest turn failed or met
+// the turn cap, by Grok's log, or, with no note's beat standing, it answered the
+// last message, by its session's record: GROK WAITS ON A SHELL after either. A
+// block opens no turn, which settles only after its last Stop, so one failed
+// under a beat is the note's own, with no Stop to come (measured on 2.0.15).
+// Unheld, the watch interrupted Grok 2.2 s after the main agent's answer, its
+// hook mid-ask and the engine having answered only `hold` (measured). Or the
+// engine told the run it is over ([Paths.HoldEnded]), as Grok never is itself.
 func grokOver(paths Paths) string {
+	// THE ENGINE'S END WAITS ON NO REPORT, unlike Muse's ([museEndGrace]):
+	// Grok writes the turn's answer to its stream before the Stop hook asks,
+	// and nothing more until the interrupt, whose `cancelled` end the stream
+	// takes as the over-marked end; 5 of 5 runs ended so kept their answer
+	// (measured on 2.0.15).
 	q := shellword.Quote
-	return fmt.Sprintf(`{ grep -qF '"type":"BackgroundTaskStarted"' %s && ! grokagents | grep -q ' working$' && {
-    grokturn | grep -qF -e '"outcome":"Failed"' -e '"outcome":"MaxStepsReached"' || {
-    %s    [ -n "$gn" ] && "$gn" --no-warnings %s over %s/"$s"/session.sqlite %s %s 2> /dev/null; }; }; }`,
-		q(Grok{}.Output(paths).Stdout), grokNode(paths), q(paths.GrokHelper()), q(paths.GrokSessions()),
-		q(grokSummaryOpen), q(grokFeedbackOpen))
+	return fmt.Sprintf(`[ -s %s ] || { grep -qF '"type":"BackgroundTaskStarted"' %s && %s && ! grokagents | grep -q ' working$' && {
+    grokturn | grep -qF -e '"outcome":"Failed"' -e '"outcome":"MaxStepsReached"' || { %s && {
+    %s    [ -n "$gn" ] && "$gn" --no-warnings %s over %s/"$s"/session.sqlite %s %s 2> /dev/null; }; }; }; }`,
+		q(paths.HoldEnded()), q(Grok{}.Output(paths).Stdout), markGone(paths.HoldAsking()), markGone(paths.HoldBeat()),
+		grokNode(paths), q(paths.GrokHelper()), q(paths.GrokSessions()), q(grokSummaryOpen), q(grokFeedbackOpen))
+}
+
+// markGone is the shell test that the mark at path no longer stands: no file,
+// or one naming a process that no longer runs, by its first word, the id
+// ([holdStops]), which a hook killed before its own end leaves.
+func markGone(path string) string {
+	q := shellword.Quote(path)
+	return `{ [ ! -e ` + q + ` ] || { mg=; read -r mg mgn < ` + q + `; ! kill -0 "$mg"; } 2> /dev/null; }`
 }
 
 // grokAgentsEnded is the part of a run's script that adds the [grokAgentMark]
