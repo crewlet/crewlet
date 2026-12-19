@@ -182,8 +182,7 @@ def restore(member, db_path, policy_path, title):
     if os.path.exists(db_path):
         os.remove(db_path)
     db = sqlite3.connect(db_path)
-    # IN THE ORDER THE DUMP LISTS THEM, the order the store made them ([schema]), so a dump of this store lists
-    # them so again and is taken in under SEARCHED_SCHEMA, whose digest is of that order.
+    # In the order the dump lists them, the order its store made them ([schema]), so this one is made as that was.
     for line in lines:
         if "ddl" in line:
             db.execute(line["ddl"])
@@ -340,9 +339,9 @@ def numbered(row, numbers, base):
 SEARCHED_ROWS = ("sessions", "messages", "system_prompts")
 
 # The schema a searched session is taken in under: 0.23.3's, its statements as a dump lists them, named by
-# digest. Every recorded 0.23.3 dump carries it (testdata/hermes/0.23.3); an archive carrying any other is
-# never taken in, and its statements run only where they are these and the store is new.
-SEARCHED_SCHEMA = "9028f0380006f1c69aaea0d7198ae51be6c6a203601415696ba9924385a9ba55"
+# digest ([schema_digest]). Every recorded 0.23.3 dump carries it (testdata/hermes/0.23.3); an archive carrying
+# any other is never taken in, and its statements run only where they are these and the store is new.
+SEARCHED_SCHEMA = "4324fdbac47647a3e19bc9ae96509afccce6d319880da19a8f636233007f3256"
 
 # The member a run's archive holds its dump under (internal/sandbox/executor's hermesArchiveMember).
 ARCHIVE_MEMBER = "session.jsonl"
@@ -353,7 +352,10 @@ IN_STORE, OTHER_SCHEMA, NOT_TAKEN = "in_store", "other_schema", "not_taken"
 
 
 def schema_digest(ddl):
-    return hashlib.sha256(json.dumps(ddl, ensure_ascii=False).encode()).hexdigest()
+    """The digest of a dump's statements, (kind, sql) each, in any order: a dump lists them in the order its store
+    made them ([schema]), and a store's copy ([scrubbed]) makes its full-text tables after every other, as
+    VACUUM does, so the same schema arrives in more than one order."""
+    return hashlib.sha256(json.dumps(sorted(map(list, ddl)), ensure_ascii=False).encode()).hexdigest()
 
 
 def search(db_path, title, archives, held_path, out_path):

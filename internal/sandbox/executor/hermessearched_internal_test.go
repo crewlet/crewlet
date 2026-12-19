@@ -658,10 +658,10 @@ for n, (member, archive) in enumerate(zip(sys.argv[3::2], sys.argv[4::2])):
 // with a key that is no column of it, a line or row that is no JSON object,
 // and any bookkeeping row.
 //
-// Mutation: build a store's statements out of order, run an archive's
-// whatever they are, take a session whose parent is elsewhere or the messages
-// of one not taken, insert a row's keys unchecked, read a line that is no
-// object, copy past SEARCHED_ROWS, or name another schema or member: red.
+// Mutation: run an archive's statements whatever they are, take a session
+// whose parent is elsewhere or the messages of one not taken, insert a row's
+// keys unchecked, read a line that is no object, copy past SEARCHED_ROWS, or
+// name another schema or member, and a row goes red.
 func TestASearchedSessionIsTakenInOnlyUnderThePinnedSchemaAndOnlyItsOwnRows(t *testing.T) {
 	t.Parallel()
 	python := prereqtest.OnPath(t, "python3", "the case reads the carry script", "install python3")
@@ -910,4 +910,40 @@ func TestAHermesRunsScriptTakesItsSearchedSessionsIn(t *testing.T) {
 			t.Errorf("the run's record names %q not taken, want %q", srch, want)
 		}
 	})
+}
+
+// A DUMP OF A COPIED HERMES STORE IS TAKEN IN: a search that deletes a session
+// copies the store, and the copy lists its full-text tables after every other
+// table, yet a dump of the run's session from it is taken into a new store as
+// one of 0.23.3's, as any dump of that schema is, whatever its order.
+//
+// Mutation: digest the statements in the order a dump lists them, and the
+// copied store's dump is other_schema.
+func TestADumpOfACopiedHermesStoreIsTakenIn(t *testing.T) {
+	t.Parallel()
+	statements := func(dump []byte) (ddl []string) {
+		for line := range bytes.Lines(dump) {
+			var row struct{ DDL string }
+			if json.Unmarshal(line, &row) == nil && row.DDL != "" {
+				ddl = append(ddl, row.DDL)
+			}
+		}
+		return ddl
+	}
+	db := hermesRestored(t)
+	compacted := hermesFixture(t, "0.23.3", "session-compacted.jsonl")
+	if _, out := hermesSearch(t, db, hermesFixtureTitle, hermesArchiveDir(t, compacted)); out != "taken a0 "+hermesSearchedID+"\n" {
+		t.Fatalf("the first search wrote %q, want the searched session taken", out)
+	}
+	if _, out := hermesSearch(t, db, hermesFixtureTitle, hermesArchiveDir(t)); out != "removed a0\n" {
+		t.Fatalf("the second search wrote %q, want the searched session deleted in place, the store copied", out)
+	}
+	dump := []byte(hermesCarry(t, "dump", db, hermesFixtureTitle, filepath.Join(filepath.Dir(db), "policy")))
+	if slices.Equal(statements(dump), statements(hermesFixture(t, "0.23.3", "session-steered.jsonl"))) {
+		t.Fatal("the copied store lists its statements in the order its dump did, so the case shows nothing")
+	}
+	fresh := filepath.Join(t.TempDir(), "state.db")
+	if _, out := hermesSearch(t, fresh, "", hermesArchiveDir(t, dump)); out != "taken a0 "+hermesContinuedID+"\n" {
+		t.Errorf("the copied store's dump was taken in as %q, want its session taken", out)
+	}
 }
