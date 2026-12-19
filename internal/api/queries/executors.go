@@ -732,8 +732,8 @@ func runRow(run sandbox.PendingRun, calls sandbox.BridgeLog, opened runOpened) m
 		// WHO THE QUESTION IS PUT TO, resolved against the chart when the
 		// run parked, and whether that is a fallback — the seat's lead
 		// chain — because the audience above named nobody the chart has.
-		// Always an array, empty on a run that is not parked on a
-		// question.
+		// Always an array, empty on a run whose question waits on
+		// nobody.
 		"audience_handles":  nonNil(run.AudienceHandles),
 		"audience_fallback": run.AudienceFallback,
 		// WHETHER A PERSON IS WAITED ON, which the status alone no longer says:
