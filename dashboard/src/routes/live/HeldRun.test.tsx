@@ -21,6 +21,10 @@ function run(extra: Partial<ExecutorRow> = {}): ExecutorRow {
   return {
     question_waits: false,
     answer_taken: false,
+    declined_answers: [],
+    answer_ids: [],
+    answered_by: "",
+    answered_at: "",
     turn_id: "turn-1",
     agent_handle: "ada",
     role: "SWE",

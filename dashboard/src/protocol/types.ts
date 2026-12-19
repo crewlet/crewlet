@@ -1087,21 +1087,20 @@ export interface ExecutorRow {
   /**
    * The answers the run's question let go of, by the id of the delivery each
    * arrived in (`answer_executor` answers it as `answer_id`): an answer here was
-   * not used, and the run waits on its question again. Absent on a row from an
-   * engine that does not say.
+   * not used, and the run waits on its question again. Always sent.
    */
-  declined_answers?: string[];
+  declined_answers: string[];
   /**
    * The answer recorded on the run, by the deliveries it arrived in, who gave
    * it and when. The first recorded answer wins: an answer whose id is not
    * here was not used. Empty on a run with no recorded answer. Where
    * `answer_refused` is set, what these name is a reply too large for the
    * executor to take, which closed the question with none of it reaching the
-   * executor: no answer at all.
+   * executor: no answer at all. Always sent, empty strings for no answer.
    */
-  answer_ids?: string[];
-  answered_by?: string;
-  answered_at?: string;
+  answer_ids: string[];
+  answered_by: string;
+  answered_at: string;
   /** Whether the executor's agent has the recorded answer: a run held open
    *  for work records its answer while it still runs, and is given it at its
    *  box's next report (ADR-0213). Always sent. */

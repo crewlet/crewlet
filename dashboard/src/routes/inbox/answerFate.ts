@@ -88,8 +88,8 @@ export function answerFate(
   // is: it takes no answer, and its record waits only for the ending's last
   // steps, whatever status it was ended in.
   if (run.ending) return seenTaken ? "taken" : "ended";
-  if (given.answerId && run.declined_answers?.includes(given.answerId)) return "declined";
-  const recorded = run.answer_ids ?? [];
+  if (given.answerId && run.declined_answers.includes(given.answerId)) return "declined";
+  const recorded = run.answer_ids;
   const ours = given.answerId !== "" && recorded.includes(given.answerId);
   // A REFUSAL CLOSED THE QUESTION, no answer: what the record names is a reply
   // too long for the executor to take, and drawn as somebody's answer it would
@@ -130,7 +130,7 @@ export function closedAt(
   who: boolean,
 ): string {
   const by = who && record.answered_by ? ` by @${record.answered_by}` : "";
-  const at = moment(record.answered_at ?? "", now);
+  const at = moment(record.answered_at, now);
   if (record.answer_refused) {
     return `A reply${by} too long for the executor to take closed the question at ${at}.`;
   }

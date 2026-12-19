@@ -24,6 +24,7 @@ test("an answer's fate is the run record's, not the press's", () => {
     declined_answers: [] as string[],
     question_waits: true,
     answer_taken: false,
+    answer_ids: [] as string[],
     ...over,
   });
   // WAITING IS THE ENGINE'S WORD: a run past its question waits on nobody.
@@ -82,6 +83,7 @@ test("an executor whose ending is decided is over, whatever its status says", ()
     ending: { at: "2026-11-02T10:00:00Z", reason: "resume_broken", stopped_by: "" },
     question_waits: false,
     answer_taken: false,
+    answer_ids: [] as string[],
   };
   expect(answerFate(given, ended, true)).toBe("ended");
   expect(answerFate(given, ended, true, true)).toBe("taken");
