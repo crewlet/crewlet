@@ -73,8 +73,9 @@ const (
 	// passesRowBytes is the figure of the job's passes after its turn
 	// ([PendingRun.Passes]), moved out of the room a later build adds keys in:
 	// [PassesMax] passes, the engine's sentence at [PassWhyMax] in the bytes that
-	// escape the most, two store stamps and the answer's spend at the widest
-	// counts. 2 KiB for the worst, about 1.8 KiB.
+	// escape the most, two store stamps, a collection's claim at the widest
+	// incarnation and lease, and the answer's spend at the widest counts. 2 KiB
+	// for the worst, 2,023 bytes (TestTheWholeRowFitsItsBudget).
 	passesRowBytes = 2 << 10
 
 	// holdRowBytes is the figure of the job's hold ([PendingRun.Hold]), moved
@@ -300,8 +301,8 @@ const (
 // stated before them was read by nothing, and stayed what it was while the row
 // grew.
 const (
-	measuredOtherFields = 2_481_205
-	measuredSpare       = 348_491
+	measuredOtherFields = 2_481_522
+	measuredSpare       = 348_174
 	measuredHold        = 25_076
 )
 

@@ -1343,6 +1343,11 @@ func TestTheWholeRowFitsItsBudget(t *testing.T) {
 	if media := whole - encoded(t, withoutMedia); media == 0 || media > mediaRowBytes {
 		t.Errorf("the captures' media weigh %d, past their figure %d or none", media, mediaRowBytes)
 	}
+	withoutPasses := run
+	withoutPasses.Passes = nil
+	if passes := whole - encoded(t, withoutPasses); passes == 0 || passes > passesRowBytes {
+		t.Errorf("the job's passes weigh %d, past their figure %d or none", passes, passesRowBytes)
+	}
 
 	// THE HANDED SET, the third value: the most secrets a launch keeps
 	// ([MaxHandedBytes]), sealed and written as one string — a third more,
