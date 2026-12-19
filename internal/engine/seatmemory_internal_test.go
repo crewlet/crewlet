@@ -39,6 +39,11 @@ func (l *memoryLog) RemoveHarnessEntry(_ context.Context, c executordomain.Call,
 	return l.answer(c, key)
 }
 
+func (l *memoryLog) RemoveHarnessPlace(_ context.Context, c executordomain.Call,
+	_, _, dir string) (executordomain.HarnessResult, error) {
+	return l.answer(c, "place:"+dir)
+}
+
 func (l *memoryLog) answer(c executordomain.Call, key string) (executordomain.HarnessResult, error) {
 	l.calls, l.keys = append(l.calls, c), append(l.keys, key)
 	if l.err != nil {
@@ -66,7 +71,7 @@ func (l *memoryLog) HarnessSet(_ context.Context, handle, harness string,
 func memoryDelete(log *memoryLog, announced *[]types.SeatMemoryDeleted) seatMemoryDelete {
 	return seatMemoryDelete{writes: log, reads: log,
 		now:     func() time.Time { return time.Date(2031, 4, 7, 9, 0, 0, 0, time.UTC) },
-		readers: func(context.Context) string { return "" },
+		readers: func(context.Context, bool) string { return "" },
 		announce: func(_ context.Context, ev types.SeatMemoryDeleted) {
 			*announced = append(*announced, ev)
 		}}
@@ -210,7 +215,7 @@ func TestDeletingWhatIsGoneSaysSo(t *testing.T) {
 	var announced []types.SeatMemoryDeleted
 	log := &memoryLog{}
 	d := memoryDelete(log, &announced)
-	d.readers = func(context.Context) string { return "node data-b reads the executor log to record version 15" }
+	d.readers = func(context.Context, bool) string { return "node data-b reads the executor log to record version 15" }
 	_, err := d.remove(t.Context(), memoryAsker, notesDelete("key-1"))
 	var notYet *builtin.SeatMemoryNotYet
 	if !errors.As(err, &notYet) || len(log.calls) != 0 {
@@ -248,5 +253,57 @@ func TestASkillIsDeletedByItsDirectory(t *testing.T) {
 		len(announced) != 0 {
 		t.Errorf("a file of a skill answered %v and announced %+v, want its skill named and nothing announced",
 			err, announced)
+	}
+}
+
+// A PLACE'S DELETE IS ITS OWN WRITE, GATED ON ITS OWN VERSION: it goes to the
+// log's place delete under an operation no file's delete shares, is announced
+// as a place, is refused while a reader is below the place's version though
+// every reader reads the files' records, and a place the set does not hold is
+// named as the place. Mutation: send it as a file's delete, derive it with the
+// file's operation, gate it on the files' version, or name a missing place a
+// file, and a check goes red.
+func TestAPlacesDeleteIsItsOwnWriteGatedOnItsOwnVersion(t *testing.T) {
+	t.Parallel()
+	var announced []types.SeatMemoryDeleted
+	log := &memoryLog{}
+	d := memoryDelete(log, &announced)
+	place := notesDelete("key-1")
+	place.Path, place.Place = ".claude/projects/crewlet/memory", true
+	file := notesDelete("key-1")
+	file.Path = place.Path
+	for _, target := range []builtin.SeatMemoryTarget{place, file} {
+		if _, err := d.remove(t.Context(), memoryAsker, target); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if log.keys[0] != "place:"+place.Path || log.calls[0].OpID == log.calls[1].OpID {
+		t.Errorf("the place's delete was asked as %q under %s, the file's under %s; want the place's own "+
+			"write under its own operation", log.keys[0], log.calls[0].OpID, log.calls[1].OpID)
+	}
+	if len(announced) != 2 || !announced[0].Place || announced[1].Place {
+		t.Errorf("announced %+v, want the place's delete marked a place and the file's not", announced)
+	}
+
+	gated := memoryDelete(&memoryLog{}, &announced)
+	gated.readers = func(_ context.Context, place bool) string {
+		if place {
+			return "node data-b reads the executor log to record version 23"
+		}
+		return ""
+	}
+	var notYet *builtin.SeatMemoryNotYet
+	if _, err := gated.remove(t.Context(), memoryAsker, place); !errors.As(err, &notYet) {
+		t.Errorf("a place's delete with a reader below its version answered %v, want refused", err)
+	}
+	if _, err := gated.remove(t.Context(), memoryAsker, file); err != nil {
+		t.Errorf("a file's delete with every reader past the files' version answered %v", err)
+	}
+
+	missing := &memoryLog{err: fmt.Errorf("%w: no place", executordomain.ErrNotFound), files: []string{"a.md"}}
+	_, err := memoryDelete(missing, &announced).remove(t.Context(), memoryAsker, place)
+	var notHeld *builtin.SeatMemoryNotHeld
+	if !errors.As(err, &notHeld) || notHeld.Part != builtin.SeatMemoryPlace {
+		t.Errorf("a place the set does not hold answered %v, want the place not held", err)
 	}
 }

@@ -82,6 +82,8 @@ type ExecutorWriter interface {
 		handle, harness, path string) (executordomain.HarnessResult, error)
 	RemoveHarnessEntry(ctx context.Context, c executordomain.Call,
 		handle, harness, path, key string) (executordomain.HarnessResult, error)
+	RemoveHarnessPlace(ctx context.Context, c executordomain.Call,
+		handle, harness, dir string) (executordomain.HarnessResult, error)
 	NameBoxArchive(ctx context.Context, c executordomain.Call,
 		n executordomain.NewBoxArchive) (statelog.Result, error)
 	TakeBoxArchive(ctx context.Context, c executordomain.Call, handle, conversationKey, turn string,
@@ -501,6 +503,24 @@ var opExecutorRemoveHarnessEntry = define("executor.remove_harness_entry", opIde
 		return w.RemoveHarnessEntry(ctx, a.Call, a.Handle, a.Harness, a.Path, a.Key)
 	}).byEngine()
 
+// executorHarnessUnplaceArgs names the memory directory whose place goes.
+type executorHarnessUnplaceArgs struct {
+	Call    executordomain.Call
+	Handle  string
+	Harness string
+	Dir     string
+}
+
+var opExecutorRemoveHarnessPlace = define("executor.remove_harness_place", opIdempotentWrite, executorDomain,
+	false,
+	func(ctx context.Context, b Backend, _ *Actor, a executorHarnessUnplaceArgs) (executordomain.HarnessResult, error) {
+		w, err := b.executorWriter()
+		if err != nil {
+			return executordomain.HarnessResult{}, err
+		}
+		return w.RemoveHarnessPlace(ctx, a.Call, a.Handle, a.Harness, a.Dir)
+	}).byEngine()
+
 type executorNameBoxArgs struct {
 	Call executordomain.Call
 	Box  executordomain.NewBoxArchive
@@ -911,6 +931,14 @@ func (x ExecutorWrites) RemoveHarnessEntry(ctx context.Context, c executordomain
 	handle, harness, path, key string) (executordomain.HarnessResult, error) {
 	return x.harness(call(ctx, x.r, opExecutorRemoveHarnessEntry, nil,
 		executorHarnessRemoveArgs{Call: c, Handle: handle, Harness: harness, Path: path, Key: key}))
+}
+
+// RemoveHarnessPlace deletes where a seat's harness said it kept a memory
+// directory.
+func (x ExecutorWrites) RemoveHarnessPlace(ctx context.Context, c executordomain.Call,
+	handle, harness, dir string) (executordomain.HarnessResult, error) {
+	return x.harness(call(ctx, x.r, opExecutorRemoveHarnessPlace, nil,
+		executorHarnessUnplaceArgs{Call: c, Handle: handle, Harness: harness, Dir: dir}))
 }
 
 // harness observes a harness write's position as the next read's floor.

@@ -18,6 +18,11 @@ import (
 // it to the box: every file whole, at its path under the runner's root.
 type HarnessMemory struct {
 	Files []HarnessMemoryFile
+
+	// Placed is, by a memory directory's stored path, where its harness last
+	// said it kept it, under the box's home: the runner restores it there as
+	// well as where it places it.
+	Placed map[string]string
 }
 
 // HarnessMemoryFile is one stored file of a [HarnessMemory].
@@ -40,13 +45,18 @@ type MemoryTake struct {
 	Changes []executorkeep.FileChange
 	LeftOut executorkeep.LeftOuts
 
+	// Placed is where the harness said it kept each memory directory it kept
+	// elsewhere than its launch placed it, which the seat's set keeps as its
+	// place ([HarnessMemory.Placed]) until another take names another.
+	Placed map[string]string
+
 	// Web says the run's stream shows the harness's own web tool, which reads
 	// words nobody in the company wrote and no fence names.
 	Web bool
 }
 
 // Empty reports whether the take carries nothing to apply or name.
-func (t MemoryTake) Empty() bool { return len(t.Changes) == 0 && t.LeftOut.Empty() }
+func (t MemoryTake) Empty() bool { return len(t.Changes) == 0 && t.LeftOut.Empty() && len(t.Placed) == 0 }
 
 // MemoryTaker is a runner that carries its harness's own memory.
 type MemoryTaker interface {
@@ -63,6 +73,7 @@ type MemoryCapture struct {
 	Provenance executorkeep.TurnProvenance
 	Changes    []executorkeep.FileChange
 	LeftOut    executorkeep.LeftOuts
+	Placed     map[string]string
 }
 
 // MemoryWrites applies a turn's take of its harness memory onto the
@@ -109,7 +120,7 @@ func (t MemoryTake) leftAll(why executorkeep.LeftOutReason) MemoryTake {
 		left.Add(f.Path, why)
 	}
 	left.Join(t.LeftOut)
-	t.Changes, t.LeftOut = nil, left
+	t.Changes, t.LeftOut, t.Placed = nil, left, nil
 	return t
 }
 
@@ -143,7 +154,7 @@ func (c *Coordinator) applyMemory(ctx context.Context, run PendingRun, take Memo
 	prov := current.MemoryAuthors.TurnProvenance
 	prov.Turn, prov.Web = current.TurnID, prov.Web || take.Web
 	left, err := c.memory.ApplyMemory(ctx, MemoryCapture{Handle: current.AgentHandle, Harness: take.Harness,
-		Provenance: prov, Changes: take.Changes, LeftOut: take.LeftOut})
+		Provenance: prov, Changes: take.Changes, LeftOut: take.LeftOut, Placed: take.Placed})
 	if err != nil {
 		log.WarnContext(ctx, "harness_memory_not_kept", "run", run.TurnID, "files", len(take.Changes),
 			"detail", err.Error())

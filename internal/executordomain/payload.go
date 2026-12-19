@@ -261,6 +261,16 @@ type HarnessFiles struct {
 	// LeftOut is what an apply did not keep, named ([executorkeep.LeftOuts]).
 	LeftOut executorkeep.LeftOuts `json:"left_out,omitzero"`
 
+	// Placed is, by a memory directory's stored path, the place under the
+	// box's home its harness said the run kept it at, where that differs from
+	// the set's: an apply's only, which replaces the set's ([HarnessSet.Placed]).
+	// Stamped [harnessPlacedVersion].
+	Placed map[string]string `json:"placed,omitempty"`
+
+	// Unplaced is the memory directory whose place a person's delete takes
+	// off the set ([OpHarnessUnplace]'s only). Stamped [harnessPlacedVersion].
+	Unplaced string `json:"unplaced,omitempty"`
+
 	// SeenRemoval is [Capture.SeenRemoval] for the set: a record decided
 	// before a removal of its seat it did not see writes nothing landing
 	// after it.
@@ -488,7 +498,8 @@ func DecodeMutation(rec MutationRecord) (any, error) {
 		return decodePayload[FollowUpCancel](rec)
 	case k == KindSeat && op == OpFollowUpFired:
 		return decodePayload[FollowUpFired](rec)
-	case k == KindHarness && (op == OpHarnessApply || op == OpHarnessRemove || op == OpHarnessRemoveEntry):
+	case k == KindHarness && (op == OpHarnessApply || op == OpHarnessRemove || op == OpHarnessRemoveEntry ||
+		op == OpHarnessUnplace):
 		return decodePayload[HarnessFiles](rec)
 	case k == KindEviction && op == OpEviction:
 		return decodePayload[Eviction](rec)

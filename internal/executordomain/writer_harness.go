@@ -53,6 +53,11 @@ type HarnessTurn struct {
 	Provenance executorkeep.TurnProvenance
 	Files      []executorkeep.FileChange
 	LeftOut    executorkeep.LeftOuts
+
+	// Placed is where the turn's harness said it kept each memory directory
+	// it kept elsewhere than its launch placed it ([HarnessFiles.Placed]);
+	// one the set already holds is not written again.
+	Placed map[string]string
 }
 
 // HarnessResult is what a write of a seat's harness files answers: the
@@ -101,6 +106,15 @@ func (w *Writer) ApplyHarnessTurn(ctx context.Context, c Call, t HarnessTurn) (H
 	if !t.LeftOut.Within() {
 		return HarnessResult{}, invalid("the capture's left-out files are past their bounds: at most %d "+
 			"named, the rest counted", executorkeep.LeftOutNamedMax)
+	}
+	if len(t.Placed) > executorkeep.HarnessPlacesMax {
+		return HarnessResult{}, invalid("the capture places %d memory directories, past the %d a set records",
+			len(t.Placed), executorkeep.HarnessPlacesMax)
+	}
+	for dir, place := range t.Placed {
+		if !executorkeep.ValidHarnessPath(dir) || !executorkeep.ValidHarnessPath(place) {
+			return HarnessResult{}, invalid("the memory directory %q placed at %q is no path", dir, place)
+		}
 	}
 	for _, f := range t.Files {
 		if err := checkChange(f); err != nil {
@@ -179,6 +193,24 @@ func (w *Writer) RemoveHarnessFile(ctx context.Context, c Call,
 		func(p *harnessPlanner) error { return p.removeFile(path) }, nil)
 }
 
+// HarnessUnplaceOpID is the operation a person's delete of where a seat's
+// harness kept a memory directory is published under, as [HarnessRemoveOpID].
+func HarnessUnplaceOpID(asked time.Time, ask string, by iam.Actor, handle, harness, dir string) string {
+	return statelog.DeriveOpID(asked, "executor-harness-unplace", "crewlet.executor", ask,
+		string(by.Kind), by.Name, by.OperatorID, handle, harness, dir)
+}
+
+// RemoveHarnessPlace deletes where a seat's harness last said it kept the
+// memory directory dir, so its next launch restores it only where it places
+// it. A place the set does not hold is [ErrNotFound]. Stamped
+// [HarnessPlaceRecordVersion], which its caller gates on.
+func (w *Writer) RemoveHarnessPlace(ctx context.Context, c Call,
+	handle, harness, dir string) (HarnessResult, error) {
+
+	return w.writeHarness(ctx, c, handle, harness, OpHarnessUnplace, nil,
+		func(p *harnessPlanner) error { return p.unplace(dir) }, nil)
+}
+
 // RemoveHarnessEntry removes one entry of a seat's harness file, as the
 // file's format keys it; a file left with no entry goes, and with it every
 // index entry naming it. A file or an entry the set does not hold is
@@ -238,7 +270,7 @@ func (w *Writer) writeHarness(ctx context.Context, c Call, handle, harness strin
 			return HarnessResult{}, err
 		}
 		out := HarnessResult{LeftOut: record.LeftOut, RecordsKept: planner.recordsKept}
-		if len(record.Put)+len(record.Remove) == 0 && (op != OpHarnessApply ||
+		if len(record.Put)+len(record.Remove)+len(record.Placed) == 0 && record.Unplaced == "" && (op != OpHarnessApply ||
 			(record.LeftOut.Empty() && snap.set.LeftOut == nil)) {
 			out.Result, out.Recorded = statelog.Result{Outcome: statelog.OutcomeApplied, OpID: c.OpID}, true
 			return out, nil
@@ -282,11 +314,13 @@ type harnessSnap struct {
 	basis harnessBasis
 }
 
-// harnessBasis is what a plan is a function of: every file's version and the
-// seat's removal. Equal bases are equal sets, so one plan stands for both.
+// harnessBasis is what a plan is a function of: every file's version, every
+// place and the seat's removal. Equal bases are equal sets, so one plan
+// stands for both.
 type harnessBasis struct {
 	removal  int64
 	versions []harnessFileVersion
+	places   map[string]string
 }
 
 // harnessFileVersion is one file's path and the position that last wrote it.
@@ -296,7 +330,7 @@ type harnessFileVersion struct {
 }
 
 func (b harnessBasis) equal(o harnessBasis) bool {
-	return b.removal == o.removal && slices.Equal(b.versions, o.versions)
+	return b.removal == o.removal && slices.Equal(b.versions, o.versions) && maps.Equal(b.places, o.places)
 }
 
 // harnessSnapshot reads a set and its basis in one transaction of this node's
@@ -336,11 +370,16 @@ func readHarnessBasis(ctx context.Context, tx *sql.Tx, handle, harness string) (
 		}
 		b.versions = append(b.versions, v)
 	}
-	return b, errors.Join(rows.Err(), rows.Close())
+	if err = errors.Join(rows.Err(), rows.Close()); err != nil {
+		return harnessBasis{}, err
+	}
+	places, err := readPlaces(ctx, tx, handle, harness)
+	b.places = HarnessSet{Places: places}.Placed()
+	return b, err
 }
 
 // harnessRecorded reports whether the set holds every file record wrote, at
-// its digest and executable bit, and none it removed.
+// its digest and executable bit, none it removed, and every place it set.
 func (w *Writer) harnessRecorded(ctx context.Context, record HarnessFiles) (bool, error) {
 	recorded := true
 	err := w.db.Read(ctx, func(tx *sql.Tx) error {
@@ -369,7 +408,20 @@ func (w *Writer) harnessRecorded(ctx context.Context, record HarnessFiles) (bool
 				return err
 			}
 		}
-		return nil
+		if len(record.Placed) == 0 && record.Unplaced == "" {
+			return nil
+		}
+		places, err := readPlaces(ctx, tx, record.Handle, record.Harness)
+		placed := HarnessSet{Places: places}.Placed()
+		for dir, place := range record.Placed {
+			if placed[dir] != place {
+				recorded = false
+			}
+		}
+		if _, held := placed[record.Unplaced]; record.Unplaced != "" && held {
+			recorded = false
+		}
+		return err
 	})
 	return recorded, err
 }
@@ -386,7 +438,8 @@ func (w *Writer) packHarness(ctx context.Context, c Call, objects HarnessObjects
 	uploaded map[string]executorkeep.SealedObject) (record HarnessFiles, crowded string, err error) {
 
 	record = HarnessFiles{V: baseRecordVersion, Handle: p.snap.set.Handle, Harness: p.snap.set.Harness,
-		Turn: p.turn, Remove: p.removes, LeftOut: p.leftOut, SeenRemoval: p.snap.basis.removal}
+		Turn: p.turn, Remove: p.removes, LeftOut: p.leftOut, Placed: p.placed, Unplaced: p.unplaced,
+		SeenRemoval: p.snap.basis.removal}
 	putObject := func(i int) error {
 		put := &record.Put[i]
 		key := uploadKey(put.Path, put.Digest)
@@ -499,6 +552,10 @@ type harnessPlanner struct {
 	puts    []plannedPut
 	removes []string
 	leftOut executorkeep.LeftOuts
+	placed  map[string]string
+
+	// unplaced is the memory directory whose place a person deletes.
+	unplaced string
 
 	// recordsKept is each file still holding a deleted skill's record that the
 	// change could not read, key or judge ([harnessPlanner.forgetSkill]).
@@ -648,6 +705,14 @@ func (p *harnessPlanner) merge(format string, stored *string, base *executorkeep
 // the capture already left out.
 func (p *harnessPlanner) applyTurn(t HarnessTurn) error {
 	p.leftOut.Join(t.LeftOut)
+	for dir, place := range t.Placed {
+		if p.snap.basis.places[dir] != place {
+			if p.placed == nil {
+				p.placed = map[string]string{}
+			}
+			p.placed[dir] = place
+		}
+	}
 	for _, f := range t.LeftOut.Files {
 		if p.stored(f.Path) == nil {
 			p.goneMark(f.Path)
@@ -756,6 +821,16 @@ func (p *harnessPlanner) removeFile(path string) error {
 	}
 	p.removes = append(p.removes, path)
 	p.goneMark(path)
+	return nil
+}
+
+// unplace deletes the place the snapshot holds for dir.
+func (p *harnessPlanner) unplace(dir string) error {
+	if _, held := p.snap.basis.places[dir]; !held {
+		return fmt.Errorf("%w: %s's %s memory directory %q has no place", ErrNotFound, p.snap.set.Handle,
+			p.snap.set.Harness, dir)
+	}
+	p.unplaced = dir
 	return nil
 }
 

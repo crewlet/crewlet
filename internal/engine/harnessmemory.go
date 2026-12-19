@@ -100,6 +100,7 @@ func readMemory(ctx context.Context, reads harnessLogReads, objects harnessObjec
 		mem.Files = append(mem.Files, sandbox.HarnessMemoryFile{Path: f.Path, Content: content,
 			Executable: f.Executable})
 	}
+	mem.Placed = read.Set.Placed()
 	return mem, nil
 }
 
@@ -189,7 +190,8 @@ func (w harnessMemoryWrites) ApplyMemory(ctx context.Context, c sandbox.MemoryCa
 		left.Join(c.LeftOut)
 		return left
 	}
-	switch readers := w.readers(ctx); {
+	readers := w.readers(ctx)
+	switch {
 	case readers.below != "":
 		log.WarnContext(ctx, "harness_memory_unapplied", "seat", c.Handle, "harness", c.Harness,
 			"files", len(c.Changes), "detail", "a node applying the executor log reads short of a seat's "+
@@ -207,6 +209,15 @@ func (w harnessMemoryWrites) ApplyMemory(ctx context.Context, c sandbox.MemoryCa
 	}
 	turn := executordomain.HarnessTurn{Handle: c.Handle, Harness: c.Harness, Provenance: c.Provenance,
 		Files: changes, LeftOut: left}
+	if readers.places {
+		turn.Placed = c.Placed
+	} else if len(c.Placed) > 0 {
+		// THE FILES APPLY WITHOUT THE PLACE: a reader below the place's
+		// version would hold every later record of the seat behind it.
+		log.WarnContext(ctx, "harness_memory_place_unrecorded", "seat", c.Handle, "harness", c.Harness,
+			"places", len(c.Placed), "detail", "a node applying the executor log reads short of a set's "+
+				"places; the take's files apply and its place is not recorded")
+	}
 	call := executordomain.Call{By: sandboxAuthor, OpID: statelog.NewOpID(time.Now(), "")}
 	res, err := w.log.ApplyHarnessTurn(ctx, call, turn)
 	if unknown := new(*estate.ErrUnknownKeys); errors.As(err, unknown) {

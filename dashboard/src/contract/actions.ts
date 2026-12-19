@@ -342,11 +342,11 @@ export const ACTIONS = {
     scope: "person",
   },
   delete_seat_memory: {
-    // A FILE OR AN ENTRY OF A SEAT'S HARNESS MEMORY, deleted from its Memory
-    // section: the executor log's record, which no question reads at a floor,
-    // so it raises none; the seat's memory listing and the file are asked
-    // again, and show the delete once this node has applied it.
-    args: ["handle", "harness", "path", "entry"],
+    // A FILE, AN ENTRY OR A PLACE OF A SEAT'S HARNESS MEMORY, deleted from
+    // its Memory section: the executor log's record, which no question reads
+    // at a floor, so it raises none; the seat's memory listing and the file
+    // are asked again, and show the delete once this node has applied it.
+    args: ["handle", "harness", "path", "entry", "place"],
     domain: null,
     apps: [],
     refreshes: ["seat_harness_memory", "seat_harness_file"],

@@ -25,10 +25,10 @@ vi.mock("./HarnessMemoryDelete.tsx", () => ({
   DeleteMemoryButton: ({
     target,
   }: {
-    target: { path: string; entry?: string; skill?: boolean };
+    target: { path: string; entry?: string; skill?: boolean; place?: string };
   }) => (
     <button type="button">
-      {`delete ${target.skill ? "skill " : ""}${target.path}${target.entry ? ` # ${target.entry}` : ""}`}
+      {`delete ${target.skill ? "skill " : ""}${target.place !== undefined ? `place ${target.place} of ` : ""}${target.path}${target.entry ? ` # ${target.entry}` : ""}`}
     </button>
   ),
 }));
@@ -100,11 +100,13 @@ test("every harness lists its files by path, kind and writer, closed", () => {
             harness: "claude-code",
             files: [file(), file({ path: "skills/deploy/SKILL.md", kind: "skill" })],
             left_out: null,
+            places: [],
           },
           {
             harness: "codex",
             files: [file({ path: "AGENTS.md", kind: "instructions" })],
             left_out: null,
+            places: [],
           },
         ]}
         now={NOW}
@@ -252,6 +254,7 @@ test("a set's left-out files head its panel with their reasons and turn", () => 
               ],
               more: 2,
             },
+            places: [],
           },
         ]}
         now={NOW}
@@ -265,6 +268,49 @@ test("a set's left-out files head its panel with their reasons and turn", () => 
   expect(screen.getByRole("link", { name: TURN }).getAttribute("href")).toContain(
     `session=${TURN}`,
   );
+});
+
+// WHERE A HARNESS SAID IT KEPT ITS MEMORY is listed under its set with the turn
+// that said so and what that turn read, and its own delete: a place a run was
+// steered into is seen and taken back by a person.
+test("a set's places show the turn that stated them, what it read, and a delete", () => {
+  render(
+    <Router>
+      <HarnessSets
+        handle="ana"
+        sets={[
+          {
+            harness: "claude-code",
+            files: [file()],
+            left_out: null,
+            places: [
+              {
+                dir: ".claude/projects/crewlet/memory",
+                place: "notes",
+                turn_id: TURN,
+                at: new Date(NOW).toISOString(),
+                read: {
+                  authors: [{ kind: "agent", seat: "bo" }],
+                  more_authors: 0,
+                  more_authors_past: false,
+                  outside: true,
+                  web: false,
+                },
+              },
+            ],
+          },
+        ]}
+        now={NOW}
+      />
+    </Router>,
+  );
+  expect(screen.getByText("~/notes")).toBeTruthy();
+  expect(screen.getByText("Read words by bo")).toBeTruthy();
+  expect(screen.getByText("outside the company")).toBeTruthy();
+  expect(screen.getByRole("link", { name: TURN }).getAttribute("href")).toContain(
+    `session=${TURN}`,
+  );
+  expect(screen.getByText("delete place notes of .claude/projects/crewlet/memory")).toBeTruthy();
 });
 
 // A DELETE ON EVERY FILE, AND ON EVERY KEYED ENTRY OF ONE OPENED: a part with no
@@ -308,6 +354,7 @@ test("a skill lists its files under one delete of its directory, and they offer 
               file({ path: "skills/deploy/run.sh", ...inSkill }),
             ],
             left_out: null,
+            places: [],
           },
         ]}
         now={NOW}

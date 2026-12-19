@@ -521,9 +521,12 @@ func harnessFileOf(handle, harness, path string) executordomain.HarnessFile {
 
 // harnessSetOf is one harness's set with every field set.
 func harnessSetOf(handle, harness string) executordomain.HarnessSet {
+	prov := harnessProvenance()
 	return executordomain.HarnessSet{Handle: handle, Harness: harness,
 		Files:   []executordomain.HarnessFile{harnessFileOf(handle, harness, "MEMORY.md")},
-		LeftOut: &executordomain.HarnessLeftOut{Turn: liveTurn, At: crossedAt, LeftOuts: harnessLeftOuts()}}
+		LeftOut: &executordomain.HarnessLeftOut{Turn: liveTurn, At: crossedAt, LeftOuts: harnessLeftOuts()},
+		Places: []executordomain.HarnessPlace{{Dir: ".claude/projects/crewlet/memory", Place: "notes",
+			Turn: liveTurn, At: crossedAt, Provenance: &prov}}}
 }
 
 // harnessTurnOf is a turn's capture with every field set: its one change
@@ -540,7 +543,7 @@ func harnessTurnOf(harness string) executordomain.HarnessTurn {
 			Format: executorkeep.WholeFile.Name(), Base: &base, Digest: executorkeep.FileDigest(captured),
 			Size: int64(len(captured)), Executable: true, Captured: &captured, Object: &sealed,
 			Unloaded: true}},
-		LeftOut: harnessLeftOuts()}
+		LeftOut: harnessLeftOuts(), Placed: map[string]string{".claude/projects/crewlet/memory": "notes"}}
 }
 
 func (l *logbook) HarnessSet(_ context.Context, handle, harness string,
@@ -593,6 +596,11 @@ func (l *logbook) RemoveHarnessFile(_ context.Context, c executordomain.Call,
 func (l *logbook) RemoveHarnessEntry(_ context.Context, c executordomain.Call,
 	handle, harness, path, key string) (executordomain.HarnessResult, error) {
 	return l.harnessWrote(fmt.Sprintf("remove_harness_entry:%s:%s:%s:%s", handle, harness, path, key), c), nil
+}
+
+func (l *logbook) RemoveHarnessPlace(_ context.Context, c executordomain.Call,
+	handle, harness, dir string) (executordomain.HarnessResult, error) {
+	return l.harnessWrote(fmt.Sprintf("remove_harness_place:%s:%s:%s", handle, harness, dir), c), nil
 }
 
 // EVERY EXECUTOR OPERATION CROSSES WHOLE, AND A CONSUMER CANNOT TELL LOCAL FROM
@@ -990,6 +998,10 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 		},
 		"remove_harness_entry:swe:claude-code:MEMORY.md:memory/a.md": func() (executordomain.HarnessResult, error) {
 			return writes.RemoveHarnessEntry(ctx, call, "swe", "claude-code", "MEMORY.md", "memory/a.md")
+		},
+		"remove_harness_place:swe:claude-code:.claude/projects/crewlet/memory": func() (
+			executordomain.HarnessResult, error) {
+			return writes.RemoveHarnessPlace(ctx, call, "swe", "claude-code", ".claude/projects/crewlet/memory")
 		},
 	} {
 		if res, err := write(); err != nil || !res.Recorded || res.Outcome != statelog.OutcomeApplied {

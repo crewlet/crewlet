@@ -105,6 +105,12 @@ const (
 	// a format of entries holds them in one file (Hermes Agent's).
 	HarnessSetMaxEntries = 2 * HarnessSetMaxFiles
 
+	// HarnessPlacesMax bounds the memory directories a set records its
+	// harness keeping elsewhere than its launch placed them: twice the most
+	// scopes one harness keeps (Claude Code's four), so a record no runner
+	// could write is refused rather than read into every restore.
+	HarnessPlacesMax = 8
+
 	// EntryKeyMaxBytes bounds an entry's key, the format's own name for it
 	// (the file an index line points at, a digest of a line): a SHA-256 in
 	// hex fits, and keys are of [ValidEntryKey]'s alphabet, which JSON writes

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"unicode/utf8"
 
@@ -46,9 +47,16 @@ const (
 	harnessFileTurnsStatement = `SELECT turn_id FROM executor_harness_entries INDEXED BY ` +
 		harnessEntriesKey + ` WHERE agent_handle = ? AND harness = ? AND path = ?`
 
-	// harnessTurnNamedStatement is whether any entry of a set names a turn.
+	// harnessTurnNamedStatement is whether any entry of a set names a turn,
+	// and harnessTurnPlacedStatement whether any of its places does.
 	harnessTurnNamedStatement = `SELECT 1 FROM executor_harness_entries INDEXED BY ` + harnessTurnIdx + `
 		WHERE agent_handle = ? AND harness = ? AND turn_id = ? LIMIT 1`
+	harnessTurnPlacedStatement = `SELECT 1 FROM executor_harness_places INDEXED BY ` + harnessPlacesKey + `
+		WHERE agent_handle = ? AND harness = ? AND turn_id = ? LIMIT 1`
+
+	// harnessPlaceStatement is one place's turn and version, by its key.
+	harnessPlaceStatement = `SELECT turn_id, version FROM executor_harness_places INDEXED BY ` +
+		harnessPlacesKey + ` WHERE agent_handle = ? AND harness = ? AND dir = ?`
 
 	// putHarnessFileStatement writes one file whole.
 	putHarnessFileStatement = `
@@ -99,11 +107,23 @@ const (
 	clearLeftOutStatement = `DELETE FROM executor_harness_left_out INDEXED BY ` + harnessLeftKey + `
 		WHERE agent_handle = ? AND harness = ? AND version < ?`
 
+	// putPlaceStatement keeps where a set's harness last said it kept a memory
+	// directory: replaced only by another place, deleted only with the seat.
+	putPlaceStatement = `
+		INSERT INTO executor_harness_places (agent_handle, harness, dir, place, turn_id, at, version)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (agent_handle, harness, dir) DO UPDATE SET place = excluded.place,
+			turn_id = excluded.turn_id, at = excluded.at, version = excluded.version
+		WHERE excluded.version > executor_harness_places.version`
+	unplaceStatement = `DELETE FROM executor_harness_places INDEXED BY ` + harnessPlacesKey + `
+		WHERE agent_handle = ? AND harness = ? AND dir = ? AND version < ?`
+
 	// The statements a seat's removal takes its harness files by.
 	seatHarnessFilesStatement   = `DELETE FROM executor_harness_files WHERE agent_handle = ?`
 	seatHarnessEntriesStatement = `DELETE FROM executor_harness_entries WHERE agent_handle = ?`
 	seatHarnessTurnsStatement   = `DELETE FROM executor_harness_turns WHERE agent_handle = ?`
 	seatHarnessLeftOutStatement = `DELETE FROM executor_harness_left_out WHERE agent_handle = ?`
+	seatHarnessPlacesStatement  = `DELETE FROM executor_harness_places WHERE agent_handle = ?`
 )
 
 // applyHarness writes one record of a seat's harness files.
@@ -154,17 +174,22 @@ func applyHarness(ctx context.Context, tx *sql.Tx, c applyContext, payload any) 
 			p.Turn.MoreAuthors, flag(p.Turn.Outside), flag(p.Turn.Web), c.at(), c.packed); err != nil {
 			return w.written, err
 		}
-		// A TURN WHOSE CHANGE NAMES NO ENTRY (it only removed files) keeps
-		// no provenance row: forget weighs it with the rest.
+		// A TURN WHOSE CHANGE NAMES NO ENTRY AND NO PLACE (it only removed
+		// files) keeps no provenance row: forget weighs it with the rest.
 		w.unnamed[p.Turn.Turn] = true
 	}
-	if err = w.forget(); err != nil {
+	switch c.record.Op {
+	case OpHarnessApply:
+		if err = w.leftOut(); err == nil {
+			err = w.places()
+		}
+	case OpHarnessUnplace:
+		err = w.place(p.Unplaced, "", "")
+	}
+	if err != nil {
 		return w.written, err
 	}
-	if c.record.Op == OpHarnessApply {
-		err = w.leftOut()
-	}
-	return w.written, err
+	return w.written, w.forget()
 }
 
 // harnessApply is one harness record's writes, and the turns its rewritten
@@ -263,8 +288,8 @@ func (w *harnessApply) put(f HarnessPut) error {
 	return nil
 }
 
-// forget removes every turn the record's files stopped naming that no other
-// entry of the set names.
+// forget removes every turn the record's files and places stopped naming that
+// no other entry or place of the set names.
 func (w *harnessApply) forget() error {
 	turns := make([]string, 0, len(w.unnamed))
 	for turn := range w.unnamed {
@@ -272,19 +297,33 @@ func (w *harnessApply) forget() error {
 	}
 	slices.Sort(turns)
 	for _, turn := range turns {
-		var one int
-		err := w.tx.QueryRowContext(w.ctx, harnessTurnNamedStatement, w.p.Handle, w.p.Harness, turn).Scan(&one)
-		switch {
-		case err == nil:
-			continue
-		case !errors.Is(err, sql.ErrNoRows):
+		named, err := w.named(turn)
+		if err != nil {
 			return err
+		}
+		if named {
+			continue
 		}
 		if err = w.exec(forgetHarnessTurnStatement, w.p.Handle, w.p.Harness, turn); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// named reports whether an entry or a place of the set names turn.
+func (w *harnessApply) named(turn string) (bool, error) {
+	for _, statement := range []string{harnessTurnNamedStatement, harnessTurnPlacedStatement} {
+		var one int
+		err := w.tx.QueryRowContext(w.ctx, statement, w.p.Handle, w.p.Harness, turn).Scan(&one)
+		if err == nil {
+			return true, nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return false, err
+		}
+	}
+	return false, nil
 }
 
 // leftOut keeps what an apply left out, or drops what an older one did.
@@ -298,6 +337,38 @@ func (w *harnessApply) leftOut() error {
 	}
 	return w.exec(putLeftOutStatement, w.p.Handle, w.p.Harness, w.p.Turn.Turn, string(files), w.p.LeftOut.More,
 		w.c.at(), w.c.packed)
+}
+
+// places keeps each place the apply records, in path order.
+func (w *harnessApply) places() error {
+	for _, dir := range slices.Sorted(maps.Keys(w.p.Placed)) {
+		if err := w.place(dir, w.p.Placed[dir], w.p.Turn.Turn); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// place writes dir's place as turn's, or deletes it for an empty place,
+// unless the row was written at or past this record. The turn the row named
+// before is weighed by forget: a place names its turn as an entry does.
+func (w *harnessApply) place(dir, place, turn string) error {
+	var was string
+	var version int64
+	err := w.tx.QueryRowContext(w.ctx, harnessPlaceStatement, w.p.Handle, w.p.Harness, dir).Scan(&was, &version)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+	case err != nil:
+		return err
+	case version >= w.c.packed:
+		return nil
+	case was != turn:
+		w.unnamed[was] = true
+	}
+	if place == "" {
+		return w.exec(unplaceStatement, w.p.Handle, w.p.Harness, dir, w.c.packed)
+	}
+	return w.exec(putPlaceStatement, w.p.Handle, w.p.Harness, dir, place, turn, w.c.at(), w.c.packed)
 }
 
 // harnessTurnsStand reports whether every turn the record's entries name is
@@ -337,17 +408,31 @@ func harnessWellFormed(op OpKind, p HarnessFiles) error {
 		return invalid("a turn's provenance rides an apply, and only an apply")
 	case op != OpHarnessApply && !p.LeftOut.Empty():
 		return invalid("only an apply names files it left out")
+	case op != OpHarnessApply && len(p.Placed) > 0:
+		return invalid("only an apply records where its harness kept its memory")
+	case (op == OpHarnessUnplace) != (p.Unplaced != ""):
+		return invalid("a person's delete of a place names its directory, and only it does")
+	case op == OpHarnessUnplace && (len(p.Put)+len(p.Remove) > 0 || !executorkeep.ValidHarnessPath(p.Unplaced)):
+		return invalid("a delete of a place writes no file, and %q is no path", p.Unplaced)
+	case len(p.Placed) > executorkeep.HarnessPlacesMax:
+		return invalid("the record places %d memory directories, past the %d a set records", len(p.Placed),
+			executorkeep.HarnessPlacesMax)
 	case !p.LeftOut.Within():
 		return invalid("the left-out files are past their bounds")
 	case len(p.Put) > executorkeep.HarnessSetMaxFiles || len(p.Remove) > executorkeep.HarnessSetMaxFiles:
 		return invalid("the record writes %d files and removes %d, past the %d a set holds", len(p.Put),
 			len(p.Remove), executorkeep.HarnessSetMaxFiles)
-	case op != OpHarnessApply && len(p.Put)+len(p.Remove) == 0:
+	case op != OpHarnessApply && op != OpHarnessUnplace && len(p.Put)+len(p.Remove) == 0:
 		return invalid("the record writes and removes nothing")
 	}
 	if p.Turn != nil {
 		if err := p.Turn.Validate(); err != nil {
 			return fmt.Errorf("%w: %w", ErrInvalid, err)
+		}
+	}
+	for dir, place := range p.Placed {
+		if !executorkeep.ValidHarnessPath(dir) || !executorkeep.ValidHarnessPath(place) {
+			return invalid("the memory directory %q placed at %q is no path", dir, place)
 		}
 	}
 	paths := map[string]bool{}

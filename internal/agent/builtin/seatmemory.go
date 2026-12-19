@@ -36,6 +36,9 @@ type SeatMemoryTarget struct {
 	Handle, Harness, Path string
 	// Entry is the entry's key in the file's format; "" deletes the file.
 	Entry string
+	// Place deletes where the harness said it kept the memory directory
+	// Path, not a file: its next launch restores it only where it places it.
+	Place bool
 	// Ask is the request's operation key as its transport sent it, scoped by
 	// who sent it, and AskedAt the instant it was minted: the same request
 	// sent again is the same delete. "" where the call named none.
@@ -63,11 +66,12 @@ const (
 	SeatMemoryHarness SeatMemoryPart = "harness"
 	SeatMemoryFile    SeatMemoryPart = "file"
 	SeatMemoryEntry   SeatMemoryPart = "entry"
+	SeatMemoryPlace   SeatMemoryPart = "place"
 )
 
-// Valid reports whether p is one of the three parts.
+// Valid reports whether p is one of the four parts.
 func (p SeatMemoryPart) Valid() bool {
-	return p == SeatMemoryHarness || p == SeatMemoryFile || p == SeatMemoryEntry
+	return p == SeatMemoryHarness || p == SeatMemoryFile || p == SeatMemoryEntry || p == SeatMemoryPlace
 }
 
 // SeatMemoryNotHeld is a delete of what the seat's harness does not hold: a
@@ -123,8 +127,10 @@ func (t *deleteSeatMemory) Name() string { return DeleteSeatMemoryTool }
 func (t *deleteSeatMemory) Description() string {
 	return "Delete a file an agent seat's harness keeps between launches (its memory notes, " +
 		"skills or instructions), or one entry of it. Deleting a file also takes every index " +
-		"line naming it; deleting a file's last entry deletes the file. The seat's next launch " +
-		"starts without it; a job running now keeps what its harness loaded until it ends."
+		"line naming it; deleting a file's last entry deletes the file. With `place`, delete where " +
+		"the harness said it kept a memory directory instead, so the seat's next launch restores " +
+		"it only where its launch places it. The seat's next launch starts without it; a job " +
+		"running now keeps what its harness loaded until it ends."
 }
 
 func (t *deleteSeatMemory) Parameters() map[string]any {
@@ -148,6 +154,11 @@ func (t *deleteSeatMemory) Parameters() map[string]any {
 				"type": "string",
 				"description": "One entry's key, as the seat's memory lists the file's entries, to " +
 					"delete that entry alone. Omit it to delete the whole file.",
+			},
+			"place": map[string]any{
+				"type": "boolean",
+				"description": "True to delete where the harness said it kept the memory directory " +
+					"`path` (a place the seat's memory lists), not a file. Never with `entry`.",
 			},
 		},
 		"required": []any{"handle", "harness", "path"},
@@ -173,7 +184,11 @@ func (t *deleteSeatMemory) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	harness := strings.TrimSpace(argString(args, "harness"))
 	path := argString(args, "path")
 	entry := argString(args, "entry")
+	place, _ := args["place"].(bool)
 	switch {
+	case place && entry != "":
+		return failedArg("entry", DeleteSeatMemoryTool+" deletes a place or an entry, not both: omit "+
+			"`entry` to delete the place of the directory `path`."), nil
 	case handle == "":
 		return failedArg("handle", DeleteSeatMemoryTool+" needs a `handle` — the agent seat's handle."), nil
 	case !executorkeep.ValidHarness(harness):
@@ -201,7 +216,7 @@ func (t *deleteSeatMemory) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		return refused(tools.RefusalNotFound, fmt.Sprintf("No agent seat has the handle %q, so it has "+
 			"no harness memory to delete.", clip(handle))), nil
 	}
-	target := SeatMemoryTarget{Handle: seat.Handle(), Harness: harness, Path: path, Entry: entry}
+	target := SeatMemoryTarget{Handle: seat.Handle(), Harness: harness, Path: path, Entry: entry, Place: place}
 	if actor.WorkKey != "" {
 		target.Ask, target.AskedAt = actor.WorkKey, actor.WorkSince
 	}
@@ -218,6 +233,11 @@ func (t *deleteSeatMemory) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	}
 	if entry != "" {
 		answer["entry"] = entry
+	}
+	if place {
+		answer["place"] = true
+		answer["applies"] = "The seat's next launch restores this memory directory only where its " +
+			"launch places it, until a run says again where its harness keeps it."
 	}
 	if len(done.RecordsKept) > 0 {
 		answer["records_kept"] = done.RecordsKept
@@ -276,6 +296,9 @@ func notHeldWords(t SeatMemoryTarget, part SeatMemoryPart) string {
 	case SeatMemoryHarness:
 		return fmt.Sprintf("%s keeps no files of a harness %q: check the harness's name as the seat's "+
 			"memory lists it.", t.Handle, clip(t.Harness)) + already
+	case SeatMemoryPlace:
+		return fmt.Sprintf("%s's %s memory directory %q has no place: check the directory as the "+
+			"seat's memory lists its places.", t.Handle, t.Harness, clip(t.Path)) + already
 	case SeatMemoryEntry:
 		return fmt.Sprintf("%s's %s file %q holds no entry %q: check the entry's key as the seat's "+
 			"memory lists the file's entries.", t.Handle, t.Harness, clip(t.Path), clip(t.Entry)) + already

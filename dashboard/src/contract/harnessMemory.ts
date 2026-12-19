@@ -114,12 +114,27 @@ export interface HarnessMemoryLeftOut {
   more: number;
 }
 
-/** One harness's files of a seat, in path order, and what its newest apply
- *  left out (null where it left nothing out). */
+/** Where a set's harness said it kept a memory directory (`dir`, its stored
+ *  path), relative to the box's home, which the seat's next launch restores
+ *  it to as well: the turn whose run said so, when the log applied it, and
+ *  what that turn had read (null where the log names nothing of it). `dir`
+ *  and `place` are words a run wrote: shown as names, never as markup. */
+export interface HarnessMemoryPlace {
+  dir: string;
+  place: string;
+  turn_id: string;
+  at: string;
+  read: HarnessTurnRead | null;
+}
+
+/** One harness's files of a seat, in path order, what its newest apply left
+ *  out (null where it left nothing out), and where its harness said it kept
+ *  each memory directory. */
 export interface HarnessMemorySet {
   harness: string;
   files: HarnessMemoryFile[];
   left_out: HarnessMemoryLeftOut | null;
+  places: HarnessMemoryPlace[];
 }
 
 /** A page of a seat's harness memory, a harness at a time in name order. */

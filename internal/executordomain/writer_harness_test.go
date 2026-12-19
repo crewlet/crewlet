@@ -431,6 +431,83 @@ func TestAnApplyOfNoFileRecordsWhatItLeftOut(t *testing.T) {
 	}
 }
 
+// WHERE A HARNESS LAST SAID IT KEPT ITS MEMORY IS KEPT WITH THE FILES IT TOOK
+// THERE, ON EVERY COPY, WITH THE TURN THAT SAID SO: one apply writes both; a
+// later one naming another place replaces it though it changes no file, and
+// its turn's provenance stays though no entry names it; one naming the same
+// place, or none (a take where the launch placed it), leaves it; a person's
+// delete takes it, and a second finds none; a place no runner could write is
+// refused. Mutations, each red: apply the files without the place; drop a
+// place-only apply as a no-op; let an apply naming none clear it; forget a turn
+// only a place names; publish the delete as a no-op; drop a check.
+func TestAMemorysPlaceIsKeptWithItsFilesOnEveryCopy(t *testing.T) {
+	t.Parallel()
+	log := openExecutorLog(t)
+	a, b := newWriteNode(t, log, "node-a"), newWriteNode(t, log, "node-b")
+	objects, _ := sessionStore(t, "k1")
+	const dir = ".claude/projects/crewlet/memory"
+	placed := func(turn, place string, files ...executorkeep.FileChange) executordomain.HarnessTurn {
+		ht := turnOf(turn, files...)
+		ht.Provenance.Outside = true
+		if place != "" {
+			ht.Placed = map[string]string{dir: place}
+		}
+		return ht
+	}
+	held := func(want, turn string) {
+		t.Helper()
+		for name, n := range map[string]*writeNode{"node-a": a, "node-b": b} {
+			n.drain()
+			set := harnessSet(t, n)
+			_, ok := fileIn(set, "memory/a.md")
+			switch {
+			case want == "" && ok && len(set.Places) == 0:
+			case want == "" || !ok || len(set.Places) != 1 || set.Places[0].Dir != dir ||
+				set.Places[0].Place != want || set.Places[0].Turn != turn || set.Places[0].At.IsZero() ||
+				set.Places[0].Provenance == nil || !set.Places[0].Provenance.Outside:
+				t.Errorf("%s holds the file %v, the places %+v; want both, %s at %q said by %s with what "+
+					"it read", name, ok, set.Places, dir, want, turn)
+			}
+		}
+	}
+	first, second := newTurnID(), newTurnID()
+	applyTurn(t, harnessWriter(t, a, objects), placed(first, "notes", memory("memory/a.md", nil, some("A"))))
+	held("notes", first)
+	applyTurn(t, harnessWriter(t, b, objects), placed(second, "elsewhere"))
+	held("elsewhere", second)
+	applyTurn(t, harnessWriter(t, a, objects), placed(newTurnID(), "elsewhere"))
+	applyTurn(t, harnessWriter(t, b, objects), placed(newTurnID(), ""))
+	held("elsewhere", second)
+
+	by := iam.Actor{Name: "jane", Kind: iam.ActorHuman, OperatorID: "session:jane-1"}
+	unplace := func() (executordomain.HarnessResult, error) {
+		return harnessWriter(t, b, objects).RemoveHarnessPlace(t.Context(), executordomain.Call{By: by,
+			OpID: executordomain.HarnessUnplaceOpID(time.Now(), newTurnID(), by, "ana", "claude-code", dir)},
+			"ana", "claude-code", dir)
+	}
+	if res, err := unplace(); err != nil || res.Outcome != statelog.OutcomeApplied || !res.Recorded {
+		t.Fatalf("a person's delete of the place answered (%+v, %v)", res, err)
+	}
+	held("", "")
+	if _, err := unplace(); !errors.Is(err, executordomain.ErrNotFound) {
+		t.Errorf("a delete of a place the set no longer holds answered %v; want ErrNotFound", err)
+	}
+
+	w := harnessWriter(t, a, objects)
+	tooMany := map[string]string{}
+	for i := range executorkeep.HarnessPlacesMax + 1 {
+		tooMany[fmt.Sprintf("m%d", i)] = "notes"
+	}
+	for name, places := range map[string]map[string]string{"no directory": {"/abs": "notes"},
+		"no place": {dir: "../out"}, "an empty place": {dir: ""}, "past the bound": tooMany} {
+		ht := turnOf(newTurnID())
+		ht.Placed = places
+		if _, err := w.ApplyHarnessTurn(t.Context(), engineCall(), ht); !errors.Is(err, executordomain.ErrInvalid) {
+			t.Errorf("%s: the apply answered %v; want ErrInvalid", name, err)
+		}
+	}
+}
+
 // A CHANGE NO CAPTURE MAKES IS REFUSED, NEVER GUESSED AT: content inline and
 // in an object at once, inline content its digest does not name, and a base
 // keying one entry twice. Mutation: drop a check, and that change applies.

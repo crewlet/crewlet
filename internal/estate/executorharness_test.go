@@ -69,7 +69,8 @@ func crossesTheRouter(t *testing.T, spec *opSpec, result any) int {
 // builds after the hop (queries.SeatHarnessFileViewMaxBytes). One file, its
 // content inline at a record's cap and a set's every entry on it at theirs
 // (`executor.harness_file`), and a page of one set of every file a set holds,
-// its entries spread over them (`executor.harness_sets`), each within
+// its entries spread over them and its places at theirs
+// (`executor.harness_sets`), each within
 // statelog.AnswerBytes sealed, half the reply a message carries. A file kept
 // in an object is opened on the API node and crosses no router.
 //
@@ -83,6 +84,12 @@ func TestASeatsHarnessFilesAtTheirCapsCrossTheEstateRouter(t *testing.T) {
 
 	set := executordomain.HarnessSet{Handle: strings.Repeat("h", iam.MaxLogin),
 		Harness: strings.Repeat("c", executorkeep.HarnessMaxBytes)}
+	stating := harnessFileAtCaps("", 1).Entries[0].Provenance
+	for i := range executorkeep.HarnessPlacesMax {
+		at := strings.Repeat("<", executorkeep.HarnessPathMaxBytes-4) + fmt.Sprintf("%04d", i)
+		set.Places = append(set.Places, executordomain.HarnessPlace{Dir: at, Place: at, Turn: stating.Turn,
+			At: time.Date(2026, 12, 14, 23, 59, 59, 999_999_999, time.UTC), Provenance: stating})
+	}
 	perFile := executorkeep.HarnessSetMaxEntries / executorkeep.HarnessSetMaxFiles
 	for i := range executorkeep.HarnessSetMaxFiles {
 		path := strings.Repeat("<", executorkeep.HarnessPathMaxBytes-4) + fmt.Sprintf("%04d", i)
