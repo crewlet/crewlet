@@ -58,7 +58,9 @@ under it, so nothing is charged or published twice.
 
 **The cap holds the passes.** Their requests are the job's, so the turn cap's
 watch counts a job in its passes as it counts a working one, and cuts them past
-the cap; a marker the agent wrote takes the job out of nothing. A colleague's
+the cap; a marker the agent wrote takes the job out of nothing. A cut written
+on a row whose turn has resumed stops the job at its next collection, whose box
+read ends it. A colleague's
 `wait_for_run` is answered from the end the turn owes as it ends, never held for
 the passes.
 
