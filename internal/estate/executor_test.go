@@ -513,7 +513,7 @@ func harnessFileOf(handle, harness, path string) executordomain.HarnessFile {
 	prov := harnessProvenance()
 	return executordomain.HarnessFile{Handle: handle, Harness: harness, Path: path,
 		Kind: executorkeep.FileMemory, Format: executorkeep.WholeFile.Name(), Digest: "digest-1", Size: 5,
-		Executable: true, KeptBytes: 7, Inline: true, Content: "notes",
+		Executable: true, Unloaded: true, KeptBytes: 7, Inline: true, Content: "notes",
 		Object:     objstore.Object{Key: sessionKey, Hash: objstore.HashOf([]byte(path)), Size: 9},
 		ContentKey: "k1", WrittenBy: "engine", WrittenAt: crossedAt,
 		Entries: []executordomain.HarnessEntry{{Key: "memory/a.md", Turn: liveTurn, Provenance: &prov}}}
@@ -538,7 +538,8 @@ func harnessTurnOf(harness string) executordomain.HarnessTurn {
 	return executordomain.HarnessTurn{Handle: "swe", Harness: harness, Provenance: harnessProvenance(),
 		Files: []executorkeep.FileChange{{Path: "MEMORY.md", Kind: executorkeep.FileMemory,
 			Format: executorkeep.WholeFile.Name(), Base: &base, Digest: executorkeep.FileDigest(captured),
-			Size: int64(len(captured)), Executable: true, Captured: &captured, Object: &sealed}},
+			Size: int64(len(captured)), Executable: true, Captured: &captured, Object: &sealed,
+			Unloaded: true}},
 		LeftOut: harnessLeftOuts()}
 }
 
@@ -568,7 +569,8 @@ func (l *logbook) HarnessFile(_ context.Context, handle, harness, path string,
 // harnessWrote records a harness write and answers it recorded, with what an
 // apply left out.
 func (l *logbook) harnessWrote(op string, c executordomain.Call) executordomain.HarnessResult {
-	return executordomain.HarnessResult{Result: l.wrote(op, c), LeftOut: harnessLeftOuts(), Recorded: true}
+	return executordomain.HarnessResult{Result: l.wrote(op, c), LeftOut: harnessLeftOuts(), Recorded: true,
+		RecordsKept: []string{"skills/.usage.json"}}
 }
 
 func (l *logbook) ApplyHarnessTurn(_ context.Context, c executordomain.Call,

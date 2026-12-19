@@ -283,6 +283,10 @@ type HarnessPut struct {
 	// ([executorkeep.MergeExecutable]). Stamped [harnessExecutableVersion].
 	Executable bool `json:"executable,omitempty"`
 
+	// Unloaded is whether its harness keeps it and never loads it
+	// ([HarnessFile.Unloaded]). Stamped [harnessUnloadedVersion].
+	Unloaded bool `json:"unloaded,omitempty"`
+
 	// Content is the file inline; empty where Object names it.
 	Content string `json:"content,omitempty"`
 

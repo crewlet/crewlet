@@ -21,6 +21,15 @@
 //   cut <copy.sqlite>
 //       the copy, a snapshot's, cut to what a resume reads: the blobs its
 //       root reaches but the messages its conversation no longer lists
+//   dreamed <memory-v2 dir>
+//       whether a memory-v2 Dream started in the store, exit 0: a row of
+//       consolidation_operations, which a Dream writes as it claims its notes
+//       (testdata/grok/2.0.15/memory/schema.sql), in the database of a scope,
+//       global/ or workspaces/<key>/; exit 1 where none holds one. A launch
+//       starts every database afresh, so a row is the run's
+//   capturing <memory-v2 dir>
+//       whether a capture job is still to settle, exit 0: a row of capture_jobs
+//       pending or running in a scope's database; exit 1 where none is
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -404,6 +413,57 @@ async function cut(store) {
   }
 }
 
+// held reports whether a row of table matching where is in the database of a
+// memory-v2 scope under dir, global/ or workspaces/<key>/: false where no
+// scope's database holds the table. A scope or database that is a link, or one
+// that does not read, is refused: what it holds is not known.
+async function held(dir, table, where) {
+  const lst = (p) => {
+    try {
+      return fs.lstatSync(p)
+    } catch (e) {
+      if (e.code === 'ENOENT') return null
+      return refuse(`the memory store ${p} could not be read: ${e.message}`)
+    }
+  }
+  const top = lst(dir)
+  if (!top) return false
+  if (!top.isDirectory()) refuse(`the memory store ${dir} is no directory`)
+  const scopes = [path.join(dir, 'global')]
+  const workspaces = path.join(dir, 'workspaces')
+  const w = lst(workspaces)
+  if (w && !w.isDirectory()) refuse(`the memory store's ${workspaces} is no directory`)
+  if (w) for (const name of fs.readdirSync(workspaces)) scopes.push(path.join(workspaces, name))
+  for (const scope of scopes) {
+    const s = lst(scope)
+    if (!s) continue
+    if (!s.isDirectory()) refuse(`the memory scope ${scope} is no directory`)
+    const store = path.join(scope, 'memory_state.sqlite')
+    const f = lst(store)
+    if (!f) continue
+    if (!f.isFile()) refuse(`the memory database ${store} is no file`)
+    const db = await open(store)
+    try {
+      const has = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table)
+      if (has && db.prepare(`SELECT EXISTS(SELECT 1 FROM ${table} WHERE ${where}) AS held`).get().held) return true
+    } catch (e) {
+      refuse(`the memory database ${store} does not read: ${e.message}`)
+    } finally {
+      db.close()
+    }
+  }
+  return false
+}
+
+// dreamed: a Dream's claim, a row of consolidation_operations, which Grok
+// creates with a workspace's database and a claim, batch Dream's too, inserts
+// before any model call (2.0.15's SQL).
+const dreamed = (dir) => held(dir, 'consolidation_operations', '1')
+
+// capturing: a capture job not yet settled, pending or running in capture_jobs
+// (2.0.15's schema), one waiting to be retried included.
+const capturing = (dir) => held(dir, 'capture_jobs', "status IN ('pending', 'running')")
+
 const [cmd, ...args] = process.argv.slice(2)
 switch (cmd) {
   case 'export':
@@ -421,6 +481,14 @@ switch (cmd) {
   case 'cut':
     if (args.length !== 1) refuse('cut takes <copy.sqlite>')
     await cut(args[0])
+    break
+  case 'dreamed':
+    if (args.length !== 1) refuse('dreamed takes <memory-v2 dir>')
+    process.exit((await dreamed(args[0])) ? 0 : 1)
+    break
+  case 'capturing':
+    if (args.length !== 1) refuse('capturing takes <memory-v2 dir>')
+    process.exit((await capturing(args[0])) ? 0 : 1)
     break
   default:
     refuse(`unknown command ${JSON.stringify(cmd)}`)

@@ -72,19 +72,37 @@ func TestGroksWorkspaceKeyIsTheMeasuredOne(t *testing.T) {
 	}
 }
 
-// GROK'S KEY HASH IS BLAKE3: the specification's vectors for an empty input
-// and "abc", whose first 8 hex digits are a key's hash.
+// GROK'S KEY HASH IS BLAKE3: the specification's vectors (its
+// test_vectors.json, each input the bytes 0, 1, ..., 250, 0, ... of its
+// length) for an empty input, one byte, a block less one, one block, a block
+// and a byte, a chunk less one and a whole chunk, the longest path a key is
+// made of, and "abc"; a key's hash is the first 8 hex digits.
 //
-// Mutation: change a rotation, the permutation or a flag, and a vector goes red.
+// Mutation: change a rotation, the permutation, a flag, or the last block's
+// length or padding, and a vector goes red.
 func TestGroksKeyHashIsBLAKE3(t *testing.T) {
 	t.Parallel()
-	for in, want := range map[string]string{
-		"":    "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
-		"abc": "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85",
-	} {
-		if sum := blake3Chunk([]byte(in)); hex.EncodeToString(sum[:]) != want {
-			t.Errorf("BLAKE3(%q) = %x, want %s", in, sum, want)
+	vectors := map[int]string{
+		0:    "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+		1:    "2d3adedff11b61f14c886e35afa036736dcd87a74d27b5c1510225d0f592e213",
+		63:   "e9bc37a594daad83be9470df7f7b3798297c3d834ce80ba85d6e207627b7db7b",
+		64:   "4eed7141ea4a5cd4b788606bd23f46e212af9cacebacdc7d1f4c6dc7f2511b98",
+		65:   "de1e5fa0be70df6d2be8fffd0e99ceaa8eb6e8c93a63f2d8d1c30ecb6b263dee",
+		1023: "10108970eeda3eb932baac1428c7a2163b0e924c9a9e25b35bba72b28f70bd11",
+		1024: "42214739f095a406f3fc83deb889744ac00df831c10daa55189b5d121c855af7",
+	}
+	for n, want := range vectors {
+		in := make([]byte, n)
+		for i := range in {
+			in[i] = byte(i % 251)
 		}
+		if sum := blake3Chunk(in); hex.EncodeToString(sum[:]) != want {
+			t.Errorf("BLAKE3 of the vectors' %d-byte input = %x, want %s", n, sum, want)
+		}
+	}
+	if sum := blake3Chunk([]byte("abc")); hex.EncodeToString(sum[:]) !=
+		"6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85" {
+		t.Errorf("BLAKE3(\"abc\") = %x", sum)
 	}
 }
 

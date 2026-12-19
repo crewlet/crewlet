@@ -13,7 +13,7 @@
   - `internal/sandbox/executor.TestARunsOwnWebToolMarksItsTake`
   - `internal/sandbox/executor.TestAClaudeRunsMemoryIsSwitchedAsAPersonsSessionIs`
   - `internal/sandbox/executor.TestEveryMemoryPinIsWhereItsLayerSays`
-  - `internal/sandbox/executor.TestABoxsHermesConfigDoesNotMoveWhatALaunchPins`
+  - `internal/sandbox/executor.TestABoxsHermesMemorySettingsStand`
   - `internal/sandbox/executor.TestACheckoutsCodexConfigDoesNotMoveWhatALaunchPins`
   - `internal/sandbox/executor.TestNothingAgyLoadsAgentsOrPluginsFromIsCarried`
   - `internal/sandbox.TestATakeIsAppliedWithWhatItsTurnReadAndNeverAgainstAnotherLaunch`
@@ -36,6 +36,8 @@
   - `internal/executordomain.TestAnApplyOfNoFileRecordsWhatItLeftOut`
   - `internal/sandbox/executor.TestEveryMemoryBackgroundNamesItsReader`
   - `internal/sandbox/executor.TestAClaudeRunWhoseMemorySelectorRanIsMarked`
+  - `internal/sandbox/executor.TestEveryMemoryTheLaunchKeepsOffSaysWhy`
+  - `internal/sandbox/executor.TestEveryGrokLaunchKeepsMemoryOnAndCaptured`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -48,14 +50,14 @@ seat's turns run in, from the executor log's set for the seat and harness, and
 taken at the end of each job: what the run changed against what its launch
 restored is applied onto the set entry by entry (`executorkeep.MergeOn`), so
 two turns' memories merge and a person's delete during a turn sticks. A store
-that rests on state the box does not carry stays off. A harness's background
-memory pass stays on: spend no run's stream counts is marked `cut` on the run
-(`types.SpendWhyMemoryUncounted`) and stated in the docs, never avoided by
-switching the pass off ([below](#amendment-a-background-memory-pass-stays-on-its-uncounted-spend-marked-cut)).
-Each switch is pinned at the layer that wins, one no checkout's own settings
-outrank, and each runner says whether its memory makes model calls of its own:
-none, off, counted or uncounted; off only for a pass the harness cannot run in
-a box, the row saying why.
+that rests on state the box does not carry stays off, and a background memory
+pass stays on ([below](#amendment-a-background-memory-pass-stays-on-its-uncounted-spend-marked-cut)).
+A switch Crewlet turns on sits below the person's own settings: it is set only
+where no setting of the box's, its image's or its organization's turns it
+either way, so a person who turned their harness's memory off keeps it off.
+A switch Crewlet keeps off is pinned at the layer that wins, one no checkout's
+own settings outrank. Each runner says whether its memory makes model calls of
+its own: none, off, counted or uncounted.
 
 **It comes back unfenced, as the harness loads it: an exception to ADR-0040.**
 The harness reads its memory itself, before any tool answers, so no fence can
@@ -109,5 +111,6 @@ leaves out. The run is charged a lower bound that says it is one. The count
 already works this way for what reaches the model outside the harness's
 stream: it does not bound it, and the run is told so rather than the feature
 taken away ([What the count holds against](../docs/concepts/code-sandbox.md#each-runners-cap)).
-A pass is off only where the harness cannot run it in a box, its row saying
-why.
+A pass is off only where the harness cannot run it in a box; every store or
+pass a runner keeps off, one off from before this amendment included, says
+why on its row (`Off`).

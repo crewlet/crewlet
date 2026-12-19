@@ -147,7 +147,7 @@ func copilotAttempts(paths Paths, harness string) string {
 	line(`sqlite() { node -e 'require("node:sqlite")' > /dev/null 2>&1 && return 0; `+
 		`nv=$(node --version 2> /dev/null) || nv=; case $nv in v[0-9]*) case $nv in *[!v0-9.]*) nv=unreadable;; esac;; *) nv=none;; esac; `+
 		`printf '{"type":"%s","data":{"reason":"node","node":"%%s"}}\n' "$nv"; return 1; }`, copilotRefusedMark)
-	line(`gone() { if [ -e %s/"$s" ]; then printf '{"type":"%s","data":{"reason":"state","session":"%%s"}}\n' "$s"; return 1; fi; `+
+	line(`cleared() { if [ -e %s/"$s" ]; then printf '{"type":"%s","data":{"reason":"state","session":"%%s"}}\n' "$s"; return 1; fi; `+
 		`node %s %s "$s"; }`, sessions, copilotRefusedMark, q(paths.CopilotStoreCheck()),
 		q(paths.CopilotHome()+"/session-store.db"))
 	line(`while :; do`)
@@ -170,7 +170,7 @@ func copilotAttempts(paths Paths, harness string) string {
 	line(`if [ -f %s ] || [ ! -f %s ]; then %s; break; fi`, q(paths.CopilotExtensionOff()), q(paths.CopilotArmed()),
 		refused("extension"))
 	line(`sqlite || break`)
-	line(`gone || break`)
+	line(`cleared || break`)
 	line(`kv=$((left - 1)); ka=$kv`)
 	line(`printf '{"type":"%s","data":{"kept":%%d,"sets":%%d}}\n' "$kv" "$n"`, copilotRelaunchMark)
 	line(`done`)

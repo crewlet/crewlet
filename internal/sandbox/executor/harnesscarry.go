@@ -150,12 +150,19 @@ func memorySetup(ctx context.Context, box sandbox.Sandbox, paths Paths, row memo
 		if err != nil || len(read.unlisted) > 0 {
 			return nil, err
 		}
-		if len(read.tooLarge)+len(read.unread) > 0 {
+		// A CARRIED PATH IS THE SEAT'S ALONE, a setup's write to it included
+		// (`hermes skills install` writes Hermes's .usage.json): as the setup's,
+		// it would be put back over the seat's at every launch of a kept box, and
+		// one no digest holds makes no listing unknown.
+		setups := func(p string) bool { return !row.under(row.Carried, row.homeRel(paths, p)) }
+		if slices.ContainsFunc(read.tooLarge, setups) || slices.ContainsFunc(read.unread, setups) {
 			return nil, nil // A FILE NO DIGEST HOLDS cannot be put back as the setup's
 		}
 		out := make(map[string]setupFile, len(read.files))
 		for p := range read.files {
-			out[row.homeRel(paths, p)] = read.asLeft(p)
+			if setups(p) {
+				out[row.homeRel(paths, p)] = read.asLeft(p)
+			}
 		}
 		return out, copySetup(ctx, box, paths, slices.Sorted(maps.Keys(out)))
 	case src.From == "":
@@ -209,6 +216,30 @@ func sharedListScopes(paths Paths, row memoryStore) []memoryListScope {
 		}
 	}
 	return out
+}
+
+// under reports whether home, a path under the box's home, is one of dirs or
+// lies under one.
+func (memoryStore) under(dirs []string, home string) bool {
+	return slices.ContainsFunc(dirs, func(d string) bool { return within(home, d) })
+}
+
+// unloaded reports whether rel, a path under row's root, lies under one of
+// its [memoryStore.Unloaded] paths, whose names may be [path.Match] patterns.
+func (row memoryStore) unloaded(paths Paths, rel string) bool {
+	names := strings.Split(row.homeRel(paths, rel), "/")
+	return slices.ContainsFunc(row.Unloaded, func(d string) bool {
+		glob := strings.Split(d, "/")
+		if len(glob) > len(names) {
+			return false
+		}
+		for i, g := range glob {
+			if ok, err := path.Match(g, names[i]); err != nil || !ok {
+				return false
+			}
+		}
+		return true
+	})
 }
 
 // homeRel is rel, a path under row's root, as a path under the box's home.
@@ -363,7 +394,7 @@ func memoryListEach() string {
 }
 
 // memorySkillHeadBytes is what a clear's listing reads of a skill file: the
-// 4,000 characters Hermes reads its name within ([hermesSkillName]), each
+// 4,000 characters Hermes reads its name within ([executorkeep.HermesSkillName]), each
 // at most four bytes in UTF-8.
 const memorySkillHeadBytes = 4000 * 4
 
@@ -1001,8 +1032,9 @@ const memoryOtherKeysNamedMax = 4
 // (launched: its config's, the box's setup's or the run's script's, by stored
 // path), even one the run has since removed. Hermes and Antigravity CLI each
 // load one skill of a name, so a seat's would hide the launch's, and is never
-// the seat's ([executorkeep.LeftDelivered]; condition 4 of #2612).
-func (row memoryStore) shadowing(read memoryRead, launched map[string]string) map[string]bool {
+// the seat's ([executorkeep.LeftDelivered]; condition 4 of #2612). A skill the
+// harness never loads ([memoryStore.Unloaded]) hides none.
+func (row memoryStore) shadowing(paths Paths, read memoryRead, launched map[string]string) map[string]bool {
 	out := map[string]bool{}
 	listed := read.listed()
 	for _, sc := range row.Scopes {
@@ -1011,7 +1043,8 @@ func (row memoryStore) shadowing(read memoryRead, launched map[string]string) ma
 		}
 		names := map[string]string{} // a skill's directory: its name
 		for p := range listed {
-			if path.Base(p) == executorkeep.SkillFile && within(p, sc.stored()) {
+			if path.Base(p) == executorkeep.SkillFile && within(p, sc.stored()) &&
+				!row.unloaded(paths, p) {
 				names[path.Dir(p)] = row.SkillName(read.files[p], path.Base(path.Dir(p)))
 			}
 		}
@@ -1146,7 +1179,7 @@ func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 		launched = map[string]string{}
 	}
 	maps.Copy(launched, rec.Installed)
-	shadowing := row.shadowing(read, launched)
+	shadowing := row.shadowing(paths, read, launched)
 	scrubber := newScrubber(scrub)
 	for _, p := range slices.Sorted(maps.Keys(read.files)) {
 		content := read.files[p]
@@ -1187,7 +1220,8 @@ func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 		}
 		scope, _ := row.scopeOf(paths, p)
 		change := executorkeep.FileChange{Path: p, Kind: scope.Kind, Format: row.formatOf(p), Digest: digest,
-			Size: int64(len(content)), Executable: read.executable[p], Captured: &content}
+			Size: int64(len(content)), Executable: read.executable[p], Captured: &content,
+			Unloaded: row.unloaded(paths, p)}
 		if had {
 			change.Base = &base
 		}

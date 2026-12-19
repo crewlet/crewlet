@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
@@ -248,19 +249,30 @@ grokturn() { tail -c +"$gls" "$gl" 2> /dev/null | grep -F '"sid":"'"$s"'"' | gre
 // grokOver is [overWatch]'s condition for a Grok Build run, whose stream tags
 // no line with its agent: a background shell was started, since Grok leaves by
 // itself where none runs; every sub-agent left in the background has ended;
-// and the main agent has answered the last one, by its session's record, read
-// by the run's helper on the node Grok unpacks as it first starts, or its latest
+// the main agent has answered the last one, by its session's record, read by
+// the run's helper on the node Grok unpacks as it first starts, or its latest
 // turn failed or met the run's turn cap, by Grok's log: GROK WAITS ON A SHELL
 // AFTER EITHER as after any other, and opens a turn on a sub-agent's end at once
-// (measured on 2.0.15).
+// (measured on 2.0.15); and no capture job is still to settle, or one has been
+// for [grokCaptureWait]: the interrupt ends a capture still out, unsaved
+// (measured: SIGINT 2 s after the turn under --memory-flush).
 func grokOver(paths Paths) string {
 	q := shellword.Quote
-	return fmt.Sprintf(`{ grep -qF '"type":"BackgroundTaskStarted"' %s && ! grokagents | grep -q ' working$' && {
+	return fmt.Sprintf(`{ grep -qF '"type":"BackgroundTaskStarted"' %[1]s && ! grokagents | grep -q ' working$' && {
     grokturn | grep -qF -e '"outcome":"Failed"' -e '"outcome":"MaxStepsReached"' || {
-    %s    [ -n "$gn" ] && "$gn" --no-warnings %s over %s/"$s"/session.sqlite %s %s 2> /dev/null; }; }; }`,
+    %[2]s    [ -n "$gn" ] && "$gn" --no-warnings %[3]s over %[4]s/"$s"/session.sqlite %[5]s %[6]s 2> /dev/null; }; } && {
+    %[2]s    [ -z "$gn" ] || { "$gn" --no-warnings %[3]s capturing %[7]s 2> /dev/null; [ $? = 1 ]; } || { gw=${gw:-$(%[9]s)}; crewlet_since gw; [ "$ce" -ge %[8]d ]; }; }; }`,
 		q(Grok{}.Output(paths).Stdout), grokNode(paths), q(paths.GrokHelper()), q(paths.GrokSessions()),
-		q(grokSummaryOpen), q(grokFeedbackOpen))
+		q(grokSummaryOpen), q(grokFeedbackOpen), q(paths.GrokHome()+"/memory-v2"), int(grokCaptureWait/time.Second),
+		openCodeClock)
 }
+
+// grokCaptureWait is the longest a run's end waits on a capture job still to
+// settle once its main agent is done: 2.0.15 tries a capture twice, each
+// attempt held to 120 s, then leaves the job to a later retry (measured: two
+// timeouts, --memory-flush giving up at 243 s, 3 s of it the turn), so a job
+// unsettled past it is one no wait of the run's saves.
+const grokCaptureWait = 2 * 120 * time.Second
 
 // grokAgentsEnded is the part of a run's script that adds the [grokAgentMark]
 // lines, before the daemon lines' mark, after which every line is a log's.
@@ -270,35 +282,92 @@ func grokAgentsEnded() string {
 }
 
 // grokFlushSkipped is the part of a run's script that keeps a turn Grok
-// completed a clean exit where only its memory capture did not finish: under
-// --memory-flush 2.0.15 then exits 1, its error stream's last line
-// [grokFlushSkippedLine], its stream ended `end_turn` and its session whole
-// (measured: a capture answered unreadably twice). It marks the stream
-// ([grokUnsavedMark]), so the run's transcript says no observation was saved;
-// the job Grok's database keeps to retry goes with the next launch's emptying
-// of memory-v2.
+// completed a clean exit where only --memory-flush did not: 2.0.15 then exits 1,
+// its stream ended `end_turn`, its session whole and its error stream's last
+// line one of two (measured). [grokFlushUnfinished]: the capture did not finish
+// (answered unreadably twice, or timed out twice at 120 s), marked
+// [grokUnsavedMark], the job Grok keeps to retry going with the next launch's
+// emptying of memory-v2. [grokFlushOff]: memory was off for the session, by a
+// setting of the box's or its account's or a start in a temporary directory
+// ([grokTempStart]), marked [grokMemoryOffMark] with the launch's word on which.
+// Every other exit 1 stays a failure.
 func grokFlushSkipped(paths Paths) string {
-	return fmt.Sprintf(`if [ "$code" = 1 ] && grokturn | grep -qF '"outcome":"Completed"' && tail -n 1 %s 2> /dev/null | grep -q %s; then code=0; printf '\n%%s\n' %s; fi
-`, shellword.Quote(paths.Err()), shellword.Quote("^"+grokFlushSkippedLine),
-		shellword.Quote(`{"type":"`+grokUnsavedMark+`"}`))
+	q := shellword.Quote
+	return fmt.Sprintf(`if [ "$code" = 1 ] && grokturn | grep -qF '"outcome":"Completed"'; then case "$(tail -n 1 %s 2> /dev/null)" in
+  %s*) code=0; printf '\n%%s\n' %s ;;
+  %s*) code=0; if [ "$(cat %s 2> /dev/null)" = temp ]; then printf '\n%%s\n' %s; else printf '\n%%s\n' %s; fi ;;
+esac; fi
+`, q(paths.Err()), q(grokFlushUnfinished), q(`{"type":"`+grokUnsavedMark+`"}`), q(grokFlushOff),
+		q(paths.GrokMemoryTemp()), q(`{"type":"`+grokMemoryOffMark+`","why":"temp"}`),
+		q(`{"type":"`+grokMemoryOffMark+`"}`))
 }
 
-// grokFlushSkippedLine opens the line 2.0.15 ends its error stream with where
-// --memory-flush gave up on a turn's capture (measured), no character of it
-// one a basic regular expression reads.
-const grokFlushSkippedLine = "Error: memory flush skipped: "
+// grokFlushUnfinished and grokFlushOff open the lines 2.0.15 ends its error
+// stream with where --memory-flush gave up on a turn's capture, and where
+// memory was off for the session (measured).
+const (
+	grokFlushUnfinished = "Error: memory flush skipped: Memory flush did not finish"
+	grokFlushOff        = "Error: memory flush skipped: Memory is turned off for this session"
+)
+
+// grokTempStart reports whether the directory Grok starts in, the box's home
+// (grokScript), is in a temporary directory, the realpath of one of
+// [grokTempDirs] or the box's TMPDIR or under one, where 2.0.15 keeps its
+// memory off whatever turns it on: the start directory decides, not the home
+// (measured: a start under each, one equal to TMPDIR, a link into /tmp; a home
+// under /tmp started elsewhere keeps it on, as does a TMPDIR under the start).
+// The launch records it ([Paths.GrokMemoryTemp]) for the run's note.
+func grokTempStart(ctx context.Context, box sandbox.Sandbox, paths Paths) (bool, error) {
+	res, err := box.Exec(ctx, grokTempScript(paths.Home, grokTempDirs), sandbox.ExecOptions{})
+	if err == nil && res.ExitCode != 0 {
+		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
+	}
+	if err != nil {
+		return false, fmt.Errorf("executor: finding whether Grok Build starts in a temporary directory: %w", err)
+	}
+	return strings.TrimSpace(res.Stdout) == "temp", nil
+}
+
+// grokTempDirs are the temporary directories 2.0.15 keeps memory off under
+// beside TMPDIR (measured; /dev/shm is not one).
+var grokTempDirs = []string{"/tmp", "/var/tmp"}
+
+// grokTempCell reports whether a cell whose boxes keep their homes at or under
+// home, resolved, puts them in one of [grokTempDirs]: Grok starts in the home,
+// so it keeps its memory off there ([grokTempStart]). A box's TMPDIR is its
+// own, beside its home, and so never holds it.
+func grokTempCell(home string) bool {
+	for _, d := range grokTempDirs {
+		if home == d || strings.HasPrefix(home, d+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// grokTempScript prints `temp` where start's realpath is, or is under, the
+// realpath of one of dirs or of TMPDIR.
+func grokTempScript(start string, dirs []string) string {
+	list := make([]string, len(dirs))
+	for i, d := range dirs {
+		list[i] = shellword.Quote(d)
+	}
+	return fmt.Sprintf(`h=$(cd %s && pwd -P) || exit 1; for t in %s "${TMPDIR:-}"; do [ -n "$t" ] && r=$(cd "$t" 2> /dev/null && pwd -P) || continue; [ "$r" != / ] || continue; case "$h/" in "$r"/*) echo temp; exit 0 ;; esac; done; exit 0`,
+		shellword.Quote(start), strings.Join(list, " "))
+}
 
 // grokMemoryWritten is the part of a run's script that marks its stream
-// ([grokMemoryMark]) where its memory-v2 Dream ran: a note it folded is
-// archived (the 2.0.15 user guide), and no Dream was measured, so whether the
-// daemon logs its requests as they do capture's is not known and the run's
-// figure is short ([grokEvents.spendGap]). A file under an archive/ newer than
-// the launch's record of the daemon logs ([grokRunStart]) is the run's; where
-// none was written, any is, since a launch empties memory-v2 of all but what it
-// restores, never an archive; so is a memory-v2 no find lists, a link or one
-// closed. Before the daemon lines' mark, after which every line is a log's.
+// ([grokMemoryMark]) where a memory-v2 Dream started in the run: the helper
+// finds a Dream's claim in a scope's database (grok_helper.mjs `dreamed`),
+// which a launch starts afresh, so a claim is the run's, one Dream cancelled at
+// the exit or folding only restored notes included. No Dream was measured, so
+// whether the daemon logs its requests as they do capture's is not known and
+// the run's figure is short ([grokEvents.spendGap]). Where the helper cannot
+// say (no node, a store it refuses), the mark too. Before the daemon lines'
+// mark, after which every line is a log's.
 func grokMemoryWritten(paths Paths) string {
 	q := shellword.Quote
-	return fmt.Sprintf(`gm=%[1]s/memory-v2; if [ -d "$gm" ]; then if [ -L "$gm" ]; then gf=$gm; elif [ -f %[2]s ]; then gf=$(find "$gm" -path '*/archive/*' -type f -newer %[2]s 2> /dev/null) || gf=$gm; else gf=$(find "$gm" -path '*/archive/*' -type f 2> /dev/null) || gf=$gm; fi; [ -z "$gf" ] || printf '\n%%s\n' %[3]s; fi
-`, q(paths.GrokHome()), q(paths.GrokDaemonStart()), q(`{"type":"`+grokMemoryMark+`"}`))
+	return fmt.Sprintf(`gm=%[1]s/memory-v2; if [ -e "$gm" ] || [ -L "$gm" ]; then %[2]sgd=3; [ -z "$gn" ] || { "$gn" --no-warnings %[3]s dreamed "$gm" 2> /dev/null; gd=$?; }; [ "$gd" = 1 ] || printf '\n%%s\n' %[4]s; fi
+`, q(paths.GrokHome()), strings.TrimSuffix(grokNode(paths), "\n")+"; ", q(paths.GrokHelper()),
+		q(`{"type":"`+grokMemoryMark+`"}`))
 }

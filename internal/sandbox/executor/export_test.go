@@ -21,6 +21,15 @@ import (
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
+// GoneFunction is the script text defining `gone` ([goneFunction]).
+const GoneFunction = goneFunction
+
+// CodexStartHelper is the script text starting a Codex run's note helper and
+// the guard beside it ([codexStartHelper]).
+func CodexStartHelper(req sandbox.RunRequest, paths Paths) string {
+	return codexStartHelper(req, paths)
+}
+
 // WriteHostProgram is [writeHostProgram] at 0700, for the stand-ins the
 // external cases write.
 func WriteHostProgram(t *testing.T, path, script string) {
@@ -683,7 +692,7 @@ func recordParts(t *testing.T, h Harness, p Paths, session string) (before, afte
 // OverConditions is each runner's [overWatch] condition judged by its stream
 // alone, by harness.
 func OverConditions(p Paths) map[string]string {
-	return map[string]string{ClaudeCodeName: claudeOver(p), Copilot{}.Name(): copilotOver(p), Grok{}.Name(): grokAgents(p) + grokTurns(p) + grokOver(p)}
+	return map[string]string{ClaudeCodeName: claudeOver(p), Copilot{}.Name(): copilotOver(p), Grok{}.Name(): grokAgents(p) + grokTurns(p) + sinceShell(openCodeClock) + grokOver(p)}
 }
 
 // GrokOverStores puts a main session's store whose agent has answered its
@@ -696,6 +705,16 @@ func GrokOverStores(t *testing.T, p Paths, dir string) string {
 		t.Fatal(err)
 	}
 	return grokNodeRuntime(t)
+}
+
+// GrokCaptureJob puts in p's memory-v2 a workspace's database holding one
+// capture job of status, on the node of runtime (GrokOverStores).
+func GrokCaptureJob(t *testing.T, p Paths, runtime, status string) {
+	t.Helper()
+	grokMemoryDB(t, runtime+"/build/node/bin/node",
+		p.GrokHome()+"/memory-v2/workspaces/box-0a1b2c3d", true,
+		"INSERT INTO capture_sessions(session_id, safe_session) VALUES ('s', 's')", "INSERT INTO capture_jobs(job_id, session_id, "+
+			"from_turn, through_turn, status) VALUES ('cap_1', 's', 0, 0, '"+status+"')")
 }
 
 // OverScript is a script that runs harness as a runner's does, ended under

@@ -258,13 +258,26 @@ func TestARequestUnansweredAsItsRunEndedIsMarked(t *testing.T) {
 
 // A SIDE REQUEST GROK BUILD GAVE UP IS NAMED FOR WHAT IT IS, not as a run
 // interrupted: its run finished. One whose main request was out too is interrupted.
+// So is each memory capture 2.0.15 gave up, as its daemon logged it (measured):
+// one cancelled as a run without --memory-flush exited, and one whose two
+// attempts each timed out at 120 seconds, neither attempt a usage line.
 //
-// Mutation: say either as the other, and a row goes red.
+// Mutation: say either as the other, or read a timed-out capture as answered,
+// and a row goes red.
 func TestASideRequestGrokGaveUpIsNamed(t *testing.T) {
 	t.Parallel()
+	fixture := func(name string) string {
+		raw, err := os.ReadFile(filepath.Join("testdata", "grok", "2.0.15", name+".daemon-log.txt"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
 	for log, want := range map[string]types.SpendGapWhy{
 		grokSteps + grokAnswered + grokSideCut: types.SpendWhySideUnanswered,
 		grokSteps + grokCut + grokSideCut:      types.SpendWhyInterrupted,
+		fixture("capture-cancelled"):           types.SpendWhySideUnanswered,
+		fixture("capture-timed-out"):           types.SpendWhySideUnanswered,
 	} {
 		h := harnessOf(t, executor.GrokName)
 		added := recordsAdded(t, h, nil, func(p executor.Paths) map[string]string {
