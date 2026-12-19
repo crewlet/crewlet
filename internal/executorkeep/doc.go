@@ -119,12 +119,24 @@
 // finds there whatever the box holds. So a launch puts there, beside the
 // session the run continues, the heads of the seat's other conversations of
 // that harness, newest end first, within [SearchedMaxSessions] and
-// [SearchedPlainMaxBytes], each read twice as a continued session is; one past
-// a bound is left out, and the launch says which. They are the seat's own
-// sessions whoever each turn worked for, as the seat's list_sessions and
-// read_session read them (ADR-0073's amendment): the seat's prompt tells it it
-// judges what of one person's material it passes to another. A searched
-// session is read, never resumed, so it binds to no entry. The box's store
-// keeps nothing else, a session it holds that the run was not handed dropped
-// before the harness starts, and the pack dumps the run's lineage alone.
+// [SearchedPlainMaxBytes], each read twice as a continued session is. They are
+// the seat's own sessions whoever each turn worked for, as the seat's
+// list_sessions and read_session read them (ADR-0073's amendment): the seat's
+// prompt tells it it judges what of one person's material it passes to
+// another. A company that keeps no session hands none. A searched session is
+// read, never resumed, so it binds to no entry.
+//
+// EACH IS BEST EFFORT: one past a bound, the launch's wait on their reads, or
+// what the box can take in is left out and named with why ([SearchedWhy]), on
+// the launch's record ([SessionsSearched]) or, for the box's own skips, on
+// its collection's; the run starts without it. The box takes them in under the
+// pinned release's schema alone and only their own rows, deletes them again
+// when its harness exits, before the pack, and its pack dumps the run's
+// lineage alone, so the store is left as the run found it.
+//
+// THE HARNESS READS THEM UNFENCED, as its search hands them, where
+// read_session fences every word: an exception to ADR-0040, as the memory is.
+// What stands in: each is the seat's own session, whose outsiders' words
+// reached it fenced when it first read them; the executor prompt's rule; and
+// a person's delete of the turn.
 package executorkeep
