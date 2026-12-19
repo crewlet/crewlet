@@ -252,3 +252,38 @@ func TestAHeldRunsDeadCollectionIsNotRevivedAsAResume(t *testing.T) {
 		t.Errorf("the reaped run was resumed %+v", calls)
 	}
 }
+
+// A REPLY BETWEEN THE HOLD'S STOP AND THE PARK IS THE QUESTION'S ANSWER: the
+// hold ended for the put question with nothing left running, and until the
+// job is collected the run still waits on the person, takes their reply as
+// its answer, and is resumed on it once collected.
+//
+// Mutation: close the held answer's window when the hold ends for the question.
+func TestAReplyBeforeAHeldRunParksIsItsAnswer(t *testing.T) {
+	t.Parallel()
+	rig := heldAsking(t)
+	launch := rig.get("t1").LaunchID
+	if err := rig.coordinator.PutHeld(t.Context(), "t1", launch); err != nil {
+		t.Fatalf("PutHeld: %v", err)
+	}
+	if stop := rig.stepped(atRest(0)); stop.Do != HoldStop || stop.Why != WhyAsked {
+		t.Fatalf("the hold with nothing running answered %+v, want it stopped for the question", stop)
+	}
+	if got := rig.get("t1"); !got.QuestionWaits() {
+		t.Error("the run whose hold stopped for its put question no longer waits on the person")
+	}
+	if d, err := rig.coordinator.TryResumeFromAnswer(t.Context(), "swe",
+		chatReply(answerOnTheDM, "use main", nil)); err != nil || d != AnswerConsumed {
+		t.Fatalf("the reply = %q, %v; want it the question's answer", d, err)
+	}
+	rig.runner.PollFunc = nil
+	rig.runner.Finish(Result{Text: "surveyed", Success: true})
+	payload, ev := rig.completion("t1")
+	if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err != nil {
+		t.Fatalf("OnCompleted: %v", err)
+	}
+	rig.fireRetries()
+	if calls := rig.resumer.calls(); len(calls) != 1 || askedOf(calls[0]).Answer != "use main" {
+		t.Fatalf("resumed %+v, want once with the answer", calls)
+	}
+}

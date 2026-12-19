@@ -42,12 +42,19 @@ const (
 )
 
 // heldAskOpen reports whether run's job launch is running with a person's
-// question unanswered, its hold not ended: what a put and a held answer need.
+// question unanswered, its hold not ended: what a put needs.
 func heldAskOpen(run *PendingRun, launch string) bool {
+	return heldAskStands(run, launch) && run.JobHold().Ended == ""
+}
+
+// heldAskStands is [heldAskOpen] or a hold the question itself ended
+// ([WhyAsked]): until the job's collection parks the run, a reply is still the
+// question's answer, which that collection resumes it on (ADR-0213).
+func heldAskStands(run *PendingRun, launch string) bool {
 	h := run.JobHold()
 	return launch != "" && run.LaunchID == launch &&
 		(run.Status == StatusLaunching || run.Status == StatusRunning) &&
-		h.personAsked() && h.Ended == "" && run.Answer == nil
+		h.personAsked() && (h.Ended == "" || h.Ended == WhyAsked) && run.Answer == nil
 }
 
 // ClaimPut claims putting job launch's question to its audience while the run
@@ -111,7 +118,7 @@ func (s *CoordStore) MarkPut(ctx context.Context, turnID, launch string, answere
 // AwaitsHeldAnswer reports whether job launch is held with its question put
 // and open, so an answer is the job's ([PendingStore.RecordAnswer]).
 func (r PendingRun) AwaitsHeldAnswer(launch string) bool {
-	return heldAskOpen(&r, launch) && r.JobHold().Put && r.Ending == nil
+	return heldAskStands(&r, launch) && r.JobHold().Put && r.Ending == nil
 }
 
 // AnswerHeldReply is [Coordinator.TryResumeFromAnswer] for a delivery the
