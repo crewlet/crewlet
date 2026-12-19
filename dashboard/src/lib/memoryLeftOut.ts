@@ -25,6 +25,13 @@ export const LEFT_OUT_WHY: Record<HarnessLeftOutWhy, string> = {
   setup_unknown: "shared with the box's setup, which could not be listed",
   unlisted: "more than one listing of it reads",
   evicted: "the oldest of the files its harness never loads, dropped for one it loads",
+  outside_home: "a setting keeps it outside the box's home, which the seat's memory does not hold",
+  holds_harness_files:
+    "a setting put it at or around the harness's own files, which the seat does not carry",
+  placed_elsewhere:
+    "its harness kept it elsewhere than the box placed it: what it wrote is kept, nothing it deleted, and its next run may not find it",
+  place_unchecked:
+    "its harness did not say where it kept it, so it was taken where the box placed it",
 };
 
 /** A reason in words, or as it came where a newer build named it. */

@@ -411,12 +411,39 @@ const (
 	// box reads: at a launch it is neither restored nor taken, at a take the
 	// files the listing did reach are taken, and no file is read as deleted.
 	LeftUnlisted LeftOutReason = "unlisted"
+
+	// LeftOutsideHome is a memory directory a person's setting moved outside
+	// the box's home: a mount or a place they chose, maybe shared with more
+	// than the seat, which the seat's set, kept by paths under the home, does
+	// not name. It is neither restored nor taken, and the stored copy stands.
+	LeftOutsideHome LeftOutReason = "outside_home"
+
+	// LeftHoldsHarnessFiles is a memory directory a person's setting put at
+	// or around the harness's other files (the home, its configuration
+	// directory, its sessions, credentials or settings, or another scope the
+	// seat carries): carrying it would carry them, so it is neither restored
+	// nor taken.
+	LeftHoldsHarnessFiles LeftOutReason = "holds_harness_files"
+
+	// LeftPlacedElsewhere is a memory directory its harness said it kept
+	// elsewhere than its launch placed it, by a setting the box could not read
+	// (a device's or an account's managed settings) or a release past the one
+	// read: what the run wrote there is taken, but no file is read as deleted,
+	// and the next launch restores where this one did, which the harness may
+	// not read.
+	LeftPlacedElsewhere LeftOutReason = "placed_elsewhere"
+
+	// LeftPlaceUnchecked is a memory directory its harness did not say where
+	// it kept: taken where its launch placed it, which the harness may have
+	// moved by a setting the box could not read.
+	LeftPlaceUnchecked LeftOutReason = "place_unchecked"
 )
 
 // LeftOutReasons are this build's reasons.
 var LeftOutReasons = []LeftOutReason{LeftTooLarge, LeftNotText, LeftBadPath, LeftOverSet, LeftNoRoom,
 	LeftDelivered, LeftUnbased, LeftUnapplied, LeftReadersUnknown, LeftStillRunning, LeftUnkeyed, LeftOtherKey,
-	LeftInCheckout, LeftNeverCarried, LeftSetupUnknown, LeftUnlisted, LeftEvicted}
+	LeftInCheckout, LeftNeverCarried, LeftSetupUnknown, LeftUnlisted, LeftEvicted, LeftOutsideHome,
+	LeftHoldsHarnessFiles, LeftPlacedElsewhere, LeftPlaceUnchecked}
 
 // Valid is whether r is one of this build's reasons.
 func (r LeftOutReason) Valid() bool { return slices.Contains(LeftOutReasons, r) }
