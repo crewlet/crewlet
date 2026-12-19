@@ -36,6 +36,17 @@
 // workflow's agents are not counted here: the engine's watch holds them to the
 // cap (copilot.go, copilotWorkflowTools).
 //
+// STOPPED IS STOPPED. A workflow outlives the abort, and as it settles Copilot
+// wakes the main agent with a prompt of its own, then a request (measured on
+// 1.0.114). So past the cap a main prompt is refused (onUserPromptSubmitted,
+// awaited: no model turn runs for it), and past the stop a main tool call is
+// refused and every main turn aborted, not just the first. Copilot ends its
+// extensions with SIGTERM as it is ended itself, then SIGKILL after its grace
+// (one second; five on a reload), and a workflow settling in that grace wakes
+// the main agent too (measured: one request past the cap after the engine's
+// end): a spent run's process stays for it, sending and keeping nothing; any
+// other exits as SIGTERM's default would.
+//
 // THE BRIDGE'S NAMES. A custom agent's own `mcp-servers` entry named as one of
 // Crewlet's own servers (`bridges`: the bridge's `crewlet`) connects for that
 // agent, a workflow's agent included, and serves their tool names in its calls
@@ -60,7 +71,8 @@
 // it names this launch: a restarted extension goes on counting where the last
 // one stopped, and never sends a note it sent. The two never overlap (measured
 // on 1.0.114: the old process got SIGTERM and exited, the new one started 331 ms
-// later), so one writer at a time. FAILING CLOSED: a note whose id cannot be
+// later; a spent run's outlives it keeping nothing, STOPPED IS STOPPED,
+// below), so one writer at a time. FAILING CLOSED: a note whose id cannot be
 // kept is not sent, and a capped run whose count cannot be kept, or whose file
 // cannot be read, is stopped (unkeptMessage); no restart counts from nothing.
 //
@@ -114,6 +126,10 @@ const turnPrefix = "crewlet-note:"
 // capMessage opens the log line written as the cap stops the run
 // (copilotsteer.go, copilotCapMessage).
 const capMessage = "crewlet: this run reached its turn cap of "
+
+// spentMessage is the reason a prompt or a tool call of the main agent past the
+// cap is refused with.
+const spentMessage = "crewlet: this run has made every model request its turn cap allows"
 
 // unkeptMessage is the log line written as a capped run is stopped because
 // its count cannot be kept or read back: the abort, without the cap's line, is
@@ -183,7 +199,10 @@ async function arm({ url, cap, bridges, state, run, helper, nested, attempt, kep
   let cursor = kept.cursor
   let turns = kept.turns
   const sent = new Set(kept.sent)
-  const save = () => launch !== null && keep(state, launch, { turns, cursor, sent: [...sent] })
+  // leaving is a spent run's process Copilot asked to end (STOPPED IS
+  // STOPPED, above): it keeps nothing more, the next process's file to keep.
+  let leaving = false
+  const save = () => leaving || (launch !== null && keep(state, launch, { turns, cursor, sent: [...sent] }))
   // unkept is a capped run whose count was not kept, or not read back.
   let unkept = capped && kept.broken
   // notesSaid is whether the run's stream was told a note's id could not be kept.
@@ -300,12 +319,17 @@ async function arm({ url, cap, bridges, state, run, helper, nested, attempt, kep
   // or can no longer be held to it.
   const spent = () => capped && (unkept || turns >= cap)
 
-  // capNow stops the run once, whichever path got there first, saying why.
+  // capNow stops the main agent at the cap, and again each time it goes on
+  // past it (a turn or a tool call; STOPPED IS STOPPED, above): the line
+  // saying why is logged once, by whichever path got there first, and every
+  // time aborted. stopped is whether it has.
+  let stopped = false
   const capNow = async () => {
-    if (aborting) return
     aborting = true
     close()
-    await stop(session, unkept ? unkeptMessage : capMessage + cap + " model turns and was stopped")
+    const line = stopped ? null : unkept ? unkeptMessage : capMessage + cap + " model turns and was stopped"
+    stopped = true
+    await stop(session, line)
   }
 
   // capAfterTool stops the run within the cap-th turn, as its tools answer:
@@ -429,7 +453,17 @@ async function arm({ url, cap, bridges, state, run, helper, nested, attempt, kep
         }
         if (source === "new" && handing) storeKept()
       },
+      onUserPromptSubmitted: async (input) => {
+        // REFUSED, NOT ABORTED (STOPPED IS STOPPED, above): an abort awaited
+        // here held the session until Copilot gave the hook up, 136 s later.
+        if (mainAgent(input) === false || !spent()) return
+        return { decision: "block", reason: spentMessage }
+      },
       onPreToolUse: async (input) => {
+        if (mainAgent(input) !== false && stopped) {
+          quietly(capNow())
+          return { permissionDecision: "deny", permissionDecisionReason: spentMessage }
+        }
         if (typeof input?.agentId !== "string" || !taken.has(input.agentId)) return
         if (!guarded.some((b) => String(input.toolName).startsWith(b + "-"))) return
         return { permissionDecision: "deny", permissionDecisionReason: unbridgedMessage }
@@ -483,15 +517,29 @@ async function arm({ url, cap, bridges, state, run, helper, nested, attempt, kep
         return
     }
   })
+  if (capped) {
+    const ending = () => {
+      if (spent()) {
+        leaving = true
+        life.abort()
+        close()
+        return
+      }
+      process.off("SIGTERM", ending)
+      process.kill(process.pid, "SIGTERM")
+    }
+    process.on("SIGTERM", ending)
+  }
   quietly(session.log(armedMessage, { level: "info" }))
   if (unkept) quietly(capNow())
 }
 
-// stop ends a run past its cap: the line that labels the ending, then the
-// abort that makes it, which happens whether or not the line was written.
+// stop ends a run past its cap: the line that labels the ending, where there
+// is one, then the abort that makes it, which happens whether or not the line
+// was written.
 async function stop(session, line) {
   try {
-    await session.log(line, { level: "warning" })
+    if (line !== null) await session.log(line, { level: "warning" })
   } finally {
     await session.abort()
   }

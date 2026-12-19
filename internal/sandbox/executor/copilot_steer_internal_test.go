@@ -11,6 +11,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -207,6 +208,28 @@ func (p *copilotProbe) end() {
 	}
 }
 
+// terminate sends the extension's process SIGTERM, as Copilot's teardown and
+// its extensions_reload do.
+func (p *copilotProbe) terminate() {
+	p.t.Helper()
+	if err := p.cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		p.t.Fatalf("SIGTERM to the probe: %v", err)
+	}
+}
+
+// expectGone waits for the extension's process to end, reporting nothing more.
+func (p *copilotProbe) expectGone() {
+	p.t.Helper()
+	select {
+	case r, ok := <-p.reports:
+		if ok {
+			p.t.Fatalf("the probe reported %s (%+v), want it gone", r.Op, r)
+		}
+	case <-time.After(10 * time.Second): //fixedwait:liveness
+		p.t.Fatal("waited 10s for the probe to end")
+	}
+}
+
 func (p *copilotProbe) send(command map[string]any) {
 	p.t.Helper()
 	line, _ := json.Marshal(command)
@@ -288,7 +311,7 @@ func copilotNote(seq int, inbox, words string) string {
 func TestTheCopilotExtensionSendsANoteWhileTheMainAgentWorks(t *testing.T) {
 	route := newCopilotRoute(t)
 	p := startCopilotProbe(t, copilotExtensionSettings{URL: route.url})
-	if joined := p.expect("joined"); strings.Join(joined.Hooks, ",") != "onAgentStop,onPostToolUse,onPostToolUseFailure,onPreToolUse,onSessionStart" {
+	if joined := p.expect("joined"); strings.Join(joined.Hooks, ",") != "onAgentStop,onPostToolUse,onPostToolUseFailure,onPreToolUse,onSessionStart,onUserPromptSubmitted" {
 		t.Fatalf("hooks = %v", joined.Hooks)
 	}
 	p.expectArmed()
@@ -479,6 +502,102 @@ func TestTheCopilotExtensionStopsTheRunAtItsCap(t *testing.T) {
 	p.hook("onAgentStop", map[string]any{})
 	p.expect("hooked")
 	route.none(300*time.Millisecond, "the run was past its cap at its stop")
+}
+
+// THE MAIN AGENT PAST ITS CAP IS STOPPED EACH TIME IT GOES ON: a workflow that
+// outlives the cap's stop wakes the main agent as it settles, with a prompt of
+// its own (measured on 1.0.114). Past the cap, that prompt is refused, so no
+// model turn runs for it, whether or not the run was stopped (its last turn
+// called no tool); past the stop, a tool call of the main agent's is refused
+// and the turn aborted, as is a turn that starts all the same. The cap's line
+// is logged once. The last turn the cap allows keeps its tools, and a
+// subagent is let be.
+//
+// Mutation: stop only the first time (`if (aborting) return`), let the prompt
+// through, refuse the last allowed turn's tools, or refuse a subagent's prompt
+// or tool, and the case fails.
+func TestTheCopilotExtensionStopsTheMainAgentEachTimeItGoesPastItsCap(t *testing.T) {
+	p := startCopilotProbe(t, copilotExtensionSettings{Cap: 1})
+	p.expect("joined")
+	p.expectArmed()
+	p.event("assistant.turn_start", "", nil)
+	p.hook("onPreToolUse", map[string]any{"toolName": "run_dynamic_workflow"})
+	if hooked := p.expect("hooked"); hooked.Output != nil {
+		t.Fatalf("the last turn the cap allows: its tool answered %v, want it let through", hooked.Output)
+	}
+	p.hook("onPostToolUse", map[string]any{"toolName": "run_dynamic_workflow"})
+	if logged := p.expect("log"); !strings.HasPrefix(logged.Message, copilotCapMessage+"1 ") {
+		t.Fatalf("logged %+v", logged)
+	}
+	p.expect("abort")
+	p.expect("hooked")
+
+	p.hook("onUserPromptSubmitted", map[string]any{"prompt": "<system_notification>\nWorkflow \"fanout\" run r1 " +
+		"reached terminal status completed.\n</system_notification>"})
+	if hooked := p.expect("hooked"); hooked.Output["decision"] != "block" {
+		t.Fatalf("a prompt waking the main agent past its stop: answered %v, want it blocked", hooked.Output)
+	}
+	p.hook("onPreToolUse", map[string]any{"toolName": "run_dynamic_workflow"})
+	p.expect("abort")
+	if hooked := p.expect("hooked"); hooked.Output["permissionDecision"] != "deny" {
+		t.Fatalf("a main tool call past the stop: answered %v, want it refused", hooked.Output)
+	}
+	p.event("assistant.turn_start", "", nil)
+	p.expect("abort")
+	for _, hook := range []string{"onUserPromptSubmitted", "onPreToolUse"} {
+		p.hook(hook, map[string]any{"agentId": "sub-1", "toolName": "bash", "prompt": "SUBTASK"})
+		if hooked := p.expect("hooked"); hooked.Output != nil {
+			t.Fatalf("a subagent's %s past the stop: answered %v, want it let be", hook, hooked.Output)
+		}
+	}
+
+	q := startCopilotProbe(t, copilotExtensionSettings{Cap: 1})
+	q.expect("joined")
+	q.expectArmed()
+	q.event("assistant.turn_start", "", nil)
+	q.hook("onAgentStop", map[string]any{})
+	q.expect("hooked")
+	q.hook("onUserPromptSubmitted", map[string]any{"prompt": "<system_notification>"})
+	if hooked := q.expect("hooked"); hooked.Output["decision"] != "block" {
+		t.Fatalf("a prompt past the cap with no stop yet: answered %v, want it blocked", hooked.Output)
+	}
+	q.quiet(300*time.Millisecond, "the main agent was stopped")
+}
+
+// A SPENT RUN'S EXTENSION OUTLIVES COPILOT'S TEARDOWN: Copilot ends its
+// extensions with SIGTERM as the engine ends it, then wakes the main agent as
+// a workflow settles in its grace (measured on 1.0.114), so the extension of a
+// run past its cap stays to refuse that prompt. One within its cap exits as
+// SIGTERM's default would: on a reload the next process takes over.
+//
+// Mutation: leave SIGTERM to its default, or stay whether spent or not, and
+// a case fails.
+func TestASpentCopilotExtensionOutlivesCopilotsTeardown(t *testing.T) {
+	spent := startCopilotProbe(t, copilotExtensionSettings{Cap: 1})
+	spent.expect("joined")
+	spent.expectArmed()
+	spent.event("assistant.turn_start", "", nil)
+	spent.hook("onPostToolUse", map[string]any{"toolName": "run_dynamic_workflow"})
+	spent.expect("log")
+	spent.expect("abort")
+	spent.expect("hooked")
+	spent.terminate()
+	// TWICE: the first answer shows the process outlived SIGTERM's delivery,
+	// which kills before any later read where nothing handles it; the second
+	// comes after the handler has run.
+	for range 2 {
+		spent.hook("onUserPromptSubmitted", map[string]any{"prompt": "<system_notification>"})
+		if hooked := spent.expect("hooked"); hooked.Output["decision"] != "block" {
+			t.Fatalf("the settle's prompt after SIGTERM: answered %v, want it blocked", hooked.Output)
+		}
+	}
+
+	within := startCopilotProbe(t, copilotExtensionSettings{Cap: 2})
+	within.expect("joined")
+	within.expectArmed()
+	within.event("assistant.turn_start", "", nil)
+	within.terminate()
+	within.expectGone()
 }
 
 // A refusal of the route ends the extension's asking for the rest of the run.
