@@ -485,3 +485,39 @@ func TestBoxDefaultsSitBelowEveryLayerAPersonWrites(t *testing.T) {
 		t.Error("a non-secret default was scrubbed as a secret")
 	}
 }
+
+// THE LAUNCH SETS EVERY NAME AS THE ONE DECLARED MERGE WINS IT.
+//
+// [Engine.runEnvironment] resolves [declaredEnv], and a judgment of what a run
+// gets reads the same view ([Engine.vendorMemory]), so the two cannot hold the
+// merge order apart: a name in every layer goes to the seat's env, a step's
+// TMPDIR comes through, a credential takes its name from every layer, and the
+// launch sets exactly the view's names at the view's values.
+func TestTheLaunchSetsEveryNameAsTheDeclaredMergeWinsIt(t *testing.T) {
+	t.Parallel()
+	seat := &org.Role{Name: "SWE", Email: "swe@example.com"}
+	defaults := []sandbox.SetupStep{{Name: "wide", Env: map[string]string{"ALL": "wide", "STEPS": "wide",
+		"TMPDIR": "/scratch", "TAKEN": "wide", "CREWLET_AGENT_EMAIL": "step@example.com"}}}
+	settings := &org.RoleSandbox{Env: map[string]string{"ALL": "seat", "OWN": "seat", "TAKEN": "seat"},
+		Setup: []org.SandboxSetupStep{{Name: "mine", Env: map[string]string{"ALL": "mine", "STEPS": "mine"}}}}
+	boxDefaults := []seataccess.BoxDefault{{Kind: integration.KindGitHub, Env: "TAKEN", Value: "fake-token", Credential: true}}
+
+	view := declaredEnv(seat, settings, defaults, boxDefaults)
+	won := map[string]string{}
+	for key, l := range view {
+		won[key] = l.path
+	}
+	want := map[string]string{"CREWLET_AGENT_HANDLE": "role.handle", "CREWLET_AGENT_EMAIL": "wide.env.CREWLET_AGENT_EMAIL",
+		"ALL": "role.sandbox.env.ALL", "STEPS": "mine.env.STEPS", "TMPDIR": "wide.env.TMPDIR", "OWN": "role.sandbox.env.OWN"}
+	if !maps.Equal(won, want) {
+		t.Errorf("the declared merge gives each name to %v, want %v", won, want)
+	}
+
+	run := (&Engine{}).runEnvironment(t.Context(), nil, seat, settings, defaults, boxDefaults)
+	if got := declaredValues(view); !maps.Equal(run.env, got) {
+		t.Errorf("the launch sets %v, the declared merge %v: want the same names at the same values", run.env, got)
+	}
+	if run.credentials["TAKEN"] != "fake-token" {
+		t.Errorf("credentials = %v, want the integration's TAKEN", run.credentials)
+	}
+}

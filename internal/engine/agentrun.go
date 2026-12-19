@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -1336,20 +1335,23 @@ func (l *agentLauncher) SeatMemory(context.Context) prompts.SeatMemory {
 
 // vendorMemory is the harness of each of agents, members of seat's executor
 // chain, whose run is offered a memory its vendor keeps
-// ([executor.OffersVendorMemory]), judged on its model and on the names that
-// run sets: the seat's own layers ([seatEnvNames]) over its entry's env, as
-// [Engine.newExecutorRun] lays them, and so whatever the seat's
-// role.sandbox.env sets. A name whose reference resolves to nothing at launch
-// still counts, as the launch's gap line says it ([runEnv.logGap]).
+// ([executor.OffersVendorMemory]), judged on the model and the env that run
+// gets: the seat's own layers as the launch merges them ([declaredEnv]), laid
+// over the entry's by the launch's own composition ([newExecutorRun]), so
+// whatever role.sandbox.env or a setup step sets counts. The integrations' box
+// settings and credentials are left out: they set no harness's provider. A
+// name whose reference resolves to nothing at launch still counts, as the
+// launch's gap line says it ([runEnv.logGap]).
 func (e *Engine) vendorMemory(c *Company, seat *org.Role, agents []*harness.Provider) []string {
 	if c == nil || c.catalogue == nil || len(agents) == 0 {
 		return nil
 	}
-	declared := seatEnvNames(seat.Sandbox, c.catalogue.DefaultSetup(), e.boxDefaults(c.Config, seat.Handle()))
+	declared := runEnv{env: declaredValues(declaredEnv(seat, seat.Sandbox, c.catalogue.DefaultSetup(),
+		e.boxDefaults(c.Config, seat.Handle())))}
 	var vendor []string
 	for _, agent := range agents {
-		env := underlay(maps.Clone(declared), entryEnv(agent, declared))
-		if executor.OffersVendorMemory(agent.Harness(), env, agent.ModelArgument()) {
+		run := newExecutorRun(agent, declared)
+		if executor.OffersVendorMemory(agent.Harness(), run.env, run.model) {
 			vendor = append(vendor, agent.Harness())
 		}
 	}
