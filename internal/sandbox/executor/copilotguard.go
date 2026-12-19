@@ -234,18 +234,23 @@ func copilotGuardVerdict(out string, req sandbox.RunRequest, paths Paths, policy
 	return said
 }
 
-// copilotMemoryOff is the first settings file, of the user's and the
-// repository's (`config --list`, `--repo`, `--local`, in the run's start
-// directory), that turns Copilot Memory off, "" where none does. A person's
-// `"memory": false` wins over the run's --enable-memory, which outranks it
-// (measured on 1.0.114, testdata/copilot/1.0.114/memory/measured.txt).
+// copilotMemoryOff is the settings file that turns Copilot Memory off, ""
+// where none does: the most specific of the repository's local file, its
+// shared one and the user's (`config --list --local`, `--repo`, `--list`, in
+// the run's start directory) that sets `memory` at all, since the file nearest
+// the run says most of what a person wants of it. Copilot's own order for the
+// key cannot be measured: in prompt mode it turns nothing on or off, and
+// --enable-memory outranks a `false` (measured on 1.0.114, measured.txt).
 func copilotMemoryOff(out string, paths Paths) string {
 	sections := copilotGuardSections(out)
-	for _, tier := range []struct{ section, file string }{{"settings", paths.CopilotSettings()},
-		{"repo", ".github/copilot/settings.json"}, {"local", ".github/copilot/settings.local.json"}} {
+	for _, tier := range []struct{ section, file string }{{"local", ".github/copilot/settings.local.json"},
+		{"repo", ".github/copilot/settings.json"}, {"settings", paths.CopilotSettings()}} {
 		for l := range strings.Lines(sections[tier.section]) {
-			if v, ok := strings.CutPrefix(strings.TrimSuffix(l, "\n"), "memory="); ok && (v == "false" || v == "off") {
-				return tier.file
+			if v, ok := strings.CutPrefix(strings.TrimSuffix(l, "\n"), "memory="); ok {
+				if v == "false" || v == "off" {
+					return tier.file
+				}
+				return ""
 			}
 		}
 	}

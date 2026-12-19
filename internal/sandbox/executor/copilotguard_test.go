@@ -40,12 +40,12 @@ printf '{"type":"result","sessionId":"%s","exitCode":0}\n' "$s"
 // user or repository settings (asked only under a .git) disable the bridge,
 // switch the extension or --yolo off or are ignored whole, Copilot rejects
 // mcp-config.json, or the policy blocks either; what does not match starts it.
-// Settings turning Copilot Memory off start it without --enable-memory, which
-// would outrank them, a plain run too. Mutations, each red: drop the guard or
-// any check; ask without the run's key; check what the run lacks; fold a
-// name's case or a URL's path; read an allow list's names beside its URLs;
-// name no entry; pass the flag over memory=false or drop it where unset; ask
-// a repository's tiers outside one, or not inside one.
+// Memory off in the most specific tier setting it starts it without
+// --enable-memory, a plain run too. Mutations, each red: drop the guard or any
+// check; ask without the run's key; check what the run lacks; fold a name's
+// case or a URL's path; read an allow list's names beside its URLs; name no
+// entry; pass the flag over memory=false or drop it where unset; take the
+// first false; ask a repository's tiers outside one.
 func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 	t.Parallel()
 	const (
@@ -89,11 +89,16 @@ func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 		"the repository's local file turns memory off": {local: "memory=off\n", memoryOff: true},
 		"memory off on a run with neither bridge nor notes": {plain: true, settings: "memory=false\n",
 			memoryOff: true},
-		"memory on, and unset, keep the flag":          {settings: "memory=true\n", repo: "memorySomething=false\n"},
-		"unset on a run with neither bridge nor notes": {plain: true},
+		"memory on, and unset, keep the flag": {settings: "memory=true\n", repo: "memorySomething=false\n"},
+		// THE MOST SPECIFIC TIER THAT SETS IT WINS, as Copilot merges them.
+		"the repository's true outranks the home's false":       {settings: "memory=false\n", repo: "memory=true\n"},
+		"the local file's true outranks the repository's false": {repo: "memory=false\n", local: "memory=true\n"},
+		"the local file's false outranks the repository's true": {repo: "memory=true\n", local: "memory=false\n",
+			memoryOff: true},
 		// NO REPOSITORY, NO REPOSITORY TIER: Copilot reads none there.
 		"a repository's tiers outside a repository are not asked": {outside: true, repo: "memory=false\n",
 			local: "disabledMcpServers=crewlet\n"},
+		"unset on a run with neither bridge nor notes": {plain: true},
 		"the home disables the bridge": {settings: "experimental=true\ndisabledMcpServers=other\ndisabledMcpServers=crewlet\n",
 			switchOffCase: switchOffCase{fails: []string{settings + " lists crewlet, Crewlet's own MCP server, in disabledMcpServers"}}},
 		"the repository disables the bridge": {repo: "disabledMcpServers=crewlet\n",

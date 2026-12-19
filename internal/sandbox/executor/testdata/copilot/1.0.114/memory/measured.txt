@@ -44,11 +44,20 @@ workspace $HOME/ws, not a git repository, holding ./app (origin https://gitlet.e
 "memory": false in the home's settings.json: --list prints memory=false (COPILOT_HOME's or ~/.copilot's alike)
 "memory": false in ./app/.github/copilot/settings.json and settings.local.json: --repo and --local print memory=false
   inside the checkout and nothing in the workspace above it; unset anywhere: `config memory` exits 1
+# the setting decides nothing itself in prompt mode: the flag does
+"memory": true in the home's, a repository's or a local settings file, no --enable-memory: 19 offered, no memory tool
+"memory": false in the home's settings.json, --enable-memory: 21 offered, store_memory among them
 # which file a listing reads: one start per tier, none merged
 "memory": false in a repository's settings.json alone: `config memory` exits 1 (the user's file only),
   `config memory --repo` prints false, `config --list --json` prints {}; each start 0.59 to 0.60 s on the build VM
 --repo finds the repository by a .git of any kind above the start directory: from a subdirectory, with git off PATH,
   through a .git file (a worktree), and in a directory holding an empty .git and nothing else
+# the merge order, by `model`, the one key with a measurable effect here (the rig serves claude-sonnet-4.5 alone)
+model only in a repository's or a local file, unserved: "Error: No supported model available"
+user claude-sonnet-4.5, repository unserved: the run asks claude-sonnet-4.5; user unserved, repository
+  claude-sonnet-4.5: it asks the unserved model; so the user's model outranks a repository's
+repository and local file both set, either one unserved: "No supported model available" both ways
+customAgents.defaultLocalOnly in any tier: the remote custom-agents request is made all the same (no reading)
 # a providers file (COPILOT_PROVIDERS_CONFIG, no COPILOT_PROVIDER_BASE_URL), signed in to GitHub, --enable-memory
 --model claude-sonnet-4.5 (GitHub's): 21 offered, store_memory among them, the memory requests made
 --model standin/gpt-4.1 (the file's provider "standin"): the chat goes to the provider, 19 offered, no memory tool,
