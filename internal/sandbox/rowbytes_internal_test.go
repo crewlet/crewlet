@@ -1444,6 +1444,12 @@ var zeroInTheWorstRow = func() map[string]string {
 	return zero
 }()
 
+// worstPasses is [PassesMax] passes, each by the longest name this build has.
+func worstPasses() []HarnessPass {
+	longest := slices.MaxFunc(HarnessPasses, func(a, b HarnessPass) int { return len(a) - len(b) })
+	return slices.Repeat([]HarnessPass{longest}, PassesMax)
+}
+
 // THE WORST ROW SETS EVERY FIELD THE ROW CARRIES. TestTheWholeRowFitsItsBudget
 // fails only on a row past its shares; a field [worstRow] leaves out only
 // shrinks the measured row. So every field the row's encoder writes is set in
@@ -1456,12 +1462,6 @@ var zeroInTheWorstRow = func() map[string]string {
 // worst row sets, and the reason fails; let approvedCall keep the held mark or
 // output size, or keptCall a runner, and a named reason fails; widen the panel
 // (panel-widened) or narrow it (panel-of-one), and it is not at its worst.
-// worstPasses is [PassesMax] passes, each by the longest name this build has.
-func worstPasses() []HarnessPass {
-	longest := slices.MaxFunc(HarnessPasses, func(a, b HarnessPass) int { return len(a) - len(b) })
-	return slices.Repeat([]HarnessPass{longest}, PassesMax)
-}
-
 func TestTheWorstRowSetsEveryField(t *testing.T) {
 	t.Parallel()
 	everyFieldSet(t, "row", worstRow(t), zeroInTheWorstRow)

@@ -2815,18 +2815,14 @@ func withUnopened(run PendingRun, result Result, finished bool) Result {
 // charge post-accounts a collected run's tokens PAST WHAT THE LAUNCH'S CHARGES
 // HAVE COUNTED ([PendingRun.Charge]), and answers the mark they leave.
 //
-// The charge sits in the retried tail (a failed resume hands the claim back and the
-// retry collects the same job again), and a launch is collected more than once (its
-// answer while its box runs on, then its passes at OVER; a stop's or a loss's read
-// after a resume), so the row records what is counted and each charge adds only the
-// rest (memory would be lost to a retry elsewhere or after a restart). THE MARK RIDES
-// ON THE WRITE that lets a retry, or the next collection, reach this charge
-// ([ChargedMark]). A CHARGE THE COUNTER NEVER ANSWERED IS NOT RECORDED (re-offering
-// can only trip a cap early). One that reached the COMPANY and failed on the seat is
-// recorded as that, the next charge settling the seat's share first. One OVER A CAP
-// is recorded like any other ([Accountant]): "unrecorded" would charge an over-cap
-// run once per retry. A read that found less than is counted charges nothing,
-// logged: the counters keep what they hold.
+// A retry and every later collection of the launch (its passes at OVER, a stop's or
+// a loss's read after a resume) charge again, so the row records what is counted
+// and each charge adds only the rest; THE MARK RIDES ON THE WRITE that lets the
+// next one reach this charge ([ChargedMark]). A CHARGE THE COUNTER NEVER ANSWERED
+// IS NOT RECORDED (re-offering can only trip a cap early). One that reached the
+// COMPANY and failed on the seat is recorded as that, the next settling the seat's
+// share first. One OVER A CAP is recorded like any other ([Accountant]). A read
+// that found less than is counted charges nothing, logged.
 func (c *Coordinator) charge(ctx context.Context, run PendingRun, result Result) ChargedMark {
 	mark := run.Charge
 	total := int64(result.InputTokens + result.OutputTokens)

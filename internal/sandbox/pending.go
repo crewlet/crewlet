@@ -1624,14 +1624,11 @@ type PendingRun struct {
 	// so far ([ChargedMark]): each later collection of the launch (its passes'
 	// at OVER, a stop's, a loss's) charges only what its read found past it.
 	//
-	// ON THE ROW, not in memory: the charge sits in the RETRIED part of the tail (a
-	// failed resume hands the claim back and the retry, here or on the seat's next
-	// owner, collects the finished job again), so without a record every retry
-	// charged the seat's and company's budgets again. WRITTEN BY THE CLAIM'S OWN
-	// WRITE where its turn resumes while the box runs on ([PendingStore.RecordAnswerRead]),
-	// BY THE RELEASE handing the claim back ([Release]), and by each later
-	// collection's record in the same write; recorded separately, a refused write
-	// then accepted release charged twice. Launch-scoped:
+	// ON THE ROW, not in memory: a retry, here or on the seat's next owner,
+	// collects the finished job again and would charge it again. WRITTEN BY THE
+	// CLAIM'S OWN WRITE where its turn resumes while the box runs on
+	// ([PendingStore.RecordAnswerRead]), BY A RELEASE ([Release], [PassRelease])
+	// and by each later collection's record in the same write. Launch-scoped:
 	// [PendingStore.BeginLaunch] clears it, nothing else.
 	Charge ChargedMark `json:"charge,omitzero"`
 

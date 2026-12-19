@@ -98,17 +98,15 @@ type passesAt struct{ pastBound, giveUp bool }
 
 // collectPasses is the collection at OVER of the passes of run's job: the box
 // read whole ([BoxReadPasses], which ends a job still running gracefully), the
-// spend charged past what the launch's charges counted ([Coordinator.charge]),
-// the launch's record published with the job's whole spend, and all of it
-// recorded in one write ([PendingStore.CollectPasses]), a step of run's decided
-// ending or, with none, of a run whose turn resumed while its box ran on. THE
-// ROW'S VERDICT FIRST: passes recorded lost are not read, and their record says
-// the turn's answer's spend, a lower bound; at says what a frame found of
-// passes with none. It returns the row as left, read again where the write
-// found it moved. ONE ATTEMPT AT A TIME, on this node and across the fleet: the
-// row's claim is taken before the box is read ([PendingStore.ClaimPasses]),
-// under the seat's lease, and an attempt that cannot take it is
-// [errPassesBusy].
+// spend charged past the launch's charges ([Coordinator.charge]), the launch's
+// record published with the job's whole spend, all recorded in one write
+// ([PendingStore.CollectPasses]): a step of run's decided ending or, with none,
+// of a run whose turn resumed while its box ran on. THE ROW'S VERDICT FIRST:
+// passes recorded lost are not read, their record the answer's spend, a lower
+// bound; at says what a frame found of passes with none. It returns the row as
+// left, read again where the write found it moved. ONE ATTEMPT AT A TIME across
+// the fleet: the row's claim is taken under the seat's lease before the box is
+// read ([PendingStore.ClaimPasses]); an attempt that cannot is [errPassesBusy].
 func (c *Coordinator) collectPasses(ctx context.Context, run PendingRun, at passesAt) (PendingRun, error) {
 	c.mu.Lock()
 	if c.passesCollecting[run.TurnID] {

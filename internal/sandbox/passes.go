@@ -12,17 +12,14 @@ import (
 
 // # A harness's own passes after its turn
 //
-// Some harnesses go on working after their agent's turn ends: a memory pass
-// that folds the session into what the seat remembers, a review that writes a
-// skill from it. Their work is the harness's, never the agent's, and the turn's
-// answer does not wait on it. So a job has three phases: WORKING (the agent's
-// turn, held as ADR-0213 says), FINISHING (the agent done, nothing of its own
-// running, the harness's passes alone) and OVER. A runner whose box can say so
-// ([PassRunner]) writes a marker as its job enters FINISHING; its poll answers
-// [JobFinishing], the run's answer is collected and its turn resumed at once,
-// and the box runs on until the passes end or their bound is reached. A second
-// collection then carries what the passes wrote and spent. See
-// docs/concepts/code-sandbox.md, "A harness's passes after the turn", and
+// Some harnesses work on after their agent's turn ends (a memory pass, a skill
+// review): the harness's work, never the agent's, which the turn's answer does
+// not wait on. So a job has three phases: WORKING (the agent's turn, held as
+// ADR-0213 says), FINISHING (the harness's passes alone) and OVER. A runner
+// whose box can say so ([PassRunner]) writes a marker as its job enters
+// FINISHING; its poll answers [JobFinishing], the answer is collected and the
+// turn resumed at once, and the box runs on until the passes end or reach
+// their bound. A second collection carries what they wrote and spent. See
 // ADR-0214.
 
 // HarnessPass is a harness pass that runs after its agent's turn: a named string,

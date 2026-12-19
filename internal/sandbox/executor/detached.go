@@ -1287,12 +1287,11 @@ func withBoxBin(cmd string, paths Paths) string {
 // ([sandbox.Sandbox.Job]), which only the backend can give — whether its handle
 // is a pid in the box's namespace or a reusable host pid, and whether the job
 // went while an engine watched it (ENDED) or with the engine that last saw it
-// (LOST). The marker is read again before a job is answered lost, in case the
-// wrapper wrote it meanwhile. A failed read never skips the liveness probe, or
-// a dead job would poll as running for good; its error is reported beside
-// "running". A live wrapper is RUNNING, FINISHING once its harness says only its
-// own passes run ([finisher]), or CLOSING once its harness is over
-// ([harnessOver]): the engine times a script, never a harness.
+// (LOST); the marker is read again before a job is answered lost. A failed read
+// never skips the liveness probe, or a dead job would poll as running for good.
+// A live wrapper is RUNNING, FINISHING once its harness says only its own
+// passes run ([finisher]), or CLOSING once its harness is over ([harnessOver]):
+// the engine times a script, never a harness.
 func (r *Runner) Poll(ctx context.Context, box sandbox.Sandbox, handle sandbox.RunHandle) (sandbox.JobState, error) {
 	paths := PathsFor(box)
 	marker, readErr := box.ReadFile(ctx, paths.Done())
