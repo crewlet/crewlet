@@ -1079,9 +1079,10 @@ func (s *CoordStore) ReleaseClaim(ctx context.Context, turnID string, release Re
 		if len(run.ChargedIn) == 0 {
 			run.ChargedIn = release.ChargedIn
 		}
-		if run.Answer != nil && run.Answer.Taken() {
+		if run.Answer != nil && run.Answer.Taken() && !run.JobHold().AnswerTaken {
 			// A retry gave the claim back, so the answer is the run's again
-			// ([RecordedAnswer.TakenAt]).
+			// ([RecordedAnswer.TakenAt]); never one its agent took while held,
+			// which no claim gave it and none takes back (ADR-0213).
 			answer := *run.Answer
 			answer.TakenAt = time.Time{}
 			run.Answer = &answer
@@ -1189,6 +1190,21 @@ func (s *CoordStore) MarkAwaiting(ctx context.Context, turnID string, q Clarific
 		return fmt.Errorf("sandbox: parking run %s on a question with no instant it was asked at", turnID)
 	}
 	_, _, err := s.mutateLive(ctx, turnID, func(run *PendingRun) bool {
+		run.ParkedInputTokens, run.ParkedOutputTokens = q.InputTokens, q.OutputTokens
+		run.ParkedCacheReadTokens, run.ParkedCacheWriteTokens = q.CacheReadTokens, q.CacheWriteTokens
+		run.ParkedSpendGap = q.SpendGap
+		// THE PARK SETTLES THE JOB'S COMPLETION: a refusal the seat's holder owed
+		// is owed no more ([LaunchRecord.RefusalOwed]).
+		run.Launch.RefusalOwed, run.Launch.RefusalOwedSince = "", time.Time{}
+		if run.HeldAnswerUntaken() {
+			// ANSWERED WHILE HELD, the box never took it: parked answered, to be
+			// resumed on it, its question and audience kept for a decline to wait
+			// on again (ADR-0213).
+			answer := *run.Answer
+			answer.From = StatusAwaiting
+			run.Status, run.Answer = StatusAnswered, &answer
+			return true
+		}
 		run.Status = StatusAwaiting
 		// THE FIRST OF THEM, held to [MaxAudienceHandles], in resolution order (a
 		// `team`: its lead then people in chart order; the fallback: nearest lead
@@ -1196,16 +1212,10 @@ func (s *CoordStore) MarkAwaiting(ctx context.Context, turnID string, q Clarific
 		run.AudienceHandles = slices.Clone(q.Answerers.Handles[:min(len(q.Answerers.Handles),
 			MaxAudienceHandles)])
 		run.AudienceFallback = q.Answerers.Fallback
-		run.ParkedInputTokens, run.ParkedOutputTokens = q.InputTokens, q.OutputTokens
-		run.ParkedCacheReadTokens, run.ParkedCacheWriteTokens = q.CacheReadTokens, q.CacheWriteTokens
-		run.ParkedSpendGap = q.SpendGap
 		// A NEW QUESTION, measured from its own asking, with no answer or declined
 		// reply: both belong to the question they were matched to.
 		run.AskedAt = q.AskedAt
 		run.Answer, run.DeclinedAnswers, run.AnswerRefusal, run.WaitOver = nil, nil, nil, nil
-		// THE PARK SETTLES THE JOB'S COMPLETION: a refusal the seat's holder owed
-		// is owed no more ([LaunchRecord.RefusalOwed]).
-		run.Launch.RefusalOwed, run.Launch.RefusalOwedSince = "", time.Time{}
 		return true
 	})
 	return err
@@ -1333,7 +1343,15 @@ func (s *CoordStore) recordOutcome(ctx context.Context, turnID, launch string, a
 		}
 		recorded := answer
 		recorded.From = run.Status
-		run.Status = StatusAnswered
+		if run.AwaitsHeldAnswer(launch) {
+			// HELD: the answer is the job's, which goes on as one that asked
+			// nothing, and its hold hands the answer over (ADR-0213).
+			hold := run.JobHold()
+			hold.Answered = true
+			run.Hold = &hold
+		} else {
+			run.Status = StatusAnswered
+		}
 		run.Answer = &recorded
 		// THE QUESTION'S OUTCOME IS THIS ANSWER, not the engine's carrying on
 		// a claim of it gave back ([WaitOver]).
@@ -2799,6 +2817,7 @@ func (s *CoordStore) StepHold(ctx context.Context, turnID, launch string,
 			return false
 		}
 		run.Hold = &next
+		run.takeHeldAnswer(s.clock())
 		return true
 	})
 	if errors.Is(err, ErrRunEnding) {
@@ -2850,6 +2869,7 @@ func (s *CoordStore) RecordAsk(ctx context.Context, turnID, launch string, ask A
 			if full = len(run.ParkedCalls) >= MaxParkedCalls; full {
 				return false
 			}
+			run.askAgain()
 			call := *ask.Call
 			call.Ask, call.Job = !run.asked(), launch
 			if call.Ask {
@@ -2857,10 +2877,11 @@ func (s *CoordStore) RecordAsk(ctx context.Context, turnID, launch string, ask A
 			}
 			run.ParkedCalls = append(slices.Clip(run.ParkedCalls), call)
 			return true
-		case run.asked():
+		case run.asked() && !run.AnswerSaidWhileHeld(launch):
 			refusal = AskAlreadyAsked
 			return false
 		}
+		run.askAgain() // a question in the turn a held answer gave spends that answer
 		run.Question, run.QuestionContext = ask.Question, ask.Context
 		run.Decision, run.Audience = ask.Decision, ask.To
 		run.WaitsFor = ask.Wait
@@ -3275,7 +3296,7 @@ func (s *CoordStore) MarkEndedAsked(ctx context.Context, turnID, launch string, 
 	rested += time.Since(read)
 	return s.markBeingEnded(ctx, turnID, launch, func(run *PendingRun) bool {
 		hold := run.JobHold()
-		if !hold.Asked() || run.EngineAnswers() || hold.Ended != "" || hold.AskedAt.IsZero() ||
+		if !hold.Asked() || hold.Put || run.EngineAnswers() || hold.Ended != "" || hold.AskedAt.IsZero() ||
 			hold.AskedAt.Age(now) <= rested {
 			return false
 		}

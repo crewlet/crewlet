@@ -65,6 +65,8 @@ type chainMember struct {
 	env map[string]string
 	// webDenied is the entry's `overrides: {web_tools: denied}`.
 	webDenied bool
+	// workflows is the entry's `workflows`.
+	workflows bool
 	// fleet builds the entry under a fleet's sign-in key, as an engine does,
 	// so it has an entry id ([harness.Provider.EntryID]); unset, a drawn one.
 	fleet bool
@@ -124,7 +126,7 @@ func harnessProvider(t *testing.T, m chainMember) *harness.Provider {
 	}
 	provider, err := harness.New(harness.Config{
 		Key: m.key, Harness: m.agent, Model: m.model, StateDir: t.TempDir(),
-		Overrides: overrides, Timeout: time.Minute, Auth: auth, Env: m.env, Plans: plans,
+		Overrides: overrides, Timeout: time.Minute, Auth: auth, Env: m.env, Plans: plans, Workflows: m.workflows,
 	})
 	if err != nil {
 		t.Fatalf("harness.New(%s): %v", m.key, err)
@@ -418,6 +420,35 @@ func TestAnEntrysWebDenialReachesItsExecutor(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// AN ENTRY'S WORKFLOWS REACH ITS EXECUTOR: a run launched on an entry with
+// `workflows: true` is handed to its runner as one that may start its harness's
+// own workflows, and a run on an entry without it is not.
+//
+// Mutation: leave workflows unset in newExecutorRun, or off the launch request,
+// and the entry's run goes out without its workflows.
+func TestAnEntrysWorkflowsReachItsExecutor(t *testing.T) {
+	t.Parallel()
+	for _, on := range []bool{true, false} {
+		t.Run(fmt.Sprintf("workflows %v", on), func(t *testing.T) {
+			t.Parallel()
+			c, seat := chainCompany(t, chainMember{key: "api", agent: "claude-code",
+				model: "anthropic/claude-golden", workflows: on})
+			e, runners := launchRigRunners(t, c, bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
+				Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
+			}))
+			l := launcherOn(e, c, seat, "t1")
+			if _, err := l.LaunchExecutor(t.Context(), launchRequest(l, nil)); err != nil {
+				t.Fatalf("LaunchExecutor: %v", err)
+			}
+			started := runners["claude-code"].Started()
+			if len(started) != 1 || started[0].Workflows != on {
+				t.Fatalf("started %d runs, the first with workflows %v; want one, with workflows %v",
+					len(started), len(started) > 0 && started[0].Workflows, on)
+			}
+		})
 	}
 }
 
@@ -1585,14 +1616,15 @@ func bridgeFor(t *testing.T, opts mcpbridge.Options) *mcpbridge.Bridge {
 const noSeatInbox queue.Attachment = 0
 
 // A SEAT IS TOLD HOW ITS CHAIN'S HARNESSES KEEP ITS MEMORY, from the chain
-// rather than the member a launch picks: which harnesses keep it, once each
-// in chain order; whether another keeps none; and the notes of those that need
-// one, so either member's run is told the truth of its own.
-//
-// Mutation, each red: answer from the first member alone (the mixed chains
-// lose a keeper or their note); drop Unkept (the OpenCode chain is told its
-// memory stays); judge Grok by its runner alone (the chain whose boxes lie
-// under /tmp names it), or pass over the role's TMPDIR.
+// rather than the member a launch picks: which keep it, once each in chain
+// order and in their cells; whether another keeps none; the keepers' notes;
+// and where a vendor keeps its own (Copilot's) for a member whose run is
+// offered it, judged on its model and on its entry's env with the seat's own
+// env and setup steps over it, as the run lays and resolves them. Mutations,
+// each red: answer from the first member alone; drop Unkept or Elsewhere; tell
+// it of a provider entry or model, or judge the entry's env alone; count a
+// reference that resolves to nothing; read a human seat's chain for a person;
+// judge Grok by its runner alone, or pass over the role's TMPDIR.
 func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 	t.Parallel()
 	agyNote := executor.MemoryNotes([]executor.MemoryMember{{Runner: executor.AntigravityCLIName}})
@@ -1603,14 +1635,41 @@ func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 	agyAgain := chainMember{key: "agy2", agent: executor.AntigravityCLIName, model: "gemini-3-flash"}
 	claude := chainMember{key: "cc", agent: "claude-code", model: "opus"}
 	oc := chainMember{key: "oc", agent: executor.OpenCodeName, model: "open-model"}
+	copilotNote := executor.MemoryElsewhere([]string{executor.CopilotName})
+	if copilotNote == "" {
+		t.Fatal("GitHub Copilot CLI's memory row carries no note on who sees and deletes GitHub's copy")
+	}
+	cop := chainMember{key: "cop", agent: executor.CopilotName, model: "gpt-5.2"}
+	byok := chainMember{key: "byok", agent: executor.CopilotName, model: "gpt-4.1",
+		env: map[string]string{"COPILOT_PROVIDER_BASE_URL": "http://127.0.0.1:1/v1", "COPILOT_PROVIDER_API_KEY": "k"}}
+	ownURL := &org.RoleSandbox{Env: map[string]string{"COPILOT_PROVIDER_BASE_URL": "http://127.0.0.1:1/v1"}}
+	stepURL := &org.RoleSandbox{Setup: []org.SandboxSetupStep{{Name: "byok",
+		Env: map[string]string{"COPILOT_PROVIDER_BASE_URL": "${BYOK_URL}"}}}}
+	unsetURL := &org.RoleSandbox{Setup: []org.SandboxSetupStep{{Name: "byok",
+		Env: map[string]string{"COPILOT_PROVIDER_BASE_URL": "${NO_BYOK_URL}"}}}}
 	grok := chainMember{key: "grok", agent: executor.GrokName, model: "grok-code"}
 	for name, tc := range map[string]struct {
 		members []chainMember
+		sandbox *org.RoleSandbox
 		want    prompts.SeatMemory
 		asks    bool
 		home    string
 		tmpdir  string // the role's sandbox TMPDIR
 	}{
+		"copilot on github, the seat's env naming a provider": {members: []chainMember{cop}, sandbox: ownURL,
+			want: prompts.SeatMemory{Unkept: true}},
+		"copilot on github, a seat step naming a provider by a reference that resolves": {members: []chainMember{cop},
+			sandbox: stepURL, want: prompts.SeatMemory{Unkept: true}},
+		"copilot on github, a seat step naming a provider by a reference to nothing": {members: []chainMember{cop},
+			sandbox: unsetURL, want: prompts.SeatMemory{Unkept: true, Elsewhere: copilotNote}},
+		"copilot on a providers file's model": {members: []chainMember{{key: "file", agent: executor.CopilotName,
+			model: "standin/gpt-4.1"}}, want: prompts.SeatMemory{Unkept: true}},
+		"copilot on no model, the seat's env naming a providers file's": {members: []chainMember{{key: "env",
+			agent: executor.CopilotName}}, sandbox: &org.RoleSandbox{Env: map[string]string{"COPILOT_MODEL": "standin/gpt-4.1"}},
+			want: prompts.SeatMemory{Unkept: true}},
+		"copilot on a github model over the seat's env": {members: []chainMember{cop},
+			sandbox: &org.RoleSandbox{Env: map[string]string{"COPILOT_MODEL": "standin/gpt-4.1"}},
+			want:    prompts.SeatMemory{Unkept: true, Elsewhere: copilotNote}},
 		"antigravity alone": {members: []chainMember{agy},
 			want: prompts.SeatMemory{Keepers: []string{"Antigravity CLI"}, Note: agyNote}, asks: true},
 		"antigravity twice": {members: []chainMember{agy, agyAgain},
@@ -1622,6 +1681,13 @@ func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 		"claude code, then opencode": {members: []chainMember{claude, oc},
 			want: prompts.SeatMemory{Keepers: []string{"Claude Code"}, Unkept: true}},
 		"opencode alone": {members: []chainMember{oc}, want: prompts.SeatMemory{Unkept: true}},
+		"copilot alone": {members: []chainMember{cop},
+			want: prompts.SeatMemory{Unkept: true, Elsewhere: copilotNote}},
+		"claude code, then copilot": {members: []chainMember{claude, cop},
+			want: prompts.SeatMemory{Keepers: []string{"Claude Code"}, Unkept: true, Elsewhere: copilotNote}},
+		"copilot on a provider of its own": {members: []chainMember{byok}, want: prompts.SeatMemory{Unkept: true}},
+		"copilot on a provider, then on github": {members: []chainMember{byok, cop},
+			want: prompts.SeatMemory{Unkept: true, Elsewhere: copilotNote}},
 		// A CELL WHOSE BOX HOMES ARE TEMPORARY keeps no Grok memory.
 		"grok in a container's home": {members: []chainMember{grok},
 			want: prompts.SeatMemory{Keepers: []string{"Grok Build"}}},
@@ -1633,6 +1699,7 @@ func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			c, seat := chainCompany(t, tc.members...)
+			seat.Sandbox = tc.sandbox
 			if tc.tmpdir != "" {
 				seat.Sandbox = &org.RoleSandbox{Env: map[string]string{"TMPDIR": tc.tmpdir}}
 			}
@@ -1647,6 +1714,7 @@ func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 					executor.AntigravityCLIName: asks,
 					"claude-code":               sandbox.NewFakeRunner("claude-code"),
 					executor.OpenCodeName:       sandbox.NewFakeRunner(executor.OpenCodeName),
+					executor.CopilotName:        sandbox.NewFakeRunner(executor.CopilotName),
 					executor.GrokName:           sandbox.NewFakeRunner(executor.GrokName),
 				},
 			})
@@ -1654,9 +1722,30 @@ func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 				t.Fatalf("NewManager: %v", err)
 			}
 			c.catalogue = manager
-			l := &agentLauncher{company: c, seat: seat}
+			e := &Engine{environ: config.MapSource{"BYOK_URL": "http://127.0.0.1:1/v1"}}
+			l := &agentLauncher{engine: e, company: c, seat: seat}
 			if got := l.SeatMemory(context.Background()); !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("the seat is told %+v, want %+v", got, tc.want)
+			}
+			// AND A PERSON READING ITS HARNESS MEMORY IS TOLD THE SAME, of
+			// the same members, by the vendor's words for a person, and
+			// nothing of a handle no seat holds or of a human seat, though
+			// it names the same chain.
+			var kept []string
+			if tc.want.Elsewhere != "" {
+				kept = executor.VendorMemoryKept([]string{executor.CopilotName})
+			}
+			human := &org.Role{Name: "Ana", Kind: org.KindHuman, LLM: seat.LLM, Sandbox: seat.Sandbox}
+			c.Org.Roles = append(c.Org.Roles, human)
+			e.epoch.current.Store(c)
+			reads := SeatHarnessMemory{engine: e}
+			if got := reads.VendorKept(seat.Handle()); !reflect.DeepEqual(got, kept) {
+				t.Errorf("a reader of the seat's harness memory is told %q, want %q", got, kept)
+			}
+			for _, handle := range []string{human.Handle(), "nobody"} {
+				if got := reads.VendorKept(handle); got != nil {
+					t.Errorf("a reader of %q's harness memory is told %q, want nothing", handle, got)
+				}
 			}
 			// AND WHETHER IT IS TOLD OF THE CHOICE, which counts only where a
 			// harness of its chain asks.

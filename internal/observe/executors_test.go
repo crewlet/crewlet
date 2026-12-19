@@ -207,3 +207,32 @@ func (s *recordingSink) ReconcileExecutors(records []livestate.ExecutorRecord, a
 	defer s.mu.Unlock()
 	s.calls = append(s.calls, reconcileCall{records, asOf})
 }
+
+// A RUNNING RUN SHOWS ITS QUESTION ONLY WHILE IT WAITS ON A PERSON: put while
+// the run is held, its question and audience ride the entry and it waits; one
+// recorded on its way to a park waits on nobody yet, so nothing of it shows
+// (ADR-0213).
+//
+// Mutation: blank a held run's put question, or show one not yet put.
+func TestARunningRunShowsItsQuestionOnlyOncePut(t *testing.T) {
+	t.Parallel()
+	running := func(turn string, put bool) sandbox.PendingRun {
+		return sandbox.PendingRun{
+			TurnID: turn, Role: "Coder", AgentHandle: "coder", Status: sandbox.StatusRunning, LaunchID: "l-" + turn,
+			Question: "which ceiling?", Audience: "founder", AudienceHandles: []string{"cto"},
+			Hold: &sandbox.RunHold{Launch: "l-" + turn, Put: put},
+		}
+	}
+	records := observe.SandboxRecords([]sandbox.PendingRun{running("tn-put", true), running("tn-asking", false)})
+	byTurn := map[string]livestate.ExecutorEntry{}
+	for _, rec := range records {
+		byTurn[rec.Entry.TurnID] = rec.Entry
+	}
+	if e := byTurn["tn-put"]; e.Status != livestate.ExecutorRunning || !e.QuestionWaits ||
+		e.Question != "which ceiling?" || !slices.Equal(e.AudienceHandles, []string{"cto"}) {
+		t.Errorf("the held run's entry = %+v, want it running with its put question waiting", e)
+	}
+	if e := byTurn["tn-asking"]; e.QuestionWaits || e.Question != "" || e.AudienceHandles != nil {
+		t.Errorf("the run on its way to a park reads %+v, want no question shown", e)
+	}
+}

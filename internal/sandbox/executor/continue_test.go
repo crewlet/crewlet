@@ -648,19 +648,37 @@ func TestABoxsClaudeCodeReleaseCannotChangeUnderItsSession(t *testing.T) {
 	}
 }
 
-// A CLAUDE CODE RUN STARTS WITH ITS WORKFLOWS OFF, over the seat's own value, on
-// a release below the settings pin's floor too, whose environment alone says it.
+// A CLAUDE CODE RUN STARTS WITH ITS WORKFLOWS AS ITS ENTRY SAYS, on a release
+// below the settings pin's floor too, whose environment alone says it: off over
+// the seat's own value, unless the entry turns them on, where the switch is not
+// set at all; a run with no turn cap starts with them off whatever its entry
+// says.
 //
 // Mutation: drop CLAUDE_CODE_DISABLE_WORKFLOWS from claudeSessionLayout's pins,
-// and the seat's value stands.
+// pin it whatever the entry says, or leave it off an uncapped run, and a case
+// goes red.
 func TestAClaudeRunStartsWithItsWorkflowsOff(t *testing.T) {
 	t.Parallel()
 	for _, release := range []string{"2.1.309", "2.1.310"} {
 		runner, box := sessionBox(t, release)
-		runToEnd(t, runner, box, sandbox.RunRequest{Brief: "begin",
-			Env: map[string]string{"CLAUDE_CODE_DISABLE_WORKFLOWS": "0"}})
-		if env := strings.Split(boxFile(t, box, box.Home()+"/env"), "\n"); !slices.Contains(env, "CLAUDE_CODE_DISABLE_WORKFLOWS=1") {
-			t.Errorf("%s: the harness's environment lacks CLAUDE_CODE_DISABLE_WORKFLOWS=1, the seat's own value replaced", release)
+		runToEnd(t, runner, box, sandbox.RunRequest{Brief: "begin", Workflows: true})
+		if env := strings.Split(boxFile(t, box, box.Home()+"/env"), "\n"); !slices.Contains(env,
+			"CLAUDE_CODE_DISABLE_WORKFLOWS=1") {
+			t.Errorf("%s: an uncapped run on an entry with workflows on starts without the switch at 1", release)
+		}
+		for _, on := range []bool{false, true} {
+			runner, box := sessionBox(t, release)
+			req := sandbox.RunRequest{Brief: "begin", Workflows: on, Limits: sandbox.Limits{MaxTurns: 5}}
+			if !on {
+				req.Env = map[string]string{"CLAUDE_CODE_DISABLE_WORKFLOWS": "0"}
+			}
+			runToEnd(t, runner, box, req)
+			env := strings.Split(boxFile(t, box, box.Home()+"/env"), "\n")
+			set := slices.ContainsFunc(env, func(l string) bool { return strings.HasPrefix(l, "CLAUDE_CODE_DISABLE_WORKFLOWS=") })
+			if off := slices.Contains(env, "CLAUDE_CODE_DISABLE_WORKFLOWS=1"); off == on || set == on {
+				t.Errorf("%s, workflows %v: the harness's environment sets the switch %v, to 1 %v; want it 1 "+
+					"over the seat's own off, unset on", release, on, set, off)
+			}
 		}
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/provenance"
+	queuemem "github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 )
@@ -25,8 +26,29 @@ func heldRun(t *testing.T) (*sandbox.CoordStore, string, func(sandbox.HoldReport
 	if err != nil {
 		t.Fatalf("BeginLaunch: %v", err)
 	}
+	manager, err := sandbox.NewManager(sandbox.ManagerOptions{
+		Providers: map[sandbox.Placement]sandbox.Provider{sandbox.Direct: sandbox.NewFakeProvider()},
+		Runners:   map[string]sandbox.Runner{"claude-code": sandbox.NewFakeRunner("claude-code")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := queuemem.New()
+	if err := q.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = q.Stop(context.WithoutCancel(t.Context())) })
+	coordinator, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
+		Fleet:   sandboxtest.Fleet(nil),
+		Answers: testAnswers(), Queue: q, Pending: store, Manager: manager,
+		Resume: nilResumer{}, Audience: nobodyAudience{}, Node: "n1", Pushes: noPushes{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(coordinator.Stop)
 	e := &Engine{id: "n1"}
-	e.sandbox.Store(&sandboxRuntime{pending: store})
+	e.sandbox.Store(&sandboxRuntime{pending: store, coordinator: coordinator})
 	hold := e.runHold("run-1", run.LaunchID, "swe", provenance.NewBoundary())
 	return store, run.LaunchID, func(r sandbox.HoldReport) mcpbridge.HoldWord {
 		t.Helper()
@@ -161,10 +183,15 @@ func TestAnEndSaysWhy(t *testing.T) {
 	}
 }
 
-// A RUN THAT ASKED A PERSON IS ENDED AS ITS AGENT RESTS, whatever it chose, and one
-// that asked as its agent rested hears within a beat, the longest a box goes
-// without a report.
-func TestAQuestionEndsARunHeldOpen(t *testing.T) {
+// A RUN HELD OPEN THAT ASKED A PERSON PUTS THE QUESTION AT ONCE AND HOLDS ON
+// for what still runs, its agent heard from within a beat, the longest a box
+// goes without a report, and within [sandbox.HeldAnswerBeat] once the question
+// is put, so the answer is not left unread; it is ended for the question as its
+// agent rests with nothing running (ADR-0213).
+//
+// Mutations: put nothing until the run parks; end it for the question over
+// running work; hold on with nothing running; wait a whole beat for the answer.
+func TestAQuestionIsPutAndARunHeldOpenHoldsOn(t *testing.T) {
 	t.Parallel()
 	store, job, report := heldRun(t)
 	if _, ok, err := store.StepHold(t.Context(), "run-1", job,
@@ -184,8 +211,21 @@ func TestAQuestionEndsARunHeldOpen(t *testing.T) {
 	if word := report(turn); word.Do != sandbox.HoldWait {
 		t.Errorf("its agent still in a turn, answered %+v, want it left to finish", word)
 	}
-	if word := report(working(0)); word.Do != sandbox.HoldStop || word.Why != sandbox.WhyAsked {
-		t.Errorf("answered %+v, want the run ended for its question", word)
+	if word := report(working(0)); word.Do != sandbox.HoldWait || word.WaitSeconds > int(sandbox.HoldBeat/time.Second) {
+		t.Errorf("with work running answered %+v, want it held and heard from within a beat", word)
+	}
+	if row, _, err := store.Get(t.Context(), "run-1"); err != nil || !row.JobHold().Put || !row.QuestionWaits() {
+		t.Errorf("the question is put: %v (%v), want it put while the run holds", row.JobHold().Put, err)
+	}
+	if word := report(working(0)); word.Do != sandbox.HoldWait ||
+		word.WaitSeconds != int(sandbox.HeldAnswerBeat/time.Second) {
+		t.Errorf("with its question put answered %+v, want it heard from within %v for the answer", word,
+			sandbox.HeldAnswerBeat)
+	}
+	rested := working(0)
+	rested.Work = nil
+	if word := report(rested); word.Do != sandbox.HoldStop || word.Why != sandbox.WhyAsked {
+		t.Errorf("with nothing running answered %+v, want the run ended for its question", word)
 	}
 }
 

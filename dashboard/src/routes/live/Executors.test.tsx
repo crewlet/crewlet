@@ -38,10 +38,11 @@ import {
   BridgeSummary,
   ExecutorScreen,
   MemoryLeftOutSummary,
+  answeredUnderRule,
   doingLine,
 } from "./Executors.tsx";
 import { runTitle, taskTitle } from "./runStatus.tsx";
-import type { ExecutorEntry, ExecutorRow } from "~/protocol/index.ts";
+import type { EventRecord, ExecutorEntry, ExecutorRow } from "~/protocol/index.ts";
 import { notRunningWords } from "./browser/words.ts";
 import { healthFrame } from "~/test/health.ts";
 import { withDerived } from "~/test/org.ts";
@@ -72,6 +73,12 @@ function render(ui: ReactElement) {
 
 function run(extra: Partial<ExecutorRow> = {}): ExecutorRow {
   return {
+    question_waits: false,
+    answer_taken: false,
+    declined_answers: [],
+    answer_ids: [],
+    answered_by: "",
+    answered_at: "",
     turn_id: "turn-1",
     agent_handle: "ada",
     role: "SWE",
@@ -225,7 +232,9 @@ test("a run that made no calls says so", () => {
   // reader opened the page to understand, and a panel that vanished for it
   // read as a page with nothing to show. While the job runs it is "yet".
   const { unmount } = render(
-    <BridgeLog run={run({ status: "awaiting_clarification", bridge_calls: [] })} />,
+    <BridgeLog
+      run={run({ status: "awaiting_clarification", question_waits: true, bridge_calls: [] })}
+    />,
   );
   expect(screen.getByText("Tool calls")).toBeTruthy();
   expect(
@@ -730,6 +739,7 @@ test("a parked run's page answers it by its turn", async () => {
       runs: [
         run({
           status: "awaiting_clarification",
+          question_waits: true,
           launch_id: "q1",
           question: "Which retry ceiling?",
           audience: "requester",
@@ -771,6 +781,7 @@ test("a parked run's question heads the banner and its dialog reads the context 
       runs: [
         run({
           status: "awaiting_clarification",
+          question_waits: true,
           launch_id: "q1",
           question: "Which retry ceiling?",
           question_context:
@@ -820,7 +831,9 @@ test("a parked run's question past the title's cap is clamped, never split", asy
     "The client used three, and the gateway retries twice on its own before either. ".repeat(4);
   mountPage({
     executors: {
-      runs: [run({ status: "awaiting_clarification", launch_id: "q1", question })],
+      runs: [
+        run({ status: "awaiting_clarification", question_waits: true, launch_id: "q1", question }),
+      ],
     },
     turn: { turn_id: "turn-1", events: [] },
   });
@@ -839,6 +852,32 @@ test("a parked run's question past the title's cap is clamped, never split", asy
   expect(within(dialog).getByRole("button", { name: "Show less" })).toBeTruthy();
 });
 
+// A HELD RUN'S QUESTION IS PUT WHILE IT STILL WORKS (ADR-0213): the board
+// offers the answer and still says what the run is doing, its status running
+// throughout, so only the engine's word says a person is waited on.
+//
+// Mutation: read the wait off the status, and no answer is offered; hide
+// Doing now behind any waiting run, and the held run's work disappears.
+test("a held run's put question is answered beside what the run is doing", async () => {
+  mountPage({
+    executors: {
+      runs: [
+        run({
+          status: "running",
+          question_waits: true,
+          launch_id: "q1",
+          question: "Which branch?",
+        }),
+      ],
+    },
+    turn: { turn_id: "turn-1", events: [] },
+  });
+  await settle();
+  const banner = document.querySelector(".run-awaiting") as HTMLElement;
+  expect(within(banner).getByRole("button", { name: "Answer" })).toBeTruthy();
+  expect(screen.getByText("Doing now")).toBeTruthy();
+});
+
 // AN ANSWER NAMES THE QUESTION THE DIALOG DREW. A run that moved on to
 // another question refuses it `stale_version`; the dialog says it changed
 // and, asked again by the refusal, draws the question it asks now.
@@ -848,7 +887,7 @@ test("a parked run's question past the title's cap is clamped, never split", asy
 test("an answer to a question the run moved on from says so and draws the new one", async () => {
   let refused = false;
   const parked = (launch: string, question: string) =>
-    run({ status: "awaiting_clarification", launch_id: launch, question });
+    run({ status: "awaiting_clarification", question_waits: true, launch_id: launch, question });
   mountPage({
     executors: () => ({
       runs: [
@@ -901,6 +940,7 @@ test("a parked run's question opens only what the dashboard built", async () => 
       runs: [
         run({
           status: "awaiting_clarification",
+          question_waits: true,
           question: "Which retry ceiling?",
           question_context:
             "The client used three. See https://evil.example.net/c?q=secret and " +
@@ -1372,6 +1412,7 @@ test("a launch waiting for its node's memory says so", () => {
 function delegatedRun(escalated: boolean): ExecutorRow {
   return run({
     status: "awaiting_clarification",
+    question_waits: true,
     launch_id: "q1",
     question: "Run `systemctl restart api` on web-1?",
     audience_handles: ["jane"],
@@ -1603,7 +1644,14 @@ test("a run's box card names its browser in its reader's words", async () => {
 
   const parked = mountPage({
     executors: {
-      runs: [run({ status: "awaiting_clarification", launch_id: "job-1", browser: "ready" })],
+      runs: [
+        run({
+          status: "awaiting_clarification",
+          question_waits: true,
+          launch_id: "job-1",
+          browser: "ready",
+        }),
+      ],
     },
     turn: { turn_id: "turn-1", events: [] },
     executor_browser: browserAnswer({ outcome: "box_paused" }),
@@ -1650,7 +1698,15 @@ test("the page keeps its browser, dimmed, when the run starts waiting on a perso
     mountPage(
       {
         executors: () => ({
-          runs: [run({ status, launch_id: "job-1", browser: "ready", question: "Which one?" })],
+          runs: [
+            run({
+              status,
+              question_waits: status === "awaiting_clarification",
+              launch_id: "job-1",
+              browser: "ready",
+              question: "Which one?",
+            }),
+          ],
         }),
         turn: { turn_id: "turn-1", events: [] },
         executor_browser: browserAnswer(),
@@ -1884,7 +1940,11 @@ test("status moves that land while the turn's read is out cost one read after it
   let hold = false;
   const held: (() => void)[] = [];
   const page = mountPage({
-    executors: () => ({ runs: [run({ status, launch_id: "job-1" })] }),
+    executors: () => ({
+      runs: [
+        run({ status, question_waits: status === "awaiting_clarification", launch_id: "job-1" }),
+      ],
+    }),
     turn: () => {
       if (!hold) return { turn_id: "turn-1", events: [] };
       const answer = { turn_id: "turn-1", events: [answeredUnder(2)] };
@@ -2012,6 +2072,7 @@ function pushedRun(launch: string, status: string): ExecutorEntry {
     harness: "claude",
     sandbox_id: "box-1",
     status,
+    question_waits: status === "awaiting_clarification" || status === "reseed",
     started_at: "2026-06-15T12:00:00Z",
     question_context: "",
     launch_id: launch,
@@ -2375,4 +2436,19 @@ test("a run's rail names what the take of its memory left out", () => {
   cleanup();
   render(<MemoryLeftOutSummary run={run({ memory_left_out: null })} />);
   expect(screen.queryByText("Memory left out")).toBeNull();
+});
+
+// A QUESTION WITHDRAWN IS NO ANSWER (ADR-0213): the engine's withdrawal at the
+// turn's cap names no delegate, and the newest answer stays the one given.
+// Mutation: read every `executor_answered` as an answer, and a withdrawal
+// newer than a delegate's answer drops its mark.
+test("a withdrawn question is not the newest answer", () => {
+  const answered = (id: string, timestamp: string, payload: Record<string, unknown>): EventRecord =>
+    ({ id, type: "executor_answered", timestamp, payload }) as unknown as EventRecord;
+  expect(
+    answeredUnderRule([
+      answered("a-1", "2026-06-15T12:00:00Z", { outcome: "resumed", delegated_rule: 2 }),
+      answered("a-2", "2026-06-15T12:10:00Z", { outcome: "withdrawn" }),
+    ]),
+  ).toBe(2);
 });

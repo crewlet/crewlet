@@ -229,9 +229,10 @@ type LLMProvider struct {
 
 	// Workflows turns on the harness's own multi-agent workflows, a script that
 	// starts many agents at once, for the runs launched on this entry. OFF UNLESS
-	// SET: one call can spend what many runs do. Refused on every harness
-	// ([LLMProvider.validateWorkflows]).
-	Workflows bool `yaml:"workflows,omitempty" json:"workflows,omitempty" desc:"Turn on the harness's own multi-agent workflows in executor runs on this entry (default off). Refused on every harness: this release supports turning on none's."`
+	// SET: one call can spend what many runs do. Refused on every harness but
+	// claude-code and copilot ([LLMProvider.validateWorkflows]), and with any
+	// seat that can launch on it uncapped ([Company.validateWorkflowCaps]).
+	Workflows bool `yaml:"workflows,omitempty" json:"workflows,omitempty" desc:"Turn on the harness's own multi-agent workflows in executor runs on this entry (default off). claude-code and copilot only: refused on every other harness, and on a seat that can launch on it with no turn cap."`
 
 	// RunIn is WHERE a run launched on this entry happens, naming a cell of
 	// providers.sandbox. Empty takes the catalogue's default.
@@ -841,18 +842,26 @@ func (l *LLMProvider) validateEffort(path Path) error {
 	return p.err()
 }
 
+// workflowsHeld is the harnesses whose multi-agent workflows this build turns on
+// for an entry that asks: a run of each is shown to charge their agents, count
+// them toward its turn cap, end them with itself and wait for them (Claude Code
+// on 2.1.310, 2.1.322 and 2.1.330, the evidence at internal/sandbox/executor's
+// claudeWorkflowTools; Copilot on 1.0.114, at its copilotWorkflowTools; each
+// measured through the runner's own launch).
+var workflowsHeld = []Harness{HarnessClaudeCode, HarnessCopilot}
+
 // workflowsUnheld is the harnesses with multi-agent workflows of their own this
 // build turns on for no run: one is admitted once a run is shown to charge its
 // agents, hold them to its turn cap and wait for them.
-var workflowsUnheld = []Harness{HarnessClaudeCode, HarnessAntigravityCLI, HarnessCopilot, HarnessGrok,
-	HarnessMuseCode, HarnessKimiCode}
+var workflowsUnheld = []Harness{HarnessAntigravityCLI, HarnessGrok, HarnessMuseCode, HarnessKimiCode}
 
 // validateWorkflows refuses an entry that turns on workflows its harness has not,
-// or ones this build does not turn on ([workflowsUnheld]). ADMISSION, like
-// validateEffort: a newer peer may turn them on, and this build runs the entry
-// as if the field were not set.
+// or ones this build does not turn on ([workflowsUnheld]), and admits those it
+// does ([workflowsHeld]). ADMISSION, like validateEffort: a newer peer may turn
+// them on, and this build runs the entry as if the field were not set.
 func (l *LLMProvider) validateWorkflows(path Path) error {
-	if !l.Workflows || (l.Harness != "" && !l.Harness.Valid()) {
+	if !l.Workflows || (l.Harness != "" && !l.Harness.Valid()) ||
+		slices.Contains(workflowsHeld, Harness(l.HarnessName())) {
 		return nil
 	}
 	why := "has no multi-agent workflows of its own"
@@ -861,6 +870,38 @@ func (l *LLMProvider) validateWorkflows(path Path) error {
 	}
 	var p problems
 	p.add(at(path, "workflows"), ErrConflict, "the %s harness %s. Remove the field", l.HarnessName(), why)
+	return p.err()
+}
+
+// uncappedWorkflowsSaid is [Company.validateWorkflowCaps]'s refusal in a
+// person's words.
+const uncappedWorkflowsSaid = "This agent's model can start many agents at once, and nothing would " +
+	"limit how much they spend. Give the agent a turn limit, or turn the model's workflows off."
+
+// validateWorkflowCaps refuses an agent seat whose executor can launch on an
+// entry that turns its harness's workflows on while the seat's runs are
+// uncapped ([Company.RoundCap]). The engine's count of the turn cap is the only
+// bound on a workflow's agents (`--max-turns` holds none of them), and an
+// executor run is charged only as it is collected, so with no cap one run's
+// agents spend without bound until it ends. ADMISSION, as validateWorkflows is.
+func (c *Company) validateWorkflowCaps() error {
+	var p problems
+	for seat := range c.executorSeats() {
+		if c.RoundCap(seat.role) > 0 {
+			continue
+		}
+		for _, key := range c.runners(seat.chain) {
+			if c.Providers.LLM[key].Workflows {
+				p.addSaying(at(seat.path, "sandbox.max_turns"), ErrConflict, uncappedWorkflowsSaid,
+					"the seat's executor can launch on providers.llm.%s, which turns its harness's workflows "+
+						"on (workflows: true), and its runs are uncapped: the turn cap is all that holds a "+
+						"workflow's agents, and a run is charged only once it ends. Set sandbox.max_turns on the "+
+						"seat or providers.sandbox.default_max_turns above 0, or remove workflows from the entry",
+					key)
+				break
+			}
+		}
+	}
 	return p.err()
 }
 

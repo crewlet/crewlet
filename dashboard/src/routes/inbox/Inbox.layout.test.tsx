@@ -262,6 +262,7 @@ function heldRun() {
     launch_id: "q9",
     agent_handle: "sre",
     status: "awaiting_clarification",
+    question_waits: true,
     question: heldWords.long.question,
     question_context: heldWords.long.context,
     decision: {
