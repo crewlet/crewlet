@@ -38,10 +38,11 @@ import {
   BridgeSummary,
   ExecutorScreen,
   MemoryLeftOutSummary,
+  answeredUnderRule,
   doingLine,
 } from "./Executors.tsx";
 import { runTitle, taskTitle } from "./runStatus.tsx";
-import type { ExecutorEntry, ExecutorRow } from "~/protocol/index.ts";
+import type { EventRecord, ExecutorEntry, ExecutorRow } from "~/protocol/index.ts";
 import { notRunningWords } from "./browser/words.ts";
 import { healthFrame } from "~/test/health.ts";
 import { withDerived } from "~/test/org.ts";
@@ -2431,4 +2432,19 @@ test("a run's rail names what the take of its memory left out", () => {
   cleanup();
   render(<MemoryLeftOutSummary run={run({ memory_left_out: null })} />);
   expect(screen.queryByText("Memory left out")).toBeNull();
+});
+
+// A QUESTION WITHDRAWN IS NO ANSWER (ADR-0213): the engine's withdrawal at the
+// turn's cap names no delegate, and the newest answer stays the one given.
+// Mutation: read every `executor_answered` as an answer, and a withdrawal
+// newer than a delegate's answer drops its mark.
+test("a withdrawn question is not the newest answer", () => {
+  const answered = (id: string, timestamp: string, payload: Record<string, unknown>): EventRecord =>
+    ({ id, type: "executor_answered", timestamp, payload }) as unknown as EventRecord;
+  expect(
+    answeredUnderRule([
+      answered("a-1", "2026-06-15T12:00:00Z", { outcome: "resumed", delegated_rule: 2 }),
+      answered("a-2", "2026-06-15T12:10:00Z", { outcome: "withdrawn" }),
+    ]),
+  ).toBe(2);
 });

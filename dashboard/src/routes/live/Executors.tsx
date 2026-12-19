@@ -118,6 +118,7 @@ import type { ArgumentsUnknown } from "~/contract/calls.ts";
 import type {
   BridgeCall,
   EventRecord,
+  ExecutorAnswerPayload,
   ExecutorEnding,
   ExecutorRow,
   ExecutorStatus,
@@ -1144,7 +1145,11 @@ export function ExecutorScreen({ turnId }: { turnId: string }) {
  */
 export function answeredUnderRule(events: readonly EventRecord[] | undefined): number | null {
   const answered = (events ?? [])
-    .filter((e) => e.type === "executor_answered")
+    .filter(
+      (e) =>
+        e.type === "executor_answered" &&
+        (e.payload as ExecutorAnswerPayload | undefined)?.outcome !== "withdrawn",
+    )
     .sort((a, b) => tsKey(b.timestamp) - tsKey(a.timestamp))[0];
   return answered ? delegatedRuleOf(answered) : null;
 }

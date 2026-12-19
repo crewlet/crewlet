@@ -300,6 +300,9 @@ export interface EventRecord {
  */
 export interface ExecutorAnswerPayload {
   delegated_rule?: number;
+  /** What the answer became; `withdrawn` is no answer, but a question the
+   *  engine withdrew as it ended its run at the turn's cap (ADR-0213). */
+  outcome?: string;
 }
 
 export interface EventsPage {
