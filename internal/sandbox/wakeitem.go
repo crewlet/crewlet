@@ -116,7 +116,7 @@ type WakeFiling struct {
 
 // ErrWakeClosed is a wake a run's record takes no more of for the job it names:
 // the record is gone, its ending is decided, or it names another job or a
-// status whose harness takes no notes ([ItemStatuses]). The wake is left to a
+// status whose harness takes no notes ([PendingRun.TakesItems]). The wake is left to a
 // turn of its own.
 var ErrWakeClosed = errors.New("sandbox: the run takes no wake for that job now")
 
@@ -131,7 +131,7 @@ var ErrWakeTooLarge = errors.New("sandbox: a wake is sealed past what one wake i
 
 // FileWake files a wake for a run's job. See the contract on [PendingStore].
 //
-// ONE LIVE WRITE, pinned to the job and [ItemStatuses]: the wake joins the
+// ONE LIVE WRITE, pinned to the job and [PendingRun.TakesItems]: the wake joins the
 // job's newest wake item while that waits served to nobody ([joinable]), else
 // it opens one, within [MaxJobWakes] for the job and [MaxTurnWakes] for the
 // turn. NO FENCE, as a note's filing takes none ([CoordStore.FileNote]).
@@ -155,7 +155,7 @@ func (s *CoordStore) FileWake(ctx context.Context, turnID string, filing WakeFil
 	)
 	_, won, found, err := s.writeFound(ctx, turnID, true, Fence{}, func(run *PendingRun) bool {
 		item, closed, spent, others = RunNote{}, false, false, false
-		if run.LaunchID != filing.Launch || !slices.Contains(ItemStatuses, run.Status) {
+		if run.LaunchID != filing.Launch || !run.TakesItems() {
 			closed = true
 			return false
 		}

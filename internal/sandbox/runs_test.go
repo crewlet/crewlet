@@ -454,3 +454,27 @@ func TestARunIsCarriedAsWhateverHandedItOnPinIncluded(t *testing.T) {
 		}
 	}
 }
+
+// A RUN IN ITS HARNESS'S PASSES IS FINISHING, never running: it takes no
+// message, and a refusal that called it working would send the caller back to
+// it. Its turn resumed over it is working, whatever its box still runs.
+//
+// Mutation: read a running row whose job started its passes as running.
+func TestARunInItsHarnesssPassesIsFinishing(t *testing.T) {
+	t.Parallel()
+	passes := &sandbox.RunPasses{Launch: "job-1"}
+	for _, tc := range []struct {
+		run  sandbox.PendingRun
+		want sandbox.RunStage
+	}{
+		{sandbox.PendingRun{Status: sandbox.StatusRunning, LaunchID: "job-1", Passes: passes}, sandbox.StageFinishing},
+		{sandbox.PendingRun{Status: sandbox.StatusFinishing, LaunchID: "job-1", Passes: passes}, sandbox.StageFinishing},
+		{sandbox.PendingRun{Status: sandbox.StatusResumed, LaunchID: "job-1", Passes: passes}, sandbox.StageRunning},
+		{sandbox.PendingRun{Status: sandbox.StatusRunning, LaunchID: "job-2", Passes: passes}, sandbox.StageRunning},
+	} {
+		if got := sandbox.StageOf(tc.run); got != tc.want || !got.Valid() {
+			t.Errorf("a %s run of %s with %s's passes is %q, want %q", tc.run.Status, tc.run.LaunchID,
+				passes.Launch, got, tc.want)
+		}
+	}
+}

@@ -143,12 +143,22 @@ type capWatch struct {
 	most RequestCount
 }
 
-// watchable reports whether run is one the watch counts: a running job of this
-// node's with a turn cap, its end decided by nothing yet and its resume held
-// back by nothing on fleet, the pass's one reading.
+// watchable reports whether run is one the watch counts: a job of this node's
+// with a turn cap, running with its end decided by nothing yet and its resume
+// held back by nothing on fleet, the pass's one reading, or in its harness's
+// passes after the turn with no verdict on them yet, whatever its turn did
+// since. THE CAP HOLDS THE PASSES TOO: their requests are the job's, and a
+// marker its agent wrote must not take a working job out of the watch
+// (ADR-0214).
 func (w *Waiter) watchable(run PendingRun, fleet fleettime.Clock) bool {
-	return w.drivesRun(run) && run.Status == StatusRunning && run.SandboxID != "" && run.Ending == nil &&
-		run.Launch.TurnCap > 0 && !run.Launch.beingEnded() && !run.Held(fleet)
+	if !w.drivesRun(run) || run.SandboxID == "" || run.Launch.TurnCap <= 0 {
+		return false
+	}
+	if p := run.JobPasses(); p != nil {
+		return !p.Collected && p.Over == "" &&
+			(run.Status == StatusRunning || run.Status == StatusResumed || run.Status == StatusFinishing)
+	}
+	return run.Status == StatusRunning && run.Ending == nil && !run.Launch.beingEnded() && !run.Held(fleet)
 }
 
 // listing begins a listing of the runs and answers its number, which
@@ -356,7 +366,45 @@ func (w *Waiter) countOne(ctx, taskCtx context.Context, manager *Manager, c *cap
 	if !count.PastCap(run.Launch.TurnCap) {
 		return false
 	}
+	// THE ROW AS IT STANDS decides how: a job found in its passes since its
+	// listing has them cut, its turn's answer read already or due.
+	row, cancel := w.rowContext(taskCtx)
+	current, found, err := w.pending.Get(row, run.TurnID)
+	cancel()
+	switch {
+	case err != nil:
+		log.DebugContext(ctx, "sandbox_cap_watch_unread", "turn_id", run.TurnID, "error", err.Error())
+		return false
+	case !found || current.LaunchID != run.LaunchID:
+		return false
+	case current.JobPasses() != nil:
+		return w.cutAtTurnCap(ctx, taskCtx, current, count)
+	}
 	return w.endAtTurnCap(ctx, taskCtx, run, listed, count)
+}
+
+// passesPastTurnCap is the engine's sentence for passes cut at the turn's cap.
+const passesPastTurnCap = "past the turn's cap"
+
+// cutAtTurnCap ends run's job's passes at its turn cap, cut
+// ([PendingStore.EndPasses]): THE ROW'S VERDICT, which their poll announces
+// ([Waiter.pollPasses]) and their collection reads, ending the job. A verdict
+// that does not land is asked for again by the next tick.
+func (w *Waiter) cutAtTurnCap(ctx, taskCtx context.Context, run PendingRun, count RequestCount) bool {
+	row, cancel := w.rowContext(taskCtx)
+	won, err := w.pending.EndPasses(row, run.TurnID, run.LaunchID, PassCut, passesPastTurnCap)
+	cancel()
+	if err != nil {
+		log.WarnContext(ctx, "sandbox_passes_end_unrecorded", "turn_id", run.TurnID,
+			"launch_id", run.LaunchID, "over", string(PassCut), "error", err.Error())
+		return false
+	}
+	w.unwatch(run)
+	if won {
+		log.InfoContext(ctx, "sandbox_passes_past_turn_cap", "turn_id", run.TurnID, "launch_id", run.LaunchID,
+			"agent", run.AgentHandle, "turn_cap", run.Launch.TurnCap, "requests", count.Requests)
+	}
+	return won
 }
 
 // endAtTurnCap records on run's job's record that its stream showed it past its

@@ -224,6 +224,65 @@ func TestAnExecutorIsTrackedThenDropped(t *testing.T) {
 	}
 }
 
+// A RUN WHOSE TURN ENDED WHILE ITS HARNESS RUNS ITS PASSES STAYS, FINISHING,
+// UNTIL THEIR END IS ANNOUNCED (ADR-0214): the turn's end says so, and only the
+// passes' end, for the launch held, drops it; a repeat of either moves nothing.
+//
+// Mutation: drop the turn's end's finishing case, and the run leaves the panel
+// while its box still works.
+func TestAFinishingRunStaysUntilItsPassesEnd(t *testing.T) {
+	t.Parallel()
+	s := sandboxState(t)
+	launched := sandboxPayload("tn-1")
+	launched["launch_id"] = "l-1"
+	s.Apply(env("executor_launched", launched))
+
+	s.Apply(env("executor_finished", map[string]any{"turn_id": "tn-1", "launch_id": "l-1", "finishing": true}))
+	runs := s.ActiveExecutors()
+	if len(runs) != 1 || runs[0].Status != livestate.ExecutorFinishing {
+		t.Fatalf("runs = %+v after the turn's end, want the run finishing", runs)
+	}
+	s.Apply(env("executor_passes_over", map[string]any{"turn_id": "tn-1", "launch_id": "l-2"}))
+	if runs := s.ActiveExecutors(); len(runs) != 1 {
+		t.Fatalf("runs = %+v after another launch's passes ended, want the run still finishing", runs)
+	}
+	s.Apply(env("executor_passes_over", map[string]any{"turn_id": "tn-1", "launch_id": "l-1"}))
+	if runs := s.ActiveExecutors(); len(runs) != 0 {
+		t.Fatalf("runs = %+v after its passes ended, want none", runs)
+	}
+	s.Apply(env("executor_finished", map[string]any{"turn_id": "tn-1", "launch_id": "l-1", "finishing": true}))
+	if runs := s.ActiveExecutors(); len(runs) != 0 {
+		t.Fatalf("runs = %+v after a repeat of the turn's end, want none", runs)
+	}
+}
+
+// A FINISHING RUN LEAVES WITH ITS LAUNCH RECORD (ADR-0214), published as its
+// passes are collected, where their end's announcement never came; a running
+// run, or another launch's record, leaves it be.
+//
+// Mutation: drop any run on a launch record, or keep a finishing one, and it
+// goes red.
+func TestAFinishingRunLeavesWithItsLaunchRecord(t *testing.T) {
+	t.Parallel()
+	s := sandboxState(t)
+	launched := sandboxPayload("tn-1")
+	launched["launch_id"] = "l-1"
+	s.Apply(env("executor_launched", launched))
+	s.Apply(env("executor_collected", map[string]any{"turn_id": "tn-1", "launch_id": "l-1"}))
+	if runs := s.ActiveExecutors(); len(runs) != 1 {
+		t.Fatalf("runs = %+v after a running run's launch record, want it still running", runs)
+	}
+	s.Apply(env("executor_finished", map[string]any{"turn_id": "tn-1", "launch_id": "l-1", "finishing": true}))
+	s.Apply(env("executor_collected", map[string]any{"turn_id": "tn-1", "launch_id": "l-0"}))
+	if runs := s.ActiveExecutors(); len(runs) != 1 {
+		t.Fatalf("runs = %+v after another launch's record, want the run still finishing", runs)
+	}
+	s.Apply(env("executor_collected", map[string]any{"turn_id": "tn-1", "launch_id": "l-1"}))
+	if runs := s.ActiveExecutors(); len(runs) != 0 {
+		t.Fatalf("runs = %+v after its launch record, want none", runs)
+	}
+}
+
 func TestAClarificationFlipsARunToAwaitingAPerson(t *testing.T) {
 	t.Parallel()
 	s := sandboxState(t)

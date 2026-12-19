@@ -45,11 +45,15 @@ const (
 	StageWaiting RunStage = "waiting_for_run"
 	// StageAnswered is a run whose question is answered and whose resume waits.
 	StageAnswered RunStage = "answered"
+	// StageFinishing is a run whose harness runs its own passes after its turn
+	// ([RunPasses]): it takes no message, and its turn's answer is collected
+	// or on its way.
+	StageFinishing RunStage = "finishing"
 )
 
 // RunStages is the closed set.
 var RunStages = []RunStage{StageLaunching, StageRunning, StageParkedQuestion, StageParkedHeldCall,
-	StageWaiting, StageAnswered}
+	StageWaiting, StageAnswered, StageFinishing}
 
 // Valid reports whether s is one of [RunStages].
 func (s RunStage) Valid() bool { return slices.Contains(RunStages, s) }
@@ -59,8 +63,16 @@ func StageOf(run PendingRun) RunStage {
 	switch run.Status {
 	case StatusLaunching:
 		return StageLaunching
-	case StatusRunning, StatusResumed:
+	case StatusRunning:
+		if run.JobPasses() != nil {
+			return StageFinishing
+		}
 		return StageRunning
+	case StatusResumed:
+		// THE TURN IS WORKING, whatever its box still runs.
+		return StageRunning
+	case StatusFinishing:
+		return StageFinishing
 	case StatusAnswered:
 		if run.WaitsOnOwnCalls() {
 			return StageRunning
@@ -242,13 +254,14 @@ func WaitCycle(run, target string, lookup func(turn string) (PendingRun, bool)) 
 // CountRunSend counts delta messages job sent other runs on turnID's record,
 // within [MaxJobRunSends]. See the contract on [PendingStore].
 //
-// ONE LIVE WRITE, pinned to the job and [ItemStatuses]: a count for an older
-// job is the job's own no longer, so the job it names starts at none.
+// THE SENDER'S OWN GATE, in ONE LIVE WRITE pinned to the job and
+// [PendingRun.TakesItems]: a count for an older job is the job's own no longer,
+// so the job it names starts at none; a job in its passes sends no more.
 func (s *CoordStore) CountRunSend(ctx context.Context, turnID, job string, delta int) error {
 	var closed, spent bool
 	_, won, found, err := s.writeFound(ctx, turnID, true, Fence{}, func(run *PendingRun) bool {
 		closed, spent = false, false
-		if job == "" || run.LaunchID != job || !slices.Contains(ItemStatuses, run.Status) {
+		if job == "" || run.LaunchID != job || !run.TakesItems() {
 			closed = true
 			return false
 		}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/events/types"
 )
@@ -261,5 +262,37 @@ func TestARunItsWatchEndedIsCollectedAsPastItsTurnCap(t *testing.T) {
 					calls[0].Run.Question)
 			}
 		})
+	}
+}
+
+// A JOB IN ITS PASSES AFTER THE TURN IS HELD TO ITS TURN CAP (ADR-0214): what
+// they make counts on the job's stream, and past the cap the watch cuts them as
+// the row's verdict, leaving the turn's answer its own. A marker its agent
+// wrote while still at work so takes the job out of nothing.
+//
+// Mutation: leave a job in its passes out of the watch, or end it at the cap as
+// a working job, and it goes red.
+func TestAJobInItsPassesIsHeldToItsTurnCap(t *testing.T) {
+	t.Parallel()
+	rig := newWaiterRig(t)
+	rig.launchCapped("t1", 3)
+	state := JobFinishing
+	rig.polls(&state)
+	rig.runner.PassCeiling = time.Hour
+	rig.runner.Finishes(PassMark{Passes: []HarnessPass{PassMemory}, Bound: time.Hour})
+	if fired := rig.tick(); fired != 1 || rig.get("t1").JobPasses() == nil {
+		t.Fatalf("the premise: the poll fired %d and recorded %+v, want the passes recorded",
+			fired, rig.get("t1").Passes)
+	}
+	rig.tick() // A LISTING OF THE JOB IN ITS PASSES, which the watch takes as it stands.
+	rig.runner.Show(RequestCount{Requests: 50})
+	if fired := rig.waiter.WatchTick(t.Context()); fired != 1 || len(rig.runner.Counted()) != 1 {
+		t.Fatalf("the watch read %d counts and ended %d, want the job's passes read and cut",
+			len(rig.runner.Counted()), fired)
+	}
+	row := rig.get("t1")
+	if p := row.JobPasses(); p == nil || p.Over != PassCut || p.Why != passesPastTurnCap || row.Launch.EndedAtTurnCap {
+		t.Fatalf("the job reads passes %+v, ended at its cap %v; want the passes cut and the turn's answer its own",
+			row.Passes, row.Launch.EndedAtTurnCap)
 	}
 }

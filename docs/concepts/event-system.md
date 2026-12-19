@@ -591,6 +591,13 @@ executor_answered       # what an answer to a parked run's question became
                            # route travels as an inbox wake
                            # (executor_answer_given), which is not stored and
                            # is never a turn
+executor_passes_over    # a job's harness's own passes after its turn ended
+                           # (over: done | cut | crashed | stopped | lost),
+                           # stored once; its copies on the seat's control
+                           # topic carry on the ending that waits for them
+                           # (ADR-0214). A run's wait_for_run or own calls
+                           # carried on travel as executor_wait_over, a
+                           # control-topic wake that is never stored
 scheduled_task_fired
 scheduled_fire_superseded  # a fire that waited in its seat's inbox and was
                            # not run, because a later fire of the same
@@ -853,7 +860,11 @@ executor_collected         # one LAUNCH of an executor's run, as its
                            # reaching its main agent, but one the
                            # main agent stopped itself (`cut`), or
                            # whose records could not say (`unknown`):
-                           # its answer is not the whole of its work
+                           # its answer is not the whole of its work.
+                           # `passes` is how each of its harness's own
+                           # passes after the turn ended, as its box
+                           # recorded them, and `passes_unread` why that
+                           # record could not be read (ADR-0214)
 auxiliary_spend            # what auxiliary calls cost for one key —
                            # stage (turn, background, operator),
                            # purpose, seat or person, turn, model, provider

@@ -404,3 +404,39 @@ func TestASecondTurnNeverStartsInAWaitingRunsConversation(t *testing.T) {
 		t.Fatalf("the run's record holds wakes %v, want the follow-up handed back at its resume", got)
 	}
 }
+
+// A SECOND TURN NEVER STARTS IN A FINISHING RUN'S CONVERSATION (ADR-0214). Its
+// turn over while its harness runs its own passes in the box the
+// conversation's next turn would take, run-1 holds no slot and keeps its keys:
+// its requester's follow-up waits aside, its writer told the run is wrapping
+// up, and no turn starts on it.
+//
+// Mutation: drop the finishing status from keepsKeys, and a turn starts on the
+// follow-up; drop the finishing case from setAside, and its writer is told the
+// run waits on another.
+func TestASecondTurnNeverStartsInAFinishingRunsConversation(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	r, coordinator := besideRig(t)
+	ran := subscribeBeside(t, r)
+	if err := r.store.SetStatus(ctx, "run-1", sandbox.StatusFinishing, sandbox.Fence{}); err != nil {
+		t.Fatalf("SetStatus: %v", err)
+	}
+	if err := coordinator.OnStarted(ctx, types.ExecutorLaunched{AgentHandle: "swe", TurnID: "run-1"}); err != nil {
+		t.Fatalf("OnStarted: %v", err)
+	}
+	if count := coordinator.SeatCount("swe"); count.Holding != 0 || count.Waiting != 1 {
+		t.Fatalf("the seat counts %+v, want run-1 finishing, waiting and holding no slot", count)
+	}
+
+	followUp := r.post(t, "lead", "chat:C1", "use staging, not production", 7)
+	if got := ran(); len(got) != 0 {
+		t.Fatalf("turns ran on %v in the finishing run's conversation", got)
+	}
+	r.e.waitsTold.mu.Lock()
+	why := r.e.waitsTold.told["swe\x00"+followUp.ID.String()]
+	r.e.waitsTold.mu.Unlock()
+	if why != asideFinishingLine {
+		t.Errorf("the follow-up's writer was told %q, want %q", why, asideFinishingLine)
+	}
+}

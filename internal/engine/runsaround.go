@@ -356,7 +356,7 @@ func (d *runsDesk) aroundOf(caller, run sandbox.PendingRun) prompts.RunAround {
 // notes here.
 func (d *runsDesk) takesMessages(run sandbox.PendingRun) bool {
 	rt := d.engine.sandbox.Load()
-	return rt != nil && run.Ending == nil && slices.Contains(sandbox.ItemStatuses, run.Status) &&
+	return rt != nil && run.Ending == nil && run.TakesItems() &&
 		rt.coordinator.ReadsNotes(run.Harness)
 }
 
@@ -460,11 +460,11 @@ func (d *runsDesk) messageRefusal(ctx context.Context, caller, run sandbox.Pendi
 	case run.AgentHandle != caller.AgentHandle && !d.reaches(ctx, caller.AgentHandle, run.AgentHandle):
 		return d.refuse(ctx, runToolMessage, caller.TurnID, run.TurnID, builtin.RunRefusedUnreachable,
 			unreachableSaid(run))
-	case run.Ending == nil && run.WaitsOnOwnCalls() && !slices.Contains(sandbox.ItemStatuses, run.Status):
+	case run.Ending == nil && run.WaitsOnOwnCalls() && !run.TakesItems():
 		return d.refuse(ctx, runToolMessage, caller.TurnID, run.TurnID, builtin.RunRefusedNotWorking,
 			"Run "+run.TurnID+" is between its steps, carried on at once from a call of its own, and a message "+
 				"reaches a run only while it works. Send it again in a moment.")
-	case run.Ending != nil || !slices.Contains(sandbox.ItemStatuses, run.Status):
+	case run.Ending != nil || !run.TakesItems():
 		return d.refuse(ctx, runToolMessage, caller.TurnID, run.TurnID, builtin.RunRefusedNotWorking,
 			"Run "+run.TurnID+" is "+strings.ReplaceAll(string(sandbox.StageOf(run)), "_", " ")+", not working "+
 				"now, and a message reaches a run only while it works. Leave it to its requester, or wait for it "+

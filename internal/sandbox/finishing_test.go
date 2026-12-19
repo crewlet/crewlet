@@ -1,0 +1,617 @@
+package sandbox
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
+)
+
+// inItsPasses launches t1 on rig and has its job's harness found in its passes
+// after the turn, as the launching node's poll records them, and counts it.
+func inItsPasses(t *testing.T, rig *coordRig) PendingRun {
+	t.Helper()
+	launched := rig.launch("t1")
+	rig.coordinator.countRun("swe", StatusRunning)
+	if _, won, err := rig.pending.MarkFinishing(t.Context(), "t1", launched.LaunchID,
+		[]HarnessPass{PassMemory}, time.Hour); err != nil || !won {
+		t.Fatalf("MarkFinishing = %v, %v", won, err)
+	}
+	return rig.get("t1")
+}
+
+// answeredAndFinishing has t1's turn answered while its passes run and its turn
+// end, as a resumed frame does: the run then waits for them in finishing.
+func answeredAndFinishing(t *testing.T, rig *coordRig, answer Result) PendingRun {
+	t.Helper()
+	run := inItsPasses(t, rig)
+	rig.runner.Finish(answer)
+	if err := rig.complete("t1"); err != nil {
+		t.Fatalf("the answer's completion: %v", err)
+	}
+	if got := rig.get("t1"); got.Status != StatusFinishing || got.Ending == nil {
+		t.Fatalf("the run reads %s (ending %+v) after its turn ended, want it finishing", got.Status, got.Ending)
+	}
+	return run
+}
+
+// passesOver records how t1's passes ended, as the waiter does, queues what the
+// box reads then, and hands the holder their end's announcement.
+func passesOver(t *testing.T, rig *coordRig, run PendingRun, over PassOutcome, why string, box Result) {
+	t.Helper()
+	ctx := t.Context()
+	if won, err := rig.pending.EndPasses(ctx, "t1", run.LaunchID, over, why); err != nil || !won {
+		t.Fatalf("EndPasses = %v, %v", won, err)
+	}
+	rig.runner.Finish(box)
+	if err := rig.coordinator.OnPassesOver(ctx, types.ExecutorPassesOver{Agent: run.AgentID,
+		AgentHandle: run.AgentHandle, TurnID: "t1", LaunchID: run.LaunchID, Over: string(over)}, nil); err != nil {
+		t.Fatalf("OnPassesOver: %v", err)
+	}
+}
+
+// AN ENDING WAITS IN FINISHING FOR ITS PASSES, AND GOES ON AT THEIR END
+// (ADR-0214). The turn resumes on its answer while the harness runs its passes;
+// its end moves the run to finishing, holding no slot and keeping its keys,
+// with nothing of the launch published yet; their end's announcement collects
+// them and the ending deletes the record, giving the keys back.
+//
+// Mutation: drop the passes step from finishEnding, and the record goes while
+// the box still works; leave finishing out of OnPassesOver, and it never goes.
+func TestAnEndingWaitsInFinishingForItsPassesAndGoesOnAtTheirEnd(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	rig := newCoordRig(t)
+	run := answeredAndFinishing(t, rig, Result{Success: true, Text: "fixed it", InputTokens: 100, OutputTokens: 10})
+	if got := len(rig.resumer.calls()); got != 1 {
+		t.Fatalf("the turn resumed %d times on its answer, want once", got)
+	}
+	if count := rig.coordinator.SeatCount("swe"); count.Holding != 0 || count.Waiting != 1 {
+		t.Fatalf("the seat counts %+v, want the finishing run waiting and no slot held", count)
+	}
+	if busy, err := rig.coordinator.KeyBusy(ctx, "swe", run.ConversationKey); err != nil || !busy {
+		t.Fatalf("the finishing run's conversation is busy %v (%v), want held", busy, err)
+	}
+	if recs := rig.collected(); len(recs) != 0 {
+		t.Fatalf("published %+v while the passes run, want nothing until their end", recs)
+	}
+
+	passesOver(t, rig, run, PassDone, "", Result{Success: true, Text: "fixed it", InputTokens: 150, OutputTokens: 20})
+	if _, found, err := rig.pending.Get(ctx, "t1"); err != nil || found {
+		t.Fatalf("the run's record is found %v (%v) after its passes were collected, want it gone", found, err)
+	}
+	if count := rig.coordinator.SeatCount("swe"); count.Waiting != 0 || count.Holding != 0 {
+		t.Fatalf("the seat counts %+v once the run is over, want nothing", count)
+	}
+}
+
+// THE COLLECTION AT OVER CHARGES ONLY PAST THE ANSWER, AND PUBLISHES THE LAUNCH
+// ONCE WITH THE WHOLE JOB'S SPEND (ADR-0214). The answer's read charges what it
+// found and records it on the claimed row before the turn resumes; the read of
+// the whole box charges the rest, never the answer's share again.
+//
+// Mutation: charge the passes' read in full (no mark), and the answer's tokens
+// count twice; publish at the answer's read, and two records go out.
+func TestTheCollectionAtOverChargesOnlyPastTheAnswer(t *testing.T) {
+	t.Parallel()
+	rig := newCoordRig(t)
+	run := answeredAndFinishing(t, rig, Result{Success: true, Text: "fixed it", InputTokens: 100, OutputTokens: 10})
+	if got := rig.accountant.total(); got != 110 {
+		t.Fatalf("the answer's read charged %d, want its 110", got)
+	}
+	if got := rig.get("t1"); got.Charge.Company != 110 || got.JobPasses().Answer == nil ||
+		got.JobPasses().Answer.InputTokens != 100 {
+		t.Fatalf("the row records %+v charged and %+v read, want the answer's read on it", got.Charge,
+			got.JobPasses().Answer)
+	}
+
+	passesOver(t, rig, run, PassDone, "", Result{Success: true, Text: "fixed it", InputTokens: 150, OutputTokens: 20})
+	if got := rig.accountant.total(); got != 170 {
+		t.Fatalf("the job's charges came to %d, want its 170 tokens counted once", got)
+	}
+	recs := rig.collected()
+	if len(recs) != 1 || recs[0].LaunchID != run.LaunchID || recs[0].TotalTokens != 170 {
+		t.Fatalf("published %+v, want one record of the launch with its whole 170 tokens", recs)
+	}
+}
+
+// PASSES LOST WITH THEIR HOST PUBLISH THE ANSWER'S SPEND (ADR-0214). A verdict
+// of lost is taken as the row holds it, with no read of a box that is gone; the
+// launch's record says what the answer's read found, a lower bound, and
+// charges nothing more.
+//
+// Mutation: read the box whatever the verdict, and a gone box's read is asked
+// for; publish nothing for a lost job, and its spend is never recorded.
+func TestPassesLostWithTheirHostPublishTheAnswersSpend(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	rig := newCoordRig(t)
+	run := answeredAndFinishing(t, rig, Result{Success: true, Text: "fixed it", InputTokens: 100, OutputTokens: 10})
+	reads := len(rig.runner.Collected())
+
+	passesOver(t, rig, run, PassLost, "the host running its box is gone", Result{InputTokens: 9999})
+	if got := len(rig.runner.Collected()); got != reads {
+		t.Fatalf("the box was read %d more times for passes recorded lost, want none", got-reads)
+	}
+	if got := rig.accountant.total(); got != 110 {
+		t.Fatalf("the job's charges came to %d, want the answer's 110 alone", got)
+	}
+	recs := rig.collected()
+	if len(recs) != 1 || recs[0].TotalTokens != 110 || recs[0].SpendGap != types.SpendCut ||
+		recs[0].SpendGapWhy != types.SpendWhyBoxLost {
+		t.Fatalf("published %+v, want the answer's 110 tokens, said cut by a lost box", recs)
+	}
+	if _, found, err := rig.pending.Get(ctx, "t1"); err != nil || found {
+		t.Fatalf("the run's record is found %v (%v), want it gone", found, err)
+	}
+}
+
+// AN ANNOUNCING ENDING CUTS THE PASSES IN ITS OWN READ (ADR-0214). A loss never
+// waits in finishing: it records the passes cut, asks the job to end so its
+// script packs what they wrote, reads the box whole and publishes the launch
+// once, then ends the run.
+//
+// Mutation: move every ending to finishing, and the lost run waits for passes
+// nothing will announce; kill the job outright, and nothing asks it to end.
+func TestAnAnnouncingEndingCutsThePassesInItsOwnRead(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	rig := newCoordRig(t)
+	run := inItsPasses(t, rig)
+	// STILL WORKING: the job reports what it spent only once asked to end.
+	rig.runner.EndsAs(Result{Success: true, Text: "half done", InputTokens: 70, OutputTokens: 5})
+	cut := &passesSpy{PendingStore: rig.pending}
+	rig.coordinator.pending = cut
+
+	decided, err := rig.coordinator.endRun(ctx, run, ending{fence: rigLease, whileIn: Active, launch: EveryLaunch,
+		reclaim: true, note: &failureNote{reason: "box_lost", detail: "the box stopped answering"}}, true)
+	if err != nil || decided == nil {
+		t.Fatalf("endRun = %+v, %v", decided, err)
+	}
+	if got := cut.ended(); len(got) != 1 || got[0] != PassCut {
+		t.Fatalf("the passes were ended %v, want cut once by the ending", got)
+	}
+	if rig.runner.Asks() == 0 {
+		t.Fatal("the job was never asked to end before its box was read")
+	}
+	if recs := rig.collected(); len(recs) != 1 || recs[0].TotalTokens != 75 {
+		t.Fatalf("published %+v, want one record of the job's 75 tokens", recs)
+	}
+	if _, found, err := rig.pending.Get(ctx, "t1"); err != nil || found {
+		t.Fatalf("the lost run's record is found %v (%v), want it gone", found, err)
+	}
+}
+
+// passesSpy is a store recording each end of a job's passes it is asked to
+// write.
+type passesSpy struct {
+	PendingStore
+	mu          sync.Mutex
+	ends        []PassOutcome
+	collections []PassOutcome
+}
+
+func (s *passesSpy) EndPasses(ctx context.Context, turnID, launch string, outcome PassOutcome,
+	why string) (bool, error) {
+	s.mu.Lock()
+	s.ends = append(s.ends, outcome)
+	s.mu.Unlock()
+	return s.PendingStore.EndPasses(ctx, turnID, launch, outcome, why)
+}
+
+// CollectPasses records the verdict each collection names, then writes it.
+func (s *passesSpy) CollectPasses(ctx context.Context, turnID string, c PassCollection) (PendingRun, bool, error) {
+	s.mu.Lock()
+	s.collections = append(s.collections, c.Over)
+	s.mu.Unlock()
+	return s.PendingStore.CollectPasses(ctx, turnID, c)
+}
+
+// collectedAs is the verdict each collection named, in order.
+func (s *passesSpy) collectedAs() []PassOutcome {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.collections)
+}
+
+func (s *passesSpy) ended() []PassOutcome {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.ends)
+}
+
+// A RELAUNCH WAITS FOR ITS TURN'S PASSES AND COLLECTS THEM (ADR-0214). The
+// store refuses to launch over a job whose passes run; the frame waits on the
+// row, collects them once their verdict is there or they are past their bound
+// (charged and published), and launches again. Past the turn's cap it fails the
+// launch, saying so, and launches nothing.
+//
+// Mutation: launch over the refusal's job (no wait), and the passes are never
+// charged; wait past the cap, and the frame never returns; fail or wait at the
+// passes' bound, and the bound's case goes red.
+func TestARelaunchWaitsForItsTurnsPassesAndCollectsThem(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		verdict bool
+		after   time.Duration
+		fails   bool
+	}{
+		{name: "their verdict recorded", verdict: true},
+		{name: "past their bound with no verdict", after: 2 * time.Minute},
+		{name: "no verdict by the turn's cap", after: 2 * time.Hour, fails: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			rig := newCoordRig(t)
+			c := rig.coordinator
+			first := launchReq("t1")
+			first.Turn.Deadline = fleettime.StoredDeadline(rig.now.Add(time.Hour))
+			made, err := c.Launch(ctx, rig.manager, first)
+			if err != nil {
+				t.Fatalf("Launch: %v", err)
+			}
+			rig.suspend("t1")
+			if _, won, err := rig.pending.MarkFinishing(ctx, "t1", made.LaunchID,
+				[]HarnessPass{PassMemory}, time.Minute); err != nil || !won {
+				t.Fatalf("MarkFinishing = %v, %v", won, err)
+			}
+			if _, won, err := rig.pending.ClaimForResume(ctx, "t1", CompletionTail(made.LaunchID),
+				rigLease); err != nil || !won {
+				t.Fatalf("ClaimForResume = %v, %v", won, err)
+			}
+			if tc.verdict {
+				if won, err := rig.pending.EndPasses(ctx, "t1", made.LaunchID, PassDone, ""); err != nil || !won {
+					t.Fatalf("EndPasses = %v, %v", won, err)
+				}
+			}
+			rig.now = rig.now.Add(tc.after)
+			rig.runner.Finish(Result{Success: true, Text: "fixed it", InputTokens: 40, OutputTokens: 2})
+			spy := &passesSpy{PendingStore: rig.pending}
+			c.pending = spy
+
+			// FROM THE TURN'S RESUMED FRAME, where every relaunch of a turn is made.
+			c.frameBegins("t1")
+			again, err := c.Launch(ctx, rig.manager, launchReq("t1"))
+			c.frameEnds("t1")
+			if tc.fails {
+				if !errors.Is(err, ErrPassesRunning) {
+					t.Fatalf("a relaunch over passes with no verdict past the cap = %+v, %v; want "+
+						"ErrPassesRunning", again, err)
+				}
+				if got := rig.get("t1"); got.LaunchID != made.LaunchID {
+					t.Fatalf("the row names job %s, want the first job's left as it was", got.LaunchID)
+				}
+				return
+			}
+			if err != nil || again.LaunchID == made.LaunchID {
+				t.Fatalf("the relaunch = %+v, %v; want a new job once the passes were collected", again, err)
+			}
+			if got := rig.accountant.total(); got != 42 {
+				t.Fatalf("the first job's charges came to %d, want its 42 tokens", got)
+			}
+			if recs := rig.collected(); len(recs) != 1 || recs[0].LaunchID != made.LaunchID {
+				t.Fatalf("published %+v, want the first job's record once", recs)
+			}
+			want := PassDone
+			if !tc.verdict {
+				want = PassCut
+			}
+			if got := spy.collectedAs(); len(got) != 1 || got[0] != want {
+				t.Fatalf("the passes were collected as %v, want %q once", got, want)
+			}
+		})
+	}
+}
+
+// A RETIRED SEAT'S RUN HAS ITS PASSES CUT (ADR-0214). The retirement reclaims
+// the box before its ending, so the ending records the passes cut, finds the
+// box gone and publishes what the answer's read found; nothing waits in
+// finishing for passes no box runs any more.
+//
+// Mutation: leave the retirement's ending out of passesStep's announcing
+// endings, and the run waits in finishing for a box that is gone.
+func TestARetiredSeatsRunHasItsPassesCut(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	rig := newCoordRig(t)
+	inItsPasses(t, rig)
+	cut := &passesSpy{PendingStore: rig.pending}
+	rig.coordinator.pending = cut
+
+	if _, err := rig.coordinator.RetireSeat(ctx, sweSeat(), "swe", rigLease.Owner, rigLease.Epoch); err != nil {
+		t.Fatalf("RetireSeat: %v", err)
+	}
+	if got := cut.ended(); len(got) != 1 || got[0] != PassCut {
+		t.Fatalf("the passes were ended %v, want cut once", got)
+	}
+	if _, found, err := rig.pending.Get(ctx, "t1"); err != nil || found {
+		t.Fatalf("the retired seat's run is found %v (%v), want it gone", found, err)
+	}
+	if recs := rig.collected(); len(recs) != 1 || recs[0].SpendGapWhy != types.SpendWhyBoxLost {
+		t.Fatalf("published %+v, want one record saying its box was lost", recs)
+	}
+}
+
+// A JOB ITS BOX SAYS IS FINISHING IS RECORDED IN ITS PASSES, THEN ANSWERED, and
+// offered for no save: the poll records the passes the box names that this
+// build names, each once, bound at the runner's, before the turn's answer goes
+// out. A marker naming none leaves the job to the next poll.
+//
+// Mutation: poll a finishing job as a running one, record a pass this build
+// does not name, bound the passes past the runner's, or offer a save, and it
+// goes red.
+func TestAJobItsBoxSaysIsFinishingIsRecordedInItsPassesThenAnswered(t *testing.T) {
+	t.Parallel()
+	rig := newWaiterRig(t)
+	rig.launch("t1")
+	var saves atomic.Int32
+	rig.waiter.save = func(context.Context, PendingRun, Runner) { saves.Add(1) }
+	state := JobFinishing
+	rig.polls(&state)
+	rig.runner.PassCeiling = time.Hour
+	rig.runner.Finishes(PassMark{Passes: []HarnessPass{"forged"}, Bound: time.Minute})
+	if fired := rig.tick(); fired != 0 || rig.get("t1").Passes != nil {
+		t.Fatalf("a marker naming no pass this build names fired %d and recorded %+v, want neither",
+			fired, rig.get("t1").Passes)
+	}
+	rig.runner.Finishes(PassMark{Passes: []HarnessPass{PassMemory, "forged", PassMemory}, Bound: 2 * time.Hour})
+	if fired := rig.tick(); fired != 1 {
+		t.Fatalf("a finishing job fired %d, want its answer announced", fired)
+	}
+	p := rig.get("t1").JobPasses()
+	if p == nil || !slices.Equal(p.Passes, []HarnessPass{PassMemory}) ||
+		!p.Until.Shown().Equal(p.Since.Shown().Add(time.Hour)) {
+		t.Fatalf("recorded %+v, want the memory pass alone, bound at the runner's hour", p)
+	}
+	if n := saves.Load(); n != 0 {
+		t.Fatalf("a finishing job was offered %d saves, want none", n)
+	}
+}
+
+// A FRAME'S COLLECTION AND AN ENDING DECIDED UNDER IT CHARGE AND PUBLISH ONCE
+// (ADR-0214). The frame reads the box, charges and publishes, and its write
+// finds an ending decided since: the charge and the record land all the same,
+// and the ending's own collection charges nothing more and publishes nothing
+// again.
+//
+// Mutation: land the charge or the record only with the collection's ending,
+// and the ending's collection charges the passes twice and publishes twice.
+func TestAFrameAndAnEndingDecidedUnderItChargeAndPublishOnce(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	rig := newCoordRig(t)
+	run := inItsPasses(t, rig)
+	if _, won, err := rig.pending.ClaimForResume(ctx, "t1", CompletionTail(run.LaunchID), rigLease); err != nil || !won {
+		t.Fatalf("ClaimForResume = %v, %v", won, err)
+	}
+	if won, err := rig.pending.EndPasses(ctx, "t1", run.LaunchID, PassDone, ""); err != nil || !won {
+		t.Fatalf("EndPasses = %v, %v", won, err)
+	}
+	rig.runner.Finish(Result{Success: true, Text: "fixed it", InputTokens: 40, OutputTokens: 2})
+	rig.coordinator.pending = &endingRace{PendingStore: rig.pending, t: t}
+
+	left, err := rig.coordinator.collectPasses(ctx, rig.get("t1"), passesAt{})
+	if err != nil || left.Ending == nil || left.JobPasses() == nil || left.JobPasses().Collected {
+		t.Fatalf("the frame's collection left %+v, %v; want the row as the ending left it, uncollected", left, err)
+	}
+	if _, err := rig.coordinator.endRun(ctx, rig.get("t1"), ending{fence: rigLease, whileIn: Active,
+		launch: EveryLaunch, note: &failureNote{reason: types.ExecutorFailureSeatRemoved,
+			detail: "the seat left the company"}}, true); err != nil {
+		t.Fatalf("endRun: %v", err)
+	}
+	if got := rig.accountant.total(); got != 42 {
+		t.Fatalf("the job's charges came to %d, want its 42 tokens once", got)
+	}
+	if recs := rig.collected(); len(recs) != 1 || recs[0].LaunchID != run.LaunchID {
+		t.Fatalf("published %+v, want the job's record once", recs)
+	}
+	if _, found, err := rig.pending.Get(ctx, "t1"); err != nil || found {
+		t.Fatalf("the ended run's record is found %v (%v), want it gone", found, err)
+	}
+}
+
+// endingRace is a store that decides t1's ending just before the first
+// collection naming none lands, as a retirement on another node would.
+type endingRace struct {
+	PendingStore
+	t    *testing.T
+	once sync.Once
+}
+
+func (s *endingRace) CollectPasses(ctx context.Context, turnID string, c PassCollection) (PendingRun, bool, error) {
+	if c.Ending == "" {
+		s.once.Do(func() {
+			if _, ok, err := s.PendingStore.DecideEnding(ctx, turnID, Decision{
+				License: License{WhileIn: Active, Launch: EveryLaunch},
+				Reason:  types.ExecutorFailureSeatRemoved, Detail: "the seat left the company",
+			}); err != nil || !ok {
+				s.t.Errorf("the ending decided between the read and the write = %v, %v", ok, err)
+			}
+		})
+	}
+	return s.PendingStore.CollectPasses(ctx, turnID, c)
+}
+
+// A BOX ITS HARNESS'S PASSES RUN IN IS NOT ITS HOST'S TO RECLAIM (ADR-0214),
+// even under an ending decided to reclaim it, until their collection reads it.
+//
+// Mutation: drop the passes from the host's sweep, and the box is killed
+// mid-pass.
+func TestABoxItsPassesRunInIsKeptFromItsHostsSweep(t *testing.T) {
+	t.Parallel()
+	box := HostBox{SandboxID: "box-1", TurnID: "t1", Placement: Direct}
+	run := PendingRun{TurnID: "t1", LaunchID: "l1", SandboxID: "box-1", Status: StatusFinishing,
+		Ending: &RecordedEnding{ID: "e1", Reclaim: true},
+		Passes: &RunPasses{Launch: "l1", Passes: []HarnessPass{PassMemory}}}
+	if hostBoxFree(run, box) {
+		t.Fatal("a box its passes run in is free for its host to reclaim, want it kept")
+	}
+	collected := *run.Passes
+	collected.Collected = true
+	run.Passes = &collected
+	if !hostBoxFree(run, box) {
+		t.Fatal("a box whose passes were collected under a reclaiming ending is kept, want it free")
+	}
+}
+
+// finishingOn has t1, launched on rig, in its passes with an ending that waits
+// for them in finishing, bound by bound.
+func finishingOn(t *testing.T, pending PendingStore, launch string, bound time.Duration) {
+	t.Helper()
+	ctx := t.Context()
+	if _, won, err := pending.MarkFinishing(ctx, "t1", launch, []HarnessPass{PassMemory}, bound); err != nil || !won {
+		t.Fatalf("MarkFinishing = %v, %v", won, err)
+	}
+	decided, ok, err := pending.DecideEnding(ctx, "t1", Decision{License: License{WhileIn: Active, Launch: EveryLaunch}})
+	if err != nil || !ok || decided.Ending == nil {
+		t.Fatalf("DecideEnding = %+v, %v, %v", decided.Ending, ok, err)
+	}
+	if moved, err := pending.MoveToFinishing(ctx, "t1", decided.Ending.ID); err != nil || !moved {
+		t.Fatalf("MoveToFinishing = %v, %v", moved, err)
+	}
+}
+
+// passesOverPublished is how many ends of passes went out on rig's queue.
+func passesOverPublished(r *recorder) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n := 0
+	for _, p := range r.published {
+		if _, ok := p.event.Data.(*types.ExecutorPassesOver); ok {
+			n++
+		}
+	}
+	return n
+}
+
+// PASSES WHOSE HOST IS GONE ARE RECORDED LOST AND THEIR END ANNOUNCED
+// (ADR-0214): a finishing run whose launch node stays away for the host grace
+// has its passes' verdict written lost, and their end goes out so the ending
+// waiting on them goes on; never before the grace.
+//
+// Mutation: leave passes out of the launch-node watch, or announce no end, and
+// it goes red.
+func TestPassesWhoseHostIsGoneAreRecordedLostAndAnnounced(t *testing.T) {
+	t.Parallel()
+	rig := newHostRig(t)
+	run := rig.launchIn("t1", Direct, "node-a")
+	finishingOn(t, rig.pending, run.LaunchID, time.Hour)
+	fleet := &roster{}
+	fleet.set("node-a", false)
+	w := rig.waiter("node-b", fleet)
+
+	tickOnce(t, w)
+	rig.now = rig.now.Add(DefaultHostGrace - time.Second)
+	tickOnce(t, w)
+	if p := rig.get("t1").JobPasses(); p == nil || p.Over != "" || passesOverPublished(rig.queue) != 0 {
+		t.Fatalf("within the host grace the passes read %+v with %d ends out, want them running",
+			p, passesOverPublished(rig.queue))
+	}
+	rig.now = rig.now.Add(time.Second)
+	tickOnce(t, w)
+	if p := rig.get("t1").JobPasses(); p == nil || p.Over != PassLost {
+		t.Fatalf("past the host grace the passes read %+v, want them lost", p)
+	}
+	if n := passesOverPublished(rig.queue); n == 0 {
+		t.Fatal("the lost passes' end was never announced")
+	}
+}
+
+// THE PASSES' POLL WRITES THEIR VERDICT, THEN ANNOUNCES THEIR END (ADR-0214):
+// done once the job ends, cut at their bound or the turn's deadline, each on
+// the row before executor_passes_over goes out; passes still within both are
+// left running and nothing is announced.
+//
+// Mutation: announce before the verdict lands, time the bound off anything
+// but the row, or skip the deadline, and a case goes red.
+func TestThePassesPollWritesTheirVerdictThenAnnouncesIt(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		state JobState
+		after time.Duration
+		over  PassOutcome
+		why   string
+	}{
+		{name: "running within both", state: JobRunning, after: 30 * time.Second},
+		{name: "ended", state: JobEnded, over: PassDone},
+		{name: "past their bound", state: JobRunning, after: 2 * time.Minute, over: PassCut, why: passesPastBound},
+		{name: "past the turn's deadline", state: JobRunning, after: 3 * time.Hour, over: PassCut,
+			why: "past the turn's wall-clock cap"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rig := newWaiterRig(t)
+			bound := time.Minute
+			if tc.why != passesPastBound {
+				bound = 24 * time.Hour
+			}
+			run := rig.launchWith("t1", func(run *PendingRun) {
+				run.Deadline = fleettime.StoredDeadline(rig.now.Add(2 * time.Hour))
+			})
+			finishingOn(t, rig.pending, run.LaunchID, bound)
+			state := tc.state
+			rig.polls(&state)
+			rig.now = rig.now.Add(tc.after)
+			fired := rig.tick()
+			p := rig.get("t1").JobPasses()
+			if p == nil || p.Over != tc.over || p.Why != tc.why {
+				t.Fatalf("the passes read %+v, want over %q (%q)", p, tc.over, tc.why)
+			}
+			if out := passesOverPublished(rig.queue); (out > 0) != (tc.over != "") || (fired > 0) != (tc.over != "") {
+				t.Fatalf("%d ends announced, %d fired; want them only with a verdict", out, fired)
+			}
+		})
+	}
+}
+
+// AN ANSWER READ WHOSE RECORD FAILS HANDS ITS CHARGE BACK WITH THE CLAIM
+// (ADR-0214): the read charged the answer, and the claim's release carries that
+// charge, so the next claim charges nothing again.
+//
+// Mutation: release the claim without its charge, and the answer is charged
+// twice.
+func TestAnAnswerReadWhoseRecordFailsHandsItsChargeBack(t *testing.T) {
+	t.Parallel()
+	rig := newCoordRig(t)
+	inItsPasses(t, rig)
+	rig.runner.Finish(Result{Success: true, Text: "fixed it", InputTokens: 100, OutputTokens: 10})
+	failing := &answerReadFails{PendingStore: rig.pending}
+	failing.fails.Store(true)
+	rig.coordinator.pending = failing
+	_ = rig.complete("t1")
+	if got := rig.get("t1"); got.Charge.Company != 110 || len(rig.resumer.calls()) != 0 {
+		t.Fatalf("the failed record left charge %+v and %d resumes, want the answer's 110 carried back "+
+			"and no resume", got.Charge, len(rig.resumer.calls()))
+	}
+	failing.fails.Store(false)
+	if err := rig.complete("t1"); err != nil {
+		t.Fatalf("the next claim: %v", err)
+	}
+	if got := rig.accountant.total(); got != 110 {
+		t.Fatalf("the answer was charged %d in all, want its 110 once", got)
+	}
+}
+
+// answerReadFails is a store whose record of an answer read fails while fails
+// holds.
+type answerReadFails struct {
+	PendingStore
+	fails atomic.Bool
+}
+
+func (s *answerReadFails) RecordAnswerRead(ctx context.Context, turnID, launch string, fence Fence,
+	read AnswerRead) (bool, error) {
+	if s.fails.Load() {
+		return false, errors.New("the store did not answer")
+	}
+	return s.PendingStore.RecordAnswerRead(ctx, turnID, launch, fence, read)
+}

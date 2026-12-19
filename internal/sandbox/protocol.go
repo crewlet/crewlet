@@ -435,6 +435,12 @@ type RunHandle struct {
 	// holds the file it read ([Runner.Collect]); nil reads from the first
 	// byte. Never persisted, and never read again once handed over.
 	Reading LiveReading
+
+	// Finishing says the job is FINISHING ([JobFinishing]) and this read
+	// collects its answer alone: the exit status its marker states, its
+	// harness still running its passes, its script yet to pack the session.
+	// Never persisted.
+	Finishing bool
 }
 
 // Result is one launch's outcome.
@@ -585,6 +591,11 @@ type Result struct {
 	// ([cutShort]), so the seat is told whatever the person was. Set by the
 	// collection, never by a runner.
 	Withdrawn string `json:"withdrawn,omitempty"`
+
+	// Passes is how the job's passes after its turn ended, as its box recorded
+	// them ([PassReport]), read by the collection at OVER; nil for a job that
+	// ran none or left none. Set by the runner.
+	Passes *PassReport `json:"passes,omitempty"`
 
 	// Kept is what the read that collected this result kept of the job's
 	// session ([Coordinator.takeCapture]), made on the node whose host the
@@ -1110,6 +1121,10 @@ const (
 	// still reads what the run spent and packs its session, work with a bound
 	// where the harness's has none ([JobEndWait]).
 	JobClosing JobState = "closing"
+	// JobFinishing is a job whose agent is done and whose harness runs only its
+	// own passes after the turn ([PassRunner], tail.go): its answer is
+	// collected now, and the job runs on to its tail's bound.
+	JobFinishing JobState = "finishing"
 	// JobEnded is a job that is over and was seen to end: it wrote its done
 	// marker, or its process went while an engine that had watched it run was
 	// still there.
@@ -1120,8 +1135,8 @@ const (
 	JobLost JobState = "lost"
 )
 
-// JobStates are the four.
-var JobStates = []JobState{JobRunning, JobClosing, JobEnded, JobLost}
+// JobStates are the five.
+var JobStates = []JobState{JobRunning, JobFinishing, JobClosing, JobEnded, JobLost}
 
 // Valid reports whether this build knows s.
 func (s JobState) Valid() bool { return slices.Contains(JobStates, s) }

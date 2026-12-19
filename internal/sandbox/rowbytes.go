@@ -64,11 +64,18 @@ const (
 	// tellings, and [BrowserHolds.Extra] and its holds'), carried without reading:
 	// STATED HERE, so the next field a build adds is added inside it, and that
 	// build moves its own figure out, as the wake items, writes, captures'
-	// media and browser holds took theirs ([wakeRowBytes], [wroteRowBytes],
-	// [mediaRowBytes], [browserHoldRowBytes]).
+	// media, browser holds and the passes took theirs ([wakeRowBytes],
+	// [wroteRowBytes], [mediaRowBytes], [browserHoldRowBytes], [passesRowBytes]).
 	// The conversation's read ([PendingRun.Base]) is at [ConversationBaseMaxBytes].
 	ExtraRowBytes = 256<<10 - wakeRowBytes - wroteRowBytes - parkedRowBytes - mediaRowBytes -
-		browserHoldRowBytes - memoryRowBytes - holdRowBytes
+		browserHoldRowBytes - memoryRowBytes - holdRowBytes - passesRowBytes
+
+	// passesRowBytes is the figure of the job's passes after its turn
+	// ([PendingRun.Passes]), moved out of the room a later build adds keys in:
+	// [PassesMax] passes, the engine's sentence at [PassWhyMax] in the bytes that
+	// escape the most, two store stamps and the answer's spend at the widest
+	// counts. 2 KiB for the worst, about 1.8 KiB.
+	passesRowBytes = 2 << 10
 
 	// holdRowBytes is the figure of the job's hold ([PendingRun.Hold]), moved
 	// out of the room a later build adds keys in: three lists of [MaxHeldWork]
@@ -293,8 +300,8 @@ const (
 // stated before them was read by nothing, and stayed what it was while the row
 // grew.
 const (
-	measuredOtherFields = 2_479_477
-	measuredSpare       = 348_171
+	measuredOtherFields = 2_481_205
+	measuredSpare       = 348_491
 	measuredHold        = 25_076
 )
 

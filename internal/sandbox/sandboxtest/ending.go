@@ -371,7 +371,7 @@ func testAStopsCollectionIsRecordedOnceAsAStepOfItsEnding(t *testing.T, s sandbo
 	collection := sandbox.StopCollection{
 		Ending: decided.Ending.ID, InputTokens: 9000, OutputTokens: 1000,
 		CacheReadTokens: 4000, CacheWriteTokens: 500,
-		Charged: true, CompanyCharged: true, Published: true,
+		Charge: sandbox.ChargedMark{Seat: 10000, Company: 10000}, Published: true,
 	}
 	if _, won, err := s.CollectStop(ctx, "t1", sandbox.StopCollection{Ending: "another-ending"}); err != nil || won {
 		t.Fatalf("a collection naming another ending = %v, %v, want refused", won, err)
@@ -385,9 +385,9 @@ func testAStopsCollectionIsRecordedOnceAsAStepOfItsEnding(t *testing.T, s sandbo
 		got.Stop.CacheReadTokens != 4000 || got.Stop.CacheWriteTokens != 500 || got.Stop.By != "founder" {
 		t.Fatalf("the stop reads %+v, want the collection recorded beside who made it", got.Stop)
 	}
-	if !got.Charged || !got.CompanyCharged || !got.Launch.Published {
-		t.Fatalf("charged=%v company=%v published=%v, want all three recorded with the collection",
-			got.Charged, got.CompanyCharged, got.Launch.Published)
+	if got.Charge.Seat != 10000 || got.Charge.Company != 10000 || !got.Launch.Published {
+		t.Fatalf("charge=%+v published=%v, want both recorded with the collection",
+			got.Charge, got.Launch.Published)
 	}
 	if written.Stop == nil || !written.Stop.Collected {
 		t.Fatalf("CollectStop handed back %+v, want the row as written", written.Stop)

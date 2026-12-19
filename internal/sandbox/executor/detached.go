@@ -630,6 +630,7 @@ func (r *Runner) ClearArtifacts(ctx context.Context, box sandbox.Sandbox) error 
 		p.Err()}
 	files = append(files, packFiles(p.SessionCapture())...)
 	files = append(files, p.holdFiles()...)
+	files = append(files, p.passFiles()...)
 	dirs := []string{p.CommitAttribution(), p.SessionStaging(), p.ProgramStaging()}
 	// EVERY HARNESS'S, not this run's alone: the box may last have run another.
 	// A home file a killed run left holding its settings, the bridge's token
@@ -1211,7 +1212,8 @@ func withBoxBin(cmd string, paths Paths) string {
 // (LOST). The marker is read again before a job is answered lost, in case the
 // wrapper wrote it meanwhile. A failed read never skips the liveness probe, or
 // a dead job would poll as running for good; its error is reported beside
-// "running". A live wrapper is RUNNING, or CLOSING once its harness is over
+// "running". A live wrapper is RUNNING, FINISHING once its harness says only its
+// own passes run ([finisher]), or CLOSING once its harness is over
 // ([harnessOver]): the engine times a script, never a harness.
 func (r *Runner) Poll(ctx context.Context, box sandbox.Sandbox, handle sandbox.RunHandle) (sandbox.JobState, error) {
 	paths := PathsFor(box)
@@ -1220,8 +1222,16 @@ func (r *Runner) Poll(ctx context.Context, box sandbox.Sandbox, handle sandbox.R
 		return sandbox.JobEnded, nil
 	}
 	working := sandbox.JobRunning
-	if readErr == nil && len(marker) > 0 {
+	switch {
+	case readErr != nil:
+	case len(marker) > 0:
 		working = sandbox.JobClosing
+	default:
+		// ITS AGENT DONE, its harness's own passes left ([finisher]): a marker
+		// that cannot be read leaves it working, as one with no tail is.
+		if _, finishing, err := r.PassMark(ctx, box, handle); err == nil && finishing {
+			working = sandbox.JobFinishing
+		}
 	}
 	if handle.CommandID == "" {
 		return working, readErr
@@ -1536,7 +1546,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		result.Transcript = tail.transcript()
 	}
 
-	codeText, refusal, err := pieces.exitCode.text()
+	codeText, refusal, err := r.exitStatus(ctx, box, pieces, handle)
 	if err != nil {
 		return sandbox.Result{}, err
 	}
@@ -1567,6 +1577,20 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	// whose status the box never recorded ([sandbox.Result.HarnessCutOff]).
 	result.HarnessCutOff = code != "0"
 	result.ScriptFinished = code != ""
+	if handle.Finishing {
+		// ITS ANSWER ALONE: the harness runs on, and its script packs the
+		// session once it ends, which the collection at OVER reads.
+		result.HarnessCutOff, result.ScriptFinished = false, false
+	} else {
+		// UNREAD IS NO FAILURE of the run, whose answer went out before it.
+		passRaw, passErr := readMarker(ctx, box, paths.PassesEnded())
+		if passErr == nil {
+			result.Passes, passErr = parsePassesEnded(passRaw)
+		}
+		if passErr != nil {
+			result.Passes = &sandbox.PassReport{Unread: passErr.Error()}
+		}
+	}
 
 	// The findings file is the result carrier of record: the agent is asked to
 	// write its report there, and it survives a process group that died before

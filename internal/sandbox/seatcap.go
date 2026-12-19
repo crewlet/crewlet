@@ -65,7 +65,8 @@ func conversationsOf(own string, served []string) []string {
 // SeatCount is what this node counts of one seat's runs: Holding and Awaiting
 // as [Coordinator.SeatRuns] answers them in two bools, Reserved the slots a
 // launch or a resume has taken and whose write is still out, Waiting the runs
-// parked on another run whose keys stay held ([Coordinator.waitingRuns]), and
+// that keep their keys with no slot, parked on another run or on their own
+// calls, or finishing ([keepsKeys], [Coordinator.waitingRuns]), and
 // Cap the most runs the seat holds at once ([CoordinatorOptions.SeatCap]).
 type SeatCount struct {
 	Holding, Reserved, Awaiting, Waiting, Cap int
@@ -186,11 +187,23 @@ func (c *Coordinator) servedOf(ctx context.Context, runs []PendingRun) map[strin
 	return out
 }
 
-// waitsOnARun reports whether run is parked by `wait_for_run` or on its own
-// calls ([PendingRun.EngineAnswers]), whose keys stay held while it waits,
-// answered or not, until it resumes or ends ([Coordinator.waitingRuns]).
+// waitsOnARun reports whether run, as listed, keeps its keys while it holds no
+// slot ([keepsKeys] on its own status), until it resumes or ends
+// ([Coordinator.waitingRuns]).
 func waitsOnARun(run PendingRun) bool {
-	return run.EngineAnswers() && slices.Contains(Active, run.Status) && !slices.Contains(Holding, run.Status)
+	return keepsKeys(run, run.Status) && slices.Contains(Active, run.Status) &&
+		!slices.Contains(Holding, run.Status)
+}
+
+// keepsKeys is THE ONE PREDICATE of a run whose keys stay held while it holds
+// no slot, judged on the status a write moves it to (or a listing found it in):
+// one parked by `wait_for_run` or on its own calls ([PendingRun.EngineAnswers]),
+// answered or not, and one FINISHING, whose turn is over while its harness runs
+// its passes in the box its conversation's next turn would take. A move's row
+// as read still names the status it leaves, so the move itself is judged on
+// its destination: the keys stay held across it.
+func keepsKeys(run PendingRun, status string) bool {
+	return run.EngineAnswers() || status == StatusFinishing
 }
 
 // seatRefusalLocked is why handle's seat starts turn's run of conversation now,

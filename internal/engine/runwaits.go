@@ -280,8 +280,10 @@ func (w *runWaits) forget(run sandbox.PendingRun) {
 }
 
 // waitedOf is how the run run waits for left its seat's slots, and false
-// where it still holds one: target is its row where found. One whose ending
-// is decided has ended, read off the end its row owes; one parked has parked;
+// where it still holds one: target is its row where found. One whose ending is
+// decided has ended, read off the end its row owes, finishing or not: a turn
+// that came back owes its end before its harness's passes after it end
+// (ADR-0214); one parked has parked;
 // one whose row is gone has ended as the executor log says, or is gone with
 // nothing said. Its report is told only for a run of the waiting run's
 // requester ([sandbox.RunWait.SameRequester]).
