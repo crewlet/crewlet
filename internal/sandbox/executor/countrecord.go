@@ -237,7 +237,9 @@ type recordCount struct {
 	// no room to read again whole and whose ends showed nothing: each undecided.
 	lost int
 	// rewoundFrom is where the record's place stood when a re-read that failed
-	// rewound it ([streamLines.rewind]), 0 once a read has passed it.
+	// rewound it ([streamLines.rewind]), 0 once a read that did not fail has
+	// passed it ([recordCount.readPast]) or the record is read again from its
+	// start ([recordCount.restart]); a read past it that failed leaves it.
 	rewoundFrom int64
 	// measured is what the count keeps besides its reader's buffers, as a
 	// live count last measured it ([heldBytes]), and rereadRoom the bytes its
@@ -267,8 +269,9 @@ func (c *recordCount) read(ctx context.Context, box sandbox.Sandbox, end bool) (
 		}
 	}
 	body, size, err := box.OpenRange(ctx, c.path, c.lines.taken, c.readBytes)
-	if err == nil && size < c.lines.taken {
-		// SHRUNK: the record was written anew, and is read again from its start.
+	if err == nil && size < max(c.lines.taken, c.rewoundFrom) {
+		// SHRUNK below what it held, a line read again included: the record was
+		// written anew, and is read again from its start.
 		_ = body.Close()
 		if err = c.restart(ctx, box, paths); err == nil {
 			body, size, err = box.OpenRange(ctx, c.path, 0, c.readBytes)

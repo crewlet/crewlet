@@ -1451,30 +1451,46 @@ func TestARecordWhoseReReadFailsOnEveryPassWaitsOn(t *testing.T) {
 
 // A RECORD WRITTEN ANEW ENDS THE WAIT OF A LINE IT READ AGAIN: once the
 // record whose re-read failed is written anew, shorter than where it was read
-// to, and then grows by short lines, every read is judged.
+// to or than where the line ended, and then grows by short lines, every read
+// is judged: written anew right after the failed re-read, the record's place
+// is the line's start, below which the new record never is.
 //
 // Mutation: keep where the re-read left the record across its writing anew,
-// and the read that finds it waiting spawnedWaitMost reads judges nothing.
+// or judge the record written anew by its place alone, and the read that finds
+// it waiting spawnedWaitMost reads judges nothing.
 func TestARecordWrittenAnewEndsTheWaitOfALineItReadAgain(t *testing.T) {
 	t.Parallel()
-	r, path, grower := newReReadFailingRun(t, false)
-	for range 4 {
-		r.write(grower, reReadFailingGrowth)
-		_, _ = r.count.Read(t.Context(), r.box)
-	}
-	if r.reReadsFailed() != 1 || r.count.spawned.records[0].lines.taken == 0 {
-		t.Fatalf("the premise: after four reads %d re-reads failed, the record read to %d; want one, and "+
-			"the record read on from the line's start", r.reReadsFailed(), r.count.spawned.records[0].lines.taken)
-	}
-	if err := os.WriteFile(path, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	for read := range spawnedWaitMost + 3 {
-		r.write(0, reReadFailingGrowth)
-		r.write(grower, reReadFailingGrowth)
-		if got, err := r.count.Read(t.Context(), r.box); err != nil || got.Unjudgeable {
-			t.Fatalf("read %d of the record written anew: counted %+v (%v), want it judged", read, got, err)
-		}
+	for _, tc := range []struct {
+		name  string
+		reads int
+		// within is whether the record's place is past the line's start.
+		within bool
+	}{
+		{name: "read on into the line", reads: 4, within: true},
+		{name: "right after the failed re-read", reads: 3, within: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r, path, grower := newReReadFailingRun(t, false)
+			for range tc.reads {
+				r.write(grower, reReadFailingGrowth)
+				_, _ = r.count.Read(t.Context(), r.box)
+			}
+			if taken := r.count.spawned.records[0].lines.taken; r.reReadsFailed() != 1 || (taken > 0) != tc.within {
+				t.Fatalf("the premise: after %d reads %d re-reads failed, the record read to %d; want one, and "+
+					"the record past the line's start %v", tc.reads, r.reReadsFailed(), taken, tc.within)
+			}
+			if err := os.WriteFile(path, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			for read := range spawnedWaitMost + 3 {
+				r.write(0, reReadFailingGrowth)
+				r.write(grower, reReadFailingGrowth)
+				if got, err := r.count.Read(t.Context(), r.box); err != nil || got.Unjudgeable {
+					t.Fatalf("read %d of the record written anew: counted %+v (%v), want it judged", read, got, err)
+				}
+			}
+		})
 	}
 }
 
