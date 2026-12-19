@@ -488,6 +488,24 @@ func (a RecordedAnswer) trigger() *events.Event {
 	return Reply{Events: a.decodedEvents()}.trigger()
 }
 
+// answerer is who gave a's answer as its deliveries name them, for a reader
+// whose seal of it did not open: a chat reply's sender ([chatAnswerer]), and
+// an answer by turn's author as its delivery names them
+// ([types.ExecutorAnswerGiven]), with the option chosen but never the words,
+// which only the seal holds redacted.
+func (a RecordedAnswer) answerer() answerer {
+	trigger := a.trigger()
+	if a.Via != types.AnswerViaOperator {
+		return chatAnswerer(trigger)
+	}
+	given, ok := events.DataAs[*types.ExecutorAnswerGiven](trigger)
+	if !ok {
+		return answerer{}
+	}
+	return answerer{by: given.AnsweredBy, kind: given.AnsweredByKind, operatorID: given.OperatorID,
+		choice: given.Choice, delegatedRule: given.DelegatedRule}
+}
+
 // declinedCopyNamespace derives the ids of the copies a declined answer hands
 // back.
 var declinedCopyNamespace = uuid.MustParse("6f1d2c3a-6a1e-5b7e-9c0d-1e2f3a4b5c6d")

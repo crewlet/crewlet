@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/recordseal"
 )
 
 // heldAsking is a rig whose run t1 is held for a sub-agent and has asked a
@@ -799,5 +800,51 @@ func TestAHeldAnswerIsAnnouncedBeforeItsTake(t *testing.T) {
 	}
 	if got := rig.answeredEvents(); len(got) != 1 {
 		t.Errorf("published %d announcements of the answer, want one", len(got))
+	}
+}
+
+// A HELD ANSWER'S AUTHOR IS NAMED AT ITS TAKE WHERE ITS SEAL DOES NOT OPEN: an
+// answer by turn whose announcement at its record was lost is announced at its
+// collection as its delivery names who gave it, a seat or a person, never as
+// a chat reply's sender nor with the words only the seal holds redacted.
+//
+// Mutation: name nobody where the seal does not open; name the answer by turn's
+// author as a chat reply's would be.
+func TestAHeldAnswerByTurnNamesItsAuthorWhereItsSealDoesNotOpen(t *testing.T) {
+	t.Parallel()
+	rig := heldAsking(t)
+	if err := rig.coordinator.PutHeld(t.Context(), "t1", rig.get("t1").LaunchID); err != nil {
+		t.Fatalf("PutHeld: %v", err)
+	}
+	rig.failPublishes(errors.New("the broker is away"))
+	given, ev := givenAgainst(t, rig, "t1")
+	if d, err := rig.coordinator.AnswerByTurn(t.Context(), given, ev); err != nil || d != AnswerConsumed {
+		t.Fatalf("AnswerByTurn = %q, %v", d, err)
+	}
+	rig.failPublishes(nil)
+	said := rig.stepped(atRest(1, subWork)).Said
+	rig.runner.Tries = func() (HoldTries, error) { return HoldTries{Given: said}, nil }
+	rig.runner.PollFunc = nil
+	rig.runner.Finish(Result{Text: "surveyed", Success: true})
+	elsewhere, err := NewAnswerSeal(recordseal.OneKey(rigAnswerKey, "another fleet's key material"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rig.coordinator.answers = elsewhere
+	payload, ev := rig.completion("t1")
+	if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err != nil {
+		t.Fatalf("OnCompleted: %v", err)
+	}
+	rig.fireRetries()
+	got := rig.answeredEvents()
+	if len(got) != 1 {
+		t.Fatalf("published %d announcements of the answer, want one", len(got))
+	}
+	a := got[0].Data.(*types.ExecutorAnswered)
+	if a.Via != types.AnswerViaOperator || a.AnsweredBy != given.AnsweredBy ||
+		a.AnsweredByKind != given.AnsweredByKind || a.OperatorID != given.OperatorID || a.Answer != "" {
+		t.Errorf("announced via %q by %q (%q, %q) saying %q; want the delivery's author %q (%q, %q) by turn, "+
+			"and no words", a.Via, a.AnsweredBy, a.AnsweredByKind, a.OperatorID, a.Answer, given.AnsweredBy,
+			given.AnsweredByKind, given.OperatorID)
 	}
 }

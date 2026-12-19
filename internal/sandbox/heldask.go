@@ -266,7 +266,7 @@ func (r *PendingRun) takeGivenAnswer(at time.Time) {
 // person the opened seal names, else as the delivery does, as at the record.
 func (c *Coordinator) heldAnswerTaken(ctx context.Context, run PendingRun, fence Fence) (PendingRun, error) {
 	if run.Answer != nil {
-		by := chatAnswerer(run.Answer.trigger())
+		by := run.Answer.answerer()
 		if words, err := c.answers.Open(run); err == nil {
 			by = words.answerer()
 		}
