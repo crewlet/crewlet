@@ -594,7 +594,8 @@ Code's `Workflow`, Copilot's `dynamic_workflows_manage` and
 spend and its live count, the run waits for them before it ends, and a stop ends
 them with it. The harness's own cap holds none of them (Claude Code's
 `--max-turns`, and Crewlet's extension, which stops Copilot's main session at
-the cap while its agents go on), so only the engine's
+the cap and keeps it stopped, refusing the prompt a settling workflow wakes it
+with, while its agents go on), so only the engine's
 [count](code-sandbox.md#each-runners-cap) holds the run to its cap: it reads the
 count every 2 seconds and ends the run, agents and all, at the first read past
 the cap. Each agent at work goes on until the run has ended: up to a tick, the
@@ -605,8 +606,8 @@ still at work is marked `sub-agent cut while working`, as for any sub-agent, and
 its charge is a lower bound: an agent's request out as the run ends is in no
 record, though the vendor may have answered and billed it (ended at a cap of 3
 with two agents at work, a Claude Code run measured on 2.1.330 recorded 15,510
-of the 16,521 input tokens answered, a Copilot one on 1.0.114 21,031 of
-22,038).
+of the 16,521 input tokens answered, a Copilot one on 1.0.114 16,021 of
+18,045).
 
 | Harness | Its workflows | In this release |
 |---|---|---|
