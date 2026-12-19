@@ -269,12 +269,16 @@ func TestAClaudeAgentsMemoryIndexIsMergedAsAnIndex(t *testing.T) {
 	}
 }
 
-// launchClaudeMemory clears and restores mem in box, as a launch does, and
-// answers the record's digest.
+// launchClaudeMemory clears and restores mem in box, as a launch does, the
+// last run's stream read first, and answers the record's digest.
 func launchClaudeMemory(t *testing.T, r *Runner, box sandbox.Sandbox, mem *sandbox.HarnessMemory) string {
 	t.Helper()
 	ctx, paths := t.Context(), PathsFor(box)
-	cleared, err := r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem})
+	stated, err := r.lastStated(ctx, box, paths)
+	if err != nil {
+		t.Fatalf("lastStated: %v", err)
+	}
+	cleared, err := r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}, stated)
 	if err != nil {
 		t.Fatalf("clearMemory: %v", err)
 	}
@@ -318,7 +322,7 @@ func TestASeatsClaudeMemoryFollowsItWhereTheBoxsSettingKeepsIt(t *testing.T) {
 			t.Errorf("the box holds %q at %s, want %q", got, rel, want)
 		}
 	}
-	if got := readBoxFile("/", paths.memoryAnnounced()); got != paths.Home+"/notes" {
+	if got := readBoxFile("/", paths.memoryAnnounced()); got != paths.Home+"/notes\n" {
 		t.Errorf("the run's script is told the memory lies at %q, want the setting's", got)
 	}
 	put(t, paths.Home, "notes/a.md", "a, edited\n")
@@ -367,7 +371,7 @@ func TestAClaudeMemoryMovedBetweenLaunchesIsEmptiedWhereItWas(t *testing.T) {
 		t.Errorf("a scope outside the home was restored or taken: %+v", take)
 	case leftByPath(take)[claudeAutoMemoryStored] != executorkeep.LeftOutsideHome:
 		t.Errorf("the scope outside the home is named %v, want %q", take.LeftOut, executorkeep.LeftOutsideHome)
-	case readBoxFile("/", paths.memoryAnnounced()) != outside:
+	case readBoxFile("/", paths.memoryAnnounced()) != outside+"\n":
 		t.Errorf("the run's script is not told the memory lies outside the home")
 	}
 }

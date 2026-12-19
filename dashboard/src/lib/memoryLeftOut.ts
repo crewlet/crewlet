@@ -32,6 +32,8 @@ export const LEFT_OUT_WHY: Record<HarnessLeftOutWhy, string> = {
     "its harness kept it elsewhere than the box placed it, so it is not carried until its place is",
   place_unchecked:
     "its harness did not say where it kept it, so it was taken where the box placed it",
+  place_holds_other_files:
+    "where its harness last kept it holds files this box never put there, so it was restored only where the box placed it",
 };
 
 /** A reason in words, or as it came where a newer build named it. */

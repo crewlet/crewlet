@@ -4551,7 +4551,8 @@ var ACTIONS = {
 			"handle",
 			"harness",
 			"path",
-			"entry"
+			"entry",
+			"place"
 		],
 		domain: null,
 		apps: [],

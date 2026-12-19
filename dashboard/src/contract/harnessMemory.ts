@@ -96,7 +96,8 @@ export type HarnessLeftOutWhy =
   | "outside_home"
   | "holds_harness_files"
   | "placed_elsewhere"
-  | "place_unchecked";
+  | "place_unchecked"
+  | "place_holds_other_files";
 
 /** One file an apply left out, and why. */
 interface HarnessLeftOutFile {

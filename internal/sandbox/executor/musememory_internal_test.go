@@ -124,7 +124,7 @@ func TestASeatsMuseProjectMemoryFollowsItIntoABoxOfAnotherHome(t *testing.T) {
 		{Path: museMemoryDir + "/personal/MEMORY.md", Content: "- [me](me.md): who\n"},
 		{Path: sandbox.WorkspaceSubdir + "/.agents/memory/MEMORY.md", Content: "- [p](p.md): project\n"},
 	}}
-	cleared, err := r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem})
+	cleared, err := r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestASeatsMuseProjectMemoryFollowsItIntoABoxOfAnotherHome(t *testing.T) {
 	}
 	mem.Files = append(mem.Files, sandbox.HarnessMemoryFile{Path: stored + "owners.md",
 		Content: *changes[stored+"owners.md"].Captured})
-	cleared2, err := r2.clearMemory(ctx, box2, paths2, sandbox.RunRequest{Memory: mem})
+	cleared2, err := r2.clearMemory(ctx, box2, paths2, sandbox.RunRequest{Memory: mem}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +196,7 @@ func TestAMuseTakeNamesWhatItCannotKeyAndWhatIsNotTheBoxs(t *testing.T) {
 		r, paths := NewMuse(), PathsFor(box)
 		stored := museProjects + memoryKeyToken + "/MEMORY.md"
 		mem := &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{{Path: stored, Content: "- [a](a.md): a\n"}}}
-		cleared, err := r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem})
+		cleared, err := r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -222,7 +222,7 @@ func TestAMuseTakeNamesWhatItCannotKeyAndWhatIsNotTheBoxs(t *testing.T) {
 		ctx := t.Context()
 		r, box, paths := museBox(t)
 		mem := &sandbox.HarnessMemory{}
-		cleared, err := r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem})
+		cleared, err := r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -293,7 +293,7 @@ func TestNoMemoryScopeLiesInACheckout(t *testing.T) {
 	put(t, home.Home, sandbox.WorkspaceSubdir+"/.agents/.git/HEAD", "ref: refs/heads/main\n")
 	put(t, home.Home, scope+"/MEMORY.md", "the repository's\n")
 	mem := &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{{Path: scope + "/seat.md", Content: "seat\n"}}}
-	cleared, err := r.clearMemory(ctx, box, home, sandbox.RunRequest{Memory: mem})
+	cleared, err := r.clearMemory(ctx, box, home, sandbox.RunRequest{Memory: mem}, "")
 	if err != nil {
 		t.Fatal(err)
 	}

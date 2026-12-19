@@ -46,6 +46,14 @@
   - `internal/sandbox/executor.TestAClaudeTakeHoldsItsPlaceToWhereTheHarnessSaidItKeptIt`
   - `internal/sandbox/executor.TestEveryDirectoryHoldingAClaudeHarnessFileIsRefused`
   - `internal/sandbox/executor.TestAClaudeMemoryKeptInsideAnotherScopeIsCarriedByNeither`
+  - `internal/sandbox/executor.TestAStatedPlaceIsRestoredAndTakenThere`
+  - `internal/sandbox/executor.TestAStatedPlaceALaunchMayNotUseIsRefused`
+  - `internal/sandbox/executor.TestAStatedPlaceIsClearedOnlyThroughTheBoxsOwnUseOfIt`
+  - `internal/sandbox/executor.TestATakeRecordsOnlyAPlaceALaunchMayUse`
+  - `internal/sandbox/executor.TestEveryRunnerDeclaresWhatItLoadsOfAHome`
+  - `internal/executordomain.TestAMemorysPlaceIsKeptWithItsFilesOnEveryCopy`
+  - `internal/engine.TestAPlaceGoesOnlyWhereEveryReaderReadsOne`
+  - `internal/engine.TestAPlacesDeleteIsItsOwnWriteGatedOnItsOwnVersion`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -124,3 +132,35 @@ taken away ([What the count holds against](../docs/concepts/code-sandbox.md#each
 A pass is off only where the harness cannot run it in a box; every store or
 pass a runner keeps off, one off from before this amendment included, says
 why on its row (`Off`).
+
+## Amendment: a stated place
+
+Where a box's setting Crewlet cannot read (a device's or an account's managed
+settings) moves Claude Code's auto memory, a take there has no base and is
+refused (`placed_elsewhere`), so without more the seat's runs would never
+start with their memory again. The take therefore records the place the
+harness stated on the seat's set, with the turn that stated it, and each later
+launch restores the memory there as well and takes it from there.
+
+The place came from a run, which may have read anybody's words, so it is
+held to what a run could do with it: make a harness load a file of the seat's
+memory as its own configuration or instructions, or have a launch delete a
+person's files. A launch therefore uses a place only under the box's home,
+outside the workspace and every directory any runner declares it loads from
+(`homeLoads`, every runner held to declaring one); in the box on its physical
+path, never through a link, below a file or inside a checkout; and empties it
+only where this box restored to it before, or its last run's harness named it
+and it holds nothing but notes. Only markdown notes no runner loads by name go
+there, never an executable file, and a take there carries back only such
+notes. A person deletes a place as they delete a file.
+
+What stays possible: a harness or a box image that loads a markdown file from
+a home directory no runner declares (a shell's `~/.bashrc.d/`, an ssh
+`Include`), which a run could fill as it can fill any file in the home; a
+racer inside the box between the check and the write, which is that box's own
+compromise. Grok Build, the other runner that may share a home, loads no
+instructions below its start directory (2.0.15, measured), so a place below it
+adds nothing it loads. On the wire, an older data node refuses a newer
+engine's apply carrying `placed`, which the readers' gate prevents, and an
+older engine refuses a newer data node's answer carrying `places`, which
+costs that turn its restore.

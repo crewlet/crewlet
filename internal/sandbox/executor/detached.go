@@ -779,6 +779,13 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	if err != nil {
 		return sandbox.RunHandle{}, err
 	}
+	// Where the last run's harness said it kept its memory, read before the
+	// clear removes its stream: a place only it named is cleared by its shape
+	// alone ([Runner.placeAlso]).
+	stated, err := r.lastStated(ctx, box, paths)
+	if err != nil {
+		return sandbox.RunHandle{}, err
+	}
 	// The artefacts are cleared unconditionally rather than only on a reuse
 	// path: the runner cannot tell a fresh box from a reused one, and
 	// clearing a fresh box's absent files costs one exec.
@@ -852,7 +859,7 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	// never taken for the seat's ([Runner.restoreMemory]); what the box's setup
 	// left there listed first, before anything of the seat's is in the box
 	// ([memorySetup]), for the clear to keep and the record to carry.
-	setup, err := r.clearMemory(ctx, box, paths, req)
+	setup, err := r.clearMemory(ctx, box, paths, req, stated)
 	if err != nil {
 		return sandbox.RunHandle{}, err
 	}

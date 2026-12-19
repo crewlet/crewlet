@@ -443,13 +443,19 @@ const (
 	// it kept: taken where its launch placed it, which the harness may have
 	// moved by a setting the box could not read.
 	LeftPlaceUnchecked LeftOutReason = "place_unchecked"
+
+	// LeftPlaceHoldsOtherFiles is a memory directory whose place its harness
+	// last stated a box would not restore it to: the place holds files this
+	// box never placed there, lies through a link, or is no directory. Its
+	// files are restored where the launch placed it alone.
+	LeftPlaceHoldsOtherFiles LeftOutReason = "place_holds_other_files"
 )
 
 // LeftOutReasons are this build's reasons.
 var LeftOutReasons = []LeftOutReason{LeftTooLarge, LeftNotText, LeftBadPath, LeftOverSet, LeftNoRoom,
 	LeftDelivered, LeftUnbased, LeftUnapplied, LeftReadersUnknown, LeftStillRunning, LeftUnkeyed, LeftOtherKey,
 	LeftInCheckout, LeftNeverCarried, LeftSetupUnknown, LeftUnlisted, LeftEvicted, LeftOutsideHome,
-	LeftHoldsHarnessFiles, LeftPlacedElsewhere, LeftPlaceUnchecked}
+	LeftHoldsHarnessFiles, LeftPlacedElsewhere, LeftPlaceUnchecked, LeftPlaceHoldsOtherFiles}
 
 // Valid is whether r is one of this build's reasons.
 func (r LeftOutReason) Valid() bool { return slices.Contains(LeftOutReasons, r) }

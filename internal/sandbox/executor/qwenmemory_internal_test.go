@@ -131,7 +131,7 @@ func TestAQwenBoxWhoseKeyWouldEndItsSessionLeavesItsProjectNotesUnkeyed(t *testi
 		{Path: project, Content: "- [a](project/a.md) — a\n"},
 		{Path: "memories/MEMORY.md", Content: "- [b](user/b.md) — b\n"}}}
 	req := sandbox.RunRequest{Memory: mem}
-	setup, err := r.clearMemory(ctx, box, paths, req)
+	setup, err := r.clearMemory(ctx, box, paths, req, "")
 	if err != nil {
 		t.Fatal(err)
 	}
