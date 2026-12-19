@@ -408,13 +408,13 @@ func TestAnAnswerByTurnToARunAlreadyAnsweredIsNotMine(t *testing.T) {
 	}
 }
 
-// A QUESTION ASKED WHILE THE RUN WAS HELD OPEN GOES OUT ONCE AND IS ANSWERED ONCE:
-// its box is told to end over the choice to keep it open, the run parks, and an
-// answer is taken from then, never from a job still at work, which could then not
-// be collected.
+// A QUESTION ASKED WHILE THE RUN WAS HELD OPEN GOES OUT ONCE AND IS ANSWERED ONCE,
+// BY TURN AS IN CHAT: an answer before it is put is nobody's; once put, the
+// first is the held job's, recorded with the run at work and said by its hold
+// as its agent's next turn, never a resume; a second finds it answered (ADR-0213).
 //
-// Mutation: let the choice to keep it open stand, and nobody sees the question.
-func TestAQuestionAskedWhileHeldParksAndIsAnsweredOnce(t *testing.T) {
+// Mutations: take an answer before the put; let a second land; resume the run.
+func TestAQuestionAskedWhileHeldIsAnsweredOnceByTurn(t *testing.T) {
 	t.Parallel()
 	rig := newCoordRig(t)
 	launchWithNoConversation(t, rig, "t1")
@@ -438,31 +438,37 @@ func TestAQuestionAskedWhileHeldParksAndIsAnsweredOnce(t *testing.T) {
 	rig.ask("t1", Ask{Question: "which branch?", To: AskToManager, Decision: choosing("which branch?")})
 	early, earlyEv := givenAgainst(t, rig, "t1")
 	if d, err := rig.coordinator.AnswerByTurn(t.Context(), early, earlyEv); err != nil || d != AnswerNotMine {
-		t.Fatalf("an answer before the park = %q, %v, want it refused", d, err)
+		t.Fatalf("an answer before the put = %q, %v, want it refused", d, err)
 	}
 	if got := rig.answeredRecords(); len(got) != 1 || got[0].Outcome != types.AnswerNotAwaiting {
 		t.Errorf("the early answer is recorded as %+v, want not_awaiting", got)
 	}
-	if got := report(false); got.Do != HoldStop || got.Why != WhyAsked {
-		t.Fatalf("its agent at rest, the box is told %+v, want its end", got)
+	if err := rig.coordinator.PutHeld(t.Context(), "t1", rig.get("t1").LaunchID); err != nil {
+		t.Fatalf("PutHeld: %v", err)
 	}
-	rig.runner.Finish(Result{})
-	payload, ev := rig.completion("t1")
-	if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err != nil {
-		t.Fatalf("OnCompleted: %v", err)
+	if got := report(false); got.Do != HoldWait {
+		t.Fatalf("its agent at rest with work running, the box is told %+v, want it held", got)
 	}
-	if got, asked := rig.get("t1").Status, rig.questions(); got != StatusAwaiting || len(asked) != 1 || asked[0].Question != "which branch?" {
-		t.Fatalf("the run is %q and asked %+v, want it parked and its question out once", got, asked)
-	}
+	var dispositions []AnswerDisposition
 	for range 2 {
 		given, givenEv := givenAgainst(t, rig, "t1")
-		if _, err := rig.coordinator.AnswerByTurn(t.Context(), given, givenEv); err != nil {
+		d, err := rig.coordinator.AnswerByTurn(t.Context(), given, givenEv)
+		if err != nil {
 			t.Fatal(err)
 		}
+		dispositions = append(dispositions, d)
 	}
 	rig.fireRetries()
-	if calls := rig.resumer.calls(); len(calls) != 1 || askedOf(calls[0]).Answer != "use the release branch" {
-		t.Errorf("the run was resumed %d times, want once with the answer", len(calls))
+	if got := rig.get("t1"); dispositions[0] != AnswerConsumed || dispositions[1] == AnswerConsumed ||
+		got.Status != StatusRunning || !got.JobHold().Answered || len(rig.resumer.calls()) != 0 {
+		t.Fatalf("the answers were %v, the run left %q answered %v and resumed %d times; want the first the "+
+			"held job's, the run at work", dispositions, got.Status, got.JobHold().Answered, len(rig.resumer.calls()))
+	}
+	if got := report(false); got.Do != HoldSay || got.Why != WhyAnswered {
+		t.Errorf("at rest the box is told %+v, want the answer said", got)
+	}
+	if asked := rig.questions(); len(asked) != 1 || asked[0].Question != "which branch?" {
+		t.Errorf("asked %+v, want the question out once", asked)
 	}
 }
 

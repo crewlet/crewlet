@@ -65,6 +65,10 @@ export interface HarnessMemoryFile extends HarnessFileRow {
   /** The skill directory the file belongs to (`skills/deploy`), absent for a
    *  file of none: a skill is one entry, deleted by its directory alone. */
   skill?: string;
+  /** The files a delete of `skill` takes its record out of (Hermes Agent's
+   *  curation record), unless another kept skill carries its name; absent for
+   *  a skill its harness does not load, such as an archived one. */
+  skill_records?: string[];
   entries: HarnessMemoryEntry[];
 }
 
@@ -117,6 +121,9 @@ export interface HarnessMemorySet {
 export interface HarnessMemoryAnswer {
   handle: string;
   harnesses: HarnessMemorySet[];
+  /** Where a vendor keeps the memory of a harness of the seat's chain, which no set lists, in the
+   *  engine's words: one sentence each, empty for none. */
+  vendor_kept: string[];
   next_cursor?: string;
   read_level: string;
 }

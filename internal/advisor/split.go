@@ -27,7 +27,7 @@ func raises(c *config.Company, f SubmittedFix) bool {
 		now := ceilingOf(role.TokenBudget, f.Period)
 		return now > 0 && f.Value > now
 	case BuildRoundCap:
-		now := roundCapOf(c, role)
+		now := c.RoundCap(role)
 		return now > 0 && (f.Value == 0 || f.Value > now)
 	}
 	return false

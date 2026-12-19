@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -178,7 +177,7 @@ func (t *answerExecutor) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		return refused(tools.RefusalNotRunning, fmt.Sprintf("No executor is "+
 			"parked under turn %s: it has finished or ended, or the id names no turn "+
 			"with one.", clip(turnID))), nil
-	case !slices.Contains(sandbox.Awaiting, run.Status) && run.Answer != nil:
+	case !run.QuestionWaits() && run.Answer != nil:
 		// The first recorded answer wins, and a later one is told whose and
 		// when. A refused oversized reply closed the question the same way,
 		// and is never told as an answer the executor resumes with (ADR-0114).
@@ -196,7 +195,7 @@ func (t *answerExecutor) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		}
 		return toPerson(refused(tools.RefusalAlreadyAnswered, answeredAlready(run, by)),
 			caveat.AnsweredAlready(by)), nil
-	case !slices.Contains(sandbox.Awaiting, run.Status):
+	case !run.QuestionWaits():
 		return refused(tools.RefusalNotRunning, fmt.Sprintf("The executor of turn %s is "+
 			"%s, not waiting for an answer, so there is no question for this to answer.",
 			clip(turnID), run.Status)), nil

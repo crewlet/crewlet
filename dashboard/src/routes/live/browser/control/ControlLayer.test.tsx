@@ -586,6 +586,24 @@ describe("the panels that show it", () => {
     expect(engine.sent.map((sent) => sent.kind)).toEqual(["take"]);
   });
 
+  // THE STORE HEARS EACH VIEW'S BOOT, which the person's input goes under,
+  // from whichever panel's stream named it; a status answer names none, and
+  // leaves the last a view named.
+  //
+  // Mutation: hand the store its own boot back, or a panel's last view's as a
+  // status answer comes, which another panel's newer view has overtaken.
+  test("each view's boot reaches the store, and a status answer leaves it", async () => {
+    const launchId = nextLaunch();
+    const store = controlOf(TURN, launchId);
+    const first = await mounted({ view: { boot: "0123456789abcdef" } }, { launchId });
+    expect(store.boot()).toBe("0123456789abcdef");
+    const second = await mounted({}, { launchId });
+    second.show({ view: { boot: "fedcba9876543210" } });
+    expect(store.boot()).toBe("fedcba9876543210");
+    first.show({ read: true });
+    expect(store.boot()).toBe("fedcba9876543210");
+  });
+
   // Mutation: keep the form as the job changes, so one job's note goes back with
   // another's browser.
   test("another job's browser starts afresh, with no form open and no note", async () => {

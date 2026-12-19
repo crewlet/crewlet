@@ -638,6 +638,139 @@ func TestASlowReaderGetsTheNewestFrameNotABacklog(t *testing.T) {
 	})
 }
 
+// A SLOW READER'S FRAME LISTS THE BATCHES OF THOSE IT REPLACED: of three
+// frames tagged with batch 1, untagged and tagged with batches 2 and 3, a
+// reader that takes none until the last is handed it listing all three, while
+// one that takes each is handed each one's own; and a frame of another boot,
+// whose box started its browser afresh, lists none of the last boot's.
+//
+// Mutations, each red: hand the newest its own batches alone; change the frame
+// every stream shares; take in another boot's.
+func TestASlowReadersFrameListsTheBatchesOfThoseItReplaced(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		broker := memory.NewBroker()
+		serveHolder(t, broker, viewOwner, readyAt("hub-1", &View{Outcome: OutcomeReady}))
+		v := newViewer(t, broker, &seatLease{owner: viewOwner}, &recordsOf{run: running(), found: true})
+		slow, quick := v.watch(t, uuid.New(), "jane"), v.watch(t, uuid.New(), "kim")
+		// listed is the batches each frame s was handed since lists, in order.
+		listed := func(s *Stream) (out [][]int64) {
+			t.Helper()
+			records, err := v.drain(t, s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, r := range records {
+				switch {
+				case r.Frame == nil:
+				case r.Frame.Batch == nil:
+					out = append(out, nil)
+				default:
+					out = append(out, r.Frame.Batch.Seqs)
+				}
+			}
+			return out
+		}
+		listed(slow)
+		out := newLiveOut(t, broker)
+		n := int64(1)
+		send := func(boot string, seq int64, batches ...int64) {
+			t.Helper()
+			n++
+			m := frameAt("hub-1", n, boot, seq)
+			if len(batches) > 0 {
+				m.Frame.Meta.Batch = &browser.BatchTag{Epoch: 2, Seqs: batches, BoxMS: 40}
+			}
+			out.send(t, out.raw(t, m))
+		}
+		var each [][]int64
+		for i, batches := range [][]int64{{1}, nil, {2, 3}} {
+			send(bootOf(1), int64(i+1), batches...)
+			each = append(each, listed(quick)...)
+		}
+		if want := [][]int64{{1}, nil, {2, 3}}; !reflect.DeepEqual(each, want) {
+			t.Errorf("a reader that took each frame was handed them listing %v, want %v", each, want)
+		}
+		if got, want := listed(slow), [][]int64{{1, 2, 3}}; !reflect.DeepEqual(got, want) {
+			t.Errorf("a reader that took none until the last was handed frames listing %v, want %v", got, want)
+		}
+		send(bootOf(1), 4, 4)
+		send(bootOf(2), 1, 5)
+		if got, want := listed(slow), [][]int64{{5}}; !reflect.DeepEqual(got, want) {
+			t.Errorf("across a boot a reader was handed frames listing %v, want the new boot's own, %v", got, want)
+		}
+	})
+}
+
+// A FOLLOWER'S FRAME LISTS THE BATCHES OF THOSE IT NEVER HANDED: frames of the
+// hub a reply names, heard before that reply, are taken with the reply's own in
+// one hand, and the frame handed lists the batches of each it replaced: two
+// heard before a reply that carried none; the reply's own and a newer one
+// heard before it; and one heard before a reply whose own is newer.
+//
+// Mutations, each red: keep the newer of two frames heard alone; take a newer
+// one in place of the reply's alone; leave an older one heard out.
+func TestAFollowersFrameListsTheBatchesOfThoseItNeverHanded(t *testing.T) {
+	t.Parallel()
+	// tagged is m listing batches of hold 2.
+	tagged := func(m liveMessage, batches ...int64) liveMessage {
+		m.Frame.Meta.Batch = &browser.BatchTag{Epoch: 2, Seqs: batches, BoxMS: 40}
+		return m
+	}
+	for _, c := range []struct {
+		name  string
+		heard []liveMessage
+		reply *frame
+		n     int64
+	}{
+		{"two heard before a reply that carried none", []liveMessage{tagged(frameAt("hub-1", 2, bootOf(1), 2), 1),
+			tagged(frameAt("hub-1", 3, bootOf(1), 3), 2)}, nil, 1},
+		{"the reply's own and a newer one heard before it", []liveMessage{tagged(frameAt("hub-1", 3, bootOf(1), 3), 2)},
+			tagged(frameAt("hub-1", 2, bootOf(1), 2), 1).Frame, 2},
+		{"one heard before a reply whose own is newer", []liveMessage{tagged(frameAt("hub-1", 2, bootOf(1), 2), 1)},
+			tagged(frameAt("hub-1", 3, bootOf(1), 3), 2).Frame, 3},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				broker := memory.NewBroker()
+				out := newLiveOut(t, broker)
+				var following atomic.Pointer[viewer]
+				var calls atomic.Int32
+				serveHolder(t, broker, viewOwner, func(req viewRequest) *viewReply {
+					if calls.Add(1) == 1 {
+						for _, m := range c.heard {
+							if err := out.q.Broadcast(t.Context(), topics.BrowserLive(req.LaunchID), out.raw(t, m)); err != nil {
+								t.Errorf("the hub's broadcast was not sent: %v", err)
+							}
+						}
+						if err := following.Load().q.ListenBarrier(t.Context()); err != nil {
+							t.Errorf("the follower did not hear the hub's broadcasts: %v", err)
+						}
+					}
+					return &viewReply{Answer: answerReady, Hub: "hub-1", N: c.n, View: &View{Outcome: OutcomeReady},
+						Frame: c.reply}
+				})
+				v := newViewer(t, broker, &seatLease{owner: viewOwner}, &recordsOf{run: running(), found: true})
+				following.Store(v)
+				records, err := v.drain(t, v.watch(t, uuid.New(), "jane"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				var handed [][]int64
+				for _, r := range records {
+					if r.Frame != nil && r.Frame.Batch != nil {
+						handed = append(handed, r.Frame.Batch.Seqs)
+					}
+				}
+				if want := [][]int64{{1, 2}}; !reflect.DeepEqual(handed, want) {
+					t.Errorf("the stream was handed frames listing %v, want one listing %v", handed, want)
+				}
+			})
+		})
+	}
+}
+
 // takable is a hub's ready view of a browser a take can hold: its box checked
 // in naming the hold among what it plays, and nobody holding it.
 func takable() *View {

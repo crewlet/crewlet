@@ -87,7 +87,7 @@
 // whole rather than lose an entry. A file's executable bit merges by the same
 // rule ([MergeExecutable]), so a skill's script still runs where it is
 // restored; no other part of a mode is kept. An index loses every entry naming a file
-// the change removed or left out ([Format]'s Refers, [Unlink]), so no line
+// the change removed or left out ([Index]'s Refers, [Unlink]), so no line
 // names a file the seat does not keep.
 //
 // ONE SUBJECT PER (SEAT, HARNESS), NOT PER FILE: a turn's diff spans files,

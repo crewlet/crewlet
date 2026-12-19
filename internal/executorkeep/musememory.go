@@ -8,7 +8,7 @@ package executorkeep
 // (measured), so a carry-side delete must take the line. It splits, joins and
 // refers as [ClaudeMemoryIndex] does, a line per note keyed by the note it
 // names, under a name of its own so a reader tells Muse's files apart.
-var MuseMemoryIndex Format = museMemoryIndex{}
+var MuseMemoryIndex Index = museMemoryIndex{}
 
 type museMemoryIndex struct{ claudeMemoryIndex }
 

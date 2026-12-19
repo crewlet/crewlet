@@ -2303,17 +2303,16 @@ type PendingStore interface {
 	// lifted or expired hold ([PendingStore.LiftHold]) leaves the row claimable.
 	ClaimForResume(ctx context.Context, turnID string, tail Tail, fence Fence) (PendingRun, bool, error)
 
-	// ReleaseClaim hands a claimed run back to the status it was claimed from,
-	// reporting whether this call did; only while the claim still stands
-	// ([Release]). Recorded in the same write: the claim's charge, which no
-	// release clears ([PendingRun.Charged]), and the harness's end
-	// ([Release.HarnessEnd]), a recorded cut-off standing as
-	// [PendingStore.MarkHarnessEnd] keeps it. A recorded answer the claim's turn
-	// took is the run's again ([RecordedAnswer.TakenAt] cleared); a claim whose
-	// answer an ending let go is not released to [StatusAnswered]. A release
-	// holding the resume ([Release.Hold]) records the completion as owed in the
-	// same write ([LaunchRecord.RefusalOwed]). False is not an error; a release to
-	// a status outside [Claimable], or a hold whose condition exceeds
+	// ReleaseClaim hands a claimed run back to the status it was claimed from, reporting
+	// whether this call did; only while the claim still stands ([Release]). Recorded in
+	// the same write: the claim's charge, which no release clears ([PendingRun.Charged]),
+	// and the harness's end ([Release.HarnessEnd]), a recorded cut-off standing as
+	// [PendingStore.MarkHarnessEnd] keeps it. A recorded answer the claim's turn took is
+	// the run's again ([RecordedAnswer.TakenAt] cleared), never one its agent took while
+	// held ([RunHold.AnswerTaken]); a claim whose answer an ending let go is not released
+	// to [StatusAnswered]. A release holding the resume ([Release.Hold]) records the
+	// completion as owed in the same write ([LaunchRecord.RefusalOwed]). False is not an
+	// error; a release to a status outside [Claimable], or a hold whose condition exceeds
 	// [MaxOwedConditionBytes], is. See the package doc, "Releasing a claim".
 	ReleaseClaim(ctx context.Context, turnID string, release Release) (bool, error)
 
@@ -2561,18 +2560,34 @@ type PendingStore interface {
 	// [PendingRun.Audience], [PendingRun.Branch]), as [Ask.Redacted] has it. The run
 	// parks on it when its harness ends and the job is collected.
 	//
-	// PINNED TO THE JOB AND ITS RUNNING, like a bridged call: recorded only while the row
-	// holds that job launching or running ([AskNotRunning]), so a call outliving its job
-	// never parks the next. ONE QUESTION PER JOB ([AskAlreadyAsked]); the first stands. An
-	// invalid ask ([Ask.Validate]) is an error, as is a held call whose sealed arguments
-	// exceed their share of the row ([ErrHeldCallTooLarge], [HeldArgsFit]).
+	// PINNED TO THE JOB AND ITS RUNNING, like a bridged call: recorded only while the row holds
+	// that job launching or running ([AskNotRunning]), so a call outliving its job never parks
+	// the next. ONE QUESTION AT A TIME PER JOB ([AskAlreadyAsked]): the first stands until its
+	// answer is said to the job held ([PendingRun.AnswerSaidWhileHeld]), which a new one spends
+	// (ADR-0213). An invalid ask ([Ask.Validate]) is an error, as is a held call whose sealed
+	// arguments exceed their share of the row ([ErrHeldCallTooLarge], [HeldArgsFit]).
 	RecordAsk(ctx context.Context, turnID, launch string, ask Ask) (AskOutcome, error)
+
+	// ClaimPut claims putting the question job `launch` asked a person while its
+	// run is held ([RunHold.ToPut]), stamping [RunHold.PutAt] where nobody has:
+	// [HeldPutClaimed] for a question still to put, whoever claimed it first, so
+	// an engine that stopped between its claim and its put is finished by the
+	// next; [HeldPutDone] once put; [HeldPutNone] where the row holds no such job
+	// running with a person's question unanswered. Through the live write.
+	ClaimPut(ctx context.Context, turnID, launch string) (HeldPut, error)
+
+	// MarkPut records job `launch`'s claimed question as put ([RunHold.Put]):
+	// its answerers onto the row as a park writes them ([PendingStore.MarkAwaiting]),
+	// and askedAt as [PendingRun.AskedAt]. FALSE AND NO ERROR where it was put
+	// already, never claimed, or the row holds no such job with the question open.
+	MarkPut(ctx context.Context, turnID, launch string, answerers Audience, askedAt time.Time) (bool, error)
 
 	// StepHold moves the hold of job `launch` ([PendingRun.Hold]) by step, given the
 	// job's hold as the row has it and the runs bucket's clock, and answers the hold as
 	// written. PINNED TO THE JOB AND ITS RUNNING, as [PendingStore.RecordAsk] is: false
 	// where the row no longer holds that job launching or running, with nothing written.
-	// step may run more than once, on a fresh copy each time, and the last run's stands.
+	// A step that changes nothing writes nothing and is answered true, so a rest answered
+	// off the row leaves it as it was ([RunHold.Next]). step may run more than once, on a fresh copy each time, and the last run's stands.
 	// An unread clock is an error: a hold judged on none would be checked never.
 	StepHold(ctx context.Context, turnID, launch string, step func(RunHold, coord.StoreNow[coord.InRuns]) RunHold) (RunHold, bool, error)
 
@@ -2671,9 +2686,10 @@ type PendingStore interface {
 
 	// RecordAnswer records a person's reply as the answer to the question a run is parked
 	// on, flipping it to [StatusAnswered], and returns the row IFF THIS CALL WON, a
-	// COMPARE-AND-SET: the run must still be [Awaiting] on the launch matched, with no answer
-	// and none of the deliveries among [PendingRun.DeclinedAnswers]; the loser reads false
-	// (not an error). UNDER THE RECORDING NODE'S LEASE, superseded as a claim is
+	// COMPARE-AND-SET: the run must still await it on the launch matched
+	// ([PendingRun.AwaitsAnswer]), with no answer and none of the deliveries among
+	// [PendingRun.DeclinedAnswers]; a HELD job's put question takes it with its status kept
+	// ([RunHold.Answered], ADR-0213). The loser reads false (not an error). UNDER THE RECORDING NODE'S LEASE, superseded as a claim is
 	// ([PendingStore.ClaimForResume]): a newer lease (the zero fence included) is refused with
 	// [ErrSeatNotHeld] (the answer is the holder's to record and drive), the lease not stamped. An answer lacking a delivery, route or seal
 	// ([RecordedAnswer.Sealed]) is an error; the store opens nothing ([AnswerSeal]). AN ANSWER
@@ -2726,6 +2742,25 @@ type PendingStore interface {
 	// its successor's fenced row and the person was answered twice). FALSE IS NOT AN ERROR;
 	// an answer already taken answers true and is not rewritten.
 	TakeAnswer(ctx context.Context, turnID, launch string, fence Fence) (bool, error)
+
+	// TakeHeldAnswer records, under the claim that collects job `launch`, that its
+	// agent was given the answer recorded while its run was held ([Result.HoldSaid]):
+	// the hold marked taken ([RunHold.AnswerTaken]) and the question closed, so the
+	// run finishes rather than resuming with the answer again. On TakeAnswer's terms
+	// of claim and fence, and only where the answer was said and not yet taken.
+	// FALSE IS NOT AN ERROR: nothing was written.
+	TakeHeldAnswer(ctx context.Context, turnID, launch string, fence Fence) (bool, error)
+
+	// WithdrawQuestion clears, under the claim that collects job `launch`, what
+	// the job asked that the engine's ending withdrew ([keepsQuestion]): the
+	// question, held call and waits a park would read ([withoutQuestion]), so the
+	// turn's next job is never taken for one whose question was answered
+	// ([PendingRun.AnsweredJob]). In the same write the question is marked
+	// withdrawn ([RunHold.Withdrawn]) and, atDeadline, the job ended at its turn's
+	// deadline ([LaunchRecord.EndedAtDeadline]), so a retried collection decides
+	// as this one did. Only while the run is [StatusResumed] on that launch and
+	// the fence is the row's own lease or newer. FALSE IS NOT AN ERROR.
+	WithdrawQuestion(ctx context.Context, turnID, launch string, fence Fence, atDeadline bool) (bool, error)
 
 	// ClaimWaitOver claims a run waiting on what the engine answers
 	// ([PendingRun.EngineAnswers]) on that launch, with no answer and its resume
@@ -2990,7 +3025,8 @@ type PendingStore interface {
 	// MarkEndedAsked records that the launching node's poll ended the job named
 	// for the person it asked ([HeldAsked]), on the terms of MarkEndedAtTurnCap
 	// and only where the job asked a person, whom the engine does not answer
-	// for ([PendingRun.EngineAnswers]), whose box was not told to end already
+	// for ([PendingRun.EngineAnswers]), a question not put to them while the run
+	// held ([RunHold.Put]), whose box was not told to end already
 	// ([RunHold.Ended]), and its box tried to report at rest after the question
 	// was recorded: rested before read, on this node's monotonic clock
 	// ([RunHold.AskedAt]).
@@ -3342,6 +3378,14 @@ func (r PendingRun) WaitsOn(launch string) bool {
 	return r.LaunchID == launch && slices.Contains(Awaiting, r.Status) && r.Answer == nil && r.Ending == nil
 }
 
+// AwaitsAnswer reports whether job launch's question takes an answer now:
+// parked on it ([PendingRun.WaitsOn]), or held with it put to its audience
+// ([PendingRun.AwaitsHeldAnswer]). THE ONE RULE read by the store recording an
+// answer ([PendingRun.takesAnswer]) and by the coordinator matching one.
+func (r PendingRun) AwaitsAnswer(launch string) bool {
+	return r.WaitsOn(launch) || r.AwaitsHeldAnswer(launch)
+}
+
 // takesAnswer reports whether this run would record an answer made of deliveries
 // ids as the answer to the question launch asked: it still waits on it
 // ([PendingRun.WaitsOn]) and none of ids was let go of
@@ -3353,7 +3397,7 @@ func (r PendingRun) WaitsOn(launch string) bool {
 // question, so a reply is never refused for size against a question the store
 // would not have recorded it for.
 func (r PendingRun) takesAnswer(launch string, ids []string) bool {
-	if !r.WaitsOn(launch) {
+	if !r.AwaitsAnswer(launch) {
 		return false
 	}
 	for _, id := range ids {

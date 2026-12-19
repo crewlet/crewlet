@@ -59,6 +59,8 @@ export interface Shown {
   launchId?: string;
   /** Whether the panel has an answer yet. */
   answered?: boolean;
+  /** Its answer is the status read's, beside the stream's last view: no page, and no boot. */
+  read?: boolean;
   view?: Partial<BrowserView>;
   stop?: BrowserStreamStop | null;
   /** The panel's press that shows a stopped picture again, by its name. */
@@ -72,15 +74,24 @@ export interface Shown {
 function watchOf(
   turnId: string,
   launchId: string,
-  { answered = true, view: extra, stop = null }: Shown,
+  { answered = true, read = false, view: extra, stop = null }: Shown,
 ): Pick<BrowserWatch, "answer" | "screen"> {
   const view = browserView(turnId, launchId, {
     control: controlView("free"),
     may_control: true,
     ...extra,
   });
+  const {
+    tabs: _tabs,
+    dialogs: _dialogs,
+    file_chooser: _chooser,
+    select: _select,
+    boot: _boot,
+    rev: _rev,
+    ...status
+  } = view;
   return {
-    answer: answered ? { kind: "answer", answer: view } : null,
+    answer: answered ? { kind: "answer", answer: read ? status : view } : null,
     screen: {
       frame: null,
       view,
@@ -91,6 +102,7 @@ function watchOf(
       fresh: stop === null,
       again: () => {},
       halt: () => {},
+      onPaint: () => () => {},
     },
   };
 }

@@ -293,8 +293,8 @@ type configWords struct {
 }
 
 // configFrames is how the box captures its screen, the bounds a frame keeps,
-// how many of the frames it sent the screen keeps, and how long it waits to
-// tag the frame that shows a person's batch.
+// how many of the frames it sent the screen keeps, and how a frame is tagged
+// with the batches of a person's input it is the first to show.
 type configFrames struct {
 	Quality         int     `json:"quality"`
 	MaxWidth        int     `json:"max_width"`
@@ -311,6 +311,7 @@ type configFrames struct {
 	OversizeScale   float64 `json:"oversize_scale"`
 	Kept            int     `json:"kept"`
 	TagDropMS       int     `json:"tag_drop_ms"`
+	TagBatchesMax   int     `json:"tag_batches_max"`
 	BoxMSMax        int     `json:"box_ms_max"`
 }
 
@@ -391,7 +392,7 @@ func configJSON(s Settings) ([]byte, error) {
 		JPEGHeaderBytes: browser.JPEGHeaderBytes, DeviceMax: browser.MaxDeviceSize, ScaleMin: browser.MinPageScale,
 		ScaleMax: browser.MaxPageScale, WatchFPS: browser.WatchFPS, ControlFPS: browser.ControlFPS,
 		OversizeQuality: live.OversizeQuality, OversizeScale: live.OversizeScale, Kept: live.FramesKept,
-		TagDropMS: live.TagDropMS, BoxMSMax: browser.MaxLatencyMS}
+		TagDropMS: live.TagDropMS, TagBatchesMax: browser.MaxTagBatches, BoxMSMax: browser.MaxLatencyMS}
 	c.State = configState{MaxBytes: browser.MaxStateBytes, MaxTabs: browser.MaxTabs, TitleChars: browser.MaxTitleChars,
 		URLBytes: browser.MaxURLBytes, TitleMS: live.TitleMS}
 	c.Relay = configRelay{WiringV: browser.RelayWiringVersion, HeaderBytes: live.MaxHeaderBytes,

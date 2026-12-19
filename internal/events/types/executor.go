@@ -490,6 +490,10 @@ type ExecutorAsked struct {
 	// question is answered through the approvals route, which a surface can
 	// only offer once it knows the call is held.
 	HeldCall *HeldCallRef `json:"held_call,omitempty"`
+	// Held is a question put while its run is held open for work still
+	// running (ADR-0213): the run goes on, its box kept, and the answer
+	// reaches it as a note. Absent for a run that parked on its question.
+	Held bool `json:"held,omitempty"` //wiregate:absent-is-false a park, of this build or an older, sends none
 }
 
 // HeldCallRef names a tool call a run holds for a person's approval: the id
@@ -933,7 +937,8 @@ func (v AnswerVia) Valid() bool { return v == AnswerViaChat || v == AnswerViaOpe
 type AnswerOutcome string
 
 const (
-	// AnswerResumed — the answer resumed the suspended turn.
+	// AnswerResumed — the answer resumed the suspended turn, or reached a run
+	// held open for work, which carries on with it (ADR-0213).
 	AnswerResumed AnswerOutcome = "resumed"
 
 	// AnswerNotAwaiting — the run exists and was not waiting for an answer
@@ -978,12 +983,22 @@ const (
 	// internal/sandbox's MaxAnswerTextBytes (as `answer_executor` measures it):
 	// spent unrecorded, the question still waiting.
 	AnswerTooLarge AnswerOutcome = "too_large"
+
+	// AnswerWithdrawn is no answer: a question put to a person while its run
+	// was held (ADR-0213), withdrawn unanswered as the engine ended the run at
+	// its turn cap or wall-clock deadline, which leave no turn to act on an
+	// answer. The question no longer waits, and nothing later is taken for its
+	// answer. No route and nobody gave it (`via` and `answered_by` empty). ONE
+	// RECORD per question: its id derived from the put's and its instant the
+	// put's own, so every collection that withdraws it publishes the same row.
+	AnswerWithdrawn AnswerOutcome = "withdrawn"
 )
 
-// Valid reports whether o is one of the six outcomes.
+// Valid reports whether o is one of the seven outcomes.
 func (o AnswerOutcome) Valid() bool {
 	switch o {
-	case AnswerResumed, AnswerNotAwaiting, AnswerGone, AnswerDeclined, AnswerUnoffered, AnswerTooLarge:
+	case AnswerResumed, AnswerNotAwaiting, AnswerGone, AnswerDeclined, AnswerUnoffered, AnswerTooLarge,
+		AnswerWithdrawn:
 		return true
 	}
 	return false
@@ -1092,6 +1107,9 @@ func (e ExecutorAnswered) SummaryFor(actor string) string {
 		return lead(actor, "was answered, but its executor could not carry on with the answer")
 	case AnswerUnoffered:
 		return lead(actor, "was answered with a choice its executor's question does not offer")
+	case AnswerWithdrawn:
+		return lead(actor, "had its executor's question withdrawn unanswered: the executor was ended at "+
+			"its turn's cap or wall-clock deadline, and no answer is waited for")
 	case AnswerTooLarge:
 		// WHAT IT CAME TO ROUNDED UP ([kept.SizeUp]), beside the bound in
 		// [kept.Size]'s: rounded down like the bound, a reply one byte past

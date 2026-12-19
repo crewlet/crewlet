@@ -98,42 +98,66 @@ func TestAnEntrysEffortReachesTheBoxsHarness(t *testing.T) {
 	}
 }
 
-// A CLAUDE CODE RUN IS REFUSED ITS WORKFLOWS, AND ITS WEB WHERE THE ENTRY DENIES
-// IT, all on one --disallowedTools, which on 2.1.330 refused them under
-// bypassPermissions, in subagents too. The list takes values until the next
-// flag, so nothing but those names stands before one. Read off the argv the
-// harness was started with, since a run's script adds flags of its own.
+// A CLAUDE CODE RUN IS REFUSED ITS WORKFLOWS UNLESS ITS ENTRY TURNS THEM ON AND
+// IT HAS A TURN CAP, AND ITS WEB WHERE THE ENTRY DENIES IT, all on one
+// --disallowedTools, which on 2.1.322 and 2.1.330 refused them in subagents and
+// a workflow's agents too (TestAWorkflowAgentIsRefusedTheWebWhenItsEntryDeniesIt).
+// The list takes values until the next flag, so only those names stand before
+// one; a run refused nothing has none. Read off the argv the harness started
+// with, since a run's script adds flags of its own.
 //
-// Mutation: drop the list, leave a tool off it, or add a second one, in either
-// spelling, where the launch is built or where the script adds its flags.
+// Mutation: drop the list, leave a tool off it, refuse the workflows of a capped
+// run that turns them on, offer them to an uncapped one, or add a second list,
+// in either spelling, and a case goes red.
 func TestAClaudeRunIsRefusedItsWorkflowsAndADeniedWeb(t *testing.T) {
 	t.Parallel()
-	for denied, want := range map[bool][]string{false: {"Workflow"}, true: {"Workflow", "WebFetch", "WebSearch"}} {
-		runner, b := sessionBox(t, "2.1.330")
-		runToEnd(t, runner, b, sandbox.RunRequest{Brief: "x", WebDenied: denied})
-		argv := argvOf(t, b)
-		var lists [][]string
-		for i, arg := range argv {
-			flag, value, joined := strings.Cut(arg, "=")
-			if flag != "--disallowedTools" && flag != "--disallowed-tools" {
-				continue
-			}
-			var list []string
-			if joined {
-				list = append(list, value)
-			}
-			for _, name := range argv[i+1:] {
-				if strings.HasPrefix(name, "-") {
-					break
-				}
-				list = append(list, name)
-			}
-			lists = append(lists, list)
+	for _, c := range []struct {
+		denied, workflows bool
+		turns             int
+		want              []string
+	}{{false, false, 5, []string{"Workflow"}}, {true, false, 5, []string{"Workflow", "WebFetch", "WebSearch"}},
+		{true, true, 5, []string{"WebFetch", "WebSearch"}}, {false, true, 5, nil},
+		{false, true, 0, []string{"Workflow"}}, {true, true, 0, []string{"Workflow", "WebFetch", "WebSearch"}}} {
+		for _, release := range []string{"2.1.322", "2.1.330"} {
+			claudeRefusal(t, release, c.denied, c.workflows, c.turns, c.want)
 		}
-		// ONE FLAG: nothing here says whether Claude Code joins a second list or drops the first.
-		if len(lists) != 1 || !slices.Equal(lists[0], want) {
-			t.Errorf("web denied %v: the run is refused %q, want one list of %q: %q", denied, lists, want, argv)
+	}
+}
+
+// claudeRefusal checks the --disallowedTools a run on release, its web denied,
+// its workflows on or not and its turn cap turns, is started with against want.
+func claudeRefusal(t *testing.T, release string, denied, workflows bool, turns int, want []string) {
+	t.Helper()
+	runner, b := sessionBox(t, release)
+	runToEnd(t, runner, b, sandbox.RunRequest{Brief: "x", WebDenied: denied, Workflows: workflows,
+		Limits: sandbox.Limits{MaxTurns: turns}})
+	argv := argvOf(t, b)
+	var lists [][]string
+	for i, arg := range argv {
+		flag, value, joined := strings.Cut(arg, "=")
+		if flag != "--disallowedTools" && flag != "--disallowed-tools" {
+			continue
 		}
+		var list []string
+		if joined {
+			list = append(list, value)
+		}
+		for _, name := range argv[i+1:] {
+			if strings.HasPrefix(name, "-") {
+				break
+			}
+			list = append(list, name)
+		}
+		lists = append(lists, list)
+	}
+	// ONE FLAG: nothing here says whether Claude Code joins a second list or drops the first.
+	switch {
+	case want == nil && len(lists) != 0:
+		t.Errorf("%s, web denied %v, workflows %v, cap %d: the run is refused %q, want no list: %q", release,
+			denied, workflows, turns, lists, argv)
+	case want != nil && (len(lists) != 1 || !slices.Equal(lists[0], want)):
+		t.Errorf("%s, web denied %v, workflows %v, cap %d: the run is refused %q, want one list of %q: %q",
+			release, denied, workflows, turns, lists, want, argv)
 	}
 }
 
@@ -365,7 +389,12 @@ func writeOpenCodeConfig(t *testing.T, req sandbox.RunRequest) (openCodeConfig, 
 // writeOpenCodeConfigIn is [writeOpenCodeConfig], with the box it wrote to.
 func writeOpenCodeConfigIn(t *testing.T, req sandbox.RunRequest) (openCodeConfig, string, *sandbox.FakeSandbox) {
 	t.Helper()
-	b := sandbox.NewFakeSandbox("box-1")
+	return writeOpenCodeConfigOn(t, sandbox.NewFakeSandbox("box-1"), req)
+}
+
+// writeOpenCodeConfigOn is writeOpenCodeConfigIn in box b.
+func writeOpenCodeConfigOn(t *testing.T, b *sandbox.FakeSandbox, req sandbox.RunRequest) (openCodeConfig, string, *sandbox.FakeSandbox) {
+	t.Helper()
 	path, err := opencode().WriteConfig(t.Context(), b, req, executor.Session{}, executor.PathsFor(b))
 	if err != nil || path == "" {
 		t.Fatalf("WriteConfig = %q, %v", path, err)

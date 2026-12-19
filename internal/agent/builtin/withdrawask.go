@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -184,7 +183,7 @@ func (t *withdrawAsk) withdrawRun(ctx context.Context, ceiling authz.Ceiling, se
 	if refusal := t.mayWithdrawRun(ctx, ceiling, run); refusal != nil {
 		return *refusal, nil
 	}
-	if run.Ending != nil || !slices.Contains(sandbox.Awaiting, run.Status) ||
+	if !run.QuestionWaits() ||
 		(run.HeldCall == nil && run.Question == "") {
 		return refused(tools.RefusalNotRunning, fmt.Sprintf("Run %s does not wait on a person "+
 			"now: it was answered, or it moved on. Nothing is withdrawn.", run.TurnID)), nil
@@ -207,10 +206,15 @@ func (t *withdrawAsk) withdrawRun(ctx context.Context, ceiling authz.Ceiling, se
 			"seat", seat, "error", err.Error())
 		outcome = statelog.OutcomeUnknown
 	}
+	carries := "once your seat is free"
+	if run.AwaitsHeldAnswer(run.LaunchID) {
+		// HELD OPEN, its work still running: told at its box's next report (ADR-0213).
+		carries = "within about half a minute, as it goes on with its work"
+	}
 	result := map[string]any{
 		"withdrawn": what, "run": run.TurnID, "launch_id": run.LaunchID,
 		"outcome": string(outcome),
-		"note": "The run carries on, told you withdrew it and why, once your seat is free; " +
+		"note": "The run carries on, told you withdrew it and why, " + carries + "; " +
 			"the person no longer sees it waiting.",
 	}
 	if answerID != uuid.Nil {

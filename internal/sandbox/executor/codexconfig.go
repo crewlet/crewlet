@@ -147,7 +147,7 @@ func codexPosture(req sandbox.RunRequest) []string {
 // not pick one up by accident. No protection: the run's `config.toml` holds
 // the token (code-sandbox.md, "Credentials and the run environment").
 func codexShellExcluded() []string {
-	return []string{codexNotesEnv, codexSkillsEnv, "RUST_LOG", "LOG_FORMAT"}
+	return []string{codexNotesEnv, codexSkillsEnv, codexHoldEnv, "RUST_LOG", "LOG_FORMAT"}
 }
 
 // tomlString is s as a TOML basic string: `"` and `\` escaped, every control
@@ -221,7 +221,8 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 			"path holds; a local box's home is under providers.sandbox.local.state_dir, which needs a "+
 			"shorter path", paths.CodexSocket(), n, maxCodexSocketPath)
 	}
-	if f := req.FreshWiring; f != nil && (f.Steer.Set() != req.Steer.Set() || (len(req.Skills) > 0 && !f.SkillLoads.Set())) {
+	if f := req.FreshWiring; f != nil && (f.Steer.Set() != req.Steer.Set() || (f.Hold != "") != (req.Hold != "") ||
+		(len(req.Skills) > 0 && !f.SkillLoads.Set())) {
 		return "", errors.New("executor: the run's two wirings, for the session it continues and for " +
 			"one of its own, do not reach the same routes, so the run cannot be wired to whichever " +
 			"session its box starts")
@@ -295,15 +296,13 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 		if err = box.WriteFile(ctx, paths.CodexConfigFresh(), []byte(fresh)); err != nil {
 			return "", fmt.Errorf("executor: writing Codex's configuration for a session of the run's own: %w", err)
 		}
-		if err = writeCodexRoutes(ctx, box, req, *f, paths.CodexNotesURLFresh(), paths.CodexSkillsURLFresh()); err != nil {
+		if err = writeCodexRoutes(ctx, box, req, *f, paths.CodexNotesURLFresh(), paths.CodexSkillsURLFresh(), paths.HoldURLFresh()); err != nil {
 			return "", err
 		}
 	}
-	if codexHelped(req) {
-		wired := sandbox.Wiring{Steer: req.Steer, SkillLoads: req.SkillLoads}
-		if err = writeCodexRoutes(ctx, box, req, wired, paths.CodexNotesURL(), paths.CodexSkillsURL()); err != nil {
-			return "", err
-		}
+	wired := sandbox.Wiring{Steer: req.Steer, SkillLoads: req.SkillLoads, Hold: req.Hold}
+	if err = writeCodexRoutes(ctx, box, req, wired, paths.CodexNotesURL(), paths.CodexSkillsURL(), paths.HoldURL()); err != nil {
+		return "", err
 	}
 	if err = box.WriteFile(ctx, paths.CodexGuardSaid(), []byte(said)); err != nil {
 		return "", fmt.Errorf("executor: writing what the launch's guard has the run say: %w", err)
@@ -316,10 +315,10 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 }
 
 // writeCodexRoutes writes the routes w gives the note helper of req's run to
-// notes and skills, each a file of its own read into the helper's environment
-// alone ([codexStartHelper]).
+// notes, skills and hold, each a file of its own read into the helper's
+// environment alone ([codexStartHelper], [codexRun]).
 func writeCodexRoutes(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, w sandbox.Wiring,
-	notes, skills string) error {
+	notes, skills, hold string) error {
 	if req.Steer.Set() {
 		if err := box.WriteFile(ctx, notes, []byte(w.Steer.URL)); err != nil {
 			return fmt.Errorf("executor: writing the run's notes route: %w", err)
@@ -328,6 +327,11 @@ func writeCodexRoutes(ctx context.Context, box sandbox.Sandbox, req sandbox.RunR
 	if len(req.Skills) > 0 {
 		if err := box.WriteFile(ctx, skills, []byte(w.SkillLoads.URL)); err != nil {
 			return fmt.Errorf("executor: writing the run's skill-load route: %w", err)
+		}
+	}
+	if req.Hold != "" {
+		if err := box.WriteFile(ctx, hold, []byte(w.Hold)); err != nil {
+			return fmt.Errorf("executor: writing the run's hold route: %w", err)
 		}
 	}
 	return nil

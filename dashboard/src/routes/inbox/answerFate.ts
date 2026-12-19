@@ -30,7 +30,7 @@ export interface GivenAnswer {
  * So "sent" is all the press itself can say, and the RECORD says the rest:
  *
  *  - `recorded`: the executor is answered with this answer, and its resume
- *    waits for the seat;
+ *    waits for the seat, or, held open for work, its agent is yet to be given it;
  *  - `taken`: the executor was launched again with it, or it ended — its
  *    record gone, or its ending decided — after it was seen recorded or taken
  *    (it took the answer and finished);
@@ -66,7 +66,14 @@ export function answerFate(
   run:
     | Pick<
         ExecutorRow,
-        "status" | "launch_id" | "declined_answers" | "answer_ids" | "answer_refused" | "ending"
+        | "status"
+        | "launch_id"
+        | "declined_answers"
+        | "answer_ids"
+        | "answer_refused"
+        | "answer_taken"
+        | "ending"
+        | "question_waits"
       >
     | undefined,
   loaded: boolean,
@@ -81,8 +88,8 @@ export function answerFate(
   // is: it takes no answer, and its record waits only for the ending's last
   // steps, whatever status it was ended in.
   if (run.ending) return seenTaken ? "taken" : "ended";
-  if (given.answerId && run.declined_answers?.includes(given.answerId)) return "declined";
-  const recorded = run.answer_ids ?? [];
+  if (given.answerId && run.declined_answers.includes(given.answerId)) return "declined";
+  const recorded = run.answer_ids;
   const ours = given.answerId !== "" && recorded.includes(given.answerId);
   // A REFUSAL CLOSED THE QUESTION, no answer: what the record names is a reply
   // too long for the executor to take, and drawn as somebody's answer it would
@@ -92,7 +99,13 @@ export function answerFate(
   }
   if (run.launch_id && given.launchId && run.launch_id !== given.launchId) return "overtaken";
   if (run.status === "answered") return "recorded";
-  if (run.status === "awaiting_clarification" || run.status === "reseed") return "sent";
+  // RECORDED ON A RUN HELD OPEN, which goes on running with it: its agent is
+  // given it at its box's next report (ADR-0213).
+  if (ours && (run.status === "running" || run.status === "launching") && !run.answer_taken)
+    return "recorded";
+  // STILL WAITING, parked or held with its question put (ADR-0213): the
+  // engine's word, since a held run's status reads running throughout.
+  if (run.question_waits) return "sent";
   // RESUMED, OR LAUNCHING OR RUNNING on the same question: it was resumed
   // with the answer, and its turn may have launched it again since.
   return "taken";
@@ -117,7 +130,7 @@ export function closedAt(
   who: boolean,
 ): string {
   const by = who && record.answered_by ? ` by @${record.answered_by}` : "";
-  const at = moment(record.answered_at ?? "", now);
+  const at = moment(record.answered_at, now);
   if (record.answer_refused) {
     return `A reply${by} too long for the executor to take closed the question at ${at}.`;
   }

@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -126,13 +127,15 @@ func TestTheLastFinishIsSaidBeforeTheRunEnds(t *testing.T) {
 }
 
 // AN END IS TOLD AGAIN TO A BOX THAT LOST IT, whatever it reports, and no later
-// choice opens the hold anew: the agent it would ask is being stopped.
+// choice opens the hold anew: the agent it would ask is being stopped. A run's
+// `finished` is recorded once something held it; with nothing held it is never
+// recorded ([TestARestWithNothingRunningIsAnsweredFromTheHold]).
 func TestAnEndIsToldAgain(t *testing.T) {
 	for why, start := range map[HoldWhy]RunHold{
 		WhyCheck:    {Said: 1, Open: true, Why: WhyCheck},
 		WhyChosen:   RunHold{}.Choose(HoldEnd, nil, 0, holdAt(0)),
 		WhyDefault:  {Unanswered: holdAsks},
-		WhyFinished: {},
+		WhyFinished: RunHold{}.Choose(HoldKeepOpen, nil, 0, holdAt(0)),
 	} {
 		report := atRest(1, shellWork)
 		if why == WhyFinished {
@@ -319,15 +322,41 @@ func TestAWorkIDIsPlainAndBounded(t *testing.T) {
 	}
 }
 
-// A PERSON'S QUESTION IS NEVER HELD BACK: it reaches them once the run has parked,
-// so the first report at rest after it ends the run, over a choice to keep it open,
-// a sub-agent at work and a note unanswered; a turn still running is not cut. A
-// run parked on a call of its own waits for its sub-agents, for a check at most,
-// asked and told nothing: nobody waits on that, and its agent had no warning.
+// A REST WITH NOTHING RUNNING OF A RUN NOTHING HELD IS ANSWERED AND LEFT: told it
+// is over, or to end for a person's question, but recorded only for the question,
+// so work a later turn of the job starts is judged afresh, not ended at once.
 //
-// Mutations, each red: leave the question out of the hold; end a working turn; let
-// the choice made before it stand; end one parked on its own call at once, or ask it.
-func TestAQuestionEndsTheHold(t *testing.T) {
+// Mutations: record the end; answer a run that asked a person as finished; leave
+// a run once held open unjudged.
+func TestARestWithNothingRunningIsAnsweredFromTheHold(t *testing.T) {
+	t.Parallel()
+	idle, _ := wantHold(t, RunHold{}, atRest(0), 0, HoldStop, WhyFinished)
+	if !reflect.DeepEqual(idle, RunHold{}) {
+		t.Fatalf("a rest with nothing running left the hold %+v, want it as it was", idle)
+	}
+	wantHold(t, idle, atRest(0, subWork), time.Minute, HoldSay, WhyUnchosen)
+	asked := PendingRun{LaunchID: "job", Hold: &RunHold{Launch: "job"}, Question: "which branch?"}.JobHold()
+	if ended, _ := wantHold(t, asked, atRest(0), 0, HoldStop, WhyAsked); ended.Ended != WhyAsked {
+		t.Errorf("a run that asked a person is left %+v, want its end recorded", ended)
+	}
+	kept := RunHold{}.Choose(HoldKeepOpen, nil, 0, holdAt(0))
+	if ended, _ := wantHold(t, kept, atRest(0), time.Minute, HoldStop, WhyFinished); ended.Ended != WhyFinished {
+		t.Errorf("a run held open is left %+v at its end, want the end recorded", ended)
+	}
+}
+
+// A PERSON'S QUESTION KEEPS THE HOLD: put to them while the run holds, it
+// leaves the hold to go on as it would, over a choice to keep it open, a
+// sub-agent at work or a note unanswered, and a choice made after it stands;
+// the first report at rest with nothing running ends the run, which parks on it
+// (ADR-0213). A run parked on a call of its own waits for its sub-agents, for a
+// check at most, asked and told nothing: nobody waits on that, and its agent
+// had no warning.
+//
+// Mutations, each red: end the hold for the question over running work; end a
+// working turn; refuse a choice after it; hold on with nothing running; end one
+// parked on its own call at once, or ask it.
+func TestAPersonsQuestionKeepsTheHold(t *testing.T) {
 	t.Parallel()
 	kept := RunHold{}.Choose(HoldKeepOpen, nil, 0, holdAt(0))
 	noted, _ := wantHold(t, RunHold{}, atRest(0, subWork, shellWork), 0, HoldSay, WhyUnchosen)
@@ -337,7 +366,11 @@ func TestAQuestionEndsTheHold(t *testing.T) {
 	}
 	for name, h := range map[string]RunHold{"never held": {}, "kept open": kept, "with a note open": noted} {
 		asked, _ := wantHold(t, row(h), HoldReport{Working: true, Work: []HeldWork{subWork}}, time.Minute, HoldWait, "")
-		ended, _ := wantHold(t, asked, atRest(0, subWork, shellWork), 2*time.Minute, HoldStop, WhyAsked)
+		held, word := asked.Next(atRest(0, subWork, shellWork), testCheck, holdAt(2*time.Minute))
+		if word.Do == HoldStop || held.Ended != "" {
+			t.Errorf("%s: with work running the question was answered %+v, the row %+v; want the hold on", name, word, held)
+		}
+		ended, _ := wantHold(t, held, atRest(0), 3*time.Minute, HoldStop, WhyAsked)
 		if ended.Ended != WhyAsked || len(ended.HeldFor) != 0 {
 			t.Errorf("%s: the row says %+v, want it ended and held for nothing", name, ended)
 		}
@@ -349,7 +382,10 @@ func TestAQuestionEndsTheHold(t *testing.T) {
 		wantHold(t, own, atRest(0, shellWork), 2*time.Minute, HoldStop, WhyDefault)
 		wantHold(t, own, atRest(0, subWork), time.Minute+testCheck, HoldStop, WhyCheck)
 	}
-	if h := row(RunHold{}).Choose(HoldKeepOpen, nil, 0, holdAt(0)); h.Choice != "" || !h.Asked() {
-		t.Errorf("a choice after the question is kept as %+v", h)
+	if h := row(RunHold{}).Choose(HoldKeepOpen, nil, 0, holdAt(0)); h.Choice != HoldKeepOpen || !h.Asked() {
+		t.Errorf("a choice after a person's question is kept as %+v, want it standing", h)
+	}
+	if h := row(RunHold{}, CallWait{Tool: "run_report", Ask: true}).Choose(HoldKeepOpen, nil, 0, holdAt(0)); h.Choice != "" {
+		t.Errorf("a choice parked on its own call is kept as %+v, want it refused", h)
 	}
 }
