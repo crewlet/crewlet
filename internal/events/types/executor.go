@@ -476,7 +476,7 @@ type ExecutorAsked struct {
 	// Held is a question put while its run is held open for work still
 	// running (ADR-0213): the run goes on, its box kept, and the answer
 	// reaches it as a note. Absent for a run that parked on its question.
-	Held bool `json:"held,omitempty"`
+	Held bool `json:"held,omitempty"` //wiregate:absent-is-false a park, of this build or an older, sends none
 }
 
 // HeldCallRef names a tool call a run holds for a person's approval: the id
