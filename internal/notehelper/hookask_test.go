@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -68,3 +69,73 @@ func TestAStopHookRemovesItsAsksMarkOnlyWhileItIsItsOwn(t *testing.T) {
 		t.Errorf("a hook marked with no nonce asked %d times and was told %q, want nothing asked", len(e.all()), word.Do)
 	}
 }
+
+// A STOP HOOK ITS RUN OUTLIVED ASKS NO MORE AND MARKS NOTHING: once -asking no
+// longer holds the firing's mark (the next job's clear removed it, or that
+// job's own hook marked it), the hook would write the next job's tries, and an
+// `end` (its token one the engine no longer knows) would end that job's
+// harness. So it stops before its next try, and an end answered under a try
+// the clear overtook marks nothing.
+//
+// Mutations: no check before a try; none before the end is marked.
+func TestAStopHookItsRunOutlivedAsksNoMoreAndMarksNothing(t *testing.T) {
+	t.Parallel()
+	hold, end := told(`{"do":"hold","wait_seconds":60}`), told(`{"do":"end","why":"chosen"}`)
+	for name, c := range map[string]struct {
+		answers []engineAnswer
+		at      int // the try under which the next job takes -asking, 0 for before the first
+		tries   int
+	}{
+		"taken before it asks":             {answers: []engineAnswer{end}, at: 0, tries: 0},
+		"taken while the engine holds it":  {answers: []engineAnswer{hold, end}, at: 1, tries: 1},
+		"taken under the try that ends it": {answers: []engineAnswer{end}, at: 1, tries: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				b := newGrokBox(t)
+				b.f.asking, b.f.askingNonce = filepath.Join(t.TempDir(), "hold-asking"), "0a1b2c3d"
+				next := string(procMark(os.Getpid()+1, b.f.askingNonce))
+				e := &bubbleEngine{answers: c.answers}
+				ask := (&stopRig{}).ask(e)
+				made := ask.holder
+				ask.holder = func(hc holdConfig, w io.Writer) (*holder, error) {
+					h, err := made(hc, w)
+					if err != nil {
+						return nil, err
+					}
+					if c.at == 0 {
+						write(t, b.f.asking, next)
+					}
+					h.to.client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+						if len(e.all())+1 == c.at {
+							if err := os.WriteFile(b.f.asking, []byte(next), 0o600); err != nil {
+								t.Error(err) // the client's goroutine: no Fatal
+							}
+						}
+						return e.RoundTrip(r)
+					})}
+					return h, nil
+				}
+				if out := b.fire(t.Context(), ask, b.stop); out != "" {
+					t.Errorf("an outlived hook answered %q, want nothing", out)
+				}
+				if got := len(e.all()); got != c.tries {
+					t.Errorf("an outlived hook tried %d times, want %d: none after the next job took -asking", got,
+						c.tries)
+				}
+				if raw, err := os.ReadFile(b.f.ended); !os.IsNotExist(err) {
+					t.Errorf("an outlived hook marked the next job's run ended: %q (%v)", raw, err)
+				}
+				if raw, err := os.ReadFile(b.f.asking); err != nil || string(raw) != next {
+					t.Errorf("the next job's mark reads %q (%v), want it standing", raw, err)
+				}
+			})
+		})
+	}
+}
+
+// roundTripFunc is a hold route as a function.
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

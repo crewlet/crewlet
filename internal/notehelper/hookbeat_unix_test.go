@@ -139,14 +139,16 @@ func TestATurnsBeatIsAProcessOfItsOwnUntilTheNextStopOrTheRunsEnd(t *testing.T) 
 
 // A BEAT IS TOLD BY ITS COMMAND LINE WITH /proc OR WITHOUT: /proc's names it
 // by its file and nonce, both exact, where the box keeps one; where its table
-// has no such process (a darwin box) ps's does by the nonce, which ps lists as
-// written where it escapes a path (darwin's strvis), and a process of its id
-// that is no beat, an earlier one's id taken again, another box's beat (a
-// Direct box shares its host's ids), or a ps that takes no -p (busybox's), is
-// never this box's beat. A process is gone by signal 0, which needs no /proc.
+// has no such process (a darwin box) ps's whole line (-ww: darwin's is cut to
+// 79 columns without) does by the nonce, listed as written where a path is
+// escaped (strvis); a process of its id that is no beat, an earlier one's id
+// taken again, another box's beat (a Direct box shares its host's ids), or a
+// ps that takes no -p (busybox's), is never this box's beat. A process is
+// gone by signal 0, which needs no /proc.
 //
-// Mutations: take a process /proc has not for a beat, as before; any ps
-// line for one; any beat for this box's, on either read; ps read by the path.
+// Mutations: take a process /proc has not for a beat, as before; any ps line
+// for one; any beat for this box's, on either read; ps read by the path, or
+// without -ww.
 func TestABeatIsToldByItsCommandLineWithProcOrWithout(t *testing.T) {
 	t.Parallel()
 	const nonce, other = "0a1b2c3d4e5f6789", "f0e1d2c3b4a59687"
@@ -184,6 +186,19 @@ func TestABeatIsToldByItsCommandLineWithProcOrWithout(t *testing.T) {
 	}
 	if beatIn(proc, 7, "/w/b", "", listed) || beatIn(proc, 9, "/w/b", "", listed) {
 		t.Error("a mark with no nonce names a beat")
+	}
+	long := "/Users/someone/Library/Application Support/crewlet/boxes/b1/notehelper -adapter hook-beat " +
+		"-hold-file /Users/someone/Library/Application Support/crewlet/boxes/b1/w/hold-url -beat /w/b -beat-nonce " +
+		nonce
+	if strings.Index(long, nonce) < 79 {
+		t.Fatalf("the long command line's nonce starts at column %d, want past 79", strings.Index(long, nonce)+1)
+	}
+	stub := filepath.Join(t.TempDir(), "ps")
+	write(t, stub, "case \"$*\" in\n'-ww -o args= -p 21') printf '%s\\n' '"+long+"' ;;\n"+
+		"'-o args= -p 21') printf '%s\\n' '"+long+"' | cut -c 1-79 ;;\n"+
+		"*) echo \"ps asked $*\" >&2; exit 2 ;;\nesac\n")
+	if !beatIn(proc, 21, "/w/b", nonce, func(pid int) ([]byte, error) { return psArgsBy([]string{"sh", stub}, pid) }) {
+		t.Error("a beat whose command line runs past 79 columns is not taken for one: ps cut its nonce off")
 	}
 
 	prereqtest.OnPath(t, "ps", "a box without /proc names a beat by it", "install procps")

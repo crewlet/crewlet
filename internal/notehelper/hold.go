@@ -171,6 +171,9 @@ type holder struct {
 	requests func(context.Context) (*int, error)
 	// unkept is whether a try that could not be kept was said.
 	unkept bool
+	// mine, where set, is whether the run is still this process's: checked
+	// before each try, and false ends the hold ([errHookOutlived]).
+	mine func() bool
 }
 
 // hold reports what src says until the engine's word ends it, and is that word:
@@ -179,14 +182,18 @@ type holder struct {
 // `say` above the last note heard, and `none` where nothing runs and nothing
 // holds the run; one that lives as long as its run hands a note to give, false
 // where it could not be given, and goes on. Nothing else ends it but a source
-// gone ([errHoldSourceGone]): what cannot be reached is asked again, and a
-// cap's requests that cannot be read are a try that failed.
+// gone ([errHoldSourceGone]) or a run no longer this process's (mine,
+// [errHookOutlived]): what cannot be reached is asked again, and a cap's
+// requests that cannot be read are a try that failed.
 func (h *holder) hold(ctx context.Context, src *holdSource, once bool, give func(holdWord) bool) (holdWord, error) {
 	var failed time.Duration
 	for {
 		select {
 		case <-src.changed:
 		default:
+		}
+		if h.mine != nil && !h.mine() {
+			return holdWord{}, errHookOutlived
 		}
 		r, put, err := src.now()
 		switch {

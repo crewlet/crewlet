@@ -157,16 +157,29 @@ func newNonce() string {
 // removeOwn removes path while it holds mark: a mark another process wrote
 // since stands.
 func removeOwn(path string, mark []byte) {
-	if raw, err := os.ReadFile(path); err == nil && bytes.Equal(raw, mark) { //nolint:gosec // the run's own record
+	if holds(path, mark) {
 		_ = os.Remove(path)
 	}
 }
+
+// holds reports whether path holds mark, a process's own: false once it is
+// gone or another's.
+func holds(path string, mark []byte) bool {
+	raw, err := os.ReadFile(path) //nolint:gosec // the run's own record
+	return err == nil && bytes.Equal(raw, mark)
+}
+
+// errHookOutlived is a Stop hook whose -asking no longer holds its firing's
+// mark: the next job's clear removed it, or that job's hook wrote its own.
+var errHookOutlived = errors.New("-asking no longer names this hook: its run is over")
 
 // ask reports the run's work, read by look, and the requests the run has left
 // where left reads them (nil for a run with no cap), until the engine's word,
 // and is that word with the note last heard: `say`, `end` (marked in -ended)
 // or `none`, the last also for every failure, so the finish goes on as one
-// that asks nothing.
+// that asks nothing. A hook given -asking asks, and marks, only while it holds
+// this firing's mark ([stopAsk.rest]): one its run outlived would write the
+// next job's tries and end that job's harness.
 func (a stopAsk) ask(ctx context.Context, f flags, stderr io.Writer, name string, look hookLook,
 	left func(context.Context) (*int, error)) (holdWord, int) {
 	logger := log.New(stderr, "notehelper: ", 0)
@@ -192,6 +205,10 @@ func (a stopAsk) ask(ctx context.Context, f flags, stderr io.Writer, name string
 	defer cancel()
 	src := newHoldSource()
 	h.requests = counted(src, left)
+	if f.asking != "" {
+		mark := procMark(os.Getpid(), f.askingNonce)
+		h.mine = func() bool { return holds(f.asking, mark) }
+	}
 	go watchHook(ctx, look, said, src, h.pace)
 	word, err := h.hold(ctx, src, true, nil)
 	switch {
@@ -201,6 +218,9 @@ func (a stopAsk) ask(ctx context.Context, f flags, stderr io.Writer, name string
 		return none, said
 	case err != nil:
 		logger.Printf("%s: the finish goes on unasked: %v", name, err)
+		return none, said
+	case word.Do == "end" && f.ended != "" && h.mine != nil && !h.mine():
+		logger.Printf("%s: the end marks nothing: %v", name, errHookOutlived)
 		return none, said
 	case word.Do == "end" && f.ended != "":
 		if err = markEnded(f, word.Why); err != nil {
@@ -537,18 +557,23 @@ func stopBeat(path string) {
 
 // isBeat reports whether process pid runs hook-beat named by path (-beat) and
 // nonce (-beat-nonce), by its command line: /proc's, both words exact, else
-// ps's (`ps -o args= -p`, a darwin box's), by the nonce. A ps without -p
-// (busybox's) answers nothing, so an earlier one's id taken again is never
-// taken for a beat, nor is another box's beat, which a Direct box on the same
-// host may run under that id.
+// ps's (`ps -ww -o args= -p`, a darwin box's), by the nonce. A ps without -p
+// or -ww (busybox's) answers nothing, so an earlier one's id taken again is
+// never taken for a beat, nor is another box's beat, which a Direct box on the
+// same host may run under that id.
 func isBeat(pid int, path, nonce string) bool { return beatIn("/proc", pid, path, nonce, psArgs) }
 
 // psArgs is the command line ps lists for process pid, within the wait a
-// beat's end is given ([hookBeatGone]).
-func psArgs(pid int) ([]byte, error) {
+// beat's end is given ([hookBeatGone]), whole: without -ww, darwin's ps cuts
+// it to the window, 79 columns with no terminal, and the nonce comes last.
+func psArgs(pid int) ([]byte, error) { return psArgsBy([]string{"ps"}, pid) }
+
+// psArgsBy is [psArgs] run by ps, a program and the words it takes first.
+func psArgsBy(ps []string, pid int) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), hookBeatGone)
 	defer cancel()
-	return exec.CommandContext(ctx, "ps", "-o", "args=", "-p", strconv.Itoa(pid)).Output() //nolint:gosec // a pid
+	args := append(ps[1:len(ps):len(ps)], "-ww", "-o", "args=", "-p", strconv.Itoa(pid))
+	return exec.CommandContext(ctx, ps[0], args...).Output() //nolint:gosec // ps and a pid
 }
 
 // beatIn is [isBeat] with proc the kernel's process table and ps the command
