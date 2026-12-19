@@ -16,10 +16,18 @@ import { ViewerProvider } from "~/lib/viewer.ts";
 import { LiveSocket, Store } from "~/protocol/index.ts";
 import type { BrowserStreamStop } from "~/protocol/browserStream.ts";
 import { sessionRestored } from "~/protocol/signin.ts";
-import { TAKEN, controlEngine, controlView, deferred, refusal } from "~/test/browserControl.ts";
+import {
+  TAKEN,
+  controlEngine,
+  controlView,
+  deferred,
+  refusal,
+  type Answer,
+} from "~/test/browserControl.ts";
 import { engineJson } from "~/test/engineAnswer.ts";
 import { withDerived } from "~/test/org.ts";
 import { PANEL_ACTIONS } from "../words.ts";
+import { ASK_HEARD, DIALOG_TITLES, PAUSED_WORDS, UNAVAILABLE_WORDS } from "./pageWords.ts";
 import { controlOf, noteOf } from "./store.ts";
 import {
   CONTROL_ORG,
@@ -146,10 +154,14 @@ async function mounted(
 const layer = () => screen.queryByRole("group", { name: "Control of Ada's browser" });
 /** The warning a take asks the person to confirm. */
 const asked = () => screen.queryByRole("group", { name: "Take control of Ada's browser?" });
-/** The controls' words, part by part: no face, and nothing only a screen reader hears. */
+/**
+ * The controls' words, part by part: no face, nothing only a screen reader
+ * hears, and none of the held page's parts, which `Holding.test.tsx` reads.
+ */
 const drawn = () => {
   const copy = layer()?.cloneNode(true) as HTMLElement | undefined;
-  const unseen = "[aria-hidden=true], [role=status], .crewlet-visually-hidden";
+  const unseen =
+    "[aria-hidden=true], [role=status], .crewlet-visually-hidden, .browser-control-page";
   for (const el of copy?.querySelectorAll(unseen) ?? []) el.remove();
   return [...(copy?.children ?? [])].map((el) => el.textContent).join(" | ");
 };
@@ -157,7 +169,9 @@ const drawn = () => {
 const HELD = `You are controlling Ada's browser. | Hand backLet go | ${HELD_WORDS} ${WAYS_OUT_WORDS}`;
 const heard = () => within(layer()!).getByRole("status").textContent;
 const button = (name: string) => screen.getByRole("button", { name });
-const buttons = () => [...layer()!.querySelectorAll("button")].map((el) => el.textContent);
+/** The controls' presses, but the held page's. */
+const buttons = () =>
+  [...layer()!.querySelectorAll("button:not(.browser-control-page *)")].map((el) => el.textContent);
 const isHeld = (name: string) => button(name).getAttribute("aria-disabled") === "true";
 const note = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: NOTE_LABEL });
 const focused = () => document.activeElement;
@@ -469,6 +483,30 @@ describe("a browser held", () => {
     expect(drawn()).toContain(warned("less than a minute"));
     at.press("Hand back");
     expect(drawn()).toContain(warned("less than a minute", ": hand it back before then."));
+  });
+
+  // A BOX THAT PLAYS NO INPUT LEAVES HANDING IT BACK ALL THERE IS TO DO: the
+  // warning says so, again as the box is found to, with why, and the form
+  // opening then changes nothing it says.
+  //
+  // Mutation: word the warning, or key it for the region, by the form alone.
+  test("unused, warns a person whose box takes no input to hand it back", async () => {
+    const at = await mounted();
+    await CONTROL_STATES["held, idle"]!(at);
+    engine.answer("input", () =>
+      refusal(409, "control_unavailable", { why: "box", play: "batch" }),
+    );
+    at.write("hello");
+    at.press("Send");
+    await at.pass();
+    const warned =
+      "You have not used the browser for 4 minutes. Control ends in a minute: hand it back before then.";
+    expect(drawn()).toContain(`${IDLE_TITLE}${warned}`);
+    expect(heard()).toBe(`${warned} ${UNAVAILABLE_WORDS}`);
+    const said = within(layer()!).getByRole("status").firstChild;
+    at.press("Hand back");
+    expect(within(layer()!).getByRole("status").firstChild).toBe(said);
+    expect(heard()).toBe(`${warned} ${UNAVAILABLE_WORDS}`);
   });
 
   // Mutation: name a press the panel does not draw, or call a job's end a
@@ -815,7 +853,7 @@ describe("handing the browser back", () => {
     const written = note().value;
     at.press("Keep control");
     expect(buttons()).toEqual(["Hand back", "Let go"]);
-    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByRole("textbox", { name: NOTE_LABEL })).toBeNull();
     at.press("Hand back");
     expect(note().value).toBe(written);
     expect(choice("Done").checked).toBe(true);
@@ -1259,6 +1297,71 @@ describe("what is heard", () => {
     expect(heard()).toBe(
       "You have not used the browser for 4 minutes. Control ends in less than a minute: hand it back before then.",
     );
+  });
+
+  // A HOLD'S START IS SAID WHOLE: what the held page says comes a layout pass
+  // after the hold is drawn, and said alone then, it would take the place of
+  // who has the browser before a screen reader read it.
+  //
+  // Mutation: let the region say the layer's facts before the page's are in.
+  test("a hold that starts with news of the page says it with who has the browser", async () => {
+    const at = await mounted();
+    await take(at);
+    at.show({ live: false });
+    at.show({ view: held() });
+    await at.pass();
+    expect(heard()).toBe(`You are controlling Ada's browser. ${PAUSED_WORDS.blind}`);
+  });
+
+  // A CHANGE IS SAID WHOLE: the held page's facts of it come a layout pass
+  // after the layer's, and said apart, the page's going or coming back would
+  // take the layer's news away before a screen reader read it.
+  //
+  // Mutation: let the region say the layer's facts before the page's of the
+  // same change are in.
+  const asking = CONTROL_STATES["held, a page asks to confirm"]!;
+  const handBack = (answer: Answer) => async (at: Driven) => {
+    at.press("Hand back");
+    at.choose("Done");
+    engine.answer("handBack", answer);
+    at.press("Hand back");
+    await at.pass();
+  };
+  test.each<[string, (at: Driven) => void | Promise<void>, (at: Driven) => Promise<void>, string]>([
+    [
+      "interrupted, the picture not live",
+      async (at) => {
+        await hold(at);
+        at.show({ live: false });
+        await at.pass();
+      },
+      async (at) => {
+        at.show({ view: { control: controlView("taking", { holder: "jane" }) } });
+        await at.pass();
+      },
+      `Your control of Ada's browser is interrupted. ${SUSPENDED_WORDS}`,
+    ],
+    ["the hand-back out, the page asking", asking, handBack("hang"), HANDING_WORDS],
+    [
+      "not seen, the page asking",
+      asking,
+      async (at) => {
+        at.show({ stop: { code: "superseded" }, again: PANEL_ACTIONS.here, live: false });
+        await at.pass();
+      },
+      `${UNSEEN_TITLE}. ${unseenWords(PANEL_ACTIONS.here)}`,
+    ],
+    [
+      "the hand-back refused, the page asking",
+      asking,
+      handBack(refusal(503, "unavailable")),
+      `The engine says unavailable. ${DIALOG_TITLES.confirm}. ${ASK_HEARD}`,
+    ],
+  ])("%s: the layer's news is said with the page's", async (_name, before, change, words) => {
+    const at = await mounted();
+    await before(at);
+    await change(at);
+    expect(heard()).toBe(words);
   });
 
   // Mutation: raise a refusal as an alert, or leave one of these unsaid.

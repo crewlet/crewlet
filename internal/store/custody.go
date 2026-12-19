@@ -63,7 +63,8 @@ type rowIdentity struct {
 // A BATCH ALREADY SETTLED HERE IS NOT WRITTEN: a redelivery after a lost ack
 // would take its kept rows out of every usage count, publishing a day short.
 // Every record is checked first; one that cannot be stored refuses the whole
-// batch, and only that refusal is marked ([ErrCustodyRefused]).
+// batch, and only that refusal is marked ([ErrCustodyRefused]). A batch it
+// writes, unsettled and written again included, it tells of ([RecordedFunc]).
 func (l *EventLog) WriteCustody(ctx context.Context, b CustodyBatch, at time.Time) error {
 	if b.ID == "" || b.Origin == "" {
 		return fmt.Errorf("%w: it needs an id and an origin", ErrCustodyRefused)
@@ -76,7 +77,11 @@ func (l *EventLog) WriteCustody(ctx context.Context, b CustodyBatch, at time.Tim
 		}
 		rows = append(rows, row)
 	}
+	var wrote bool
 	if err := l.db.Tx(ctx, func(tx *sql.Tx) error {
+		// Set afresh on every attempt: a transaction retried after a
+		// conflict reads the settled mark again.
+		wrote = false
 		var settled int
 		switch err := tx.QueryRowContext(ctx,
 			`SELECT 1 FROM custody_settled WHERE batch_id = ?`, b.ID).Scan(&settled); {
@@ -85,6 +90,7 @@ func (l *EventLog) WriteCustody(ctx context.Context, b CustodyBatch, at time.Tim
 		case !errors.Is(err, sql.ErrNoRows):
 			return fmt.Errorf("read whether it was settled: %w", err)
 		}
+		wrote = true
 		for _, row := range rows {
 			if err := row.insert(ctx, tx); err != nil {
 				return fmt.Errorf("event %s: %w", row.rec.ID, err)
@@ -104,6 +110,9 @@ func (l *EventLog) WriteCustody(ctx context.Context, b CustodyBatch, at time.Tim
 		return err
 	}); err != nil {
 		return fmt.Errorf("store: write custody batch %s: %w", b.ID, err)
+	}
+	if wrote {
+		l.db.recorded(ctx, b.Records)
 	}
 	return nil
 }

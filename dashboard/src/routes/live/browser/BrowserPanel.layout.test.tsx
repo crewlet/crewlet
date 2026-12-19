@@ -26,6 +26,7 @@ import { eventually } from "~/test/settle.ts";
 import { ExecutorScreen } from "../Executors.tsx";
 import { TurnScreen } from "../Turn.tsx";
 import { Waterfall, steerMarks } from "../trace/Waterfall.tsx";
+import { browserHolds } from "../trace/holds.ts";
 
 const TURN = "turn-1";
 const LAUNCH = "6f2d9c1e-4b7a-4e3f-8a5d-1c9e7b3f2a60";
@@ -249,6 +250,7 @@ const PLACES: { name: string; hash: string; seats: unknown[]; draw: () => ReactN
           model={model}
           phases={[]}
           marks={steerMarks(EVENTS, TURN)}
+          holds={browserHolds([])}
           agent="SRE"
           selected={`run:${LAUNCH}`}
           onSelect={() => {}}
@@ -415,6 +417,27 @@ test("the panel folds by the page's width, not the window's", async () => {
   expect(getComputedStyle(panel.querySelector(".browser-panel-label")!).flexWrap).toBe("wrap");
   const row = panel.querySelector<HTMLElement>(".browser-tab")!;
   expect(getComputedStyle(row).gridTemplateColumns.trim().split(/\s+/)).toHaveLength(1);
+});
+
+// AN ADDRESS IS READ WITH ITS OWN TITLE: on a narrow page it goes under it, and
+// stands nearer it than the next tab's.
+//
+// Mutation: give a tab's two lines the gap of its two columns.
+test("on a narrow page a tab's address stands nearest its own title", async () => {
+  await page.viewport(1440, 900);
+  const panel = await mount(PLACES[0]!, 443);
+  await eventually(() => expect(bodies.length).toBe(1));
+  bodies[0]!.send([hello(TURN, LAUNCH), view(browserView(TURN, LAUNCH, { tabs: TABS }))]);
+  const tabs = await eventually(() => {
+    const rows = [...panel.querySelectorAll(".browser-tab")];
+    expect(rows).toHaveLength(TABS.length);
+    return rows.map((row) => [...row.children].map((line) => line.getBoundingClientRect()));
+  });
+  tabs.slice(0, -1).forEach(([title, address], i) => {
+    const [next] = tabs[i + 1]!;
+    expect(address!.top, `tab ${i}`).toBeGreaterThanOrEqual(title!.bottom);
+    expect(address!.top - title!.bottom, `tab ${i}`).toBeLessThan(next!.top - address!.bottom);
+  });
 });
 
 // A FRAME REACHES THE <img> ONLY DECODED, in a real browser: every picture the

@@ -643,6 +643,13 @@ func (s *LiveState) Apply(env *Envelope) (change Change) {
 		return s.applyWaiting(payload)
 	}
 
+	// A ROW'S WRITE, announced by the data node that wrote it: pushed for the
+	// screens reading that row to ask for it again, and never a feed row.
+	if env.Type == "event_recorded" {
+		change.Recorded = true
+		return change
+	}
+
 	// The in-flight call is stream-only: update it, but never let it into
 	// the persisted-event buffer.
 	if env.Type == "agent_turn_progress" {

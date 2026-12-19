@@ -227,6 +227,48 @@ func TestABatchIsReadWholeOrRefusedNamingItsFirstFault(t *testing.T) {
 	}
 }
 
+// A SHORTCUT IS TAKEN ON EVERY KEY THE BOX'S KEYBOARD TYPES A CHARACTER WITH
+// BUT THE KEYPAD'S DIGITS AND POINT, AND ON NO OTHER: under Alt, Control or
+// Meta a key event names a letter's, a digit's, punctuation's, Space's or a
+// keypad operator's key by its place, and is refused an ISO layout's extra
+// key, which the box's keyboard (Playwright's US layout) lacks, and a keypad
+// digit or point, which it plays as the key it moves by, typing its character
+// under Shift alone; and a code under Shift alone, Space's too, which goes as
+// text.
+//
+// Mutation: drop Slash, Space or NumpadAdd from browser.KeyCodes.
+func TestAShortcutIsTakenOnEveryCharacterKeyButTheKeypadsDigitsAndPoint(t *testing.T) {
+	t.Parallel()
+	shortcut := func(code browser.KeyCode, mods ...browser.Modifier) browser.Event {
+		return browser.Event{Kind: browser.EventKey, Action: "press", Code: code, Modifiers: mods}
+	}
+	control, shift := browser.ModifierControl, browser.ModifierShift
+	for _, tc := range []struct {
+		e    browser.Event
+		want *browser.BatchRefusal
+	}{
+		{shortcut(browser.CodeKeyQ, control), nil},
+		{shortcut(browser.CodeDigit7, control, shift), nil},
+		{shortcut(browser.CodeSlash, control), nil},
+		{shortcut(browser.CodeBracketLeft, browser.ModifierAlt), nil},
+		{shortcut(browser.CodeQuote, control, shift), nil},
+		{shortcut(browser.CodeBackquote, browser.ModifierMeta), nil},
+		{shortcut(browser.CodeSpace, control), nil},
+		{shortcut(browser.CodeNumpadAdd, control, shift), nil},
+		{shortcut(browser.CodeNumpadDivide, browser.ModifierMeta), nil},
+		{shortcut("IntlBackslash", control), &browser.BatchRefusal{Index: 0, Why: browser.FaultValue}},
+		{shortcut("Numpad7", control), &browser.BatchRefusal{Index: 0, Why: browser.FaultValue}},
+		{shortcut("NumpadDecimal", control), &browser.BatchRefusal{Index: 0, Why: browser.FaultValue}},
+		{shortcut(browser.CodeSpace, shift), &browser.BatchRefusal{Index: 0, Why: browser.FaultValue}},
+		{shortcut(browser.CodeMinus), &browser.BatchRefusal{Index: 0, Why: browser.FaultValue}},
+	} {
+		got := browser.CheckBatch(batchOf(tc.e), nil)
+		if (got == nil) != (tc.want == nil) || got != nil && *got != *tc.want {
+			t.Errorf("%s under %v was answered %+v, want %+v", tc.e.Code, tc.e.Modifiers, got, tc.want)
+		}
+	}
+}
+
 // NO REFUSAL OF A BATCH QUOTES WHAT IT CARRIED: a batch refused at an event
 // holding a marker, in its text, key, code, value, field, tab, dialog, select,
 // action or kind, names the event's index and a closed word, never the marker,

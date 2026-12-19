@@ -50,7 +50,8 @@ export const BROWSER_CONTROL_PHASES = ["free", "taking", "held"] as const;
  * the job ending under it, or the person no longer allowed it, as a renewal,
  * hand-back or batch of input found. A renewal or hand-back refused
  * `control_not_held` names one, or none where the caller's session holds no
- * hold of that epoch. HELD BY
+ * hold of that epoch; and a hold's record on its turn's trace names its own.
+ * HELD BY
  * `internal/coord.TestTheDashboardKnowsEveryEndOfAPersonsControl`.
  */
 export const BROWSER_CONTROL_ENDS = [
@@ -74,8 +75,9 @@ export const BROWSER_CONTROL_TTL_MS = 30_000;
 /**
  * What a person says of what they did as they hand a seat's browser back —
  * `browser.HandBackResults()`: they did what they took it for, or could not.
- * HELD BY `internal/browser.TestTheDashboardHandsABrowserBackAsTheEngineReadsIt`,
- * as is the note's bound below.
+ * The hold's record on its turn's trace says it as they did. HELD BY
+ * `internal/browser.TestTheDashboardHandsABrowserBackAsTheEngineReadsIt`, as is
+ * the note's bound below.
  */
 export const BROWSER_HAND_BACK_RESULTS = ["done", "couldnt"] as const;
 
@@ -431,8 +433,10 @@ export const BROWSER_NAMED_KEYS = [
 ] as const;
 
 /**
- * A letter's or digit's key by its place, which a key event names only under
- * Alt, Control or Meta — `browser.KeyCodes()`: a shortcut's key.
+ * A key that types a character, by its place on a US layout (a letter's, a
+ * digit's, punctuation's, Space or a keypad operator's), which a key event
+ * names only under Alt, Control or Meta — `browser.KeyCodes()`: a shortcut's
+ * key.
  */
 export const BROWSER_KEY_CODES = [
   "KeyA",
@@ -471,7 +475,50 @@ export const BROWSER_KEY_CODES = [
   "Digit7",
   "Digit8",
   "Digit9",
+  "Minus",
+  "Equal",
+  "BracketLeft",
+  "BracketRight",
+  "Backslash",
+  "Semicolon",
+  "Quote",
+  "Comma",
+  "Period",
+  "Slash",
+  "Backquote",
+  "Space",
+  "NumpadDivide",
+  "NumpadMultiply",
+  "NumpadSubtract",
+  "NumpadAdd",
 ] as const;
+
+/**
+ * What each key of [BROWSER_KEY_CODES] but a letter's or a digit's types on
+ * the box's keyboard (Playwright's US layout), then under Shift where that
+ * types another: a page reads a shortcut on the key as that character. The
+ * capture sends a shortcut on one of these characters, off the digit row, by
+ * the key typing it under the Shift held. The main keys come before the
+ * keypad's, which type their characters too.
+ */
+export const BROWSER_KEY_CHARACTERS = {
+  Minus: "-_",
+  Equal: "=+",
+  BracketLeft: "[{",
+  BracketRight: "]}",
+  Backslash: "\\|",
+  Semicolon: ";:",
+  Quote: "'\"",
+  Comma: ",<",
+  Period: ".>",
+  Slash: "/?",
+  Backquote: "`~",
+  Space: " ",
+  NumpadDivide: "/",
+  NumpadMultiply: "*",
+  NumpadSubtract: "-",
+  NumpadAdd: "+",
+} as const satisfies Partial<Record<(typeof BROWSER_KEY_CODES)[number], string>>;
 
 /** How a person's committed text came — `browser.TextSources()`. */
 export const BROWSER_TEXT_SOURCES = ["typed", "paste", "ime"] as const;

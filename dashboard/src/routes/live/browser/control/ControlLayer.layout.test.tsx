@@ -13,19 +13,25 @@ import { createRoot, type Root } from "react-dom/client";
 
 // The panel's sheet, which `BrowserPanel.tsx` brings to the page.
 import "~/styles/browser.css";
-import { TAKEN, controlEngine, refusal } from "~/test/browserControl.ts";
+import type { BrowserView } from "~/protocol/types.ts";
+import { TAKEN, controlEngine, refusal, refusedAt } from "~/test/browserControl.ts";
 import {
   CONTROL_ORG,
   CONTROL_READER,
   CONTROL_STATES,
+  PAGE_TABS,
   controlPage,
   driven,
   endedSo,
   held,
   hold,
   nextLaunch,
+  pageDialog,
+  pageSelect,
   take,
 } from "./testkit.tsx";
+import { PAGE_WROTE } from "./pageWords.ts";
+import { SEEN_MS } from "./presses.ts";
 import { LayoutClient, overflowing, sidewaysScrollers } from "~/test/layout.tsx";
 
 const TURN = "0190a5c1-0000-7000-8000-00000000c0de";
@@ -38,6 +44,10 @@ beforeEach(() => {
   vi.useFakeTimers({
     toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance", "Date"],
   });
+  // A WEB BROWSER STAMPS AN EVENT BY ITS OWN CLOCK, and the suite's is faked:
+  // each is stamped by the suite's as it is read, as a page reading it at once
+  // would, so a press is timed on the clock its ask stood by (`presses.ts`).
+  vi.spyOn(Event.prototype, "timeStamp", "get").mockImplementation(() => performance.now());
   engine.forget();
   engine.settle();
   vi.stubGlobal("fetch", engine.fetch);
@@ -56,6 +66,7 @@ afterEach(async () => {
   host.remove();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 /** A panel in a page this wide, with a picture a screen's shape, as a case drives it. */
@@ -81,6 +92,24 @@ async function mounted(width: number) {
 const box = (selector: string) => host.querySelector(selector)!.getBoundingClientRect();
 const button = (name: string) =>
   [...host.querySelectorAll("button")].find((el) => el.textContent === name)!;
+
+/**
+ * Waits until the web browser has painted what is committed now: its next
+ * frame, then a task after it, as `presses.ts` knows a paint. A press counts
+ * its wait from that paint by the suite's faked clock, so a case awaits it
+ * before passing the clock on.
+ */
+const painted = () =>
+  new Promise<void>((resolve) =>
+    requestAnimationFrame(() => {
+      const { port1, port2 } = new MessageChannel();
+      port1.onmessage = () => {
+        port1.close();
+        resolve();
+      };
+      port2.postMessage(null);
+    }),
+  );
 
 /** What stands over the picture: the first thing found at points across it that is not its own. */
 function overThePicture(): Element | null {
@@ -318,4 +347,253 @@ test("where focus lands, a key's press shows it with the panel's own ring", asyn
   const ended = ring(layer);
   panel.focus();
   expect(ended).toEqual(ring(panel));
+});
+
+/** The page a hold shows: its tabs every case's, and what more says. */
+const showing = (more: Partial<BrowserView>) => ({
+  view: held(undefined, { tabs: PAGE_TABS, ...more }),
+});
+/** A dialog's message of so many lines. */
+const linesOf = (n: number) => Array.from({ length: n }, (_, i) => `Line ${i + 1}`).join("\n");
+
+// A DOUBLE CLICK ANSWERS ONE ASK: its second click lands on what is drawn in
+// the place of the ask it answered, and answers nothing there. Another tab's
+// dialog, waiting behind the box's ask, is worded so its answers stand where
+// Let it through did. Mutation: take any press of an ask.
+test.each([1100, 390])(
+  "at %ipx the second click of a double click answers nothing it lands on",
+  async (width) => {
+    const at = await mounted(width);
+    await hold(at);
+    const ask = () => host.querySelector<HTMLElement>(".browser-control-page-ask")!;
+    /** How far down the ask the middle of its press so named stands. */
+    const down = (name: string) => {
+      const { top, height } = button(name).getBoundingClientRect();
+      return top + height / 2 - ask().getBoundingClientRect().top;
+    };
+    const behind = (lines: number) =>
+      showing({ dialogs: [pageDialog("d1", "confirm", linesOf(lines), { tab: "t2" })] });
+    at.show(behind(1));
+    await at.pass();
+    const first = down("OK");
+    at.show(behind(2));
+    await at.pass();
+    const line = down("OK") - first;
+
+    engine.answer("input", refusedAt("text", "unknown_field", { field: "f1" }));
+    at.write("hello");
+    at.press("Send");
+    await at.until("the ask before typing", (shown) =>
+      (shown.textContent ?? "").includes("Let it through"),
+    );
+    const lines = 1 + Math.round((down("Let it through") - first) / line);
+    at.show(behind(lines));
+    await painted();
+    await at.pass(SEEN_MS);
+    const { left, top, width: wide, height } = button("Let it through").getBoundingClientRect();
+    engine.forget();
+    await userEvent.dblClick(button("Let it through"));
+    await at.pass();
+
+    expect(engine.batches()).toEqual([
+      [
+        { kind: "confirm_field", field: "f1" },
+        { kind: "text", text: "hello", source: "typed" },
+      ],
+    ]);
+    // Where the second click landed: an answer of the dialog, which it did not give.
+    const landed = document.elementFromPoint(left + wide / 2, top + height / 2);
+    expect(landed?.closest(".browser-control-answers button")?.textContent).toMatch(
+      /^(OK|Cancel)$/,
+    );
+    expect(ask().textContent).toContain("Line 1");
+  },
+);
+
+// AN ASK THAT MOVES TAKES A PRESS ONLY ONCE IT HAS STOOD WHERE IT IS: the
+// line saying why the rest waits, drawn above it as the picture stops being
+// live, draws it lower, where a press aimed at what stood there lands on it.
+// Mutation: count from when the ask's answers came live, wherever it stands.
+test("an ask that moves takes a press only once it has stood where it is", async () => {
+  const at = await mounted(1100);
+  await hold(at);
+  at.show(showing({ dialogs: [pageDialog("d1", "confirm", "Go on?")] }));
+  await painted();
+  await at.pass(SEEN_MS);
+  const before = button("OK").getBoundingClientRect().top;
+  at.show({ live: false });
+  await at.pass();
+  expect(button("OK").getBoundingClientRect().top).toBeGreaterThan(before);
+  engine.forget();
+  await userEvent.click(button("OK"));
+  await at.pass();
+  expect(engine.batches()).toEqual([]);
+  await painted();
+  await at.pass(SEEN_MS);
+  await userEvent.click(button("OK"));
+  await at.pass();
+  expect(engine.batches()).toEqual([[{ kind: "dialog", dialog: "d1", action: "accept" }]]);
+});
+
+// AN ASK STANDS FROM THE FRAME THAT SHOWS IT, not its commit: a press made in
+// the task that drew it, the clock SEEN_MS on, comes before any frame could
+// paint it, as one made while a busy page has yet to paint it does.
+// Mutation: count from the commit.
+test("a press made before the frame that shows an ask was painted answers nothing", async () => {
+  const at = await mounted(1100);
+  await hold(at);
+  engine.forget();
+  at.show(showing({ dialogs: [pageDialog("d1", "confirm", "Go on?")] }));
+  vi.advanceTimersByTime(SEEN_MS);
+  button("OK").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+  button("OK").dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+  await at.pass();
+  expect(engine.batches()).toEqual([]);
+  await painted();
+  await at.pass(SEEN_MS);
+  await userEvent.click(button("OK"));
+  await at.pass();
+  expect(engine.batches()).toEqual([[{ kind: "dialog", dialog: "d1", action: "accept" }]]);
+});
+
+// A KEY ANSWERS AS A BUTTON'S WOULD, in a web browser: Enter as it goes down,
+// and Space as it is let go.
+// Mutation: answer only by the web browser's own click, which a key's press
+// of an answer no longer makes.
+test.each(["{Enter}", "{Space}"])("%s answers an ask", async (key) => {
+  const at = await mounted(1100);
+  await hold(at);
+  at.show(showing({ dialogs: [pageDialog("d1", "confirm", "Go on?")] }));
+  await painted();
+  await at.pass(SEEN_MS);
+  engine.forget();
+  button("Cancel").focus();
+  await userEvent.keyboard(key);
+  await at.pass();
+  expect(engine.batches()).toEqual([[{ kind: "dialog", dialog: "d1", action: "dismiss" }]]);
+});
+
+// WHAT STANDS BELOW WHAT COMES BY ITSELF takes a pointer's press only once it
+// has stood where it is: an ask drawn above Send or a tab moves it under a
+// press aimed at what stood there. The ask stands above them, near the picture.
+// Mutation: take any press of Send or a tab, or draw the ask below them.
+test.each(["Send", "a tab"])(
+  "%s takes a press only once it has stood where it is",
+  async (name) => {
+    const at = await mounted(1100);
+    await hold(at);
+    at.show(showing({}));
+    await painted();
+    await at.pass(SEEN_MS);
+    at.write("hello");
+    const target = () =>
+      name === "Send"
+        ? button("Send")
+        : host.querySelector<HTMLElement>(".browser-control-tab:not([aria-current])")!;
+    const before = target().getBoundingClientRect().top;
+    at.show(showing({ dialogs: [pageDialog("d1", "alert", "Saved.")] }));
+    await at.pass();
+    expect(target().getBoundingClientRect().top).toBeGreaterThan(before);
+    expect(box(".browser-control-page-ask").bottom).toBeLessThan(
+      target().getBoundingClientRect().top,
+    );
+    engine.forget();
+    await userEvent.click(target());
+    await at.pass();
+    expect(engine.batches()).toEqual([]);
+    await painted();
+    await at.pass(SEEN_MS);
+    await userEvent.click(target());
+    await at.pass();
+    expect(engine.batches()).toEqual([
+      [
+        name === "Send"
+          ? { kind: "text", text: "hello", source: "typed" }
+          : { kind: "tab", tab: "t2" },
+      ],
+    ]);
+  },
+);
+
+// Mutation: draw what the page asks over the picture, or above it.
+test.each([1100, 390])("at %ipx what the page asks moves no part of the picture", async (width) => {
+  const at = await mounted(width);
+  await hold(at);
+  at.show(showing({}));
+  await at.pass();
+  const before = box(".browser-frame").toJSON();
+  at.show(
+    showing({
+      dialogs: [
+        pageDialog("d1", "confirm", linesOf(12)),
+        pageDialog("d2", "alert", "Saved.", { tab: "t2" }),
+      ],
+      select: pageSelect(200, true),
+      file_chooser: { tab: "t1", multiple: false },
+    }),
+  );
+  await at.pass();
+  expect(box(".browser-frame").toJSON()).toEqual(before);
+  expect(overThePicture()).toBeNull();
+});
+
+// THE PAGE'S LIST SCROLLS DOWN, NEVER SIDEWAYS, whatever its labels hold.
+// Mutation: keep a label on one line, or let the list grow with its options.
+test("the page's list scrolls down within the panel, and never sideways", async () => {
+  const at = await mounted(320);
+  await hold(at);
+  const select = pageSelect(200);
+  select.options[1]!.label = "w".repeat(120);
+  select.options[3]!.label = "يرجى اختيار الفاتورة المؤرشفة لهذا الحساب_الذي_لا_يمكن_استعادته";
+  at.show(showing({ select }));
+  await at.pass();
+  const list = host.querySelector<HTMLElement>(".browser-control-options")!;
+  expect(list.scrollHeight).toBeGreaterThan(list.clientHeight);
+  expect(list.clientHeight).toBeLessThan(500);
+  expect(list.scrollWidth).toBe(list.clientWidth);
+  expect([overflowing(host), sidewaysScrollers(host)]).toEqual([[], []]);
+});
+
+// THE PAGE'S LIST IS SHOWN AS IT TAKES THE KEYS FROM THE PICTURE, as the
+// list the person's press opened would be, though on a phone it stands below
+// the fold of the page that scrolls the panel.
+// Mutation: focus the list without showing it.
+test("the page's list is shown as it opens from the picture on a phone", async () => {
+  const at = await mounted(390);
+  await hold(at);
+  at.show(showing({}));
+  await at.pass();
+  Object.assign(host.style, { height: "420px", overflowY: "auto" });
+  flushSync(() => button("Type into the page").click());
+  at.show(showing({ select: pageSelect(5) }));
+  await at.pass();
+  const list = host.querySelector<HTMLElement>(".browser-control-options")!;
+  expect(document.activeElement).toBe(list);
+  const fold = host.getBoundingClientRect();
+  const { top, bottom } = list.getBoundingClientRect();
+  expect([top >= fold.top, bottom <= fold.bottom]).toEqual([true, true]);
+});
+
+// A PAGE'S LONG MESSAGE SCROLLS WITHIN A THIRD OF THE VIEW, so its answers
+// stay near it, and a keyboard reaches it there, named by whose words they
+// are; a short one takes no tab stop.
+// Mutation: let the message grow with its lines, or leave its scroller out of
+// the tab order.
+test("a page's long message scrolls near its answers, and a keyboard reaches it", async () => {
+  const at = await mounted(320);
+  await hold(at);
+  const message = linesOf(200).slice(0, 1000);
+  at.show(showing({ dialogs: [pageDialog("d1", "alert", message, { cut: true })] }));
+  await at.pass();
+  const quote = () => host.querySelector<HTMLElement>(".browser-control-page-quote")!;
+  expect(quote().scrollHeight).toBeGreaterThan(quote().clientHeight);
+  expect(quote().getBoundingClientRect().height).toBeLessThanOrEqual(window.innerHeight / 3 + 1);
+  expect([quote().getAttribute("tabindex"), quote().getAttribute("role")]).toEqual(["0", "region"]);
+  const name = document.getElementById(quote().getAttribute("aria-labelledby")!);
+  expect(name?.textContent).toBe(PAGE_WROTE);
+
+  at.show(showing({ dialogs: [pageDialog("d2", "alert", "Saved.")] }));
+  await at.pass();
+  expect([quote().getAttribute("tabindex"), quote().getAttribute("role")]).toEqual([null, null]);
+  expect([overflowing(host), sidewaysScrollers(host)]).toEqual([[], []]);
 });
