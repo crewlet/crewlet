@@ -77,18 +77,17 @@ func answersHeld(t *testing.T, rig *coordRig) {
 	}
 }
 
-// putsHeld puts t1's question while it is held, and holds a put that did not
-// land to being put again: its hold still owes it ([RunHold.ToPut]).
+// putsHeld puts t1's question while it is held, and holds the put, landed or
+// not, to its one invariant: never marked put without its announcement out, or
+// the person is never asked.
 func putsHeld(t *testing.T, rig *coordRig) {
 	run, _, _ := rig.pending.Get(t.Context(), "t1")
-	err := rig.coordinator.PutHeld(t.Context(), "t1", run.LaunchID)
-	if err == nil {
-		return
+	if err := rig.coordinator.PutHeld(t.Context(), "t1", run.LaunchID); err != nil {
+		t.Logf("PutHeld: %v", err)
 	}
-	t.Logf("PutHeld: %v", err)
-	after, found, readErr := rig.pending.Get(t.Context(), "t1")
-	if h := after.JobHold(); readErr == nil && found && h.Asked() && h.Ended == "" && !h.Put && !h.ToPut() {
-		t.Errorf("a put that did not land left %+v, want the question owed to the next report", h)
+	after, found, err := rig.pending.Get(t.Context(), "t1")
+	if err == nil && found && after.JobHold().Put && len(rig.heldQuestions()) == 0 {
+		t.Errorf("the question was marked put with nothing announced: %+v", after.JobHold())
 	}
 }
 
