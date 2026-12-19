@@ -111,18 +111,6 @@ func TestAStatedPlaceIsRestoredAndTakenThere(t *testing.T) {
 	}
 }
 
-// lockedDir makes dir under home with a file in it, then takes every
-// permission from it, so nothing removes it; given back at the test's end.
-func lockedDir(t *testing.T, home, dir string) {
-	t.Helper()
-	put(t, home, dir+"/f.md", "kept\n")
-	p := filepath.Join(home, dir)
-	if err := os.Chmod(p, 0o000); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(p, 0o700) })
-}
-
 // A STATED PLACE A LAUNCH MAY NOT USE IS REFUSED, and never the launch: the
 // scope is restored where the launch places it alone. Refused are one in the
 // workspace, which every harness reads instructions from; one holding or lying
@@ -641,35 +629,6 @@ func TestARunCannotBreakALaunchByWhatItLeavesAtTheKeptPlace(t *testing.T) {
 				t.Errorf("the box keeps %q as the place the run named, want ~/notes/", got)
 			}
 		})
-	}
-}
-
-// A SCOPE THE TAKE CANNOT LIST WHOLE IS UNLISTED, NEVER THE TAKE'S FAILURE: a
-// run that left a directory it cannot enter in one scope has that scope named
-// [executorkeep.LeftUnlisted] and the others taken as ever.
-//
-// Mutation, red: fail the listing on find's failure.
-func TestAScopeTheTakeCannotListIsUnlisted(t *testing.T) {
-	t.Parallel()
-	r, box, dir := memoryBox(t)
-	paths := PathsFor(box)
-	launchClaudeMemory(t, r, box, memoryOfFiles(sandbox.HarnessMemoryFile{Path: cm + "a.md", Content: "a\n"},
-		sandbox.HarnessMemoryFile{Path: claudeUserAgentStored + "/r/MEMORY.md", Content: "r\n"}))
-	rel, err := filepath.Rel(paths.Home, dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	lockedDir(t, paths.Home, rel+"/locked")
-	put(t, paths.Home, ".claude/agent-memory/r/MEMORY.md", "r, changed\n")
-	take, err := r.TakeMemory(t.Context(), box, nil)
-	if err != nil {
-		t.Fatalf("the take failed: %v", err)
-	}
-	switch got := takenPaths(take); {
-	case leftByPath(take)[claudeAutoMemoryStored] != executorkeep.LeftUnlisted:
-		t.Errorf("the scope is named %v, want %q", take.LeftOut, executorkeep.LeftUnlisted)
-	case !slices.Contains(got, claudeUserAgentStored+"/r/MEMORY.md"):
-		t.Errorf("the other scope was not taken: %v", got)
 	}
 }
 

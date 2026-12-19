@@ -454,3 +454,113 @@ func TestEveryListingReaderReadsAnExecutableFileAsAFile(t *testing.T) {
 		t.Errorf("a record of no known kind read with %v, want the listing cut there", err)
 	}
 }
+
+// lockedDir is dir under home holding a file, its modes taken away until the
+// test ends: a directory the box cannot enter.
+func lockedDir(t *testing.T, home, dir string) {
+	t.Helper()
+	put(t, home, dir+"/f.md", "kept\n")
+	p := filepath.Join(home, dir)
+	if err := os.Chmod(p, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(p, 0o700) })
+}
+
+// A RUN CANNOT BREAK A TAKE OR A LAUNCH BY WHAT IT LEAVES IN THE WORK
+// DIRECTORY: a directory, with one inside it the box cannot enter, where the
+// engine keeps its record or stages a read is removed before the next write,
+// and the take, a kept box's revert, the launch after them and its take go
+// on. Hermes stages the owners' read and keeps a setup.
+//
+// Mutations, each red: remove them plainly; fail on a record that will not
+// read; write each staged read without removing what stands there.
+func TestARunCannotBreakATakeOrALaunchByWhatItLeavesInTheWorkDirectory(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name   string
+		hermes bool
+		at     func(p Paths) string
+	}{
+		{"the record", false, Paths.memoryLaunchRecord},
+		{"the listing", false, Paths.memoryListing},
+		{"the owners' read", true, Paths.memoryOwnerRead},
+		{"the setup's read", true, Paths.memorySetupRead},
+		{"the announcement", false, Paths.memoryAnnounced},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			r, box, dir := memoryBox(t)
+			stored, made := cm+"a.md", sandbox.MemorySetup{}
+			if c.hermes {
+				var home string
+				r, box, home = hermesMemoryBox(t)
+				dir, stored, made = filepath.Join(home, "memories"), "memories/a.md", sandbox.MemorySetup{Made: true}
+				put(t, home, "skills/from-setup/SKILL.md", hermesSkill("from-setup"))
+			}
+			paths := PathsFor(box)
+			mem := &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{{Path: stored, Content: "a\n"}}}
+			first := launchMemory(t, r, box, mem, made)
+			rel, err := filepath.Rel(paths.Home, c.at(paths))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.RemoveAll(c.at(paths)); err != nil {
+				t.Fatal(err)
+			}
+			lockedDir(t, paths.Home, rel+"/locked")
+			if _, err := r.TakeMemory(t.Context(), box, nil); err != nil {
+				t.Errorf("the take failed: %v", err)
+			}
+			next := sandbox.MemorySetup{}
+			if c.hermes {
+				if _, err := r.RevertSetup(t.Context(), box, first); err != nil {
+					t.Errorf("the kept box's revert failed: %v", err)
+				}
+				next = sandbox.MemorySetup{From: first}
+			}
+			launchMemory(t, r, box, mem, next)
+			if readBoxFile(dir, "a.md") != "a\n" {
+				t.Errorf("the launch did not restore the seat's memory")
+			}
+			if _, err := r.TakeMemory(t.Context(), box, nil); err != nil {
+				t.Errorf("the take after the launch failed: %v", err)
+			}
+		})
+	}
+}
+
+// A SCOPE THE TAKE CANNOT LIST WHOLE IS UNLISTED, NEVER THE TAKE'S FAILURE: a
+// run that left a directory it cannot enter in one scope has that scope named
+// [executorkeep.LeftUnlisted] and the others taken as ever.
+//
+// Mutation, red: fail the listing on find's failure.
+func TestAScopeTheTakeCannotListIsUnlisted(t *testing.T) {
+	t.Parallel()
+	r, box, dir := memoryBox(t)
+	paths := PathsFor(box)
+	launchClaudeMemory(t, r, box, &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{
+		{Path: cm + "a.md", Content: "a\n"},
+		{Path: claudeUserAgentStored + "/r/MEMORY.md", Content: "r\n"},
+	}})
+	rel, err := filepath.Rel(paths.Home, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lockedDir(t, paths.Home, rel+"/locked")
+	put(t, paths.Home, ".claude/agent-memory/r/MEMORY.md", "r, changed\n")
+	take, err := r.TakeMemory(t.Context(), box, nil)
+	if err != nil {
+		t.Fatalf("the take failed: %v", err)
+	}
+	var taken []string
+	for _, ch := range take.Changes {
+		taken = append(taken, ch.Path)
+	}
+	switch {
+	case leftByPath(take)[claudeAutoMemoryStored] != executorkeep.LeftUnlisted:
+		t.Errorf("the scope is named %v, want %q", take.LeftOut, executorkeep.LeftUnlisted)
+	case !slices.Contains(taken, claudeUserAgentStored+"/r/MEMORY.md"):
+		t.Errorf("the other scope was not taken: %v", taken)
+	}
+}

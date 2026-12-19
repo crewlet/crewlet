@@ -47,14 +47,14 @@ index($0, "\"attachment\":{\"type\":\"relevant_memories\"") { if (picks != "") p
 // session's records (s): cmtrace; cmlook, which notes the run's own
 // ([Paths.claudeMemorySeen]) from the whole lines a record gained since its last look
 // (none where its file and size held), from its start where it shrank or another file
-// took its name, whole past [countHeld]; cmat, which makes cm unknown where the
-// stream's init line names another directory than cm was judged in (cmdir, then that
-// one, so it judges once), except the place the launch restored it to as well (cmalt); cmmain, the watcher's look ([claudeMemoryWatch]); and
-// cmselected, which stops the watcher, reads every record whole, the time bounding
-// it, and says if the selector ran: a file picked, or an index holding notes beside a
-// topic file as the run began (cm) left out at its end. Only a trim drops a trace,
-// within a poll. Needless where a setting turns memory off with such an index; it
-// misses topic files with no index, or an empty one.
+// took its name, whole past [countHeld]; cmat, which reads the stream's init line once
+// it is whole, never again, and makes cm unknown where it names another directory than
+// cm was judged in (cmdir, then that one, so it judges once) but the launch's other
+// place (cmalt); cmmain, the watcher's look ([claudeMemoryWatch]); and cmselected, which
+// stops the watcher, reads every record whole, the time bounding it, and says if the
+// selector ran: a file picked, or an index holding notes beside a topic file as the run
+// began (cm) left out at its end. Only a trim drops a trace, within a poll. Needless
+// with such an index and memory off; it misses topic files with no index or an empty one.
 func claudeMemorySelected(paths Paths) string {
 	q := shellword.Quote
 	main := claudeSessionFile(paths)
@@ -78,8 +78,11 @@ tail -c +$((cmq + 1)) "$cmf" 2> /dev/null | head -c $((cmz - cmq)) > "$cmc"; cmn
 ` + countHeld("cmn") + ` && ` + countHeld("cml") + ` && cmr=$((cmn - cml)) &&
 head -c "$cmr" "$cmc" | grep -a -F "$@" | cmtrace "$ck" 1 >> ` + seen + ` && printf '%s %s %s\n' "$cmi" $((cmq + cmr)) "$cmz" > "$cmo"
 rm -f "$cmc"; }
-cmat() { cma=$(grep -a -m 1 -F -- ` + q(claudeInitLine) + ` ` + q(paths.Stream()) + ` 2> /dev/null |
-  sed -n 's/.*"memory_paths":{[^}]*"auto":"\([^"\\]*\)".*/\1/p'); case $cma in '~/'*) cma=$HOME/${cma#'~/'} ;; esac
+cmat() { [ -z "${cmad-}" ] && [ -s ` + q(paths.Stream()) + ` ] || return 0
+cma=$(grep -a -m 1 -F -- ` + q(claudeInitLine) + ` ` + q(paths.Stream()) + ` 2> /dev/null) &&
+  [ -z "$(tail -c 1 ` + q(paths.Stream()) + ` 2> /dev/null)" ] || return 0
+cmad=1; cma=$(printf '%s\n' "$cma" | sed -n 's/.*"memory_paths":{[^}]*"auto":"\([^"\\]*\)".*/\1/p')
+case $cma in '~/'*) cma=$HOME/${cma#'~/'} ;; esac
 cma=${cma%/}; [ -n "$cma" ] && [ "$cma" != "$cmdir" ] || return 0; [ "$cma" = "$cmalt" ] || cm=; cmdir=$cma; }
 cmmain() { cmat; mkdir -p ` + looks + ` && cmlook ` + main + ` ` + looks + `/main -e ` + picks + ` -e ` + instructions + `; }
 cmwrote() { ls -i ` + main + ` 2> /dev/null; wc -c 2> /dev/null < ` + main + `; }
