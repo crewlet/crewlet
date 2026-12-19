@@ -906,41 +906,84 @@ func TestAHeldAnswerIsAnnouncedWhereItsRunEndsAtItsDeadline(t *testing.T) {
 
 // A WITHDRAWAL IS ANNOUNCED AS ITS ROW ENDS, whatever ends it: a question a
 // collection marked withdrawn, whose announcement the queue did not take, is
-// said withdrawn by the stop that takes the row before any collection retries,
-// so the person's history holds the decided fact.
+// said withdrawn by the stop or the loss that takes the row before any
+// collection retries, so the person's history holds the decided fact. One the
+// queue refuses at the ending holds the ending until its retry lands.
 //
-// Mutation: announce a marked withdrawal only from a collection.
+// Mutation: announce a marked withdrawal only from a collection, or only at a
+// stop; let the ending go on past a withdrawal the queue refused.
 func TestAWithdrawalIsAnnouncedAsItsRowEnds(t *testing.T) {
 	t.Parallel()
-	rig := heldAsking(t)
-	launch := rig.get("t1").LaunchID
-	if err := rig.coordinator.PutHeld(t.Context(), "t1", launch); err != nil {
-		t.Fatalf("PutHeld: %v", err)
-	}
-	put := rig.get("t1")
-	if ok, err := rig.pending.MarkEndedAtTurnCap(t.Context(), "t1", launch); err != nil || !ok {
-		t.Fatalf("MarkEndedAtTurnCap = %v, %v", ok, err)
-	}
-	rig.runner.PollFunc = nil
-	rig.runner.Finish(Result{Text: "halfway through"})
-	rig.failPublishes(errors.New("the stream did not answer"))
-	payload, ev := rig.completion("t1")
-	if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err != nil {
-		t.Logf("OnCompleted: %v", err)
-	}
-	if row := rig.get("t1"); row.JobHold().Withdrawn == "" || len(rig.withdrawals()) != 0 {
-		t.Fatalf("the premise: hold %+v, %d withdrawals out; want the question marked withdrawn, unannounced",
-			row.JobHold(), len(rig.withdrawals()))
-	}
-	rig.failPublishes(nil)
-	rig.stop(t)
-	rig.fireRetries()
-	if _, found, _ := rig.pending.Get(t.Context(), "t1"); found {
-		t.Fatal("the stopped run's row is still there")
-	}
-	want := withdrawnRecord(put)
-	if gone := rig.withdrawals(); len(gone) != 1 || gone[0].ID != want.id || !gone[0].Timestamp.Equal(want.at) {
-		t.Errorf("announced %d withdrawals (%v); want the question withdrawn once, as %v at %v", len(gone), gone,
-			want.id, want.at)
+	for _, c := range []struct {
+		name    string
+		loss    bool
+		refused bool // the queue refuses the withdrawal at the ending's first attempt
+	}{
+		{name: "a stop"},
+		{name: "a loss", loss: true},
+		{name: "a stop, the withdrawal refused at first", refused: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			rig := heldAsking(t)
+			launch := rig.get("t1").LaunchID
+			if err := rig.coordinator.PutHeld(t.Context(), "t1", launch); err != nil {
+				t.Fatalf("PutHeld: %v", err)
+			}
+			put := rig.get("t1")
+			if ok, err := rig.pending.MarkEndedAtTurnCap(t.Context(), "t1", launch); err != nil || !ok {
+				t.Fatalf("MarkEndedAtTurnCap = %v, %v", ok, err)
+			}
+			rig.runner.PollFunc = nil
+			rig.runner.Finish(Result{Text: "halfway through"})
+			rig.failPublishes(errors.New("the stream did not answer"))
+			payload, ev := rig.completion("t1")
+			if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err != nil {
+				t.Logf("OnCompleted: %v", err)
+			}
+			if row := rig.get("t1"); row.JobHold().Withdrawn == "" || len(rig.withdrawals()) != 0 {
+				t.Fatalf("the premise: hold %+v, %d withdrawals out; want the question marked withdrawn, "+
+					"unannounced", row.JobHold(), len(rig.withdrawals()))
+			}
+			rig.failPublishes(nil)
+			if c.refused {
+				rig.queue.mu.Lock()
+				rig.queue.refuse = func(ev *events.Event) error {
+					if a, ok := ev.Data.(*types.ExecutorAnswered); ok && a.Outcome == types.AnswerWithdrawn {
+						return errors.New("the stream did not answer")
+					}
+					return nil
+				}
+				rig.queue.mu.Unlock()
+			}
+			if c.loss {
+				if _, err := rig.coordinator.endRecord(t.Context(), rig.get("t1"), ending{
+					fence: fenceOf(rig.get("t1")), whileIn: Active, launch: EveryLaunch, reclaim: true,
+					note: &failureNote{reason: "engine_restarted", detail: "the engine that ran the job restarted"},
+				}); err != nil {
+					t.Logf("endRecord: %v", err)
+				}
+			} else {
+				rig.stop(t)
+			}
+			rig.fireRetries()
+			if c.refused {
+				if _, found, _ := rig.pending.Get(t.Context(), "t1"); !found {
+					t.Fatal("the run's row went with its withdrawal refused; want the ending held until it lands")
+				}
+				rig.queue.mu.Lock()
+				rig.queue.refuse = nil
+				rig.queue.mu.Unlock()
+				rig.fireRetries()
+			}
+			if _, found, _ := rig.pending.Get(t.Context(), "t1"); found {
+				t.Fatal("the ended run's row is still there")
+			}
+			want := withdrawnRecord(put)
+			if gone := rig.withdrawals(); len(gone) != 1 || gone[0].ID != want.id || !gone[0].Timestamp.Equal(want.at) {
+				t.Errorf("announced %d withdrawals (%v); want the question withdrawn once, as %v at %v",
+					len(gone), gone, want.id, want.at)
+			}
+		})
 	}
 }
