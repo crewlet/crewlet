@@ -408,14 +408,16 @@ func TestARebuildCarriesTheStoresHeaderAndSchema(t *testing.T) {
 
 // A STORE THE REBUILD CANNOT KEEP REFUSES THE TAKE, NAMED, AND LEAVES NOTHING
 // BEHIND: no SQLite file, UTF-16 text, a virtual table, a table WITHOUT ROWID,
-// an AUTOINCREMENT table's sqlite_sequence, two values the scrub made one in
-// a unique column (under UNIQUE and under REPLACE), a log without its store, a
-// store's rollback journal, a store twice, no spool room to set it aside, no
+// a table named as the driver's own, the driver's sequence of a table with no
+// AUTOINCREMENT (the word only in a string and a comment), two values the
+// scrub made one in a unique column (under UNIQUE and under REPLACE), a log
+// without its store, a rollback journal, a store twice, no spool room, no
 // rebuild room, and a take ended mid-rebuild; each a refusal saying why, its
 // files removed and both rooms given back.
 //
 // Mutations, each red: insert under the table's own conflict clause; let a
-// journal through; drop the header's checks; leave a store's directory.
+// journal through; drop the header's checks; leave a store's directory; skip
+// every object named as the driver's; skip the driver's sequence of any table.
 func TestAStoreTheRebuildCannotKeepIsRefusedByName(t *testing.T) {
 	t.Parallel()
 	agy := storeFixture(t, "agy-1.5.30.store")
@@ -431,8 +433,10 @@ func TestAStoreTheRebuildCannotKeepIsRefusedByName(t *testing.T) {
 		"a virtual table": {members: []tarMember{storeFile("x.db", storeFixture(t, "virtual.store"))}, says: "virtual table"},
 		"WITHOUT ROWID": {members: []tarMember{storeFile("x.db", storeFixture(t, "without-rowid.store"))},
 			says: "WITHOUT ROWID"},
-		"AUTOINCREMENT": {members: []tarMember{storeFile("x.db", storeFixture(t, "autoincrement.store"))},
-			says: "sqlite_sequence"},
+		"a table named as the driver's": {members: []tarMember{storeFile("x.db",
+			storeFixture(t, "driver-table.store"))}, says: "the driver keeps for its own"},
+		"the driver's sequence of no AUTOINCREMENT table": {members: []tarMember{storeFile("x.db",
+			storeFixture(t, "driver-sequence-orphan.store"))}, says: "the driver keeps for its own"},
 		"a collision under UNIQUE": {members: []tarMember{storeFile("x.db", storeFixture(t, "collide-unique.store"))},
 			says: "collide"},
 		"a collision under REPLACE": {members: []tarMember{storeFile("x.db",
@@ -459,6 +463,153 @@ func TestAStoreTheRebuildCannotKeepIsRefusedByName(t *testing.T) {
 		if err == nil || !errors.Is(err, errRedaction) && !errors.Is(err, context.Canceled) &&
 			!errors.Is(err, errRoomFull) || !strings.Contains(err.Error(), c.says) {
 			t.Errorf("%s: the scrub ended %v, want a refusal saying %q", name, err, c.says)
+		}
+	}
+}
+
+// rebuiltOnce is body rebuilt as a store of one take, refused by nothing.
+func rebuiltOnce(t *testing.T, body []byte) []byte {
+	t.Helper()
+	e := &asideStore{name: "s.db", dir: t.TempDir(), storeN: int64(len(body))}
+	if err := os.WriteFile(e.storePath(), body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := rebuildStore(t.Context(), e, &out, newScrubber([]string{storeValue}), nil); err != nil {
+		t.Fatal(err)
+	}
+	return out.Bytes()
+}
+
+// writableStore is body written to a file and opened through the driver to
+// write, as a harness writes a restored store, and where it is.
+func writableStore(t *testing.T, body []byte) (*sql.DB, string) {
+	t.Helper()
+	db := openStore(t, body)
+	if _, err := db.ExecContext(t.Context(), "PRAGMA query_only = 0"); err != nil {
+		t.Fatal(err)
+	}
+	var path string
+	if err := db.QueryRowContext(t.Context(), "SELECT file FROM pragma_database_list WHERE name = 'main'").
+		Scan(&path); err != nil {
+		t.Fatal(err)
+	}
+	return db, path
+}
+
+// sequencesOf is each AUTOINCREMENT table's sequence db holds, by its table's
+// name lowercased.
+func sequencesOf(t *testing.T, db *sql.DB) map[string]int64 {
+	t.Helper()
+	rows, err := db.QueryContext(t.Context(), "SELECT name, seq FROM sqlite_sequence")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]int64{}
+	for rows.Next() {
+		var name string
+		var seq int64
+		if err := rows.Scan(&name, &seq); err != nil {
+			t.Fatal(err)
+		}
+		got[strings.ToLower(name)] = seq
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+// insertedID is the id a harness's next row in table takes.
+func insertedID(t *testing.T, db *sql.DB, table string) int64 {
+	t.Helper()
+	res, err := db.ExecContext(t.Context(), "INSERT INTO "+table+"(v) VALUES ('next')")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// AN AUTOINCREMENT TABLE'S SEQUENCE IS CARRIED, so a restored store's next row
+// takes an id no row of it ever had: s gave 1-5 and lost 5 (its sequence past
+// its largest id), Emptied gave 1-3 and lost them all, where the copy's rows
+// would say 4 and nothing. A store whose AUTOINCREMENT tables are all dropped
+// (Codex 0.171's state_5) keeps an empty sqlite_sequence and is kept. Over two
+// takes with a harness writing between them (a row taken and lost, then its
+// sequence moved on as SQLite alone moves it), the next row still takes an id
+// past every one given; and a rebuilt store rebuilt again is the same bytes.
+//
+// Mutations, each red: carry nothing; keep the copy's value over the store's;
+// refuse sqlite_sequence; skip no driver's sequence; insert under the
+// store's spelling of the name.
+func TestAnAutoincrementSequenceIsCarriedPastEveryIdTheStoreGave(t *testing.T) {
+	t.Parallel()
+	once := rebuiltOnce(t, []byte(storeFixture(t, "autoincrement.store")))
+	if got := sequencesOf(t, openStore(t, once)); len(got) != 2 || got["s"] != 5 || got["emptied"] != 3 {
+		t.Errorf("the rebuilt store's sequences are %v, want s at 5 and emptied at 3", got)
+	}
+	if twice := rebuiltOnce(t, once); !bytes.Equal(once, twice) {
+		t.Errorf("a rebuilt store rebuilt again came back %d bytes unlike its %d", len(twice), len(once))
+	}
+	db, path := writableStore(t, once)
+	if id := insertedID(t, db, "s"); id != 6 {
+		t.Errorf("a restored store's next row took id %d, want 6, past the 5 its store gave", id)
+	}
+	for _, q := range []string{"DELETE FROM s WHERE id = 6", "UPDATE sqlite_sequence SET seq = 9 WHERE lower(name) = 's'",
+		"PRAGMA wal_checkpoint(TRUNCATE)"} {
+		if _, err := db.ExecContext(t.Context(), q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	written, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, _ := writableStore(t, rebuiltOnce(t, written))
+	if id := insertedID(t, again, "s"); id != 10 {
+		t.Errorf("a store written between two takes gave its next row id %d, want 10, past the 9 it gave", id)
+	}
+	if id := insertedID(t, again, "emptied"); id != 4 {
+		t.Errorf("a table that lost every row gave its next row id %d, want 4", id)
+	}
+	empty := openStore(t, rebuiltOnce(t, []byte(storeFixture(t, "sequence-empty.store"))))
+	if rows := rowsOf(t, empty, "t"); len(rows) != 1 {
+		t.Errorf("a store with an empty sqlite_sequence rebuilt to rows %v, want its one row", rows)
+	}
+}
+
+// ONLY THE AUTOINCREMENT KEYWORD MARKS A TABLE'S SEQUENCE AS THE DRIVER'S: the
+// word in a table's CREATE text, in any case, never inside a string, a quoted
+// name or a comment, nor as part of a longer word; anywhere else, the
+// sequence named for the table is refused rather than skipped.
+//
+// Mutations, each red: read the keyword anywhere in the text; read through any
+// one kind of quote or comment; read the keyword within a longer word.
+func TestOnlyTheAutoincrementKeywordMarksATablesSequenceAsTheDrivers(t *testing.T) {
+	t.Parallel()
+	for create, want := range map[string]bool{
+		"CREATE TABLE s(id INTEGER PRIMARY KEY AUTOINCREMENT, v TEXT)":            true,
+		"CREATE TABLE s(id integer primary key autoincrement)":                    true,
+		"CREATE TABLE s(id INTEGER PRIMARY KEY\n\tAUTOINCREMENT)":                 true,
+		"CREATE TABLE s(v DEFAULT 'it''s', id INTEGER PRIMARY KEY AUTOINCREMENT)": true,
+		"CREATE TABLE s(id INTEGER PRIMARY KEY, v DEFAULT 'AUTOINCREMENT')":       false,
+		"CREATE TABLE s(id INTEGER PRIMARY KEY, v DEFAULT 'it''s AUTOINCREMENT')": false,
+		`CREATE TABLE s(id INTEGER PRIMARY KEY, "AUTOINCREMENT" TEXT)`:            false,
+		"CREATE TABLE s(id INTEGER PRIMARY KEY, `AUTOINCREMENT` TEXT)":            false,
+		"CREATE TABLE s(id INTEGER PRIMARY KEY, [AUTOINCREMENT] TEXT)":            false,
+		"CREATE TABLE s(id INTEGER PRIMARY KEY -- AUTOINCREMENT\n)":               false,
+		"CREATE TABLE s(id INTEGER PRIMARY KEY /* AUTOINCREMENT */)":              false,
+		"CREATE TABLE s(id INTEGER PRIMARY KEY, notAUTOINCREMENT TEXT)":           false,
+	} {
+		if got := autoincrementTable(create); got != want {
+			t.Errorf("%q declares AUTOINCREMENT: %v, want %v", create, got, want)
 		}
 	}
 }
