@@ -83,7 +83,7 @@ function answer(over: Partial<HarnessFileAnswer> = {}): HarnessFileAnswer {
 test("a seat whose harnesses kept nothing says no harness has kept memory yet", () => {
   render(
     <Router>
-      <HarnessSets handle="ana" sets={[]} now={NOW} />
+      <HarnessSets handle="ana" sets={[]} now={NOW} vendorKept={[]} />
     </Router>,
   );
   expect(screen.getByText("No harness has kept memory yet")).toBeTruthy();
@@ -133,6 +133,7 @@ test("every harness lists its files by path, kind and writer, closed", () => {
           },
         ]}
         now={NOW}
+        vendorKept={[]}
       />
     </Router>,
   );
@@ -280,6 +281,7 @@ test("a set's left-out files head its panel with their reasons and turn", () => 
           },
         ]}
         now={NOW}
+        vendorKept={[]}
       />
     </Router>,
   );
@@ -336,6 +338,7 @@ test("a skill lists its files under one delete of its directory, and they offer 
           },
         ]}
         now={NOW}
+        vendorKept={[]}
       />
       <HarnessFileView
         skill="skills/deploy"

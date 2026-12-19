@@ -122,9 +122,8 @@ export interface HarnessMemoryAnswer {
   handle: string;
   harnesses: HarnessMemorySet[];
   /** Where a vendor keeps the memory of a harness of the seat's chain, which no set lists, in the
-   *  engine's words: one sentence each, empty for none. Absent from an older node's answer while a
-   *  fleet upgrades, read as none. */
-  vendor_kept?: string[];
+   *  engine's words: one sentence each, empty for none. */
+  vendor_kept: string[];
   next_cursor?: string;
   read_level: string;
 }

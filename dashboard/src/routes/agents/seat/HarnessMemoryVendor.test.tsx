@@ -13,14 +13,13 @@ import type { Seat } from "~/lib/seats.ts";
 import { HarnessMemory } from "./HarnessMemory.tsx";
 
 const KEPT = "GitHub Copilot CLI keeps its memory on GitHub, not here.";
-const answer = vi.hoisted(() => ({ kept: [] as string[] | undefined }));
+const answer = vi.hoisted(() => ({ kept: [] as string[] }));
 
 vi.mock("~/lib/useQuery.ts", () => ({
   useQuery: (what: string) => {
     const ok = (data: unknown) => ({ data, loading: false, error: null, refusal: null });
     if (what === "seat_harness_memory") {
-      const kept = answer.kept === undefined ? {} : { vendor_kept: answer.kept };
-      return ok({ handle: "ana", harnesses: [], ...kept, read_level: "local" });
+      return ok({ handle: "ana", harnesses: [], vendor_kept: answer.kept, read_level: "local" });
     }
     // THE MODEL ENTRIES NAME A COPILOT ONE, which the panel must not read.
     if (what === "llm_entries") return ok({ entries: [{ key: "gh", harness: "copilot" }] });
@@ -63,19 +62,6 @@ test("a seat whose Copilot entry is offered no vendor memory says nothing of one
   render(
     <Router>
       <HarnessMemory seat={adminSeat} now={0} />
-    </Router>,
-  );
-  expect(screen.getByText("No harness has kept memory yet")).toBeTruthy();
-  expect(screen.queryByText(/GitHub/)).toBeNull();
-});
-
-// AN OLDER NODE'S ANSWER CARRIES NO vendor_kept while a fleet upgrades: the
-// panel reads it as none and still shows its empty state.
-test("an answer without vendor_kept reads as none", () => {
-  answer.kept = undefined;
-  render(
-    <Router>
-      <HarnessMemory seat={seat} now={0} />
     </Router>,
   );
   expect(screen.getByText("No harness has kept memory yet")).toBeTruthy();

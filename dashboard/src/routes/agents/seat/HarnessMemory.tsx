@@ -137,14 +137,14 @@ export function HarnessSets({
   handle,
   sets,
   now,
-  vendorKept = [],
+  vendorKept,
 }: {
   handle: string;
   sets: readonly HarnessMemorySet[];
   now: number;
   /** Where a vendor keeps a memory of the seat's this panel never lists, in the engine's words
    *  (`vendor_kept`). */
-  vendorKept?: readonly string[];
+  vendorKept: readonly string[];
 }) {
   if (!sets.length) {
     const files =
