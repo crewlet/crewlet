@@ -10,6 +10,9 @@
 #                                                   titled TITLE, in place of the ones Hermes froze with it
 #   hermes_carry.py restore MEMBER DB POLICY TITLE  a new session store at DB from MEMBER, the launch kept at
 #                                                   POLICY
+#   hermes_carry.py reseat MEMBER DB POLICY TITLE HELD
+#                                                   the store at DB made to hold MEMBER's session as restore
+#                                                   makes one, keeping in place the searched sessions HELD names
 #   hermes_carry.py search DB TITLE ARCHIVES HELD OUT
 #                                                   the store at DB made to hold the session titled TITLE
 #                                                   (none where empty) and the sessions of the archives in
@@ -36,7 +39,7 @@
 #
 # Run under Hermes's own interpreter through its launcher (`hermes --run-module cProfile -o /dev/null`),
 # which keeps no exit status, so every command ends on one line of its own on stdout: `crewlet-carry ok`
-# (with the restored session's stored id after a restore, the id after top), or `crewlet-carry none` where
+# (with the restored session's stored id after a restore or a reseat, the id after top), or `crewlet-carry none` where
 # the store holds no session of that title (or, for renew, no launch Hermes froze with it; for route, no
 # route; for trim, no row to leave out), route answers `crewlet-carry moved` for another route, live
 # `crewlet-carry ok N` or `crewlet-carry over N` with the history's bytes, servers
@@ -120,6 +123,17 @@ def lineage(db, title):
     return ids
 
 
+def schema(db):
+    """The store's statements as a dump lists them, (kind, sql) each: tables first, then indexes, then the rest, each
+    in the order the store made them, never sqlite_sequence or a full-text index's own tables, which its triggers
+    fill again."""
+    virtual = {r[0] for r in db.execute("select name from sqlite_master where type = 'table' and sql like 'CREATE VIRTUAL TABLE%'")}
+    return [(kind, sql) for kind, name, sql in db.execute(
+        "select type, name, sql from sqlite_master where sql is not null order by "
+        "case type when 'table' then 0 when 'index' then 1 else 2 end, rowid")
+        if not (name == "sqlite_sequence" or (kind == "table" and any(name == v + s for v in virtual for s in INDEX_SUFFIXES)))]
+
+
 def dump(db_path, title, policy_path, out_path):
     db = sqlite3.connect("file:%s?mode=ro" % db_path, uri=True)
     db.row_factory = sqlite3.Row
@@ -130,11 +144,7 @@ def dump(db_path, title, policy_path, out_path):
         return "none"
     out = open(out_path, "w", encoding="utf-8")
     put = lambda o: out.write(json.dumps(o, ensure_ascii=False) + "\n")
-    virtual = {r[0] for r in db.execute("select name from sqlite_master where type = 'table' and sql like 'CREATE VIRTUAL TABLE%'")}
-    for kind, name, sql in db.execute("select type, name, sql from sqlite_master where sql is not null order by "
-                                      "case type when 'table' then 0 when 'index' then 1 else 2 end, rowid"):
-        if name == "sqlite_sequence" or (kind == "table" and any(name == v + s for v in virtual for s in INDEX_SUFFIXES)):
-            continue
+    for kind, sql in schema(db):
         put({"ddl": sql, "kind": kind})
     rows = lambda q, a=(): [dict(r) for r in db.execute(q, a)]
     marks = ["?"] * len(ids)
@@ -148,8 +158,7 @@ def dump(db_path, title, policy_path, out_path):
     others = [r[0] for r in db.execute("select id from sessions") if r[0] not in inside]
     for table in WHOLE:
         for r in rows('select * from "%s"' % table):
-            if table == "state_meta" and ((r["key"].startswith(PER_SESSION) and r["key"] not in own) or
-                                          any(o in r["key"] for o in others)):
+            if table == "state_meta" and not carried_key(r["key"], own, others):
                 continue
             put({"t": table, "r": {k: enc(v) for k, v in r.items()}})
     for sid in ids:
@@ -200,6 +209,110 @@ def restore(member, db_path, policy_path, title):
     return "ok " + stored
 
 
+def reseat(member, db_path, policy_path, title, held_path):
+    """The session titled title that the dump at member holds made the store's at db_path, as [restore] makes one,
+    keeping the searched sessions held_path names ([held]) that the store holds and the dump does not: in place
+    where the store is of the dump's schema ([schema]) and holds one, so none is taken in again ([reseated]);
+    otherwise, or where that fails, a new store built from the dump beside it and moved over it, the old write-ahead
+    log removed first. Answers as restore does, the store untouched where there is no such session."""
+    with open(member, encoding="utf-8") as f:
+        lines = [json.loads(line) for line in f if line.strip()]
+    stored = next((line["r"].get("id") for line in lines
+                   if line.get("t") == "sessions" and line["r"].get("title") == title), None)
+    if not stored:
+        return "none"
+    if reseated(db_path, lines, held_path):
+        policy = next((line["crewlet_policy"] for line in lines if "crewlet_policy" in line), None)
+        if policy is not None:
+            with open(policy_path, "w", encoding="utf-8") as f:
+                f.write(policy)
+        return "ok " + stored
+    built = db_path + ".restored"
+    answer = restore(member, built, policy_path, title)
+    if answer.startswith("ok"):
+        for path in (db_path + "-wal", db_path + "-shm"):
+            if os.path.lexists(path):
+                os.remove(path)
+        os.replace(built, db_path)
+    return answer
+
+
+def reseated(db_path, lines, held_path):
+    """Whether the store at db_path, of the schema the dump's lines list, was made to hold their sessions and the
+    searched sessions held_path names that it holds and they do not (kept), in one transaction: every other session
+    deleted with its rows and the store's bookkeeping, as for a fresh run ([settled]); each kept one holding a
+    message whose id the dump's take moved past them ([moved]); the dump's rows inserted; and the store checked to
+    hold those sessions alone, its foreign keys held at the commit. Then copied ([scrubbed]). False, the store as it
+    was, where it is not of that schema, keeps none, or any of that fails."""
+    was = held(held_path)
+    if not was or not there(db_path):
+        return False
+    ids = [line["r"]["id"] for line in lines if line.get("t") == "sessions"]
+    db = sqlite3.connect(db_path, isolation_level=None)
+    try:
+        if not store_has(db, "sessions") or set(schema(db)) != {(line.get("kind"), line["ddl"]) for line in lines if "ddl" in line}:
+            return False
+        present = {r[0] for r in db.execute("select id from sessions")}
+        kept = {i for _, held_ids in was.values() for i in held_ids if i in present} - set(ids)
+        if not kept:
+            return False
+        db.execute("pragma foreign_keys = on")
+        db.execute("begin immediate")
+        db.execute("pragma defer_foreign_keys = on")
+        settled(db, set(), kept, sorted(present - kept))
+        moved(db, kept, [line["r"]["id"] for line in lines if line.get("t") == "messages"])
+        fts_merged(db)
+        for line in lines:
+            if "t" in line:
+                cols = list(line["r"])
+                db.execute('insert or %s into "%s" (%s) values (%s)' % (
+                    "ignore" if line["t"] == "system_prompts" else "abort", line["t"], ",".join('"%s"' % c for c in cols),
+                    ",".join("?" * len(cols))), [dec(line["r"][c]) for c in cols])
+        holds = {r[0] for r in db.execute("select id from sessions")}
+        if holds != set(ids) | kept:
+            raise sqlite3.IntegrityError("the store holds %s once reseated" % " ".join(sorted(holds ^ (set(ids) | kept))))
+        db.execute("commit")
+    except sqlite3.Error:
+        if db.in_transaction:
+            db.execute("rollback")
+        return False
+    finally:
+        db.close()
+    scrubbed(db_path)
+    return True
+
+
+def moved(db, kept, taken):
+    """Each session of kept holding a message whose id is in taken has its messages numbered on past every id the
+    store and taken have used, their display order with them, as [adopt] numbers a session's: deleted and inserted
+    again, so Hermes's own triggers move their full-text entries. A carried session's ids stay as its dump has
+    them, which its admissions' stored results and its own rows name. Answers how many messages moved."""
+    db.execute("create temp table if not exists reseat_taken (id integer primary key)")
+    db.execute("delete from reseat_taken")
+    db.executemany("insert or ignore into reseat_taken (id) values (?)", [(i,) for i in taken])
+    marks = ",".join("?" * len(kept))
+    clashing = [r[0] for r in db.execute("select distinct m.session_id from reseat_taken t join messages m on m.id = "
+                                         "t.id where m.session_id in (%s)" % marks, sorted(kept))]
+    seq = db.execute("select seq from sqlite_sequence where name = 'messages'").fetchone()
+    shift = max(seq[0] if seq else 0, db.execute("select coalesce(max(id), 0) from messages").fetchone()[0],
+                db.execute("select coalesce(max(id), 0) from reseat_taken").fetchone()[0])
+    n = 0
+    for sid in clashing:
+        cursor = db.execute("select * from messages where session_id = ? order by id", (sid,))
+        names, rows = [d[0] for d in cursor.description], cursor.fetchall()
+        db.execute("delete from messages where session_id = ?", (sid,))
+        for row in rows:
+            row = dict(zip(names, row))
+            row["id"] += shift
+            if row.get("display_order") is not None:
+                row["display_order"] += shift
+            db.execute('insert into messages (%s) values (%s)' % (",".join('"%s"' % c for c in names),
+                                                                 ",".join("?" * len(names))), [row[c] for c in names])
+        n += len(rows)
+    db.execute("drop table reseat_taken")
+    return n
+
+
 # What another session's archive brings a store for Hermes's session_search to find: its sessions, their
 # messages and the system prompts they name. Never its usage, admissions or bookkeeping: the gateway acts on
 # a pending admission, and the run's own pack carries none of it ([dump]).
@@ -227,7 +340,7 @@ def search(db_path, title, archives, held_path, out_path):
     starting a session of its own) and the sessions of each archive in the directory archives, AND NO OTHER,
     reconciled in place against what held_path says earlier runs took in ([held]): an archive held under the same
     name and digest is kept as it is, unread; one no longer handed, or changed, has its sessions deleted
-    ([forget]); and only the rest are read and taken in ([adopt]), each read and removed before the next. No id of
+    ([reconcile]); and only the rest are read and taken in ([adopt]), each read and removed before the next. No id of
     the tree is ever deleted, so a session an earlier run took in and this run continues stays. A session neither
     the tree nor held_path names, an earlier run's own, is deleted in the same transaction, so every fresh run
     starts from a store of its own. A store whose deletes are refused, or whose record this build cannot verify
@@ -265,9 +378,12 @@ def search(db_path, title, archives, held_path, out_path):
                 drop.extend(gone)
                 if gone and (name not in handed or digests.get(name) != digest):
                     say("removed %s" % name)
-        if drop:
+        if present and not title and not keep:
+            # A fresh run keeping none of them starts with no store: nothing to delete in place.
+            keep = alone(db_path, title, held_path, rebuilt, staged, policy)
+        elif present:
             try:
-                forget(db_path, drop)
+                reconcile(db_path, own, {i for _, ids in keep.values() for i in ids}, sorted(drop))
             except sqlite3.Error as err:
                 say("unremoved %s" % " ".join(str(err).split()))
                 keep = alone(db_path, title, held_path, rebuilt, staged, policy)
@@ -478,44 +594,18 @@ def adopt(archive, db_path, before_commit):
     return why, []
 
 
-def forget(db_path, ids):
-    """The sessions ids deleted from the store at db_path with every row 0.23.3 keys by one (measured: the rows a
-    run writes, testdata/hermes/0.23.3/searched/measured.txt), in one transaction, foreign keys held: their
-    admissions and workers first, which its runtime ledger's guard refuses a session's delete beside; state_meta's
-    keys naming one, an admission or a worker; their routes; their messages, which Hermes's own triggers take out
-    of the full-text indexes ([FTS_INDEXES], each then merged to its live rows), before their sessions, which the trigram
-    index's trigger reads; their usage; and the system prompts no session left names. A row left naming one
-    ([naming]) refuses them all, as any refused delete does: none is made, and the error is raised. Then the store
-    is copied into a new file in its place ([scrubbed]). Answers how many sessions were deleted."""
-    marks = ",".join("?" * len(ids))
+def reconcile(db_path, own, kept, drop):
+    """The store at db_path left holding the sessions own and kept alone, as a store built again from own's dump and
+    kept's archives holds them ([alone], [adopt]), in one transaction, foreign keys held ([settled]); then, where a
+    session was deleted, copied into a new file in its place ([scrubbed]). A refused delete, or a store found
+    otherwise after it, makes none, and the error is raised."""
     db = sqlite3.connect(db_path, isolation_level=None)
     try:
         db.execute("pragma foreign_keys = on")
         db.execute("begin immediate")
-        hashes = [r[0] for r in db.execute("select distinct system_prompt_hash from sessions where id in (%s) and "
-                                            "system_prompt_hash is not null" % marks, ids)]
-        admitted = [r[0] for r in db.execute("select admission_id from session_admissions where target_session_id "
-                                             "in (%s)" % marks, ids)]
-        workers = [r[0] for r in db.execute("select execution_id from worker_executions where session_id in (%s)"
-                                            % marks, ids)]
-        named = list(ids) + admitted + workers
-        db.executemany("delete from worker_receipts where execution_id = ?", [(w,) for w in workers])
-        db.execute("delete from worker_executions where session_id in (%s)" % marks, ids)
-        db.execute("delete from session_admissions where target_session_id in (%s)" % marks, ids)
-        db.executemany("delete from state_meta where instr(key, ?) > 0", [(n,) for n in named])
-        # Routed by the session its entry names, as 0.23.3's retire_routes reads it; malformed, it names none.
-        db.execute("delete from gateway_routing where case when json_valid(entry_json) then "
-                   "json_extract(entry_json, '$.session_id') end in (%s)" % marks, ids)
-        db.execute("delete from messages where session_id in (%s)" % marks, ids)
-        db.execute("delete from session_model_usage where session_id in (%s)" % marks, ids)
-        deleted = db.execute("delete from sessions where id in (%s)" % marks, ids).rowcount
-        if hashes:
-            db.execute("delete from system_prompts where hash in (%s) and hash not in (select system_prompt_hash "
-                       "from sessions where system_prompt_hash is not null)" % ",".join("?" * len(hashes)), hashes)
-        left = naming(db, ids)
-        if left:
-            raise sqlite3.IntegrityError("%s.%s still names %s after its delete" % left)
-        fts_merged(db)
+        settled(db, own, kept, drop)
+        if drop:
+            fts_merged(db)
         db.execute("commit")
     except sqlite3.Error:
         if db.in_transaction:
@@ -523,8 +613,130 @@ def forget(db_path, ids):
         raise
     finally:
         db.close()
-    scrubbed(db_path)
-    return deleted
+    if drop:
+        scrubbed(db_path)
+
+
+def settled(db, own, kept, drop):
+    """In db's open transaction: the sessions drop deleted with every row naming one ([forgotten]); of every table a
+    dump carries no row of ([bookkept]), the rows naming no session of own, its whole bookkeeping where own is empty;
+    and of state_meta, the usage and the admissions, what a dump of own leaves out ([carried_key]). Then checked by
+    counts: the store holds the sessions own and kept alone, no table holds a row those deletes leave out, no
+    column a session is named in names one of drop ([naming]), and no foreign key is broken; otherwise
+    IntegrityError, naming what was found."""
+    own, kept = set(own), set(kept)
+    others = {r[0] for r in db.execute("select id from sessions")} - own
+    forgotten(db, drop)
+    marks = ",".join("?" * len(own))
+    admitted = [r[0] for r in db.execute("select admission_id from session_admissions where target_session_id in "
+                                         "(%s)" % marks, sorted(own))]
+    own_keys = {POLICY_KEY % i for i in own} | {ADMISSION_KEY % a for a in admitted}
+    tables = bookkept(db, own)
+    for table, keep, args in tables:
+        db.execute('delete from "%s" where not %s' % (table, keep), args)
+    for table, column in SESSION_ROWS[1:]:
+        db.execute('delete from "%s" where "%s" not in (%s)' % (table, column, marks), sorted(own))
+    if own:
+        db.executemany("delete from state_meta where key = ?", [(k,) for (k,) in db.execute(
+            "select key from state_meta").fetchall() if not carried_key(k, own_keys, others)])
+    else:
+        for table in WHOLE:
+            db.execute('delete from "%s"' % table)
+    left = naming(db, drop)
+    if left:
+        raise sqlite3.IntegrityError("%s.%s still names %s after its delete" % left)
+    holds = {r[0] for r in db.execute("select id from sessions")}
+    if holds != own | kept:
+        raise sqlite3.IntegrityError("the store holds the sessions %s and lacks %s" % (
+            " ".join(sorted(holds - own - kept)) or "it should", " ".join(sorted(own | kept - holds)) or "none"))
+    counts = [(t, db.execute('select count(*) from "%s" where not %s' % (t, keep), args).fetchone()[0])
+              for t, keep, args in tables]
+    counts += [(t, db.execute('select count(*) from "%s" where "%s" not in (%s)' % (t, c, marks), sorted(own)).fetchone()[0])
+               for t, c in SESSION_ROWS[1:]]
+    counts += [("state_meta", sum(not carried_key(k, own_keys, others) for (k,) in db.execute("select key from state_meta")))]
+    counts += [(t, db.execute('select count(*) from "%s"' % t).fetchone()[0]) for t in WHOLE if not own]
+    for table, n in counts:
+        if n:
+            raise sqlite3.IntegrityError("%s keeps %d rows a store built again holds none of" % (table, n))
+    for table in [t for t, _, _ in tables] + list(WHOLE) + ["sessions", "system_prompts"] + [t for t, _ in SESSION_ROWS[1:]]:
+        broken = db.execute('pragma foreign_key_check("%s")' % table).fetchone()
+        if broken:
+            raise sqlite3.IntegrityError("%s rowid %s names a %s row the store does not hold" % broken[:3])
+
+
+def forgotten(db, ids):
+    """In db's open transaction: the sessions ids deleted with every row 0.23.3 keys by one (measured: the rows a run
+    writes, testdata/hermes/0.23.3/searched/measured.txt): their admissions and workers first, which its runtime
+    ledger's guard refuses a session's delete beside; state_meta's keys naming one, an admission or a worker; their
+    routes; their messages, which Hermes's own triggers take out of the full-text indexes ([FTS_INDEXES], each
+    merged to its live rows after, [fts_merged]), before their sessions, which the trigram index's trigger reads;
+    their usage; and the system prompts no session left names."""
+    marks = ",".join("?" * len(ids))
+    hashes = [r[0] for r in db.execute("select distinct system_prompt_hash from sessions where id in (%s) and "
+                                        "system_prompt_hash is not null" % marks, ids)]
+    admitted = [r[0] for r in db.execute("select admission_id from session_admissions where target_session_id "
+                                         "in (%s)" % marks, ids)]
+    workers = [r[0] for r in db.execute("select execution_id from worker_executions where session_id in (%s)"
+                                        % marks, ids)]
+    named = list(ids) + admitted + workers
+    db.executemany("delete from worker_receipts where execution_id = ?", [(w,) for w in workers])
+    db.execute("delete from worker_executions where session_id in (%s)" % marks, ids)
+    db.execute("delete from session_admissions where target_session_id in (%s)" % marks, ids)
+    db.executemany("delete from state_meta where instr(key, ?) > 0", [(n,) for n in named])
+    # Routed by the session its entry names, as 0.23.3's retire_routes reads it; malformed, it names none.
+    db.execute("delete from gateway_routing where case when json_valid(entry_json) then "
+               "json_extract(entry_json, '$.session_id') end in (%s)" % marks, ids)
+    db.execute("delete from messages where session_id in (%s)" % marks, ids)
+    db.execute("delete from session_model_usage where session_id in (%s)" % marks, ids)
+    db.execute("delete from sessions where id in (%s)" % marks, ids)
+    db.execute("delete from system_prompts where hash not in (select system_prompt_hash from sessions where "
+               "system_prompt_hash is not null)")
+
+
+def carried_key(key, own_keys, others):
+    """Whether a dump of the tree whose own per-session keys are own_keys carries state_meta's key: not one of
+    PER_SESSION's of another session or admission, nor one naming a session of others, whatever wrote it ([dump])."""
+    return not ((key.startswith(PER_SESSION) and key not in own_keys) or any(o in key for o in others))
+
+
+def bookkept(db, own):
+    """(table, condition, args) for each table of the store a dump carries no row of ([dump]; never a full-text
+    index's own), a table referencing another such first: the condition a row meets where a column [SESSION_COLUMN]
+    tells names a session of own, or a foreign key names a row of such a table that meets it. None does where own is
+    empty."""
+    virtual = {r[0] for r in db.execute("select name from sqlite_master where type = 'table' and sql like "
+                                        "'CREATE VIRTUAL TABLE%'")}
+    carried = set(WHOLE) | {"sessions", "system_prompts"} | {t for t, _ in SESSION_ROWS}
+    tables = [r[0] for r in db.execute("select name from sqlite_master where type = 'table' and name not like "
+                                       "'sqlite_%' order by rowid")
+              if r[0] not in carried and r[0] not in virtual and
+              not any(r[0] == v + suffix for v in virtual for suffix in INDEX_SUFFIXES)]
+    keys = {t: [(f[2], f[3], f[4]) for f in db.execute('pragma foreign_key_list("%s")' % t) if f[2] in tables]
+            for t in tables}
+
+    def condition(table, seen):
+        if table in seen:
+            raise sqlite3.IntegrityError("%s's foreign keys name it again" % table)
+        conds, args = [], []
+        for column in (c[1] for c in db.execute('pragma table_info("%s")' % table)):
+            if SESSION_COLUMN.search(column):
+                conds.extend('coalesce(instr("%s", ?) > 0, 0)' % column for _ in own)
+                args.extend(sorted(own))
+        for parent, column, to in keys[table]:
+            to = to or next(c[1] for c in db.execute('pragma table_info("%s")' % parent) if c[5])
+            sub, sub_args = condition(parent, seen | {table})
+            conds.append('coalesce("%s" in (select "%s" from "%s" where %s), 0)' % (column, to, parent, sub))
+            args.extend(sub_args)
+        return "(%s)" % (" or ".join(conds) or "0"), args
+
+    ordered = []
+    while len(ordered) < len(tables):
+        ready = [t for t in tables if t not in ordered and
+                 all(c in ordered for c in tables if c != t and any(p == t for p, _, _ in keys[c]))]
+        if not ready:
+            raise sqlite3.IntegrityError("the store's foreign keys among %s go round" % " ".join(sorted(set(tables) - set(ordered))))
+        ordered.extend(ready)
+    return [(t,) + condition(t, frozenset()) for t in ordered]
 
 
 # Hermes's two full-text indexes over messages. FTS5 deletes a row by adding a tombstone beside the segment that
@@ -566,8 +778,9 @@ SESSION_COLUMN = re.compile(r"session|chat_id|conversation_id")
 
 def naming(db, ids):
     """The first (table, column, id) of the store's tables whose row still names one of ids in a column
-    [SESSION_COLUMN] tells; None where none does. A table a run writes that [forget] does not clear (an async
-    delegation's) so refuses its delete, and the store is built again rather than keep the row."""
+    [SESSION_COLUMN] tells; None where none does. A row [settled] keeps for naming a session of the tree that also
+    names a deleted one (a delegation of the run's from a searched session) so refuses the delete, and the store is
+    built again rather than keep it."""
     tables = [r[0] for r in db.execute("select name from sqlite_master where type = 'table' and name not like "
                                        "'sqlite_%' and sql not like 'CREATE VIRTUAL TABLE%'")]
     for table in tables:
@@ -1581,7 +1794,8 @@ def guard(plugin, servers, skills):
     return "ok" if not found else "refused " + " | ".join(found).replace("\n", " ")
 
 
-COMMANDS = {"dump": (dump, 4), "trim": (trim, 2), "renew": (renew, 3), "restore": (restore, 4), "search": (search, 5), "overlay": (overlay, 3),
+COMMANDS = {"dump": (dump, 4), "trim": (trim, 2), "renew": (renew, 3), "restore": (restore, 4), "reseat": (reseat, 5),
+            "search": (search, 5), "overlay": (overlay, 3),
             "top": (top, 1), "requests": (requests, 4), "route": (route, 3), "live": (live, 3), "servers": (servers, 2),
             "guard": (guard, 3), "plugoff": (plugoff, 1), "gate": (gate, 4)}
 
@@ -1589,7 +1803,7 @@ if __name__ == "__main__":
     command = COMMANDS.get(sys.argv[1] if len(sys.argv) > 1 else "")
     if command is None or len(sys.argv) != command[1] + 2:
         sys.stderr.write("usage: hermes_carry.py dump DB TITLE POLICY OUT | trim SRC DST | renew DB TITLE SYSTEM | "
-                         "restore MEMBER DB POLICY TITLE | search DB TITLE ARCHIVES HELD OUT | overlay STAGED MANAGED HOSTS | top DB | requests DB TITLE AFTER RECORD | "
+                         "restore MEMBER DB POLICY TITLE | reseat MEMBER DB POLICY TITLE HELD | search DB TITLE ARCHIVES HELD OUT | overlay STAGED MANAGED HOSTS | top DB | requests DB TITLE AFTER RECORD | "
                          "route DB TITLE MODEL | live DB TITLE LIMIT | "
                          "servers STAGED GUARDED | guard PLUGIN SERVERS SKILLS | plugoff PLUGIN | "
                          "gate PEEK OUT MODEL BOUND\n")

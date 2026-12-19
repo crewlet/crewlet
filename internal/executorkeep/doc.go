@@ -134,8 +134,11 @@
 // store between runs, and reconciles them in place at the next launch: one
 // handed again unchanged is kept unread, one no longer handed or changed is
 // deleted, and only the rest are taken in; an earlier run's own session is
-// deleted with every row naming it, so a fresh run in a box that ran before
-// pays only for what changed. Its pack dumps the run's lineage alone.
+// deleted with every row naming it, and a session carried in from another box
+// is restored into the same store, so a run in a box that ran before pays
+// only for what changed, whichever conversation it continues. A delete leaves
+// no byte of what it deleted in the store's file. Its pack dumps the run's
+// lineage alone.
 //
 // THE HARNESS READS THEM UNFENCED, as its search hands them, where
 // read_session fences every word: an exception to ADR-0040 that ADR-0073's

@@ -347,14 +347,15 @@ func hermesInstallOverlay(paths Paths, overlay string, hosts, guarded []string) 
 
 // hermesRestore is the restore of a carried archive of session sid: unpacked in
 // staging, its one member required to be a plain file, the box's gateway
-// stopped, and a NEW store built from it beside the old ([hermesCarryScript])
-// and moved over it LAST, with the old store's write-ahead log removed, so a
-// box that holds it holds it whole; the restored session indexed.
+// stopped, and the store made to hold it by the carry script's `reseat`: in
+// place, in one transaction, where the store holds searched sessions to keep
+// ([Paths.HermesSearchedHeld]), else a NEW store built beside the old and moved
+// over it LAST, so a box that holds it holds it whole; the restored session
+// indexed.
 func hermesRestore(paths Paths) string {
 	q := shellword.Quote
 	in := paths.SessionStaging() + "/in"
 	from := in + "/" + hermesArchiveMember
-	next := paths.HermesStateDB() + ".restored"
 	return strings.Join([]string{
 		"rm -rf " + q(paths.SessionStaging()),
 		"mkdir -p " + q(in) + " " + q(paths.HermesHome()),
@@ -362,10 +363,9 @@ func hermesRestore(paths Paths) string {
 		"[ -f " + q(from) + " ]",
 		"[ ! -L " + q(from) + " ]",
 		"endgw",
-		"rs=$(hcarry restore " + q(from) + " " + q(next) + " " + q(paths.WorkDir()+"/hermes-policy") + "-\"$sid\" \"$sid\")",
+		"rs=$(hcarry reseat " + q(from) + " " + q(paths.HermesStateDB()) + " " + q(paths.WorkDir()+"/hermes-policy") +
+			"-\"$sid\" \"$sid\" " + q(paths.HermesSearchedHeld()) + ")",
 		"case \"$rs\" in 'crewlet-carry ok '?*) rs=${rs#crewlet-carry ok };; *) false;; esac",
-		"rm -f " + q(paths.HermesStateDB()+"-wal") + " " + q(paths.HermesStateDB()+"-shm"),
-		"mv -f " + q(next) + " " + q(paths.HermesStateDB()),
 		// The store is the archive's alone now: no other session's index line or launch stays.
 		"printf '%s %s\\n' \"$sid\" \"$rs\" > " + q(paths.HermesSessions()+".next"),
 		"for f in " + q(paths.WorkDir()+"/hermes-policy") + "-*; do [ \"$f\" = " + q(paths.WorkDir()+"/hermes-policy") +
