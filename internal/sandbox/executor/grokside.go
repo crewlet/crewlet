@@ -272,11 +272,11 @@ func grokOver(paths Paths) string {
 }
 
 // markGone is the shell test that the mark at path no longer stands: no file,
-// or one naming a process that no longer runs, which a hook killed before its
-// own end leaves.
+// or one naming a process that no longer runs, by its first word, the id
+// ([holdStops]), which a hook killed before its own end leaves.
 func markGone(path string) string {
 	q := shellword.Quote(path)
-	return `{ [ ! -e ` + q + ` ] || ! kill -0 "$(cat ` + q + ` 2> /dev/null)" 2> /dev/null; }`
+	return `{ [ ! -e ` + q + ` ] || { mg=; read -r mg mgn < ` + q + `; ! kill -0 "$mg"; } 2> /dev/null; }`
 }
 
 // grokAgentsEnded is the part of a run's script that adds the [grokAgentMark]

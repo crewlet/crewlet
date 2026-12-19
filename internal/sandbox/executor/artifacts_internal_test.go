@@ -158,13 +158,13 @@ func TestEachJobWritesItsStreamsAsNewFiles(t *testing.T) {
 }
 
 // clearRemoval is the clear's removal past `rm -f `, failing t where the clear
-// does not first end a turn's beat left running ([holdBeatStop]) on a line of
-// its own, so the removal runs whether or not one stood.
+// does not first end a Stop hook and a turn's beat left running ([holdStops])
+// on lines of their own, so the removal runs whether or not one stood.
 func clearRemoval(t *testing.T, clear string, p Paths) string {
 	t.Helper()
-	removal, ok := strings.CutPrefix(clear, holdBeatStop(p)+"rm -f ")
+	removal, ok := strings.CutPrefix(clear, holdStops(p)+"rm -f ")
 	if !ok {
-		t.Fatalf("the clear is not the turn beat's end, then `rm -f …`:\n%s", clear)
+		t.Fatalf("the clear is not the Stop hook's and turn beat's end, then `rm -f …`:\n%s", clear)
 	}
 	return removal
 }

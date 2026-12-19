@@ -8,12 +8,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
 	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -1150,5 +1154,45 @@ func TestAMuseCompactionWithNoMetricsMarksItsRun(t *testing.T) {
 	if gap, why := dec.spendGap(); gap != types.SpendUnknown || why != types.SpendWhyCompactionUnread {
 		t.Errorf("a run with an unread compaction and no spend marks (%q, %q), want unknown (%q)", gap, why,
 			types.SpendWhyCompactionUnread)
+	}
+}
+
+// A STOP HOOK COUNTS MUSE'S TRACES BY THIS COUNT'S NEEDLE: the note helper's
+// count of a record line past its bound reads the same words off its ends
+// (internal/notehelper's museTraceNeedle) as this package's count does, so a
+// run's hook and its collection never disagree on what was a request.
+//
+// Mutation: the helper's needle another event kind's.
+func TestAStopHookCountsMusesTracesByThisCountsNeedle(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join("..", "..", "notehelper", "hookcount.go")
+	file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found []string
+	ast.Inspect(file, func(n ast.Node) bool {
+		spec, ok := n.(*ast.ValueSpec)
+		if !ok {
+			return true
+		}
+		for i, name := range spec.Names {
+			if name.Name != "museTraceNeedle" || i >= len(spec.Values) {
+				continue
+			}
+			lit, ok := spec.Values[i].(*ast.BasicLit)
+			if !ok || lit.Kind != token.STRING {
+				t.Fatalf("%s's museTraceNeedle is no string literal, so this test cannot read it", path)
+			}
+			needle, err := strconv.Unquote(lit.Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			found = append(found, needle)
+		}
+		return true
+	})
+	if len(found) != 1 || found[0] != museTraceNeedle {
+		t.Errorf("%s counts Muse's traces by %q, this package by %q", path, found, museTraceNeedle)
 	}
 }

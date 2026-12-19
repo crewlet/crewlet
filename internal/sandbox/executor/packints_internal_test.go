@@ -37,7 +37,7 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 		"a chat's point":                   chatPointScript(p, chatPointRead{version: "qwen --version"}),
 		"OpenCode's own capture":           openCodeCapture(p, openCodeTimes{}),
 		"a harness memory listing's files": memoryListEach(), "a memory clear's listing": memoryNameEach(),
-		"an Antigravity run's transcript start": agyTranscriptStart(p), "a turn's beat ended": holdBeatStop(p),
+		"an Antigravity run's transcript start": agyTranscriptStart(p), "a Stop hook's and a turn's beat's end": holdStops(p),
 		"a listing of sub-agents' records": spawnedListCommand("/home/user/s/", []string{"'agent-a1.jsonl'"})}
 	servers := map[string]sandbox.MCPServer{"crewlet": {Name: "crewlet", AlwaysLoaded: true}, "github": {Name: "github"}}
 	// The release a saver that judges its record's saves on; the others read none.

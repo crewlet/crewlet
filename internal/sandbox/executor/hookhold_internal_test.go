@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -41,7 +42,8 @@ func TestAStopHookThatAsksOutlastsTheLongestHold(t *testing.T) {
 		}
 		words := strings.ReplaceAll(command, "'", "")
 		for _, part := range []string{"-hold-file " + paths.HoldURL(), "-tries " + paths.HoldTries(), "-say " + paths.HoldSaid(),
-			"-beat " + paths.HoldBeat(), "-hook-seconds " + strconv.Itoa(hookHoldSeconds)} {
+			"-beat " + paths.HoldBeat(), "-hook-seconds " + strconv.Itoa(hookHoldSeconds), "-asking " + paths.HoldAsking(),
+			"-asking-nonce " + askingNonce(paths)} {
 			if !strings.Contains(words, part) {
 				t.Errorf("%s's asking Stop hook %q lacks %q", harness, command, part)
 			}
@@ -162,8 +164,8 @@ func TestAnEndTheEngineGaveEndsAHarnessThatWouldWait(t *testing.T) {
 		"muse": museScript(req, Session{ID: "s"}, paths, sandbox.JobStopGrace),
 		"agy":  agyScript(req, Session{ID: "s"}, paths),
 	} {
-		if !strings.Contains(script, holdBeatStop(paths)) {
-			t.Errorf("the %s script never ends a turn's beat once its harness is over", name)
+		if !strings.Contains(script, holdStops(paths)) {
+			t.Errorf("the %s script never ends a Stop hook or a turn's beat its harness left", name)
 		}
 	}
 }
@@ -333,7 +335,7 @@ func TestGrokIsNeverEndedUnderItsStopHooksAsk(t *testing.T) {
 				if pid == "-" { // created, its one write not yet made
 					pid = ""
 				} else {
-					pid += "\n"
+					pid += " 0a1b2c3d4e5f6789\n" // an id and its nonce ([holdStops])
 				}
 				if err := os.WriteFile(path, []byte(pid), 0o600); err != nil {
 					t.Fatal(err)
@@ -374,8 +376,7 @@ func TestACappedRunThatAsksReportsItsRequestsLeft(t *testing.T) {
 		}
 	}
 	grok := grokHooks(paths, false, false, true, 30, nil)
-	has(t, "Grok", grok, "-limit 30", "-daemon-start "+paths.GrokDaemonStart(), "-daemon-logs "+paths.GrokDaemonLogs(),
-		"-asking "+paths.HoldAsking())
+	has(t, "Grok", grok, "-limit 30", "-daemon-start "+paths.GrokDaemonStart(), "-daemon-logs "+paths.GrokDaemonLogs())
 	if strings.Contains(grokHooks(paths, false, false, true, 0, nil), "-limit") {
 		t.Error("an uncapped Grok run's hook reports a cap")
 	}
@@ -407,81 +408,126 @@ func TestACappedRunThatAsksReportsItsRequestsLeft(t *testing.T) {
 	}
 }
 
-// WITH NO /proc, A TURN'S BEAT IS FOUND BY PS: a box whose /proc has no such
-// process (a darwin box) reads the pid's command line off `ps -o args= -p`,
-// so the beat is ended, and a process of its id that is no beat, an earlier
-// one's id taken again, another box's beat (a Direct box shares its host's
-// ids), or a ps that takes no -p (busybox's) is left alone.
+// WITH NO /proc, A STOP HOOK OR A TURN'S BEAT IS FOUND BY PS: a box whose /proc
+// has no such process (a darwin box) reads the pid's command line off `ps -o
+// args= -p`, by the nonce its mark names, which ps lists as written where it
+// escapes a path (darwin's strvis), so the process is ended; and a process of
+// its id that is no such, an earlier one's id taken again, another box's (a
+// Direct box shares its host's ids), or a ps that takes no -p (busybox's) is
+// left alone. One deaf to being told is killed once its file stood past the
+// wait.
 //
-// Mutations: no ps read, so the beat runs on; any process taken for a beat;
-// any beat taken for this box's.
-func TestWithNoProcATurnsBeatIsFoundByPs(t *testing.T) {
+// Mutations: no ps read, so the process runs on; any process taken for one;
+// ps read by the path, or for any nonce; no kill after the wait.
+func TestWithNoProcAStopHookOrATurnsBeatIsFoundByPs(t *testing.T) {
 	t.Parallel()
-	const probe = `[ -r "/proc/$hb/cmdline" ]`
-	for name, c := range map[string]struct {
-		args  string
-		noP   bool
-		ended bool
-	}{
-		"a beat": {args: "/home/user/.crewlet/notehelper -adapter hook-beat -hold-file /w/hold-url -beat BEAT",
-			ended: true},
-		"its id taken again":      {args: "sleep 300"},
-		"a ps that takes no -p":   {noP: true},
-		"a word holding its name": {args: "/usr/bin/grep hook-beats -beat BEAT"},
-		"another box's beat":      {args: "/home/other/.crewlet/notehelper -adapter hook-beat -beat /home/other/w/hold-beat"},
-		"a beat of a longer name": {args: "/home/user/.crewlet/notehelper -adapter hook-beat -beat BEAT.old"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			p := museScriptHome(t, nil)
-			beat := exec.CommandContext(t.Context(), "sh", "-c", `trap 'rm -f "$0"; exit 0' TERM; while :; do sleep 0.1; done`, //nolint:gosec // the case's stand-in
-				p.HoldBeat())
-			if err := beat.Start(); err != nil {
-				t.Fatal(err)
-			}
-			exited := make(chan error, 1)
-			go func() { exited <- beat.Wait() }()
-			t.Cleanup(func() { _ = beat.Process.Kill() })
-			pid := strconv.Itoa(beat.Process.Pid)
-			if err := os.WriteFile(p.HoldBeat(), []byte(pid+"\n"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			bin := t.TempDir()
-			ps := "#!/bin/sh\n[ \"$*\" = " + shellword.Quote("-o args= -p "+pid) + " ] || { echo \"ps asked $*\" >&2; exit 2; }\n" +
-				"printf '%s\\n' " + shellword.Quote(strings.ReplaceAll(c.args, "BEAT", p.HoldBeat())) + "\n"
-			if c.noP {
-				ps = "#!/bin/sh\necho 'ps: invalid option -- p' >&2; exit 1\n"
-			}
-			writeHostProgram(t, filepath.Join(bin, "ps"), []byte(ps), 0o700)
-			stop := holdBeatStop(p)
-			if strings.Count(stop, probe) != 1 {
-				t.Fatalf("the beat's end no longer reads /proc through %q:\n%s", probe, stop)
-			}
-			cmd := exec.CommandContext(t.Context(), "sh", "-c", strings.Replace(stop, probe, "false", 1)) //nolint:gosec // the script under test
-			cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-			out, _ := cmd.CombinedOutput()
-			if strings.Contains(string(out), "ps asked") {
-				t.Fatalf("the script asked ps another question: %s", out)
-			}
-			if !c.ended {
-				select {
-				case err := <-exited:
-					t.Fatalf("a process ps named %q was ended (%v), want it left alone", c.args, err)
-				default:
+	const probe = `[ -r "/proc/$hkp/cmdline" ]`
+	const other = "f0e1d2c3b4a59687"
+	for _, mark := range []struct {
+		name, flag string
+		file       func(Paths) string
+	}{{"a turn's beat", "-beat-nonce", Paths.HoldBeat}, {"a Stop hook", "-asking-nonce", Paths.HoldAsking}} {
+		for name, c := range map[string]struct {
+			args  string
+			noP   bool
+			ended bool
+			deaf  bool // the process ignores being told
+		}{
+			"its own": {args: "/home/user/.crewlet/notehelper -adapter hook-beat -hold-file /w/hold-url -beat MARK FLAG NONCE",
+				ended: true},
+			"its own, deaf to being told": {args: "/home/user/.crewlet/notehelper -beat MARK FLAG NONCE", ended: true,
+				deaf: true},
+			"its own, its path escaped": {args: "/home/user/.crewlet/notehelper -beat /w/a\\tb FLAG NONCE", ended: true},
+			"its id taken again":        {args: "sleep 300"},
+			"a ps that takes no -p":     {noP: true},
+			"a word holding its nonce":  {args: "/usr/bin/grep FLAG NONCE0"},
+			"another box's":             {args: "/home/other/.crewlet/notehelper -beat /home/other/w/hold-beat FLAG " + other},
+			"another flag's":            {args: "/home/user/.crewlet/notehelper -nonce NONCE"},
+		} {
+			t.Run(mark.name+", "+name, func(t *testing.T) {
+				t.Parallel()
+				p := museScriptHome(t, nil)
+				file := mark.file(p)
+				trap := `trap 'rm -f "$0"; exit 0' TERM`
+				if c.deaf {
+					trap = `trap '' TERM`
 				}
-				if _, err := os.Stat(p.HoldBeat()); err != nil {
-					t.Errorf("the file naming a process that is no beat went: %v", err)
+				stand := exec.CommandContext(t.Context(), "sh", "-c", trap+`; while :; do sleep 0.1; done`, file) //nolint:gosec // the case's stand-in
+				if err := stand.Start(); err != nil {
+					t.Fatal(err)
 				}
-				return
-			}
-			// The script's end waits for a told beat's file to go, so one
-			// standing here is a beat left running, whose exit never comes.
-			if _, err := os.Stat(p.HoldBeat()); !os.IsNotExist(err) {
-				t.Fatalf("the beat's file stands once the script ended it: %v", err)
-			}
-			if err := <-exited; err != nil {
-				t.Errorf("the beat ended %v, want an exit of its own on being told", err)
-			}
-		})
+				exited := make(chan error, 1)
+				go func() { exited <- stand.Wait() }()
+				t.Cleanup(func() { _ = stand.Process.Kill() })
+				pid, nonce := strconv.Itoa(stand.Process.Pid), "0a1b2c3d4e5f6789"
+				if err := os.WriteFile(file, []byte(pid+" "+nonce+"\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				args := strings.NewReplacer("MARK", file, "FLAG", mark.flag, "NONCE", nonce).Replace(c.args)
+				bin := t.TempDir()
+				ps := "#!/bin/sh\n[ \"$*\" = " + shellword.Quote("-o args= -p "+pid) + " ] || { echo \"ps asked $*\" >&2; exit 2; }\n" +
+					"printf '%s\\n' " + shellword.Quote(args) + "\n"
+				if c.noP {
+					ps = "#!/bin/sh\necho 'ps: invalid option -- p' >&2; exit 1\n"
+				}
+				writeHostProgram(t, filepath.Join(bin, "ps"), []byte(ps), 0o700)
+				stop := holdStops(p)
+				if strings.Count(stop, probe) != 1 {
+					t.Fatalf("the end no longer reads /proc through %q:\n%s", probe, stop)
+				}
+				cmd := exec.CommandContext(t.Context(), "sh", "-c", strings.Replace(stop, probe, "false", 1)) //nolint:gosec // the script under test
+				cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+				out, _ := cmd.CombinedOutput()
+				if strings.Contains(string(out), "ps asked") {
+					t.Fatalf("the script asked ps another question: %s", out)
+				}
+				if !c.ended {
+					select {
+					case err := <-exited:
+						t.Fatalf("a process ps named %q was ended (%v), want it left alone", args, err)
+					default:
+					}
+					if _, err := os.Stat(file); err != nil {
+						t.Errorf("the file naming a process that is no such went: %v", err)
+					}
+					return
+				}
+				if c.deaf {
+					// Killed before the end returned, so no write of its own
+					// comes after it: a hangup now ends only one left running.
+					_ = stand.Process.Signal(syscall.SIGHUP)
+					if err := <-exited; err == nil || err.Error() != "signal: killed" {
+						t.Errorf("a process deaf to being told ended %v, want killed by the end", err)
+					}
+					return
+				}
+				// The end waits for a told process's file to go, so one
+				// standing here is one left running, whose exit never comes.
+				if _, err := os.Stat(file); !os.IsNotExist(err) {
+					t.Fatalf("the file stands once the script ended %q: %v", args, err)
+				}
+				if err := <-exited; err != nil {
+					t.Errorf("the process ended %v, want an exit of its own on being told", err)
+				}
+			})
+		}
+	}
+}
+
+// A STOP HOOK'S NONCE IS ITS BOX'S, IN HEX: ps lists lowercase hex as written,
+// where it may escape a path, and another box's hook, under an id this box's
+// mark names, carries another nonce, so ps never takes it for this box's.
+//
+// Mutations: one nonce for every box; a nonce ps may escape.
+func TestAStopHooksNonceIsItsBoxsInHex(t *testing.T) {
+	t.Parallel()
+	a, b := askingNonce(Paths{Home: "/home/a"}), askingNonce(Paths{Home: "/home/b"})
+	if a == b {
+		t.Errorf("two boxes' hooks share the nonce %s", a)
+	}
+	for _, nonce := range []string{a, b} {
+		if nonce == "" || strings.Trim(nonce, "0123456789abcdef") != "" {
+			t.Errorf("the nonce %q is not lowercase hex", nonce)
+		}
 	}
 }

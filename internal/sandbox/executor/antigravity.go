@@ -181,7 +181,7 @@ func agyScript(req sandbox.RunRequest, session Session, paths Paths) string {
 	watch, unwatch := overWatch(paths, over, endShells)
 	b.WriteString(launchWatched(agyCommand(req), "( agywatch ) & wpid=$!\n"+watch, paths))
 	b.WriteString(unwatch)
-	b.WriteString(holdBeatStop(paths))
+	b.WriteString(holdStops(paths))
 	line(`end "$wpid"; wpid=; end "$tpid"; tpid=; agythread || :`)
 	b.WriteString(lost)
 	line(`[ ! -s %[1]s ] || printf '{"event":%[2]q,"tool":"%%s"}\n' "$(cat %[1]s)" >> %[3]s`,

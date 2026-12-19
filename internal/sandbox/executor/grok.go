@@ -226,7 +226,7 @@ func grokScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	watch, unwatch := overWatch(paths, grokOver(paths), overInterrupt)
 	b.WriteString(launchWatched(strings.Join(parts, " "), watch, paths))
 	b.WriteString(unwatch)
-	b.WriteString(holdBeatStop(paths))
+	b.WriteString(holdStops(paths))
 	line(`grokput; trap - EXIT TERM INT HUP`)
 	// BEFORE THE DAEMON LINES' MARK, after which every line is a log's.
 	b.WriteString(grokMemoryWritten(paths))

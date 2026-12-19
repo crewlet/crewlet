@@ -2,6 +2,8 @@ package executor
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strconv"
@@ -19,7 +21,8 @@ import (
 // route until the engine's word, and hands a note back as the hook's block
 // (internal/notehelper's stopAsk). The hook's limit is [hookHoldSeconds], the
 // note helper reads the route from [Paths.HoldURL] itself ([hookHoldArgs]), and
-// the run's script ends a turn's beat once the harness is over ([holdBeatStop]).
+// the run's script, and the next job's clear, end a Stop hook and a turn's beat
+// the harness left ([holdStops]).
 
 // hookHoldSeconds is the limit a run that asks sets on its Stop hook, in
 // seconds: the engine answers within one check interval of a hold's start, at
@@ -43,8 +46,18 @@ func (p Paths) HoldEnded() string { return p.WorkDir() + "/hold-ended" }
 
 // HoldAsking is marked by a Stop hook for as long as it runs, so the script's
 // watch never ends its harness under an ask the engine has not answered
-// ([grokOver]).
+// ([grokOver]), and a hook its harness left is found and ended ([holdStops]).
 func (p Paths) HoldAsking() string { return p.WorkDir() + "/hold-asking" }
+
+// askingNonce is the nonce a Stop hook's -asking mark names it by
+// (internal/notehelper's procMark), off ps where /proc has no such process.
+// The hook's command is the harness's, written before the run, so its nonce
+// is its mark's path's digest: ASCII, as ps lists it, and another box's
+// differs.
+func askingNonce(paths Paths) string {
+	sum := sha256.Sum256([]byte(paths.HoldAsking()))
+	return hex.EncodeToString(sum[:8])
+}
 
 // hookHoldArgs is the note helper's flags that ask at a Stop, and -ended where
 // ended, for a harness whose script must end it. The helper reads the route
@@ -53,7 +66,8 @@ func (p Paths) HoldAsking() string { return p.WorkDir() + "/hold-asking" }
 // word with a `/` past its start, a shell's script among them (measured).
 func hookHoldArgs(paths Paths, ended bool) []string {
 	args := []string{"-hold-file", paths.HoldURL(), "-tries", paths.HoldTries(), "-say", paths.HoldSaid(),
-		"-beat", paths.HoldBeat(), "-hook-seconds", strconv.Itoa(hookHoldSeconds)}
+		"-beat", paths.HoldBeat(), "-hook-seconds", strconv.Itoa(hookHoldSeconds), "-asking", paths.HoldAsking(),
+		"-asking-nonce", askingNonce(paths)}
 	if ended {
 		args = append(args, "-ended", paths.HoldEnded())
 	}
@@ -114,19 +128,25 @@ func freshRoute(url, fresh string) string {
 		q(fresh), q(url), q(fresh))
 }
 
-// holdBeatStop is the part of a run's script, once its harness is over, that
-// ends a turn's beat still running ([Paths.HoldBeat]): only a process whose
-// command line has the word hook-beat and the words -beat and this box's file,
-// as a Direct box shares its host's ids with another box's beat, waiting for it
-// to remove its file after its last try, so no try is kept after the run. The
-// line is read whole, its NULs made line breaks (no grep: busybox's stops at
-// the first NUL for a fixed string), or off ps where /proc has no such process
-// (a darwin box): a ps without -p (busybox's) says nothing, so a pid taken
-// again is never ended.
-func holdBeatStop(paths Paths) string {
-	beat := shellword.Quote(paths.HoldBeat())
-	return fmt.Sprintf(`hb=$(cat %[1]s 2> /dev/null) && case "$hb" in ''|*[!0-9]*) false;; esac && if [ -r "/proc/$hb/cmdline" ]; then hbn=$(printf '\nx') && hbn=${hbn%%x} && hbc=$(tr '\000' '\n' < "/proc/$hb/cmdline") && case "$hbn$hbc$hbn" in *"$hbn"hook-beat"$hbn"*) ;; *) false;; esac && case "$hbn$hbc$hbn" in *"$hbn"-beat"$hbn"%[1]s"$hbn"*) ;; *) false;; esac; else hbc=$(ps -o args= -p "$hb" 2> /dev/null) && case " $hbc " in *' hook-beat '*) ;; *) false;; esac && case " $hbc " in *' -beat '%[1]s' '*) ;; *) false;; esac; fi && kill "$hb" 2> /dev/null && for hw in 1 2 3 4 5; do [ -e %[1]s ] || break; sleep 1; done
-`, beat)
+// holdStops is the part of a run's script, once its harness is over, and of
+// the next job's clear, that ends a Stop hook the harness left asking
+// ([Paths.HoldAsking]), which would mark the next job's run ended, then a
+// turn's beat ([Paths.HoldBeat]), which would keep tries after the run. Each
+// mark names its process by id and nonce (internal/notehelper's procMark), and
+// a process is ended only where /proc's command line has the mark's flag and
+// this box's file and its nonce, as a Direct box shares its host's ids, or,
+// where /proc has no such process (a darwin box), where ps's has the nonce,
+// listed as written where a path may be escaped; a ps without -p (busybox's)
+// says nothing. /proc's line is read whole, its NULs made line breaks: no grep,
+// busybox's stopping at a NUL. Each is told, then killed once its file stood
+// five seconds more.
+func holdStops(paths Paths) string {
+	q := shellword.Quote
+	return `holdis() { if [ -r "/proc/$hkp/cmdline" ]; then hkn=$(printf '\nx') && hkn=${hkn%x} && hkc=$(tr '\000' '\n' < "/proc/$hkp/cmdline") && case "$hkn$hkc$hkn" in *"$hkn$2$hkn$1$hkn"*) ;; *) false;; esac && case "$hkn$hkc$hkn" in *"$hkn$3$hkn$hkx$hkn"*) ;; *) false;; esac; else hkc=$(ps -o args= -p "$hkp" 2> /dev/null) && case " $hkc " in *" $3 $hkx "*) ;; *) false;; esac; fi; }
+holdstop() { hkm=$(cat "$1" 2> /dev/null) && hkp=${hkm%% *} && hkx=${hkm#* } && [ "$hkp $hkx" = "$hkm" ] && case "$hkp" in ''|*[!0123456789]*) false;; esac && case "$hkx" in ''|*[!0123456789abcdef]*) false;; esac && holdis "$@" && kill "$hkp" 2> /dev/null || return 0; for hkw in 1 2 3 4 5; do [ -e "$1" ] && kill -0 "$hkp" 2> /dev/null || return 0; sleep 1; done; ! holdis "$@" || kill -9 "$hkp" 2> /dev/null; }
+holdstop ` + q(paths.HoldAsking()) + ` -asking -asking-nonce
+holdstop ` + q(paths.HoldBeat()) + ` -beat -beat-nonce
+`
 }
 
 // asksHold implements [holdAsker]: the Stop hook asks, where the run has a hold

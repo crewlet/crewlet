@@ -209,7 +209,7 @@ func museScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	// status is the answer's, never the end's ([museHeldOpen]).
 	line(`[ ! -e %s ] || [ -n "$endedas" ] || code=0`, q(paths.MuseHeldOpen()))
 	b.WriteString(unwatched)
-	b.WriteString(holdBeatStop(paths))
+	b.WriteString(holdStops(paths))
 	b.WriteString(traced)
 	b.WriteString(museEndedReport())
 	line(`%s; trap - TERM INT HUP`, put)
