@@ -398,3 +398,75 @@ func TestACappedRunThatAsksReportsItsRequestsLeft(t *testing.T) {
 		t.Error("an uncapped Antigravity run's hook counts its requests")
 	}
 }
+
+// WITH NO /proc, A TURN'S BEAT IS FOUND BY PS: a box whose /proc has no such
+// process (a darwin box) reads the pid's command line off `ps -o args= -p`,
+// so the beat is ended, and a process of its id that is no beat, an earlier
+// one's id taken again, or a ps that takes no -p (busybox's) is left alone.
+//
+// Mutations: no ps read, so the beat runs on; any process taken for a beat.
+func TestWithNoProcATurnsBeatIsFoundByPs(t *testing.T) {
+	t.Parallel()
+	const probe = `[ -r "/proc/$hb/cmdline" ]`
+	for name, c := range map[string]struct {
+		args  string
+		noP   bool
+		ended bool
+	}{
+		"a beat":                  {args: "/home/user/.crewlet/notehelper -adapter hook-beat -hold-file /w/hold-url", ended: true},
+		"its id taken again":      {args: "sleep 300"},
+		"a ps that takes no -p":   {noP: true},
+		"a word holding its name": {args: "/usr/bin/grep hook-beats"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := museScriptHome(t, nil)
+			beat := exec.CommandContext(t.Context(), "sh", "-c", `trap 'rm -f "$0"; exit 0' TERM; while :; do sleep 0.1; done`, //nolint:gosec // the case's stand-in
+				p.HoldBeat())
+			if err := beat.Start(); err != nil {
+				t.Fatal(err)
+			}
+			exited := make(chan error, 1)
+			go func() { exited <- beat.Wait() }()
+			t.Cleanup(func() { _ = beat.Process.Kill() })
+			pid := strconv.Itoa(beat.Process.Pid)
+			if err := os.WriteFile(p.HoldBeat(), []byte(pid+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			bin := t.TempDir()
+			ps := "#!/bin/sh\n[ \"$*\" = " + shellword.Quote("-o args= -p "+pid) + " ] || { echo \"ps asked $*\" >&2; exit 2; }\n" +
+				"printf '%s\\n' " + shellword.Quote(c.args) + "\n"
+			if c.noP {
+				ps = "#!/bin/sh\necho 'ps: invalid option -- p' >&2; exit 1\n"
+			}
+			writeHostProgram(t, filepath.Join(bin, "ps"), []byte(ps), 0o700)
+			stop := holdBeatStop(p)
+			if strings.Count(stop, probe) != 1 {
+				t.Fatalf("the beat's end no longer reads /proc through %q:\n%s", probe, stop)
+			}
+			cmd := exec.CommandContext(t.Context(), "sh", "-c", strings.Replace(stop, probe, "false", 1)) //nolint:gosec // the script under test
+			cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			out, _ := cmd.CombinedOutput()
+			if strings.Contains(string(out), "ps asked") {
+				t.Fatalf("the script asked ps another question: %s", out)
+			}
+			if !c.ended {
+				select {
+				case err := <-exited:
+					t.Fatalf("a process ps named %q was ended (%v), want it left alone", c.args, err)
+				default:
+				}
+				if _, err := os.Stat(p.HoldBeat()); err != nil {
+					t.Errorf("the file naming a process that is no beat went: %v", err)
+				}
+				return
+			}
+			if err := <-exited; err != nil {
+				t.Errorf("the beat ended %v, want an exit of its own on being told", err)
+			}
+			if _, err := os.Stat(p.HoldBeat()); !os.IsNotExist(err) {
+				t.Errorf("the beat's file stands once the script ended it: %v", err)
+			}
+		})
+	}
+}

@@ -12,16 +12,67 @@ import (
 	"runtime"
 	"strconv"
 	"testing"
+
+	"github.com/crewlet/crewlet/internal/prereqtest"
 )
 
-// THE SCRIPT'S END STOPS A TURN'S BEAT LEFT RUNNING: once the harness is over,
-// a beat the last note's turn started (the note helper's hook-beat, the
+// THE SCRIPT'S END STOPS A TURN'S BEAT LEFT RUNNING, under the box's sh and
+// under busybox's (Alpine's), its applets alone on PATH: once the harness is
+// over, a beat the last note's turn started (the note helper's hook-beat, the
 // box's build) is told to stop, makes no try after it, removes its file and
 // exits by itself, so no try is kept after the run.
 //
-// Mutation: a script that leaves the beat running.
+// Mutations: a script that leaves the beat running; one that greps /proc's
+// command line as it stands, which busybox reads to argv[0] alone.
 func TestTheScriptsEndStopsATurnsBeatLeftRunning(t *testing.T) {
 	t.Parallel()
+	for name, argv := range map[string]func(t *testing.T) ([]string, []string){
+		"sh": func(t *testing.T) ([]string, []string) {
+			return []string{prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")}, nil
+		},
+		"busybox": busyboxApplets,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			sh, env := argv(t)
+			p := museScriptHome(t, nil)
+			exited, _ := startedBeat(t, p)
+			cmd := exec.Command(sh[0], append(sh[1:], "-c", holdBeatStop(p))...) //nolint:gosec // the script under test
+			cmd.Env = append(os.Environ(), env...)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Logf("the script's end: %v\n%s", err, out)
+			}
+			if _, err := os.Stat(p.HoldBeat()); !os.IsNotExist(err) {
+				t.Fatalf("the beat's file stands once the script ended it: %v", err)
+			}
+			if err := <-exited; err != nil {
+				t.Errorf("the beat ended %v, want an exit of its own on being told", err)
+			}
+		})
+	}
+}
+
+// busyboxApplets is busybox's sh, and the environment that runs its applets
+// alone for every program a script's end runs: a busybox that does not prefer
+// its applets would run the PATH's.
+func busyboxApplets(t *testing.T) (sh, env []string) {
+	t.Helper()
+	bb := prereqtest.OnPath(t, "busybox", "Alpine's boxes run their scripts under it", "install busybox, as ci.yml does")
+	bin := t.TempDir()
+	for _, applet := range []string{"cat", "grep", "tr", "ps", "kill", "sleep", "rm"} {
+		if err := os.Symlink(bb, filepath.Join(bin, applet)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return []string{bb, "sh"}, []string{"PATH=" + bin}
+}
+
+// startedBeat is a turn's beat in the box p is of, the box's build of the note
+// helper's hook-beat, running beside an engine that holds it, once it has
+// tried once, its file naming it: its exit, once it has one, and each try it
+// makes after that first.
+func startedBeat(t *testing.T, p Paths) (exited <-chan error, tries <-chan struct{}) {
+	t.Helper()
 	build, err := noteHelperBinary(linuxBuild(runtime.GOARCH))
 	if err != nil {
 		t.Fatal(err)
@@ -37,7 +88,6 @@ func TestTheScriptsEndStopsATurnsBeatLeftRunning(t *testing.T) {
 		_, _ = io.WriteString(w, `{"do":"hold","wait_seconds":1}`)
 	}))
 	t.Cleanup(srv.Close)
-	p := museScriptHome(t, nil)
 	if err := os.WriteFile(p.HoldURL(), []byte(srv.URL), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -46,18 +96,12 @@ func TestTheScriptsEndStopsATurnsBeatLeftRunning(t *testing.T) {
 	if err := beat.Start(); err != nil {
 		t.Fatal(err)
 	}
-	exited := make(chan error, 1)
-	go func() { exited <- beat.Wait() }()
+	done := make(chan error, 1)
+	go func() { done <- beat.Wait() }()
 	t.Cleanup(func() { _ = beat.Process.Kill() })
 	if err := os.WriteFile(p.HoldBeat(), []byte(strconv.Itoa(beat.Process.Pid)+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	<-beats
-	runSh(t, holdBeatStop(p))
-	if _, err := os.Stat(p.HoldBeat()); !os.IsNotExist(err) {
-		t.Fatalf("the beat's file stands once the script ended it: %v", err)
-	}
-	if err := <-exited; err != nil {
-		t.Errorf("the beat ended %v, want an exit of its own on being told", err)
-	}
+	return done, beats
 }
