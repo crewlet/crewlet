@@ -43,18 +43,18 @@ index($0, "\"attachment\":{\"type\":\"relevant_memories\"") { if (picks != "") p
   else st = "out"
   print ts " " st }`
 
-// claudeMemorySelected defines what reads a run's memory selector's traces off
-// its session's records (s): cmtrace; cmlook, which notes the run's own
-// ([Paths.claudeMemorySeen]) from the whole lines a record gained since its last
-// look (none where its file and size held), from its start where it shrank or
-// another file took its name, and whole past [countHeld]; cmat, the index's
-// directory as the stream's init line names it; cmmain, the watcher's look
-// ([claudeMemoryWatch]); and cmselected, which stops the watcher, reads every
-// record whole, the time bounding it, and says whether the selector ran: a file
-// picked, or an index that held notes beside a topic file as the run began (cm)
-// left out at its end. So only a trim drops a trace, within a poll. Needless
-// where a setting turns memory off with such an index; it misses topic files with
-// no index, or an empty one, or one kept where cm was not judged.
+// claudeMemorySelected defines what reads a run's memory selector's traces off its
+// session's records (s): cmtrace; cmlook, which notes the run's own
+// ([Paths.claudeMemorySeen]) from the whole lines a record gained since its last look
+// (none where its file and size held), from its start where it shrank or another file
+// took its name, whole past [countHeld]; cmat, which makes cm unknown where the
+// stream's init line names another directory than cm was judged in (cmdir, then that
+// one, so it judges once); cmmain, the watcher's look ([claudeMemoryWatch]); and
+// cmselected, which stops the watcher, reads every record whole, the time bounding
+// it, and says if the selector ran: a file picked, or an index holding notes beside a
+// topic file as the run began (cm) left out at its end. Only a trim drops a trace,
+// within a poll. Needless where a setting turns memory off with such an index; it
+// misses topic files with no index, or an empty one.
 func claudeMemorySelected(paths Paths) string {
 	q := shellword.Quote
 	main := claudeSessionFile(paths)

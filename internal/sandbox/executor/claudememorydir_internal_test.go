@@ -373,49 +373,57 @@ func TestAClaudeMemoryMovedBetweenLaunchesIsEmptiedWhereItWas(t *testing.T) {
 }
 
 // A CLAUDE CODE TAKE HOLDS ITS PLACE TO WHERE THE HARNESS SAID IT KEPT ITS
-// MEMORY, its stream's init line: elsewhere, the scope is left out, the stored
-// copy standing (placed elsewhere under the home, outside the home beyond it),
-// and a second take of the box leaves it out again: a directory no launch
-// restored holds no base, so a take there would bring back what a person
-// deleted and overwrite what another box saved since. A line naming no memory
-// (memory off) names nothing; no line names the scope unchecked and takes it
-// where the launch placed it.
+// MEMORY, its stream's init line as Claude Code prints it (absolute, a slash
+// at its end; `~/` too): elsewhere, the scope is left out, the stored copy
+// standing (placed elsewhere under the home, outside the home beyond it), and
+// so again after a relaunch: a directory no launch restored holds no base, so
+// a take there would bring back what a person deleted and overwrite what
+// another box saved since. A line naming no memory (memory off) names nothing;
+// no line names the scope unchecked and takes it where the launch placed it.
 //
-// Mutations, each red: skip the check; take a moved scope; name an unchecked
-// take nothing.
+// Mutations, each red: skip the check; compare the printed form uncleaned;
+// take a moved scope; name an unchecked take nothing.
 func TestAClaudeTakeHoldsItsPlaceToWhereTheHarnessSaidItKeptIt(t *testing.T) {
 	t.Parallel()
 	mem := &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{{Path: cm + "a.md", Content: "a\n"},
 		{Path: cm + "b.md", Content: "b\n"}}}
 	init := func(auto string) string { return claudeInitLine + `"memory_paths":{"auto":"` + auto + `"}}` + "\n" }
 	for _, c := range []struct {
-		name, stream string
-		left         executorkeep.LeftOutReason
-		changes      []string // each change's path, and "-" before a removal's
+		name    string
+		stream  func(home string) string
+		left    executorkeep.LeftOutReason
+		changes []string // each change's path, and "-" before a removal's
 	}{
-		{name: "moved under the home", stream: init("~/moved/"), left: executorkeep.LeftPlacedElsewhere},
-		{name: "moved outside the home", stream: init("/srv/memory/"), left: executorkeep.LeftOutsideHome},
-		{name: "where the launch placed it", stream: init("~/.claude/projects/crewlet/memory/"),
+		{name: "moved under the home", stream: func(h string) string { return init(h + "/moved/") },
+			left: executorkeep.LeftPlacedElsewhere},
+		{name: "moved outside the home", stream: func(string) string { return init("/srv/memory/") },
+			left: executorkeep.LeftOutsideHome},
+		{name: "where the launch placed it",
+			stream:  func(h string) string { return init(h + "/.claude/projects/crewlet/memory/") },
 			changes: []string{"-" + cm + "b.md"}},
-		{name: "memory off", stream: claudeInitLine + `"cwd":"/w"}` + "\n", changes: []string{"-" + cm + "b.md"}},
-		{name: "no init line", stream: `{"type":"assistant"}` + "\n", left: executorkeep.LeftPlaceUnchecked,
+		{name: "where the launch placed it, from the home",
+			stream:  func(string) string { return init("~/.claude/projects/crewlet/memory/") },
 			changes: []string{"-" + cm + "b.md"}},
+		{name: "memory off", stream: func(string) string { return claudeInitLine + `"cwd":"/w"}` + "\n" },
+			changes: []string{"-" + cm + "b.md"}},
+		{name: "no init line", stream: func(string) string { return `{"type":"assistant"}` + "\n" },
+			left: executorkeep.LeftPlaceUnchecked, changes: []string{"-" + cm + "b.md"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			r, box, dir := memoryBox(t)
 			paths := PathsFor(box)
-			launchClaudeMemory(t, r, box, mem)
-			if err := os.Remove(filepath.Join(dir, "b.md")); err != nil {
-				t.Fatal(err)
-			}
-			put(t, paths.Home, "moved/a.md", "a, as another box had it\n")
-			put(t, paths.Home, "moved/b.md", "b, which a person deleted\n")
-			put(t, paths.Home, "moved/n.md", "new\n")
-			if err := box.WriteFile(t.Context(), paths.Stream(), []byte(c.stream)); err != nil {
-				t.Fatal(err)
-			}
-			for _, round := range []string{"first", "second"} {
+			for _, round := range []string{"first", "relaunched"} {
+				launchClaudeMemory(t, r, box, mem)
+				if err := os.Remove(filepath.Join(dir, "b.md")); err != nil {
+					t.Fatal(err)
+				}
+				put(t, paths.Home, "moved/a.md", "a, as another box had it\n")
+				put(t, paths.Home, "moved/b.md", "b, which a person deleted\n")
+				put(t, paths.Home, "moved/n.md", "new\n")
+				if err := box.WriteFile(t.Context(), paths.Stream(), []byte(c.stream(paths.Home))); err != nil {
+					t.Fatal(err)
+				}
 				take, err := r.TakeMemory(t.Context(), box, nil)
 				if err != nil {
 					t.Fatal(err)
@@ -435,6 +443,37 @@ func TestAClaudeTakeHoldsItsPlaceToWhereTheHarnessSaidItKeptIt(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A CLAUDE CODE MEMORY ITS HARNESS KEPT INSIDE ANOTHER CARRIED SCOPE IS CARRIED
+// BY NEITHER: the auto memory, said kept in the home's agent memory, would
+// otherwise be taken as that scope's files under its name. Both are named
+// holding harness files. Mutation, red: skip the overlap check, and the agent
+// memory takes the auto memory's file.
+func TestAClaudeMemoryKeptInsideAnotherScopeIsCarriedByNeither(t *testing.T) {
+	t.Parallel()
+	r, box, _ := memoryBox(t)
+	paths := PathsFor(box)
+	launchClaudeMemory(t, r, box, &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{
+		{Path: cm + "a.md", Content: "a\n"}, {Path: claudeUserAgentStored + "/r/MEMORY.md", Content: "r\n"}}})
+	put(t, paths.Home, ".claude/agent-memory/auto/x.md", "the auto memory's\n")
+	stream := claudeInitLine + `"memory_paths":{"auto":"` + paths.Home + `/.claude/agent-memory/auto/"}}` + "\n"
+	if err := box.WriteFile(t.Context(), paths.Stream(), []byte(stream)); err != nil {
+		t.Fatal(err)
+	}
+	take, err := r.TakeMemory(t.Context(), box, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ch := range take.Changes {
+		t.Errorf("the take carried %s", ch.Path)
+	}
+	left := leftByPath(take)
+	for _, scope := range []string{claudeAutoMemoryStored, claudeUserAgentStored} {
+		if left[scope] != executorkeep.LeftHoldsHarnessFiles {
+			t.Errorf("%s is left out %q; want %q", scope, left[scope], executorkeep.LeftHoldsHarnessFiles)
+		}
 	}
 }
 

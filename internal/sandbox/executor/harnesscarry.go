@@ -1383,8 +1383,29 @@ func (row memoryStore) heldToStated(ctx context.Context, box sandbox.Sandbox, pa
 		if why := sc.refuses(rel); why != "" {
 			left[sc.Dir] = why
 		}
+		row.overlapping(rel, sc.Dir, places, left)
 	}
 	return nil
+}
+
+// overlapping names the stated scope at dir [executorkeep.LeftHoldsHarnessFiles]
+// where another scope's directory holds or lies in rel, where the harness said
+// it kept it, as [memoryStore.settle] names two scopes a launch placed over one
+// directory, and leaves a placed other out with it: it would take the stated
+// scope's files under its own name.
+func (row memoryStore) overlapping(rel, dir string, places map[string]string,
+	left map[string]executorkeep.LeftOutReason) {
+	for _, o := range row.Scopes {
+		d, placed := o.inBox(places)
+		if o.Dir == dir || (o.placed() && !placed) || (!within(rel, d) && !within(d, rel)) {
+			continue
+		}
+		left[dir] = executorkeep.LeftHoldsHarnessFiles
+		if o.placed() {
+			delete(places, o.Dir)
+			left[o.Dir] = executorkeep.LeftHoldsHarnessFiles
+		}
+	}
 }
 
 // streamShows reports whether the run's stream at stream holds any of marks.

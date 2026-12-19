@@ -1011,6 +1011,8 @@ func TestAClaudeRunWhoseMemorySelectorRanIsMarked(t *testing.T) {
 			topic: true, run: lines(asked), want: true},
 		"the index loaded where the harness said, not where the launch named": {moved: true, said: "default",
 			index: true, topic: true, run: lines(in(now), asked)},
+		"the index left out where the harness said, not where the launch named": {moved: true, said: "default",
+			index: true, topic: true, run: lines(asked)},
 	}
 	for _, sh := range selectorShells(t) {
 		t.Run(sh.name, func(t *testing.T) {

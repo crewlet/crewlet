@@ -45,6 +45,7 @@
   - `internal/sandbox/executor.TestAClaudeMemoryMovedBetweenLaunchesIsEmptiedWhereItWas`
   - `internal/sandbox/executor.TestAClaudeTakeHoldsItsPlaceToWhereTheHarnessSaidItKeptIt`
   - `internal/sandbox/executor.TestEveryDirectoryHoldingAClaudeHarnessFileIsRefused`
+  - `internal/sandbox/executor.TestAClaudeMemoryKeptInsideAnotherScopeIsCarriedByNeither`
 - **Tag-status:** unreleased
 
 ## The decision
