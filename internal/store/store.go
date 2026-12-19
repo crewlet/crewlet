@@ -473,6 +473,10 @@ type DB struct {
 	// appending on another goroutine.
 	eventSeats atomic.Pointer[SeatResolver]
 
+	// eventsRecorded is told each write of the event log once its rows can be
+	// read — see [DB.SetEventsRecorded]. Atomic for eventSeats' reason.
+	eventsRecorded atomic.Pointer[RecordedFunc]
+
 	// busy is this handle's configured busy timeout, kept so the retry
 	// budget can anchor its pause to it — see [lockRetryBeat]. A number
 	// derived from a setting has to travel with the handle the setting was

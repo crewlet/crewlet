@@ -686,11 +686,15 @@ type Change struct {
 	Tokens    bool
 	Events    bool
 	Budget    bool
+	// Recorded is a data node's word that it wrote a row a screen asks for
+	// again (event_recorded): pushed to the feed's readers as it came, and
+	// kept nowhere, the row it names being the record.
+	Recorded bool
 }
 
 // Moved reports whether anything changed at all.
 func (c Change) Moved() bool {
-	return len(c.Agents) > 0 || c.Executors || c.Tokens || c.Events || c.Budget
+	return len(c.Agents) > 0 || c.Executors || c.Tokens || c.Events || c.Budget || c.Recorded
 }
 
 func (c *Change) agentMoved(agentID string) {

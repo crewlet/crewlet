@@ -320,6 +320,27 @@ test("a long list's Show more says what it expands and whether it has", async ()
   expect(within(list!).getAllByRole("listitem")).toHaveLength(7);
 });
 
+// ONE MORE ROW IS DRAWN, NEVER FOLDED: a button the size of the row it hides
+// saves the reader nothing and costs them a press.
+//
+// Mutation: fold whatever is past the first rows.
+test("a list one row past its glance draws every row", async () => {
+  const four = Array.from({ length: 4 }, (_, i) => ({
+    handle: `seat-${i}`,
+    via: "get_page",
+    count: 1,
+    last_at: "2026-09-24T16:00:00Z",
+  }));
+  mount(<PageView id={ID} />, {
+    page: detail(),
+    page_reads: reads({ readers: four, readers_total: 4 }),
+  });
+  await settle();
+  const readers = region("Read by agents");
+  expect(within(readers).queryByRole("button", { name: /^Show/ })).toBeNull();
+  expect(within(readers).getAllByRole("listitem")).toHaveLength(4);
+});
+
 // A SERVER WITHOUT THE USAGE DOMAIN DOES NOT SAY "NOBODY READ IT".
 test("a node that cannot say who read the page draws no readers card", async () => {
   mount(<PageView id={ID} />, {

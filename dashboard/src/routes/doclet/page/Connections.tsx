@@ -14,10 +14,11 @@
  * read it" and "this node cannot say" send a curator in opposite directions.
  */
 
-import { useId, useMemo, useState, type ReactNode } from "react";
-import { Button, Card, CardGrid, HeadingLevelProvider } from "@crewlethq/ui";
+import { useId, useMemo, type ReactNode } from "react";
+import { Card, CardGrid, HeadingLevelProvider } from "@crewlethq/ui";
 import { FileTextGlyph, FolderGlyph } from "@crewlethq/icons/glyphs";
 import { href } from "~/app/router.tsx";
+import { useShown } from "~/components/useShown.tsx";
 import { StatusMark } from "~/components/work.tsx";
 import type { QueryErrorCode } from "~/contract/errors.ts";
 import type {
@@ -36,31 +37,6 @@ import { Face, pagePath, type Who } from "../parts.tsx";
 
 /** How many rows a connection draws before "Show more": a glance, the rest a press away. */
 const CONNECTION_ROWS = 3;
-
-/** The first rows of a list, and the button that shows the rest. */
-function useShown<T>(rows: T[], first: number): { rows: T[]; more: ReactNode; listID: string } {
-  const [all, setAll] = useState(false);
-  // THE LIST THE BUTTON GROWS, named, and whether it has: a reader hears
-  // "expanded" and which list, not only a count.
-  const listID = useId();
-  const hidden = rows.length - first;
-  return {
-    listID,
-    rows: all ? rows : rows.slice(0, first),
-    more:
-      hidden > 0 ? (
-        <Button
-          size="small"
-          variant="ghost"
-          aria-expanded={all}
-          aria-controls={listID}
-          onClick={() => setAll(!all)}
-        >
-          {all ? "Show fewer" : `Show ${hidden} more`}
-        </Button>
-      ) : null,
-  };
-}
 
 /** One connection: a card named by its heading, with a count or a window beside it. */
 function Connection({

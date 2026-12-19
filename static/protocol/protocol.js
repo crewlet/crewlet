@@ -518,6 +518,7 @@ function emptyState() {
 		authRejected: false,
 		accessRefused: null,
 		inboxMoves: {},
+		recorded: null,
 		chat: {
 			rooms: {},
 			frames: 0,
@@ -1034,6 +1035,11 @@ var Store = class {
 	}
 	applyEvent(ev) {
 		if (!ev || !ev.id) return;
+		if (ev.type === "event_recorded") {
+			this.state.recorded = ev;
+			this.emit("recorded");
+			return;
+		}
 		if (ev.category && !this.state.events.some((e) => e.id === ev.id)) {
 			this.state.events = [ev, ...this.state.events].slice(0, 400);
 			this.emit("events");

@@ -72,6 +72,8 @@ func catalogue() []events.Payload {
 		RawWebhook{}, InboundDelivery{},
 		// custody.go
 		CustodyBatch{},
+		// recorded.go
+		EventRecorded{},
 		// auth.go
 		IAMSessionStarted{}, IAMSessionEnded{},
 		IAMLoginFailures{}, IAMStepUpCompleted{}, IAMCredentialMinted{},
@@ -141,6 +143,7 @@ var wireTypes = []string{
 	"config_revision_activated",
 	"config_revision_applied",
 	"custody_batch",
+	"event_recorded",
 	"external_notification",
 	"iam_credential_minted",
 	"iam_credential_revoked",
@@ -393,6 +396,7 @@ var wireTags = map[string][]string{
 	"assistant_turn_completed":      {"actor", "actor_kind", "assistant_turn_id", "conversation_id", "duration_ms", "error_code", "failed", "fleet", "fleet_reason", "model", "operator_id", "outside_unlinked", "plan_missed", "prompt_version", "provider_key", "share_at_pick", "state", "steps", "strategy"},
 	"auxiliary_spend":               {"actor_role", "actor_seat", "agent_handle", "agent_id", "cache_read_tokens", "cache_write_tokens", "calls", "duration_ms", "ended_at", "failed_calls", "input_tokens", "model", "output_tokens", "provider_key", "purpose", "role", "spend_days", "stage", "started_at", "total_tokens", "turn_id", "work_key"},
 	"custody_batch":                 {"events"},
+	"event_recorded":                {"record_id", "record_type", "turn_id"},
 	"llm_unavailable":               {"agent_id", "attempt_count", "last_error", "last_error_kind", "provider_chain", "role", "turn_id", "work_key"},
 	"llm_fleet_moved":               {"agent_id", "fleet", "from", "job", "role", "subject", "to", "turn_id", "why", "work"},
 	"llm_fleet_full":                {"first_room_at", "first_room_member", "fleet", "waiting"},
