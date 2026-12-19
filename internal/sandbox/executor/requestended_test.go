@@ -771,10 +771,12 @@ func claudeSelectorRun(t *testing.T, release string, before, written func(p exec
 // A LOOK AT A CLAUDE CODE RECORD WHOSE FILE AND SIZE ARE UNCHANGED READS
 // NOTHING OF IT: the watcher looks at the session's record every second, and a
 // look that re-read it would cost a box's CPU for nothing (claudeMemorySelected).
-// A record that grew is read again.
+// A record that grew is read again, and a launch on a fresh session, its record
+// not yet written, writes nothing to the script's errors.
 //
 // Mutation: drop the early return and the unchanged look runs a reader; key it
-// on the file alone and the grown one reads nothing.
+// on the file alone and the grown one reads nothing; open the record before its
+// error stream is sent away and the fresh launch writes one.
 func TestALookAtAnUnchangedClaudeRecordReadsNothing(t *testing.T) {
 	t.Parallel()
 	p := executor.Paths{Home: t.TempDir()}
@@ -808,6 +810,9 @@ func TestALookAtAnUnchangedClaudeRecordReadsNothing(t *testing.T) {
 	out, err := cmd.Output()
 	if err != nil {
 		t.Fatalf("the script failed: %v\n%s", err, stderr.String())
+	}
+	if stderr.Len() > 0 {
+		t.Errorf("the script wrote errors:\n%s", stderr.String())
 	}
 	got := map[string]string{}
 	for l := range strings.Lines(string(out)) {

@@ -83,7 +83,7 @@ cmmain() { mkdir -p ` + looks + ` && cmlook ` + main + ` ` + looks + `/main -e `
 cmscan() { cmmain || return 0
 find ` + agents + ` -name '*.jsonl' -type f 2> /dev/null | while IFS= read -r cf; do
   cmlook "$cf" ` + looks + `/"a-${cf##*/}" -e ` + picks + `; done; }
-cmwrote() { ls -i ` + main + ` 2> /dev/null; wc -c < ` + main + ` 2> /dev/null; }
+cmwrote() { ls -i ` + main + ` 2> /dev/null; wc -c 2> /dev/null < ` + main + `; }
 cmselected() { [ -z "${cmw-}" ] || { kill "$cmw" 2> /dev/null; cmw=; }
 cmscan; ! grep -q '^pick$' ` + seen + ` || return 0
 [ -n "${cm-}" ] && [ "$(cmwrote)" != "$cw" ] || return 1
@@ -116,9 +116,10 @@ cm=; if at ` + floorArgs(claudeSelectorFloor) + `; then [ ! -s ` + q(paths.claud
 // written within a poll of it. Only from [claudeLocalGCFloor] on, where a run's
 // transcript is trimmed, and only that record: the trim rewrites the session's
 // file alone, never a subagent's (read in 2.1.304, 2.1.310, 2.1.322 and
-// 2.1.330), whose whole lines the end's scan reads.
+// 2.1.330), whose whole lines the end's scan reads. Its output goes nowhere, so
+// a sleep it leaves behind holds none of the script's.
 func claudeMemoryWatch() string {
 	return `cmw=; if at ` + floorArgs(claudeLocalGCFloor) + `; then ( while kill -0 $$ 2> /dev/null; do cmmain; sleep ` +
-		spawnedRecordsPoll + `; done ) & cmw=$!; fi
+		spawnedRecordsPoll + `; done ) > /dev/null 2>&1 & cmw=$!; fi
 `
 }

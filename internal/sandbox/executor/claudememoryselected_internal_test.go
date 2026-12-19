@@ -38,18 +38,19 @@ func TestAClaudeRunsSelectorWatcherStartsBeforeItsHarnessAndStopsAtItsEnd(t *tes
 }
 
 // A CLAUDE CODE RUN STARTS ITS SELECTOR WATCHER ONLY FROM [claudeLocalGCFloor]
-// ON, ON THE SESSION'S OWN RECORD: only a trim drops a trace before the run's
-// end reads it, and an older release's transcript is never trimmed, nor ever a
-// subagent's.
+// ON, ON THE SESSION'S OWN RECORD, AND WRITING NOTHING OUT: only a trim drops a
+// trace before the run's end reads it, an older release's transcript is never
+// trimmed, nor ever a subagent's, and a watcher's leftover sleep would hold the
+// script's output open past its kill.
 //
-// Mutation: start the watcher whatever the release, or never, or scan every
-// record, and a row goes red.
+// Mutation: start the watcher whatever the release, or never, scan every
+// record, or keep its output, and a row goes red.
 func TestAClaudeRunWatchesItsSelectorOnlyWhereItsTranscriptIsTrimmed(t *testing.T) {
 	t.Parallel()
 	for release, want := range map[string]string{"2.1.303": "", claudeLocalGCFloor: "main", "2.1.330": "main"} {
 		looked := filepath.Join(t.TempDir(), "looked")
 		script := `claude() { echo '` + release + ` (Claude Code)'; }
-` + claudeRelease + `cmmain() { echo main > ` + shellword.Quote(looked) + `; exit; }
+` + claudeRelease + `cmmain() { echo main > ` + shellword.Quote(looked) + `; echo out; echo err >&2; exit; }
 cmscan() { echo all > ` + shellword.Quote(looked) + `; exit; }
 ` + claudeMemoryWatch() + `[ -z "$cmw" ] || wait "$cmw"; cat ` + shellword.Quote(looked) + ` 2> /dev/null; :
 `
