@@ -162,13 +162,15 @@ func (s *CoordStore) TakeHeldAnswer(ctx context.Context, turnID, launch string, 
 
 // WithdrawQuestion clears what job launch asked that its ending withdrew. See
 // the contract on [PendingStore].
-func (s *CoordStore) WithdrawQuestion(ctx context.Context, turnID, launch string, fence Fence) (bool, error) {
+func (s *CoordStore) WithdrawQuestion(ctx context.Context, turnID, launch string, fence Fence,
+	atDeadline bool,
+) (bool, error) {
 	_, won, err := s.mutate(ctx, turnID, func(run *PendingRun) bool {
 		if run.Status != StatusResumed || run.LaunchID != launch || superseded(*run, fence) ||
 			!run.asksAnything() {
 			return false
 		}
-		run.withdrawQuestion()
+		run.withdrawQuestion(atDeadline)
 		return true
 	})
 	return won, err
@@ -179,39 +181,52 @@ func (r PendingRun) asksAnything() bool {
 	return r.asked() || r.HeldCall != nil || r.WaitsFor != nil || len(r.ParkedCalls) > 0
 }
 
-// withdrawQuestion clears what the run asks ([withoutQuestion]) and the put of
-// a question it asked while held.
-func (r *PendingRun) withdrawQuestion() {
-	*r = withoutQuestion(*r)
-	if h := r.JobHold(); h.putClaimed() {
-		h.Put, h.PutAt = false, coord.Stored[coord.InRuns]{}
+// withdrawQuestion clears what the run asks ([withoutQuestion]), marking its
+// question withdrawn ([RunHold.Withdrawn]) and, atDeadline, its job ended at its
+// turn's deadline.
+func (r *PendingRun) withdrawQuestion(atDeadline bool) {
+	if r.Question != "" {
+		h := r.JobHold()
+		h.Launch, h.Withdrawn = r.LaunchID, r.Question
 		r.Hold = &h
 	}
+	*r = withoutQuestion(*r)
+	r.Launch.EndedAtDeadline = r.Launch.EndedAtDeadline || atDeadline
 }
 
 // withdrawAsked records, under run's collecting claim, that the engine's ending
-// withdrew what its job asked ([keepsQuestion]), on the row and on run. A
-// question put to a person while held and never answered is announced withdrawn
-// first ([types.AnswerWithdrawn]), under an identity every retry repeats, so a
-// collection retried after a write that did not land says it once. A claim
-// that no longer stands is the error: the completion is retried.
-func (c *Coordinator) withdrawAsked(ctx context.Context, run PendingRun) (PendingRun, error) {
-	if !run.asksAnything() {
+// (end) withdrew what its job asked ([keepsQuestion]), on the row and on run.
+// DECIDED FIRST, then announced: a question put to a person while held and
+// never answered is announced withdrawn ([types.AnswerWithdrawn]) by every
+// collection that finds it marked, under one identity ([withdrawnRecord]), so a
+// collection retried after a publish that failed says it once, and none says it
+// of a question a write never withdrew. A claim that no longer stands, and a
+// publish that failed ([errAnnounceUnsent]), are the error: the completion is
+// retried.
+func (c *Coordinator) withdrawAsked(ctx context.Context, run PendingRun, end engineEnd) (PendingRun, error) {
+	if run.asksAnything() {
+		atDeadline := end == endDeadline
+		won, err := c.pending.WithdrawQuestion(ctx, run.TurnID, run.LaunchID, fenceOf(run), atDeadline)
+		switch {
+		case err != nil:
+			return run, fmt.Errorf("sandbox: withdrawing what run %s asked as it ended: %w", run.TurnID,
+				storeSilent(ctx, err))
+		case !won:
+			return run, fmt.Errorf("sandbox: withdrawing what run %s asked as it ended: the claim collecting "+
+				"it no longer holds the run", run.TurnID)
+		}
+		run.withdrawQuestion(atDeadline)
+	}
+	h := run.JobHold()
+	if h.Withdrawn == "" || !h.putClaimed() || h.Answered {
 		return run, nil
 	}
-	if h := run.JobHold(); h.putClaimed() && !h.Answered {
-		c.announceAnsweredAs(ctx, run, "", types.AnswerWithdrawn, answerer{}, withdrawnRecord(run))
+	asked := run
+	asked.Question = h.Withdrawn
+	if err := c.publishAnswered(ctx, asked, "", types.AnswerWithdrawn, answerer{}, withdrawnRecord(run)); err != nil {
+		return run, fmt.Errorf("sandbox: telling the person run %s's question is withdrawn as it ended: %w: %w",
+			run.TurnID, errAnnounceUnsent, err)
 	}
-	won, err := c.pending.WithdrawQuestion(ctx, run.TurnID, run.LaunchID, fenceOf(run))
-	switch {
-	case err != nil:
-		return run, fmt.Errorf("sandbox: withdrawing what run %s asked as it ended: %w", run.TurnID,
-			storeSilent(ctx, err))
-	case !won:
-		return run, fmt.Errorf("sandbox: withdrawing what run %s asked as it ended: the claim collecting "+
-			"it no longer holds the run", run.TurnID)
-	}
-	run.withdrawQuestion()
 	return run, nil
 }
 

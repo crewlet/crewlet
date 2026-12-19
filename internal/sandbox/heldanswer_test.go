@@ -327,7 +327,7 @@ func TestAReplyBeforeAHeldRunParksIsItsAnswer(t *testing.T) {
 // Mutations: drop a put question at every engine ending; park one at the cap or
 // the deadline; drop one an unexplained end ended, or read that end as the
 // deadline's before it passed; keep only a put marked; leave the withdrawal out
-// of the report; announce it again, or afresh, at the park.
+// of the report or the mark off the row; announce it again, or afresh, at the park.
 func TestAQuestionPutWhileHeldOutlivesAnEndingThatCanParkIt(t *testing.T) {
 	t.Parallel()
 	past := func(r *PendingRun) {
@@ -423,9 +423,11 @@ func TestAQuestionPutWhileHeldOutlivesAnEndingThatCanParkIt(t *testing.T) {
 			// reads it, and one still asking reads the withdrawn job as answered.
 			if got := stored.Load(); got == nil {
 				t.Error("the resumed turn never read its row")
-			} else if got.Question != "" || got.JobHold().putClaimed() || got.QuestionWaits() {
-				t.Errorf("the row kept question %q, put %+v; want it cleared by the collection that withdrew it",
-					got.Question, got.JobHold())
+			} else if got.Question != "" || got.QuestionWaits() || got.JobHold().Withdrawn != "which branch?" ||
+				got.Launch.EndedAtDeadline != (c.edit != nil) {
+				t.Errorf("the row kept question %q, hold %+v, deadline end %v; want it cleared and marked "+
+					"withdrawn by the collection that withdrew it, a deadline's end with it",
+					got.Question, got.JobHold(), got.Launch.EndedAtDeadline)
 			}
 			want := withdrawnRecord(put)
 			if gone := rig.withdrawals(); len(gone) != 1 || gone[0].ID != want.id || !gone[0].Timestamp.Equal(want.at) {
@@ -609,3 +611,88 @@ func TestASecondHeldQuestionIsPutUnderItsOwnID(t *testing.T) {
 		t.Errorf("announced held questions %v, want two under ids of their own", ids)
 	}
 }
+
+// A WITHDRAWAL IS DECIDED ON THE ROW, THEN ANNOUNCED: a collection whose
+// announcement the queue did not take hands its claim back, and the next,
+// finding the question marked withdrawn, announces it once under the same
+// identity and names it in the run's report; one whose write did not land
+// announces nothing, so nobody is told a question still waiting is withdrawn.
+//
+// Mutations: announce before the write; drop a failed publish; leave the retry
+// nothing to announce, or to name, once the mark is down.
+func TestAWithdrawalIsAnnouncedOnceItIsDecided(t *testing.T) {
+	t.Parallel()
+	for _, failing := range []string{"the publish", "the write"} {
+		t.Run(failing, func(t *testing.T) {
+			t.Parallel()
+			rig := heldAsking(t)
+			launch := rig.get("t1").LaunchID
+			if err := rig.coordinator.PutHeld(t.Context(), "t1", launch); err != nil {
+				t.Fatalf("PutHeld: %v", err)
+			}
+			put := rig.get("t1")
+			if ok, err := rig.pending.MarkEndedAtTurnCap(t.Context(), "t1", launch); err != nil || !ok {
+				t.Fatalf("MarkEndedAtTurnCap = %v, %v", ok, err)
+			}
+			rig.runner.PollFunc = nil
+			rig.runner.Finish(Result{Text: "halfway through"})
+			store := &refusingStore{inner: rig.coordinator.pending}
+			rig.coordinator.pending = store
+			if failing == "the publish" {
+				rig.failPublishes(errors.New("the stream did not answer"))
+			} else {
+				store.refuse = []string{"WithdrawQuestion"}
+			}
+			payload, ev := rig.completion("t1")
+			if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err != nil {
+				t.Logf("OnCompleted: %v", err)
+			}
+			row := rig.get("t1")
+			if gone := rig.withdrawals(); len(gone) != 0 || row.Status != StatusRunning ||
+				row.Launch.CollectFailures != 0 || (row.JobHold().Withdrawn != "") != (failing == "the publish") {
+				t.Fatalf("announced %d withdrawals, the run %q with hold %+v after %d counted failures; want none "+
+					"out, the claim handed back uncounted, and the question marked withdrawn only where the "+
+					"write landed", len(gone), row.Status, row.JobHold(), row.Launch.CollectFailures)
+			}
+			rig.failPublishes(nil)
+			store.mu.Lock()
+			store.refuse = nil
+			store.mu.Unlock()
+			if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err != nil {
+				t.Fatalf("OnCompleted again: %v", err)
+			}
+			rig.fireRetries()
+			want := withdrawnRecord(put)
+			if gone := rig.withdrawals(); len(gone) != 1 || gone[0].ID != want.id || !gone[0].Timestamp.Equal(want.at) {
+				t.Errorf("announced %d withdrawals (%v); want one, as %v at %v", len(gone), gone, want.id, want.at)
+			}
+			if calls := rig.resumer.calls(); len(calls) != 1 || !strings.Contains(calls[0].Answer,
+				"It had asked: which branch? (put to a person while the run was held, and withdrawn as it ended)") {
+				t.Errorf("resumed %+v; want the turn back once, the put question said withdrawn", calls)
+			}
+		})
+	}
+}
+
+// A QUESTION MARKED WITHDRAWN IS NEVER KEPT, at whatever end a retried
+// collection reads, and its report still names it withdrawn: the mark is the
+// decision, so no park waits on a question its person was told is withdrawn.
+//
+// Mutation: keep a marked put question at an end that does not spend the turn;
+// name nothing once the row's question is cleared.
+func TestAQuestionMarkedWithdrawnIsNeverKept(t *testing.T) {
+	t.Parallel()
+	at := coord.StoredOn[coord.InRuns](time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	run := PendingRun{TurnID: "t1", LaunchID: "job-1",
+		Hold: &RunHold{Launch: "job-1", AskedAt: at, PutAt: at, Put: true, Withdrawn: "which branch?"}}
+	for _, end := range []engineEnd{endNone, endTurnCap, endHeld, endPastHarness, endUnexplained, endDeadline} {
+		if keepsQuestion(run, end) {
+			t.Errorf("a question marked withdrawn was kept at the end %q", end)
+		}
+		if got, want := askedSaid(run, end), "which branch? (put to a person while the run was held, and "+
+			"withdrawn as it ended)"; got != want {
+			t.Errorf("at the end %q the report names %q, want %q", end, got, want)
+		}
+	}
+}
+

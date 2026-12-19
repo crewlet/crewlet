@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"cmp"
 	"context"
 	"time"
 
@@ -86,20 +87,24 @@ func (e engineEnd) spendsTurn() bool { return e == endTurnCap || e == endDeadlin
 // keepsQuestion reports whether run's job, ended by the engine (end), parks on
 // its question: one it ended to ask, or one put to a person while held (claimed,
 // so its announcement may be out), at every end but one that spent the turn.
-// Any other question parks nothing ([withoutQuestion]); a put one is said
-// withdrawn in the run's report ([askedSaid]) and to the person
-// ([Coordinator.withdrawPut]).
+// Never one a collection withdrew ([RunHold.Withdrawn]), however a retry reads
+// the end. Any other question parks nothing ([Coordinator.withdrawAsked]); a put
+// one is said withdrawn in the run's report ([askedSaid]) and to the person.
 func keepsQuestion(run PendingRun, end engineEnd) bool {
-	return run.Launch.endedToAsk() || run.JobHold().putClaimed() && !end.spendsTurn()
+	h := run.JobHold()
+	return h.Withdrawn == "" && (run.Launch.endedToAsk() || h.putClaimed() && !end.spendsTurn())
 }
 
 // askedSaid is the question run's report names as asked when the engine ended
-// it (end, [cutShort]), saying a question put to a person is withdrawn.
+// it (end, [cutShort]), the row's or the one a collection withdrew, saying a
+// question put to a person is withdrawn.
 func askedSaid(run PendingRun, end engineEnd) string {
-	if run.Question == "" || !run.JobHold().putClaimed() || keepsQuestion(run, end) {
-		return run.Question
+	h := run.JobHold()
+	asked := cmp.Or(run.Question, h.Withdrawn)
+	if asked == "" || !h.putClaimed() || keepsQuestion(run, end) {
+		return asked
 	}
-	return run.Question + " (put to a person while the run was held, and withdrawn as it ended)"
+	return asked + " (put to a person while the run was held, and withdrawn as it ended)"
 }
 
 // closing is the poll's answer for run's job in box, found closing: running

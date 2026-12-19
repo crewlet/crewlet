@@ -864,7 +864,7 @@ func worstRow(t *testing.T) PendingRun {
 		Why: WhyUnchosen, Open: true, Named: workIDs, Unanswered: math.MaxInt,
 		SaidAt: coord.StoredOn[coord.InRuns](worstAt), Ended: WhyUnchosen,
 		PutAt: coord.StoredOn[coord.InRuns](worstAt), Put: true, Answered: true, AnswerSaid: math.MaxInt,
-		AnswerTaken: true}
+		AnswerTaken: true, Withdrawn: markup(decision.MaxQuestion)}
 	for _, id := range workIDs[:MaxShellsNamed] {
 		hold.HeldFor = append(hold.HeldFor, HeldWork{ID: id, Kind: WorkSubagent, Name: markup(MaxShellNameRunes)})
 	}

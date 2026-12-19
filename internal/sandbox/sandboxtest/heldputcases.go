@@ -276,13 +276,14 @@ func testAQuestionInAHeldAnswersTurnIsPutAndAnsweredAfresh(t *testing.T, s sandb
 }
 
 // WHAT A JOB ASKED THAT ITS ENDING WITHDREW IS CLEARED UNDER THE CLAIM THAT
-// COLLECTS IT, and nowhere else: the question, its put and every wait a park
-// would read, so the turn's next job is never taken for one whose question was
-// answered ([sandbox.PendingRun.AnsweredJob]). Never on a row no claim collects,
-// never another job's, never twice.
+// COLLECTS IT, and nowhere else: the question and every wait a park would read,
+// so the turn's next job is never taken for one whose question was answered
+// ([sandbox.PendingRun.AnsweredJob]), in the write that marks it withdrawn with
+// the put's instants kept and records a deadline's end. Never on a row no claim
+// collects, never another job's, never twice.
 //
-// Mutations: clear it on the running row; clear another job's; keep the put;
-// answer true with nothing to clear.
+// Mutations: clear it on the running row; clear another job's; leave the mark,
+// the put's instant or the deadline's end out; answer true with nothing to clear.
 func testAWithdrawnQuestionIsClearedUnderItsCollectionsClaim(t *testing.T, s sandbox.PendingStore) {
 	ctx := t.Context()
 	launch := mustLaunched(t, s, run("t1"))
@@ -298,7 +299,7 @@ func testAWithdrawnQuestionIsClearedUnderItsCollectionsClaim(t *testing.T, s san
 	withdraw := func(job string) bool {
 		t.Helper()
 		row := mustGetIn(ctx, t, s, "t1")
-		ok, err := s.WithdrawQuestion(ctx, "t1", job, sandbox.Fence{Owner: row.Owner, Epoch: row.OwnerEpoch})
+		ok, err := s.WithdrawQuestion(ctx, "t1", job, sandbox.Fence{Owner: row.Owner, Epoch: row.OwnerEpoch}, true)
 		if err != nil {
 			t.Fatalf("WithdrawQuestion: %v", err)
 		}
@@ -315,10 +316,11 @@ func testAWithdrawnQuestionIsClearedUnderItsCollectionsClaim(t *testing.T, s san
 		t.Fatal("the question was not withdrawn under the claim that collects it")
 	}
 	row := mustGet(t, s, "t1")
-	if h := row.JobHold(); row.Question != "" || row.Decision != nil || h.Put || !h.PutAt.IsZero() ||
-		row.QuestionWaits() {
-		t.Errorf("the withdrawal left question %q, decision %v, put %v at %v; want nothing asked",
-			row.Question, row.Decision, h.Put, h.PutAt)
+	if h := row.JobHold(); row.Question != "" || row.Decision != nil || row.QuestionWaits() ||
+		h.Withdrawn != branchAsk().Question || h.PutAt.IsZero() || h.AskedAt.IsZero() || !row.Launch.EndedAtDeadline {
+		t.Errorf("the withdrawal left question %q, decision %v, hold %+v, deadline end %v; want nothing asked, "+
+			"the question marked withdrawn with the put's instants, and the deadline's end recorded",
+			row.Question, row.Decision, h, row.Launch.EndedAtDeadline)
 	}
 	if withdraw(launch) {
 		t.Error("a question was withdrawn twice")

@@ -1479,6 +1479,12 @@ func (c *Coordinator) collectionSlot(ctx context.Context, turnID string) (func()
 // keeps its ending for the retry.
 var errReadUnstarted = errors.New("sandbox: the read of the run's box did not start")
 
+// errAnnounceUnsent is a record a collection owes a person that the queue did
+// not take: a put question withdrawn as its run ended ([Coordinator.withdrawAsked]).
+// Decided on the row before it is published, so the claim goes back uncounted
+// and the retry publishes it again under the same identity.
+var errAnnounceUnsent = errors.New("sandbox: the queue did not take a record owed to a person")
+
 // SeatRuns is what this node knows about one seat's detached runs: whether one
 // HOLDS the seat, and whether one is waiting for a person's answer. How many,
 // against the seat's cap, is [Coordinator.SeatCount].
@@ -1969,12 +1975,12 @@ func (c *Coordinator) collectClaimed(ctx context.Context, run PendingRun) (Pendi
 	if err = c.drainCalls(ctx, run); err != nil {
 		return run, Result{}, false, c.collectFailed(ctx, run, err)
 	}
-	if ended && !keepsQuestion(run, engineEndOf(run, result, ended, c.fleet())) {
+	if end := engineEndOf(run, result, ended, c.fleet()); ended && !keepsQuestion(run, end) {
 		// NO QUESTION, whatever it asked on its way: a run being stopped is not
 		// one a person's answer could continue ([endedAtDeadline]), so it is
 		// collected and resumed like any ending, nothing parked, and its row
 		// cleared of it ([Coordinator.withdrawAsked]).
-		if run, err = c.withdrawAsked(ctx, run); err != nil {
+		if run, err = c.withdrawAsked(ctx, run, end); err != nil {
 			return run, Result{}, false, c.collectFailed(ctx, run, err)
 		}
 	}
@@ -2085,6 +2091,18 @@ func (c *Coordinator) collectFailedAt(ctx context.Context, run PendingRun, cause
 		return fmt.Errorf("sandbox: collecting %s: %w", run.TurnID, cause)
 	}
 	now := verdict.at
+	if errors.Is(cause, errAnnounceUnsent) {
+		log.WarnContext(ctx, "sandbox_collect_unannounced", "turn_id", run.TurnID,
+			"error", cause.Error(),
+			"detail", "the queue did not take a record the collection owes a person; the claim is "+
+				"handed back uncounted and the collection is asked again until it does")
+		if err := c.unclaimAt(ctx, run, collectUnrevertedDetail, failure{}, nil,
+			BudgetWindow{}); err != nil {
+			//nolint:nilerr // As below: the run has been ended and announced.
+			return nil
+		}
+		return fmt.Errorf("sandbox: collecting %s: %w", run.TurnID, cause)
+	}
 	if errors.Is(cause, ErrStoreSilent) {
 		// The coordination store did not answer a step the collection needs
 		// ([ErrStoreSilent]): handed back uncounted and NAK'd. For this node's own
@@ -3686,6 +3704,18 @@ func (c *Coordinator) announceAnswered(ctx context.Context, run PendingRun,
 func (c *Coordinator) announceAnsweredAs(ctx context.Context, run PendingRun,
 	via types.AnswerVia, outcome types.AnswerOutcome, by answerer, as recordIdentity,
 ) {
+	if err := c.publishAnswered(ctx, run, via, outcome, by, as); err != nil {
+		log.WarnContext(ctx, "sandbox_answer_announce_failed",
+			"turn_id", run.TurnID, "via", string(via), "outcome", string(outcome),
+			"error", err.Error())
+	}
+}
+
+// publishAnswered is [Coordinator.announceAnsweredAs] for a caller that owes the
+// record: the publish's error is its to act on.
+func (c *Coordinator) publishAnswered(ctx context.Context, run PendingRun,
+	via types.AnswerVia, outcome types.AnswerOutcome, by answerer, as recordIdentity,
+) error {
 	payload := types.ExecutorAnswered{
 		Agent: run.AgentID, AgentHandle: run.AgentHandle, RoleName: run.Role,
 		TurnID: run.TurnID, WorkKey: run.WorkKey, WorkItem: run.WorkItem,
@@ -3713,11 +3743,7 @@ func (c *Coordinator) announceAnsweredAs(ctx context.Context, run PendingRun,
 		ev.Timestamp = as.at.UTC()
 	}
 	ev.Source = run.Role
-	if err := c.queue.Publish(ctx, topics.Event(payload.EventType()), ev); err != nil {
-		log.WarnContext(ctx, "sandbox_answer_announce_failed",
-			"turn_id", run.TurnID, "via", string(via), "outcome", string(outcome),
-			"error", err.Error())
-	}
+	return c.queue.Publish(ctx, topics.Event(payload.EventType()), ev)
 }
 
 // resumeAndSettle re-enters the parked turn, then settles the box; seen is what

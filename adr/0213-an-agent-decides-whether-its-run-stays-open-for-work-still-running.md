@@ -17,6 +17,7 @@
   - `internal/sandbox.TestAHeldRunsQuestionIsPutOnceAcrossAFailedPublish`
   - `internal/sandbox.TestAHeldRunsAnswerIsResumedOnlyWhereItsAgentNeverHadIt`
   - `internal/sandbox.TestAQuestionPutWhileHeldOutlivesAnEndingThatCanParkIt`
+  - `internal/sandbox.TestAWithdrawalIsAnnouncedOnceItIsDecided`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -61,8 +62,11 @@ record explains parks the run on a question the person already has, even one
 whose put was claimed and never marked, since its announcement may be out. The
 turn cap and the wall-clock deadline leave no turn to act on an answer, so
 there the question is withdrawn: cleared from the record in the collection that
-ends the run, said in the run's report, and announced to the person once, as an
-answer recorded `withdrawn` that closes it.
+ends the run, in the same write that marks it withdrawn and records a deadline's
+end, so a retried collection decides as that one did; said in the run's report;
+and then announced to the person, as an answer recorded `withdrawn` that closes
+it, by every collection that finds the mark until the queue takes it, under one
+identity, so it is one record and never one for a question still waiting.
 
 **A question only the run's end puts ends the hold**: a held call, or a
 person's question no landed report put. A report the engine turns away holds

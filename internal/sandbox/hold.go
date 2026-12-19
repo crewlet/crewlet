@@ -210,6 +210,14 @@ type RunHold struct {
 	AnswerSaid  int                        `json:"answer_said,omitempty"`
 	AnswerTaken bool                       `json:"answer_taken,omitempty"`
 
+	// Withdrawn is the job's question as the engine's end withdrew it, written
+	// with the row's question cleared ([PendingStore.WithdrawQuestion]); empty for
+	// one it did not. The mark that the withdrawal is decided: no later collection
+	// parks on it, and each names it in the run's report and, put, announces it
+	// withdrawn ([Coordinator.withdrawAsked]). AskedAt and PutAt stay for that
+	// announcement's identity ([withdrawnRecord]).
+	Withdrawn string `json:"withdrawn,omitempty"`
+
 	// Ended is why the box was told to end, which it is told again however
 	// often it asks; empty for a job that was not.
 	Ended HoldWhy `json:"ended,omitempty"`

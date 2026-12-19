@@ -73,9 +73,11 @@ const (
 	// holdRowBytes is the figure of the job's hold ([PendingRun.Hold]), moved
 	// out of the room a later build adds keys in: three lists of [MaxHeldWork]
 	// ids, [MaxShellsNamed] pieces of work shown with their names at
-	// [MaxShellNameRunes], and the hold's own fields
+	// [MaxShellNameRunes], a withdrawn question at [decision.MaxQuestion]
+	// ([RunHold.Withdrawn]), and the hold's own fields. 26 KiB for a worst hold
+	// of 25,076 bytes, the headroom the figure kept before the question
 	// (TestTheWholeRowFitsItsBudget weighs them).
-	holdRowBytes = 24 << 10
+	holdRowBytes = 26 << 10
 
 	// memoryRowBytes is the figure of the turn's harness memory fields
 	// ([PendingRun.MemoryAuthors], [PendingRun.MemoryLeftOut],
@@ -291,8 +293,8 @@ const (
 // stated before them was read by nothing, and stayed what it was while the row
 // grew.
 const (
-	measuredOtherFields = 2_477_662
-	measuredSpare       = 347_938
+	measuredOtherFields = 2_479_477
+	measuredSpare       = 348_171
 )
 
 // The per-call bounds of the bridged call log. See [MaxBridgeCallBytes].
