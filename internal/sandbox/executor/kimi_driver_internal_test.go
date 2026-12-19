@@ -109,8 +109,16 @@ type kimiProbe struct {
 	// the run starts.
 	grows   []map[string]string
 	records map[string]string
-	// onPrompt runs with each prompt's id before it is answered.
-	onPrompt func(id string)
+	// hold is the settings' hold, nil for a run that asks nothing; onPrompt and
+	// onCancel run with each prompt's id and each `:cancel`'s body before it is
+	// answered; holds is each note of the engine's posted, its id then its
+	// text, and with blockHolds the main agent's turns hold each as a turn a
+	// hook blocked.
+	hold       map[string]any
+	onPrompt   func(id string)
+	onCancel   func(body string)
+	holds      []string
+	blockHolds bool
 }
 
 // kimiGone in a grow has the named agent's record go, or every one for "".
@@ -215,6 +223,12 @@ func (p *kimiProbe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					"steps": []any{}, "items": []map[string]any{{"type": "user_message", "item_id": id, "text": text}}})
 			}
 		}
+		for _, h := range p.holds {
+			if id, text, _ := strings.Cut(h, " "); p.blockHolds {
+				turns = append(turns, map[string]any{"turn_id": "t_hold", "outcome": "failed", "end_reason": "blocked",
+					"steps": []any{}, "items": []map[string]any{{"type": "user_message", "item_id": id, "text": text}}})
+			}
+		}
 		p.mu.Unlock()
 		ok(map[string]any{"turns": turns, "has_more": false})
 	case path == "/api/v1/sessions/session_throwaway:delete":
@@ -235,8 +249,12 @@ func (p *kimiProbe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		report, _ := os.ReadFile(p.report)
 		p.mu.Lock()
 		recorded := prompt.ID
-		if strings.HasPrefix(recorded, "crewlet-brief-") {
+		switch {
+		case strings.HasPrefix(recorded, "crewlet-brief-"):
 			recorded = "crewlet-brief"
+		case strings.HasPrefix(recorded, "crewlet-hold-"):
+			recorded = "crewlet-hold " + recorded[max(len(recorded)-8, 0):]
+			p.holds = append(p.holds, prompt.ID+" "+prompt.Content[0].Text)
 		}
 		p.calls = append(p.calls, "prompt "+recorded)
 		p.brief, p.reportAtBrief, p.prompt, p.disabled = prompt.Content[0].Text, string(report), prompt.ID, prompt.Disabled
@@ -326,7 +344,11 @@ func (p *kimiProbe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.record("cancel")
 		p.mu.Lock()
 		p.cancels = append(p.cancels, string(body))
+		onCancel := p.onCancel
 		p.mu.Unlock()
+		if onCancel != nil {
+			onCancel(string(body))
+		}
 		ok(map[string]any{})
 		if p.idleOnCancel {
 			go func() {
@@ -377,7 +399,7 @@ func kimiDriverRun(t *testing.T, probe *kimiProbe, notes string, args ...string)
 	settings, _ := json.Marshal(map[string]any{"profile": "crewlet-probe", "notes": notes,
 		"report": probe.report, "reportStaging": probe.report + ".next", "serverPid": filepath.Join(dir, "kimi-server.pid"), "kimi": kimi,
 		"servers": probe.servers, "mcpConfig": kimiMCPHome, "webDenied": probe.webDenied, "checkouts": probe.checkouts,
-		"turnCap": probe.turnCap})
+		"turnCap": probe.turnCap, "hold": probe.hold})
 	for name, body := range map[string][]byte{kimi: []byte(stub), driver: []byte(kimiDriverSource),
 		filepath.Join(dir, "settings.json"): settings} {
 		writeHostProgram(t, name, body, 0o700)

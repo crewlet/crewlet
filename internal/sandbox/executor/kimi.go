@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -367,12 +368,11 @@ func (Kimi) Output(paths Paths) Output {
 // rules and added directories load as in a person's trusted session; updates
 // and telemetry off, its telemetry bearing the login's token (measured on
 // 2.7.2); the attempts a request gets ([kimiAttemptsPerStep]); the turn cap
-// (KIMI_LOOP_MAX_STEPS_PER_TURN, a model request a step); and the env model's
-// name where a key signs the run in ([kimiModelPins]).
-//
-// KIMI'S CAP IS EACH TURN'S: a note or a goal opens a turn of its own, held to
-// it afresh; the driver holds every agent's turns together to the cap
-// (kimi_driver.js, judged).
+// (KIMI_LOOP_MAX_STEPS_PER_TURN, a model request a step); the env model's name
+// where a key signs the run in ([kimiModelPins]); and the idle reclaim of a run
+// that asks how it ends ([kimiIdleReclaim]). KIMI'S CAP IS EACH TURN'S: a note
+// or a goal opens a turn of its own, held to it afresh; the driver holds every
+// agent's turns together to the cap (kimi_driver.js, judged).
 func (Kimi) Pins(_ context.Context, req sandbox.RunRequest, paths Paths) []Pinned {
 	pins := []Pinned{
 		{Name: "KIMI_CODE_HOME", Value: paths.KimiHome()},
@@ -384,8 +384,29 @@ func (Kimi) Pins(_ context.Context, req sandbox.RunRequest, paths Paths) []Pinne
 	if req.Limits.MaxTurns > 0 {
 		pins = append(pins, Pinned{Name: "KIMI_LOOP_MAX_STEPS_PER_TURN", Value: fmt.Sprint(req.Limits.MaxTurns)})
 	}
+	if kimiHeld(req) {
+		pins = append(pins, Pinned{Name: "KIMI_CODE_SESSION_IDLE_RECLAIM_MS", Value: fmt.Sprint(kimiIdleReclaim.Milliseconds())})
+	}
 	return append(pins, kimiModelPins(req)...)
 }
+
+// kimiIdleReclaim is how long Kimi leaves a session that is not busy (no turn,
+// no background task, no cron job) before it reclaims it, 30 minutes unless
+// KIMI_CODE_SESSION_IDLE_RECLAIM_MS says otherwise (2.7.2's bundle), pinned on
+// a run that asks: A HOLD NEVER OUTLASTS ITS SESSION. The longest a held run
+// goes without a turn is one check interval, at most [config.MaxHoldCheckSeconds],
+// whose note the box hears within a beat ([sandbox.HoldBeat]).
+const kimiIdleReclaim = config.MaxHoldCheckSeconds*time.Second + sandbox.HoldBeat
+
+// kimiHeld is whether the run asks the engine how it ends, under either of
+// its job's bridge tokens ([sandbox.RunRequest.FreshWiring]).
+func kimiHeld(req sandbox.RunRequest) bool {
+	return req.Hold != "" || req.FreshWiring != nil && req.FreshWiring.Hold != ""
+}
+
+// asksHold implements [holdAsker]: the driver asks, where the run has a hold
+// route (kimi_driver.js, holdThrough).
+func (Kimi) asksHold() {}
 
 // Events is a new decoder for one stream, read whole or followed ([Decoder]).
 func (Kimi) Events() Decoder { return &kimiEvents{} }
@@ -424,6 +445,27 @@ type kimiSettings struct {
 	// Checkouts is the driver's hand of a checkout cloned during the run
 	// ([kimiNested]), nil in a box with no note helper for its machine.
 	Checkouts *kimiNestedHand `json:"checkouts,omitempty"`
+	// Hold is where the driver asks the engine how the run ends, nil for a run
+	// that asks nothing ([kimiHold]).
+	Hold *kimiHold `json:"hold,omitempty"`
+}
+
+// kimiHold is a run's hold route, the note helper the driver asks it through
+// (its hold-stdio adapter) and the record of its tries ([Paths.HoldTries]).
+// The route names the run's token, as the notes route beside it does: it
+// reaches the helper in its environment alone.
+type kimiHold struct {
+	URL    string `json:"url"`
+	Helper string `json:"helper"`
+	Tries  string `json:"tries"`
+}
+
+// kimiHoldOf is the settings' hold for route, nil for none.
+func kimiHoldOf(route string, paths Paths) *kimiHold {
+	if route == "" {
+		return nil
+	}
+	return &kimiHold{URL: route, Helper: paths.KimiNoteHelper(), Tries: paths.HoldTries()}
 }
 
 // kimiProfileDir is the directory under the home's agents a run's profile is
@@ -489,10 +531,14 @@ func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 		ServerStartMs: kimiServerStartMs}
 	// THE NOTE HELPER IN EVERY BOX ITS MACHINE HAS A BUILD FOR, which hands
 	// the checkouts below the start directory theirs ([Kimi.checkoutHome]); a
-	// box with none starts without them, its gate saying so.
-	if err := writeNoteHelper(ctx, box, paths.KimiNoteHelper()); err == nil {
+	// box with none starts without them, its gate saying so, unless the run
+	// asks how it ends, which it asks through the helper.
+	switch err := writeNoteHelper(ctx, box, paths.KimiNoteHelper()); {
+	case err == nil:
 		settings.Checkouts = kimiNested(paths)
-	} else if !errors.Is(err, errNoHelperBuild) {
+	case errors.Is(err, errNoHelperBuild) && kimiHeld(req):
+		return "", fmt.Errorf("executor: a Kimi Code run that asks how it ends asks through the note helper: %w", err)
+	case !errors.Is(err, errNoHelperBuild):
 		return "", err
 	}
 	launch := k.checkoutHome(paths).launchConfig(kimiCheckouts(paths), req.ReportedRepos)
@@ -505,6 +551,7 @@ func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	if req.Steer.Set() {
 		settings.Notes = req.Steer.URL
 	}
+	settings.Hold = kimiHoldOf(req.Hold, paths)
 	if err := writeJSON(ctx, box, paths.KimiSettings(), settings); err != nil {
 		return "", fmt.Errorf("executor: writing the Kimi run's settings: %w", err)
 	}
@@ -517,6 +564,7 @@ func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 			settings.Notes = f.Steer.URL
 		}
 		settings.Servers = slices.Sorted(maps.Keys(f.MCPServers))
+		settings.Hold = kimiHoldOf(f.Hold, paths)
 		if err := writeJSON(ctx, box, paths.KimiSettingsFresh(), settings); err != nil {
 			return "", fmt.Errorf("executor: writing the Kimi run's settings for a new session: %w", err)
 		}

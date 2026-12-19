@@ -19,6 +19,9 @@
   - `internal/sandbox.TestAQuestionPutWhileHeldOutlivesAnEndingThatCanParkIt`
   - `internal/sandbox.TestAWithdrawalIsAnnouncedOnceItIsDecided`
   - `internal/sandbox.TestAWithdrawalIsAnnouncedAsItsRowEnds`
+  - `internal/sandbox/executor.TestAHeldKimiRunAsksTheEngineAndEndsOnItsWord`
+  - `internal/sandbox/executor.TestAKimiNoteDuringATurnKimiOpenedWaitsForIt`
+  - `internal/sandbox/executor.TestAPendingKimiCronJobIsNamedInTheEndReport`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -114,3 +117,7 @@ held for everything.
   degrees, and `finish_run` is not listed to it.
 - A held seat is busy: its next message waits or reaches the run as a note, and
   a reply answering the question it put is the run's answer, not a message.
+- A note never costs the harness a turn of its own: one that comes while the
+  harness tells its agent of a task's end or fires a job it scheduled waits for
+  that turn to end. Its schedulers stay on, so a job still pending as the run
+  ends is named in its report: a later run of the session may fire it.

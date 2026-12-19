@@ -444,7 +444,14 @@ func (d *kimiEvents) subagent(f kimiFrame) {
 		default:
 			d.timedOutMore++
 		}
+		// A TASK OF THE MAIN AGENT'S THAT ENDED ANOTHER WAY ENDS ITS SUB-AGENT
+		// too, stopped unless it completed: one stopped by a `:cancel` naming it
+		// ends `failed` ("Aborted by the user"), and the turn Kimi opens to tell
+		// the main agent hears it (measured on 2.7.2).
 		if t.Status != "killed" {
+			if t.Kind == "agent" && f.AgentID == kimiMain && t.Status != "" {
+				d.subagentEnds(t.AgentID, t.Status != "completed")
+			}
 			return
 		}
 		asked, _ := d.dismissed.get(t.TaskID)

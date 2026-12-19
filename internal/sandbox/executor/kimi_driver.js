@@ -56,6 +56,16 @@
 // the polling for the rest of the run. SIGTERM is the end request (end.go):
 // the turn is cancelled, the server stopped, and the driver exits 143.
 //
+// WHERE THE RUN ASKS THE ENGINE (settings.hold, its hold route), what the main
+// agent leaves running is the engine's to wait for or end: the driver lists it
+// off the agents' records (holdWork) through the note helper's hold client
+// (holdThrough, its hold-stdio adapter), posts each note it is told to say to
+// `/prompts` under a prompt_id of the run's own (holdPrefix), never `/steer`,
+// so it is queued behind any turn Kimi opened itself, and tells the helper the
+// note delivered as its turn opens in the main agent's record. Told to end, it
+// stops each sub-agent and shell it listed and lets the turns Kimi opens on
+// their ends run whole before the run ends (stopHeld).
+//
 // A CHECKOUT CLONED DURING THE RUN. Kimi loads a repository's instructions
 // and skills only where a session starts, so after each of the main loop's
 // tool calls ends (`item.ended`; a subagent's calls send no event, measured on
@@ -140,6 +150,41 @@ const briefPrefix = "crewlet-brief-"
 // handPrefix opens the prompt_id of every checkout's hand (A CHECKOUT CLONED
 // DURING THE RUN), never one of ours, so a hook's block of it ends no run.
 const handPrefix = "crewlet-checkouts-"
+
+// holdPrefix opens the prompt_id of every note the engine says to a held run
+// (holdThrough), never a person's or a checkout's; holdID is this run's, made
+// its own as notePrefix is, each note's number after it.
+const holdPrefix = "crewlet-hold-"
+const holdID = holdPrefix + randomUUID() + "-"
+
+// unheardMs is how long a note given to the session may go undelivered before
+// it counts as not given: the engine then says it again, under the same id, as
+// opencode_over.js's UNHEARD_MS.
+const unheardMs = 60_000
+
+// nameChars bounds what a piece of work is named by in a report, cut at a word,
+// for opencode_over.js's reasons (NAME_CHARS).
+const nameChars = 400
+const boundedName = (name) => {
+  if (name.length <= nameChars) return name
+  const cut = name.slice(0, nameChars + 1)
+  return cut.slice(0, Math.max(cut.search(/\s\S*$/), 0)).trimEnd()
+}
+
+// holdEnv is the variable the helper reads the hold route from, set in its
+// environment alone: the route names the run's token.
+const holdEnv = "CREWLET_HOLD_URL"
+
+// againMs is the pause before a helper that exited with the run going on is
+// started again, doubled to againMostMs, as opencode_over.js's.
+const againMs = 1_000
+const againMostMs = 30_000
+
+// holdEndBoundMs bounds how long a run the engine ended waits for what it stopped
+// to end and for the turns Kimi opens to tell of it: three times Kimi's five
+// seconds' grace from a stop to a kill (killGracePeriodMs, 2.7.2's bundle), so a
+// stopped task's end is in, and the turn telling of it has begun, well within.
+const holdEndBoundMs = 15_000
 
 // webTools is Kimi's own web tools, posted with the brief and every steered
 // note as the session's disabled_tools on a web-denied run, which every agent
@@ -327,6 +372,21 @@ const shells = new Map()
 // mainPrompt is the prompt_id of the main agent's newest turn as its record
 // shows it, "" before the first.
 let mainPrompt = ""
+// hold is the helper's hold client where the run asks the engine (holdThrough),
+// null otherwise. holdOver is why the engine ended the run, null before, and
+// holdStopUntil when the wait for what stopHeld stopped gives out, 0 before.
+// holdGiven is each note's number by its prompt_id, holdNote the one whose turn
+// has not ended (delivered once its turn opens), holdHeard the last whose turn
+// has, holdAsked whether the run has reported at rest, and holdKey what it last
+// told the helper of (holdTell).
+let hold = null
+let holdOver = null
+let holdStopUntil = 0
+const holdGiven = new Map()
+let holdNote
+let holdHeard = 0
+let holdAsked = false
+let holdKey = null
 
 const say = (line) => process.stdout.write(JSON.stringify(line) + "\n")
 const fail = (why) => {
@@ -388,6 +448,15 @@ async function run() {
   if (refused !== "") return refuse()
   if (!posted.ok) return fail("Kimi refused the brief: " + posted.why)
 
+  if (typeof settings.hold?.url === "string" && settings.hold.url !== "") {
+    hold = holdThrough(settings.hold)
+    // THE RECORDS READ ONCE A SECOND WHILE THE RUN ASKS, its turns included, so
+    // the helper hears the agent at work and a note's delivery (heldMs).
+    setInterval(() => {
+      readAgents()
+      holdTell()
+    }, heldMs).unref()
+  }
   const notes = typeof settings.notes === "string" && settings.notes !== "" ? poller(settings.notes) : null
   notes?.open()
   for (;;) {
@@ -412,7 +481,7 @@ async function run() {
     // once outside a turn, so the session is looked at again after a pause.
     // NO SUB-AGENT HOLDS A RUN PAST ITS TURN CAP: the turn its end opens would
     // make requests past it, so one at work is cut, which is said.
-    const held = !cancelled && session.activity === "background" && subagentsHold()
+    const held = !cancelled && (hold !== null ? await holdHolds(session) : session.activity === "background" && subagentsHold())
     if (held && capped && !turning.get("main")) sayCapped()
     if (!cancelled && (held || !(await settled()))) {
       await sleep(held ? heldMs : settleMs, life.signal)
@@ -507,7 +576,11 @@ async function blocked(turns) {
     const prompt = keptBy(turn, ours)
     if (prompt === undefined) continue
     const said = (turn.items ?? []).find((i) => i?.type === "assistant_message")?.text ?? ""
-    const what = prompt.item_id.startsWith(briefPrefix) ? "the run's brief" : `the note ${prompt.item_id.slice(notePrefix.length)}`
+    const what = prompt.item_id.startsWith(briefPrefix)
+      ? "the run's brief"
+      : prompt.item_id.startsWith(holdPrefix)
+        ? "the engine's note on the work the run left running"
+        : `the note ${prompt.item_id.slice(notePrefix.length)}`
     return hookBlock({ event: "UserPromptSubmit", value: prompt.text ?? "", what: `Kimi kept ${what} from the model`, says: said.replace(/<\/?hook_result[^>]*>/g, "").trim() })
   }
   return ""
@@ -832,6 +905,17 @@ function skipRecords() {
 // CANNOT BE READ, HOLD NOTHING: they would for good, so the run ends, and is
 // marked for a sub-agent they no longer tell of (kimievents.go).
 function subagentsHold() {
+  const read = readHeld()
+  if (read !== undefined) return read
+  if (settings.turnCap > 0) judged()
+  if (!turning.get("main")) releaseAnswers()
+  return turning.get("main") || atWork.size > 0
+}
+
+// readHeld reads what the agents' records have gained: true where none is
+// written yet, false where they went or cannot be read (subagentsHold), else
+// undefined.
+function readHeld() {
   try {
     const records = agentRecords()
     for (const file of recordLines.keys()) fs.accessSync(file)
@@ -841,9 +925,7 @@ function subagentsHold() {
     process.stderr.write("crewlet: what works in the background could not be read: " + err.message + "\n")
     return false
   }
-  if (settings.turnCap > 0) judged()
-  if (!turning.get("main")) releaseAnswers()
-  return turning.get("main") || atWork.size > 0
+  return undefined
 }
 
 // releaseAnswers ends the shells that alone keep a sub-agent's answer back:
@@ -858,21 +940,25 @@ function releaseAnswers() {
   if (tasks.some((t) => t.told || turning.get(t.agent) !== false)) return
   for (const task of tasks) {
     if (tasks.some((t) => t.of === task.agent)) continue
-    for (const [id, shell] of shells) {
-      if (shell.of !== task.agent || !Number.isInteger(shell.pid) || shell.pid <= 1) continue
-      shells.delete(id)
-      try {
-        process.kill(-shell.pid, "SIGKILL")
-      } catch {
-        try {
-          process.kill(shell.pid, "SIGKILL")
-        } catch {
-          continue // gone by itself
-        }
-      }
-      say({ type: "crewlet.shell_stopped", task: id, command: shell.command })
+    for (const [id, shell] of shells) if (shell.of === task.agent) killShell(id, shell)
+  }
+}
+
+// killShell ends a background shell by the process group its record names, and
+// says so on the stream, for the run's report.
+function killShell(id, shell) {
+  if (!Number.isInteger(shell.pid) || shell.pid <= 1) return
+  shells.delete(id)
+  try {
+    process.kill(-shell.pid, "SIGKILL")
+  } catch {
+    try {
+      process.kill(shell.pid, "SIGKILL")
+    } catch {
+      return // gone by itself
     }
   }
+  say({ type: "crewlet.shell_stopped", task: id, command: shell.command })
 }
 
 // readRecord reads what agent's record has gained into atWork and turning.
@@ -914,6 +1000,7 @@ function noteRecord(agent, line) {
     // THE KEY'S OWN QUOTES ARE BARE: the prompt's text before it holds each
     // escaped, so no text it quotes is taken for the key.
     if (agent === "main" && prompt) mainPrompt = /"promptId":"([^"\\]*)"/.exec(line)?.[1] ?? ""
+    if (agent === "main") holdTurned(prompt)
     return
   }
   let event
@@ -922,15 +1009,16 @@ function noteRecord(agent, line) {
   } catch {
     return // one line no reader reads is no end of the others
   }
-  const { taskId, kind, detached, agentId, pid, command } = event.info ?? {}
+  const { taskId, kind, detached, agentId, pid, command, description } = event.info ?? {}
   if (detached !== true) return
   if (kind === "process") {
     if (event.type === "task.started") shells.set(taskId, { of: agent, pid, command: String(command ?? "") })
     else shells.delete(taskId)
     return
   }
-  if (event.type === "task.started") atWork.set(taskId, { of: agent, agent: agentId, told: false })
-  else if (agent === "main" && atWork.has(taskId)) atWork.set(taskId, { of: agent, agent: agentId, told: true })
+  const name = String(description ?? "")
+  if (event.type === "task.started") atWork.set(taskId, { of: agent, agent: agentId, name, told: false })
+  else if (agent === "main" && atWork.has(taskId)) atWork.set(taskId, { of: agent, agent: agentId, name, told: true })
   else atWork.delete(taskId)
 }
 
@@ -949,6 +1037,209 @@ function parsed(line) {
 function kimiOwnTurn() {
   readAgents()
   return turning.get("main") === true && mainPrompt !== "" && !ours.has(mainPrompt) && !hands.has(mainPrompt)
+}
+
+// holdThrough runs the note helper's hold client (hold-stdio) for as long as the
+// run goes on, as opencode_over.js's holdThrough does, and returns what to call
+// when what is reported changes (changed) and when a note is in front of the
+// main agent (delivered, its number), which the helper keeps at once.
+function holdThrough({ url, helper, tries }) {
+  let child
+  let sent
+  let given = 0
+  let over = false
+  let again = againMs
+  // write sends to one helper: an answer goes to the helper that asked, never
+  // its replacement, which asked nothing.
+  const write = (to, line) => {
+    try {
+      to.stdin.write(JSON.stringify(line) + "\n")
+    } catch {
+      // The helper is gone: started again once it closes, which sends the report anew.
+    }
+  }
+  const changed = () => {
+    if (over || child === undefined) return
+    const now = JSON.stringify(holdReport())
+    if (now === sent) return
+    sent = now
+    write(child, { report: JSON.parse(now) })
+  }
+  const start = () => {
+    if (over || life.signal.aborted) return
+    sent = "null"
+    const mine = spawn(helper, ["-adapter", "hold-stdio", "-hold-env", holdEnv, "-tries", tries, "-tells"], {
+      env: { ...process.env, [holdEnv]: url },
+      stdio: ["pipe", "pipe", "inherit"],
+    })
+    child = mine
+    let gone = false
+    const lost = (why) => {
+      if (gone || over || life.signal.aborted) return
+      gone = true
+      process.stderr.write(`crewlet: the note helper asking the engine how this run ends ${why}; started again\n`)
+      setTimeout(start, again).unref()
+      again = Math.min(again * 2, againMostMs)
+    }
+    mine.on("error", (err) => lost(`could not run: ${err.message}`))
+    // On 'close', not 'exit': its output read to the end, so an `end` it said
+    // before exiting is heard rather than raced by a replacement.
+    mine.on("close", (code, signal) => lost(`exited (${signal ?? code})`))
+    mine.stdin.on("error", () => {})
+    if (given > 0) write(mine, { delivered: given })
+    let partial = ""
+    mine.stdout.setEncoding("utf8")
+    mine.stdout.on("data", (chunk) => {
+      const lines = (partial + chunk).split("\n")
+      partial = lines.pop()
+      for (const line of lines) {
+        const word = parsed(line)
+        again = againMs
+        if (word?.do === "end") {
+          over = true
+          holdOver = typeof word.why === "string" ? word.why : ""
+        } else if (word?.do === "say" && typeof word.say === "string" && Number.isSafeInteger(word.said)) {
+          quietly(holdSay(word.say, word.said).then((ok) => write(mine, { given: ok })))
+        }
+      }
+    })
+    changed()
+  }
+  start()
+  const delivered = (number) => {
+    if (number <= given) return
+    given = number
+    if (child !== undefined) write(child, { delivered: number })
+  }
+  return { changed, delivered }
+}
+
+// holdSay posts the engine's note number, text, to the session: under its
+// number's prompt_id, which KAP answers reused with the prompt it holds (40927),
+// so a note said again lands once, and one whose turn has ended is given.
+// ALWAYS TO `/prompts`, NEVER `/steer`: a prompt is queued behind a turn Kimi
+// opened itself, and runs at once at rest, where a steer would cut that turn's
+// request and its answer (measured on 2.7.2). Undelivered within unheardMs, it
+// counts as not given, and a hook's block of it ends the run (holdBlocked).
+async function holdSay(text, number) {
+  if (number <= holdHeard) {
+    hold.changed()
+    return true
+  }
+  const id = holdID + String(number).padStart(8, "0")
+  holdGiven.set(id, number)
+  ours.add(id)
+  const mine = { said: number, delivered: false }
+  holdNote = mine
+  holdTell()
+  const undelivered = () => {
+    if (holdNote !== mine || mine.delivered) return false
+    holdNote = undefined
+    holdTell()
+    return true
+  }
+  setTimeout(() => undelivered() && quietly(holdBlocked()), unheardMs).unref()
+  const posted = await call("POST", `/api/v1/sessions/${sid}/prompts`, { prompt_id: id, content: [{ type: "text", text }], disabled_tools: disabledTools() })
+  if (posted.ok || posted.code === 40927) return true
+  return !undelivered()
+}
+
+// holdTurned reads a turn of the main agent's opening (opened) or ending: the
+// engine's note is delivered as its turn opens, and heard as it ends, when a
+// hook's block of it is looked for (holdBlocked).
+function holdTurned(opened) {
+  if (holdNote === undefined) return
+  if (opened && holdGiven.get(mainPrompt) === holdNote.said && !holdNote.delivered) {
+    holdNote.delivered = true
+    hold?.delivered(holdNote.said)
+  } else if (!opened && holdNote.delivered) {
+    holdHeard = holdNote.said
+    holdNote = undefined
+    quietly(holdBlocked())
+  }
+}
+
+// holdBlocked ends the run where a hook kept a prompt of its own, the engine's
+// note included, from the model (blocked).
+async function holdBlocked() {
+  const page = await call("GET", `/api/v1/sessions/${sid}/agents/main/turns?page_size=200`)
+  const why = await blocked(page.ok ? (page.data?.turns ?? []) : [])
+  if (why === "" || refused !== "") return
+  refused = why
+  life.abort()
+}
+
+// holdWork is what the run reports running: each background sub-agent and shell
+// of the main agent's, or of an agent no longer in its turn, by its task's id,
+// which Kimi keeps for its whole life (`agent-l90zd02w`, `bash-pjx2t8hn`). An
+// ended sub-agent its main agent has not yet been told of is not, nor is any
+// task the records name no id for.
+function holdWork() {
+  const lists = (of) => of === "main" || turning.get(of) === false
+  const named = (id, kind, name) => ({ id: String(id), kind, name: boundedName(String(name ?? "")) })
+  return [
+    ...[...atWork].filter(([id, t]) => id && !t.told && lists(t.of)).map(([id, t]) => named(id, "subagent", t.name)),
+    ...[...shells].filter(([id, s]) => id && lists(s.of)).map(([id, s]) => named(id, "shell", s.command)),
+  ]
+}
+
+// holdResting is whether the main agent rests: out of its turn, no ended
+// sub-agent's notice owed it, and no note of the engine's in front of it.
+function holdResting() {
+  return turning.get("main") === false && holdNote === undefined && ![...atWork.values()].some((t) => t.of === "main" && t.told)
+}
+
+// holdReport is what the run tells the engine, as opencode_over.js's report: at
+// work once asked; at rest, what runs, with the requests its cap leaves; null
+// with nothing to ask.
+function holdReport() {
+  const left = holdWork()
+  if (!holdResting()) return holdAsked ? { work: left, said: holdHeard, working: true } : null
+  if (left.length === 0) return null
+  holdAsked = true
+  return { work: left, said: holdHeard, ...(settings.turnCap > 0 ? { requests_left: Math.max(0, settings.turnCap - requests()) } : {}) }
+}
+
+// holdTell tells the helper anew as the agent comes to rest or goes to work, or
+// what it rests beside changes.
+function holdTell() {
+  if (hold === null) return
+  const now = holdResting() ? JSON.stringify(holdWork().map((w) => w.id)) : ""
+  if (now === holdKey) return
+  holdKey = now
+  hold.changed()
+}
+
+// holdHolds is whether a run that asks the engine goes on: while its main agent
+// works, a note of the engine's is in flight, or anything runs in the
+// background that the engine has not ended. Once it has, what the run listed is
+// stopped (stopHeld), and the run goes on, within holdEndBoundMs, until that
+// has ended and the turns Kimi opens to tell of it are over. Records that went,
+// or cannot be read, hold nothing, as for a run that asks nothing.
+async function holdHolds(session) {
+  const read = readHeld()
+  if (settings.turnCap > 0) judged()
+  holdTell()
+  if (read === false) return false
+  const background = session.activity === "background"
+  if (holdOver === null) return holdNote !== undefined || (background && (read === true || turning.get("main") || atWork.size > 0 || shells.size > 0))
+  if (holdStopUntil === 0) await stopHeld()
+  return Date.now() < holdStopUntil && background && (turning.get("main") || atWork.size > 0 || shells.size > 0)
+}
+
+// stopHeld stops what runs once the engine ended the run: each sub-agent of the
+// main agent's by `:cancel` naming its agent, its own background with it, and
+// each shell by its process group. A stopped sub-agent's task ends `failed`
+// ("Aborted by the user") and Kimi opens a turn to tell the main agent (measured
+// on 2.7.2), which runs whole: a turn Kimi opens is never cut.
+async function stopHeld() {
+  holdStopUntil = Date.now() + holdEndBoundMs
+  for (const task of [...atWork.values()]) {
+    if (task.of !== "main" || task.told || typeof task.agent !== "string" || task.agent === "") continue
+    const stopped = await call("POST", `/api/v1/sessions/${sid}:cancel`, { agent_id: task.agent, include_background: true })
+    if (!stopped.ok) process.stderr.write(`crewlet: Kimi did not stop the sub-agent ${task.agent} the engine ended: ${stopped.why}\n`)
+  }
+  for (const [id, shell] of [...shells]) killShell(id, shell)
 }
 
 // settled is whether the session holds no active or queued prompt.

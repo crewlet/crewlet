@@ -1,0 +1,338 @@
+package executor
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/prereqtest"
+	"github.com/crewlet/crewlet/internal/sandbox"
+)
+
+// kimiHoldHelper writes a stand-in of the note helper's hold client (hold-stdio)
+// for the driver to start: it logs its arguments and route, then each line the
+// driver writes it, and answers the nth report of the agent at rest with work
+// with the nth of words. It returns the helper's path and its log's.
+func kimiHoldHelper(t *testing.T, words ...string) (string, string) {
+	t.Helper()
+	node := prereqtest.OnPath(t, "node", "the Kimi driver's probe runs the driver under it",
+		"install any current node, as ci.yml does (CONTRIBUTING.md, \"A skip is not a pass\")")
+	dir := t.TempDir()
+	helper, log := filepath.Join(dir, "notehelper"), filepath.Join(dir, "heard.jsonl")
+	said, _ := json.Marshal(words)
+	writeHostProgram(t, helper, fmt.Appendf(nil, `#!%s
+const fs = require("node:fs")
+const log = %q
+const words = %s
+fs.appendFileSync(log, JSON.stringify({ argv: process.argv.slice(2), route: process.env.CREWLET_HOLD_URL }) + "\n")
+let n = 0
+let partial = ""
+process.stdin.setEncoding("utf8")
+process.stdin.on("data", (chunk) => {
+  const lines = (partial + chunk).split("\n")
+  partial = lines.pop()
+  for (const line of lines) {
+    fs.appendFileSync(log, line + "\n")
+    const report = JSON.parse(line).report
+    if (report && !report.working && report.work.length > 0 && n < words.length) process.stdout.write(words[n++] + "\n")
+  }
+})
+`, node, log, said), 0o700)
+	return helper, log
+}
+
+// kimiHeard is what the stand-in helper logged: how it was started, then each
+// report, given and delivered the driver wrote it, in order.
+func kimiHeard(t *testing.T, log string) (started map[string]any, lines []map[string]any) {
+	t.Helper()
+	f, err := os.Open(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	scan := bufio.NewScanner(f)
+	for scan.Scan() {
+		var line map[string]any
+		if err := json.Unmarshal(scan.Bytes(), &line); err != nil {
+			t.Fatalf("the helper logged %q: %v", scan.Text(), err)
+		}
+		if started == nil {
+			started = line
+			continue
+		}
+		lines = append(lines, line)
+	}
+	return started, lines
+}
+
+// kimiHeldWork is the work the held cases' records leave running, as a report
+// lists it.
+var kimiHeldWork = []any{
+	map[string]any{"id": "agent-l90zd02w", "kind": "subagent", "name": "research the flake"},
+	map[string]any{"id": "bash-pjx2t8hn", "kind": "shell", "name": "make soak"},
+}
+
+// kimiHeldRecords is the main agent's record of a turn that left a sub-agent
+// (agent-0, still in its turn) and a shell of pid running, in 2.7.2's shapes.
+func kimiHeldRecords(pid int) map[string]string {
+	return map[string]string{
+		"main": `{"type":"turn.prompt","agentId":"main","input":[],"origin":{"kind":"user"},"promptId":"crewlet-brief-x","turnId":0,"trigger":"normal","time":1}` + "\n" +
+			`{"type":"task.started","agentId":"main","info":{"taskId":"agent-l90zd02w","description":"research the flake","status":"running","detached":true,"kind":"agent","agentId":"agent-0"},"time":1}` + "\n" +
+			fmt.Sprintf(`{"type":"task.started","agentId":"main","info":{"taskId":"bash-pjx2t8hn","command":"make soak","pid":%d,"status":"running","detached":true,"kind":"process"},"time":1}`, pid) + "\n" +
+			`{"type":"turn.ended","agentId":"main","turnId":0,"reason":"completed","durationMs":5,"time":1}` + "\n",
+		"agent-0": `{"type":"turn.prompt","agentId":"agent-0","input":[],"turnId":0,"time":1}` + "\n",
+	}
+}
+
+// kimiNoteTurn is the main agent's record of the turn a prompt of id opens.
+func kimiNoteTurn(id string) map[string]string {
+	return map[string]string{"main": `{"type":"turn.prompt","agentId":"main","input":[{"type":"text","text":"a note"}],"origin":{"kind":"user"},"promptId":"` + id + `","turnId":1,"trigger":"normal","time":2}` + "\n" +
+		`{"type":"context.append_loop_event","agentId":"main","event":{"type":"step.begin","uuid":"s1","turnId":"1","step":1},"time":2}` + "\n" +
+		`{"type":"turn.ended","agentId":"main","turnId":1,"reason":"completed","durationMs":5,"time":2}` + "\n"}
+}
+
+// kimiShell is a process leading a group of its own, as a background shell's
+// is, and a channel closed once it has ended.
+func kimiShell(t *testing.T) (*exec.Cmd, chan struct{}) {
+	t.Helper()
+	shell := exec.Command("sleep", "1000")
+	shell.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := shell.Start(); err != nil {
+		t.Fatal(err)
+	}
+	over := make(chan struct{})
+	go func() { _ = shell.Wait(); close(over) }()
+	t.Cleanup(func() { _ = shell.Process.Kill(); <-over })
+	return shell, over
+}
+
+// A HELD KIMI RUN ASKS THE ENGINE AND ENDS ON ITS WORD, AND NEVER CUTS A TURN:
+// resting beside a sub-agent and a shell, it reports both by the ids Kimi keeps
+// for them through the helper started with the route in its environment alone;
+// the engine's note goes to `/prompts`, never `/steer`, under the run's own
+// hold id, and is told delivered as its turn opens in the main agent's record
+// and heard as it ends. Told to end, it stops the sub-agent by a `:cancel`
+// naming its agent, never the main agent's turn, kills the shell's group and
+// names it, and ends once the turn Kimi opens to tell of the stop is over.
+//
+// Mutations: steer the note; tell it delivered off the post; cancel the session's
+// turn, or the sub-agent by its task id; leave the shell running; end the run
+// before Kimi's own turn is read over.
+func TestAHeldKimiRunAsksTheEngineAndEndsOnItsWord(t *testing.T) {
+	t.Parallel()
+	shell, ended := kimiShell(t)
+	helper, log := kimiHoldHelper(t, `{"do":"say","say":"HOLDNOTE 1: what becomes of it?","said":1}`,
+		`{"do":"end","why":"chosen"}`)
+	tries := filepath.Join(t.TempDir(), "hold-tries")
+	const route = "https://engine.example.com/mcp/the-token/hold"
+	probe := &kimiProbe{t: t, idle: make(chan struct{}, 64), grows: []map[string]string{kimiHeldRecords(shell.Process.Pid)},
+		hold: map[string]any{"url": route, "helper": helper, "tries": tries}}
+	probe.onPrompt = func(id string) {
+		if strings.HasPrefix(id, "crewlet-hold-") {
+			probe.grow(kimiNoteTurn(id))
+		}
+	}
+	probe.onCancel = func(string) {
+		// Kimi's own turn on the stop, measured on 2.7.2: the task ends failed,
+		// and a notice opens a turn that runs whole.
+		probe.grow(map[string]string{"agent-0": `{"type":"turn.ended","agentId":"agent-0","turnId":0,"reason":"cancelled"}` + "\n",
+			"main": `{"type":"task.terminated","agentId":"main","info":{"taskId":"agent-l90zd02w","description":"research the flake","status":"failed","detached":true,"stopReason":"Aborted by the user","kind":"agent","agentId":"agent-0"},"time":3}` + "\n" +
+				`{"type":"turn.prompt","agentId":"main","input":[],"origin":{"kind":"system"},"promptId":"task:agent-l90zd02w:failed","turnId":2,"trigger":"normal","time":3}` + "\n" +
+				`{"type":"context.append_loop_event","agentId":"main","event":{"type":"step.begin","uuid":"s2","turnId":"2","step":1},"time":3}` + "\n" +
+				`{"type":"turn.ended","agentId":"main","turnId":2,"reason":"completed","durationMs":5,"time":3}` + "\n"})
+	}
+	probe.idle <- struct{}{}
+	cmd, stdout := kimiDriverRun(t, probe, "")
+	if code := kimiDriverEnds(t, cmd); code != 0 {
+		t.Fatalf("the driver exited %d, want 0:\n%s\n%s", code, stdout, probe.stderr.String())
+	}
+	probe.mu.Lock()
+	defer probe.mu.Unlock()
+	if slices.ContainsFunc(probe.calls, func(c string) bool { return strings.HasPrefix(c, "steer") }) ||
+		!slices.Contains(probe.calls, "prompt crewlet-hold 00000001") || len(probe.holds) != 1 ||
+		!strings.HasPrefix(probe.holds[0], "crewlet-hold-") || !strings.HasSuffix(probe.holds[0], "-00000001 HOLDNOTE 1: what becomes of it?") {
+		t.Errorf("calls:\n%s\nholds %q; want the note posted once to /prompts under the run's hold id, nothing steered",
+			strings.Join(probe.calls, "\n"), probe.holds)
+	}
+	if !slices.Equal(probe.cancels, []string{`{"agent_id":"agent-0","include_background":true}`}) {
+		t.Errorf("cancels %q; want the sub-agent's alone, by its agent, its background with it", probe.cancels)
+	}
+	if stop := slices.Index(probe.calls, "cancel"); stop < 0 || !slices.Contains(probe.calls[stop:], "wait") {
+		t.Errorf("calls:\n%s\nwant the session looked at again after the stop, for the turn Kimi opens on it",
+			strings.Join(probe.calls, "\n"))
+	}
+	if !strings.Contains(stdout.String(), `{"type":"`+kimiShellStopped+`","task":"bash-pjx2t8hn","command":"make soak"}`) {
+		t.Errorf("the stream does not name the shell stopped:\n%s", stdout)
+	} else {
+		<-ended
+	}
+	started, lines := kimiHeard(t, log)
+	wantArgs := []any{"-adapter", "hold-stdio", "-hold-env", holdEnv, "-tries", tries, "-tells"}
+	if !reflect.DeepEqual(started["argv"], wantArgs) || started["route"] != route {
+		t.Errorf("the helper was started as %v, want %v with the route in its environment", started, wantArgs)
+	}
+	var reports, answers []any
+	for _, line := range lines {
+		if r, ok := line["report"]; ok {
+			reports = append(reports, r)
+		} else {
+			answers = append(answers, line)
+		}
+	}
+	wantReports := []any{
+		map[string]any{"work": kimiHeldWork, "said": 0.0},
+		map[string]any{"work": kimiHeldWork, "said": 0.0, "working": true},
+		map[string]any{"work": kimiHeldWork, "said": 1.0},
+	}
+	if !reflect.DeepEqual(reports, wantReports) {
+		t.Errorf("it reported %v, want %v", reports, wantReports)
+	}
+	// THE TWO IN EITHER ORDER: the post's answer may come after the record shows
+	// the note's turn.
+	if want := []any{map[string]any{"given": true}, map[string]any{"delivered": 1.0}}; !reflect.DeepEqual(answers, want) &&
+		!reflect.DeepEqual(answers, []any{want[1], want[0]}) {
+		t.Errorf("it told the helper %v, want %v", answers, want)
+	}
+}
+
+// A HOOK THAT KEEPS THE ENGINE'S NOTE FROM A KIMI RUN'S MODEL ENDS THE RUN, as one
+// that keeps a person's note does: the note's prompt_id is the run's own, and
+// the run says which prompt it was.
+//
+// Mutation: leave the hold's prompts out of the run's own, or look for no block
+// once the note's turn is over.
+func TestAHookThatKeepsTheEnginesNoteFromAKimiRunEndsIt(t *testing.T) {
+	t.Parallel()
+	shell, _ := kimiShell(t)
+	helper, _ := kimiHoldHelper(t, `{"do":"say","say":"HOLDNOTE 1: what becomes of it?","said":1}`)
+	probe := &kimiProbe{t: t, idle: make(chan struct{}, 64), grows: []map[string]string{kimiHeldRecords(shell.Process.Pid)},
+		hold:       map[string]any{"url": "https://engine.example.com/mcp/t/hold", "helper": helper, "tries": filepath.Join(t.TempDir(), "tries")},
+		blockHolds: true}
+	probe.onPrompt = func(id string) {
+		if strings.HasPrefix(id, "crewlet-hold-") {
+			probe.grow(map[string]string{"main": `{"type":"turn.prompt","agentId":"main","input":[],"promptId":"` + id + `","turnId":1}` + "\n" +
+				`{"type":"turn.ended","agentId":"main","turnId":1,"reason":"blocked"}` + "\n"})
+		}
+	}
+	probe.idle <- struct{}{}
+	cmd, stdout := kimiDriverRun(t, probe, "")
+	if code := kimiDriverEnds(t, cmd); code != 1 {
+		t.Fatalf("the driver exited %d, want 1:\n%s", code, stdout)
+	}
+	if !strings.Contains(stdout.String(), `"type":"crewlet.refused"`) ||
+		!strings.Contains(stdout.String(), "Kimi kept the engine's note on the work the run left running from the model") {
+		t.Errorf("the run does not say the hook kept the engine's note:\n%s", stdout)
+	}
+}
+
+// A SUB-AGENT THE ENGINE STOPPED IS NO ALARM: its task ends `failed` ("Aborted by
+// the user", the line measured on 2.7.2), and the turn Kimi opens to tell the
+// main agent hears it, so the run is not marked; a run that ends before that turn
+// is.
+//
+// Mutation: read a task ended so as nothing, and the sub-agent stays unheard.
+func TestAKimiSubAgentTheEngineStoppedIsNoAlarm(t *testing.T) {
+	t.Parallel()
+	lines := []string{
+		`{"type":"` + kimiUsageMark + `"}`,
+		`{"type":"context.append_loop_event","agentId":"main","event":{"type":"step.begin","uuid":"a","turnId":"0","step":1}}`,
+		`{"type":"usage.record","agentId":"main","usage":{"inputOther":100,"output":10,"inputCacheCreation":0},"usageScope":"turn"}`,
+		`{"type":"subagent.spawned","subagentId":"agent-0","parentToolCallId":"call_1","parentAgentId":"main","callerAgentId":"main","runInBackground":true,"taskId":"agent-2x2hfn06"}`,
+		`{"type":"subagent.started","subagentId":"agent-0"}`,
+		`{"type":"turn.ended","agentId":"main","turnId":0,"reason":"completed"}`,
+		`{"type":"task.terminated","agentId":"main","info":{"taskId":"agent-2x2hfn06","description":"sub 2","status":"failed","detached":true,"startedAt":1797718107034,"endedAt":1797718109996,"stopReason":"Aborted by the user","timeoutMs":7200000,"kind":"agent","agentId":"agent-0","subagentType":"coder","parentToolCallId":"call_e348a0fe0967","model":"__kimi_env_model__","thinkingEffort":"on"},"time":1797718110001}`,
+	}
+	told := []string{
+		`{"type":"context.append_loop_event","agentId":"main","event":{"type":"step.begin","uuid":"b","turnId":"1","step":1}}`,
+		`{"type":"usage.record","agentId":"main","usage":{"inputOther":110,"output":10,"inputCacheCreation":0},"usageScope":"turn"}`,
+		`{"type":"turn.ended","agentId":"main","turnId":1,"reason":"completed"}`,
+	}
+	if gap, worked := subagentsOf(Kimi{}, append(slices.Clone(lines), told...)); gap != "" || worked {
+		t.Errorf("a sub-agent stopped and told of marks the run %q, cut at work %v; want neither", gap, worked)
+	}
+	if gap, _ := subagentsOf(Kimi{}, lines); gap == "" {
+		t.Error("a sub-agent stopped and never told of leaves the run unmarked")
+	}
+}
+
+// A KIMI RUN ASKS THE ENGINE ONLY WHERE IT HAS A ROUTE, through the note helper
+// it writes, and its session outlives any hold: the settings name the route,
+// the helper and the record of tries, under either of the job's bridge tokens;
+// a box with no helper build refuses a run that asks; and Kimi's idle reclaim
+// is pinned past the longest check interval and its beat, on a run that asks
+// alone.
+//
+// Mutations: name no hold, or the run's route in the other session's settings;
+// start a run that asks without the helper; pin the reclaim within a check, or
+// on a run that asks nothing.
+func TestAKimiRunAsksTheEngineOnlyWhereItHasARoute(t *testing.T) {
+	t.Parallel()
+	const route, fresh = "https://engine.example.com/mcp/the-token/hold", "https://engine.example.com/mcp/other/hold"
+	machine := map[string]string{"amd64": "x86_64", "arm64": "aarch64"}[runtime.GOARCH]
+	boxOf := func(answer string) *sandbox.FakeSandbox {
+		box := sandbox.NewFakeSandbox("box-kimi")
+		box.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
+			if cmd == noteHelperUname {
+				return sandbox.ExecResult{Stdout: answer}, nil
+			}
+			return sandbox.ExecResult{}, nil
+		}
+		return box
+	}
+	for _, hold := range []string{route, ""} {
+		box := boxOf("Linux " + machine + "\n")
+		paths := PathsFor(box)
+		req := sandbox.RunRequest{Brief: "x", Hold: hold, FreshWiring: &sandbox.Wiring{Hold: map[string]string{route: fresh}[hold]}}
+		if _, err := (Kimi{}).WriteConfig(t.Context(), box, req, Session{}, paths); err != nil {
+			t.Fatalf("WriteConfig: %v", err)
+		}
+		for file, want := range map[string]string{paths.KimiSettings(): hold, paths.KimiSettingsFresh(): req.FreshWiring.Hold} {
+			var settings kimiSettings
+			readJSON(t, box, file, &settings)
+			var named *kimiHold
+			if want != "" {
+				named = &kimiHold{URL: want, Helper: paths.KimiNoteHelper(), Tries: paths.HoldTries()}
+			}
+			if !reflect.DeepEqual(settings.Hold, named) {
+				t.Errorf("%s names the hold %+v, want %+v", file, settings.Hold, named)
+			}
+		}
+		pinned := ""
+		for _, p := range (Kimi{}).Pins(t.Context(), req, paths) {
+			if p.Name == "KIMI_CODE_SESSION_IDLE_RECLAIM_MS" {
+				pinned = p.Value
+			}
+		}
+		least := (time.Duration(config.MaxHoldCheckSeconds)*time.Second + sandbox.HoldBeat).Milliseconds()
+		switch {
+		case hold == "" && pinned != "":
+			t.Errorf("a run that asks nothing pins the idle reclaim to %s", pinned)
+		case hold != "" && pinned != fmt.Sprint(least):
+			t.Errorf("a run that asks pins the idle reclaim to %q, want the longest check and its beat, %d", pinned, least)
+		}
+	}
+	for _, req := range []sandbox.RunRequest{{Brief: "x", Hold: route}, {Brief: "x", FreshWiring: &sandbox.Wiring{Hold: fresh}},
+		{Brief: "x"}} {
+		box := boxOf("Linux riscv64\n")
+		_, err := (Kimi{}).WriteConfig(t.Context(), box, req, Session{}, PathsFor(box))
+		switch asks := kimiHeld(req); {
+		case asks && (!errors.Is(err, errNoHelperBuild) || !strings.Contains(err.Error(), "asks how it ends")):
+			t.Errorf("a run that asks, in a box with no helper build: WriteConfig answered %v, want the refusal", err)
+		case !asks && err != nil:
+			t.Errorf("a run that asks nothing, in a box with no helper build: WriteConfig answered %v, want it started", err)
+		}
+	}
+}
