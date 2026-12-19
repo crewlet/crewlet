@@ -1200,7 +1200,7 @@ func (g Grok) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	}
 	// MEMORY OFF FOR A START IN A TEMPORARY DIRECTORY, whatever turns it on,
 	// recorded for the run's note ([grokFlushSkipped]).
-	temp, err := grokTempStart(ctx, box, paths)
+	temp, err := grokTempStart(ctx, box, paths, req.Env)
 	if err != nil {
 		return "", err
 	}

@@ -164,9 +164,10 @@ type memoryStore struct {
 	SkillName func(content, dir string) string
 
 	// HomeOff, where set, reports whether the harness keeps its memory off in a
-	// box whose home lies at or under home, a cell's ([MemoryMember]), so the
-	// seat's prompt does not name it a keeper there.
-	HomeOff func(home string) bool
+	// box whose home lies at or under a member's cell's, its runs' TMPDIR the
+	// member's ([MemoryMember]), so the seat's prompt does not name it a keeper
+	// there.
+	HomeOff func(m MemoryMember) bool
 
 	// StartsIn, where set, is the directory the harness starts in, whose
 	// realpath a keyed scope's key is named from; the box's workspace where
@@ -621,11 +622,13 @@ func (row memoryStore) neverCarried(rel string) bool {
 }
 
 // MemoryMember is a member of a seat's executor chain as its memory is kept:
-// its runner, and the directory its cell's boxes keep their homes at or under
-// ([sandbox.Manager.BoxHome]), "" where not known.
+// its runner, the directory its cell's boxes keep their homes at or under
+// ([sandbox.Manager.BoxHome]), and the TMPDIR its runs' environment sets, each
+// "" where not known before a launch (a box's own TMPDIR lies beside its home).
 type MemoryMember struct {
-	Runner string
-	Home   string
+	Runner  string
+	Home    string
+	TempDir string
 }
 
 // MemoryNotes is the note the seat's prompt carries for its executor chain's
@@ -641,7 +644,7 @@ func memoryNotes(rows map[string]memoryStore, members []MemoryMember) string {
 	seen := map[string]bool{}
 	for _, m := range members {
 		row, ok := rows[m.Runner]
-		if !ok || seen[m.Runner] || !row.keptAt(m.Home) || row.Told == "" {
+		if !ok || seen[m.Runner] || !row.keptAt(m) || row.Told == "" {
 			continue
 		}
 		seen[m.Runner] = true
@@ -652,32 +655,42 @@ func memoryNotes(rows map[string]memoryStore, members []MemoryMember) string {
 
 // MemoryKeepers is how the seat's executor chain keeps its memory: the Name
 // of each member's runner whose memory travels with the seat in its cell, in
-// chain order and once each, and whether another member keeps none
+// chain order and once each; whether a member of another harness keeps none;
+// and whether a keeper's harness keeps none in another member's cell
 // ([prompts.SeatMemory]).
-func MemoryKeepers(members []MemoryMember) (keepers []string, unkept bool) {
+func MemoryKeepers(members []MemoryMember) (keepers []string, unkept, unkeptCell bool) {
 	return memoryKeepers(harnessMemory, members)
 }
 
 // memoryKeepers is [MemoryKeepers] over rows.
-func memoryKeepers(rows map[string]memoryStore, members []MemoryMember) (keepers []string, unkept bool) {
+func memoryKeepers(rows map[string]memoryStore, members []MemoryMember) (keepers []string, unkept,
+	unkeptCell bool) {
 	seen := map[string]bool{}
+	var off []string
 	for _, m := range members {
 		row, ok := rows[m.Runner]
 		switch {
-		case !ok || !row.keptAt(m.Home):
-			unkept = true
+		case !ok || !row.keptAt(m):
+			off = append(off, m.Runner)
 		case !seen[m.Runner]:
 			seen[m.Runner] = true
 			keepers = append(keepers, row.Name)
 		}
 	}
-	return keepers, unkept
+	for _, runner := range off {
+		if seen[runner] {
+			unkeptCell = true
+		} else {
+			unkept = true
+		}
+	}
+	return keepers, unkept, unkeptCell
 }
 
-// keptAt reports whether the store is on in a box whose home lies at or under
-// home: on, and not kept off there by its harness ([memoryStore.HomeOff]).
-func (row memoryStore) keptAt(home string) bool {
-	return row.State == memoryOn && (row.HomeOff == nil || !row.HomeOff(home))
+// keptAt reports whether the store is on in a box of m's: on, and not kept
+// off there by its harness ([memoryStore.HomeOff]).
+func (row memoryStore) keptAt(m MemoryMember) bool {
+	return row.State == memoryOn && (row.HomeOff == nil || !row.HomeOff(m))
 }
 
 // globMatch reports whether glob, name by name, matches names whole: `**`

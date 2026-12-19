@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -316,10 +318,11 @@ const (
 // [grokTempDirs] or the box's TMPDIR or under one, where 2.0.15 keeps its
 // memory off whatever turns it on: the start directory decides, not the home
 // (measured: a start under each, one equal to TMPDIR, a link into /tmp; a home
-// under /tmp started elsewhere keeps it on, as does a TMPDIR under the start).
-// The launch records it ([Paths.GrokMemoryTemp]) for the run's note.
-func grokTempStart(ctx context.Context, box sandbox.Sandbox, paths Paths) (bool, error) {
-	res, err := box.Exec(ctx, grokTempScript(paths.Home, grokTempDirs), sandbox.ExecOptions{})
+// under /tmp started elsewhere keeps it on, as does a TMPDIR under the start),
+// TMPDIR the run's own, env laid over the box's as the job's is. The launch
+// records it ([Paths.GrokMemoryTemp]) for the run's note.
+func grokTempStart(ctx context.Context, box sandbox.Sandbox, paths Paths, env map[string]string) (bool, error) {
+	res, err := box.Exec(ctx, grokTempScript(paths.Home, grokTempDirs), sandbox.ExecOptions{Env: env})
 	if err == nil && res.ExitCode != 0 {
 		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
 	}
@@ -333,17 +336,48 @@ func grokTempStart(ctx context.Context, box sandbox.Sandbox, paths Paths) (bool,
 // beside TMPDIR (measured; /dev/shm is not one).
 var grokTempDirs = []string{"/tmp", "/var/tmp"}
 
-// grokTempCell reports whether a cell whose boxes keep their homes at or under
-// home, resolved, puts them in one of [grokTempDirs]: Grok starts in the home,
-// so it keeps its memory off there ([grokTempStart]). A box's TMPDIR is its
-// own, beside its home, and so never holds it.
-func grokTempCell(home string) bool {
-	for _, d := range grokTempDirs {
-		if home == d || strings.HasPrefix(home, d+"/") {
-			return true
+// grokTempCell reports whether m's boxes keep their homes in a temporary
+// directory: Grok starts in the home, so it keeps its memory off there
+// ([grokTempStart]).
+func grokTempCell(m MemoryMember) bool { return grokTempCellIn(m.Home, m.TempDir, grokTempDirs) }
+
+// grokTempCellIn reports whether home is, or is under, one of dirs or tmpdir,
+// by the rule [grokTempScript] holds a box to: each as written and resolved on
+// the engine host, where a direct cell's boxes live (macOS's /tmp is
+// /private/tmp); a container's home resolves as itself.
+func grokTempCellIn(home, tmpdir string, dirs []string) bool {
+	if home == "" {
+		return false
+	}
+	homes := []string{home, resolvedOnHost(home)}
+	for _, d := range append(slices.Clone(dirs), tmpdir) {
+		if d == "" {
+			continue
+		}
+		for _, t := range []string{d, resolvedOnHost(d)} {
+			for _, h := range homes {
+				if t != "/" && (h == t || strings.HasPrefix(h, t+"/")) {
+					return true
+				}
+			}
 		}
 	}
 	return false
+}
+
+// resolvedOnHost is p with every link of its longest existing ancestor on the
+// engine host resolved, the rest joined on as written.
+func resolvedOnHost(p string) string {
+	rest := ""
+	for at := filepath.Clean(p); ; at = filepath.Dir(at) {
+		if resolved, err := filepath.EvalSymlinks(at); err == nil {
+			return filepath.Join(resolved, rest)
+		}
+		if filepath.Dir(at) == at {
+			return filepath.Clean(p)
+		}
+		rest = filepath.Join(filepath.Base(at), rest)
+	}
 }
 
 // grokTempScript prints `temp` where start's realpath is, or is under, the

@@ -1057,8 +1057,10 @@ func TestAGrokTurnWhoseFlushGaveUpExitsClean(t *testing.T) {
 // /var/tmp or TMPDIR, one equal to one, and one reached through a link into one
 // are; one beside TMPDIR, sharing its name's prefix, or holding it, is not.
 //
+// The launch asks with the run's environment, whose TMPDIR the job's start has.
+//
 // Mutation: drop /var/tmp or TMPDIR from the check, compare the paths unresolved,
-// or match a sibling sharing a prefix, and a case goes red.
+// match a sibling sharing a prefix, or ask without the run's env: a case goes red.
 func TestAGrokLaunchRecordsAStartInATemporaryDirectory(t *testing.T) {
 	t.Parallel()
 	if !slices.Equal(grokTempDirs, []string{"/tmp", "/var/tmp"}) {
@@ -1103,14 +1105,18 @@ func TestAGrokLaunchRecordsAStartInATemporaryDirectory(t *testing.T) {
 		}
 	}
 	box := sandbox.NewFakeSandbox("b")
-	box.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
+	box.ExecFunc = func(_ context.Context, cmd string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
 		if cmd != grokTempScript("/home/crewlet", grokTempDirs) {
 			return sandbox.ExecResult{}, fmt.Errorf("unexpected command %q", cmd)
 		}
+		if opts.Env["TMPDIR"] != "/home" {
+			return sandbox.ExecResult{}, nil
+		}
 		return sandbox.ExecResult{Stdout: "temp\n"}, nil
 	}
-	if got, err := grokTempStart(t.Context(), box, Paths{Home: "/home/crewlet"}); err != nil || !got {
-		t.Errorf("the box said its home is temporary, and the launch read %v (%v)", got, err)
+	got, err := grokTempStart(t.Context(), box, Paths{Home: "/home/crewlet"}, map[string]string{"TMPDIR": "/home"})
+	if err != nil || !got {
+		t.Errorf("the run's TMPDIR holds its home, and the launch read a temporary start %v (%v)", got, err)
 	}
 }
 

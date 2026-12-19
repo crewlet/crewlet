@@ -1592,7 +1592,7 @@ const noSeatInbox queue.Attachment = 0
 // Mutation, each red: answer from the first member alone (the mixed chains
 // lose a keeper or their note); drop Unkept (the OpenCode chain is told its
 // memory stays); judge Grok by its runner alone (the chain whose boxes lie
-// under /tmp names it).
+// under /tmp names it), or pass over the role's TMPDIR.
 func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 	t.Parallel()
 	agyNote := executor.MemoryNotes([]executor.MemoryMember{{Runner: executor.AntigravityCLIName}})
@@ -1609,6 +1609,7 @@ func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 		want    prompts.SeatMemory
 		asks    bool
 		home    string
+		tmpdir  string // the role's sandbox TMPDIR
 	}{
 		"antigravity alone": {members: []chainMember{agy},
 			want: prompts.SeatMemory{Keepers: []string{"Antigravity CLI"}, Note: agyNote}, asks: true},
@@ -1626,10 +1627,15 @@ func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 			want: prompts.SeatMemory{Keepers: []string{"Grok Build"}}},
 		"grok, its boxes under /tmp": {members: []chainMember{grok, claude}, home: "/tmp/crewlet/sandboxes/boxes",
 			want: prompts.SeatMemory{Keepers: []string{"Claude Code"}, Unkept: true}},
+		"grok, its runs' TMPDIR over the homes": {members: []chainMember{grok, claude}, home: "/srv/boxes",
+			tmpdir: "/srv", want: prompts.SeatMemory{Keepers: []string{"Claude Code"}, Unkept: true}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			c, seat := chainCompany(t, tc.members...)
+			if tc.tmpdir != "" {
+				seat.Sandbox = &org.RoleSandbox{Env: map[string]string{"TMPDIR": tc.tmpdir}}
+			}
 			asks := sandbox.NewFakeRunner(executor.AntigravityCLIName)
 			asks.HoldAsks = true
 			provider := sandbox.NewFakeProvider()

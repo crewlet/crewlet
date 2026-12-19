@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"slices"
@@ -541,7 +542,7 @@ func TestAChainsMemoryNoteNamesEachCarryingHarnessOnceInOrder(t *testing.T) {
 		"second": {State: memoryOn, Told: "SECOND keeps it there."},
 		"silent": {State: memoryOn},
 		"off":    {State: memoryOff, Told: "OFF would say this."},
-		"homed":  {State: memoryOn, Told: "HOMED keeps it.", HomeOff: func(h string) bool { return h == "/scratch" }},
+		"homed":  {State: memoryOn, Told: "HOMED keeps it.", HomeOff: func(m MemoryMember) bool { return m.Home == "/scratch" }},
 	}
 	for _, tc := range []struct {
 		chain []string
@@ -572,26 +573,53 @@ func membersOf(chain []string) []MemoryMember {
 }
 
 // GROK BUILD KEEPS NO MEMORY FOR A CELL WHOSE BOX HOMES LIE IN A TEMPORARY
-// DIRECTORY (measured: memory off under /tmp and /var/tmp), so the seat's prompt
-// names it no keeper there, and names it in a container's home or a direct
-// cell's under the operator's home.
+// DIRECTORY (measured: memory off under /tmp, /var/tmp and TMPDIR), so the
+// seat's prompt names it no keeper there, and names it in a container's home
+// or a direct cell's under the operator's home. Each side is also read
+// resolved on the engine host: a link to a temporary directory is one.
 //
-// Mutation, red: drop Grok's HomeOff, match /tmpfoo, or drop /var/tmp.
+// Mutation, red: drop Grok's HomeOff, match /tmpfoo, drop /var/tmp, pass over
+// the runs' TMPDIR, or read either side as written alone.
 func TestGrokKeepsNoMemoryInACellWhoseHomesAreTemporary(t *testing.T) {
 	t.Parallel()
-	for home, kept := range map[string]bool{
-		sandbox.DefaultHome:                 true,
-		"/home/op/.crewlet/sandboxes/boxes": true,
-		"/tmpfoo/boxes":                     true,
-		"":                                  true,
-		"/tmp":                              false,
-		"/tmp/crewlet/boxes":                false,
-		"/var/tmp/boxes":                    false,
+	for _, c := range []struct {
+		home, tmpdir string
+		kept         bool
+	}{
+		{sandbox.DefaultHome, "", true},
+		{"/home/op/.crewlet/sandboxes/boxes", "", true},
+		{"/tmpfoo/boxes", "", true},
+		{"", "", true},
+		{"/tmp", "", false},
+		{"/tmp/crewlet/boxes", "", false},
+		{"/var/tmp/boxes", "", false},
+		{"/home/op/boxes", "/home/op", false},
+		{"/home/op/boxes", "/home/op/boxes/b/.tmp", true},
 	} {
-		keepers, _ := MemoryKeepers([]MemoryMember{{Runner: GrokName, Home: home}})
-		if got := slices.Contains(keepers, "Grok Build"); got != kept {
-			t.Errorf("a cell whose homes lie at %q: Grok Build named a keeper %v, want %v", home, got, kept)
+		keepers, _, _ := MemoryKeepers([]MemoryMember{{Runner: GrokName, Home: c.home, TempDir: c.tmpdir}})
+		if got := slices.Contains(keepers, "Grok Build"); got != c.kept {
+			t.Errorf("a cell whose homes lie at %q, TMPDIR %q: Grok Build named a keeper %v, want %v", c.home,
+				c.tmpdir, got, c.kept)
 		}
+	}
+	dir := t.TempDir()
+	target, link := filepath.Join(dir, "target"), filepath.Join(dir, "link")
+	if err := os.Mkdir(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ home, tmpdir string }{
+		{link + "/boxes", target},
+		{target + "/boxes", link},
+	} {
+		if !grokTempCellIn(c.home, c.tmpdir, nil) {
+			t.Errorf("homes at %s, TMPDIR %s: not read as temporary, the link resolved", c.home, c.tmpdir)
+		}
+	}
+	if grokTempCellIn(target+"x/boxes", link, nil) {
+		t.Errorf("homes beside a resolved TMPDIR read as under it")
 	}
 }
 
@@ -606,25 +634,27 @@ func TestAChainsMemoryKeepersNameEachCarryingHarnessOnceAndSayWhereNone(t *testi
 		"b":     {State: memoryOn, Name: "B Agent"},
 		"off":   {State: memoryOff},
 		"none":  {State: memoryNone},
-		"homed": {State: memoryOn, Name: "Homed", HomeOff: func(h string) bool { return h == "/scratch" }},
+		"homed": {State: memoryOn, Name: "Homed", HomeOff: func(m MemoryMember) bool { return m.Home == "/scratch" }},
 	}
 	for _, tc := range []struct {
-		chain   []string
-		keepers []string
-		unkept  bool
+		chain          []string
+		keepers        []string
+		unkept, inCell bool
 	}{
-		{[]string{"a"}, []string{"A Code"}, false},
-		{[]string{"a", "b", "a"}, []string{"A Code", "B Agent"}, false},
-		{[]string{"b", "off", "a"}, []string{"B Agent", "A Code"}, true},
-		{[]string{"none"}, nil, true},
-		{[]string{"unknown", "a"}, []string{"A Code"}, true},
-		{[]string{"homed@/home/user", "a"}, []string{"Homed", "A Code"}, false},
-		{[]string{"homed@/scratch", "a"}, []string{"A Code"}, true},
-		{[]string{"homed@/scratch", "homed@/home/user"}, []string{"Homed"}, true},
+		{[]string{"a"}, []string{"A Code"}, false, false},
+		{[]string{"a", "b", "a"}, []string{"A Code", "B Agent"}, false, false},
+		{[]string{"b", "off", "a"}, []string{"B Agent", "A Code"}, true, false},
+		{[]string{"none"}, nil, true, false},
+		{[]string{"unknown", "a"}, []string{"A Code"}, true, false},
+		{[]string{"homed@/home/user", "a"}, []string{"Homed", "A Code"}, false, false},
+		{[]string{"homed@/scratch", "a"}, []string{"A Code"}, true, false},
+		{[]string{"homed@/scratch", "homed@/home/user"}, []string{"Homed"}, false, true},
+		{[]string{"homed@/home/user", "off", "homed@/scratch"}, []string{"Homed"}, true, true},
 	} {
-		keepers, unkept := memoryKeepers(rows, membersOf(tc.chain))
-		if !slices.Equal(keepers, tc.keepers) || unkept != tc.unkept {
-			t.Errorf("chain %v: keepers %q, unkept %v; want %q, %v", tc.chain, keepers, unkept, tc.keepers, tc.unkept)
+		keepers, unkept, inCell := memoryKeepers(rows, membersOf(tc.chain))
+		if !slices.Equal(keepers, tc.keepers) || unkept != tc.unkept || inCell != tc.inCell {
+			t.Errorf("chain %v: keepers %q, unkept %v, in a cell %v; want %q, %v, %v", tc.chain, keepers, unkept,
+				inCell, tc.keepers, tc.unkept, tc.inCell)
 		}
 	}
 }

@@ -53,8 +53,11 @@ two turns' memories merge and a person's delete during a turn sticks. A store
 that rests on state the box does not carry stays off, and a background memory
 pass stays on ([below](#amendment-a-background-memory-pass-stays-on-its-uncounted-spend-marked-cut)).
 A switch Crewlet turns on sits below the person's own settings: it is set only
-where no setting of the box's, its image's or its organization's turns it
-either way, so a person who turned their harness's memory off keeps it off.
+where no setting the box holds (its home's, its image's, a managed file an
+organization puts there, its environment) turns it either way, so a person
+who turned their harness's memory off keeps it off. A harness's remote
+setting that ranks below the person's own file is outranked by Crewlet's as by
+theirs (Grok Build's, whose value was not measured).
 A switch Crewlet keeps off is pinned at the layer that wins, one no checkout's
 own settings outrank. Each runner says whether its memory makes model calls of
 its own: none, off, counted or uncounted.

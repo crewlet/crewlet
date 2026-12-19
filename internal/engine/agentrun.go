@@ -1322,8 +1322,9 @@ var _ runner.MemoryTeller = (*agentLauncher)(nil)
 // cannot be walked, which the launch then refuses with its own reason.
 func (l *agentLauncher) SeatMemory(context.Context) prompts.SeatMemory {
 	members := l.chainMemory()
-	keepers, unkept := executor.MemoryKeepers(members)
-	return prompts.SeatMemory{Keepers: keepers, Unkept: unkept, Note: executor.MemoryNotes(members)}
+	keepers, unkept, unkeptCell := executor.MemoryKeepers(members)
+	return prompts.SeatMemory{Keepers: keepers, Unkept: unkept, UnkeptCell: unkeptCell,
+		Note: executor.MemoryNotes(members)}
 }
 
 var _ runner.HoldAsker = (*agentLauncher)(nil)
@@ -1350,14 +1351,30 @@ func (l *agentLauncher) chainMemory() []executor.MemoryMember {
 	if err != nil {
 		return nil
 	}
+	var roleEnv map[string]string
+	if settings := seatSandbox(l.company, l.seat.Handle()); settings != nil {
+		roleEnv = settings.Env
+	}
 	out := make([]executor.MemoryMember, 0, len(members))
 	for _, m := range members {
 		if agent, ok := m.Provider.(*harness.Provider); ok {
 			out = append(out, executor.MemoryMember{Runner: agent.Harness(),
-				Home: manager.BoxHome(memberCell(l.company, manager, m.Key))})
+				Home:    manager.BoxHome(memberCell(l.company, manager, m.Key)),
+				TempDir: declaredTempDir(agent.SandboxEnv(), roleEnv)})
 		}
 	}
 	return out
+}
+
+// declaredTempDir is the TMPDIR a member's runs are declared with, the role's
+// over its entry's, as the run's environment lays them. A `${...}` in it, only
+// a launch resolves, matches no home, so the prompt names the harness a keeper
+// and the launch's own reading of its start tells the run ([executor.Grok]).
+func declaredTempDir(entry, role map[string]string) string {
+	if v, ok := role["TMPDIR"]; ok {
+		return v
+	}
+	return entry["TMPDIR"]
 }
 
 // chainHarnesses is the harness of each member of the seat's executor chain, in

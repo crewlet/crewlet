@@ -63,8 +63,9 @@ type SeatMemory struct {
 	Keepers []string
 
 	// Unkept is whether another harness of the chain keeps none, so that a
-	// run on it starts without the seat's memory and saves nothing to it.
-	Unkept bool
+	// run on it starts without the seat's memory and saves nothing to it;
+	// UnkeptCell whether a keeper keeps none in another member's cell.
+	Unkept, UnkeptCell bool
 
 	// Note is where the keepers keep it and how, in their own words, for a
 	// harness that would not otherwise find it ([MemoryNoteTokens]).
@@ -92,13 +93,22 @@ func memorySection(m SeatMemory) []string {
 		return []string{yourMemoryHeading, memoryNone}
 	}
 	kept := "Your harness's own memory is this seat's only memory, and it stays with the seat. "
-	if m.Unkept {
-		keep := "keeps"
+	if m.Unkept || m.UnkeptCell {
+		keep, same := "keeps", "this harness"
 		if len(m.Keepers) > 1 {
-			keep = "keep"
+			keep, same = "keep", "one of them"
+		}
+		var without string
+		switch {
+		case m.Unkept && m.UnkeptCell:
+			without = "a run on another of its harnesses, or of " + same + " in another cell,"
+		case m.Unkept:
+			without = "a run on another of its harnesses"
+		default:
+			without = "a run of " + same + " in another cell"
 		}
 		kept = "This seat's only memory is its harness's own, and only " + harnesses(m.Keepers) + " " + keep +
-			" it between runs: a run on another of its harnesses starts without it and saves nothing to it. "
+			" it between runs: " + without + " starts without it and saves nothing to it. "
 	}
 	section := []string{yourMemoryHeading, kept + memoryKept}
 	if m.Note != "" {
