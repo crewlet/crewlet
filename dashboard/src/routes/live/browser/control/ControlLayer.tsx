@@ -327,11 +327,12 @@ interface KeptNote {
  */
 function keptAt(ended: Extract<ControlState, { phase: "ended" }>, draft: string): KeptNote[] {
   const kept: KeptNote[] = [];
-  const sent = ended.sent?.trim() ?? "";
   const fate = ended.note;
-  if (sent !== "" && fate !== null && fate !== "delivered" && fate !== "none") {
-    kept.push({ words: sent, kind: fate === "unknown" ? "unknown" : "lost" });
-  }
+  // Handed back with the note the agent got: the draft was what went, as the
+  // form takes no word while a hand-back is out.
+  if (fate === "delivered") return kept;
+  const sent = ended.sent?.trim() ?? "";
+  if (sent !== "") kept.push({ words: sent, kind: fate === "unknown" ? "unknown" : "lost" });
   const unsent = noteOf(draft).note.trim();
   if (unsent !== "" && unsent !== sent && ended.end !== "released") {
     kept.push({ words: unsent, kind: "unsent" });
@@ -392,6 +393,8 @@ function Layer({
     setWas(state);
     if (state.phase === "ended" && was.phase !== "ended") {
       setKept([...kept, ...keptAt(state, draft.note)]);
+      // The form's words go with the hold: what the person must keep is kept apart.
+      setDraft(NO_DRAFT);
     }
   }
   // A REFUSAL STANDS UNTIL THE PERSON'S NEXT PRESS, which puts it away.

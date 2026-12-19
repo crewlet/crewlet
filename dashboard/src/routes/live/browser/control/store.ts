@@ -228,7 +228,9 @@ export type ControlState =
   /** Hand back asked, renewals going on until it is answered. */
   | { phase: "handing_back"; take: string; taken: BrowserControlTaken }
   /** Control ended: how, what became of a hand-back's note, the note that
-   *  hand-back carried (null where `note` is), and the words for both. */
+   *  hand-back carried where the agent did not get it or may not have, which
+   *  the page keeps for the person (null for any other), and the words for
+   *  both. */
   | ({
       phase: "ended";
       end: ControlEnd;
@@ -784,7 +786,10 @@ export class ControlStore {
     for (const name of [...hold.timers.keys()]) if (name !== "take") this.clear(hold, name);
     const handing = hold.lease?.handing;
     const fate = note === null || !handing ? null : handing.note === "" ? "none" : note;
-    const sent = fate === null || !handing ? null : handing.note;
+    // A NOTE THE AGENT GOT GOES WITH THE HOLD: only one the page keeps for the
+    // person, lost or perhaps lost, outlives it (`ControlLayer.tsx`, [keptAt]).
+    const kept = handing && fate !== null && fate !== "delivered" && fate !== "none";
+    const sent = kept ? handing.note : null;
     const words = endedWords(end, fate, hold.lease?.taken ?? null);
     if (this.live() === hold) this.set({ kind: "ended", end, note: fate, sent, words });
     this.forgetIfSettled();
