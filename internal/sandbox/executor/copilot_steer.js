@@ -50,7 +50,10 @@
 // where every main prompt is refused, or a spent run, where the cap refuses
 // them. It sends and keeps nothing more, and exits at `graceMs`, the engine's
 // stop grace, should Copilot not have killed it first. Any other SIGTERM, a
-// reload's, exits as its default would: a reload limits nothing.
+// reload's, exits as its default would: a reload limits nothing. The engine's
+// at-once kills (a read cut short, an ask that failed: internal/sandbox's
+// endJob) write no mark: their kill reaches every process of the job at once,
+// and a box the ask could not reach takes no write either.
 //
 // THE BRIDGE'S NAMES. A custom agent's own `mcp-servers` entry named as one of
 // Crewlet's own servers (`bridges`: the bridge's `crewlet`) connects for that
@@ -226,6 +229,10 @@ async function arm({
   // STOPPED, above), ended where the engine ended the run: it keeps nothing.
   let leaving = false
   let ended = false
+  // marked is whether the engine has ended the run: its script's mark, read
+  // on every main prompt too, so the refusal holds whatever order Copilot's
+  // teardown takes or however late its SIGTERM comes.
+  const marked = () => typeof endMark === "string" && endMark !== "" && existsSync(endMark)
   const save = () => leaving || (launch !== null && keep(state, launch, { turns, cursor, sent: [...sent] }))
   // unkept is a capped run whose count was not kept, or not read back.
   let unkept = capped && kept.broken
@@ -481,7 +488,7 @@ async function arm({
         // REFUSED, NOT ABORTED (STOPPED IS STOPPED, above): an abort awaited
         // here held the session until Copilot gave the hook up, 136 s later.
         if (mainAgent(input) === false) return
-        if (ended) return { decision: "block", reason: endingMessage }
+        if (ended || marked()) return { decision: "block", reason: endingMessage }
         if (spent()) return { decision: "block", reason: spentMessage }
       },
       onPreToolUse: async (input) => {
@@ -548,7 +555,7 @@ async function arm({
   }
   const ending = () => {
     if (leaving) return
-    ended = typeof endMark === "string" && endMark !== "" && existsSync(endMark)
+    ended = marked()
     if (!ended && !spent()) return exit()
     leaving = true
     life.abort()

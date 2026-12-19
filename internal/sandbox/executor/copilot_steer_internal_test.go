@@ -644,6 +644,41 @@ func TestAnEndingCopilotExtensionOutlivesCopilotsTeardown(t *testing.T) {
 	}
 }
 
+// A RUN THE ENGINE MARKED ENDED REFUSES THE MAIN PROMPT WITH NO SIGTERM YET:
+// the extension reads the script's mark on every main prompt, so the refusal
+// holds whatever order Copilot's teardown takes. Within its cap and unmarked,
+// the prompt goes on; a subagent's is let be.
+//
+// Mutation: read the mark only at SIGTERM, and the case fails.
+func TestAMarkedCopilotRunRefusesTheMainPromptBeforeAnySIGTERM(t *testing.T) {
+	mark := filepath.Join(t.TempDir(), "copilot-ending")
+	p := startCopilotProbe(t, copilotExtensionSettings{Cap: 10, Ending: mark})
+	p.expect("joined")
+	p.expectArmed()
+	p.event("assistant.turn_start", "", nil)
+	prompt := func(agent string) map[string]any {
+		t.Helper()
+		input := map[string]any{"prompt": "<system_notification>"}
+		if agent != "" {
+			input["agentId"] = agent
+		}
+		p.hook("onUserPromptSubmitted", input)
+		return p.expect("hooked").Output
+	}
+	if out := prompt(""); out != nil {
+		t.Fatalf("an unmarked run within its cap: answered %v, want the prompt let through", out)
+	}
+	if err := os.WriteFile(mark, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out := prompt(""); out["decision"] != "block" || out["reason"] != "crewlet: this run was ended" {
+		t.Fatalf("a marked run's main prompt: answered %v, want it blocked as ended", out)
+	}
+	if out := prompt("sub-1"); out != nil {
+		t.Fatalf("a marked run's subagent prompt: answered %v, want it let be", out)
+	}
+}
+
 // A refusal of the route ends the extension's asking for the rest of the run.
 //
 // Mutation: retry a 401 as a failure — the extension polls again.
