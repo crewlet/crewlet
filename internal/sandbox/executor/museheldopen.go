@@ -30,7 +30,7 @@ const museHeldPoll = "1"
 // `run.terminal` record past the end's mark ([museReported]), before it ends
 // Muse anyway. The hook marks the end before Muse ends its turn, so an end at
 // once can cut the report and lose the answer (1 run in 14). Muse 1.4.25 wrote
-// it 108-180 ms after the mark in 10 of 10 runs (measured); 5 s is over 25
+// it 108-174 ms after the mark in 12 of 12 runs (measured); 5 s is over 25
 // times that, and bounds how long a Muse that waits on a sub-agent, never
 // reporting, keeps its seat past the end.
 const museEndGrace = "5"
