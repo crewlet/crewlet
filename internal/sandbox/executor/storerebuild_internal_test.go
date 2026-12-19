@@ -286,7 +286,8 @@ func TestARebuiltStoreHoldsNoValueTheScrubTakesOut(t *testing.T) {
 }
 
 // sameBytesButValue reports where got is not want with each engine value
-// replaced by marker, and the shape by a marker of the store's own.
+// replaced by marker, and each of the shape's places by a marker of the
+// store's own.
 func sameBytesButValue(t *testing.T, table string, want, got, marker []byte) {
 	t.Helper()
 	if len(got) != len(want) {
@@ -294,11 +295,17 @@ func sameBytesButValue(t *testing.T, table string, want, got, marker []byte) {
 		return
 	}
 	expect := bytes.ReplaceAll(want, []byte(storeValue), marker)
-	if at := bytes.Index(expect, []byte(storeShape)); at >= 0 {
+	for from := 0; ; {
+		at := bytes.Index(expect[from:], []byte(storeShape))
+		if at < 0 {
+			break
+		}
+		at += from
 		if !ownMarker(got[at : at+len(storeShape)]) {
 			t.Errorf("%s holds %q where the shape was, not a marker", table, got[at:at+len(storeShape)])
 		}
 		copy(expect[at:], got[at:at+len(storeShape)])
+		from = at + len(storeShape)
 	}
 	if !bytes.Equal(got, expect) {
 		t.Errorf("%s holds a value changed past the value and the shape:\n%q\nwant\n%q", table, got, expect)

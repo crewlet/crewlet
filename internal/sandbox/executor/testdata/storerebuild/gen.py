@@ -62,7 +62,7 @@ for create in creates:
     c.execute(create)
 c.execute("INSERT INTO trajectory_meta VALUES ('11111111-2222-4333-8444-000000000001', 'cascade-1', 1, 2)")
 for i in range(4):
-    text = ("step %d said %s and then %s, done." % (i, VALUE, SHAPE)).encode()
+    text = ("step %d said %s and then %s, done; and %s again." % (i, VALUE, SHAPE, SHAPE)).encode()
     c.execute("INSERT INTO steps(idx, step_type, status, metadata, step_payload) VALUES (?, ?, ?, ?, ?)",
               (i, 14, 3, frame(1, b"meta-%d" % i), frame(1, text) + frame(2, struct.pack("<q", i))))
 data = bytearray(b"g" * 60000)
