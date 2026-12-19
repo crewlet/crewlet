@@ -40,7 +40,7 @@ func hookLeft(limit int, made func() (int, error)) func(context.Context) (*int, 
 // agyStreamCount is an Antigravity CLI run's requests off its job's stream, by
 // internal/sandbox/executor's agyEvents.Requests: one for each agent_response
 // step done and one for each checkpoint done, whose summary requests fire no
-// PreInvocation; a line past [agyStreamLineBytes] is counted by the type its
+// PreInvocation; a line past [engineLineBytes] is counted by the type its
 // head or tail names, as that count counts a line it skips. Where fired names
 // the run's firings ([agyFired]) it is the larger of that and the firings with
 // the checkpoints, as the engine's count of a capped run is, live and at its
@@ -53,7 +53,7 @@ type agyStreamCount struct {
 
 func newAgyStreamCount(stream, fired string) *agyStreamCount {
 	a := &agyStreamCount{fired: fired}
-	a.tail = &recordTail{path: stream, bound: agyStreamLineBytes, long: a.long}
+	a.tail = &recordTail{path: stream, bound: engineLineBytes, long: a.long}
 	return a
 }
 
@@ -98,10 +98,10 @@ func (a *agyStreamCount) line(raw []byte) {
 	}
 }
 
-// agyStreamLineBytes is the longest stream line the count reads whole: the
-// engine's count's bound (internal/sandbox's MaxFileBytes), so the two judge
-// every line alike and the hook reports what the cap will be held to.
-const agyStreamLineBytes = 32 << 20
+// engineLineBytes is the longest stream or record line a count reads whole:
+// the engine's count's bound (internal/sandbox's MaxFileBytes), so the two
+// judge every line alike and the hook reports what the cap will be held to.
+const engineLineBytes = 32 << 20
 
 // long counts the request of a line past the bound, off its ends.
 func (a *agyStreamCount) long(head, tail []byte) {
@@ -215,7 +215,8 @@ func readDaemonStart(path string) (map[string]int64, error) {
 // internal/sandbox/executor's museTraceCount: the main record the pointer names
 // past its lines at the launch, and each sub-agent's the script names in
 // children (`<lines at the launch> <path>` a line), each request's trace and
-// each compaction's summary requests.
+// each compaction's summary requests; a line past [engineLineBytes] is a trace
+// where either end names one, as that count counts a line it skips.
 type museRequestCount struct {
 	pointer, children string
 	tails             map[string]*recordTail
@@ -244,7 +245,7 @@ func (m *museRequestCount) made() (int, error) {
 	for path, skip := range records {
 		t, ok := m.tails[path]
 		if !ok {
-			t = &recordTail{path: path, skip: skip}
+			t = &recordTail{path: path, skip: skip, bound: engineLineBytes, long: m.long}
 			m.tails[path] = t
 		}
 		if err = t.read(m.line); err != nil && !os.IsNotExist(err) {
@@ -252,6 +253,17 @@ func (m *museRequestCount) made() (int, error) {
 		}
 	}
 	return m.n, nil
+}
+
+// museTraceNeedle is how a trace's line names its kind
+// (internal/sandbox/executor's museTraceNeedle).
+const museTraceNeedle = `"kind":"model_input_trace_recorded"`
+
+// long counts the request of a line past the bound, off its ends.
+func (m *museRequestCount) long(head, tail []byte) {
+	if bytes.Contains(head, []byte(museTraceNeedle)) || bytes.Contains(tail, []byte(museTraceNeedle)) {
+		m.n++
+	}
 }
 
 // line counts one session record's requests.

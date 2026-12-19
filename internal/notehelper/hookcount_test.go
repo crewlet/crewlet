@@ -19,17 +19,17 @@ import (
 )
 
 // EACH HARNESS REPORTS THE REQUESTS ITS RUN HAS LEFT, counted off the record
-// the run is counted by: agy's stream's responses and checkpoints done, one
-// past the engine's bound by either end; Grok's daemon log lines past their
-// size at the launch, each invocation once, a log the launch did not list read
-// whole, one gone since listed passed over; Muse's traces and compactions'
-// summaries past each record's lines at the launch, its sub-agents' among them.
-// A run with no cap reports none.
+// the run is counted by: agy's stream's responses and checkpoints done, and
+// Muse's traces and compactions' summaries past each record's lines at the
+// launch, its sub-agents' too, a line within the engine's bound read whole and
+// one past it by either end; Grok's daemon logs past their size at the launch,
+// each invocation once, an unlisted log whole, one gone passed over; none uncapped.
 //
-// Mutations: agy's checkpoints, or its line past the bound, not counted, a step
-// not done counted, within the engine's bound too, or a long line read off its
-// head alone; a Grok invocation counted twice, a log read from its start, or
-// one gone failing the count; Muse's earlier lines counted, or its sub-agent not.
+// Mutations: agy's or Muse's line past the bound not counted, or one within
+// it skipped; agy's checkpoints not counted, or a step not done; a long line
+// read off its head alone; a Grok invocation counted twice, a log read from
+// its start, or one gone failing the count; Muse's earlier lines counted, or
+// its sub-agent not.
 func TestEachHarnessReportsTheRequestsItsRunHasLeft(t *testing.T) {
 	t.Parallel()
 	trace := `{"payload_type":"runtime.session","payload":{"event":{"kind":"model_input_trace_recorded"}}}` + "\n"
@@ -44,9 +44,9 @@ func TestEachHarnessReportsTheRequestsItsRunHasLeft(t *testing.T) {
 		want *int
 	}{
 		{name: "agy", want: new(4), fire: func(t *testing.T, ask stopAsk) {
-			if agyStreamLineBytes != sandbox.MaxFileBytes {
+			if engineLineBytes != sandbox.MaxFileBytes {
 				t.Errorf("agy's count reads a line whole within %d bytes, the engine's within %d",
-					agyStreamLineBytes, sandbox.MaxFileBytes)
+					engineLineBytes, sandbox.MaxFileBytes)
 			}
 			f, stop, _ := agyStopBox(t, 7)
 			f.stepCap, f.stream = 10, filepath.Join(t.TempDir(), "result.json")
@@ -54,9 +54,9 @@ func TestEachHarnessReportsTheRequestsItsRunHasLeft(t *testing.T) {
 				agyStreamLine("agent_response", "DONE", ""), agyStreamLine("tool", "ACTIVE", ""),
 				agyStreamLine("tool", "DONE", ""), agyStreamLine("agent_response", "ERROR", ""),
 				agyStreamLine("agent_response", "DONE", ""), agyStreamLine("checkpoint", "DONE", ""),
-				agyStreamLine("checkpoint", "DONE", strings.Repeat("x", agyStreamLineBytes)),
-				agyStreamLine("agent_response", "ACTIVE", strings.Repeat("x", agyStreamLineBytes*2/3)),
-				`{"event":"step_update","step_update":{"text_delta":"` + strings.Repeat("x", agyStreamLineBytes) +
+				agyStreamLine("checkpoint", "DONE", strings.Repeat("x", engineLineBytes)),
+				agyStreamLine("agent_response", "ACTIVE", strings.Repeat("x", engineLineBytes*2/3)),
+				`{"event":"step_update","step_update":{"text_delta":"` + strings.Repeat("x", engineLineBytes) +
 					`","step_type":"agent_response"}}` + "\n",
 				agyStreamLine("agent_response", "DONE", ""), `{"event":"result","result":{"status":"SUCCESS"}}` + "\n"},
 				""))
@@ -88,11 +88,20 @@ func TestEachHarnessReportsTheRequestsItsRunHasLeft(t *testing.T) {
 			b := newGrokBox(t)
 			b.fire(t.Context(), ask, b.stop)
 		}},
-		{name: "muse", want: new(6), fire: func(t *testing.T, ask stopAsk) {
+		{name: "muse", want: new(4), fire: func(t *testing.T, ask stopAsk) {
 			f := museStopBox(t)
 			dir := t.TempDir()
 			main := filepath.Join(dir, "session.jsonl")
-			write(t, main, trace+trace+compaction)
+			event := func(fields string) string {
+				return `{"payload_type":"runtime.session","payload":{"event":{` + fields + `}}}` + "\n"
+			}
+			pad := func(n int) string { return strings.Repeat("x", n) }
+			write(t, main, trace+trace+compaction+
+				// Past the engine's bound: a trace by its head, and a completion.
+				event(`"kind":"model_input_trace_recorded","input":"`+pad(engineLineBytes)+`"`)+
+				event(`"kind":"model_completed","text":"`+pad(engineLineBytes)+`"`)+
+				// Within it, its kind at neither end: read whole, as the engine reads it.
+				event(`"input":"`+pad(engineLineBytes*2/3)+`","kind":"model_input_trace_recorded","z":"`+pad(32<<10)+`"`))
 			write(t, f.pointer, main+"\n1\n")
 			child := filepath.Join(dir, "subagent", "c1", "session.jsonl")
 			write(t, child, trace+trace)
