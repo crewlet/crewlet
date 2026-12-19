@@ -321,14 +321,14 @@ func TestAReplyBeforeAHeldRunParksIsItsAnswer(t *testing.T) {
 // a box gone silent, a script past its harness, or an end no record explains
 // ends the job and the run parks on the question the person already has, as a
 // job that finishes does; a put only claimed is finished under its own id, as
-// its announcement may be out. The turn cap and the wall-clock deadline spend
-// what the turn may do, so the run's report says the put question is withdrawn
-// and the turn resumes carrying none.
+// its announcement may be out. The turn cap and the deadline spend the turn, so
+// the report says the put question is withdrawn and the turn resumes carrying none.
 //
 // Mutations: drop a put question at every engine ending; park one at the cap or
-// deadline; drop one an unexplained end ended, or read it as the deadline's before
-// it passed or once the box was read; keep only a put marked; leave the withdrawal
-// out of the report or the mark off the row; announce it again, or afresh, at the park.
+// deadline, or lose that end in a host's reply; drop one an unexplained end ended,
+// or read it as the deadline's before it passed or once read; keep only a put
+// marked; leave the withdrawal out of the report or the mark off the row; announce
+// it again, or afresh, at the park.
 func TestAQuestionPutWhileHeldOutlivesAnEndingThatCanParkIt(t *testing.T) {
 	t.Parallel()
 	past := func(r *PendingRun) {
@@ -358,6 +358,7 @@ func TestAQuestionPutWhileHeldOutlivesAnEndingThatCanParkIt(t *testing.T) {
 		working   bool // the job still works when it is collected
 		host      bool // the box's host says it ended the job
 		passes    bool // the turn's deadline passes as the box is read
+		realHost  bool // the box's host reads it, its reply crossing as JSON
 		parks     bool
 	}{
 		{name: "its job finishing", end: finished, parks: true},
@@ -371,6 +372,8 @@ func TestAQuestionPutWhileHeldOutlivesAnEndingThatCanParkIt(t *testing.T) {
 		{name: "its turn cap", end: capped},
 		{name: "its turn cap, its put only claimed", end: capped, claimOnly: true},
 		{name: "its turn's deadline", edit: past, end: finished, working: true},
+		{name: "its turn's deadline, read on its box's host", edit: func(r *PendingRun) { past(r); elsewhere(r) },
+			end: finished, working: true, realHost: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -385,6 +388,9 @@ func TestAQuestionPutWhileHeldOutlivesAnEndingThatCanParkIt(t *testing.T) {
 					host = readingThen{host, func() { rig.now = rig.now.Add(2 * time.Minute) }}
 				}
 				rig.onNode(t, "node-a", host, nil)
+			}
+			if c.realHost {
+				rig.onNode(t, "node-a", hostAnswers{host: rig.hostOn(t, "node-b", rig.pending)}, nil)
 			}
 			launch := rig.get("t1").LaunchID
 			if c.claimOnly {
