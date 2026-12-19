@@ -11,6 +11,16 @@ import (
 // followed by the file's size and path.
 const boxFilesMark = "crewlet-file "
 
+// boxFilesEnd closes the answer of [boxFilesCommand]: one the box's output
+// bound cut ([sandbox] captureLimit, 256 KiB) ends without it, even where the
+// bound's note happens to fill a file's declared size exactly. The bound is
+// not raised for these reads: no harness's own cap on a settings file below it
+// could be read (Claude Code 2.1.353 states its --settings cap in MiB, its
+// value compiled away), so a real file may pass it, and every reader takes a
+// cut answer the safe way: a Claude Code hook switched off, a Grok Build
+// memory key set.
+const boxFilesEnd = "crewlet-files-end\n"
+
 // boxFilesCommand is the shell printing, for each of files the box's user
 // can read as a regular file, the mark, its size and its path on a line, then
 // its bytes: the box's own view of a harness's settings, outside its home too
@@ -29,7 +39,8 @@ func boxFilesCommand(files []string) string {
 		words[i] = shellword.Quote(f)
 	}
 	return `LC_ALL=C; export LC_ALL; for f in ` + strings.Join(words, " ") + `; do [ -f "$f" ] && [ -r "$f" ] || continue; ` +
-		`n=$(wc -c < "$f") || continue; printf '` + boxFilesMark + `%s %s\n' $n "$f"; cat -- "$f"; done; exit 0`
+		`n=$(wc -c < "$f") || continue; printf '` + boxFilesMark + `%s %s\n' $n "$f"; cat -- "$f"; done; ` +
+		`printf '` + boxFilesEnd[:len(boxFilesEnd)-1] + `\n'; exit 0`
 }
 
 // boxFileRead is one file of a [boxFilesCommand] answer.
@@ -39,13 +50,11 @@ type boxFileRead struct {
 }
 
 // boxFilesParse parses out, the answer of [boxFilesCommand], into its files
-// in order, and whether it is whole: sections alone, back to back. An answer
-// the box's output bound cut, inside a section or between two, ends in what
-// the bound says of it, so anything but a section reads as cut, and the
-// answer ends there.
+// in order, and whether it is whole: sections back to back, then [boxFilesEnd]
+// and nothing after it. Anything else reads as cut, and the answer ends there.
 func boxFilesParse(out string) ([]boxFileRead, bool) {
 	var files []boxFileRead
-	for out != "" {
+	for out != boxFilesEnd {
 		if !strings.HasPrefix(out, boxFilesMark) {
 			return files, false
 		}

@@ -906,6 +906,8 @@ func TestEveryGrokLaunchKeepsMemoryOnAndCaptured(t *testing.T) {
 			}
 			if c.cut {
 				out.WriteString("\n(1 more bytes of output not kept: past the 256 KiB a control command's output may hold)")
+			} else {
+				out.WriteString(boxFilesEnd)
 			}
 			return sandbox.ExecResult{Stdout: out.String()}, nil
 		}

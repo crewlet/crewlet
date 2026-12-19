@@ -2,11 +2,15 @@ package executor
 
 import (
 	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -27,7 +31,7 @@ func TestAManagedPolicySwitchingClaudeCodesHooksOffRefusesTheRun(t *testing.T) {
 		for _, f := range files {
 			b.WriteString(boxFilesMark + strconv.Itoa(len(f[1])) + " " + f[0] + "\n" + f[1])
 		}
-		return b.String()
+		return b.String() + boxFilesEnd
 	}
 	const repo = "/home/u/workspace/.claude/settings.json"
 	const managed = "/etc/claude-code/managed-settings.json"
@@ -77,13 +81,14 @@ func TestAManagedPolicySwitchingClaudeCodesHooksOffRefusesTheRun(t *testing.T) {
 }
 
 // A BOX'S ANSWER NAMING ITS FILES READS AS CUT WHEREVER ITS OUTPUT BOUND CUT IT:
-// inside a file, inside a mark's line, or between two files, the bound's note
-// following what it kept (and read into a cut section), or the note alone; an
-// answer of sections alone, none included, is whole. So a reader never takes a
-// cut answer for all the box holds.
+// inside a file, inside a mark's line, between two files, or before the close,
+// the bound's note following what it kept, or the note alone; and where the
+// note fills the last file's declared size exactly, which reads like a whole
+// section. Only sections then the close, as the box's shell prints them, are
+// whole. So a reader never takes a cut answer for all the box holds.
 //
-// Mutation: skip what is no section, or read a section past its end as whole,
-// and a row goes red.
+// Mutation: skip what is no section, read a section past its end as whole, or
+// drop the close, and a row goes red.
 func TestABoxFilesAnswerCutAnywhereReadsCut(t *testing.T) {
 	t.Parallel()
 	const note = "\n(9 more bytes of output not kept: past the 256 KiB a control command's output may hold)"
@@ -92,17 +97,34 @@ func TestABoxFilesAnswerCutAnywhereReadsCut(t *testing.T) {
 		out   string
 		files int // of a whole answer
 	}{
-		"whole":                 {one + boxFilesMark + "3 /b\ncde", 2},
-		"none":                  {"", 0},
-		"cut between two files": {one + note, -1},
-		"cut inside a file":     {one + boxFilesMark + "3 /b\ncd" + note, -1},
-		"cut in a mark's line":  {one + boxFilesMark + "3 /" + note, -1},
-		"the note alone":        {note[1:], -1},
+		"whole":                   {one + boxFilesMark + "3 /b\ncde" + boxFilesEnd, 2},
+		"none":                    {boxFilesEnd, 0},
+		"cut between two files":   {one + note, -1},
+		"cut inside a file":       {one + boxFilesMark + "3 /b\ncd" + note, -1},
+		"cut in a mark's line":    {one + boxFilesMark + "3 /" + note, -1},
+		"cut in the close":        {one + boxFilesEnd[:5] + note, -1},
+		"the note alone":          {note[1:], -1},
+		"nothing":                 {"", -1},
+		"the note filling a file": {one + boxFilesMark + strconv.Itoa(len("cd"+note)) + " /b\ncd" + note, -1},
+		"past the close":          {one + boxFilesEnd + "x", -1},
 	} {
 		files, whole := boxFilesParse(c.out)
 		if whole != (c.files >= 0) || whole && len(files) != c.files {
 			t.Errorf("%s: read %d files, whole %v; want %d (-1: cut)", name, len(files), whole, c.files)
 		}
+	}
+	dir := t.TempDir()
+	for name, body := range map[string]string{"a": "{}", "b": "crewlet-files-end\n"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sh := prereqtest.OnPath(t, "sh", "the box's shell prints the answer", "install a POSIX shell")
+	out, err := exec.Command(sh, "-c", boxFilesCommand([]string{dir + "/*"})).Output()
+	if files, whole := boxFilesParse(string(out)); err != nil || !whole || len(files) != 2 ||
+		string(files[1].raw) != "crewlet-files-end\n" {
+		t.Errorf("the box's shell answered %q (%v): read %d files, whole %v; want both, whole", out, err,
+			len(files), whole)
 	}
 }
 
