@@ -167,6 +167,12 @@ type Config struct {
 	// repository to the running job's row, as no other phase does. Nil offers none.
 	Checkout tools.Callable
 
+	// RepoTrust is the tool the executor's run trusts a checkout's own harness
+	// config through (`trust_repository_config`), offered beside the checkout
+	// for the same reason: it trusts what the running job's box checked out.
+	// Nil offers none, as for a seat no harness of whose chain gates that config.
+	RepoTrust tools.Callable
+
 	// Browser is the tool a browser seat's executor run waits through for a
 	// person to hand its browser back (`wait_for_browser`, ADR-0191), offered
 	// beside the ask: no other phase's run has a browser a person can take.
@@ -1380,6 +1386,15 @@ func (r *Runner) surfaceWith(ph phase.Phase, round int,
 			return nil, fmt.Errorf("runner: %s: %w", ph, err)
 		}
 		active = append(active, r.cfg.Checkout.Name())
+	}
+	// AND ITS TRUST IN A CHECKOUT'S CONFIG, for the same reason.
+	if ph == phase.Execute && r.cfg.RepoTrust != nil {
+		var err error
+		snapshot, err = snapshot.With(tools.Entry{Tool: r.cfg.RepoTrust, Origin: tools.OriginBuiltin})
+		if err != nil {
+			return nil, fmt.Errorf("runner: %s: %w", ph, err)
+		}
+		active = append(active, r.cfg.RepoTrust.Name())
 	}
 	// AND ITS WAIT FOR A PERSON TO HAND ITS BROWSER BACK, for the same reason.
 	if ph == phase.Execute && r.cfg.Browser != nil {

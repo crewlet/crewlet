@@ -28,8 +28,8 @@ const TrustRepositoryConfigTool = toolname.TrustRepositoryConfig
 // the engine names the repository for the turn's seat (a Gitlet repository
 // the run checked out by its id, a remote by [RepoConfigRepo.Remote]), writes
 // or deletes the seat's record in the coordination store and audits the act.
-// [ErrRepoNotCheckedOut] and [ErrRepoConfigRunEnded] are refusals the tool
-// words; any other error is the node's.
+// An error [RepoConfigRefusal] classes is a refusal the tool words; any other
+// error is the node's.
 type RepoConfigTrusts interface {
 	Trust(ctx context.Context, turn *turnctx.Turn, launch string,
 		req RepoConfigTrustRequest) (RepoConfigTrusted, error)
@@ -43,7 +43,28 @@ var (
 	ErrRepoNotCheckedOut = errors.New("builtin: the run did not check the repository out")
 	// ErrRepoConfigRunEnded is a call from a run that is no longer running.
 	ErrRepoConfigRunEnded = errors.New("builtin: the run is no longer running")
+	// ErrRepoConfigOtherHarness is a trust for a harness the run does not
+	// run, whose config its box never loads.
+	ErrRepoConfigOtherHarness = errors.New("builtin: the run does not run that harness")
+	// ErrRepoConfigRepoRefused is a repository no trust can be keyed by, the
+	// wrapping error saying why: a URL of this company's own Gitlet, whose
+	// checkouts are keyed by their id, or a key past the store's bound.
+	ErrRepoConfigRepoRefused = errors.New("builtin: no trust can name that repository")
 )
+
+// RepoConfigRefusal is the refusal a desk's error is, "" for the node's own
+// failure: what the tool answers and the act's audit records alike.
+func RepoConfigRefusal(err error) tools.Refusal {
+	switch {
+	case errors.Is(err, ErrRepoNotCheckedOut):
+		return tools.RefusalNotFound
+	case errors.Is(err, ErrRepoConfigRunEnded):
+		return tools.RefusalNotRunning
+	case errors.Is(err, ErrRepoConfigOtherHarness), errors.Is(err, ErrRepoConfigRepoRefused):
+		return tools.RefusalInvalid
+	}
+	return ""
+}
 
 // RepoConfigRepo is the repository a call names: Name as the call spelt it,
 // and Remote its key ([repoconfig.RemoteKey]) where Name is a remote rather
@@ -239,9 +260,24 @@ func (t *TrustRepositoryConfig) refusal(ctx context.Context, repo RepoConfigRepo
 	case errors.Is(err, ErrRepoConfigRunEnded):
 		return refusedBy(tools.RefusalNotRunning, err, tool+": this run is no longer running. "+nothing+
 			" End your turn.")
+	case errors.Is(err, ErrRepoConfigOtherHarness):
+		return failedArg("harness", tool+": "+deskWhy(err, ErrRepoConfigOtherHarness)+": trust only the "+
+			"config of the harness your run runs, the one its box loads. "+nothing)
+	case errors.Is(err, ErrRepoConfigRepoRefused):
+		return failedArg("repo", tool+": "+deskWhy(err, ErrRepoConfigRepoRefused)+". "+nothing)
 	}
 	return nodeFailure(ctx, tool, err, tool+" could not reach the store of your trusts", nothing+
 		" Call it again.")
+}
+
+// deskWhy is what a desk's err says beyond sentinel, which it wraps as
+// "<sentinel>: <why>"; the sentinel's own words where it says nothing more.
+func deskWhy(err, sentinel error) string {
+	text, cut := strings.CutPrefix(err.Error(), sentinel.Error()+": ")
+	if !cut {
+		return strings.TrimPrefix(sentinel.Error(), "builtin: ")
+	}
+	return text
 }
 
 // trustRecord is what the run is told of a trust or a withdrawal. The

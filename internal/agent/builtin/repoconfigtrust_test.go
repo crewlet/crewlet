@@ -314,8 +314,9 @@ func TestARevokeWithdrawsTheDigestItNamesAlone(t *testing.T) {
 // ONLY AN AGENT SEAT'S RUN TRUSTS, AND THE STORE'S ANSWER IS SAID AS ITS OWN: a
 // call naming no job is refused as unavailable before the store is asked; a
 // repository the run did not check out is not found, naming the tool that
-// checks it out; a run that ended is not running; and a store that cannot be
-// reached is unavailable, with nothing trusted.
+// checks it out; a run that ended is not running; another harness's config
+// or a repository no trust can name is an invalid argument; and a store that
+// cannot be reached is unavailable, with nothing trusted.
 func TestATrustIsRefusedWhereNoRunOfASeatCanHoldIt(t *testing.T) {
 	t.Parallel()
 	desk := &trustDesk{}
@@ -331,6 +332,10 @@ func TestATrustIsRefusedWhereNoRunOfASeatCanHoldIt(t *testing.T) {
 	}{
 		{builtin.ErrRepoNotCheckedOut, tools.RefusalNotFound, builtin.CodeCheckoutTool},
 		{builtin.ErrRepoConfigRunEnded, tools.RefusalNotRunning, "no longer running"},
+		{fmt.Errorf("%w: this run runs claude-code", builtin.ErrRepoConfigOtherHarness), tools.RefusalInvalid,
+			"this run runs claude-code: trust only"},
+		{fmt.Errorf("%w: name it as you checked it out", builtin.ErrRepoConfigRepoRefused), tools.RefusalInvalid,
+			"name it as you checked it out. Nothing was trusted."},
 		{fmt.Errorf("%w: the store is away", coord.ErrUnavailable), tools.RefusalUnavailable,
 			"Nothing was trusted"},
 	} {
@@ -338,6 +343,14 @@ func TestATrustIsRefusedWhereNoRunOfASeatCanHoldIt(t *testing.T) {
 		if !got.Failed || tools.RefusalOf(got) != c.class || !strings.Contains(got.Output, c.want) {
 			t.Errorf("a desk answering %v gave %v %q, want %s saying %q", c.err, tools.RefusalOf(got),
 				got.Output, c.class, c.want)
+		}
+		// THE AUDIT RECORDS THE SAME REFUSAL the run is told; a node's own
+		// failure is no refusal.
+		audited := builtin.RepoConfigRefusal(c.err)
+		if (c.class == tools.RefusalUnavailable && audited != "") ||
+			(c.class != tools.RefusalUnavailable && audited != c.class) {
+			t.Errorf("a desk answering %v is audited as refusal %q, while the run is told %s", c.err, audited,
+				c.class)
 		}
 	}
 	if builtin.NewTrustRepositoryConfig(nil) != nil {

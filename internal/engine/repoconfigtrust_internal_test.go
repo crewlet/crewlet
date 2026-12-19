@@ -1,0 +1,422 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/agent/phase"
+	"github.com/crewlet/crewlet/internal/agent/turn"
+	"github.com/crewlet/crewlet/internal/agent/turnctx"
+	"github.com/crewlet/crewlet/internal/coord"
+	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/org"
+	"github.com/crewlet/crewlet/internal/repoconfig"
+	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/executor"
+	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/tools"
+)
+
+// trustBase is coord.Fleet under a name an embedding can take: embedded as
+// coord.Fleet, its field would hide the interface's own Fleet method.
+type trustBase = coord.Fleet
+
+// trustsDown is a coordination store whose trusts cannot be reached.
+type trustsDown struct{ trustBase }
+
+func (trustsDown) PutRepoConfigTrust(context.Context, coord.RepoConfigTrust, uint64) (coord.RepoConfigTrust,
+	bool, error) {
+	return coord.RepoConfigTrust{}, false, fmt.Errorf("%w: the trusts did not answer", coord.ErrUnavailable)
+}
+
+func (trustsDown) DeleteRepoConfigTrust(context.Context, coord.RepoConfigTrustRef, uint64) (bool, error) {
+	return false, fmt.Errorf("%w: the trusts did not answer", coord.ErrUnavailable)
+}
+
+func (trustsDown) RepoConfigTrustsOf(context.Context, uuid.UUID) ([]coord.RepoConfigTrust, error) {
+	return nil, fmt.Errorf("%w: the trusts did not answer", coord.ErrUnavailable)
+}
+
+// trustRig is an engine with a sandbox runtime holding one Antigravity run of
+// seat swe, granted Gitlet's web, whose trusts are kept in fleet and whose
+// audits are kept in sent.
+type trustRig struct {
+	e      *Engine
+	fleet  *coordmemory.Fleet
+	sent   *publishedQueue
+	turn   *turnctx.Turn
+	launch string
+	webID  uuid.UUID
+}
+
+// boxGitBase is the rig's Gitlet base a box dials.
+const boxGitBase = "https://git.example.com/box/git"
+
+func newTrustRig(t *testing.T) *trustRig {
+	t.Helper()
+	ctx := t.Context()
+	fleet := coordmemory.NewFleet()
+	sent := &publishedQueue{}
+	e := &Engine{backends: &Backends{Queue: sent, Fleet: fleet}, boxGitURL: boxGitBase}
+	pending := sandbox.NewCoordStore(coordmemory.NewFleet(), unmeasuredFleet)
+	e.useSandbox(pending, nil)
+	seat := &org.Role{Name: "SWE"}
+	tc := &turnctx.Turn{RunID: statelog.NewOpID(time.Now(), ""), Seat: seat,
+		Org: &org.Organization{Name: "Acme", Roles: []*org.Role{seat}}}
+	webID := uuid.New()
+	row, err := pending.BeginLaunch(ctx, sandbox.PendingRun{TurnID: tc.RunID, AgentHandle: tc.Handle(),
+		AgentID: tc.AgentID(), Role: "SWE", Harness: executor.AntigravityCLIName,
+		Placement: string(sandbox.Direct), Reply: "tool", CreatedAt: time.Now().UTC(),
+		Repos: []sandbox.RunRepo{{Repo: "web", RepoID: webID.String(), Branch: "seats/swe/x",
+			Access: sandbox.RepoWrite}}}, sandbox.Fence{})
+	if err != nil {
+		t.Fatalf("begin the launch: %v", err)
+	}
+	return &trustRig{e: e, fleet: fleet, sent: sent, turn: tc, launch: row.LaunchID, webID: webID}
+}
+
+// digestOf is a distinct digest per n.
+func digestOf(n int) string { return fmt.Sprintf("%064x", n+1) }
+
+// request is a trust of repo at digest n.
+func (r *trustRig) request(repo builtin.RepoConfigRepo, n int) builtin.RepoConfigTrustRequest {
+	return builtin.RepoConfigTrustRequest{Repo: repo, Harness: repoconfig.AntigravityCLI, Digest: digestOf(n),
+		Roots: []coord.RepoConfigRoot{{Path: ".agents", Files: 1, Bytes: 10}}, Reason: "read every hook"}
+}
+
+// held is every trust the store holds for the rig's seat.
+func (r *trustRig) held(t *testing.T) []coord.RepoConfigTrust {
+	t.Helper()
+	got, err := r.fleet.RepoConfigTrustsOf(t.Context(), uuid.MustParse(r.turn.AgentID()))
+	if err != nil {
+		t.Fatalf("reading the seat's trusts: %v", err)
+	}
+	return got
+}
+
+// audits is every `repo_config_trust_acted` the rig published, in order.
+func (r *trustRig) audits() []types.RepoConfigTrustActed {
+	r.sent.mu.Lock()
+	defer r.sent.mu.Unlock()
+	var out []types.RepoConfigTrustActed
+	for _, ev := range r.sent.sent {
+		if rec, ok := ev.Data.(*types.RepoConfigTrustActed); ok {
+			out = append(out, *rec)
+		}
+	}
+	return out
+}
+
+// A TRUST OF A GITLET REPOSITORY IS KEYED BY THE ID ITS RUN WAS GRANTED, never
+// its name, so a rename moves nothing: the record names the seat, gitlet:<id>
+// and the digest, and is audited as the seat's own act. The same trust again
+// is held, not written twice.
+//
+// Mutation: key by the repository's name → the record's key is not the id's.
+func TestATrustOfAGitletRepositoryIsKeyedByTheIdItsRunWasGranted(t *testing.T) {
+	t.Parallel()
+	rig := newTrustRig(t)
+	desk := runTrusts{engine: rig.e}
+	got, err := desk.Trust(t.Context(), rig.turn, rig.launch, rig.request(builtin.RepoConfigRepo{Name: "web"}, 0))
+	want := coord.RepoConfigGitletKey(rig.webID)
+	if err != nil || got.Held || got.Trust.RepoKey != want || got.Trust.Repo != "web" ||
+		got.Trust.By != rig.turn.Handle() {
+		t.Fatalf("the trust answered %+v, %v; want it written under %s by %s", got, err, want, rig.turn.Handle())
+	}
+	if held := rig.held(t); len(held) != 1 || held[0].RepoKey != want || held[0].Digest != digestOf(0) {
+		t.Fatalf("the store holds %+v, want the one trust of %s", held, want)
+	}
+	again, err := desk.Trust(t.Context(), rig.turn, rig.launch, rig.request(builtin.RepoConfigRepo{Name: "web"}, 0))
+	if err != nil || !again.Held || len(rig.held(t)) != 1 {
+		t.Fatalf("the same trust again answered %+v, %v with %d held; want it held once", again, err,
+			len(rig.held(t)))
+	}
+	audits := rig.audits()
+	if len(audits) != 2 || audits[0].RepoKey != want || audits[0].Action != types.RepoConfigTrust ||
+		audits[0].ActorKind != "agent" || audits[0].Agent != rig.turn.AgentID() ||
+		audits[0].Outcome != types.AuditApplied || audits[0].Reason != "read every hook" {
+		t.Fatalf("the trusts were audited as %+v, want two applied trusts of %s by the seat", audits, want)
+	}
+}
+
+// A TRUST NAMES ONLY A REPOSITORY ITS RUN CAN LOAD, FOR ITS OWN HARNESS: a
+// Gitlet name the run did not check out is not found, a URL of this company's
+// own Gitlet is refused (the box keys those checkouts by id), and another
+// harness's config is refused, each with nothing written and the refusal
+// audited; a remote on another host is keyed by its remote key.
+//
+// Mutation: keep a remote by the URL as spelt → its credential is kept, red.
+//
+// Mutations, each red: skip the harness check; skip the Gitlet URL check.
+func TestATrustNamesOnlyARepositoryItsRunCanLoadForItsOwnHarness(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		repo    string
+		harness repoconfig.Harness
+		err     error
+		refusal tools.Refusal
+	}{
+		{"a Gitlet repository the run did not check out", "api", repoconfig.AntigravityCLI,
+			builtin.ErrRepoNotCheckedOut, tools.RefusalNotFound},
+		{"this company's Gitlet by its URL", boxGitBase + "/web.git", repoconfig.AntigravityCLI,
+			builtin.ErrRepoConfigRepoRefused, tools.RefusalInvalid},
+		{"another harness's config", "web", "claude-code", builtin.ErrRepoConfigOtherHarness,
+			tools.RefusalInvalid},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rig := newTrustRig(t)
+			repo := builtin.RepoConfigRepo{Name: tc.repo}
+			if key, err := repoconfig.RemoteKey(tc.repo); err == nil {
+				repo.Remote = key
+			}
+			req := rig.request(repo, 0)
+			req.Harness = tc.harness
+			_, err := runTrusts{engine: rig.e}.Trust(t.Context(), rig.turn, rig.launch, req)
+			if !errors.Is(err, tc.err) {
+				t.Fatalf("the trust answered %v, want %v", err, tc.err)
+			}
+			if held := rig.held(t); len(held) != 0 {
+				t.Errorf("a refused trust left %+v", held)
+			}
+			if a := rig.audits(); len(a) != 1 || a[0].Outcome != types.AuditRefused ||
+				a[0].Refusal != string(tc.refusal) {
+				t.Errorf("the refusal was audited as %+v, want one refused %s", a, tc.refusal)
+			}
+		})
+	}
+	// A REMOTE IS KEPT BY ITS HOST AND PATH, the URL's user part, which may
+	// carry a credential, in neither the record nor the audit.
+	rig := newTrustRig(t)
+	const url = "https://x-access-token:sk-not-real@github.com/acme/tools.git"
+	key, err := repoconfig.RemoteKey(url)
+	if err != nil {
+		t.Fatalf("RemoteKey: %v", err)
+	}
+	got, err := runTrusts{engine: rig.e}.Trust(t.Context(), rig.turn, rig.launch,
+		rig.request(builtin.RepoConfigRepo{Name: url, Remote: key}, 0))
+	if err != nil || got.Trust.RepoKey != key || got.Trust.Repo != "github.com/acme/tools" {
+		t.Fatalf("a remote's trust answered %+v, %v; want it keyed %s and named by host and path", got, err, key)
+	}
+	if a := rig.audits(); len(a) != 1 || strings.Contains(fmt.Sprintf("%+v", a[0]), "sk-not-real") {
+		t.Errorf("the remote's trust was audited as %+v, its URL's credential included", a)
+	}
+}
+
+// A SEAT HOLDS AT MOST coord.MaxRepoConfigTrustsPerRepo TRUSTS OF ONE
+// REPOSITORY'S CONFIG: the trust past it drops the oldest by the store's
+// version, never the one just written, and names the digest dropped, in its
+// answer and its audit. Another repository's trusts are untouched.
+//
+// Mutations, each red: drop none; drop the newest; count every repository.
+func TestATrustPastTheCapDropsTheOldestOfThatRepository(t *testing.T) {
+	t.Parallel()
+	rig := newTrustRig(t)
+	desk := runTrusts{engine: rig.e}
+	ctx := t.Context()
+	other, err := repoconfig.RemoteKey("https://github.com/acme/other")
+	if err != nil {
+		t.Fatalf("RemoteKey: %v", err)
+	}
+	if _, err := desk.Trust(ctx, rig.turn, rig.launch,
+		rig.request(builtin.RepoConfigRepo{Name: "https://github.com/acme/other", Remote: other}, 99)); err != nil {
+		t.Fatalf("trusting another repository: %v", err)
+	}
+	web := builtin.RepoConfigRepo{Name: "web"}
+	for n := range coord.MaxRepoConfigTrustsPerRepo {
+		got, err := desk.Trust(ctx, rig.turn, rig.launch, rig.request(web, n))
+		if err != nil || len(got.Dropped) != 0 {
+			t.Fatalf("trust %d answered %+v, %v; want it written with nothing dropped", n, got, err)
+		}
+	}
+	got, err := desk.Trust(ctx, rig.turn, rig.launch, rig.request(web, coord.MaxRepoConfigTrustsPerRepo))
+	if err != nil || !slices.Equal(got.Dropped, []string{digestOf(0)}) {
+		t.Fatalf("the trust past the cap answered %+v, %v; want %s dropped", got, err, digestOf(0))
+	}
+	var webHeld, otherHeld int
+	for _, h := range rig.held(t) {
+		switch {
+		case h.RepoKey == other:
+			otherHeld++
+		case h.Digest == digestOf(0):
+			t.Errorf("the oldest trust %s is still held", h.Digest)
+		default:
+			webHeld++
+		}
+	}
+	if webHeld != coord.MaxRepoConfigTrustsPerRepo || otherHeld != 1 {
+		t.Errorf("the store holds %d of web and %d of the other repository, want %d and 1", webHeld, otherHeld,
+			coord.MaxRepoConfigTrustsPerRepo)
+	}
+	audits := rig.audits()
+	if last := audits[len(audits)-1]; !slices.Equal(last.Dropped, []string{digestOf(0)}) {
+		t.Errorf("the trust past the cap was audited dropping %v", last.Dropped)
+	}
+}
+
+// A STORE THAT CANNOT BE REACHED TRUSTS NOTHING, AND THE RUN IS TOLD SO: the
+// tool answers unavailable, the store holds nothing, and the audit says the
+// write's outcome is unknown. A run that ended is told so before anything is
+// asked of the store.
+func TestATrustTheStoreCannotTakeIsAnsweredUnavailable(t *testing.T) {
+	t.Parallel()
+	rig := newTrustRig(t)
+	rig.e.backends.Fleet = trustsDown{trustBase: rig.fleet}
+	tool := builtin.NewTrustRepositoryConfig(runTrusts{engine: rig.e})
+	digest, manifest := trustManifest(t)
+	got, err := tool.CallForTurn(turnctx.WithJob(t.Context(), rig.launch), rig.turn, map[string]any{
+		"repo": "web", "harness": string(repoconfig.AntigravityCLI), "digest": digest, "manifest": manifest,
+		"reason": "read every hook",
+	})
+	if err != nil || tools.RefusalOf(got) != tools.RefusalUnavailable ||
+		!strings.Contains(got.Output, "Nothing was trusted") {
+		t.Fatalf("a trust the store could not take answered %v %v %q, want unavailable", err, tools.RefusalOf(got),
+			got.Output)
+	}
+	if held := rig.held(t); len(held) != 0 {
+		t.Errorf("the store holds %+v", held)
+	}
+	if a := rig.audits(); len(a) != 1 || a[0].Outcome != types.AuditUnknown {
+		t.Errorf("the call was audited as %+v, want one unknown outcome", a)
+	}
+	_, err = runTrusts{engine: rig.e}.Trust(t.Context(), rig.turn, "another-job",
+		rig.request(builtin.RepoConfigRepo{Name: "web"}, 0))
+	if !errors.Is(err, builtin.ErrRepoConfigRunEnded) {
+		t.Errorf("a job the row no longer holds answered %v, want it ended", err)
+	}
+}
+
+// trustManifest is one hook file's manifest and its digest, as the box prints.
+func trustManifest(t *testing.T) (string, []any) {
+	t.Helper()
+	f := repoconfig.File{Path: ".agents/hooks.json", Kind: repoconfig.KindFile, SHA256: strings.Repeat("ab", 32),
+		Bytes: 10}
+	digest, err := repoconfig.Digest(repoconfig.AntigravityCLI, []repoconfig.File{f})
+	if err != nil {
+		t.Fatalf("Digest: %v", err)
+	}
+	return digest, []any{map[string]any{"path": f.Path, "kind": string(f.Kind), "sha256": f.SHA256,
+		"bytes": float64(f.Bytes)}}
+}
+
+// A SEAT WITHDRAWS ONE TRUST: the digest it names goes, its other digests
+// stay, the act is audited, and a digest it no longer trusts withdraws nothing.
+func TestARevokeWithdrawsOnlyTheDigestItNames(t *testing.T) {
+	t.Parallel()
+	rig := newTrustRig(t)
+	desk := runTrusts{engine: rig.e}
+	ctx := t.Context()
+	web := builtin.RepoConfigRepo{Name: "web"}
+	for n := range 2 {
+		if _, err := desk.Trust(ctx, rig.turn, rig.launch, rig.request(web, n)); err != nil {
+			t.Fatalf("trust %d: %v", n, err)
+		}
+	}
+	revoke := builtin.RepoConfigRevokeRequest{Repo: web, Harness: repoconfig.AntigravityCLI, Digest: digestOf(0)}
+	got, err := desk.Revoke(ctx, rig.turn, rig.launch, revoke)
+	if err != nil || !got.Removed || got.RepoKey != coord.RepoConfigGitletKey(rig.webID) {
+		t.Fatalf("the withdrawal answered %+v, %v", got, err)
+	}
+	if held := rig.held(t); len(held) != 1 || held[0].Digest != digestOf(1) {
+		t.Fatalf("the store holds %+v, want the other digest alone", held)
+	}
+	if again, err := desk.Revoke(ctx, rig.turn, rig.launch, revoke); err != nil || again.Removed {
+		t.Fatalf("withdrawing it again answered %+v, %v; want nothing removed", again, err)
+	}
+	audits := rig.audits()
+	if last := audits[len(audits)-1]; last.Action != types.RepoConfigRevoke || last.Outcome != types.AuditApplied {
+		t.Errorf("the withdrawal was audited as %+v", last)
+	}
+}
+
+// trustGateCompany is two seats on one model: web, whose case puts it on
+// Antigravity, and dev, on Claude Code.
+const trustGateCompany = `
+name: Acme
+providers:
+  sandbox: {fake: true}
+  llm:
+    zulu:
+      model: claude-sonnet-5
+roles:
+  - name: Web
+    handle: web
+    llm: zulu
+  - name: Dev
+    handle: dev
+    llm: zulu
+`
+
+// TRUST_REPOSITORY_CONFIG IS OFFERED ONLY TO A RUN WHOSE HARNESS GATES A
+// REPOSITORY'S CONFIG: the epoch's builtins build it outside every seat's
+// registry, whatever hosts the code, and RunnerFor hands it to the executor
+// run of a seat whose chain has such a harness, and to no other seat's.
+//
+// Mutations, each red: hand it to every seat's run; build it only where the
+// code tools serve; register it with the builtins.
+func TestTheTrustIsOfferedOnlyToARunWhoseHarnessGatesRepositoryConfig(t *testing.T) {
+	t.Parallel()
+	c, err := NewCompany(parseCompany(t, trustGateCompany))
+	if err != nil {
+		t.Fatalf("NewCompany: %v", err)
+	}
+	e := &Engine{backends: &Backends{}}
+	e.epoch.current.Store(c)
+	if err := e.equip(t.Context(), c); err != nil {
+		t.Fatalf("equip: %v", err)
+	}
+	if c.TrustTool == nil {
+		t.Fatal("a company hosting no code was built no trust tool")
+	}
+	if _, registered := c.Tools.Lookup(builtin.TrustRepositoryConfigTool); registered {
+		t.Errorf("every seat's registry holds %s", builtin.TrustRepositoryConfigTool)
+	}
+	agy := harnessProvider(t, chainMember{key: "agy", agent: executor.AntigravityCLIName, model: "gemini-golden"})
+	zulu := harnessProvider(t, chainMember{key: "zulu", agent: "claude-code", model: "claude-golden"})
+	models, err := phase.NewRegistry([]phase.Entry{{Key: "zulu", Provider: zulu}, {Key: "agy", Provider: agy}})
+	if err != nil {
+		t.Fatalf("NewRegistry: %v", err)
+	}
+	c.Models = models
+	c.Org.AgentSeatByHandle("web").LLM = org.ProviderKeys{"agy"}
+	manager, err := sandbox.NewManager(sandbox.ManagerOptions{
+		Providers:        map[sandbox.Placement]sandbox.Provider{sandbox.Direct: sandbox.NewFakeProvider()},
+		DefaultPlacement: sandbox.Direct,
+		Runners: map[string]sandbox.Runner{
+			executor.AntigravityCLIName: sandbox.NewFakeRunner(executor.AntigravityCLIName),
+			"claude-code":               sandbox.NewFakeRunner("claude-code"),
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	c.catalogue = manager
+	for handle, gates := range map[string]bool{"web": true, "dev": false} {
+		sent := &surfaceRecorder{}
+		r, err := c.RunnerFor(t.Context(), handle, c.Tools, RunnerInput{Fleet: fleettime.New(nil, nil),
+			Task: "fix the build", Reply: turn.NoReply(), Launcher: sent, Sessions: testSessions(t)})
+		if err != nil {
+			t.Fatalf("RunnerFor(%s): %v", handle, err)
+		}
+		_, _, _ = r.Execute(t.Context(), 1, "", nil)
+		shown, _ := sent.first()
+		if !slices.Contains(shown, builtin.LookupColleagueTool) {
+			t.Fatalf("%s's run was handed %v: the recorder saw no surface at all", handle, shown)
+		}
+		if slices.Contains(shown, builtin.TrustRepositoryConfigTool) != gates {
+			t.Errorf("%s (its harness gates repository config: %v) was handed %s: %v", handle, gates,
+				builtin.TrustRepositoryConfigTool, !gates)
+		}
+	}
+}

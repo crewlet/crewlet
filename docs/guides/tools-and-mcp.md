@@ -562,6 +562,21 @@ are ends to tell, once the box has reported each or 10 seconds after it, and
 where that node knows nobody can take the browser at all, and otherwise waits
 up to four minutes for the hold it finds, or one taken meanwhile, to end.
 
+**Nor is `trust_repository_config`,** offered on an executor's run's surface
+beside `ask_and_wait` where a harness of its seat's executor chain loads a
+repository's own config (hooks, servers, agents, plugins, rules, skills) only
+at a digest the seat trusted: Antigravity CLI. It records the seat's trust in
+one digest of a repository's config for one `harness`: `repo` (a Gitlet name
+the run checked out, kept by the repository's id, or a remote URL of another
+host; a URL of the company's own Gitlet is refused), the `manifest` and
+`digest` the box printed (the digest is computed again and a mismatch is
+refused), `reason`, and optionally `commit` and `branch`. A seat holds at most
+16 trusts of one repository and harness; one more drops the oldest, named in
+`dropped`. With `revoke: true` it withdraws one, named by `repo`, `harness`
+and `digest`. The answer's `trust` is `trusted`, `already_trusted`, `revoked`
+or `not_trusted`, the repository's names under its label. Each call that
+reaches the store is audited as `repo_config_trust_acted`.
+
 **Every revision is a commit id or a ref.** A whole or abbreviated commit id
 (7 or more hex digits) costs nothing; anything else — a branch, a tag, a
 whole ref, `HEAD` — is resolved to the commit it points at as part of the
