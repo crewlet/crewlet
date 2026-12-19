@@ -30,7 +30,7 @@ func TestAReusedBoxKeepsNoHarnesssFilesOrDirectories(t *testing.T) {
 		t.Fatal("the clear ran nothing in the box")
 	}
 	clear := execs[len(execs)-1].Command
-	files, rest, ok := strings.Cut(strings.TrimPrefix(clear, "rm -f "), "; rm -rf ")
+	files, rest, ok := strings.Cut(clearRemoval(t, clear, p), "; rm -rf ")
 	if !ok {
 		t.Fatalf("the clear is not `rm -f <files>; rm -rf <dirs>; …`:\n%s", clear)
 	}
@@ -72,7 +72,7 @@ func TestAReusedBoxKeepsNoneOfASplitRunnersArtifacts(t *testing.T) {
 	}
 	execs := box.Execs()
 	clear := execs[len(execs)-1].Command
-	files, rest, _ := strings.Cut(strings.TrimPrefix(clear, "rm -f "), "; rm -rf ")
+	files, rest, _ := strings.Cut(clearRemoval(t, clear, p), "; rm -rf ")
 	dirs, _, _ := strings.Cut(rest, "; ")
 	removes := func(list, path string) bool { return slices.Contains(strings.Fields(list), shellword.Quote(path)) }
 	for _, c := range []struct {
@@ -148,11 +148,23 @@ func TestEachJobWritesItsStreamsAsNewFiles(t *testing.T) {
 		}
 		execs := box.Execs()
 		clear := execs[len(execs)-1].Command
-		files, _, _ := strings.Cut(strings.TrimPrefix(clear, "rm -f "), "; rm -rf ")
+		files, _, _ := strings.Cut(clearRemoval(t, clear, p), "; rm -rf ")
 		for _, path := range []string{p.Err(), r.harness.Output(p).Stdout} {
 			if !slices.Contains(strings.Fields(files), shellword.Quote(path)) {
 				t.Errorf("%s's clear leaves %s for the next job to write into:\n%s", r.Name(), path, clear)
 			}
 		}
 	}
+}
+
+// clearRemoval is the clear's removal past `rm -f `, failing t where the clear
+// does not first end a turn's beat left running ([holdBeatStop]) on a line of
+// its own, so the removal runs whether or not one stood.
+func clearRemoval(t *testing.T, clear string, p Paths) string {
+	t.Helper()
+	removal, ok := strings.CutPrefix(clear, holdBeatStop(p)+"rm -f ")
+	if !ok {
+		t.Fatalf("the clear is not the turn beat's end, then `rm -f …`:\n%s", clear)
+	}
+	return removal
 }

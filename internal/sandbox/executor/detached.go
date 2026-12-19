@@ -662,10 +662,8 @@ func (r *Runner) ClearArtifacts(ctx context.Context, box sandbox.Sandbox) error 
 		files = append(files, out.Stdout)
 	}
 	// A TURN'S BEAT THE RUN'S SCRIPT LEFT RUNNING is ended first, waiting for
-	// its last try ([holdBeatStop]), so it writes none into this job's files.
-	if _, err := box.Exec(ctx, holdBeatStop(p), sandbox.ExecOptions{}); err != nil {
-		return fmt.Errorf("executor: ending the prior run's turn beat: %w", err)
-	}
+	// its last try ([holdBeatStop]), so it writes none into this job's files;
+	// its own line, so the removal runs whether or not a beat stood.
 	// Only directories are removed recursively, in separate statements rather
 	// than joined by `&&`, so a file that will not go never keeps a directory.
 	// Saves ([Paths.SessionSave]), on-demand pack staging with its held
@@ -673,7 +671,7 @@ func (r *Runner) ClearArtifacts(ctx context.Context, box sandbox.Sandbox) error 
 	// ([holdEndedTemps]) are named per taker, per pack or per write, so they
 	// cannot be listed and are matched by a glob outside the quotes: one whose
 	// writer stopped part way would otherwise stay for the box's life.
-	cmd := "rm -f " + shellQuoteAll(files) + "; rm -rf " + shellQuoteAll(dirs) +
+	cmd := holdBeatStop(p) + "rm -f " + shellQuoteAll(files) + "; rm -rf " + shellQuoteAll(dirs) +
 		"; rm -rf " + shellword.Quote(p.WorkDir()) + "/" + saveFiles +
 		"; rm -rf " + shellword.Quote(p.WorkDir()) + "/" + packStagingFiles +
 		"; rm -f " + shellword.Quote(p.WorkDir()) + "/" + holdEndedTemps
