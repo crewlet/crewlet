@@ -91,6 +91,14 @@ const pollAbortMs = 20_000
 // again: the gap it closes is milliseconds long (measured on 2.7.2).
 const settleMs = 250
 
+// heldMs is the pause before a session whose background holds the run is looked
+// at again, which re-reads every agent's record: that work runs minutes to
+// hours, and Kimi opens a turn of its own as it ends, so a second late is late
+// by nothing anybody sees, as the note helper reads a Codex run's at most once
+// a second (codex-hold). At settleMs a multi-hour hold re-read them all four
+// times a second for nobody.
+const heldMs = 1_000
+
 // stopAskMs bounds the ask made as the session goes idle: one second, a round
 // trip to a relayed node many times over.
 const stopAskMs = 1_000
@@ -397,7 +405,7 @@ async function run() {
     const held = !cancelled && session.activity === "background" && subagentsHold()
     if (held && capped && !turning.get("main")) sayCapped()
     if (!cancelled && (held || !(await settled()))) {
-      await sleep(settleMs, life.signal)
+      await sleep(held ? heldMs : settleMs, life.signal)
       continue
     }
     notes?.close()
