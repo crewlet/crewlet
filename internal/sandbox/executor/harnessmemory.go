@@ -8,6 +8,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/toolname"
 )
 
 // A HARNESS'S OWN MEMORY is the seat's only memory, and travels with the seat
@@ -370,7 +371,7 @@ var harnessMemory = map[string]memoryStore{
 		WebMarks: []string{`"name":"WebFetch"`, `"name":"WebSearch"`},
 		Why: "read from the 2.1.330 linux-x64 binary and measured against a stand-in: the directory " +
 			"(<config>/projects/<project>/memory under CLAUDE_CONFIG_DIR and CLAUDE_CODE_PROJECT_DIR_NAME, " +
-			"one per seat since a fresh launch holds no repository until code_checkout, ADR-0093), the " +
+			"one per seat since a fresh launch holds no repository until " + toolname.CodeCheckout + ", ADR-0093), the " +
 			"index's `- [Title](file.md)` lines and the loader's 200 lines and 25,000 characters. Three " +
 			"passes of its own: the selector (selectRelevantMemories), which runs where Anthropic's flag " +
 			"tengu_moth_copse or CLAUDE_MEMORY_STORES is set, a request no result, per-model usage, cost " +
