@@ -667,19 +667,20 @@ func TestAGrokRunIsChargedAndCountedOffItsDaemonLogs(t *testing.T) {
 
 // A GROK RUN THAT USES ITS LAST TURN IS WITHIN ITS CAP: at a cap of 3, a run
 // whose main agent made its 3 requests is never past it, live or at its
-// collection, for the session's title, which no step of an agent's asks and
-// --max-turns does not bound; it is still charged all 4. The fixture is
-// 2.0.15's log of that run at --max-turns 3 against a stand-in, memory off
-// (testdata/grok/2.0.15/turn-cap.measured.txt).
+// collection, for the session's title or its memory capture, which no step of
+// an agent's asks and --max-turns does not bound; it is still charged them.
+// The fixtures are 2.0.15's logs of those runs at --max-turns 3 against a
+// stand-in, memory off and on (testdata/grok/2.0.15/turn-cap.measured.txt).
 //
-// Mutation: count the daemon logs' usage lines, as the charge does, and it is
-// past its cap.
+// Mutation: count the daemon logs' usage lines, as the charge does, and both
+// are past the cap; count them but the title, and the capture's run is.
 func TestAGrokRunThatUsesItsLastTurnIsWithinItsCap(t *testing.T) {
 	for _, tc := range []struct {
 		name, fixture string
 		charged       int
 	}{
 		{"its title", "turn-cap-title.daemon-log.txt", 4},
+		{"its title and its memory capture", "turn-cap-capture.daemon-log.txt", 5},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p, added := grokDaemonRun(t, nil, map[string][]byte{"daemon-1-aa.log": grokFixture(t, tc.fixture)})
