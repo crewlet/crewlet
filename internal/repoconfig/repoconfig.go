@@ -32,9 +32,12 @@
 // A file is [KindExec] when any execute bit is set, since a hook may run it
 // directly and a mode change alone changes what runs. A link is never
 // followed: it is [KindLink], digested as its target text. [Walk] refuses a
-// link whose target is absolute or leaves the roots, because the content
-// behind it could change what loads with no change to the digest; a target
-// inside the roots is digested where it lies. It refuses a device, pipe or
+// link whose target is absolute or whose resolution leaves the roots, because
+// the content behind it could change what loads with no change to the
+// digest; a target inside the roots is digested where it lies. It resolves a
+// target as the kernel does, a link at a time with each `..` taken after the
+// link before it, never lexically, and refuses a chain past the kernel's 40
+// links, which loads nothing. It refuses a device, pipe or
 // socket, and a path that is not UTF-8, which the manifest's JSON would
 // rewrite so that no recomputed digest could match. A checkout Walk refuses
 // is one no seat can trust.

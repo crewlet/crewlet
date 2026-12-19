@@ -2,6 +2,7 @@ package repoconfig_test
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -147,5 +148,88 @@ func TestARealCheckoutsLinksAreNeverFollowed(t *testing.T) {
 	}
 	if _, err := repoconfig.Walk(os.DirFS(odd).(fs.ReadLinkFS), repoconfig.AntigravityCLI); !errors.Is(err, repoconfig.ErrUntrustable) {
 		t.Errorf("a path that is not UTF-8: %v, want %v", err, repoconfig.ErrUntrustable)
+	}
+}
+
+// A LINK IS JUDGED WHERE THE KERNEL RESOLVES IT: a link at a time, each `..`
+// after the link before it, every step inside the roots (the checkout's top
+// passed through on the way from one root to another). A target that only
+// reads as inside, and a chain that leaves the roots through a link outside
+// them, are refused; a chain that stays inside is digested link by link; a
+// chain past the kernel's 40 links, which loads nothing, is refused with it.
+// Mutations, red: resolve the target lexically; judge only where it ends;
+// bound the chain at 39 or 41; read on past a file.
+func TestALinkIsJudgedWhereTheKernelResolvesIt(t *testing.T) {
+	t.Parallel()
+	link := func(target string) *fstest.MapFile {
+		return &fstest.MapFile{Data: []byte(target), Mode: fs.ModeSymlink | 0o777}
+	}
+	file := &fstest.MapFile{Data: []byte("{}"), Mode: 0o644}
+	chain := func(n int) fstest.MapFS {
+		fsys := fstest.MapFS{".agents/f": file}
+		for i := range n {
+			next := "f"
+			if i < n-1 {
+				next = fmt.Sprintf("l%d", i+1)
+			}
+			fsys[fmt.Sprintf(".agents/l%d", i)] = link(next)
+		}
+		return fsys
+	}
+	for name, tc := range map[string]struct {
+		fsys fstest.MapFS
+		want error
+	}{
+		// Lexically .agents/sub/f; the kernel reads <checkout>/sub/f.
+		"a .. after a link": {fstest.MapFS{".agents/d": link("../.agents"), ".agents/x": link("d/../sub/f"),
+			"sub/f": file}, repoconfig.ErrUntrustable},
+		// Lexically .agents/f; src is not digested, so it could aim anywhere.
+		"a chain through a link outside the roots": {fstest.MapFS{"src": link(".agent/sub"),
+			".agents/x": link("../src/../.agents/f"), ".agents/f": file, ".agent/sub/g": file}, repoconfig.ErrUntrustable},
+		"a loop": {fstest.MapFS{".agents/a": link("b"), ".agents/b": link("a")}, repoconfig.ErrUntrustable},
+		"a chain that stays inside": {fstest.MapFS{".agents/a": link("b"), ".agents/b": link("../.agent/c"),
+			".agent/c": link("../_agents/d/../f"), "_agents/d/g": file, "_agents/f": file}, nil},
+		"a link to a missing file inside the roots": {fstest.MapFS{".agents/a": link("gone/../../.agent/f")}, nil},
+		"a link through a missing file out of them": {fstest.MapFS{".agents/a": link("gone/../../src/f")}, repoconfig.ErrUntrustable},
+		"a link through a file":                     {fstest.MapFS{".agents/a": link("f/../../src"), ".agents/f": file}, repoconfig.ErrUntrustable},
+		"a chain of 40 links":                       {chain(40), nil},
+		"a chain of 41 links":                       {chain(41), repoconfig.ErrUntrustable},
+	} {
+		files, err := repoconfig.Walk(tc.fsys, repoconfig.AntigravityCLI)
+		if !errors.Is(err, tc.want) || err != nil && tc.want == nil {
+			t.Errorf("%s: Walk = %d files, %v; want %v", name, len(files), err, tc.want)
+		}
+	}
+
+	// On a real checkout a link past a file finds nothing (ENOTDIR) and is
+	// digested; the kernel reads the first case's link at sub/f, outside the
+	// roots, which the walk therefore refuses.
+	dir := t.TempDir()
+	for _, d := range []string{".agents", "sub"} {
+		if err := os.Mkdir(filepath.Join(dir, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range []string{"sub/f", ".agents/f"} {
+		if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(f)), []byte("outside"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("f/g", filepath.Join(dir, ".agents", "y")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repoconfig.Walk(os.DirFS(dir).(fs.ReadLinkFS), repoconfig.AntigravityCLI); err != nil {
+		t.Errorf("a real checkout's link past a file: %v", err)
+	}
+	for name, target := range map[string]string{"d": "../.agents", "x": "d/../sub/f"} {
+		if err := os.Symlink(target, filepath.Join(dir, ".agents", name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, ".agents", "x")); err != nil || string(got) != "outside" {
+		t.Fatalf("the kernel reads .agents/x as %q, %v; want sub/f's %q", got, err, "outside")
+	}
+	if _, err := repoconfig.Walk(os.DirFS(dir).(fs.ReadLinkFS), repoconfig.AntigravityCLI); !errors.Is(err, repoconfig.ErrUntrustable) {
+		t.Errorf("a real checkout's .. after a link: %v, want %v", err, repoconfig.ErrUntrustable)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -92,21 +93,92 @@ func (w *walker) add(p string, info fs.FileInfo) error {
 	return nil
 }
 
-// link is the link at p, digested as its target text, refused where that
-// target is absolute or lies outside the roots once resolved beside p.
+// link is the link at p, digested as its target text, refused where the
+// kernel's resolution of it leaves the roots ([walker.resolve]).
 func (w *walker) link(p string) (File, error) {
 	target, err := w.fsys.ReadLink(p)
 	if err != nil {
 		return File{}, fmt.Errorf("repoconfig: reading the link %s: %w", p, err)
 	}
-	if resolved := path.Join(path.Dir(p), target); path.IsAbs(target) || !underRoots(w.roots, resolved) {
-		return File{}, fmt.Errorf("%w: the link %q points outside the config directories, to %q", ErrUntrustable, p, target)
+	if err := w.resolve(p, target); err != nil {
+		return File{}, err
 	}
 	if err := w.spend(p, int64(len(target))); err != nil {
 		return File{}, err
 	}
 	sum := sha256.Sum256([]byte(target))
 	return File{Path: p, Kind: KindLink, SHA256: hex.EncodeToString(sum[:]), Bytes: int64(len(target))}, nil
+}
+
+// maxLinkHops is Linux's MAXSYMLINKS: the kernel refuses a lookup that
+// follows more links (ELOOP), so a longer chain loads nothing, and a loop
+// must end the walk.
+const maxLinkHops = 40
+
+// resolve follows the link at p to target as the kernel does: a component at
+// a time, a `..` taken after the link before it, never lexically, since
+// `d/../x` past a link d lies beside d's target, not beside d. Every step must
+// lie under the roots; the checkout's top is passed through between roots.
+// Past a missing component or a file the kernel finds nothing, and the rest is
+// judged as written: what appears there later lies under a root, changing the
+// digest.
+func (w *walker) resolve(p, target string) error {
+	refuse := func(why string) error {
+		return fmt.Errorf("%w: the link %q to %q %s", ErrUntrustable, p, target, why)
+	}
+	var at []string
+	if dir := path.Dir(p); dir != "." {
+		at = strings.Split(dir, "/")
+	}
+	pending, hops, found := strings.Split(target, "/"), 1, true
+	if path.IsAbs(target) {
+		return refuse("is absolute")
+	}
+	for len(pending) > 0 {
+		name := pending[0]
+		pending = pending[1:]
+		switch name {
+		case "", ".":
+			continue
+		case "..":
+			if len(at) == 0 {
+				return refuse("leaves the checkout")
+			}
+			at = at[:len(at)-1]
+			continue
+		}
+		at = append(at, name)
+		here := strings.Join(at, "/")
+		if !underRoots(w.roots, here) {
+			return refuse("passes " + strconv.Quote(here) + ", outside the config directories")
+		}
+		if !found {
+			continue
+		}
+		info, err := w.fsys.Lstat(here)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			found = false
+		case err != nil:
+			return fmt.Errorf("repoconfig: reading %s: %w", here, err)
+		case info.Mode()&fs.ModeSymlink != 0:
+			if hops++; hops > maxLinkHops {
+				return refuse(fmt.Sprintf("follows more than %d links", maxLinkHops))
+			}
+			next, err := w.fsys.ReadLink(here)
+			if err != nil {
+				return fmt.Errorf("repoconfig: reading the link %s: %w", here, err)
+			}
+			if path.IsAbs(next) {
+				return refuse("passes " + strconv.Quote(here) + ", an absolute link")
+			}
+			at = at[:len(at)-1]
+			pending = append(strings.Split(next, "/"), pending...)
+		case !info.IsDir():
+			found = false
+		}
+	}
+	return nil
 }
 
 // regular is the regular file at p, its size as read, which may not carry the
