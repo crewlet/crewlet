@@ -16,6 +16,9 @@
   - `internal/api/livestate.TestAFinishingRunStaysUntilItsPassesEnd`
   - `internal/engine.TestASecondTurnNeverStartsInAFinishingRunsConversation`
   - `internal/engine.TestAWaitParksAndIsAnsweredOnEachWayItsRunLeaves`
+  - `internal/sandbox.TestAJobItsBoxSaysIsFinishingIsRecordedInItsPassesThenAnswered`
+  - `internal/sandbox.TestAFrameAndAnEndingDecidedUnderItChargeAndPublishOnce`
+  - `internal/sandbox.TestAJobInItsPassesIsHeldToItsTurnCap`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -46,10 +49,18 @@ deadline) ends the passes with its own verdict and reads them in its own read.
 
 **A relaunch of the same turn waits in its frame.** The store refuses a launch
 over a job whose passes run; the frame settles its reservation, reads the row
-on the capture tick until it holds their verdict, collects them, and opens
-again. It occupies the seat's control loop as a resumed turn's run does,
-bounded by their bound, the job-end budget and the host grace, and by the
-turn's cap.
+on the capture tick, collects them once they hold a verdict or pass their bound
+(the read ends them), records them lost where the box stays out of reach past
+that bound, the job-end budget and the host grace, and opens again. It occupies
+the seat's control loop as a resumed turn's run does; only the turn's deadline
+fails it. A charge or record the frame made lands whatever ending was decided
+under it, so nothing is charged or published twice.
+
+**The cap holds the passes.** Their requests are the job's, so the turn cap's
+watch counts a job in its passes as it counts a working one, and cuts them past
+the cap; a marker the agent wrote takes the job out of nothing. A colleague's
+`wait_for_run` is answered from the end the turn owes as it ends, never held for
+the passes.
 
 **How a pause and its kin end them.** A pause that stops running work stops
 them; a pause that does not lets them run to their bound. Retiring the seat,

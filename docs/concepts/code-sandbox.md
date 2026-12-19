@@ -1666,7 +1666,8 @@ Some harnesses run passes of their own once a turn's answer is ready, such as sa
 
 - **A turn that ends while they run waits in `finishing`.** The run holds no slot of the seat, so the seat takes other conversations; mail to its own conversation waits aside until they end. Its box is kept from every sweep and counted against `kept_boxes_max_bytes`.
 - **Their end goes on with the turn's ending.** The box is read whole, what the passes spent is charged past what the answer charged, and the launch's one `executor_collected` record is published with the whole job's spend, counted in the day its answer was charged. Then the box is kept for the conversation's next turn, or reclaimed. Their end is announced as `executor_passes_over`.
-- **A next launch of the same turn waits for them** (a follow-up, a sign-in carried on), bounded by their bound and the host grace.
+- **A next launch of the same turn waits for them** (a follow-up, a sign-in carried on) and collects them once they end or reach their bound, reading the box ends them. A box out of reach past that bound and the host grace has them recorded lost. Only the turn's deadline fails the launch.
+- **A colleague's `wait_for_run` is answered as the turn ends**, with its outcome and report; it does not wait for the passes.
 - **A message, a wake or a late call is not handed to them.** A run in its passes reads no item, so a message to it is refused, saying it is finishing.
 
 | What happens | Their passes |

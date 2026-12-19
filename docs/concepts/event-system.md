@@ -591,6 +591,13 @@ executor_answered       # what an answer to a parked run's question became
                            # route travels as an inbox wake
                            # (executor_answer_given), which is not stored and
                            # is never a turn
+executor_passes_over    # a job's harness's own passes after its turn ended
+                           # (over: done | cut | crashed | stopped | lost),
+                           # stored once; its copies on the seat's control
+                           # topic carry on the ending that waits for them
+                           # (ADR-0214). A run's wait_for_run or own calls
+                           # carried on travel as executor_wait_over, a
+                           # control-topic wake that is never stored
 scheduled_task_fired
 scheduled_fire_superseded  # a fire that waited in its seat's inbox and was
                            # not run, because a later fire of the same
