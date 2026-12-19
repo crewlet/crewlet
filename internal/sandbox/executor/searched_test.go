@@ -7,11 +7,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
+	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // searchedOf is a session of the seat's Hermes Agent kept as turn, whose
@@ -30,19 +32,25 @@ func searchedOf(turn, body string) sandbox.SearchedSession {
 
 // A RUN IS STARTED WITH EACH SEARCHED SESSION ITS RUNNER COULD WRITE: Start
 // writes the seat's other sessions into the box in order, each where the
-// script takes it from, and one it cannot open is left out, named on the
-// handle with why, the rest written in its place and the run started; the
+// script takes it from, and one it cannot open, or whose archive fails part
+// way, is left out, named on the handle with why, what its write left at its
+// place removed, the rest written in its place and the run started; the
 // script takes in those written and no other.
 //
-// Mutation: drop the write from Start, fail the run on one session, or leave
-// a gap at the one dropped, and a check goes red.
+// Mutation: drop the write from Start, fail the run on one session, leave a
+// gap at the one dropped, or skip the removal after a failed write, and a
+// check goes red.
 func TestARunIsStartedWithEachSearchedSessionItsRunnerCouldWrite(t *testing.T) {
 	t.Parallel()
 	runner := executor.NewHermes()
 	b := box(t, runner)
 	p := paths(b)
+	cut := searchedOf("d", "unused")
+	cut.Open = func(context.Context) (io.ReadCloser, error) {
+		return io.NopCloser(io.MultiReader(strings.NewReader("part of d"), iotest.ErrReader(errors.New("cut off")))), nil
+	}
 	req := sandbox.RunRequest{Brief: "fix it", Searched: []sandbox.SearchedSession{
-		searchedOf("a", "archive of a"), searchedOf("b", ""), searchedOf("c", "archive of c")}}
+		searchedOf("a", "archive of a"), searchedOf("b", ""), searchedOf("c", "archive of c"), cut}}
 	handle, err := runner.Start(t.Context(), b, req)
 	if err != nil {
 		t.Fatalf("Start: %v", err)
@@ -52,8 +60,15 @@ func TestARunIsStartedWithEachSearchedSessionItsRunnerCouldWrite(t *testing.T) {
 			t.Errorf("the box holds %q as searched session %d, want %q", got, i, want)
 		}
 	}
-	if want := []executorkeep.SearchedLeftOut{{Turn: "b", Session: "s-b", Why: executorkeep.SearchedNotWritten}}; !slices.Equal(handle.SearchedNotWritten, want) {
+	want := []executorkeep.SearchedLeftOut{{Turn: "b", Session: "s-b", Why: executorkeep.SearchedNotWritten},
+		{Turn: "d", Session: "s-d", Why: executorkeep.SearchedNotWritten}}
+	if !slices.Equal(handle.SearchedNotWritten, want) {
 		t.Errorf("the handle names %+v not written, want %+v", handle.SearchedNotWritten, want)
+	}
+	if !slices.ContainsFunc(b.Execs(), func(e sandbox.FakeExec) bool {
+		return e.Command == "rm -f "+shellword.Quote(p.SessionSearched(2))
+	}) {
+		t.Error("what the failed write of d left at its place was not removed")
 	}
 	var script string
 	for _, e := range b.Execs() {
