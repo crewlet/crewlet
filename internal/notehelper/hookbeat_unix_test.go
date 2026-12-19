@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -64,13 +63,10 @@ func exitOf(t *testing.T, pid int) int {
 // beatPID is the process the beat's file names.
 func beatPID(t *testing.T, path string) int {
 	t.Helper()
-	raw, err := os.ReadFile(path) //nolint:gosec // the case's own file
-	if err != nil {
-		t.Fatal(err)
-	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
-	if err != nil {
-		t.Fatal(err)
+	pid, _, ok := readProcMark(path)
+	if !ok {
+		raw, err := os.ReadFile(path) //nolint:gosec // the case's own file
+		t.Fatalf("the beat's file holds %q (%v), want its id and nonce", raw, err)
 	}
 	return pid
 }
@@ -142,21 +138,27 @@ func TestATurnsBeatIsAProcessOfItsOwnUntilTheNextStopOrTheRunsEnd(t *testing.T) 
 }
 
 // A BEAT IS TOLD BY ITS COMMAND LINE WITH /proc OR WITHOUT: /proc's names it
-// where the box keeps one; where its table has no such process (a darwin box)
-// ps's does, and a process of its id that is no beat, an earlier one's id
-// taken again, another box's beat (a Direct box shares its host's ids), or a
-// ps that takes no -p (busybox's), is never this box's beat. A process is gone
-// by signal 0, which needs no /proc.
+// by its file and nonce, both exact, where the box keeps one; where its table
+// has no such process (a darwin box) ps's does by the nonce, which ps lists as
+// written where it escapes a path (darwin's strvis), and a process of its id
+// that is no beat, an earlier one's id taken again, another box's beat (a
+// Direct box shares its host's ids), or a ps that takes no -p (busybox's), is
+// never this box's beat. A process is gone by signal 0, which needs no /proc.
 //
 // Mutations: take a process /proc has not for a beat, as before; any ps
-// line for one; any beat for this box's, on either read.
+// line for one; any beat for this box's, on either read; ps read by the path.
 func TestABeatIsToldByItsCommandLineWithProcOrWithout(t *testing.T) {
 	t.Parallel()
+	const nonce, other = "0a1b2c3d4e5f6789", "f0e1d2c3b4a59687"
 	proc := t.TempDir()
-	write(t, filepath.Join(proc, "7", "cmdline"), "/w/notehelper\x00-adapter\x00hook-beat\x00-beat\x00/w/b\x00")
+	beat := func(path, nonce string) string {
+		return "/w/notehelper\x00-adapter\x00hook-beat\x00-beat\x00" + path + "\x00-beat-nonce\x00" + nonce + "\x00"
+	}
+	write(t, filepath.Join(proc, "7", "cmdline"), beat("/w/b", nonce))
 	write(t, filepath.Join(proc, "8", "cmdline"), "/usr/bin/sleep\x00300\x00")
-	write(t, filepath.Join(proc, "13", "cmdline"), "/v/notehelper\x00-adapter\x00hook-beat\x00-beat\x00/v/b\x00")
-	write(t, filepath.Join(proc, "14", "cmdline"), "/w/notehelper\x00-adapter\x00hook-beat\x00-beat\x00/w/b2\x00")
+	write(t, filepath.Join(proc, "13", "cmdline"), beat("/v/b", other))
+	write(t, filepath.Join(proc, "14", "cmdline"), beat("/w/b2", nonce))
+	write(t, filepath.Join(proc, "17", "cmdline"), beat("/w/b", other))
 	ps := func(lines map[int]string) func(int) ([]byte, error) {
 		return func(pid int) ([]byte, error) {
 			line, ok := lines[pid]
@@ -166,18 +168,26 @@ func TestABeatIsToldByItsCommandLineWithProcOrWithout(t *testing.T) {
 			return []byte(line + "\n"), nil
 		}
 	}
-	listed := ps(map[int]string{7: "sleep 300", 9: "/w/notehelper -adapter hook-beat -beat /w/b", 10: "sleep 300",
-		11: "/usr/bin/grep hook-beats", 15: "/v/notehelper -adapter hook-beat -beat /v/b",
-		16: "/w/notehelper -adapter hook-beat -beat /w/b2"})
+	listed := ps(map[int]string{7: "sleep 300", 9: "/w/notehelper -adapter hook-beat -beat /w/b -beat-nonce " + nonce,
+		10: "sleep 300", 11: "/usr/bin/grep -beat-nonce " + nonce + "0",
+		15: "/v/notehelper -adapter hook-beat -beat /v/b -beat-nonce " + other,
+		16: "/w/notehelper -adapter hook-beat -beat /w/b -beat-nonce " + other})
 	for pid, want := range map[int]bool{7: true, 8: false, 9: true, 10: false, 11: false, 12: false, 13: false, 14: false,
-		15: false, 16: false} {
-		if got := beatIn(proc, pid, "/w/b", listed); got != want {
+		15: false, 16: false, 17: false} {
+		if got := beatIn(proc, pid, "/w/b", nonce, listed); got != want {
 			t.Errorf("process %d is a beat: %v, want %v", pid, got, want)
 		}
 	}
+	escaped := ps(map[int]string{9: "/w/\\tb/notehelper -adapter hook-beat -beat /w/\\tb -beat-nonce " + nonce})
+	if !beatIn(proc, 9, "/w/\tb", nonce, escaped) {
+		t.Error("a beat whose path ps escaped is not taken for one")
+	}
+	if beatIn(proc, 7, "/w/b", "", listed) || beatIn(proc, 9, "/w/b", "", listed) {
+		t.Error("a mark with no nonce names a beat")
+	}
 
 	prereqtest.OnPath(t, "ps", "a box without /proc names a beat by it", "install procps")
-	child := exec.CommandContext(t.Context(), "sh", "-c", "sleep 300; :", "hook-beat", "-beat", "/w/b")
+	child := exec.CommandContext(t.Context(), "sh", "-c", "sleep 300; :", "hook-beat", "-beat", "/w/b", "-beat-nonce", nonce)
 	if err := child.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -185,11 +195,11 @@ func TestABeatIsToldByItsCommandLineWithProcOrWithout(t *testing.T) {
 	if processGone(pid) {
 		t.Errorf("a process that runs is gone")
 	}
-	if !beatIn(t.TempDir(), pid, "/w/b", psArgs) {
-		t.Errorf("ps's line for a process with the words hook-beat and -beat /w/b is no beat of /w/b's")
+	if !beatIn(t.TempDir(), pid, "/w/b", nonce, psArgs) {
+		t.Errorf("ps's line for a process with the words -beat-nonce %s is no beat of its", nonce)
 	}
-	if beatIn(t.TempDir(), pid, "/v/b", psArgs) {
-		t.Errorf("ps's line for a beat of /w/b's is taken for one of /v/b's")
+	if beatIn(t.TempDir(), pid, "/w/b", other, psArgs) {
+		t.Errorf("ps's line for a beat of nonce %s is taken for one of %s", nonce, other)
 	}
 	_ = child.Process.Kill()
 	_ = child.Wait()

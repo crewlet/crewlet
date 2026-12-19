@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,7 +32,8 @@ import (
 // marked on the run's first `end` ([markEnded]), for a script whose harness
 // would wait on its work. The agent's turn after a block is beaten by
 // hook-beat, a process named in -beat, which the next Stop ends, so the two
-// never write the tries record at once.
+// never write the tries record at once. -asking and -beat each name their
+// process by its id and a nonce on its command line ([procMark]).
 
 // hookHoldMargin is how long before the harness's limit on the hook the ask
 // gives up: a try in flight ends with its context at once, so this covers the
@@ -98,21 +101,64 @@ func readHoldRoute(path string) string {
 // rest is a Stop firing's start: the turn is over, so its beat is ended before
 // anything is taken or asked, and -asking is marked until the firing returns
 // (done), so a script's watch never ends the harness under an ask in flight
-// (internal/sandbox/executor's grokOver).
+// (internal/sandbox/executor's grokOver), and a hook its run outlived is found
+// and ended. done removes the mark only while it is this firing's: one that
+// outlived its run must never take the next job's own.
 func (a stopAsk) rest(f flags) (done func()) {
 	if !hookHoldWired(f) {
 		return func() {}
 	}
+	mark := procMark(os.Getpid(), f.askingNonce)
 	if f.asking != "" {
-		_ = writeAtomic(f.asking, []byte(strconv.Itoa(os.Getpid())+"\n"))
+		_ = writeAtomic(f.asking, mark)
 	}
 	if f.beat != "" {
 		a.stopBeat(f.beat)
 	}
 	return func() {
 		if f.asking != "" {
-			_ = os.Remove(f.asking)
+			removeOwn(f.asking, mark)
 		}
+	}
+}
+
+// procMark is a mark naming a process: its id, then the nonce its command line
+// carries (-asking-nonce, -beat-nonce), by which ps tells it from another
+// process under that id: a nonce is lowercase hex, which ps lists as written,
+// where a path may be escaped (darwin's strvis) or hold a space.
+func procMark(pid int, nonce string) []byte { return []byte(strconv.Itoa(pid) + " " + nonce + "\n") }
+
+// readProcMark is the process and nonce the mark at path names, false for no
+// mark or one malformed.
+func readProcMark(path string) (pid int, nonce string, ok bool) {
+	raw, err := os.ReadFile(path) //nolint:gosec // the run's own record, in its work directory
+	if err != nil {
+		return 0, "", false
+	}
+	id, nonce, found := strings.Cut(strings.TrimSuffix(string(raw), "\n"), " ")
+	pid, err = strconv.Atoi(id)
+	if !found || err != nil || pid <= 0 || !isNonce(nonce) {
+		return 0, "", false
+	}
+	return pid, nonce, true
+}
+
+// isNonce reports whether s is a mark's nonce: lowercase hex.
+func isNonce(s string) bool { return s != "" && strings.Trim(s, "0123456789abcdef") == "" }
+
+// newNonce is a beat's nonce, eight random bytes: crypto/rand's Read never
+// fails.
+func newNonce() string {
+	b := make([]byte, 8)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+// removeOwn removes path while it holds mark: a mark another process wrote
+// since stands.
+func removeOwn(path string, mark []byte) {
+	if raw, err := os.ReadFile(path); err == nil && bytes.Equal(raw, mark) { //nolint:gosec // the run's own record
+		_ = os.Remove(path)
 	}
 }
 
@@ -129,6 +175,11 @@ func (a stopAsk) ask(ctx context.Context, f flags, stderr io.Writer, name string
 	if f.tries == "" || f.say == "" || f.beat == "" || budget <= 0 {
 		logger.Printf("%s: nothing was asked: -hold-file takes -tries, -say, -beat and -hook-seconds past %v", name,
 			hookHoldMargin)
+		return none, 0
+	}
+	if f.asking != "" && !isNonce(f.askingNonce) {
+		logger.Printf("%s: nothing was asked: -asking takes -asking-nonce, lowercase hex, which names the hook to "+
+			"whatever ends it", name)
 		return none, 0
 	}
 	said := readSaid(f.say)
@@ -207,11 +258,12 @@ func markEndedBy(f flags, why string, link func(oldname, newname string) error) 
 }
 
 // refusesLinks reports whether a link failed as its directory takes no hard
-// link. Any other failure is the mark's: a temp file the next job's clear
-// removed (ENOENT) must not mark that job's directory.
+// link: ENOSYS too, an older kernel's FUSE link, which link(2) gives for
+// nothing else. Any other failure is the mark's: a temp file the next job's
+// clear removed (ENOENT) must not mark that job's directory.
 func refusesLinks(err error) bool {
 	return errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.ENOTSUP) || errors.Is(err, syscall.EOPNOTSUPP) ||
-		errors.Is(err, syscall.EMLINK)
+		errors.Is(err, syscall.EMLINK) || errors.Is(err, syscall.ENOSYS)
 }
 
 // createOnce creates path, failing with [fs.ErrExist] where it stands, and
@@ -426,13 +478,14 @@ func selfCommand(ctx context.Context, args ...string) (*exec.Cmd, error) {
 }
 
 // startBeat starts the turn's beat (hook-beat) by self, apart from the hook so
-// it outlives it, and keeps its process's id in -beat, where the next Stop
+// it outlives it, and marks it in -beat ([procMark]), where the next Stop
 // finds it. THE BEAT OUTLIVES THE FIRING BY DESIGN, so the firing's end
 // cancels nothing.
 func startBeat(self func(context.Context, ...string) (*exec.Cmd, error)) func(context.Context, flags, int) error {
 	return func(ctx context.Context, f flags, said int) error {
+		nonce := newNonce()
 		cmd, err := self(context.WithoutCancel(ctx), "-adapter", "hook-beat", "-hold-file", f.holdFile,
-			"-tries", f.tries, "-said", strconv.Itoa(said), "-beat", f.beat)
+			"-tries", f.tries, "-said", strconv.Itoa(said), "-beat", f.beat, "-beat-nonce", nonce)
 		if err != nil {
 			return err
 		}
@@ -442,7 +495,7 @@ func startBeat(self func(context.Context, ...string) (*exec.Cmd, error)) func(co
 		}
 		pid := cmd.Process.Pid
 		_ = cmd.Process.Release()
-		return writeAtomic(f.beat, []byte(strconv.Itoa(pid)+"\n"))
+		return writeAtomic(f.beat, procMark(pid, nonce))
 	}
 }
 
@@ -450,12 +503,8 @@ func startBeat(self func(context.Context, ...string) (*exec.Cmd, error)) func(co
 // removing path after its last try, then killing it. A process of that id that
 // is no beat of path's, an earlier one's id taken again, is left alone.
 func stopBeat(path string) {
-	raw, err := os.ReadFile(path) //nolint:gosec // the run's own record, in its work directory
-	if err != nil {
-		return
-	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
-	if err != nil || pid <= 0 || !isBeat(pid, path) {
+	pid, nonce, ok := readProcMark(path)
+	if !ok || !isBeat(pid, path, nonce) {
 		_ = os.Remove(path)
 		return
 	}
@@ -477,12 +526,13 @@ func stopBeat(path string) {
 	_ = os.Remove(path)
 }
 
-// isBeat reports whether process pid runs hook-beat named by path (-beat), by
-// its command line: /proc's, else ps's (`ps -o args= -p`, a darwin box's). A
-// ps without -p (busybox's) answers nothing, so an earlier one's id taken
-// again is never taken for a beat, nor is another box's beat, which a Direct
-// box on the same host may run under that id.
-func isBeat(pid int, path string) bool { return beatIn("/proc", pid, path, psArgs) }
+// isBeat reports whether process pid runs hook-beat named by path (-beat) and
+// nonce (-beat-nonce), by its command line: /proc's, both words exact, else
+// ps's (`ps -o args= -p`, a darwin box's), by the nonce. A ps without -p
+// (busybox's) answers nothing, so an earlier one's id taken again is never
+// taken for a beat, nor is another box's beat, which a Direct box on the same
+// host may run under that id.
+func isBeat(pid int, path, nonce string) bool { return beatIn("/proc", pid, path, nonce, psArgs) }
 
 // psArgs is the command line ps lists for process pid, within the wait a
 // beat's end is given ([hookBeatGone]).
@@ -494,15 +544,18 @@ func psArgs(pid int) ([]byte, error) {
 
 // beatIn is [isBeat] with proc the kernel's process table and ps the command
 // line ps lists for a pid.
-func beatIn(proc string, pid int, path string, ps func(int) ([]byte, error)) bool {
+func beatIn(proc string, pid int, path, nonce string, ps func(int) ([]byte, error)) bool {
+	if !isNonce(nonce) {
+		return false
+	}
 	raw, err := os.ReadFile(filepath.Join(proc, strconv.Itoa(pid), "cmdline")) //nolint:gosec // a pid's own record
 	if err == nil {
 		line := "\x00" + string(raw)
-		return strings.Contains(line, "\x00hook-beat\x00") && strings.Contains(line, "\x00-beat\x00"+path+"\x00")
+		return strings.Contains(line, "\x00-beat\x00"+path+"\x00") &&
+			strings.Contains(line, "\x00-beat-nonce\x00"+nonce+"\x00")
 	}
 	out, err := ps(pid)
-	line := " " + strings.TrimSpace(string(out)) + " "
-	return err == nil && strings.Contains(line, " hook-beat ") && strings.Contains(line, " -beat "+path+" ")
+	return err == nil && strings.Contains(" "+strings.TrimSpace(string(out))+" ", " -beat-nonce "+nonce+" ")
 }
 
 // runHookBeat is -adapter hook-beat: a turn's beat for a run whose agent rests
@@ -510,9 +563,9 @@ func beatIn(proc string, pid int, path string, ps func(int) ([]byte, error)) boo
 // turn, until it is told to stop (SIGTERM) or the engine ends the run; then it
 // removes -beat, which names it, after its last try.
 func runHookBeat(ctx context.Context, f flags, _ io.Reader, _, stderr io.Writer, _ func(string) string) int {
-	if f.holdFile == "" || f.tries == "" || f.beat == "" {
+	if f.holdFile == "" || f.tries == "" || f.beat == "" || !isNonce(f.beatNonce) {
 		fmt.Fprintln(stderr, "notehelper: hook-beat takes -hold-file, the file holding the hold route, -tries, "+
-			"the file keeping its tries, and -beat, the file naming it")
+			"the file keeping its tries, -beat, the file naming it, and -beat-nonce, the lowercase hex it is named by")
 		return exitUsage
 	}
 	h, err := newHolder(holdConfig{route: readHoldRoute(f.holdFile), tries: f.tries, said: f.said, name: "hook-beat"},
@@ -521,19 +574,17 @@ func runHookBeat(ctx context.Context, f flags, _ io.Reader, _, stderr io.Writer,
 		fmt.Fprintf(stderr, "notehelper: hook-beat: %v\n", err)
 		return exitUsage
 	}
-	beatTurn(ctx, h, f.said, f.beat, os.Getpid())
+	beatTurn(ctx, h, f.said, f.beat, procMark(os.Getpid(), f.beatNonce))
 	return exitDone
 }
 
 // beatTurn beats on h until ctx ends or the engine ends the run, then removes
-// beat where it still names pid.
-func beatTurn(ctx context.Context, h *holder, said int, beat string, pid int) {
+// beat where it still holds mark, the beat's own.
+func beatTurn(ctx context.Context, h *holder, said int, beat string, mark []byte) {
 	src := newHoldSource()
 	src.set(&holdReport{Work: []heldWork{}, Said: said, Working: true})
 	_, _ = h.hold(ctx, src, false, nil)
-	if raw, err := os.ReadFile(beat); err == nil && strings.TrimSpace(string(raw)) == strconv.Itoa(pid) { //nolint:gosec // its own record
-		_ = os.Remove(beat)
-	}
+	removeOwn(beat, mark)
 }
 
 // writeBlock writes the harness's answer that makes its agent go on with text,

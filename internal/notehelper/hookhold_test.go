@@ -228,33 +228,42 @@ func TestOnlyARunsFirstEndMarksItWithItsStdoutSize(t *testing.T) {
 
 // A RUN'S END IS MARKED WHERE ITS DIRECTORY TAKES NO HARD LINK: the mark is
 // then created only where none stands and written whole in one write, so the
-// first end still marks and a later end keeps it, and no file is left beside.
+// first end still marks and a later end keeps it, and no file is left beside;
+// so for each refusal link(2) gives, an older kernel's FUSE ENOSYS among them.
 // A link that failed otherwise, its file removed by the next job's clear,
 // marks nothing: that directory is the next job's.
 //
 // Mutations: no fallback, so the end goes unmarked; a fallback that writes
-// over a standing mark; a fallback on any failure.
+// over a standing mark; a fallback on any failure; any refusal left out.
 func TestARunsEndIsMarkedWhereItsDirectoryTakesNoLink(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	f := flags{ended: filepath.Join(dir, "hold-ended"), report: filepath.Join(dir, "result.json")}
-	write(t, f.report, "{}\n")
-	noLink := func(string, string) error { return &os.LinkError{Op: "link", Err: syscall.EPERM} }
-	if err := markEndedBy(f, "chosen", noLink); err != nil {
-		t.Fatal(err)
-	}
-	write(t, f.report, "{}\n{}\n")
-	if err := markEndedBy(f, "again", noLink); err != nil {
-		t.Fatal(err)
-	}
-	if raw, _ := os.ReadFile(f.ended); string(raw) != "3\nchosen\n" {
-		t.Errorf("two ends with no link marked %q, want the first's: the stdout's 3 bytes then, and its why", raw)
-	}
-	if left, _ := filepath.Glob(filepath.Join(dir, ".hold-ended-*")); len(left) != 0 {
-		t.Errorf("the marks left %v behind", left)
+	for _, refused := range []syscall.Errno{syscall.EPERM, syscall.ENOTSUP, syscall.EOPNOTSUPP, syscall.EMLINK,
+		syscall.ENOSYS} {
+		t.Run(refused.Error(), func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			f := flags{ended: filepath.Join(dir, "hold-ended"), report: filepath.Join(dir, "result.json")}
+			write(t, f.report, "{}\n")
+			noLink := func(string, string) error { return &os.LinkError{Op: "link", Err: refused} }
+			if err := markEndedBy(f, "chosen", noLink); err != nil {
+				t.Fatal(err)
+			}
+			write(t, f.report, "{}\n{}\n")
+			if err := markEndedBy(f, "again", noLink); err != nil {
+				t.Fatal(err)
+			}
+			if raw, _ := os.ReadFile(f.ended); string(raw) != "3\nchosen\n" {
+				t.Errorf("two ends with no link marked %q, want the first's: the stdout's 3 bytes then, and its why", raw)
+			}
+			if left, _ := filepath.Glob(filepath.Join(dir, ".hold-ended-*")); len(left) != 0 {
+				t.Errorf("the marks left %v behind", left)
+			}
+		})
 	}
 
-	cleared := flags{ended: filepath.Join(t.TempDir(), "hold-ended"), report: f.report}
+	dir := t.TempDir()
+	cleared := flags{ended: filepath.Join(dir, "hold-ended"), report: filepath.Join(dir, "result.json")}
+	write(t, cleared.report, "{}\n")
 	gone := func(string, string) error { return &os.LinkError{Op: "link", Err: syscall.ENOENT} }
 	if err := markEndedBy(cleared, "chosen", gone); err == nil {
 		t.Error("an end whose file went before its link marked without an error")
@@ -339,7 +348,8 @@ func TestATurnsBeatNeverSaysTheAgentRested(t *testing.T) {
 		start := time.Now()
 		b.fire(t.Context(), (&stopRig{}).ask(e), b.stop)
 		rested := strconv.FormatInt(start.Unix(), 10)
-		write(t, b.f.beat, "4242\n")
+		mark := procMark(4242, "0a1b")
+		write(t, b.f.beat, string(mark))
 		beat := &bubbleEngine{answers: []engineAnswer{told(`{"do":"hold","wait_seconds":7200}`)}}
 		h := (&stopRig{}).ask(beat).holder
 		hb, err := h(holdConfig{route: hookRoute, tries: b.f.tries, said: 1, name: "hook-beat"}, io.Discard)
@@ -348,7 +358,7 @@ func TestATurnsBeatNeverSaysTheAgentRested(t *testing.T) {
 		}
 		ctx, cancel := context.WithCancel(t.Context())
 		ended := make(chan struct{})
-		go func() { beatTurn(ctx, hb, 1, b.f.beat, 4242); close(ended) }()
+		go func() { beatTurn(ctx, hb, 1, b.f.beat, mark); close(ended) }()
 		time.Sleep(650 * time.Second)
 		cancel()
 		<-ended

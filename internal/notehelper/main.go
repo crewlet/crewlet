@@ -415,12 +415,14 @@ type flags struct {
 	// turn's beat; the file marked as the engine ends the run, and the
 	// harness's stdout, whose size the mark records ([markEnded]); the file
 	// naming the main record and its lines at the launch; the file marked
-	// while a Stop is in flight; and where the run's requests are counted
-	// ([hookLeft]), agy's PreInvocation firings among them ([agyFired]).
+	// while a Stop is in flight; the nonces the beat and the hook are named by
+	// ([procMark]); and where the run's requests are counted ([hookLeft]),
+	// agy's PreInvocation firings among them ([agyFired]).
 	holdFile                string
 	hookSeconds             int
 	beat, ended, report     string
 	pointer, asking         string
+	beatNonce, askingNonce  string
 	stream, children, fired string
 	daemonStart, daemonLogs string
 }
