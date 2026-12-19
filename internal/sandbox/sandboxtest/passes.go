@@ -272,6 +272,26 @@ func testAReleaseKeepsWhatItsCollectionCharged(t *testing.T, s sandbox.PendingSt
 	}
 }
 
+// A MARK LISTS ONLY THE PASSES A BOX'S MARKER GIVES: those this build names,
+// each once, at most [sandbox.PassesMax], the passes the row's figure models.
+func testAMarkListsOnlyNamedPasses(t *testing.T, s sandbox.PendingStore) {
+	ctx := t.Context()
+	launch := mustLaunched(t, s, run("t1"))
+	for _, passes := range [][]sandbox.HarnessPass{
+		{"unnamed"},
+		{sandbox.PassMemory, sandbox.PassMemory},
+		{sandbox.PassSkillReview, "unnamed", sandbox.PassMemory},
+	} {
+		if _, won, err := s.MarkFinishing(ctx, "t1", launch, passes, passBound); err == nil || won {
+			t.Fatalf("a mark of %q = %v, %v, want an error", passes, won, err)
+		}
+	}
+	if p := mustGet(t, s, "t1").JobPasses(); p != nil {
+		t.Fatalf("a refused mark left %+v", p)
+	}
+	mustFinishing(t, s, "t1", launch)
+}
+
 // A COMPLETION NEVER CLAIMS A RUN WHOSE ENDING COLLECTS ITS PASSES: a stop
 // decided on a running job, its passes ended and claimed by the ending's
 // collection, and its completion announced after. The claim refuses a run

@@ -1806,6 +1806,11 @@ func (s *CoordStore) MarkFinishing(ctx context.Context, turnID, launch string, p
 	if launch == "" {
 		return PendingRun{}, false, nil
 	}
+	// THE PASSES THE ROW'S FIGURE MODELS (rowbytes.go), and nothing else.
+	if len(passes) > PassesMax || !slices.Equal(NamedPasses(passes), passes) {
+		return PendingRun{}, false, fmt.Errorf("sandbox: run %s's passes %q are not the named passes, each "+
+			"once, at most %d, that a box's marker gives (NamedPasses)", turnID, passes, PassesMax)
+	}
 	now, err := s.RunsNow(ctx)
 	if err != nil {
 		return PendingRun{}, false, fmt.Errorf("sandbox: reading the clock run %s finishes by: %w", turnID, err)

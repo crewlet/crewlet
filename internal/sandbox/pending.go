@@ -2437,7 +2437,8 @@ type PendingStore interface {
 	// clock. ONCE PER JOB: a second keeps the first's times, so a host that
 	// restarts or a second host times them as the first did. Answers the row
 	// IFF THIS CALL WROTE IT. FALSE IS NOT AN ERROR: marked already, another
-	// job, a run not running, or one whose ending is decided.
+	// job, a run not running, or one whose ending is decided. Passes other than
+	// [NamedPasses] gives, or more than [PassesMax], are an error.
 	MarkFinishing(ctx context.Context, turnID, launch string, passes []HarnessPass, bound time.Duration,
 	) (PendingRun, bool, error)
 
