@@ -256,6 +256,33 @@ func TestAFinishingRunStaysUntilItsPassesEnd(t *testing.T) {
 	}
 }
 
+// A FINISHING RUN LEAVES WITH ITS LAUNCH RECORD (ADR-0214), published as its
+// passes are collected, where their end's announcement never came; a running
+// run, or another launch's record, leaves it be.
+//
+// Mutation: drop any run on a launch record, or keep a finishing one, and it
+// goes red.
+func TestAFinishingRunLeavesWithItsLaunchRecord(t *testing.T) {
+	t.Parallel()
+	s := sandboxState(t)
+	launched := sandboxPayload("tn-1")
+	launched["launch_id"] = "l-1"
+	s.Apply(env("executor_launched", launched))
+	s.Apply(env("executor_collected", map[string]any{"turn_id": "tn-1", "launch_id": "l-1"}))
+	if runs := s.ActiveExecutors(); len(runs) != 1 {
+		t.Fatalf("runs = %+v after a running run's launch record, want it still running", runs)
+	}
+	s.Apply(env("executor_finished", map[string]any{"turn_id": "tn-1", "launch_id": "l-1", "finishing": true}))
+	s.Apply(env("executor_collected", map[string]any{"turn_id": "tn-1", "launch_id": "l-0"}))
+	if runs := s.ActiveExecutors(); len(runs) != 1 {
+		t.Fatalf("runs = %+v after another launch's record, want the run still finishing", runs)
+	}
+	s.Apply(env("executor_collected", map[string]any{"turn_id": "tn-1", "launch_id": "l-1"}))
+	if runs := s.ActiveExecutors(); len(runs) != 0 {
+		t.Fatalf("runs = %+v after its launch record, want none", runs)
+	}
+}
+
 func TestAClarificationFlipsARunToAwaitingAPerson(t *testing.T) {
 	t.Parallel()
 	s := sandboxState(t)

@@ -704,6 +704,11 @@ func (s *LiveState) Apply(env *Envelope) (change Change) {
 	if spendTypes[env.Type] {
 		change.Tokens = s.foldSpend(*env, payload)
 	}
+	// A FINISHING RUN'S LAUNCH RECORD goes out as its passes are collected, so
+	// the run leaves the set then too, its passes' end missed or not (ADR-0214).
+	if env.Type == launchType && s.leaveFinishing(str(payload, "turn_id"), str(payload, "launch_id")) {
+		change.Executors = true
+	}
 
 	// A seat-level event names its seat by agent id. One that names none is
 	// about no seat — a human seat has no id, and the projection holds only

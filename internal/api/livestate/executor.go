@@ -53,6 +53,18 @@ func runEnding(eventType string) bool {
 	return false
 }
 
+// leaveFinishing drops turnID's run from the set where it holds launch
+// finishing, reporting whether it did.
+func (s *LiveState) leaveFinishing(turnID, launch string) bool {
+	held := s.executors[turnID]
+	if held == nil || held.entry.Status != ExecutorFinishing || held.entry.LaunchID != launch {
+		return false
+	}
+	s.endedRuns.put(runKey(turnID, launch), s.clock())
+	delete(s.executors, turnID)
+	return true
+}
+
 // runEnd is what the set made of a run's ending, by the launch it names.
 type runEnd int
 
