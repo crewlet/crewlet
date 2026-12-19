@@ -7084,3 +7084,31 @@ never rewritten. The engine records the reset only once every node the log
 counts reads version 19 (`statelog.Readers`), and announces it once it lands
 (`session_plans_reset`).
 
+
+## Amendment: a harness's SQLite store is rebuilt through the driver
+
+The scrub kept a harness's SQLite store (Antigravity CLI's conversation,
+Grok Build's `session.sqlite`) by rewriting its bytes at their own length.
+That left what no byte edit reaches: a value split across overflow pages
+whole to SQL, fragments in freed pages and slack, an index over a value it
+changed malformed, and a scrubbed write-ahead log's frames dropped by
+SQLite, with every row they held. A take now sets each store and its log
+aside on the node's disk, reads it through the engine's own driver
+(`store.OpenForeign`, read-only) and writes its rows again into a fresh
+file, every value scrubbed at its own length, then reads the file's bytes
+for anything the scrub takes out before it keeps it; a store it cannot
+rebuild so refuses the take, naming why (`docs/concepts/code-sandbox.md`,
+"Each launch's session, kept"). Both harnesses resume the rebuild as their
+own store (`internal/sandbox/executor/testdata/agy/1.5.30/store-rebuild/`
+and `…/grok/2.0.15/store-rebuild/`, each a `measured.txt`).
+
+**A node's rebuild room holds the rebuild.** A store is set aside gzipped
+in its take's spool room, where the spool would have held it, and rebuilt
+in a room every rebuild of the process shares, `rebuildRoomBytes`: a store
+as large as the kept bound unpacked and its copy, with the copy's log at
+4 MiB, 192 MiB (`executorkeep.StoreRoomBytes`). Each rebuild reserves twice
+its own store and log and those 4 MiB, so small stores rebuild side by side
+and a large one waits, for the spool room's minute, taken after its spool
+room and never waited for by its holders. `takeRoomBytes` (96.23 MiB) and
+`spoolRoomBytes` (481.17 MiB) stay; each engine process's temporary
+directory needs the two rooms, 673.17 MiB (`docs/guides/deployment.md`).

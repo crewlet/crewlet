@@ -35,29 +35,37 @@ func testSpool(t testing.TB) sandbox.SessionSpool {
 	t.Helper()
 	room := executorkeep.GzipMostBytes(executorkeep.SessionKeptMaxBytes) + executorkeep.SpoolMembersMostBytes
 	var (
-		mu   sync.Mutex
-		used int64
+		mu            sync.Mutex
+		used, rebuilt int64
 	)
 	t.Cleanup(func() {
 		mu.Lock()
 		defer mu.Unlock()
-		if used != 0 {
-			t.Errorf("the take's spool left %d bytes of its room taken", used)
+		if used != 0 || rebuilt != 0 {
+			t.Errorf("the take left %d bytes of its spool's room and %d of its rebuild room taken", used, rebuilt)
 		}
 	})
-	return sandbox.SessionSpool{Dir: t.TempDir(),
-		Take: func(n int64) error {
-			mu.Lock()
-			defer mu.Unlock()
-			if used+n > room {
-				return errors.New("the spool's room is full")
-			}
-			used += n
-			return nil
-		},
-		Give:    func(n int64) { mu.Lock(); used -= n; mu.Unlock() },
-		Spooled: func() {}}
+	take := func(n int64) error {
+		mu.Lock()
+		defer mu.Unlock()
+		if used+n > room {
+			return errors.New("the spool's room is full")
+		}
+		used += n
+		return nil
+	}
+	give := func(n int64) { mu.Lock(); used -= n; mu.Unlock() }
+	rebuild := func(_ context.Context, n int64) (func(), error) {
+		mu.Lock()
+		defer mu.Unlock()
+		rebuilt += n
+		return sync.OnceFunc(func() { mu.Lock(); rebuilt -= n; mu.Unlock() }), nil
+	}
+	return sandbox.SessionSpool{Dir: t.TempDir(), Take: take, Give: give, Rebuild: rebuild, Spooled: func() {}}
 }
+
+// rebuildAnywhere is a rebuild room that is never full.
+func rebuildAnywhere(context.Context, int64) (func(), error) { return func() {}, nil }
 
 // keptAndOpened is a taken session as a later launch opens it: sealed into a
 // spool, uploaded and read back through the session store, so a case greps what
