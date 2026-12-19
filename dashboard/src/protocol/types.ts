@@ -923,7 +923,7 @@ export interface ExecutorEntry {
    */
   task?: string;
   /** The run record's own word: `launching`, `running`,
-   *  `awaiting_clarification`, `reseed` or `answered`. */
+   *  `awaiting_clarification`, `reseed`, `answered` or `finishing`. */
   status: string;
   started_at: string;
   /**
@@ -961,7 +961,7 @@ export interface ExecutorEntry {
 }
 
 /**
- * The six statuses a run record can hold.
+ * The seven statuses a run record can hold.
  *
  * THERE IS NO `done` OR `failed` HERE, and that is the engine's shape rather
  * than an omission: a run's record is DELETED once the run settles and its box
@@ -971,7 +971,13 @@ export interface ExecutorEntry {
  * reason, or an `executor_stopped` naming who stopped it — never on this row.
  */
 export type ExecutorStatus =
-  "launching" | "running" | "awaiting_clarification" | "reseed" | "answered" | "resumed";
+  | "launching"
+  | "running"
+  | "awaiting_clarification"
+  | "reseed"
+  | "answered"
+  | "resumed"
+  | "finishing";
 
 /** One executor's durable row, as the `executors` query answers it. */
 /** A file a take of a run's harness memory left out, and why (the engine's
