@@ -498,11 +498,17 @@ func declaredEnv(seat *org.Role, settings *org.RoleSandbox, defaults []sandbox.S
 	return merged
 }
 
-// declaredValues is each name of a [declaredEnv] with its declared value.
-func declaredValues(merged map[string]declaredLayer) map[string]string {
+// resolvedValues is each name of a [declaredEnv] whose references all resolve
+// on resolver, with its value resolved: the names a launch resolving on it
+// puts in the box, and their values ([Engine.runEnvironment]). A name that
+// resolves to nothing is left out, as the launch leaves it out (its gap, or
+// quietly under optional_keys).
+func resolvedValues(resolver *config.Resolver, merged map[string]declaredLayer) map[string]string {
 	out := make(map[string]string, len(merged))
 	for key, l := range merged {
-		out[key] = l.value
+		if len(resolver.Missing(l.value)) == 0 {
+			out[key] = resolver.Value(l.value)
+		}
 	}
 	return out
 }

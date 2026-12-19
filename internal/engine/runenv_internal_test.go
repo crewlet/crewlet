@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
+	"github.com/crewlet/crewlet/internal/config"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
@@ -492,13 +493,15 @@ func TestBoxDefaultsSitBelowEveryLayerAPersonWrites(t *testing.T) {
 // gets reads the same view ([Engine.vendorMemory]), so the two cannot hold the
 // merge order apart: a name in every layer goes to the seat's env, a step's
 // TMPDIR comes through, a credential takes its name from every layer, and the
-// launch sets exactly the view's names at the view's values.
+// launch sets exactly the view's names that resolve, at their resolved values
+// ([resolvedValues]): a reference to nothing is in neither.
 func TestTheLaunchSetsEveryNameAsTheDeclaredMergeWinsIt(t *testing.T) {
 	t.Parallel()
 	seat := &org.Role{Name: "SWE", Email: "swe@example.com"}
 	defaults := []sandbox.SetupStep{{Name: "wide", Env: map[string]string{"ALL": "wide", "STEPS": "wide",
 		"TMPDIR": "/scratch", "TAKEN": "wide", "CREWLET_AGENT_EMAIL": "step@example.com"}}}
-	settings := &org.RoleSandbox{Env: map[string]string{"ALL": "seat", "OWN": "seat", "TAKEN": "seat"},
+	settings := &org.RoleSandbox{Env: map[string]string{"ALL": "seat", "OWN": "seat", "TAKEN": "seat",
+		"REF": "${REF_VALUE}", "GONE": "${GONE_VALUE}"},
 		Setup: []org.SandboxSetupStep{{Name: "mine", Env: map[string]string{"ALL": "mine", "STEPS": "mine"}}}}
 	boxDefaults := []seataccess.BoxDefault{{Kind: integration.KindGitHub, Env: "TAKEN", Value: "fake-token", Credential: true}}
 
@@ -508,14 +511,19 @@ func TestTheLaunchSetsEveryNameAsTheDeclaredMergeWinsIt(t *testing.T) {
 		won[key] = l.path
 	}
 	want := map[string]string{"CREWLET_AGENT_HANDLE": "role.handle", "CREWLET_AGENT_EMAIL": "wide.env.CREWLET_AGENT_EMAIL",
-		"ALL": "role.sandbox.env.ALL", "STEPS": "mine.env.STEPS", "TMPDIR": "wide.env.TMPDIR", "OWN": "role.sandbox.env.OWN"}
+		"ALL": "role.sandbox.env.ALL", "STEPS": "mine.env.STEPS", "TMPDIR": "wide.env.TMPDIR", "OWN": "role.sandbox.env.OWN",
+		"REF": "role.sandbox.env.REF", "GONE": "role.sandbox.env.GONE"}
 	if !maps.Equal(won, want) {
 		t.Errorf("the declared merge gives each name to %v, want %v", won, want)
 	}
 
-	run := (&Engine{}).runEnvironment(t.Context(), nil, seat, settings, defaults, boxDefaults)
-	if got := declaredValues(view); !maps.Equal(run.env, got) {
+	e := &Engine{environ: config.MapSource{"REF_VALUE": "resolved"}}
+	run := e.runEnvironment(t.Context(), nil, seat, settings, defaults, boxDefaults)
+	if got := resolvedValues(e.resolver(), view); !maps.Equal(run.env, got) {
 		t.Errorf("the launch sets %v, the declared merge %v: want the same names at the same values", run.env, got)
+	}
+	if _, gone := run.env["GONE"]; gone || run.env["REF"] != "resolved" {
+		t.Errorf("the launch sets REF=%q and GONE: %v, want REF resolved and GONE left out", run.env["REF"], gone)
 	}
 	if run.credentials["TAKEN"] != "fake-token" {
 		t.Errorf("credentials = %v, want the integration's TAKEN", run.credentials)

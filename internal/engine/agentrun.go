@@ -1339,15 +1339,17 @@ func (l *agentLauncher) SeatMemory(context.Context) prompts.SeatMemory {
 // ([executor.OffersVendorMemory]), judged on the model and the env that run
 // gets: the seat's own layers as the launch merges them ([declaredEnv]), laid
 // over the entry's by the launch's own composition ([newExecutorRun]), so
-// whatever role.sandbox.env or a setup step sets counts. The integrations' box
-// settings and credentials are left out: they set no harness's provider. A
-// name whose reference resolves to nothing at launch still counts, as the
-// launch's gap line says it ([runEnv.logGap]).
+// whatever role.sandbox.env or a setup step sets counts. Each is resolved as
+// the launch resolves it ([resolvedValues]), on the base resolver, which
+// issues nothing: a name that resolves to nothing is not in the box, so it
+// leaves the run offered the memory, and what only an integration mints is
+// never a provider's URL or model. The integrations' box settings and
+// credentials are left out: they set no harness's provider.
 func (e *Engine) vendorMemory(c *Company, seat *org.Role, agents []*harness.Provider) []string {
 	if c == nil || c.catalogue == nil || len(agents) == 0 {
 		return nil
 	}
-	declared := runEnv{env: declaredValues(declaredEnv(seat, seat.Sandbox, c.catalogue.DefaultSetup(),
+	declared := runEnv{env: resolvedValues(e.resolver(), declaredEnv(seat, seat.Sandbox, c.catalogue.DefaultSetup(),
 		e.boxDefaults(c.Config, seat.Handle())))}
 	var vendor []string
 	for _, agent := range agents {

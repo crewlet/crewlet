@@ -1620,11 +1620,13 @@ const noSeatInbox queue.Attachment = 0
 // in chain order; whether another keeps none; the notes of those that need
 // one; and where a harness's vendor keeps its own (Copilot's, GitHub's) for a
 // member whose run is offered it, judged on its model and on its entry's env
-// with the seat's own env and setup steps over it, as the run lays them.
+// with the seat's own env and setup steps over it, as the run lays them and
+// resolves them: a provider named by a reference to nothing is not in the box.
 //
 // Mutation, each red: answer from the first member alone (the mixed chains
 // lose a keeper or their note); drop Unkept; drop Elsewhere; tell it of a
-// provider entry or model, or judge the entry's env alone.
+// provider entry or model, or judge the entry's env alone; count a reference
+// that resolves to nothing.
 func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 	t.Parallel()
 	agyNote := executor.MemoryNotes([]string{executor.AntigravityCLIName})
@@ -1645,6 +1647,8 @@ func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 	ownURL := &org.RoleSandbox{Env: map[string]string{"COPILOT_PROVIDER_BASE_URL": "http://127.0.0.1:1/v1"}}
 	stepURL := &org.RoleSandbox{Setup: []org.SandboxSetupStep{{Name: "byok",
 		Env: map[string]string{"COPILOT_PROVIDER_BASE_URL": "${BYOK_URL}"}}}}
+	unsetURL := &org.RoleSandbox{Setup: []org.SandboxSetupStep{{Name: "byok",
+		Env: map[string]string{"COPILOT_PROVIDER_BASE_URL": "${NO_BYOK_URL}"}}}}
 	for name, tc := range map[string]struct {
 		members []chainMember
 		sandbox *org.RoleSandbox
@@ -1653,8 +1657,10 @@ func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 	}{
 		"copilot on github, the seat's env naming a provider": {members: []chainMember{cop}, sandbox: ownURL,
 			want: prompts.SeatMemory{Unkept: true}},
-		"copilot on github, a seat step naming a provider": {members: []chainMember{cop}, sandbox: stepURL,
-			want: prompts.SeatMemory{Unkept: true}},
+		"copilot on github, a seat step naming a provider by a reference that resolves": {members: []chainMember{cop},
+			sandbox: stepURL, want: prompts.SeatMemory{Unkept: true}},
+		"copilot on github, a seat step naming a provider by a reference to nothing": {members: []chainMember{cop},
+			sandbox: unsetURL, want: prompts.SeatMemory{Unkept: true, Elsewhere: copilotNote}},
 		"copilot on a providers file's model": {members: []chainMember{{key: "file", agent: executor.CopilotName,
 			model: "standin/gpt-4.1"}}, want: prompts.SeatMemory{Unkept: true}},
 		"copilot on no model, the seat's env naming a providers file's": {members: []chainMember{{key: "env",
@@ -1702,7 +1708,7 @@ func TestASeatIsToldWhereItsChainsHarnessesKeepMemory(t *testing.T) {
 				t.Fatalf("NewManager: %v", err)
 			}
 			c.catalogue = manager
-			e := &Engine{}
+			e := &Engine{environ: config.MapSource{"BYOK_URL": "http://127.0.0.1:1/v1"}}
 			l := &agentLauncher{engine: e, company: c, seat: seat}
 			if got := l.SeatMemory(context.Background()); !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("the seat is told %+v, want %+v", got, tc.want)
