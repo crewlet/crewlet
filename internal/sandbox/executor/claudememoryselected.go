@@ -20,8 +20,8 @@ const claudeMemoryEvent = "crewlet.claude_memory_selected"
 // an instructions record left (`in`, `out`, or `-` for no change).
 func (p Paths) claudeMemorySeen() string { return p.WorkDir() + "/claude-memory-seen" }
 
-// claudeMemoryLooks is where a run's script keeps, for each record it reads
-// for its selector's traces, the inode and the bytes it has read of it.
+// claudeMemoryLooks is where a run's selector watcher keeps, for the session's
+// record, its inode, the bytes it has read of it and its size at that look.
 func (p Paths) claudeMemoryLooks() string { return p.WorkDir() + "/claude-memory-looks" }
 
 // claudeMemoryTraces is awk reading the selector's traces in a session's
@@ -48,13 +48,13 @@ index($0, "\"attachment\":{\"type\":\"relevant_memories\"") { if (picks != "") p
 // ([Paths.claudeMemorySeen]) from the whole lines a record gained since its
 // last look (none where its file and size held), from its start where it shrank
 // or another file took its name, as a trim's rename does, and whole past
-// [countHeld]; cmmain, a look at the session's own; cmscan, one at each; and
-// cmselected, which stops the watcher ([claudeMemoryWatch]) and says whether
-// the selector ran: a file picked, or an index that held notes beside a topic
-// file as the run began (cm) left out at its end. A first look reads a record
-// whole, the time bounding it, so no write is lost to a clock's tick. Needless
-// where a setting turns memory off with such an index; it misses topic files
-// with no index, or an empty one, and a pick a trim dropped within a poll.
+// [countHeld]; cmmain, the watcher's look at the session's own
+// ([claudeMemoryWatch]); and cmselected, which stops the watcher, reads every
+// record whole, the time bounding it, and says whether the selector ran: a file
+// picked, or an index that held notes beside a topic file as the run began (cm)
+// left out at its end. So only a trim drops a trace, within a poll of its
+// writing. Needless where a setting turns memory off with such an index; it
+// misses topic files with no index, or an empty one.
 func claudeMemorySelected(paths Paths) string {
 	q := shellword.Quote
 	main := claudeSessionFile(paths)
@@ -80,12 +80,11 @@ tail -c +$((cmq + 1)) "$cmf" 2> /dev/null | head -c $((cmz - cmq)) > "$cmc"; cmn
 head -c "$cmr" "$cmc" | grep -a -F "$@" | cmtrace "$ck" 1 >> ` + seen + ` && printf '%s %s %s\n' "$cmi" $((cmq + cmr)) "$cmz" > "$cmo"
 rm -f "$cmc"; }
 cmmain() { mkdir -p ` + looks + ` && cmlook ` + main + ` ` + looks + `/main -e ` + picks + ` -e ` + instructions + `; }
-cmscan() { cmmain || return 0
-find ` + agents + ` -name '*.jsonl' -type f 2> /dev/null | while IFS= read -r cf; do
-  cmlook "$cf" ` + looks + `/"a-${cf##*/}" -e ` + picks + `; done; }
 cmwrote() { ls -i ` + main + ` 2> /dev/null; wc -c 2> /dev/null < ` + main + `; }
 cmselected() { [ -z "${cmw-}" ] || { kill "$cmw" 2> /dev/null; cmw=; }
-cmscan; ! grep -q '^pick$' ` + seen + ` || return 0
+{ ! crplain ` + main + ` || grep -a -F -h -e ` + picks + ` -e ` + instructions + ` ` + main + `
+find ` + agents + ` -name '*.jsonl' -type f -exec grep -a -F -h -e ` + picks + ` {} +; } 2> /dev/null | cmtrace "$ck" 1 >> ` + seen + `
+! grep -q '^pick$' ` + seen + ` || return 0
 [ -n "${cm-}" ] && [ "$(cmwrote)" != "$cw" ] || return 1
 cms=$(grep -E '^[0-9][^ ]* (in|out)$' ` + seen + ` | sort | tail -n 1); cms=${cms##* }; [ "${cms:-$cp}" != in ]; }
 `
@@ -116,8 +115,8 @@ cm=; if at ` + floorArgs(claudeSelectorFloor) + `; then [ ! -s ` + q(paths.claud
 // written within a poll of it. Only from [claudeLocalGCFloor] on, where a run's
 // transcript is trimmed, and only that record: the trim rewrites the session's
 // file alone, never a subagent's (read in 2.1.304, 2.1.310, 2.1.322 and
-// 2.1.330), whose whole lines the end's scan reads. Its output goes nowhere, so
-// a sleep it leaves behind holds none of the script's.
+// 2.1.330), which cmselected reads whole. Its output goes nowhere, so a sleep
+// it leaves behind holds none of the script's.
 func claudeMemoryWatch() string {
 	return `cmw=; if at ` + floorArgs(claudeLocalGCFloor) + `; then ( while kill -0 $$ 2> /dev/null; do cmmain; sleep ` +
 		spawnedRecordsPoll + `; done ) > /dev/null 2>&1 & cmw=$!; fi
