@@ -884,18 +884,58 @@ test("the box's other clipboard chords go as their Mod forms do, and a Mac's as 
   }
 });
 
-// THE BROWSER'S OWN COPY AND CUT go as Mod+C and Mod+X do, its menu's or a
-// keyboard's Copy key, since the sink holds nothing for them to copy.
+// THE BROWSER'S OWN COPY AND CUT go as Mod+C and Mod+X do, its Edit menu's or
+// a keyboard's Copy and Cut keys, offered over the sink's caret: the sink
+// cancels beforecopy and beforecut, by which Safari's menu enables them where
+// nothing is selected, and claims each copy and cut, so no browser copies or
+// takes out the sink's own words, nor Safari beeps for its caret.
 //
-// Mutation: drop either listener, and the menu's Copy copies nothing; or cut
-// with no keys after the copy, and the page keeps what the person cut.
-test("the browser's own Copy and Cut go as Mod+C and Mod+X do", () => {
+// Mutation: drop either listener, and the menu's Copy copies nothing; leave
+// beforecopy uncancelled, and Safari greys Copy out; leave a copy unclaimed;
+// or cut with no keys after the copy, and the page keeps what the person cut.
+test("the browser's own Copy and Cut go as Mod+C and Mod+X do, offered over the sink's caret", () => {
   const { sink } = mount();
-  fireEvent.copy(sink);
-  fireEvent.cut(sink);
+  const before = (type: string) =>
+    !sink.dispatchEvent(new Event(type, { bubbles: true, cancelable: true }));
+  expect([before("beforecopy"), before("beforecut")]).toEqual([true, true]);
+  expect([fireEvent.copy(sink), fireEvent.cut(sink)]).toEqual([false, false]);
   expect(copies).toEqual([[], [code("KeyX", ["Control"])]]);
   expect(onCopy).toHaveBeenCalledTimes(2);
   expect(pushed).toEqual([]);
+});
+
+// A COPY OR A CUT GOES WITH WHEN THE PERSON ASKED FOR IT: Mod+C's and Mod+X's
+// with their key's press; the browser's own, each claimed, with the press of
+// the Copy or Cut key it was made on, since a browser stamps the copy only as
+// it makes it, after any wait to read the key; and the Edit menu's, made on no
+// key, with its own.
+//
+// Mutation: copy with no instant, or with the one the handler runs at; or take
+// a Copy or Cut key's by the event it made, and the wait to read it goes
+// uncounted.
+test("a copy or a cut goes with when the person asked for it", () => {
+  const { sink } = mount();
+  const down = (ms: number, init: KeyboardEventInit) =>
+    !fireEvent(sink, at(createEvent.keyDown(sink, init), ms));
+  const up = (ms: number, init: KeyboardEventInit) =>
+    fireEvent(sink, at(createEvent.keyUp(sink, init), ms));
+  const copy = (ms: number) => !fireEvent(sink, at(createEvent.copy(sink), ms));
+  const cut = (ms: number) => !fireEvent(sink, at(createEvent.cut(sink), ms));
+  const copyKey = { key: "Copy", code: "Copy" };
+  const cutKey = { key: "Cut", code: "Cut" };
+
+  expect([
+    down(5, { key: "c", code: "KeyC", ctrlKey: true }),
+    down(8, { key: "x", code: "KeyX", ctrlKey: true }),
+  ]).toEqual([true, true]);
+  expect([down(10, copyKey), copy(16)]).toEqual([false, true]);
+  up(17, copyKey);
+  expect([down(20, cutKey), cut(27)]).toEqual([false, true]);
+  up(28, cutKey);
+  expect([copy(30), cut(35)]).toEqual([true, true]);
+  const x = code("KeyX", ["Control"]);
+  expect(copies).toEqual([[], [x], [], [x], [], [x]]);
+  expect(instants).toEqual([5, 8, 10, 20, 30, 35]);
 });
 
 // AN INPUT METHOD'S WORDS GO ONCE, AT ITS COMMIT, never a keystroke of the

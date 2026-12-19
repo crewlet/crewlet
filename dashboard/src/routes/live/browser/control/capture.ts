@@ -99,11 +99,20 @@
  * nowhere where it pastes nothing. A Mac's Mod is Command: its Control+C and X
  * copy and cut nothing there, so they go as their keys, which copy or cut the
  * page's selection into the box's clipboard, and none of its Control chords
- * pastes out of that clipboard, Control+V being a page down. The browser's own
- * Copy and Cut (its menu's, a keyboard's Copy key) go as Mod+C and Mod+X do. A
- * cut's keys still cut into the box's clipboard, where the agent's next paste
- * finds it: Blink's cut is what fires the page's cut event and takes the
- * selection out as the page expects, and what it holds was the page's.
+ * pastes out of that clipboard, Control+V being a page down. A cut's keys
+ * still cut into the box's clipboard, where the agent's next paste finds it:
+ * Blink's cut is what fires the page's cut event and takes the selection out
+ * as the page expects, and what it holds was the page's.
+ *
+ * The browser's own Copy and Cut (its Edit menu's, a keyboard's Copy and Cut
+ * keys) go as Mod+C and Mod+X do, through the sink's copy and cut events, each
+ * claimed, so no browser copies or takes out the sink's own words, nor beeps,
+ * as Safari does, for a caret it has nothing to copy of. Over the sink's
+ * caret, Chromium offers them always; Firefox where a copy or cut listener is
+ * on the field's way up (Gecko's IsCopyCommandEnabled), as React's root holds
+ * one; and Safari only where the page cancels beforecopy and beforecut
+ * (WebKit's enabledCopy and enabledCut), which the sink does, so Safari greys
+ * neither out there.
  *
  * Space and every other character go as the text the sink commits, an input
  * method's once, at its commit, since the engine names a key typing a
@@ -607,6 +616,11 @@ class Capturer {
     );
   };
 
+  /** Safari's Edit menu offers Copy and Cut over the sink's caret only once these are cancelled. */
+  private readonly offerClipboard = (e: Event): void => {
+    e.preventDefault();
+  };
+
   private readonly beforeInput = (e: InputEvent): void => {
     const shifted = this.shiftSpace;
     this.shiftSpace = false;
@@ -687,8 +701,12 @@ class Capturer {
     ref: (el: HTMLTextAreaElement | null) => {
       this.sinkEl = el;
       el?.addEventListener("beforeinput", this.beforeInput);
+      el?.addEventListener("beforecopy", this.offerClipboard);
+      el?.addEventListener("beforecut", this.offerClipboard);
       return () => {
         el?.removeEventListener("beforeinput", this.beforeInput);
+        el?.removeEventListener("beforecopy", this.offerClipboard);
+        el?.removeEventListener("beforecut", this.offerClipboard);
         if (this.sinkEl === el) this.sinkEl = null;
       };
     },
@@ -775,12 +793,14 @@ class Capturer {
       if (!text) return;
       this.options.outbox.push([{ kind: "text", text, source: "paste" }], this.editedAt(e));
     },
-    // The browser's own Copy and Cut, left to run, as the sink holds nothing
-    // for them to copy or take out. A key the capture claims runs neither.
+    // The browser's own Copy and Cut, claimed, as the outbox's copy does the
+    // whole of each (the module doc). A key the capture claims runs neither.
     onCopy: (e: ClipboardEvent<HTMLTextAreaElement>): void => {
+      e.preventDefault();
       this.options.onCopy(this.options.outbox.copy([], this.editedAt(e)));
     },
     onCut: (e: ClipboardEvent<HTMLTextAreaElement>): void => {
+      e.preventDefault();
       const cut: BrowserInputEvent = {
         kind: "key",
         action: "press",
