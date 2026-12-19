@@ -65,6 +65,7 @@ import { auxiliaryRecords, auxiliaryTokens } from "~/lib/auxiliary.ts";
 import type { Coverage } from "~/contract/coverage.ts";
 import { ToolsTab } from "./trace/Tools.tsx";
 import { useTurnOrdinal } from "./trace/useTurnOrdinal.ts";
+import { browserHolds } from "./trace/holds.ts";
 import { LiveOutput, NoJobCaption, steerMarks, Waterfall } from "./trace/Waterfall.tsx";
 import { BrowserPanel } from "./browser/BrowserPanel.tsx";
 import { useBrowserWatch } from "./browser/watch.ts";
@@ -160,7 +161,7 @@ import {
 import { DelegatedMark } from "~/components/Delegation.tsx";
 import { delegatedRuleOf } from "~/lib/delegation.ts";
 import { TURN_STOP } from "~/contract/turnbands.ts";
-import { useAgents, useConnection, usePhaseEvents } from "~/lib/store-hooks.ts";
+import { useAgents, useClient, useConnection, usePhaseEvents } from "~/lib/store-hooks.ts";
 import { callOfTurn, turnById } from "~/lib/seatturn.ts";
 import { seatOnTurn, UNSETTLED, WATCH_TAB } from "~/lib/turns.ts";
 import { itemAddress, turnItem } from "~/lib/work.ts";
@@ -448,6 +449,7 @@ export function useTurnView(turnId: string): TurnView {
   const agents = useAgents();
   const { connected } = useConnection();
   const phaseEvents = usePhaseEvents();
+  const { store } = useClient();
 
   // THE SEAT THIS TURN IS ON, off its live overlay: where in the turn it is,
   // its node, and the call running now. `turns` is the overlay's own record of
@@ -476,6 +478,19 @@ export function useTurnView(turnId: string): TurnView {
     if (was.landed === landed && was.stage === stage) return;
     turnMoved();
   }, [landed, stage, turnMoved]);
+
+  // AND AS THE LIVE FEED SAYS AN EVENT LOG WROTE A ROW OF IT that nothing else
+  // moves the trace for (`StoreState.recorded`): a person's hold of its
+  // browser, recorded while the agent's launch runs on in its box. The word
+  // comes once the row can be read, so the answer has it; each is heard as
+  // it lands, since the next replaces it.
+  useEffect(
+    () =>
+      store.subscribe(["recorded"], () => {
+        if (store.state.recorded?.payload?.turn_id === turnId) turnMoved();
+      }),
+    [store, turnId, turnMoved],
+  );
 
   const events = useMemo(() => [...(data?.events ?? [])].sort(oldestFirst), [data]);
 
@@ -1689,6 +1704,7 @@ export function TurnScreen({ turnId }: { turnId: string }) {
     [events, phases, clock, running, view.parked],
   );
   const marks = useMemo(() => steerMarks(events, turnId), [events, turnId]);
+  const holds = useMemo(() => browserHolds(events), [events]);
   // WHAT THE TURN'S LAUNCHES DID NOT CONTINUE, each launch's newest word: its
   // collection's, else what it decided as it started.
   const lostSessions = useMemo(() => turnVerdicts(events).map((v) => v.verdict), [events]);
@@ -2038,6 +2054,7 @@ export function TurnScreen({ turnId }: { turnId: string }) {
                   model={model}
                   phases={phases}
                   marks={marks}
+                  holds={holds}
                   agent={role}
                   selected={span}
                   onSelect={setSpan}

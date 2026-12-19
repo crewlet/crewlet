@@ -660,6 +660,7 @@ var contract = []Entry{
 		"internal/api/queries.TestTheDashboardWaitsPastAPersonsReadOfASession"},
 	{"MAX_IN_FLIGHT_QUERIES", ReadScalar, "internal/api/stream.TestTheDashboardAsksNoMoreAtOnceThanTheSocketRuns"},
 	{"MAX_EVENTS", ReadScalar, "internal/api/livestate.TestTheDashboardKeepsTheFeedTheEngineKeeps"},
+	{"RECORDED_EVENT_TYPE", ReadScalar, "internal/events/types.TestTheDashboardHearsARowsAnnouncedWrite"},
 	{"LIVE_CALL_DETAIL", ReadLiteral, "internal/api/livestate.TestTheDashboardMergesEveryVersionedField"},
 	{"COLLEAGUE_QUERY_MAX", ReadScalar, "internal/api/queries.TestTheDashboardSendsNoNameTheEngineWouldRefuse"},
 	{"SEARCH_QUERY_MAX", ReadScalar, "internal/api/queries.TestTheDashboardSendsNoSearchTheEngineWouldRefuse"},

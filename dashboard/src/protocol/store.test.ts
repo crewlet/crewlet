@@ -9,7 +9,7 @@
  */
 
 import { describe, expect, test, vi } from "vitest";
-import { LIVE_CALL_DETAIL, MAX_EVENTS } from "../contract/wire.ts";
+import { LIVE_CALL_DETAIL, MAX_EVENTS, RECORDED_EVENT_TYPE } from "../contract/wire.ts";
 import { MAX_CHAT_LIVE, MAX_CHAT_ROOMS, MAX_PHASES, Store } from "./store.ts";
 import { LiveSocket, QueryError } from "./socket.ts";
 import { nodeCountLabel } from "../lib/format.ts";
@@ -290,6 +290,37 @@ describe("completed phases", () => {
     store.applyEvent(phaseEvent("p1"));
     expect(phasesWoke).toHaveBeenCalled();
     expect(agentsWoke).not.toHaveBeenCalled();
+  });
+});
+
+describe("a row's announced write", () => {
+  // AN EVENT LOG'S WORD THAT IT WROTE A ROW is handed, as it lands, to the
+  // screens reading that row, and is nothing else: no feed row, which no
+  // reload could reproduce, and no phase. Each word is heard, the newest held,
+  // so two landing together cost a reader neither.
+  //
+  // Mutations, each red: keep the first word rather than the newest; never
+  // emit a word; wake the feed's readers with it.
+  test("each is handed to its readers as it lands, and joins no feed", () => {
+    const store = new Store();
+    const written = (id: string, turn: string): EventEnvelope =>
+      ({
+        ...feedRow(id, { type: RECORDED_EVENT_TYPE, category: "" }),
+        payload: { record_id: `r-${id}`, record_type: "agent_turn_browser_held", turn_id: turn },
+      }) as EventEnvelope;
+    const heard: string[] = [];
+    const woke = { events: vi.fn(), phases: vi.fn() };
+    store.subscribe(["recorded"], () => heard.push(String(store.state.recorded?.payload?.turn_id)));
+    store.subscribe(["events"], woke.events);
+    store.subscribe(["phases"], woke.phases);
+    store.applyEvent(written("w1", "t1"));
+    store.applyEvent(written("w2", "t2"));
+    expect(heard).toEqual(["t1", "t2"]);
+    expect(store.state.recorded?.id).toBe("w2");
+    expect(store.state.events).toHaveLength(0);
+    expect(store.state.phases).toHaveLength(0);
+    expect(woke.events).not.toHaveBeenCalled();
+    expect(woke.phases).not.toHaveBeenCalled();
   });
 });
 

@@ -38,7 +38,12 @@ import type {
 } from "./types.ts";
 // RELATIVE, like every contract import in this directory: it is also built
 // alone as `protocol.js`, where the `~` alias does not exist.
-import { type InboxChange, LIVE_CALL_DETAIL, MAX_EVENTS } from "../contract/wire.ts";
+import {
+  type InboxChange,
+  LIVE_CALL_DETAIL,
+  MAX_EVENTS,
+  RECORDED_EVENT_TYPE,
+} from "../contract/wire.ts";
 import type { EngineHealth } from "../contract/health.ts";
 import type { ToolRow } from "../contract/tools.ts";
 import { APPLIED_REVISION, comparePositions, session, type LogPosition } from "./session.ts";
@@ -479,6 +484,18 @@ export interface StoreState {
    */
   inboxMoves: Record<string, number>;
   /**
+   * The newest word an event log sent that it wrote a row ([RECORDED_EVENT_TYPE]),
+   * or null: only the types whose readers nothing else moves, a person's hold
+   * of a seat's browser among them. A screen reading that row asks for it
+   * again as the word lands, and the answer has it, the word coming once the
+   * row can be read.
+   *
+   * SUBSCRIBED TO, NEVER READ IN A RENDER: each word is emitted as it lands
+   * and the next replaces it, so a render after two would see one. Not part
+   * of what a snapshot replaces: a reconnect asks every query again.
+   */
+  recorded: EventEnvelope | null;
+  /**
    * What the company's conversation has done since this tab connected.
    *
    * ITS OWN SLICE, and not part of what a snapshot replaces: the degraded
@@ -550,6 +567,7 @@ function emptyState(): StoreState {
     authRejected: false,
     accessRefused: null,
     inboxMoves: {},
+    recorded: null,
     chat: { rooms: {}, frames: 0, dropped: 0, gap: 0 },
     chatPresence: { rooms: {} },
     chatRead: null,
@@ -1148,6 +1166,13 @@ export class Store {
 
   applyEvent(ev: EventEnvelope | null | undefined): void {
     if (!ev || !ev.id) return;
+    // A ROW'S ANNOUNCED WRITE, handed to the screens reading that row
+    // ([StoreState.recorded]), and nothing else: it is no feed row.
+    if (ev.type === RECORDED_EVENT_TYPE) {
+      this.state.recorded = ev;
+      this.emit("recorded");
+      return;
+    }
     // Only events the server PERSISTS belong in the feed. Streaming a
     // non-persisted type into it produced rows that vanished on the next
     // snapshot and 404'd when clicked.
