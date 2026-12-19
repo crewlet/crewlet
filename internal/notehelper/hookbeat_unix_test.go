@@ -100,7 +100,7 @@ func TestATurnsBeatIsAProcessOfItsOwnUntilTheNextStopOrTheRunsEnd(t *testing.T) 
 	f := hookFlags(t, dir)
 	write(t, f.holdFile, srv.URL+"\n")
 	const rested = "100.00"
-	write(t, f.tries, "100.00 - 200 "+rested+"\n")
+	write(t, f.tries, "100.00 - 200 "+rested+" 0\n")
 	ask := stopAsk{holder: newHolder, beat: startBeat(beatSelf(t)), stopBeat: stopBeat}
 
 	ask.given(t.Context(), f, 3, io.Discard)
@@ -118,7 +118,7 @@ func TestATurnsBeatIsAProcessOfItsOwnUntilTheNextStopOrTheRunsEnd(t *testing.T) 
 		t.Errorf("the beat's file stands after the Stop: %v", err)
 	}
 	raw, _ := os.ReadFile(f.tries)
-	if fields := strings.Fields(string(raw)); len(fields) != 4 || fields[3] != rested || fields[0] == rested {
+	if fields := strings.Fields(string(raw)); len(fields) != 5 || fields[3] != rested || fields[0] == rested {
 		t.Errorf("the record reads %q, want its last try the beat's and its rest still %s", fields, rested)
 	}
 

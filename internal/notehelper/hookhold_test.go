@@ -326,7 +326,7 @@ func TestAHooksTriesAreKeptAsTheEngineAnswered(t *testing.T) {
 				if tc.away {
 					away = first
 				}
-				if want := []string{last, away, "200", last}; !reflect.DeepEqual(fields, want) {
+				if want := []string{last, away, "200", last, "0"}; !reflect.DeepEqual(fields, want) {
 					t.Errorf("the record reads %q, want %q", fields, want)
 				}
 			})
@@ -336,10 +336,13 @@ func TestAHooksTriesAreKeptAsTheEngineAnswered(t *testing.T) {
 
 // A TURN'S BEAT NEVER SAYS THE AGENT RESTED: the record's last try moves on with
 // each beat, and its RESTED stays the Stop's, so a run that asked a person is
-// judged on a try made at rest alone; the beat removes the file naming it once
-// it has made its last try.
+// judged on a try made at rest alone; the note the Stop handed is kept in the
+// record as given from its block on, so a run ended before its next report is
+// never resumed with it; the beat removes the file naming it once it has made
+// its last try.
 //
-// Mutations: a beat that reports at rest; a beat that leaves its file.
+// Mutations: a beat that reports at rest; a beat that leaves its file; a note
+// handed but not recorded given.
 func TestATurnsBeatNeverSaysTheAgentRested(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -348,6 +351,9 @@ func TestATurnsBeatNeverSaysTheAgentRested(t *testing.T) {
 		start := time.Now()
 		b.fire(t.Context(), (&stopRig{}).ask(e), b.stop)
 		rested := strconv.FormatInt(start.Unix(), 10)
+		if raw, _ := os.ReadFile(b.f.tries); len(strings.Fields(string(raw))) != 5 || strings.Fields(string(raw))[4] != "1" {
+			t.Errorf("the record reads %q once the Stop handed note 1, want it given", raw)
+		}
 		mark := procMark(4242, "0a1b")
 		write(t, b.f.beat, string(mark))
 		beat := &bubbleEngine{answers: []engineAnswer{told(`{"do":"hold","wait_seconds":7200}`)}}
@@ -372,8 +378,8 @@ func TestATurnsBeatNeverSaysTheAgentRested(t *testing.T) {
 		}
 		raw, _ := os.ReadFile(b.f.tries)
 		fields := strings.Fields(string(raw))
-		if want := strconv.FormatInt(start.Add(600*time.Second).Unix(), 10); len(fields) != 4 || fields[0] != want ||
-			fields[3] != rested {
+		if want := strconv.FormatInt(start.Add(600*time.Second).Unix(), 10); len(fields) != 5 || fields[0] != want ||
+			fields[3] != rested || fields[4] != "1" {
 			t.Errorf("the record reads %q, want its last try at %s and its rest still the Stop's %s", fields, want, rested)
 		}
 		if _, err := os.Stat(b.f.beat); !os.IsNotExist(err) {
