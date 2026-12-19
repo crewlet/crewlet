@@ -118,9 +118,10 @@ func freshRoute(url, fresh string) string {
 // ends a turn's beat still running ([Paths.HoldBeat]): only a process whose
 // command line has the word hook-beat, waiting for it to remove its file after
 // its last try, so no try is kept after the run. The line is read whole, its
-// NULs made breaks (busybox's grep reads /proc's cmdline only to its first
-// NUL, argv[0]), or off ps where /proc has no such process (a darwin box): a
-// ps without -p (busybox's) says nothing, so a pid taken again is never ended.
+// NULs made breaks (a grep may stop at /proc's cmdline's first NUL, argv[0], as
+// busybox's does for a fixed string), or off ps where /proc has no such process
+// (a darwin box): a ps without -p (busybox's) says nothing, so a pid taken
+// again is never ended.
 func holdBeatStop(paths Paths) string {
 	beat := shellword.Quote(paths.HoldBeat())
 	return fmt.Sprintf(`hb=$(cat %[1]s 2> /dev/null) && case "$hb" in ''|*[!0-9]*) false;; esac && if [ -r "/proc/$hb/cmdline" ]; then tr '\000' '\n' < "/proc/$hb/cmdline" | grep -qx hook-beat; else case " $(ps -o args= -p "$hb" 2> /dev/null) " in *' hook-beat '*) ;; *) false;; esac; fi && kill "$hb" 2> /dev/null && for hw in 1 2 3 4 5; do [ -e %[1]s ] || break; sleep 1; done
