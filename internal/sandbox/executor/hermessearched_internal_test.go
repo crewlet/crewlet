@@ -629,14 +629,37 @@ for path in sys.argv[2:]:
     print(carry["schema_digest"](ddl) == carry["SEARCHED_SCHEMA"])
 print(carry["ARCHIVE_MEMBER"])`
 
+// hermesRebuiltSchemaProbe answers, for the carry script at argv[1], working
+// in argv[2], whether a dump of a store it built from each dump at argv[3::2]
+// lists the statements SEARCHED_SCHEMA names: one restored from it, then one
+// taken in from its archive at argv[4::2] into no store.
+const hermesRebuiltSchemaProbe = `import json, os, runpy, sys
+carry = runpy.run_path(sys.argv[1])
+work = sys.argv[2]
+for n, (member, archive) in enumerate(zip(sys.argv[3::2], sys.argv[4::2])):
+    with open(member, encoding="utf-8") as f:
+        title = next(l["r"]["title"] for l in map(json.loads, f) if l.get("t") == "sessions" and l["r"].get("title"))
+    for how in ("restored", "taken"):
+        db, out = os.path.join(work, "%d-%s.db" % (n, how)), os.path.join(work, "%d-%s.jsonl" % (n, how))
+        if how == "restored":
+            carry["restore"](member, db, os.path.join(work, "policy"), title)
+        else:
+            carry["adopt"](archive, db, lambda ids: None)
+        carry["dump"](db, title, os.path.join(work, "policy"), out)
+        with open(out, encoding="utf-8") as f:
+            ddl = [[l.get("kind"), l["ddl"]] for l in map(json.loads, f) if "ddl" in l]
+        print(how, carry["schema_digest"](ddl) == carry["SEARCHED_SCHEMA"])`
+
 // A SEARCHED SESSION IS TAKEN IN ONLY UNDER THE PINNED RELEASE'S SCHEMA, AND
 // ONLY ITS OWN ROWS: every 0.23.3 dump lists the statements the carry script
-// names, read from the member a run packs; one whose statements differ is
+// names, read from the member a run packs, and so does a dump of a store the
+// script built from one, restored or taken in; one whose statements differ is
 // other_schema, none of them run; not taken are a session whose parent is
 // elsewhere, a row of any taken table with a key that is no column of it, and
 // a line or row that is no JSON object; nor is any bookkeeping row.
 //
-// Mutation: run an archive's statements whatever they are, take a session
+// Mutation: run an archive's statements whatever they are, or out of their
+// order when building a store, take a session
 // whose parent is elsewhere or the messages of one not taken, insert a row's
 // keys unchecked, read a line that is no object, copy any table past
 // SEARCHED_ROWS, or name another schema or member, and a row goes red.
@@ -656,6 +679,18 @@ func TestASearchedSessionIsTakenInOnlyUnderThePinnedSchemaAndOnlyItsOwnRows(t *t
 	if want := strings.Repeat("True\n", len(fixtures)) + hermesArchiveMember + "\n"; err != nil || string(out) != want {
 		t.Errorf("the carry script reads %q (%v) of the recorded dumps, want each its schema and %s", out, err,
 			hermesArchiveMember)
+	}
+	rebuilt := []string{"-I", "-c", hermesRebuiltSchemaProbe, carry, t.TempDir()}
+	for _, fixture := range fixtures {
+		raw, err := os.ReadFile(fixture)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rebuilt = append(rebuilt, fixture, filepath.Join(hermesArchiveDir(t, raw), "a0"))
+	}
+	out, err = exec.Command(python, rebuilt...).CombinedOutput()
+	if want := strings.Repeat("restored True\ntaken True\n", len(fixtures)); err != nil || string(out) != want {
+		t.Errorf("dumps of the stores the carry script built from the recorded dumps read %q (%v), want each its schema", out, err)
 	}
 
 	compacted := hermesFixture(t, "0.23.3", "session-compacted.jsonl")

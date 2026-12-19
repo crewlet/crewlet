@@ -182,11 +182,10 @@ def restore(member, db_path, policy_path, title):
     if os.path.exists(db_path):
         os.remove(db_path)
     db = sqlite3.connect(db_path)
+    # IN THE ORDER THE DUMP LISTS THEM, the order the store made them ([schema]), so a dump of this store lists
+    # them so again and is taken in under SEARCHED_SCHEMA, whose digest is of that order.
     for line in lines:
-        if "ddl" in line and line.get("kind") != "trigger":
-            db.execute(line["ddl"])
-    for line in lines:
-        if line.get("kind") == "trigger":
+        if "ddl" in line:
             db.execute(line["ddl"])
     policy, stored = None, None
     for line in lines:
@@ -543,7 +542,8 @@ def adopt(archive, db_path, before_commit):
                     why = OTHER_SCHEMA
                     break
                 if fresh:
-                    for kind, statement in sorted(ddl, key=lambda d: d[0] == "trigger"):
+                    # In their order, as [restore] runs them.
+                    for kind, statement in ddl:
                         db.execute(statement)
                 seq = db.execute("select seq from sqlite_sequence where name = 'messages'").fetchone()
                 shift = max(seq[0] if seq else 0, db.execute("select coalesce(max(id), 0) from messages").fetchone()[0])
