@@ -120,8 +120,8 @@
 // session the run continues, the heads of the seat's other conversations of
 // that harness, newest end first, within [SearchedMaxSessions] and
 // [SearchedPlainMaxBytes], each read twice as a continued session is. They are
-// the seat's own sessions whoever each turn worked for, as the seat's
-// list_sessions and read_session read them (ADR-0073's amendment): the seat's
+// the seat's own sessions whoever each turn worked for, the ones the seat's
+// list_sessions and read_session read (ADR-0073's amendment): the seat's
 // prompt tells it it judges what of one person's material it passes to
 // another. A company that keeps no session hands none. A searched session is
 // read, never resumed, so it binds to no entry.
@@ -135,8 +135,6 @@
 // lineage alone, so the store is left as the run found it.
 //
 // THE HARNESS READS THEM UNFENCED, as its search hands them, where
-// read_session fences every word: an exception to ADR-0040, as the memory is.
-// What stands in: each is the seat's own session, whose outsiders' words
-// reached it fenced when it first read them; the executor prompt's rule; and
-// a person's delete of the turn.
+// read_session fences every word: an exception to ADR-0040 that ADR-0073's
+// amendment decides, naming what stands in for the fence.
 package executorkeep

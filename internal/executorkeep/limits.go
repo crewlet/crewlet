@@ -214,9 +214,11 @@ const (
 	SearchedMaxSessions = 16
 
 	// SearchedPlainMaxBytes bounds the plaintext they expand to together: one
-	// session's ([SessionPlainMaxBytes]), the room a box already needs for the
-	// restore of the session it continues, so its store holds at most twice
-	// that. A session stating none is counted at it, never low.
+	// session's ([SessionPlainMaxBytes]), as much again as the session a box
+	// continues may hold, so its store needs at most about twice the room of
+	// that session's restore (699 MiB beside 702 MiB, measured in
+	// internal/sandbox/executor/testdata/hermes/0.23.3/searched/measured.txt).
+	// A session stating none is counted at it, never low.
 	SearchedPlainMaxBytes = SessionPlainMaxBytes
 )
 

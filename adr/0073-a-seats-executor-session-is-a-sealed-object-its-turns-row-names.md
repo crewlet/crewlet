@@ -7128,3 +7128,12 @@ harness exits, before the pack, so the next run in the box finds the store as
 it was. A store holding a session outside the run's tree, one a run could not
 take out, is built again from the run's session first; the pack dumps the
 run's lineage alone.
+
+**Hermes reads them unfenced, as its search hands them: an exception to
+ADR-0040.** `session_search` answers from the store inside the harness, so no
+fence can be put around what it hands the model, where `read_session` fences
+every word of the same sessions at `external`. What stands in the fence's
+place: each is the seat's own session, whose outsiders' words reached it
+fenced when its run first read them; the executor prompt's rule that the seat
+judges what of one person's material it passes to another; and a person's
+delete of the turn, after which no launch hands it.
