@@ -50,11 +50,14 @@ var shot = sync.OnceValue(func() []byte {
 })
 
 // frameOf is a frame of boot numbered seq: its metadata and its JPEG.
-func frameOf(boot string, seq int64) (string, []byte) {
+func frameOf(boot string, seq int64) (string, []byte) { return frameTagged(boot, seq, nil) }
+
+// frameTagged is [frameOf] of a frame tagged tag, nil for none.
+func frameTagged(boot string, seq int64, tag *browser.BatchTag) (string, []byte) {
 	body := shot()
 	meta, err := json.Marshal(browser.FrameMeta{V: 1, Boot: boot, Seq: seq, Tab: "t1",
 		Capture: browser.CaptureScreencast, AtMS: 1, Width: 8, Height: 8, DeviceWidth: 8, DeviceHeight: 8,
-		PageScale: 1, Bytes: len(body)})
+		PageScale: 1, Bytes: len(body), Batch: tag})
 	if err != nil {
 		panic(err)
 	}
@@ -133,7 +136,12 @@ func newHubOn(t *testing.T, launch string, limits Limits, p *Publisher) *Hub {
 
 // post sends h a frame of boot numbered seq.
 func post(t *testing.T, h *Hub, boot string, seq int64) error {
-	meta, body := frameOf(boot, seq)
+	return postTagged(t, h, boot, seq, nil)
+}
+
+// postTagged is [post] of a frame tagged tag, nil for none.
+func postTagged(t *testing.T, h *Hub, boot string, seq int64, tag *browser.BatchTag) error {
+	meta, body := frameTagged(boot, seq, tag)
 	return h.Frame(t.Context(), meta, readOf(body))
 }
 

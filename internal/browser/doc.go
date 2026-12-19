@@ -173,12 +173,14 @@
 // asks, [WatchFPS] a second, or [ControlFPS] while a person holds its browser,
 // it plays their input and its check-in names that rate; the first frame it
 // takes after applying batches of theirs that draw goes without waiting its
-// pace and carries the newest one's tag ([BatchTag]), timed by the box's clock,
-// which the engine never compares with its own; a batch that opens a page
-// dialog, or waits for its frame as one opens, is tagged by none. Its bounds
-// ([MaxFrameBytes] and its fellows) decide both sides: the box's config.json is
-// rendered from them. A ready browser below [MinChromiumMajor] has no live
-// view: the suite proves the box's screen on the two pins, and no further down.
+// pace and carries a tag listing them ([BatchTag]), timed by the box's clock,
+// which the engine never compares with its own; a batch a still page draws
+// nothing for in time (internal/browser/boxhelper/live's TagDropMS), one that
+// opens a page dialog, or one waiting for its frame as a dialog opens, is on
+// none. Its bounds ([MaxFrameBytes] and its fellows) decide both sides: the
+// box's config.json is rendered from them. A ready browser below
+// [MinChromiumMajor] has no live view: the suite proves the box's screen on
+// the two pins, and no further down.
 //
 // The state names too what the box's pages ask a person: each dialog open on a
 // tab it lists ([Dialog]), at most [MaxDialogs], its message within

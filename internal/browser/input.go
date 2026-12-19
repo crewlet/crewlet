@@ -80,13 +80,13 @@ func (b Batch) Command(epoch int64) Command {
 // each left out where its kind has none: a mouse event's Action (a
 // MouseAction), point (X, Y, viewport CSS pixels from 0 to MaxDeviceSize),
 // Button (on all but a move), Clicks (1 to MaxClicks, on a down or a click),
-// Modifiers and Frame; a wheel's point, DX and DY (each within
-// MaxWheelDelta), Modifiers and Frame; a key event's Action (a KeyAction),
-// Key or Code, and Modifiers; a text event's Text and Source; a tab event's
-// Tab, put in view; a nav event's Action (a NavAction); a dialog event's
-// Dialog and Action (a DialogAction), and a prompt's answer as Text; a select
-// event's Select and the one Value chosen, at most MaxOptionValueBytes, left
-// out where it is an option's empty value; a confirm_field's Field; and a
+// Modifiers and Frame; a wheel's point, DX and DY (each within MaxWheelDelta),
+// Modifiers and Frame; a key event's Action (a KeyAction), Key or Code, and
+// Modifiers; a text event's Text, Source and, on a space typed, Modifiers; a
+// tab event's Tab, put in view; a nav event's Action (a NavAction); a dialog
+// event's Dialog and Action (a DialogAction), and a prompt's answer as Text; a
+// select event's Select and the one Value chosen, at most MaxOptionValueBytes,
+// left out where it is an option's empty value; a confirm_field's Field; and a
 // copy and a release, none. A point is a pointer, since 0 is one.
 type Event struct {
 	Kind   EventKind   `json:"kind"`
@@ -107,7 +107,10 @@ type Event struct {
 	// Text is what a person typed, pasted or composed, 1 to MaxTextChars code
 	// points with LF and TAB its only controls, as Source says it came; or,
 	// accepting a prompt, their answer, so bounded, left out to take the
-	// prompt's own default.
+	// prompt's own default. Of a person's text only one space typed names
+	// Modifiers, Shift alone: Shift changes no space's text but what a page
+	// reads of its key (Shift+Space scrolls up), and any other character
+	// arrives as what Shift made of it.
 	Text   string     `json:"text,omitzero" untrusted:"fence"`
 	Source TextSource `json:"source,omitzero"`
 	Tab    string     `json:"tab,omitzero"`
@@ -328,7 +331,7 @@ func TextSources() []TextSource { return []TextSource{SourceTyped, SourcePaste, 
 // Valid reports whether s is a source of committed text.
 func (s TextSource) Valid() bool { return slices.Contains(TextSources(), s) }
 
-// Modifier is a key held through a mouse, wheel or key event.
+// Modifier is a key held through a mouse, wheel, key or text event.
 type Modifier string
 
 // The modifiers, spelled as the browser names its keys.

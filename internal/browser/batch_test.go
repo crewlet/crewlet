@@ -42,6 +42,8 @@ func everyKind() []browser.Event {
 		{Kind: browser.EventConfirmField, Field: "p3"},
 		{Kind: browser.EventCopy},
 		{Kind: browser.EventRelease},
+		{Kind: browser.EventText, Text: " ", Source: browser.SourceTyped,
+			Modifiers: []browser.Modifier{browser.ModifierShift}},
 	}
 }
 
@@ -257,6 +259,52 @@ func TestNoRefusalOfABatchQuotesWhatItCarried(t *testing.T) {
 		if got.Index != 1 || !got.Why.Valid() || strings.Contains(said, marker) {
 			t.Errorf("an event of %s was refused as %s, want its index and a closed word, never the marker",
 				e.Kind, said)
+		}
+	}
+}
+
+// A TEXT NAMES SHIFT ALONE, ON ONE SPACE TYPED: Shift changes no space's text
+// but what a page reads of its key, and any other character arrives as what
+// Shift made of it. So a space typed under Shift is taken; Shift on a letter,
+// on two spaces, or on a space pasted or composed is refused keys; and
+// Control, Shift with Alt, Shift twice or none named on a space is refused
+// value, each refusal naming its event.
+//
+// Mutations, each red: take Shift on any text, or on a space pasted; take any
+// modifier on a space; take no modifiers on a text.
+func TestATextNamesShiftAloneOnOneSpaceTyped(t *testing.T) {
+	t.Parallel()
+	const shiftSpace = 18
+	for _, tc := range []struct {
+		name string
+		edit func(e *browser.Event)
+		want browser.BatchFault
+	}{
+		{"a space typed under Shift", func(*browser.Event) {}, ""},
+		{"Shift on a letter typed", func(e *browser.Event) { e.Text = "A" }, browser.FaultKeys},
+		{"Shift on two spaces typed", func(e *browser.Event) { e.Text = "  " }, browser.FaultKeys},
+		{"Shift on a space pasted", func(e *browser.Event) { e.Source = browser.SourcePaste }, browser.FaultKeys},
+		{"Shift on a space an input method committed", func(e *browser.Event) { e.Source = browser.SourceIME },
+			browser.FaultKeys},
+		{"Control on a space typed", func(e *browser.Event) {
+			e.Modifiers = []browser.Modifier{browser.ModifierControl}
+		}, browser.FaultValue},
+		{"Shift and Alt on a space typed", func(e *browser.Event) {
+			e.Modifiers = []browser.Modifier{browser.ModifierShift, browser.ModifierAlt}
+		}, browser.FaultValue},
+		{"Shift twice on a space typed", func(e *browser.Event) {
+			e.Modifiers = []browser.Modifier{browser.ModifierShift, browser.ModifierShift}
+		}, browser.FaultValue},
+		{"modifiers naming none on a space typed", func(e *browser.Event) { e.Modifiers = []browser.Modifier{} },
+			browser.FaultValue},
+	} {
+		got := browser.CheckBatch(batchOf(everyKind()[0], edited(shiftSpace, tc.edit)), nil)
+		var want *browser.BatchRefusal
+		if tc.want != "" {
+			want = &browser.BatchRefusal{Index: 1, Why: tc.want}
+		}
+		if (got == nil) != (want == nil) || got != nil && *got != *want {
+			t.Errorf("%s was answered %+v, want %+v", tc.name, got, want)
 		}
 	}
 }

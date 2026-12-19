@@ -26,17 +26,16 @@ func sameLatency(a, b *types.HoldLatency) bool {
 }
 
 // A HOLD'S LATENCY IS THE NEAREST-RANK PERCENTILE OF ITS SAMPLES: a tenure's
-// trace carries each measure's count, p50 and p95 by nearest rank, each a
-// sample: key_to_paint from the figures its person's panel hands on beside
-// later batches, through the input channel as directly, never from another
-// person's batch, answered control_not_held, and box from its frames' tags.
-// Each is taken once a batch and only for one the tenure queued, the newest
-// MaxHoldSamples of its batches and of each measure kept; a measure with no
-// sample is null, a tenure with neither traces none, and a run ending under a
-// hold traces what it took. Mutations, each red: average instead of the
-// nearest rank; keep the oldest; take a second tag of one seq, a figure of a
-// seq the tenure never queued, or figures before the owner step; hand the job
-// no figures from the input channel; trace none at a run's end.
+// trace carries each measure's count, p50 and p95, each a sample: key_to_paint
+// from the figures its person's panel hands on beside later batches, through
+// the input channel as directly, never from another person's batch; and box
+// from its frames' tags, each tag's for its newest batch alone. Each is taken
+// once a batch and only for one the tenure queued; a measure with no sample is
+// null, a tenure with neither traces none, and a run ending under a hold
+// traces what it took. Mutations, each red: average instead; take a tag's
+// figure for every batch it lists, or for its oldest; take a second tag of one
+// seq, a figure of a seq never queued, or figures before the owner step; hand
+// the job none from the input channel; trace none at a run's end.
 func TestAHoldsLatencyIsTheNearestRankPercentileOfItsSamples(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -75,16 +74,17 @@ func TestAHoldsLatencyIsTheNearestRankPercentileOfItsSamples(t *testing.T) {
 			t.Fatalf("another person's batch, naming batch 6's figure, was answered %+v, want %s", a,
 				InputControlNotHeld)
 		}
-		for seq := int64(1); seq <= 21; seq++ {
-			j.Frame(&browser.BatchTag{Epoch: epoch, Seq: seq, BoxMS: seq * 10})
+		for seq := int64(2); seq <= 20; seq += 2 {
+			j.Frame(&browser.BatchTag{Epoch: epoch, Seqs: []int64{seq - 1, seq}, BoxMS: seq * 10})
 		}
-		j.Frame(&browser.BatchTag{Epoch: epoch, Seq: 1, BoxMS: 9000})
-		j.Frame(&browser.BatchTag{Epoch: epoch + 1, Seq: 2, BoxMS: 9000})
+		j.Frame(&browser.BatchTag{Epoch: epoch, Seqs: []int64{2}, BoxMS: 9000})
+		j.Frame(&browser.BatchTag{Epoch: epoch, Seqs: []int64{5}, BoxMS: 9000})
+		j.Frame(&browser.BatchTag{Epoch: epoch + 1, Seqs: []int64{7}, BoxMS: 9000})
 		end(t, s, launch, owner, epoch, coord.ControlReleased)
 		synctest.Wait()
 		j.Report(reportOf(epoch, 0, 1))
 		synctest.Wait()
-		want := &types.HoldLatency{KeyToPaint: figuresOf(4, 20, 40), Box: figuresOf(20, 110, 200)}
+		want := &types.HoldLatency{KeyToPaint: figuresOf(4, 20, 40), Box: figuresOf(10, 100, 200)}
 		if got := b.traced(); len(got) != 1 || !sameLatency(got[0].Latency, want) {
 			t.Fatalf("the tenure was traced %+v, want key_to_paint %+v and box %+v", got, *want.KeyToPaint,
 				*want.Box)
@@ -112,7 +112,7 @@ func TestAHoldsLatencyIsTheNearestRankPercentileOfItsSamples(t *testing.T) {
 		if a := j.Batch(gone(t), owner, epoch, clickOf(1), nil); a.result != InputPending {
 			t.Fatalf("the last tenure's batch was answered %+v, want it queued", a)
 		}
-		j.Frame(&browser.BatchTag{Epoch: epoch, Seq: 1, BoxMS: 70})
+		j.Frame(&browser.BatchTag{Epoch: epoch, Seqs: []int64{1}, BoxMS: 70})
 		j.Close(true)
 		synctest.Wait()
 		want = &types.HoldLatency{Box: figuresOf(1, 70, 70)}
@@ -176,13 +176,13 @@ func TestABatchGivesEachMeasureOneSampleHoweverOftenItIsPlaced(t *testing.T) {
 		if _, err := j.Poll(p.Cursor, browser.MaxPollAnswerBytes); err != nil {
 			t.Fatal(err)
 		}
-		j.Frame(&browser.BatchTag{Epoch: epoch, Seq: 1, BoxMS: 100})
+		j.Frame(&browser.BatchTag{Epoch: epoch, Seqs: []int64{1}, BoxMS: 100})
 		place(1, nil, InputPending)
 		if got := queued(t, j, p.Cursor); !slices.Equal(got, []int64{1}) {
 			t.Fatalf("batch 1's retry, its outcome lost, queued %v, want it again", got)
 		}
 		j.Outcome(appliedOf(epoch, 1))
-		j.Frame(&browser.BatchTag{Epoch: epoch, Seq: 1, BoxMS: 900})
+		j.Frame(&browser.BatchTag{Epoch: epoch, Seqs: []int64{1}, BoxMS: 900})
 		place(2, []browser.LatencySample{{Seq: 1, KeyToPaintMS: 50}}, InputPending)
 		j.Outcome(appliedOf(epoch, 2))
 		place(2, []browser.LatencySample{{Seq: 1, KeyToPaintMS: 950}}, InputApplied)
@@ -192,7 +192,7 @@ func TestABatchGivesEachMeasureOneSampleHoweverOftenItIsPlaced(t *testing.T) {
 		}
 		place(1, nil, InputPending)
 		place(browser.MaxOutcomeRecords+2, []browser.LatencySample{{Seq: 1, KeyToPaintMS: 700}}, InputPending)
-		j.Frame(&browser.BatchTag{Epoch: epoch, Seq: 1, BoxMS: 700})
+		j.Frame(&browser.BatchTag{Epoch: epoch, Seqs: []int64{1}, BoxMS: 700})
 		end(t, s, launch, owner, epoch, coord.ControlReleased)
 		synctest.Wait()
 		j.Report(reportOf(epoch, 0, 1))

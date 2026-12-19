@@ -798,8 +798,8 @@ func TestAHubHandsItsControlEachCheckinHoldReportAndBatchOutcomeItTakes(t *testi
 }
 
 // A HUB HANDS ITS CONTROL THE TAG OF EACH FRAME IT TAKES AS THE NEWEST: a
-// frame tagged with the batch it shows hands the job's control its tag as the
-// hub takes it, whether or not anybody watches; one dropped as stale, one
+// frame tagged with the batches it shows hands the job's control its tag as
+// the hub takes it, whether or not anybody watches; one dropped as stale, one
 // refused, its tag past browser.MaxLatencyMS, and an untagged one hand none.
 //
 // Mutations, each red: hand on the tag of a frame dropped as stale; hand on
@@ -815,17 +815,10 @@ func TestAHubHandsItsControlTheTagOfEachFrameItTakesAsTheNewest(t *testing.T) {
 			// THE LIMITS ARE NOT THIS CASE'S: each frame waits out the job's
 			// rate.
 			time.Sleep(time.Second)
-			body := shot()
-			meta, err := json.Marshal(browser.FrameMeta{V: 1, Boot: boot, Seq: seq, Tab: "t1",
-				Capture: browser.CaptureScreenshot, AtMS: 1, Width: 8, Height: 8, DeviceWidth: 8, DeviceHeight: 8,
-				PageScale: 1, Bytes: len(body), Batch: tag})
-			if err != nil {
-				t.Fatal(err)
-			}
-			return h.Frame(t.Context(), string(meta), readOf(body))
+			return postTagged(t, h, boot, seq, tag)
 		}
-		unwatched := browser.BatchTag{Epoch: 2, Seq: 4, BoxMS: 120}
-		watched := browser.BatchTag{Epoch: 2, Seq: 5, BoxMS: 60}
+		unwatched := browser.BatchTag{Epoch: 2, Seqs: []int64{3, 4}, BoxMS: 120}
+		watched := browser.BatchTag{Epoch: 2, Seqs: []int64{5}, BoxMS: 60}
 		for _, f := range []struct {
 			what  string
 			seq   int64
@@ -834,9 +827,9 @@ func TestAHubHandsItsControlTheTagOfEachFrameItTakesAsTheNewest(t *testing.T) {
 			taken bool
 		}{
 			{"a tagged frame nobody watches", 2, &unwatched, false, true},
-			{"a stale tagged frame", 1, &browser.BatchTag{Epoch: 2, Seq: 3, BoxMS: 90}, false, true},
+			{"a stale tagged frame", 1, &browser.BatchTag{Epoch: 2, Seqs: []int64{3}, BoxMS: 90}, false, true},
 			{"an untagged frame", 3, nil, false, true},
-			{"a frame tagged past the bound", 4, &browser.BatchTag{Epoch: 2, Seq: 6,
+			{"a frame tagged past the bound", 4, &browser.BatchTag{Epoch: 2, Seqs: []int64{6},
 				BoxMS: browser.MaxLatencyMS + 1}, false, false},
 			{"a tagged frame somebody watches", 5, &watched, true, true},
 		} {
@@ -849,7 +842,7 @@ func TestAHubHandsItsControlTheTagOfEachFrameItTakesAsTheNewest(t *testing.T) {
 				t.Errorf("%s was answered %v, want taken %v", f.what, err, f.taken)
 			}
 		}
-		if got := ctl.tagged(); !slices.Equal(got, []browser.BatchTag{unwatched, watched}) {
+		if got := ctl.tagged(); !reflect.DeepEqual(got, []browser.BatchTag{unwatched, watched}) {
 			t.Errorf("the control was handed the tags %+v, want the two frames' taken as the newest", got)
 		}
 	})
