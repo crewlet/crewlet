@@ -280,7 +280,10 @@ def archived_lines(archive):
                 raise Unread("%s's %s is not a regular file" % (archive, ARCHIVE_MEMBER))
             for line in tar.extractfile(entry):
                 if line.strip():
-                    yield json.loads(line.decode("utf-8"))
+                    row = json.loads(line.decode("utf-8"))
+                    if not isinstance(row, dict) or ("r" in row and not isinstance(row["r"], dict)):
+                        raise ValueError("a line that is no object")
+                    yield row
             return
     raise Unread("%s holds no %s" % (archive, ARCHIVE_MEMBER))
 

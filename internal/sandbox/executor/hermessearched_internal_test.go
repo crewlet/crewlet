@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -273,17 +274,16 @@ for path in sys.argv[2:]:
 print(carry["ARCHIVE_MEMBER"])`
 
 // A SEARCHED SESSION IS TAKEN IN ONLY UNDER THE PINNED RELEASE'S SCHEMA, AND
-// ONLY ITS OWN ROWS: every 0.23.3 dump recorded lists the statements the
-// carry script names, and its archives are read from the member a run packs;
-// an archive whose statements differ is named other_schema and none of them
-// runs; a session whose parent the archive does not hold is not taken, nor a
-// row whose key is no column of its table (a key that reads as SQL); and a
-// store built for searched sessions holds no bookkeeping row.
+// ONLY ITS OWN ROWS: every 0.23.3 dump lists the statements the carry script
+// names, read from the member a run packs; one whose statements differ is
+// other_schema, none of them run; not taken are a session whose parent is
+// elsewhere, a row of any taken table with a key that is no column of it, and
+// a line or row that is no JSON object; nor is any bookkeeping row.
 //
 // Mutation: run an archive's statements whatever they are, take a session
 // whose parent is elsewhere or the messages of one not taken, insert a row's
-// keys unchecked, copy any table past SEARCHED_ROWS, or name another schema
-// or member, and a row goes red.
+// keys unchecked, read a line that is no object, copy any table past
+// SEARCHED_ROWS, or name another schema or member, and a row goes red.
 func TestASearchedSessionIsTakenInOnlyUnderThePinnedSchemaAndOnlyItsOwnRows(t *testing.T) {
 	t.Parallel()
 	python := prereqtest.OnPath(t, "python3", "the case reads the carry script", "install python3")
@@ -304,14 +304,14 @@ func TestASearchedSessionIsTakenInOnlyUnderThePinnedSchemaAndOnlyItsOwnRows(t *t
 
 	compacted := hermesFixture(t, "0.23.3", "session-compacted.jsonl")
 	other := slices.Concat([]byte(`{"ddl": "CREATE TABLE crewlet_other (x TEXT)", "kind": "table"}`+"\n"), compacted)
-	// sessionsAs is compacted with its sessions' rows edited by edit.
-	sessionsAs := func(edit func(map[string]json.RawMessage)) (member []byte) {
+	// rowsAs is compacted with its rows of table edited by edit.
+	rowsAs := func(table string, edit func(map[string]json.RawMessage)) (member []byte) {
 		for line := range bytes.Lines(compacted) {
 			var row struct {
 				T string                     `json:"t"`
 				R map[string]json.RawMessage `json:"r"`
 			}
-			if json.Unmarshal(line, &row) == nil && row.T == "sessions" {
+			if json.Unmarshal(line, &row) == nil && row.T == table {
 				edit(row.R)
 				raw, err := json.Marshal(row)
 				if err != nil {
@@ -323,6 +323,7 @@ func TestASearchedSessionIsTakenInOnlyUnderThePinnedSchemaAndOnlyItsOwnRows(t *t
 		}
 		return member
 	}
+	sessionsAs := func(edit func(map[string]json.RawMessage)) []byte { return rowsAs("sessions", edit) }
 	orphan := sessionsAs(func(r map[string]json.RawMessage) {
 		r["parent_session_id"] = json.RawMessage(strconv.Quote(hermesForeignID))
 	})
@@ -336,13 +337,32 @@ func TestASearchedSessionIsTakenInOnlyUnderThePinnedSchemaAndOnlyItsOwnRows(t *t
 		r[key] = value
 	})
 
+	// The same key on a message's and a system prompt's rows, made of the key
+	// that sorts last in each.
+	asSQLIn := func(table string) []byte {
+		return rowsAs(table, func(r map[string]json.RawMessage) {
+			last := slices.Max(slices.Collect(maps.Keys(r)))
+			value := r[last]
+			delete(r, last)
+			r[last+`") select `+strings.Repeat("?,", len(r))+"? --"] = value
+		})
+	}
+	// beforeRows is compacted with line put before its first row.
+	beforeRows := func(line string) []byte {
+		at := bytes.Index(compacted, []byte(`{"t"`))
+		return slices.Concat(compacted[:at], []byte(line+"\n"), compacted[at:])
+	}
 	for name, tc := range map[string]struct {
 		member []byte
 		why    string
 	}{
-		"another schema":          {other, "other_schema"},
-		"a parent held elsewhere": {orphan, "not_taken"},
-		"a key that is no column": {asSQL, "not_taken"},
+		"another schema":                          {other, "other_schema"},
+		"a parent held elsewhere":                 {orphan, "not_taken"},
+		"a key that is no column":                 {asSQL, "not_taken"},
+		"a message's key that is no column":       {asSQLIn("messages"), "not_taken"},
+		"a system prompt's key that is no column": {asSQLIn("system_prompts"), "not_taken"},
+		"a line that is no object":                {slices.Concat([]byte(`"ddl"`+"\n"), compacted), "not_taken"},
+		"a row that is no object":                 {beforeRows(`{"t": "sessions", "r": []}`), "not_taken"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
