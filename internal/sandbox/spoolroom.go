@@ -62,9 +62,9 @@ var spoolRoomBytes = int64(maxConcurrentSaves+1) * takeRoomBytes
 
 // rebuildRoomBytes is the room every rebuild of a kept session store on one
 // process shares ([rebuildRoom]): a store at the bound's, the most one take's
-// stores come to (executorkeep.StoreRoomBytes, 776 MiB), so such a store
+// stores come to (executorkeep.StoreRoomBytes, 800 MiB), so such a store
 // always rebuilds, alone. Beside spoolRoomBytes it makes the node's bound,
-// 1257.17 MiB, which docs/guides/deployment.md asks of each engine process's
+// 1281.17 MiB, which docs/guides/deployment.md asks of each engine process's
 // temporary directory.
 var rebuildRoomBytes = executorkeep.StoreRoomBytes
 

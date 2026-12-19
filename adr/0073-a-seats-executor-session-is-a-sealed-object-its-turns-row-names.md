@@ -7108,10 +7108,10 @@ and `…/grok/2.0.15/store-rebuild/`, each a `measured.txt`).
 in its take's spool room, where the spool would have held it, and rebuilt
 in a room every rebuild of the process shares, `rebuildRoomBytes`: a store
 at 256 MiB, what a take's scrub reads, unpacked, and its copy and the
-copy's log, each held to the store and 4 MiB, 776 MiB
-(`executorkeep.StoreRoomBytes`). Each rebuild reserves three times its own
-store and log and twice those 4 MiB, so small stores rebuild side by side
+copy's log, each held to the store, 3/64 of it for the log's frame headers
+and 4 MiB, 800 MiB (`executorkeep.StoreRoomBytes`). Each rebuild reserves
+its own store and log and twice their copy's share, so small stores rebuild side by side
 and a large one waits, for the spool room's minute, taken after its spool
 room and never waited for by its holders. `takeRoomBytes` (96.23 MiB) and
 `spoolRoomBytes` (481.17 MiB) stay; each engine process's temporary
-directory needs the two rooms, 1257.17 MiB (`docs/guides/deployment.md`).
+directory needs the two rooms, 1281.17 MiB (`docs/guides/deployment.md`).

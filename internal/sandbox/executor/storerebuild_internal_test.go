@@ -14,12 +14,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
@@ -764,16 +766,19 @@ func TestATakesStoresAreBoundByThePlaintextItReads(t *testing.T) {
 
 // A REBUILT COPY IS HELD TO ITS SHARE OF ITS REBUILD'S ROOM: as much as the
 // store and log it reads, and the copy's log's slack, its copy and log each
-// within it. A store of six mebibytes, in six rows or in one row as large as
-// itself, whose checkpoint holds the row in the log and the copy at once,
-// rebuilds where its reservation counts it, and is refused by name, its copy
-// removed, where the reservation counts it at nothing.
+// within it. A store of six mebibytes in six rows, or of 40 MiB in one row,
+// past what the driver's default cache holds, whose checkpoint holds the row
+// in the log and the copy at once, rebuilds where its reservation counts it,
+// and is refused by name, its copy removed, where the reservation counts it
+// at nothing.
 //
 // Mutations, each red: count the copy against nothing; give the copy's files
-// no slack past the store.
+// no slack past the store; leave the copy's cache at the driver's default,
+// which writes a large row's pages to the log twice.
 func TestARebuiltCopyIsHeldToItsRebuildsRoom(t *testing.T) {
 	t.Parallel()
-	for _, rows := range []int{6, 1} {
+	for _, shape := range []struct{ rows, size int }{{6, 6 << 20}, {1, 40 << 20}} {
+		rows := shape.rows
 		built := filepath.Join(t.TempDir(), "s")
 		db, err := store.CreateForeign(t.Context(), built)
 		if err != nil {
@@ -783,10 +788,15 @@ func TestARebuiltCopyIsHeldToItsRebuildsRoom(t *testing.T) {
 			t.Fatal(err)
 		}
 		for i := range rows {
-			row := bytes.Repeat([]byte{byte(i)}, 6<<20/rows)
+			row := bytes.Repeat([]byte{byte(i)}, shape.size/rows)
 			if _, err = db.ExecContext(t.Context(), "INSERT INTO t VALUES (?)", row); err != nil {
 				t.Fatal(err)
 			}
+		}
+		// Counted at the store alone: a log the insert left as large as the
+		// row would give the copy its room twice over.
+		if _, err = db.ExecContext(t.Context(), "PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
+			t.Fatal(err)
 		}
 		if err = db.Close(); err != nil {
 			t.Fatal(err)
@@ -866,5 +876,36 @@ func TestAGrokSessionKeepsNoValueInItsStoreNorItsMeta(t *testing.T) {
 	}
 	if mark := "[r1]********"; !strings.Contains(kept[store], mark) {
 		t.Errorf("the kept session.sqlite holds no %s where the value was", mark)
+	}
+}
+
+// A STORE'S VALUES ARE SCRUBBED THROUGH ONE SET OF STAGE BUFFERS: a small
+// value's scrub allocates far less than one set of the redaction's stage
+// buffers, which a stream of its own allocates and which took most of a small
+// row's rebuild (220 MiB of 4 KiB rows: 7 minutes; 27 seconds once lent one
+// set). Not parallel, so the allocations it reads are its own.
+//
+// Mutation, red: scrub each value through a stream's own buffers.
+func TestAStoresValuesAreScrubbedThroughOneSetOfBuffers(t *testing.T) {
+	s, marks := newScrubber([]string{storeValue}), &storeMarkers{of: map[string]int{}}
+	buffers := redact.NewStageBuffers(1)
+	value := bytes.Repeat([]byte("a tool call read main.go and said "+storeValue+" "), 60)
+	scrub := func() {
+		out, err := scrubStoreValue(t.Context(), value, s, marks, buffers)
+		if err != nil || bytes.Contains(out, []byte(storeValue)) {
+			t.Fatalf("a value scrubbed to %q, %v", out, err)
+		}
+	}
+	scrub()
+	const values = 64
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	for range values {
+		scrub()
+	}
+	runtime.ReadMemStats(&after)
+	if each, set := (after.TotalAlloc-before.TotalAlloc)/values, uint64(redact.StageSetBytes()); each > set/8 {
+		t.Errorf("a value of %d bytes allocated %d bytes to scrub, want under an eighth of a set of stage "+
+			"buffers' %d", len(value), each, set)
 	}
 }

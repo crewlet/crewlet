@@ -503,7 +503,10 @@ type rebuild struct {
 	from, to *sql.DB
 	s        scrubber
 	marks    *storeMarkers
-	ended    func() error
+	// buffers lends every value's redaction the one set of stage buffers it
+	// writes through ([scrubStoreValue]).
+	buffers *redact.StageBuffers
+	ended   func() error
 	// room is what the copy and its log may hold of the store's rebuild room,
 	// beside the store and log it reads ([executorkeep.StoreCopyBytes]).
 	room int64
@@ -533,9 +536,15 @@ func (r *rebuild) run(ctx context.Context, pageSize int) error {
 		return err
 	}
 	// A SCRATCH FILE: nothing of it outlives the take, so no commit waits on
-	// the disk; its pages are held to the room it rebuilds in.
+	// the disk; its pages are held to the room it rebuilds in. Its cache is
+	// twice those pages, so a row's pages reach the log once, as it commits:
+	// the driver spills a row's pages into the log past its cache, and the
+	// commit writes them again (measured: a 40 MiB row's log at 1.9 times it
+	// at the default, a 250 MiB row's at 1.07 times with the bound's pages),
+	// past the room its log holds. A cache takes memory only as it fills.
+	pages := executorkeep.StoreMaxBytes / int64(pageSize)
 	for _, p := range []string{fmt.Sprintf("PRAGMA page_size = %d", pageSize), "PRAGMA synchronous = OFF",
-		fmt.Sprintf("PRAGMA max_page_count = %d", executorkeep.StoreMaxBytes/int64(pageSize))} {
+		fmt.Sprintf("PRAGMA max_page_count = %d", pages), fmt.Sprintf("PRAGMA cache_size = %d", 2*pages)} {
 		if _, err = r.to.ExecContext(ctx, p); err != nil {
 			return errStoreRefused(r.e.name, "its copy's %q: %v", p, err)
 		}
@@ -689,7 +698,7 @@ func (r *rebuild) carrySequences(ctx context.Context) error {
 		return refusedRead(r.e, err)
 	}
 	for _, s := range seqs {
-		name, err := r.scrubbedName(s.name)
+		name, err := r.scrubbedName(ctx, s.name)
 		if err != nil {
 			return err
 		}
@@ -733,7 +742,7 @@ func withoutRowid(create string) bool {
 // value is and refused unless it is one statement making an object of its
 // row's kind ([oneStatementOf]).
 func (r *rebuild) exec(ctx context.Context, o storeObject) error {
-	scrubbed, err := scrubStoreValue([]byte(o.sql.String), r.s, r.marks)
+	scrubbed, err := scrubStoreValue(ctx, []byte(o.sql.String), r.s, r.marks, r.buffers)
 	if err != nil {
 		return err
 	}
@@ -784,7 +793,7 @@ func (r *rebuild) copyTable(ctx context.Context, table string) error {
 	for _, c := range cols[1:] {
 		names = append(names, quoteIdent(c))
 	}
-	if table, err = r.scrubbedName(table); err != nil {
+	if table, err = r.scrubbedName(ctx, table); err != nil {
 		return err
 	}
 	insert, err := r.to.PrepareContext(ctx, "INSERT OR ABORT INTO "+quoteIdent(table)+"("+strings.Join(names, ", ")+
@@ -805,7 +814,7 @@ func (r *rebuild) copyTable(ctx context.Context, table string) error {
 			return refusedRead(r.e, err)
 		}
 		for i, v := range values {
-			if values[i], err = r.scrubbed(v); err != nil {
+			if values[i], err = r.scrubbed(ctx, v); err != nil {
 				return err
 			}
 		}
@@ -823,21 +832,21 @@ func (r *rebuild) copyTable(ctx context.Context, table string) error {
 }
 
 // scrubbedName is a table's name as the copy's scrubbed CREATE text names it.
-func (r *rebuild) scrubbedName(name string) (string, error) {
-	scrubbed, err := scrubStoreValue([]byte(name), r.s, r.marks)
+func (r *rebuild) scrubbedName(ctx context.Context, name string) (string, error) {
+	scrubbed, err := scrubStoreValue(ctx, []byte(name), r.s, r.marks, r.buffers)
 	return string(scrubbed), err
 }
 
 // scrubbed is a value read from the store as the copy holds it: text and blob
 // scrubbed at their own length, each kept its own kind; a number or NULL as
 // it came.
-func (r *rebuild) scrubbed(v any) (any, error) {
+func (r *rebuild) scrubbed(ctx context.Context, v any) (any, error) {
 	switch x := v.(type) {
 	case string:
-		out, err := scrubStoreValue([]byte(x), r.s, r.marks)
+		out, err := scrubStoreValue(ctx, []byte(x), r.s, r.marks, r.buffers)
 		return string(out), err
 	case []byte:
-		return scrubStoreValue(x, r.s, r.marks)
+		return scrubStoreValue(ctx, x, r.s, r.marks, r.buffers)
 	}
 	return v, nil
 }
@@ -926,8 +935,11 @@ func ownMarker(b []byte) bool {
 // engine value taken out, then every shape of a secret redacted, as a text's
 // are ([scrubber], redact), each marker from the store's own ([storeMarkers]).
 // A value's length is its record's layout, and a blob's (a protobuf's frames)
-// its own, so nothing moves.
-func scrubStoreValue(v []byte, s scrubber, marks *storeMarkers) ([]byte, error) {
+// its own, so nothing moves. Its redaction writes through a set of buffers
+// lent by buffers and given back: a stream's own are sized to its stages'
+// bounds, whose allocation took most of a small row's rebuild.
+func scrubStoreValue(ctx context.Context, v []byte, s scrubber, marks *storeMarkers,
+	buffers *redact.StageBuffers) ([]byte, error) {
 	out := slices.Clone(v)
 	if s.values != nil {
 		for at := 0; at < len(out); {
@@ -941,8 +953,14 @@ func scrubStoreValue(v []byte, s scrubber, marks *storeMarkers) ([]byte, error) 
 		}
 	}
 	pieces := &storePieces{in: out, out: make([]byte, 0, len(out)), marks: marks}
+	set, err := buffers.Take(ctx)
+	if err != nil {
+		return nil, err
+	}
 	stream := redact.NewPieceStream(pieces)
-	_, err := stream.Write(out)
+	stream.Resume(set)
+	defer stream.Park()
+	_, err = stream.Write(out)
 	if cerr := stream.Close(); err == nil {
 		err = cerr
 	}

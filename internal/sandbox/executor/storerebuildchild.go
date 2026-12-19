@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/nativelib"
+	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
@@ -35,14 +36,18 @@ import (
 const StoreRebuildCommand = "store-rebuild"
 
 // The child's limits: its address space past what it holds once the driver
-// is loaded, its CPU time and its life. A session's store of a few hundred
-// KiB rebuilds in about a second within 200 MiB, race-built; these hold a
-// store at the bound, which holds one row as large as itself at most, and
-// end a bomb within the take's scrub's own minutes.
+// is loaded, its CPU time and its life. A store at the bound rebuilt in 32 s
+// of CPU at most and 3.0 GB resident (one row of 239 MiB at 512-byte pages;
+// 243 MiB of 4 KiB rows took 29 s and 616 MiB), measured. The CPU limit is
+// near six times that, for a slower node's cores, and the life twice the CPU,
+// for a node whose quota throttles it, within the take's own scrub
+// (internal/sandbox's SessionScrubWait). The driver writes rows of 4 KiB at
+// 512-byte pages some fifteen times slower, so such a store past about
+// 85 MiB is refused; no harness writes one.
 const (
 	storeRebuildAddressBytes = 4 << 30
-	storeRebuildCPU          = 10 * time.Minute
-	storeRebuildTimeout      = 10 * time.Minute
+	storeRebuildCPU          = 3 * time.Minute
+	storeRebuildTimeout      = 6 * time.Minute
 )
 
 // storeRebuildWaitDelay bounds the wait for the child's output once it has
@@ -261,7 +266,8 @@ func rebuildCopy(ctx context.Context, e *asideStore, room int64, s scrubber) err
 	if err != nil {
 		return err
 	}
-	r := &rebuild{e: e, from: from, to: copied, s: s, room: room, marks: &storeMarkers{of: map[string]int{}}}
+	r := &rebuild{e: e, from: from, to: copied, s: s, room: room, marks: &storeMarkers{of: map[string]int{}},
+		buffers: redact.NewStageBuffers(1)}
 	err = r.run(ctx, pageSize)
 	if cerr := copied.Close(); err == nil {
 		err = cerr

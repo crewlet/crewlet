@@ -211,21 +211,24 @@ const StoreLogMaxBytes = 4 << 20
 
 // StoreCopyBytes is the most a store and its log of n bytes rebuild into: the
 // copy and the copy's log together, between rows, and each file alone, at
-// any instant (the rebuild's file-size limit): as much as the store and the
-// copy's log's slack ([StoreLogMaxBytes]).
-func StoreCopyBytes(n int64) int64 { return n + StoreLogMaxBytes }
+// any instant (the rebuild's file-size limit): as much as the store, 3/64 of
+// it again and the copy's log's slack ([StoreLogMaxBytes]). The log holds a
+// row's pages each as a frame, the page and a 24-byte header, and a page is
+// 512 bytes at least, so a row as large as the store takes 24/512 of it more
+// in the log (a 40 MiB row at 512-byte pages: a log of 42 MiB, measured).
+func StoreCopyBytes(n int64) int64 { return n + n*3/64 + StoreLogMaxBytes }
 
 // StoreRebuildBytes is the disk a store and its log of n bytes take to
 // rebuild: the two written out for the driver to read, and the copy and the
 // copy's log, each up to [StoreCopyBytes]. Both may near it at once: a
 // checkpoint writes the log's pages, a row's past the slack among them, into
 // the copy while the log still holds them, so one row as large as the store
-// takes three times it.
+// takes three times it and its frame headers.
 func StoreRebuildBytes(n int64) int64 { return n + 2*StoreCopyBytes(n) }
 
 // StoreRoomBytes is what a store at [StoreMaxBytes] takes to rebuild, the
 // room every rebuild on a node shares (internal/sandbox's rebuildRoomBytes):
-// 776 MiB.
+// 800 MiB.
 var StoreRoomBytes = StoreRebuildBytes(StoreMaxBytes)
 
 // ErrSessionTooLarge reports a session past a bound it is kept within: an
