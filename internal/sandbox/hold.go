@@ -370,7 +370,8 @@ func (h RunHold) Next(report HoldReport, check time.Duration, now coord.StoreNow
 	}
 	h.HeardAt = coord.StoredOn[coord.InRuns](now.Shown())
 	if report.Working {
-		return h, h.paced(HoldAnswer{Do: HoldWait, Wait: check})
+		// ITS AGENT IN A TURN, unpaced: a working box reports early on any change.
+		return h, HoldAnswer{Do: HoldWait, Wait: check}
 	}
 	report.Work = keptWork(report.Work)
 	next, answer := h.decide(report, check, now)
@@ -395,7 +396,8 @@ func (h RunHold) Next(report HoldReport, check time.Duration, now coord.StoreNow
 const HeldAnswerBeat = 30 * time.Second
 
 // paced is answer with its wait held to [HeldAnswerBeat] while the hold's put
-// question waits on its answer.
+// question waits on its answer: only a report at rest, since a box whose agent
+// is in a turn reports early on any change, and a cap there writes nothing new.
 func (h RunHold) paced(answer HoldAnswer) HoldAnswer {
 	if answer.Do != HoldStop && h.personAsked() && h.Put && h.Ended == "" {
 		answer.Wait = min(answer.Wait, HeldAnswerBeat)

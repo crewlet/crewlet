@@ -55,6 +55,25 @@ func (r *coordRig) heldQuestions() []*events.Event {
 	return held
 }
 
+// A PUT QUESTION PACES ONLY A BOX AT REST: heard from within [HeldAnswerBeat]
+// so the answer is said soon, while a box whose agent is in a turn keeps the
+// seat's check, since it reports early on any change anyway.
+//
+// Mutation: cap the wait of a report in its agent's turn too.
+func TestAPutQuestionPacesOnlyABoxAtRest(t *testing.T) {
+	t.Parallel()
+	rig := heldAsking(t)
+	if err := rig.coordinator.PutHeld(t.Context(), "t1", rig.get("t1").LaunchID); err != nil {
+		t.Fatal(err)
+	}
+	if said := rig.stepped(HoldReport{Working: true, Work: []HeldWork{subWork}}); said.Do != HoldWait || said.Wait != testCheck {
+		t.Errorf("in its agent's turn the box was told %+v, want the seat's check, %v", said, testCheck)
+	}
+	if said := rig.stepped(atRest(0, subWork)); said.Do == HoldStop || said.Wait != HeldAnswerBeat {
+		t.Errorf("at rest the box was told %+v, want it heard from within %v", said, HeldAnswerBeat)
+	}
+}
+
 // A HELD RUN'S QUESTION IS PUT ONCE, ACROSS A FAILED PUBLISH: the claim outlives
 // the failure, the next report's put finishes it under the job's own event id,
 // which the broker collapses with any earlier copy, and every put after finds
