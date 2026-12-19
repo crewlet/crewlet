@@ -186,6 +186,9 @@ func (s *Service) Login(w http.ResponseWriter, r *http.Request) {
 		s.refuseSignIn(w, r, adm, attempt, "password mismatch")
 		return
 	}
+	if s.passwordRefused(w, r, held) {
+		return
+	}
 
 	// THE FIRST FACTOR CHECKED OUT, so what follows may be specific: the
 	// caller has proved who they are, and telling them a second factor is
@@ -818,10 +821,11 @@ type signIn struct {
 // THIS SURFACE verified (password route, step-up, password change, invitation
 // redemption) that proved no second factor opens a restricted session. Proving
 // none means holding none, since each demands a code of anybody holding a
-// factor. A Tier A exchange never reaches this: the token was its whole proof.
-// A REPLACEMENT KEEPING ITS SESSION'S PROOF ([signIn.provedAt]) is never
-// restricted: it is the enrolment lifting the restriction.
-func (s *Service) enrolmentOnly(how signIn) bool {
+// factor. So does a password the company's `password_sign_in` refuses its
+// person ([Service.passwordRefused]). A Tier A exchange never reaches this:
+// the token was its whole proof. A REPLACEMENT KEEPING ITS SESSION'S PROOF
+// ([signIn.provedAt]) is never restricted: it is the enrolment lifting it.
+func (s *Service) enrolmentOnly(held iamdomain.Sighting, how signIn) bool {
 	if how.provedAt != nil {
 		return false
 	}
@@ -830,9 +834,32 @@ func (s *Service) enrolmentOnly(how signIn) bool {
 	}
 	switch how.method {
 	case types.SignInPassword, types.SignInInvite:
-		return how.factor == "" && s.secondFactorRequired()
+		return how.factor == "" && (s.secondFactorRequired() || !s.passwordAdmits(held.Grants))
 	}
 	return false
+}
+
+// passwordAdmits reports whether the company's `sign_in.password_sign_in` lets
+// a person holding grants sign in with a password here: everyone, on a node
+// with no issuer ([config.APIAuth.SignInPolicy]).
+func (s *Service) passwordAdmits(grants []iam.Grant) bool {
+	return s.policy().PasswordSignIn.Allows(slices.Contains(grants, iam.GrantAdmin))
+}
+
+// passwordRefused answers a password that proved itself for a person the
+// company signs in through its issuer, and reports whether it did. Said no
+// sooner than [httpjson.CodeSecondFactorRequired] is, so it tells a stranger
+// nothing. A person holding no second factor goes on to the session that may
+// only enrol one: an administrator's one-time link brings a factor back.
+func (s *Service) passwordRefused(w http.ResponseWriter, r *http.Request,
+	held iamdomain.Sighting) bool {
+
+	if s.passwordAdmits(held.Grants) || !holdsSecondFactor(held) {
+		return false
+	}
+	log.InfoContext(r.Context(), "api_password_sign_in_refused", "person", held.ID)
+	httpjson.Fail(w, http.StatusForbidden, httpjson.CodeIssuerSignInRequired)
+	return true
 }
 
 // secondFactorRequired reports whether the company's sign-in policy, as this
@@ -980,7 +1007,7 @@ func (s *Service) openSignIn(w http.ResponseWriter, r *http.Request,
 		// of somebody's other session.
 		s.endEveryHeld(r)
 	}
-	restricted := s.enrolmentOnly(how)
+	restricted := s.enrolmentOnly(held, how)
 	// THE PERSON SIGNING IN IS THE AUTHOR, through the session it opens;
 	// the replaced one's close above came through that session.
 	opened, err := s.behalf(madeBy(held, lineage.String())).OpenSession(r.Context(), iamdomain.SessionStart{

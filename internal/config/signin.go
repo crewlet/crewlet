@@ -33,6 +33,10 @@ type SignIn struct {
 	// IssuerSecondFactor is who must also give the engine's own second
 	// factor when signing in through the node's OpenID Connect issuer.
 	IssuerSecondFactor IssuerSecondFactor `yaml:"issuer_second_factor,omitempty" json:"issuer_second_factor,omitempty" js:"enum=none|admins|everyone" desc:"Who must also give their own second factor (an authenticator code) when signing in through the node's OpenID Connect issuer: none, admins (people holding admin) or everyone. Empty is none. The issuer's word about its own factors is never read. At least the node's api.auth.limits.issuer_second_factor."`
+
+	// PasswordSignIn is who may still sign in with a password on a node that
+	// signs people in through an OpenID Connect issuer.
+	PasswordSignIn PasswordSignIn `yaml:"password_sign_in,omitempty" json:"password_sign_in,omitempty" js:"enum=everyone|admins|off" desc:"Who may still sign in with a password on a node that signs people in through its OpenID Connect issuer: everyone, admins (people holding admin, the way in while the issuer is down) or off (single sign-on only). Empty is admins. A node with no issuer lets everyone. At most what the node's api.auth.limits.password_sign_in allows."`
 }
 
 // IssuerSecondFactor is who a sign-in through the issuer asks the engine's
@@ -50,12 +54,12 @@ const (
 	IssuerFactorEveryone IssuerSecondFactor = "everyone"
 )
 
-// issuerFactors is every value, weakest first: the order [IssuerSecondFactor.rank]
-// reads.
-var issuerFactors = []IssuerSecondFactor{IssuerFactorNone, IssuerFactorAdmins, IssuerFactorEveryone}
+// IssuerSecondFactors is every value, weakest first: the order
+// [IssuerSecondFactor.rank] reads.
+var IssuerSecondFactors = []IssuerSecondFactor{IssuerFactorNone, IssuerFactorAdmins, IssuerFactorEveryone}
 
 // Valid reports whether f is a value this build names.
-func (f IssuerSecondFactor) Valid() bool { return slices.Contains(issuerFactors, f) }
+func (f IssuerSecondFactor) Valid() bool { return slices.Contains(IssuerSecondFactors, f) }
 
 // rank orders the values by whom they ask; unset is none, and a value this
 // build does not know is everyone, the safe direction.
@@ -63,10 +67,10 @@ func (f IssuerSecondFactor) rank() int {
 	if f == "" {
 		return 0
 	}
-	if i := slices.Index(issuerFactors, f); i >= 0 {
+	if i := slices.Index(IssuerSecondFactors, f); i >= 0 {
 		return i
 	}
-	return len(issuerFactors) - 1
+	return len(IssuerSecondFactors) - 1
 }
 
 // Asks reports whether a sign-in through the issuer asks the engine's own
@@ -79,6 +83,57 @@ func (f IssuerSecondFactor) Asks(admin bool) bool {
 		return admin
 	}
 	return false
+}
+
+// PasswordSignIn is who may sign in with a password on a node that signs
+// people in through an issuer (ADR-0185), each value allowing fewer people than
+// the one before. The company's empty value is [PasswordAdmins]; the node
+// limit's is [PasswordEveryone].
+type PasswordSignIn string
+
+const (
+	// PasswordEveryone lets every person who holds a password use it.
+	PasswordEveryone PasswordSignIn = "everyone"
+	// PasswordAdmins lets only people holding admin use one: the way in
+	// while the issuer is down.
+	PasswordAdmins PasswordSignIn = "admins"
+	// PasswordOff signs everybody in through the issuer alone.
+	PasswordOff PasswordSignIn = "off"
+)
+
+// PasswordSignIns is every value, the most permissive first: the order
+// [PasswordSignIn.rank] reads.
+var PasswordSignIns = []PasswordSignIn{PasswordEveryone, PasswordAdmins, PasswordOff}
+
+// Valid reports whether p is a value this build names.
+func (p PasswordSignIn) Valid() bool { return slices.Contains(PasswordSignIns, p) }
+
+// rank orders the values by whom they refuse; empty is everyone, and a value
+// this build does not know is off, the safe direction.
+func (p PasswordSignIn) rank() int {
+	if p == "" {
+		return 0
+	}
+	if i := slices.Index(PasswordSignIns, p); i >= 0 {
+		return i
+	}
+	return len(PasswordSignIns) - 1
+}
+
+// named is p as the value its rank reads as, so an unknown value is enforced
+// and reported as off.
+func (p PasswordSignIn) named() PasswordSignIn { return PasswordSignIns[p.rank()] }
+
+// Allows reports whether a person who holds admin, or not, may sign in with a
+// password.
+func (p PasswordSignIn) Allows(admin bool) bool {
+	switch r := p.rank(); {
+	case r >= PasswordOff.rank():
+		return false
+	case r >= PasswordAdmins.rank():
+		return admin
+	}
+	return true
 }
 
 // The sign-in defaults and the engine's bounds around them. Each bound is the
@@ -115,15 +170,18 @@ const (
 type SignInPolicy struct {
 	SecondFactor       iam.SecondFactor
 	IssuerSecondFactor IssuerSecondFactor
-	MinPasswordLength  int
-	SessionLifetime    time.Duration
-	IdleTimeout        time.Duration
-	StepUp             time.Duration
+	// PasswordSignIn is always a named value: on a node with no issuer,
+	// [PasswordEveryone] ([APIAuth.SignInPolicy]).
+	PasswordSignIn    PasswordSignIn
+	MinPasswordLength int
+	SessionLifetime   time.Duration
+	IdleTimeout       time.Duration
+	StepUp            time.Duration
 }
 
 // DefaultSignInPolicy is the engine's sign-in policy: a company that says
-// nothing, on a node that limits nothing.
-func DefaultSignInPolicy() SignInPolicy { return SignIn{}.Policy() }
+// nothing, on a node that limits nothing and signs nobody in through an issuer.
+func DefaultSignInPolicy() SignInPolicy { return (&APIAuth{}).SignInPolicy(nil) }
 
 // Policy is the company's choice with the engine's defaults applied.
 func (s SignIn) Policy() SignInPolicy {
@@ -134,9 +192,13 @@ func (s SignIn) Policy() SignInPolicy {
 		IdleTimeout:        DefaultIdleTimeout,
 		StepUp:             DefaultStepUp,
 		IssuerSecondFactor: IssuerFactorNone,
+		PasswordSignIn:     PasswordAdmins,
 	}
 	if s.IssuerSecondFactor != "" {
 		p.IssuerSecondFactor = s.IssuerSecondFactor
+	}
+	if s.PasswordSignIn != "" {
+		p.PasswordSignIn = s.PasswordSignIn.named()
 	}
 	if s.RequireSecondFactor != nil && !*s.RequireSecondFactor {
 		p.SecondFactor = iam.SecondFactorOptional
@@ -166,6 +228,7 @@ const (
 	SignInIdleTimeoutKey     = "sign_in.idle_timeout_seconds"
 	SignInStepUpKey          = "sign_in.step_up_seconds"
 	SignInIssuerFactorKey    = "sign_in.issuer_second_factor"
+	SignInPasswordSignInKey  = "sign_in.password_sign_in"
 )
 
 // Why each bound exists, for the operator reading a refusal.
@@ -197,6 +260,10 @@ func (s SignIn) validate(path Path) error {
 		p.add(at(path, "issuer_second_factor"), ErrUnknownValue, "%q (want %s, %s or %s; unset is %s)",
 			f, IssuerFactorNone, IssuerFactorAdmins, IssuerFactorEveryone, IssuerFactorNone)
 	}
+	if v := s.PasswordSignIn; v != "" && !v.Valid() {
+		p.add(at(path, "password_sign_in"), ErrUnknownValue, "%q (want %s, %s or %s; unset is %s)",
+			v, PasswordEveryone, PasswordAdmins, PasswordOff, PasswordAdmins)
+	}
 	return p.err()
 }
 
@@ -224,6 +291,10 @@ type SignInLimits struct {
 	// IssuerSecondFactor is the least the company's
 	// `sign_in.issuer_second_factor` may ask.
 	IssuerSecondFactor IssuerSecondFactor `yaml:"issuer_second_factor,omitempty" json:"issuer_second_factor,omitempty" js:"enum=none|admins|everyone" desc:"The least the company's sign_in.issuer_second_factor may ask: none (the default), admins or everyone."`
+
+	// PasswordSignIn is the most the company's `sign_in.password_sign_in`
+	// may allow.
+	PasswordSignIn PasswordSignIn `yaml:"password_sign_in,omitempty" json:"password_sign_in,omitempty" js:"enum=everyone|admins|off" desc:"The most the company's sign_in.password_sign_in may allow on a node with an OpenID Connect issuer: everyone (the default), admins or off (single sign-on only)."`
 }
 
 // IsZero lets an unset block drop out of a JSON round trip.
@@ -267,6 +338,9 @@ func (l SignInLimits) Hold(p SignInPolicy) SignInPolicy {
 	p.StepUp = min(p.StepUp, l.MaxStepUp())
 	if l.IssuerSecondFactor.rank() > p.IssuerSecondFactor.rank() {
 		p.IssuerSecondFactor = l.IssuerSecondFactor
+	}
+	if l.PasswordSignIn.rank() > p.PasswordSignIn.rank() {
+		p.PasswordSignIn = l.PasswordSignIn.named()
 	}
 	return p
 }
@@ -325,6 +399,14 @@ func (l SignInLimits) Admit(next, prior *Company) error {
 				issuerFactorWho(l.IssuerSecondFactor)),
 			"%s is past this node's limit: api.auth.limits.issuer_second_factor is %s",
 			now.Policy().IssuerSecondFactor, l.IssuerSecondFactor)
+	}
+	if now.PasswordSignIn != was.PasswordSignIn &&
+		now.Policy().PasswordSignIn.rank() < l.PasswordSignIn.rank() {
+		p.addSaying(field(SignInPasswordSignInKey), ErrConflict,
+			fmt.Sprintf("This node's operator lets %s sign in with a password.",
+				passwordWho(l.PasswordSignIn.named())),
+			"%s is past this node's limit: api.auth.limits.password_sign_in is %s",
+			now.Policy().PasswordSignIn, l.PasswordSignIn)
 	}
 	if v := now.MinPasswordLength; v != nil && changed(v, was.MinPasswordLength) {
 		l.admit(&p, SignInPasswordKey, float64(*v), "api.auth.limits.min_password_length",
@@ -408,6 +490,13 @@ func SignInWeakens(next, prior *Company) []Warning {
 		w.Item = string(was.IssuerSecondFactor) + " to " + string(now.IssuerSecondFactor)
 		out = append(out, w)
 	}
+	if now.PasswordSignIn.rank() < was.PasswordSignIn.rank() {
+		w := passwordSignInAdvice.raise(field(SignInPasswordSignInKey), fmt.Sprintf("This lets %s "+
+			"sign in with a password as well as single sign-on, so disabling a person at the issuer "+
+			"no longer keeps them out.", passwordWho(now.PasswordSignIn)))
+		w.Item = string(was.PasswordSignIn) + " to " + string(now.PasswordSignIn)
+		out = append(out, w)
+	}
 	if now.MinPasswordLength < was.MinPasswordLength {
 		from := words.Count(was.MinPasswordLength, "character", "characters")
 		to := words.Count(now.MinPasswordLength, "character", "characters")
@@ -444,6 +533,8 @@ var (
 	issuerFactorAdvice = says("Fewer people confirm single sign-on",
 		"Whoever controls a person's account at the issuer can sign in as them without the "+
 			"engine's own second factor.")
+	passwordSignInAdvice = says("More people may sign in with a password",
+		"A person disabled at the issuer can still sign in with their password.")
 	shorterPasswordsAdvice = says("Shorter passwords are allowed",
 		"People can choose shorter passwords, which are easier to guess.")
 	longerSessionAdvice = says("Sessions last longer",
@@ -472,6 +563,10 @@ func (l SignInLimits) validate(path Path) error {
 		p.add(at(path, "issuer_second_factor"), ErrUnknownValue, "%q (want %s, %s or %s; unset is %s)",
 			f, IssuerFactorNone, IssuerFactorAdmins, IssuerFactorEveryone, IssuerFactorNone)
 	}
+	if v := l.PasswordSignIn; v != "" && !v.Valid() {
+		p.add(at(path, "password_sign_in"), ErrUnknownValue, "%q (want %s, %s or %s; unset is %s)",
+			v, PasswordEveryone, PasswordAdmins, PasswordOff, PasswordEveryone)
+	}
 	checkDurationRange(&p, at(path, "max_session_lifetime"), l.MaxSessionLifetimeRaw,
 		SessionLifetimeFloor, SessionLifetimeCeiling, signInLifetimeWhy)
 	checkDurationRange(&p, at(path, "max_idle_timeout"), l.MaxIdleTimeoutRaw,
@@ -483,13 +578,29 @@ func (l SignInLimits) validate(path Path) error {
 
 // SignInPolicy is the sign-in policy this node enforces for company c: its
 // choice, or the engine's defaults with no company yet, held within
-// `api.auth.limits`.
+// `api.auth.limits`. A node with no issuer lets everyone sign in with a
+// password, whatever the company says: it has no other way in.
 func (a *APIAuth) SignInPolicy(c *Company) SignInPolicy {
 	var s SignIn
 	if c != nil {
 		s = c.SignIn
 	}
-	return a.SignInLimits().Hold(s.Policy())
+	p := a.SignInLimits().Hold(s.Policy())
+	if !a.OIDC.Configured() {
+		p.PasswordSignIn = PasswordEveryone
+	}
+	return p
+}
+
+// passwordWho says whom a value lets sign in with a password.
+func passwordWho(p PasswordSignIn) string {
+	switch p.rank() {
+	case PasswordOff.rank():
+		return "nobody"
+	case PasswordAdmins.rank():
+		return "only administrators"
+	}
+	return "everyone"
 }
 
 // issuerFactorWho says whom a value asks, for an operator or an administrator.

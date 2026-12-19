@@ -249,6 +249,10 @@ export interface ResetView {
   min_password_length: number;
   /** The person holds no password yet: this link sets their first one. */
   first?: boolean;
+  /** Whether the person may sign in with the password it sets: not where the
+   *  company signs them in through its issuer alone, when it only sets up their
+   *  second factor. */
+  password: boolean;
 }
 
 /**
