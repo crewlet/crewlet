@@ -20,11 +20,12 @@ func (r *waiterRig) launchCapped(turnID string, turnCap int) PendingRun {
 // its completion goes out in the same tick, so its collection ends the job.
 // Past its cap by no more than its runner's requests in flight it is left to
 // its harness's own stop, which an end would erase; a cap the count cannot
-// judge (lines that may each hide a request) ends it as the collection would
-// fail it.
+// judge (lines that may each hide a request, or a read that judged nothing)
+// ends it as the collection would fail it.
 //
-// Mutation: drop the watch, count at collection only, or end at more requests
-// than the cap whatever is in flight, and a case goes red.
+// Mutation: drop the watch, count at collection only, end at more requests
+// than the cap whatever is in flight, or judge an unjudgeable read by its
+// count, and a case goes red.
 func TestARunPastItsTurnCapIsEndedWithinOneTickOfTheWatch(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -37,6 +38,8 @@ func TestARunPastItsTurnCapIsEndedWithinOneTickOfTheWatch(t *testing.T) {
 		{name: "at its cap", shown: RequestCount{Requests: 3}},
 		{name: "with lines that may hide a request past it", shown: RequestCount{Requests: 3, Undecided: 1},
 			ended: true},
+		{name: "with what its read left unread past it", shown: RequestCount{Requests: 3, Unread: 1}, ended: true},
+		{name: "with a read that judged nothing", shown: RequestCount{Requests: 1, Unjudgeable: true}, ended: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -102,6 +105,28 @@ func TestACountReadWithAnErrorIsJudgedOnWhatCouldBeRead(t *testing.T) {
 				t.Errorf("once past its cap, the next tick fired %d, want 1: the failed read ended the watch", fired)
 			}
 		})
+	}
+}
+
+// WHAT ONE READ LEFT UNREAD IS NOT HELD PAST IT: a read that counts 30 requests
+// and leaves records that may hide 10 for the next read is judged on 40, and
+// once the next read counts those records' 11, the run's 41 are within its cap
+// of 50, never 41 beside the 10 the first read could not read.
+//
+// Mutation: hold what a read left unread as the most of any read, and the run
+// is ended at 41 requests.
+func TestWhatOneReadLeftUnreadIsNotHeldPastIt(t *testing.T) {
+	t.Parallel()
+	rig := newWaiterRig(t)
+	rig.launchCapped("t1", 50)
+	if fired := rig.tick(); fired != 0 {
+		t.Fatalf("the premise: the poll fired %d completions of a job still working", fired)
+	}
+	for _, shown := range []RequestCount{{Requests: 30, Unread: 10}, {Requests: 41}} {
+		rig.runner.Show(shown)
+		if fired := rig.waiter.WatchTick(t.Context()); fired != 0 || rig.get("t1").Launch.EndedAtTurnCap {
+			t.Fatalf("a read of %+v under a cap of 50 ended the run (fired %d)", shown, fired)
+		}
 	}
 }
 

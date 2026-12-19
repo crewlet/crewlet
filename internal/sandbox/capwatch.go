@@ -20,15 +20,13 @@ import (
 // docs/concepts/code-sandbox.md, "What ends a run".
 
 // capWatchTick is how often the watch reads each capped running run's count:
-// livefeed's cadence and callsDrainTick's. MEASURED against an instant stand-in
-// model, the fastest pinned harness made about 31 requests in 2 s, and no
-// runner's in-flight allowance is above 1, so a run whose cap nothing in its
-// box held runs past cap+InFlight by about one tick's requests and its count's
-// read: its new bytes take the stage buffers' first line, waiting one batch
-// per set ahead, never one per read queued ([LiveFeeds.Count]). A TIMER,
-// because no box (direct, container, e2b) offers a signal that its stream
-// grew, and a read of a stream that did not grow costs one open that hands
-// over nothing ([Counter]).
+// livefeed's cadence and callsDrainTick's. A run whose cap nothing in its box
+// holds (a Claude Code workflow's agents) passes cap+InFlight by what each of
+// its agents at work finishes in a tick, the count's read ([LiveFeeds.Count]
+// queues none per read) and the end's own time: about one request each, as a
+// model's request of an agent's turn takes seconds (an instant stand-in made 31
+// in 2 s). A shorter tick saves at most that one request an agent, and costs
+// every capped run a box read a tick. A TIMER: no box signals that a record grew.
 const capWatchTick = 2 * time.Second
 
 // capWatchReads is how many runs' counts are read at once, [MaxConcurrentPolls]
@@ -43,6 +41,17 @@ const capWatchReads = MaxConcurrentPolls
 type RequestCount struct {
 	Requests, InFlight, Undecided int
 
+	// Unread is the requests this read alone may hide in what it left to the
+	// next read (a live count's records past one read's reads): judged as
+	// Undecided is, and never held past the read, as the next read counts what
+	// they hold. 0 at a collection, which reads everything.
+	Unread int
+
+	// Unjudgeable is whether this read alone could judge nothing of what it
+	// left to the next read, which may hide any number of requests: past any
+	// cap ([RequestCount.Unjudged]). Never held past the read, as Unread.
+	Unjudgeable bool
+
 	// Main is the main agent's own among Requests, where a stream tells them
 	// from its sub-agents' or its summaries' and the count goes on to another
 	// record of either; 0 elsewhere.
@@ -56,11 +65,13 @@ func (c RequestCount) Exceeds(turnCap int) bool {
 	return turnCap > 0 && c.Requests > turnCap+max(c.InFlight, 0)
 }
 
-// Unjudged reports whether lines the count could not read may hide requests
-// that take it past turnCap, which a collection fails as a cap it could not
-// judge: each such line hides one request at most.
+// Unjudged reports whether lines the count could not read, or what the read
+// left unread, may hide requests that take it past turnCap, which a collection
+// fails as a cap it could not judge: each hides one request at most, and an
+// unjudgeable read any number.
 func (c RequestCount) Unjudged(turnCap int) bool {
-	return turnCap > 0 && c.Undecided > 0 && c.Requests+c.Undecided > turnCap
+	hidden := c.Undecided + c.Unread
+	return turnCap > 0 && (c.Unjudgeable || hidden > 0 && c.Requests+hidden > turnCap)
 }
 
 // PastCap reports whether the count already makes the job's collection fail it
@@ -127,7 +138,8 @@ type capWatch struct {
 	uncounted bool
 	busy      bool
 	// most is the most each figure of any read came to, so neither a stream
-	// rewritten shorter nor a reading begun again lowers the count.
+	// rewritten shorter nor a reading begun again lowers the count; but Unread
+	// and Unjudgeable, the latest read's alone ([RequestCount.Unread]).
 	most RequestCount
 }
 
@@ -337,7 +349,8 @@ func (w *Waiter) countOne(ctx, taskCtx context.Context, manager *Manager, c *cap
 	}
 	w.mu.Lock()
 	c.most = RequestCount{Requests: max(c.most.Requests, read.Requests),
-		InFlight: max(c.most.InFlight, read.InFlight), Undecided: max(c.most.Undecided, read.Undecided)}
+		InFlight: max(c.most.InFlight, read.InFlight), Undecided: max(c.most.Undecided, read.Undecided),
+		Unread: read.Unread, Unjudgeable: read.Unjudgeable}
 	count := c.most
 	w.mu.Unlock()
 	if !count.PastCap(run.Launch.TurnCap) {
@@ -372,7 +385,7 @@ func (w *Waiter) endAtTurnCap(ctx, taskCtx context.Context, run PendingRun, list
 	}
 	log.InfoContext(ctx, "sandbox_run_past_turn_cap", "turn_id", run.TurnID, "launch_id", run.LaunchID,
 		"agent", run.AgentHandle, "turn_cap", run.Launch.TurnCap, "requests", count.Requests,
-		"undecided", count.Undecided,
+		"undecided", count.Undecided, "unread", count.Unread, "unjudgeable", count.Unjudgeable,
 		"detail", "the run's stream shows it past its turn cap while it works; the run is ended and "+
 			"its turn resumed with what it did")
 	return w.announce(ctx, run, listed)

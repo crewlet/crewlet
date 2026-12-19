@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -44,7 +43,7 @@ type threadRecordsCount struct {
 	root    *recordCount
 	as      recordCount
 	of      threadRecords
-	spawned []*recordCount
+	spawned spawnedRecords
 	most    sandbox.RequestCount
 }
 
@@ -64,28 +63,28 @@ func (c *threadRecordsCount) Read(ctx context.Context, box sandbox.Sandbox) (san
 // read is [threadRecordsCount.Read]; with end the job is over, and each record
 // is read as one version ([recordCount.oneVersion]).
 func (c *threadRecordsCount) read(ctx context.Context, box sandbox.Sandbox, end bool) (sandbox.RequestCount, error) {
-	var errs []error
-	under, records := "", []*recordCount{}
+	records := []*recordCount{}
 	if c.root != nil {
-		_, err := c.root.read(ctx, box, end)
-		errs = append(errs, err)
-		under, records = c.root.path, append(records, c.root)
+		records = append(records, c.root)
 	}
-	if c.root == nil || under != "" {
-		errs = append(errs, c.name(ctx, box, under, end))
-	}
-	for _, s := range c.spawned {
-		_, err := s.read(ctx, box, end)
-		errs = append(errs, err)
-	}
-	requests, undecided := 0, 0
-	for _, r := range append(records, c.spawned...) {
+	err := c.spawned.read(ctx, box, end, c.root, func() error {
+		if c.root != nil && c.root.path == "" {
+			return nil
+		}
+		under := ""
+		if c.root != nil {
+			under = c.root.path
+		}
+		return c.name(ctx, box, under, end)
+	})
+	requests, undecided := 0, c.spawned.past
+	for _, r := range append(records, c.spawned.records...) {
 		requests += r.most.Requests
 		undecided += r.most.Undecided
 	}
 	c.most = sandbox.RequestCount{Requests: max(c.most.Requests, requests), InFlight: c.as.inFlight,
 		Undecided: max(c.most.Undecided, undecided)}
-	return c.most, errors.Join(errs...)
+	return c.spawned.unread(c.most), err
 }
 
 // name starts a count of each sub-agent's record the script newly named, held
@@ -96,18 +95,17 @@ func (c *threadRecordsCount) name(ctx context.Context, box sandbox.Sandbox, root
 	if err != nil {
 		return fmt.Errorf("executor: reading the names of the run's sub-agents' records: %w", err)
 	}
+	c.spawned.past = 0
 	for line := range strings.SplitSeq(string(raw), "\n") {
-		if !end && len(c.spawned) >= spawnedRecordsMost {
-			return nil
-		}
 		before, named, ok := strings.Cut(line, " ")
 		skip := lineCount(before)
-		if !ok || skip < 0 || !c.of.holds(paths, root, named) || slices.ContainsFunc(c.spawned,
-			func(r *recordCount) bool { return r.path == named }) {
+		if !ok || skip < 0 || !c.of.holds(paths, root, named) || c.spawned.followed(named) {
 			continue
 		}
-		c.spawned = append(c.spawned, &recordCount{harness: c.of.record, path: named, skip: skip,
-			bound: c.as.bound, readBytes: c.as.readBytes, inFlight: c.as.inFlight})
+		if !c.spawned.follow(&recordCount{harness: c.of.record, path: named, skip: skip, bound: c.as.bound,
+			readBytes: c.as.readBytes, inFlight: c.as.inFlight}, end) {
+			c.spawned.past++
+		}
 	}
 	return nil
 }
@@ -207,7 +205,8 @@ func (c childCounter) Read(ctx context.Context, box sandbox.Sandbox, stream sand
 func (c childCounter) read(ctx context.Context, box sandbox.Sandbox, stream sandbox.RequestCount, end bool) (sandbox.RequestCount, error) {
 	children, err := c.children.read(ctx, box, end)
 	return reachOf(stream, sandbox.RequestCount{Requests: stream.Main + children.Requests, InFlight: stream.InFlight,
-		Undecided: stream.Undecided + children.Undecided}), err
+		Undecided: stream.Undecided + children.Undecided, Unread: stream.Unread + children.Unread,
+		Unjudgeable: stream.Unjudgeable || children.Unjudgeable}), err
 }
 
 // threadsNamed defines the script's `crthreads`, which names every agent's

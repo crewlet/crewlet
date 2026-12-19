@@ -208,6 +208,16 @@ func (s *SandboxProvider) MaxTurns() int {
 	return s.DefaultMaxTurns
 }
 
+// RoundCap is the agentic-round cap r's executor runs take: its own
+// sandbox.max_turns where written (0 opting out of a company-wide cap), else
+// [SandboxProvider.MaxTurns]; zero for uncapped.
+func (c *Company) RoundCap(r *Role) int {
+	if r.Sandbox != nil && r.Sandbox.MaxTurns != nil {
+		return *r.Sandbox.MaxTurns
+	}
+	return c.Providers.Sandbox.MaxTurns()
+}
+
 // DefaultHoldCheck is how often a held run's agent is asked again where nobody
 // set it: TWO HOURS, chosen by the product's owner in place of a limit on the
 // hold. Long enough that a build or a test suite is seldom asked about, and a
