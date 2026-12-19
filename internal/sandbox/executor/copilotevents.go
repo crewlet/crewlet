@@ -239,8 +239,10 @@ type copilotEvents struct {
 	capTurns int
 	armed    bool
 
-	// denied is the first seat tool call a hook refused: the tool and why.
-	denied string
+	// denied is the first seat tool call a hook refused: the tool and why;
+	// capDenied the first refused in the extension's words past its stop
+	// (copilotSpentMessage), a hook's refusal unless the run reads as capped.
+	denied, capDenied string
 
 	// guarded is whether the script said the run had a bridge to guard
 	// ([copilotBridgeGuardMark]); unbridged the extension's words where it stopped
@@ -541,7 +543,7 @@ func (d *copilotEvents) charge(u copilotUsageRecord) {
 func (d *copilotEvents) nextAttempt() {
 	d.answer, d.result, d.exit = "", false, 0
 	d.failure, d.failureLine, d.failureType, d.limit, d.recovered = "", "", "", "", false
-	d.aborted, d.idleAborted, d.capped, d.unkept, d.armed, d.denied = false, false, "", "", false, ""
+	d.aborted, d.idleAborted, d.capped, d.unkept, d.armed, d.denied, d.capDenied = false, false, "", "", false, "", ""
 	d.idled, d.stopped = false, false
 	d.blocked, d.blockedLate, d.answered = false, false, false
 	d.calls = peakMap[string, copilotCall]{}
@@ -662,12 +664,18 @@ func (d *copilotEvents) completed(data copilotData, root bool) {
 	_ = json.Unmarshal(data.Error, &failed)
 	why := firstNonBlank(failed.Message, errorText(data.Error), "failed")
 	d.transcript.add(activityline.Failed(call.seq, why, activityline.Took{}))
-	// THE CAP'S REFUSAL is no hook's: the extension refuses the main agent's
-	// tools past its stop, and the run reads as capped.
-	if call.seat && d.denied == "" && failed.Code == copilotDenied && strings.HasPrefix(failed.Message, copilotDeniedBy) &&
-		!strings.HasSuffix(failed.Message, ": "+copilotSpentMessage) {
-		d.denied = fmt.Sprintf("a hook refused the seat's tool %s, so the run could not do its work through it: %s",
-			call.tool, failed.Message)
+	if !call.seat || failed.Code != copilotDenied || !strings.HasPrefix(failed.Message, copilotDeniedBy) {
+		return
+	}
+	denied := fmt.Sprintf("a hook refused the seat's tool %s, so the run could not do its work through it: %s",
+		call.tool, failed.Message)
+	// THE CAP'S REFUSAL, kept aside: the extension refuses the main agent's
+	// tools past its stop, which a capped run's result drops ([copilotEvents.Result]).
+	switch {
+	case strings.HasSuffix(failed.Message, ": "+copilotSpentMessage):
+		d.capDenied = firstNonBlank(d.capDenied, denied)
+	case d.denied == "":
+		d.denied = denied
 	}
 }
 
@@ -832,8 +840,10 @@ func (d *copilotEvents) Result() sandbox.Result {
 		// bridge's names.
 		res.Error, res.Unbridged = "this run had Crewlet's own MCP server, and the extension that refuses another "+
 			"server under its names never ran, so nothing held them: "+(Copilot{}).notesOffWhy(), true
-	case d.denied != "":
-		res.Error = d.denied
+	case d.denied != "" || (d.capDenied != "" && !capped):
+		// A HOOK NEVER HIDES BEHIND THE CAP'S WORDS: refused in them in a run
+		// that does not read as capped, the call was a hook's refusal.
+		res.Error = firstNonBlank(d.denied, d.capDenied)
 	case d.blocked:
 		// NEVER "nothing ran": a tool of the run may have run before it.
 		res.Error = "Copilot stopped the run after it began: its static context grew past the model's budget " +

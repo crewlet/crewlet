@@ -481,10 +481,13 @@ func TestACopilotRunWhoseSeatToolAHookRefusedFails(t *testing.T) {
 // A SEAT TOOL THE CAP REFUSED IS NO HOOK'S REFUSAL: past its stop the run's
 // extension refuses the main agent's tools (copilotSpentMessage), and a run so
 // stopped reads as capped, never as a hook keeping it from its seat. A
-// repository's hook refusing the same call still fails the run.
+// repository's hook refusing the same call still fails the run, and so does
+// one refusing it in the cap's words in a run that does not read as capped:
+// a hook never hides behind Crewlet's text.
 //
-// Mutation: read every refused seat tool as a hook's — the first half fails;
-// read every refusal past the stop as the cap's — the second does.
+// Mutation: read every refused seat tool as a hook's — the first case fails;
+// read every refusal past the stop as the cap's — the second does; drop the
+// cap's words whether the run reads as capped or not — the third does.
 func TestACopilotSeatToolRefusedPastTheStopReadsAsTheCap(t *testing.T) {
 	var start, complete []byte
 	for l := range bytes.Lines(copilotFixture(t, "hook-denied.stream.jsonl")) {
@@ -517,6 +520,14 @@ func TestACopilotSeatToolRefusedPastTheStopReadsAsTheCap(t *testing.T) {
 	}
 	if res := read("no crewlet here"); res.Success || res.StoppedAtCap || !strings.Contains(res.Error, "a hook refused") {
 		t.Errorf("a hook's refusal past the stop: result = %+v, want the hook's", res)
+	}
+	uncapped := bytes.Replace(copilotFixture(t, "hook-denied.stream.jsonl"), []byte("no crewlet here"),
+		[]byte(copilotSpentMessage), 1)
+	dec := &copilotEvents{}
+	_ = eachLine(bytes.NewReader(uncapped), dec, maxLineBytes)
+	if res := dec.Result(); res.Success || res.StoppedAtCap || !strings.Contains(res.Error, "a hook refused") ||
+		!strings.Contains(res.Error, copilotSpentMessage) {
+		t.Errorf("the cap's words in a run not capped: result = %+v, want the hook's refusal", res)
 	}
 }
 

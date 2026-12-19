@@ -41,7 +41,8 @@ const copilotCapMessage = "crewlet: this run reached its turn cap of "
 
 // copilotSpentMessage is the reason copilot_steer.js refuses a tool call of
 // the main agent's past its stop with (its spentMessage): a seat tool so
-// refused is the cap's doing, never a hook's ([copilotEvents]).
+// refused in a run that reads as capped is the cap's doing, never a hook's
+// ([copilotEvents]).
 const copilotSpentMessage = "crewlet: this run has made every model request its turn cap allows"
 
 // copilotUnkeptMessage is the line copilot_steer.js logs as it stops a capped
