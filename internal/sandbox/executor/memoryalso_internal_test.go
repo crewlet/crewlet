@@ -888,7 +888,8 @@ func TestAFirstTakeComparesTimesOfAnyDigitsUnderEveryShell(t *testing.T) {
 	bin, dir := t.TempDir(), t.TempDir()
 	sh := prereqtest.OnPath(t, "sh", "every box runs it", "install sh")
 	cat := prereqtest.OnPath(t, "cat", "every box runs it", "install cat")
-	// The stand-in stat prints the file's own bytes as its status change.
+	// The stand-in stat, first on the PATH, prints the file's own bytes as its
+	// status change; mksh finds printf on the rest.
 	if err := os.WriteFile(filepath.Join(bin, "stat"), []byte("#!"+sh+"\nexec "+cat+" -- \"$4\"\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -908,7 +909,7 @@ func TestAFirstTakeComparesTimesOfAnyDigitsUnderEveryShell(t *testing.T) {
 			args = append(args, "./"+name)
 		}
 		cmd := exec.CommandContext(t.Context(), args[0], args[1:]...)
-		cmd.Dir, cmd.Env = dir, append(os.Environ(), "PATH="+bin)
+		cmd.Dir, cmd.Env = dir, append(os.Environ(), "PATH="+bin+string(filepath.ListSeparator)+os.Getenv("PATH"))
 		out, err := cmd.Output()
 		if err != nil {
 			t.Fatalf("%s: %v", shell, err)
