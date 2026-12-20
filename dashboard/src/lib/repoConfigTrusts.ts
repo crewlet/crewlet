@@ -58,9 +58,13 @@ export async function revokeTrust(
   t: Pick<RepoConfigTrust, "id" | "version">,
 ): Promise<RevokeOutcome> {
   try {
-    const answer = await rest.request("DELETE", `${TRUSTS_PATH}/${pathSegment(t.id)}`, {
-      headers: { "If-Match": `"${t.version}"` },
-    });
+    const answer = await rest.request(
+      "DELETE",
+      `/setup/access/repo-config-trusts/${pathSegment(t.id)}`,
+      {
+        headers: { "If-Match": `"${t.version}"` },
+      },
+    );
     return { kind: "revoked", trust: (answer.body as RepoConfigRevokeAnswer).revoked };
   } catch (err) {
     if (!(err instanceof RestError)) throw err;
