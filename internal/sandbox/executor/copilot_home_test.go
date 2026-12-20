@@ -14,13 +14,13 @@ import (
 )
 
 // copilotLoadsStandIn is the `copilot` a Copilot run's row runs: it answers
-// the release check and the guard's asks (an empty object to its JSON
-// listing), then records where it started, its argv and environment,
+// the release check and the guard's asks (its JSON listing the home's
+// settings, or an empty object), then records where it started, its argv and environment,
 // the MCP file its argv names, the home's settings and config, the run's
 // instructions and every file under the box home as the harness starts, and
 // under --experimental saves it into the home's settings, as Copilot does.
 const copilotLoadsStandIn = `#!/bin/sh
-case "$1" in --version) echo 'GitHub Copilot CLI 1.0.129.'; exit 0;; config) [ "$3" != --json ] || echo '{}'; exit 0;; esac
+case "$1" in --version) echo 'GitHub Copilot CLI 1.0.129.'; exit 0;; config) [ "$3" != --json ] || if [ -z "$4" ] && [ -s "$COPILOT_HOME/settings.json" ]; then printf '%s\n' "$(cat "$COPILOT_HOME/settings.json")"; else echo '{}'; fi; exit 0;; esac
 s="$HOME/seen"; mkdir -p "$s"
 pwd > "$s/pwd"; printf '%s\n' "$@" > "$s/argv"; env > "$s/env"
 for a in "$@"; do case "$a" in @*) cat "${a#@}" > "$s/mcp";; esac; done

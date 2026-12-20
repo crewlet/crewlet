@@ -339,7 +339,7 @@ func TestAGuardAskKilledOrCancelledLeavesNoScratch(t *testing.T) {
 				}
 				return sandbox.ExecResult{}, nil
 			}
-			_, _, err := copilotGuard(ctx, box, sandbox.RunRequest{}, paths, copilotPolicy{})
+			_, err := copilotGuard(ctx, box, sandbox.RunRequest{}, paths, copilotPolicy{})
 			if err == nil || !strings.Contains(err.Error(), "asking the box's Copilot") {
 				t.Errorf("a killed ask refused the run with %v, want the guard saying so", err)
 			}

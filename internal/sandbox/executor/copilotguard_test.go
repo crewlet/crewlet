@@ -12,15 +12,15 @@ import (
 
 // copilotGuardStandIn is a `copilot` that answers the guard as Copilot 1.0.129
 // does, from the row's planted answers: `config --list --json` prints the
-// settings it was asked about (`{}` where there are none or they are empty)
-// or $HOME/answer.settings in their place, on stderr $HOME/answer.warnings,
-// and keeps the settings it was asked about and its environment
-// ($HOME/asked.settings, asked.env); with --repo or --local it prints
-// $HOME/answer.repo or answer.local, `{}` where there is none. Where
-// $HOME/answer.fails is planted it says that on stderr and exits 2, as an
-// older Copilot does. It records any other question ($HOME/asked.other). As
-// the run it records its arguments ($HOME/started) and the home's settings
-// ($HOME/run.settings) and finishes.
+// settings it was asked about (`{}` where there are none or they are empty) or
+// $HOME/answer.settings in their place, $HOME/answer.warnings on stderr, and
+// keeps the settings it was asked about and its environment ($HOME/asked.*);
+// with --repo or --local it prints $HOME/answer.repo or answer.local, `{}`
+// where there is none. Where $HOME/answer.fails is planted it says that on
+// stderr and exits 2, as an older Copilot does. It records any other question
+// ($HOME/asked.other). As the run it records its arguments ($HOME/started) and
+// the home's settings ($HOME/run.settings), saves --experimental into them,
+// and finishes.
 const copilotGuardStandIn = `#!/bin/sh
 case "$1" in --version) echo 'GitHub Copilot CLI 1.0.129.'; exit 0;; esac
 case "$1 $2 $3" in
@@ -39,6 +39,7 @@ case "$1" in mcp|config) printf '%s\n' "$*" >> "$HOME/asked.other"; exit 0;; esa
 s= p=; for a; do [ "$p" = --session-id ] && s=$a; p=$a; done
 cat > /dev/null; printf '%s\n' "$@" > "$HOME/started"
 [ ! -e "$COPILOT_HOME/settings.json" ] || cp "$COPILOT_HOME/settings.json" "$HOME/run.settings"
+for a; do [ "$a" != --experimental ] || printf '{\n  "experimental": true\n}\n' > "$COPILOT_HOME/settings.json"; done
 printf '{"type":"session.start","data":{"sessionId":"%s"}}\n' "$s"
 [ ! -f "$COPILOT_HOME/extensions/crewlet-notes/extension.mjs" ] ||
   echo '{"type":"session.info","data":{"message":"crewlet: the run'"'"'s extension is running"}}'
@@ -50,14 +51,14 @@ printf '{"type":"result","sessionId":"%s","exitCode":0}\n' "$s"
 // EXTENSION OFF UNSEEN (1.0.129 ranks nothing of the run's above them). Before
 // any write, a run is refused naming file, key and entry where Copilot's answer
 // for its user or repository settings (asked under a .git) disables the bridge
-// or the extension or --yolo, or it warns it ignores the user's whole, where the
-// policy blocks either, or Copilot rejects it whole (a plain run too); else it
-// starts on the home's settings as they are. Copilot is asked about the home's
-// bytes in a scratch home, gone after; memory off drops --enable-memory.
-// Mutations, red: drop the guard or any check; read the warning beside no
-// rejection; ask about other bytes; fold a key's, a name's or a URL's case;
-// read an answer of no object as unset; mistake memory's tier; ask outside a
-// repository; keep the scratch; ask outside the run's environment.
+// or the extension or --yolo, where the policy blocks either, or Copilot
+// rejects it whole (a plain run too); else it starts on the home's settings,
+// held aside where Copilot answers {} for them, the home's again after; asked
+// about the home's bytes in a scratch home, gone after. Mutations, red: drop
+// the guard or any check; hold nothing aside on {}; say so for a blank file;
+// ask about other bytes; fold a key's, a name's or a URL's case; read an answer
+// of no object as unset; mistake memory's tier; ask outside a repository; keep
+// the scratch; ask outside the run's environment.
 func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 	t.Parallel()
 	const (
@@ -71,8 +72,10 @@ func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 	for name, tc := range map[string]struct {
 		home, policy          string
 		emptyHome             bool   // the home's settings.json is there and empty
+		homeLinked            bool   // the home's settings.json is a link to the person's file
 		answer                string // `config --list --json`'s answer in place of the file's own
-		warnings              string // what it says on stderr beside it
+		warnings              string // what it says on stderr beside it, which decides nothing
+		aside, quiet          bool   // the run starts with the home's settings held aside, saying so unless quiet
 		repo, local           string // `--repo` and `--local`'s answers
 		askFails              bool   // it answers no --json, exiting 2
 		linked, notOwned, dir bool
@@ -101,7 +104,6 @@ func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 		"the extension's switches on a run without it": {bridgeOnly: true,
 			home:          `{"extensions":{"mode":"Disabled","disabledExtensions":["user:crewlet-notes"]}}`,
 			answer:        `{"extensions":{"enabled":false,"mode":"disabled","disabledExtensions":["user:crewlet-notes"]}}`,
-			warnings:      dropped,
 			switchOffCase: switchOffCase{says: []string{"a repository cloned during the run is not handed"}}},
 		"the bridge's switches on a run without it": {notesOnly: true,
 			home:   `{"disabledMcpServers":["crewlet"]}`,
@@ -152,12 +154,23 @@ func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 		"the home disables the run's extension": {
 			home:          `{"extensions":{"disabledExtensions":["user:other","user:crewlet-notes"]}}`,
 			switchOffCase: switchOffCase{fails: []string{settings + " lists user:crewlet-notes, the run's notes extension, in extensions.disabledExtensions"}}},
-		// A FILE COPILOT REJECTS AND AN EMPTY ONE BOTH ANSWER `{}`: only its
-		// warning tells them apart (measured on 1.0.129).
-		"Copilot ignores the home's settings whole": {
-			home: `{"extensions":{"mode":"Disabled"}}`, answer: `{}`, warnings: dropped,
-			switchOffCase: switchOffCase{fails: []string{settings + " holds a value Copilot rejects", "Ignoring values from settings.json"}}},
-		"the home's settings are empty": {emptyHome: true},
+		// COPILOT APPLIES NONE OF A FILE IT ANSWERS `{}` FOR: one it rejects,
+		// under any key, which then loads no extension even under
+		// --experimental, or one holding nothing it applies (measured on
+		// 1.0.129). The run starts with it held aside, saying so where it held
+		// anything, its warning deciding nothing.
+		"Copilot rejects the home's settings for an unrelated value": {
+			home: `{"memory":"off"}`, answer: `{}`, warnings: dropped, aside: true},
+		"Copilot rejects the home's settings for their extensions": {
+			home: `{"extensions":{"mode":"Disabled"}}`, answer: `{}`, warnings: dropped, aside: true},
+		"Copilot rejects the home's settings turning --yolo off": {bridgeOnly: true,
+			home: `{"memory":"off","permissions":{"disableBypassPermissionsMode":true}}`, answer: `{}`,
+			warnings: dropped, aside: true},
+		"Copilot rejects the home's linked settings": {homeLinked: true,
+			home: `{"model":5}`, answer: `{}`, warnings: dropped, aside: true},
+		"the home's settings hold a comment alone": {home: "// mine\n", answer: `{}`, aside: true},
+		"the home's settings are empty":            {emptyHome: true, aside: true, quiet: true},
+		"the home's settings are an object":        {home: " {}\n", answer: `{}`, aside: true, quiet: true},
 		// THE HOME'S BYPASS SWITCH AS COPILOT'S ANSWER HAS IT: true or any
 		// string turns --yolo off and only the boolean false leaves it on; a
 		// top-level key's case it folds or not, of two spellings the last
@@ -185,6 +198,7 @@ func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 			home:          `{"Permissions":{"disableBypassPermissionsMode":true}}`,
 			answer:        `{"permissions":{"disableBypassPermissionsMode":true}}`,
 			switchOffCase: switchOffCase{fails: []string{settings + " sets permissions.disableBypassPermissionsMode to true"}}},
+		// AN UNKNOWN KEY ALONE IS ANSWERED, so the file is not held aside.
 		"the home's switch under a key Copilot ignores in another case": {
 			home:     `{"permissionS":{"disableBypassPermissionsMode":true}}`,
 			warnings: "Warning: Ignoring unknown top-level key(s) in user settings file \"/.copilot/settings.json\": \"permissionS\".\n"},
@@ -361,7 +375,16 @@ func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 			writeBoxStandIn(t, box, paths.BinDir()+"/copilot", copilotGuardStandIn)
 			// A login profile turning Copilot offline, which the run unsets.
 			plant(t, box, map[string]string{".profile": "export COPILOT_OFFLINE=true\n"})
-			if tc.home != "" || tc.emptyHome {
+			switch {
+			case tc.homeLinked:
+				plant(t, box, map[string]string{"dotfiles/copilot-settings.json": tc.home})
+				if err = os.MkdirAll(home+"/.copilot", 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err = os.Symlink(home+"/dotfiles/copilot-settings.json", home+settings); err != nil {
+					t.Fatal(err)
+				}
+			case tc.home != "" || tc.emptyHome:
 				plant(t, box, map[string]string{".copilot/settings.json": tc.home})
 			}
 			for file, answer := range map[string]string{"answer.settings": tc.answer, "answer.warnings": tc.warnings,
@@ -420,7 +443,26 @@ func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 				if !strings.Contains(string(args), "--experimental\n") {
 					t.Errorf("copilot was started without --experimental, so it loads no extension:\n%s", args)
 				}
-				checkSettingsAre(t, home, "run.settings", "the run started on", tc.home, tc.home != "" || tc.emptyHome)
+				started := tc.home
+				if tc.aside {
+					started = ""
+				}
+				checkSettingsAre(t, home, "run.settings", "the run started on", started, tc.home != "" || tc.emptyHome)
+				// THE HOME'S OWN AGAIN once the run ends, Copilot's save undone.
+				after, afterErr := os.ReadFile(home + settings)
+				if had := tc.home != "" || tc.emptyHome; had != (afterErr == nil) || string(after) != tc.home {
+					t.Errorf("the home's settings read %q (%v) after the run, want its own %q", after, afterErr, tc.home)
+				}
+				if fi, lerr := os.Lstat(home + settings); tc.homeLinked && (lerr != nil || fi.Mode()&os.ModeSymlink == 0) {
+					t.Errorf("the home's linked settings are no link after the run (%v)", lerr)
+				}
+				stderr := boxFile(t, box, paths.Err())
+				note := "Copilot applies none of " + home + settings + " (its `config --list --json` answers {})"
+				if said := strings.Contains(stderr, "Copilot applies none of"); said != (tc.aside && !tc.quiet) ||
+					said && !strings.Contains(stderr, note) {
+					t.Errorf("the run's stderr says the settings are held aside %v, want %v, as %q:\n%s", said,
+						tc.aside && !tc.quiet, note, stderr)
+				}
 			} else {
 				before, _ := os.ReadFile(home + settings)
 				if _, err = runner.Start(t.Context(), box, req); err == nil {

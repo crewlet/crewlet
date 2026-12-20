@@ -1610,8 +1610,9 @@ func TestCopilotWriteConfigWritesItsHomeAndKeepsTheLogin(t *testing.T) {
 
 // A run with neither notes nor a cap is written no extension, and what an
 // earlier run wrote is the clear's to remove: the instructions, a fresh
-// session's copy, the guard's scratch home, the file saying memory is
-// off and the run's own notes extension, and nothing else of the home's.
+// session's copy, the guard's scratch home, the files saying memory is off
+// and the settings held aside, the run's own notes extension, and nothing
+// else of the home's.
 //
 // Mutation: clear the whole extensions directory, or write the extension for
 // every run, and the case fails.
@@ -1629,7 +1630,7 @@ func TestACopilotRunsArtifactsAreItsHomesOwnFiles(t *testing.T) {
 		paths.CopilotNotesState() + ".tmp", paths.CopilotRunInstructions(),
 		paths.CopilotNoteHelper(), paths.CopilotCheckoutLaunch(), paths.CopilotRepoInstructions(),
 		paths.CopilotAttempt(), paths.CopilotStoreCheck(), paths.CopilotExtensionOff(),
-		paths.CopilotArmed(), paths.CopilotMemoryOff(), paths.CopilotEnding()}) ||
+		paths.CopilotArmed(), paths.CopilotMemoryOff(), paths.CopilotSettingsAside(), paths.CopilotEnding()}) ||
 		!slices.Equal(dirs, []string{paths.CopilotExtension(), paths.CopilotGuardDir()}) {
 		t.Fatalf("artifacts = %v, %v", files, dirs)
 	}

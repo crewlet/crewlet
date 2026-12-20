@@ -18,16 +18,16 @@ import (
 
 // A HOME OR A MACHINE'S POLICY CANNOT SWITCH CREWLET'S OWN SERVER OR NOTES
 // EXTENSION OFF UNSEEN. Copilot CLI ranks nothing of the run's above the home's
-// settings.json switching the extension off or `--yolo` off, or a value there
-// it rejects (which drops the whole file and every extension with it), or
-// the machine's managed policy ([copilotPolicyVerdict]), one it rejects whole
-// keeping it from starting at all ([copilotPolicyShape]); all measured on
-// 1.0.129. So before anything is written, the launch asks the box's Copilot
-// which user settings it loads, reads the policy file, and refuses the run
-// naming the file, the key and the entry ([copilotGuard]), a
-// `disabledMcpServers` entry naming the bridge, the home's or a repository's,
-// among them; a server of the bridge's name in any MCP file the run's
-// `--additional-mcp-config` replaces (measured).
+// settings.json switching the extension off or `--yolo` off, or the machine's
+// managed policy ([copilotPolicyVerdict]), one it rejects whole keeping it
+// from starting at all ([copilotPolicyShape]); all measured on 1.0.129. So
+// before anything is written, the launch asks the box's Copilot which user
+// settings it loads, reads the policy file, and refuses the run naming the
+// file, the key and the entry ([copilotGuard]), a `disabledMcpServers` entry
+// naming the bridge, the home's or a repository's, among them; a server of
+// the bridge's name in any MCP file the run's `--additional-mcp-config`
+// replaces (measured). A home settings.json Copilot applies none of, one it
+// rejects included, is held aside for the run ([copilotSettingsAside]).
 
 // copilotPolicyFile is where Copilot reads a Linux machine's managed policy;
 // no variable names another, COPILOT_TEST_MANAGED_SETTINGS_FILE_PATH included
@@ -69,56 +69,87 @@ const copilotGuardMark = "crewlet-guard: "
 var copilotRuleFamilies = []string{"Bash", "Shell", "PowerShell", "Read", "Edit", "Write", "Domain", "Mcp",
 	"CustomTool"}
 
+// copilotGuarded is what a passed guard hands the launch ([copilotGuard]).
+type copilotGuarded struct {
+	// off is what switches the extension off for a run that needs it for its
+	// checkouts alone, which never refuses the run ([copilotExtensionOff]).
+	off []string
+	// memoryOff is the settings file that turns Copilot Memory off, so the run
+	// starts without --enable-memory; "" where none does.
+	memoryOff string
+	// aside holds the home's settings.json aside for the run: Copilot answers
+	// `{}` for it, so it applies none of it ([copilotSettingsAside]).
+	aside bool
+	// asideNote is what the run says of that, "" where the file held nothing.
+	asideNote string
+}
+
 // copilotGuard refuses req's run where something the run cannot undo switches
 // off its own servers ([crewletServers]) or, for a run with notes or a cap,
 // its notes extension. The box's Copilot is asked about a copy of the home's
-// settings.json in a home of its own: the run starts on that file as it is
-// ([Copilot.WriteConfig]), so the verdict is on the settings the run starts
-// with. A box with no copilot is the script's to refuse; its policy file is still read. off is what switches the
-// extension off for a run that needs it for its checkouts alone, which never
-// refuses the run (copilotExtensionOff); nil for a run with neither servers
-// nor notes. A policy Copilot rejects whole refuses every run, one with
-// neither included ([copilotPolicyShape]). memoryOff is the settings file
-// that turns Copilot Memory off for the run, which then starts without
-// --enable-memory, asked of every run.
+// settings.json in a home of its own, so the verdict is on the settings the
+// run starts with. A box with no copilot is the script's to refuse; its policy
+// file is still read. A policy Copilot rejects whole refuses every run, one
+// with neither servers nor notes included ([copilotPolicyShape]).
 func copilotGuard(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, paths Paths,
-	policy copilotPolicy) (off []string, memoryOff string, err error) {
+	policy copilotPolicy) (copilotGuarded, error) {
 	servers := crewletServers(req.MCPServers)
 	notes := req.Steer.Set() || req.Limits.MaxTurns > 0
 	prologue, err := copilotAskPrologue(ctx, req, paths)
 	if err != nil {
-		return nil, "", err
+		return copilotGuarded{}, err
 	}
 	sections, err := copilotAsk(ctx, box, paths, prologue+copilotGuardCommand(paths, policy.path()),
 		"what it reads of "+paths.CopilotSettings()+" and the repository's settings")
 	if err != nil {
-		return nil, "", err
+		return copilotGuarded{}, err
 	}
 	managed, refused := copilotPolicyShape(sections["policy"], policy)
 	if refused != "" {
-		return nil, "", fmt.Errorf("executor: Copilot would not start on this box: %s. Fix that file, or run on a "+
-			"box without it", refused)
+		return copilotGuarded{}, fmt.Errorf("executor: Copilot would not start on this box: %s. Fix that file, or "+
+			"run on a box without it", refused)
 	}
 	read, err := copilotReadAnswers(sections, paths)
 	if err != nil {
-		return nil, "", err
+		return copilotGuarded{}, err
 	}
-	memoryOff = copilotMemoryOff(read, paths)
+	guarded := copilotGuarded{memoryOff: copilotMemoryOff(read, paths)}
+	guarded.aside, guarded.asideNote = copilotSettingsAside(strings.TrimSpace(sections["file"]), read, paths)
 	if len(servers) == 0 && !notes {
-		return nil, memoryOff, nil
+		return guarded, nil
 	}
 	said := copilotGuardVerdict(read, req, paths, policy.path(), managed, servers, notes)
 	if !notes {
 		// THE EXTENSION'S OWN SWITCHES are the lines a run that needs it adds.
 		all := copilotGuardVerdict(read, req, paths, policy.path(), managed, servers, true)
-		off = slices.DeleteFunc(all, func(l string) bool { return slices.Contains(said, l) })
+		guarded.off = slices.DeleteFunc(all, func(l string) bool { return slices.Contains(said, l) })
 	}
 	if len(said) == 0 {
-		return off, memoryOff, nil
+		return guarded, nil
 	}
-	return nil, "", fmt.Errorf("executor: Copilot would start without what the run's tools or notes rest on, and no "+
-		"setting of the run's undoes it: %s. Change those entries, or run on a box without them",
+	return copilotGuarded{}, fmt.Errorf("executor: Copilot would start without what the run's tools or notes rest "+
+		"on, and no setting of the run's undoes it: %s. Change those entries, or run on a box without them",
 		strings.Join(said, "; "))
+}
+
+// copilotSettingsAside is whether the run holds the home's settings.json
+// aside, and what it says of it, from the file's kind (the guard's "file"
+// section) and Copilot's answer for it. Copilot answers `{}` for a file it
+// rejects, a value under any key dropping the whole file and every extension
+// with it even under `--experimental`, and for one holding nothing it applies
+// (measured on 1.0.129); either way it applies none of it, so the run starts
+// without it, as the person's own session applies none of it, and the notes
+// extension loads. No warning Copilot prints decides it. A blank file (empty
+// or `{}`) is held aside as well, saying nothing.
+func copilotSettingsAside(file string, read copilotRead, paths Paths) (bool, string) {
+	if file == "none" || file == "" || read.applied {
+		return false, ""
+	}
+	if file == "blank" {
+		return true, ""
+	}
+	return true, fmt.Sprintf("Copilot applies none of %s (its `config --list --json` answers {}), as in the "+
+		"person's own session, so the run starts with it held aside and puts it back as it ends", paths.CopilotSettings())
 }
 
 // copilotAskPrologue is the shell every ask of the guard's starts with, in the
@@ -126,7 +157,7 @@ func copilotGuard(ctx context.Context, box sandbox.Sandbox, req sandbox.RunReque
 // as the run's wrapper finds its copilot, then the launch's own switches
 // ([harnessSwitches]: its unsets, then its pins, the updater off among them).
 // Its ask prints Copilot's `config --list --json`, given arguments and all, for
-// the home "$gh", its stderr (Copilot's warnings) in "$ge", and ends the shell
+// the home "$gh", its stderr in "$ge", which no verdict reads, and ends the shell
 // naming the status and what Copilot said where it fails.
 func copilotAskPrologue(ctx context.Context, req sandbox.RunRequest, paths Paths) (string, error) {
 	switches, err := harnessSwitches(Copilot{}.Output(paths), Copilot{}.Pins(ctx, req, paths))
@@ -180,11 +211,11 @@ func copilotGuardCommand(paths Paths, policy string) string {
 	line(`rm -rf "$gd"; mkdir -p "$gh" || exit 1`)
 	line(`if command -v copilot > /dev/null 2>&1; then`)
 	// THROUGH A LINK as the run reads it; none where it leads nowhere.
-	line(`  if [ -e %[1]s ]; then cp -- %[1]s "$gh/settings.json" || exit 1; fi`, q(paths.CopilotSettings()))
+	line(`  f=none; if [ -e %[1]s ]; then cp -- %[1]s "$gh/settings.json" || exit 1`, q(paths.CopilotSettings()))
+	line(`    case $(tr -d ' \t\r\n' < "$gh/settings.json") in ''|'{}') f=blank;; *) f=content;; esac; fi`)
+	line(`  echo %s; echo "$f"`, q(copilotGuardMark+"file"))
 	line(`  echo %s`, q(copilotGuardMark+"settings"))
 	line(`  ask`)
-	line(`  echo %s`, q(copilotGuardMark+"warnings"))
-	line(`  cat -- "$ge"`)
 	// A REPOSITORY'S TIERS ONLY UNDER A `.git` (measured on 1.0.129: a
 	// worktree's file, a directory with git off PATH; one naming no repository
 	// holds none, and asking costs a start); the workspace a run starts in has
@@ -207,9 +238,9 @@ func copilotGuardCommand(paths Paths, policy string) string {
 	return b.String()
 }
 
-// copilotGuardSections is the guard's answer by section: "settings",
-// "warnings", "repo", "local" and "policy", each present only where the
-// answer holds its mark.
+// copilotGuardSections is the guard's answer by section: "file" (the home's
+// settings.json none, blank or content), "settings", "repo", "local" and
+// "policy", each present only where the answer holds its mark.
 func copilotGuardSections(out string) map[string]string {
 	sections := map[string]string{}
 	name := ""
@@ -222,7 +253,7 @@ func copilotGuardSections(out string) map[string]string {
 	}
 	for l := range strings.Lines(out) {
 		if mark, ok := strings.CutPrefix(strings.TrimSuffix(l, "\n"), copilotGuardMark); ok &&
-			slices.Contains([]string{"settings", "warnings", "repo", "local", "policy"}, mark) && name != "policy" {
+			slices.Contains([]string{"file", "settings", "repo", "local", "policy"}, mark) && name != "policy" {
 			flush()
 			name = mark
 			continue
@@ -237,7 +268,7 @@ func copilotGuardSections(out string) map[string]string {
 // the settings the run starts with ([copilotReadAnswers]), each value as
 // Copilot prints it, nil where unset.
 type copilotRead struct {
-	rejected                      string // Copilot's warning that it ignores the user settings whole
+	applied                       bool // Copilot answered some key for the user settings
 	enabled, mode, bypass, memory json.RawMessage
 	disabledExtensions            []string
 	disabledServers               map[string][]string // by the file that lists them
@@ -246,8 +277,8 @@ type copilotRead struct {
 // copilotReadAnswers reads sections' `config --list --json` answers by exact
 // key at every level: Copilot has already applied what it does to the file
 // (a key in another case it folds, the last of a key's spellings winning, a
-// value it rejects dropping the whole file to `{}`, which only its warning
-// tells from an empty file) and prints each value typed, where `config --list`
+// value it rejects dropping the whole file to `{}`, as for one holding nothing
+// it applies) and prints each value typed, where `config --list`
 // prints the string "false" as the boolean's line (measured on 1.0.129).
 // Extensions are printed resolved, `enabled` and `mode` both. An answer of
 // another shape than Copilot prints refuses the run.
@@ -271,14 +302,7 @@ func copilotReadAnswers(sections map[string]string, paths Paths) (copilotRead, e
 		if tier.section != "settings" {
 			continue
 		}
-		read.memory = top["memory"]
-		// ITS ONE WARNING beside the JSON: a file it rejects answers `{}`, as
-		// an empty one does (measured on 1.0.129).
-		for l := range strings.Lines(sections["warnings"]) {
-			if strings.HasPrefix(l, "Warning: Ignoring values from settings.json") {
-				read.rejected = strings.TrimSpace(l)
-			}
-		}
+		read.applied, read.memory = len(top) > 0, top["memory"]
 		extensions, err := copilotAnswerObject(tier.file, "extensions", top["extensions"])
 		if err != nil {
 			return copilotRead{}, err
@@ -353,11 +377,6 @@ func copilotGuardVerdict(read copilotRead, req sandbox.RunRequest, paths Paths, 
 	settings := paths.CopilotSettings()
 	extension := "user:" + path.Base(paths.CopilotExtension())
 	var said []string
-	if notes && read.rejected != "" {
-		said = append(said, fmt.Sprintf("%s holds a value Copilot rejects, so it ignores every setting there and "+
-			"loads no extension, the run's notes extension among them, even under the run's --experimental; it "+
-			"says %q", settings, read.rejected))
-	}
 	if notes && (string(read.enabled) == "false" || string(read.mode) == `"disabled"`) {
 		said = append(said, fmt.Sprintf(`%s turns extensions off (extensions.enabled false, or a legacy `+
 			"extensions.mode of disabled or load_only), which loads no extension, the run's notes extension among "+

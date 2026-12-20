@@ -119,6 +119,11 @@ func (p Paths) CopilotExtensionOff() string { return p.WorkDir() + "/copilot-ext
 // run without --enable-memory. Its text names the file and the key.
 func (p Paths) CopilotMemoryOff() string { return p.WorkDir() + "/copilot-memory-off" }
 
+// CopilotSettingsAside is the file a launch writes where it holds the home's
+// settings.json aside, Copilot applying none of it ([copilotSettingsAside]):
+// the script says its text on the run's error stream.
+func (p Paths) CopilotSettingsAside() string { return p.WorkDir() + "/copilot-settings-aside" }
+
 // CopilotArmed is the mark the run's extension writes as its session starts,
 // removed before every attempt: its absence says the extension never ran
 // ([copilotAttempts]).

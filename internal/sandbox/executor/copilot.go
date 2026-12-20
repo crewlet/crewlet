@@ -235,6 +235,8 @@ func copilotScript(req sandbox.RunRequest, session Session, paths Paths, configP
 	// Not where the person's settings turn it off ([copilotMemoryOff]), which
 	// the flag would outrank. GitHub keeps it, so nothing is carried.
 	line(`[ -e %s ] || set -- "$@" --enable-memory`, q(paths.CopilotMemoryOff()))
+	// THE HOME'S SETTINGS HELD ASIDE, said on the run's error stream.
+	line(`[ ! -s %[1]s ] || cat %[1]s >&2`, q(paths.CopilotSettingsAside()))
 	b.WriteString(copilotSessionGate(session, paths, req.FreshWiring != nil && configPath != ""))
 	line(`printf 'id %%s\ncontinued %%s\nwhy %%s\nrelease %%s\n' "$s" "$k" "$w" "$v" > %s`,
 		q(paths.SessionRecord()))
@@ -743,7 +745,7 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 		return "", helperErr
 	}
 	// THE GUARD BEFORE ANY WRITE: a refused run leaves the home as it found it.
-	off, memoryOff, err := copilotGuard(ctx, box, req, paths, c.policy)
+	guarded, err := copilotGuard(ctx, box, req, paths, c.policy)
 	if err != nil {
 		return "", err
 	}
@@ -758,8 +760,8 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 	if err != nil {
 		return "", err
 	}
-	if memoryOff != "" {
-		why := memoryOff + " sets memory to false, so the run starts without --enable-memory\n"
+	if guarded.memoryOff != "" {
+		why := guarded.memoryOff + " sets memory to false, so the run starts without --enable-memory\n"
 		if err = box.WriteFile(ctx, paths.CopilotMemoryOff(), []byte(why)); err != nil {
 			return "", fmt.Errorf("executor: writing that the person's settings turn Copilot Memory off: %w", err)
 		}
@@ -768,7 +770,7 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 	// that needs it for nothing else, the run goes on and says so
 	// ([copilotExtensionOff]).
 	handing := helperErr == nil
-	extended := handing && len(off) == 0
+	extended := handing && len(guarded.off) == 0
 	// THE TRUST STAYS: Copilot writes config.json itself as it runs, so a copy
 	// put back would undo its writes, and the folder is the box's own.
 	if trusts {
@@ -781,6 +783,18 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 	// on 1.0.129).
 	if err = holdHome(ctx, box, paths.CopilotSettings(), paths.CopilotHeldSettings()); err != nil {
 		return "", err
+	}
+	// ASIDE WHERE COPILOT APPLIES NONE OF IT ([copilotSettingsAside]): emptied
+	// through a link where it is one, which the put-back above restores.
+	if guarded.aside {
+		if err = writeHome(ctx, box, paths, paths.CopilotSettings(), nil); err != nil {
+			return "", fmt.Errorf("executor: holding Copilot's settings %s aside: %w", paths.CopilotSettings(), err)
+		}
+	}
+	if guarded.asideNote != "" {
+		if err = box.WriteFile(ctx, paths.CopilotSettingsAside(), []byte(guarded.asideNote+"\n")); err != nil {
+			return "", fmt.Errorf("executor: writing that Copilot's settings are held aside: %w", err)
+		}
 	}
 	system := req.System
 	if req.Steer.Set() {
@@ -810,7 +824,7 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 		return "", fmt.Errorf("executor: writing what hands the run's repositories their instructions: %w", err)
 	}
 	if handing && !extended {
-		if err = box.WriteFile(ctx, paths.CopilotExtensionOff(), []byte(copilotExtensionOff(off))); err != nil {
+		if err = box.WriteFile(ctx, paths.CopilotExtensionOff(), []byte(copilotExtensionOff(guarded.off))); err != nil {
 			return "", fmt.Errorf("executor: writing why the run's extension hands no checkout: %w", err)
 		}
 	}
@@ -923,7 +937,7 @@ func (Copilot) artifactFiles(p Paths) []string {
 	return []string{p.CopilotExtensionFresh(), p.CopilotNotesState(), p.CopilotNotesState() + ".tmp",
 		p.CopilotRunInstructions(), p.CopilotNoteHelper(), p.CopilotCheckoutLaunch(),
 		p.CopilotRepoInstructions(), p.CopilotAttempt(), p.CopilotStoreCheck(), p.CopilotExtensionOff(), p.CopilotArmed(),
-		p.CopilotMemoryOff(), p.CopilotEnding()}
+		p.CopilotMemoryOff(), p.CopilotSettingsAside(), p.CopilotEnding()}
 }
 
 // copilotEndHarness is the script's `endharness` ([endHarness]) with the
