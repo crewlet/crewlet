@@ -554,6 +554,19 @@ Eleven runners ship behind the `sandbox.Runner` interface, one per harness that 
 
 The box is a run's sandbox, and every run is fully permissioned in it, so a harness's own OS sandbox is no person's deny the run must keep: no runner is refused for setting it aside. Two runners do: Codex runs under `sandbox_mode = "danger-full-access"` (its posture's `-c` override, [Codex](#codex)), whatever the home's `config.toml` sets; and Muse Code under `--yolo`, which turns its OS sandbox off and with it any profile the home's `~/.config/muse/settings.json` names as `permissions.default_profile` ([Muse Code](#muse-code)). The other runners name nothing of their harness's sandbox (Claude Code's `sandbox` settings), which stays as the box's settings leave it. A person's deny and approval rules are another matter: each runner keeps them or refuses the run, as its section says. In the `direct` cell nothing takes the harness sandbox's place: the run has the engine user's reach on the host, which is `direct`'s bargain ([Where a run happens](#where-a-run-happens)), so an operator who wants that limit runs it in `container`.
 
+### What a killed run left in a box's home
+
+A run that changes a file of the box home's (its settings, its instruction file, its skills directory) keeps a record beside it under `<home>/.crewlet`, the home's own copy or the names of what it added, and takes its change out at its end. A run killed first leaves that to the next run's start in the box, whichever harness it drives, which mends the home from the record before anything else.
+
+**A record the run left lost never fails that start.** The run is the box's own user and may leave a directory, a link or a fifo where its record or the home's file is kept. Such a record is never read: the start removes it, writes the held copy in place of a live file that is no longer a file, mends by name what it can still name (Muse Code's servers, from the server files its record was written from), and otherwise leaves the earlier run's change in place. It then opens the run's transcript with one note for each harness and kind it left (`sandbox.HomeLeft`), naming the file to check. A kept box's sessions, forgotten with no launch to carry the note, log it as `executor_clear_left_home`. Any other failure to put a home file back (a full disk, a directory the box user cannot write) still refuses the launch, so the earlier run's settings never sit beside a new run unsaid. The token an earlier run's servers carry is dead once its job has ended: the bridge answers only a live run.
+
+| Kind | What may remain | Harnesses |
+|---|---|---|
+| `servers` | MCP servers an earlier run added to the home's settings | Muse Code, Kimi Code, Grok Build |
+| `settings` | the earlier run's settings in place of the home's own | Codex, Copilot, Muse Code, Kimi Code, Grok Build |
+| `instructions` | the earlier run's checkouts' instructions in the home's instruction file | each runner that writes them into the home's file |
+| `skills` | copies of a checkout's skills in the home's skills directory | each runner that copies them there |
+
 ### What a harness is told
 
 A run is handed two texts, kept apart from the launch all the way to the harness:

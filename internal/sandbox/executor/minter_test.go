@@ -184,7 +184,7 @@ func TestAReusedBoxKeepsNoSessionReport(t *testing.T) {
 	t.Parallel()
 	runner := executor.New(executor.Minter{})
 	b := box(t, runner)
-	if err := runner.ClearArtifacts(t.Context(), b); err != nil {
+	if _, err := runner.ClearArtifacts(t.Context(), b); err != nil {
 		t.Fatalf("ClearArtifacts: %v", err)
 	}
 	p := paths(b)

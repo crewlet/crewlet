@@ -732,7 +732,7 @@ func TestTheClearBeforeEveryRunRemovesEveryPacksStagingDirectory(t *testing.T) {
 				t.Fatalf("the box holds %d packs' staging directories before the clear, want the %d the case left: %s",
 					len(got), len(cut), strings.Join(got, ", "))
 			}
-			if clearErr := executor.NewClaudeCode().ClearArtifacts(t.Context(), b); clearErr != nil {
+			if _, clearErr := executor.NewClaudeCode().ClearArtifacts(t.Context(), b); clearErr != nil {
 				t.Fatalf("ClearArtifacts: %v", clearErr)
 			}
 			if left := packStagingLeft(t, b); len(left) > 0 {

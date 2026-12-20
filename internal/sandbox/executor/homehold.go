@@ -57,25 +57,72 @@ func holdHome(ctx context.Context, box sandbox.Sandbox, live, held string) error
 // stopped, by its script's end or the next run's clear ([homeKeeper]): the
 // held copy written over the run's, through a link as the home keeps it, the
 // held link moved back over it ([heldLink]), or the run's removed where the
-// home had none, a copy cut short while it was held ([heldPart]) removed
-// first. One command group, so its status is the put-back's wherever it is
-// chained. Nothing where none is held, so it runs any number of times;
-// what will not go back, the run's file that will not go included, says which
-// file on the error stream and fails, leaving it held (the none marker too)
-// for the next try.
-func putBackHome(live, held string) string { return putBackHomeAt(shellword.Quote(live), held) }
+// home had none, a cut-short copy ([heldPart]) removed first. One command
+// group, so its status is the put-back's wherever it is chained; nothing
+// where none is held. What will not go back says which file on the error
+// stream and fails, leaving it held for the next try. A RECORD A RUN LEFT
+// LOST ([lostFile]) is never read ([homeLost]), what is held being kind; a
+// directory or fifo at the live path is removed, the held copy written there.
+func putBackHome(live, held string, kind sandbox.HomeLeftKind) string {
+	return putBackHomeAt(shellword.Quote(live), held, kind)
+}
 
 // putBackHomeAt is [putBackHome] for the live file the shell word live names,
 // which may be a variable's expansion.
-func putBackHomeAt(live, held string) string {
+func putBackHomeAt(live, held string, kind sandbox.HomeLeftKind) string {
 	q := shellword.Quote
-	h, none, l, link, part := q(held), q(held+heldNone), live, q(held+heldLink), q(held+heldPart)
-	return fmt.Sprintf(`{ rm -f %[5]s; if [ -L %[4]s ]; then { rm -f %[3]s && mv -f %[4]s %[3]s; } 2> /dev/null || `+
-		`{ echo "crewlet: "%[3]s" was not put back from "%[4]s >&2; false; }; `+
-		`elif [ -e %[2]s ]; then { { rm -f %[3]s; } 2> /dev/null && rm -f %[2]s; } || `+
-		`{ echo "crewlet: "%[3]s" was not put back" >&2; false; }; elif [ -e %[1]s ]; then `+
-		`{ { cat %[1]s > %[3]s; } 2> /dev/null && rm -f %[1]s; } || `+
-		`{ echo "crewlet: "%[3]s" was not put back from "%[1]s >&2; false; }; fi; }`, h, none, l, link, part)
+	// Each path once, in the box's own variables: a run's script holds several
+	// put-backs within the one argument Linux takes (MAX_ARG_STRLEN).
+	h, none, l, link, part := `"$crh"`, `"$crn"`, `"$crl"`, `"$crk"`, `"$crp"`
+	// The longer tokens first: a replacer tries its pairs in order.
+	return strings.NewReplacer(
+		"PARTGONE", removeAny(part), "LIVEFILE", liveFileOnly(l), "SAYLOST", homeLost(h+" "+none+" "+link, kind, l),
+		"NONELOST", lostFile(none), "HELDLOST", lostFile(h),
+		"HELD", q(held), "NONE", q(held+heldNone), "LIVE", live, "LINK", q(held+heldLink), "PART", q(held+heldPart),
+	).Replace(`{ crh=HELD crn=NONE crl=LIVE crk=LINK crp=PART crhl=; PARTGONE; ` +
+		`if [ -L "$crk" ]; then { LIVEFILE && rm -f "$crl" && mv -f "$crk" "$crl"; } 2> /dev/null || ` +
+		`{ echo "crewlet: $crl was not put back from $crk" >&2; false; }; ` +
+		`elif [ -e "$crk" ] || NONELOST; then crhl=1; ` +
+		`elif [ -e "$crn" ]; then { LIVEFILE && { rm -f "$crl"; } 2> /dev/null && rm -f "$crn"; } || ` +
+		`{ echo "crewlet: $crl was not put back" >&2; false; }; elif HELDLOST; then crhl=1; elif [ -e "$crh" ]; then ` +
+		`{ { LIVEFILE && cat "$crh" > "$crl"; } 2> /dev/null && rm -f "$crh"; } || ` +
+		`{ echo "crewlet: $crl was not put back from $crh" >&2; false; }; fi && { [ -z "$crhl" ] || SAYLOST; }; }`)
+}
+
+// homeLeftMark begins the line a put-back under the clear prints for what of
+// a harness's home a lost record leaves ([homeLost]), the kind after it.
+const homeLeftMark = "crewlet-home-left:"
+
+// homeLost is the shell for a record of the run's a put-back found lost
+// ([lostFile]), of the home file at the shell word live, kind being what of
+// the home it held. Under the clear (`chl` set, [Runner.ClearArtifacts]) it
+// prints kind's line ([homeLeftMark]) and removes the records (words, shell
+// words); in a run's own script it leaves them for that clear, failing with
+// words on the error stream, so the clear says it.
+func homeLost(words string, kind sandbox.HomeLeftKind, live string) string {
+	return fmt.Sprintf(`if [ -n "${chl-}" ]; then echo %s; for crf in %s; do %s; done; else echo "crewlet: "%s" was `+
+		`not put back: what held it is no file" >&2; false; fi`, homeLeftMark+string(kind), words, removeAny(`"$crf"`), live)
+}
+
+// lostFile is the shell test for a record at the shell word at that is no
+// regular file a run's script wrote: a link, a directory, a fifo.
+func lostFile(at string) string {
+	return `{ [ -L ` + at + ` ] || { [ -e ` + at + ` ] && [ ! -f ` + at + ` ]; }; }`
+}
+
+// liveFileOnly is the shell removing what a run left at the home file the
+// shell word live names that is no file a put-back can write (a directory, a
+// fifo, a link to either), so the home's own is written in its place; a link
+// to a file stays, being how a home may keep it ([putBackHome]).
+func liveFileOnly(live string) string {
+	return `{ if [ -e ` + live + ` ] && [ ! -f ` + live + ` ]; then ` + removeAny(live) + `; fi; }`
+}
+
+// removeAny is the shell removing whatever stands at the shell word at, a
+// link and never its target, a directory whole once it is opened (the run's
+// files being the box user's).
+func removeAny(at string) string {
+	return `{ [ -L ` + at + ` ] || [ ! -d ` + at + ` ] || chmod -R u+rwx -- ` + at + ` 2> /dev/null; rm -rf -- ` + at + `; }`
 }
 
 // everyStep is the shell running each of steps whatever came of the ones

@@ -380,9 +380,14 @@ func (h checkoutHome) compose() string {
 // before it ran.
 func (h checkoutHome) restore() string {
 	q := shellword.Quote
-	ended := fmt.Sprintf(`[ ! -d %[1]s ] || flock -w %[2]d %[1]s/lock touch %[1]s/ended 2> /dev/null || : > %[1]s/ended`,
+	// A state a run left closed is opened, and a lock it left no file (a fifo
+	// would hold flock's open) is never taken; an ended it left a directory
+	// still says the run ended.
+	ended := fmt.Sprintf(`[ ! -d %[1]s ] || [ -L %[1]s ] || { chmod u+rwx -- %[1]s 2> /dev/null; `+
+		`{ [ ! -e %[1]s/lock ] || { [ -f %[1]s/lock ] && [ ! -L %[1]s/lock ]; }; } && `+
+		`flock -w %[2]d %[1]s/lock touch %[1]s/ended 2> /dev/null || : > %[1]s/ended || [ -e %[1]s/ended ]; }`,
 		q(h.state), checkoutEndedWait)
-	return everyStep(ended, h.putBack(), h.removeCopies(), "rm -rf "+q(h.staging()),
+	return everyStep(ended, h.putBack(), h.removeCopies(), removeAny(q(h.staging())),
 		h.removeSiblingStaging())
 }
 
@@ -392,10 +397,11 @@ func (h checkoutHome) restore() string {
 func (h checkoutHome) removeCopies() string {
 	q := shellword.Quote
 	if h.skills == "" { // a home its harness's roots load their skills in place of: nothing is copied
-		return "rm -f " + q(h.copied)
+		return removeAny(q(h.copied))
 	}
-	return fmt.Sprintf(`{ if [ -f %[1]s ]; then while IFS= read -r rl; do case "$rl" in ""|*/*|.|..) ;; *) rm -rf %[2]s/"$rl";; `+
-		`esac; done < %[1]s; fi && rm -f %[1]s; }`, q(h.copied), q(h.skills))
+	return fmt.Sprintf(`{ if %[3]s; then %[4]s; else { if [ -f %[1]s ]; then while IFS= read -r rl; do case "$rl" in ""|*/*|.|..) ;; *) rm -rf %[2]s/"$rl";; `+
+		`esac; done < %[1]s; fi && rm -f %[1]s; }; fi; }`, q(h.copied), q(h.skills), lostFile(q(h.copied)),
+		homeLost(q(h.copied), sandbox.HomeLeftSkills, q(h.skills)))
 }
 
 // checkoutEndedWait is the most seconds restore waits for a firing to let go
@@ -409,7 +415,7 @@ const checkoutEndedWait = codexNestedTimeout
 // run, so the next run's script, ended before its gate remakes the state,
 // prints no line of another run's as its own.
 func (h checkoutHome) dropSkipped() string {
-	return "rm -f " + shellword.Quote(h.state+"/skipped")
+	return removeAny(shellword.Quote(h.state + "/skipped"))
 }
 
 // saySkipped is the shell printing what the run's nested hook left out
@@ -419,7 +425,8 @@ func (h checkoutHome) dropSkipped() string {
 // run's output (measured: Codex 0.171.0, and 0.172.0, keep it nowhere; Claude
 // Code 2.1.330 only in its session transcript).
 func (h checkoutHome) saySkipped() string {
-	return fmt.Sprintf(`if [ -s %[1]s ]; then cat %[1]s >&2; rm -f %[1]s; fi`, shellword.Quote(h.skipped()))
+	return fmt.Sprintf(`if [ -f %[1]s ] && [ ! -L %[1]s ] && [ -s %[1]s ]; then cat %[1]s >&2; rm -f %[1]s; fi`,
+		shellword.Quote(h.skipped()))
 }
 
 // skipped is the run's skip log (internal/notehelper's skippedLog), which
@@ -436,11 +443,15 @@ func (h checkoutHome) putBack() string {
 	}
 	if len(h.agents) == 1 {
 		live := shellword.Quote(h.agents[0])
-		return "{ " + putBackHomeAt(live, h.held) + " && " + h.removeMade(live) + "; }"
+		return "{ " + putBackHomeAt(live, h.held, sandbox.HomeLeftInstructions) + " && " + h.removeMade(live) + "; }"
 	}
-	at := shellword.Quote(h.held + heldLive)
-	return fmt.Sprintf(`{ if [ -f %[1]s ]; then rhl=$(cat %[1]s) && %[2]s && %[3]s && rm -f %[1]s; fi; }`, at,
-		putBackHomeAt(`"$rhl"`, h.held), h.removeMade(`"$rhl"`))
+	q := shellword.Quote
+	at := q(h.held + heldLive)
+	// WHICH CANDIDATE WAS HELD, LOST, leaves the held copy nowhere to go.
+	lost := homeLost(strings.Join([]string{at, q(h.held), q(h.held + heldNone), q(h.held + heldLink)}, " "),
+		sandbox.HomeLeftInstructions, at)
+	return fmt.Sprintf(`{ if %[4]s; then %[5]s; elif [ -f %[1]s ]; then rhl=$(cat %[1]s) && %[2]s && %[3]s && rm -f %[1]s; fi; }`, at,
+		putBackHomeAt(`"$rhl"`, h.held, sandbox.HomeLeftInstructions), h.removeMade(`"$rhl"`), lostFile(at), lost)
 }
 
 // removeMade is the shell removing, once the home file at the shell word live
@@ -449,6 +460,7 @@ func (h checkoutHome) putBack() string {
 // record naming no directory above live, is left alone.
 func (h checkoutHome) removeMade(live string) string {
 	m := shellword.Quote(h.held + heldMade)
-	return fmt.Sprintf(`if [ -f %[1]s ]; then rmt=$(cat %[1]s) && rmd=$(dirname %[2]s) && case $rmd in "$rmt"|"$rmt"/*) `+
-		`while rmdir "$rmd" 2> /dev/null && [ "$rmd" != "$rmt" ]; do rmd=$(dirname "$rmd"); done;; esac; rm -f %[1]s; fi`, m, live)
+	return fmt.Sprintf(`if %[3]s; then %[4]s; elif [ -f %[1]s ]; then rmt=$(cat %[1]s) && rmd=$(dirname %[2]s) && case $rmd in "$rmt"|"$rmt"/*) `+
+		`while rmdir "$rmd" 2> /dev/null && [ "$rmd" != "$rmt" ]; do rmd=$(dirname "$rmd"); done;; esac; rm -f %[1]s; fi`, m, live,
+		lostFile(m), removeAny(m))
 }

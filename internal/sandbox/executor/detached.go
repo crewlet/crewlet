@@ -615,7 +615,7 @@ func (r *Runner) Install(ctx context.Context, box sandbox.Sandbox) error {
 // nothing stale survives, and every file a run starts with is new to its box
 // (across a VM mount a host-replaced file reads as missing for ~1 s). Never
 // the session store a run continues, nor its [Paths.SessionDigests].
-func (r *Runner) ClearArtifacts(ctx context.Context, box sandbox.Sandbox) error {
+func (r *Runner) ClearArtifacts(ctx context.Context, box sandbox.Sandbox) ([]sandbox.HomeLeft, error) {
 	p := PathsFor(box)
 	out := r.harness.Output(p)
 	files := []string{p.Done(), p.ExitCode(), p.MemoryBefore(), p.MemoryAfter(), p.Result(), p.Findings(), p.Brief(), p.FreshBrief(), p.RefusedBrief(), p.System(),
@@ -644,24 +644,28 @@ func (r *Runner) ClearArtifacts(ctx context.Context, box sandbox.Sandbox) error 
 	work := shellword.Quote(p.WorkDir())
 	if _, err := box.Exec(ctx, "if [ -d "+work+" ] && [ ! -L "+work+" ]; then chmod u+rwx -- "+work+
 		" 2>/dev/null; fi\n"+holdStops(p), sandbox.ExecOptions{}); err != nil {
-		return fmt.Errorf("executor: opening the work directory and ending a prior run's holds: %w", err)
+		return nil, fmt.Errorf("executor: opening the work directory and ending a prior run's holds: %w", err)
 	}
+	var left []sandbox.HomeLeft
 	// EVERY HARNESS'S, not this run's alone: the box may last have run another.
 	// A home file a killed run left holding its settings, the bridge's token
 	// among them, is put back first ([homeMender], [homeKeeper]).
 	for _, h := range Registered() {
 		if m, ok := h.(homeMender); ok {
-			if err := m.mendHome(ctx, box, p); err != nil {
-				return fmt.Errorf("executor: taking a killed %s run's entries out of the box home: %w", h.Name(), err)
+			mended, err := m.mendHome(ctx, box, p)
+			if err != nil {
+				return nil, fmt.Errorf("executor: taking a killed %s run's entries out of the box home: %w", h.Name(), err)
 			}
+			left = append(left, mended...)
 		}
 		if k, ok := h.(homeKeeper); ok {
 			// A PUT-BACK THAT FAILS FAILS THE CLEAR: the home file would keep the
 			// killed run's settings, its bridge token among them, for this run.
-			if err := execOK(ctx, box, k.homeRestore(p), "putting back the box home's own files a killed "+
-				h.Name()+" run held"); err != nil {
-				return err
+			kept, err := homeRestored(ctx, box, h.Name(), k.homeRestore(p))
+			if err != nil {
+				return nil, err
 			}
+			left = append(left, kept...)
 		}
 		if a, ok := h.(artifactHolder); ok {
 			files = append(files, a.artifactFiles(p)...)
@@ -686,9 +690,9 @@ func (r *Runner) ClearArtifacts(ctx context.Context, box sandbox.Sandbox) error 
 		"; rm -rf " + work + "/" + saveFiles + "; rm -rf " + work + "/" + packStagingFiles +
 		"; rm -f " + work + "/" + holdEndedTemps
 	if _, err := box.Exec(ctx, cmd, sandbox.ExecOptions{}); err != nil {
-		return fmt.Errorf("executor: clearing the prior run's artefacts: %w", err)
+		return nil, fmt.Errorf("executor: clearing the prior run's artefacts: %w", err)
 	}
-	return nil
+	return left, nil
 }
 
 // ForgetSessions readies a box to be kept after its turn for its
@@ -699,8 +703,14 @@ func (r *Runner) ClearArtifacts(ctx context.Context, box sandbox.Sandbox) error 
 // the box holds no record of a session of its own; and the capture, an
 // archive no credential scan reads into, goes with the rest.
 func (r *Runner) ForgetSessions(ctx context.Context, box sandbox.Sandbox) error {
-	if err := r.ClearArtifacts(ctx, box); err != nil {
+	left, err := r.ClearArtifacts(ctx, box)
+	if err != nil {
 		return err
+	}
+	// NO LAUNCH OF ITS OWN to say it in: logged, with the box.
+	for _, h := range left {
+		log.WarnContext(ctx, "executor_clear_left_home", "harness", h.Harness, "what", h.What,
+			"sandbox_id", box.ID())
 	}
 	p := PathsFor(box)
 	res, err := box.Exec(ctx, clearLaunchFiles(p.WorkDir(), p.SessionDigests()), sandbox.ExecOptions{})
@@ -806,7 +816,8 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	// The artefacts are cleared unconditionally rather than only on a reuse
 	// path: the runner cannot tell a fresh box from a reused one, and
 	// clearing a fresh box's absent files costs one exec.
-	if err = r.ClearArtifacts(ctx, box); err != nil {
+	homeLeft, err := r.ClearArtifacts(ctx, box)
+	if err != nil {
 		return sandbox.RunHandle{}, err
 	}
 	if len(base) > 0 {
@@ -946,7 +957,7 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	log.InfoContext(ctx, "harness_started", "harness", r.harness.Name(), "pid", pid,
 		"session", session.ID, "continues", session.Continues, "carried", req.Carried != nil)
 	return sandbox.RunHandle{CommandID: pid, SessionID: session.ID, FreshSessionID: session.Fresh,
-		MemoryLaunch: memoryLaunch, SearchedNotWritten: notWritten}, nil
+		MemoryLaunch: memoryLaunch, SearchedNotWritten: notWritten, HomeLeft: homeLeft}, nil
 }
 
 // writeSearched writes each of searched into box, the i-th written at
@@ -1663,6 +1674,11 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 			return sandbox.Result{}, tailErr
 		}
 		result.Transcript = tail.transcript()
+	}
+	// AND WHAT THE CLEAR BEFORE ITS LAUNCH COULD NOT TAKE OUT of a harness's
+	// home ([homeLeftNotes]), first, as the launch found it.
+	if len(handle.HomeLeft) > 0 {
+		result.Transcript = strings.TrimSpace(homeLeftNotes(paths, handle.HomeLeft) + result.Transcript)
 	}
 
 	codeText, refusal, err := pieces.exitCode.text()

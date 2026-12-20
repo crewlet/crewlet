@@ -43,7 +43,7 @@ func TestAKeptBoxForgetsItsSessions(t *testing.T) {
 func reusedBoxClear(t *testing.T) string {
 	t.Helper()
 	box := sandbox.NewFakeSandbox("box-1")
-	if err := NewClaudeCode().ClearArtifacts(t.Context(), box); err != nil {
+	if _, err := NewClaudeCode().ClearArtifacts(t.Context(), box); err != nil {
 		t.Fatalf("ClearArtifacts: %v", err)
 	}
 	execs := box.Execs()

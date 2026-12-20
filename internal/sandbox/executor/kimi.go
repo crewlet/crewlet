@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -563,21 +564,90 @@ func kimiHomeMCP(ctx context.Context, box sandbox.Sandbox, paths Paths) (string,
 	return home, nil
 }
 
-var _ homeMender = Kimi{}
+var (
+	_ homeMender = Kimi{}
+	_ homeLeaver = Kimi{}
+)
 
 // mendHome takes a killed run's servers out of the home's `mcp.json` before
-// the next run in the box, whichever harness it runs: where a held copy is
-// there, the file as it stands less that run's servers ([kimiHomeMCP]) is put
-// back ([kimiRestoreMCP]); nothing where none is held.
-func (Kimi) mendHome(ctx context.Context, box sandbox.Sandbox, p Paths) error {
-	held, err := heldInBox(ctx, box, p.KimiHomeMCPConfig())
-	if err != nil || !held {
-		return err
+// the next run in the box, whichever harness it runs: the file as it stands
+// less that run's servers, by the names it recorded ([Paths.KimiMCPOurs]),
+// each given back the home's own of its name from the held copy
+// ([kimiMCPLeftOut]); nothing where neither is there. A RECORD A RUN LEFT
+// LOST ([shapeLost]), or one gone beside the other, is never read: without
+// the names the run's servers stay, and without the held copy the home's own
+// of their names are not given back, each said ([sandbox.HomeLeft]); a
+// `mcp.json` that is no regular file is the run's, removed, the held copy
+// written in its place.
+func (Kimi) mendHome(ctx context.Context, box sandbox.Sandbox, p Paths) ([]sandbox.HomeLeft, error) {
+	shapes, err := recordShapes(ctx, box, p.KimiHomeMCPConfig(), p.KimiMCPOurs(), p.KimiMCPConfig())
+	if err != nil {
+		return nil, err
 	}
-	if _, err = kimiHomeMCP(ctx, box, p); err != nil {
-		return err
+	held, ours, live := shapes[0], shapes[1], shapes[2]
+	if held == shapeAbsent && ours == shapeAbsent {
+		return nil, nil
 	}
-	return execOK(ctx, box, kimiRestoreMCP(p), "putting back the box home's own Kimi Code mcp.json")
+	var left []sandbox.HomeLeft
+	var home, names []byte
+	if held == shapeFile {
+		if home, err = box.ReadFile(ctx, p.KimiHomeMCPConfig()); err != nil {
+			return nil, fmt.Errorf("executor: reading the box home's own Kimi Code mcp.json, held: %w", err)
+		}
+	} else {
+		left = append(left, sandbox.HomeLeft{Harness: KimiName, What: sandbox.HomeLeftSettings})
+	}
+	if ours == shapeFile {
+		if names, err = box.ReadFile(ctx, p.KimiMCPOurs()); err != nil {
+			return nil, fmt.Errorf("executor: reading the record of a Kimi Code run's MCP servers: %w", err)
+		}
+	} else {
+		left = append(left, sandbox.HomeLeft{Harness: KimiName, What: sandbox.HomeLeftServers})
+	}
+	var put []byte
+	switch {
+	case live == shapeFile && ours == shapeFile:
+		var raw []byte
+		if raw, err = box.ReadFile(ctx, p.KimiMCPConfig()); err != nil {
+			return nil, fmt.Errorf("executor: reading the box home's Kimi Code mcp.json: %w", err)
+		}
+		var mended string
+		mended, err = kimiMCPLeftOut(string(home), string(raw), names)
+		if err != nil {
+			return nil, err
+		}
+		if put = []byte(mended); len(put) == 0 {
+			err = execOK(ctx, box, "rm -f "+shellword.Quote(p.KimiMCPConfig()), "removing the box home's "+
+				"Kimi Code mcp.json, which held a killed run's servers alone")
+		}
+		if err != nil {
+			return nil, err
+		}
+	case live == shapeLost:
+		if err = execOK(ctx, box, clearLaunchFiles(p.WorkDir(), p.KimiMCPConfig()), "removing what a killed "+
+			"Kimi Code run left in place of the box home's mcp.json"); err != nil {
+			return nil, err
+		}
+		put = home
+	case live == shapeAbsent:
+		put = home
+	}
+	if len(bytes.TrimSpace(put)) > 0 {
+		if err = box.WriteFile(ctx, p.KimiMCPConfig(), put); err != nil {
+			return nil, fmt.Errorf("executor: putting back the box home's own Kimi Code mcp.json: %w", err)
+		}
+	}
+	return left, execOK(ctx, box, clearLaunchFiles(p.WorkDir(), p.KimiHomeMCPConfig(), p.KimiMCPOurs()),
+		"removing the box home's held Kimi Code mcp.json and the record of a run's servers")
+}
+
+// homeLeft places what a Kimi Code clear can leave: the home's `mcp.json`.
+func (k Kimi) homeLeft(paths Paths, kind sandbox.HomeLeftKind) (string, string, bool) {
+	if kind == sandbox.HomeLeftServers || kind == sandbox.HomeLeftSettings {
+		return "Kimi Code", paths.KimiMCPConfig(), true
+	}
+	at, ok := checkoutLeft(k.checkoutHome(paths), kind)
+	return "Kimi Code", at, ok
 }
 
 // kimiMCPLeftOut is the home's MCP servers file live, as a run cut off before

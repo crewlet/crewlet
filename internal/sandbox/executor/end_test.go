@@ -534,7 +534,7 @@ func TestAPackKilledMidwayLeavesNoArchiveWhereTheTakeReads(t *testing.T) {
 		if _, err := os.Stat(p.SessionStaging()); err != nil {
 			t.Fatalf("the premise: the killed pack left no staging directory (%v)", err)
 		}
-		if err := runner.ClearArtifacts(t.Context(), box); err != nil {
+		if _, err := runner.ClearArtifacts(t.Context(), box); err != nil {
 			t.Fatalf("ClearArtifacts: %v", err)
 		}
 		if _, err := os.Stat(p.SessionStaging()); !errors.Is(err, os.ErrNotExist) {

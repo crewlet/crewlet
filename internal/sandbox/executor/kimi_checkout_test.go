@@ -427,7 +427,7 @@ func TestAKimiRunPutsTheHomesAGENTSmdBackHoweverItEnds(t *testing.T) {
 					}
 				}
 				if mode == "kill" {
-					if err := executor.NewClaudeCode().ClearArtifacts(t.Context(), box); err != nil {
+					if _, err := executor.NewClaudeCode().ClearArtifacts(t.Context(), box); err != nil {
 						t.Fatalf("the next run's clear: %v", err)
 					}
 				}

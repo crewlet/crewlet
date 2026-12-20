@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/prereqtest"
+	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 	"github.com/crewlet/crewlet/internal/sourcetree"
 )
@@ -219,7 +220,7 @@ func TestOneHomeFileCandidateNamesNoHeldFile(t *testing.T) {
 		t.Errorf("Codex's gate or put-back names the held file:\n%s\n%s", h.gate(), h.restore())
 	}
 	live := "/home/box/.codex/AGENTS.md"
-	want := "{ " + putBackHome(live, h.held) + " && " + h.removeMade(shellword.Quote(live)) + "; }"
+	want := "{ " + putBackHome(live, h.held, sandbox.HomeLeftInstructions) + " && " + h.removeMade(shellword.Quote(live)) + "; }"
 	if got := h.putBack(); got != want {
 		t.Errorf("Codex's put-back is\n%s\nwant\n%s", got, want)
 	}

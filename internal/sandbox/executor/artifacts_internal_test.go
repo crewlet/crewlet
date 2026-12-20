@@ -25,7 +25,7 @@ func TestAReusedBoxKeepsNoHarnesssFilesOrDirectories(t *testing.T) {
 	t.Parallel()
 	box := sandbox.NewFakeSandbox("box-1")
 	p := PathsFor(box)
-	if err := NewCodex().ClearArtifacts(t.Context(), box); err != nil {
+	if _, err := NewCodex().ClearArtifacts(t.Context(), box); err != nil {
 		t.Fatalf("ClearArtifacts: %v", err)
 	}
 	execs := box.Execs()
@@ -73,7 +73,7 @@ func TestAReusedBoxKeepsNoneOfASplitRunnersArtifacts(t *testing.T) {
 	t.Parallel()
 	box := sandbox.NewFakeSandbox("box-1")
 	p := PathsFor(box)
-	if err := NewClaudeCode().ClearArtifacts(t.Context(), box); err != nil {
+	if _, err := NewClaudeCode().ClearArtifacts(t.Context(), box); err != nil {
 		t.Fatalf("ClearArtifacts: %v", err)
 	}
 	execs := box.Execs()
@@ -147,7 +147,7 @@ func TestEachJobWritesItsStreamsAsNewFiles(t *testing.T) {
 	for _, r := range []*Runner{NewClaudeCode(), NewOpenCode()} {
 		box := sandbox.NewFakeSandbox("box-1")
 		p := PathsFor(box)
-		if err := r.ClearArtifacts(t.Context(), box); err != nil {
+		if _, err := r.ClearArtifacts(t.Context(), box); err != nil {
 			t.Fatalf("%s: ClearArtifacts: %v", r.Name(), err)
 		}
 		execs := box.Execs()

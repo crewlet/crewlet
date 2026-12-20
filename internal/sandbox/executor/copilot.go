@@ -960,7 +960,7 @@ var _ homeKeeper = Copilot{}
 // log, and by the clear before every run whichever harness it runs.
 func (c Copilot) homeRestore(p Paths) string {
 	h := c.checkoutHome(p)
-	return everyStep(putBackHome(p.CopilotSettings(), p.CopilotHeldSettings()), h.restore(), h.dropSkipped())
+	return everyStep(putBackHome(p.CopilotSettings(), p.CopilotHeldSettings(), sandbox.HomeLeftSettings), h.restore(), h.dropSkipped())
 }
 
 // artifactDirs is the run's own notes extension ([Paths.CopilotExtension]),
