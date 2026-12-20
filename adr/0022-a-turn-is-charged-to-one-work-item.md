@@ -9,8 +9,8 @@
 ## The decision
 
 A turn is charged to **one work item or to none**, and never split between
-two. The item is resolved by four rules, tried in order — `trigger`,
-`asked_by`, `resume`, and at completion only `sole_write` — in
+two. The item is resolved by five rules, tried in order — `trigger`,
+`asked_by`, `called_by`, `resume`, and at completion only `sole_write` — in
 `internal/engine/worksubject.go`, and every turn-level record carries the
 answer as `work_item` and `work_item_basis`.
 
