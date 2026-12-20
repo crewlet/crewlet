@@ -140,11 +140,11 @@ TEST_TIMEOUT := 45m
 # _test.go files. -race swaps in the tree's one race-tagged file
 # (internal/sandbox/executor's storerebuildrace.go for its !race twin), a
 # single constant no analyzer reads, so it does not change what is analysed
-# in any way vet could report. That full vet is `check`'s `vet` prerequisite and a step of
-# ci.yml's `build + vet` job, and it is what certifies vet now: drop either and
-# the copy that used to mask the loss is gone too. What the duplicate cost was
-# a cold vet pass per test package in every test job — run SERIALLY in
-# `test-solo`, whose -p 1 serialises vet with everything else.
+# in any way vet could report. That full vet is `check`'s `vet` prerequisite
+# and a step of ci.yml's `build + vet` job, and it is what certifies vet now:
+# drop either and the copy that used to mask the loss is gone too. What the
+# duplicate cost was a cold vet pass per test package in every test job — run
+# SERIALLY in `test-solo`, whose -p 1 serialises vet with everything else.
 #
 # GOTESTBUILD is every flag that changes what is COMPILED, held apart so
 # each half's prebuild (below) compiles exactly what its run then finds in the
