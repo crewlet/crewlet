@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -13,6 +15,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/operator"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -186,6 +189,97 @@ func TestAnAuditRecordIsPublishedWithinTheAuditBudget(t *testing.T) {
 				pub.deadline, want)
 		}
 	})
+}
+
+// A PERSON'S CALL NEVER WAITS ON ITS OWN AUDIT: the client has the whole
+// answer while the record's publish still runs, within its budget, against a
+// broker that has not taken it. Mutation: publish the record inline, skip the
+// flush, or drop the answer's stated length; each holds the answer for the
+// whole budget, and the publish has ended by the time the client reads it.
+func TestAPersonsAnswerIsSentBeforeItsAuditIsPublished(t *testing.T) {
+	t.Parallel()
+	pub := &stalledLog{started: make(chan stalledPublish, 1), release: make(chan struct{}),
+		done: make(chan error, 1)}
+	srv := httptest.NewServer(operator.AnswerFirst(http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) {
+			ctx := iam.WithPrincipal(r.Context(), founder)
+			operator.Audit(ctx, pub, operator.Acted(ctx, types.TransportAct,
+				worklet.CreateWorkItemTool, newKey(), types.AuditApplied, "", ""))
+			httpjson.Write(w, http.StatusOK, map[string]string{"outcome": "applied"})
+		})))
+	t.Cleanup(srv.Close)
+	var released sync.Once
+	release := func() { released.Do(func() { close(pub.release) }) }
+	t.Cleanup(release)
+
+	res, err := srv.Client().Get(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(res.Body)
+	_ = res.Body.Close()
+	if err != nil || string(body) != `{"outcome":"applied"}` {
+		t.Fatalf("the answer read %q, %v; want the whole answer", body, err)
+	}
+	started := <-pub.started
+	select {
+	case err := <-pub.done:
+		t.Fatalf("the record's publish ended (%v) before the client had its answer: "+
+			"the call waited on its own audit", err)
+	default:
+	}
+	if !started.budgeted || started.err != nil {
+		t.Errorf("the publish began with deadline set %t, error %v: want it under its budget, live",
+			started.budgeted, started.err)
+	}
+	release()
+	if err := <-pub.done; err != nil {
+		t.Errorf("the held record was not published: %v", err)
+	}
+}
+
+// A RECORD MADE AFTER ITS REQUEST ENDED is published at once, never held for
+// a release that has already run. Mutation: hold whatever the request's state.
+func TestAStragglersAuditIsPublishedAtOnce(t *testing.T) {
+	t.Parallel()
+	audit := &auditLog{}
+	var served context.Context
+	operator.AnswerFirst(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		served = iam.WithPrincipal(r.Context(), founder)
+	})).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/", nil))
+	operator.Audit(served, audit, operator.Acted(served, types.TransportAct,
+		worklet.CreateWorkItemTool, newKey(), types.AuditApplied, "", ""))
+	if got := audit.published(); len(got) != 1 {
+		t.Fatalf("a record made after its request ended left %d records, want one", len(got))
+	}
+}
+
+// stalledLog is a broker that takes no record until the case releases it, or
+// the publish's own deadline passes.
+type stalledLog struct {
+	started chan stalledPublish
+	release chan struct{}
+	done    chan error
+}
+
+// stalledPublish is how a publish began: under a deadline or not, and live or
+// already done.
+type stalledPublish struct {
+	budgeted bool
+	err      error
+}
+
+func (s *stalledLog) Publish(ctx context.Context, _ string, _ *events.Event) error {
+	_, budgeted := ctx.Deadline()
+	s.started <- stalledPublish{budgeted: budgeted, err: ctx.Err()}
+	select {
+	case <-s.release:
+		s.done <- nil
+		return nil
+	case <-ctx.Done():
+		s.done <- ctx.Err()
+		return ctx.Err()
+	}
 }
 
 // deadlineLog records the deadline a publish was made under, and whether its

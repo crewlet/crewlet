@@ -3861,7 +3861,9 @@ would bury the writes. Configuration and credentials keep their own records
 is written by the node the call reached, so a fleet's audit is the union of
 its nodes' logs.
 
-A record that could not be published is logged as
+A call's record is published once its answer is sent (unless its row above
+says before), so a broker slow to take the record never holds the answer. A
+record that could not be published is logged as
 `operator_audit_not_published` at error on that node; the call is
 already answered, and its tracker or page history is unaffected.
 

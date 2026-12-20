@@ -1375,8 +1375,9 @@ func bindDispatcher(d *auth.Dispatcher, h http.Handler) error {
 
 // servedOn is the outermost wrapping of everything one of a node's sockets
 // serves: the security headers, judged by that socket's own scheme
-// ([servedOverHTTPS]), and the canonical-path refusal before anything reads the
-// path. See [New] for why each sits where it does.
+// ([servedOverHTTPS]), the canonical-path refusal before anything reads the
+// path, and the call's audit records held until its answer is sent
+// ([operator.AnswerFirst]). See [New] for why each sits where it does.
 //
 // ONE WRAPPING for the full surface and the boot surface api.port and
 // api.public serve before it ([Boot]), so a request a node refuses while it
@@ -1384,7 +1385,8 @@ func bindDispatcher(d *auth.Dispatcher, h http.Handler) error {
 // them [httpjson.EngineHeader], set first, so every answer says it is the
 // engine's, a refusal no handler thought about included.
 func servedOn(bootstrap *config.Bootstrap, public bool, h http.Handler) http.Handler {
-	return observingPanics(pagepolicy.Apply(markedAsEngine(authz.CanonicalPath(h)), servedOverHTTPS(bootstrap, public)))
+	return observingPanics(operator.AnswerFirst(pagepolicy.Apply(markedAsEngine(authz.CanonicalPath(h)),
+		servedOverHTTPS(bootstrap, public))))
 }
 
 // observingPanics tells [panics] of a handler's panic and raises it again, so
