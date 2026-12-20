@@ -2,22 +2,26 @@
  * The page's bar while a person holds a seat's browser: the keyboard's way
  * into the page, back, forward, reload and a copy of the selection
  * ([PagePresses]); and the page's tabs, each put in front by its press
- * ([PageTabs]). The bar stands above everything that comes by itself, so
- * none of that moves a press of it; the tabs stand below it, and take a
- * pointer's press only once they have stood where they are (`presses.ts`).
+ * ([PageTabs]). The bar stands above everything the page brings by itself,
+ * and the tabs below it; what the controls say above the bar (the idle
+ * warning, for one) moves it, as what comes above the tabs moves them, so
+ * each takes a pointer's press only once it has stood where it is
+ * (`presses.ts`).
  *
- * A TAB IS THE PAGE'S WORDS: its title isolated for direction, and its host,
- * the part of an address a page cannot fake, as the panel shows one
- * (`address.ts`), so a page titled as Crewlet still says where it is; so is
- * a tab named anywhere else ([TabName], [tabWords]). The tabs keep the box's
- * order rather than the panel's, which puts the one in front first
- * (docs/reference/dashboard-design.md): a press never finds another tab where
- * it aimed as the one in front changes. On a phone they fold under their
- * count, as the panel's do.
+ * A TAB IS THE PAGE'S WORDS: its title isolated for direction and set apart
+ * by the rule a quotation takes, as a page's words are in what it asks, under
+ * a heading that names the list, so a title written as one of Crewlet's
+ * presses reads as a tab; and its host, the part of an address a page cannot
+ * fake, as the panel shows one (`address.ts`), so a page titled as Crewlet
+ * still says where it is. So is a tab named anywhere else ([TabName],
+ * [tabWords]). The tabs keep the box's order rather than the panel's, which
+ * puts the one in front first (docs/reference/dashboard-design.md): a press
+ * never finds another tab where it aimed as the one in front changes. On a
+ * phone they fold under their count, as the panel's do.
  */
 
-import { useRef, type Ref } from "react";
-import { Button, Disclosure, Tag, useScreenBelow } from "@crewlethq/ui";
+import { useId, useRef, type Ref } from "react";
+import { Button, Disclosure, Tag, cx, useScreenBelow } from "@crewlethq/ui";
 
 import { PHONE_BREAKPOINT } from "~/app/layout.ts";
 import { BROWSER_NAV_ACTIONS } from "~/contract/browser.ts";
@@ -43,15 +47,25 @@ export interface PagePressesProps {
 
 /** The bar's presses, each held with the one reason while the page takes none. */
 export function PagePresses({ held, keysRef, onKeys, onNav, onCopy }: PagePressesProps) {
+  const own = useRef<HTMLDivElement>(null);
+  const presses = useStillPresses(own);
   return (
-    <div role="group" aria-label={BAR_LABEL} className="browser-control-presses">
+    <div
+      ref={own}
+      role="group"
+      aria-label={BAR_LABEL}
+      className="browser-control-presses"
+      {...presses.watch}
+    >
       <Button
         ref={keysRef}
         variant="secondary"
         size="small"
         disabledReason={held}
         title={held}
-        onClick={onKeys}
+        onClick={(e) => {
+          if (presses.taken(e)) onKeys();
+        }}
       >
         {KEYS_PRESS}
       </Button>
@@ -62,7 +76,9 @@ export function PagePresses({ held, keysRef, onKeys, onNav, onCopy }: PagePresse
           size="small"
           disabledReason={held}
           title={held}
-          onClick={(e) => onNav(action, e.timeStamp)}
+          onClick={(e) => {
+            if (presses.taken(e)) onNav(action, e.timeStamp);
+          }}
         >
           {NAV_WORDS[action]}
         </Button>
@@ -72,7 +88,9 @@ export function PagePresses({ held, keysRef, onKeys, onNav, onCopy }: PagePresse
         size="small"
         disabledReason={held}
         title={held}
-        onClick={(e) => onCopy(e.timeStamp)}
+        onClick={(e) => {
+          if (presses.taken(e)) onCopy(e.timeStamp);
+        }}
       >
         {COPY_PRESS}
       </Button>
@@ -88,14 +106,15 @@ export interface PageTabsProps {
   onTab: (tab: string, at: number) => void;
 }
 
-/** The page's tabs, in the box's order: each but the one in front put there by its press. */
+/** The page's tabs, in the box's order, under their heading: each but the one in front put there by its press. */
 export function PageTabs({ tabs, held, onTab }: PageTabsProps) {
   const phone = useScreenBelow(PHONE_BREAKPOINT);
   const own = useRef<HTMLDivElement>(null);
   const presses = useStillPresses(own);
+  const heading = useId();
   if (tabs.length === 0) return null;
   const list = (
-    <ul aria-label={TABS_LABEL} className="browser-control-tabs">
+    <ul aria-labelledby={heading} className="browser-control-tabs">
       {tabs.map((tab) => (
         <li key={tab.id}>
           <Button
@@ -125,10 +144,18 @@ export function PageTabs({ tabs, held, onTab }: PageTabsProps) {
     <div ref={own} {...presses.watch}>
       {phone ? (
         <Disclosure lazy title={plural(tabs.length, "tab")} size="compact" headingLevel="none">
+          <p id={heading} className="sr-only">
+            {TABS_LABEL}
+          </p>
           {list}
         </Disclosure>
       ) : (
-        list
+        <>
+          <p id={heading} className="browser-control-tabs-heading">
+            {TABS_LABEL}
+          </p>
+          {list}
+        </>
       )}
     </div>
   );
@@ -190,7 +217,9 @@ function TabWords({ tab }: { tab: BrowserTab }) {
   ].filter(Boolean);
   return (
     <span className="browser-control-tab-words">
-      <span className="browser-control-tab-title clamp">
+      <span
+        className={cx("browser-control-tab-title clamp", tab.title && "browser-control-tab-quote")}
+      >
         <Title tab={tab} />
       </span>{" "}
       {marks.length > 0 && (

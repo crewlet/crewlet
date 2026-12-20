@@ -58,7 +58,7 @@ func qwenHeldRunEnv(t *testing.T, config map[string]any, env []string, backgroun
 
 // A HELD QWEN RUN ASKS THE ENGINE AND ENDS ON ITS WORD: it asks Qwen Code for
 // the active-work heartbeat; at rest it reports each background sub-agent,
-// shell and monitor by its task's id, with the requests its cap leaves; told
+// shell and monitor by its task's id, with the steps its cap leaves; told
 // to end, it stops each by its kind, hears the turn telling of each, and ends,
 // the shell and the monitor named as ended with the run.
 //
@@ -98,7 +98,7 @@ func TestAHeldQwenRunAsksTheEngineAndEndsOnItsWord(t *testing.T) {
 		map[string]any{"id": "general-purpose-c1", "kind": "subagent", "name": ""},
 		map[string]any{"id": "bg_0123abcd", "kind": "shell", "name": "make watch"},
 		map[string]any{"id": "mon_0123456789abcdef", "kind": "shell", "name": "tail -f build.log"},
-	}, "said": 0.0, "requests_left": float64(50 - briefRequests)}
+	}, "said": 0.0, "steps_left": float64(50 - briefRequests)}
 	if len(heard) == 0 || !reflect.DeepEqual(heard[0]["report"], want) || briefRequests == 0 {
 		t.Errorf("the hold client heard %v first, want the report %v", heard, want)
 	}

@@ -173,11 +173,17 @@ updates.
   alone, never an agent seat or Ask Crewlet: its pages can show a credential,
   which pixels do not redact. Each watch is recorded as it starts and as it
   ends, a stream is opened only by a request that names its reader, and it is
-  served inert. The dashboard draws its frames as pictures it types itself, a
-  page's titles and addresses as text, never as links, and never in the page
-  outline Ask Crewlet is sent. If the existence of a seat, an agent's current
-  status or the company's spend must not reach somebody, do not give them a
-  credential (`docs/concepts/identity-and-access.md#everybodys-overview`).
+  served inert. Only a person who may steer the run, in their own dashboard
+  session and never through a token, takes the browser from its agent and acts
+  in it (`executors.browser.control`): each take, release and hand-back is
+  recorded, nothing they type, paste or copy in it is, and the agent can read
+  whatever they type there. The dashboard draws its frames as pictures it types
+  itself, a page's titles, addresses and dialogs as text, never as links, and a
+  person's controls beside the picture, never over it, with none of it in the
+  page outline Ask Crewlet is sent. If the existence of a seat, an agent's
+  current status or the company's spend must not reach somebody, do not give
+  them a credential
+  (`docs/concepts/identity-and-access.md#everybodys-overview`).
 - **Carrying a credential is not the same as being allowed to use it.** Every
   route and every socket question declares who may ask it (everybody, one of
   the [permissions](docs/concepts/identity-and-access.md#access-admin-and-one-permission-per-app),

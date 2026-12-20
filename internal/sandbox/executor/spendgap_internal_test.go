@@ -34,13 +34,17 @@ func claudeAssistant(id, parent string) string {
 // EVERY CLAUDE CODE GAP IS MARKED, and only a gap: a run that made requests and
 // left no result line is unknown; one whose result's per-model figures did not
 // read, or whose release states none while its sub-agents made requests, is
-// cut, since it is charged its result's main-thread usage alone. A whole run,
-// old release or new, has none.
+// cut, since it is charged its result's main-thread usage alone. One whose
+// script marked its memory selector ([claudeMemoryEvent]) is short of that
+// request, which neither its result nor its saved totals count, after its
+// result or stopped before it. A whole run, old release or new, has none.
 //
-// Mutation: drop a case of claudeEvents.spendGap, or count a line with no
-// parent key as a sub-agent's, and a row here goes red.
+// Mutation: drop a case of claudeEvents.spendGap, count a line with no parent
+// key as a sub-agent's, or read the selector's mark only where a result was
+// read, and a row here goes red.
 func TestEveryClaudeCodeSpendGapIsMarked(t *testing.T) {
 	t.Parallel()
+	selected := `{"type":"` + claudeMemoryEvent + `"}`
 	result := `{"type":"result","subtype":"success","is_error":false,"result":"done","num_turns":1,` +
 		`"usage":{"input_tokens":10,"output_tokens":2}`
 	perRun := `,"model_usage_since_last_result":{"claude-test":{"inputTokens":10,"outputTokens":2}}`
@@ -60,11 +64,21 @@ func TestEveryClaudeCodeSpendGapIsMarked(t *testing.T) {
 		{"per-run figures with sub-agents", []string{claudeAssistant("msg_1", "null"),
 			claudeAssistant("msg_2", `"toolu_1"`), result + perRun + `}`}, ""},
 		{"no request", nil, ""},
+		{"the selector ran", []string{claudeAssistant("msg_1", "null"), result + perRun + `}`, selected},
+			types.SpendCut},
+		{"the selector ran in a run stopped before its result", []string{claudeAssistant("msg_1", "null"),
+			`{"type":"` + claudeTotalsEvent + `","before":null,"after":{"modelUsage":{"claude-test":` +
+				`{"inputTokens":10,"outputTokens":2}},"totalCostUSD":0.1}}`, selected}, types.SpendCut},
+		{"the selector ran in a run that spent nothing", []string{
+			result + `,"model_usage_since_last_result":{}}`, selected}, types.SpendUnknown},
 	} {
 		got, why := gapOf(&claudeEvents{}, strings.Join(c.lines, "\n"))
 		if got != c.want || (got != "") != why.Valid() {
 			t.Errorf("%s: the gap is %q (%q), want %q with a reason of the set where there is one", c.name, got,
 				why, c.want)
+		}
+		if strings.HasPrefix(c.name, "the selector") && why != types.SpendWhyMemoryUncounted {
+			t.Errorf("%s: the gap says %q, want %q", c.name, why, types.SpendWhyMemoryUncounted)
 		}
 	}
 }
@@ -321,13 +335,13 @@ var compactions = []types.SpendGapWhy{types.SpendWhyUsageLineUnread, types.Spend
 // spendGapRows is every registered runner's row.
 var spendGapRows = map[string]spendGapRow{
 	ClaudeCodeName: {Cases: []types.SpendGapWhy{types.SpendWhyNoResult, types.SpendWhyModelUsageUnread,
-		types.SpendWhySubagentsUnsaid}},
+		types.SpendWhySubagentsUnsaid, types.SpendWhyMemoryUncounted}},
 	CodexName: {Cases: []types.SpendGapWhy{types.SpendWhyRolloutUnread, types.SpendWhyRolloutLineTorn,
 		types.SpendWhyNoResponse, types.SpendWhyResponsesUnread, types.SpendWhyDeliveryFailed,
 		types.SpendWhyNoteTurnFailed}},
 	QwenCodeName: {Record: true, Cases: []types.SpendGapWhy{types.SpendWhyRecordMissing,
 		types.SpendWhyRecordBehind, types.SpendWhyRecordChanged, types.SpendWhyRecordRefused,
-		types.SpendWhyRecordLineUnread, types.SpendWhyRecordTokensUnread, types.SpendWhyMemoryUncounted,
+		types.SpendWhyRecordLineUnread, types.SpendWhyRecordTokensUnread, types.SpendWhyUsageTotalUnread,
 		types.SpendWhyUsageLineMissing, types.SpendWhyRecallLogMissing}},
 	OpenCodeName: {Cases: []types.SpendGapWhy{types.SpendWhyReportBefore, types.SpendWhyReportsMissing,
 		types.SpendWhyReportAfter, types.SpendWhySessionUnlisted, types.SpendWhySessionsPastList}},

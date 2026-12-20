@@ -41,7 +41,7 @@ the agent, hold, or end.
 **Silence loses no more than it did.** An agent that chose nothing is asked
 twice. Then the default policy applies, one rule for every harness: its
 sub-agents are waited for, its shells end with the run. An agent with fewer
-than the two requests an ask costs left under its cap is not asked.
+than the two agent steps an ask costs left under its cap is not asked.
 
 **Nothing bounds a hold in all.** Every check interval (two hours unless the
 company or the seat says otherwise) the agent is asked again, and the hold goes

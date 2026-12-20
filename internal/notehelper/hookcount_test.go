@@ -18,26 +18,27 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
-// EACH HARNESS REPORTS THE REQUESTS ITS RUN HAS LEFT, counted off the record
-// the run is counted by: agy's stream's responses and checkpoints done, and
-// Muse's traces and compactions' summaries past each record's lines at the
-// launch, its sub-agents' too, a line within the engine's bound read whole and
-// one past it by either end; Grok's daemon logs past their size at the launch,
-// each invocation once, an unlisted log whole, one gone passed over; none uncapped.
+// EACH HARNESS REPORTS WHAT ITS RUN HAS LEFT UNDER ITS CAP, off the record it is
+// counted by: agy's stream's responses and checkpoints done; Muse's traces, never
+// its summaries, past each record's lines at the launch, its sub-agents' too, a
+// line past the engine's bound by either end, unknown where a session event's show
+// none; Grok's agents' steps past each daemon log's size at the launch, a subagent's
+// too, never a request, an unlisted log whole, one gone passed over; none uncapped.
 //
-// Mutations: agy's or Muse's line past the bound not counted, or one within
-// it skipped; agy's checkpoints not counted, or a step not done; a long line
-// read off its head alone; a Grok invocation counted twice, a log read from
-// its start, or one gone failing the count; Muse's earlier lines counted, or
-// its sub-agent not.
-func TestEachHarnessReportsTheRequestsItsRunHasLeft(t *testing.T) {
+// Mutations: agy's or Muse's line past the bound uncounted, one within it skipped,
+// or Muse's showing no trace counted as none; agy's checkpoints uncounted, or a
+// step not done; a long line read off its head; Grok's requests counted, a
+// subagent's not, no step as 0, a log read whole or one gone failing; Muse's
+// earlier lines or summaries counted, its child not.
+func TestEachHarnessReportsWhatItsRunHasLeftUnderItsCap(t *testing.T) {
 	t.Parallel()
 	trace := `{"payload_type":"runtime.session","payload":{"event":{"kind":"model_input_trace_recorded"}}}` + "\n"
 	compaction := `{"payload_type":"runtime.session","payload":{"event":{"kind":"context_compaction_candidate",` +
 		`"diagnostics":[{"reason":"summary_call_metrics","message":"{\"provider_calls\":2}"}]}}}` + "\n"
-	usage := func(id string) string {
-		return grokUsagePrefix + `{"usage":{"invocationId":"` + id + `","usage":{"inputTokens":9,"outputTokens":1}}}` + "\n"
-	}
+	step := `@anysphere/agent: Running step {"loop":"local_loop","action":"userMessageAction"}` + "\n"
+	subagentStep := `@anysphere/agent: Running step {"loop":"local_loop","toolName":"TASK","toolId":"call_1"}` + "\n"
+	usage := `xai-grok-agent-host usage {"usage":{"invocationId":"t","usage":{"inputTokens":9,"outputTokens":1}}}` + "\n"
+	compacting := `summarization-handler: [summarization-handler] Attempt started {"loop":"local_loop"}` + "\n"
 	for _, tc := range []struct {
 		name string
 		fire func(t *testing.T, ask stopAsk) // its Stop, after what the run made
@@ -65,10 +66,10 @@ func TestEachHarnessReportsTheRequestsItsRunHasLeft(t *testing.T) {
 		{name: "grok", want: new(7), fire: func(t *testing.T, ask stopAsk) {
 			b := newGrokBox(t)
 			logs := t.TempDir()
-			earlier := usage("old-1")
-			write(t, filepath.Join(logs, "daemon-1.log"), earlier+usage("a")+"INFO unrelated \"invocationId\":\"c\"\n"+
-				usage("a")+usage("b"))
-			write(t, filepath.Join(logs, "daemon-2.log"), usage("d"))
+			earlier := step
+			write(t, filepath.Join(logs, "daemon-1.log"),
+				earlier+usage+step+"INFO unrelated Running step\n"+usage+compacting+usage+subagentStep)
+			write(t, filepath.Join(logs, "daemon-2.log"), step)
 			b.f.limit, b.f.daemonLogs, b.f.daemonStart = 10, logs, filepath.Join(t.TempDir(), "daemon-start")
 			write(t, b.f.daemonStart, strconv.Itoa(len(earlier))+" daemon-1.log\n")
 			b.fire(t.Context(), ask, b.stop)
@@ -76,10 +77,26 @@ func TestEachHarnessReportsTheRequestsItsRunHasLeft(t *testing.T) {
 		{name: "grok, a log gone since its glob", want: new(9), fire: func(t *testing.T, ask stopAsk) {
 			b := newGrokBox(t)
 			logs := t.TempDir()
-			write(t, filepath.Join(logs, "daemon-1.log"), usage("a"))
+			write(t, filepath.Join(logs, "daemon-1.log"), step)
 			if err := os.Symlink(filepath.Join(logs, "gone"), filepath.Join(logs, "daemon-2.log")); err != nil {
 				t.Fatal(err)
 			}
+			b.f.limit, b.f.daemonLogs, b.f.daemonStart = 10, logs, filepath.Join(t.TempDir(), "daemon-start")
+			write(t, b.f.daemonStart, "")
+			b.fire(t.Context(), ask, b.stop)
+		}},
+		{name: "grok, requests and no step", fire: func(t *testing.T, ask stopAsk) {
+			b := newGrokBox(t)
+			logs := t.TempDir()
+			write(t, filepath.Join(logs, "daemon-1.log"), usage+compacting+usage)
+			b.f.limit, b.f.daemonLogs, b.f.daemonStart = 10, logs, filepath.Join(t.TempDir(), "daemon-start")
+			write(t, b.f.daemonStart, "")
+			b.fire(t.Context(), ask, b.stop)
+		}},
+		{name: "grok, an empty log", want: new(10), fire: func(t *testing.T, ask stopAsk) {
+			b := newGrokBox(t)
+			logs := t.TempDir()
+			write(t, filepath.Join(logs, "daemon-1.log"), "")
 			b.f.limit, b.f.daemonLogs, b.f.daemonStart = 10, logs, filepath.Join(t.TempDir(), "daemon-start")
 			write(t, b.f.daemonStart, "")
 			b.fire(t.Context(), ask, b.stop)
@@ -88,7 +105,7 @@ func TestEachHarnessReportsTheRequestsItsRunHasLeft(t *testing.T) {
 			b := newGrokBox(t)
 			b.fire(t.Context(), ask, b.stop)
 		}},
-		{name: "muse", want: new(4), fire: func(t *testing.T, ask stopAsk) {
+		{name: "muse", want: new(6), fire: func(t *testing.T, ask stopAsk) {
 			f := museStopBox(t)
 			dir := t.TempDir()
 			main := filepath.Join(dir, "session.jsonl")
@@ -97,9 +114,8 @@ func TestEachHarnessReportsTheRequestsItsRunHasLeft(t *testing.T) {
 			}
 			pad := func(n int) string { return strings.Repeat("x", n) }
 			write(t, main, trace+trace+compaction+
-				// Past the engine's bound: a trace by its head, and a completion.
+				// Past the engine's bound: a trace by its head.
 				event(`"kind":"model_input_trace_recorded","input":"`+pad(engineLineBytes)+`"`)+
-				event(`"kind":"model_completed","text":"`+pad(engineLineBytes)+`"`)+
 				// Within it, its kind at neither end: read whole, as the engine reads it.
 				event(`"input":"`+pad(engineLineBytes*2/3)+`","kind":"model_input_trace_recorded","z":"`+pad(32<<10)+`"`))
 			write(t, f.pointer, main+"\n1\n")
@@ -107,6 +123,17 @@ func TestEachHarnessReportsTheRequestsItsRunHasLeft(t *testing.T) {
 			write(t, child, trace+trace)
 			f.limit, f.children = 10, filepath.Join(dir, "children")
 			write(t, f.children, "1 "+child+"\n")
+			fireOn(t.Context(), museHook, f, ask, museStop, museHoldEnv)
+		}},
+		{name: "muse, an event past the bound showing no trace", fire: func(t *testing.T, ask stopAsk) {
+			f := museStopBox(t)
+			main := filepath.Join(t.TempDir(), "session.jsonl")
+			// Past the bound, its kind in the middle: neither end the hook keeps shows it.
+			write(t, main, trace+`{"payload_type":"runtime.session","payload":{"event":{"input":"`+
+				strings.Repeat("x", engineLineBytes)+`","kind":"model_input_trace_recorded","z":"`+
+				strings.Repeat("x", 32<<10)+`"}}}`+"\n")
+			write(t, f.pointer, main+"\n0\n")
+			f.limit = 10
 			fireOn(t.Context(), museHook, f, ask, museStop, museHoldEnv)
 		}},
 	} {
@@ -119,11 +146,64 @@ func TestEachHarnessReportsTheRequestsItsRunHasLeft(t *testing.T) {
 				if len(tries) != 1 {
 					t.Fatalf("the Stop reported %d times, want once", len(tries))
 				}
-				if got := tries[0].report.RequestsLeft; !reflect.DeepEqual(got, tc.want) {
-					t.Errorf("the report has %v requests left, want %v", leftOf(got), leftOf(tc.want))
+				if got := tries[0].report.StepsLeft; !reflect.DeepEqual(got, tc.want) {
+					t.Errorf("the report has %v steps left, want %v", leftOf(got), leftOf(tc.want))
 				}
 			})
 		})
+	}
+}
+
+// THE HOOK COUNTS EVERY RECORDED GROK LOG'S STEPS AS THE ENGINE DOES: each
+// daemon log recorded under internal/sandbox/executor's testdata/grok counts
+// to the steps its steps.txt row states, the table the engine's cap count is
+// held to, so the two counts agree on every recording; every recording has
+// its row, and every row a recording read.
+//
+// Mutation: count usage lines or compactions, or leave a subagent's step out,
+// and a recording goes red.
+func TestTheHookCountsEveryRecordedGrokLogsStepsAsTheEngineDoes(t *testing.T) {
+	t.Parallel()
+	root := filepath.Join("..", "sandbox", "executor", "testdata", "grok")
+	table, err := os.ReadFile(filepath.Join(root, "steps.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps := map[string]int{}
+	for l := range strings.Lines(string(table)) {
+		name, n, _ := strings.Cut(strings.TrimSpace(l), " ")
+		if want, err := strconv.Atoi(n); err == nil && !strings.HasPrefix(name, "#") {
+			steps[name] = want
+		}
+	}
+	recorded, err := filepath.Glob(filepath.Join(root, "*", "*.daemon-log.txt"))
+	if err != nil || len(recorded) == 0 {
+		t.Fatalf("no recorded daemon log under %s (%v)", root, err)
+	}
+	seen := map[string]bool{}
+	for _, path := range recorded {
+		name := filepath.ToSlash(strings.TrimPrefix(path, root+string(filepath.Separator)))
+		seen[name] = true
+		want, ok := steps[name]
+		if !ok {
+			t.Errorf("%s has no row in steps.txt", name)
+			continue
+		}
+		log, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		logs, start := t.TempDir(), filepath.Join(t.TempDir(), "daemon-start")
+		write(t, filepath.Join(logs, "daemon-1.log"), string(log))
+		write(t, start, "")
+		if n, err := newGrokDaemonCount(start, logs).count(); n != want || err != nil {
+			t.Errorf("%s: the hook counted %d (%v), want its %d steps", name, n, err, want)
+		}
+	}
+	for name := range steps {
+		if !seen[name] {
+			t.Errorf("%s has a row in steps.txt that this test reads no recording for", name)
+		}
 	}
 }
 
@@ -169,8 +249,8 @@ func TestAnAgyStopCountsTheRequestsItsStreamHasNotWrittenYet(t *testing.T) {
 				if len(tries) != 1 {
 					t.Fatalf("the Stop reported %d times, want once", len(tries))
 				}
-				if got := tries[0].report.RequestsLeft; leftOf(got) != tc.want {
-					t.Errorf("the report has %v requests left, want %d", leftOf(got), tc.want)
+				if got := tries[0].report.StepsLeft; leftOf(got) != tc.want {
+					t.Errorf("the report has %v steps left, want %d", leftOf(got), tc.want)
 				}
 			})
 		})
@@ -226,7 +306,7 @@ func TestACountThatNeverReadsGivesTheAskUp(t *testing.T) {
 				case !tc.asked && time.Since(start) >= time.Minute:
 					t.Errorf("the ask gave up after %v, want within its first look's bound and a backoff",
 						time.Since(start))
-				case tc.asked && (word.Do != "end" || len(tries) != 1 || leftOf(tries[0].report.RequestsLeft) != 7):
+				case tc.asked && (word.Do != "end" || len(tries) != 1 || leftOf(tries[0].report.StepsLeft) != 7):
 					t.Errorf("counted late, the ask is %+v after %d tries, want asked once with 7 left",
 						word, len(tries))
 				}

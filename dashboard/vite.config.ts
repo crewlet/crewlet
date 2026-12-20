@@ -416,6 +416,15 @@ export default defineConfig({
         codeSplitting: {
           groups: [
             { name: "react", test: /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/ },
+            // EVERY OTHER MODULE THE FIRST PAINT RUNS IS ONE CHUNK. Left to
+            // itself, Rolldown files a module by which lazy chunks import it,
+            // so a lazy chunk importing part of a chunk the entry needs splits
+            // it, and the first paint pays for one more file: its imports, its
+            // preload list, its own compression. One chunk keeps a screen's
+            // code from moving the first paint ($initial: the entry's static
+            // import graph). Its cost: it holds the screens' loaders, so a
+            // change to any screen renames it and every chunk importing it.
+            { name: "shell", tags: ["$initial"] },
           ],
         },
       },

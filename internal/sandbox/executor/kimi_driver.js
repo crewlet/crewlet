@@ -1207,14 +1207,14 @@ function holdResting() {
 }
 
 // holdReport is what the run tells the engine, as opencode_over.js's report: at
-// work once asked; at rest, what runs, with the requests its cap leaves; null
+// work once asked; at rest, what runs, with the steps its cap leaves; null
 // with nothing to ask.
 function holdReport() {
   const left = holdWork()
   if (!holdResting()) return holdAsked ? { work: left, said: holdHeard, working: true } : null
   if (left.length === 0) return null
   holdAsked = true
-  return { work: left, said: holdHeard, ...(settings.turnCap > 0 ? { requests_left: Math.max(0, settings.turnCap - requests()) } : {}) }
+  return { work: left, said: holdHeard, ...(settings.turnCap > 0 ? { steps_left: Math.max(0, settings.turnCap - requests()) } : {}) }
 }
 
 // holdTell tells the helper anew as the agent comes to rest or goes to work, or

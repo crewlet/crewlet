@@ -79,9 +79,9 @@ func hookHoldArgs(paths Paths, ended bool) []string {
 	return args
 }
 
-// hookCapArgs is the note helper's flags that report the requests a run capped
-// at turnCap has left, counted off what its count reads (count); none for a
-// run with no cap.
+// hookCapArgs is the note helper's flags that report the agent steps a run
+// capped at turnCap has left, counted off what its count reads (count); none
+// for a run with no cap.
 func hookCapArgs(turnCap int, count ...string) []string {
 	if turnCap <= 0 {
 		return nil

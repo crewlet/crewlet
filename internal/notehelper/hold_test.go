@@ -355,18 +355,18 @@ func TestEveryTryIsKeptAcrossTheRunsProcesses(t *testing.T) {
 	}
 }
 
-// A CAPPED RUN'S REQUESTS ARE READ AS A REPORT AT REST GOES OUT, AND ONLY THEN:
+// A CAPPED RUN'S STEPS LEFT ARE READ AS A REPORT AT REST GOES OUT, AND ONLY THEN:
 // the read is the rollout's, so a beat or a look that changed nothing reads
 // none, and each report at rest says what it read.
 //
 // Mutations: read on every look; read for a beat; report no cap.
-func TestACappedRunsRequestsAreReadAsAReportAtRestGoesOut(t *testing.T) {
+func TestACappedRunsStepsLeftAreReadAsAReportAtRestGoesOut(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e := &bubbleEngine{answers: []engineAnswer{told(`{"do":"hold","wait_seconds":100}`)}}
 		h := bubbleHolder(t, e, holdConfig{})
 		reads := 0
-		h.requests = func(context.Context) (*int, error) { reads++; return new(9 - reads), nil }
+		h.stepsLeft = func(context.Context) (*int, error) { reads++; return new(9 - reads), nil }
 		src := newHoldSource()
 		src.set(&holdReport{Work: []heldWork{sub}})
 		_, stop := holding(t.Context(), h, src, true, nil)
@@ -377,7 +377,7 @@ func TestACappedRunsRequestsAreReadAsAReportAtRestGoesOut(t *testing.T) {
 		stop()
 		var left []any
 		for _, try := range e.all() {
-			if r := try.report.RequestsLeft; r != nil {
+			if r := try.report.StepsLeft; r != nil {
 				left = append(left, *r)
 			} else {
 				left = append(left, nil)
@@ -389,18 +389,18 @@ func TestACappedRunsRequestsAreReadAsAReportAtRestGoesOut(t *testing.T) {
 	})
 }
 
-// A CAP'S REQUESTS THAT CANNOT BE READ ARE A FAILED TRY, asked again as one
+// A CAP'S STEPS LEFT THAT CANNOT BE READ ARE A FAILED TRY, asked again as one
 // nothing answered is, never the run's end; a source gone in the read is.
 //
 // Mutations: end on a read that failed; report without the cap; go on once
 // the read finds the source gone.
-func TestARequestsReadThatFailsIsAskedAgain(t *testing.T) {
+func TestAStepsLeftReadThatFailsIsAskedAgain(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e := &bubbleEngine{answers: []engineAnswer{told(`{"do":"end","why":"chosen"}`)}}
 		h := bubbleHolder(t, e, holdConfig{})
 		reads := 0
-		h.requests = func(context.Context) (*int, error) {
+		h.stepsLeft = func(context.Context) (*int, error) {
 			if reads++; reads < 3 {
 				return nil, errors.New("thread/loaded/list: timed out")
 			}
@@ -415,10 +415,10 @@ func TestARequestsReadThatFailsIsAskedAgain(t *testing.T) {
 			t.Errorf("it ended on %+v, want the engine's end", word)
 		}
 		tries := e.all()
-		if got, want := e.since(start), at(3); !reflect.DeepEqual(got, want) || *tries[0].report.RequestsLeft != 4 {
+		if got, want := e.since(start), at(3); !reflect.DeepEqual(got, want) || *tries[0].report.StepsLeft != 4 {
 			t.Errorf("it reported at %v (%+v), want once, at 3s, with 4 left", got, tries)
 		}
-		h.requests = func(context.Context) (*int, error) {
+		h.stepsLeft = func(context.Context) (*int, error) {
 			return nil, fmt.Errorf("%w: %w", errHoldSourceGone, errors.New("the app-server is gone"))
 		}
 		done, stop = holding(t.Context(), h, src, true, nil)

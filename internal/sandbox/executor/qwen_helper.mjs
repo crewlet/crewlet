@@ -600,7 +600,7 @@ class Host {
   }
 
   // holdReport is what a held run tells the engine, as kimi_driver.js's: at
-  // work once asked; at rest, what runs, with the requests its cap leaves;
+  // work once asked; at rest, what runs, with the steps its cap leaves;
   // null with nothing to ask.
   holdReport() {
     const work = this.listed.map((t) => ({ id: String(t.id), kind: holdKinds.get(t.kind),
@@ -609,7 +609,7 @@ class Host {
     if (work.length === 0) return null
     this.holdAsked = true
     const cap = this.config.turnCap ?? 0
-    return { work, said: this.heard, ...(cap > 0 ? { requests_left: Math.max(0, cap - this.requests) } : {}) }
+    return { work, said: this.heard, ...(cap > 0 ? { steps_left: Math.max(0, cap - this.requests) } : {}) }
   }
 
   // holdTell tells the hold client anew as the main agent comes to rest or
