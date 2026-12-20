@@ -483,6 +483,71 @@ func TestARebuildKeepsAStoresValuesByteForByte(t *testing.T) {
 	}
 }
 
+// A REBUILD FIRES NO TRIGGER ON THE ROWS IT COPIES: its triggers are created
+// once every row is in, the rows copied apart included, so the copy holds
+// the rows a trigger wrote in the store and no more. A large row sits between
+// two small ones, so the copy inserts it last, out of rowid order.
+//
+// Mutation: create the triggers before the rows, and the trigger writes its
+// rows again (the copy of its table then collides, or holds them twice).
+func TestARebuildFiresNoTriggerOnTheRowsItCopies(t *testing.T) {
+	t.Parallel()
+	built := filepath.Join(t.TempDir(), "s")
+	db, err := store.CreateForeign(t.Context(), built)
+	if err != nil {
+		t.Fatal(err)
+	}
+	large := strings.Repeat("a large value, ", storeRowApartBytes/8)
+	for _, q := range []string{"CREATE TABLE t (v TEXT)", "CREATE TABLE seen (id INTEGER)",
+		"CREATE TRIGGER g AFTER INSERT ON t BEGIN INSERT INTO seen VALUES (new.rowid); END",
+		"INSERT INTO t VALUES ('small')", "INSERT INTO t VALUES ('" + large + "')",
+		"INSERT INTO t VALUES ('after the large one')", "PRAGMA wal_checkpoint(TRUNCATE)"} {
+		if _, err = db.ExecContext(t.Context(), q); err != nil {
+			t.Fatalf("%.60s: %v", q, err)
+		}
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(built)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, _, err := scrubbedStores(t, []tarMember{storeFile("s.db", string(body))}, []string{storeValue},
+		&storeRoom{}, nil)
+	if err != nil {
+		t.Fatalf("the scrub: %v", err)
+	}
+	read := func(db *sql.DB, q string) []string {
+		rows, err := db.QueryContext(t.Context(), q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = rows.Close() }()
+		var out []string
+		for rows.Next() {
+			var a, b string
+			if err := rows.Scan(&a, &b); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, a+" "+b)
+		}
+		return out
+	}
+	original, copied := openStore(t, body), openStore(t, kept["s.db"])
+	for _, q := range []string{"SELECT rowid, hex(v) FROM t ORDER BY rowid",
+		"SELECT rowid, id FROM seen ORDER BY rowid",
+		"SELECT name, tbl_name FROM sqlite_schema WHERE type = 'trigger'"} {
+		want, got := read(original, q), read(copied, q)
+		if len(want) == 0 || len(want) != 3 && !strings.Contains(q, "sqlite_schema") {
+			t.Fatalf("%s: the store holds %q, want its rows to compare", q, want)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: the rebuilt store holds %.200q, want the store's %.200q", q, got, want)
+		}
+	}
+}
+
 // A STORE OF SMALL PAGES WHOSE ROWS OVERFLOW 4096 IS REFUSED PAST ITS ROOM,
 // naming the store and its size: written at 4096-byte pages, a 4 KiB row no
 // longer fits one and its copy grows an eighth (12.6%, measured), past the
