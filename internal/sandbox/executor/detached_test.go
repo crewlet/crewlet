@@ -958,7 +958,8 @@ func TestNoLaunchIsAnArgument(t *testing.T) {
 				}
 				_, err := runner.Start(t.Context(), b, sandbox.RunRequest{Brief: "x"})
 				for _, e := range fake.Execs() {
-					if len(e.Command) > 128<<10 {
+					// The kernel counts the argument's closing NUL: 131,072 bytes is refused.
+					if len(e.Command) >= 128<<10 {
 						t.Errorf("the box was handed a command of %d bytes, past the one argument Linux takes: %.200s",
 							len(e.Command), e.Command)
 					}
