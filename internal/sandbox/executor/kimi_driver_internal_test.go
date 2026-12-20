@@ -470,6 +470,7 @@ func kimiDriverRun(t *testing.T, probe *kimiProbe, notes string, args ...string)
 		"servers": probe.servers, "mcpConfig": kimiMCPHome, "webDenied": probe.webDenied, "checkouts": probe.checkouts,
 		"turnCap": probe.turnCap, "hold": probe.hold})
 	for name, body := range map[string][]byte{kimi: []byte(stub), driver: []byte(kimiDriverSource),
+		filepath.Join(dir, holdClientFile):  holdClient,
 		filepath.Join(dir, "settings.json"): settings} {
 		writeHostProgram(t, name, body, 0o700)
 	}
@@ -859,6 +860,7 @@ func kimiFiled(t *testing.T, probe *kimiProbe) string {
 	kimiWrite(t, settings, `{}`)
 	driver := filepath.Join(dir, "d.mjs")
 	kimiWrite(t, driver, kimiDriverSource)
+	kimiWrite(t, filepath.Join(dir, holdClientFile), string(holdClient))
 	if err := os.MkdirAll(probe.work, 0o700); err != nil {
 		t.Fatal(err)
 	}

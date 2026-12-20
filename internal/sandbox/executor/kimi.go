@@ -405,7 +405,7 @@ func kimiHeld(req sandbox.RunRequest) bool {
 }
 
 // asksHold implements [holdAsker]: the driver asks, where the run has a hold
-// route (kimi_driver.js, holdThrough).
+// route (kimi_driver.js, through hold_client.mjs).
 func (Kimi) asksHold() {}
 
 // Events is a new decoder for one stream, read whole or followed ([Decoder]).
@@ -531,6 +531,9 @@ func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	}
 	if err := box.WriteFile(ctx, paths.KimiDriver(), []byte(kimiDriverSource)); err != nil {
 		return "", fmt.Errorf("executor: writing the Kimi run's driver: %w", err)
+	}
+	if err := box.WriteFile(ctx, paths.HoldClient(), holdClient); err != nil {
+		return "", fmt.Errorf("executor: writing the Kimi run's hold client: %w", err)
 	}
 	settings := kimiSettings{Profile: name, Thinking: req.Effort, Report: paths.SessionReport(),
 		Staging: paths.sessionReportStaging(), ServerPid: paths.KimiServerPid(),
@@ -919,12 +922,12 @@ func kimiMCP(s sandbox.MCPServer) map[string]any {
 }
 
 // artifactFiles is the files a Kimi run leaves in its box of its own: its
-// driver and its settings and their fresh copies, which hold the notes route's
+// driver, its hold client, and its settings and their fresh copies, which hold the notes route's
 // token. Its MCP servers stand in the home's file until its script puts the
 // home's own back ([kimiRestoreMCP]); its sessions and login are kept, and the
 // session its driver reported goes with every run's ([Runner.ClearArtifacts]).
 func (Kimi) artifactFiles(p Paths) []string {
-	return []string{p.KimiDriver(), p.KimiSettings(), p.KimiServerPid(), p.KimiSettingsFresh(),
+	return []string{p.KimiDriver(), p.HoldClient(), p.KimiSettings(), p.KimiServerPid(), p.KimiSettingsFresh(),
 		p.KimiMCPConfigFresh(), p.KimiLinesBefore(), p.KimiAgentRecords(), p.KimiAgentRecords() + ".next"}
 }
 

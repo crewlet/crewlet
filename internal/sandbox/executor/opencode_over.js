@@ -16,9 +16,8 @@
 // holdstdio.go gives). It then stands for good, its first line `STEP ended`,
 // since what is left running is to be stopped.
 
-import { spawn } from "node:child_process"
 import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
-import { createInterface } from "node:readline"
+import { boundedName, holdThrough } from "./hold_client.mjs"
 
 // SEEN_IDS is opencode_count.js's window, for its reason: each instance's
 // subscription hears an event, and a copy heard late would undo a later one.
@@ -31,109 +30,7 @@ const UNHEARD_MS = 60_000
 // PROMPT_MS bounds the call that gives one.
 const PROMPT_MS = 30_000
 
-// NAME_CHARS bounds what a piece of work is named by in a report, which keeps
-// a report within the line the helper reads (holdLineBytes) whatever command a
-// shell runs. A name is cut at a word: one the cut runs through is left out
-// whole, since the helper redacts what it is sent and a credential cut short
-// is no longer recognised.
-const NAME_CHARS = 400
-const boundedName = (name) => {
-  if (name.length <= NAME_CHARS) return name
-  const cut = name.slice(0, NAME_CHARS + 1)
-  return cut.slice(0, Math.max(cut.search(/\s\S*$/), 0)).trimEnd()
-}
-
-// HOLD_ENV is the variable the helper reads the hold route from, set in its
-// environment alone: the route names the run's token.
-const HOLD_ENV = "CREWLET_HOLD_URL"
-
-// AGAIN_MS is the pause before a helper that exited with the run going on is
-// started again, doubled to AGAIN_MOST_MS: a box that never starts one reports
-// nothing, and the engine ends it as silent.
-const AGAIN_MS = 1_000
-const AGAIN_MOST_MS = 30_000
-
 const states = (globalThis[Symbol.for("crewlet.over")] ??= new Map())
-
-// holdThrough runs the helper's hold client for as long as the run goes on, and
-// returns what to call when what is reported changes (changed) and when a note
-// is in front of the main agent (delivered, its number), which the helper keeps
-// at once. report is what to send, or null with nothing to ask; say hands a note
-// to the session, false where it could not; end is told why once, and nothing
-// is asked after.
-const holdThrough = ({ helper, url, tries, report, say, end }) => {
-  let child
-  let sent
-  let given = 0
-  let over = false
-  let again = AGAIN_MS
-  // write sends to one helper: an answer goes to the helper that asked, never its
-  // replacement, which asked nothing.
-  const write = (to, line) => {
-    try {
-      to.stdin.write(JSON.stringify(line) + "\n")
-    } catch {
-      // The helper is gone: started again once it closes, which sends the report anew.
-    }
-  }
-  const changed = () => {
-    if (over || child === undefined) return
-    const now = JSON.stringify(report())
-    if (now === sent) return
-    sent = now
-    write(child, { report: JSON.parse(now) })
-  }
-  const start = () => {
-    if (over) return
-    // A helper just started has nothing to ask, as a null report says, so it is
-    // sent the report only once there is one.
-    sent = "null"
-    const mine = spawn(helper, ["-adapter", "hold-stdio", "-hold-env", HOLD_ENV, "-tries", tries, "-tells"], {
-      env: { ...process.env, [HOLD_ENV]: url },
-      stdio: ["pipe", "pipe", "inherit"],
-    })
-    child = mine
-    let gone = false
-    const lost = (why) => {
-      if (gone || over) return
-      gone = true
-      process.stderr.write(`crewlet: the note helper asking the engine how this run ends ${why}; started again\n`)
-      setTimeout(start, again)
-      again = Math.min(again * 2, AGAIN_MOST_MS)
-    }
-    mine.on("error", (err) => lost(`could not run: ${err.message}`))
-    // On 'close', not 'exit': its output read to the end, so an `end` it said
-    // before exiting is heard rather than raced by a replacement.
-    mine.on("close", (code, signal) => lost(`exited (${signal ?? code})`))
-    mine.stdin.on("error", () => {})
-    // A HELPER STARTED AGAIN is told the newest note delivered, which one that
-    // exited may not have kept.
-    if (given > 0) write(mine, { delivered: given })
-    createInterface({ input: mine.stdout }).on("line", async (line) => {
-      let word
-      try {
-        word = JSON.parse(line)
-      } catch {
-        return
-      }
-      again = AGAIN_MS
-      if (word?.do === "end") {
-        over = true
-        end(typeof word.why === "string" ? word.why : "")
-      } else if (word?.do === "say") {
-        write(mine, { given: (await say(word.say, word.said)) === true })
-      }
-    })
-    changed()
-  }
-  start()
-  const delivered = (number) => {
-    if (number <= given) return
-    given = number
-    if (child !== undefined) write(child, { delivered: number })
-  }
-  return { changed, delivered }
-}
 
 const stateFor = (file, main, hold, prompt) => {
   let state = states.get(file)

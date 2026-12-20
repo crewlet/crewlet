@@ -84,6 +84,7 @@ import { execFile, spawn } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
+import { boundedName, holdThrough } from "./hold_client.mjs"
 
 // startBoundMs bounds `kimi web`'s first line: about four seconds on one core
 // (measured on 2.7.2), so a minute is room for a loaded box.
@@ -159,24 +160,6 @@ const handPrefix = "crewlet-checkouts-"
 const holdPrefix = "crewlet-hold-"
 const holdID = holdPrefix + randomUUID() + "-"
 
-
-// nameChars bounds what a piece of work is named by in a report, cut at a word,
-// for opencode_over.js's reasons (NAME_CHARS).
-const nameChars = 400
-const boundedName = (name) => {
-  if (name.length <= nameChars) return name
-  const cut = name.slice(0, nameChars + 1)
-  return cut.slice(0, Math.max(cut.search(/\s\S*$/), 0)).trimEnd()
-}
-
-// holdEnv is the variable the helper reads the hold route from, set in its
-// environment alone: the route names the run's token.
-const holdEnv = "CREWLET_HOLD_URL"
-
-// againMs is the pause before a helper that exited with the run going on is
-// started again, doubled to againMostMs, as opencode_over.js's.
-const againMs = 1_000
-const againMostMs = 30_000
 
 // holdEndBoundMs bounds how long a run the engine ended waits for what it stopped
 // to end and for the turns Kimi opens to tell of it to START; a turn begun runs
@@ -450,7 +433,16 @@ async function run() {
   if (!posted.ok) return fail("Kimi refused the brief: " + posted.why)
 
   if (typeof settings.hold?.url === "string" && settings.hold.url !== "") {
-    hold = holdThrough(settings.hold)
+    hold = holdThrough({
+      ...settings.hold,
+      report: holdReport,
+      // A SAY NAMING NO TEXT OR NUMBER IS NOT GIVEN.
+      say: (text, number) => (typeof text === "string" && Number.isSafeInteger(number) ? holdSay(text, number) : false),
+      end: (why) => {
+        holdOver = why
+      },
+      gone: () => life.signal.aborted,
+    })
     // THE RECORDS READ ONCE A SECOND WHILE THE RUN ASKS, its turns included, so
     // the helper hears the agent at work and a note's delivery (heldMs).
     setInterval(() => {
@@ -1053,81 +1045,6 @@ async function steerable() {
 async function handOver(id, text) {
   const route = (await steerable()) ? "steer" : "prompts"
   return call("POST", `/api/v1/sessions/${sid}/${route}`, { prompt_id: id, content: [{ type: "text", text }], disabled_tools: disabledTools() })
-}
-
-// holdThrough runs the note helper's hold client (hold-stdio) for as long as the
-// run goes on, as opencode_over.js's holdThrough does, and returns what to call
-// when what is reported changes (changed) and when a note is in front of the
-// main agent (delivered, its number), which the helper keeps at once.
-function holdThrough({ url, helper, tries }) {
-  let child
-  let sent
-  let given = 0
-  let over = false
-  let again = againMs
-  // write sends to one helper: an answer goes to the helper that asked, never
-  // its replacement, which asked nothing.
-  const write = (to, line) => {
-    try {
-      to.stdin.write(JSON.stringify(line) + "\n")
-    } catch {
-      // The helper is gone: started again once it closes, which sends the report anew.
-    }
-  }
-  const changed = () => {
-    if (over || child === undefined) return
-    const now = JSON.stringify(holdReport())
-    if (now === sent) return
-    sent = now
-    write(child, { report: JSON.parse(now) })
-  }
-  const start = () => {
-    if (over || life.signal.aborted) return
-    sent = "null"
-    const mine = spawn(helper, ["-adapter", "hold-stdio", "-hold-env", holdEnv, "-tries", tries, "-tells"], {
-      env: { ...process.env, [holdEnv]: url },
-      stdio: ["pipe", "pipe", "inherit"],
-    })
-    child = mine
-    let gone = false
-    const lost = (why) => {
-      if (gone || over || life.signal.aborted) return
-      gone = true
-      process.stderr.write(`crewlet: the note helper asking the engine how this run ends ${why}; started again\n`)
-      setTimeout(start, again).unref()
-      again = Math.min(again * 2, againMostMs)
-    }
-    mine.on("error", (err) => lost(`could not run: ${err.message}`))
-    // On 'close', not 'exit': its output read to the end, so an `end` it said
-    // before exiting is heard rather than raced by a replacement.
-    mine.on("close", (code, signal) => lost(`exited (${signal ?? code})`))
-    mine.stdin.on("error", () => {})
-    if (given > 0) write(mine, { delivered: given })
-    let partial = ""
-    mine.stdout.setEncoding("utf8")
-    mine.stdout.on("data", (chunk) => {
-      const lines = (partial + chunk).split("\n")
-      partial = lines.pop()
-      for (const line of lines) {
-        const word = parsed(line)
-        again = againMs
-        if (word?.do === "end") {
-          over = true
-          holdOver = typeof word.why === "string" ? word.why : ""
-        } else if (word?.do === "say" && typeof word.say === "string" && Number.isSafeInteger(word.said)) {
-          quietly(holdSay(word.say, word.said).then((ok) => write(mine, { given: ok })))
-        }
-      }
-    })
-    changed()
-  }
-  start()
-  const delivered = (number) => {
-    if (number <= given) return
-    given = number
-    if (child !== undefined) write(child, { delivered: number })
-  }
-  return { changed, delivered }
 }
 
 // holdSay posts the engine's note number, text, to the session: under its

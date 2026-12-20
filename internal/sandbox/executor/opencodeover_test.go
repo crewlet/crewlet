@@ -96,6 +96,10 @@ func TestEveryOpenCodeRunLoadsThePluginThatSaysItIsOver(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	client, err := os.ReadFile("hold_client.mjs")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for name, req := range map[string]sandbox.RunRequest{"plain": {Brief: "x"},
 		"capped": {Brief: "x", Limits: sandbox.Limits{MaxTurns: 3}}} {
 		_, raw, b := writeOpenCodeConfigIn(t, req)
@@ -122,6 +126,9 @@ func TestEveryOpenCodeRunLoadsThePluginThatSaysItIsOver(t *testing.T) {
 		}
 		if written, err := b.ReadFile(t.Context(), p.OpenCodeOverPlugin()+"/index.js"); err != nil || !bytes.Equal(written, source) {
 			t.Errorf("%s: the plugin in the box is not opencode_over.js (%v)", name, err)
+		}
+		if written, err := b.ReadFile(t.Context(), p.OpenCodeOverPlugin()+"/hold_client.mjs"); err != nil || !bytes.Equal(written, client) {
+			t.Errorf("%s: the hold client beside the plugin is not hold_client.mjs (%v)", name, err)
 		}
 	}
 }
