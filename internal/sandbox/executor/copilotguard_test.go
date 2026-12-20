@@ -67,8 +67,8 @@ func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 	}{
 		"nothing switches either off": {settings: "experimental=true\n"},
 		"entries naming others, and values Copilot keeps": {
-			home:     `{"model":"m","extensions":{"mode":"load_only"}}`,
-			settings: "experimental=true\nextensions.mode=load_only\nextensions.disabledExtensions=user:other\nextensions.disabledExtensions=crewlet-notes\nmodel=m\ndisabledMcpServers=other\n",
+			home:     `{"model":"m","extensions":{"mode":"load_and_augment"}}`,
+			settings: "experimental=true\nextensions.mode=load_and_augment\nextensions.disabledExtensions=user:other\nextensions.disabledExtensions=crewlet-notes\nmodel=m\ndisabledMcpServers=other\n",
 			repo:     "disabledMcpServers=Crewlet\n", local: "disabledMcpServers=other\n",
 			policy: `{"deniedMcpServers":[{"serverName":"other"},{"serverName":"Crewlet"},{"serverUrl":"http://127.0.0.1:9/MCP/*"}],
 				"allowedMcpServers":[{"serverUrl":"HTTP://127.0.0.1:9/*"},{"serverName":"other"}],"allowManagedHooksOnly":true,
