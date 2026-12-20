@@ -277,7 +277,7 @@ A message somebody writes about a seat's running executor run, and that is hande
   - `requester`: whom the turn works for, or a seat or credential writing for them under this run's permissions, which the header says wrote it for them, told apart from them by identity, never by the names shown;
   - `lead`: a seat the chart puts above this one, a person's or an agent's, never an administrator or a credential;
   - `colleague`: any other seat, person or credential of the company;
-  - `outside`: an account no seat, person or credential of the company holds, decided by the account alone, whoever wrote the words it carries.
+  - `outside`: an account no seat, person or credential of the company holds, decided by the account alone, whoever wrote the words it carries. A writer whose seat the chart has since dropped holds none any longer, so their message is stated as outside too, by the account it was written from.
 
   A write for the requester under permissions the run does not hold is stamped by who its writer is, and the header says so.
 - **Whom they wrote for**, where their write carried somebody.
