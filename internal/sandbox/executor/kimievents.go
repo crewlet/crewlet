@@ -232,7 +232,9 @@ func (d *kimiEvents) Entries(end bool) []string {
 	return d.transcript.take(end)
 }
 
-// Skipped implements [Decoder].
+// Skipped implements [Decoder]. A usage record whose scope its opening does
+// not show is no undecided count: it is never a step, and the live tally drops
+// it too ([kimiWireCount.Skipped]).
 func (d *kimiEvents) Skipped(line LongLine) {
 	d.transcript.skip(line.Size, line.Bound)
 	switch lineType(line) {
@@ -251,8 +253,6 @@ func (d *kimiEvents) Skipped(line LongLine) {
 				d.recorded(agent, false)
 			case "turn":
 				d.replied(agent)
-			case "":
-				d.undecided++
 			}
 		}
 	case "context.append_loop_event":
