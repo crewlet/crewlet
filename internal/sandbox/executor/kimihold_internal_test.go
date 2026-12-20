@@ -139,6 +139,44 @@ func kimiShell(t *testing.T) (*exec.Cmd, chan struct{}) {
 	return shell, over
 }
 
+// A CAPPED HELD KIMI RUN SAYS WHAT ITS CAP LEAVES: each report at rest
+// carries steps_left, the turn cap less the requests the run made, here the
+// brief's two steps, by the name the engine's hold reads (internal/notehelper's
+// hold-stdio report).
+//
+// Mutations: name it otherwise, or leave the steps out: red.
+func TestACappedHeldKimiRunSaysWhatItsCapLeaves(t *testing.T) {
+	t.Parallel()
+	shell, ended := kimiShell(t)
+	helper, log := holdHelper(t, `{"do":"end","why":"chosen"}`)
+	records := kimiHeldRecords(shell.Process.Pid)
+	step := `{"type":"context.append_loop_event","agentId":"main","event":{"type":"step.begin","uuid":"s%d","turnId":"0","step":%d},"time":1}` + "\n"
+	records["main"] = strings.Replace(records["main"], `{"type":"turn.ended"`, fmt.Sprintf(step, 1, 1)+fmt.Sprintf(step, 2, 2)+
+		`{"type":"turn.ended"`, 1)
+	probe := &kimiProbe{t: t, idle: make(chan struct{}, 64), grows: []map[string]string{records},
+		turnCap: 50, hold: map[string]any{"url": "https://engine.example.com/mcp/the-token/hold", "helper": helper,
+			"tries": filepath.Join(t.TempDir(), "hold-tries")}}
+	probe.onCancel = func(string) { probe.grow(kimiStoppedRecords()) }
+	probe.idle <- struct{}{}
+	cmd, stdout := kimiDriverRun(t, probe, "")
+	if code := kimiDriverEnds(t, cmd); code != 0 {
+		t.Fatalf("the driver exited %d, want 0:\n%s\n%s", code, stdout, probe.stderr.String())
+	}
+	if strings.Contains(stdout.String(), `"type":"`+kimiShellStopped+`"`) {
+		<-ended
+	}
+	_, lines := holdHeard(t, log)
+	var first map[string]any
+	for _, line := range lines {
+		if r, ok := line["report"].(map[string]any); ok && first == nil {
+			first = r
+		}
+	}
+	if first["steps_left"] != 48.0 || first["requests_left"] != nil {
+		t.Errorf("its first report was %v, want the 48 steps a cap of 50 leaves past two as steps_left", first)
+	}
+}
+
 // A HELD KIMI RUN ASKS THE ENGINE AND ENDS ON ITS WORD, AND NEVER CUTS A TURN:
 // resting beside a sub-agent and a shell, it reports both by the ids Kimi keeps
 // for them through the helper started with the route in its environment alone;
