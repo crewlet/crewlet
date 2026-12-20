@@ -37,6 +37,7 @@ func TestEveryToolAPhaseSurfaceOffersOfItsOwnIsANameTheWalkReads(t *testing.T) {
 		launcher: launcher,
 		ask:      builtin.NewAskAndWait(builtin.RunAskDeps{Desk: noAsks{}}),
 		browser:  builtin.NewWaitForBrowser(noBrowserWaits{}),
+		meets:    meetsDesk{may: true},
 	})
 	if _, _, err := r.Execute(context.Background(), 1, "", nil); err != nil {
 		t.Fatalf("Execute: %v", err)
@@ -77,10 +78,12 @@ func TestEveryToolAPhaseSurfaceOffersOfItsOwnIsANameTheWalkReads(t *testing.T) {
 			}
 		}
 	}
-	// THE CONTROL: the run's two endings and its browser wait are among the
-	// executor's tools, so the case read the surface the run is offered.
+	// THE CONTROL: the run's two endings, its browser wait and its call of a
+	// meet are among the executor's tools, so the case read the surface the
+	// run is offered.
 	executor := toolNames(launcher.last(t).Surface.ToolDefs())
-	for _, own := range []string{runner.SubmitWorkTool, builtin.AskAndWaitTool, builtin.WaitForBrowserTool} {
+	for _, own := range []string{runner.SubmitWorkTool, builtin.AskAndWaitTool, builtin.WaitForBrowserTool,
+		builtin.CallMeetTool} {
 		if !slices.Contains(executor, own) {
 			t.Errorf("the executor's run offers %v, without %s", executor, own)
 		}
