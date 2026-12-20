@@ -2886,8 +2886,10 @@ type PendingStore interface {
 	// while that waits served to nobody, within [MaxItemWakes] and
 	// [MaxWakeItemBytes], else opens one, past [MaxJobWakes] for the job or
 	// [MaxTurnWakes] for the turn [ErrWakesSpent]; a seal past
-	// [MaxWakeItemBytes] is [ErrWakeTooLarge]. A retry of a wake held answers
-	// its item. No fence. See the package doc, "A wake joins a running run".
+	// [MaxWakeItemBytes] is [ErrWakeTooLarge]. Its [MeetMove] moves
+	// [PendingRun.Meets] in the same write, a join past [MaxRunMeets]
+	// [ErrRunMeetsFull] with nothing filed. A retry of a wake held answers its
+	// item. No fence. See the package doc, "A wake joins a running run".
 	FileWake(ctx context.Context, turnID string, filing WakeFiling) (RunNote, error)
 
 	// CountRunSend counts delta messages the job names sent other runs

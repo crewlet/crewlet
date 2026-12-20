@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -28,6 +30,7 @@ var wakeItemCases = []struct {
 	{"AWakeItemIsServedOnlyWholeAsItsServerReadIt", testAWakeItemIsServedOnlyWholeAsItsServerReadIt},
 	{"AJobsWakesCrowdOutNoLateCall", testAJobsWakesCrowdOutNoLateCall},
 	{"APersonCannotFileAWake", testAPersonCannotFileAWake},
+	{"AMeetsMessageMovesTheRunsMeetsInItsOwnWrite", testAMeetsMessageMovesTheRunsMeetsInItsOwnWrite},
 }
 
 // sealedWake is a wake as the engine hands the store one: its id and size
@@ -421,5 +424,52 @@ func testAJobsWakesCrowdOutNoLateCall(t *testing.T, s sandbox.PendingStore) {
 	if got := lateItems(t, s, turn); len(got) != sandbox.MaxJobItems {
 		t.Errorf("the job holding %d wake items is handed late calls %v, want all %d", sandbox.MaxJobWakes,
 			itemCalls(got), sandbox.MaxJobItems)
+	}
+}
+
+// A MEET'S MESSAGE MOVES THE RUN'S MEETS IN ITS OWN WRITE: filed with a join,
+// the run is in the meet once the note is on its record, and a retry of it
+// changes nothing; filed as the meet's closing word, the run is out of it;
+// a join past [sandbox.MaxRunMeets] files nothing and leaves the list whole.
+//
+// Mutation: apply the move only to a new item, apply it after a refusal, or
+// file the wake when the join is refused, and this goes red.
+func testAMeetsMessageMovesTheRunsMeetsInItsOwnWrite(t *testing.T, s sandbox.PendingStore) {
+	const turn = "t-wake-meet"
+	ctx := t.Context()
+	job := mustLaunched(t, s, run(turn))
+	meet := uuid.New()
+	join := sandbox.WakeFiling{Launch: job, Wake: sealedWake("m-1", 64), Meet: sandbox.MeetMove{ID: meet, Join: true}}
+	for range 2 {
+		if _, err := s.FileWake(ctx, turn, join); err != nil {
+			t.Fatalf("a meet's message filed with a join: %v", err)
+		}
+	}
+	if got := mustGet(t, s, turn).Meets; !slices.Equal(got, []uuid.UUID{meet}) {
+		t.Errorf("after a joining message, filed twice, the run is in %v, want the meet once", got)
+	}
+	if _, err := s.FileWake(ctx, turn, sandbox.WakeFiling{Launch: job, Wake: sealedWake("m-2", 64),
+		Meet: sandbox.MeetMove{ID: meet, Leave: true}}); err != nil {
+		t.Fatalf("the meet's closing word: %v", err)
+	}
+	if got := mustGet(t, s, turn).Meets; len(got) != 0 {
+		t.Errorf("after the meet's closing word the run is in %v, want none", got)
+	}
+	if _, err := s.FileWake(ctx, turn, sandbox.WakeFiling{Launch: job, Wake: sealedWake("m-3", 64),
+		Meet: sandbox.MeetMove{ID: meet, Join: true, Leave: true}}); err == nil {
+		t.Error("a message that both joins and leaves its meet was filed")
+	}
+	busy := run("t-wake-meets-full")
+	for range sandbox.MaxRunMeets {
+		busy.Meets = append(busy.Meets, uuid.New())
+	}
+	busyJob := mustLaunched(t, s, busy)
+	if _, err := s.FileWake(ctx, busy.TurnID, sandbox.WakeFiling{Launch: busyJob, Wake: sealedWake("m-4", 64),
+		Meet: sandbox.MeetMove{ID: meet, Join: true}}); !errors.Is(err, sandbox.ErrRunMeetsFull) {
+		t.Errorf("a join past the run's meets answered %v, want ErrRunMeetsFull", err)
+	}
+	if got := mustGet(t, s, busy.TurnID); !slices.Equal(got.Meets, busy.Meets) || len(wakesIn(t, s, busy.TurnID)) != 0 {
+		t.Errorf("a refused join left meets %v and wakes %v, want the list whole and nothing filed", got.Meets,
+			wakesIn(t, s, busy.TurnID))
 	}
 }
