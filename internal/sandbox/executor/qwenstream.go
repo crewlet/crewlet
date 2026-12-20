@@ -40,6 +40,9 @@ const (
 	// (qwen_helper.mjs, block). It comes before Qwen Code's notice of the
 	// block, which starts with qwenBlockedNotice.
 	qwenKeptEvent = "crewlet_qwen_kept"
+	// qwenEngineEndEvent is the engine's end of a held run, as the helper
+	// starts to stop what the run left running (qwen_helper.mjs, holdSettle).
+	qwenEngineEndEvent = "crewlet_qwen_engine_end"
 )
 
 // qwenBlockedNotice starts the chunk, with no _meta, in which Qwen Code says a
@@ -236,8 +239,11 @@ type qwenEvents struct {
 	notice bool
 	// cut is the newest hook to keep a note drained into a turn, which the
 	// block ended there before its agent finished, while no reply of the main
-	// agent's has followed to carry the work on: the run is no success.
-	cut string
+	// agent's has followed to carry the work on: the run is no success. A
+	// reply after the engine's end (engineEnded) is teardown, the turn telling
+	// of a sub-agent that end stopped, and carries nothing on.
+	cut         string
+	engineEnded bool
 
 	session  string
 	window   int64
@@ -326,6 +332,8 @@ func (d *qwenEvents) Line(line []byte) {
 	case qwenScheduledEvent:
 		d.scheduled = nil
 		_ = json.Unmarshal(ev.Jobs, &d.scheduled)
+	case qwenEngineEndEvent:
+		d.engineEnded = true
 	case qwenKeptEvent:
 		if d.noted != nil {
 			d.resetAnswer()
@@ -379,7 +387,10 @@ func (d *qwenEvents) update(raw json.RawMessage) {
 	}
 	if chunk && wireObject(meta.Usage) {
 		d.mainReplied()
-		d.noted, d.cut = nil, ""
+		d.noted = nil
+		if !d.engineEnded {
+			d.cut = ""
+		}
 	}
 	if chunk && wireObject(meta.BackgroundTask) && looseString(meta.Source) != qwenReplied {
 		// QWEN CODE'S OWN WORDS about a background task, no reply of the model's.

@@ -576,6 +576,9 @@ class Host {
       if (this.inbox.held.length > 0 && this.sending === null && this.holdOver === null) this.personSay(session)
       this.holdTell()
       if (this.holdOver !== null) {
+        // WHAT FOLLOWS IS TEARDOWN: the turn telling of a sub-agent the stop
+        // ends carries none of the run's work on (qwenstream.go).
+        this.out({ type: "crewlet_qwen_engine_end" })
         await this.holdStop(session)
         break
       }

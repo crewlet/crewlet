@@ -225,12 +225,14 @@ func TestAPersonsQwenNoteAHookKeepsLeavesTheAnswerAsItWas(t *testing.T) {
 // A QWEN RUN WHOSE TURN A KEPT NOTE CUT IS NO SUCCESS UNLESS A TURN CARRIED ON:
 // a person's note drained into the brief's turn, which the hook keeping it
 // ends there, stops the brief's work part-way, as in a person's own session.
-// The run fails saying so where no reply of the main agent's followed, its
-// brief leaving nothing running to ask the engine of, and succeeds where the
-// engine's note's turn did; its report names the cut either way, and a note
-// taken at rest, a turn of its own, cuts nothing.
+// The run fails saying so where no reply of the main agent's followed before
+// the engine's end: none at all, or only the turn telling of a sub-agent that
+// end stopped, which is teardown. It succeeds where the engine's note's turn
+// replied, or a sub-agent's own end was told in a turn: its report names the
+// cut either way, and a note taken at rest, a turn of its own, cuts nothing.
 //
-// Mutations: read no cut, or let no later reply carry the work on: red.
+// Mutations: read no cut, let no later reply carry the work on, count a reply
+// past the engine's end, or none to a sub-agent's notice: red.
 func TestAQwenRunWhoseTurnAKeptNoteCutIsNoSuccessUnlessATurnCarriedOn(t *testing.T) {
 	t.Parallel()
 	const text = "## A note from eve, sent while this turn was running\nuse staging"
@@ -244,8 +246,14 @@ func TestAQwenRunWhoseTurnAKeptNoteCutIsNoSuccessUnlessATurnCarriedOn(t *testing
 		success    bool
 	}{
 		{"nothing after", map[string]any{"blockDrain": true, "asks": []map[string]any{{"tasks": []any{}}}}, nil, false},
+		{"the engine's end stopping a sub-agent", map[string]any{"launched": []string{"c1"}, "blockDrain": true, "asks": agent},
+			[]string{end}, false},
 		{"the engine's note after", map[string]any{"launched": []string{"c1"}, "blockDrain": true, "asks": agent},
 			[]string{`{"do":"say","say":"HOLD-NOTE-1","said":1}`, "@1 " + end}, true},
+		{"a sub-agent's own end told after", map[string]any{"launched": []string{"c1"}, "blockDrain": true,
+			"asks": []map[string]any{agent[0], {"tasks": []any{qwenTask("agent", "c1", "completed")},
+				"turns": []map[string]any{{"toolUseId": "c1", "text": "c1 found it.", "reason": "end_turn"}}}, {"tasks": []any{}}}},
+			nil, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
