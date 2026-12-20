@@ -855,7 +855,7 @@ A take's tenure is marked answered, in a write that holds it 30 seconds as a ren
 
 A take is one gesture, answered for one hold. Once a marked tenure has ended, however it ended, the store answers its take asked again that it is over, whoever holds the browser by then, and writes nothing: it decides on the record its claim would write over, so a take racing that end keeps the tenure or finds it over, and never begins a second one. The mark spends the take, not a `202` arriving, since no store can tell a `202` that reached the person from one lost, or from an ask that failed once its mark landed. The record carries each spent take apart from the ends, so it holds through twelve later marked tenures, which no withdrawn one counts toward, and for the bucket's age after the record's last write, past which the take is answered as a new one. An unmarked tenure answered nobody, so its take asked again is taken afresh.
 
-A person takes one with [`PUT /executors/{turn_id}/browser/control`](../reference/api-endpoints.md#put-executorsturn_idbrowsercontrol) ([Taking control of a seat's browser](code-sandbox.md#taking-control-of-a-seats-browser)); no dashboard screen offers it yet.
+A person takes one beside the browser's picture on the dashboard ([A person takes a seat's browser](../reference/dashboard-design.md#a-person-takes-a-seats-browser)), through [`PUT /executors/{turn_id}/browser/control`](../reference/api-endpoints.md#put-executorsturn_idbrowsercontrol) ([Taking control of a seat's browser](code-sandbox.md#taking-control-of-a-seats-browser)).
 
 ---
 

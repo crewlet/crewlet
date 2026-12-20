@@ -27,7 +27,13 @@ import {
 import { engineJson } from "~/test/engineAnswer.ts";
 import { withDerived } from "~/test/org.ts";
 import { PANEL_ACTIONS } from "../words.ts";
-import { ASK_HEARD, DIALOG_TITLES, PAUSED_WORDS, UNAVAILABLE_WORDS } from "./pageWords.ts";
+import {
+  ASK_HEARD,
+  DIALOG_TITLES,
+  KEYS_HELP,
+  PAUSED_WORDS,
+  UNAVAILABLE_WORDS,
+} from "./pageWords.ts";
 import { controlOf, noteOf } from "./store.ts";
 import {
   CONTROL_ORG,
@@ -52,6 +58,8 @@ import {
   HELD_WORDS,
   IDLE_TITLE,
   KEPT_NEXT,
+  LEAVING_NOTE_WORDS,
+  LEAVING_WORDS,
   NOTE_HELPER,
   NOTE_KEPT,
   NOTE_LABEL,
@@ -86,6 +94,8 @@ vi.mock("~/lib/dictation/source.ts", async (actual) => {
 
 const TURN = "0190a5c1-0000-7000-8000-00000000c0de";
 const engine = controlEngine();
+/** Where the kit's live region is drawn, apart from the page ([mounted]). */
+let speaking: HTMLElement | null = null;
 
 beforeEach(() => {
   vi.useFakeTimers({
@@ -114,7 +124,8 @@ afterEach(async () => {
 /**
  * A panel of a job of its own, or of launchId's, its reader known, as a case
  * drives and leaves it; onCommit told of each commit that draws it, once its
- * layout effects have run.
+ * layout effects have run; drawn once drawing waits for, its stream's first
+ * view read before then.
  */
 async function mounted(
   first: Shown = {},
@@ -122,7 +133,13 @@ async function mounted(
     launchId = nextLaunch(),
     reader = CONTROL_READER,
     onCommit = () => {},
-  }: { launchId?: string; reader?: typeof CONTROL_READER; onCommit?: () => void } = {},
+    drawing = async () => {},
+  }: {
+    launchId?: string;
+    reader?: typeof CONTROL_READER;
+    onCommit?: () => void;
+    drawing?: () => Promise<void>;
+  } = {},
 ) {
   const client = new Store();
   client.applyOrg(withDerived(CONTROL_ORG) as never);
@@ -130,9 +147,12 @@ async function mounted(
   socket.query = ((what: string) =>
     what === "viewer" ? Promise.resolve(reader) : new Promise(() => {})) as never;
   const { Page, show } = controlPage(TURN, launchId, first);
+  await drawing();
+  // THE KIT SPEAKS IN A REGION OF ITS OWN, beside the page, as the app keeps
+  // it beside the screen the page outline is read from.
+  speaking = render(<Announcer label="Announcements" />).container;
   const { container, unmount } = render(
     <ClientContext.Provider value={{ store: client, socket }}>
-      <Announcer label="Announcements" />
       <ViewerProvider>
         <Profiler id="panel" onRender={onCommit}>
           <Page />
@@ -166,7 +186,7 @@ const drawn = () => {
   return [...(copy?.children ?? [])].map((el) => el.textContent).join(" | ");
 };
 /** A hold as it is drawn with nothing to warn of. */
-const HELD = `You are controlling Ada's browser. | Hand backLet go | ${HELD_WORDS} ${WAYS_OUT_WORDS}`;
+const HELD = `You are controlling Ada's browser. | Hand backLet go | ${HELD_WORDS} ${WAYS_OUT_WORDS} ${LEAVING_WORDS}`;
 const heard = () => within(layer()!).getByRole("status").textContent;
 const button = (name: string) => screen.getByRole("button", { name });
 /** The controls' presses, but the held page's. */
@@ -536,7 +556,7 @@ describe("a browser held", () => {
     const at = await mounted();
     await CONTROL_STATES["interrupted"]!(at);
     expect(drawn()).toBe(
-      `Your control of Ada's browser is interrupted. | Hand backLet go | ${WAYS_OUT_WORDS} | ${SUSPENDED_WORDS}`,
+      `Your control of Ada's browser is interrupted. | Hand backLet go | ${WAYS_OUT_WORDS} ${LEAVING_WORDS} | ${SUSPENDED_WORDS}`,
     );
   });
 
@@ -626,10 +646,11 @@ describe("the panels that show it", () => {
 
   // THE STORE HEARS EACH VIEW'S BOOT, which the person's input goes under,
   // from whichever panel's stream named it; a status answer names none, and
-  // leaves the last a view named.
+  // tells the store nothing (its module doc).
   //
-  // Mutation: hand the store its own boot back, or a panel's last view's as a
-  // status answer comes, which another panel's newer view has overtaken.
+  // Mutation: feed the store the panel's answer, or a panel's last view again
+  // as a status answer comes, as if it had just arrived, though another panel's
+  // newer view has overtaken it.
   test("each view's boot reaches the store, and a status answer leaves it", async () => {
     const launchId = nextLaunch();
     const store = controlOf(TURN, launchId);
@@ -639,6 +660,29 @@ describe("the panels that show it", () => {
     second.show({ view: { boot: "fedcba9876543210" } });
     expect(store.boot()).toBe("fedcba9876543210");
     first.show({ read: true });
+    expect(store.boot()).toBe("fedcba9876543210");
+  });
+
+  // CONTROLS DRAWN LATE ARE HANDED THEIR PANEL'S LAST VIEW AS IT ARRIVED:
+  // one another panel's newer view overtook before they were drawn tells the
+  // store nothing.
+  //
+  // Mutation: tell the store a panel's view as arriving as the controls are
+  // drawn.
+  test("controls drawn late never let their panel's older view override a newer one", async () => {
+    const launchId = nextLaunch();
+    const store = controlOf(TURN, launchId);
+    await mounted(
+      { view: { boot: "0123456789abcdef" } },
+      {
+        launchId,
+        // Read by another panel a second after this panel's own, before its controls are drawn.
+        drawing: async () => {
+          await act(() => vi.advanceTimersByTimeAsync(1_000));
+          store.viewed(controlView("free"), "fedcba9876543210", performance.now());
+        },
+      },
+    );
     expect(store.boot()).toBe("fedcba9876543210");
   });
 
@@ -665,6 +709,36 @@ describe("handing the browser back", () => {
           new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
         ),
     );
+
+  // WHY A PRESS IS HELD IS READ RIGHT UNDER THE PRESSES, and the held page,
+  // how its picture is used first, only after it.
+  //
+  // Mutation: draw the held page between the presses and why one is held.
+  test("why Hand back is held is read right under the presses, the held page after it", async () => {
+    const at = await mounted();
+    await CONTROL_STATES["the form"]!(at);
+    const parts = [...layer()!.children];
+    const row = parts.findIndex((el) => el.classList.contains("browser-control-row"));
+    expect(row).toBeGreaterThan(0);
+    expect(parts[row + 1]?.textContent).toBe(HAND_BACK_HELD.unanswered);
+    expect(parts[row + 2]?.className).toBe("browser-control-page");
+    expect(parts[row + 2]?.textContent).toContain(KEYS_HELP);
+  });
+
+  // THE IDLE WARNING STANDS ABOVE THE HELD PAGE, where the other facts of
+  // control stand, so it is in view wherever the picture is, never under the
+  // page's text field and tabs.
+  //
+  // Mutation: draw the idle warning after the held page.
+  test("the idle warning stands above the held page", async () => {
+    const at = await mounted();
+    await CONTROL_STATES["held, idle"]!(at);
+    const parts = [...layer()!.children];
+    const warning = parts.findIndex((el) => el.textContent?.startsWith(IDLE_TITLE));
+    const page = parts.findIndex((el) => el.classList.contains("browser-control-page"));
+    expect(warning).toBeGreaterThan(0);
+    expect(warning).toBeLessThan(page);
+  });
 
   // Mutation: choose Done to begin with, or send on a choice.
   test("asks what the person did, answers nothing for them, and sends nothing by an answer", async () => {
@@ -810,7 +884,11 @@ describe("handing the browser back", () => {
       ["Keep control", "true"],
     ]);
     const says = [...document.querySelectorAll(".browser-control-says")].map((p) => p.textContent);
-    expect(says).toEqual([`${HELD_WORDS} ${WAYS_OUT_WORDS}`]);
+    expect(says).toEqual([
+      LEAVING_NOTE_WORDS,
+      `${HELD_WORDS} ${WAYS_OUT_WORDS} ${LEAVING_WORDS}`,
+      LEAVING_NOTE_WORDS,
+    ]);
     at.press("Hand back");
     other.press("Let go");
     third.press("Hand back");
@@ -1397,7 +1475,9 @@ describe("in every state", () => {
 
   // Mutation: a role of dialog, a form, a second primary action, a part drawn
   // outside the panel, or anything between who has the browser and the row but
-  // what a press asks.
+  // what a press asks. The page outline holds nothing at all: a part drawn
+  // outside the panel's private root need hold no word of the browser's to be
+  // a leak, since a press, an option or a tab's title is named by its words.
   test.each(Object.entries(CONTROL_STATES))("%s", async (_name, reach) => {
     const at = await mounted();
     await reach(at);
@@ -1424,7 +1504,7 @@ describe("in every state", () => {
     // Inside the panel's private root, and nowhere else on the page.
     const panel = controls.closest("[data-assistant-private]")!;
     expect(panel.className).toBe("browser-panel");
-    expect(JSON.stringify(buildPageView(document.body))).not.toContain("browser");
+    expect(buildPageView(document.body, speaking)).toEqual({ nodes: [] });
     expect(within(controls).getAllByRole("status")).toHaveLength(1);
   });
 });
