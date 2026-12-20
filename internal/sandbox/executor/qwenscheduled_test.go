@@ -118,29 +118,27 @@ func TestAHeldQwenRunNamesTheWakeupItsNoteCrossed(t *testing.T) {
 	}
 }
 
-// A QWEN CROSSING NAMES WHAT WAS DUE AS THE FIRE BEGAN, AND A ONE-TIME JOB NAMED
-// IS GONE: read at the fire, a wakeup set for three seconds after it is not
-// named though the note's turn runs past it; a one-time job due within Qwen
-// Code's 90 s is named, and then not left, Qwen Code having fired or dropped
-// it before its minute came.
+// A QWEN CROSSING NAMES WHAT WAS DUE AS THE FIRE BEGAN: read at the fire, a
+// wakeup set for three seconds after it is not named though the note's turn
+// runs past it; nor is a one-time job, durable, whose minute comes within 90 s
+// but is no multiple of 30, which Qwen Code fires no earlier than its minute,
+// so it is not gone from the jobs left either.
 //
-// Mutations: read what was due once the note's turn ends, or keep a one-time
-// job named: red.
+// Mutations: read what was due once the note's turn ends, or fire every
+// one-time job up to 90 s early: red.
 func TestAQwenCrossingNamesWhatWasDueAsTheFireBegan(t *testing.T) {
 	t.Parallel()
-	once := qwenCron(t, "cron-once", "cron_create", map[string]any{"cron": "@CRONNEXT@", "prompt": "CRONMARK-O once", "recurring": false},
-		"Scheduled f0f0f0f0 (@CRONNEXT@)")
+	once := qwenCron(t, "cron-once", "cron_create", map[string]any{"cron": "@CRONNEXT@", "prompt": "CRONMARK-O once",
+		"recurring": false, "durable": true}, "Scheduled f0f0f0f0 (@CRONNEXT@)")
 	updates := append(append(qwenNever(t, "CRONMARK-A tick"), once...), qwenWakeup(t, "wake-1", "w0w0w0w0", "@IN13000@", "LOOPMARK later")...)
 	stream, code, _, _, _ := qwenHeldRun(t, map[string]any{"launched": []string{"c1"}, "updates": updates, "early": true,
 		"fold": map[string]any{"prompt": "CRONMARK-A tick", "atMs": 10_000, "slowMs": 5000},
 		"asks": []map[string]any{{"tasks": []any{qwenTask("agent", "c1", "running")}}}}, 60_000,
 		`{"do":"say","say":"HOLD-NOTE-1","said":1}`, `@1 {"do":"end","why":"the engine ended it"}`)
 	res := executor.QwenCode{}.Parse(stream)
-	if code != 0 || len(res.Dropped) != 1 || !strings.HasSuffix(res.Dropped[0], " (once): CRONMARK-O once") || res.DroppedUnnamed {
-		t.Errorf("exit %d: the run names %q dropped, others unnamed %v; want the one-time job alone", code, res.Dropped, res.DroppedUnnamed)
-	}
-	if want := []string{"0 0 31 2 * (recurring): CRONMARK-A tick"}; !slices.Equal(res.Scheduled, want) {
-		t.Errorf("the run names %q pending, want %q", res.Scheduled, want)
+	if code != 0 || len(res.Folded) != 1 || len(res.Dropped) != 0 || res.DroppedUnnamed {
+		t.Errorf("exit %d: the run names %q folded and %q dropped, others unnamed %v; want the fire folded and none dropped",
+			code, res.Folded, res.Dropped, res.DroppedUnnamed)
 	}
 }
 

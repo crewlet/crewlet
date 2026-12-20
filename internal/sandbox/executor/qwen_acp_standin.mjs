@@ -59,8 +59,9 @@
 //                     over, or atMs after the brief's turn ended), whether it
 //                     comes after that prompt's turn shows instead (after),
 //                     and how long that turn then says nothing (slowMs);
-//                     early, the brief replayed in a minute's first 30 s, its
-//                     updates' @IN<ms>@ made the ISO time that far ahead and
+//                     early, the brief replayed in a minute's first 30 s, the
+//                     minute after it no multiple of 30, its updates'
+//                     @IN<ms>@ made the ISO time that far ahead and
 //                     @CRONNEXT@ the schedule of the minute after;
 //                     slowMs, how long that prompt's turn takes before its
 //                     request starts;
@@ -242,7 +243,9 @@ async function replay(promptID) {
   const from = sessionOf(turn)
   const opened = turn.findIndex((m) => m.dir === "out" && m.method === "session/prompt")
   const promptCaptured = turn[opened].id
-  if (background?.early) while (new Date().getSeconds() > 30) await new Promise((resolve) => setTimeout(resolve, 50))
+  if (background?.early) {
+    while (new Date().getSeconds() > 30 || new Date().getMinutes() % 30 === 29) await new Promise((resolve) => setTimeout(resolve, 50))
+  }
   const next = new Date(Math.floor(Date.now() / 60_000) * 60_000 + 60_000)
   const cron = `${next.getMinutes()} ${next.getHours()} ${next.getDate()} ${next.getMonth() + 1} *`
   for (const fields of background?.updates ?? []) {

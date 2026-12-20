@@ -1104,15 +1104,14 @@ class Schedule {
   // was folded into another turn, which clears the fires queued behind it
   // (measured on 0.28.4): each recurring job with a minute due since it was
   // made or last seen firing (the folded one's own fire, so never it), and
-  // each one-time job due by at, up to 90 s early as 0.28.4's scheduler fires
-  // one; a one-time job named is gone. unsure is set where it cannot tell: a
+  // each one-time job due by at, early as 0.28.4's scheduler fires one
+  // (onceDue); a one-time job named is gone. unsure is set where it cannot tell: a
   // schedule it cannot read, a job it cannot see (blind), or a caller's
   // reason (a fire of no job it saw made, a continued session).
   dueAt(at, unsure) {
     const dropped = []
     for (const job of this.jobs.values()) {
-      const due = job.recurring ? cronDue(job.cron, Math.max(job.made, job.fired ?? 0), at)
-        : onceDue(job, at + (job.wakeup ? wakeupSlackMs : cronEarlyMs))
+      const due = job.recurring ? cronDue(job.cron, Math.max(job.made, job.fired ?? 0), at) : onceDue(job, at, true)
       if (due === undefined) unsure = true
       if (!due) continue
       dropped.push(jobName(job))
@@ -1127,8 +1126,8 @@ class Schedule {
 const scheduledSources = new Set(["cron", "loop"])
 const scheduleTools = new Set(["cron_create", "cron_delete", "loop_wakeup"])
 
-// cronEarlyMs is how early Qwen Code fires a one-time job: 90 s before a
-// minute that is a multiple of 30 (0.28.4's scheduler). A recurring job's fire
+// cronEarlyMs is how early Qwen Code fires a one-time job set for a minute
+// that is a multiple of 30, and no other (0.28.4's scheduler). A recurring job's fire
 // is up to a tenth of its period late, at most 15 minutes, which dueAt covers
 // by counting from the job's last fire seen.
 const cronEarlyMs = 90_000
@@ -1139,9 +1138,15 @@ const cronEarlyMs = 90_000
 const wakeupSlackMs = 1_000
 
 // onceDue is whether a one-time job's time has come by at: a wakeup's own
-// time, a cron job's first minute since it was made.
-function onceDue(job, at) {
-  return job.wakeup ? job.at <= at : cronDue(job.cron, job.made, at)
+// time, a cron job's first minute since it was made. Early, as a fire at at
+// reads it, a wakeup's time a second past at counts too, and a cron job's
+// minute up to cronEarlyMs past at where that minute is a multiple of 30;
+// undefined where the job's schedule cannot be read.
+function onceDue(job, at, early = false) {
+  if (job.wakeup) return job.at <= at + (early ? wakeupSlackMs : 0)
+  const first = cronFirst(job.cron, job.made, at + (early ? cronEarlyMs : 0))
+  if (first === undefined || first === null) return first === null ? false : undefined
+  return first <= at || new Date(first).getMinutes() % 30 === 0
 }
 
 // durableJobs is whether an earlier run left durable jobs, which Qwen Code
@@ -1169,6 +1174,13 @@ function durableJobs(qwenHome) {
 // cronDue is whether expr, a 5-field cron schedule in local time as Qwen Code
 // reads one, names a minute in (from, to]; undefined where it cannot be read.
 function cronDue(expr, from, to) {
+  const first = cronFirst(expr, from, to)
+  return first === undefined ? undefined : first !== null
+}
+
+// cronFirst is the first minute in (from, to] expr names (cronDue), null for
+// none.
+function cronFirst(expr, from, to) {
   const fields = String(expr).trim().split(/\s+/)
   if (fields.length !== 5) return undefined
   const bounds = [[0, 59], [0, 23], [1, 31], [1, 12], [0, 7]]
@@ -1182,9 +1194,9 @@ function cronDue(expr, from, to) {
     const dom = sets[2].has(d.getDate())
     const dow = sets[4].has(d.getDay())
     if (sets[0].has(d.getMinutes()) && sets[1].has(d.getHours()) && sets[3].has(d.getMonth() + 1) &&
-      (either ? dom || dow : dom && dow)) return true
+      (either ? dom || dow : dom && dow)) return t
   }
-  return false
+  return null
 }
 
 // cronField is the values one cron field names within [lo, hi]: a list of
