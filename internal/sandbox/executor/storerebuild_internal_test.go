@@ -1152,3 +1152,32 @@ func TestACopyPastItsRoomOrPagesIsToldByAConditionNotTheDriversWords(t *testing.
 		}
 	}
 }
+
+// A STORE'S COLLISION IS TOLD BY THE DRIVER'S CONSTRAINT MARK, its kind by
+// SQLite's words behind it ([store.ErrConstraint]): every constraint shares
+// the one mark, so the words name UNIQUE, but words without the mark (a
+// store's own value quoted in another error) are the driver's own refusal.
+//
+// Mutation: decide by the words alone, and the unmarked case goes red.
+func TestAStoresCollisionIsToldByTheConstraintMarkNotItsWordsAlone(t *testing.T) {
+	t.Parallel()
+	collision := "two of its values the scrub made equal collide in a unique column"
+	for _, c := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"marked", fmt.Errorf("%w: UNIQUE constraint failed: t.a", store.ErrConstraint), collision},
+		{"another constraint", fmt.Errorf("%w: NOT NULL constraint failed: t.a", store.ErrConstraint),
+			"its copy refused turso: constraint failed: NOT NULL constraint failed: t.a"},
+		{"the words, unmarked", errors.New("turso: error: UNIQUE constraint failed: t.a"),
+			"its copy refused turso: error: UNIQUE constraint failed: t.a"},
+	} {
+		r := &rebuild{e: &asideStore{name: "x.db"}, room: 16 << 10, pastFileSize: func() bool { return false }}
+		err := r.refused(c.err)
+		if !errors.Is(err, errRedaction) || !strings.Contains(err.Error(), c.want) ||
+			(c.want != collision && strings.Contains(err.Error(), collision)) {
+			t.Errorf("%s: a copy refused with %q came to %v, want a refusal saying %q", c.name, c.err, err, c.want)
+		}
+	}
+}
