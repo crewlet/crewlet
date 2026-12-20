@@ -1,0 +1,259 @@
+// The meet record and what crossed one meet, read by `meets` and `meet`.
+
+package queries_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/api/queries"
+	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/meet"
+	"github.com/crewlet/crewlet/internal/store"
+)
+
+// opened is a meet's call, an hour ago: inside the log's window, as every row
+// a fixture writes must be.
+func meetOpened() time.Time { return time.Now().UTC().Add(-time.Hour).Truncate(time.Millisecond) }
+
+// recordMeet opens a meet of caller with seats on the record, as the call
+// writes it, after edit has moved it on.
+func recordMeet(t *testing.T, s *meet.Store, caller string, seats []string, at time.Time,
+	edit func(*meet.Meet)) meet.Meet {
+
+	t.Helper()
+	called := make([]meet.Participant, 0, len(seats))
+	for _, seat := range seats {
+		called = append(called, meet.Participant{Seat: seat, Needed: true, State: meet.StateCalled})
+	}
+	m, _, err := meet.Open(uuid.New(), meet.Call{Caller: meet.Caller{Seat: caller, TurnID: "turn-" + caller},
+		Summary: caller + " settles it"}, called, at)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if edit != nil {
+		edit(&m)
+	}
+	if err := s.Create(t.Context(), m); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	return m
+}
+
+// publish writes one of a meet's rows to a node's log, tagged as the writer
+// tags it, so the per-meet read finds it by its column.
+func publish(t *testing.T, log *store.EventLog, id string, at time.Time, e interface{ EventType() string }) {
+	t.Helper()
+	raw, err := json.Marshal(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := log.Append(t.Context(), store.EventRecord{ID: id, Type: e.EventType(), Category: "meet",
+		Time: at, Tags: store.ExtractTags(raw), Payload: raw}); err != nil {
+		t.Fatalf("append %s: %v", id, err)
+	}
+}
+
+// A MEET IS READ WHOLE, ACROSS THE FLEET, IN ITS OWN ORDER.
+//
+// Its seats' turns run on whichever nodes hold them, so its rows are split
+// across data nodes, and their clocks are not its order: the meet numbers
+// every message (`seq`). The record says who was called and where each
+// stands; the rows say what was said, the outcome and why a seat objected,
+// which the record keeps no words of.
+//
+// Mutation: read the rows from the asker's store alone, order the messages by
+// time, file a confirmation as an objection, or leave the verdicts off the
+// participants, and a case fails.
+func TestAMeetIsReadWholeAcrossTheFleetInItsOwnOrder(t *testing.T) {
+	t.Parallel()
+	fleet, a, b := twoNodes(t)
+	records := meet.NewStore(coordmemory.NewFleet())
+	at := meetOpened()
+	m := recordMeet(t, records, "lead", []string{"eng", "qa"}, at, func(m *meet.Meet) {
+		m.Participants[1].State, m.Participants[1].How, m.Participants[1].TurnID = meet.StateJoined,
+			meet.HowRun, "turn-eng"
+		m.Participants[2].State, m.Participants[2].Reason = meet.StateDeclined, meet.ReasonConversationHeld
+		m.ClosedAt, m.ClosedBy, m.CloseReason = at.Add(10*time.Minute), "lead", meet.CloseOutcome
+		m.Confirmations = []meet.Confirmation{{Seat: "eng", Verdict: meet.VerdictObject, At: at.Add(11 * time.Minute)}}
+	})
+	other := uuid.New()
+	// Message 1 is written LATER by node-b's clock than message 2 by node-a's.
+	publish(t, b, "said-1", at.Add(3*time.Minute), types.MeetMessageSent{MeetID: m.ID, Seq: 1, Sender: "lead",
+		To: []string{"eng"}, Content: "can we ship friday?", AsksAnswer: true, TurnID: "turn-lead"})
+	publish(t, a, "said-2", at.Add(time.Minute), types.MeetMessageSent{MeetID: m.ID, Seq: 2, Sender: "eng",
+		Content: "not without the rollback", TurnID: "turn-eng"})
+	publish(t, a, "said-3", at.Add(4*time.Minute), types.MeetMessageSent{MeetID: m.ID, Seq: 3,
+		Content: "qa could not join", Closing: true})
+	publish(t, b, "closed", at.Add(10*time.Minute), types.MeetClosed{MeetID: m.ID, ClosedBy: "lead",
+		CloseReason: string(meet.CloseOutcome), Outcome: "ship monday, rollback first", MessageCount: 3})
+	publish(t, a, "agreed", at.Add(11*time.Minute), types.MeetConfirmed{MeetID: m.ID, Seat: "lead",
+		Verdict: string(meet.VerdictConfirm), Reason: "fine by me"})
+	publish(t, b, "objected", at.Add(11*time.Minute), types.MeetConfirmed{MeetID: m.ID, Seat: "eng",
+		Verdict: string(meet.VerdictObject), Reason: "monday is a freeze"})
+	publish(t, a, "elsewhere", at.Add(2*time.Minute), types.MeetMessageSent{MeetID: other, Seq: 1,
+		Sender: "pm", Content: "another meet"})
+
+	r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Events: fleet, Meets: records})
+	got := askRaw(t, r, "meet", map[string]any{"id": m.ID.String()}).(queries.MeetAnswer)
+
+	if !got.Coverage.Complete || len(got.Coverage.Nodes) != 2 || got.Cut {
+		t.Errorf("coverage %+v (cut %v), want both nodes, complete and uncut", got.Coverage, got.Cut)
+	}
+	var seqs []int
+	var from []string
+	for _, msg := range got.Messages {
+		seqs, from = append(seqs, msg.Seq), append(from, msg.From)
+		if msg.To == nil {
+			t.Errorf("message %d's to is null, which the wire declares a list", msg.Seq)
+		}
+	}
+	if !slices.Equal(seqs, []int{1, 2, 3}) || !slices.Equal(from, []string{"lead", "eng", ""}) {
+		t.Errorf("messages %v from %v, want 1, 2, 3 from lead, eng and the engine", seqs, from)
+	}
+	if len(got.Objections) != 1 || got.Objections[0].Seat != "eng" || got.Objections[0].Reason != "monday is a freeze" {
+		t.Errorf("objections %+v, want eng's alone, with its reason", got.Objections)
+	}
+	if got.Outcome != "ship monday, rollback first" {
+		t.Errorf("outcome %q, want the closing row's", got.Outcome)
+	}
+	if got.Meet == nil || !got.Available {
+		t.Fatalf("the record answered %+v (available %v), want the meet", got.Meet, got.Available)
+	}
+	byseat := map[string]queries.MeetParticipant{}
+	for _, p := range got.Meet.Participants {
+		byseat[p.Seat] = p
+	}
+	if byseat["eng"].Verdict != "object" || byseat["qa"].Reason != "conversation_held" ||
+		got.Meet.CloseReason != "outcome" || got.Meet.Status != "closed" {
+		t.Errorf("the record as served: %+v, want eng objecting, qa declined on conversation_held, "+
+			"closed with an outcome", got.Meet)
+	}
+}
+
+// brokenMeets is a record that cannot be read.
+type brokenMeets struct{}
+
+var errRecordDown = errors.New("the coordination store did not answer")
+
+func (brokenMeets) OpenMeets(context.Context) ([]meet.Meet, error) { return nil, errRecordDown }
+func (brokenMeets) AllMeets(context.Context) ([]meet.Meet, error)  { return nil, errRecordDown }
+func (brokenMeets) Get(context.Context, uuid.UUID) (meet.Meet, error) {
+	return meet.Meet{}, errRecordDown
+}
+
+// A MEET'S RECORD AND ITS ROWS ARE ANSWERED APART.
+//
+// The record is purged a week after the close and the log keeps thirty days,
+// so a meet the record no longer holds still has its words, and a record this
+// node could not read is not a meet that never was: `meet: null` beside the
+// rows, or `available: false` with the reason beside them.
+//
+// Mutation: answer a missing meet as an error or with no rows, or a record
+// that could not be read as missing, and a case fails.
+func TestAMeetsRecordAndItsRowsAreAnsweredApart(t *testing.T) {
+	t.Parallel()
+	fleet, a, _ := twoNodes(t)
+	id := uuid.New()
+	publish(t, a, "said", meetOpened(), types.MeetMessageSent{MeetID: id, Seq: 1, Sender: "lead",
+		Content: "still here"})
+	for _, c := range []struct {
+		name      string
+		records   queries.MeetRecords
+		available bool
+	}{
+		{"purged", meet.NewStore(coordmemory.NewFleet()), true},
+		{"unread", brokenMeets{}, false},
+	} {
+		r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Events: fleet, Meets: c.records})
+		got := askRaw(t, r, "meet", map[string]any{"id": id.String()}).(queries.MeetAnswer)
+		if got.Meet != nil || got.Available != c.available || (got.Note != "") == c.available {
+			t.Errorf("%s: meet %+v, available %v, note %q; want no meet, available %v, a note only when "+
+				"the record was not read", c.name, got.Meet, got.Available, got.Note, c.available)
+		}
+		if len(got.Messages) != 1 || got.Messages[0].Words != "still here" {
+			t.Errorf("%s: messages %+v, want the log's one", c.name, got.Messages)
+		}
+	}
+	r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Events: fleet,
+		Meets: meet.NewStore(coordmemory.NewFleet())})
+	if _, err := r.Answer(everyGrant(t), "meet", map[string]any{"id": "ENG-4"}); !errors.Is(err, queries.ErrBadParams) {
+		t.Errorf("an id that is no meet's answered %v, want ErrBadParams", err)
+	}
+}
+
+// THE RECORD IS LISTED BY STATE AND BY SEAT, the most recently active first.
+//
+// Open is the default, what a person opening Live › Meets is asking about; a
+// closed meet stays listable to its purge; a seat is in a meet it called or
+// was called to; the newest are kept when the page is cut, and the cut said.
+//
+// Mutation: list from OpenMeets for every state, miss the caller, sort by
+// opening, or answer a record that could not be read as none, and a case
+// fails.
+func TestTheMeetRecordIsListedByStateAndSeatNewestFirst(t *testing.T) {
+	t.Parallel()
+	records := meet.NewStore(coordmemory.NewFleet())
+	at := meetOpened()
+	active := func(minutes int) func(*meet.Meet) {
+		return func(m *meet.Meet) { m.LastAt = at.Add(time.Duration(minutes) * time.Minute) }
+	}
+	// Opened after busy, and quieter since: the order is activity, not opening.
+	quiet := recordMeet(t, records, "lead", []string{"eng"}, at.Add(time.Minute), active(2))
+	busy := recordMeet(t, records, "pm", []string{"qa"}, at, active(5))
+	done := recordMeet(t, records, "ops", []string{"eng"}, at, func(m *meet.Meet) {
+		m.LastAt, m.ClosedAt, m.CloseReason = at.Add(3*time.Minute), at.Add(4*time.Minute), meet.CloseIdle
+	})
+	listed := func(params map[string]any) queries.MeetsAnswer {
+		t.Helper()
+		r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Meets: records})
+		return askRaw(t, r, "meets", params).(queries.MeetsAnswer)
+	}
+	ids := func(ans queries.MeetsAnswer) []string {
+		out := []string{}
+		for _, m := range ans.Meets {
+			out = append(out, m.ID)
+		}
+		return out
+	}
+	for _, c := range []struct {
+		name   string
+		params map[string]any
+		want   []meet.Meet
+		cut    bool
+	}{
+		{"the default", nil, []meet.Meet{busy, quiet}, false},
+		{"closed", map[string]any{"state": "closed"}, []meet.Meet{done}, false},
+		{"all", map[string]any{"state": "all"}, []meet.Meet{busy, done, quiet}, false},
+		{"a called seat", map[string]any{"state": "all", "seat": "eng"}, []meet.Meet{done, quiet}, false},
+		{"its caller", map[string]any{"seat": "pm"}, []meet.Meet{busy}, false},
+		{"one page", map[string]any{"state": "all", "limit": 1}, []meet.Meet{busy}, true},
+	} {
+		got := listed(c.params)
+		want := []string{}
+		for _, m := range c.want {
+			want = append(want, m.ID.String())
+		}
+		if !got.Available || !slices.Equal(ids(got), want) || got.Truncated != c.cut {
+			t.Errorf("%s: listed %v (truncated %v), want %v (truncated %v)", c.name, ids(got), got.Truncated,
+				want, c.cut)
+		}
+	}
+
+	r := registryOver(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Meets: brokenMeets{}})
+	got := askRaw(t, r, "meets", nil).(queries.MeetsAnswer)
+	if got.Available || got.Note == "" || got.Meets == nil || len(got.Meets) != 0 {
+		t.Errorf("an unread record answered %+v, want unavailable with its reason and an empty list", got)
+	}
+	if _, err := r.Answer(everyGrant(t), "meets", map[string]any{"state": "stale"}); !errors.Is(err, queries.ErrBadParams) {
+		t.Errorf("an unknown state answered %v, want ErrBadParams", err)
+	}
+}
