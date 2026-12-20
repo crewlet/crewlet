@@ -140,6 +140,22 @@
 .browser-control-tab-title {
   color: var(--color-text-primary);
 }
+/* A TAB'S TITLE IS THE PAGE'S WORDS, set apart from Crewlet's by the rule a
+   quotation takes, as a page's words are in what it asks, so a title written
+   as one of Crewlet's presses reads as a tab's. In the ink of the tab's host
+   rather than a border's, which the ground of the tab in front swallows in a
+   dark theme. */
+.browser-control-tab-quote {
+  padding-inline-start: var(--spacing-2);
+  border-inline-start: 2px solid var(--color-text-tertiary);
+}
+/* What names the list, so its presses read as the page's tabs. */
+.browser-control-tabs-heading {
+  margin: 0 0 var(--spacing-1);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-secondary);
+}
 .browser-control-tab-marks {
   display: inline-flex;
   flex-wrap: wrap;
@@ -177,6 +193,12 @@
 .browser-panel:has(.browser-control-sink:focus) > .browser-frame {
   outline: 2px solid var(--color-focus);
   outline-offset: 2px;
+}
+/* WHILE THE PICTURE TAKES THE PERSON'S INPUT, its sink drawn, a finger's pan
+   on it scrolls the page (`capture.ts`), so the dashboard does not scroll
+   under the finger; a pinch still zooms the dashboard. */
+.browser-panel:has(.browser-control-sink) > .browser-frame img {
+  touch-action: pinch-zoom;
 }
 /* WHAT THE PAGE ASKS, set apart from the controls by an edge of its own. */
 .browser-control-page-ask {

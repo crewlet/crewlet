@@ -116,17 +116,29 @@ func (t *listWorkViews) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 
 type saveWorkView struct{ deps WorkDeps }
 
-var _ tools.Callable = (*saveWorkView)(nil)
+var (
+	_ tools.Callable       = (*saveWorkView)(nil)
+	_ tools.DescribedAmong = (*saveWorkView)(nil)
+)
 
 func (t *saveWorkView) Name() string { return worklet.SaveWorkViewTool }
 
-func (t *saveWorkView) Description() string {
+// Description is [saveWorkView.DescriptionAmong] for a reader offered nothing
+// beside it.
+func (t *saveWorkView) Description() string { return t.DescriptionAmong(nil) }
+
+// DescriptionAmong is the tool for a reader offered the tools named in offered:
+// the list whose arguments the grammar renames, the list of views and the pins
+// each named where the reader holds that tool (ADR-0214).
+func (t *saveWorkView) DescriptionAmong(offered []string) string {
 	return "Save a view — a named query with a shape — on a project, unit, " +
-		"person or the workspace. Pass an existing view's `id` to replace " +
+		"person or the workspace. Pass an existing view's `id`" + ifOffered(offered, worklet.ListWorkViewsTool,
+		", as "+worklet.ListWorkViewsTool+" lists it,") + " to replace " +
 		"it, or omit it to create one. `params` is the QUERY GRAMMAR, not " +
-		"this surface's arguments: four of " + ListWorkItemsTool + "' arguments are " +
-		"spelled differently there, and the view is refused if any key " +
-		"does not parse."
+		"this surface's arguments" + ifOffered(offered, ListWorkItemsTool, ": four of "+ListWorkItemsTool+
+		"' arguments are spelled differently there") + ", and the view is refused if any key " +
+		"does not parse." + ifOffered(offered, worklet.SetPinsTool, " A personal view is pinned with "+
+		worklet.SetPinsTool+", never made a container's default.")
 }
 
 func (t *saveWorkView) Parameters() map[string]any {
@@ -135,8 +147,8 @@ func (t *saveWorkView) Parameters() map[string]any {
 		"properties": map[string]any{
 			"id": map[string]any{
 				"type": "string",
-				"description": "The view to replace: an id " + worklet.ListWorkViewsTool + " " +
-					"lists, or that a save answered. Omit to create a new " +
+				"description": "The view to replace: a saved view's id, as the views " +
+					"are listed or a save answered. Omit to create a new " +
 					"one, whose id is minted and answered back.",
 			},
 			"container": containerParameter(),
@@ -160,8 +172,8 @@ func (t *saveWorkView) Parameters() map[string]any {
 				"type":                 "object",
 				"additionalProperties": map[string]any{"type": "string"},
 				"description": "The query, in the grammar's own parameter " +
-					"names — which " + ListWorkItemsTool + " spells differently for " +
-					"four of its arguments: " + AliasSentence() + ". A " +
+					"names, four of which the item list's arguments spell " +
+					"differently: " + AliasSentence() + ". A " +
 					"custom field is `f.<ref>`. Everything else — assignee, " +
 					"type, priority, due, updated, created, reporter, " +
 					"watcher, unit, sort, limit, preset — is " +
@@ -188,7 +200,7 @@ func (t *saveWorkView) Parameters() map[string]any {
 				"description": "True makes it the container's landing tab, " +
 					"taking that from whichever view held it. Only a SHARED " +
 					"view can be: nobody but its owner sees a personal one, " +
-					"so pin that instead with " + worklet.SetPinsTool + ".",
+					"so pin that instead.",
 			},
 			"icon": map[string]any{"type": "string"},
 		},
@@ -312,14 +324,24 @@ func (t *saveWorkView) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 
 type deleteWorkView struct{ deps WorkDeps }
 
-var _ tools.Callable = (*deleteWorkView)(nil)
+var (
+	_ tools.Callable       = (*deleteWorkView)(nil)
+	_ tools.DescribedAmong = (*deleteWorkView)(nil)
+)
 
 func (t *deleteWorkView) Name() string { return worklet.DeleteWorkViewTool }
 
-func (t *deleteWorkView) Description() string {
+// Description is [deleteWorkView.DescriptionAmong] for a reader offered
+// nothing beside it.
+func (t *deleteWorkView) Description() string { return t.DescriptionAmong(nil) }
+
+// DescriptionAmong is the tool for a reader offered the tools named in offered:
+// the list of views named where the reader holds it (ADR-0214).
+func (t *deleteWorkView) DescriptionAmong(offered []string) string {
 	return "Delete a saved view: it leaves every strip, the list of views " +
 		"and every pin, and running it is refused from then on. Name it by " +
-		"the `id` " + worklet.ListWorkViewsTool + " lists. Whoever may change " +
+		"its `id`" + ifOffered(offered, worklet.ListWorkViewsTool, ", as "+worklet.ListWorkViewsTool+
+		" lists it") + ". Whoever may change " +
 		"the view may delete it, and a protected view only its owner. The " +
 		"views every container has without anybody saving one (list, board, " +
 		"calendar and the rest) have no id and cannot be deleted."
@@ -331,8 +353,8 @@ func (t *deleteWorkView) Parameters() map[string]any {
 		"properties": map[string]any{
 			"id": map[string]any{
 				"type": "string",
-				"description": "The view to delete: an id " + worklet.ListWorkViewsTool +
-					" lists, or that a save answered.",
+				"description": "The view to delete: its id, as the views are listed " +
+					"or a save answered.",
 			},
 		},
 		"required": []string{"id"},

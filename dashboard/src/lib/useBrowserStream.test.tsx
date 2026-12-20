@@ -585,6 +585,28 @@ test("a refused view keeps the last one read, and is handed on as it came", asyn
   expect(result.current.received).toEqual(newer);
 });
 
+// EACH VIEW READ COMES WITH WHEN IT ARRIVED, on the page's clock, so a reader
+// every panel of the job feeds (the controls' store) tells it from a newer
+// one another panel heard; a refused view leaves it as it was.
+//
+// Mutation: hand each view on with no time, or a refused one's.
+test("each view read is handed on with when it arrived, and a refused one changes nothing", async () => {
+  const { result } = mount();
+  const ready = browserView(TURN, LAUNCH);
+  expect(result.current.viewedAt).toBe(0);
+  const before = performance.now();
+  await say(hello(TURN, LAUNCH), view(ready));
+  const first = result.current.viewedAt;
+  expect(first).toBeGreaterThanOrEqual(before);
+  expect(first).toBeLessThanOrEqual(performance.now());
+  await settle(5_000);
+  await say(view({ ...ready, outcome: "streaming" }));
+  expect(result.current.viewedAt).toBe(first);
+  const later = performance.now();
+  await say(view(ready));
+  expect(result.current.viewedAt).toBeGreaterThanOrEqual(later);
+});
+
 // A NEW LAUNCH'S FIRST COMMITTED RENDER SHOWS NOTHING OF THE LAST ONE'S: no
 // picture, view or stop of the job before it, but the person's own, beside the
 // answer its place holds for the new launch. Mutation: drop the last launch's

@@ -3,6 +3,7 @@ package decision
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/toolname"
@@ -28,15 +29,20 @@ func EngineOptions(ctx context.Context) bool {
 }
 
 // ReservedFaultAt refuses every option id under [ReservedOptionPrefix], each
-// named under prefix, or is nil when there is none.
-func (d Decision) ReservedFaultAt(prefix string) error {
+// named under prefix, or is nil when there is none. The refusal names
+// request_access only where offered, the tools its caller holds, includes
+// it; any other author is told to ask for access in a message (ADR-0214).
+func (d Decision) ReservedFaultAt(prefix string, offered []string) error {
+	instead := "give the option another id, or ask an administrator for access in a message"
+	if slices.Contains(offered, toolname.RequestAccess) {
+		instead = "ask for access with " + toolname.RequestAccess
+	}
 	var found []error
 	for i, option := range d.Options {
 		if strings.HasPrefix(option.ID, ReservedOptionPrefix) {
 			found = append(found, invalid("%s.id %q begins with %q, which only an "+
-				"access request the engine builds may use: ask for access with %s",
-				fmt.Sprintf("%soptions[%d]", prefix, i), option.ID, ReservedOptionPrefix,
-				toolname.RequestAccess))
+				"access request the engine builds may use: %s",
+				fmt.Sprintf("%soptions[%d]", prefix, i), option.ID, ReservedOptionPrefix, instead))
 		}
 	}
 	return Join(found)

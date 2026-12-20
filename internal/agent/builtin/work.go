@@ -681,9 +681,8 @@ func (d WorkDeps) resolveHandle(ctx context.Context, tool, field,
 		if !d.mayReadRoster(ctx) {
 			return "", missing
 		}
-		return "", fmt.Sprintf("%s Look them up with %s rather than guessing. "+
-			"The seats are: %s.", missing, LookupColleagueTool,
-			words.And(allHandles(seats)))
+		return "", fmt.Sprintf("%s%s The seats are: %s.", missing, ifOffers(ctx, LookupColleagueTool,
+			" Look them up with "+LookupColleagueTool+" rather than guessing."), words.And(allHandles(seats)))
 	}
 	if !d.mayReadRoster(ctx) {
 		return "", fmt.Sprintf("%s names %s %q and more than one person here "+

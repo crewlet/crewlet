@@ -21,6 +21,18 @@ import (
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
+// ClearedPaths is the quoted paths a clear removes, each whatever a run left
+// there ([clearLaunchFiles]), run alone or within a command
+// ([Runner.ClearArtifacts]); false where cmd holds no such clear.
+func ClearedPaths(cmd string) ([]string, bool) {
+	_, list, ok := strings.Cut(cmd, "cl=0; clo=; for f in ")
+	if !ok {
+		return nil, false
+	}
+	list, _, ok = strings.Cut(list, "; do ")
+	return strings.Fields(list), ok
+}
+
 // GoneFunction is the script text defining `gone` ([goneFunction]).
 const GoneFunction = goneFunction
 
@@ -633,6 +645,16 @@ func QwenRecallParts(p Paths) (start, read string) {
 	return qwenRecallStart(p), qwenLocate(p) + "\n" + qwenLost() + qwenRecallRead()
 }
 
+// ClaudeMemoryEvent is the type of the line that says a run's memory selector ran.
+const ClaudeMemoryEvent = claudeMemoryEvent
+
+// ClaudeMemoryIndex is where Claude Code keeps the seat's memory index.
+func (p Paths) ClaudeMemoryIndex() string { return p.claudeMemoryDir() + "/" + claudeMemoryIndex }
+
+// MemoryAnnounced is where a launch names its harness's memory directory for
+// the run's script ([Paths.memoryAnnounced]).
+func (p Paths) MemoryAnnounced() string { return p.memoryAnnounced() }
+
 // UnansweredMark is the line that says a request had no answer when its run ended.
 const UnansweredMark = unansweredMark
 
@@ -652,7 +674,11 @@ func recordParts(t *testing.T, h Harness, p Paths, session string) (before, afte
 	s := "s=" + q(session) + "\n"
 	switch h.Name() {
 	case ClaudeCodeName:
-		return s + "printf 'id %s\\n' \"$s\" > " + q(p.SessionRecord()) + "\n" + claudeTotalsRead + claudeTotalsBefore(p),
+		// The release as `claude --version` prints it, the newest read or
+		// crrelease's where a case sets one, so no case runs the machine's claude.
+		return s + "claude() { echo \"${crrelease:-2.1.330} (Claude Code)\"; }\n" + claudeRelease +
+				"printf 'id %s\\n' \"$s\" > " + q(p.SessionRecord()) + "\n" + claudeTotalsRead +
+				claudeMemorySelected(p) + claudeTotalsBefore(p),
 			"claudeended() {\n" + claudeEndedRead(p) + "\n}\nclaudeended\n"
 	case CodexName:
 		// The record, as the launch writes it before the run: a sub-agent's
@@ -759,3 +785,20 @@ func MeasuredApart(t *testing.T) bool { return measuredApart(t) }
 
 // RequireApart is requireApart, for a case outside the package.
 func RequireApart(t testing.TB) { requireApart(t) }
+
+// HoldHelper is holdHelper, a stand-in hold client, for a case outside the
+// package; HoldHeard is holdHeard, what it logged.
+func HoldHelper(t *testing.T, words ...string) (helper, log string) { return holdHelper(t, words...) }
+
+// LocalImportsStaged is localImportsStaged, for a case outside the package.
+func LocalImportsStaged(t *testing.T, box interface {
+	ReadFile(context.Context, string) ([]byte, error)
+}, entry string, source []byte) {
+	t.Helper()
+	localImportsStaged(t, box, entry, source)
+}
+
+// HoldHeard is holdHeard, for a case outside the package.
+func HoldHeard(t *testing.T, log string) (started map[string]any, lines []map[string]any) {
+	return holdHeard(t, log)
+}

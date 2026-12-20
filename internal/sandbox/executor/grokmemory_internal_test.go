@@ -139,10 +139,11 @@ func TestASeatsGrokWorkspaceMemoryFollowsItIntoABoxOfAnotherHome(t *testing.T) {
 		{Path: stored + "topics/deploys.md", Content: "# Deploys\n\nThursdays\n"},
 		{Path: "global/topics/me.md", Content: "# Me\n"},
 	}}
-	if _, err := r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}); err != nil {
+	cleared, err := r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}, "")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.restoreMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}, noSetup); err != nil {
+	if _, err = r.restoreMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}, cleared); err != nil {
 		t.Fatal(err)
 	}
 	key := grokKeyOf(t, paths)
@@ -177,10 +178,11 @@ func TestASeatsGrokWorkspaceMemoryFollowsItIntoABoxOfAnotherHome(t *testing.T) {
 		t.Fatalf("two boxes share the key %s; the test proves nothing", key)
 	}
 	mem.Files = append(mem.Files, sandbox.HarnessMemoryFile{Path: want, Content: *changes[want].Captured})
-	if _, err = r2.clearMemory(ctx, box2, paths2, sandbox.RunRequest{Memory: mem}); err != nil {
+	cleared2, err := r2.clearMemory(ctx, box2, paths2, sandbox.RunRequest{Memory: mem}, "")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = r2.restoreMemory(ctx, box2, paths2, sandbox.RunRequest{Memory: mem}, noSetup); err != nil {
+	if _, err = r2.restoreMemory(ctx, box2, paths2, sandbox.RunRequest{Memory: mem}, cleared2); err != nil {
 		t.Fatal(err)
 	}
 	got, err := os.ReadFile(filepath.Join(paths2.grokMemoryDir(), "workspaces", key2, "observations", "_inbox",

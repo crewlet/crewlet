@@ -14,34 +14,35 @@ import (
 // MaxLines is the most bullet lines either section renders.
 const MaxLines = 20
 
-// The two sections' headings and opening sentences.
+// The two sections' headings and the parts of their opening sentences.
 const (
 	YourAccessHeading = "## Your access"
 	yourAccessIntro   = "What you can reach with your own credentials now. Crewlet narrows " +
 		"every credential you hold to the grant an administrator sets for you in Crewlet, so " +
 		"a vendor's own settings never widen it and only an administrator changes it: ask " +
-		"one for more, with `" + toolname.RequestAccess + "` where your tools include it. " +
-		"This is current on every turn: where anything you remember, or anything earlier in " +
-		"this conversation, disagrees, this wins."
+		"one for more %s. This is current on every turn: where anything you remember, or " +
+		"anything earlier in this conversation, disagrees, this wins."
 
 	ChangesHeading = "## What changed since your last turn"
 	changesIntro   = "Your access changed. These lines are current and replace anything you " +
 		"remember, or that earlier messages in this conversation say, about the same access."
 )
 
-// YourAccess renders the "## Your access" section: one line per granted
-// integration, one per box the seat's runs use, and one naming the
-// integrations not granted, at most [MaxLines]. Empty for a company that
-// connects no integration and runs no box. A function of the snapshot alone, so
-// it is byte-stable while the digest is.
-func YourAccess(s Snapshot) string {
+// YourAccess renders the "## Your access" section for a seat offered the
+// builtins named in offered: one line per granted integration, one per box the
+// seat's runs use, and one naming the integrations not granted, at most
+// [MaxLines], asking for more as [askedWith] says. Empty for a company that
+// connects no integration and runs no box. A function of the snapshot and the
+// offer alone, so it is byte-stable while both are.
+func YourAccess(s Snapshot, offered []string) string {
 	s = s.normal()
 	if len(s.Integrations) == 0 && len(s.NotGranted) == 0 && len(s.Boxes) == 0 {
 		return ""
 	}
+	requestAccess := slices.Contains(offered, toolname.RequestAccess)
 	var lines []string
 	for _, in := range s.Integrations {
-		lines = append(lines, "- "+integrationLine(in))
+		lines = append(lines, "- "+integrationLine(in, requestAccess))
 	}
 	room := MaxLines - len(s.Boxes)
 	if len(s.NotGranted) > 0 {
@@ -63,11 +64,23 @@ func YourAccess(s Snapshot) string {
 			". An administrator grants an integration under Settings, Integrations, then "+
 			"its Agents tab.")
 	}
-	return strings.Join(append([]string{YourAccessHeading, yourAccessIntro}, lines...), "\n")
+	intro := fmt.Sprintf(yourAccessIntro, askedWith(requestAccess))
+	return strings.Join(append([]string{YourAccessHeading, intro}, lines...), "\n")
 }
 
-// integrationLine is one granted integration, in its vendor's words.
-func integrationLine(in Integration) string {
+// askedWith is how the seat asks an administrator for access: with
+// request_access where it is offered the tool, and in a message where it is
+// not, so a seat never reads of a tool it lacks (ADR-0214).
+func askedWith(requestAccess bool) string {
+	if requestAccess {
+		return "with `" + toolname.RequestAccess + "`"
+	}
+	return "in a message"
+}
+
+// integrationLine is one granted integration, in its vendor's words, asked for
+// more as [askedWith] says.
+func integrationLine(in Integration, requestAccess bool) string {
 	head := seataccess.LaneName(seataccess.Lane(in.Lane))
 	switch {
 	case len(in.Scope) > 0 && in.ScopeMore > 0:
@@ -97,7 +110,7 @@ func integrationLine(in Integration) string {
 	if len(in.Grants) > 0 {
 		parts = append(parts, "Beside it: "+strings.Join(in.Grants, "; ")+".")
 	}
-	parts = append(parts, grantSentence(seataccess.Lane(in.Lane)))
+	parts = append(parts, grantSentence(seataccess.Lane(in.Lane), requestAccess))
 	if tool := toolSentence(seataccess.ToolState(in.Tool), false, voiceOf(ForSeat)); tool != "" {
 		parts = append(parts, capitalized(tool))
 	}
@@ -109,7 +122,7 @@ func integrationLine(in Integration) string {
 
 // grantSentence is where a lane's level, permissions and scope are decided:
 // the seat's Crewlet grant, and the screen an administrator changes it on.
-func grantSentence(lane seataccess.Lane) string {
+func grantSentence(lane seataccess.Lane, requestAccess bool) string {
 	out := "Your Crewlet grant sets this; an administrator changes it under " +
 		seataccess.GrantPlace(lane) + "."
 	if slices.Contains(seataccess.GrantLanes(), lane) {
@@ -119,9 +132,13 @@ func grantSentence(lane seataccess.Lane) string {
 		if w := seataccess.GrantTermsOf(lane).Refusal; w != "" {
 			refusal = " (" + w + ")"
 		}
+		ask := "ask for that one permission with " + toolname.RequestAccess
+		if !requestAccess {
+			ask = "ask an administrator for that one permission " + askedWith(false)
+		}
 		out += " When " + seataccess.LaneName(lane) + " refuses a call for a permission you lack" + refusal +
-			", ask for that one permission with " + toolname.RequestAccess + "; never ask a person to " +
-			"change your credential at " + seataccess.LaneName(lane) + " by hand."
+			", " + ask + "; never ask a person to change your credential at " + seataccess.LaneName(lane) +
+			" by hand."
 	}
 	return out
 }

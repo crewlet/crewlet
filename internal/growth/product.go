@@ -15,11 +15,14 @@ const ApplyBound = 2 * time.Minute
 
 // Call is one call of a growth tool by a seat's turn: ID names a call made at
 // once, which a product records it under ([Record.Call]); a held call names
-// the held call a person answered and who answered it instead.
+// the held call a person answered and who answered it instead. Offered is the
+// tools the seat's surface offers, which a refusal names a tool to ask with
+// from ([Catalog.Outside]); nil names none.
 type Call struct {
 	ID, Handle, Turn, Tool string
 	Args                   map[string]any
 	HeldCall, Approver     string
+	Offered                []string
 }
 
 // EngineActor is who the engine's own answer to a held call names: its lapse

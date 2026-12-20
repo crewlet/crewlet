@@ -46,7 +46,7 @@ func QwenTrailingNoteHeld(t *testing.T) bool {
 		t.Fatal(err)
 	}
 	record := `{"type":"assistant","message":{"parts":[{"text":"On it."}]}}` + "\n" + string(mid) + "\n"
-	held, err := qwenNotesHeld(t.Context(), bytes.NewReader([]byte(record)), qwenTakes(note), 0, qwenTestBound, nil)
+	held, err := qwenNotesHeld(t.Context(), bytes.NewReader([]byte(record)), qwenTakes(note), nil, 0, qwenTestBound, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

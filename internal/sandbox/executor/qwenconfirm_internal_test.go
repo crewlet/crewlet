@@ -33,11 +33,12 @@ func qwenTakes(items ...string) []ServedTake {
 // a tool result or the prompt; two records before the reply confirm two takes,
 // not three; of two with a reply after the first alone, one. A record with no
 // reply, a torn reply, or a line past the bound or undecodable before the
-// reply confirms nothing; a take the session lacks leaves the next to match.
+// reply confirms nothing; a take the session lacks leaves the next to match; a
+// take a hook kept matches its record and is never confirmed.
 //
 // Mutations, each red: hash the framed part; drop the subtype check; match out
 // of order; confirm whatever the digest; hold a match no reply follows; keep
-// pending matches past a skipped line.
+// pending matches past a skipped line; confirm a kept take, or skip its record.
 func TestAQwenCodeNoteIsConfirmedByItsRecordAsHanded(t *testing.T) {
 	t.Parallel()
 	raw, err := os.ReadFile(filepath.Join("testdata", "qwen", "0.28.4", "chat-note.jsonl"))
@@ -90,30 +91,35 @@ func TestAQwenCodeNoteIsConfirmedByItsRecordAsHanded(t *testing.T) {
 	if forged == result || asPrompt == prompt {
 		t.Fatal("the forged records were not made")
 	}
+	firstKept := map[string]bool{"i-1": true}
 	for name, tc := range map[string]struct {
 		session string
 		takes   []ServedTake
 		want    []string
+		kept    map[string]bool
 	}{
-		"an oversized line before the reply":   {oversized, qwenTakes(note), nil},
-		"an undecodable line before the reply": {undecodable, qwenTakes(note), nil},
-		"two of one text, the first answered":  {answeredFirst, qwenTakes(note, note), []string{"i-1"}},
-		"the note handed":                      {string(raw), qwenTakes(note), []string{"i-1"}},
-		"the note with its framing":            {string(raw), qwenTakes("\n" + qwenNoteFraming + note), nil},
-		"two of one text, two records":         {twice, qwenTakes(note, note), []string{"i-1", "i-2"}},
-		"three of one text, two records":       {twice, qwenTakes(note, note, note), []string{"i-1", "i-2"}},
-		"a note the session lacks first":       {string(raw), qwenTakes("another note", note), []string{"i-2"}},
-		"a prefix of the text":                 {string(raw), qwenTakes("MARK-R6-START"), nil},
-		"the framed text in a tool result":     {strings.Replace(string(raw), result, forged, 1), qwenTakes("FORGED"), nil},
-		"the framed text as a prompt":          {strings.Replace(string(raw), prompt, asPrompt, 1), qwenTakes("FORGED"), nil},
-		"no take":                              {string(raw), nil, nil},
-		"a record no reply follows":            {unanswered, qwenTakes(note), nil},
-		"a reply torn short":                   {tornReply, qwenTakes(note), nil},
-		"a torn last line":                     {tornLast, qwenTakes(note, note), []string{"i-1"}},
+		"an oversized line before the reply":       {oversized, qwenTakes(note), nil, nil},
+		"an undecodable line before the reply":     {undecodable, qwenTakes(note), nil, nil},
+		"two of one text, the first answered":      {answeredFirst, qwenTakes(note, note), []string{"i-1"}, nil},
+		"the note handed":                          {string(raw), qwenTakes(note), []string{"i-1"}, nil},
+		"the note with its framing":                {string(raw), qwenTakes("\n" + qwenNoteFraming + note), nil, nil},
+		"two of one text, two records":             {twice, qwenTakes(note, note), []string{"i-1", "i-2"}, nil},
+		"three of one text, two records":           {twice, qwenTakes(note, note, note), []string{"i-1", "i-2"}, nil},
+		"a note the session lacks first":           {string(raw), qwenTakes("another note", note), []string{"i-2"}, nil},
+		"a prefix of the text":                     {string(raw), qwenTakes("MARK-R6-START"), nil, nil},
+		"the framed text in a tool result":         {strings.Replace(string(raw), result, forged, 1), qwenTakes("FORGED"), nil, nil},
+		"the framed text as a prompt":              {strings.Replace(string(raw), prompt, asPrompt, 1), qwenTakes("FORGED"), nil, nil},
+		"no take":                                  {string(raw), nil, nil, nil},
+		"a record no reply follows":                {unanswered, qwenTakes(note), nil, nil},
+		"a reply torn short":                       {tornReply, qwenTakes(note), nil, nil},
+		"a torn last line":                         {tornLast, qwenTakes(note, note), []string{"i-1"}, nil},
+		"the note kept":                            {string(raw), qwenTakes(note), nil, firstKept},
+		"two of one text, one record, first kept":  {string(raw), qwenTakes(note, note), nil, firstKept},
+		"two of one text, two records, first kept": {twice, qwenTakes(note, note), []string{"i-2"}, firstKept},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			got, err := qwenNotesHeld(t.Context(), bytes.NewReader([]byte(tc.session)), tc.takes, 0, qwenTestBound, nil)
+			got, err := qwenNotesHeld(t.Context(), bytes.NewReader([]byte(tc.session)), tc.takes, tc.kept, 0, qwenTestBound, nil)
 			if err != nil || !slices.Equal(got, tc.want) {
 				t.Fatalf("qwenNotesHeld = %v, %v; want %v", got, err, tc.want)
 			}
@@ -121,18 +127,17 @@ func TestAQwenCodeNoteIsConfirmedByItsRecordAsHanded(t *testing.T) {
 	}
 }
 
-// A QWEN CODE SESSION'S RECORD IS FOUND BY ITS ID. In a real box, the chat
-// file sits under the home's projects directory in a folder keyed by the
-// run's working directory, which the runner does not know: notesHeld finds
-// it by the session's id alone, reads the notes it holds, holds none where no
-// file names the session, and refuses an id that names a path. It reads only
-// past where the box's last run began in the session (the note's record is
-// line 12), so an earlier job's record delivers no note of this run's; a start
-// missing, malformed or another session's is an error, never a read from 0.
+// A QWEN CODE SESSION'S RECORD IS FOUND BY ITS ID, under the home's projects
+// directory in a folder keyed by the run's working directory, which the runner
+// does not know; none where no file names the session; an id naming a path is
+// refused. It reads only past where the box's last run began (the note's
+// record is line 12), a start missing, malformed or another session's an
+// error, never a read from 0; a note that start's record lists as kept is not
+// held, and a line there that lists none is an error.
 //
 // Mutations, each red: look under a fixed project key; answer an error for a
-// session with no file; read the record before the run's start; read from 0
-// where the start is missing, malformed or another session's.
+// session with no file; read before the run's start, or from 0 where the start
+// does not read; skip the kept notes, or a line that is none.
 func TestAQwenCodeSessionsRecordIsFoundByItsID(t *testing.T) {
 	t.Parallel()
 	local, err := sandbox.NewLocal(sandbox.LocalOptions{Placement: sandbox.Direct, StateDir: t.TempDir()})
@@ -177,6 +182,9 @@ func TestAQwenCodeSessionsRecordIsFoundByItsID(t *testing.T) {
 	}{
 		session + " 13\n":                          {nil, false},
 		session + " 12\n":                          {[]string{"i-1"}, false},
+		session + " 12\nkept i-1\n":                {nil, false},
+		session + " 12\nkept i-9\n":                {[]string{"i-1"}, false},
+		session + " 12\ni-1\n":                     {nil, true},
 		"11111111-2222-4333-8444-000000000002 0\n": {nil, true},
 		session + " twelve\n":                      {nil, true},
 		session + " -1\n":                          {nil, true},
@@ -277,7 +285,7 @@ func TestANoteACompactionKeepsOnlyInItsSummaryIsNotRead(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			got, err := qwenNotesHeld(t.Context(), strings.NewReader(tc.session), qwenTakes(note), 0, maxLineBytes, nil)
+			got, err := qwenNotesHeld(t.Context(), strings.NewReader(tc.session), qwenTakes(note), nil, 0, maxLineBytes, nil)
 			if err != nil || !slices.Equal(got, tc.want) {
 				t.Fatalf("qwenNotesHeld = %v, %v; want %v", got, err, tc.want)
 			}
@@ -310,7 +318,7 @@ func TestAQwenNoteNeverHandedLeavesTheLaterOnesToMatch(t *testing.T) {
 	}
 	reply := line(map[string]any{"type": "assistant", "message": map[string]any{"parts": []map[string]string{{"text": "ok"}}}})
 	session := handed(a) + reply + handed(c) + reply
-	got, err := qwenNotesHeld(t.Context(), strings.NewReader(session), qwenTakes(a, lost, c), 0, qwenTestBound, nil)
+	got, err := qwenNotesHeld(t.Context(), strings.NewReader(session), qwenTakes(a, lost, c), nil, 0, qwenTestBound, nil)
 	if err != nil || !slices.Equal(got, []string{"i-1", "i-3"}) {
 		t.Errorf("qwenNotesHeld = %v, %v; want A and C held and the lost one not", got, err)
 	}

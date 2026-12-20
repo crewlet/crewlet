@@ -15,6 +15,7 @@
  * box's (docs/concepts/code-sandbox.md, "Acting in a seat's browser").
  */
 
+import { keyRow } from "~/app/keymap.ts";
 import {
   BROWSER_TEXT_MAX_CHARS,
   type BROWSER_DIALOG_ACTIONS,
@@ -211,6 +212,8 @@ export const INPUT_WORDS = {
     "That did not reach the browser: Crewlet could not read what this dashboard sent. Reload the dashboard.",
   tooLong: `That text is too long to send at once. Send at most ${MOST} at a time.`,
   restarted: RESTARTED_WORDS,
+  moved:
+    "The picture moved as you pressed or let go, so that did not reach the page where you aimed. Look where it is now, and do it again.",
 } as const;
 
 /** A hold whose box plays no input: only Hand back is left. */
@@ -220,12 +223,16 @@ export const UNAVAILABLE_WORDS =
 
 /**
  * Why what the person does is not sent now, while they hold the browser: the
- * hold being checked, or the page not read; or, its picture not live, all but
- * the answers to what the page asks, which need no picture.
+ * hold being checked, the page not read, or read in a form this build cannot
+ * read, its picture live meanwhile, which reloading the dashboard would cure
+ * but lets go; or, its picture not live, all but the answers to what the page
+ * asks, which need no picture.
  */
 export const PAUSED_WORDS = {
   checking: "Making sure you still control the browser. Nothing you do reaches it until then.",
   waiting: "Nothing you do reaches the browser until its picture is live again.",
+  unreadable:
+    "This version of the dashboard cannot read what the browser reports now, so nothing you do reaches it. Reloading the dashboard lets go of the browser.",
   blind:
     "Until the picture is live again, only your answers to what the page asks reach the browser.",
 } as const;
@@ -241,8 +248,8 @@ export const KEYS_PRESS = "Type into the page";
 export const BAR_LABEL = "The page";
 export const TABS_LABEL = "Tabs";
 
-/** How the keyboard leaves the page, said beside the bar for everyone. */
-export const KEYS_HELP = "Hold Escape for 2 seconds to take your keys back from the page.";
+/** How the keyboard leaves the page, said beside the bar for everyone: the keymap's own row. */
+export const KEYS_HELP = `${keyRow("browser.leave").does}.`;
 
 /** The sink, where keys go to the page, as a screen reader names it, and where Tab goes from it. */
 export const SINK_LABEL = "Keys to the agent's page";

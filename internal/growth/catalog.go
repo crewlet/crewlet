@@ -305,6 +305,11 @@ type Tool struct {
 	// Covers is what a class tool's methods change, in a few words, which a
 	// tool below it names ([Catalog.Above]); every one above read says it.
 	Covers string
+	// Then is the tool that makes what a curated tool's Description says lies
+	// past it at a higher class (enabling what it paused, resuming a rollout
+	// it halted), which [Catalog.Above] names to a reader offered it; "" for
+	// none.
+	Then string
 }
 
 // Role is one role or permission level the vendor gives an identity, as the
@@ -462,7 +467,54 @@ func (c Catalog) Validate() error {
 			}
 		}
 	}
+	for _, t := range c.Tools {
+		c.validateAbove(t, bad)
+	}
 	return errors.Join(errs...)
+}
+
+// validateAbove holds t's own words to name no tool above its class: every
+// reader of the tool reads them, and what lies above is said among the
+// reader's tools instead ([Catalog.Above], ADR-0214), from the catalog for a
+// class tool and from Then for a curated one. A Then names a tool of the
+// catalog above its tool's class, and a curated tool whose words say a call
+// past it is of a higher class names in Then the tool of that class.
+func (c Catalog) validateAbove(t Tool, bad func(string, ...any)) {
+	said := wordsOf(t.Description, false)
+	for _, u := range c.Tools {
+		if u.Class.Rank() > t.Class.Rank() && slices.Contains(said, u.Name) {
+			bad("growth: %s tool %s's description names %s, a tool above its class, which only a reader "+
+				"offered it is told: say the class there, and name the tool in Then (a curated tool) or leave "+
+				"it to Above (a class tool)", c.Kind, t.Name, u.Name)
+		}
+	}
+	then, named := c.Tool(t.Then)
+	switch {
+	case t.Then == "":
+	case t.TakesOperation() || !named || then.Class.Rank() <= t.Class.Rank():
+		bad("growth: %s tool %s's Then is %q: a curated tool's Then names a tool of its catalog above its class",
+			c.Kind, t.Name, t.Then)
+	}
+	if t.TakesOperation() {
+		return
+	}
+	classed := wordsOf(t.Description, true)
+	for _, class := range Classes() {
+		if class.Rank() > t.Class.Rank() && slices.Contains(classed, string(class)+"-class") &&
+			(!named || then.Class != class) {
+			bad("growth: %s tool %s says a call past it is %s-class: name the %s tool that makes it in Then",
+				c.Kind, t.Name, class, class)
+		}
+	}
+}
+
+// wordsOf is text cut into the words a tool's name is made of, joined across
+// a hyphen where hyphened is set, as a class's word is ("admin-class"): a
+// name beside a hyphen ("admob_admin-made") is still the name.
+func wordsOf(text string, hyphened bool) []string {
+	return strings.FieldsFunc(text, func(r rune) bool {
+		return r != '_' && (!hyphened || r != '-') && (r < 'a' || r > 'z') && (r < '0' || r > '9')
+	})
 }
 
 // Operation is the catalog's operation id, false for none.

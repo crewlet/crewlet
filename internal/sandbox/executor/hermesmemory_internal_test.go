@@ -52,7 +52,7 @@ func TestAHermesRunsMemoryAndOwnSkillsAreTheOnlyFilesCarried(t *testing.T) {
 		{Path: "skills/kept-skill/SKILL.md", Content: hermesSkill("kept-skill")},
 	}}
 	made := sandbox.MemorySetup{Made: true}
-	if _, err := r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem, MemorySetup: made}); err != nil {
+	if _, err := r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem, MemorySetup: made}, ""); err != nil {
 		t.Fatal(err)
 	}
 	put(t, home, "skills/tool-skill/SKILL.md", hermesSkill("tool-skill")) // the launch's
@@ -177,7 +177,7 @@ func TestASkillTheRunsScriptInstallsIsNeverTheSeats(t *testing.T) {
 		req := sandbox.RunRequest{Skills: []sandbox.Skill{skill}, MemorySetup: sandbox.MemorySetup{Made: true},
 			Memory: &sandbox.HarnessMemory{
 				Files: []sandbox.HarnessMemoryFile{{Path: dir + "/stale.md", Content: "an older capture\n"}}}}
-		if _, err := r.clearMemory(ctx, box, paths, req); err != nil {
+		if _, err := r.clearMemory(ctx, box, paths, req, ""); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := r.restoreMemory(ctx, box, paths, req, noSetup); err != nil {
@@ -211,7 +211,7 @@ func TestASkillTheRunsScriptInstallsIsNeverTheSeats(t *testing.T) {
 		paths := PathsFor(box)
 		req := sandbox.RunRequest{Skills: []sandbox.Skill{skill}, Memory: &sandbox.HarnessMemory{},
 			MemorySetup: sandbox.MemorySetup{Made: true}}
-		if _, err := r.clearMemory(ctx, box, paths, req); err != nil {
+		if _, err := r.clearMemory(ctx, box, paths, req, ""); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := r.restoreMemory(ctx, box, paths, req, noSetup); err != nil {
@@ -249,7 +249,7 @@ func TestASharedScopeKeepsOnlyWhatAnOwnerIsShownToOwn(t *testing.T) {
 	stored := &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{
 		{Path: "skills/mine/SKILL.md", Content: hermesSkill("mine")}}}
 	first := sandbox.RunRequest{Skills: []sandbox.Skill{skill}, Memory: stored, MemorySetup: sandbox.MemorySetup{Made: true}}
-	setup, err := r.clearMemory(ctx, box, paths, first)
+	setup, err := r.clearMemory(ctx, box, paths, first, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,7 +295,7 @@ func TestASharedScopeKeepsOnlyWhatAnOwnerIsShownToOwn(t *testing.T) {
 	}
 	next := sandbox.RunRequest{Skills: []sandbox.Skill{skill}, Memory: &sandbox.HarnessMemory{},
 		MemorySetup: sandbox.MemorySetup{From: launch}}
-	if setup, err = r.clearMemory(ctx, box, paths, next); err != nil {
+	if setup, err = r.clearMemory(ctx, box, paths, next, ""); err != nil {
 		t.Fatal(err)
 	}
 	for rel := range kept {
@@ -343,7 +343,7 @@ func TestASetupsExecutableFileIsKeptOnABoxsFirstLaunch(t *testing.T) {
 		t.Fatal(err)
 	}
 	req := sandbox.RunRequest{Memory: &sandbox.HarnessMemory{}, MemorySetup: sandbox.MemorySetup{Made: true}}
-	setup, err := r.clearMemory(ctx, box, paths, req)
+	setup, err := r.clearMemory(ctx, box, paths, req, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -389,7 +389,7 @@ func TestASetupFileAJobChangedIsPutBackFromTheSetupsCopy(t *testing.T) {
 	launch := func(src sandbox.MemorySetup) string {
 		t.Helper()
 		req := sandbox.RunRequest{Memory: &sandbox.HarnessMemory{}, MemorySetup: src}
-		setup, err := r.clearMemory(ctx, box, paths, req)
+		setup, err := r.clearMemory(ctx, box, paths, req, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -618,7 +618,7 @@ func launchMemory(t *testing.T, r *Runner, box sandbox.Sandbox, mem *sandbox.Har
 	src sandbox.MemorySetup) string {
 	t.Helper()
 	req := sandbox.RunRequest{Memory: mem, MemorySetup: src}
-	setup, err := r.clearMemory(t.Context(), box, PathsFor(box), req)
+	setup, err := r.clearMemory(t.Context(), box, PathsFor(box), req, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -704,7 +704,7 @@ func TestAMemoryDirectoryPastAListingIsNamed(t *testing.T) {
 		t.Parallel()
 		r, box, home := hermesMemoryBox(t)
 		req := sandbox.RunRequest{Memory: mem, MemorySetup: sandbox.MemorySetup{Made: true}}
-		setup, err := r.clearMemory(t.Context(), box, PathsFor(box), req)
+		setup, err := r.clearMemory(t.Context(), box, PathsFor(box), req, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -750,7 +750,7 @@ func TestAKeptBoxsSetupIsItsLastLaunchs(t *testing.T) {
 	launch := func(src sandbox.MemorySetup) string {
 		t.Helper()
 		req := sandbox.RunRequest{Memory: mine, MemorySetup: src}
-		setup, err := r.clearMemory(ctx, box, paths, req)
+		setup, err := r.clearMemory(ctx, box, paths, req, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -904,7 +904,7 @@ func TestAFailedReadKeepsTheSetupListingForTheJobsAfter(t *testing.T) {
 	put(t, home, "skills/from-setup/SKILL.md", hermesSkill("from-setup"))
 	put(t, home, "memories/MEMORY.md", "an earlier job's")
 	unread := sandbox.RunRequest{MemorySetup: sandbox.MemorySetup{Made: true}}
-	setup, err := r.clearMemory(ctx, box, paths, unread)
+	setup, err := r.clearMemory(ctx, box, paths, unread, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -920,7 +920,7 @@ func TestAFailedReadKeepsTheSetupListingForTheJobsAfter(t *testing.T) {
 			take.Launch, err)
 	}
 	next := sandbox.RunRequest{Memory: &sandbox.HarnessMemory{}, MemorySetup: sandbox.MemorySetup{From: first}}
-	if setup, err = r.clearMemory(ctx, box, paths, next); err != nil || setup.Files == nil {
+	if setup, err = r.clearMemory(ctx, box, paths, next, ""); err != nil || setup.Files == nil {
 		t.Fatalf("the next job carries listing %v (%v), want the unread launch's", setup.Files, err)
 	}
 	if _, err = r.restoreMemory(ctx, box, paths, next, setup); err != nil {
@@ -987,10 +987,10 @@ func TestASharedScopeWhoseSetupIsUnknownIsLeftAlone(t *testing.T) {
 		{Path: "skills/stored/SKILL.md", Content: hermesSkill("stored")},
 	}}
 	req := sandbox.RunRequest{Memory: mem}
-	if _, err := r.clearMemory(ctx, box, paths, req); err != nil {
+	if _, err := r.clearMemory(ctx, box, paths, req, ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.restoreMemory(ctx, box, paths, req, setupState{}); err != nil {
+	if _, err := r.restoreMemory(ctx, box, paths, req, memoryCleared{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(home, "skills/placed/SKILL.md")); err != nil {
@@ -1030,7 +1030,7 @@ func TestASetupListingTheBoxRewroteIsRefused(t *testing.T) {
 	paths := PathsFor(box)
 	put(t, home, "skills/from-setup/SKILL.md", hermesSkill("from-setup"))
 	req := sandbox.RunRequest{Memory: &sandbox.HarnessMemory{}, MemorySetup: sandbox.MemorySetup{Made: true}}
-	setup, err := r.clearMemory(ctx, box, paths, req)
+	setup, err := r.clearMemory(ctx, box, paths, req, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1052,7 +1052,7 @@ func TestASetupListingTheBoxRewroteIsRefused(t *testing.T) {
 			take.Launch, err, launch)
 	}
 	next := sandbox.RunRequest{Memory: &sandbox.HarnessMemory{}, MemorySetup: sandbox.MemorySetup{From: launch}}
-	if setup, err = r.clearMemory(ctx, box, paths, next); err != nil || setup.Files != nil {
+	if setup, err = r.clearMemory(ctx, box, paths, next, ""); err != nil || setup.Files != nil {
 		t.Errorf("a job continuing in the box carries %v (%v) from a record not the engine's: want unknown", setup, err)
 	}
 }
@@ -1091,7 +1091,7 @@ func TestHermessCuratorStateIsTheSeatsAtEveryLaunch(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := sandbox.RunRequest{Memory: mem, MemorySetup: sandbox.MemorySetup{Made: true}}
-	listed, err := r.clearMemory(ctx, box, paths, first)
+	listed, err := r.clearMemory(ctx, box, paths, first, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1134,7 +1134,7 @@ func TestHermessCuratorStateIsTheSeatsAtEveryLaunch(t *testing.T) {
 	}
 	put(t, home, "skills/.curator_suppressed", "another seat's\n")
 	next := sandbox.RunRequest{Memory: mem, MemorySetup: sandbox.MemorySetup{From: launch}}
-	listed, err = r.clearMemory(ctx, box, paths, next)
+	listed, err = r.clearMemory(ctx, box, paths, next, "")
 	if err != nil {
 		t.Fatal(err)
 	}

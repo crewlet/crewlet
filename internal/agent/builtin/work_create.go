@@ -26,17 +26,43 @@ type createWorkItem struct {
 	pages PageReader
 }
 
-var _ tools.SeatCallable = (*createWorkItem)(nil)
+var (
+	_ tools.SeatCallable   = (*createWorkItem)(nil)
+	_ tools.DescribedAmong = (*createWorkItem)(nil)
+)
 
 func (t *createWorkItem) Name() string { return CreateWorkItemTool }
 
-func (t *createWorkItem) Description() string {
-	return "File a new work item. Search with " + ListWorkItemsTool + " first — a " +
-		"duplicate costs somebody a triage turn. Name an assignee and it " +
+// Description is [createWorkItem.DescriptionAmong] for a reader offered
+// nothing beside it.
+func (t *createWorkItem) Description() string { return t.DescriptionAmong(nil) }
+
+// projectReadsSentence is where a reader offered the tools named in offered
+// reads a project's custom fields, and, after labels, what describe_project
+// also tells it; "" where it is offered neither read (ADR-0214).
+func projectReadsSentence(offered []string, labels string) string {
+	reads := offeredOf(offered, worklet.DescribeProjectTool, worklet.GetWorkCatalogueTool)
+	if len(reads) == 0 {
+		return ""
+	}
+	return "Read a project's custom fields with " + words.Or(reads) +
+		ifOffered(offered, worklet.DescribeProjectTool, labels+worklet.DescribeProjectTool) + ". "
+}
+
+// DescriptionAmong is the tool for a reader offered the tools named in offered:
+// the search before filing, where a handle is found and where a project's
+// fields, labels and default assignee are read, each named where the reader
+// holds that tool, which a person's assistant does not for lookup_colleague
+// (ADR-0214).
+func (t *createWorkItem) DescriptionAmong(offered []string) string {
+	read := projectReadsSentence(offered, ", and its labels and default assignee with ")
+	return "File a new work item. " + ifOffered(offered, ListWorkItemsTool, "Search with "+ListWorkItemsTool+
+		" first — a duplicate costs somebody a triage turn. ") + "Name an assignee and it " +
 		"goes straight to their queue; leave it empty and it goes to the " +
 		"project's default assignee, or lands in triage — where the " +
 		"team's lead is told about it — when the project names none. The " +
-		"answer's `assignee` says which. Work you file for yourself wakes " +
+		"answer's `assignee` says which. " + ifOffered(offered, LookupColleagueTool, "An `assignee` or an `ask` "+
+		"is a seat's handle, from "+LookupColleagueTool+". ") + read + "Work you file for yourself wakes " +
 		"nobody, your lead included. Name " +
 		"`ask` to file the item AS a question to that person — the title " +
 		"is the question — with `decision` when they have to choose; do so " +
@@ -68,9 +94,8 @@ func (t *createWorkItem) Parameters() map[string]any {
 			},
 			"assignee": map[string]any{
 				"type": "string",
-				"description": "A seat's handle, from " + LookupColleagueTool + ". Omit " +
-					"and the project's default assignee takes it (" + worklet.DescribeProjectTool + " " +
-					"names them), else it waits in triage for the lead to route.",
+				"description": "A seat's handle. Omit and the project's default " +
+					"assignee takes it, else it waits in triage for the lead to route.",
 			},
 			"priority": map[string]any{
 				"type":        "string",
@@ -89,8 +114,7 @@ func (t *createWorkItem) Parameters() map[string]any {
 			},
 			"fields": map[string]any{
 				"type": "object",
-				"description": "Custom fields, keyed by SLUG — read them with " +
-					worklet.GetWorkCatalogueTool + " or " + worklet.DescribeProjectTool + ". A project may " +
+				"description": "Custom fields, keyed by SLUG. A project may " +
 					"REQUIRE some for this type, and the create is refused " +
 					"naming any that are missing.",
 			},
@@ -105,15 +129,13 @@ func (t *createWorkItem) Parameters() map[string]any {
 			"waiting_on": map[string]any{
 				"type": "array",
 				"description": "Items this one is blocked BY. " + itemRefs +
-					" A plain list here, unlike " + UpdateWorkItemTool + ": a new item " +
-					"has no dependencies to replace.",
+					" A plain list here: a new item has no dependencies to replace.",
 				"items": map[string]any{"type": "string"},
 			},
 			"labels": map[string]any{
 				"type": "array",
-				"description": "Tags this project declares — read them with " +
-					worklet.DescribeProjectTool + ". A label the project has not declared " +
-					"is refused, because a typo would otherwise become a " +
+				"description": "Tags this project declares. A label the project has " +
+					"not declared is refused, because a typo would otherwise become a " +
 					"grouping nobody can filter on twice.",
 				"items": map[string]any{"type": "string"},
 			},

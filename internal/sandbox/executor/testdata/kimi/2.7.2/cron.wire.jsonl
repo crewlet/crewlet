@@ -1,0 +1,6 @@
+{"type":"turn.prompt","agentId":"main","input":[{"type":"text","text":"MAINBRIEF do the work"}],"origin":{"kind":"user"},"promptId":"crewlet-brief-1","turnId":0,"trigger":"normal","time":1797726899920}
+{"type":"cron.add","task":{"cron":"* * * * *","prompt":"CRONMARK tick","recurring":true,"id":"01MA8DZ3W8WPASW6QWG8B2PJ1A","createdAt":1797726900105},"time":1797726900105}
+{"type":"turn.ended","agentId":"main","turnId":0,"reason":"completed","durationMs":249,"time":1797726900177}
+{"type":"cron.cursor","id":"01MA8DZ3W8WPASW6QWG8B2PJ1A","lastFiredAt":1797726960000,"time":1797726962813}
+{"type":"turn.prompt","agentId":"main","input":[{"type":"text","text":"<cron-fire jobId=\"01MA8DZ3W8WPASW6QWG8B2PJ1A\" cron=\"* * * * *\" recurring=\"true\" coalescedCount=\"1\" stale=\"false\">\n<prompt>\nCRONMARK tick\n</prompt>\n</cron-fire>"}],"origin":{"kind":"cron_job","jobId":"01MA8DZ3W8WPASW6QWG8B2PJ1A","cron":"* * * * *","recurring":true,"coalescedCount":1,"stale":false},"promptId":"msg_01MA8E113R6AZBPPPHNVEPPG99","turnId":1,"trigger":"notify","time":1797726962814}
+{"type":"turn.ended","agentId":"main","turnId":1,"reason":"completed","durationMs":10076,"time":1797726972893}

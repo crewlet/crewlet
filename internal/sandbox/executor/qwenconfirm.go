@@ -47,7 +47,7 @@ func (QwenCode) notesHeld(ctx context.Context, box sandbox.Sandbox, session Sess
 	}
 	// A RUN'S START THAT DOES NOT READ decides no take, and the walk reads the
 	// summary alone: it needs no start.
-	from, fromErr := qwenRunFrom(ctx, box, session.ID)
+	from, kept, fromErr := qwenRunFrom(ctx, box, session.ID)
 	if fromErr != nil && summary == nil {
 		return nil, fromErr
 	}
@@ -59,7 +59,7 @@ func (QwenCode) notesHeld(ctx context.Context, box sandbox.Sandbox, session Sess
 		return nil, summary.failedBy(fmt.Errorf("opening %s: %w", file, err))
 	}
 	defer r.Close()
-	held, err := qwenNotesHeld(ctx, r, takes, from, maxLineBytes, summary)
+	held, err := qwenNotesHeld(ctx, r, takes, kept, from, maxLineBytes, summary)
 	switch {
 	case err != nil:
 		return nil, summary.failedBy(err)
@@ -77,26 +77,37 @@ func (QwenCode) recordSummary(ask sandbox.MainThreadAsk) bool {
 }
 
 // qwenRunFrom is the first line of session's chat file the box's last run
-// wrote, off the box's record of where it began ([Paths.QwenRunStart]). A
-// record that cannot be read, does not parse or names another session is an
-// error, never 0: from 0, a continued session's earlier records would
-// confirm a note this run lost, so the take stays undecided instead.
-func qwenRunFrom(ctx context.Context, box sandbox.Sandbox, session string) (int, error) {
+// wrote, off the box's record of where it began ([Paths.QwenRunStart]), and
+// the inbox ids of the notes a hook kept from its model, which that record
+// lists after. A record that cannot be read, does not parse or names another
+// session is an error, never 0: from 0, a continued session's earlier
+// records would confirm a note this run lost, so the take stays undecided
+// instead.
+func qwenRunFrom(ctx context.Context, box sandbox.Sandbox, session string) (int, map[string]bool, error) {
 	path := PathsFor(box).QwenRunStart()
 	raw, err := box.ReadFile(ctx, path)
 	if err != nil {
-		return 0, fmt.Errorf("reading where the run began in its session (%s): %w", path, err)
+		return 0, nil, fmt.Errorf("reading where the run began in its session (%s): %w", path, err)
 	}
-	id, count, ok := strings.Cut(strings.TrimSpace(string(raw)), " ")
+	start, rest, _ := strings.Cut(strings.TrimSpace(string(raw)), "\n")
+	id, count, ok := strings.Cut(start, " ")
 	n, atoiErr := strconv.Atoi(count)
 	switch {
 	case !ok || atoiErr != nil || n < 0:
-		return 0, fmt.Errorf("%s says %q, not a session and a count of its lines", path, raw)
+		return 0, nil, fmt.Errorf("%s says %q, not a session and a count of its lines", path, raw)
 	case id != session:
-		return 0, fmt.Errorf("%s names the session %q, and the run's is %s: the box ran another "+
+		return 0, nil, fmt.Errorf("%s names the session %q, and the run's is %s: the box ran another "+
 			"session since", path, id, session)
 	}
-	return n, nil
+	kept := map[string]bool{}
+	for line := range strings.Lines(rest) {
+		inbox, ok := strings.CutPrefix(strings.TrimSuffix(line, "\n"), "kept ")
+		if !ok || inbox == "" || strings.ContainsAny(inbox, " \t") {
+			return 0, nil, fmt.Errorf("%s says %q after where the run began, not a note a hook kept", path, line)
+		}
+		kept[inbox] = true
+	}
+	return n, kept, nil
 }
 
 // qwenChatFile is the chat file Qwen Code records session in, "" for none:
@@ -124,15 +135,15 @@ func qwenChatFile(ctx context.Context, box sandbox.Sandbox, session string) (str
 // session read from r holds as a current instruction: each record, at or past
 // the line from where the takes' run began, matches the first unmatched take
 // after the last one matched with its handed text's digest, so two takes of
-// identical text need two records. A match is settled only by the next
-// assistant record, the reply to a request that carried the note plain; a
-// compaction before it keeps the match only where the note survives plain in
-// the history Qwen Code goes on with (ADR-0177). A match no reply follows is
-// not held, so the note is served again. A line past bound, or one that does
-// not decode, drops every pending match: it may have been a compaction that
-// summarized them. The record is walked for notes ([lineWalk.noteLine]), and
-// every line for the newest summary where summary is not nil ([qwenSummaryCapture]).
-func qwenNotesHeld(ctx context.Context, r io.Reader, takes []ServedTake, from, bound int,
+// identical text need two records; a take kept names (a hook kept it from the
+// model, which Qwen Code records all the same) is never held. A match is
+// settled only by the next assistant record; a compaction before it keeps it
+// only where the note survives plain in the history (ADR-0177). A match no
+// reply follows is not held, so the note is served again. A line past bound,
+// or one that does not decode, drops every pending match: it may have been a
+// compaction. The record is walked for notes ([lineWalk.noteLine]), and every
+// line for the newest summary where summary is not nil ([qwenSummaryCapture]).
+func qwenNotesHeld(ctx context.Context, r io.Reader, takes []ServedTake, kept map[string]bool, from, bound int,
 	summary *summaryRead) ([]string, error) {
 	type match struct{ id, digest string }
 	var settled []string
@@ -196,7 +207,9 @@ func qwenNotesHeld(ctx context.Context, r io.Reader, takes []ServedTake, from, b
 			digest := l.handed.digest()
 			for i := next; i < len(takes); i++ {
 				if takes[i].Digest == digest {
-					pending, next = append(pending, match{takes[i].InboxID, digest}), i+1
+					if next = i + 1; !kept[takes[i].InboxID] {
+						pending = append(pending, match{takes[i].InboxID, digest})
+					}
 					break
 				}
 			}

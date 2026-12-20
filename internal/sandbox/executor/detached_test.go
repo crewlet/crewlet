@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -198,7 +199,7 @@ func TestStartClearsThePriorRunsArtefacts(t *testing.T) {
 	cleared := ""
 	// The clear may first put back a home file a killed run left ([homeKeeper]).
 	for _, cmd := range b.Commands() {
-		if strings.Contains(cmd, "rm -f ") && strings.Contains(cmd, p.Done()) {
+		if _, ok := executor.ClearedPaths(cmd); ok && strings.Contains(cmd, p.Done()) {
 			cleared = cmd
 		}
 	}
@@ -231,15 +232,14 @@ func TestStartClearsThePriorRunsArtefacts(t *testing.T) {
 		}
 	}
 	// OpenCode's values and notes plugin, the commit attribution, the programs'
-	// staging, and each
-	// harness's run skills with their load reporter are DIRECTORIES, removed
-	// whole: a run with fewer than the last would keep the last one's beside
-	// its own (a plugin nothing names, a hook crediting the last run, loads
-	// reported to an endpoint that is over).
-	_, removed, _ := strings.Cut(cleared, "; rm -rf ")
+	// staging, and each harness's run skills with their load reporter are
+	// DIRECTORIES, removed whole: a run with fewer than the last would keep the
+	// last one's beside its own (a plugin nothing names, a hook crediting the
+	// last run, loads reported to an endpoint that is over).
+	removed, _ := executor.ClearedPaths(cleared)
 	for _, dir := range []string{p.OpenCodeValues(), p.OpenCodeSteerPlugin(), p.CommitAttribution(),
 		p.SessionStaging(), p.ProgramStaging(), p.ClaudeSkillsPlugin(), p.OpenCodeSkills(), p.OpenCodeSkillsPlugin()} {
-		if !strings.Contains(removed, "'"+dir+"'") {
+		if !slices.Contains(removed, shellword.Quote(dir)) {
 			t.Fatalf("the directory %q was not removed whole: %s", dir, cleared)
 		}
 	}

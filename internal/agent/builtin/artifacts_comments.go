@@ -529,11 +529,9 @@ func (t *commentOnArtifact) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	}
 	mentions := t.deps.Routing.Mention(body)
 	if persons := t.deps.personsAsked(turn, tg.c, asks, mentions); len(persons) > 0 {
-		return failed(fmt.Sprintf("%s: `asks` is true and this names a person (%s). An "+
-			"agent's question to a person reaches their decisions only as an ask on a work item: "+
-			"put it with %s, `ask` set to their handle and a `decision`. If you only mention them "+
-			"here, set `asks` to false. Nothing was posted.", t.Name(), words.And(persons),
-			CommentOnWorkTool)), nil
+		return failed(fmt.Sprintf("%s: `asks` is true and this names a person (%s). %s If you "+
+			"only mention them here, set `asks` to false. Nothing was posted.", t.Name(),
+			words.And(persons), personAsked(tools.Offered(ctx), ""))), nil
 	}
 	call := t.deps.call(tg.c, tg.dec.Standing.Role, tg.dec.Elevated)
 	write := CommentWrite{Head: tg.h, Author: tg.c.actor, Mentions: mentions, Asks: asks,

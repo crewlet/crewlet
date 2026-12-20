@@ -108,17 +108,28 @@ func (t *getPerson) Call(ctx context.Context, args map[string]any) (tools.Result
 
 type setPriorities struct{ deps WorkDeps }
 
-var _ tools.Callable = (*setPriorities)(nil)
+var (
+	_ tools.Callable       = (*setPriorities)(nil)
+	_ tools.DescribedAmong = (*setPriorities)(nil)
+)
 
 func (t *setPriorities) Name() string { return worklet.SetPrioritiesTool }
 
-func (t *setPriorities) Description() string {
+// Description is [setPriorities.DescriptionAmong] for a reader offered nothing
+// beside it.
+func (t *setPriorities) Description() string { return t.DescriptionAmong(nil) }
+
+// DescriptionAmong is the tool for a reader offered the tools named in offered:
+// the read whose version makes the write conditional named where the reader
+// holds it (ADR-0214).
+func (t *setPriorities) DescriptionAmong(offered []string) string {
 	return "Set the order somebody means to work in — your own, or somebody " +
 		"in your line. Setting another person's is recorded as yours on their " +
 		"record, so they can see who chose it; their own next change clears " +
 		"that. An order is a statement about every entry at once, so the " +
 		"list you send is the whole list — pass `if_match` with the version " +
-		worklet.GetPersonTool + " answered and it is refused if the list changed since."
+		"their record was read at" + ifOffered(offered, worklet.GetPersonTool, " ("+worklet.GetPersonTool+")") +
+		" and it is refused if the list changed since."
 }
 
 func (t *setPriorities) Parameters() map[string]any {
@@ -136,8 +147,8 @@ func (t *setPriorities) Parameters() map[string]any {
 			},
 			"if_match": map[string]any{
 				"type": "integer",
-				"description": "The `version` " + worklet.GetPersonTool + " answered for this " +
-					"person. Given, the write is REFUSED if their record " +
+				"description": "The `version` this person's record was read at. " +
+					"Given, the write is REFUSED if their record " +
 					"changed since you read it — a reorder made from an " +
 					"old screen would otherwise put back an order somebody " +
 					"has since replaced. Omitted, the list is written as sent.",
@@ -338,13 +349,25 @@ func (d WorkDeps) writePins(ctx context.Context, actor Actor, writer PersonWrite
 
 type markInbox struct{ deps WorkDeps }
 
-var _ tools.Callable = (*markInbox)(nil)
+var (
+	_ tools.Callable       = (*markInbox)(nil)
+	_ tools.DescribedAmong = (*markInbox)(nil)
+)
 
 func (t *markInbox) Name() string { return worklet.MarkInboxTool }
 
-func (t *markInbox) Description() string {
-	return "Move your own inbox by one gesture. Name notices by the " +
-		"`record_id` " + worklet.WorkInboxTool + " gives them: `read` marks them done, " +
+// Description is [markInbox.DescriptionAmong] for a reader offered nothing
+// beside it.
+func (t *markInbox) Description() string { return t.DescriptionAmong(nil) }
+
+// DescriptionAmong is the tool for a reader offered the tools named in offered:
+// the inbox a notice's id is read off, and the code notices' own marks, each
+// named where the reader holds that tool, which a company that hosts no code
+// does not for the latter (ADR-0214).
+func (t *markInbox) DescriptionAmong(offered []string) string {
+	return "Move your own inbox by one gesture. Name notices by their " +
+		"`record_id`" + ifOffered(offered, worklet.WorkInboxTool, ", as "+worklet.WorkInboxTool+" gives them") +
+		": `read` marks them done, " +
 		"`unread` brings them back, `snooze` puts them off until a time, " +
 		"`unsnooze` brings a snoozed one back now. `read_through` reads " +
 		"everything up to a log position — pass the newest notice you have " +
@@ -353,8 +376,7 @@ func (t *markInbox) Description() string {
 		"snooze and your read position stay exactly as they are. Pass `seen`, " +
 		"the newest tracker-log position you read (a notice's own `position`), " +
 		"so the mark waits for the notices you were shown rather than being " +
-		"refused by a node not yet at them. Your code notices are marked with " +
-		CodeMarkInboxTool + ": each domain keeps its own marks."
+		"refused by a node not yet at them." + otherMarks(offered, CodeMarkInboxTool)
 }
 
 func (t *markInbox) Parameters() map[string]any {
@@ -409,7 +431,7 @@ func (t *markInbox) Parameters() map[string]any {
 				"type":  "array",
 				"items": map[string]any{"type": "string"},
 				"description": "Which wake reasons land in the PRIMARY half " +
-					"of `" + worklet.WorkInboxTool + "`, the rest being context. One of " +
+					"of your work inbox, the rest being context. One of " +
 					words.Or(worklet.Reasons) + ". An empty list takes the shipped " +
 					"default (" + words.And(worklet.DefaultPrimaryReasons) + ") rather than " +
 					"making nothing primary; omit it to leave your choice " +

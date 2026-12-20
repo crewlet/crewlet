@@ -64,10 +64,79 @@ units:
         llm: zulu
 `
 
+// peopleDoc is a company whose people lead the SWE every way a chart says it,
+// an agent between them: the founder manages the agent that manages the SWE,
+// and Maria, the VP and the chair each lead a unit that holds it. The VP is
+// declared before the founder who manages him, so the chart's own order is not
+// their rank; the founder and the chair answer to nobody, so their ranks tie.
+// Ada sits beside the SWE and leads nobody, and no person leads the designer.
+const peopleDoc = `
+name: Nimbus
+providers:
+  sandbox: {fake: true}
+  llm:
+    zulu:
+      model: claude-sonnet-5
+roles:
+  - name: VP
+    handle: vp
+    kind: human
+    manages: [maria]
+  - name: Founder
+    handle: founder
+    kind: human
+    manages: [vp, cto]
+  - name: Chair
+    handle: chair
+    kind: human
+  - name: CTO
+    handle: cto
+    llm: zulu
+    manages: [swe]
+units:
+  - name: Product
+    id: product
+    lead: chair
+    children:
+      - name: Engineering
+        id: engineering
+        lead: vp
+        children:
+          - name: Platform
+            id: platform
+            lead: maria
+            roles:
+              - name: Maria
+                handle: maria
+                kind: human
+              - name: SWE
+                handle: swe
+                llm: zulu
+              - name: Ada
+                handle: ada
+                kind: human
+  - name: Design
+    id: design
+    lead: design-lead
+    roles:
+      - name: Design Lead
+        handle: design-lead
+        llm: zulu
+      - name: Designer
+        handle: designer
+        llm: zulu
+`
+
 // treeOf parses the fixture into the organization the relations read.
 func treeOf(t *testing.T) *org.Organization {
 	t.Helper()
-	cfg, err := config.ParseCompany([]byte(hierarchyDoc))
+	return treeFrom(t, hierarchyDoc)
+}
+
+// treeFrom is the organization doc builds.
+func treeFrom(t *testing.T, doc string) *org.Organization {
+	t.Helper()
+	cfg, err := config.ParseCompany([]byte(doc))
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
@@ -146,6 +215,58 @@ func TestLeadsAnyoneAgreesWithLeadsOverEverySeat(t *testing.T) {
 			t.Errorf("LeadsAnyone(%q) = %v, and Leads admits it on some seat = %v",
 				actor.Handle(), got, want)
 		}
+	}
+}
+
+// THE PEOPLE A RUN IS TOLD LEAD ITS SEAT ARE THE PEOPLE THE TABLE ADMITS AS ITS
+// LEADS, the least senior first, and never an agent above it.
+//
+// Held to Leads over every pair of the fixture's seats, so a person reached
+// through a unit's lead alone counts as one who manages the seat does, and the
+// order to [org.Organization.Senior] of each prefix, its ties included.
+//
+// Mutations, each red: name the agents above the seat too; read the managers
+// alone, or the seat's own unit alone; leave the order the chart's; name the
+// most senior first.
+func TestPeopleLeadingIsWhoLeadsAdmitsTheLeastSeniorFirst(t *testing.T) {
+	t.Parallel()
+	o := treeFrom(t, peopleDoc)
+	chart := orgchart.Of(o)
+	for subject, want := range map[string][]string{
+		"swe":      {"maria", "vp", "chair", "founder"},
+		"maria":    {"vp", "chair", "founder"},
+		"cto":      {"founder"},
+		"founder":  nil,
+		"designer": nil, // led by an agent alone
+		"nobody":   nil, // not a seat at all
+		"":         nil,
+	} {
+		if got := orgchart.PeopleLeading(o, subject); !slices.Equal(got, want) {
+			t.Errorf("PeopleLeading(%q) = %v, want %v", subject, got, want)
+		}
+	}
+	for subject := range o.AllRoles() {
+		got := orgchart.PeopleLeading(o, subject.Handle())
+		for actor := range o.AllRoles() {
+			leads, err := chart.Leads(t.Context(), actor.Handle(), subject.Handle())
+			if err != nil {
+				t.Fatalf("Leads(%s, %s): %v", actor.Handle(), subject.Handle(), err)
+			}
+			if named := slices.Contains(got, actor.Handle()); named != (leads && actor.IsHuman()) {
+				t.Errorf("PeopleLeading(%s) names %s: %v; a person: %v, whom Leads admits: %v",
+					subject.Handle(), actor.Handle(), named, actor.IsHuman(), leads)
+			}
+		}
+		for last := len(got) - 1; last >= 0; last-- {
+			senior := o.Senior(func(r *org.Role) bool { return slices.Contains(got[:last+1], r.Handle()) })
+			if senior.Handle() != got[last] {
+				t.Errorf("PeopleLeading(%s) = %v: %s comes last of the first %d, and the most senior of them is %s",
+					subject.Handle(), got, got[last], last+1, senior.Handle())
+			}
+		}
+	}
+	if got := orgchart.PeopleLeading(nil, "swe"); got != nil {
+		t.Errorf("PeopleLeading over no tree = %v, want nobody", got)
 	}
 }
 

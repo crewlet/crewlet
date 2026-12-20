@@ -13,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/redact"
+	"github.com/crewlet/crewlet/internal/toolname"
 )
 
 // # A run held open by what its agent left running
@@ -25,6 +26,24 @@ import (
 //
 // NOTHING BOUNDS A HOLD IN ALL. Every check interval the agent is asked again,
 // and the hold goes on only while it answers that it should. See ADR-0213.
+
+// workLeftRunning is what a run is told of the choice its agent makes before it
+// ends its turn, and of what happens where it makes none, written for tools, the
+// names the run is listed ([buildSystem]): said in its standing instructions as
+// well as in the tool's description, since a harness may show its tools only
+// once they are searched, and only to a run listed `finish_run`, which its
+// bridge lists where its box asks. Not in the seat's executor prompt, which is
+// written before a launch picks the member of the chain whose box runs it
+// (ADR-0214).
+func workLeftRunning(tools []string) string {
+	if !slices.Contains(tools, toolname.FinishRun) {
+		return ""
+	}
+	return "## Work still running when you finish\n" +
+		"Before you end your turn with sub-agents or shells still running, say what becomes of them with `" +
+		toolname.FinishRun + "`: end the run, which stops them, or keep it open for them. " +
+		"Say nothing, and sub-agents are waited for and shells are stopped."
+}
 
 // WorkKind is what a piece of background work is.
 type WorkKind string
