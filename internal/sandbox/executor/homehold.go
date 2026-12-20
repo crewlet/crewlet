@@ -116,17 +116,23 @@ func holdHome(ctx context.Context, box sandbox.Sandbox, live, held string) error
 	return nil
 }
 
+// A home file's hold has three calls: [holdHome] (or [holdHomeAt]) holds it;
+// [putBackHome] releases it with restore, the run's end or the next clear;
+// [releaseHomeHold] releases it without restore, where the clear keeps the
+// held copy another way (a set-aside). Each runs any number of times.
+
 // putBackHome is the shell putting a held home file back once the run has
 // stopped, by its script's end or the next run's clear ([homeKeeper]): a held
-// link moved back over the run's file ([heldLink]); a shared hold ended
-// ([sharedPutBack]); a copy of the run's own written over the run's, through
-// a link as the home keeps it, or the run's removed where the home had none;
-// a copy cut short first removed ([heldPart]). One command group, so its
-// status is the put-back's wherever it is chained; nothing where none is
-// held. What will not go back says which file on the error stream and fails,
-// leaving it held for the next try. A RECORD A RUN LEFT LOST ([lostFile]) is
-// never read ([homeLost]), what is held being kind; a directory or fifo at
-// the live path is removed, the held copy written there.
+// link moved back over the run's file ([heldLink]); a shared hold released
+// with restore ([sharedRelease]); a copy of the run's own written over the
+// run's, through a link as the home keeps it, or the run's removed where the
+// home had none; a copy cut short first removed ([heldPart]). One command
+// group, so its status is the put-back's wherever it is chained; nothing
+// where none is held. What will not go back says which file on the error
+// stream and fails, leaving it held for the next try. A RECORD A RUN LEFT
+// LOST ([lostFile]) is never read ([homeLost]), what is held being kind; the
+// clear releases the run's shared hold without restore first. A directory or
+// fifo at the live path is removed, the held copy written there.
 func putBackHome(live, held string, kind sandbox.HomeLeftKind) string {
 	return putBackHomeAt(shellword.Quote(live), held, kind)
 }
@@ -142,7 +148,8 @@ func putBackHomeAt(live, held string, kind sandbox.HomeLeftKind) string {
 	// The longer tokens first: a replacer tries its pairs in order.
 	return strings.NewReplacer(
 		"PARTGONE", removeAny(part), "LIVEFILE", liveFileOnly(l), "SAYLOST", homeLost(records, kind, l),
-		"SHAREDBACK", sharedPutBack(), "RECORDLOST", lostFile(`"$crt"`)+" || "+lostFile(`"$cro"`),
+		"SHAREDBACK", sharedRelease(true), "CLEARRELEASE", `{ [ -z "${chl-}" ] || `+releaseClaimed()+`; }`,
+		"RECORDLOST", lostFile(`"$crt"`)+" || "+lostFile(`"$cro"`)+" || "+lostFile(h),
 		"NONELOST", lostFile(none), "HELDLOST", lostFile(h),
 		"HELD", q(held), "NONE", q(held+heldNone), "LIVE", live, "LINK", q(held+heldLink), "PART", q(held+heldPart),
 		"TARGET", q(held+heldTarget), "TOKEN", q(held+heldToken),
@@ -155,27 +162,53 @@ func putBackHomeAt(live, held string, kind sandbox.HomeLeftKind) string {
 		`elif [ -e "$crn" ]; then { LIVEFILE && { rm -f "$crl"; } 2> /dev/null && rm -f "$crn"; } || ` +
 		`{ echo "crewlet: $crl was not put back" >&2; false; }; elif HELDLOST; then crhl=1; elif [ -e "$crh" ]; then ` +
 		`{ { LIVEFILE && cat "$crh" > "$crl"; } 2> /dev/null && rm -f "$crh"; } || ` +
-		`{ echo "crewlet: $crl was not put back from $crh" >&2; false; }; fi && { [ -z "$crhl" ] || SAYLOST; }; }`)
+		`{ echo "crewlet: $crl was not put back from $crh" >&2; false; }; fi && ` +
+		`{ [ -z "$crhl" ] || { CLEARRELEASE && SAYLOST; }; }; }`)
 }
 
-// sharedPutBack is the shell ending the shared hold [putBackHomeAt]'s "$crt"
-// and "$cro" record, under its lock ([heldShared]): the run's entry removed,
-// and where no other holder's stands, the person's own written over the file
-// it leads to (or that file removed, the person having none) where the run
-// was a holder, and the shared copy removed. A subshell, for the lock's trap;
-// exit 3 where the shared copy is no file a run's script wrote ([lostFile]).
-func sharedPutBack() string {
+// releaseHomeHold is the shell releasing the hold of a home file at held
+// without restore: a set-aside keeps the held copy instead, so the shared
+// hold's entry goes, its shared copy too where it was the last, and nothing
+// is written over the file; the held copy is left where it is. Nothing where
+// the hold is no shared one, or its records are lost ([lostFile]).
+func releaseHomeHold(held string) string {
+	q := shellword.Quote
+	return "{ crh=" + q(held) + " crn=" + q(held+heldNone) + " crt=" + q(held+heldTarget) + " cro=" +
+		q(held+heldToken) + "; " + releaseClaimed() + "; }"
+}
+
+// releaseClaimed is the shell releasing, without restore, the shared hold the
+// "$crt" and "$cro" records name, where both are files a run's script wrote.
+func releaseClaimed() string {
+	return `{ ! { [ -f "$crt" ] && [ ! -L "$crt" ] && [ -f "$cro" ] && [ ! -L "$cro" ]; } || ` + sharedRelease(false) + `; }`
+}
+
+// sharedRelease is the shell releasing the shared hold the "$crt" and "$cro"
+// records name, under its lock ([heldShared]): the run's entry removed and,
+// where no other holder's stands, the shared copy removed; with restore, the
+// person's own first written over the file it leads to (or that file removed,
+// the person having none) where the run was a holder. A shared copy that is
+// no file a run's script wrote ([lostFile]) is never read: with restore the
+// shell exits 3 for it, changing nothing, for the clear's release without
+// restore. A subshell, for the lock's trap; the records go last, so a release
+// cut short runs again.
+func sharedRelease(restore bool) string {
+	failed, gone, lost, back := "$crt was not released", `"$cro" "$crt"`, "", ""
+	if restore {
+		failed, gone, lost = "$crl was not put back", `"$crh" "$crn" "$cro" "$crt"`, `! { KLOST; } || exit 3; `
+		back = `if [ -n "$m" ]; then { { TLIVEFILE && if [ -e "$kNONE" ]; then rm -f "$t"; ` +
+			`elif [ -e "$k" ]; then cat "$k" > "$t"; fi; } 2> /dev/null; } || ` +
+			`{ echo "crewlet: $crl was not put back from $k" >&2; exit 1; }; fi; `
+	}
 	return strings.NewReplacer("TLIVEFILE", liveFileOnly(`"$t"`), "KLOST", lostFile(`"$k"`)+" || "+
-		lostFile(`"$k`+heldNone+`"`), "RECORDSGONE", `for f in "$crh" "$crn" "$cro" "$crt"; do `+removeAny(`"$f"`)+
-		`; done`, "LOCK", heldLock("$crl was not put back"), "NONE", heldNone, "PART", heldPart, "SHARED", heldShared).Replace(
+		lostFile(`"$k`+heldNone+`"`), "GONE", removeAny(`"$f"`), "LOCK", heldLock(failed), "NONE", heldNone,
+		"PART", heldPart, "SHARED", heldShared).Replace(
 		`( t=$(cat "$crt") || { echo "crewlet: $crt will not read" >&2; exit 1; }; o=$(cat "$cro" 2> /dev/null) || o=; ` +
-			`if [ -z "$t" ]; then RECORDSGONE; exit 0; fi; k=$tSHARED; LOCK; ! { KLOST; } || exit 3; b=; m=; ` +
+			`if [ -n "$t" ]; then k=$tSHARED; LOCK; ` + lost + `b=; m=; ` +
 			`for f in "$k.d"/*; do [ -e "$f" ] || continue; ` +
-			`if [ -n "$o" ] && [ "$f" = "$k.d/$o" ]; then m=1; else b=1; fi; done; if [ -z "$b" ]; then ` +
-			`if [ -n "$m" ]; then { { TLIVEFILE && if [ -e "$kNONE" ]; then rm -f "$t"; elif [ -e "$k" ]; then ` +
-			`cat "$k" > "$t"; fi; } 2> /dev/null; } || { echo "crewlet: $crl was not put back from $k" >&2; exit 1; }; fi; ` +
-			`rm -f "$k" "$kNONE" "$kPART"; fi; [ -z "$o" ] || rm -f "$k.d/$o"; [ -n "$b" ] || rmdir "$k.d" 2> /dev/null; ` +
-			`RECORDSGONE )`)
+			`if [ -n "$o" ] && [ "$f" = "$k.d/$o" ]; then m=1; else b=1; fi; done; if [ -z "$b" ]; then ` + back +
+			`for f in "$k" "$kNONE" "$kPART"; do GONE; done; fi; [ -z "$o" ] || rm -f "$k.d/$o"; ` +
+			`[ -n "$b" ] || rmdir "$k.d" 2> /dev/null; fi; for f in ` + gone + `; do GONE; done )`)
 }
 
 // homeLeftMark begins the line a put-back under the clear prints for what of
