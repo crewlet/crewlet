@@ -104,13 +104,14 @@ func TestAKimiArchivesRecordIsAnAgentsWireLog(t *testing.T) {
 	}
 }
 
-// kimiBox is a box home on the test's disk with the run's driver and settings
-// written, and the directory a run works in.
+// kimiBox is a box home on the test's disk with the run's driver, its hold
+// client and settings written, and the directory a run works in.
 func kimiBox(t *testing.T) (Paths, string) {
 	t.Helper()
 	paths := Paths{Home: t.TempDir()}
 	work := filepath.Join(paths.Home, "work")
-	for name, body := range map[string]string{paths.KimiDriver(): kimiDriverSource, paths.KimiSettings(): `{}`} {
+	for name, body := range map[string]string{paths.KimiDriver(): kimiDriverSource, paths.HoldClient(): string(holdClient),
+		paths.KimiSettings(): `{}`} {
 		kimiWrite(t, name, body)
 	}
 	if err := os.MkdirAll(work, 0o700); err != nil {

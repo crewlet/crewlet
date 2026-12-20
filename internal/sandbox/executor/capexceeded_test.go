@@ -136,10 +136,12 @@ func reportedRun(t testing.TB, h executor.Harness, stream string) (*executor.Run
 	b.Put(p.ExitCode(), "0")
 	if h.Name() == executor.HermesName {
 		// ITS SESSION STORE BESIDE IT, asked through the box: as many answers
-		// as the plugin's record the stream carries holds responses, and the
-		// summary a run its round cap stopped asks for, which the store
-		// records and the plugin's record leaves out.
-		made := strings.Count(stream, `"crewlet.hermes_request"`) + strings.Count(stream, `"crewlet.round_cap"`)
+		// as the plugin's record the stream carries holds loop responses, and
+		// the summary a run its round cap stopped asks for, which the store
+		// records and the plugin's record leaves out; an auxiliary call leaves
+		// no row (measured on 0.23.3).
+		made := strings.Count(stream, `"crewlet.hermes_request"`) - strings.Count(stream, `"aux_task"`) +
+			strings.Count(stream, `"crewlet.round_cap"`)
 		b.Put(p.HermesRunStart(), fixtureSession+" 0\n")
 		b.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
 			if strings.Contains(cmd, "hcarry requests") {
@@ -588,5 +590,52 @@ func TestAKimiRunIsStoppedAtItsCapByItsDriversLineAlone(t *testing.T) {
 				t.Errorf("its gap is %q, want its sub-agent cut", res.SpendGapWhy)
 			}
 		})
+	}
+}
+
+// A HERMES AUXILIARY CALL IS SPEND, NEVER A STEP: a compression's summary
+// reaches the run's charge off the plugin's record, while the cap's count is
+// the responses the session store holds, where the summary leaves no row, so
+// a run of one step and one summary holds a cap of 1 and is charged both. The
+// box's count reads the store alone, never the plugin's record: the store's
+// stand-in here subtracts the summary itself, so the case holds the count to
+// the store by the command it asks, and hermes_carry.py's own count of a
+// compacted store is TestAHermesRunsStepsAreItsResponsesNotACompactionsCopies.
+//
+// Mutation: charge no auxiliary call, or count the plugin's record (the
+// summary counted as a step), and it goes red.
+func TestAHermesAuxiliaryCallIsSpendNeverAStep(t *testing.T) {
+	t.Parallel()
+	stream := streamOf(`{"type": "system", "subtype": "init", "model": "", "session_id": ""}`,
+		`{"type": "result", "session_id": "local-1", "exit_code": 0, "text": "done"}`,
+		`{"type":"crewlet.hermes_request","line":{"turn_id":"t_1","finish_reason":"stop",`+
+			`"usage":{"input_tokens":600,"output_tokens":7}}}`,
+		`{"type":"crewlet.hermes_request","line":{"aux_task":"compression",`+
+			`"usage":{"input_tokens":80004,"output_tokens":11}}}`)
+	runner, b := reportedRun(t, executor.Hermes{}, stream)
+	res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{TurnCap: 1}, queue.NewAnswerBudget(nil))
+	if err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	if res.TurnCapExceeded || !res.Success {
+		t.Errorf("one step and a summary under a cap of 1 collected exceeded %v, success %v: %q",
+			res.TurnCapExceeded, res.Success, res.Error)
+	}
+	if res.InputTokens != 600+80004 || res.OutputTokens != 7+11 {
+		t.Errorf("charged %d input and %d output tokens, want the step's and the summary's, 80604 and 18",
+			res.InputTokens, res.OutputTokens)
+	}
+	counted := 0
+	for _, e := range b.Execs() {
+		if !strings.Contains(e.Command, "hcarry requests") {
+			continue
+		}
+		counted++
+		if strings.Contains(e.Command, paths(b).HermesRecord()) {
+			t.Errorf("the count reads the plugin's record, where the summary is a line: %s", e.Command)
+		}
+	}
+	if counted == 0 {
+		t.Error("the collection never asked the session store for the run's steps")
 	}
 }
