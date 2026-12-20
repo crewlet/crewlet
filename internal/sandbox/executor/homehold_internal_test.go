@@ -8,9 +8,11 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // linkedBoxes is n direct boxes whose Copilot settings.json is a link to
@@ -463,6 +465,74 @@ func TestAHoldReleasedWithoutRestoreLeavesTheFileAndTheHeldCopy(t *testing.T) {
 				t.Errorf("left beside the file: %q", left)
 			}
 		})
+	}
+}
+
+// A HOLD WAITS OUT ANOTHER HOLD'S LOCK: another hold has the lock, has copied
+// the person's own beside the file and not yet added its entry; a hold
+// arriving then waits, and once that entry stands and the lock is free, it
+// holds the person's own, never the file as a run left it, nor the copy taken
+// for one a killed hold left. The box's `sleep` says when it first waits.
+//
+// Mutation: skip the lock, and this goes red.
+func TestAHoldWaitsOutAnotherHoldsLock(t *testing.T) {
+	t.Parallel()
+	q := shellword.Quote
+	const person, run = `{"theme":"dark"}`, `{"run":1}`
+	target := filepath.Join(t.TempDir(), "settings.json")
+	putAt(t, target, run)
+	putAt(t, target+heldShared, person)
+	putAt(t, target+heldShared+".lock", "")
+	boxes, paths := linkedBoxes(t, 1, target, false)
+	real, err := exec.LookPath("sleep")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	waits := filepath.Join(bin, "waits")
+	if err = syscall.Mkfifo(waits, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	putAt(t, bin+"/sleep", "#!/bin/sh\n[ -e "+q(bin+"/said")+" ] || { : > "+q(bin+"/said")+"; echo > "+q(waits)+
+		"; }\nexec "+q(real)+` "$@"`+"\n")
+	if err = os.Chmod(bin+"/sleep", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	waited := make(chan struct{})
+	go func() {
+		if f, err := os.Open(waits); err == nil {
+			_ = f.Close()
+		}
+		close(waited)
+	}()
+	t.Cleanup(func() {
+		if f, err := os.OpenFile(waits, os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
+			_ = f.Close()
+		}
+	})
+	live, held := paths[0].CopilotSettings(), paths[0].CopilotHeldSettings()
+	done := make(chan error, 1)
+	go func() {
+		done <- execOK(t.Context(), boxes[0], "PATH="+q(bin)+":$PATH; "+holdHomeShell(live, held), "holding")
+	}()
+	select {
+	case <-waited:
+		if err = os.MkdirAll(target+heldShared+".d", 0o700); err != nil {
+			t.Fatal(err)
+		}
+		putAt(t, target+heldShared+".d/other", "")
+		if err = os.Remove(target + heldShared + ".lock"); err != nil {
+			t.Fatal(err)
+		}
+		err = <-done
+	case err = <-done:
+		t.Error("the hold ended without waiting for the lock another hold has")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := readAt(held); got != person {
+		t.Errorf("the hold holds %q, want the person's own %q", got, person)
 	}
 }
 
