@@ -56,9 +56,9 @@ type MeetMessage struct {
 	To   []string `json:"to,omitempty"`
 	Text string   `json:"text" untrusted:"fence"`
 	// AsksAnswer is whether the writer asks an answer of the addressees.
-	AsksAnswer bool `json:"asks_answer,omitempty"`
+	AsksAnswer bool `json:"asks_answer"`
 	// Closing marks the engine's message that closes the meet.
-	Closing bool `json:"closing,omitempty"`
+	Closing bool `json:"closing"`
 	// Conversation, the item with its basis and WorkingFor are what a turn
 	// the message starts continues, is charged to and works for: the
 	// caller's, off the meet's record.
@@ -208,8 +208,8 @@ type MeetMessageSent struct {
 	// To is every addressee, empty for everyone in the meet.
 	To         []string `json:"to,omitempty"`
 	Content    string   `json:"content" untrusted:"fence"`
-	AsksAnswer bool     `json:"asks_answer,omitempty"`
-	Closing    bool     `json:"closing,omitempty"`
+	AsksAnswer bool     `json:"asks_answer"`
+	Closing    bool     `json:"closing"`
 	TurnID     string   `json:"turn_id"`
 	WorkKey    string   `json:"work_key,omitempty"`
 }
