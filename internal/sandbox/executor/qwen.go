@@ -181,18 +181,20 @@ var qwenUnanswered = `awk ` + shellword.Quote(
 
 // Output is the helper's stream on stdout, which is also the result: the
 // session/update lines Qwen Code sent and the helper's own, ending with how
-// the turn ended ([qwenEndEvent]). The brief goes on stdin, which the helper
-// reads and sends as the turn's prompt. Unset is what would move what the
-// run depends on: another home (QWEN_HOME, QWEN_RUNTIME_DIR) would hide the
-// settings and the session from the helper, QWEN_CODE_UNATTENDED_RETRY
-// retries a refused request for up to six hours, and QWEN_CODE_SAFE_MODE
-// switches every hook off (measured on 0.28.4), as Claude Code's own safe mode
-// does ([claudeSwitchesOff]); a `.env` or a settings `env` setting it is
-// refused instead ([qwenGuard]).
-// The prompt's variables are pinned ([QwenCode.Pins]).
+// the turn ended ([qwenEndEvent]); the brief goes on stdin. Unset is what
+// would move what the run depends on (each measured on 0.28.4): another home
+// (QWEN_HOME, QWEN_RUNTIME_DIR) hides the settings and the session from the
+// helper, QWEN_CODE_UNATTENDED_RETRY retries a refused request for up to six
+// hours, QWEN_CODE_SAFE_MODE switches every hook off ([claudeSwitchesOff]),
+// QWEN_CODE_MEMORY_STRUCTURED_RECALL and QWEN_CODE_MEMORY_TEAM turn on memory
+// the run's settings keep off, and QWEN_CODE_MEMORY_LOCAL moves the project's
+// notes out of the run's memory directory. A `.env` or a settings `env` turning
+// one of the last four on is refused where it takes effect ([qwenGuard]); the
+// prompt's variables are pinned ([QwenCode.Pins]).
 func (QwenCode) Output(paths Paths) Output {
 	return Output{Stdout: paths.Result(), Events: true, BriefOnStdin: true,
-		Unset: []string{"QWEN_HOME", "QWEN_RUNTIME_DIR", "QWEN_CODE_UNATTENDED_RETRY", "QWEN_CODE_SAFE_MODE"}}
+		Unset: []string{"QWEN_HOME", "QWEN_RUNTIME_DIR", "QWEN_CODE_UNATTENDED_RETRY", "QWEN_CODE_SAFE_MODE",
+			"QWEN_CODE_MEMORY_STRUCTURED_RECALL", "QWEN_CODE_MEMORY_TEAM", "QWEN_CODE_MEMORY_LOCAL"}}
 }
 
 // qwenDashScope is the endpoint Qwen Code's OpenAI-compatible sign-in sends a
@@ -359,13 +361,13 @@ var qwenDenied = []string{"ask_user_question", "enter_plan_mode", "exit_plan_mod
 // ([Paths.QwenSettings]): the key, read by the OpenAI sign-in (OPENAI_API_KEY
 // stays in the run's environment too); every MCP server, each tool offered
 // from the start ([qwenMCP]); off: Qwen Code's own co-author trailer (the
-// run's git hook credits a commit), the dream, the skill review, the follow-up
-// suggestion, usage statistics and the update check; managed memory on, its
-// requests counted off the usage file ([markTotal]), off where its key would
-// end the session ([qwenMemoryFits]); the chat file kept, since a note is
-// confirmed by its record there; the tools denied ([qwenDenied]); the round
-// cap, as model.maxSessionTurns; the run's skills beside every other level's,
-// with the hook reporting each load.
+// run's git hook credits a commit), the dream, the skill review, structured
+// recall, team memory, the follow-up suggestion, usage statistics and the
+// update check; managed memory on, its requests counted off the usage file
+// ([markTotal]), off where its key would end the session ([qwenMemoryFits]);
+// the chat file kept, since a note is confirmed by its record there; the tools
+// denied ([qwenDenied]); the round cap, as model.maxSessionTurns; the run's
+// skills beside every other level's, with the hook reporting each load.
 func qwenSettings(req sandbox.RunRequest, paths Paths, helped, memory bool) map[string]any {
 	settings := map[string]any{
 		"general": map[string]any{
@@ -375,11 +377,15 @@ func qwenSettings(req sandbox.RunRequest, paths Paths, helped, memory bool) map[
 		},
 		// The dream and auto-skill's review off, requests neither a
 		// session/update nor the usage file counts whole; memory's extraction
-		// and recall are counted off the usage file. Stated here, as this tier
-		// outranks a checkout's .qwen/settings.json, which turned each on where
-		// it went unstated (measured on 0.28.4, the fixture tiers.json).
+		// and recall are counted off the usage file. Structured recall off,
+		// which brings memory tools and a prompt of its own, and team memory,
+		// which writes outside what a take carries (harnessMemory's row).
+		// Stated here, as this tier outranks the home's and a checkout's
+		// .qwen/settings.json, which turned each on where it went unstated
+		// (measured on 0.28.4, the fixtures tiers.json and memory/measured.txt);
+		// the wrapper unsets the variable above each of the last two.
 		"memory": map[string]any{"enableManagedAutoMemory": memory, "enableManagedAutoDream": false,
-			"enableAutoSkill": false},
+			"enableAutoSkill": false, "enableStructuredRecall": false, "enableTeamMemory": false},
 		// No follow-up suggestion: over ACP, 0.28.4 sends one more request
 		// after a finished turn to suggest the user's next prompt, whose
 		// counts no session/update carries (measured against the stub).

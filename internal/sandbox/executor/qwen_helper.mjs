@@ -33,9 +33,11 @@
 //     Exits 3, naming the file, the key and the entry, where a settings file
 //     the run's system tier cannot overrule takes one of Crewlet's own servers
 //     or its tools away, or, for a run with a hook, where the settings or safe
-//     mode switch every hook off (qwenguard.go). A file that does not read is
-//     passed over, as Qwen Code reads it as empty. Where only the checkouts'
-//     hook is off, the run goes on and the skip log says so.
+//     mode switch every hook off, or, for a run with managed memory on, where
+//     a `.env` or a settings `env` turns on memory the run keeps off
+//     (qwenguard.go). A file that does not read is passed over, as Qwen Code
+//     reads it as empty. Where only the checkouts' hook is off, the run goes
+//     on and the skip log says so.
 //
 //   node qwen-helper.mjs checkouts <homes> <launch>
 //     Settles context.fileName as Qwen Code does (qwencheckout.go): the home's
@@ -970,8 +972,8 @@ function contextNames() {
 
 // ---- the guard -------------------------------------------------------------
 
-// guard is the mode above: 0 where nothing switches the servers args name off,
-// else 3, said on stderr.
+// guard is the mode above: 0 where nothing switches the servers args name off
+// or turns on memory the run keeps off, else 3, said on stderr.
 function guard(args) {
   const servers = []
   const hooks = []
@@ -988,7 +990,8 @@ function guard(args) {
   const found = switchedOff(servers)
   if (hooks.length > 0) found.push(...hooksOff(hooks))
   if (skills.length > 0) found.push(...skillsOff(skills))
-  if (found.length === 0) {
+  const memory = memoryOn()
+  if (found.length === 0 && memory.length === 0) {
     // THE CHECKOUTS' HOOK CARRIES NOTHING ELSE, so where it is off the run
     // goes on, its skip log saying so once Qwen Code stops.
     const off = checkouts.length > 0 ? hooksOff(checkouts) : []
@@ -998,10 +1001,17 @@ function guard(args) {
     }
     return 0
   }
-  process.stderr.write("crewlet: Qwen Code would start without what the run's tools or skill loads go through: " +
-    found.join("; ") + ". No setting of the run's undoes it, as Qwen Code adds each such list up across its " +
-    "settings files and the run never switches on hooks the box switched off; remove the entry. The run was " +
-    "not started.\n")
+  const said = []
+  if (found.length > 0) {
+    said.push("crewlet: Qwen Code would start without what the run's tools or skill loads go through: " +
+      found.join("; ") + ". No setting of the run's undoes it, as Qwen Code adds each such list up across its " +
+      "settings files and the run never switches on hooks the box switched off; remove the entry.")
+  }
+  if (memory.length > 0) {
+    said.push("crewlet: Qwen Code would start with memory on that the run keeps off: " + memory.join("; ") +
+      ". Remove the entry.")
+  }
+  process.stderr.write(said.join("\n") + " The run was not started.\n")
   return 3
 }
 
@@ -1009,36 +1019,88 @@ function guard(args) {
 // measured: `disableAllHooks` truthy as JavaScript reads it ("false" too) in
 // the highest of the system defaults, the home's and the working directory's
 // settings that set it, a null setting it off (a working directory's null
-// over a home's true ran the hooks); and QWEN_CODE_SAFE_MODE as a string (a
-// boolean or a number left safe mode off) 1, true, yes or on in any case,
-// from the first `.env` it finds ([envFile]), else the settings' `env`, the
-// working directory's over the home's. The run's environment never holds it:
-// the wrapper unsets it, as it does Claude Code's (qwen.go, QwenCode.Output).
+// over a home's true ran the hooks); and QWEN_CODE_SAFE_MODE 1, true, yes or
+// on in any case, or a settings value naming a variable, as Qwen Code would
+// set it ([envSet]). The run's environment never holds it: the wrapper unsets
+// it, as it does Claude Code's (qwen.go, QwenCode.Output).
 function hooksOff(hooks) {
   const run = `the run's hook ${hooks.join(", ")}`
   const found = []
   let all = null
-  let safe = null
   for (const file of settingsFiles().reverse()) {
     const s = readSettings(file)
     if (s === null) continue
     if (all === null && s.disableAllHooks !== undefined) all = { file, value: s.disableAllHooks }
-    const value = s.env?.QWEN_CODE_SAFE_MODE
-    if (safe === null && typeof value === "string") safe = { where: `${file}'s env.QWEN_CODE_SAFE_MODE`, value }
   }
   if (all !== null && all.value) {
     found.push(`${all.file}: its disableAllHooks is ${JSON.stringify(all.value)}, which switches every hook off, ` +
       `${run} among them`)
   }
-  const env = envFile()
-  if (env !== null) {
-    const value = envValue(env, "QWEN_CODE_SAFE_MODE")
-    if (value !== null) safe = { where: `${env}'s QWEN_CODE_SAFE_MODE`, value }
-  }
-  if (safe !== null && /^(1|true|yes|on)$/i.test(safe.value)) {
+  const safe = envSet("QWEN_CODE_SAFE_MODE")
+  if (safe !== null && safe.named) {
+    found.push(`${safe.where} is ${JSON.stringify(safe.value)}, which names a variable, refused whatever it holds: ` +
+      `safe mode switches every hook off, ${run} among them`)
+  } else if (safe !== null && /^(1|true|yes|on)$/i.test(safe.value)) {
     found.push(`${safe.where} is ${JSON.stringify(safe.value)}: safe mode switches every hook off, ${run} among them`)
   }
   return found
+}
+
+// memoryOn is what of Qwen Code's memory the run keeps off 0.28.4 would turn
+// on, a sentence a cause, each variable at "1", the one value it reads as on,
+// or a settings value naming a variable, as it would set it ([envSet]; the
+// wrapper unsets all three): QWEN_CODE_MEMORY_STRUCTURED_RECALL or
+// QWEN_CODE_MEMORY_TEAM, each over its setting, which the run's settings
+// state false (qwen.go, qwenSettings), and QWEN_CODE_MEMORY_LOCAL, which has
+// no setting. Only for a run whose settings turn managed memory on: 0.28.4
+// consults none of them without it (read; measured,
+// testdata/qwen/0.28.4/memory/measured.txt).
+function memoryOn() {
+  const settings = readSettings(process.env.QWEN_CODE_SYSTEM_SETTINGS_PATH || "")
+  if (settings?.memory?.enableManagedAutoMemory !== true) return []
+  const found = []
+  for (const [name, what] of [
+    ["QWEN_CODE_MEMORY_STRUCTURED_RECALL", "its structured recall over the run's settings, with memory tools and " +
+      "a memory prompt of its own"],
+    ["QWEN_CODE_MEMORY_TEAM", "its team memory over the run's settings, kept in .qwen/team-memory at the root of " +
+      "the repository holding the working directory, else in the working directory"],
+    ["QWEN_CODE_MEMORY_LOCAL", "its local memory, which keeps and reads the project's notes in the working " +
+      "directory's .qwen/memory in place of the run's"]]) {
+    const set = envSet(name)
+    if (set !== null && set.named) {
+      found.push(`${set.where} is ${JSON.stringify(set.value)}, which names a variable, refused whatever it ` +
+        `holds: "1" turns on ${what}`)
+    } else if (set !== null && set.value === "1") {
+      found.push(`${set.where} is "1", which turns on ${what}`)
+    }
+  }
+  return found
+}
+
+// envSet is where Qwen Code 0.28.4 would set name from in an environment that
+// lacks it, as the wrapper leaves each variable the guard reads, and the
+// value; null where nothing sets it: the first `.env` it loads that gives it
+// a value ([envFiles]; an empty one gives none, read), else the settings'
+// `env`, merged key by key, the highest file holding the key deciding and only
+// a string setting it (measured: a boolean or a number left safe mode off, and
+// a working directory's number over a home's "1" left structured recall off).
+// named marks a settings value holding a `$NAME` or `${NAME}`, which 0.28.4
+// replaces in a settings string before it reads the block, a few names of its
+// own kept as written (read); the guard refuses one whatever it resolves to,
+// so it needs no model of what the name holds where.
+function envSet(name) {
+  for (const file of envFiles()) {
+    const value = envValue(file, name)
+    if (value) return { where: `${file}'s ${name}`, value, named: false }
+  }
+  for (const file of settingsFiles().reverse()) {
+    const env = readSettings(file)?.env
+    if (env === null || typeof env !== "object" || !Object.hasOwn(env, name)) continue
+    const value = env[name]
+    if (typeof value !== "string") return null
+    return { where: `${file}'s env.${name}`, value, named: /\$(?:\w+|\{[^}]+\})/.test(value) }
+  }
+  return null
 }
 
 // skillsOff is what of the settings files below the run's switches one of
@@ -1079,27 +1141,27 @@ function settingsFiles() {
   return files
 }
 
-// envFile is the one `.env` 0.28.4 loads: the first of the working
-// directory's `.qwen/.env` and `.env`, then the home's (measured: each loads,
-// the working directory's first; `.gemini/.env` and a `.env` above the home
-// never), or null.
-function envFile() {
+// envFiles is the `.env` files 0.28.4 loads, in the order it fills from them:
+// walking up from the working directory to the home, the first directory's
+// `.qwen/.env` or else its `.env`, then the home's `.qwen/.env` and `.env`,
+// each that is there (read off its findEnvFiles; measured: the working
+// directory's value first, a home file's where the working directory's sets
+// none, and never `.gemini/.env` or a `.env` above the home).
+function envFiles() {
   const home = os.homedir()
-  const dirs = realpath(process.cwd()) === realpath(home) ? [home] : [process.cwd(), home]
-  for (const dir of dirs) {
-    for (const file of [path.join(dir, ".qwen", ".env"), path.join(dir, ".env")]) {
-      try {
-        if (fs.statSync(file).isFile()) return file
-      } catch {
-        // not there: the next one
-      }
-    }
+  const homes = [path.join(home, ".qwen", ".env"), path.join(home, ".env")].filter((f) => fs.existsSync(f))
+  for (let dir = realpath(process.cwd()); dir !== home; ) {
+    const first = [path.join(dir, ".qwen", ".env"), path.join(dir, ".env")].find((f) => fs.existsSync(f))
+    if (first !== undefined) return [first, ...homes]
+    const parent = path.dirname(dir)
+    if (parent === dir) break
+    dir = parent
   }
-  return null
+  return homes
 }
 
-// envValue is name's value in the `.env` file, its last assignment, quotes
-// stripped; null where it sets none or cannot be read.
+// envValue is name's value in the `.env` file as 0.28.4 reads one
+// ([dotenvParse]); null where it sets none or cannot be read.
 function envValue(file, name) {
   let text
   try {
@@ -1107,14 +1169,36 @@ function envValue(file, name) {
   } catch {
     return null
   }
-  let value = null
-  for (const line of text.split(/\r?\n/)) {
-    const m = line.match(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/)
-    if (m === null || m[1] !== name) continue
-    const q = m[2].match(/^(["'`])(.*)\1$/)
-    value = q !== null ? q[2] : m[2].replace(/\s+#.*$/, "")
+  const parsed = dotenvParse(text)
+  return Object.hasOwn(parsed, name) ? parsed[name] : null
+}
+
+// dotenvLine and dotenvParse are dotenv 17.4.2's LINE and parse (lib/main.js;
+// BSD-2-Clause, its notice in third_party/dotenv@17.4.2), the parser 0.28.4
+// bundles and reads every `.env` with, so the guard reads a line as Qwen Code
+// does, which a parse of its own would not: `KEY=value` or `KEY: value`; a
+// value quoted with ', " or ` spans lines and may be followed by a comment,
+// its quotes stripped and, in ", \n and \r expanded; an unquoted one ends at
+// `#`; a key's last assignment wins.
+const dotenvLine =
+  /(?:^|^)\s*(?:export\s+)?([\w.-]+)(?:\s*=\s*?|:\s+?)(\s*'(?:\\'|[^'])*'|\s*"(?:\\"|[^"])*"|\s*`(?:\\`|[^`])*`|[^#\r\n]+)?\s*(?:#.*)?(?:$|$)/mg
+
+function dotenvParse(src) {
+  const obj = {}
+  const lines = src.replace(/\r\n?/mg, "\n")
+  let match
+  while ((match = dotenvLine.exec(lines)) != null) {
+    const key = match[1]
+    let value = (match[2] || "").trim()
+    const maybeQuote = value[0]
+    value = value.replace(/^(['"`])([\s\S]*)\1$/mg, "$2")
+    if (maybeQuote === '"') {
+      value = value.replace(/\\n/g, "\n")
+      value = value.replace(/\\r/g, "\r")
+    }
+    obj[key] = value
   }
-  return value
+  return obj
 }
 
 // switchedOff is what the settings files below the run's take away of

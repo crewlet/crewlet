@@ -74,7 +74,8 @@ func (l memoryLayer) Valid() bool {
 type memoryPin struct {
 	// Setting is the switch as the launch writes it: a dotted key of the
 	// settings file or command line its layer names (`env.` for a settings
-	// file's environment block), or a variable's name.
+	// file's environment block), or a variable's name. Value is "" for a flag
+	// that takes none, or a variable the wrapper unsets ([Output.Unset]).
 	Setting string
 	Value   string
 	Layer   memoryLayer
@@ -416,6 +417,15 @@ func (p Paths) claudeMemoryDir() string {
 const qwenSystemAbove = "the run's settings are the system tier, read after the home's and the workspace's and " +
 	"overriding them key by key; no tier is above it (0.28.4, read)"
 
+// qwenVariableAbove is why nothing flips a Qwen Code memory variable, which
+// outranks every setting: the wrapper unsets it ([QwenCode.Output]), and the
+// guard refuses a run whose `.env` or settings `env` would set it on
+// ([qwenGuard]).
+const qwenVariableAbove = "the harness's environment, above every settings tier: the wrapper unsets the variable, " +
+	"and the guard refuses a run with managed memory on, without which Qwen Code reads it not, whose `.env` or " +
+	"settings `env` sets it on, or whose settings `env` names a variable for it, as Qwen Code fills a variable " +
+	"its environment lacks from them (0.28.4, read; measured, testdata/qwen/0.28.4/memory/measured.txt)"
+
 // copilotProviderModel reports whether a run handed model under env runs on a
 // providers file's model, which 1.0.114 offers no memory tool: one written
 // `<provider>/<id>`, as --model or, without it, COPILOT_MODEL names it; or none
@@ -736,29 +746,55 @@ var harnessMemory = map[string]memoryStore{
 		Never: []string{qwenMemoryDir + "/projects/*/meta.json", qwenMemoryDir + "/projects/*/extract-cursor.json",
 			qwenMemoryDir + "/**/consolidation.lock"},
 		// Memory off where the box's key would end the session ([qwenMemoryFits]).
+		// Structured recall and team memory each off at the system tier and at
+		// the variable that outranks it; local memory, which has no setting, at
+		// its variable.
 		Pins: []memoryPin{
 			{Setting: "memory.enableManagedAutoMemory", Value: "true", Layer: layerSettingsFile, Above: qwenSystemAbove},
 			{Setting: "memory.enableManagedAutoDream", Value: "false", Layer: layerSettingsFile,
 				Above: qwenSystemAbove, Off: true},
+			{Setting: "memory.enableStructuredRecall", Value: "false", Layer: layerSettingsFile,
+				Above: qwenSystemAbove + "; above it only its variable, which the launch unsets", Off: true},
+			{Setting: "memory.enableTeamMemory", Value: "false", Layer: layerSettingsFile,
+				Above: qwenSystemAbove + "; above it only its variable, which the launch unsets", Off: true},
+			{Setting: "QWEN_CODE_MEMORY_STRUCTURED_RECALL", Value: "", Layer: layerEnv, Above: qwenVariableAbove,
+				Off: true},
+			{Setting: "QWEN_CODE_MEMORY_TEAM", Value: "", Layer: layerEnv, Above: qwenVariableAbove, Off: true},
+			{Setting: "QWEN_CODE_MEMORY_LOCAL", Value: "", Layer: layerEnv, Above: qwenVariableAbove, Off: true},
 		},
 		// Extraction and recall are model calls of their own, which its usage
 		// file counts with the turn's ([markTotal]); the dream stays off.
 		Background: backgroundCounted,
 		CountedBy:  "the run's line of ~/.qwen/usage_record.jsonl (qwenUsageBefore, markTotal)",
 		Off: "the dream: requests neither a session/update nor the usage file counts whole (measured on 0.28.4), " +
-			"kept off from before ADR-0211's amendment, which turns it on with the run's spend marked cut",
+			"kept off from before ADR-0211's amendment, which turns it on with the run's spend marked cut; " +
+			"structured recall and team memory, off by Qwen Code's own default and pinned off so no home or " +
+			"checkout turns them on: structured recall brings memory tools and a memory prompt of its own and " +
+			"migrates the notes by model calls (read), none of it measured as the row counts and carries it, and " +
+			"team memory writes under .qwen/team-memory at the root of the repository holding the working " +
+			"directory, else in the working directory, outside the row's root; and local memory, which only its " +
+			"variable turns on, keeping and reading the project's notes in the working directory's .qwen/memory " +
+			"in place of the row's root, the seat's restored notes unread and its new ones untaken (measured)",
 		Loader: "each root's MEMORY.md, its first 200 lines of 150 characters or 25,000 in all, in its prompt at the " +
-			"session's start; a note's body as recall picks it",
+			"session's start; a note's body as recall picks it, its candidates including the notes in the " +
+			"working directory's own .qwen/memory, which only local memory writes and the row does not carry " +
+			"(measured)",
 		WebMarks: []string{`"toolName":"web_fetch"`, `"toolName":"web_search"`},
 		Why: "measured on 0.28.4: managed memory under QWEN_CODE_MEMORY_BASE_DIR (s0-qwen18, the run's " +
 			"~/.qwen-memory), a user root memories/ and each project's projects/<key>/memory/, keyed by " +
 			"the realpath of its working directory under QWEN_CODE_MEMORY_PROJECT_SCOPE=workspace " +
 			"(s0-qwen16: honored; testdata/qwen/0.28.4/key/measured.txt), a key past 255 bytes failing the " +
-			"session whole with memory on (s0-qwen16); notes under user, feedback, project and reference " +
-			"beside a MEMORY.md rebuilt from them only after an extractor write (testdata/qwen/0.28.4/memory); " +
-			"extraction counted by the usage file and no other side call under the run's tier (tiers.json, " +
-			"s0-qwen19); the loader's bounds read from its bundle; its web tools' names read there (s0-qwen20) " +
-			"as its stream names a tool (_meta.toolName, testdata/qwen/0.28.4/stream-cap.jsonl)"},
+			"session whole with memory on (s0-qwen16); notes under user, feedback, project and reference beside " +
+			"a MEMORY.md the runtime rebuilds from them after any note is written, the model's own write_file " +
+			"as its prompt says or the extractor's, and the run's model offered no memory tool, memory on or " +
+			"off and whatever the home's or the workspace's settings say: save_memory registered nowhere, " +
+			"manage_memory and search_memory offered only under structured recall, which the run keeps off " +
+			"with team memory, and the project's notes kept where the row carries them, the seat's restored ones " +
+			"read, unless QWEN_CODE_MEMORY_LOCAL, which the run unsets, moves them into the working directory " +
+			"(testdata/qwen/0.28.4/memory/measured.txt); extraction counted by the usage file " +
+			"and no other side call under the run's tier (tiers.json, s0-qwen19); the loader's bounds read " +
+			"from its bundle; its web tools' names read there (s0-qwen20) as its stream names a tool " +
+			"(_meta.toolName, testdata/qwen/0.28.4/stream-cap.jsonl)"},
 }
 
 // neverCarried reports whether rel, a path under the box's home, is one of

@@ -41,10 +41,11 @@
 // is byte-identical to one already reproduced for the same component (the Go
 // license again under GOROOT/src/vendor/golang.org/x) is written once.
 //
-// # Native code and models a linked package ships
+// # Third-party bytes a linked package fetches or carries
 //
-// A package of this module that fetches third-party bytes the Go module graph
-// does not see (internal/speech's recognizer library and model)
+// A package of this module that fetches or carries third-party bytes the Go
+// module graph does not see (internal/speech's recognizer library and model,
+// the copy of dotenv's parser in internal/sandbox/executor's Qwen Code helper)
 // keeps their notices beside it, unmodified, in third_party/<name>@<version>/.
 // Each such directory is one more component, carried whenever its package is
 // linked.
