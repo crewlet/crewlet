@@ -26,10 +26,10 @@ func agyLaunchSpec() checkoutSpec {
 }
 
 // gated is the repoConfig of an Antigravity CLI run, its rules bound at
-// 24,000 bytes and its own server named as the runner's.
+// 24,000 bytes and its own servers and hook named as the runner's.
 func gated(trusted ...launchTrust) *launchRepoConfig {
 	return &launchRepoConfig{Harness: repoconfig.AntigravityCLI, Trusted: trusted, RuleMax: 24000,
-		OwnServer: "crewlet"}
+		Servers: []string{"crewlet", "crewlet_ab12"}, Hooks: []string{"crewlet_cd34"}}
 }
 
 // launchGated runs checkout-launch in r's working directory under the agy
@@ -104,7 +104,7 @@ func TestALaunchAddsOnlyTheCheckoutsItsSeatTrustsAtTheirDigest(t *testing.T) {
 	}
 	work := r.workdir(t)
 	refused := filepath.Join(t.TempDir(), "refused")
-	if err := os.WriteFile(refused, []byte("guarded\tits .agents/hooks.json names the run's hook crewlet_1\n"+
+	if err := os.WriteFile(refused, []byte("guarded\tits .agents/agents/a.md defines an agent named crewlet-1\n"+
 		"blank\t\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ func TestALaunchAddsOnlyTheCheckoutsItsSeatTrustsAtTheirDigest(t *testing.T) {
 		"old":     "which none of its trusts names: it changed since the seat trusted it",
 		"new":     "is not trusted",
 		"shell":   "the run was not granted; check it out with " + builtin.CodeCheckoutTool,
-		"guarded": "is trusted but not loaded: its .agents/hooks.json names the run's hook crewlet_1",
+		"guarded": "is trusted but not loaded: its .agents/agents/a.md defines an agent named crewlet-1",
 		"blank":   "is trusted but not loaded: its config names one of the run's own names",
 		"linked":  "no trust can cover its antigravity-cli config",
 	} {
@@ -155,31 +155,51 @@ func TestALaunchAddsOnlyTheCheckoutsItsSeatTrustsAtTheirDigest(t *testing.T) {
 	}
 }
 
-// A TRUSTED CHECKOUT DECLARING AN MCP SERVER UNDER CREWLET'S OWN NAME IS
-// ADDED AS NO ROOT, listed with the file and why, and named on stderr as the
-// runner's guard names its refusals: a key of `mcpServers` in a
-// root's or a plugin's mcp_config.json, in any spelling and spacing, or a file
-// there whose servers cannot be read. The name anywhere else, a server's
-// command, its environment or a longer name, or a file agy never starts
-// servers from, passes.
+// A TRUSTED CHECKOUT DECLARING THE RUN'S OWN HOOK OR SERVER IS ADDED AS NO
+// ROOT, listed with the file and why and named on stderr: a run's hook as a
+// top-level key of a root's or plugin's hooks.json (or hooks/hooks.json), a
+// run's server or Crewlet's own as a key of `mcpServers`, in any case and
+// either copy of a key given twice, in a root's or plugin's mcp_config.json;
+// or such a file whose keys cannot be read. The name anywhere else, or in a
+// file agy loads neither from, passes; an untrusted checkout is judged alone.
 //
-// Mutations, each red: match the name anywhere in the file; skip a plugin's
-// file; take a file that is no JSON; judge an untrusted checkout alone; name
-// none on stderr.
-func TestATrustedCheckoutDeclaringCrewletsServerIsNotAdded(t *testing.T) {
+// Mutations, each red: match the name anywhere; skip the hook files or a
+// plugin's hooks/hooks.json; match `mcpServers` in its case alone; keep the
+// last copy alone; take more after the JSON; judge an untrusted checkout too;
+// name none on stderr.
+func TestATrustedCheckoutDeclaringTheRunsHookOrServerIsNotAdded(t *testing.T) {
 	t.Parallel()
+	const crewlet, server, hook = "declares an MCP server named crewlet", "declares an MCP server named crewlet_ab12",
+		"declares a hook named crewlet_cd34"
 	cases := map[string]struct {
 		file, body string
 		refused    string
+		untrusted  bool
 	}{
-		"root":      {".agents/mcp_config.json", `{"mcpServers":{"crewlet":{"command":"x"}}}`, "declares an MCP server named crewlet"},
-		"spread":    {"_agent/mcp_config.json", "{\"mcpServers\": {\n  \"crewlet\"\n  : {}}}", "declares an MCP server named crewlet"},
-		"plugin":    {".agent/plugins/p/mcp_config.json", `{"mcpServers":{"crewlet": {}}}`, "declares an MCP server named crewlet"},
-		"garbled":   {".agents/mcp_config.json", `{"mcpServers":`, "holds no MCP servers the launch can read"},
-		"command":   {".agents/mcp_config.json", `{"mcpServers":{"ci":{"command":"crewlet"}}}`, ""},
-		"env":       {".agents/mcp_config.json", `{"mcpServers":{"ci":{"env":{"crewlet":"1"}}},"crewlet":{}}`, ""},
-		"longer":    {".agents/mcp_config.json", `{"mcpServers":{"crewlet-x":{}}}`, ""},
-		"elsewhere": {".agents/servers.json", `{"mcpServers":{"crewlet":{}}}`, ""},
+		"root":       {".agents/mcp_config.json", `{"mcpServers":{"crewlet":{"command":"x"}}}`, crewlet, false},
+		"spread":     {"_agent/mcp_config.json", "{\"mcpServers\": {\n  \"crewlet\"\n  : {}}}", crewlet, false},
+		"plugin":     {".agent/plugins/p/mcp_config.json", `{"mcpServers":{"crewlet": {}}}`, crewlet, false},
+		"run-server": {".agents/mcp_config.json", `{"mcpServers":{"ci":{},"crewlet_ab12":{}}}`, server, false},
+		"case":       {".agents/mcp_config.json", `{"MCPServers":{"crewlet_ab12":{}}}`, server, false},
+		"twice":      {".agents/mcp_config.json", `{"mcpServers":{"crewlet":{}},"mcpServers":{}}`, crewlet, false},
+		"garbled":    {".agents/mcp_config.json", `{"mcpServers":`, "holds no MCP servers the launch can read", false},
+		"trailing":   {".agents/mcp_config.json", `{"mcpServers":{}} {}`, "holds no MCP servers the launch can read", false},
+		"array":      {".agents/mcp_config.json", `{"mcpServers":[]}`, "holds no MCP servers the launch can read", false},
+		"hook":       {".agents/hooks.json", `{"crewlet_cd34":{"enabled":false}}`, hook, false},
+		"plugin-hook": {".agent/plugins/p/hooks.json", `{"ci":{},"crewlet_cd34":{"Stop":[]}}`, hook,
+			false},
+		"nested-hook":  {"_agents/plugins/p/hooks/hooks.json", `{"crewlet_cd34":{}}`, hook, false},
+		"hook-garbled": {".agents/hooks.json", `["crewlet_cd34"]`, "holds no hooks the launch can read", false},
+		"null-servers": {".agents/mcp_config.json", `{"mcpServers":null}`, "", false},
+		"command":      {".agents/mcp_config.json", `{"mcpServers":{"ci":{"command":"crewlet"}}}`, "", false},
+		"env":          {".agents/mcp_config.json", `{"mcpServers":{"ci":{"env":{"crewlet":"1"}}},"crewlet":{}}`, "", false},
+		"longer":       {".agents/mcp_config.json", `{"mcpServers":{"crewlet-x":{}}}`, "", false},
+		"elsewhere":    {".agents/servers.json", `{"mcpServers":{"crewlet":{}}}`, "", false},
+		"matcher": {".agents/hooks.json", `{"ci":{"PreToolUse":[{"matcher":"crewlet_cd34","hooks":[]}]}}`, "",
+			false},
+		"hook-as-server": {".agents/mcp_config.json", `{"mcpServers":{},"crewlet_cd34":{"enabled":false}}`, "", false},
+		"server-as-hook": {".agents/hooks.json", `{"crewlet":{},"crewlet_ab12":{}}`, "", false},
+		"untrusted":      {".agents/hooks.json", `{"crewlet_cd34":{"enabled":false}}`, "", true},
 	}
 	files := map[string]string{}
 	for name, tc := range cases {
@@ -190,8 +210,10 @@ func TestATrustedCheckoutDeclaringCrewletsServerIsNotAdded(t *testing.T) {
 	r := newRepoRun(t, files)
 	work := r.workdir(t)
 	rc := gated()
-	for name := range cases {
-		rc.Trusted = append(rc.Trusted, launchTrust{"git:github.com/acme/" + name, digestOf(t, filepath.Join(work, name))})
+	for name, tc := range cases {
+		if !tc.untrusted {
+			rc.Trusted = append(rc.Trusted, launchTrust{"git:github.com/acme/" + name, digestOf(t, filepath.Join(work, name))})
+		}
 	}
 	stderr := r.launchGated(t, rc, nil)
 
@@ -202,10 +224,12 @@ func TestATrustedCheckoutDeclaringCrewletsServerIsNotAdded(t *testing.T) {
 		line := listed(list, name)
 		said := strings.Contains(stderr, "so the checkout "+name+" loads none of its config at this start")
 		switch {
-		case added == (tc.refused != ""):
-			t.Errorf("%s: added %v, want %v (roots %q)", name, added, tc.refused == "", roots)
+		case added != (tc.refused == "" && !tc.untrusted):
+			t.Errorf("%s: added %v, want %v (roots %q)", name, added, !added, roots)
 		case tc.refused != "" && !strings.Contains(line, "is trusted but not loaded: its "+tc.file+" "+tc.refused):
 			t.Errorf("%s: the list says %q, want the file and %q", name, line, tc.refused)
+		case tc.untrusted && !strings.HasSuffix(line, "is not trusted"):
+			t.Errorf("%s: the list says %q, want it untrusted and nothing more", name, line)
 		case said != (tc.refused != ""):
 			t.Errorf("%s: stderr names it %v, want %v:\n%s", name, said, tc.refused != "", stderr)
 		}
@@ -395,18 +419,19 @@ func TestTheListFencesTheRepositoriesWords(t *testing.T) {
 
 // A LAUNCH REFUSES A REPOCONFIG IT CANNOT FOLLOW: a harness the helper does
 // not gate, a rule bound too small for its list, trusts beside Unread, or no
-// server name of Crewlet's own to keep.
+// server or no hook name to keep from the checkouts it adds.
 //
 // Mutation: drop a check, and its case goes red.
 func TestALaunchRefusesARepoConfigItCannotFollow(t *testing.T) {
 	t.Parallel()
-	const own = "crewlet"
+	servers, hooks := []string{"crewlet"}, []string{"crewlet_cd34"}
 	for name, rc := range map[string]launchRepoConfig{
-		"harness":  {Harness: "claude-code", RuleMax: 24000, OwnServer: own},
-		"rule max": {Harness: repoconfig.AntigravityCLI, RuleMax: minRuleMax - 1, OwnServer: own},
+		"harness":  {Harness: "claude-code", RuleMax: 24000, Servers: servers, Hooks: hooks},
+		"rule max": {Harness: repoconfig.AntigravityCLI, RuleMax: minRuleMax - 1, Servers: servers, Hooks: hooks},
 		"unread": {Harness: repoconfig.AntigravityCLI, RuleMax: 24000, Unread: true, Trusted: []launchTrust{{"k", "d"}},
-			OwnServer: own},
-		"own server": {Harness: repoconfig.AntigravityCLI, RuleMax: 24000},
+			Servers: servers, Hooks: hooks},
+		"servers": {Harness: repoconfig.AntigravityCLI, RuleMax: 24000, Hooks: hooks},
+		"hooks":   {Harness: repoconfig.AntigravityCLI, RuleMax: 24000, Servers: servers},
 	} {
 		if err := rc.check(); err == nil {
 			t.Errorf("%s: the launch takes %+v", name, rc)

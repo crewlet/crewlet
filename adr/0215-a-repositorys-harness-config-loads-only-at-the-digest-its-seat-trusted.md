@@ -28,8 +28,9 @@ helper digests each checkout again, and a checkout whose key and digest are
 not among the seat's trusts for the run's harness loads none of it. For every
 runner, the checkouts a run loads config from are a subset of those trusted
 at a matching digest; for Antigravity CLI, whose gate is a root, they are the
-same set, less a checkout that names the run's own hooks, server or agent, or
-declares a server named `crewlet`, which is named and not added. A trust
+same set, less a checkout that declares the run's own hook or server by its
+key, or a server named `crewlet`, or defines its agent, which is named and
+not added. A trust
 withdrawn, or a digest that moved, falls back to untrusted at the next start,
 a resume included: agy resumes a conversation with every root it was ever
 given, so a conversation given a root its start no longer adds is not

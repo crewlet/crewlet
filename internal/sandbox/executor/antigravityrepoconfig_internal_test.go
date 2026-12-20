@@ -1,10 +1,13 @@
 package executor
 
 import (
+	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/repoconfig"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/toolname"
@@ -12,20 +15,21 @@ import (
 
 // A RUN'S TRUSTS REACH THE HELPER IN THE SHAPE IT READS, AND ONLY ITS OWN
 // HARNESS'S: the trusted keys and digests and each granted checkout's key by
-// its directory, beside the rule bound, the guard's file and the server name
-// Crewlet keeps, byte for byte;
+// its directory, beside the rule bound, the guard's file and the server and
+// hook names Crewlet keeps for its own and the run's, byte for byte;
 // and a launch that handed none, handed them unread or handed another
 // harness's is unread, never an empty list, which would tell the run its seat
 // trusts nothing (ADR-0215).
 //
 // Mutations, each red: write a nil read as an empty trusted list; take
-// another harness's read; drop Gitlet, the guard's file or the own server.
+// another harness's read; drop Gitlet, the guard's file, Crewlet's own server
+// or the run's names.
 func TestARunsTrustsReachTheHelperInTheShapeItReads(t *testing.T) {
 	t.Parallel()
 	p := Paths{Home: "/home/u"}
 	launch := func(rc *sandbox.RepoConfigLaunch) string {
 		spec := agyCheckouts
-		spec.RepoConfig = agyRepoConfig(sandbox.RunRequest{RepoConfig: rc}, p)
+		spec.RepoConfig = agyRepoConfig(sandbox.RunRequest{RepoConfig: rc}, p, []string{"crewlet_ab12"}, "crewlet_cd34")
 		var config struct {
 			RepoConfig json.RawMessage `json:"repoConfig"`
 		}
@@ -36,7 +40,8 @@ func TestARunsTrustsReachTheHelperInTheShapeItReads(t *testing.T) {
 	}
 	read := sandbox.RepoConfigTrusts{Harness: repoconfig.AntigravityCLI,
 		Trusted: []sandbox.RepoConfigTrusted{{RepoKey: "git:example.com/acme/api", Digest: "d0"}}}
-	const tail = `"ruleMax":24000,"refused":"/home/u/.crewlet/agy-checkouts/refused","ownServer":"crewlet"}`
+	const tail = `"ruleMax":24000,"refused":"/home/u/.crewlet/agy-checkouts/refused",` +
+		`"servers":["crewlet","crewlet_ab12"],"hooks":["crewlet_cd34"]}`
 	unread := `{"harness":"antigravity-cli","unread":true,` + tail
 	for name, tc := range map[string]struct {
 		rc   *sandbox.RepoConfigLaunch
@@ -133,5 +138,50 @@ func TestNoSwitchAnAntigravityRunSetsLoadsADirectorysConfig(t *testing.T) {
 	unset := AntigravityCLI{}.Output(Paths{}).Unset
 	if got := strings.Join(unset, " "); got != "ANTIGRAVITY_CONFIG_REL_DIR ANTIGRAVITY_EXECUTABLE_DATA_DIR" {
 		t.Errorf("a run unsets %q", unset)
+	}
+}
+
+// A RUN'S LAUNCH HOLDS THE CHECKOUTS IT ADDS TO THE NAMES THE RUN RECORDS: the
+// servers and hook of its names file, and Crewlet's own server, so a trusted
+// checkout declaring one is added as no root (the note helper's
+// TestATrustedCheckoutDeclaringTheRunsHookOrServerIsNotAdded).
+//
+// Mutations, each red: write the launch before the names are drawn; drop the
+// run's servers or its hook.
+func TestARunsLaunchHoldsItsCheckoutsToTheNamesItRecords(t *testing.T) {
+	t.Parallel()
+	box := sandbox.NewFakeSandbox("b")
+	box.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
+		if cmd == noteHelperUname {
+			return sandbox.ExecResult{Stdout: "Linux x86_64\n"}, nil
+		}
+		return sandbox.ExecResult{}, nil
+	}
+	p := PathsFor(box)
+	servers := map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP, URL: "http://bridge.example.com/mcp"},
+		"ci": {Command: "ci-mcp"}}
+	if _, err := (AntigravityCLI{}).WriteConfig(t.Context(), box, sandbox.RunRequest{Brief: "go", MCPServers: servers},
+		Session{}, p); err != nil {
+		t.Fatalf("WriteConfig: %v", err)
+	}
+	want := map[string][]string{"server": {config.ToolServerName}}
+	for l := range strings.Lines(readBox(t, box, p.AgyNames())) {
+		if kind, name, ok := strings.Cut(strings.TrimSpace(l), " "); ok && kind != "agent" {
+			want[kind] = append(want[kind], name)
+		}
+	}
+	var launch struct {
+		RepoConfig struct {
+			Servers []string `json:"servers"`
+			Hooks   []string `json:"hooks"`
+		} `json:"repoConfig"`
+	}
+	if err := json.Unmarshal([]byte(readBox(t, box, p.AgyCheckoutLaunch())), &launch); err != nil {
+		t.Fatal(err)
+	}
+	if got := launch.RepoConfig; len(want["server"]) != 3 || len(want["hook"]) != 1 ||
+		!slices.Equal(got.Servers, want["server"]) || !slices.Equal(got.Hooks, want["hook"]) {
+		t.Errorf("the launch holds checkouts to the servers %q and hooks %q, want %q and %q", got.Servers, got.Hooks,
+			want["server"], want["hook"])
 	}
 }

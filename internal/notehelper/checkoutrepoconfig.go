@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -23,20 +25,21 @@ import (
 // (sandbox.RepoConfigLaunch: the harness, Unread, the trusted keys and
 // digests, each granted Gitlet checkout's key by its directory); RuleMax, the
 // most bytes of a rule file the harness keeps; Refused, a file the runner's
-// guard writes first, `<checkout>\t<why>` a line for each whose config names
-// the run's own names; OwnServer, the MCP server name Crewlet keeps for its
-// own. The launch adds only a checkout whose config digests to a trusted
-// digest of its key and declares no OwnServer ([repoConfigRoots]), lists the
+// guard writes first, `<checkout>\t<why>` a line for each defining the run's
+// agent; Servers and Hooks, the names Crewlet keeps for its own and the run's.
+// The launch adds only a checkout whose config digests to a trusted digest of
+// its key and declares none of them ([launchRepoConfig.ownNames]), lists the
 // rest that hold config ([repoConfigList]), and hands each checkout it does
 // not add its instructions and skills ([handedForm]).
 type launchRepoConfig struct {
-	Harness   repoconfig.Harness `json:"harness"`
-	Unread    bool               `json:"unread,omitempty"`
-	Trusted   []launchTrust      `json:"trusted,omitempty"`
-	Gitlet    map[string]string  `json:"gitlet,omitempty"`
-	RuleMax   int                `json:"ruleMax"`
-	Refused   string             `json:"refused,omitempty"`
-	OwnServer string             `json:"ownServer"`
+	Harness repoconfig.Harness `json:"harness"`
+	Unread  bool               `json:"unread,omitempty"`
+	Trusted []launchTrust      `json:"trusted,omitempty"`
+	Gitlet  map[string]string  `json:"gitlet,omitempty"`
+	RuleMax int                `json:"ruleMax"`
+	Refused string             `json:"refused,omitempty"`
+	Servers []string           `json:"servers"`
+	Hooks   []string           `json:"hooks"`
 }
 
 // launchTrust is one digest of one repository's config the seat trusts.
@@ -69,22 +72,25 @@ const maxRefused = 1 << 20
 
 // handedForm is how a harness takes what a launch hands a checkout it does
 // not add: front, the frontmatter its rule files load under; unnamed, a skill
-// copy keeping no frontmatter name; and servers, the files under a config
-// root whose `mcpServers` keys name the MCP servers it starts. Antigravity
-// CLI 1.5.30 loads a rule only with `trigger: always_on` ([agyRule]), lists a
-// skill by its frontmatter's name over its directory's, keeping a ':' in the
-// latter, so a copy is named `<tag>:<skill>` by its directory alone, and
-// starts a root's and each plugin's mcp_config.json servers (measured).
+// copy keeping no frontmatter name; servers, the files under a config root
+// whose `mcpServers` keys name the MCP servers it starts; and hooks, those
+// whose top-level keys name its hooks. Antigravity CLI 1.5.30 loads a rule
+// only with `trigger: always_on` ([agyRule]), lists a skill by its
+// frontmatter's name over its directory's, keeping a ':' in the latter, so a
+// copy is named `<tag>:<skill>` by its directory alone, and loads a root's
+// and each plugin's servers and hooks from these files (measured).
 type handedForm struct {
 	front   string
 	unnamed bool
 	servers []string
+	hooks   []string
 }
 
 // handedForms is each harness whose repository config a launch gates.
 var handedForms = map[repoconfig.Harness]handedForm{
 	repoconfig.AntigravityCLI: {front: "trigger: always_on", unnamed: true,
-		servers: []string{"mcp_config.json", "plugins/*/mcp_config.json"}},
+		servers: []string{"mcp_config.json", "plugins/*/mcp_config.json"},
+		hooks:   []string{"hooks.json", "plugins/*/hooks.json", "plugins/*/hooks/hooks.json"}},
 }
 
 // check refuses a repoConfig the launch cannot follow.
@@ -100,8 +106,8 @@ func (rc *launchRepoConfig) check() error {
 	if rc.Unread && len(rc.Trusted) > 0 {
 		return errors.New("the launch config's repoConfig is unread yet names trusts")
 	}
-	if rc.OwnServer == "" {
-		return errors.New("the launch config's repoConfig names no ownServer, the MCP server name no checkout " +
+	if len(rc.Servers) == 0 || len(rc.Hooks) == 0 {
+		return errors.New("the launch config's repoConfig names no servers or no hooks, the names no checkout " +
 			"it adds may declare")
 	}
 	return nil
@@ -190,8 +196,8 @@ func (rc *launchRepoConfig) decide(work string, first []string, gitlet string, s
 // holds some, all of it a trust can cover, keyed ([launchRepoConfig.keyOf])
 // and digested to a digest the seat trusts for that key, and no guard refused
 // it; else why not, "" where it holds none or no trust was read. A trusted
-// one refused for its servers is named on stderr too, as the runner's guard
-// names its own refusals.
+// one refused for its servers or hooks is named on stderr too, as the
+// runner's guard names its own refusals.
 func (rc *launchRepoConfig) loads(name, root, gitlet string, refused map[string]string, stderr io.Writer) (bool,
 	string) {
 	h := rc.Harness
@@ -222,7 +228,7 @@ func (rc *launchRepoConfig) loads(name, root, gitlet string, refused map[string]
 	}
 	why, guarded := refused[name]
 	if trusted && !guarded {
-		why = rc.ownServer(root, files)
+		why = rc.ownNames(root, files)
 		if guarded = why != ""; guarded {
 			fmt.Fprintf(stderr, "notehelper: %s, so the checkout %s loads none of its config at this start\n", why,
 				name)
@@ -240,46 +246,123 @@ func (rc *launchRepoConfig) loads(name, root, gitlet string, refused map[string]
 	return false, fmt.Sprintf("its %s config, at digest %s, is not trusted", h, digest)
 }
 
-// ownServer is why the checkout at root may not load: a file of files in
-// which the harness finds its servers ([handedForm]) declares OwnServer among
-// its `mcpServers`, shadowing Crewlet's own, or holds no servers this can
-// read; "" for neither. Only the keys of `mcpServers` count, never the name
-// written anywhere else, as in a server's command or environment.
-func (rc *launchRepoConfig) ownServer(root string, files []repoconfig.File) string {
+// ownNames is why the checkout at root may not load: a file of files in
+// which the harness finds its servers or hooks ([handedForm]) declares one of
+// Servers among its `mcpServers` or one of Hooks among its top-level keys,
+// shadowing Crewlet's own or the run's or switching them off, or holds none
+// this can read; "" for neither. Only those keys count, never the name
+// written anywhere else, as in a command or an environment.
+func (rc *launchRepoConfig) ownNames(root string, files []repoconfig.File) string {
+	form := handedForms[rc.Harness]
 	for _, f := range files {
-		if !rc.namesServers(f.Path) {
+		kind, plural, names, keys := "an MCP server", "MCP servers", rc.Servers, serverKeys
+		switch {
+		case rc.isFile(f.Path, form.hooks):
+			kind, plural, names, keys = "a hook", "hooks", rc.Hooks, objectKeys
+		case !rc.isFile(f.Path, form.servers):
 			continue
 		}
-		var servers struct {
-			MCPServers map[string]json.RawMessage `json:"mcpServers"`
-		}
 		raw, err := readBounded(filepath.Join(root, filepath.FromSlash(f.Path)), repoconfig.MaxBytes)
+		var declared []string
 		if err == nil {
-			err = json.Unmarshal(raw, &servers)
+			declared, err = keys(raw)
 		}
 		if err != nil {
-			return fmt.Sprintf("its %s holds no MCP servers the launch can read, so it cannot tell whether "+
-				"one is named %s, a name Crewlet keeps for its own", f.Path, rc.OwnServer)
+			return fmt.Sprintf("its %s holds no %s the launch can read, so it cannot tell whether one takes a "+
+				"name Crewlet keeps for its own", f.Path, plural)
 		}
-		if _, ok := servers.MCPServers[rc.OwnServer]; ok {
-			return fmt.Sprintf("its %s declares an MCP server named %s, a name Crewlet keeps for its own",
-				f.Path, rc.OwnServer)
+		for _, name := range names {
+			if slices.Contains(declared, name) {
+				return fmt.Sprintf("its %s declares %s named %s, a name Crewlet keeps for its own", f.Path, kind,
+					name)
+			}
 		}
 	}
 	return ""
 }
 
-// namesServers reports whether p, a checkout-relative path, is a file the
-// harness finds its servers in, under any of its config roots.
-func (rc *launchRepoConfig) namesServers(p string) bool {
+// isFile reports whether p, a checkout-relative path, is one of patterns
+// under any of the harness's config roots.
+func (rc *launchRepoConfig) isFile(p string, patterns []string) bool {
 	for _, root := range repoconfig.Roots(rc.Harness) {
-		for _, pattern := range handedForms[rc.Harness].servers {
+		for _, pattern := range patterns {
 			if ok, _ := path.Match(root+"/"+pattern, p); ok {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// objectKeys is every key of the JSON object raw, a key given twice listed
+// twice, so a name counts whichever copy the harness keeps.
+func objectKeys(raw []byte) ([]string, error) {
+	members, err := objectMembers(raw)
+	keys := make([]string, len(members))
+	for i, m := range members {
+		keys[i] = m.key
+	}
+	return keys, err
+}
+
+// serverKeys is every key of each `mcpServers` object in the JSON object raw,
+// that key matched in any case and given any number of times, as a decoder
+// into a struct takes it; a null one declares none.
+func serverKeys(raw []byte) ([]string, error) {
+	members, err := objectMembers(raw)
+	if err != nil {
+		return nil, err
+	}
+	var keys []string
+	for _, m := range members {
+		if !strings.EqualFold(m.key, "mcpServers") || string(m.value) == "null" {
+			continue
+		}
+		servers, serr := objectKeys(m.value)
+		if serr != nil {
+			return nil, serr
+		}
+		keys = append(keys, servers...)
+	}
+	return keys, nil
+}
+
+// jsonMember is one key of a JSON object and its value.
+type jsonMember struct {
+	key   string
+	value json.RawMessage
+}
+
+// objectMembers is each member of the JSON object raw in order, duplicates
+// kept; raw holding anything else, or more after it, is an error.
+func objectMembers(raw []byte) ([]jsonMember, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return nil, errors.Join(errors.New("not a JSON object"), err)
+	}
+	var members []jsonMember
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		key, ok := tok.(string)
+		if !ok {
+			return nil, errors.New("a JSON object's key is no string")
+		}
+		m := jsonMember{key: key}
+		if err = dec.Decode(&m.value); err != nil {
+			return nil, err
+		}
+		members = append(members, m)
+	}
+	if _, err := dec.Token(); err != nil {
+		return nil, err
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return nil, errors.New("more follows the JSON object")
+	}
+	return members, nil
 }
 
 // keyOf is the key a trust in the checkout name, at root, is filed under:

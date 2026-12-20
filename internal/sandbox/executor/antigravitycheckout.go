@@ -41,10 +41,12 @@ func (AntigravityCLI) checkoutHome(paths Paths) checkoutHome {
 // trusts as the launch handed them, unread where it handed none or handed a
 // read for another harness, so no checkout loads on a read that is not this
 // harness's; the rule bound; the file the guard names refused checkouts in
-// ([agyGuard]); and the server name no added checkout may declare.
-func agyRepoConfig(req sandbox.RunRequest, paths Paths) *checkoutRepoConfig {
+// ([agyGuard]); and the server and hook names no added checkout may declare:
+// Crewlet's own server's and the run's servers and hook.
+func agyRepoConfig(req sandbox.RunRequest, paths Paths, servers []string, hook string) *checkoutRepoConfig {
 	rc := &checkoutRepoConfig{Harness: repoconfig.AntigravityCLI, Unread: true, RuleMax: agyRuleMax,
-		Refused: paths.AgyCheckoutRefused(), OwnServer: config.ToolServerName}
+		Refused: paths.AgyCheckoutRefused(), Servers: append([]string{config.ToolServerName}, servers...),
+		Hooks: []string{hook}}
 	in := req.RepoConfig
 	if in == nil || in.Harness != repoconfig.AntigravityCLI || in.Unread {
 		return rc

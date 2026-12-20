@@ -290,8 +290,9 @@ func agyRunDir() string {
 // each checkout in the home whose config its seat trusts at the digest it
 // holds now (ADR-0215). A root loads all of a checkout's config and a
 // directory that is no root none of it (measured on 1.5.30). After the guard
-// names the checkouts that take the run's names ([agyGuard]), checkout-launch
-// digests each, writes the trusted rest as the roots, push targets first, and
+// names the checkouts that define the run's agent ([agyGuard]),
+// checkout-launch digests each, writes the trusted rest that declare none of
+// the run's hooks or servers as the roots, push targets first, and
 // lays out for every other its instructions and skills beside a rule listing
 // what did not load ([agyCheckouts], [agyRepoConfig]), which [agyArgs]
 // places. With no note helper nothing is digested, so no checkout is a root.
@@ -740,9 +741,10 @@ func agyAgent(name string) []byte {
 // WriteConfig writes what a run reads: its stage of the run directory
 // ([AntigravityCLI.agyStage]) and a fresh conversation's beside it
 // ([freshSessionWiring]); the names the guard holds every other source to; the
-// note helper and its take configs where the run is capped or takes notes; and
-// its brief, and the brief a new conversation is handed in a continued one's
-// place, each one `stream-json` input line ([agyBriefLine]).
+// note helper and its take configs where the run is capped or takes notes, and
+// its checkout launch, which holds the checkouts it adds to the same names;
+// and its brief, and the brief a new conversation is handed in a continued
+// one's place, each one `stream-json` input line ([agyBriefLine]).
 func (a AntigravityCLI) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest,
 	session Session, paths Paths) (string, error) {
 
@@ -770,14 +772,24 @@ func (a AntigravityCLI) WriteConfig(ctx context.Context, box sandbox.Sandbox, re
 		}
 		names = append(names, more...)
 	}
+	names = slices.Compact(slices.Sorted(slices.Values(names)))
 	var record strings.Builder
-	for _, name := range slices.Compact(slices.Sorted(slices.Values(names))) {
+	for _, name := range names {
 		record.WriteString("server " + name + "\n")
 	}
 	record.WriteString("hook " + agyHookName(nonce) + "\n")
 	record.WriteString("agent " + agyAgentName(nonce) + "\n")
 	if err = box.WriteFile(ctx, paths.AgyNames(), []byte(record.String())); err != nil {
 		return "", fmt.Errorf("executor: recording the run's own names: %w", err)
+	}
+	if helper {
+		spec := agyCheckouts
+		spec.RepoConfig = agyRepoConfig(req, paths, names, agyHookName(nonce))
+		launch := a.checkoutHome(paths).launchConfig(spec, req.ReportedRepos)
+		if err = box.WriteFile(ctx, paths.AgyCheckoutLaunch(), launch); err != nil {
+			return "", fmt.Errorf("executor: writing what hands a checkout cloned during the run its "+
+				"instructions: %w", err)
+		}
 	}
 	for file, brief := range map[string]string{paths.AgyBrief(): req.Brief, paths.AgyFreshBrief(): req.FreshBrief,
 		paths.AgyRefusedBrief(): req.RefusedBrief} {
@@ -795,11 +807,11 @@ func (a AntigravityCLI) WriteConfig(ctx context.Context, box sandbox.Sandbox, re
 	return paths.AgyStage(), nil
 }
 
-// agyHelper writes the note helper and its configs, reporting whether the box
-// holds it: its build for the box's machine, the take configs of the run and
-// of a fresh conversation in its place, and the agy-nested config. A box the
-// engine carries no build for starts without the hooks that run it, its script
-// saying so, unless the run is capped or takes notes, which need them.
+// agyHelper writes the note helper and its take configs, reporting whether
+// the box holds it: its build for the box's machine, and the take configs of
+// the run and of a fresh conversation in its place. A box the engine carries
+// no build for starts without the hooks that run it, its script saying so,
+// unless the run is capped or takes notes, which need them.
 func agyHelper(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, fresh *sandbox.Wiring,
 	paths Paths) (bool, error) {
 
@@ -825,13 +837,6 @@ func agyHelper(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest,
 			return false, fmt.Errorf("executor: writing the note helper's config: %w", err)
 		}
 	}
-	spec := agyCheckouts
-	spec.RepoConfig = agyRepoConfig(req, paths)
-	launch := AntigravityCLI{}.checkoutHome(paths).launchConfig(spec, req.ReportedRepos)
-	if err = box.WriteFile(ctx, paths.AgyCheckoutLaunch(), launch); err != nil {
-		return false, fmt.Errorf("executor: writing what hands a checkout cloned during the run its "+
-			"instructions: %w", err)
-	}
 	return true, nil
 }
 
@@ -841,11 +846,12 @@ func agyHelper(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest,
 // run's names ([Paths.AgyNames]), which would shadow its server or switch its
 // hooks off (`{"<name>":{"enabled":false}}`, measured on 1.5.30), or where
 // an agents directory of the home defines its agent ([agyAgentName]), whose
-// name it sets in an. agyguardrepos holds each checkout's root files to the
-// same; one that fails is named on stderr and in [Paths.AgyCheckoutRefused],
-// so the launch adds it as no root, and the run goes on (ADR-0215). A server
-// named as Crewlet's own is the launch's to find, reading mcpServers, where
-// a grep would match the name anywhere ([checkoutRepoConfig].OwnServer).
+// name it sets in an. agyguardrepos holds each checkout's agents directories
+// to the same; one that fails is named on stderr and in
+// [Paths.AgyCheckoutRefused], so the launch adds it as no root, and the run
+// goes on (ADR-0215). A checkout's hook or server under one of the run's
+// names is the launch's to find, reading hook names and mcpServers keys only,
+// where a grep would match the name anywhere ([checkoutRepoConfig]).
 func agyGuard(paths Paths) string {
 	q := shellword.Quote
 	home := q(paths.Home)
@@ -859,14 +865,12 @@ func agyGuard(paths Paths) string {
 	return fmt.Sprintf(`agyguard() { for f in %[1]s; do [ -f "$f" ] || continue; while read -r kind name; do [ -n "$name" ] || continue; if grep -qF "\"$name\"" "$f"; then printf 'crewlet: %%s defines %%s, the name of this run'"'"'s own %%s; remove it there\n' "$f" "$name" "$kind" >&2; return 1; fi; done < %[2]s; done
 an=; while read -r kind name; do [ "$kind" != agent ] || an=$name; done < %[2]s
 [ -n "$an" ] || { echo 'crewlet: the run has no agent name to start as' >&2; return 1; }
-for f in %[3]s; do [ -f "$f" ] || continue; if [ "${f##*/}" = "$an.md" ] || grep -qE %[7]s "$f"; then printf 'crewlet: %%s defines an agent named %%s, the name of this run'"'"'s own agent; remove it there\n' "$f" "$an" >&2; return 1; fi; done; }
-agyrefuse() { printf 'crewlet: %%s, so the checkout %%s loads none of its config at this start\n' "$2" "${1##*/}" >&2; printf '%%s\t%%s\n' "${1##*/}" "$2" >> %[6]s; }
-agyguardrepo() { c=$1; for f in %[4]s; do [ -f "$f" ] || continue; r=${f#"$c"/}; while read -r kind name; do [ -n "$name" ] || continue; if grep -qF "\"$name\"" "$f"; then agyrefuse "$c" "its $r defines $name, the name of this run's own $kind"; return 0; fi; done < %[2]s; done
-for f in %[5]s; do [ -f "$f" ] || continue; r=${f#"$c"/}; if [ "${f##*/}" = "$an.md" ] || grep -qE %[7]s "$f"; then agyrefuse "$c" "its $r defines an agent named $an, the name of this run's own agent"; return 0; fi; done; }
-agyguardrepos() { : > %[6]s || return 1; for c in %[8]s/*; do case ${c##*/} in .*|*[[:cntrl:]]*) continue;; esac; [ -d "$c" ] && [ -e "$c/.git" ] || continue; agyguardrepo "$c"; done; }
+for f in %[3]s; do [ -f "$f" ] || continue; if [ "${f##*/}" = "$an.md" ] || grep -qE %[6]s "$f"; then printf 'crewlet: %%s defines an agent named %%s, the name of this run'"'"'s own agent; remove it there\n' "$f" "$an" >&2; return 1; fi; done; }
+agyrefuse() { printf 'crewlet: %%s, so the checkout %%s loads none of its config at this start\n' "$2" "${1##*/}" >&2; printf '%%s\t%%s\n' "${1##*/}" "$2" >> %[5]s; }
+agyguardrepo() { c=$1; for f in %[4]s; do [ -f "$f" ] || continue; r=${f#"$c"/}; if [ "${f##*/}" = "$an.md" ] || grep -qE %[6]s "$f"; then agyrefuse "$c" "its $r defines an agent named $an, the name of this run's own agent"; return 0; fi; done; }
+agyguardrepos() { : > %[5]s || return 1; for c in %[7]s/*; do case ${c##*/} in .*|*[[:cntrl:]]*) continue;; esac; [ -d "$c" ] && [ -e "$c/.git" ] || continue; agyguardrepo "$c"; done; }
 `, strings.Join(agyNamingFiles(paths), " "), q(paths.AgyNames()), strings.Join(agents, " "),
-		strings.Join(agyRootNamingFiles(`"$c"`), " "), strings.Join(repoAgents, " "), q(paths.AgyCheckoutRefused()),
-		named, home)
+		strings.Join(repoAgents, " "), q(paths.AgyCheckoutRefused()), named, home)
 }
 
 // agyNamingFiles are the shell globs of every hooks.json and mcp_config.json agy

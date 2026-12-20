@@ -418,17 +418,19 @@ func runAgyGuard(t *testing.T, paths Paths, after string) (bool, string, string)
 // THE GUARD REFUSES A RUN WHERE A hooks.json OR mcp_config.json AGY LOADS
 // FROM THE HOME NAMES ONE OF ITS OWN NAMES, which would switch its hooks off
 // or shadow its bridge (measured on 1.5.30), naming the file, in every root
-// spelling and plugin directory. A CHECKOUT'S SUCH FILE REFUSES ONLY THAT
-// CHECKOUT (ADR-0215), named on stderr and in the refused file, so the launch
-// adds it as no root. A file agy does not load and any other name pass.
+// spelling and plugin directory. A CHECKOUT'S SUCH FILE IS NOT THE GUARD'S:
+// the launch reads its hook names and mcpServers keys alone (the note
+// helper's TestATrustedCheckoutDeclaringTheRunsHookOrServerIsNotAdded), so the
+// guard neither refuses the run nor lists the checkout. A file agy does not
+// load and any other name pass.
 //
-// Mutations, each red: drop a spelling; skip the checkouts' roots; skip a
-// plugin directory or a plugin's hooks/hooks.json; refuse the run for a
-// checkout's file.
+// Mutations, each red: drop a spelling; skip a plugin directory or a plugin's
+// hooks/hooks.json; refuse the run for a checkout's file; grep a checkout's
+// file.
 func TestTheAntigravityGuardRefusesAFileNamingTheRunsNames(t *testing.T) {
 	t.Parallel()
 	prereqtest.OnPath(t, "grep", "the case runs the guard", "install grep")
-	const home, repo, none = "home", "repo", ""
+	const home, none = "home", ""
 	refused := map[string]string{".gemini/config/hooks.json": home, ".gemini/config/mcp_config.json": home, "": none,
 		".gemini/plugins/p/hooks.json": none, ".agents/plugins/m/p/hooks.json": none,
 		"repo/.agent/plugins/m/p/hooks/hooks.json": none, "notes/.agents/hooks.json": none}
@@ -437,7 +439,7 @@ func TestTheAntigravityGuardRefusesAFileNamingTheRunsNames(t *testing.T) {
 			refused[plugins+f] = home
 		}
 	}
-	for root, by := range map[string]string{"": home, "repo/": repo} {
+	for root, by := range map[string]string{"": home, "repo/": none} {
 		for _, dir := range []string{".agents", ".agent", "_agents", "_agent"} {
 			for _, f := range []string{"hooks.json", "mcp_config.json", "plugins/p/hooks.json",
 				"plugins/p/hooks/hooks.json", "plugins/p/mcp_config.json"} {
@@ -453,17 +455,13 @@ func TestTheAntigravityGuardRefusesAFileNamingTheRunsNames(t *testing.T) {
 		}
 		paths := agyGuardHome(t, "", files)
 		stopped, out, listed := runAgyGuard(t, paths, "")
-		named := strings.Contains(out, filepath.Join(paths.Home, file)) ||
-			strings.Contains(out, strings.TrimPrefix(file, "repo/"))
 		switch {
 		case stopped != (by == home):
 			t.Errorf("%s: refused the run %v, want %v: %s", name, stopped, by == home, out)
-		case by != none && !named:
+		case by == home && !strings.Contains(out, filepath.Join(paths.Home, file)):
 			t.Errorf("%s: the guard does not name the file: %s", name, out)
-		case (by == repo) != strings.HasPrefix(listed, "repo\t"):
-			t.Errorf("%s: the refused checkouts are %q, want repo listed %v", name, listed, by == repo)
-		case strings.Count(listed, "\n") > 1 || strings.Contains(listed, "other"):
-			t.Errorf("%s: the refused checkouts are %q, want at most repo, once", name, listed)
+		case listed != "":
+			t.Errorf("%s: the guard lists the refused checkouts %q, want none", name, listed)
 		}
 	}
 }

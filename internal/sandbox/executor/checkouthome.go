@@ -114,17 +114,18 @@ type checkoutSpec struct {
 // checkoutRepoConfig is the helper's launchRepoConfig: the seat's trusts for
 // Harness as the launch handed them (sandbox.RepoConfigLaunch), Unread where
 // it handed none; RuleMax, the most bytes of a rule file the harness keeps;
-// Refused, the file the runner's guard names refused checkouts in; OwnServer,
-// the MCP server name Crewlet keeps for its own, which no added checkout may
-// declare.
+// Refused, the file the runner's guard names refused checkouts in; Servers
+// and Hooks, the MCP server and hook names Crewlet keeps for its own and the
+// run's, which no added checkout may declare.
 type checkoutRepoConfig struct {
-	Harness   repoconfig.Harness `json:"harness"`
-	Unread    bool               `json:"unread,omitempty"`
-	Trusted   []checkoutTrust    `json:"trusted,omitempty"`
-	Gitlet    map[string]string  `json:"gitlet,omitempty"`
-	RuleMax   int                `json:"ruleMax"`
-	Refused   string             `json:"refused,omitempty"`
-	OwnServer string             `json:"ownServer"`
+	Harness repoconfig.Harness `json:"harness"`
+	Unread  bool               `json:"unread,omitempty"`
+	Trusted []checkoutTrust    `json:"trusted,omitempty"`
+	Gitlet  map[string]string  `json:"gitlet,omitempty"`
+	RuleMax int                `json:"ruleMax"`
+	Refused string             `json:"refused,omitempty"`
+	Servers []string           `json:"servers"`
+	Hooks   []string           `json:"hooks"`
 }
 
 // checkoutTrust is one trusted digest of one repository's config.
