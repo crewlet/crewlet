@@ -232,18 +232,19 @@ func TestAHeldQwenRunNamesTheCronFireItsNoteCrossed(t *testing.T) {
 	}
 }
 
-// A QWEN NOTICE REFUSED AS THE NOTE GOES IN IS TOLD AFTER IT: a sub-agent's
-// end told while the note's turn has yet to show is refused, asked again for
-// seven seconds and then retained by Qwen Code, its hold shutting the gate
-// meanwhile; the note's turn showing puts the note in front of the agent, so
-// the notice asked anew before the note is answered is taken, and the run
-// ends well with the note heard.
+// A QWEN NOTICE CROSSING THE NOTE'S WRITE IS TOLD AFTER IT: a sub-agent's end
+// shown, and its turn asked for, as the note's prompt goes in is refused, since
+// the note is not yet in front of the agent (its display chunk is not the
+// note's turn); Qwen Code asks no turn while the prompt is pending, so it asks
+// anew as the note's turn ends, which is taken, and the run ends well with the
+// note heard.
 //
-// Mutations: refuse once the note is in front of the agent, or count it
-// delivered only once its turn ends: red.
-func TestAQwenNoticeRefusedAsTheNoteGoesInIsToldAfterIt(t *testing.T) {
+// Mutations: count the display chunk as the note delivered, refuse once the
+// note is in front of the agent, or count it delivered only once its turn
+// ends: red.
+func TestAQwenNoticeCrossingTheNotesWriteIsToldAfterIt(t *testing.T) {
 	t.Parallel()
-	_, code, saw, _, heard := qwenHeldRun(t, map[string]any{"launched": []string{"c1"}, "slowMs": 8000, "noticeInPrompt": "c2",
+	_, code, saw, _, heard := qwenHeldRun(t, map[string]any{"launched": []string{"c1"}, "slowMs": 300, "crossNotice": "c2",
 		"asks": []map[string]any{{"tasks": []any{qwenTask("agent", "c1", "running")}}}}, 60_000,
 		`{"do":"say","say":"HOLD-NOTE-1","said":1}`, `@1 {"do":"end","why":"the engine ended it"}`)
 	var refused, taken []map[string]any
@@ -256,8 +257,8 @@ func TestAQwenNoticeRefusedAsTheNoteGoesInIsToldAfterIt(t *testing.T) {
 			taken = append(taken, s)
 		}
 	}
-	if len(refused) != 4 || refused[3]["turnId"] != refused[0]["turnId"] || refused[3]["at"].(float64)-refused[0]["at"].(float64) < 7000 {
-		t.Fatalf("the notice was refused %v, want four times under one turn id over seven seconds and more", refused)
+	if len(refused) != 1 {
+		t.Fatalf("the notice was refused %v, want once, as the note went in", refused)
 	}
 	if len(taken) != 1 || taken[0]["turnId"] != refused[0]["turnId"].(string)+"-again" ||
 		!reflect.DeepEqual(taken[0]["answer"], map[string]any{}) {

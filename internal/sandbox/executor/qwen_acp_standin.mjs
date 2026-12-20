@@ -62,14 +62,20 @@
 //                     early, the brief replayed in a minute's first 30 s, its
 //                     updates' @IN<ms>@ made the ISO time that far ahead and
 //                     @CRONNEXT@ the schedule of the minute after;
-//                     slowMs, how long that prompt's turn says nothing first
-//                     (its model's answer);
-//                     noticeInPrompt, a sub-agent's (its call) whose end is
-//                     told as that prompt's turn begins; blockBrief, and
+//                     slowMs, how long that prompt's turn takes before its
+//                     request starts;
+//                     crossNotice, a sub-agent's (its call) whose end crosses
+//                     that prompt's write: its display chunk and its turn's
+//                     ask come as the prompt does, the turn run first where
+//                     taken and, refused, asked anew as the prompt's turn
+//                     ends, before its answer (0.28.4 asks for no turn while a
+//                     prompt is pending); blockBrief, and
 //                     blockPrompt (a prompt's text), the prompt a person's
 //                     UserPromptSubmit hook blocks, as 0.28.4 told such a
 //                     block (hook-blocked.updates.jsonl) and ended its turn,
-//                     blockSaysMs after the hook's end before saying why;
+//                     blockSaysMs after the hook's end before saying why, a
+//                     sub-agent's request starting as the hook runs and
+//                     ending meanwhile;
 //                     noDrain, a brief's turn that asks for no notes;
 //                     cancelQuiet, a task's cancel told of in no turn, the
 //                     session beaten at rest at once
@@ -77,7 +83,9 @@
 // A held run's helper asks for the active-work heartbeat at initialize: the
 // stand-in then beats each change of what holds the session (a cron turn's
 // `session` hold, a notice's from its task's end until its turn ends). A
-// prompt after the brief's is a turn of its own, answered with one reply; a
+// task's end is shown at once in a display chunk, before its turn is asked
+// for (acp-notice-refused.jsonl). A prompt after the brief's is a turn of its
+// own, its request started under the prompt's id and answered with one reply; a
 // task's cancel is answered as 0.28.4 answers one, and a turn telling of it
 // follows. A NOTICE'S TURN REFUSED is handled as 0.28.4 handled one on the
 // build VM (acp-notice-refused.jsonl): asked again under the same turn id
@@ -159,9 +167,15 @@ const hookBlock = capture(path.join(path.dirname(env.QWEN_FAKE_TURN), "hook-bloc
 
 // blocked tells of a prompt's block by a hook and ends its turn, as 0.28.4 does.
 async function blocked(id) {
-  for (const fields of hookBlock.slice(0, -1)) update(fields)
-  if (background?.blockSaysMs) await new Promise((resolve) => setTimeout(resolve, background.blockSaysMs))
-  update(hookBlock.at(-1))
+  const [started, ...rest] = hookBlock
+  update(started)
+  if (background?.blockSaysMs) update(subagentRequest[0])
+  for (const fields of rest.slice(0, -1)) update(fields)
+  if (background?.blockSaysMs) {
+    update(subagentRequest[1])
+    await new Promise((resolve) => setTimeout(resolve, background.blockSaysMs))
+  }
+  update(rest.at(-1))
   send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } })
 }
 // notices is the notification hold of each notice not yet told, busy whether a
@@ -176,6 +190,10 @@ const refusedAsks = refusedCapture.filter((m) => m.dir === "in-req" && m.method 
 const refusedAt = refusedAsks.filter((m) => m.params.turnId === refusedAsks[0].params.turnId).map((m) => m.at)
 const retryGaps = refusedAt.slice(1).map((at, i) => at - refusedAt[i])
 const retained = refusedCapture.find((m) => m.dir === "in-note" && /^Background result retained/.test(m.params?.update?.content?.text ?? "")).params.update
+// subagentRequest is a sub-agent's request starting and ending, as 0.28.4
+// tells one.
+const subagentRequest = refusedCapture.filter((m) => m.dir === "in-note" &&
+  m.params?.update?._meta?.executionLifecycle?.subagentId).map((m) => m.params.update)
 let cancelled = null
 const cancelArrived = new Promise((resolve) => (cancelled = resolve))
 
@@ -303,18 +321,20 @@ function beat() {
 }
 
 // notify opens a notification turn telling of about, and runs it whole once
-// accepted; one refused is asked again, and then retained, as 0.28.4 does.
-async function notify(turnId, about, text) {
+// accepted; one refused is asked again, and then retained, as 0.28.4 does. A
+// task's end is shown first (shown), but for a notice retained, asked anew.
+async function notify(turnId, about, text, shown = true) {
   const hold = about.taskId ?? turnId
   notices.add(hold)
   beat()
+  if (shown) notice(about, "Background agent completed.", "background_task_completed")
   for (let tries = 0; ; tries++) {
     const told = await ask("_qwencode/start_turn", { sessionId: session, source: "background_notification", turnId, ...about })
     log({ turn: about.toolUseId ?? about.taskId, turnId, at: Date.now(), ms: told.ms, answer: told.m.result ?? told.m.error })
     if (told.m.result?.accepted !== false) break
     if (tries === retryGaps.length) {
       update(retained)
-      deferred.push(() => notify(turnId + "-again", about, text))
+      deferred.push(() => notify(turnId + "-again", about, text, false))
       return
     }
     await new Promise((resolve) => setTimeout(resolve, retryGaps[tries]))
@@ -336,9 +356,12 @@ async function held(id, text) {
     beat()
     return
   }
-  const call = background?.noticeInPrompt
-  if (call) notify(`${session}########prompt-${call}`, { kind: "agent", toolUseId: call, status: "completed",
-    taskId: "general-purpose-" + call })
+  const n = prompts
+  const call = background?.crossNotice
+  if (call && !crossed) {
+    crossed = true
+    await cross(call)
+  }
   if (background?.slowMs) await new Promise((resolve) => setTimeout(resolve, background.slowMs))
   // RECORDED AS 0.28.4 records a client's prompt: a user message of its text.
   const { subtype: _, systemPayload: __, ...plain } = chatTemplate
@@ -346,7 +369,9 @@ async function held(id, text) {
   fs.appendFileSync(chatFile(), JSON.stringify({ ...plain, sessionId: session, message: { role: "user", parts: [{ text }] } }) + "\n")
   const fold = background?.fold
   if (fold && !fold.after) await fire(fold)
+  request(`${session}########${n}`, "started")
   update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "NOTE-HEARD" } })
+  request(`${session}########${n}`, "ended")
   usage()
   reply()
   if (fold?.after) await fire(fold)
@@ -354,6 +379,35 @@ async function held(id, text) {
   send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } })
   beat()
   await Promise.all(told)
+}
+
+// request tells a request of the main agent's for promptId starting or ending,
+// as 0.28.4 tells one (acp-note.jsonl).
+const request = (promptId, phase) => update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "" },
+  _meta: { executionLifecycle: { v: 1, kind: "request", executionId: "exec-" + promptId, sessionId: session, promptId,
+    model: "stub-model", phase } } })
+
+// cross is a sub-agent's end crossing a prompt's write: its display chunk and
+// its turn's ask as the prompt comes, its turn run where taken and, refused,
+// asked anew as the prompt's turn ends.
+let crossed = false
+async function cross(call) {
+  const about = { kind: "agent", toolUseId: call, status: "completed", taskId: "general-purpose-" + call }
+  const turnId = `${session}########notification-${call}`
+  notices.add(about.taskId)
+  beat()
+  notice(about, "Background agent completed.", "background_task_completed")
+  const told = await ask("_qwencode/start_turn", { sessionId: session, source: "background_notification", turnId, ...about })
+  log({ turn: call, turnId, at: Date.now(), ms: told.ms, answer: told.m.result ?? told.m.error })
+  if (told.m.result?.accepted === false) {
+    deferred.push(() => notify(turnId + "-again", about, "Background agent completed.", false))
+    return
+  }
+  notice(about)
+  usage()
+  send({ jsonrpc: "2.0", method: "_qwencode/end_turn", params: { sessionId: session, reason: "end_turn", turnId } })
+  notices.delete(about.taskId)
+  beat()
 }
 
 // fire sends fold's scheduled fire at its time.

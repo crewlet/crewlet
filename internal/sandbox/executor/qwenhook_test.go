@@ -27,12 +27,13 @@ func TestAQwenRunWhoseBriefAHookBlockedEndsFailedNamingIt(t *testing.T) {
 
 // A HELD QWEN RUN WHOSE NOTE A HOOK BLOCKED ENDS FAILED, NAMING THE HOOK: the
 // hook's word before the note's turn is not the note in front of the agent,
-// and the note blocked is never heard; the run ends once the note's prompt is
-// answered, after Qwen Code says why, rather than wait on a note that cannot
-// go in.
+// nor is a sub-agent's request starting as the hook runs or ending as Qwen
+// Code takes its time to say why, and the note blocked is never heard; the run ends once the note's
+// prompt is answered, after Qwen Code says why, rather than wait on a note
+// that cannot go in.
 //
-// Mutations: count the hook's word as the note delivered, read no hook's
-// block, or end before the prompt's answer: red.
+// Mutations: count the hook's word or the sub-agent's request as the note
+// delivered, read no hook's block, or end before the prompt's answer: red.
 func TestAHeldQwenRunWhoseNoteAHookBlockedEndsFailedNamingIt(t *testing.T) {
 	t.Parallel()
 	stream, code, _, _, heard := qwenHeldRun(t, map[string]any{"launched": []string{"c1"}, "blockPrompt": "HOLD-NOTE-1", "blockSaysMs": 500,

@@ -263,7 +263,7 @@ class Host {
     this.gated = () => {}
     this.requests = 0
     // blocked is the prompt of the run's a hook kept from the model, once one
-    // did (hooked); shown whether the brief's turn has shown anything else.
+    // did (hooked); shown whether a request of the brief's turn has started.
     this.blocked = null
     this.shown = false
   }
@@ -431,7 +431,7 @@ class Host {
   hooked(update) {
     if (update?._meta?.parentToolCallId) return
     const life = update?._meta?.hookLifecycle
-    if (life === undefined && this.prompting && update?.sessionUpdate !== "user_message_chunk") this.shown = true
+    if (this.prompting && clientRequest(update)) this.shown = true
     if (life?.eventName === "UserPromptSubmit" && life.phase === "ended" && life.outcome === "blocked" && this.blocked === null) {
       const mine = this.sending
       const what = mine?.written && !mine.delivered && !mine.person ? `the engine's note ${mine.number} on the work the run left running`
@@ -606,8 +606,9 @@ class Host {
   // usage counted, as the runner counts it; a scheduled fire's prompt (a cron
   // job's or a loop wakeup's), which begins a turn no start_turn asks for and
   // crosses a note of the engine's written and not yet in front of the agent,
-  // what was due then read at once; any other of the main agent's puts a note
-  // written in front of it. A FIRE AFTER THE NOTE SHOWED is a turn of its own:
+  // what was due then read at once; the start of a request for a client's
+  // prompt (clientRequest) puts a note written in front of the agent, and
+  // nothing else does. A FIRE AFTER THAT START is a turn of its own:
   // Qwen Code starts the one queued behind a prompt before it answers that
   // prompt (measured on 0.28.4).
   updated(update, fired) {
@@ -620,10 +621,10 @@ class Host {
       }
       return
     }
-    // A HOOK'S WORD IS NOT THE NOTE SHOWING: Qwen Code reports each prompt's
-    // UserPromptSubmit hooks before the prompt reaches the model, or not.
-    if (update?._meta?.hookLifecycle || this.blocked !== null) return
-    if (mine?.written && !update?._meta?.parentToolCallId) this.holdDelivered(mine)
+    // NOT ON ANY OTHER UPDATE: a hook's word comes before the prompt reaches
+    // the model, or not, and a sub-agent's request, a notice's display chunk
+    // or a session's bookkeeping can land as the note waits (measured).
+    if (this.blocked === null && mine?.written && clientRequest(update)) this.holdDelivered(mine)
   }
 
   // holdSay takes the engine's note number, text, for the session: given at
@@ -1401,6 +1402,18 @@ class Inbox {
       await sleep(Math.min(wait, Math.max(0, until - Date.now())))
     }
   }
+}
+
+// clientRequest is whether update starts a request of the main agent's for a
+// client's prompt: its executionLifecycle start under the id Qwen Code gives a
+// session/prompt, `<session>########<n>`. A sub-agent's, a notice's turn's and
+// a scheduled fire's ids differ (`<session>#<agent>#<n>`, `…########notification…`,
+// `…########cron<ms>`), and no other update of a turn carries one (all measured
+// on 0.28.4: acp-notice-refused.jsonl, the probe's cron fire).
+function clientRequest(update) {
+  const life = update?._meta?.executionLifecycle
+  return update?.sessionUpdate === "agent_message_chunk" && life?.kind === "request" && life.phase === "started" &&
+    life.subagentId === undefined && /########\d+$/.test(String(life.promptId ?? ""))
 }
 
 // endsWithRunOf is each shell and monitor tasks lists running, which ends with
