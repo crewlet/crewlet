@@ -31,9 +31,12 @@ func agyLoads(t *testing.T) {
 		".gemini/config/skills/kept/SKILL.md", ".gemini/skills/kept/SKILL.md", ".gemini/config/hooks.json",
 		".gemini/config/mcp_config.json", ".gemini/antigravity-cli/conversations/earlier.db", "AGENTS.md",
 		".config/gcloud/application_default_credentials.json", ".hidden/.git/HEAD", "notes/AGENTS.md"}}
+	c.bodies = map[string]string{}
 	for _, repo := range []string{"trusted", "changed", "untrusted"} {
 		c.kept = append(c.kept, repo+"/AGENTS.md", repo+"/GEMINI.md", repo+"/.agents/hooks.json",
 			repo+"/.agents/mcp_config.json")
+		c.bodies[repo+"/.agents/hooks.json"] = "{}\n"
+		c.bodies[repo+"/.agents/mcp_config.json"] = `{"mcpServers": {"` + repo + `": {"command": "true"}}}` + "\n"
 	}
 	runner, box := standInBox(t, executor.NewAntigravityCLI(), map[string]string{"agy": "#!/bin/sh\n" +
 		"case \"$1\" in --version) echo 1.5.30; exit 0;; esac\n" +
