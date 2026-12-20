@@ -1,13 +1,19 @@
 package executor
 
 import (
+	"bufio"
 	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -122,30 +128,25 @@ func childRebuilt(t *testing.T, name string, l storeRebuildLimits) (largest int6
 // A BOMB IN A STORE'S SCHEMA ENDS THE CHILD, NEVER THE ENGINE: a CHECK taking
 // half a gigabyte ends the child on its own allocation's failure once it
 // passes the child's data ([holdData]), the store refused by its name and
-// size, and is kept where that data holds it; a CHECK taking CPU time row by
-// row is refused at the child's CPU time, and at its life where its CPU time
-// is longer; a copy past its room is refused, no file of it written past it,
-// by the copy's count between rows, and by the child's file-size limit within
-// a row whose one statement passes the room before the count.
+// size, and is kept where that data holds it, or where no data limit is held
+// (macOS); a CHECK taking CPU time row by row is refused at its life where its
+// CPU time is longer ([TestARebuildPastItsCPUTimeDiesByKillAndIsRefusedForIt]
+// has its CPU time); a copy past its room is refused, no file of it written
+// past it, by the copy's count between rows, and by the child's file-size
+// limit within a row whose one statement passes the room before the count.
 //
-// Mutations, each red: set no data limit; set no CPU limit; give the child no
-// life; set no file-size limit.
+// Mutations, each red: set no data limit on Linux; give the child no life;
+// set no file-size limit.
 func TestABombInAStoresSchemaEndsTheChildNotTheEngine(t *testing.T) {
 	t.Parallel()
 	limits := func(room int64, data uint64, cpu, life time.Duration) storeRebuildLimits {
 		return storeRebuildLimits{room: room, dataBytes: data, cpu: cpu, life: life}
 	}
-	pastData := fmt.Sprintf("x.db is not kept: its rebuild, of %d bytes with its log, ended without an answer",
-		len(storeFixture(t, "check-memory.store")))
 	for _, c := range []struct {
 		name, fixture string
 		l             storeRebuildLimits
 		says          string
 	}{
-		{"half a gigabyte past the data", "check-memory.store",
-			limits(8<<20, 256<<20, time.Minute, time.Minute), pastData},
-		{"rows past the CPU time", "check-cpu.store", limits(8<<20, 1<<30, 2*time.Second, time.Hour),
-			"ran past the 2s of CPU time"},
 		{"rows past its life", "check-cpu.store", limits(8<<20, 1<<30, time.Hour, 2*time.Second),
 			"ran past the 2s"},
 		{"a copy past its room", "agy-1.5.30.store", limits(16<<10, 1<<30, time.Minute, time.Minute),
@@ -161,8 +162,110 @@ func TestABombInAStoresSchemaEndsTheChildNotTheEngine(t *testing.T) {
 			t.Errorf("%s: the child wrote a file of %d bytes, past its room of %d", c.name, largest, c.l.room)
 		}
 	}
+	pastData := fmt.Sprintf("x.db is not kept: its rebuild, of %d bytes with its log, ended without an answer",
+		len(storeFixture(t, "check-memory.store")))
+	_, err := childRebuilt(t, "check-memory.store", limits(8<<20, 256<<20, time.Minute, time.Minute))
+	switch {
+	case rebuildHoldsData && (err == nil || !errors.Is(err, errRedaction) || !strings.Contains(err.Error(), pastData)):
+		t.Errorf("half a gigabyte past the data: the child ended %v, want a refusal saying %q", err, pastData)
+	case !rebuildHoldsData && err != nil:
+		t.Errorf("half a gigabyte past a data limit this system holds no process to: %v, want the store kept",
+			err)
+	}
 	if _, err := childRebuilt(t, "check-memory.store", limits(8<<20, 1<<30, time.Minute, time.Minute)); err != nil {
 		t.Errorf("half a gigabyte within the data: %v, want the store kept", err)
+	}
+}
+
+// A REBUILD PAST ITS CPU TIME DIES BY SIGKILL, AND ITS STORE IS REFUSED FOR
+// IT, on Linux and macOS alike: Linux's kernel kills it at its hard limit, a
+// grace past its CPU time; macOS's sends it one SIGXCPU there and never kills,
+// so it kills itself on that ([killOnCPULimit]). Its life here ends it by
+// SIGTERM, so a child that outlives its CPU time dies by no SIGKILL, and the
+// engine reads the death as its CPU time's end either way.
+//
+// Mutations, each red: set no CPU limit; on macOS, kill nothing on SIGXCPU,
+// and the child spins on, to its end or its life.
+func TestARebuildPastItsCPUTimeDiesByKillAndIsRefusedForIt(t *testing.T) {
+	t.Parallel()
+	l := storeRebuildLimits{room: 8 << 20, dataBytes: 1 << 30, cpu: 2 * time.Second, life: time.Minute}
+	e := &asideStore{name: "x.db", dir: t.TempDir()}
+	if err := os.WriteFile(e.storePath(), []byte(storeFixture(t, "check-cpu.store")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	req, err := json.Marshal(storeRebuildRequest{Dir: e.dir, Name: e.name, Room: l.room, DataBytes: l.dataBytes,
+		CPUSeconds: uint64(l.cpu / time.Second)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	life, cancel := context.WithTimeout(t.Context(), l.life)
+	defer cancel()
+	cmd := storeRebuildCmd(life, e.dir)
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.Stdin = bytes.NewReader(req)
+	out, runErr := cmd.CombinedOutput()
+	if cmd.ProcessState == nil {
+		t.Fatalf("starting the child: %v", runErr)
+	}
+	status, _ := cmd.ProcessState.Sys().(syscall.WaitStatus)
+	used := cmd.ProcessState.UserTime() + cmd.ProcessState.SystemTime()
+	if !status.Signaled() || status.Signal() != syscall.SIGKILL || used < l.cpu {
+		t.Errorf("a rebuild spinning past its %s of CPU time ended %v after %s of it (%q), want killed by "+
+			"SIGKILL past it", l.cpu, runErr, used, out)
+	}
+	if _, err := childRebuilt(t, "check-cpu.store", l); err == nil || !errors.Is(err, errRedaction) ||
+		!strings.Contains(err.Error(), "ran past the 2s of CPU time") {
+		t.Errorf("the engine read the death as %v, want the store refused as past its 2s of CPU time", err)
+	}
+}
+
+// cpuSignalEnv marks this test binary run again as a child that kills itself
+// on SIGXCPU ([TestARebuildKillsItselfOnItsCPULimitsSignal]).
+const cpuSignalEnv = "CREWLET_TEST_REBUILD_CPU_SIGNAL"
+
+// A REBUILD KILLS ITSELF BY SIGKILL ON ITS CPU LIMIT'S SIGNAL, the death
+// Linux's kernel gives one at its hard limit, which macOS's never gives
+// ([holdCPU]): the case sends the signal itself, so it runs on either.
+//
+// Mutation: install no handler, and the child, which the Go runtime keeps
+// alive through SIGXCPU, ends at its own test timeout instead.
+func TestARebuildKillsItselfOnItsCPULimitsSignal(t *testing.T) {
+	if os.Getenv(cpuSignalEnv) != "" {
+		killOnCPULimit()
+		fmt.Println("READY")
+		_, _ = io.Copy(io.Discard, os.Stdin) // until it is killed: the case holds stdin open
+		return
+	}
+	t.Parallel()
+	cmd := exec.CommandContext(t.Context(), sandbox.SelfExe(),
+		"-test.run=^TestARebuildKillsItselfOnItsCPULimitsSignal$", "-test.timeout=1m")
+	cmd.Env = append(os.Environ(), cpuSignalEnv+"=1")
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = stdin.Close() }()
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ready, readErr := bufio.NewReader(stdout).ReadString('\n')
+	if readErr != nil || ready != "READY\n" {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		t.Fatalf("the child said %q (%v), want READY", ready, readErr)
+	}
+	if err := cmd.Process.Signal(syscall.SIGXCPU); err != nil {
+		t.Fatal(err)
+	}
+	rest, _ := io.ReadAll(stdout)
+	err = cmd.Wait()
+	status, _ := cmd.ProcessState.Sys().(syscall.WaitStatus)
+	if !status.Signaled() || status.Signal() != syscall.SIGKILL {
+		t.Errorf("a child sent SIGXCPU ended %v (%q), want killed by SIGKILL", err, rest)
 	}
 }
 

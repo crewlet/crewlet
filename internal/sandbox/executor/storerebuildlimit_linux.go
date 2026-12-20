@@ -46,6 +46,17 @@ func holdStack() error {
 	return fmt.Errorf("starting the rebuild again under its stack limit: %w", err)
 }
 
+// holdCPU holds this process to seconds of CPU time, its kernel killing it a
+// grace past them ([storeRebuildCPUGraceSeconds]) at the hard limit; the
+// SIGXCPU the soft one sends meanwhile, the Go runtime ignores.
+func holdCPU(seconds uint64) error {
+	hard := seconds + storeRebuildCPUGraceSeconds
+	if err := syscall.Setrlimit(syscall.RLIMIT_CPU, &syscall.Rlimit{Cur: seconds, Max: hard}); err != nil {
+		return fmt.Errorf("holding the rebuild's CPU time to %d: %w", hard, err)
+	}
+	return nil
+}
+
 // heldData is the data this process holds now: VmData off /proc/self/status,
 // the private writable mappings RLIMIT_DATA counts.
 func heldData() (uint64, error) {

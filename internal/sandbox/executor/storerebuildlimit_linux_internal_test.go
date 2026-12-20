@@ -17,6 +17,9 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
+// rebuildHoldsData: Linux holds a rebuild to its data ([holdData]).
+const rebuildHoldsData = true
+
 // limitedRebuildEnv marks this test binary run again as a rebuild's child
 // that has set its limits ([TestARebuildGoesBeforeItsEngineWhenMemoryRunsOut]).
 const limitedRebuildEnv = "CREWLET_TEST_REBUILD_LIMITED"

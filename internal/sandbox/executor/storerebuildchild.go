@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -72,13 +73,15 @@ const storeRebuildWaitDelay = time.Second
 // first lines.
 const storeRebuildAnswerBytes = 16 << 10
 
-// storeRebuildCPUGraceSeconds is how far past its CPU time the kernel kills a
-// rebuild. The kernel kills at its sampled ticks, and the engine reads the
-// child's CPU time scaled to its exact runtime ([rebuildInChild]), which can
-// fall short of the ticks: killed at the limit itself, a rebuild was once
-// read as under it and refused as ending without an answer. One second is
-// past any tick's error (1 to 10 ms) many times over; the Go runtime ignores
-// the SIGXCPU the soft limit sends meanwhile.
+// storeRebuildCPUGraceSeconds is how far past its CPU time a rebuild is
+// killed. Linux's kernel kills at the hard limit, set this far past the soft
+// one, whose SIGXCPU the Go runtime ignores. macOS's never kills: it sends one
+// SIGXCPU at the soft limit, so there both are set this far past and the child
+// kills itself on it ([killOnCPULimit]). The kernel counts in sampled ticks,
+// and the engine reads the child's CPU time scaled to its exact runtime
+// ([rebuildInChild]), which can fall short of them: killed at the limit
+// itself, a rebuild was once read as under it and refused as ending without
+// an answer. One second is past any tick's error (1 to 10 ms) many times over.
 const storeRebuildCPUGraceSeconds = 1
 
 // storeRebuildLimits is what a store's rebuild is held to: the most its copy
@@ -245,12 +248,11 @@ var raiseOOMScore = sandbox.RaiseOOMScoreAsBox
 // limitStoreRebuild holds this process to the child's limits: first a box's
 // OOM priority ([sandbox.RaiseOOMScoreAsBox]), since the memory it takes is
 // the box's file's doing and the engine's cgroup holds it; then no file it
-// writes past room, which its copy and the copy's log share; its CPU time,
-// a second past whose end the kernel kills it ([storeRebuildCPUGraceSeconds]);
-// and its data where the system holds a process to it ([holdData]). The
-// driver's library is loaded before the limits: it is the engine's own, read
-// from the engine's cache, and a cache to heal is written past any store's
-// room.
+// writes past room, which its copy and the copy's log share; its CPU time
+// ([holdCPU]); and its data where the system holds a process to it
+// ([holdData]). The driver's library is loaded before the limits: it is the
+// engine's own, read from the engine's cache, and a cache to heal is written
+// past any store's room.
 func limitStoreRebuild(req storeRebuildRequest) error {
 	if _, err := raiseOOMScore(); err != nil {
 		return fmt.Errorf("going before the engine when memory runs out: %w", err)
@@ -258,20 +260,27 @@ func limitStoreRebuild(req storeRebuildRequest) error {
 	if err := store.PrepareForeign(); err != nil {
 		return err
 	}
-	limits := []struct {
-		name     string
-		resource int
-		cur, max uint64
-	}{
-		{"file size", syscall.RLIMIT_FSIZE, uint64(max(req.Room, 0)), uint64(max(req.Room, 0))},
-		{"CPU time", syscall.RLIMIT_CPU, req.CPUSeconds, req.CPUSeconds + storeRebuildCPUGraceSeconds},
+	room := uint64(max(req.Room, 0))
+	if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &syscall.Rlimit{Cur: room, Max: room}); err != nil {
+		return fmt.Errorf("holding the rebuild's file size to %d: %w", room, err)
 	}
-	for _, l := range limits {
-		if err := syscall.Setrlimit(l.resource, &syscall.Rlimit{Cur: l.cur, Max: l.max}); err != nil {
-			return fmt.Errorf("holding the rebuild's %s to %d: %w", l.name, l.max, err)
-		}
+	if err := holdCPU(req.CPUSeconds); err != nil {
+		return err
 	}
 	return holdData(req.DataBytes)
+}
+
+// killOnCPULimit kills this process by SIGKILL on the first SIGXCPU it is
+// sent, the death Linux's kernel gives a rebuild at its hard CPU limit and the
+// engine reads as its CPU time's end ([rebuildInChild]): macOS's kernel sends
+// the signal alone ([holdCPU]), which the Go runtime would ignore.
+func killOnCPULimit() {
+	xcpu := make(chan os.Signal, 1)
+	signal.Notify(xcpu, syscall.SIGXCPU)
+	go func() { // lives as long as the process, which it ends
+		<-xcpu
+		_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
+	}()
 }
 
 // rebuildCopy rebuilds the store e holds, its log replayed, into its copy
