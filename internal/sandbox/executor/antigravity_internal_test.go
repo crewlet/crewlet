@@ -415,8 +415,15 @@ func agyGuardHome(t *testing.T, names string, files map[string]string) Paths {
 // the refused checkouts' file.
 func runAgyGuard(t *testing.T, paths Paths, after string) (bool, string, string) {
 	t.Helper()
-	out, err := exec.Command("sh", "-c", agyGuard(paths)+"agyguard || exit 1\nagyguardrepos || exit 2\n"+after).
-		CombinedOutput()
+	return runAgyGuardUnder(t, []string{"sh"}, paths, after)
+}
+
+// runAgyGuardUnder is [runAgyGuard] under the shell argv names.
+func runAgyGuardUnder(t *testing.T, argv []string, paths Paths, after string) (bool, string, string) {
+	t.Helper()
+	script := agyGuard(paths) + "agyguard || exit 1\nagyguardrepos || exit 2\n" + after
+	cmd := exec.CommandContext(t.Context(), argv[0], append(argv[1:len(argv):len(argv)], "-c", script)...) //nolint:gosec // the guard under test
+	out, err := cmd.CombinedOutput()
 	refused, _ := os.ReadFile(paths.AgyCheckoutRefused())
 	return err != nil, string(out), string(refused)
 }
@@ -533,23 +540,29 @@ func TestTheAntigravityGuardRefusesADefinitionOfTheRunsAgent(t *testing.T) {
 // the repository's writer adds no refusal of another checkout and no line of
 // Crewlet's own.
 //
-// Mutation, red: name the file by its path whatever it holds.
+// Mutation, red: name the file by its path whatever it holds. Under every sh
+// a box may run, since the control-character class is a case pattern's.
 func TestACheckoutsAgentsFileNamedToForgeALineForgesNone(t *testing.T) {
 	t.Parallel()
 	prereqtest.OnPath(t, "grep", "the case runs the guard", "install grep")
 	const agent = "crewlet-ef56ab"
-	paths := agyGuardHome(t, "", map[string]string{
-		"repo/.agents/agents/x\nother\tits config names one of the run's own names\ncrewlet: forged.md": "---\nname: " +
-			agent + "\n---\nbody\n",
-	})
-	stopped, out, listed := runAgyGuard(t, paths, "")
 	want := "repo\tits file in .agents/agents whose name holds a control character defines an agent named " + agent +
 		", the name of this run's own agent\n"
-	if stopped || listed != want {
-		t.Fatalf("refused the run %v; the refused checkouts are %q, want %q (%s)", stopped, listed, want, out)
-	}
-	if lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n"); len(lines) != 1 {
-		t.Errorf("the guard said %d lines, want its one refusal: %q", len(lines), out)
+	for _, sh := range boxShellsHere(t) {
+		t.Run(sh.name, func(t *testing.T) {
+			t.Parallel()
+			paths := agyGuardHome(t, "", map[string]string{
+				"repo/.agents/agents/x\nother\tits config names one of the run's own names\ncrewlet: forged.md": "---\n" +
+					"name: " + agent + "\n---\nbody\n",
+			})
+			stopped, out, listed := runAgyGuardUnder(t, sh.argv, paths, "")
+			if stopped || listed != want {
+				t.Fatalf("refused the run %v; the refused checkouts are %q, want %q (%s)", stopped, listed, want, out)
+			}
+			if lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n"); len(lines) != 1 {
+				t.Errorf("the guard said %d lines, want its one refusal: %q", len(lines), out)
+			}
+		})
 	}
 }
 
