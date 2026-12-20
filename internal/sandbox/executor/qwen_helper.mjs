@@ -434,7 +434,7 @@ class Host {
     if (life === undefined && this.prompting && update?.sessionUpdate !== "user_message_chunk") this.shown = true
     if (life?.eventName === "UserPromptSubmit" && life.phase === "ended" && life.outcome === "blocked" && this.blocked === null) {
       const mine = this.sending
-      const what = mine?.written && !mine.delivered ? `the engine's note ${mine.number} on the work the run left running`
+      const what = mine?.written && !mine.delivered && !mine.person ? `the engine's note ${mine.number} on the work the run left running`
         : this.prompting && !this.shown ? "the run's brief" : "a person's note"
       this.blocked = { what, name: String(life.name ?? ""), source: String(life.source ?? ""), says: "" }
       this.gate()
@@ -525,6 +525,7 @@ class Host {
       this.listed = tasks.filter((t) => holdKinds.has(t?.kind) && !taskOver.has(t.status) && String(t.id ?? "") !== "")
       this.owed = tasks.some((t) => t?.kind === "agent" && t.isBackgrounded === true && taskTold.has(t.status) &&
         (this.untold.has(t.toolUseId) || this.untold.has(t.id)))
+      if (this.inbox.held.length > 0 && this.sending === null && this.holdOver === null) this.personSay(session)
       this.holdTell()
       if (this.holdOver !== null) {
         await this.holdStop(session)
@@ -672,6 +673,33 @@ class Host {
     this.nudge()
   }
 
+  // personSay sends a person's note the run holds at rest as a prompt of its
+  // own, through the gate the engine's note waits at: Qwen Code hands notes
+  // only to a turn under way (craft/drainMidTurnQueue), and a run at rest may
+  // have no turn again, as kimi_driver.js and opencode_steer.js find. It is
+  // taken from the inbox once the gate opens, and confirmed by its record as
+  // a drained note is (Inbox.record).
+  async personSay(session) {
+    const mine = { person: true, written: false, taken: false, delivered: false, lost: false, crossed: [] }
+    this.sending = mine
+    this.holdTell()
+    const off = () => this.stopping || this.outputClosed || this.holdOver !== null || this.blocked !== null
+    while (!off() && !this.quiet()) await new Promise((resolve) => (this.gated = resolve))
+    const note = off() ? undefined : this.inbox.take()
+    if (note !== undefined) {
+      mine.written = mine.taken = true
+      const m = await this.call("session/prompt", { sessionId: session, prompt: [{ type: "text", text: note }] }, true)
+      mine.taken = false
+      if (typeof m?.result?.stopReason === "string") this.lastTurn = m.result.stopReason
+      else if (this.blocked === null) process.stderr.write(`crewlet: Qwen Code did not take a person's note: ${String(m?.error?.message ?? "")}\n`)
+      this.crossings(mine)
+    }
+    if (this.sending === mine) this.sending = null
+    this.gate()
+    this.holdTell()
+    this.nudge()
+  }
+
   // holdUnheard gives mine up as not given, for the engine to say again, once
   // it has spent the hold's unheardMs neither in front of the agent nor waiting
   // at the gate: time behind a turn Qwen Code opened, or one it was refused, is
@@ -691,11 +719,12 @@ class Host {
     })
   }
 
-  // holdDelivered tells the hold client mine is in front of the agent.
+  // holdDelivered tells the hold client mine is in front of the agent, where
+  // it is the engine's.
   holdDelivered(mine) {
     if (mine.delivered) return
     mine.delivered = true
-    this.hold?.delivered(mine.number)
+    if (!mine.person) this.hold?.delivered(mine.number)
   }
 
   // holdStop stops each task the run listed, the engine having ended it, by
@@ -727,10 +756,11 @@ class Host {
   // dropped are the others due then (Schedule.dueAt), and where it cannot
   // tell it says so.
   crossings(mine) {
+    const note = mine.person ? "a person's note" : `the engine's note ${mine.number}`
     for (const { job, dropped, unsure } of mine.crossed) {
       const folded = job === undefined ? [] : [jobName(job)]
       this.out({ type: "crewlet_qwen_crossed", folded, dropped, unsure })
-      process.stderr.write(`crewlet: a scheduled fire's turn began as the engine's note ${mine.number} went in, and Qwen Code ` +
+      process.stderr.write(`crewlet: a scheduled fire's turn began as ${note} went in, and Qwen Code ` +
         `folded its prompt into the note's turn (${folded[0] ?? "a job the run did not see made"})` +
         (dropped.length > 0 ? `; it may have dropped the fires of ${dropped.join("; ")}` : "") +
         (unsure ? "; other scheduled prompts due then may have been dropped by Qwen Code" : "") + "\n")
@@ -1206,6 +1236,17 @@ class Inbox {
     return notes.map((note) => note.message)
   }
 
+  // take hands the oldest note held as a prompt of its own, its text whole,
+  // which Qwen Code records as a user message of that text alone (plain).
+  take() {
+    const note = this.held.shift()
+    if (note === undefined) return undefined
+    note.plain = true
+    this.handed.push(note)
+    this.out({ type: "crewlet_qwen_note", id: note.id, message: note.message })
+    return note.message
+  }
+
   // stop ends the polling and confirms what the chat file shows. A match no
   // reply followed is never confirmed: Qwen Code records a note before the
   // request carrying it goes out, and that request may have failed, been
@@ -1331,8 +1372,10 @@ class Inbox {
         tail.set(note.message, n - 1)
         return n > 0
       })
-    } else if (r?.type === "user" && r?.subtype === "mid_turn_user_message") {
-      const at = this.handed.findIndex((note) => r?.message?.parts?.[0]?.text === framing + note.message)
+    } else if (r?.type === "user" && (r.subtype === "mid_turn_user_message" || r.subtype === undefined)) {
+      const text = r.message?.parts?.[0]?.text
+      const at = this.handed.findIndex((note) => (note.plain ? r.subtype === undefined && text === note.message
+        : r.subtype !== undefined && text === framing + note.message))
       if (at >= 0) this.matched.push(this.handed.splice(0, at + 1)[at])
     }
   }

@@ -69,7 +69,8 @@
 //                     blockPrompt (a prompt's text), the prompt a person's
 //                     UserPromptSubmit hook blocks, as 0.28.4 told such a
 //                     block (hook-blocked.updates.jsonl) and ended its turn,
-//                     blockSaysMs after the hook's end before saying why
+//                     blockSaysMs after the hook's end before saying why;
+//                     noDrain, a brief's turn that asks for no notes
 //
 // A held run's helper asks for the active-work heartbeat at initialize: the
 // stand-in then beats each change of what holds the session (a cron turn's
@@ -237,6 +238,7 @@ async function replay(promptID) {
       owedReply = false
       emit(m, from)
     } else if (m.dir === "in-req") {
+      if (background?.noDrain) continue
       for (let tries = 0; ; tries++) {
         const { m: got, ms } = await ask(m.method, JSON.parse(replace(JSON.stringify(m.params), from)))
         const notes = got?.result?.messages ?? []
@@ -336,10 +338,15 @@ async function held(id, text) {
   if (call) notify(`${session}########prompt-${call}`, { kind: "agent", toolUseId: call, status: "completed",
     taskId: "general-purpose-" + call })
   if (background?.slowMs) await new Promise((resolve) => setTimeout(resolve, background.slowMs))
+  // RECORDED AS 0.28.4 records a client's prompt: a user message of its text.
+  const { subtype: _, systemPayload: __, ...plain } = chatTemplate
+  fs.mkdirSync(path.dirname(chatFile()), { recursive: true })
+  fs.appendFileSync(chatFile(), JSON.stringify({ ...plain, sessionId: session, message: { role: "user", parts: [{ text }] } }) + "\n")
   const fold = background?.fold
   if (fold && !fold.after) await fire(fold)
   update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "NOTE-HEARD" } })
   usage()
+  reply()
   if (fold?.after) await fire(fold)
   const told = deferred.splice(0).map((again) => again())
   send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } })

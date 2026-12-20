@@ -46,6 +46,9 @@ type qwenNote struct {
 	// Later serves the note only to a poll past every note before it, so it
 	// reaches a later drain than they do whatever becomes of them.
 	Later bool `json:"-"`
+	// AtRest serves the note only once the run has asked the engine, its main
+	// agent at rest: the bridge's asked log holds a report.
+	AtRest bool `json:"-"`
 }
 
 // qwenBridge is a stand-in for the run's notes and skill routes: it serves
@@ -57,6 +60,8 @@ type qwenBridge struct {
 	reads  []string
 	skills []string
 	srv    *httptest.Server
+	// asked is the hold client's log an AtRest note waits on.
+	asked string
 }
 
 func newQwenBridge(t *testing.T, notes ...qwenNote) *qwenBridge {
@@ -75,9 +80,10 @@ func (b *qwenBridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && r.URL.Path == "/steer/notes":
 		after, _ := strconv.Atoi(r.URL.Query().Get("after"))
 		served := []qwenNote{}
+		asked, _ := os.ReadFile(b.asked)
 		for _, n := range b.notes {
 			if n.Seq > after && !slices.Contains(b.reads, n.ID) && (n.After == "" || slices.Contains(b.reads, n.After)) &&
-				(!n.Later || after >= n.Seq-1) {
+				(!n.Later || after >= n.Seq-1) && (!n.AtRest || bytes.Contains(asked, []byte(`"report":{"work"`))) {
 				served = append(served, n)
 			}
 		}

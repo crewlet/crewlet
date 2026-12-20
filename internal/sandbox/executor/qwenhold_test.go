@@ -273,3 +273,38 @@ func TestAQwenNoticeRefusedAsTheNoteGoesInIsToldAfterIt(t *testing.T) {
 		t.Errorf("exit %d: the hold client heard %v, want the note delivered and heard", code, heard)
 	}
 }
+
+// A HELD QWEN RUN AT REST SAYS A PERSON'S NOTE AT ONCE: Qwen Code hands notes
+// only to a turn under way, so a note that comes once the main agent rests is
+// sent as a prompt of its own, through the engine's gate, and confirmed read by
+// its record; the run asks the engine again once its turn is over.
+//
+// Mutations: send no note at rest, or confirm none sent so: red.
+func TestAHeldQwenRunAtRestSaysAPersonsNoteAtOnce(t *testing.T) {
+	t.Parallel()
+	const text = "## A note from eve, sent while this turn was running\nuse staging"
+	bridge := newQwenBridge(t, qwenNote{Seq: 1, ID: "n-1", Inbox: "qwen_1", Message: text, AtRest: true})
+	helper, log := executor.HoldHelper(t, `working {"do":"hold"}`, `{"do":"end","why":"the engine ended it"}`)
+	bridge.asked = log
+	raw, _ := json.Marshal(map[string]any{"launched": []string{"c1"}, "noDrain": true,
+		"asks": []map[string]any{{"tasks": []any{qwenTask("agent", "c1", "running")}}}})
+	hold := map[string]any{"url": "https://engine.example.com/mcp/the-token/hold", "helper": helper,
+		"tries": filepath.Join(t.TempDir(), "tries"), "unheardMs": 60_000}
+	run := startQwenHelper(t, bridge.steer(), "acp-note.jsonl", map[string]any{"hold": hold, "turnCap": 50},
+		"QWEN_FAKE_BACKGROUND="+string(raw))
+	stream, _ := io.ReadAll(run.stdout)
+	_ = run.cmd.Wait()
+	prompts := 0
+	for _, s := range run.standinSaw(t) {
+		if s["prompt"] == text {
+			prompts++
+		}
+	}
+	res := executor.QwenCode{}.Parse(stream)
+	if code := run.cmd.ProcessState.ExitCode(); code != 0 || !res.Success || prompts != 1 {
+		t.Errorf("exit %d, success %v: the note was sent as a prompt %d times, want once and a run that ended well", code, res.Success, prompts)
+	}
+	if got := bridge.read(); !slices.Equal(got, []string{"n-1"}) {
+		t.Errorf("the notes confirmed read are %v, want n-1", got)
+	}
+}
