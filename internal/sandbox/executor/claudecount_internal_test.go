@@ -1289,3 +1289,23 @@ func BenchmarkTheMainThreadReadAtItsBound(b *testing.B) {
 		}
 	}
 }
+
+// NO AGENT'S COMPACTION IS A STEP OF IT: a boundary is spend, the main agent's
+// or a sub-agent's, so neither the run's count nor its main agent's moves.
+//
+// Mutation: count a sub-agent's boundary as the run's (mainRequests then drops
+// below Requests), or a main agent's as its own.
+func TestNoClaudeAgentsCompactionIsAStepOfIt(t *testing.T) {
+	t.Parallel()
+	dec := ClaudeCode{}.Events()
+	for _, line := range []string{
+		`{"type":"system","subtype":"compact_boundary"}`,
+		`{"type":"system","subtype":"compact_boundary","parent_tool_use_id":null}`,
+		`{"type":"system","subtype":"compact_boundary","parent_tool_use_id":"toolu_1"}`,
+	} {
+		dec.Line([]byte(line))
+	}
+	if all, main := dec.Requests(), mainRequests(dec); all != 0 || main != 0 {
+		t.Errorf("three compactions counted %d steps, %d of its main agent's; want none", all, main)
+	}
+}
