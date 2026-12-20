@@ -98,14 +98,13 @@ func (p *seatParks[B]) arm(d time.Duration, f func()) alarm {
 func (p *seatParks[B]) take(ctx context.Context, e *Engine, spec parkSpec, seat uuid.UUID,
 	handle string, basis B, until fleettime.Deadline, why string) error {
 
-	subject, group := topics.AgentInbox(seat), topics.AgentInboxGroup(seat)
 	// FOR THE ATTACHMENT THE SEAT HOLDS NOW: one its release has ended is
 	// refused, so no park is recorded for a seat already let go
 	// (seatinbox.go).
 	at := e.inboxOf(seat)
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if err := e.backends.Queue.PauseTopic(ctx, subject, group, at, spec.hold); err != nil {
+	if err := e.takeInboxHold(ctx, seat, at, spec.hold); err != nil {
 		return err
 	}
 	p.recordLocked(ctx, e, spec, seat,
@@ -261,8 +260,7 @@ func (p *seatParks[B]) reholdParked(ctx context.Context, e *Engine, spec parkSpe
 	if parking == nil {
 		return false
 	}
-	subject, group := topics.AgentInbox(seat), topics.AgentInboxGroup(seat)
-	err := e.backends.Queue.PauseTopic(ctx, subject, group, parking.inbox, spec.hold)
+	err := e.takeInboxHold(ctx, seat, parking.inbox, spec.hold)
 	if err == nil {
 		return true
 	}
