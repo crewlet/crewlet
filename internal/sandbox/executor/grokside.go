@@ -26,20 +26,27 @@ import (
 // ([sandbox.PriorBox.ContinuesIn]), so every line past the launch's sizes is
 // the run's ([grokDaemonPast]). The stream's `usage` lines miss the title's, a
 // compaction's and a capture's, and usage.json is written once a turn ends. The
-// cap counts other lines ([grokCapLines]).
+// cap counts agents' steps ([grokStepPrefix]).
 
 // grokUsagePrefix opens a daemon log's line for one answered request, a JSON
 // object after it ([grokDaemonLine]).
 const grokUsagePrefix = "xai-grok-agent-host usage "
 
-// grokStepPrefix and grokCompactionPrefix open the daemon log lines the
-// turn cap counts ([grokCapLines]): one as each agent's step, main or
-// subagent, starts its request, and one as each attempt at a compaction does
-// (measured on 2.0.15).
-const (
-	grokStepPrefix       = "@anysphere/agent: Running step "
-	grokCompactionPrefix = "summarization-handler: [summarization-handler] Attempt started "
-)
+// grokStepPrefix opens the daemon log line the turn cap counts
+// ([grokCapLines]), Grok's words, not Crewlet's: 2.0.15 logs one as each
+// agent's step starts its request, the main agent's and a subagent's (its
+// toolName TASK) alike, and none for the title, a compaction or a capture
+// (testdata/grok/2.0.15/turn-cap.measured.txt; every *.daemon-log.txt there,
+// TestGrokCountsEachAgentStepOfEveryRecordedLog). A release that words it
+// otherwise logs none, which the count reads as unknown ([errGrokUnmarked]).
+const grokStepPrefix = "@anysphere/agent: Running step "
+
+// errGrokUnmarked is daemon logs that gained answered requests and no agent's
+// step ([grokStepPrefix]): a release that no longer logs the line, so the
+// run's turn count is unknown, never 0 and never its requests. Its cap is then
+// held by Grok's own --max-turns alone ([Runner.Collect] marks it).
+var errGrokUnmarked = fmt.Errorf("executor: the run's Grok Build daemon logs show requests answered and no agent's step: %w",
+	errStoreAnswer)
 
 // grokLostLine and grokLostCall match a daemon log's line for a request that
 // Grok sends again with no status refusing it, its main agent's or a
@@ -109,20 +116,18 @@ func grokDaemonLines(paths Paths, exprs string) string {
 	return grokDaemonLogs(paths, `grokpast | sed -n `+exprs+` -e `+shellword.Quote("/^"+unreadRecordMark+"$/p"))
 }
 
-// grokCapLines is the shell that prints the daemon logs' lines the turn cap
-// counts, written since the launch: a step's or a compaction's start
-// ([grokStepPrefix]). NOT THE TITLE'S OR A CAPTURE'S, which no agent's step
-// makes and --max-turns does not bound: 2.0.15 asks a title once a session and
-// captures after a turn that settled, each attempt within 120 s and the run's
-// end within [grokCaptureWait] of it, so the cap never cuts a capture and a
-// run that used its last turn is not failed for them (measured: at a cap of 3,
-// 3 steps, the title and a capture, 5 requests). Counted as it starts, so a
-// request cut off unanswered counts; a step's line names no request, so a line
-// written twice would count twice, which no run showed.
+// grokCapLines is the shell that prints, for the daemon logs' lines written
+// since the launch, s for each agent's step ([grokStepPrefix]), what the turn
+// cap counts, and u for each answered request. A STEP, NOT A REQUEST: the
+// title, a compaction and a capture are spend, never a turn, and --max-turns
+// bounds none (measured at a cap of 3: 3 steps, the title and a capture, 5
+// requests). Counted as it starts, so a step cut off unanswered counts; its
+// line names no request, so one written twice would count twice, which no run
+// showed.
 func grokCapLines(paths Paths) string {
 	q := shellword.Quote
-	return grokDaemonLines(paths, `-e `+q("/^"+sedLiteral(grokStepPrefix)+"/p")+` -e `+
-		q("/^"+sedLiteral(grokCompactionPrefix)+"/p"))
+	return grokDaemonLines(paths, `-e `+q("s/^"+sedLiteral(grokStepPrefix)+".*/s/p")+` -e `+
+		q("s/^"+sedLiteral(grokUsagePrefix)+".*/u/p"))
 }
 
 // sedLiteral is s as a basic regular expression that matches it alone, with
@@ -162,24 +167,34 @@ func grokDaemonUsage(paths Paths) string {
 		`; else crunread; fi; fi` + "\n" + recordsRead()
 }
 
-// storeRequests implements [storeCounted]: the requests the turn cap counts
-// in what the daemon logs gained since the launch ([grokCapLines]); ok is false
-// until the script has recorded the logs' sizes. A log, or the sizes, the box
-// cannot read, or not within [storeCountWait], is [errStoreAnswer], never a
-// lower count. ONE EXEC A READ, as a box lists no directory.
+// grokUnmarkedNote is what the transcript of a capped run says where its
+// steps were unknown ([errGrokUnmarked]).
+const grokUnmarkedNote = "Grok Build's daemon logs show requests answered and no agent's step, as Grok " +
+	"Build 2.0.15 logs one, so this run's turn count is unknown: only Grok's own --max-turns held its turn cap"
+
+// storeRequests implements [storeCounted]: the agents' steps the turn cap
+// counts in what the daemon logs gained since the launch ([grokCapLines]); ok
+// is false until the script has recorded the logs' sizes. A log, or the sizes,
+// the box cannot read, or not within [storeCountWait], is [errStoreAnswer],
+// never a lower count; answered requests and no step, [errGrokUnmarked]. ONE
+// EXEC A READ, as a box lists no directory.
 func (Grok) storeRequests(ctx context.Context, box sandbox.Sandbox, paths Paths) (int, bool, error) {
 	q := shellword.Quote
 	start := q(paths.GrokDaemonStart())
 	res, err := box.Exec(ctx, storeCountBounded(unreadRecordShell+`crthere `+start+` || exit 0; if crplain `+start+`; then `+
 		grokCapLines(paths)+`; else crunread; fi`+
-		` | awk -v unread=`+q(unreadRecordMark)+` '$0 == unread { u = 1; next } $0 != "" { n++ } END { if (u) print "unread"; else print "requests " n + 0 }'`,
+		` | awk -v unread=`+q(unreadRecordMark)+` '$0 == unread { r = 1 } $0 == "s" { n++ } $0 == "u" { a++ } `+
+		`END { if (r) print "unread"; else if (a && !n) print "unmarked"; else print "requests " n + 0 }'`,
 		storeCountWait), sandbox.ExecOptions{TimeoutSec: storeCountWait.Seconds()})
 	if err != nil {
 		return 0, false, fmt.Errorf("executor: counting the run's requests in its Grok Build daemon logs: %w", err)
 	}
 	out := strings.TrimSpace(res.Stdout)
-	if out == "" && res.ExitCode == 0 {
+	switch {
+	case out == "" && res.ExitCode == 0:
 		return 0, false, nil
+	case out == "unmarked" && res.ExitCode == 0:
+		return 0, true, errGrokUnmarked
 	}
 	count, said := strings.CutPrefix(out, "requests ")
 	n, err := strconv.Atoi(count)

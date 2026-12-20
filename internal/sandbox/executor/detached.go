@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/crewlet/crewlet/internal/activityline"
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/envfile"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -1375,6 +1376,9 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		lost      lostSigns
 		// noneAnswered is [decodedStream.noneAnswered].
 		noneAnswered bool
+		// stepsUnknown is a count that could not tell the agents' steps
+		// ([errGrokUnmarked]).
+		stepsUnknown bool
 	)
 	var last streamLast
 	if out.Events {
@@ -1439,6 +1443,12 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		n, began, err := sc.storeRequests(ctx, box, paths)
 		reason := unreadStore(err)
 		switch {
+		case errors.Is(err, errGrokUnmarked):
+			// THE STEPS ARE UNKNOWN, never 0 and never the requests: marked, and
+			// judged by the harness's own stop alone.
+			pieces.withheld = append(pieces.withheld, sandbox.Withholding{Piece: sandbox.WithheldRequestRecord,
+				Reason: reason})
+			stepsUnknown = true
 		case err == nil && began:
 			requests, undecided = n, 0
 		case err == nil:
@@ -1765,7 +1775,15 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	// stop itself is kept either way ([sandbox.Result.StoppedAtCap]).
 	count := sandbox.RequestCount{Requests: requests, InFlight: inFlight, Undecided: undecided}
 	result.RoundCapped = result.StoppedAtCap
-	if verdict, past := capVerdict(handle.TurnCap, count, result.StoppedAtCap); past {
+	// A COUNT THAT COULD NOT TELL THE STEPS judges nothing: the harness's own
+	// stop held the cap, and the transcript says the count is unknown.
+	judged := handle.TurnCap
+	if stepsUnknown && judged > 0 {
+		judged = 0
+		result.Transcript = strings.TrimSpace(activityline.Words(activityline.TagNote, grokUnmarkedNote) + "\n" +
+			result.Transcript)
+	}
+	if verdict, past := capVerdict(judged, count, result.StoppedAtCap); past {
 		result.Success, result.TurnCapExceeded = false, verdict.exceeded
 		result.RoundCapped = !verdict.exceeded
 		sentences = append(sentences, verdict.sentence)
@@ -1778,12 +1796,12 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	// ([sandbox.RequestCount]). A COUNTER'S DOUBT is said as its own: requests
 	// it was sent but could not count, at most as many as it holds ([keptCount]).
 	switch {
-	case count.Unjudged(handle.TurnCap) && doubted > 0:
+	case count.Unjudged(judged) && doubted > 0:
 		result.Success = false
 		sentences = append(sentences, fmt.Sprintf("the run's turn cap of %d could not be judged: its count of %d "+
 			"model request(s) leaves out up to %d more its counter was sent but could not count", handle.TurnCap,
 			requests, doubted))
-	case count.Unjudged(handle.TurnCap):
+	case count.Unjudged(judged):
 		result.Success = false
 		sentences = append(sentences, fmt.Sprintf("the run's turn cap of %d could not be judged: %d line(s) of what "+
 			"it was counted off, past the %s a line is read within, may hold a model request whose marker neither "+

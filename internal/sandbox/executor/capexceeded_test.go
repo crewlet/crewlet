@@ -170,6 +170,39 @@ func reportedRun(t testing.TB, h executor.Harness, stream string) (*executor.Run
 	return runner, b
 }
 
+// A GROK COUNT THAT SHOWS NO STEP IS UNKNOWN, NEVER JUDGED: daemon logs that
+// gained answered requests and no agent's step, as a release that words the
+// step's line otherwise writes them, leave the run's turn count unknown. The
+// live watch never ends the run for it, nor the collection fail it: it is
+// never read as 0 nor as the requests charged (5, past a cap of 3), and it is
+// marked, the request record withheld and the transcript saying so.
+//
+// Mutation: read the unknown count as 0, or as the requests charged, or fail
+// the run over it, and a check goes red.
+func TestAGrokCountThatShowsNoStepIsUnknownNeverJudged(t *testing.T) {
+	t.Parallel()
+	runner, b := reportedRun(t, executor.Grok{}, requestStreams[executor.GrokName](5))
+	b.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
+		if strings.Contains(cmd, "daemon-logs") {
+			return sandbox.ExecResult{Stdout: "unmarked\n"}, nil
+		}
+		return sandbox.ExecResult{}, nil
+	}
+	live, err := executor.Watch(runner, runner.Count(sandbox.RunHandle{TurnCap: 3})).Read(t.Context(), b)
+	if err == nil || live.PastCap(3) {
+		t.Errorf("the live read is %+v (%v), want no count and the run not past its cap", live, err)
+	}
+	res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{TurnCap: 3}, queue.NewAnswerBudget(nil))
+	marked := slices.ContainsFunc(res.Withheld, func(w sandbox.Withholding) bool {
+		return w.Piece == sandbox.WithheldRequestRecord
+	})
+	if err != nil || !res.Success || res.TurnCapExceeded || !marked ||
+		!strings.Contains(res.Transcript, "this run's turn count is unknown") {
+		t.Errorf("collected success %v, exceeded %v, withheld %v, %q (%v); want the success it reported, "+
+			"its count marked unknown", res.Success, res.TurnCapExceeded, res.Withheld, res.Transcript, err)
+	}
+}
+
 // A RUN PAST ITS CAP NEVER COLLECTS AS A SUCCESS, for every runner: the
 // engine's cap over the requests its stream shows, decided once in the
 // collection, whatever the run reported and whatever held the cap in its box.

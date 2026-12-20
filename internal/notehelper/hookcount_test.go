@@ -18,24 +18,25 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
-// EACH HARNESS REPORTS THE REQUESTS ITS RUN HAS LEFT, counted off the record
-// the run is counted by: agy's stream's responses and checkpoints done, and
-// Muse's traces and compactions' summaries past each record's lines at the
-// launch, its sub-agents' too, a line within the engine's bound read whole and
-// one past it by either end; Grok's daemon logs past their sizes at the launch,
-// each step's and compaction's start, no usage line (the title's, a capture's),
-// an unlisted log whole, one gone passed over; none uncapped.
+// EACH HARNESS REPORTS THE REQUESTS ITS RUN HAS LEFT, off the record the run
+// is counted by: agy's stream's responses and checkpoints done, Muse's traces
+// and compactions' summaries past each record's lines at the launch, its
+// sub-agents' too, a line within the engine's bound read whole and one past it
+// by either end; Grok's agents' steps past each daemon log's size at the
+// launch, a subagent's too, never a request, an unlisted log whole, one gone
+// passed over, none for requests and no step; none uncapped.
 //
-// Mutations: agy's or Muse's line past the bound not counted, or one within it
-// skipped; agy's checkpoints not counted, or a step not done; a long line read
-// off its head alone; Grok's usage lines counted, its compaction not, a log read
-// whole, or one gone failing; Muse's earlier lines counted, or its sub-agent not.
+// Mutations: agy's or Muse's line past the bound uncounted, or one within it
+// skipped; agy's checkpoints uncounted, or a step not done; a long line read off
+// its head; Grok's requests counted, a subagent's step not, no step as 0, a log
+// read whole or one gone failing; Muse's earlier lines counted, or its child not.
 func TestEachHarnessReportsTheRequestsItsRunHasLeft(t *testing.T) {
 	t.Parallel()
 	trace := `{"payload_type":"runtime.session","payload":{"event":{"kind":"model_input_trace_recorded"}}}` + "\n"
 	compaction := `{"payload_type":"runtime.session","payload":{"event":{"kind":"context_compaction_candidate",` +
 		`"diagnostics":[{"reason":"summary_call_metrics","message":"{\"provider_calls\":2}"}]}}}` + "\n"
 	step := `@anysphere/agent: Running step {"loop":"local_loop","action":"userMessageAction"}` + "\n"
+	subagentStep := `@anysphere/agent: Running step {"loop":"local_loop","toolName":"TASK","toolId":"call_1"}` + "\n"
 	usage := `xai-grok-agent-host usage {"usage":{"invocationId":"t","usage":{"inputTokens":9,"outputTokens":1}}}` + "\n"
 	compacting := `summarization-handler: [summarization-handler] Attempt started {"loop":"local_loop"}` + "\n"
 	for _, tc := range []struct {
@@ -66,7 +67,8 @@ func TestEachHarnessReportsTheRequestsItsRunHasLeft(t *testing.T) {
 			b := newGrokBox(t)
 			logs := t.TempDir()
 			earlier := step
-			write(t, filepath.Join(logs, "daemon-1.log"), earlier+usage+step+"INFO unrelated Running step\n"+usage+compacting)
+			write(t, filepath.Join(logs, "daemon-1.log"),
+				earlier+usage+step+"INFO unrelated Running step\n"+usage+compacting+usage+subagentStep)
 			write(t, filepath.Join(logs, "daemon-2.log"), step)
 			b.f.limit, b.f.daemonLogs, b.f.daemonStart = 10, logs, filepath.Join(t.TempDir(), "daemon-start")
 			write(t, b.f.daemonStart, strconv.Itoa(len(earlier))+" daemon-1.log\n")
@@ -79,6 +81,14 @@ func TestEachHarnessReportsTheRequestsItsRunHasLeft(t *testing.T) {
 			if err := os.Symlink(filepath.Join(logs, "gone"), filepath.Join(logs, "daemon-2.log")); err != nil {
 				t.Fatal(err)
 			}
+			b.f.limit, b.f.daemonLogs, b.f.daemonStart = 10, logs, filepath.Join(t.TempDir(), "daemon-start")
+			write(t, b.f.daemonStart, "")
+			b.fire(t.Context(), ask, b.stop)
+		}},
+		{name: "grok, requests and no step", fire: func(t *testing.T, ask stopAsk) {
+			b := newGrokBox(t)
+			logs := t.TempDir()
+			write(t, filepath.Join(logs, "daemon-1.log"), usage+compacting+usage)
 			b.f.limit, b.f.daemonLogs, b.f.daemonStart = 10, logs, filepath.Join(t.TempDir(), "daemon-start")
 			write(t, b.f.daemonStart, "")
 			b.fire(t.Context(), ask, b.stop)

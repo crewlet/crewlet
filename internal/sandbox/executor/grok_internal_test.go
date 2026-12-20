@@ -597,17 +597,17 @@ const grokStream = `{"type":"usage","usage":{"input_tokens":601,"output_tokens":
 `
 
 // A GROK RUN IS CHARGED EVERY REQUEST ITS DAEMON LOGS GAINED, once each, AND
-// ITS CAP COUNTS ITS AGENTS' STEPS AND COMPACTIONS ([grokCapLines]): a new
-// session's ten charged, its title's and three compactions' among them, nine
-// counted; a resume's four in its new log, its subagent's (under its own
-// conversation) included, the earlier run's log left out; a log grown since
+// ITS CAP COUNTS ITS AGENTS' STEPS ([grokCapLines]): a new session's ten
+// charged, its title's and three compactions' among them, six counted; a
+// resume's four in its new log, its subagent's (under its own conversation)
+// included, the earlier run's log left out, three counted; a log grown since
 // the launch from where it stood; a line written twice charged once; a
 // capture's two attempts charged, not counted. The prompt is charged whole,
 // its cached share apart, the reply as stated, its reasoning in it (2.0.15).
 //
 // Mutation: read every log whole, skip a log the launch did not list, add the
 // cached tokens to the prompt, add the reasoning to the reply, charge a line
-// written twice twice, or count a compaction's start not, and a case goes red.
+// written twice twice, or count a compaction, and a case goes red.
 func TestAGrokRunIsChargedAndCountedOffItsDaemonLogs(t *testing.T) {
 	a, b := grokFixture(t, "compacted-cached.daemon-log.txt"), grokFixture(t, "resumed-subagent.daemon-log.txt")
 	const aName, bName = "daemon-105-df10d70ef90aff7a.log", "daemon-257-effcc2d8460e694c.log"
@@ -638,11 +638,11 @@ func TestAGrokRunIsChargedAndCountedOffItsDaemonLogs(t *testing.T) {
 		launch, after                    map[string][]byte
 		requests, in, cache, out, capped int
 	}{
-		{"a new session", nil, map[string][]byte{aName: a}, 10, 13303045, 4000, 115, 9},
-		{"a resume with a subagent", map[string][]byte{aName: a}, map[string][]byte{bName: b}, 4, 4006, 1600, 34, 4},
+		{"a new session", nil, map[string][]byte{aName: a}, 10, 13303045, 4000, 115, 6},
+		{"a resume with a subagent", map[string][]byte{aName: a}, map[string][]byte{bName: b}, 4, 4006, 1600, 34, 3},
 		{"a log grown since the launch", map[string][]byte{aName: a[:third]}, map[string][]byte{aName: a},
-			7, 7 * 1900006, 7 * 400, 10 + 11 + 12 + 13 + 14 + 15 + 16, 7},
-		{"a line written twice", map[string][]byte{aName: a}, map[string][]byte{bName: twice}, 4, 4006, 1600, 34, 4},
+			7, 7 * 1900006, 7 * 400, 10 + 11 + 12 + 13 + 14 + 15 + 16, 4},
+		{"a line written twice", map[string][]byte{aName: a}, map[string][]byte{bName: twice}, 4, 4006, 1600, 34, 3},
 		{"a capture and its retry", nil, map[string][]byte{retriedName: retried}, 4, 40, 0, 20, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -654,14 +654,84 @@ func TestAGrokRunIsChargedAndCountedOffItsDaemonLogs(t *testing.T) {
 					res.InputTokens, res.CacheReadTokens, res.OutputTokens, requests, res.Turns, tc.in, tc.cache, tc.out,
 					tc.requests)
 			}
-			box := sandbox.NewFakeSandbox("b")
-			box.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
-				return sandbox.ExecResult{Stdout: string(runSh(t, cmd))}, nil
-			}
-			if n, ok, err := (Grok{}).storeRequests(t.Context(), box, p); n != tc.capped || !ok || err != nil {
+			if n, ok, err := (Grok{}).storeRequests(t.Context(), shellBox(t), p); n != tc.capped || !ok || err != nil {
 				t.Errorf("the cap's count read %d (%v, %v), want %d", n, ok, err, tc.capped)
 			}
 		})
+	}
+}
+
+// shellBox is a box that runs each command in this machine's shell.
+func shellBox(t *testing.T) *sandbox.FakeSandbox {
+	box := sandbox.NewFakeSandbox("b")
+	box.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
+		return sandbox.ExecResult{Stdout: string(runSh(t, cmd))}, nil
+	}
+	return box
+}
+
+// GROK COUNTS EACH AGENT STEP OF EVERY RECORDED LOG: the cap's count of each
+// daemon log recorded under testdata/grok is the steps its agents took, as its
+// recording measured them (the stand-in's record of the requests offering the
+// agent's tools, turn-cap.measured.txt, memory/measured.txt), a subagent's
+// included, the title, compactions and captures left out. Every recording has
+// its row, so one of a new release whose wording moved goes red; and a log
+// with no step line is an unknown count, never 0 nor its requests.
+//
+// Mutation: count usage lines or compactions, leave a subagent's step out
+// (toolName TASK), or read no step as 0, and a case goes red.
+func TestGrokCountsEachAgentStepOfEveryRecordedLog(t *testing.T) {
+	steps := map[string]int{
+		"2.0.15/capture-cancelled.daemon-log.txt": 1, "2.0.15/capture-retried.daemon-log.txt": 1,
+		"2.0.15/capture-timed-out.daemon-log.txt": 1, "2.0.15/compacted-cached.daemon-log.txt": 6,
+		"2.0.15/resumed-subagent.daemon-log.txt": 3, "2.0.15/turn-cap-stopped.daemon-log.txt": 3,
+		"2.0.15/turn-cap-title.daemon-log.txt": 3, "2.0.15/turn-cap-under.daemon-log.txt": 2,
+		"2.0.15/turn-cap-memory-stopped.daemon-log.txt": 3, "2.0.15/turn-cap-capture.daemon-log.txt": 3,
+		"2.0.15/turn-cap-memory-under.daemon-log.txt": 2,
+	}
+	root := filepath.Join("testdata", "grok")
+	seen := map[string]bool{}
+	count := func(log []byte) (int, bool, error) {
+		p, _ := grokDaemonRun(t, nil, map[string][]byte{"daemon-1-aa.log": log})
+		return (Grok{}).storeRequests(t.Context(), shellBox(t), p)
+	}
+	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".daemon-log.txt") {
+			return err
+		}
+		name, _ := filepath.Rel(root, path)
+		name = filepath.ToSlash(name)
+		seen[name] = true
+		want, ok := steps[name]
+		if !ok {
+			t.Errorf("%s has no row: state the steps its recording measured", name)
+			return nil
+		}
+		log, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if n, ok, err := count(log); n != want || !ok || err != nil {
+			t.Errorf("%s: the cap's count read %d (%v, %v), want its %d steps", name, n, ok, err, want)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name := range steps {
+		if !seen[name] {
+			t.Errorf("%s has a row and no recording", name)
+		}
+	}
+	var unmarked []byte
+	for l := range bytes.Lines(grokFixture(t, "turn-cap-title.daemon-log.txt")) {
+		if !bytes.HasPrefix(l, []byte(grokStepPrefix)) {
+			unmarked = append(unmarked, l...)
+		}
+	}
+	if n, _, err := count(unmarked); !errors.Is(err, errGrokUnmarked) {
+		t.Errorf("a log of requests and no step read %d (%v), want unknown", n, err)
 	}
 }
 
@@ -687,11 +757,7 @@ func TestAGrokRunThatUsesItsLastTurnIsWithinItsCap(t *testing.T) {
 			if res, requests := grokDaemonCharged(t, grokStream, added); requests != tc.charged || res.Turns != tc.charged {
 				t.Errorf("charged %d requests (turns %d), want %d", requests, res.Turns, tc.charged)
 			}
-			box := sandbox.NewFakeSandbox("b")
-			box.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
-				return sandbox.ExecResult{Stdout: string(runSh(t, cmd))}, nil
-			}
-			n, ok, err := (Grok{}).storeRequests(t.Context(), box, p)
+			n, ok, err := (Grok{}).storeRequests(t.Context(), shellBox(t), p)
 			count := sandbox.RequestCount{Requests: n, InFlight: (&grokEvents{}).InFlight()}
 			if !ok || err != nil || n != 3 || count.PastCap(3) {
 				t.Errorf("the cap's count read %d (%v, %v), past a cap of 3: %v; want 3, within it", n, ok, err, count.PastCap(3))

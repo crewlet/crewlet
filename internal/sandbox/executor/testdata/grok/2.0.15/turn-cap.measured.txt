@@ -4,17 +4,19 @@
 # "@anysphere/agent: Running step "; compaction attempts: "summarization-handler: [summarization-handler] Attempt started ".
 #
 # case                         grok's end                 requests                          steps
-# memory off, 5 calls wanted   max_turns_reached, exit 1  4: title, 3 main                  3
+# memory off, 5 calls wanted   max_turns_reached, exit 1  4: title, 3 main                  3   turn-cap-stopped.daemon-log.txt
 # memory off, 2 calls          end_turn, exit 0           4: title, 3 main                  3   turn-cap-title.daemon-log.txt
-# memory off, 1 call           end_turn, exit 0           3: title, 2 main                  2
-# memory on, 5 calls wanted    max_turns_reached, exit 1  4: title, 3 main; no capture      3   ("turn settled without capture")
+# memory off, 1 call           end_turn, exit 0           3: title, 2 main                  2   turn-cap-under.daemon-log.txt
+# memory on, 5 calls wanted    max_turns_reached, exit 1  4: title, 3 main; no capture      3   turn-cap-memory-stopped.daemon-log.txt
 # memory on, 2 calls           end_turn, exit 0           5: title, 3 main, capture         3   turn-cap-capture.daemon-log.txt
-# memory on, 1 call            end_turn, exit 0           4: title, 2 main, capture         2
+# memory on, 1 call            end_turn, exit 0           4: title, 2 main, capture         2   turn-cap-memory-under.daemon-log.txt
 #
-# Grok stops its main agent at --max-turns steps (MaxStepsReachedError after the third). The title (a request offering
-# only session_title) and the capture (only record_observations) log no step line; every main request does, before
-# its usage line. A compaction logs its attempt line before its request and no step line (compacted-cached and
-# resumed-subagent: 10 requests, 6 steps, 3 attempts, the title; 4 requests, 3 steps, 1 attempt).
+# Each run's requests are the stand-in's own record of what it was asked, told apart by the tools each request
+# offered: main, the agent's 17; the title, only session_title; the capture, only record_observations. Grok stops its
+# main agent at --max-turns steps (MaxStepsReachedError after the third; memory on, its turn then settles without a
+# capture). The title and the capture log no step line; every main request does, before its usage line. A compaction
+# logs its attempt line before its request and no step line (compacted-cached and resumed-subagent: 10 requests, 6
+# steps, 3 attempts, the title; 4 requests, 3 steps, one its sub-agent's with toolName TASK, 1 attempt).
 #
 # When a step's line shows against when its request reached the stand-in, the log read every 0.1 s, each main
 # request held 1.5 s by the stand-in, 3 runs of 3 steps: +0.140 +0.029 +0.041 +0.015 +0.081 +0.038 +0.066 +0.041
