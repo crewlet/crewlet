@@ -248,12 +248,15 @@ func TestAQwenWakeupReplacesTheOnePending(t *testing.T) {
 // A QWEN LOOP'S FIRE NAMES ITS JOB BY ITS ECHO: Qwen Code fires a /loop job's
 // sentinel prompt with an echo of its own (loop-sentinel.updates.jsonl, a
 // `<<loop.md>>` job made and fired on 0.28.4), so a fire folded into the
-// note's turn names that job where it is the one /loop job pending, and says
-// others may have been dropped where two are. Every sentinel is one family:
-// with loop.md missing a `<<loop.md>>` job fires as the autonomous echo.
+// note's turn names that job where it is the one job pending its echo may be
+// of, and says others may have been dropped where two are: "Loop tick — …" is
+// a loop.md sentinel's alone, and "Autonomous loop tick" any sentinel's, a
+// `<<loop.md>>` job firing so with loop.md missing. A wakeup fires from
+// "loop" and a cron job from "cron", so two of one prompt are told apart.
 //
 // Mutation: match a fire on its prompt alone, on any sentinel whatever the
-// count, or on its echo's own family alone: red.
+// count or the echo, on its echo's own family alone, or whatever its source:
+// red.
 func TestAQwenLoopsFireNamesItsJobByItsEcho(t *testing.T) {
 	t.Parallel()
 	recorded := qwenLoopRecording(t)
@@ -262,25 +265,35 @@ func TestAQwenLoopsFireNamesItsJobByItsEcho(t *testing.T) {
 		"recurring": true}, "Scheduled d0d0d0d0 (0 0 31 2 *)")
 	autonomous := qwenCron(t, "cron-autonomous", "cron_create", map[string]any{"cron": "0 0 31 2 *",
 		"prompt": "<<autonomous-loop>>", "recurring": true}, "Scheduled a0a0a0a0 (0 0 31 2 *)")
+	shared := append(qwenWakeup(t, "wake-1", "w0w0w0w0", "@IN600000@", "LOOPMARK same"), qwenNever(t, "LOOPMARK same")...)
+	const loopMd = "* * * * * (recurring): <<loop.md>>"
 	for name, tc := range map[string]struct {
 		updates []map[string]any
 		echo    string
+		source  string
 		folded  []string
 		unsure  bool
 	}{
-		"one /loop job":          {made, echo, []string{"* * * * * (recurring): <<loop.md>>"}, false},
-		"loop.md missing":        {made, "Autonomous loop tick", []string{"* * * * * (recurring): <<loop.md>>"}, false},
-		"two /loop jobs":         {append(slices.Clone(made), second...), echo, nil, true},
-		"two of other sentinels": {append(slices.Clone(made), autonomous...), echo, nil, true},
+		"one /loop job":                   {made, echo, "cron", []string{loopMd}, false},
+		"loop.md missing":                 {made, "Autonomous loop tick", "cron", []string{loopMd}, false},
+		"two loop.md jobs":                {append(slices.Clone(made), second...), echo, "cron", nil, true},
+		"a loop.md job and an autonomous": {append(slices.Clone(made), autonomous...), echo, "cron", []string{loopMd}, false},
+		"the autonomous echo of two":      {append(slices.Clone(made), autonomous...), "Autonomous loop tick", "cron", nil, true},
+		"a wakeup's prompt a job shares":  {shared, "LOOPMARK same", "loop", []string{"Z (wakeup): LOOPMARK same"}, false},
+		"a job's prompt a wakeup shares":  {shared, "LOOPMARK same", "cron", []string{"0 0 31 2 * (recurring): LOOPMARK same"}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			stream, code, _, _, _ := qwenHeldRun(t, map[string]any{"launched": []string{"c1"}, "updates": tc.updates,
-				"fold": map[string]any{"prompt": tc.echo, "atMs": 0},
+				"fold": map[string]any{"prompt": tc.echo, "source": tc.source, "atMs": 0},
 				"asks": []map[string]any{{"tasks": []any{qwenTask("agent", "c1", "running")}}}}, 60_000,
 				`{"do":"say","say":"HOLD-NOTE-1","said":1}`, `@1 {"do":"end","why":"the engine ended it"}`)
 			res := executor.QwenCode{}.Parse(stream)
-			if code != 0 || !slices.Equal(res.Folded, tc.folded) || res.DroppedUnnamed != tc.unsure {
+			folded := len(res.Folded) == len(tc.folded)
+			for i := range tc.folded {
+				folded = folded && strings.HasSuffix(res.Folded[i], tc.folded[i])
+			}
+			if code != 0 || !folded || res.DroppedUnnamed != tc.unsure {
 				t.Errorf("exit %d: the run names %q folded, others unnamed %v; want %q and %v",
 					code, res.Folded, res.DroppedUnnamed, tc.folded, tc.unsure)
 			}

@@ -1079,7 +1079,9 @@ class Schedule {
   // update reads one session/update; the job a fire is of where its text
   // names one alone, else undefined.
   update(u) {
-    if (u?.sessionUpdate === "user_message_chunk" && scheduledSources.has(u._meta?.source)) return this.fired(u.content?.text)
+    if (u?.sessionUpdate === "user_message_chunk" && scheduledSources.has(u._meta?.source)) {
+      return this.fired(u.content?.text, u._meta.source)
+    }
     const id = u?.toolCallId
     if (typeof id !== "string" || (u.sessionUpdate !== "tool_call" && u.sessionUpdate !== "tool_call_update")) return undefined
     const call = this.calls.get(id) ?? {}
@@ -1113,12 +1115,15 @@ class Schedule {
     return undefined
   }
 
-  // fired reads a fire's prompt: the job it is of where one alone has that
-  // prompt, or, for a loop's echo, where one alone of the jobs pending is a
-  // /loop job (loopEcho); its fire then kept and a one-time job gone.
-  fired(text) {
-    const echo = loopEcho(text)
-    const of = [...this.jobs.values()].filter((job) => job.prompt === text || (echo && loopSentinels.has(job.prompt)))
+  // fired reads a fire's prompt: the job it is of where one alone of those
+  // its source fires has that prompt, or a sentinel its echo is of
+  // (loopEchoes); its fire then kept and a one-time job gone. A wakeup fires
+  // from "loop", a cron job from "cron" (0.28.4's bundle: the scheduler names
+  // an @wakeup job's fire "loop"; schedule.updates.jsonl).
+  fired(text, source) {
+    const echoes = loopEchoes(text)
+    const of = [...this.jobs.values()].filter((job) => (source === "loop") === (job.wakeup === true) &&
+      (job.prompt === text || echoes.has(job.prompt)))
     if (of.length !== 1) {
       this.blind = true
       return undefined
@@ -1160,18 +1165,20 @@ class Schedule {
   }
 }
 
-// loopSentinels is the sentinel prompts a /loop job is made with, which Qwen
-// Code fires with an echo of its own, never the prompt (measured on 0.28.4:
-// `<<loop.md>>`'s fire told as "Loop tick — tasks from project loop.md"), and
-// loopEcho whether a fire's text is such an echo, as 0.28.4's own reader of
-// fires tells one. ONE FAMILY: a `<<loop.md>>` job fires as "Autonomous loop
-// tick" where loop.md is missing (LoopTickResolver.resolve, read off the
-// 0.28.4 bundle), so an echo names no sentinel of its own.
-const loopSentinels = new Set(["<<loop.md>>", "<<loop.md-dynamic>>", "<<autonomous-loop>>", "<<autonomous-loop-dynamic>>"])
-function loopEcho(text) {
+// loopEchoes is the sentinel prompts a fire's text may be the echo of: Qwen
+// Code fires a /loop job's sentinel with an echo of its own, never the prompt
+// (measured on 0.28.4: `<<loop.md>>`'s told as "Loop tick — tasks from
+// project loop.md"). "Loop tick — …" is a loop.md sentinel's alone, and
+// "Autonomous loop tick" an autonomous one's or a loop.md one's where loop.md
+// is missing (0.28.4's bundle: #executeCronPromptInner's echoText,
+// LoopTickResolver.resolve); none for any other text.
+const loopMdSentinels = new Set(["<<loop.md>>", "<<loop.md-dynamic>>"])
+const loopSentinels = new Set([...loopMdSentinels, "<<autonomous-loop>>", "<<autonomous-loop-dynamic>>"])
+function loopEchoes(text) {
   const echo = String(text ?? "").trim()
-  return echo === "Autonomous loop tick" ||
-    /^Loop tick \u2014 (tasks from (project|home) loop\.md|loop\.md temporarily unavailable)$/.test(echo)
+  if (echo === "Autonomous loop tick") return loopSentinels
+  const loopMd = /^Loop tick \u2014 (tasks from (project|home) loop\.md|loop\.md temporarily unavailable)$/.test(echo)
+  return loopMd ? loopMdSentinels : new Set()
 }
 
 // scheduledSources is the user_message_chunk sources of a scheduled fire's
