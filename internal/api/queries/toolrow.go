@@ -104,20 +104,21 @@ type ToolHints struct {
 }
 
 // CatalogueRow is one registry entry as the catalogue carries it, with the
-// surface a call to it delivers to.
+// surface a call to it delivers to, its description as a seat offered the
+// tools named in offered reads it ([tools.DescriptionAmong]).
 //
 // The mapping had a defect nothing could reach while it lived inside the loop
 // that read the registry: it re-spelled the origin instead of passing the
 // registry's own, and every reader of the prefix (the screen's origin column,
 // its per-origin counts, the published reference) silently read a company
 // running MCP servers as one running none.
-func CatalogueRow(entry tools.Entry, delivers string) ToolRow {
+func CatalogueRow(entry tools.Entry, delivers string, offered []string) ToolRow {
 	// The schema the MODEL is offered, read rather than rebuilt. The map is
 	// the tool's own and this path only serialises it; an MCP server
 	// restarting replaces the whole Tool rather than writing into its
 	// schema, so there is nothing here for a running turn to race with.
-	row := toolRow(entry.Name(), entry.Tool.Description(), entry.Origin, entry.Annotations,
-		delivers, entry.Tool.Parameters())
+	row := toolRow(entry.Name(), tools.DescriptionAmong(entry.Tool, offered), entry.Origin,
+		entry.Annotations, delivers, entry.Tool.Parameters())
 	// FILED ONLY FROM THE ENGINE'S OWN ORIGIN: an MCP server may publish a
 	// tool under a built-in's name, and the registry refuses the second
 	// registrant, but a row is built from whatever entry it is handed.

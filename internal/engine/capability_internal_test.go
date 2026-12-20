@@ -238,12 +238,12 @@ func TestAnIncompleteBaselineTellsOnlyTheAccess(t *testing.T) {
 	after := capability.Take(capability.Input{Company: now.Config, Handle: "ceo"})
 	baseline := &accessdomain.ToldRow{Handle: "ceo", Turn: uuid.NewString(), Digest: before.Digest(),
 		Snapshot: before.JSON(), Latest: true}
-	got := decideTold(after, accessdomain.Recent{Baseline: baseline, Complete: false}, "ceo",
+	got := decideTold(after, nil, accessdomain.Recent{Baseline: baseline, Complete: false}, "ceo",
 		uuid.NewString(), accessdomain.SnapshotMaxBytes)
 	if got.changes != "" || got.pending != nil {
 		t.Errorf("an incomplete baseline tells %q and writes %+v", got.changes, got.pending)
 	}
-	complete := decideTold(after, accessdomain.Recent{Baseline: baseline, Complete: true}, "ceo",
+	complete := decideTold(after, nil, accessdomain.Recent{Baseline: baseline, Complete: true}, "ceo",
 		uuid.NewString(), accessdomain.SnapshotMaxBytes)
 	if complete.changes == "" || complete.pending == nil {
 		t.Error("the premise: a complete baseline tells the change")
@@ -266,7 +266,7 @@ func TestASnapshotPastItsBoundIsKeptAsItsDigest(t *testing.T) {
 	baseline := &accessdomain.ToldRow{Handle: "ceo", Turn: uuid.NewString(), Digest: before.Digest(),
 		Snapshot: before.JSON(), Latest: true}
 	tiny := len(before.JSON()) - 1
-	got := decideTold(after, accessdomain.Recent{Baseline: baseline, Complete: true}, "ceo",
+	got := decideTold(after, nil, accessdomain.Recent{Baseline: baseline, Complete: true}, "ceo",
 		uuid.NewString(), tiny)
 	if got.changes == "" || got.pending == nil || string(got.pending.Snapshot) != string(toldWithheld) ||
 		got.pending.Digest != after.Digest() {
@@ -274,12 +274,12 @@ func TestASnapshotPastItsBoundIsKeptAsItsDigest(t *testing.T) {
 	}
 	withheld := &accessdomain.ToldRow{Handle: "ceo", Turn: got.pending.Turn, Digest: after.Digest(),
 		Snapshot: toldWithheld, Latest: true}
-	same := decideTold(after, accessdomain.Recent{Baseline: withheld, Complete: true}, "ceo",
+	same := decideTold(after, nil, accessdomain.Recent{Baseline: withheld, Complete: true}, "ceo",
 		uuid.NewString(), tiny)
 	if same.changes != "" || same.pending != nil {
 		t.Errorf("the same access after a withheld baseline tells %q and writes %+v", same.changes, same.pending)
 	}
-	moved := decideTold(before, accessdomain.Recent{Baseline: withheld, Complete: true}, "ceo",
+	moved := decideTold(before, nil, accessdomain.Recent{Baseline: withheld, Complete: true}, "ceo",
 		uuid.NewString(), accessdomain.SnapshotMaxBytes)
 	if moved.changes != "" || moved.pending == nil || !moved.pending.Baseline {
 		t.Errorf("other access after a withheld baseline tells %q and writes %+v, want a baseline",
@@ -311,7 +311,7 @@ func TestATurnNamesALevelAsItsVendorDoes(t *testing.T) {
 		if err != nil {
 			t.Fatalf("capabilityInputOf: %v", err)
 		}
-		return capability.YourAccess(capability.Take(in))
+		return capability.YourAccess(capability.Take(in), nil)
 	}
 	ledger, err := e.SeatAccessLedger()
 	if err != nil {

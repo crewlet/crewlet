@@ -133,16 +133,7 @@ func (r engineRuntime) Tools() []queries.ToolRow {
 	// delivery map read apart could each describe a different one.
 	snapshot := company.Tools.Snapshot()
 	entries := snapshot.Entries()
-	// THE REGISTRY'S OWN PREDICATE for where a tool delivers, never
-	// re-derived here: it is not "was this served by MCP" — a proven
-	// read-only MCP tool delivers nowhere, and Worklet's
-	// comment tool delivers although it is a builtin. A second derivation
-	// would show one answer on the screen and enforce another at the fence.
-	delivers := snapshot.Deliveries()
-	out := make([]queries.ToolRow, 0, len(entries))
-	for _, entry := range entries {
-		out = append(out, queries.CatalogueRow(entry, delivers[entry.Name()]))
-	}
+	out := catalogueRows(make([]queries.ToolRow, 0, len(entries)), snapshot, company.RunToolNames(), entries)
 	// AND WHAT THE FLEET LISTS that no registry here holds: a per-agent
 	// server's tools, whose children run on the nodes holding its seats
 	// and on no other. From the engine's watched copy and the schemas it
@@ -153,6 +144,26 @@ func (r engineRuntime) Tools() []queries.ToolRow {
 		out = append(out, queries.ListedRows(out, live, r.engine.HeldMCPToolDefinitions())...)
 	}
 	return out
+}
+
+// catalogueRows appends entries, read off snapshot, to rows as the catalogue
+// carries them, each described as a seat's executor run reads it: among
+// snapshot's tools and run, the tools the epoch hands the run beside them
+// ([engine.Company.RunToolNames], [queries.CatalogueRow]), since the run is
+// where a seat does its work.
+//
+// THE REGISTRY'S OWN PREDICATE for where a tool delivers, never re-derived
+// here: it is not "was this served by MCP" — a proven read-only MCP tool
+// delivers nowhere, and Worklet's comment tool delivers although it is a
+// builtin. A second derivation would show one answer on the screen and enforce
+// another at the fence.
+func catalogueRows(rows []queries.ToolRow, snapshot tools.Snapshot, run []string,
+	entries []tools.Entry) []queries.ToolRow {
+	delivers, offered := snapshot.Deliveries(), append(snapshot.Names(), run...)
+	for _, entry := range entries {
+		rows = append(rows, queries.CatalogueRow(entry, delivers[entry.Name()], offered))
+	}
+	return rows
 }
 
 // Listings is the engine's watched copy of the fleet's MCP listings.
@@ -368,25 +379,25 @@ func (r engineRuntime) Builtins() queries.BuiltinOffer {
 	if company == nil || company.Tools == nil {
 		return queries.BuiltinOffer{}
 	}
-	return builtinOffer(company.Tools.Snapshot(), r.engine.FleetTime())
+	return builtinOffer(company.Tools.Snapshot(), company.RunToolNames(), r.engine.FleetTime())
 }
 
-// builtinOffer is snapshot's built-ins as catalogue rows, and the engine's one
+// builtinOffer is snapshot's built-ins as catalogue rows, each read as a run
+// offered run beside them reads it ([catalogueRows]), and the engine's one
 // decision of what each agent seat is not offered.
 //
 // THE REGISTRY'S BUILT-INS, not every tool the engine could offer: a company on
 // Jira holds no Worklet tool, and listing one would claim what agents are never
 // offered. THE WITHHOLDING IS engine.WithheldBuiltins, which every turn's surfaces are
 // cut by, against the same snapshot the rows were read off.
-func builtinOffer(snapshot tools.Snapshot, fleet fleettime.Clock) queries.BuiltinOffer {
-	delivers := snapshot.Deliveries()
-	var rows []queries.ToolRow
+func builtinOffer(snapshot tools.Snapshot, run []string, fleet fleettime.Clock) queries.BuiltinOffer {
+	var builtins []tools.Entry
 	for _, entry := range snapshot.Entries() {
 		if entry.Origin == tools.OriginBuiltin {
-			rows = append(rows, queries.CatalogueRow(entry, delivers[entry.Name()]))
+			builtins = append(builtins, entry)
 		}
 	}
-	return queries.BuiltinOffer{Rows: rows,
+	return queries.BuiltinOffer{Rows: catalogueRows(nil, snapshot, run, builtins),
 		Withheld: func(ctx context.Context, o *org.Organization, seat *org.Role) []string {
 			return engine.WithheldBuiltins(ctx, o, seat, snapshot, fleet)
 		}}

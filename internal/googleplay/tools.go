@@ -144,7 +144,8 @@ func toolDefs(ops []growth.Operation) []growth.Tool {
 			})},
 		{Name: toolHaltRelease, Class: growth.ClassOperate, Operations: []string{"androidpublisher.edits.tracks.patch"},
 			Description: "Halt an app's staged rollout on a track, which stops serving it to more users: made at " +
-				"once and recorded. Resuming it is google_play_release, asked first.",
+				"once and recorded. Resuming it is a public-class release, held for an administrator's approval.",
+			Then: toolRelease,
 			Parameters: toolschema.Object(map[string]any{
 				"app":   appArg(),
 				"track": map[string]any{"type": "string", "description": "The track, such as production or beta."},

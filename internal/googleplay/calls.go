@@ -112,7 +112,7 @@ func (p *Product) genericRequest(call growth.Call, args map[string]any) (googleg
 	}
 	id, _ := args["operation"].(string)
 	if !slices.Contains(tool.Operations, id) {
-		return googlegrowth.Request{}, p.Catalog().Outside(call.Tool, id, p.Level(call.Handle))
+		return googlegrowth.Request{}, p.Catalog().Outside(call.Tool, id, p.Level(call.Handle), call.Offered)
 	}
 	op, _ := p.Catalog().Operation(id)
 	return newRequest(op, stringArgs(args["path"]), stringArgs(args["query"]), objectArg(args["body"]))

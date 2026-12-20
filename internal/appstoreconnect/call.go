@@ -45,8 +45,11 @@ type made struct {
 	// call and every read the engine makes for it.
 	team *team
 	key  agentKey
-	// level is the calling seat's level, which a refusal names the way up from.
-	level growth.Level
+	// level is the calling seat's level, which a refusal names the way up from,
+	// and offered the tools it is offered ([growth.Call.Offered]), which that
+	// refusal names a tool to ask with from.
+	level   growth.Level
+	offered []string
 }
 
 // toolClass is the class each generic tool calls with.
@@ -67,10 +70,11 @@ func invalid(format string, args ...any) error {
 	return growth.Refuse(growth.RefusedInvalid, fmt.Sprintf(format, args...)+" No call was made.")
 }
 
-// concrete makes args, a call of tool by handle, concrete: its operation in
-// the tool's class, its path and query held to their shapes, its app among the
-// seat's, its team and key, and the state its class needs.
-func (p *Product) concrete(ctx context.Context, handle, tool string, args map[string]any) (made, error) {
+// concrete makes call concrete: its operation in its tool's class, its path
+// and query held to their shapes, its app among the seat's, its team and key,
+// and the state its class needs.
+func (p *Product) concrete(ctx context.Context, call growth.Call) (made, error) {
+	handle, tool, args := call.Handle, call.Tool, call.Args
 	seat, err := p.seat(handle)
 	if err != nil {
 		return made{}, err
@@ -79,9 +83,10 @@ func (p *Product) concrete(ctx context.Context, handle, tool string, args map[st
 	id, _ := args["operation"].(string)
 	op, _ := Catalog().Operation(id)
 	if def, _ := Catalog().Tool(tool); !slices.Contains(def.Operations, id) {
-		return made{}, Catalog().Outside(tool, id, growth.LevelOf(seat.Level))
+		return made{}, Catalog().Outside(tool, id, growth.LevelOf(seat.Level), call.Offered)
 	}
-	m := made{op: op, class: class, query: url.Values{}, level: growth.LevelOf(seat.Level)}
+	m := made{op: op, class: class, query: url.Values{}, level: growth.LevelOf(seat.Level),
+		offered: call.Offered}
 	if m.path, err = fillPath(op.Path, args["path"]); err != nil {
 		return made{}, err
 	}
