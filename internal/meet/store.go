@@ -1,0 +1,299 @@
+package meet
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/named"
+)
+
+// Store is the meets' store, on the FLEET's coordination store (package doc,
+// "The whole company agrees on it now"). A store that cannot be read is an
+// error, never an empty answer: "no meet" refuses a message, and "could not
+// read" is a round to retry.
+type Store struct{ meets coord.Meets }
+
+// NewStore wraps the fleet's meet records.
+func NewStore(meets coord.Meets) *Store { return &Store{meets: meets} }
+
+// Create records a new meet, the record a [Meet.Call] made. An id already
+// recorded is a retried write of one call, so it writes nothing and is no
+// error: ids are minted per call.
+func (s *Store) Create(ctx context.Context, m Meet) error {
+	rec, err := toRecord(m)
+	if err != nil {
+		return err
+	}
+	if _, err := s.meets.CreateMeet(ctx, rec); err != nil {
+		return fmt.Errorf("meet: record meet %s: %w", m.ID, err)
+	}
+	return nil
+}
+
+// Get reads one meet, [ErrNoMeet] where there is none.
+func (s *Store) Get(ctx context.Context, id uuid.UUID) (Meet, error) {
+	rec, found, err := s.meets.Meet(ctx, id)
+	if err != nil {
+		return Meet{}, fmt.Errorf("meet: read meet %s: %w", id, err)
+	}
+	if !found {
+		return Meet{}, ErrNoMeet
+	}
+	return fromRecord(rec)
+}
+
+// Update writes apply's answer to the stored meet under a compare-and-swap,
+// asked again on a conflict, and returns what it wrote: apply is a
+// transition, and may be called more than once, each time with the meet as it
+// then stands. Its error ([ErrNoChange], [ErrClosed], ...) writes nothing and
+// is returned as it is; a meet not there is [ErrNoMeet].
+func (s *Store) Update(ctx context.Context, id uuid.UUID, apply func(Meet) (Meet, error)) (Meet, error) {
+	var refused error
+	rec, found, err := s.meets.UpdateMeet(ctx, id, func(stored coord.Meet) (coord.Meet, error) {
+		refused = nil
+		m, err := fromRecord(stored)
+		if err == nil {
+			m, err = apply(m)
+		}
+		if err != nil {
+			refused = err
+			return stored, err
+		}
+		m.ID = id
+		return toRecord(m)
+	})
+	switch {
+	case refused != nil && errors.Is(err, refused):
+		return Meet{}, refused
+	case err != nil:
+		return Meet{}, fmt.Errorf("meet: update meet %s: %w", id, err)
+	case !found:
+		return Meet{}, ErrNoMeet
+	}
+	return fromRecord(rec)
+}
+
+// OpenMeets returns every meet still open, by id.
+func (s *Store) OpenMeets(ctx context.Context) ([]Meet, error) {
+	recs, err := s.meets.OpenMeets(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("meet: list the open meets: %w", err)
+	}
+	return fromRecords(recs, func(Meet) bool { return true })
+}
+
+// AllMeets returns every meet the store still holds, open and closed, by id.
+func (s *Store) AllMeets(ctx context.Context) ([]Meet, error) {
+	recs, err := s.meets.AllMeets(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("meet: list the meets: %w", err)
+	}
+	return fromRecords(recs, func(Meet) bool { return true })
+}
+
+// OpenFor returns the open meets seat still takes part in (called or joined),
+// by id: what a hold on the seat marks it left in.
+func (s *Store) OpenFor(ctx context.Context, seat string) ([]Meet, error) {
+	recs, err := s.meets.OpenMeets(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("meet: list the open meets of %s: %w", seat, err)
+	}
+	return fromRecords(recs, func(m Meet) bool {
+		p, ok := m.Participant(seat)
+		return ok && p.State.in()
+	})
+}
+
+// Purge deletes the meets closed before cutoff, answering how many; an open
+// meet is never purged. The sweep passes now less [Retention].
+func (s *Store) Purge(ctx context.Context, cutoff time.Time) (int64, error) {
+	n, err := s.meets.PurgeMeets(ctx, cutoff)
+	if err != nil {
+		return n, fmt.Errorf("meet: purge the meets closed before %s: %w", cutoff.Format(time.RFC3339), err)
+	}
+	return n, nil
+}
+
+// Watch streams the meet as it changes: its state now, then the newest state
+// after each write, a state the reader has not taken yet replaced rather than
+// queued. A meet not there is [ErrNoMeet]. The channel closes when ctx ends,
+// the watch fails or the meet is purged; a closed channel says nothing about
+// the meet, and the reader reads it again with [Store.Get].
+func (s *Store) Watch(ctx context.Context, id uuid.UUID) (<-chan Meet, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	updates, err := s.meets.WatchMeet(ctx, id)
+	if err != nil {
+		cancel()
+		return nil, fmt.Errorf("meet: watch meet %s: %w", id, err)
+	}
+	first, ok := <-updates
+	if !ok {
+		cause := context.Cause(ctx)
+		if cause == nil {
+			cause = errors.New("the watch closed before its first state")
+		}
+		cancel()
+		return nil, fmt.Errorf("meet: watch meet %s: %w", id, cause)
+	}
+	if !first.Found {
+		cancel()
+		return nil, ErrNoMeet
+	}
+	m, err := fromRecord(first.Meet)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	out := make(chan Meet, 1)
+	out <- m
+	go func() {
+		defer cancel()
+		defer close(out)
+		for u := range updates {
+			if !u.Found {
+				return
+			}
+			m, err := fromRecord(u.Meet)
+			if err != nil {
+				continue // passed over: the reader keeps what it last had
+			}
+			select { // the newest state wins: one not taken yet is replaced
+			case <-out:
+			default:
+			}
+			out <- m
+		}
+	}()
+	return out, nil
+}
+
+// toRecord is m as the fleet stores it.
+func toRecord(m Meet) (coord.Meet, error) {
+	item, err := rawOf(m.WorkItem)
+	if err != nil {
+		return coord.Meet{}, fmt.Errorf("meet: encode meet %s's work item: %w", m.ID, err)
+	}
+	by, err := rawOf(m.WorkingFor)
+	if err != nil {
+		return coord.Meet{}, fmt.Errorf("meet: encode whom meet %s works for: %w", m.ID, err)
+	}
+	rec := coord.Meet{ID: m.ID, Work: refRecord(m.Work), Summary: m.Summary, Conversation: m.Conversation,
+		WorkItem: item, Basis: string(m.Basis), WorkingFor: by,
+		Caller: coord.MeetCaller(m.Caller), Depth: m.Depth,
+		Seq: m.Seq, Budget: m.Budget, Used: m.Used,
+		ClosedBy: m.ClosedBy, CloseReason: string(m.CloseReason),
+		OpenedAt: m.OpenedAt, LastAt: m.LastAt, ClosedAt: m.ClosedAt}
+	if m.OutcomePosted != nil {
+		posted := refRecord(*m.OutcomePosted)
+		rec.OutcomePosted = &posted
+	}
+	for _, p := range m.Participants {
+		stored := coord.MeetParticipant{Seat: p.Seat, Needed: p.Needed, State: string(p.State), How: string(p.How),
+			Reason: string(p.Reason), LaunchID: p.LaunchID, TurnID: p.TurnID,
+			Since: p.Since, Spoke: p.Spoke, Asked: p.Asked, At: p.At}
+		if p.ClaimedBy != nil {
+			claim := coord.MeetClaim(*p.ClaimedBy)
+			stored.ClaimedBy = &claim
+		}
+		if p.Waiting != nil {
+			waiting := coord.MeetWaiting(*p.Waiting)
+			stored.Waiting = &waiting
+		}
+		rec.Participants = append(rec.Participants, stored)
+	}
+	for _, c := range m.Confirmations {
+		rec.Confirmations = append(rec.Confirmations, coord.MeetConfirmation{Seat: c.Seat, Verdict: string(c.Verdict),
+			At: c.At})
+	}
+	return rec, nil
+}
+
+// refRecord is r as the fleet's record holds it, and refOf the reverse: the
+// record holds a kind as its code, which coord, below internal/named, cannot
+// type.
+func refRecord(r Ref) coord.MeetRef { return coord.MeetRef{Kind: string(r.Kind), ID: r.ID} }
+
+func refOf(r coord.MeetRef) Ref { return Ref{Kind: named.Kind(r.Kind), ID: r.ID} }
+
+// fromRecord is the meet the fleet stores. Its codes are read as written, a
+// newer build's included; only JSON that does not decode is refused.
+func fromRecord(rec coord.Meet) (Meet, error) {
+	m := Meet{ID: rec.ID, Work: refOf(rec.Work), Summary: rec.Summary, Conversation: rec.Conversation,
+		Basis: types.WorkItemBasis(rec.Basis), Caller: Caller(rec.Caller), Depth: rec.Depth,
+		Seq: rec.Seq, Budget: rec.Budget, Used: rec.Used,
+		ClosedBy: rec.ClosedBy, CloseReason: CloseReason(rec.CloseReason),
+		OpenedAt: rec.OpenedAt, LastAt: rec.LastAt, ClosedAt: rec.ClosedAt}
+	if err := decodeRaw(rec.WorkItem, &m.WorkItem); err != nil {
+		return Meet{}, fmt.Errorf("meet: meet %s holds a work item this build cannot read: %w", rec.ID, err)
+	}
+	if err := decodeRaw(rec.WorkingFor, &m.WorkingFor); err != nil {
+		return Meet{}, fmt.Errorf("meet: meet %s holds whom it works for as this build cannot read it: %w",
+			rec.ID, err)
+	}
+	if rec.OutcomePosted != nil {
+		posted := refOf(*rec.OutcomePosted)
+		m.OutcomePosted = &posted
+	}
+	for _, p := range rec.Participants {
+		read := Participant{Seat: p.Seat, Needed: p.Needed, State: State(p.State), How: How(p.How),
+			Reason: Reason(p.Reason), LaunchID: p.LaunchID, TurnID: p.TurnID,
+			Since: p.Since, Spoke: p.Spoke, Asked: p.Asked, At: p.At}
+		if p.ClaimedBy != nil {
+			claim := Claim(*p.ClaimedBy)
+			read.ClaimedBy = &claim
+		}
+		if p.Waiting != nil {
+			waiting := Waiting(*p.Waiting)
+			read.Waiting = &waiting
+		}
+		m.Participants = append(m.Participants, read)
+	}
+	for _, c := range rec.Confirmations {
+		m.Confirmations = append(m.Confirmations, Confirmation{Seat: c.Seat, Verdict: Verdict(c.Verdict), At: c.At})
+	}
+	return m, nil
+}
+
+// fromRecords is every record keep holds, read.
+func fromRecords(recs []coord.Meet, keep func(Meet) bool) ([]Meet, error) {
+	out := make([]Meet, 0, len(recs))
+	for _, rec := range recs {
+		m, err := fromRecord(rec)
+		if err != nil {
+			return nil, err
+		}
+		if keep(m) {
+			out = append(out, m)
+		}
+	}
+	return slices.Clip(out), nil
+}
+
+// rawOf is v as JSON, nil for a nil pointer.
+func rawOf[T any](v *T) (json.RawMessage, error) {
+	if v == nil {
+		return nil, nil
+	}
+	return json.Marshal(v)
+}
+
+// decodeRaw reads raw into *into, leaving it nil for none.
+func decodeRaw[T any](raw json.RawMessage, into **T) error {
+	if len(raw) == 0 {
+		return nil
+	}
+	v := new(T)
+	if err := json.Unmarshal(raw, v); err != nil {
+		return err
+	}
+	*into = v
+	return nil
+}
