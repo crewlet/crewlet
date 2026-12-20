@@ -1407,6 +1407,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		Harness: req.Spec.Harness, SessionID: handle.SessionID,
 		FreshSessionID: handle.FreshSessionID,
 		MemoryLaunch:   handle.MemoryLaunch, MemoryAuthors: req.MemoryAuthors,
+		HomeLeft:    handle.HomeLeft,
 		PauseTTLSec: req.Spec.PauseTTLSec,
 		// AND WHAT THE JOB WAS HANDED, sealed, for its session's scrub —
 		// with what the jobs before it handed this box, where it continues

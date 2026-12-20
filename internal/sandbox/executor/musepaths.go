@@ -85,3 +85,7 @@ func (p Paths) MusePluginOff() string { return p.WorkDir() + "/muse-plugin-off" 
 // MuseNoteHelper is the note helper's build for the box (internal/notehelper),
 // written at each launch of a run wired to its notes or skills.
 func (p Paths) MuseNoteHelper() string { return p.WorkDir() + "/muse-notehelper" }
+
+// MuseWiringError is where a run's script keeps what wiring Muse Code's
+// plugin said on its error stream ([museWiring]).
+func (p Paths) MuseWiringError() string { return p.WorkDir() + "/muse-wiring-error" }

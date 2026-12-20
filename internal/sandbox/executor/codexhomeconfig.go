@@ -107,5 +107,5 @@ func (Codex) homeRestore(p Paths) string { return codexRestoreHome(p) }
 // script printed dropped ([checkoutHome.dropSkipped]).
 func codexRestoreHome(paths Paths) string {
 	h := Codex{}.checkoutHome(paths)
-	return everyStep(putBackHome(paths.CodexLiveConfig(), paths.CodexHomeConfig()), h.restore(), h.dropSkipped())
+	return everyStep(putBackHome(paths.CodexLiveConfig(), paths.CodexHomeConfig(), sandbox.HomeLeftSettings), h.restore(), h.dropSkipped())
 }

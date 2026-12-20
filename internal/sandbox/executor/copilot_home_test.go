@@ -3,6 +3,7 @@ package executor_test
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -218,7 +219,7 @@ func TestAKilledCopilotRunsFilesLeaveTheHomeAtTheNextStart(t *testing.T) {
 	plantFile(t, p.CopilotSettings(), `{"experimental":true}`)
 	plantFile(t, p.CopilotHeldInstructions()+".none", "")
 	plantFile(t, p.CopilotInstructions(), "SEAT")
-	if err := runner.ClearArtifacts(t.Context(), box); err != nil {
+	if _, err := runner.ClearArtifacts(t.Context(), box); err != nil {
 		t.Fatalf("the clear: %v", err)
 	}
 	if got, err := os.ReadFile(p.CopilotSettings()); err != nil || len(got) != 0 {
@@ -232,7 +233,8 @@ func TestAKilledCopilotRunsFilesLeaveTheHomeAtTheNextStart(t *testing.T) {
 }
 
 // A PUT-BACK THAT FAILS FAILS THE CLEAR, naming the file: the next run would
-// otherwise start on a home file still holding a killed run's settings.
+// otherwise start on a home file still holding a killed run's settings. Here
+// the settings' directory is one the box user cannot write.
 //
 // Mutation: run the clear's put-backs without checking their status.
 func TestAClearWhosePutBackFailsFailsNamingTheFile(t *testing.T) {
@@ -240,10 +242,15 @@ func TestAClearWhosePutBackFailsFailsNamingTheFile(t *testing.T) {
 	runner, box := realBox(t)
 	p := executor.PathsFor(box)
 	plantFile(t, p.CopilotHeldSettings(), `{"theme":"dark"}`)
-	if err := os.MkdirAll(p.CopilotSettings(), 0o700); err != nil {
+	dir := filepath.Dir(p.CopilotSettings())
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	err := runner.ClearArtifacts(t.Context(), box)
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	_, err := runner.ClearArtifacts(t.Context(), box)
 	if err == nil || !strings.Contains(err.Error(), p.CopilotSettings()) {
 		t.Fatalf("the clear = %v, want it to fail naming %s", err, p.CopilotSettings())
 	}

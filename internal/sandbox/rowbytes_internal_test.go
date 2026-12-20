@@ -841,6 +841,11 @@ func worstRow(t *testing.T) PendingRun {
 		roundRefusals[i] = RoundRefusal{Job: uuid.NewString(), Messages: math.MaxInt, Bytes: math.MaxInt,
 			MaxBytes: math.MaxInt}
 	}
+	// THE MEETS IT IS IN, as many as a run may be.
+	runMeets := make([]uuid.UUID, MaxRunMeets)
+	for i := range runMeets {
+		runMeets[i] = uuid.New()
+	}
 	// AND THE PEOPLE WHO HELD ITS BROWSER, as many as the round keeps, each
 	// ended, its holder's handle at a seat handle's width and its end the
 	// longest this build writes.
@@ -885,7 +890,7 @@ func worstRow(t *testing.T) PendingRun {
 		TurnCap: math.MaxInt, Brief: BriefKind(plain(32)), NotContinued: worstVerdict(),
 		Handover: SummaryHandover(plain(32)), FreshHandover: SummaryHandover(plain(32)),
 		BriefOmitted: omitted, FreshOmitted: omitted, BriefLateOmitted: lateOmitted, FreshLateOmitted: lateOmitted,
-		LeadMarks: marks, FreshSessionID: plain(128), MemoryLaunch: plain(64), SessionStart: SessionStart(plain(32)), FellBackRefused: true, BridgeConnected: true,
+		LeadMarks: marks, FreshSessionID: plain(128), MemoryLaunch: plain(64), HomeLeft: worstHomeLeft(), SessionStart: SessionStart(plain(32)), FellBackRefused: true, BridgeConnected: true,
 		Minted:      plain(128),
 		ResumeCarry: ResumeCarry(plain(32)), Iteration: math.MaxInt, Published: true, CollectFailures: math.MaxInt,
 		CollectFailingSince: worstAt, CollectFailingOn: worstWindow(),
@@ -1071,7 +1076,7 @@ func worstRow(t *testing.T) PendingRun {
 		ParkedInputTokens: math.MaxInt, ParkedOutputTokens: math.MaxInt,
 		ParkedCacheReadTokens: math.MaxInt, ParkedCacheWriteTokens: math.MaxInt, ParkedSpendGap: types.SpendUnknown,
 		AskedAt: worstAt, Answer: &answer, AnswerRefusal: refusal, DeclinedAnswers: handles(maxDeclinedAnswers),
-		HandBack: handBack, EndingReturnsRefusal: true, RoundRefusals: roundRefusals, BrowserHolds: browserHolds, Hold: hold,
+		HandBack: handBack, EndingReturnsRefusal: true, RoundRefusals: roundRefusals, BrowserHolds: browserHolds, Meets: runMeets, Hold: hold,
 		Ending: &RecordedEnding{ID: uuid.NewString(), At: worstAt, Reason: plain(64), Detail: markup(1 << 10),
 			ErrorKind: plain(32), Returned: true, Unused: true, Reclaim: true},
 		Stop: &RunStop{By: markup(128), ByKind: plain(32), OperatorID: plain(64), Reason: markup(4 * 500),
@@ -1313,6 +1318,11 @@ func TestTheWholeRowFitsItsBudget(t *testing.T) {
 	withoutHolds.BrowserHolds = nil
 	if holds := whole - encoded(t, withoutHolds); holds > browserHoldRowBytes {
 		t.Errorf("the round's browser holds weigh %d, past their figure %d", holds, browserHoldRowBytes)
+	}
+	withoutMeets := run
+	withoutMeets.Meets = nil
+	if meets := whole - encoded(t, withoutMeets); meets == 0 || meets > meetsRowBytes {
+		t.Errorf("the meets the run is in weigh %d, past their figure %d or none", meets, meetsRowBytes)
 	}
 	withoutHold := run
 	withoutHold.Hold = nil
@@ -1854,4 +1864,18 @@ func TestARunsMemoryFieldsFitTheirFigure(t *testing.T) {
 	if weight > memoryRowBytes {
 		t.Errorf("a run's memory fields weigh %d, past the %d moved out for them", weight, memoryRowBytes)
 	}
+}
+
+// worstHomeLeft is every pair an attach keeps, twice over, as it writes them
+// ([homeLeftOnce]): every kind for [HomeLeftHarnessesMax] runners, each name
+// at its bound.
+func worstHomeLeft() []HomeLeft {
+	var all []HomeLeft
+	for i := range HomeLeftHarnessesMax * 2 {
+		name := fmt.Sprintf("%0*d", HomeLeftHarnessMaxBytes, i)
+		for _, k := range HomeLeftKinds {
+			all = append(all, HomeLeft{Harness: name, What: k})
+		}
+	}
+	return homeLeftOnce(slices.Concat(all, all))
 }
