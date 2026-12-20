@@ -325,12 +325,12 @@ func TestAKimiRunAsksTheEngineOnlyWhereItHasARoute(t *testing.T) {
 				pinned = p.Value
 			}
 		}
-		least := (time.Duration(config.MaxHoldCheckSeconds)*time.Second + sandbox.HoldBeat).Milliseconds()
+		least := (time.Duration(config.MaxHoldCheckSeconds)*time.Second + 2*sandbox.HoldBeat).Milliseconds()
 		switch {
 		case hold == "" && pinned != "":
 			t.Errorf("a run that asks nothing pins the idle reclaim to %s", pinned)
 		case hold != "" && pinned != fmt.Sprint(least):
-			t.Errorf("a run that asks pins the idle reclaim to %q, want the longest check and its beat, %d", pinned, least)
+			t.Errorf("a run that asks pins the idle reclaim to %q, want the longest check and two beats, %d", pinned, least)
 		}
 	}
 	for _, req := range []sandbox.RunRequest{{Brief: "x", Hold: route}, {Brief: "x", FreshWiring: &sandbox.Wiring{Hold: fresh}},

@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -390,13 +389,14 @@ func (Kimi) Pins(_ context.Context, req sandbox.RunRequest, paths Paths) []Pinne
 	return append(pins, kimiModelPins(req)...)
 }
 
-// kimiIdleReclaim is how long Kimi leaves a session that is not busy (no turn,
-// no background task, no cron job) before it reclaims it, 30 minutes unless
-// KIMI_CODE_SESSION_IDLE_RECLAIM_MS says otherwise (2.7.2's bundle), pinned on
-// a run that asks: A HOLD NEVER OUTLASTS ITS SESSION. The longest a held run
-// goes without a turn is one check interval, at most [config.MaxHoldCheckSeconds],
-// whose note the box hears within a beat ([sandbox.HoldBeat]).
-const kimiIdleReclaim = config.MaxHoldCheckSeconds*time.Second + sandbox.HoldBeat
+// kimiIdleReclaim is how long Kimi leaves a session that is not busy before it
+// reclaims it, 30 minutes unless KIMI_CODE_SESSION_IDLE_RECLAIM_MS says
+// otherwise, pinned on a run that asks to [holdAnswered]: A HOLD NEVER
+// OUTLASTS ITS SESSION. 2.7.2's bundle (retained) counts a turn, a compaction,
+// a pending interaction, a cron job and A BACKGROUND TASK ALONE as busy
+// (read, not measured), so what a held run reports keeps its session by
+// itself: the pin is the bound behind that, should a release count less.
+const kimiIdleReclaim = holdAnswered
 
 // kimiHeld is whether the run asks the engine how it ends, under either of
 // its job's bridge tokens ([sandbox.RunRequest.FreshWiring]).
