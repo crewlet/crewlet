@@ -24,9 +24,14 @@
  * what the collision check reads. The page's scopes — the frame, a list, an
  * object, a peek, a chart, the builder — can all be live together (a list
  * with a peek open on an object with tabs), so a press is unique across all of
- * them. The LAYER scope is the one that is never live beside them: while a
- * dialog, a menu or the drawer holds the keyboard, every page key stands aside
- * (`lib/keys.ts`), so its Escape shares nothing with the peek's.
+ * them. Two are never live beside them ([layerScoped]), so their Escapes share
+ * nothing with the peek's, nor with each other's: the LAYER scope, since every
+ * page key stands aside while a dialog, a menu or the drawer holds the keyboard
+ * (`lib/keys.ts`), and the BROWSER scope, since a held browser's picture keeps
+ * the keyboard in a field of its own, where only a page key bound while typing
+ * hears a press, and claims every press one of those answers
+ * (`routes/live/browser/control/capture.ts`); it loses the keyboard to any
+ * layer that opens.
  *
  * # Rows the kit binds
  *
@@ -66,6 +71,7 @@ export type KeyScope =
   | "message"
   | "create"
   | "charter"
+  | "browser"
   | "search"
   | "layer";
 
@@ -85,6 +91,7 @@ export const KEY_SCOPES: readonly { scope: KeyScope; title: string }[] = [
   { scope: "message", title: "On a focused chat message" },
   { scope: "create", title: "Making a new artifact" },
   { scope: "charter", title: "Writing the company's principles" },
+  { scope: "browser", title: "Controlling a seat's browser" },
   { scope: "search", title: "In search" },
   {
     scope: "layer",
@@ -439,7 +446,8 @@ const PAGE: KeyRow[] = [
 /**
  * THE SEND KEY OF EVERY BOX A PERSON SAYS SOMETHING IN: a chat message, a
  * thread reply or a rewrite, a reply in the Inbox, a comment on a task, a page
- * or a change, a question to Ask Crewlet and an agent's brief. Enter sends and
+ * or a change, a question to Ask Crewlet, an agent's brief and the note a
+ * seat's browser is handed back with. Enter sends and
  * Shift+Enter is a new line, answered inside the field by the kit
  * (`useSendOnEnter`, which the kit's `Composer` is built on); the command key
  * with Enter sends too, for the habit, and a touch keyboard's Return is a new
@@ -682,6 +690,8 @@ export const SCOPES_APART: readonly (readonly [KeyScope, KeyScope])[] = [
   ["charter", "compose"],
   ["charter", "create"],
   ["charter", "peek"],
+  // A LAYER TAKES THE KEYBOARD from a held browser's picture as it opens.
+  ["browser", "layer"],
 ];
 
 /** Whether two scopes can be live on one screen. */
@@ -737,6 +747,24 @@ const SEARCH: KeyRow[] = [
   },
 ];
 
+/**
+ * THE ONE KEY A HELD BROWSER'S PICTURE KEEPS FOR THE DASHBOARD, read from the
+ * table by its capture (`routes/live/browser/control/capture.ts`) and by the
+ * panel that keeps it from what is round it ([matchesRow], [isRowKey]), and
+ * said in the held page's own words (`control/pageWords.ts`): a shorter press
+ * goes to the page, as every other key the picture claims does.
+ */
+const BROWSER: KeyRow[] = [
+  {
+    id: "browser.leave",
+    scope: "browser",
+    presses: [{ key: "escape" }],
+    does: "Hold Escape for 2 seconds to take your keys back from the page",
+    by: "dashboard",
+    whileTyping: true,
+  },
+];
+
 const LAYER: KeyRow[] = [
   {
     id: "layer.close",
@@ -758,18 +786,20 @@ export const KEYMAP: readonly KeyRow[] = [
   ...MESSAGE,
   ...CREATE,
   ...CHARTER,
+  ...BROWSER,
   ...SEARCH,
   ...LAYER,
 ];
 
 /**
- * Whether a row is live only while a layer holds the keyboard: its own
- * namespace, since every page key stands aside then (`lib/keys.ts`). The
- * palette's keys are in it too: they are answered inside its layer and
- * claimed there, so no page key ever hears them.
+ * Whether a row is live only while every page key stands aside: its own
+ * namespace. A layer's, which holds the keyboard (`lib/keys.ts`); the
+ * palette's, answered inside its layer; and a held browser's, whose picture
+ * keeps the keyboard in a field of its own and claims every press a key bound
+ * while typing answers, so no page key hears them.
  */
 export function layerScoped(scope: KeyScope): boolean {
-  return scope === "layer" || scope === "search";
+  return scope === "layer" || scope === "search" || scope === "browser";
 }
 
 const BY_ID = new Map(KEYMAP.map((row) => [row.id, row]));
@@ -796,6 +826,18 @@ export function matchesRow(id: string, e: KeyboardEvent): boolean {
       Boolean(p.mod) === mod &&
       Boolean(p.alt) === e.altKey &&
       (p.shift === undefined ? true : p.shift === e.shiftKey),
+  );
+}
+
+/**
+ * Whether e's key is one of this row's, whatever is held with it: for a key
+ * let go, whose modifiers may have changed since it went down, and for a
+ * press claimed with any modifiers, as a held browser's panel claims every
+ * Escape (`routes/live/browser/BrowserPanel.tsx`).
+ */
+export function isRowKey(id: string, e: KeyboardEvent): boolean {
+  return keyRow(id).presses.some(
+    (p) => !p.after && (p.key === e.key.toLowerCase() || sameLetterKey(p.key, e.code)),
   );
 }
 

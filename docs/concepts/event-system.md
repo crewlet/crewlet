@@ -755,14 +755,14 @@ agent_turn_browser_held    # a person's hold of this turn's browser, once it
                            # fast the person's input showed (latency, null
                            # where the node took no sample): key_to_paint,
                            # their screen's, from the first thing they did
-                           # of a batch, or their word where it waited on
-                           # one, to the first paint showing it, and box,
-                           # the box's claim, from its relay handing over
-                           # the newest batch a tag lists to the frame it
-                           # tags, two clocks never compared,
-                           # each {samples, p50_ms, p95_ms} by nearest rank
-                           # over its newest 1,024 samples, one a batch, or
-                           # null.
+                           # of a batch but move the pointer, or their word
+                           # where it waited on one, to the first paint
+                           # showing it, and box, the box's claim, from its
+                           # relay handing over the newest batch a tag lists
+                           # to the frame it tags, two clocks never
+                           # compared, each {samples, p50_ms, p95_ms} by
+                           # nearest rank over its newest 1,024 samples, one
+                           # a batch, or null.
                            # Published by the node holding the seat once the
                            # report came or one poll's hold after the end, at
                            # once where the run ended under it, under an id

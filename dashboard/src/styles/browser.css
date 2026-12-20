@@ -27,9 +27,15 @@
   gap: var(--spacing-2);
   min-width: 0;
 }
+/* The glyph and the name are one item of the row, so a name that wraps, as one
+   word no line holds does, keeps its glyph beside it. */
 .browser-panel-name {
+  display: flex;
   flex: 1 1 auto;
+  align-items: center;
+  gap: var(--spacing-2);
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 .browser-frame {
   width: 100%;

@@ -9667,9 +9667,9 @@ Takes one job's [browser](../concepts/code-sandbox.md#taking-control-of-a-seats-
 from its agent for the person asking, or renews their hold on it. The agent is
 held off the browser while the person holds it, and may wait for it back with
 `wait_for_browser`, a tool of its run's bridge, which answers once the hold
-ends, waiting at most four minutes a call. No dashboard screen offers it yet;
-the browser's state and its stream say whether the reader may take it
-(`may_control`).
+ends, waiting at most four minutes a call. The dashboard offers it [beside the
+browser's picture](dashboard-design.md#a-person-takes-a-seats-browser) where the
+browser's state and its stream say the reader may take it (`may_control`).
 
 **Who may.** `executors.browser.control` on the run's seat: its lead or
 `admin`, and only a person signed in through their own dashboard session. A
@@ -9811,8 +9811,9 @@ where that node's own end of it landed. It answers:
 A hand-back is recorded `executor_browser_controlled` `handed_back`, with its
 `result` and whether it left a note, wherever the coordination store holds the
 caller's hold so ended, once however often it is asked and whether or not the
-caller waits for the answer; the note is in no record but the hold's trace in
-the agent's turn. Where the hand-back ended the hold (`delivered`,
+caller waits for the answer; of Crewlet's records only the hold's trace in the
+agent's turn keeps the note, which the agent's session keeps too, as the agent
+is shown it. Where the hand-back ended the hold (`delivered`,
 `undelivered`, or `none` for either), the next `executor_browser` read of the
 job on the same node shows it ended, as
 [after a take](#put-executorsturn_idbrowsercontrol): the browser free, and
@@ -9826,8 +9827,9 @@ Plays a batch of the caller's input in the browser of one job whose hold they
 have: a point pressed or moved, the wheel, a key, text, the tab in view, back,
 forward or reload, a page's dialog or select answered, a field let in, a copy.
 The node holding the seat queues it for the job's box, which applies it in
-order under that hold and answers what it did. No dashboard screen offers it
-yet.
+order under that hold and answers what it did. The dashboard sends one batch
+after another as [a person acts in the browser's
+picture](dashboard-design.md#a-person-takes-a-seats-browser).
 
 **Who may.** As for [a renewal](#put-executorsturn_idbrowsercontrol):
 `executors.browser.control` on the run's seat, and only a person signed in
@@ -9846,11 +9848,11 @@ of the coordination store.
 `boot`, the 16 hex digits of the frames and the state its ids and points were
 read from; `latency`, optional, how fast the hold's earlier batches showed on
 the caller's screen, at most 16 `{"seq", "key_to_paint_ms"}`, each an earlier
-batch's of the hold, from the first thing the caller did of it, or their word
-where it waited on one, to the first paint showing it, of the frame whose
-`batch` lists it ([the stream](#get-executorsturn_idbrowserframes)) or, where
-the caller never painted that one, of the next it painted, 0 to 60,000, kept
-once a batch for
+batch's of the hold, from the first thing the caller did of it but move the
+pointer, or their word where it waited on one, to the first paint showing it, of
+the frame whose `batch` lists it
+([the stream](#get-executorsturn_idbrowserframes)) or, where the caller never
+painted that one, of the next it painted, 0 to 60,000, kept once a batch for
 [the hold's trace](../concepts/code-sandbox.md#what-is-recorded); and 1 to 64
 `events`, played in order, each `{"kind", …}` with its kind's members and no
 other:
