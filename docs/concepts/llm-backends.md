@@ -943,7 +943,12 @@ Copilot), and Kimi Code accepts a `.git` file only when its first line is
 `gitdir:`. It keeps project files above the call out of codex, OpenCode, Kimi
 Code, Qwen Code, Hermes and Copilot's instruction files. A `seed_files` entry may not claim the path.
 
-**Not every walk ends there, so each profile closes the rest itself.** Every
+**Not every walk ends there, so each profile closes the rest itself.** These
+profiles drive the engine host's own calls (the reviewer, wake triage and the
+other side passes, `llm_review` and `llm_triage`), never a seat's executor run:
+what a profile switches off below (a memory, a background workflow, a turn
+summary) is off for those judgement calls alone, and a seat's run keeps its
+harness's features in its box ([Code Sandbox](code-sandbox.md)). Every
 built-in profile was measured with the state directory inside a git checkout
 holding the project files that harness reads; none reached a request (each
 profile's comments in the shipped table record versions and measurement). A run
@@ -1204,7 +1209,7 @@ call — the reviewer by `submit_review` — follows
 the same ending with another run, opened by a corrective naming its tool, up to
 twice (see [Turn Engine](turn-engine.md#finishing-correctives)). The executor's run has
 instead the seat's system prompt, which tells it the run ends with that call.
-Its requests are uncapped unless the seat's `role.sandbox.max_turns`, else
+Its agents' steps are uncapped unless the seat's `role.sandbox.max_turns`, else
 `providers.sandbox.default_max_turns`, sets a turn cap, which its harness's own
 stop and the engine's count of its record both hold it to
 ([Each runner's cap](code-sandbox.md#each-runners-cap)).

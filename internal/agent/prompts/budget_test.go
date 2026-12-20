@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 // The measure is part of the contract: someone "simplifying" it to len(s)/4
@@ -36,10 +37,10 @@ func withinBudget(t *testing.T, name, prompt string, budget int) {
 // (referenceExecutor), measured with EVERY section a tool on it turns on
 // (escalation, every turn's for a lead on the default tracker, and the code
 // guidance, only a company hosting code's) and no tool catalogue, which the
-// harness delivers. Measured at ~1,490 with `## Your memory` at its longest
-// (~190, ADR-0211, ADR-0073: five keepers, an unkept harness, a vendor's, whom
-// its past spans), the work left running (~73, ADR-0213: chosen before the
-// turn ends) and both notes' room (MemoryNoteTokens, 285): ~2.4%.
+// harness delivers. Measured at ~1,502 with `## Your memory` at its longest
+// (~203, ADR-0211, ADR-0073: six keepers, an unkept harness and cell, a
+// vendor's, whom its past spans), the work left running (~73, ADR-0213: chosen
+// before the turn ends) and both notes' room (MemoryNoteTokens, 285): ~1.6%.
 //
 // IT BOUNDS THE PROSE, NOT THE ROSTER: the reference lead has one report. A
 // roster grows with the company, so rosterAllowanceTokens bounds it instead,
@@ -106,15 +107,31 @@ func referenceExecutor(t *testing.T) ExecutorInput {
 			escalationTool, "create_work_item", "submit_work",
 		}, slices.Concat(CodeHistoryTools(), CodeSearchTools(), CodeWriteTools(), CodeMergeTools())...),
 		// The longest "## Your memory": every harness that keeps a seat's
-		// memory named, a member that keeps none, and the two kinds of note
-		// at the most they may take together.
+		// memory named (MemoryKeepersRunes), a member that keeps none and a
+		// keeper's cell where it keeps none, and the two kinds of note at the
+		// most they may take together.
 		Memory: SeatMemory{
-			Keepers:   []string{"Antigravity CLI", "Claude Code", "Hermes Agent", "Muse Code", "Qwen Code"},
-			Unkept:    true,
-			Note:      strings.Repeat("note", MemoryNoteTokens/2),
-			Elsewhere: strings.Repeat("else", MemoryNoteTokens-MemoryNoteTokens/2),
+			Keepers:    []string{"Antigravity CLI", "Claude Code", "Grok Build", "Hermes Agent", "Muse Code", "Qwen Code"},
+			Unkept:     true,
+			UnkeptCell: true,
+			Note:       strings.Repeat("note", MemoryNoteTokens/2),
+			Elsewhere:  strings.Repeat("else", MemoryNoteTokens-MemoryNoteTokens/2),
 		},
 		AsksHold: true,
+	}
+}
+
+// THE REFERENCE'S KEEPERS FILL THEIR ROOM: internal/sandbox/executor holds
+// every runner that keeps memory to MemoryKeepersRunes, so the budget is
+// measured on names at least as long as any chain's.
+//
+// Mutation, red: drop a keeper from the reference, or raise the room alone.
+func TestTheBudgetReferencesKeepersFillTheirRoom(t *testing.T) {
+	t.Parallel()
+	keepers := referenceExecutor(t).Memory.Keepers
+	if got := utf8.RuneCountInString(harnesses(keepers)); got != MemoryKeepersRunes {
+		t.Errorf("the reference's keepers, %q, take %d runes listed, and their room is %d: name every "+
+			"keeper and set MemoryKeepersRunes to what they take", keepers, got, MemoryKeepersRunes)
 	}
 }
 
@@ -123,10 +140,10 @@ func referenceExecutor(t *testing.T) ExecutorInput {
 // IT IS MEASURED ON A LEAD OF 500, because the roster is the one section that
 // grows with the company rather than with the diff.
 //
-// Measured at ~3,066 (the prose of both prompts with every gated section, the
+// Measured at ~3,078 (the prose of both prompts with every gated section, the
 // ~1,000-token roster allowance, the `## Human colleagues` note this fixture
 // triggers, the notes' MemoryNoteTokens and ~30 for whom a seat's past
-// spans), ~0.7% under wholeTurnBudget: the next thing that wants room takes
+// spans), ~0.3% under wholeTurnBudget: the next thing that wants room takes
 // it out of the allowance, or raises the budget with its reason here. The
 // code sections are charged here, not to the allowance: they render only for
 // a seat of a company hosting code, while the allowance is every lead's.

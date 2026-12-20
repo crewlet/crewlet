@@ -11,7 +11,6 @@
   - `internal/sandbox/executor.TestTheSeatsMemoryIsRestoredAndATakeHandsBackWhatTheRunChanged`
   - `internal/sandbox/executor.TestWhatALaunchDeliversIntoTheMemoryIsNeverTheSeats`
   - `internal/sandbox/executor.TestARunsOwnWebToolMarksItsTake`
-  - `internal/sandbox/executor.TestTheSeatsClaudeMemoryIsOnAndItsBackgroundPassesOff`
   - `internal/sandbox/executor.TestEveryMemoryPinIsWhereItsLayerSays`
   - `internal/sandbox/executor.TestACheckoutsSettingsDoNotMoveWhatAClaudeLaunchPins`
   - `internal/sandbox/executor.TestABoxsHermesMemorySettingsStand`
@@ -40,6 +39,10 @@
   - `internal/engine.TestTheHarnessGateTellsBelowFromUnknown`
   - `internal/api/queries.TestADeliveredRefusalIsShownAfterItsRunIsGone`
   - `internal/executordomain.TestAnApplyOfNoFileRecordsWhatItLeftOut`
+  - `internal/sandbox/executor.TestEveryMemoryBackgroundNamesItsReader`
+  - `internal/sandbox/executor.TestEveryMemoryTheLaunchKeepsOffSaysWhy`
+  - `internal/sandbox/executor.TestEveryGrokLaunchKeepsMemoryOnAndCaptured`
+  - `internal/sandbox.TestAGapItsRunsOwnEndMakesIsExpected`
   - `internal/api/queries.TestASeatsHolderIsToldWhereAVendorKeepsItsHarnessMemory`
 - **Tag-status:** unreleased
 
@@ -54,9 +57,30 @@ taken at the end of each job: what the run changed against what its launch
 restored is applied onto the set entry by entry (`executorkeep.MergeOn`), so
 two turns' memories merge and a person's delete during a turn sticks. A store
 that rests on state the box does not carry stays off, and a background memory
-pass whose spend no run's stream counts stays off. Each switch is pinned at the
-layer that wins, one no checkout's own settings outrank, and each runner says
-whether its memory makes model calls of its own: none, off, or counted.
+pass stays on ([below](#amendment-a-background-memory-pass-stays-on-its-uncounted-spend-marked-cut)).
+A switch Crewlet turns on sits below the person's own settings: it is set only
+where no file below it the box holds (its home's, its image's, a managed file
+an organization puts there) turns it either way, and at a layer every setting
+above it outranks (Grok Build's GROK_MEMORY, its `--no-memory` and its
+`requirements.toml`), so a person who turned their harness's memory off keeps
+it off. An organization's binding off is the layer that outranks every other
+(Grok Build's `requirements.toml` pin), which Crewlet honours. An unsigned one
+in the home binds nothing: Grok deletes it (measured). The system-wide one
+binds by the guide Grok 2.0.15 bundles (read, not measured: a system-wide pin
+is untested on 2.0.15). A remote managed value that ranks below
+the person's own file is a default, outranked by Crewlet's as by theirs on
+their laptop: Grok Build's (`Managed: user`) ranks below `[memory_v2] enabled`
+in any config file (read from the priority order in the guide Grok 2.0.15
+bundles, not measured: that takes a team login). Crewlet neither carries nor
+fetches a remote snapshot. Grok Build's `GROK_CONFIG` overlay (`env_overlay`)
+merges above `config.toml` and below `requirements.toml` (read from the same
+guide's configuration page; the binary's list of layers is no precedence
+order, naming `env_overlay` after `user_config`). No overlay reaches a run:
+it strips `GROK_CONFIG` and `GROK_CONFIG_PATH`. Nor could one set memory
+either way: its allowlist holds no memory key.
+A switch Crewlet keeps off is pinned at the layer that wins, one no checkout's
+own settings outrank. Each runner says whether its memory makes model calls of
+its own: none, off, counted or uncounted.
 
 **It comes back unfenced, as the harness loads it: an exception to ADR-0040.**
 The harness reads its memory itself, before any tool answers, so no fence can
@@ -114,3 +138,22 @@ harness is built to keep, which is why a seat is given its harness at all.
 **Carrying the whole store as an opaque archive**, as a session is. Two turns
 of one seat run side by side, and the second archive would overwrite the
 first's memories, and a person's delete, whole.
+
+## Amendment: a background memory pass stays on, its uncounted spend marked cut
+
+A background pass (a capture after each turn, a consolidation, a review) is
+the harness's own memory working, and switching it off loses what the seat is
+given its harness for. So it stays on. Where the run's own record counts its
+requests, the row names that reader (`counted`, `CountedBy`); where nothing
+the run reads counts some of them, the row names the reader that marks the
+run's figure `cut` (`types.SpendWhyMemoryUncounted`) wherever they may have run
+(`uncounted`, `MarkedBy`), and the harness's docs say which calls the figure
+leaves out. The run is charged a lower bound that says it is one, and since
+that is the harness as documented, not a fault, it raises no `spend_unread`
+(`SpendGapWhy.Expected`), and never hides a gap that does. The count
+already works this way for what reaches the model outside the harness's
+stream: it does not bound it, and the run is told so rather than the feature
+taken away ([What the count holds against](../docs/concepts/code-sandbox.md#each-runners-cap)).
+A pass is off only where the harness cannot run it in a box; every store or
+pass a runner keeps off, one off from before this amendment included, says
+why on its row (`Off`).

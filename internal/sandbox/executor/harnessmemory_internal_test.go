@@ -5,13 +5,17 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/BurntSushi/toml"
+
 	"github.com/crewlet/crewlet/internal/agent/prompts"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -96,12 +100,9 @@ func TestEveryRegisteredRunnerDeclaresItsMemoryStore(t *testing.T) {
 		}
 		switch {
 		case !row.Background.Valid():
-			t.Errorf("%s's row says background calls %q, want none, off or counted", name, row.Background)
+			t.Errorf("%s's row says background calls %q, want none, off, counted or uncounted", name, row.Background)
 		case row.Background == backgroundOff && len(row.Pins) == 0:
 			t.Errorf("%s's background memory calls are off and its row pins no switch that turns them off", name)
-		case (row.Background == backgroundCounted) != (row.CountedBy != ""):
-			t.Errorf("%s's background memory calls are %s and its row names %q as their spend reader: counted "+
-				"calls name theirs, no other row any", name, row.Background, row.CountedBy)
 		}
 		for _, p := range row.Pins {
 			if p.Setting == "" || !p.Layer.Valid() || p.Above == "" {
@@ -224,13 +225,13 @@ func memoryScopePaths(paths Paths) []string {
 // [harnessMemory] pins is in what its runner's launch writes at that layer,
 // at the row's value: Claude Code's pinned `--settings` copy, Qwen Code's
 // system-tier settings, Codex's `-c` command line, Copilot's and Grok's
-// command lines and Hermes's managed overlay. A row's word for its layer is
-// thus the launch's, not a claim beside it.
+// command lines, Grok's settings file and Hermes's managed overlay. A row's
+// word for its layer is thus the launch's, not a claim beside it.
 //
 // Mutations, each red: drop `features.memories=false` from codexPosture; drop
-// `--enable-memory` from copilotScript; drop `--no-memory` from grokScript;
-// leave autoDreamEnabled out of Claude Code's pinned copy; pin a row's switch
-// at a layer its launch does not write.
+// `--enable-memory` from copilotScript; drop `--memory-flush` from grokScript
+// or memory_v2.enabled from grokConfig; leave autoDreamEnabled out of Claude
+// Code's pinned copy; pin a row's switch at a layer its launch does not write.
 func TestEveryMemoryPinIsWhereItsLayerSays(t *testing.T) {
 	t.Parallel()
 	paths := Paths{Home: "/home/crewlet"}
@@ -242,7 +243,8 @@ func TestEveryMemoryPinIsWhereItsLayerSays(t *testing.T) {
 		CodexName:    {layerCLIFlag: codexOverrides(codexPosture(req))},
 		CopilotName:  {layerCLIFlag: copilotFlags(t, copilotScript(req, Session{ID: "s"}, paths, "", sandbox.JobStopGrace))},
 		HermesName:   {layerManaged: flatSettings(t, hermesOverlayOf(t))},
-		GrokName:     {layerCLIFlag: grokFlags(t, grokScript(req, Session{ID: "s"}, paths, sandbox.JobStopGrace))},
+		GrokName: {layerCLIFlag: grokFlags(t, grokScript(req, Session{ID: "s"}, paths, sandbox.JobStopGrace)),
+			layerSettingsFile: flatSettings(t, grokSettingsOf(t))},
 	}
 	pins := 0
 	for name, row := range harnessMemory {
@@ -328,6 +330,151 @@ func grokFlags(t *testing.T, script string) map[string]string {
 		t.Fatal("a Grok run's script runs no grok command line")
 	}
 	return out
+}
+
+// backgroundReaderSaid is what is wrong with row's word for the readers of its
+// background calls' spend, or "": counted calls name the reader that counts
+// them and no marker; uncounted ones the reader that marks the figure cut, and
+// the counter of those that are counted where some are; none and off name
+// neither.
+func backgroundReaderSaid(row memoryStore) string {
+	var ok bool
+	switch row.Background {
+	case backgroundCounted:
+		ok = row.CountedBy != "" && row.MarkedBy == ""
+	case backgroundUncounted:
+		ok = row.MarkedBy != ""
+	default:
+		ok = row.CountedBy == "" && row.MarkedBy == ""
+	}
+	if !ok {
+		return fmt.Sprintf("its background calls are %s and it names %q as their counter and %q as their marker: "+
+			"counted calls name their counter and no marker, uncounted ones their marker (and a counter where "+
+			"some are counted), none and off neither", row.Background, row.CountedBy, row.MarkedBy)
+	}
+	return ""
+}
+
+// EVERY ROW NAMES THE READER THAT ANSWERS FOR ITS BACKGROUND CALLS' SPEND: a
+// counted row the reader that counts them, an uncounted row the reader that
+// marks the run's figure cut wherever they may have run, and a runner whose
+// row is uncounted can mark it (types.SpendWhyMemoryUncounted among its spend
+// gaps), so a call no stream counts is never charged unsaid. The rule is held
+// on each answer, then on every row.
+//
+// Mutations, each red: let a counted row name a marker, an uncounted row no
+// marker, or a none or off row either; drop Grok's MarkedBy; drop
+// SpendWhyMemoryUncounted from an uncounted runner's gaps.
+func TestEveryMemoryBackgroundNamesItsReader(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name string
+		row  memoryStore
+		ok   bool
+	}{
+		{"counted, its counter named", memoryStore{Background: backgroundCounted, CountedBy: "c"}, true},
+		{"counted, no counter", memoryStore{Background: backgroundCounted}, false},
+		{"counted, a marker beside", memoryStore{Background: backgroundCounted, CountedBy: "c", MarkedBy: "m"}, false},
+		{"uncounted, its marker named", memoryStore{Background: backgroundUncounted, MarkedBy: "m"}, true},
+		{"uncounted, some counted", memoryStore{Background: backgroundUncounted, CountedBy: "c", MarkedBy: "m"}, true},
+		{"uncounted, no marker", memoryStore{Background: backgroundUncounted, CountedBy: "c"}, false},
+		{"none, a marker", memoryStore{Background: backgroundNone, MarkedBy: "m"}, false},
+		{"off, a counter", memoryStore{Background: backgroundOff, CountedBy: "c"}, false},
+		{"none", memoryStore{Background: backgroundNone}, true},
+		{"off", memoryStore{Background: backgroundOff}, true},
+	} {
+		if said := backgroundReaderSaid(c.row); (said == "") != c.ok {
+			t.Errorf("%s: the rule says %q, want it to hold: %v", c.name, said, c.ok)
+		}
+		if !c.row.Background.Valid() {
+			t.Errorf("%s: %q is no answer Valid takes", c.name, c.row.Background)
+		}
+	}
+	for name, row := range harnessMemory {
+		if said := backgroundReaderSaid(row); said != "" {
+			t.Errorf("%s's memory row: %s", name, said)
+		}
+		if row.Background == backgroundUncounted &&
+			!slices.Contains(spendGapRows[name].Cases, types.SpendWhyMemoryUncounted) {
+			t.Errorf("%s's background memory calls are uncounted, and its spend read never marks a run %q",
+				name, types.SpendWhyMemoryUncounted)
+		}
+	}
+}
+
+// EVERY MEMORY THE LAUNCH KEEPS OFF SAYS WHY: a row whose store is off, whose
+// background calls are off, or one of whose pins keeps a pass off names what it
+// keeps off and why (Off), and no other row says it, so each switch ADR-0211's
+// amendment has yet to turn on is stated where its row is read.
+//
+// Mutation, red: empty a row's Off, or set one on a row keeping nothing off.
+func TestEveryMemoryTheLaunchKeepsOffSaysWhy(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name string
+		row  memoryStore
+		want bool
+	}{
+		{"off store, said", memoryStore{State: memoryOff, Off: "why"}, true},
+		{"off store, unsaid", memoryStore{State: memoryOff}, false},
+		{"off calls, unsaid", memoryStore{State: memoryOn, Background: backgroundOff}, false},
+		{"a pass pinned false, unsaid", memoryStore{State: memoryOn, Background: backgroundCounted,
+			Pins: []memoryPin{{Setting: "dream", Value: "false", Off: true}}}, false},
+		{"a pass pinned off, said", memoryStore{State: memoryOn, Pins: []memoryPin{{Setting: "nudge", Value: "0",
+			Off: true}}, Off: "why"}, true},
+		{"a store pinned on with a 0, unsaid", memoryStore{State: memoryOn,
+			Pins: []memoryPin{{Setting: "DISABLE", Value: "0"}}}, true},
+		{"nothing off, said", memoryStore{State: memoryOn, Background: backgroundUncounted,
+			Pins: []memoryPin{{Setting: "on", Value: "true"}}, Off: "why"}, false},
+		{"nothing off, unsaid", memoryStore{State: memoryOn, Background: backgroundNone}, true},
+	} {
+		if got := offSaid(c.row); got != c.want {
+			t.Errorf("%s: a row's Off read as said where due %v, want %v", c.name, got, c.want)
+		}
+	}
+	for name, row := range harnessMemory {
+		if !offSaid(row) {
+			t.Errorf("%s keeps %q off by its row (State %s, Background %s), and its Off says %q: say what it "+
+				"keeps off and why, exactly where something is", name, keptOff(row), row.State, row.Background, row.Off)
+		}
+	}
+}
+
+// keptOff is the pins of row that keep something off.
+func keptOff(row memoryStore) []string {
+	var off []string
+	for _, p := range row.Pins {
+		if p.Off {
+			off = append(off, p.Setting)
+		}
+	}
+	return off
+}
+
+// offSaid reports whether row's Off is set exactly where it keeps something
+// off.
+func offSaid(row memoryStore) bool {
+	due := row.State == memoryOff || row.Background == backgroundOff || len(keptOff(row)) > 0
+	return due == (row.Off != "")
+}
+
+// grokSettingsOf is a Grok run's settings file in a box whose own sets no
+// memory key, decoded.
+func grokSettingsOf(t *testing.T) map[string]any {
+	t.Helper()
+	own, err := grokConfig(nil, "n", "/rules", "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	merged, _, err := grokMergeConfig(nil, own)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := map[string]any{}
+	if _, err := toml.Decode(string(merged), &settings); err != nil {
+		t.Fatal(err)
+	}
+	return settings
 }
 
 // copilotFlags is each `--` flag of the copilot command line in a Copilot
@@ -439,6 +586,7 @@ func TestAChainsMemoryNoteNamesEachCarryingHarnessOnceInOrder(t *testing.T) {
 		"silent": {State: memoryOn},
 		"off":    {State: memoryOff, Told: "OFF would say this."},
 		"vendor": {State: memoryVendor, Told: "VENDOR keeps it elsewhere."},
+		"homed":  {State: memoryOn, Told: "HOMED keeps it.", HomeOff: func(m MemoryMember) bool { return m.Home == "/scratch" }},
 	}
 	for _, tc := range []struct {
 		chain []string
@@ -449,11 +597,74 @@ func TestAChainsMemoryNoteNamesEachCarryingHarnessOnceInOrder(t *testing.T) {
 		{[]string{"told", "told"}, "TOLD keeps it here."},
 		{[]string{"second", "silent", "told", "second"}, "SECOND keeps it there.\nTOLD keeps it here."},
 		{[]string{"off", "unknown"}, ""},
+		{[]string{"homed"}, "HOMED keeps it."},
+		{[]string{"homed@/scratch"}, ""},
 		{[]string{"vendor", "told"}, "TOLD keeps it here."},
 	} {
-		if got := memoryNotes(rows, tc.chain); got != tc.want {
+		if got := memoryNotes(rows, membersOf(tc.chain)); got != tc.want {
 			t.Errorf("chain %v: note %q, want %q", tc.chain, got, tc.want)
 		}
+	}
+}
+
+// membersOf is a chain's members, each `runner` or `runner@home`.
+func membersOf(chain []string) []MemoryMember {
+	members := make([]MemoryMember, len(chain))
+	for i, m := range chain {
+		runner, home, _ := strings.Cut(m, "@")
+		members[i] = MemoryMember{Runner: runner, Home: home}
+	}
+	return members
+}
+
+// GROK BUILD KEEPS NO MEMORY FOR A CELL WHOSE BOX HOMES LIE IN A TEMPORARY
+// DIRECTORY (measured: memory off under /tmp, /var/tmp and TMPDIR), so the
+// seat's prompt names it no keeper there, and names it in a container's home
+// or a direct cell's under the operator's home. Each side is also read
+// resolved on the engine host: a link to a temporary directory is one.
+//
+// Mutation, red: drop Grok's HomeOff, match /tmpfoo, drop /var/tmp, pass over
+// the runs' TMPDIR, or read either side as written alone.
+func TestGrokKeepsNoMemoryInACellWhoseHomesAreTemporary(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		home, tmpdir string
+		kept         bool
+	}{
+		{sandbox.DefaultHome, "", true},
+		{"/home/op/.crewlet/sandboxes/boxes", "", true},
+		{"/tmpfoo/boxes", "", true},
+		{"", "", true},
+		{"/tmp", "", false},
+		{"/tmp/crewlet/boxes", "", false},
+		{"/var/tmp/boxes", "", false},
+		{"/home/op/boxes", "/home/op", false},
+		{"/home/op/boxes", "/home/op/boxes/b/.tmp", true},
+	} {
+		keepers, _, _ := MemoryKeepers([]MemoryMember{{Runner: GrokName, Home: c.home, TempDir: c.tmpdir}})
+		if got := slices.Contains(keepers, "Grok Build"); got != c.kept {
+			t.Errorf("a cell whose homes lie at %q, TMPDIR %q: Grok Build named a keeper %v, want %v", c.home,
+				c.tmpdir, got, c.kept)
+		}
+	}
+	dir := t.TempDir()
+	target, link := filepath.Join(dir, "target"), filepath.Join(dir, "link")
+	if err := os.Mkdir(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ home, tmpdir string }{
+		{link + "/boxes", target},
+		{target + "/boxes", link},
+	} {
+		if !grokTempCellIn(c.home, c.tmpdir, nil) {
+			t.Errorf("homes at %s, TMPDIR %s: not read as temporary, the link resolved", c.home, c.tmpdir)
+		}
+	}
+	if grokTempCellIn(target+"x/boxes", link, nil) {
+		t.Errorf("homes beside a resolved TMPDIR read as under it")
 	}
 }
 
@@ -469,22 +680,28 @@ func TestAChainsMemoryKeepersNameEachCarryingHarnessOnceAndSayWhereNone(t *testi
 		"off":    {State: memoryOff},
 		"vendor": {State: memoryVendor, Told: "VENDOR keeps it elsewhere."},
 		"none":   {State: memoryNone},
+		"homed":  {State: memoryOn, Name: "Homed", HomeOff: func(m MemoryMember) bool { return m.Home == "/scratch" }},
 	}
 	for _, tc := range []struct {
-		chain   []string
-		keepers []string
-		unkept  bool
+		chain          []string
+		keepers        []string
+		unkept, inCell bool
 	}{
-		{[]string{"a"}, []string{"A Code"}, false},
-		{[]string{"a", "b", "a"}, []string{"A Code", "B Agent"}, false},
-		{[]string{"b", "off", "a"}, []string{"B Agent", "A Code"}, true},
-		{[]string{"none"}, nil, true},
-		{[]string{"a", "vendor"}, []string{"A Code"}, true},
-		{[]string{"unknown", "a"}, []string{"A Code"}, true},
+		{[]string{"a"}, []string{"A Code"}, false, false},
+		{[]string{"a", "b", "a"}, []string{"A Code", "B Agent"}, false, false},
+		{[]string{"b", "off", "a"}, []string{"B Agent", "A Code"}, true, false},
+		{[]string{"none"}, nil, true, false},
+		{[]string{"a", "vendor"}, []string{"A Code"}, true, false},
+		{[]string{"unknown", "a"}, []string{"A Code"}, true, false},
+		{[]string{"homed@/home/user", "a"}, []string{"Homed", "A Code"}, false, false},
+		{[]string{"homed@/scratch", "a"}, []string{"A Code"}, true, false},
+		{[]string{"homed@/scratch", "homed@/home/user"}, []string{"Homed"}, false, true},
+		{[]string{"homed@/home/user", "off", "homed@/scratch"}, []string{"Homed"}, true, true},
 	} {
-		keepers, unkept := memoryKeepers(rows, tc.chain)
-		if !slices.Equal(keepers, tc.keepers) || unkept != tc.unkept {
-			t.Errorf("chain %v: keepers %q, unkept %v; want %q, %v", tc.chain, keepers, unkept, tc.keepers, tc.unkept)
+		keepers, unkept, inCell := memoryKeepers(rows, membersOf(tc.chain))
+		if !slices.Equal(keepers, tc.keepers) || unkept != tc.unkept || inCell != tc.inCell {
+			t.Errorf("chain %v: keepers %q, unkept %v, in a cell %v; want %q, %v, %v", tc.chain, keepers, unkept,
+				inCell, tc.keepers, tc.unkept, tc.inCell)
 		}
 	}
 }
@@ -613,13 +830,39 @@ func TestACopilotEntryOnItsOwnProviderIsToldOfNoMemory(t *testing.T) {
 // be offered and where, whose account that is, who reads it and wrote its recall.
 func TestEveryRunnersMemoryNoteFitsThePromptsRoomTogether(t *testing.T) {
 	t.Parallel()
-	all := memoryNotes(harnessMemory, Names()) + "\n" + memoryElsewhere(harnessMemory, Names())
+	all := memoryNotes(harnessMemory, membersOf(Names())) + "\n" + memoryElsewhere(harnessMemory, Names())
 	if !prompts.MemoryNoteFits(all) {
 		t.Errorf("the runners' memory notes together are ~%d code points, past the %d tokens the "+
 			"executor prompt's budget charges for them (prompts.MemoryNoteTokens): shorten a note, "+
 			"or raise the room with its reason", len([]rune(all)), prompts.MemoryNoteTokens)
 	}
 	t.Logf("the runners' memory notes together: ~%d tokens (room %d)", len([]rune(all))/4, prompts.MemoryNoteTokens)
+}
+
+// EVERY RUNNER THAT KEEPS MEMORY FITS THE ROOM THE PROMPT'S BUDGET CHARGES ITS
+// NAME ([prompts.MemoryKeepersRunes]): a chain may name every keeper, so a
+// runner turned on later fails here rather than past the executor prompt's
+// budget, which is measured with the reference's keepers and no more. The
+// roll is memoryKeepers' own, held to name every memoryOn row.
+//
+// Mutation, red: add a memoryOn row the reference does not name.
+func TestEveryRunnerThatKeepsMemoryFitsThePromptsRoom(t *testing.T) {
+	t.Parallel()
+	keepers, _, _ := memoryKeepers(harnessMemory, membersOf(Names()))
+	var on int
+	for _, row := range harnessMemory {
+		if row.State == memoryOn {
+			on++
+		}
+	}
+	if len(keepers) != on {
+		t.Fatalf("the chain of every runner names %d keepers %q, but %d rows keep memory", len(keepers), keepers, on)
+	}
+	if !prompts.MemoryKeepersFit(keepers) {
+		t.Errorf("the runners that keep memory, %q, are past the %d runes the executor prompt's budget "+
+			"charges for their names (prompts.MemoryKeepersRunes): name the new keeper in the budget's "+
+			"reference and re-measure it", keepers, prompts.MemoryKeepersRunes)
+	}
 }
 
 // AGY CARRIES THE RULES AND SKILLS IT WRITES FOR ITSELF, AND NOTHING ELSE IT
@@ -760,6 +1003,27 @@ func TestACarriedPathIsExemptOnlyItself(t *testing.T) {
 	} {
 		if got := row.neverCarried(rel); got != never {
 			t.Errorf("%s is never carried: %v, want %v", rel, got, never)
+		}
+	}
+}
+
+// A GROK OBSERVATION IS A FILE ITS HARNESS NEVER LOADS, in either scope and
+// whatever the workspace's key, and a topic is one it loads, so a full set
+// gives an observation's room to a topic ([memoryStore.Unloaded]).
+//
+// Mutation, red: drop either Unloaded path, or match its pattern as text.
+func TestGrokObservationsAreFilesItNeverLoads(t *testing.T) {
+	t.Parallel()
+	row, p := harnessMemory[GrokName], Paths{Home: "/home/user"}
+	for rel, unloaded := range map[string]bool{
+		"global/observations/_inbox/s__t1.md":                true,
+		"workspaces/user-0a1b2c3d/observations/_inbox/s.md":  true,
+		"workspaces/user-0a1b2c3d/topics/deploys.md":         false,
+		"global/topics/release-owner.md":                     false,
+		"workspaces/user-0a1b2c3d/observationsx/_inbox/s.md": false,
+	} {
+		if got := row.unloaded(p, rel); got != unloaded {
+			t.Errorf("Grok's %s is read as unloaded %v, want %v", rel, got, unloaded)
 		}
 	}
 }
