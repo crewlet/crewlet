@@ -3,6 +3,8 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -144,6 +146,49 @@ func TestAStorePastTheRebuildRoomIsRefusedAtOnce(t *testing.T) {
 			t.Errorf("the refusal is the loss %q, want %q", loss, executorkeep.LossTooLarge)
 		}
 	})
+}
+
+// A STORE PAST THE ROOM IS TOLD WHAT IT IS PAST: the disk, the address space
+// or both, each with what it asked and what the room is, so an operator reads
+// which of the node's rooms to look at.
+//
+// Mutation: name the disk alone, as a refusal past the address space once
+// did, and the address-space case goes red.
+func TestAStorePastTheRebuildRoomIsToldWhatItIsPast(t *testing.T) {
+	t.Parallel()
+	const n = 1 << 20
+	disk, space := executorkeep.StoreRebuildBytes(n), executorkeep.StoreRebuildAddressBytes(n)
+	diskPast := fmt.Sprintf("%d bytes of disk asked, the room is %d", disk, disk-1)
+	spacePast := fmt.Sprintf("%d bytes of address space asked, the room is %d", space, space-1)
+	for name, c := range map[string]struct {
+		disk, space int64
+		want, not   []string
+	}{
+		"disk":          {disk - 1, space, []string{diskPast}, []string{"address space"}},
+		"address space": {disk, space - 1, []string{spacePast}, []string{"of disk"}},
+		"both":          {disk - 1, space - 1, []string{diskPast, spacePast}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			release, err := newRebuildRoomOf(c.disk, c.space).reserve(t.Context(), n)
+			if err == nil {
+				release()
+			}
+			if !errors.Is(err, errRebuildPastRoom) {
+				t.Fatalf("a store past the room came to %v, want refused as past it", err)
+			}
+			for _, w := range c.want {
+				if !strings.Contains(err.Error(), w) {
+					t.Errorf("the refusal %q does not say %q", err, w)
+				}
+			}
+			for _, w := range c.not {
+				if strings.Contains(err.Error(), w) {
+					t.Errorf("the refusal %q names %q, which the store is not past", err, w)
+				}
+			}
+		})
+	}
 }
 
 // A CANCELLED WAIT HOLDS NOTHING: a store waiting for room whose take ends is

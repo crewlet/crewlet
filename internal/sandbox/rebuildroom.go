@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -33,15 +34,36 @@ var errRebuildRoomHeld = errors.New("sandbox: this node's rebuild room stayed he
 // spool room only from its own hold, which refuses rather than waits
 // ([spoolHold.takeLocked]); so no holder of either waits for the other.
 type rebuildRoom struct {
-	mu          sync.Mutex
-	free, space int64
+	// disk and address are the whole room, free and space what is free of it.
+	disk, address int64
+	mu            sync.Mutex
+	free, space   int64
 	// freed is closed, and replaced, whenever room is given back.
 	freed chan struct{}
 }
 
-// newRebuildRoom is an empty room.
+// newRebuildRoom is an empty room of [rebuildRoomBytes] and
+// [rebuildRoomAddressBytes].
 func newRebuildRoom() *rebuildRoom {
-	return &rebuildRoom{free: rebuildRoomBytes, space: rebuildRoomAddressBytes, freed: make(chan struct{})}
+	return newRebuildRoomOf(rebuildRoomBytes, rebuildRoomAddressBytes)
+}
+
+// newRebuildRoomOf is an empty room of disk and address bytes.
+func newRebuildRoomOf(disk, address int64) *rebuildRoom {
+	return &rebuildRoom{disk: disk, address: address, free: disk, space: address, freed: make(chan struct{})}
+}
+
+// pastRoom says what of the whole room a rebuild needing disk and space is
+// past, each need beside its room, or "" for a need the room holds.
+func (r *rebuildRoom) pastRoom(disk, space int64) string {
+	var past []string
+	if disk > r.disk {
+		past = append(past, fmt.Sprintf("%d bytes of disk asked, the room is %d", disk, r.disk))
+	}
+	if space > r.address {
+		past = append(past, fmt.Sprintf("%d bytes of address space asked, the room is %d", space, r.address))
+	}
+	return strings.Join(past, "; ")
 }
 
 // reserve takes the room a store and its log of n bytes rebuild in, waiting
@@ -50,9 +72,8 @@ func newRebuildRoom() *rebuildRoom {
 // whole room is refused at once.
 func (r *rebuildRoom) reserve(ctx context.Context, n int64) (release func(), err error) {
 	disk, space := executorkeep.StoreRebuildBytes(n), executorkeep.StoreRebuildAddressBytes(n)
-	if disk > rebuildRoomBytes || space > rebuildRoomAddressBytes {
-		return nil, fmt.Errorf("%w (%d bytes of disk asked, the room is %d)", errRebuildPastRoom, disk,
-			rebuildRoomBytes)
+	if past := r.pastRoom(disk, space); past != "" {
+		return nil, fmt.Errorf("%w (%s)", errRebuildPastRoom, past)
 	}
 	began := time.Now()
 	wait, cancel := context.WithTimeout(ctx, spoolRoomWait)
@@ -75,7 +96,7 @@ func (r *rebuildRoom) reserve(ctx context.Context, n int64) (release func(), err
 					"rebuild: %w", err)
 			}
 			return nil, fmt.Errorf("%w (%d bytes of disk, %d of address space) for %s, so the session store, "+
-				"%d bytes, was not kept", errRebuildRoomHeld, rebuildRoomBytes, rebuildRoomAddressBytes,
+				"%d bytes, was not kept", errRebuildRoomHeld, r.disk, r.address,
 				time.Since(began).Round(time.Second), n)
 		}
 	}
