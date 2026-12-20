@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"testing"
@@ -146,5 +147,35 @@ func TestAMeetClaimIsRefusedOnASeatThisNodeDoesNotHold(t *testing.T) {
 	}
 	if got := rig.coordinator.SeatCount("swe"); got.Reserved != 0 {
 		t.Fatalf("count = %+v, want nothing reserved", got)
+	}
+}
+
+// A MEET'S STARTED TURN ENDS WITH THE COORDINATOR, WHICH WAITS FOR IT: the
+// turn runs off the control topic that started it, under the coordinator's own
+// lifetime, so a stop ends it and returns only once it has; a coordinator
+// stopping takes no start.
+//
+// Mutation: run it without counting it in flight, and the stop returns first;
+// on a context the stop does not end, and the stop never returns.
+func TestAMeetsStartedTurnEndsWithTheCoordinatorWhichWaitsForIt(t *testing.T) {
+	t.Parallel()
+	c := newCoordRig(t).coordinator
+	started, ended := make(chan struct{}), make(chan struct{})
+	if !c.Detach(func(ctx context.Context) {
+		close(started)
+		<-ctx.Done()
+		close(ended)
+	}) {
+		t.Fatal("a running coordinator refused the start")
+	}
+	<-started
+	c.Stop()
+	select {
+	case <-ended:
+	default:
+		t.Fatal("the stop returned before the started turn ended")
+	}
+	if c.Detach(func(context.Context) { t.Error("a start ran on a stopped coordinator") }) {
+		t.Error("a stopped coordinator took a start")
 	}
 }

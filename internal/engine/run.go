@@ -59,6 +59,7 @@ import (
 	"github.com/crewlet/crewlet/internal/issuereport"
 	"github.com/crewlet/crewlet/internal/maintenance"
 	"github.com/crewlet/crewlet/internal/mcp"
+	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/nodememory"
 	"github.com/crewlet/crewlet/internal/notify"
@@ -1253,6 +1254,12 @@ type Engine struct {
 	// the servers this node runs. Nil without a broker, which is the whole
 	// fleet and tests everything itself (mcpcheck.go).
 	mcpChecks *mcpChecks
+
+	// meets is the fleet's meet records (internal/meet), and meetClaims this
+	// node's half of a meet's call to the seats it holds: nil without a
+	// broker, which is the fleet and decides every seat itself (meetclaim.go).
+	meets      *meet.Store
+	meetClaims *meetClaims
 	// mcpTesting is the tests running here, by [mcpTestKey]: one at a time per
 	// entry and seat.
 	mcpTesting sync.Map
@@ -1813,6 +1820,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		metrics:             opts.Metrics,
 		answerBudget:        queue.NewAnswerBudget(answerMeter{metrics: opts.Metrics}),
 		deadLetterLedger:    newDeadLetterLedger(backends.Queue, backends.Fleet),
+		meets:               meet.NewStore(backends.Fleet),
 		objectives:          newObjectives(opts.Metrics),
 		mode:                mode,
 		incarnation:         process,
@@ -1954,6 +1962,15 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		// A test of an MCP server where it runs starts a process or dials as the
 		// company, so it is signed too (mcpcheck.go).
 		if e.mcpChecks, err = newMCPChecks(records, idsHeld(e.metrics)); err != nil {
+			if ownsBackends {
+				backends.Close(ctx)
+			}
+			return nil, err
+		}
+		// A meet's claim takes a seat's slot on its holder, so it is signed
+		// too (meetclaim.go).
+		if e.meetClaims, err = newMeetClaims(records, e.incarnation, e.decideMeetClaim, e.releaseMeetClaims,
+			idsHeld(e.metrics)); err != nil {
 			if ownsBackends {
 				backends.Close(ctx)
 			}
@@ -2355,6 +2372,11 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// And whether one of its parks holds the inbox of a seat it holds, which
 	// only its process knows (parkheld.go).
 	if err = e.armHeldParks(ctx); err != nil {
+		return nil, err
+	}
+	// And a meet's call to the seats it holds, whose room and claims are its
+	// own (meetclaim.go).
+	if err = e.armMeetClaims(ctx); err != nil {
 		return nil, err
 	}
 	// And the boxes on its host, which no other node can reach (sandboxhost.go),
@@ -3283,6 +3305,8 @@ func (e *Engine) teardown(ctx context.Context) {
 	e.stopRelaunchTargets(ctx)
 	// Whether one of its parks holds a seat's inbox, likewise.
 	e.stopHeldParks(ctx)
+	// And a meet's call to them.
+	e.stopMeetClaims(ctx)
 	e.stopSandboxHost(ctx)
 	e.stopArchiveAsks(ctx)
 	// The bridge's relay, whose exchanges serve sessions this node is about to

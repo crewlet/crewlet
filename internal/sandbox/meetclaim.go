@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -180,4 +181,18 @@ func (c *Coordinator) dropMeetClaimsLocked(handle string) {
 		}
 		return true
 	})
+}
+
+// Detach runs run under the coordinator's own lifetime, which [Coordinator.Stop]
+// ends and then waits for, as it waits for every scheduled resume: a meet's
+// started turn, which runs off the control topic that started it. False, and
+// run not run, once the coordinator is stopping.
+func (c *Coordinator) Detach(run func(ctx context.Context)) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return false
+	}
+	c.inflight.Go(func() { run(c.life) })
+	return true
 }

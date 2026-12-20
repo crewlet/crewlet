@@ -362,10 +362,10 @@ type RunsOn struct {
 	Except       string
 }
 
-// on reports whether run, of a seat other than the one excepted, is on the
+// Finds reports whether run, of a seat other than the one excepted, is on the
 // work on names: on its item or one linked to it, in its conversation, on what
 // its caller wrote, or having written its item or conversation.
-func (on RunsOn) on(run PendingRun) bool {
+func (on RunsOn) Finds(run PendingRun) bool {
 	if run.AgentHandle == on.Except || !slices.Contains(Active, run.Status) {
 		return false
 	}
@@ -442,7 +442,7 @@ func (s *CoordStore) ListActiveOn(ctx context.Context, on RunsOn) ([]PendingRun,
 	if on.Item == "" && len(on.Linked) == 0 && on.Conversation == "" && len(on.Wrote) == 0 {
 		return nil, nil
 	}
-	runs, err := s.list(ctx, on.on)
+	runs, err := s.list(ctx, on.Finds)
 	if err != nil {
 		return nil, err
 	}

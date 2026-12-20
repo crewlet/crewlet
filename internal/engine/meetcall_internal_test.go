@@ -1,0 +1,274 @@
+package engine
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/meet"
+	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/tracing"
+)
+
+// meetCompanyDoc is three agent seats on one node: lead calls, swe and qa are
+// called, swe at a cap of one run.
+const meetCompanyDoc = `
+name: Nimbus
+roles:
+  - name: Lead
+    handle: lead
+  - name: SWE
+    handle: swe
+    sandbox: {max_concurrent_runs: 1}
+  - name: QA
+    handle: qa
+`
+
+// meetRig is one engine holding swe and qa, its coordinator the one a
+// code-enabled company's boot builds, and lead's calling run on its store.
+type meetRig struct {
+	e  *Engine
+	rt *sandboxRuntime
+}
+
+func newMeetRig(t *testing.T) *meetRig {
+	t.Helper()
+	return newMeetRigAt(t, func(*Engine) int { return 0 })
+}
+
+// newMeetRigAt is [newMeetRig] with lead's run at the delegation depth depth
+// answers for the engine booted.
+func newMeetRigAt(t *testing.T, depth func(*Engine) int) *meetRig {
+	t.Helper()
+	r := newDrainRig(t)
+	r.doc = meetCompanyDoc
+	e := r.start(t)
+	waitHeld(t, e, "qa")
+	eventually(t, "the seats' pause copy to be read", func() bool {
+		_, known := e.pauseOfHandle("qa")
+		return known
+	})
+	rt := e.sandbox.Load()
+	run := sandbox.PendingRun{TurnID: "lead-turn", AgentHandle: "lead", Role: "Lead", Harness: "claude-code",
+		ConversationKey: "chatlet:c1", DelegationDepth: depth(e), CreatedAt: time.Now().UTC()}
+	if _, err := rt.pending.BeginLaunch(t.Context(), run, sandbox.Fence{}); err != nil {
+		t.Fatalf("BeginLaunch lead-turn: %v", err)
+	}
+	return &meetRig{e: e, rt: rt}
+}
+
+// call is lead's call of seats, from its run lead-turn.
+func (r *meetRig) call(t *testing.T, seats ...meetInvite) meetCalled {
+	t.Helper()
+	got, err := r.e.callMeet(t.Context(), meetCalling{Turn: "lead-turn", Summary: "the release plan",
+		Message: "Can we ship on Friday?", AsksAnswer: true, Seats: seats})
+	if err != nil {
+		t.Fatalf("callMeet: %v", err)
+	}
+	return got
+}
+
+// reserved is how many of handle's slots are held by a claim.
+func (r *meetRig) reserved(handle string) int { return r.rt.coordinator.SeatCount(handle).Reserved }
+
+// participant is handle's place in meet id as the store holds it.
+func (r *meetRig) participant(t *testing.T, id uuid.UUID, handle string) meet.Participant {
+	t.Helper()
+	m, err := r.e.meets.Get(t.Context(), id)
+	if err != nil {
+		t.Fatalf("meets.Get %s: %v", id, err)
+	}
+	p, ok := m.Participant(handle)
+	if !ok {
+		t.Fatalf("%s is not in meet %s", handle, id)
+	}
+	return p
+}
+
+// A CALL STARTS NOTHING WHERE A NEEDED SEAT CANNOT JOIN: qa, paused and
+// needed, declines, so swe's claim is given back and no meet is written,
+// though swe could have joined.
+//
+// Mutations: open the meet whatever a needed seat answered, or keep the
+// claims of a call that does not go on, and this goes red.
+func TestACallStartsNothingWhereANeededSeatCannotJoin(t *testing.T) {
+	t.Parallel()
+	r := newMeetRig(t)
+	qa, err := r.e.seatID("qa")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pauseSeat(t, r.e.backends.Fleet, qa, false)
+	eventually(t, "qa's pause to be seen", func() bool {
+		paused, _ := r.e.pauseOfHandle("qa")
+		return paused
+	})
+
+	got := r.call(t, meetInvite{Seat: "swe"}, meetInvite{Seat: "qa", Needed: true})
+	if got.Meet != nil {
+		t.Fatalf("a call whose needed seat declined opened meet %s", got.Meet.ID)
+	}
+	if len(got.Seats) != 2 || got.Seats[0].State != meet.StateCalled ||
+		got.Seats[1] != declined("qa", meet.ReasonPaused) {
+		t.Fatalf("the seats answered %+v, want swe claimed and qa declined paused", got.Seats)
+	}
+	if n := r.reserved("swe"); n != 0 {
+		t.Errorf("swe still holds %d claimed slots after a call that did not go on", n)
+	}
+	if open, err := r.e.meets.OpenFor(t.Context(), "swe"); err != nil || len(open) != 0 {
+		t.Errorf("swe takes part in %d meets (%v), want none written", len(open), err)
+	}
+}
+
+// A CALL PAST THE DEPTH CAP ASKS NO HOLDER: the turns a meet starts are one
+// hop past the caller's, held to the cap every turn is, so a caller at it has
+// every seat declined `depth` and no slot claimed anywhere.
+//
+// Mutation: drop the depth guard, and this goes red.
+func TestACallPastTheDepthCapAsksNoHolder(t *testing.T) {
+	t.Parallel()
+	r := newMeetRigAt(t, func(e *Engine) int { return e.Company().Config.TurnEngine.DelegationDepthLimit })
+
+	got := r.call(t, meetInvite{Seat: "swe"}, meetInvite{Seat: "qa"})
+	if got.Meet != nil {
+		t.Fatalf("a call at the depth cap opened meet %s", got.Meet.ID)
+	}
+	for _, answer := range got.Seats {
+		if answer.State != meet.StateDeclined || answer.Reason != meet.ReasonDepth {
+			t.Errorf("%s answered %s %s, want declined depth", answer.Seat, answer.State, answer.Reason)
+		}
+	}
+	if n := r.reserved("swe") + r.reserved("qa"); n != 0 {
+		t.Errorf("a call at the depth cap claimed %d slots", n)
+	}
+}
+
+// THE ROOM DECISION SEES THE CALL: the one seam a seat that weighs a call for
+// itself decides in is handed the meet's title and conversation, and what it
+// answers is the seat's answer, with no slot claimed.
+func TestTheRoomDecisionSeesTheCall(t *testing.T) {
+	t.Parallel()
+	r := newMeetRig(t)
+	caller, err := r.e.callerRun(t.Context(), "lead-turn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seen meet.Call
+	h := meetHolder{e: r.e, room: func(_ context.Context, _ string, call meet.Call) (meet.Reason, error) {
+		seen = call
+		return meet.ReasonAtCapacity, nil
+	}}
+	got := h.decide(t.Context(), uuid.New(), caller, "the release plan", []string{"swe"})
+	if len(got) != 1 || got[0] != declined("swe", meet.ReasonAtCapacity) {
+		t.Errorf("swe answered %+v, want the room's decline", got)
+	}
+	if seen.Summary != "the release plan" || seen.Conversation != "chatlet:c1" || seen.Caller.Seat != "lead" {
+		t.Errorf("the room was handed %+v, want the call's title, conversation and caller", seen)
+	}
+	if n := r.reserved("swe"); n != 0 {
+		t.Errorf("a seat the room declined holds %d claimed slots", n)
+	}
+}
+
+// A STARTED SEAT JOINS ONCE, AND A COPY OF ITS START STARTS NOTHING: the call
+// writes the meet with its first message numbered one and starts swe on its
+// control topic; swe's holder records it joined in a started turn, and the
+// same start taken again finds it no longer called and leaves the record as
+// it was.
+//
+// Mutation: take a start whatever the seat's state on the record, and this
+// goes red.
+func TestAStartedSeatJoinsOnceAndACopyOfItsStartStartsNothing(t *testing.T) {
+	t.Parallel()
+	r := newMeetRig(t)
+	got := r.call(t, meetInvite{Seat: "swe", Needed: true})
+	if got.Meet == nil {
+		t.Fatalf("the call opened nothing: %+v", got.Seats)
+	}
+	m := *got.Meet
+	if m.Seq != 1 || m.Used != 1 {
+		t.Errorf("the meet opened at seq %d, used %d, want its first message numbered one", m.Seq, m.Used)
+	}
+	var joined meet.Participant
+	eventually(t, "swe to be recorded joined", func() bool {
+		joined = r.participant(t, m.ID, "swe")
+		return joined.State == meet.StateJoined
+	})
+	if joined.How != meet.HowStarted || joined.TurnID == "" {
+		t.Fatalf("swe joined %+v, want in a started turn", joined)
+	}
+
+	msg := m.Message(1, "lead", "lead-turn", []string{"swe"}, "Can we ship on Friday?", true, false)
+	start := m.Start(got.Seats[0].Claim, "swe", msg)
+	ev := events.New(start, tracing.TraceOf(t.Context()))
+	if res := r.e.takeMeetStart(t.Context(), r.rt, "swe", ev, start); res.Outcome != queue.Ack().Outcome {
+		t.Errorf("a copy of the start was answered %+v, want acked", res)
+	}
+	if again := r.participant(t, m.ID, "swe"); again != joined {
+		t.Errorf("a copy of the start rewrote swe's place: %+v, was %+v", again, joined)
+	}
+}
+
+// A START WHOSE CLAIM LAPSED DECIDES THE SEAT AGAIN: the claim it names is
+// gone from its holder, so the seat is weighed as the call weighed it, and,
+// free, claimed afresh and started rather than declined.
+//
+// Mutation: decline a start whose claim cannot be bound, and this goes red.
+func TestAStartWhoseClaimLapsedDecidesTheSeatAgain(t *testing.T) {
+	t.Parallel()
+	r := newMeetRig(t)
+	call := meet.Call{Caller: meet.Caller{Seat: "lead", TurnID: "lead-turn"}, Summary: "the release plan",
+		Conversation: "chatlet:c1"}
+	epoch, _ := r.e.node.Host().MayStart("swe")
+	m, _, err := meet.Open(uuid.New(), call, []meet.Participant{{Seat: "swe", State: meet.StateCalled,
+		ClaimedBy: &meet.Claim{Node: "n1", Epoch: epoch}}}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.e.meets.Create(t.Context(), m); err != nil {
+		t.Fatal(err)
+	}
+	msg := m.Message(1, "lead", "lead-turn", nil, "Can we ship on Friday?", false, false)
+	start := m.Start(uuid.New(), "swe", msg)
+	ev := events.New(start, tracing.TraceOf(t.Context()))
+	r.e.takeMeetStart(t.Context(), r.rt, "swe", ev, start)
+	if p := r.participant(t, m.ID, "swe"); p.State != meet.StateJoined || p.How != meet.HowStarted {
+		t.Errorf("swe's lapsed start left it %s %s %s, want joined in a started turn", p.State, p.How, p.Reason)
+	}
+}
+
+// A SEAT CLAIMED UNDER AN OLDER LEASE IS LOST TO ITS NEXT HOLDER: the claim was
+// in the last holder's memory, so the seat is declined `lost` as this node
+// takes it; one claimed under the lease this node holds stays called.
+//
+// Mutation: sweep every called seat, or none, and this goes red.
+func TestASeatClaimedUnderAnOlderLeaseIsLostToItsNextHolder(t *testing.T) {
+	t.Parallel()
+	r := newMeetRig(t)
+	epoch, _ := r.e.node.Host().MayStart("swe")
+	open := func(claimed int64) uuid.UUID {
+		call := meet.Call{Caller: meet.Caller{Seat: "lead", TurnID: "lead-turn"}, Summary: "the release plan"}
+		m, _, err := meet.Open(uuid.New(), call, []meet.Participant{{Seat: "swe", State: meet.StateCalled,
+			ClaimedBy: &meet.Claim{Node: "n0", Epoch: claimed}}}, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := r.e.meets.Create(t.Context(), m); err != nil {
+			t.Fatal(err)
+		}
+		return m.ID
+	}
+	older, current := open(epoch-1), open(epoch)
+
+	r.e.sweepLostMeetStarts(t.Context(), "swe", epoch)
+	if p := r.participant(t, older, "swe"); p.State != meet.StateDeclined || p.Reason != meet.ReasonLost {
+		t.Errorf("swe claimed under the older lease is %s %s, want declined lost", p.State, p.Reason)
+	}
+	if p := r.participant(t, current, "swe"); p.State != meet.StateCalled {
+		t.Errorf("swe claimed under this node's lease is %s %s, want still called", p.State, p.Reason)
+	}
+}

@@ -987,6 +987,10 @@ func requesterOf(evs []*events.Event, interactions []types.InboundInteraction, s
 		if ask, ok := events.DataAs[*types.A2ARequest](ev); ok {
 			return ask.Requester
 		}
+		// A MEET'S START names its caller, as an ask names its asker.
+		if start, ok := events.DataAs[*types.MeetStart](ev); ok && start != nil {
+			return start.Caller
+		}
 		break
 	}
 	for _, in := range interactions {
@@ -1016,6 +1020,9 @@ func credentialRequesterOf(evs, ask []*events.Event, interactions []types.Inboun
 			continue
 		}
 		if _, ok := events.DataAs[*types.A2ARequest](ev); ok {
+			return "", nil
+		}
+		if _, ok := events.DataAs[*types.MeetStart](ev); ok {
 			return "", nil
 		}
 		break
@@ -1084,6 +1091,11 @@ func workingForIn(evs []*events.Event) *types.WorkingFor {
 		}
 		if answer, ok := events.DataAs[*types.A2AMessage](ev); ok && answer != nil {
 			return answer.WorkingFor
+		}
+		// A MEET'S START IS WORKED FOR WHOM ITS CALLER WORKED FOR, as an
+		// ask's turn is.
+		if start, ok := events.DataAs[*types.MeetStart](ev); ok && start != nil {
+			return start.Message.WorkingFor
 		}
 		// A PICKUP IS WORKED FOR WHOM ITS ITEM IS FOR (ADR-0109, ADR-0112).
 		if pickup, ok := events.DataAs[*types.WorkPickup](ev); ok && pickup != nil {
