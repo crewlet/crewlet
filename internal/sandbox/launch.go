@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -127,6 +128,10 @@ type TurnRef struct {
 	// [PendingRun.RequesterLogin].
 	RequesterLogin string
 	RequesterApps  []iam.Grant
+
+	// CeilingKind is the kind of ceiling the turn acts under, for the row
+	// ([PendingRun.CeilingKind]).
+	CeilingKind authz.CeilingKind
 
 	// ColleagueAsk is the colleague's A2A question the turn answers, nil
 	// for a turn no ask woke — written onto the row, because the segment
@@ -980,6 +985,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		// turn: each call it makes is still bounded by it.
 		RequesterLogin: req.Turn.RequesterLogin,
 		RequesterApps:  slices.Clone(req.Turn.RequesterApps),
+		CeilingKind:    req.Turn.CeilingKind,
 		// THE TURN'S READ OF ITS CONVERSATION, frozen by the write that
 		// creates the record and kept by every reset: a relaunch continues
 		// the base this read named, never one read again — see

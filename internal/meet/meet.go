@@ -16,7 +16,9 @@ type Meet struct {
 	ID uuid.UUID
 	// Work is what the meet is about, a ref a page can open; zero for none.
 	Work Ref
-	// Summary is the meet's title, the caller's words, redacted.
+	// Summary is the meet's title, the caller's words, redacted: the one
+	// exception to the record holding no words, because every list of meets
+	// needs a title and [MaxSummaryRunes] keeps it short.
 	Summary string `untrusted:"name"`
 	// Conversation is the identity key a turn the meet starts continues: the
 	// caller's conversation, else its item's, else `meet:<id>`.
@@ -142,18 +144,23 @@ func (m Meet) indexOf(seat string) int {
 	return slices.IndexFunc(m.Participants, func(p Participant) bool { return p.Seat == seat })
 }
 
-// The numbers (package doc).
+// The numbers; the package doc has the whole argument for each.
 const (
-	// MessageBudget is how many messages the participants may send.
+	// MessageBudget is how many messages the participants may send: an
+	// exchange that needs more is a discussion for the work, where people
+	// see it.
 	MessageBudget = 16
-	// MaxColleagues is how many seats a call names beside the caller.
+	// MaxColleagues is how many seats a call names beside the caller: eight
+	// seats in all, a seat's most runs around it (sandbox.MaxRunsAround), and
+	// each speaking once spends half the budget.
 	MaxColleagues = 7
-	// MaxSummaryRunes is the most a title holds.
+	// MaxSummaryRunes is the most a title holds: a line in a list.
 	MaxSummaryRunes = 200
 	// IdleClose is how long a meet goes without a message before the engine
-	// closes it.
+	// closes it, as an a2a channel's idle close.
 	IdleClose = time.Hour
-	// Retention is how long a closed meet's record is kept.
+	// Retention is how long a closed meet's record is kept, as a closed a2a
+	// channel's.
 	Retention = 7 * 24 * time.Hour
 )
 

@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz/orgchart"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -107,7 +108,7 @@ func idsOf(routed []notify.Routed) []uuid.UUID {
 //
 // Mutation: a random or delivery-derived wake id (republish ids differ);
 // routing every seat (ungranted woken); no origin, or the transition rather than
-// the instance (origins wrong).
+// the instance (origins wrong); no writer (a run is told a colleague wrote it).
 func TestAnAlarmTransitionWakesEachGrantedSeatOnce(t *testing.T) {
 	t.Parallel()
 	o := companyOf(t, grantedCompany)
@@ -147,6 +148,10 @@ func TestAnAlarmTransitionWakesEachGrantedSeatOnce(t *testing.T) {
 		if want := (types.TriggerOrigin{Kind: types.OriginAlarm, ID: string(statelog.KindApplyLag),
 			Reason: string(statelog.TransitionFired)}); r.Origin != want {
 			t.Errorf("%s's wake names %+v as what starts its turn, want %+v", r.To.Handle, r.Origin, want)
+		}
+		if r.Sender != "" || r.Writer == nil || r.Writer.Kind != iam.ActorSystem {
+			t.Errorf("%s's wake is sent by %q, written by %+v; want nobody, the engine", r.To.Handle, r.Sender,
+				r.Writer)
 		}
 	}
 	for _, r := range parse(t, p, cleared, reg) {

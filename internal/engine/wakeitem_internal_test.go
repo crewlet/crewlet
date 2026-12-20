@@ -285,6 +285,24 @@ func TestAWakeItemsMessageFitsBesideAPersonsWidestNote(t *testing.T) {
 	}
 }
 
+// A WAKE ITEM FITS ITS BOUND WHATEVER NAME AN OUTSIDE WRITER CHOSE: a name and
+// an account at their bound, every rune of them one with no glyph, whose
+// quoting could spell each as ten, still leave the item within its units.
+//
+// Mutation: quote a glyphless rune as it is, and this goes red.
+func TestAWakeItemFitsItsBoundWhateverNameItsWriterChose(t *testing.T) {
+	t.Parallel()
+	glyphless := strings.Repeat("\U000E0041", steer.MaxNameRunes)
+	w := wakeAbout("w-1", strings.Repeat("\U0001F680", steer.MaxWakeRunes))
+	w.By, w.ByKind, w.Conversation = "", "", "chat:C2"
+	w.Relation, w.Name, w.Platform, w.Account = steer.RelationOutside, glyphless, "slack", glyphless
+	msg := wakeItemMessage([]steer.Wake{w}, provenance.NewBoundary(), "chat:C1")
+	if units := executor.UTF16Len(msg); units > maxWakeItemUnits || strings.Contains(msg, `\U000e0041`) {
+		t.Errorf("the item runs %d units, past its %d, or spells a glyphless rune out:\n%s", units,
+			maxWakeItemUnits, msg)
+	}
+}
+
 // A JOINED WAKE'S DELIVERY IS DROPPED AS JOINED. Its run read it, so the turn
 // worked it and recorded its delivery worked under the join's mark: when the
 // seat's inbox is let go the delivery runs no turn, and its skip record says it

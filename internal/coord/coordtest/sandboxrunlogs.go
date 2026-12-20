@@ -120,8 +120,8 @@ var runPartCases = []fleetCase{{
 			h.t.Error("WatchSandboxRunPart watched a part no run has")
 		}
 		cancel()
-		h.awaitClosed(updates)
-		h.awaitClosed(second)
+		awaitClosed(h, updates, "run")
+		awaitClosed(h, second, "run")
 	},
 }, {
 	// What the log is kept apart FOR. A box's git request reads its run's
@@ -243,7 +243,7 @@ var runPartCases = []fleetCase{{
 			h.t.Errorf("a run created again under the turn reads the ended run's leads: %s", held.Value)
 		}
 		cancel()
-		h.awaitClosed(updates)
+		awaitClosed(h, updates, "run")
 	},
 }, {
 	// The log's own read-decide-write, held to the record's: a decision
