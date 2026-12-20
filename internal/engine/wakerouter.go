@@ -144,7 +144,7 @@ func (e *Engine) originOf(handle string, ev *events.Event) wakeOrigin {
 	interactions := e.interactionsOf(evs, handle)
 	login, _ := credentialRequesterOf(evs, evs, interactions, handle)
 	item, _ := workItemOfEvent(ev)
-	sender, _ := speakerOf(interactions, handle)
+	sender := speakerOf(interactions, handle)
 	return wakeOrigin{
 		requester:    requesterIdentity(e.Company(), requesterOf(evs, interactions, handle)),
 		login:        login,
