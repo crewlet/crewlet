@@ -64,11 +64,7 @@ export function RepoConfigTrusts({
     <Card padding="none">
       <Card.Header
         icon={<GitBranchGlyph size="sm" />}
-        subtitle={
-          seat
-            ? "Repositories whose own config this seat's harness loads"
-            : "Repositories whose own config each seat's harness loads"
-        }
+        subtitle={`Repositories whose own config ${seat ? "this" : "each"} seat's harness loads`}
       >
         <Card.Title as="h3">Trusted repository configs</Card.Title>
       </Card.Header>
