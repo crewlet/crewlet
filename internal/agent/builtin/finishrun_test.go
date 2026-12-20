@@ -94,7 +94,7 @@ func TestAChoiceAfterTheEndIsRefused(t *testing.T) {
 	}
 	ended, ok, err := store.StepHold(t.Context(), "run-1", run.LaunchID,
 		func(h sandbox.RunHold, now coord.StoreNow[coord.InRuns]) sandbox.RunHold {
-			h, _ = h.Choose(sandbox.HoldKeepOpen, nil, 0, now).Next(sandbox.HoldReport{RequestsLeft: -1}, time.Hour, now)
+			h, _ = h.Choose(sandbox.HoldKeepOpen, nil, 0, now).Next(sandbox.HoldReport{StepsLeft: -1}, time.Hour, now)
 			return h
 		})
 	if err != nil || !ok || ended.Ended == "" {

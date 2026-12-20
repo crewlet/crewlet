@@ -13,17 +13,18 @@ import (
 	"strings"
 )
 
-// THE REQUESTS A RESTING RUN HAS LEFT: a Stop hook that asks reports them
-// under the run's cap (-limit, or agy's -step-cap), so the engine never says a
-// note to an agent too short of requests to act on it. Each harness's are
-// counted off the record its run is counted by, by the same rule: agy's off
-// its job's stream (-stream) and its PreInvocation firings (-fired), Grok's off
-// its daemon logs and Muse's off its sessions' records, as
-// internal/sandbox/executor's live count reads each.
+// WHAT A RESTING RUN HAS LEFT UNDER ITS CAP: a Stop hook that asks reports it
+// (-limit, or agy's -step-cap), so the engine never says a note to an agent
+// too short of steps to act on it. Each harness's are counted off the record
+// its run is counted by, by the same rule: agy's off its job's stream (-stream)
+// and its PreInvocation firings (-fired), Grok's off its daemon logs and
+// Muse's off its sessions' records, as internal/sandbox/executor's live count
+// reads each.
 
-// hookLeft is the requests a run capped at limit has left once made says what
-// it made; nil for a run with no cap, which reports none, as is a count made
-// says is unknown ([errCountUnknown]).
+// hookLeft is what a run capped at limit has left once made says what it
+// made, in its runner's unit (agy's still its responses and checkpoints); nil
+// for a run with no cap, which reports none, as is a count made says is
+// unknown ([errCountUnknown]).
 func hookLeft(limit int, made func() (int, error)) func(context.Context) (*int, error) {
 	if limit <= 0 {
 		return nil
@@ -140,7 +141,7 @@ func agyFired(path string) error {
 }
 
 // errCountUnknown is a count its record could not tell: the run's cap is
-// held by its harness alone, and no requests left are reported.
+// held by its harness alone, and no steps left are reported.
 var errCountUnknown = errors.New("the run's record does not say what its turn cap counts")
 
 // grokStepPrefix and grokUsagePrefix open the Grok Build daemon log lines the
@@ -224,24 +225,25 @@ func readDaemonStart(path string) (map[string]int64, error) {
 	return from, lines.Err()
 }
 
-// museRequestCount is a Muse Code run's requests off its sessions' records, by
+// museStepCount is a Muse Code run's agent steps off its sessions' records, by
 // internal/sandbox/executor's museTraceCount: the main record the pointer names
 // past its lines at the launch, and each sub-agent's the script names in
-// children (`<lines at the launch> <path>` a line), each request's trace and
-// each compaction's summary requests; a line past [engineLineBytes] is a trace
-// where either end names one, as that count counts a line it skips.
-type museRequestCount struct {
+// children (`<lines at the launch> <path>` a line), each step's trace, never a
+// compaction's summary requests; a line past [engineLineBytes] is a trace
+// where either end names one, and a session event whose ends show none leaves
+// the count unknown ([errCountUnknown]), as that count judges a line it skips.
+type museStepCount struct {
 	pointer, children string
 	tails             map[string]*recordTail
-	n                 int
+	n, unread         int
 }
 
-func newMuseRequestCount(pointer, children string) *museRequestCount {
-	return &museRequestCount{pointer: pointer, children: children, tails: map[string]*recordTail{}}
+func newMuseStepCount(pointer, children string) *museStepCount {
+	return &museStepCount{pointer: pointer, children: children, tails: map[string]*recordTail{}}
 }
 
 // made is [hookLeft]'s count.
-func (m *museRequestCount) made() (int, error) {
+func (m *museStepCount) made() (int, error) {
 	path, skip, err := readRecordPointer(m.pointer)
 	if err != nil {
 		return 0, err
@@ -265,6 +267,9 @@ func (m *museRequestCount) made() (int, error) {
 			return 0, err
 		}
 	}
+	if m.unread > 0 {
+		return 0, errCountUnknown
+	}
 	return m.n, nil
 }
 
@@ -272,43 +277,30 @@ func (m *museRequestCount) made() (int, error) {
 // (internal/sandbox/executor's museTraceNeedle).
 const museTraceNeedle = `"kind":"model_input_trace_recorded"`
 
-// long counts the request of a line past the bound, off its ends.
-func (m *museRequestCount) long(head, tail []byte) {
-	if bytes.Contains(head, []byte(museTraceNeedle)) || bytes.Contains(tail, []byte(museTraceNeedle)) {
+// long counts the step of a line past the bound, off its ends; a session
+// event whose ends show no trace may be one, so it is unread.
+func (m *museStepCount) long(head, tail []byte) {
+	switch {
+	case bytes.Contains(head, []byte(museTraceNeedle)) || bytes.Contains(tail, []byte(museTraceNeedle)):
 		m.n++
+	case bytes.Contains(head, []byte(`"payload_type":"runtime.session"`)):
+		m.unread++
 	}
 }
 
-// line counts one session record's requests.
-func (m *museRequestCount) line(raw []byte) {
+// line counts one session record's agent step, its trace; a compaction's
+// summary requests are spend, no step.
+func (m *museStepCount) line(raw []byte) {
 	var rec struct {
 		PayloadType string `json:"payload_type"`
 		Payload     struct {
 			Event struct {
-				Kind        string `json:"kind"`
-				Diagnostics []struct {
-					Message *string `json:"message"`
-					Reason  string  `json:"reason"`
-				} `json:"diagnostics"`
+				Kind string `json:"kind"`
 			} `json:"event"`
 		} `json:"payload"`
 	}
-	if json.Unmarshal(raw, &rec) != nil || rec.PayloadType != "runtime.session" {
-		return
-	}
-	switch rec.Payload.Event.Kind {
-	case "model_input_trace_recorded":
+	if json.Unmarshal(raw, &rec) == nil && rec.PayloadType == "runtime.session" &&
+		rec.Payload.Event.Kind == "model_input_trace_recorded" {
 		m.n++
-	case "context_compaction_candidate":
-		for _, d := range rec.Payload.Event.Diagnostics {
-			var calls struct {
-				ProviderCalls int `json:"provider_calls"`
-			}
-			if d.Reason == "summary_call_metrics" && d.Message != nil &&
-				json.Unmarshal([]byte(*d.Message), &calls) == nil {
-				m.n += calls.ProviderCalls
-				return
-			}
-		}
 	}
 }

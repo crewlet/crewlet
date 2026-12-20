@@ -364,7 +364,7 @@ func TestGrokIsNeverEndedUnderItsStopHooksAsk(t *testing.T) {
 	}
 }
 
-// A CAPPED RUN THAT ASKS REPORTS ITS REQUESTS LEFT, off what its count reads:
+// A CAPPED RUN THAT ASKS REPORTS ITS STEPS LEFT, off what its count reads:
 // Grok's daemon logs past their size at the launch, Muse's main and sub-agents'
 // records, and agy's job's stream with the firings its PreInvocation records,
 // what its run's requests are counted off; an uncapped run reports none.
@@ -372,7 +372,7 @@ func TestGrokIsNeverEndedUnderItsStopHooksAsk(t *testing.T) {
 // Mutations: the cap left out of any harness's hook; agy's Stop counting off
 // no stream, or off another file than the one the run is counted by, or
 // without the firings.
-func TestACappedRunThatAsksReportsItsRequestsLeft(t *testing.T) {
+func TestACappedRunThatAsksReportsItsStepsLeft(t *testing.T) {
 	t.Parallel()
 	paths := PathsFor(sandbox.NewFakeSandbox("b"))
 	has := func(t *testing.T, harness, command string, parts ...string) {
