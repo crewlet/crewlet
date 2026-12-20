@@ -131,7 +131,7 @@ func (rc *launchRepoConfig) start(state, work string, first []string, gitlet str
 			return nil, err
 		}
 	}
-	roots, listed, err := rc.decide(work, first, gitlet)
+	roots, listed, err := rc.decide(work, first, gitlet, stderr)
 	if err != nil {
 		return nil, err
 	}
@@ -160,8 +160,8 @@ func (rc *launchRepoConfig) start(state, work string, first []string, gitlet str
 // decide is the checkouts under work whose config loads, in hand order
 // ([checkoutNames]), and a line for each other holding config, under its
 // checkout's label. A clone still running is neither: a firing hands it.
-func (rc *launchRepoConfig) decide(work string, first []string, gitlet string) (roots, listed []string,
-	err error) {
+func (rc *launchRepoConfig) decide(work string, first []string, gitlet string, stderr io.Writer) (roots,
+	listed []string, err error) {
 	refused, err := rc.refusals()
 	if err != nil {
 		return nil, nil, err
@@ -175,7 +175,7 @@ func (rc *launchRepoConfig) decide(work string, first []string, gitlet string) (
 		if !cloneFinished(root) {
 			continue
 		}
-		loads, why := rc.loads(name, root, gitlet, refused)
+		loads, why := rc.loads(name, root, gitlet, refused, stderr)
 		switch {
 		case loads:
 			roots = append(roots, name)
@@ -189,8 +189,11 @@ func (rc *launchRepoConfig) decide(work string, first []string, gitlet string) (
 // loads reports whether the checkout name, at root, loads its own config: it
 // holds some, all of it a trust can cover, keyed ([launchRepoConfig.keyOf])
 // and digested to a digest the seat trusts for that key, and no guard refused
-// it; else why not, "" where it holds none or no trust was read.
-func (rc *launchRepoConfig) loads(name, root, gitlet string, refused map[string]string) (bool, string) {
+// it; else why not, "" where it holds none or no trust was read. A trusted
+// one refused for its servers is named on stderr too, as the runner's guard
+// names its own refusals.
+func (rc *launchRepoConfig) loads(name, root, gitlet string, refused map[string]string, stderr io.Writer) (bool,
+	string) {
 	h := rc.Harness
 	if rc.Unread {
 		return false, ""
@@ -220,7 +223,10 @@ func (rc *launchRepoConfig) loads(name, root, gitlet string, refused map[string]
 	why, guarded := refused[name]
 	if trusted && !guarded {
 		why = rc.ownServer(root, files)
-		guarded = why != ""
+		if guarded = why != ""; guarded {
+			fmt.Fprintf(stderr, "notehelper: %s, so the checkout %s loads none of its config at this start\n", why,
+				name)
+		}
 	}
 	switch {
 	case trusted && guarded:

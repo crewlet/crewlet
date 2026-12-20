@@ -156,14 +156,16 @@ func TestALaunchAddsOnlyTheCheckoutsItsSeatTrustsAtTheirDigest(t *testing.T) {
 }
 
 // A TRUSTED CHECKOUT DECLARING AN MCP SERVER UNDER CREWLET'S OWN NAME IS
-// ADDED AS NO ROOT, listed with the file and why: a key of `mcpServers` in a
+// ADDED AS NO ROOT, listed with the file and why, and named on stderr as the
+// runner's guard names its refusals: a key of `mcpServers` in a
 // root's or a plugin's mcp_config.json, in any spelling and spacing, or a file
 // there whose servers cannot be read. The name anywhere else, a server's
 // command, its environment or a longer name, or a file agy never starts
 // servers from, passes.
 //
 // Mutations, each red: match the name anywhere in the file; skip a plugin's
-// file; take a file that is no JSON; judge an untrusted checkout alone.
+// file; take a file that is no JSON; judge an untrusted checkout alone; name
+// none on stderr.
 func TestATrustedCheckoutDeclaringCrewletsServerIsNotAdded(t *testing.T) {
 	t.Parallel()
 	cases := map[string]struct {
@@ -191,18 +193,21 @@ func TestATrustedCheckoutDeclaringCrewletsServerIsNotAdded(t *testing.T) {
 	for name := range cases {
 		rc.Trusted = append(rc.Trusted, launchTrust{"git:github.com/acme/" + name, digestOf(t, filepath.Join(work, name))})
 	}
-	r.launchGated(t, rc, nil)
+	stderr := r.launchGated(t, rc, nil)
 
 	roots := read(t, filepath.Join(r.state, repoConfigRoots))
 	list := read(t, filepath.Join(r.state, repoConfigRules, repoConfigList))
 	for name, tc := range cases {
 		added := strings.Contains(roots, filepath.Join(work, name)+"\n")
 		line := listed(list, name)
+		said := strings.Contains(stderr, "so the checkout "+name+" loads none of its config at this start")
 		switch {
 		case added == (tc.refused != ""):
 			t.Errorf("%s: added %v, want %v (roots %q)", name, added, tc.refused == "", roots)
 		case tc.refused != "" && !strings.Contains(line, "is trusted but not loaded: its "+tc.file+" "+tc.refused):
 			t.Errorf("%s: the list says %q, want the file and %q", name, line, tc.refused)
+		case said != (tc.refused != ""):
+			t.Errorf("%s: stderr names it %v, want %v:\n%s", name, said, tc.refused != "", stderr)
 		}
 	}
 }
