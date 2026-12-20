@@ -9,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/gitlet"
@@ -336,5 +337,31 @@ func TestASeatsOwnOutcomeAndTheEnginesRecordAreStatedAsSuch(t *testing.T) {
 			strings.Contains(msg, "a colleague in the company") || strings.Contains(msg, "is whom this turn works for") {
 			t.Errorf("%s is not headed as %q's own record:\n%s", tc.name, tc.heading, msg)
 		}
+	}
+}
+
+// A WRITER NO SEAT HOLDS ANY LONGER IS OUTSIDE. A message on the engine's own
+// chat from a seat the chart has since dropped resolves to no seat, person or
+// credential, so it is stated as outside by the account it was written from,
+// never as a colleague the company no longer has.
+//
+// Mutation: state an unresolved first-party writer as a colleague, and this
+// goes red.
+func TestAWriterNoSeatHoldsAnyLongerIsStatedAsOutside(t *testing.T) {
+	t.Parallel()
+	r := newRouterRig(t)
+	run := mustRow(t, r.store, "run-1")
+	ev := r.chatReply(t, "gone", "room-1", "root-a", "@swe the customer is on the EU region",
+		chatlet.ReasonMention)
+	o := r.e.originOf("swe", ev)
+	w, ok := r.e.wakeFor("swe", ev, o)
+	if !ok {
+		t.Fatal("the message made no wake")
+	}
+	w = r.e.stamped(w, run, o, func(as wakeOrigin) bool { return r.e.writesAsLead(t.Context(), "swe", run, as) })
+	msg := prompts.WakeMessage(w, provenance.NewBoundary(), "chat:C1")
+	if w.Relation != steer.RelationOutside ||
+		!strings.HasPrefix(msg, prompts.WakeHeadOpen+chatlet.Source+` account "gone"`+prompts.WakeHeadClose) {
+		t.Errorf("a dropped seat's message is stamped %q:\n%s", w.Relation, msg)
 	}
 }

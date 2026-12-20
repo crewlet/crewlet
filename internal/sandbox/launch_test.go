@@ -520,21 +520,28 @@ func TestARunIsToldOfTheWorkItLeavesRunningOnlyWhereItIsListedTheChoice(t *testi
 
 // THE ROW CARRIES THE KIND OF CEILING ITS TURN ACTS UNDER, and a relaunch
 // keeps it: a run a stranger's turn launched acts as nobody, as the seat's own
-// work does, and only the row tells a running run's wakes which it is.
+// work does, and only the row tells a running run's wakes which it is. A
+// resumed frame's relaunch states no ceiling, since its ref carries no
+// requester, so the row keeps the kind its first launch recorded.
 //
-// Mutation: leave the launch's ceiling kind off the row, and this goes red.
+// Mutation: leave the launch's ceiling kind off the row, or take a relaunch's,
+// and this goes red.
 func TestTheRowCarriesTheKindOfCeilingItsTurnActsUnder(t *testing.T) {
 	t.Parallel()
 	rig := newWaiterRig(t)
-	for _, launch := range []string{"launch", "relaunch"} {
-		req := launchReq("t1")
-		req.Turn.CeilingKind = authz.CeilingStranger
-		if _, err := rig.launchVia(t.Context(), rig.manager, req); err != nil {
-			t.Fatalf("%s: %v", launch, err)
-		}
-		if got := rig.get("t1").CeilingKind; got != authz.CeilingStranger {
-			t.Errorf("after its %s the row records ceiling %q, want a stranger's", launch, got)
-		}
+	req := launchReq("t1")
+	req.Turn.CeilingKind = authz.CeilingStranger
+	if _, err := rig.launchVia(t.Context(), rig.manager, req); err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	if got := rig.get("t1").CeilingKind; got != authz.CeilingStranger {
+		t.Errorf("after its launch the row records ceiling %q, want a stranger's", got)
+	}
+	if _, err := rig.launchVia(t.Context(), rig.manager, launchReq("t1")); err != nil {
+		t.Fatalf("relaunch: %v", err)
+	}
+	if got := rig.get("t1").CeilingKind; got != authz.CeilingStranger {
+		t.Errorf("after a relaunch stating none the row records ceiling %q, want the stranger's it kept", got)
 	}
 	if _, err := rig.launchVia(t.Context(), rig.manager, launchReq("t2")); err != nil {
 		t.Fatalf("Launch: %v", err)

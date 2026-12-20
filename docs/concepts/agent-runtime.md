@@ -270,14 +270,14 @@ Fencing reduces prompt injection; it does not remove it. The structural defences
 
 A message somebody writes about a seat's running executor run, and that is handed to the run as a [wake item](code-sandbox.md#notes-to-a-running-run), carries its words in the fence above. Before the fence, the engine adds a header that it decides from identity, never by a model:
 
-- **Who wrote it.** A seat is named by its label on the chart, never by a name in the message, and a credential by its login. A writer outside the company is named by platform and account id. The display name they chose follows, as what the account shows. A name or account its writer may have chosen is always quoted, with any quote inside it escaped. The seat's own record is named as this seat's, and one the engine wrote as the engine's.
+- **Who wrote it.** A seat is named by its label on the chart, never by a name in the message, and a credential by its login. A writer outside the company is named by platform and account id. The display name they chose follows, as what the account shows. A name or account its writer may have chosen is always quoted, with any quote inside it escaped, any character with nothing to show (a format or private-use one) shown as `�`, and an account with nothing left to show named as unnamed. The seat's own record is named as this seat's, and one the engine wrote as the engine's.
 - **Their relation to the turn**, the first that holds:
   - `self`: the seat's own action, or its outcome, such as a failed check of its own push;
   - `engine`: a record the engine wrote as no actor, never a person's or a colleague's;
-  - `requester`: whom the turn works for, or a seat writing for them under this run's permissions, which the header says wrote it for them;
+  - `requester`: whom the turn works for, or a seat or credential writing for them under this run's permissions, which the header says wrote it for them, told apart from them by identity, never by the names shown;
   - `lead`: a seat the chart puts above this one, a person's or an agent's, never an administrator or a credential;
   - `colleague`: any other seat, person or credential of the company;
-  - `outside`: an account no seat, person or credential of the company holds, decided by the account alone, whoever wrote the words it carries.
+  - `outside`: an account no seat, person or credential of the company holds, decided by the account alone, whoever wrote the words it carries. A writer whose seat the chart has since dropped holds none any longer, so their message is stated as outside too, by the account it was written from.
 
   A write for the requester under permissions the run does not hold is stamped by who its writer is, and the header says so.
 - **Whom they wrote for**, where their write carried somebody.
