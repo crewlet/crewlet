@@ -118,7 +118,7 @@
 //     frontmatter is a line `---` first, after an optional BOM, to the next
 //     `---` line, and the first of keys present in it holds an entry outside
 //     whole. Each form is its harness's walk of .claude/rules (measured).
-//     `copilot` (1.0.114): s in any case, dot entries skipped, a directory link
+//     `copilot` (1.0.129): s in any case, dot entries skipped, a directory link
 //     never followed; keys read as its line reader reads them, a case-exact
 //     `<key>:` line, indentation trimmed, whose value, split on `,` or read as
 //     `[a, b]`, quotes trimmed, is the entries. `claude` (2.1.310): s in its

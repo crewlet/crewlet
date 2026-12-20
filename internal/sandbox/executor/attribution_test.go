@@ -352,7 +352,7 @@ var creditBoxes = map[string]func(t *testing.T) (*executor.Runner, sandbox.Sandb
 	// box holding the note helper always makes), then runs the scenario.
 	executor.CopilotName: func(t *testing.T) (*executor.Runner, sandbox.Sandbox) {
 		return standInBox(t, executor.NewCopilot(), map[string]string{"copilot": "#!/bin/sh\n" +
-			"case \"$1\" in --version) echo 'GitHub Copilot CLI 1.0.114.'; exit 0;; config|mcp) exit 0;; esac\n" + scenarioRun})
+			"case \"$1\" in --version) echo 'GitHub Copilot CLI 1.0.129.'; exit 0;; config) exit 0;; esac\n" + scenarioRun})
 	},
 	// One `grok` process is the run, and its shell inherits its environment
 	// whole; its stand-in answers the release check every run's script asks

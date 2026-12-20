@@ -3,6 +3,7 @@ package executor_test
 import (
 	"encoding/json"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -14,14 +15,14 @@ import (
 
 // copilotLoadsStandIn is the `copilot` a Copilot run's row runs: it answers
 // the release check, then records where it started, its argv and environment,
-// the MCP file its argv names, the home's settings, the run's instructions and
-// every file under the box home as the harness starts.
+// the MCP file its argv names, the home's settings and config, the run's
+// instructions and every file under the box home as the harness starts.
 const copilotLoadsStandIn = `#!/bin/sh
-case "$1" in --version) echo 'GitHub Copilot CLI 1.0.114.'; exit 0;; esac
+case "$1" in --version) echo 'GitHub Copilot CLI 1.0.129.'; exit 0;; esac
 s="$HOME/seen"; mkdir -p "$s"
 pwd > "$s/pwd"; printf '%s\n' "$@" > "$s/argv"; env > "$s/env"
 for a in "$@"; do case "$a" in @*) cat "${a#@}" > "$s/mcp";; esac; done
-cat "$COPILOT_HOME/settings.json" > "$s/settings"
+cat "$COPILOT_HOME/settings.json" > "$s/settings"; cat "$COPILOT_HOME/config.json" > "$s/config"
 cat "$COPILOT_HOME/copilot-instructions.md" > "$s/instructions"
 (cd "$HOME" && find . -path ./seen -prune -o -type f -print) | sort > "$s/files"
 `
@@ -32,12 +33,12 @@ cat "$COPILOT_HOME/copilot-instructions.md" > "$s/instructions"
 // person's own of each and more: as `copilot` starts every one is there, the
 // home's settings and MCP file keep their entries beside the run's, the notes
 // extension sits beside the home's, the prompt-mode switches are on and the
-// added instruction and skill directories reach it. A later run with neither
-// notes nor a cap finds an extension of its own, which hands its checkouts,
-// and the earlier run's instructions gone.
-//
+// added instruction and skill directories reach it, the start directory
+// trusted. A later run with neither notes nor a cap finds an extension of its
+// own, which hands its checkouts, and the earlier run's instructions gone.
 // Mutations, each red: clear any of the home's places again; unset
-// COPILOT_SKILLS_DIRS; drop a prompt-mode pin; write the settings whole.
+// COPILOT_SKILLS_DIRS; drop a prompt-mode pin; write the settings whole;
+// trust a directory other than the one copilot starts in.
 func copilotLoads(t *testing.T) {
 	runner, box := standInBox(t, executor.NewCopilot(), map[string]string{"copilot": copilotLoadsStandIn})
 	p := executor.PathsFor(box)
@@ -71,6 +72,7 @@ func copilotLoads(t *testing.T) {
 	for _, file := range planted {
 		plantFile(t, file, "planted\n")
 	}
+	plantFile(t, h+"/config.json", `{"copilotTokens":{"https://github.com:u":"gho_placeholder"}}`)
 	plantFile(t, h+"/settings.json", `{"model":"home-model"}`)
 	plantFile(t, h+"/mcp-config.json", `{"mcpServers":{"home-mcp":{"type":"local","command":"home-mcp"}}}`)
 
@@ -130,6 +132,15 @@ func copilotLoads(t *testing.T) {
 			t.Errorf("Crewlet's server is not added, or a person's disabling of a server is undone: %q", argv)
 		}
 	})
+	t.Run("the start directory trusted where Copilot reads trust", func(t *testing.T) {
+		var config map[string]any
+		raw := boxFile(t, box, home+"/seen/config")
+		want := map[string]any{"copilotTokens": map[string]any{"https://github.com:u": "gho_placeholder"},
+			"trustedFolders": []any{start}}
+		if json.Unmarshal([]byte(raw), &config) != nil || !reflect.DeepEqual(config, want) {
+			t.Errorf("the home's config.json as copilot started is %s, want the login trusting %s", raw, start)
+		}
+	})
 	t.Run("the switches a person's session loads by", func(t *testing.T) {
 		for _, name := range []string{"GITHUB_COPILOT_PROMPT_MODE_REPO_HOOKS",
 			"GITHUB_COPILOT_PROMPT_MODE_WORKSPACE_MCP", "GITHUB_COPILOT_PROMPT_MODE_EXTENSIONS"} {
@@ -163,7 +174,7 @@ func copilotLoads(t *testing.T) {
 }
 
 // A COPILOT RUN KEEPS THE PERSON'S OWN INSTRUCTIONS AND SETTINGS. Copilot
-// 1.0.114 reads one copilot-instructions.md and one settings.json from its
+// 1.0.129 reads one copilot-instructions.md and one settings.json from its
 // home: as `copilot` starts the instructions file holds the run's text with
 // the person's after it, and the settings the run's `experimental` beside the
 // person's keys; once the run ends both files are the person's again, byte
@@ -253,7 +264,7 @@ func TestAClearWhosePutBackFailsFailsNamingTheFile(t *testing.T) {
 }
 
 // A COPILOT RUN RUNS THE PINNED PACKAGE ALONE. The platform binary's loader
-// (sea-loader.js, 1.0.114) runs other code than its own package where one of
+// (sea-loader.js, 1.0.129) runs other code than its own package where one of
 // these is set (each measured with the real binary), so a run starts with
 // each removed, whatever set it: the seat's env, the image or a profile.
 // COPILOT_CLI_VERSION selects nothing under the run's pins and flag (measured:

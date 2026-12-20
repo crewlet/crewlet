@@ -17,7 +17,7 @@ import (
 // THE INSTRUCTION TREE: a slot that walks a directory of the checkout for the
 // files whose names end in a suffix, each handed in walk order unless its
 // frontmatter scopes it to the paths its harness loads it for itself
-// (Copilot 1.0.114's and Claude Code 2.1.310's .claude/rules, Qwen Code
+// (Copilot 1.0.129's and Claude Code 2.1.310's .claude/rules, Qwen Code
 // 0.28.4's .qwen/rules), walked and read as the slot's form, its harness,
 // does. The package doc's "Checkouts below the working directory" has each
 // form's rules and the measurements they match.
@@ -60,7 +60,7 @@ type instructionTree struct {
 type treeForm string
 
 const (
-	// formCopilot is Copilot 1.0.114's walk and line reader.
+	// formCopilot is Copilot 1.0.129's walk and line reader.
 	formCopilot treeForm = "copilot"
 	// formClaude is Claude Code 2.1.310's walk and YAML reader.
 	formClaude treeForm = "claude"
@@ -363,7 +363,7 @@ func readWalked(f treeFile) ([]byte, error) {
 
 // frontmatter is raw's frontmatter lines, and whether it has one: line 1,
 // after an optional BOM, is `---`, and a later `---` line closes it, either
-// line LF or CRLF (Copilot 1.0.114, measured, rows F1 and i1; Claude Code
+// line LF or CRLF (Copilot 1.0.129, measured, rows F1 and i1; Claude Code
 // 2.1.310 reads an unclosed one as none, measured).
 func frontmatter(raw []byte) ([]string, bool) {
 	lines := strings.Split(strings.TrimPrefix(string(raw), "\uFEFF"), "\n")
@@ -378,7 +378,7 @@ func frontmatter(raw []byte) ([]string, bool) {
 }
 
 // copilotScopedAway reports whether raw's frontmatter scopes it to paths,
-// read as Copilot 1.0.114 reads a rules or instructions file, line by line
+// read as Copilot 1.0.129 reads a rules or instructions file, line by line
 // (measured, rows F1 and i1): the first of s's keys with a `<key>:` line
 // (case-exact, its indentation trimmed) has a value with an entry outside
 // s.Whole ([scopePatterns]).

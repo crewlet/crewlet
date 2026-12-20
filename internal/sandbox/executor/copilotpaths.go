@@ -9,6 +9,11 @@ package executor
 // reads each from.
 func (p Paths) CopilotHome() string { return p.Home + "/.copilot" }
 
+// CopilotConfig is the home's config.json: the login Copilot signs in from and
+// the state it keeps itself, its trusted folders among them, where a run
+// trusts its start directory ([copilotTrustedConfig]).
+func (p Paths) CopilotConfig() string { return p.CopilotHome() + "/config.json" }
+
 // CopilotSettings is the home's user-level settings file, which every run
 // sets its own keys in, keeping the rest ([copilotSettings]), and puts back
 // as the home had it once it ends ([Copilot.homeRestore]).
@@ -18,7 +23,7 @@ func (p Paths) CopilotSettings() string { return p.CopilotHome() + "/settings.js
 // written, the home's own and its checkouts' sections after them
 // ([Copilot.checkoutHome]): Copilot appends this file to its own system prompt
 // after its tool list and before the repository's instructions, and renders it
-// afresh on every resume (measured on 1.0.114), so a continued run is told by
+// afresh on every resume (measured on 1.0.129), so a continued run is told by
 // its own launch. The home's file is held and put back.
 func (p Paths) CopilotInstructions() string { return p.CopilotHome() + "/copilot-instructions.md" }
 
@@ -62,7 +67,7 @@ func (p Paths) CopilotNotesState() string { return p.WorkDir() + "/copilot-notes
 func (p Paths) CopilotGuardSettings() string { return p.WorkDir() + "/copilot-guard-settings.json" }
 
 // CopilotSkills is the home's skills directory, which Copilot lists every
-// `<dir>/SKILL.md` of at launch (measured on 1.0.114), where a run copies its
+// `<dir>/SKILL.md` of at launch (measured on 1.0.129), where a run copies its
 // checkouts' skills ([Copilot.checkoutHome]).
 func (p Paths) CopilotSkills() string { return p.CopilotHome() + "/skills" }
 

@@ -8,7 +8,7 @@ import (
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
-// copilotCheckouts is what a Copilot 1.0.114 session started in a checkout
+// copilotCheckouts is what a Copilot 1.0.129 session started in a checkout
 // loads from its root at launch beside .github/instructions, which the run
 // names in COPILOT_CUSTOM_INSTRUCTIONS_DIRS ([copilotInstructionDirs]):
 // .github/copilot-instructions.md, AGENTS.md, CLAUDE.md and GEMINI.md, each
@@ -32,7 +32,7 @@ func copilotCheckouts() checkoutSpec {
 // instructions and skills ([checkoutHome]): the home's copilot-instructions.md,
 // the run's standing instructions first and the home's own held beside the
 // run, and the home's skills, which Copilot lists at launch, each copy named
-// `<repository>:<skill>` within the 64 characters past which 1.0.114 drops a
+// `<repository>:<skill>` within the 64 characters past which 1.0.129 drops a
 // skill without a word (measured, row k2).
 func (Copilot) checkoutHome(paths Paths) checkoutHome {
 	return checkoutHome{state: paths.CopilotRepo(), helper: paths.CopilotNoteHelper(),
@@ -93,7 +93,7 @@ func copilotExtensionOff(off []string) string {
 // with the session ([copilotPack]), written by the extension as the new
 // session starts (copilot_steer.js), so a pack taken while it runs holds it: a
 // resume launches with exactly them, never searching again ([copilotAttempts]).
-// Copilot 1.0.114 resumes a session holding it and leaves it there (measured).
+// Copilot 1.0.129 resumes a session holding it and leaves it there (measured).
 const copilotKeptSets = "crewlet-checkouts"
 
 // The stream lines a Copilot run's script prints of its launch attempts
@@ -104,7 +104,7 @@ const (
 	copilotRefusedMark  = "crewlet.refused"
 )
 
-// copilotStaticBlocked is the warningType of Copilot 1.0.114's refusal of a
+// copilotStaticBlocked is the warningType of Copilot 1.0.129's refusal of a
 // launch, or of a request, whose static context passes the model's budget
 // (measured, section 13).
 const copilotStaticBlocked = "compaction_static_context_blocked"
@@ -114,9 +114,8 @@ const copilotStaticBlocked = "compaction_static_context_blocked"
 // set kept each time Copilot refuses a NEW session before any request for its
 // static budget, which no run can know before launch (a hosted model's limits
 // come from a catalogue at run time): at most one attempt more than the
-// checkouts with a set, each refused one costing about 4.4 s on the pinned
-// 1.0.114 and about 65 s on 1.0.115, which holds a self-deleted launch 60 s
-// (measured). Before a relaunch the refused attempt must be gone, its
+// checkouts with a set, each refused one costing about 2 s on the pinned
+// 1.0.129 (measured). Before a relaunch the refused attempt must be gone, its
 // directory and its store rows (copilot_storecheck.mjs, on the box's node,
 // which must load node:sqlite), else the run fails naming what was found. A
 // resume launches with the sets its session stored and is never relaunched;

@@ -156,8 +156,8 @@ func (c *codexRolloutCount) undecided() int { return c.unread }
 
 // liveRecord implements [recordCounted]: the session's events.jsonl, and its
 // lines as the run began ([copilotJournalAtLaunch]). IT LAGS: Copilot writes a
-// request's record about a second after it (measured on 1.0.114: at most 1.2
-// s, half under 0.6 s), so a run its count ends goes about one tick further
+// request's record within a second of it (measured on 1.0.129: at most 0.67
+// s, half under 0.32 s), so a run its count ends goes about one tick further
 // past its cap than the watch's 2 s tick alone would let it.
 func (Copilot) liveRecord(ctx context.Context, box sandbox.Sandbox, paths Paths) (string, int, bool, error) {
 	return recordPlace{root: paths.CopilotHome() + "/" + copilotSessionState, depth: 1,
@@ -168,7 +168,7 @@ func (Copilot) liveRecord(ctx context.Context, box sandbox.Sandbox, paths Paths)
 // to the stream after its mark ([copilotUsage]: a line opening with the type),
 // each a request with its usage as [copilotEvents.Line] counts it; and the
 // compactions the journal starts, which the stream starts too (measured on
-// 1.0.114: 529 of each in one run).
+// 1.0.129: 4 of each in compacted-each-request).
 func (Copilot) recordTally(context.Context, sandbox.Sandbox, Paths) (recordTally, error) {
 	return &copilotJournalCount{}, nil
 }
@@ -177,7 +177,9 @@ func (Copilot) recordTally(context.Context, sandbox.Sandbox, Paths) (recordTally
 const copilotUsagePrefix = `{"type":"session.usage_record"`
 
 // copilotJournalCount is a journal's count. A CHECKPOINT, the copy of an earlier
-// record a rotation writes into a new head, is no request of its own.
+// record a rotation writes into a new head, is no request of its own, nor is
+// the record of a cancelled compaction's summary, which its start counts
+// ([copilotEvents.Requests]).
 type copilotJournalCount struct{ n, compactions, unread int }
 
 func (c *copilotJournalCount) Line(line []byte) {
@@ -185,7 +187,8 @@ func (c *copilotJournalCount) Line(line []byte) {
 		Type       string `json:"type"`
 		Checkpoint bool   `json:"checkpoint"`
 		Data       struct {
-			Usage json.RawMessage `json:"usage"`
+			Usage             json.RawMessage `json:"usage"`
+			CompactionAttempt string          `json:"compactionAttemptId"`
 		} `json:"data"`
 	}
 	if json.Unmarshal(line, &ev) != nil || ev.Checkpoint {
@@ -194,7 +197,7 @@ func (c *copilotJournalCount) Line(line []byte) {
 	switch {
 	case ev.Type == "session.compaction_start":
 		c.compactions++
-	case bytes.HasPrefix(line, []byte(copilotUsagePrefix)) && wireObject(ev.Data.Usage):
+	case bytes.HasPrefix(line, []byte(copilotUsagePrefix)) && wireObject(ev.Data.Usage) && ev.Data.CompactionAttempt == "":
 		c.n++
 	}
 }
@@ -204,7 +207,8 @@ func (c *copilotJournalCount) Skipped(line LongLine) {
 	case bytes.Contains(line.Head, []byte(`"checkpoint":true`)):
 	case t == "session.compaction_start":
 		c.compactions++
-	case t == "session.usage_record" && bytes.HasPrefix(line.Head, []byte(copilotUsagePrefix)):
+	case t == "session.usage_record" && bytes.HasPrefix(line.Head, []byte(copilotUsagePrefix)) &&
+		!bytes.Contains(line.Tail, []byte(`"compactionAttemptId":"`)):
 		c.n++
 	case t == "":
 		c.unread++

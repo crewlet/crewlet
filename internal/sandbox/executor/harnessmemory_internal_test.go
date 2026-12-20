@@ -781,14 +781,14 @@ func TestCopilotsMemoryIsGitHubsAndItsNoteLetsTheSeatJudgeExposure(t *testing.T)
 
 // A COPILOT ENTRY ON A PROVIDER OF ITS OWN IS OFFERED NO MEMORY, so its seat is
 // told none: a run with COPILOT_PROVIDER_BASE_URL had no memory tool, signed in
-// to GitHub or not, nor had one on a providers file's model (`<provider>/<id>`
-// by --model or COPILOT_MODEL, or none named beside COPILOT_PROVIDERS_CONFIG),
-// while that file beside a GitHub-hosted model kept it and --model outranked
-// COPILOT_MODEL (measured, measured.txt); a GitHub-signed entry keeps the note.
+// to GitHub or not, nor had one naming no model beside COPILOT_PROVIDERS_CONFIG,
+// while a model named there, by --model or COPILOT_MODEL, a providers file's
+// `<provider>/<id>` too, was offered it (measured on 1.0.129, measured.txt); a
+// GitHub-signed entry keeps the note.
 //
 // Mutation, each red: drop OffWhen or OffModel; refuse on the providers file's
-// variable beside a model; read COPILOT_MODEL over the model handed; offer a
-// row that is not the vendor's.
+// variable beside a model; leave COPILOT_MODEL unread; offer a row that is not
+// the vendor's.
 func TestACopilotEntryOnItsOwnProviderIsToldOfNoMemory(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -800,9 +800,9 @@ func TestACopilotEntryOnItsOwnProviderIsToldOfNoMemory(t *testing.T) {
 		{CopilotName, "gpt-5.2", nil, true},
 		{CopilotName, "gpt-5.2", map[string]string{"COPILOT_PROVIDER_BASE_URL": "http://127.0.0.1:1/v1", "GH_TOKEN": "x"}, false},
 		{CopilotName, "claude-sonnet-4.5", map[string]string{"COPILOT_PROVIDERS_CONFIG": "/p.json", "GH_TOKEN": "x"}, true},
-		{CopilotName, "standin/gpt-4.1", map[string]string{"COPILOT_PROVIDERS_CONFIG": "/p.json", "GH_TOKEN": "x"}, false},
-		{CopilotName, "standin/gpt-4.1", map[string]string{"GH_TOKEN": "x"}, false},
-		{CopilotName, "", map[string]string{"COPILOT_PROVIDERS_CONFIG": "/p.json", "COPILOT_MODEL": "standin/gpt-4.1"}, false},
+		{CopilotName, "standin/gpt-4.1", map[string]string{"COPILOT_PROVIDERS_CONFIG": "/p.json", "GH_TOKEN": "x"}, true},
+		{CopilotName, "standin/gpt-4.1", map[string]string{"GH_TOKEN": "x"}, true},
+		{CopilotName, "", map[string]string{"COPILOT_PROVIDERS_CONFIG": "/p.json", "COPILOT_MODEL": "standin/gpt-4.1"}, true},
 		{CopilotName, "claude-sonnet-4.5", map[string]string{"COPILOT_PROVIDERS_CONFIG": "/p.json",
 			"COPILOT_MODEL": "standin/gpt-4.1"}, true},
 		{CopilotName, "", map[string]string{"COPILOT_PROVIDERS_CONFIG": "/p.json", "COPILOT_MODEL": "claude-sonnet-4.5"}, true},

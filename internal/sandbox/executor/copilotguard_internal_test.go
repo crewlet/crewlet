@@ -2,6 +2,7 @@ package executor
 
 import (
 	"bytes"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -10,7 +11,7 @@ import (
 )
 
 // AN AGENT THAT CONNECTS ITS OWN SERVER UNDER THE BRIDGE'S NAME STOPS THE RUN.
-// Copilot CLI 1.0.114 connects a custom agent's own `mcp-servers` entry
+// Copilot CLI 1.0.129 connects a custom agent's own `mcp-servers` entry
 // `crewlet` for it, announced under the agent's id before its first call
 // (measured). The extension logs the error that fails the run, naming the agent
 // and both places its file may be (no event says which), aborts, and refuses
@@ -100,7 +101,7 @@ func TestACopilotRunWithABridgeIsGuarded(t *testing.T) {
 // after another.
 func TestAGuardedCopilotRunFailsInTheGuardsWordsOrClosed(t *testing.T) {
 	mark := `{"type":"` + copilotBridgeGuardMark + `"}` + "\n"
-	stream := copilotFixture(t, "tool.stream.jsonl")
+	stream := copilotUnarmed(t, "tool.stream.jsonl")
 	read := func(head string, tail ...string) sandbox.Result {
 		dec := &copilotEvents{}
 		all := append([]byte(head), stream...)
@@ -121,5 +122,69 @@ func TestAGuardedCopilotRunFailsInTheGuardsWordsOrClosed(t *testing.T) {
 		`{"type":"session.error","data":{"errorType":"query","message":"later"}}` + "\n"
 	if res := read(mark+copilotArmedLine(t), stopped); res.Success || !strings.HasPrefix(res.Error, copilotShadowed) {
 		t.Errorf("a stopped run: %+v, want the guard's words", res)
+	}
+}
+
+// THE GUARD JUDGES A SERVER AS COPILOT'S MANAGED LISTS DO, case for case as
+// 1.0.129 offered or withheld a stdio server `mini` and HTTP servers `web`
+// and `web2` under root's policy (policy2 and policy3): a URL's glob, its
+// scheme's case and its path's, its port, a name's case, an empty allow list,
+// a command's whole argv, and a name beside a URL or a command entry, each
+// entry kind counting for its own transport alone.
+//
+// Mutations, each red: compare the path without case, or the scheme with it;
+// fold a name's case; let a name count beside an entry of its own kind, or not
+// beside the other kind's; match a command by a prefix; skip the deny list.
+func TestTheGuardJudgesAServerAsCopilotsListsDo(t *testing.T) {
+	const rig = "/rig/mcpmini.py"
+	servers := map[string]sandbox.MCPServer{
+		"mini": {Transport: sandbox.TransportStdio, Command: "python3", Args: []string{"-I", rig}},
+		"web":  {Transport: sandbox.TransportHTTP, URL: "http://127.0.0.1:8614/mcp"},
+		"web2": {Transport: sandbox.TransportHTTP, URL: "http://127.0.0.1:8615/mcp"},
+	}
+	offered := true
+	for _, tc := range []struct {
+		name, policy string
+		mini, web    bool
+		web2         *bool
+	}{
+		{"none", `{}`, true, true, nil},
+		{"deny-url", `{"deniedMcpServers":[{"serverUrl":"http://127.0.0.1:8614/*"}]}`, true, false, nil},
+		{"deny-url-exact", `{"deniedMcpServers":[{"serverUrl":"http://127.0.0.1:8614/mcp"}]}`, true, false, nil},
+		{"deny-url-scheme-case", `{"deniedMcpServers":[{"serverUrl":"HTTP://127.0.0.1:8614/mcp"}]}`, true, false, nil},
+		{"deny-url-path-case", `{"deniedMcpServers":[{"serverUrl":"http://127.0.0.1:8614/MCP"}]}`, true, true, nil},
+		{"deny-url-star-host", `{"deniedMcpServers":[{"serverUrl":"http://*:8614/mcp"}]}`, true, false, nil},
+		{"deny-url-star-lead", `{"deniedMcpServers":[{"serverUrl":"*/mcp"}]}`, true, false, nil},
+		{"deny-url-star-two", `{"deniedMcpServers":[{"serverUrl":"http://*.0.0.1:*/m*"}]}`, true, false, nil},
+		{"deny-url-other", `{"deniedMcpServers":[{"serverUrl":"http://127.0.0.1:9999/*"}]}`, true, true, nil},
+		{"deny-name-web", `{"deniedMcpServers":[{"serverName":"web"}]}`, true, false, nil},
+		{"deny-name-case", `{"deniedMcpServers":[{"serverName":"Mini"}]}`, true, true, nil},
+		{"allow-empty", `{"allowedMcpServers":[]}`, false, false, nil},
+		{"allow-names", `{"allowedMcpServers":[{"serverName":"mini"},{"serverName":"web"}]}`, true, true, nil},
+		{"allow-name-beside-url", `{"allowedMcpServers":[{"serverName":"web"},{"serverName":"mini"},{"serverUrl":"http://other.example.com/*"}]}`, true, false, nil},
+		{"allow-url", `{"allowedMcpServers":[{"serverUrl":"http://127.0.0.1:8614/*"},{"serverName":"mini"}]}`, true, true, nil},
+		{"allow-command", `{"allowedMcpServers":[{"serverCommand":["python3","-I","` + rig + `"]},{"serverName":"web"}]}`, true, true, nil},
+		{"allow-command-other", `{"allowedMcpServers":[{"serverCommand":["other"]},{"serverName":"web"}]}`, false, true, nil},
+		{"cmd-other-names-both", `{"allowedMcpServers":[{"serverCommand":["other"]},{"serverName":"mini"},{"serverName":"web"}]}`, false, true, nil},
+		{"cmd-other-name-mini", `{"allowedMcpServers":[{"serverCommand":["other"]},{"serverName":"mini"}]}`, false, false, nil},
+		{"url-web2-names-both", `{"allowedMcpServers":[{"serverName":"web"},{"serverName":"web2"},{"serverUrl":"http://127.0.0.1:8615/*"}]}`, false, false, &offered},
+		{"cmd-mini-name-mini", `{"allowedMcpServers":[{"serverName":"mini"},{"serverCommand":["python3","-I","` + rig + `"]}]}`, true, false, nil},
+		{"deny-cmd-mini", `{"deniedMcpServers":[{"serverCommand":["python3","-I","` + rig + `"]}]}`, false, true, &offered},
+		{"allow-cmd-prefix", `{"allowedMcpServers":[{"serverCommand":["python3"]},{"serverName":"web"}]}`, false, true, nil},
+	} {
+		var m copilotManaged
+		if err := json.Unmarshal([]byte(tc.policy), &m); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		want := map[string]bool{"mini": tc.mini, "web": tc.web}
+		if tc.web2 != nil {
+			want["web2"] = *tc.web2
+		}
+		for name, offered := range want {
+			said := copilotServerLists("/etc/github-copilot/managed-settings.json", name, servers[name], m)
+			if (len(said) == 0) != offered {
+				t.Errorf("%s: the guard says %q of %s, where Copilot offered it: %v", tc.name, said, name, offered)
+			}
+		}
 	}
 }

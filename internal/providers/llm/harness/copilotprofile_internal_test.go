@@ -14,7 +14,7 @@ import (
 )
 
 // The invariants the built-in copilot profile keeps, each measured against
-// GitHub Copilot CLI 1.0.114 (see the profile's comments): a call offers the
+// GitHub Copilot CLI 1.0.129 (see the profile's comments): a call offers the
 // web tools and nothing else, a call with the web denied none, the transcript
 // reaches the harness on stdin, every
 // call's system prompt is an AGENTS.md in its own directory under the
@@ -44,7 +44,7 @@ func eachValueOf(argv []string, flag string) []string {
 
 // A CALL OFFERS THE WEB TOOLS AND NOTHING ELSE, and prints only the answer.
 // `--available-tools` names the tools that exist for the call; with only the
-// deny list, 21 tools were offered and refused only once called. A fetch asks
+// deny list, 22 tools were offered and refused only once called. A fetch asks
 // a URL permission prompt mode cannot answer, so `--allow-all-urls` is what
 // lets web_fetch run. Each of these flags takes a LIST, so every value stands
 // right after a flag of its own: a second value after one flag would be read
@@ -95,10 +95,11 @@ func TestCopilotOffersTheWebToolsAndNothingElse(t *testing.T) {
 
 // A CALL WITH THE WEB DENIED CANNOT FETCH AT ALL: web_fetch is not among the
 // tools that exist for it, so no URL allowance anywhere reaches it (measured
-// on 1.0.114: "Tool 'web_fetch' does not exist" with every URL allowed). The
-// allowlist names `crewlet` and nothing of the harness's own: without one, or
-// with an empty one, all 21 tools are offered. Nothing rests on --deny-tool,
-// which does not stop a fetch.
+// on 1.0.129: "Tool 'web_fetch' does not exist" with every URL allowed). The
+// allowlist names `crewlet` and nothing of the harness's own: without one all
+// 22 tools are offered. An empty one offers none on 1.0.129, but the engine
+// names its own server rather than rest on how a release reads an empty
+// value. Nothing rests on --deny-tool, which does not stop a fetch.
 //
 // Mutation: keep web_fetch in the denied --available-tools, or drop the
 // allowlist from it, and this fails.
@@ -115,7 +116,8 @@ func TestCopilotWithTheWebDeniedCannotFetch(t *testing.T) {
 	for _, argv := range argvs {
 		available := eachValueOf(argv, "--available-tools")
 		if len(available) == 0 || slices.Contains(available, "") {
-			t.Errorf("argv %q has no allowlist, so every tool the harness has is offered", argv)
+			t.Errorf("argv %q has no allowlist naming the engine's server, so the harness decides "+
+				"what an absent or empty one offers", argv)
 		}
 		for _, tool := range available {
 			if tool != "crewlet" {
@@ -227,17 +229,17 @@ func TestCopilotTakesTheTranscriptOnStdin(t *testing.T) {
 // 600 cached were recorded as inputTokens 1000 and cacheReadTokens 600), so the
 // 600 are reported as cache reads and not added to the input a second time.
 // Its cache writes are inside the input as well, and reported apart. The
-// report is the harness's own --usage-output-file, verbatim as 1.0.114 wrote
+// report is the harness's own --usage-output-file, verbatim as 1.0.129 wrote
 // it for one request to a stand-in model reporting 11 tokens written.
 func TestCopilotChargesItsUsageReportOnce(t *testing.T) {
 	t.Parallel()
 	const report = `{"totalPremiumRequestCost":0,"totalUserRequests":1,"totalNanoAiu":0,` +
-		`"aiCreditsStatus":"unavailable","totalApiDurationMs":20,"sessionStartTime":"2026-11-22T09:18:07.319Z",` +
+		`"aiCreditsStatus":"unavailable","totalApiDurationMs":8,"sessionStartTime":"2026-12-20T00:01:41.241Z",` +
 		`"codeChanges":{"linesAdded":0,"linesRemoved":0,"filesModifiedCount":0,"filesModified":[]},` +
 		`"modelMetrics":{"stub-1":{"requests":{"count":1,"cost":0},` +
 		`"usage":{"inputTokens":1000,"outputTokens":10,"cacheReadTokens":600,"cacheWriteTokens":11},` +
 		`"totalNanoAiu":0,"aiCreditsStatus":"unavailable"}},` +
-		`"agentMetrics":{"main":{"totalApiDurationMs":20,"totalNanoAiu":0,"modelMetrics":{"stub-1":` +
+		`"agentMetrics":{"main":{"totalApiDurationMs":8,"totalNanoAiu":0,"modelMetrics":{"stub-1":` +
 		`{"requests":{"count":1,"cost":0},` +
 		`"usage":{"inputTokens":1000,"outputTokens":10,"cacheReadTokens":600,"cacheWriteTokens":11},` +
 		`"totalNanoAiu":0}}}},` +
@@ -268,7 +270,7 @@ func TestCopilotChargesItsUsageReportOnce(t *testing.T) {
 // session directory holding the call's events, the session index every
 // session is written to with its write-ahead log and shared memory, the
 // empty installed-plugins directory and settings.json.lock, all measured on
-// 1.0.114, go with the prune.
+// 1.0.129, go with the prune.
 //
 // Mutation: drop installed-plugins or settings.json.lock from volatile_paths,
 // and it outlives the prune.
@@ -313,7 +315,7 @@ func TestCopilotPrunesWhatACallLeaves(t *testing.T) {
 }
 
 // COPILOT HAS NO LOGOUT COMMAND (`copilot logout` exits 1 on "Invalid command
-// format", measured on 1.0.114), so the profile declares none and `crewlet llm
+// format", measured on 1.0.129), so the profile declares none and `crewlet llm
 // logout` removes the login's files rather than reporting a failed command.
 //
 // Mutation: give the copilot profile logout_args, and this fails.
@@ -336,9 +338,10 @@ func TestCopilotCallsDoNotUpdateTheHarness(t *testing.T) {
 }
 
 // A HARNESS THAT CANNOT USE ITS LOGIN NAMES THE LOGIN AS WHAT FAILED, in its own
-// words — what 1.0.114 printed signed out, and the refusals its bundle carries
-// for a credential the service will not take — so the seat says its login is
-// what failed rather than reporting a server error.
+// words — what 1.0.129 printed signed out and for a token GitHub refused, and
+// the refusals its bundle carries for a credential the service will not take —
+// so the seat says its login is what failed rather than reporting a server
+// error.
 func TestCopilotNamesALoginItCannotUse(t *testing.T) {
 	t.Parallel()
 	p := copilot(t)
@@ -349,6 +352,8 @@ func TestCopilotNamesALoginItCannotUse(t *testing.T) {
 			"  • Start 'copilot' and run the '/login' command\n" +
 			"  • Set the COPILOT_GITHUB_TOKEN, GH_TOKEN, or GITHUB_TOKEN environment variable\n" +
 			"  • Run 'gh auth login' to authenticate with the GitHub CLI\n",
+		"a refused token": "Error: Authentication failed (Request ID: EAA6:2FF0EF:218FBD2:24973FA:6B271BB5)\n\n" +
+			"Your GitHub token may be invalid, expired, or lacking the required permissions.\n",
 		"a refused credential":    "Authentication failed for this account. Sign in again with /login, then retry.\n",
 		"a refusal with a reason": "Error: Authentication failed: the token was rejected\n",
 	} {

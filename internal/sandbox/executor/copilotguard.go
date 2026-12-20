@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -12,23 +13,24 @@ import (
 
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // A HOME OR A MACHINE'S POLICY CANNOT SWITCH CREWLET'S OWN SERVER OR NOTES
-// EXTENSION OFF UNSEEN. Copilot CLI 1.0.114 ranks nothing of the run's above
-// the home's settings.json switching the extension off or `--yolo` off, a value
-// there it rejects (which drops the whole file, the run's `experimental` with
-// it), a home mcp-config.json it cannot read (no MCP server starts at all), or
-// the machine's managed policy ([copilotPolicyVerdict]); all measured. So
-// before anything is written, the launch asks the box's Copilot which user
-// settings it loads and whether it rejects the home's MCP file, reads the
-// policy file, and refuses the run naming the file, the key and the entry
-// ([copilotGuard]), a `disabledMcpServers` entry naming the bridge, the home's
-// or a repository's, among them; a server of the bridge's name in any MCP file
-// the run's `--additional-mcp-config` replaces (measured).
+// EXTENSION OFF UNSEEN. Copilot CLI ranks nothing of the run's above the home's
+// settings.json switching the extension off or `--yolo` off, or a value there
+// it rejects (which drops the whole file, the run's `experimental` with it),
+// or the machine's managed policy ([copilotPolicyVerdict]); all measured on
+// 1.0.129. So before anything is written, the launch asks the box's
+// Copilot which user settings it loads, reads the policy file, and refuses the
+// run naming the file, the key and the entry ([copilotGuard]), a
+// `disabledMcpServers` entry naming the bridge, the home's or a repository's,
+// among them; a server of the bridge's name in any MCP file the run's
+// `--additional-mcp-config` replaces (measured).
 
-// copilotPolicyFile is where Copilot 1.0.114 reads a Linux machine's managed
-// policy; no variable names another, its test override included (measured).
+// copilotPolicyFile is where Copilot reads a Linux machine's managed policy;
+// no variable names another, COPILOT_TEST_MANAGED_SETTINGS_FILE_PATH included
+// (measured on 1.0.129).
 const copilotPolicyFile = "/etc/github-copilot/managed-settings.json"
 
 // copilotPolicy is the managed policy file a guard reads and the uid Copilot
@@ -47,19 +49,19 @@ func (p copilotPolicy) path() string {
 	return p.file
 }
 
-// copilotGuardWait bounds the guard's starts of the box's copilot, each 0.6 to
-// 1 s on the build VM (1.0.114, no network): one for the user settings, one
-// more for the home's MCP file where the run has servers, two more for a
-// repository's where it starts in one. A loaded box has room, and a box that
+// copilotGuardWait bounds the guard's starts of the box's copilot, each about
+// 0.2 s on the build VM (1.0.129, no network): one for the user settings, two
+// more for a repository's where it starts in one. A loaded box has room, and a box that
 // cannot answer in that time cannot start the run either.
 const copilotGuardWait = 30 * time.Second
 
 // copilotGuardMark opens each section of the guard's answer: what Copilot says
-// of the user settings, of the home's MCP file, and the policy file.
+// of the user settings and the repository's, and the policy file.
 const copilotGuardMark = "crewlet-guard: "
 
 // copilotRuleFamilies is every rule family a managed `permissions.deny` entry
-// may name; 1.0.114 rejects the whole policy for any other (its log says so).
+// may name, in any case (`shell(rm)` and `mcp(other)` are read as Shell's and
+// Mcp's); under any other Copilot does not start (measured on 1.0.129).
 var copilotRuleFamilies = []string{"Bash", "Shell", "PowerShell", "Read", "Edit", "Write", "Domain", "Mcp",
 	"CustomTool"}
 
@@ -83,7 +85,7 @@ func copilotGuard(ctx context.Context, box sandbox.Sandbox, req sandbox.RunReque
 	}
 	// A LOGIN SHELL WITH THE BOX'S BIN DIRECTORY FIRST, as the run's wrapper
 	// finds its copilot.
-	res, err := box.Exec(ctx, "sh -lc "+shellword.Quote(copilotGuardCommand(paths, policy.path(), len(servers) > 0)),
+	res, err := box.Exec(ctx, "sh -lc "+shellword.Quote(copilotGuardCommand(paths, policy.path())),
 		sandbox.ExecOptions{TimeoutSec: copilotGuardWait.Seconds()})
 	if err != nil {
 		return nil, "", fmt.Errorf("executor: asking the box's Copilot what it loads for the run: %w", err)
@@ -113,10 +115,11 @@ func copilotGuard(ctx context.Context, box sandbox.Sandbox, req sandbox.RunReque
 // copilotGuardCommand is the shell printing, each after its mark, what the
 // box's Copilot says of the user settings ([Paths.CopilotGuardSettings], moved
 // into a home of its own) and, where the start directory is in a repository,
-// the repository's (`--repo`, `--local`) with `config --list`; where mcp, the
-// errors of `mcp list` in the run's home; and the policy file's kind, owner and
-// content.
-func copilotGuardCommand(paths Paths, policy string, mcp bool) string {
+// the repository's (`--repo`, `--local`) with `config --list`; and the policy
+// file's kind, owner and content. A home's mcp-config.json Copilot rejects is
+// not asked about: the run's own server starts beside it all the same
+// (measured on 1.0.129, rejected whole or entry by entry).
+func copilotGuardCommand(paths Paths, policy string) string {
 	q := shellword.Quote
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
@@ -128,13 +131,10 @@ func copilotGuardCommand(paths Paths, policy string, mcp bool) string {
 	line(`  gt=$(mktemp -d) && mv -f "$gs" "$gt/settings.json" || exit 1`)
 	line(`  echo %s`, q(copilotGuardMark+"settings"))
 	line(`  COPILOT_HOME="$gt" copilot config --list < /dev/null 2>&1`)
-	if mcp {
-		line(`  echo %s`, q(copilotGuardMark+"mcp"))
-		line(`  COPILOT_HOME=%s copilot mcp list < /dev/null 2>&1 > /dev/null`, q(paths.CopilotHome()))
-	}
-	// A REPOSITORY'S TIERS ONLY UNDER A `.git`, of any kind, as Copilot finds
-	// one (measured on 1.0.114: a file, an empty directory, git off PATH);
-	// the workspace a run starts in has none, which saves two starts.
+	// A REPOSITORY'S TIERS ONLY UNDER A `.git` (measured on 1.0.129: a
+	// worktree's file, a directory with git off PATH; one naming no repository
+	// holds none, and asking costs a start); the workspace a run starts in has
+	// none, which saves two starts.
 	line(`  d=$PWD; while [ -n "$d" ] && [ ! -e "$d/.git" ]; do d=${d%%/*}; done`)
 	line(`  if [ -e "$d/.git" ]; then`)
 	line(`    echo %s`, q(copilotGuardMark+"repo"))
@@ -153,9 +153,8 @@ func copilotGuardCommand(paths Paths, policy string, mcp bool) string {
 	return b.String()
 }
 
-// copilotGuardSections is the guard's answer by section: "settings", "mcp",
-// "repo", "local" and "policy", each present only where the answer holds its
-// mark.
+// copilotGuardSections is the guard's answer by section: "settings", "repo",
+// "local" and "policy", each present only where the answer holds its mark.
 func copilotGuardSections(out string) map[string]string {
 	sections := map[string]string{}
 	name := ""
@@ -168,7 +167,7 @@ func copilotGuardSections(out string) map[string]string {
 	}
 	for l := range strings.Lines(out) {
 		if mark, ok := strings.CutPrefix(strings.TrimSuffix(l, "\n"), copilotGuardMark); ok &&
-			slices.Contains([]string{"settings", "mcp", "repo", "local", "policy"}, mark) && name != "policy" {
+			slices.Contains([]string{"settings", "repo", "local", "policy"}, mark) && name != "policy" {
 			flush()
 			name = mark
 			continue
@@ -182,8 +181,7 @@ func copilotGuardSections(out string) map[string]string {
 // copilotGuardVerdict is each reason out, the guard's answer, gives to refuse
 // the run, as FILE: KEY ENTRY: what Copilot's own `config --list` lists of the
 // user settings, on a run with the extension the warning that it ignores them
-// whole; what its `mcp list` rejects of the home's mcp-config.json; and the
-// policy's ([copilotPolicyVerdict]).
+// whole; and the policy's ([copilotPolicyVerdict]).
 func copilotGuardVerdict(out string, req sandbox.RunRequest, paths Paths, policy copilotPolicy,
 	servers []string, notes bool) []string {
 	sections := copilotGuardSections(out)
@@ -197,12 +195,16 @@ func copilotGuardVerdict(out string, req sandbox.RunRequest, paths Paths, policy
 			said = append(said, fmt.Sprintf("%s holds a value Copilot rejects, so it ignores every setting there, "+
 				"the run's experimental (without which it loads no extension) among them; it says %q", settings, l))
 		case notes && l == "extensions.mode=disabled":
-			said = append(said, fmt.Sprintf(`%s sets extensions.mode to "disabled", which loads no extension, `+
-				"the run's notes extension among them", settings))
+			// `config --list` prints the mode Copilot resolves: extensions.enabled
+			// false, or no enabled and a legacy mode of disabled or load_only.
+			said = append(said, fmt.Sprintf(`%s turns extensions off (extensions.enabled false, or a legacy `+
+				"extensions.mode of disabled or load_only), which loads no extension, the run's notes extension among "+
+				"them", settings))
 		case notes && l == "extensions.disabledExtensions="+extension:
 			said = append(said, fmt.Sprintf("%s lists %s, the run's notes extension, in extensions.disabledExtensions",
 				settings, extension))
-		case strings.HasPrefix(l, "permissions.disableBypassPermissionsMode="):
+		case strings.HasPrefix(l, "permissions.disableBypassPermissionsMode=") &&
+			l != "permissions.disableBypassPermissionsMode=false":
 			said = append(said, fmt.Sprintf("%s sets permissions.disableBypassPermissionsMode to %q, which turns "+
 				"--yolo off, so every call of the run's tools and its notes extension are refused", settings,
 				strings.TrimPrefix(l, "permissions.disableBypassPermissionsMode=")))
@@ -210,7 +212,7 @@ func copilotGuardVerdict(out string, req sandbox.RunRequest, paths Paths, policy
 	}
 	// A DISABLED SERVER OF THE RUN'S OWN, in the home's settings or the
 	// repository's (`config --list`, `--repo`, `--local`, one line an item),
-	// which the run never enables back (measured on 1.0.114: the bridge off).
+	// which the run never enables back (measured on 1.0.129: the bridge off).
 	for section, file := range map[string]string{"settings": settings,
 		"repo": ".github/copilot/settings.json", "local": ".github/copilot/settings.local.json"} {
 		for l := range strings.Lines(sections[section]) {
@@ -221,13 +223,6 @@ func copilotGuardVerdict(out string, req sandbox.RunRequest, paths Paths, policy
 			}
 		}
 	}
-	mcp := "Error: Invalid MCP config at " + paths.CopilotHome() + "/mcp-config.json: "
-	for l := range strings.Lines(sections["mcp"]) {
-		if why, ok := strings.CutPrefix(strings.TrimSuffix(l, "\n"), mcp); ok {
-			said = append(said, fmt.Sprintf("%s/mcp-config.json is a file Copilot rejects (%s), and then it starts "+
-				"no MCP server, the run's own among them", paths.CopilotHome(), why))
-		}
-	}
 	if answer, ok := sections["policy"]; ok {
 		said = append(said, copilotPolicyVerdict(answer, req, policy, servers, notes)...)
 	}
@@ -235,7 +230,7 @@ func copilotGuardVerdict(out string, req sandbox.RunRequest, paths Paths, policy
 }
 
 // copilotMemoryOff is the user settings file when it turns Copilot Memory off
-// (`config --list`), "" where it does not. The user's file alone: 1.0.114
+// (`config --list`), "" where it does not. The user's file alone: 1.0.129
 // refuses `memory` at `config --repo` and `--local` as no setting a repository
 // can override, and an interactive session ignores one written there by hand,
 // `false` or `true`, beside the user's (measured, measured.txt).
@@ -248,13 +243,29 @@ func copilotMemoryOff(out string, paths Paths) string {
 	return ""
 }
 
+// copilotMatcherKeys is the keys of a managed server list's entry, an object
+// holding exactly one of them: an entry of either list holding anything else,
+// or no object, is refused whole, so Copilot does not start (measured on
+// 1.0.129: a second key, an unknown key and a string in `deniedMcpServers`,
+// an unknown key in `allowedMcpServers`).
+var copilotMatcherKeys = []string{"serverName", "serverUrl", "serverCommand"}
+
 // copilotMatcher is one entry of a managed `allowedMcpServers` or
-// `deniedMcpServers` list: one of a server's literal name or a URL pattern
-// (a stdio server's command is matched by Copilot alone).
+// `deniedMcpServers` list: a server's literal name, a URL pattern or a stdio
+// server's command and arguments ([copilotServerLists]).
 type copilotMatcher struct {
-	ServerName    *string         `json:"serverName"`
-	ServerURL     *string         `json:"serverUrl"`
-	ServerCommand json.RawMessage `json:"serverCommand"`
+	ServerName    *string  `json:"serverName"`
+	ServerURL     *string  `json:"serverUrl"`
+	ServerCommand []string `json:"serverCommand"`
+}
+
+// copilotEntries is the entries of a managed server list, none where it is
+// not set.
+func copilotEntries(list *[]json.RawMessage) []json.RawMessage {
+	if list == nil {
+		return nil
+	}
+	return *list
 }
 
 // copilotManaged is the part of a managed policy the guard reads.
@@ -270,18 +281,19 @@ type copilotManaged struct {
 }
 
 // copilotPolicyVerdict is each reason the policy file's answer (its kind,
-// owner and content) gives to refuse the run. Copilot 1.0.114 loads no MCP
-// server and no extension where the file is a symbolic link, not root's, not a
-// JSON object, comments and trailing commas included, or names an unknown rule
-// family; otherwise a deny entry matching a server, an allow list leaving it
-// out, `allowManagedMcpServersOnly`, any `Mcp(...)` deny rule (every call
-// then needs an approval a headless run cannot give),
-// `strictPluginOnlyCustomization` and `disableBypassPermissionsMode` (any
-// string) switch the server or the extension off. All measured.
+// owner and content) gives to refuse the run. Copilot does not start where the
+// file is a symbolic link, not a regular file, not root's, not a JSON object
+// (comments and trailing commas included), names an unknown rule family, or
+// holds a `deniedMcpServers` entry other than one of its three matchers;
+// otherwise a deny entry matching a server, an allow list leaving it out,
+// `allowManagedMcpServersOnly`, any `Mcp(...)` deny rule (every call is then
+// refused for want of an approval), `strictPluginOnlyCustomization` and
+// `disableBypassPermissionsMode` (any value but false; no extension loads
+// either) switch the server or the extension off. All measured on 1.0.129.
 func copilotPolicyVerdict(answer string, req sandbox.RunRequest, policy copilotPolicy, servers []string,
 	notes bool) []string {
 	file := policy.path()
-	closed := "and then it loads no MCP server and no extension, the run's own among them"
+	closed := "so Copilot does not start"
 	head, content, _ := strings.Cut(answer, "\n")
 	switch {
 	case head == "":
@@ -311,11 +323,24 @@ func copilotPolicyVerdict(answer string, req sandbox.RunRequest, policy copilotP
 				"rejects the whole policy, %s", file, rule, closed)}
 		}
 	}
+	for _, list := range []struct {
+		name    string
+		entries []json.RawMessage
+	}{{"deniedMcpServers", m.Denied}, {"allowedMcpServers", copilotEntries(m.Allowed)}} {
+		for _, raw := range list.entries {
+			var entry map[string]json.RawMessage
+			if json.Unmarshal(raw, &entry) != nil || len(entry) != 1 || slices.IndexFunc(copilotMatcherKeys,
+				func(k string) bool { _, ok := entry[k]; return ok }) < 0 {
+				return []string{fmt.Sprintf("%s lists %s in %s, which is no object holding exactly one of %s, so "+
+					"it rejects the whole policy, %s", file, codexShown(raw), list.name, words.Or(copilotMatcherKeys), closed)}
+			}
+		}
+	}
 	var said []string
-	var bypass string
-	if json.Unmarshal(m.Permissions.Bypass, &bypass) == nil {
-		said = append(said, fmt.Sprintf("%s sets permissions.disableBypassPermissionsMode to %q, which turns --yolo "+
-			"off, so every call of the run's tools and its notes extension are refused", file, bypass))
+	if bypass := bytes.TrimSpace(m.Permissions.Bypass); len(bypass) > 0 && !slices.Contains([]string{"false", "null"},
+		string(bypass)) {
+		said = append(said, fmt.Sprintf("%s sets permissions.disableBypassPermissionsMode to %s, which turns --yolo "+
+			"off, so every call of the run's tools is refused and its notes extension does not load", file, bypass))
 	}
 	locks := copilotLocks(m.Strict)
 	if notes && locks["extensions"] {
@@ -327,7 +352,10 @@ func copilotPolicyVerdict(answer string, req sandbox.RunRequest, policy copilotP
 	}
 	for _, raw := range m.Permissions.Deny {
 		var rule string
-		if json.Unmarshal(raw, &rule) == nil && strings.HasPrefix(rule, "Mcp(") {
+		if json.Unmarshal(raw, &rule) != nil {
+			continue
+		}
+		if family, _, found := strings.Cut(rule, "("); found && strings.EqualFold(family, "Mcp") {
 			said = append(said, fmt.Sprintf("%s lists %q in permissions.deny, under which Copilot refuses every call "+
 				"of an MCP server's tools, the run's own among them", file, rule))
 		}
@@ -364,17 +392,26 @@ func copilotLocks(raw json.RawMessage) map[string]bool {
 }
 
 // copilotServerLists is each reason the policy's server lists give to block
-// the server name, s, as measured on 1.0.114: any deny entry matching it, by
-// its literal name (case kept) or a URL pattern; an allow list, empty
-// included, with no entry admitting it, where a remote server's name counts
-// only in a list holding no URL entry. A stdio server under an allow list
-// holding a command entry is Copilot's alone to judge.
+// the server name, s: a deny entry matching it, or an allow list, empty
+// included, with no entry admitting it. An entry matches by the server's
+// literal name, case kept; an HTTP server by a URL pattern
+// ([copilotURLMatches]); a stdio server by its whole command and arguments,
+// never a prefix of them. In an allow list holding a URL entry an HTTP
+// server's name no longer counts, and in one holding a command entry a stdio
+// server's no longer does, each kind counting for its own transport alone.
+// All measured on 1.0.129.
 func copilotServerLists(file, name string, s sandbox.MCPServer, m copilotManaged) []string {
+	remote := s.Transport == sandbox.TransportHTTP
+	argv := append([]string{s.Command}, s.Args...)
 	matches := func(e copilotMatcher, byName bool) bool {
-		if byName && e.ServerName != nil && *e.ServerName == name {
+		switch {
+		case byName && e.ServerName != nil && *e.ServerName == name:
 			return true
+		case remote:
+			return e.ServerURL != nil && copilotURLMatches(*e.ServerURL, s.URL)
+		default:
+			return e.ServerCommand != nil && slices.Equal(e.ServerCommand, argv)
 		}
-		return e.ServerURL != nil && s.Transport == sandbox.TransportHTTP && copilotURLMatches(*e.ServerURL, s.URL)
 	}
 	var said []string
 	for _, raw := range m.Denied {
@@ -388,20 +425,17 @@ func copilotServerLists(file, name string, s sandbox.MCPServer, m copilotManaged
 		return said
 	}
 	entries := make([]copilotMatcher, 0, len(*m.Allowed))
-	urls, commands := false, false
+	byName := true
 	for _, raw := range *m.Allowed {
 		var e copilotMatcher
 		if json.Unmarshal(raw, &e) != nil {
 			return said
 		}
-		urls = urls || e.ServerURL != nil
-		commands = commands || len(e.ServerCommand) > 0
+		if remote && e.ServerURL != nil || !remote && e.ServerCommand != nil {
+			byName = false
+		}
 		entries = append(entries, e)
 	}
-	if s.Transport != sandbox.TransportHTTP && commands {
-		return said
-	}
-	byName := s.Transport != sandbox.TransportHTTP || !urls
 	if !slices.ContainsFunc(entries, func(e copilotMatcher) bool { return matches(e, byName) }) {
 		shown, _ := json.Marshal(m.Allowed)
 		said = append(said, fmt.Sprintf("%s sets allowedMcpServers to %s, which leaves the server %s out",
@@ -411,9 +445,11 @@ func copilotServerLists(file, name string, s sandbox.MCPServer, m copilotManaged
 }
 
 // copilotURLMatches reports whether pattern, a managed list's serverUrl,
-// matches url as Copilot 1.0.114 does (measured): `*` stands for any run of
-// characters, anywhere, and the scheme compares without case, the path with
-// it.
+// matches url as Copilot does: `*` stands for any run of characters, anywhere
+// (a host, a port, a path's tail, the whole head), the scheme compares without
+// case and the path with it, and another port is another URL (measured on
+// 1.0.129). The host compares without case too, as RFC 3986 has it (the
+// measured servers were addresses, which have none).
 func copilotURLMatches(pattern, url string) bool {
 	pattern, url = copilotFoldOrigin(pattern), copilotFoldOrigin(url)
 	parts := strings.Split(pattern, "*")

@@ -467,7 +467,7 @@ var capStopSites = []capStopSite{
 				`{"type":"agent_settled","aborted":true}`, 1)
 	}},
 	{"Copilot's extension", executor.Copilot{}, func(t *testing.T) string {
-		return capFixture(t, "copilot", "1.0.114", "capped.result.jsonl")
+		return capFixture(t, "copilot", "1.0.129", "capped.result.jsonl")
 	}},
 	{"Antigravity's cap", executor.AntigravityCLI{}, func(t *testing.T) string {
 		return capFixture(t, "agy", "1.5.30", "capped.stream.jsonl")

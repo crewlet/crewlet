@@ -1201,10 +1201,10 @@
 // A refused launch keeps its session, which a relaunch would resume and the
 // store keeps. The extension SDK has no delete, so the run's extension calls
 // sessions.bulkDelete through a second client on the internal
-// `_internalConnection` (copilot_steer.js); a refusal costs 4.4 s on 1.0.114,
-// 65 s on 1.0.115. Extensions off refuse only a run whose notes or cap need
-// it; one needing it for checkouts alone runs but is not relaunched. A release
-// moved re-measures the client, the warningType, the store's tables.
+// `_internalConnection` (copilot_steer.js); a refusal costs about 2 s on
+// 1.0.129. Extensions off refuse only a run whose notes or cap need it; one
+// needing it for checkouts alone runs but is not relaunched. A release moved
+// re-measures the client, the warningType, the store's tables.
 //
 // # A box's release is pinned
 //
@@ -1214,7 +1214,7 @@
 // the run runs, so:
 //   - Every read runs under its launch's switches ([releaseAsk]): the unsets
 //     and pins of the harness's [Harness.Output] and [Harness.Pins], never a
-//     list kept beside them. Copilot 1.0.114 with auto-update on runs a newer
+//     list kept beside them. Copilot 1.0.129 with auto-update on runs a newer
 //     cached package (measured). No pin a request moves (a model, an
 //     endpoint) picks a release.
 //   - No release changes under a session: Claude Code updates itself in the

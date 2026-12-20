@@ -16,7 +16,7 @@ func TestARunNamesTheShellsItsEndStopped(t *testing.T) {
 	for _, run := range []struct {
 		harness Harness
 		release string
-	}{{ClaudeCode{}, "2.1.310"}, {Copilot{}, "1.0.114"}, {Kimi{}, "2.7.2"}, {OpenCode{}, "2.3.2"}, {Grok{}, "2.0.15"},
+	}{{ClaudeCode{}, "2.1.310"}, {Copilot{}, "1.0.129"}, {Kimi{}, "2.7.2"}, {OpenCode{}, "2.3.2"}, {Grok{}, "2.0.15"},
 		{QwenCode{}, "0.28.4"}} {
 		t.Run(run.harness.Name(), func(t *testing.T) {
 			t.Parallel()
@@ -162,16 +162,17 @@ func TestAQwenTurnRefusedOnANoticeIsNoAnswer(t *testing.T) {
 	}
 }
 
-// A COPILOT RUN THE SCRIPT ENDED IS WHAT ITS MAIN AGENT'S LAST TURN WAS:
-// it succeeds though Copilot wrote an `aborted` idle as it was interrupted, which
-// it does at times. One whose last turn was aborted before that did not finish,
-// nor one whose main agent's own turn failed. All but the last two as recorded.
+// A COPILOT RUN THE SCRIPT ENDED IS WHAT ITS MAIN AGENT'S LAST TURN WAS: it
+// ended, though Copilot writes no `result` once interrupted, and succeeds though
+// Copilot wrote an `aborted` idle as it was. One whose last turn was aborted
+// before that did not finish, nor one whose main agent's own turn failed. All
+// but the last two as recorded.
 //
 // Mutations, each red: judge the end's status; take any aborted idle for its last
-// turn's, or none.
+// turn's, or none; take the script's word for no end.
 func TestACopilotRunTheScriptEndedIsWhatItsLastTurnWas(t *testing.T) {
 	t.Parallel()
-	late := subagentLines(t, Copilot{}, "1.0.114", "lateidle")
+	late := subagentLines(t, Copilot{}, "1.0.129", "lateidle")
 	// last is its main agent's last turn's end: the second of two such lines.
 	last := slices.Index(late, `{"type":"abort","data":{"reason":"user_initiated"}}`) - 1
 	with := func(lines []string, at int, line string) []string {
@@ -183,10 +184,10 @@ func TestACopilotRunTheScriptEndedIsWhatItsLastTurnWas(t *testing.T) {
 		lines []string
 		want  string
 	}{
-		"a finished run":                      {subagentLines(t, Copilot{}, "1.0.114", "shell"), ""},
+		"a finished run":                      {subagentLines(t, Copilot{}, "1.0.129", "shell"), ""},
 		"an aborted idle after the interrupt": {late, ""},
-		"no result, as Copilot wrote none":    {subagentLines(t, Copilot{}, "1.0.114", "noresult"), ""},
-		"a failed turn, then one that ended":  {subagentLines(t, Copilot{}, "1.0.114", "recovered"), ""},
+		"no result, as Copilot wrote none":    {subagentLines(t, Copilot{}, "1.0.129", "noresult"), ""},
+		"a failed turn, then one that ended":  {subagentLines(t, Copilot{}, "1.0.129", "recovered"), ""},
 		"a turn aborted before it":            {with(late, last, `{"type":"assistant.idle","data":{"aborted":true}}`), "aborted"},
 		"a turn that failed":                  {with(late, last, `{"type":"session.error","data":{"errorType":"query","message":"400 refused"}}`), "400 refused"},
 	} {
@@ -204,14 +205,14 @@ func TestACopilotRunTheScriptEndedIsWhatItsLastTurnWas(t *testing.T) {
 	}
 }
 
-// COPILOT'S NOTICE THAT A SUB-AGENT ENDED HANDS ITS ANSWER OVER BY ITSELF: 1.0.114
+// COPILOT'S NOTICE THAT A SUB-AGENT ENDED HANDS ITS ANSWER OVER BY ITSELF: 1.0.129
 // puts a `read_agent` of its own after each, and a main agent asked on the notice
 // alone has still been told.
 //
 // Mutation: take the read alone.
 func TestACopilotNoticeAloneHandsASubAgentsAnswerOver(t *testing.T) {
 	t.Parallel()
-	lines := slices.DeleteFunc(subagentLines(t, Copilot{}, "1.0.114", "mid"), func(l string) bool {
+	lines := slices.DeleteFunc(subagentLines(t, Copilot{}, "1.0.129", "mid"), func(l string) bool {
 		return strings.Contains(l, `"read_agent"`)
 	})
 	if gap, _ := subagentsOf(Copilot{}, lines); gap != "" {

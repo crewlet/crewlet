@@ -411,7 +411,7 @@ func (r *copilotReading) wordsInto(s *entryShape) {
 // ([copilotMainRequest]) begun after the line ([copilotBegan]), with no
 // compaction between that may have left it only in the summary (ADR-0177): one
 // not stated failed, unless the note stands among the trailing messages its
-// start counts (`retainedInputMessages`; measured on 1.0.114,
+// start counts (`retainedInputMessages`; measured on 1.0.129,
 // compacted-queued), as [copilotWindow] counts them. The line alone is no
 // proof (ruling 1 of #1818's design): a kill or a refusal can follow it. A
 // last line with no newline is a write cut off; one past the bound, no note.
@@ -499,7 +499,7 @@ func (c *copilotNotes) read(ev copilotNoteLine, ok bool) {
 			c.pending[inbox] = copilotPending{line: c.n, at: at}
 		}
 	case "session.usage_record":
-		// A FAILED MAIN REQUEST WRITES NONE (measured on 1.0.114: a
+		// A FAILED MAIN REQUEST WRITES NONE (measured on 1.0.129: a
 		// provider answering 500 past its five retries left a
 		// session.error and no usage record), so it settles nothing.
 		if !ev.AgentID.empty() || ev.Data.Usage.InteractionType != copilotMainRequest {
@@ -560,7 +560,7 @@ func copilotRetained(pending map[string]copilotPending, messages []int, count in
 // messages the main agent's model reads, by number, as Copilot counts them
 // toward a compaction's `retainedInputMessages`. Only what the compaction
 // captures prove is no message is left out: the count before each start is
-// its `preCompactionMessagesLength` (1.0.114; a test holds them equal);
+// its `preCompactionMessagesLength` (1.0.129; a test holds them equal);
 // any other kind, a line of no kind read, one past the bound, and one naming
 // an agent no `subagent.started` announced count, which only narrows the
 // window. The compaction's own start is where the count is read.
@@ -588,7 +588,8 @@ func (w *copilotWindow) read(n int, ev copilotNoteLine, ok bool) {
 func copilotMessage(ev copilotNoteLine) bool {
 	switch ev.Type {
 	case "hook.start", "assistant.turn_start", "assistant.turn_end", "tool.execution_start",
-		"session.start", "session.permissions_changed", "session.usage_record", "session.info":
+		"session.start", "session.permissions_changed", "session.permission_grants_recorded",
+		"session.tool_baseline", "session.usage_record", "session.info":
 		return false
 	case "hook.end":
 		return !ev.bareHook
@@ -605,9 +606,9 @@ type copilotPending struct {
 // copilotBegan is when the request a main agent's usage record states began:
 // its line's time less the request's `duration`, in milliseconds. A request
 // begun before a note's line never carried the note, whatever came after it;
-// measured on 1.0.114 (inflight-note, inflight-final), a note sent while a
+// measured on 1.0.129 (inflight-note, inflight-final), a note sent while a
 // request is in flight has its line written as the next request is made, so
-// every request that held one began 5 to 1,000 ms after its line. False where
+// every request that held one began 15 to 232 ms after its line. False where
 // either cannot be read: that record holds nothing.
 func copilotBegan(ev copilotNoteLine) (time.Time, bool) {
 	at, ok := copilotTime(ev.Timestamp)
@@ -647,7 +648,7 @@ type copilotNoteLine struct {
 		// trailing conversation messages (the turn's not-yet-answered input)
 		// kept verbatim after the summary instead of being compacted.
 		// Omitted when every message at compaction start is summarized."
-		// (schemas/session-events.schema.json, 1.0.114's bundle.) A whole
+		// (schemas/session-events.schema.json, 1.0.129's bundle.) A whole
 		// int64 ([looseInt]), else 0.
 		RetainedInputMessages int64
 		Usage                 struct {
@@ -781,7 +782,7 @@ func (l *copilotNoteLine) summarised(line noteLine, s *summaryRead) {
 // request, on its `session.usage_record`: a subagent's is
 // `conversation-subagent` (and its record names its agent), and the session's
 // sampling, background and compaction calls have kinds of their own
-// (session-events.d.ts on 1.0.114; measured, subagent-note). Only such a
+// (session-events.d.ts on 1.0.129; measured, subagent-note). Only such a
 // request carries the main conversation a note was sent into.
 const copilotMainRequest = "conversation-agent"
 

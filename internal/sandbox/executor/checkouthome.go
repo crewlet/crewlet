@@ -187,7 +187,7 @@ type checkoutForm string
 const (
 	// checkoutFormClaude is Claude Code's walk of .claude/rules.
 	checkoutFormClaude checkoutForm = "claude"
-	// checkoutFormCopilot is Copilot 1.0.114's walk of .claude/rules.
+	// checkoutFormCopilot is Copilot 1.0.129's walk of .claude/rules.
 	checkoutFormCopilot checkoutForm = "copilot"
 	// checkoutFormQwen is Qwen Code's walk of .qwen/rules.
 	checkoutFormQwen checkoutForm = "qwen"
