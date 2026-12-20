@@ -410,9 +410,9 @@ func TestAScriptThatReadsRecordsSaysWhenItHas(t *testing.T) {
 const codexSubAgent = "0b5e0000-0000-4000-8000-00000000000c"
 
 // storeReads is whether a store count reading paths reads at, or below or
-// above it.
+// above it; nothing refused, at "", is none it reads.
 func storeReads(paths []string, at string) bool {
-	return slices.ContainsFunc(paths, func(p string) bool {
+	return at != "" && slices.ContainsFunc(paths, func(p string) bool {
 		return p == at || strings.HasPrefix(at, p+"/") || strings.HasPrefix(p, at+"/")
 	})
 }
