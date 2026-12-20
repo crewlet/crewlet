@@ -102,12 +102,14 @@ func TestAHeldQwenRunAsksTheEngineAndEndsOnItsWord(t *testing.T) {
 }
 
 // A HELD QWEN RUN SAYS THE ENGINE'S NOTE ONLY THROUGH THE GATE: a note said as a
-// cron turn of Qwen Code's own runs waits for the heartbeat at rest, a
-// notification turn asked for meanwhile is refused and asked again after the
-// note, and the wait does not count toward the note's going unheard.
+// cron turn of Qwen Code's own runs waits for the heartbeat at rest; a
+// notification turn asked for meanwhile is taken at once, since Qwen Code
+// retains a notice refused and beats its hold until a prompt ends, which would
+// keep the gate shut for good; and the wait does not count toward the note's
+// going unheard.
 //
-// Mutations: send at once, accept the turn, or run the unheard clock at the
-// gate: red.
+// Mutations: send at once, refuse the turn while the note waits, or run the
+// unheard clock at the gate: red.
 func TestAHeldQwenRunSaysTheEnginesNoteOnlyThroughTheGate(t *testing.T) {
 	t.Parallel()
 	agent := qwenTask("agent", "c1", "running")
@@ -143,8 +145,8 @@ func TestAHeldQwenRunSaysTheEnginesNoteOnlyThroughTheGate(t *testing.T) {
 			t.Errorf("the cron turn began at %d and ended at %d, and the note was sent at %d", busy, idle, prompt)
 		}
 	})
-	t.Run("a turn asked for meanwhile is refused, then taken after the note", func(t *testing.T) {
-		if refused < 0 || refused > prompt || accepted < prompt {
+	t.Run("a turn asked for meanwhile is taken at once, before the note", func(t *testing.T) {
+		if refused >= 0 || accepted < 0 || accepted > prompt {
 			t.Errorf("the turn was refused at %d and taken at %d, and the note sent at %d", refused, accepted, prompt)
 		}
 	})
@@ -216,5 +218,47 @@ func TestAHeldQwenRunNamesTheCronFireItsNoteCrossed(t *testing.T) {
 		!slices.Equal(res.Dropped, []string{"* * * * * (recurring): CRONMARK-B tick"}) || !res.DroppedUnnamed {
 		t.Errorf("exit %d: the run names %q folded and %q dropped, others unnamed %v; want A folded, B dropped, others unnamed",
 			code, res.Folded, res.Dropped, res.DroppedUnnamed)
+	}
+}
+
+// A QWEN NOTICE REFUSED AS THE NOTE GOES IN IS TOLD AFTER IT: a sub-agent's
+// end told while the note's turn has yet to show is refused, asked again for
+// seven seconds and then retained by Qwen Code, its hold shutting the gate
+// meanwhile; the note's turn showing puts the note in front of the agent, so
+// the notice asked anew before the note is answered is taken, and the run
+// ends well with the note heard.
+//
+// Mutations: refuse once the note is in front of the agent, or count it
+// delivered only once its turn ends: red.
+func TestAQwenNoticeRefusedAsTheNoteGoesInIsToldAfterIt(t *testing.T) {
+	t.Parallel()
+	_, code, saw, _, heard := qwenHeldRun(t, map[string]any{"launched": []string{"c1"}, "slowMs": 8000, "noticeInPrompt": "c2",
+		"asks": []map[string]any{{"tasks": []any{qwenTask("agent", "c1", "running")}}}}, 60_000,
+		`{"do":"say","say":"HOLD-NOTE-1","said":1}`, `@1 {"do":"end","why":"the engine ended it"}`)
+	var refused, taken []map[string]any
+	for _, s := range saw {
+		switch {
+		case s["turn"] != "c2":
+		case reflect.DeepEqual(s["answer"], map[string]any{"accepted": false}):
+			refused = append(refused, s)
+		default:
+			taken = append(taken, s)
+		}
+	}
+	if len(refused) != 4 || refused[3]["turnId"] != refused[0]["turnId"] || refused[3]["at"].(float64)-refused[0]["at"].(float64) < 7000 {
+		t.Fatalf("the notice was refused %v, want four times under one turn id over seven seconds and more", refused)
+	}
+	if len(taken) != 1 || taken[0]["turnId"] != refused[0]["turnId"].(string)+"-again" ||
+		!reflect.DeepEqual(taken[0]["answer"], map[string]any{}) {
+		t.Errorf("the notice was taken %v, want once, asked anew as the note's turn ended", taken)
+	}
+	delivered, said := false, false
+	for _, h := range heard {
+		delivered = delivered || h["delivered"] == 1.0
+		report, _ := h["report"].(map[string]any)
+		said = said || (report != nil && report["said"] == 1.0)
+	}
+	if code != 0 || !delivered || !said {
+		t.Errorf("exit %d: the hold client heard %v, want the note delivered and heard", code, heard)
 	}
 }

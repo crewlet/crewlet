@@ -56,15 +56,20 @@
 //                     the prompt of a cron fire whose turn begins as the next
 //                     prompt after the brief comes in, once the minute the
 //                     brief's turn ended in is over; slowMs, how long that
-//                     prompt's turn says nothing first (its model's answer)
+//                     prompt's turn says nothing first (its model's answer);
+//                     noticeInPrompt, a sub-agent's (its call) whose end is
+//                     told as that prompt's turn begins
 //
 // A held run's helper asks for the active-work heartbeat at initialize: the
 // stand-in then beats each change of what holds the session (a cron turn's
-// `session` hold, a notification's from a task's cancel until its turn
-// ends). A prompt after the brief's is a turn of its own, answered with one
-// reply; a task's cancel is answered as 0.28.4 answers one, and a turn
-// telling of it follows; a notification turn refused is asked again once the
-// prompt that came after it is answered.
+// `session` hold, a notice's from its task's end until its turn ends). A
+// prompt after the brief's is a turn of its own, answered with one reply; a
+// task's cancel is answered as 0.28.4 answers one, and a turn telling of it
+// follows. A NOTICE'S TURN REFUSED is handled as 0.28.4 handled one on the
+// build VM (acp-notice-refused.jsonl): asked again under the same turn id
+// after the capture's gaps between its refused asks, then retained with the
+// capture's message, its hold beaten on, until a prompt's turn ends, when it
+// is asked anew before that prompt is answered.
 //
 // session/load answers the load of a session the helper continues as ACP's
 // loadSession does: the session's history replayed first as session/update
@@ -135,6 +140,18 @@ let seq = 0
 let prompts = 0
 const deferred = []
 let briefEnded = 0
+// notices is the notification hold of each notice not yet told, busy whether a
+// cron turn holds the session.
+const notices = new Set()
+let busy = false
+// retryGaps and retained are 0.28.4's handling of a notice's turn refused,
+// read from the capture: the gaps between the refused asks of its first turn
+// id, and the update it says once it stops asking.
+const refusedCapture = capture(path.join(path.dirname(env.QWEN_FAKE_TURN), "acp-notice-refused.jsonl"))
+const refusedAsks = refusedCapture.filter((m) => m.dir === "in-req" && m.method === "_qwencode/start_turn")
+const refusedAt = refusedAsks.filter((m) => m.params.turnId === refusedAsks[0].params.turnId).map((m) => m.at)
+const retryGaps = refusedAt.slice(1).map((at, i) => at - refusedAt[i])
+const retained = refusedCapture.find((m) => m.dir === "in-note" && /^Background result retained/.test(m.params?.update?.content?.text ?? "")).params.update
 let cancelled = null
 const cancelArrived = new Promise((resolve) => (cancelled = resolve))
 
@@ -245,32 +262,47 @@ const notice = (task, text = "Background agent completed.", source = "background
 const usage = () =>
   update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "" }, _meta: { usage: { inputTokens: 1, outputTokens: 1 } } })
 
-// beat sends the heartbeat, holding holds, where the helper asked for it.
-function beat(holds) {
-  if (beating) log({ beat: holds })
+// beat sends the heartbeat, holding what holds the session now, where the
+// helper asked for it.
+function beat() {
+  const holds = [...(busy ? [{ category: "session", id: "session:active-turn" }] : []),
+    ...[...notices].map((id) => ({ category: "notification", id }))]
+  if (beating) log({ beat: holds, at: Date.now() })
   if (beating) send({ jsonrpc: "2.0", method: "qwen/notify/channel/active-work", params: { v: 1, seq: ++seq, sessions: [{ sessionId: session, holds }] } })
 }
 
 // notify opens a notification turn telling of about, and runs it whole once
-// accepted; one refused is asked again once the next prompt is answered.
+// accepted; one refused is asked again, and then retained, as 0.28.4 does.
 async function notify(turnId, about, text) {
-  const told = await ask("_qwencode/start_turn", { sessionId: session, source: "background_notification", turnId, ...about })
-  log({ turn: about.toolUseId ?? about.taskId, ms: told.ms, answer: told.m.result ?? told.m.error })
-  if (told.m.result?.accepted === false) {
-    deferred.push(() => notify(turnId + "-again", about, text))
-    return
+  const hold = about.taskId ?? turnId
+  notices.add(hold)
+  beat()
+  for (let tries = 0; ; tries++) {
+    const told = await ask("_qwencode/start_turn", { sessionId: session, source: "background_notification", turnId, ...about })
+    log({ turn: about.toolUseId ?? about.taskId, turnId, at: Date.now(), ms: told.ms, answer: told.m.result ?? told.m.error })
+    if (told.m.result?.accepted !== false) break
+    if (tries === retryGaps.length) {
+      update(retained)
+      deferred.push(() => notify(turnId + "-again", about, text))
+      return
+    }
+    await new Promise((resolve) => setTimeout(resolve, retryGaps[tries]))
   }
-  beat([{ category: "notification", id: turnId }])
   notice(about, text)
   usage()
   send({ jsonrpc: "2.0", method: "_qwencode/end_turn", params: { sessionId: session, reason: "end_turn", turnId } })
-  beat([])
+  notices.delete(hold)
+  beat()
 }
 
 // held answers a held run's prompt after the brief: its turn, with the fold
-// first where one is due, then the notification turns refused before it.
+// first where one is due; the notices retained are asked anew before the
+// answer and told after it.
 async function held(id, text) {
-  log({ prompt: text })
+  log({ prompt: text, at: Date.now() })
+  const call = background?.noticeInPrompt
+  if (call) notify(`${session}########prompt-${call}`, { kind: "agent", toolUseId: call, status: "completed",
+    taskId: "general-purpose-" + call })
   if (background?.slowMs) await new Promise((resolve) => setTimeout(resolve, background.slowMs))
   if (background?.fold) {
     const next = Math.floor(briefEnded / 60_000) * 60_000 + 60_000
@@ -279,9 +311,10 @@ async function held(id, text) {
   }
   update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "NOTE-HEARD" } })
   usage()
+  const told = deferred.splice(0).map((again) => again())
   send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } })
-  beat([])
-  for (const again of deferred.splice(0)) await again()
+  beat()
+  await Promise.all(told)
 }
 
 // tasks answers an ask of the session's tasks and opens the turns due after it,
@@ -292,10 +325,14 @@ async function tasks(id) {
   const due = taskAsks < background.asks.length
   const now = background.asks[Math.min(taskAsks++, background.asks.length - 1)]
   if (due && now.busy === "start") {
-    beat([{ category: "session", id: "session:active-turn" }])
+    busy = true
+    beat()
     update({ sessionUpdate: "user_message_chunk", content: { type: "text", text: now.busyText ?? "CRONMARK busy" }, _meta: { source: "cron" } })
   }
-  if (due && now.busy === "end") beat([])
+  if (due && now.busy === "end") {
+    busy = false
+    beat()
+  }
   if (due && now.startTurn) notify(`${session}########busy${taskAsks}`, { kind: "shell", taskId: "bg_busy0000", status: "completed" },
     "Shell command completed.")
   send({ jsonrpc: "2.0", id, result: { v: 1, sessionId: session, tasks: now.tasks } })

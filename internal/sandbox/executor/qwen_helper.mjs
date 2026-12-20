@@ -847,10 +847,12 @@ class Host {
     switch (m.method) {
       case "_qwencode/start_turn":
         // AT ONCE, as the ask above: a late answer breaks the turn. REFUSED
-        // while a note of the engine's is under way and not yet in front of
-        // the agent: Qwen Code asks again after it (measured on 0.28.4), where
-        // a turn begun would be cut by the note's prompt.
-        if (this.sending !== null && !this.sending.delivered) {
+        // only from a note's write until it is in front of the agent, where
+        // a turn begun would be cut by the note's prompt. NEVER WHILE IT WAITS
+        // AT THE GATE: Qwen Code asks again at 1, 2 and 4 s, then retains the
+        // notice until a prompt's turn ends, its notification hold beaten on,
+        // so the gate never opens and the note never goes (measured on 0.28.4).
+        if (this.sending?.written && !this.sending.delivered) {
           this.answer(m.id, { accepted: false })
           return
         }
