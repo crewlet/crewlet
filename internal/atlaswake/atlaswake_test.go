@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/toolname"
@@ -372,8 +373,9 @@ func TestAWakeSaysNothingOutsideTheClosedWords(t *testing.T) {
 	}
 	one := routed[0]
 	if one.To.Handle != "sre" || one.WakeID != WakeID(good) || !one.WakeAt.Equal(noon) || one.Body != "" ||
-		one.Sender != "" {
-		t.Fatalf("the routed wake reads %+v, want sre's, derived, with no body and no sender", one)
+		one.Sender != "" || one.Writer == nil || one.Writer.Kind != iam.ActorSystem {
+		t.Fatalf("the routed wake reads %+v, want sre's, derived, with no body, no sender and the engine "+
+			"as its writer", one)
 	}
 	prompt := Prompt{}.Build(one.Inbound, nil)
 	for _, want := range []string{checkout.String(), "(service)", "`alerting`", "`contested`", toolname.AtlasGet} {

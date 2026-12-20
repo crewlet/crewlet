@@ -269,7 +269,7 @@ The agent seat that owns an [atlas](atlas.md) entry is woken when the entry drif
 
 - **Claimed, then published.** The seat's record on the entry in the coordination store is written first, at the revision it was read at, and the publish follows. A publish the broker refused is made again by the next pass, five minutes later, from what the record says.
 - **One wake an entry a day.** Its id is derived from the seat, the entry and the UTC day, and every copy carries the claim's instant, so a publish made again collapses into the wake it already made.
-- **One conversation per entry, and nobody sent it.** Two entries are two turns. The wake names no sender and no actor, and carries no body: the entry's id, its kind and the change classes are all it says.
+- **One conversation per entry, and nobody sent it.** Two entries are two turns. The wake names no sender and no actor, its writer the engine, and carries no body: the entry's id, its kind and the change classes are all it says.
 - **Not held, skipped.** Unlike other mail, a wake for a seat that is paused, unplaced or parked on its budget or its models is not published at all, so it is not waiting, out of date, when the seat resumes.
 
 ### A seat's mailbox exists before the seat is running
