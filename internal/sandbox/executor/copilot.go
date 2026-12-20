@@ -743,12 +743,28 @@ func (Copilot) Parse(stdout []byte) sandbox.Result { return decodeAll(&copilotEv
 // `--experimental` there itself, so the file is held and put back
 // ([Copilot.homeRestore]).
 func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, _ Session,
-	paths Paths) (string, error) {
+	paths Paths) (_ string, err error) {
 	helper, helperErr := noteHelperFor(ctx, box)
 	if helperErr != nil && !errors.Is(helperErr, errNoHelperBuild) {
 		return "", helperErr
 	}
-	// THE GUARD BEFORE ANY WRITE: a refused run leaves the home as it found it.
+	// HELD FIRST, so the guard asks about the person's own bytes however
+	// another run holding the file left it ([holdHomeAt]), and BEFORE ANY OTHER
+	// WRITE: a run refused, or failing before its script starts, puts it back
+	// at once, leaving the home as it found it and keeping no other run's
+	// put-back waiting on it. Copilot saves
+	// `--experimental` there itself, whole, through a link where it is one,
+	// its comments dropped (measured on 1.0.129).
+	if err = holdHome(ctx, box, paths.CopilotSettings(), paths.CopilotHeldSettings()); err != nil {
+		return "", err
+	}
+	defer func() {
+		if err == nil {
+			return
+		}
+		err = errors.Join(err, execOK(context.WithoutCancel(ctx), box, putBackHome(paths.CopilotSettings(),
+			paths.CopilotHeldSettings()), "putting back "+paths.CopilotSettings()+" for a run that did not start"))
+	}()
 	guarded, err := copilotGuard(ctx, box, req, paths, c.policy)
 	if err != nil {
 		return "", err
@@ -781,12 +797,6 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 		if err = writeHome(ctx, box, paths, paths.CopilotConfig(), trusted); err != nil {
 			return "", fmt.Errorf("executor: trusting the run's start directory in Copilot's config: %w", err)
 		}
-	}
-	// HELD FOR COPILOT'S OWN SAVE: under `--experimental` it writes the file
-	// whole, through a link where it is one, its comments dropped (measured
-	// on 1.0.129).
-	if err = holdHome(ctx, box, paths.CopilotSettings(), paths.CopilotHeldSettings()); err != nil {
-		return "", err
 	}
 	// ASIDE WHERE COPILOT APPLIES NONE OF IT ([copilotSettingsAside]): emptied
 	// through a link where it is one, which the put-back above restores.

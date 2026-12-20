@@ -214,8 +214,9 @@ func copilotGuardCommand(paths Paths, policy string) string {
 	line(`gd=%s; gh="$gd/home" ge="$gd/err"; trap 'rm -rf "$gd"' EXIT`, q(paths.CopilotGuardDir()))
 	line(`rm -rf "$gd"; mkdir -p "$gh" || exit 1`)
 	line(`if command -v copilot > /dev/null 2>&1; then`)
-	// THROUGH A LINK as the run reads it; none where it leads nowhere.
-	line(`  f=none; if [ -e %[1]s ]; then cp -- %[1]s "$gh/settings.json" || exit 1`, q(paths.CopilotSettings()))
+	// THE PERSON'S OWN, as held ([holdHomeAt]), not as another run holding the
+	// file left it; none where a link leads nowhere.
+	line(`  f=none; if [ -e %[1]s ]; then cp -- %[1]s "$gh/settings.json" || exit 1`, q(paths.CopilotHeldSettings()))
 	line(`    case $(tr -d ' \t\r\n' < "$gh/settings.json") in ''|'{}') f=blank;; *) f=content;; esac; fi`)
 	line(`  echo %s; echo "$f"`, q(copilotGuardMark+"file"))
 	line(`  echo %s`, q(copilotGuardMark+"settings"))

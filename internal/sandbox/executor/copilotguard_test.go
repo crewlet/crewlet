@@ -528,3 +528,82 @@ func checkSettingsAre(t *testing.T, home, file, what, want string, there bool) {
 		t.Errorf("%s settings %q (%v), want the home's %q byte for byte", what, raw, err, want)
 	}
 }
+
+// A COPILOT RUN IS ASKED ABOUT THE PERSON'S OWN SETTINGS WHILE ANOTHER RUN
+// HOLDS THEM: two boxes' settings.json lead to one file another box's run
+// holds and saved its own into. The run is asked about the person's bytes,
+// starts on the file as it stands and leaves it held; the other run's
+// put-back then gives the person's back. A refused run gives its hold up at
+// once.
+// Mutations, each red: ask about the file as it stands; hold after the guard;
+// keep a refused run's hold.
+func TestACopilotRunIsAskedAboutThePersonsOwnWhileAnotherRunHoldsThem(t *testing.T) {
+	const person = "{\n  \"theme\": \"dark\"\n}\n"
+	const saved = `{"experimental":true,"theme":"dark"}`
+	for _, refused := range []bool{false, true} {
+		t.Run(map[bool]string{false: "started", true: "refused"}[refused], func(t *testing.T) {
+			target := filepath.Join(t.TempDir(), "settings.json")
+			if err := os.WriteFile(target, []byte(person), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			runner, box := standInBox(t, executor.NewCopilot(), map[string]string{"copilot": copilotGuardStandIn})
+			local, err := sandbox.NewLocal(sandbox.LocalOptions{Placement: sandbox.Direct, StateDir: t.TempDir()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			other, err := local.Create(t.Context(), sandbox.Spec{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { other.Close(t.Context()) })
+			paths, otherPaths := executor.PathsFor(box), executor.PathsFor(other)
+			for _, p := range []executor.Paths{paths, otherPaths} {
+				if err = os.MkdirAll(p.CopilotHome(), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err = os.Symlink(target, p.CopilotSettings()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err = executor.HoldHome(t.Context(), other, otherPaths.CopilotSettings(),
+				otherPaths.CopilotHeldSettings()); err != nil {
+				t.Fatal(err)
+			}
+			if err = os.WriteFile(target, []byte(saved), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			req := sandbox.RunRequest{Brief: "go", MCPServers: loadsBridge, Steer: loadsSteer}
+			if refused {
+				plant(t, box, map[string]string{"answer.fails": ""})
+				if _, err = runner.Start(t.Context(), box, req); err == nil {
+					t.Fatal("a run whose Copilot does not answer the guard started")
+				}
+			} else {
+				runToEnd(t, runner, box, req)
+				checkSettingsAre(t, paths.Home, "asked.settings", "Copilot was asked about", person, true)
+				checkSettingsAre(t, paths.Home, "run.settings", "the run started on", saved, true)
+			}
+			// AS THE RUNS LEFT IT, the run's own Copilot save on the other's.
+			want := saved
+			if !refused {
+				want = "{\n  \"experimental\": true\n}\n"
+			}
+			if raw, _ := os.ReadFile(target); string(raw) != want {
+				t.Errorf("the file the other run still holds is %q after the run, want %q as the runs left it", raw, want)
+			}
+			if left, _ := filepath.Glob(paths.CopilotHeldSettings() + "*"); len(left) != 0 {
+				t.Errorf("the run's hold stands after it: %q", left)
+			}
+			if err = executor.PutBackHome(t.Context(), other, otherPaths.CopilotSettings(),
+				otherPaths.CopilotHeldSettings()); err != nil {
+				t.Fatal(err)
+			}
+			if raw, _ := os.ReadFile(target); string(raw) != person {
+				t.Errorf("once both runs ended the file holds %q, want the person's own %q", raw, person)
+			}
+			if left, _ := filepath.Glob(target + ".crewlet-*"); len(left) != 0 {
+				t.Errorf("left beside the file: %q", left)
+			}
+		})
+	}
+}

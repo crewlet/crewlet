@@ -139,7 +139,11 @@ func homeFiles(t *testing.T, dir string) map[string]string {
 	}
 	files := map[string]string{}
 	for _, e := range entries {
-		files[e.Name()] = readHome(t, filepath.Join(dir, e.Name()))
+		// A SHARED HOLD'S RECORDS stand beside a held file while it is held
+		// ([heldShared]); none outlives its put-back (sharedLeft).
+		if !strings.Contains(e.Name(), heldShared) {
+			files[e.Name()] = readHome(t, filepath.Join(dir, e.Name()))
+		}
 	}
 	return files
 }
@@ -194,6 +198,9 @@ func TestTheSectionsGoIntoTheHomeFileTheHarnessReads(t *testing.T) {
 				runShell(t, work, h.restore()+" && "+h.restore())
 				if got := homeFiles(t, agent); !maps.Equal(got, c.home) {
 					t.Errorf("killed %v: after the put-back the home holds %q, want %q", kill, got, c.home)
+				}
+				if left, _ := filepath.Glob(filepath.Join(agent, "*"+heldShared+"*")); len(left) != 0 {
+					t.Errorf("killed %v: the hold's records are left after the put-back: %q", kill, left)
 				}
 				for _, held := range []string{h.held, h.held + heldNone, h.held + heldLive} {
 					if _, err := os.Lstat(held); err == nil {
@@ -381,7 +388,7 @@ func TestCodexAndPiCheckoutFormsCarryNoGateBesideHermess(t *testing.T) {
 		}
 		gate, restore := c.home.gate(), c.home.restore()
 		for what, held := range map[string]bool{
-			"the home file held":           strings.Contains(gate, `cp "$ra" "$rha`),
+			"the home file held":           c.home.held != "" && strings.Contains(gate, holdHomeAt(`"$ra"`, c.home.held)),
 			"the sections written into it": strings.Contains(gate, `> "$ra"`),
 			"the home file put back":       c.home.held != "" && strings.Contains(restore, shellword.Quote(c.home.held)),
 			"checkout-launch on no input":  strings.Contains(gate, "-adapter checkout-launch -config "+shellword.Quote(c.home.launch)+" < /dev/null"),

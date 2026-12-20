@@ -259,8 +259,8 @@ func (h checkoutHome) launchConfig(spec checkoutSpec, repos []string) []byte {
 // gate is the part of a run's script that hands the harness its checkouts'
 // instructions and skills before it starts, and sets hk where the box holds
 // the helper a nested hook runs: an earlier run's instructions put back
-// ([putBackHome]) and the home's own held afresh, whole ([heldPart]; a link
-// leading nowhere set aside whole, [heldLink]), the copies an earlier run
+// ([putBackHome]) and the home's own held afresh ([holdHomeAt]: the person's
+// own where another run holds it too), the copies an earlier run
 // listed and the state with its staging removed, checkout-launch run, and the
 // checkouts' sections written after the home's own (where the home has none,
 // after the first fallback file there, [checkoutHome]) through a link as the
@@ -330,8 +330,7 @@ func (h checkoutHome) holdHome(line func(string, ...any)) {
 			strings.Join(words, " "), q(h.agents[0]))
 		line(`printf '%%s\n' "$ra" > "$rha%s" || exit 1`, heldLive)
 	}
-	line(`if [ -z "$ra" ]; then :; elif [ -e "$ra" ]; then cp "$ra" "$rha%s" && mv -f "$rha%s" "$rha"; elif [ -L "$ra" ]; then mv -f "$ra" "$rha%s"; `+
-		`else : > "$rha%s"; fi || exit 1`, heldPart, heldPart, heldLink, heldNone)
+	line(`[ -z "$ra" ] || %s || exit 1`, holdHomeAt(`"$ra"`, h.held))
 	if h.fallback != "" {
 		// THE TEXT THE HARNESS WOULD LOAD IN THE HOME FILE'S PLACE opens the
 		// one the run makes, so the person keeps it ([checkoutHome]).
