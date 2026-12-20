@@ -193,8 +193,8 @@ func TestOtherMailCarriesOnARunParkedInAMeet(t *testing.T) {
 	}
 }
 
-// holding is one held wait run in the background, and its end.
-type holding struct {
+// holdEnd is one held wait run in the background, and its end.
+type holdEnd struct {
 	heard []steer.Wake
 	ended meetHold
 	err   error
@@ -202,11 +202,11 @@ type holding struct {
 
 // hold starts a held wait of job of run-1 in meet on e, for bound, and
 // answers where its end comes.
-func hold(ctx context.Context, e *Engine, job string, meet uuid.UUID, bound time.Duration) <-chan holding {
-	out := make(chan holding, 1)
+func hold(ctx context.Context, e *Engine, job string, meet uuid.UUID, bound time.Duration) <-chan holdEnd {
+	out := make(chan holdEnd, 1)
 	go func() {
 		heard, ended, err := e.holdInMeet(ctx, "swe", "run-1", job, meet, bound)
-		out <- holding{heard, ended, err}
+		out <- holdEnd{heard, ended, err}
 	}()
 	return out
 }
