@@ -4115,7 +4115,7 @@ A seat runs up to its cap of runs at once (`sandbox.max_concurrent_runs`, two by
 |---|---|
 | Between runs of different requesters | A run's words carry its requester's data, and no label decides whom data is for; the refusal says to tell the requester instead |
 | To the caller's own run | A message goes to another run |
-| To another seat's run the caller's seat may not reach as `a2a_ask` reaches a colleague | The chart decides which seats one may ask; a run reaches no further than its seat |
+| To another seat's run the caller's seat may not reach: one it may not call into a meet (`meet.call`, [Meets](meets.md)) | The chart decides which seats one may call; a run reaches no further than its seat |
 | To a run not launching or running, or whose harness reads no note | Nothing would read it |
 | Past 2 messages a launch sends, or 2 it takes from other runs | One message says what a run is doing and one answers it; a third is a conversation for the requester. Two of a job's four wake items, so its requester's own follow-ups keep room to join |
 | Past 1,000 characters | A wake's bound, which a hook's answer holds beside a person's widest note |

@@ -580,3 +580,22 @@ func TestAServersNewestCallsMergeAcrossNodes(t *testing.T) {
 		t.Errorf("the merge is\n%+v\nwant the four newest, ties by record then place:\n%+v", got, want)
 	}
 }
+
+// A MERGED MEET SAYS IT IS CUT WHERE A NODE SENT LESS THAN IT HOLDS, and
+// places nothing past that node's last sent row, as a trace does
+// ([TestAMergedTraceStopsWhereANodesUnsentRowsBegin]): a meet's page that
+// hid a gap would show a conversation with a hole in it as whole.
+//
+// Mutation: drop the cut at the oldest last sent row from [MergeMeet], or count
+// only the rows sent, and this goes red.
+func TestAMergedMeetSaysItIsCutWhereANodeSentLessThanItHolds(t *testing.T) {
+	t.Parallel()
+	base := time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
+	peer := meetPart{Rows: rowsAt("a", base, 3), Total: 5}
+	mine := meetPart{Rows: rowsAt("b", base.Add(10*time.Second), 2), Total: 2}
+	rows, total := MergeMeet(alone(mine, peer))
+	if !slices.Equal(ids(rows), []string{"a0001", "a0002", "a0003"}) || total != 7 {
+		t.Errorf("the merged meet reads %v of %d, want a0001 to a0003 of 7: nothing past the peer's "+
+			"unsent rows, and the gap counted", ids(rows), total)
+	}
+}

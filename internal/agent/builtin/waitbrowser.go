@@ -21,18 +21,10 @@ import (
 // it: it reads only what people did with the run's own browser.
 const WaitForBrowserTool = toolname.WaitForBrowser
 
-// waitForBrowserBound is the longest one call waits for an end: four
-// minutes, so the wait, the report an end may still wait for past it
-// (control.HoldReportWait, ten seconds) and the bridge's own waits around the
-// call (internal/engine's beginBudget and appendRetryWaits, under seven
-// seconds) end before the tightest clock a call runs under, Kimi Code's: the
-// bridge answers its call still running at 270 seconds (toolloop.ParkBefore
-// its 300), which parks the job and ends any hold. They end inside the floor
-// every builtin is given too (internal/api/mcpbridge's callFloor, five
-// minutes), the tool declaring no bound of its own, which would raise a
-// seat's CallTimeout. A person may hold the browser longer: the model calls
-// again.
-const waitForBrowserBound = 4 * time.Minute
+// waitForBrowserBound is the longest one call waits for an end: a waiting
+// call's bound ([waitCallBound]). A person may hold the browser longer: the
+// model calls again.
+const waitForBrowserBound = waitCallBound
 
 // BrowserWaits is where `wait_for_browser` waits: the engine finds the
 // control of the job whose bridge made the call (internal/engine's

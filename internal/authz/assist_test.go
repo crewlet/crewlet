@@ -297,7 +297,7 @@ func TestTheHumanOnlyListIsExactlyTheIntendedSet(t *testing.T) {
 		authz.ActionArtifactReady, authz.ActionCodeReportCheck,
 		authz.ActionBrowserControl,
 		// an agent seat's own
-		authz.ActionColleagueAsk, authz.ActionSessionsList, authz.ActionSessionRead,
+		authz.ActionColleagueAsk, authz.ActionMeetCall, authz.ActionSessionsList, authz.ActionSessionRead,
 		authz.ActionWithdrawAsk, authz.ActionFollowUpSchedule, authz.ActionFollowUpsList,
 		authz.ActionRequestAccess,
 		authz.ActionAtlasRecord, authz.ActionAtlasDispute,

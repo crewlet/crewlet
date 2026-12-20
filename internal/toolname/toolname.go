@@ -101,6 +101,27 @@ const (
 	WaitForRun = "wait_for_run"
 )
 
+// The executor run's tools for meeting colleagues live (docs/concepts/meets.md):
+// offered on the run's surface of its own, beside [AskAndWait], and named by
+// no authority row. The engine hands them to the runner, and the executor's
+// contract and the engine's messages in a meet name them.
+const (
+	// CallMeet calls a meet with colleagues, answered at once for each.
+	CallMeet = "call_meet"
+	// SpeakInMeet sends a message to the meet, optionally holding for the next.
+	SpeakInMeet = "speak_in_meet"
+	// WaitInMeet holds, or parks, the run for the meet's next message.
+	WaitInMeet = "wait_in_meet"
+	// LeaveMeet takes the caller's seat out of a meet.
+	LeaveMeet = "leave_meet"
+	// CloseMeet closes a meet with its outcome.
+	CloseMeet = "close_meet"
+	// AnswerMeetOutcome confirms, or objects to, a closed meet's outcome.
+	AnswerMeetOutcome = "answer_meet_outcome"
+	// ReadMeet reads a meet's messages in order.
+	ReadMeet = "read_meet"
+)
+
 // WaitForBrowser waits, within one call, for a person who took a browser
 // seat's browser to hand it back (internal/browser/control's Wait): offered on
 // the executor run's surface of a browser seat alone, beside [AskAndWait], and
