@@ -166,6 +166,56 @@ func (p *kimiProbe) grow(text map[string]string) {
 	}
 }
 
+// kimiRecorded is 2.7.2's answers to GET /prompts and to a queued prompt's
+// `:abort`, recorded on a real session (testdata/kimi/2.7.2/prompts.json): at
+// rest, a client prompt active with one queued, a cron fire's turn active with
+// a note queued, the abort, and the record of that turn, which ran whole.
+var kimiRecorded = sync.OnceValues(func() (map[string]json.RawMessage, error) {
+	raw, err := os.ReadFile(filepath.Join("testdata", "kimi", "2.7.2", "prompts.json"))
+	if err != nil {
+		return nil, err
+	}
+	var answers map[string]json.RawMessage
+	return answers, json.Unmarshal(raw, &answers)
+})
+
+// kimiRecordedPrompts is [kimiRecorded], an error reported on t.
+func kimiRecordedPrompts(t *testing.T) map[string]json.RawMessage {
+	answers, err := kimiRecorded()
+	if err != nil {
+		t.Errorf("the recorded prompts answers: %v", err)
+	}
+	return answers
+}
+
+// kimiPromptAs is the active prompt, or the first queued, of the recorded
+// answer named, each of its fields holding the recorded prompt's id holding
+// id instead: the probe answers in 2.7.2's own shape, so a driver reading the
+// id where 2.7.2 does not write it reads none.
+func kimiPromptAs(t *testing.T, name string, queued bool, id string) map[string]any {
+	var answer struct {
+		Data struct {
+			Active map[string]any   `json:"active"`
+			Queued []map[string]any `json:"queued"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(kimiRecordedPrompts(t)[name], &answer); err != nil {
+		t.Errorf("the recorded answer %s: %v", name, err)
+	}
+	entry := answer.Data.Active
+	if queued && len(answer.Data.Queued) > 0 {
+		entry = answer.Data.Queued[0]
+	}
+	out := map[string]any{}
+	for k, v := range entry {
+		if s, _ := v.(string); strings.HasPrefix(s, "crewlet-") || strings.HasPrefix(s, "msg_") {
+			v = id
+		}
+		out[k] = v
+	}
+	return out
+}
+
 // kimiMCPHome is the home's MCP file the probe's run names in its settings.
 const kimiMCPHome = "/home/u/.kimi-code/mcp.json"
 
@@ -314,14 +364,16 @@ func (p *kimiProbe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case p.activeAsks > 0:
 			p.activeAsks--
-			active = map[string]any{"prompt_id": "crewlet-note-x", "status": "running"}
+			active = kimiPromptAs(p.t, "client-active-note-queued", false, "crewlet-note-x")
+		case strings.HasPrefix(p.live, "crewlet-"):
+			active = kimiPromptAs(p.t, "client-active-note-queued", false, p.live)
 		case p.live != "":
-			active = map[string]any{"prompt_id": p.live, "status": "running"}
+			active = kimiPromptAs(p.t, "kimi-turn-active", false, p.live)
 		}
 		queued, opens := []any{}, ""
 		if p.queued != "" {
 			if p.listings++; p.listings < p.queueHolds {
-				queued = append(queued, map[string]any{"prompt_id": p.queued, "status": "queued"})
+				queued = append(queued, kimiPromptAs(p.t, "kimi-turn-note-queued", true, p.queued))
 			} else {
 				opens, p.queued = p.queued, ""
 				p.calls = append(p.calls, "open "+opens)
@@ -340,7 +392,9 @@ func (p *kimiProbe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			p.queued = ""
 		}
 		p.mu.Unlock()
-		ok(map[string]any{"aborted": true})
+		var answer struct{ Data any }
+		_ = json.Unmarshal(kimiRecordedPrompts(p.t)["abort-queued"], &answer)
+		ok(answer.Data)
 	case path == "/api/v1/sessions/session_probe/steer":
 		var steer struct {
 			ID      string `json:"prompt_id"`

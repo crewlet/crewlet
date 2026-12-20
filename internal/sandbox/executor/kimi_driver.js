@@ -1231,8 +1231,9 @@ async function stopHeld() {
 }
 
 // holdWithdraw withdraws each note of the engine's KAP still lists queued, by
-// `prompts/{id}:abort`, which 2.7.2 takes for a queued prompt (its bundle drops
-// it from the queue), so a note never runs after the engine's end. One already
+// `prompts/{id}:abort`, which 2.7.2 takes for a queued prompt: it leaves the
+// queue, never runs, and the turn ahead of it runs whole (measured, recorded in
+// testdata/kimi/2.7.2/prompts.json), so a note never runs after the engine's end. One already
 // running is left whole. A RACE REMAINS: KAP aborts an active prompt's turn, so
 // a note whose turn opens between the listing and the abort is cut; read just
 // before, the gap is one call wide.
