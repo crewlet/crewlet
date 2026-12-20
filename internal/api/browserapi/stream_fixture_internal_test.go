@@ -64,7 +64,7 @@ type fixtureRecord struct {
 }
 
 // renderStreamFixture writes one of each record the stream writes, its frame
-// tagged with the batch it shows, through the heads and the framing the
+// tagged with the batches it shows, through the heads and the framing the
 // handler writes them with, and answers the fixture: the stream whole, and
 // each record as ReadRecord reads it back.
 func renderStreamFixture(t *testing.T) []byte {
@@ -80,7 +80,7 @@ func renderStreamFixture(t *testing.T) []byte {
 		{frameHead{head: head{Kind: KindFrame, Bytes: len(jpeg)}, Frame: browser.FrameMeta{V: browser.WireVersion,
 			Boot: "0123456789abcdef", Seq: 7, Tab: "t1", Capture: browser.CaptureScreenshot, AtMS: 1781524800250,
 			Width: browser.MaxFrameWidth, Height: browser.MaxFrameHeight, DeviceWidth: 1280, DeviceHeight: 2400,
-			OffsetTop: 640, PageScale: 1.5, Bytes: len(jpeg), Batch: &browser.BatchTag{Epoch: 3, Seq: 12,
+			OffsetTop: 640, PageScale: 1.5, Bytes: len(jpeg), Batch: &browser.BatchTag{Epoch: 3, Seqs: []int64{10, 12},
 				BoxMS: 140}}}, jpeg},
 		{head{Kind: KindKeepalive}, nil},
 		{fixtureRefused(), nil},

@@ -183,6 +183,7 @@ func museScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 		floorArgs(museSupported()), museSupported())
 	line(`p=%s`, q(paths.Brief()))
 	b.WriteString(museSessionGate(session, paths, freshSessionWiring(req, session) != nil))
+	b.WriteString(hookHoldGate(req, session, paths))
 	line(`printf 'id %%s\ncontinued %%s\nwhy %%s\nrelease %%s\n' "$s" "$k" "$w" "$v" > %s`,
 		q(paths.SessionRecord()))
 	b.WriteString(museWiring(paths))
@@ -208,7 +209,9 @@ func museScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	// status is the answer's, never the end's ([museHeldOpen]).
 	line(`[ ! -e %s ] || [ -n "$endedas" ] || code=0`, q(paths.MuseHeldOpen()))
 	b.WriteString(unwatched)
+	b.WriteString(holdStops(paths))
 	b.WriteString(traced)
+	b.WriteString(museEndedReport())
 	line(`%s; trap - TERM INT HUP`, put)
 	b.WriteString(after)
 	b.WriteString(museUnwire(paths))
@@ -1026,7 +1029,7 @@ func (m Muse) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	// with none starts without it, unless notes or loads need the helper.
 	nested := true
 	if err := writeNoteHelper(ctx, box, paths.MuseNoteHelper()); errors.Is(err, errNoHelperBuild) &&
-		!req.Steer.Set() && !req.SkillLoads.Set() {
+		!req.Steer.Set() && !req.SkillLoads.Set() && req.Hold == "" {
 		nested = false
 	} else if err != nil {
 		return "", err
@@ -1077,7 +1080,7 @@ func (m Muse) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 		if err := writeMuseServers(ctx, box, paths.MuseServersFresh(), f.MCPServers, sessionNonce(session.Fresh)); err != nil {
 			return "", err
 		}
-		if notes || loads {
+		if notes || loads || req.Hold != "" {
 			take, err := hookTakeConfig(f.MCPServers, f.Steer, f.SkillLoads, "")
 			if err != nil {
 				return "", err
@@ -1086,6 +1089,9 @@ func (m Muse) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 				return "", fmt.Errorf("executor: writing the note helper's config for a new session: %w", err)
 			}
 		}
+	}
+	if err := writeHookHold(ctx, box, req, session, paths); err != nil {
+		return "", err
 	}
 	if err := box.WriteFile(ctx, paths.Brief(), []byte(req.Brief)); err != nil {
 		return "", fmt.Errorf("executor: writing the brief: %w", err)
@@ -1098,16 +1104,30 @@ func (m Muse) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	return paths.MuseSettings(), nil
 }
 
+// museAsks is the Stop hook's flags that ask at the hold route, nil for a run
+// with none: its main records named by the run's count ([Paths.CountRecord]),
+// and, under the run's cap, its sub-agents' too ([Paths.MuseChildRecords]),
+// whose requests count to it; and Muse's stdout, whose size the end's mark
+// records ([museEndedReport]).
+func museAsks(req sandbox.RunRequest, paths Paths) []string {
+	if req.Hold == "" {
+		return nil
+	}
+	return append(append(hookHoldArgs(paths, true), "-pointer", paths.CountRecord(),
+		"-report", Muse{}.Output(paths).Stdout),
+		hookCapArgs(req.Limits.MaxTurns, "-children", paths.MuseChildRecords())...)
+}
+
 // writeMuseCheckouts writes what a run's plugin and its checkouts need, the
 // note helper written already: the checkouts' launch config and the foreign
 // rules Muse would load in the home file's place ([Muse.checkoutHome]); the
-// take config where the run has notes or loads; and the plugin
+// take config where the run has notes, loads or a hold route; and the plugin
 // ([musePluginManifest]) where it has any hook, the nested one where hooked;
 // skipped, lines the launch keeps in the run's skip log. A box with no helper
 // starts without the checkouts, its gate saying so.
 func writeMuseCheckouts(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, paths Paths,
 	hooked bool, skipped []string) error {
-	notes, loads := req.Steer.Set(), req.SkillLoads.Set()
+	notes, loads, hold := req.Steer.Set(), req.SkillLoads.Set(), req.Hold != ""
 	var nested []string
 	if hooked {
 		nested = museNestedCommand(paths)
@@ -1126,7 +1146,7 @@ func writeMuseCheckouts(ctx context.Context, box sandbox.Sandbox, req sandbox.Ru
 	if err = writeMuseForeign(ctx, box, paths, rules); err != nil {
 		return err
 	}
-	if notes || loads {
+	if notes || loads || hold {
 		var take []byte
 		if take, err = hookTakeConfig(req.MCPServers, req.Steer, req.SkillLoads, ""); err != nil {
 			return err
@@ -1135,10 +1155,11 @@ func writeMuseCheckouts(ctx context.Context, box sandbox.Sandbox, req sandbox.Ru
 			return fmt.Errorf("executor: writing the note helper's config: %w", err)
 		}
 	}
-	if !notes && !loads && nested == nil {
+	if !notes && !loads && !hold && nested == nil {
 		return nil
 	}
-	manifest, err := musePluginManifest(paths.MuseNoteHelper(), paths.MuseTakeConfig(), notes, loads, nested)
+	manifest, err := musePluginManifest(paths.MuseNoteHelper(), paths.MuseTakeConfig(), notes, loads, nested,
+		museAsks(req, paths))
 	if err != nil {
 		return err
 	}

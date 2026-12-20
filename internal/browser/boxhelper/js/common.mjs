@@ -270,9 +270,9 @@ const UNTOLD_MAX = 64
 const REPORTED_MAX = 1000
 
 // KEPT_MAX is the most frames config.json may let the screen keep of those
-// it sent, answers of an epoch the control keep, events a batch carry and
-// options a select's offer list: a thousand, where the engine's are 64, 64,
-// 64 and 500, so more is no engine's.
+// it sent, batches a frame's tag list, answers of an epoch the control keep,
+// events a batch carry and options a select's offer list: a thousand, where
+// the engine's are 64, 16, 64, 64 and 500, so more is no engine's.
 const KEPT_MAX = 1000
 
 // CLICKS_MAX is the most clicks config.json may let one press count: ten,
@@ -413,6 +413,7 @@ function liveBounds(config, file) {
     oversize_quality: [1, QUALITY_MAX],
     kept: [1, KEPT_MAX],
     tag_drop_ms: [1, BOUND_MAX],
+    tag_batches_max: [1, KEPT_MAX],
     box_ms_max: [1, BOUND_MAX],
   })
   if (frames !== "") refuseAt("frames", frames)

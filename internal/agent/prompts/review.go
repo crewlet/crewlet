@@ -276,7 +276,7 @@ func heldUntil(by coord.BrowserControlEnd, result browser.HandBackResult) string
 		}
 		return ", and handed it back"
 	case coord.ControlLapsed:
-		return ", until Crewlet stopped hearing from them"
+		return ", until their control timed out"
 	case coord.ControlIdle:
 		return ", until it went without their input past the hold's idle limit"
 	case coord.ControlJobEnded:

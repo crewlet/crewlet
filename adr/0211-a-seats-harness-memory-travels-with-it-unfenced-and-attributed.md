@@ -16,6 +16,11 @@
   - `internal/sandbox/executor.TestABoxsHermesMemorySettingsStand`
   - `internal/sandbox/executor.TestACheckoutsCodexConfigDoesNotMoveWhatALaunchPins`
   - `internal/sandbox/executor.TestNothingAgyLoadsAgentsOrPluginsFromIsCarried`
+  - `internal/sandbox/executor.TestCopilotsMemoryIsGitHubsAndItsNoteLetsTheSeatJudgeExposure`
+  - `internal/sandbox/executor.TestACopilotEntryOnItsOwnProviderIsToldOfNoMemory`
+  - `internal/sandbox/executor.TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen`
+  - `internal/agent/prompts.TestYourMemoryIsTrueOfEveryRunTheChainCanLaunch`
+  - `internal/engine.TestASeatIsToldWhereItsChainsHarnessesKeepMemory`
   - `internal/sandbox.TestATakeIsAppliedWithWhatItsTurnReadAndNeverAgainstAnotherLaunch`
   - `internal/sandbox.TestAnApplyNoDataNodeTookIsNamedOnTheRun`
   - `internal/sandbox.TestARunsMemoryFieldsFitTheirFigure`
@@ -64,6 +69,7 @@
   - `internal/sandbox/executor.TestATakeKeepsOnlyItsOwnHarnesssPlace`
   - `internal/sandbox/executor.TestAPriorPlaceThatWillNotEmptyLeavesNoScopeOut`
   - `internal/sandbox/executor.TestAPlaceIsForgottenOnceTheHarnessKeepsNoMemory`
+  - `internal/api/queries.TestASeatsHolderIsToldWhereAVendorKeepsItsHarnessMemory`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -79,8 +85,25 @@ two turns' memories merge and a person's delete during a turn sticks. A store
 that rests on state the box does not carry stays off, and a background memory
 pass stays on ([below](#amendment-a-background-memory-pass-stays-on-its-uncounted-spend-marked-cut)).
 A switch Crewlet turns on sits below the person's own settings: it is set only
-where no setting of the box's, its image's or its organization's turns it
-either way, so a person who turned their harness's memory off keeps it off.
+where no file below it the box holds (its home's, its image's, a managed file
+an organization puts there) turns it either way, and at a layer every setting
+above it outranks (Grok Build's GROK_MEMORY, its `--no-memory` and its
+`requirements.toml`), so a person who turned their harness's memory off keeps
+it off. An organization's binding off is the layer that outranks every other
+(Grok Build's `requirements.toml` pin), which Crewlet honours. An unsigned one
+in the home binds nothing: Grok deletes it (measured). The system-wide one
+binds by the guide Grok 2.0.15 bundles (read, not measured: a system-wide pin
+is untested on 2.0.15). A remote managed value that ranks below
+the person's own file is a default, outranked by Crewlet's as by theirs on
+their laptop: Grok Build's (`Managed: user`) ranks below `[memory_v2] enabled`
+in any config file (read from the priority order in the guide Grok 2.0.15
+bundles, not measured: that takes a team login). Crewlet neither carries nor
+fetches a remote snapshot. Grok Build's `GROK_CONFIG` overlay (`env_overlay`)
+merges above `config.toml` and below `requirements.toml` (read from the same
+guide's configuration page; the binary's list of layers is no precedence
+order, naming `env_overlay` after `user_config`). No overlay reaches a run:
+it strips `GROK_CONFIG` and `GROK_CONFIG_PATH`. Nor could one set memory
+either way: its allowlist holds no memory key.
 A switch Crewlet keeps off is pinned at the layer that wins, one no checkout's
 own settings outrank. Each runner says whether its memory makes model calls of
 its own: none, off, counted or uncounted.
@@ -112,6 +135,24 @@ record, a harness still running at its stop, or an apply no data node took or
 whose readers could not be told leaves out is named on the run's record; what
 an apply a node took left out also rides that apply onto the log beside the
 set, so a person sees it after the run is gone.
+
+## Amendment: a store its vendor keeps off the box is on, never carried, and told
+
+A harness whose vendor keeps its memory off the box (GitHub Copilot CLI's, on
+GitHub) runs with it on, as a person's session has it: nothing of it rests on
+the box, so the rule that such a store stays off does not reach it, and
+switching it off would lose what the seat is given its harness for. It is
+never carried (a `vendor` row: no root, scope or format), and no Crewlet
+surface lists or deletes it. The seat is told instead: the row's note says
+where the store lives, who reads, deletes and administers what is saved
+there, and who wrote what it recalls, so the seat judges what to save. It is
+named last in `## Your memory`, keepers or none, for a member whose run is
+offered it, judged on its model and on the env the run gets (`OffWhen`,
+`OffModel`), and a person reading the seat's memory is told where it lives
+(`Kept`) for the same members. The prompt's save rule holds there as in a
+carried store, so a chain whose only memory is a vendor's is told it too. A
+person's setting that turns the store off wins where the run's switch would
+outrank it.
 
 ## Why the obvious alternative is wrong
 

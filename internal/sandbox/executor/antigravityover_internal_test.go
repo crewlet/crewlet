@@ -112,7 +112,7 @@ func TestEveryAntigravityLaunchEndsOverItsShells(t *testing.T) {
 	over, stop := agyOver(paths)
 	watch, unwatch := overWatch(paths, over, stop)
 	for name, s := range map[string]Session{"fresh": {ID: "s"}, "resumed": {ID: "s", Continues: true, Fresh: "f"}} {
-		script := agyScript(sandbox.RunRequest{Brief: "Do it."}, s, paths, sandbox.JobStopGrace)
+		script := agyScript(sandbox.RunRequest{Brief: "Do it."}, s, paths)
 		for what, part := range map[string]string{"defines its stop": agyLeft + agyShells, "watches": watch, "stops watching": unwatch,
 			"says so": `[ -z "$over" ] || ` + agySaysOver(paths) + " >> "} {
 			if !strings.Contains(script, part) {
@@ -121,7 +121,7 @@ func TestEveryAntigravityLaunchEndsOverItsShells(t *testing.T) {
 		}
 	}
 	for _, helper := range []bool{true, false} {
-		raw, err := agyHooks(paths, "crewlet_ab12", 0, false, helper)
+		raw, err := agyHooks(paths, "crewlet_ab12", 0, false, helper, false)
 		if err != nil {
 			t.Fatal(err)
 		}

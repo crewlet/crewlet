@@ -318,12 +318,8 @@ const codexServerLogShown = 4 << 10
 // ([codexSessionGate]), and removes the other routes otherwise: the one place
 // a run's helper routes are chosen.
 func codexFreshRoutes(req sandbox.RunRequest, paths Paths) string {
-	q := shellword.Quote
 	var b strings.Builder
-	route := func(url, fresh string) {
-		fmt.Fprintf(&b, "if [ \"$k\" = no ]; then mv -f %s %s || { echo 'crewlet: the new session could not be wired to its seat, so the run does not start' >&2; exit 1; }; else rm -f %s; fi\n",
-			q(fresh), q(url), q(fresh))
-	}
+	route := func(url, fresh string) { b.WriteString(freshRoute(url, fresh)) }
 	if req.Steer.Set() {
 		route(paths.CodexNotesURL(), paths.CodexNotesURLFresh())
 	}

@@ -72,6 +72,8 @@ func catalogue() []events.Payload {
 		RawWebhook{}, InboundDelivery{},
 		// custody.go
 		CustodyBatch{},
+		// recorded.go
+		EventRecorded{},
 		// auth.go
 		IAMSessionStarted{}, IAMSessionEnded{},
 		IAMLoginFailures{}, IAMStepUpCompleted{}, IAMCredentialMinted{},
@@ -141,6 +143,7 @@ var wireTypes = []string{
 	"config_revision_activated",
 	"config_revision_applied",
 	"custody_batch",
+	"event_recorded",
 	"external_notification",
 	"iam_credential_minted",
 	"iam_credential_revoked",
@@ -393,6 +396,7 @@ var wireTags = map[string][]string{
 	"assistant_turn_completed":      {"actor", "actor_kind", "assistant_turn_id", "conversation_id", "duration_ms", "error_code", "failed", "fleet", "fleet_reason", "model", "operator_id", "outside_unlinked", "plan_missed", "prompt_version", "provider_key", "share_at_pick", "state", "steps", "strategy"},
 	"auxiliary_spend":               {"actor_role", "actor_seat", "agent_handle", "agent_id", "cache_read_tokens", "cache_write_tokens", "calls", "duration_ms", "ended_at", "failed_calls", "input_tokens", "model", "output_tokens", "provider_key", "purpose", "role", "spend_days", "stage", "started_at", "total_tokens", "turn_id", "work_key"},
 	"custody_batch":                 {"events"},
+	"event_recorded":                {"record_id", "record_type", "turn_id"},
 	"llm_unavailable":               {"agent_id", "attempt_count", "last_error", "last_error_kind", "provider_chain", "role", "turn_id", "work_key"},
 	"llm_fleet_moved":               {"agent_id", "fleet", "from", "job", "role", "subject", "to", "turn_id", "why", "work"},
 	"llm_fleet_full":                {"first_room_at", "first_room_member", "fleet", "waiting"},
@@ -421,9 +425,9 @@ var wireTags = map[string][]string{
 	"code_imported":                 {"bytes", "chunks", "default_branch", "error", "mirrored", "position", "refs", "repo_id", "repo_name", "url"},
 	"code_expunged":                 {"dropped_bytes", "dropped_objects", "expunge", "position", "repo_id", "repo_name", "request", "store_until"},
 	"prefetch_summary":              {"agent_handle", "agent_id", "duration_ms", "open_asks_bytes", "open_asks_hit", "role", "started_at", "systems_bytes", "systems_hit", "systems_named", "thread_context_bytes", "thread_context_hit", "thread_context_posts", "thread_context_read", "thread_context_stopped_short", "turn_id", "work_key"},
-	"executor_launched":             {"agent_handle", "agent_id", "browser", "fleet", "fleet_reason", "harness", "conversation_key", "launch_id", "model", "provider_key", "role", "sandbox_id", "share_at_pick", "started_at", "strategy", "task", "turn_id", "work_item", "work_key", "session_not_continued"},
+	"executor_launched":             {"agent_handle", "agent_id", "browser", "fleet", "fleet_reason", "harness", "conversation_key", "launch_id", "model", "provider_key", "role", "sandbox_id", "share_at_pick", "started_at", "strategy", "task", "turn_id", "work_item", "work_key", "session_not_continued", "sessions_searched"},
 	"executor_finished":             {"agent_handle", "agent_id", "harness", "launch_id", "role", "sandbox_id", "turn_id", "work_key"},
-	"executor_collected":            {"activity_transcript", "activity_transcript_elided_bytes", "activity_transcript_elided_lines", "agent_id", "cache_read_tokens", "cache_write_tokens", "harness_turns", "harness", "conversation_key", "cost_usd", "delivered_refs", "delivered_refs_elided", "duration_ms", "error", "error_kind", "failed", "harness_session", "harness_version", "input_tokens", "iteration", "launch_id", "model", "notes", "output_tokens", "provider_key", "pushed_refs", "pushed_refs_elided", "pushed_refs_unread", "response", "role", "sandbox_id", "session_not_kept", "session_taken_bytes", "spend_days", "spend_gap", "spend_gap_expected", "spend_gap_why", "subagent_gap", "started_at", "total_tokens", "turn_id", "work_item", "work_key", "brief", "harness_session_continued", "context_window_tokens", "memory_kills", "memory_bytes", "session_not_continued", "session_not_kept_loss"},
+	"executor_collected":            {"activity_transcript", "activity_transcript_elided_bytes", "activity_transcript_elided_lines", "agent_id", "cache_read_tokens", "cache_write_tokens", "harness_turns", "harness", "conversation_key", "cost_usd", "delivered_refs", "delivered_refs_elided", "duration_ms", "error", "error_kind", "failed", "harness_session", "harness_version", "input_tokens", "iteration", "launch_id", "model", "notes", "output_tokens", "provider_key", "pushed_refs", "pushed_refs_elided", "pushed_refs_unread", "response", "role", "sandbox_id", "session_not_kept", "session_taken_bytes", "spend_days", "spend_gap", "spend_gap_expected", "spend_gap_why", "subagent_gap", "started_at", "total_tokens", "turn_id", "work_item", "work_key", "brief", "harness_session_continued", "context_window_tokens", "memory_kills", "memory_bytes", "session_not_continued", "session_not_kept_loss", "sessions_search_skipped", "sessions_search_unremoved"},
 	"executor_failed":               {"agent_handle", "agent_id", "error_kind", "harness", "detail", "reason", "role", "sandbox_id", "turn_id", "work_key", "launch_id"},
 	"executor_stopped":              {"agent_handle", "agent_id", "harness", "launch_id", "operator_id", "reason", "role", "sandbox_id", "stopped_by", "stopped_by_kind", "turn_id", "work_key"},
 	"executor_asked":                {"agent_handle", "agent_id", "audience", "conversation_key", "decision", "held", "held_call", "launch_id", "question", "question_context", "role", "sandbox_id", "turn_id", "work_item", "work_key"},

@@ -21,11 +21,11 @@ import (
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
-// ClearedPaths is the quoted paths the artefact clear removes, each whatever a
-// run left there ([Runner.ClearArtifacts], [clearLaunchFiles]); false where cmd
-// is not that clear.
+// ClearedPaths is the quoted paths a clear removes, each whatever a run left
+// there ([clearLaunchFiles]), run alone or within a command
+// ([Runner.ClearArtifacts]); false where cmd holds no such clear.
 func ClearedPaths(cmd string) ([]string, bool) {
-	_, list, ok := strings.Cut(cmd, "(cl=0; clo=; for f in ")
+	_, list, ok := strings.Cut(cmd, "cl=0; clo=; for f in ")
 	if !ok {
 		return nil, false
 	}
@@ -708,7 +708,15 @@ func recordParts(t *testing.T, h Harness, p Paths, session string) (before, afte
 // OverConditions is each runner's [overWatch] condition judged by its stream
 // alone, by harness.
 func OverConditions(p Paths) map[string]string {
-	return map[string]string{ClaudeCodeName: claudeOver(p), Copilot{}.Name(): copilotOver(p), Grok{}.Name(): grokAgents(p) + grokTurns(p) + sinceShell(openCodeClock) + grokOver(p)}
+	defs, cond := GrokWatch(p)
+	return map[string]string{ClaudeCodeName: claudeOver(p), Copilot{}.Name(): copilotOver(p), Grok{}.Name(): defs + cond}
+}
+
+// GrokWatch is Grok Build's [overWatch] condition apart from the functions it
+// calls: a case acts between their definition, which takes the log's size at
+// the launch, and a look.
+func GrokWatch(p Paths) (defs, cond string) {
+	return grokAgents(p) + grokTurns(p) + sinceShell(openCodeClock), grokOver(p)
 }
 
 // GrokOverStores puts a main session's store whose agent has answered its

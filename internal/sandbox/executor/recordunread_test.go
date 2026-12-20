@@ -47,8 +47,10 @@ func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
 	prereqtest.OnPath(t, "mkfifo", "the case stands a pipe for a record", "install coreutils")
 	python := prereqtest.OnPath(t, "python3", "Hermes's count runs on it", "install python3")
+	// GROK'S LOGS AS 2.0.15 WRITES THEM: each request's agent step, then its usage.
 	grokLine := func(id string) string {
-		return `xai-grok-agent-host usage {"usage":{"invocationId":"` + id +
+		return `@anysphere/agent: Running step {"loop":"local_loop"}` + "\n" +
+			`xai-grok-agent-host usage {"usage":{"invocationId":"` + id +
 			`","usage":{"inputTokens":10,"outputTokens":1,"inputTokensDetails":{"cachedTokens":0}}}}` + "\n"
 	}
 	rollout := `{"timestamp":"t","ordinal":5,"type":"token_usage_record","payload":{"turn_id":"t","response_id":"resp_5",` +
@@ -230,7 +232,7 @@ func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 			if !slices.Contains(res.Withheld, withheld) {
 				t.Errorf("withheld %v, want the record named", res.Withheld)
 			}
-			if res.Success || !strings.Contains(res.Error, "its requests were not counted") {
+			if res.Success || !strings.Contains(res.Error, "its steps were not counted") {
 				t.Errorf("success %v (%q); want its cap not held", res.Success, res.Error)
 			}
 		}
@@ -328,7 +330,7 @@ func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 			}
 			if c.harness.Name() != executor.GrokName {
 				short(t, res)
-			} else if res.Success || !strings.Contains(res.Error, "its requests were not counted") || !res.SpendGap.Gapped() {
+			} else if res.Success || !strings.Contains(res.Error, "its steps were not counted") || !res.SpendGap.Gapped() {
 				// Its logs unmeasured, it is read off its stream alone.
 				t.Errorf("success %v (%q), marked %q; want its cap not held and its spend marked", res.Success, res.Error, res.SpendGap)
 			}

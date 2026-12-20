@@ -531,7 +531,7 @@ func serviceInstruments() []Instrument {
 				"show; `event_stream`; `whole_piece`, the result, report, session " +
 				"record or another file read whole; `session_record`, a harness's " +
 				"record walked for its notes and newest summary; `request_record`, a " +
-				"harness's own record of its requests, counted against the turn cap) and `reason` " +
+				"harness's own record of its agent steps, counted against the turn cap) and `reason` " +
 				"(`bound`, the error stream's read ran out of time first; `refused`, the redaction " +
 				"stream refused the text; `changed`, the file was cut or written over " +
 				"while it was read, or read short; `grown`, a file read whole grew " +
