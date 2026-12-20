@@ -331,10 +331,10 @@ providers:
                                      #   levels; absent = the harness's default. See
                                      #   "Reasoning effort"
       workflows: false               # optional: the harness's own multi-agent workflows in
-                                     #   its executor runs (default off; claude-code only,
-                                     #   refused on every other harness, and while a seat
-                                     #   that can launch on the entry has no turn cap).
-                                     #   See "Workflows"
+                                     #   its executor runs (default off; claude-code and
+                                     #   copilot only, refused on every other harness, and
+                                     #   while a seat that can launch on the entry has no
+                                     #   turn cap). See "Workflows"
       run_in: ""                     # where a seat's executor runs on this entry (a harness
                                      #   with a runner only): direct | container | kubernetes. Empty
                                      #   = providers.sandbox.default_run_in — see "Where the
@@ -578,35 +578,41 @@ entry of its own, as with `effort`. The phases on this host never have them.
 They are **off unless turned on**, since one call can spend what many runs do, and
 a harness's workflows can be turned on only once a run is shown to charge their
 agents, hold them to its [turn cap](code-sandbox.md#each-runners-cap) and wait
-for them. **This release turns on Claude Code's alone** and refuses the field on
-every other harness, an admission rule like `effort`'s. It refuses it too while
-any seat whose executor can launch on the entry, its chain's fallbacks
-included, has no turn cap (its `sandbox.max_turns`, else
+for them. **This release turns on Claude Code's and Copilot's** and refuses the
+field on every other harness, an admission rule like `effort`'s. It refuses it
+too while any seat whose executor can launch on the entry, its chain's
+fallbacks included, has no turn cap (its `sandbox.max_turns`, else
 `providers.sandbox.default_max_turns`), naming the seat's `sandbox.max_turns`:
 the cap is all that holds a workflow's agents, and a run is charged only once it
 ends, so an uncapped run's agents would spend without bound until then. A run
 with no turn cap is offered no workflow whatever its entry says, so a revision
 that reached a node past that rule still runs none uncapped.
 
-**A Claude Code run with workflows on** is offered the `Workflow` tool. Its agents
-are the run's: their requests are in its spend and its live count, the run waits
-for them before it ends, and a stop ends them with it. `--max-turns` stops none
-of them, so only the engine's [count](code-sandbox.md#each-runners-cap) holds
-the run to its cap: it reads the count every 2 seconds and ends the run, agents
-and all, at the first read past the cap. Each agent at work goes on until the
-run has ended: up to a tick, the read's own lag and the time the end takes after
-the request that passed the cap. So the run can pass its cap by about one
-request for each of them, a model's request taking seconds. A run stopped or ended at its cap with an agent
+**A run with workflows on** is offered its harness's workflow tools: Claude
+Code's `Workflow`, Copilot's `dynamic_workflows_manage` and
+`run_dynamic_workflow`. Their agents are the run's: their requests are in its
+spend and its live count, the run waits for them before it ends, and a stop ends
+them with it. The harness's own cap holds none of them (Claude Code's
+`--max-turns`, and Crewlet's extension, which stops Copilot's main session at
+the cap and keeps it stopped, refusing the prompt a settling workflow wakes it
+with, while its agents go on), so only the engine's
+[count](code-sandbox.md#each-runners-cap) holds the run to its cap: it reads the
+count every 2 seconds and ends the run, agents and all, at the first read past
+the cap. Each agent at work goes on until the run has ended: up to a tick, the
+read's own lag and the time the end takes after the request that passed the
+cap. So the run can pass its cap by about one request for each of them, a
+model's request taking seconds. A run stopped or ended at its cap with an agent
 still at work is marked `sub-agent cut while working`, as for any sub-agent, and
 its charge is a lower bound: an agent's request out as the run ends is in no
-record, though the vendor may have answered and billed it (a run measured on
-2.1.330, ended at a cap of 3 with two agents at work, recorded 15,510 of the
-16,521 input tokens answered).
+record, though the vendor may have answered and billed it (ended at a cap of 3
+with two agents at work, a Claude Code run measured on 2.1.330 recorded 15,510
+of the 16,521 input tokens answered; a Copilot one on 1.0.114, ended at a cap
+of 6 with four agents at work, 22,036 of 24,078).
 
 | Harness | Its workflows | In this release |
 |---|---|---|
 | `claude-code` | `Workflow` | **on where the entry turns them on and the run has a turn cap**; otherwise off: refused by `--disallowedTools` and `CLAUDE_CODE_DISABLE_WORKFLOWS=1` |
-| `copilot` | `dynamic_workflows_manage`, `run_dynamic_workflow` | off: `--excluded-tools` |
+| `copilot` | `dynamic_workflows_manage`, `run_dynamic_workflow` | **on where the entry turns them on and the run has a turn cap**; otherwise off: `--excluded-tools` |
 | `antigravity-cli` | `run_workflow`, `swarm` | off: refused in every run |
 | `grok` | `Execute` | off: refused in every run |
 | `kimi-code` | `AgentSwarm` | off: left out of the run's agent profile and posted as the session's `disabled_tools`, so a continued session with swarm mode on has none either |
@@ -886,8 +892,10 @@ its run ends, sealed into the object store under the turn's row of the executor
 log, and continued by the turn's relaunches and its conversation's next turn,
 whose brief says which session it continues and how earlier turns ended
 ([Conversation Sessions](conversation-sessions.md)). A seat's executor
-whose harness keeps a memory of its own carries that memory too: restored into
-every box its turns run in and merged back at each job's end
+whose harness keeps a memory of its own in the box carries that memory too:
+restored into every box its turns run in and merged back at each job's end. A
+memory the harness's vendor keeps off the box, as GitHub keeps Copilot's, is
+never carried, and the seat is told where it lives and who reads it
 ([Where a seat's harness files are kept](code-sandbox.md#where-a-seats-harness-files-are-kept)).
 
 **The temporary directory is the engine's.** `TMPDIR` names `tmp` inside the
@@ -1203,7 +1211,7 @@ call — the reviewer by `submit_review` — follows
 the same ending with another run, opened by a corrective naming its tool, up to
 twice (see [Turn Engine](turn-engine.md#finishing-correctives)). The executor's run has
 instead the seat's system prompt, which tells it the run ends with that call.
-Its requests are uncapped unless the seat's `role.sandbox.max_turns`, else
+Its agents' steps are uncapped unless the seat's `role.sandbox.max_turns`, else
 `providers.sandbox.default_max_turns`, sets a turn cap, which its harness's own
 stop and the engine's count of its record both hold it to
 ([Each runner's cap](code-sandbox.md#each-runners-cap)).

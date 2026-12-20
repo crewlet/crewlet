@@ -453,9 +453,10 @@ func TestAnEndForSilenceIsRecordedAndSaysWhy(t *testing.T) {
 }
 
 // A HELD RUN WHOSE AGENT ASKED A PERSON ENDS ONCE ITS BOX RESTS SINCE, whether
-// or not a report lands, since only its end puts the question to them: it parks
-// on its question, recorded as stopped to ask, not failed. A box in a turn, or
-// at rest only before the question, holds on.
+// or not a report lands, where no landed report put the question while it held
+// (TestAHeldRunWhoseQuestionWasPutIsNotEndedForIt): only its end puts it then.
+// It parks on its question, recorded as stopped to ask, not failed. A box in a
+// turn, or at rest only before the question, holds on.
 //
 // Mutations: end on any rest; take a turn's try for a rest; collect it without
 // its question.

@@ -255,10 +255,10 @@ func TestTheWholeRecordFitsTheQueuesCeiling(t *testing.T) {
 			Old: strings.Repeat("1", 40), New: strings.Repeat("2", 40), Pushes: 1 << 30}
 	}
 	unread := strings.Repeat("<", 1<<20)
-	// THE TWO REASONS FAR PAST THEIR KiB: one line of control bytes a MiB
-	// long — a box's own agent can write the session record line the
-	// fall-back reason is read from, and a runner or host of another build
-	// may not hold it. AND THE SESSION AND THE RELEASE THE BOX NAMED, the
+	// THE THREE REASONS FAR PAST THEIR KiB: one line of control bytes a MiB
+	// long — a box's own agent can write the session record lines the
+	// fall-back reason and a refused delete are read from, and a runner or
+	// host of another build may not hold them. AND THE SESSION AND THE RELEASE THE BOX NAMED, the
 	// same MiB each: identifiers the record refuses, rather than cuts, off a
 	// harness's shapes. Each is held as the record is published; carried
 	// whole, any one puts the record past the ceiling.
@@ -269,21 +269,23 @@ func TestTheWholeRecordFitsTheQueuesCeiling(t *testing.T) {
 		result Result
 	}{
 		"a failed run": {PendingRun{}, Result{Text: twice, Error: failure, Transcript: twice, DeliveredRefs: refs,
-			FellBack: reason, Kept: kept, SessionID: reason, HarnessVersion: reason}},
+			FellBack: reason, Kept: kept, SearchUnremoved: reason, SessionID: reason, HarnessVersion: reason}},
 		"a run that asks": {asking, Result{Text: twice, Transcript: twice, DeliveredRefs: refs,
-			FellBack: reason, Kept: kept, SessionID: reason, HarnessVersion: reason}},
+			FellBack: reason, Kept: kept, SearchUnremoved: reason, SessionID: reason, HarnessVersion: reason}},
 		"a run that pushed": {PendingRun{}, Result{Text: twice, Error: failure, Transcript: twice, Pushed: pushed,
-			PushedElided: 1 << 30, FellBack: reason, Kept: kept, SessionID: reason, HarnessVersion: reason}},
-		"a run whose pushes are unknown": {PendingRun{}, Result{Text: twice, Error: failure, Transcript: twice,
-			DeliveredRefs: refs, PushedUnread: unread, FellBack: reason, Kept: kept, SessionID: reason,
+			PushedElided: 1 << 30, FellBack: reason, Kept: kept, SearchUnremoved: reason, SessionID: reason,
 			HarnessVersion: reason}},
+		"a run whose pushes are unknown": {PendingRun{}, Result{Text: twice, Error: failure, Transcript: twice,
+			DeliveredRefs: refs, PushedUnread: unread, FellBack: reason, Kept: kept, SearchUnremoved: reason,
+			SessionID: reason, HarnessVersion: reason}},
 	} {
 		fitted := fitResult(tc.result)
 		rec := collectedRecord(tc.run, LaunchRecord{}, fitted, 0, time.Now())
 		if len(rec.SessionNotContinued.Detail) > MaxFellBackBytes ||
-			len(rec.SessionNotKept) > executorkeep.UnkeptReasonMaxBytes {
-			t.Errorf("%s: the record's reasons are %d and %d bytes, past the KiB each is held to", name,
-				len(rec.SessionNotContinued.Detail), len(rec.SessionNotKept))
+			len(rec.SessionNotKept) > executorkeep.UnkeptReasonMaxBytes ||
+			len(rec.SessionsSearchUnremoved) > executorkeep.UnkeptReasonMaxBytes {
+			t.Errorf("%s: the record's reasons are %d, %d and %d bytes, past the KiB each is held to", name,
+				len(rec.SessionNotContinued.Detail), len(rec.SessionNotKept), len(rec.SessionsSearchUnremoved))
 		}
 		if rec.HarnessSession != "" || rec.HarnessVersion != "" {
 			t.Errorf("%s: the record names a session of %d bytes and a release of %d, where neither is "+

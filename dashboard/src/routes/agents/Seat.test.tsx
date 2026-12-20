@@ -293,7 +293,7 @@ const DEFAULTS: Record<string, unknown> = {
   work_items: { items: [], total_hint: 0 },
   seat_activity: { since: "", until: "", days: 7, seats: [], quantile_resolution: 0.06 },
   // THE MEMORY TAB DRAWS THE SEAT'S HARNESS MEMORY: none kept.
-  seat_harness_memory: { handle: "swe", harnesses: [], read_level: "stale" },
+  seat_harness_memory: { handle: "swe", harnesses: [], vendor_kept: [], read_level: "stale" },
   // THE MEMORY TAB LISTS THE SEAT'S EXECUTOR SESSIONS under its memory, so
   // every case that opens it is answered a list — none, here — and a session
   // the address names reads as one whose turn captured nothing.
@@ -3323,6 +3323,7 @@ test("a parked run is answered from its seat with its context and options", asyn
             launch_id: "q-7",
             agent_handle: "swe",
             status: "awaiting_clarification",
+            question_waits: true,
             question: "Which retry ceiling should the client use?",
             question_context: "The API allows **five** retries.",
             decision: {
@@ -3355,6 +3356,7 @@ test("a parked run is answered from its seat with its context and options", asyn
         harness: "claude",
         sandbox_id: "box-1",
         status: "awaiting_clarification",
+        question_waits: true,
         started_at: "2026-09-21T09:45:50Z",
         question: "Which retry ceiling should the client use?",
         question_context: "",
@@ -3391,6 +3393,7 @@ test("a seat's notice offers the whole of a long question before its Answer", as
         harness: "claude",
         sandbox_id: "box-1",
         status: "awaiting_clarification",
+        question_waits: true,
         started_at: "2026-09-21T09:45:50Z",
         question: `${"Which retry ceiling should the client use here? ".repeat(8)}Say which.`,
         question_context: "",

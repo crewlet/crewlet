@@ -303,7 +303,7 @@ func TestALaunchAfterAStoppedRelaunchIsChargedOnlyItsOwnDelta(t *testing.T) {
 	// THE CLEAR REMOVES THE KEPT BASE, as a real box's does: what the next
 	// launch is charged from is only what its Start kept again.
 	b.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
-		if strings.HasPrefix(cmd, "rm -f ") && strings.Contains(cmd, p.BaseResult()) {
+		if strings.HasPrefix(cmd[strings.LastIndexByte(cmd, '\n')+1:], "rm -f ") && strings.Contains(cmd, p.BaseResult()) {
 			b.Put(p.BaseResult(), "")
 		}
 		return sandbox.ExecResult{}, nil

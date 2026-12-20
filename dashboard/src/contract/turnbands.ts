@@ -122,7 +122,8 @@ export const TURN_STOP: ReadonlySet<string> = new Set([
  * the note or ended first, drawn at the round or on the launch that read
  * it — a message about its work it was handed mid-turn — `agent_turn_joined`,
  * which says whether its run read the message or left it to a turn of its own —
- * and a person's hands in its browser mid-turn — `agent_turn_browser_held`.
+ * and a person's hands in its browser mid-turn — `agent_turn_browser_held`,
+ * drawn on the launch they held it in and in the trace's section of its own.
  */
 export const GIVEN: ReadonlySet<string> = new Set([
   "agent_turn_started",

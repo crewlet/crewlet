@@ -45,9 +45,9 @@ func newHolder(c holdConfig, warn io.Writer) (*holder, error) {
 	if err != nil {
 		return nil, err
 	}
-	away, rested := lastTries(c.tries)
-	return &holder{to: to, c: c, away: away, rested: rested, pace: defaultPacing, clock: holdClock,
-		beat: holdBeat, warn: warn}, nil
+	h := &holder{to: to, c: c, pace: defaultPacing, clock: holdClock, beat: holdBeat, warn: warn}
+	h.last, h.away, h.status, h.rested, h.given = lastTries(c.tries)
+	return h, nil
 }
 
 // holdBeat is the longest between two reports whatever is answered: a box silent
@@ -152,18 +152,38 @@ func (s *holdSource) now() (*holdReport, bool, error) {
 type holder struct {
 	to *route
 	c  holdConfig
+	// mu holds the record's fields: a note's delivery is kept from the
+	// adapter's reader as tries are from the client ([holder.delivered]).
+	mu sync.Mutex
 	// away is the last try the engine turned away, and rested the last made with
-	// the agent at rest, as the record keeps them.
-	away, rested string
-	pace         pacing
-	clock        func() string
-	beat         time.Duration
-	warn         io.Writer
+	// the agent at rest, as the record keeps them; last the last try and status
+	// its answer, "" before the first; given the newest note put in front of
+	// the agent, 0 for none.
+	away, rested, last string
+	status             int
+	given              int
+	pace               pacing
+	clock              func() string
+	beat               time.Duration
+	warn               io.Writer
 	// requests, where set, is the requests the run has left under its cap,
 	// read as a report at rest goes out and not before: it reads the rollout.
 	requests func(context.Context) (*int, error)
 	// unkept is whether a try that could not be kept was said.
 	unkept bool
+	// mine, where set, is nil while the run is still this process's, else why
+	// not ([owned]): checked before each try, an error ending the hold, and
+	// before the record is written, which it then is not ([holder.write]).
+	mine func() error
+}
+
+// outlived is why the run is no longer this process's ([holder.mine]), nil
+// while it is.
+func (h *holder) outlived() error {
+	if h.mine == nil {
+		return nil
+	}
+	return h.mine()
 }
 
 // hold reports what src says until the engine's word ends it, and is that word:
@@ -172,14 +192,18 @@ type holder struct {
 // `say` above the last note heard, and `none` where nothing runs and nothing
 // holds the run; one that lives as long as its run hands a note to give, false
 // where it could not be given, and goes on. Nothing else ends it but a source
-// gone ([errHoldSourceGone]): what cannot be reached is asked again, and a
-// cap's requests that cannot be read are a try that failed.
+// gone ([errHoldSourceGone]) or a run no longer this process's ([holder.mine]):
+// what cannot be reached is asked again, and a cap's requests that cannot be
+// read are a try that failed.
 func (h *holder) hold(ctx context.Context, src *holdSource, once bool, give func(holdWord) bool) (holdWord, error) {
 	var failed time.Duration
 	for {
 		select {
 		case <-src.changed:
 		default:
+		}
+		if err := h.outlived(); err != nil {
+			return holdWord{}, err
 		}
 		r, put, err := src.now()
 		switch {
@@ -310,6 +334,8 @@ func (h *holder) try(ctx context.Context, r holdReport) (word holdWord, after ti
 // (internal/sandbox/executor's Paths.HoldTries): a turn's beat (working) is
 // never a try at rest.
 func (h *holder) keep(status int, turnedAway, working bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	now := h.clock()
 	if turnedAway {
 		h.away = now
@@ -317,7 +343,37 @@ func (h *holder) keep(status int, turnedAway, working bool) {
 	if !working {
 		h.rested = now
 	}
-	err := os.WriteFile(h.c.tries+".next", fmt.Appendf(nil, "%s %s %d %s\n", now, h.away, status, h.rested), 0o600)
+	h.last, h.status = now, status
+	h.write()
+}
+
+// delivered keeps note n as put in front of the run's agent, AT ONCE: the
+// engine reads it when the run ends before any report says so, and resumes
+// the run with an answer that note carried only where it was not
+// (internal/sandbox's Result.HoldSaid). Before any try there is no record to
+// write, nor any note: it is kept with the first.
+func (h *holder) delivered(n int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if n <= h.given {
+		return
+	}
+	h.given = n
+	if h.last != "" {
+		h.write()
+	}
+}
+
+// write writes the record whole beside it and moves it over it, h.mu held,
+// while the run is this process's ([holder.mine]): a try the next job's clear
+// overtook would write that job's record with this run's note given, which
+// would take that job's next answer for one already given.
+func (h *holder) write() {
+	if h.outlived() != nil {
+		return
+	}
+	line := fmt.Appendf(nil, "%s %s %d %s %d\n", h.last, h.away, h.status, h.rested, h.given)
+	err := os.WriteFile(h.c.tries+".next", line, 0o600)
 	if err == nil {
 		err = os.Rename(h.c.tries+".next", h.c.tries)
 	}
@@ -327,14 +383,19 @@ func (h *holder) keep(status int, turnedAway, working bool) {
 	}
 }
 
-// lastTries is the last try turned away and the last made at rest that the
-// record at path names, `-` for none: a run's reports may be several processes'.
-func lastTries(path string) (away, rested string) {
+// lastTries is the record at path as [holder.write] wrote it: the last try ("" for
+// none) and its status, the last turned away and the last made at rest (`-` for
+// none), and the newest note given (0 for none). A run's reports may be several
+// processes', each going on from the record.
+func lastTries(path string) (last, away string, status int, rested string, given int) {
 	raw, err := os.ReadFile(path) //nolint:gosec // the run's own record, in its work directory
-	if fields := strings.Fields(string(raw)); err == nil && len(fields) == 4 {
-		return fields[1], fields[3]
+	fields := strings.Fields(string(raw))
+	if err != nil || len(fields) != 5 {
+		return "", "-", 0, "-", 0
 	}
-	return "-", "-"
+	status, _ = strconv.Atoi(fields[2])
+	given, _ = strconv.Atoi(fields[4])
+	return fields[0], fields[1], status, fields[3], max(given, 0)
 }
 
 // holdClock is internal/sandbox/executor's holdClock, by its rule: the seconds

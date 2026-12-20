@@ -317,11 +317,11 @@ func (v collectVerdict) lostWithHost() bool { return v.givenUp && v.unsettled }
 // ([collectVerdict]): past asking again where its box is gone, or after
 // [MinConnectFailures] attempts spanning [ConnectGiveUp] since the last read of
 // the box, timed on the row (rowclock.go). Never for a read that did not start
-// ([errReadUnstarted]) or a step the store did not answer ([ErrStoreSilent]),
-// which say nothing of the box; but a host whose store alone is silent for the
-// host grace is given up as a silent host is, its job lost with it
-// ([collectVerdict.lostWithHost]). See [Coordinator.collectFailed] and the
-// package doc, "Lost jobs".
+// ([errReadUnstarted]), a record the queue did not take ([errAnnounceUnsent])
+// or a step the store did not answer ([ErrStoreSilent]), which say nothing of
+// the box; but a host whose store alone is silent for the host grace is given
+// up as a silent host is, its job lost with it ([collectVerdict.lostWithHost]).
+// See [Coordinator.collectFailed] and the package doc, "Lost jobs".
 func (c *Coordinator) collectGivenUp(run PendingRun, cause error, now time.Time) collectVerdict {
 	verdict := collectVerdict{at: now}
 	switch {
@@ -333,7 +333,7 @@ func (c *Coordinator) collectGivenUp(run PendingRun, cause error, now time.Time)
 	case errors.Is(cause, ErrBoxGone):
 		verdict.givenUp = true
 		return verdict
-	case errors.Is(cause, errReadUnstarted):
+	case errors.Is(cause, errReadUnstarted), errors.Is(cause, errAnnounceUnsent):
 		return verdict
 	}
 	verdict.givenUp = run.Launch.CollectFailures+1 >= MinConnectFailures &&

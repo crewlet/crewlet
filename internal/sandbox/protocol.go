@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/gitref"
 	"github.com/crewlet/crewlet/internal/hostbox"
 	"github.com/crewlet/crewlet/internal/logging"
@@ -414,6 +415,10 @@ type RunHandle struct {
 	// answers, says nothing either way.
 	BridgeUnconnected bool
 
+	// SearchedNotWritten is each of [RunRequest.Searched] the runner could not
+	// write into the box, and why, which its run does not search.
+	SearchedNotWritten []executorkeep.SearchedLeftOut
+
 	// BridgeHolderChanged says the job is collected for another node than the
 	// one that launched it: its seat moved since the launch, so a connection
 	// the node serving its bridge saw may have been lost with that node before
@@ -519,6 +524,19 @@ type Result struct {
 	// [executorkeep.LossRestoreFailed] ([finalNotContinued]). The box's word.
 	FellBackRefused bool
 
+	// SearchSkipped is each of [RunRequest.Searched] the run's script did not
+	// take into its harness's store, by session id, and why: the box's word,
+	// read off its record, each id one a harness mints and each why one this
+	// build names, at most [executorkeep.SearchedMaxSessions].
+	SearchSkipped []executorkeep.SearchedLeftOut
+
+	// SearchUnremoved is why the run's script could not delete from its
+	// harness's store the sessions an earlier run in the box took in that this
+	// run was not handed, or holds changed, so it built the store again from
+	// the run's own session: the box's word, unbounded here and held to its
+	// bound where the record is published. "" where it deleted them, or none.
+	SearchUnremoved string
+
 	// HarnessVersion is the release of the harness that ran, as its `--version` gave
 	// it ("2.1.310"), read by the run's script in the box; "" where it
 	// recorded none this build can read, one longer than the executor log
@@ -571,6 +589,21 @@ type Result struct {
 	// to the node that collects, which could not tell it from a cap's.
 	AskedPastHarness bool
 
+	// EndedAtDeadline says the read judged the job it ended ended at its turn's
+	// deadline: recorded so, or past it on the fleet's clock as the read began.
+	// Set by the read of the box, never by a runner, and carried to the node
+	// that collects: ONE JUDGMENT of the end ([engineEndOf]), never made again at
+	// a later clock reading, where a deadline passing mid-collection would turn
+	// an end the read kept a question for into one that withdraws it.
+	EndedAtDeadline bool
+
+	// Withdrawn is the question a collection withdrew ([RunHold.Withdrawn]) from
+	// a run read at no engine's end, a job that finished by itself: said in the
+	// run's report ([runReport]), as an ending's note says it at every other end
+	// ([cutShort]), so the seat is told whatever the person was. Set by the
+	// collection, never by a runner.
+	Withdrawn string `json:"withdrawn,omitempty"`
+
 	// Kept is what the read that collected this result kept of the job's
 	// session ([Coordinator.takeCapture]), made on the node whose host the
 	// box is on and carried back with the result to whichever node collects,
@@ -586,6 +619,14 @@ type Result struct {
 	// coordinator, never by a runner; empty from a host of an older build,
 	// which is never read as an own run.
 	HarnessEnd HarnessEnd
+
+	// HoldSaid is the newest note of the hold its agent was given, by its number:
+	// the run's own stream where its harness says it there, and its record of
+	// tries ([HoldTries.Given]), read only for a run whose answer was said while
+	// it was held and not yet reported taken: what tells an answer the agent had
+	// from one it never saw, so a run is never both told and resumed with it
+	// (ADR-0213). Zero, from a host of an older build too, is no note given.
+	HoldSaid int `json:"hold_said,omitempty"`
 
 	// LastRequest is what the newest request of the session the job's box ran
 	// carried, as the run's own account measured it once the job was over
@@ -736,8 +777,9 @@ type Result struct {
 	// past its cap too.
 	StoppedAtCap bool
 
-	// TurnCapExceeded says the run's stream shows more model requests than
-	// the round cap its launch handed it ([RunHandle.TurnCap],
+	// TurnCapExceeded says the engine's count of the run, off its stream or
+	// the record that replaces it, shows more agent steps than the round
+	// cap its launch handed it ([RunHandle.TurnCap],
 	// types.ExecutorErrorTurnCapExceeded): whatever held the cap in its box
 	// did not, so the run fails whatever it reported. Set by the runner's
 	// collection, never a decoder, from the engine's own cap; and by the
@@ -1273,6 +1315,10 @@ type HoldTries struct {
 	// Rested is the last try made with the main agent at rest, a turn's beat
 	// never: what says a run that asked a person may end ([HeldAsked]).
 	Rested *time.Duration
+	// Given is the number of the newest note the box's agent was given, written
+	// as its harness puts the note in the session, before the agent acts on
+	// it; zero for none.
+	Given int
 }
 
 // HoldAsker is the optional word of a runner whose box asks the engine what to
@@ -1355,6 +1401,17 @@ type RunRequest struct {
 	// already holds, or none. Its session must be Resume's, and its harness and
 	// format the runner's, or the run is refused.
 	Carried *CarriedSession
+
+	// Searched is the seat's other sessions ([Coordinator.searchedSessions]),
+	// for a runner whose harness searches the sessions of its own store
+	// ([SessionSearcher]): each opened as it is written into the box, one
+	// that cannot be dropped and named ([RunHandle.SearchedNotWritten]), and
+	// taken into the store by the run's script beside the session it runs in,
+	// a run starting one of its own included. At most
+	// [executorkeep.SearchedMaxSessions], each of the runner's harness and
+	// format; any for another runner, or past those, refuses the run
+	// (internal/sandbox/executor's Runner.refuseSearched).
+	Searched []SearchedSession
 
 	// PlansReset says a person reset the plans of the session Resume names
 	// since its turn read the conversation ([executorkeep.TurnRow.PlansReset]):

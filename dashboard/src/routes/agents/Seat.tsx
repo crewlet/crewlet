@@ -133,19 +133,19 @@ import { relTime } from "~/lib/format.ts";
 import { unitPath } from "~/lib/orgchart.ts";
 import {
   activityOf,
-  awaitingPerson,
+  failureWords,
   handleLabel,
   indexOrg,
   isOwnSeat,
   nameOfIn,
-  statusOf,
+  pauserOf,
+  questionWaits,
   seatPath,
   seatResolvers,
   seatWord,
   shownStateOf,
-  pauserOf,
+  statusOf,
   stoppedLine,
-  failureWords,
   toneOf,
   useSeatSetup,
   type Seat,
@@ -830,7 +830,7 @@ function Notices({
   const paused = agent.paused ?? null;
   const failure = agent.last_error ?? null;
   const sandbox = shared;
-  const asking = !!sandbox && awaitingPerson(sandbox.status);
+  const asking = !!sandbox && questionWaits(sandbox);
   const standing = sandbox ? runStanding(sandbox, nameOf) : null;
   // A PAUSE THE SEAT HAS NOT REACHED YET: its turn still finishing, or its executor asking.
   const note = pauseNoteOf(agent);

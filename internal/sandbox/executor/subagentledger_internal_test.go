@@ -37,6 +37,8 @@ var subagentRuns = []struct {
 	{Copilot{}, "1.0.114", "failed", "", false, "the main agent was told of one that failed"},
 	{Copilot{}, "1.0.114", "bg", "", false, "a background one's answer reached the main agent"},
 	{Copilot{}, "1.0.114", "wf", "", false, "a workflow's did"},
+	{Copilot{}, "1.0.114", "wftwo", "", false, "a workflow's two agents' did, its entry turning workflows on"},
+	{Copilot{}, "1.0.114", "wfcut", types.SubagentCut, true, "the engine ended the run at its cap with a workflow's agents at work"},
 	{Copilot{}, "1.0.114", "foreground", "", false, "a foreground one answered in its call, and its own sub-agent to it"},
 	{Copilot{}, "1.0.114", "grand", "", false, "a background one was heard, whose own sub-agent answered it"},
 	{Copilot{}, "1.0.114", "mid", "", false, "the main agent was handed it as its turn began, its request yet to be made"},

@@ -59,14 +59,17 @@ const (
 	// with a burst of four (internal/browser/screen); an older frame shows
 	// nothing the person still sees.
 	FramesKept = 64
-	// TagDropMS is how long after a person's batch applied the screen waits
-	// to tag the frame that shows it: a frame five seconds on is no
-	// key-to-paint of that batch, twenty times the 250 ms a container's is
-	// estimated at, and the batch is dropped from tagging instead. Measured
-	// (ADR-0191), every timed batch's frame came tagged, the slowest tag's
-	// box_ms 293 ms: a tighter bound would drop none of them, only a loaded
-	// box's slow but real one.
-	TagDropMS = 5000
+	// TagDropMS is how long after a batch of a person's input applied a still
+	// page may draw a change taken as the batch's. A later one is not, and the
+	// batch is let go unmeasured: the release ending a drag over a still
+	// page's text was tagged with the next change, 1,765 and 1,903 ms on.
+	// Measured over 794 batches in both pinned Chromiums on a loaded machine,
+	// on a small page and on one laying out 12,000 cells a change, the change
+	// was drawn p95 24 to 84 ms, p99 31 to 129 ms and at most 454 ms after the
+	// batch applied. 250 ms is about twice the slowest p99, and half the 500 ms
+	// at which a focused field's caret blinks, changing a page no input
+	// touched; a batch whose own change a slower page draws goes unmeasured.
+	TagDropMS = 250
 )
 
 // The relay's own knobs, which config.json carries as the relay block beside

@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -289,11 +290,12 @@ func untar(t *testing.T, archive []byte, dir string) {
 
 // THE HELPER EXPORTS A GROK STORE AS ITS RECORD AND COPIES IT WHOLE: the
 // export of a real 2.0.15 session's store is the record its archive carries,
-// and its copy exports the same; a store it cannot read, or a command it does
-// not know, fails closed.
+// and its copy exports the same; a store it cannot read, a command it does
+// not know, or an error it did not foresee (an output under a file) fails
+// closed, exit 3 with its reason.
 //
 // Mutations, each red: walk the root's messages out of order; keep the system
-// prompt; copy the store with cp.
+// prompt; copy the store with cp; answer an unforeseen error with exit 1.
 func TestTheGrokHelperExportsAStoreAsItsRecord(t *testing.T) {
 	t.Parallel()
 	rt, dir := grokNodeRuntime(t), t.TempDir()
@@ -333,6 +335,10 @@ func TestTheGrokHelperExportsAStoreAsItsRecord(t *testing.T) {
 	}
 	if code, _ := run("renew", store); code != 3 {
 		t.Errorf("an unknown command exit %d, want 3", code)
+	}
+	if code, out := run("export", store, dir+"/out.jsonl/x.jsonl"); code != 3 ||
+		!strings.Contains(out, "crewlet: the helper failed: ") {
+		t.Errorf("an export under a file exit %d, saying %q: want 3 and the helper's reason", code, out)
 	}
 }
 
@@ -591,18 +597,18 @@ const grokStream = `{"type":"usage","usage":{"input_tokens":601,"output_tokens":
 {"type":"end","stopReason":"end_turn","sessionId":"0b5e0000-0000-4000-8000-0000000000a9","modelUsage":{"stub-model":{"modelCalls":1}}}
 `
 
-// A GROK RUN IS CHARGED AND COUNTED EVERY REQUEST ITS DAEMON LOGS GAINED, once
-// each: a new session's ten, its title's and three compactions' among them;
-// a resume's four in the new log its process wrote, its subagent's (under its
-// own conversation) included and the earlier run's log left out; a log grown
-// since the launch from where it stood; a line written twice once. The prompt
-// is charged whole with its cached share apart, and the reply as stated, its
-// reasoning in it. The fixtures are 2.0.15's logs of those two runs against a
-// stand-in stating distinct prompts, 400 cached and 3 reasoning each.
+// A GROK RUN IS CHARGED EVERY REQUEST ITS DAEMON LOGS GAINED, once each, AND
+// ITS CAP COUNTS ITS AGENTS' STEPS ([grokCapLines]): a new session's ten
+// charged, its title's and three compactions' among them, six counted; a
+// resume's four in its new log, its subagent's (under its own conversation)
+// included, the earlier run's log left out, three counted; a log grown since
+// the launch from where it stood; a line written twice charged once; a
+// capture's two attempts charged, not counted. The prompt is charged whole,
+// its cached share apart, the reply as stated, its reasoning in it (2.0.15).
 //
 // Mutation: read every log whole, skip a log the launch did not list, add the
-// cached tokens to the prompt, add the reasoning to the reply, or count a line
-// written twice twice, and a case goes red.
+// cached tokens to the prompt, add the reasoning to the reply, charge a line
+// written twice twice, or count a compaction, and a case goes red.
 func TestAGrokRunIsChargedAndCountedOffItsDaemonLogs(t *testing.T) {
 	a, b := grokFixture(t, "compacted-cached.daemon-log.txt"), grokFixture(t, "resumed-subagent.daemon-log.txt")
 	const aName, bName = "daemon-105-df10d70ef90aff7a.log", "daemon-257-effcc2d8460e694c.log"
@@ -629,16 +635,16 @@ func TestAGrokRunIsChargedAndCountedOffItsDaemonLogs(t *testing.T) {
 	}
 	twice := append(slices.Clone(b), first...)
 	for _, tc := range []struct {
-		name                     string
-		launch, after            map[string][]byte
-		requests, in, cache, out int
+		name                             string
+		launch, after                    map[string][]byte
+		requests, in, cache, out, capped int
 	}{
-		{"a new session", nil, map[string][]byte{aName: a}, 10, 13303045, 4000, 115},
-		{"a resume with a subagent", map[string][]byte{aName: a}, map[string][]byte{bName: b}, 4, 4006, 1600, 34},
+		{"a new session", nil, map[string][]byte{aName: a}, 10, 13303045, 4000, 115, 6},
+		{"a resume with a subagent", map[string][]byte{aName: a}, map[string][]byte{bName: b}, 4, 4006, 1600, 34, 3},
 		{"a log grown since the launch", map[string][]byte{aName: a[:third]}, map[string][]byte{aName: a},
-			7, 7 * 1900006, 7 * 400, 10 + 11 + 12 + 13 + 14 + 15 + 16},
-		{"a line written twice", map[string][]byte{aName: a}, map[string][]byte{bName: twice}, 4, 4006, 1600, 34},
-		{"a capture and its retry", nil, map[string][]byte{retriedName: retried}, 4, 40, 0, 20},
+			7, 7 * 1900006, 7 * 400, 10 + 11 + 12 + 13 + 14 + 15 + 16, 4},
+		{"a line written twice", map[string][]byte{aName: a}, map[string][]byte{bName: twice}, 4, 4006, 1600, 34, 3},
+		{"a capture and its retry", nil, map[string][]byte{retriedName: retried}, 4, 40, 0, 20, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p, added := grokDaemonRun(t, tc.launch, tc.after)
@@ -649,12 +655,119 @@ func TestAGrokRunIsChargedAndCountedOffItsDaemonLogs(t *testing.T) {
 					res.InputTokens, res.CacheReadTokens, res.OutputTokens, requests, res.Turns, tc.in, tc.cache, tc.out,
 					tc.requests)
 			}
-			box := sandbox.NewFakeSandbox("b")
-			box.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
-				return sandbox.ExecResult{Stdout: string(runSh(t, cmd))}, nil
+			if n, ok, err := (Grok{}).storeRequests(t.Context(), shellBox(t), p); n != tc.capped || !ok || err != nil {
+				t.Errorf("the cap's count read %d (%v, %v), want %d", n, ok, err, tc.capped)
 			}
-			if n, ok, err := (Grok{}).storeRequests(t.Context(), box, p); n != tc.requests || !ok || err != nil {
-				t.Errorf("the live count read %d (%v, %v), want %d", n, ok, err, tc.requests)
+		})
+	}
+}
+
+// shellBox is a box that runs each command in this machine's shell.
+func shellBox(t *testing.T) *sandbox.FakeSandbox {
+	box := sandbox.NewFakeSandbox("b")
+	box.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
+		return sandbox.ExecResult{Stdout: string(runSh(t, cmd))}, nil
+	}
+	return box
+}
+
+// GROK COUNTS EACH AGENT STEP OF EVERY RECORDED LOG: the cap's count of each
+// daemon log recorded under testdata/grok is the steps its recording measured
+// (testdata/grok/steps.txt, which the Stop hook's count is held to too), a
+// subagent's included, the title, compactions and captures left out. Every
+// recording has its row, so one of a new release whose wording moved goes red;
+// an empty log is no step, and one with requests and no step line an unknown
+// count, never 0 nor its requests.
+//
+// Mutation: count usage lines or compactions, leave a subagent's step out
+// (toolName TASK), or read no step as 0, and a case goes red.
+func TestGrokCountsEachAgentStepOfEveryRecordedLog(t *testing.T) {
+	root := filepath.Join("testdata", "grok")
+	steps := map[string]int{}
+	table, err := os.ReadFile(filepath.Join(root, "steps.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for l := range strings.Lines(string(table)) {
+		name, n, _ := strings.Cut(strings.TrimSpace(l), " ")
+		if want, err := strconv.Atoi(n); err == nil && !strings.HasPrefix(name, "#") {
+			steps[name] = want
+		}
+	}
+	seen := map[string]bool{}
+	count := func(log []byte) (int, bool, error) {
+		p, _ := grokDaemonRun(t, nil, map[string][]byte{"daemon-1-aa.log": log})
+		return (Grok{}).storeRequests(t.Context(), shellBox(t), p)
+	}
+	err = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".daemon-log.txt") {
+			return err
+		}
+		name, _ := filepath.Rel(root, path)
+		name = filepath.ToSlash(name)
+		seen[name] = true
+		want, ok := steps[name]
+		if !ok {
+			t.Errorf("%s has no row in steps.txt: state the steps its recording measured", name)
+			return nil
+		}
+		log, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if n, ok, err := count(log); n != want || !ok || err != nil {
+			t.Errorf("%s: the cap's count read %d (%v, %v), want its %d steps", name, n, ok, err, want)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name := range steps {
+		if !seen[name] {
+			t.Errorf("%s has a row and no recording", name)
+		}
+	}
+	if n, ok, err := count(nil); n != 0 || !ok || err != nil {
+		t.Errorf("an empty log read %d (%v, %v), want no step", n, ok, err)
+	}
+	var unmarked []byte
+	for l := range bytes.Lines(grokFixture(t, "turn-cap-title.daemon-log.txt")) {
+		if !bytes.HasPrefix(l, []byte(grokStepPrefix)) {
+			unmarked = append(unmarked, l...)
+		}
+	}
+	if n, _, err := count(unmarked); !errors.Is(err, errGrokUnmarked) {
+		t.Errorf("a log of requests and no step read %d (%v), want unknown", n, err)
+	}
+}
+
+// A GROK RUN THAT USES ITS LAST TURN IS WITHIN ITS CAP: at a cap of 3, a run
+// whose main agent made its 3 requests is never past it, live or at its
+// collection, for the session's title or its memory capture, which no step of
+// an agent's asks and --max-turns does not bound; it is still charged them.
+// The fixtures are 2.0.15's logs of those runs at --max-turns 3 against a
+// stand-in, memory off and on (testdata/grok/2.0.15/turn-cap.measured.txt).
+//
+// Mutation: count the daemon logs' usage lines, as the charge does, and both
+// are past the cap; count them but the title, and the capture's run is.
+func TestAGrokRunThatUsesItsLastTurnIsWithinItsCap(t *testing.T) {
+	for _, tc := range []struct {
+		name, fixture string
+		charged       int
+	}{
+		{"its title", "turn-cap-title.daemon-log.txt", 4},
+		{"its title and its memory capture", "turn-cap-capture.daemon-log.txt", 5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, added := grokDaemonRun(t, nil, map[string][]byte{"daemon-1-aa.log": grokFixture(t, tc.fixture)})
+			if res, requests := grokDaemonCharged(t, grokStream, added); requests != tc.charged || res.Turns != tc.charged {
+				t.Errorf("charged %d requests (turns %d), want %d", requests, res.Turns, tc.charged)
+			}
+			n, ok, err := (Grok{}).storeRequests(t.Context(), shellBox(t), p)
+			count := sandbox.RequestCount{Requests: n, InFlight: (&grokEvents{}).InFlight()}
+			if !ok || err != nil || n != 3 || count.PastCap(3) {
+				t.Errorf("the cap's count read %d (%v, %v), past a cap of 3: %v; want 3, within it", n, ok, err, count.PastCap(3))
 			}
 		})
 	}
@@ -808,18 +921,44 @@ func TestEveryGrokLaunchIsEndedByItsScriptAlone(t *testing.T) {
 	}
 }
 
+// A GROK RUN'S CAPTURE WAIT RUNS WHILE GROK DOES, so no bound of the engine's
+// cuts a natural end's capture: the engine times a script only once it says its
+// harness is over ([sayHarnessOver], [sandbox.JobEndWait], 135 s against the
+// wait's 240), and a hold told to end not at all. So the wait is the
+// over-watch's, which looks only while the harness runs and interrupts it once
+// done; in the script's way out it would outlast that bound, and the run would
+// be ended as one past its harness, its capture cut.
+//
+// Mutation: the wait moved past the harness's end, or a copy of it there.
+func TestAGrokCaptureWaitRunsWhileGrokDoes(t *testing.T) {
+	t.Parallel()
+	paths := PathsFor(sandbox.NewFakeSandbox("b"))
+	script := grokScript(sandbox.RunRequest{Brief: "Do it.", Hold: "https://engine.example.com/hold"},
+		Session{ID: "s"}, paths, sandbox.JobStopGrace)
+	watch, _ := overWatch(paths, grokOver(paths), overInterrupt)
+	wait := fmt.Sprintf(`[ "$ce" -ge %d ]`, int(grokCaptureWait/time.Second))
+	at, over := strings.Index(script, watch), strings.Index(script, sayHarnessOver(paths))
+	switch {
+	case !strings.Contains(watch, wait) || !strings.Contains(watch, `while kill -0 "$harness"`):
+		t.Errorf("Grok's over-watch holds no capture wait, or looks with no harness running:\n%s", watch)
+	case at < 0 || over < 0 || at > over:
+		t.Errorf("the script says its harness is over (at %d) before its watch waits on the capture (at %d)", over, at)
+	case strings.Count(script, wait) != 1:
+		t.Errorf("the script waits on a capture %d times, want once, in its watch", strings.Count(script, wait))
+	}
+}
+
 // EVERY GROK LAUNCH WAITS FOR ITS CAPTURE AND TURNS MEMORY-V2 ON BELOW THE
-// PERSON'S OWN SETTINGS: every launch passes --memory-flush, without which
-// 2.0.15 cancels a capture still out as it exits (measured), never --no-memory,
-// and neither pins nor unsets GROK_MEMORY, which outranks every settings file
-// (measured: a box's 0 over a file's true). Its settings file turns
+// PERSON'S OWN SETTINGS: --memory-flush, without which 2.0.15 cancels a capture
+// still out as it exits, never --no-memory, and no pin or unset of GROK_MEMORY,
+// which outranks every file (measured). Its settings file turns
 // memory_v2.enabled on only where neither the box's config.toml nor a
-// managed_config.toml sets memory_v2.enabled or memory.enabled (measured: a
-// file's false keeps memory off); every other memory key stays the box's.
+// managed_config.toml sets a memory key (measured: a file's false keeps memory
+// off), a cut answer read as setting one; every other key stays the box's.
 //
 // Mutation, red: drop --memory-flush, put --no-memory or the GROK_MEMORY pin
-// back, unset GROK_MEMORY, write the switch over the box's own, or read neither
-// managed file.
+// back, unset GROK_MEMORY, write the switch over the box's own, read neither
+// managed file, read a cut answer as whole, or wait on it unbounded.
 func TestEveryGrokLaunchKeepsMemoryOnAndCaptured(t *testing.T) {
 	t.Parallel()
 	paths := PathsFor(sandbox.NewFakeSandbox("b"))
@@ -864,19 +1003,21 @@ func TestEveryGrokLaunchKeepsMemoryOnAndCaptured(t *testing.T) {
 		files   map[string]string
 		enabled string
 		kept    map[string]string
+		cut     bool // the box's answer ends in its output bound's note
 	}{
-		{"nothing set", nil, "true", nil},
-		{"the box's memory_v2 false", map[string]string{"": "[memory_v2]\nenabled = false\n"}, "false", nil},
-		{"the box's memory_v2 true", map[string]string{"": "[memory_v2]\nenabled = true\n"}, "true", nil},
+		{"nothing set", nil, "true", nil, false},
+		{"the box's memory_v2 false", map[string]string{"": "[memory_v2]\nenabled = false\n"}, "false", nil, false},
+		{"the box's memory_v2 true", map[string]string{"": "[memory_v2]\nenabled = true\n"}, "true", nil, false},
 		{"the box's memory false", map[string]string{"": "[memory]\nenabled = false\n"}, "",
-			map[string]string{"memory.enabled": "false"}},
+			map[string]string{"memory.enabled": "false"}, false},
 		{"another memory_v2 key", map[string]string{"": "[memory_v2]\nbatch_dream_enabled = true\n"}, "true",
-			map[string]string{"memory_v2.batch_dream_enabled": "true"}},
-		{"~/.grok's managed false", map[string]string{managedHome: "[memory]\nenabled = false\n"}, "", nil},
+			map[string]string{"memory_v2.batch_dream_enabled": "true"}, false},
+		{"~/.grok's managed false", map[string]string{managedHome: "[memory]\nenabled = false\n"}, "", nil, false},
 		{"the machine's managed false", map[string]string{grokSystemManaged: "[memory_v2]\nenabled = false\n"}, "",
-			nil},
+			nil, false},
 		{"a managed file setting nothing of memory", map[string]string{grokSystemManaged: "[models]\ndefault = \"x\"\n"},
-			"true", nil},
+			"true", nil, false},
+		{"an answer cut short", map[string]string{grokSystemManaged: "[models]\ndefault = \"x\"\n"}, "", nil, true},
 	} {
 		box := sandbox.NewFakeSandbox("b")
 		p := PathsFor(box)
@@ -890,12 +1031,23 @@ func TestEveryGrokLaunchKeepsMemoryOnAndCaptured(t *testing.T) {
 		}
 		// THE BOX'S OWN VIEW OF ITS MANAGED FILES, as its user reads them.
 		read := boxFilesCommand([]string{managedHome, grokSystemManaged})
-		box.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
+		box.ExecFunc = func(_ context.Context, cmd string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
 			var out strings.Builder
+			if cmd != read {
+				return sandbox.ExecResult{}, nil
+			}
+			if opts.TimeoutSec <= 0 {
+				t.Errorf("%s: the managed files' read has no timeout", c.name)
+			}
 			for _, f := range []string{managedHome, grokSystemManaged} {
-				if content, held := c.files[f]; held && cmd == read {
+				if content, held := c.files[f]; held {
 					fmt.Fprintf(&out, "%s%d %s\n%s", boxFilesMark, len(content), f, content)
 				}
+			}
+			if c.cut {
+				out.WriteString("\n(1 more bytes of output not kept: past the 256 KiB a control command's output may hold)")
+			} else {
+				out.WriteString(boxFilesEnd)
 			}
 			return sandbox.ExecResult{Stdout: out.String()}, nil
 		}
@@ -1047,8 +1199,10 @@ func TestAGrokTurnWhoseFlushGaveUpExitsClean(t *testing.T) {
 // /var/tmp or TMPDIR, one equal to one, and one reached through a link into one
 // are; one beside TMPDIR, sharing its name's prefix, or holding it, is not.
 //
+// The launch asks with the run's environment, whose TMPDIR the job's start has.
+//
 // Mutation: drop /var/tmp or TMPDIR from the check, compare the paths unresolved,
-// or match a sibling sharing a prefix, and a case goes red.
+// match a sibling sharing a prefix, or ask without the run's env: a case goes red.
 func TestAGrokLaunchRecordsAStartInATemporaryDirectory(t *testing.T) {
 	t.Parallel()
 	if !slices.Equal(grokTempDirs, []string{"/tmp", "/var/tmp"}) {
@@ -1093,14 +1247,18 @@ func TestAGrokLaunchRecordsAStartInATemporaryDirectory(t *testing.T) {
 		}
 	}
 	box := sandbox.NewFakeSandbox("b")
-	box.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
+	box.ExecFunc = func(_ context.Context, cmd string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
 		if cmd != grokTempScript("/home/crewlet", grokTempDirs) {
 			return sandbox.ExecResult{}, fmt.Errorf("unexpected command %q", cmd)
 		}
+		if opts.Env["TMPDIR"] != "/home" {
+			return sandbox.ExecResult{}, nil
+		}
 		return sandbox.ExecResult{Stdout: "temp\n"}, nil
 	}
-	if got, err := grokTempStart(t.Context(), box, Paths{Home: "/home/crewlet"}); err != nil || !got {
-		t.Errorf("the box said its home is temporary, and the launch read %v (%v)", got, err)
+	got, err := grokTempStart(t.Context(), box, Paths{Home: "/home/crewlet"}, map[string]string{"TMPDIR": "/home"})
+	if err != nil || !got {
+		t.Errorf("the run's TMPDIR holds its home, and the launch read a temporary start %v (%v)", got, err)
 	}
 }
 

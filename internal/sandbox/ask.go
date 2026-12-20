@@ -271,9 +271,10 @@ func (o AskOutcome) Valid() bool {
 func (r PendingRun) asked() bool { return r.Question != "" }
 
 // AskedBy reports whether job `launch` is the job the row holds and has asked
-// a person a question ([PendingStore.RecordAsk]): the job is then parking, and
-// its run's only remaining move is to end. A job the row no longer holds has
-// asked nothing, whatever it called: its question went with it.
+// a person a question ([PendingStore.RecordAsk]): the job then parks on it,
+// held on first while work it keeps runs (ADR-0213), and submits nothing
+// before the answer. A job the row no longer holds has asked nothing, whatever
+// it called: its question went with it.
 func (r PendingRun) AskedBy(launch string) bool {
 	return launch != "" && r.LaunchID == launch && r.asked()
 }

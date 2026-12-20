@@ -66,7 +66,15 @@ import { QueryState } from "~/components/common.tsx";
 import { NowLine } from "~/components/time/NowLine.tsx";
 import { SpanBar } from "~/components/time/SpanBar.tsx";
 import { TimeAxis } from "~/components/time/TimeAxis.tsx";
-import { fmtBytes, fmtCount, fmtDuration, fmtElapsed, fmtTime, utf8Bytes } from "~/lib/format.ts";
+import {
+  fmtBytes,
+  fmtCount,
+  fmtDuration,
+  fmtElapsed,
+  fmtTime,
+  listed,
+  utf8Bytes,
+} from "~/lib/format.ts";
 import { deliveredLine, outcomeWords, rounds, type PhaseRecord } from "~/lib/phases.ts";
 import { useSeatBadgeOf } from "~/lib/seats.ts";
 import { argumentsInPlace, SEALED_RESULT } from "~/lib/withheld.ts";
@@ -85,6 +93,9 @@ import {
 } from "~/lib/waterfall.ts";
 import type { EventRecord, ExecutorTailAnswer } from "~/protocol/index.ts";
 import { ago } from "~/lib/ago.ts";
+import { BrowserHolds } from "./BrowserHolds.tsx";
+import { Facts } from "./Facts.tsx";
+import type { TurnHolds } from "./holds.ts";
 
 /** What each kind of span is called in its detail's eyebrow. */
 const KIND_LABEL: Record<SpanKind, string> = {
@@ -248,6 +259,7 @@ export function Waterfall({
   model,
   phases,
   marks,
+  holds,
   agent,
   selected,
   onSelect,
@@ -257,6 +269,8 @@ export function Waterfall({
   model: Model;
   phases: readonly PhaseRecord[];
   marks: readonly SteerMark[];
+  /** Who held the seat's browser, hold by hold (`holds.ts`). */
+  holds: TurnHolds;
   /** Whose turn — "Why {agent} called it". */
   agent: string;
   selected: string;
@@ -279,6 +293,21 @@ export function Waterfall({
     }
     return new Map([...at].map(([span, said]) => [span, said.join("; ")]));
   }, [marks]);
+  // AND A LAUNCH'S SAYS WHO TOOK THE AGENT'S BROWSER IN IT, each person once.
+  const badgeOf = useSeatBadgeOf();
+  const held = new Map<string, Set<string>>();
+  for (const h of holds.read) {
+    const span = `run:${h.launchId}`;
+    held.set(span, (held.get(span) ?? new Set<string>()).add(badgeOf(h.person).name));
+  }
+  // EACH LAUNCH BY ITS PLACE among the turn's, top to bottom, where it has more
+  // than one: every lane reads "Launch", so a hold below names its one by count.
+  const lanes = [...spans, ...untimed].filter((s) => s.kind === "run");
+  const launches = new Map(
+    lanes.length > 1
+      ? lanes.map((s, i) => [s.id.slice("run:".length), `launch ${i + 1} of ${lanes.length}`])
+      : [],
+  );
   const headId = useId();
   const rowsRef = useRef<HTMLOListElement>(null);
   const railRef = useRef<HTMLDivElement>(null);
@@ -340,7 +369,7 @@ export function Waterfall({
     rowOf(id)?.focus();
   };
 
-  if (!spans.length && !untimed.length) {
+  if (!spans.length && !untimed.length && !marks.length && !holds.read.length && !holds.unread) {
     return <p className="t-caption waterfall-empty">Nothing recorded yet.</p>;
   }
 
@@ -398,9 +427,19 @@ export function Waterfall({
                       <span className="wf-name truncate">{s.label}</span>
                       {s.sub && <span className="wf-sub truncate">{s.sub}</span>}
                       {marked.has(s.id) && (
-                        <span className="wf-steer" title={marked.get(s.id)}>
+                        <Tag variant="info" size="xs" title={marked.get(s.id)}>
                           note
-                        </span>
+                        </Tag>
+                      )}
+                      {held.has(s.id) && (
+                        <Tag
+                          variant="info"
+                          size="xs"
+                          className="browser-taken"
+                          title={`${listed([...held.get(s.id)!])} took the agent's browser here`}
+                        >
+                          browser taken
+                        </Tag>
                       )}
                     </span>
                     <span className="wf-track">
@@ -445,6 +484,9 @@ export function Waterfall({
           </section>
         )}
         {marks.length > 0 && <Notes marks={marks} />}
+        {(holds.read.length > 0 || holds.unread > 0) && (
+          <BrowserHolds holds={holds} launches={launches} />
+        )}
       </div>
       {open && (
         <SpanDetail
@@ -566,21 +608,6 @@ function handedTo(m: SteerMark): string {
   const step =
     m.boundary === "unknown" || m.boundary === "" ? "" : `, ${READ_AT[m.boundary].words}`;
   return `handed to the executor${phase ? ` in ${phase}` : ""}${step}`;
-}
-
-function Facts({ rows }: { rows: [string, ReactNode][] }) {
-  const shown = rows.filter(([, v]) => v !== "" && v !== null && v !== undefined);
-  if (!shown.length) return null;
-  return (
-    <dl className="span-facts">
-      {shown.map(([k, v]) => (
-        <div key={k} className="span-fact">
-          <dt>{k}</dt>
-          <dd>{v}</dd>
-        </div>
-      ))}
-    </dl>
-  );
 }
 
 function SpanDetail({

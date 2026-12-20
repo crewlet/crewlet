@@ -19,12 +19,12 @@ import { useMemo } from "react";
 import { waitedOn } from "./budget.ts";
 import { useNow } from "./clock.ts";
 import {
-  awaitingPerson,
   countedStateOf,
   failureWords,
   indexOrg,
   liveRowFor,
   nameOfIn,
+  questionWaits,
   shownStateOf,
   stateGroupOf,
   stateLine,
@@ -219,7 +219,7 @@ export function seatLiveOf(
 
 /** The executor of a seat that waits on a person, if one does. */
 export function askOf(executors: readonly ExecutorEntry[], seat: Seat): ExecutorEntry | null {
-  return executors.find((e) => e.agent_handle === seat.handle && awaitingPerson(e.status)) ?? null;
+  return executors.find((e) => e.agent_handle === seat.handle && questionWaits(e)) ?? null;
 }
 
 /** Every seat's reading, by handle, with the org it was read from. */

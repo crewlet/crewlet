@@ -80,6 +80,12 @@ type ExecutorLaunched struct {
 	// sentence (executorkeep.NotContinued.Sentence). Absent where it lost none.
 	// The collected record carries the final verdict.
 	SessionNotContinued *executorkeep.NotContinued `json:"session_not_continued,omitempty"`
+	// SessionsSearched is, for a harness that searches its own store, the
+	// seat's other sessions the launch handed its run: how many, each it left
+	// out and why, or why it handed none. Absent for every other harness. The
+	// box's own skips are on the collected record
+	// ([ExecutorCollected.SessionsSearchSkipped]).
+	SessionsSearched *executorkeep.SessionsSearched `json:"sessions_searched,omitempty"`
 	// Browser is a browser seat's browser as this launch readied it, nil for
 	// a seat with none.
 	Browser *ExecutorBrowser `json:"browser,omitempty"`
@@ -360,6 +366,17 @@ type ExecutorCollected struct {
 	// `…`. Absent where it lost none. Published once per launch, as the record
 	// is, and counted once (crewlet.executor.session.not_continued).
 	SessionNotContinued *executorkeep.NotContinued `json:"session_not_continued,omitempty"`
+	// SessionsSearchSkipped is each of the seat's other sessions its launch
+	// handed ([ExecutorLaunched.SessionsSearched]) that the box did not take
+	// into its harness's store, named by session id, and why, as its script
+	// recorded it. Absent where it took every one, or was handed none.
+	SessionsSearchSkipped []executorkeep.SearchedLeftOut `json:"sessions_search_skipped,omitempty"`
+	// SessionsSearchUnremoved is why the box could not delete from its
+	// harness's store the seat's other sessions an earlier run took in that
+	// this launch did not hand again, or handed changed, so its store was built
+	// again from the run's own session; redacted and cut to a KiB. Absent
+	// where it deleted every one, or none was to be.
+	SessionsSearchUnremoved string `json:"sessions_search_unremoved,omitempty"`
 }
 
 // The kinds of a launch that did not succeed ([ExecutorCollected.ErrorKind]).
@@ -390,10 +407,11 @@ const (
 	// launch handed it (role.sandbox.max_turns, else the provider default)
 	// before it finished: Claude Code's `error_max_turns`.
 	ExecutorErrorMaxTurns = "max_turns"
-	// ExecutorErrorTurnCapExceeded is a run whose stream shows more model
+	// ExecutorErrorTurnCapExceeded is a run whose record shows more model
 	// requests than the round cap its launch handed it, or that its launching
-	// node ended at that cap as its stream showed it past while it worked: what
-	// held the cap in its box did not, and the run fails whatever it reported.
+	// node ended at that cap as its count of its record showed it past while it
+	// worked: what held the cap in its box did not, and the run fails whatever
+	// it reported.
 	ExecutorErrorTurnCapExceeded = "turn_cap_exceeded"
 )
 
@@ -473,6 +491,10 @@ type ExecutorAsked struct {
 	// question is answered through the approvals route, which a surface can
 	// only offer once it knows the call is held.
 	HeldCall *HeldCallRef `json:"held_call,omitempty"`
+	// Held is a question put while its run is held open for work still
+	// running (ADR-0213): the run goes on, its box kept, and the answer
+	// reaches it as a note. Absent for a run that parked on its question.
+	Held bool `json:"held,omitempty"` //wiregate:absent-is-false a park, of this build or an older, sends none
 }
 
 // HeldCallRef names a tool call a run holds for a person's approval: the id
@@ -916,7 +938,8 @@ func (v AnswerVia) Valid() bool { return v == AnswerViaChat || v == AnswerViaOpe
 type AnswerOutcome string
 
 const (
-	// AnswerResumed — the answer resumed the suspended turn.
+	// AnswerResumed — the answer resumed the suspended turn, or reached a run
+	// held open for work, which carries on with it (ADR-0213).
 	AnswerResumed AnswerOutcome = "resumed"
 
 	// AnswerNotAwaiting — the run exists and was not waiting for an answer
@@ -961,12 +984,22 @@ const (
 	// internal/sandbox's MaxAnswerTextBytes (as `answer_executor` measures it):
 	// spent unrecorded, the question still waiting.
 	AnswerTooLarge AnswerOutcome = "too_large"
+
+	// AnswerWithdrawn is no answer: a question put to a person while its run
+	// was held (ADR-0213), withdrawn unanswered as the engine ended the run at
+	// its turn cap or wall-clock deadline, which leave no turn to act on an
+	// answer. The question no longer waits, and nothing later is taken for its
+	// answer. No route and nobody gave it (`via` and `answered_by` empty). ONE
+	// RECORD per question: its id derived from the put's and its instant the
+	// put's own, so every collection that withdraws it publishes the same row.
+	AnswerWithdrawn AnswerOutcome = "withdrawn"
 )
 
-// Valid reports whether o is one of the six outcomes.
+// Valid reports whether o is one of the seven outcomes.
 func (o AnswerOutcome) Valid() bool {
 	switch o {
-	case AnswerResumed, AnswerNotAwaiting, AnswerGone, AnswerDeclined, AnswerUnoffered, AnswerTooLarge:
+	case AnswerResumed, AnswerNotAwaiting, AnswerGone, AnswerDeclined, AnswerUnoffered, AnswerTooLarge,
+		AnswerWithdrawn:
 		return true
 	}
 	return false
@@ -1075,6 +1108,9 @@ func (e ExecutorAnswered) SummaryFor(actor string) string {
 		return lead(actor, "was answered, but its executor could not carry on with the answer")
 	case AnswerUnoffered:
 		return lead(actor, "was answered with a choice its executor's question does not offer")
+	case AnswerWithdrawn:
+		return lead(actor, "had its executor's question withdrawn unanswered: the executor was ended at "+
+			"its turn's cap or wall-clock deadline, and no answer is waited for")
 	case AnswerTooLarge:
 		// WHAT IT CAME TO ROUNDED UP ([kept.SizeUp]), beside the bound in
 		// [kept.Size]'s: rounded down like the bound, a reply one byte past

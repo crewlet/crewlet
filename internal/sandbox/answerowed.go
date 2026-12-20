@@ -192,6 +192,10 @@ type Reply struct {
 	// ([Reply.putTo]), and the engine's answers none, its writer holding no
 	// seat (Writer).
 	WorkingFor *types.WorkingFor
+
+	// heldOnly offers the reply to a held run's put question alone
+	// ([Coordinator.AnswerHeldReply]).
+	heldOnly bool
 }
 
 // Posted is when the delivery's NEWEST event was posted — the vendor's own
@@ -262,12 +266,12 @@ func (r Reply) qualifies(run PendingRun) bool {
 	return true
 }
 
-// Best is the parked run this delivery answers, out of a seat's runs: the
-// conversation decides which questions it may answer and which of them it
-// does ([ConversationRef.Best]), among the ones still waiting that it
+// Best is the run this delivery answers, parked or held with its question put,
+// out of a seat's runs: the conversation decides which questions it may answer
+// and which of them it does ([ConversationRef.Best]), among the ones still waiting that it
 // QUALIFIES for and whose question its writer was PUT TO ([Reply.putTo]).
 //
-// STILL WAITING BY THE STORE'S OWN RULE ([PendingRun.WaitsOn]), never by the
+// STILL WAITING BY THE STORE'S OWN RULE ([PendingRun.AwaitsAnswer]), never by the
 // status alone: a run whose ending is decided keeps its status until the
 // ending deletes its row, and the store records no answer on it. Matched on
 // its status, a reply to it lost the record, was matched again to the same
@@ -277,7 +281,11 @@ func (r Reply) qualifies(run PendingRun) bool {
 func (r Reply) Best(runs []PendingRun) (PendingRun, bool) {
 	var parked []PendingRun
 	for _, run := range runs {
-		if run.WaitsOn(run.LaunchID) && r.qualifies(run) && r.putTo(run) {
+		awaits := run.AwaitsAnswer(run.LaunchID)
+		if r.heldOnly {
+			awaits = run.AwaitsHeldAnswer(run.LaunchID)
+		}
+		if awaits && r.qualifies(run) && r.putTo(run) {
 			parked = append(parked, run)
 		}
 	}
@@ -455,6 +463,12 @@ func (a RecordedAnswer) decodedEvents() []*events.Event {
 	return out
 }
 
+// parked reports whether the answer was recorded on a run parked on its
+// question, so a claim of it is a resume's; one recorded while the run was
+// held reaches the agent as a note, and a claim on that run is a collection's,
+// which dying never revives (ADR-0213).
+func (a RecordedAnswer) parked() bool { return slices.Contains(Awaiting, a.From) }
+
 // declinedTo is the status a declined answer puts its run back to: the one the
 // record took it out of — awaiting, or reseed when the pause reaper had
 // already reclaimed the box. A record this build did not write names no
@@ -472,6 +486,24 @@ func (a RecordedAnswer) declinedTo() string {
 // raised off — nil where none could be carried.
 func (a RecordedAnswer) trigger() *events.Event {
 	return Reply{Events: a.decodedEvents()}.trigger()
+}
+
+// answerer is who gave a's answer as its deliveries name them, for a reader
+// whose seal of it did not open: a chat reply's sender ([chatAnswerer]), and
+// an answer by turn's author as its delivery names them
+// ([types.ExecutorAnswerGiven]), with the option chosen but never the words,
+// which only the seal holds redacted.
+func (a RecordedAnswer) answerer() answerer {
+	trigger := a.trigger()
+	if a.Via != types.AnswerViaOperator {
+		return chatAnswerer(trigger)
+	}
+	given, ok := events.DataAs[*types.ExecutorAnswerGiven](trigger)
+	if !ok {
+		return answerer{}
+	}
+	return answerer{by: given.AnsweredBy, kind: given.AnsweredByKind, operatorID: given.OperatorID,
+		choice: given.Choice, delegatedRule: given.DelegatedRule}
 }
 
 // declinedCopyNamespace derives the ids of the copies a declined answer hands
@@ -737,12 +769,41 @@ func (c *Coordinator) announceRefusalLetGo(ctx context.Context, run PendingRun, 
 		refusalLetGoRecord(run, refusal))
 }
 
-// tooLargeRecordNamespace derives the ids [tooLargeRecord] names, and
-// refusalLetGoNamespace the ids [refusalLetGoRecord] does.
+// tooLargeRecordNamespace derives the ids [tooLargeRecord] names,
+// refusalLetGoNamespace the ids [refusalLetGoRecord] does, and
+// heldAnswerNamespace the ids [heldAnswerRecord] does.
 var (
 	tooLargeRecordNamespace = uuid.MustParse("d4d834de-f40c-46e4-8cbb-95766fae0dfe")
 	refusalLetGoNamespace   = uuid.MustParse("4b0e6a52-7f3d-4c51-9a2e-0c6d1f8e93b7")
+	heldAnswerNamespace     = uuid.MustParse("9e3b5c71-2d8a-5f46-b1c0-7a4e6d2f8b93")
 )
+
+// heldAnswerRecord is the identity an answer recorded on a run held open is
+// announced under ([Coordinator.announceHeldAnswer]): derived from the run, its
+// question and the answer's deliveries, at the record's instant, so its publish
+// at the record and the resume of a run that parked on it before its agent had
+// it are one row.
+func heldAnswerRecord(run PendingRun) recordIdentity {
+	if run.Answer == nil {
+		return recordIdentity{}
+	}
+	return recordIdentity{id: uuid.NewSHA1(heldAnswerNamespace,
+		[]byte(run.TurnID+"\x00"+run.LaunchID+"\x00"+strings.Join(run.Answer.EventIDs, "\x00"))),
+		at: run.Answer.RecordedAt.UTC()}
+}
+
+// announceHeldAnswer publishes an answer recorded on a run held open as the
+// one that carries the run on (ADR-0213), by the person the opened seal names,
+// else by them as the delivery says.
+func (c *Coordinator) announceHeldAnswer(ctx context.Context, run PendingRun, by answerer) {
+	if run.Answer == nil {
+		return
+	}
+	if words, err := c.answers.Open(run); err == nil {
+		by = words.answerer()
+	}
+	c.announceAnsweredAs(ctx, run, run.Answer.Via, types.AnswerResumed, by, heldAnswerRecord(run))
+}
 
 // recordIdentity is the identity a record is published under where every
 // publish of the same fact must be ONE row: its id and its instant. Zero is a
@@ -1127,7 +1188,11 @@ func (c *Coordinator) resumeOwedAdmitted(adm admitted, run PendingRun, answer *R
 		// outbox that survives a crash, rather than here and again there.
 		return kept
 	}
-	c.announceAnswered(ctx, claimed, words.Via, outcome, words.answerer())
+	as := recordIdentity{}
+	if outcome == types.AnswerResumed && claimed.Answer != nil && claimed.JobHold().Answered {
+		as = heldAnswerRecord(claimed) // announced at its record already ([Coordinator.announceHeldAnswer])
+	}
+	c.announceAnsweredAs(ctx, claimed, words.Via, outcome, words.answerer(), as)
 	return kept
 }
 
