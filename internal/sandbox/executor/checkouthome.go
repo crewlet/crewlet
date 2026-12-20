@@ -455,7 +455,9 @@ func (h checkoutHome) putBack() string {
 	at := q(h.held + heldLive)
 	// WHICH CANDIDATE WAS HELD, LOST, or naming no candidate, leaves the held
 	// copy nowhere to go: never written over a file the harness does not read.
-	lost := homeLost(strings.Join([]string{at, q(h.held), q(h.held + heldNone), q(h.held + heldLink)}, " "),
+	// The made record goes with it, as no later live may be judged by it.
+	lost := homeLost(strings.Join([]string{at, q(h.held), q(h.held + heldNone), q(h.held + heldLink),
+		q(h.held + heldMade)}, " "),
 		sandbox.HomeLeftInstructions, at)
 	return fmt.Sprintf(`{ if %[4]s; then %[5]s; elif [ -f %[1]s ]; then rhl=$(cat %[1]s) && if %[6]s; then %[2]s && %[3]s && rm -f %[1]s; `+
 		`else %[5]s; fi; fi; }`, at, putBackHomeAt(`"$rhl"`, h.held, sandbox.HomeLeftInstructions), h.removeMade(`"$rhl"`),

@@ -4,6 +4,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -206,33 +207,59 @@ func heldLeft(t *testing.T, p executor.Paths) {
 
 // A KILLED QWEN CODE RUN'S MADE DIRECTORY GOES WITH THE NEXT RUN'S CLEAR: a
 // run killed while it held ~/.qwen/a/b/X.md, a file and directories it made,
-// left the held marks (.live naming the file, .none, .made naming ~/.qwen/a);
-// the next run in the box puts the home back before it starts, the file and
-// the directories it made gone, the marks with them.
+// left the held marks (.live naming the file, .none, .made naming ~/.qwen/a)
+// and the context files its helper resolved, X.md among them, which its gate
+// writes before .live; the next run in the box puts the home back before it
+// starts, the file and the directories it made gone, the marks with them.
+// Where that list is gone (a run removed it), .live names no file Qwen Code
+// reads, so nothing is put back or removed by it: the clear says the home's
+// instructions may remain (`instructions`) and removes every mark, .made too.
 //
 // Mutation: keep the made record past the put-back, or never read it, and
 // the check goes red.
 func TestAKilledQwenRunsMadeDirectoryGoesWithTheNextRunsClear(t *testing.T) {
 	t.Parallel()
-	runner, box := qwenBox(t, `echo '{"type":"crewlet_qwen_end","stop_reason":"end_turn"}'
+	for name, listed := range map[string]bool{"its context files listed": true, "its list gone": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runner, box := qwenBox(t, `echo '{"type":"crewlet_qwen_end","stop_reason":"end_turn"}'
 `)
-	p := executor.PathsFor(box)
-	held, err := filepath.Rel(box.Home(), p.QwenHomeInstructions())
-	if err != nil {
-		t.Fatal(err)
+			p := executor.PathsFor(box)
+			held, err := filepath.Rel(box.Home(), p.QwenHomeInstructions())
+			if err != nil {
+				t.Fatal(err)
+			}
+			live := filepath.Join(p.QwenDir(), "a/b/X.md")
+			planted := map[string]string{
+				".qwen/a/b/X.md": "for `repo` with root /gone\n\nSTALE\n",
+				held + ".live":   live + "\n",
+				held + ".none":   "",
+				held + ".made":   filepath.Join(p.QwenDir(), "a") + "\n",
+			}
+			if listed {
+				homes, err := filepath.Rel(box.Home(), p.QwenContextHomes())
+				if err != nil {
+					t.Fatal(err)
+				}
+				planted[homes] = live + "\n"
+			}
+			plant(t, box, planted)
+			handle, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", Model: "qwen3-coder-plus",
+				Env: map[string]string{"OPENAI_API_KEY": "key-placeholder"}})
+			if !res.Success {
+				t.Fatalf("the run failed: %s\n%s", res.Error, boxFile(t, box, p.Err()))
+			}
+			_, err = os.Lstat(filepath.Join(p.QwenDir(), "a"))
+			said := slices.Contains(handle.HomeLeft, sandbox.HomeLeft{Harness: executor.QwenCodeName,
+				What: sandbox.HomeLeftInstructions})
+			switch {
+			case listed && (!os.IsNotExist(err) || said):
+				t.Errorf("~/.qwen/a, which the killed run made, is left after the next run (%v), said %v", err, said)
+			case !listed && (err != nil || !said):
+				t.Errorf("with no list, ~/.qwen/a reads %v and the clear said %v; want it left and said", err,
+					handle.HomeLeft)
+			}
+			heldLeft(t, p)
+		})
 	}
-	plant(t, box, map[string]string{
-		".qwen/a/b/X.md": "for `repo` with root /gone\n\nSTALE\n",
-		held + ".live":   filepath.Join(p.QwenDir(), "a/b/X.md") + "\n",
-		held + ".none":   "",
-		held + ".made":   filepath.Join(p.QwenDir(), "a") + "\n",
-	})
-	if _, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", Model: "qwen3-coder-plus",
-		Env: map[string]string{"OPENAI_API_KEY": "key-placeholder"}}); !res.Success {
-		t.Fatalf("the run failed: %s\n%s", res.Error, boxFile(t, box, p.Err()))
-	}
-	if _, err := os.Lstat(filepath.Join(p.QwenDir(), "a")); !os.IsNotExist(err) {
-		t.Errorf("~/.qwen/a, which the killed run made, is left after the next run (%v)", err)
-	}
-	heldLeft(t, p)
 }
