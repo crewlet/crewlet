@@ -78,8 +78,8 @@ const (
 )
 
 // homeResolveScript resolves $CREWLET_HOME_FILE in the box: its directory's
-// longest existing prefix by `cd -P`, the rest appended, then its last element
-// while a link (plain readlink: GNU coreutils and BusyBox both have it). It
+// longest existing prefix by `cd -P`, a dangling link past it followed and the
+// rest appended, then its last element while a link (plain readlink: GNU coreutils and BusyBox both have it). It
 // prints the home, the work directory and the file, each resolved, one a line;
 // the engine judges them. With $CREWLET_SWEEP_STAGED set it removes the staged
 // leftovers beside a file in the home and out of the work directory. ONE
@@ -89,6 +89,16 @@ const homeResolveScript = `real() {
 	case $_d in */) _d=${_d%/}; _d=${_d:-/} ;; esac
 	until _r=$(cd -P "$_d" 2> /dev/null && pwd -P && echo .); do
 		[ "$_d" != / ] || exit 1
+		if [ -L "$_d" ]; then
+			n=$n.
+			case $n in ` + homeLinkPast + `*) printf '%s\n' ` + homeLoops + `; exit 0 ;; esac
+			_t=$(readlink "$_d" && echo .) || exit 1
+			_t=${_t%??}
+			case $_t in /*) ;; *) _t=${_d%/*}/$_t ;; esac
+			_d=$_t
+			case $_d in */) _d=${_d%/}; _d=${_d:-/} ;; esac
+			continue
+		fi
 		_rest=/${_d##*/}$_rest
 		_d=${_d%/*}
 		_d=${_d:-/}

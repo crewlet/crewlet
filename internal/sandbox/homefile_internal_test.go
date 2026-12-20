@@ -43,6 +43,9 @@ func homeTree(t *testing.T, dir string) {
 		"home/.out":                            "../outside/f",
 		"home/.loop/a":                         "b",
 		"home/.loop/b":                         "a",
+		"home/.gone":                           "dotfiles/gone",
+		"home/.away":                           "../away/",
+		"home/.dloop":                          ".dloop",
 		"home/dotfiles/kimi/.crewlet-tmp-link": "notes",
 	}
 	for i := range homeLinkHops + 1 {
@@ -61,12 +64,13 @@ func homeTree(t *testing.T, dir string) {
 
 // A HOME FILE'S RESOLUTION FOLLOWS ITS LINKS IN EVERY SHELL A BOX RUNS, with
 // GNU coreutils' readlink and with BusyBox's: a link at the file, absolute or
-// relative and chained, one on the way, one to a directory, a path that does
-// not exist yet beneath them, 40 links and no more, a loop, and a home
-// reached through a link of its own. With a sweep asked for, it removes the
+// relative and chained, one on the way, dangling too, one to a directory, a
+// path that does not exist yet beneath them, 40 links and no more, a loop, and
+// a home reached through a link of its own. With a sweep asked for, it removes the
 // staged files beside a file in the home, and nothing else.
 //
-// Mutation: resolve with `cd -L`, drop the appended missing components, join
+// Mutation: resolve with `cd -L`, keep a dangling link on the way as a
+// missing directory, drop the appended missing components, join
 // a relative target to the asked directory rather than the link's, bound the
 // hops lower or not at all, or sweep a link, a directory, another file, or
 // beside a file in the work directory or out of the home.
@@ -91,6 +95,9 @@ func TestAHomeFilesResolutionFollowsItsLinksInEveryShell(t *testing.T) {
 		{".chain/ll", "home/.chain/" + strings.Repeat("l", homeLinkHops+2)},
 		{".chain/l", ""},
 		{".loop/a", ""},
+		{".gone/sub/f", "home/dotfiles/gone/sub/f"},
+		{".away/f", "away/f"},
+		{".dloop/f", ""},
 	}
 	for shell, argv := range sweepShells(t) {
 		for which, readlink := range readlinks {
