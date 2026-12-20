@@ -98,6 +98,10 @@ func claimedDomains(t *testing.T) map[string]string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	meetCalls, err := newMeetClaims(ring, "node-a:1", nil, nil, signedasktest.Uncounted)
+	if err != nil {
+		t.Fatal(err)
+	}
 	presenceWire, err := newPresenceWire(ring)
 	if err != nil {
 		t.Fatal(err)
@@ -147,6 +151,7 @@ func claimedDomains(t *testing.T) map[string]string {
 		"the live relay":                       pair(liveWire.Domains()),
 		"a code search":                        pair(searchWire.Domains()),
 		"an MCP server's test":                 pair(checks.wire.Domains()),
+		"a meet's call to a seat's holder":     pair(meetCalls.wire.Domains()),
 		"a watch of a seat's browser":          pair(screens.ViewDomains()),
 		"a person's input to a seat's browser": pair(inputs.InputDomains()),
 	} {
