@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/repoconfig"
 )
 
@@ -337,6 +338,9 @@ func (rc *launchRepoConfig) refusals() (map[string]string, error) {
 
 // list is the rule naming listed, within RuleMax: the lines that fit, then
 // one counting the rest; "" where nothing is listed and the trusts were read.
+// The lines quote what the repositories wrote (a checkout's name, a file's
+// path, a link's target), so they are fenced as a repository's words
+// (ADR-0040) under a token minted for this list, which no line can close.
 func (rc *launchRepoConfig) list(listed []string) string {
 	front := rc.front()
 	if rc.Unread {
@@ -346,24 +350,30 @@ func (rc *launchRepoConfig) list(listed []string) string {
 	if len(listed) == 0 {
 		return ""
 	}
-	var b strings.Builder
-	b.WriteString(front + fmt.Sprintf("These checkouts' own %s config did not load at this start, each line "+
-		"under the checkout it is about:\n\n", rc.Harness))
+	head := front + fmt.Sprintf("These checkouts' own %s config did not load at this start, each line under "+
+		"the checkout it is about, fenced as the repositories' words:\n\n", rc.Harness)
+	label, boundary := provenance.Repository(provenance.SourceRepoFile), provenance.NewBoundary()
 	more := func(n int) string {
 		return "- and " + strconv.Itoa(n) + " more, past what one rule holds\n"
 	}
-	for i, line := range listed {
-		need := len(line) + 1
-		if rest := len(listed) - i - 1; rest > 0 {
+	kept := 0
+	for ; kept < len(listed); kept++ {
+		need := len(head) + len(label.Fence(boundary, strings.Join(listed[:kept+1], "\n"))) + 1
+		if rest := len(listed) - kept - 1; rest > 0 {
 			need += len(more(rest))
 		}
-		if b.Len()+need > rc.RuleMax {
-			b.WriteString(more(len(listed) - i))
+		if need > rc.RuleMax {
 			break
 		}
-		b.WriteString(line + "\n")
 	}
-	return b.String()
+	out := head
+	if kept > 0 {
+		out += label.Fence(boundary, strings.Join(listed[:kept], "\n")) + "\n"
+	}
+	if kept < len(listed) {
+		out += more(len(listed) - kept)
+	}
+	return out
 }
 
 // handRules writes each handed checkout's instruction files as rule files
