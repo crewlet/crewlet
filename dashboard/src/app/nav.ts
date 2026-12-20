@@ -1183,6 +1183,15 @@ export const WORKSPACES: WorkspaceRow[] = [
         grants: ["admin"],
       },
       {
+        key: "meets",
+        label: "Meets",
+        icon: "messages-square",
+        path: ["live", "meets"],
+        hint: "Seats talking live, and what they settled",
+        // THE COMPANY-WIDE TRAIL is admin's, as the event log is.
+        grants: ["admin"],
+      },
+      {
         key: "events",
         label: "Event log",
         icon: "list",
@@ -1595,6 +1604,7 @@ export const RESERVED_SEGMENTS: string[] = [
   "turns",
   "executors",
   "a2a",
+  "meets",
   "traces",
   "events",
   "pages",

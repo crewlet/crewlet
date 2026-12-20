@@ -22,18 +22,19 @@
  * # Every filter but the text search is the ENGINE's
  *
  * The category, the actor, the seat, one trace (`trace=`), one agent-to-agent
- * channel (`channel=`) and "Failures only" (`failed=true`) are asked of the
- * engine, so the axis, every page it fetches and the live rows merged over
- * them are one set. "Failures only" used to be applied here to whatever rows
- * the tab held — so the axis counted the whole window while the list showed
- * the failures among the newest hundred, and every older page came back
- * unfiltered for the mark to hide. The search box is the one filter the
+ * channel (`channel=`), one meet (`meet=`) and "Failures only" (`failed=true`)
+ * are asked of the engine, so the axis, every page it fetches and the live rows
+ * merged over them are one set. "Failures only" used to be applied here to
+ * whatever rows the tab held — so the axis counted the whole window while the
+ * list showed the failures among the newest hundred, and every older page came
+ * back unfiltered for the mark to hide. The search box is the one filter the
  * engine does not have, and the list says so where it matters: an empty
  * search result offers the older pages rather than claiming there is nothing.
  *
- * A trace and a channel arrive from a link — a trace's "In the log", a
- * channel's "Read this channel's events" — so each is a chip that says what
- * the log is narrowed to and takes itself off, like the seat.
+ * A trace, a channel and a meet arrive from a link — a trace's "In the log", a
+ * channel's "Read this channel's events", a meet's "Open in the event log" — so
+ * each is a chip that says what the log is narrowed to and takes itself off,
+ * like the seat.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -119,6 +120,7 @@ export function Activity() {
   // ONE TRACE AND ONE CHANNEL, by id, as the links that open the log name them.
   const [trace, setTrace] = useParam("trace", "");
   const [channel, setChannel] = useParam("channel", "");
+  const [meet, setMeet] = useParam("meet", "");
   // ONE SEAT'S EVENTS, by its handle — what a profile's "Events" opens. The
   // engine resolves the handle to the id its events carry, so the pages it
   // answers are that seat's; the LIVE rows are narrowed here by the same id,
@@ -193,7 +195,7 @@ export function Activity() {
     setPageError(null);
     setPageCoverage([]);
     setFetched(false);
-  }, [category, actor, seat, trace, channel, failedOnly, windowKey]);
+  }, [category, actor, seat, trace, channel, meet, failedOnly, windowKey]);
 
   const held = useMemo(() => {
     const seen = new Set<string>();
@@ -233,6 +235,7 @@ export function Activity() {
         // its failure mark.
         .filter((e) => !trace || e.trace_id === trace)
         .filter((e) => !channel || e.channel_id === channel)
+        .filter((e) => !meet || e.meet_id === meet)
         .filter((e) => !failedOnly || e.failed)
         .filter(
           (e) =>
@@ -252,6 +255,7 @@ export function Activity() {
     seatId,
     trace,
     channel,
+    meet,
     failedOnly,
     q,
     since,
@@ -270,7 +274,7 @@ export function Activity() {
   // has to ask, and a new filter or window starts again from one page.
   const page = useGridPage(
     rows,
-    [category, actor, seat, trace, channel, onlyFailed, q, windowKey].join("\n"),
+    [category, actor, seat, trace, channel, meet, onlyFailed, q, windowKey].join("\n"),
     PAGE,
   );
 
@@ -297,9 +301,10 @@ export function Activity() {
       ...(seat ? { seat } : {}),
       ...(trace ? { trace_id: trace } : {}),
       ...(channel ? { channel_id: channel } : {}),
+      ...(meet ? { meet_id: meet } : {}),
       ...(failedOnly ? { failed: "true" } : {}),
     }),
-    [category, actor, seat, trace, channel, failedOnly],
+    [category, actor, seat, trace, channel, meet, failedOnly],
   );
   const series = useQuery("event_series", {
     since: axis.since,
@@ -351,7 +356,7 @@ export function Activity() {
     void loadOlder();
   }, [fetched, loadOlder]);
 
-  const filtered = !!(category || actor || seat || trace || channel || q || failedOnly);
+  const filtered = !!(category || actor || seat || trace || channel || meet || q || failedOnly);
   // ONE CONTROL FOR OLDER ROWS: the next page this tab holds, else the next
   // page the engine has, drawn as it lands.
   const showOlder =
@@ -380,6 +385,7 @@ export function Activity() {
               setSeat("");
               setTrace("");
               setChannel("");
+              setMeet("");
               setQ("");
               setOnlyFailed("");
             }}
@@ -507,6 +513,18 @@ export function Activity() {
           >
             <span className="chip-removable">
               A2A channel <InlineCode>{channel.slice(0, 8)}</InlineCode>
+              <XGlyph size="xs" aria-hidden="true" />
+            </span>
+          </FilterChip>
+        )}
+        {meet && (
+          <FilterChip
+            pressed
+            onPressedChange={(on) => !on && setMeet("")}
+            aria-label={`Remove filter: only meet ${meet}'s events`}
+          >
+            <span className="chip-removable">
+              Meet <InlineCode>{meet.slice(0, 8)}</InlineCode>
               <XGlyph size="xs" aria-hidden="true" />
             </span>
           </FilterChip>

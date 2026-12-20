@@ -44,6 +44,7 @@ import type {
   RunnersAnswer,
 } from "./models.ts";
 import type { FleetsAnswer } from "./fleets.ts";
+import type { MeetAnswer, MeetsAnswer } from "./meet.ts";
 import type { LogPosition } from "./session.ts";
 // THE SHAPES AN ENGINE GATE HOLDS ARE NOT DECLARED HERE. They live in
 // `../contract/`, the one home of every declaration a Go test reads, and this
@@ -237,6 +238,11 @@ export interface FeedRow {
    *  narrows its live rows to one channel (`channel=`) exactly as the engine
    *  narrows the rows it pages in. Absent on every event that is not A2A. */
   channel_id?: string;
+  /** The meet the event belongs to — the store's own `meet_id`, carried as
+   *  `channel_id` is and for its reason: a meet's page reads its record again
+   *  on each live row naming it, and the event log narrows to one meet
+   *  (`meet=`). Absent on every event that is not a meet's. */
+  meet_id?: string;
   /**
    * The filterable dimensions the store promoted out of the payload — present
    * on a row read from history (`events`), absent on a live one. A listing
@@ -9306,6 +9312,8 @@ export interface QueryMap {
   page_reads: PageReadsAnswer;
   page_revision: PageRevisionBody;
   a2a_channels: A2AAnswer;
+  meets: MeetsAnswer;
+  meet: MeetAnswer;
   knowledge: KnowledgeAnswer;
   colleague: ColleagueAnswer;
   config: CompanyDocument | null;

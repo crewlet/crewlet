@@ -1,0 +1,266 @@
+/**
+ * What the Meets screens claim about a meet, and when they read it again.
+ *
+ * A meet's page reads `meet{id}` once and again on each live row naming it,
+ * never on a timer; it draws the messages in the meet's own order with every
+ * missing one said; and it tells "could not look", "no such meet" and "the
+ * meet is gone but its words are not" apart.
+ */
+
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test } from "vitest";
+
+import type { ReactElement } from "react";
+import { MeetScreen, Meets } from "./Meets.tsx";
+import { Router } from "~/app/router.tsx";
+import { ClientContext } from "~/lib/store-hooks.ts";
+import { LiveSocket, Store } from "~/protocol/index.ts";
+import type { MeetAnswer, MeetMessage, MeetRow, MeetsAnswer } from "~/protocol/index.ts";
+
+class InertWebSocket {
+  static CONNECTING = 0;
+  static OPEN = 1;
+  static CLOSED = 3;
+  readyState = InertWebSocket.CONNECTING;
+  send(): void {}
+  close(): void {}
+}
+
+beforeEach(() => {
+  Object.defineProperty(globalThis, "WebSocket", { writable: true, value: InertWebSocket });
+});
+
+afterEach(() => {
+  cleanup();
+});
+
+const ID = "6f1d2c3b-0a9e-4c8d-9b7a-1e2f3a4b5c6d";
+const OTHER = "0b9d2a52-6d1c-4f0e-9a51-2a7f3c1d9e41";
+
+function meet(over: Partial<MeetRow> = {}): MeetRow {
+  return {
+    id: ID,
+    summary: "Settle the launch date",
+    depth: 1,
+    caller: { seat: "pm", turn_id: "t-1", launch_id: "l-1", works_for: "founder" },
+    participants: [
+      {
+        seat: "swe",
+        needed: true,
+        state: "joined",
+        how: "run",
+        reason: "",
+        at: "2026-12-20T10:00:00Z",
+        waiting: "",
+        turn_id: "t-2",
+        launch_id: "l-2",
+        verdict: "",
+        verdict_at: "",
+      },
+    ],
+    status: "open",
+    budget: 16,
+    used: 2,
+    closed_by: "",
+    close_reason: "",
+    opened_at: "2026-12-20T10:00:00Z",
+    last_at: "2026-12-20T10:02:00Z",
+    closed_at: "",
+    ...over,
+  };
+}
+
+function message(seq: number, words: string): MeetMessage {
+  return {
+    seq,
+    at: "2026-12-20T10:01:00Z",
+    from: seq % 2 ? "pm" : "swe",
+    to: [],
+    words,
+    asks_answer: false,
+    closing: false,
+    event_id: `e-${seq}`,
+    turn_id: "t-1",
+  };
+}
+
+function answer(over: Partial<MeetAnswer> = {}): MeetAnswer {
+  return {
+    meet: meet(),
+    available: true,
+    messages: [],
+    objections: [],
+    outcome: "",
+    cut: false,
+    coverage: { nodes: [], complete: true },
+    ...over,
+  };
+}
+
+/** Every question the screen asked, in order. */
+let asked: { what: string; params: unknown }[] = [];
+
+function mount(
+  answers: { meet?: () => MeetAnswer; meets?: () => MeetsAnswer },
+  node: ReactElement = <MeetScreen id={ID} />,
+) {
+  asked = [];
+  const store = new Store();
+  const socket = new LiveSocket(store);
+  (socket as unknown as { query: (what: string, params: unknown) => Promise<unknown> }).query = (
+    what: string,
+    params: unknown,
+  ) => {
+    asked.push({ what, params });
+    if (what === "meet" && answers.meet) return Promise.resolve(answers.meet());
+    if (what === "meets" && answers.meets) return Promise.resolve(answers.meets());
+    return Promise.resolve({});
+  };
+  render(
+    <ClientContext.Provider value={{ store, socket }}>
+      <Router>{node}</Router>
+    </ClientContext.Provider>,
+  );
+  return store;
+}
+
+/** A live row of a meet, as the socket pushes one. */
+function liveRow(id: string, meetId: string) {
+  return {
+    id,
+    type: "meet_message_sent",
+    category: "meet",
+    source: "engine",
+    actor: "pm",
+    summary: "pm said something in a meet",
+    timestamp: new Date().toISOString(),
+    trace_id: "",
+    span_id: "",
+    parent_span_id: "",
+    topic: "",
+    failed: false,
+    meet_id: meetId,
+  };
+}
+
+const reads = (what: string) => asked.filter((a) => a.what === what).length;
+
+// THE PUSH IS THE ONLY SIGNAL. Mutation: key `useMeetMoves` on any meet's row
+// (drop the id match), and the other meet's row asks a second time.
+test("a live row naming this meet reads it again, and one naming another does not", async () => {
+  const store = mount({ meet: () => answer() });
+  expect(await screen.findByText("Settle the launch date")).toBeTruthy();
+  expect(reads("meet")).toBe(1);
+
+  await act(async () => store.applyEvent(liveRow("r-other", OTHER) as never));
+  expect(reads("meet")).toBe(1);
+
+  await act(async () => store.applyEvent(liveRow("r-this", ID) as never));
+  await waitFor(() => expect(reads("meet")).toBe(2));
+});
+
+// A MISSING SEQ IS SAID. Mutation: draw the messages without the gap line, and
+// seq 1 runs straight into seq 4 as if nothing had been said between.
+test("a gap in the meet's order is drawn where it is", async () => {
+  mount({
+    meet: () => answer({ messages: [message(1, "Friday?"), message(4, "Friday it is.")] }),
+  });
+  expect(await screen.findByText("Friday it is.")).toBeTruthy();
+  expect(screen.getByText(/Messages 2 to 3 are not here\./)).toBeTruthy();
+});
+
+test("a meet whose messages are all here draws no gap", async () => {
+  mount({ meet: () => answer({ messages: [message(1, "Friday?"), message(2, "Yes.")] }) });
+  expect(await screen.findByText("Yes.")).toBeTruthy();
+  expect(screen.queryByText(/not here/)).toBeNull();
+});
+
+// THREE ANSWERS, NOT TWO. Mutation: treat `meet: null` alone as "no such
+// meet", and a record that could not be read claims the meet is gone.
+test("a record that could not be read is not a meet that is gone", async () => {
+  mount({ meet: () => answer({ meet: null, available: false, note: "store down" }) });
+  expect(await screen.findByText("Can’t read meets from this node right now.")).toBeTruthy();
+  expect(screen.queryByText("No such meet in the record")).toBeNull();
+});
+
+// A PURGED RECORD'S WORDS ARE STILL READ. Mutation: draw the conversation only
+// beside a record, and an old link lands on "No such meet" over words the log holds.
+test("a meet gone from the record still draws the messages the log holds", async () => {
+  mount({ meet: () => answer({ meet: null, messages: [message(1, "Friday?")] }) });
+  expect(await screen.findByText("Friday?")).toBeTruthy();
+  expect(screen.getByText("The meet is gone, but its messages are still in the log.")).toBeTruthy();
+  expect(screen.queryByText("No such meet in the record")).toBeNull();
+});
+
+test("an id neither the record nor the log holds is one not-found state", async () => {
+  mount({ meet: () => answer({ meet: null }) });
+  expect(await screen.findByText("No such meet in the record")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Open in the event log" }).getAttribute("href")).toBe(
+    `#/live/events?meet=${ID}`,
+  );
+});
+
+// A DECLINE SAYS WHY, in a person's words. Mutation: draw `p.reason` raw, and
+// the row reads "at_capacity".
+test("a seat that could not join says why in a sentence", async () => {
+  mount({
+    meet: () =>
+      answer({
+        meet: meet({
+          participants: [
+            {
+              ...meet().participants[0]!,
+              seat: "cto",
+              needed: false,
+              state: "declined",
+              reason: "at_capacity",
+              turn_id: "",
+              launch_id: "",
+            },
+          ],
+        }),
+      }),
+  });
+  expect(await screen.findByText("Every run it has room for is on other work.")).toBeTruthy();
+  expect(screen.queryByText("at_capacity")).toBeNull();
+});
+
+test("an objection is drawn with its reason under the outcome", async () => {
+  mount({
+    meet: () =>
+      answer({
+        meet: meet({
+          status: "closed",
+          closed_by: "pm",
+          close_reason: "outcome",
+          closed_at: "2026-12-20T10:05:00Z",
+        }),
+        outcome: "Launch on Friday.",
+        objections: [{ seat: "swe", reason: "The migration needs Monday.", at: "" }],
+      }),
+  });
+  expect(await screen.findByText("Launch on Friday.")).toBeTruthy();
+  expect(screen.getByText("The migration needs Monday.")).toBeTruthy();
+});
+
+// A CUT LISTING SAYS SO on every count. Mutation: drop the `cut` branch of a
+// stat's sub-line, and a page of the newest meets reads as the whole record.
+test("the list's counts say when the list is cut", async () => {
+  mount(
+    { meets: () => ({ meets: [meet()], available: true, state: "all", truncated: true }) },
+    <Meets />,
+  );
+  expect(await screen.findByText("of the most recent")).toBeTruthy();
+  expect(screen.getByText("across the most recent meets only")).toBeTruthy();
+});
+
+test("the list reads again on a live row of any meet", async () => {
+  const store = mount(
+    { meets: () => ({ meets: [meet()], available: true, state: "all", truncated: false }) },
+    <Meets />,
+  );
+  expect(await screen.findByText("Settle the launch date")).toBeTruthy();
+  expect(reads("meets")).toBe(1);
+  await act(async () => store.applyEvent(liveRow("r-1", OTHER) as never));
+  await waitFor(() => expect(reads("meets")).toBe(2));
+});
