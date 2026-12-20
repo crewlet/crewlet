@@ -171,14 +171,17 @@ func TestEveryPathInTheWorkDirectoryIsClearedOrKeptInShape(t *testing.T) {
 }
 
 // EVERY PATH BUILT ONTO THE WORK DIRECTORY IS CLEARED OR KEPT: outside a
-// method of Paths, a string the package's source builds with `+` onto the
-// work directory, or onto a path of Paths in it, lands on a path the clear
-// removes or keeps ([clearedOrKept]), or under a directory it does; so a path
-// made where it is used is held as a method's is, and one that is neither is
-// named with the function building it.
+// method of Paths, a string the package's source builds onto the work
+// directory, or onto a path of Paths in it (with `+`, path.Join,
+// filepath.Join or a Sprintf whose format opens with it), directly or through
+// a variable holding one, lands on a path the clear removes or keeps
+// ([clearedOrKept]), or under a directory it does; so a path made where it is
+// used is held as a method's is, and one that is neither is named with the
+// function building it.
 //
-// Mutation: build a path onto the work directory that no list names (or drop
-// a `.next` from a runner's clear list), and this goes red.
+// Mutation: build a path onto the work directory that no list names, in any
+// of those forms (or drop a `.next` from a runner's clear list), and this
+// goes red.
 func TestEveryPathBuiltOntoTheWorkDirectoryIsClearedOrKept(t *testing.T) {
 	t.Parallel()
 	p := Paths{Home: "/h"}
@@ -192,48 +195,70 @@ func TestEveryPathBuiltOntoTheWorkDirectoryIsClearedOrKept(t *testing.T) {
 			if !ok || fd.Body == nil || isPathsMethod(fd, methods) {
 				continue
 			}
-			seen := map[ast.Expr]bool{}
-			ast.Inspect(fd.Body, func(n ast.Node) bool {
-				be, ok := n.(*ast.BinaryExpr)
-				if !ok || be.Op != token.ADD || seen[be] {
-					return true
+			held := heldWorkPaths(fd.Body, paths)
+			root := func(e ast.Expr) (string, bool) {
+				if id, ok := e.(*ast.Ident); ok {
+					at, ok := held[id.Name]
+					return at, ok
 				}
-				ops := addOperands(be, seen)
-				call, ok := ops[0].(*ast.CallExpr)
-				if !ok {
-					return true
-				}
-				sel, ok := call.Fun.(*ast.SelectorExpr)
-				if !ok {
-					return true
-				}
-				at, ok := paths[sel.Sel.Name]
-				if !ok {
-					return true
-				}
+				return workPathCall(e, paths)
+			}
+			judge := func(at string, ops []ast.Expr, sep string) {
 				built++
-				rest := false
-				for _, op := range ops[1:] {
-					lit, isLit := op.(*ast.BasicLit)
-					if !isLit || lit.Kind != token.STRING {
-						rest = true
+				for i, op := range ops {
+					word, ok := stringLit(t, op)
+					if !ok {
+						// What follows is not known here: only a directory the clear
+						// removes or keeps holds whatever it is.
+						at = strings.TrimSuffix(at, "/") + "/x"
 						break
 					}
-					word, err := strconv.Unquote(lit.Value)
-					if err != nil {
-						t.Fatal(err)
+					if i > 0 || sep != "" {
+						at += sep
 					}
 					at += word
-				}
-				if rest {
-					// What follows is not known here: only a directory the clear
-					// removes or keeps holds whatever it is.
-					at = strings.TrimSuffix(at, "/") + "/x"
 				}
 				if cleared, kept := clearedOrKept(p, at); !cleared && !kept {
 					t.Errorf("%s builds %s onto the work directory, which the clear neither removes nor keeps: "+
 						"make it a method of Paths and add it to its runner's clear lists or to keptRecords",
 						fd.Name.Name, at)
+				}
+			}
+			seen := map[ast.Expr]bool{}
+			ast.Inspect(fd.Body, func(n ast.Node) bool {
+				switch n := n.(type) {
+				case *ast.BinaryExpr:
+					if n.Op != token.ADD || seen[n] {
+						return true
+					}
+					ops := addOperands(n, seen)
+					if at, ok := root(ops[0]); ok {
+						judge(at, ops[1:], "")
+					}
+				case *ast.CallExpr:
+					sel, ok := n.Fun.(*ast.SelectorExpr)
+					if !ok || len(n.Args) < 2 {
+						return true
+					}
+					pkg, _ := sel.X.(*ast.Ident)
+					switch {
+					case pkg != nil && (pkg.Name == "path" || pkg.Name == "filepath") && sel.Sel.Name == "Join":
+						if at, ok := root(n.Args[0]); ok {
+							judge(at, n.Args[1:], "/")
+						}
+					case pkg != nil && pkg.Name == "fmt" && sel.Sel.Name == "Sprintf":
+						format, ok := stringLit(t, n.Args[0])
+						at, rooted := root(n.Args[1])
+						if !ok || !rooted || !strings.HasPrefix(format, "%s") {
+							return true
+						}
+						rest, _, more := strings.Cut(format[2:], "%")
+						ops := []ast.Expr{&ast.BasicLit{Kind: token.STRING, Value: strconv.Quote(rest)}}
+						if more {
+							ops = append(ops, n.Args[1])
+						}
+						judge(at, ops, "")
+					}
 				}
 				return true
 			})
@@ -243,6 +268,65 @@ func TestEveryPathBuiltOntoTheWorkDirectoryIsClearedOrKept(t *testing.T) {
 		t.Fatalf("found %d paths built onto the work directory, want the package's dozens: the sweep reads too "+
 			"little", built)
 	}
+}
+
+// workPathCall is the path of the Paths method e calls, where it is one of
+// paths (the work directory's).
+func workPathCall(e ast.Expr, paths map[string]string) (string, bool) {
+	call, ok := e.(*ast.CallExpr)
+	if !ok {
+		return "", false
+	}
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return "", false
+	}
+	at, ok := paths[sel.Sel.Name]
+	return at, ok
+}
+
+// heldWorkPaths is each variable body assigns a path of the work directory's
+// to, by its name, with that path.
+func heldWorkPaths(body *ast.BlockStmt, paths map[string]string) map[string]string {
+	held := map[string]string{}
+	ast.Inspect(body, func(n ast.Node) bool {
+		var names []*ast.Ident
+		var values []ast.Expr
+		switch n := n.(type) {
+		case *ast.AssignStmt:
+			for _, l := range n.Lhs {
+				id, _ := l.(*ast.Ident)
+				names = append(names, id)
+			}
+			values = n.Rhs
+		case *ast.ValueSpec:
+			names, values = n.Names, n.Values
+		}
+		for i, id := range names {
+			if id == nil || i >= len(values) || len(names) != len(values) {
+				continue
+			}
+			if at, ok := workPathCall(values[i], paths); ok {
+				held[id.Name] = at
+			}
+		}
+		return true
+	})
+	return held
+}
+
+// stringLit is the text of e where it is a string literal.
+func stringLit(t *testing.T, e ast.Expr) (string, bool) {
+	t.Helper()
+	lit, ok := e.(*ast.BasicLit)
+	if !ok || lit.Kind != token.STRING {
+		return "", false
+	}
+	word, err := strconv.Unquote(lit.Value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return word, true
 }
 
 // isPathsMethod reports whether fd is a method of Paths giving a path.
