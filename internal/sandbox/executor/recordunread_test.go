@@ -38,10 +38,14 @@ func (b pathBox) Exec(ctx context.Context, cmd string, opts sandbox.ExecOptions)
 // short by a record refused, the record named withheld and its cap not held, and
 // a live count asked of the box an error, never a lower count; the same run with
 // its records as the harness left them is marked nothing of the kind. Each runs
-// the runner's own script parts in a real box.
+// the runner's own script parts in a real box. Hermes's live count reads its
+// session store alone, never the plugin's record, which only the collection
+// reads (an auxiliary call is spend, no step), so its record refused leaves
+// that count whole and is said at the collection.
 //
-// Mutation: skip what is no plain file, let a failed read pass, or drop the
-// collection's reading of the line, and a runner's rows go red.
+// Mutation: skip what is no plain file, let a failed read pass, drop the
+// collection's reading of the line, or have Hermes's count read its record
+// again, and a runner's rows go red.
 func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 	t.Parallel()
 	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
@@ -198,8 +202,10 @@ func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 			if executor.StoreCounted(c.harness) && (failing != nil || c.harness.Name() != executor.HermesName) {
 				// THE LIVE COUNT ASKS THE BOX ALONE, with no stream to say it.
 				live, err := executor.Watch(runner, runner.Count(sandbox.RunHandle{TurnCap: 1000})).Read(t.Context(), box)
-				if root := os.Geteuid() == 0; (err != nil) != (refuse != nil) && !root && !earlier && !killed { // permissions close nothing to root.
-					t.Errorf("the live count read %+v (%v); want an error where a record is refused, and none where none is", live, err)
+				reads := refuse != nil && c.harness.Name() != executor.HermesName
+				if root := os.Geteuid() == 0; (err != nil) != reads && !root && !earlier && !killed { // permissions close nothing to root.
+					t.Errorf("the live count read %+v (%v); want an error where a record it reads is refused, and none "+
+						"where none is", live, err)
 				}
 			}
 			res, err := runner.Collect(t.Context(), box, sandbox.RunHandle{TurnCap: 1000}, queue.NewAnswerBudget(nil))
