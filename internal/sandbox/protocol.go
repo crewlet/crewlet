@@ -517,6 +517,14 @@ type Result struct {
 	DroppedMore    int
 	DroppedUnnamed bool
 
+	// NotesKept names, by the hook and what it said, each person's note its
+	// harness's own hook kept from the agent: the note was not delivered, and
+	// the run went on, as the hook is the person's own. Bounded and set as
+	// [Scheduled]; the run's report says them ([harnessLeftText]). No mark: the
+	// run's own work is whole.
+	NotesKept     []string
+	NotesKeptMore int
+
 	// SessionID is the harness session the run worked in, as its harness reported it
 	// or, where it reported nothing — or nothing shaped as a harness's session
 	// id — as the run's script recorded it before the harness started.

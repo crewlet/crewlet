@@ -194,6 +194,26 @@ func TestARunsReportNamesItsPendingJobsAndWhatItsHarnessesLimitCut(t *testing.T)
 	}
 }
 
+// A RUN'S REPORT SAYS A PERSON'S NOTE ITS HARNESS'S OWN HOOK KEPT FROM ITS AGENT:
+// the note was not delivered, which nothing else in the report says, and the
+// hook that kept it, with its word, is how its sender finds why. Nothing is
+// said of a run whose notes all went in.
+//
+// Mutation: drop the line, or say it for a run with none: red.
+func TestARunsReportSaysThePersonsNoteAHookKeptFromItsAgent(t *testing.T) {
+	t.Parallel()
+	text := runReport(PendingRun{}, Result{Success: true, Text: "done",
+		NotesKept: []string{`/home/agent/.qwen/settings.json: the hook "command #1" (no deploys today)`}, NotesKeptMore: 1})
+	want := `A hook of its harness's own kept a person's note from its agent, so that note was not delivered: ` +
+		`"/home/agent/.qwen/settings.json: the hook \"command #1\" (no deploys today)" (and 1 more).`
+	if !strings.Contains(text, want) {
+		t.Errorf("the report lacks %q:\n%s", want, text)
+	}
+	if text := runReport(PendingRun{}, Result{Success: true, Text: "done"}); strings.Contains(text, "not delivered") {
+		t.Errorf("a run whose notes all went in says:\n%s", text)
+	}
+}
+
 // A RUN'S REPORT SAYS A JOB'S FIRE ITS HARNESS FOLDED INTO THE ENGINE'S NOTE, AND
 // THE FIRES IT MAY HAVE DROPPED AS IT DID: the folded prompt reached the agent
 // inside another turn, and a dropped fire never ran. Where the runner could not

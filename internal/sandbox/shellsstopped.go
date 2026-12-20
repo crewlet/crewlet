@@ -24,9 +24,9 @@ const (
 // [MaxShellNameRunes] (an ellipsis ending one cut), and how many more there
 // were: a command may hold a credential, and half of one cut first no longer
 // reads as one. A runner's collection sets [Result.ShellsStopped] with it, and
-// [Result.Scheduled], [Result.TimedOut], [Result.Folded] and [Result.Dropped],
-// whose names are a job's prompt or a sub-agent's description, the agent's own
-// words as a command is.
+// [Result.Scheduled], [Result.TimedOut], [Result.Folded], [Result.Dropped] and
+// [Result.NotesKept], whose names are a job's prompt, a sub-agent's description
+// or a hook's word, words from the box as a command is.
 func BoundShells(names []string) (kept []string, more int) {
 	for _, name := range names {
 		if len(kept) == MaxShellsNamed {
@@ -68,11 +68,16 @@ func shellsStoppedText(result Result) string {
 		"so their results are not in its answer: " + quotedNames(result.ShellsStopped, result.ShellsStoppedMore) + "."
 }
 
-// harnessLeftText is a run's report lines for what its harness keeps, cut or
-// folded past its answer ([Result.Scheduled], [Result.TimedOut],
-// [Result.Folded], [Result.Dropped]), none for none of them.
+// harnessLeftText is a run's report lines for what its harness keeps, cut,
+// folded or kept from its agent past its answer ([Result.Scheduled],
+// [Result.TimedOut], [Result.Folded], [Result.Dropped], [Result.NotesKept]),
+// none for none of them.
 func harnessLeftText(result Result) []string {
 	var lines []string
+	if len(result.NotesKept) > 0 {
+		lines = append(lines, "A hook of its harness's own kept a person's note from its agent, so that note was "+
+			"not delivered: "+quotedNames(result.NotesKept, result.NotesKeptMore)+".")
+	}
 	if len(result.Folded) > 0 {
 		lines = append(lines, "A job it scheduled with its harness fired as the engine gave it a note, and its harness "+
 			"folded the job's prompt into the note's turn, where its agent read it: "+
