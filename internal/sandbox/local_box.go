@@ -247,7 +247,7 @@ func (b *directBox) workdir(cwd string) (string, error) {
 		named, rel = cwd, resolved
 	}
 	if err := b.layout.mkdirHome(rel); err != nil {
-		return "", b.explain(named, rel, localErrorf("local sandbox %s could not create %s: %v",
+		return "", b.explain(named, rel, localCausef(err, "local sandbox %s could not create %s: %v",
 			b.layout.id, filepath.Join(b.layout.home(), rel), err))
 	}
 	return rel, nil
@@ -514,7 +514,7 @@ func (b *directBox) WriteStream(ctx context.Context, path string, content io.Rea
 		return err
 	}
 	if err := b.layout.mkdirHome(filepath.Dir(rel)); err != nil {
-		return b.explain(path, rel, localErrorf("local sandbox %s could not create %s: %v",
+		return b.explain(path, rel, localCausef(err, "local sandbox %s could not create %s: %v",
 			b.layout.id, filepath.Join(b.layout.home(), filepath.Dir(rel)), err))
 	}
 	return b.explain(path, rel, writeHomeFile(b.layout, rel, path, readUnder(ctx, content)))
@@ -945,7 +945,7 @@ func (b *containerBox) WriteStream(ctx context.Context, path string, content io.
 		return err
 	}
 	if err := b.layout.mkdirHome(filepath.Dir(rel)); err != nil {
-		return b.explain(path, rel, localErrorf("container sandbox %s could not create %s: %v",
+		return b.explain(path, rel, localCausef(err, "container sandbox %s could not create %s: %v",
 			b.layout.id, filepath.Join(b.layout.home(), filepath.Dir(rel)), err))
 	}
 	return b.explain(path, rel, writeHomeFile(b.layout, rel, path, readUnder(ctx, content)))

@@ -64,9 +64,21 @@ type LocalError struct {
 	// for a failure of the engine host's own — a directory it could not
 	// create — which is the node's fault to report as one.
 	class Why
+	// cause is the failure the box's refusals are classed by ([leftRoot],
+	// [refusedPath]), where the message words one: nil for most.
+	cause error
 }
 
 func (e *LocalError) Error() string { return e.msg }
+
+// Unwrap is the failure the message words, nil where there is none.
+func (e *LocalError) Unwrap() error { return e.cause }
+
+// localCausef is a [LocalError] wording cause: a directory a box's root would
+// not make, refused for where its way leads as a read of it is.
+func localCausef(cause error, format string, args ...any) error {
+	return &LocalError{msg: fmt.Sprintf(format, args...), cause: cause}
+}
 
 func (e *LocalError) why() (Why, bool) { return e.class, e.class != "" }
 
