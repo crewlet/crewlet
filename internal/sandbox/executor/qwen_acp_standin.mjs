@@ -47,7 +47,9 @@
 //                     a shell's), the call of the agent it gives more work
 //                     (again), its reply's text and how it ends (reason, none
 //                     for one only a cancel ends); stopAt, the ask at which
-//                     the helper is told to stop
+//                     the helper is told to stop; updates, the session/update
+//                     objects the brief's turn sends first (a cron call's, a
+//                     cron fire's)
 //
 // session/load answers the load of a session the helper continues as ACP's
 // loadSession does: the session's history replayed first as session/update
@@ -152,6 +154,7 @@ async function replay(promptID) {
   const from = sessionOf(turn)
   const opened = turn.findIndex((m) => m.dir === "out" && m.method === "session/prompt")
   const promptCaptured = turn[opened].id
+  for (const fields of background?.updates ?? []) update(fields)
   for (const call of background?.launched ?? []) {
     update({ sessionUpdate: "tool_call", toolCallId: call, _meta: { toolName: "agent" } })
     update({ sessionUpdate: "tool_call_update", toolCallId: call, status: "completed", rawInput: { run_in_background: true },

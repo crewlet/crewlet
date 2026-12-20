@@ -26,6 +26,9 @@ const (
 	qwenLimitEvent   = "crewlet_qwen_limit"
 	qwenShellsEvent  = "crewlet_qwen_shells"
 	qwenEndEvent     = "crewlet_qwen_end"
+	// qwenScheduledEvent names the jobs the run scheduled with Qwen Code's own
+	// scheduler that were still pending as it ended (qwen_helper.mjs, Schedule).
+	qwenScheduledEvent = "crewlet_qwen_scheduled"
 )
 
 // qwenEndTurn is the stopReason of a turn Qwen Code finished: the one success.
@@ -69,6 +72,8 @@ type qwenLineWire struct {
 	// Shells is the background shells and monitors the run's end stopped
 	// ([qwenShellsEvent]).
 	Shells json.RawMessage `json:"shells"`
+	// Jobs is the scheduled jobs still pending ([qwenScheduledEvent]).
+	Jobs json.RawMessage `json:"jobs"`
 }
 
 // qwenUpdateWire is one session/update's update.
@@ -191,6 +196,9 @@ type qwenEvents struct {
 	// answered is whether any request of them ended in an answer.
 	answered bool
 
+	// scheduled is the jobs still pending as the run ended ([qwenScheduledEvent]).
+	scheduled []string
+
 	session  string
 	window   int64
 	spend    runSpend
@@ -261,6 +269,9 @@ func (d *qwenEvents) Line(line []byte) {
 		for _, sh := range shells {
 			d.shellStopped(sh.ID, sh.Command)
 		}
+	case qwenScheduledEvent:
+		d.scheduled = nil
+		_ = json.Unmarshal(ev.Jobs, &d.scheduled)
 	case qwenLimitEvent:
 		if !d.following {
 			d.limit = bytes.Clone(line)
@@ -580,6 +591,7 @@ func (d *qwenEvents) Result() sandbox.Result {
 	res := sandbox.Result{Text: text, Success: success, SessionID: d.session,
 		DeliveredRefs: deliveredRefs(text), Turns: d.requests}
 	res.Transcript, res.TranscriptElidedLines, res.TranscriptElidedBytes = d.transcript.result()
+	res.Scheduled, res.ScheduledMore = sandbox.BoundShells(d.scheduled)
 	if spend, ok := d.runSpend(); ok {
 		res = spend.on(res)
 	}

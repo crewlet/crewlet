@@ -197,6 +197,7 @@ class Host {
     this.outputClosed = false
     this.stopping = false
     this.inbox = new Inbox(config, out)
+    this.schedule = new Schedule()
     // untold is every subagent the main agent left in the background, by the
     // call that started it, or gave more work, by its task, and whose end it has
     // not been told of; messages is the task each message under way is to. turns
@@ -277,6 +278,8 @@ class Host {
       else ended = { result: { stopReason: this.lastTurn } }
     }
     if (shells.length > 0) this.out({ type: "crewlet_qwen_shells", shells })
+    const jobs = this.schedule.pending()
+    if (jobs.length > 0) this.out({ type: "crewlet_qwen_scheduled", jobs })
     await this.inbox.stop(this.stopping)
     if (!this.stopping && !this.outputClosed) {
       const usage = await this.call("qwen/status/session/context_usage", { sessionId: session }, true, stopWaitMs)
@@ -539,6 +542,7 @@ class Host {
       }
       const update = m.params?.update
       this.told(update)
+      this.schedule.update(update)
       process.stdout.write(line + "\n")
       return
     }
@@ -599,6 +603,70 @@ class Host {
     const bound = new Promise((resolve) => (timer = setTimeout(() => resolve(null), boundMs)))
     return Promise.race([answered, bound]).finally(() => clearTimeout(timer))
   }
+}
+
+// Schedule is the jobs the run scheduled with Qwen Code's own scheduler, read
+// off its cron calls in the session's updates: Qwen Code lists no job to a
+// client (qwen/status/session/tasks holds none), and a `cron_create` call's
+// result names the job it made, `Scheduled <id> (<cron>)` (measured on
+// 0.28.4). A one-time job is gone once it fires, its prompt then the text of a
+// user_message_chunk from `cron`; any job, once `cron_delete` names it.
+class Schedule {
+  constructor() {
+    // calls is each cron call's tool and input, by its id, until it ends; jobs
+    // each job made and not gone, by its id, in the order made.
+    this.calls = new Map()
+    this.jobs = new Map()
+  }
+
+  // update reads one session/update; the job a cron fire is of where its text
+  // names one alone, else undefined.
+  update(u) {
+    if (u?.sessionUpdate === "user_message_chunk" && u._meta?.source === "cron") return this.fired(u.content?.text)
+    const id = u?.toolCallId
+    if (typeof id !== "string" || (u.sessionUpdate !== "tool_call" && u.sessionUpdate !== "tool_call_update")) return undefined
+    const call = this.calls.get(id) ?? {}
+    if (typeof u._meta?.toolName === "string") call.tool = u._meta.toolName
+    if (call.tool !== "cron_create" && call.tool !== "cron_delete") return undefined
+    if (u.rawInput && typeof u.rawInput === "object" && Object.keys(u.rawInput).length > 0) call.input = u.rawInput
+    this.calls.set(id, call)
+    if (u.status !== "completed" && u.status !== "failed") return undefined
+    this.calls.delete(id)
+    const input = call.input ?? {}
+    if (u.status !== "completed") return undefined
+    if (call.tool === "cron_delete") {
+      this.jobs.delete(String(input.id ?? ""))
+      return undefined
+    }
+    const made = /^Scheduled (\S+) \(/.exec(typeof u.rawOutput === "string" ? u.rawOutput : "")
+    if (made === null || typeof input.cron !== "string" || typeof input.prompt !== "string") return undefined
+    this.jobs.set(made[1], { id: made[1], cron: input.cron, prompt: input.prompt, recurring: input.recurring !== false,
+      durable: input.durable === true, made: Date.now() })
+    return undefined
+  }
+
+  // fired reads a cron fire's prompt: the job it is of where one alone has that
+  // prompt, its fire then kept and a one-time job gone.
+  fired(text) {
+    const of = [...this.jobs.values()].filter((job) => job.prompt === text)
+    if (of.length !== 1) return undefined
+    const job = of[0]
+    job.fired = Date.now()
+    if (!job.recurring) this.jobs.delete(job.id)
+    return job
+  }
+
+  // pending is each job left, named for the run's report by its schedule, its
+  // kind and its prompt: a session-only job ends as Qwen Code exits, a durable
+  // one is kept with the project, which a later run may fire.
+  pending() {
+    return [...this.jobs.values()].map(jobName)
+  }
+}
+
+// jobName is how a run's report names a scheduled job.
+function jobName(job) {
+  return `${job.cron} (${job.recurring ? "recurring" : "once"}${job.durable ? ", durable" : ""}): ${job.prompt}`
 }
 
 // Inbox is the run's notes: polled from the notes route while the turn runs,
