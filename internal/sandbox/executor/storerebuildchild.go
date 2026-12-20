@@ -26,14 +26,13 @@ import (
 // rebuild runs its schema's text through the driver and so evaluates what the
 // box chose (a CHECK, a DEFAULT, an expression index) in the driver's native
 // code, where a bomb or a crash would end the engine. So the rebuild is this
-// very binary run again ([sandbox.SelfExe]), dispatched by this package's own
-// init ([dispatchStoreRebuild]) so any binary that rebuilds a store is one its
-// child runs as, with no environment but the driver's library cache, in the
-// store's own directory, its OOM priority a box's and its address space, CPU
-// time and file size held to limits it sets itself before it opens anything
-// ([limitStoreRebuild]), and the take's time and [storeRebuildTimeout] to
-// live. Its request and answer are JSON; a child that ends without an answer
-// refuses the store. The engine checks the copy itself ([checkRebuilt]);
+// very binary run again ([sandbox.SelfExe]), dispatched by this package's init
+// ([dispatchStoreRebuild]), with no environment but the driver's library cache,
+// in the store's own directory, its OOM priority a box's and its address space,
+// CPU time and file size held to limits it sets before it opens anything
+// ([limitStoreRebuild]), and the take's time and [storeRebuildTimeout] to live.
+// Its request and answer are JSON; a child ending without an answer refuses the
+// store. The engine checks the copy itself ([checkRebuilt]);
 // docs/concepts/code-sandbox.md has the whole account.
 
 // storeRebuildCommand is the child's one argument and [storeRebuildMarker]
