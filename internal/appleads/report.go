@@ -112,7 +112,9 @@ func (p *Product) report(ctx context.Context, call growth.Call) (any, error) {
 	}
 	op, _ := Catalog().Operation(opID)
 	readArgs := map[string]any{"operation": opID, "account": args["account"], "body": map[string]any{}}
-	m, err := p.concrete(ctx, call.Handle, ToolRead, readArgs)
+	read := call
+	read.Tool, read.Args = ToolRead, readArgs
+	m, err := p.concrete(ctx, read)
 	if err != nil {
 		return nil, err
 	}

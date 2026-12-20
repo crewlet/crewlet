@@ -1366,18 +1366,6 @@ func (e *Engine) declaredRun(c *Company, seat *org.Role) runEnv {
 		e.boxDefaults(c.Config, seat.Handle())))}
 }
 
-var _ runner.HoldAsker = (*agentLauncher)(nil)
-
-// AsksHold is [runner.HoldAsker]: whether any harness of the seat's executor
-// chain does ([sandbox.HoldAsker]), whichever a launch picks.
-func (l *agentLauncher) AsksHold(context.Context) bool {
-	return slices.ContainsFunc(l.chainHarnesses(), func(name string) bool {
-		r, err := l.company.catalogue.RunnerFor(name)
-		asker, ok := r.(sandbox.HoldAsker)
-		return err == nil && ok && asker.AsksHold()
-	})
-}
-
 // chainMemory is each member of the seat's executor chain as its memory is
 // kept, in order: its harness, where its cell's boxes keep their homes
 // ([sandbox.Manager.BoxHome]) and the TMPDIR its run gets, from the same view
@@ -1406,19 +1394,7 @@ func (l *agentLauncher) chainMemory() []executor.MemoryMember {
 	return out
 }
 
-// chainHarnesses is the harness of each member of the seat's executor chain, in
-// order; none where the chain cannot be walked.
-func (l *agentLauncher) chainHarnesses() []string {
-	agents := l.chainAgents()
-	runners := make([]string, 0, len(agents))
-	for _, agent := range agents {
-		runners = append(runners, agent.Harness())
-	}
-	return runners
-}
-
-// chainAgents is [agentLauncher.chainHarnesses]'s members themselves, each
-// with its entry.
+// chainAgents is [chainAgents] of the launcher's own seat.
 func (l *agentLauncher) chainAgents() []*harness.Provider {
 	return chainAgents(l.company, l.seat)
 }

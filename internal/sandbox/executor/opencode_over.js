@@ -233,8 +233,8 @@ const stateFor = (file, main, hold, prompt) => {
       if (!resting) return asked ? { work: left, said: heard, working: true } : null
       if (left.length === 0) return null
       asked = true
-      const requests = hold.requests()
-      return { work: left, said: heard, ...(requests === undefined ? {} : { requests_left: requests }) }
+      const stepsLeft = hold.stepsLeft()
+      return { work: left, said: heard, ...(stepsLeft === undefined ? {} : { steps_left: stepsLeft }) }
     }
     const { changed, delivered } = holdThrough({
       helper: hold.helper,
@@ -308,9 +308,10 @@ export default {
     const main = globalThis.process?.env?.CREWLET_RUN_SESSION ?? ""
     if (typeof file !== "string" || file === "" || main === "") return undefined
     const { hold: url, helper, tries, notes, count, cap } = ctx.options
-    // requests is what is left under the run's cap, undefined with none, off the
-    // count opencode_count.js keeps; none left where that cannot be read.
-    const requests = () => {
+    // stepsLeft is what is left under the run's cap, undefined with none, off the
+    // count opencode_count.js keeps (its answered requests); none left where that
+    // cannot be read.
+    const stepsLeft = () => {
       if (!(cap > 0)) return undefined
       try {
         return Math.max(0, cap - JSON.parse(readFileSync(count, "utf8")).requests) || 0
@@ -318,7 +319,7 @@ export default {
         return 0
       }
     }
-    const asks = typeof url === "string" && url !== "" ? { url, helper, tries, notes, requests } : undefined
+    const asks = typeof url === "string" && url !== "" ? { url, helper, tries, notes, stepsLeft } : undefined
     const state = stateFor(file, main, asks, (note) => ctx.session.prompt(note))
     // For the server's whole life, as opencode_count.js listens.
     const listen = async () => {

@@ -266,12 +266,10 @@ type claudeEvents struct {
 	calls peakMap[string, claudeCall]
 	seq   int
 
-	// requests is each assistant message id the stream named: one model
-	// request each, its lines repeating the id as the message grows
-	// ([claudeEvents.Requests]); compactions the compactions it recorded, each
-	// one summary request no assistant message names.
-	requests    idSet
-	compactions int
+	// requests is each assistant message id the stream named: one agent
+	// step each, its lines repeating the id as the message grows
+	// ([claudeEvents.Requests]).
+	requests idSet
 	// spawned is how many of requests a sub-agent made ([claudeEvents.mainRequests]).
 	spawned int
 	subagentLedger
@@ -514,10 +512,6 @@ func (d *claudeEvents) Line(line []byte) {
 	case "system":
 		d.began = d.began || looseString(ev.Subtype) == "init"
 		if looseString(ev.Subtype) == subtypeCompactBoundary {
-			d.compactions++
-			if !claudeMainLine(ev.ParentToolUseID) {
-				d.spawned++
-			}
 			d.unsaid = true
 		}
 		d.task(ev)
@@ -667,25 +661,23 @@ func (d *claudeEvents) Entries(end bool) []string { return d.transcript.take(end
 // run ends.
 func (d *claudeEvents) Ended() bool { return d.ended }
 
-// Requests implements [Decoder]: the assistant messages the stream named, by
-// id, every thread's, a subagent's included, and a summary request for each
-// compaction it recorded ([subtypeCompactBoundary]), whose request no message
-// names; never a `<synthetic>` message, Claude Code's own, nor the result's
-// `num_turns`, its own word on its count, absent where it was cut off.
-// Measured on 2.1.330 against a stand-in: ids equal the requests answered (31
-// of 31; 7 of 7 with a subagent's 3, where num_turns said 1; 3 under a cap of
-// 3, where it said 4), and a 429 or 500 retried names no id of its own; a run
-// that compacted once wrote one boundary and no message for its summary, and a
-// summary request it made again, after the stand-in's unusable answer, wrote
-// nothing to count.
-func (d *claudeEvents) Requests() int { return d.requests.len() + d.compactions }
+// Requests implements [Decoder]: the run's agent steps, the assistant
+// messages the stream named, by id, every thread's, a subagent's included;
+// never a compaction's summary request, which is spend and no step (a
+// boundary, [subtypeCompactBoundary], and no message), nor a `<synthetic>`
+// message, Claude Code's own, nor the result's `num_turns`, its own word on
+// its count, absent where it was cut off. Measured on 2.1.330 against a
+// stand-in: ids equal the steps answered (31 of 31; 7 of 7 with a subagent's
+// 3, where num_turns said 1; 3 under a cap of 3, where it said 4), and a 429
+// or 500 retried names no id of its own.
+func (d *claudeEvents) Requests() int { return d.requests.len() }
 
 // InFlight implements [Decoder]: none, as Claude Code's own --max-turns
 // stops before the next request (measured on 2.1.330: a cap of 3, 3 requests).
 func (d *claudeEvents) InFlight() int { return 0 }
 
-// mainRequests implements [mainRequester]: the main agent's replies and its
-// compactions. A sub-agent's reply names the call that started it.
+// mainRequests implements [mainRequester]: the main agent's replies. A
+// sub-agent's reply names the call that started it.
 func (d *claudeEvents) mainRequests() int { return d.Requests() - d.spawned }
 
 // claudeMainLine reports whether a line's parent_tool_use_id is the main

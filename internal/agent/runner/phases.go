@@ -864,7 +864,6 @@ func (r *Runner) executorSystem(ctx context.Context, built *tools.Surface) promp
 	return prompts.BuildExecutor(r.cfg.Seat, prompts.ExecutorInput{
 		AvailableTools: built.Universe().Names(),
 		Memory:         r.seatMemory(ctx),
-		AsksHold:       r.asksHold(ctx),
 
 		ThreadContext: r.cfg.Context.ThreadContext,
 		OpenAsks:      r.cfg.Context.OpenAsks,

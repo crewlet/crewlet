@@ -26,18 +26,28 @@ const ArtifactMarkInboxTool = string(authz.ActionArtifactMarkInbox)
 
 type artifactMarkInbox struct{ deps ArtifactDeps }
 
-var _ tools.SeatCallable = (*artifactMarkInbox)(nil)
+var (
+	_ tools.SeatCallable   = (*artifactMarkInbox)(nil)
+	_ tools.DescribedAmong = (*artifactMarkInbox)(nil)
+)
 
 func (t *artifactMarkInbox) Name() string { return ArtifactMarkInboxTool }
 
-func (t *artifactMarkInbox) Description() string {
+// Description is [artifactMarkInbox.DescriptionAmong] for a reader offered
+// nothing beside it.
+func (t *artifactMarkInbox) Description() string { return t.DescriptionAmong(nil) }
+
+// DescriptionAmong is the tool for a reader offered the tools named in offered:
+// the work and code notices' own marks, each named where the reader holds that
+// tool, which a company on another tracker does not for the work's, nor one
+// that hosts no code for the code's (ADR-0214).
+func (t *artifactMarkInbox) DescriptionAmong(offered []string) string {
 	return "Move your own ARTIFACTS inbox by one gesture: the notices about comments on artifacts the " +
 		"`inbox` question lists. Name notices by their `record_id`: `read` marks them done, `unread` brings " +
 		"them back, `snooze` puts them off until a time, `unsnooze` brings a snoozed one back now. " +
 		"`read_through` reads everything up to a position on the artifacts log and never moves your " +
 		"position backwards. Pass `seen`, the newest artifacts-log position you read, so the mark waits for " +
-		"the notices you were shown. Your work notices are marked with " + worklet.MarkInboxTool +
-		" and your code notices with " + CodeMarkInboxTool + ": each domain keeps its own marks."
+		"the notices you were shown." + otherMarks(offered, worklet.MarkInboxTool, CodeMarkInboxTool)
 }
 
 func (t *artifactMarkInbox) Parameters() map[string]any {

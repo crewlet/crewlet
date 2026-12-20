@@ -389,6 +389,27 @@ func (c *Company) RunnerFor(ctx context.Context, handle string, reg *tools.Regis
 	})
 }
 
+// RunToolNames is the names of the tools this epoch hands an executor's run
+// beside its registry's ([Company.RunnerFor]): ask_and_wait, its checkout, a
+// browser seat's wait for its browser, finish_run, which a run's bridge lists
+// only where its box asks, and the tools for the runs around it. No registry
+// holds them, so a tool's description, read as a run reads it, is rendered
+// among them and the registry's ([tools.DescriptionAmong]).
+func (c *Company) RunToolNames() []string {
+	var out []string
+	for _, tool := range []tools.Callable{c.AskTool, c.CheckoutTool, c.BrowserWaitTool, c.FinishTool} {
+		if tool != nil {
+			out = append(out, tool.Name())
+		}
+	}
+	if c.RunsAround != nil {
+		for _, tool := range c.RunsAround.Tools() {
+			out = append(out, tool.Name())
+		}
+	}
+	return out
+}
+
 // RunnerInput is the per-turn half of a runner's configuration.
 type RunnerInput struct {
 	// Task is the ask, and Endings how the conversation's earlier turns

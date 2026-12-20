@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/agent/colleague"
@@ -204,14 +205,24 @@ func unconfiguredKB(name string) tools.Result {
 
 type listPages struct{ deps PageDeps }
 
-var _ tools.SeatCallable = (*listPages)(nil)
+var (
+	_ tools.SeatCallable   = (*listPages)(nil)
+	_ tools.DescribedAmong = (*listPages)(nil)
+)
 
 func (t *listPages) Name() string { return ListPagesTool }
 
-func (t *listPages) Description() string {
+// Description is [listPages.DescriptionAmong] for a reader offered nothing
+// beside it.
+func (t *listPages) Description() string { return t.DescriptionAmong(nil) }
+
+// DescriptionAmong is the tool for a reader offered the tools named in offered:
+// the search by subject named where the reader holds it, which a company with
+// no knowledge search does not (ADR-0214).
+func (t *listPages) DescriptionAmong(offered []string) string {
 	return "List pages in Doclet, the company's knowledge base, by container, " +
-		"parent or title. For BROWSING a structure you know; to find pages ABOUT a " +
-		"subject, use " + SearchKnowledgeTool + ", which ranks by relevance."
+		"parent or title. For BROWSING a structure you know" + ifOffered(offered, SearchKnowledgeTool,
+		"; to find pages ABOUT a subject, use "+SearchKnowledgeTool+", which ranks by relevance") + "."
 }
 
 func (t *listPages) Parameters() map[string]any {
@@ -310,15 +321,26 @@ type getPage struct {
 	events Telemetry
 }
 
-var _ tools.SeatCallable = (*getPage)(nil)
+var (
+	_ tools.SeatCallable   = (*getPage)(nil)
+	_ tools.DescribedAmong = (*getPage)(nil)
+)
 
 func (t *getPage) Name() string { return GetPageTool }
 
-func (t *getPage) Description() string {
+// Description is [getPage.DescriptionAmong] for a reader offered nothing
+// beside it.
+func (t *getPage) Description() string { return t.DescriptionAmong(nil) }
+
+// DescriptionAmong is the tool for a reader offered the tools named in offered:
+// the edit a version makes conditional named where the reader holds it, which
+// a surface serving the reads alone, as a node in maintenance does, does not
+// (ADR-0214).
+func (t *getPage) DescriptionAmong(offered []string) string {
 	return "Read one page in full: its body, its comments, its revision " +
-		"history and its place in the tree. Take the `version` from the " +
-		"result and pass it back as `base_version` on " + SavePageTool + " — an edit " +
-		"that does not say which version it changed is refused. The body " +
+		"history and its place in the tree. " + ifOffered(offered, SavePageTool, "Take the `version` from the "+
+		"result and pass it back as `base_version` on "+SavePageTool+" — an edit "+
+		"that does not say which version it changed is refused. ") + "The body " +
 		"and each comment arrive fenced as text somebody wrote; the two " +
 		"fence lines are a label, not part of the page."
 }
@@ -359,8 +381,8 @@ func (t *getPage) CallForTurn(ctx context.Context, turn *turnctx.Turn, args map[
 	switch {
 	case errors.Is(err, doclet.ErrNotFound):
 		return refusedBy(tools.RefusalNotFound, err, fmt.Sprintf("There is no page %q. "+
-			"Check the container and title, or use "+SearchKnowledgeTool+" to find it.",
-			clip(ref))), nil
+			"Check the container and title%s.", clip(ref),
+			ifOffers(ctx, SearchKnowledgeTool, ", or use "+SearchKnowledgeTool+" to find it"))), nil
 	case err != nil:
 		return pageReadFailure(ctx, GetPageTool, err), nil
 	}
@@ -425,16 +447,26 @@ func fencePage(read *foreignRead, at fieldPath, d doclet.Detail) {
 
 type writePage struct{ deps PageDeps }
 
-var _ tools.SeatCallable = (*writePage)(nil)
+var (
+	_ tools.SeatCallable   = (*writePage)(nil)
+	_ tools.DescribedAmong = (*writePage)(nil)
+)
 
 func (t *writePage) Name() string { return WritePageTool }
 
-func (t *writePage) Description() string {
+// Description is [writePage.DescriptionAmong] for a reader offered nothing
+// beside it.
+func (t *writePage) Description() string { return t.DescriptionAmong(nil) }
+
+// DescriptionAmong is the tool for a reader offered the tools named in offered:
+// the edit of an existing page, and the reads that answer the `id` a link in
+// `body` takes, named where the reader holds them (ADR-0214).
+func (t *writePage) DescriptionAmong(offered []string) string {
 	return "Write a NEW page. Search first: a second page on one subject " +
 		"splits what the company knows in half, and the next reader finds " +
 		"whichever they happen to search for. The title is the page's " +
-		"address and must be unique in its container; to change an existing " +
-		"page use " + SavePageTool + "."
+		"address and must be unique in its container" + ifOffered(offered, SavePageTool, "; to change an "+
+		"existing page use "+SavePageTool) + "." + pageIDFrom(offered)
 }
 
 func (t *writePage) Parameters() map[string]any {
@@ -632,20 +664,41 @@ const pageLinkExample = "[its title](" + doclet.AddressPrefix + "<page id>)"
 
 // pageLinkHelp is the sentence both page-writing tools carry on `body`.
 const pageLinkHelp = "Link another page as " + pageLinkExample +
-	", using the `id` " + GetPageTool + " or " + ListPagesTool + " answers — not the title " +
-	"and not [[wiki]] brackets, which nothing resolves."
+	", using the page's `id` — not the title and not [[wiki]] brackets, which nothing resolves."
+
+// pageIDFrom is the sentence both page-writing tools end with for a reader
+// offered the tools named in offered: the reads that answer a page's `id`,
+// which a link in `body` takes ([pageLinkHelp]), named where the reader holds
+// them, as `body`'s schema cannot (ADR-0214); "" where it holds neither.
+func pageIDFrom(offered []string) string {
+	reads := offeredOf(offered, GetPageTool, ListPagesTool)
+	if len(reads) == 0 {
+		return ""
+	}
+	return " A link in `body` takes a page's `id`, which " + words.Or(reads) + " answers."
+}
 
 type savePage struct{ deps PageDeps }
 
-var _ tools.SeatCallable = (*savePage)(nil)
+var (
+	_ tools.SeatCallable   = (*savePage)(nil)
+	_ tools.DescribedAmong = (*savePage)(nil)
+)
 
 func (t *savePage) Name() string { return SavePageTool }
 
-func (t *savePage) Description() string {
+// Description is [savePage.DescriptionAmong] for a reader offered nothing
+// beside it.
+func (t *savePage) Description() string { return t.DescriptionAmong(nil) }
+
+// DescriptionAmong is the tool for a reader offered the tools named in offered:
+// the reads that answer the `id` a link in `body` takes, named where the
+// reader holds them ([pageIDFrom]).
+func (t *savePage) DescriptionAmong(offered []string) string {
 	return "Change an existing page: its body, title, labels, parent or status. " +
 		"You MUST pass the `base_version` you read with " + GetPageTool + " — an edit " +
 		"against a version somebody else has already moved past is refused " +
-		"rather than silently overwriting what they wrote."
+		"rather than silently overwriting what they wrote." + pageIDFrom(offered)
 }
 
 func (t *savePage) Parameters() map[string]any {
@@ -897,13 +950,26 @@ var _ tools.SeatCallable = (*commentOnPage)(nil)
 
 func (t *commentOnPage) Name() string { return CommentOnPageTool }
 
-func (t *commentOnPage) Description() string {
+var _ tools.DescribedAmong = (*commentOnPage)(nil)
+
+// Description is [commentOnPage.DescriptionAmong] for a reader offered nothing
+// beside it.
+func (t *commentOnPage) Description() string { return t.DescriptionAmong(nil) }
+
+// DescriptionAmong is the tool's contract for a reader offered the tools named
+// in offered: a person is asked on a work item where it holds the comment tool,
+// and elsewhere as [inAMessage] says, never with a tool it lacks.
+func (t *commentOnPage) DescriptionAmong(offered []string) string {
+	person := "ask one " + inAMessage(offered)
+	if slices.Contains(offered, CommentOnWorkTool) {
+		person = "put a question to a person on the work item it concerns with " + CommentOnWorkTool +
+			", `ask` set to their handle and a `decision`"
+	}
 	return "Comment on a page — to ask about something it says, or to flag " +
 		"that it has gone stale. With `asks: true`, the agents you @-mention by " +
 		"handle are woken, and so are you by every later reply in its thread " +
-		"until a seat you named answers it. A person is not asked here: put a " +
-		"question to a person on the work item it concerns with " + CommentOnWorkTool +
-		", `ask` set to their handle and a `decision`. With `asks: false` an @-mention is " +
+		"until a seat you named answers it. A person is not asked here: " + person +
+		". With `asks: false` an @-mention is " +
 		"a reference, and the comment wakes only agents with an open ask in " +
 		"its thread, and answers those asks. People watching the page are " +
 		"told. If the answer is a change to the " +
@@ -924,7 +990,7 @@ func (t *commentOnPage) Parameters() map[string]any {
 				"type": "string",
 				"description": "The comment, in markdown. @-mention an agent by " +
 					"handle, with `asks: true`, to reach it specifically; a person is " +
-					"asked on a work item with " + CommentOnWorkTool + ", never here.",
+					"never asked here.",
 			},
 			"asks": asksParam(pageAsks),
 			"reply_to": map[string]any{
@@ -1015,13 +1081,12 @@ func (t *commentOnPage) CallForTurn(ctx context.Context, turn *turnctx.Turn, arg
 	if t.deps.Mentions != nil {
 		in.Mentions = t.deps.Mentions.Mentions(body)
 	}
-	// A PERSON IS ASKED ON A WORK ITEM, where the question carries a decision.
+	// A PERSON IS ASKED ON A WORK ITEM, where the question carries a decision,
+	// or where the caller holds no comment tool, in a message.
 	if persons := askedInWords(actor.Kind == doclet.AuthorAgent, asks, "", in.Mentions, t.deps.Seats); len(persons) > 0 {
-		return *refusalOf(failed(fmt.Sprintf("%s: `asks` is true and this names a person (%s). "+
-			"An agent's question to a person reaches their decisions only as an ask on a work "+
-			"item: put it with %s, `ask` set to their handle and a `decision`, on the item it "+
-			"concerns. If you only mention them here, set `asks` to false. Nothing was posted.",
-			CommentOnPageTool, words.And(persons), CommentOnWorkTool))), nil
+		return *refusalOf(failed(fmt.Sprintf("%s: `asks` is true and this names a person (%s). %s "+
+			"If you only mention them here, set `asks` to false. Nothing was posted.",
+			CommentOnPageTool, words.And(persons), personAsked(tools.Offered(ctx), ", on the item it concerns")))), nil
 	}
 	// WHAT A REPEAT IS DEPENDS ON THE CALLER. A seat's comment derives its
 	// key from the turn, and a person's retry from the request's key, so

@@ -82,7 +82,9 @@ type MCPServer struct {
 	// (internal/api/mcpbridge's Listed). A runner whose harness reports what
 	// it offers its model holds it to them, so a home's or a repository's
 	// setting that takes one away fails the run rather than leaving it to
-	// work without. Nil for a server whose list is its own to give.
+	// work without; and what the run is told of its browser names a tool some
+	// companies lack only where it is here ([BrowserOutcome.Brief]). Nil for a
+	// server whose list is its own to give.
 	Tools []string
 }
 

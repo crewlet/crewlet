@@ -32,15 +32,16 @@ roles:
     llm: zulu
 `
 
-// AN AGENT IS COUNTED THE BUILTINS ITS TURN IS SHOWN. WithheldBuiltins, asked
-// as the API asks it (a chart and a registry snapshot, not the epoch), leaves
-// out exactly what the same seat's executor is not handed, so a turn's
-// surfaces and Settings › MCP & tools' per-agent count cannot part. One seat
-// carries the health grant and full_access and the other neither, so they are
-// withheld different builtins.
+// AN AGENT IS COUNTED, AND ITS PROMPT NAMES, THE BUILTINS ITS TURN IS SHOWN.
+// WithheldBuiltins, asked as the API asks it (a chart and a snapshot, not the
+// epoch), leaves out exactly what the seat's executor is not handed, and so
+// does what "Your access" names a tool from (offeredBuiltins), so a turn's
+// surfaces, its prompt and Settings › MCP & tools' per-agent count cannot
+// part. One seat carries the health grant and full_access and the other
+// neither, so they are withheld different builtins.
 //
-// Mutation: move the code-tier layer into withheldFrom alone and dev is not
-// shown code_commit_files that WithheldBuiltins counts; a layer added to
+// Mutation: move the code-tier layer into withheldFrom alone, or offer every
+// builtin in offeredBuiltins, and dev is red; a layer added to
 // WithheldBuiltins alone is red the other way.
 func TestAnAgentIsCountedTheBuiltinsItsTurnIsShown(t *testing.T) {
 	t.Parallel()
@@ -75,8 +76,10 @@ func TestAnAgentIsCountedTheBuiltinsItsTurnIsShown(t *testing.T) {
 		t.Fatalf("the premise: sre is withheld %v, want neither fleet_health nor code_commit_files", sre)
 	}
 
+	c.Tools = reg
 	for _, handle := range []string{"sre", "dev"} {
 		shown, held := shownTools(t, c, handle, reg), withheld(handle)
+		named := c.offeredBuiltins(t.Context(), handle, fleettime.New(nil, nil))
 		for _, entry := range snapshot.Entries() {
 			name := entry.Name()
 			if entry.Origin != tools.OriginBuiltin {
@@ -85,6 +88,10 @@ func TestAnAgentIsCountedTheBuiltinsItsTurnIsShown(t *testing.T) {
 			if offered := !slices.Contains(held, name); offered != slices.Contains(shown, name) {
 				t.Errorf("%s: %s is counted offered %t, and its executor is shown it %t", handle, name, offered,
 					slices.Contains(shown, name))
+			}
+			if slices.Contains(named, name) != slices.Contains(shown, name) {
+				t.Errorf("%s: its prompt names a tool from %s %t, and its executor is shown it %t", handle, name,
+					slices.Contains(named, name), slices.Contains(shown, name))
 			}
 		}
 	}

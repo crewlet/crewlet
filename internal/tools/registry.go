@@ -63,6 +63,23 @@
 // approval, or a definition a change can hold, [Entry].Unreviewed, ADR-0078),
 // so the entry a bridged call's run writes before it runs keeps no digest of a
 // call that may be held.
+//
+// # A tool names another only to a reader offered it
+//
+// A model told to call a tool it lacks calls it anyway, so a description, a
+// result or a refusal names another tool only where its reader is offered that
+// one (ADR-0214). A description that does is a [DescribedAmong], rendered
+// among the surface's active names ([DescriptionAmong]); its Description is
+// the text for a reader offered nothing beside it, so a reader that says
+// nothing is told of no other tool. A call carries its caller's offer on its
+// context ([WithOffered]: a [Surface]'s active names, or an operator
+// catalogue's), in place of the offer of any call it is made from, and an
+// answer asks it with [Offers]; a call that carries none is answered naming no
+// other tool.
+// A reader listed fewer tools than its surface offers, as a bridge lists a
+// run's harness `finish_run` only where its box asks, is described among what
+// it is listed ([Surface.ToolDefsListed]), and each of its calls carries that
+// list to the surface, which narrows that call's offer to it ([WithListed]).
 package tools
 
 import (

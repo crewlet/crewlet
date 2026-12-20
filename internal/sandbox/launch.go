@@ -203,15 +203,9 @@ type LaunchRequest struct {
 	// line.
 	Label string
 
-	// Ask is the addendum telling the harness how to get a person's
-	// answer (asked with its tools when it can go on without it, or parked
-	// through `ask_and_wait` when it cannot, ADR-0068) with the names it may
-	// address. The ENGINE composes it, because the tools and the names are
-	// the seat's and the chart's and this package holds neither; empty adds
-	// nothing, and leaves a run that holds the tool with no word of when to
-	// park on it. A standing instruction, so it rides System's channel
-	// ([buildSystem]).
-	Ask string
+	// Ask is what the run is told of asking a person, and of the people who
+	// lead its seat.
+	Ask AskBrief
 
 	Spec       Spec
 	Setup      []SetupStep
@@ -487,6 +481,36 @@ type LaunchRequest struct {
 	keptLoss     executorkeep.BoxLoss
 }
 
+// AskBrief is what a run is told of asking a person ([LaunchRequest.Ask]). The
+// ENGINE composes it, because the tools and the names are the seat's and the
+// chart's and this package holds neither.
+type AskBrief struct {
+	// Text is the addendum telling the harness how to get a person's answer
+	// (asked with its tools when it can go on without it, or parked through
+	// `ask_and_wait` when it cannot, ADR-0068) with the names it may address,
+	// written for tools, the names of the tools the run is listed
+	// ([toolsListed]): a run is told of no tool it lacks, which it would call
+	// anyway. A standing instruction, so it rides System's channel
+	// ([buildSystem]); nil or empty adds nothing, and leaves a run that holds
+	// the tool with no word of when to park on it.
+	Text func(tools []string) string
+
+	// Leads is the handle of each person who leads the run's seat, the least
+	// senior first: whom a browser seat's run is told to ask for an approval
+	// and to act in its browser ([BrowserOutcome.Brief]). Empty where no person
+	// leads it.
+	Leads []string
+}
+
+// text is the brief written for a run listed tools, "" where the engine
+// composed none.
+func (a AskBrief) text(tools []string) string {
+	if a.Text == nil {
+		return ""
+	}
+	return a.Text(tools)
+}
+
 // withServers is base with named's servers added, a name both hold taking
 // named's: the servers a job's box is handed once the job has a name
 // ([LaunchRequest.Opened]). base itself where named adds none.
@@ -498,6 +522,17 @@ func withServers(base, named map[string]MCPServer) map[string]MCPServer {
 	maps.Copy(servers, base)
 	maps.Copy(servers, named)
 	return servers
+}
+
+// toolsListed is the names of the tools servers list the run, of each server
+// whose list the engine knows ([MCPServer.Tools]): what the run's instructions
+// go by to name a tool another run may lack.
+func toolsListed(servers map[string]MCPServer) []string {
+	var names []string
+	for _, server := range servers {
+		names = append(names, server.Tools...)
+	}
+	return names
 }
 
 // OpenedJob is the job a launch opened, as [LaunchRequest.Opened] is told it.
@@ -1766,26 +1801,29 @@ func summarise(brief string) string {
 }
 
 // buildSystem assembles the run's standing instructions, what its harness adds
-// to its system prompt ([RunRequest.System]). THREE PARTS, each present only where it says something: the run's own
-// instructions (the seat's executor prompt), what the environment already
-// provides (the setup steps' own briefs, so the agent does not rediscover
-// that git auth is wired, and a browser seat's browser, browserOut's), and
-// how to ask a person. The brief is not among them: these hold for every
-// round of the run, which is what a system prompt is for. The runner adds the
-// report it must write (only it knows the box's path). THE RUN'S OWN TEXT
-// FIRST: it is who the model is; the rest are details of where it works. The
-// environment lists the operator's steps alone: a Gitlet repository is not
-// the box's at launch, and `code_checkout` tells the run where each checkout
-// is and how it pushes.
+// to its system prompt ([RunRequest.System]). FOUR PARTS, each present only
+// where it says something: the run's own instructions (the seat's executor
+// prompt), what the environment provides (the setup steps' own briefs, so the
+// agent does not rediscover that git auth is wired, and a browser seat's
+// browser, browserOut's), how to ask a person, and what becomes of the work its
+// agent leaves running ([workLeftRunning]). Not the brief: these hold for every
+// round. The runner adds the report it must write (only it knows the box's
+// path). THE RUN'S OWN TEXT FIRST: it is who the model is. The environment
+// lists the operator's steps alone: a Gitlet repository is not the box's at
+// launch, and `code_checkout` tells the run where each checkout is and how it
+// pushes.
 func buildSystem(req LaunchRequest, browserOut *BrowserOutcome) string {
 	own := strings.TrimSpace(req.System)
 	if own != "" {
 		own = agentRunNote + "\n\n" + own
 	}
+	listed := toolsListed(req.MCPServers)
 	parts := []string{
 		own,
-		strings.TrimSpace(EnvironmentBrief(req.Setup, req.MCPServers, browserOut.Brief())),
-		strings.TrimSpace(req.Ask),
+		strings.TrimSpace(EnvironmentBrief(req.Setup, req.MCPServers,
+			browserOut.Brief(listed, req.Ask.Leads))),
+		strings.TrimSpace(req.Ask.text(listed)),
+		workLeftRunning(listed),
 	}
 	return strings.Join(slices.DeleteFunc(parts, func(p string) bool { return p == "" }), "\n\n")
 }

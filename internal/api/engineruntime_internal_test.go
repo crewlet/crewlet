@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -11,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/api/browserapi"
+	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/browser/screen"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
@@ -141,7 +143,7 @@ roles:
 			t.Fatal(err)
 		}
 	}
-	offer := builtinOffer(reg.Snapshot(), fleettime.New(nil, nil))
+	offer := builtinOffer(reg.Snapshot(), nil, fleettime.New(nil, nil))
 	if err := reg.Register(offeredTool{builtin.CodeStatusTool}, tools.OriginBuiltin); err != nil {
 		t.Fatal(err)
 	}
@@ -162,6 +164,72 @@ roles:
 	for handle, want := range map[string][]string{"dev": {builtin.FleetHealthTool}, "sre": nil} {
 		if got := offer.Withheld(t.Context(), o, o.AgentSeatByHandle(handle)); !slices.Equal(got, want) {
 			t.Errorf("%s is withheld %v, want %v", handle, got, want)
+		}
+	}
+}
+
+// stubTracker and stubPages are a tracker and a knowledge base no case calls:
+// what registers the tools whose rows a case reads.
+type (
+	stubTracker struct {
+		builtin.WorkReader
+		builtin.WorkWriter
+	}
+	stubPages struct {
+		builtin.PageReader
+		builtin.PageWriter
+	}
+	stubDesk struct{ builtin.RunDesk }
+)
+
+// A BUILTIN'S ROW READS AS ITS SEATS' EXECUTOR RUNS ARE TOLD IT: each is
+// described among the registry's tools and those the epoch hands a run beside
+// them, which no registry holds (engine.Company.RunToolNames), so
+// comment_on_page's and withdraw_ask's rows name the comment tool only where
+// the registry holds it, as a company running Worklet's does, and
+// ask_and_wait wherever a run is offered it, word for word as the run reads
+// them. The catalogue's rows are the same derivation (catalogueRows).
+//
+// Mutation: render the rows among the registry's tools alone, or among none,
+// or leave finish_run out of what the epoch hands a run, and this goes red.
+func TestABuiltinsRowReadsAsItsSeatsExecutorRunsAreToldIt(t *testing.T) {
+	t.Parallel()
+	run := (&engine.Company{AskTool: builtin.NewAskAndWait(builtin.RunAskDeps{}),
+		FinishTool: builtin.NewFinishRun(struct{ builtin.RunHoldDesk }{})}).RunToolNames()
+	if !slices.Equal(run, []string{builtin.AskAndWaitTool, builtin.FinishRunTool}) {
+		t.Fatalf("an epoch holding ask_and_wait and finish_run hands a run %v", run)
+	}
+	for _, worklet := range []bool{true, false} {
+		deps := builtin.Deps{Pages: builtin.PageDeps{Reader: stubPages{}, Writer: stubPages{}},
+			Withdraw: builtin.WithdrawDeps{Desk: stubDesk{}, Clock: fleettime.New(nil, nil)}}
+		if worklet {
+			deps.Work = builtin.WorkDeps{Reader: stubTracker{},
+				Writer: func(builtin.Actor) builtin.WorkWriter { return stubTracker{} }}
+			deps.Withdraw.Resolver = func(builtin.Actor) builtin.AskResolver { return nil }
+		}
+		reg := tools.NewRegistry()
+		if _, err := builtin.Register(reg, deps); err != nil {
+			t.Fatal(err)
+		}
+		rows := builtinOffer(reg.Snapshot(), run, fleettime.New(nil, nil)).Rows
+		offered := append(reg.Names(), run...)
+		for _, name := range []string{builtin.CommentOnPageTool, builtin.WithdrawAskTool} {
+			entry, ok := reg.Lookup(name)
+			at := slices.IndexFunc(rows, func(r queries.ToolRow) bool { return r.Name == name })
+			if !ok || at < 0 {
+				t.Fatalf("Worklet %v: the offer lists no %s", worklet, name)
+			}
+			got := rows[at].Description
+			if got != tools.DescriptionAmong(entry.Tool, offered) ||
+				strings.Contains(got, builtin.CommentOnWorkTool) != worklet {
+				t.Errorf("Worklet %v: %s's row reads %q", worklet, name, got)
+			}
+		}
+		page := rows[slices.IndexFunc(rows, func(r queries.ToolRow) bool { return r.Name == builtin.CommentOnPageTool })]
+		if want := "ask one in a message, or with `" + builtin.AskAndWaitTool + "`"; !worklet &&
+			!strings.Contains(page.Description, want) {
+			t.Errorf("a company on another tracker's %s row reads %q, want %q", builtin.CommentOnPageTool,
+				page.Description, want)
 		}
 	}
 }

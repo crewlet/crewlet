@@ -116,6 +116,13 @@ func shownTools(t *testing.T, c *Company, handle string, reg *tools.Registry) []
 // is the surface under test: the bridge serves exactly what the run was handed.
 func shownExecutor(t *testing.T, c *Company, handle string, reg *tools.Registry) ([]string, string) {
 	t.Helper()
+	return handedExecutor(t, c, handle, reg).first()
+}
+
+// handedExecutor is what handle's executor run is handed on the first round of
+// a turn c builds over reg, the run launching nothing.
+func handedExecutor(t *testing.T, c *Company, handle string, reg *tools.Registry) *surfaceRecorder {
+	t.Helper()
 	models, err := phase.NewRegistry([]phase.Entry{{Key: "only", Provider: refusingProvider{}}})
 	if err != nil {
 		t.Fatalf("phase registry: %v", err)
@@ -129,16 +136,17 @@ func shownExecutor(t *testing.T, c *Company, handle string, reg *tools.Registry)
 	}
 	// The launch is refused: only what the run was handed is under test.
 	_, _, _ = r.Execute(t.Context(), 1, "", nil)
-	return sent.first()
+	return sent
 }
 
-// surfaceRecorder is an executor launcher that records the tool names and the
-// prompt of the first run it is handed and launches nothing.
+// surfaceRecorder is an executor launcher that records the surface, the tool
+// names and the prompt of the first run it is handed and launches nothing.
 type surfaceRecorder struct {
-	mu     sync.Mutex
-	names  []string
-	prompt string
-	seen   bool
+	mu      sync.Mutex
+	surface *tools.Surface
+	names   []string
+	prompt  string
+	seen    bool
 }
 
 func (s *surfaceRecorder) LaunchExecutor(_ context.Context, req runner.AgentRunRequest) (runner.Launched, error) {
@@ -146,6 +154,7 @@ func (s *surfaceRecorder) LaunchExecutor(_ context.Context, req runner.AgentRunR
 	defer s.mu.Unlock()
 	if !s.seen {
 		s.seen = true
+		s.surface = req.Surface
 		if req.Surface != nil {
 			s.names = req.Surface.Active()
 		}
@@ -158,6 +167,13 @@ func (s *surfaceRecorder) first() ([]string, string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Clone(s.names), s.prompt
+}
+
+// offered is the surface the first run was handed, nil where it was handed none.
+func (s *surfaceRecorder) offered() *tools.Surface {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.surface
 }
 
 // idleGitletNodes is a status scatter no case calls.

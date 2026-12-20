@@ -62,10 +62,13 @@ func (s *Server) mcpServer(cat catalogue) *mcp.Server {
 	// a stream held open on a catalogue no later call reads ([Listeners]).
 	srv.AddReceivingMiddleware(s.listeners.receiving)
 	srv.AddSendingMiddleware(s.listeners.sending)
+	// EACH DESCRIPTION AMONG THE CATALOGUE, which names another tool only
+	// where the assistant is offered it ([tools.DescriptionAmong]).
+	offered := cat.names()
 	for _, tool := range cat.tools {
 		srv.AddTool(&mcp.Tool{
 			Name:        tool.Name(),
-			Description: tool.Description(),
+			Description: tools.DescriptionAmong(tool, offered),
 			InputSchema: tool.Parameters(),
 			// AND THE HINTS, which this surface once published none of.
 			// The engine decides each tool's read-only, destructive,

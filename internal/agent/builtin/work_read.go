@@ -59,16 +59,35 @@ func AliasSentence() string {
 
 type listWorkItems struct{ deps WorkDeps }
 
-var _ tools.SeatCallable = (*listWorkItems)(nil)
+var (
+	_ tools.SeatCallable   = (*listWorkItems)(nil)
+	_ tools.DescribedAmong = (*listWorkItems)(nil)
+)
 
 func (t *listWorkItems) Name() string { return ListWorkItemsTool }
 
-func (t *listWorkItems) Description() string {
+// Description is [listWorkItems.DescriptionAmong] for a reader offered nothing
+// beside it.
+func (t *listWorkItems) Description() string { return t.DescriptionAmong(nil) }
+
+// DescriptionAmong is the tool for a reader offered the tools named in offered:
+// the search over what an item is about, the knowledge base's and the list of
+// saved views each named where the reader holds that tool, which no seat does
+// for the views (ADR-0214).
+func (t *listWorkItems) DescriptionAmong(offered []string) string {
 	return "List work items in Worklet, the company's tracker, filtered. Use " +
 		"this to see what you are assigned, what is open in a project, or " +
 		"whether something has already been filed before you file it again. " +
 		"Returns summaries; call " + GetWorkItemTool + " for one item's full " +
-		"description, comments and links. " + flowSentence
+		"description, comments and links. " +
+		ifOffered(offered, SearchWorkItemsTool, "`text` sees only a key or a title: to find work by what it "+
+			"is ABOUT, use "+SearchWorkItemsTool+", which ranks over descriptions too. ") +
+		ifOffered(offered, SearchKnowledgeTool, SearchKnowledgeTool+" is for the company's written knowledge. ") +
+		ifOffered(offered, worklet.ListWorkViewsTool, "A `view` is a saved view's `id` from "+
+			worklet.ListWorkViewsTool+". ") +
+		ifOffered(offered, worklet.DescribeProjectTool, worklet.DescribeProjectTool+" lists the custom fields "+
+			"a project declares, which `field_filters` filters on, and what each may hold. ") +
+		flowSentence
 }
 
 // flowSentence is what each tool reading items tells a model an item's flow is
@@ -113,9 +132,8 @@ func (t *listWorkItems) Parameters() map[string]any {
 			},
 			"view": map[string]any{
 				"type": "string",
-				"description": "A saved view's `id`, from " + worklet.ListWorkViewsTool + ": " +
-					"runs the query somebody arranged. Any other argument " +
-					"you pass overrides the view's own.",
+				"description": "A saved view's `id`: runs the query somebody " +
+					"arranged. Any other argument you pass overrides the view's own.",
 			},
 			"label": map[string]any{"type": "string", "description": "One label to filter on."},
 			"removed": map[string]any{
@@ -129,9 +147,7 @@ func (t *listWorkItems) Parameters() map[string]any {
 				"type": "string",
 				"description": "Substring of the KEY or TITLE only — it does " +
 					"not see descriptions. For an item whose key you are half " +
-					"sure of. To find work by what it is ABOUT, use " +
-					SearchWorkItemsTool + ", which ranks over descriptions too; " +
-					SearchKnowledgeTool + " is for the company's written knowledge.",
+					"sure of.",
 			},
 			"type": map[string]any{
 				"type": "string",
@@ -181,9 +197,7 @@ func (t *listWorkItems) Parameters() map[string]any {
 			"field_filters": map[string]any{
 				"type": "object",
 				"description": "Filter on this company's own custom fields, " +
-					"keyed by field SLUG — {\"impact\": \"high\"}. " +
-					worklet.DescribeProjectTool + " lists what a project declares and what " +
-					"each may hold. An operator is available per type, e.g. " +
+					"keyed by field SLUG — {\"impact\": \"high\"}. An operator is available per type, e.g. " +
 					"`>3` on a number or `a..b` on a date.",
 				"additionalProperties": true,
 			},
@@ -394,17 +408,28 @@ func incompleteNote(in *worklet.Incomplete) string {
 
 type getWorkItem struct{ deps WorkDeps }
 
-var _ tools.SeatCallable = (*getWorkItem)(nil)
+var (
+	_ tools.SeatCallable   = (*getWorkItem)(nil)
+	_ tools.DescribedAmong = (*getWorkItem)(nil)
+)
 
 func (t *getWorkItem) Name() string { return GetWorkItemTool }
 
-func (t *getWorkItem) Description() string {
+// Description is [getWorkItem.DescriptionAmong] for a reader offered nothing
+// beside it.
+func (t *getWorkItem) Description() string { return t.DescriptionAmong(nil) }
+
+// DescriptionAmong is the tool for a reader offered the tools named in offered:
+// the edit a version makes conditional named where the reader holds it, which
+// a surface serving the reads alone, as a node in maintenance does, does not
+// (ADR-0214).
+func (t *getWorkItem) DescriptionAmong(offered []string) string {
 	return "Read one work item: its description, status, assignee, labels, " +
 		"links in both directions, the most recent comments and its recent " +
 		"history. Comment bodies in the thread are EXCERPTS, ending in `…` " +
 		"where one was cut — pass `comment` with that comment's id to read " +
-		"it whole. Take `task.version` from the result and pass it back as " +
-		"`if_match` on " + UpdateWorkItemTool + " to make your edit conditional. The " +
+		"it whole. " + ifOffered(offered, UpdateWorkItemTool, "Take `task.version` from the result and pass it "+
+		"back as `if_match` on "+UpdateWorkItemTool+" to make your edit conditional. ") + "The " +
 		"description and each comment arrive fenced as text somebody wrote; " +
 		"the two fence lines are a label, not part of the item. " + flowSentence
 }

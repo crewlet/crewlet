@@ -142,7 +142,7 @@ Crewlet records each role by name and role ID and never adopts one by name: a sa
 When an agent needs a permission no level holds, give it one AWS managed policy beside its level instead of a higher level:
 
 - **On the Agents tab:** open the agent's row, choose **Add grant**, pick the policy from AWS's own list, and how long: 4 hours, 24 hours, 7 days, or permanent.
-- **From the agent's request:** when AWS refuses a call with `AccessDenied`, the agent asks with `request_access`, naming the policy and why. You answer in your Inbox: **Grant for this change** (lapses after the hours shown), **Add to this agent permanently**, or **Not now**. Either grant shows the exact grant first; **Grant** approves it, and the engine saves it before telling the agent yes.
+- **From the agent's request:** when AWS refuses a call with `AccessDenied`, the agent asks with `request_access`, naming the policy and why (an agent of a company that does not run Worklet has no `request_access` and asks you in a message; add the grant on the Agents tab). You answer in your Inbox: **Grant for this change** (lapses after the hours shown), **Add to this agent permanently**, or **Not now**. Either grant shows the exact grant first; **Grant** approves it, and the engine saves it before telling the agent yes.
 
 Rules:
 
