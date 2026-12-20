@@ -156,13 +156,17 @@ func setAside(ctx context.Context, box sandbox.Sandbox, held, live string) error
 // writeHome writes body over live, a file of the home's, as the home keeps
 // it: through the link where live or a directory above it is one (a dotfiles
 // checkout), by the box's own shell from a staged copy in the run's work
-// directory (the box writes no file through a link from outside it);
-// otherwise as a file.
+// directory (the box writes no file through a link from outside it), making
+// the directories it lacks; otherwise as a file. Above live, the nearest path
+// that stands is judged against the home resolved, so a home whose own path
+// passes a link reads as no link of the home's.
 func writeHome(ctx context.Context, box sandbox.Sandbox, paths Paths, live string, body []byte) error {
 	q := shellword.Quote
 	dir := q(path.Dir(live))
-	res, err := box.Exec(ctx, "if [ -L "+q(live)+" ]; then echo link; elif [ -d "+dir+" ] && "+
-		`[ "$(cd -P -- `+dir+` && pwd -P)" != `+dir+" ]; then echo link; fi", sandbox.ExecOptions{})
+	res, err := box.Exec(ctx, "if [ -L "+q(live)+" ]; then echo link; else wh="+q(paths.Home)+" wd="+dir+
+		`; while [ "$wd" != "$wh" ] && [ ! -e "$wd" ] && [ ! -L "$wd" ]; do wd=$(dirname -- "$wd"); done; `+
+		`whr=$(cd -P -- "$wh" && pwd -P) && wdr=$(cd -P -- "$wd" 2> /dev/null && pwd -P) && `+
+		`[ "$wdr" != "$whr${wd#"$wh"}" ] && echo link || :; fi`, sandbox.ExecOptions{})
 	if err != nil {
 		return fmt.Errorf("executor: looking at %s: %w", live, err)
 	}
@@ -173,5 +177,6 @@ func writeHome(ctx context.Context, box sandbox.Sandbox, paths Paths, live strin
 	if err = box.WriteFile(ctx, staged, body); err != nil {
 		return err
 	}
-	return execOK(ctx, box, "cat "+q(staged)+" > "+q(live)+" && rm -f "+q(staged), "writing "+live+" through its link")
+	return execOK(ctx, box, "mkdir -p -- "+dir+" && cat "+q(staged)+" > "+q(live)+" && rm -f "+q(staged),
+		"writing "+live+" through its link")
 }

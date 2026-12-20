@@ -476,8 +476,12 @@ func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 		req.Limits.MaxTurns <= 0))); err != nil {
 		return "", fmt.Errorf("executor: writing the Kimi run's agent profile: %w", err)
 	}
-	if err := writeKimiMCP(ctx, box, paths.KimiMCPConfig(), home, req.MCPServers); err != nil {
+	merged, err := kimiMCPOver(home, req.MCPServers)
+	if err != nil {
 		return "", err
+	}
+	if err = writeHome(ctx, box, paths, paths.KimiMCPConfig(), merged); err != nil {
+		return "", fmt.Errorf("executor: writing Kimi's MCP servers: %w", err)
 	}
 	if err := box.WriteFile(ctx, paths.KimiDriver(), []byte(kimiDriverSource)); err != nil {
 		return "", fmt.Errorf("executor: writing the Kimi run's driver: %w", err)
@@ -509,8 +513,12 @@ func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 		return "", fmt.Errorf("executor: writing the Kimi run's settings: %w", err)
 	}
 	if f := req.FreshWiring; f != nil {
-		if err := writeKimiMCP(ctx, box, paths.KimiMCPConfigFresh(), home, f.MCPServers); err != nil {
+		fresh, err := kimiMCPOver(home, f.MCPServers)
+		if err != nil {
 			return "", err
+		}
+		if err = box.WriteFile(ctx, paths.KimiMCPConfigFresh(), fresh); err != nil {
+			return "", fmt.Errorf("executor: writing Kimi's MCP servers for a new session: %w", err)
 		}
 		settings.Notes = ""
 		if f.Steer.Set() {
@@ -686,27 +694,14 @@ func kimiMCPLeftOut(held, live string, ours []byte) (string, error) {
 }
 
 // kimiRestoreMCP is the shell putting the home's own MCP servers file back once
-// Kimi has stopped: the held copy over the run's, or neither where the home had
+// Kimi has stopped: the held copy written into the run's, through the link the
+// home may keep it as (a dotfiles checkout), or neither where the home had
 // none, then the record of the run's servers removed; nothing where none is
 // held, so it runs any number of times.
 func kimiRestoreMCP(paths Paths) string {
 	q := shellword.Quote
-	return fmt.Sprintf(`if [ -e %[1]s ]; then if [ -s %[1]s ]; then mv -f %[1]s %[2]s; else rm -f %[1]s %[2]s; fi; fi; rm -f %[3]s`,
+	return fmt.Sprintf(`if [ -e %[1]s ]; then if [ -s %[1]s ]; then cat %[1]s > %[2]s && rm -f %[1]s; else rm -f %[1]s %[2]s; fi; fi; rm -f %[3]s`,
 		q(paths.KimiHomeMCPConfig()), q(paths.KimiMCPConfig()), q(paths.KimiMCPOurs()))
-}
-
-// writeKimiMCP writes to path the home's own MCP servers file with the run's
-// servers over it ([kimiMCPOver]).
-func writeKimiMCP(ctx context.Context, box sandbox.Sandbox, path, home string,
-	servers map[string]sandbox.MCPServer) error {
-	merged, err := kimiMCPOver(home, servers)
-	if err != nil {
-		return err
-	}
-	if err = box.WriteFile(ctx, path, merged); err != nil {
-		return fmt.Errorf("executor: writing Kimi's MCP servers: %w", err)
-	}
-	return nil
 }
 
 // kimiWebTools is Kimi Code's own web tools, which a web-denied run turns off

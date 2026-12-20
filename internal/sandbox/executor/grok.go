@@ -244,14 +244,15 @@ func grokScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 
 // grokRestoreConfig is the part of a run's script that puts the box's own
 // ~/.grok/config.toml back once its harness has exited ([grokBoxConfig]): the
-// file kept, or none where it is empty, and the kept copy then removed, so no
+// file kept written into it, through the link the home may keep it as, or
+// none where it is empty, and the kept copy then removed, so no
 // table of the run's stays in the box's settings and an edit to them between
 // runs stands. A run cut off before it leaves the kept copy, which the next
 // run starts from.
 func grokRestoreConfig(paths Paths) string {
 	q := shellword.Quote
-	return fmt.Sprintf(`if [ -f %[1]s ]; then { if [ -s %[1]s ]; then cp %[1]s %[2]s && mv -f %[2]s %[3]s; else rm -f %[3]s; fi; } && rm -f %[1]s %[4]s; fi
-`, q(paths.GrokConfigBox()), q(paths.GrokConfig()+".next"), q(paths.GrokConfig()), q(paths.GrokConfigOurs()))
+	return fmt.Sprintf(`if [ -f %[1]s ]; then { if [ -s %[1]s ]; then cat %[1]s > %[2]s; else rm -f %[2]s; fi; } && rm -f %[1]s %[3]s; fi
+`, q(paths.GrokConfigBox()), q(paths.GrokConfig()), q(paths.GrokConfigOurs()))
 }
 
 // grokNode is the part of a run's script, and of a pack made on demand, that
@@ -380,9 +381,10 @@ func grokSessionGate(session Session, paths Paths, rewired bool) string {
 	if rewired {
 		// THE NEW SESSION WIRED TO ITS OWN TOKEN, or not started:
 		// [claudeSessionGate]'s reason.
-		line(`  { mv -f %s %s && rm -rf %s && mv -f %s %s; } || { echo 'crewlet: the new session could not be wired to the tools of its seat, so the run does not start' >&2; exit 1; }`,
-			q(paths.GrokConfigFresh()), q(paths.GrokConfig()), q(paths.GrokRules()), q(paths.GrokRulesFresh()),
-			q(paths.GrokRules()))
+		// The settings written into the home's file, never moved over it,
+		// which may be a link the home keeps (a dotfiles checkout).
+		line(`  { cat %[1]s > %[2]s && rm -f %[1]s && rm -rf %[3]s && mv -f %[4]s %[3]s; } || { echo 'crewlet: the new session could not be wired to the tools of its seat, so the run does not start' >&2; exit 1; }`,
+			q(paths.GrokConfigFresh()), q(paths.GrokConfig()), q(paths.GrokRules()), q(paths.GrokRulesFresh()))
 		line(`  if [ -f %s ]; then mv -f %s %s || { echo 'crewlet: the new session could not be wired to its notes, so the run does not start' >&2; exit 1; }; fi`,
 			q(paths.GrokTakeConfigFresh()), q(paths.GrokTakeConfigFresh()), q(paths.GrokTakeConfig()))
 	}
@@ -1292,7 +1294,7 @@ func (g Grok) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 		return "", err
 	}
 	nestedIDs := slices.DeleteFunc(slices.Clone(all), func(id string) bool { return slices.Contains(ids, id) })
-	if err = box.WriteFile(ctx, paths.GrokConfig(), config); err != nil {
+	if err = writeHome(ctx, box, paths, paths.GrokConfig(), config); err != nil {
 		return "", fmt.Errorf("executor: writing Grok Build's settings: %w", err)
 	}
 	if err = writeGrokSkills(ctx, box, req.Skills, paths); err != nil {

@@ -746,7 +746,11 @@ func museMergeSystem(ctx context.Context, box sandbox.Sandbox, paths Paths, syst
 	if settings["run"], err = json.Marshal(run); err != nil {
 		return fmt.Errorf("executor: encoding Muse Code's settings: %w", err)
 	}
-	if err = writeJSON(ctx, box, path, settings); err != nil {
+	blob, err := json.MarshalIndent(settings, "", "  ")
+	if err != nil {
+		return fmt.Errorf("executor: encoding Muse Code's settings: %w", err)
+	}
+	if err = writeHome(ctx, box, paths, path, blob); err != nil {
 		return fmt.Errorf("executor: writing Muse Code's settings: %w", err)
 	}
 	return nil
@@ -1301,7 +1305,7 @@ func (Muse) mendHome(ctx context.Context, box sandbox.Sandbox, p Paths) ([]sandb
 			return nil, err
 		}
 		if held == shapeFile && len(bytes.TrimSpace(home)) > 0 {
-			if err = box.WriteFile(ctx, p.MuseSettings(), home); err != nil {
+			if err = writeHome(ctx, box, p, p.MuseSettings(), home); err != nil {
 				return nil, fmt.Errorf("executor: putting back the box home's own Muse Code settings: %w", err)
 			}
 		}
