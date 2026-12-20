@@ -25,7 +25,9 @@ import (
 // kimiHoldHelper writes a stand-in of the note helper's hold client (hold-stdio)
 // for the driver to start: it logs its arguments and route, then each line the
 // driver writes it, and answers the nth report of the agent at rest with work
-// with the nth of words. It returns the helper's path and its log's.
+// with the nth of words. A word `@N <line>` waits for such a report saying N
+// heard; `given <line>` answers the next `given` instead. It returns the
+// helper's path and its log's.
 func kimiHoldHelper(t *testing.T, words ...string) (string, string) {
 	t.Helper()
 	node := prereqtest.OnPath(t, "node", "the Kimi driver's probe runs the driver under it",
@@ -46,8 +48,12 @@ process.stdin.on("data", (chunk) => {
   partial = lines.pop()
   for (const line of lines) {
     fs.appendFileSync(log, line + "\n")
-    const report = JSON.parse(line).report
-    if (report && !report.working && report.work.length > 0 && n < words.length) process.stdout.write(words[n++] + "\n")
+    const heard = JSON.parse(line)
+    const word = words[n] ?? ""
+    const at = /^@(\d+) /.exec(word)
+    if ("given" in heard && word.startsWith("given ")) process.stdout.write(words[n++].slice(6) + "\n")
+    else if (heard.report && !heard.report.working && heard.report.work.length > 0 && word !== "" && !word.startsWith("given ") &&
+      (at === null || heard.report.said >= Number(at[1]))) process.stdout.write(words[n++].slice(at === null ? 0 : at[0].length) + "\n")
   }
 })
 `, node, log, said), 0o700)
@@ -104,6 +110,17 @@ func kimiNoteTurn(id string) map[string]string {
 		`{"type":"turn.ended","agentId":"main","turnId":1,"reason":"completed","durationMs":5,"time":2}` + "\n"}
 }
 
+// kimiStoppedRecords is what Kimi records as the sub-agent of
+// [kimiHeldRecords] is stopped, measured on 2.7.2: its task ends failed, and a
+// notice opens a turn that runs whole.
+func kimiStoppedRecords() map[string]string {
+	return map[string]string{"agent-0": `{"type":"turn.ended","agentId":"agent-0","turnId":0,"reason":"cancelled"}` + "\n",
+		"main": `{"type":"task.terminated","agentId":"main","info":{"taskId":"agent-l90zd02w","description":"research the flake","status":"failed","detached":true,"stopReason":"Aborted by the user","kind":"agent","agentId":"agent-0"},"time":3}` + "\n" +
+			`{"type":"turn.prompt","agentId":"main","input":[],"origin":{"kind":"system"},"promptId":"task:agent-l90zd02w:failed","turnId":2,"trigger":"normal","time":3}` + "\n" +
+			`{"type":"context.append_loop_event","agentId":"main","event":{"type":"step.begin","uuid":"s2","turnId":"2","step":1},"time":3}` + "\n" +
+			`{"type":"turn.ended","agentId":"main","turnId":2,"reason":"completed","durationMs":5,"time":3}` + "\n"}
+}
+
 // kimiShell is a process leading a group of its own, as a background shell's
 // is, and a channel closed once it has ended.
 func kimiShell(t *testing.T) (*exec.Cmd, chan struct{}) {
@@ -145,15 +162,7 @@ func TestAHeldKimiRunAsksTheEngineAndEndsOnItsWord(t *testing.T) {
 			probe.grow(kimiNoteTurn(id))
 		}
 	}
-	probe.onCancel = func(string) {
-		// Kimi's own turn on the stop, measured on 2.7.2: the task ends failed,
-		// and a notice opens a turn that runs whole.
-		probe.grow(map[string]string{"agent-0": `{"type":"turn.ended","agentId":"agent-0","turnId":0,"reason":"cancelled"}` + "\n",
-			"main": `{"type":"task.terminated","agentId":"main","info":{"taskId":"agent-l90zd02w","description":"research the flake","status":"failed","detached":true,"stopReason":"Aborted by the user","kind":"agent","agentId":"agent-0"},"time":3}` + "\n" +
-				`{"type":"turn.prompt","agentId":"main","input":[],"origin":{"kind":"system"},"promptId":"task:agent-l90zd02w:failed","turnId":2,"trigger":"normal","time":3}` + "\n" +
-				`{"type":"context.append_loop_event","agentId":"main","event":{"type":"step.begin","uuid":"s2","turnId":"2","step":1},"time":3}` + "\n" +
-				`{"type":"turn.ended","agentId":"main","turnId":2,"reason":"completed","durationMs":5,"time":3}` + "\n"})
-	}
+	probe.onCancel = func(string) { probe.grow(kimiStoppedRecords()) }
 	probe.idle <- struct{}{}
 	cmd, stdout := kimiDriverRun(t, probe, "")
 	if code := kimiDriverEnds(t, cmd); code != 0 {
@@ -304,7 +313,7 @@ func TestAKimiRunAsksTheEngineOnlyWhereItHasARoute(t *testing.T) {
 			readJSON(t, box, file, &settings)
 			var named *kimiHold
 			if want != "" {
-				named = &kimiHold{URL: want, Helper: paths.KimiNoteHelper(), Tries: paths.HoldTries()}
+				named = &kimiHold{URL: want, Helper: paths.KimiNoteHelper(), Tries: paths.HoldTries(), UnheardMs: 60_000}
 			}
 			if !reflect.DeepEqual(settings.Hold, named) {
 				t.Errorf("%s names the hold %+v, want %+v", file, settings.Hold, named)

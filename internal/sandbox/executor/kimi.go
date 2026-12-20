@@ -453,19 +453,27 @@ type kimiSettings struct {
 // kimiHold is a run's hold route, the note helper the driver asks it through
 // (its hold-stdio adapter) and the record of its tries ([Paths.HoldTries]).
 // The route names the run's token, as the notes route beside it does: it
-// reaches the helper in its environment alone.
+// reaches the helper in its environment alone. UnheardMs is [kimiHoldUnheard].
 type kimiHold struct {
-	URL    string `json:"url"`
-	Helper string `json:"helper"`
-	Tries  string `json:"tries"`
+	URL       string `json:"url"`
+	Helper    string `json:"helper"`
+	Tries     string `json:"tries"`
+	UnheardMs int64  `json:"unheardMs"`
 }
+
+// kimiHoldUnheard is how long the engine's note may wait unheard, KAP listing
+// it neither active nor queued or the main agent at rest, before it counts as
+// not given and the engine says it again under the same id: a minute, as
+// opencode_over.js's UNHEARD_MS, where Kimi opened a queued note's turn 5 ms
+// after the turn before it ended (measured on 2.7.2).
+const kimiHoldUnheard = time.Minute
 
 // kimiHoldOf is the settings' hold for route, nil for none.
 func kimiHoldOf(route string, paths Paths) *kimiHold {
 	if route == "" {
 		return nil
 	}
-	return &kimiHold{URL: route, Helper: paths.KimiNoteHelper(), Tries: paths.HoldTries()}
+	return &kimiHold{URL: route, Helper: paths.KimiNoteHelper(), Tries: paths.HoldTries(), UnheardMs: kimiHoldUnheard.Milliseconds()}
 }
 
 // kimiProfileDir is the directory under the home's agents a run's profile is

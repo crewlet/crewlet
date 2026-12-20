@@ -159,10 +159,6 @@ const handPrefix = "crewlet-checkouts-"
 const holdPrefix = "crewlet-hold-"
 const holdID = holdPrefix + randomUUID() + "-"
 
-// unheardMs is how long a note given to the session may go undelivered before
-// it counts as not given: the engine then says it again, under the same id, as
-// opencode_over.js's UNHEARD_MS.
-const unheardMs = 60_000
 
 // nameChars bounds what a piece of work is named by in a report, cut at a word,
 // for opencode_over.js's reasons (NAME_CHARS).
@@ -378,14 +374,15 @@ let mainPrompt = ""
 // null otherwise. holdOver is why the engine ended the run, null before, and
 // holdStopUntil when the wait for what stopHeld stopped gives out, 0 before.
 // holdGiven is each note's number by its prompt_id, holdNote the one whose turn
-// has not ended (delivered once its turn opens), holdHeard the last whose turn
-// has, holdAsked whether the run has reported at rest, and holdKey what it last
-// told the helper of (holdTell).
+// has not ended (delivered once its turn opens), holdDelivered the newest whose
+// turn opened, holdHeard the newest whose turn ended, holdAsked whether the run
+// has reported at rest, and holdKey what it last told the helper of (holdTell).
 let hold = null
 let holdOver = null
 let holdStopUntil = 0
 const holdGiven = new Map()
 let holdNote
+let holdDelivered = 0
 let holdHeard = 0
 let holdAsked = false
 let holdKey = null
@@ -1136,8 +1133,9 @@ function holdThrough({ url, helper, tries }) {
 // so a note said again lands once, and one whose turn has ended is given.
 // ALWAYS TO `/prompts`, NEVER `/steer`: a prompt is queued behind a turn Kimi
 // opened itself, and runs at once at rest, where a steer would cut that turn's
-// request and its answer (measured on 2.7.2). Undelivered within unheardMs, it
-// counts as not given, and a hook's block of it ends the run (holdBlocked).
+// request and its answer (measured on 2.7.2). Unheard for a while
+// (holdUnheard), it counts as not given, and a hook's block of it ends the run
+// (holdBlocked).
 async function holdSay(text, number) {
   if (number <= holdHeard) {
     hold.changed()
@@ -1146,7 +1144,7 @@ async function holdSay(text, number) {
   const id = holdID + String(number).padStart(8, "0")
   holdGiven.set(id, number)
   ours.add(id)
-  const mine = { said: number, delivered: false }
+  const mine = { said: number, delivered: number <= holdDelivered }
   holdNote = mine
   holdTell()
   const undelivered = () => {
@@ -1155,23 +1153,48 @@ async function holdSay(text, number) {
     holdTell()
     return true
   }
-  setTimeout(() => undelivered() && quietly(holdBlocked()), unheardMs).unref()
+  holdUnheard(id, mine, () => undelivered() && quietly(holdBlocked()))
   const posted = await call("POST", `/api/v1/sessions/${sid}/prompts`, { prompt_id: id, content: [{ type: "text", text }], disabled_tools: disabledTools() })
   if (posted.ok || posted.code === 40927) return true
   return !undelivered()
 }
 
-// holdTurned reads a turn of the main agent's opening (opened) or ending: the
-// engine's note is delivered as its turn opens, and heard as it ends, when a
-// hook's block of it is looked for (holdBlocked).
+// holdUnheard calls lost once note, posted under id, has gone the hold's
+// unheardMs (kimiHold) undelivered while KAP lists it neither active nor
+// queued, or while the main agent rests: a note queued behind a long turn Kimi
+// opened is waiting, not lost. It looks every twelfth of that bound.
+function holdUnheard(id, note, lost) {
+  const unheardMs = settings.hold.unheardMs
+  const unheardTickMs = unheardMs / 12
+  let unheard = 0
+  const tick = async () => {
+    if (holdNote !== note || note.delivered || life.signal.aborted) return
+    const prompts = await call("GET", `/api/v1/sessions/${sid}/prompts`)
+    const listed = prompts.ok && (prompts.data?.active?.prompt_id === id || (prompts.data?.queued ?? []).some((q) => q?.prompt_id === id))
+    if (!listed || turning.get("main") === false) unheard += unheardTickMs
+    if (unheard >= unheardMs) lost()
+    else setTimeout(() => quietly(tick()), unheardTickMs).unref()
+  }
+  setTimeout(() => quietly(tick()), unheardTickMs).unref()
+}
+
+// holdTurned reads a turn of the main agent's opening (opened) or ending, its
+// prompt mainPrompt: a turn of the engine's note, known by its id whether or
+// not the note still counts as in flight, delivers it as it opens and has it
+// heard as it ends, when a hook's block of it is looked for (holdBlocked). A
+// note whose unheard clock gave out before its turn opened is so still read.
 function holdTurned(opened) {
-  if (holdNote === undefined) return
-  if (opened && holdGiven.get(mainPrompt) === holdNote.said && !holdNote.delivered) {
-    holdNote.delivered = true
-    hold?.delivered(holdNote.said)
-  } else if (!opened && holdNote.delivered) {
-    holdHeard = holdNote.said
-    holdNote = undefined
+  const number = holdGiven.get(mainPrompt)
+  if (number === undefined) return
+  if (opened && number > holdDelivered) {
+    holdDelivered = number
+    if (holdNote?.said === number) holdNote.delivered = true
+    hold?.delivered(number)
+    holdTell()
+  } else if (!opened && number > holdHeard) {
+    holdHeard = number
+    if (holdNote !== undefined && holdNote.said <= number) holdNote = undefined
+    holdTell()
     quietly(holdBlocked())
   }
 }

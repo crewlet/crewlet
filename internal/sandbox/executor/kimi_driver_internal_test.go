@@ -118,16 +118,21 @@ type kimiProbe struct {
 	// the run starts.
 	grows   []map[string]string
 	records map[string]string
-	// hold is the settings' hold, nil for a run that asks nothing; onPrompt and
-	// onCancel run with each prompt's id and each `:cancel`'s body before it is
-	// answered; holds is each note of the engine's posted, its id then its
-	// text, and with blockHolds the main agent's turns hold each as a turn a
-	// hook blocked.
+	// hold is the settings' hold, its unheardMs [kimiHoldUnheard] unless it
+	// names one, nil for a run that asks nothing; onPrompt and onCancel run
+	// with each prompt's id and each `:cancel`'s body before it is answered;
+	// holds is each note of the engine's posted, its id then its text, and
+	// with blockHolds the main agent's turns hold each as a turn a hook
+	// blocked. With queueHolds a note of the engine's is listed queued that
+	// many times, then its turn runs (kimiNoteTurn), recorded as `open <id>`.
 	hold       map[string]any
 	onPrompt   func(id string)
 	onCancel   func(body string)
 	holds      []string
 	blockHolds bool
+	queueHolds int
+	queued     string
+	listings   int
 }
 
 // kimiGone in a grow has the named agent's record go, or every one for "".
@@ -270,7 +275,11 @@ func (p *kimiProbe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(prompt.ID, "crewlet-brief-") {
 			p.brief, p.reportAtBrief, p.prompt, p.disabled = prompt.Content[0].Text, string(report), prompt.ID, prompt.Disabled
 		}
-		p.live = cmp.Or(p.liveID, prompt.ID)
+		if p.queueHolds > 0 && strings.HasPrefix(prompt.ID, "crewlet-hold-") {
+			p.queued = prompt.ID
+		} else {
+			p.live = cmp.Or(p.liveID, prompt.ID)
+		}
 		code := 0
 		if n := len(p.posted); n <= len(p.promptCodes) {
 			code = p.promptCodes[n-1]
@@ -305,8 +314,20 @@ func (p *kimiProbe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case p.live != "":
 			active = map[string]any{"prompt_id": p.live, "status": "running"}
 		}
+		queued, opens := []any{}, ""
+		if p.queued != "" {
+			if p.listings++; p.listings < p.queueHolds {
+				queued = append(queued, map[string]any{"prompt_id": p.queued, "status": "queued"})
+			} else {
+				opens, p.queued = p.queued, ""
+				p.calls = append(p.calls, "open "+opens)
+			}
+		}
 		p.mu.Unlock()
-		ok(map[string]any{"active": active, "queued": []any{}})
+		if opens != "" {
+			p.grow(kimiNoteTurn(opens))
+		}
+		ok(map[string]any{"active": active, "queued": queued})
 	case path == "/api/v1/sessions/session_probe/steer":
 		var steer struct {
 			ID      string `json:"prompt_id"`
@@ -431,6 +452,9 @@ func kimiDriverRun(t *testing.T, probe *kimiProbe, notes string, args ...string)
 	driver := filepath.Join(dir, "kimi-driver.mjs")
 	if notes == "" {
 		notes = srv.URL + "/mcp/steer"
+	}
+	if probe.hold != nil && probe.hold["unheardMs"] == nil {
+		probe.hold["unheardMs"] = kimiHoldUnheard.Milliseconds()
 	}
 	settings, _ := json.Marshal(map[string]any{"profile": "crewlet-probe", "notes": notes,
 		"report": probe.report, "reportStaging": probe.report + ".next", "serverPid": filepath.Join(dir, "kimi-server.pid"), "kimi": kimi,

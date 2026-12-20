@@ -1,0 +1,93 @@
+package executor
+
+import (
+	"slices"
+	"strings"
+	"testing"
+)
+
+// kimiHeardSaid is whether the stand-in helper was sent a report at rest saying
+// note said heard.
+func kimiHeardSaid(t *testing.T, log string, said float64) bool {
+	t.Helper()
+	_, lines := kimiHeard(t, log)
+	return slices.ContainsFunc(lines, func(line map[string]any) bool {
+		r, ok := line["report"].(map[string]any)
+		return ok && r["said"] == said && r["working"] == nil
+	})
+}
+
+// THE ENGINE'S NOTE IS DELIVERED AND HEARD BY ITS OWN TURN, whatever the run
+// made of its post: here KAP admitted it though its answer was lost, so the
+// run counted it not given, and its turn opening and ending in the main
+// agent's record still delivers it and has it heard, the report then saying
+// note 1 heard, on which the engine's word comes.
+//
+// Mutation: read a turn only for the note still counted in flight: the report
+// never says it heard, and the run is never ended.
+func TestAKimiHoldNoteIsReadByItsTurnWhateverItsPostAnswered(t *testing.T) {
+	t.Parallel()
+	shell, _ := kimiShell(t)
+	helper, log := kimiHoldHelper(t, `{"do":"say","say":"HOLDNOTE 1: what becomes of it?","said":1}`,
+		`@1 {"do":"end","why":"chosen"}`)
+	probe := &kimiProbe{t: t, idle: make(chan struct{}, 64), grows: []map[string]string{kimiHeldRecords(shell.Process.Pid)},
+		hold:        map[string]any{"url": "https://engine.example.com/mcp/t/hold", "helper": helper, "tries": t.TempDir() + "/tries"},
+		promptCodes: []int{0, 50001}}
+	probe.onPrompt = func(id string) {
+		if strings.HasPrefix(id, "crewlet-hold-") {
+			probe.grow(kimiNoteTurn(id))
+		}
+	}
+	probe.onCancel = func(string) { probe.grow(kimiStoppedRecords()) }
+	probe.idle <- struct{}{}
+	cmd, stdout := kimiDriverRun(t, probe, "")
+	if code := kimiDriverEnds(t, cmd); code != 0 {
+		t.Fatalf("the driver exited %d, want 0:\n%s\n%s", code, stdout, probe.stderr.String())
+	}
+	if !kimiHeardSaid(t, log, 1) {
+		_, lines := kimiHeard(t, log)
+		t.Errorf("the helper heard %v, want a report saying note 1 heard", lines)
+	}
+}
+
+// THE ENGINE'S NOTE QUEUED BEHIND A TURN KIMI OPENED IS WAITING, NOT LOST: its
+// unheard clock runs only while KAP lists it neither active nor queued, or the
+// main agent rests, so one queued behind a notice's turn far past the hold's
+// unheardMs is never counted not given (no hook's block of it looked for, a
+// look at the turns), and is delivered as its turn opens, said advancing to 1.
+//
+// Mutation: start the clock at the post, or count the time the note is listed
+// behind a turn under way: the turns are looked at before the note's opens.
+func TestAKimiHoldNoteQueuedBehindAKimiTurnIsNotLost(t *testing.T) {
+	t.Parallel()
+	shell, _ := kimiShell(t)
+	helper, log := kimiHoldHelper(t, `{"do":"say","say":"HOLDNOTE 1: what becomes of it?","said":1}`,
+		`@1 {"do":"end","why":"chosen"}`)
+	// A twelfth of 3 s between looks, so the first second before the driver
+	// reads Kimi's turn counts at most four of the twelve; 24 listings outlast
+	// the bound at five listings a second at most.
+	probe := &kimiProbe{t: t, idle: make(chan struct{}, 64), grows: []map[string]string{kimiHeldRecords(shell.Process.Pid)},
+		hold: map[string]any{"url": "https://engine.example.com/mcp/t/hold", "helper": helper, "tries": t.TempDir() + "/tries",
+			"unheardMs": 3000},
+		queueHolds: 24}
+	probe.onPrompt = func(id string) {
+		if strings.HasPrefix(id, "crewlet-hold-") {
+			probe.grow(map[string]string{"main": `{"type":"turn.prompt","agentId":"main","input":[],"origin":{"kind":"system"},"promptId":"task:bash-x:completed","turnId":1,"trigger":"normal","time":2}` + "\n"})
+		}
+	}
+	probe.onCancel = func(string) { probe.grow(kimiStoppedRecords()) }
+	probe.idle <- struct{}{}
+	cmd, stdout := kimiDriverRun(t, probe, "")
+	if code := kimiDriverEnds(t, cmd); code != 0 {
+		t.Fatalf("the driver exited %d, want 0:\n%s\n%s", code, stdout, probe.stderr.String())
+	}
+	probe.mu.Lock()
+	defer probe.mu.Unlock()
+	opened := slices.IndexFunc(probe.calls, func(c string) bool { return strings.HasPrefix(c, "open crewlet-hold-") })
+	if looked := slices.Index(probe.calls, "turns"); opened < 0 || looked >= 0 && looked < opened {
+		t.Errorf("calls:\n%s\nwant the note's turn opened before the turns are looked at", strings.Join(probe.calls, "\n"))
+	}
+	if !kimiHeardSaid(t, log, 1) {
+		t.Error("no report said note 1 heard")
+	}
+}
