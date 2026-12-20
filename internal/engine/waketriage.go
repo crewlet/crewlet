@@ -549,7 +549,7 @@ func (e *Engine) triageRun(ctx context.Context, handle string, run sandbox.Pendi
 		e.noteRouted(ctx, handle, run, id, routeLeftQueued, ruleNone, stayNoWords, nil)
 		return
 	}
-	w = e.stamped(w, run, o, func(as wakeOrigin) bool { return e.writesAsLead(ctx, handle, run, as) })
+	w = e.stamped(w, run, o, func(wakeOrigin) bool { return rel.lead })
 	writes, person := o.as(handle), e.writesAsPerson(o, handle)
 	requester := isRequester(run, o)
 	v, known := memo.verdict(job, id)

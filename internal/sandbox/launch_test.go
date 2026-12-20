@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -514,6 +515,32 @@ func TestARunIsToldOfTheWorkItLeavesRunningOnlyWhereItIsListedTheChoice(t *testi
 				t.Errorf("a run listed no finish_run is told of it:\n%s", started[0].System)
 			}
 		})
+	}
+}
+
+// THE ROW CARRIES THE KIND OF CEILING ITS TURN ACTS UNDER, and a relaunch
+// keeps it: a run a stranger's turn launched acts as nobody, as the seat's own
+// work does, and only the row tells a running run's wakes which it is.
+//
+// Mutation: leave the launch's ceiling kind off the row, and this goes red.
+func TestTheRowCarriesTheKindOfCeilingItsTurnActsUnder(t *testing.T) {
+	t.Parallel()
+	rig := newWaiterRig(t)
+	for _, launch := range []string{"launch", "relaunch"} {
+		req := launchReq("t1")
+		req.Turn.CeilingKind = authz.CeilingStranger
+		if _, err := rig.launchVia(t.Context(), rig.manager, req); err != nil {
+			t.Fatalf("%s: %v", launch, err)
+		}
+		if got := rig.get("t1").CeilingKind; got != authz.CeilingStranger {
+			t.Errorf("after its %s the row records ceiling %q, want a stranger's", launch, got)
+		}
+	}
+	if _, err := rig.launchVia(t.Context(), rig.manager, launchReq("t2")); err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	if got := rig.get("t2").CeilingKind; got != "" {
+		t.Errorf("a turn that stated no ceiling records %q", got)
 	}
 }
 

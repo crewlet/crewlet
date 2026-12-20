@@ -484,9 +484,12 @@ type Wake struct {
 	// Name is its writer as its header names them: a seat by the chart's
 	// label, a credential by its login, an outside writer by the name their
 	// account shows, which they chose. Platform and Account are an outside
-	// writer's: the header leads with them, never with the name.
-	Name              string `untrusted:"name"`
-	Platform, Account string
+	// writer's: the header leads with them, never with the name. A vendor
+	// may let its writer choose the account too. Each at most
+	// [MaxNameRunes].
+	Name     string `untrusted:"name"`
+	Platform string
+	Account  string `untrusted:"name"`
 
 	// WritesFor is whom it was written for, as its delivery carried them,
 	// the zero Principal for nobody carried; RunsFor whom the run works for,
@@ -513,6 +516,12 @@ type Wake struct {
 	Meet string
 	Seq  int
 }
+
+// MaxNameRunes bounds a wake's writer's name and account as filed
+// ([Wake.Name], [Wake.Account]) and as its header shows them: a login's
+// sixty-four and room, so a name its writer chose never crowds their words
+// out of the item's bytes.
+const MaxNameRunes = 128
 
 // Relation is a wake's writer's relation to the turn its run works for,
 // decided by the engine from identity alone, never by a model, the first that
