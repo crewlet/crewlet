@@ -369,7 +369,10 @@ func TestAKeptQwenNoteCutsOnlyTheBriefsTurn(t *testing.T) {
 // the note is not heard and the engine says it again, its next turn heard;
 // the person's note is named kept and not given again, as a cut brief with
 // no later work fails the run
-// (TestAQwenRunWhoseTurnAKeptNoteCutIsNoSuccessUnlessATurnCarriedOn).
+// (TestAQwenRunWhoseTurnAKeptNoteCutIsNoSuccessUnlessATurnCarriedOn). The
+// engine ends the run as the second say is given, which a run that heard the
+// note gives at once with nothing said; one that did not has written it, and
+// runs its turn whole before it ends.
 //
 // Mutation: hear the engine's note whose turn was cut: red.
 func TestAQwenNoteOfTheEnginesAKeptNoteCutIsSaidAgain(t *testing.T) {
@@ -379,7 +382,7 @@ func TestAQwenNoteOfTheEnginesAKeptNoteCutIsSaidAgain(t *testing.T) {
 	stream, code, kept := qwenKeptStream(t, qwenNote{Seq: 1, ID: "n-1", Inbox: "qwen_1", Message: "use staging", Mark: mark},
 		map[string]any{"launched": []string{"c1"}, "noDrain": true, "heldDrain": true,
 			"asks": []map[string]any{{"tasks": []any{qwenTask("agent", "c1", "running")}}}},
-		[]string{"QWEN_FAKE_TURN_MARK=" + mark}, say, say, `@1 {"do":"end","why":"the engine ended it"}`)
+		[]string{"QWEN_FAKE_TURN_MARK=" + mark}, say, say, `given {"do":"end","why":"the engine ended it"}`)
 	res := executor.QwenCode{}.Parse(stream)
 	said := bytes.Count(stream, []byte(`"type":"crewlet_qwen_said"`))
 	if code != 0 || !res.Success || said != 2 || len(res.NotesKept) != 1 || kept != "kept qwen_1\n" {
