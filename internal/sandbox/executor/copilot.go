@@ -674,9 +674,9 @@ func (Copilot) Output(paths Paths) Output {
 // to exactly `true`, which trusts the working directory and approves every
 // tool, and, as it does, the run's start directory in config.json's
 // trustedFolders ([copilotTrustedConfig]). MEASURED TO WIDEN NOTHING BEYOND
-// `--yolo` on 1.0.129: a
-// `--deny-tool` rule (an MCP tool's, a shell command's) and a `--deny-url`
-// still refuse, and the repository's MCP servers, hooks and skills load.
+// `--yolo` on 1.0.129: a `--deny-tool` rule (an MCP tool's, a shell command's)
+// and a `--deny-url` still refuse, and the repository's MCP servers, hooks and
+// skills load.
 const copilotTrust = "true"
 
 // copilotTaskWait is the COPILOT_TASK_WAIT_TIMEOUT_SECONDS every run sets: no
@@ -747,20 +747,23 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 	if err != nil {
 		return "", err
 	}
-	login, err := readHomeKept(ctx, box, paths.CopilotConfig())
-	if err != nil {
-		return "", fmt.Errorf("executor: reading Copilot's config %s: %w", paths.CopilotConfig(), err)
-	}
-	trusted, trusts, err := copilotTrustedConfig(login, paths.CopilotConfig(), copilotStartDir(paths))
-	if err != nil {
-		return "", err
-	}
 	helper, helperErr := noteHelperFor(ctx, box)
 	if helperErr != nil && !errors.Is(helperErr, errNoHelperBuild) {
 		return "", helperErr
 	}
 	// THE GUARD BEFORE ANY WRITE: a refused run leaves the home as it found it.
 	off, memoryOff, err := copilotGuard(ctx, box, req, paths, c.policy, settings)
+	if err != nil {
+		return "", err
+	}
+	// THE LOGIN READ JUST BEFORE THE FIRST WRITE, after the guard's starts of
+	// the box's copilot, so the copy merged is the newest; a file refused
+	// still leaves the home untouched.
+	login, err := readHomeKept(ctx, box, paths.CopilotConfig())
+	if err != nil {
+		return "", fmt.Errorf("executor: reading Copilot's config %s: %w", paths.CopilotConfig(), err)
+	}
+	trusted, trusts, err := copilotTrustedConfig(login, paths.CopilotConfig(), copilotStartDir(paths))
 	if err != nil {
 		return "", err
 	}
