@@ -224,11 +224,11 @@ func readDaemonStart(path string) (map[string]int64, error) {
 	return from, lines.Err()
 }
 
-// museRequestCount is a Muse Code run's requests off its sessions' records, by
+// museRequestCount is a Muse Code run's agent steps off its sessions' records, by
 // internal/sandbox/executor's museTraceCount: the main record the pointer names
 // past its lines at the launch, and each sub-agent's the script names in
-// children (`<lines at the launch> <path>` a line), each request's trace and
-// each compaction's summary requests; a line past [engineLineBytes] is a trace
+// children (`<lines at the launch> <path>` a line), each step's trace, never a
+// compaction's summary requests; a line past [engineLineBytes] is a trace
 // where either end names one, as that count counts a line it skips.
 type museRequestCount struct {
 	pointer, children string
@@ -279,36 +279,19 @@ func (m *museRequestCount) long(head, tail []byte) {
 	}
 }
 
-// line counts one session record's requests.
+// line counts one session record's agent step, its trace; a compaction's
+// summary requests are spend, no step.
 func (m *museRequestCount) line(raw []byte) {
 	var rec struct {
 		PayloadType string `json:"payload_type"`
 		Payload     struct {
 			Event struct {
-				Kind        string `json:"kind"`
-				Diagnostics []struct {
-					Message *string `json:"message"`
-					Reason  string  `json:"reason"`
-				} `json:"diagnostics"`
+				Kind string `json:"kind"`
 			} `json:"event"`
 		} `json:"payload"`
 	}
-	if json.Unmarshal(raw, &rec) != nil || rec.PayloadType != "runtime.session" {
-		return
-	}
-	switch rec.Payload.Event.Kind {
-	case "model_input_trace_recorded":
+	if json.Unmarshal(raw, &rec) == nil && rec.PayloadType == "runtime.session" &&
+		rec.Payload.Event.Kind == "model_input_trace_recorded" {
 		m.n++
-	case "context_compaction_candidate":
-		for _, d := range rec.Payload.Event.Diagnostics {
-			var calls struct {
-				ProviderCalls int `json:"provider_calls"`
-			}
-			if d.Reason == "summary_call_metrics" && d.Message != nil &&
-				json.Unmarshal([]byte(*d.Message), &calls) == nil {
-				m.n += calls.ProviderCalls
-				return
-			}
-		}
 	}
 }
