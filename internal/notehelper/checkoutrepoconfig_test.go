@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/google/uuid"
@@ -401,6 +402,30 @@ func TestALaunchWhoseTrustsWereNotReadAddsNoCheckout(t *testing.T) {
 	}
 	if !strings.Contains(handedRules(t, r), "WEB") {
 		t.Error("the checkout is not handed its instructions")
+	}
+}
+
+// A TRUSTED CHECKOUT WHOSE GIT CONFIG IS A FIFO IS KEYED BY NOTHING, AT ONCE:
+// the launch reads no origin from it rather than waiting on a writer, and
+// lists the checkout as one no trust can name. A hang is bounded by the test
+// binary's -timeout.
+//
+// Mutation: open a checkout's file waiting for a writer, and the launch
+// blocks, red.
+func TestALaunchWhoseCheckoutsGitConfigIsAFIFOIsNeverWaitedOn(t *testing.T) {
+	t.Parallel()
+	r := newRepoRun(t, map[string]string{"web/.git/": "", "web/AGENTS.md": "WEB", "web/.agents/hooks.json": "{}"})
+	if err := syscall.Mkfifo(filepath.Join(r.work, "web", ".git", "config"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	digest := digestOf(t, filepath.Join(r.workdir(t), "web"))
+	r.launchGated(t, gated(launchTrust{"git:github.com/acme/web", digest}), nil)
+	if got := read(t, filepath.Join(r.state, repoConfigRoots)); got != "" {
+		t.Errorf("a checkout with no readable origin was added: %q", got)
+	}
+	list := read(t, filepath.Join(r.state, repoConfigRules, repoConfigList))
+	if line := listed(list, "web"); !strings.Contains(line, "no origin remote") {
+		t.Errorf("the list says of web %q", line)
 	}
 }
 

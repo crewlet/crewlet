@@ -1248,14 +1248,42 @@ func skillsListing(h handedCheckout) string {
 	return b.String()
 }
 
-// readBounded is the first n bytes of path, or the whole file where shorter.
+// readBounded is the first n bytes of the regular file at path, or the whole
+// file where shorter ([openRegular]).
 func readBounded(path string, n int64) ([]byte, error) {
-	file, err := os.Open(path) //nolint:gosec // the run's own state, or a checkout's file the harness itself would read
+	file, err := openRegular(path)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = file.Close() }()
 	return io.ReadAll(io.LimitReader(file, n))
+}
+
+// errNotRegular is a path opened for its bytes that holds no regular file.
+var errNotRegular = errors.New("is not a regular file")
+
+// openRegular opens path for reading without waiting, refused where it holds
+// no regular file: a checkout's FIFO would block its open, and a device its
+// read, at every firing, and its writer is whoever wrote the checkout.
+func openRegular(path string) (*os.File, error) {
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0) //nolint:gosec // the run's own state, or a checkout's file the harness itself would read
+	if err != nil {
+		return nil, err
+	}
+	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
+		_ = file.Close()
+		if err == nil {
+			err = fmt.Errorf("%s %w", path, errNotRegular)
+		}
+		return nil, err
+	}
+	return file, nil
+}
+
+// openDir opens dir for listing without waiting: a checkout's FIFO where a
+// directory is looked for is refused at its open rather than blocking it.
+func openDir(dir string) (*os.File, error) {
+	return os.OpenFile(dir, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NONBLOCK, 0) //nolint:gosec // a checkout's directory the harness itself would read
 }
 
 // readHanded is the checkouts the run has handed, one name a line, in the

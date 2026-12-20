@@ -453,7 +453,7 @@ func within(root, path string) bool {
 // readDirBounded is dir's entries by name, at most [maxCopyFiles] read, and
 // whether it holds more, so no directory costs more than the bound to list.
 func readDirBounded(dir string) ([]os.DirEntry, bool, error) {
-	f, err := os.Open(dir) //nolint:gosec // a checkout's directory the harness itself would read
+	f, err := openDir(dir)
 	if err != nil {
 		return nil, false, err
 	}

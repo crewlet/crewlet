@@ -840,10 +840,11 @@ func TestACloneStillRunningIsNotClaimed(t *testing.T) {
 }
 
 // A .GIT THAT IS NEITHER A DIRECTORY NOR A FILE NAMES NO GIT DIRECTORY, and is
-// never opened: a FIFO's open would block every runner's firing until
+// never waited on: a FIFO's open would block every runner's firing until
 // something wrote to it, so the answer comes at once.
 //
-// Mutation: read any .git that is not a directory, and this blocks, red.
+// Mutation: open it waiting for a writer, and this blocks to the test
+// binary's -timeout, red.
 func TestAGitThatIsNeitherADirectoryNorAFileNamesNoGitDirectory(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -856,6 +857,89 @@ func TestAGitThatIsNeitherADirectoryNorAFileNamesNoGitDirectory(t *testing.T) {
 	if cloneFinished(root) {
 		t.Errorf("a checkout whose .git is a FIFO was a finished clone")
 	}
+}
+
+// A CHECKOUT'S FILE THAT IS NO REGULAR FILE IS NEVER WAITED ON: a FIFO at a
+// git directory's config, HEAD or commondir, at a SKILL.md, or where a skills
+// directory is looked for, answers at once as if absent or unreadable, and a
+// device is refused as a FIFO is, so no firing blocks on what the checkout's
+// writer put there. A hang is bounded by the test binary's -timeout.
+//
+// Mutations, each red: open without O_NONBLOCK (blocks); drop the
+// regular-file check (the device is read); open a directory waiting.
+func TestACheckoutsFileThatIsNoRegularFileIsNeverWaitedOn(t *testing.T) {
+	t.Parallel()
+	fifo := func(t *testing.T, path string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		if err := syscall.Mkfifo(path, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	clone := func(t *testing.T) string {
+		t.Helper()
+		gitDir := filepath.Join(t.TempDir(), ".git")
+		finishedGit(t, gitDir)
+		if err := os.WriteFile(filepath.Join(gitDir, "config"), []byte(origin("https://example.com/a.git")),
+			0o600); err != nil {
+			t.Fatal(err)
+		}
+		return gitDir
+	}
+	t.Run("config", func(t *testing.T) {
+		t.Parallel()
+		gitDir := clone(t)
+		fifo(t, filepath.Join(gitDir, "config"))
+		if url, ok := gitConfig(gitDir, "remote", "origin", "url"); ok {
+			t.Errorf("a FIFO config gave the origin %q", url)
+		}
+	})
+	t.Run("HEAD", func(t *testing.T) {
+		t.Parallel()
+		gitDir := clone(t)
+		fifo(t, filepath.Join(gitDir, "HEAD"))
+		if commit, branch := headOf(gitDir); commit != "" || branch != "" {
+			t.Errorf("a FIFO HEAD named %q on %q", commit, branch)
+		}
+	})
+	t.Run("commondir", func(t *testing.T) {
+		t.Parallel()
+		gitDir := clone(t)
+		fifo(t, filepath.Join(gitDir, "commondir"))
+		if dirs := gitDirs(gitDir); len(dirs) != 1 {
+			t.Errorf("a FIFO commondir named the directories %q", dirs)
+		}
+	})
+	t.Run("SKILL.md", func(t *testing.T) {
+		t.Parallel()
+		path := filepath.Join(t.TempDir(), "s", "SKILL.md")
+		fifo(t, path)
+		if name, ok := frontName(path); ok {
+			t.Errorf("a FIFO SKILL.md named the skill %q", name)
+		}
+	})
+	t.Run("skills directory", func(t *testing.T) {
+		t.Parallel()
+		dir := filepath.Join(t.TempDir(), "skills")
+		fifo(t, dir)
+		if _, _, err := readDirBounded(dir); err == nil {
+			t.Error("a FIFO was listed as a directory")
+		}
+		if _, err := readSubdirs(dir, maxWalkDirs); err == nil {
+			t.Error("a FIFO was walked as a directory")
+		}
+	})
+	t.Run("device", func(t *testing.T) {
+		t.Parallel()
+		if _, err := readBounded(os.DevNull, 1); !errors.Is(err, errNotRegular) {
+			t.Errorf("a device read gave %v, want %v", err, errNotRegular)
+		}
+	})
 }
 
 // A NAME HOLDING A CONTROL CHARACTER IS NO CHECKOUT: a directory named with a
