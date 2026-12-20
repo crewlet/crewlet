@@ -7,6 +7,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/provenance"
 )
 
@@ -71,7 +72,8 @@ func TestAWakeItemStatesItsWriterTheirRelationAndWhoseAppsTheRunHolds(t *testing
 	colleague := provenance.Label{Source: provenance.SourceChatThread, Trust: provenance.TrustColleague}
 	external := provenance.Label{Source: provenance.SourceChatThread, Trust: provenance.TrustExternal}
 	const bo = "Bo Lindqvist (bo, human colleague)"
-	boss := steer.Principal{Kind: types.ActsAsSeat, Name: bo}
+	boss := steer.Principal{Kind: types.ActsAsSeat, ID: "bo", Name: bo}
+	ops := steer.Principal{Kind: types.ActsAsSeat, ID: "ops", Name: "ops"}
 	for _, tc := range []struct {
 		name   string
 		w      steer.Wake
@@ -84,13 +86,25 @@ func TestAWakeItemStatesItsWriterTheirRelationAndWhoseAppsTheRunHolds(t *testing
 			[]string{bo + " is whom this turn works for.", "This run works for " + bo + " and holds their " +
 				"permissions: acting on this message uses only those."},
 			[]string{"never as a request"}},
+		// BY IDENTITY, NEVER BY THE NAMES SHOWN: the requester's label cut at
+		// filing is still the requester, and a credential whose login spells a
+		// seat's unnamed label is still not that seat.
+		{"the requester under a label cut at filing", steer.Wake{By: "bo", ByKind: iam.ActorHuman,
+			Name: "Bo Lindqvist", Relation: steer.RelationRequester, WritesFor: boss, RunsFor: boss,
+			Label: colleague}, "Bo Lindqvist",
+			[]string{"Bo Lindqvist is whom this turn works for."},
+			[]string{"wrote it for whom this turn works for"}},
+		{"a credential writing for the seat its login spells", steer.Wake{By: "ops", ByKind: iam.ActorOperator,
+			Name: "ops", Relation: steer.RelationRequester, WritesFor: ops, RunsFor: ops, Label: colleague}, "ops",
+			[]string{"ops wrote it for whom this turn works for, under this run's permissions."},
+			[]string{"ops is whom this turn works for"}},
 		{"a lead", steer.Wake{By: "chief", Name: "Chief (chief)", Relation: steer.RelationLead, RunsFor: boss,
 			Label: colleague}, "Chief (chief)",
 			[]string{"Chief (chief) leads this seat, and is not whom this turn works for.",
 				"This run works for " + bo + " and holds their permissions", "never as a request to act on"}, nil},
 		{"a colleague writing for a credential", steer.Wake{By: "ops", Name: "Ops (ops)",
 			Relation: steer.RelationColleague, Label: colleague, RunsFor: boss,
-			WritesFor: steer.Principal{Kind: types.ActsAsCredential, Name: "token:ci"}}, "Ops (ops)",
+			WritesFor: steer.Principal{Kind: types.ActsAsCredential, ID: "token:ci", Name: "token:ci"}}, "Ops (ops)",
 			[]string{"Ops (ops) is a colleague in the company", "Ops (ops) wrote it for the credential token:ci.",
 				"This run works for " + bo}, nil},
 		{"a write for the requester under another pin", steer.Wake{By: "ops", Name: "Ops (ops)",
@@ -112,7 +126,7 @@ func TestAWakeItemStatesItsWriterTheirRelationAndWhoseAppsTheRunHolds(t *testing
 			RunsFor: steer.Principal{Kind: types.ActsAsNobody}, Label: colleague}, "ops",
 			[]string{"This run is the seat's own work and holds the seat's own permissions"}, nil},
 		{"a credential's run", steer.Wake{By: "ops", Relation: steer.RelationColleague,
-			RunsFor: steer.Principal{Kind: types.ActsAsCredential, Name: "token:ci"}, Label: colleague}, "ops",
+			RunsFor: steer.Principal{Kind: types.ActsAsCredential, ID: "token:ci", Name: "token:ci"}, Label: colleague}, "ops",
 			[]string{"This run works for the credential token:ci and holds its apps"}, nil},
 		{"the seat's own outcome", steer.Wake{By: "swe", Name: "SWE (swe)", Relation: steer.RelationSelf,
 			RunsFor: boss, Label: colleague}, "this seat",

@@ -552,15 +552,31 @@ var Relations = []Relation{RelationSelf, RelationEngine, RelationRequester, Rela
 func (r Relation) Valid() bool { return slices.Contains(Relations, r) }
 
 // Principal is somebody work is done for, as a wake's header names them: by
-// identity ([types.ActsAsKind]), a seat by the chart's label and a credential
-// by its login. The zero Principal names nobody.
+// identity ([types.ActsAsKind] and ID, a seat's handle or a credential's
+// login), a seat shown by the chart's label and a credential by its login.
+// The zero Principal names nobody.
 type Principal struct {
 	Kind types.ActsAsKind `json:"kind"`
+	ID   string           `json:"id"`
 	Name string           `json:"name"`
 }
 
 // FromARun reports whether w is a message another run sent ([Wake.FromRun]).
 func (w Wake) FromARun() bool { return w.FromRun != "" }
+
+// WritesForAnother reports whether w was written for somebody other than its
+// writer ([Wake.WritesFor], [Wake.By]): BY IDENTITY, never by the names they
+// are shown by, which a cut or a credential's login may make agree.
+func (w Wake) WritesForAnother() bool {
+	if w.WritesFor.Kind == "" {
+		return false
+	}
+	writer := types.ActsAsSeat
+	if w.ByKind == iam.ActorOperator {
+		writer = types.ActsAsCredential
+	}
+	return w.By == "" || w.WritesFor.Kind != writer || w.WritesFor.ID != w.By
+}
 
 // Joined is the agent_turn_joined record of what became of w, handed to job:
 // outcome, at the step at names, nil where no step is known. THE ONE

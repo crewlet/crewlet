@@ -344,12 +344,12 @@ func runPrincipal(parties notify.Parties, run sandbox.PendingRun) steer.Principa
 
 // principalOf is as named as a wake's header names them: a seat by the
 // chart's label ([notify.Party.Label]), never a name a payload carried, and a
-// credential by its login.
+// credential by its login; each by its identity too ([steer.Principal.ID]).
 func principalOf(parties notify.Parties, as types.ActsAs) steer.Principal {
 	p := steer.Principal{Kind: as.Kind}
 	switch as.Kind {
 	case types.ActsAsSeat:
-		p.Name = as.Seat
+		p.ID, p.Name = as.Seat, as.Seat
 		if parties == nil {
 			break
 		}
@@ -357,7 +357,7 @@ func principalOf(parties notify.Parties, as types.ActsAs) steer.Principal {
 			p.Name = party.Label()
 		}
 	case types.ActsAsCredential:
-		p.Name = as.Login
+		p.ID, p.Name = as.Login, as.Login
 	}
 	return p
 }

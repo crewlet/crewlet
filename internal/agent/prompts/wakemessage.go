@@ -66,7 +66,7 @@ func WakeMessage(w steer.Wake, b provenance.Boundary, conversation string) strin
 // this work's state. A seat writing for the requester under this run's pin is
 // stamped the requester's, yet is not them, and is said to write for them.
 func wakeWho(w steer.Wake, b provenance.Boundary, writer string) string {
-	carried := w.WritesFor.Kind != "" && w.WritesFor.Name != cmp.Or(w.Name, w.By)
+	carried := w.WritesForAnother()
 	var said []string
 	switch w.Relation {
 	case steer.RelationSelf:

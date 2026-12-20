@@ -274,7 +274,7 @@ A message somebody writes about a seat's running executor run, and that is hande
 - **Their relation to the turn**, the first that holds:
   - `self`: the seat's own action, or its outcome, such as a failed check of its own push;
   - `engine`: a record the engine wrote as no actor, never a person's or a colleague's;
-  - `requester`: whom the turn works for, or a seat writing for them under this run's permissions, which the header says wrote it for them;
+  - `requester`: whom the turn works for, or a seat or credential writing for them under this run's permissions, which the header says wrote it for them, told apart from them by identity, never by the names shown;
   - `lead`: a seat the chart puts above this one, a person's or an agent's, never an administrator or a credential;
   - `colleague`: any other seat, person or credential of the company;
   - `outside`: an account no seat, person or credential of the company holds, decided by the account alone, whoever wrote the words it carries.
