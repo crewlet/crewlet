@@ -43,27 +43,26 @@ index($0, "\"attachment\":{\"type\":\"relevant_memories\"") { if (picks != "") p
   else st = "out"
   print ts " " st }`
 
-// claudeMemorySelected defines what reads a run's memory selector's traces off
-// its session's records (s): cmtrace; cmlook, which notes the run's own
-// ([Paths.claudeMemorySeen]) from the whole lines a record gained since its
-// last look (none where its file and size held), from its start where it shrank
-// or another file took its name, as a trim's rename does, and whole past
-// [countHeld]; cmmain, the watcher's look at the session's own
-// ([claudeMemoryWatch]); and cmselected, which stops the watcher, reads every
-// record whole, the time bounding it, and says whether the selector ran: a file
-// picked, or an index that held notes beside a topic file as the run began (cm)
-// left out at its end. So only a trim drops a trace, within a poll of its
-// writing. Needless where a setting turns memory off with such an index; it
-// misses topic files with no index, or an empty one.
+// claudeMemorySelected defines what reads a run's memory selector's traces off its
+// session's records (s): cmtrace; cmlook, which notes the run's own
+// ([Paths.claudeMemorySeen]) from the whole lines a record gained since its last look
+// (none where its file and size held), from its start where it shrank or another file
+// took its name, whole past [countHeld]; cmat, which reads the stream's init line once
+// it is whole (one snapshot), never again (a rewritten stream keeps the first), and makes
+// cm unknown where it names another directory than cm was judged in (cmdir, then that one,
+// so it judges once) but the launch's other place (cmalt); cmmain, the watcher's look
+// ([claudeMemoryWatch]); and cmselected, which stops the watcher, reads every record whole,
+// the time bounding it, and says if the selector ran: a file picked, or an index holding
+// notes beside a topic file as the run began (cm) left out at its end. Only a trim drops a
+// trace, within a poll. Needless with such an index and memory off; blind to an empty or no index.
 func claudeMemorySelected(paths Paths) string {
 	q := shellword.Quote
 	main := claudeSessionFile(paths)
 	seen := q(paths.claudeMemorySeen())
 	looks := q(paths.claudeMemoryLooks())
 	agents := q(paths.ClaudeConfigDir()+"/projects/"+claudeProjectDir) + `/"$s"/subagents`
-	ix := q(`"` + paths.claudeMemoryDir() + "/" + claudeMemoryIndex + `"`)
 	picks, instructions := q(`"attachment":{"type":"relevant_memories"`), q(`"attachment":{"type":"instructions"`)
-	return `cmtrace() { awk -v since="$1" -v picks="$2" -v ix=` + ix + ` '` + claudeMemoryTraces + `'; }
+	return `cmtrace() { awk -v since="$1" -v picks="$2" -v ix="\"$cmdir/` + claudeMemoryIndex + `\"" '` + claudeMemoryTraces + `'; }
 cmlook() { cmf=$1 cmo=$2; shift 2; crplain "$cmf" && cmi=$(LS_BLOCK_SIZE=1 ls -iln -- "$cmf" 2> /dev/null) || return 0
 read -r cmi _ _ _ _ cmz _ <<CMLS
 $cmi
@@ -79,9 +78,17 @@ tail -c +$((cmq + 1)) "$cmf" 2> /dev/null | head -c $((cmz - cmq)) > "$cmc"; cmn
 ` + countHeld("cmn") + ` && ` + countHeld("cml") + ` && cmr=$((cmn - cml)) &&
 head -c "$cmr" "$cmc" | grep -a -F "$@" | cmtrace "$ck" 1 >> ` + seen + ` && printf '%s %s %s\n' "$cmi" $((cmq + cmr)) "$cmz" > "$cmo"
 rm -f "$cmc"; }
-cmmain() { mkdir -p ` + looks + ` && cmlook ` + main + ` ` + looks + `/main -e ` + picks + ` -e ` + instructions + `; }
+cmat() { [ -z "${cmad-}" ] && [ -s ` + q(paths.Stream()) + ` ] || return 0
+cmb=$({ wc -c < ` + q(paths.Stream()) + `; } 2> /dev/null) && [ -n "$cmb" ] &&
+  cma=$(head -c $cmb ` + q(paths.Stream()) + ` 2> /dev/null | grep -a -m 1 -F -- ` + q(claudeInitLine) + `) &&
+  [ -z "$(head -c $cmb ` + q(paths.Stream()) + ` 2> /dev/null | tail -c 1)" ] || return 0
+cmad=1; cma=$(printf '%s\n' "$cma" | sed -n 's/.*"memory_paths":{[^}]*"auto":"\([^"\\]*\)".*/\1/p')
+case $cma in '~/'*) cma=$HOME/${cma#'~/'} ;; esac
+cma=${cma%/}; [ -n "$cma" ] && [ "$cma" != "$cmdir" ] || return 0; [ "$cma" = "$cmalt" ] || cm=; cmdir=$cma; }
+cmmain() { cmat; mkdir -p ` + looks + ` && cmlook ` + main + ` ` + looks + `/main -e ` + picks + ` -e ` + instructions + `; }
 cmwrote() { ls -i ` + main + ` 2> /dev/null; wc -c 2> /dev/null < ` + main + `; }
 cmselected() { [ -z "${cmw-}" ] || { kill "$cmw" 2> /dev/null; cmw=; }
+cmat
 { ! crplain ` + main + ` || grep -a -F -h -e ` + picks + ` -e ` + instructions + ` ` + main + `
 find ` + agents + ` -name '*.jsonl' -type f -exec grep -a -F -h -e ` + picks + ` {} +; } 2> /dev/null | cmtrace "$ck" 1 >> ` + seen + `
 ! grep -q '^pick$' ` + seen + ` || return 0
@@ -91,7 +98,9 @@ cms=$(grep -E '^[0-9][^ ]* (in|out)$' ` + seen + ` | sort | tail -n 1); cms=${cm
 }
 
 // claudeMemoryBefore is the part of a run's script that keeps, just before its
-// harness starts, what its selector mark starts from: as cp, the index's state
+// harness starts, what its selector mark starts from: as cmdir, the memory's
+// directory its launch named ([Paths.memoryAnnounced]), and as cmalt the place
+// it restored it to as well, whose files are the same notes; as cp, the index's state
 // the session's instructions records leave; as ck, the second the run's records
 // begin at, BY TIME, NEVER BY LINE, since a compaction trims the transcript to
 // the history from it on and renames that over it ([claudeLocalGCFloor]); as cw,
@@ -101,11 +110,13 @@ cms=$(grep -E '^[0-9][^ ]* (in|out)$' ` + seen + ` | sort | tail -n 1); cms=${cm
 func claudeMemoryBefore(paths Paths) string {
 	q := shellword.Quote
 	main := claudeSessionFile(paths)
-	return `cp=; ! crplain ` + main + ` || cp=$(grep -a -F '"attachment":{"type":"instructions"' ` + main + ` 2> /dev/null |
+	return `cmdir= cmalt=; [ ! -f ` + q(paths.memoryAnnounced()) + ` ] || { IFS= read -r cmdir; IFS= read -r cmalt; } < ` +
+		q(paths.memoryAnnounced()) + ` || :; [ -n "$cmdir" ] || cmdir=` + q(paths.claudeMemoryDir()) + `
+cp=; ! crplain ` + main + ` || cp=$(grep -a -F '"attachment":{"type":"instructions"' ` + main + ` 2> /dev/null |
   cmtrace '' '' | grep -v ' -$' | tail -n 1); cp=${cp##* }
 ck=$(date -u +%Y-%m-%dT%H:%M:%S); cw=$(cmwrote); : > ` + q(paths.claudeMemorySeen()) + `; rm -rf ` + q(paths.claudeMemoryLooks()) + `
-cm=; if at ` + floorArgs(claudeSelectorFloor) + `; then [ ! -s ` + q(paths.claudeMemoryDir()+"/"+claudeMemoryIndex) +
-		` ] || ! find ` + q(paths.claudeMemoryDir()) + ` -type f -name '*.md' ! -name ` + q(claudeMemoryIndex) +
+cm=; if at ` + floorArgs(claudeSelectorFloor) + `; then [ ! -s "$cmdir"/` + q(claudeMemoryIndex) +
+		` ] || ! find "$cmdir" -type f -name '*.md' ! -name ` + q(claudeMemoryIndex) +
 		` 2> /dev/null | grep -q . || cm=1; fi`
 }
 
