@@ -266,6 +266,23 @@ A picture cannot be fenced: there is no line around it the picture cannot also d
 
 Fencing reduces prompt injection; it does not remove it. The structural defences hold whatever a model does: every write a seat makes is still authorized as that seat, so a seat persuaded by a page can do no more than its grants allow.
 
+### A message about a running run's work
+
+A message somebody writes about a seat's running executor run, and that is handed to the run as a [wake item](code-sandbox.md#notes-to-a-running-run), carries its words in the fence above. Before the fence, the engine adds a header that it decides from identity, never by a model:
+
+- **Who wrote it.** A seat is named by its label on the chart, never by a name in the message, and a credential by its login. A writer outside the company is named by platform and account id. The display name they chose is quoted after, as what the account shows.
+- **Their relation to the turn**, the first that holds:
+  - `requester`: whom the turn works for;
+  - `lead`: a seat the chart puts above this one, a person's or an agent's, never an administrator or a credential;
+  - `colleague`: any other seat, person or credential of the company;
+  - `outside`: nobody the company holds, with words fenced `external`.
+
+  A write for the requester under permissions the run does not hold is stamped by who its writer is, and the header says so.
+- **Whom they wrote for**, where their write carried somebody.
+- **Whose permissions the run holds**: its requester's, a credential's apps, the seat's own, or none for a stranger's run.
+
+Anybody's message but the requester's is told as information about the work, never a request to act on.
+
 ### The thread a turn was woken in
 
 A chat thread reply is usually thin ("yes", "+1") and the thread is the context. So the engine reads the thread at turn start, instead of telling the agent to fetch it with chat tools (a round of the run spent on what the engine already knows), and renders it as ``## The thread so far``. Everything it needs is already on the node: the channel and the thread root are stamped on the trigger's own metadata by the chat parser, and each seat's authenticated client is held by its transport — so **the read is made as that agent**, on that bot's own token and its own channel membership. No new credential, and no new scope: [Slack](../integrations/slack.md) reads `conversations.replies` on the `*:history` scopes the app manifest already requests.

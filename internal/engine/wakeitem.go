@@ -63,7 +63,13 @@ type wakeSealBody struct {
 	Seen         string           `json:"seen"`
 	Text         string           `json:"text" untrusted:"fence"`
 	Cut          int              `json:"cut"`
-	Informs      bool             `json:"informs"`
+	Relation     steer.Relation   `json:"relation"`
+	OtherPin     bool             `json:"other_pin"`
+	Name         string           `json:"name" untrusted:"name"`
+	Platform     string           `json:"platform"`
+	Account      string           `json:"account"`
+	WritesFor    steer.Principal  `json:"writes_for"`
+	RunsFor      steer.Principal  `json:"runs_for"`
 	FromRun      string           `json:"from_run"`
 	FromSeat     string           `json:"from_seat"`
 	Message      string           `json:"message"`
@@ -94,7 +100,9 @@ func (s *runSteers) sealWake(turnID, job string, w steer.Wake) (_ sandbox.Sealed
 			TurnID: turnID, Job: job, ID: w.ID, Triggers: w.Triggers, Keys: w.Keys, By: w.By,
 			ByKind: string(w.ByKind), WorkingFor: w.WorkingFor, Conversation: w.Conversation,
 			Partition: w.Partition, Label: w.Label, OwesAnswer: w.OwesAnswer, At: w.At.UTC(),
-			Owes: w.Owes, Seen: w.Seen, Text: string(runes), Cut: w.Cut, Informs: w.Informs,
+			Owes: w.Owes, Seen: w.Seen, Text: string(runes), Cut: w.Cut, Relation: w.Relation,
+			OtherPin: w.OtherPin, Name: w.Name, Platform: w.Platform, Account: w.Account,
+			WritesFor: w.WritesFor, RunsFor: w.RunsFor,
 			FromRun: w.FromRun, FromSeat: w.FromSeat, Message: w.Message,
 		})
 		if marshalErr != nil {
@@ -152,7 +160,9 @@ func (s *runSteers) openWake(turnID, job string, sealed sandbox.SealedWake) (ste
 	return steer.Wake{ID: body.ID, Triggers: body.Triggers, Keys: body.Keys, By: body.By,
 		ByKind: iam.ActorKind(body.ByKind), WorkingFor: body.WorkingFor, Conversation: body.Conversation,
 		Partition: body.Partition, Label: body.Label, OwesAnswer: body.OwesAnswer, At: body.At,
-		Owes: body.Owes, Seen: body.Seen, Text: body.Text, Cut: body.Cut, Informs: body.Informs,
+		Owes: body.Owes, Seen: body.Seen, Text: body.Text, Cut: body.Cut,
+		Relation: body.Relation, OtherPin: body.OtherPin, Name: body.Name,
+		Platform: body.Platform, Account: body.Account, WritesFor: body.WritesFor, RunsFor: body.RunsFor,
 		FromRun: body.FromRun, FromSeat: body.FromSeat, Message: body.Message}, true
 }
 

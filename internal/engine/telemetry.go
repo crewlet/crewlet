@@ -989,13 +989,20 @@ func requesterOf(evs []*events.Event, interactions []types.InboundInteraction, s
 		}
 		break
 	}
+	speaker, _ := speakerOf(interactions, seat)
+	return speaker.Handle
+}
+
+// speakerOf is the first speaker of interactions besides seat, as the
+// registry resolved them: whom [requesterOf] names. False for none.
+func speakerOf(interactions []types.InboundInteraction, seat string) (types.CanonicalIdentity, bool) {
 	for _, in := range interactions {
 		if in.Sender.Handle != "" && in.Sender.Handle == seat {
 			continue
 		}
-		return in.Sender.Handle
+		return in.Sender, true
 	}
-	return ""
+	return types.CanonicalIdentity{}, false
 }
 
 // credentialRequesterOf is the credential acting as no seat whose write

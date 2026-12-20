@@ -286,26 +286,32 @@ func (r wakeRelations) place() prompts.WakePlace {
 }
 
 // relationsOf is o's relations to run on seat handle, wrote whether it is about
-// a record the run wrote ([wroteAbout]). The lead is the chart's answer
-// ([ChartAuthority.Leads]), as `steer_turn` decides it, for whom o writes as
-// ([wakeOrigin.as]) where that is a seat and o carries no login; a chart that
-// cannot tell, a writer that is nobody or a stranger, and a write for the run's
-// requester under another pin ([pinApart]) is no.
+// a record the run wrote ([wroteAbout]), the lead [Engine.writesAsLead]'s.
 func (e *Engine) relationsOf(ctx context.Context, handle string, run sandbox.PendingRun, o wakeOrigin,
 	wrote bool) wakeRelations {
 
-	rel := wakeRelations{
+	return wakeRelations{
 		conversation: run.ConversationKey != "" && o.conversation == run.ConversationKey,
 		item:         sameItem(run.WorkItem, o.item),
 		wrote:        wrote,
+		lead:         e.writesAsLead(ctx, handle, run, o),
 		room: o.room != "" && (run.ConversationKey == o.room ||
 			strings.HasPrefix(run.ConversationKey, o.room+":")),
 	}
-	if writes := o.as(handle); o.login == "" && writes.Kind == types.ActsAsSeat && !pinApart(run, o) {
-		leads, err := ChartAuthorityOf(e).Leads(ctx, writes.Seat, handle)
-		rel.lead = err == nil && leads
+}
+
+// writesAsLead reports whether o writes as a lead of seat handle for run: the
+// chart's answer ([ChartAuthority.Leads]), as `steer_turn` decides it, for
+// whom o writes as ([wakeOrigin.as]) where that is a seat and o carries no
+// login. A chart that cannot tell, a writer that is nobody or a stranger, and
+// a write for the run's requester under another pin ([pinApart]) is no.
+func (e *Engine) writesAsLead(ctx context.Context, handle string, run sandbox.PendingRun, o wakeOrigin) bool {
+	writes := o.as(handle)
+	if o.login != "" || writes.Kind != types.ActsAsSeat || pinApart(run, o) {
+		return false
 	}
-	return rel
+	leads, err := ChartAuthorityOf(e).Leads(ctx, writes.Seat, handle)
+	return err == nil && leads
 }
 
 // sameItem reports whether a and b name one work item, neither empty.
@@ -543,6 +549,7 @@ func (e *Engine) triageRun(ctx context.Context, handle string, run sandbox.Pendi
 		e.noteRouted(ctx, handle, run, id, routeLeftQueued, ruleNone, stayNoWords, nil)
 		return
 	}
+	w = e.stamped(w, run, o, func(as wakeOrigin) bool { return e.writesAsLead(ctx, handle, run, as) })
 	writes, person := o.as(handle), e.writesAsPerson(o, handle)
 	requester := isRequester(run, o)
 	v, known := memo.verdict(job, id)
@@ -565,7 +572,6 @@ func (e *Engine) triageRun(ctx context.Context, handle string, run sandbox.Pendi
 		here: rel.conversation, addresses: addressesSeat(ev, person), marked: marked}
 	switch gateOf(v, facts) {
 	case gateJoin:
-		w.Informs = !facts.requester
 		e.fileJoin(ctx, handle, run, w, memo)
 	case gateSteer:
 		read.addSteer(run, writes.Seat, w)

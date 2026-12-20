@@ -10,10 +10,12 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/inbox"
 	"github.com/crewlet/crewlet/internal/agent/steer"
+	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
@@ -122,9 +124,11 @@ const (
 
 // wakeOrigin is who one wake is from and what it is about, composed with the
 // functions dispatch composes a turn's requester with ([requesterOf],
-// [credentialRequesterOf], [workingForIn]) over the one wake.
+// [credentialRequesterOf], [workingForIn]) over the one wake; sender is the
+// speaker [requesterOf] reads, as the registry resolved them ([speakerOf]).
 type wakeOrigin struct {
 	requester, login string
+	sender           types.CanonicalIdentity
 	workingFor       *types.WorkingFor
 	conversation     string
 	item             *types.WorkItem
@@ -139,9 +143,11 @@ func (e *Engine) originOf(handle string, ev *events.Event) wakeOrigin {
 	interactions := e.interactionsOf(evs, handle)
 	login, _ := credentialRequesterOf(evs, evs, interactions, handle)
 	item, _ := workItemOfEvent(ev)
+	sender, _ := speakerOf(interactions, handle)
 	return wakeOrigin{
 		requester:    requesterIdentity(e.Company(), requesterOf(evs, interactions, handle)),
 		login:        login,
+		sender:       sender,
 		workingFor:   workingForIn(evs),
 		conversation: notify.ConversationIdentityOf(ev),
 		item:         item,
@@ -232,6 +238,82 @@ func somebody(as types.ActsAs) bool {
 // runComposes reports whether run works for somebody ([runAs]).
 func runComposes(run sandbox.PendingRun) bool { return somebody(runAs(run)) }
 
+// wakeRelation is o's relation to run ([steer.Relation]) by identity alone, the
+// first that holds: its requester ([isRequester]); a lead of the seat by the
+// chart, lead asked only then ([Engine.writesAsLead]); outside the company
+// ([wakeOrigin.outside]); else a colleague. A write for the requester under
+// another pin ([pinApart]) is its writer's as they are, whom it carried left
+// out. NEVER BY A NAME its payload carries: a writer is whom the registry
+// resolved them to.
+func wakeRelation(run sandbox.PendingRun, o wakeOrigin, label provenance.Label,
+	lead func(wakeOrigin) bool) steer.Relation {
+
+	if pinApart(run, o) {
+		o.workingFor = nil
+	}
+	switch {
+	case isRequester(run, o):
+		return steer.RelationRequester
+	case lead(o):
+		return steer.RelationLead
+	case o.outside(run.AgentHandle, label):
+		return steer.RelationOutside
+	}
+	return steer.RelationColleague
+}
+
+// outside reports whether o's writer holds no seat, person or credential of
+// the company: it writes as nobody, its speaker resolved to no handle or
+// login, and its words are fenced `external`, as an [provenance.Author.Outside]
+// writer's or nobody's on a vendor's surface are ([provenance.TrustFor]).
+func (o wakeOrigin) outside(seat string, label provenance.Label) bool {
+	return !somebody(o.as(seat)) && o.login == "" && o.sender.Handle == "" && o.sender.Login == "" &&
+		label.Trust == provenance.TrustExternal
+}
+
+// stamped is w as filed for run: its writer's relation to the run
+// ([wakeRelation]), whether it was written for the run's requester under
+// another pin ([pinApart]), and whom the run works for ([runPrincipal]).
+func (e *Engine) stamped(w steer.Wake, run sandbox.PendingRun, o wakeOrigin,
+	lead func(wakeOrigin) bool) steer.Wake {
+
+	w.Relation = wakeRelation(run, o, w.Label, lead)
+	w.OtherPin = pinApart(run, o)
+	w.RunsFor = runPrincipal(e.liveParties(), run)
+	return w
+}
+
+// runPrincipal is whom run works for as a wake's header names them
+// ([runAs]): one acting as nobody that a stranger's turn launched is the
+// stranger's ([sandbox.PendingRun.CeilingKind]), never the seat's own work.
+func runPrincipal(parties notify.Parties, run sandbox.PendingRun) steer.Principal {
+	as := runAs(run)
+	if as.Kind == types.ActsAsNobody && run.CeilingKind == authz.CeilingStranger {
+		as = types.ActsAs{Kind: types.ActsAsStranger}
+	}
+	return principalOf(parties, as)
+}
+
+// principalOf is as named as a wake's header names them: a seat by the
+// chart's label ([notify.Party.Label]), never a name a payload carried, and a
+// credential by its login.
+func principalOf(parties notify.Parties, as types.ActsAs) steer.Principal {
+	p := steer.Principal{Kind: as.Kind}
+	switch as.Kind {
+	case types.ActsAsSeat:
+		p.Name = as.Seat
+		if parties == nil {
+			break
+		}
+		if party, ok := parties.ByHandle(as.Seat); ok && party.Label() != "" {
+			p.Name = party.Label()
+		}
+	case types.ActsAsCredential:
+		p.Name = as.Login
+	}
+	return p
+}
+
 // wakeFor is ev as the run's record holds it ([steer.Wake]): its id and keys
 // ([deliveryKeys]), its writer as o names them, where it was written (its
 // thread's stamped key and its record's position, which the claim reads its
@@ -240,9 +322,10 @@ func runComposes(run sandbox.PendingRun) bool { return somebody(runAs(run)) }
 // ([turnAskFor]). False for a wake carrying none of its writer's words. By
 // names who wrote the words, with whom they carried beside it: provenance,
 // which decides nothing; every authority fact reads whom it writes as
-// ([wakeOrigin.as]).
+// ([wakeOrigin.as]). What it is to one run is [Engine.stamped]'s.
 func (e *Engine) wakeFor(handle string, ev *events.Event, o wakeOrigin) (steer.Wake, bool) {
-	ask := turnAskFor(e.notifyPrompts(), e.liveParties(), handle, []*events.Event{ev})
+	parties := e.liveParties()
+	ask := turnAskFor(e.notifyPrompts(), parties, handle, []*events.Event{ev})
 	label := ask.Label()
 	if label == nil {
 		return steer.Wake{}, false
@@ -251,8 +334,23 @@ func (e *Engine) wakeFor(handle string, ev *events.Event, o wakeOrigin) (steer.W
 	switch {
 	case o.login != "":
 		by, kind = o.login, iam.ActorOperator
+	case o.requester == "":
+		// NO SEAT OR CREDENTIAL WROTE IT, so no actor kind is its: an
+		// outside writer is no agent, and its relation says who it is.
+		kind = ""
 	case e.seatIsHuman(o.requester):
 		kind = iam.ActorHuman
+	}
+	name, platform, account := by, "", ""
+	switch {
+	case o.outside(handle, *label):
+		name, platform, account = o.sender.DisplayName, o.sender.Platform, o.sender.ExternalID
+	case o.login == "" && o.requester != "":
+		name = principalOf(parties, types.ActsAs{Kind: types.ActsAsSeat, Seat: o.requester}).Name
+	}
+	var writesFor steer.Principal
+	if o.workingFor != nil {
+		writesFor = principalOf(parties, types.ActingAs(handle, "", "", nil, o.workingFor))
 	}
 	owes := ""
 	if reply := ReplyFor([]*events.Event{ev}); reply.Awaited() {
@@ -264,7 +362,8 @@ func (e *Engine) wakeFor(handle string, ev *events.Event, o wakeOrigin) (steer.W
 	}
 	return steer.Wake{
 		ID: ev.ID.String(), Triggers: []string{ev.ID.String()}, Keys: deliveryKeys(ev),
-		By: by, ByKind: kind, WorkingFor: notify.WorkingForKey(o.workingFor),
+		By: by, ByKind: kind, WorkingFor: notify.WorkingForKey(o.workingFor), Name: name, Platform: platform,
+		Account: account, WritesFor: writesFor,
 		Conversation: o.conversation, Partition: notify.KeyOfAll([]*events.Event{ev}), Label: *label,
 		OwesAnswer: obliges(ev), At: ev.Timestamp, Owes: owes, Seen: notify.TriggerOf(ev), Text: ask.Text(),
 		Message: message,
@@ -646,6 +745,7 @@ func (e *Engine) routeWake(ctx context.Context, handle string, runs []sandbox.Pe
 			why = stayNoWords
 			continue
 		}
+		wake = e.stamped(wake, run, o, func(as wakeOrigin) bool { return e.writesAsLead(ctx, handle, run, as) })
 		err := e.runSteers.fileWake(ctx, run.TurnID, run.LaunchID, wake)
 		switch {
 		case err == nil:
