@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -88,5 +89,22 @@ func TestAKimiTaskItsOwnTimeLimitStoppedIsNamedInTheEndReport(t *testing.T) {
 	if want := []string{"sub-agent: research the flake", "shell: make soak"}; !slices.Equal(res.TimedOut, want) ||
 		res.TimedOutMore != 0 {
 		t.Errorf("the run names %q and %d more as timed out, want %q", res.TimedOut, res.TimedOutMore, want)
+	}
+}
+
+// EVERY CRON JOB PAST THE DECODER'S BOUND IS COUNTED: it keeps Kimi's own
+// cap of 50 a session, and an add past it is counted in the report's more,
+// never dropped, as a record Kimi did not write would otherwise be.
+//
+// Mutation: drop an add past the bound, or keep none past another bound: red.
+func TestAKimiRunCountsEveryCronJobPastItsBound(t *testing.T) {
+	stream := `{"type":"turn.ended","turn":{"turn_id":"t0","outcome":"completed"}}` + "\n" +
+		`{"type":"crewlet.end","asked":false,"code":0}` + "\n" + `{"type":"` + kimiUsageMark + `"}` + "\n"
+	for i := range 52 {
+		stream += fmt.Sprintf(`{"type":"cron.add","task":{"cron":"* * * * *","prompt":"job %d","recurring":true,"id":"j%d","createdAt":1},"time":1}`, i, i) + "\n"
+	}
+	res := Kimi{}.Parse([]byte(stream))
+	if len(res.Scheduled)+res.ScheduledMore != 52 || !slices.Contains(res.Scheduled, "* * * * * (recurring): job 0") {
+		t.Errorf("the run names the pending jobs %q and %d more, want all 52 counted from job 0", res.Scheduled, res.ScheduledMore)
 	}
 }

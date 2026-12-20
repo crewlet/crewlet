@@ -217,11 +217,13 @@ type kimiEvents struct {
 	// stopped itself.
 	backgroundShells
 	// scheduled is each cron job the run added and did not delete, in the
-	// order added ([kimiEvents.cron]); timedOut the first tasks Kimi's own
-	// time limit stopped, named, and timedOutMore how many more.
-	scheduled    []kimiCronJob
-	timedOut     []string
-	timedOutMore int
+	// order added ([kimiEvents.cron]), and scheduledMore how many more past
+	// [kimiMaxCronJobs]; timedOut the first tasks Kimi's own time limit
+	// stopped, named, and timedOutMore how many more.
+	scheduled     []kimiCronJob
+	scheduledMore int
+	timedOut      []string
+	timedOutMore  int
 
 	transcript transcriptLines
 	following  bool
@@ -483,6 +485,11 @@ func kimiTaskName(kind, description, command, id string) string {
 // kimiCronJob is a cron job a run added: its id, and how its report names it.
 type kimiCronJob struct{ id, name string }
 
+// kimiMaxCronJobs is the most cron jobs a run's decoder keeps: Kimi refuses a
+// session's 51st ("Cron job cap reached (max 50 per session)", 2.7.2's
+// bundle), so a record past it is one Kimi did not write, its adds counted.
+const kimiMaxCronJobs = 50
+
 // cron reads one of the run's own `cron.add` or `cron.delete` lines: a job is
 // pending from its add until a delete names it, which Kimi writes as the model
 // deletes it and as a job that fires once has fired. KAP lists no job, so the
@@ -505,7 +512,11 @@ func (d *kimiEvents) cron(line []byte) {
 		d.scheduled = slices.DeleteFunc(d.scheduled, func(j kimiCronJob) bool { return slices.Contains(c.IDs, j.id) })
 		return
 	}
-	if c.Task.ID == "" || len(d.scheduled) >= maxPendingCalls {
+	if c.Task.ID == "" {
+		return
+	}
+	if len(d.scheduled) >= kimiMaxCronJobs {
+		d.scheduledMore++
 		return
 	}
 	when := "once"
@@ -776,6 +787,7 @@ func (d *kimiEvents) Result() sandbox.Result {
 		jobs[i] = j.name
 	}
 	res.Scheduled, res.ScheduledMore = sandbox.BoundShells(jobs)
+	res.ScheduledMore += d.scheduledMore
 	res.TimedOut, res.TimedOutMore = sandbox.BoundShells(d.timedOut)
 	res.TimedOutMore += d.timedOutMore
 	return res
