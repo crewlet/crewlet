@@ -1129,11 +1129,12 @@ func TestACopilotTranscriptFilesTheNoteUnderItsHeading(t *testing.T) {
 
 // A run is started on Copilot's own posture: the brief on stdin, the engine's
 // servers added, never enabled over a person's `disabledMcpServers` (the guard
-// refuses that for the bridge), the session by `--session-id`, never `-p`,
+// refuses that for the bridge), the session by `--session-id`, never
+// `--trust-folder` (Copilot does not start with it in this launch) nor `-p`,
 // and Copilot Memory on, which prompt mode starts off, unless the launch found
 // it turned off.
 //
-// Mutation: add `--enable-mcp-server` or `-p`, or drop
+// Mutation: add `--enable-mcp-server`, `--trust-folder` or `-p`, or drop
 // `--enable-memory` or its condition: the case fails.
 func TestACopilotRunIsStartedOnItsPosture(t *testing.T) {
 	paths := Paths{Home: "/box"}
@@ -1158,7 +1159,7 @@ func TestACopilotRunIsStartedOnItsPosture(t *testing.T) {
 			invocation = l
 		}
 	}
-	for _, refused := range []string{" -p ", "--prompt", "--resume", "--experimental",
+	for _, refused := range []string{"--trust-folder", " -p ", "--prompt", "--resume", "--experimental",
 		"--enable-mcp-server"} {
 		if strings.Contains(invocation, refused) {
 			t.Errorf("the invocation holds %q: %s", refused, invocation)
