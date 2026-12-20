@@ -93,6 +93,14 @@ func TestEachHarnessReportsTheRequestsItsRunHasLeft(t *testing.T) {
 			write(t, b.f.daemonStart, "")
 			b.fire(t.Context(), ask, b.stop)
 		}},
+		{name: "grok, an empty log", want: new(10), fire: func(t *testing.T, ask stopAsk) {
+			b := newGrokBox(t)
+			logs := t.TempDir()
+			write(t, filepath.Join(logs, "daemon-1.log"), "")
+			b.f.limit, b.f.daemonLogs, b.f.daemonStart = 10, logs, filepath.Join(t.TempDir(), "daemon-start")
+			write(t, b.f.daemonStart, "")
+			b.fire(t.Context(), ask, b.stop)
+		}},
 		{name: "grok uncapped", fire: func(t *testing.T, ask stopAsk) {
 			b := newGrokBox(t)
 			b.fire(t.Context(), ask, b.stop)
@@ -133,6 +141,59 @@ func TestEachHarnessReportsTheRequestsItsRunHasLeft(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// THE HOOK COUNTS EVERY RECORDED GROK LOG'S STEPS AS THE ENGINE DOES: each
+// daemon log recorded under internal/sandbox/executor's testdata/grok counts
+// to the steps its steps.txt row states, the table the engine's cap count is
+// held to, so the two counts agree on every recording; every recording has
+// its row, and every row a recording read.
+//
+// Mutation: count usage lines or compactions, or leave a subagent's step out,
+// and a recording goes red.
+func TestTheHookCountsEveryRecordedGrokLogsStepsAsTheEngineDoes(t *testing.T) {
+	t.Parallel()
+	root := filepath.Join("..", "sandbox", "executor", "testdata", "grok")
+	table, err := os.ReadFile(filepath.Join(root, "steps.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps := map[string]int{}
+	for l := range strings.Lines(string(table)) {
+		name, n, _ := strings.Cut(strings.TrimSpace(l), " ")
+		if want, err := strconv.Atoi(n); err == nil && !strings.HasPrefix(name, "#") {
+			steps[name] = want
+		}
+	}
+	recorded, err := filepath.Glob(filepath.Join(root, "*", "*.daemon-log.txt"))
+	if err != nil || len(recorded) == 0 {
+		t.Fatalf("no recorded daemon log under %s (%v)", root, err)
+	}
+	seen := map[string]bool{}
+	for _, path := range recorded {
+		name := filepath.ToSlash(strings.TrimPrefix(path, root+string(filepath.Separator)))
+		seen[name] = true
+		want, ok := steps[name]
+		if !ok {
+			t.Errorf("%s has no row in steps.txt", name)
+			continue
+		}
+		log, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		logs, start := t.TempDir(), filepath.Join(t.TempDir(), "daemon-start")
+		write(t, filepath.Join(logs, "daemon-1.log"), string(log))
+		write(t, start, "")
+		if n, err := newGrokDaemonCount(start, logs).count(); n != want || err != nil {
+			t.Errorf("%s: the hook counted %d (%v), want its %d steps", name, n, err, want)
+		}
+	}
+	for name := range steps {
+		if !seen[name] {
+			t.Errorf("%s has a row in steps.txt that this test reads no recording for", name)
+		}
 	}
 }
 
