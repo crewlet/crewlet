@@ -154,8 +154,9 @@ type RepoConfigRoot struct {
 type RepoConfigTrust struct {
 	// Seat, RepoKey, Harness and Digest name the trust (its key); the
 	// store stamps Seat, Harness and Digest from the key it is filed under.
+	// A remote's RepoKey carries its host and path, as its owner named them.
 	Seat    uuid.UUID          `json:"seat"`
-	RepoKey string             `json:"repo_key"`
+	RepoKey string             `json:"repo_key" untrusted:"name"`
 	Harness repoconfig.Harness `json:"harness"`
 	Digest  string             `json:"digest"`
 
