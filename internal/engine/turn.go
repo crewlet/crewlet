@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/inbox"
 	"github.com/crewlet/crewlet/internal/agent/ledger/ledgerstore"
 	"github.com/crewlet/crewlet/internal/agent/phase"
+	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/coord"
@@ -1629,7 +1630,7 @@ func partitionKeyOf(evs []*events.Event) string { return notify.KeyOfAll(evs) }
 // surrounds them (a display name) is neutralised ([provenance.Rekey]); no
 // token keeps the wake's. A parked run's answer is no reader of the trigger
 // ([replyWords]). EVERY OTHER WAKE is rendered here under the turn's fence: a
-// colleague's words inside one ([fencedBriefer]), every other brief (a
+// colleague's words inside one ([fencedBriefer], [prompts.MeetBrief]), every other brief (a
 // schedule's task) neutralised whole, as the company's own instruction.
 func DescribeTrigger(evs []*events.Event, fence provenance.Boundary) string {
 	var parts []string
@@ -1643,6 +1644,11 @@ func DescribeTrigger(evs []*events.Event, fence provenance.Boundary) string {
 				parts = append(parts, b)
 				continue
 			}
+		}
+		// A MEET'S MESSAGE reads as a running turn's note of it does.
+		if msg, ok := events.DataAs[*types.MeetMessage](ev); ok && msg != nil {
+			parts = append(parts, prompts.MeetBrief(*msg, fence))
+			continue
 		}
 		if brief, ok := ev.Data.(fencedBriefer); ok {
 			if b := strings.TrimSpace(brief.FencedBrief(fence)); b != "" {
