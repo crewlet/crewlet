@@ -103,9 +103,9 @@ func (Kimi) Session(req sandbox.RunRequest) Session {
 	return Session{}
 }
 
-// Command is the run as ONE SCRIPT ([kimiScript]).
-func (Kimi) Command(req sandbox.RunRequest, session Session, paths Paths, configPath string) string {
-	return "sh -c " + shellword.Quote(kimiScript(req, session, paths, configPath, sandbox.JobStopGrace))
+// Script is the run as ONE SCRIPT ([kimiScript]).
+func (Kimi) Script(req sandbox.RunRequest, session Session, paths Paths, configPath string) string {
+	return kimiScript(req, session, paths, configPath, sandbox.JobStopGrace)
 }
 
 // kimiScript is a Kimi run's script, giving its driver stop to go once asked to
@@ -447,7 +447,7 @@ func kimiProfileName() (string, error) {
 // ([kimiProfile]), told of notes where it is wired to them; its MCP servers in
 // the home beside the home's own ([kimiMCPOver]), the home's own file held
 // first ([Paths.KimiHomeMCPConfig]); the driver; and the driver's settings,
-// whose path it returns for [Kimi.Command]; with a fresh session's copies of
+// whose path it returns for [Kimi.Script]; with a fresh session's copies of
 // the servers and settings beside them ([sandbox.RunRequest.FreshWiring]).
 // What an earlier run wrote there the clear removes first ([Kimi.artifacts]).
 func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, _ Session,

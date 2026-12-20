@@ -93,10 +93,10 @@ func (Grok) Session(req sandbox.RunRequest) Session {
 	return Session{ID: uuid.NewString()}
 }
 
-// Command is the run as ONE SCRIPT ([grokScript]), so the wrapper's
+// Script is the run as ONE SCRIPT ([grokScript]), so the wrapper's
 // redirections (the stream, the error file) reach each step.
-func (Grok) Command(req sandbox.RunRequest, session Session, paths Paths, _ string) string {
-	return "sh -c " + shellword.Quote(grokScript(req, session, paths, sandbox.JobStopGrace))
+func (Grok) Script(req sandbox.RunRequest, session Session, paths Paths, _ string) string {
+	return grokScript(req, session, paths, sandbox.JobStopGrace)
 }
 
 // grokDenied is every tool of Grok Build 2.0.15 a run removes by name, each one

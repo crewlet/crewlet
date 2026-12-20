@@ -45,10 +45,10 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 	savedRelease := map[string]string{OpenCodeName: openCodeCountReleases[0], AntigravityCLIName: agySupported()}
 	for _, h := range Registered() {
 		req := sandbox.RunRequest{Brief: "x", Model: "m", MCPServers: servers, Limits: sandbox.Limits{MaxTurns: 3}}
-		scripts[h.Name()+"'s fresh run"] = boxscripttest.InShell(h.Command(req, h.Session(req), p, ""))
+		scripts[h.Name()+"'s fresh run"] = h.Script(req, h.Session(req), p, "")
 		req.Resume = id
-		scripts[h.Name()+"'s continued run"] = boxscripttest.InShell(h.Command(req, Session{ID: id, Continues: true, Fresh: fresh,
-			Replaces: true}, p, ""))
+		scripts[h.Name()+"'s continued run"] = h.Script(req, Session{ID: id, Continues: true, Fresh: fresh,
+			Replaces: true}, p, "")
 		c, ok := h.(interface {
 			carrier
 			saver

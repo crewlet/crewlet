@@ -754,7 +754,7 @@ func TestAKimiSessionIsMintedAndContinuedByItsID(t *testing.T) {
 	if err != nil || handle.SessionID != kimiFixtureSession {
 		t.Fatalf("Start = %+v, %v; want the resume started on its session", handle, err)
 	}
-	if script, _ := box.ReadFile(t.Context(), PathsFor(box).Launch()); !strings.Contains(string(script), "set -- resume") {
+	if script, _ := box.ReadFile(t.Context(), PathsFor(box).HarnessScript()); !strings.Contains(string(script), "set -- resume") {
 		t.Fatal("a resume's script never starts the driver on the session it continues")
 	}
 }

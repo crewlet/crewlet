@@ -70,7 +70,7 @@ func TestARunIsStartedWithEachSearchedSessionItsRunnerCouldWrite(t *testing.T) {
 	}) {
 		t.Error("what the failed write of d left at its place was not removed")
 	}
-	script := lastBackground(t, b)
+	script := harnessScriptOf(t, b)
 	if !strings.Contains(script, "/searched/s-a") || !strings.Contains(script, "/searched/s-c") ||
 		strings.Contains(script, "/searched/s-b") {
 		t.Error("the run's script does not take in exactly the sessions written")

@@ -144,7 +144,7 @@ func TestAQwenRunIsItsHelperUnderTheEndProtocol(t *testing.T) {
 	req := qwenWired()
 	session := q.Session(req)
 	p := executor.Paths{Home: "/home/box"}
-	script := scriptOf(t, q.Command(req, session, p, ""))
+	script := q.Script(req, session, p, "")
 	for _, want := range []string{"trap endask USR1", "s='" + session.ID + "' k=no w= cf=\n",
 		`if [ "$k" = yes ]; then m=load; else m=new; fi`,
 		"node '" + p.QwenHelper() + "' run '" + p.QwenHelperConfig() + `' "$s" "$m" <&3 3<&- &`} {

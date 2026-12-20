@@ -111,10 +111,10 @@ func (Muse) Session(req sandbox.RunRequest) Session {
 	return Session{ID: uuid.NewString()}
 }
 
-// Command is the run as ONE SCRIPT ([museScript]), so the wrapper's
+// Script is the run as ONE SCRIPT ([museScript]), so the wrapper's
 // redirections (the stream, the error file) reach each step.
-func (Muse) Command(req sandbox.RunRequest, session Session, paths Paths, _ string) string {
-	return "sh -c " + shellword.Quote(museScript(req, session, paths, sandbox.JobStopGrace))
+func (Muse) Script(req sandbox.RunRequest, session Session, paths Paths, _ string) string {
+	return museScript(req, session, paths, sandbox.JobStopGrace)
 }
 
 // museScript is a Muse Code run's script, giving its harness stop to go once

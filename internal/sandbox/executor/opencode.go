@@ -169,7 +169,7 @@ const openCodeCallWait = 10 * time.Second
 const openCodeSessionCallWait = 30 * time.Second
 
 // openCodeLoginSync is how often a run given a login exports it over the box's
-// copy while it works ([OpenCode.Command]).
+// copy while it works ([OpenCode.Script]).
 //
 // THE INTERVAL IS THE LOSS WINDOW: a refreshed login lives only in OpenCode's
 // database until exported, and every production teardown of a run in flight
@@ -231,7 +231,7 @@ func (OpenCode) Resumes() bool { return true }
 // configuration loads — see [OpenCode].
 func (OpenCode) NoteInstruction() string { return OpenCodeSteerInstruction }
 
-// Command is the run: a short shell script ([openCodeScript]), since OpenCode
+// Script is the run: a short shell script ([openCodeScript]), since OpenCode
 // 2 is driven through a server of the run's own. `opencode run` alone either
 // attaches to the host's shared background service, holding the credentials of
 // whichever run started it, or (`--standalone`) sends the brief before the MCP
@@ -243,8 +243,8 @@ func (OpenCode) NoteInstruction() string { return OpenCodeSteerInstruction }
 // leftover steers cancelled ([openCodeLeftoverSteers]), the session exported
 // ([openCodeCapture]) and measured ([openCodeContext]), every call bounded
 // ([openCodeBounded]), an end on request honoured (end.go).
-func (OpenCode) Command(req sandbox.RunRequest, session Session, paths Paths, _ string) string {
-	return "sh -c " + shellword.Quote(openCodeScript(req, session, paths, openCodeRunTimes()))
+func (OpenCode) Script(req sandbox.RunRequest, session Session, paths Paths, _ string) string {
+	return openCodeScript(req, session, paths, openCodeRunTimes())
 }
 
 // openCodeRunTimes is the waits every run's script runs at ([openCodeTimes]).
@@ -495,7 +495,7 @@ func openCodeOlderCheck() string {
 		maj, mnr, pat, openCodeRelease())
 }
 
-// openCodeScript is the run's script for one session ([OpenCode.Command]).
+// openCodeScript is the run's script for one session ([OpenCode.Script]).
 // Every command but the run reads /dev/null, not the brief on stdin, and
 // writes only to a file, a command substitution or /dev/null: stdout is the
 // event stream.
@@ -823,7 +823,7 @@ func openCodeSessionGate(session Session, paths Paths, rewired bool) string {
 	export := q(staged + "/export.json")
 	// Every ask goes to a private server (`--standalone`): the run's has not
 	// started, and a bare command reaches the host's shared service
-	// ([OpenCode.Command]). These calls are not bounded: the job's end and the
+	// ([OpenCode.Script]). These calls are not bounded: the job's end and the
 	// turn's cap bound them from outside, OpenCode's WAL database never makes
 	// a reader wait on a writer, and a writer meeting a lock fails past
 	// OpenCode's busy_timeout (5 s on every release read), read as a session
@@ -1352,7 +1352,7 @@ func (o OpenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 	// ALLOW, STATED RATHER THAN INHERITED, in 2.0's ordered rule list:
 	// `opencode run` is headless, so a gate left at `ask` refuses the call and
 	// the run carries on without it. The box is the boundary, as for
-	// claude-code's bypassPermissions ([ClaudeCode.Command]), and a vendor
+	// claude-code's bypassPermissions ([ClaudeCode.Script]), and a vendor
 	// default moves between releases. The person's own top-level rules follow
 	// it, an ask as allow, so their deny still decides ([openCodePersonsRules]).
 	// `question` alone is denied: it asks a PERSON through a form a headless run
@@ -1398,7 +1398,7 @@ func (o OpenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 	// repository's switching it off refuses the run instead ([openCodePolicy]).
 	agent := map[string]any{"disabled": false}
 	// THE RUN'S TURN CAP, as the agent's `steps` (Claude Code's --max-turns,
-	// [ClaudeCode.Command]): the one bound on an executor's work, already
+	// [ClaudeCode.Script]): the one bound on an executor's work, already
 	// reconciled into Limits. Absent at zero, which is uncapped: OpenCode
 	// refuses a step count below one.
 	if req.Limits.MaxTurns > 0 {

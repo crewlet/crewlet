@@ -3,7 +3,7 @@ package executor
 // OpenCodeConfig is where an OpenCode run's own configuration is written
 // ([OpenCode.WriteConfig]), and read from by the run's script, which hands its
 // content to the run's server alone as OPENCODE_CONFIG_CONTENT
-// ([OpenCode.Command]).
+// ([OpenCode.Script]).
 //
 // BESIDE the run's other artefacts, never in the checkout: the checkout is the
 // repository's, and an opencode.json written there would replace the

@@ -25,8 +25,14 @@ import (
 // installed, as a launch leaves one.
 func realBox(t *testing.T) (*executor.Runner, sandbox.Sandbox) {
 	t.Helper()
+	return realBoxIn(t, t.TempDir())
+}
+
+// realBoxIn is [realBox] keeping its state, its home among it, in dir.
+func realBoxIn(t *testing.T, dir string) (*executor.Runner, sandbox.Sandbox) {
+	t.Helper()
 	local, err := sandbox.NewLocal(sandbox.LocalOptions{
-		Placement: sandbox.Direct, StateDir: t.TempDir(),
+		Placement: sandbox.Direct, StateDir: dir,
 	})
 	if err != nil {
 		t.Fatalf("NewLocal: %v", err)
@@ -57,9 +63,9 @@ func realBoxUnder(t *testing.T, sh boxShell) (*executor.Runner, sandbox.Sandbox)
 // run's end hold under every sh a box image may have ([boxShells]).
 //
 // It is a stand-in `sh` in the box's bin directory, first on the wrapper's
-// PATH, that execs the shell asked for on a `-c` script, so the pid the script
-// publishes for its end request is that shell's own; anything else goes to
-// this machine's sh.
+// PATH, that execs the shell asked for on a `-c` script or the harness's
+// script file, so the pid the script publishes for its end request is that
+// shell's own; anything else goes to this machine's sh.
 func runsUnder(t *testing.T, box sandbox.Sandbox, sh boxShell, prelude string) {
 	t.Helper()
 	argv := sh.argv
@@ -81,9 +87,14 @@ func runsUnder(t *testing.T, box sandbox.Sandbox, sh boxShell, prelude string) {
 	if err != nil {
 		t.Fatalf("no sh on this machine's PATH: %v", err)
 	}
+	// The harness's script, which the wrapper runs as a file
+	// ([executor.Paths.HarnessScript]), is sourced by the shell asked for.
+	script := shellword.Quote(executor.PathsFor(box).HarnessScript())
 	writeBoxStandIn(t, box, executor.PathsFor(box).BinDir()+"/sh", "#!/bin/sh\n"+
 		`if [ "$1" = -c ] && [ "$#" -eq 2 ]; then exec `+strings.Join(words, " ")+` -c `+
 		shellword.Quote(sh.prelude+prelude)+`"$2"; fi`+"\n"+
+		`if [ "$#" -eq 1 ] && [ "$1" = `+script+` ]; then exec `+strings.Join(words, " ")+` -c `+
+		shellword.Quote(sh.prelude+prelude)+`'. "$1"' _ "$1"; fi`+"\n"+
 		"exec "+shellword.Quote(plain)+` "$@"`+"\n")
 }
 
@@ -117,7 +128,7 @@ func TestClaudesCommandCarriesNoBriefAndNamesItsSettings(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			cmd := commandOf(claude(), sandbox.RunRequest{Brief: brief, Steer: tc.steer}, p, "")
+			cmd := scriptFor(claude(), sandbox.RunRequest{Brief: brief, Steer: tc.steer}, p, "")
 			// The brief's own words, not the script's own `rm -rf` of a quoted path.
 			for _, piece := range []string{"BRIEF-MARKER", "rm -rf / #", "fix it"} {
 				if strings.Contains(cmd, piece) {
@@ -126,7 +137,6 @@ func TestClaudesCommandCarriesNoBriefAndNamesItsSettings(t *testing.T) {
 			}
 			// Every run is one script that reads the harness's version first
 			// ([claudeRelease]), the harness on a line of its own.
-			cmd = scriptOf(t, cmd)
 			if !strings.Contains(cmd, "\nclaude -p --output-format stream-json --verbose ") {
 				t.Errorf("-p is not the bare print flag, with the prompt left to stdin:\n%s", cmd)
 			}
@@ -164,7 +174,7 @@ func TestClaudesBriefIsReadFromStdin(t *testing.T) {
 	if err != nil || string(written) != brief {
 		t.Fatalf("the brief's file holds %q (%v), want the brief whole", written, err)
 	}
-	if want := `< '\''` + p.Brief() + `'\''`; !strings.Contains(script, want) {
+	if want := "< " + shellword.Quote(p.Brief()); !strings.Contains(script, want) {
 		t.Errorf("the harness's stdin is not the brief's file (%s):\n%s", want, script)
 	}
 	// The version read before the harness and the pack after it take no stdin;
@@ -556,8 +566,8 @@ func TestARunWiredToNotesOnAClaudeCodeOlderThanItsFloorIsRefused(t *testing.T) {
 				if err := os.MkdirAll(p.WorkDir(), 0o700); err != nil { // as a launch leaves it
 					t.Fatal(err)
 				}
-				script := scriptOf(t, commandOf(claude(), sandbox.RunRequest{Brief: "x", System: "be careful",
-					Steer: steerWiring}, p, ""))
+				script := scriptFor(claude(), sandbox.RunRequest{Brief: "x", System: "be careful",
+					Steer: steerWiring}, p, "")
 				args, stderr, err := claudeScriptRun(t, sh, script, tc.version)
 				if said := strings.Contains(stderr, "older than 2.1.163"); said == tc.hooks {
 					t.Errorf("on %q the run's error stream said it is refused for its notes: %v, want %v\n%s",
@@ -1083,7 +1093,7 @@ func TestAReleaseThatTakesThePinIsHandedThePinnedCopy(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, v := range variants {
-			script := scriptOf(t, commandOf(claude(), v.req, p, ""))
+			script := scriptFor(claude(), v.req, p, "")
 			for _, tc := range []struct {
 				version string
 				pinned  bool

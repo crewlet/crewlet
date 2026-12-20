@@ -130,13 +130,14 @@ type Harness interface {
 	// ([sandbox.RunHandle.SessionID]).
 	Session(req sandbox.RunRequest) Session
 
-	// Command builds the headless invocation of a run that works in session.
-	// The brief and system text are final (the base appended the report
+	// Script is the shell script of the headless run that works in session,
+	// which Start writes to [Paths.HarnessScript] for the wrapper to run as a
+	// file. The brief and system text are final (the base appended the report
 	// instruction), except the notes instruction, which a harness that reads
 	// notes adds where a note can reach its run ([noteReader]). System text goes
 	// on the channel that adds to the harness's own system prompt, never into
 	// the prompt it runs.
-	Command(req sandbox.RunRequest, session Session, paths Paths, configPath string) string
+	Script(req sandbox.RunRequest, session Session, paths Paths, configPath string) string
 
 	// Output is where the harness's stdout lands and how its result is read
 	// back, declared so the shared wrapper and reads need not know which
@@ -659,10 +660,25 @@ func (r *Runner) ClearArtifacts(ctx context.Context, box sandbox.Sandbox) ([]san
 	for _, glob := range clearGlobs {
 		cmd += "; rm -rf " + work + "/" + glob
 	}
-	if _, err := box.Exec(ctx, cmd, sandbox.ExecOptions{}); err != nil {
+	if _, err := sourced(ctx, box, p, cmd); err != nil {
 		return nil, fmt.Errorf("executor: clearing the prior run's artefacts: %w", err)
 	}
 	return left, nil
+}
+
+// sourced runs script by the box's shell sourcing it from [Paths.ClearScript],
+// for [Paths.Launch]'s reason: a step of the clear names the home's paths so
+// many times that under a long home (3,800 bytes) it passes the one argument
+// Linux takes. What stands at that place goes first, the work directory open
+// by then ([Runner.ClearArtifacts]).
+func sourced(ctx context.Context, box sandbox.Sandbox, p Paths, script string) (sandbox.ExecResult, error) {
+	if _, err := box.Exec(ctx, clearLaunchFiles(p.WorkDir(), p.ClearScript()), sandbox.ExecOptions{}); err != nil {
+		return sandbox.ExecResult{}, fmt.Errorf("executor: clearing the place of the clear's script: %w", err)
+	}
+	if err := box.WriteFile(ctx, p.ClearScript(), []byte(script)); err != nil {
+		return sandbox.ExecResult{}, fmt.Errorf("executor: writing the clear's script: %w", err)
+	}
+	return box.Exec(ctx, ". "+shellword.Quote(p.ClearScript()), sandbox.ExecOptions{})
 }
 
 // clearGlobs is what the clear removes by a glob in the work directory, each
@@ -676,7 +692,7 @@ func (r *Runner) launchClears(p Paths) []string {
 	out := r.harness.Output(p)
 	files := []string{p.Done(), p.ExitCode(), p.MemoryBefore(), p.MemoryAfter(), p.Result(), p.Findings(), p.Brief(), p.FreshBrief(), p.RefusedBrief(), p.System(),
 		p.BaseResult(),
-		p.Launch(), p.SessionRecord(), p.SessionRecord() + ".next", p.HomeStaged(), p.SessionReport(), p.sessionReportStaging(), p.SessionCarried(),
+		p.Launch(), p.HarnessScript(), p.ClearScript(), p.SessionRecord(), p.SessionRecord() + ".next", p.HomeStaged(), p.SessionReport(), p.sessionReportStaging(), p.SessionCarried(),
 		p.MCPConfig(), p.MCPConfigFresh(),
 		p.BrowserRelay(), p.BrowserRelayContinued(), p.BrowserRelayFresh(), p.BrowserRelayLog(),
 		p.JobScript(), p.JobScript() + ".next", p.JobEnded(), p.JobEnded() + ".next",
@@ -922,7 +938,7 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 		hooks = paths.GitHooks()
 	}
 	out := r.harness.Output(paths)
-	inner := withBoxBin(r.harness.Command(req, session, paths, configPath), paths)
+	inner := withBoxBin("sh "+shellword.Quote(paths.HarnessScript()), paths)
 	script, err := wrapperScript(inner, out, r.harness.Pins(ctx, req, paths), paths, hooks, directHosts(req))
 	if err != nil {
 		return sandbox.RunHandle{}, err
@@ -956,8 +972,13 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	// is on PATH only after a profile a login shell sources. So PATH inside is
 	// the profile's, which is why the box's bin directory is prepended inside
 	// the script ([withBoxBin]): an export around it would be replaced. The
-	// script reaches it as a file it sources, never as its argument
-	// ([Paths.Launch]).
+	// wrapper reaches the shell as a file it sources, and the harness's script
+	// the wrapper as a file it runs, never either as an argument
+	// ([Paths.Launch], [Paths.HarnessScript]).
+	if err = box.WriteFile(ctx, paths.HarnessScript(),
+		[]byte(r.harness.Script(req, session, paths, configPath))); err != nil {
+		return sandbox.RunHandle{}, fmt.Errorf("executor: writing the harness's script: %w", err)
+	}
 	if err = box.WriteFile(ctx, paths.Launch(), []byte(script)); err != nil {
 		return sandbox.RunHandle{}, fmt.Errorf("executor: writing the run's script: %w", err)
 	}

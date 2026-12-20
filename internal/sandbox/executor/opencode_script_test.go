@@ -210,7 +210,7 @@ type scriptOpts struct {
 	req   sandbox.RunRequest
 	login string
 	env   []string
-	// times, where set, replaces Command's waits ([executor.OpenCodeCommandTimed]).
+	// times, where set, replaces Command's waits ([executor.OpenCodeScriptTimed]).
 	times *executor.OpenCodeTimes
 	// shell is the sh the script runs under; zero is the sh on PATH, as Command names.
 	shell boxShell
@@ -405,7 +405,7 @@ func startScript(t *testing.T, o scriptOpts) *scriptJob {
 		}
 		env = []string{"FAKE_VALUES=" + paths.OpenCodeValues()}
 	}
-	command := executor.OpenCode{}.Command(o.req, session, paths, "")
+	command := executor.OpenCode{}.Script(o.req, session, paths, "")
 	if o.times != nil || o.clocked {
 		var times executor.OpenCodeTimes
 		if o.times != nil {
@@ -415,9 +415,9 @@ func startScript(t *testing.T, o scriptOpts) *scriptJob {
 			writeClock(t, dir, clockStart)
 			times.Clock = caseClock
 		}
-		command = executor.OpenCodeCommandTimed(o.req, session, paths, times)
+		command = executor.OpenCodeScriptTimed(o.req, session, paths, times)
 	}
-	script := o.shell.prelude + scriptOf(t, command)
+	script := o.shell.prelude + command
 	argv := o.shell.argv
 	if len(argv) == 0 {
 		argv = []string{"sh"}

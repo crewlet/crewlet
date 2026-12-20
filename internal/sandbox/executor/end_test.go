@@ -49,16 +49,16 @@ func harnessWorking(t *testing.T, box sandbox.Sandbox) {
 }
 
 // timedClaude is Claude Code with its harness given stop to go once its run is
-// asked to end ([executor.ClaudeCodeCommandTimed]), for a case about a harness
+// asked to end ([executor.ClaudeCodeScriptTimed]), for a case about a harness
 // that outlives its grace.
 type timedClaude struct {
 	executor.ClaudeCode
 	stop time.Duration
 }
 
-func (c timedClaude) Command(req sandbox.RunRequest, session executor.Session, paths executor.Paths,
+func (c timedClaude) Script(req sandbox.RunRequest, session executor.Session, paths executor.Paths,
 	configPath string) string {
-	return executor.ClaudeCodeCommandTimed(req, session, paths, configPath, c.stop)
+	return executor.ClaudeCodeScriptTimed(req, session, paths, configPath, c.stop)
 }
 
 // boxFileAppears waits for path in a real box to exist, failing the case after
@@ -380,7 +380,7 @@ func TestTheScriptPublishesItsPIDOnlyOnceItsTrapIsSet(t *testing.T) {
 	t.Parallel()
 	p := executor.Paths{Home: "/box"}
 	for _, harness := range []executor.Harness{executor.ClaudeCode{}, executor.OpenCode{}} {
-		script := scriptOf(t, commandOf(harness, sandbox.RunRequest{Brief: "x"}, p, ""))
+		script := scriptFor(harness, sandbox.RunRequest{Brief: "x"}, p, "")
 		trap := strings.Index(script, "trap endask USR1\n")
 		published := strings.Index(script, `printf '1 %s\n' "$$" > '`+p.JobScript()+`.next'`)
 		first := strings.Index(script, harness.Name())

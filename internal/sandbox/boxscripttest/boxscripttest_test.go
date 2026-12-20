@@ -27,9 +27,6 @@ func TestANumberIsHeldOnlyWhereItsDigitsAreTested(t *testing.T) {
 			t.Errorf("%s: unheld %q, want held %v", tc.script, got, tc.held)
 		}
 	}
-	if got := InShell(`sh -c 'echo '\''a'\'''`); got != `echo 'a'` {
-		t.Errorf("InShell = %q", got)
-	}
 	if got := Unheld(`[ "$x" -gt 1 ]`); !slices.ContainsFunc(got, func(s string) bool { return len(s) > 0 }) {
 		t.Error("an unset variable compared is held")
 	}

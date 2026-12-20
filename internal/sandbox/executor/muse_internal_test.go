@@ -367,19 +367,19 @@ func TestAMuseRunIsStartedOnItsPosture(t *testing.T) {
 	req := sandbox.RunRequest{Model: "muse-1", Effort: "high", Limits: sandbox.Limits{MaxTurns: 7}, System: "SEAT-TEXT",
 		MCPServers: map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP, URL: "http://e/mcp",
 			Headers: map[string]string{"Authorization": "Bearer sekret-token"}}}}
-	cmd := (Muse{}).Command(req, Session{ID: "0b5e0000-0000-4000-8000-0000000000a1"}, p, p.MuseSettings())
+	cmd := (Muse{}).Script(req, Session{ID: "0b5e0000-0000-4000-8000-0000000000a1"}, p, p.MuseSettings())
 	for _, want := range []string{"muse exec --json --yolo", `--session-id "$s"`, "--disable-reminders",
 		"--disable-request-user-input", "--allow-workspace-switch",
-		"--model '\\''muse-1'\\''", "--reasoning-effort '\\''high'\\''", "--max-model-steps 7",
+		"--model 'muse-1'", "--reasoning-effort 'high'", "--max-model-steps 7",
 		museLayer + ` --prompt-file "$p"`, "at 1 4 25"} {
 		if !strings.Contains(cmd, want) {
-			t.Errorf("the command lacks %q:\n%s", want, cmd)
+			t.Errorf("the script lacks %q:\n%s", want, cmd)
 		}
 	}
 	if strings.Contains(cmd, "sekret-token") || strings.Contains(cmd, "SEAT-TEXT") {
-		t.Errorf("the command line carries the bridge's header or the standing instructions:\n%s", cmd)
+		t.Errorf("the script carries the bridge's header or the standing instructions:\n%s", cmd)
 	}
-	if strings.Contains((Muse{}).Command(sandbox.RunRequest{}, Session{ID: "x"}, p, ""), "--max-model-steps") {
+	if strings.Contains((Muse{}).Script(sandbox.RunRequest{}, Session{ID: "x"}, p, ""), "--max-model-steps") {
 		t.Error("a run with no cap is capped")
 	}
 }

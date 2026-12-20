@@ -114,10 +114,10 @@ func (Copilot) Session(req sandbox.RunRequest) Session {
 	return Session{ID: uuid.NewString()}
 }
 
-// Command is the run as ONE SCRIPT ([copilotScript]), so the wrapper's
+// Script is the run as ONE SCRIPT ([copilotScript]), so the wrapper's
 // redirections (the brief on stdin, the stream, the error file) reach each step.
-func (Copilot) Command(req sandbox.RunRequest, session Session, paths Paths, configPath string) string {
-	return "sh -c " + shellword.Quote(copilotScript(req, session, paths, configPath, sandbox.JobStopGrace))
+func (Copilot) Script(req sandbox.RunRequest, session Session, paths Paths, configPath string) string {
+	return copilotScript(req, session, paths, configPath, sandbox.JobStopGrace)
 }
 
 // copilotWorkflowTools is Copilot's own multi-agent workflows, which start many
