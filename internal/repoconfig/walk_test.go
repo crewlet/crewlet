@@ -164,8 +164,9 @@ func TestARealCheckoutsLinksAreNeverFollowed(t *testing.T) {
 // reads as inside, and a chain that leaves the roots through a link outside
 // them, are refused; a chain that stays inside is digested link by link; a
 // chain past the kernel's 40 links, which loads nothing, is refused with it.
+// A link ending at the checkout's top is refused too.
 // Mutations, red: resolve the target lexically; judge only where it ends;
-// bound the chain at 39 or 41; read on past a file.
+// bound the chain at 39 or 41; read on past a file; accept an empty end.
 func TestALinkIsJudgedWhereTheKernelResolvesIt(t *testing.T) {
 	t.Parallel()
 	link := func(target string) *fstest.MapFile {
@@ -199,8 +200,11 @@ func TestALinkIsJudgedWhereTheKernelResolvesIt(t *testing.T) {
 		"a link to a missing file inside the roots": {fstest.MapFS{".agents/a": link("gone/../../.agent/f")}, nil},
 		"a link through a missing file out of them": {fstest.MapFS{".agents/a": link("gone/../../src/f")}, repoconfig.ErrUntrustable},
 		"a link through a file":                     {fstest.MapFS{".agents/a": link("f/../../src"), ".agents/f": file}, repoconfig.ErrUntrustable},
-		"a chain of 40 links":                       {chain(40), nil},
-		"a chain of 41 links":                       {chain(41), repoconfig.ErrUntrustable},
+		// agy would read <checkout>/hooks.json and the checkout's skills, none of it digested.
+		"a root that names the checkout":  {fstest.MapFS{".agents": link(".")}, repoconfig.ErrUntrustable},
+		"a link up to the checkout's top": {fstest.MapFS{".agents/skills": link("..")}, repoconfig.ErrUntrustable},
+		"a chain of 40 links":             {chain(40), nil},
+		"a chain of 41 links":             {chain(41), repoconfig.ErrUntrustable},
 	} {
 		files, err := repoconfig.Walk(tc.fsys, repoconfig.AntigravityCLI)
 		if !errors.Is(err, tc.want) || err != nil && tc.want == nil {

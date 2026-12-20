@@ -124,7 +124,8 @@ const maxLinkHops = 40
 // resolve follows the link at p to target as the kernel does: a component at
 // a time, a `..` taken after the link before it, never lexically, since
 // `d/../x` past a link d lies beside d's target, not beside d. Every step must
-// lie under the roots; the checkout's top is passed through between roots.
+// lie under the roots; the checkout's top is passed through between roots,
+// never ended at, since the harness would then read the checkout as a root.
 // Past a missing component or a file the kernel finds nothing, and the rest is
 // judged as written: what appears there later lies under a root, changing the
 // digest.
@@ -183,6 +184,9 @@ func (w *walker) resolve(p, target string) error {
 		case !info.IsDir():
 			found = false
 		}
+	}
+	if len(at) == 0 {
+		return refuse("names the checkout itself")
 	}
 	return nil
 }
