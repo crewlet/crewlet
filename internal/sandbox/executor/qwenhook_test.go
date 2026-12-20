@@ -221,3 +221,49 @@ func TestAPersonsQwenNoteAHookKeepsLeavesTheAnswerAsItWas(t *testing.T) {
 		})
 	}
 }
+
+// A QWEN RUN WHOSE TURN A KEPT NOTE CUT IS NO SUCCESS UNLESS A TURN CARRIED ON:
+// a person's note drained into the brief's turn, which the hook keeping it
+// ends there, stops the brief's work part-way, as in a person's own session.
+// The run fails saying so where no reply of the main agent's followed, its
+// brief leaving nothing running to ask the engine of, and succeeds where the
+// engine's note's turn did; its report names the cut either way, and a note
+// taken at rest, a turn of its own, cuts nothing.
+//
+// Mutations: read no cut, or let no later reply carry the work on: red.
+func TestAQwenRunWhoseTurnAKeptNoteCutIsNoSuccessUnlessATurnCarriedOn(t *testing.T) {
+	t.Parallel()
+	const text = "## A note from eve, sent while this turn was running\nuse staging"
+	const cut = ", and Qwen Code ended the turn the note came into, before its agent finished"
+	agent := []map[string]any{{"tasks": []any{qwenTask("agent", "c1", "running")}}}
+	end := `{"do":"end","why":"the engine ended it"}`
+	for _, c := range []struct {
+		name       string
+		background map[string]any
+		words      []string
+		success    bool
+	}{
+		{"nothing after", map[string]any{"blockDrain": true, "asks": []map[string]any{{"tasks": []any{}}}}, nil, false},
+		{"the engine's note after", map[string]any{"launched": []string{"c1"}, "blockDrain": true, "asks": agent},
+			[]string{`{"do":"say","say":"HOLD-NOTE-1","said":1}`, "@1 " + end}, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			res, code, _ := qwenKeptRun(t, qwenNote{Seq: 1, ID: "n-1", Inbox: "qwen_1", Message: text}, c.background,
+				[]string{"QWEN_FAKE_AWAIT_NOTES=1"}, c.words...)
+			if code != 0 || res.Success != c.success || len(res.NotesKept) != 1 || !strings.HasSuffix(res.NotesKept[0], cut) {
+				t.Errorf("exit %d, success %v (%s), the run names %q kept; want success %v and the cut named",
+					code, res.Success, res.Error, res.NotesKept, c.success)
+			}
+			if !c.success && !strings.Contains(res.Error, "no turn of the agent's carried on the work it stopped: the hook ") {
+				t.Errorf("the run's error is %q, want the cut named", res.Error)
+			}
+		})
+	}
+	res, _, _ := qwenKeptRun(t, qwenNote{Seq: 1, ID: "n-1", Inbox: "qwen_1", Message: text, AtRest: true},
+		map[string]any{"launched": []string{"c1"}, "noDrain": true, "blockPrompt": text, "asks": agent}, nil,
+		`{"do":"hold"}`, `working {"do":"hold"}`, end)
+	if !res.Success || len(res.NotesKept) != 1 || strings.HasSuffix(res.NotesKept[0], cut) {
+		t.Errorf("success %v (%s), the run names %q kept; want a note taken at rest to cut nothing", res.Success, res.Error, res.NotesKept)
+	}
+}

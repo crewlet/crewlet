@@ -89,8 +89,11 @@ type qwenLineWire struct {
 	Shells json.RawMessage `json:"shells"`
 	// Jobs is the scheduled jobs still pending ([qwenScheduledEvent]).
 	Jobs json.RawMessage `json:"jobs"`
-	// By is the hook that kept a person's note ([qwenKeptEvent]).
-	By json.RawMessage `json:"by"`
+	// By is the hook that kept a person's note ([qwenKeptEvent]), and Cut
+	// whether the note was drained into a turn under way, which the block
+	// ended there.
+	By  json.RawMessage `json:"by"`
+	Cut json.RawMessage `json:"cut"`
 	// Folded, Dropped and Unsure are a crossing's jobs ([qwenCrossedEvent]).
 	Folded  json.RawMessage `json:"folded"`
 	Dropped json.RawMessage `json:"dropped"`
@@ -231,6 +234,10 @@ type qwenEvents struct {
 	// answer nor transcript, has passed.
 	noted  *qwenNoted
 	notice bool
+	// cut is the newest hook to keep a note drained into a turn, which the
+	// block ended there before its agent finished, while no reply of the main
+	// agent's has followed to carry the work on: the run is no success.
+	cut string
 
 	session  string
 	window   int64
@@ -326,9 +333,12 @@ func (d *qwenEvents) Line(line []byte) {
 			d.dropped, d.noted = d.noted.dropped, nil
 		}
 		d.notice = true
-		if by := looseString(ev.By); by != "" {
-			d.kept = append(d.kept, by)
+		by := firstNonBlank(looseString(ev.By), "a hook Qwen Code did not name")
+		if string(ev.Cut) == "true" {
+			by += ", and Qwen Code ended the turn the note came into, before its agent finished"
+			d.cut = by
 		}
+		d.kept = append(d.kept, by)
 	case qwenLimitEvent:
 		if !d.following {
 			d.limit = bytes.Clone(line)
@@ -369,7 +379,7 @@ func (d *qwenEvents) update(raw json.RawMessage) {
 	}
 	if chunk && wireObject(meta.Usage) {
 		d.mainReplied()
-		d.noted = nil
+		d.noted, d.cut = nil, ""
 	}
 	if chunk && wireObject(meta.BackgroundTask) && looseString(meta.Source) != qwenReplied {
 		// QWEN CODE'S OWN WORDS about a background task, no reply of the model's.
@@ -653,7 +663,7 @@ func (d *qwenEvents) Result() sandbox.Result {
 		text = withNote(strings.TrimSpace(kept), fmt.Sprintf("(%s more of the answer not kept: past the %s "+
 			"a run's answer is read to)", humanSize(int64(d.dropped+held)), humanSize(sandbox.MaxFileBytes)))
 	}
-	success := d.endSaid && d.stop == qwenEndTurn
+	success := d.endSaid && d.stop == qwenEndTurn && d.cut == ""
 	if !success && d.briefed != qwenEndTurn {
 		// A FAILED RUN'S WORDS ARE ITS ERROR'S, but where its brief was answered
 		// before a later turn failed.
@@ -676,6 +686,9 @@ func (d *qwenEvents) Result() sandbox.Result {
 	switch {
 	case !d.endSaid:
 		res.Error = "the harness stopped before it reported how its run ended: its stream has no end line"
+	case d.stop == qwenEndTurn:
+		res.Error = "a UserPromptSubmit hook of the person's own kept a person's note from the model, and no turn of " +
+			"the agent's carried on the work it stopped: " + d.cut
 	default:
 		res.Error = firstNonBlank(d.errText, qwenStopSaid(d.stop))
 		res.StoppedAtCap = d.stop == qwenMaxTurns

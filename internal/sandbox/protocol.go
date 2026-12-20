@@ -520,8 +520,10 @@ type Result struct {
 	// NotesKept names, by the hook and what it said, each person's note its
 	// harness's own hook kept from the agent: the note was not delivered, and
 	// the run went on, as the hook is the person's own. Bounded and set as
-	// [Scheduled]; the run's report says them ([harnessLeftText]). No mark: the
-	// run's own work is whole.
+	// [Scheduled]; the run's report says them ([harnessLeftText]). No mark: a
+	// block that cut the agent's work short says so in its entry, and fails
+	// the run where no later turn carried that work on (Qwen Code's drained
+	// note, internal/sandbox/executor's qwenEvents).
 	NotesKept     []string
 	NotesKeptMore int
 

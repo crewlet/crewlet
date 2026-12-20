@@ -469,8 +469,10 @@ class Host {
     }
     const by = `the hook ${hook} (${says})`
     if (mine?.person) mine.kept = true
-    this.inbox.kept()
-    this.out({ type: "crewlet_qwen_kept", by })
+    // CUT where the notes were drained into a turn under way, which the block
+    // ends there (measured on 0.28.4).
+    const cut = this.inbox.kept().some((note) => !note.plain)
+    this.out({ type: "crewlet_qwen_kept", by, ...(cut ? { cut: true } : {}) })
     process.stderr.write(`crewlet: a UserPromptSubmit hook kept a person's note from the model, so it was not delivered: ${by}\n`)
   }
 
@@ -1331,8 +1333,9 @@ class Inbox {
     return note.message
   }
 
-  // kept drops the notes handed last, which a hook kept from the model: Qwen
-  // Code records such a prompt all the same (measured on 0.28.4), so a later
+  // kept drops, and returns, the notes handed last, which a hook kept from
+  // the model: Qwen Code records such a prompt all the same (measured on
+  // 0.28.4), so a later
   // reply must not confirm it, here or off the record after the run, which
   // skips each inbox id written to the box's record of the run's start
   // (qwenconfirm.go, qwenRunFrom).
@@ -1342,12 +1345,13 @@ class Inbox {
     this.handed = this.handed.filter((note) => !notes.includes(note))
     this.matched = this.matched.filter((note) => !notes.includes(note))
     const ids = notes.map((note) => note.inbox).filter((id) => typeof id === "string" && /^[^\s]+$/.test(id))
-    if (this.keptFile === "" || ids.length === 0) return
+    if (this.keptFile === "" || ids.length === 0) return notes
     try {
       fs.appendFileSync(this.keptFile, ids.map((id) => "kept " + id + "\n").join(""))
     } catch (err) {
       process.stderr.write(`crewlet: the run's record of a note a hook kept could not be written: ${err.message}\n`)
     }
+    return notes
   }
 
   // stop ends the polling and confirms what the chat file shows. A match no
