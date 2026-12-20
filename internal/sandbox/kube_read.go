@@ -200,11 +200,10 @@ func (b *kubeBox) open(ctx context.Context, p, script string, span kubeSpan) (Fi
 		return FileIdentity{Absent: true}, nil, nil
 	case kubeNotRegular:
 		_ = s.Close()
-		kind, ok := kubeKinds[value]
-		if !ok {
-			kind = "something other than a file"
-		}
-		return FileIdentity{}, nil, &NotRegularFileError{Path: p, Kind: kind}
+		return FileIdentity{}, nil, &NotRegularFileError{Path: p, Kind: kubeKindNamed(value)}
+	case kubeNotDirOnWay:
+		_ = s.Close()
+		return FileIdentity{}, nil, notDirSaid(value, false)
 	case kubeOutside, kubeLoops:
 		_ = s.Close()
 		return FileIdentity{}, nil, b.wayRefused(p, word)
@@ -328,6 +327,13 @@ func (r *kubeRead) Close() error { return r.stream.Close() }
 // Identity implements [IdentityOf].
 func (r *kubeRead) Identity() FileIdentity { return r.opened }
 
+// kubeWayLost is whether a stat by path said its path no longer reaches a
+// file: absent, or a way refused ([kubeWay]).
+func kubeWayLost(said string) bool {
+	word, _, _ := strings.Cut(said, " ")
+	return word == kubeAbsent || word == kubeOutside || word == kubeLoops || word == kubeNotDirOnWay
+}
+
 // Change implements [ChangeOf]: a stat of the path, compared with the open
 // as a local box compares its descriptor now, where the path still names the
 // file; else what the read's own descriptor said once read, the only word
@@ -351,8 +357,7 @@ func (r *kubeRead) Change() (FileChange, error) {
 	case res.ExitCode != 0:
 		return "", fmt.Errorf("sandbox: kubernetes box %s could not stat %s again (exit %d): %s", r.box.id, r.path,
 			res.ExitCode, strings.TrimSpace(res.Stderr))
-	case strings.TrimSpace(res.Stdout) == kubeAbsent, strings.TrimSpace(res.Stdout) == kubeOutside,
-		strings.TrimSpace(res.Stdout) == kubeLoops:
+	case kubeWayLost(strings.TrimSpace(res.Stdout)):
 		return told, nil
 	}
 	now, err := parseKubeIdentity(res.Stdout)

@@ -514,6 +514,9 @@ func (b *directBox) WriteStream(ctx context.Context, path string, content io.Rea
 		return err
 	}
 	if err := b.layout.mkdirHome(filepath.Dir(rel)); err != nil {
+		if errors.Is(err, ErrNotRegularFile) {
+			return err
+		}
 		return b.explain(path, rel, localCausef(err, "local sandbox %s could not create %s: %v",
 			b.layout.id, filepath.Join(b.layout.home(), filepath.Dir(rel)), err))
 	}
@@ -945,6 +948,9 @@ func (b *containerBox) WriteStream(ctx context.Context, path string, content io.
 		return err
 	}
 	if err := b.layout.mkdirHome(filepath.Dir(rel)); err != nil {
+		if errors.Is(err, ErrNotRegularFile) {
+			return err
+		}
 		return b.explain(path, rel, localCausef(err, "container sandbox %s could not create %s: %v",
 			b.layout.id, filepath.Join(b.layout.home(), filepath.Dir(rel)), err))
 	}

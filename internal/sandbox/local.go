@@ -209,14 +209,21 @@ func (l boxLayout) openHome() (*os.Root, error) { return os.OpenRoot(l.home()) }
 func (l boxLayout) openRecords() (*os.Root, error) { return os.OpenRoot(l.records()) }
 
 // mkdirHome makes rel, and every directory above it, in the box's home,
-// through its root.
+// through its root. Something other than a directory on the way is refused
+// as what it is ([notDirOnWay]), as a read of a file beneath it is.
 func (l boxLayout) mkdirHome(rel string) error {
 	home, err := l.openHome()
 	if err != nil {
 		return err
 	}
 	defer func() { _ = home.Close() }()
-	return home.MkdirAll(rel, hostbox.DirMode)
+	err = home.MkdirAll(rel, hostbox.DirMode)
+	if err != nil {
+		if refused := notDirOnWay(home, rel, true); refused != nil {
+			return refused
+		}
+	}
+	return err
 }
 
 // pidFile records the detached job's process group so teardown can reach it

@@ -171,7 +171,7 @@ const kubeKind = `if [ -L "$p" ]; then k=link; elif [ -d "$p" ]; then k=director
 
 // kubeKinds are [kubeKind]'s words as a [NotRegularFileError] says them.
 var kubeKinds = map[string]string{
-	"link": kindSymlink, "directory": "a directory", "fifo": "a named pipe", "socket": "a socket",
+	"file": "a regular file", "link": kindSymlink, "directory": "a directory", "fifo": "a named pipe", "socket": "a socket",
 	"char": "a character device", "block": "a block device",
 }
 
@@ -181,10 +181,12 @@ const (
 	kubeStaged  = "crewlet-staged"
 )
 
-// The words a script says, first, of a path whose way it refused ([kubeWay]).
+// The words a script says, first, of a path whose way it refused ([kubeWay]):
+// kubeNotDirOnWay is followed by the kind ([kubeKinds]) and the component.
 const (
-	kubeOutside = "crewlet-outside"
-	kubeLoops   = "crewlet-loops"
+	kubeOutside     = "crewlet-outside"
+	kubeLoops       = "crewlet-loops"
+	kubeNotDirOnWay = "crewlet-notdir"
 )
 
 // boxLinkHops is how many links a box follows on a file's way before it
@@ -199,8 +201,10 @@ const boxLinkPast = "?????????"
 // kubeWay walks $p's directories beneath the home as a local box's root walks
 // them ([os.Root]): a relative link that stays in the home is followed; one
 // that is absolute or climbs above the home, even on its way back, is refused
-// as leading out, and past [boxLinkHops] as a loop. p is left the path walked,
-// its last element as asked, which the same exec then looks at and opens.
+// as leading out, and past [boxLinkHops] as a loop; anything but a directory
+// on the way is refused as what it is, as [notDirOnWay] refuses it. p is left
+// the path walked, its last element as asked, which the same exec then looks
+// at and opens.
 const kubeWay = `h='` + DefaultHome + `' w='` + DefaultHome + `' n=
 case $p in "$h"/*) ;; *) echo ` + kubeOutside + `; exit 0 ;; esac
 r=${p#"$h"/}
@@ -221,6 +225,11 @@ while :; do
 			t=${t%??}
 			case $t in /*) echo ` + kubeOutside + `; exit 0 ;; esac
 			r=$t/$r
+		elif [ -e "$w/$c" ] && [ ! -d "$w/$c" ]; then
+			p=$w/$c
+			if [ -f "$p" ]; then k=file; else ` + kubeKind + `; fi
+			echo "` + kubeNotDirOnWay + ` $k $p"
+			exit 0
 		else
 			w=$w/$c
 		fi ;;
@@ -228,6 +237,21 @@ while :; do
 done
 p=$w/$r
 `
+
+// notDirSaid is the refusal a script said of a path's way with
+// [kubeNotDirOnWay]: the kind and the component, as said.
+func notDirSaid(said string, write bool) *NotRegularFileError {
+	kind, at, _ := strings.Cut(said, " ")
+	return &NotRegularFileError{Path: at, Kind: kubeKindNamed(kind), Write: write, OnTheWay: true}
+}
+
+// kubeKindNamed is a [kubeKind] word as a [NotRegularFileError] says it.
+func kubeKindNamed(k string) string {
+	if named, ok := kubeKinds[k]; ok {
+		return named
+	}
+	return "something other than a file"
+}
 
 // wayRefused is the refusal of p whose way a script refused with word.
 func (b *kubeBox) wayRefused(p, word string) error {
@@ -318,12 +342,12 @@ func (b *kubeBox) write(ctx context.Context, p, script string, payload io.Reader
 	if said == kubeOutside || said == kubeLoops {
 		return b.wayRefused(p, said)
 	}
-	if word, kind, ok := strings.Cut(said, " "); ok && word == kubeNotRegular {
-		named, known := kubeKinds[kind]
-		if !known {
-			named = "something other than a file"
-		}
-		return &NotRegularFileError{Path: p, Kind: named, Write: true}
+	word, value, _ := strings.Cut(said, " ")
+	switch word {
+	case kubeNotRegular:
+		return &NotRegularFileError{Path: p, Kind: kubeKindNamed(value), Write: true}
+	case kubeNotDirOnWay:
+		return notDirSaid(value, true)
 	}
 	if code != 0 || (said != kubeWritten && !strings.HasPrefix(said, kubeStaged+" ")) {
 		return fmt.Errorf("sandbox: kubernetes box %s could not write %s (exit %d): %s", b.id, p, code,

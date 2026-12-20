@@ -68,12 +68,10 @@ func (s *FakeSandbox) linkLocked(at string) (string, string, bool) {
 // landLocked is the file p names as a local box's contract reaches it, or
 // that contract's refusal. Its walk is [kubeWay]'s, which is [os.Root]'s: a
 // relative link on the way followed, an absolute one or one climbing above the
-// home refused as leading out, and past [boxLinkHops] a loop. s.mu is held.
+// home refused as leading out, past [boxLinkHops] a loop, and a file on the
+// way refused as what it is. s.mu is held.
 func (s *FakeSandbox) landLocked(p string, write bool) (string, error) {
 	at := path.Clean(p)
-	if len(s.links) == 0 && len(s.specials) == 0 {
-		return at, nil
-	}
 	outside := &PathRefusedError{Path: p, Refusal: PathOutside,
 		err: fmt.Errorf("sandbox: %s leads out of the box's home %s", p, s.home)}
 	if rel, ok := strings.CutPrefix(at, s.home+"/"); ok {
@@ -87,6 +85,9 @@ func (s *FakeSandbox) landLocked(p string, write bool) (string, error) {
 				return "", outside
 			case c == "..":
 				w = path.Dir(w)
+			case !link && s.onTheWayLocked(w+"/"+c) != "":
+				return "", &NotRegularFileError{Path: w + "/" + c, Kind: s.onTheWayLocked(w + "/" + c),
+					Write: write, OnTheWay: true}
 			case !link:
 				w += "/" + c
 			case hops == boxLinkHops:
@@ -108,6 +109,15 @@ func (s *FakeSandbox) landLocked(p string, write bool) (string, error) {
 		return "", &NotRegularFileError{Path: p, Kind: kind, Write: write}
 	}
 	return at, nil
+}
+
+// onTheWayLocked is what lies at at where it is not a directory: a file or a
+// special one, or "" for a directory or nothing. s.mu is held.
+func (s *FakeSandbox) onTheWayLocked(at string) string {
+	if _, ok := s.files[at]; ok {
+		return "a regular file"
+	}
+	return s.specials[at]
 }
 
 // followLocked is p with every link on it followed, as a shell's `cd -P` and

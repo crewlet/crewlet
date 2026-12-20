@@ -3,8 +3,10 @@ package sandboxtest
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -98,5 +100,30 @@ func testAFilesWayIsFollowedThroughNoMoreLinksThanARootFollows(t *testing.T, box
 		if _, err := access(t.Context(), homePath(box, "k1/f"), []byte("nine")); !refusedFor(err, sandbox.PathLoops) {
 			t.Errorf("%s through nine links = %v, want it refused as a loop", name, err)
 		}
+	}
+}
+
+// A FILE ON THE WAY IS REFUSED AS ON THE WAY, by every read and write on
+// every backend, as a local box's root refuses it: the component named, as a
+// regular file, the file itself untouched. Read as absent, a file beneath it
+// would be a poll's "not there yet" for good.
+//
+// Mutation: let a kubernetes box's walk pass a file as a directory, or the
+// twin keep a file beneath a file, and a row goes red on that backend.
+func testAFileOnTheWayIsRefusedAsOnTheWay(t *testing.T, box sandbox.Sandbox, _ InPlace) {
+	write(t, box, homePath(box, "f"), []byte("file"))
+	for name, access := range boxAccesses(box) {
+		for _, beneath := range []string{"f/x", "f/y/z"} {
+			_, err := access(t.Context(), homePath(box, beneath), []byte(name))
+			var refused *sandbox.NotRegularFileError
+			wrote := name == "WriteFile" || name == "WriteStream"
+			if !errors.As(err, &refused) || !refused.OnTheWay || refused.Kind != "a regular file" ||
+				refused.Write != wrote || !strings.HasSuffix(refused.Path, "/f") {
+				t.Errorf("%s ~/%s = %v, want it refused as ~/f, a regular file on the way", name, beneath, err)
+			}
+		}
+	}
+	if got := read(t, box, homePath(box, "f")); got != "file" {
+		t.Errorf("the file on the way holds %q, want it untouched", got)
 	}
 }
