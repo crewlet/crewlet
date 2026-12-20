@@ -338,9 +338,11 @@ var meetCases = []fleetCase{{
 		}
 	},
 }, {
-	// A seat's wait call returns on the meet's next message, so a watch must
-	// hand it the state the meet is in and then every write's newest state.
-	name: "a meet's watch hears its state, then the newest of each write after",
+	// A seat's wait call returns on the meet's next message, so a watch hands
+	// it the state the meet is in, then never an older one, and the latest
+	// once writers on every node are done; and it ends with its context, or
+	// each wait call would leak one.
+	name: "a meet's watch hears the newest state through concurrent writes and ends at cancel",
 	fn: func(h *fleetHarness) {
 		m := meetAt(uuid.New(), h.now())
 		h.createMeet(m)
@@ -354,22 +356,35 @@ var meetCases = []fleetCase{{
 			first.Meet.Summary != m.Summary {
 			h.t.Fatalf("the watch's first state = %+v, want the meet as created", first)
 		}
-		const writes = 3
-		for range writes {
-			if _, _, err := h.nodes(2)[1].UpdateMeet(h.ctx, m.ID, func(m coord.Meet) (coord.Meet, error) {
-				m.Seq++
-				return m, nil
-			}); err != nil {
-				h.t.Fatalf("UpdateMeet: %v", err)
-			}
+		nodes := h.nodes(ContendingNodes)
+		const each = 3
+		var wg sync.WaitGroup
+		errs := make(chan error, each*len(nodes))
+		for i := range each * len(nodes) {
+			wg.Go(func() {
+				if _, _, err := nodes[i%len(nodes)].UpdateMeet(h.ctx, m.ID,
+					func(m coord.Meet) (coord.Meet, error) {
+						m.Seq++
+						return m, nil
+					}); err != nil {
+					errs <- err
+				}
+			})
 		}
-		for seq := 0; seq < writes; {
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			h.t.Fatalf("a concurrent update failed: %v", err)
+		}
+		for seq := 0; seq < each*len(nodes); {
 			u := next(h, updates, "meet")
 			if !u.Found || u.Meet.Seq <= seq {
 				h.t.Fatalf("after seq %d the watch delivered %+v, want a later state of the meet", seq, u)
 			}
 			seq = u.Meet.Seq
 		}
+		cancel()
+		awaitClosed(h, updates, "meet")
 	},
 }, {
 	// A watch of a meet nobody created says so, and then hears its create:
