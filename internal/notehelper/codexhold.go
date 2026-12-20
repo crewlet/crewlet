@@ -71,7 +71,7 @@ func runCodexHold(ctx context.Context, f flags, _ io.Reader, stdout, stderr io.W
 	defer a.close()
 	if f.limit > 0 {
 		h.requests = func(ctx context.Context) (*int, error) {
-			left, readErr := codexRequestsLeft(ctx, a, thread, f)
+			left, readErr := codexStepsLeft(ctx, a, thread, f)
 			if errors.Is(readErr, errGone) {
 				return nil, fmt.Errorf("%w: %w", errHoldSourceGone, readErr)
 			}
@@ -176,11 +176,11 @@ func codexWork(ctx context.Context, a *appServer, thread string) ([]heldWork, er
 	return work, nil
 }
 
-// codexRequestsLeft is the requests the run on thread has left under its cap,
+// codexStepsLeft is the agent steps the run on thread has left under its cap,
 // -limit: read as a report at rest goes out, since it reads the run's rollout.
 // THE SAME COUNT THE SCRIPT STOPS ITS TURNS BY: the responses stated, or the
 // turns, each at least one request, where that is more.
-func codexRequestsLeft(ctx context.Context, a *appServer, thread string, f flags) (*int, error) {
+func codexStepsLeft(ctx context.Context, a *appServer, thread string, f flags) (*int, error) {
 	threads, err := loadedThreads(ctx, a)
 	if err != nil {
 		return nil, err

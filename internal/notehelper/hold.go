@@ -71,12 +71,12 @@ type heldWork struct {
 // holdReport is a report as it is posted, and holdWord its answer. Tells and
 // Deaf are the runner's ([holdConfig]), set as each is sent.
 type holdReport struct {
-	Work         []heldWork `json:"work"`
-	Said         int        `json:"said"`
-	Tells        bool       `json:"tells"`
-	Deaf         bool       `json:"deaf,omitempty"`
-	RequestsLeft *int       `json:"requests_left,omitempty"`
-	Working      bool       `json:"working,omitempty"`
+	Work      []heldWork `json:"work"`
+	Said      int        `json:"said"`
+	Tells     bool       `json:"tells"`
+	Deaf      bool       `json:"deaf,omitempty"`
+	StepsLeft *int       `json:"steps_left,omitempty"`
+	Working   bool       `json:"working,omitempty"`
 }
 
 type holdWord struct {
@@ -230,7 +230,7 @@ func (h *holder) hold(ctx context.Context, src *holdSource, once bool, give func
 				}
 				continue
 			}
-			r.RequestsLeft = left
+			r.StepsLeft = left
 		}
 		word, after, unknown := h.try(ctx, *r)
 		switch {

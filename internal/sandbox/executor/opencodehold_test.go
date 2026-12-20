@@ -177,7 +177,7 @@ func TestAnOpenCodeRunThatAsksEndsOnTheEnginesWordAlone(t *testing.T) {
 		t.Errorf("at rest it reported %v, want %v", rests(play), want)
 	}
 	for _, r := range play.reported {
-		if r["said"] != 0.0 || r["tells"] != nil || r["requests_left"] != nil {
+		if r["said"] != 0.0 || r["tells"] != nil || r["steps_left"] != nil {
 			t.Errorf("reported %+v, want no note heard, and nothing of the helper's flags or a cap", r)
 		}
 	}
@@ -375,7 +375,7 @@ func TestACappedOpenCodeRunSaysWhatItsCapLeaves(t *testing.T) {
 	for file, want := range map[string]float64{count: 5, count + ".none": 0} {
 		var h holdEvents
 		play := playHold(t, map[string]any{"count": file, "cap": 12}, h.emit(h.shell("sh_1"), h.turn("ses_main", "msg_1")))
-		if len(play.reported) != 1 || play.reported[0]["requests_left"] != want {
+		if len(play.reported) != 1 || play.reported[0]["steps_left"] != want {
 			t.Errorf("it reported %v, want %v left", play.reported, want)
 		}
 	}

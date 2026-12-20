@@ -21,9 +21,9 @@ import (
 // its daemon logs and Muse's off its sessions' records, as
 // internal/sandbox/executor's live count reads each.
 
-// hookLeft is the requests a run capped at limit has left once made says what
-// it made; nil for a run with no cap, which reports none, as is a count made
-// says is unknown ([errCountUnknown]).
+// hookLeft is the agent steps a run capped at limit has left once made says
+// what it made; nil for a run with no cap, which reports none, as is a count
+// made says is unknown ([errCountUnknown]).
 func hookLeft(limit int, made func() (int, error)) func(context.Context) (*int, error) {
 	if limit <= 0 {
 		return nil
@@ -140,7 +140,7 @@ func agyFired(path string) error {
 }
 
 // errCountUnknown is a count its record could not tell: the run's cap is
-// held by its harness alone, and no requests left are reported.
+// held by its harness alone, and no steps left are reported.
 var errCountUnknown = errors.New("the run's record does not say what its turn cap counts")
 
 // grokStepPrefix and grokUsagePrefix open the Grok Build daemon log lines the

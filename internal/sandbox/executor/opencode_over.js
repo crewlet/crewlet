@@ -234,7 +234,7 @@ const stateFor = (file, main, hold, prompt) => {
       if (left.length === 0) return null
       asked = true
       const requests = hold.requests()
-      return { work: left, said: heard, ...(requests === undefined ? {} : { requests_left: requests }) }
+      return { work: left, said: heard, ...(requests === undefined ? {} : { steps_left: requests }) }
     }
     const { changed, delivered } = holdThrough({
       helper: hold.helper,

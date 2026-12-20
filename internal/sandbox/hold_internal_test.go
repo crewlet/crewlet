@@ -25,7 +25,7 @@ var (
 
 // atRest is a box's report with the run uncapped.
 func atRest(said int, work ...HeldWork) HoldReport {
-	return HoldReport{Work: work, Said: said, RequestsLeft: -1}
+	return HoldReport{Work: work, Said: said, StepsLeft: -1}
 }
 
 // wantHold is the hold after report, held to the answer expected of it.
@@ -230,7 +230,7 @@ func TestWorkStartedAfterTheChoiceIsAskedAbout(t *testing.T) {
 // check ends the hold.
 func TestAnAgentThatCannotAnswerIsNotAsked(t *testing.T) {
 	for name, change := range map[string]func(*HoldReport){
-		"one request left": func(r *HoldReport) { r.RequestsLeft = 1 },
+		"one step left": func(r *HoldReport) { r.StepsLeft = 1 },
 		"a deaf box":       func(r *HoldReport) { r.Deaf = true },
 	} {
 		t.Run(name, func(t *testing.T) {

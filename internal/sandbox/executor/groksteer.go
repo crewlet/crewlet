@@ -140,7 +140,7 @@ func grokHooked(notes, loads, hold bool) []string {
 // takes no notes. Where hold says so, Stop also asks at the hold route, under
 // [hookHoldSeconds] ([hookHoldArgs]); its `end` marked for the script, since
 // Grok waits on a sub-agent at work, its ask marked while in flight
-// ([grokOver]), and, under turnCap, the requests left counted off the daemon
+// ([grokOver]), and, under turnCap, the agent steps left counted off the daemon
 // logs, as the run's count reads them ([Grok.storeRequests]).
 func grokHooks(paths Paths, notes, loads, hold bool, turnCap int, skills []sandbox.Skill) string {
 	var b strings.Builder

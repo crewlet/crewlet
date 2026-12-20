@@ -136,8 +136,8 @@ func TestEachHarnessReportsTheRequestsItsRunHasLeft(t *testing.T) {
 				if len(tries) != 1 {
 					t.Fatalf("the Stop reported %d times, want once", len(tries))
 				}
-				if got := tries[0].report.RequestsLeft; !reflect.DeepEqual(got, tc.want) {
-					t.Errorf("the report has %v requests left, want %v", leftOf(got), leftOf(tc.want))
+				if got := tries[0].report.StepsLeft; !reflect.DeepEqual(got, tc.want) {
+					t.Errorf("the report has %v steps left, want %v", leftOf(got), leftOf(tc.want))
 				}
 			})
 		})
@@ -239,8 +239,8 @@ func TestAnAgyStopCountsTheRequestsItsStreamHasNotWrittenYet(t *testing.T) {
 				if len(tries) != 1 {
 					t.Fatalf("the Stop reported %d times, want once", len(tries))
 				}
-				if got := tries[0].report.RequestsLeft; leftOf(got) != tc.want {
-					t.Errorf("the report has %v requests left, want %d", leftOf(got), tc.want)
+				if got := tries[0].report.StepsLeft; leftOf(got) != tc.want {
+					t.Errorf("the report has %v steps left, want %d", leftOf(got), tc.want)
 				}
 			})
 		})
@@ -296,7 +296,7 @@ func TestACountThatNeverReadsGivesTheAskUp(t *testing.T) {
 				case !tc.asked && time.Since(start) >= time.Minute:
 					t.Errorf("the ask gave up after %v, want within its first look's bound and a backoff",
 						time.Since(start))
-				case tc.asked && (word.Do != "end" || len(tries) != 1 || leftOf(tries[0].report.RequestsLeft) != 7):
+				case tc.asked && (word.Do != "end" || len(tries) != 1 || leftOf(tries[0].report.StepsLeft) != 7):
 					t.Errorf("counted late, the ask is %+v after %d tries, want asked once with 7 left",
 						word, len(tries))
 				}

@@ -377,7 +377,7 @@ func TestACappedRunsRequestsAreReadAsAReportAtRestGoesOut(t *testing.T) {
 		stop()
 		var left []any
 		for _, try := range e.all() {
-			if r := try.report.RequestsLeft; r != nil {
+			if r := try.report.StepsLeft; r != nil {
 				left = append(left, *r)
 			} else {
 				left = append(left, nil)
@@ -415,7 +415,7 @@ func TestARequestsReadThatFailsIsAskedAgain(t *testing.T) {
 			t.Errorf("it ended on %+v, want the engine's end", word)
 		}
 		tries := e.all()
-		if got, want := e.since(start), at(3); !reflect.DeepEqual(got, want) || *tries[0].report.RequestsLeft != 4 {
+		if got, want := e.since(start), at(3); !reflect.DeepEqual(got, want) || *tries[0].report.StepsLeft != 4 {
 			t.Errorf("it reported at %v (%+v), want once, at 3s, with 4 left", got, tries)
 		}
 		h.requests = func(context.Context) (*int, error) {

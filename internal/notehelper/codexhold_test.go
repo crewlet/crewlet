@@ -134,7 +134,7 @@ func TestACappedCodexRunHasLeftItsCapLessTheMoreOfItsResponsesAndTurns(t *testin
 		t.Fatal(err)
 	}
 	for _, c := range []struct{ limit, turns, want int }{{5, 1, 2}, {5, 4, 1}, {2, 1, 0}} {
-		left, err := codexRequestsLeft(t.Context(), a, "run", flags{limit: c.limit, turns: c.turns, rollout: rollout})
+		left, err := codexStepsLeft(t.Context(), a, "run", flags{limit: c.limit, turns: c.turns, rollout: rollout})
 		if err != nil || left == nil || *left != c.want {
 			t.Errorf("a cap of %d after %d turns and three responses left %v (%v), want %d",
 				c.limit, c.turns, left, err, c.want)
