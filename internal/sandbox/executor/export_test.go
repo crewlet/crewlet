@@ -21,6 +21,21 @@ import (
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
+// ClearOf is the script box's clear wrote for its shell to source
+// ([Paths.ClearScript]), failing t where none was written and sourced.
+func ClearOf(t testing.TB, box *sandbox.FakeSandbox) string {
+	t.Helper()
+	p := PathsFor(box)
+	sourced := slices.ContainsFunc(box.Execs(), func(e sandbox.FakeExec) bool {
+		return e.Command == ". "+shellword.Quote(p.ClearScript())
+	})
+	script, err := box.ReadFile(t.Context(), p.ClearScript())
+	if !sourced || err != nil {
+		t.Fatalf("the clear's script was sourced %v, reads %d bytes (%v)", sourced, len(script), err)
+	}
+	return string(script)
+}
+
 // ClearedPaths is the quoted paths a clear removes, each whatever a run left
 // there ([clearLaunchFiles]), run alone or within a command
 // ([Runner.ClearArtifacts]); false where cmd holds no such clear.
@@ -92,7 +107,7 @@ const NoteHelperUname = noteHelperUname
 const ClaudeResultModelsMax = claudeResultModelsMax
 
 // OpenCodeTimes is the waits a timed case runs a run's script at
-// ([OpenCodeCommandTimed]); a field left zero is [OpenCode.Command]'s own.
+// ([OpenCodeScriptTimed]); a field left zero is [OpenCode.Script]'s own.
 type OpenCodeTimes struct {
 	// Listen is how long the script waits for its server to listen, MCP for
 	// its MCP servers to connect, Sync how often it exports a login it was
@@ -105,17 +120,17 @@ type OpenCodeTimes struct {
 	Clock string
 }
 
-// OpenCodeCommandTimed is [OpenCode.Command] with the script run at times —
+// OpenCodeScriptTimed is [OpenCode.Script] with the script run at times —
 // for the cases about a wait running out, a sync coming round or a stop that
 // must not wait, at lengths a test can tell apart.
-func OpenCodeCommandTimed(req sandbox.RunRequest, session Session, paths Paths, times OpenCodeTimes) string {
+func OpenCodeScriptTimed(req sandbox.RunRequest, session Session, paths Paths, times OpenCodeTimes) string {
 	run := openCodeRunTimes()
-	return "sh -c " + shellword.Quote(openCodeScript(req, session, paths, openCodeTimes{
+	return openCodeScript(req, session, paths, openCodeTimes{
 		listen: cmp.Or(times.Listen, run.listen), mcp: cmp.Or(times.MCP, run.mcp),
 		sync: cmp.Or(times.Sync, run.sync), stop: cmp.Or(times.Stop, run.stop),
 		call: cmp.Or(times.Call, run.call), sessionCall: cmp.Or(times.SessionCall, run.sessionCall),
 		clock: cmp.Or(times.Clock, run.clock),
-	}))
+	})
 }
 
 // RecordStart is where the run a session record names began in its session,
@@ -177,13 +192,13 @@ func RelayPrologue() string { return relayPrologue() }
 // step ([endHarness]).
 func EndHarness(first string) string { return endHarness(first) }
 
-// ClaudeCodeCommandTimed is [ClaudeCode.Command] with the harness given stop to
+// ClaudeCodeScriptTimed is [ClaudeCode.Script] with the harness given stop to
 // go once its run is asked to end, rather than [sandbox.JobStopGrace]: for the
 // cases about a harness that outlives its grace, at a length a test can wait
 // out.
-func ClaudeCodeCommandTimed(req sandbox.RunRequest, session Session, paths Paths, configPath string,
+func ClaudeCodeScriptTimed(req sandbox.RunRequest, session Session, paths Paths, configPath string,
 	stop time.Duration) string {
-	return "sh -c " + shellword.Quote(claudeScript(req, session, paths, configPath, stop))
+	return claudeScript(req, session, paths, configPath, stop)
 }
 
 // ClaudeProjectDir is the project directory every Claude Code run in a box
@@ -647,6 +662,18 @@ func QwenRecallParts(p Paths) (start, read string) {
 
 // ClaudeMemoryEvent is the type of the line that says a run's memory selector ran.
 const ClaudeMemoryEvent = claudeMemoryEvent
+
+// ClaudeMemorySeen is where a run's script notes its memory selector's traces.
+func (p Paths) ClaudeMemorySeen() string { return p.claudeMemorySeen() }
+
+// ClaudeMemoryLooks is where a run's selector watcher keeps its looks.
+func (p Paths) ClaudeMemoryLooks() string { return p.claudeMemoryLooks() }
+
+// ClaudeClear is the clear of every file and directory a Claude Code run
+// leaves of its own ([Runner.ClearArtifacts]), run alone.
+func (p Paths) ClaudeClear() string {
+	return "(" + clearLaunchFiles(p.WorkDir(), append(ClaudeCode{}.artifactFiles(p), ClaudeCode{}.artifactDirs(p)...)...) + ")"
+}
 
 // ClaudeMemoryIndex is where Claude Code keeps the seat's memory index.
 func (p Paths) ClaudeMemoryIndex() string { return p.claudeMemoryDir() + "/" + claudeMemoryIndex }

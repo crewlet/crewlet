@@ -22,7 +22,7 @@ const CodexName = "codex"
 
 // Codex drives OpenAI's Codex CLI headless: one `codex app-server` per run on
 // a unix socket of the run's own, holding all of the run's configuration, and
-// `codex exec --remote` against it with the brief ([Codex.Command]). Through
+// `codex exec --remote` against it with the brief ([Codex.Script]). Through
 // the server and not `exec` alone, because the server is what takes a note
 // into the running turn (`turn/steer`), which the note helper the script
 // starts beside it sends ([Paths.CodexNoteHelper]). Codex mints its own
@@ -100,10 +100,10 @@ func codexRunTimes() codexTimes {
 	return codexTimes{listen: codexListenWait, stop: sandbox.JobStopGrace, clock: openCodeClock}
 }
 
-// Command is the run's script ([codexScript]), run under sh as every runner's
+// Script is the run's script ([codexScript]), run under sh as every runner's
 // is, so the wrapper's redirections reach every step.
-func (Codex) Command(req sandbox.RunRequest, session Session, paths Paths, _ string) string {
-	return "sh -c " + shellword.Quote(codexScript(req, session, paths, codexRunTimes()))
+func (Codex) Script(req sandbox.RunRequest, session Session, paths Paths, _ string) string {
+	return codexScript(req, session, paths, codexRunTimes())
 }
 
 // codexReleaseRead reads the box's `codex --version` once, as v.
@@ -131,7 +131,7 @@ at %[2]s || { echo "crewlet: this box runs Codex $v; the codex runner drives %[1
 `, floor, floorArgs(floor))
 }
 
-// codexScript is a Codex run's script ([Codex.Command]): the end protocol
+// codexScript is a Codex run's script ([Codex.Script]): the end protocol
 // (end.go); the release, refused below [codexFloor]; the session settled, its
 // configuration installed ([codexSessionGate], [codexFreshRoutes]) and
 // recorded; the app-server on [Paths.CodexSocket], its output off the stream;
@@ -673,5 +673,9 @@ func (Codex) artifactFiles(p Paths) []string {
 		p.CodexCapFired(), p.CodexHelperLost(), p.CodexHelperEnded(), p.CodexSkillsURL(), p.CodexSkillsURLFresh(),
 		p.CodexThread(), p.CodexThread() + ".next", p.CodexSettled(), p.CodexSettled() + ".next", p.CodexUndelivered(), p.CodexUndelivered() + ".next", p.CodexFollowUp(), p.CodexHeld(), p.CodexHeld() + ".next", p.CodexNote(), p.CodexSpawnedRecords(), p.CodexSpawnedRecords() + ".next", p.CodexNoteHelper(), p.CodexNotesURL(),
 		p.CodexNotesURLFresh(), p.CodexRenew(), p.CodexRepoAgents(), p.CodexHooksOffBy(),
-		p.CodexServerLog()}
+		p.CodexServerLog(), p.CodexGuardConfig(), p.CodexGuardSaid(), p.CodexCheckoutLaunch(),
+		// Where the last run began is the next run's to write once it knows its
+		// thread: until then a take of a continued session reads none, never
+		// the earlier run's start ([codexRunFrom]).
+		p.CodexRunStart(), p.CodexRunStart() + ".next"}
 }

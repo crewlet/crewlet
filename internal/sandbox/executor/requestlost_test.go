@@ -519,7 +519,7 @@ func TestATeardownReadsAndRemovesClaudeCodesLog(t *testing.T) {
 		dir := t.TempDir()
 		writeStandIn(t, filepath.Join(dir, "claude"), "#!/bin/sh\n[ \"$1\" = --version ] && { echo '2.1.330 (Claude Code)'; exit 0; }\n"+
 			claudeLosesOne("kill -"+sig+" \"$PPID\"\nexec sleep 30\n"))
-		cmd := exec.Command("sh", "-c", scriptOf(t, commandOf(claude(), sandbox.RunRequest{Brief: "x"}, p, ""))) //nolint:gosec // the script under test
+		cmd := exec.Command("sh", "-c", scriptFor(claude(), sandbox.RunRequest{Brief: "x"}, p, "")) //nolint:gosec // the script under test
 		cmd.Env = []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "HOME=" + p.Home}
 		out, err := cmd.CombinedOutput()
 		if code := cmd.ProcessState.ExitCode(); code < 129 {
@@ -546,7 +546,7 @@ func TestClaudeCodeKeepsItsLogOnAMeasuredReleaseAlone(t *testing.T) {
 		if err := os.MkdirAll(p.WorkDir(), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		args, _ := scriptArgv(t, boxShell{}, scriptOf(t, commandOf(claude(), sandbox.RunRequest{Brief: "x"}, p, "")), version)
+		args, _ := scriptArgv(t, boxShell{}, scriptFor(claude(), sandbox.RunRequest{Brief: "x"}, p, ""), version)
 		if got := strings.Contains(strings.Join(args, " "), "--debug-file "+p.ClaudeDebugLog()); got != want {
 			t.Errorf("%q: the log is kept %t, want %t (argv %q)", version, got, want, args)
 		}

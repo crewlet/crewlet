@@ -193,7 +193,7 @@ func TestAKilledMuseRunsInstructionsLeaveTheHomeAtTheNextStart(t *testing.T) {
 			plantFile(t, p.MuseServersAdded(), "crewlet-0ld000\n")
 			plantFile(t, p.MuseSettings(), `{"schema_version":1,"run":{"system_prompt_append":"HOME\n\nSEAT"},`+
 				`"provider_retry":{"max_retries":5},"mcpServers":{"crewlet-0ld000":{"url":"http://e/mcp/OLD-TOKEN"}}}`)
-			if err := runner.ClearArtifacts(t.Context(), box); err != nil {
+			if _, err := runner.ClearArtifacts(t.Context(), box); err != nil {
 				t.Fatalf("the clear: %v", err)
 			}
 			var got map[string]any

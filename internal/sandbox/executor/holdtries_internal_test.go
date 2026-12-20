@@ -97,7 +97,7 @@ func TestTheBoxIsAskedWhenItLastReported(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := r.ClearArtifacts(t.Context(), box); err != nil {
+	if _, err := r.ClearArtifacts(t.Context(), box); err != nil {
 		t.Fatalf("ClearArtifacts: %v", err)
 	}
 	for _, file := range []string{paths.HoldURL(), paths.HoldURLFresh(), paths.HoldTries(), paths.HoldTries() + ".next",
