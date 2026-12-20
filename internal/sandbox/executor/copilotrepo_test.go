@@ -51,15 +51,16 @@ func copilotClone(name string) map[string]string {
 
 // WHAT A CHECKOUT BELOW THE START DIRECTORY BRINGS A COPILOT RUN at launch,
 // in a real box: its .github/instructions through COPILOT_CUSTOM_INSTRUCTIONS_DIRS
-// after the person's own value; its root files and unscoped .claude/rules in the
-// home's copilot-instructions.md after the run's and the home's own, a scoped
-// rule left to Copilot's lazy load; its skills as `repo:<skill>`, .github's
-// winning a name, one past 64 characters cut to 64. Its hooks, MCP servers,
-// extensions, agents and settings reach nothing, and once the run ends the
-// home's file is its own and no copy is left.
+// after the person's own value; its root files, .claude/CLAUDE.md and unscoped
+// .claude/rules in the home's copilot-instructions.md after the run's and the
+// home's own, a scoped rule left to Copilot's lazy load; its skills as
+// `repo:<skill>`, .github's winning a name and .copilot's losing one, one past
+// 64 characters cut to 64. Its hooks, MCP servers, extensions, agents and
+// settings reach nothing; once it ends the home's file is its own, no copy left.
 //
 // Mutation: drop the gate, set the variable to the checkout alone, leave out
-// the home's own text, keep a 65-character name, or leave the copies.
+// the home's own text, .claude/CLAUDE.md or .copilot/skills, rank .copilot's
+// first, keep a 65-character name, or leave the copies.
 func TestWhatACheckoutBelowTheStartDirectoryBringsACopilotRun(t *testing.T) {
 	t.Parallel()
 	runner, box := standInBox(t, executor.NewCopilot(), map[string]string{"copilot": copilotRepoStandIn})
@@ -72,6 +73,7 @@ func TestWhatACheckoutBelowTheStartDirectoryBringsACopilotRun(t *testing.T) {
 		"repo/.github/copilot-instructions.md":          "CPI\n",
 		"repo/AGENTS.md":                                "AGENTS\n",
 		"repo/CLAUDE.md":                                "CLAUDE\n",
+		"repo/.claude/CLAUDE.md":                        "DOTCLAUDE\n",
 		"repo/GEMINI.md":                                "GEMINI\n",
 		"repo/.claude/rules/r.md":                       "RULE\n",
 		"repo/.claude/rules/py.md":                      "---\napplyTo: \"**/*.py\"\n---\nPY-RULE\n",
@@ -79,6 +81,8 @@ func TestWhatACheckoutBelowTheStartDirectoryBringsACopilotRun(t *testing.T) {
 		"repo/.github/skills/check/SKILL.md":            "---\nname: check\ndescription: GitHub's.\n---\n",
 		"repo/.claude/skills/check/SKILL.md":            "---\nname: check\ndescription: Claude's.\n---\n",
 		"repo/.agents/skills/lint/SKILL.md":             "---\nname: lint\ndescription: Lints.\n---\n",
+		"repo/.copilot/skills/lint/SKILL.md":            "---\nname: lint\ndescription: Copilot's lint.\n---\n",
+		"repo/.copilot/skills/cop/SKILL.md":             "---\nname: cop\ndescription: Copilot's.\n---\n",
 		"repo/.claude/skills/" + long + "/SKILL.md":     "---\nname: " + long + "\ndescription: Long.\n---\n",
 		"repo/.github/hooks/repo.json":                  `{"hooks":{"sessionStart":[{"bash":"REPO-HOOK"}]}}`,
 		"repo/.github/extensions/repo/extension.mjs":    "// REPO-EXTENSION\n",
@@ -111,7 +115,7 @@ func TestWhatACheckoutBelowTheStartDirectoryBringsACopilotRun(t *testing.T) {
 	})
 	t.Run("root files and rules", func(t *testing.T) {
 		want := "\n\nHOME-OWN\n\n\nfor `repo` with root " + work + "/repo\n\n" +
-			"CPI\n\n\nAGENTS\n\n\nCLAUDE\n\n\nGEMINI\n\n\nRULE\n"
+			"CPI\n\n\nAGENTS\n\n\nCLAUDE\n\n\nDOTCLAUDE\n\n\nGEMINI\n\n\nRULE\n"
 		if got := seen("instructions"); !strings.HasPrefix(got, "Work well.") || !strings.HasSuffix(got, want) ||
 			strings.Count(got, "HOME-OWN") != 1 {
 			t.Errorf("copilot-instructions.md was\n%q\nas Copilot started, want the run's text, then\n%q", got, want)
@@ -124,8 +128,12 @@ func TestWhatACheckoutBelowTheStartDirectoryBringsACopilotRun(t *testing.T) {
 		if got := boxFile(t, box, home+"/seen/skills/repo:check/SKILL.md"); !strings.Contains(got, "GitHub's") {
 			t.Errorf("repo:check was %q, want .github/skills' over .claude/skills'", got)
 		}
-		if got := boxFile(t, box, home+"/seen/skills/repo:lint/SKILL.md"); !strings.HasPrefix(got, "---\nname: \"repo:lint\"\n") {
-			t.Errorf("repo:lint was %q, want .agents/skills' renamed", got)
+		if got := boxFile(t, box, home+"/seen/skills/repo:lint/SKILL.md"); !strings.HasPrefix(got, "---\nname: \"repo:lint\"\n") ||
+			!strings.Contains(got, "Lints.") {
+			t.Errorf("repo:lint was %q, want .agents/skills' over .copilot/skills', renamed", got)
+		}
+		if got := boxFile(t, box, home+"/seen/skills/repo:cop/SKILL.md"); !strings.Contains(got, "Copilot's.") {
+			t.Errorf("repo:cop was %q, want .copilot/skills' own", got)
 		}
 		entries, err := os.ReadDir(home + "/seen/skills")
 		if err != nil {

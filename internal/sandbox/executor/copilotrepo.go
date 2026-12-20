@@ -11,20 +11,23 @@ import (
 // copilotCheckouts is what a Copilot 1.0.129 session started in a checkout
 // loads from its root at launch beside .github/instructions, which the run
 // names in COPILOT_CUSTOM_INSTRUCTIONS_DIRS ([copilotInstructionDirs]):
-// .github/copilot-instructions.md, AGENTS.md, CLAUDE.md and GEMINI.md, each
-// whole, then .claude/rules' unscoped files (measured, row c1; scope as
-// Copilot's line reader reads it, row F1), with no bound of its own (Copilot
-// never cuts; it refuses a launch past its static budget, which the run's
-// relaunch answers); and the skills of .github/skills, .agents/skills and
-// .claude/skills, .github's winning a name (row c1). Its nested firings hand
-// skills alone: Copilot loads a cloned checkout's instructions itself.
+// .github/copilot-instructions.md, AGENTS.md, CLAUDE.md, .claude/CLAUDE.md and
+// GEMINI.md, each whole, then .claude/rules' unscoped files (measured, row c1;
+// scope as Copilot's line reader reads it, row F1), with no bound of its own
+// (Copilot never cuts; it refuses a launch past its static budget, which the
+// run's relaunch answers); and the skills of .github/skills, .agents/skills,
+// .claude/skills and .copilot/skills, the first holding a name winning it
+// (row c1). Its nested firings hand skills alone: Copilot loads a cloned
+// checkout's instructions itself.
 func copilotCheckouts() checkoutSpec {
 	return checkoutSpec{Instructions: []checkoutSlot{{Names: []string{".github/copilot-instructions.md"}},
-		{Names: []string{"AGENTS.md"}}, {Names: []string{"CLAUDE.md"}}, {Names: []string{"GEMINI.md"}},
+		{Names: []string{"AGENTS.md"}}, {Names: []string{"CLAUDE.md"}}, {Names: []string{".claude/CLAUDE.md"}},
+		{Names: []string{"GEMINI.md"}},
 		{Tree: &checkoutTree{Tree: ".claude/rules", Suffix: ".md", Form: checkoutFormCopilot, Scoped: &checkoutScope{
 			Keys: []string{"applyTo", "paths"}, Whole: []string{"**", "**/*", "*"}}}}},
-		Limit:            checkoutUnlimited,
-		SkillDirs:        []checkoutSkillDir{{Dir: ".github/skills"}, {Dir: ".agents/skills"}, {Dir: ".claude/skills"}},
+		Limit: checkoutUnlimited,
+		SkillDirs: []checkoutSkillDir{{Dir: ".github/skills"}, {Dir: ".agents/skills"}, {Dir: ".claude/skills"},
+			{Dir: ".copilot/skills"}},
 		NestedSkillsOnly: true}
 }
 
