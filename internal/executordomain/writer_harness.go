@@ -136,7 +136,12 @@ func checkChange(f executorkeep.FileChange) error {
 	case f.Captured != nil && (f.Digest != executorkeep.FileDigest(*f.Captured) ||
 		f.Size != int64(len(*f.Captured))):
 		return invalid("file %q's inline content is not the digest and size it names", f.Path)
-	case f.Object != nil && (f.Size < 0 || f.Size > executorkeep.HarnessFileMaxBytes):
+	case f.Binary && (f.Captured != nil || f.Format != executorkeep.WholeFile.Name()):
+		return invalid("file %q is a store, which a capture carries in its object and keeps whole", f.Path)
+	case f.Binary && f.Object != nil && (f.Size < 0 || f.Size > executorkeep.HarnessStoresMaxBytes):
+		return invalid("store %q's object holds %d bytes, past the %d a set's stores may hold", f.Path, f.Size,
+			executorkeep.HarnessStoresMaxBytes)
+	case !f.Binary && f.Object != nil && (f.Size < 0 || f.Size > executorkeep.HarnessFileMaxBytes):
 		return invalid("file %q's object holds %d bytes, past the %d a harness file may hold", f.Path, f.Size,
 			executorkeep.HarnessFileMaxBytes)
 	}
@@ -426,6 +431,14 @@ func (w *Writer) packHarness(ctx context.Context, c Call, objects HarnessObjects
 		return nil
 	}
 	for _, planned := range p.puts {
+		if st := planned.store; st != nil {
+			record.Put = append(record.Put, HarnessPut{Path: planned.path, Kind: planned.kind,
+				Format: planned.format, Digest: st.digest, Size: st.size, Executable: planned.executable,
+				Unloaded: planned.unloaded, Binary: true, Object: st.object.Object.Key.String(),
+				ObjectHash: string(st.object.Object.Hash), ObjectSize: st.object.Object.Size,
+				ContentKey: st.object.ContentKey, Entries: planned.entries})
+			continue
+		}
 		record.Put = append(record.Put, HarnessPut{Path: planned.path, Kind: planned.kind, Format: planned.format,
 			Digest: executorkeep.FileDigest(planned.content), Size: int64(len(planned.content)),
 			Executable: planned.executable, Unloaded: planned.unloaded, Content: planned.content,
@@ -556,6 +569,27 @@ type plannedPut struct {
 	unloaded   bool
 	content    string
 	entries    []HarnessEntries
+
+	// store is a store's object, digest and size, its content never read
+	// ([harnessPlanner.applyStore]); nil for a text file.
+	store *plannedStore
+}
+
+// plannedStore is a store a plan writes: the object holding it.
+type plannedStore struct {
+	digest string
+	size   int64
+	object executorkeep.SealedObject
+}
+
+// cost is what the put costs its set's bound: its content as a record keeps
+// it, or a store's size, which [executorkeep.HarnessStoresMaxBytes] bounds.
+func (put plannedPut) cost() int64 {
+	if put.store != nil {
+		return put.store.size
+	}
+	return executorkeep.KeptBytes(int64(len(put.content)), encodedLen(put.content),
+		encodedLen(put.content) <= HarnessInlineMaxBytes)
 }
 
 // pinStayed fills pins from each storedStays index's stored copy.
@@ -752,6 +786,10 @@ func (p *harnessPlanner) applyTurn(t HarnessTurn) error {
 		case !executorkeep.ValidHarnessPath(f.Path):
 			p.leave(f.Path, executorkeep.LeftBadPath)
 			continue
+		case f.Binary:
+			seen[f.Path] = true
+			p.applyStore(t, f)
+			continue
 		case f.Size > executorkeep.HarnessFileMaxBytes:
 			p.leave(f.Path, executorkeep.LeftTooLarge)
 			continue
@@ -766,9 +804,11 @@ func (p *harnessPlanner) applyTurn(t HarnessTurn) error {
 		}
 		seen[f.Path] = true
 		was := p.stored(f.Path)
-		stored, err := p.content(was)
-		if err != nil {
-			return err
+		var stored *string
+		if was != nil && !was.Binary { // A STORE A TEXT FILE REPLACES is never read as text
+			if stored, err = p.content(was); err != nil {
+				return err
+			}
 		}
 		var wasExecutable *bool
 		if was != nil {
@@ -812,6 +852,46 @@ func (p *harnessPlanner) captured(t HarnessTurn, f executorkeep.FileChange) (*st
 			t.Harness, f.Path, err)
 	}
 	return &c, nil
+}
+
+// applyStore plans a store's change by [executorkeep.MergeOn]'s rule for a whole
+// file, on digests alone, the store never read: the turn's copy where the turn
+// changed it from its base or its box was given none, the stored one where it
+// did not, and a removal where its box was given it and the turn removed it.
+func (p *harnessPlanner) applyStore(t HarnessTurn, f executorkeep.FileChange) {
+	was := p.stored(f.Path)
+	if f.Removed() {
+		if f.Base != nil && was != nil && !p.keep(f.Path) {
+			p.removes = append(p.removes, f.Path)
+			p.goneMark(f.Path)
+		}
+		return
+	}
+	var wasExecutable *bool
+	if was != nil {
+		wasExecutable = &was.Executable
+	}
+	executable := executorkeep.MergeExecutable(wasExecutable, f.Base, f.Executable)
+	put := plannedPut{path: f.Path, kind: f.Kind, format: f.Format, executable: executable, unloaded: f.Unloaded,
+		entries: []HarnessEntries{{Turn: t.Provenance.Turn, Keys: []string{""}}},
+		store:   &plannedStore{digest: f.Digest, size: f.Size, object: *f.Object}}
+	switch wrote := f.Base == nil || f.Base.Digest != f.Digest; {
+	case p.noRoom[f.Path]:
+		p.leave(f.Path, executorkeep.LeftNoRoom)
+		return
+	case !wrote && (was == nil || !was.Binary || was.Executable == executable):
+		return // UNCHANGED from what its box was given: the stored copy, or its removal, stands
+	case !wrote:
+		put.entries = nil
+		for _, e := range was.Entries {
+			put.entries = append(put.entries, HarnessEntries{Turn: e.Turn, Keys: []string{e.Key}})
+		}
+		put.store = &plannedStore{digest: was.Digest, size: was.Size,
+			object: executorkeep.SealedObject{Object: was.Object, ContentKey: was.ContentKey}}
+	case was != nil && was.Binary && was.Digest == f.Digest && was.Executable == executable:
+		return
+	}
+	p.puts = append(p.puts, put)
 }
 
 // removeFile plans one file's removal, or a skill directory's: every file
@@ -968,7 +1048,7 @@ func (p *harnessPlanner) removeEntry(path, key string) error {
 // where that makes room: a set ages as the harness's own home does, its oldest
 // notes making way for newer ones; a stored loaded file is never displaced.
 func (p *harnessPlanner) bound() {
-	kept, files, keyed := int64(0), 0, 0
+	kept, stores, files, keyed := int64(0), int64(0), 0, 0
 	removed := map[string]bool{}
 	for _, path := range p.removes {
 		removed[path] = true
@@ -981,6 +1061,10 @@ func (p *harnessPlanner) bound() {
 	for _, f := range p.snap.set.Files {
 		if removed[f.Path] || planned[f.Path] {
 			continue
+		}
+		if f.Binary {
+			stores, files = stores+f.Size, files+1
+			continue // A STORE IS NEVER EVICTED: its harness loads it
 		}
 		kept, files, keyed = kept+f.KeptBytes, files+1, keyed+keyedOf(f.Entries)
 		if f.Unloaded && !p.pins[f.Path] {
@@ -1001,19 +1085,22 @@ func (p *harnessPlanner) bound() {
 		return 1
 	})
 	// over reports whether a file of cost and n keyed entries is past the
-	// set's bounds once the first evicted of evictable have gone.
-	over := func(cost int64, n, evicted int) bool {
+	// set's bounds once the first evicted of evictable have gone: a store's
+	// cost against the stores' bound, a text file's against the text's.
+	over := func(cost int64, n, evicted int, store bool) bool {
 		b, f, k := kept, files, keyed
 		for _, e := range evictable[:evicted] {
 			b, f, k = b-e.KeptBytes, f-1, k-keyedOf(e.Entries)
+		}
+		if store {
+			return stores+cost > executorkeep.HarnessStoresMaxBytes || f+1 > executorkeep.HarnessSetMaxFiles
 		}
 		return b+cost > executorkeep.HarnessSetMaxBytes || f+1 > executorkeep.HarnessSetMaxFiles ||
 			k+n > executorkeep.HarnessSetMaxEntries
 	}
 	left := map[string]bool{}
 	for _, put := range ranked {
-		cost := executorkeep.KeptBytes(int64(len(put.content)), encodedLen(put.content),
-			encodedLen(put.content) <= HarnessInlineMaxBytes)
+		cost, store := put.cost(), put.store != nil
 		n := 0
 		for _, g := range put.entries {
 			for _, k := range g.Keys {
@@ -1022,14 +1109,14 @@ func (p *harnessPlanner) bound() {
 				}
 			}
 		}
-		if over(cost, n, 0) {
+		if over(cost, n, 0, store) {
 			// EVICTED ONLY WHERE THAT MAKES ROOM: a file past what every
 			// unloaded one frees stays out, and they all stay.
 			at := 1
-			for at < len(evictable) && over(cost, n, at) {
+			for at < len(evictable) && over(cost, n, at, store) {
 				at++
 			}
-			if at <= len(evictable) && !over(cost, n, at) {
+			if at <= len(evictable) && !over(cost, n, at, store) {
 				for _, f := range evictable[:at] {
 					kept, files, keyed = kept-f.KeptBytes, files-1, keyed-keyedOf(f.Entries)
 					p.removes = append(p.removes, f.Path)
@@ -1039,15 +1126,21 @@ func (p *harnessPlanner) bound() {
 				evictable = evictable[at:]
 			}
 		}
-		if over(cost, n, 0) {
-			if f := p.stored(put.path); f != nil {
+		if over(cost, n, 0, store) {
+			if f := p.stored(put.path); f != nil && f.Binary {
+				stores, files = stores+f.Size, files+1
+			} else if f != nil {
 				kept, files, keyed = kept+f.KeptBytes, files+1, keyed+keyedOf(f.Entries)
 			}
 			p.leave(put.path, executorkeep.LeftOverSet)
 			left[put.path] = true
 			continue
 		}
-		kept, files, keyed = kept+cost, files+1, keyed+n
+		if store {
+			stores, files = stores+cost, files+1
+		} else {
+			kept, files, keyed = kept+cost, files+1, keyed+n
+		}
 	}
 	p.puts = slices.DeleteFunc(p.puts, func(put plannedPut) bool { return left[put.path] })
 }

@@ -104,7 +104,18 @@
 // file past [HarnessFileMaxBytes], not text (a reader hands it to a model), at
 // no valid path, or, in path order, past the set's bytes, files or entries
 // ([HarnessSetMaxBytes] and its siblings, each with its reason); the newest
-// apply's naming is kept beside the set. Each entry names the turn that wrote
+// apply's naming is kept beside the set.
+//
+// A STORE IS A BINARY FILE KEPT WHOLE ([FileChange.Binary]): a harness's own
+// SQLite database, which the take rebuilds clean of every scrubbed value before
+// it leaves the box, then seals once into its object. It merges as a
+// [WholeFile] on digests alone, never read nor handed to a model, and its row
+// carries no bytes. A set's stores are bounded together, apart from its text
+// ([HarnessStoresMaxBytes], for the collector's grace), and none is evicted.
+// One the rebuild refuses is named [LeftStoreRefused]; one a restore could not
+// write as stored is [LeftNotRestored], and its stored copy stands.
+//
+// Each entry names the turn that wrote
 // it ("" for a person's edit) and each turn what it read ([TurnProvenance]),
 // so a reader tells a memory written from an outsider's words apart. Nothing
 // ages the files out: a person deletes them, or they go with the seat.

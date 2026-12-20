@@ -522,7 +522,7 @@ func harnessFileOf(handle, harness, path string) executordomain.HarnessFile {
 	prov := harnessProvenance()
 	return executordomain.HarnessFile{Handle: handle, Harness: harness, Path: path,
 		Kind: executorkeep.FileMemory, Format: executorkeep.WholeFile.Name(), Digest: "digest-1", Size: 5,
-		Executable: true, Unloaded: true, KeptBytes: 7, Inline: true, Content: "notes",
+		Executable: true, Unloaded: true, Binary: true, KeptBytes: 7, Inline: true, Content: "notes",
 		Object:     objstore.Object{Key: sessionKey, Hash: objstore.HashOf([]byte(path)), Size: 9},
 		ContentKey: "k1", WrittenBy: "engine", WrittenAt: crossedAt,
 		Entries: []executordomain.HarnessEntry{{Key: "memory/a.md", Turn: liveTurn, Provenance: &prov}}}
@@ -548,7 +548,7 @@ func harnessTurnOf(harness string) executordomain.HarnessTurn {
 		Files: []executorkeep.FileChange{{Path: "MEMORY.md", Kind: executorkeep.FileMemory,
 			Format: executorkeep.WholeFile.Name(), Base: &base, Digest: executorkeep.FileDigest(captured),
 			Size: int64(len(captured)), Executable: true, Captured: &captured, Object: &sealed,
-			Unloaded: true}},
+			Unloaded: true, Binary: true}},
 		LeftOut: harnessLeftOuts()}
 }
 

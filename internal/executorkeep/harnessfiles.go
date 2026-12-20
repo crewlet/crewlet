@@ -140,6 +140,21 @@ const (
 var HarnessSealedMaxBytes = secrets.SealedStreamSize(HarnessFileMaxBytes,
 	strings.Repeat("k", secrets.MaxStreamKeyIDBytes))
 
+// HarnessStoresMaxBytes bounds the stores a set keeps, together, each as big
+// as its file ([FileChange]'s Binary): 128 MiB, what the collector's grace
+// leaves beside the text a write uploads (executordomain's
+// HarnessWriteSealedMaxBytes, about 150 MiB at the store's pacing floor), as a
+// capture uploads each store once and every plan reuses it. It holds Codex's
+// memories_v2_1.sqlite at its 4,096-row clamp (about 38 MB) and its state_5 at
+// about 1.75 KB a thread. The take holds the copies in one take's room, so a
+// set at it is kept where it packs past 1.36 times.
+const HarnessStoresMaxBytes = 128 << 20
+
+// HarnessStoreSealedMaxBytes is the largest object a store is kept as:
+// [HarnessStoresMaxBytes] sealed under the longest key id.
+var HarnessStoreSealedMaxBytes = secrets.SealedStreamSize(HarnessStoresMaxBytes,
+	strings.Repeat("k", secrets.MaxStreamKeyIDBytes))
+
 // ValidHarness reports whether name is a harness's name as a seat's files are
 // kept under it: lowercase letters, digits and inner dashes (`claude-code`,
 // `opencode`), at most [HarnessMaxBytes], so it is one token of a subject and
@@ -219,6 +234,10 @@ type FileChange struct {
 	Captured   *string
 	Object     *SealedObject
 	Unloaded   bool
+	// Binary is a store its harness's row declares, a SQLite file kept whole:
+	// never inline, merged or handed to a model, always in its Object, sealed
+	// by the node that took it ([HarnessStoresMaxBytes]).
+	Binary bool `json:",omitempty"`
 }
 
 // Removed reports a change that removed its file.
@@ -414,12 +433,24 @@ const (
 	// box reads: at a launch it is neither restored nor taken, at a take the
 	// files the listing did reach are taken, and no file is read as deleted.
 	LeftUnlisted LeftOutReason = "unlisted"
+
+	// LeftStoreRefused is a store its harness's row declares that the take's
+	// rebuild refused (one the driver cannot read, a virtual table, a value
+	// the scrub cannot fit) or that has no room to rebuild or keep: no
+	// unscrubbed byte of it is kept, and the stored copy stands.
+	LeftStoreRefused LeftOutReason = "store_refused"
+
+	// LeftNotRestored is a store the launch could not write into the box as
+	// its object holds it: the harness ran without it, so what the box holds
+	// there is not the seat's to take, and the stored copy stands.
+	LeftNotRestored LeftOutReason = "not_restored"
 )
 
 // LeftOutReasons are this build's reasons.
 var LeftOutReasons = []LeftOutReason{LeftTooLarge, LeftNotText, LeftBadPath, LeftOverSet, LeftNoRoom,
 	LeftDelivered, LeftUnbased, LeftUnapplied, LeftReadersUnknown, LeftStillRunning, LeftUnkeyed, LeftOtherKey,
-	LeftInCheckout, LeftNeverCarried, LeftSetupUnknown, LeftUnlisted, LeftEvicted}
+	LeftInCheckout, LeftNeverCarried, LeftSetupUnknown, LeftUnlisted, LeftEvicted, LeftStoreRefused,
+	LeftNotRestored}
 
 // Valid is whether r is one of this build's reasons.
 func (r LeftOutReason) Valid() bool { return slices.Contains(LeftOutReasons, r) }

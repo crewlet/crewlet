@@ -1,0 +1,12 @@
+-- A seat's harness file says whether it is a store its harness's row declares
+-- (a SQLite file kept whole), so a restore writes it back byte for byte and no
+-- reader hands it to a model as text (internal/executorkeep's FileChange).
+--
+-- `binary` is 1 for such a file, whose content is always the sealed object
+-- the row names, never inline; copied from a harness record as every other
+-- column of the row is (0229).
+--
+-- NO BACKFILL: no record written before this build writes a store, and one
+-- that does is stamped at executor record version 24, which an older build
+-- retains rather than applies without it.
+ALTER TABLE executor_harness_files ADD COLUMN binary INTEGER NOT NULL DEFAULT 0;
