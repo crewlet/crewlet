@@ -66,6 +66,9 @@
 //                     a blocked prompt's, after the notice of its block, or
 //                     during "hook", between its hook's end and that notice),
 //                     and how long that turn then says nothing (slowMs);
+//                     drain, the fire's turn draining a note a hook keeps;
+//                     brief, the fire coming in the brief's turn instead,
+//                     after its request, before its answer;
 //                     early, the brief replayed in a minute's first 30 s, the
 //                     minute after it no multiple of 30, its updates'
 //                     @IN<ms>@ made the ISO time that far ahead and
@@ -371,6 +374,7 @@ async function replay(promptID) {
         fs.mkdirSync(path.dirname(chatFile()), { recursive: true })
         fs.appendFileSync(chatFile(), replace(fs.readFileSync(env.QWEN_FAKE_CHAT_SEED, "utf8"), from))
       }
+      if (background?.fold?.brief) await foldTurn(background.fold)
       if (owedReply) reply()
       owedReply = false
       briefEnded = Date.now()
@@ -466,7 +470,7 @@ async function held(id, text) {
   request(`${session}########${n}`, "ended")
   usage()
   reply()
-  if (fold?.after) await fire(fold)
+  if (fold?.after) await foldTurn(fold)
   const told = deferred.splice(0).map((again) => again())
   send({ jsonrpc: "2.0", id, result: { stopReason: background?.heldStop ?? "end_turn" } })
   beat()
@@ -507,6 +511,15 @@ async function cross(call) {
   usage()
   send({ jsonrpc: "2.0", method: "_qwencode/end_turn", params: { sessionId: session, reason: "end_turn", turnId } })
   notices.delete(about.taskId)
+  beat()
+}
+
+// foldTurn fires fold, its turn draining a note a hook keeps where
+// fold.drain, the session beaten at rest as the block ends that turn.
+async function foldTurn(fold) {
+  await fire(fold)
+  if (!fold.drain) return
+  await drainKept()
   beat()
 }
 

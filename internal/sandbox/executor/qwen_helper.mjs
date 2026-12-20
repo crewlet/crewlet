@@ -263,11 +263,13 @@ class Host {
     this.gated = () => {}
     this.requests = 0
     // blocked is the prompt of the run's a hook kept from the model, once one
-    // did (hooked); shown whether a request of the brief's turn has started;
-    // hookEnded the newest UserPromptSubmit hook of the main agent's to end,
-    // until a request of its starts or a prompt is answered (hookOver).
+    // did (hooked); shown whether a request of the brief's turn has started,
+    // and briefOver whether a fire's turn began after it (hooked); hookEnded
+    // the newest UserPromptSubmit hook of the main agent's to end, until a
+    // request of its starts or a prompt is answered (hookOver).
     this.blocked = null
     this.shown = false
+    this.briefOver = false
     this.hookEnded = null
   }
 
@@ -440,6 +442,12 @@ class Host {
     if (meta?.qwenDiscreteMessage || meta?.backgroundTurn || !turnUpdates.has(update?.sessionUpdate)) return
     const life = meta?.hookLifecycle
     if (this.prompting && clientRequest(update)) this.shown = true
+    // A FIRE'S PROMPT AFTER A PROMPT'S REQUEST STARTED opens a turn of its
+    // own: that prompt's is over, and a block after it ends the fire's (block).
+    if (update.sessionUpdate === "user_message_chunk" && scheduledSources.has(meta?.source)) {
+      if (this.prompting && this.shown) this.briefOver = true
+      if (this.sending?.delivered) this.sending.over = true
+    }
     if (life !== undefined) {
       if (life.eventName !== "UserPromptSubmit" || life.phase !== "ended" || life.agentId != null) return
       if (this.hookEnded?.outcome !== "blocked" || life.outcome === "blocked") this.hookEnded = life
@@ -487,17 +495,20 @@ class Host {
     }
     // THE HOOK'S OWN WORDS QUOTED, as somebody else's (ADR-0040).
     const by = `the hook ${hook}; it said ${JSON.stringify(says)}`
-    if (mine?.person) mine.kept = true
+    if (mine?.person && !mine.over) mine.kept = true
     // CUT where the notes were drained into the brief's turn, which the block
     // ends there (measured on 0.28.4): a notice's turn or a fire's carries no
     // work the run was asked for. The engine's note's turn cut is not heard,
-    // so the engine says that note again (holdSend). A fire queued behind a
-    // prompt shows its prompt before that prompt's answer, but makes its first
-    // request, and so drains, only after it (measured on 0.28.4), so neither
-    // flag is still set in a fire's turn.
+    // so the engine says that note again (holdSend). A fire's turn can drain
+    // before the prompt's answer: nothing in 0.28.4 waits for that answer (the
+    // one crossing measured drained 0.2 s after it). Its echo comes
+    // first all the same: #executeCronPromptInner awaits that
+    // user_message_chunk before its first model call, and a drain follows a
+    // model response (read off 0.28.4's bundle), so hooked has ended the
+    // prompt's turn before a note drained into the fire's is kept.
     const drained = this.inbox.kept().some((note) => !note.plain)
-    const cut = drained && this.prompting
-    if (drained && mine?.taken && !mine.person) mine.cut = true
+    const cut = drained && this.prompting && !this.briefOver
+    if (drained && mine?.taken && !mine.person && !mine.over) mine.cut = true
     this.out({ type: "crewlet_qwen_kept", by, ...(cut ? { cut: true } : {}) })
     process.stderr.write(`crewlet: a UserPromptSubmit hook kept a person's note from the model, so it was not delivered: ${by}\n`)
   }

@@ -174,7 +174,14 @@ func qwenKeptRun(t *testing.T, note qwenNote, background map[string]any, env []s
 func qwenKeptStream(t *testing.T, note qwenNote, background map[string]any, env []string, words ...string) (
 	stream []byte, code int, kept string) {
 	t.Helper()
-	bridge := newQwenBridge(t, note)
+	return qwenKeptNotesStream(t, []qwenNote{note}, background, env, words...)
+}
+
+// qwenKeptNotesStream is qwenKeptStream's run with the person's notes notes.
+func qwenKeptNotesStream(t *testing.T, notes []qwenNote, background map[string]any, env []string, words ...string) (
+	stream []byte, code int, kept string) {
+	t.Helper()
+	bridge := newQwenBridge(t, notes...)
 	helper, log := executor.HoldHelper(t, words...)
 	bridge.asked = log
 	raw, _ := json.Marshal(background)
@@ -389,6 +396,70 @@ func TestAQwenNoteOfTheEnginesAKeptNoteCutIsSaidAgain(t *testing.T) {
 		t.Errorf("exit %d, success %v (%s), the engine's note said %d times, the run names %q kept and lists %q; "+
 			"want the note said twice and the person's kept", code, res.Success, res.Error, said, res.NotesKept, kept)
 	}
+}
+
+// A KEPT QWEN NOTE IN A FIRE'S TURN CUTS NO PROMPT'S: a scheduled fire's
+// prompt shown after a prompt's request started opens a turn of its own, so a
+// person's note drained into it and kept, before that prompt's answer, cuts
+// neither the brief's turn, the run succeeding, nor the engine's note's, the
+// note heard and not said again, nor takes a person's prompt's turn for a
+// kept one, the run ending as that turn did, at its cap. The one order seen
+// on 0.28.4 has the fire drain after the prompt's answer; the code holds in
+// either.
+//
+// Mutations: cut the brief's turn whatever fire came after its request, or a
+// note's whatever fire came after it was delivered, or take a person's
+// prompt for kept once its turn is over: red.
+func TestAKeptQwenNoteInAFiresTurnCutsNoPrompts(t *testing.T) {
+	t.Parallel()
+	const tick = "CRONMARK-A tick"
+	const cut = "Qwen Code ended the brief's turn the note came into"
+	end := `{"do":"end","why":"the engine ended it"}`
+	agent := []map[string]any{{"tasks": []any{qwenTask("agent", "c1", "running")}}}
+	t.Run("the brief", func(t *testing.T) {
+		t.Parallel()
+		mark := filepath.Join(t.TempDir(), "turn-open")
+		res, code, kept := qwenKeptRun(t, qwenNote{Seq: 1, ID: "n-1", Inbox: "qwen_1", Message: "use staging", Mark: mark},
+			map[string]any{"noDrain": true, "updates": qwenNever(t, tick), "asks": []map[string]any{{"tasks": []any{}}},
+				"fold": map[string]any{"prompt": tick, "atMs": 0, "brief": true, "drain": true}},
+			[]string{"QWEN_FAKE_TURN_MARK=" + mark})
+		if code != 0 || !res.Success || len(res.NotesKept) != 1 || strings.Contains(res.NotesKept[0], cut) ||
+			kept != "kept qwen_1\n" {
+			t.Errorf("exit %d, success %v (%s), the run names %q kept and lists %q; want success and the note kept, nothing cut",
+				code, res.Success, res.Error, res.NotesKept, kept)
+		}
+	})
+	t.Run("the engine's note", func(t *testing.T) {
+		t.Parallel()
+		mark := filepath.Join(t.TempDir(), "turn-open")
+		say := `{"do":"say","say":"HOLD-NOTE-1","said":1}`
+		stream, code, kept := qwenKeptStream(t, qwenNote{Seq: 1, ID: "n-1", Inbox: "qwen_1", Message: "use staging", Mark: mark},
+			map[string]any{"launched": []string{"c1"}, "noDrain": true, "updates": qwenNever(t, tick), "asks": agent,
+				"fold": map[string]any{"prompt": tick, "atMs": 0, "after": true, "drain": true}},
+			[]string{"QWEN_FAKE_TURN_MARK=" + mark}, say, say, "given "+end)
+		res := executor.QwenCode{}.Parse(stream)
+		said := bytes.Count(stream, []byte(`"type":"crewlet_qwen_said"`))
+		if code != 0 || !res.Success || said != 1 || len(res.NotesKept) != 1 || kept != "kept qwen_1\n" {
+			t.Errorf("exit %d, success %v (%s), the engine's note said %d times, the run names %q kept and lists %q; "+
+				"want the note said once and the person's kept", code, res.Success, res.Error, said, res.NotesKept, kept)
+		}
+	})
+	t.Run("a person's note", func(t *testing.T) {
+		t.Parallel()
+		mark := filepath.Join(t.TempDir(), "turn-open")
+		stream, code, _ := qwenKeptNotesStream(t, []qwenNote{
+			{Seq: 1, ID: "n-1", Inbox: "qwen_1", Message: "use staging", AtRest: true},
+			{Seq: 2, ID: "n-2", Inbox: "qwen_2", Message: "use prod", Mark: mark}},
+			map[string]any{"launched": []string{"c1"}, "noDrain": true, "updates": qwenNever(t, tick), "asks": agent,
+				"heldStop": "max_turn_requests", "cancelQuiet": true,
+				"fold": map[string]any{"prompt": tick, "atMs": 0, "after": true, "drain": true}},
+			[]string{"QWEN_FAKE_TURN_MARK=" + mark}, `{"do":"hold"}`, `working {"do":"hold"}`, end)
+		res := executor.QwenCode{}.Parse(stream)
+		if len(res.NotesKept) != 1 || res.Success || !res.StoppedAtCap {
+			t.Errorf("exit %d, success %v (%s), at the cap %v, the run names %q kept; want one note kept and the run ended at its cap",
+				code, res.Success, res.Error, res.StoppedAtCap, res.NotesKept)
+		}
+	})
 }
 
 // A QWEN HOOK'S END IS OVER AT THE MAIN AGENT'S NEXT REQUEST, AND A
