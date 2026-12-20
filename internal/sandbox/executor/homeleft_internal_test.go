@@ -359,11 +359,57 @@ func TestAHomeFileTheClearCannotLookAtFailsIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(p.KimiHome(), 0o700) })
-	if _, err := r.ClearArtifacts(t.Context(), box); err == nil {
-		t.Error("the clear passed with the home's Kimi Code mcp.json out of its sight")
+	if _, err := r.ClearArtifacts(t.Context(), box); err == nil || !strings.Contains(err.Error(), "cannot be looked at") {
+		t.Errorf("the clear answered %v with the home's Kimi Code mcp.json out of its sight, want that it "+
+			"cannot be looked at", err)
 	}
 	if got := readAt(p.KimiHomeMCPConfig()); got == "" {
 		t.Error("the held copy is gone after a clear that could not look at the home's file")
+	}
+}
+
+// A HOME FILE KEPT THROUGH A LINK IS WRITTEN THROUGH IT: where the box says
+// the home's file or a directory above it is a link (a dotfiles checkout),
+// writeHome stages the body in the work directory and has the box's shell
+// write it through the link, since a box's WriteFile renames a staged copy
+// over the path and would put a plain file where the link stood; elsewhere it
+// is the box's write. A direct box resolves a link inside its home itself, so
+// only a box that answers the look can hold this.
+//
+// Mutation: write a linked file with the box's WriteFile, and this goes red.
+func TestAHomeFileKeptThroughALinkIsWrittenThroughIt(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, look string
+		through    bool
+	}{{"a link", "link\n", true}, {"a plain file", "", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			box := sandbox.NewFakeSandbox("box-1")
+			box.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
+				if strings.HasPrefix(cmd, "if [ -L ") {
+					return sandbox.ExecResult{Stdout: tc.look}, nil
+				}
+				return sandbox.ExecResult{}, nil
+			}
+			p := PathsFor(box)
+			live := p.KimiMCPConfig()
+			if err := writeHome(t.Context(), box, p, live, []byte("body")); err != nil {
+				t.Fatalf("writeHome: %v", err)
+			}
+			wrote, _ := box.ReadFile(t.Context(), live)
+			var shell bool
+			for _, e := range box.Execs() {
+				shell = shell || strings.Contains(e.Command, "> "+shellword.Quote(live))
+			}
+			if tc.through && (wrote != nil || !shell) {
+				t.Errorf("through a link the box wrote %q at the path, and its shell wrote through it: %v; "+
+					"want only the shell's write", wrote, shell)
+			}
+			if !tc.through && (string(wrote) != "body" || shell) {
+				t.Errorf("a plain file holds %q, written by the shell: %v; want the box's write", wrote, shell)
+			}
+		})
 	}
 }
 
