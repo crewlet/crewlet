@@ -466,7 +466,8 @@ func trustRepoArg(repo string) (RepoConfigRepo, *tools.Result) {
 	}
 	key, err := repoconfig.RemoteKey(repo)
 	if err != nil {
-		return refuse("`repo` is %q, neither a Gitlet repository's name nor a remote: %s.", clip(repo),
+		// Not quoted: a URL's user part may carry a credential.
+		return refuse("`repo` is neither a Gitlet repository's name nor a remote: %s.",
 			strings.TrimPrefix(err.Error(), repoconfig.ErrRemote.Error()+": "))
 	}
 	return RepoConfigRepo{Name: repo, Remote: key}, nil

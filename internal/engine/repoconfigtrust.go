@@ -12,9 +12,11 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
+	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/gitref"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
@@ -190,13 +192,63 @@ func (d runTrusts) ref(run sandbox.PendingRun, turn *turnctx.Turn, repo builtin.
 				"repository id %q: %w", turn.RunID, repo.Name, run.Repos[i].RepoID, err)
 		}
 		ref.RepoKey = coord.RepoConfigGitletKey(id)
-	} else if gitlet, err := repoconfig.RemoteKey(e.boxGitURL); err == nil &&
-		(repo.Remote == gitlet || strings.HasPrefix(repo.Remote, gitlet+"/")) {
-		return coord.RepoConfigTrustRef{}, nil, fmt.Errorf("%w: %s is this company's Gitlet; name the "+
-			"repository as you checked it out with %s", builtin.ErrRepoConfigRepoRefused, repo.Name,
-			builtin.CodeCheckoutTool)
+	} else if err := d.notOwnGitlet(run, repo); err != nil {
+		return coord.RepoConfigTrustRef{}, nil, err
 	}
 	return ref, e.backends.Fleet, nil
+}
+
+// notOwnGitlet refuses a remote on this company's own Gitlet, in each spelling
+// a seat meets: the base a box dials, as this node reads it and as the run's
+// cell rewrites a loopback host, and the deployment's own addresses, whose
+// /git/ a person clones from and whose public listener serves /box/git/. A
+// launch keys a Gitlet checkout by its id and never reads such a URL, so a
+// trust filed under one would never load; the refusal names the spelling that
+// does. The repository is named by its host and path, never the URL as spelt.
+func (d runTrusts) notOwnGitlet(run sandbox.PendingRun, repo builtin.RepoConfigRepo) error {
+	e := d.engine
+	var cell sandbox.EngineHost
+	if c := e.Company(); c != nil && c.catalogue != nil {
+		cell = c.catalogue.EngineHost(c.catalogue.CellOf(run))
+	}
+	own, name := false, ""
+	for _, base := range []struct{ url, repos string }{
+		{e.boxGitURL, ""}, {cell.Address(e.boxGitURL), ""},
+		{e.externalBase, auth.GitPrefix}, {e.webhookBase, auth.BoxGitPrefix},
+	} {
+		rest, under := remoteUnder(base.url, repo.Remote)
+		own = own || under
+		if held, ok := strings.CutPrefix(rest, strings.TrimPrefix(base.repos, "/")); under && ok &&
+			gitref.ValidRepoName(held) {
+			name = held
+		}
+	}
+	if !own {
+		return nil
+	}
+	spelling := "the name you checked it out under with " + builtin.CodeCheckoutTool
+	if name != "" {
+		spelling = fmt.Sprintf("%q, %s", name, spelling)
+	}
+	return fmt.Errorf("%w: %s is on this company's Gitlet, whose checkouts load by the repository's id, "+
+		"never by a URL; pass repo as %s", builtin.ErrRepoConfigRepoRefused, repoConfigName(repo), spelling)
+}
+
+// remoteUnder reports whether the remote key lies under the URL base, and its
+// path below the base; false for an empty base or one no key can name.
+func remoteUnder(base, key string) (string, bool) {
+	if base == "" || key == "" {
+		return "", false
+	}
+	prefix, err := repoconfig.RemoteKey(strings.TrimRight(base, "/") + "/_")
+	if err != nil {
+		return "", false
+	}
+	prefix = strings.TrimSuffix(prefix, "/_")
+	if key == prefix {
+		return "", true
+	}
+	return strings.CutPrefix(key, prefix+"/")
 }
 
 // mayTrust refuses h unless a launch of the turn's seat may run it: the

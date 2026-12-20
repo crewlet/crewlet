@@ -118,6 +118,26 @@ func (r *trustRig) chain(t *testing.T, keys org.ProviderKeys) {
 	r.e.epoch.current.Store(&Company{Org: r.turn.Org, Models: models, catalogue: manager})
 }
 
+// alias makes the rig's cell a container one whose boxes reach the engine host
+// as name.
+func (r *trustRig) alias(t *testing.T, name string) {
+	t.Helper()
+	c := r.e.Company()
+	cell := sandbox.NewFakeProvider()
+	cell.HostAlias = name
+	manager, err := sandbox.NewManager(sandbox.ManagerOptions{
+		Providers:        map[sandbox.Placement]sandbox.Provider{sandbox.Direct: cell},
+		DefaultPlacement: sandbox.Direct,
+		Runners: map[string]sandbox.Runner{
+			executor.AntigravityCLIName: sandbox.NewFakeRunner(executor.AntigravityCLIName),
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	c.catalogue = manager
+}
+
 // digestOf is a distinct digest per n.
 func digestOf(n int) string { return fmt.Sprintf("%064x", n+1) }
 
@@ -202,7 +222,8 @@ func TestATrustNamesOnlyARepositoryItsRunCanLoadForItsOwnHarness(t *testing.T) {
 	}{
 		{"a Gitlet repository the run did not check out", "api", repoconfig.AntigravityCLI,
 			builtin.ErrRepoNotCheckedOut, tools.RefusalNotFound},
-		{"this company's Gitlet by its URL", boxGitBase + "/web.git", repoconfig.AntigravityCLI,
+		{"this company's Gitlet by its URL", "https://x-access-token:sk-not-real@git.example.com/box/git/web.git",
+			repoconfig.AntigravityCLI,
 			builtin.ErrRepoConfigRepoRefused, tools.RefusalInvalid},
 		{"another harness's config", "web", "claude-code", builtin.ErrRepoConfigOtherHarness,
 			tools.RefusalInvalid},
@@ -392,6 +413,71 @@ func TestARevokeWithdrawsOnlyTheDigestItNames(t *testing.T) {
 	audits := rig.audits()
 	if last := audits[len(audits)-1]; last.Action != types.RepoConfigRevoke || last.Outcome != types.AuditApplied {
 		t.Errorf("the withdrawal was audited as %+v", last)
+	}
+}
+
+// A URL OF THIS COMPANY'S OWN GITLET IS REDIRECTED TO THE NAME THAT LOADS, in
+// every spelling a seat meets: the box base as this node reads it and as a
+// container box dials it, the address a person clones from, the public
+// listener's box path, and any other page of the deployment. A launch keys a
+// Gitlet checkout by its id, so a trust under such a URL would never load. The
+// refusal names code_checkout, the repository by its host and path, and the
+// name where the URL holds it; no credential in the URL reaches the answer,
+// the audit or the node's log. Not parallel: it captures the process's log.
+//
+// Mutations, each red: drop the code_checkout naming; name the repository by
+// the URL as spelt; drop any one spelling.
+func TestEverySpellingOfThisCompanysGitletIsRedirectedToItsName(t *testing.T) {
+	logs := captureEngineLogs(t)
+	const secret = "sk-not-real"
+	for _, tc := range []struct {
+		name, url, says string
+	}{
+		{"the box base as this node reads it", "http://x-access-token:" + secret + "@127.0.0.1:8080/box/git/web.git",
+			`pass repo as "web", the name you checked it out under with ` + builtin.CodeCheckoutTool},
+		{"the box base as a container box dials it",
+			"http://x-access-token:" + secret + "@host.docker.internal:8080/box/git/web.git", `"web"`},
+		{"the address a person clones from", "https://x-access-token:" + secret + "@crewlet.example.com/git/web.git",
+			`"web"`},
+		{"the public listener's box path", "https://hooks.example.com/box/git/web", `"web"`},
+		{"another page of the deployment", "https://crewlet.example.com/gitlet/repos/web",
+			"pass repo as the name you checked it out under with " + builtin.CodeCheckoutTool},
+		{"a dashboard link", "https://x-access-token:" + secret + "@crewlet.example.com/#/gitlet/repos/web",
+			"neither a Gitlet repository's name nor a remote"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rig := newTrustRig(t)
+			rig.e.boxGitURL = "http://127.0.0.1:8080/box/git"
+			rig.e.externalBase, rig.e.webhookBase = "https://crewlet.example.com", "https://hooks.example.com"
+			rig.chain(t, org.ProviderKeys{"agy"})
+			rig.alias(t, "host.docker.internal")
+			tool := builtin.NewTrustRepositoryConfig(runTrusts{engine: rig.e})
+			got, err := tool.CallForTurn(turnctx.WithJob(t.Context(), rig.launch), rig.turn, map[string]any{
+				"repo": tc.url, "harness": string(repoconfig.AntigravityCLI), "digest": digestOf(0),
+				"roots": []any{map[string]any{"path": ".agents", "files": 1, "bytes": 10}}, "reason": "read it",
+			})
+			if err != nil || tools.RefusalOf(got) != tools.RefusalInvalid || !strings.Contains(got.Output, tc.says) {
+				t.Fatalf("a trust of %s answered %v %v %q, want an invalid refusal saying %q", tc.name, err,
+					tools.RefusalOf(got), got.Output, tc.says)
+			}
+			if key, err := repoconfig.RemoteKey(tc.url); err == nil {
+				named := repoConfigName(builtin.RepoConfigRepo{Name: tc.url, Remote: key})
+				if !strings.Contains(got.Output, named) || !strings.Contains(got.Output, builtin.CodeCheckoutTool) {
+					t.Errorf("the redirect %q names neither %s nor %s", got.Output, named, builtin.CodeCheckoutTool)
+				}
+			}
+			if held := rig.held(t); len(held) != 0 {
+				t.Errorf("a refused trust left %+v", held)
+			}
+			if strings.Contains(got.Output, secret) || strings.Contains(fmt.Sprintf("%+v", rig.audits()), secret) {
+				t.Errorf("the URL's credential reached the answer or the audit: %q", got.Output)
+			}
+		})
+	}
+	logs.mu.Lock()
+	defer logs.mu.Unlock()
+	if strings.Contains(logs.buf.String(), secret) {
+		t.Errorf("a URL's credential reached the node's log:\n%s", logs.buf.String())
 	}
 }
 
