@@ -2143,9 +2143,11 @@ shared by the connections of its two files (one pinned writer for each of its
 core). The engine's memory limit is nine tenths of what git's transfers, the
 background budget, the page cache, the read lane and, on a node running seats,
 its [stores' rebuilds](../guides/deployment.md#when-the-host-runs-out-of-memory)
-(3 040 MiB) leave, so it holds the same lines. The lanes' and the budget's figures in this section, but the table
-below, are of the memory the pools, the answers, the page cache, the read lane and a seats node's rebuilds leave. The pools are the executor's in-process pools alone: a node running
-seats also holds its harness calls
+(3 040 MiB) leave, so it holds the same lines. The lanes' and the budget's
+figures in this section, but the table below, are of the memory the pools, the
+answers, the page cache, the read lane and a seats node's rebuilds leave. The
+pools are the executor's in-process pools alone: a node running seats also
+holds its harness calls
 ([Replica count](../guides/deployment.md#replica-count)), and its boxes' harness
 runs on its own host keep a line of their own, sized after one run and Gitlet's
 shape ([The boxes' line](../guides/deployment.md#the-boxes-line)): with Claude

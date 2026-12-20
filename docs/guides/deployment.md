@@ -1261,15 +1261,15 @@ to its CPU time, file size and life alone.
 
 The engine sets the Go runtime's memory limit (`GOMEMLIMIT`) as its runtime
 starts, to nine tenths of what its process may hold: the node's memory (the
-least of the machine's and every cgroup limit) less what the node holds
-outside the runtime. That is the store's [page cache](#the-page-cache), its
+least of the machine's and every cgroup limit) less what the node holds outside
+the runtime. That is the store's [page cache](#the-page-cache), its
 [boxes' line](#the-boxes-line), on a node hosting boxes its session stores'
-rebuilds ([above](#when-the-host-runs-out-of-memory)) and, on a node serving Gitlet, 224 MiB for each
-admitted git transfer, the background budget its maintenance may hold and its
-read lane's git processes. Near the
-limit the collector works harder rather than let the heap grow, so the
-executor's pools are kept at half again their live size, not twice it, and a
-Gitlet node keeps the same lines from its background work
+rebuilds ([above](#when-the-host-runs-out-of-memory)) and, on a node serving
+Gitlet, 224 MiB for each admitted git transfer, the background budget its
+maintenance may hold and its read lane's git processes. Near the limit the
+collector works harder rather than let the heap grow, so the executor's pools
+are kept at half again their live size, not twice it, and a Gitlet node keeps
+the same lines from its background work
 ([Memory](../concepts/gitlet.md#the-cache-on-a-gitlet-node)). The tenth it
 leaves is for what no line counts: native fragmentation. `engine_memory_limit`
 logs the limit, the memory and where it was read, what git holds, everything
@@ -1384,7 +1384,7 @@ holds at the lightest one-turn peak among its harnesses; with no such line
 at once (`node.max_concurrent`), at most 458 MiB at the defaults, 764 MiB of
 the runtime's line, which such a node reaches from about 8 GiB (247 MiB at
 7 GiB). A node of two cores with a line of Claude Code's `direct` runs keeps
-141 MiB at 8 GiB, 505 MiB at 16 GiB and 1293 MiB at 32 GiB. After
+141 MiB at 8 GiB, 505 MiB at 16 GiB and 1 293 MiB at 32 GiB. After
 each charge the readings least recently advanced are let go until the rest fit,
 and one that alone holds past the budget is let go itself, so the readings
 never hold more; each is counted on `crewlet.executor.readings.dropped` and
