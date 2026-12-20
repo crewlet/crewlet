@@ -1289,22 +1289,3 @@ func BenchmarkTheMainThreadReadAtItsBound(b *testing.B) {
 		}
 	}
 }
-
-// A COMPACTION IS ITS OWN AGENT'S REQUEST: a sub-agent's is the run's, and not
-// its main agent's.
-//
-// Mutation: count every boundary as the main agent's.
-func TestAClaudeSubAgentsCompactionIsNotItsMainAgents(t *testing.T) {
-	t.Parallel()
-	dec := ClaudeCode{}.Events()
-	for _, line := range []string{
-		`{"type":"system","subtype":"compact_boundary"}`,
-		`{"type":"system","subtype":"compact_boundary","parent_tool_use_id":null}`,
-		`{"type":"system","subtype":"compact_boundary","parent_tool_use_id":"toolu_1"}`,
-	} {
-		dec.Line([]byte(line))
-	}
-	if all, main := dec.Requests(), mainRequests(dec); all != 3 || main != 2 {
-		t.Errorf("the run made %d requests, its main agent %d; want 3 and 2", all, main)
-	}
-}

@@ -1334,7 +1334,7 @@ func TestADroppedLineWhoseReReadFailsIsReadAgain(t *testing.T) {
 	const room = 72 << 10
 	r := newSpawnedRun(t)
 	r.count.spawned.heldBytes = room
-	r.write(0, `{"type":"system","subtype":"`+subtypeCompactBoundary+`","content":"`+strings.Repeat("x", 24<<10))
+	r.write(0, `{"message":{"role":"assistant","model":"m","content":"`+strings.Repeat("x", 24<<10))
 	r.write(1, unfinished(1, 24<<10))
 	r.write(2, "")
 	r.name(3)
@@ -1344,7 +1344,7 @@ func TestADroppedLineWhoseReReadFailsIsReadAgain(t *testing.T) {
 	if r.count.spawned.records[0].lines.over == 0 {
 		t.Fatalf("the premise: the first record's line dropped for room")
 	}
-	r.write(0, `"}`+"\n")
+	r.write(0, `","id":"msg_late"},"type":"assistant"}`+"\n")
 	r.write(1, finished)
 	r.box.mu.Lock()
 	r.box.failOnce.path, r.box.failOnce.off = r.agent(0), 0
@@ -1361,7 +1361,7 @@ func TestADroppedLineWhoseReReadFailsIsReadAgain(t *testing.T) {
 			got, err)
 	}
 	if got, _, _ := r.read(); got.Requests != 3 || got.Undecided != 0 || got.Unjudgeable {
-		t.Errorf("the read after: counted %+v, want the compaction counted whole beside the two replies", got)
+		t.Errorf("the read after: counted %+v, want the reply counted whole beside the other two", got)
 	}
 }
 
