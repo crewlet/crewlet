@@ -22,7 +22,8 @@
  * stood where they are ([useStillPresses]); a key's press is the focused
  * control's, wherever it stands. What is drawn above the panel moves them too,
  * with the picture, where it cannot be kept from it (`steady.ts`): a press is
- * taken only once the picture has stood alike ([PictureStood]).
+ * taken only once the picture has stood alike ([PictureStood]), and so is one
+ * of the controls' row, which moves with it ([usePicturePresses]).
  *
  * # Stood from the frame that shows it
  *
@@ -275,4 +276,14 @@ export function useStillPresses(el: RefObject<HTMLElement | null>): StillPresses
   return usePointer(
     (e, began) => e.detail === 0 || (e.detail === 1 && began !== null && seen(began)),
   );
+}
+
+/**
+ * The presses of controls that move with the held picture alone, by stood
+ * (`steady.ts`): a pointer's click taken only where its press began once the
+ * picture had stood, each of a double click alike; a click no pointer began
+ * wherever it stands.
+ */
+export function usePicturePresses(stood: (began: number) => boolean): StillPresses {
+  return usePointer((e, began) => e.detail === 0 || (began !== null && stood(began)));
 }

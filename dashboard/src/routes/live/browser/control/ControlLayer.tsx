@@ -61,9 +61,8 @@
  * own list of the tabs gives way to the page's ([ControlLayerProps.onTabs]).
  * Meanwhile the picture is kept where the reader sees it, whatever is drawn
  * above the panel, and a press counts only once it stood there (`steady.ts`,
- * [ControlLayerProps.frame]). A box
- * that plays no input leaves Hand back alone ([useWatchOnly]), and the idle
- * warning says to hand it back.
+ * [ControlLayerProps.frame]). A box that plays no input leaves Hand back alone
+ * ([useWatchOnly]), and the idle warning says to hand it back.
  *
  * # What is heard, and where focus goes
  *
@@ -112,7 +111,7 @@ import { HandBackForm, handBackHeld, type HandBackDraft } from "./HandBackForm.t
 import { Holding, type Fact, type PictureProps } from "./Holding.tsx";
 import { outboxOf } from "./outbox.ts";
 import { WhoHasIt, usePeople, type People, type Somebody } from "./people.tsx";
-import { PictureStood } from "./presses.ts";
+import { PictureStood, usePicturePresses, type StillPresses } from "./presses.ts";
 import { useSteady } from "./steady.ts";
 import { Said } from "./Said.tsx";
 import {
@@ -416,6 +415,9 @@ function Layer({
   // with the take.
   const take = holding || state.phase === "handing_back" ? state.take : null;
   const steady = useSteady(frame, take !== null);
+  // THE ROW MOVES WITH THE PICTURE: under it on a phone, a press aimed at the
+  // picture's foot as it moved would land on Let go.
+  const rowPresses = usePicturePresses(steady.stood);
   const [page, setPage] = useState<PageHeard | null>(null);
   if (page !== null && page.take !== take) setPage(null);
   const onHeard = useCallback(
@@ -638,13 +640,14 @@ function Layer({
       {has && <WhoHasIt who={has.who} sentence={has.sentence} />}
       {asks}
       {presses && (
-        <div className="browser-control-row">
+        <div className="browser-control-row" {...rowPresses.watch}>
           <RowButton
             ref={first}
             press={presses[0]}
+            taken={rowPresses.taken}
             primary={state.phase !== "idle" && state.phase !== "ended"}
           />
-          {presses[1] && <RowButton press={presses[1]} />}
+          {presses[1] && <RowButton press={presses[1]} taken={rowPresses.taken} />}
         </div>
       )}
       {state.phase === "ended" && <Ended state={state} />}
@@ -700,14 +703,19 @@ function Layer({
   );
 }
 
-/** One of the row's two buttons: held, it keeps focus and says why on hover as on the page. */
+/**
+ * One of the row's two buttons: held, it keeps focus and says why on hover as
+ * on the page; a click it does not take ([StillPresses.taken]) does nothing.
+ */
 function RowButton({
   ref,
   press,
+  taken,
   primary = false,
 }: {
   ref?: Ref<HTMLButtonElement>;
   press: Press;
+  taken: StillPresses["taken"];
   primary?: boolean;
 }) {
   return (
@@ -717,7 +725,9 @@ function RowButton({
       loading={press.out}
       disabledReason={press.held}
       title={press.held}
-      onClick={press.onPress}
+      onClick={(e) => {
+        if (taken(e)) press.onPress?.();
+      }}
     >
       {press.label}
     </Button>

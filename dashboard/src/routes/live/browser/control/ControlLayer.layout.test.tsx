@@ -838,6 +838,38 @@ test("a press of the picture is held from a move to SEEN_MS after the frame that
   }
 });
 
+// THE CONTROLS' ROW MOVES WITH THE PICTURE where it cannot be kept, and stands
+// under it on a phone, where a press aimed at the picture's foot would land on
+// Let go: a pointer's press of it is taken only once the picture has stood
+// where it is, as the held page's are.
+// Mutation: take a press of the row whatever the picture did.
+test("the controls' row takes a press only once the picture has stood where it is", async () => {
+  const above = document.createElement("div");
+  above.style.height = "120px";
+  host.before(above);
+  try {
+    const at = await mounted(1100);
+    await hold(at);
+    at.show({ ...showing({}), frame: PICTURE });
+    await painted();
+    await painted();
+    await at.pass(SEEN_MS);
+    above.style.height = "0px";
+    await painted();
+    engine.forget();
+    await userEvent.click(button("Let go"));
+    await at.pass();
+    expect(engine.of("release")).toEqual([]);
+    await painted();
+    await at.pass(SEEN_MS);
+    await userEvent.click(button("Let go"));
+    await at.pass();
+    expect(engine.of("release")).toHaveLength(1);
+  } finally {
+    above.remove();
+  }
+});
+
 // Mutation: draw what the page asks over the picture, or above it.
 test.each([1100, 390])("at %ipx what the page asks moves no part of the picture", async (width) => {
   const at = await mounted(width);

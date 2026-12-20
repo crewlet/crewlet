@@ -1,0 +1,1 @@
+import{Cm as e}from"./index-BiG6HqXd.js";var t={no_admin_holder:{label:`No admin`,tone:`danger`},person_without_credential:{label:`Can’t sign in`,tone:`warning`},binding_dangling:{label:`Seat removed`,tone:`warning`},admin_clamped_by_node:{label:`Admin off on this node`,tone:`neutral`}};function n(n){return e.includes(n)?t[n]:void 0}export{n as t};

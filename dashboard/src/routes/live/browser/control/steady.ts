@@ -42,8 +42,9 @@
  * on it or onto it, but by a scroll of theirs, a press goes only where it
  * began [SEEN_MS] or more after the frame that showed it where it stands
  * ([Steady.stood]), and never while it stands somewhere no frame has shown
- * yet: a press on the picture (`capture.ts`), and a press of a control beside
- * or under it, which moved with it (`presses.ts`).
+ * yet: a press on the picture (`capture.ts`), and a pointer's press of the
+ * controls' row or of the held page's controls, which moved with it
+ * (`presses.ts`).
  */
 
 import { useCallback, useEffect, useRef, type RefObject } from "react";
