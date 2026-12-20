@@ -731,7 +731,8 @@ class Host {
   // qwen/control/session/task/cancel naming its kind, and waits for the turns
   // Qwen Code opens to tell of each to START, within holdEndBoundMs: a
   // stopped task's end is told in a turn of its own, which runs whole, so a
-  // sub-agent stopped is heard (measured on 0.28.4).
+  // sub-agent stopped is heard (measured on 0.28.4). A note already written
+  // runs whole too, past the bound: its prompt is the session's to answer.
   async holdStop(session) {
     for (const t of this.listed) {
       const done = await this.call("qwen/control/session/task/cancel", { sessionId: session, taskId: String(t.id),
@@ -744,7 +745,7 @@ class Host {
     const beat = this.beat.seq
     const until = Date.now() + holdEndBoundMs
     while (!this.stopping && !this.outputClosed && this.listed.length > 0) {
-      if (this.turns.size === 0 && ((this.beat.seq > beat && this.quiet()) || Date.now() >= until)) break
+      if (this.turns.size === 0 && this.sending === null && ((this.beat.seq > beat && this.quiet()) || Date.now() >= until)) break
       await this.pause(taskPollMs)
     }
   }

@@ -308,3 +308,26 @@ func TestAHeldQwenRunAtRestSaysAPersonsNoteAtOnce(t *testing.T) {
 		t.Errorf("the notes confirmed read are %v, want n-1", got)
 	}
 }
+
+// A QWEN NOTE IN FLIGHT AS THE ENGINE ENDS THE RUN RUNS WHOLE: told to end
+// while its note's turn has yet to show, the run waits for that turn past the
+// stop of what it listed, rather than close Qwen Code under it.
+//
+// Mutation: end once the session beats at rest, whatever note is under way:
+// red.
+func TestAQwenNoteInFlightAsTheRunEndsRunsWhole(t *testing.T) {
+	t.Parallel()
+	_, code, saw, _, heard := qwenHeldRun(t, map[string]any{"launched": []string{"c1"}, "slowMs": 2000, "cancelQuiet": true,
+		"asks": []map[string]any{{"tasks": []any{qwenTask("agent", "c1", "running")}}}}, 60_000,
+		`{"do":"say","say":"HOLD-NOTE-1","said":1}`, `working {"do":"end","why":"the engine ended it"}`)
+	cancelled, delivered := false, false
+	for _, s := range saw {
+		cancelled = cancelled || s["cancel"] != nil
+	}
+	for _, h := range heard {
+		delivered = delivered || h["delivered"] == 1.0
+	}
+	if code != 0 || !cancelled || !delivered {
+		t.Errorf("exit %d, stopped %v: the hold client heard %v, want the note delivered after the stop", code, cancelled, heard)
+	}
+}

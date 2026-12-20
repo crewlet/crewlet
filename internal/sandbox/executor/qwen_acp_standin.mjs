@@ -70,7 +70,9 @@
 //                     UserPromptSubmit hook blocks, as 0.28.4 told such a
 //                     block (hook-blocked.updates.jsonl) and ended its turn,
 //                     blockSaysMs after the hook's end before saying why;
-//                     noDrain, a brief's turn that asks for no notes
+//                     noDrain, a brief's turn that asks for no notes;
+//                     cancelQuiet, a task's cancel told of in no turn, the
+//                     session beaten at rest at once
 //
 // A held run's helper asks for the active-work heartbeat at initialize: the
 // stand-in then beats each change of what holds the session (a cron turn's
@@ -456,6 +458,10 @@ process.stdin.on("data", (chunk) => {
       case "qwen/control/session/task/cancel": {
         log({ cancel: m.params })
         send({ jsonrpc: "2.0", id: m.id, result: { cancelled: true, status: "cancelled" } })
+        if (background?.cancelQuiet) {
+          beat()
+          break
+        }
         const agent = m.params?.taskKind === "agent"
         const call = agent ? String(m.params.taskId).replace(/^general-purpose-/, "") : undefined
         notify(`${session}########cancel-${m.params?.taskId}`, { kind: m.params?.taskKind, toolUseId: call,
