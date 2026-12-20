@@ -247,6 +247,22 @@ func kimiHookBlockedNote(t *testing.T, id string) (wire string, turn map[string]
 	return wire, turn
 }
 
+// A NOTE A HOOK KEPT FROM KIMI'S MODEL IS NEVER READ, whatever the session
+// does after: 2.7.2 records the note's user message before the hook's block,
+// and a later turn's request would otherwise count it carried.
+//
+// Mutation: read no prompt's completion: red.
+func TestANoteAHookKeptFromKimisModelIsNeverRead(t *testing.T) {
+	t.Parallel()
+	kept, _ := kimiHookBlockedNote(t, KimiNoteID("kept"))
+	later := `{"type":"context.append_message","agentId":"main","message":{"role":"user","content":[],"id":"` +
+		KimiNoteID("later") + `"}}` + "\n" + `{"type":"usage.record","agentId":"main","usage":{"inputOther":1},"usageScope":"turn"}` + "\n"
+	held, err := kimiNotesHeld(t.Context(), strings.NewReader(kept+later), kimiServed("kept", "later"), nil)
+	if err != nil || !slices.Equal(held, []string{"later"}) {
+		t.Errorf("held = %v (%v), want the later note alone", held, err)
+	}
+}
+
 // A HOOK THAT KEEPS THE ENGINE'S NOTE FROM A KIMI RUN'S MODEL ENDS THE RUN AT
 // ONCE, AND THE NOTE IS NEVER DELIVERED: 2.7.2 opens the note's turn, records
 // the hook's word and completes the prompt `blocked`, with no step and no turn
