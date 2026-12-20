@@ -26,8 +26,8 @@ var errRebuildRoomHeld = errors.New("sandbox: this node's rebuild room stayed he
 // BY THE BYTE: each rebuild reserves what its store needs of both, so small
 // stores rebuild side by side, only a large one waits, and a process's
 // rebuilds never hold more data than one at the bound, internal/nodebudget's
-// line. A waiter is served whenever its need fits,
-// never queued behind a larger one as [semaphore.Weighted] would.
+// line. A waiter is served whenever its need fits, never queued behind a
+// larger one as [semaphore.Weighted] would.
 //
 // LOCK ORDER: spool room, then rebuild room. A take reserves it holding its
 // spool room ([spoolHold.scrubbing] is the only way to it), and a rebuild takes
