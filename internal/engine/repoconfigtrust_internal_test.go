@@ -672,3 +672,51 @@ func TestALaunchWhoseTrustsCannotBeReadCarriesThemUnread(t *testing.T) {
 		t.Errorf("repo_config_trusts_unread = %v, want one WARN per launch", warned)
 	}
 }
+
+// A TRUST LOADS UNDER THE KEY IT WAS FILED UNDER: what
+// trust_repository_config files a seat's trust by is what its next launch hands the box and what the
+// box looks a checkout up by, the grant's gitlet:<id> for a Gitlet checkout
+// (the key the launch hands the run by its directory, from the grants a
+// carried-on round keeps) and the remote key of the checkout's origin, in
+// whatever spelling the box's clone holds it, for any other. A key that
+// differs on either side files a trust that answers "trusted" and never loads.
+//
+// Mutations, each red: file a Gitlet trust by its name; file a remote by the
+// URL as the seat spelled it; read another seat's trusts at launch.
+func TestATrustLoadsUnderTheKeyItWasFiledUnder(t *testing.T) {
+	t.Parallel()
+	rig := newTrustRig(t)
+	ctx := t.Context()
+	tool := builtin.NewTrustRepositoryConfig(runTrusts{engine: rig.e})
+	for i, repo := range []string{"web", "https://GitHub.com/acme/api.git"} {
+		got, err := tool.CallForTurn(turnctx.WithJob(ctx, rig.launch), rig.turn, map[string]any{"repo": repo,
+			"harness": string(repoconfig.AntigravityCLI), "digest": digestOf(i), "reason": "read every hook",
+			"roots": []any{map[string]any{"path": ".agents", "files": 1, "bytes": 10}}})
+		if err != nil || got.Failed {
+			t.Fatalf("trusting %s answered %s, %v", repo, got.Output, err)
+		}
+	}
+
+	launch := rig.e.launchRepoConfig(ctx, rig.turn, executor.AntigravityCLIName)
+	if launch == nil || launch.Unread {
+		t.Fatalf("the next launch carries %+v, want the seat's trusts read", launch)
+	}
+	grants, err := carriedGrants(ctx, rig.e.sandbox.Load().pending, rig.turn.RunID, true)
+	if err != nil || len(grants.Repos) != 1 {
+		t.Fatalf("the round carried on keeps %+v, %v; want the web grant", grants.Repos, err)
+	}
+	origin, err := repoconfig.RemoteKey("git@github.com:acme/api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lookups := map[string]string{
+		coord.RepoConfigGitletKey(uuid.MustParse(grants.Repos[0].RepoID)): digestOf(0),
+		origin: digestOf(1),
+	}
+	for key, digest := range lookups {
+		if !slices.Contains(launch.Trusted, sandbox.RepoConfigTrusted{RepoKey: key, Digest: digest}) {
+			t.Errorf("the box looks a checkout up as %s at %s and the launch carries %+v", key, digest,
+				launch.Trusted)
+		}
+	}
+}
