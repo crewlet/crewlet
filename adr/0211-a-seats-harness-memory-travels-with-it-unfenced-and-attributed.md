@@ -59,6 +59,7 @@
   - `internal/sandbox/executor.TestAFirstTakeReadsAnyNumberOfTheRunsFiles`
   - `internal/sandbox/executor.TestAFirstTakeInABoxWithNoStatNamesItsScope`
   - `internal/sandbox/executor.TestARunCannotBreakALaunchByWhatItLeavesAtTheKeptPlace`
+  - `internal/sandbox/executor.TestAKeptPlaceTheBoxCannotReachIsNotNoneKept`
   - `internal/sandbox/executor.TestAScopeTheTakeCannotListIsUnlisted`
   - `internal/sandbox/executor.TestATakeKeepsOnlyItsOwnHarnesssPlace`
   - `internal/sandbox/executor.TestAPriorPlaceThatWillNotEmptyLeavesNoScopeOut`
@@ -174,7 +175,8 @@ seat already held are not kept, and the seat's version stands
 writes again can overwrite the seat's, as two boxes adding one path can; a
 place on a mount whose times come from another clock may be judged wrongly;
 a file the box's setup writes there in the launch's own second is taken as
-the run's; and a box with no `stat`, or one that will not time the launch's record, takes none (`place_untimed`).
+the run's; and a box with no `stat`, or one that will not time the launch's
+record, takes none (`place_untimed`).
 
 Defence in depth, not a gap: a harness or a box image that loads a markdown
 file from a home directory no runner declares (a shell's `~/.bashrc.d/`, an

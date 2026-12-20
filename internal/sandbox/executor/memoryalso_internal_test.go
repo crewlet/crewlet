@@ -876,3 +876,47 @@ func TestAKeptPlaceTheBoxCannotReachIsNotNoneKept(t *testing.T) {
 		})
 	}
 }
+
+// A FIRST TAKE COMPARES TIMES OF ANY DIGITS UNDER EVERY SHELL A BOX MAY RUN:
+// a status change past 2³¹ seconds (2038-01-19) is no earlier than one before
+// it, as a shell of 32-bit integers (mksh) would otherwise wrap it; one of more
+// digits is later, of fewer earlier, and an equal one is the run's.
+//
+// Mutation: compare the two as numbers, and mksh reads 2³¹ as before 2³¹ - 1.
+func TestAFirstTakeComparesTimesOfAnyDigitsUnderEveryShell(t *testing.T) {
+	t.Parallel()
+	bin, dir := t.TempDir(), t.TempDir()
+	sh := prereqtest.OnPath(t, "sh", "every box runs it", "install sh")
+	cat := prereqtest.OnPath(t, "cat", "every box runs it", "install cat")
+	// The stand-in stat prints the file's own bytes as its status change.
+	if err := os.WriteFile(filepath.Join(bin, "stat"), []byte("#!"+sh+"\nexec "+cat+" -- \"$4\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	times := map[string]string{"past": "2147483648", "before": "2147483646", "same": "2147483647", "longer": "10000000000",
+		"shorter": "999999999"}
+	for name, at := range times {
+		put(t, dir, name, at)
+	}
+	const want = "./longer ./past ./same"
+	for _, shell := range []string{"sh", "dash", "bash", "mksh", "busybox"} {
+		argv := []string{prereqtest.OnPath(t, shell, "a box's image may run its scripts under it", "install "+shell+", as ci.yml does")}
+		if shell == "busybox" {
+			argv = append(argv, "sh")
+		}
+		args := append(argv, "-c", firstTakeEach, "_", "2147483647")
+		for _, name := range slices.Sorted(maps.Keys(times)) {
+			args = append(args, "./"+name)
+		}
+		cmd := exec.CommandContext(t.Context(), args[0], args[1:]...)
+		cmd.Dir, cmd.Env = dir, append(os.Environ(), "PATH="+bin)
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("%s: %v", shell, err)
+		}
+		got := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
+		slices.Sort(got)
+		if strings.Join(got, " ") != want {
+			t.Errorf("%s took %q, want %q", shell, got, want)
+		}
+	}
+}

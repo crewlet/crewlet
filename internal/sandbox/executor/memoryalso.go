@@ -313,9 +313,22 @@ func firstTakeCommand(record, dir string) string {
 r=$(stat -c %Z -- ` + q(record) + ` 2>/dev/null) || r=
 case $r in '' | *[!0-9]*) printf '%s' ` + q(firstTakeUntimed) + `; exit 0 ;; esac
 cd -- ` + q(dir) + ` 2>/dev/null || exit 0
-find . ! -type d -exec sh -c 'r=$1; shift; for f; do c=$(stat -c %Z -- "$f" 2>/dev/null) && [ "$c" -ge "$r" ] && printf "%s\0" "$f"; done' _ "$r" {} +
+find . ! -type d -exec sh -c ` + q(firstTakeEach) + ` _ "$r" {} +
 exit 0`
 }
+
+// firstTakeEach prints, NUL-ended, each of its files after the first argument
+// whose status changed no earlier than that second ($1). It compares the two
+// as digits, nine at a time behind a 1 (so never past 2³¹, nor read as octal):
+// the clock passes 2³¹ on 2038-01-19, where a shell of 32-bit integers (mksh)
+// wraps.
+const firstTakeEach = `r=$1; shift; for f; do c=$(stat -c %Z -- "$f" 2>/dev/null) || continue
+case $c in '' | *[!0-9]*) continue ;; esac
+a=$c b=$r ge=; [ ${#a} -gt ${#b} ] && ge=1; [ ${#a} -lt ${#b} ] && ge=0
+while [ -z "$ge" ]; do case ${#a} in [1-9]) x=1$a y=1$b ;; *) x=1${a%"${a#?????????}"} y=1${b%"${b#?????????}"} ;; esac
+if [ ${#x} -le 10 ] && [ ${#y} -le 10 ] && [ "$x" -ne "$y" ]; then if [ "$x" -gt "$y" ]; then ge=1; else ge=0; fi
+else a=${a#"${x#1}"} b=${b#"${y#1}"}; [ -n "$a" ] || ge=1; fi; done
+[ "$ge" = 0 ] || printf '%s\0' "$f"; done`
 
 // heldOnly is what a first take at a stated place carries of content, a file
 // the seat held at the launch (its base held): only the entries the seat did
