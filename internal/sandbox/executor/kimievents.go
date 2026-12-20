@@ -623,9 +623,9 @@ func (d *kimiEvents) Requests() int { return kimiRequests(d.requests(), d.made, 
 // sub-agent's steps off its socket too, which the stream leaves out.
 func kimiRequests(streamed, recorded, beside int) int { return max(streamed, recorded) + beside }
 
-// calls is the run's Turns ([sandbox.Result.Turns]): every model call, its
-// steps and every agent's compactions, which are spend and no step.
-func (d *kimiEvents) calls() int { return d.Requests() + d.compacted + d.subCompacted }
+// modelCalls is the run's Turns ([sandbox.Result.Turns]): every model call,
+// its steps and every agent's compactions, which are spend and no step.
+func (d *kimiEvents) modelCalls() int { return d.Requests() + d.compacted + d.subCompacted }
 
 // mainRequests implements [mainRequester]: the main agent's steps its turns
 // showed, which the live watch takes the larger of with its record's.
@@ -661,7 +661,7 @@ func (d *kimiEvents) Result() sandbox.Result {
 		return sandbox.Result{Error: "the harness's output is not its event stream, so it never reported how its run ended"}
 	}
 	text := strings.TrimSpace(d.answer)
-	res := sandbox.Result{Text: text, DeliveredRefs: deliveredRefs(text), Turns: d.calls()}
+	res := sandbox.Result{Text: text, DeliveredRefs: deliveredRefs(text), Turns: d.modelCalls()}
 	res.Transcript, res.TranscriptElidedLines, res.TranscriptElidedBytes = d.transcript.result()
 	if spent, stated := d.runSpend(); stated {
 		res = spent.on(res)
