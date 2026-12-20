@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -129,10 +130,13 @@ const (
 // speaker [requesterOf] reads, as the registry resolved them ([speakerOf]).
 type wakeOrigin struct {
 	requester, login string
-	sender           types.CanonicalIdentity
-	workingFor       *types.WorkingFor
-	conversation     string
-	item             *types.WorkItem
+	// self is a record whose actor is the seat itself, and engine one the
+	// engine wrote as no actor ([recordActor]).
+	self, engine bool
+	sender       types.CanonicalIdentity
+	workingFor   *types.WorkingFor
+	conversation string
+	item         *types.WorkItem
 	// room is the chat room it was written in, as its conversation's
 	// identity begins ([roomOf]), "" for a wake that is no chat message.
 	room string
@@ -145,15 +149,40 @@ func (e *Engine) originOf(handle string, ev *events.Event) wakeOrigin {
 	login, _ := credentialRequesterOf(evs, evs, interactions, handle)
 	item, _ := workItemOfEvent(ev)
 	sender := speakerOf(interactions, handle)
+	self, engine := recordActor(e.Registry(), handle, ev)
 	return wakeOrigin{
 		requester:    requesterIdentity(e.Company(), requesterOf(evs, interactions, handle)),
 		login:        login,
+		self:         self,
+		engine:       engine,
 		sender:       sender,
 		workingFor:   workingForIn(evs),
 		conversation: notify.ConversationIdentityOf(ev),
 		item:         item,
 		room:         roomOf(ev),
 	}
+}
+
+// recordActor reports, of notification ev woken for seat handle, whether its
+// actor is that seat (a first-party writer's seat, or a vendor actor the
+// registry resolves to it: [notify.SelfAction]), as its own action's outcome
+// is, and whether the engine wrote it as no actor ([iam.ActorSystem]).
+func recordActor(registry *notify.Registry, handle string, ev *events.Event) (self, engine bool) {
+	n, ok := events.DataAs[*types.ExternalNotification](ev)
+	if !ok || n == nil {
+		return false, false
+	}
+	if w := n.Writer; w != nil {
+		switch w.Kind {
+		case iam.ActorSystem:
+			return false, true
+		case iam.ActorAgent, iam.ActorHuman:
+			return strings.TrimSpace(w.Seat) == handle, false
+		}
+		return false, false
+	}
+	return notify.SelfAction(registry, n.NotificationSource, notify.ActorOf(n.Metadata),
+		notify.Party{Handle: handle}), false
 }
 
 // roomOf is the chat room ev was written in, namespaced by its transport as
@@ -266,6 +295,10 @@ func wakeRelation(run sandbox.PendingRun, o wakeOrigin, label provenance.Label,
 		o.workingFor = nil
 	}
 	switch {
+	case o.self:
+		return steer.RelationSelf
+	case o.engine:
+		return steer.RelationEngine
 	case isRequester(run, o):
 		return steer.RelationRequester
 	case lead(o):
@@ -281,8 +314,8 @@ func wakeRelation(run sandbox.PendingRun, o wakeOrigin, label provenance.Label,
 // login, and its words are fenced `external`, as an [provenance.Author.Outside]
 // writer's or nobody's on a vendor's surface are ([provenance.TrustFor]).
 func (o wakeOrigin) outside(seat string, label provenance.Label) bool {
-	return !somebody(o.as(seat)) && o.login == "" && o.sender.Handle == "" && o.sender.Login == "" &&
-		label.Trust == provenance.TrustExternal
+	return !o.self && !o.engine && !somebody(o.as(seat)) && o.login == "" && o.sender.Handle == "" &&
+		o.sender.Login == "" && label.Trust == provenance.TrustExternal
 }
 
 // stamped is w as filed for run: its writer's relation to the run

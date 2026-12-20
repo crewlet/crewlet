@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -213,5 +214,51 @@ func TestEachWriterOfABurstIsStatedWithTheirOwnRelation(t *testing.T) {
 	merged.e.routeSeat(ctx, "swe", merged.subject, merged.group, newRouteMemo())
 	if got := merged.filed(t); len(got) != 0 {
 		t.Errorf("a merged burst of the requester's line and an outsider's was filed as one wake: %v", got)
+	}
+}
+
+// A SEAT'S OWN OUTCOME IS ITS OWN, AND THE ENGINE'S RECORD THE ENGINE'S. A
+// failed check of the seat's own push, which reaches its actor anyway, is
+// stamped self and headed as this seat's; a record the engine wrote as no
+// actor is stamped engine and headed as the engine's. Neither is a colleague
+// nor anybody's request, nor asked to be answered.
+//
+// Mutation: stamp either colleague, or read neither actor off the record, and
+// this goes red.
+func TestASeatsOwnOutcomeAndTheEnginesRecordAreStatedAsSuch(t *testing.T) {
+	t.Parallel()
+	r := newRouterRig(t)
+	run := mustRow(t, r.store, "run-1")
+	for _, tc := range []struct {
+		name    string
+		writer  *types.NotificationWriter
+		want    steer.Relation
+		heading string
+	}{
+		{"a failed check of the seat's own push", notify.FirstPartyWriter(iam.ActorAgent, "swe", nil, nil),
+			steer.RelationSelf, "this seat"},
+		{"the engine's record", notify.FirstPartyWriter(iam.ActorSystem, "", nil, nil),
+			steer.RelationEngine, "the engine"},
+	} {
+		ev := events.New(types.ExternalNotification{NotificationSource: gitlet.Source,
+			SourceEventType: "checks", Sender: tc.writer.Seat, Body: "the check `unit` failed on web!7",
+			Addressed: true, Writer: tc.writer,
+			Metadata: map[string]string{notify.ActorField: tc.writer.Seat,
+				gitlet.MetaVia: string(gitlet.ReasonChecksFailed)}}, events.TraceContext{})
+		ev.Payload = map[string]any{notify.ConversationField: "chat:C1"}
+		o := r.e.originOf("swe", ev)
+		w, ok := r.e.wakeFor("swe", ev, o)
+		if !ok {
+			t.Fatalf("%s made no wake", tc.name)
+		}
+		w = r.e.stamped(w, run, o, func(as wakeOrigin) bool { return r.e.writesAsLead(t.Context(), "swe", run, as) })
+		if w.Relation != tc.want {
+			t.Errorf("%s is stamped %q, want %q", tc.name, w.Relation, tc.want)
+		}
+		msg := prompts.WakeMessage(w, provenance.NewBoundary(), "chat:C1")
+		if !strings.HasPrefix(msg, prompts.WakeHeadOpen+tc.heading+prompts.WakeHeadClose) ||
+			strings.Contains(msg, "a colleague in the company") || strings.Contains(msg, "is whom this turn works for") {
+			t.Errorf("%s is not headed as %q's own record:\n%s", tc.name, tc.heading, msg)
+		}
 	}
 }

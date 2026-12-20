@@ -270,8 +270,10 @@ Fencing reduces prompt injection; it does not remove it. The structural defences
 
 A message somebody writes about a seat's running executor run, and that is handed to the run as a [wake item](code-sandbox.md#notes-to-a-running-run), carries its words in the fence above. Before the fence, the engine adds a header that it decides from identity, never by a model:
 
-- **Who wrote it.** A seat is named by its label on the chart, never by a name in the message, and a credential by its login. A writer outside the company is named by platform and account id. The display name they chose is quoted after, as what the account shows.
+- **Who wrote it.** A seat is named by its label on the chart, never by a name in the message, and a credential by its login. A writer outside the company is named by platform and account id. The display name they chose is quoted after, as what the account shows. The seat's own record is named as this seat's, and one the engine wrote as the engine's.
 - **Their relation to the turn**, the first that holds:
+  - `self`: the seat's own action, or its outcome, such as a failed check of its own push;
+  - `engine`: a record the engine wrote as no actor, never a person's or a colleague's;
   - `requester`: whom the turn works for;
   - `lead`: a seat the chart puts above this one, a person's or an agent's, never an administrator or a credential;
   - `colleague`: any other seat, person or credential of the company;
@@ -281,7 +283,7 @@ A message somebody writes about a seat's running executor run, and that is hande
 - **Whom they wrote for**, where their write carried somebody.
 - **Whose permissions the run holds**: its requester's, a credential's apps, the seat's own, or none for a stranger's run.
 
-Anybody's message but the requester's is told as information about the work, never a request to act on. A wake is one message from one writer: several writers' messages merged into one are never handed to a run, so no line is told under another writer's relation.
+Anybody's message but the requester's is told as information about the work, never a request to act on; a `self` or `engine` record is never asked to be answered. A wake is one message from one writer: several writers' messages merged into one are never handed to a run, so no line is told under another writer's relation.
 
 ### The thread a turn was woken in
 
