@@ -1,0 +1,23 @@
+# The agent steps in each Muse Code session record gzipped here, its traces, as its recording measured them
+# (1.4.25/subagent/measured.txt: the requests the stand-in model answered for each record; compacted-whole: 5
+# steps beside its three compactions' summary requests, which are spend). internal/sandbox/executor's cap count
+# and internal/notehelper's Stop hook count must each give these, and every record needs its row.
+1.4.25/compacted-whole.session.jsonl.gz 5
+1.4.25/subagent/cancel.session.jsonl.gz 4
+1.4.25/subagent/cancel.child1.jsonl.gz 1
+1.4.25/subagent/ended.session.jsonl.gz 2
+1.4.25/subagent/ended.child1.jsonl.gz 4
+1.4.25/subagent/shalone.session.jsonl.gz 3
+1.4.25/subagent/shchild.session.jsonl.gz 5
+1.4.25/subagent/shchild.child1.jsonl.gz 4
+1.4.25/subagent/two.session.jsonl.gz 3
+1.4.25/subagent/two.child1.jsonl.gz 4
+1.4.25/subagent/two.child2.jsonl.gz 7
+1.4.25/subagent/two-cap3.session.jsonl.gz 3
+1.4.25/subagent/two-cap3.child1.jsonl.gz 4
+1.4.25/subagent/two-cap3.child2.jsonl.gz 5
+1.4.25/subagent/workflow.session.jsonl.gz 3
+1.4.25/subagent/workflow.child1.jsonl.gz 6
+# mgap's stand-in kept no request log: its rows are its record's own traces, the main's 5 and the child's 4.
+1.4.25/subagent/mgap.session.jsonl.gz 5
+1.4.25/subagent/mgap.child1.jsonl.gz 4
