@@ -988,13 +988,13 @@ func TestARecordRefusedForWhatItIsLeavesTheReadUnjudged(t *testing.T) {
 	}
 }
 
-// A DROPPED LINE COUNTS AS A WHOLE LINE DOES: a compaction's boundary, or the
-// line a fork's transcript opens with, dropped to its ends for room, is read
-// again whole at its end and counted as it would have been: the compaction as
-// a request, the fork's parent's reply as none of its own.
+// A DROPPED LINE COUNTS AS A WHOLE LINE DOES: a reply naming its id only
+// past its opening, or the line a fork's transcript opens with, dropped to its
+// ends for room, is read again whole at its end and counted as it would have
+// been: the reply as a step, the fork's parent's reply as none of its own.
 //
 // Mutation: judge a dropped line by its ends, as a line past the bound, and
-// the compaction is missed, the parent's reply counted.
+// the reply is left undecided, the parent's reply counted.
 func TestADroppedLineCountsAsAWholeLineDoes(t *testing.T) {
 	t.Parallel()
 	const room = 72 << 10
@@ -1003,8 +1003,8 @@ func TestADroppedLineCountsAsAWholeLineDoes(t *testing.T) {
 		name, opening, rest string
 		want                int
 	}{
-		{name: "compaction", opening: `{"type":"system","subtype":"` + subtypeCompactBoundary + `","content":"` + pad,
-			rest: `"}` + "\n", want: 3},
+		{name: "reply", opening: `{"message":{"role":"assistant","model":"m","content":"` + pad,
+			rest: `","id":"msg_late"},"type":"assistant"}` + "\n", want: 3},
 		{name: "fork", opening: `{"type":"` + claudeForkRef + `","pad":"` + pad,
 			rest: `"}` + "\n" + `{"message":{"id":"msg_parent","role":"assistant","model":"m"},"type":"assistant"}` + "\n" +
 				`{"message":{"role":"user","content":"go"},"type":"user"}` + "\n" +
@@ -1334,7 +1334,7 @@ func TestADroppedLineWhoseReReadFailsIsReadAgain(t *testing.T) {
 	const room = 72 << 10
 	r := newSpawnedRun(t)
 	r.count.spawned.heldBytes = room
-	r.write(0, `{"type":"system","subtype":"`+subtypeCompactBoundary+`","content":"`+strings.Repeat("x", 24<<10))
+	r.write(0, `{"message":{"role":"assistant","model":"m","content":"`+strings.Repeat("x", 24<<10))
 	r.write(1, unfinished(1, 24<<10))
 	r.write(2, "")
 	r.name(3)
@@ -1344,7 +1344,7 @@ func TestADroppedLineWhoseReReadFailsIsReadAgain(t *testing.T) {
 	if r.count.spawned.records[0].lines.over == 0 {
 		t.Fatalf("the premise: the first record's line dropped for room")
 	}
-	r.write(0, `"}`+"\n")
+	r.write(0, `","id":"msg_late"},"type":"assistant"}`+"\n")
 	r.write(1, finished)
 	r.box.mu.Lock()
 	r.box.failOnce.path, r.box.failOnce.off = r.agent(0), 0
@@ -1361,7 +1361,7 @@ func TestADroppedLineWhoseReReadFailsIsReadAgain(t *testing.T) {
 			got, err)
 	}
 	if got, _, _ := r.read(); got.Requests != 3 || got.Undecided != 0 || got.Unjudgeable {
-		t.Errorf("the read after: counted %+v, want the compaction counted whole beside the two replies", got)
+		t.Errorf("the read after: counted %+v, want the reply counted whole beside the other two", got)
 	}
 }
 

@@ -392,15 +392,15 @@ func (claudeAgentRecord) recordTally(context.Context, sandbox.Sandbox, Paths) (r
 
 // claudeAgentCount counts one sub-agent's transcript by the stream's rule
 // ([claudeEvents.Requests]): each assistant message's id once, however many
-// lines repeat it, never a `<synthetic>` one, and one for each compaction.
+// lines repeat it, never a `<synthetic>` one nor a compaction's.
 //
 // A FORK'S OPENS WITH ITS PARENT'S REPLY, the one that started it, between its
 // `fork-context-ref` line and its first user line (measured on 2.1.310 and
 // 2.1.330): the stream counts that one as the main agent's.
 type claudeAgentCount struct {
-	ids                 idSet
-	compactions, unread int
-	parents             bool
+	ids     idSet
+	unread  int
+	parents bool
 }
 
 // claudeForkRef is the type of the line a fork's transcript opens with.
@@ -408,13 +408,11 @@ const claudeForkRef = "fork-context-ref"
 
 func (c *claudeAgentCount) Line(line []byte) {
 	assistant := bytes.Contains(line, []byte(`"assistant"`))
-	if !assistant && !c.parents && !bytes.Contains(line, []byte(subtypeCompactBoundary)) &&
-		!bytes.Contains(line, []byte(claudeForkRef)) {
+	if !assistant && !c.parents && !bytes.Contains(line, []byte(claudeForkRef)) {
 		return
 	}
 	var entry struct {
 		Type    string `json:"type"`
-		Subtype string `json:"subtype"`
 		Message struct {
 			ID    string `json:"id"`
 			Model string `json:"model"`
@@ -429,8 +427,6 @@ func (c *claudeAgentCount) Line(line []byte) {
 		c.parents = true
 	case entry.Type == "user":
 		c.parents = false
-	case entry.Type == "system" && entry.Subtype == subtypeCompactBoundary:
-		c.compactions++
 	case entry.Type == "assistant" && !c.parents && entry.Message.ID != "" && entry.Message.Model != claudeSynthetic:
 		c.ids.add(entry.Message.ID)
 	}
@@ -457,7 +453,7 @@ func (c *claudeAgentCount) Skipped(line LongLine) {
 	}
 }
 
-func (c *claudeAgentCount) requests() int  { return c.ids.len() + c.compactions }
+func (c *claudeAgentCount) requests() int  { return c.ids.len() }
 func (c *claudeAgentCount) undecided() int { return c.unread }
 
 // ClaudeThreadLines is where a Claude Code run's script records how many lines

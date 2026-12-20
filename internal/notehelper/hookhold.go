@@ -65,8 +65,8 @@ const (
 // errHookUnread is a run whose source of what runs could not be read at all.
 var errHookUnread = errors.New("what the run leaves running could not be read")
 
-// errHookUncounted is a capped run whose requests could not be counted at all.
-var errHookUncounted = errors.New("the requests the run made could not be counted")
+// errHookUncounted is a capped run whose count could not be read at all.
+var errHookUncounted = errors.New("what the run made under its cap could not be counted")
 
 // hookLook is what the run's main agent left running now, from its harness's
 // own record.
@@ -219,7 +219,7 @@ func (a stopAsk) ask(ctx context.Context, f flags, stderr io.Writer, name string
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	src := newHoldSource()
-	h.requests = counted(src, left)
+	h.stepsLeft = counted(src, left)
 	if f.asking != "" {
 		h.mine = owned(f.asking, procMark(os.Getpid(), f.askingNonce), errHookOutlived)
 	}

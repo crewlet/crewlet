@@ -457,12 +457,13 @@ func TestAContinuedClaudeRunCountsNoEarlierRunsReplies(t *testing.T) {
 }
 
 // A CLAUDE CODE SUB-AGENT'S TRANSCRIPT IS COUNTED BY THE STREAM'S RULE: an id
-// once however many lines repeat it, a compaction once, Claude Code's own
-// `<synthetic>` message never, a reply too long to decode by the id its line
-// opens with, and one whose opening names none as undecided.
+// once however many lines repeat it, a compaction never (its summary is spend,
+// not a step), nor Claude Code's own `<synthetic>` message, a reply too long to
+// decode by the id its line opens with, and one whose opening names none as
+// undecided.
 //
-// Mutation: count lines, count a synthetic one, or pass over a long one, and it
-// goes red.
+// Mutation: count lines, a compaction or a synthetic one, or pass over a long
+// one, and it goes red.
 func TestAClaudeSubAgentsTranscriptCountsAsTheStreamDoes(t *testing.T) {
 	t.Parallel()
 	reply := func(id, model string) string {
@@ -475,19 +476,20 @@ func TestAClaudeSubAgentsTranscriptCountsAsTheStreamDoes(t *testing.T) {
 		`{"isSidechain":true,"type":"system","subtype":"compact_boundary"}`} {
 		c.Line([]byte(line))
 	}
-	if c.requests() != 3 || c.undecided() != 0 {
-		t.Fatalf("two replies and a compaction count %d, %d undecided", c.requests(), c.undecided())
+	if c.requests() != 2 || c.undecided() != 0 {
+		t.Fatalf("two replies and a compaction count %d, %d undecided; want the replies alone", c.requests(),
+			c.undecided())
 	}
 	for _, head := range []string{reply("msg_2", "m"), reply("msg_4", claudeSynthetic), `{"message":{"role":"user","content":"`} {
 		c.Skipped(LongLine{Size: 1 << 30, Bound: 1, Head: []byte(head)})
-		if c.requests() != 3 || c.undecided() != 0 {
+		if c.requests() != 2 || c.undecided() != 0 {
 			t.Fatalf("a long line opening %.60q counts %d, %d undecided; want no new request", head, c.requests(), c.undecided())
 		}
 	}
 	c.Skipped(LongLine{Size: 1 << 30, Bound: 1, Head: []byte(reply("msg_3", "m"))})
 	c.Skipped(LongLine{Size: 1 << 30, Bound: 1, Head: []byte(`{"message":{"type":"message","role":"assistant","content":"`)})
-	if c.requests() != 4 || c.undecided() != 1 {
-		t.Errorf("a long reply and one naming no id count %d, %d undecided; want 4 and 1", c.requests(), c.undecided())
+	if c.requests() != 3 || c.undecided() != 1 {
+		t.Errorf("a long reply and one naming no id count %d, %d undecided; want 3 and 1", c.requests(), c.undecided())
 	}
 }
 

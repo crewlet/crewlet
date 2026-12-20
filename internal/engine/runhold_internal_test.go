@@ -62,7 +62,7 @@ func heldRun(t *testing.T) (*sandbox.CoordStore, string, func(sandbox.HoldReport
 
 // working is a report of one shell and one sub-agent still running.
 func working(said int) sandbox.HoldReport {
-	return sandbox.HoldReport{Said: said, RequestsLeft: -1, Work: []sandbox.HeldWork{
+	return sandbox.HoldReport{Said: said, StepsLeft: -1, Work: []sandbox.HeldWork{
 		{ID: "a1", Kind: sandbox.WorkSubagent, Name: "survey the code"},
 		{ID: "b2", Kind: sandbox.WorkShell, Name: "make watch"}}}
 }

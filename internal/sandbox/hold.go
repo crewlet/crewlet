@@ -347,9 +347,9 @@ type HoldReport struct {
 	// Tells is whether the harness itself opens a turn for its main agent on
 	// each finish, so the engine need not say it.
 	Tells bool
-	// RequestsLeft is the requests left under the run's cap; negative for a
+	// StepsLeft is the agent steps left under the run's cap; negative for a
 	// run with none.
-	RequestsLeft int
+	StepsLeft int
 	// Deaf is a box that cannot put a note in front of a resting agent.
 	Deaf bool
 }
@@ -459,7 +459,7 @@ func (h RunHold) decide(report HoldReport, check time.Duration, now coord.StoreN
 		// keep the result from it. The default policy's end is bounded by the check.
 		h.Open, h.Choice, h.WaitFor = false, "", nil
 	}
-	canAsk := !h.ParksOnAnswer() && !report.Deaf && (report.RequestsLeft < 0 || report.RequestsLeft >= holdAskSteps)
+	canAsk := !h.ParksOnAnswer() && !report.Deaf && (report.StepsLeft < 0 || report.StepsLeft >= holdAskSteps)
 	tells := h.Why == WhyFinished || h.Why == WhyUnlisted || h.Why == WhyAnswered // worth saying with nothing left running
 	if h.Open && (len(ids) > 0 || tells) {
 		if report.Said < h.Said && canAsk {
