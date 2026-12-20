@@ -248,29 +248,35 @@ func TestAQwenWakeupReplacesTheOnePending(t *testing.T) {
 // A QWEN LOOP'S FIRE NAMES ITS JOB BY ITS ECHO: Qwen Code fires a /loop job's
 // sentinel prompt with an echo of its own (loop-sentinel.updates.jsonl, a
 // `<<loop.md>>` job made and fired on 0.28.4), so a fire folded into the
-// note's turn names that job where it is the one pending of its family, and
-// says others may have been dropped where two are.
+// note's turn names that job where it is the one /loop job pending, and says
+// others may have been dropped where two are. Every sentinel is one family:
+// with loop.md missing a `<<loop.md>>` job fires as the autonomous echo.
 //
-// Mutation: match a fire on its prompt alone, or on any sentinel whatever its
-// family count: red.
+// Mutation: match a fire on its prompt alone, on any sentinel whatever the
+// count, or on its echo's own family alone: red.
 func TestAQwenLoopsFireNamesItsJobByItsEcho(t *testing.T) {
 	t.Parallel()
 	recorded := qwenLoopRecording(t)
 	made, echo := recorded[:5], recorded[len(recorded)-1]["content"].(map[string]any)["text"].(string)
 	second := qwenCron(t, "cron-dynamic", "cron_create", map[string]any{"cron": "0 0 31 2 *", "prompt": "<<loop.md-dynamic>>",
 		"recurring": true}, "Scheduled d0d0d0d0 (0 0 31 2 *)")
+	autonomous := qwenCron(t, "cron-autonomous", "cron_create", map[string]any{"cron": "0 0 31 2 *",
+		"prompt": "<<autonomous-loop>>", "recurring": true}, "Scheduled a0a0a0a0 (0 0 31 2 *)")
 	for name, tc := range map[string]struct {
 		updates []map[string]any
+		echo    string
 		folded  []string
 		unsure  bool
 	}{
-		"one of its family": {made, []string{"* * * * * (recurring): <<loop.md>>"}, false},
-		"two of its family": {append(slices.Clone(made), second...), nil, true},
+		"one /loop job":          {made, echo, []string{"* * * * * (recurring): <<loop.md>>"}, false},
+		"loop.md missing":        {made, "Autonomous loop tick", []string{"* * * * * (recurring): <<loop.md>>"}, false},
+		"two /loop jobs":         {append(slices.Clone(made), second...), echo, nil, true},
+		"two of other sentinels": {append(slices.Clone(made), autonomous...), echo, nil, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			stream, code, _, _, _ := qwenHeldRun(t, map[string]any{"launched": []string{"c1"}, "updates": tc.updates,
-				"fold": map[string]any{"prompt": echo, "atMs": 0},
+				"fold": map[string]any{"prompt": tc.echo, "atMs": 0},
 				"asks": []map[string]any{{"tasks": []any{qwenTask("agent", "c1", "running")}}}}, 60_000,
 				`{"do":"say","say":"HOLD-NOTE-1","said":1}`, `@1 {"do":"end","why":"the engine ended it"}`)
 			res := executor.QwenCode{}.Parse(stream)

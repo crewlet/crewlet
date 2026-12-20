@@ -1107,12 +1107,10 @@ class Schedule {
 
   // fired reads a fire's prompt: the job it is of where one alone has that
   // prompt, or, for a loop's echo, where one alone of the jobs pending is a
-  // sentinel of its family (loopFamily); its fire then kept and a one-time
-  // job gone.
+  // /loop job (loopEcho); its fire then kept and a one-time job gone.
   fired(text) {
-    const family = loopFamily(text)
-    const of = [...this.jobs.values()].filter((job) => job.prompt === text ||
-      (family !== undefined && loopSentinels.get(job.prompt) === family))
+    const echo = loopEcho(text)
+    const of = [...this.jobs.values()].filter((job) => job.prompt === text || (echo && loopSentinels.has(job.prompt)))
     if (of.length !== 1) {
       this.blind = true
       return undefined
@@ -1154,17 +1152,18 @@ class Schedule {
   }
 }
 
-// loopSentinels is the family of each sentinel prompt a /loop job is made
-// with, which Qwen Code fires with an echo of its own, never the prompt
-// (measured on 0.28.4: `<<loop.md>>`'s fire told as "Loop tick — tasks from
-// project loop.md"); loopFamily is the family of a fire's echo, undefined for
-// any other prompt, as 0.28.4's own reader of fires tells an echo.
-const loopSentinels = new Map([["<<loop.md>>", "loop.md"], ["<<loop.md-dynamic>>", "loop.md"],
-  ["<<autonomous-loop>>", "autonomous"], ["<<autonomous-loop-dynamic>>", "autonomous"]])
-function loopFamily(text) {
+// loopSentinels is the sentinel prompts a /loop job is made with, which Qwen
+// Code fires with an echo of its own, never the prompt (measured on 0.28.4:
+// `<<loop.md>>`'s fire told as "Loop tick — tasks from project loop.md"), and
+// loopEcho whether a fire's text is such an echo, as 0.28.4's own reader of
+// fires tells one. ONE FAMILY: a `<<loop.md>>` job fires as "Autonomous loop
+// tick" where loop.md is missing (LoopTickResolver.resolve, read off the
+// 0.28.4 bundle), so an echo names no sentinel of its own.
+const loopSentinels = new Set(["<<loop.md>>", "<<loop.md-dynamic>>", "<<autonomous-loop>>", "<<autonomous-loop-dynamic>>"])
+function loopEcho(text) {
   const echo = String(text ?? "").trim()
-  if (echo === "Autonomous loop tick") return "autonomous"
-  return /^Loop tick \u2014 (tasks from (project|home) loop\.md|loop\.md temporarily unavailable)$/.test(echo) ? "loop.md" : undefined
+  return echo === "Autonomous loop tick" ||
+    /^Loop tick \u2014 (tasks from (project|home) loop\.md|loop\.md temporarily unavailable)$/.test(echo)
 }
 
 // scheduledSources is the user_message_chunk sources of a scheduled fire's
