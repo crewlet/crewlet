@@ -261,46 +261,75 @@ func testAWriteUnderALinkedDirectoryMakesWhatIsMissing(t *testing.T, box sandbox
 }
 
 // A LINK OUT OF THE HOME IS REFUSED, SAYING WHERE IT LEADS and what to do: keep
-// the file under the home. Neither read nor write reaches the target.
+// the file under the home. Neither read nor write reaches the target, whether
+// the link is at the file or on its way, relative or absolute.
 //
 // Mutation: follow a target out of the home, or refuse it without the link,
 // where it leads or the remedy.
 func testALinkOutOfTheHomeIsRefusedSayingWhereItLeads(t *testing.T, box sandbox.Sandbox, edit InPlace) {
-	_, h := homeFiles(t, box)
-	asked := homePath(box, ".kimi-code/mcp.json")
-	edit.Link(t, asked, "../../outside/mcp.json")
-	words := []string{asked, "outside/mcp.json", "~/dotfiles", "~/.crewlet"}
-	if got, err := h.ReadFile(t.Context(), asked); !refusedFor(err, sandbox.PathOutside, words...) || got != nil {
-		t.Errorf("ReadFile of a link out of the home = %q, %v; want it refused as leading out, naming %q",
-			got, err, words)
-	}
-	if err := h.WriteFile(t.Context(), asked, []byte("x")); !refusedFor(err, sandbox.PathOutside, words...) {
-		t.Errorf("WriteFile of a link out of the home = %v; want it refused as leading out, naming %q", err, words)
-	}
-	if err := h.WriteStream(t.Context(), asked, strings.NewReader("x")); !refusedFor(err, sandbox.PathOutside,
-		words...) {
-		t.Errorf("WriteStream of a link out of the home = %v; want it refused as leading out, naming %q", err, words)
+	for _, c := range []struct{ name, asked, link, target string }{
+		{"at the file", ".kimi-code/mcp.json", ".kimi-code/mcp.json", "../../outside/mcp.json"},
+		{"relative, on the way", ".kimi/mcp.json", ".kimi", "../outside"},
+		{"absolute, on the way", ".qwen/mcp.json", ".qwen", homePath(box, "../outside")},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, h := homeFiles(t, box)
+			asked := homePath(box, c.asked)
+			edit.Link(t, homePath(box, c.link), c.target)
+			words := []string{asked, "outside/mcp.json", "~/dotfiles", "~/.crewlet"}
+			if got, err := h.ReadFile(t.Context(), asked); !refusedFor(err, sandbox.PathOutside, words...) ||
+				got != nil {
+				t.Errorf("ReadFile of a link out of the home = %q, %v; want it refused as leading out, naming %q",
+					got, err, words)
+			}
+			if err := h.WriteFile(t.Context(), asked, []byte("x")); !refusedFor(err, sandbox.PathOutside, words...) {
+				t.Errorf("WriteFile of a link out of the home = %v; want it refused as leading out, naming %q",
+					err, words)
+			}
+			if err := h.WriteStream(t.Context(), asked, strings.NewReader("x")); !refusedFor(err,
+				sandbox.PathOutside, words...) {
+				t.Errorf("WriteStream of a link out of the home = %v; want it refused as leading out, naming %q",
+					err, words)
+			}
+			if got, there := edit.Peek(t, homePath(box, "../outside/mcp.json")); there {
+				t.Errorf("a write through the link put %q out of the home", got)
+			}
+		})
 	}
 }
 
-// A LINK INTO THE WORK DIRECTORY IS REFUSED as one out of the home is: a home
-// file must not read or forge the engine's own records.
+// A LINK INTO THE WORK DIRECTORY IS REFUSED as one out of the home is, at the
+// file or, absolute, on its way: a home file must not read or forge the
+// engine's own records. (A relative link on the way is the box's own to
+// follow, as it follows one anywhere in the home.)
 //
 // Mutation: judge the target by the home alone.
 func testALinkIntoTheWorkDirectoryIsRefused(t *testing.T, box sandbox.Sandbox, edit InPlace) {
-	_, h := homeFiles(t, box)
-	write(t, box, homePath(box, ".crewlet/token"), []byte("secret"))
-	asked := homePath(box, ".codex/auth.json")
-	edit.Link(t, asked, "../.crewlet/token")
-	if got, err := h.ReadFile(t.Context(), asked); !refusedFor(err, sandbox.PathOutside, asked, "~/.crewlet") ||
-		got != nil {
-		t.Errorf("ReadFile of a link into the work directory = %q, %v; want it refused, naming it", got, err)
-	}
-	if err := h.WriteFile(t.Context(), asked, []byte("forged")); !refusedFor(err, sandbox.PathOutside, asked) {
-		t.Errorf("WriteFile of a link into the work directory = %v; want it refused", err)
-	}
-	if got := read(t, box, homePath(box, ".crewlet/token")); got != "secret" {
-		t.Errorf("the work directory's file holds %q, want it untouched", got)
+	for _, c := range []struct{ name, asked, link, target string }{
+		{"at the file", ".codex/auth.json", ".codex/auth.json", "../.crewlet/token"},
+		{"absolute, on the way", ".grok/token", ".grok", homePath(box, ".crewlet")},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, h := homeFiles(t, box)
+			write(t, box, homePath(box, ".crewlet/token"), []byte("secret"))
+			asked := homePath(box, c.asked)
+			edit.Link(t, homePath(box, c.link), c.target)
+			if got, err := h.ReadFile(t.Context(), asked); !refusedFor(err, sandbox.PathOutside, asked,
+				"~/.crewlet") || got != nil {
+				t.Errorf("ReadFile of a link into the work directory = %q, %v; want it refused, naming it", got, err)
+			}
+			if err := h.WriteFile(t.Context(), asked, []byte("forged")); !refusedFor(err, sandbox.PathOutside,
+				asked, "~/.crewlet") {
+				t.Errorf("WriteFile of a link into the work directory = %v; want it refused", err)
+			}
+			if err := h.WriteStream(t.Context(), asked, strings.NewReader("forged")); !refusedFor(err,
+				sandbox.PathOutside, asked, "~/.crewlet") {
+				t.Errorf("WriteStream of a link into the work directory = %v; want it refused", err)
+			}
+			if got := read(t, box, homePath(box, ".crewlet/token")); got != "secret" {
+				t.Errorf("the work directory's file holds %q, want it untouched", got)
+			}
+		})
 	}
 }
 

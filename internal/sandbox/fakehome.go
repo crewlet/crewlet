@@ -3,6 +3,7 @@ package sandbox
 import (
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 )
 
@@ -28,6 +29,15 @@ func (s *FakeSandbox) PipeInPlace(p string) {
 	defer s.mu.Unlock()
 	at := s.clearLocked(p)
 	s.specials[at] = "a named pipe"
+}
+
+// PeekInPlace is the file at p as the twin holds it, wherever p is, and
+// whether there is one: no link on its way is followed.
+func (s *FakeSandbox) PeekInPlace(p string) ([]byte, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	got, ok := s.files[path.Clean(p)]
+	return slices.Clone(got), ok
 }
 
 // clearLocked removes whatever is at p, and is p cleaned. s.mu is held.

@@ -5,10 +5,8 @@ package sandbox_test
 import (
 	"context"
 	"errors"
-	"io/fs"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -29,6 +27,7 @@ func TestTheFakeKeepsTheHomeFileContract(t *testing.T) {
 			Truncate: func(_ *testing.T, path string, n int64) { box.TruncateInPlace(path, int(n)) },
 			Link:     func(_ *testing.T, path, target string) { box.LinkInPlace(path, target) },
 			Pipe:     func(_ *testing.T, path string) { box.PipeInPlace(path) },
+			Peek:     func(_ *testing.T, path string) ([]byte, bool) { return box.PeekInPlace(path) },
 		}
 	})
 }
@@ -64,32 +63,11 @@ func TestAKubernetesBoxKeepsTheHomeFileContract(t *testing.T) {
 	})
 }
 
-// hostLinks is [hostEdits] with links and pipes put on the engine host. An
-// absolute target in the box's spelling is spelled as the host side, where
-// the stand-ins' execs see the home.
+// hostLinks is [hostEdits] with named pipes put on the engine host too.
 func hostLinks(boxHome, hostHome string) sandboxtest.InPlace {
 	edit := hostEdits(boxHome, hostHome)
-	at := func(t *testing.T, path string) string {
-		t.Helper()
-		host := hostHome + strings.TrimPrefix(path, boxHome)
-		if err := os.MkdirAll(filepath.Dir(host), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Remove(host); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			t.Fatal(err)
-		}
-		return host
-	}
-	edit.Link = func(t *testing.T, path, target string) {
-		if rest, ok := strings.CutPrefix(target, boxHome+"/"); ok {
-			target = hostHome + "/" + rest
-		}
-		if err := os.Symlink(target, at(t, path)); err != nil {
-			t.Fatal(err)
-		}
-	}
 	edit.Pipe = func(t *testing.T, path string) {
-		if err := unix.Mkfifo(at(t, path), 0o600); err != nil {
+		if err := unix.Mkfifo(replaced(t, hostHome+strings.TrimPrefix(path, boxHome)), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}

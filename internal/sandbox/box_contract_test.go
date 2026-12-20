@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
@@ -30,6 +31,8 @@ func TestTheFakeKeepsTheFileContract(t *testing.T) {
 		return box.CapReads(sandboxtest.ReadCap), sandboxtest.InPlace{
 			Append:   func(_ *testing.T, path string, more []byte) { box.AppendInPlace(path, more) },
 			Truncate: func(_ *testing.T, path string, n int64) { box.TruncateInPlace(path, int(n)) },
+			Link:     func(_ *testing.T, path, target string) { box.LinkInPlace(path, target) },
+			Peek:     func(_ *testing.T, path string) ([]byte, bool) { return box.PeekInPlace(path) },
 		}
 	})
 }
@@ -53,10 +56,30 @@ func TestAContainerBoxKeepsTheFileContract(t *testing.T) {
 }
 
 // hostEdits edits a local box's files in place on the engine host, a box path
-// under boxHome being the host path under hostHome.
+// under boxHome being the host path under hostHome. A link's absolute target
+// in the box's spelling is spelled as the host side, where the stand-ins'
+// execs see the home.
 func hostEdits(boxHome, hostHome string) sandboxtest.InPlace {
 	at := func(path string) string { return hostHome + strings.TrimPrefix(path, boxHome) }
 	return sandboxtest.InPlace{
+		Link: func(t *testing.T, path, target string) {
+			if rest, ok := strings.CutPrefix(target, boxHome+"/"); ok {
+				target = hostHome + "/" + rest
+			}
+			if err := os.Symlink(target, replaced(t, at(path))); err != nil {
+				t.Fatal(err)
+			}
+		},
+		Peek: func(t *testing.T, path string) ([]byte, bool) {
+			got, err := os.ReadFile(at(path))
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil, false
+			}
+			if err != nil {
+				t.Fatalf("peeking at %s: %v", path, err)
+			}
+			return got, true
+		},
 		Append: func(t *testing.T, path string, more []byte) {
 			f, err := os.OpenFile(at(path), os.O_WRONLY|os.O_APPEND, 0)
 			if err == nil {
@@ -73,6 +96,18 @@ func hostEdits(boxHome, hostHome string) sandboxtest.InPlace {
 			}
 		},
 	}
+}
+
+// replaced is host, its directory made and nothing left at it.
+func replaced(t *testing.T, host string) string {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(host), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(host); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal(err)
+	}
+	return host
 }
 
 // A LOCAL BOX'S RANGE ENDS AT THE SIZE ITS OPEN ANSWERED, though the file grows
