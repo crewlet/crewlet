@@ -2,7 +2,6 @@ package executor
 
 import (
 	"context"
-	"crypto/rand"
 	"fmt"
 	"path"
 	"strings"
@@ -250,11 +249,6 @@ func readHomeKept(ctx context.Context, box sandbox.Sandbox, live string) ([]byte
 	return box.ReadFile(ctx, live)
 }
 
-// homeStagingName is where [writeHome] stages a write through a link to
-// target: beside it, so the move over it is a rename, under a name no other
-// run's write shares, since two runs' links may lead to one file.
-func homeStagingName(target string) string { return target + ".crewlet-part." + rand.Text() }
-
 // heldAside is where the clear sets the home's own copy of the home file
 // live aside, beside it, when it cannot tell what a run added to live
 // ([sandbox.HomeLeftHeld]): never deleted, as it is the only copy. A later
@@ -278,16 +272,15 @@ func setAsideScript(held, live string) string {
 }
 
 // writeHome writes body over live, a file of the home's, as the home keeps
-// it, whole or not at all: through the link where live or a directory above
-// it is one (a dotfiles checkout), over the file that leads to, staged beside
-// it and moved over it by the box's own shell (the box writes no file through
-// a link from outside it), making the directories it lacks; otherwise as a
-// file ([sandbox.Sandbox.WriteFile] stages and renames too). Above live, the
-// nearest path that stands is judged against the home resolved, so a home
-// whose own path passes a link reads as no link of the home's. A link at live
-// leading to no file, and anything but a file at live under a linked
-// directory, is refused as the box refuses it: the write would make a file
-// where none of the home's stood, which no put-back takes away.
+// it: through the link where live or a directory above it is one (a dotfiles
+// checkout), by the box's own shell from a staged copy in the run's work
+// directory (the box writes no file through a link from outside it), making
+// the directories it lacks; otherwise as a file. Above live, the nearest path
+// that stands is judged against the home resolved, so a home whose own path
+// passes a link reads as no link of the home's. A link at live leading to no
+// file, and anything but a file at live under a linked directory, is refused
+// as the box refuses it: the write would make a file where none of the home's
+// stood, which no put-back takes away.
 func writeHome(ctx context.Context, box sandbox.Sandbox, paths Paths, live string, body []byte) error {
 	q := shellword.Quote
 	dir := q(path.Dir(live))
@@ -312,10 +305,6 @@ func writeHome(ctx context.Context, box sandbox.Sandbox, paths Paths, live strin
 	if err = box.WriteFile(ctx, staged, body); err != nil {
 		return err
 	}
-	// THE FILE IT LEADS TO, resolved once its directories are made, staged
-	// beside it under a name of the run's own ([homeStagingName]).
-	return execOK(ctx, box, "mkdir -p -- "+dir+" && if [ -L "+q(live)+" ]; then wt=$(readlink -f -- "+q(live)+
-		"); else wt=$(cd -P -- "+dir+" && pwd -P)/"+q(path.Base(live))+"; fi && [ -n \"$wt\" ] && wn="+
-		homeStagingName(`"$wt"`)+" && if cp "+q(staged)+` "$wn" && mv -f "$wn" "$wt"; then rm -f `+q(staged)+
-		`; else rm -f "$wn" `+q(staged)+"; false; fi", "writing "+live+" through its link")
+	return execOK(ctx, box, "mkdir -p -- "+dir+" && cat "+q(staged)+" > "+q(live)+" && rm -f "+q(staged),
+		"writing "+live+" through its link")
 }
