@@ -75,7 +75,7 @@ func (p *Product) requestOf(call growth.Call) (googlegrowth.Request, error) {
 	}
 	id, _ := call.Args["operation"].(string)
 	if !slices.Contains(tool.Operations, id) {
-		return googlegrowth.Request{}, p.Catalog().Outside(call.Tool, id, p.Level(call.Handle))
+		return googlegrowth.Request{}, p.Catalog().Outside(call.Tool, id, p.Level(call.Handle), call.Offered)
 	}
 	op, _ := p.Catalog().Operation(id)
 	return p.newRequest(op, stringMap(call.Args["path"]), stringMap(call.Args["query"]), objectArg(call.Args["body"]))

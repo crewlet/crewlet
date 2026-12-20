@@ -7,15 +7,18 @@ import (
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
-// A HOME OR A REPOSITORY CANNOT SWITCH CREWLET'S OWN SERVER OR HOOK OFF
-// UNSEEN. Qwen Code 0.28.4 adds `mcp.excluded`, `mcp.allowed`,
-// `permissions.deny`, `tools.exclude` and `tools.disabled` up across its
-// settings files, which the run's system tier does not undo, and its
-// `disableAllHooks` and safe mode (QWEN_CODE_SAFE_MODE from a `.env` or a
-// settings `env`; the wrapper unsets the variable itself) switch every hook
-// off, the skill hook among them, which the run never overrules (measured). So the script's helper
-// reads them before Qwen Code starts and refuses the run naming the file, the
-// key and the entry (qwen_helper.mjs's guard).
+// A HOME OR A REPOSITORY CANNOT SWITCH CREWLET'S OWN SERVER OR HOOK OFF, OR
+// TURN ON MEMORY THE RUN KEEPS OFF, UNSEEN. Qwen Code 0.28.4 adds
+// `mcp.excluded`, `mcp.allowed`, `permissions.deny`, `tools.exclude` and
+// `tools.disabled` up across its settings files, which the run's system tier
+// does not undo; its `disableAllHooks` and safe mode (QWEN_CODE_SAFE_MODE)
+// switch every hook off, the skill hook among them, which the run never
+// overrules; QWEN_CODE_MEMORY_STRUCTURED_RECALL and QWEN_CODE_MEMORY_TEAM turn
+// on, over the run's settings, what they keep off, and QWEN_CODE_MEMORY_LOCAL
+// moves the project's notes out of the run's memory (measured). The wrapper
+// unsets the four variables, which a `.env` or a settings `env` would set
+// again. So the script's helper reads them before Qwen Code starts and refuses
+// the run naming the file, the key and the entry (qwen_helper.mjs's guard).
 
 // qwenGuard is the guard's arguments for req, a flag and its value each: the
 // run's own servers ([crewletServers]) and, for a run handed skills, the hook

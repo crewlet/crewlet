@@ -1,0 +1,64 @@
+{
+ "posted": {
+  "code": 0,
+  "msg": "success",
+  "data": {
+   "prompt_id": "crewlet-hold-1",
+   "user_message_id": "crewlet-hold-1",
+   "status": "blocked",
+   "content": [
+    {
+     "type": "text",
+     "text": "HOLDNOTE-1 a closing note"
+    }
+   ],
+   "created_at": "2026-12-20T07:10:29.301Z"
+  }
+ },
+ "wire": [
+  "{\"type\":\"turn.prompt\",\"agentId\":\"main\",\"input\":[{\"type\":\"text\",\"text\":\"HOLDNOTE-1 a closing note\"}],\"origin\":{\"kind\":\"user\"},\"promptId\":\"crewlet-hold-1\",\"turnId\":1,\"trigger\":\"normal\",\"time\":1797750629323}",
+  "{\"type\":\"context.append_message\",\"agentId\":\"main\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"HOLDNOTE-1 a closing note\"}],\"toolCalls\":[],\"id\":\"crewlet-hold-1\",\"origin\":{\"kind\":\"user\"}},\"time\":1797750629324}",
+  "{\"type\":\"context.append_message\",\"agentId\":\"main\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"<hook_result hook_event=\\\"UserPromptSubmit\\\">\\nprobe hook home blocked HOLDNOTE\\n</hook_result>\"}],\"toolCalls\":[],\"origin\":{\"kind\":\"hook_result\",\"event\":\"UserPromptSubmit\",\"blocked\":true},\"usage\":{\"inputOther\":0,\"output\":0,\"inputCacheCreation\":0}},\"time\":1797750629325}",
+  "{\"type\":\"prompt.completed\",\"agentId\":\"main\",\"promptId\":\"crewlet-hold-1\",\"finishedAt\":\"2026-12-20T07:10:29.326Z\",\"reason\":\"blocked\",\"time\":1797750629326}"
+ ],
+ "turn": {
+  "turn_id": "t_6b7520ccd5da",
+  "ordinal": 1,
+  "kind": "agent",
+  "status": "ended",
+  "turn_number": 1,
+  "started_at": "2026-12-20T07:10:29.324Z",
+  "steps": [],
+  "items": [
+   {
+    "type": "user_message",
+    "item_id": "crewlet-hold-1",
+    "status": "ended",
+    "outcome": "completed",
+    "created_at": "2026-12-20T07:10:29.324Z",
+    "prompt_ids": [
+     "crewlet-hold-1"
+    ],
+    "placement": "opener",
+    "origin": {
+     "kind": "user"
+    },
+    "text": "HOLDNOTE-1 a closing note",
+    "attachments": [],
+    "skills": []
+   },
+   {
+    "type": "assistant_message",
+    "item_id": "t_6b7520ccd5da#1",
+    "status": "ended",
+    "outcome": "completed",
+    "created_at": "2026-12-20T07:10:29.325Z",
+    "text": "<hook_result hook_event=\"UserPromptSubmit\">\nprobe hook home blocked HOLDNOTE\n</hook_result>"
+   }
+  ],
+  "outcome": "failed",
+  "end_reason": "blocked",
+  "ended_at": "2026-12-20T07:10:29.326Z",
+  "duration_ms": 2
+ }
+}

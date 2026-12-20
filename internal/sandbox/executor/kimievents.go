@@ -29,6 +29,9 @@ type kimiFrame struct {
 	Code   json.RawMessage `json:"code"`
 	// Why is a `crewlet.refused` line's: why the driver's guard ended the run.
 	Why string `json:"why"`
+	// By is a `crewlet.note_kept` line's: the hook that kept a person's note
+	// from the model, and what it said.
+	By string `json:"by"`
 
 	// A wire line's, after the script's mark: whose it is, a usage record's
 	// figures and scope, and how a turn ended, with its error.
@@ -61,6 +64,8 @@ type kimiFrame struct {
 		AgentID    string `json:"agentId"`
 		Status     string `json:"status"`
 		StopReason string `json:"stopReason"`
+		// Description is a sub-agent's, as its caller gave it.
+		Description string `json:"description"`
 	} `json:"info"`
 }
 
@@ -182,6 +187,11 @@ type kimiEvents struct {
 	// which fails it whatever its turns answered: a guard ending a run mid-turn
 	// leaves the turn's earlier text as its answer.
 	refused string
+	// notesKept names each person's note a hook kept from the model
+	// ([kimiNoteKept]), and keptTurn is the newest turn such a block opened
+	// ([kimiHookKept]), whose hook's word is no answer.
+	notesKept []string
+	keptTurn  string
 
 	// steps is the most steps each turn was seen to make, a model request
 	// each, by turn.
@@ -214,6 +224,14 @@ type kimiEvents struct {
 	// backgroundShells holds each shell the run's end killed: one no agent
 	// stopped itself.
 	backgroundShells
+	// scheduled is each cron job the run added and did not delete, in the
+	// order added ([kimiEvents.cron]), and scheduledMore how many more past
+	// [kimiMaxCronJobs]; timedOut the first tasks Kimi's own time limit
+	// stopped, named, and timedOutMore how many more.
+	scheduled     []kimiCronJob
+	scheduledMore int
+	timedOut      []string
+	timedOutMore  int
 
 	transcript transcriptLines
 	following  bool
@@ -282,7 +300,15 @@ func (d *kimiEvents) Line(line []byte) {
 	switch f.Type {
 	case "turn.updated":
 		d.stepped(f.TurnID, f.Step)
+	case "turn.started":
+		if kimiHookKept(f.Turn) {
+			d.keptTurn = f.Turn.TurnID
+		}
 	case "turn.ended":
+		if !d.marked && kimiHookKept(f.Turn) {
+			d.keptTurn = f.Turn.TurnID
+			return
+		}
 		if d.marked {
 			if f.Reason == "completed" {
 				d.replied(f.AgentID)
@@ -311,6 +337,8 @@ func (d *kimiEvents) Line(line []byte) {
 		d.ended, d.asked, d.code = true, f.Asked, int(looseInt(f.Code))
 	case "crewlet.refused":
 		d.refused = firstNonBlank(d.refused, f.Why)
+	case kimiNoteKept:
+		d.notesKept = append(d.notesKept, f.By)
 	case kimiShellStopped:
 		d.shellStopped(f.Task, f.Command)
 	case kimiTurnCapEvent:
@@ -321,6 +349,10 @@ func (d *kimiEvents) Line(line []byte) {
 		"task.terminated":
 		if d.marked {
 			d.subagent(f)
+		}
+	case "cron.add", "cron.delete":
+		if d.marked {
+			d.cron(line)
 		}
 	case kimiTaskCall:
 		switch {
@@ -387,6 +419,17 @@ func (d *kimiEvents) replied(agent string) {
 // alone kept a sub-agent's answer back (kimi_driver.js, releaseAnswers).
 const kimiShellStopped = "crewlet.shell_stopped"
 
+// kimiNoteKept is the driver's line for a person's note a hook kept from the
+// model: the note was not delivered, and the run went on (kimi_driver.js,
+// blocked).
+const kimiNoteKept = "crewlet.note_kept"
+
+// kimiHookKept reports whether t is a turn a hook's block opened and ended:
+// `blocked` before any step, its items the prompt and the hook's word (KAP's
+// events on 2.7.2, testdata kimi/2.7.2/hook-blocked-note.json). No turn of the
+// run's work, so neither its outcome nor its word is the run's.
+func kimiHookKept(t kimiTurn) bool { return t.EndReason == "blocked" && len(t.Steps) == 0 }
+
 // kimiReaders are the tools whose result can hold a task's output: one that only
 // waits for a task says it ended, and one that stops it says so.
 var kimiReaders = []string{"Read", "TaskOutput", "Bash", "Grep"}
@@ -425,7 +468,21 @@ func (d *kimiEvents) subagent(f kimiFrame) {
 		d.subagentEnds(f.SubagentID, true)
 	case "task.terminated":
 		t := f.Info
+		switch {
+		case t.Status != kimiTimedOut:
+		case len(d.timedOut) < sandbox.MaxShellsNamed:
+			d.timedOut = append(d.timedOut, kimiTaskName(t.Kind, t.Description, t.Command, t.TaskID))
+		default:
+			d.timedOutMore++
+		}
+		// A TASK OF THE MAIN AGENT'S THAT ENDED ANOTHER WAY ENDS ITS SUB-AGENT
+		// too, stopped unless it completed: one stopped by a `:cancel` naming it
+		// ends `failed` ("Aborted by the user"), and the turn Kimi opens to tell
+		// the main agent hears it (measured on 2.7.2).
 		if t.Status != "killed" {
+			if t.Kind == "agent" && f.AgentID == kimiMain && t.Status != "" {
+				d.subagentEnds(t.AgentID, t.Status != "completed")
+			}
 			return
 		}
 		asked, _ := d.dismissed.get(t.TaskID)
@@ -438,6 +495,64 @@ func (d *kimiEvents) subagent(f kimiFrame) {
 			d.shellStopped(t.TaskID, t.Command)
 		}
 	}
+}
+
+// kimiTimedOut is the status of a task Kimi's own time limit stopped: a
+// sub-agent's (KIMI_SUBAGENT_TIMEOUT_MS, two hours) or a background shell's
+// (600 seconds unless its call set another); read from 2.7.2's bundle.
+const kimiTimedOut = "timed_out"
+
+// kimiTaskName is how a run's report names a task: a sub-agent by its
+// description, a shell by its command, either by its id where it has none.
+func kimiTaskName(kind, description, command, id string) string {
+	if kind == "process" {
+		return "shell: " + firstNonBlank(command, id)
+	}
+	return "sub-agent: " + firstNonBlank(description, id)
+}
+
+// kimiCronJob is a cron job a run added: its id, and how its report names it.
+type kimiCronJob struct{ id, name string }
+
+// kimiMaxCronJobs is the most cron jobs a run's decoder keeps: Kimi refuses a
+// session's 51st ("Cron job cap reached (max 50 per session)", 2.7.2's
+// bundle), so a record past it is one Kimi did not write, its adds counted.
+const kimiMaxCronJobs = 50
+
+// cron reads one of the run's own `cron.add` or `cron.delete` lines: a job is
+// pending from its add until a delete names it, which Kimi writes as the model
+// deletes it and as a job that fires once has fired. KAP lists no job, so the
+// main agent's record is the one place a job shows (measured on 2.7.2).
+func (d *kimiEvents) cron(line []byte) {
+	var c struct {
+		Type string `json:"type"`
+		Task struct {
+			ID        string `json:"id"`
+			Cron      string `json:"cron"`
+			Prompt    string `json:"prompt"`
+			Recurring bool   `json:"recurring"`
+		} `json:"task"`
+		IDs []string `json:"ids"`
+	}
+	if json.Unmarshal(line, &c) != nil {
+		return
+	}
+	if c.Type == "cron.delete" {
+		d.scheduled = slices.DeleteFunc(d.scheduled, func(j kimiCronJob) bool { return slices.Contains(c.IDs, j.id) })
+		return
+	}
+	if c.Task.ID == "" {
+		return
+	}
+	if len(d.scheduled) >= kimiMaxCronJobs {
+		d.scheduledMore++
+		return
+	}
+	when := "once"
+	if c.Task.Recurring {
+		when = "recurring"
+	}
+	d.scheduled = append(d.scheduled, kimiCronJob{id: c.Task.ID, name: c.Task.Cron + " (" + when + "): " + c.Task.Prompt})
 }
 
 // returned says a call of the main agent's came back: it hands over every ended
@@ -511,7 +626,7 @@ func (d *kimiEvents) item(turn string, it kimiItem) {
 		if text == "" {
 			return
 		}
-		if !d.following {
+		if !d.following && turn != d.keptTurn {
 			step := fmt.Sprintf("%s:%d", turn, it.StepIndex)
 			if step != d.step || d.answer == "" {
 				d.answer, d.step = it.Text, step
@@ -696,5 +811,14 @@ func (d *kimiEvents) Result() sandbox.Result {
 		res.Success = true
 	}
 	res.Limits = d.limit
+	jobs := make([]string, len(d.scheduled))
+	for i, j := range d.scheduled {
+		jobs[i] = j.name
+	}
+	res.Scheduled, res.ScheduledMore = sandbox.BoundShells(jobs)
+	res.ScheduledMore += d.scheduledMore
+	res.TimedOut, res.TimedOutMore = sandbox.BoundShells(d.timedOut)
+	res.TimedOutMore += d.timedOutMore
+	res.NotesKept, res.NotesKeptMore = sandbox.BoundShells(d.notesKept)
 	return res
 }

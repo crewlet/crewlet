@@ -74,7 +74,8 @@ func (l memoryLayer) Valid() bool {
 type memoryPin struct {
 	// Setting is the switch as the launch writes it: a dotted key of the
 	// settings file or command line its layer names (`env.` for a settings
-	// file's environment block), or a variable's name.
+	// file's environment block), or a variable's name. Value is "" for a flag
+	// that takes none, or a variable the wrapper unsets ([Output.Unset]).
 	Setting string
 	Value   string
 	Layer   memoryLayer
@@ -231,9 +232,18 @@ type memoryStore struct {
 	// naming the harness: for a memoryOn harness that would not otherwise find
 	// it ([MemoryNotes]), and for every memoryVendor one, where its vendor
 	// keeps it and who can see and delete it ([MemoryElsewhere]); the seat's
-	// prompt carries it. Constant: nothing a company configures or a person
-	// writes goes into it.
+	// prompt carries it. Every run of the chain reads it, whichever member a
+	// launch picks, so it says its facts of the harness, never of "you", and
+	// names no tool (ADR-0214). Constant: nothing a company configures or a
+	// person writes goes into it.
 	Told string
+
+	// Tools are the tools the harness offers its model to keep or read this
+	// memory, by the names it offers them, measured or read as Why says; none
+	// where it offers none. No text the seat's prompt carries for its chain
+	// names one, nor any other tool a launch decides
+	// (TestTheSeatsMemorySectionNamesNoToolALaunchDecides).
+	Tools []string
 
 	// WebMarks are what the run's stream holds where its harness called its
 	// own web tool (the tools [sandbox.RunRequest.WebDenied] takes away),
@@ -407,6 +417,15 @@ func (p Paths) claudeMemoryDir() string {
 const qwenSystemAbove = "the run's settings are the system tier, read after the home's and the workspace's and " +
 	"overriding them key by key; no tier is above it (0.28.4, read)"
 
+// qwenVariableAbove is why nothing flips a Qwen Code memory variable, which
+// outranks every setting: the wrapper unsets it ([QwenCode.Output]), and the
+// guard refuses a run whose `.env` or settings `env` would set it on
+// ([qwenGuard]).
+const qwenVariableAbove = "the harness's environment, above every settings tier: the wrapper unsets the variable, " +
+	"and the guard refuses a run with managed memory on, without which Qwen Code reads it not, whose `.env` or " +
+	"settings `env` sets it on, or whose settings `env` names a variable for it, as Qwen Code fills a variable " +
+	"its environment lacks from them (0.28.4, read; measured, testdata/qwen/0.28.4/memory/measured.txt)"
+
 // copilotProviderModel reports whether a run handed model under env runs on a
 // providers file's model, which 1.0.114 offers no memory tool: one written
 // `<provider>/<id>`, as --model or, without it, COPILOT_MODEL names it; or none
@@ -414,7 +433,8 @@ const qwenSystemAbove = "the run's settings are the system tier, read after the 
 // GitHub's, a providers file's or not (all measured, measured.txt). With
 // neither, the run's home decides (its settings.json's model, its
 // providers.json), which the engine does not see: judged offered, as the
-// seat's note says only "where" it is.
+// seat's note says only what becomes of what Copilot saves, true of a run
+// that saves nothing.
 func copilotProviderModel(model string, env map[string]string) bool {
 	if model == "" {
 		model = env["COPILOT_MODEL"]
@@ -431,17 +451,20 @@ func copilotProviderModel(model string, env map[string]string) bool {
 // run started above its checkouts is offered; "repository" only one whose
 // workspace itself lies in a github.com checkout (a direct box's under one),
 // which the prompt, written before the box exists, cannot know, so it says
-// both. The account is the run's sign-in, its entry's unless the seat's env
-// signs in (entryEnv). Measured, testdata/copilot/1.0.114/memory/measured.txt;
-// read, GitHub's copilot-memory and `copilot help config`.
-const copilotMemoryTold = "Where GitHub Copilot CLI offers you store_memory, what you save is kept on GitHub, " +
-	"outside the company, as a \"user\" preference (\"repository\", offered only to a run started inside a " +
-	"github.com checkout, is kept for everyone who can read that repository). A preference sits on the GitHub " +
-	"account this run signs in as, usually its model entry's and so shared with other seats: every seat and " +
-	"person on that account recalls it, the account deletes it at github.com/settings/copilot/memory, and on " +
-	"Copilot Business or Enterprise its organization's or enterprise's admins can see, export and delete it. " +
-	"What Copilot recalls under <memories> was written by anyone on that account, not only this seat. Choose " +
-	"what to save with that in mind."
+// both. Written before a launch picks the chain's member too, it says what
+// becomes of what Copilot saves, true for a run of any member and for a
+// Copilot run offered no memory tool, and names no tool (ADR-0214). The
+// account is the run's sign-in, its entry's unless the seat's env signs in
+// (entryEnv). Measured, testdata/copilot/1.0.114/memory/measured.txt; read,
+// GitHub's copilot-memory and `copilot help config`.
+const copilotMemoryTold = "What GitHub Copilot CLI saves to its memory is kept on GitHub, outside the company, " +
+	"as a \"user\" preference (\"repository\", offered only to a run started inside a github.com checkout, is " +
+	"kept for everyone who can read that repository). A preference sits on the GitHub account a Copilot run " +
+	"signs in as, usually its model entry's and so shared with other seats: every seat and person on that " +
+	"account recalls it, the account deletes it at github.com/settings/copilot/memory, and on Copilot Business " +
+	"or Enterprise its organization's or enterprise's admins can see, export and delete it. What Copilot " +
+	"recalls under <memories> was written by anyone on that account, not only this seat. Choose what to save " +
+	"with that in mind."
 
 // claudeMemoryIndex is Claude Code's memory index, under its memory directory.
 const claudeMemoryIndex = "MEMORY.md"
@@ -473,8 +496,8 @@ var harnessMemory = map[string]memoryStore{
 		Told: "Antigravity CLI keeps across turns only a rule, `~/.gemini/config/rules/<name>.md` opening " +
 			"with the frontmatter `trigger: always_on`, loaded into every turn (about 20,000 tokens of rules " +
 			"in all; past that a rule is only named), and a skill, `~/.gemini/config/skills/<name>/SKILL.md` " +
-			"with `name` and `description` frontmatter, listed by its description. Anything you write " +
-			"elsewhere lasts only for this turn.",
+			"with `name` and `description` frontmatter, listed by its description. Nothing else an Antigravity " +
+			"CLI run writes outlasts its turn.",
 		Why: "measured on 1.5.30 under the run's --agent (testdata/agy/1.5.30/memory): it offers no memory " +
 			"tool and makes no model call of its own for rules or skills; a rule is one file and a skill one " +
 			"directory, neither indexed, and a home holding only the two directories loads both. Of two skills " +
@@ -552,7 +575,8 @@ var harnessMemory = map[string]memoryStore{
 		Loader: "the preferences GitHub serves for the signed-in account at the session's start, in its " +
 			"system prompt under <memories> beside store_memory's and vote_memory's instructions; GitHub " +
 			"decides which and how many",
-		Told: copilotMemoryTold,
+		Told:  copilotMemoryTold,
+		Tools: []string{"store_memory", "vote_memory"},
 		Kept: "GitHub Copilot CLI keeps its memory on GitHub, not here: the account its run signs in as " +
 			"reads and deletes it at github.com/settings/copilot/memory.",
 		Why: "--enable-memory offers store_memory and vote_memory, which call GitHub's Copilot API " +
@@ -658,12 +682,14 @@ var harnessMemory = map[string]memoryStore{
 		Loader: "MEMORY.md and USER.md whole, frozen into its own prompt at the session's start and shown " +
 			"against 2,200 and 1,375 characters, the caps its writes are held to (an over-cap file loads " +
 			"whole); its own skills as every skill in its home",
+		Tools: []string{"memory", "skill_manage", "skills_list", "skill_view"},
 		WebMarks: []string{`"name": "web_search"`, `"name": "web_extract"`, `"name": "x_search"`,
 			`"name": "browser_`},
 		Why: "measured on 0.23.3: ~/.hermes/memories/MEMORY.md and USER.md, entries joined by \\n§\\n, the " +
 			"memory tool's writes landing under the box's launch, the frozen snapshot's two caps, its " +
 			"skill_manage writing skills/<name>/SKILL.md beside the bundled ones its start syncs " +
-			"(.bundled_manifest), and its web tools' names (testdata/hermes/0.23.3/plans/measured.txt); read " +
+			"(.bundled_manifest), which skills_list and skill_view read, and its tools' names, the web's among " +
+			"them (testdata/hermes/0.23.3/plans/measured.txt); read " +
 			"at v0.23.3: the reader (tools/memory_tool_store.py:26,248,702-704), its curator's state " +
 			"(skills/.curator_state, .curator_suppressed, .archive/, and .usage.json, whose created_by: agent " +
 			"opts a skill into curation, no proof of who wrote it: tools/skill_usage.py:290) and its pass, from the gateway's housekeeping every " +
@@ -688,6 +714,7 @@ var harnessMemory = map[string]memoryStore{
 		Background: backgroundNone,
 		Loader: "each scope's MEMORY.md, cut at 512 lines or about 64 KB, and the names of at most 256 of its " +
 			"other notes, in its prompt at the session's start; a note's body when the model reads it",
+		Tools:    []string{"read_memory", "add_memory", "edit_memory"},
 		WebMarks: []string{`"tool_name":"web_fetch"`, `"tool_name":"web_search"`},
 		Why: "measured on 1.4.25: read_memory, add_memory and edit_memory over three scopes, personal " +
 			"(~/.local/share/muse/memory/personal), personal_project (projects/<key>, keyed by the realpath " +
@@ -719,29 +746,55 @@ var harnessMemory = map[string]memoryStore{
 		Never: []string{qwenMemoryDir + "/projects/*/meta.json", qwenMemoryDir + "/projects/*/extract-cursor.json",
 			qwenMemoryDir + "/**/consolidation.lock"},
 		// Memory off where the box's key would end the session ([qwenMemoryFits]).
+		// Structured recall and team memory each off at the system tier and at
+		// the variable that outranks it; local memory, which has no setting, at
+		// its variable.
 		Pins: []memoryPin{
 			{Setting: "memory.enableManagedAutoMemory", Value: "true", Layer: layerSettingsFile, Above: qwenSystemAbove},
 			{Setting: "memory.enableManagedAutoDream", Value: "false", Layer: layerSettingsFile,
 				Above: qwenSystemAbove, Off: true},
+			{Setting: "memory.enableStructuredRecall", Value: "false", Layer: layerSettingsFile,
+				Above: qwenSystemAbove + "; above it only its variable, which the launch unsets", Off: true},
+			{Setting: "memory.enableTeamMemory", Value: "false", Layer: layerSettingsFile,
+				Above: qwenSystemAbove + "; above it only its variable, which the launch unsets", Off: true},
+			{Setting: "QWEN_CODE_MEMORY_STRUCTURED_RECALL", Value: "", Layer: layerEnv, Above: qwenVariableAbove,
+				Off: true},
+			{Setting: "QWEN_CODE_MEMORY_TEAM", Value: "", Layer: layerEnv, Above: qwenVariableAbove, Off: true},
+			{Setting: "QWEN_CODE_MEMORY_LOCAL", Value: "", Layer: layerEnv, Above: qwenVariableAbove, Off: true},
 		},
 		// Extraction and recall are model calls of their own, which its usage
 		// file counts with the turn's ([markTotal]); the dream stays off.
 		Background: backgroundCounted,
 		CountedBy:  "the run's line of ~/.qwen/usage_record.jsonl (qwenUsageBefore, markTotal)",
 		Off: "the dream: requests neither a session/update nor the usage file counts whole (measured on 0.28.4), " +
-			"kept off from before ADR-0211's amendment, which turns it on with the run's spend marked cut",
+			"kept off from before ADR-0211's amendment, which turns it on with the run's spend marked cut; " +
+			"structured recall and team memory, off by Qwen Code's own default and pinned off so no home or " +
+			"checkout turns them on: structured recall brings memory tools and a memory prompt of its own and " +
+			"migrates the notes by model calls (read), none of it measured as the row counts and carries it, and " +
+			"team memory writes under .qwen/team-memory at the root of the repository holding the working " +
+			"directory, else in the working directory, outside the row's root; and local memory, which only its " +
+			"variable turns on, keeping and reading the project's notes in the working directory's .qwen/memory " +
+			"in place of the row's root, the seat's restored notes unread and its new ones untaken (measured)",
 		Loader: "each root's MEMORY.md, its first 200 lines of 150 characters or 25,000 in all, in its prompt at the " +
-			"session's start; a note's body as recall picks it",
+			"session's start; a note's body as recall picks it, its candidates including the notes in the " +
+			"working directory's own .qwen/memory, which only local memory writes and the row does not carry " +
+			"(measured)",
 		WebMarks: []string{`"toolName":"web_fetch"`, `"toolName":"web_search"`},
 		Why: "measured on 0.28.4: managed memory under QWEN_CODE_MEMORY_BASE_DIR (s0-qwen18, the run's " +
 			"~/.qwen-memory), a user root memories/ and each project's projects/<key>/memory/, keyed by " +
 			"the realpath of its working directory under QWEN_CODE_MEMORY_PROJECT_SCOPE=workspace " +
 			"(s0-qwen16: honored; testdata/qwen/0.28.4/key/measured.txt), a key past 255 bytes failing the " +
-			"session whole with memory on (s0-qwen16); notes under user, feedback, project and reference " +
-			"beside a MEMORY.md rebuilt from them only after an extractor write (testdata/qwen/0.28.4/memory); " +
-			"extraction counted by the usage file and no other side call under the run's tier (tiers.json, " +
-			"s0-qwen19); the loader's bounds read from its bundle; its web tools' names read there (s0-qwen20) " +
-			"as its stream names a tool (_meta.toolName, testdata/qwen/0.28.4/stream-cap.jsonl)"},
+			"session whole with memory on (s0-qwen16); notes under user, feedback, project and reference beside " +
+			"a MEMORY.md the runtime rebuilds from them after any note is written, the model's own write_file " +
+			"as its prompt says or the extractor's, and the run's model offered no memory tool, memory on or " +
+			"off and whatever the home's or the workspace's settings say: save_memory registered nowhere, " +
+			"manage_memory and search_memory offered only under structured recall, which the run keeps off " +
+			"with team memory, and the project's notes kept where the row carries them, the seat's restored ones " +
+			"read, unless QWEN_CODE_MEMORY_LOCAL, which the run unsets, moves them into the working directory " +
+			"(testdata/qwen/0.28.4/memory/measured.txt); extraction counted by the usage file " +
+			"and no other side call under the run's tier (tiers.json, s0-qwen19); the loader's bounds read " +
+			"from its bundle; its web tools' names read there (s0-qwen20) as its stream names a tool " +
+			"(_meta.toolName, testdata/qwen/0.28.4/stream-cap.jsonl)"},
 }
 
 // neverCarried reports whether rel, a path under the box's home, is one of

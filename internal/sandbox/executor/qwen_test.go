@@ -48,15 +48,15 @@ func writtenQwen(t *testing.T, req sandbox.RunRequest) (settings, helper map[str
 // A QWEN RUN'S SETTINGS ARE THE MEASURED SHAPES, AND ITS HOOK AND SKILLS
 // FOLLOW ITS WIRING: the key in the settings and the shell's environment; the
 // bridge as `httpUrl` held to the question hold, its tools always offered;
-// managed memory on, its dream off; co-author trailer, statistics and updates
-// off, the chat file kept; ask and plan tools denied, agent offered; the run's
-// skills named, a hook reporting a load; the note instruction last; the helper
-// told the routes and the bridge, nothing secret. A run wired to nothing has
-// no hook, skills or instruction; one handed no key signs in with the paid login.
-//
-// Mutations, each red: key to OPENAI_API_KEY (or unset for the shell); drop
-// alwaysLoadTools; gitCoAuthor on; drop a denied tool, or deny agent; an
-// unwired instruction or hook; the helper handed the key; keyless as openai.
+// managed memory on, its dream, structured recall and team memory off;
+// co-author trailer, statistics and updates off, the chat file kept; ask and
+// plan tools denied, agent offered; the run's skills named, a hook reporting a
+// load; the note instruction last; the helper told the routes and the bridge,
+// nothing secret. A run wired to nothing has no hook, skills or instruction;
+// one handed no key signs in with the paid login. Mutations, each red: key to
+// OPENAI_API_KEY (or unset for the shell); drop alwaysLoadTools; gitCoAuthor
+// on; drop a denied tool or a memory switch, or deny agent; an unwired
+// instruction or hook; the helper handed the key; keyless as openai.
 func TestAQwenRunsSettingsAreTheMeasuredShapesAndFollowItsWiring(t *testing.T) {
 	t.Parallel()
 	settings, helper, b, p := writtenQwen(t, qwenWired())
@@ -65,7 +65,8 @@ func TestAQwenRunsSettingsAreTheMeasuredShapesAndFollowItsWiring(t *testing.T) {
 		`"apiKey":"key-placeholder"`,
 		`"httpUrl":"http://127.0.0.1:7/mcp/run-token-placeholder"`, `"timeout":300000`, `"alwaysLoadTools":true`,
 		`"gitCoAuthor":{"commit":false,"pr":false}`, `"enableManagedAutoMemory":true`,
-		`"enableManagedAutoDream":false`, `"enableAutoSkill":false`, `"usageStatisticsEnabled":false`,
+		`"enableManagedAutoDream":false`, `"enableAutoSkill":false`, `"enableStructuredRecall":false`,
+		`"enableTeamMemory":false`, `"usageStatisticsEnabled":false`,
 		`"enableAutoUpdate":false`,
 		`"chatRecording":true`, `"enableFollowupSuggestions":false`,
 		`"directories":["` + p.QwenSkills() + `"]`, `"matcher":"skill"`, `"timeout":10,"type":"command"`,
@@ -93,7 +94,7 @@ func TestAQwenRunsSettingsAreTheMeasuredShapesAndFollowItsWiring(t *testing.T) {
 	}
 	want := map[string]any{"authType": "openai", "qwenHome": p.QwenDir(), "servers": []any{"crewlet"},
 		"bridge": "crewlet", "mcpWaitMs": float64(60000), "notes": qwenWired().Steer.URL,
-		"skills": qwenWired().SkillLoads.URL, "namespace": "crewlet"}
+		"skills": qwenWired().SkillLoads.URL, "namespace": "crewlet", "kept": p.QwenRunStart()}
 	for key, value := range want {
 		got, _ := json.Marshal(helper[key])
 		if exp, _ := json.Marshal(value); string(got) != string(exp) {

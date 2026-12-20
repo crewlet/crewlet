@@ -372,7 +372,7 @@ func TestARunsOwnSystemTextLeadsItsStandingInstructions(t *testing.T) {
 			t.Parallel()
 			rig := newWaiterRig(t)
 			req := launchReq("t1")
-			req.System, req.Ask, req.Label = seat, ask, tc.label
+			req.System, req.Ask.Text, req.Label = seat, func([]string) string { return ask }, tc.label
 			named := cmp.Or(tc.named, req.Brief)
 			if _, err := rig.launchVia(t.Context(), rig.manager, req); err != nil {
 				t.Fatalf("Launch: %v", err)
@@ -415,7 +415,9 @@ func TestTheHarnessIsToldHowToAskAndTheRowWhoAsked(t *testing.T) {
 	t.Parallel()
 	rig := newWaiterRig(t)
 	req := launchReq("t1")
-	req.Ask = "## If you get blocked on a human decision\nCall ask_and_wait with to: founder"
+	req.Ask.Text = func([]string) string {
+		return "## If you get blocked on a human decision\nCall ask_and_wait with to: founder"
+	}
 	req.Turn.Requester = "ada"
 	if _, err := rig.launchVia(t.Context(), rig.manager, req); err != nil {
 		t.Fatalf("Launch: %v", err)
@@ -426,6 +428,92 @@ func TestTheHarnessIsToldHowToAskAndTheRowWhoAsked(t *testing.T) {
 	}
 	if got := rig.get("t1").Requester; got != "ada" {
 		t.Errorf("the row records requester %q, want the seat whose wake started the turn", got)
+	}
+}
+
+// A RUN IS TOLD HOW TO ASK A PERSON FOR THE TOOLS IT IS LISTED: the engine's
+// words are written for the names every server the run is handed lists, the
+// bridge's among them, which a launch adds only once it names the job, so they
+// name no tool the run lacks, as its browser's paragraph names none.
+//
+// Mutation: write the words for no tools, or for the request's servers alone,
+// and this goes red.
+func TestARunIsToldHowToAskAPersonForTheToolsItIsListed(t *testing.T) {
+	t.Parallel()
+	rig := newWaiterRig(t)
+	req := launchReq("t1")
+	req.MCPServers = map[string]MCPServer{"jira": {Name: "jira", Transport: TransportStdio,
+		Command: "jira-mcp", Tools: []string{"jira_add_comment"}}}
+	req.Opened = func(job OpenedJob) (Opening, error) {
+		return Opening{Servers: map[string]MCPServer{"crewlet": {Name: "crewlet", Transport: TransportHTTP,
+			URL: "https://engine.example.com/mcp/" + job.LaunchID, AlwaysLoaded: true,
+			Tools: []string{"submit_work", "comment_on_work_item"}}}}, nil
+	}
+	req.Ask.Text = func(tools []string) string {
+		return "## When you need a person's answer\nAsk with " +
+			strings.Join(slices.Sorted(slices.Values(tools)), ", ") + "."
+	}
+	if _, err := rig.launchVia(t.Context(), rig.manager, req); err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	started := rig.runner.Started()
+	if len(started) != 1 {
+		t.Fatalf("started %d runs, want 1", len(started))
+	}
+	const want = "\n\n## When you need a person's answer\nAsk with comment_on_work_item, jira_add_comment, " +
+		"submit_work."
+	if !strings.HasSuffix(started[0].System, want) {
+		t.Errorf("the run is told how to ask for other tools than it is listed:\n%s\nwant it to end%s",
+			started[0].System, want)
+	}
+}
+
+// A RUN IS TOLD WHAT BECOMES OF THE WORK IT LEAVES RUNNING ONLY WHERE IT IS
+// LISTED FINISH_RUN, after how to ask a person: the bridge lists the tool only
+// where the job's box asks, which the launch learns as it names the job, so the
+// section is written for what the run's servers list it, the bridge's among
+// them, and a run whose box never asks reads no word of a tool it lacks
+// (ADR-0214).
+//
+// Mutation: write it for the request's servers alone, or whatever the run is
+// listed, and this goes red.
+func TestARunIsToldOfTheWorkItLeavesRunningOnlyWhereItIsListedTheChoice(t *testing.T) {
+	t.Parallel()
+	const section = "\n\n## Work still running when you finish\nBefore you end your turn with sub-agents or " +
+		"shells still running, say what becomes of them with `finish_run`: end the run, which stops them, " +
+		"or keep it open for them. Say nothing, and sub-agents are waited for and shells are stopped."
+	const ask = "## When you need a person's answer\nAsk in a message."
+	for name, listed := range map[string][]string{
+		"a run listed the choice": {"submit_work", "finish_run"},
+		"a run listed no choice":  {"submit_work"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rig := newWaiterRig(t)
+			req := launchReq("t1")
+			req.Opened = func(job OpenedJob) (Opening, error) {
+				return Opening{Servers: map[string]MCPServer{"crewlet": {Name: "crewlet", Transport: TransportHTTP,
+					URL: "https://engine.example.com/mcp/" + job.LaunchID, AlwaysLoaded: true, Tools: listed}}}, nil
+			}
+			req.Ask.Text = func([]string) string { return ask }
+			if _, err := rig.launchVia(t.Context(), rig.manager, req); err != nil {
+				t.Fatalf("Launch: %v", err)
+			}
+			started := rig.runner.Started()
+			if len(started) != 1 {
+				t.Fatalf("started %d runs, want 1", len(started))
+			}
+			want := "\n\n" + ask
+			if slices.Contains(listed, "finish_run") {
+				want += section
+			}
+			if !strings.HasSuffix(started[0].System, want) {
+				t.Errorf("the run's standing instructions end\n%s\nwant them to end%s", started[0].System, want)
+			}
+			if !slices.Contains(listed, "finish_run") && strings.Contains(started[0].System, "finish_run") {
+				t.Errorf("a run listed no finish_run is told of it:\n%s", started[0].System)
+			}
+		})
 	}
 }
 

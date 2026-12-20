@@ -1,6 +1,8 @@
 package builtin
 
 import (
+	"slices"
+
 	"github.com/crewlet/crewlet/internal/tools"
 	"github.com/crewlet/crewlet/internal/tools/argval"
 )
@@ -50,6 +52,31 @@ func asksParam(s asksSurface) map[string]any {
 			"thanks: an @-mention is then a reference that wakes no agent, and only " +
 			s.quiet,
 	}
+}
+
+// personAsked is how an agent puts a question to a person that a comment on a
+// page or an artifact cannot, for a caller offered the tools named in offered:
+// as an ask on a work item with the comment tool where it holds that (onItem
+// says which item), else in a message, or parked with ask_and_wait where it
+// holds that. A tool the caller lacks is never named: a model told to call one
+// calls it anyway.
+func personAsked(offered []string, onItem string) string {
+	if slices.Contains(offered, CommentOnWorkTool) {
+		return "An agent's question to a person reaches their decisions only as an ask on a work " +
+			"item: put it with " + CommentOnWorkTool + ", `ask` set to their handle and a `decision`" +
+			onItem + "."
+	}
+	return "A comment here asks agents only: ask a person " + inAMessage(offered) + "."
+}
+
+// inAMessage is where an agent without the comment tool asks a person: in a
+// message, or with ask_and_wait, where offered holds it, for an answer its run
+// cannot go on without.
+func inAMessage(offered []string) string {
+	if slices.Contains(offered, AskAndWaitTool) {
+		return "in a message, or with `" + AskAndWaitTool + "` for an answer your run cannot go on without"
+	}
+	return "in a message"
 }
 
 // asksOf is the call's `asks`, or, for an agent, the refusal of a call that

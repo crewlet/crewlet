@@ -71,7 +71,7 @@ func (b *Bridge) CallTimeout(surface Surface) time.Duration {
 		return 0
 	}
 	longest := callFloor
-	for _, def := range surface.ToolDefs() {
+	for _, def := range surface.ToolDefsListed(nil) {
 		longest = max(longest, callBound(surface, def.Name))
 	}
 	var holder time.Duration

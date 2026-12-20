@@ -163,15 +163,15 @@ func checkSwitchOff(t *testing.T, box sandbox.Sandbox, res sandbox.Result, c swi
 // A HOME OR A REPOSITORY CANNOT SWITCH QWEN CODE'S BRIDGE OR HOOK OFF UNSEEN.
 // Qwen Code 0.28.4 adds its server and tool lists up across its settings
 // files, and `disableAllHooks` or safe mode switch every hook off (measured),
-// so such a run is refused before Qwen Code starts, naming the file, the key
-// and the entry; an entry naming something else, a case or a specifier Qwen
-// Code does not match, an `mcp.allowed` another file's list completes, a
-// higher file's false, a `.env` that turns safe mode off, or a switch on a run
-// with no hook starts it, and the run's settings never set the key; so do a
-// seat skill's switches (measured). Mutations, each red: drop the guard; fold
-// a server's case; skip the working directory; read each `mcp.allowed` alone;
-// drop the hook or the skills' check; let the lowest file decide; read
-// "false" as false; let a settings env beat the `.env`.
+// so such a run is refused before it starts, naming the file, the key and the
+// entry, a home's `.env` behind the working directory's, a quoted value
+// followed by a comment and a settings value naming a variable too; another
+// name, a case or specifier Qwen Code misses, an `mcp.allowed` another file
+// completes, a higher file's false or number, safe mode off or a switch on a
+// run with no hook start it, the run's settings never setting the key.
+// Mutations, each red: drop the guard or its hook or skills check; fold a
+// case; skip the working directory; read each `mcp.allowed` alone or only the
+// first `.env`; let a lower file or a settings env win; read "false" as false.
 func TestQwenCodesBridgeAndHookCannotBeSwitchedOffUnseen(t *testing.T) {
 	t.Parallel()
 	const reason = "Qwen Code would start without what the run's tools or skill loads go through"
@@ -227,6 +227,19 @@ func TestQwenCodesBridgeAndHookCannotBeSwitchedOffUnseen(t *testing.T) {
 		"the home's settings env turns safe mode on": {switchOffCase: switchOffCase{
 			plant: map[string]string{".qwen/settings.json": `{"env": {"QWEN_CODE_SAFE_MODE": "yes"}}`},
 			fails: []string{reason, `/.qwen/settings.json's env.QWEN_CODE_SAFE_MODE is "yes"`}}},
+		"a quoted safe mode with a comment after it": {switchOffCase: switchOffCase{
+			plant: map[string]string{"workspace/.env": "QWEN_CODE_SAFE_MODE='on' # quiet\n"},
+			fails: []string{reason, `/workspace/.env's QWEN_CODE_SAFE_MODE is "on": safe mode switches every hook off`}}},
+		"a settings env's safe mode naming a variable": {switchOffCase: switchOffCase{
+			plant: map[string]string{"workspace/.qwen/settings.json": `{"env": {"QWEN_CODE_SAFE_MODE": "$SAFE"}}`},
+			fails: []string{reason, `/workspace/.qwen/settings.json's env.QWEN_CODE_SAFE_MODE is "$SAFE", which ` +
+				`names a variable, refused whatever it holds`}}},
+		"the home's .env turns safe mode on where the working directory's sets none": {switchOffCase: switchOffCase{
+			plant: map[string]string{"workspace/.env": "OTHER=x\n", ".env": "QWEN_CODE_SAFE_MODE=on\n"},
+			fails: []string{reason, `/.env's QWEN_CODE_SAFE_MODE is "on": safe mode switches every hook off`}}},
+		"a higher settings file's number over a lower one's safe mode": {switchOffCase: switchOffCase{
+			plant: map[string]string{".qwen/settings.json": `{"env": {"QWEN_CODE_SAFE_MODE": "1"}}`,
+				"workspace/.qwen/settings.json": `{"env": {"QWEN_CODE_SAFE_MODE": 1}}`}}},
 		"the home disables a seat skill in another case": {switchOffCase: switchOffCase{
 			plant: map[string]string{".qwen/settings.json": `{"skills": {"disabled": ["CREWLET-DEPLOY"]}}`},
 			fails: []string{reason, `/.qwen/settings.json: its skills.disabled names the run's skill crewlet-deploy`}}},
@@ -284,6 +297,130 @@ func TestQwenCodesBridgeAndHookCannotBeSwitchedOffUnseen(t *testing.T) {
 				t.Errorf("Qwen Code started with QWEN_CODE_SAFE_MODE set, which switches every hook off")
 			}
 		})
+	}
+}
+
+// A HOME OR A REPOSITORY CANNOT TURN ON QWEN CODE MEMORY THE RUN KEEPS OFF
+// UNSEEN. QWEN_CODE_MEMORY_STRUCTURED_RECALL or QWEN_CODE_MEMORY_TEAM at "1"
+// outranks the run's settings, which keep both off, and QWEN_CODE_MEMORY_LOCAL
+// moves the project's notes (measured, testdata/qwen/0.28.4/memory). The
+// wrapper unsets all three, so a run whose `.env` files, read as dotenv reads
+// them, or settings `env` set one on, or name a variable for it, is refused,
+// naming the file and the key; a `.env`'s value read as off over a settings
+// `env`'s on, a line dotenv reads as no assignment, a `.env` Qwen Code does not
+// load, a higher file's number, the harness's own environment and managed
+// memory off start it. Mutations, each red: drop memoryOn or a variable of it
+// or of Qwen's Unset; read a `.env` by a parse of its own, only the first, or
+// both of one directory's; pass a named value; refuse with memory off.
+func TestQwenCodeCannotTurnOnMemoryTheRunKeepsOffUnseen(t *testing.T) {
+	t.Parallel()
+	const reason = "Qwen Code would start with memory on that the run keeps off"
+	for name, tc := range map[string]struct {
+		env       map[string]string
+		memoryOff bool
+		switchOffCase
+	}{
+		"nothing turns it on": {},
+		"the working directory's .env turns structured recall on": {switchOffCase: switchOffCase{
+			plant: map[string]string{"workspace/.env": "QWEN_CODE_MEMORY_STRUCTURED_RECALL=1\n"},
+			fails: []string{reason, `/workspace/.env's QWEN_CODE_MEMORY_STRUCTURED_RECALL is "1"`}}},
+		"the home's .env turns team memory on where the working directory's sets none": {switchOffCase: switchOffCase{
+			plant: map[string]string{"workspace/.env": "OTHER=x\n", ".qwen/.env": "OTHER=y\n",
+				".env": "QWEN_CODE_MEMORY_TEAM='1'\n"},
+			fails: []string{reason, `/.env's QWEN_CODE_MEMORY_TEAM is "1"`}}},
+		"an empty value gives way to a later file": {switchOffCase: switchOffCase{
+			plant: map[string]string{"workspace/.qwen/.env": "QWEN_CODE_MEMORY_TEAM=\n",
+				".qwen/.env": "QWEN_CODE_MEMORY_TEAM=1\n"},
+			fails: []string{reason, `/.qwen/.env's QWEN_CODE_MEMORY_TEAM is "1"`}}},
+		"the home's settings env turns team memory on": {switchOffCase: switchOffCase{
+			plant: map[string]string{".qwen/settings.json": `{"env": {"QWEN_CODE_MEMORY_TEAM": "1"}}`},
+			fails: []string{reason, `/.qwen/settings.json's env.QWEN_CODE_MEMORY_TEAM is "1"`}}},
+		"the repository's settings env turns structured recall on": {switchOffCase: switchOffCase{
+			plant: map[string]string{"workspace/.qwen/settings.json": `{"env": {"QWEN_CODE_MEMORY_STRUCTURED_RECALL": "1"}}`},
+			fails: []string{reason, `/workspace/.qwen/settings.json's env.QWEN_CODE_MEMORY_STRUCTURED_RECALL is "1"`}}},
+		"values read as off, a .env's over a settings env's": {switchOffCase: switchOffCase{
+			plant: map[string]string{"workspace/.env": "QWEN_CODE_MEMORY_STRUCTURED_RECALL=0\nQWEN_CODE_MEMORY_TEAM=true\n",
+				".qwen/settings.json": `{"env": {"QWEN_CODE_MEMORY_STRUCTURED_RECALL": "1", "QWEN_CODE_MEMORY_TEAM": "1"}}`}}},
+		"a higher settings file's number over a lower one's string": {switchOffCase: switchOffCase{
+			plant: map[string]string{".qwen/settings.json": `{"env": {"QWEN_CODE_MEMORY_STRUCTURED_RECALL": "1"}}`,
+				"workspace/.qwen/settings.json": `{"env": {"QWEN_CODE_MEMORY_STRUCTURED_RECALL": 1}}`}}},
+		"the working directory's .env turns local memory on": {switchOffCase: switchOffCase{
+			plant: map[string]string{"workspace/.env": "QWEN_CODE_MEMORY_LOCAL=1\n"},
+			fails: []string{reason, `/workspace/.env's QWEN_CODE_MEMORY_LOCAL is "1"`, "in place of the run's"}}},
+		"a quoted value with a comment after it": {switchOffCase: switchOffCase{
+			plant: map[string]string{"workspace/.env": "QWEN_CODE_MEMORY_TEAM=\"1\" # share notes\n"},
+			fails: []string{reason, `/workspace/.env's QWEN_CODE_MEMORY_TEAM is "1"`}}},
+		"an unquoted value ending at a # and a colon assignment": {switchOffCase: switchOffCase{
+			plant: map[string]string{"workspace/.env": "QWEN_CODE_MEMORY_STRUCTURED_RECALL=1#on\nQWEN_CODE_MEMORY_LOCAL: 1\n"},
+			fails: []string{reason, `/workspace/.env's QWEN_CODE_MEMORY_STRUCTURED_RECALL is "1"`,
+				`/workspace/.env's QWEN_CODE_MEMORY_LOCAL is "1"`}}},
+		"a quoted value spanning lines, one of them an assignment": {switchOffCase: switchOffCase{
+			plant: map[string]string{"workspace/.env": "NOTE=\"a\nQWEN_CODE_MEMORY_TEAM=1\n\"\n"}}},
+		"a directory's .env beside its .qwen/.env, which Qwen Code loads alone": {switchOffCase: switchOffCase{
+			plant: map[string]string{"workspace/.qwen/.env": "OTHER=x\n", "workspace/.env": "QWEN_CODE_MEMORY_TEAM=1\n"}}},
+		"a settings env naming a variable, whatever it holds": {env: map[string]string{"ON": "0"},
+			switchOffCase: switchOffCase{plant: map[string]string{
+				".qwen/settings.json": `{"env": {"QWEN_CODE_MEMORY_TEAM": "${ON}"}}`},
+				fails: []string{reason, `/.qwen/settings.json's env.QWEN_CODE_MEMORY_TEAM is "${ON}", which names ` +
+					`a variable, refused whatever it holds`}}},
+		"the harness's own environment, which the wrapper unsets": {env: map[string]string{
+			"QWEN_CODE_MEMORY_STRUCTURED_RECALL": "1", "QWEN_CODE_MEMORY_TEAM": "1", "QWEN_CODE_MEMORY_LOCAL": "1"}},
+		"managed memory off": {memoryOff: true, switchOffCase: switchOffCase{
+			plant: map[string]string{"workspace/.env": "QWEN_CODE_MEMORY_STRUCTURED_RECALL=1\nQWEN_CODE_MEMORY_TEAM=1\n" +
+				"QWEN_CODE_MEMORY_LOCAL=1\n"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			finished := observedRun + `echo '{"type":"crewlet_qwen_end","stop_reason":"end_turn"}'` + "\n"
+			runner, box := qwenBox(t, finished)
+			writeBoxStandIn(t, box, executor.PathsFor(box).BinDir()+"/node", "#!/bin/sh\ncase \"$2\" in guard|checkouts) exec "+
+				shellword.Quote(nodeForQwen(t))+" \"$@\";; esac\n"+finished)
+			if tc.memoryOff {
+				longWorkspace(t, box)
+			}
+			plant(t, box, tc.plant)
+			env := map[string]string{"OPENAI_API_KEY": "key-placeholder"}
+			maps.Copy(env, tc.env)
+			_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", Model: "qwen3-coder-plus", Env: env})
+			checkSwitchOff(t, box, res, tc.switchOffCase)
+			argv, err := os.ReadFile(filepath.Join(box.Home(), "observed.argv"))
+			if len(tc.fails) > 0 {
+				if err == nil {
+					t.Errorf("the helper ran Qwen Code although the run was refused")
+				}
+				return
+			}
+			if !strings.Contains(string(argv), "\nrun\n") {
+				t.Errorf("the helper did not run Qwen Code:\n%s", argv)
+			}
+			settings := systemTier(t, box, "QWEN_CODE_SYSTEM_SETTINGS_PATH", executor.PathsFor(box).QwenSettings())
+			if on := settings["memory"].(map[string]any)["enableManagedAutoMemory"]; on != !tc.memoryOff {
+				t.Fatalf("the run's managed memory is %v; the case wants it %v", on, !tc.memoryOff)
+			}
+			for _, name := range []string{"QWEN_CODE_MEMORY_STRUCTURED_RECALL", "QWEN_CODE_MEMORY_TEAM",
+				"QWEN_CODE_MEMORY_LOCAL"} {
+				if value, set := observedEnv(t, box)[name]; set {
+					t.Errorf("Qwen Code started with %s=%q, which turns on memory the run keeps off", name, value)
+				}
+			}
+		})
+	}
+}
+
+// longWorkspace makes box's workspace a link to a directory inside its home
+// whose realpath keys past 255 bytes, where a Qwen Code run's memory is off.
+func longWorkspace(t *testing.T, box sandbox.Sandbox) {
+	t.Helper()
+	rel := filepath.Join(strings.Repeat("l", 120), strings.Repeat("m", 120))
+	ws := filepath.Join(box.Home(), sandbox.WorkspaceSubdir)
+	if err := os.MkdirAll(filepath.Join(box.Home(), rel), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(ws); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(rel, ws); err != nil {
+		t.Fatal(err)
 	}
 }
 

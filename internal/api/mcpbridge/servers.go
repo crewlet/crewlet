@@ -81,10 +81,7 @@ func Listed(s *Session) []string {
 	served := Servers(s.Surface)
 	seat := seatOf(s.Surface)
 	var out []string
-	for _, def := range s.Surface.ToolDefs() {
-		if !s.lists(def) {
-			continue
-		}
+	for _, def := range s.Surface.ToolDefsListed(s.lists) {
 		if seat != nil {
 			if entry, ok := seat.Universe().Lookup(def.Name); ok {
 				if server, fromMCP := entry.FromMCP(); fromMCP && slices.Contains(served, server) {
@@ -110,15 +107,7 @@ func Listed(s *Session) []string {
 // launch weighs a harness that hides every MCP tool past a count of them
 // against (internal/sandbox's Opening.Tools). Counted by the rule each server
 // lists by ([Session.lists]), so the count and the lists cannot disagree.
-func (s *Session) Listed() int {
-	n := 0
-	for _, def := range s.Surface.ToolDefs() {
-		if s.lists(def) {
-			n++
-		}
-	}
-	return n
-}
+func (s *Session) Listed() int { return len(s.Surface.ToolDefsListed(s.lists)) }
 
 // seatOf is surface where it is a seat's, or nil: the one surface a seat's
 // MCP servers reach an opening through.

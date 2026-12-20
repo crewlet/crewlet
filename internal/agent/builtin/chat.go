@@ -844,15 +844,26 @@ func (t *postMessage) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 
 type replyInThread struct{ deps ChatDeps }
 
-var _ tools.SeatCallable = (*replyInThread)(nil)
+var (
+	_ tools.SeatCallable   = (*replyInThread)(nil)
+	_ tools.DescribedAmong = (*replyInThread)(nil)
+)
 
 func (t *replyInThread) Name() string { return ReplyInThreadTool }
 
-func (t *replyInThread) Description() string {
+// Description is [replyInThread.DescriptionAmong] for a reader offered nothing
+// beside it.
+func (t *replyInThread) Description() string { return t.DescriptionAmong(nil) }
+
+// DescriptionAmong is the tool for a reader offered the tools named in offered:
+// the read that shows a message's id, which `reply_to` takes, named where the
+// reader holds it, as its schema cannot (ADR-0214).
+func (t *replyInThread) DescriptionAmong(offered []string) string {
 	return "Answer a message, under its own thread. This is where an answer " +
 		"belongs: it sits beside the question, and everybody already in that " +
 		"thread hears it. Replying to a reply puts you in the same thread — " +
-		"threads here are one level deep."
+		"threads here are one level deep." + ifOffered(offered, ReadChannelTool, " "+ReadChannelTool+
+		" shows each message's id.")
 }
 
 func (t *replyInThread) Parameters() map[string]any {
@@ -866,7 +877,7 @@ func (t *replyInThread) Parameters() map[string]any {
 			"reply_to": map[string]any{
 				"type": "string",
 				"description": "The id of the message you are answering — the " +
-					"one you were woken about, or one " + ReadChannelTool + " returned.",
+					"one you were woken about, or one a read of the room returned.",
 			},
 			"body": map[string]any{
 				"type":        "string",
@@ -978,7 +989,8 @@ func (t *sendDM) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		return failed(SendDMTool + " needs a `body`."), nil
 	case len(to) == 0:
 		return failed(SendDMTool + " needs a `to` — the handle of the colleague you " +
-			"are writing to. Use " + LookupColleagueTool + " if you are unsure of it."), nil
+			"are writing to." + ifOffers(ctx, LookupColleagueTool, " Use "+LookupColleagueTool+
+			" if you are unsure of it.")), nil
 	}
 	// One key for both appends, read once: the store derives the open's and
 	// the post's operations from it, and one read keeps both this call's.
@@ -1194,15 +1206,24 @@ func fenceMessage(read *foreignRead, path fieldPath, m chatlet.Message) {
 
 type searchMessages struct{ deps ChatDeps }
 
-var _ tools.SeatCallable = (*searchMessages)(nil)
+var (
+	_ tools.SeatCallable   = (*searchMessages)(nil)
+	_ tools.DescribedAmong = (*searchMessages)(nil)
+)
 
 func (t *searchMessages) Name() string { return SearchMessagesTool }
 
-func (t *searchMessages) Description() string {
+// Description is [searchMessages.DescriptionAmong] for a reader offered
+// nothing beside it.
+func (t *searchMessages) Description() string { return t.DescriptionAmong(nil) }
+
+// DescriptionAmong is the tool for a reader offered the tools named in offered:
+// the read of one room named where the reader holds it (ADR-0214).
+func (t *searchMessages) DescriptionAmong(offered []string) string {
 	return "Find a message by what it SAYS, ranked across every room you can " +
 		"read. Use it when you remember that something was discussed but not " +
-		"where: \"the decision about the retry backoff\". " + ReadChannelTool + " is the " +
-		"other half — it reads one room in order, from a point you name."
+		"where: \"the decision about the retry backoff\"." + ifOffered(offered, ReadChannelTool, " "+
+		ReadChannelTool+" is the other half — it reads one room in order, from a point you name.")
 }
 
 func (t *searchMessages) Parameters() map[string]any {

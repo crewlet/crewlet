@@ -55,3 +55,22 @@ func (c *Company) withheldFrom(ctx context.Context, handle string, reg *tools.Re
 	}
 	return WithheldBuiltins(ctx, c.Org, c.Org.AgentSeatByHandle(handle), reg.Snapshot(), fleet)
 }
+
+// offeredBuiltins is the builtins handle's turns are offered: this epoch's
+// registry's, less [Company.withheldFrom]'s. What its "Your access" names a
+// tool from ([capability.YourAccess]), so a seat is never told of one it does
+// not hold.
+func (c *Company) offeredBuiltins(ctx context.Context, handle string, fleet fleettime.Clock) []string {
+	if c.Tools == nil {
+		return nil
+	}
+	snapshot := c.Tools.Snapshot()
+	withheld := WithheldBuiltins(ctx, c.Org, c.Org.AgentSeatByHandle(handle), snapshot, fleet)
+	var out []string
+	for _, entry := range snapshot.Entries() {
+		if entry.Origin == tools.OriginBuiltin && !slices.Contains(withheld, entry.Name()) {
+			out = append(out, entry.Name())
+		}
+	}
+	return out
+}

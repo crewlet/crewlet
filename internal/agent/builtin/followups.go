@@ -30,11 +30,16 @@ const (
 	ListFollowUpsTool    = string(authz.ActionFollowUpsList)
 )
 
-// harnessSchedulingOff is what every follow-up tool tells a model about its
-// harness's own: a harness's scheduling, cron and loop tools are switched off
-// in a seat's run, since the run ends with its turn and nothing would fire.
-const harnessSchedulingOff = "Your harness's own scheduling, cron and loop tools are off: a run ends " +
-	"with its turn, so this is how you come back to work later."
+// harnessScheduling is what a seat's follow-up tools tell its model of its
+// harness's own scheduling, way naming the tool to come back with instead.
+// Some harnesses offer theirs in a run (internal/sandbox/executor: Kimi Code's
+// allowlist, Claude Code's refusals), and what it sets starts no turn: only
+// the engine starts one. A person's assistant, whose catalogue holds
+// cancel_followup alone, is never told: its harness is its own.
+func harnessScheduling(way string) string {
+	return "Your harness's own scheduling, cron and loop tools start no turn of yours, so " + way +
+		" is how you come back to work later."
+}
 
 // FollowUpBook is a seat's follow-ups as its own tools keep them: the engine,
 // which writes and reads the executor log through the estate router.
@@ -124,7 +129,7 @@ func (t *scheduleFollowUp) Description() string {
 		"until `until` (at most %d days out). You hold at most %d pending; %s lists them and %s "+
 		"takes one off. %s", executordomain.MinFollowUpInterval,
 		int(executordomain.MaxFollowUpHorizon.Hours()/24), executordomain.MaxPendingFollowUps,
-		ListFollowUpsTool, CancelFollowUpTool, harnessSchedulingOff)
+		ListFollowUpsTool, CancelFollowUpTool, harnessScheduling("this"))
 }
 
 func (t *scheduleFollowUp) Parameters() map[string]any {
@@ -406,7 +411,8 @@ func (t *listFollowUps) Description() string {
 	return fmt.Sprintf("List your pending follow-ups, soonest first: the later turns you scheduled "+
 		"with %s, each with its task, its next fire, how it recurs and the conversation it continues. "+
 		"Use it before scheduling another, so you do not schedule the same work twice, and to find "+
-		"the id %s takes. %s", ScheduleFollowUpTool, CancelFollowUpTool, harnessSchedulingOff)
+		"the id %s takes. %s", ScheduleFollowUpTool, CancelFollowUpTool,
+		harnessScheduling(ScheduleFollowUpTool))
 }
 
 func (t *listFollowUps) Parameters() map[string]any {

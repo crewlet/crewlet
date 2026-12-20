@@ -115,7 +115,6 @@ func richExecutorInput() ExecutorInput {
 			"code_resolve", "code_read", "code_diff", "code_compare", "code_landed_in", "code_log", "code_blame",
 			"code_get_change", "code_search", "code_commit_files", "code_create_repo", "code_merge_change",
 		},
-		AsksHold:      true,
 		ThreadContext: "- Ana: ## not a heading of ours\n- Bo: ok",
 		OpenAsks:      "To Ana Lind (ana), 1 open:\n- ACME-12 \"Ship it\": \"Merge now?\"",
 		Systems:       "- orders-db (datastore, on/ssh/db-1/postgres/5432): confirmed; runs_on db-1",

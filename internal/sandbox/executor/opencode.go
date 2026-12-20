@@ -1543,6 +1543,9 @@ func (o OpenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 	if err := box.WriteFile(ctx, paths.OpenCodeOverPlugin()+"/"+openCodeSteerEntry, openCodeOverPlugin); err != nil {
 		return "", fmt.Errorf("executor: writing the plugin that says an OpenCode run is over: %w", err)
 	}
+	if err := box.WriteFile(ctx, paths.OpenCodeOverPlugin()+"/"+holdClientFile, holdClient); err != nil {
+		return "", fmt.Errorf("executor: writing the hold client of the plugin that says an OpenCode run is over: %w", err)
+	}
 	plugins = append(plugins, map[string]any{"package": paths.OpenCodeOverPlugin(),
 		"options": openCodeOverOptions(paths, wired.hold, req.Limits.MaxTurns)})
 	// AND ON EVERY RUN THE PLUGIN THAT KEEPS [openCodeHarnessEnv] OUT OF THE

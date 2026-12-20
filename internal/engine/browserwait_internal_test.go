@@ -7,19 +7,25 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
+	"github.com/crewlet/crewlet/internal/authz/orgchart"
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/browser/control"
 	"github.com/crewlet/crewlet/internal/browser/screen"
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
+	"github.com/crewlet/crewlet/internal/toolname/toolnametest"
+	"github.com/crewlet/crewlet/internal/tools"
 )
 
 // browserWaitCompany is two seats on one model: web, whose role the case
@@ -40,16 +46,10 @@ roles:
     llm: zulu
 `
 
-// WAIT_FOR_BROWSER IS OFFERED ONLY ON A BROWSER SEAT'S EXECUTOR SURFACE: the
-// epoch's builtins build it (equip) outside every seat's registry, and
-// RunnerFor hands it to the executor run of a seat whose role has a browser
-// and to no other seat's, whose box has no browser a person can take. Read
-// off what each seat's executor run is handed, as the bridge serves it.
-//
-// Mutations, each red: hand it to every seat's run; build it nowhere;
-// register it with the builtins.
-func TestWaitForBrowserIsOfferedOnlyOnABrowserSeatsExecutorSurface(t *testing.T) {
-	t.Parallel()
+// browserWaitEpoch is [browserWaitCompany] as an engine's running epoch, its
+// builtins built, on an engine with no tracker of its own.
+func browserWaitEpoch(t *testing.T) (*Engine, *Company) {
+	t.Helper()
 	c, err := NewCompany(parseCompany(t, browserWaitCompany))
 	if err != nil {
 		t.Fatalf("NewCompany: %v", err)
@@ -62,6 +62,20 @@ func TestWaitForBrowserIsOfferedOnlyOnABrowserSeatsExecutorSurface(t *testing.T)
 	if err := e.equip(t.Context(), c); err != nil {
 		t.Fatalf("equip: %v", err)
 	}
+	return e, c
+}
+
+// WAIT_FOR_BROWSER IS OFFERED ONLY ON A BROWSER SEAT'S EXECUTOR SURFACE: the
+// epoch's builtins build it (equip) outside every seat's registry, and
+// RunnerFor hands it to the executor run of a seat whose role has a browser
+// and to no other seat's, whose box has no browser a person can take. Read
+// off what each seat's executor run is handed, as the bridge serves it.
+//
+// Mutations, each red: hand it to every seat's run; build it nowhere;
+// register it with the builtins.
+func TestWaitForBrowserIsOfferedOnlyOnABrowserSeatsExecutorSurface(t *testing.T) {
+	t.Parallel()
+	_, c := browserWaitEpoch(t)
 	if _, registered := c.Tools.Lookup(builtin.WaitForBrowserTool); registered {
 		t.Errorf("every seat's registry holds %s", builtin.WaitForBrowserTool)
 	}
@@ -73,6 +87,117 @@ func TestWaitForBrowserIsOfferedOnlyOnABrowserSeatsExecutorSurface(t *testing.T)
 		if slices.Contains(shown, builtin.WaitForBrowserTool) != browses {
 			t.Errorf("%s (a browser: %v) was handed %s: %v", handle, browses, builtin.WaitForBrowserTool,
 				slices.Contains(shown, builtin.WaitForBrowserTool))
+		}
+	}
+}
+
+// foundersCompany puts a founder above the launched seat through an agent that
+// manages it, the shape of a company a person runs through agents.
+func foundersCompany(e *Engine) {
+	o := e.Company().Org
+	o.Roles = append(o.Roles,
+		&org.Role{Name: "CTO", DeclaredHandle: "agent-cto", Manages: []string{"swe"}},
+		&org.Role{Name: "Founder", DeclaredHandle: "jane-founder", Kind: org.KindHuman,
+			Manages: []string{"agent-cto"}})
+}
+
+// browserParagraph is what a launched run's standing instructions say of its
+// ready browser.
+func browserParagraph(t *testing.T, job screenedLaunch) string {
+	t.Helper()
+	_, told, found := strings.Cut(job.run.System, "**Your browser.**")
+	if !found {
+		t.Fatalf("the run is told nothing of its browser:\n%s", job.run.System)
+	}
+	told, _, _ = strings.Cut(told, "\n")
+	return told
+}
+
+// A RUN IS TOLD WHICH PEOPLE LEAD IT, AND NEVER AN AGENT THAT DOES: a founder
+// who runs the company through an agent may take the browser of a seat that
+// agent manages, and the agent may not, though the rest of the run's
+// instructions names the agent alone. A run that no person leads is told that
+// only an administrator can take it, and of no people who lead it.
+//
+// Mutations, each red: hand the launch nobody who leads the seat; name the
+// agents that lead it too; tell a run no person leads that the people who lead
+// it can take its browser, or to ask them for an approval.
+func TestARunIsToldWhichPeopleMayTakeItsBrowser(t *testing.T) {
+	t.Parallel()
+	ready := ensureReady(browser.ExpectedChromiumVersion, "expected")
+	led := launchScreened(t, true, ready, foundersCompany)
+	told := browserParagraph(t, led)
+	if !strings.Contains(told, "ask the people who lead you (jane-founder) with ") ||
+		!strings.Contains(told, "The people who lead you can take control of your browser from the dashboard.") {
+		t.Errorf("a run a founder leads through an agent is not told that she may take its browser:\n%s", told)
+	}
+	if strings.Contains(told, "agent-cto") {
+		t.Errorf("the run is told to ask the agent that manages it, which can never take a browser:\n%s", told)
+	}
+	if !strings.Contains(led.run.System, "Your manager: agent-cto.") {
+		t.Fatalf("the premise: the rest of the run's instructions does not name the agent that manages it:\n%s",
+			led.run.System)
+	}
+	told = browserParagraph(t, launchScreened(t, true, ready, nil))
+	if !strings.Contains(told, "Only an administrator can take control of your browser, from the dashboard.") ||
+		strings.Contains(strings.ToLower(told), "people who lead you") {
+		t.Errorf("a run no person leads is not told that only an administrator can take its browser, or is told "+
+			"of people who lead it:\n%s", told)
+	}
+}
+
+// A RUN IS TOLD OF ITS BROWSER WITH NO TOOL IT LACKS, whatever tracker its
+// company runs: every tool the browser paragraph of a launched run's standing
+// instructions names is one its bridge lists it. A seat is offered the comment
+// tool only where its company runs Worklet (builtin.Register), so only there
+// does the paragraph name it, and withdraw_ask beside it to close its ask,
+// which equip builds on the same tracker; the wait and ask_and_wait, which it
+// names everywhere, are on every browser seat's surface (RunnerFor). The
+// surface is the one the seat's runner hands its launcher.
+//
+// Mutations, each red: name the comment tool to every run; offer a browser
+// seat's run no wait; have the bridge's server name none of the tools it lists.
+func TestARunIsToldOfItsBrowserWithNoToolItLacks(t *testing.T) {
+	t.Parallel()
+	e, c := browserWaitEpoch(t)
+	onWorklet := tools.NewRegistry()
+	if _, err := builtin.Register(onWorklet, builtin.Deps{
+		Authorize:  builtin.Decide(orgchart.Of(c.Org), fleettime.New(nil, nil)),
+		Requesters: turnRequesters{engine: e},
+		Work: builtin.WorkDeps{Reader: struct{ builtin.WorkReader }{},
+			Writer: func(builtin.Actor) builtin.WorkWriter { return nil }},
+		Withdraw: builtin.WithdrawDeps{Resolver: func(builtin.Actor) builtin.AskResolver { return nil }},
+	}); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	for tracker, company := range map[string]struct {
+		reg      *tools.Registry
+		comments bool
+	}{
+		"Worklet":         {onWorklet, true},
+		"another tracker": {c.Tools, false},
+	} {
+		surface := handedExecutor(t, c, "web", company.reg).offered()
+		job := launchScreenedOffering(t, true, ensureReady(browser.ExpectedChromiumVersion, "expected"),
+			foundersCompany, surface)
+		told := browserParagraph(t, job)
+		words := strings.FieldsFunc(told, func(r rune) bool {
+			return r != '_' && !unicode.IsLetter(r) && !unicode.IsDigit(r)
+		})
+		listed := job.run.MCPServers[config.ToolServerName].Tools
+		for _, tool := range toolnametest.Names(t) {
+			// A NAME WITH NO UNDERSCORE is an English word too, which the
+			// paragraph may hold as one.
+			if strings.Contains(tool, "_") && slices.Contains(words, tool) && !slices.Contains(listed, tool) {
+				t.Errorf("a run of a company on %s is told of %s, which its bridge lists no such run: %v\n%s",
+					tracker, tool, listed, told)
+			}
+		}
+		for _, tool := range []string{builtin.CommentOnWorkTool, builtin.WithdrawAskTool} {
+			if slices.Contains(words, tool) != company.comments {
+				t.Errorf("a run of a company on %s is told of %s: %v, want %v:\n%s", tracker, tool,
+					!company.comments, company.comments, told)
+			}
 		}
 	}
 }
