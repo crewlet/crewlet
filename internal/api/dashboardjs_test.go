@@ -1077,7 +1077,7 @@ const (
 	// carries, opened or not. It began at 3 MiB over a 2.3 MB baseline, so a doubled
 	// baseline is still refused; screens fetched only when opened (the rich editor,
 	// brand and folder screens, the assistant's panel, Gitlet) and kit releases account
-	// for its growth. The last measure was 7825.8 KiB, with repository configs, and
+	// for its growth. The last measure was 7825.97 KiB, with repository configs, and
 	// docs/reference/dashboard-design.md lists what each raise carried. A raise
 	// names its size and cause there and in its commit.
 	treeBudget = 5<<20 + 2706<<10
