@@ -60,9 +60,11 @@
 //                     comes after that prompt's turn shows instead (after),
 //                     and how long that turn then says nothing (slowMs);
 //                     early, the brief replayed in a minute's first 30 s, the
-//                     minute after it no multiple of 30, its updates'
-//                     @IN<ms>@ made the ISO time that far ahead and
-//                     @CRONNEXT@ the schedule of the minute after;
+//                     minute after it no multiple of 30 ("half-hour": one
+//                     that is), its updates' @IN<ms>@ made the ISO time that
+//                     far ahead and @CRONNEXT@ the schedule of the minute
+//                     after, all by the clock QWEN_FAKE_CLOCK_SHIFT_MS moves,
+//                     as it moves the helper's;
 //                     slowMs, how long that prompt's turn takes before its
 //                     request starts;
 //                     crossNotice, a sub-agent's (its call) whose end crosses
@@ -156,6 +158,9 @@ let statusAsks = 0
 let nextID = 1000
 const waiting = new Map()
 const background = JSON.parse(env.QWEN_FAKE_BACKGROUND ?? "null")
+// scheduleNow is the clock the run's schedule is told by, moved as the
+// helper's is.
+const scheduleNow = () => Date.now() + (Number(env.QWEN_FAKE_CLOCK_SHIFT_MS) || 0)
 let taskAsks = 0
 // beating is set once the helper asked for the heartbeat, seq its last beat's;
 // prompts counts the session's prompts, deferred the notification turns
@@ -244,13 +249,15 @@ async function replay(promptID) {
   const opened = turn.findIndex((m) => m.dir === "out" && m.method === "session/prompt")
   const promptCaptured = turn[opened].id
   if (background?.early) {
-    while (new Date().getSeconds() > 30 || new Date().getMinutes() % 30 === 29) await new Promise((resolve) => setTimeout(resolve, 50))
+    const half = background.early === "half-hour"
+    const wait = () => new Date(scheduleNow()).getSeconds() > 30 || (new Date(scheduleNow()).getMinutes() % 30 === 29) !== half
+    while (wait()) await new Promise((resolve) => setTimeout(resolve, 50))
   }
-  const next = new Date(Math.floor(Date.now() / 60_000) * 60_000 + 60_000)
+  const next = new Date(Math.floor(scheduleNow() / 60_000) * 60_000 + 60_000)
   const cron = `${next.getMinutes()} ${next.getHours()} ${next.getDate()} ${next.getMonth() + 1} *`
   for (const fields of background?.updates ?? []) {
     update(JSON.parse(JSON.stringify(fields).replaceAll("@CRONNEXT@", cron)
-      .replace(/@IN(\d+)@/g, (_, ms) => new Date(Date.now() + Number(ms)).toISOString())))
+      .replace(/@IN(\d+)@/g, (_, ms) => new Date(scheduleNow() + Number(ms)).toISOString())))
   }
   for (const call of background?.launched ?? []) {
     update({ sessionUpdate: "tool_call", toolCallId: call, _meta: { toolName: "agent" } })

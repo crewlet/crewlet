@@ -5,8 +5,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 )
@@ -120,26 +122,55 @@ func TestAHeldQwenRunNamesTheWakeupItsNoteCrossed(t *testing.T) {
 
 // A QWEN CROSSING NAMES WHAT WAS DUE AS THE FIRE BEGAN: read at the fire, a
 // wakeup set for three seconds after it is not named though the note's turn
-// runs past it; nor is a one-time job, durable, whose minute comes within 90 s
-// but is no multiple of 30, which Qwen Code fires no earlier than its minute,
-// so it is not gone from the jobs left either.
+// runs past it. A one-time job, durable, whose minute comes within 90 s is
+// named dropped where that minute is a multiple of 30, which Qwen Code may
+// fire up to 90 s early, and not where it is any other, which it fires no
+// earlier than its minute; the run's clock stands at the minute it needs.
 //
-// Mutations: read what was due once the note's turn ends, or fire every
-// one-time job up to 90 s early: red.
+// Mutations: read what was due once the note's turn ends, fire every one-time
+// job up to 90 s early, fire none early, or keep the scheduling on the wall
+// clock: red.
 func TestAQwenCrossingNamesWhatWasDueAsTheFireBegan(t *testing.T) {
 	t.Parallel()
-	once := qwenCron(t, "cron-once", "cron_create", map[string]any{"cron": "@CRONNEXT@", "prompt": "CRONMARK-O once",
-		"recurring": false, "durable": true}, "Scheduled f0f0f0f0 (@CRONNEXT@)")
-	updates := append(append(qwenNever(t, "CRONMARK-A tick"), once...), qwenWakeup(t, "wake-1", "w0w0w0w0", "@IN13000@", "LOOPMARK later")...)
-	stream, code, _, _, _ := qwenHeldRun(t, map[string]any{"launched": []string{"c1"}, "updates": updates, "early": true,
-		"fold": map[string]any{"prompt": "CRONMARK-A tick", "atMs": 10_000, "slowMs": 5000},
-		"asks": []map[string]any{{"tasks": []any{qwenTask("agent", "c1", "running")}}}}, 60_000,
-		`{"do":"say","say":"HOLD-NOTE-1","said":1}`, `@1 {"do":"end","why":"the engine ended it"}`)
-	res := executor.QwenCode{}.Parse(stream)
-	if code != 0 || len(res.Folded) != 1 || len(res.Dropped) != 0 || res.DroppedUnnamed {
-		t.Errorf("exit %d: the run names %q folded and %q dropped, others unnamed %v; want the fire folded and none dropped",
-			code, res.Folded, res.Dropped, res.DroppedUnnamed)
+	for _, c := range []struct {
+		name    string
+		early   any
+		env     []string
+		dropped bool
+	}{
+		{"a minute no multiple of 30", true, nil, false},
+		{"a half-hour minute", "half-hour", []string{qwenClockBeforeHalfHour()}, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			once := qwenCron(t, "cron-once", "cron_create", map[string]any{"cron": "@CRONNEXT@", "prompt": "CRONMARK-O once",
+				"recurring": false, "durable": true}, "Scheduled f0f0f0f0 (@CRONNEXT@)")
+			updates := append(append(qwenNever(t, "CRONMARK-A tick"), once...),
+				qwenWakeup(t, "wake-1", "w0w0w0w0", "@IN13000@", "LOOPMARK later")...)
+			stream, code, _, _, _ := qwenHeldRunEnv(t, nil, c.env, map[string]any{"launched": []string{"c1"}, "updates": updates,
+				"early": c.early, "fold": map[string]any{"prompt": "CRONMARK-A tick", "atMs": 10_000, "slowMs": 5000},
+				"asks": []map[string]any{{"tasks": []any{qwenTask("agent", "c1", "running")}}}}, 60_000,
+				`{"do":"say","say":"HOLD-NOTE-1","said":1}`, `@1 {"do":"end","why":"the engine ended it"}`)
+			res := executor.QwenCode{}.Parse(stream)
+			named := len(res.Dropped) == 1 && strings.HasSuffix(res.Dropped[0], " (once, durable): CRONMARK-O once")
+			if code != 0 || len(res.Folded) != 1 || named != c.dropped || (!c.dropped && len(res.Dropped) != 0) || res.DroppedUnnamed {
+				t.Errorf("exit %d: the run names %q folded and %q dropped, others unnamed %v; want the fire folded and the once job dropped %v",
+					code, res.Folded, res.Dropped, res.DroppedUnnamed, c.dropped)
+			}
+		})
 	}
+}
+
+// qwenClockBeforeHalfHour is the stand-in's and the helper's clock moved to
+// the start of the next local minute before one that is a multiple of 30,
+// where the stand-in's early "half-hour" replays the brief.
+func qwenClockBeforeHalfHour() string {
+	now := time.Now()
+	at := now.Truncate(time.Minute).Add(time.Minute)
+	for at.Minute()%30 != 29 {
+		at = at.Add(time.Minute)
+	}
+	return "QWEN_FAKE_CLOCK_SHIFT_MS=" + strconv.FormatInt(at.UnixMilli()-now.UnixMilli(), 10)
 }
 
 // A QWEN FIRE AFTER THE NOTE SHOWED CROSSED NOTHING: Qwen Code starts a fire

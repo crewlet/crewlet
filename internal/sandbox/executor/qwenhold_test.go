@@ -33,6 +33,14 @@ func qwenHeldRun(t *testing.T, background map[string]any, unheardMs int, words .
 func qwenHeldRunWith(t *testing.T, config, background map[string]any, unheardMs int, words ...string) (stream []byte, code int,
 	saw []map[string]any, started map[string]any, heard []map[string]any) {
 	t.Helper()
+	return qwenHeldRunEnv(t, config, nil, background, unheardMs, words...)
+}
+
+// qwenHeldRunEnv is qwenHeldRunWith with env in the helper's environment, and
+// so the stand-in's.
+func qwenHeldRunEnv(t *testing.T, config map[string]any, env []string, background map[string]any, unheardMs int,
+	words ...string) (stream []byte, code int, saw []map[string]any, started map[string]any, heard []map[string]any) {
+	t.Helper()
 	helper, log := executor.HoldHelper(t, words...)
 	raw, _ := json.Marshal(background)
 	hold := map[string]any{"url": "https://engine.example.com/mcp/the-token/hold", "helper": helper,
@@ -41,7 +49,7 @@ func qwenHeldRunWith(t *testing.T, config, background map[string]any, unheardMs 
 	for k, v := range config {
 		full[k] = v
 	}
-	run := startQwenHelper(t, "", "acp-note.jsonl", full, "QWEN_FAKE_BACKGROUND="+string(raw))
+	run := startQwenHelper(t, "", "acp-note.jsonl", full, append([]string{"QWEN_FAKE_BACKGROUND=" + string(raw)}, env...)...)
 	stream, _ = io.ReadAll(run.stdout)
 	_ = run.cmd.Wait()
 	started, heard = executor.HoldHeard(t, log)

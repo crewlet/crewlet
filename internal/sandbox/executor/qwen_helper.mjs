@@ -228,7 +228,7 @@ class Host {
     this.outputClosed = false
     this.stopping = false
     this.inbox = new Inbox(config, out)
-    this.schedule = new Schedule(config.qwenHome)
+    this.schedule = new Schedule(config.qwenHome, scheduleNow)
     // untold is every subagent the main agent left in the background, by the
     // call that started it, or gave more work, by its task, and whose end it has
     // not been told of; messages is the task each message under way is to. turns
@@ -645,7 +645,7 @@ class Host {
     if (update?.sessionUpdate === "user_message_chunk" && scheduledSources.has(update._meta?.source)) {
       this.cronTurn = true
       if (mine?.written && !mine.delivered) {
-        mine.crossed.push({ job: fired, ...this.schedule.dueAt(Date.now(), fired === undefined || this.config.load) })
+        mine.crossed.push({ job: fired, ...this.schedule.dueAt(this.schedule.now(), fired === undefined || this.config.load) })
       }
       return
     }
@@ -1028,7 +1028,9 @@ class Host {
 // job, once `cron_delete` names it (all measured on 0.28.4,
 // testdata/qwen/0.28.4/schedule.updates.jsonl).
 class Schedule {
-  constructor(qwenHome) {
+  constructor(qwenHome, now) {
+    // now is the clock jobs are made, fired and due by (scheduleNow).
+    this.now = now
     // calls is each scheduling call's tool and input, by its id, until it
     // ends; jobs each job made and not gone, by its id, in the order made.
     // blind is set once the run cannot name every job a fire may be of: a
@@ -1066,13 +1068,13 @@ class Schedule {
       const at = set === null ? NaN : Date.parse(set[2])
       if (Number.isNaN(at)) return undefined
       for (const job of this.jobs.values()) if (job.wakeup) this.jobs.delete(job.id)
-      this.jobs.set(set[1], { id: set[1], at, prompt, wakeup: true, recurring: false, made: Date.now() })
+      this.jobs.set(set[1], { id: set[1], at, prompt, wakeup: true, recurring: false, made: this.now() })
       return undefined
     }
     const made = /^Scheduled (\S+) \(/.exec(output)
     if (made === null || typeof input.cron !== "string") return undefined
     this.jobs.set(made[1], { id: made[1], cron: input.cron, prompt, recurring: input.recurring !== false,
-      durable: input.durable === true, made: Date.now() })
+      durable: input.durable === true, made: this.now() })
     return undefined
   }
 
@@ -1089,7 +1091,7 @@ class Schedule {
       return undefined
     }
     const job = of[0]
-    job.fired = Date.now()
+    job.fired = this.now()
     if (!job.recurring) this.jobs.delete(job.id)
     return job
   }
@@ -1100,7 +1102,7 @@ class Schedule {
   // whose time has passed is not left: Qwen Code fired it, or dropped it as
   // the note's turn crossed it.
   pending() {
-    const now = Date.now()
+    const now = this.now()
     return [...this.jobs.values()].filter((job) => job.recurring || !onceDue(job, now)).map(jobName)
   }
 
@@ -1143,11 +1145,19 @@ function loopFamily(text) {
 const scheduledSources = new Set(["cron", "loop"])
 const scheduleTools = new Set(["cron_create", "cron_delete", "loop_wakeup"])
 
-// cronEarlyMs is how early Qwen Code fires a one-time job set for a minute
-// that is a multiple of 30, and no other (0.28.4's scheduler). A recurring job's fire
-// is up to a tenth of its period late, at most 15 minutes, which dueAt covers
-// by counting from the job's last fire seen.
+// cronEarlyMs is how early Qwen Code may fire a one-time job, as read off
+// 0.28.4's bundle: computeJitter returns -(hash % MAX_ONESHOT_JITTER_MS), that
+// bound 90e3, only where the job's next fire time's getMinutes() % 30 === 0,
+// and nothing early for any other one-time job. A recurring job's jitter
+// there is +(hash % min(a tenth of its period, 15 minutes)), never early, so
+// dueAt counts its minutes from its last fire seen, a late fire still due.
 const cronEarlyMs = 90_000
+
+// scheduleNow is the clock the run's scheduling reads: the wall clock, which
+// QWEN_FAKE_CLOCK_SHIFT_MS moves for the stand-in's tests alone, the
+// stand-in's own clock moved alike, so a test stands at any minute it needs.
+const clockShiftMs = Number(process.env.QWEN_FAKE_CLOCK_SHIFT_MS) || 0
+const scheduleNow = () => Date.now() + clockShiftMs
 
 // wakeupSlackMs is how far past a fire's prompt a wakeup set for then counts
 // as due by it: a wakeup fires on its own time, and the second covers the
