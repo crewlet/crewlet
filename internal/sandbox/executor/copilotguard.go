@@ -459,8 +459,8 @@ func copilotPolicyShape(answer string, policy copilotPolicy) (*copilotManaged, s
 // entry matching a server, an allow list leaving it out,
 // `allowManagedMcpServersOnly` (any value but false, null included), any
 // `Mcp(...)` deny rule (every call is then refused for want of an approval),
-// `strictPluginOnlyCustomization` (any value but false, null, a string and a
-// list of any items included, locking both) and `disableBypassPermissionsMode`
+// `strictPluginOnlyCustomization` (anything but false, locking both; null, a
+// string or a list of any items included) and `disableBypassPermissionsMode`
 // (true or any string, "false" and "" included; no extension loads either)
 // switch the server or the extension off. All measured on 1.0.129.
 func copilotPolicyVerdict(file string, m copilotManaged, req sandbox.RunRequest, servers []string,
