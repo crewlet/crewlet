@@ -55,7 +55,7 @@ func TestAKimiHoldNoteIsReadByItsTurnWhateverItsPostAnswered(t *testing.T) {
 // unheard clock runs only while KAP lists it neither active nor queued, or the
 // main agent rests, so one queued behind a notice's turn far past the hold's
 // unheardMs is never counted not given (no hook's block of it looked for, a
-// look at the turns), and is delivered as its turn opens, said advancing to 1.
+// look at the turns), and is delivered as its turn steps, said advancing to 1.
 //
 // Mutation: start the clock at the post, or count the time the note is listed
 // behind a turn under way: the turns are looked at before the note's opens.

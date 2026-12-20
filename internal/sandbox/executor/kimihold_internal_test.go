@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -142,7 +143,7 @@ func kimiShell(t *testing.T) (*exec.Cmd, chan struct{}) {
 // resting beside a sub-agent and a shell, it reports both by the ids Kimi keeps
 // for them through the helper started with the route in its environment alone;
 // the engine's note goes to `/prompts`, never `/steer`, under the run's own
-// hold id, and is told delivered as its turn opens in the main agent's record
+// hold id, and is told delivered as its turn steps in the main agent's record
 // and heard as it ends. Told to end, it stops the sub-agent by a `:cancel`
 // naming its agent, never the main agent's turn, kills the shell's group and
 // names it, and ends once the turn Kimi opens to tell of the stop is over.
@@ -219,23 +220,56 @@ func TestAHeldKimiRunAsksTheEngineAndEndsOnItsWord(t *testing.T) {
 	}
 }
 
-// A HOOK THAT KEEPS THE ENGINE'S NOTE FROM A KIMI RUN'S MODEL ENDS THE RUN, as one
-// that keeps a person's note does: the note's prompt_id is the run's own, and
-// the run says which prompt it was.
+// kimiHookBlockedNote is 2.7.2's record of the engine's note a home's
+// UserPromptSubmit hook blocked, posted to /prompts at rest
+// (testdata/kimi/2.7.2/hook-blocked-note.json): the main agent's wire lines,
+// verbatim, and its turn as /turns lists it, the note's id made id.
+func kimiHookBlockedNote(t *testing.T, id string) (wire string, turn map[string]any) {
+	t.Helper()
+	var rec struct {
+		Wire []string        `json:"wire"`
+		Turn json.RawMessage `json:"turn"`
+	}
+	if err := json.Unmarshal(kimiFixture(t, "2.7.2", "hook-blocked-note.json"), &rec); err != nil {
+		t.Fatal(err)
+	}
+	const recorded = `"crewlet-hold-1"`
+	quoted := strconv.Quote(id)
+	for _, line := range rec.Wire {
+		wire += strings.ReplaceAll(line, recorded, quoted) + "\n"
+	}
+	if err := json.Unmarshal([]byte(strings.ReplaceAll(string(rec.Turn), recorded, quoted)), &turn); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(wire, quoted) || !strings.Contains(fmt.Sprint(turn), id) {
+		t.Fatalf("the recording names no note %s", recorded)
+	}
+	return wire, turn
+}
+
+// A HOOK THAT KEEPS THE ENGINE'S NOTE FROM A KIMI RUN'S MODEL ENDS THE RUN AT
+// ONCE, AND THE NOTE IS NEVER DELIVERED: 2.7.2 opens the note's turn, records
+// the hook's word and completes the prompt `blocked`, with no step and no turn
+// end (the recording), so neither the opening nor the hook's word is the note
+// before the model, and only the prompt's completion says the turn is over.
+// The note's unheard clock is too long to end the run in the test's time.
 //
-// Mutation: leave the hold's prompts out of the run's own, or look for no block
-// once the note's turn is over.
+// Mutations: deliver the note as its turn opens, read no prompt's completion,
+// or leave the hold's prompts out of the run's own: red.
 func TestAHookThatKeepsTheEnginesNoteFromAKimiRunEndsIt(t *testing.T) {
 	t.Parallel()
 	shell, _ := kimiShell(t)
-	helper, _ := holdHelper(t, `{"do":"say","say":"HOLDNOTE 1: what becomes of it?","said":1}`)
+	helper, log := holdHelper(t, `{"do":"say","say":"HOLDNOTE 1: what becomes of it?","said":1}`)
 	probe := &kimiProbe{t: t, idle: make(chan struct{}, 64), grows: []map[string]string{kimiHeldRecords(shell.Process.Pid)},
-		hold:       map[string]any{"url": "https://engine.example.com/mcp/t/hold", "helper": helper, "tries": filepath.Join(t.TempDir(), "tries")},
-		blockHolds: true}
+		hold: map[string]any{"url": "https://engine.example.com/mcp/t/hold", "helper": helper, "tries": filepath.Join(t.TempDir(), "tries"),
+			"unheardMs": time.Hour.Milliseconds()}}
 	probe.onPrompt = func(id string) {
 		if strings.HasPrefix(id, "crewlet-hold-") {
-			probe.grow(map[string]string{"main": `{"type":"turn.prompt","agentId":"main","input":[],"promptId":"` + id + `","turnId":1}` + "\n" +
-				`{"type":"turn.ended","agentId":"main","turnId":1,"reason":"blocked"}` + "\n"})
+			wire, turn := kimiHookBlockedNote(t, id)
+			probe.mu.Lock()
+			probe.turns = append(probe.turns, turn)
+			probe.mu.Unlock()
+			probe.grow(map[string]string{"main": wire})
 		}
 	}
 	probe.idle <- struct{}{}
@@ -244,8 +278,15 @@ func TestAHookThatKeepsTheEnginesNoteFromAKimiRunEndsIt(t *testing.T) {
 		t.Fatalf("the driver exited %d, want 1:\n%s", code, stdout)
 	}
 	if !strings.Contains(stdout.String(), `"type":"crewlet.refused"`) ||
-		!strings.Contains(stdout.String(), "Kimi kept the engine's note on the work the run left running from the model") {
-		t.Errorf("the run does not say the hook kept the engine's note:\n%s", stdout)
+		!strings.Contains(stdout.String(), "Kimi kept the engine's note on the work the run left running from the model: "+
+			"a UserPromptSubmit hook blocked it (probe hook home blocked HOLDNOTE)") {
+		t.Errorf("the run does not say the hook kept the engine's note, and why:\n%s", stdout)
+	}
+	_, heard := holdHeard(t, log)
+	for _, h := range heard {
+		if h["delivered"] != nil {
+			t.Errorf("the helper heard %v: a note a hook kept counted as delivered", h)
+		}
 	}
 }
 

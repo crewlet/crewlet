@@ -63,7 +63,7 @@
 // (holdThrough, its hold-stdio adapter), posts each note it is told to say to
 // `/prompts` under a prompt_id of the run's own (holdPrefix), never `/steer`,
 // so it is queued behind any turn Kimi opened itself, and tells the helper the
-// note delivered as its turn opens in the main agent's record. Told to end, it
+// note delivered as its turn takes a step in the main agent's record. Told to end, it
 // stops each sub-agent and shell it listed and lets the turns Kimi opens on
 // their ends run whole before the run ends (stopHeld).
 //
@@ -359,9 +359,10 @@ let mainPrompt = ""
 // null otherwise. holdOver is why the engine ended the run, null before, and
 // holdStopUntil when the wait for what stopHeld stopped gives out, 0 before.
 // holdGiven is each note's number by its prompt_id, holdNote the one whose turn
-// has not ended (delivered once its turn opens), holdDelivered the newest whose
-// turn opened, holdHeard the newest whose turn ended, holdAsked whether the run
-// has reported at rest, and holdKey what it last told the helper of (holdTell).
+// has not ended (delivered once its turn takes a step), holdDelivered the
+// newest whose turn did, holdHeard the newest whose turn ended, holdAsked
+// whether the run has reported at rest, and holdKey what it last told the
+// helper of (holdTell).
 let hold = null
 let holdOver = null
 let holdStopUntil = 0
@@ -980,6 +981,7 @@ function noteRecord(agent, line) {
     recorded.set(agent, (recorded.get(agent) ?? 0) + 1)
     const step = parsed(line)?.event?.step
     if (agent === "main" && Number.isInteger(step)) mainIndex = Math.max(mainIndex, step)
+    if (agent === "main") holdStepped()
     for (const [id, task] of atWork) if (task.of === agent && task.told) atWork.delete(id)
     return
   }
@@ -988,14 +990,24 @@ function noteRecord(agent, line) {
     if (parsed(line)?.usageScope === "session") compacted.set(agent, (compacted.get(agent) ?? 0) + 1)
     return
   }
-  if (!/^\{"type":"(task\.started|task\.terminated|turn\.prompt|turn\.ended)"/.test(line)) return
+  if (!/^\{"type":"(task\.started|task\.terminated|turn\.prompt|turn\.ended|prompt\.completed)"/.test(line)) return
+  // A PROMPT A HOOK BLOCKED opens a turn that never ends: Kimi records its
+  // turn.prompt, the hook's word and prompt.completed `blocked`, with no step
+  // and no turn.ended (measured on 2.7.2, the brief's and a note's alike).
+  if (line.startsWith('{"type":"prompt.completed"')) {
+    const done = parsed(line)
+    if (agent !== "main" || done?.reason !== "blocked") return
+    turning.set(agent, false)
+    if (ours.has(done.promptId)) quietly(holdBlocked())
+    return
+  }
   if (line.startsWith('{"type":"turn.')) {
     const prompt = line.startsWith('{"type":"turn.prompt"')
     turning.set(agent, prompt)
     // THE KEY'S OWN QUOTES ARE BARE: the prompt's text before it holds each
     // escaped, so no text it quotes is taken for the key.
     if (agent === "main" && prompt) mainPrompt = /"promptId":"([^"\\]*)"/.exec(line)?.[1] ?? ""
-    if (agent === "main") holdTurned(prompt)
+    if (agent === "main" && !prompt) holdTurned()
     return
   }
   let event
@@ -1110,20 +1122,28 @@ function holdUnheard(id, note, lost) {
   })
 }
 
-// holdTurned reads a turn of the main agent's opening (opened) or ending, its
-// prompt mainPrompt: a turn of the engine's note, known by its id whether or
-// not the note still counts as in flight, delivers it as it opens and has it
-// heard as it ends, when a hook's block of it is looked for (holdBlocked). A
-// note whose unheard clock gave out before its turn opened is so still read.
-function holdTurned(opened) {
+// holdStepped reads a step of the main agent's, its turn's prompt mainPrompt:
+// the first of a turn of the engine's note, known by its id whether or not the
+// note still counts as in flight, delivers it, its text before the model. The
+// turn's opening does not: a hook may yet keep the note from the model, as its
+// turn then takes no step (prompt.completed `blocked`). A note whose unheard
+// clock gave out before its turn opened is so still read.
+function holdStepped() {
+  const number = holdGiven.get(mainPrompt)
+  if (number === undefined || number <= holdDelivered) return
+  holdDelivered = number
+  if (holdNote?.said === number) holdNote.delivered = true
+  hold?.delivered(number)
+  holdTell()
+}
+
+// holdTurned reads the end of a turn of the main agent's, its prompt
+// mainPrompt: a turn of the engine's note has it heard, when a hook's block of
+// it is looked for (holdBlocked).
+function holdTurned() {
   const number = holdGiven.get(mainPrompt)
   if (number === undefined) return
-  if (opened && number > holdDelivered) {
-    holdDelivered = number
-    if (holdNote?.said === number) holdNote.delivered = true
-    hold?.delivered(number)
-    holdTell()
-  } else if (!opened && number > holdHeard) {
+  if (number > holdHeard) {
     holdHeard = number
     if (holdNote !== undefined && holdNote.said <= number) holdNote = undefined
     holdTell()

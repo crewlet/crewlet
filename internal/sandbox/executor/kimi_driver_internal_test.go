@@ -124,16 +124,14 @@ type kimiProbe struct {
 	// names one, nil for a run that asks nothing; onPrompt, onSteer and
 	// onCancel run with each prompt's id, each steer's and each `:cancel`'s
 	// body before it is answered;
-	// holds is each note of the engine's posted, its id then its text, and
-	// with blockHolds the main agent's turns hold each as a turn a hook
-	// blocked. With queueHolds a note of the engine's is listed queued that
-	// many times, then its turn runs (kimiNoteTurn), recorded as `open <id>`.
+	// holds is each note of the engine's posted, its id then its text. With
+	// queueHolds a note of the engine's is listed queued that many times,
+	// then its turn runs (kimiNoteTurn), recorded as `open <id>`.
 	hold       map[string]any
 	onPrompt   func(id string)
 	onSteer    func(id string)
 	onCancel   func(body string)
 	holds      []string
-	blockHolds bool
 	queueHolds int
 	queued     string
 	listings   int
@@ -290,12 +288,6 @@ func (p *kimiProbe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		for _, s := range slices.Concat(p.steers, p.posted) {
 			if id, text, _ := strings.Cut(s, " "); p.keepHands && strings.HasPrefix(id, "crewlet-checkouts-") {
 				turns = append(turns, map[string]any{"turn_id": "t_hand", "outcome": "failed", "end_reason": "blocked",
-					"steps": []any{}, "items": []map[string]any{{"type": "user_message", "item_id": id, "text": text}}})
-			}
-		}
-		for _, h := range p.holds {
-			if id, text, _ := strings.Cut(h, " "); p.blockHolds {
-				turns = append(turns, map[string]any{"turn_id": "t_hold", "outcome": "failed", "end_reason": "blocked",
 					"steps": []any{}, "items": []map[string]any{{"type": "user_message", "item_id": id, "text": text}}})
 			}
 		}
