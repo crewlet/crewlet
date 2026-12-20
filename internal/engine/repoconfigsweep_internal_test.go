@@ -257,7 +257,7 @@ func TestTheTrustSweepReadsGitletOnlyWhereThisNodeServesIt(t *testing.T) {
 				t.Fatalf("repoStatusReader = %v, %v; want the code seam", reader, err)
 			case tc.want != nil && (!errors.Is(err, tc.want) || reader != nil):
 				t.Fatalf("repoStatusReader = %v, %v; want %v", reader, err, tc.want)
-			case tc.want != nil && tc.want != errNoCodeHosted && errors.Is(err, errNoCodeHosted):
+			case tc.want != nil && !errors.Is(tc.want, errNoCodeHosted) && errors.Is(err, errNoCodeHosted):
 				t.Fatalf("repoStatusReader = %v, which the sweep reads as hosting no code", err)
 			}
 		})
