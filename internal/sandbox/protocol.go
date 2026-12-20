@@ -419,6 +419,12 @@ type RunHandle struct {
 	// write into the box, and why, which its run does not search.
 	SearchedNotWritten []executorkeep.SearchedLeftOut
 
+	// HomeLeft is what the clear before the job's launch could not take out of
+	// its harness's home, a killed run's record of it lost, which the job's
+	// transcript says ([LaunchRecord.HomeLeft]); a later read takes it from
+	// the record, each valid pair once.
+	HomeLeft []HomeLeft
+
 	// BridgeHolderChanged says the job is collected for another node than the
 	// one that launched it: its seat moved since the launch, so a connection
 	// the node serving its bridge saw may have been lost with that node before

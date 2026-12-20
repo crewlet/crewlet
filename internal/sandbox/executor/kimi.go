@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -102,9 +103,9 @@ func (Kimi) Session(req sandbox.RunRequest) Session {
 	return Session{}
 }
 
-// Command is the run as ONE SCRIPT ([kimiScript]).
-func (Kimi) Command(req sandbox.RunRequest, session Session, paths Paths, configPath string) string {
-	return "sh -c " + shellword.Quote(kimiScript(req, session, paths, configPath, sandbox.JobStopGrace))
+// Script is the run as ONE SCRIPT ([kimiScript]).
+func (Kimi) Script(req sandbox.RunRequest, session Session, paths Paths, configPath string) string {
+	return kimiScript(req, session, paths, configPath, sandbox.JobStopGrace)
 }
 
 // kimiScript is a Kimi run's script, giving its driver stop to go once asked to
@@ -472,7 +473,7 @@ func kimiProfileName() (string, error) {
 // ([kimiProfile]), told of notes where it is wired to them; its MCP servers in
 // the home beside the home's own ([kimiMCPOver]), the home's own file held
 // first ([Paths.KimiHomeMCPConfig]); the driver; and the driver's settings,
-// whose path it returns for [Kimi.Command]; with a fresh session's copies of
+// whose path it returns for [Kimi.Script]; with a fresh session's copies of
 // the servers and settings beside them ([sandbox.RunRequest.FreshWiring]).
 // What an earlier run wrote there the clear removes first ([Kimi.artifacts]).
 func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, _ Session,
@@ -489,7 +490,7 @@ func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	if f := req.FreshWiring; f != nil {
 		ours = append(ours, slices.Collect(maps.Keys(f.MCPServers))...)
 	}
-	if err := writeJSON(ctx, box, paths.KimiMCPOurs(), slices.Compact(slices.Sorted(slices.Values(ours)))); err != nil {
+	if err = writeJSON(ctx, box, paths.KimiMCPOurs(), slices.Compact(slices.Sorted(slices.Values(ours)))); err != nil {
 		return "", fmt.Errorf("executor: recording the Kimi run's own MCP servers: %w", err)
 	}
 	system := req.System
@@ -497,12 +498,16 @@ func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 		system = withNoteInstruction(system, k.NoteInstruction())
 	}
 	profile := paths.KimiAgents() + "/" + kimiProfileDir + "/" + name + ".md"
-	if err := box.WriteFile(ctx, profile, []byte(kimiProfile(name, system, req.WebDenied,
+	if err = box.WriteFile(ctx, profile, []byte(kimiProfile(name, system, req.WebDenied,
 		req.Limits.MaxTurns <= 0))); err != nil {
 		return "", fmt.Errorf("executor: writing the Kimi run's agent profile: %w", err)
 	}
-	if err := writeKimiMCP(ctx, box, paths.KimiMCPConfig(), home, req.MCPServers); err != nil {
+	merged, err := kimiMCPOver(home, req.MCPServers)
+	if err != nil {
 		return "", err
+	}
+	if err = writeHome(ctx, box, paths, paths.KimiMCPConfig(), merged); err != nil {
+		return "", fmt.Errorf("executor: writing Kimi's MCP servers: %w", err)
 	}
 	if err := box.WriteFile(ctx, paths.KimiDriver(), []byte(kimiDriverSource)); err != nil {
 		return "", fmt.Errorf("executor: writing the Kimi run's driver: %w", err)
@@ -542,8 +547,12 @@ func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 		return "", fmt.Errorf("executor: writing the Kimi run's settings: %w", err)
 	}
 	if f := req.FreshWiring; f != nil {
-		if err := writeKimiMCP(ctx, box, paths.KimiMCPConfigFresh(), home, f.MCPServers); err != nil {
+		fresh, err := kimiMCPOver(home, f.MCPServers)
+		if err != nil {
 			return "", err
+		}
+		if err = box.WriteFile(ctx, paths.KimiMCPConfigFresh(), fresh); err != nil {
+			return "", fmt.Errorf("executor: writing Kimi's MCP servers for a new session: %w", err)
 		}
 		settings.Notes = ""
 		if f.Steer.Set() {
@@ -560,13 +569,12 @@ func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 
 // kimiHomeMCP is the home's own MCP servers file ([Paths.KimiMCPConfig]),
 // held for the script to put back ([kimiRestoreMCP]): the live file as the
-// home left it, held now, or, where a held copy is there (an earlier run was
-// cut off before it put the home's back), the live file less that run's
-// servers ([kimiMCPLeftOut]), held in its place; "" for none.
+// clear before the launch left it, a killed run's servers already taken out
+// ([Kimi.mendHome]), held afresh and printed; "" for none.
 func kimiHomeMCP(ctx context.Context, box sandbox.Sandbox, paths Paths) (string, error) {
 	q := shellword.Quote
 	held, live := q(paths.KimiHomeMCPConfig()), q(paths.KimiMCPConfig())
-	hold := fmt.Sprintf(`if [ -e %[1]s ]; then echo cut; else mkdir -p "$(dirname %[1]s)" && { if [ -e %[2]s ]; then cp %[2]s %[1]s; else : > %[1]s; fi; }; fi`,
+	hold := fmt.Sprintf(`mkdir -p "$(dirname %[1]s)" && { if [ -e %[2]s ]; then cp %[2]s %[1]s; else : > %[1]s; fi; } && cat %[1]s`,
 		held, live)
 	res, err := box.Exec(ctx, hold, sandbox.ExecOptions{})
 	if err == nil && res.ExitCode != 0 {
@@ -575,44 +583,105 @@ func kimiHomeMCP(ctx context.Context, box sandbox.Sandbox, paths Paths) (string,
 	if err != nil {
 		return "", fmt.Errorf("executor: holding the box home's own Kimi Code mcp.json: %w", err)
 	}
-	if strings.TrimSpace(res.Stdout) != "cut" {
-		var raw []byte
-		if raw, err = box.ReadFile(ctx, paths.KimiHomeMCPConfig()); err != nil {
-			return "", fmt.Errorf("executor: reading the box home's own Kimi Code mcp.json: %w", err)
-		}
-		return string(raw), nil
-	}
-	var files [3][]byte
-	for i, f := range []string{paths.KimiHomeMCPConfig(), paths.KimiMCPConfig(), paths.KimiMCPOurs()} {
-		if files[i], err = box.ReadFile(ctx, f); err != nil {
-			return "", fmt.Errorf("executor: reading what a cut-off Kimi Code run left in %s: %w", f, err)
-		}
-	}
-	home, err := kimiMCPLeftOut(string(files[0]), string(files[1]), files[2])
-	if err != nil {
-		return "", err
-	}
-	if err := box.WriteFile(ctx, paths.KimiHomeMCPConfig(), []byte(home)); err != nil {
-		return "", fmt.Errorf("executor: holding the box home's own Kimi Code mcp.json: %w", err)
-	}
-	return home, nil
+	return res.Stdout, nil
 }
 
-var _ homeMender = Kimi{}
+var (
+	_ homeMender = Kimi{}
+	_ homeLeaver = Kimi{}
+)
 
 // mendHome takes a killed run's servers out of the home's `mcp.json` before
-// the next run in the box, whichever harness it runs: where a held copy is
-// there, the file as it stands less that run's servers ([kimiHomeMCP]) is put
-// back ([kimiRestoreMCP]); nothing where none is held.
-func (Kimi) mendHome(ctx context.Context, box sandbox.Sandbox, p Paths) error {
-	held, err := heldInBox(ctx, box, p.KimiHomeMCPConfig())
-	if err != nil || !held {
-		return err
+// the next run in the box, whichever harness it runs: the file as it stands
+// less that run's servers, by the names it recorded ([Paths.KimiMCPOurs]),
+// each given back the home's own of its name from the held copy
+// ([kimiMCPLeftOut]). Written in that order (held, names, live), so no held
+// copy means the run's put-back ran, and no names that it added none. A
+// RECORD A RUN LEFT LOST ([shapeLost]) is never read, each said
+// ([sandbox.HomeLeft]): without the names the file stays and the held copy is
+// set aside ([heldAside]); a `mcp.json` that leads to no regular file is the
+// run's, removed, the held copy written in its place.
+func (Kimi) mendHome(ctx context.Context, box sandbox.Sandbox, p Paths) ([]sandbox.HomeLeft, error) {
+	shapes, err := shapesOf(ctx, box, p.KimiMCPConfig(), p.KimiHomeMCPConfig(), p.KimiMCPOurs())
+	if err != nil {
+		return nil, err
 	}
-	if _, err = kimiHomeMCP(ctx, box, p); err != nil {
-		return err
+	held, ours, live := shapes[0], shapes[1], shapes[2]
+	records := clearLaunchFiles(p.WorkDir(), p.KimiHomeMCPConfig(), p.KimiMCPOurs())
+	if held == shapeAbsent {
+		return nil, execOK(ctx, box, records, "removing the record of a Kimi Code run's servers")
 	}
-	return execOK(ctx, box, kimiRestoreMCP(p), "putting back the box home's own Kimi Code mcp.json")
+	var left []sandbox.HomeLeft
+	var home, names []byte
+	switch held {
+	case shapeFile:
+		if home, err = box.ReadFile(ctx, p.KimiHomeMCPConfig()); err != nil {
+			return nil, fmt.Errorf("executor: reading the box home's own Kimi Code mcp.json, held: %w", err)
+		}
+	case shapeLost:
+		left = append(left, sandbox.HomeLeft{Harness: KimiName, What: sandbox.HomeLeftSettings})
+	}
+	if ours == shapeFile {
+		if names, err = box.ReadFile(ctx, p.KimiMCPOurs()); err != nil {
+			return nil, fmt.Errorf("executor: reading the record of a Kimi Code run's MCP servers: %w", err)
+		}
+	}
+	var put []byte
+	switch live {
+	case shapeFile:
+		switch ours {
+		case shapeLost:
+			left = append(left, sandbox.HomeLeft{Harness: KimiName, What: sandbox.HomeLeftServers})
+			if held == shapeFile {
+				if err = setAside(ctx, box, p.KimiHomeMCPConfig(), p.KimiMCPConfig()); err != nil {
+					return nil, err
+				}
+				left = append(left, sandbox.HomeLeft{Harness: KimiName, What: sandbox.HomeLeftHeld})
+			}
+		case shapeFile:
+			var raw []byte
+			if raw, err = box.ReadFile(ctx, p.KimiMCPConfig()); err != nil {
+				return nil, fmt.Errorf("executor: reading the box home's Kimi Code mcp.json: %w", err)
+			}
+			var mended string
+			if mended, err = kimiMCPLeftOut(string(home), string(raw), names); err != nil {
+				return nil, err
+			}
+			if put = []byte(mended); len(put) == 0 {
+				if err = execOK(ctx, box, "rm -f "+shellword.Quote(p.KimiMCPConfig()), "removing the box "+
+					"home's Kimi Code mcp.json, which held a killed run's servers alone"); err != nil {
+					return nil, err
+				}
+			}
+		}
+	case shapeLost:
+		if err = execOK(ctx, box, clearLaunchFiles(p.WorkDir(), p.KimiMCPConfig()), "removing what a killed "+
+			"Kimi Code run left in place of the box home's mcp.json"); err != nil {
+			return nil, err
+		}
+		put = home
+	case shapeAbsent:
+		put = home
+	}
+	if len(bytes.TrimSpace(put)) > 0 {
+		if err = writeHome(ctx, box, p, p.KimiMCPConfig(), put); err != nil {
+			return nil, fmt.Errorf("executor: putting back the box home's own Kimi Code mcp.json: %w", err)
+		}
+	}
+	return left, execOK(ctx, box, records, "removing the box home's held Kimi Code mcp.json and the record of "+
+		"a run's servers")
+}
+
+// homeLeft places what a Kimi Code clear can leave: the home's `mcp.json`.
+func (k Kimi) homeLeft(paths Paths, kind sandbox.HomeLeftKind) (string, string, bool) {
+	if kind == sandbox.HomeLeftServers || kind == sandbox.HomeLeftSettings {
+		return "Kimi Code", paths.KimiMCPConfig(), true
+	}
+	if kind == sandbox.HomeLeftHeld {
+		return "Kimi Code", heldAside(paths.KimiMCPConfig()), true
+	}
+	at, ok := checkoutLeft(k.checkoutHome(paths), kind)
+	return "Kimi Code", at, ok
 }
 
 // kimiMCPLeftOut is the home's MCP servers file live, as a run cut off before
@@ -660,27 +729,14 @@ func kimiMCPLeftOut(held, live string, ours []byte) (string, error) {
 }
 
 // kimiRestoreMCP is the shell putting the home's own MCP servers file back once
-// Kimi has stopped: the held copy over the run's, or neither where the home had
+// Kimi has stopped: the held copy written into the run's, through the link the
+// home may keep it as (a dotfiles checkout), or neither where the home had
 // none, then the record of the run's servers removed; nothing where none is
 // held, so it runs any number of times.
 func kimiRestoreMCP(paths Paths) string {
 	q := shellword.Quote
-	return fmt.Sprintf(`if [ -e %[1]s ]; then if [ -s %[1]s ]; then mv -f %[1]s %[2]s; else rm -f %[1]s %[2]s; fi; fi; rm -f %[3]s`,
+	return fmt.Sprintf(`if [ -e %[1]s ]; then if [ -s %[1]s ]; then cat %[1]s > %[2]s && rm -f %[1]s; else rm -f %[1]s %[2]s; fi; fi; rm -f %[3]s`,
 		q(paths.KimiHomeMCPConfig()), q(paths.KimiMCPConfig()), q(paths.KimiMCPOurs()))
-}
-
-// writeKimiMCP writes to path the home's own MCP servers file with the run's
-// servers over it ([kimiMCPOver]).
-func writeKimiMCP(ctx context.Context, box sandbox.Sandbox, path, home string,
-	servers map[string]sandbox.MCPServer) error {
-	merged, err := kimiMCPOver(home, servers)
-	if err != nil {
-		return err
-	}
-	if err = box.WriteFile(ctx, path, merged); err != nil {
-		return fmt.Errorf("executor: writing Kimi's MCP servers: %w", err)
-	}
-	return nil
 }
 
 // kimiWebTools is Kimi Code's own web tools, which a web-denied run turns off
@@ -903,7 +959,8 @@ func kimiMCP(s sandbox.MCPServer) map[string]any {
 // session its driver reported goes with every run's ([Runner.ClearArtifacts]).
 func (Kimi) artifactFiles(p Paths) []string {
 	return []string{p.KimiDriver(), p.HoldClient(), p.KimiSettings(), p.KimiServerPid(), p.KimiSettingsFresh(),
-		p.KimiMCPConfigFresh(), p.KimiLinesBefore(), p.KimiAgentRecords(), p.KimiAgentRecords() + ".next"}
+		p.KimiMCPConfigFresh(), p.KimiLinesBefore(), p.KimiAgentRecords(), p.KimiAgentRecords() + ".next",
+		p.KimiCheckoutLaunch(), p.KimiNoteHelper(), p.KimiCheckoutSections()}
 }
 
 // artifactDirs is the directory a Kimi run leaves in its box of its own: its

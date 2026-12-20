@@ -322,7 +322,7 @@ func hermesInstall(req sandbox.RunRequest, paths Paths) string {
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	stage := paths.HermesStage()
-	installed := q(paths.WorkDir() + "/hermes-installed-skills")
+	installed := q(paths.HermesInstalledSkills())
 	line(`mkdir -p %s %s && rm -rf %s && cp -R %s %s || { echo 'crewlet: the runner'"'"'s Hermes plugin could not be installed, so the run does not start' >&2; exit 1; }`,
 		q(paths.HermesHome()+"/plugins"), q(paths.HermesSkills()), q(paths.HermesPlugin()), q(stage+"/plugin"),
 		q(paths.HermesPlugin()))

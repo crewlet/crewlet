@@ -450,11 +450,11 @@ func openCodeCalls(line string) (before, after []string) {
 func TestEveryCallToTheRunsServerIsBounded(t *testing.T) {
 	t.Parallel()
 	session := executor.OpenCode{}.Session(sandbox.RunRequest{Resume: carriedOpenCode})
-	script := executor.OpenCode{}.Command(sandbox.RunRequest{Resume: carriedOpenCode, MCPServers: bridgeOnly,
+	script := executor.OpenCode{}.Script(sandbox.RunRequest{Resume: carriedOpenCode, MCPServers: bridgeOnly,
 		Steer: steerWiring}, session, executor.Paths{Home: "/box"}, "")
 	bounded := regexp.MustCompile(`bounded [a-z]+ (?:[0-9]+|"\$[a-z]+") [e-] $`)
 	var seen int
-	for _, line := range strings.Split(scriptOf(t, script), "\n") {
+	for _, line := range strings.Split(script, "\n") {
 		befores, afters := openCodeCalls(line)
 		for i, rest := range afters {
 			if !strings.Contains(firstCommand(rest), `--server "$url"`) || strings.HasPrefix(rest, "run ") {
@@ -517,8 +517,8 @@ func TestAnEndedRunsPathFitsTheEnginesWait(t *testing.T) {
 			path, sandbox.JobEndWait)
 	}
 	session := executor.OpenCode{}.Session(sandbox.RunRequest{Resume: carriedOpenCode})
-	script := scriptOf(t, executor.OpenCode{}.Command(sandbox.RunRequest{Resume: carriedOpenCode,
-		MCPServers: bridgeOnly, Steer: steerWiring}, session, executor.Paths{Home: "/box"}, ""))
+	script := executor.OpenCode{}.Script(sandbox.RunRequest{Resume: carriedOpenCode,
+		MCPServers: bridgeOnly, Steer: steerWiring}, session, executor.Paths{Home: "/box"}, "")
 	unended := map[string]bool{}
 	for _, m := range regexp.MustCompile(`bounded ("\$[a-z]+"|[a-z]+) (?:[0-9]+|"\$[a-z]+") - `).FindAllStringSubmatch(script, -1) {
 		unended[m[1]] = true

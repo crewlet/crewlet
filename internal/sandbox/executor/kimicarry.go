@@ -165,7 +165,9 @@ func kimiSessionGate(session Session, paths Paths, rewired bool) string {
 	if rewired {
 		// THE NEW SESSION WIRED TO ITS OWN TOKEN, the bridge's and the notes
 		// route's alike, or not started: [claudeSessionGate]'s reason.
-		line(`  mv -f %s %s || { echo 'crewlet: the new session could not be wired to the tools of its seat, so the run does not start' >&2; exit 1; }`,
+		// Written into the home's file, never moved over it, which may be a
+		// link the home keeps (a dotfiles checkout).
+		line(`  { cat %[1]s > %[2]s && rm -f %[1]s; } || { echo 'crewlet: the new session could not be wired to the tools of its seat, so the run does not start' >&2; exit 1; }`,
 			q(paths.KimiMCPConfigFresh()), q(paths.KimiMCPConfig()))
 		line(`  mv -f %s %s || { echo 'crewlet: the new session could not be wired to its notes, so the run does not start' >&2; exit 1; }`,
 			q(paths.KimiSettingsFresh()), q(paths.KimiSettings()))

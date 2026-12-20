@@ -781,7 +781,7 @@ const selectorEnv = "BLOCK_SIZE=1K; export BLOCK_SIZE\n"
 // appended, as how says; then the read once the harness is over. It answers
 // what the read added.
 func claudeSelectorRun(t *testing.T, sh selectorShell, release string, before, written func(p executor.Paths) map[string]string,
-	later func(p executor.Paths) string, how string, aged bool) string {
+	later func(p executor.Paths) string, how string, aged, left bool) string {
 	t.Helper()
 	p := executor.Paths{Home: t.TempDir()}
 	if err := os.MkdirAll(p.WorkDir(), 0o700); err != nil {
@@ -799,7 +799,14 @@ func claudeSelectorRun(t *testing.T, sh selectorShell, release string, before, w
 	}
 	launch, read := executor.RecordParts(t, harnessOf(t, executor.ClaudeCodeName), p, fixtureSession)
 	main := endedRows[executor.ClaudeCodeName].in(p)[0]
-	script := selectorEnv + "cd " + q(p.Home) + "\ncrrelease=" + q(release) + "\n" + puts(before) + launch + puts(written) + "cmmain\n"
+	script := selectorEnv + "cd " + q(p.Home) + "\ncrrelease=" + q(release) + "\n" + puts(before)
+	if left { // what a run before left where the selector's notes go, then the clear before this launch
+		for _, at := range []string{p.ClaudeMemorySeen(), p.ClaudeMemoryLooks()} {
+			script += "mkdir -p " + q(at+"/locked") + " && chmod 0 " + q(at+"/locked") + "\n"
+		}
+		script += p.ClaudeClear() + " || exit 1\n"
+	}
+	script += launch + puts(written) + "cmmain\n"
 	switch {
 	case later == nil:
 	case how == "in place":
@@ -935,12 +942,12 @@ func TestALookAtAnUnchangedClaudeRecordReadsNothing(t *testing.T) {
 // launch named held notes beside a topic and the instructions, folded to the
 // run's end, left it out. Never off an earlier run's records, another AutoMem
 // entry or change, a lone index or a silent harness; a trace a trim dropped
-// counts, and the end reads every record whole, under every sh a box may run.
-//
+// counts, and the end reads every record whole, under every sh, past what a
+// run before left at the notes (the clear removes it).
 // Mutation: read an earlier subagent pick, a change as out, a half line or only
 // what is newer than a stamp; drop the fold's removal, the index, topic, written
-// check, AutoMem path, notes, re-reads, block size, whole end, gate or dir; or
-// drop the launch's second place.
+// check, AutoMem path, notes, re-reads, block size, whole end, gate, dir, clear
+// or the launch's second place.
 func TestAClaudeRunWhoseMemorySelectorRanIsMarked(t *testing.T) {
 	t.Parallel()
 	const earlier, now = "2000-01-01T00:00:00.000Z", "2999-01-01T00:00:00.000Z"
@@ -1009,10 +1016,12 @@ func TestAClaudeRunWhoseMemorySelectorRanIsMarked(t *testing.T) {
 		before, run, sub func(p executor.Paths) string
 		later            func(p executor.Paths) string
 		how              string
-		aged             bool
+		aged, left       bool
 		want             bool
 	}{
-		"a file picked":                   {run: lines(asked, picked(now)), want: true},
+		"a file picked": {run: lines(asked, picked(now)), want: true},
+		"a file picked past what a run before left at the selector's notes": {left: true,
+			run: lines(asked, picked(now)), want: true},
 		"a file picked by an earlier run": {before: lines(picked(earlier)), run: lines(asked)},
 		"a pick whose entry holds an earlier time": {run: lines(asked, pickedAt(now, `,"timestamp":"`+earlier+`"`)),
 			want: true},
@@ -1119,7 +1128,7 @@ func TestAClaudeRunWhoseMemorySelectorRanIsMarked(t *testing.T) {
 					}
 					return got
 				}
-				added := claudeSelectorRun(t, sh, release, before, written, c.later, c.how, c.aged)
+				added := claudeSelectorRun(t, sh, release, before, written, c.later, c.how, c.aged, c.left)
 				if marked := strings.Contains(added, `{"type":"`+executor.ClaudeMemoryEvent+`"}`); marked != c.want {
 					t.Errorf("%s: marked %v, want %v\nadded %s", how, marked, c.want, added)
 				}

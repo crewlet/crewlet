@@ -1023,7 +1023,7 @@ func TestEveryGrokLaunchKeepsMemoryOnAndCaptured(t *testing.T) {
 		p := PathsFor(box)
 		for file, content := range c.files {
 			if file == "" {
-				file = p.GrokConfigBox()
+				file = p.GrokConfig()
 			}
 			if err := box.WriteFile(t.Context(), file, []byte(content)); err != nil {
 				t.Fatal(err)
@@ -1091,7 +1091,7 @@ func TestACutOffGrokRunsMemorySwitchLeavesTheBoxsSettings(t *testing.T) {
 		{"the box's memory key", "[memory]\nenabled = true\n", "[memory]\nenabled = true\n",
 			map[string]string{"memory.enabled": "true"}},
 	} {
-		out, err := grokLeftOut([]byte(c.kept), []byte(c.live+"[paths]\nx = 1\n"), nil, nil, "/helper")
+		out, err := grokLeftOut([]byte(c.kept), []byte(c.live+"[paths]\nx = 1\n"), nil, nil, "/helper", true)
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}

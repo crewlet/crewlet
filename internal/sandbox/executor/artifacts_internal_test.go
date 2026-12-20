@@ -25,14 +25,14 @@ func TestAReusedBoxKeepsNoHarnesssFilesOrDirectories(t *testing.T) {
 	t.Parallel()
 	box := sandbox.NewFakeSandbox("box-1")
 	p := PathsFor(box)
-	if err := NewCodex().ClearArtifacts(t.Context(), box); err != nil {
+	if _, err := NewCodex().ClearArtifacts(t.Context(), box); err != nil {
 		t.Fatalf("ClearArtifacts: %v", err)
 	}
 	execs := box.Execs()
 	if len(execs) == 0 {
 		t.Fatal("the clear ran nothing in the box")
 	}
-	first, clear := execs[0].Command, execs[len(execs)-1].Command
+	first, clear := execs[0].Command, ClearOf(t, box)
 	opens, rest, _ := strings.Cut(first, "\n")
 	if !strings.Contains(opens, "chmod u+rwx -- "+shellword.Quote(p.WorkDir())) || rest != holdStops(p) {
 		t.Errorf("the clear does not first open the work directory, then end a Stop hook and a turn's beat left running:\n%s", first)
@@ -73,11 +73,10 @@ func TestAReusedBoxKeepsNoneOfASplitRunnersArtifacts(t *testing.T) {
 	t.Parallel()
 	box := sandbox.NewFakeSandbox("box-1")
 	p := PathsFor(box)
-	if err := NewClaudeCode().ClearArtifacts(t.Context(), box); err != nil {
+	if _, err := NewClaudeCode().ClearArtifacts(t.Context(), box); err != nil {
 		t.Fatalf("ClearArtifacts: %v", err)
 	}
-	execs := box.Execs()
-	clear := execs[len(execs)-1].Command
+	clear := ClearOf(t, box)
 	cleared, _ := ClearedPaths(clear)
 	removes := func(path string) bool { return slices.Contains(cleared, shellword.Quote(path)) }
 	for _, c := range []struct {
@@ -147,11 +146,10 @@ func TestEachJobWritesItsStreamsAsNewFiles(t *testing.T) {
 	for _, r := range []*Runner{NewClaudeCode(), NewOpenCode()} {
 		box := sandbox.NewFakeSandbox("box-1")
 		p := PathsFor(box)
-		if err := r.ClearArtifacts(t.Context(), box); err != nil {
+		if _, err := r.ClearArtifacts(t.Context(), box); err != nil {
 			t.Fatalf("%s: ClearArtifacts: %v", r.Name(), err)
 		}
-		execs := box.Execs()
-		clear := execs[len(execs)-1].Command
+		clear := ClearOf(t, box)
 		cleared, _ := ClearedPaths(clear)
 		for _, path := range []string{p.Err(), r.harness.Output(p).Stdout} {
 			if !slices.Contains(cleared, shellword.Quote(path)) {

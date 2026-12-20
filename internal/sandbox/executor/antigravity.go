@@ -95,9 +95,9 @@ func (AntigravityCLI) Session(req sandbox.RunRequest) Session {
 	return Session{}
 }
 
-// Command is the run as ONE SCRIPT ([agyScript]).
-func (AntigravityCLI) Command(req sandbox.RunRequest, session Session, paths Paths, _ string) string {
-	return "sh -c " + shellword.Quote(agyScript(req, session, paths))
+// Script is the run as ONE SCRIPT ([agyScript]).
+func (AntigravityCLI) Script(req sandbox.RunRequest, session Session, paths Paths, _ string) string {
+	return agyScript(req, session, paths)
 }
 
 // agyDenied is every tool of Antigravity CLI 1.5.30 a run is refused, by the

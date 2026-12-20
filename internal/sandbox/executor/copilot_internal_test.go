@@ -1511,7 +1511,7 @@ func TestACopilotRunTrustsItsStartDirectoryInItsConfig(t *testing.T) {
 		box, paths, target := linked(t, "")
 		err := write(t, box, paths)
 		if err == nil || !strings.Contains(err.Error(), paths.CopilotConfig()) ||
-			!strings.Contains(err.Error(), "leading nowhere") {
+			!strings.Contains(err.Error(), "leads to no file") {
 			t.Errorf("WriteConfig through a link leading nowhere = %v, want a refusal naming %s",
 				err, paths.CopilotConfig())
 		}

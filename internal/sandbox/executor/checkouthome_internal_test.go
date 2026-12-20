@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/prereqtest"
+	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 	"github.com/crewlet/crewlet/internal/sourcetree"
 )
@@ -226,7 +227,7 @@ func TestOneHomeFileCandidateNamesNoHeldFile(t *testing.T) {
 		t.Errorf("Codex's gate or put-back names the held file:\n%s\n%s", h.gate(), h.restore())
 	}
 	live := "/home/box/.codex/AGENTS.md"
-	want := "{ " + putBackHome(live, h.held) + " && " + h.removeMade(shellword.Quote(live)) + "; }"
+	want := "{ " + putBackHome(live, h.held, sandbox.HomeLeftInstructions) + " && " + h.removeMade(shellword.Quote(live)) + "; }"
 	if got := h.putBack(); got != want {
 		t.Errorf("Codex's put-back is\n%s\nwant\n%s", got, want)
 	}
@@ -267,6 +268,53 @@ func TestAHoldCutShortNeverReplacesTheHomesFile(t *testing.T) {
 				if _, err := os.Lstat(held); err == nil {
 					t.Errorf("%s is left after the put-back", held)
 				}
+			}
+		})
+	}
+}
+
+// A HELD COPY IS PUT BACK ONLY OVER A FILE THE HARNESS READS: the record
+// naming which candidate a run held is the run's to write, so one naming any
+// other file (here one beside the candidates) is a record lost, said and
+// removed, and that file is never written over; for candidates listed in the
+// spec (Pi's) and those the run's start resolved from a setting (Qwen Code's).
+//
+// Mutation: put the held copy back wherever the record names, and a row goes
+// red.
+func TestAHeldCopyIsPutBackOnlyOverAFileTheHarnessReads(t *testing.T) {
+	t.Parallel()
+	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
+	for _, from := range []bool{false, true} {
+		t.Run(map[bool]string{false: "listed", true: "resolved"}[from], func(t *testing.T) {
+			t.Parallel()
+			h, agent, work := candidateHome(t, piHomeFiles)
+			if from {
+				h.agentsFrom = filepath.Join(work, "homes")
+				lines := strings.Join(h.agents, "\n") + "\n"
+				h.agents = nil
+				if err := os.WriteFile(h.agentsFrom, []byte(lines), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			const victim = "NOT AN INSTRUCTION FILE\n"
+			other := filepath.Join(agent, "notes.md")
+			for file, text := range map[string]string{other: victim, h.held: "HELD\n", h.held + heldLive: other + "\n"} {
+				if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			out, err := exec.Command(sh, "-c", "cd "+shellword.Quote(work)+" || exit 1\nchl=1; "+h.restore()).CombinedOutput()
+			if err != nil {
+				t.Fatalf("the put-back failed: %v\n%s", err, out)
+			}
+			if !strings.Contains(string(out), homeLeftMark+string(sandbox.HomeLeftInstructions)) {
+				t.Errorf("the put-back said %q, want the instructions left", out)
+			}
+			if got, err := os.ReadFile(other); err != nil || string(got) != victim {
+				t.Errorf("the file the record named holds %q (%v), want it as it was", got, err)
+			}
+			if _, err := os.Lstat(h.held + heldLive); err == nil {
+				t.Error("the record is left after the put-back")
 			}
 		})
 	}
@@ -401,12 +449,6 @@ func TestCodexAndPiCheckoutFormsCarryNoGateBesideHermess(t *testing.T) {
 			t.Errorf("%s: the gate peeks: %v", name, peeks)
 		}
 	}
-}
-
-// checkoutHolder is a runner that hands the checkouts below its run's start
-// directory what its harness would load at their roots ([checkoutHome]).
-type checkoutHolder interface {
-	checkoutHome(paths Paths) checkoutHome
 }
 
 // unhandedCheckouts names each of hs that is no [checkoutHolder].

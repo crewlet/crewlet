@@ -115,10 +115,10 @@ func (Copilot) Session(req sandbox.RunRequest) Session {
 	return Session{ID: uuid.NewString()}
 }
 
-// Command is the run as ONE SCRIPT ([copilotScript]), so the wrapper's
+// Script is the run as ONE SCRIPT ([copilotScript]), so the wrapper's
 // redirections (the brief on stdin, the stream, the error file) reach each step.
-func (Copilot) Command(req sandbox.RunRequest, session Session, paths Paths, configPath string) string {
-	return "sh -c " + shellword.Quote(copilotScript(req, session, paths, configPath, sandbox.JobStopGrace))
+func (Copilot) Script(req sandbox.RunRequest, session Session, paths Paths, configPath string) string {
+	return copilotScript(req, session, paths, configPath, sandbox.JobStopGrace)
 }
 
 // copilotWorkflowTools is Copilot's own multi-agent workflows, which start many
@@ -763,7 +763,7 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 			return
 		}
 		err = errors.Join(err, execOK(context.WithoutCancel(ctx), box, putBackHome(paths.CopilotSettings(),
-			paths.CopilotHeldSettings()), "putting back "+paths.CopilotSettings()+" for a run that did not start"))
+			paths.CopilotHeldSettings(), sandbox.HomeLeftSettings), "putting back "+paths.CopilotSettings()+" for a run that did not start"))
 	}()
 	guarded, err := copilotGuard(ctx, box, req, paths, c.policy)
 	if err != nil {
@@ -973,7 +973,7 @@ var _ homeKeeper = Copilot{}
 // log, and by the clear before every run whichever harness it runs.
 func (c Copilot) homeRestore(p Paths) string {
 	h := c.checkoutHome(p)
-	return everyStep(putBackHome(p.CopilotSettings(), p.CopilotHeldSettings()), h.restore(), h.dropSkipped())
+	return everyStep(putBackHome(p.CopilotSettings(), p.CopilotHeldSettings(), sandbox.HomeLeftSettings), h.restore(), h.dropSkipped())
 }
 
 // artifactDirs is the run's own notes extension ([Paths.CopilotExtension]),
