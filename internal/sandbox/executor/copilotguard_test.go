@@ -104,7 +104,7 @@ func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 			switchOffCase: switchOffCase{fails: []string{policy + " is a symbolic link", closed}}},
 		"a policy entry Copilot rejects on a run with neither bridge nor notes": {plain: true,
 			policy:        `{"deniedMcpServers":["other"]}`,
-			switchOffCase: switchOffCase{fails: []string{policy + ` lists "other" in deniedMcpServers`, closed}}},
+			switchOffCase: switchOffCase{fails: []string{policy + ` sets deniedMcpServers.0 to "other"`, closed}}},
 		"a policy blocking the bridge on a run with neither bridge nor notes": {plain: true,
 			policy: `{"allowedMcpServers":[],"permissions":{"deny":["Mcp(crewlet)"]}}`},
 		"the home disables the bridge": {settings: "experimental=true\ndisabledMcpServers=other\ndisabledMcpServers=crewlet\n",
@@ -194,17 +194,20 @@ func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 			switchOffCase: switchOffCase{fails: []string{policy + " does not hold a JSON object", closed}}},
 		"a deniedMcpServers entry holds a key Copilot does not know": {
 			policy: `{"deniedMcpServers":[{"serverName":"other","bogusKey":true}]}`,
-			switchOffCase: switchOffCase{fails: []string{policy + ` lists {"serverName":"other","bogusKey":true} in ` +
-				`deniedMcpServers, which is no object holding exactly one of "serverName", "serverUrl" or "serverCommand"`, closed}}},
+			switchOffCase: switchOffCase{fails: []string{policy + ` sets deniedMcpServers.0 to ` +
+				`{"serverName":"other","bogusKey":true}, and Copilot holds allowedMcpServers and deniedMcpServers each to ` +
+				`a list of objects holding exactly one of "serverName", "serverUrl" or "serverCommand"`, closed}}},
 		"a deniedMcpServers entry holds two matchers": {
 			policy:        `{"deniedMcpServers":[{"serverName":"other","serverUrl":"http://other.example.com/*"}]}`,
-			switchOffCase: switchOffCase{fails: []string{"in deniedMcpServers, which is no object holding exactly one of", closed}}},
+			switchOffCase: switchOffCase{fails: []string{policy + " sets deniedMcpServers.0 to {", closed}}},
 		"a deniedMcpServers entry is a name alone": {policy: `{"deniedMcpServers":["crewlet"]}`,
-			switchOffCase: switchOffCase{fails: []string{policy + ` lists "crewlet" in deniedMcpServers, which is no object`, closed}}},
+			switchOffCase: switchOffCase{fails: []string{policy + ` sets deniedMcpServers.0 to "crewlet"`, closed}}},
 		"an allowedMcpServers entry holds a key Copilot does not know": {
 			policy: `{"allowedMcpServers":[{"serverName":"crewlet","bogusKey":true}]}`,
-			switchOffCase: switchOffCase{fails: []string{policy + ` lists {"serverName":"crewlet","bogusKey":true} in ` +
-				`allowedMcpServers, which is no object holding exactly one of`, closed}}},
+			switchOffCase: switchOffCase{fails: []string{policy + ` sets allowedMcpServers.0 to ` +
+				`{"serverName":"crewlet","bogusKey":true}`, closed}}},
+		"a server list Copilot rejects on a run with its bridge": {policy: `{"allowedMcpServers":"x"}`,
+			switchOffCase: switchOffCase{fails: []string{policy + ` sets allowedMcpServers to "x"`, closed}}},
 		"a rule family named in lower case denies MCP calls": {policy: `{"permissions":{"deny":["mcp(other)"]}}`,
 			switchOffCase: switchOffCase{fails: []string{policy + ` lists "mcp(other)" in permissions.deny, under which ` +
 				`Copilot refuses every call`}}},

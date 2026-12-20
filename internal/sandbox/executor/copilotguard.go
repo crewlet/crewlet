@@ -252,10 +252,10 @@ func copilotMemoryOff(out string, paths Paths) string {
 }
 
 // copilotMatcherKeys is the keys of a managed server list's entry, an object
-// holding exactly one of them: an entry of either list holding anything else,
-// or no object, is refused whole, so Copilot does not start (measured on
-// 1.0.129: a second key, an unknown key and a string in `deniedMcpServers`,
-// an unknown key in `allowedMcpServers`).
+// holding exactly one of them, of its type ([copilotMatcher]): Copilot rejects
+// a policy whose list is no list or holds anything else, and does not start
+// (measured on 1.0.129 in both lists: no list, a second key, an unknown key,
+// a string, a number or null for a string, a string for the command).
 var copilotMatcherKeys = []string{"serverName", "serverUrl", "serverCommand"}
 
 // copilotMatcher is one entry of a managed `allowedMcpServers` or
@@ -267,21 +267,55 @@ type copilotMatcher struct {
 	ServerCommand []string `json:"serverCommand"`
 }
 
-// copilotEntries is the entries of a managed server list, none where it is
-// not set.
-func copilotEntries(list *[]json.RawMessage) []json.RawMessage {
-	if list == nil {
-		return nil
-	}
-	return *list
+// copilotEntry is a server list's entry as the policy writes it and as
+// [copilotDecodeMatcher] reads it.
+type copilotEntry struct {
+	copilotMatcher
+	raw json.RawMessage
 }
 
-// copilotManaged is the part of a managed policy the guard reads.
+// copilotDecodeMatcher is raw, a server list's entry, read strictly: an object
+// holding exactly one of [copilotMatcherKeys], of its type. Else, where
+// Copilot's own refusal points below the entry (`.serverName` for that value,
+// "" for the entry itself), and what is there.
+func copilotDecodeMatcher(raw json.RawMessage) (copilotMatcher, string, json.RawMessage) {
+	var m copilotMatcher
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil || fields == nil || len(fields) != 1 {
+		return m, "", raw
+	}
+	for key, value := range fields {
+		null := string(bytes.TrimSpace(value)) == "null"
+		var bad bool
+		switch key {
+		case "serverName":
+			bad = null || json.Unmarshal(value, &m.ServerName) != nil
+		case "serverUrl":
+			bad = null || json.Unmarshal(value, &m.ServerURL) != nil
+		case "serverCommand":
+			bad = null || json.Unmarshal(value, &m.ServerCommand) != nil
+		default:
+			return m, "", raw
+		}
+		if bad {
+			return m, "." + key, value
+		}
+	}
+	return m, "", nil
+}
+
+// copilotListRule is what Copilot holds a managed server list to (measured on
+// 1.0.129, [copilotMatcherKeys]).
+var copilotListRule = "Copilot holds allowedMcpServers and deniedMcpServers each to a list of objects holding " +
+	"exactly one of " + words.Or(copilotMatcherKeys) + ", the first two a string and the last a list of strings"
+
+// copilotManaged is the part of a managed policy the guard reads, its server
+// lists as [copilotPolicyShape] read them: Allowed nil where it is not set.
 type copilotManaged struct {
-	Allowed     *[]json.RawMessage `json:"allowedMcpServers"`
-	Denied      []json.RawMessage  `json:"deniedMcpServers"`
-	ManagedOnly json.RawMessage    `json:"allowManagedMcpServersOnly"`
-	Strict      json.RawMessage    `json:"strictPluginOnlyCustomization"`
+	Allowed     *[]copilotEntry `json:"-"`
+	Denied      []copilotEntry  `json:"-"`
+	ManagedOnly json.RawMessage `json:"allowManagedMcpServersOnly"`
+	Strict      json.RawMessage `json:"strictPluginOnlyCustomization"`
 	Permissions struct {
 		Deny   []json.RawMessage `json:"deny"`
 		Bypass json.RawMessage   `json:"disableBypassPermissionsMode"`
@@ -292,9 +326,9 @@ type copilotManaged struct {
 // from its answer (its kind, owner and content), nil where there is no file,
 // or the reason Copilot rejects it whole and does not start: the file is a
 // symbolic link, not a regular file, not root's, not a JSON object (comments
-// and trailing commas included), names an unknown rule family, or holds a
-// server-list entry other than one of its three matchers (measured on
-// 1.0.129). Asked of every run, which Copilot fails to start alike.
+// and trailing commas included), names an unknown rule family, or sets a
+// server list that is no list of its matchers ([copilotMatcherKeys]); all
+// measured on 1.0.129. Asked of every run, which Copilot fails to start alike.
 func copilotPolicyShape(answer string, policy copilotPolicy) (*copilotManaged, string) {
 	file := policy.path()
 	closed := "so Copilot does not start"
@@ -315,6 +349,8 @@ func copilotPolicyShape(answer string, policy copilotPolicy) (*copilotManaged, s
 		return nil, fmt.Sprintf("%s does not hold a JSON object (%v), which Copilot rejects, %s", file, err, closed)
 	}
 	var m copilotManaged
+	// THE OTHER KEYS' TYPES ARE NOT JUDGED (unmeasured): one of another type
+	// reads as unset, and the lists are read strictly below.
 	_ = json.Unmarshal([]byte(content), &m)
 	for _, raw := range m.Permissions.Deny {
 		var rule string
@@ -327,18 +363,29 @@ func copilotPolicyShape(answer string, policy copilotPolicy) (*copilotManaged, s
 				"rejects the whole policy, %s", file, rule, closed)
 		}
 	}
-	for _, list := range []struct {
-		name    string
-		entries []json.RawMessage
-	}{{"deniedMcpServers", m.Denied}, {"allowedMcpServers", copilotEntries(m.Allowed)}} {
-		for _, raw := range list.entries {
-			var entry map[string]json.RawMessage
-			if json.Unmarshal(raw, &entry) != nil || len(entry) != 1 || slices.IndexFunc(copilotMatcherKeys,
-				func(k string) bool { _, ok := entry[k]; return ok }) < 0 {
-				return nil, fmt.Sprintf("%s lists %s in %s, which is no object holding exactly one of %s, so "+
-					"it rejects the whole policy, %s", file, codexShown(raw), list.name, words.Or(copilotMatcherKeys),
-					closed)
+	for _, key := range []string{"deniedMcpServers", "allowedMcpServers"} {
+		listed, ok := object[key]
+		if !ok || string(bytes.TrimSpace(listed)) == "null" {
+			continue // NULL READS AS UNSET (unmeasured).
+		}
+		var raws []json.RawMessage
+		if err := json.Unmarshal(listed, &raws); err != nil {
+			return nil, fmt.Sprintf("%s sets %s to %s, and %s, so it rejects the whole policy, %s", file, key,
+				codexShown(listed), copilotListRule, closed)
+		}
+		entries := make([]copilotEntry, 0, len(raws))
+		for i, raw := range raws {
+			matcher, below, bad := copilotDecodeMatcher(raw)
+			if bad != nil {
+				return nil, fmt.Sprintf("%s sets %s.%d%s to %s, and %s, so it rejects the whole policy, %s", file, key,
+					i, below, codexShown(bad), copilotListRule, closed)
 			}
+			entries = append(entries, copilotEntry{copilotMatcher: matcher, raw: raw})
+		}
+		if key == "deniedMcpServers" {
+			m.Denied = entries
+		} else {
+			m.Allowed = &entries
 		}
 	}
 	return &m, ""
@@ -431,30 +478,24 @@ func copilotServerLists(file, name string, s sandbox.MCPServer, m copilotManaged
 		}
 	}
 	var said []string
-	for _, raw := range m.Denied {
-		var e copilotMatcher
-		if json.Unmarshal(raw, &e) == nil && matches(e, true) {
+	for _, e := range m.Denied {
+		if matches(e.copilotMatcher, true) {
 			said = append(said, fmt.Sprintf("%s lists %s in deniedMcpServers, which blocks the server %s",
-				file, codexShown(raw), name))
+				file, codexShown(e.raw), name))
 		}
 	}
 	if m.Allowed == nil {
 		return said
 	}
-	entries := make([]copilotMatcher, 0, len(*m.Allowed))
-	byName := true
-	for _, raw := range *m.Allowed {
-		var e copilotMatcher
-		if json.Unmarshal(raw, &e) != nil {
-			return said
+	byName := !slices.ContainsFunc(*m.Allowed, func(e copilotEntry) bool {
+		return remote && e.ServerURL != nil || !remote && e.ServerCommand != nil
+	})
+	if !slices.ContainsFunc(*m.Allowed, func(e copilotEntry) bool { return matches(e.copilotMatcher, byName) }) {
+		raws := make([]json.RawMessage, 0, len(*m.Allowed))
+		for _, e := range *m.Allowed {
+			raws = append(raws, e.raw)
 		}
-		if remote && e.ServerURL != nil || !remote && e.ServerCommand != nil {
-			byName = false
-		}
-		entries = append(entries, e)
-	}
-	if !slices.ContainsFunc(entries, func(e copilotMatcher) bool { return matches(e, byName) }) {
-		shown, _ := json.Marshal(m.Allowed)
+		shown, _ := json.Marshal(raws)
 		said = append(said, fmt.Sprintf("%s sets allowedMcpServers to %s, which leaves the server %s out",
 			file, codexShown(shown), name))
 	}
@@ -465,8 +506,8 @@ func copilotServerLists(file, name string, s sandbox.MCPServer, m copilotManaged
 // matches url as Copilot does: `*` stands for any run of characters, anywhere
 // (a host, a port, a path's tail, the whole head), the scheme compares without
 // case and the path with it, and another port is another URL (measured on
-// 1.0.129). The host compares without case too, as RFC 3986 has it (the
-// measured servers were addresses, which have none).
+// 1.0.129). The host compares without case too (measured: `localhost` and
+// `LOCALHOST` each matched the other).
 func copilotURLMatches(pattern, url string) bool {
 	pattern, url = copilotFoldOrigin(pattern), copilotFoldOrigin(url)
 	parts := strings.Split(pattern, "*")

@@ -2,7 +2,6 @@ package executor
 
 import (
 	"bytes"
-	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -127,14 +126,15 @@ func TestAGuardedCopilotRunFailsInTheGuardsWordsOrClosed(t *testing.T) {
 
 // THE GUARD JUDGES A SERVER AS COPILOT'S MANAGED LISTS DO, case for case as
 // 1.0.129 offered or withheld a stdio server `mini` and HTTP servers `web`
-// and `web2` under root's policy (policy2 and policy3): a URL's glob, its
-// scheme's case and its path's, its port, a name's case, an empty allow list,
-// a command's whole argv, and a name beside a URL or a command entry, each
-// entry kind counting for its own transport alone.
+// and `web2` under root's policy (policy2 to policy4): a URL's glob, its
+// scheme's case, its host's and its path's, its port, a name's case, an empty
+// allow list, a command's whole argv, and a name beside a URL or a command
+// entry, each entry kind counting for its own transport alone.
 //
-// Mutations, each red: compare the path without case, or the scheme with it;
-// fold a name's case; let a name count beside an entry of its own kind, or not
-// beside the other kind's; match a command by a prefix; skip the deny list.
+// Mutations, each red: compare the path without case, or the scheme or host
+// with it; fold a name's case; let a name count beside an entry of its own
+// kind, or not beside the other kind's; match a command by a prefix; skip the
+// deny list.
 func TestTheGuardJudgesAServerAsCopilotsListsDo(t *testing.T) {
 	const rig = "/rig/mcpmini.py"
 	servers := map[string]sandbox.MCPServer{
@@ -142,49 +142,94 @@ func TestTheGuardJudgesAServerAsCopilotsListsDo(t *testing.T) {
 		"web":  {Transport: sandbox.TransportHTTP, URL: "http://127.0.0.1:8614/mcp"},
 		"web2": {Transport: sandbox.TransportHTTP, URL: "http://127.0.0.1:8615/mcp"},
 	}
-	offered := true
+	offered, withheld := true, false
 	for _, tc := range []struct {
 		name, policy string
 		mini, web    bool
 		web2         *bool
+		web2URL      string // web2's URL where it is not 127.0.0.1's
 	}{
-		{"none", `{}`, true, true, nil},
-		{"deny-url", `{"deniedMcpServers":[{"serverUrl":"http://127.0.0.1:8614/*"}]}`, true, false, nil},
-		{"deny-url-exact", `{"deniedMcpServers":[{"serverUrl":"http://127.0.0.1:8614/mcp"}]}`, true, false, nil},
-		{"deny-url-scheme-case", `{"deniedMcpServers":[{"serverUrl":"HTTP://127.0.0.1:8614/mcp"}]}`, true, false, nil},
-		{"deny-url-path-case", `{"deniedMcpServers":[{"serverUrl":"http://127.0.0.1:8614/MCP"}]}`, true, true, nil},
-		{"deny-url-star-host", `{"deniedMcpServers":[{"serverUrl":"http://*:8614/mcp"}]}`, true, false, nil},
-		{"deny-url-star-lead", `{"deniedMcpServers":[{"serverUrl":"*/mcp"}]}`, true, false, nil},
-		{"deny-url-star-two", `{"deniedMcpServers":[{"serverUrl":"http://*.0.0.1:*/m*"}]}`, true, false, nil},
-		{"deny-url-other", `{"deniedMcpServers":[{"serverUrl":"http://127.0.0.1:9999/*"}]}`, true, true, nil},
-		{"deny-name-web", `{"deniedMcpServers":[{"serverName":"web"}]}`, true, false, nil},
-		{"deny-name-case", `{"deniedMcpServers":[{"serverName":"Mini"}]}`, true, true, nil},
-		{"allow-empty", `{"allowedMcpServers":[]}`, false, false, nil},
-		{"allow-names", `{"allowedMcpServers":[{"serverName":"mini"},{"serverName":"web"}]}`, true, true, nil},
-		{"allow-name-beside-url", `{"allowedMcpServers":[{"serverName":"web"},{"serverName":"mini"},{"serverUrl":"http://other.example.com/*"}]}`, true, false, nil},
-		{"allow-url", `{"allowedMcpServers":[{"serverUrl":"http://127.0.0.1:8614/*"},{"serverName":"mini"}]}`, true, true, nil},
-		{"allow-command", `{"allowedMcpServers":[{"serverCommand":["python3","-I","` + rig + `"]},{"serverName":"web"}]}`, true, true, nil},
-		{"allow-command-other", `{"allowedMcpServers":[{"serverCommand":["other"]},{"serverName":"web"}]}`, false, true, nil},
-		{"cmd-other-names-both", `{"allowedMcpServers":[{"serverCommand":["other"]},{"serverName":"mini"},{"serverName":"web"}]}`, false, true, nil},
-		{"cmd-other-name-mini", `{"allowedMcpServers":[{"serverCommand":["other"]},{"serverName":"mini"}]}`, false, false, nil},
-		{"url-web2-names-both", `{"allowedMcpServers":[{"serverName":"web"},{"serverName":"web2"},{"serverUrl":"http://127.0.0.1:8615/*"}]}`, false, false, &offered},
-		{"cmd-mini-name-mini", `{"allowedMcpServers":[{"serverName":"mini"},{"serverCommand":["python3","-I","` + rig + `"]}]}`, true, false, nil},
-		{"deny-cmd-mini", `{"deniedMcpServers":[{"serverCommand":["python3","-I","` + rig + `"]}]}`, false, true, &offered},
-		{"allow-cmd-prefix", `{"allowedMcpServers":[{"serverCommand":["python3"]},{"serverName":"web"}]}`, false, true, nil},
+		{"none", `{}`, true, true, nil, ""},
+		{"deny-url", `{"deniedMcpServers":[{"serverUrl":"http://127.0.0.1:8614/*"}]}`, true, false, nil, ""},
+		{"deny-url-exact", `{"deniedMcpServers":[{"serverUrl":"http://127.0.0.1:8614/mcp"}]}`, true, false, nil, ""},
+		{"deny-url-scheme-case", `{"deniedMcpServers":[{"serverUrl":"HTTP://127.0.0.1:8614/mcp"}]}`, true, false, nil, ""},
+		{"deny-url-path-case", `{"deniedMcpServers":[{"serverUrl":"http://127.0.0.1:8614/MCP"}]}`, true, true, nil, ""},
+		{"deny-url-star-host", `{"deniedMcpServers":[{"serverUrl":"http://*:8614/mcp"}]}`, true, false, nil, ""},
+		{"deny-url-star-lead", `{"deniedMcpServers":[{"serverUrl":"*/mcp"}]}`, true, false, nil, ""},
+		{"deny-url-star-two", `{"deniedMcpServers":[{"serverUrl":"http://*.0.0.1:*/m*"}]}`, true, false, nil, ""},
+		{"deny-url-other", `{"deniedMcpServers":[{"serverUrl":"http://127.0.0.1:9999/*"}]}`, true, true, nil, ""},
+		{"deny-name-web", `{"deniedMcpServers":[{"serverName":"web"}]}`, true, false, nil, ""},
+		{"deny-name-case", `{"deniedMcpServers":[{"serverName":"Mini"}]}`, true, true, nil, ""},
+		{"allow-empty", `{"allowedMcpServers":[]}`, false, false, nil, ""},
+		{"allow-names", `{"allowedMcpServers":[{"serverName":"mini"},{"serverName":"web"}]}`, true, true, nil, ""},
+		{"allow-name-beside-url", `{"allowedMcpServers":[{"serverName":"web"},{"serverName":"mini"},{"serverUrl":"http://other.example.com/*"}]}`, true, false, nil, ""},
+		{"allow-url", `{"allowedMcpServers":[{"serverUrl":"http://127.0.0.1:8614/*"},{"serverName":"mini"}]}`, true, true, nil, ""},
+		{"allow-command", `{"allowedMcpServers":[{"serverCommand":["python3","-I","` + rig + `"]},{"serverName":"web"}]}`, true, true, nil, ""},
+		{"allow-command-other", `{"allowedMcpServers":[{"serverCommand":["other"]},{"serverName":"web"}]}`, false, true, nil, ""},
+		{"cmd-other-names-both", `{"allowedMcpServers":[{"serverCommand":["other"]},{"serverName":"mini"},{"serverName":"web"}]}`, false, true, nil, ""},
+		{"cmd-other-name-mini", `{"allowedMcpServers":[{"serverCommand":["other"]},{"serverName":"mini"}]}`, false, false, nil, ""},
+		{"url-web2-names-both", `{"allowedMcpServers":[{"serverName":"web"},{"serverName":"web2"},{"serverUrl":"http://127.0.0.1:8615/*"}]}`, false, false, &offered, ""},
+		{"cmd-mini-name-mini", `{"allowedMcpServers":[{"serverName":"mini"},{"serverCommand":["python3","-I","` + rig + `"]}]}`, true, false, nil, ""},
+		{"deny-cmd-mini", `{"deniedMcpServers":[{"serverCommand":["python3","-I","` + rig + `"]}]}`, false, true, &offered, ""},
+		{"allow-cmd-prefix", `{"allowedMcpServers":[{"serverCommand":["python3"]},{"serverName":"web"}]}`, false, true, nil, ""},
+		{"host-lower-deny-upper", `{"deniedMcpServers":[{"serverUrl":"http://LOCALHOST:8615/*"}]}`, true, true, &withheld,
+			"http://localhost:8615/mcp"},
+		{"host-upper-deny-lower", `{"deniedMcpServers":[{"serverUrl":"http://localhost:8615/*"}]}`, true, true, &withheld,
+			"http://LOCALHOST:8615/mcp"},
 	} {
-		var m copilotManaged
-		if err := json.Unmarshal([]byte(tc.policy), &m); err != nil {
-			t.Fatalf("%s: %v", tc.name, err)
+		m, refused := copilotPolicyShape("owner 0\n"+tc.policy, copilotPolicy{})
+		if refused != "" {
+			t.Fatalf("%s: %s", tc.name, refused)
 		}
 		want := map[string]bool{"mini": tc.mini, "web": tc.web}
 		if tc.web2 != nil {
 			want["web2"] = *tc.web2
 		}
 		for name, offered := range want {
-			said := copilotServerLists("/etc/github-copilot/managed-settings.json", name, servers[name], m)
+			server := servers[name]
+			if name == "web2" && tc.web2URL != "" {
+				server.URL = tc.web2URL
+			}
+			said := copilotServerLists("/etc/github-copilot/managed-settings.json", name, server, *m)
 			if (len(said) == 0) != offered {
 				t.Errorf("%s: the guard says %q of %s, where Copilot offered it: %v", tc.name, said, name, offered)
 			}
+		}
+	}
+}
+
+// THE GUARD REFUSES EVERY SERVER-LIST SHAPE COPILOT REJECTS, naming the file,
+// the place Copilot's own schema error names and what is there, and the rule:
+// each shape measured on 1.0.129 as root to stop Copilot with "Settings failed
+// schema validation: <place>: <reason>" (policy3, policy4).
+//
+// Mutations, each red: skip an entry's types, its key count or its keys, a
+// list's own type; name the entry where Copilot names its value.
+func TestTheGuardRefusesEveryServerListShapeCopilotRejects(t *testing.T) {
+	const file = "/etc/github-copilot/managed-settings.json"
+	for _, tc := range []struct{ policy, place, shown string }{
+		{`{"deniedMcpServers":[{"serverName":5}]}`, "deniedMcpServers.0.serverName", "5"},
+		{`{"deniedMcpServers":[{"serverCommand":"python3"}]}`, "deniedMcpServers.0.serverCommand", `"python3"`},
+		{`{"deniedMcpServers":[{"serverUrl":null}]}`, "deniedMcpServers.0.serverUrl", "null"},
+		{`{"deniedMcpServers":{}}`, "deniedMcpServers", "{}"},
+		{`{"allowedMcpServers":"x"}`, "allowedMcpServers", `"x"`},
+		{`{"allowedMcpServers":[{"serverName":"mini","serverUrl":"http://127.0.0.1:8614/*"}]}`, "allowedMcpServers.0",
+			`{"serverName":"mini","serverUrl":"http://127.0.0.1:8614/*"}`},
+		{`{"allowedMcpServers":["mini"]}`, "allowedMcpServers.0", `"mini"`},
+		{`{"deniedMcpServers":[{"serverName":"a"},{"bogusKey":true}]}`, "deniedMcpServers.1", `{"bogusKey":true}`},
+		{`{"allowedMcpServers":[{"serverName":"crewlet","bogusKey":true}]}`, "allowedMcpServers.0",
+			`{"serverName":"crewlet","bogusKey":true}`},
+	} {
+		_, refused := copilotPolicyShape("owner 0\n"+tc.policy, copilotPolicy{})
+		want := file + " sets " + tc.place + " to " + tc.shown + ", and " + copilotListRule
+		if !strings.HasPrefix(refused, want) {
+			t.Errorf("%s: the guard says %q, want it to start %q", tc.policy, refused, want)
+		}
+	}
+	for _, policy := range []string{`{"deniedMcpServers":[{"serverName":"a"},{"serverUrl":"*"},` +
+		`{"serverCommand":["python3","-I"]}]}`, `{"allowedMcpServers":[]}`} {
+		if _, refused := copilotPolicyShape("owner 0\n"+policy, copilotPolicy{}); refused != "" {
+			t.Errorf("%s: the guard refuses a policy Copilot starts under: %s", policy, refused)
 		}
 	}
 }
