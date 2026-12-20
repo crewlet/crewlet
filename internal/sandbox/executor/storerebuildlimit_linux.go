@@ -119,7 +119,8 @@ func dataLimitOf(limit, held, stack uint64, race bool) (uint64, error) {
 
 // probeData maps n bytes private, writable and unbacked and unmaps them
 // again, answering the kernel's refusal; a test plants a kernel that holds no
-// limit.
+// limit. Under vm.overcommit_memory=2 the kernel ignores MAP_NORESERVE, so a
+// mapping refused for want of commit charge reads as the limit enforced too.
 var probeData = func(n int) error {
 	b, err := syscall.Mmap(-1, 0, n, syscall.PROT_READ|syscall.PROT_WRITE,
 		syscall.MAP_PRIVATE|syscall.MAP_ANONYMOUS|syscall.MAP_NORESERVE)
