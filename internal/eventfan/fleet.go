@@ -9,6 +9,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -170,6 +172,18 @@ type TurnDetail struct {
 	// from the second read, which then lists the turn shown as starting
 	// later, or not at all.
 	FloorAt, At time.Time
+}
+
+// MeetDetail is one meet from every data node holding part of it, payload
+// included (docs/concepts/meets.md).
+type MeetDetail struct {
+	// Rows is every row of the meet, oldest first but for its messages, in
+	// the order the meet numbered them ([MergeMeet]).
+	Rows []store.EventRecord
+
+	// Cut is a read that did not return every row the fleet holds: a node's
+	// reply cut to the transport, or a meet past the read's cap.
+	Cut bool
 }
 
 // TurnPage is a page of turns from the fleet.
@@ -593,6 +607,27 @@ func (f *Fleet) Turn(ctx context.Context, id string) (TurnDetail, Coverage, erro
 	f.report(QuestionTurn, coverage, started)
 	return TurnDetail{Rows: rows, Total: total, Traces: traces, Nodes: turnNodes(g), FloorAt: floorAt, At: at},
 		coverage, nil
+}
+
+// Meet answers every row of one meet, from every data node holding part of it:
+// each member's rows are written where its seat's turn ran.
+func (f *Fleet) Meet(ctx context.Context, id uuid.UUID) (MeetDetail, Coverage, error) {
+	started := time.Now()
+	floorAt, _ := f.now()
+	key := id.String()
+	g, err := gather(ctx, f, QuestionMeet, idParams{ID: key, FloorAt: floorAt}, nil,
+		func(ctx context.Context) (meetPart, error) { return meetPartOf(ctx, f.Local, key, floorAt) })
+	if err != nil {
+		return MeetDetail{}, Coverage{}, err
+	}
+	parts, coverage, err := settle(ctx, f, g,
+		func(p meetPart) []store.UnsettledRow { return p.Unsettled })
+	if err != nil {
+		return MeetDetail{}, Coverage{}, err
+	}
+	rows, total := MergeMeet(parts)
+	f.report(QuestionMeet, coverage, started)
+	return MeetDetail{Rows: rows, Cut: total > len(rows)}, coverage, nil
 }
 
 // turnNodes is every node that published part of the turn, by every answering

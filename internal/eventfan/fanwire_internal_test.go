@@ -77,6 +77,7 @@ func TestAQuestionMissingAnEdgeIsRefusedNamingIt(t *testing.T) {
 		QuestionEvent:      idParams{ID: "e"},
 		QuestionTrace:      idParams{ID: "t"},
 		QuestionTurn:       idParams{ID: "t"},
+		QuestionMeet:       idParams{ID: "m"},
 		QuestionPhases:     phasesParams{Limit: 10},
 		QuestionSeatPhases: phasesParams{AgentID: "agent-pm"},
 		QuestionTraceRows:  traceRowsParams{TraceIDs: []string{"t"}, Limit: 10},
