@@ -18,19 +18,18 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
-// EACH HARNESS REPORTS THE REQUESTS ITS RUN HAS LEFT, off the record the run
-// is counted by: agy's stream's responses and checkpoints done, Muse's traces,
-// never its compactions' summaries, past each record's lines at the launch, its
-// sub-agents' too, a line within the engine's bound read whole and one past it
-// by either end; Grok's agents' steps past each daemon log's size at the
-// launch, a subagent's too, never a request, an unlisted log whole, one gone
-// passed over, none for requests and no step; none uncapped.
+// EACH HARNESS REPORTS THE REQUESTS ITS RUN HAS LEFT, off the record the run is
+// counted by: agy's stream's responses and checkpoints done, Muse's traces, never its
+// compactions' summaries, past each record's lines at the launch, its sub-agents'
+// too, a line within the engine's bound read whole and one past it by either end;
+// Grok's agents' steps past each daemon log's size at the launch, a subagent's too,
+// never a request, an unlisted log whole, one gone passed over, none for requests and
+// no step; none uncapped.
 //
-// Mutations: agy's or Muse's line past the bound uncounted, or one within it
-// skipped; agy's checkpoints uncounted, or a step not done; a long line read off
-// its head; Grok's requests counted, a subagent's step not, no step as 0, a log
-// read whole or one gone failing; Muse's earlier lines or summaries counted, or
-// its child not.
+// Mutations: agy's or Muse's line past the bound uncounted, or one within it skipped;
+// agy's checkpoints uncounted, or a step not done; a long line read off its head;
+// Grok's requests counted, a subagent's step not, no step as 0, a log read whole or
+// one gone failing; Muse's earlier lines or summaries counted, its child not.
 func TestEachHarnessReportsTheRequestsItsRunHasLeft(t *testing.T) {
 	t.Parallel()
 	trace := `{"payload_type":"runtime.session","payload":{"event":{"kind":"model_input_trace_recorded"}}}` + "\n"

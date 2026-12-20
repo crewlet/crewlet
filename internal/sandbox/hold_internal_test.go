@@ -231,7 +231,7 @@ func TestWorkStartedAfterTheChoiceIsAskedAbout(t *testing.T) {
 func TestAnAgentThatCannotAnswerIsNotAsked(t *testing.T) {
 	for name, change := range map[string]func(*HoldReport){
 		"one step left": func(r *HoldReport) { r.StepsLeft = 1 },
-		"a deaf box":       func(r *HoldReport) { r.Deaf = true },
+		"a deaf box":    func(r *HoldReport) { r.Deaf = true },
 	} {
 		t.Run(name, func(t *testing.T) {
 			sub, shell := atRest(0, subWork), atRest(0, shellWork)
