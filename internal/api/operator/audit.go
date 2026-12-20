@@ -39,7 +39,7 @@ type AuditPublisher interface {
 //
 // It outlives the request: WithoutCancel, because the record must be written
 // EXACTLY when the caller has gone (a closed tab's call may still have
-// landed), bounded by the broker's default publish deadline.
+// landed), bounded by [AuditPublishBudget].
 func Publish(ctx context.Context, pub AuditPublisher, data events.Payload) error {
 	return PublishOnce(ctx, pub, data, Once{})
 }
@@ -75,6 +75,15 @@ func Audit(ctx context.Context, pub AuditPublisher, data events.Payload) {
 	}
 }
 
+// AuditPublishBudget bounds publishing one runtime audit record, the event
+// store's write its listener makes included, on a fresh context since the
+// call's own may be spent: a few round trips to the broker, as a device
+// sign-in's last write takes. One bound for every audit, a person's call's
+// and the engine's own (an auto-acceptance, a seat's repository config
+// trust) alike, rather than whatever the transport waits where a caller
+// sets none (JetStream's request term).
+const AuditPublishBudget = 10 * time.Second
+
 // publish is [PublishOnce], answering the record it built: the one
 // construction of a runtime audit record's envelope.
 func publish(ctx context.Context, pub AuditPublisher, data events.Payload, once Once) (*events.Event, error) {
@@ -83,7 +92,9 @@ func publish(ctx context.Context, pub AuditPublisher, data events.Payload, once 
 	if once.ID != uuid.Nil {
 		ev.ID, ev.Timestamp = once.ID, once.At.UTC()
 	}
-	return ev, pub.Publish(context.WithoutCancel(ctx), topics.Event(ev.Type), ev)
+	publishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), AuditPublishBudget)
+	defer cancel()
+	return ev, pub.Publish(publishCtx, topics.Event(ev.Type), ev)
 }
 
 // Acted is one call's runtime audit record, built from the request's

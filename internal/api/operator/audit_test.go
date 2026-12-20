@@ -158,6 +158,47 @@ func TestAnAuditRecordOutlivesItsRequest(t *testing.T) {
 	}
 }
 
+// EVERY PUBLISH OF A RECORD IS BOUNDED BY THE ONE AUDIT BUDGET, whoever
+// publishes it: the record outlives its caller, but a broker that never
+// answers must not hold the call that made it for ever. Mutation: publish on
+// the context without the budget's deadline, or on the caller's own.
+func TestAnAuditRecordIsPublishedWithinTheAuditBudget(t *testing.T) {
+	t.Parallel()
+	pub := &deadlineLog{}
+	ctx, cancel := context.WithCancel(iam.WithPrincipal(t.Context(), founder))
+	cancel()
+	before := time.Now()
+	operator.Audit(ctx, pub, operator.Acted(ctx, types.TransportAct,
+		worklet.CreateWorkItemTool, newKey(), types.AuditApplied, "", ""))
+	after := time.Now()
+	if !pub.set {
+		t.Fatal("the record was published on a context with no deadline, so a broker " +
+			"that never answers holds the call for ever")
+	}
+	if pub.err != nil {
+		t.Errorf("the publish saw %v: it inherited its caller's cancellation", pub.err)
+	}
+	if pub.deadline.Before(before.Add(operator.AuditPublishBudget)) ||
+		pub.deadline.After(after.Add(operator.AuditPublishBudget)) {
+		t.Errorf("the publish's deadline is %s after it began, want the audit budget, %s",
+			pub.deadline.Sub(before), operator.AuditPublishBudget)
+	}
+}
+
+// deadlineLog records the deadline a publish was made under, and whether its
+// context was already done.
+type deadlineLog struct {
+	deadline time.Time
+	set      bool
+	err      error
+}
+
+func (d *deadlineLog) Publish(ctx context.Context, _ string, _ *events.Event) error {
+	d.deadline, d.set = ctx.Deadline()
+	d.err = ctx.Err()
+	return nil
+}
+
 // WHAT BECAME OF A CALL is read the way the transports answer it, so the
 // record and the caller's answer cannot disagree.
 func TestTheAuditReadsACallAsItsAnswerDoes(t *testing.T) {
