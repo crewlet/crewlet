@@ -707,6 +707,37 @@ test("what shrinks below at the end of what scrolls it holds a press of the pict
   }
 });
 
+// A MOVE OF THE PICTURE OUT OF VIEW, before and after, moved nothing on the
+// person's screen: once their own scroll brings it back, a press made at once
+// is taken.
+// Mutation: hold a press for any move of the picture.
+test("a move of the picture out of view holds no press once the person scrolls it back", async () => {
+  const { at, above, picture, scroller, pressed, done } = await heldAmid({ above: 1500 });
+  try {
+    scroller.scrollTo({ top: 0, behavior: "instant" });
+    await painted();
+    await painted();
+    await at.pass(SEEN_MS);
+    expect(picture.getBoundingClientRect().top).toBeGreaterThan(innerHeight);
+    above.style.height = "1620px";
+    await painted();
+    expect(picture.getBoundingClientRect().top).toBeGreaterThan(innerHeight);
+    await commands.realWheel(
+      innerWidth / 2,
+      innerHeight / 2,
+      picture.getBoundingClientRect().top - 100,
+    );
+    await vi.waitFor(() => expect(picture.getBoundingClientRect().top).toBeLessThan(200));
+    await painted();
+    engine.forget();
+    await userEvent.click(picture);
+    await at.pass();
+    expect(pressed()).toEqual([DOWN]);
+  } finally {
+    done();
+  }
+});
+
 // Mutation: draw what the page asks over the picture, or above it.
 test.each([1100, 390])("at %ipx what the page asks moves no part of the picture", async (width) => {
   const at = await mounted(width);

@@ -10,17 +10,20 @@
  * point of the page lands, the picture moved under the pointer, on another,
  * done there as the company. So each frame, while the hold lives here, a move
  * of the picture on the screen that no scroll made is undone by scrolling what
- * holds it as far, before the frame is painted ([useSteady]), while the picture
- * is on the screen: a person reading the page elsewhere is not moved along. A
- * move is measured from where the picture was kept, never from the last frame,
- * so one too slow to show in any frame adds up all the same. Where what holds
- * it shrinks at its end, the web browser puts its scroll at the new end: that
- * is part of the move, never a scroll. A scroll under way is let finish, a move
- * made meanwhile going with it: one made against a smooth scroll would cut it
- * short or lose to it. The web browser's own scroll anchoring is off there
- * meanwhile: it keeps in place the first thing in view, which the live output
+ * holds it as far, before the frame is painted ([useSteady]), where the frame
+ * before showed it on the screen. A move is measured from where the picture
+ * was kept, never from the last frame, so one too slow to show in any frame
+ * adds up all the same. Where what holds it shrinks at its end, the web
+ * browser puts its scroll at the new end: that is part of the move, never a
+ * scroll. A scroll under way is let finish, a move made meanwhile going with
+ * it: one made against a smooth scroll would cut it short or lose to it.
+ *
+ * The web browser's own scroll anchoring is off while the picture is on the
+ * screen: it keeps in place the first thing in view, which the live output
  * above the panel can be, and what grows under it moves the rest; it would
- * also scroll for what this undoes, a second time.
+ * also scroll for what this undoes, a second time. With the picture out of
+ * view it is on, as it is with nothing held, and keeps in place what the
+ * person reads instead.
  *
  * # Whose scroll
  *
@@ -33,14 +36,14 @@
  *
  * # Where it cannot be kept
  *
- * What scrolls the picture may be at its top or its end, or not scroll at
- * all, a picture drawn at another size or across cannot be scrolled back, and
- * a scroll is never undone. Where the picture moved on the person's screen so,
- * but by a scroll of theirs, a press goes only where it began [SEEN_MS] or more
- * after the frame that showed it where it stands ([Steady.stood]), and never
- * while it stands somewhere no frame has shown yet: a press on the picture
- * (`capture.ts`), and a press of a control beside or under it, which moved
- * with it (`presses.ts`).
+ * What scrolls the picture may be at its top or its end, or not scroll at all,
+ * a picture drawn at another size or across cannot be scrolled back, and a
+ * scroll is never undone. Where the picture moved on the person's screen so,
+ * on it or onto it, but by a scroll of theirs, a press goes only where it
+ * began [SEEN_MS] or more after the frame that showed it where it stands
+ * ([Steady.stood]), and never while it stands somewhere no frame has shown
+ * yet: a press on the picture (`capture.ts`), and a press of a control beside
+ * or under it, which moved with it (`presses.ts`).
  */
 
 import { useCallback, useEffect, useRef, type RefObject } from "react";
@@ -78,6 +81,8 @@ interface Place {
   end: number;
   /** Where it is kept on the screen: where a frame showed it, moved since by under [MOVED_PX]. */
   shown: DOMRect;
+  /** Whether the frame showed it on the screen, within what scrolls it. */
+  seen: boolean;
 }
 
 /** Whether two boxes on the screen stand within a pixel of each other, at the same size. */
@@ -102,18 +107,21 @@ function scrollerOf(el: HTMLElement): Element {
 
 /** Where el stands now, within scroller. */
 function placeOf(el: HTMLElement, scroller: Element): Place {
+  const shown = el.getBoundingClientRect();
+  const root = scroller === (document.scrollingElement ?? document.documentElement);
+  const view = root ? new DOMRect(0, 0, innerWidth, innerHeight) : scroller.getBoundingClientRect();
   return {
     el,
     scroller,
     scrolled: scroller.scrollTop,
     end: scroller.scrollHeight - scroller.clientHeight,
-    shown: el.getBoundingClientRect(),
+    shown,
+    seen:
+      shown.bottom > Math.max(view.top, 0) &&
+      shown.top < Math.min(view.bottom, innerHeight) &&
+      shown.right > Math.max(view.left, 0) &&
+      shown.left < Math.min(view.right, innerWidth),
   };
-}
-
-/** Whether a box is on the screen. */
-function inView(box: DOMRect): boolean {
-  return box.bottom > 0 && box.top < innerHeight && box.right > 0 && box.left < innerWidth;
 }
 
 /** A held picture as [useSteady] keeps it. */
@@ -137,9 +145,23 @@ export function useSteady(frame: RefObject<HTMLElement | null>, held: boolean): 
   const moved = useRef(-Infinity);
   useEffect(() => {
     if (!held) return;
-    /** The anchoring each scroller had, to give back as the hold ends here. */
+    /** Each scroller's own anchoring, given back as the picture leaves view or the hold ends. */
     const anchoring = new Map<HTMLElement, string>();
-    /** Frames left in which a scroll is the person's, from their last input; whether the last frame's was. */
+    const anchor = (scroller: Element, on: boolean) => {
+      if (!(scroller instanceof HTMLElement)) return;
+      const own = anchoring.get(scroller);
+      if (on && own !== undefined) {
+        scroller.style.overflowAnchor = own;
+        anchoring.delete(scroller);
+      } else if (!on && own === undefined) {
+        anchoring.set(scroller, scroller.style.overflowAnchor);
+        scroller.style.overflowAnchor = "none";
+      }
+    };
+    /**
+     * How many frames more a scroll is the person's, from their last input,
+     * and whether the last frame's was.
+     */
     let armed = 0;
     let theirs = false;
     const arm = (e: Event) => {
@@ -168,13 +190,10 @@ export function useSteady(frame: RefObject<HTMLElement | null>, held: boolean): 
         return;
       }
       const scroller = before?.el === el ? before.scroller : scrollerOf(el);
-      if (scroller instanceof HTMLElement && !anchoring.has(scroller)) {
-        anchoring.set(scroller, scroller.style.overflowAnchor);
-        scroller.style.overflowAnchor = "none";
-      }
       let now = placeOf(el, scroller);
       if (before?.el !== el || before.scroller !== scroller) {
         theirs = false;
+        anchor(scroller, !now.seen);
         last.current = now;
         return;
       }
@@ -183,25 +202,26 @@ export function useSteady(frame: RefObject<HTMLElement | null>, held: boolean): 
       const clamped = before.scrolled - now.end >= MOVED_PX;
       const scroll = now.scrolled - (clamped ? now.end : before.scrolled);
       if (clamped ? Math.abs(scroll) >= MOVED_PX : scroll !== 0) {
-        // A SCROLL UNDER WAY, which no anchoring makes and this has not yet,
-        // moves it, with what moved it meanwhile: one made against it would
-        // cut it short or lose to it. One the person's input began moved it
-        // where they see it go.
+        // A SCROLL UNDER WAY, which this did not make, moves it with what moved
+        // it meanwhile: one made against it would cut it short or lose to it.
+        // One the person's input began moved it where they see it go, and one
+        // with the picture out of view, before and after, nowhere on the screen.
         theirs = yours || theirs;
-        if (!theirs && !same(now.shown, before.shown)) stamp();
-        last.current = now;
-        return;
+        if (!theirs && !same(now.shown, before.shown) && (before.seen || now.seen)) stamp();
+      } else {
+        theirs = false;
+        // MOVED ON THE SCREEN BY WHAT NO SCROLL DID: undone by scrolling as far,
+        // where the person could see it; out of view, the web browser's own
+        // anchoring keeps what they read.
+        const off = now.shown.top - before.shown.top;
+        if (Math.abs(off) >= MOVED_PX && before.seen) {
+          scroller.scrollBy({ top: off, behavior: "instant" });
+          now = placeOf(el, scroller);
+        }
+        if (same(now.shown, before.shown)) now = { ...now, shown: before.shown };
+        else if (before.seen || now.seen) stamp();
       }
-      theirs = false;
-      // MOVED ON THE SCREEN BY WHAT NO SCROLL DID: undone by scrolling as far,
-      // where the person can see it.
-      const off = now.shown.top - before.shown.top;
-      if (Math.abs(off) >= MOVED_PX && inView(now.shown)) {
-        scroller.scrollBy({ top: off, behavior: "instant" });
-        now = placeOf(el, scroller);
-      }
-      if (same(now.shown, before.shown)) now = { ...now, shown: before.shown };
-      else stamp();
+      anchor(scroller, !now.seen);
       last.current = now;
     };
     let next = requestAnimationFrame(tick);

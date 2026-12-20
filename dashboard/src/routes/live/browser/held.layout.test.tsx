@@ -308,13 +308,12 @@ async function pressed(picture: HTMLImageElement, x: number, y: number) {
 // the picture under the pointer, and a press aimed at one point of the page
 // land on another. What scrolls it scrolls as far instead, before the move is
 // painted, so a press made at once lands where it was aimed; growing or
-// shrinking, so long as what scrolls it can go that far. With the picture out
-// of view what they read is not moved.
+// shrinking, so long as what scrolls it can go that far.
 //
-// Mutations: keep nothing in place; keep a picture out of view in place.
+// Mutation: keep nothing in place.
 test("what is drawn above a held panel moves its picture nowhere on the screen", async () => {
   for (const place of BROWSER_PLACES) {
-    const { picture, above, scroller, top } = await heldAmid(place);
+    const { picture, above, top } = await heldAmid(place);
     const before = top();
     above.style.height = "1120px";
     expect(top() - before, `${place.name}: the growth moves it`).toBeCloseTo(120, 0);
@@ -325,15 +324,19 @@ test("what is drawn above a held panel moves its picture nowhere on the screen",
 
     above.style.height = "1000px";
     await eventually(() => expect(Math.abs(top() - before), place.name).toBeLessThan(1));
-
-    scroller.scrollTo({ top: 0, behavior: "instant" });
-    await frames(3);
-    expect(top(), `${place.name}: out of view`).toBeGreaterThan(innerHeight);
-    above.style.height = "1100px";
-    await frames(3);
-    expect(scroller.scrollTop, `${place.name}: what they read`).toBe(0);
     await letGo();
   }
+});
+
+// WHAT WOULD PUSH THE PICTURE OUT OF VIEW IS UNDONE AS WELL: it is kept where
+// the frame before showed it, wherever the move would take it.
+//
+// Mutation: keep it only where the move leaves it in view.
+test("what would push a held picture out of view leaves it where it was", async () => {
+  const { above, top } = await heldAmid(BROWSER_PLACES[0]!, { below: 2000 });
+  const before = top();
+  above.style.height = `${1000 + innerHeight}px`;
+  await eventually(() => expect(Math.abs(top() - before)).toBeLessThan(1));
 });
 
 // A MOVE TOO SLOW TO SHOW IN ANY ONE FRAME IS UNDONE ALL THE SAME: each is
@@ -419,6 +422,50 @@ test("a scroll under way goes its whole way as what is above a held picture grow
   above.style.height = "1120px";
   await ended;
   expect(scroller.scrollTop - start).toBeCloseTo(300, 0);
+});
+
+// WITH THE PICTURE OUT OF VIEW, WHAT THE PERSON READS STAYS PUT, above it or
+// below: the picture is kept only while it is on the screen, and the web
+// browser's own anchoring, off only meanwhile, keeps what they read, as it
+// does with nothing held. The hold's end gives the anchoring back.
+//
+// Mutations: keep the picture in place out of view; keep anchoring off for
+// the whole hold; never give it back.
+test("with a held picture out of view, what the person reads stays put", async () => {
+  const { panel, picture, above, below, scroller } = await heldAmid(BROWSER_PLACES[0]!, {
+    below: 3000,
+  });
+  expect(scroller.style.overflowAnchor, "in view").toBe("none");
+  const reading = document.createElement("p");
+  reading.textContent = "what the person reads";
+  below.prepend(reading);
+  const { band } = clientPointOf(picture, 0, 0);
+  await commands.realWheel(band.x, band.y, picture.getBoundingClientRect().bottom + 100);
+  await eventually(() => expect(picture.getBoundingClientRect().bottom).toBeLessThan(0));
+  await frames(3);
+  const read = reading.getBoundingClientRect().top;
+  above.style.height = "1120px";
+  await frames(3);
+  expect(reading.getBoundingClientRect().top - read, "what they read below it").toBeCloseTo(0, 0);
+  expect(scroller.style.overflowAnchor, "out of view").toBe("");
+
+  const back = 100 - picture.getBoundingClientRect().top;
+  await commands.realWheel(innerWidth / 2, innerHeight / 2, -back);
+  await eventually(() => expect(picture.getBoundingClientRect().top).toBeGreaterThan(0));
+  await frames(1);
+  expect(scroller.style.overflowAnchor, "in view again").toBe("none");
+
+  scroller.scrollTo({ top: 0, behavior: "instant" });
+  await frames(3);
+  expect(picture.getBoundingClientRect().top, "below the screen").toBeGreaterThan(innerHeight);
+  above.style.height = "1220px";
+  await frames(3);
+  expect(scroller.scrollTop, "what they read above it").toBe(0);
+  picture.scrollIntoView({ block: "center" });
+  await frames(3);
+  expect(scroller.style.overflowAnchor, "in view to the end").toBe("none");
+  press(panel, CONTROL_ACTIONS.letGo)!.click();
+  await eventually(() => expect(scroller.style.overflowAnchor, "let go").toBe(""));
 });
 
 /** Records each of the frame's chords that ran: Escape's close among them, as a peek binds it. */
