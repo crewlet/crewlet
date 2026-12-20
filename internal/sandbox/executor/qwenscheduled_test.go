@@ -125,7 +125,9 @@ func TestAHeldQwenRunNamesTheWakeupItsNoteCrossed(t *testing.T) {
 // runs past it. A one-time job, durable, whose minute comes within 90 s is
 // named dropped where that minute is a multiple of 30, which Qwen Code may
 // fire up to 90 s early, and not where it is any other, which it fires no
-// earlier than its minute; the run's clock stands at the minute it needs.
+// earlier than its minute. The half-hour case stops the run's schedule clock
+// five seconds into the minute before; the other runs on the wall clock, the
+// note's turn running past the wakeup's time.
 //
 // Mutations: read what was due once the note's turn ends, fire every one-time
 // job up to 90 s early, fire none early, or keep the scheduling on the wall
@@ -134,12 +136,14 @@ func TestAQwenCrossingNamesWhatWasDueAsTheFireBegan(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		name    string
-		early   any
 		env     []string
+		early   bool
 		dropped bool
 	}{
-		{"a minute no multiple of 30", true, nil, false},
-		{"a half-hour minute", "half-hour", []string{qwenClockBeforeHalfHour()}, true},
+		{"a minute no multiple of 30", nil, true, false},
+		// A DAY OF NO CLOCK CHANGE, so the minute before is a minute long anywhere.
+		{"a half-hour minute", []string{"QWEN_FAKE_CLOCK_MS=" +
+			strconv.FormatInt(time.Date(2030, time.March, 4, 10, 29, 5, 0, time.Local).UnixMilli(), 10)}, false, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -159,18 +163,6 @@ func TestAQwenCrossingNamesWhatWasDueAsTheFireBegan(t *testing.T) {
 			}
 		})
 	}
-}
-
-// qwenClockBeforeHalfHour is the stand-in's and the helper's clock moved to
-// the start of the next local minute before one that is a multiple of 30,
-// where the stand-in's early "half-hour" replays the brief.
-func qwenClockBeforeHalfHour() string {
-	now := time.Now()
-	at := now.Truncate(time.Minute).Add(time.Minute)
-	for at.Minute()%30 != 29 {
-		at = at.Add(time.Minute)
-	}
-	return "QWEN_FAKE_CLOCK_SHIFT_MS=" + strconv.FormatInt(at.UnixMilli()-now.UnixMilli(), 10)
 }
 
 // A QWEN FIRE AFTER THE NOTE SHOWED CROSSED NOTHING: Qwen Code starts a fire

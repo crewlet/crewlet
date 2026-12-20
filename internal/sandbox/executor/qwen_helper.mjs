@@ -1154,10 +1154,11 @@ const scheduleTools = new Set(["cron_create", "cron_delete", "loop_wakeup"])
 const cronEarlyMs = 90_000
 
 // scheduleNow is the clock the run's scheduling reads: the wall clock, which
-// QWEN_FAKE_CLOCK_SHIFT_MS moves for the stand-in's tests alone, the
-// stand-in's own clock moved alike, so a test stands at any minute it needs.
-const clockShiftMs = Number(process.env.QWEN_FAKE_CLOCK_SHIFT_MS) || 0
-const scheduleNow = () => Date.now() + clockShiftMs
+// QWEN_FAKE_CLOCK_MS stops at a time of its own for the stand-in's tests
+// alone, the stand-in's schedule clock stopped alike, so a test stands at the
+// minute it needs and waits for none.
+const fakeClockMs = Number(process.env.QWEN_FAKE_CLOCK_MS)
+const scheduleNow = Number.isSafeInteger(fakeClockMs) && fakeClockMs > 0 ? () => fakeClockMs : () => Date.now()
 
 // wakeupSlackMs is how far past a fire's prompt a wakeup set for then counts
 // as due by it: a wakeup fires on its own time, and the second covers the

@@ -60,11 +60,11 @@
 //                     comes after that prompt's turn shows instead (after),
 //                     and how long that turn then says nothing (slowMs);
 //                     early, the brief replayed in a minute's first 30 s, the
-//                     minute after it no multiple of 30 ("half-hour": one
-//                     that is), its updates' @IN<ms>@ made the ISO time that
-//                     far ahead and @CRONNEXT@ the schedule of the minute
-//                     after, all by the clock QWEN_FAKE_CLOCK_SHIFT_MS moves,
-//                     as it moves the helper's;
+//                     minute after it no multiple of 30, its updates'
+//                     @IN<ms>@ made the ISO time that far ahead and
+//                     @CRONNEXT@ the schedule of the minute after, all by the
+//                     clock QWEN_FAKE_CLOCK_MS stops, as it stops the
+//                     helper's;
 //                     slowMs, how long that prompt's turn takes before its
 //                     request starts;
 //                     crossNotice, a sub-agent's (its call) whose end crosses
@@ -158,9 +158,10 @@ let statusAsks = 0
 let nextID = 1000
 const waiting = new Map()
 const background = JSON.parse(env.QWEN_FAKE_BACKGROUND ?? "null")
-// scheduleNow is the clock the run's schedule is told by, moved as the
-// helper's is.
-const scheduleNow = () => Date.now() + (Number(env.QWEN_FAKE_CLOCK_SHIFT_MS) || 0)
+// scheduleNow is the clock the run's schedule is told by, stopped where the
+// helper's is (QWEN_FAKE_CLOCK_MS).
+const fakeClockMs = Number(env.QWEN_FAKE_CLOCK_MS)
+const scheduleNow = Number.isSafeInteger(fakeClockMs) && fakeClockMs > 0 ? () => fakeClockMs : () => Date.now()
 let taskAsks = 0
 // beating is set once the helper asked for the heartbeat, seq its last beat's;
 // prompts counts the session's prompts, deferred the notification turns
@@ -249,8 +250,7 @@ async function replay(promptID) {
   const opened = turn.findIndex((m) => m.dir === "out" && m.method === "session/prompt")
   const promptCaptured = turn[opened].id
   if (background?.early) {
-    const half = background.early === "half-hour"
-    const wait = () => new Date(scheduleNow()).getSeconds() > 30 || (new Date(scheduleNow()).getMinutes() % 30 === 29) !== half
+    const wait = () => new Date(scheduleNow()).getSeconds() > 30 || new Date(scheduleNow()).getMinutes() % 30 === 29
     while (wait()) await new Promise((resolve) => setTimeout(resolve, 50))
   }
   const next = new Date(Math.floor(scheduleNow() / 60_000) * 60_000 + 60_000)
