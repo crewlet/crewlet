@@ -179,9 +179,11 @@ const againMs = 1_000
 const againMostMs = 30_000
 
 // holdEndBoundMs bounds how long a run the engine ended waits for what it stopped
-// to end and for the turns Kimi opens to tell of it: three times Kimi's five
-// seconds' grace from a stop to a kill (killGracePeriodMs, 2.7.2's bundle), so a
-// stopped task's end is in, and the turn telling of it has begun, well within.
+// to end and for the turns Kimi opens to tell of it to START; a turn begun runs
+// whole however long. Three times Kimi's five seconds' grace from a stop to a
+// kill (killGracePeriodMs, 2.7.2's bundle), where a `:cancel` at 5.50 s opened
+// the notice's turn at about 5.61 s (measured on 2.7.2), so a stopped task's
+// end is in, and the turn telling of it has begun, well within.
 const holdEndBoundMs = 15_000
 
 // webTools is Kimi's own web tools, posted with the brief and every steered
@@ -1277,19 +1279,38 @@ async function holdHolds(session) {
   return Date.now() < holdStopUntil && background && (turning.get("main") || atWork.size > 0 || shells.size > 0)
 }
 
-// stopHeld stops what runs once the engine ended the run: each sub-agent the run
-// reported (holdListed), at any depth, by `:cancel` naming its agent, its own
-// background with it, and each shell by its process group. A stopped sub-agent's task ends `failed`
-// ("Aborted by the user") and Kimi opens a turn to tell the main agent (measured
-// on 2.7.2), which runs whole: a turn Kimi opens is never cut.
+// stopHeld stops what runs once the engine ended the run: each sub-agent the
+// run reported (holdListed), at any depth, by `:cancel` naming its agent, its
+// own background with it, and each shell by its process group. A stopped
+// sub-agent's task ends `failed` ("Aborted by the user") and Kimi opens a turn
+// to tell the main agent (measured on 2.7.2), which runs whole: a turn Kimi
+// opens is never cut. A note of the engine's still queued is withdrawn first
+// (holdWithdraw).
 async function stopHeld() {
   holdStopUntil = Date.now() + holdEndBoundMs
+  await holdWithdraw()
   for (const task of [...atWork.values()]) {
     if (!holdListed(task) || typeof task.agent !== "string" || task.agent === "") continue
     const stopped = await call("POST", `/api/v1/sessions/${sid}:cancel`, { agent_id: task.agent, include_background: true })
     if (!stopped.ok) process.stderr.write(`crewlet: Kimi did not stop the sub-agent ${task.agent} the engine ended: ${stopped.why}\n`)
   }
   for (const [id, shell] of [...shells]) killShell(id, shell)
+}
+
+// holdWithdraw withdraws each note of the engine's KAP still lists queued, by
+// `prompts/{id}:abort`, which 2.7.2 takes for a queued prompt (its bundle drops
+// it from the queue), so a note never runs after the engine's end. One already
+// running is left whole. A RACE REMAINS: KAP aborts an active prompt's turn, so
+// a note whose turn opens between the listing and the abort is cut; read just
+// before, the gap is one call wide.
+async function holdWithdraw() {
+  const prompts = await call("GET", `/api/v1/sessions/${sid}/prompts`)
+  for (const queued of prompts.ok ? (prompts.data?.queued ?? []) : []) {
+    const id = queued?.prompt_id
+    if (!holdGiven.has(id)) continue
+    const withdrawn = await call("POST", `/api/v1/sessions/${sid}/prompts/${encodeURIComponent(id)}:abort`, {})
+    if (!withdrawn.ok) process.stderr.write(`crewlet: Kimi did not withdraw the engine's note ${id} still queued at the run's end: ${withdrawn.why}\n`)
+  }
 }
 
 // settled is whether the session holds no active or queued prompt.

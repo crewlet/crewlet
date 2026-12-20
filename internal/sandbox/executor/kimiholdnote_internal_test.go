@@ -137,3 +137,35 @@ func TestAHeldKimiRunStopsEverySubAgentItReported(t *testing.T) {
 		t.Errorf("cancels %q, want %q", probe.cancels, want)
 	}
 }
+
+// THE ENGINE'S NOTE STILL QUEUED AS IT ENDS THE RUN IS WITHDRAWN: told to end
+// while its note waits behind a turn, the run aborts the note's prompt, so it
+// never runs after the end, and never opens its turn.
+//
+// Mutation: withdraw nothing, or withdraw a prompt not the engine's: red.
+func TestAKimiHoldNoteStillQueuedAtTheEndIsWithdrawn(t *testing.T) {
+	t.Parallel()
+	shell, _ := kimiShell(t)
+	helper, _ := kimiHoldHelper(t, `{"do":"say","say":"HOLDNOTE 1: what becomes of it?","said":1}`,
+		`given {"do":"end","why":"chosen"}`)
+	probe := &kimiProbe{t: t, idle: make(chan struct{}, 64), grows: []map[string]string{kimiHeldRecords(shell.Process.Pid)},
+		hold:       map[string]any{"url": "https://engine.example.com/mcp/t/hold", "helper": helper, "tries": t.TempDir() + "/tries"},
+		queueHolds: 1 << 20}
+	probe.onCancel = func(string) { probe.grow(kimiStoppedRecords()) }
+	probe.idle <- struct{}{}
+	cmd, stdout := kimiDriverRun(t, probe, "")
+	if code := kimiDriverEnds(t, cmd); code != 0 {
+		t.Fatalf("the driver exited %d, want 0:\n%s\n%s", code, stdout, probe.stderr.String())
+	}
+	probe.mu.Lock()
+	defer probe.mu.Unlock()
+	if len(probe.holds) != 1 {
+		t.Fatalf("holds %q, want the one note posted", probe.holds)
+	}
+	note, _, _ := strings.Cut(probe.holds[0], " ")
+	aborted := slices.Index(probe.calls, "abort "+note)
+	if aborted < 0 || slices.ContainsFunc(probe.calls, func(c string) bool { return strings.HasPrefix(c, "open ") }) ||
+		slices.Index(probe.calls, "cancel") < aborted {
+		t.Errorf("calls:\n%s\nwant the note withdrawn before the stop, its turn never opened", strings.Join(probe.calls, "\n"))
+	}
+}

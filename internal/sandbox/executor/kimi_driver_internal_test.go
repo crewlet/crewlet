@@ -328,6 +328,15 @@ func (p *kimiProbe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			p.grow(kimiNoteTurn(opens))
 		}
 		ok(map[string]any{"active": active, "queued": queued})
+	case strings.HasPrefix(path, "/api/v1/sessions/session_probe/prompts/") && strings.HasSuffix(path, ":abort"):
+		id := strings.TrimSuffix(strings.TrimPrefix(path, "/api/v1/sessions/session_probe/prompts/"), ":abort")
+		p.record("abort " + id)
+		p.mu.Lock()
+		if p.queued == id {
+			p.queued = ""
+		}
+		p.mu.Unlock()
+		ok(map[string]any{"aborted": true})
 	case path == "/api/v1/sessions/session_probe/steer":
 		var steer struct {
 			ID      string `json:"prompt_id"`
