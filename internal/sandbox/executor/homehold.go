@@ -169,18 +169,28 @@ func setAsideScript(held, live string) string {
 // directory (the box writes no file through a link from outside it), making
 // the directories it lacks; otherwise as a file. Above live, the nearest path
 // that stands is judged against the home resolved, so a home whose own path
-// passes a link reads as no link of the home's.
+// passes a link reads as no link of the home's. A link at live leading to no
+// file, and anything but a file at live under a linked directory, is refused
+// as the box refuses it: the write would make a file where none of the home's
+// stood, which no put-back takes away.
 func writeHome(ctx context.Context, box sandbox.Sandbox, paths Paths, live string, body []byte) error {
 	q := shellword.Quote
 	dir := q(path.Dir(live))
-	res, err := box.Exec(ctx, "if [ -L "+q(live)+" ]; then echo link; else wh="+q(paths.Home)+" wd="+dir+
+	res, err := box.Exec(ctx, "if [ -L "+q(live)+" ]; then if [ -f "+q(live)+" ]; then echo link; else echo astray; fi; "+
+		"else wh="+q(paths.Home)+" wd="+dir+
 		`; while [ "$wd" != "$wh" ] && [ ! -e "$wd" ] && [ ! -L "$wd" ]; do wd=$(dirname -- "$wd"); done; `+
 		`whr=$(cd -P -- "$wh" && pwd -P) && wdr=$(cd -P -- "$wd" 2> /dev/null && pwd -P) && `+
-		`[ "$wdr" != "$whr${wd#"$wh"}" ] && echo link || :; fi`, sandbox.ExecOptions{})
+		`[ "$wdr" != "$whr${wd#"$wh"}" ] && { if [ -e `+q(live)+` ] && [ ! -f `+q(live)+` ]; then echo astray; `+
+		`else echo link; fi; } || :; fi`, sandbox.ExecOptions{})
 	if err != nil {
 		return fmt.Errorf("executor: looking at %s: %w", live, err)
 	}
-	if strings.TrimSpace(res.Stdout) != "link" {
+	switch strings.TrimSpace(res.Stdout) {
+	case "astray":
+		return fmt.Errorf("executor: %s is kept through a link that leads to no file: make the file it names, "+
+			"or remove the link, and launch again", live)
+	case "link":
+	default:
 		return box.WriteFile(ctx, live, body)
 	}
 	staged := paths.HomeStaged()

@@ -109,6 +109,69 @@ func TestWriteHomeJudgesALinkAsTheHomeKeepsIt(t *testing.T) {
 	}
 }
 
+// WRITEHOME MAKES NO FILE WHERE NONE OF THE HOME'S STOOD: Kimi Code's
+// mcp.json kept as a link leading nowhere or to a directory, or a directory
+// at it under a linked ~/.kimi-code, is refused with words, the link and what
+// it leads to left as they were. Written, the file would outlive the run: a
+// put-back finding nothing held removes the link and leaves the run's servers
+// and dead bridge token where it pointed.
+//
+// Mutation: answer every link at the file "link", or skip the look at what
+// stands under a linked directory, and a row goes red.
+func TestWriteHomeMakesNoFileWhereNoneOfTheHomesStood(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		plant  func(t *testing.T, root, live string)
+		target string
+	}{
+		{"a link leading nowhere", func(t *testing.T, root, live string) {
+			leftDir(t, root+"/dots")
+			linkTo(t, root+"/dots/mcp.json", live)
+		}, "/dots/mcp.json"},
+		{"a link to a directory", func(t *testing.T, root, live string) {
+			leftDir(t, root+"/dots/mcp.json")
+			linkTo(t, root+"/dots/mcp.json", live)
+		}, "/dots/mcp.json"},
+		{"a directory under a linked directory", func(t *testing.T, root, live string) {
+			leftDir(t, root+"/dots/kimi/mcp.json")
+			linkTo(t, root+"/dots/kimi", filepath.Dir(live))
+		}, "/dots/kimi/mcp.json"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			for _, sh := range boxShellsHere(t) {
+				t.Run(sh.name, func(t *testing.T) {
+					t.Parallel()
+					root := t.TempDir()
+					p := Paths{Home: root + "/home"}
+					live := p.KimiMCPConfig()
+					tc.plant(t, root, live)
+					box := sandbox.NewFakeSandbox("box-1")
+					box.ExecFunc = func(ctx context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
+						out, err := shellRun(ctx, sh.argv, root, cmd)
+						return sandbox.ExecResult{Stdout: out}, err
+					}
+					err := writeHome(t.Context(), box, p, live, []byte(`{"mcpServers":{"crewlet":{}}}`))
+					if err == nil || !strings.Contains(err.Error(), "leads to no file") {
+						t.Errorf("writeHome answered %v, want the link refused as leading to no file", err)
+					}
+					link := live
+					if tc.name == "a directory under a linked directory" {
+						link = filepath.Dir(live)
+					}
+					if fi, err := os.Lstat(link); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+						t.Errorf("the home's link at %s is gone (%v)", link, err)
+					}
+					if fi, err := os.Lstat(root + tc.target); err == nil && fi.Mode().IsRegular() {
+						t.Errorf("writeHome made a file at %s, where the link leads", tc.target)
+					}
+				})
+			}
+		})
+	}
+}
+
 // A PUT-BACK WRITES THROUGH A HOME FILE KEPT AS A LINK: Kimi Code's and Grok
 // Build's put-backs at a run's end write the home's own copy into the file a
 // dotfiles checkout links, never a plain file in the link's place.
