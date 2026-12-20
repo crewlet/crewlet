@@ -285,7 +285,7 @@ func copilotDecodeMatcher(raw json.RawMessage) (copilotMatcher, string, json.Raw
 		return m, "", raw
 	}
 	for key, value := range fields {
-		null := string(bytes.TrimSpace(value)) == "null"
+		null := copilotNull(value)
 		var bad bool
 		switch key {
 		case "serverName":
@@ -309,26 +309,40 @@ func copilotDecodeMatcher(raw json.RawMessage) (copilotMatcher, string, json.Raw
 var copilotListRule = "Copilot holds allowedMcpServers and deniedMcpServers each to a list of objects holding " +
 	"exactly one of " + words.Or(copilotMatcherKeys) + ", the first two a string and the last a list of strings"
 
-// copilotManaged is the part of a managed policy the guard reads, its server
-// lists as [copilotPolicyShape] read them: Allowed nil where it is not set.
+// copilotPermissionsRule is what Copilot holds a policy's permissions to
+// (measured on 1.0.129).
+const copilotPermissionsRule = "Copilot holds permissions to an object, its deny to a list of strings and its " +
+	"disableBypassPermissionsMode to a boolean or a string"
+
+// copilotNull reports whether raw, a value off a policy, is JSON's null.
+func copilotNull(raw json.RawMessage) bool { return string(bytes.TrimSpace(raw)) == "null" }
+
+// copilotOn reports whether raw, a policy's switch, is on: set to anything
+// but false, of any type, null included ([copilotPolicyVerdict]).
+func copilotOn(raw json.RawMessage) bool {
+	return len(raw) > 0 && string(bytes.TrimSpace(raw)) != "false"
+}
+
+// copilotManaged is the part of a managed policy the guard reads, as
+// [copilotPolicyShape] read it: Allowed nil where it is not set, ManagedOnly,
+// Strict and Bypass as written, nil where not.
 type copilotManaged struct {
-	Allowed     *[]copilotEntry `json:"-"`
-	Denied      []copilotEntry  `json:"-"`
-	ManagedOnly json.RawMessage `json:"allowManagedMcpServersOnly"`
-	Strict      json.RawMessage `json:"strictPluginOnlyCustomization"`
-	Permissions struct {
-		Deny   []json.RawMessage `json:"deny"`
-		Bypass json.RawMessage   `json:"disableBypassPermissionsMode"`
-	} `json:"permissions"`
+	Allowed     *[]copilotEntry
+	Denied      []copilotEntry
+	ManagedOnly json.RawMessage
+	Strict      json.RawMessage
+	Deny        []string
+	Bypass      json.RawMessage
 }
 
 // copilotPolicyShape is the policy file's content as the guard reads it
 // from its answer (its kind, owner and content), nil where there is no file,
 // or the reason Copilot rejects it whole and does not start: the file is a
 // symbolic link, not a regular file, not root's, not a JSON object (comments
-// and trailing commas included), names an unknown rule family, or sets a
-// server list that is no list of its matchers ([copilotMatcherKeys]); all
-// measured on 1.0.129. Asked of every run, which Copilot fails to start alike.
+// and trailing commas included), names an unknown rule family, sets a server
+// list that is no list of its matchers ([copilotMatcherKeys]), null included,
+// or permissions of another shape ([copilotPermissionsRule]); all measured on
+// 1.0.129. Asked of every run, which Copilot fails to start alike.
 func copilotPolicyShape(answer string, policy copilotPolicy) (*copilotManaged, string) {
 	file := policy.path()
 	closed := "so Copilot does not start"
@@ -348,37 +362,61 @@ func copilotPolicyShape(answer string, policy copilotPolicy) (*copilotManaged, s
 	if err := json.Unmarshal([]byte(content), &object); err != nil || object == nil {
 		return nil, fmt.Sprintf("%s does not hold a JSON object (%v), which Copilot rejects, %s", file, err, closed)
 	}
-	var m copilotManaged
-	// THE OTHER KEYS' TYPES ARE NOT JUDGED (unmeasured): one of another type
-	// reads as unset, and the lists are read strictly below.
-	_ = json.Unmarshal([]byte(content), &m)
-	for _, raw := range m.Permissions.Deny {
-		var rule string
-		if json.Unmarshal(raw, &rule) != nil {
-			continue
+	refuse := func(place string, shown json.RawMessage, rule string) (*copilotManaged, string) {
+		return nil, fmt.Sprintf("%s sets %s to %s, and %s, so it rejects the whole policy, %s", file, place,
+			codexShown(shown), rule, closed)
+	}
+	// A TOP-LEVEL disableBypassPermissionsMode AND allowManagedHooksOnly ARE
+	// IGNORED, of any type, and so are not read (measured on 1.0.129). Null
+	// for permissions or either key of it is not measured and reads as unset.
+	m := copilotManaged{ManagedOnly: object["allowManagedMcpServersOnly"],
+		Strict: object["strictPluginOnlyCustomization"]}
+	if raw, ok := object["permissions"]; ok && !copilotNull(raw) {
+		var perms map[string]json.RawMessage
+		if json.Unmarshal(raw, &perms) != nil {
+			return refuse("permissions", raw, copilotPermissionsRule)
 		}
-		family, _, _ := strings.Cut(rule, "(")
-		if !slices.ContainsFunc(copilotRuleFamilies, func(f string) bool { return strings.EqualFold(f, family) }) {
-			return nil, fmt.Sprintf("%s lists %q in permissions.deny, a rule family Copilot does not know, so it "+
-				"rejects the whole policy, %s", file, rule, closed)
+		if deny, ok := perms["deny"]; ok && !copilotNull(deny) {
+			var rules []json.RawMessage
+			if json.Unmarshal(deny, &rules) != nil {
+				return refuse("permissions.deny", deny, copilotPermissionsRule)
+			}
+			for i, entry := range rules {
+				var rule string
+				if copilotNull(entry) || json.Unmarshal(entry, &rule) != nil {
+					return refuse(fmt.Sprintf("permissions.deny.%d", i), entry, copilotPermissionsRule)
+				}
+				family, _, _ := strings.Cut(rule, "(")
+				if !slices.ContainsFunc(copilotRuleFamilies, func(f string) bool { return strings.EqualFold(f, family) }) {
+					return nil, fmt.Sprintf("%s lists %q in permissions.deny, a rule family Copilot does not know, so "+
+						"it rejects the whole policy, %s", file, rule, closed)
+				}
+				m.Deny = append(m.Deny, rule)
+			}
+		}
+		if bypass, ok := perms["disableBypassPermissionsMode"]; ok && !copilotNull(bypass) {
+			var on bool
+			var named string
+			if json.Unmarshal(bypass, &on) != nil && json.Unmarshal(bypass, &named) != nil {
+				return refuse("permissions.disableBypassPermissionsMode", bypass, copilotPermissionsRule)
+			}
+			m.Bypass = bypass
 		}
 	}
 	for _, key := range []string{"deniedMcpServers", "allowedMcpServers"} {
 		listed, ok := object[key]
-		if !ok || string(bytes.TrimSpace(listed)) == "null" {
-			continue // NULL READS AS UNSET (unmeasured).
+		if !ok {
+			continue
 		}
 		var raws []json.RawMessage
-		if err := json.Unmarshal(listed, &raws); err != nil {
-			return nil, fmt.Sprintf("%s sets %s to %s, and %s, so it rejects the whole policy, %s", file, key,
-				codexShown(listed), copilotListRule, closed)
+		if err := json.Unmarshal(listed, &raws); err != nil || raws == nil {
+			return refuse(key, listed, copilotListRule)
 		}
 		entries := make([]copilotEntry, 0, len(raws))
 		for i, raw := range raws {
 			matcher, below, bad := copilotDecodeMatcher(raw)
 			if bad != nil {
-				return nil, fmt.Sprintf("%s sets %s.%d%s to %s, and %s, so it rejects the whole policy, %s", file, key,
-					i, below, codexShown(bad), copilotListRule, closed)
+				return refuse(fmt.Sprintf("%s.%d%s", key, i, below), bad, copilotListRule)
 			}
 			entries = append(entries, copilotEntry{copilotMatcher: matcher, raw: raw})
 		}
@@ -394,65 +432,47 @@ func copilotPolicyShape(answer string, policy copilotPolicy) (*copilotManaged, s
 // copilotPolicyVerdict is each reason a policy Copilot starts under
 // ([copilotPolicyShape]), m read from file, gives to refuse the run: a deny
 // entry matching a server, an allow list leaving it out,
-// `allowManagedMcpServersOnly`, any `Mcp(...)` deny rule (every call is then
-// refused for want of an approval), `strictPluginOnlyCustomization` and
-// `disableBypassPermissionsMode` (any value but false; no extension loads
-// either) switch the server or the extension off. All measured on 1.0.129.
+// `allowManagedMcpServersOnly` (any value but false, null included), any
+// `Mcp(...)` deny rule (every call is then refused for want of an approval),
+// `strictPluginOnlyCustomization` (any value but false, a string and a list
+// of any items included, locking both) and `disableBypassPermissionsMode`
+// (true or a string; no extension loads either) switch the server or the
+// extension off. All measured on 1.0.129 but a null strict lock, which is
+// read as allowManagedMcpServersOnly's null is.
 func copilotPolicyVerdict(file string, m copilotManaged, req sandbox.RunRequest, servers []string,
 	notes bool) []string {
 	var said []string
-	if bypass := bytes.TrimSpace(m.Permissions.Bypass); len(bypass) > 0 && !slices.Contains([]string{"false", "null"},
-		string(bypass)) {
+	if copilotOn(m.Bypass) {
 		said = append(said, fmt.Sprintf("%s sets permissions.disableBypassPermissionsMode to %s, which turns --yolo "+
-			"off, so every call of the run's tools is refused and its notes extension does not load", file, bypass))
+			"off, so every call of the run's tools is refused and its notes extension does not load", file,
+			bytes.TrimSpace(m.Bypass)))
 	}
-	locks := copilotLocks(m.Strict)
-	if notes && locks["extensions"] {
+	strict := copilotOn(m.Strict)
+	if notes && strict {
 		said = append(said, fmt.Sprintf("%s sets strictPluginOnlyCustomization to %s, which locks extensions to "+
 			"plugins and the policy, the run's notes extension among them", file, codexShown(m.Strict)))
 	}
 	if len(servers) == 0 {
 		return said
 	}
-	for _, raw := range m.Permissions.Deny {
-		var rule string
-		if json.Unmarshal(raw, &rule) != nil {
-			continue
-		}
+	for _, rule := range m.Deny {
 		if family, _, found := strings.Cut(rule, "("); found && strings.EqualFold(family, "Mcp") {
 			said = append(said, fmt.Sprintf("%s lists %q in permissions.deny, under which Copilot refuses every call "+
 				"of an MCP server's tools, the run's own among them", file, rule))
 		}
 	}
-	if locks["mcp"] {
+	if strict {
 		said = append(said, fmt.Sprintf("%s sets strictPluginOnlyCustomization to %s, which locks MCP servers to "+
 			"plugins and the policy, the run's own among them", file, codexShown(m.Strict)))
 	}
-	var only bool
-	if json.Unmarshal(m.ManagedOnly, &only) == nil && only {
-		said = append(said, fmt.Sprintf("%s sets allowManagedMcpServersOnly to true, which admits no server "+
-			"the run adds, its own among them", file))
+	if copilotOn(m.ManagedOnly) {
+		said = append(said, fmt.Sprintf("%s sets allowManagedMcpServersOnly to %s, which admits no server "+
+			"the run adds, its own among them", file, codexShown(m.ManagedOnly)))
 	}
 	for _, name := range servers {
 		said = append(said, copilotServerLists(file, name, req.MCPServers[name], m)...)
 	}
 	return said
-}
-
-// copilotLocks is the surfaces a `strictPluginOnlyCustomization` value locks:
-// every one for true, those it names for a list.
-func copilotLocks(raw json.RawMessage) map[string]bool {
-	var all bool
-	if json.Unmarshal(raw, &all) == nil {
-		return map[string]bool{"mcp": all, "extensions": all}
-	}
-	var named []string
-	_ = json.Unmarshal(raw, &named)
-	locks := map[string]bool{}
-	for _, s := range named {
-		locks[s] = true
-	}
-	return locks
 }
 
 // copilotServerLists is each reason the policy's server lists give to block

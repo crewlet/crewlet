@@ -233,3 +233,62 @@ func TestTheGuardRefusesEveryServerListShapeCopilotRejects(t *testing.T) {
 		}
 	}
 }
+
+// THE GUARD READS A POLICY'S OTHER KEYS AS 1.0.129 DOES, each of policy5's
+// cases as root: a null server list or permissions of another shape stops
+// Copilot, which the guard refuses naming the place Copilot's schema error
+// names; a strict lock of any value but false locks MCP servers and
+// extensions alike; allowManagedMcpServersOnly set to anything but false,
+// null included, admits no server the run adds; a top-level
+// disableBypassPermissionsMode and allowManagedHooksOnly are ignored.
+//
+// Mutations, each red: read a null list as unset, a strict lock as a boolean
+// only, a null allowManagedMcpServersOnly as off, or permissions untyped.
+func TestTheGuardReadsAPolicysOtherKeysAsCopilotDoes(t *testing.T) {
+	const file = "/etc/github-copilot/managed-settings.json"
+	req := sandbox.RunRequest{MCPServers: map[string]sandbox.MCPServer{
+		"crewlet": {Transport: sandbox.TransportHTTP, URL: "http://127.0.0.1:9/mcp"}}}
+	locked := []string{"which locks extensions", "which locks MCP servers"}
+	for _, tc := range []struct {
+		policy  string
+		refused string   // the place Copilot's error names, where it does not start
+		says    []string // else the verdict for a run with its bridge and notes
+	}{
+		{policy: `{}`}, // the control: the case without a policy is the guard's own
+		{policy: `{"deniedMcpServers":null}`, refused: "deniedMcpServers"},
+		{policy: `{"allowedMcpServers":null}`, refused: "allowedMcpServers"},
+		{policy: `{"permissions":"x"}`, refused: "permissions"},
+		{policy: `{"permissions":{"deny":"x"}}`, refused: "permissions.deny"},
+		{policy: `{"permissions":{"deny":[5]}}`, refused: "permissions.deny.0"},
+		{policy: `{"permissions":{"disableBypassPermissionsMode":5}}`, refused: "permissions.disableBypassPermissionsMode"},
+		{policy: `{"disableBypassPermissionsMode":5}`},
+		{policy: `{"strictPluginOnlyCustomization":"yes"}`, says: locked},
+		{policy: `{"strictPluginOnlyCustomization":[5]}`, says: locked},
+		{policy: `{"strictPluginOnlyCustomization":["bogus"]}`, says: locked},
+		{policy: `{"allowManagedMcpServersOnly":"true"}`, says: []string{`allowManagedMcpServersOnly to "true"`}},
+		{policy: `{"allowManagedMcpServersOnly":null}`, says: []string{"allowManagedMcpServersOnly to null"}},
+		{policy: `{"allowManagedHooksOnly":1}`},
+	} {
+		m, refused := copilotPolicyShape("owner 0\n"+tc.policy, copilotPolicy{})
+		if want := file + " sets " + tc.refused + " to "; tc.refused != "" {
+			if !strings.HasPrefix(refused, want) {
+				t.Errorf("%s: the guard says %q, want it to start %q", tc.policy, refused, want)
+			}
+			continue
+		}
+		if refused != "" {
+			t.Errorf("%s: the guard refuses a policy Copilot starts under: %s", tc.policy, refused)
+			continue
+		}
+		said := copilotPolicyVerdict(file, *m, req, []string{"crewlet"}, true)
+		if len(said) != len(tc.says) {
+			t.Errorf("%s: the verdict is %q, want %d reasons %q", tc.policy, said, len(tc.says), tc.says)
+			continue
+		}
+		for i, want := range tc.says {
+			if !strings.Contains(said[i], want) {
+				t.Errorf("%s: reason %d is %q, want it to name %q", tc.policy, i, said[i], want)
+			}
+		}
+	}
+}
