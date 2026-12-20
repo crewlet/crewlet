@@ -151,7 +151,7 @@ func TestAHermesCountTheBoxCouldNotTakeIsNeverNone(t *testing.T) {
 		case c.err != nil && err == nil:
 			t.Errorf("%s: the collection is success %v, exceeded %v, with no error", c.name, res.Success,
 				res.TurnCapExceeded)
-		case c.err == nil && (err != nil || res.Success || !strings.Contains(res.Error, "its requests were not counted")):
+		case c.err == nil && (err != nil || res.Success || !strings.Contains(res.Error, "its steps were not counted")):
 			t.Errorf("%s: the collection is success %v, %q (%v); want it collected, its cap not held", c.name,
 				res.Success, res.Error, err)
 		}
@@ -170,7 +170,7 @@ func TestAStoreCountWithNoPlaceItBeganHoldsNoCap(t *testing.T) {
 		runner, b := reportedRun(t, executor.Hermes{}, requestStreams[executor.HermesName](1))
 		b.Put(paths(b).HermesRunStart(), start)
 		res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{TurnCap: 3}, queue.NewAnswerBudget(nil))
-		if err != nil || res.Success || !strings.Contains(res.Error, "its requests were not counted") {
+		if err != nil || res.Success || !strings.Contains(res.Error, "its steps were not counted") {
 			t.Errorf("%s: success %v, %q (%v); want it collected, its cap not held", name, res.Success, res.Error, err)
 		}
 	}

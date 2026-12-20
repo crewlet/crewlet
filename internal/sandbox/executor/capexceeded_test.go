@@ -234,7 +234,7 @@ func TestARunPastItsTurnCapNeverCollectsAsASuccess(t *testing.T) {
 				}
 			}
 			res := collectCapped(t, h, stream(made), made-1)
-			want := fmt.Sprintf("the turn cap of %d was exceeded: the run made %d model requests", made-1, made)
+			want := fmt.Sprintf("the turn cap of %d was exceeded: the run took %d agent steps", made-1, made)
 			if res.Success || !res.TurnCapExceeded || res.RoundCapped || !strings.HasPrefix(res.Error, want) {
 				t.Fatalf("%d requests past a cap of %d: success %v, exceeded %v, capped %v, error %q; want %q first",
 					made, made-1, res.Success, res.TurnCapExceeded, res.RoundCapped, res.Error, want)
@@ -413,7 +413,7 @@ func TestAMuseRunEndedMidRequestCollectsItsRequests(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Collect: %v", err)
 	}
-	const want = "the turn cap of 3 was exceeded: the run made 4 model requests"
+	const want = "the turn cap of 3 was exceeded: the run took 4 agent steps"
 	if res.Success || !res.TurnCapExceeded || !strings.Contains(res.Error, want) {
 		t.Fatalf("a run ended mid-request with 4 traces under a cap of 3: success %v, exceeded %v, error %q; "+
 			"want %q", res.Success, res.TurnCapExceeded, res.Error, want)

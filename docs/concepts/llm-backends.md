@@ -1209,7 +1209,7 @@ call — the reviewer by `submit_review` — follows
 the same ending with another run, opened by a corrective naming its tool, up to
 twice (see [Turn Engine](turn-engine.md#finishing-correctives)). The executor's run has
 instead the seat's system prompt, which tells it the run ends with that call.
-Its requests are uncapped unless the seat's `role.sandbox.max_turns`, else
+Its agents' steps are uncapped unless the seat's `role.sandbox.max_turns`, else
 `providers.sandbox.default_max_turns`, sets a turn cap, which its harness's own
 stop and the engine's count of its record both hold it to
 ([Each runner's cap](code-sandbox.md#each-runners-cap)).

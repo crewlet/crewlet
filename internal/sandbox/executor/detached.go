@@ -1854,11 +1854,11 @@ func capVerdict(turnCap int, count sandbox.RequestCount, stopped bool) (capJudgm
 		return capJudgment{}, false
 	}
 	if stopped && !count.Exceeds(turnCap) {
-		return capJudgment{sentence: fmt.Sprintf("the run was stopped at its turn cap of %d: it made %d model "+
-			"requests, the last already made as its harness was stopped", turnCap, count.Requests)}, true
+		return capJudgment{sentence: fmt.Sprintf("the run was stopped at its turn cap of %d: it took %d agent "+
+			"steps, the last already begun as its harness was stopped", turnCap, count.Requests)}, true
 	}
-	return capJudgment{exceeded: true, sentence: fmt.Sprintf("the turn cap of %d was exceeded: the run made %d "+
-		"model requests", turnCap, count.Requests)}, true
+	return capJudgment{exceeded: true, sentence: fmt.Sprintf("the turn cap of %d was exceeded: the run took %d "+
+		"agent steps", turnCap, count.Requests)}, true
 }
 
 // bridgeUnconnected is a run's failure where its harness ended it without ever

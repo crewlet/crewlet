@@ -232,7 +232,7 @@ func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 			if !slices.Contains(res.Withheld, withheld) {
 				t.Errorf("withheld %v, want the record named", res.Withheld)
 			}
-			if res.Success || !strings.Contains(res.Error, "its requests were not counted") {
+			if res.Success || !strings.Contains(res.Error, "its steps were not counted") {
 				t.Errorf("success %v (%q); want its cap not held", res.Success, res.Error)
 			}
 		}
@@ -330,7 +330,7 @@ func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 			}
 			if c.harness.Name() != executor.GrokName {
 				short(t, res)
-			} else if res.Success || !strings.Contains(res.Error, "its requests were not counted") || !res.SpendGap.Gapped() {
+			} else if res.Success || !strings.Contains(res.Error, "its steps were not counted") || !res.SpendGap.Gapped() {
 				// Its logs unmeasured, it is read off its stream alone.
 				t.Errorf("success %v (%q), marked %q; want its cap not held and its spend marked", res.Success, res.Error, res.SpendGap)
 			}

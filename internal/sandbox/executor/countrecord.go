@@ -537,8 +537,8 @@ func uncountedCap(turnCap int, reason sandbox.WithheldReason) string {
 	case sandbox.WithheldUnreached:
 		what = "was not read before its script ended"
 	}
-	return fmt.Sprintf("this run had a turn cap of %d model requests, and its record of them %s, so its "+
-		"requests were not counted", turnCap, what)
+	return fmt.Sprintf("this run had a turn cap of %d agent steps, and its record of them %s, so its "+
+		"steps were not counted", turnCap, what)
 }
 
 // chargedSpend is the run's spend: its record's where the record states one
