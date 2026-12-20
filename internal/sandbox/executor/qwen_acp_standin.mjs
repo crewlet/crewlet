@@ -91,8 +91,11 @@
 //                     hook's name in place of the one recorded;
 //                     usageSlowMs, how long context_usage takes to answer;
 //                     noDrain, a brief's turn that asks for no notes;
+//                     noRequest, a prompt's text answered with no request,
+//                     its fold first;
 //                     subHook, a sub-agent's UserPromptSubmit hook ending as
-//                     a prompt after the brief's goes in, before its fold;
+//                     a prompt after the brief's goes in, before its fold,
+//                     and promptHook, the prompt's own letting it by;
 //                     heldDrain, the first prompt's turn after the brief's
 //                     draining a note a hook keeps, which ends that turn;
 //                     heldStop, how a prompt's turn after the brief's ends
@@ -443,7 +446,13 @@ async function held(id, text) {
   recordPrompt(text)
   const fold = background?.fold
   if (background?.subHook) hookRan("subagent-1")
+  if (background?.promptHook) hookRan(null)
   if (fold && !fold.after) await fire(fold)
+  if (background?.noRequest === text) {
+    send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } })
+    beat()
+    return
+  }
   request(`${session}########${n}`, "started")
   if (background?.heldDrain && !heldDrained) {
     heldDrained = true

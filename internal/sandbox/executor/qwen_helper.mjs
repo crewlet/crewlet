@@ -721,6 +721,7 @@ class Host {
     const m = await this.call("session/prompt", { sessionId: session, prompt: [{ type: "text", text }] }, true)
     mine.taken = false
     this.hookOver()
+    this.unrequested(mine)
     const reason = m?.result?.stopReason
     if (typeof reason === "string" && this.blocked === null) {
       this.lastTurn = reason
@@ -754,6 +755,7 @@ class Host {
       const m = await this.call("session/prompt", { sessionId: session, prompt: [{ type: "text", text: note }] }, true)
       mine.taken = false
       this.hookOver()
+      this.unrequested(mine)
       // A KEPT NOTE'S TURN IS NO TURN OF THE AGENT'S: the run's end is told by
       // the turn before it.
       if (typeof m?.result?.stopReason === "string") {
@@ -817,6 +819,14 @@ class Host {
       if (this.turns.size === 0 && this.sending === null && ((this.beat.seq > beat && this.quiet()) || Date.now() >= until)) break
       await this.pause(taskPollMs)
     }
+  }
+
+  // unrequested forgets the fires seen as mine's prompt went in where it was
+  // answered with no request started, as a prompt a hook keeps is: nothing
+  // carried a fire's prompt to the model in its turn, so each fire was a turn
+  // of its own that Qwen Code started before answering it (updated).
+  unrequested(mine) {
+    if (!mine.delivered) mine.crossed = []
   }
 
   // crossings names each scheduled fire whose turn began as mine's prompt

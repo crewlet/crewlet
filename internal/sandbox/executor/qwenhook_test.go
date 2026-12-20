@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -289,12 +290,12 @@ func TestAQwenRunWhoseTurnAKeptNoteCutIsNoSuccessUnlessATurnCarriedOn(t *testing
 
 // A KEPT QWEN NOTE CROSSES NO FIRE, AND A FIRE NEVER HIDES ITS BLOCK: a
 // prompt a hook keeps starts no request, and Qwen Code starts a fire queued
-// behind it before answering it, a turn of its own, so the note's crossing
-// window closes as its hook ends; and a fire's prompt between that end and
-// Qwen Code's notice of the block leaves the block read.
+// behind it before answering it, a turn of its own, so the note crosses no
+// fire (TestAQwenPromptAnsweredWithNoRequestCrossesNoFire); and a fire's
+// prompt between the hook's end and Qwen Code's notice of the block leaves
+// the block read.
 //
-// Mutations: keep the window open past the hook's end, or forget the hook's
-// end at any update of a turn's: red.
+// Mutation: forget the hook's end at any update of a turn's: red.
 func TestAKeptQwenNoteCrossesNoFireAndAFireNeverHidesItsBlock(t *testing.T) {
 	t.Parallel()
 	const text = "## A note from eve, sent while this turn was running\nuse staging"
@@ -414,5 +415,36 @@ func TestAQwenHooksEndIsOverAtTheMainAgentsNextRequest(t *testing.T) {
 		`{"do":"say","say":"HOLD-NOTE-1","said":1}`, `@1 {"do":"end","why":"the engine ended it"}`)
 	if folded := (executor.QwenCode{}).Parse(stream).Folded; code != 0 || len(folded) != 1 {
 		t.Errorf("exit %d: the run names %q folded, want the fire a sub-agent's hook came before", code, folded)
+	}
+}
+
+// A QWEN PROMPT ANSWERED WITH NO REQUEST CROSSES NO FIRE, NOR ONE PAST ITS
+// HOOK: nothing carried a fire's prompt to the model in a turn no request
+// answered, as with a prompt a hook keeps, so a fire seen as it went in was a
+// turn of its own; and a fire after the prompt's hook let it by is one too.
+// None is named folded.
+//
+// Mutations: keep the crossing of a prompt no request answered, or keep the
+// window open past the prompt's hook: red.
+func TestAQwenPromptAnsweredWithNoRequestCrossesNoFire(t *testing.T) {
+	t.Parallel()
+	for name, knob := range map[string]map[string]any{
+		"no request":         {"noRequest": "HOLD-NOTE-1"},
+		"a fire past a hook": {"promptHook": true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			background := map[string]any{"launched": []string{"c1"}, "updates": qwenNever(t, "CRONMARK never"),
+				"fold": map[string]any{"prompt": "CRONMARK never", "atMs": 0},
+				"asks": []map[string]any{{"tasks": []any{qwenTask("agent", "c1", "running")}}}}
+			maps.Copy(background, knob)
+			stream, code, _, _, _ := qwenHeldRun(t, background, 60_000,
+				`{"do":"say","say":"HOLD-NOTE-1","said":1}`, `@1 {"do":"end","why":"the engine ended it"}`)
+			if res := (executor.QwenCode{}).Parse(stream); code != 0 || len(res.Folded) != 0 || len(res.Dropped) != 0 ||
+				res.DroppedUnnamed {
+				t.Errorf("exit %d: the run names %q folded and %q dropped (others %v); want none", code, res.Folded,
+					res.Dropped, res.DroppedUnnamed)
+			}
+		})
 	}
 }
