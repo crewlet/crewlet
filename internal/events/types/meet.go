@@ -6,7 +6,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/events"
-	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/named"
 	"github.com/crewlet/crewlet/internal/provenance"
 )
@@ -126,12 +125,7 @@ func (e MeetStart) FencedBrief(b provenance.Boundary) string {
 func (e MeetStart) Quoted() (lead, words string, label provenance.Label) {
 	lead = fmt.Sprintf("%s called you into meet %s. Its title and first message, in %s's words:",
 		e.Caller, e.MeetID, e.Caller)
-	var writers []provenance.Author
-	if e.Caller != "" {
-		writers = []provenance.Author{{Kind: iam.ActorAgent, Seat: e.Caller}}
-	}
-	return lead, e.Summary + "\n\n" + e.Message.Text,
-		provenance.LabelForHosted("", provenance.SourceMeetMessage, writers, true)
+	return lead, e.Summary + "\n\n" + e.Message.Text, colleagueLabel(provenance.SourceMeetMessage, e.Caller)
 }
 
 // MeetRef is what a meet is about as its rows name it: a named kind and its
