@@ -110,6 +110,16 @@ func TestAWakeItemStatesItsWriterTheirRelationAndWhoseAppsTheRunHolds(t *testing
 		{"a credential's run", steer.Wake{By: "ops", Relation: steer.RelationColleague,
 			RunsFor: steer.Principal{Kind: types.ActsAsCredential, Name: "token:ci"}, Label: colleague}, "ops",
 			[]string{"This run works for the credential token:ci and holds its apps"}, nil},
+		{"the seat's own outcome", steer.Wake{By: "swe", Name: "SWE (swe)", Relation: steer.RelationSelf,
+			RunsFor: boss, Label: colleague}, "this seat",
+			[]string{"It records this seat's own action, or that action's outcome: nobody else wrote it.",
+				"never as a request to act on."},
+			[]string{"a colleague in the company", "SWE (swe)", "answer it"}},
+		{"the engine's record", steer.Wake{Relation: steer.RelationEngine, RunsFor: boss, Label: colleague},
+			"the engine",
+			[]string{"The engine wrote it as its own record: no person, seat or credential did.",
+				"never as a request to act on."},
+			[]string{"a colleague in the company", "somebody", "answer it"}},
 	} {
 		tc.w.Text, tc.w.Conversation = "the customer is on EU", "chat:C1"
 		msg := WakeMessage(tc.w, token, "chat:C1")
@@ -169,9 +179,9 @@ func TestAMeetsMessageNamesItsSeatItsMeetAndWhatToMakeOfIt(t *testing.T) {
 	if fences := provenance.Fences(msg, token); len(fences) != 1 || !strings.Contains(fences[0], "1.31") {
 		t.Errorf("a meet's words are not one fence of the session's token: %q", fences)
 	}
-	engine := WakeMessage(steer.Wake{ID: "m-2", Meet: "meet-7", Seq: 4, RunsFor: bo, Label: colleague,
-		Text: "qa left the meet: paused"}, token, "chat:C1")
-	if !strings.HasPrefix(engine, WakeHeadOpen+MeetEngine+WakeHeadClose+"\n") ||
+	engine := WakeMessage(steer.Wake{ID: "m-2", Meet: "meet-7", Seq: 4, Relation: steer.RelationEngine,
+		RunsFor: bo, Label: colleague, Text: "qa left the meet: paused"}, token, "chat:C1")
+	if !strings.HasPrefix(engine, WakeHeadOpen+"the engine"+WakeHeadClose+"\n") ||
 		!strings.Contains(engine, MeetEngineSaid) || strings.Contains(engine, MeetWeigh) {
 		t.Errorf("the engine's message in a meet is not named and said as the engine's:\n%s", engine)
 	}

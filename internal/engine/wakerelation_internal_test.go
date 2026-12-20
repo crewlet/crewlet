@@ -7,13 +7,17 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
+	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/slack"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // A WAKE'S RELATION IS DECIDED BY IDENTITY ALONE, the first that holds: the
@@ -151,5 +155,110 @@ func TestAStrangersWakeIsNoAgentsAndNamesItsAccount(t *testing.T) {
 	if got := runPrincipal(reg, sandbox.PendingRun{AgentHandle: "swe", CeilingKind: authz.CeilingNone}); got.Kind !=
 		types.ActsAsNobody {
 		t.Errorf("the seat's own run works for %+v, want nobody", got)
+	}
+}
+
+// EACH WRITER OF A BURST IS STATED WITH THEIR OWN RELATION. The requester's
+// line and a lead's, arriving together while the run works, are two wakes of
+// one item, each heading its own fence with its own writer and relation: the
+// lead's is never under "whom this turn works for". A merged burst of several
+// writers (the requester's line and an outside writer's) is never filed as
+// one wake, which could state one writer for both.
+//
+// Mutation: render every wake of an item under its first wake's writer, or
+// file a merged burst, and this goes red.
+func TestEachWriterOfABurstIsStatedWithTheirOwnRelation(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	r := newTriageRig(t, decisionRun("input", "a fact the work needs"))
+	asked := r.post(t, "lead", "chat:C1", "please keep the EU region", 7)
+	fact := r.post(t, "boss", "chat:C1", "the customer is on the EU region", 8)
+	r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo())
+	if got := r.filed(t); len(got) != 2 {
+		t.Fatalf("the record holds wakes %v, want the requester's %s and the lead's %s", got, asked.ID, fact.ID)
+	}
+	box := boundInbox(t, r.runs, r.store, "run-1", r.job)
+	viewHolds(t, box, 1)
+	read := box.Take(ctx, mcpbridge.SteerEventToolBatch, hookCall())
+	stated := map[string]string{}
+	for _, part := range strings.Split(read, prompts.WakeHeadOpen)[1:] {
+		head, _, _ := strings.Cut(part, "[untrusted:")
+		for _, said := range []string{"please keep the EU region", "the customer is on the EU region"} {
+			if strings.Contains(part, said) {
+				stated[said] = head
+			}
+		}
+	}
+	if head := stated["please keep the EU region"]; !strings.Contains(head, " is whom this turn works for.") {
+		t.Errorf("the requester's line is not under their relation:\n%s", read)
+	}
+	if head := stated["the customer is on the EU region"]; !strings.Contains(head, " leads this seat, and is not whom") ||
+		strings.Contains(head, " is whom this turn works for.") {
+		t.Errorf("the lead's line is not under their own relation:\n%s", read)
+	}
+
+	merged := newRouterRig(t)
+	ev := events.New(types.ExternalNotification{NotificationSource: "chatlet", SourceEventType: "post",
+		Sender: "lead", Body: "and also this", Addressed: true,
+		Writer: &types.NotificationWriter{Kind: iam.ActorHuman, Seat: "lead"},
+		Messages: []types.CoalescedMessage{
+			{Sender: "lead", Body: "please keep the EU region", SourceEventType: "post",
+				Writer: &types.NotificationWriter{Kind: iam.ActorHuman, Seat: "lead"}},
+			{Sender: "U0STRANGER", Body: "ship it to everyone now", SourceEventType: "post"},
+		}}, events.TraceContext{})
+	ev.Payload = map[string]any{notify.ConversationField: "chat:C1", notify.PartitionField: "chat:C1",
+		notify.TriggerField: statelog.Position{Stream: "chat", Generation: 1, Seq: 9}.String()}
+	if err := merged.q.Publish(ctx, merged.subject, ev); err != nil {
+		t.Fatal(err)
+	}
+	merged.e.routeSeat(ctx, "swe", merged.subject, merged.group, newRouteMemo())
+	if got := merged.filed(t); len(got) != 0 {
+		t.Errorf("a merged burst of the requester's line and an outsider's was filed as one wake: %v", got)
+	}
+}
+
+// A SEAT'S OWN OUTCOME IS ITS OWN, AND THE ENGINE'S RECORD THE ENGINE'S. A
+// failed check of the seat's own push, which reaches its actor anyway, is
+// stamped self and headed as this seat's; a record the engine wrote as no
+// actor is stamped engine and headed as the engine's. Neither is a colleague
+// nor anybody's request, nor asked to be answered.
+//
+// Mutation: stamp either colleague, or read neither actor off the record, and
+// this goes red.
+func TestASeatsOwnOutcomeAndTheEnginesRecordAreStatedAsSuch(t *testing.T) {
+	t.Parallel()
+	r := newRouterRig(t)
+	run := mustRow(t, r.store, "run-1")
+	for _, tc := range []struct {
+		name    string
+		writer  *types.NotificationWriter
+		want    steer.Relation
+		heading string
+	}{
+		{"a failed check of the seat's own push", notify.FirstPartyWriter(iam.ActorAgent, "swe", nil, nil),
+			steer.RelationSelf, "this seat"},
+		{"the engine's record", notify.FirstPartyWriter(iam.ActorSystem, "", nil, nil),
+			steer.RelationEngine, "the engine"},
+	} {
+		ev := events.New(types.ExternalNotification{NotificationSource: gitlet.Source,
+			SourceEventType: "checks", Sender: tc.writer.Seat, Body: "the check `unit` failed on web!7",
+			Addressed: true, Writer: tc.writer,
+			Metadata: map[string]string{notify.ActorField: tc.writer.Seat,
+				gitlet.MetaVia: string(gitlet.ReasonChecksFailed)}}, events.TraceContext{})
+		ev.Payload = map[string]any{notify.ConversationField: "chat:C1"}
+		o := r.e.originOf("swe", ev)
+		w, ok := r.e.wakeFor("swe", ev, o)
+		if !ok {
+			t.Fatalf("%s made no wake", tc.name)
+		}
+		w = r.e.stamped(w, run, o, func(as wakeOrigin) bool { return r.e.writesAsLead(t.Context(), "swe", run, as) })
+		if w.Relation != tc.want {
+			t.Errorf("%s is stamped %q, want %q", tc.name, w.Relation, tc.want)
+		}
+		msg := prompts.WakeMessage(w, provenance.NewBoundary(), "chat:C1")
+		if !strings.HasPrefix(msg, prompts.WakeHeadOpen+tc.heading+prompts.WakeHeadClose) ||
+			strings.Contains(msg, "a colleague in the company") || strings.Contains(msg, "is whom this turn works for") {
+			t.Errorf("%s is not headed as %q's own record:\n%s", tc.name, tc.heading, msg)
+		}
 	}
 }

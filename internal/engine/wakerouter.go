@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -112,6 +113,7 @@ func (r routeRule) Valid() bool { return slices.Contains(routeRules, r) }
 // Why a wake stays on the inbox ([routeOf]), as seat_wake_left_queued says it.
 const (
 	stayKind          = "kind"           // not a ledgered type, or one answered on its own channel
+	stayBurst         = "burst"          // several messages merged, where a wake states one writer
 	stayScheduled     = "scheduled"      // a schedule's fire, its own instance
 	stayWorked        = "worked"         // the completion ledger records it worked
 	stayNoRequester   = "no_requester"   // the run works for nobody it could be from
@@ -128,10 +130,13 @@ const (
 // speaker [requesterOf] reads, as the registry resolved them ([speakerOf]).
 type wakeOrigin struct {
 	requester, login string
-	sender           types.CanonicalIdentity
-	workingFor       *types.WorkingFor
-	conversation     string
-	item             *types.WorkItem
+	// self is a record whose actor is the seat itself, and engine one the
+	// engine wrote as no actor ([recordActor]).
+	self, engine bool
+	sender       types.CanonicalIdentity
+	workingFor   *types.WorkingFor
+	conversation string
+	item         *types.WorkItem
 	// room is the chat room it was written in, as its conversation's
 	// identity begins ([roomOf]), "" for a wake that is no chat message.
 	room string
@@ -143,16 +148,41 @@ func (e *Engine) originOf(handle string, ev *events.Event) wakeOrigin {
 	interactions := e.interactionsOf(evs, handle)
 	login, _ := credentialRequesterOf(evs, evs, interactions, handle)
 	item, _ := workItemOfEvent(ev)
-	sender, _ := speakerOf(interactions, handle)
+	sender := speakerOf(interactions, handle)
+	self, engine := recordActor(e.Registry(), handle, ev)
 	return wakeOrigin{
 		requester:    requesterIdentity(e.Company(), requesterOf(evs, interactions, handle)),
 		login:        login,
+		self:         self,
+		engine:       engine,
 		sender:       sender,
 		workingFor:   workingForIn(evs),
 		conversation: notify.ConversationIdentityOf(ev),
 		item:         item,
 		room:         roomOf(ev),
 	}
+}
+
+// recordActor reports, of notification ev woken for seat handle, whether its
+// actor is that seat (a first-party writer's seat, or a vendor actor the
+// registry resolves to it: [notify.SelfAction]), as its own action's outcome
+// is, and whether the engine wrote it as no actor ([iam.ActorSystem]).
+func recordActor(registry *notify.Registry, handle string, ev *events.Event) (self, engine bool) {
+	n, ok := events.DataAs[*types.ExternalNotification](ev)
+	if !ok || n == nil {
+		return false, false
+	}
+	if w := n.Writer; w != nil {
+		switch w.Kind {
+		case iam.ActorSystem:
+			return false, true
+		case iam.ActorAgent, iam.ActorHuman:
+			return strings.TrimSpace(w.Seat) == handle, false
+		}
+		return false, false
+	}
+	return notify.SelfAction(registry, n.NotificationSource, notify.ActorOf(n.Metadata),
+		notify.Party{Handle: handle}), false
 }
 
 // roomOf is the chat room ev was written in, namespaced by its transport as
@@ -178,6 +208,12 @@ func routeOf(run sandbox.PendingRun, ev *events.Event, o wakeOrigin, worked, wro
 	// channel of their own, which a run's turn answers only for its trigger.
 	case !inbox.Ledgered(ev.Type) || slices.Contains(ownChannel, ev.Type):
 		return ruleNone, stayKind
+	// ONE WAKE, ONE WRITER: a wake's header states one writer and their
+	// relation ([Engine.stamped]), so a merged burst of several is never
+	// filed as one. The inbox holds single deliveries (the dispatcher's merge
+	// is its turn's alone); this keeps the header true if one ever is not.
+	case burst(ev):
+		return ruleNone, stayBurst
 	// A FIRE IS AN INSTANCE OF ITS SCHEDULE with its own cap, never a
 	// follow-up of the fire running (the answer match refuses it too).
 	case notify.Scheduled(o.conversation):
@@ -196,6 +232,13 @@ func routeOf(run sandbox.PendingRun, ev *events.Event, o wakeOrigin, worked, wro
 		return ruleWrote, ""
 	}
 	return ruleNone, stayOtherWork
+}
+
+// burst reports whether ev is a merged notification of several messages
+// ([types.ExternalNotification.Messages]).
+func burst(ev *events.Event) bool {
+	n, ok := events.DataAs[*types.ExternalNotification](ev)
+	return ok && n != nil && len(n.Messages) > 0
 }
 
 // wroteAbout reports whether o is about a record in wrote, what a run's calls
@@ -252,6 +295,10 @@ func wakeRelation(run sandbox.PendingRun, o wakeOrigin, label provenance.Label,
 		o.workingFor = nil
 	}
 	switch {
+	case o.self:
+		return steer.RelationSelf
+	case o.engine:
+		return steer.RelationEngine
 	case isRequester(run, o):
 		return steer.RelationRequester
 	case lead(o):
@@ -267,13 +314,15 @@ func wakeRelation(run sandbox.PendingRun, o wakeOrigin, label provenance.Label,
 // login, and its words are fenced `external`, as an [provenance.Author.Outside]
 // writer's or nobody's on a vendor's surface are ([provenance.TrustFor]).
 func (o wakeOrigin) outside(seat string, label provenance.Label) bool {
-	return !somebody(o.as(seat)) && o.login == "" && o.sender.Handle == "" && o.sender.Login == "" &&
-		label.Trust == provenance.TrustExternal
+	return !o.self && !o.engine && !somebody(o.as(seat)) && o.login == "" && o.sender.Handle == "" &&
+		o.sender.Login == "" && label.Trust == provenance.TrustExternal
 }
 
 // stamped is w as filed for run: its writer's relation to the run
 // ([wakeRelation]), whether it was written for the run's requester under
 // another pin ([pinApart]), and whom the run works for ([runPrincipal]).
+// PROVENANCE, NOT ROUTING: whether a wake joins is [routeOf]'s and the
+// triage gate's; this states who wrote it, whichever way that went.
 func (e *Engine) stamped(w steer.Wake, run sandbox.PendingRun, o wakeOrigin,
 	lead func(wakeOrigin) bool) steer.Wake {
 

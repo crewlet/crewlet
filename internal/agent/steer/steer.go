@@ -516,12 +516,20 @@ type Wake struct {
 
 // Relation is a wake's writer's relation to the turn its run works for,
 // decided by the engine from identity alone, never by a model, the first that
-// holds: its [RelationRequester], a [RelationLead] of the seat by the chart,
-// a [RelationColleague] (any other seat, person or credential of the
-// company), or [RelationOutside] the company.
+// holds: the seat itself ([RelationSelf]), the engine ([RelationEngine]), its
+// [RelationRequester], a [RelationLead] of the seat by the chart, a
+// [RelationColleague] (any other seat, person or credential of the company),
+// or [RelationOutside] the company.
 type Relation string
 
 const (
+	// RelationSelf is the seat's own action, or its outcome: a record whose
+	// actor is the seat, as one that reaches its own actor anyway does
+	// (notify.WakesActor, a failed check of its own push).
+	RelationSelf Relation = "self"
+	// RelationEngine is a record the engine wrote as no actor (iam.ActorSystem):
+	// never a person's or a colleague's.
+	RelationEngine Relation = "engine"
 	// RelationRequester writes as whom the turn works for, under the run's
 	// pin.
 	RelationRequester Relation = "requester"
@@ -535,7 +543,8 @@ const (
 )
 
 // Relations is the closed set.
-var Relations = []Relation{RelationRequester, RelationLead, RelationColleague, RelationOutside}
+var Relations = []Relation{RelationSelf, RelationEngine, RelationRequester, RelationLead, RelationColleague,
+	RelationOutside}
 
 // Valid reports whether r is one of [Relations].
 func (r Relation) Valid() bool { return slices.Contains(Relations, r) }
