@@ -228,7 +228,7 @@ class Host {
     this.outputClosed = false
     this.stopping = false
     this.inbox = new Inbox(config, out)
-    this.schedule = new Schedule()
+    this.schedule = new Schedule(config.qwenHome)
     // untold is every subagent the main agent left in the background, by the
     // call that started it, or gave more work, by its task, and whose end it has
     // not been told of; messages is the task each message under way is to. turns
@@ -565,15 +565,21 @@ class Host {
   }
 
   // updated reads one of the session's updates for a held run: a request's
-  // usage counted, as the runner counts it; a cron fire's prompt, which begins
-  // a turn no start_turn asks for and crosses a note of the engine's sent
-  // since; any other of the main agent's puts a note sent in front of it.
+  // usage counted, as the runner counts it; a scheduled fire's prompt (a cron
+  // job's or a loop wakeup's), which begins a turn no start_turn asks for and
+  // crosses a note of the engine's written and not yet in front of the agent,
+  // what was due then read at once; any other of the main agent's puts a note
+  // written in front of it. A FIRE AFTER THE NOTE SHOWED is a turn of its own:
+  // Qwen Code starts the one queued behind a prompt before it answers that
+  // prompt (measured on 0.28.4).
   updated(update, fired) {
     if (update?.sessionUpdate === "agent_message_chunk" && update._meta?.usage) this.requests++
     const mine = this.sending
-    if (update?.sessionUpdate === "user_message_chunk" && update._meta?.source === "cron") {
+    if (update?.sessionUpdate === "user_message_chunk" && scheduledSources.has(update._meta?.source)) {
       this.cronTurn = true
-      if (mine?.written) mine.crossed.push({ job: fired, at: Date.now() })
+      if (mine?.written && !mine.delivered) {
+        mine.crossed.push({ job: fired, ...this.schedule.dueAt(Date.now(), fired === undefined || this.config.load) })
+      }
       return
     }
     if (mine?.written && !update?._meta?.parentToolCallId) this.holdDelivered(mine)
@@ -674,17 +680,17 @@ class Host {
     }
   }
 
-  // crossings names each cron fire whose turn began as mine's prompt went in:
-  // Qwen Code folded the fire's prompt into the note's turn, and cleared the
-  // fires queued behind it (measured on 0.28.4). The job folded is the one
-  // whose prompt the fire's is, where one alone is; those possibly dropped are
-  // the others due then (Schedule.dueAt), and where it cannot tell it says so.
+  // crossings names each scheduled fire whose turn began as mine's prompt
+  // went in: Qwen Code folded the fire's prompt into the note's turn, and
+  // cleared the fires queued behind it (measured on 0.28.4). The job folded
+  // is the one whose prompt the fire's is, where one alone is; those possibly
+  // dropped are the others due then (Schedule.dueAt), and where it cannot
+  // tell it says so.
   crossings(mine) {
-    for (const c of mine.crossed) {
-      const folded = c.job === undefined ? [] : [jobName(c.job)]
-      const { dropped, unsure } = this.schedule.dueAt(c.at, c.job === undefined || this.config.load)
+    for (const { job, dropped, unsure } of mine.crossed) {
+      const folded = job === undefined ? [] : [jobName(job)]
       this.out({ type: "crewlet_qwen_crossed", folded, dropped, unsure })
-      process.stderr.write(`crewlet: a cron fire's turn began as the engine's note ${mine.number} went in, and Qwen Code ` +
+      process.stderr.write(`crewlet: a scheduled fire's turn began as the engine's note ${mine.number} went in, and Qwen Code ` +
         `folded its prompt into the note's turn (${folded[0] ?? "a job the run did not see made"})` +
         (dropped.length > 0 ? `; it may have dropped the fires of ${dropped.join("; ")}` : "") +
         (unsure ? "; other scheduled prompts due then may have been dropped by Qwen Code" : "") + "\n")
@@ -908,28 +914,36 @@ class Host {
 }
 
 // Schedule is the jobs the run scheduled with Qwen Code's own scheduler, read
-// off its cron calls in the session's updates: Qwen Code lists no job to a
-// client (qwen/status/session/tasks holds none), and a `cron_create` call's
-// result names the job it made, `Scheduled <id> (<cron>)` (measured on
-// 0.28.4). A one-time job is gone once it fires, its prompt then the text of a
-// user_message_chunk from `cron`; any job, once `cron_delete` names it.
+// off its calls in the session's updates: Qwen Code lists no job to a client
+// (qwen/status/session/tasks holds none). A `cron_create` call's result names
+// the job it made, `Scheduled <id> (<cron>)`, and a `loop_wakeup` call's the
+// one-time wakeup it set, `Loop wakeup <id> scheduled for <ISO time>`, which
+// replaces the wakeup pending. Each job's prompt is kept trimmed, as Qwen Code
+// keeps it; its fire is a user_message_chunk of that text from `cron` or
+// `loop`. A one-time job is gone once it fires, or once its time passes; any
+// job, once `cron_delete` names it (all measured on 0.28.4,
+// testdata/qwen/0.28.4/schedule.updates.jsonl).
 class Schedule {
-  constructor() {
-    // calls is each cron call's tool and input, by its id, until it ends; jobs
-    // each job made and not gone, by its id, in the order made.
+  constructor(qwenHome) {
+    // calls is each scheduling call's tool and input, by its id, until it
+    // ends; jobs each job made and not gone, by its id, in the order made.
+    // blind is set once the run cannot name every job a fire may be of: a
+    // durable job an earlier run left with the project, which Qwen Code fires
+    // in this one, or a fire of no job the run saw made.
     this.calls = new Map()
     this.jobs = new Map()
+    this.blind = durableJobs(qwenHome)
   }
 
-  // update reads one session/update; the job a cron fire is of where its text
+  // update reads one session/update; the job a fire is of where its text
   // names one alone, else undefined.
   update(u) {
-    if (u?.sessionUpdate === "user_message_chunk" && u._meta?.source === "cron") return this.fired(u.content?.text)
+    if (u?.sessionUpdate === "user_message_chunk" && scheduledSources.has(u._meta?.source)) return this.fired(u.content?.text)
     const id = u?.toolCallId
     if (typeof id !== "string" || (u.sessionUpdate !== "tool_call" && u.sessionUpdate !== "tool_call_update")) return undefined
     const call = this.calls.get(id) ?? {}
     if (typeof u._meta?.toolName === "string") call.tool = u._meta.toolName
-    if (call.tool !== "cron_create" && call.tool !== "cron_delete") return undefined
+    if (!scheduleTools.has(call.tool)) return undefined
     if (u.rawInput && typeof u.rawInput === "object" && Object.keys(u.rawInput).length > 0) call.input = u.rawInput
     this.calls.set(id, call)
     if (u.status !== "completed" && u.status !== "failed") return undefined
@@ -940,18 +954,32 @@ class Schedule {
       this.jobs.delete(String(input.id ?? ""))
       return undefined
     }
-    const made = /^Scheduled (\S+) \(/.exec(typeof u.rawOutput === "string" ? u.rawOutput : "")
-    if (made === null || typeof input.cron !== "string" || typeof input.prompt !== "string") return undefined
-    this.jobs.set(made[1], { id: made[1], cron: input.cron, prompt: input.prompt, recurring: input.recurring !== false,
+    const output = typeof u.rawOutput === "string" ? u.rawOutput : ""
+    if (typeof input.prompt !== "string") return undefined
+    const prompt = input.prompt.trim()
+    if (call.tool === "loop_wakeup") {
+      const set = /^Loop wakeup (\S+) scheduled for (\S+)/.exec(output)
+      const at = set === null ? NaN : Date.parse(set[2])
+      if (Number.isNaN(at)) return undefined
+      for (const job of this.jobs.values()) if (job.wakeup) this.jobs.delete(job.id)
+      this.jobs.set(set[1], { id: set[1], at, prompt, wakeup: true, recurring: false, made: Date.now() })
+      return undefined
+    }
+    const made = /^Scheduled (\S+) \(/.exec(output)
+    if (made === null || typeof input.cron !== "string") return undefined
+    this.jobs.set(made[1], { id: made[1], cron: input.cron, prompt, recurring: input.recurring !== false,
       durable: input.durable === true, made: Date.now() })
     return undefined
   }
 
-  // fired reads a cron fire's prompt: the job it is of where one alone has that
+  // fired reads a fire's prompt: the job it is of where one alone has that
   // prompt, its fire then kept and a one-time job gone.
   fired(text) {
     const of = [...this.jobs.values()].filter((job) => job.prompt === text)
-    if (of.length !== 1) return undefined
+    if (of.length !== 1) {
+      this.blind = true
+      return undefined
+    }
     const job = of[0]
     job.fired = Date.now()
     if (!job.recurring) this.jobs.delete(job.id)
@@ -960,35 +988,79 @@ class Schedule {
 
   // pending is each job left, named for the run's report by its schedule, its
   // kind and its prompt: a session-only job ends as Qwen Code exits, a durable
-  // one is kept with the project, which a later run may fire.
+  // one is kept with the project, which a later run may fire. A one-time job
+  // whose time has passed is not left: Qwen Code fired it, or dropped it as
+  // the note's turn crossed it.
   pending() {
-    return [...this.jobs.values()].map(jobName)
+    const now = Date.now()
+    return [...this.jobs.values()].filter((job) => job.recurring || !onceDue(job, now)).map(jobName)
   }
 
   // dueAt is the jobs whose fires Qwen Code may have dropped as a fire at at
   // was folded into another turn, which clears the fires queued behind it
-  // (measured on 0.28.4): each job left with a minute due since it was made or
-  // last seen firing (the folded one's own fire, so never it), within its
-  // jitter of at (read from 0.28.4's
-  // bundle: a recurring job's fire up to 15 minutes late, a one-time job's up
-  // to 90 s early). unsure is set where it cannot tell: a schedule it cannot
-  // read, or a caller's reason (jobs it never saw made).
+  // (measured on 0.28.4): each recurring job with a minute due since it was
+  // made or last seen firing (the folded one's own fire, so never it), and
+  // each one-time job due by at, up to 90 s early as 0.28.4's scheduler fires
+  // one; a one-time job named is gone. unsure is set where it cannot tell: a
+  // schedule it cannot read, a job it cannot see (blind), or a caller's
+  // reason (a fire of no job it saw made, a continued session).
   dueAt(at, unsure) {
     const dropped = []
     for (const job of this.jobs.values()) {
-      const due = cronDue(job.cron, Math.max(job.made, job.fired ?? 0, at - cronLateMs), at + (job.recurring ? 0 : cronEarlyMs))
+      const due = job.recurring ? cronDue(job.cron, Math.max(job.made, job.fired ?? 0), at)
+        : onceDue(job, at + (job.wakeup ? wakeupSlackMs : cronEarlyMs))
       if (due === undefined) unsure = true
-      else if (due) dropped.push(jobName(job))
+      if (!due) continue
+      dropped.push(jobName(job))
+      if (!job.recurring) this.jobs.delete(job.id)
     }
-    return { dropped, unsure }
+    return { dropped, unsure: unsure || this.blind }
   }
 }
 
-// cronLateMs is the most Qwen Code fires a recurring job late, and
-// cronEarlyMs a one-time job early (0.28.4's scheduler: a tenth of the
-// period, at most 15 minutes; 90 s before a minute that is a multiple of 30).
-const cronLateMs = 15 * 60_000
+// scheduledSources is the user_message_chunk sources of a scheduled fire's
+// prompt, and scheduleTools the calls that make or end a job (0.28.4).
+const scheduledSources = new Set(["cron", "loop"])
+const scheduleTools = new Set(["cron_create", "cron_delete", "loop_wakeup"])
+
+// cronEarlyMs is how early Qwen Code fires a one-time job: 90 s before a
+// minute that is a multiple of 30 (0.28.4's scheduler). A recurring job's fire
+// is up to a tenth of its period late, at most 15 minutes, which dueAt covers
+// by counting from the job's last fire seen.
 const cronEarlyMs = 90_000
+
+// wakeupSlackMs is how far past a fire's prompt a wakeup set for then counts
+// as due by it: a wakeup fires on its own time, and the second covers the
+// helper reading the fire later than Qwen Code's timer ran.
+const wakeupSlackMs = 1_000
+
+// onceDue is whether a one-time job's time has come by at: a wakeup's own
+// time, a cron job's first minute since it was made.
+function onceDue(job, at) {
+  return job.wakeup ? job.at <= at : cronDue(job.cron, job.made, at)
+}
+
+// durableJobs is whether an earlier run left durable jobs, which Qwen Code
+// fires in this one: any job in a scheduled_tasks.json under its home's tmp
+// directory as the run begins (0.28.4 keeps a project's under the project's
+// hash, which is not worked out here, so another project's counts too). A
+// home it cannot read holds none.
+function durableJobs(qwenHome) {
+  let dirs = []
+  try {
+    dirs = fs.readdirSync(path.join(qwenHome, "tmp"))
+  } catch {
+    return false
+  }
+  return dirs.some((dir) => {
+    try {
+      const jobs = JSON.parse(fs.readFileSync(path.join(qwenHome, "tmp", dir, "scheduled_tasks.json"), "utf8"))
+      return Array.isArray(jobs) && jobs.length > 0
+    } catch {
+      return false
+    }
+  })
+}
 
 // cronDue is whether expr, a 5-field cron schedule in local time as Qwen Code
 // reads one, names a minute in (from, to]; undefined where it cannot be read.
@@ -1028,8 +1100,10 @@ function cronField(field, lo, hi) {
   return out
 }
 
-// jobName is how a run's report names a scheduled job.
+// jobName is how a run's report names a scheduled job: a cron job by its
+// schedule, a wakeup by its time.
 function jobName(job) {
+  if (job.wakeup) return `${new Date(job.at).toISOString()} (wakeup): ${job.prompt}`
   return `${job.cron} (${job.recurring ? "recurring" : "once"}${job.durable ? ", durable" : ""}): ${job.prompt}`
 }
 

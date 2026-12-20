@@ -31,8 +31,8 @@ const (
 	qwenScheduledEvent = "crewlet_qwen_scheduled"
 	// qwenSaidEvent is a note of the engine's said to a held run as a prompt of
 	// its own: its turn's first words start the answer over. qwenCrossedEvent
-	// is a cron fire whose turn crossed such a note (qwen_helper.mjs,
-	// crossings).
+	// is a scheduled fire, a cron job's or a wakeup's, whose turn crossed such
+	// a note (qwen_helper.mjs, crossings).
 	qwenSaidEvent    = "crewlet_qwen_said"
 	qwenCrossedEvent = "crewlet_qwen_crossed"
 )

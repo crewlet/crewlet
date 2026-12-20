@@ -25,12 +25,23 @@ func qwenMonitor() map[string]any {
 func qwenHeldRun(t *testing.T, background map[string]any, unheardMs int, words ...string) (stream []byte, code int,
 	saw []map[string]any, started map[string]any, heard []map[string]any) {
 	t.Helper()
+	return qwenHeldRunWith(t, nil, background, unheardMs, words...)
+}
+
+// qwenHeldRunWith is qwenHeldRun with config's fields set in the helper's
+// configuration too.
+func qwenHeldRunWith(t *testing.T, config, background map[string]any, unheardMs int, words ...string) (stream []byte, code int,
+	saw []map[string]any, started map[string]any, heard []map[string]any) {
+	t.Helper()
 	helper, log := executor.HoldHelper(t, words...)
 	raw, _ := json.Marshal(background)
 	hold := map[string]any{"url": "https://engine.example.com/mcp/the-token/hold", "helper": helper,
 		"tries": filepath.Join(t.TempDir(), "tries"), "unheardMs": unheardMs}
-	run := startQwenHelper(t, "", "acp-note.jsonl", map[string]any{"hold": hold, "turnCap": 50},
-		"QWEN_FAKE_BACKGROUND="+string(raw))
+	full := map[string]any{"hold": hold, "turnCap": 50}
+	for k, v := range config {
+		full[k] = v
+	}
+	run := startQwenHelper(t, "", "acp-note.jsonl", full, "QWEN_FAKE_BACKGROUND="+string(raw))
 	stream, _ = io.ReadAll(run.stdout)
 	_ = run.cmd.Wait()
 	started, heard = executor.HoldHeard(t, log)
@@ -207,10 +218,10 @@ func TestAHeldQwenRunNamesTheCronFireItsNoteCrossed(t *testing.T) {
 	for i, job := range [][2]string{{"* * * * *", "CRONMARK-A tick"}, {"* * * * *", "CRONMARK-B tick"},
 		{"0 0 31 2 *", "CRONMARK-C never"}, {"@hourly", "CRONMARK-D hourly"}} {
 		id := []string{"a0a0a0a0", "b0b0b0b0", "c0c0c0c0", "d0d0d0d0"}[i]
-		updates = append(updates, qwenCron("cron-"+id, "cron_create", map[string]any{"cron": job[0], "prompt": job[1], "recurring": true},
+		updates = append(updates, qwenCron(t, "cron-"+id, "cron_create", map[string]any{"cron": job[0], "prompt": job[1], "recurring": true},
 			"Scheduled "+id+" ("+job[0]+")")...)
 	}
-	stream, code, _, _, _ := qwenHeldRun(t, map[string]any{"launched": []string{"c1"}, "updates": updates, "fold": "CRONMARK-A tick",
+	stream, code, _, _, _ := qwenHeldRun(t, map[string]any{"launched": []string{"c1"}, "updates": updates, "fold": map[string]any{"prompt": "CRONMARK-A tick"},
 		"asks": []map[string]any{{"tasks": []any{qwenTask("agent", "c1", "running")}}}}, 60_000,
 		`{"do":"say","say":"HOLD-NOTE-1","said":1}`, `@1 {"do":"end","why":"the engine ended it"}`)
 	res := executor.QwenCode{}.Parse(stream)

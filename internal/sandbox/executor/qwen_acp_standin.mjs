@@ -53,10 +53,17 @@
 //                     "start" or "end", a cron turn of the session's own that
 //                     begins (its fire's prompt busyText) or ends, and
 //                     startTurn, a notification turn asked for there; fold,
-//                     the prompt of a cron fire whose turn begins as the next
-//                     prompt after the brief comes in, once the minute the
-//                     brief's turn ended in is over; slowMs, how long that
-//                     prompt's turn says nothing first (its model's answer);
+//                     a scheduled fire as the next prompt after the brief
+//                     comes in: its prompt, its source (cron where unset),
+//                     its time (once the minute the brief's turn ended in is
+//                     over, or atMs after the brief's turn ended), whether it
+//                     comes after that prompt's turn shows instead (after),
+//                     and how long that turn then says nothing (slowMs);
+//                     early, the brief replayed in a minute's first 30 s, its
+//                     updates' @IN<ms>@ made the ISO time that far ahead and
+//                     @CRONNEXT@ the schedule of the minute after;
+//                     slowMs, how long that prompt's turn says nothing first
+//                     (its model's answer);
 //                     noticeInPrompt, a sub-agent's (its call) whose end is
 //                     told as that prompt's turn begins
 //
@@ -194,7 +201,13 @@ async function replay(promptID) {
   const from = sessionOf(turn)
   const opened = turn.findIndex((m) => m.dir === "out" && m.method === "session/prompt")
   const promptCaptured = turn[opened].id
-  for (const fields of background?.updates ?? []) update(fields)
+  if (background?.early) while (new Date().getSeconds() > 30) await new Promise((resolve) => setTimeout(resolve, 50))
+  const next = new Date(Math.floor(Date.now() / 60_000) * 60_000 + 60_000)
+  const cron = `${next.getMinutes()} ${next.getHours()} ${next.getDate()} ${next.getMonth() + 1} *`
+  for (const fields of background?.updates ?? []) {
+    update(JSON.parse(JSON.stringify(fields).replaceAll("@CRONNEXT@", cron)
+      .replace(/@IN(\d+)@/g, (_, ms) => new Date(Date.now() + Number(ms)).toISOString())))
+  }
   for (const call of background?.launched ?? []) {
     update({ sessionUpdate: "tool_call", toolCallId: call, _meta: { toolName: "agent" } })
     update({ sessionUpdate: "tool_call_update", toolCallId: call, status: "completed", rawInput: { run_in_background: true },
@@ -304,17 +317,24 @@ async function held(id, text) {
   if (call) notify(`${session}########prompt-${call}`, { kind: "agent", toolUseId: call, status: "completed",
     taskId: "general-purpose-" + call })
   if (background?.slowMs) await new Promise((resolve) => setTimeout(resolve, background.slowMs))
-  if (background?.fold) {
-    const next = Math.floor(briefEnded / 60_000) * 60_000 + 60_000
-    while (Date.now() < next + 100) await new Promise((resolve) => setTimeout(resolve, 50))
-    update({ sessionUpdate: "user_message_chunk", content: { type: "text", text: background.fold }, _meta: { source: "cron" } })
-  }
+  const fold = background?.fold
+  if (fold && !fold.after) await fire(fold)
   update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "NOTE-HEARD" } })
   usage()
+  if (fold?.after) await fire(fold)
   const told = deferred.splice(0).map((again) => again())
   send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } })
   beat()
   await Promise.all(told)
+}
+
+// fire sends fold's scheduled fire at its time.
+async function fire(fold) {
+  const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+  const at = fold.atMs !== undefined ? briefEnded + fold.atMs : Math.floor(briefEnded / 60_000) * 60_000 + 60_100
+  while (Date.now() < at) await pause(50)
+  update({ sessionUpdate: "user_message_chunk", content: { type: "text", text: fold.prompt }, _meta: { source: fold.source ?? "cron" } })
+  if (fold.slowMs) await pause(fold.slowMs)
 }
 
 // tasks answers an ask of the session's tasks and opens the turns due after it,
