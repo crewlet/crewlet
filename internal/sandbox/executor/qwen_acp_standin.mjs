@@ -72,7 +72,8 @@
 //                     ask come as the prompt does, the turn run first where
 //                     taken and, refused, asked anew as the prompt's turn
 //                     ends, before its answer (0.28.4 asks for no turn while a
-//                     prompt is pending); blockBrief, and
+//                     prompt is pending); blockBrief, blockDrain (the notes
+//                     of the brief's first drain to hand any), and
 //                     blockPrompt (a prompt's text), the prompt a person's
 //                     UserPromptSubmit hook blocks, as 0.28.4 told such a
 //                     block (hook-blocked.updates.jsonl; blockHow "stop", one
@@ -289,6 +290,12 @@ async function replay(promptID) {
             process.exit(1)
           }
           if (env.QWEN_FAKE_DIE_AFTER_NOTE) process.exit(1)
+          if (background?.blockDrain) {
+            record(notes)
+            await blocked(promptID)
+            briefEnded = Date.now()
+            return
+          }
           if (!env.QWEN_FAKE_UNRECORDED_NOTE || handed !== count(env.QWEN_FAKE_UNRECORDED_NOTE)) record(notes)
           if (env.QWEN_FAKE_FAIL_AFTER_NOTE && handed === count(env.QWEN_FAKE_FAIL_AFTER_NOTE)) {
             send({ jsonrpc: "2.0", id: promptID, error: { code: -32603, message: "Internal error" } })

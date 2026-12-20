@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 )
 
@@ -153,5 +154,70 @@ func TestAPersonsQwenNoteAHookKeepsIsNamedAndTheRunGoesOn(t *testing.T) {
 	}
 	if kept, err := os.ReadFile(start); err != nil || string(kept) != "kept qwen_1\n" {
 		t.Errorf("the run's start record holds %q (%v), want the note's inbox id kept", kept, err)
+	}
+}
+
+// qwenKeptRun runs a held Qwen run whose person's note, note, a hook of the
+// person's own keeps, as background has the stand-in tell it, the hold
+// client answering words: its stream's result, its exit status, and what the
+// box's record of the run's start lists past it.
+func qwenKeptRun(t *testing.T, note qwenNote, background map[string]any, env []string, words ...string) (
+	res sandbox.Result, code int, kept string) {
+	t.Helper()
+	bridge := newQwenBridge(t, note)
+	helper, log := executor.HoldHelper(t, words...)
+	bridge.asked = log
+	raw, _ := json.Marshal(background)
+	hold := map[string]any{"url": "https://engine.example.com/mcp/the-token/hold", "helper": helper,
+		"tries": filepath.Join(t.TempDir(), "tries"), "unheardMs": 60_000}
+	start := filepath.Join(t.TempDir(), "qwen-run-start")
+	run := startQwenHelper(t, bridge.steer(), "acp-note.jsonl", map[string]any{"hold": hold, "turnCap": 50, "kept": start},
+		append([]string{"QWEN_FAKE_BACKGROUND=" + string(raw)}, env...)...)
+	stream, _ := io.ReadAll(run.stdout)
+	_ = run.cmd.Wait()
+	record, _ := os.ReadFile(start)
+	return executor.QwenCode{}.Parse(stream), run.cmd.ProcessState.ExitCode(), string(record)
+}
+
+// A PERSON'S QWEN NOTE A HOOK KEEPS LEAVES THE ANSWER AS IT WAS: a note going
+// in starts the answer over, as its reply would, so one a hook keeps gives
+// back the answer before it, and Qwen Code's notice of the block is neither
+// answer nor transcript, whether the note was taken at rest as a prompt of
+// its own or drained into the brief's turn, which the block ends there
+// (hook-blocked.updates.jsonl is such a drained block, recorded on 0.28.4).
+// The kept note's turn is the run's last.
+//
+// Mutations: give no answer back, or keep the notice: red.
+func TestAPersonsQwenNoteAHookKeepsLeavesTheAnswerAsItWas(t *testing.T) {
+	t.Parallel()
+	const text = "## A note from eve, sent while this turn was running\nuse staging"
+	agent := []map[string]any{{"tasks": []any{qwenTask("agent", "c1", "running")}}}
+	end := `{"do":"end","why":"the engine ended it"}`
+	for _, c := range []struct {
+		name       string
+		note       qwenNote
+		background map[string]any
+		env        []string
+		words      []string
+		answer     string
+	}{
+		{"taken at rest", qwenNote{Seq: 1, ID: "n-1", Inbox: "qwen_1", Message: text, AtRest: true},
+			map[string]any{"launched": []string{"c1"}, "noDrain": true, "blockPrompt": text, "asks": agent}, nil,
+			[]string{`{"do":"hold"}`, `working {"do":"hold"}`, end}, "Final answer."},
+		{"drained into the brief's turn", qwenNote{Seq: 1, ID: "n-1", Inbox: "qwen_1", Message: text},
+			map[string]any{"launched": []string{"c1"}, "blockDrain": true, "asks": agent}, []string{"QWEN_FAKE_AWAIT_NOTES=1"},
+			[]string{end}, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			res, code, kept := qwenKeptRun(t, c.note, c.background, c.env, c.words...)
+			if code != 0 || res.Text != c.answer || len(res.NotesKept) != 1 || kept != "kept qwen_1\n" {
+				t.Errorf("exit %d: the run answers %q, names %q kept, and its start record lists %q; want %q, the note named kept and listed",
+					code, res.Text, res.NotesKept, kept, c.answer)
+			}
+			if strings.Contains(res.Text+res.Transcript, "UserPromptSubmit blocked") {
+				t.Errorf("Qwen Code's notice of the block is in the answer or the transcript:\n%s\n%s", res.Text, res.Transcript)
+			}
+		})
 	}
 }

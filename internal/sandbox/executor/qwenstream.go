@@ -37,9 +37,14 @@ const (
 	qwenCrossedEvent = "crewlet_qwen_crossed"
 	// qwenKeptEvent is a person's note a hook of the person's own kept from the
 	// model, by the hook and what it said: not delivered, and the run went on
-	// (qwen_helper.mjs, block).
+	// (qwen_helper.mjs, block). It comes before Qwen Code's notice of the
+	// block, which starts with qwenBlockedNotice.
 	qwenKeptEvent = "crewlet_qwen_kept"
 )
+
+// qwenBlockedNotice starts the chunk, with no _meta, in which Qwen Code says a
+// UserPromptSubmit hook kept a prompt from the model (measured on 0.28.4).
+const qwenBlockedNotice = "\u2717 **UserPromptSubmit blocked**"
 
 // qwenEndTurn is the stopReason of a turn Qwen Code finished: the one success.
 const qwenEndTurn = "end_turn"
@@ -220,6 +225,12 @@ type qwenEvents struct {
 	scheduled []string
 	// kept is each hook that kept a person's note ([qwenKeptEvent]).
 	kept []string
+	// noted is the answer as the newest person's notes went in, until a reply
+	// of the main agent's follows them: a hook keeping them gives it back, and
+	// notice is set until Qwen Code's notice of that block, which is neither
+	// answer nor transcript, has passed.
+	noted  *qwenNoted
+	notice bool
 
 	session  string
 	window   int64
@@ -274,6 +285,9 @@ func (d *qwenEvents) Line(line []byte) {
 	case qwenSessionEvent:
 		d.session = looseString(ev.SessionID)
 	case qwenNoteEvent:
+		if d.noted == nil {
+			d.noted = &qwenNoted{answer: d.answer.String(), dropped: d.dropped}
+		}
 		d.resetAnswer()
 		if l := firstLine(looseString(ev.Message), transcriptDetailLimit); l != "" {
 			d.transcript.add(activityline.Words(activityline.TagSteer, l))
@@ -306,6 +320,12 @@ func (d *qwenEvents) Line(line []byte) {
 		d.scheduled = nil
 		_ = json.Unmarshal(ev.Jobs, &d.scheduled)
 	case qwenKeptEvent:
+		if d.noted != nil {
+			d.resetAnswer()
+			d.answer.WriteString(d.noted.answer)
+			d.dropped, d.noted = d.noted.dropped, nil
+		}
+		d.notice = true
 		if by := looseString(ev.By); by != "" {
 			d.kept = append(d.kept, by)
 		}
@@ -349,6 +369,7 @@ func (d *qwenEvents) update(raw json.RawMessage) {
 	}
 	if chunk && wireObject(meta.Usage) {
 		d.mainReplied()
+		d.noted = nil
 	}
 	if chunk && wireObject(meta.BackgroundTask) && looseString(meta.Source) != qwenReplied {
 		// QWEN CODE'S OWN WORDS about a background task, no reply of the model's.
@@ -362,6 +383,12 @@ func (d *qwenEvents) update(raw json.RawMessage) {
 		}
 		if wireObject(u.Content) && wireAlias(u.Content, &content) == nil {
 			chunk := looseString(content.Text)
+			if d.notice && !wireObject(u.Meta) {
+				d.notice = false
+				if strings.HasPrefix(chunk, qwenBlockedNotice) {
+					return
+				}
+			}
 			if wireObject(meta.BackgroundTurn) && looseString(meta.Source) == "" && strings.HasPrefix(chunk, qwenTurnFailed) {
 				// NO REPLY OF THE MODEL'S, whose words there name their source: the
 				// answer before the turn stands.
@@ -550,6 +577,13 @@ func (d *qwenEvents) countRequest(raw json.RawMessage) {
 func (d *qwenEvents) resetAnswer() {
 	d.answer.Reset()
 	d.dropped = 0
+}
+
+// qwenNoted is the answer, and what of it lay past its bound, as a person's
+// note went in ([qwenEvents.noted]).
+type qwenNoted struct {
+	answer  string
+	dropped int
 }
 
 // keepAnswer adds chunk to the answer within [sandbox.MaxFileBytes], counting

@@ -468,6 +468,7 @@ class Host {
       return
     }
     const by = `the hook ${hook} (${says})`
+    if (mine?.person) mine.kept = true
     this.inbox.kept()
     this.out({ type: "crewlet_qwen_kept", by })
     process.stderr.write(`crewlet: a UserPromptSubmit hook kept a person's note from the model, so it was not delivered: ${by}\n`)
@@ -722,8 +723,13 @@ class Host {
       mine.written = mine.taken = true
       const m = await this.call("session/prompt", { sessionId: session, prompt: [{ type: "text", text: note }] }, true)
       mine.taken = false
-      if (typeof m?.result?.stopReason === "string") this.lastTurn = m.result.stopReason
-      else if (this.blocked === null) process.stderr.write(`crewlet: Qwen Code did not take a person's note: ${String(m?.error?.message ?? "")}\n`)
+      // A KEPT NOTE'S TURN IS NO TURN OF THE AGENT'S: the run's end is told by
+      // the turn before it.
+      if (typeof m?.result?.stopReason === "string") {
+        if (!mine.kept) this.lastTurn = m.result.stopReason
+      } else if (this.blocked === null) {
+        process.stderr.write(`crewlet: Qwen Code did not take a person's note: ${String(m?.error?.message ?? "")}\n`)
+      }
       this.crossings(mine)
     }
     if (this.sending === mine) this.sending = null
