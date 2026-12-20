@@ -1380,17 +1380,17 @@ func TestACopilotRunSetsItsKeysInTheHomesSettings(t *testing.T) {
 }
 
 // A RUN TRUSTS ITS START DIRECTORY WHERE COPILOT READS TRUST, config.json's
-// trustedFolders, adding its entry and leaving every other byte as written:
-// Copilot's comment lines, the login, a person's own folders and keys the
-// engine does not know, through a link replacing the file it leads to whole. A
-// directory already trusted, a second run's on the same home included, leaves
-// the file as it was. A file Copilot could not read, a trustedFolders that is
-// no list of folders, or a link leading nowhere refuses the run naming the
-// file (and the key) before anything is written.
+// trustedFolders, adding its entry and leaving every other byte as written,
+// through a link replacing the file it leads to whole. A directory already
+// trusted, by its own entry (a second run's included) or a folder above it,
+// leaves the file as it was. A file Copilot could not read, a trustedFolders
+// that is no list, or a link leading nowhere refuses the run naming the file
+// (and the key) before anything is written.
 //
 // Mutation: skip the write, drop the comment lines, append the start directory
-// again, re-encode the file, replace an unreadable file, write through a link
-// in place, or create a file through a link leading nowhere; a case fails.
+// again or below a trusted folder, take a name's start for a folder above it,
+// re-encode the file, replace an unreadable file, write through a link in
+// place, or create a file through a link leading nowhere; a case fails.
 func TestACopilotRunTrustsItsStartDirectoryInItsConfig(t *testing.T) {
 	box := sandbox.NewFakeSandbox("b")
 	start := copilotStartDir(PathsFor(box))
@@ -1410,11 +1410,17 @@ func TestACopilotRunTrustsItsStartDirectoryInItsConfig(t *testing.T) {
 			home: header + "{\n  \"copilotTokens\": {\"u\":  \"gho_placeholder\"},\n  \"zz\": [1, {\"b\" :2.50}]\n}\n",
 			want: header + "{\n  \"copilotTokens\": {\"u\":  \"gho_placeholder\"},\n  \"zz\": [1, {\"b\" :2.50}],\n" +
 				"  \"trustedFolders\": [\n    " + s + "\n  ]\n}\n"},
-		"a compact file":  {home: `{"a":{"b":1}}`, want: `{"a":{"b":1},"trustedFolders":[` + s + `]}`},
-		"a compact list":  {home: `{"trustedFolders":["/a"]}`, want: `{"trustedFolders":["/a",` + s + `]}`},
-		"an empty list":   {home: "{\n  \"trustedFolders\": []\n}\n", want: "{\n  \"trustedFolders\": [" + s + "]\n}\n"},
-		"a null list":     {home: `{"trustedFolders":null,"x":1}`, want: `{"trustedFolders":[` + s + `],"x":1}`},
-		"already trusted": {home: header + `{"trustedFolders":["` + start + `/"]}`},
+		"a compact file":                    {home: `{"a":{"b":1}}`, want: `{"a":{"b":1},"trustedFolders":[` + s + `]}`},
+		"a compact list":                    {home: `{"trustedFolders":["/a"]}`, want: `{"trustedFolders":["/a",` + s + `]}`},
+		"an empty list":                     {home: "{\n  \"trustedFolders\": []\n}\n", want: "{\n  \"trustedFolders\": [" + s + "]\n}\n"},
+		"a null list":                       {home: `{"trustedFolders":null,"x":1}`, want: `{"trustedFolders":[` + s + `],"x":1}`},
+		"already trusted":                   {home: header + `{"trustedFolders":["` + start + `"]}`},
+		"already trusted, a trailing slash": {home: header + `{"trustedFolders":["` + start + `/"]}`},
+		"a folder above it trusted":         {home: `{"trustedFolders":["` + path.Dir(start) + `"]}`},
+		"the root trusted":                  {home: `{"trustedFolders":["/"]}`},
+		// /work is no folder above /workspace, only the start of its name.
+		"a sibling sharing its name's start": {home: `{"trustedFolders":["` + path.Dir(start) + `/work"]}`,
+			want: `{"trustedFolders":["` + path.Dir(start) + `/work",` + s + `]}`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			box := sandbox.NewFakeSandbox("b")

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path"
 	"slices"
+	"strings"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -21,10 +22,11 @@ const copilotTrustedFolders = "trustedFolders"
 func copilotStartDir(p Paths) string { return path.Join(p.Home, sandbox.WorkspaceSubdir) }
 
 // copilotTrustedConfig is raw, the home's config.json (file), trusting dir,
-// and false where it already does. Only the entry is added, every other byte
-// kept as written: Copilot's leading `//` lines, the login, a person's own
-// folders and keys the engine does not know. A trusted folder trusts what lies
-// below it, a link either way included (measured on 1.0.129). A file Copilot
+// and false where it already does, by dir's own entry or a folder above it: a
+// trusted folder trusts what lies below it, a link either way included
+// (measured on 1.0.129). Only the entry is added, every other byte kept as
+// written: Copilot's leading `//` lines, the login, a person's own folders and
+// keys the engine does not know. A file Copilot
 // could not read whole, or whose trustedFolders is no list of folders, is
 // refused naming the file (and the key): Copilot would run without the login
 // and state it holds.
@@ -50,7 +52,7 @@ func copilotTrustedConfig(raw []byte, file, dir string) ([]byte, bool, error) {
 			return nil, false, fmt.Errorf("executor: Copilot's config %s sets %s to %s, which is not a list of "+
 				"folders (%v): fix the key, or remove it", file, copilotTrustedFolders, codexShown(listed), err)
 		}
-		if slices.ContainsFunc(trusted, func(t string) bool { return t != "" && path.Clean(t) == path.Clean(dir) }) {
+		if slices.ContainsFunc(trusted, func(t string) bool { return t != "" && copilotWithin(dir, t) }) {
 			return raw, false, nil
 		}
 	}
@@ -69,6 +71,11 @@ func copilotTrustedConfig(raw []byte, file, dir string) ([]byte, bool, error) {
 	sep := inside[:len(inside)-len(bytes.TrimLeft(inside, jsonSpace))]
 	at := end - 1 - (len(inside) - len(bytes.TrimRight(inside, jsonSpace)))
 	return slices.Concat(header, body[:at], []byte(","), sep, entry, body[at:]), true, nil
+}
+
+// copilotWithin reports whether dir is folder or lies below it.
+func copilotWithin(dir, folder string) bool {
+	return strings.HasPrefix(path.Clean(dir)+"/", strings.TrimSuffix(path.Clean(folder), "/")+"/")
 }
 
 // jsonSpace is the bytes JSON reads as white space.
