@@ -16,7 +16,8 @@ import (
 // agyGivenHarness is a stand-in agy that continues the conversation its
 // `--resume` names, or mints the one $HOME/next-id names, as a store in its
 // home; records its argv, brief and the run directory's rules; and prints the
-// `init` and result 1.5.30 prints.
+// `init` and result 1.5.30 prints, unless $HOME/dies is there, when it exits
+// before its `init`.
 const agyGivenHarness = "#!/bin/sh\n" +
 	"case \"$1\" in --version) echo 1.5.30; exit 0;; esac\n" +
 	"id=; prev=; for a; do [ \"$prev\" = --resume ] && id=$a; prev=$a; done\n" +
@@ -25,21 +26,22 @@ const agyGivenHarness = "#!/bin/sh\n" +
 	"printf '%s\\n' \"$@\" > \"$HOME/observed.argv\"\n" +
 	"cat > \"$HOME/observed.brief\"\n" +
 	"cat \"$PWD\"/.agents/rules/*.md > \"$HOME/observed.rules\" 2> /dev/null\n" +
+	"[ ! -e \"$HOME/dies\" ] || exit 1\n" +
 	"printf '{\"event\":\"init\",\"conversation_id\":\"%s\"}\\n' \"$id\"\n" +
 	"printf '{\"event\":\"result\",\"result\":{\"conversation_id\":\"%s\",\"status\":\"SUCCESS\",\"response\":\"done\"}}\\n' \"$id\"\n"
 
 // A RESUMED AGY CONVERSATION NEVER LOADS A ROOT ITS START DOES NOT ADD: 1.5.30
-// resumes a conversation with every root it was ever given, given again or
-// not (measured: testdata/agy/1.5.30/trust/measured.txt, M6), so a run that
-// continues one given a checkout whose trust was since withdrawn, or one with
-// no record of what it was given, starts a new conversation instead, adding
-// only its own roots. It hands that conversation the brief told under
-// roots_withheld and a rule saying it restarted and why, and its record
-// reports that loss and why, so the run's verdict says it too. A
-// conversation whose roots are all still added is continued.
+// resumes a conversation with every root it was ever given (measured:
+// testdata/agy/1.5.30/trust/measured.txt, M6), so a run continuing one given
+// a checkout whose trust was since withdrawn, or one with no record of its
+// roots, starts a new one with its own roots, the brief told under
+// roots_withheld and a rule saying why, its record reporting that loss. A
+// resume records its roots before agy starts, so one that ends before `init`
+// still holds them. A conversation whose roots are all still added continues.
 //
 // Mutations, each red: drop the check of the recorded roots; record no roots
-// for a new conversation; hand the restore's brief on a refusal; write no rule.
+// for a new conversation, or for a resume before agy starts; hand the
+// restore's brief on a refusal; write no rule.
 func TestAResumedAgyConversationNeverLoadsARootItsStartDoesNotAdd(t *testing.T) {
 	t.Parallel()
 	runner, box := standInBox(t, executor.NewAntigravityCLI(), map[string]string{"agy": agyGivenHarness})
@@ -123,5 +125,29 @@ func TestAResumedAgyConversationNeverLoadsARootItsStartDoesNotAdd(t *testing.T) 
 		!strings.Contains(res.FellBack, "no record says which repositories it was given") {
 		t.Errorf("a conversation with no record of its roots was continued %v (resumed %q, refused %q, why %q)",
 			res.Continued, resumed, res.FellBackRefusal, res.FellBack)
+	}
+
+	// A resume that adds web and ends before agy's `init` has still given the
+	// conversation web, so withdrawing web refuses the next resume.
+	const third, fourth = "0b5e0000-0000-4000-8000-0000000000a3", "0b5e0000-0000-4000-8000-0000000000a4"
+	mint(third)
+	if _, res = runToEnd(t, runner, box, sandbox.RunRequest{Brief: "begin", MCPServers: loadsBridge,
+		RepoConfig: trusts()}); res.SessionID != third {
+		t.Fatalf("the rootless run's conversation is %q, want %q", res.SessionID, third)
+	}
+	plantFile(t, filepath.Join(home, "dies"), "")
+	resume(third, trusts(web))
+	if added, resumed = roots(); resumed != third || !slices.Contains(added, "web") {
+		t.Fatalf("the resume that adds web resumed %q with roots %q", resumed, added)
+	}
+	if err := os.Remove(filepath.Join(home, "dies")); err != nil {
+		t.Fatal(err)
+	}
+	mint(fourth)
+	res = resume(third, trusts())
+	if _, resumed = roots(); res.Continued || resumed != "" || res.FellBackRefusal != executorkeep.LossRootsWithheld ||
+		!strings.Contains(res.FellBack, "no longer loads its config at this start") {
+		t.Errorf("a conversation given web by a resume that ended before init was continued %v once web was "+
+			"withdrawn (resumed %q, refused %q, why %q)", res.Continued, resumed, res.FellBackRefusal, res.FellBack)
 	}
 }
