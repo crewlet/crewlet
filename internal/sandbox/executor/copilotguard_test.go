@@ -45,7 +45,7 @@ printf '{"type":"result","sessionId":"%s","exitCode":0}\n' "$s"
 // guard or any check; skip a plain run's policy shape; ask without the run's
 // key; check what the run lacks; fold a name's case or a URL's path; read an
 // allow list's names beside its URLs; name no entry; mistake memory's flag or
-// tier; ask a repository's tiers outside one.
+// tier; ask a repository's tiers outside one; read the home's bypass as printed.
 func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 	t.Parallel()
 	const (
@@ -130,15 +130,34 @@ func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 			home:          `{"extensions":{"mode":"Disabled"}}`,
 			settings:      dropped,
 			switchOffCase: switchOffCase{fails: []string{settings + " holds a value Copilot rejects", "Ignoring values from settings.json"}}},
-		"the home turns --yolo off": {bridgeOnly: true, settings: "permissions.disableBypassPermissionsMode=true\n",
-			switchOffCase: switchOffCase{fails: []string{settings + ` sets permissions.disableBypassPermissionsMode to "true"`, "--yolo"}}},
+		// THE HOME'S BYPASS SWITCH BY ITS JSON: true or any string turns --yolo
+		// off and only the boolean false leaves it on, though `config --list`
+		// prints the string "false" as the boolean's line (measured on 1.0.129).
+		"the home turns --yolo off": {bridgeOnly: true, home: `{"permissions":{"disableBypassPermissionsMode":true}}`,
+			settings:      "permissions.disableBypassPermissionsMode=true\n",
+			switchOffCase: switchOffCase{fails: []string{settings + " sets permissions.disableBypassPermissionsMode to true", "--yolo"}}},
 		"the home's legacy disable turns --yolo off": {bridgeOnly: true,
+			home:          `{"permissions":{"disableBypassPermissionsMode":"disable"}}`,
 			settings:      "permissions.disableBypassPermissionsMode=disable\n",
 			switchOffCase: switchOffCase{fails: []string{settings + ` sets permissions.disableBypassPermissionsMode to "disable"`}}},
 		"a value of the home's it does not know turns --yolo off": {bridgeOnly: true,
-			settings:      "permissions.disableBypassPermissionsMode=enable\n",
-			switchOffCase: switchOffCase{fails: []string{settings + ` sets permissions.disableBypassPermissionsMode to "enable"`}}},
-		"the home's false leaves --yolo on": {settings: "permissions.disableBypassPermissionsMode=false\n"},
+			home:          `{"permissions":{"disableBypassPermissionsMode":"x"}}`,
+			settings:      "permissions.disableBypassPermissionsMode=x\n",
+			switchOffCase: switchOffCase{fails: []string{settings + ` sets permissions.disableBypassPermissionsMode to "x"`}}},
+		"the home's disabled turns --yolo off": {bridgeOnly: true,
+			home:          `{"permissions":{"disableBypassPermissionsMode":"disabled"}}`,
+			settings:      "permissions.disableBypassPermissionsMode=disabled\n",
+			switchOffCase: switchOffCase{fails: []string{settings + ` sets permissions.disableBypassPermissionsMode to "disabled"`}}},
+		"the home's string false turns --yolo off": {bridgeOnly: true,
+			home:          `{"permissions":{"disableBypassPermissionsMode":"false"}}`,
+			settings:      "permissions.disableBypassPermissionsMode=false\n",
+			switchOffCase: switchOffCase{fails: []string{settings + ` sets permissions.disableBypassPermissionsMode to "false"`}}},
+		"the home's empty string turns --yolo off": {bridgeOnly: true,
+			home:          `{"permissions":{"disableBypassPermissionsMode":""}}`,
+			settings:      "permissions.disableBypassPermissionsMode=\n",
+			switchOffCase: switchOffCase{fails: []string{settings + ` sets permissions.disableBypassPermissionsMode to ""`}}},
+		"the home's false leaves --yolo on": {home: `{"permissions":{"disableBypassPermissionsMode":false}}`,
+			settings: "permissions.disableBypassPermissionsMode=false\n"},
 		// EVERY HOME MCP FILE 1.0.129 WAS MEASURED ON starts the run: its own
 		// server answered beside each, whole files rejected and entries alike.
 		"Copilot rejects the home's MCP file: cut short": {bridgeOnly: true,

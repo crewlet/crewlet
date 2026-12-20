@@ -105,11 +105,12 @@ func copilotGuard(ctx context.Context, box sandbox.Sandbox, req sandbox.RunReque
 	if len(servers) == 0 && !notes {
 		return nil, memoryOff, nil
 	}
-	said := copilotGuardVerdict(res.Stdout, req, paths, policy.path(), managed, servers, notes)
+	bypass := copilotSettingsBypass(settings)
+	said := copilotGuardVerdict(res.Stdout, req, paths, bypass, policy.path(), managed, servers, notes)
 	if !notes {
 		// THE EXTENSION'S OWN SWITCHES are the lines a run that needs it adds.
-		off = slices.DeleteFunc(copilotGuardVerdict(res.Stdout, req, paths, policy.path(), managed, servers, true),
-			func(l string) bool { return slices.Contains(said, l) })
+		all := copilotGuardVerdict(res.Stdout, req, paths, bypass, policy.path(), managed, servers, true)
+		off = slices.DeleteFunc(all, func(l string) bool { return slices.Contains(said, l) })
 	}
 	if len(said) == 0 {
 		return off, memoryOff, nil
@@ -185,13 +186,31 @@ func copilotGuardSections(out string) map[string]string {
 	return sections
 }
 
+// copilotSettingsBypass is permissions.disableBypassPermissionsMode as
+// settings, the user settings the guard asks Copilot about, set it; nil where
+// unset. `config --list` prints the string "false" as `=false`, the boolean's
+// line, yet the string turns --yolo off and only the boolean leaves it on
+// (measured on 1.0.129), so the file's JSON decides.
+func copilotSettingsBypass(settings []byte) json.RawMessage {
+	var file struct {
+		Permissions struct {
+			Bypass json.RawMessage `json:"disableBypassPermissionsMode"`
+		} `json:"permissions"`
+	}
+	// A permissions OF ANOTHER TYPE makes Copilot ignore the file whole, which
+	// it warns of; settings is always an object ([copilotMergedSettings]).
+	_ = json.Unmarshal(settings, &file)
+	return file.Permissions.Bypass
+}
+
 // copilotGuardVerdict is each reason out, the guard's answer, gives to refuse
 // the run, as FILE: KEY ENTRY: what Copilot's own `config --list` lists of the
-// user settings, on a run with the extension the warning that it ignores them
-// whole; and the policy's, managed as [copilotPolicyShape] read it from file
-// ([copilotPolicyVerdict]).
-func copilotGuardVerdict(out string, req sandbox.RunRequest, paths Paths, file string, managed *copilotManaged,
-	servers []string, notes bool) []string {
+// user settings, its bypass switch judged by bypass, the value the file holds
+// ([copilotSettingsBypass]), on a run with the extension the warning that it
+// ignores them whole; and the policy's, managed as [copilotPolicyShape] read
+// it from file ([copilotPolicyVerdict]).
+func copilotGuardVerdict(out string, req sandbox.RunRequest, paths Paths, bypass json.RawMessage, file string,
+	managed *copilotManaged, servers []string, notes bool) []string {
 	sections := copilotGuardSections(out)
 	settings := paths.CopilotSettings()
 	extension := "user:" + path.Base(paths.CopilotExtension())
@@ -212,10 +231,15 @@ func copilotGuardVerdict(out string, req sandbox.RunRequest, paths Paths, file s
 			said = append(said, fmt.Sprintf("%s lists %s, the run's notes extension, in extensions.disabledExtensions",
 				settings, extension))
 		case strings.HasPrefix(l, "permissions.disableBypassPermissionsMode=") &&
-			l != "permissions.disableBypassPermissionsMode=false":
-			said = append(said, fmt.Sprintf("%s sets permissions.disableBypassPermissionsMode to %q, which turns "+
-				"--yolo off, so every call of the run's tools and its notes extension are refused", settings,
-				strings.TrimPrefix(l, "permissions.disableBypassPermissionsMode=")))
+			string(bytes.TrimSpace(bypass)) != "false":
+			// ONLY THE BOOLEAN false LEAVES --yolo ON; a listed switch the file
+			// does not hold, which never happens, is read as on.
+			shown := strconv.Quote(strings.TrimPrefix(l, "permissions.disableBypassPermissionsMode="))
+			if len(bypass) > 0 {
+				shown = codexShown(bypass)
+			}
+			said = append(said, fmt.Sprintf("%s sets permissions.disableBypassPermissionsMode to %s, which turns "+
+				"--yolo off, so every call of the run's tools and its notes extension are refused", settings, shown))
 		}
 	}
 	// A DISABLED SERVER OF THE RUN'S OWN, in the home's settings or the
