@@ -64,7 +64,7 @@ func (OpenCode) readBoxPoint(ctx context.Context, box sandbox.Sandbox,
 		}
 	}
 	paths := PathsFor(box)
-	dir := paths.WorkDir() + "/opencode-point"
+	dir := paths.OpenCodePoint()
 	env := make(map[string]string, len(ask.Env))
 	maps.Copy(env, ask.Env)
 	delete(env, "OPENCODE_CONFIG_CONTENT")
@@ -118,7 +118,7 @@ func openCodePointScript(paths Paths, dir, version string) string {
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	line(`PATH=%s:"$PATH"; export PATH; unset OPENCODE_CONFIG_CONTENT`, q(paths.BinDir()))
-	line(`d=%s; rm -rf "$d" && mkdir -p "$d" || exit 70`, q(dir))
+	line(`d=%s; ( %s ) && mkdir -p "$d" || exit 70`, q(dir), clearLaunchFiles(paths.WorkDir(), dir))
 	line(`if [ -s %s ]; then opencode auth import --standalone < %s > /dev/null 2>&1; echo "status import $?"; fi`,
 		doc, doc)
 	if version != "" {
@@ -160,7 +160,7 @@ func pointAnswer(ctx context.Context, box sandbox.Sandbox, file string) ([]byte,
 // teardown, so on a context of its own ([context.WithoutCancel]); a removal
 // that fails leaves them to the next read's, which starts by removing them.
 func clearPointAnswers(ctx context.Context, box sandbox.Sandbox, dir string) {
-	_, _ = box.Exec(context.WithoutCancel(ctx), "rm -rf "+shellword.Quote(dir),
+	_, _ = box.Exec(context.WithoutCancel(ctx), clearLaunchFiles(PathsFor(box).WorkDir(), dir),
 		sandbox.ExecOptions{TimeoutSec: openCodePointCleanupWait.Seconds()})
 }
 

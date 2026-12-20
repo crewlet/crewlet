@@ -1,7 +1,7 @@
 /**
  * The categories the engine assigns, as a CLOSED set.
  *
- * Mirrors `events.CategoryNames()`, which returns NINE, and
+ * Mirrors `events.CategoryNames()`, which returns TEN, and
  * `internal/events`' category gate holds this list against it in both
  * directions. It held ten once: `communication` and `knowledge` are
  * categories no event is registered under, so two of the event log's chips
@@ -15,6 +15,7 @@ export const CATEGORIES = [
   "auth",
   "decision",
   "lifecycle",
+  "meet",
   "notification",
   "system",
   "task",

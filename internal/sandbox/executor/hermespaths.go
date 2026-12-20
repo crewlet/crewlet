@@ -156,3 +156,9 @@ func (p Paths) HermesCheckoutSkillsCopied() string {
 // HermesSystem is the system prompt a run launches and renews its session
 // with: the run's own ([Paths.System]) and its checkouts' sections.
 func (p Paths) HermesSystem() string { return p.WorkDir() + "/hermes-system.md" }
+
+// HermesInstalledSkills is the box's list of the skills a Hermes run copied
+// into the home's skills directory, one name a line, which the next run's
+// script removes before copying its own ([hermesInstall]): kept, written
+// afresh beside it and moved over it.
+func (p Paths) HermesInstalledSkills() string { return p.WorkDir() + "/hermes-installed-skills" }

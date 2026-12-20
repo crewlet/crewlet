@@ -11,6 +11,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
@@ -102,6 +103,7 @@ func widestFleetRecords(t *testing.T) []widestRecord {
 		{"a lease", leaseHolding, encodeResource(lease.Resource), must(encodeValue(lease))},
 		{"an epoch", epochsHolding, encodeResource(lease.Resource), must(encodeValue(resourceValue{
 			Resource: lease.Resource, Epoch: math.MinInt64, Preferred: lease.Preferred}))},
+		{"a meet", meetsHolding, encodeKey(uuid.NewString()), must(encodeMeet(coordtest.WidestMeet(uuid.New())))},
 		{"a session claim", runsHolding, coord.SessionClaimKey(part), must(json.Marshal(coord.SessionClaim{
 			Session: part, Turn: part, Launch: part}))},
 	}

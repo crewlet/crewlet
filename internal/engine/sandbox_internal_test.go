@@ -246,12 +246,11 @@ roles:
 	if run.model != text {
 		t.Errorf("the run's model = %q, want %q, the value every text call passes", run.model, text)
 	}
-	// The run is a script quoted for `sh -c`; its quoting undone, the model
-	// is an argument of its own.
+	// In the run's script the model is an argument of its own.
 	req := sandbox.RunRequest{Brief: "x", Model: run.model}
-	cmd := executor.OpenCode{}.Command(req, executor.OpenCode{}.Session(req), executor.Paths{}, "")
-	if script := strings.ReplaceAll(cmd, `'\''`, "'"); !strings.Contains(script, "--model '"+text+"'") {
-		t.Errorf("the agent run gave:\n%s\nwant --model %q, the value every text call passes", cmd, text)
+	script := executor.OpenCode{}.Script(req, executor.OpenCode{}.Session(req), executor.Paths{}, "")
+	if !strings.Contains(script, "--model '"+text+"'") {
+		t.Errorf("the agent run gave:\n%s\nwant --model %q, the value every text call passes", script, text)
 	}
 }
 

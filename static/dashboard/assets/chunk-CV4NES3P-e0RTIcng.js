@@ -1,1 +1,0 @@
-import{yx as e}from"./index-BIkI4fK4.js";import{t}from"./react-Bss6qGM2.js";var n=t();function r({className:t,children:r,...i}){return(0,n.jsx)(`p`,{...i,className:e(`crewlet-page-note`,t),children:r})}export{r as t};

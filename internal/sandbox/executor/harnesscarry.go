@@ -590,8 +590,7 @@ func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 		}
 	}
 	q := shellword.Quote
-	cmd := clearLaunchFiles(paths.WorkDir(), paths.memoryLaunchRecord(), paths.memoryListing(), paths.memoryOwnerRead(),
-		paths.memorySetupRead(), paths.memoryAnnounced())
+	cmd := clearLaunchFiles(paths.WorkDir(), paths.memoryLaunchFiles()...)
 	if on {
 		for _, s := range row.Scopes {
 			dirs := []string{s.Dir}
@@ -665,6 +664,14 @@ type memoryCleared struct {
 // the stated places it restored them to as well.
 type priorMemory struct {
 	places, also map[string]string
+}
+
+// memoryLaunchFiles is what a launch's memory setup clears once it has read
+// the box's record of the last ([Runner.priorPlaces]): that record, and what
+// the setup stages and names for the run.
+func (p Paths) memoryLaunchFiles() []string {
+	return []string{p.memoryLaunchRecord(), p.memoryListing(), p.memoryOwnerRead(), p.memorySetupRead(),
+		p.memoryAnnounced()}
 }
 
 // clearLaunchFiles removes files the engine keeps, stages or leaves in the
