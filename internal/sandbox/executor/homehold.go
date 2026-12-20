@@ -152,9 +152,15 @@ func heldAside(live string) string { return live + ".crewlet-held" }
 // anything stands there: an earlier clear's copy, the only one of the home's
 // as it was, is never written over, nor a directory moved into.
 func setAside(ctx context.Context, box sandbox.Sandbox, held, live string) error {
+	return execOK(ctx, box, setAsideScript(held, live), "setting the home's own "+live+" aside")
+}
+
+// setAsideScript is [setAside]'s script. Its one number is its own count of
+// the names taken, from 0.
+func setAsideScript(held, live string) string {
 	at := shellword.Quote(heldAside(live))
-	return execOK(ctx, box, `sa=`+at+`; sai=0; while [ -e "$sa" ] || [ -L "$sa" ]; do sai=$((sai + 1)); sa=`+at+
-		`.$sai; done; mv -- `+shellword.Quote(held)+` "$sa"`, "setting the home's own "+live+" aside")
+	return `sa=` + at + `; sai=0; while [ -e "$sa" ] || [ -L "$sa" ]; do sai=$((sai + 1)); sa=` + at +
+		`.$sai; done; mv -- ` + shellword.Quote(held) + ` "$sa"`
 }
 
 // writeHome writes body over live, a file of the home's, as the home keeps
