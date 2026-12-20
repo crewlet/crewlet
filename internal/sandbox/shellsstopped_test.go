@@ -180,8 +180,8 @@ func TestARunsReportNamesItsPendingJobsAndWhatItsHarnessesLimitCut(t *testing.T)
 		Scheduled: []string{"*/5 * * * *: check the deploy"}, ScheduledMore: 1,
 		TimedOut: []string{"sub-agent: research the flake"}})
 	for _, want := range []string{
-		`Jobs it scheduled with its harness were still pending as it ended, and a later run that continues its ` +
-			`session may fire them: "*/5 * * * *: check the deploy" (and 1 more).`,
+		`Jobs it scheduled with its harness were still pending as it ended, and a later run may fire those its ` +
+			`harness keeps past it: "*/5 * * * *: check the deploy" (and 1 more).`,
 		`Its harness's own time limit stopped work it had started before that work finished: ` +
 			`"sub-agent: research the flake".`,
 	} {
@@ -191,5 +191,44 @@ func TestARunsReportNamesItsPendingJobsAndWhatItsHarnessesLimitCut(t *testing.T)
 	}
 	if text := runReport(PendingRun{}, Result{Success: true, Text: "done"}); strings.Contains(text, "harness") {
 		t.Errorf("a run that left nothing says:\n%s", text)
+	}
+}
+
+// A RUN'S REPORT SAYS A JOB'S FIRE ITS HARNESS FOLDED INTO THE ENGINE'S NOTE, AND
+// THE FIRES IT MAY HAVE DROPPED AS IT DID: the folded prompt reached the agent
+// inside another turn, and a dropped fire never ran. Where the runner could not
+// name every job due then, the report says others may have been dropped.
+//
+// Mutation: drop either line, or the words for the jobs not named, and a case
+// reads it.
+func TestARunsReportNamesTheScheduledFiresItsHarnessFoldedOrDropped(t *testing.T) {
+	t.Parallel()
+	folded := `A job it scheduled with its harness fired as the engine gave it a note, and its harness folded the job's ` +
+		`prompt into the note's turn, where its agent read it: "* * * * * (recurring): CRONMARK-A tick".`
+	dropped := `Its harness may have dropped the fires of other jobs due then, a one-time job's for good`
+	for _, tc := range []struct {
+		name   string
+		result Result
+		want   []string
+	}{
+		{"named", Result{Folded: []string{"* * * * * (recurring): CRONMARK-A tick"},
+			Dropped: []string{"* * * * * (recurring): CRONMARK-B tick", "5 9 * * * (once): CRONMARK-C"}},
+			[]string{folded, dropped + `: "* * * * * (recurring): CRONMARK-B tick", "5 9 * * * (once): CRONMARK-C".`}},
+		{"named and not", Result{Folded: []string{"* * * * * (recurring): CRONMARK-A tick"},
+			Dropped: []string{"* * * * * (recurring): CRONMARK-B tick"}, DroppedUnnamed: true},
+			[]string{folded, dropped + `: "* * * * * (recurring): CRONMARK-B tick", and others it did not name.`}},
+		{"none named", Result{Folded: []string{"* * * * * (recurring): CRONMARK-A tick"}, DroppedUnnamed: true},
+			[]string{folded, dropped + "."}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			tc.result.Success, tc.result.Text = true, "done"
+			text := runReport(PendingRun{}, tc.result)
+			for _, want := range tc.want {
+				if !strings.Contains(text, want) {
+					t.Errorf("the report lacks %q:\n%s", want, text)
+				}
+			}
+		})
 	}
 }

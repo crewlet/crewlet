@@ -492,7 +492,7 @@ type Result struct {
 
 	// Scheduled names the jobs the run scheduled in its harness's own
 	// scheduler that were still pending as it ended, by schedule and prompt,
-	// which a later run of its session may fire; TimedOut names the work its
+	// which a later run may fire where its harness keeps them; TimedOut names the work its
 	// harness's own time limit stopped before it finished. Each bounded as
 	// [BoundShells] bounds a shell's name, its More counting the rest, and set
 	// by a runner's collection off its harness's records; the run's report
@@ -502,6 +502,20 @@ type Result struct {
 	ScheduledMore int
 	TimedOut      []string
 	TimedOutMore  int
+
+	// Folded names the jobs of its harness's own scheduler whose fire its
+	// harness folded into the turn of a note the engine gave the run, by
+	// schedule and prompt: the agent read the prompt there, and no turn of the
+	// job's own ran. Dropped names the other jobs due then whose fires the
+	// harness may have dropped as it did so, and DroppedUnnamed says it may have
+	// dropped others the runner could not name. Bounded and set as [Scheduled];
+	// the run's report says them ([harnessLeftText]). No mark: the agent was
+	// not asked to act on them, and a job is the run's own.
+	Folded         []string
+	FoldedMore     int
+	Dropped        []string
+	DroppedMore    int
+	DroppedUnnamed bool
 
 	// SessionID is the harness session the run worked in, as its harness reported it
 	// or, where it reported nothing — or nothing shaped as a harness's session
