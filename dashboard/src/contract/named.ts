@@ -18,6 +18,7 @@ export const NAMED_REF_KINDS = [
   "turn",
   "schedule",
   "a2a_channel",
+  "meet",
   "seat",
   "chat_room",
 ] as const;
