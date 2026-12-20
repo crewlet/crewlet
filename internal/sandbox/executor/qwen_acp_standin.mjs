@@ -57,7 +57,9 @@
 //                     comes in: its prompt, its source (cron where unset),
 //                     its time (once the minute the brief's turn ended in is
 //                     over, or atMs after the brief's turn ended), whether it
-//                     comes after that prompt's turn shows instead (after),
+//                     comes after that prompt's turn shows instead (after;
+//                     a blocked prompt's, after the notice of its block, or
+//                     during "hook", between its hook's end and that notice),
 //                     and how long that turn then says nothing (slowMs);
 //                     early, the brief replayed in a minute's first 30 s, the
 //                     minute after it no multiple of 30, its updates'
@@ -178,18 +180,22 @@ const hookBlock = capture(path.join(path.dirname(env.QWEN_FAKE_TURN), "hook-bloc
 const hookStop = capture(path.join(path.dirname(env.QWEN_FAKE_TURN), "hook-stopped.updates.jsonl"))
 
 // blocked tells of a prompt's block by a hook and ends its turn, as 0.28.4
-// does: a client's prompt after the brief's, text, recorded all the same.
-async function blocked(id, text) {
+// does: a client's prompt after the brief's, text, recorded all the same; a
+// fold's fire between the hook's end and the notice of the block (during
+// "hook"), or after it (after).
+async function blocked(id, text, fold) {
   if (text !== undefined) recordPrompt(text)
   const [started, ...rest] = background?.blockHow === "stop" ? hookStop : hookBlock
   update(started)
   if (background?.blockSaysMs) update(subagentRequest[0])
   for (const fields of rest.slice(0, -1)) update(fields)
+  if (fold?.during === "hook") await fire(fold)
   if (background?.blockSaysMs) {
     update(subagentRequest[1])
     await new Promise((resolve) => setTimeout(resolve, background.blockSaysMs))
   }
   update(rest.at(-1))
+  if (fold?.after) await fire(fold)
   send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } })
 }
 // notices is the notification hold of each notice not yet told, busy whether a
@@ -375,7 +381,7 @@ async function notify(turnId, about, text, shown = true) {
 async function held(id, text) {
   log({ prompt: text, at: Date.now() })
   if (background?.blockPrompt === text) {
-    await blocked(id, text)
+    await blocked(id, text, background.fold)
     beat()
     return
   }

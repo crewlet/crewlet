@@ -264,8 +264,8 @@ class Host {
     this.requests = 0
     // blocked is the prompt of the run's a hook kept from the model, once one
     // did (hooked); shown whether a request of the brief's turn has started;
-    // hookEnded the newest UserPromptSubmit hook to end, the prompt's next
-    // update yet to come.
+    // hookEnded the newest UserPromptSubmit hook to end, until its prompt's
+    // request starts or the prompt is answered (hookOver).
     this.blocked = null
     this.shown = false
     this.hookEnded = null
@@ -330,6 +330,7 @@ class Host {
       ended = { error: { message: String(err?.message ?? err) } }
     }
     this.prompting = false
+    this.hookOver()
     const briefed = ended?.result?.stopReason
     const goes = briefed === "end_turn" && this.blocked === null
     const shells = this.config.hold && goes ? await this.holdSettle(session) : await this.settle(session, goes)
@@ -440,14 +441,30 @@ class Host {
     const life = meta?.hookLifecycle
     if (this.prompting && clientRequest(update)) this.shown = true
     if (life !== undefined) {
-      if (life.eventName === "UserPromptSubmit" && life.phase === "ended" &&
-        (this.hookEnded?.outcome !== "blocked" || life.outcome === "blocked")) this.hookEnded = life
+      if (life.eventName !== "UserPromptSubmit" || life.phase !== "ended") return
+      if (this.hookEnded?.outcome !== "blocked" || life.outcome === "blocked") this.hookEnded = life
+      // A PROMPT'S HOOK HAS RUN: a fire after it is no crossing of the prompt
+      // (updated), which a hook that keeps it starts no request for.
+      const mine = this.sending
+      if (mine?.written && !mine.delivered) mine.shut = true
       return
     }
-    const hook = this.hookEnded
-    this.hookEnded = null
+    if (this.hookEnded === null) return
+    if (clientRequest(update)) return this.hookOver()
     const said = /^\u2717 \*\*UserPromptSubmit blocked\*\*:\s*([\s\S]*)$/.exec(String(update?.content?.text ?? ""))
-    if (hook !== null && meta === undefined && update.sessionUpdate === "agent_message_chunk" && said) this.block(hook, said[1].trim())
+    if (meta === undefined && update.sessionUpdate === "agent_message_chunk" && said) {
+      const hook = this.hookEnded
+      this.hookOver()
+      this.block(hook, said[1].trim())
+    }
+  }
+
+  // hookOver forgets the newest UserPromptSubmit hook to end: its prompt's
+  // request started, Qwen Code said it kept that prompt, or answered it. NOT
+  // AT ANY OTHER UPDATE: a fire's prompt or another turn's can come between
+  // the hook's end and Qwen Code's word of its block.
+  hookOver() {
+    this.hookEnded = null
   }
 
   // block takes a hook's block of the prompt going in: the engine's note
@@ -647,7 +664,7 @@ class Host {
     const mine = this.sending
     if (update?.sessionUpdate === "user_message_chunk" && scheduledSources.has(update._meta?.source)) {
       this.cronTurn = true
-      if (mine?.written && !mine.delivered) {
+      if (mine?.written && !mine.delivered && !mine.shut) {
         mine.crossed.push({ job: fired, ...this.schedule.dueAt(this.schedule.now(), fired === undefined || this.config.load) })
       }
       return
@@ -693,6 +710,7 @@ class Host {
     this.out({ type: "crewlet_qwen_said", number: mine.number, message: text })
     const m = await this.call("session/prompt", { sessionId: session, prompt: [{ type: "text", text }] }, true)
     mine.taken = false
+    this.hookOver()
     const reason = m?.result?.stopReason
     if (typeof reason === "string" && this.blocked === null) {
       this.lastTurn = reason
@@ -725,6 +743,7 @@ class Host {
       mine.written = mine.taken = true
       const m = await this.call("session/prompt", { sessionId: session, prompt: [{ type: "text", text: note }] }, true)
       mine.taken = false
+      this.hookOver()
       // A KEPT NOTE'S TURN IS NO TURN OF THE AGENT'S: the run's end is told by
       // the turn before it.
       if (typeof m?.result?.stopReason === "string") {

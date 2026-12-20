@@ -267,3 +267,36 @@ func TestAQwenRunWhoseTurnAKeptNoteCutIsNoSuccessUnlessATurnCarriedOn(t *testing
 		t.Errorf("success %v (%s), the run names %q kept; want a note taken at rest to cut nothing", res.Success, res.Error, res.NotesKept)
 	}
 }
+
+// A KEPT QWEN NOTE CROSSES NO FIRE, AND A FIRE NEVER HIDES ITS BLOCK: a
+// prompt a hook keeps starts no request, and Qwen Code starts a fire queued
+// behind it before answering it, a turn of its own, so the note's crossing
+// window closes as its hook ends; and a fire's prompt between that end and
+// Qwen Code's notice of the block leaves the block read.
+//
+// Mutations: keep the window open past the hook's end, or forget the hook's
+// end at any update of a turn's: red.
+func TestAKeptQwenNoteCrossesNoFireAndAFireNeverHidesItsBlock(t *testing.T) {
+	t.Parallel()
+	const text = "## A note from eve, sent while this turn was running\nuse staging"
+	agent := []map[string]any{{"tasks": []any{qwenTask("agent", "c1", "running")}}}
+	for name, fold := range map[string]map[string]any{
+		"a fire after the notice":  {"prompt": "CRONMARK-A tick", "atMs": 0, "after": true},
+		"a fire before the notice": {"prompt": "CRONMARK-A tick", "atMs": 0, "during": "hook"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			res, code, kept := qwenKeptRun(t, qwenNote{Seq: 1, ID: "n-1", Inbox: "qwen_1", Message: text, AtRest: true},
+				map[string]any{"launched": []string{"c1"}, "noDrain": true, "blockPrompt": text, "fold": fold,
+					"updates": qwenNever(t, "CRONMARK-A tick"), "asks": agent}, nil,
+				`{"do":"hold"}`, `working {"do":"hold"}`, `{"do":"end","why":"the engine ended it"}`)
+			if code != 0 || len(res.NotesKept) != 1 || kept != "kept qwen_1\n" {
+				t.Errorf("exit %d: the run names %q kept and lists %q; want the note kept", code, res.NotesKept, kept)
+			}
+			if len(res.Folded) != 0 || len(res.Dropped) != 0 || res.DroppedUnnamed {
+				t.Errorf("the run names %q folded and %q dropped, others unnamed %v; want no crossing",
+					res.Folded, res.Dropped, res.DroppedUnnamed)
+			}
+		})
+	}
+}
