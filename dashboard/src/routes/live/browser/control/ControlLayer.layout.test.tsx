@@ -832,6 +832,41 @@ test("a let go the picture's move kept from its aim is said until a later act is
   }
 });
 
+// KEYS TYPED ON AFTER A PRESS THE PICTURE'S MOVE KEPT FROM THE PAGE do
+// nothing on the controls that took them: Space, Page Down, End and the
+// arrows would scroll the dashboard, taking the picture from where the
+// person is asked to look again. Tab still moves on, so the keyboard is never
+// caught there.
+// Mutations: leave such keys to the web browser; take Tab too.
+test("keys typed on after a press the picture's move kept from the page scroll nothing", async () => {
+  const { at, above, picture, scroller, done } = await heldAmid({ above: 200 });
+  const keys: [string, boolean][] = [];
+  const heard = (e: KeyboardEvent) => keys.push([e.key, e.defaultPrevented]);
+  addEventListener("keydown", heard);
+  try {
+    await userEvent.click(picture);
+    await at.pass();
+    above.style.height = "180px";
+    await painted();
+    await userEvent.click(picture);
+    await at.pass();
+    expect(document.activeElement).toBe(host.querySelector(".browser-control-layer"));
+    const where = () => [scroller.scrollTop, picture.getBoundingClientRect().top];
+    const before = where();
+    await userEvent.keyboard("a /{PageDown}{End}{ArrowDown}");
+    // A key's scroll shows by the second frame after it (`steady.ts`).
+    for (let frame = 0; frame < 3; frame++) await painted();
+    expect(where()).toEqual(before);
+    expect(keys).toEqual(["a", " ", "/", "PageDown", "End", "ArrowDown"].map((k) => [k, true]));
+    keys.length = 0;
+    await userEvent.keyboard("{Tab}");
+    expect([keys, document.activeElement]).toEqual([[["Tab", false]], button("Hand back")]);
+  } finally {
+    removeEventListener("keydown", heard);
+    done();
+  }
+});
+
 /** Presses the middle of el in the task this runs in, as a press the page reads at once. */
 function pressNow(el: HTMLElement) {
   const { left, top, width, height } = el.getBoundingClientRect();

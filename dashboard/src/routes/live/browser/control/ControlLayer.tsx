@@ -77,7 +77,12 @@
  * has ended. A state that changes by itself moves focus only where the control
  * that held it went with it (`lib/focusLanding.ts`); where that was the
  * picture's own keyboard, as its picture stops being live, to the controls
- * and none of their presses, since the keys still coming would press one.
+ * and none of their presses, since the keys still coming would press one, as
+ * a press on the picture that goes nowhere does ([keepKeys]). Those keys were
+ * meant for the page: until focus leaves the controls, one that types or
+ * moves does nothing there ([typedOn]), where the web browser's own would
+ * scroll the dashboard, find in it or go back a page, taking the picture from
+ * where the person looks again. Tab still moves on, so no keyboard is caught.
  */
 
 import {
@@ -352,6 +357,32 @@ interface Press {
 
 const NO_DRAFT: HandBackDraft = { result: null, note: "" };
 
+/** Keys that move a caret in a field, and elsewhere scroll the page or, held with some, go back a page. */
+const MOVING_KEYS = new Set([
+  "ArrowUp",
+  "ArrowDown",
+  "ArrowLeft",
+  "ArrowRight",
+  "Home",
+  "End",
+  "PageUp",
+  "PageDown",
+]);
+
+/** Keys that edit a field's text, beside those typing a character. */
+const EDITING_KEYS = new Set(["Enter", "Backspace", "Delete"]);
+
+/**
+ * Whether e is a key of typing in a field: one that moves, whatever is held
+ * with it, and one that types a character, a space among them, or edits,
+ * held with neither Control nor Meta, whose shortcuts are the person's own.
+ */
+function typedOn(e: { key: string; ctrlKey: boolean; metaKey: boolean }): boolean {
+  if (MOVING_KEYS.has(e.key)) return true;
+  if (e.ctrlKey || e.metaKey) return false;
+  return EDITING_KEYS.has(e.key) || [...e.key].length === 1;
+}
+
 function Layer({
   turnId,
   launchId,
@@ -437,30 +468,39 @@ function Layer({
       ? idleWords(state.taken, state.unusedSince + state.taken.idle_limit_ms - now, handing)
       : "",
   );
+  /** The controls' root while it holds the keys the picture let go of, null while not. */
+  const keptKeys = useRef<HTMLElement | null>(null);
+  /**
+   * Hands the keys the picture let go of to the controls and to none of their
+   * presses, the keys still coming being meant for the page: as it stops being
+   * live, where they would press one, and as a press on it goes nowhere, where
+   * they would land on the page's earlier focus.
+   */
+  const keepKeys = useCallback(() => {
+    const el = root.current;
+    el?.focus({ preventScroll: true });
+    keptKeys.current = el !== null && document.activeElement === el ? el : null;
+  }, []);
   useLayoutEffect(() => {
     const ofPress = pressed.current;
     pressed.current = false;
     if (!ofPress && !(focus.gone() && focusOnPage())) return;
+    if (!ofPress && typing.current) {
+      keepKeys();
+      return;
+    }
     const answers = form ? asked.current : null;
-    // A PICTURE THAT LETS GO OF THE KEYBOARD BY ITSELF hands it to the controls
-    // and to none of their presses: the keys still coming would press one.
     const next =
-      !ofPress && typing.current
-        ? root.current
-        : state.phase === "confirming"
-          ? asked.current
-          : state.phase === "ended"
-            ? root.current
-            : (answers?.querySelector<HTMLElement>("input:checked") ??
-              answers?.querySelector<HTMLElement>("input") ??
-              first.current);
+      state.phase === "confirming"
+        ? asked.current
+        : state.phase === "ended"
+          ? root.current
+          : (answers?.querySelector<HTMLElement>("input:checked") ??
+            answers?.querySelector<HTMLElement>("input") ??
+            first.current);
     // A press shows what it asks; what went by itself scrolls nothing.
     (next ?? root.current)?.focus({ preventScroll: !ofPress });
   });
-  // A PRESS ON THE PICTURE THAT WENT NOWHERE hands the keyboard to the
-  // controls and to none of their presses, as a picture that stops being live
-  // does: the keys still coming would land on the page's earlier focus.
-  const away = useCallback(() => root.current?.focus({ preventScroll: true }), []);
   /** act, a press's, then focus where the state it makes is read. */
   const press = (act: () => void) => () => {
     pressed.current = true;
@@ -635,7 +675,21 @@ function Layer({
         const target: EventTarget = event.target;
         typing.current = target === sink.current;
       }}
-      onBlur={focus.onBlur}
+      onBlur={(event) => {
+        focus.onBlur(event);
+        // Moved off within the page, not by the window losing focus, which
+        // keeps the root the active element.
+        const target: EventTarget = event.target;
+        if (target === keptKeys.current && document.activeElement !== target) {
+          keptKeys.current = null;
+        }
+      }}
+      onKeyDown={(event) => {
+        // KEYS THE PICTURE LET GO OF DO NOTHING HERE (the module doc's "What
+        // is heard, and where focus goes").
+        const target: EventTarget = event.target;
+        if (target === keptKeys.current && typedOn(event)) event.preventDefault();
+      }}
     >
       {has && <WhoHasIt who={has.who} sentence={has.sentence} />}
       {asks}
@@ -676,7 +730,7 @@ function Layer({
             sink={sink}
             step={step}
             onHeard={onHeard}
-            away={away}
+            away={keepKeys}
           />
         </PictureStood>
       )}

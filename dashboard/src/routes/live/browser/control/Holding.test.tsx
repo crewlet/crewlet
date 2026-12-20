@@ -1801,10 +1801,14 @@ describe("the page while its picture is not live", () => {
 describe("the page while held", () => {
   // KEYS THE PICTURE LETS GO OF BY ITSELF, as it stops being live, land on the
   // controls and none of their presses: the keys still coming would press one.
+  // There a key that types or moves does nothing, as it would scroll the
+  // dashboard or go back a page; Tab moves on, a shortcut is the person's, and
+  // once the keyboard has left the controls they take no key.
   //
-  // Mutation: land them where a control that goes lands its focus, the row's
-  // first press.
-  test("keys the picture lets go of by itself land on the controls, not a press", async () => {
+  // Mutations: land them where a control that goes lands its focus, the row's
+  // first press; leave such keys to the web browser; take Tab or a shortcut;
+  // go on taking them once the keyboard has left.
+  test("keys the picture lets go of by itself land on the controls, and do nothing there", async () => {
     const at = await holding();
     keysToPage();
     expect(focused()).toBe(sink());
@@ -1812,6 +1816,19 @@ describe("the page while held", () => {
     await at.pass();
     expect(screen.queryByLabelText(SINK_LABEL)).toBeNull();
     expect(focused()).toBe(layer());
+    /** Whether a key pressed on the controls is left to the web browser. */
+    const left = (key: string, held: Record<string, boolean> = {}) =>
+      fireEvent.keyDown(layer(), { key, ...held });
+    const typed = [" ", "x", "Enter", "Backspace", "ArrowDown", "PageDown", "End", "Home"];
+    expect(typed.map((key) => left(key))).toEqual(typed.map(() => false));
+    expect([left("ArrowLeft", { altKey: true }), left("ArrowUp", { metaKey: true })]).toEqual([
+      false,
+      false,
+    ]);
+    expect([left("Tab"), left("f", { ctrlKey: true })]).toEqual([true, true]);
+    act(() => button("Hand back").focus());
+    act(() => layer().focus());
+    expect(left(" ")).toBe(true);
   });
 
   // THE BAR FIRST, with how keys leave the page drawn under it for every

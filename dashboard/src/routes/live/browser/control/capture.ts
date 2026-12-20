@@ -49,14 +49,15 @@
  * (`steady.ts`), and a press made on it before it has stood for half a second
  * where the person's screen shows it was aimed at a point it no longer shows.
  * Such a press goes nowhere, and is said; it takes the keyboard from the page
- * for the controls ([CaptureOptions.away]), where the keys still coming press
- * nothing, since on the page they would go to what had the focus before. A
- * later press of a click that went goes only while the picture still stood,
- * and the rest of the click nowhere once one did not; where none of it went,
- * the first press made once the picture stood begins the page's click,
- * counted from it ([Capturer.clickOf]). A held button's moves wait for it to
- * stand, the page keeping the pointer where it last had it, and its let go
- * made before then goes there, said where a move was kept from the page.
+ * for the controls ([CaptureOptions.away]), where the keys still coming do
+ * nothing (`ControlLayer.tsx`), since on the page they would go to what had
+ * the focus before. A later press of a click that went goes only while the
+ * picture still stood, and the rest of the click nowhere once one did not;
+ * where none of it went, the first press made once the picture stood begins
+ * the page's click, counted from it ([Capturer.clickOf]). A held button's
+ * moves wait for it to stand, the page keeping the pointer where it last had
+ * it, and its let go made before then goes there, said where a move was kept
+ * from the page.
  *
  * # Keys and text
  *
