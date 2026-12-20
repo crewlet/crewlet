@@ -1,0 +1,91 @@
+package engine
+
+import (
+	"context"
+	"slices"
+
+	"github.com/crewlet/crewlet/internal/agent/runner"
+	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/sandbox"
+)
+
+// openHeard opens the message that carried turnID's run on out of a meet
+// (asked.Meet), sealed to the job that waited, into told, the runner's account
+// of it ([runner.MeetHeard]): left unopened where this node cannot open it,
+// which [runSteers.openWake] says, so the run is told a message came that it
+// must read in the meet, never told nothing.
+func (s *runSteers) openHeard(turnID string, asked *sandbox.AskedRun, told *runner.Asked) {
+	if s == nil || asked == nil || asked.Meet == nil || asked.Meet.Heard == nil || told == nil ||
+		told.Meet == nil {
+		return
+	}
+	w, ok := s.openWake(turnID, asked.Meet.Job, *asked.Meet.Heard)
+	if !ok {
+		return
+	}
+	told.Meet.Heard, told.Meet.Unopened = &w, false
+}
+
+// hearInMeet carries run, parked in a meet, on with h: what carries it on
+// written on its record ([sandbox.PendingStore.HearInMeet]), then its seat's
+// watch woken ([Engine.watchWaits]), which delivers the carry-on and delivers
+// it again at each backstop until the holder claims it ([Engine.answerWaits]).
+// So once the write lands the message is the run's, whatever the delivery
+// does next. HeardBefore wakes the watch too: the delivery may be the step
+// that was lost.
+func (e *Engine) hearInMeet(ctx context.Context, handle string, run sandbox.PendingRun,
+	h sandbox.Hearing) (sandbox.HeardOutcome, error) {
+
+	outcome, err := e.runSteers.store.HearInMeet(ctx, run.TurnID, h)
+	if err == nil && outcome != sandbox.HeardNotParked {
+		e.watchWaits(ctx, handle)
+	}
+	return outcome, err
+}
+
+// mailCarriesOn carries every run of listed parked in a meet, and not yet
+// carried on, on with the mail evs: each run whose conversation evs are of, or
+// which one of evs relates to ([Engine.relatedRun]). Other mail ends a wait in
+// a meet, held or parked; the mail itself waits aside for the job that carries
+// the run on, whose router files it as a note. It answers the parked run it
+// carried on that the mail waits behind, if there is one.
+func (e *Engine) mailCarriesOn(ctx context.Context, handle string, listed []sandbox.PendingRun,
+	conversation string, evs []*events.Event) (sandbox.PendingRun, bool) {
+
+	parked := slices.DeleteFunc(slices.Clone(listed), func(run sandbox.PendingRun) bool {
+		return run.MeetWait == nil || run.MeetWait.Over() || !run.WaitsOnRuns()
+	})
+	if len(parked) == 0 {
+		return sandbox.PendingRun{}, false
+	}
+	var carried []sandbox.PendingRun
+	for _, run := range parked {
+		if conversation != "" && run.ConversationKey == conversation {
+			carried = append(carried, run)
+		}
+	}
+	if wrote, ok := e.writtenOf(ctx, handle, parked); ok {
+		for _, ev := range evs {
+			if run, related := e.relatedRun(ctx, handle, parked, ev, wrote); related &&
+				!slices.ContainsFunc(carried, func(c sandbox.PendingRun) bool { return c.TurnID == run.TurnID }) {
+				carried = append(carried, run)
+			}
+		}
+	}
+	var behind sandbox.PendingRun
+	for _, run := range carried {
+		outcome, err := e.hearInMeet(ctx, handle, run,
+			sandbox.Hearing{Launch: run.LaunchID, Meet: run.MeetWait.Meet})
+		if err != nil {
+			// UNDECIDED: the mail waits aside behind the parked run all the
+			// same, and the next delivery to it tries again.
+			log.WarnContext(ctx, "seat_meet_mail_unheard", "seat", handle, "turn_id", run.TurnID,
+				"meet_id", run.MeetWait.Meet.String(), "error", err.Error(),
+				"detail", "the run parked in a meet was not carried on by the mail that came for it")
+		}
+		if outcome != sandbox.HeardNotParked && behind.TurnID == "" {
+			behind = run
+		}
+	}
+	return behind, behind.TurnID != ""
+}

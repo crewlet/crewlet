@@ -1427,6 +1427,8 @@ func (e *Engine) resumeTurn(ctx context.Context, in resumeInput) error {
 	// lands.
 	input.OnPhase = func(ph phase.Phase) { status.Phase(ph.String()) }
 	input.Resume = runnerResume(in, e.runSteers.carried(in.Run), sandbox.NewCallSeal(e.cipher), e.leads)
+	// AND THE MESSAGE HEARD IN A MEET THE RUN WAITED IN, opened.
+	e.runSteers.openHeard(in.Run.TurnID, in.Asked, input.Resume.Asked)
 	// AND EVERY WAKE A CONTINUATION OF THE RUN'S SESSION MAY HOLD, off the same
 	// record: each one read, and each its job was served and never read.
 	input.Resume.Wakes = e.runSteers.carriedWakes(in.Run)
@@ -2010,6 +2012,11 @@ func runnerAsked(asked *sandbox.AskedRun, seal *sandbox.CallSeal) *runner.Asked 
 		Branch: asked.Branch, SessionID: asked.SessionID, BoxKept: asked.BoxKept,
 		Label: asked.Label, Withdrawn: asked.Withdrawn, Waited: asked.Waited, Called: asked.Called,
 		CallsReturned: asked.CallsReturned,
+	}
+	if m := asked.Meet; m != nil {
+		// UNOPENED UNTIL THE RESUME OPENS IT with the run steers
+		// ([runSteers.openHeard]), which this mapping does not hold.
+		out.Meet = &runner.MeetHeard{Meet: m.Meet, Mail: m.Mail, Unopened: m.Heard != nil}
 	}
 	if refused := asked.Refused; refused != nil {
 		// A REFUSAL, NEVER AN EMPTY ANSWER: the run is told the reply did
