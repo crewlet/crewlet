@@ -66,7 +66,8 @@ type qwenLineWire struct {
 	// own on its background subagents followed it.
 	BriefReason json.RawMessage `json:"brief_reason"`
 	Error       json.RawMessage `json:"error"`
-	// Shells is the background shells the run's end stopped ([qwenShellsEvent]).
+	// Shells is the background shells and monitors the run's end stopped
+	// ([qwenShellsEvent]).
 	Shells json.RawMessage `json:"shells"`
 }
 

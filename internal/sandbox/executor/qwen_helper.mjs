@@ -94,6 +94,12 @@ const taskPollMs = 1_000
 // taskTold is the ends of a background task Qwen Code tells the main agent of.
 const taskTold = new Set(["completed", "failed"])
 
+// endsWithRun is the kinds of background task that end with the run and are
+// named as they do: a shell, and a monitor, which watches a command's output
+// and tells the main agent of what it prints (`mon_<16 hex>`, read from
+// 0.28.4's bundle).
+const endsWithRun = new Set(["shell", "monitor"])
+
 // taskOver is every state a run does not wait in. A PAUSED subagent is one:
 // only a person resumes it, and no person is at a headless run.
 const taskOver = new Set([...taskTold, "cancelled", "paused"])
@@ -367,8 +373,8 @@ class Host {
   }
 
   // settle waits, where wait is set, for every subagent the turn left in the
-  // background, and answers the shells still running as the run ends, which end
-  // with it. Each is done once its task is and the main agent was told of it
+  // background, and answers the shells and monitors still running as the run
+  // ends, which end with it. Each is done once its task is and the main agent was told of it
   // (told); one the main agent stopped is told of nowhere (measured on 0.28.4).
   // A shell may never end, so none is waited for.
   async settle(session, wait) {
@@ -384,8 +390,8 @@ class Host {
         process.stderr.write("crewlet: Qwen Code did not list its background tasks: " + String(reply.error.message ?? "") + "\n")
         break
       }
-      shells = tasks.filter((t) => t?.kind === "shell" && t.status === "running")
-        .map((t) => ({ id: String(t.id ?? ""), command: String(t.description ?? t.label ?? "") }))
+      shells = tasks.filter((t) => endsWithRun.has(t?.kind) && t.status === "running")
+        .map((t) => ({ id: String(t.id ?? ""), command: String(t.description ?? t.label ?? t.command ?? "") }))
       const held = tasks.some((t) => t?.kind === "agent" && t.isBackgrounded === true && (!taskOver.has(t.status) ||
         (taskTold.has(t.status) && (this.untold.has(t.toolUseId) || this.untold.has(t.id)))))
       if (!wait || (reply && !held && this.turns.size === 0 && asked === this.turned)) break
