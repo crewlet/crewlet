@@ -159,7 +159,7 @@ func TestABombInAStoresSchemaEndsTheChildNotTheEngine(t *testing.T) {
 }
 
 // THE CHILD IS THIS VERY BINARY, HANDED NOTHING OF THE ENGINE'S ENVIRONMENT
-// but its GOMAXPROCS and where the driver's library is cached, and
+// but its mark, its GOMAXPROCS and where the driver's library is cached, and
 // runs in the store's own directory: an upgrade that replaced the binary's
 // file runs no other version as its child, and a value the scrub takes out
 // rides only its request, never its environment or arguments.
@@ -172,15 +172,15 @@ func TestAStoresRebuildIsHandedNoEnvironmentOfTheEngines(t *testing.T) {
 	if cmd.Path != sandbox.SelfExe() {
 		t.Errorf("the child is %s, want this binary as %s", cmd.Path, sandbox.SelfExe())
 	}
-	want := []string{"GOMAXPROCS=2", nativelib.CacheEnv + "=" + nativelib.CacheRoot()}
+	want := []string{storeRebuildMarker + "=1", "GOMAXPROCS=2", nativelib.CacheEnv + "=" + nativelib.CacheRoot()}
 	if !slices.Equal(cmd.Env, want) {
 		t.Errorf("the child's environment is %q, want %q", cmd.Env, want)
 	}
-	if cmd.Dir != dir || !slices.Equal(cmd.Args[1:], []string{StoreRebuildCommand}) {
-		t.Errorf("the child runs %q in %s, want %q in %s", cmd.Args[1:], cmd.Dir, StoreRebuildCommand, dir)
+	if cmd.Dir != dir || !slices.Equal(cmd.Args[1:], []string{storeRebuildCommand}) {
+		t.Errorf("the child runs %q in %s, want %q in %s", cmd.Args[1:], cmd.Dir, storeRebuildCommand, dir)
 	}
 	var out bytes.Buffer
-	if err := RunStoreRebuild([]string{"x"}, strings.NewReader("{}"), &out); err == nil || out.Len() != 0 {
+	if err := runStoreRebuild([]string{"x"}, strings.NewReader("{}"), &out); err == nil || out.Len() != 0 {
 		t.Errorf("a child given an argument ran: %v, %q", err, out.String())
 	}
 }

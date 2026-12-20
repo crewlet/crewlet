@@ -25,18 +25,24 @@ import (
 // rebuild runs its schema's text through the driver and so evaluates what the
 // box chose (a CHECK, a DEFAULT, an expression index) in the driver's native
 // code, where a bomb or a crash would end the engine. So the rebuild is this
-// very binary run again ([sandbox.SelfExe], `crewlet store-rebuild`,
-// [StoreRebuildCommand]) with no environment but the driver's library cache,
-// in the store's own directory, its OOM priority a box's and its address
-// space, CPU time and file size held to limits it sets itself before it opens
-// anything ([limitStoreRebuild]), and the take's time and
-// [storeRebuildTimeout] to live. Its request and answer are JSON; a child that
-// ends without an answer refuses the store. The engine checks the copy itself
-// ([checkRebuilt]); docs/concepts/code-sandbox.md has the whole account.
+// very binary run again ([sandbox.SelfExe]), dispatched by this package's own
+// init ([dispatchStoreRebuild]) so any binary that rebuilds a store is one its
+// child runs as, with no environment but the driver's library cache, in the
+// store's own directory, its OOM priority a box's and its address space, CPU
+// time and file size held to limits it sets itself before it opens anything
+// ([limitStoreRebuild]), and the take's time and [storeRebuildTimeout] to
+// live. Its request and answer are JSON; a child that ends without an answer
+// refuses the store. The engine checks the copy itself ([checkRebuilt]);
+// docs/concepts/code-sandbox.md has the whole account.
 
-// StoreRebuildCommand is the subcommand a store is rebuilt under: `crewlet
-// store-rebuild`, the binary's own dispatch [RunStoreRebuild].
-const StoreRebuildCommand = "store-rebuild"
+// storeRebuildCommand is the child's one argument and [storeRebuildMarker]
+// its environment's mark: a process started with both is a store's rebuild.
+// Both, so neither an operator's variable nor a person's argument makes the
+// engine one.
+const (
+	storeRebuildCommand = "store-rebuild"
+	storeRebuildMarker  = "CREWLET_STORE_REBUILD"
+)
 
 // storeRebuildProcs is the child's GOMAXPROCS: its work is one connection's,
 // in sequence, and the collector keeps a second. Pinned, because each thread
@@ -106,11 +112,11 @@ type storeRebuildAnswer struct {
 }
 
 // storeRebuildCmd is the child's command for the store in dir: this binary,
-// in dir, with no environment but its GOMAXPROCS and where the driver's
-// library is cached.
+// in dir, with no environment but its mark, its GOMAXPROCS and where the
+// driver's library is cached.
 func storeRebuildCmd(ctx context.Context, dir string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, sandbox.SelfExe(), StoreRebuildCommand) //nolint:gosec // this binary
-	cmd.Env = []string{"GOMAXPROCS=" + strconv.Itoa(storeRebuildProcs),
+	cmd := exec.CommandContext(ctx, sandbox.SelfExe(), storeRebuildCommand) //nolint:gosec // this binary
+	cmd.Env = []string{storeRebuildMarker + "=1", "GOMAXPROCS=" + strconv.Itoa(storeRebuildProcs),
 		nativelib.CacheEnv + "=" + nativelib.CacheRoot()}
 	cmd.Dir, cmd.WaitDelay = dir, storeRebuildWaitDelay
 	return cmd
@@ -170,17 +176,18 @@ func (b *boundedBuffer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// DispatchIfStoreRebuild runs this process as a store's rebuild when it was
-// started as one, and exits; otherwise it returns at once. For the test
-// binaries whose takes rebuild a store, which re-run themselves as the child
-// ([storeRebuildCmd]); the binary's own dispatch is [RunStoreRebuild] in its
-// command switch.
-func DispatchIfStoreRebuild() {
-	if len(os.Args) < 2 || os.Args[1] != StoreRebuildCommand {
+func init() { dispatchStoreRebuild() }
+
+// dispatchStoreRebuild runs this process as a store's rebuild when it was
+// started as one ([storeRebuildCmd]), and exits; otherwise it returns at once.
+// From this package's init, before any main or TestMain: every binary that
+// links the rebuild starts its child as itself.
+func dispatchStoreRebuild() {
+	if os.Getenv(storeRebuildMarker) != "1" || len(os.Args) < 2 || os.Args[1] != storeRebuildCommand {
 		return
 	}
 	code := 0
-	if err := RunStoreRebuild(os.Args[2:], os.Stdin, os.Stdout); err != nil {
+	if err := runStoreRebuild(os.Args[2:], os.Stdin, os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		code = 1
 	}
@@ -189,19 +196,19 @@ func DispatchIfStoreRebuild() {
 	syscall.Exit(code)
 }
 
-// RunStoreRebuild is `crewlet store-rebuild`: the store [rebuildInChild] asks
-// for, read from stdin, rebuilt under the child's limits, its answer one JSON
-// line on stdout. An error is the child failing, which refuses the store.
-func RunStoreRebuild(args []string, stdin io.Reader, stdout io.Writer) error {
+// runStoreRebuild is the child: the store [rebuildInChild] asks for, read
+// from stdin, rebuilt under the child's limits, its answer one JSON line on
+// stdout. An error is the child failing, which refuses the store.
+func runStoreRebuild(args []string, stdin io.Reader, stdout io.Writer) error {
 	if len(args) != 0 {
-		return fmt.Errorf("usage: crewlet %s (it reads its request on stdin, from the engine)", StoreRebuildCommand)
+		return fmt.Errorf("%s takes no argument: it reads its request on stdin, from the engine", storeRebuildCommand)
 	}
 	var req storeRebuildRequest
 	if err := json.NewDecoder(stdin).Decode(&req); err != nil {
-		return fmt.Errorf("%s: reading the request: %w", StoreRebuildCommand, err)
+		return fmt.Errorf("%s: reading the request: %w", storeRebuildCommand, err)
 	}
 	if err := limitStoreRebuild(req); err != nil {
-		return fmt.Errorf("%s: %w", StoreRebuildCommand, err)
+		return fmt.Errorf("%s: %w", storeRebuildCommand, err)
 	}
 	e := &asideStore{name: req.Name, dir: filepath.Clean(req.Dir)}
 	var answer storeRebuildAnswer

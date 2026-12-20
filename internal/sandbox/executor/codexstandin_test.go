@@ -46,8 +46,6 @@ const (
 func TestMain(m *testing.M) {
 	// A direct box's job runs under this binary as its supervisor.
 	jobsupervisor.DispatchIfSupervisor()
-	// A take's store is rebuilt by this binary run again (storerebuildchild.go).
-	executor.DispatchIfStoreRebuild()
 	kubetest.RunReaper()
 	if socket := os.Getenv(codexStandInSocket); socket != "" {
 		os.Exit(serveCodexStandIn(socket, os.Getenv(codexStandInRecord)))
