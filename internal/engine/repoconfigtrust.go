@@ -387,3 +387,49 @@ func gatesRepoConfig(c *Company, seat *org.Role) bool {
 		return repoconfig.Harness(agent.Harness()).Valid()
 	})
 }
+
+// launchRepoConfig is turn's seat's trust in repositories' own config for
+// harness, the one its launch runs, as the launch hands it to the box
+// ([sandbox.RepoConfigTrusts]): nil for a harness that loads none at a
+// trusted digest. UNREAD, NEVER EMPTY, where the trusts cannot be read: the
+// run then loads no checkout's config and says the store did not answer,
+// where an empty list would tell it the seat trusts nothing.
+func (e *Engine) launchRepoConfig(ctx context.Context, turn *turnctx.Turn,
+	harness string) *sandbox.RepoConfigTrusts {
+
+	h := repoconfig.Harness(harness)
+	if !h.Valid() {
+		return nil
+	}
+	out := &sandbox.RepoConfigTrusts{Harness: h}
+	trusts, err := e.seatTrusts(ctx, turn)
+	if err != nil {
+		log.WarnContext(ctx, "repo_config_trusts_unread", "seat", turn.Handle(), "harness", harness,
+			"error", err, "detail", "the run loads no repository's own config")
+		out.Unread = true
+		return out
+	}
+	for _, t := range trusts {
+		if t.Harness == h {
+			out.Trusted = append(out.Trusted, sandbox.RepoConfigTrusted{RepoKey: t.RepoKey, Digest: t.Digest})
+		}
+	}
+	return out
+}
+
+// seatTrusts is every trust of turn's seat, keyed by the seat's id as the
+// tool files it ([runTrusts.ref]).
+func (e *Engine) seatTrusts(ctx context.Context, turn *turnctx.Turn) ([]coord.RepoConfigTrust, error) {
+	if e.backends == nil || e.backends.Fleet == nil {
+		return nil, errNoTrustStore
+	}
+	seat, err := uuid.Parse(turn.AgentID())
+	if err != nil {
+		return nil, fmt.Errorf("engine: seat %s has no agent id: %w", turn.Handle(), err)
+	}
+	trusts, err := e.backends.Fleet.RepoConfigTrustsOf(ctx, seat)
+	if err != nil {
+		return nil, fmt.Errorf("engine: reading the seat's trusts: %w", err)
+	}
+	return trusts, nil
+}

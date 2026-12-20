@@ -606,3 +606,69 @@ func TestTheTrustIsOfferedOnlyToARunWhoseHarnessGatesRepositoryConfig(t *testing
 		}
 	}
 }
+
+// trustsBesideAnother is a store that also answers each seat's trust of a
+// harness this build does not gate, as a newer node may have filed it.
+type trustsBesideAnother struct{ trustBase }
+
+func (s trustsBesideAnother) RepoConfigTrustsOf(ctx context.Context, seat uuid.UUID) ([]coord.RepoConfigTrust,
+	error) {
+	held, err := s.trustBase.RepoConfigTrustsOf(ctx, seat)
+	return append(held, coord.RepoConfigTrust{Seat: seat, RepoKey: "git:example.com/acme/newer",
+		Harness: "newer-harness", Digest: digestOf(9)}), err
+}
+
+// A LAUNCH CARRIES ITS SEAT'S TRUSTS FOR THE HARNESS IT RUNS AND NO OTHER: its
+// seat's trusts of a Gitlet repository and a remote reach the box under the
+// keys the tool files them by; another seat's trust and its own of another
+// harness do not; and a harness that gates no repository's config is handed
+// none at all.
+//
+// Mutations, each red: carry every harness's trust; read the trusts of no
+// particular seat.
+func TestALaunchCarriesOnlyItsSeatsTrustsForTheHarnessItRuns(t *testing.T) {
+	t.Parallel()
+	rig := newTrustRig(t)
+	seat := uuid.MustParse(rig.turn.AgentID())
+	web, api := coord.RepoConfigGitletKey(rig.webID), "git:example.com/acme/api"
+	putTrust(t, rig.fleet, seat, web, 0)
+	putTrust(t, rig.fleet, seat, api, 1)
+	putTrust(t, rig.fleet, uuid.New(), "git:example.com/acme/other", 2)
+	rig.e.backends.Fleet = trustsBesideAnother{trustBase: rig.fleet}
+
+	got := rig.e.launchRepoConfig(t.Context(), rig.turn, executor.AntigravityCLIName)
+	want := []sandbox.RepoConfigTrusted{{RepoKey: api, Digest: digestOf(1)}, {RepoKey: web, Digest: digestOf(0)}}
+	if got == nil || got.Unread || got.Harness != repoconfig.AntigravityCLI || !slices.Equal(got.Trusted, want) {
+		t.Fatalf("the launch carries %+v, want the seat's Antigravity trusts %+v", got, want)
+	}
+	if got := rig.e.launchRepoConfig(t.Context(), rig.turn, "claude-code"); got != nil {
+		t.Errorf("a Claude Code launch carries %+v, want none", got)
+	}
+}
+
+// A LAUNCH WHOSE TRUSTS CANNOT BE READ CARRIES THEM UNREAD, NEVER EMPTY, and
+// logs why: an empty list would tell the run its seat trusts nothing, where
+// the store did not answer. A node holding no coordination store is the same.
+//
+// Mutation: answer an unread store with no trusts → Unread false, red.
+func TestALaunchWhoseTrustsCannotBeReadCarriesThemUnread(t *testing.T) {
+	logs := captureEngineLogs(t)
+	rig := newTrustRig(t)
+	for _, tc := range []struct {
+		name  string
+		fleet coord.Fleet
+	}{
+		{"a store that does not answer", trustsDown{trustBase: rig.fleet}},
+		{"a node with no store", nil},
+	} {
+		rig.e.backends.Fleet = tc.fleet
+		got := rig.e.launchRepoConfig(t.Context(), rig.turn, executor.AntigravityCLIName)
+		if got == nil || !got.Unread || len(got.Trusted) != 0 || got.Harness != repoconfig.AntigravityCLI {
+			t.Errorf("%s: the launch carries %+v, want its Antigravity trusts unread", tc.name, got)
+		}
+	}
+	if warned := logs.records("repo_config_trusts_unread", rig.turn.Handle()); len(warned) != 2 ||
+		warned[0]["level"] != "WARN" {
+		t.Errorf("repo_config_trusts_unread = %v, want one WARN per launch", warned)
+	}
+}
