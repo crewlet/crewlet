@@ -1120,11 +1120,12 @@ func TestAStoresValuesAreScrubbedThroughOneSetOfBuffers(t *testing.T) {
 // DRIVER'S WORDS: the driver hands EFBIG on as text wrapping its generic error
 // (measured: "turso: error: I/O error (pwrite): file too large"), so a refusal
 // is past the room once the file-size limit's signal came ([watchFileSize]);
-// a copy past max_page_count carries the driver's full mark ([store.ErrFull]).
+// a copy past max_page_count carries the driver's full mark ([store.ErrFull]),
+// which a full disk never does (measured: its I/O error, "no storage space").
 // Without either, whatever the words, it is the driver's own refusal.
 //
 // Mutations, each red: decide the room by the words "file too large", or the
-// pages by "database or disk is full".
+// pages by "database or disk is full"; read a full disk as the pages.
 func TestACopyPastItsRoomOrPagesIsToldByAConditionNotTheDriversWords(t *testing.T) {
 	t.Parallel()
 	room := "its copy or the copy's log would pass the 16384 bytes its rebuild holds for them"
@@ -1142,6 +1143,8 @@ func TestACopyPastItsRoomOrPagesIsToldByAConditionNotTheDriversWords(t *testing.
 		{"full, in other words", fmt.Errorf("%w: Database Full", store.ErrFull), false, pages, room},
 		{"the pages' words, unmarked", errors.New("database or disk is full"), false,
 			"its copy refused database or disk is full", pages},
+		{"a full disk", errors.New("turso: error: I/O error (pwritev): no storage space"), false,
+			"its copy refused turso: error: I/O error (pwritev): no storage space", pages},
 	} {
 		r := &rebuild{e: &asideStore{name: "x.db"}, room: 16 << 10,
 			pastFileSize: func() bool { return c.signalled }}

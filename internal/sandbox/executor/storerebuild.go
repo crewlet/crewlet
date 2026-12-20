@@ -773,8 +773,8 @@ func (r *rebuild) exec(ctx context.Context, o storeObject) error {
 // (the child's file-size limit, told by its signal), two values the scrub
 // made equal colliding in a unique column (the driver's constraint mark,
 // [store.ErrConstraint], its kind in the words behind it), a copy past its
-// pages (the driver's full mark, [store.ErrFull]), or else what the driver
-// said.
+// pages (the driver's full mark, [store.ErrFull], which a full disk never
+// carries), or else what the driver said, a full disk among it.
 func (r *rebuild) refused(err error) error {
 	if r.pastFileSize() {
 		return errStoreRefused(r.e.name, "its copy or the copy's log would pass the %d bytes its rebuild holds "+
