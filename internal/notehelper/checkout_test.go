@@ -839,6 +839,25 @@ func TestACloneStillRunningIsNotClaimed(t *testing.T) {
 	}
 }
 
+// A .GIT THAT IS NEITHER A DIRECTORY NOR A FILE NAMES NO GIT DIRECTORY, and is
+// never opened: a FIFO's open would block every runner's firing until
+// something wrote to it, so the answer comes at once.
+//
+// Mutation: read any .git that is not a directory, and this blocks, red.
+func TestAGitThatIsNeitherADirectoryNorAFileNamesNoGitDirectory(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	if err := syscall.Mkfifo(filepath.Join(root, ".git"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if dir, ok := gitDirOf(root); ok {
+		t.Errorf("a FIFO .git named the git directory %q", dir)
+	}
+	if cloneFinished(root) {
+		t.Errorf("a checkout whose .git is a FIFO was a finished clone")
+	}
+}
+
 // A NAME HOLDING A CONTROL CHARACTER IS NO CHECKOUT: a directory named with a
 // trailing CR, which the handed file would read back without it, is never
 // claimed, so it cannot be handed at every firing.

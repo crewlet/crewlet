@@ -36,7 +36,8 @@ func cloneFinished(root string) bool {
 }
 
 // gitDirOf is the git directory of the checkout at root: its .git, or the
-// directory a .git file names; false where root holds neither.
+// directory a .git file names; false where root holds neither. A .git that is
+// neither is never opened, since a FIFO's open blocks every firing.
 func gitDirOf(root string) (string, bool) {
 	gitDir := filepath.Join(root, ".git")
 	info, err := os.Stat(gitDir)
@@ -45,6 +46,8 @@ func gitDirOf(root string) (string, bool) {
 		return "", false
 	case info.IsDir():
 		return gitDir, true
+	case !info.Mode().IsRegular():
+		return "", false
 	}
 	raw, err := readBounded(gitDir, 4096)
 	if err != nil {
