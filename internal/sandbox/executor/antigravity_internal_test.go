@@ -82,25 +82,30 @@ func TestAnAntigravityStreamCollectsAsItEnded(t *testing.T) {
 	}
 }
 
-// AN ANTIGRAVITY CHECKPOINT IS CHARGED ONCE AND IS NO STEP: its step sums the
-// summary requests no response shows, which are spend, and the responses are
-// the run's steps.
+// AN ANTIGRAVITY CHECKPOINT IS CHARGED ONCE, ITS CALL COUNTED, AND IS NO STEP:
+// its step sums the summary requests no response shows, which are spend, the
+// run's Turns counting its call beside the responses' (the calls the tokens
+// are spread over), and the responses alone are the run's steps.
 // Measured on 1.5.30 against a stand-in giving each of 12 requests its own
 // usage: six responses (2,034,207 input) and two checkpoints (3,028,470 for
 // five summary requests, 609,690 for one) are its 5,672,367 exactly.
 //
 // Mutations, each red: skip a checkpoint's usage; charge it twice; count it
-// as a step.
+// as a step; leave its call out of Turns.
 func TestAnAntigravityCheckpointIsChargedOnceAndIsNoStep(t *testing.T) {
 	t.Parallel()
-	res := AntigravityCLI{}.Parse(agyFixture(t, "checkpoint.stream.jsonl"))
+	dec := &agyEvents{}
+	res := decodeAll(dec, agyFixture(t, "checkpoint.stream.jsonl"))
+	if dec.Requests() != 6 {
+		t.Errorf("the run's steps are %d; want the 6 responses", dec.Requests())
+	}
 	const input, cached, output = 5_672_367, 3_666, 5_886
 	if res.InputTokens != input+cached || res.CacheReadTokens != cached || res.OutputTokens != output {
 		t.Errorf("charged %d input (%d cached), %d output; want %d (%d), %d", res.InputTokens,
 			res.CacheReadTokens, res.OutputTokens, input+cached, cached, output)
 	}
-	if res.Turns != 6 || !res.Success || res.Text != "OK" {
-		t.Errorf("turns %d, success %v, answer %q; want the 6 responses, true, OK (%s)",
+	if res.Turns != 8 || !res.Success || res.Text != "OK" {
+		t.Errorf("turns %d, success %v, answer %q; want 8 (six responses, two checkpoints), true, OK (%s)",
 			res.Turns, res.Success, res.Text, res.Error)
 	}
 }

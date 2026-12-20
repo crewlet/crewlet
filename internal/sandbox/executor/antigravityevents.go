@@ -140,7 +140,8 @@ type agyEvents struct {
 	calls peakMap[int, museCall]
 	seq   int
 
-	// requests counts checkpoints too, which [agyEvents.Requests] leaves out.
+	// requests is every model call, the run's Turns ([sandbox.Result.Turns]);
+	// [agyEvents.Requests], its steps, leaves out the checkpoints'.
 	requests, checkpoints int
 	spent                 agyUsage
 	spentLines            bool
@@ -452,7 +453,7 @@ func (d *agyEvents) Result() sandbox.Result {
 		return sandbox.Result{Error: "the harness's output is not its event stream, so it never reported how its run ended"}
 	}
 	text := d.answer
-	res := sandbox.Result{Text: text, SessionID: d.sessionID, DeliveredRefs: deliveredRefs(text), Turns: d.Requests()}
+	res := sandbox.Result{Text: text, SessionID: d.sessionID, DeliveredRefs: deliveredRefs(text), Turns: d.requests}
 	res.Transcript, res.TranscriptElidedLines, res.TranscriptElidedBytes = d.transcript.result()
 	if spent, stated := d.runSpend(); stated {
 		res = spent.on(res)

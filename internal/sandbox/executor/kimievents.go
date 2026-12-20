@@ -200,9 +200,9 @@ type kimiEvents struct {
 	spent  kimiRecord
 
 	// made is the steps the records after the mark show the main agent
-	// began, compacted its compactions, and spawned its sub-agents' steps
-	// ([kimiRequest]).
-	made, compacted, spawned int
+	// began, compacted its compactions, spawned its sub-agents' steps
+	// ([kimiRequest]) and subCompacted their compactions.
+	made, compacted, spawned, subCompacted int
 
 	subagentLedger
 	// agents is each sub-agent the records show started, by its id, reads each
@@ -365,10 +365,10 @@ func (d *kimiEvents) stepped(turn string, s kimiStep) {
 // compaction is spend alone.
 func (d *kimiEvents) recorded(agent string, step bool) {
 	switch {
+	case agent != kimiMain && step:
+		d.spawned++
 	case agent != kimiMain:
-		if step {
-			d.spawned++
-		}
+		d.subCompacted++
 	case step:
 		d.made++
 		d.mainAsksHanded()
@@ -623,6 +623,10 @@ func (d *kimiEvents) Requests() int { return kimiRequests(d.requests(), d.made, 
 // sub-agent's steps off its socket too, which the stream leaves out.
 func kimiRequests(streamed, recorded, beside int) int { return max(streamed, recorded) + beside }
 
+// calls is the run's Turns ([sandbox.Result.Turns]): every model call, its
+// steps and every agent's compactions, which are spend and no step.
+func (d *kimiEvents) calls() int { return d.Requests() + d.compacted + d.subCompacted }
+
 // mainRequests implements [mainRequester]: the main agent's steps its turns
 // showed, which the live watch takes the larger of with its record's.
 func (d *kimiEvents) mainRequests() int { return d.requests() }
@@ -657,7 +661,7 @@ func (d *kimiEvents) Result() sandbox.Result {
 		return sandbox.Result{Error: "the harness's output is not its event stream, so it never reported how its run ended"}
 	}
 	text := strings.TrimSpace(d.answer)
-	res := sandbox.Result{Text: text, DeliveredRefs: deliveredRefs(text), Turns: d.Requests()}
+	res := sandbox.Result{Text: text, DeliveredRefs: deliveredRefs(text), Turns: d.calls()}
 	res.Transcript, res.TranscriptElidedLines, res.TranscriptElidedBytes = d.transcript.result()
 	if spent, stated := d.runSpend(); stated {
 		res = spent.on(res)

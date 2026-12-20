@@ -156,11 +156,12 @@ func TestAKimiRunIsCountedWithItsSubAgentsRequests(t *testing.T) {
 // spend. The driver, its records written as the session works, says its cap
 // as the count reaches it and not one request sooner. A record behind its
 // stream (a compacted run's, its last step's beginning cut off) counts the
-// steps the stream shows, and nothing for its compaction.
+// steps the stream shows, and nothing for its compaction. The run's Turns, the
+// calls its tokens are spread over, count every agent's compactions beside.
 //
 // Mutation: count a compaction at any end, a sub-agent's too, leave the
-// stream's steps out of the live count, or leave the sub-agents out of the
-// driver's, and a case goes red.
+// stream's steps out of the live count, the sub-agents out of the driver's, or
+// a compaction, a sub-agent's too, out of the Turns, and a case goes red.
 func TestKimisDriverWatchAndCollectionCountAlike(t *testing.T) {
 	t.Parallel()
 	behind, stream := kimiRecordBehind(t)
@@ -169,24 +170,28 @@ func TestKimisDriverWatchAndCollectionCountAlike(t *testing.T) {
 		records map[string][]byte
 		stream  []byte
 		want    int
+		turns   int
 	}{
 		{"sub-agents", map[string][]byte{kimiMain: threadsFixture(t, "kimi/2.7.2/subagents", "two.main.wire.jsonl"),
 			"agent-0": threadsFixture(t, "kimi/2.7.2/subagents", "two.agent-0.wire.jsonl"),
 			"agent-1": threadsFixture(t, "kimi/2.7.2/subagents", "two.agent-1.wire.jsonl")},
-			threadsFixture(t, "kimi/2.7.2/subagents", "two.stream.jsonl"), 14},
-		{"a compaction, its record behind its stream", map[string][]byte{kimiMain: behind}, stream, 2},
+			threadsFixture(t, "kimi/2.7.2/subagents", "two.stream.jsonl"), 14, 14},
+		{"a compaction, its record behind its stream", map[string][]byte{kimiMain: behind}, stream, 2, 3},
 		{"sub-agents, one of them compacting", map[string][]byte{
 			kimiMain: threadsFixture(t, "kimi/2.7.2/subagents", "two.main.wire.jsonl"),
 			"agent-0": append(threadsFixture(t, "kimi/2.7.2/subagents", "two.agent-0.wire.jsonl"),
 				[]byte(kimiSubAgentCompaction)...),
 			"agent-1": threadsFixture(t, "kimi/2.7.2/subagents", "two.agent-1.wire.jsonl")},
-			threadsFixture(t, "kimi/2.7.2/subagents", "two.stream.jsonl"), 14},
+			threadsFixture(t, "kimi/2.7.2/subagents", "two.stream.jsonl"), 14, 15},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			dec, live := kimiCounted(t, c.records, c.stream, nil)
 			if dec.Requests() != c.want || live.Requests != c.want {
 				t.Errorf("collection counts %d, live %+v; want %d", dec.Requests(), live, c.want)
+			}
+			if turns := dec.Result().Turns; turns != c.turns {
+				t.Errorf("the run's Turns are %d; want its %d calls, every compaction among them", turns, c.turns)
 			}
 			grown := map[string]string{}
 			for agent, body := range c.records {
