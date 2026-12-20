@@ -18,7 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
-// EACH HARNESS REPORTS THE REQUESTS ITS RUN HAS LEFT, off the record the run is
+// EACH HARNESS REPORTS WHAT ITS RUN HAS LEFT UNDER ITS CAP, off the record it is
 // counted by: agy's stream's responses and checkpoints done, Muse's traces, never its
 // compactions' summaries, past each record's lines at the launch, its sub-agents'
 // too, a line within the engine's bound read whole and one past it by either end;
@@ -30,7 +30,7 @@ import (
 // agy's checkpoints uncounted, or a step not done; a long line read off its head;
 // Grok's requests counted, a subagent's step not, no step as 0, a log read whole or
 // one gone failing; Muse's earlier lines or summaries counted, its child not.
-func TestEachHarnessReportsTheRequestsItsRunHasLeft(t *testing.T) {
+func TestEachHarnessReportsWhatItsRunHasLeftUnderItsCap(t *testing.T) {
 	t.Parallel()
 	trace := `{"payload_type":"runtime.session","payload":{"event":{"kind":"model_input_trace_recorded"}}}` + "\n"
 	compaction := `{"payload_type":"runtime.session","payload":{"event":{"kind":"context_compaction_candidate",` +

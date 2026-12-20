@@ -166,9 +166,9 @@ type holder struct {
 	clock              func() string
 	beat               time.Duration
 	warn               io.Writer
-	// requests, where set, is the requests the run has left under its cap,
-	// read as a report at rest goes out and not before: it reads the rollout.
-	requests func(context.Context) (*int, error)
+	// stepsLeft, where set, is what the run has left under its cap, read as a
+	// report at rest goes out and not before: it reads the rollout.
+	stepsLeft func(context.Context) (*int, error)
 	// unkept is whether a try that could not be kept was said.
 	unkept bool
 	// mine, where set, is nil while the run is still this process's, else why
@@ -193,7 +193,7 @@ func (h *holder) outlived() error {
 // holds the run; one that lives as long as its run hands a note to give, false
 // where it could not be given, and goes on. Nothing else ends it but a source
 // gone ([errHoldSourceGone]) or a run no longer this process's ([holder.mine]):
-// what cannot be reached is asked again, and a cap's requests that cannot be
+// what cannot be reached is asked again, and a cap's steps left that cannot be
 // read are a try that failed.
 func (h *holder) hold(ctx context.Context, src *holdSource, once bool, give func(holdWord) bool) (holdWord, error) {
 	var failed time.Duration
@@ -217,8 +217,8 @@ func (h *holder) hold(ctx context.Context, src *holdSource, once bool, give func
 			}
 			continue
 		}
-		if !r.Working && h.requests != nil {
-			left, err := h.requests(ctx)
+		if !r.Working && h.stepsLeft != nil {
+			left, err := h.stepsLeft(ctx)
 			switch {
 			case errors.Is(err, errHoldSourceGone):
 				return holdWord{}, err
