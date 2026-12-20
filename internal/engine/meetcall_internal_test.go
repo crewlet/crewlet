@@ -179,8 +179,9 @@ func TestTheRoomDecisionSeesTheCall(t *testing.T) {
 // writes the meet with its first message numbered one and starts swe on its
 // control topic; swe's holder records it joined in a started turn, and the
 // start taken again, holding a claim it could bind (as a copy whose first claim
-// is spent would claim afresh), finds swe no longer called, gives the claim
-// back and leaves the record as it was.
+// is spent would claim afresh; on another conversation, the meet's being held
+// by swe's started turn), finds swe no longer called, gives the claim back and
+// leaves the record as it was.
 //
 // Mutation: take a start whatever the seat's state on the record, and this
 // goes red.
@@ -205,7 +206,7 @@ func TestAStartedSeatJoinsOnceAndACopyOfItsStartStartsNothing(t *testing.T) {
 	}
 
 	msg := m.Message(1, "lead", "lead-turn", []string{"swe"}, "Can we ship on Friday?", true, false)
-	fresh, err := r.rt.coordinator.ClaimMeet("swe", m.Conversation, m.ID)
+	fresh, err := r.rt.coordinator.ClaimMeet("swe", "chatlet:c2", m.ID)
 	if err != nil {
 		t.Fatalf("swe has no slot for the copy's claim: %v", err)
 	}
