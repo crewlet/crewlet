@@ -72,19 +72,28 @@ func (p Paths) AgyNames() string { return p.WorkDir() + "/agy-names" }
 func (p Paths) AgyNoteHelper() string { return p.WorkDir() + "/agy-notehelper" }
 
 // AgyCheckouts is the state checkout-launch writes for the run's checkouts
-// ([checkoutHome]): the ones it started with, each an `--add-dir` root
-// ([agyRoots]), which the note helper's agy-nested firing hands nothing of.
+// ([checkoutHome]), remade by every start: the ones it started with, which the
+// note helper's agy-nested firing hands nothing of; the roots it adds, and the
+// rules and skill copies it hands the rest, which the script places
+// ([agyRoots]).
 func (p Paths) AgyCheckouts() string { return p.WorkDir() + "/agy-checkouts" }
+
+// AgyCheckoutRefused is where the guard names, `<checkout>\t<why>` a line,
+// each checkout whose config names the run's own names or a name Crewlet
+// keeps, so the launch adds none of them ([agyGuard]).
+func (p Paths) AgyCheckoutRefused() string { return p.AgyCheckouts() + "/refused" }
 
 // AgyCheckoutLaunch is the helper's checkout-launch config ([agyCheckouts]).
 func (p Paths) AgyCheckoutLaunch() string { return p.WorkDir() + "/agy-checkout-launch.json" }
 
-// AgyCheckoutSections is where checkout-launch writes the checkouts'
-// instructions, which no file of the run's takes: each is a root.
+// AgyCheckoutSections is where checkout-launch would write the checkouts'
+// instructions as one file, which it only removes: it hands each file as a
+// rule of its own ([agyRoots]).
 func (p Paths) AgyCheckoutSections() string { return p.WorkDir() + "/agy-checkout-sections" }
 
-// AgyCheckoutCopied lists the skills the launch copied: none, as each root's
-// load where it is ([agyCheckouts]).
+// AgyCheckoutCopied lists the skills the launch copied for the run's end to
+// remove: none, as its copies are under [Paths.AgyCheckouts], which every
+// start remakes ([agyCheckouts]).
 func (p Paths) AgyCheckoutCopied() string { return p.WorkDir() + "/agy-checkout-copied" }
 
 // AgyDenied is where the run's watch writes the refused tool it saw run, the

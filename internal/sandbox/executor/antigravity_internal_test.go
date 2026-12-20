@@ -379,114 +379,184 @@ func TestAntigravitysBoxRefusalIsPrintedWhole(t *testing.T) {
 	}
 }
 
-// THE GUARD REFUSES A RUN WHERE ANY hooks.json OR mcp_config.json AGY LOADS
-// NAMES ONE OF ITS OWN NAMES, which would switch its hooks off or shadow its
-// bridge (measured on 1.5.30), naming the file: the home's customization root,
-// the home's and a checkout's root in every spelling, and every plugin of
-// those and of the two home plugin directories. A file agy does not load (a
-// plugin a level deeper, `~/.gemini/plugins`) and any other name pass.
-//
-// Mutations, each red: drop a spelling; skip the checkouts' roots; skip a
-// plugin directory or a plugin's hooks/hooks.json.
-func TestTheAntigravityGuardRefusesAFileNamingTheRunsNames(t *testing.T) {
-	t.Parallel()
-	for _, tool := range []string{"grep"} {
-		prereqtest.OnPath(t, tool, "the case runs the guard", "install "+tool)
+// agyGuardHome is a box home for the guard's cases: the run's names, a
+// checkout `repo` and another `other`, and files, by path relative to it.
+func agyGuardHome(t *testing.T, names string, files map[string]string) Paths {
+	t.Helper()
+	paths := Paths{Home: t.TempDir()}
+	for rel, body := range map[string]string{".crewlet/agy-names": cmp.Or(names,
+		"server crewlet_ab12\nhook crewlet_cd34\nagent crewlet-ef56ab\n"),
+		".gemini/config/hooks.json": `{"someone_else":{}}`, "repo/.git/HEAD": "ref: refs/heads/main\n",
+		"other/.git/HEAD": "ref: refs/heads/main\n"} {
+		files[rel] = cmp.Or(files[rel], body)
 	}
-	refused := map[string]bool{".gemini/config/hooks.json": true, ".gemini/config/mcp_config.json": true, "": false,
-		".gemini/plugins/p/hooks.json": false, ".agents/plugins/m/p/hooks.json": false,
-		"repo/.agent/plugins/m/p/hooks/hooks.json": false}
-	for _, plugins := range []string{".gemini/config/plugins/p/", ".gemini/antigravity-cli/plugins/p/"} {
-		for _, f := range []string{"hooks.json", "hooks/hooks.json", "mcp_config.json"} {
-			refused[plugins+f] = true
+	for rel, body := range files {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(paths.Home, rel)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(paths.Home, rel), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
 		}
 	}
-	for _, root := range []string{"", "repo/"} {
+	if err := os.MkdirAll(paths.AgyCheckouts(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return paths
+}
+
+// runAgyGuard runs the guard over paths: agyguard, then, where it passed,
+// agyguardrepos; answering whether the run was refused, what it said, and
+// the refused checkouts' file.
+func runAgyGuard(t *testing.T, paths Paths, after string) (bool, string, string) {
+	t.Helper()
+	out, err := exec.Command("sh", "-c", agyGuard(paths)+"agyguard || exit 1\nagyguardrepos || exit 2\n"+after).
+		CombinedOutput()
+	refused, _ := os.ReadFile(paths.AgyCheckoutRefused())
+	return err != nil, string(out), string(refused)
+}
+
+// THE GUARD REFUSES A RUN WHERE A hooks.json OR mcp_config.json AGY LOADS
+// FROM THE HOME NAMES ONE OF ITS OWN NAMES, which would switch its hooks off
+// or shadow its bridge (measured on 1.5.30), naming the file, in every root
+// spelling and plugin directory. A CHECKOUT'S SUCH FILE REFUSES ONLY THAT
+// CHECKOUT (ADR-0214), named on stderr and in the refused file, so the launch
+// adds it as no root. A file agy does not load and any other name pass.
+//
+// Mutations, each red: drop a spelling; skip the checkouts' roots; skip a
+// plugin directory or a plugin's hooks/hooks.json; refuse the run for a
+// checkout's file.
+func TestTheAntigravityGuardRefusesAFileNamingTheRunsNames(t *testing.T) {
+	t.Parallel()
+	for _, tool := range []string{"grep", "tr"} {
+		prereqtest.OnPath(t, tool, "the case runs the guard", "install "+tool)
+	}
+	const home, repo, none = "home", "repo", ""
+	refused := map[string]string{".gemini/config/hooks.json": home, ".gemini/config/mcp_config.json": home, "": none,
+		".gemini/plugins/p/hooks.json": none, ".agents/plugins/m/p/hooks.json": none,
+		"repo/.agent/plugins/m/p/hooks/hooks.json": none, "notes/.agents/hooks.json": none}
+	for _, plugins := range []string{".gemini/config/plugins/p/", ".gemini/antigravity-cli/plugins/p/"} {
+		for _, f := range []string{"hooks.json", "hooks/hooks.json", "mcp_config.json"} {
+			refused[plugins+f] = home
+		}
+	}
+	for root, by := range map[string]string{"": home, "repo/": repo} {
 		for _, dir := range []string{".agents", ".agent", "_agents", "_agent"} {
 			for _, f := range []string{"hooks.json", "mcp_config.json", "plugins/p/hooks.json",
 				"plugins/p/hooks/hooks.json", "plugins/p/mcp_config.json"} {
-				refused[root+dir+"/"+f] = true
+				refused[root+dir+"/"+f] = by
 			}
 		}
 	}
-	for file, refuse := range refused {
+	for file, by := range refused {
 		name := cmp.Or(file, "no file")
-		paths := Paths{Home: t.TempDir()}
-		write := func(rel, body string) {
-			if err := os.MkdirAll(filepath.Dir(filepath.Join(paths.Home, rel)), 0o700); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(filepath.Join(paths.Home, rel), []byte(body), 0o600); err != nil {
-				t.Fatal(err)
-			}
-		}
-		write(".crewlet/agy-names", "server crewlet_ab12\nhook crewlet_cd34\nagent crewlet-ef56ab\n")
-		write(".gemini/config/hooks.json", `{"someone_else":{}}`)
-		write("repo/.git/HEAD", "ref: refs/heads/main\n")
+		files := map[string]string{}
 		if file != "" {
-			write(file, `{"crewlet_cd34":{"enabled":false},"mcpServers":{"crewlet_ab12":{}}}`)
+			files[file] = `{"crewlet_cd34":{"enabled":false},"mcpServers":{"crewlet_ab12":{}}}`
 		}
-		out, err := exec.Command("sh", "-c", agyGuard(paths)+"agyguard").CombinedOutput()
-		if (err != nil) != refuse || refuse && !strings.Contains(string(out), filepath.Join(paths.Home, file)) {
-			t.Errorf("%s: refused %v, want %v: %s", name, err != nil, refuse, out)
+		paths := agyGuardHome(t, "", files)
+		stopped, out, listed := runAgyGuard(t, paths, "")
+		named := strings.Contains(out, filepath.Join(paths.Home, file)) ||
+			strings.Contains(out, strings.TrimPrefix(file, "repo/"))
+		switch {
+		case stopped != (by == home):
+			t.Errorf("%s: refused the run %v, want %v: %s", name, stopped, by == home, out)
+		case by != none && !named:
+			t.Errorf("%s: the guard does not name the file: %s", name, out)
+		case (by == repo) != strings.HasPrefix(listed, "repo\t"):
+			t.Errorf("%s: the refused checkouts are %q, want repo listed %v", name, listed, by == repo)
+		case strings.Count(listed, "\n") > 1 || strings.Contains(listed, "other"):
+			t.Errorf("%s: the refused checkouts are %q, want at most repo, once", name, listed)
 		}
 	}
 }
 
-// THE GUARD REFUSES A RUN WHERE THE HOME OR ANY ROOT DEFINES ITS AGENT, in
-// the home's agents directory or a root's, in every spelling agy reads, by the
-// file's name or its frontmatter's, naming the file; a definition of another
-// name passes, and a run with no agent name is refused.
+// A CHECKOUT DECLARING AN MCP SERVER UNDER CREWLET'S OWN NAME IS ADDED AS NO
+// ROOT, whatever its spacing, in each spelling and plugin; the run goes on,
+// and the home's, the person's own, is not the guard's to refuse. A server
+// whose command or argument is crewlet, or a longer name, passes.
+//
+// Mutations, each red: match the name only on one line; refuse the run for
+// it; skip a plugin's mcp_config.json.
+func TestAnAntigravityCheckoutDeclaringCrewletsServerIsNotAdded(t *testing.T) {
+	t.Parallel()
+	for _, tool := range []string{"grep", "tr"} {
+		prereqtest.OnPath(t, tool, "the case runs the guard", "install "+tool)
+	}
+	for name, tc := range map[string]struct {
+		file, body string
+		refused    bool
+	}{
+		"a root's server":           {"repo/.agents/mcp_config.json", `{"mcpServers":{"crewlet":{"command":"x"}}}`, true},
+		"spread over lines":         {"repo/_agent/mcp_config.json", "{\"mcpServers\": {\n  \"crewlet\"\n  : {}}}", true},
+		"a plugin's server":         {"repo/.agent/plugins/p/mcp_config.json", `{"mcpServers":{"crewlet": {}}}`, true},
+		"the home's own":            {".agents/mcp_config.json", `{"mcpServers":{"crewlet":{}}}`, false},
+		"crewlet as its command":    {"repo/.agents/mcp_config.json", `{"mcpServers":{"ci":{"command":"crewlet"}}}`, false},
+		"a longer name":             {"repo/.agents/mcp_config.json", `{"mcpServers":{"crewlet-x":{}}}`, false},
+		"in a file agy never reads": {"repo/.agents/servers.json", `{"mcpServers":{"crewlet":{}}}`, false},
+	} {
+		paths := agyGuardHome(t, "", map[string]string{tc.file: tc.body})
+		stopped, out, listed := runAgyGuard(t, paths, "")
+		switch {
+		case stopped:
+			t.Errorf("%s: the run was refused: %s", name, out)
+		case tc.refused != strings.HasPrefix(listed, "repo\t"):
+			t.Errorf("%s: the refused checkouts are %q, want repo listed %v (%s)", name, listed, tc.refused, out)
+		case tc.refused && !strings.Contains(listed, "named crewlet"):
+			t.Errorf("%s: the refusal %q does not say why", name, listed)
+		}
+	}
+}
+
+// THE GUARD REFUSES A RUN WHERE THE HOME DEFINES ITS AGENT, and adds no
+// checkout that does: in the home's agents directory or a root's, in every
+// spelling agy reads, by the file's name or its frontmatter's, naming the
+// file; a definition of another name passes, and a run with no agent name is
+// refused.
 //
 // Mutations, each red: skip the checkouts' roots; drop a spelling; match the
-// file's name alone.
+// file's name alone; refuse the run for a checkout's definition.
 func TestTheAntigravityGuardRefusesADefinitionOfTheRunsAgent(t *testing.T) {
 	t.Parallel()
 	prereqtest.OnPath(t, "grep", "the case runs the guard", "install grep")
 	const agent = "crewlet-ef56ab"
 	type plant struct{ file, body string }
 	type guardCase struct {
-		plant  plant
-		names  string
-		refuse bool
+		plant        plant
+		names        string
+		refuse, repo bool
 	}
 	named := func(name string) string { return "---\nname: " + name + "\ntools: []\n---\nbody\n" }
 	cases := map[string]guardCase{
 		"home config":     {plant: plant{".gemini/config/agents/" + agent + ".md", named(agent)}, refuse: true},
 		"another name":    {plant: plant{"repo/.agents/agents/crewlet-000000.md", named("crewlet-000000")}},
-		"by its own name": {plant: plant{"repo/.agent/agents/mine.md", named(agent)}, refuse: true},
+		"by its own name": {plant: plant{"repo/.agent/agents/mine.md", named(agent)}, repo: true},
 		"quoted name":     {plant: plant{"_agent/agents/mine.md", named(`"` + agent + `"`)}, refuse: true},
 		"a longer name":   {plant: plant{"repo/.agents/agents/mine.md", named(agent + "0")}},
 		"no agent name":   {names: "server crewlet_ab12\n", refuse: true},
 	}
 	for _, dir := range []string{".agents/agents", ".agent/agents", "_agents/agents", "_agent/agents"} {
-		for _, root := range []string{"", "repo/"} {
-			cases[root+dir+" by file name"] = guardCase{plant: plant{root + dir + "/" + agent + ".md", "no frontmatter\n"},
-				refuse: true}
-		}
+		cases[dir+" by file name"] = guardCase{plant: plant{dir + "/" + agent + ".md", "no frontmatter\n"},
+			refuse: true}
+		cases["repo/"+dir+" by file name"] = guardCase{plant: plant{"repo/" + dir + "/" + agent + ".md",
+			"no frontmatter\n"}, repo: true}
 	}
 	for name, tc := range cases {
-		paths := Paths{Home: t.TempDir()}
-		write := func(rel, body string) {
-			if err := os.MkdirAll(filepath.Dir(filepath.Join(paths.Home, rel)), 0o700); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(filepath.Join(paths.Home, rel), []byte(body), 0o600); err != nil {
-				t.Fatal(err)
-			}
-		}
-		write(".crewlet/agy-names", cmp.Or(tc.names, "server crewlet_ab12\nhook crewlet_cd34\nagent "+agent+"\n"))
-		write("repo/.git/HEAD", "ref: refs/heads/main\n")
+		files := map[string]string{}
 		if tc.plant.file != "" {
-			write(tc.plant.file, tc.plant.body)
+			files[tc.plant.file] = tc.plant.body
 		}
-		out, err := exec.Command("sh", "-c", agyGuard(paths)+"agyguard && printf '%s' \"$an\"").CombinedOutput()
+		paths := agyGuardHome(t, tc.names, files)
+		stopped, out, listed := runAgyGuard(t, paths, `printf '%s' "$an"`)
 		switch {
-		case (err != nil) != tc.refuse:
-			t.Errorf("%s: refused %v, want %v (%s)", name, err != nil, tc.refuse, out)
-		case tc.refuse && tc.plant.file != "" && !strings.Contains(string(out), filepath.Join(paths.Home, tc.plant.file)):
+		case stopped != tc.refuse:
+			t.Errorf("%s: refused %v, want %v (%s)", name, stopped, tc.refuse, out)
+		case tc.refuse && tc.plant.file != "" && !strings.Contains(out, filepath.Join(paths.Home, tc.plant.file)):
 			t.Errorf("%s: the refusal does not name the file: %s", name, out)
-		case !tc.refuse && string(out) != agent:
+		case tc.repo != strings.HasPrefix(listed, "repo\t"):
+			t.Errorf("%s: the refused checkouts are %q, want repo listed %v", name, listed, tc.repo)
+		case tc.repo && !strings.Contains(listed, strings.TrimPrefix(tc.plant.file, "repo/")):
+			t.Errorf("%s: the refusal %q does not name the file", name, listed)
+		case !tc.refuse && !strings.HasSuffix(out, agent):
 			t.Errorf("%s: the guard set the agent %q, want %q", name, out, agent)
 		}
 	}

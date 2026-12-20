@@ -3,8 +3,8 @@
 // repository's remote is named. The files live in the box alone, so the note
 // helper digests them there: once when a seat reads a config to trust it (the
 // digest the seat hands its tool) and again at each start; a trust holds only
-// while the two agree byte for byte. The engine keys the trust's repository
-// here too. It imports nothing outside the standard library, so the helper's
+// while the two agree byte for byte, and a run loads no other checkout's
+// config (ADR-0214). The engine keys the trust's repository here too. It imports nothing outside the standard library, so the helper's
 // builds stay small (as internal/skillname).
 //
 // # What counts

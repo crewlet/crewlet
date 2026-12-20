@@ -1,0 +1,136 @@
+package executor
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/repoconfig"
+	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/toolname"
+)
+
+// A RUN'S TRUSTS REACH THE HELPER IN THE SHAPE IT READS, AND ONLY ITS OWN
+// HARNESS'S: the trusted keys and digests and each granted checkout's key by
+// its directory, beside the rule bound and the guard's file, byte for byte;
+// and a launch that handed none, handed them unread or handed another
+// harness's is unread, never an empty list, which would tell the run its seat
+// trusts nothing (ADR-0214).
+//
+// Mutations, each red: write a nil read as an empty trusted list; take
+// another harness's read; drop Gitlet or the guard's file.
+func TestARunsTrustsReachTheHelperInTheShapeItReads(t *testing.T) {
+	t.Parallel()
+	p := Paths{Home: "/home/u"}
+	launch := func(rc *sandbox.RepoConfigLaunch) string {
+		spec := agyCheckouts
+		spec.RepoConfig = agyRepoConfig(sandbox.RunRequest{RepoConfig: rc}, p)
+		var config struct {
+			RepoConfig json.RawMessage `json:"repoConfig"`
+		}
+		if err := json.Unmarshal(AntigravityCLI{}.checkoutHome(p).launchConfig(spec, nil), &config); err != nil {
+			t.Fatal(err)
+		}
+		return string(config.RepoConfig)
+	}
+	read := sandbox.RepoConfigTrusts{Harness: repoconfig.AntigravityCLI,
+		Trusted: []sandbox.RepoConfigTrusted{{RepoKey: "git:example.com/acme/api", Digest: "d0"}}}
+	const tail = `"ruleMax":24000,"refused":"/home/u/.crewlet/agy-checkouts/refused"}`
+	unread := `{"harness":"antigravity-cli","unread":true,` + tail
+	for name, tc := range map[string]struct {
+		rc   *sandbox.RepoConfigLaunch
+		want string
+	}{
+		"read": {&sandbox.RepoConfigLaunch{RepoConfigTrusts: read, Gitlet: map[string]string{"web": "gitlet:1"}},
+			`{"harness":"antigravity-cli","trusted":[{"repoKey":"git:example.com/acme/api","digest":"d0"}],` +
+				`"gitlet":{"web":"gitlet:1"},` + tail},
+		"none handed":   {nil, unread},
+		"handed unread": {&sandbox.RepoConfigLaunch{RepoConfigTrusts: sandbox.RepoConfigTrusts{Harness: repoconfig.AntigravityCLI, Unread: true}}, unread},
+		"another harness's": {&sandbox.RepoConfigLaunch{RepoConfigTrusts: sandbox.RepoConfigTrusts{Harness: "claude-code",
+			Trusted: read.Trusted}}, unread},
+	} {
+		if got := launch(tc.rc); got != tc.want {
+			t.Errorf("%s: the launch config's repoConfig is\n%s\nwant\n%s", name, got, tc.want)
+		}
+	}
+}
+
+// AN UNTRUSTED CHECKOUT IS HANDED EVERY SPELLING'S RULES: a checkout that is
+// no root loads none of them, so the launch hands each spelling's always-on
+// rules after its AGENTS.md and GEMINI.md, as agy loads them from a root
+// (measured on 1.5.30: every spelling alike).
+//
+// Mutation: hand `.agents/rules` alone.
+func TestAnUntrustedAntigravityCheckoutIsHandedEverySpellingsRules(t *testing.T) {
+	t.Parallel()
+	raw, err := json.Marshal(agyCheckouts.Instructions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `[["AGENTS.md"],["GEMINI.md"]`
+	for _, dir := range []string{".agents", ".agent", "_agents", "_agent"} {
+		want += `,{"tree":"` + dir + `/rules","suffix":".md","form":"agy"}`
+	}
+	if got := string(raw); got != want+"]" {
+		t.Errorf("an Antigravity checkout's instructions are %s, want %s]", got, want)
+	}
+}
+
+// EVERY RUN IS TOLD HOW ITS CHECKOUTS' OWN CONFIG LOADS (ADR-0214): only at a
+// trusted digest, from the next start; the rule naming what did not load at
+// this one; the helper's repo-config command by its path in this box and the
+// tool to pass its output to; what no trust can cover and why; and that a
+// Gitlet repository cloned in the shell is trusted only once checked out
+// with code_checkout. A box with no note helper is told nothing loads.
+//
+// Mutations, each red: drop the paragraph; name the command without its
+// path; drop the code_checkout sentence; tell a box without the helper to
+// trust.
+func TestEveryAntigravityRunIsToldHowItsCheckoutsConfigLoads(t *testing.T) {
+	t.Parallel()
+	p := Paths{Home: "/home/u"}
+	system := AntigravityCLI{}.system(sandbox.RunRequest{System: "The seat's prompt."}, nil, p, true)
+	for _, want := range []string{"loads only at a digest your seat trusts", "`" + agyRepoConfigList + "`",
+		"`" + p.AgyNoteHelper() + " -adapter repo-config -harness antigravity-cli -dir <checkout>`",
+		"`" + toolname.TrustRepositoryConfig + "`", "`" + toolname.CodeCheckout + "`", "follows more than 40 links",
+		"a pipe, device or socket", "not UTF-8", "16384 files or 64 MiB", "`.agents`, `.agent`, `_agents` and `_agent`",
+		"The seat's prompt."} {
+		if !strings.Contains(system, want) {
+			t.Errorf("the run's standing instructions do not say %q:\n%s", want, system)
+		}
+	}
+	bare := AntigravityCLI{}.system(sandbox.RunRequest{}, nil, p, false)
+	if !strings.Contains(bare, "no repository's own config loads") || strings.Contains(bare, toolname.TrustRepositoryConfig) {
+		t.Errorf("a box without the note helper is told:\n%s", bare)
+	}
+}
+
+// NO SWITCH A RUN SETS LOADS A DIRECTORY'S CONFIG (ADR-0214): 1.5.30 adds a
+// root only for `--add-dir` (measured: testdata/agy/1.5.30/trust/measured.txt),
+// which the command takes from the roots alone, so its own flags name none,
+// nor `--project` or `--new-project`; and the variables it pins and unsets
+// are the update switch and the two that move agy's own directories.
+//
+// Mutations, each red: put an `--add-dir` in the command; pin another
+// variable.
+func TestNoSwitchAnAntigravityRunSetsLoadsADirectorysConfig(t *testing.T) {
+	t.Parallel()
+	cmd := agyCommand(sandbox.RunRequest{Model: "m", Effort: "high"})
+	for _, flag := range []string{"--add-dir", "--project", "--new-project"} {
+		if strings.Contains(cmd, flag) {
+			t.Errorf("the command sets %s itself: %s", flag, cmd)
+		}
+	}
+	if !strings.HasSuffix(cmd, ` "$@"`) {
+		t.Errorf("the command takes its roots from nowhere but the script's arguments: %s", cmd)
+	}
+	pins := AntigravityCLI{}.Pins(t.Context(), sandbox.RunRequest{}, Paths{})
+	want := Pinned{Name: "AGY_CLI_DISABLE_AUTO_UPDATE", Value: "true"}
+	if len(pins) != 1 || pins[0] != want {
+		t.Errorf("a run pins %+v, want the update switch alone", pins)
+	}
+	unset := AntigravityCLI{}.Output(Paths{}).Unset
+	if got := strings.Join(unset, " "); got != "ANTIGRAVITY_CONFIG_REL_DIR ANTIGRAVITY_EXECUTABLE_DATA_DIR" {
+		t.Errorf("a run unsets %q", unset)
+	}
+}

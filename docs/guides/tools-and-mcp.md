@@ -575,7 +575,8 @@ helper prints all but `reason` as one JSON object, run in the checkout as
 `-adapter repo-config -harness <harness>`: a Gitlet clone named by its name,
 any other by its remote's host and path, never a credential. The box digests
 the files again at each start and loads them only while the digest matches, so
-a file changed since loads nothing.
+a file changed since loads nothing ([what an untrusted checkout is handed
+instead](../concepts/code-sandbox.md#which-checkouts-config-loads)).
 `harness` may be any harness of the seat's executor chain, not only the one
 this run runs: a fallover launch runs another member, which loads its own
 trusts. A seat holds at most 16 trusts of one repository and harness; one more

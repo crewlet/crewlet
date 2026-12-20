@@ -1,0 +1,145 @@
+# antigravity-cli 1.5.30 (linux-x64 tarball, SHA-256 716f4af3...6060), headless
+# (stream-json), started as a run starts it: from rd (crewlet-agy-run under
+# TMPDIR, holding the engine's .git file and its staged AGENTS.md, hooks,
+# server and agent), --agent crewlet-<hex>, --settings {"modelProvider":
+# "gemini"}, --dangerously-skip-permissions, --disable-slash-commands, the
+# brief one stream-json line on stdin, the sign-in's env and
+# AGY_CLI_DISABLE_AUTO_UPDATE=true, against a stand-in model and stand-in MCP
+# servers. Each fact is read off the requests the stand-in was sent, the hooks
+# that fired (each logs its event and answers {}) and the servers that were
+# started. M: measured. I: inferred.
+#
+# Every directory below holds, in one spelling: AGENTS.md, GEMINI.md;
+# rules/r.md (trigger: always_on); skills/sk/SKILL.md; hooks.json
+# (SessionStart, PreInvocation, PreToolUse, PostToolUse, Stop); mcp_config.json
+# (a stdio server); agents/ag.md; workflows/wf.md; plugins/pl/ with
+# plugin.json, hooks.json, hooks/hooks.json, mcp_config.json, skills/, rules/.
+#   the home              --add-dir, .agents
+#   R1-R4                 git checkouts in the home, each an --add-dir, one
+#                         per spelling: .agents, .agent, _agents, _agent
+#   N1-N4                 git checkouts in the home, NOT --add-dir, the same
+#                         four spellings
+#   P1                    a plain directory in the home (no .git), .agents
+#   R1/sub                a subdirectory of root R1 (no .git), .agents
+#
+# What a root loads (the home, R1-R4, rd; M, every spelling alike):
+#   AGENTS.md, GEMINI.md        in the system instruction, <RULE[<path>]>
+#   rules/*.md (always_on)      in the system instruction, <RULE[<path>]>;
+#                               one without frontmatter: not loaded
+#   skills/<s>/SKILL.md         listed "<name> (<path>): <description>"
+#   hooks.json                  every event fired: SessionStart,
+#                               PreInvocation, PreToolUse, PostToolUse, Stop
+#   mcp_config.json             server started (initialize, tools/list), its
+#                               tool named in the system instruction
+#   agents/<a>.md               --agent <a> resolves; its body is the
+#                               agent's prompt
+#   plugins/<p>/                its hooks.json fired, its mcp_config.json's
+#                               server started (named <p>_<server>), its
+#                               rules inlined and skills listed
+#   plugins/<p>/hooks/hooks.json  NOT fired where the plugin also has a
+#                               hooks.json (both present in every plugin here)
+#   workflows/<w>.md            not named in any request, with or without
+#                               --agent
+#
+# M1, a directory below a root that is not one itself (N1-N4, P1, R1/sub):
+# loads NONE of the above (M). Across a start's five requests, while the
+# model read N1/README and P1/README and ran `cd N1 && ls -a` and
+# `cd R1/sub && ls -a`: none of their markers, skill, server, tool or plugin
+# names in any request (system instruction, contents or tool declarations),
+# none of their hooks fired, none of their servers started. Each spelling
+# alike. `--agent ag-n1` (and n2-n4, p1, R1/sub's): exit 1 before any
+# request, `unknown agent "ag-n1" (available: ag-hm, ag-r1, ag-r2, ag-r3,
+# ag-r4, crewlet-aaaaaa)`, every root's definition and no other.
+#
+# M2, rd's own .agents on the first request (M): request 0's system
+# instruction holds rd/.agents/rules/handed-repo1.md (always_on) inlined as
+# <RULE[<rd>/.agents/rules/handed-repo1.md]>, after every root's rules; and
+# lists rd/.agents/skills/ beside the roots' skills:
+#   skills/rdplain/, name: rdplain        listed "rdplain (<path>): ..."
+#   skills/repo1:skh/, name: skh          listed "skh (<path>): ...": the
+#                                         frontmatter name, not the directory
+#   skills/repo1:sko/, no name            listed "repo1:sko (<path>): ...":
+#                                         a ':' in a directory name is kept
+# rd's AGENTS.md, hooks (SessionStart, PreInvocation, Stop) and server load
+# on the same start.
+#
+# M3, a resumed conversation given a new root (M): start 1 with roots home
+# and A (checkout B in the home, not a root) loaded nothing of B. Start 2,
+# --resume <id> from a fresh rd under a new agent name, adding --add-dir B:
+# the same conversation (its result's conversation_id; request 0 carried
+# start 1's turn, 4 contents), and from its request 0 B's AGENTS.md,
+# GEMINI.md, rule, plugin rule, skills and server tools in the system
+# instruction; B's hooks fired (PreInvocation, PreToolUse, PostToolUse, Stop)
+# and B's two servers started. SessionStart fired for no hook on the
+# resumed start, rd's and A's included (I: it fires for a new conversation
+# only).
+#
+# M4, trust or approval state under the home (M unless marked):
+#   ~/.gemini/config/projects/   one file, default-cli-project.json:
+#                                {"id": "default-cli-project", "name":
+#                                "CLI Project", "projectResources": {}},
+#                                the same after 13 headless starts over 5
+#                                roots; no path, trust or grant
+#   ~/.gemini/config/config.json {"plugins": {"swarm": {"enabled": true}}}
+#   antigravity-cli/             jetski_state.pbtxt: onboarding steps,
+#                                installation id, migrations, no trusted
+#                                workspace; jetbox_summaries_proto.pb: each
+#                                conversation's workspace URIs (rd and every
+#                                --add-dir), a record (I: nothing reads it to
+#                                decide loading)
+#   no file under ~/.gemini names trust after headless starts, but the
+#   conversation stores (content not read) and a plugin marketplace cache
+#
+# agy's own trust (M): its interactive TUI, past its onboarding, asks about
+# the START directory only: "Accessing workspace: <rd> / Do you trust
+# the contents of this project? ... > Yes, I trust this folder / No, exit".
+# It named neither --add-dir root. Yes wrote
+# ~/.gemini/antigravity-cli/settings.json {"trustedWorkspaces": ["<rd>"]}.
+# A headless start never asks, writes nothing there, and loads every root in
+# full whatever that list holds: with no settings.json at all (every start
+# above), from rd once it was trusted, and from another start directory the
+# list does not name (hooks fired, servers started, rules inlined, each
+# time). With --prompt-interactive go, the turn ran with the onboarding
+# screens still up: the roots' hooks fired, servers started and rules
+# reached a request before any trust answer. The binary's workspace-trust
+# store (language_server/workspace_trust: IsWorkspaceTrusted,
+# SetWorkspaceTrust, NeedsWorkspaceTrust, "untrusted workspace source" beside
+# Customizations::getPlugins) gates no headless start (I: from the above).
+# antigravity-cli/ is in agy's Never list, so a seat carries no such record.
+#
+# M5, no switch force-loads a directory that is not an --add-dir (M):
+#   agy --help    --add-dir (the only flag that adds a directory), --agent,
+#                 -c/--continue, --conversation/-r/--resume, --dangerously-
+#                 skip-permissions, --disable-slash-commands, --effort,
+#                 -i/--prompt-interactive, --input-format, --json-schema,
+#                 --log-file, --mode, --model, --new-project,
+#                 --output-format, -p/--print/--prompt, --print-timeout,
+#                 --project, --remote-agent, --remote-control, --sandbox,
+#                 --settings; subcommands acp, agent(s), changelog,
+#                 conversations, help, install, login, logout, mcp,
+#                 mic-serve, models, plugin(s), remote-control, update, usage
+#   strings       83 AGY_* and 86 ANTIGRAVITY_* names (with Go's string-table
+#                 run-ons); none names a workspace, root or directory to add
+#                 (I, from the names).
+#                 Each of these set to N1 (or N1/.agents) for one start with
+#                 the home as the only other root loaded nothing of N1:
+#                 ANTIGRAVITY_GEMINI_DIR (twice), ANTIGRAVITY_CONFIG_REL_DIR
+#                 (N1/.agents, N1), ANTIGRAVITY_APP_DATA_DIR,
+#                 ANTIGRAVITY_SIDECAR_APP_DATA_DIR, ANTIGRAVITY_PLUGIN_SHIM_DIR,
+#                 ANTIGRAVITY_EDITOR_APP_ROOT, ANTIGRAVITY_PROJECT_ID,
+#                 ANTIGRAVITY_SIDECAR_CONFIG(__), ANTIGRAVITY_PERM_GRANTS,
+#                 ANTIGRAVITY_AGENT=ag-n1, ANTIGRAVITY_RESOLVING_ENVIRONMENT,
+#                 ANTIGRAVITY_SOURCE_METADATA
+#   not tried     --project / --new-project with a project whose
+#                 projectResources names a directory (I: no project names one
+#                 unless written under ~/.gemini/config/projects/, which no
+#                 run carries)
+#
+# So, the trust split U9 builds on: a checkout loads its hooks, servers,
+# plugins, agents, rules and skills exactly when it is an --add-dir root, and
+# nothing of them when it is only a directory under the home root (M1); rd's
+# .agents/rules (always_on) and .agents/skills reach request 1, so handed
+# files can go there (M2); a trust granted between turns takes effect on the
+# resumed start that adds the root, SessionStart hooks aside (M3); agy's own
+# trust question and record cover the start directory in its TUI only and
+# gate no headless start (M4); nothing but --add-dir adds a root (M5).
