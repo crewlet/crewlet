@@ -19,14 +19,14 @@ import (
 )
 
 // EACH HARNESS REPORTS WHAT ITS RUN HAS LEFT UNDER ITS CAP, off the record it is
-// counted by: agy's stream's responses and checkpoints done; Muse's traces, never
+// counted by: agy's stream's responses done, never a checkpoint; Muse's traces, never
 // its summaries, past each record's lines at the launch, its sub-agents' too, a
 // line past the engine's bound by either end, unknown where a session event's show
 // none; Grok's agents' steps past each daemon log's size at the launch, a subagent's
 // too, never a request, an unlisted log whole, one gone passed over; none uncapped.
 //
 // Mutations: agy's or Muse's line past the bound uncounted, one within it skipped,
-// or Muse's showing no trace counted as none; agy's checkpoints uncounted, or a
+// or Muse's showing no trace counted as none; agy's checkpoints counted, or a
 // step not done; a long line read off its head; Grok's requests counted, a
 // subagent's not, no step as 0, a log read whole or one gone failing; Muse's
 // earlier lines or summaries counted, its child not.
@@ -44,7 +44,7 @@ func TestEachHarnessReportsWhatItsRunHasLeftUnderItsCap(t *testing.T) {
 		fire func(t *testing.T, ask stopAsk) // its Stop, after what the run made
 		want *int
 	}{
-		{name: "agy", want: new(4), fire: func(t *testing.T, ask stopAsk) {
+		{name: "agy", want: new(6), fire: func(t *testing.T, ask stopAsk) {
 			if engineLineBytes != sandbox.MaxFileBytes {
 				t.Errorf("agy's count reads a line whole within %d bytes, the engine's within %d",
 					engineLineBytes, sandbox.MaxFileBytes)
@@ -210,12 +210,12 @@ func TestTheHookCountsEveryRecordedGrokLogsStepsAsTheEngineDoes(t *testing.T) {
 // AN AGY STOP COUNTS THE REQUESTS ITS STREAM HAS NOT WRITTEN YET: while a
 // background command runs, agy's stream stops at the command's `tool ACTIVE`
 // step (measured on 1.5.30), so the Stop counts the PreInvocation firings
-// whose requests were sent, over the run's turns (invocationNum runs on),
-// with the stream's checkpoints, or the stream's own count where that is
-// larger; a firing the cap stops is no request.
+// whose requests were sent, over the run's turns (invocationNum runs on), or
+// the stream's own steps where that is larger, a checkpoint counted by
+// neither; a firing the cap stops is no request.
 //
 // Mutations: the stream alone counted; the firings alone; a capped firing
-// recorded, or none; the checkpoints left off the firings.
+// recorded, or none; the checkpoints counted beside the firings.
 func TestAnAgyStopCountsTheRequestsItsStreamHasNotWrittenYet(t *testing.T) {
 	t.Parallel()
 	frozen := agyStreamLine("user_input", "DONE", "") + agyStreamLine("checkpoint", "DONE", "") +
@@ -227,9 +227,9 @@ func TestAnAgyStopCountsTheRequestsItsStreamHasNotWrittenYet(t *testing.T) {
 		want    int
 	}{
 		{name: "three sent, one stopped at the cap, the stream frozen", stream: frozen,
-			invoked: []int{0, 1, 2, 10}, want: 10 - 3 - 1},
+			invoked: []int{0, 1, 2, 10}, want: 10 - 3},
 		{name: "fewer recorded than the stream shows", stream: frozen + agyStreamLine("agent_response", "DONE", ""),
-			invoked: []int{0}, want: 10 - 3},
+			invoked: []int{0}, want: 10 - 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

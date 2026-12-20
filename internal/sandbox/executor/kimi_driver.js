@@ -133,9 +133,9 @@ const toolsPollMs = 100
 const toolsSlackMs = 1_000
 
 // recordPollMs is how often a capped run's agents' records are read for its
-// count beside each step's start (stepped): it bounds how late a request only a
-// record shows (a compaction, a sub-agent's step whose frame is late) is
-// counted, and a quarter of a second is well under one model request.
+// count beside each step's start (stepped): it bounds how late a step only a
+// record shows (a sub-agent's whose frame is late) is counted, and a quarter
+// of a second is well under one model request.
 const recordPollMs = 250
 
 // endBoundMs bounds each step of an asked end — the cancel, then the server's
@@ -218,13 +218,12 @@ function stepped(event) {
 
 // requests is the run's count against its cap, mirroring the engine's
 // (kimievents.go, kimiRequests): each agent's steps, the larger of those its
-// socket showed and those its record began, and every compaction beside them,
-// which no step holds. A sub-agent's socket steps, which the engine's stream
-// leaves out, make it count more than the engine, never less.
+// socket showed and those its record began; never a compaction's request,
+// which is spend. A sub-agent's socket steps, which the engine's stream leaves
+// out, make it count more than the engine, never less.
 function requests() {
   let n = 0
   for (const agent of new Set([...streamed.keys(), ...recorded.keys()])) n += Math.max(streamed.get(agent) ?? 0, recorded.get(agent) ?? 0)
-  for (const c of compacted.values()) n += c
   return n
 }
 
@@ -245,12 +244,12 @@ function readAgents() {
 
 // judged cancels the main agent's turn as the count rises to the cap. A cap-th
 // request that is the main agent's step at its turn's cap-th is Kimi's to stop
-// exactly, as every request then is that turn's; one that earlier turns, a
-// sub-agent or a compaction brought on, and any past the cap, are the
-// driver's. Kimi honours a cancel 20 to 50 ms late, finishing the request in
-// flight and aborting the one it sends next (measured on 2.7.2; a cancel at a
-// step's end let a second through), so at most one past the cap is made,
-// aborted, which `crewlet.turn_cap` says on the stream (kimievents.go).
+// exactly, as every request then is that turn's; one that earlier turns or a
+// sub-agent brought on, and any past the cap, are the driver's. Kimi honours a
+// cancel 20 to 50 ms late, finishing the request in flight and aborting the
+// one it sends next (measured on 2.7.2; a cancel at a step's end let a second
+// through), so at most one past the cap is made, aborted, which
+// `crewlet.turn_cap` says on the stream (kimievents.go).
 function judged() {
   const n = requests()
   if (cancelled || n <= counted) return
@@ -326,15 +325,13 @@ let firing = false
 let again = false
 // steps is every step the session's events showed an agent begin, by agent,
 // turn and step, and streamed how many of them each agent's are; recorded is
-// the steps each agent's record began past the run's start (skipRecords), and
-// compacted its compactions, a `usage.record` of scope `session`; mainIndex is
-// the highest step of a main agent's turn either showed. counted is the count
-// last judged (judged), capped whether the run reached its turn cap, and
-// cancelled whether the driver ended the session there.
+// the steps each agent's record began past the run's start (skipRecords);
+// mainIndex is the highest step of a main agent's turn either showed. counted
+// is the count last judged (judged), capped whether the run reached its turn
+// cap, and cancelled whether the driver ended the session there.
 const steps = new Set()
 const streamed = new Map()
 const recorded = new Map()
-const compacted = new Map()
 let mainIndex = 0
 let counted = 0
 let capped = false
@@ -990,8 +987,8 @@ function readRecord(agent, file) {
 }
 
 // noteRecord reads one line of agent's record: a background task but a shell
-// begun or ended, a step or a compaction (requests), and the main agent's turns
-// and the steers it took.
+// begun or ended, a step (requests), and the main agent's turns and the steers
+// it took.
 function noteRecord(agent, line) {
   if (line.startsWith('{"type":"context.append_loop_event"')) {
     if (!line.includes('"event":{"type":"step.begin"')) return
@@ -1003,10 +1000,6 @@ function noteRecord(agent, line) {
     return
   }
   if (agent === "main" && line.startsWith('{"type":"prompt.steered"')) return steeredInto(parsed(line))
-  if (line.startsWith('{"type":"usage.record"')) {
-    if (parsed(line)?.usageScope === "session") compacted.set(agent, (compacted.get(agent) ?? 0) + 1)
-    return
-  }
   if (!/^\{"type":"(task\.started|task\.terminated|turn\.prompt|turn\.ended|prompt\.completed)"/.test(line)) return
   // A PROMPT A HOOK BLOCKED opens a turn that never ends: Kimi records its
   // turn.prompt, the hook's word and prompt.completed `blocked`, with no step

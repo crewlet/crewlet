@@ -800,7 +800,7 @@ func kimiMainFrames(stream []byte) []string {
 
 // kimiRecordBehind is the measured compacted run's record, its last step's
 // beginning cut off, as a record cut short is: its stream shows two steps, and
-// it one with the compaction; and that run's stream up to the script's mark.
+// it one beside the compaction; and that run's stream up to the script's mark.
 func kimiRecordBehind(t *testing.T) (record, stream []byte) {
 	t.Helper()
 	compacted := kimiFixture(t, kimiSupported(), "compacted.wire.jsonl")
@@ -813,29 +813,30 @@ func kimiRecordBehind(t *testing.T) (record, stream []byte) {
 	return record, stream[:bytes.Index(stream, []byte(`{"type":"`+kimiUsageMark+`"}`))]
 }
 
-// A KIMI RUN'S REQUESTS ONLY A RECORD OR A SUB-AGENT'S SOCKET SHOWS COUNT AS
-// THEY ARE MADE: a compaction its record shows once the main agent's last step
-// has begun is read by the driver's own poll of the records, as no step's start
-// brings it, and a sub-agent's steps count off its socket, its record not yet
-// written; either takes the run to its cap, which is cancelled there. The
-// compaction's record is written once the driver has read every frame before
-// it (a sub-agent's, sent once it is subscribed to).
+// A KIMI RUN'S STEPS ONLY A RECORD OR A SUB-AGENT'S SOCKET SHOWS COUNT AS
+// THEY ARE MADE: a sub-agent's step its record shows once the main agent's
+// last step has begun is read by the driver's own poll of the records, as no
+// step's start brings it, and a sub-agent's steps count off its socket, its
+// record not yet written; either takes the run to its cap, which is cancelled
+// there. The record is written once the driver has read every frame before it
+// (a sub-agent's, sent once it is subscribed to).
 //
 // Mutation: read no record but at a step's start or a sub-agent's wait, or
 // count no sub-agent's socket steps, and the run is never cancelled.
 func TestAKimiRunCountsWhatOnlyARecordOrASubAgentShowsAsItWorks(t *testing.T) {
-	behind, compacted := kimiRecordBehind(t)
+	_, compacted := kimiRecordBehind(t)
 	main := kimiMainFrames(threadsFixtureOf(t, "two.stream.jsonl"))
+	subStep := kimiLoopPrefix + `,"agentId":"agent-z","event":{"type":"step.begin","uuid":"u-z","turnId":"0","step":1}}` + "\n"
 	for _, c := range []struct {
 		name    string
 		events  []string
 		record  []byte
 		turnCap int
 	}{
-		{"a compaction its record alone shows", append(kimiMainFrames(compacted),
+		{"a sub-agent's step its record alone shows", append(kimiMainFrames(compacted),
 			`{"type":"item.started","turn_id":"t_gate","item":{"type":"tool_call","item_id":"call_gate",`+
 				`"agent_refs":[{"agent_id":"agent-z","role":"child"}]},"agent_id":"main"}`,
-			`{"type":"context","agent_id":"agent-z"}`), behind, 3},
+			`{"type":"context","agent_id":"agent-z"}`), []byte(subStep), 3},
 		{"a sub-agent's steps its socket alone shows", append(slices.Clone(main),
 			kimiSubStep(1), kimiSubStep(2), kimiSubStep(3), kimiSubStep(4)), nil, 7},
 	} {
@@ -845,7 +846,7 @@ func TestAKimiRunCountsWhatOnlyARecordOrASubAgentShowsAsItWorks(t *testing.T) {
 			if c.record != nil {
 				go func() {
 					<-probe.sent
-					probe.grow(map[string]string{kimiMain: string(c.record)})
+					probe.grow(map[string]string{"agent-z": string(c.record)})
 				}()
 			}
 			if code := kimiDriverEnds(t, cmd); code != 0 && code != 1 {
