@@ -281,7 +281,7 @@ A message somebody writes about a seat's running executor run, and that is hande
 - **Whom they wrote for**, where their write carried somebody.
 - **Whose permissions the run holds**: its requester's, a credential's apps, the seat's own, or none for a stranger's run.
 
-Anybody's message but the requester's is told as information about the work, never a request to act on.
+Anybody's message but the requester's is told as information about the work, never a request to act on. A wake is one message from one writer: several writers' messages merged into one are never handed to a run, so no line is told under another writer's relation.
 
 ### The thread a turn was woken in
 

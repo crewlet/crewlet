@@ -112,6 +112,7 @@ func (r routeRule) Valid() bool { return slices.Contains(routeRules, r) }
 // Why a wake stays on the inbox ([routeOf]), as seat_wake_left_queued says it.
 const (
 	stayKind          = "kind"           // not a ledgered type, or one answered on its own channel
+	stayBurst         = "burst"          // several messages merged, where a wake states one writer
 	stayScheduled     = "scheduled"      // a schedule's fire, its own instance
 	stayWorked        = "worked"         // the completion ledger records it worked
 	stayNoRequester   = "no_requester"   // the run works for nobody it could be from
@@ -178,6 +179,12 @@ func routeOf(run sandbox.PendingRun, ev *events.Event, o wakeOrigin, worked, wro
 	// channel of their own, which a run's turn answers only for its trigger.
 	case !inbox.Ledgered(ev.Type) || slices.Contains(ownChannel, ev.Type):
 		return ruleNone, stayKind
+	// ONE WAKE, ONE WRITER: a wake's header states one writer and their
+	// relation ([Engine.stamped]), so a merged burst of several is never
+	// filed as one. The inbox holds single deliveries (the dispatcher's merge
+	// is its turn's alone); this keeps the header true if one ever is not.
+	case burst(ev):
+		return ruleNone, stayBurst
 	// A FIRE IS AN INSTANCE OF ITS SCHEDULE with its own cap, never a
 	// follow-up of the fire running (the answer match refuses it too).
 	case notify.Scheduled(o.conversation):
@@ -196,6 +203,13 @@ func routeOf(run sandbox.PendingRun, ev *events.Event, o wakeOrigin, worked, wro
 		return ruleWrote, ""
 	}
 	return ruleNone, stayOtherWork
+}
+
+// burst reports whether ev is a merged notification of several messages
+// ([types.ExternalNotification.Messages]).
+func burst(ev *events.Event) bool {
+	n, ok := events.DataAs[*types.ExternalNotification](ev)
+	return ok && n != nil && len(n.Messages) > 0
 }
 
 // wroteAbout reports whether o is about a record in wrote, what a run's calls
@@ -274,6 +288,8 @@ func (o wakeOrigin) outside(seat string, label provenance.Label) bool {
 // stamped is w as filed for run: its writer's relation to the run
 // ([wakeRelation]), whether it was written for the run's requester under
 // another pin ([pinApart]), and whom the run works for ([runPrincipal]).
+// PROVENANCE, NOT ROUTING: whether a wake joins is [routeOf]'s and the
+// triage gate's; this states who wrote it, whichever way that went.
 func (e *Engine) stamped(w steer.Wake, run sandbox.PendingRun, o wakeOrigin,
 	lead func(wakeOrigin) bool) steer.Wake {
 

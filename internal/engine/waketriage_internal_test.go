@@ -53,6 +53,7 @@ func TestOnlyTheRequestersOrALeadsWakeAboutTheRunIsTriaged(t *testing.T) {
 		{stayWriter, wakeRelations{}, false, false},
 		{stayOtherWork, wakeRelations{}, false, false},
 		{stayKind, wakeRelations{conversation: true, lead: true}, false, false},
+		{stayBurst, wakeRelations{conversation: true, lead: true}, false, false},
 		{stayScheduled, wakeRelations{conversation: true}, false, false},
 		{stayWorked, wakeRelations{conversation: true}, false, false},
 		{stayNoWords, wakeRelations{conversation: true}, false, false},
