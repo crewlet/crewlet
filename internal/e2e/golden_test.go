@@ -18,6 +18,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
@@ -34,6 +35,7 @@ import (
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/presence"
+	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/sourcetree"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
@@ -1811,26 +1813,38 @@ func TestAToolActsForTheSeatThatCalledIt(t *testing.T) {
 	if !ok {
 		t.Fatal("lookup_colleague is not registered")
 	}
-	seated, ok := entry.Tool.(tools.SeatCallable)
-	if !ok {
+	if _, ok := entry.Tool.(tools.SeatCallable); !ok {
 		t.Fatalf("%s is a plain Callable, so it cannot know who called it",
 			builtin.LookupColleagueTool)
 	}
 
-	// With a turn: it resolves against that turn's pinned org.
-	res, err := seated.CallForTurn(t.Context(),
-		&turnctx.Turn{Seat: seat, Org: company.Org},
-		map[string]any{"query": "founder"})
-	if err != nil {
-		t.Fatalf("CallForTurn: %v", err)
-	}
-	if res.Failed || !strings.Contains(res.Output, "founder") {
-		t.Errorf("lookup failed: %+v", res)
-	}
-	// The human seat's entry must say a2a_ask will not reach them —
-	// otherwise an agent opens a channel no turn ever answers and waits.
-	if !strings.Contains(res.Output, builtin.A2AAskTool) {
-		t.Errorf("a human result does not warn about a2a_ask:\n%s", res.Output)
+	// With a turn: it resolves against that turn's pinned org, called through
+	// a surface bound to the turn, as a runner's is. The human seat's entry
+	// says a2a_ask will not reach them to a caller offered a2a_ask, which
+	// would otherwise open a channel no turn answers and wait, and never
+	// names it to a caller not offered it: the surface puts its offer on the
+	// call (ADR-0214).
+	turn := &turnctx.Turn{Seat: seat, Org: company.Org}
+	for _, c := range []struct {
+		name  string
+		offer []string
+		warns bool
+	}{
+		{"a caller offered a2a_ask", []string{builtin.LookupColleagueTool, builtin.A2AAskTool}, true},
+		{"a caller not offered it", []string{builtin.LookupColleagueTool}, false},
+	} {
+		surface := tools.NewSurface(phase.Execute.String(), company.Tools.Snapshot(), c.offer).ForTurn(turn)
+		res, err := surface.Execute(t.Context(),
+			llm.ToolCall{Name: builtin.LookupColleagueTool, Arguments: map[string]any{"query": "founder"}})
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if res.Failed || !strings.Contains(res.Output, "founder") {
+			t.Errorf("%s: lookup failed: %+v", c.name, res)
+		}
+		if strings.Contains(res.Output, builtin.A2AAskTool) != c.warns {
+			t.Errorf("%s: a human result names a2a_ask %t, want %t:\n%s", c.name, !c.warns, c.warns, res.Output)
+		}
 	}
 
 	// Without one: refused, not guessed at.
