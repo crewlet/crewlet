@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -1446,6 +1447,13 @@ type PendingRun struct {
 	RequesterLogin string      `json:"requester_login,omitempty"`
 	RequesterApps  []iam.Grant `json:"requester_apps,omitempty"`
 
+	// CeilingKind is the kind of ceiling the launching turn acts under, set
+	// by the engine at launch from identity: what tells a stranger's run
+	// from the seat's own work, which both name nobody above. A wake's header
+	// says whose permissions the run holds by it. The turn's, kept by every
+	// relaunch with the fields above.
+	CeilingKind authz.CeilingKind `json:"ceiling_kind,omitempty"`
+
 	// WorkingFor is who the turn works for when a colleague's ask, answer, or
 	// write on Worklet, Doclet, Chatlet or Gitlet handed it on
 	// ([types.WorkingFor]); its resumed turn works for them too.
@@ -1711,6 +1719,13 @@ type PendingRun struct {
 	// opens and ends ([PendingStore.RecordBrowserHold]). Cleared by a new
 	// round; read through [PendingRun.RoundBrowserHolds].
 	BrowserHolds *BrowserHolds `json:"browser_holds,omitempty"`
+
+	// Meets is every meet between seats the run is in (internal/meet), oldest
+	// first, at most [MaxRunMeets]: written by the join that puts it in one,
+	// cleared by its leave ([PendingRun.JoinMeet], [PendingRun.LeaveMeet]).
+	// What the seat's holder reads to hand a meet's message to this run and
+	// no other. An older build carries it whole in [PendingRun.Extra].
+	Meets []uuid.UUID `json:"meets,omitempty"`
 
 	// Hold is the hold of the job whose main agent came to rest with work still
 	// running: what the agent chose for it and, while the run is held, what a

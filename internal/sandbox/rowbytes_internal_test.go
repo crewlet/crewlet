@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/decision"
@@ -841,6 +842,11 @@ func worstRow(t *testing.T) PendingRun {
 		roundRefusals[i] = RoundRefusal{Job: uuid.NewString(), Messages: math.MaxInt, Bytes: math.MaxInt,
 			MaxBytes: math.MaxInt}
 	}
+	// THE MEETS IT IS IN, as many as a run may be.
+	runMeets := make([]uuid.UUID, MaxRunMeets)
+	for i := range runMeets {
+		runMeets[i] = uuid.New()
+	}
 	// AND THE PEOPLE WHO HELD ITS BROWSER, as many as the round keeps, each
 	// ended, its holder's handle at a seat handle's width and its end the
 	// longest this build writes.
@@ -1043,6 +1049,10 @@ func worstRow(t *testing.T) PendingRun {
 		AgentHandle: plain(64), AgentID: uuid.NewString(), Role: markup(128),
 		SandboxID: plain(128), Harness: plain(32), Placement: plain(64), CommandID: plain(128),
 		Status: StatusAnswered, LaunchID: launchID, LaunchSeq: math.MaxInt64,
+		// THE LONGEST CEILING KIND a launch records ([authz.CeilingKinds]).
+		CeilingKind: slices.MaxFunc(authz.CeilingKinds, func(x, y authz.CeilingKind) int {
+			return cmp.Compare(len(x), len(y))
+		}),
 		// A STORE STAMP IS WRITTEN IN UTC ([coord.StoredOn]), at its widest.
 		LaunchOpened: coord.StoredOn[coord.InRuns](worstAt),
 		// THE MESSAGES ITS JOB SENT OTHER RUNS, at their bound, for a job id.
@@ -1071,7 +1081,7 @@ func worstRow(t *testing.T) PendingRun {
 		ParkedInputTokens: math.MaxInt, ParkedOutputTokens: math.MaxInt,
 		ParkedCacheReadTokens: math.MaxInt, ParkedCacheWriteTokens: math.MaxInt, ParkedSpendGap: types.SpendUnknown,
 		AskedAt: worstAt, Answer: &answer, AnswerRefusal: refusal, DeclinedAnswers: handles(maxDeclinedAnswers),
-		HandBack: handBack, EndingReturnsRefusal: true, RoundRefusals: roundRefusals, BrowserHolds: browserHolds, Hold: hold,
+		HandBack: handBack, EndingReturnsRefusal: true, RoundRefusals: roundRefusals, BrowserHolds: browserHolds, Meets: runMeets, Hold: hold,
 		Ending: &RecordedEnding{ID: uuid.NewString(), At: worstAt, Reason: plain(64), Detail: markup(1 << 10),
 			ErrorKind: plain(32), Returned: true, Unused: true, Reclaim: true},
 		Stop: &RunStop{By: markup(128), ByKind: plain(32), OperatorID: plain(64), Reason: markup(4 * 500),
@@ -1313,6 +1323,11 @@ func TestTheWholeRowFitsItsBudget(t *testing.T) {
 	withoutHolds.BrowserHolds = nil
 	if holds := whole - encoded(t, withoutHolds); holds > browserHoldRowBytes {
 		t.Errorf("the round's browser holds weigh %d, past their figure %d", holds, browserHoldRowBytes)
+	}
+	withoutMeets := run
+	withoutMeets.Meets = nil
+	if meets := whole - encoded(t, withoutMeets); meets == 0 || meets > meetsRowBytes {
+		t.Errorf("the meets the run is in weigh %d, past their figure %d or none", meets, meetsRowBytes)
 	}
 	withoutHold := run
 	withoutHold.Hold = nil

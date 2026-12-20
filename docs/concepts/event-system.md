@@ -252,7 +252,7 @@ A node's [alarms](../reference/alarms.md) wake the seats that may read the deplo
 
 - **The delivery is the record.** Nothing commits beside it ([ADR-0095](../../adr/0095-a-nodes-alarm-transition-is-the-record-its-wake-derives-from.md)). A transition the node did not live to publish is not recovered, since the outbox is the node's memory: what is firing now is every node's own heartbeat's to say, which `fleet_health` reads and every alarm wake sends its seat to first, and a restarted node's first evaluation says again what is still firing.
 - **One alarm is one conversation, and every transition is a wake.** A per-log alarm is a transition per log and a per-entry alarm a transition per model entry or MCP server, each wake naming the log or entry it is about. Every data node evaluates its own table, and a node without `data` the alarms it measures of itself, waking from that node as a data node does; so one fleet-wide condition, such as a stale backup, fires on each data node within one alarm interval (ten seconds; evaluations are not synchronised). Every copy is keyed by the alarm alone (`alarm:<kind>`), so the [coalescer](#inbox-batching--coalescing) merges whichever are pending together when a seat's turn starts, and one look at `fleet_health` with `firing: true` answers them all. That is ALL that merges them. With `notification_coalesce_window_seconds` at its default `0`, the first copy starts a turn at once and the copies that arrive during it run together as one more, so one fleet-wide condition costs each granted seat two turns however many data nodes raise it; a window of at least the alarm interval gathers them into one, at that much more latency on every wake the seat gets. Nothing holds a transition back: the alarm table has no hysteresis, so an alarm that fires and clears more slowly than a turn runs costs every granted seat one turn per fire and one per clear, for as long as it flaps. Nobody is waiting on an answer, so a woken seat may look and end its turn having done nothing.
-- **Nobody sent it.** The wake names no sender and no actor, so the turn it starts is the seat's own work, as the engine's own notice on a work item is: no [requester ceiling](gitlet.md#reads-made-for-somebody-else) bounds what the seat reads in it, and `code_status` beside `fleet_health` answers on the seat's own grant.
+- **Nobody sent it.** The wake names no sender and no actor, its writer the engine (which a running run is [told](agent-runtime.md#a-message-about-a-running-runs-work)), so the turn it starts is the seat's own work, as the engine's own notice on a work item is: no [requester ceiling](gitlet.md#reads-made-for-somebody-else) bounds what the seat reads in it, and `code_status` beside `fleet_health` answers on the seat's own grant.
 - **The outbox is bounded.** It holds 2048 transitions while the broker refuses them, retrying from two seconds and doubling to the alarm interval, and past that drops the oldest, counted on `crewlet.alarm.transitions.dropped`; `crewlet.alarm.transitions{change}` counts the ones the broker took.
 
 ### Access review wakes
@@ -261,7 +261,7 @@ A seat whose access changed, with open work waiting on a person, is asked for on
 
 - **The delivery is the record, and it can be made again.** What it says is derived from the company document, the seat access ledger, the access log and the seat's pending review in the coordination store, so a request the node did not live to publish is published by the seat's next holder, which checks when it takes the seat, and a publish the broker refused is retried from two minutes, doubling to fifteen. A write to the seat access ledger measures the seat it names too.
 - **One wake per change.** Its id is derived from the seat, the told record the change is measured from, the digest it is measured to and the instant the pending review first measured it, so a republish, or the same request from another node, collapses into the wake it already made, while the same change made again after a revert is a wake of its own. Every copy carries the told record's instant.
-- **One conversation per seat, and nobody sent it.** Reviews waiting together merge into one turn, the wake names no sender and no actor, and a review whose seat was already told the change (by any turn) is acked without one.
+- **One conversation per seat, and nobody sent it.** Reviews waiting together merge into one turn, the wake names no sender and no actor, its writer the engine, and a review whose seat was already told the change (by any turn) is acked without one.
 
 ### Atlas drift wakes
 
@@ -269,7 +269,7 @@ The agent seat that owns an [atlas](atlas.md) entry is woken when the entry drif
 
 - **Claimed, then published.** The seat's record on the entry in the coordination store is written first, at the revision it was read at, and the publish follows. A publish the broker refused is made again by the next pass, five minutes later, from what the record says.
 - **One wake an entry a day.** Its id is derived from the seat, the entry and the UTC day, and every copy carries the claim's instant, so a publish made again collapses into the wake it already made.
-- **One conversation per entry, and nobody sent it.** Two entries are two turns. The wake names no sender and no actor, and carries no body: the entry's id, its kind and the change classes are all it says.
+- **One conversation per entry, and nobody sent it.** Two entries are two turns. The wake names no sender and no actor, its writer the engine, and carries no body: the entry's id, its kind and the change classes are all it says.
 - **Not held, skipped.** Unlike other mail, a wake for a seat that is paused, unplaced or parked on its budget or its models is not published at all, so it is not waiting, out of date, when the seat resumes.
 
 ### A seat's mailbox exists before the seat is running
@@ -600,6 +600,14 @@ scheduled_fire_superseded  # a fire that waited in its seat's inbox and was
 # a2a: one ask, one answer, then closed. The ask and the answer also travel
 #      as inbox wakes (a2a_request, a2a_message), which are not stored
 a2a_channel_opened, a2a_message_sent, a2a_channel_closed
+
+# meet: one row per change to a meet's record, its words redacted: the call,
+#       each join, decline and leave (with its reason code), each message,
+#       the close and each participant's verdict on its outcome. The start of
+#       a called seat's turn (meet_start, on its control topic) and each
+#       message's wake (meet_message, one per addressee) are not stored
+meet_called, meet_joined, meet_declined, meet_left
+meet_message_sent, meet_closed, meet_confirmed
 
 # decision: NOTHING in Crewlet publishes these four. DACI discussion is
 #           behavioural guidance on the org's own chat surfaces, and a
@@ -1144,7 +1152,9 @@ data node that keeps a batch writes each event inside it as the row it is),
 asks for again, which the row it names records: [A row's write is
 announced](#a-rows-write-is-announced-where-a-screen-asks-for-it-again)),
 the two A2A inbox wakes `a2a_request` and `a2a_message` (the ask and the answer are
-already rows as `a2a_channel_opened` and `a2a_message_sent`),
+already rows as `a2a_channel_opened` and `a2a_message_sent`), the two meet
+wakes `meet_start` and `meet_message` (the call and each message are already
+rows as `meet_called` and `meet_message_sent`),
 `executor_answer_given` (the command an answer by turn puts on the seat's control topic:
 what the answer became is `executor_answered`, and that a person gave it is
 their `operator_acted` row), `executor_wait_over` (the wake the engine puts on
