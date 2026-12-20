@@ -22,11 +22,11 @@ var errRebuildPastRoom = fmt.Errorf("%w: the session store needs more room to re
 var errRebuildRoomHeld = errors.New("sandbox: this node's rebuild room stayed held by other rebuilds")
 
 // rebuildRoom is the room every rebuild of a kept session store on one process
-// shares, of disk ([rebuildRoomBytes]) and of data ([rebuildRoomDataBytes]),
-// BY THE BYTE: each rebuild reserves what its store needs of both, so small
-// stores rebuild side by side, only a large one waits, and a process's
-// rebuilds never hold more data than one at the bound, internal/nodebudget's
-// line. A waiter is served whenever its need fits, never queued behind a
+// shares, of disk ([rebuildRoomBytes]) and of memory, its data and main stack
+// ([rebuildRoomDataBytes]), BY THE BYTE: each rebuild reserves what its store
+// needs of both, so small stores rebuild side by side, only a large one waits,
+// and a process's rebuilds never hold more memory than one at the bound,
+// internal/nodebudget's line. A waiter is served whenever its need fits, never queued behind a
 // larger one as [semaphore.Weighted] would.
 //
 // LOCK ORDER: spool room, then rebuild room. A take reserves it holding its
@@ -34,7 +34,8 @@ var errRebuildRoomHeld = errors.New("sandbox: this node's rebuild room stayed he
 // spool room only from its own hold, which refuses rather than waits
 // ([spoolHold.takeLocked]); so no holder of either waits for the other.
 type rebuildRoom struct {
-	// disk and data are the whole room, free and space what is free of it.
+	// disk and data are the whole room, its disk and its memory, free and
+	// space what is free of it.
 	disk, data  int64
 	mu          sync.Mutex
 	free, space int64
@@ -48,7 +49,7 @@ func newRebuildRoom() *rebuildRoom {
 	return newRebuildRoomOf(rebuildRoomBytes, rebuildRoomDataBytes)
 }
 
-// newRebuildRoomOf is an empty room of disk and data bytes.
+// newRebuildRoomOf is an empty room of disk and memory bytes.
 func newRebuildRoomOf(disk, data int64) *rebuildRoom {
 	return &rebuildRoom{disk: disk, data: data, free: disk, space: data, freed: make(chan struct{})}
 }
@@ -61,7 +62,7 @@ func (r *rebuildRoom) pastRoom(disk, space int64) string {
 		past = append(past, fmt.Sprintf("%d bytes of disk asked, the room is %d", disk, r.disk))
 	}
 	if space > r.data {
-		past = append(past, fmt.Sprintf("%d bytes of data asked, the room is %d", space, r.data))
+		past = append(past, fmt.Sprintf("%d bytes of memory asked, the room is %d", space, r.data))
 	}
 	return strings.Join(past, "; ")
 }
@@ -71,7 +72,7 @@ func (r *rebuildRoom) pastRoom(disk, space int64) string {
 // waits, and returns what gives it back (safe to call twice). A need past the
 // whole room is refused at once.
 func (r *rebuildRoom) reserve(ctx context.Context, n int64) (release func(), err error) {
-	disk, space := executorkeep.StoreRebuildBytes(n), executorkeep.StoreRebuildDataBytes(n)
+	disk, space := executorkeep.StoreRebuildBytes(n), executorkeep.StoreRebuildMemoryBytes(n)
 	if past := r.pastRoom(disk, space); past != "" {
 		return nil, fmt.Errorf("%w (%s)", errRebuildPastRoom, past)
 	}
@@ -95,7 +96,7 @@ func (r *rebuildRoom) reserve(ctx context.Context, n int64) (release func(), err
 				return nil, fmt.Errorf("sandbox: the take ended while its session store waited for room to "+
 					"rebuild: %w", err)
 			}
-			return nil, fmt.Errorf("%w (%d bytes of disk, %d of data) for %s, so the session store, "+
+			return nil, fmt.Errorf("%w (%d bytes of disk, %d of memory) for %s, so the session store, "+
 				"%d bytes, was not kept", errRebuildRoomHeld, r.disk, r.data,
 				time.Since(began).Round(time.Second), n)
 		}
@@ -113,7 +114,7 @@ func (r *rebuildRoom) give(disk, space int64) {
 	r.freed = make(chan struct{})
 }
 
-// freeBytes is what the room holds free now, of disk and of data.
+// freeBytes is what the room holds free now, of disk and of memory.
 func (r *rebuildRoom) freeBytes() (disk, space int64) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

@@ -154,7 +154,8 @@
 // resident is in such a mapping but its main thread's stack, which the kernel
 // counts apart (VmStk) and RLIMIT_STACK holds to [StoreRebuildStackBytes], a
 // limit the child is started under; so its resident anonymous memory is within
-// the limit and that stack, bounds the kernel enforces. What it reserves
+// the limit and that stack, bounds the kernel enforces, and its room reserves
+// both ([StoreRebuildMemoryBytes]). What it reserves
 // without writing (Go's page summary and scavenge index, about 1.1 GiB of
 // PROT_NONE; the C allocator's arenas, 64 MiB each) is not counted until it is
 // made writable, and then is. Its file-backed pages are not data: the binary's
@@ -185,6 +186,6 @@
 // store is refused. A race build holds the detector's shadow as data too
 // (437 MiB at its limit), so it is held to what it holds then and twice the
 // rest; a release is never race-built. A row is never larger than its store.
-// The node's rebuilds share one store at the bound's ([StoreRoomDataBytes],
-// 3,040 MiB), the line internal/nodebudget keeps.
+// The node's rebuilds share one store at the bound's, its data and its main
+// stack ([StoreRoomDataBytes], 3,048 MiB), the line internal/nodebudget keeps.
 package executorkeep

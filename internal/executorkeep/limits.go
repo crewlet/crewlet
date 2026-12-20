@@ -242,11 +242,13 @@ var StoreRoomBytes = StoreRebuildBytes(StoreMaxBytes)
 const StoreRebuildBaseBytes = 160 << 20
 
 // StoreRebuildStackBytes is the RLIMIT_STACK a store's rebuild runs under, set
-// before it starts: the C library sizes each thread's stack by it, and the
-// main thread's stack, which RLIMIT_DATA does not count, grows to it. The
-// default most Linux hosts set; at 16 MiB a child held 170 to 186 MiB before
-// its limit, past [StoreRebuildBaseBytes], and at none its main stack would
-// be unbounded.
+// before it starts, and the main stack its reservation holds beside its data
+// ([StoreRebuildMemoryBytes]): the C library sizes each thread's stack by it,
+// and the main thread's, which RLIMIT_DATA does not count, grows to it in a
+// deep recursion of the driver's native code. 8 MiB, Linux's default and the
+// limit [StoreRebuildBaseBytes] was measured under: at 16 MiB a child held 170
+// to 186 MiB before its limit, past that base, and at none it held 94 to
+// 100 MiB, its threads' stacks 2 MiB, but its main stack was unbounded.
 const StoreRebuildStackBytes = 8 << 20
 
 // StoreRebuildDataBytes is the data the rebuild of a store and its log of n
@@ -256,11 +258,18 @@ const StoreRebuildStackBytes = 8 << 20
 // more in. The package doc's "A session store's rebuild" has the bisection.
 func StoreRebuildDataBytes(n int64) int64 { return StoreRebuildBaseBytes + 64<<20 + 11*n }
 
-// StoreRoomDataBytes is the data every rebuild on a node shares, what a store
-// at [StoreMaxBytes] takes (internal/sandbox's rebuildRoom), so the rebuilds
-// of a node never hold more than one at the bound: 3,040 MiB, the line
-// internal/nodebudget keeps for them.
-var StoreRoomDataBytes = StoreRebuildDataBytes(StoreMaxBytes)
+// StoreRebuildMemoryBytes is the memory the rebuild of a store and its log of
+// n bytes may take, what its room reserves for it (internal/sandbox's
+// rebuildRoom): its data ([StoreRebuildDataBytes]) and its main thread's
+// stack, which the kernel counts apart ([StoreRebuildStackBytes]).
+func StoreRebuildMemoryBytes(n int64) int64 { return StoreRebuildDataBytes(n) + StoreRebuildStackBytes }
+
+// StoreRoomDataBytes is the memory every rebuild on a node shares, what a
+// store at [StoreMaxBytes] takes, its data and its main stack
+// (internal/sandbox's rebuildRoom), so the rebuilds of a node never hold more
+// than one at the bound: 3,048 MiB, the line internal/nodebudget keeps for
+// them.
+var StoreRoomDataBytes = StoreRebuildMemoryBytes(StoreMaxBytes)
 
 // ErrSessionTooLarge reports a session past a bound it is kept within: an
 // archive past its take's ([SessionKeptMaxBytes] at most), a text past

@@ -134,10 +134,11 @@
 // (internal/sandbox/executor's storerebuild.go), each in a process of its own
 // beside the engine, outside the runtime, held to data (private writable
 // memory, RLIMIT_DATA) by its store's size
-// (executorkeep.StoreRebuildDataBytes). Its rebuilds share one room of data,
-// a store at the bound's (executorkeep.StoreRoomDataBytes), so their line is
-// that room: ONE rebuild at the bound, however many smaller ones run side by
-// side within it.
+// (executorkeep.StoreRebuildDataBytes), and its main thread's stack, which the
+// kernel counts apart, to 8 MiB (executorkeep.StoreRebuildStackBytes). Its
+// rebuilds share one room of the two, a store at the bound's
+// (executorkeep.StoreRoomDataBytes), so their line is that room: ONE rebuild
+// at the bound, however many smaller ones run side by side within it.
 // The child goes before the engine when memory runs out (internal/sandbox's
 // RaiseOOMScoreAsBox), but a cgroup that ends every process at once ends the
 // engine with it, so the line keeps it from being needed.
@@ -193,11 +194,11 @@ type Lines struct {
 	// a node hosting none of its company's boxes on its own host.
 	Boxes int64
 	// Rebuild is its session stores' rebuilds, processes of their own outside
-	// the runtime: the data they share (executorkeep.StoreRoomDataBytes), the
-	// HARD bound the kernel holds each child to: its resident anonymous memory
-	// is within its data but its main thread's stack, held to 8 MiB
-	// (executorkeep.StoreRebuildStackBytes), and its file pages are the
-	// engine's own binary's page cache. Zero on a node hosting no boxes.
+	// the runtime: the memory they share (executorkeep.StoreRoomDataBytes),
+	// each child's data and main thread's stack, HARD bounds the kernel holds
+	// it to (RLIMIT_DATA, RLIMIT_STACK), within which all its resident
+	// anonymous memory lies; its file pages are the engine's own binary's page
+	// cache. Zero on a node hosting no boxes.
 	Rebuild int64
 	// ReadingBudget is the most bytes the readings of its runs hold at once,
 	// inside Runtime: the readings' floor and a typical reading for each of

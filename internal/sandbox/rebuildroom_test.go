@@ -88,38 +88,47 @@ func TestTheRebuildRoomIsSharedByTheByte(t *testing.T) {
 			release()
 		}
 		if disk, space := r.freeBytes(); disk != rebuildRoomBytes || space != rebuildRoomDataBytes {
-			t.Errorf("the room holds %d bytes of disk and %d of data free once all are given back, "+
+			t.Errorf("the room holds %d bytes of disk and %d of memory free once all are given back, "+
 				"want its %d and %d", disk, space, rebuildRoomBytes, rebuildRoomDataBytes)
 		}
 	})
 }
 
-// THE REBUILDS OF A PROCESS HOLD ONE AT THE BOUND'S DATA AT MOST, the
+// THE REBUILDS OF A PROCESS HOLD ONE AT THE BOUND'S MEMORY AT MOST, the
 // line internal/nodebudget keeps for them, however small their stores: stores
 // of a few hundred KiB, whose disk the room has for a hundred, rebuild side
-// by side as far as their data fits, and the next waits.
+// by side as far as their memory fits, and the next waits. Each reserves its
+// data AND its main stack, which the kernel counts apart from its data
+// (executorkeep.StoreRebuildStackBytes): twelve fit, where their data alone
+// would let a thirteenth in.
 //
-// Mutation: reserve no data, and the next is served past the line.
+// Mutations, each red: reserve no memory; reserve the data without the stack,
+// and the next is served past the line.
 func TestTheRebuildRoomHoldsOneRebuildsDataAtMost(t *testing.T) {
 	t.Parallel()
 	inBubble(t, func(t *testing.T) {
 		r := newRebuildRoom()
 		small := int64(460 << 10)
-		fit := rebuildRoomDataBytes / executorkeep.StoreRebuildDataBytes(small)
+		each := executorkeep.StoreRebuildDataBytes(small) + executorkeep.StoreRebuildStackBytes
+		fit := rebuildRoomDataBytes / each
 		if fit*executorkeep.StoreRebuildBytes(small) >= rebuildRoomBytes/2 {
-			t.Fatalf("%d small stores take half the room's disk, so its disk, not its data, is tested",
+			t.Fatalf("%d small stores take half the room's disk, so its disk, not its memory, is tested",
 				fit)
+		}
+		if rebuildRoomDataBytes/executorkeep.StoreRebuildDataBytes(small) == fit {
+			t.Fatalf("as many small stores' data as their data and stacks fit the room, %d, so the stack's "+
+				"share is not tested", fit)
 		}
 		for range fit {
 			release, err := r.reserve(t.Context(), small)
 			if err != nil {
-				t.Fatalf("a small store beside others within the data: %v", err)
+				t.Fatalf("a small store beside others within the memory: %v", err)
 			}
 			defer release()
 		}
 		next := awaitReserve(t.Context(), r, small)
 		if !still(next) {
-			t.Errorf("a store past the room's data was served beside %d others, want it waiting", fit)
+			t.Errorf("a store past the room's memory was served beside %d others, want it waiting", fit)
 		}
 	})
 }
@@ -148,25 +157,27 @@ func TestAStorePastTheRebuildRoomIsRefusedAtOnce(t *testing.T) {
 	})
 }
 
-// A STORE PAST THE ROOM IS TOLD WHAT IT IS PAST: the disk, the data
-// or both, each with what it asked and what the room is, so an operator reads
-// which of the node's rooms to look at.
+// A STORE PAST THE ROOM IS TOLD WHAT IT IS PAST: the disk, the memory (its
+// data and its main stack) or both, each with what it asked and what the room
+// is, so an operator reads which of the node's rooms to look at.
 //
-// Mutation: name the disk alone, as a refusal past the data once did, and
-// the data case goes red.
+// Mutations, each red: name the disk alone, as a refusal past the data once
+// did, and the memory case goes red; ask the data without the stack, and the
+// room a byte short of both serves it.
 func TestAStorePastTheRebuildRoomIsToldWhatItIsPast(t *testing.T) {
 	t.Parallel()
 	const n = 1 << 20
-	disk, space := executorkeep.StoreRebuildBytes(n), executorkeep.StoreRebuildDataBytes(n)
+	disk := executorkeep.StoreRebuildBytes(n)
+	space := executorkeep.StoreRebuildDataBytes(n) + executorkeep.StoreRebuildStackBytes
 	diskPast := fmt.Sprintf("%d bytes of disk asked, the room is %d", disk, disk-1)
-	spacePast := fmt.Sprintf("%d bytes of data asked, the room is %d", space, space-1)
+	spacePast := fmt.Sprintf("%d bytes of memory asked, the room is %d", space, space-1)
 	for name, c := range map[string]struct {
 		disk, space int64
 		want, not   []string
 	}{
-		"disk": {disk - 1, space, []string{diskPast}, []string{"of data"}},
-		"data": {disk, space - 1, []string{spacePast}, []string{"of disk"}},
-		"both": {disk - 1, space - 1, []string{diskPast, spacePast}, nil},
+		"disk":   {disk - 1, space, []string{diskPast}, []string{"of memory"}},
+		"memory": {disk, space - 1, []string{spacePast}, []string{"of disk"}},
+		"both":   {disk - 1, space - 1, []string{diskPast, spacePast}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

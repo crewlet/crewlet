@@ -1240,15 +1240,16 @@ beside the engine too
 ([its account](../concepts/code-sandbox.md#each-launchs-session-kept)), at a
 box's priority, so the kernel takes it before the engine. Under either default
 above, its kill would still take the engine, so a node hosting boxes keeps a
-line of its memory for its rebuilds: the data they share, 3 040 MiB, one store
-at the bound (256 MiB: 160 MiB its process may hold before its limit, 64 MiB
-and eleven times its store), however many smaller ones rebuild side by side
-within it. Each rebuild is held by `RLIMIT_DATA` to its own store's share, and
-one that reaches it ends and its store is refused. Data is the private writable
-memory the kernel counts (`VmData`), so a rebuild's resident anonymous memory
-is always within it and its main thread's stack, which the kernel counts apart
-and holds to the 8 MiB `RLIMIT_STACK` the rebuild is started under, bounds the
-kernel enforces; its file pages (the engine's own binary and the driver's
+line of its memory for its rebuilds: the memory they share, 3 048 MiB, one
+store at the bound (256 MiB: 160 MiB its process may hold before its limit,
+64 MiB and eleven times its store, and 8 MiB for its main thread's stack),
+however many smaller ones rebuild side by side within it. Each rebuild is held
+by `RLIMIT_DATA` to its own store's share of data, and one that reaches it ends
+and its store is refused. Data is the private writable memory the kernel counts
+(`VmData`), so a rebuild's resident anonymous memory is always within it and
+its main thread's stack, which the kernel counts apart and holds to the 8 MiB
+`RLIMIT_STACK` the rebuild is started under: bounds the kernel enforces, both
+in the line. Its file pages (the engine's own binary and the driver's
 library, at most 147 MiB resident) are page cache the kernel can reclaim, and
 it maps nothing shared. The limit needs Linux 4.7 or later with the kernel's
 `ignore_rlimit_data` unset: a rebuild that finds it unenforced refuses its
@@ -1415,11 +1416,11 @@ A node whose memory cannot hold the engine's lines, the readings' floor and
 the first set among them, and one run (or the set line) does not start; nor
 does one hosting boxes with no line of its own (`container` boxes with a
 memory of their own) whose memory cannot hold the engine's lines. On eight
-cores or fewer such a node needs 5 952 MiB with `data`, `ingress` and `seats`
-at the default `node.max_concurrent`, and 5 590 MiB running only seats at
+cores or fewer such a node needs 5 961 MiB with `data`, `ingress` and `seats`
+at the default `node.max_concurrent`, and 5 598 MiB running only seats at
 `node.max_concurrent` 8; where its objects are in a bucket
 (`store.objects.backend: s3`), so it seals and restores its kept boxes, these
-are 6 211 MiB and 5 832 MiB. Its error names its memory and what bound it (the
+are 6 220 MiB and 5 840 MiB. Its error names its memory and what bound it (the
 container's or EngineClass's limit, `memory.max`, where that is the least,
 else the machine's own memory, MemTotal), what the engine keeps and
 the readings' floor among it, the runs and the harness, the shortfall, and

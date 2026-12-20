@@ -87,14 +87,15 @@ func TestANodesLinesAreItsPoolsItsPageCacheAndItsReadLane(t *testing.T) {
 }
 
 // A NODE HOSTING BOXES KEEPS ONE SESSION STORE'S REBUILD AT THE BOUND, outside
-// the runtime: the data its rebuilds share, which every child of theirs is
-// held within, whatever its memory; a node hosting none keeps none.
+// the runtime: the memory its rebuilds share, the data and main stack every
+// child of theirs is held within, whatever its memory; a node hosting none
+// keeps none.
 //
 // The deployment guide states the line and how a store's share is figured.
 //
 // Mutations, each red: keep no rebuild line; keep it inside the runtime (out
 // of Outside); keep it on a node hosting no boxes; change the share's base or
-// its multiple.
+// its multiple; leave the stack out of it.
 func TestANodeHostingBoxesKeepsOneStoreRebuildAtTheBound(t *testing.T) {
 	t.Parallel()
 	for _, memory := range []int64{4 << 30, 64 << 30} {
@@ -117,15 +118,18 @@ func TestANodeHostingBoxesKeepsOneStoreRebuildAtTheBound(t *testing.T) {
 		t.Fatal(err)
 	}
 	room := executorkeep.StoreRoomDataBytes >> 20
-	want := fmt.Sprintf("the data they share, %d %03d MiB, one store at the bound (%d MiB: %d MiB its process "+
-		"may hold before its limit, 64 MiB and eleven times its store)", room/1000, room%1000,
-		executorkeep.StoreMaxBytes>>20, executorkeep.StoreRebuildBaseBytes>>20)
+	want := fmt.Sprintf("the memory they share, %d %03d MiB, one store at the bound (%d MiB: %d MiB its "+
+		"process may hold before its limit, 64 MiB and eleven times its store, and %d MiB for its main "+
+		"thread's stack)", room/1000, room%1000, executorkeep.StoreMaxBytes>>20,
+		executorkeep.StoreRebuildBaseBytes>>20, executorkeep.StoreRebuildStackBytes>>20)
 	if executorkeep.StoreRoomDataBytes%(1<<20) != 0 ||
+		executorkeep.StoreRoomDataBytes != executorkeep.StoreRebuildDataBytes(executorkeep.StoreMaxBytes)+
+			executorkeep.StoreRebuildStackBytes ||
 		executorkeep.StoreRebuildDataBytes(0) != executorkeep.StoreRebuildBaseBytes+64<<20 ||
 		executorkeep.StoreRebuildDataBytes(1<<20)-executorkeep.StoreRebuildDataBytes(0) != 11<<20 ||
 		!strings.Contains(strings.Join(strings.Fields(string(raw)), " "), want) {
-		t.Errorf("docs/guides/deployment.md does not say %q of a rebuild's data, its base, 64 MiB and eleven "+
-			"times its store", want)
+		t.Errorf("docs/guides/deployment.md does not say %q of a rebuild's memory, its base, 64 MiB, eleven "+
+			"times its store and its main stack", want)
 	}
 }
 
