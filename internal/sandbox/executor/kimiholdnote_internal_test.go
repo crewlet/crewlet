@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -89,5 +90,50 @@ func TestAKimiHoldNoteQueuedBehindAKimiTurnIsNotLost(t *testing.T) {
 	}
 	if !kimiHeardSaid(t, log, 1) {
 		t.Error("no report said note 1 heard")
+	}
+}
+
+// A HELD KIMI RUN STOPS EVERY SUB-AGENT IT REPORTED, AT ANY DEPTH: a sub-agent
+// of a sub-agent out of its turn is reported beside its parent, so told to
+// end, the run cancels each by its agent, its background with it, never only
+// the main agent's own.
+//
+// Mutation: stop only the main agent's sub-agents: the nested one is reported
+// and left running.
+func TestAHeldKimiRunStopsEverySubAgentItReported(t *testing.T) {
+	t.Parallel()
+	shell, _ := kimiShell(t)
+	helper, log := kimiHoldHelper(t, `{"do":"end","why":"chosen"}`)
+	records := kimiHeldRecords(shell.Process.Pid)
+	records["agent-0"] += `{"type":"task.started","agentId":"agent-0","info":{"taskId":"agent-q7k2m9xa","description":"bisect the flake","status":"running","detached":true,"kind":"agent","agentId":"agent-1"},"time":1}` + "\n" +
+		`{"type":"turn.ended","agentId":"agent-0","turnId":0,"reason":"completed","durationMs":5,"time":1}` + "\n"
+	records["agent-1"] = `{"type":"turn.prompt","agentId":"agent-1","input":[],"turnId":0,"time":1}` + "\n"
+	probe := &kimiProbe{t: t, idle: make(chan struct{}, 64), grows: []map[string]string{records},
+		hold: map[string]any{"url": "https://engine.example.com/mcp/t/hold", "helper": helper, "tries": t.TempDir() + "/tries"}}
+	probe.onCancel = func(body string) {
+		if strings.Contains(body, `"agent-1"`) {
+			probe.grow(map[string]string{"agent-1": `{"type":"turn.ended","agentId":"agent-1","turnId":0,"reason":"cancelled"}` + "\n",
+				"agent-0": `{"type":"task.terminated","agentId":"agent-0","info":{"taskId":"agent-q7k2m9xa","status":"failed","detached":true,"kind":"agent","agentId":"agent-1"},"time":3}` + "\n"})
+			return
+		}
+		probe.grow(kimiStoppedRecords())
+	}
+	probe.idle <- struct{}{}
+	cmd, stdout := kimiDriverRun(t, probe, "")
+	if code := kimiDriverEnds(t, cmd); code != 0 {
+		t.Fatalf("the driver exited %d, want 0:\n%s\n%s", code, stdout, probe.stderr.String())
+	}
+	_, lines := kimiHeard(t, log)
+	nested := map[string]any{"id": "agent-q7k2m9xa", "kind": "subagent", "name": "bisect the flake"}
+	if len(lines) == 0 || !slices.ContainsFunc(lines[0]["report"].(map[string]any)["work"].([]any), func(w any) bool {
+		return reflect.DeepEqual(w, nested)
+	}) {
+		t.Fatalf("the helper heard %v, want the nested sub-agent reported", lines)
+	}
+	probe.mu.Lock()
+	defer probe.mu.Unlock()
+	want := []string{`{"agent_id":"agent-0","include_background":true}`, `{"agent_id":"agent-1","include_background":true}`}
+	if !slices.Equal(probe.cancels, want) {
+		t.Errorf("cancels %q, want %q", probe.cancels, want)
 	}
 }

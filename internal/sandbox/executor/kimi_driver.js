@@ -1215,12 +1215,22 @@ async function holdBlocked() {
 // ended sub-agent its main agent has not yet been told of is not, nor is any
 // task the records name no id for.
 function holdWork() {
-  const lists = (of) => of === "main" || turning.get(of) === false
   const named = (id, kind, name) => ({ id: String(id), kind, name: boundedName(String(name ?? "")) })
   return [
-    ...[...atWork].filter(([id, t]) => id && !t.told && lists(t.of)).map(([id, t]) => named(id, "subagent", t.name)),
-    ...[...shells].filter(([id, s]) => id && lists(s.of)).map(([id, s]) => named(id, "shell", s.command)),
+    ...[...atWork].filter(([id, t]) => id && holdListed(t)).map(([id, t]) => named(id, "subagent", t.name)),
+    ...[...shells].filter(([id, s]) => id && holdLists(s.of)).map(([id, s]) => named(id, "shell", s.command)),
   ]
+}
+
+// holdLists is whether work of agent of is the run's to report and, once the
+// engine ends the run, to stop: the main agent's, or that of an agent out of
+// its turn, a sub-agent's own sub-agent included. holdListed is whether a
+// sub-agent's task is, its end not yet told to the main agent.
+function holdLists(of) {
+  return of === "main" || turning.get(of) === false
+}
+function holdListed(task) {
+  return !task.told && holdLists(task.of)
 }
 
 // holdResting is whether the main agent rests: out of its turn, no ended
@@ -1267,15 +1277,15 @@ async function holdHolds(session) {
   return Date.now() < holdStopUntil && background && (turning.get("main") || atWork.size > 0 || shells.size > 0)
 }
 
-// stopHeld stops what runs once the engine ended the run: each sub-agent of the
-// main agent's by `:cancel` naming its agent, its own background with it, and
-// each shell by its process group. A stopped sub-agent's task ends `failed`
+// stopHeld stops what runs once the engine ended the run: each sub-agent the run
+// reported (holdListed), at any depth, by `:cancel` naming its agent, its own
+// background with it, and each shell by its process group. A stopped sub-agent's task ends `failed`
 // ("Aborted by the user") and Kimi opens a turn to tell the main agent (measured
 // on 2.7.2), which runs whole: a turn Kimi opens is never cut.
 async function stopHeld() {
   holdStopUntil = Date.now() + holdEndBoundMs
   for (const task of [...atWork.values()]) {
-    if (task.of !== "main" || task.told || typeof task.agent !== "string" || task.agent === "") continue
+    if (!holdListed(task) || typeof task.agent !== "string" || task.agent === "") continue
     const stopped = await call("POST", `/api/v1/sessions/${sid}:cancel`, { agent_id: task.agent, include_background: true })
     if (!stopped.ok) process.stderr.write(`crewlet: Kimi did not stop the sub-agent ${task.agent} the engine ended: ${stopped.why}\n`)
   }
