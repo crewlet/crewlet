@@ -87,39 +87,39 @@ func TestTheRebuildRoomIsSharedByTheByte(t *testing.T) {
 		for _, release := range small {
 			release()
 		}
-		if disk, space := r.freeBytes(); disk != rebuildRoomBytes || space != rebuildRoomAddressBytes {
-			t.Errorf("the room holds %d bytes of disk and %d of address space free once all are given back, "+
-				"want its %d and %d", disk, space, rebuildRoomBytes, rebuildRoomAddressBytes)
+		if disk, space := r.freeBytes(); disk != rebuildRoomBytes || space != rebuildRoomDataBytes {
+			t.Errorf("the room holds %d bytes of disk and %d of data free once all are given back, "+
+				"want its %d and %d", disk, space, rebuildRoomBytes, rebuildRoomDataBytes)
 		}
 	})
 }
 
-// THE REBUILDS OF A PROCESS HOLD ONE AT THE BOUND'S ADDRESS SPACE AT MOST, the
+// THE REBUILDS OF A PROCESS HOLD ONE AT THE BOUND'S DATA AT MOST, the
 // line internal/nodebudget keeps for them, however small their stores: stores
 // of a few hundred KiB, whose disk the room has for a hundred, rebuild side
-// by side as far as their address space fits, and the next waits.
+// by side as far as their data fits, and the next waits.
 //
-// Mutation: reserve no address space, and the next is served past the line.
-func TestTheRebuildRoomHoldsOneRebuildsAddressSpaceAtMost(t *testing.T) {
+// Mutation: reserve no data, and the next is served past the line.
+func TestTheRebuildRoomHoldsOneRebuildsDataAtMost(t *testing.T) {
 	t.Parallel()
 	inBubble(t, func(t *testing.T) {
 		r := newRebuildRoom()
 		small := int64(460 << 10)
-		fit := rebuildRoomAddressBytes / executorkeep.StoreRebuildAddressBytes(small)
+		fit := rebuildRoomDataBytes / executorkeep.StoreRebuildDataBytes(small)
 		if fit*executorkeep.StoreRebuildBytes(small) >= rebuildRoomBytes/2 {
-			t.Fatalf("%d small stores take half the room's disk, so its disk, not its address space, is tested",
+			t.Fatalf("%d small stores take half the room's disk, so its disk, not its data, is tested",
 				fit)
 		}
 		for range fit {
 			release, err := r.reserve(t.Context(), small)
 			if err != nil {
-				t.Fatalf("a small store beside others within the address space: %v", err)
+				t.Fatalf("a small store beside others within the data: %v", err)
 			}
 			defer release()
 		}
 		next := awaitReserve(t.Context(), r, small)
 		if !still(next) {
-			t.Errorf("a store past the room's address space was served beside %d others, want it waiting", fit)
+			t.Errorf("a store past the room's data was served beside %d others, want it waiting", fit)
 		}
 	})
 }
@@ -148,25 +148,25 @@ func TestAStorePastTheRebuildRoomIsRefusedAtOnce(t *testing.T) {
 	})
 }
 
-// A STORE PAST THE ROOM IS TOLD WHAT IT IS PAST: the disk, the address space
+// A STORE PAST THE ROOM IS TOLD WHAT IT IS PAST: the disk, the data
 // or both, each with what it asked and what the room is, so an operator reads
 // which of the node's rooms to look at.
 //
-// Mutation: name the disk alone, as a refusal past the address space once
-// did, and the address-space case goes red.
+// Mutation: name the disk alone, as a refusal past the data once did, and
+// the data case goes red.
 func TestAStorePastTheRebuildRoomIsToldWhatItIsPast(t *testing.T) {
 	t.Parallel()
 	const n = 1 << 20
-	disk, space := executorkeep.StoreRebuildBytes(n), executorkeep.StoreRebuildAddressBytes(n)
+	disk, space := executorkeep.StoreRebuildBytes(n), executorkeep.StoreRebuildDataBytes(n)
 	diskPast := fmt.Sprintf("%d bytes of disk asked, the room is %d", disk, disk-1)
-	spacePast := fmt.Sprintf("%d bytes of address space asked, the room is %d", space, space-1)
+	spacePast := fmt.Sprintf("%d bytes of data asked, the room is %d", space, space-1)
 	for name, c := range map[string]struct {
 		disk, space int64
 		want, not   []string
 	}{
-		"disk":          {disk - 1, space, []string{diskPast}, []string{"address space"}},
-		"address space": {disk, space - 1, []string{spacePast}, []string{"of disk"}},
-		"both":          {disk - 1, space - 1, []string{diskPast, spacePast}, nil},
+		"disk": {disk - 1, space, []string{diskPast}, []string{"of data"}},
+		"data": {disk, space - 1, []string{spacePast}, []string{"of disk"}},
+		"both": {disk - 1, space - 1, []string{diskPast, spacePast}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -224,9 +224,9 @@ func TestACancelledRebuildWaitHoldsNothing(t *testing.T) {
 		}
 		held()
 		held()
-		if disk, space := r.freeBytes(); disk != rebuildRoomBytes || space != rebuildRoomAddressBytes {
+		if disk, space := r.freeBytes(); disk != rebuildRoomBytes || space != rebuildRoomDataBytes {
 			t.Errorf("the room holds %d and %d free once given back twice, want its %d and %d", disk, space,
-				rebuildRoomBytes, rebuildRoomAddressBytes)
+				rebuildRoomBytes, rebuildRoomDataBytes)
 		}
 	})
 }
@@ -315,9 +315,9 @@ func TestTwoTakesRebuildingAtOnceNeitherBlocksTheOther(t *testing.T) {
 		if err := <-waiting; err != nil {
 			t.Errorf("the second take's rebuild: %v", err)
 		}
-		if disk, space := room.rebuild.freeBytes(); disk != rebuildRoomBytes || space != rebuildRoomAddressBytes {
+		if disk, space := room.rebuild.freeBytes(); disk != rebuildRoomBytes || space != rebuildRoomDataBytes {
 			t.Errorf("the rebuild room holds %d and %d free once both are done, want its %d and %d", disk, space,
-				rebuildRoomBytes, rebuildRoomAddressBytes)
+				rebuildRoomBytes, rebuildRoomDataBytes)
 		}
 	})
 }

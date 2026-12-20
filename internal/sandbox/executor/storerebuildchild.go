@@ -28,8 +28,8 @@ import (
 // code, where a bomb or a crash would end the engine. So the rebuild is this
 // very binary run again ([sandbox.SelfExe]), dispatched by this package's init
 // ([dispatchStoreRebuild]), with no environment but the driver's library cache,
-// in the store's own directory, its OOM priority a box's and its address space,
-// CPU time and file size held to limits it sets before it opens anything
+// in the store's own directory, its OOM priority a box's and its data, CPU
+// time and file size held to limits it sets before it opens anything
 // ([limitStoreRebuild]), and the take's time and [storeRebuildTimeout] to live.
 // Its request and answer are JSON; a child ending without an answer refuses the
 // store. The engine checks the copy itself ([checkRebuilt]);
@@ -46,12 +46,12 @@ const (
 
 // storeRebuildProcs is the child's GOMAXPROCS: its work is one connection's,
 // in sequence, and the collector keeps a second. Pinned, because each thread
-// the driver's calls run on maps a stack the address-space limit counts, and a
-// node's core count would otherwise spend it before any row.
+// the driver's calls run on maps a stack the data limit counts, and a node's
+// core count would otherwise spend it before any row.
 const storeRebuildProcs = 2
 
-// The child's CPU time and life; its address space is its store's
-// (executorkeep.StoreRebuildAddressBytes). A store at the bound rebuilt in
+// The child's CPU time and life; its data is its store's
+// (executorkeep.StoreRebuildDataBytes). A store at the bound rebuilt in
 // 32 s of CPU at most (one row of 239 MiB at 512-byte pages; 243 MiB of 4 KiB
 // rows took 29 s), measured. The CPU limit is near six times that, for a
 // slower node's cores, and the life twice the CPU, for a node whose quota
@@ -74,29 +74,25 @@ const storeRebuildAnswerBytes = 16 << 10
 
 // storeRebuildLimits is what a store's rebuild is held to: the most its copy
 // and the copy's log may hold ([rebuild.room]), which bounds any file it
-// writes; the address space it may take past what it holds once its driver is
-// loaded; its CPU time; and its life, which the engine holds it to.
+// writes; the data it may hold in all ([dataLimit]); its CPU time; and its
+// life, which the engine holds it to.
 type storeRebuildLimits struct {
-	room         int64
-	addressBytes uint64
-	cpu, life    time.Duration
+	room      int64
+	dataBytes uint64
+	cpu, life time.Duration
 }
 
-// storeRebuildRaceFactor is how many times its cap a race build's rebuild is
-// given ([raceBuild] has the measurement).
+// storeRebuildRaceFactor is how many times its data past its base a race
+// build's rebuild is given ([raceBuild] has the measurement).
 const storeRebuildRaceFactor = 2
 
 // storeRebuildLimitsOf is the limits of the rebuild of a store and its log of
 // n bytes: the room its copy may take (executorkeep.StoreCopyBytes) and the
-// address space the node's rebuild room reserved for it
-// (executorkeep.StoreRebuildAddressBytes).
+// data the node's rebuild room reserved for it
+// (executorkeep.StoreRebuildDataBytes).
 func storeRebuildLimitsOf(n int64) storeRebuildLimits {
-	address := uint64(executorkeep.StoreRebuildAddressBytes(n))
-	if raceBuild {
-		address *= storeRebuildRaceFactor
-	}
-	return storeRebuildLimits{room: executorkeep.StoreCopyBytes(n), addressBytes: address, cpu: storeRebuildCPU,
-		life: storeRebuildTimeout}
+	return storeRebuildLimits{room: executorkeep.StoreCopyBytes(n),
+		dataBytes: uint64(executorkeep.StoreRebuildDataBytes(n)), cpu: storeRebuildCPU, life: storeRebuildTimeout}
 }
 
 // storeRebuildRequest is what the engine hands its child on stdin: the
@@ -105,12 +101,12 @@ func storeRebuildLimitsOf(n int64) storeRebuildLimits {
 // itself ([storeRebuildLimits]); and the values the scrub takes out
 // ([valueTable.olds]), which never ride an argument or the environment.
 type storeRebuildRequest struct {
-	Dir          string   `json:"dir"`
-	Name         string   `json:"name"`
-	Room         int64    `json:"room"`
-	AddressBytes uint64   `json:"address_bytes"`
-	CPUSeconds   uint64   `json:"cpu_seconds"`
-	Values       []string `json:"values"`
+	Dir        string   `json:"dir"`
+	Name       string   `json:"name"`
+	Room       int64    `json:"room"`
+	DataBytes  uint64   `json:"data_bytes"`
+	CPUSeconds uint64   `json:"cpu_seconds"`
+	Values     []string `json:"values"`
 }
 
 // storeRebuildAnswer is the child's answer: why the store is refused, as the
@@ -142,7 +138,7 @@ func rebuildInChild(ctx context.Context, e *asideStore, l storeRebuildLimits, s 
 		values = s.values.olds
 	}
 	req, err := json.Marshal(storeRebuildRequest{Dir: e.dir, Name: e.name, Room: l.room,
-		AddressBytes: l.addressBytes, CPUSeconds: uint64(l.cpu / time.Second), Values: values})
+		DataBytes: l.dataBytes, CPUSeconds: uint64(l.cpu / time.Second), Values: values})
 	if err != nil {
 		return err
 	}
@@ -169,8 +165,8 @@ func rebuildInChild(ctx context.Context, e *asideStore, l storeRebuildLimits, s 
 	case cmd.ProcessState != nil && cmd.ProcessState.UserTime()+cmd.ProcessState.SystemTime() >= l.cpu:
 		return errStoreRefused(e.name, "its rebuild ran past the %s of CPU time it is held to", l.cpu)
 	}
-	return errStoreRefused(e.name, "its rebuild ended without an answer (%v): %s", runErr,
-		keptString(s, strings.TrimSpace(errOut.String())))
+	return errStoreRefused(e.name, "its rebuild, of %d bytes with its log, ended without an answer (%v): %s",
+		fileBytes(e.storePath())+fileBytes(e.logPath()), runErr, keptString(s, strings.TrimSpace(errOut.String())))
 }
 
 // boundedBuffer holds the first max bytes written to it and drops the rest.
@@ -237,11 +233,11 @@ var raiseOOMScore = sandbox.RaiseOOMScoreAsBox
 // limitStoreRebuild holds this process to the child's limits: first a box's
 // OOM priority ([sandbox.RaiseOOMScoreAsBox]), since the memory it takes is
 // the box's file's doing and the engine's cgroup holds it; then no file it
-// writes past room, which its copy and the copy's log share; its CPU time, at
-// whose end the kernel kills it; and, where the kernel enforces one, its
-// address space ([addressSpaceLimit]). The driver's library is loaded before
-// the limits: it is the engine's own, read from the engine's cache, and a
-// cache to heal is written past any store's room.
+// writes past room, which its copy and the copy's log share; its CPU time,
+// at whose end the kernel kills it; and its data ([dataLimit]), which the kernel must be seen to enforce
+// ([dataLimitHeld]). The driver's library is loaded before the limits: it is
+// the engine's own, read from the engine's cache, and a cache to heal is
+// written past any store's room.
 func limitStoreRebuild(req storeRebuildRequest) error {
 	if _, err := raiseOOMScore(); err != nil {
 		return fmt.Errorf("going before the engine when memory runs out: %w", err)
@@ -249,31 +245,25 @@ func limitStoreRebuild(req storeRebuildRequest) error {
 	if err := store.PrepareForeign(); err != nil {
 		return err
 	}
-	limits := []struct {
-		name     string
-		resource int
-		max      uint64
-	}{
-		{"file size", syscall.RLIMIT_FSIZE, uint64(max(req.Room, 0))},
-		{"CPU time", syscall.RLIMIT_CPU, req.CPUSeconds},
-	}
-	space, held, err := addressSpaceLimit(req.AddressBytes)
+	data, err := dataLimit(req.DataBytes)
 	if err != nil {
 		return err
 	}
-	if held {
-		limits = append(limits, struct {
-			name     string
-			resource int
-			max      uint64
-		}{"address space", syscall.RLIMIT_AS, space})
+	limits := []struct {
+		name     string
+		resource int
+		cur, max uint64
+	}{
+		{"file size", syscall.RLIMIT_FSIZE, uint64(max(req.Room, 0)), uint64(max(req.Room, 0))},
+		{"CPU time", syscall.RLIMIT_CPU, req.CPUSeconds, req.CPUSeconds},
+		{"data", syscall.RLIMIT_DATA, data, data},
 	}
 	for _, l := range limits {
-		if err := syscall.Setrlimit(l.resource, &syscall.Rlimit{Cur: l.max, Max: l.max}); err != nil {
+		if err := syscall.Setrlimit(l.resource, &syscall.Rlimit{Cur: l.cur, Max: l.max}); err != nil {
 			return fmt.Errorf("holding the rebuild's %s to %d: %w", l.name, l.max, err)
 		}
 	}
-	return nil
+	return dataLimitHeld(data)
 }
 
 // rebuildCopy rebuilds the store e holds, its log replayed, into its copy

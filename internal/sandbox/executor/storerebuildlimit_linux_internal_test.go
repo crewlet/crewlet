@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -29,14 +30,20 @@ const limitedRebuildEnv = "CREWLET_TEST_REBUILD_LIMITED"
 func TestARebuildGoesBeforeItsEngineWhenMemoryRunsOut(t *testing.T) {
 	if os.Getenv(limitedRebuildEnv) == "fail" {
 		raiseOOMScore = func() (int, error) { return 0, errors.New("planted refusal") }
-		err := limitStoreRebuild(storeRebuildRequest{Room: 1 << 20, AddressBytes: 1 << 30, CPUSeconds: 60})
+		err := limitStoreRebuild(storeRebuildRequest{Room: 1 << 20, DataBytes: 1 << 30, CPUSeconds: 60})
 		var fsize syscall.Rlimit
 		_ = syscall.Getrlimit(syscall.RLIMIT_FSIZE, &fsize)
 		fmt.Printf("REFUSED %v FSIZE %d\n", err, fsize.Cur)
 		return
 	}
+	if os.Getenv(limitedRebuildEnv) == "unenforced" {
+		probeData = func(int) error { return nil }
+		err := limitStoreRebuild(storeRebuildRequest{Room: 1 << 20, DataBytes: 1 << 30, CPUSeconds: 60})
+		fmt.Printf("UNENFORCED %v\n", err)
+		return
+	}
 	if os.Getenv(limitedRebuildEnv) != "" {
-		if err := limitStoreRebuild(storeRebuildRequest{Room: 1 << 20, AddressBytes: 1 << 30, CPUSeconds: 60}); err != nil {
+		if err := limitStoreRebuild(storeRebuildRequest{Room: 1 << 20, DataBytes: 1 << 30, CPUSeconds: 60}); err != nil {
 			fmt.Println("LIMITS", err)
 			return
 		}
@@ -89,5 +96,54 @@ func TestARebuildGoesBeforeItsEngineWhenMemoryRunsOut(t *testing.T) {
 		!strings.Contains(string(out), want) {
 		t.Errorf("a child whose raise failed said %q (%v), want it refused with no file size limit set (%s)",
 			out, err, want)
+	}
+}
+
+// A REBUILD THE KERNEL DOES NOT HOLD TO ITS DATA LIMIT REBUILDS NOTHING: once
+// set, the limit is probed with a mapping a page past what it leaves, never
+// touched, and a kernel that makes it (before Linux 4.7, or with
+// ignore_rlimit_data) fails the child closed, naming what it needs. A kernel
+// that refuses it lets the child go on, as
+// [TestARebuildGoesBeforeItsEngineWhenMemoryRunsOut]'s child and every
+// rebuild of the suite do.
+//
+// Mutation: skip the probe, and the planted kernel's child goes on.
+func TestARebuildUnheldByItsDataLimitRebuildsNothing(t *testing.T) {
+	if os.Getenv(limitedRebuildEnv) != "" {
+		return
+	}
+	t.Parallel()
+	cmd := exec.CommandContext(t.Context(), sandbox.SelfExe(),
+		"-test.run=^TestARebuildGoesBeforeItsEngineWhenMemoryRunsOut$", "-test.timeout=2m")
+	cmd.Env = append(os.Environ(), limitedRebuildEnv+"=unenforced")
+	out, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "UNENFORCED ") ||
+		!strings.Contains(string(out), "needs Linux 4.7 or later with ignore_rlimit_data unset") {
+		t.Errorf("a child whose kernel holds no data limit said %q (%v), want it refused naming the kernel it "+
+			"needs", out, err)
+	}
+}
+
+// A REBUILD IS HELD TO ITS DATA, ABSOLUTE: a release build sets the limit it
+// was asked, and holding more than its base before it sets it rebuilds
+// nothing, naming both; a race build, whose detector's shadow is data, is
+// held to what it holds and twice the rest.
+//
+// Mutations, each red: drop the base's check; take the race build's form
+// for a release's.
+func TestARebuildIsHeldToItsDataFromItsBase(t *testing.T) {
+	t.Parallel()
+	base := uint64(executorkeep.StoreRebuildBaseBytes)
+	limit := uint64(executorkeep.StoreRebuildDataBytes(1 << 20))
+	if got, err := dataLimitOf(limit, base, false); err != nil || got != limit {
+		t.Errorf("a release build holding its base is held to %d (%v), want %d", got, err, limit)
+	}
+	_, err := dataLimitOf(limit, base+1, false)
+	if want := fmt.Sprintf("holds %d bytes of data before its limit, past the %d", base+1, base); err == nil ||
+		!strings.Contains(err.Error(), want) {
+		t.Errorf("a release build past its base came to %v, want refused saying %q", err, want)
+	}
+	if got, err := dataLimitOf(limit, 3*base, true); err != nil || got != 3*base+2*(limit-base) {
+		t.Errorf("a race build holding %d is held to %d (%v), want %d", 3*base, got, err, 3*base+2*(limit-base))
 	}
 }

@@ -1006,9 +1006,9 @@ func TestARebuiltCopyIsHeldToItsRebuildsRoom(t *testing.T) {
 			counted int64
 			refused bool
 		}{{counted: int64(len(body) + len(log))}}
-		// Counted at nothing, its address space is a store of nothing's too
-		// (executorkeep.StoreRebuildAddressBytes), which a 40 MiB row is
-		// past: only rows of 1 MiB reach the room before it.
+		// Counted at nothing, its data is a store of nothing's too
+		// (executorkeep.StoreRebuildDataBytes), which a 40 MiB row is past:
+		// only rows of 1 MiB reach the room before it.
 		if rows > 1 {
 			cases = append(cases, struct {
 				counted int64

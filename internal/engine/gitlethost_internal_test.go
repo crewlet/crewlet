@@ -255,7 +255,7 @@ func TestANodeKeepsTheExecutorsPoolsBeforeGitlet(t *testing.T) {
 	// A node without seats of the memory a node running seats sizes Gitlet
 	// by once its own pools and rebuilds are kept: the same budget, had both
 	// kept theirs.
-	left, _ := sized(withoutSeats, memory-seatsPools-executorkeep.StoreRoomAddressBytes+alonePools)
+	left, _ := sized(withoutSeats, memory-seatsPools-executorkeep.StoreRoomDataBytes+alonePools)
 	if seats != left || alone <= seats || alonePools == 0 || seatsPools <= alonePools {
 		t.Errorf("a %d-byte node running seats gives its background work %d, keeping %d; want %d, what a "+
 			"node without seats keeping %d gives on the same memory left, and less than its %d",

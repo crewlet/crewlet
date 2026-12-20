@@ -2,9 +2,11 @@
 
 package executor
 
-// raceBuild says this binary was built with the race detector. Its store
-// rebuild keeps the detector's shadow of its heap beside it, so it is given
-// [storeRebuildRaceFactor] times its cap: a 40 MiB row's rebuild was refused
-// at 696 MiB and done within 1 GiB, measured. A release is never race-built,
-// so the node's rebuild room reserves the release figure.
+// raceBuild says this binary was built with the race detector, whose shadow
+// of the heap is data too: a race-built rebuild holds 437 MiB of it at its
+// limit, past any base, and takes 1.7 to 1.9 times a release's data past that
+// (rows of 16 to 64 MiB), measured. So it is held to what it holds and
+// [storeRebuildRaceFactor] times the rest ([dataLimit]). No shipped build
+// takes that path: only the race build tag sets this, and neither goreleaser
+// nor the image builds with -race.
 const raceBuild = true

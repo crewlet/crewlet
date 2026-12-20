@@ -87,8 +87,8 @@ func TestANodesLinesAreItsPoolsItsPageCacheAndItsReadLane(t *testing.T) {
 }
 
 // A NODE HOSTING BOXES KEEPS ONE SESSION STORE'S REBUILD AT THE BOUND, outside
-// the runtime: the address space its rebuilds share, which every child of
-// theirs is held within, whatever its memory; a node hosting none keeps none.
+// the runtime: the data its rebuilds share, which every child of theirs is
+// held within, whatever its memory; a node hosting none keeps none.
 //
 // The deployment guide states the line and how a store's share is figured.
 //
@@ -99,9 +99,9 @@ func TestANodeHostingBoxesKeepsOneStoreRebuildAtTheBound(t *testing.T) {
 	t.Parallel()
 	for _, memory := range []int64{4 << 30, 64 << 30} {
 		l := seatsNode(8, "claude-code").WithSets(memory, 0, 0)
-		if l.Rebuild != executorkeep.StoreRoomAddressBytes {
+		if l.Rebuild != executorkeep.StoreRoomDataBytes {
 			t.Errorf("at %d bytes: the rebuild line is %d, want the rebuilds' room, %d", memory, l.Rebuild,
-				executorkeep.StoreRoomAddressBytes)
+				executorkeep.StoreRoomDataBytes)
 		}
 		bare := l
 		bare.Rebuild = 0
@@ -116,12 +116,15 @@ func TestANodeHostingBoxesKeepsOneStoreRebuildAtTheBound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := fmt.Sprintf("the address space they share, %d GiB, one store at the bound (%d MiB, eleven times "+
-		"that and 256 MiB)", executorkeep.StoreRoomAddressBytes>>30, executorkeep.StoreMaxBytes>>20)
-	if executorkeep.StoreRoomAddressBytes%(1<<30) != 0 || executorkeep.StoreRebuildAddressBytes(0) != 256<<20 ||
-		executorkeep.StoreRebuildAddressBytes(1<<20)-executorkeep.StoreRebuildAddressBytes(0) != 11<<20 ||
+	room := executorkeep.StoreRoomDataBytes >> 20
+	want := fmt.Sprintf("the data they share, %d %03d MiB, one store at the bound (%d MiB: %d MiB its process "+
+		"may hold before its limit, 64 MiB and eleven times its store)", room/1000, room%1000,
+		executorkeep.StoreMaxBytes>>20, executorkeep.StoreRebuildBaseBytes>>20)
+	if executorkeep.StoreRoomDataBytes%(1<<20) != 0 ||
+		executorkeep.StoreRebuildDataBytes(0) != executorkeep.StoreRebuildBaseBytes+64<<20 ||
+		executorkeep.StoreRebuildDataBytes(1<<20)-executorkeep.StoreRebuildDataBytes(0) != 11<<20 ||
 		!strings.Contains(strings.Join(strings.Fields(string(raw)), " "), want) {
-		t.Errorf("docs/guides/deployment.md does not say %q of a rebuild's address space, 256 MiB and eleven "+
+		t.Errorf("docs/guides/deployment.md does not say %q of a rebuild's data, its base, 64 MiB and eleven "+
 			"times its store", want)
 	}
 }

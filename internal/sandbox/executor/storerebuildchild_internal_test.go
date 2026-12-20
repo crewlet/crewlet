@@ -3,6 +3,7 @@ package executor
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -119,34 +120,28 @@ func childRebuilt(t *testing.T, name string, l storeRebuildLimits) (largest int6
 }
 
 // A BOMB IN A STORE'S SCHEMA ENDS THE CHILD, NEVER THE ENGINE: a CHECK taking
-// half a gigabyte is refused once it passes the child's address space, where
-// the kernel holds one ([addressSpaceLimit]), and kept where that space holds
-// it; a CHECK taking CPU time row by row is refused at the child's CPU time,
-// and at its life where its CPU time is longer; a copy past its room is
-// refused, no file of it written past it.
+// half a gigabyte ends the child on its own allocation's failure once it
+// passes the child's data ([dataLimit]), the store refused by its name and
+// size, and is kept where that data holds it; a CHECK taking CPU time row by
+// row is refused at the child's CPU time, and at its life where its CPU time
+// is longer; a copy past its room is refused, no file of it written past it.
 //
-// Mutations, each red: set no address-space limit; set no CPU limit; give the
-// child no life; set no file-size limit.
+// Mutations, each red: set no data limit; set no CPU limit; give the child no
+// life; set no file-size limit.
 func TestABombInAStoresSchemaEndsTheChildNotTheEngine(t *testing.T) {
 	t.Parallel()
-	limits := func(room int64, address uint64, cpu, life time.Duration) storeRebuildLimits {
-		return storeRebuildLimits{room: room, addressBytes: address, cpu: cpu, life: life}
+	limits := func(room int64, data uint64, cpu, life time.Duration) storeRebuildLimits {
+		return storeRebuildLimits{room: room, dataBytes: data, cpu: cpu, life: life}
 	}
-	_, held, err := addressSpaceLimit(0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pastSpace := "" // kept: no address space holds it
-	if held {
-		pastSpace = "ended without an answer"
-	}
+	pastData := fmt.Sprintf("x.db is not kept: its rebuild, of %d bytes with its log, ended without an answer",
+		len(storeFixture(t, "check-memory.store")))
 	for _, c := range []struct {
 		name, fixture string
 		l             storeRebuildLimits
 		says          string
 	}{
-		{"half a gigabyte past the address space", "check-memory.store",
-			limits(8<<20, 256<<20, time.Minute, time.Minute), pastSpace},
+		{"half a gigabyte past the data", "check-memory.store",
+			limits(8<<20, 256<<20, time.Minute, time.Minute), pastData},
 		{"rows past the CPU time", "check-cpu.store", limits(8<<20, 1<<30, 2*time.Second, time.Hour),
 			"ran past the 2s of CPU time"},
 		{"rows past its life", "check-cpu.store", limits(8<<20, 1<<30, time.Hour, 2*time.Second),
@@ -155,10 +150,7 @@ func TestABombInAStoresSchemaEndsTheChildNotTheEngine(t *testing.T) {
 			"its rebuild holds for them"},
 	} {
 		largest, err := childRebuilt(t, c.fixture, c.l)
-		switch {
-		case c.says == "" && err != nil:
-			t.Errorf("%s: the child ended %v, want the store kept", c.name, err)
-		case c.says != "" && (err == nil || !errors.Is(err, errRedaction) || !strings.Contains(err.Error(), c.says)):
+		if err == nil || !errors.Is(err, errRedaction) || !strings.Contains(err.Error(), c.says) {
 			t.Errorf("%s: the child ended %v, want a refusal saying %q", c.name, err, c.says)
 		}
 		if largest > c.l.room {
@@ -166,7 +158,7 @@ func TestABombInAStoresSchemaEndsTheChildNotTheEngine(t *testing.T) {
 		}
 	}
 	if _, err := childRebuilt(t, "check-memory.store", limits(8<<20, 1<<30, time.Minute, time.Minute)); err != nil {
-		t.Errorf("half a gigabyte within the address space: %v, want the store kept", err)
+		t.Errorf("half a gigabyte within the data: %v, want the store kept", err)
 	}
 }
 

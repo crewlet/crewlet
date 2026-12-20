@@ -388,7 +388,7 @@ func TestANodeWithoutGitletLimitsItsHeapByItsMemory(t *testing.T) {
 	boot := testBootstrap(t)
 	boot.Node.Roles = roles
 	cached := store.PageCacheShare(0, storeOptions(&boot, 0).NodeConnections(heldLogs(&boot)))
-	rebuilds := executorkeep.StoreRoomAddressBytes
+	rebuilds := executorkeep.StoreRoomDataBytes
 	if got, want := l.seen(), []int64{(m.Bytes - cached - rebuilds) / 10 * 9}; !slices.Equal(got, want) {
 		t.Errorf("a node without the gitlet role set limits %v, want %v (nine tenths of %d less its %d of "+
 			"page cache and its %d of rebuilds)", got, want, m.Bytes, cached, rebuilds)

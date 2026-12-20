@@ -231,20 +231,27 @@ func StoreRebuildBytes(n int64) int64 { return n + 2*StoreCopyBytes(n) }
 // 800 MiB.
 var StoreRoomBytes = StoreRebuildBytes(StoreMaxBytes)
 
-// StoreRebuildAddressBytes is the address space the rebuild of a store and
-// its log of n bytes may take past what its process holds once the driver is
-// loaded (internal/sandbox/executor's storerebuildchild.go): 256 MiB and
-// eleven times n, 23 to 27% over the least a release build rebuilds a row as
-// large as its store in (a 64 MiB row's 769 MiB, a 239 MiB blob's 2,351 MiB),
-// for what one machine's bisection cannot show. The package doc's "A session
-// store's rebuild" has the table and the margin's reasons.
-func StoreRebuildAddressBytes(n int64) int64 { return 256<<20 + 11*n }
+// StoreRebuildBaseBytes is the data (what Linux counts as VmData and holds
+// to RLIMIT_DATA: private writable mappings) a store's rebuild may already
+// hold when it sets its limit (internal/sandbox/executor's
+// storerebuildchild.go): measured 122 to 130 MiB on a release build at
+// GOMAXPROCS 2, 73 MiB of it its threads' stacks and 32 the Go heap's index,
+// with 30 MiB more, about four threads' 8 MiB stacks, for a runtime or driver
+// that starts more threads. A child holding more rebuilds nothing.
+const StoreRebuildBaseBytes = 160 << 20
 
-// StoreRoomAddressBytes is the address space every rebuild on a node shares,
-// what a store at [StoreMaxBytes] takes (internal/sandbox's rebuildRoom), so
-// the rebuilds of a node never hold more than one at the bound: 3 GiB, the
-// line internal/nodebudget keeps for them.
-var StoreRoomAddressBytes = StoreRebuildAddressBytes(StoreMaxBytes)
+// StoreRebuildDataBytes is the data the rebuild of a store and its log of n
+// bytes may hold in all, its RLIMIT_DATA: [StoreRebuildBaseBytes], 64 MiB (one
+// Go heap arena, the step the runtime maps its heap writable in) and eleven
+// times n, 10 to 17% over the least a release build rebuilt a row of 64 MiB or
+// more in. The package doc's "A session store's rebuild" has the bisection.
+func StoreRebuildDataBytes(n int64) int64 { return StoreRebuildBaseBytes + 64<<20 + 11*n }
+
+// StoreRoomDataBytes is the data every rebuild on a node shares, what a store
+// at [StoreMaxBytes] takes (internal/sandbox's rebuildRoom), so the rebuilds
+// of a node never hold more than one at the bound: 3,040 MiB, the line
+// internal/nodebudget keeps for them.
+var StoreRoomDataBytes = StoreRebuildDataBytes(StoreMaxBytes)
 
 // ErrSessionTooLarge reports a session past a bound it is kept within: an
 // archive past its take's ([SessionKeptMaxBytes] at most), a text past

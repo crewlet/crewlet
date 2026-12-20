@@ -132,11 +132,12 @@
 //
 // A node hosting boxes rebuilds the SQLite stores their kept sessions hold
 // (internal/sandbox/executor's storerebuild.go), each in a process of its own
-// beside the engine, outside the runtime, held to an address space by its
-// store's size (executorkeep.StoreRebuildAddressBytes). Its rebuilds share
-// one room of address space, a store at the bound's
-// (executorkeep.StoreRoomAddressBytes), so their line is that room: ONE
-// rebuild at the bound, however many smaller ones run side by side within it.
+// beside the engine, outside the runtime, held to data (private writable
+// memory, RLIMIT_DATA) by its store's size
+// (executorkeep.StoreRebuildDataBytes). Its rebuilds share one room of data,
+// a store at the bound's (executorkeep.StoreRoomDataBytes), so their line is
+// that room: ONE rebuild at the bound, however many smaller ones run side by
+// side within it.
 // The child goes before the engine when memory runs out (internal/sandbox's
 // RaiseOOMScoreAsBox), but a cgroup that ends every process at once ends the
 // engine with it, so the line keeps it from being needed.
@@ -192,11 +193,10 @@ type Lines struct {
 	// a node hosting none of its company's boxes on its own host.
 	Boxes int64
 	// Rebuild is its session stores' rebuilds, processes of their own outside
-	// the runtime: the address space they share
-	// (executorkeep.StoreRoomAddressBytes), the HARD bound each child is held
-	// to, never what one was measured to keep resident: resident is within
-	// the address space, and Linux sets no limit on resident memory a process
-	// can hold itself to. Zero on a node hosting no boxes.
+	// the runtime: the data they share (executorkeep.StoreRoomDataBytes), the
+	// HARD bound the kernel holds each child to: its resident anonymous memory
+	// is within its data, and its file pages are the engine's own binary's
+	// page cache. Zero on a node hosting no boxes.
 	Rebuild int64
 	// ReadingBudget is the most bytes the readings of its runs hold at once,
 	// inside Runtime: the readings' floor and a typical reading for each of
@@ -555,7 +555,7 @@ func (n Node) at(memory int64, readSlots, advances, restores int) Lines {
 		l.Serving = cache.ServingMemoryPerCore
 	}
 	if n.Work.Boxes {
-		l.Rebuild = executorkeep.StoreRoomAddressBytes
+		l.Rebuild = executorkeep.StoreRoomDataBytes
 	}
 	l.Boxes = n.boxes(memory, l.Kept(), readSlots)
 	return l
