@@ -1908,14 +1908,15 @@ another seat's are that seat's trail. The mark composes with the rule (archiving
 lead's, a purge still needs `admin`) and is checked **first**, so an agent
 is told it is a seat rather than that it lacks a permission.
 
-**And five verbs are only an agent's.** `a2a_ask`, `list_sessions`,
+**And six verbs are only an agent's.** `a2a_ask`, `meet.call` (whom a seat
+may call to a [meet](meets.md)), `list_sessions`,
 `read_session`, `schedule_followup` and `list_followups` carry the opposite
 mark, **seat-only**: no person and no token
 takes them (`403` with the reason `seat_only`, no permission named), and an
 agent seat takes them with no permission at all, offered or not by its role.
-Asking a colleague spends that seat's turn and budget (which seats may ask is
-the role registry's decision), and a person has no turn for an answer to land
-in. The session reads and the follow-up verbs are **Self**, so even admin is
+Asking or calling a colleague spends that seat's turn and budget (which seats
+may ask is the role registry's decision), and a person has no turn for an answer
+to land in. The session reads and the follow-up verbs are **Self**, so even admin is
 refused; a person reads a seat's executor sessions and follow-ups as its trail
 (`audit.seat.read`), a lead's or admin's. Seat-only is checked where human-only
 is, before the rule; no row carries both.
