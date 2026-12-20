@@ -181,8 +181,9 @@ done(p, c, "driver-sequence-orphan")
 # Stores whose schema the box wrote itself (writable_schema), which only the
 # rebuild's child runs: a table row carrying a second statement reaching
 # another file (PATH, which a test replaces with a path of its own at the same
-# length), a table row that is no CREATE, a CHECK loading an extension, one
-# taking half a gigabyte of memory, and one taking CPU time, row by row.
+# length), a table row that is no CREATE, a table row made AS SELECT (a form
+# SQLite never stores), a CHECK loading an extension, one taking half a
+# gigabyte of memory, and one taking CPU time, row by row.
 PATH = "P" * 200
 
 
@@ -200,6 +201,7 @@ def forged(name, sql, rows=1):
 forged("tail-vacuum", "CREATE TABLE t(a); VACUUM INTO '%s'" % PATH)
 forged("tail-attach", "CREATE TABLE t(a); ATTACH '%s' AS x" % PATH)
 forged("kind-vacuum", "VACUUM INTO '%s'" % PATH)
+forged("table-as-select", "CREATE TABLE t AS SELECT '%s' AS a" % PATH)
 forged("check-extension", "CREATE TABLE t(a CHECK (load_extension('%s') IS NULL))" % PATH)
 forged("check-memory", "CREATE TABLE t(a CHECK (length(zeroblob(536870912)) > 0))")
 forged("check-cpu", "CREATE TABLE t(a CHECK (length(randomblob(50000000)) > 0))", rows=400)

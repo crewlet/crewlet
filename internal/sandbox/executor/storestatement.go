@@ -117,12 +117,43 @@ func oneStatementOf(kind, text string) bool {
 		return false
 	}
 	switch kind {
-	case "table", "view", "trigger":
+	case "table":
+		return words[1] == "TABLE" && columnsFollowName(text)
+	case "view", "trigger":
 		return words[1] == strings.ToUpper(kind)
 	case "index":
 		return words[1] == "INDEX" || len(words) == 3 && words[1] == "UNIQUE" && words[2] == "INDEX"
 	}
 	return false
+}
+
+// columnsFollowName says whether a CREATE TABLE text names its columns: its
+// name ([IF NOT EXISTS] and a schema's before it) is followed by `(`. SQLite
+// stores a table made AS SELECT with the columns it chose, never in that
+// form, so a row holding it is the box's own, and its SELECT would run here
+// (the pinned driver refuses to open such a store; this holds a later one).
+func columnsFollowName(text string) bool {
+	var toks []string
+	for i := 0; i < len(text) && len(toks) < 9; {
+		tok, _, next, ok := sqlToken(text, i)
+		if !ok {
+			return false
+		}
+		if tok != tkWS {
+			toks = append(toks, text[i:next])
+		}
+		i = next
+	}
+	at := 2 // past CREATE TABLE
+	if len(toks) > at+3 && strings.EqualFold(toks[at], "IF") && strings.EqualFold(toks[at+1], "NOT") &&
+		strings.EqualFold(toks[at+2], "EXISTS") {
+		at += 3
+	}
+	at++ // the name
+	if len(toks) > at+1 && toks[at] == "." {
+		at += 2
+	}
+	return len(toks) > at && toks[at] == "("
 }
 
 // closedAt is where text from i ends, past the first end after it; ok is

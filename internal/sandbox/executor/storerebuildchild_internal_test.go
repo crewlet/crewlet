@@ -16,12 +16,13 @@ import (
 // A SCHEMA ROW RUNS ONLY AS ONE STATEMENT MAKING AN OBJECT OF ITS KIND, read
 // as SQLite reads where a statement ends: a `;` in a string, a quoted name, a
 // comment or a trigger's body ends none, and anything past the statement, a
-// statement of another kind, a TEMP object, an unclosed quote or comment and
-// a trigger left open are refused.
+// statement of another kind, a TEMP object, a table made AS SELECT (a form
+// SQLite never stores), an unclosed quote or comment and a trigger left open
+// are refused.
 //
 // Mutations, each red: let a statement end mid-text; skip the check that the
 // text is whole; skip the kind; read through brackets, quotes or comments as
-// bare text; take an unclosed one as closed.
+// bare text; take an unclosed one as closed; take a table's AS for its `(`.
 func TestASchemaRowRunsOnlyAsOneStatementOfItsKind(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -29,6 +30,8 @@ func TestASchemaRowRunsOnlyAsOneStatementOfItsKind(t *testing.T) {
 		want       bool
 	}{
 		{"table", "CREATE TABLE t(a)", true},
+		{"table", "CREATE TABLE IF NOT EXISTS main.\"t\" (a)", true},
+		{"table", "CREATE TABLE if(a)", true},
 		{"table", "create table \"x;y\"(a DEFAULT ';', `b;` /* ; */ -- ;\n)", true},
 		{"table", "CREATE TABLE [a;b](c)", true},
 		{"table", "CREATE TABLE t(a) -- the end", true},
@@ -50,6 +53,11 @@ func TestASchemaRowRunsOnlyAsOneStatementOfItsKind(t *testing.T) {
 		{"table", "CREATE TABLE t(a) /* ;", false},
 		{"table", "CREATE TABLE [t(a)", false},
 		{"sequence", "CREATE TABLE t(a)", false},
+		{"table", "CREATE TABLE t AS SELECT 1", false},
+		{"table", "CREATE TABLE \"a(\" AS SELECT 1", false},
+		{"table", "CREATE TABLE main.t AS SELECT 1", false},
+		{"table", "CREATE TABLE IF NOT EXISTS t AS SELECT 1", false},
+		{"table", "CREATE TABLE", false},
 	} {
 		if got := oneStatementOf(c.kind, c.text); got != c.want {
 			t.Errorf("%q as a %s: one statement of its kind %v, want %v", c.text, c.kind, got, c.want)
@@ -70,8 +78,10 @@ func forgedStore(t *testing.T, name, out string) string {
 }
 
 // A STORE'S SCHEMA REACHES NO OTHER FILE: a row carrying a second statement
-// (a VACUUM INTO, an ATTACH), a row that is no CREATE, and a CHECK loading an
-// extension each refuse the store, and nothing is written where they name.
+// (a VACUUM INTO, an ATTACH), a row that is no CREATE, a table made AS SELECT
+// (which the pinned driver will not open, and the kind check refuses should
+// one do so) and a CHECK loading an extension each refuse the store, and
+// nothing is written where they name.
 //
 // Mutation, red: run a schema row without its one-statement check.
 func TestAStoreWhoseSchemaReachesAnotherFileIsRefused(t *testing.T) {
@@ -80,6 +90,7 @@ func TestAStoreWhoseSchemaReachesAnotherFileIsRefused(t *testing.T) {
 		"tail-vacuum.store":     "is not one statement making a table",
 		"tail-attach.store":     "is not one statement making a table",
 		"kind-vacuum.store":     "is not kept",
+		"table-as-select.store": "is not kept",
 		"check-extension.store": "extension",
 	} {
 		out := filepath.Join(t.TempDir(), "elsewhere.db")
