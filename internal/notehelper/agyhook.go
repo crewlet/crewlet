@@ -16,9 +16,9 @@ import (
 // after the first takes at the bridge's after-a-batch boundary, as its request
 // follows a step's results; a Stop takes at the finish. The answer goes on
 // stdout, the token on stderr. A PreInvocation under the cap is recorded in
-// -fired ([agyFired]). The engine's own count of the run's requests holds the
-// cap too, a checkpoint's included, which fires no PreInvocation (measured);
-// this is its fast stop.
+// -fired ([agyFired]). The engine's own count of the run's steps holds the cap
+// too, never a checkpoint's summary requests, which fire no PreInvocation
+// (measured) and are spend; this is its fast stop.
 
 // agyInputBytes bounds the hook's input read: ids, paths, the model's name and
 // the turn's last user input, which is the brief.

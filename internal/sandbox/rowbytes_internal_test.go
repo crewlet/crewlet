@@ -886,7 +886,7 @@ func worstRow(t *testing.T) PendingRun {
 		TurnCap: math.MaxInt, Brief: BriefKind(plain(32)), NotContinued: worstVerdict(),
 		Handover: SummaryHandover(plain(32)), FreshHandover: SummaryHandover(plain(32)),
 		BriefOmitted: omitted, FreshOmitted: omitted, BriefLateOmitted: lateOmitted, FreshLateOmitted: lateOmitted,
-		LeadMarks: marks, FreshSessionID: plain(128), MemoryLaunch: plain(64), SessionStart: SessionStart(plain(32)), FellBackRefused: true, BridgeConnected: true,
+		LeadMarks: marks, FreshSessionID: plain(128), MemoryLaunch: plain(64), HomeLeft: worstHomeLeft(), SessionStart: SessionStart(plain(32)), FellBackRefused: true, BridgeConnected: true,
 		Minted:      plain(128),
 		ResumeCarry: ResumeCarry(plain(32)), Iteration: math.MaxInt, Published: true, CollectFailures: math.MaxInt,
 		CollectFailingSince: worstAt, CollectFailingOn: worstWindow(),
@@ -1859,4 +1859,18 @@ func TestARunsMemoryFieldsFitTheirFigure(t *testing.T) {
 	if weight > memoryRowBytes {
 		t.Errorf("a run's memory fields weigh %d, past the %d moved out for them", weight, memoryRowBytes)
 	}
+}
+
+// worstHomeLeft is every pair an attach keeps, twice over, as it writes them
+// ([homeLeftOnce]): every kind for [HomeLeftHarnessesMax] runners, each name
+// at its bound.
+func worstHomeLeft() []HomeLeft {
+	var all []HomeLeft
+	for i := range HomeLeftHarnessesMax * 2 {
+		name := fmt.Sprintf("%0*d", HomeLeftHarnessMaxBytes, i)
+		for _, k := range HomeLeftKinds {
+			all = append(all, HomeLeft{Harness: name, What: k})
+		}
+	}
+	return homeLeftOnce(slices.Concat(all, all))
 }

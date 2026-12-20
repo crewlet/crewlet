@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/prereqtest"
@@ -46,6 +48,14 @@ type qwenNote struct {
 	// Later serves the note only to a poll past every note before it, so it
 	// reaches a later drain than they do whatever becomes of them.
 	Later bool `json:"-"`
+	// AtRest serves the note only once the run has asked the engine, its main
+	// agent at rest: the bridge's asked log holds a report. Heard, where set,
+	// serves it only once a report says the engine's note of that number heard.
+	AtRest bool `json:"-"`
+	Heard  int  `json:"-"`
+	// Mark, where set, serves it only once that file exists: the stand-in's
+	// turn that drains it has opened (QWEN_FAKE_TURN_MARK).
+	Mark string `json:"-"`
 }
 
 // qwenBridge is a stand-in for the run's notes and skill routes: it serves
@@ -57,6 +67,8 @@ type qwenBridge struct {
 	reads  []string
 	skills []string
 	srv    *httptest.Server
+	// asked is the hold client's log an AtRest note waits on.
+	asked string
 }
 
 func newQwenBridge(t *testing.T, notes ...qwenNote) *qwenBridge {
@@ -75,9 +87,11 @@ func (b *qwenBridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && r.URL.Path == "/steer/notes":
 		after, _ := strconv.Atoi(r.URL.Query().Get("after"))
 		served := []qwenNote{}
+		asked, _ := os.ReadFile(b.asked)
 		for _, n := range b.notes {
 			if n.Seq > after && !slices.Contains(b.reads, n.ID) && (n.After == "" || slices.Contains(b.reads, n.After)) &&
-				(!n.Later || after >= n.Seq-1) {
+				(!n.Later || after >= n.Seq-1) && (!n.AtRest || bytes.Contains(asked, []byte(`"report":{"work"`))) &&
+				(n.Heard == 0 || bytes.Contains(asked, []byte(`"said":`+strconv.Itoa(n.Heard)))) && (n.Mark == "" || exists(n.Mark)) {
 				served = append(served, n)
 			}
 		}
@@ -107,10 +121,22 @@ func (b *qwenBridge) read() []string {
 type qwenHelperRun struct {
 	cmd    *exec.Cmd
 	stdout io.ReadCloser
+	stderr *lockedBuffer
 	log    string
 	home   string
 	cwd    string
 }
+
+// qwenDescendantsWait is how long Wait waits, once the helper exited, for its
+// descendants (the stand-in Qwen Code, the hold client) to let go of the
+// stderr it copies: a liveness bound, never a decision. The helper waits
+// exitWaitMs, 10 s, for Qwen Code to exit, so one still holding on past as
+// long is a stray.
+const qwenDescendantsWait = 10 * time.Second
+
+// qwenUnsettled begins what the helper says when its wait for what the
+// engine's end stopped runs out its bound: no run here ends on it.
+const qwenUnsettled = "crewlet: Qwen Code did not settle within"
 
 // startQwenHelper starts the helper as a run's script does for a new
 // session, its `qwen` the stand-in replaying turn, its configuration config
@@ -174,10 +200,22 @@ func startQwenHelperAs(t *testing.T, mode string, held []byte, notes string, tur
 	if err != nil {
 		t.Fatal(err)
 	}
-	run.cmd = exec.CommandContext(t.Context(), node, helper, "run", configPath, qwenCapturedSession, mode)
+	clock, err := filepath.Abs(filepath.Join("testdata", "qwen", "schedule_clock.mjs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	run.cmd = exec.CommandContext(t.Context(), node, "--import", (&url.URL{Scheme: "file", Path: clock}).String(), helper,
+		"run", configPath, qwenCapturedSession, mode)
 	run.cmd.Dir = run.cwd
 	run.cmd.Stdin = strings.NewReader("Run the probe tools.")
-	run.cmd.Stderr = os.Stderr
+	run.stderr = &lockedBuffer{}
+	run.cmd.Stderr = io.MultiWriter(os.Stderr, run.stderr)
+	run.cmd.WaitDelay = qwenDescendantsWait
+	t.Cleanup(func() {
+		if said := run.stderr.String(); strings.Contains(said, qwenUnsettled) {
+			t.Errorf("the run ended on the bound of its wait for what the engine's end stopped, not on Qwen Code's word:\n%s", said)
+		}
+	})
 	run.cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"QWEN_FAKE_START="+filepath.Join(captures, "acp-wsmcp.jsonl"),
 		"QWEN_FAKE_TURN="+filepath.Join(captures, turn), "QWEN_FAKE_HOME="+run.home, "QWEN_FAKE_LOG="+run.log)
@@ -1012,4 +1050,10 @@ func TestAQwenRunLoadsItsHomesExtensions(t *testing.T) {
 	if len(argv) == 0 || slices.Contains(argv, any("--extensions")) {
 		t.Errorf("Qwen Code started with %v, want no --extensions", argv)
 	}
+}
+
+// exists is whether a file is at path.
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }

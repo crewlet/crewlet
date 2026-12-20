@@ -654,7 +654,7 @@ func TestARunCannotBreakATakeOrALaunchByWhatItLeavesInTheWorkDirectory(t *testin
 				}
 				next = sandbox.MemorySetup{From: first}
 			}
-			if err := r.ClearArtifacts(ctx, box); err != nil {
+			if _, err := r.ClearArtifacts(ctx, box); err != nil {
 				t.Errorf("the artefacts' clear failed: %v", err)
 			}
 			if err := box.WriteFile(ctx, paths.Brief(), []byte("brief\n")); err != nil {

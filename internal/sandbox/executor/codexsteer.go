@@ -26,7 +26,7 @@ const CodexSteerInstruction = steerInstructionHead +
 
 // NoteInstruction is the standing instruction about notes a Codex run is given:
 // it takes a person's notes between its steps through the note helper its
-// script starts beside it ([Codex.Command]).
+// script starts beside it ([Codex.Script]).
 func (Codex) NoteInstruction() string { return CodexSteerInstruction }
 
 // inboxID is the id the note helper admits a note under for a job, so a

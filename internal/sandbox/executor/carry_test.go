@@ -407,7 +407,7 @@ printf '%s' "${CLAUDE_CODE_TRANSCRIPT_LOCAL_GC-unset}" > "$FAKE_DIR/gc"
 				if tc.resumed {
 					req.Resume = session
 				}
-				script := scriptOf(t, commandOf(claude(), req, p, ""))
+				script := scriptFor(claude(), req, p, "")
 				argv := sh.argv
 				if len(argv) == 0 {
 					argv = []string{"sh"}
@@ -1203,7 +1203,7 @@ mkdir -p "$CLAUDE_CONFIG_DIR/projects/$CLAUDE_CODE_PROJECT_DIR_NAME"
 echo '{"type":"user"}' > "$CLAUDE_CONFIG_DIR/projects/$CLAUDE_CODE_PROJECT_DIR_NAME/$s.jsonl"
 exit 3
 `)
-	script := scriptOf(t, commandOf(claude(), sandbox.RunRequest{Brief: "x"}, p, ""))
+	script := scriptFor(claude(), sandbox.RunRequest{Brief: "x"}, p, "")
 	cmd := exec.Command("sh", "-c", script) //nolint:gosec // the script under test
 	cmd.Env = []string{"PATH=" + bin, "CLAUDE_CONFIG_DIR=" + p.ClaudeConfigDir(),
 		"CLAUDE_CODE_PROJECT_DIR_NAME=" + executor.ClaudeProjectDir}
@@ -1256,7 +1256,7 @@ func TestABoxWithoutFindResumesItsSessionAndSaysItCutNoThread(t *testing.T) {
 	writeStandIn(t, filepath.Join(bin, "claude"), `#!/bin/sh
 if [ "$1" = --version ]; then echo '2.1.310 (Claude Code)'; exit 0; fi
 for a; do printf '%s\n' "$a"; done > `+shellword.Quote(argv)+"\n")
-	script := scriptOf(t, commandOf(claude(), sandbox.RunRequest{Brief: "x", Resume: session}, p, ""))
+	script := scriptFor(claude(), sandbox.RunRequest{Brief: "x", Resume: session}, p, "")
 	cmd := exec.CommandContext(t.Context(), "sh", "-c", script) //nolint:gosec // the script under test
 	cmd.Env = []string{"PATH=" + bin, "CLAUDE_CONFIG_DIR=" + p.ClaudeConfigDir(),
 		"CLAUDE_CODE_PROJECT_DIR_NAME=" + executor.ClaudeProjectDir}

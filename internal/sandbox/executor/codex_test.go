@@ -769,7 +769,7 @@ func TestNoCodexCommandLineCarriesTheBridgesToken(t *testing.T) {
 		Steer:      sandbox.SteerWiring{Server: "crewlet", Tool: mcpbridge.SteerTool, URL: codexBridgeURL + "/steer"},
 		Skills:     []sandbox.Skill{{Name: "deploy", Description: "How we deploy.", Body: "Run make deploy.", Required: true}},
 		SkillLoads: sandbox.SkillWiring{Server: "crewlet", Tool: mcpbridge.SkillTool, URL: codexBridgeURL + "/skills"}}
-	if script := (executor.Codex{}).Command(req, executor.Session{}, executor.Paths{Home: "/home/box"}, ""); strings.Contains(script, token) {
+	if script := (executor.Codex{}).Script(req, executor.Session{}, executor.Paths{Home: "/home/box"}, ""); strings.Contains(script, token) {
 		t.Errorf("the run's script carries the token:\n%s", script)
 	}
 	runner, box, record := codexSubAgentBox(t, nil)
@@ -814,7 +814,7 @@ func TestNoCodexCommandLineCarriesTheBridgesToken(t *testing.T) {
 		t.Errorf("the run's skill was not written: %q", skill)
 	}
 	sum := sha256.Sum256([]byte(skill))
-	script := (executor.Codex{}).Command(req, executor.Session{}, p, "")
+	script := (executor.Codex{}).Script(req, executor.Session{}, p, "")
 	if !strings.Contains(script, "-skill-digest ") || !strings.Contains(script, "crewlet:deploy="+hex.EncodeToString(sum[:])) {
 		t.Errorf("the helper is not handed the written skill's digest on its command line:\n%s", script)
 	}
