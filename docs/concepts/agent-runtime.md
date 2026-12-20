@@ -270,7 +270,7 @@ Fencing reduces prompt injection; it does not remove it. The structural defences
 
 A message somebody writes about a seat's running executor run, and that is handed to the run as a [wake item](code-sandbox.md#notes-to-a-running-run), carries its words in the fence above. Before the fence, the engine adds a header that it decides from identity, never by a model:
 
-- **Who wrote it.** A seat is named by its label on the chart, never by a name in the message, and a credential by its login. A writer outside the company is named by platform and account id. The display name they chose follows, as what the account shows. A name or account its writer may have chosen is always quoted, with any quote inside it escaped. The seat's own record is named as this seat's, and one the engine wrote as the engine's.
+- **Who wrote it.** A seat is named by its label on the chart, never by a name in the message, and a credential by its login. A writer outside the company is named by platform and account id. The display name they chose follows, as what the account shows. A name or account its writer may have chosen is always quoted, with any quote inside it escaped, any character with nothing to show (a format or private-use one) shown as `�`, and an account with nothing left to show named as unnamed. The seat's own record is named as this seat's, and one the engine wrote as the engine's.
 - **Their relation to the turn**, the first that holds:
   - `self`: the seat's own action, or its outcome, such as a failed check of its own push;
   - `engine`: a record the engine wrote as no actor, never a person's or a colleague's;

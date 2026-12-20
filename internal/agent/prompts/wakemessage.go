@@ -166,17 +166,23 @@ func WakeWriter(w steer.Wake, b provenance.Boundary) string {
 	if w.Account != "" {
 		writer = wakeName(b, w.Platform, "a vendor's") + " account " + quotedName(b, w.Account)
 	}
-	if shown := wakeName(b, w.Name, ""); shown != "" && w.Name != w.Account {
-		writer += " (shown as " + strconv.QuoteToGraphic(shown) + ")"
+	if wakeName(b, w.Name, "") != "" && w.Name != w.Account {
+		writer += " (shown as " + quotedName(b, w.Name) + ")"
 	}
 	return writer
 }
 
 // quotedName is a name its writer chose as a wake's header shows it: Go-quoted
 // with every quote and backslash in it escaped ([strconv.QuoteToGraphic]), so
-// nothing in it can close the quote and read on in the engine's voice.
+// nothing in it can close the quote and read on in the engine's voice;
+// unnamed, unquoted, where nothing of it is left to show. [wakeName] has left
+// only graphic runes, so the quote escapes those two alone and never grows a
+// name past its bound.
 func quotedName(b provenance.Boundary, name string) string {
-	return strconv.QuoteToGraphic(wakeName(b, name, ""))
+	if shown := wakeName(b, name, ""); shown != "" {
+		return strconv.QuoteToGraphic(shown)
+	}
+	return "unnamed"
 }
 
 // runMessage is [WakeMessage] for a message another run sent with
@@ -197,11 +203,16 @@ func runMessage(w steer.Wake, b provenance.Boundary, writer string) string {
 
 // wakeName is name as a wake's heading or line shows it: on one line, at most
 // [wakeNameMax] characters, defused under b; nobody where it names none. A line
-// break in a writer's name could otherwise end the heading and open another.
+// break in a writer's name could otherwise end the heading and open another,
+// and a rune with no glyph (a format or private-use one) shows as U+FFFD: it
+// hides what a reader sees, and quoting would spell it as up to ten.
 func wakeName(b provenance.Boundary, name, nobody string) string {
 	name = strings.TrimSpace(strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
+		switch {
+		case unicode.IsControl(r) || r == '\u2028' || r == '\u2029':
 			return ' '
+		case !unicode.IsGraphic(r):
+			return unicode.ReplacementChar
 		}
 		return r
 	}, name))
