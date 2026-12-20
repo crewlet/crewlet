@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -48,10 +47,6 @@ var errTrustContended = errors.New("engine: the seat's trust kept changing under
 // its round trip, so a third loss in a row is a store that answers wrong, not
 // contention worth waiting out.
 const repoConfigWriteAttempts = 3
-
-// repoConfigAuditBudget bounds publishing one call's audit: a few round trips
-// to the broker, as an auto-acceptance's audit takes.
-const repoConfigAuditBudget = 10 * time.Second
 
 // Trust records the turn's seat's trust in req's config, answering the record
 // the store holds: Held where it was there already, and Dropped the digests of
@@ -301,7 +296,7 @@ func (d runTrusts) audit(ctx context.Context, act types.RepoConfigTrustActed, wr
 	ev := events.NewFrom(types.NewRepoConfigTrustActed(act), tracing.TraceOf(ctx))
 	ev.Source = types.OperatorSource
 	// A FRESH BUDGET: the call's context may be spent, and the record stands.
-	publishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), repoConfigAuditBudget)
+	publishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), auditPublishBudget)
 	defer cancel()
 	if perr := e.backends.Queue.Publish(publishCtx, topics.Event(ev.Type), ev); perr != nil {
 		log.WarnContext(ctx, "repo_config_trust_not_audited", "seat", act.AgentHandle,
