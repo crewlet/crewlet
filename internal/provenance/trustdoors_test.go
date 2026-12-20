@@ -186,6 +186,11 @@ var trustDoors = map[string]trustDoor{
 	"internal/agent/builtin/repoconfigtrust.go:repositoryAnswer": {vendor, []string{
 		"internal/agent/builtin.TestATrustsAnswerNamesTheRepositoryAsItsOwnersWords",
 	}},
+	// The repositories' names, paths and link targets the note helper lists
+	// for a run whose checkouts' config did not load.
+	"internal/notehelper/checkoutrepoconfig.go:list": {vendor, []string{
+		"internal/notehelper.TestTheListFencesTheRepositoriesWords",
+	}},
 	"internal/gitlet/query/page.go:init": {vendor, []string{
 		"internal/agent/builtin.TestAGitAnswerFitsOneToolAnswer",
 		"internal/agent/builtin.TestEveryUntrustedReadIsFenced",
