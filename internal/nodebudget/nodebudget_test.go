@@ -100,9 +100,9 @@ func TestANodeHostingBoxesKeepsOneStoreRebuildAtTheBound(t *testing.T) {
 	t.Parallel()
 	for _, memory := range []int64{4 << 30, 64 << 30} {
 		l := seatsNode(8, "claude-code").WithSets(memory, 0, 0)
-		if l.Rebuild != executorkeep.StoreRoomDataBytes {
+		if l.Rebuild != executorkeep.StoreRoomMemoryBytes {
 			t.Errorf("at %d bytes: the rebuild line is %d, want the rebuilds' room, %d", memory, l.Rebuild,
-				executorkeep.StoreRoomDataBytes)
+				executorkeep.StoreRoomMemoryBytes)
 		}
 		bare := l
 		bare.Rebuild = 0
@@ -117,13 +117,13 @@ func TestANodeHostingBoxesKeepsOneStoreRebuildAtTheBound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	room := executorkeep.StoreRoomDataBytes >> 20
+	room := executorkeep.StoreRoomMemoryBytes >> 20
 	want := fmt.Sprintf("the memory they share, %d %03d MiB, one store at the bound (%d MiB: %d MiB its "+
 		"process may hold before its limit, 64 MiB and eleven times its store, and %d MiB for its main "+
 		"thread's stack)", room/1000, room%1000, executorkeep.StoreMaxBytes>>20,
 		executorkeep.StoreRebuildBaseBytes>>20, executorkeep.StoreRebuildStackBytes>>20)
-	if executorkeep.StoreRoomDataBytes%(1<<20) != 0 ||
-		executorkeep.StoreRoomDataBytes != executorkeep.StoreRebuildDataBytes(executorkeep.StoreMaxBytes)+
+	if executorkeep.StoreRoomMemoryBytes%(1<<20) != 0 ||
+		executorkeep.StoreRoomMemoryBytes != executorkeep.StoreRebuildDataBytes(executorkeep.StoreMaxBytes)+
 			executorkeep.StoreRebuildStackBytes ||
 		executorkeep.StoreRebuildDataBytes(0) != executorkeep.StoreRebuildBaseBytes+64<<20 ||
 		executorkeep.StoreRebuildDataBytes(1<<20)-executorkeep.StoreRebuildDataBytes(0) != 11<<20 ||

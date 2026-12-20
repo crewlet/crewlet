@@ -187,5 +187,6 @@
 // (437 MiB at its limit), so it is held to what it holds then and twice the
 // rest; a release is never race-built. A row is never larger than its store.
 // The node's rebuilds share one store at the bound's, its data and its main
-// stack ([StoreRoomDataBytes], 3,048 MiB), the line internal/nodebudget keeps.
+// stack ([StoreRoomMemoryBytes], 3,048 MiB), the line internal/nodebudget
+// keeps.
 package executorkeep

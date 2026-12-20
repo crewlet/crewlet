@@ -68,12 +68,12 @@ var spoolRoomBytes = int64(maxConcurrentSaves+1) * takeRoomBytes
 // temporary directory.
 var rebuildRoomBytes = executorkeep.StoreRoomBytes
 
-// rebuildRoomDataBytes is the memory every rebuild of a kept session store on
-// one process shares ([rebuildRoom]), their data and main stacks: a store at
-// the bound's (executorkeep.StoreRoomDataBytes, 3,048 MiB), the line
+// rebuildRoomMemoryBytes is the memory every rebuild of a kept session store
+// on one process shares ([rebuildRoom]), their data and main stacks: a store
+// at the bound's (executorkeep.StoreRoomMemoryBytes, 3,048 MiB), the line
 // internal/nodebudget keeps for the rebuilds, which run as processes of their
 // own beside the engine (internal/sandbox/executor's storerebuildchild.go).
-var rebuildRoomDataBytes = executorkeep.StoreRoomDataBytes
+var rebuildRoomMemoryBytes = executorkeep.StoreRoomMemoryBytes
 
 // spoolRoomWait is the longest a take waits for room in its spool before it
 // keeps nothing: room comes back as other takes' packs and uploads end,

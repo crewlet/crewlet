@@ -23,7 +23,7 @@ var errRebuildRoomHeld = errors.New("sandbox: this node's rebuild room stayed he
 
 // rebuildRoom is the room every rebuild of a kept session store on one process
 // shares, of disk ([rebuildRoomBytes]) and of memory, its data and main stack
-// ([rebuildRoomDataBytes]), BY THE BYTE: each rebuild reserves what its store
+// ([rebuildRoomMemoryBytes]), BY THE BYTE: each rebuild reserves what its store
 // needs of both, so small stores rebuild side by side, only a large one waits,
 // and a process's rebuilds never hold more memory than one at the bound,
 // internal/nodebudget's line. A waiter is served whenever its need fits, never queued behind a
@@ -44,9 +44,9 @@ type rebuildRoom struct {
 }
 
 // newRebuildRoom is an empty room of [rebuildRoomBytes] and
-// [rebuildRoomDataBytes].
+// [rebuildRoomMemoryBytes].
 func newRebuildRoom() *rebuildRoom {
-	return newRebuildRoomOf(rebuildRoomBytes, rebuildRoomDataBytes)
+	return newRebuildRoomOf(rebuildRoomBytes, rebuildRoomMemoryBytes)
 }
 
 // newRebuildRoomOf is an empty room of disk and memory bytes.

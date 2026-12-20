@@ -1468,7 +1468,7 @@ func seatsBesideGitlet(t *testing.T) []string {
 	// and the page cache its share of what they add: its rows add both, to
 	// the GiB, so each holds its cores' shape.
 	shapes := []shape{{1, 1 << 30, false}}
-	rebuilds := (executorkeep.StoreRoomDataBytes*16/15 + 1<<30 - 1) / (1 << 30) << 30
+	rebuilds := (executorkeep.StoreRoomMemoryBytes*16/15 + 1<<30 - 1) / (1 << 30) << 30
 	var onS3 []string
 	for _, cores := range []int{1, 2, 4, 8} {
 		for _, seats := range []bool{false, true} {

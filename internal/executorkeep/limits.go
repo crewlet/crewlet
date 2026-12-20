@@ -264,12 +264,12 @@ func StoreRebuildDataBytes(n int64) int64 { return StoreRebuildBaseBytes + 64<<2
 // stack, which the kernel counts apart ([StoreRebuildStackBytes]).
 func StoreRebuildMemoryBytes(n int64) int64 { return StoreRebuildDataBytes(n) + StoreRebuildStackBytes }
 
-// StoreRoomDataBytes is the memory every rebuild on a node shares, what a
+// StoreRoomMemoryBytes is the memory every rebuild on a node shares, what a
 // store at [StoreMaxBytes] takes, its data and its main stack
 // (internal/sandbox's rebuildRoom), so the rebuilds of a node never hold more
 // than one at the bound: 3,048 MiB, the line internal/nodebudget keeps for
 // them.
-var StoreRoomDataBytes = StoreRebuildMemoryBytes(StoreMaxBytes)
+var StoreRoomMemoryBytes = StoreRebuildMemoryBytes(StoreMaxBytes)
 
 // ErrSessionTooLarge reports a session past a bound it is kept within: an
 // archive past its take's ([SessionKeptMaxBytes] at most), a text past

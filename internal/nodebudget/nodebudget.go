@@ -137,7 +137,7 @@
 // (executorkeep.StoreRebuildDataBytes), and its main thread's stack, which the
 // kernel counts apart, to 8 MiB (executorkeep.StoreRebuildStackBytes). Its
 // rebuilds share one room of the two, a store at the bound's
-// (executorkeep.StoreRoomDataBytes), so their line is that room: ONE rebuild
+// (executorkeep.StoreRoomMemoryBytes), so their line is that room: ONE rebuild
 // at the bound, however many smaller ones run side by side within it.
 // The child goes before the engine when memory runs out (internal/sandbox's
 // RaiseOOMScoreAsBox), but a cgroup that ends every process at once ends the
@@ -194,7 +194,7 @@ type Lines struct {
 	// a node hosting none of its company's boxes on its own host.
 	Boxes int64
 	// Rebuild is its session stores' rebuilds, processes of their own outside
-	// the runtime: the memory they share (executorkeep.StoreRoomDataBytes),
+	// the runtime: the memory they share (executorkeep.StoreRoomMemoryBytes),
 	// each child's data and main thread's stack, HARD bounds the kernel holds
 	// it to (RLIMIT_DATA, RLIMIT_STACK), within which all its resident
 	// anonymous memory lies; its file pages are the engine's own binary's page
@@ -561,7 +561,7 @@ func (n Node) at(memory int64, readSlots, advances, restores int) Lines {
 	// keyed to the boot-time company would refuse that seat's stores until one,
 	// limiting a harness feature. crewlet/crewlet#2888 sizes lines per revision.
 	if n.Work.Boxes {
-		l.Rebuild = executorkeep.StoreRoomDataBytes
+		l.Rebuild = executorkeep.StoreRoomMemoryBytes
 	}
 	l.Boxes = n.boxes(memory, l.Kept(), readSlots)
 	return l

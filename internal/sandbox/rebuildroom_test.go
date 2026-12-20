@@ -87,9 +87,9 @@ func TestTheRebuildRoomIsSharedByTheByte(t *testing.T) {
 		for _, release := range small {
 			release()
 		}
-		if disk, space := r.freeBytes(); disk != rebuildRoomBytes || space != rebuildRoomDataBytes {
+		if disk, space := r.freeBytes(); disk != rebuildRoomBytes || space != rebuildRoomMemoryBytes {
 			t.Errorf("the room holds %d bytes of disk and %d of memory free once all are given back, "+
-				"want its %d and %d", disk, space, rebuildRoomBytes, rebuildRoomDataBytes)
+				"want its %d and %d", disk, space, rebuildRoomBytes, rebuildRoomMemoryBytes)
 		}
 	})
 }
@@ -110,12 +110,12 @@ func TestTheRebuildRoomHoldsOneRebuildsDataAtMost(t *testing.T) {
 		r := newRebuildRoom()
 		small := int64(460 << 10)
 		each := executorkeep.StoreRebuildDataBytes(small) + executorkeep.StoreRebuildStackBytes
-		fit := rebuildRoomDataBytes / each
+		fit := rebuildRoomMemoryBytes / each
 		if fit*executorkeep.StoreRebuildBytes(small) >= rebuildRoomBytes/2 {
 			t.Fatalf("%d small stores take half the room's disk, so its disk, not its memory, is tested",
 				fit)
 		}
-		if rebuildRoomDataBytes/executorkeep.StoreRebuildDataBytes(small) == fit {
+		if rebuildRoomMemoryBytes/executorkeep.StoreRebuildDataBytes(small) == fit {
 			t.Fatalf("as many small stores' data as their data and stacks fit the room, %d, so the stack's "+
 				"share is not tested", fit)
 		}
@@ -235,9 +235,9 @@ func TestACancelledRebuildWaitHoldsNothing(t *testing.T) {
 		}
 		held()
 		held()
-		if disk, space := r.freeBytes(); disk != rebuildRoomBytes || space != rebuildRoomDataBytes {
+		if disk, space := r.freeBytes(); disk != rebuildRoomBytes || space != rebuildRoomMemoryBytes {
 			t.Errorf("the room holds %d and %d free once given back twice, want its %d and %d", disk, space,
-				rebuildRoomBytes, rebuildRoomDataBytes)
+				rebuildRoomBytes, rebuildRoomMemoryBytes)
 		}
 	})
 }
@@ -326,9 +326,9 @@ func TestTwoTakesRebuildingAtOnceNeitherBlocksTheOther(t *testing.T) {
 		if err := <-waiting; err != nil {
 			t.Errorf("the second take's rebuild: %v", err)
 		}
-		if disk, space := room.rebuild.freeBytes(); disk != rebuildRoomBytes || space != rebuildRoomDataBytes {
+		if disk, space := room.rebuild.freeBytes(); disk != rebuildRoomBytes || space != rebuildRoomMemoryBytes {
 			t.Errorf("the rebuild room holds %d and %d free once both are done, want its %d and %d", disk, space,
-				rebuildRoomBytes, rebuildRoomDataBytes)
+				rebuildRoomBytes, rebuildRoomMemoryBytes)
 		}
 	})
 }
