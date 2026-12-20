@@ -263,9 +263,12 @@ class Host {
     this.gated = () => {}
     this.requests = 0
     // blocked is the prompt of the run's a hook kept from the model, once one
-    // did (hooked); shown whether a request of the brief's turn has started.
+    // did (hooked); shown whether a request of the brief's turn has started;
+    // hookEnded the newest UserPromptSubmit hook to end, the prompt's next
+    // update yet to come.
     this.blocked = null
     this.shown = false
+    this.hookEnded = null
   }
 
   async run(brief) {
@@ -338,7 +341,7 @@ class Host {
     if (this.blocked !== null && !this.stopping) {
       const b = this.blocked
       const message = `Qwen Code kept ${b.what} from the model: a UserPromptSubmit hook blocked it (${b.says}); ` +
-        `the hook "${b.name}" of its ${b.source} settings; such a hook must not block the run's own brief or notes`
+        `the hook ${b.hook}; such a hook must not block the run's own brief or the engine's notes`
       process.stderr.write("crewlet: " + message + "\n")
       ended = { error: { message } }
     }
@@ -423,26 +426,51 @@ class Host {
   }
 
   // hooked reads a UserPromptSubmit hook's block of a prompt of the run's:
-  // Qwen Code keeps it from the model, says so in a chunk of its own, and
-  // ends the prompt's turn end_turn with no request, a drained note's ending
-  // the turn it came into (measured on 0.28.4 with a hook in the home's
-  // settings; a repository's never ran). The run then ends failed, naming
-  // the hook and what it kept, as a Kimi run does.
+  // Qwen Code keeps it from the model, says so in a chunk with no _meta right
+  // after the hook's end, and ends the prompt's turn end_turn with no request,
+  // a drained note's ending the turn it came into. THE CHUNK IS THE BLOCK: a
+  // hook that stops the prompt (`continue: false`) ends `success`, and only
+  // one that blocks it ends `blocked` (all measured on 0.28.4 with a hook in
+  // the home's settings; a repository's never ran). A sub-agent's update, a
+  // notice's and the session's bookkeeping can come between (blocked).
   hooked(update) {
-    if (update?._meta?.parentToolCallId) return
-    const life = update?._meta?.hookLifecycle
+    const meta = update?._meta
+    if (meta?.parentToolCallId || meta?.executionLifecycle?.subagentId !== undefined) return
+    if (meta?.qwenDiscreteMessage || meta?.backgroundTurn || !turnUpdates.has(update?.sessionUpdate)) return
+    const life = meta?.hookLifecycle
     if (this.prompting && clientRequest(update)) this.shown = true
-    if (life?.eventName === "UserPromptSubmit" && life.phase === "ended" && life.outcome === "blocked" && this.blocked === null) {
-      const mine = this.sending
-      const what = mine?.written && !mine.delivered && !mine.person ? `the engine's note ${mine.number} on the work the run left running`
-        : this.prompting && !this.shown ? "the run's brief" : "a person's note"
-      this.blocked = { what, name: String(life.name ?? ""), source: String(life.source ?? ""), says: "" }
+    if (life !== undefined) {
+      if (life.eventName === "UserPromptSubmit" && life.phase === "ended" &&
+        (this.hookEnded?.outcome !== "blocked" || life.outcome === "blocked")) this.hookEnded = life
+      return
+    }
+    const hook = this.hookEnded
+    this.hookEnded = null
+    const said = /^\u2717 \*\*UserPromptSubmit blocked\*\*:\s*([\s\S]*)$/.exec(String(update?.content?.text ?? ""))
+    if (hook !== null && meta === undefined && update.sessionUpdate === "agent_message_chunk" && said) this.block(hook, said[1].trim())
+  }
+
+  // block takes a hook's block of the prompt going in: the engine's note
+  // written and not yet in front of the agent, or the brief before its turn's
+  // request, ends the run failed, naming the hook, as a Kimi run does; else it
+  // is a person's note, taken or drained, which the person's own hook kept:
+  // named on the stream as not delivered, and the run goes on (Inbox.kept).
+  block(life, says) {
+    const mine = this.sending
+    const hook = `"${String(life.name ?? "")}" of ${hookSettings(String(life.source ?? ""))}`
+    const engine = mine?.written && !mine.delivered && !mine.person
+    if (engine || (this.prompting && !this.shown)) {
+      if (this.blocked !== null) return
+      const what = engine ? `the engine's note ${mine.number} on the work the run left running` : "the run's brief"
+      this.blocked = { what, hook, says }
       this.gate()
       this.nudge()
       return
     }
-    const said = /^\u2717 \*\*UserPromptSubmit blocked\*\*:\s*([\s\S]*)$/.exec(String(update?.content?.text ?? ""))
-    if (this.blocked?.says === "" && update?.sessionUpdate === "agent_message_chunk" && said) this.blocked.says = said[1].trim()
+    const by = `the hook ${hook} (${says})`
+    this.inbox.kept()
+    this.out({ type: "crewlet_qwen_kept", by })
+    process.stderr.write(`crewlet: a UserPromptSubmit hook kept a person's note from the model, so it was not delivered: ${by}\n`)
   }
 
   // told follows what the main agent left in the background and what it was told
@@ -635,6 +663,8 @@ class Host {
       this.hold.changed()
       return true
     }
+    // NONE ONCE A HOOK KEPT THE BRIEF OR A NOTE OF THE ENGINE'S: the run ends.
+    if (this.blocked !== null) return false
     if (this.sending !== null) return this.sending.number === number
     const mine = { number, written: false, taken: false, delivered: false, lost: false, crossed: [] }
     this.sending = mine
@@ -645,10 +675,11 @@ class Host {
   }
 
   // holdSend writes mine as a session/prompt of its own once the gate opens,
-  // never once the run stops, the engine ends it, the note is heard or given
-  // up. Its turn's end has it heard.
+  // never once the run stops, the engine ends it, a hook kept the run's own
+  // prompt, or the note is heard or given up. Its turn's end has it heard.
   async holdSend(session, text, mine) {
-    const off = () => this.stopping || this.outputClosed || this.holdOver !== null || mine.lost || mine.number <= this.heard
+    const off = () => this.stopping || this.outputClosed || this.holdOver !== null || this.blocked !== null || mine.lost ||
+      mine.number <= this.heard
     while (!off() && !this.quiet()) await new Promise((resolve) => (this.gated = resolve))
     if (off()) {
       if (this.sending === mine) this.sending = null
@@ -1185,6 +1216,7 @@ function jobName(job) {
 class Inbox {
   constructor(config, out) {
     this.url = config.notes ?? ""
+    this.keptFile = config.kept ?? ""
     this.out = out
     // loaded says the run continues a session, whose chat file exists.
     this.loaded = config.load === true
@@ -1197,6 +1229,8 @@ class Inbox {
     this.handed = []
     this.matched = []
     this.owed = []
+    // last is the notes handed last, by one drain or take (kept).
+    this.last = []
     this.life = new AbortController()
     this.refused = false
     this.offset = 0
@@ -1231,6 +1265,7 @@ class Inbox {
   // it.
   drain() {
     const notes = this.held.splice(0)
+    if (notes.length > 0) this.last = notes
     for (const note of notes) {
       this.handed.push(note)
       this.out({ type: "crewlet_qwen_note", id: note.id, message: note.message })
@@ -1244,9 +1279,29 @@ class Inbox {
     const note = this.held.shift()
     if (note === undefined) return undefined
     note.plain = true
+    this.last = [note]
     this.handed.push(note)
     this.out({ type: "crewlet_qwen_note", id: note.id, message: note.message })
     return note.message
+  }
+
+  // kept drops the notes handed last, which a hook kept from the model: Qwen
+  // Code records such a prompt all the same (measured on 0.28.4), so a later
+  // reply must not confirm it, here or off the record after the run, which
+  // skips each inbox id written to the box's record of the run's start
+  // (qwenconfirm.go, qwenRunFrom).
+  kept() {
+    const notes = this.last
+    this.last = []
+    this.handed = this.handed.filter((note) => !notes.includes(note))
+    this.matched = this.matched.filter((note) => !notes.includes(note))
+    const ids = notes.map((note) => note.inbox).filter((id) => typeof id === "string" && /^[^\s]+$/.test(id))
+    if (this.keptFile === "" || ids.length === 0) return
+    try {
+      fs.appendFileSync(this.keptFile, ids.map((id) => "kept " + id + "\n").join(""))
+    } catch (err) {
+      process.stderr.write(`crewlet: the run's record of a note a hook kept could not be written: ${err.message}\n`)
+    }
   }
 
   // stop ends the polling and confirms what the chat file shows. A match no
@@ -1299,7 +1354,7 @@ class Inbox {
     if (!Array.isArray(notes)) return false
     for (const note of notes) {
       if (!wellFormed(note) || note.seq <= this.cursor) continue
-      this.held.push({ id: note.id, message: note.message })
+      this.held.push({ id: note.id, inbox: note.inbox, message: note.message })
       this.cursor = note.seq
     }
     return true
@@ -1402,6 +1457,18 @@ class Inbox {
       await sleep(Math.min(wait, Math.max(0, until - Date.now())))
     }
   }
+}
+
+// turnUpdates is the session/update kinds of a turn's own, never one of the
+// session's own bookkeeping (session_info_update, available_commands_update,
+// usage_update), which ACP lets come between a turn's updates at any time.
+const turnUpdates = new Set(["agent_message_chunk", "agent_thought_chunk", "user_message_chunk", "tool_call", "tool_call_update", "plan"])
+
+// hookSettings names the settings a hook of source came from: `user` is the
+// home's settings.json (measured on 0.28.4); another source is named as Qwen
+// Code names it.
+function hookSettings(source) {
+  return source === "user" ? `its user settings, ${path.join(os.homedir(), ".qwen", "settings.json")}` : `its ${source} settings`
 }
 
 // clientRequest is whether update starts a request of the main agent's for a

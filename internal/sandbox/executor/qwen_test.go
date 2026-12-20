@@ -93,7 +93,7 @@ func TestAQwenRunsSettingsAreTheMeasuredShapesAndFollowItsWiring(t *testing.T) {
 	}
 	want := map[string]any{"authType": "openai", "qwenHome": p.QwenDir(), "servers": []any{"crewlet"},
 		"bridge": "crewlet", "mcpWaitMs": float64(60000), "notes": qwenWired().Steer.URL,
-		"skills": qwenWired().SkillLoads.URL, "namespace": "crewlet"}
+		"skills": qwenWired().SkillLoads.URL, "namespace": "crewlet", "kept": p.QwenRunStart()}
 	for key, value := range want {
 		got, _ := json.Marshal(helper[key])
 		if exp, _ := json.Marshal(value); string(got) != string(exp) {

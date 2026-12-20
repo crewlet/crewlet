@@ -35,6 +35,10 @@ const (
 	// a note (qwen_helper.mjs, crossings).
 	qwenSaidEvent    = "crewlet_qwen_said"
 	qwenCrossedEvent = "crewlet_qwen_crossed"
+	// qwenKeptEvent is a person's note a hook of the person's own kept from the
+	// model, by the hook and what it said: not delivered, and the run went on
+	// (qwen_helper.mjs, block).
+	qwenKeptEvent = "crewlet_qwen_kept"
 )
 
 // qwenEndTurn is the stopReason of a turn Qwen Code finished: the one success.
@@ -80,6 +84,8 @@ type qwenLineWire struct {
 	Shells json.RawMessage `json:"shells"`
 	// Jobs is the scheduled jobs still pending ([qwenScheduledEvent]).
 	Jobs json.RawMessage `json:"jobs"`
+	// By is the hook that kept a person's note ([qwenKeptEvent]).
+	By json.RawMessage `json:"by"`
 	// Folded, Dropped and Unsure are a crossing's jobs ([qwenCrossedEvent]).
 	Folded  json.RawMessage `json:"folded"`
 	Dropped json.RawMessage `json:"dropped"`
@@ -212,6 +218,8 @@ type qwenEvents struct {
 
 	// scheduled is the jobs still pending as the run ended ([qwenScheduledEvent]).
 	scheduled []string
+	// kept is each hook that kept a person's note ([qwenKeptEvent]).
+	kept []string
 
 	session  string
 	window   int64
@@ -297,6 +305,10 @@ func (d *qwenEvents) Line(line []byte) {
 	case qwenScheduledEvent:
 		d.scheduled = nil
 		_ = json.Unmarshal(ev.Jobs, &d.scheduled)
+	case qwenKeptEvent:
+		if by := looseString(ev.By); by != "" {
+			d.kept = append(d.kept, by)
+		}
 	case qwenLimitEvent:
 		if !d.following {
 			d.limit = bytes.Clone(line)
@@ -617,6 +629,7 @@ func (d *qwenEvents) Result() sandbox.Result {
 		DeliveredRefs: deliveredRefs(text), Turns: d.requests}
 	res.Transcript, res.TranscriptElidedLines, res.TranscriptElidedBytes = d.transcript.result()
 	res.Scheduled, res.ScheduledMore = sandbox.BoundShells(d.scheduled)
+	res.NotesKept, res.NotesKeptMore = sandbox.BoundShells(d.kept)
 	res.Folded, res.FoldedMore = sandbox.BoundShells(d.firesFolded)
 	res.Dropped, res.DroppedMore = sandbox.BoundShells(d.firesDropped)
 	res.DroppedUnnamed = d.firesUnnamed

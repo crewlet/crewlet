@@ -498,6 +498,9 @@ type qwenHelperConfig struct {
 	Notes     string `json:"notes,omitempty"`
 	Skills    string `json:"skills,omitempty"`
 	Namespace string `json:"namespace"`
+	// Kept is where the helper adds each note a hook kept from the model, a
+	// `kept <inbox id>` line past where the run began ([Paths.QwenRunStart]).
+	Kept string `json:"kept"`
 	// Hold is where the helper asks the engine how the run ends, nil for a
 	// run that asks nothing ([holdSettings]); TurnCap the run's cap on its
 	// model requests (0 none), which a report's requests_left counts down.
@@ -520,6 +523,7 @@ func qwenHelperConfigOf(req sandbox.RunRequest, paths Paths) qwenHelperConfig {
 		Servers:   slices.Sorted(maps.Keys(req.MCPServers)),
 		MCPWaitMs: qwenMCPWait.Milliseconds(),
 		Namespace: sandbox.SkillNamespace,
+		Kept:      paths.QwenRunStart(),
 	}
 	if bridge, ok := req.MCPServers[config.ToolServerName]; ok {
 		c.Bridge, c.BridgeURL = config.ToolServerName, bridge.URL

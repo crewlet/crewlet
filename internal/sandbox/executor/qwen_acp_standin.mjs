@@ -72,10 +72,12 @@
 //                     prompt is pending); blockBrief, and
 //                     blockPrompt (a prompt's text), the prompt a person's
 //                     UserPromptSubmit hook blocks, as 0.28.4 told such a
-//                     block (hook-blocked.updates.jsonl) and ended its turn,
-//                     blockSaysMs after the hook's end before saying why, a
-//                     sub-agent's request starting as the hook runs and
-//                     ending meanwhile;
+//                     block (hook-blocked.updates.jsonl; blockHow "stop", one
+//                     that stops it, hook-stopped.updates.jsonl), recorded
+//                     it and ended its turn, blockSaysMs after the hook's end
+//                     before saying why, a sub-agent's request starting as
+//                     the hook runs and ending meanwhile;
+//                     usageSlowMs, how long context_usage takes to answer;
 //                     noDrain, a brief's turn that asks for no notes;
 //                     cancelQuiet, a task's cancel told of in no turn, the
 //                     session beaten at rest at once
@@ -162,12 +164,16 @@ let seq = 0
 let prompts = 0
 const deferred = []
 let briefEnded = 0
-// hookBlock is 0.28.4's updates for a prompt a UserPromptSubmit hook blocked.
+// hookBlock is 0.28.4's updates for a prompt a UserPromptSubmit hook blocked,
+// and hookStop for one a hook stopped (`continue: false`).
 const hookBlock = capture(path.join(path.dirname(env.QWEN_FAKE_TURN), "hook-blocked.updates.jsonl"))
+const hookStop = capture(path.join(path.dirname(env.QWEN_FAKE_TURN), "hook-stopped.updates.jsonl"))
 
-// blocked tells of a prompt's block by a hook and ends its turn, as 0.28.4 does.
-async function blocked(id) {
-  const [started, ...rest] = hookBlock
+// blocked tells of a prompt's block by a hook and ends its turn, as 0.28.4
+// does: a client's prompt after the brief's, text, recorded all the same.
+async function blocked(id, text) {
+  if (text !== undefined) recordPrompt(text)
+  const [started, ...rest] = background?.blockHow === "stop" ? hookStop : hookBlock
   update(started)
   if (background?.blockSaysMs) update(subagentRequest[0])
   for (const fields of rest.slice(0, -1)) update(fields)
@@ -352,7 +358,7 @@ async function notify(turnId, about, text, shown = true) {
 async function held(id, text) {
   log({ prompt: text, at: Date.now() })
   if (background?.blockPrompt === text) {
-    await blocked(id)
+    await blocked(id, text)
     beat()
     return
   }
@@ -363,10 +369,7 @@ async function held(id, text) {
     await cross(call)
   }
   if (background?.slowMs) await new Promise((resolve) => setTimeout(resolve, background.slowMs))
-  // RECORDED AS 0.28.4 records a client's prompt: a user message of its text.
-  const { subtype: _, systemPayload: __, ...plain } = chatTemplate
-  fs.mkdirSync(path.dirname(chatFile()), { recursive: true })
-  fs.appendFileSync(chatFile(), JSON.stringify({ ...plain, sessionId: session, message: { role: "user", parts: [{ text }] } }) + "\n")
+  recordPrompt(text)
   const fold = background?.fold
   if (fold && !fold.after) await fire(fold)
   request(`${session}########${n}`, "started")
@@ -379,6 +382,14 @@ async function held(id, text) {
   send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } })
   beat()
   await Promise.all(told)
+}
+
+// recordPrompt records a client's prompt as 0.28.4 does: a user message of its
+// text.
+function recordPrompt(text) {
+  const { subtype: _, systemPayload: __, ...plain } = chatTemplate
+  fs.mkdirSync(path.dirname(chatFile()), { recursive: true })
+  fs.appendFileSync(chatFile(), JSON.stringify({ ...plain, sessionId: session, message: { role: "user", parts: [{ text }] } }) + "\n")
 }
 
 // request tells a request of the main agent's for promptId starting or ending,
@@ -497,10 +508,13 @@ process.stdin.on("data", (chunk) => {
         statusAsks++
         answer(m.id, env.QWEN_FAKE_NEVER_CONNECT || statusAsks === 1 ? disconnected : connected, sessionOf(start))
         break
-      case "qwen/status/session/context_usage":
-        answer(m.id, answersTo(turn, m.method)[0] ?? answersTo(capture(path.join(path.dirname(env.QWEN_FAKE_TURN),
+      case "qwen/status/session/context_usage": {
+        const window = () => answer(m.id, answersTo(turn, m.method)[0] ?? answersTo(capture(path.join(path.dirname(env.QWEN_FAKE_TURN),
           "acp-note.jsonl")), m.method)[0], sessionOf(turn))
+        if (background?.usageSlowMs) setTimeout(window, background.usageSlowMs)
+        else window()
         break
+      }
       case "qwen/status/session/tasks":
         tasks(m.id)
         break

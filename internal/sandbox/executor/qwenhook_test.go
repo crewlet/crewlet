@@ -1,6 +1,10 @@
 package executor_test
 
 import (
+	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -8,45 +12,146 @@ import (
 )
 
 // qwenHookBlocked is how a Qwen run that a person's UserPromptSubmit hook
-// blocked ends: what the hook said, and the hook by its name and settings.
-const qwenHookBlocked = `a UserPromptSubmit hook blocked it (probe hook blocked BLOCKME); the hook "command #1" of its user settings`
+// blocked ends: what the hook said, and the hook by its name and settings,
+// whose file follows (qwenHookFile).
+func qwenHookBlocked(says string) string {
+	return "a UserPromptSubmit hook blocked it (" + says + `); the hook "command #1" of its user settings, `
+}
+
+// qwenHookFile is the home's settings file, as a hook's block names it.
+const qwenHookFile = "/.qwen/settings.json"
+
+// qwenHookHows is each way 0.28.4 told a hook's block, by the stand-in's
+// blockHow, and what the hook said: one that blocks the prompt, its end's
+// outcome `blocked`, and one that stops it (`continue: false`), its end's
+// outcome `success` (hook-blocked and hook-stopped.updates.jsonl).
+var qwenHookHows = map[string]string{"block": "probe hook blocked BLOCKME", "stop": "probe hook stopped STOPME"}
 
 // A QWEN RUN WHOSE BRIEF A HOOK BLOCKED ENDS FAILED, NAMING THE HOOK: Qwen Code
 // keeps the brief from the model and ends its turn end_turn, which alone
-// would read as a run that did its work.
+// would read as a run that did its work; a hook that stops the brief tells
+// it in the same words, its own end a success.
 //
-// Mutation: read no hook's block: red.
+// Mutations: read no hook's block, or read it off the hook's outcome alone:
+// red.
 func TestAQwenRunWhoseBriefAHookBlockedEndsFailedNamingIt(t *testing.T) {
 	t.Parallel()
-	_, stream, code := qwenLeft(t, map[string]any{"blockBrief": true, "asks": []map[string]any{{"tasks": []any{}}}})
-	res := executor.QwenCode{}.Parse(stream)
-	if code != 1 || res.Success || !strings.Contains(res.Error, "Qwen Code kept the run's brief from the model: "+qwenHookBlocked) {
-		t.Errorf("exit %d, success %v (%s); want the run failed naming the hook that kept its brief", code, res.Success, res.Error)
+	for how, says := range qwenHookHows {
+		t.Run(how, func(t *testing.T) {
+			t.Parallel()
+			_, stream, code := qwenLeft(t, map[string]any{"blockBrief": true, "blockHow": how, "asks": []map[string]any{{"tasks": []any{}}}})
+			res := executor.QwenCode{}.Parse(stream)
+			if code != 1 || res.Success || !strings.Contains(res.Error, "Qwen Code kept the run's brief from the model: "+qwenHookBlocked(says)) ||
+				!strings.Contains(res.Error, qwenHookFile+"; such a hook") {
+				t.Errorf("exit %d, success %v (%s); want the run failed naming the hook that kept its brief", code, res.Success, res.Error)
+			}
+		})
 	}
 }
 
 // A HELD QWEN RUN WHOSE NOTE A HOOK BLOCKED ENDS FAILED, NAMING THE HOOK: the
 // hook's word before the note's turn is not the note in front of the agent,
 // nor is a sub-agent's request starting as the hook runs or ending as Qwen
-// Code takes its time to say why, and the note blocked is never heard; the run ends once the note's
-// prompt is answered, after Qwen Code says why, rather than wait on a note
-// that cannot go in.
+// Code takes its time to say why, and the note blocked is never heard; the
+// run ends once the note's prompt is answered, after Qwen Code says why,
+// rather than wait on a note that cannot go in, whether the hook blocked the
+// note or stopped it.
 //
 // Mutations: count the hook's word or the sub-agent's request as the note
-// delivered, read no hook's block, or end before the prompt's answer: red.
+// delivered, read no hook's block or only off the hook's outcome, or end
+// before the prompt's answer: red.
 func TestAHeldQwenRunWhoseNoteAHookBlockedEndsFailedNamingIt(t *testing.T) {
 	t.Parallel()
-	stream, code, _, _, heard := qwenHeldRun(t, map[string]any{"launched": []string{"c1"}, "blockPrompt": "HOLD-NOTE-1", "blockSaysMs": 500,
-		"asks": []map[string]any{{"tasks": []any{qwenTask("agent", "c1", "running")}}}}, 60_000,
-		`{"do":"say","say":"HOLD-NOTE-1","said":1}`)
+	for how, says := range qwenHookHows {
+		t.Run(how, func(t *testing.T) {
+			t.Parallel()
+			stream, code, _, _, heard := qwenHeldRun(t, map[string]any{"launched": []string{"c1"}, "blockPrompt": "HOLD-NOTE-1",
+				"blockHow": how, "blockSaysMs": 500, "asks": []map[string]any{{"tasks": []any{qwenTask("agent", "c1", "running")}}}},
+				60_000, `{"do":"say","say":"HOLD-NOTE-1","said":1}`)
+			for _, h := range heard {
+				if h["delivered"] != nil {
+					t.Errorf("the hold client heard %v: a note a hook blocked counted as delivered", h)
+				}
+			}
+			res := executor.QwenCode{}.Parse(stream)
+			want := "Qwen Code kept the engine's note 1 on the work the run left running from the model: " + qwenHookBlocked(says)
+			if code != 1 || res.Success || !strings.Contains(res.Error, want) {
+				t.Errorf("exit %d, success %v (%s); want the run failed naming the hook that kept the note", code, res.Success, res.Error)
+			}
+		})
+	}
+}
+
+// A HELD QWEN RUN TAKES NO NOTE ONCE A HOOK KEPT ONE OF THE ENGINE'S: the run
+// ends, so a note the engine says as it does is not given, nor sent.
+//
+// Mutation: give a note said once the hook kept the first: red.
+func TestAHeldQwenRunTakesNoNoteOnceAHookKeptOne(t *testing.T) {
+	t.Parallel()
+	_, code, saw, _, heard := qwenHeldRun(t, map[string]any{"launched": []string{"c1"}, "blockPrompt": "HOLD-NOTE-1",
+		"usageSlowMs": 1500, "asks": []map[string]any{{"tasks": []any{qwenTask("agent", "c1", "running")}}}}, 60_000,
+		`{"do":"say","say":"HOLD-NOTE-1","said":1}`, `{"do":"say","say":"HOLD-NOTE-2","said":2}`)
+	for _, s := range saw {
+		if s["prompt"] == "HOLD-NOTE-2" {
+			t.Errorf("the note said after the block was sent: %v", s)
+		}
+	}
+	refused := 0
 	for _, h := range heard {
-		if h["delivered"] != nil {
-			t.Errorf("the hold client heard %v: a note a hook blocked counted as delivered", h)
+		if h["given"] == false {
+			refused++
+		}
+	}
+	if code != 1 || refused != 1 {
+		t.Errorf("exit %d: the hold client heard %v, want the second note not given and the run failed", code, heard)
+	}
+}
+
+// A PERSON'S QWEN NOTE A HOOK KEEPS IS NAMED, AND THE RUN GOES ON: the hook is
+// the person's own, so a note taken at rest that it stops (its end a success)
+// fails nothing. The run names the note not delivered, by the hook, its
+// settings and what it said, lists its inbox id as kept in the box's record
+// of the run's start, and never confirms it read, though Qwen Code records it
+// and answers the engine's note after it.
+//
+// Mutations: end the run on a person's note's block, confirm the kept note, or
+// write no kept line: red.
+func TestAPersonsQwenNoteAHookKeepsIsNamedAndTheRunGoesOn(t *testing.T) {
+	t.Parallel()
+	const text = "## A note from eve, sent while this turn was running\nuse staging"
+	bridge := newQwenBridge(t, qwenNote{Seq: 1, ID: "n-1", Inbox: "qwen_1", Message: text, AtRest: true})
+	helper, log := executor.HoldHelper(t, `working {"do":"hold"}`, `{"do":"say","say":"HOLD-NOTE-1","said":1}`,
+		`@1 {"do":"end","why":"the engine ended it"}`)
+	bridge.asked = log
+	raw, _ := json.Marshal(map[string]any{"launched": []string{"c1"}, "noDrain": true, "blockPrompt": text, "blockHow": "stop",
+		"asks": []map[string]any{{"tasks": []any{qwenTask("agent", "c1", "running")}}}})
+	hold := map[string]any{"url": "https://engine.example.com/mcp/the-token/hold", "helper": helper,
+		"tries": filepath.Join(t.TempDir(), "tries"), "unheardMs": 60_000}
+	start := filepath.Join(t.TempDir(), "qwen-run-start")
+	run := startQwenHelper(t, bridge.steer(), "acp-note.jsonl", map[string]any{"hold": hold, "turnCap": 50, "kept": start},
+		"QWEN_FAKE_BACKGROUND="+string(raw))
+	stream, _ := io.ReadAll(run.stdout)
+	_ = run.cmd.Wait()
+	said := 0
+	for _, s := range run.standinSaw(t) {
+		if s["prompt"] == "HOLD-NOTE-1" {
+			said++
 		}
 	}
 	res := executor.QwenCode{}.Parse(stream)
-	want := "Qwen Code kept the engine's note 1 on the work the run left running from the model: " + qwenHookBlocked
-	if code != 1 || res.Success || !strings.Contains(res.Error, want) {
-		t.Errorf("exit %d, success %v (%s); want the run failed naming the hook that kept the note", code, res.Success, res.Error)
+	if code := run.cmd.ProcessState.ExitCode(); code != 0 || !res.Success || said != 1 {
+		t.Fatalf("exit %d, success %v (%s), the engine's note said %d times; want the run gone on to it and ended well",
+			code, res.Success, res.Error, said)
+	}
+	want := `the hook "command #1" of its user settings, `
+	if len(res.NotesKept) != 1 || !strings.HasPrefix(res.NotesKept[0], want) ||
+		!strings.HasSuffix(res.NotesKept[0], qwenHookFile+" (probe hook stopped STOPME)") {
+		t.Errorf("the run names %q kept, want the hook, its settings and what it said", res.NotesKept)
+	}
+	if got := bridge.read(); len(got) != 0 {
+		t.Errorf("the notes confirmed read are %v, want none", got)
+	}
+	if kept, err := os.ReadFile(start); err != nil || string(kept) != "kept qwen_1\n" {
+		t.Errorf("the run's start record holds %q (%v), want the note's inbox id kept", kept, err)
 	}
 }
