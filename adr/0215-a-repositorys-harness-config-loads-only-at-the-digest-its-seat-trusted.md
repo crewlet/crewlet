@@ -35,7 +35,7 @@ withdrawn, or a digest that moved, falls back to untrusted at the next start,
 a resume included: agy resumes a conversation with every root it was ever
 given, so a conversation given a root its start no longer adds is not
 resumed, and the run starts a new one, saying so to the seat and in the run
-report.
+report under its own loss, `roots_withheld`.
 
 **A key is the one both sides compute.** A Gitlet repository is keyed
 `gitlet:<id>` by the grant the run checked it out under, so a rename moves

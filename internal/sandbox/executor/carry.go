@@ -58,10 +58,11 @@ type sessionRecord struct {
 	// ([sandbox.Result.FellBack]), as the box holds it: bounded by its one
 	// reader, where the result is built ([Runner.Collect]). "" for other runs.
 	why string
-	// refused says the record's `refused` line reads exactly `yes`: the run
-	// started anew because its harness would not load the session's history
-	// ([sandbox.Result.FellBackRefused]). Any other line, or none, is not.
-	refused bool
+	// refused is the record's `refused` line, raw: the loss under which the
+	// run's script refused the session and started anew
+	// ([Runner.FellBackRefusal]), "" where none is written. The box's word,
+	// believed only where it names the runner's own ([Runner.refusedAs]).
+	refused string
 	// release is the harness's `--version`, as it printed it.
 	release string
 	// searched is the record's `searched` line, raw: each of the seat's other
@@ -76,7 +77,7 @@ type sessionRecord struct {
 
 // parseSessionRecord reads a run's record of its session, a line each: `id`,
 // `continued <yes|no>`, `why` (why it started anew, else empty), `release`
-// (what --version printed), and before it `refused yes`, `searched`,
+// (what --version printed), and before it `refused <loss>`, `searched`,
 // `unremoved` and, for
 // a run that continued, `from` within [recordFromMax] ([sessionRecord]). The
 // first line of each key is the record's: the release, written last, may run
@@ -117,7 +118,7 @@ func parseSessionRecord(text string) sessionRecord {
 			from = value
 		case key == "refused" && !readRefused && !readRelease:
 			readRefused = true
-			rec.refused = line == "refused yes"
+			rec.refused = value
 		case key == "searched" && !readSearched && !readRelease:
 			readSearched = true
 			rec.searched = value
@@ -592,36 +593,47 @@ func (r *Runner) RestoresUnder(archive sandbox.SessionArchive, entry string) san
 // send a resumed session's calls on its launch's route ([launchRouted]).
 func (r *Runner) ResumesOnLaunchRoute() bool { return ResumesOnLaunchRoute(r.harness.Name()) }
 
-// RefusesResume reports whether this runner's script starts a session of its
-// own where its harness would not load the one continued: it declares the
-// most history its harness resumes ([ResidentPeak.ResumesUpTo]), which the
-// script checks the session against (Hermes Agent's session gate), or its
-// script refuses a session for what its resume would load ([resumeGated]).
-func (r *Runner) RefusesResume() bool {
-	gated, ok := r.harness.(resumeGated)
-	return r.harness.ResidentPeak().ResumesUpTo > 0 || ok && gated.gatesResume()
+// ResumeRefusal is the loss under which this runner's script refuses to
+// resume a session and starts one of its own, "" where it refuses none
+// ([resumeGated]).
+func (r *Runner) ResumeRefusal() executorkeep.Loss {
+	if gated, ok := r.harness.(resumeGated); ok {
+		return gated.resumeRefusal()
+	}
+	return ""
 }
 
-// resumeGated is a harness whose script refuses to resume a session whose
-// resume would load what this start may not, writing `refused yes`
-// ([sessionRecord].refused): Antigravity CLI's, for a root its start no
-// longer adds ([agyGiven]).
-type resumeGated interface{ gatesResume() bool }
+// resumeGated is a harness whose script refuses to resume a session, writing
+// `refused <loss>` ([sessionRecord].refused) under the one loss it names:
+// Hermes Agent's for a history past what it loads on a resume, Antigravity
+// CLI's for a root its start no longer adds ([agyGiven]).
+type resumeGated interface{ resumeRefusal() executorkeep.Loss }
 
-// FellBackRefused is the box's word that its script refused the session the
+// FellBackRefusal is the box's word that its script refused the session the
 // run continued: the record's `refused` line ([parseSessionRecord]), which the
-// script writes before its harness starts. A record the box refuses to hand
-// over is an error, as one it could not be asked for is: no word.
-func (r *Runner) FellBackRefused(ctx context.Context, box sandbox.Sandbox) (bool, error) {
+// script writes before its harness starts, where it names the runner's own
+// loss ([Runner.ResumeRefusal]); "" for any other line, or none. A record the
+// box refuses to hand over is an error, as one it could not be asked for is.
+func (r *Runner) FellBackRefusal(ctx context.Context, box sandbox.Sandbox) (executorkeep.Loss, error) {
 	recorded, refusal, err := readWhole(ctx, box, PathsFor(box).SessionRecord(),
 		"the record of the session its harness runs in")
 	switch {
 	case err != nil:
-		return false, fmt.Errorf("executor: reading the record of the run's session: %w", err)
+		return "", fmt.Errorf("executor: reading the record of the run's session: %w", err)
 	case refusal != "":
-		return false, errors.New("executor: " + refusal)
+		return "", errors.New("executor: " + refusal)
 	}
-	return parseSessionRecord(recorded).refused, nil
+	return r.refusedAs(parseSessionRecord(recorded)), nil
+}
+
+// refusedAs is the loss rec says the script refused its session under, where
+// it is this runner's own ([Runner.ResumeRefusal]): a box-written word naming
+// any other is no refusal.
+func (r *Runner) refusedAs(rec sessionRecord) executorkeep.Loss {
+	if own := r.ResumeRefusal(); own != "" && rec.refused == string(own) {
+		return own
+	}
+	return ""
 }
 
 var _ sandbox.ResumeRefuser = (*Runner)(nil)

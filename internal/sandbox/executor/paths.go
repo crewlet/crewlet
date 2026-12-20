@@ -1485,8 +1485,8 @@ func (p Paths) Brief() string { return p.WorkDir() + "/brief.md" }
 // session is never handed a brief written for a model that remembers.
 func (p Paths) FreshBrief() string { return p.WorkDir() + "/brief-fresh.md" }
 
-// RefusedBrief is where a run whose script refuses a session its harness would
-// not load has the fresh brief told under that refusal written
+// RefusedBrief is where a run whose script refuses to resume a session has the
+// fresh brief told under that refusal's loss written
 // ([sandbox.RunRequest.RefusedBrief]): its script hands it in [Paths.FreshBrief]'s
 // place on that verdict alone.
 func (p Paths) RefusedBrief() string { return p.WorkDir() + "/brief-refused.md" }

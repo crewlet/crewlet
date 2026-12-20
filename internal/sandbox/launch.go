@@ -179,8 +179,8 @@ type LaunchRequest struct {
 	// a run reads names its own loss. Nil hands Brief as it is.
 	FreshFor func(verdict *executorkeep.NotContinued) FreshBrief
 
-	// RefusedFor is Brief told under the resume_refused a box whose runner
-	// refuses a session at its script stamps ([ResumeRefuser],
+	// RefusedFor is Brief told under the loss a box whose runner refuses a
+	// session at its script stamps ([ResumeRefuser.ResumeRefusal],
 	// [RunRequest.RefusedBrief]): a telling the box may hand in the fresh
 	// brief's place, never the one the launch hands, so the caller keeps it
 	// apart from FreshFor's. Nil tells none, and such a box hands FreshFor's.

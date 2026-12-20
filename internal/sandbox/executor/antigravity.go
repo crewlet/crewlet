@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/repoconfig"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -76,9 +77,9 @@ func (AntigravityCLI) ResidentPeak() ResidentPeak {
 // the run starts in (measured on 1.5.30).
 func (AntigravityCLI) Resumes() bool { return true }
 
-// gatesResume says the script refuses a conversation that was given a root
-// its start no longer adds ([agyGiven]).
-func (AntigravityCLI) gatesResume() bool { return true }
+// resumeRefusal is the loss the script refuses a conversation under where it
+// was given a root its start no longer adds ([agyGiven]).
+func (AntigravityCLI) resumeRefusal() executorkeep.Loss { return executorkeep.LossRootsWithheld }
 
 // mintsSession says Antigravity CLI names its own conversation: `--resume` and
 // `--conversation` on an id it does not hold fail "conversation … not found"

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/repoconfig"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
@@ -33,8 +34,8 @@ const agyGivenHarness = "#!/bin/sh\n" +
 // continues one given a checkout whose trust was since withdrawn, or one with
 // no record of what it was given, starts a new conversation instead, adding
 // only its own roots. It hands that conversation the brief told under
-// resume_refused and a rule saying it restarted and why, and its record
-// reports the refusal and why, so the run's verdict says it too. A
+// roots_withheld and a rule saying it restarted and why, and its record
+// reports that loss and why, so the run's verdict says it too. A
 // conversation whose roots are all still added is continued.
 //
 // Mutations, each red: drop the check of the recorded roots; record no roots
@@ -97,12 +98,13 @@ func TestAResumedAgyConversationNeverLoadsARootItsStartDoesNotAdd(t *testing.T) 
 		t.Fatalf("a conversation given web, whose trust is withdrawn, was continued %v (resumed %q, roots %q, "+
 			"session %q)", res.Continued, resumed, added, res.SessionID)
 	}
-	if !res.FellBackRefused || !strings.Contains(res.FellBack, "no longer loads its config at this start") {
-		t.Errorf("the run's record says refused %v, why %q: want the refusal and its reason", res.FellBackRefused,
-			res.FellBack)
+	if res.FellBackRefusal != executorkeep.LossRootsWithheld ||
+		!strings.Contains(res.FellBack, "no longer loads its config at this start") {
+		t.Errorf("the run's record says refused %q, why %q: want roots_withheld and its reason",
+			res.FellBackRefusal, res.FellBack)
 	}
 	if brief := boxFile(t, box, home+"/observed.brief"); !strings.Contains(brief, "from the top, refused") {
-		t.Errorf("the new conversation read %q, want the brief told under resume_refused", brief)
+		t.Errorf("the new conversation read %q, want the brief told under roots_withheld", brief)
 	}
 	rules := boxFile(t, box, home+"/observed.rules")
 	for _, want := range []string{"This conversation is new", first, "no longer loads its config at this start"} {
@@ -117,9 +119,9 @@ func TestAResumedAgyConversationNeverLoadsARootItsStartDoesNotAdd(t *testing.T) 
 	}
 	mint(first)
 	res = resume(second, trusts(web))
-	if _, resumed = roots(); res.Continued || resumed != "" || !res.FellBackRefused ||
+	if _, resumed = roots(); res.Continued || resumed != "" || res.FellBackRefusal != executorkeep.LossRootsWithheld ||
 		!strings.Contains(res.FellBack, "no record says which repositories it was given") {
-		t.Errorf("a conversation with no record of its roots was continued %v (resumed %q, refused %v, why %q)",
-			res.Continued, resumed, res.FellBackRefused, res.FellBack)
+		t.Errorf("a conversation with no record of its roots was continued %v (resumed %q, refused %q, why %q)",
+			res.Continued, resumed, res.FellBackRefusal, res.FellBack)
 	}
 }

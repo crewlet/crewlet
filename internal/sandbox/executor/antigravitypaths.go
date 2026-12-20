@@ -61,7 +61,7 @@ func (p Paths) AgyBrief() string { return p.WorkDir() + "/agy-brief.jsonl" }
 // starts of its own.
 func (p Paths) AgyFreshBrief() string { return p.WorkDir() + "/agy-brief-fresh.jsonl" }
 
-// AgyRefusedBrief is [Paths.AgyFreshBrief] told under resume_refused
+// AgyRefusedBrief is [Paths.AgyFreshBrief] told under roots_withheld
 // ([sandbox.RunRequest.RefusedBrief]), handed where the script refuses the
 // conversation for a root its start no longer adds ([agyGiven]).
 func (p Paths) AgyRefusedBrief() string { return p.WorkDir() + "/agy-brief-refused.jsonl" }

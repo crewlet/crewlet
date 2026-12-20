@@ -10,6 +10,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
@@ -869,28 +870,35 @@ func TestARunContinuingASessionCarriesEveryBriefItsBoxMayHand(t *testing.T) {
 	}
 }
 
-// A RUNNER REFUSES A SESSION AT ITS SCRIPT WHERE IT DECLARES THE MOST ITS
-// HARNESS RESUMES, OR GATES WHAT A RESUME LOADS, and the box's word on it is
-// its session record's `refused` line: yes where the line says so, no where it
-// says nothing, as on a record not yet written.
+// A RUNNER REFUSES A SESSION AT ITS SCRIPT UNDER ITS OWN LOSS, and the box's
+// word on it is its session record's `refused` line: that loss where the line
+// names it, none where it names another's, or nothing, as on a record not yet
+// written. Hermes Agent's gate refuses a history past what it resumes
+// (history_too_large), Antigravity CLI's a root its start no longer adds
+// (roots_withheld); Claude Code's refuses none.
 //
-// Mutation: declare every runner refusing, or Antigravity CLI's not, read the
-// word off another line, or answer yes on a blank one, and a case goes red.
+// Mutation: declare another runner's loss, or none, for either, read the word
+// off another line, or believe a loss the runner does not refuse under, and a
+// case goes red.
 func TestARunnersRefusalIsItsRecordsWord(t *testing.T) {
 	t.Parallel()
-	if !executor.NewHermes().RefusesResume() || !executor.NewAntigravityCLI().RefusesResume() ||
-		executor.NewClaudeCode().RefusesResume() {
-		t.Errorf("Hermes refuses %v, Antigravity CLI %v and Claude Code %v, want Hermes, which declares a "+
-			"bound, and Antigravity CLI, which gates the roots a resume loads", executor.NewHermes().RefusesResume(),
-			executor.NewAntigravityCLI().RefusesResume(), executor.NewClaudeCode().RefusesResume())
+	for runner, want := range map[*executor.Runner]executorkeep.Loss{
+		executor.NewHermes(): executorkeep.LossHistoryTooLarge, executor.NewAntigravityCLI(): executorkeep.LossRootsWithheld,
+		executor.NewClaudeCode(): "",
+	} {
+		if got := runner.ResumeRefusal(); got != want {
+			t.Errorf("%s refuses a resume under %q, want %q", runner.Name(), got, want)
+		}
 	}
 	for name, tc := range map[string]struct {
 		record string
-		said   bool
+		said   executorkeep.Loss
 	}{
-		"refused":     {record: "id s\ncontinued no\nwhy past its frame\nrefused yes\nrelease 0.23.3\n", said: true},
-		"not refused": {record: "id s\ncontinued no\nwhy its archive could not be restored\nrefused \nrelease 0.23.3\n"},
-		"no record":   {},
+		"refused": {record: "id s\ncontinued no\nwhy past its frame\nrefused history_too_large\nrelease 0.23.3\n",
+			said: executorkeep.LossHistoryTooLarge},
+		"another's loss": {record: "id s\ncontinued no\nwhy past its frame\nrefused roots_withheld\nrelease 0.23.3\n"},
+		"not refused":    {record: "id s\ncontinued no\nwhy its archive could not be restored\nrefused \nrelease 0.23.3\n"},
+		"no record":      {},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -901,9 +909,9 @@ func TestARunnersRefusalIsItsRecordsWord(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			said, err := runner.FellBackRefused(t.Context(), b)
+			said, err := runner.FellBackRefusal(t.Context(), b)
 			if err != nil || said != tc.said {
-				t.Errorf("the box says %v (%v), want %v", said, err, tc.said)
+				t.Errorf("the box says %q (%v), want %q", said, err, tc.said)
 			}
 		})
 	}

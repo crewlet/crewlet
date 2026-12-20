@@ -121,7 +121,7 @@ func agySessionGate(session Session, paths Paths) string {
 
 // agyFallBack is the part of a run's script that starts a conversation of its
 // own where the one asked is not continued (w), saying why, its id kept as
-// ws: on the brief told under the verdict the script stamps, resume_refused's
+// ws: on the brief told under the verdict the script stamps, roots_withheld's
 // where it refused the conversation (refused, [agyGiven]) and
 // restore_failed's otherwise ([sandbox.RunRequest.RefusedBrief]), and the
 // wiring a new session is handed.
@@ -189,11 +189,12 @@ func agyGiven(session Session, paths Paths) string {
 		return b.String()
 	}
 	line(`if [ "$k" = yes ] && [ -z "$w" ]; then`)
-	line(`  if [ ! -f %[1]s ] || [ -L %[1]s ]; then refused=yes w=%[2]s`, given, q(agyGivenUnrecorded))
+	refused := q(string(AntigravityCLI{}.resumeRefusal()))
+	line(`  if [ ! -f %[1]s ] || [ -L %[1]s ]; then refused=%[3]s w=%[2]s`, given, q(agyGivenUnrecorded), refused)
 	line(`  else gl=; while IFS= read -r c; do [ -z "$c" ] || grep -qxF -e "$c" "$ch/roots" || gl="$gl ${c##*/}"; done < %s`,
 		given)
-	line(`    if [ -n "$gl" ]; then refused=yes w=%s; printf 'crewlet: the checkouts the conversation was given that this start does not add:%%s\n' "$gl" >&2; fi`,
-		q(agyGivenWithdrawn))
+	line(`    if [ -n "$gl" ]; then refused=%s w=%s; printf 'crewlet: the checkouts the conversation was given that this start does not add:%%s\n' "$gl" >&2; fi`,
+		refused, q(agyGivenWithdrawn))
 	line(`  fi`)
 	line(`fi`)
 	return b.String()

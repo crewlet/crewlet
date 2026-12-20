@@ -517,12 +517,12 @@ type Result struct {
 	// ([BoundFellBack]): the line it is read from is a file in the box.
 	FellBack string
 
-	// FellBackRefused says the run fell back ([Result.FellBack]) because its
-	// harness would not load the session's history, which its script judged
-	// before the harness started (Hermes Agent's alone, a history past its
-	// client's frame): [executorkeep.LossResumeRefused] rather than
-	// [executorkeep.LossRestoreFailed] ([finalNotContinued]). The box's word.
-	FellBackRefused bool
+	// FellBackRefusal is the loss under which the run's script refused the
+	// session before its harness started, where it fell back for that
+	// ([Result.FellBack], [ResumeRefuser]): its verdict's loss in place of
+	// [executorkeep.LossRestoreFailed] ([finalNotContinued]). "" where the
+	// script refused none. The box's word, as its runner's own loss.
+	FellBackRefusal executorkeep.Loss
 
 	// SearchSkipped is each of [RunRequest.Searched] the run's script did not
 	// take into its harness's store, by session id, and why: the box's word,
@@ -1431,12 +1431,11 @@ type RunRequest struct {
 	// where Resume is: a run that starts a session is handed Brief.
 	FreshBrief string
 
-	// RefusedBrief is FreshBrief told under resume_refused, for a runner whose
-	// script starts a session of its own where its harness would not load the
-	// one continued ([ResumeRefuser]): the script hands it in FreshBrief's
-	// place on that verdict alone, so the model reads the loss the record
-	// says ([Result.FellBackRefused]). Empty for every other runner, and
-	// where FreshBrief is.
+	// RefusedBrief is FreshBrief told under the loss a runner's script refuses
+	// to resume a session under ([ResumeRefuser]): the script hands it in
+	// FreshBrief's place on that verdict alone, so the model reads the loss
+	// the record says ([Result.FellBackRefusal]). Empty for every other
+	// runner, and where FreshBrief is.
 	RefusedBrief string
 
 	Env map[string]string
