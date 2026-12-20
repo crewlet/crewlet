@@ -265,6 +265,16 @@ var categories = map[string]placement{
 	"a2a_message_sent":   {"a2a", RateEngine},
 	"a2a_channel_closed": {"a2a", RateEngine},
 
+	// A meet's record changing, one row per write (internal/meet), its
+	// words redacted where the row is built.
+	"meet_called":       {"meet", RateEngine},
+	"meet_joined":       {"meet", RateEngine},
+	"meet_declined":     {"meet", RateEngine},
+	"meet_left":         {"meet", RateEngine},
+	"meet_message_sent": {"meet", RateEngine},
+	"meet_closed":       {"meet", RateEngine},
+	"meet_confirmed":    {"meet", RateEngine},
+
 	// Nothing in Crewlet publishes these four. DACI discussion is
 	// behavioural guidance carried on the org's own chat surfaces, and a
 	// decision somebody must make is a structured ask on a work item
@@ -473,6 +483,12 @@ var excluded = map[string]Exclusion{
 		"kept out below"},
 	"a2a_message": {Cause: CauseAlreadyRecorded, Reason: "the ANSWER is already a row (a2a_message_sent). This " +
 		"event is the wake it puts on the requester's inbox; see a2a_request"},
+	"meet_start": {Cause: CauseAlreadyRecorded, Reason: "the call is already a row (meet_called) and its first " +
+		"message another (meet_message_sent). This event is the command that starts a called seat's turn, " +
+		"on the seat's control topic, carrying the words the rows hold redacted"},
+	"meet_message": {Cause: CauseAlreadyRecorded, Reason: "the message is already a row (meet_message_sent). " +
+		"This event is the wake it puts on each addressee's inbox, one per seat, so categorising it would " +
+		"write a row per recipient saying the same thing"},
 	"seat_inbox_waiting": {Cause: CauseSampled, Reason: "a SNAPSHOT of what waits in the inboxes of the seats " +
 		"one node holds, published on a five-second tick when a count moved and " +
 		"every thirty seconds when none did, so a durable row per report would be " +
