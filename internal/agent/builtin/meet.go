@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/toolname"
 	"github.com/crewlet/crewlet/internal/tools"
+	"github.com/crewlet/crewlet/internal/tools/argval"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -216,7 +217,7 @@ type MeetRead struct {
 	ClosedAt     time.Time        `json:"closed_at,omitzero"`
 	ClosedBy     string           `json:"closed_by,omitempty"`
 	CloseReason  meet.CloseReason `json:"close_reason,omitempty"`
-	Outcome      string           `json:"outcome,omitempty" untrusted:"fence"`
+	MeetOutcome  string           `json:"meet_outcome,omitempty" untrusted:"fence"`
 	Participants []MeetSeat       `json:"participants"`
 	Messages     []MeetMessage    `json:"messages"`
 	Answers      []MeetAnswer     `json:"answers,omitempty"`
@@ -457,7 +458,7 @@ func (t *callMeet) CallForTurn(ctx context.Context, turn *turnctx.Turn, args map
 		return *refusal, nil
 	}
 	asks := true
-	if v, ok := args["asks_answer"].(bool); ok {
+	if v, ok := argval.Bool(args["asks_answer"]); ok {
 		asks = v
 	}
 	called, err := t.desk.Call(ctx, turn, job, MeetCall{Colleagues: colleagues, Summary: summary,
@@ -565,7 +566,7 @@ func ReasonSaid(r meet.Reason) string {
 // or its refusal: no more than [meet.MaxColleagues], each an agent's seat
 // other than the caller's, named once.
 func colleaguesArg(turn *turnctx.Turn, args map[string]any) ([]MeetColleague, *tools.Result) {
-	list, _ := args["colleagues"].([]any)
+	list, _ := argval.List(args["colleagues"])
 	if len(list) == 0 || len(list) > meet.MaxColleagues {
 		r := failedArg("colleagues", fmt.Sprintf("%s needs `colleagues`, 1 to %d of them, each with its "+
 			"`handle`.", CallMeetTool, meet.MaxColleagues))
@@ -574,7 +575,7 @@ func colleaguesArg(turn *turnctx.Turn, args map[string]any) ([]MeetColleague, *t
 	self := turn.Seat.Handle()
 	var out []MeetColleague
 	for _, item := range list {
-		fields, _ := item.(map[string]any)
+		fields, _ := argval.Object(item)
 		target := strings.TrimSpace(argString(fields, "handle"))
 		if target == "" {
 			r := failedArg("colleagues", CallMeetTool+": each colleague needs its `handle`.")
@@ -597,7 +598,7 @@ func colleaguesArg(turn *turnctx.Turn, args map[string]any) ([]MeetColleague, *t
 			return nil, &r
 		}
 		needed := true
-		if v, ok := fields["needed"].(bool); ok {
+		if v, ok := argval.Bool(fields["needed"]); ok {
 			needed = v
 		}
 		out = append(out, MeetColleague{Seat: seat.Handle, Needed: needed})
@@ -952,12 +953,12 @@ func (t *closeMeet) Parameters() map[string]any {
 		"type": "object",
 		"properties": map[string]any{
 			"meet_id": meetIDParam(),
-			"outcome": map[string]any{"type": "string", "description": fmt.Sprintf("What the meet settled and "+
+			"meet_outcome": map[string]any{"type": "string", "description": fmt.Sprintf("What the meet settled and "+
 				"what is still open, at most %d characters.", steer.MaxWakeRunes)},
 			"wait": map[string]any{"type": "boolean",
 				"description": "Wait in this call until every member has answered the outcome or left."},
 		},
-		"required": []any{"meet_id", "outcome"},
+		"required": []any{"meet_id", "meet_outcome"},
 	}
 }
 
@@ -974,7 +975,7 @@ func (t *closeMeet) CallForTurn(ctx context.Context, turn *turnctx.Turn, args ma
 	if refusal != nil {
 		return *refusal, nil
 	}
-	outcome, refusal := wordsArg(args, "outcome", CloseMeetTool, "what the meet settled", steer.MaxWakeRunes)
+	outcome, refusal := wordsArg(args, "meet_outcome", CloseMeetTool, "what the meet settled", steer.MaxWakeRunes)
 	if refusal != nil {
 		return *refusal, nil
 	}
@@ -1116,8 +1117,8 @@ func (t *readMeet) CallForTurn(ctx context.Context, turn *turnctx.Turn, args map
 		read.attribute([]provenance.Author{read.writer(got.CalledBy, iam.ActorAgent)}, false)
 	}
 	if got.ClosedBy != "" {
-		read.fence(fieldPath{}.key("outcome"), provenance.SourceMeetMessage,
-			[]provenance.Author{read.writer(got.ClosedBy, iam.ActorAgent)}, false, got.Outcome)
+		read.fence(fieldPath{}.key("meet_outcome"), provenance.SourceMeetMessage,
+			[]provenance.Author{read.writer(got.ClosedBy, iam.ActorAgent)}, false, got.MeetOutcome)
 	}
 	fenceMessages(read, got.Messages)
 	fenceAnswers(read, got.Answers)

@@ -67,7 +67,7 @@ Offered on an executor's run's own surface, beside `ask_and_wait`, on every laun
 | `speak_in_meet` | `meet_id`, `text` (at most 1,000, never cut), `to` (handles; everyone when absent), `asks_answer`, `wait` | the message's number, whom it went to, who is out of the meet and why, and with `wait` what a wait answers |
 | `wait_in_meet` | `meet_id`, `park` | the messages heard; or that other mail came, that nothing came yet and who owes an answer, or that the run is parked |
 | `leave_meet` | `meet_id`, `why` (one line, optional) | that the seat left |
-| `close_meet` | `meet_id`, `outcome` (at most 1,000), `wait` | the answers so far and who has not answered |
+| `close_meet` | `meet_id`, `meet_outcome` (at most 1,000), `wait` | the answers so far and who has not answered |
 | `answer_meet_outcome` | `meet_id`, `verdict` (`confirm` or `object`), `reason` (needed with `object`) | that the answer is recorded |
 | `read_meet` | `meet_id`, `after` (a message number) | the meet as its rows hold it |
 
