@@ -59,10 +59,10 @@ func newRebuildRoomOf(disk, memory int64) *rebuildRoom {
 func (r *rebuildRoom) pastRoom(disk, memory int64) string {
 	var past []string
 	if disk > r.disk {
-		past = append(past, fmt.Sprintf("%d bytes of disk asked, the room is %d", disk, r.disk))
+		past = append(past, fmt.Sprintf("it needs %d bytes of disk, the room holds %d", disk, r.disk))
 	}
 	if memory > r.memory {
-		past = append(past, fmt.Sprintf("%d bytes of memory asked, the room is %d", memory, r.memory))
+		past = append(past, fmt.Sprintf("it needs %d bytes of memory, the room holds %d", memory, r.memory))
 	}
 	return strings.Join(past, "; ")
 }

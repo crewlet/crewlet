@@ -158,8 +158,8 @@ func TestAStorePastTheRebuildRoomIsRefusedAtOnce(t *testing.T) {
 }
 
 // A STORE PAST THE ROOM IS TOLD WHAT IT IS PAST: the disk, the memory (its
-// data and its main stack) or both, each with what it asked and what the room
-// is, so an operator reads which of the node's rooms to look at.
+// data and its main stack) or both, each with what it needs and what the room
+// holds, so an operator reads which of the node's rooms to look at.
 //
 // Mutations, each red: name the disk alone, as a refusal past the data once
 // did, and the memory case goes red; ask the data without the stack, and the
@@ -169,8 +169,8 @@ func TestAStorePastTheRebuildRoomIsToldWhatItIsPast(t *testing.T) {
 	const n = 1 << 20
 	disk := executorkeep.StoreRebuildBytes(n)
 	memory := executorkeep.StoreRebuildDataBytes(n) + executorkeep.StoreRebuildStackBytes
-	diskPast := fmt.Sprintf("%d bytes of disk asked, the room is %d", disk, disk-1)
-	memoryPast := fmt.Sprintf("%d bytes of memory asked, the room is %d", memory, memory-1)
+	diskPast := fmt.Sprintf("it needs %d bytes of disk, the room holds %d", disk, disk-1)
+	memoryPast := fmt.Sprintf("it needs %d bytes of memory, the room holds %d", memory, memory-1)
 	for name, c := range map[string]struct {
 		disk, memory int64
 		want, not    []string
