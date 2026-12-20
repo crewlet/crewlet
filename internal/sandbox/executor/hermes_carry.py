@@ -1081,10 +1081,13 @@ def tree(db, title):
 def requests(db_path, title, after):
     """The run's agent steps: the model responses the store holds for the run's session tree ([tree]) past message
     id after, its assistant rows but the notes Hermes writes as one (an interrupt's, a failed turn's), which carry a
-    display_kind or display_metadata no response carries (measured on 0.23.3: a capped run's summary row included).
-    A request an end cuts off before its answer leaves no row (measured). Never an auxiliary call (a compression's
-    summary, a title), which is spend. `unread` and why where the store is there and cannot be read: a count without
-    it would be short."""
+    display_kind or display_metadata no response carries (measured on 0.23.3: a capped run's summary row included),
+    each response once by its message_uid. An in-place compaction writes the messages it keeps again under new ids
+    with the same message_uid (measured: session-compacted.jsonl holds 12 such rows for its 9 responses, as many
+    as its session_model_usage calls), so a uid already held at or before after is an earlier launch's response
+    and counts not at all. A request an end cuts off before its answer leaves no row (measured). Never an auxiliary
+    call (a compression's summary, a title), which is spend. `unread` and why where the store is there and cannot
+    be read: a count without it would be short."""
     try:
         return "ok %d" % loop_requests(db_path, title, after)
     except (Unread, OSError, sqlite3.Error) as err:
@@ -1102,9 +1105,12 @@ def loop_requests(db_path, title, after):
     ids = tree(db, title)
     if not ids:
         return 0
-    return db.execute("select count(*) from messages where session_id in (%s) and id > ? and role = "
-                      "'assistant' and display_kind is null and display_metadata is null"
-                      % ",".join("?" * len(ids)), ids + [int(after)]).fetchone()[0]
+    tree_ids = ",".join("?" * len(ids))
+    return db.execute("select count(distinct coalesce(message_uid, 'row ' || id)) from messages where session_id "
+                      "in (%s) and id > ? and role = 'assistant' and display_kind is null and display_metadata is "
+                      "null and (message_uid is null or message_uid not in (select message_uid from messages where "
+                      "session_id in (%s) and id <= ? and message_uid is not null))" % (tree_ids, tree_ids),
+                      ids + [int(after)] + ids + [int(after)]).fetchone()[0]
 
 
 def configured_model(model):

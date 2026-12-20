@@ -273,14 +273,15 @@ func TestAHermesRecordThatCannotBeReadIsNoCount(t *testing.T) {
 // argv[1]: the sessions and messages columns the count reads, the run's session
 // titled "t", rotated once by a compaction into a child, a subagent it
 // delegated to (rotated once too), another session beside it, and the rows its
-// count is held to.
+// count is held to, among them an in-place compaction's copies (rows 11 and
+// 12), each under its response's message_uid.
 const hermesStore = `
 import sqlite3, sys
 db = sqlite3.connect(sys.argv[1])
 db.execute("create table sessions (id text, title text, started_at real, parent_session_id text, source text, " +
            "model_config text, end_reason text)")
 db.execute("create table messages (id integer primary key, session_id text, role text, content text, " +
-           "display_kind text, display_metadata text)")
+           "display_kind text, display_metadata text, message_uid text)")
 db.executemany("insert into sessions values (?, ?, ?, ?, ?, ?, ?)", [
     ("root", None, 1, None, "cli", None, "compression"), ("child", "t", 2, "root", "cli", None, None),
     ("other", "u", 3, None, "cli", None, None),
@@ -297,7 +298,12 @@ db.executemany("insert into messages (id, session_id, role, content, display_kin
     (7, "other", "assistant", "another session's", None, None),
     (8, "child", "tool", "{}", None, None),
     (9, "sub", "assistant", "a delegate's answer", None, None),
-    (10, "subnext", "assistant", "its answer past a compaction", None, None)])
+    (10, "subnext", "assistant", "its answer past a compaction", None, None),
+    (11, "child", "assistant", "", None, None),
+    (12, "child", "assistant", "an earlier launch's answer", None, None)])
+db.execute("update messages set message_uid = 'uid-' || id")
+db.execute("update messages set message_uid = 'uid-3' where id = 11")
+db.execute("update messages set message_uid = 'uid-1' where id = 12")
 db.commit()
 `
 
@@ -306,11 +312,13 @@ db.commit()
 // compaction rotated it through and those of the subagents it delegated to,
 // past where the run began, but the notes Hermes writes as one, an
 // interrupt's and a failed turn's, which no answer carries the marks of
-// (measured on 0.23.3); never another session's rows, nor a store holding no
-// messages.
+// (measured on 0.23.3), each response once however many copies a compaction
+// wrote of it; never another session's rows, a copy of an earlier launch's
+// response, nor a store holding no messages.
 //
-// Mutation: count every assistant row, the newest session alone, the
-// compaction lineage alone, or from the store's first row: the count is not 4.
+// Mutation: count every assistant row, every row rather than every response,
+// the newest session alone, the compaction lineage alone, or from the store's
+// first row: the count is not 4.
 func TestHermesStoreCountsARunsAnswersNotItsNotes(t *testing.T) {
 	t.Parallel()
 	python := prereqtest.OnPath(t, "python3", "the case runs Hermes's store count", "install python3")
@@ -334,3 +342,60 @@ func TestHermesStoreCountsARunsAnswersNotItsNotes(t *testing.T) {
 		t.Errorf("a store not there reads %q, want none", got)
 	}
 }
+
+// A HERMES RUN'S STEPS ARE ITS RESPONSES, NOT A COMPACTION'S COPIES OF THEM:
+// in 0.23.3's own stores (testdata/hermes/0.23.3), an in-place compaction
+// writes the messages it keeps again under new ids with each one's
+// message_uid, and hermes_carry.py's requests counts each response once, as
+// many as the session's session_model_usage calls (9 and 21), never the
+// compression's two. A run continuing the session past row 6 counts the
+// responses past it, a copy of one at or before it none at all: 8's, and the
+// five after the compaction.
+//
+// Mutation: count every assistant row past the run's start (12, 31, 9), or a
+// copy of an earlier launch's response, and a case goes red.
+func TestAHermesRunsStepsAreItsResponsesNotACompactionsCopies(t *testing.T) {
+	t.Parallel()
+	python := prereqtest.OnPath(t, "python3", "the case runs Hermes's store count", "install python3")
+	for _, c := range []struct {
+		fixture, title, after, want string
+	}{
+		{"session-compacted.jsonl", "dddddddd-1111-4222-8333-444455556666", "0", "9"},
+		{"session-compacted.jsonl", "dddddddd-1111-4222-8333-444455556666", "6", "6"},
+		{"session-compacted-twice.jsonl", "5b5b5b5b-2222-4222-8333-444455556666", "0", "21"},
+	} {
+		t.Run(c.fixture+" past "+c.after, func(t *testing.T) {
+			t.Parallel()
+			db := filepath.Join(t.TempDir(), "state.db")
+			fixture := filepath.Join("testdata", "hermes", "0.23.3", c.fixture)
+			if out, err := exec.CommandContext(t.Context(), python, "-I", "-c", hermesFixtureStore, fixture,
+				db).CombinedOutput(); err != nil {
+				t.Fatalf("writing the store: %v: %s", err, out)
+			}
+			out, err := exec.CommandContext(t.Context(), python, "-I", "hermes_carry.py", "requests", db, c.title,
+				c.after).CombinedOutput()
+			if got := strings.TrimSpace(string(out)); err != nil || got != "crewlet-carry ok "+c.want {
+				t.Errorf("the run's steps past row %s read %q (%v), want %s", c.after, got, err, c.want)
+			}
+		})
+	}
+}
+
+// hermesFixtureStore is a Python script that writes the sessions and messages
+// of the dumped Hermes store at argv[1] (a testdata/hermes fixture) to a
+// store at argv[2], under the dump's own definitions of the two tables: each
+// row's text and numbers, a blob (dumped as an object) left out.
+const hermesFixtureStore = `
+import json, sqlite3, sys
+db = sqlite3.connect(sys.argv[2])
+rows = [json.loads(line) for line in open(sys.argv[1])]
+for r in rows:
+    if r.get("kind") == "table" and r["ddl"].split("(")[0].split()[-1] in ("sessions", "messages"):
+        db.execute(r["ddl"])
+for r in rows:
+    if r.get("t") in ("sessions", "messages"):
+        cols = [k for k in r["r"] if not isinstance(r["r"][k], dict)]
+        db.execute("insert into %s (%s) values (%s)" % (r["t"], ",".join(cols), ",".join("?" * len(cols))),
+                   [r["r"][k] for k in cols])
+db.commit()
+`

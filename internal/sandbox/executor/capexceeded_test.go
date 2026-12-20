@@ -596,10 +596,14 @@ func TestAKimiRunIsStoppedAtItsCapByItsDriversLineAlone(t *testing.T) {
 // A HERMES AUXILIARY CALL IS SPEND, NEVER A STEP: a compression's summary
 // reaches the run's charge off the plugin's record, while the cap's count is
 // the responses the session store holds, where the summary leaves no row, so
-// a run of one step and one summary holds a cap of 1 and is charged both.
+// a run of one step and one summary holds a cap of 1 and is charged both. The
+// box's count reads the store alone, never the plugin's record: the store's
+// stand-in here subtracts the summary itself, so the case holds the count to
+// the store by the command it asks, and hermes_carry.py's own count of a
+// compacted store is TestAHermesRunsStepsAreItsResponsesNotACompactionsCopies.
 //
-// Mutation: charge no auxiliary call, or have the store answer the record's
-// lines (the summary counted as a step), and it goes red.
+// Mutation: charge no auxiliary call, or count the plugin's record (the
+// summary counted as a step), and it goes red.
 func TestAHermesAuxiliaryCallIsSpendNeverAStep(t *testing.T) {
 	t.Parallel()
 	stream := streamOf(`{"type": "system", "subtype": "init", "model": "", "session_id": ""}`,
@@ -620,5 +624,18 @@ func TestAHermesAuxiliaryCallIsSpendNeverAStep(t *testing.T) {
 	if res.InputTokens != 600+80004 || res.OutputTokens != 7+11 {
 		t.Errorf("charged %d input and %d output tokens, want the step's and the summary's, 80604 and 18",
 			res.InputTokens, res.OutputTokens)
+	}
+	counted := 0
+	for _, e := range b.Execs() {
+		if !strings.Contains(e.Command, "hcarry requests") {
+			continue
+		}
+		counted++
+		if strings.Contains(e.Command, paths(b).HermesRecord()) {
+			t.Errorf("the count reads the plugin's record, where the summary is a line: %s", e.Command)
+		}
+	}
+	if counted == 0 {
+		t.Error("the collection never asked the session store for the run's steps")
 	}
 }

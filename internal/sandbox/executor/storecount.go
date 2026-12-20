@@ -86,9 +86,11 @@ func (c *storeCount) Read(ctx context.Context, box sandbox.Sandbox) (sandbox.Req
 // holds for the run's session tree past where the run began
 // ([Paths.HermesRunStart], hermes_carry.py's requests): its assistant rows, a
 // delegated subagent's child session's among them (0.23.3's code), but the
-// notes Hermes writes as one. Measured on 0.23.3: as many as the requests
-// answered, a capped run's summary included, each within 0.35 s; a request an
-// end cuts off leaves no row. ONE EXEC A READ: a capped run costs its box one a
+// notes Hermes writes as one, each response once by its message_uid, which an
+// in-place compaction's copies keep (a copy of an earlier launch's counts
+// not). Measured on 0.23.3: as many as the main loop's calls, a capped run's
+// summary included, each within 0.35 s; a request an end cuts off leaves no
+// row. ONE EXEC A READ: a capped run costs its box one a
 // tick. NOT COUNTED, only at the cap's own stop: the first of a summary asked
 // twice for an empty answer, and both of a summary that fails (Hermes's code).
 // Nor an auxiliary call (a compression's summary, a title), which is spend.
