@@ -269,9 +269,12 @@ function pressOf(p: Press, apple: boolean): KeyboardEventInit {
 // key hears a press, so none of the dashboard's keys acts while the picture
 // has the keyboard, and the keymap keeps the held browser's scope apart from
 // every page's (`app/keymap.ts`). A row bound to a press the capture leaves
-// to the browser, a character's or a paste's, fails here.
+// to the browser, a character's or a paste's, fails here: unclaimed, or, as
+// one of the four the frame binds while typing (bound here as the frame does),
+// claimed by its own handler, which runs.
 //
-// Mutation: bind a row bound while typing to a paste's press, Mod+V.
+// Mutations: bind a row bound while typing to a paste's press, Mod+V, or to a
+// character's.
 test("every press a page key bound while typing answers is claimed", () => {
   const rows = KEYMAP.filter((row) => row.whileTyping && !layerScoped(row.scope));
   expect(rows.map((row) => row.id)).toContain("palette");
@@ -284,6 +287,9 @@ test("every press a page key bound while typing answers is claimed", () => {
         expect(press(sink, init), `${row.id} ${JSON.stringify(p)}, apple ${apple}`).toBe(true);
         fireEvent.keyUp(sink, init);
       }
+    }
+    for (const [id, chord] of Object.entries(chords)) {
+      expect(chord, `${id}, apple ${apple}`).not.toHaveBeenCalled();
     }
     view.unmount();
   }
