@@ -84,7 +84,7 @@ import { execFile, spawn } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
-import { boundedName, holdThrough } from "./hold_client.mjs"
+import { boundedName, holdThrough, unheardClock } from "./hold_client.mjs"
 
 // startBoundMs bounds `kimi web`'s first line: about four seconds on one core
 // (measured on 2.7.2), so a minute is room for a loaded box.
@@ -1081,20 +1081,18 @@ async function holdSay(text, number) {
 // holdUnheard calls lost once note, posted under id, has gone the hold's
 // unheardMs (holdSettings) undelivered while KAP lists it neither active nor
 // queued, or while the main agent rests: a note queued behind a long turn Kimi
-// opened is waiting, not lost. It looks every twelfth of that bound.
+// opened is waiting, not lost (unheardClock).
 function holdUnheard(id, note, lost) {
-  const unheardMs = settings.hold.unheardMs
-  const unheardTickMs = unheardMs / 12
-  let unheard = 0
-  const tick = async () => {
-    if (holdNote !== note || note.delivered || life.signal.aborted) return
-    const prompts = await call("GET", `/api/v1/sessions/${sid}/prompts`)
-    const listed = prompts.ok && (prompts.data?.active?.prompt_id === id || (prompts.data?.queued ?? []).some((q) => q?.prompt_id === id))
-    if (!listed || turning.get("main") === false) unheard += unheardTickMs
-    if (unheard >= unheardMs) lost()
-    else setTimeout(() => quietly(tick()), unheardTickMs).unref()
-  }
-  setTimeout(() => quietly(tick()), unheardTickMs).unref()
+  unheardClock({
+    unheardMs: settings.hold.unheardMs,
+    waiting: async () => {
+      const prompts = await call("GET", `/api/v1/sessions/${sid}/prompts`)
+      const listed = prompts.ok && (prompts.data?.active?.prompt_id === id || (prompts.data?.queued ?? []).some((q) => q?.prompt_id === id))
+      return listed && turning.get("main") !== false
+    },
+    over: () => holdNote !== note || note.delivered || life.signal.aborted,
+    lost,
+  })
 }
 
 // holdTurned reads a turn of the main agent's opening (opened) or ending, its

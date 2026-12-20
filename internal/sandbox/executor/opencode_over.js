@@ -17,15 +17,11 @@
 // since what is left running is to be stopped.
 
 import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
-import { boundedName, holdThrough } from "./hold_client.mjs"
+import { boundedName, holdThrough, unheardClock } from "./hold_client.mjs"
 
 // SEEN_IDS is opencode_count.js's window, for its reason: each instance's
 // subscription hears an event, and a copy heard late would undo a later one.
 const SEEN_IDS = 4096
-
-// UNHEARD_MS is how long a note given to the session may go undelivered before
-// it counts as not given: the engine then says it again, under the same id.
-const UNHEARD_MS = 60_000
 
 // PROMPT_MS bounds the call that gives one.
 const PROMPT_MS = 30_000
@@ -156,7 +152,10 @@ const stateFor = (file, main, hold, prompt) => {
           tell()
           return true
         }
-        setTimeout(undelivered, UNHEARD_MS)
+        // NOT GIVEN once it has gone the hold's unheardMs undelivered with the
+        // main agent at rest: while the agent works, OpenCode's inbox holds the
+        // note behind its turn, and the engine then says it again under its id.
+        unheardClock({ unheardMs: hold.unheardMs, waiting: () => working.has(main), over: () => note !== mine, lost: undelivered })
         try {
           await Promise.race([prompt({ sessionID: main, id, text }), new Promise((done) => setTimeout(done, PROMPT_MS))])
         } catch {
@@ -204,7 +203,7 @@ export default {
     const file = ctx?.options?.file
     const main = globalThis.process?.env?.CREWLET_RUN_SESSION ?? ""
     if (typeof file !== "string" || file === "" || main === "") return undefined
-    const { hold: url, helper, tries, notes, count, cap } = ctx.options
+    const { hold: url, helper, tries, notes, count, cap, unheardMs } = ctx.options
     // requests is what is left under the run's cap, undefined with none, off the
     // count opencode_count.js keeps; none left where that cannot be read.
     const requests = () => {
@@ -215,7 +214,7 @@ export default {
         return 0
       }
     }
-    const asks = typeof url === "string" && url !== "" ? { url, helper, tries, notes, requests } : undefined
+    const asks = typeof url === "string" && url !== "" ? { url, helper, tries, notes, requests, unheardMs } : undefined
     const state = stateFor(file, main, asks, (note) => ctx.session.prompt(note))
     // For the server's whole life, as opencode_count.js listens.
     const listen = async () => {

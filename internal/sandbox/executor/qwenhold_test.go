@@ -160,6 +160,37 @@ func TestAHeldQwenRunSaysTheEnginesNoteOnlyThroughTheGate(t *testing.T) {
 	})
 }
 
+// A QWEN NOTE QUEUED IS NOT LOST WHILE QWEN CODE HOLDS IT: a note sent is
+// Qwen Code's until it answers the session/prompt, which it runs at once, so
+// time its turn takes to say anything never counts toward its going unheard:
+// no report has the agent at rest with the note unheard, and it is heard once.
+//
+// Mutation: run the clock once the note is sent: it counts as lost before its
+// turn says anything, and a report has the agent at rest with it unheard.
+func TestAQwenNoteQwenCodeHoldsIsNotLost(t *testing.T) {
+	t.Parallel()
+	_, code, saw, _, heard := qwenHeldRun(t, map[string]any{"launched": []string{"c1"}, "slowMs": 1500,
+		"asks": []map[string]any{{"tasks": []any{qwenTask("agent", "c1", "running")}}}}, 300,
+		`{"do":"say","say":"HOLD-NOTE-1","said":1}`, `@1 {"do":"end","why":"the engine ended it"}`)
+	prompts, given, delivered := 0, false, false
+	for _, s := range saw {
+		if s["prompt"] == "HOLD-NOTE-1" {
+			prompts++
+		}
+	}
+	for _, h := range heard {
+		given = given || h["given"] == true
+		delivered = delivered || h["delivered"] == 1.0
+		report, _ := h["report"].(map[string]any)
+		if given && !delivered && report != nil && report["working"] != true && report["said"] == 0.0 {
+			t.Errorf("the hold client heard %v while the note was Qwen Code's: the agent at rest with it unheard", report)
+		}
+	}
+	if code != 0 || prompts != 1 || !delivered {
+		t.Errorf("exit %d: the note was sent %d times and the hold client heard %v, want it once, delivered", code, prompts, heard)
+	}
+}
+
 // A HELD QWEN RUN NAMES THE CRON FIRE ITS NOTE CROSSED: a cron turn that begins
 // as the note goes in has its prompt folded into the note's turn, and Qwen Code
 // drops the fires queued behind it. The run's report names the job folded, the

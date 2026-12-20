@@ -30,6 +30,32 @@ export const boundedName = (name) => {
   return cut.slice(0, Math.max(cut.search(/\s\S*$/), 0)).trimEnd()
 }
 
+// unheardClock calls lost once a note given to the session has gone unheardMs
+// undelivered while not waiting: waiting says whether it waits behind a turn
+// of the harness's own (queued behind it, or the agent at work), time that is
+// not counted, and may answer a promise; over says the note needs no more
+// watching (delivered, or replaced). A note queued behind a long turn is
+// waiting, not lost. It looks every twelfth of the bound: a note is given up
+// at most 5 s past a minute's bound, for twelve looks a minute, each one call
+// of a harness's prompt listing at most.
+export function unheardClock({ unheardMs, waiting, over, lost }) {
+  const step = unheardMs / 12
+  let unheard = 0
+  const count = (waits) => {
+    if (over()) return
+    if (!waits) unheard += step
+    if (unheard >= unheardMs) lost()
+    else setTimeout(look, step).unref?.()
+  }
+  const look = () => {
+    if (over()) return
+    const waits = waiting()
+    if (waits instanceof Promise) waits.then(count, () => count(false))
+    else count(waits)
+  }
+  setTimeout(look, step).unref?.()
+}
+
 // holdThrough runs the helper for as long as the run goes on, and returns what
 // to call when what is reported changes (changed) and when a note is in front
 // of the main agent (delivered, its number), which the helper keeps at once.

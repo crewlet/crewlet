@@ -55,7 +55,8 @@
 //                     startTurn, a notification turn asked for there; fold,
 //                     the prompt of a cron fire whose turn begins as the next
 //                     prompt after the brief comes in, once the minute the
-//                     brief's turn ended in is over
+//                     brief's turn ended in is over; slowMs, how long that
+//                     prompt's turn says nothing first (its model's answer)
 //
 // A held run's helper asks for the active-work heartbeat at initialize: the
 // stand-in then beats each change of what holds the session (a cron turn's
@@ -270,6 +271,7 @@ async function notify(turnId, about, text) {
 // first where one is due, then the notification turns refused before it.
 async function held(id, text) {
   log({ prompt: text })
+  if (background?.slowMs) await new Promise((resolve) => setTimeout(resolve, background.slowMs))
   if (background?.fold) {
     const next = Math.floor(briefEnded / 60_000) * 60_000 + 60_000
     while (Date.now() < next + 100) await new Promise((resolve) => setTimeout(resolve, 50))

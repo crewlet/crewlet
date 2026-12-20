@@ -25,6 +25,8 @@
   - `internal/sandbox/executor.TestAHeldQwenRunAsksTheEngineAndEndsOnItsWord`
   - `internal/sandbox/executor.TestAHeldQwenRunSaysTheEnginesNoteOnlyThroughTheGate`
   - `internal/sandbox/executor.TestAHeldQwenRunNamesTheCronFireItsNoteCrossed`
+  - `internal/sandbox/executor.TestAQwenNoteQwenCodeHoldsIsNotLost`
+  - `internal/sandbox/executor.TestAnOpenCodeNoteQueuedBehindALongTurnIsNotLost`
 - **Tag-status:** unreleased
 
 ## The decision

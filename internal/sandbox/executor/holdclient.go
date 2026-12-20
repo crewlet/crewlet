@@ -34,10 +34,10 @@ type holdSettings struct {
 }
 
 // holdUnheard is how long the engine's note may go unheard, neither in front of
-// the main agent nor waiting behind a turn its harness opened, before it counts
-// as not given and the engine says it again: a minute, as opencode_over.js's
-// UNHEARD_MS, where Kimi opened a queued note's turn 5 ms after the turn before
-// it ended (measured on 2.7.2).
+// the main agent nor waiting behind a turn its harness holds it for, before it
+// counts as not given and the engine says it again (hold_client.mjs's
+// unheardClock): a minute, where Kimi opened a queued note's turn 5 ms after
+// the turn before it ended (measured on 2.7.2).
 const holdUnheard = time.Minute
 
 // holdSettingsOf is route's [holdSettings] for a script asking through the note

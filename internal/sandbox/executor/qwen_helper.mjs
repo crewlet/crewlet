@@ -77,7 +77,7 @@ import { spawn } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { boundedName, holdThrough } from "./hold_client.mjs"
+import { boundedName, holdThrough, unheardClock } from "./hold_client.mjs"
 
 // framing is what Qwen Code puts before a drained message, in the request and
 // in its record (measured on 0.28.4).
@@ -588,7 +588,7 @@ class Host {
       return true
     }
     if (this.sending !== null) return this.sending.number === number
-    const mine = { number, written: false, delivered: false, lost: false, crossed: [] }
+    const mine = { number, written: false, taken: false, delivered: false, lost: false, crossed: [] }
     this.sending = mine
     this.holdTell()
     this.holdUnheard(mine)
@@ -607,9 +607,10 @@ class Host {
       this.holdTell()
       return
     }
-    mine.written = true
+    mine.written = mine.taken = true
     this.out({ type: "crewlet_qwen_said", number: mine.number, message: text })
     const m = await this.call("session/prompt", { sessionId: session, prompt: [{ type: "text", text }] }, true)
+    mine.taken = false
     const reason = m?.result?.stopReason
     if (typeof reason === "string") {
       this.lastTurn = reason
@@ -628,21 +629,20 @@ class Host {
   // holdUnheard gives mine up as not given, for the engine to say again, once
   // it has spent the hold's unheardMs neither in front of the agent nor waiting
   // at the gate: time behind a turn Qwen Code opened, or one it was refused, is
-  // waiting, not lost. It looks every twelfth of that bound.
+  // waiting, and so is time its session/prompt goes unanswered, which Qwen Code
+  // runs at once (taken): neither is lost (unheardClock).
   holdUnheard(mine) {
-    const unheardMs = this.config.hold.unheardMs
-    let unheard = 0
-    const tick = setInterval(() => {
-      if (this.sending !== mine || mine.delivered) return clearInterval(tick)
-      if (mine.written || this.quiet()) unheard += unheardMs / 12
-      if (unheard < unheardMs) return
-      clearInterval(tick)
-      mine.lost = true
-      this.sending = null
-      this.gate()
-      this.holdTell()
-    }, unheardMs / 12)
-    tick.unref()
+    unheardClock({
+      unheardMs: this.config.hold.unheardMs,
+      waiting: () => mine.taken || (!mine.written && !this.quiet()),
+      over: () => this.sending !== mine || mine.delivered,
+      lost: () => {
+        mine.lost = true
+        this.sending = null
+        this.gate()
+        this.holdTell()
+      },
+    })
   }
 
   // holdDelivered tells the hold client mine is in front of the agent.
