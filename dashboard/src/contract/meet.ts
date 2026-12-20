@@ -36,7 +36,7 @@ export const MEET_PARTICIPANT_STATES = ["called", "joined", "declined", "left"] 
 export const MEET_CLOSE_REASONS = {
   outcome: "Closed with an outcome.",
   budget: "Its messages ran out before an outcome.",
-  idle: "Nobody spoke for an hour.",
+  idle: "Nobody spoke in it for too long.",
   everyone_left: "Everyone left.",
 } as const satisfies Record<string, string>;
 
