@@ -36,6 +36,19 @@ func heldData() (uint64, error) {
 	return 0, errors.New("reading the rebuild's data: /proc/self/status holds no VmData")
 }
 
+// holdData holds this process to the data a store's rebuild asked to hold
+// ([dataLimit]), which the kernel must be seen to enforce ([dataLimitHeld]).
+func holdData(asked uint64) error {
+	limit, err := dataLimit(asked)
+	if err != nil {
+		return err
+	}
+	if err := syscall.Setrlimit(syscall.RLIMIT_DATA, &syscall.Rlimit{Cur: limit, Max: limit}); err != nil {
+		return fmt.Errorf("holding the rebuild's data to %d: %w", limit, err)
+	}
+	return dataLimitHeld(limit)
+}
+
 // dataLimit is the RLIMIT_DATA a store's rebuild asked to hold limit bytes in
 // all (executorkeep.StoreRebuildDataBytes) sets: limit itself, absolute, and
 // refused while the process already holds more than its base

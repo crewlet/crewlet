@@ -28,9 +28,10 @@ import (
 // code, where a bomb or a crash would end the engine. So the rebuild is this
 // very binary run again ([sandbox.SelfExe]), dispatched by this package's init
 // ([dispatchStoreRebuild]), with no environment but the driver's library cache,
-// in the store's own directory, its OOM priority a box's and its data, CPU
-// time and file size held to limits it sets before it opens anything
-// ([limitStoreRebuild]), and the take's time and [storeRebuildTimeout] to live.
+// in the store's own directory, its OOM priority a box's and its CPU time,
+// file size and, on Linux, data held to limits it sets before it opens
+// anything ([limitStoreRebuild]), and the take's time and [storeRebuildTimeout]
+// to live.
 // Its request and answer are JSON; a child ending without an answer refuses the
 // store. The engine checks the copy itself ([checkRebuilt]);
 // docs/concepts/code-sandbox.md has the whole account.
@@ -83,7 +84,7 @@ const storeRebuildCPUGraceSeconds = 1
 
 // storeRebuildLimits is what a store's rebuild is held to: the most its copy
 // and the copy's log may hold ([rebuild.room]), which bounds any file it
-// writes; the data it may hold in all ([dataLimit]); its CPU time; and its
+// writes; the data it may hold in all ([holdData]); its CPU time; and its
 // life, which the engine holds it to.
 type storeRebuildLimits struct {
 	room      int64
@@ -244,19 +245,15 @@ var raiseOOMScore = sandbox.RaiseOOMScoreAsBox
 // the box's file's doing and the engine's cgroup holds it; then no file it
 // writes past room, which its copy and the copy's log share; its CPU time,
 // a second past whose end the kernel kills it ([storeRebuildCPUGraceSeconds]);
-// and its data ([dataLimit]), which the kernel must be seen to enforce
-// ([dataLimitHeld]). The driver's library is loaded before the limits: it is
-// the engine's own, read from the engine's cache, and a cache to heal is
-// written past any store's room.
+// and its data where the system holds a process to it ([holdData]). The
+// driver's library is loaded before the limits: it is the engine's own, read
+// from the engine's cache, and a cache to heal is written past any store's
+// room.
 func limitStoreRebuild(req storeRebuildRequest) error {
 	if _, err := raiseOOMScore(); err != nil {
 		return fmt.Errorf("going before the engine when memory runs out: %w", err)
 	}
 	if err := store.PrepareForeign(); err != nil {
-		return err
-	}
-	data, err := dataLimit(req.DataBytes)
-	if err != nil {
 		return err
 	}
 	limits := []struct {
@@ -266,14 +263,13 @@ func limitStoreRebuild(req storeRebuildRequest) error {
 	}{
 		{"file size", syscall.RLIMIT_FSIZE, uint64(max(req.Room, 0)), uint64(max(req.Room, 0))},
 		{"CPU time", syscall.RLIMIT_CPU, req.CPUSeconds, req.CPUSeconds + storeRebuildCPUGraceSeconds},
-		{"data", syscall.RLIMIT_DATA, data, data},
 	}
 	for _, l := range limits {
 		if err := syscall.Setrlimit(l.resource, &syscall.Rlimit{Cur: l.cur, Max: l.max}); err != nil {
 			return fmt.Errorf("holding the rebuild's %s to %d: %w", l.name, l.max, err)
 		}
 	}
-	return dataLimitHeld(data)
+	return holdData(req.DataBytes)
 }
 
 // rebuildCopy rebuilds the store e holds, its log replayed, into its copy

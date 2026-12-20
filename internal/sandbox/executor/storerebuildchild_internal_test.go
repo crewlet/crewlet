@@ -121,7 +121,7 @@ func childRebuilt(t *testing.T, name string, l storeRebuildLimits) (largest int6
 
 // A BOMB IN A STORE'S SCHEMA ENDS THE CHILD, NEVER THE ENGINE: a CHECK taking
 // half a gigabyte ends the child on its own allocation's failure once it
-// passes the child's data ([dataLimit]), the store refused by its name and
+// passes the child's data ([holdData]), the store refused by its name and
 // size, and is kept where that data holds it; a CHECK taking CPU time row by
 // row is refused at the child's CPU time, and at its life where its CPU time
 // is longer; a copy past its room is refused, no file of it written past it.
