@@ -7200,9 +7200,9 @@ aside on the node's disk, reads it through the engine's own driver
 (`store.OpenForeign`, read-only) and writes its rows again into a fresh
 file, every value scrubbed at its own length, in a child process held to
 limits of its own, since the store's schema is the box's text, which the
-driver evaluates (`crewlet store-rebuild`); the engine then reads the
-file's bytes for anything the scrub takes out before it keeps it; a store it cannot
-rebuild so refuses the take, naming why (`docs/concepts/code-sandbox.md`,
+driver evaluates (the engine's binary run again); the engine then reads the
+file's bytes for anything the scrub takes out before it keeps it; a store it
+cannot rebuild so refuses the take, naming why (`docs/concepts/code-sandbox.md`,
 "Each launch's session, kept"). Both harnesses resume the rebuild as their
 own store (`internal/sandbox/executor/testdata/agy/1.5.30/store-rebuild/`
 and `…/grok/2.0.15/store-rebuild/`, each a `measured.txt`).
@@ -7213,8 +7213,12 @@ in a room every rebuild of the process shares, `rebuildRoomBytes`: a store
 at 256 MiB, what a take's scrub reads, unpacked, and its copy and the
 copy's log, each held to the store, 3/64 of it for the log's frame headers
 and 4 MiB, 800 MiB (`executorkeep.StoreRoomBytes`). Each rebuild reserves
-its own store and log and twice their copy's share, so small stores rebuild side by side
-and a large one waits, for the spool room's minute, taken after its spool
-room and never waited for by its holders. `takeRoomBytes` (96.23 MiB) and
+its own store and log and twice their copy's share, so small stores rebuild
+side by side and a large one waits, for the spool room's minute, taken after
+its spool room and never waited for by its holders. The room holds data too:
+each rebuild reserves the data its child is held to, and the process's
+rebuilds share one store's at the bound, 3 040 MiB, the line a node hosting
+boxes keeps of its memory (`internal/executorkeep`'s package doc, "A session
+store's rebuild: its data"). `takeRoomBytes` (96.23 MiB) and
 `spoolRoomBytes` (481.17 MiB) stay; each engine process's temporary
 directory needs the two rooms, 1281.17 MiB (`docs/guides/deployment.md`).
