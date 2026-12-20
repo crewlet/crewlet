@@ -1,8 +1,10 @@
 package coordtest
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -23,22 +25,22 @@ func WidestMeet(id uuid.UUID) coord.Meet {
 	at := time.Date(2026, 11, 24, 10, 0, 0, 123456789, time.UTC)
 	code, ident := escapedText(coord.MaxMeetCodeBytes), escapedText(coord.MaxMeetIDBytes)
 	ref := coord.MeetRef{Kind: code, ID: escapedText(coord.MaxMeetRefBytes)}
-	m := coord.Meet{ID: id, Work: ref, Conversation: escapedText(coord.MaxConversationIDBytes),
-		WorkItem: widestJSON(coord.MaxMeetWorkItemBytes), Basis: code,
+	m := coord.Meet{ID: id, Work: ref, Summary: escapedText(coord.MaxMeetSummaryBytes),
+		Conversation: escapedText(coord.MaxConversationIDBytes),
+		WorkItem:     widestJSON(coord.MaxMeetWorkItemBytes), Basis: code,
 		WorkingFor: widestJSON(coord.MaxMeetWorkingForBytes),
-		Caller:     coord.MeetCaller{Seat: escapedText(iam.MaxLogin), Turn: ident, Launch: ident},
-		Depth:      -1 << 62, Seq: -1 << 62, Used: -1 << 62, Budget: -1 << 62,
-		CloseReason: coord.MeetCloseReason(code), ClosedBy: escapedText(iam.MaxLogin), OutcomePosted: ref,
+		Caller:     coord.MeetCaller{Seat: escapedText(iam.MaxLogin), TurnID: ident, LaunchID: ident},
+		Depth:      math.MinInt64, Seq: math.MinInt64, Used: math.MinInt64, Budget: math.MinInt64,
+		CloseReason: code, ClosedBy: escapedText(iam.MaxLogin), OutcomePosted: &ref,
 		OpenedAt: at, LastAt: at, ClosedAt: at}
 	for i := range coord.MaxMeetParticipants {
 		seat := widestSeat(i)
 		m.Participants = append(m.Participants, coord.MeetParticipant{Seat: seat, Needed: true,
-			State: coord.MeetState(code), How: coord.MeetHow(code), Launch: ident, Turn: ident,
-			ClaimedBy: coord.MeetClaim{Node: strings.Repeat("n", coord.MaxNodeIDBytes), Epoch: -1 << 62},
-			Reason:    coord.MeetReason(code), Since: -1 << 62, Spoke: -1 << 62, Asked: -1 << 62,
-			Waiting: coord.MeetWaiting{Job: ident, Until: at}, At: at})
-		m.Confirmations = append(m.Confirmations, coord.MeetConfirmation{Seat: seat,
-			Verdict: coord.MeetVerdict(code), At: at})
+			State: code, How: code, LaunchID: ident, TurnID: ident,
+			ClaimedBy: &coord.MeetClaim{Node: strings.Repeat("n", coord.MaxNodeIDBytes), Epoch: math.MinInt64},
+			Reason:    code, Since: math.MinInt64, Spoke: math.MinInt64, Asked: math.MinInt64,
+			Waiting: &coord.MeetWaiting{Job: ident, Until: at}, At: at})
+		m.Confirmations = append(m.Confirmations, coord.MeetConfirmation{Seat: seat, Verdict: code, At: at})
 	}
 	return m
 }
@@ -56,17 +58,16 @@ func widestJSON(n int) json.RawMessage {
 
 // meetAt is a meet with a caller and two colleagues, opened at at.
 func meetAt(id uuid.UUID, at time.Time) coord.Meet {
-	return coord.Meet{ID: id, Conversation: "meet:" + id.String(), Basis: coord.MeetBasisCalledBy,
+	return coord.Meet{ID: id, Summary: "settle the release date", Conversation: "meet:" + id.String(),
+		Basis:      "called_by",
 		WorkItem:   json.RawMessage(`{"backend":"worklet","id":"t-1","key":"ENG-1","project":"ENG"}`),
 		WorkingFor: json.RawMessage(`{"kind":"seat","seat":"ceo"}`),
 		Work:       coord.MeetRef{Kind: "work_item", ID: "t-1"},
-		Caller:     coord.MeetCaller{Seat: "lead", Turn: "turn-1", Launch: "launch-1"}, Depth: 1, Budget: 16,
+		Caller:     coord.MeetCaller{Seat: "lead", TurnID: "turn-1", LaunchID: "launch-1"}, Depth: 1, Budget: 16,
 		Participants: []coord.MeetParticipant{
-			{Seat: "lead", Needed: true, State: coord.MeetJoined, How: coord.MeetByRun, Launch: "launch-1",
-				Turn: "turn-1", At: at},
-			{Seat: "eng", Needed: true, State: coord.MeetCalled, At: at,
-				ClaimedBy: coord.MeetClaim{Node: "node-b", Epoch: 7}},
-			{Seat: "qa", State: coord.MeetDeclined, Reason: coord.MeetAtCapacity, At: at},
+			{Seat: "lead", Needed: true, State: "joined", How: "run", LaunchID: "launch-1", TurnID: "turn-1", At: at},
+			{Seat: "eng", Needed: true, State: "called", At: at, ClaimedBy: &coord.MeetClaim{Node: "node-b", Epoch: 7}},
+			{Seat: "qa", State: "declined", Reason: "at_capacity", At: at},
 		},
 		OpenedAt: at, LastAt: at}
 }
@@ -90,7 +91,7 @@ func (h *fleetHarness) meet(id uuid.UUID) (coord.Meet, bool) {
 func (h *fleetHarness) closeMeet(id uuid.UUID, at time.Time) {
 	h.t.Helper()
 	if _, found, err := h.f.UpdateMeet(h.ctx, id, func(m coord.Meet) (coord.Meet, error) {
-		m.ClosedAt, m.LastAt, m.CloseReason = at, at, coord.MeetClosedIdle
+		m.ClosedAt, m.LastAt, m.CloseReason = at, at, "idle"
 		return m, nil
 	}); err != nil || !found {
 		h.t.Fatalf("closing meet %s = %v, %v", id, found, err)
@@ -128,7 +129,8 @@ var meetCases = []fleetCase{{
 			h.t.Fatalf("a peer's Meet = %v, %v, want the meet a node created", found, err)
 		}
 		if !got.Open() || !got.OpenedAt.Equal(at) || got.Budget != 16 || got.Depth != 1 ||
-			got.Caller != want.Caller || got.Work != want.Work || got.Conversation != want.Conversation {
+			got.Caller != want.Caller || got.Work != want.Work || got.Conversation != want.Conversation ||
+			got.Summary != want.Summary {
 			h.t.Errorf("a peer read %+v, want %+v", got, want)
 		}
 		var item, by map[string]string
@@ -136,9 +138,12 @@ var meetCases = []fleetCase{{
 			json.Unmarshal(got.WorkingFor, &by) != nil || by["seat"] != "ceo" {
 			h.t.Errorf("the work item and requester read %s and %s, want them whole", got.WorkItem, got.WorkingFor)
 		}
-		eng, ok := got.Participant("eng")
-		if len(got.Participants) != 3 || !ok || eng.ClaimedBy != (coord.MeetClaim{Node: "node-b", Epoch: 7}) ||
-			eng.State != coord.MeetCalled || !eng.At.Equal(at) {
+		if len(got.Participants) != 3 {
+			h.t.Fatalf("participants read %+v, want the three written", got.Participants)
+		}
+		eng := got.Participants[1]
+		if eng.Seat != "eng" || eng.ClaimedBy == nil || *eng.ClaimedBy != (coord.MeetClaim{Node: "node-b", Epoch: 7}) ||
+			eng.State != "called" || !eng.At.Equal(at) {
 			h.t.Errorf("participants read %+v, want the three written", got.Participants)
 		}
 	},
@@ -276,7 +281,7 @@ var meetCases = []fleetCase{{
 			h.t.Errorf("all meets = %v, want %v", got, want)
 		}
 		for _, m := range all {
-			if m.ID == c && (m.Open() || m.CloseReason != coord.MeetClosedIdle) {
+			if m.ID == c && (m.Open() || m.CloseReason != "idle") {
 				h.t.Errorf("the closed meet is listed as %+v, want it closed with its reason", m)
 			}
 		}
@@ -313,9 +318,11 @@ var meetCases = []fleetCase{{
 		m := meetAt(uuid.New(), h.now())
 		h.createMeet(m)
 		got, _ := h.meet(m.ID)
-		got.Participants[0].State = coord.MeetLeft
+		got.Participants[0].State = "left"
+		got.Participants[1].ClaimedBy.Epoch = 99
 		got.WorkItem[0] = '['
-		if again, _ := h.meet(m.ID); again.Participants[0].State != coord.MeetJoined || again.WorkItem[0] != '{' {
+		if again, _ := h.meet(m.ID); again.Participants[0].State != "joined" || again.WorkItem[0] != '{' ||
+			again.Participants[1].ClaimedBy.Epoch != 7 {
 			h.t.Errorf("the store took a caller's change: %+v", again)
 		}
 		var handed coord.Meet
@@ -325,9 +332,74 @@ var meetCases = []fleetCase{{
 		}); err != nil {
 			h.t.Fatalf("UpdateMeet: %v", err)
 		}
-		handed.Participants[0].State = coord.MeetLeft
-		if again, _ := h.meet(m.ID); again.Participants[0].State != coord.MeetJoined {
+		handed.Participants[0].State = "left"
+		if again, _ := h.meet(m.ID); again.Participants[0].State != "joined" {
 			h.t.Error("the store took a change to the copy apply was handed, after its write")
+		}
+	},
+}, {
+	// A seat's wait call returns on the meet's next message, so a watch must
+	// hand it the state the meet is in and then every write's newest state.
+	name: "a meet's watch hears its state, then the newest of each write after",
+	fn: func(h *fleetHarness) {
+		m := meetAt(uuid.New(), h.now())
+		h.createMeet(m)
+		ctx, cancel := context.WithCancel(h.ctx)
+		defer cancel()
+		updates, err := h.f.WatchMeet(ctx, m.ID)
+		if err != nil {
+			h.t.Fatalf("WatchMeet: %v", err)
+		}
+		if first := next(h, updates, "meet"); !first.Found || first.Meet.ID != m.ID || first.Meet.Seq != 0 ||
+			first.Meet.Summary != m.Summary {
+			h.t.Fatalf("the watch's first state = %+v, want the meet as created", first)
+		}
+		const writes = 3
+		for range writes {
+			if _, _, err := h.nodes(2)[1].UpdateMeet(h.ctx, m.ID, func(m coord.Meet) (coord.Meet, error) {
+				m.Seq++
+				return m, nil
+			}); err != nil {
+				h.t.Fatalf("UpdateMeet: %v", err)
+			}
+		}
+		for seq := 0; seq < writes; {
+			u := next(h, updates, "meet")
+			if !u.Found || u.Meet.Seq <= seq {
+				h.t.Fatalf("after seq %d the watch delivered %+v, want a later state of the meet", seq, u)
+			}
+			seq = u.Meet.Seq
+		}
+	},
+}, {
+	// A watch of a meet nobody created says so, and then hears its create:
+	// "none yet" is a state, never an error or a silence.
+	name: "a meet's watch says it has none, then hears its create, its close and its purge",
+	fn: func(h *fleetHarness) {
+		at := h.now()
+		m := meetAt(uuid.New(), at)
+		ctx, cancel := context.WithCancel(h.ctx)
+		defer cancel()
+		updates, err := h.f.WatchMeet(ctx, m.ID)
+		if err != nil {
+			h.t.Fatalf("WatchMeet: %v", err)
+		}
+		if first := next(h, updates, "meet"); first.Found {
+			h.t.Fatalf("the watch of a meet nobody created began with %+v, want none", first)
+		}
+		h.createMeet(m)
+		if u := next(h, updates, "meet"); !u.Found || u.Meet.ID != m.ID {
+			h.t.Fatalf("after the create the watch delivered %+v, want the meet", u)
+		}
+		h.closeMeet(m.ID, at)
+		if u := next(h, updates, "meet"); !u.Found || u.Meet.Open() {
+			h.t.Fatalf("after the close the watch delivered %+v, want the meet closed", u)
+		}
+		if n, err := h.f.PurgeMeets(h.ctx, at.Add(time.Minute)); err != nil || n != 1 {
+			h.t.Fatalf("PurgeMeets = %d, %v", n, err)
+		}
+		if u := next(h, updates, "meet"); u.Found {
+			h.t.Errorf("after the purge the watch delivered %+v, want none", u)
 		}
 	},
 }}
@@ -357,13 +429,14 @@ var meetRecordCases = []fleetCase{{
 			"a seat":           func(m *coord.Meet) { m.Participants[0].Seat += "<" },
 			"a seat more":      func(m *coord.Meet) { m.Participants = append(m.Participants, coord.MeetParticipant{Seat: "x"}) },
 			"a reason":         func(m *coord.Meet) { m.Participants[1].Reason += "<" },
-			"a turn":           func(m *coord.Meet) { m.Participants[2].Turn += "<" },
+			"a turn":           func(m *coord.Meet) { m.Participants[2].TurnID += "<" },
 			"a node":           func(m *coord.Meet) { m.Participants[2].ClaimedBy.Node += "n" },
 			"a waiting job":    func(m *coord.Meet) { m.Participants[4].Waiting.Job += "<" },
 			"a verdict":        func(m *coord.Meet) { m.Confirmations[0].Verdict += "<" },
 			"the caller":       func(m *coord.Meet) { m.Caller.Seat += "<" },
 			"the work":         func(m *coord.Meet) { m.Work.ID += "<" },
 			"the outcome":      func(m *coord.Meet) { m.OutcomePosted.Kind += "<" },
+			"the summary":      func(m *coord.Meet) { m.Summary += "<" },
 			"the item":         func(m *coord.Meet) { m.WorkItem = widestJSON(coord.MaxMeetWorkItemBytes + 6) },
 			"the requester":    func(m *coord.Meet) { m.WorkingFor = widestJSON(coord.MaxMeetWorkingForBytes + 6) },
 			"the conversation": func(m *coord.Meet) { m.Conversation += "<" },

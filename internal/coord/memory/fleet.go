@@ -41,20 +41,23 @@ type Fleet struct {
 
 	mu sync.Mutex
 
-	windows   map[windowKey]int
-	claims    map[string]claimEntry[coord.InClaims]
-	spends    map[string]claimEntry[coord.InSpends]
-	worked    map[string]workedEntry
-	applies   map[string]coord.NodeApply
-	budgets   map[string]coord.Tally
-	channels  map[string]coord.Channel
-	meets     map[uuid.UUID][]byte
-	follows   map[string]followEntry
-	chatReads map[string]coord.ChatReadState
-	fires     map[string]map[string]time.Time
-	custody   map[string]string
-	rebases   map[string]rebaseEntry
-	runs      map[string]coord.Record
+	windows  map[windowKey]int
+	claims   map[string]claimEntry[coord.InClaims]
+	spends   map[string]claimEntry[coord.InSpends]
+	worked   map[string]workedEntry
+	applies  map[string]coord.NodeApply
+	budgets  map[string]coord.Tally
+	channels map[string]coord.Channel
+	meets    map[uuid.UUID][]byte
+	// meetWatchers are the open watches of one meet each, told of every
+	// write of it under the lock that made it ([Fleet.WatchMeet]).
+	meetWatchers map[uuid.UUID]map[*watcher[coord.MeetUpdate]]struct{}
+	follows      map[string]followEntry
+	chatReads    map[string]coord.ChatReadState
+	fires        map[string]map[string]time.Time
+	custody      map[string]string
+	rebases      map[string]rebaseEntry
+	runs         map[string]coord.Record
 	// runStandings is each record's standing as its last write stated it,
 	// by turn id; a record whose last write stated none has no entry.
 	runStandings map[string]coord.RunStanding
@@ -1029,6 +1032,7 @@ func (f *Fleet) CreateMeet(_ context.Context, m coord.Meet) (bool, error) {
 		return false, nil
 	}
 	f.meets[m.ID] = raw
+	f.toldOfMeet(m.ID, raw)
 	return true, nil
 }
 
@@ -1072,6 +1076,7 @@ func (f *Fleet) UpdateMeet(_ context.Context, id uuid.UUID,
 		return coord.Meet{}, false, err
 	}
 	f.meets[id] = raw
+	f.toldOfMeet(id, raw)
 	written, err := readMeet(id, raw)
 	if err != nil {
 		return coord.Meet{}, false, err
@@ -1119,10 +1124,58 @@ func (f *Fleet) PurgeMeets(_ context.Context, cutoff time.Time) (int64, error) {
 		}
 		if !m.Open() && m.ClosedAt.Before(cutoff) {
 			delete(f.meets, id)
+			f.toldOfMeet(id, nil)
 			n++
 		}
 	}
 	return n, nil
+}
+
+// WatchMeet streams one meet, its state when the watch began included, then
+// each write of it and its purge, queued under the lock that made each.
+func (f *Fleet) WatchMeet(ctx context.Context, id uuid.UUID) (<-chan coord.MeetUpdate, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	first := coord.MeetUpdate{}
+	if raw, ok := f.meets[id]; ok {
+		m, err := readMeet(id, raw)
+		if err != nil {
+			return nil, err
+		}
+		first = coord.MeetUpdate{Meet: m, Found: true}
+	}
+	w := newWatcher(first)
+	if f.meetWatchers == nil {
+		f.meetWatchers = map[uuid.UUID]map[*watcher[coord.MeetUpdate]]struct{}{}
+	}
+	if f.meetWatchers[id] == nil {
+		f.meetWatchers[id] = map[*watcher[coord.MeetUpdate]]struct{}{}
+	}
+	f.meetWatchers[id][w] = struct{}{}
+	return w.serve(ctx, func() {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		delete(f.meetWatchers[id], w)
+		if len(f.meetWatchers[id]) == 0 {
+			delete(f.meetWatchers, id)
+		}
+	}), nil
+}
+
+// toldOfMeet queues the meet's new state, raw as stored or nil for none, on
+// every open watch of it. The caller holds the lock.
+func (f *Fleet) toldOfMeet(id uuid.UUID, raw []byte) {
+	u := coord.MeetUpdate{}
+	if raw != nil {
+		m, err := readMeet(id, raw)
+		if err != nil {
+			return
+		}
+		u = coord.MeetUpdate{Meet: m, Found: true}
+	}
+	for w := range f.meetWatchers[id] {
+		w.push(u)
+	}
 }
 
 // normalizeChannel puts every stamp in UTC.

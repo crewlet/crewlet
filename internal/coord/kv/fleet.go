@@ -2407,6 +2407,70 @@ func (f *FleetStore) PurgeMeets(ctx context.Context, cutoff time.Time) (int64, e
 	return n, nil
 }
 
+// WatchMeet streams one meet's key, as [FleetStore.watchRunKey] streams a
+// run's: the certified first state, then each revision after the one last
+// delivered, a delete or purge marker as no meet. A revision this build cannot
+// decode is passed over: the watcher keeps what it last knew.
+func (f *FleetStore) WatchMeet(ctx context.Context, id uuid.UUID) (<-chan coord.MeetUpdate, error) {
+	key := encodeKey(id.String())
+	current, w, err := watchUnder(ctx, f.js, f.meets, key, "the meet "+id.String())
+	if err != nil {
+		return nil, err
+	}
+	state := func(kve jetstream.KeyValueEntry) (coord.MeetUpdate, bool) {
+		if kve.Operation() != jetstream.KeyValuePut {
+			return coord.MeetUpdate{}, true
+		}
+		m, err := decodeMeet(id, kve.Value())
+		return coord.MeetUpdate{Meet: m, Found: true}, err == nil
+	}
+	// held is the revision last delivered or passed over, a marker's included.
+	var held uint64
+	first, firstRead := coord.MeetUpdate{}, true
+	if kve, ok := current[key]; ok {
+		held = kve.Revision()
+		first, firstRead = state(kve)
+	}
+	if !firstRead {
+		_ = w.Stop()
+		return nil, unavailable("read the meet "+id.String(), errors.New("its record does not decode"))
+	}
+	out := make(chan coord.MeetUpdate)
+	go func() {
+		defer close(out)
+		defer func() { _ = w.Stop() }()
+		send := func(u coord.MeetUpdate) bool {
+			select {
+			case out <- u:
+				return true
+			case <-ctx.Done():
+				return false
+			}
+		}
+		if !send(first) {
+			return
+		}
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case kve, ok := <-w.Updates():
+				if !ok {
+					return
+				}
+				if kve == nil || kve.Key() != key || kve.Revision() <= held {
+					continue
+				}
+				held = kve.Revision()
+				if u, read := state(kve); read && !send(u) {
+					return
+				}
+			}
+		}
+	}()
+	return out, nil
+}
+
 // ---- the scheduled-fire claims ----------------------------------------- //
 
 // ClaimFire records one runner's claim on a minute, reporting whether this
