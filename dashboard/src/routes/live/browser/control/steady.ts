@@ -13,11 +13,12 @@
  * holds it as far, before the frame is painted ([useSteady]), while the picture
  * is on the screen: a person reading the page elsewhere is not moved along. A
  * move is measured from where the picture was kept, never from the last frame,
- * so one too slow to show in any frame adds up all the same. The web browser's
- * own scroll anchoring is off there meanwhile: it keeps in place the first
- * thing in view, which the live output above the panel can be, and what grows
- * under it moves the rest; it would also scroll for what this undoes, a second
- * time.
+ * so one too slow to show in any frame adds up all the same. A scroll under way
+ * is let finish, a move made meanwhile going with it: one made against a smooth
+ * scroll would cut it short or lose to it. The web browser's own scroll
+ * anchoring is off there meanwhile: it keeps in place the first thing in view,
+ * which the live output above the panel can be, and what grows under it moves
+ * the rest; it would also scroll for what this undoes, a second time.
  *
  * # Where it cannot be kept
  *
@@ -124,21 +125,22 @@ export function useSteady(frame: RefObject<HTMLElement | null>, held: boolean): 
         last.current = now;
         return;
       }
-      // How far the person scrolled it since the last frame: no anchoring
-      // does, and this has not yet.
-      const theirs = now.scrolled - before.scrolled;
-      // WHERE THE PERSON'S OWN SCROLL PUTS IT, it moved nowhere they did not see it go.
-      const { x, width, height } = before.shown;
-      const kept = new DOMRect(x, before.shown.y - theirs, width, height);
+      // A SCROLL UNDER WAY, the person's, which no anchoring makes and this
+      // has not yet, moves it where they see it go, with what moved it
+      // meanwhile: one made against it would cut it short or lose to it.
+      if (now.scrolled !== before.scrolled) {
+        last.current = now;
+        return;
+      }
       // MOVED ON THE SCREEN BY WHAT NO SCROLL DID: undone by scrolling as far,
       // where the person can see it.
-      const off = now.shown.top - kept.top;
+      const off = now.shown.top - before.shown.top;
       if (Math.abs(off) >= MOVED_PX && inView(now.shown)) {
         scroller.scrollBy({ top: off, behavior: "instant" });
         now = placeOf(el, scroller);
       }
-      if (same(now.shown, kept)) {
-        now = { ...now, shown: kept };
+      if (same(now.shown, before.shown)) {
+        now = { ...now, shown: before.shown };
       } else {
         moved.current = performance.now();
         callOff?.();

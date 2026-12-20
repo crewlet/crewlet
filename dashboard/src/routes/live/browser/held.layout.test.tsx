@@ -38,6 +38,7 @@ declare module "vitest/browser" {
     realKey: (action: "down" | "up" | "press", key: string) => Promise<void>;
     realCompose: (steps: string[], commit: string) => Promise<void>;
     realSwipe: (x: number, y: number, dx: number, dy: number) => Promise<void>;
+    realWheel: (x: number, y: number, dy: number) => Promise<void>;
   }
 }
 
@@ -248,59 +249,6 @@ const frames = async (count: number) => {
   for (let i = 0; i < count; i++) await new Promise((done) => requestAnimationFrame(done));
 };
 
-// WHAT IS DRAWN ABOVE A HELD PANEL MOVES ITS PICTURE NOWHERE ON THE SCREEN, in
-// each place: a run's live output growing as the agent works on would move
-// the picture under the pointer, and a press aimed at one point of the page
-// land on another. What scrolls it scrolls as far instead, before the move is
-// painted, so a press made at once lands where it was aimed; growing or
-// shrinking, so long as what scrolls it can go that far. The person's own
-// scroll stays where they put it, and with the picture out of view what they
-// read is not moved.
-//
-// Mutations: keep nothing in place; undo the person's own scroll as well;
-// keep a picture out of view in place.
-test("what is drawn above a held panel moves its picture nowhere on the screen", async () => {
-  await page.viewport(1440, 900);
-  for (const place of BROWSER_PLACES) {
-    const { picture } = await held(place, 1440, { above: 1000 });
-    const above = drawnAbove();
-    const scroller = above.parentElement!;
-    const top = () => picture.getBoundingClientRect().top;
-    const before = top();
-    above.style.height = "1120px";
-    expect(top() - before, `${place.name}: the growth moves it`).toBeCloseTo(120, 0);
-    await eventually(() => expect(Math.abs(top() - before), place.name).toBeLessThan(1));
-    const at = clientPointOf(picture, 150, 600);
-    await commands.realClick(at.x, at.y);
-    const down = await eventually(() => {
-      const found = sent().find((e) => e.kind === "mouse" && e.action === "down");
-      expect(found, place.name).toBeDefined();
-      return found as Extract<BrowserInputEvent, { kind: "mouse" }>;
-    });
-    expect(Math.abs(down.x - 150), `${place.name}: x`).toBeLessThanOrEqual(at.step);
-    expect(Math.abs(down.y - 600), `${place.name}: y`).toBeLessThanOrEqual(at.step);
-
-    above.style.height = "1000px";
-    await eventually(() => expect(Math.abs(top() - before), place.name).toBeLessThan(1));
-    scroller.scrollBy({ top: 40, behavior: "instant" });
-    await frames(3);
-    expect(top() - before, `${place.name}: the person's scroll`).toBeCloseTo(-40, 0);
-
-    scroller.scrollTo({ top: 0, behavior: "instant" });
-    await frames(3);
-    expect(top(), `${place.name}: out of view`).toBeGreaterThan(innerHeight);
-    above.style.height = "1100px";
-    await frames(3);
-    expect(scroller.scrollTop, `${place.name}: what they read`).toBe(0);
-
-    unmountPlaces();
-    await eventually(() => expect(engine.of("release")).toHaveLength(engine.of("take").length));
-    bodies = [];
-    batches = [];
-    engine.forget();
-  }
-});
-
 /**
  * A place's panel held on a laptop's screen, under what the page column draws
  * above it, with more of the column below it, each that tall: so what scrolls
@@ -325,6 +273,73 @@ async function heldAmid(place: BrowserPlace, { above = 1000, below = 1000 } = {}
   };
 }
 
+/** Lets go of the place's hold and takes it down, for the next place. */
+async function letGo() {
+  unmountPlaces();
+  await eventually(() => expect(engine.of("release")).toHaveLength(engine.of("take").length));
+  bodies = [];
+  batches = [];
+  engine.forget();
+}
+
+/** A point of the page the picture shows in view: the middle of what of it the screen shows. */
+function inViewPoint(picture: HTMLImageElement) {
+  const origin = clientPointOf(picture, 0, 0);
+  const top = Math.max(origin.y, 0);
+  const bottom = Math.min(origin.y + TALL.height / origin.step, innerHeight);
+  return { x: TALL.width / 2, y: Math.round(((top + bottom) / 2 - origin.y) * origin.step) };
+}
+
+/** Presses the page at its point (x, y), and the press the page was sent. */
+async function pressed(picture: HTMLImageElement, x: number, y: number) {
+  const at = clientPointOf(picture, x, y);
+  await commands.realClick(at.x, at.y);
+  const down = await eventually(() => {
+    const found = sent().find((e) => e.kind === "mouse" && e.action === "down");
+    expect(found).toBeDefined();
+    return found as Extract<BrowserInputEvent, { kind: "mouse" }>;
+  });
+  return { down, step: at.step };
+}
+
+// WHAT IS DRAWN ABOVE A HELD PANEL MOVES ITS PICTURE NOWHERE ON THE SCREEN, in
+// each place: a run's live output growing as the agent works on would move
+// the picture under the pointer, and a press aimed at one point of the page
+// land on another. What scrolls it scrolls as far instead, before the move is
+// painted, so a press made at once lands where it was aimed; growing or
+// shrinking, so long as what scrolls it can go that far. The person's own
+// scroll stays where they put it, and with the picture out of view what they
+// read is not moved.
+//
+// Mutations: keep nothing in place; undo the person's own scroll as well;
+// keep a picture out of view in place.
+test("what is drawn above a held panel moves its picture nowhere on the screen", async () => {
+  for (const place of BROWSER_PLACES) {
+    const { picture, above, scroller, top } = await heldAmid(place);
+    const before = top();
+    above.style.height = "1120px";
+    expect(top() - before, `${place.name}: the growth moves it`).toBeCloseTo(120, 0);
+    await eventually(() => expect(Math.abs(top() - before), place.name).toBeLessThan(1));
+    const { down, step } = await pressed(picture, 150, 600);
+    expect(Math.abs(down.x - 150), `${place.name}: x`).toBeLessThanOrEqual(step);
+    expect(Math.abs(down.y - 600), `${place.name}: y`).toBeLessThanOrEqual(step);
+
+    above.style.height = "1000px";
+    await eventually(() => expect(Math.abs(top() - before), place.name).toBeLessThan(1));
+    scroller.scrollBy({ top: 40, behavior: "instant" });
+    await frames(3);
+    expect(top() - before, `${place.name}: the person's scroll`).toBeCloseTo(-40, 0);
+
+    scroller.scrollTo({ top: 0, behavior: "instant" });
+    await frames(3);
+    expect(top(), `${place.name}: out of view`).toBeGreaterThan(innerHeight);
+    above.style.height = "1100px";
+    await frames(3);
+    expect(scroller.scrollTop, `${place.name}: what they read`).toBe(0);
+    await letGo();
+  }
+});
+
 // A MOVE TOO SLOW TO SHOW IN ANY ONE FRAME IS UNDONE ALL THE SAME: each is
 // measured from where the picture was kept, never from the frame before, so
 // half a pixel a frame cannot carry it off a pixel at a time.
@@ -338,6 +353,54 @@ test("a held picture stays put as what is above it grows by half a pixel a frame
     await frames(1);
   }
   expect(Math.abs(top() - before)).toBeLessThan(1);
+});
+
+// AT THE END OF WHAT SCROLLS IT, the web browser puts the scroll at the new end
+// as what it holds shrinks there: shrinking above the picture, that kept it
+// where it was, and nothing scrolls it again, so a press made at once lands
+// where it was aimed; shrinking below, that moved it, and nothing can scroll
+// it back.
+//
+// Mutation: scroll the picture back where the web browser's own scroll put it
+// already.
+test("at the end of what scrolls it, a held picture moves only where what shrinks there moves it", async () => {
+  for (const place of BROWSER_PLACES) {
+    const { picture, above, below, scroller, top } = await heldAmid(place, { below: 120 });
+    const { band } = clientPointOf(picture, 0, 0);
+    await commands.realWheel(band.x, band.y, 5000);
+    const end = () => scroller.scrollHeight - scroller.clientHeight;
+    await eventually(() =>
+      expect(scroller.scrollTop, place.name).toBeGreaterThanOrEqual(end() - 1),
+    );
+    await frames(3);
+    const before = top();
+    above.style.height = "880px";
+    expect(top() - before, `${place.name}: kept at the end`).toBeCloseTo(0, 0);
+    await frames(3);
+    expect(Math.abs(top() - before), `${place.name}: scrolled again`).toBeLessThan(1);
+    const aim = inViewPoint(picture);
+    const { down, step } = await pressed(picture, aim.x, aim.y);
+    expect(Math.abs(down.y - aim.y), `${place.name}: y`).toBeLessThanOrEqual(step);
+    below.style.height = "0px";
+    await frames(3);
+    expect(top() - before, `${place.name}: what shrinks below moves it`).toBeCloseTo(120, 0);
+    await letGo();
+  }
+});
+
+// A SCROLL UNDER WAY GOES ITS WHOLE WAY, what is drawn above growing meanwhile
+// going with it: a scroll made against it would cut it short.
+//
+// Mutation: undo a move in a frame that scrolled.
+test("a scroll under way goes its whole way as what is above a held picture grows", async () => {
+  const { above, scroller } = await heldAmid(BROWSER_PLACES[0]!, { below: 2000 });
+  const start = scroller.scrollTop;
+  const ended = new Promise((done) => scroller.addEventListener("scrollend", done, { once: true }));
+  scroller.scrollBy({ top: 300, behavior: "smooth" });
+  await frames(2);
+  above.style.height = "1120px";
+  await ended;
+  expect(scroller.scrollTop - start).toBeCloseTo(300, 0);
 });
 
 /** Records each of the frame's chords that ran: Escape's close among them, as a peek binds it. */

@@ -95,4 +95,11 @@ const realSwipe: BrowserCommand<[x: number, y: number, dx: number, dy: number]> 
   }
 };
 
-export const realInputCommands = { realClick, realKey, realCompose, realSwipe };
+/** Turns the wheel by dy, as a mouse's or a touchpad's, at the test page's client point (x, y). */
+const realWheel: BrowserCommand<[x: number, y: number, dy: number]> = async (ctx, x, y, dy) => {
+  const at = await frameOrigin(ctx);
+  await ctx.page.mouse.move(at.x + x * at.scale, at.y + y * at.scale);
+  await ctx.page.mouse.wheel(0, dy);
+};
+
+export const realInputCommands = { realClick, realKey, realCompose, realSwipe, realWheel };
