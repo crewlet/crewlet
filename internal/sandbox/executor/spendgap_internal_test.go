@@ -459,8 +459,8 @@ func TestASkippedUsageLineMarksItsRun(t *testing.T) {
 // event at all is unknown; a stream that ended with no result, a run killed
 // inside a checkpoint or a response agy writes only once done, is cut, or
 // unknown where nothing was stated; a skipped checkpoint whose tail shows its
-// usage is charged and counted; a run interrupted while it worked is cut; and
-// a whole run marks nothing.
+// usage is charged, never counted as a step; a run interrupted while it worked
+// is cut; and a whole run marks nothing.
 //
 // Mutation: drop a case of agyEvents.spendGap, or stop charging a skipped
 // checkpoint, and a row here goes red.
@@ -496,8 +496,8 @@ func TestEveryAntigravitySpendGapIsMarked(t *testing.T) {
 		Head: []byte(`{"event":"step_update","step_update":{"step_type":"checkpoint"`),
 		Tail: []byte(`"usage":{"input_tokens":30,"output_tokens":4}}}`)})
 	decodeAll(d, []byte(result))
-	if got, why := d.spendGap(); got != "" || d.Requests() != 2 || d.spent.InputTokens != 40 {
-		t.Errorf("a skipped checkpoint showing its usage marks %q (%q), counts %d requests and charges %d "+
-			"input, want none, 2 and 40", got, why, d.Requests(), d.spent.InputTokens)
+	if got, why := d.spendGap(); got != "" || d.Requests() != 1 || d.spent.InputTokens != 40 {
+		t.Errorf("a skipped checkpoint showing its usage marks %q (%q), counts %d steps and charges %d "+
+			"input, want none, the response's 1 and 40", got, why, d.Requests(), d.spent.InputTokens)
 	}
 }

@@ -140,7 +140,7 @@ type agyEvents struct {
 	calls peakMap[int, museCall]
 	seq   int
 
-	// requests counts checkpoints too ([agyEvents.mainRequests]).
+	// requests counts checkpoints too, which [agyEvents.Requests] leaves out.
 	requests, checkpoints int
 	spent                 agyUsage
 	spentLines            bool
@@ -427,17 +427,16 @@ func (d *agyEvents) limitReport() string { return d.limit }
 // Ended implements [Decoder]: a `result`.
 func (d *agyEvents) Ended() bool { return d.results > 0 }
 
-// Requests implements [Decoder]: one for each `agent_response` step and one
-// for each checkpoint, whose summary requests the stream sums: agy asks again
-// while the model answers with no summary (five times, measured on 1.5.30), so
-// one is the fewest it made. A subagent's are in its own conversation, not
-// this stream, and every subagent tool is refused ([agyDenied]).
-func (d *agyEvents) Requests() int { return d.requests }
+// Requests implements [Decoder]: the run's agent steps, one for each
+// `agent_response` step; never a checkpoint's summary requests, which are
+// spend, charged off the checkpoint's usage. A subagent's are in its own
+// conversation, not this stream, and every subagent tool is refused
+// ([agyDenied]).
+func (d *agyEvents) Requests() int { return d.requests - d.checkpoints }
 
-// mainRequests implements [mainRequester]: the main loop's own, its responses,
-// apart from its checkpoints' summary requests, which fire no PreInvocation
-// ([agyFiredCount]).
-func (d *agyEvents) mainRequests() int { return d.requests - d.checkpoints }
+// mainRequests implements [mainRequester]: every step the stream counts is the
+// main loop's, each firing a PreInvocation ([agyFiredCount]).
+func (d *agyEvents) mainRequests() int { return d.Requests() }
 
 // InFlight implements [Decoder]: none, as the cap's hook stops the run before
 // a main-loop request past it is sent (internal/notehelper's agy-hook), and a
@@ -453,7 +452,7 @@ func (d *agyEvents) Result() sandbox.Result {
 		return sandbox.Result{Error: "the harness's output is not its event stream, so it never reported how its run ended"}
 	}
 	text := d.answer
-	res := sandbox.Result{Text: text, SessionID: d.sessionID, DeliveredRefs: deliveredRefs(text), Turns: d.requests}
+	res := sandbox.Result{Text: text, SessionID: d.sessionID, DeliveredRefs: deliveredRefs(text), Turns: d.Requests()}
 	res.Transcript, res.TranscriptElidedLines, res.TranscriptElidedBytes = d.transcript.result()
 	if spent, stated := d.runSpend(); stated {
 		res = spent.on(res)
