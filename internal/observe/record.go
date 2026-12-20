@@ -239,5 +239,6 @@ func FeedRow(rec store.EventRecord) livestate.FeedRow {
 		// value [Envelope] reads off the tag.
 		AgentID:   rec.AgentID,
 		ChannelID: rec.Tags["channel_id"],
+		MeetID:    rec.Tags["meet_id"],
 	}
 }
