@@ -1963,8 +1963,8 @@ var table = []rule{
 		kind:  KindReadingCountsOver,
 		local: true,
 		title: "Counting capped runs outgrows a server's memory",
-		person: "Counting the steps or requests of agents with large turn caps holds more memory than this " +
-			"server set aside. Give it more memory, or lower the caps.",
+		person: "Counting steps or requests of agents with large turn caps holds more memory than this " +
+			"server set aside. Give it more, or lower the caps.",
 		fires: func(r Reading) (string, bool) {
 			return fmt.Sprintf("the counts of %d capped run(s) hold %s, past the %s budget of this node's "+
 					"readings of its runs", r.ReadingCounts, bytesHuman(r.ReadingCountsHeld),
