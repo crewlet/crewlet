@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/nativelib"
+	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
 // A SCHEMA ROW RUNS ONLY AS ONE STATEMENT MAKING AN OBJECT OF ITS KIND, read
@@ -157,18 +158,22 @@ func TestABombInAStoresSchemaEndsTheChildNotTheEngine(t *testing.T) {
 	}
 }
 
-// THE CHILD IS HANDED NOTHING OF THE ENGINE'S ENVIRONMENT but where the
-// driver's library is cached, and runs in the store's own directory: a value
-// the scrub takes out rides only its request, never its environment or
-// arguments.
+// THE CHILD IS THIS VERY BINARY, HANDED NOTHING OF THE ENGINE'S ENVIRONMENT
+// but its GOMAXPROCS and where the driver's library is cached, and
+// runs in the store's own directory: an upgrade that replaced the binary's
+// file runs no other version as its child, and a value the scrub takes out
+// rides only its request, never its environment or arguments.
+//
+// Mutations, each red: start os.Executable; leave GOMAXPROCS unpinned.
 func TestAStoresRebuildIsHandedNoEnvironmentOfTheEngines(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	cmd, err := storeRebuildCmd(t.Context(), dir)
-	if err != nil {
-		t.Fatal(err)
+	cmd := storeRebuildCmd(t.Context(), dir)
+	if cmd.Path != sandbox.SelfExe() {
+		t.Errorf("the child is %s, want this binary as %s", cmd.Path, sandbox.SelfExe())
 	}
-	if want := []string{nativelib.CacheEnv + "=" + nativelib.CacheRoot()}; !slices.Equal(cmd.Env, want) {
+	want := []string{"GOMAXPROCS=2", nativelib.CacheEnv + "=" + nativelib.CacheRoot()}
+	if !slices.Equal(cmd.Env, want) {
 		t.Errorf("the child's environment is %q, want %q", cmd.Env, want)
 	}
 	if cmd.Dir != dir || !slices.Equal(cmd.Args[1:], []string{StoreRebuildCommand}) {

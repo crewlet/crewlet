@@ -10,12 +10,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/nativelib"
 	"github.com/crewlet/crewlet/internal/redact"
+	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
@@ -23,17 +25,24 @@ import (
 // rebuild runs its schema's text through the driver and so evaluates what the
 // box chose (a CHECK, a DEFAULT, an expression index) in the driver's native
 // code, where a bomb or a crash would end the engine. So the rebuild is this
-// binary run again (`crewlet store-rebuild`, [StoreRebuildCommand]) with no
-// environment but the driver's library cache, in the store's own directory,
-// its address space, CPU time and file size held to limits it sets itself
-// before it opens anything ([limitStoreRebuild]), and the take's time and
-// [storeRebuildTimeout] to live. Its request and answer are JSON; a child that
-// ends without an answer refuses the store. The engine checks the copy itself
-// ([checkRebuilt]); docs/concepts/code-sandbox.md has the whole account.
+// very binary run again ([sandbox.SelfExe], `crewlet store-rebuild`,
+// [StoreRebuildCommand]) with no environment but the driver's library cache,
+// in the store's own directory, its address space, CPU time and file size held
+// to limits it sets itself before it opens anything ([limitStoreRebuild]), and
+// the take's time and [storeRebuildTimeout] to live. Its request and answer
+// are JSON; a child that ends without an answer refuses the store. The engine
+// checks the copy itself ([checkRebuilt]); docs/concepts/code-sandbox.md has
+// the whole account.
 
 // StoreRebuildCommand is the subcommand a store is rebuilt under: `crewlet
 // store-rebuild`, the binary's own dispatch [RunStoreRebuild].
 const StoreRebuildCommand = "store-rebuild"
+
+// storeRebuildProcs is the child's GOMAXPROCS: its work is one connection's,
+// in sequence, and the collector keeps a second. Pinned, because each thread
+// the driver's calls run on maps a stack the address-space limit counts, and a
+// node's core count would otherwise spend it before any row.
+const storeRebuildProcs = 2
 
 // The child's limits: its address space past what it holds once the driver
 // is loaded, its CPU time and its life. A store at the bound rebuilt in 32 s
@@ -97,17 +106,14 @@ type storeRebuildAnswer struct {
 }
 
 // storeRebuildCmd is the child's command for the store in dir: this binary,
-// in dir, with no environment but where the driver's library is cached.
-func storeRebuildCmd(ctx context.Context, dir string) (*exec.Cmd, error) {
-	exe, err := os.Executable()
-	if err != nil {
-		return nil, fmt.Errorf("executor: a store is rebuilt by this binary, and os.Executable could not name it: %w",
-			err)
-	}
-	cmd := exec.CommandContext(ctx, exe, StoreRebuildCommand) //nolint:gosec // this binary
-	cmd.Env = []string{nativelib.CacheEnv + "=" + nativelib.CacheRoot()}
+// in dir, with no environment but its GOMAXPROCS and where the driver's
+// library is cached.
+func storeRebuildCmd(ctx context.Context, dir string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, sandbox.SelfExe(), StoreRebuildCommand) //nolint:gosec // this binary
+	cmd.Env = []string{"GOMAXPROCS=" + strconv.Itoa(storeRebuildProcs),
+		nativelib.CacheEnv + "=" + nativelib.CacheRoot()}
 	cmd.Dir, cmd.WaitDelay = dir, storeRebuildWaitDelay
-	return cmd, nil
+	return cmd
 }
 
 // rebuildInChild rebuilds e's store into its copy in a child process: nil
@@ -126,10 +132,7 @@ func rebuildInChild(ctx context.Context, e *asideStore, l storeRebuildLimits, s 
 	}
 	child, cancel := context.WithTimeout(ctx, l.life)
 	defer cancel()
-	cmd, err := storeRebuildCmd(child, e.dir)
-	if err != nil {
-		return err
-	}
+	cmd := storeRebuildCmd(child, e.dir)
 	out, errOut := &boundedBuffer{max: storeRebuildAnswerBytes}, &boundedBuffer{max: storeRebuildAnswerBytes}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(req), out, errOut
 	runErr := cmd.Run()
