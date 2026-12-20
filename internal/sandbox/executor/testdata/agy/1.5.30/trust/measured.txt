@@ -135,7 +135,7 @@
 #                 unless written under ~/.gemini/config/projects/, which no
 #                 run carries)
 #
-# So, the trust split U9 builds on: a checkout loads its hooks, servers,
+# So, the trust split the runner builds on: a checkout loads its hooks, servers,
 # plugins, agents, rules and skills exactly when it is an --add-dir root, and
 # nothing of them when it is only a directory under the home root (M1); rd's
 # .agents/rules (always_on) and .agents/skills reach request 1, so handed
