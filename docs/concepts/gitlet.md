@@ -2141,9 +2141,10 @@ it no transfer without seats and no transfer with them. Beside the pools it keep
 shared by the connections of its two files (one pinned writer for each of its
 14 state logs among them), and its read lane, 128 MiB for each read slot (a
 core). The engine's memory limit is nine tenths of what git's transfers, the
-background budget, the page cache and the read lane leave, so it holds the
-same lines. The lanes' and the budget's figures in this section, but the table
-below, are of the memory the pools, the answers, the page cache and the read lane leave. The pools are the executor's in-process pools alone: a node running
+background budget, the page cache, the read lane and, on a node running seats,
+its [stores' rebuilds](../guides/deployment.md#when-the-host-runs-out-of-memory)
+(3 GiB) leave, so it holds the same lines. The lanes' and the budget's figures in this section, but the table
+below, are of the memory the pools, the answers, the page cache, the read lane and a seats node's rebuilds leave. The pools are the executor's in-process pools alone: a node running
 seats also holds its harness calls
 ([Replica count](../guides/deployment.md#replica-count)), and its boxes' harness
 runs on its own host keep a line of their own, sized after one run and Gitlet's
