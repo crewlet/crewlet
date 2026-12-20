@@ -99,7 +99,7 @@ func copilotGuard(ctx context.Context, box sandbox.Sandbox, req sandbox.RunReque
 	if err != nil {
 		return copilotGuarded{}, err
 	}
-	sections, err := copilotAsk(ctx, box, paths, prologue+copilotGuardCommand(paths, policy.path()),
+	sections, err := copilotAsk(ctx, box, req, paths, prologue+copilotGuardCommand(paths, policy.path()),
 		"what it reads of "+paths.CopilotSettings()+" and the repository's settings")
 	if err != nil {
 		return copilotGuarded{}, err
@@ -157,29 +157,33 @@ func copilotSettingsAside(file string, read copilotRead, paths Paths) (bool, str
 // as the run's wrapper finds its copilot, then the launch's own switches
 // ([harnessSwitches]: its unsets, then its pins, the updater off among them).
 // Its ask prints Copilot's `config --list --json`, given arguments and all, for
-// the home "$gh", its stderr in "$ge", which no verdict reads, and ends the shell
-// naming the status and what Copilot said where it fails.
+// the home "$gh" under the run's own flags ([copilotPosture]; measured on
+// 1.0.129: taken before the subcommand, refused after it), its stderr in "$ge",
+// which no verdict reads, and ends the shell naming the status and what
+// Copilot said where it fails.
 func copilotAskPrologue(ctx context.Context, req sandbox.RunRequest, paths Paths) (string, error) {
 	switches, err := harnessSwitches(Copilot{}.Output(paths), Copilot{}.Pins(ctx, req, paths))
 	if err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("PATH=%s:\"$PATH\"; export PATH\n%s\n", shellword.Quote(paths.BinDir()), switches) +
-		`ask() { COPILOT_HOME="$gh" copilot config --list --json "$@" < /dev/null 2> "$ge" && return` + "\n" +
+		`ask() { COPILOT_HOME="$gh" copilot ` + strings.Join(copilotPosture, " ") +
+		` config --list --json "$@" < /dev/null 2> "$ge" && return` + "\n" +
 		`  r=$?; printf 'copilot config --list --json%s exited %s: ' "${*:+ $*}" "$r" >&2; head -c 2000 "$ge" >&2` +
 		"\n  exit 3\n}\n", nil
 }
 
 // copilotAsk runs script, an ask of the box's Copilot about what, in a login
-// shell, as the run's wrapper does, within [copilotGuardWait], and returns its
-// answer by section ([copilotGuardSections]). A Copilot that fails to answer,
+// shell with req's environment, as the run's wrapper starts, within
+// [copilotGuardWait], and returns its answer by section
+// ([copilotGuardSections]). A Copilot that fails to answer,
 // or does not answer in time, refuses the run, saying so: the floor answers
 // `config --list --json`, an older one need not. The scratch the script's own
 // trap leaves where it was killed is removed here.
-func copilotAsk(ctx context.Context, box sandbox.Sandbox, paths Paths, script, what string) (map[string]string,
-	error) {
+func copilotAsk(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, paths Paths, script,
+	what string) (map[string]string, error) {
 	res, err := box.Exec(ctx, "sh -lc "+shellword.Quote(script),
-		sandbox.ExecOptions{TimeoutSec: copilotGuardWait.Seconds()})
+		sandbox.ExecOptions{Env: req.Env, TimeoutSec: copilotGuardWait.Seconds()})
 	if err != nil || res.ExitCode != 0 {
 		_, _ = box.Exec(context.WithoutCancel(ctx), "rm -rf "+shellword.Quote(paths.CopilotGuardDir()),
 			sandbox.ExecOptions{})

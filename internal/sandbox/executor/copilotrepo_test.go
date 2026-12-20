@@ -18,6 +18,7 @@ import (
 // directories and the home's skills as the harness starts, and ends the run
 // with an answer.
 const copilotRepoStandIn = `#!/bin/sh
+case " $* " in *" config --list --json"*) while [ "$1" != config ]; do shift; done;; esac
 case "$1" in --version) echo 'GitHub Copilot CLI 1.0.129.'; exit 0;; config) [ "$3" != --json ] || if [ -z "$4" ] && [ -s "$COPILOT_HOME/settings.json" ]; then printf '%s\n' "$(cat "$COPILOT_HOME/settings.json")"; else echo '{}'; fi; exit 0;; esac
 s="$HOME/seen"; mkdir -p "$s"
 cat "$COPILOT_HOME/copilot-instructions.md" > "$s/instructions" 2> /dev/null
@@ -190,6 +191,7 @@ func TestWhatACheckoutBelowTheStartDirectoryBringsACopilotRun(t *testing.T) {
 // attempt alone, $HOME/early exits before any session starts, as a failed
 // sign-in does, and each attempt's home file, brief, dirs and number are kept.
 const copilotBudgetStandIn = `#!/bin/sh
+case " $* " in *" config --list --json"*) while [ "$1" != config ]; do shift; done;; esac
 case "$1" in --version) echo 'GitHub Copilot CLI 1.0.129.'; exit 0;; config)
   if [ -z "$4" ] && [ -f "$HOME/answer.settings" ]; then cat "$HOME/answer.settings"; else echo '{}'; fi; exit 0;; esac
 ext=; if [ ! -e "$HOME/noext" ] && grep -q '"helper":"/' "$COPILOT_HOME/extensions/crewlet-notes/extension.mjs" 2> /dev/null; then ext=1; fi

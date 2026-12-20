@@ -133,6 +133,32 @@ func (Copilot) Command(req sandbox.RunRequest, session Session, paths Paths, con
 // (copilot_steer.js, STOPPED IS STOPPED), does not.
 var copilotWorkflowTools = []string{"dynamic_workflows_manage", "run_dynamic_workflow"}
 
+// copilotPosture is every flag a run starts Copilot with whatever the run,
+// in its order; the guard asks Copilot about the person's settings under them
+// too ([copilotAskPrologue]).
+var copilotPosture = []string{
+	"--output-format", "json",
+	// Every tool, path and URL approved: a headless run has nobody to answer
+	// a prompt. A `--deny-tool` rule, an organisation's policy and the home's
+	// disableBypassPermissionsMode still win ([copilotGuard]).
+	"--yolo",
+	// ask_user is not offered in prompt mode; the flag holds that whatever a
+	// later release does. ask_and_wait is on the bridge.
+	"--no-ask-user",
+	"--no-auto-update", "--disable-client-telemetry",
+	// The extension loads only under experimental (1.0.129, measured), and
+	// the flag sets it however the home's settings do, `false` included, so
+	// the run never writes them; Copilot saves it there itself, and the script
+	// puts the home's file back ([Copilot.homeRestore]).
+	"--experimental",
+	// The GitHub MCP server Copilot starts on its own is no tool of the
+	// seat's: the seat's tools are its bridge's.
+	"--disable-builtin-mcps",
+	// The session stays in the box: synced, it would sit on the account's
+	// history too.
+	"--sync-session=off",
+}
+
 // copilotScript is a Copilot run's script, giving its harness stop to go once
 // asked to end: the end protocol (end.go); the release read and held to
 // [copilotFloor]; the provider variables the entry did not set removed
@@ -148,29 +174,7 @@ var copilotWorkflowTools = []string{"dynamic_workflows_manage", "run_dynamic_wor
 func copilotScript(req sandbox.RunRequest, session Session, paths Paths, configPath string,
 	stop time.Duration) string {
 	q := shellword.Quote
-	parts := []string{
-		"copilot",
-		"--output-format", "json",
-		// Every tool, path and URL approved: a headless run has nobody to
-		// answer a prompt. A `--deny-tool` rule, an organisation's policy and
-		// the home's disableBypassPermissionsMode still win ([copilotGuard]).
-		"--yolo",
-		// ask_user is not offered in prompt mode; the flag holds that whatever
-		// a later release does. ask_and_wait is on the bridge.
-		"--no-ask-user",
-		"--no-auto-update", "--disable-client-telemetry",
-		// The extension loads only under experimental (1.0.129, measured), and
-		// the flag sets it however the home's settings do, `false` included,
-		// so the run never writes them; Copilot saves it there itself, and the
-		// script puts the home's file back ([Copilot.homeRestore]).
-		"--experimental",
-		// The GitHub MCP server Copilot starts on its own is no tool of the
-		// seat's: the seat's tools are its bridge's.
-		"--disable-builtin-mcps",
-		// The session stays in the box: synced, it would sit on the
-		// account's history too.
-		"--sync-session=off",
-	}
+	parts := append([]string{"copilot"}, copilotPosture...)
 	if configPath != "" {
 		// No `--enable-mcp-server`: a server is on unless a person's
 		// `disabledMcpServers` switches it off, which [copilotGuard] refuses for

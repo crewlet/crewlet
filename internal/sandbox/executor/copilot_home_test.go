@@ -20,6 +20,7 @@ import (
 // instructions and every file under the box home as the harness starts, and
 // under --experimental saves it into the home's settings, as Copilot does.
 const copilotLoadsStandIn = `#!/bin/sh
+case " $* " in *" config --list --json"*) while [ "$1" != config ]; do shift; done;; esac
 case "$1" in --version) echo 'GitHub Copilot CLI 1.0.129.'; exit 0;; config) [ "$3" != --json ] || if [ -z "$4" ] && [ -s "$COPILOT_HOME/settings.json" ]; then printf '%s\n' "$(cat "$COPILOT_HOME/settings.json")"; else echo '{}'; fi; exit 0;; esac
 s="$HOME/seen"; mkdir -p "$s"
 pwd > "$s/pwd"; printf '%s\n' "$@" > "$s/argv"; env > "$s/env"
@@ -34,11 +35,11 @@ for a; do [ "$a" != --experimental ] || printf '{\n  "experimental": true\n}\n' 
 // The start directory (the box's workspace) holds a repository's instructions,
 // settings, hooks, extension, skills and MCP servers, and the Copilot home a
 // person's own of each and more: as `copilot` starts every one is there, the
-// home's settings as it has them under --experimental, its MCP file keeping
-// its entries beside the run's, the notes extension beside the home's, the
-// prompt-mode switches on, the added instruction and skill directories
-// reaching it, the start directory trusted. A later run with neither notes nor a cap finds an extension of its
-// own, which hands its checkouts, and the earlier run's instructions gone.
+// home's settings as it has them under --experimental, its MCP file keeping its
+// entries beside the run's, the notes extension beside the home's, the
+// prompt-mode switches on, the added instruction and skill directories reaching
+// it, the start directory trusted. A later run without notes or a cap gets its
+// own extension for its checkouts, the earlier run's instructions gone.
 // Mutations, each red: clear any of the home's places again; unset
 // COPILOT_SKILLS_DIRS; drop a prompt-mode pin; write the settings again;
 // trust a directory other than the one copilot starts in.

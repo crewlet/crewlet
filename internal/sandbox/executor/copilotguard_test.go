@@ -14,7 +14,7 @@ import (
 // does, from the row's planted answers, never writing to stderr: `config
 // --list --json` prints the settings it was asked about (`{}` where there are
 // none or they are empty) or $HOME/answer.settings in their place, and keeps
-// the settings it was asked about and its environment ($HOME/asked.*); with
+// the settings, environment and flags it was asked under ($HOME/asked.*); with
 // --repo or --local it prints $HOME/answer.repo or answer.local, `{}` where
 // there is none. Where $HOME/answer.fails is planted it exits 2, as an older
 // Copilot does. It records any other question ($HOME/asked.other). As the run
@@ -22,6 +22,8 @@ import (
 // ($HOME/run.settings), saves --experimental into them, and finishes.
 const copilotGuardStandIn = `#!/bin/sh
 case "$1" in --version) echo 'GitHub Copilot CLI 1.0.129.'; exit 0;; esac
+case " $* " in *" config --list --json"*) : > "$HOME/asked.flags"
+  while [ "$1" != config ]; do printf '%s\n' "$1" >> "$HOME/asked.flags"; shift; done;; esac
 case "$1 $2 $3" in
 "config --list --json")
   [ ! -f "$HOME/answer.fails" ] || exit 2
@@ -56,7 +58,7 @@ printf '{"type":"result","sessionId":"%s","exitCode":0}\n' "$s"
 // the guard or any check; hold nothing aside on {}; say so for a blank file;
 // ask about other bytes; fold a key's, a name's or a URL's case; read an answer
 // of no object as unset; mistake memory's tier; ask outside a repository; keep
-// the scratch; ask outside the run's environment.
+// the scratch; ask outside the run's environment or without its flags.
 func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 	t.Parallel()
 	const (
@@ -416,7 +418,8 @@ func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 					}
 				}
 			}
-			req := sandbox.RunRequest{Brief: "go", MCPServers: loadsBridge, Steer: loadsSteer}
+			req := sandbox.RunRequest{Brief: "go", MCPServers: loadsBridge, Steer: loadsSteer,
+				Env: map[string]string{"CREWLET_GUARD_RUN_ENV": "the-runs-own"}}
 			if tc.bridgeOnly {
 				req.Steer = sandbox.SteerWiring{}
 			}
@@ -492,9 +495,15 @@ func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 			checkSettingsAre(t, home, "asked.settings", "Copilot was asked about", tc.home, tc.home != "" || tc.emptyHome)
 			env, _ := os.ReadFile(filepath.Join(home, "asked.env"))
 			for _, want := range []string{"COPILOT_HOME=" + paths.CopilotGuardDir() + "/home\n", "COPILOT_AUTO_UPDATE=false\n",
-				"GITHUB_COPILOT_PROMPT_MODE_EXTENSIONS=true\n"} {
+				"GITHUB_COPILOT_PROMPT_MODE_EXTENSIONS=true\n", "CREWLET_GUARD_RUN_ENV=the-runs-own\n"} {
 				if !strings.Contains("\n"+string(env), "\n"+want) {
 					t.Errorf("Copilot was asked without %q in the run's environment:\n%s", want, env)
+				}
+			}
+			flags, _ := os.ReadFile(filepath.Join(home, "asked.flags"))
+			for _, want := range []string{"--experimental\n", "--yolo\n"} {
+				if !strings.Contains("\n"+string(flags), "\n"+want) {
+					t.Errorf("Copilot was asked without the run's %q:\n%s", strings.TrimSpace(want), flags)
 				}
 			}
 			if strings.Contains("\n"+string(env), "\nCOPILOT_OFFLINE=") {
