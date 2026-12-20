@@ -1131,9 +1131,9 @@ func TestACopilotTranscriptFilesTheNoteUnderItsHeading(t *testing.T) {
 // A run is started on Copilot's own posture: the brief on stdin, the engine's
 // servers added, never enabled over a person's `disabledMcpServers` (the guard
 // refuses that for the bridge), the session by `--session-id`, never
-// `--trust-folder` (Copilot does not start with it in this launch) nor `-p`,
-// and Copilot Memory on, which prompt mode starts off, unless the launch found
-// it turned off.
+// `--trust-folder` (1.0.129 refuses it beside `--session-id`, which every
+// launch passes) nor `-p`, and Copilot Memory on, which prompt mode starts
+// off, unless the launch found it turned off.
 //
 // Mutation: add `--enable-mcp-server`, `--trust-folder` or `-p`, or drop
 // `--enable-memory` or its condition: the case fails.
