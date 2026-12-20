@@ -65,10 +65,21 @@
 // request failed, or the run was killed before one) is never confirmed, and
 // the engine serves it again. What the helper fetched and never handed dies
 // with it: nothing of it is left in Qwen Code's session.
+//
+// HOLD (a run that asks the engine how it ends, config.hold). Where the main
+// agent rests with work in the background, the helper reports it through the
+// hold client (hold_client.mjs), says each note of the engine's to the session
+// as a session/prompt of its own once the gate opens (Host.quiet), and, told
+// to end, stops each task it listed. A prompt sent into a turn Qwen Code opened
+// cuts it: a notification turn's notice is folded into ours, and a cron
+// turn's prompt too, the fires queued behind it dropped (measured on 0.28.4).
+// The gate keeps the note out of both; a cron turn starts unasked, so one that
+// crosses the note is named (Host.crossings).
 import { spawn } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { boundedName, holdThrough, unheardClock } from "./hold_client.mjs"
 
 // framing is what Qwen Code puts before a drained message, in the request and
 // in its record (measured on 0.28.4).
@@ -96,9 +107,35 @@ const taskPollMs = 1_000
 // taskTold is the ends of a background task Qwen Code tells the main agent of.
 const taskTold = new Set(["completed", "failed"])
 
+// endsWithRun is the kinds of background task that end with the run and are
+// named as they do: a shell, and a monitor, which watches a command's output
+// and tells the main agent of what it prints (`mon_<16 hex>`, read from
+// 0.28.4's bundle).
+const endsWithRun = new Set(["shell", "monitor"])
+
 // taskOver is every state a run does not wait in. A PAUSED subagent is one:
 // only a person resumes it, and no person is at a headless run.
 const taskOver = new Set([...taskTold, "cancelled", "paused"])
+
+// holdKinds is how a held run's report names each kind of task it lists: a
+// monitor runs a command, as a shell does. Any other kind (a workflow) is not
+// listed.
+const holdKinds = new Map([["agent", "subagent"], ["shell", "shell"], ["monitor", "shell"]])
+
+// heartbeatMs is the interval a held run asks Qwen Code to beat its active work
+// at (initialize's qwen.daemon.activeWorkHeartbeat). Qwen Code beats on every
+// change as well, so the interval bounds only how long a missed change keeps a
+// note at the gate: 0.28.4 clamps it to 5-60 s, and its floor costs a line
+// each 5 s. heartbeatCategories is what the beat holds, as measured; the gate
+// reads its notification and session holds.
+const heartbeatMs = 5_000
+const heartbeatCategories = ["agent", "notification", "shell", "session", "workflow", "tool"]
+
+// holdEndBoundMs bounds how long a run the engine ended waits for the turns
+// Qwen Code opens to tell of what it stopped to START; a turn begun runs
+// whole. A cancelled task's turn began 20 ms after its cancel (measured on
+// 0.28.4); fifteen seconds is kimi_driver.js's bound for the same wait.
+const holdEndBoundMs = 15_000
 
 // pollAbortMs bounds one poll of the notes route: the engine holds an empty
 // poll ten seconds (internal/api/mcpbridge, pollHold), so twenty is that
@@ -193,6 +230,7 @@ class Host {
     this.outputClosed = false
     this.stopping = false
     this.inbox = new Inbox(config, out)
+    this.schedule = new Schedule(config.qwenHome, scheduleNow)
     // untold is every subagent the main agent left in the background, by the
     // call that started it, or gave more work, by its task, and whose end it has
     // not been told of; messages is the task each message under way is to. turns
@@ -206,6 +244,35 @@ class Host {
     // settling is set while the run waits on them, and nudge ends one wait.
     this.settling = false
     this.nudge = () => {}
+    // A HELD RUN'S STATE (config.hold): hold is its client, holdOver the
+    // engine's end once said; listed is what the run reports running, owed
+    // whether an ended sub-agent's notice is owed its main agent; heard is
+    // the newest note of the engine's whose turn ended; sending is the note
+    // under way, until its turn ends; beat the newest heartbeat; cronTurn
+    // whether a cron fire's turn began since the last beat at rest; gated
+    // wakes a note waiting at the gate; requests counts the run's requests
+    // as the runner does.
+    this.hold = null
+    this.holdOver = null
+    this.holdAsked = false
+    this.holdKey = ""
+    this.listed = []
+    this.owed = false
+    this.heard = 0
+    this.sending = null
+    this.beat = { seq: 0, holds: [] }
+    this.cronTurn = false
+    this.gated = () => {}
+    this.requests = 0
+    // blocked is the prompt of the run's a hook kept from the model, once one
+    // did (hooked); shown whether a request of the brief's turn has started,
+    // and briefOver whether a fire's turn began after it (hooked); hookEnded
+    // the newest UserPromptSubmit hook of the main agent's to end, until a
+    // request of its starts or a prompt is answered (hookOver).
+    this.blocked = null
+    this.shown = false
+    this.briefOver = false
+    this.hookEnded = null
   }
 
   async run(brief) {
@@ -234,6 +301,8 @@ class Host {
       await this.call("initialize", {
         protocolVersion: 1,
         clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+        ...(this.config.hold ? { _meta: { "qwen.daemon.activeWorkHeartbeat": { v: 1, intervalMs: heartbeatMs,
+          categories: heartbeatCategories } } } : {}),
       })
       if (this.config.load) {
         // THE LOADED SESSION'S HISTORY IS REPLAYED as session/update before
@@ -265,14 +334,25 @@ class Host {
       ended = { error: { message: String(err?.message ?? err) } }
     }
     this.prompting = false
+    this.hookOver()
     const briefed = ended?.result?.stopReason
-    const shells = await this.settle(session, briefed === "end_turn")
+    const goes = briefed === "end_turn" && this.blocked === null
+    const shells = this.config.hold && goes ? await this.holdSettle(session) : await this.settle(session, goes)
     if (briefed === "end_turn") {
       if (this.stopping) ended = { result: { stopReason: "cancelled" } }
       else if (this.outputClosed) ended = { error: { message: "Qwen Code closed its output with subagents at work" } }
       else ended = { result: { stopReason: this.lastTurn } }
     }
+    if (this.blocked !== null && !this.stopping) {
+      const b = this.blocked
+      const message = `Qwen Code kept ${b.what} from the model: a UserPromptSubmit hook blocked it (${b.says}); ` +
+        `the hook ${b.hook}; such a hook must not block the run's own brief or the engine's notes`
+      process.stderr.write("crewlet: " + message + "\n")
+      ended = { error: { message } }
+    }
     if (shells.length > 0) this.out({ type: "crewlet_qwen_shells", shells })
+    const jobs = this.schedule.pending()
+    if (jobs.length > 0) this.out({ type: "crewlet_qwen_scheduled", jobs })
     await this.inbox.stop(this.stopping)
     if (!this.stopping && !this.outputClosed) {
       const usage = await this.call("qwen/status/session/context_usage", { sessionId: session }, true, stopWaitMs)
@@ -350,6 +430,93 @@ class Host {
       "The run was not started"
   }
 
+  // hooked reads a UserPromptSubmit hook's block of a prompt of the run's:
+  // Qwen Code keeps it from the model, says so in a chunk with no _meta right
+  // after the hook's end, and ends the prompt's turn end_turn with no request,
+  // a drained note's ending the turn it came into. THE CHUNK IS THE BLOCK: a
+  // hook that stops the prompt (`continue: false`) ends `success`, and only
+  // one that blocks it ends `blocked` (all measured on 0.28.4 with a hook in
+  // the home's settings; a repository's never ran). A sub-agent's update, a
+  // notice's and the session's bookkeeping can come between (blocked).
+  hooked(update) {
+    const meta = update?._meta
+    if (meta?.parentToolCallId || meta?.executionLifecycle?.subagentId !== undefined) return
+    if (meta?.qwenDiscreteMessage || meta?.backgroundTurn || !turnUpdates.has(update?.sessionUpdate)) return
+    const life = meta?.hookLifecycle
+    if (this.prompting && clientRequest(update)) this.shown = true
+    // A FIRE'S PROMPT AFTER A PROMPT'S REQUEST STARTED opens a turn of its
+    // own: that prompt's is over, and a block after it ends the fire's (block).
+    if (update.sessionUpdate === "user_message_chunk" && scheduledSources.has(meta?.source)) {
+      if (this.prompting && this.shown) this.briefOver = true
+      if (this.sending?.delivered) this.sending.over = true
+    }
+    if (life !== undefined) {
+      if (life.eventName !== "UserPromptSubmit" || life.phase !== "ended" || life.agentId != null) return
+      if (this.hookEnded?.outcome !== "blocked" || life.outcome === "blocked") this.hookEnded = life
+      // A PROMPT'S HOOK HAS RUN: a fire after it is no crossing of the prompt
+      // (updated), which a hook that keeps it starts no request for.
+      const mine = this.sending
+      if (mine?.written && !mine.delivered) mine.shut = true
+      return
+    }
+    if (this.hookEnded === null) return
+    if (mainRequest(update)) return this.hookOver()
+    const said = /^\u2717 \*\*UserPromptSubmit blocked\*\*:\s*([\s\S]*)$/.exec(String(update?.content?.text ?? ""))
+    if (meta === undefined && update.sessionUpdate === "agent_message_chunk" && said) {
+      const hook = this.hookEnded
+      this.hookOver()
+      this.block(hook, said[1].trim())
+    }
+  }
+
+  // hookOver forgets the newest UserPromptSubmit hook to end: a request of the
+  // main agent's started, in whatever turn, Qwen Code said it kept that
+  // prompt, or a prompt was answered. NOT AT ANY OTHER UPDATE: a fire's prompt
+  // or a sub-agent's update can come between the hook's end and Qwen Code's
+  // word of its block.
+  hookOver() {
+    this.hookEnded = null
+  }
+
+  // block takes a hook's block of the prompt going in: the engine's note
+  // written and not yet in front of the agent, or the brief before its turn's
+  // request, ends the run failed, naming the hook, as a Kimi run does; else it
+  // is a person's note, taken or drained, which the person's own hook kept:
+  // named on the stream as not delivered, and the run goes on (Inbox.kept).
+  block(life, says) {
+    const mine = this.sending
+    const hook = `${JSON.stringify(String(life.name ?? ""))} of ${hookSettings(String(life.source ?? ""))}`
+    const engine = mine?.written && !mine.delivered && !mine.person
+    if (engine || (this.prompting && !this.shown)) {
+      if (this.blocked !== null) return
+      const what = engine ? `the engine's note ${mine.number} on the work the run left running` : "the run's brief"
+      this.blocked = { what, hook, says }
+      this.gate()
+      this.nudge()
+      return
+    }
+    // THE HOOK'S OWN WORDS QUOTED, as somebody else's (ADR-0040).
+    const by = `the hook ${hook}; it said ${JSON.stringify(says)}`
+    // A PERSON'S PROMPT IS KEPT only before its request started: once it is in
+    // front of the agent, its turn is the agent's, however a block ends it.
+    if (mine?.person && !mine.delivered) mine.kept = true
+    // CUT where the notes were drained into the brief's turn, which the block
+    // ends there (measured on 0.28.4): a notice's turn or a fire's carries no
+    // work the run was asked for. The engine's note's turn cut is not heard,
+    // so the engine says that note again (holdSend). A fire's turn can drain
+    // before the prompt's answer: nothing in 0.28.4 waits for that answer (the
+    // one crossing measured drained 0.2 s after it). Its echo comes
+    // first all the same: #executeCronPromptInner awaits that
+    // user_message_chunk before its first model call, and a drain follows a
+    // model response (read off 0.28.4's bundle), so hooked has ended the
+    // prompt's turn before a note drained into the fire's is kept.
+    const drained = this.inbox.kept().some((note) => !note.plain)
+    const cut = drained && this.prompting && !this.briefOver
+    if (drained && mine?.taken && !mine.person && !mine.over) mine.cut = true
+    this.out({ type: "crewlet_qwen_kept", by, ...(cut ? { cut: true } : {}) })
+    process.stderr.write(`crewlet: a UserPromptSubmit hook kept a person's note from the model, so it was not delivered: ${by}\n`)
+  }
+
   // told follows what the main agent left in the background and what it was told
   // of it. EVERY END IS TOLD IN A NOTICE: in a turn of its own, or inside a turn
   // already under way, which no _qwencode/start_turn announces. A task a message
@@ -369,8 +536,8 @@ class Host {
   }
 
   // settle waits, where wait is set, for every subagent the turn left in the
-  // background, and answers the shells still running as the run ends, which end
-  // with it. Each is done once its task is and the main agent was told of it
+  // background, and answers the shells and monitors still running as the run
+  // ends, which end with it. Each is done once its task is and the main agent was told of it
   // (told); one the main agent stopped is told of nowhere (measured on 0.28.4).
   // A shell may never end, so none is waited for.
   async settle(session, wait) {
@@ -386,8 +553,7 @@ class Host {
         process.stderr.write("crewlet: Qwen Code did not list its background tasks: " + String(reply.error.message ?? "") + "\n")
         break
       }
-      shells = tasks.filter((t) => t?.kind === "shell" && t.status === "running")
-        .map((t) => ({ id: String(t.id ?? ""), command: String(t.description ?? t.label ?? "") }))
+      shells = endsWithRunOf(tasks)
       const held = tasks.some((t) => t?.kind === "agent" && t.isBackgrounded === true && (!taskOver.has(t.status) ||
         (taskTold.has(t.status) && (this.untold.has(t.toolUseId) || this.untold.has(t.id)))))
       if (!wait || (reply && !held && this.turns.size === 0 && asked === this.turned)) break
@@ -397,6 +563,316 @@ class Host {
     if (this.stopping && this.turns.size > 0 && !this.outputClosed) await this.pause(stopWaitMs)
     this.settling = false
     return this.stopping ? [] : shells
+  }
+
+  // holdSettle is settle for a held run (config.hold): it reports what the
+  // main agent leaves running through the hold client until the engine's word,
+  // each note of the engine's said to the session (holdSay), and, told to end,
+  // stops each task listed (holdStop). It answers the shells and monitors
+  // still running as the run ends, which end with it.
+  async holdSettle(session) {
+    this.settling = true
+    this.hold = holdThrough({
+      ...this.config.hold,
+      report: () => this.holdReport(),
+      // A SAY NAMING NO TEXT OR NUMBER IS NOT GIVEN.
+      say: (text, number) => (typeof text === "string" && Number.isSafeInteger(number) ? this.holdSay(session, text, number) : false),
+      end: (why) => {
+        this.holdOver = why
+        this.gate()
+        this.nudge()
+      },
+      gone: () => this.stopping || this.outputClosed || !this.settling,
+    })
+    let shells = []
+    while (!this.stopping && !this.outputClosed && this.blocked === null) {
+      const asked = this.turned
+      const reply = await this.call("qwen/status/session/tasks", { sessionId: session }, true, stopWaitMs)
+      if (reply?.error) {
+        process.stderr.write("crewlet: Qwen Code did not list its background tasks: " + String(reply.error.message ?? "") + "\n")
+        break
+      }
+      const tasks = Array.isArray(reply?.result?.tasks) ? reply.result.tasks : []
+      shells = endsWithRunOf(tasks)
+      this.listed = tasks.filter((t) => holdKinds.has(t?.kind) && !taskOver.has(t.status) && String(t.id ?? "") !== "")
+      this.owed = tasks.some((t) => t?.kind === "agent" && t.isBackgrounded === true && taskTold.has(t.status) &&
+        (this.untold.has(t.toolUseId) || this.untold.has(t.id)))
+      if (this.inbox.held.length > 0 && this.sending === null && this.holdOver === null) this.personSay(session)
+      this.holdTell()
+      if (this.holdOver !== null) {
+        // WHAT FOLLOWS IS TEARDOWN: the turn telling of a sub-agent the stop
+        // ends carries none of the run's work on (qwenstream.go).
+        this.out({ type: "crewlet_qwen_engine_end" })
+        await this.holdStop(session)
+        break
+      }
+      if (reply && this.listed.length === 0 && !this.owed && asked === this.turned && this.holdResting()) break
+      await this.pause(taskPollMs)
+    }
+    // A NOTE A HOOK BLOCKED IS ANSWERED AFTER QWEN CODE SAYS WHY (hooked), so
+    // the run waits for its answer before it tells the block.
+    while (this.blocked !== null && this.sending !== null && !this.stopping && !this.outputClosed) await this.pause(taskPollMs)
+    if (this.stopping && this.turns.size > 0 && !this.outputClosed) await this.pause(stopWaitMs)
+    this.settling = false
+    return this.stopping ? [] : shells
+  }
+
+  // holdReport is what a held run tells the engine, as kimi_driver.js's: at
+  // work once asked; at rest, what runs, with the steps its cap leaves;
+  // null with nothing to ask.
+  holdReport() {
+    const work = this.listed.map((t) => ({ id: String(t.id), kind: holdKinds.get(t.kind),
+      name: boundedName(String(t.description ?? t.label ?? t.command ?? "")) }))
+    if (!this.holdResting()) return this.holdAsked ? { work, said: this.heard, working: true } : null
+    if (work.length === 0) return null
+    this.holdAsked = true
+    const cap = this.config.turnCap ?? 0
+    return { work, said: this.heard, ...(cap > 0 ? { steps_left: Math.max(0, cap - this.requests) } : {}) }
+  }
+
+  // holdTell tells the hold client anew as the main agent comes to rest or
+  // goes to work, or what it rests beside or the note heard changes: a note
+  // heard after it counted as lost ends a turn the agent may seem to rest in.
+  holdTell() {
+    if (this.hold === null) return
+    const now = this.holdResting() ? JSON.stringify([this.heard, this.listed.map((t) => t.id)]) : ""
+    if (now === this.holdKey) return
+    this.holdKey = now
+    this.hold.changed()
+  }
+
+  // holdResting is whether the main agent rests: behind the gate (quiet), with
+  // no note of the engine's under way and no ended sub-agent's notice owed it.
+  holdResting() {
+    return this.quiet() && this.sending === null && !this.owed
+  }
+
+  // quiet is THE GATE a note of the engine's waits at: no _qwencode/start_turn
+  // is open, the newest heartbeat holds no notification and no turn of the
+  // session's own, and no cron fire began a turn since the last beat at rest.
+  // A run Qwen Code beats nothing for is gated on its turns alone.
+  quiet() {
+    return this.turns.size === 0 && !this.cronTurn &&
+      !this.beat.holds.some((h) => h?.category === "notification" || h?.category === "session")
+  }
+
+  // gate wakes the note waiting at the gate, if any, to look again.
+  gate() {
+    const waiting = this.gated
+    this.gated = () => {}
+    waiting()
+  }
+
+  // heartbeat reads one beat of Qwen Code's active work, for the run's session:
+  // one older than a beat read is passed over, and one at rest ends the cron
+  // turn seen before it, which no notice ends.
+  heartbeat(params) {
+    const seq = Number(params?.seq)
+    if (!Number.isSafeInteger(seq) || seq <= this.beat.seq) return
+    const mine = (Array.isArray(params?.sessions) ? params.sessions : []).find((x) => x?.sessionId === this.config.session)
+    const holds = Array.isArray(mine?.holds) ? mine.holds : []
+    this.beat = { seq, holds }
+    if (!holds.some((h) => h?.category === "notification" || h?.category === "session")) this.cronTurn = false
+    this.gate()
+    this.holdTell()
+  }
+
+  // updated reads one of the session's updates for a held run: a request's
+  // usage counted, as the runner counts it; a scheduled fire's prompt (a cron
+  // job's or a loop wakeup's), which begins a turn no start_turn asks for and
+  // crosses a note of the engine's written and not yet in front of the agent,
+  // what was due then read at once; the start of a request for a client's
+  // prompt (clientRequest) puts a note written in front of the agent, and
+  // nothing else does. A FIRE AFTER THAT START is a turn of its own:
+  // Qwen Code starts the one queued behind a prompt before it answers that
+  // prompt (measured on 0.28.4).
+  updated(update, fired) {
+    if (update?.sessionUpdate === "agent_message_chunk" && update._meta?.usage) this.requests++
+    const mine = this.sending
+    if (update?.sessionUpdate === "user_message_chunk" && scheduledSources.has(update._meta?.source)) {
+      this.cronTurn = true
+      if (mine?.written && !mine.delivered && !mine.shut) {
+        mine.crossed.push({ job: fired, ...this.schedule.dueAt(this.schedule.now(), fired === undefined || this.config.load) })
+      }
+      return
+    }
+    // NOT ON ANY OTHER UPDATE: a hook's word comes before the prompt reaches
+    // the model, or not, and a sub-agent's request, a notice's display chunk
+    // or a session's bookkeeping can land as the note waits (measured).
+    if (this.blocked === null && mine?.written && clientRequest(update)) this.holdDelivered(mine)
+  }
+
+  // holdSay takes the engine's note number, text, for the session: given at
+  // once, and said once the gate opens (holdSend). One heard before is given
+  // again with nothing said; while another is under way, only that one is.
+  holdSay(session, text, number) {
+    if (number <= this.heard) {
+      this.hold.changed()
+      return true
+    }
+    // NONE ONCE A HOOK KEPT THE BRIEF OR A NOTE OF THE ENGINE'S: the run ends.
+    if (this.blocked !== null) return false
+    if (this.sending !== null) return this.sending.number === number
+    const mine = { number, written: false, taken: false, delivered: false, lost: false, crossed: [] }
+    this.sending = mine
+    this.holdTell()
+    this.holdUnheard(mine)
+    this.holdSend(session, text, mine)
+    return true
+  }
+
+  // holdSend writes mine as a session/prompt of its own once the gate opens,
+  // never once the run stops, the engine ends it, a hook kept the run's own
+  // prompt, or the note is heard or given up. Its turn's end has it heard,
+  // unless a person's note drained into it and kept cut it (block).
+  async holdSend(session, text, mine) {
+    const off = () => this.stopping || this.outputClosed || this.holdOver !== null || this.blocked !== null || mine.lost ||
+      mine.number <= this.heard
+    while (!off() && !this.quiet()) await new Promise((resolve) => (this.gated = resolve))
+    if (off()) {
+      if (this.sending === mine) this.sending = null
+      this.holdTell()
+      return
+    }
+    mine.written = mine.taken = true
+    this.out({ type: "crewlet_qwen_said", number: mine.number, message: text })
+    const m = await this.call("session/prompt", { sessionId: session, prompt: [{ type: "text", text }] }, true)
+    mine.taken = false
+    this.hookOver()
+    this.unrequested(mine)
+    const reason = m?.result?.stopReason
+    if (typeof reason === "string" && this.blocked === null) {
+      this.lastTurn = reason
+      this.holdDelivered(mine)
+      if (!mine.cut) this.heard = Math.max(this.heard, mine.number)
+    } else if (this.blocked === null) {
+      process.stderr.write(`crewlet: Qwen Code did not take the engine's note ${mine.number}: ${String(m?.error?.message ?? "")}\n`)
+    }
+    this.crossings(mine)
+    if (this.sending === mine) this.sending = null
+    this.gate()
+    this.holdTell()
+    this.nudge()
+  }
+
+  // personSay sends a person's note the run holds at rest as a prompt of its
+  // own, through the gate the engine's note waits at: Qwen Code hands notes
+  // only to a turn under way (craft/drainMidTurnQueue), and a run at rest may
+  // have no turn again, as kimi_driver.js and opencode_steer.js find. It is
+  // taken from the inbox once the gate opens, and confirmed by its record as
+  // a drained note is (Inbox.record).
+  async personSay(session) {
+    const mine = { person: true, written: false, taken: false, delivered: false, lost: false, crossed: [] }
+    this.sending = mine
+    this.holdTell()
+    const off = () => this.stopping || this.outputClosed || this.holdOver !== null || this.blocked !== null
+    while (!off() && !this.quiet()) await new Promise((resolve) => (this.gated = resolve))
+    const note = off() ? undefined : this.inbox.take()
+    if (note !== undefined) {
+      mine.written = mine.taken = true
+      const m = await this.call("session/prompt", { sessionId: session, prompt: [{ type: "text", text: note }] }, true)
+      mine.taken = false
+      this.hookOver()
+      this.unrequested(mine)
+      // A KEPT NOTE'S TURN IS NO TURN OF THE AGENT'S: the run's end is told by
+      // the turn before it.
+      if (typeof m?.result?.stopReason === "string") {
+        if (!mine.kept) this.lastTurn = m.result.stopReason
+      } else if (this.blocked === null) {
+        process.stderr.write(`crewlet: Qwen Code did not take a person's note: ${String(m?.error?.message ?? "")}\n`)
+      }
+      this.crossings(mine)
+    }
+    if (this.sending === mine) this.sending = null
+    this.gate()
+    this.holdTell()
+    this.nudge()
+  }
+
+  // holdUnheard gives mine up as not given, for the engine to say again, once
+  // it has spent the hold's unheardMs neither in front of the agent nor waiting
+  // at the gate: time behind a turn Qwen Code opened, or one it was refused, is
+  // waiting, and so is time its session/prompt goes unanswered, which Qwen Code
+  // runs at once (taken): neither is lost (unheardClock).
+  holdUnheard(mine) {
+    unheardClock({
+      unheardMs: this.config.hold.unheardMs,
+      waiting: () => mine.taken || (!mine.written && !this.quiet()),
+      over: () => this.sending !== mine || mine.delivered,
+      lost: () => {
+        mine.lost = true
+        this.sending = null
+        this.gate()
+        this.holdTell()
+      },
+    })
+  }
+
+  // holdDelivered tells the hold client mine is in front of the agent, where
+  // it is the engine's.
+  holdDelivered(mine) {
+    if (mine.delivered) return
+    mine.delivered = true
+    if (!mine.person) this.hold?.delivered(mine.number)
+  }
+
+  // holdStop stops each task the run listed, the engine having ended it, by
+  // qwen/control/session/task/cancel naming its kind, and waits for the turns
+  // Qwen Code opens to tell of each to START, within holdEndBoundMs: a
+  // stopped task's end is told in a turn of its own, which runs whole, so a
+  // sub-agent stopped is heard (measured on 0.28.4). A note already written
+  // runs whole too, past the bound: its prompt is the session's to answer.
+  // THE BEAT AT REST THAT ENDS THE WAIT comes after the last cancel's answer
+  // in Qwen Code's output, counted from the beat as that answer was read, not
+  // as its await resumed, by when a beat read with it has been counted, nor
+  // from before the cancels, which a periodic beat passes before a stopped
+  // task's turn opens. A wait the bound ends says so.
+  async holdStop(session) {
+    let beat = this.beat.seq
+    for (const t of this.listed) {
+      const done = await this.call("qwen/control/session/task/cancel", { sessionId: session, taskId: String(t.id),
+        taskKind: t.kind }, true, stopWaitMs)
+      beat = done?.beatSeq ?? this.beat.seq
+      if (!done || done.error) {
+        process.stderr.write(`crewlet: Qwen Code did not stop the ${t.kind} ${t.id} the engine ended: ` +
+          `${String(done?.error?.message ?? "no answer")}\n`)
+      }
+    }
+    const until = Date.now() + holdEndBoundMs
+    while (!this.stopping && !this.outputClosed && this.listed.length > 0) {
+      if (this.turns.size === 0 && this.sending === null && this.beat.seq > beat && this.quiet()) break
+      if (this.turns.size === 0 && this.sending === null && Date.now() >= until) {
+        process.stderr.write(`crewlet: Qwen Code did not settle within ${holdEndBoundMs / 1000}s of the engine's end; the run ends\n`)
+        break
+      }
+      await this.pause(taskPollMs)
+    }
+  }
+
+  // unrequested forgets the fires seen as mine's prompt went in where it was
+  // answered with no request started, as a prompt a hook keeps is: nothing
+  // carried a fire's prompt to the model in its turn, so each fire was a turn
+  // of its own that Qwen Code started before answering it (updated).
+  unrequested(mine) {
+    if (!mine.delivered) mine.crossed = []
+  }
+
+  // crossings names each scheduled fire whose turn began as mine's prompt
+  // went in: Qwen Code folded the fire's prompt into the note's turn, and
+  // cleared the fires queued behind it (measured on 0.28.4). The job folded
+  // is the one whose prompt the fire's is, where one alone is; those possibly
+  // dropped are the others due then (Schedule.dueAt), and where it cannot
+  // tell it says so.
+  crossings(mine) {
+    const note = mine.person ? "a person's note" : `the engine's note ${mine.number}`
+    for (const { job, dropped, unsure } of mine.crossed) {
+      const folded = job === undefined ? [] : [jobName(job)]
+      this.out({ type: "crewlet_qwen_crossed", folded, dropped, unsure })
+      process.stderr.write(`crewlet: a scheduled fire's turn began as ${note} went in, and Qwen Code ` +
+        `folded its prompt into the note's turn (${folded[0] ?? "a job the run did not see made"})` +
+        (dropped.length > 0 ? `; it may have dropped the fires of ${dropped.join("; ")}` : "") +
+        (unsure ? "; other scheduled prompts due then may have been dropped by Qwen Code" : "") + "\n")
+    }
   }
 
   // pause waits ms, or until a turn ends, a signal stops the run or Qwen Code
@@ -413,6 +889,7 @@ class Host {
   stop() {
     if (this.stopping) return
     this.stopping = true
+    this.gate()
     if (this.settling) {
       this.notify("session/cancel", { sessionId: this.config.session })
       this.nudge()
@@ -509,6 +986,7 @@ class Host {
   closed(why) {
     this.outputClosed = true
     this.nudge()
+    this.gate()
     for (const [, settle] of this.pending) settle({ error: { message: why } })
     this.pending.clear()
   }
@@ -524,7 +1002,14 @@ class Host {
     if (m.id !== undefined && m.method === undefined) {
       const settle = this.pending.get(m.id)
       this.pending.delete(m.id)
-      settle?.(m)
+      // THE HEARTBEAT AS THE ANSWER WAS READ: the caller resumes only once
+      // the rest of its read is handled, a beat after the answer with it
+      // (holdStop).
+      settle?.({ ...m, beatSeq: this.beat.seq })
+      return
+    }
+    if (m.method === "qwen/notify/channel/active-work") {
+      this.heartbeat(m.params)
       return
     }
     if (m.method === "session/update") {
@@ -534,18 +1019,31 @@ class Host {
         this.failedRequest = String(life.executionId ?? "")
       }
       const update = m.params?.update
+      this.hooked(update)
       this.told(update)
+      const fired = this.schedule.update(update)
       process.stdout.write(line + "\n")
+      this.updated(update, fired)
       return
     }
     if (m.method === "_qwencode/end_turn" && this.turns.delete(m.params?.turnId)) {
       this.lastTurn = String(m.params?.reason ?? "")
       this.nudge()
+      this.gate()
     }
     if (m.id === undefined) return
     switch (m.method) {
       case "_qwencode/start_turn":
-        // AT ONCE, as the ask above: a late answer breaks the turn.
+        // AT ONCE, as the ask above: a late answer breaks the turn. REFUSED
+        // only from a note's write until it is in front of the agent, where
+        // a turn begun would be cut by the note's prompt. NEVER WHILE IT WAITS
+        // AT THE GATE: Qwen Code asks again at 1, 2 and 4 s, then retains the
+        // notice until a prompt's turn ends, its notification hold beaten on,
+        // so the gate never opens and the note never goes (measured on 0.28.4).
+        if (this.sending?.written && !this.sending.delivered) {
+          this.answer(m.id, { accepted: false })
+          return
+        }
         this.turned++
         this.turns.add(m.params?.turnId)
         this.answer(m.id, {})
@@ -597,11 +1095,252 @@ class Host {
   }
 }
 
+// Schedule is the jobs the run scheduled with Qwen Code's own scheduler, read
+// off its calls in the session's updates: Qwen Code lists no job to a client
+// (qwen/status/session/tasks holds none). A `cron_create` call's result names
+// the job it made, `Scheduled <id> (<cron>)`, and a `loop_wakeup` call's the
+// one-time wakeup it set, `Loop wakeup <id> scheduled for <ISO time>`, which
+// replaces the wakeup pending. Each job's prompt is kept trimmed, as Qwen Code
+// keeps it; its fire is a user_message_chunk of that text from `cron` or
+// `loop`. A one-time job is gone once it fires, or once its time passes; any
+// job, once `cron_delete` names it (all measured on 0.28.4,
+// testdata/qwen/0.28.4/schedule.updates.jsonl).
+class Schedule {
+  constructor(qwenHome, now) {
+    // now is the clock jobs are made, fired and due by (scheduleNow).
+    this.now = now
+    // calls is each scheduling call's tool and input, by its id, until it
+    // ends; jobs each job made and not gone, by its id, in the order made.
+    // blind is set once the run cannot name every job a fire may be of: a
+    // durable job an earlier run left with the project, which Qwen Code fires
+    // in this one, or a fire of no job the run saw made.
+    this.calls = new Map()
+    this.jobs = new Map()
+    this.blind = durableJobs(qwenHome)
+  }
+
+  // update reads one session/update; the job a fire is of where its text
+  // names one alone, else undefined.
+  update(u) {
+    if (u?.sessionUpdate === "user_message_chunk" && scheduledSources.has(u._meta?.source)) {
+      return this.fired(u.content?.text, u._meta.source)
+    }
+    const id = u?.toolCallId
+    if (typeof id !== "string" || (u.sessionUpdate !== "tool_call" && u.sessionUpdate !== "tool_call_update")) return undefined
+    const call = this.calls.get(id) ?? {}
+    if (typeof u._meta?.toolName === "string") call.tool = u._meta.toolName
+    if (!scheduleTools.has(call.tool)) return undefined
+    if (u.rawInput && typeof u.rawInput === "object" && Object.keys(u.rawInput).length > 0) call.input = u.rawInput
+    this.calls.set(id, call)
+    if (u.status !== "completed" && u.status !== "failed") return undefined
+    this.calls.delete(id)
+    const input = call.input ?? {}
+    if (u.status !== "completed") return undefined
+    if (call.tool === "cron_delete") {
+      this.jobs.delete(String(input.id ?? ""))
+      return undefined
+    }
+    const output = typeof u.rawOutput === "string" ? u.rawOutput : ""
+    if (typeof input.prompt !== "string") return undefined
+    const prompt = input.prompt.trim()
+    if (call.tool === "loop_wakeup") {
+      const set = /^Loop wakeup (\S+) scheduled for (\S+)/.exec(output)
+      const at = set === null ? NaN : Date.parse(set[2])
+      if (Number.isNaN(at)) return undefined
+      for (const job of this.jobs.values()) if (job.wakeup) this.jobs.delete(job.id)
+      this.jobs.set(set[1], { id: set[1], at, prompt, wakeup: true, recurring: false, made: this.now() })
+      return undefined
+    }
+    const made = /^Scheduled (\S+) \(/.exec(output)
+    if (made === null || typeof input.cron !== "string") return undefined
+    this.jobs.set(made[1], { id: made[1], cron: input.cron, prompt, recurring: input.recurring !== false,
+      durable: input.durable === true, made: this.now() })
+    return undefined
+  }
+
+  // fired reads a fire's prompt: the job it is of where one alone of those
+  // its source fires has that prompt, or a sentinel its echo is of
+  // (loopEchoes); its fire then kept and a one-time job gone. A wakeup fires
+  // from "loop", a cron job from "cron" (0.28.4's bundle: the scheduler names
+  // an @wakeup job's fire "loop"; schedule.updates.jsonl).
+  fired(text, source) {
+    const echoes = loopEchoes(text)
+    const of = [...this.jobs.values()].filter((job) => (source === "loop") === (job.wakeup === true) &&
+      (job.prompt === text || echoes.has(job.prompt)))
+    if (of.length !== 1) {
+      this.blind = true
+      return undefined
+    }
+    const job = of[0]
+    job.fired = this.now()
+    if (!job.recurring) this.jobs.delete(job.id)
+    return job
+  }
+
+  // pending is each job left, named for the run's report by its schedule, its
+  // kind and its prompt: a session-only job ends as Qwen Code exits, a durable
+  // one is kept with the project, which a later run may fire. A one-time job
+  // whose time has passed is not left: Qwen Code fired it, or dropped it as
+  // the note's turn crossed it.
+  pending() {
+    const now = this.now()
+    return [...this.jobs.values()].filter((job) => job.recurring || !onceDue(job, now)).map(jobName)
+  }
+
+  // dueAt is the jobs whose fires Qwen Code may have dropped as a fire at at
+  // was folded into another turn, which clears the fires queued behind it
+  // (measured on 0.28.4): each recurring job with a minute due since it was
+  // made or last seen firing (the folded one's own fire, so never it), and
+  // each one-time job due by at, early as 0.28.4's scheduler fires one
+  // (onceDue); a one-time job named is gone. unsure is set where it cannot tell: a
+  // schedule it cannot read, a job it cannot see (blind), or a caller's
+  // reason (a fire of no job it saw made, a continued session).
+  dueAt(at, unsure) {
+    const dropped = []
+    for (const job of this.jobs.values()) {
+      const due = job.recurring ? cronDue(job.cron, Math.max(job.made, job.fired ?? 0), at) : onceDue(job, at, true)
+      if (due === undefined) unsure = true
+      if (!due) continue
+      dropped.push(jobName(job))
+      if (!job.recurring) this.jobs.delete(job.id)
+    }
+    return { dropped, unsure: unsure || this.blind }
+  }
+}
+
+// loopEchoes is the sentinel prompts a fire's text may be the echo of: Qwen
+// Code fires a /loop job's sentinel with an echo of its own, never the prompt
+// (measured on 0.28.4: `<<loop.md>>`'s told as "Loop tick — tasks from
+// project loop.md"). "Loop tick — …" is a loop.md sentinel's alone, and
+// "Autonomous loop tick" an autonomous one's or a loop.md one's where loop.md
+// is missing (0.28.4's bundle: #executeCronPromptInner's echoText,
+// LoopTickResolver.resolve); none for any other text.
+const loopMdSentinels = new Set(["<<loop.md>>", "<<loop.md-dynamic>>"])
+const loopSentinels = new Set([...loopMdSentinels, "<<autonomous-loop>>", "<<autonomous-loop-dynamic>>"])
+function loopEchoes(text) {
+  const echo = String(text ?? "").trim()
+  if (echo === "Autonomous loop tick") return loopSentinels
+  const loopMd = /^Loop tick \u2014 (tasks from (project|home) loop\.md|loop\.md temporarily unavailable)$/.test(echo)
+  return loopMd ? loopMdSentinels : new Set()
+}
+
+// scheduledSources is the user_message_chunk sources of a scheduled fire's
+// prompt, and scheduleTools the calls that make or end a job (0.28.4).
+const scheduledSources = new Set(["cron", "loop"])
+const scheduleTools = new Set(["cron_create", "cron_delete", "loop_wakeup"])
+
+// cronEarlyMs is how early Qwen Code may fire a one-time job, as read off
+// 0.28.4's bundle: computeJitter returns -(hash % MAX_ONESHOT_JITTER_MS), that
+// bound 90e3, only where the job's next fire time's getMinutes() % 30 === 0,
+// and nothing early for any other one-time job. A recurring job's jitter
+// there is +(hash % min(a tenth of its period, 15 minutes)), never early, so
+// dueAt counts its minutes from its last fire seen, a late fire still due.
+const cronEarlyMs = 90_000
+
+// scheduleNow is the clock the run's scheduling reads: the wall clock. A test
+// stops it at a time of its own with a module it preloads (`node --import`,
+// testdata/qwen/schedule_clock.mjs) that sets scheduleClock before this runs;
+// no variable, flag or setting of a run's reaches it.
+const scheduleClock = Symbol.for("crewlet.qwen.scheduleNow")
+const scheduleNow = typeof globalThis[scheduleClock] === "function" ? globalThis[scheduleClock] : () => Date.now()
+
+// wakeupSlackMs is how far past a fire's prompt a wakeup set for then counts
+// as due by it: a wakeup fires on its own time, and the second covers the
+// helper reading the fire later than Qwen Code's timer ran.
+const wakeupSlackMs = 1_000
+
+// onceDue is whether a one-time job's time has come by at: a wakeup's own
+// time, a cron job's first minute since it was made. Early, as a fire at at
+// reads it, a wakeup's time a second past at counts too, and a cron job's
+// minute up to cronEarlyMs past at where that minute is a multiple of 30;
+// undefined where the job's schedule cannot be read.
+function onceDue(job, at, early = false) {
+  if (job.wakeup) return job.at <= at + (early ? wakeupSlackMs : 0)
+  const first = cronFirst(job.cron, job.made, at + (early ? cronEarlyMs : 0))
+  if (first === undefined || first === null) return first === null ? false : undefined
+  return first <= at || new Date(first).getMinutes() % 30 === 0
+}
+
+// durableJobs is whether an earlier run left durable jobs, which Qwen Code
+// fires in this one: any job in a scheduled_tasks.json under its home's tmp
+// directory as the run begins (0.28.4 keeps a project's under the project's
+// hash, which is not worked out here, so another project's counts too). A
+// home it cannot read holds none.
+function durableJobs(qwenHome) {
+  let dirs = []
+  try {
+    dirs = fs.readdirSync(path.join(qwenHome, "tmp"))
+  } catch {
+    return false
+  }
+  return dirs.some((dir) => {
+    try {
+      const jobs = JSON.parse(fs.readFileSync(path.join(qwenHome, "tmp", dir, "scheduled_tasks.json"), "utf8"))
+      return Array.isArray(jobs) && jobs.length > 0
+    } catch {
+      return false
+    }
+  })
+}
+
+// cronDue is whether expr, a 5-field cron schedule in local time as Qwen Code
+// reads one, names a minute in (from, to]; undefined where it cannot be read.
+function cronDue(expr, from, to) {
+  const first = cronFirst(expr, from, to)
+  return first === undefined ? undefined : first !== null
+}
+
+// cronFirst is the first minute in (from, to] expr names (cronDue), null for
+// none.
+function cronFirst(expr, from, to) {
+  const fields = String(expr).trim().split(/\s+/)
+  if (fields.length !== 5) return undefined
+  const bounds = [[0, 59], [0, 23], [1, 31], [1, 12], [0, 7]]
+  const sets = fields.map((f, i) => cronField(f, bounds[i][0], bounds[i][1]))
+  if (sets.some((set) => set === undefined)) return undefined
+  if (sets[4].has(7)) sets[4].add(0)
+  // EITHER DAY where both day fields are restricted, as cron reads them.
+  const either = fields[2] !== "*" && fields[4] !== "*"
+  for (let t = Math.floor(from / 60_000) * 60_000 + 60_000; t <= to; t += 60_000) {
+    const d = new Date(t)
+    const dom = sets[2].has(d.getDate())
+    const dow = sets[4].has(d.getDay())
+    if (sets[0].has(d.getMinutes()) && sets[1].has(d.getHours()) && sets[3].has(d.getMonth() + 1) &&
+      (either ? dom || dow : dom && dow)) return t
+  }
+  return null
+}
+
+// cronField is the values one cron field names within [lo, hi]: a list of
+// `*`, a value or a range, each with an optional step; undefined for anything
+// else (a name, `@daily`), which cronDue cannot read.
+function cronField(field, lo, hi) {
+  const out = new Set()
+  for (const part of field.split(",")) {
+    const m = /^(\*|(\d+)(?:-(\d+))?)(?:\/(\d+))?$/.exec(part)
+    if (m === null) return undefined
+    const a = m[1] === "*" ? lo : Number(m[2])
+    const b = m[1] === "*" ? hi : m[3] !== undefined ? Number(m[3]) : m[4] !== undefined ? hi : a
+    const step = m[4] !== undefined ? Number(m[4]) : 1
+    if (a < lo || b > hi || a > b || step < 1) return undefined
+    for (let v = a; v <= b; v += step) out.add(v)
+  }
+  return out
+}
+
+// jobName is how a run's report names a scheduled job: a cron job by its
+// schedule, a wakeup by its time.
+function jobName(job) {
+  if (job.wakeup) return `${new Date(job.at).toISOString()} (wakeup): ${job.prompt}`
+  return `${job.cron} (${job.recurring ? "recurring" : "once"}${job.durable ? ", durable" : ""}): ${job.prompt}`
+}
+
 // Inbox is the run's notes: polled from the notes route while the turn runs,
 // handed at the next ask, and confirmed read once the chat file records them.
 class Inbox {
   constructor(config, out) {
     this.url = config.notes ?? ""
+    this.keptFile = config.kept ?? ""
     this.out = out
     // loaded says the run continues a session, whose chat file exists.
     this.loaded = config.load === true
@@ -614,6 +1353,8 @@ class Inbox {
     this.handed = []
     this.matched = []
     this.owed = []
+    // last is the notes handed last, by one drain or take (kept).
+    this.last = []
     this.life = new AbortController()
     this.refused = false
     this.offset = 0
@@ -648,11 +1389,45 @@ class Inbox {
   // it.
   drain() {
     const notes = this.held.splice(0)
+    if (notes.length > 0) this.last = notes
     for (const note of notes) {
       this.handed.push(note)
       this.out({ type: "crewlet_qwen_note", id: note.id, message: note.message })
     }
     return notes.map((note) => note.message)
+  }
+
+  // take hands the oldest note held as a prompt of its own, its text whole,
+  // which Qwen Code records as a user message of that text alone (plain).
+  take() {
+    const note = this.held.shift()
+    if (note === undefined) return undefined
+    note.plain = true
+    this.last = [note]
+    this.handed.push(note)
+    this.out({ type: "crewlet_qwen_note", id: note.id, message: note.message })
+    return note.message
+  }
+
+  // kept drops, and returns, the notes handed last, which a hook kept from
+  // the model: Qwen Code records such a prompt all the same (measured on
+  // 0.28.4), so a later
+  // reply must not confirm it, here or off the record after the run, which
+  // skips each inbox id written to the box's record of the run's start
+  // (qwenconfirm.go, qwenRunFrom).
+  kept() {
+    const notes = this.last
+    this.last = []
+    this.handed = this.handed.filter((note) => !notes.includes(note))
+    this.matched = this.matched.filter((note) => !notes.includes(note))
+    const ids = notes.map((note) => note.inbox).filter((id) => typeof id === "string" && /^[^\s]+$/.test(id))
+    if (this.keptFile === "" || ids.length === 0) return notes
+    try {
+      fs.appendFileSync(this.keptFile, ids.map((id) => "kept " + id + "\n").join(""))
+    } catch (err) {
+      process.stderr.write(`crewlet: the run's record of a note a hook kept could not be written: ${err.message}\n`)
+    }
+    return notes
   }
 
   // stop ends the polling and confirms what the chat file shows. A match no
@@ -705,7 +1480,7 @@ class Inbox {
     if (!Array.isArray(notes)) return false
     for (const note of notes) {
       if (!wellFormed(note) || note.seq <= this.cursor) continue
-      this.held.push({ id: note.id, message: note.message })
+      this.held.push({ id: note.id, inbox: note.inbox, message: note.message })
       this.cursor = note.seq
     }
     return true
@@ -780,8 +1555,10 @@ class Inbox {
         tail.set(note.message, n - 1)
         return n > 0
       })
-    } else if (r?.type === "user" && r?.subtype === "mid_turn_user_message") {
-      const at = this.handed.findIndex((note) => r?.message?.parts?.[0]?.text === framing + note.message)
+    } else if (r?.type === "user" && (r.subtype === "mid_turn_user_message" || r.subtype === undefined)) {
+      const text = r.message?.parts?.[0]?.text
+      const at = this.handed.findIndex((note) => (note.plain ? r.subtype === undefined && text === note.message
+        : r.subtype !== undefined && text === framing + note.message))
       if (at >= 0) this.matched.push(this.handed.splice(0, at + 1)[at])
     }
   }
@@ -806,6 +1583,43 @@ class Inbox {
       await sleep(Math.min(wait, Math.max(0, until - Date.now())))
     }
   }
+}
+
+// turnUpdates is the session/update kinds of a turn's own, never one of the
+// session's own bookkeeping (session_info_update, available_commands_update,
+// usage_update), which ACP lets come between a turn's updates at any time.
+const turnUpdates = new Set(["agent_message_chunk", "agent_thought_chunk", "user_message_chunk", "tool_call", "tool_call_update", "plan"])
+
+// hookSettings names the settings a hook of source came from: `user` is the
+// home's settings.json (measured on 0.28.4); another source is named as Qwen
+// Code names it.
+function hookSettings(source) {
+  return source === "user" ? `its user settings, ${path.join(os.homedir(), ".qwen", "settings.json")}` : `its ${source} settings`
+}
+
+// clientRequest is whether update starts a request of the main agent's for a
+// client's prompt: its executionLifecycle start under the id Qwen Code gives a
+// session/prompt, `<session>########<n>`. A sub-agent's, a notice's turn's and
+// a scheduled fire's ids differ (`<session>#<agent>#<n>`, `…########notification…`,
+// `…########cron<ms>`), and no other update of a turn carries one (all measured
+// on 0.28.4: acp-notice-refused.jsonl, the probe's cron fire).
+function clientRequest(update) {
+  return mainRequest(update) && /########\d+$/.test(String(update._meta.executionLifecycle.promptId ?? ""))
+}
+
+// mainRequest is whether update starts a request of the main agent's, in any
+// turn: a client's prompt's, a notice's or a scheduled fire's.
+function mainRequest(update) {
+  const life = update?._meta?.executionLifecycle
+  return update?.sessionUpdate === "agent_message_chunk" && life?.kind === "request" && life.phase === "started" &&
+    life.subagentId === undefined
+}
+
+// endsWithRunOf is each shell and monitor tasks lists running, which ends with
+// the run, by its id and what it runs.
+function endsWithRunOf(tasks) {
+  return tasks.filter((t) => endsWithRun.has(t?.kind) && t.status === "running")
+    .map((t) => ({ id: String(t.id ?? ""), command: String(t.description ?? t.label ?? t.command ?? "") }))
 }
 
 // workingDir is the run's working directory as the helper names it: its
@@ -1320,7 +2134,9 @@ function realpath(dir) {
 if (mode === "skill") {
   await skill()
 } else if (mode === "run") {
-  process.exitCode = await run()
+  // EXIT ONCE THE RUN IS OVER: a held run's hold client keeps a child, which
+  // would keep node alive past it.
+  process.exit(await run())
 } else if (mode === "restore") {
   process.exitCode = restore()
 } else if (mode === "guard") {

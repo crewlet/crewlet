@@ -196,7 +196,8 @@ const kimiRecordLines = `function val(s, k,  i) { i = index(s, "\"" k "\":\""); 
 function opens(s) { return index($0, "{\"type\":\"" s) == 1 }
 NR <= n { next }
 opens("subagent.spawned\"") { call[val($0, "parentToolCallId")] = 1; task[val($0, "taskId")] = 1 }
-opens("usage.record\"") || opens("turn.ended\"") || opens("subagent.") || opens("task.terminated\"") { print; next }
+opens("usage.record\"") || opens("turn.ended\"") || opens("subagent.") || opens("task.terminated\"") ||
+  opens("cron.add\"") || opens("cron.delete\"") { print; next }
 !opens("context.append_loop_event\"") { next }
 index($0, "\"event\":{\"type\":\"step.begin\"") { print; next }
 index($0, "\"event\":{\"type\":\"tool.call\"") {
@@ -213,8 +214,8 @@ index($0, "\"event\":{\"type\":\"tool.result\"") && (id = val($0, "toolCallId"))
 // kimiUsage is the part of a run's script that adds to its stream the run's own
 // record of its spend, its requests and its turns' ends, once its driver has
 // exited: the mark ([kimiUsageMark]), then every `usage.record`, `turn.ended`,
-// step's beginning ([kimiStepNeedle]) and line of a sub-agent's or a task's life
-// ([kimiRecordLines]) of every agent's wire.jsonl in the
+// step's beginning ([kimiStepNeedle]), line of a sub-agent's or a task's life
+// and cron job's add or delete ([kimiRecordLines]) of every agent's wire.jsonl in the
 // run's session ([kimiSessionOf]) past the lines it held before the run
 // ([kimiLinesBefore]) — the main agent's, its compactions' and each subagent's,
 // which KAP's turns leave out (measured on 2.7.2). One that is there and cannot
@@ -366,12 +367,11 @@ func (Kimi) Output(paths Paths) Output {
 // rules and added directories load as in a person's trusted session; updates
 // and telemetry off, its telemetry bearing the login's token (measured on
 // 2.7.2); the attempts a request gets ([kimiAttemptsPerStep]); the turn cap
-// (KIMI_LOOP_MAX_STEPS_PER_TURN, a model request a step); and the env model's
-// name where a key signs the run in ([kimiModelPins]).
-//
-// KIMI'S CAP IS EACH TURN'S: a note or a goal opens a turn of its own, held to
-// it afresh; the driver holds every agent's turns together to the cap
-// (kimi_driver.js, judged).
+// (KIMI_LOOP_MAX_STEPS_PER_TURN, a model request a step); the env model's name
+// where a key signs the run in ([kimiModelPins]); and the idle reclaim of a run
+// that asks how it ends ([kimiIdleReclaim]). KIMI'S CAP IS EACH TURN'S: a note
+// or a goal opens a turn of its own, held to it afresh; the driver holds every
+// agent's turns together to the cap (kimi_driver.js, judged).
 func (Kimi) Pins(_ context.Context, req sandbox.RunRequest, paths Paths) []Pinned {
 	pins := []Pinned{
 		{Name: "KIMI_CODE_HOME", Value: paths.KimiHome()},
@@ -383,8 +383,30 @@ func (Kimi) Pins(_ context.Context, req sandbox.RunRequest, paths Paths) []Pinne
 	if req.Limits.MaxTurns > 0 {
 		pins = append(pins, Pinned{Name: "KIMI_LOOP_MAX_STEPS_PER_TURN", Value: fmt.Sprint(req.Limits.MaxTurns)})
 	}
+	if kimiHeld(req) {
+		pins = append(pins, Pinned{Name: "KIMI_CODE_SESSION_IDLE_RECLAIM_MS", Value: fmt.Sprint(kimiIdleReclaim.Milliseconds())})
+	}
 	return append(pins, kimiModelPins(req)...)
 }
+
+// kimiIdleReclaim is how long Kimi leaves a session that is not busy before it
+// reclaims it, 30 minutes unless KIMI_CODE_SESSION_IDLE_RECLAIM_MS says
+// otherwise, pinned on a run that asks to [holdAnswered]: A HOLD NEVER
+// OUTLASTS ITS SESSION. 2.7.2's bundle (retained) counts a turn, a compaction,
+// a pending interaction, a cron job and A BACKGROUND TASK ALONE as busy
+// (read, not measured), so what a held run reports keeps its session by
+// itself: the pin is the bound behind that, should a release count less.
+const kimiIdleReclaim = holdAnswered
+
+// kimiHeld is whether the run asks the engine how it ends, under either of
+// its job's bridge tokens ([sandbox.RunRequest.FreshWiring]).
+func kimiHeld(req sandbox.RunRequest) bool {
+	return req.Hold != "" || req.FreshWiring != nil && req.FreshWiring.Hold != ""
+}
+
+// asksHold implements [holdAsker]: the driver asks, where the run has a hold
+// route (kimi_driver.js, through hold_client.mjs).
+func (Kimi) asksHold() {}
 
 // Events is a new decoder for one stream, read whole or followed ([Decoder]).
 func (Kimi) Events() Decoder { return &kimiEvents{} }
@@ -423,6 +445,10 @@ type kimiSettings struct {
 	// Checkouts is the driver's hand of a checkout cloned during the run
 	// ([kimiNested]), nil in a box with no note helper for its machine.
 	Checkouts *kimiNestedHand `json:"checkouts,omitempty"`
+	// Hold is where the driver asks the engine how the run ends, nil for a run
+	// that asks nothing ([holdSettings]): KAP listing a note neither active
+	// nor queued, or the main agent at rest, is what counts as unheard.
+	Hold *holdSettings `json:"hold,omitempty"`
 }
 
 // kimiProfileDir is the directory under the home's agents a run's profile is
@@ -481,6 +507,9 @@ func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	if err := box.WriteFile(ctx, paths.KimiDriver(), []byte(kimiDriverSource)); err != nil {
 		return "", fmt.Errorf("executor: writing the Kimi run's driver: %w", err)
 	}
+	if err := box.WriteFile(ctx, paths.HoldClient(), holdClient); err != nil {
+		return "", fmt.Errorf("executor: writing the Kimi run's hold client: %w", err)
+	}
 	settings := kimiSettings{Profile: name, Thinking: req.Effort, Report: paths.SessionReport(),
 		Staging: paths.sessionReportStaging(), ServerPid: paths.KimiServerPid(),
 		Servers: slices.Sorted(maps.Keys(req.MCPServers)), MCPConfig: paths.KimiMCPConfig(), WebDenied: req.WebDenied,
@@ -488,10 +517,14 @@ func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 		ServerStartMs: kimiServerStartMs}
 	// THE NOTE HELPER IN EVERY BOX ITS MACHINE HAS A BUILD FOR, which hands
 	// the checkouts below the start directory theirs ([Kimi.checkoutHome]); a
-	// box with none starts without them, its gate saying so.
-	if err := writeNoteHelper(ctx, box, paths.KimiNoteHelper()); err == nil {
+	// box with none starts without them, its gate saying so, unless the run
+	// asks how it ends, which it asks through the helper.
+	switch err := writeNoteHelper(ctx, box, paths.KimiNoteHelper()); {
+	case err == nil:
 		settings.Checkouts = kimiNested(paths)
-	} else if !errors.Is(err, errNoHelperBuild) {
+	case errors.Is(err, errNoHelperBuild) && kimiHeld(req):
+		return "", fmt.Errorf("executor: a Kimi Code run that asks how it ends asks through the note helper: %w", err)
+	case !errors.Is(err, errNoHelperBuild):
 		return "", err
 	}
 	launch := k.checkoutHome(paths).launchConfig(kimiCheckouts(paths), req.ReportedRepos)
@@ -504,6 +537,7 @@ func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	if req.Steer.Set() {
 		settings.Notes = req.Steer.URL
 	}
+	settings.Hold = holdSettingsOf(req.Hold, paths.KimiNoteHelper(), paths)
 	if err := writeJSON(ctx, box, paths.KimiSettings(), settings); err != nil {
 		return "", fmt.Errorf("executor: writing the Kimi run's settings: %w", err)
 	}
@@ -516,6 +550,7 @@ func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 			settings.Notes = f.Steer.URL
 		}
 		settings.Servers = slices.Sorted(maps.Keys(f.MCPServers))
+		settings.Hold = holdSettingsOf(f.Hold, paths.KimiNoteHelper(), paths)
 		if err := writeJSON(ctx, box, paths.KimiSettingsFresh(), settings); err != nil {
 			return "", fmt.Errorf("executor: writing the Kimi run's settings for a new session: %w", err)
 		}
@@ -862,12 +897,12 @@ func kimiMCP(s sandbox.MCPServer) map[string]any {
 }
 
 // artifactFiles is the files a Kimi run leaves in its box of its own: its
-// driver and its settings and their fresh copies, which hold the notes route's
+// driver, its hold client, and its settings and their fresh copies, which hold the notes route's
 // token. Its MCP servers stand in the home's file until its script puts the
 // home's own back ([kimiRestoreMCP]); its sessions and login are kept, and the
 // session its driver reported goes with every run's ([Runner.ClearArtifacts]).
 func (Kimi) artifactFiles(p Paths) []string {
-	return []string{p.KimiDriver(), p.KimiSettings(), p.KimiServerPid(), p.KimiSettingsFresh(),
+	return []string{p.KimiDriver(), p.HoldClient(), p.KimiSettings(), p.KimiServerPid(), p.KimiSettingsFresh(),
 		p.KimiMCPConfigFresh(), p.KimiLinesBefore(), p.KimiAgentRecords(), p.KimiAgentRecords() + ".next"}
 }
 

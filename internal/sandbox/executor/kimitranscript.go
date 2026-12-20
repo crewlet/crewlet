@@ -20,15 +20,15 @@ import (
 // kimiNotesHeld is the inbox ids of takes, in serve order and once each, whose
 // note the main agent's wire.jsonl shows reached the model as a current
 // message: its `context.append_message`, a user message under its prompt_id
-// ([KimiNoteID]), then a `usage.record` of `usageScope: turn` (a request of the
-// agent's loop answered) with no compaction, undo or clear between. Measured on
-// 2.7.2: the line is on disk before its request; killed between the two, the
-// record holds the line alone; and past a compaction, whose record names no
-// message it kept, a request may carry the note only inside its summary
-// (ADR-0177), so such a note is told again (code-sandbox.md, "Kimi Code"). A
-// last line with no newline is a write cut off; a line past the bound is no
-// line. Walked for notes ([lineWalk.noteLine]), and its newest summary, if
-// asked ([kimiWireLine.summarised]).
+// ([KimiNoteID]), then a `usage.record` of `usageScope: turn` with no
+// compaction, undo or clear between, nor its prompt completed `blocked` (a
+// hook kept it). Measured on 2.7.2: the line is on disk before its request,
+// alone where the run is killed between; past a compaction a request may carry
+// the note only in its summary (ADR-0177), so it is told again
+// (code-sandbox.md, "Kimi Code"). A last line
+// with no newline is a write cut off; a line past the bound is no line.
+// Walked for notes ([lineWalk.noteLine]), and its newest summary, if asked
+// ([kimiWireLine.summarised]).
 func kimiNotesHeld(ctx context.Context, wire io.Reader, takes []ServedTake, summary *summaryRead) ([]string, error) {
 	asked := make(map[string]string, len(takes))
 	for _, take := range takes {
@@ -76,6 +76,10 @@ func kimiNotesHeld(ctx context.Context, wire io.Reader, takes []ServedTake, summ
 			clear(pending)
 		case "context.apply_compaction", "context.undo", "context.clear":
 			clear(pending)
+		case "prompt.completed":
+			if inbox, ours := asked[l.prompt]; ours && l.reason == "blocked" {
+				delete(pending, inbox)
+			}
 		}
 		if line.ended {
 			break
@@ -96,11 +100,12 @@ func kimiNotesHeld(ctx context.Context, wire io.Reader, takes []ServedTake, summ
 }
 
 // kimiWireLine is what the confirm reader reads of one wire.jsonl line: its
-// type, a message's id and role, and a usage record's scope; whole where each
-// member of those is of its kind, typed where at least its type is.
+// type, a message's id and role, a usage record's scope, and a completed
+// prompt's id and reason; whole where each member of those is of its kind,
+// typed where at least its type is.
 type kimiWireLine struct {
-	typ, id, role, scope string
-	whole, typed         bool
+	typ, id, role, scope, prompt, reason string
+	whole, typed                         bool
 	// summary, where a read asks one, is the line's `summary`.
 	summary *summaryText
 }
@@ -136,6 +141,17 @@ func (l *kimiWireLine) read(w *lineWalk) error {
 			})
 		case "usageScope":
 			l.scope, ok, err = w.wordField(k)
+		case "promptId", "reason":
+			// NOT HELD TO ITS KIND: read for a completed prompt alone, so another
+			// line's member of either name never makes that line partial.
+			var word string
+			word, _, err = w.wordField(k)
+			if name == "reason" {
+				l.reason = word
+			} else {
+				l.prompt = word
+			}
+			return err
 		case "summary":
 			if l.summary == nil {
 				return w.scan.Skip()

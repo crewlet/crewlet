@@ -1,0 +1,234 @@
+{
+ "idle": {
+  "code": 0,
+  "msg": "success",
+  "data": {
+   "active": null,
+   "queued": []
+  },
+  "request_id": "01MA8RA83YNYCQHTTN6EEE329Y"
+ },
+ "client-active-note-queued": {
+  "code": 0,
+  "msg": "success",
+  "data": {
+   "active": {
+    "prompt_id": "crewlet-hold-5",
+    "user_message_id": "crewlet-hold-5",
+    "status": "running",
+    "content": [
+     {
+      "type": "text",
+      "text": "HOLDNOTE-5 a client prompt"
+     }
+    ],
+    "created_at": "2026-12-20T03:35:50.678Z"
+   },
+   "queued": [
+    {
+     "prompt_id": "crewlet-hold-6",
+     "user_message_id": "crewlet-hold-6",
+     "status": "queued",
+     "content": [
+      {
+       "type": "text",
+       "text": "HOLDNOTE-6 queued behind the client prompt"
+      }
+     ],
+     "created_at": "2026-12-20T03:35:52.003Z"
+    }
+   ]
+  },
+  "request_id": "01MA8RAADD171S6CCAV50X2B1P"
+ },
+ "kimi-turn-active": {
+  "code": 0,
+  "msg": "success",
+  "data": {
+   "active": {
+    "prompt_id": "msg_01MA8RCC5W4C2KJHJWPJQBGVPC",
+    "user_message_id": "msg_01MA8RCC5W4C2KJHJWPJQBGVPC",
+    "status": "running",
+    "content": [
+     {
+      "type": "text",
+      "text": "<cron-fire jobId=\"01MA8RAXYANGBJ78KSWFFRBZM5\" cron=\"* * * * *\" recurring=\"false\" coalescedCount=\"1\" stale=\"false\">\n<prompt>\nCRONMARK tick\n</prompt>\n</cron-fire>"
+     }
+    ],
+    "created_at": "2026-12-20T03:37:00.349Z"
+   },
+   "queued": []
+  },
+  "request_id": "01MA8RCDXS9AEHG4D4WQ2AWAD1"
+ },
+ "kimi-turn-note-queued": {
+  "code": 0,
+  "msg": "success",
+  "data": {
+   "active": {
+    "prompt_id": "msg_01MA8RCC5W4C2KJHJWPJQBGVPC",
+    "user_message_id": "msg_01MA8RCC5W4C2KJHJWPJQBGVPC",
+    "status": "running",
+    "content": [
+     {
+      "type": "text",
+      "text": "<cron-fire jobId=\"01MA8RAXYANGBJ78KSWFFRBZM5\" cron=\"* * * * *\" recurring=\"false\" coalescedCount=\"1\" stale=\"false\">\n<prompt>\nCRONMARK tick\n</prompt>\n</cron-fire>"
+     }
+    ],
+    "created_at": "2026-12-20T03:37:00.349Z"
+   },
+   "queued": [
+    {
+     "prompt_id": "crewlet-hold-7",
+     "user_message_id": "crewlet-hold-7",
+     "status": "queued",
+     "content": [
+      {
+       "type": "text",
+       "text": "HOLDNOTE-7 queued behind the cron fire"
+      }
+     ],
+     "created_at": "2026-12-20T03:37:02.152Z"
+    }
+   ]
+  },
+  "request_id": "01MA8RCEXKYTSNP9WA8MJH6A7E"
+ },
+ "abort-queued": {
+  "code": 0,
+  "msg": "success",
+  "data": {
+   "aborted": true
+  },
+  "request_id": "01MA8RCEXN3Z6MF3X24Y584JVK"
+ },
+ "kimi-turn-after-abort": {
+  "code": 0,
+  "msg": "success",
+  "data": {
+   "active": {
+    "prompt_id": "msg_01MA8RCC5W4C2KJHJWPJQBGVPC",
+    "user_message_id": "msg_01MA8RCC5W4C2KJHJWPJQBGVPC",
+    "status": "running",
+    "content": [
+     {
+      "type": "text",
+      "text": "<cron-fire jobId=\"01MA8RAXYANGBJ78KSWFFRBZM5\" cron=\"* * * * *\" recurring=\"false\" coalescedCount=\"1\" stale=\"false\">\n<prompt>\nCRONMARK tick\n</prompt>\n</cron-fire>"
+     }
+    ],
+    "created_at": "2026-12-20T03:37:00.349Z"
+   },
+   "queued": []
+  },
+  "request_id": "01MA8RCFX4KPB34G5EHBVTJ5W9"
+ },
+ "idle-after-cron": {
+  "code": 0,
+  "msg": "success",
+  "data": {
+   "active": null,
+   "queued": []
+  },
+  "request_id": "01MA8RCX3BG7MHG7QSPZRXA58D"
+ },
+ "abort-turn": [
+  {
+   "type": "turn.prompt",
+   "agentId": "main",
+   "input": [
+    {
+     "type": "text",
+     "text": "<cron-fire jobId=\"01MA8RAXYANGBJ78KSWFFRBZM5\" cron=\"* * * * *\" recurring=\"false\" coalescedCount=\"1\" stale=\"false\">\n<prompt>\nCRONMARK tick\n</prompt>\n</cron-fire>"
+    }
+   ],
+   "origin": {
+    "kind": "cron_job",
+    "jobId": "01MA8RAXYANGBJ78KSWFFRBZM5",
+    "cron": "* * * * *",
+    "recurring": false,
+    "coalescedCount": 1,
+    "stale": false
+   },
+   "promptId": "msg_01MA8RCC5W4C2KJHJWPJQBGVPC",
+   "turnId": 4,
+   "trigger": "notify",
+   "time": 1797737820353
+  },
+  {
+   "type": "prompt.aborted",
+   "agentId": "main",
+   "promptId": "crewlet-hold-7",
+   "abortedAt": "2026-12-20T03:37:03.158Z",
+   "time": 1797737823158
+  },
+  {
+   "type": "turn.ended",
+   "agentId": "main",
+   "turnId": 4,
+   "reason": "completed",
+   "durationMs": 14046,
+   "time": 1797737834404
+  },
+  {
+   "type": "prompt.completed",
+   "agentId": "main",
+   "promptId": "msg_01MA8RCC5W4C2KJHJWPJQBGVPC",
+   "finishedAt": "2026-12-20T03:37:14.406Z",
+   "reason": "completed",
+   "time": 1797737834406
+  }
+ ],
+ "notification-turn-active": {
+  "code": 0,
+  "msg": "success",
+  "data": {
+   "active": {
+    "prompt_id": "task:agent-kjkqco8v:completed",
+    "user_message_id": "task:agent-kjkqco8v:completed",
+    "status": "running",
+    "content": [
+     {
+      "type": "text",
+      "text": "<notification id=\"task:agent-kjkqco8v:completed\" category=\"task\" type=\"task.completed\" source_kind=\"background_task\" source_id=\"agent-kjkqco8v\" agent_id=\"agent-0\">\nTitle: Background agent completed\nSeverity: info\nWall time: 4.180 seconds\nsub 5 completed.\n<output-file path=\"/tmp/hp/out/k6/home/.kimi-code/sessions/wd_work_d19448aad9c3/session_41a0b3bf-c8d7-49f8-bcf7-f2862d32a9f3/agents/main/tasks/agent-kjkqco8v/output.log\" bytes=\"15\">\nRead the output file to retrieve the result: /tmp/hp/out/k6/home/.kimi-code/sessions/wd_work_d19448aad9c3/session_41a0b3bf-c8d7-49f8-bcf7-f2862d32a9f3/agents/main/tasks/agent-kjkqco8v/output.log\n</output-file>\n</notification>"
+     }
+    ],
+    "created_at": "2026-12-20T04:48:35.599Z"
+   },
+   "queued": []
+  },
+  "request_id": "01MA8WFGDPM5K765FVEQ20EAV3"
+ },
+ "notification-turn-note-queued": {
+  "code": 0,
+  "msg": "success",
+  "data": {
+   "active": {
+    "prompt_id": "task:agent-kjkqco8v:completed",
+    "user_message_id": "task:agent-kjkqco8v:completed",
+    "status": "running",
+    "content": [
+     {
+      "type": "text",
+      "text": "<notification id=\"task:agent-kjkqco8v:completed\" category=\"task\" type=\"task.completed\" source_kind=\"background_task\" source_id=\"agent-kjkqco8v\" agent_id=\"agent-0\">\nTitle: Background agent completed\nSeverity: info\nWall time: 4.180 seconds\nsub 5 completed.\n<output-file path=\"/tmp/hp/out/k6/home/.kimi-code/sessions/wd_work_d19448aad9c3/session_41a0b3bf-c8d7-49f8-bcf7-f2862d32a9f3/agents/main/tasks/agent-kjkqco8v/output.log\" bytes=\"15\">\nRead the output file to retrieve the result: /tmp/hp/out/k6/home/.kimi-code/sessions/wd_work_d19448aad9c3/session_41a0b3bf-c8d7-49f8-bcf7-f2862d32a9f3/agents/main/tasks/agent-kjkqco8v/output.log\n</output-file>\n</notification>"
+     }
+    ],
+    "created_at": "2026-12-20T04:48:35.599Z"
+   },
+   "queued": [
+    {
+     "prompt_id": "crewlet-hold-9",
+     "user_message_id": "crewlet-hold-9",
+     "status": "queued",
+     "content": [
+      {
+       "type": "text",
+       "text": "HOLDNOTE-9 queued behind the notification turn"
+      }
+     ],
+     "created_at": "2026-12-20T04:48:37.319Z"
+    }
+   ]
+  },
+  "request_id": "01MA8WFHDKF9DKWNKJ7HTTQKHS"
+ }
+}

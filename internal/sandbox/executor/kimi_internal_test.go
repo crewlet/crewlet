@@ -635,12 +635,12 @@ func TestAWebDeniedKimiRunHasNoWebToolOrService(t *testing.T) {
 // it, told of notes only where it reads them; the run's MCP servers in the
 // home's file with their bearer, the engine's wait, their own start bound
 // (which a home's `[mcp] startup_timeout_ms` would cut) and no deferral; the
-// driver as embedded; and settings naming the profile, the login's model, the
-// notes route, the report and the servers.
+// driver and what it imports, where it resolves; settings naming the profile,
+// model, notes route, report and servers.
 //
 // Mutation: put the text before ${base_prompt}, list AskUserQuestion or
 // AgentSwarm, defer the bridge, drop its start bound, name a key-signed run's
-// model in the session, or leave the guard's servers out: the case fails.
+// model in the session, drop the guard's servers or the hold client: red.
 func TestKimiWriteConfigWritesTheRunsOwnProfileServersAndDriver(t *testing.T) {
 	box := sandbox.NewFakeSandbox("b")
 	paths := PathsFor(box)
@@ -689,6 +689,7 @@ func TestKimiWriteConfigWritesTheRunsOwnProfileServersAndDriver(t *testing.T) {
 	if driver, err := box.ReadFile(t.Context(), paths.KimiDriver()); err != nil || string(driver) != kimiDriverSource {
 		t.Errorf("the driver is not the embedded one (%v)", err)
 	}
+	localImportsStaged(t, box, paths.KimiDriver(), []byte(kimiDriverSource))
 
 	again := sandbox.RunRequest{Model: "k", Env: map[string]string{kimiKeyEnv: "sk"}}
 	if _, err := (Kimi{}).WriteConfig(t.Context(), box, again, Session{}, paths); err != nil {
@@ -772,5 +773,25 @@ func TestAKimiInboxIDIsTheJobsAndTheNotesWithinTheBound(t *testing.T) {
 	}
 	if k.pollCeiling() != 4505 {
 		t.Fatalf("ceiling %d, want the engine's item bound", k.pollCeiling())
+	}
+}
+
+// A TURN A HOOK KEPT IS NO TURN OF THE RUN'S WORK: KAP's events for a person's
+// note a hook blocked (2.7.2's own, recorded) are a turn ended `failed`,
+// `blocked`, with the hook's word as its message. The run's outcome and answer
+// stay its brief's, and the note is named kept, not delivered.
+//
+// Mutation: read the kept turn as the last, or its word as the answer: red.
+func TestAKimiTurnAHookKeptIsNoTurnOfTheRuns(t *testing.T) {
+	t.Parallel()
+	stream := string(kimiFixture(t, "2.7.2", "hook-blocked-person-note.events.jsonl")) +
+		`{"type":"crewlet.note_kept","by":"config.toml: its [[hooks]] entry; it said \"probe hook home blocked STEERBLOCK\""}` + "\n" +
+		`{"type":"crewlet.end","asked":false,"code":0}` + "\n"
+	res := Kimi{}.Parse([]byte(stream))
+	if !res.Success || res.Text != "MAIN-DONE" {
+		t.Errorf("success %v (%s), answer %q; want the brief's turn's", res.Success, res.Error, res.Text)
+	}
+	if want := []string{`config.toml: its [[hooks]] entry; it said "probe hook home blocked STEERBLOCK"`}; !slices.Equal(res.NotesKept, want) {
+		t.Errorf("the run names %q kept, want %q", res.NotesKept, want)
 	}
 }
