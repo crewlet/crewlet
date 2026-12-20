@@ -36,7 +36,7 @@ import (
 //     data nodes hold counts once.
 //   - A turn's part answers `nodes`, those that PUBLISHED its rows
 //     ([store.EventLog.TurnNodes]); a custody keeper holds rows of a turn run elsewhere.
-const Protocol = 11
+const Protocol = 12
 
 // Subject is where a history question is scattered: ONE subject for the whole
 // fleet, every data node serving it, because the answerers are every data node
