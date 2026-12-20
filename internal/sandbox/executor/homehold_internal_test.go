@@ -250,25 +250,103 @@ func TestASharedCopyNoHolderStandsBesideIsNeverThePersons(t *testing.T) {
 	}
 }
 
-// A LOST RECORD GIVES UP THE RUN'S SHARED HOLD: where the run left its held
-// copy, or the shared copy beside the file, as no file, its own put-back fails
-// naming the file and keeps its records; the clear releases the hold without
-// restore, says what is left (homeLeftMark), and leaves the file as the run
-// left it, its lock free. Alone, nothing of the hold is left, so a later run
-// captures the person's file as it then stands; beside another holder, that
-// holder still ends it, writing the person's own back where its copy reads.
+// A LOST RECORD OF THE RUN'S KEEPS NO CLAIM ON A SHARED HOLD: where the run
+// left its held copy, none marker, link record, target record or token record
+// as no file, the put-back never reads it, finds the hold again from the live
+// file and the box, and releases it as any end does: alone, the person's own
+// back (or the file gone, the person having had none); beside another
+// holder, only the run's entry gone, that holder's end writing the person's
+// own back. Nothing of the hold is left, and a later run holds the person's
+// file as it then stands.
+//
+// Mutations, each red: count a lost record of the run's as lost before the
+// shared hold; find no target where its record is lost; find no entry where
+// the token record is lost.
+func TestALostRecordOfTheRunsKeepsNoClaimOnASharedHold(t *testing.T) {
+	t.Parallel()
+	const person, run, edited = `{"theme":"dark"}`, `{"run":1}`, `{"theme":"light"}`
+	for _, lost := range []string{"", heldNone, heldLink, heldTarget, heldToken} {
+		for _, other := range []bool{false, true} {
+			name := map[string]string{"": "held copy", heldNone: "none marker", heldLink: "link record",
+				heldTarget: "target record", heldToken: "token record"}[lost]
+			t.Run(fmt.Sprintf("%s, beside another holder %v", name, other), func(t *testing.T) {
+				t.Parallel()
+				none := lost == heldNone
+				target := filepath.Join(t.TempDir(), "settings.json")
+				if !none {
+					putAt(t, target, person)
+				}
+				// NONE THE PERSON HAS behind a linked directory: a link to no file
+				// is held per run, aside ([heldLink]).
+				boxes, paths := linkedBoxes(t, 3, target, none)
+				hold := func(i int) {
+					t.Helper()
+					if err := execOK(t.Context(), boxes[i], holdHomeShell(paths[i].CopilotSettings(),
+						paths[i].CopilotHeldSettings()), "holding"); err != nil {
+						t.Fatal(err)
+					}
+				}
+				back := func(i int) error {
+					return execOK(t.Context(), boxes[i], putBackHome(paths[i].CopilotSettings(),
+						paths[i].CopilotHeldSettings(), sandbox.HomeLeftSettings), "putting back")
+				}
+				hold(0)
+				if other {
+					hold(1)
+				}
+				putAt(t, target, run)
+				record := paths[0].CopilotHeldSettings() + lost
+				if err := os.Remove(record); err != nil && !os.IsNotExist(err) {
+					t.Fatal(err)
+				}
+				leftDir(t, record)
+				if err := back(0); err != nil {
+					t.Fatalf("the run's put-back with its %s lost: %v", name, err)
+				}
+				for _, suffix := range []string{"", heldNone, heldLink, heldTarget, heldToken} {
+					if _, err := os.Lstat(paths[0].CopilotHeldSettings() + suffix); err == nil {
+						t.Errorf("the run's record %q is left after its put-back", suffix)
+					}
+				}
+				if other {
+					if got := readAt(target); got != run {
+						t.Errorf("with another holder the file holds %q, want it as the runs left it", got)
+					}
+					if err := back(1); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if got := readAt(target); none && got != "" || !none && got != person {
+					t.Errorf("once every holder ended the file holds %q, want the person's own", got)
+				}
+				if left := sharedLeft(t, target); len(left) != 0 {
+					t.Fatalf("left beside the file once every holder ended: %q", left)
+				}
+				putAt(t, target, edited)
+				hold(2)
+				if got := readAt(paths[2].CopilotHeldSettings()); got != edited {
+					t.Errorf("a later run holds %q, want the person's file as it stands, %q", got, edited)
+				}
+			})
+		}
+	}
+}
+
+// A LOST SHARED COPY GIVES UP THE RUN'S HOLD: where the copy beside the file
+// is no file, the run's own put-back fails naming the file and keeps its
+// records; the clear releases the hold without restore, says what is left
+// (homeLeftMark) and leaves the file as the run left it, its lock free.
+// Beside another holder only the run's entry goes, and that holder's end
+// says the same. Nothing of the hold is left, and a later run holds the
+// person's file as it then stands.
 //
 // Mutations, each red: read a lost shared copy; release no hold at a lost
 // record; release a hold another holder still has.
-func TestALostRecordGivesUpTheRunsSharedHold(t *testing.T) {
+func TestALostSharedCopyGivesUpTheRunsHold(t *testing.T) {
 	t.Parallel()
 	const person, run, edited = `{"theme":"dark"}`, `{"run":1}`, `{"theme":"light"}`
-	for _, tc := range []struct {
-		name          string
-		shared, other bool
-	}{{"held copy lost, alone", false, false}, {"shared copy lost, alone", true, false},
-		{"held copy lost, beside another holder", false, true}, {"shared copy lost, beside another holder", true, true}} {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, other := range []bool{false, true} {
+		t.Run(fmt.Sprintf("beside another holder %v", other), func(t *testing.T) {
 			t.Parallel()
 			target := filepath.Join(t.TempDir(), "settings.json")
 			putAt(t, target, person)
@@ -283,19 +361,23 @@ func TestALostRecordGivesUpTheRunsSharedHold(t *testing.T) {
 			back := func(i int) string {
 				return putBackHome(paths[i].CopilotSettings(), paths[i].CopilotHeldSettings(), sandbox.HomeLeftSettings)
 			}
+			cleared := func(i int) {
+				t.Helper()
+				res, err := boxes[i].Exec(t.Context(), "chl=1; "+back(i), sandbox.ExecOptions{})
+				if err != nil || res.ExitCode != 0 || !strings.Contains(res.Stdout, homeLeftMark+string(sandbox.HomeLeftSettings)) {
+					t.Errorf("run %d's clear answered %v, exit %d, %q %q; want what is left said", i+1, err,
+						res.ExitCode, res.Stdout, res.Stderr)
+				}
+			}
 			hold(0)
-			if tc.other {
+			if other {
 				hold(1)
 			}
 			putAt(t, target, run)
-			lost := paths[0].CopilotHeldSettings()
-			if tc.shared {
-				lost = target + heldShared
-			}
-			if err := os.Remove(lost); err != nil {
+			if err := os.Remove(target + heldShared); err != nil {
 				t.Fatal(err)
 			}
-			leftDir(t, lost)
+			leftDir(t, target+heldShared)
 			err := execOK(t.Context(), boxes[0], back(0), "putting back")
 			if err == nil || !strings.Contains(err.Error(), "crewlet: "+paths[0].CopilotSettings()+" was not") {
 				t.Errorf("the run's put-back answered %v, want a failure naming the file", err)
@@ -303,25 +385,19 @@ func TestALostRecordGivesUpTheRunsSharedHold(t *testing.T) {
 			if _, err := os.Lstat(paths[0].CopilotHeldSettings() + heldToken); err != nil {
 				t.Errorf("the run's record of its hold is gone before the clear (%v)", err)
 			}
-			res, err := boxes[0].Exec(t.Context(), "chl=1; "+back(0), sandbox.ExecOptions{})
-			if err != nil || res.ExitCode != 0 || !strings.Contains(res.Stdout, homeLeftMark+string(sandbox.HomeLeftSettings)) {
-				t.Errorf("the clear's put-back answered %v, exit %d, %q %q; want what is left said", err, res.ExitCode,
-					res.Stdout, res.Stderr)
-			}
-			if got := readAt(target); got != run {
-				t.Errorf("after the clear the file holds %q, want it as the run left it, %q", got, run)
-			}
+			cleared(0)
 			if _, err := os.Lstat(target + heldShared + ".lock"); err == nil {
 				t.Error("the shared hold's lock is left taken")
 			}
-			if entries, _ := filepath.Glob(target + heldShared + ".d/*"); len(entries) != map[bool]int{false: 0, true: 1}[tc.other] {
-				t.Errorf("after the clear the hold's entries are %q, want the other holder's alone: %v", entries, tc.other)
+			entries, _ := filepath.Glob(target + heldShared + ".d/*")
+			if other != (len(entries) == 1) || len(entries) > 1 {
+				t.Errorf("after the clear the hold's entries are %q, want the other holder's alone: %v", entries, other)
 			}
-			if tc.other {
-				res, err = boxes[1].Exec(t.Context(), "chl=1; "+back(1), sandbox.ExecOptions{})
-				if want := map[bool]string{false: person, true: run}[tc.shared]; readAt(target) != want {
-					t.Errorf("the other holder's end (%v, %q) left %q, want %q", err, res.Stdout, readAt(target), want)
-				}
+			if other {
+				cleared(1)
+			}
+			if got := readAt(target); got != run {
+				t.Errorf("after the clears the file holds %q, want it as the run left it, %q", got, run)
 			}
 			if left := sharedLeft(t, target); len(left) != 0 {
 				t.Fatalf("left beside the file once every holder ended: %q", left)
@@ -359,7 +435,7 @@ func TestAHoldReleasedWithoutRestoreLeavesTheFileAndTheHeldCopy(t *testing.T) {
 			}
 			putAt(t, target, run)
 			held := paths[0].CopilotHeldSettings()
-			release := releaseHomeHold(held)
+			release := releaseHomeHold(paths[0].CopilotSettings(), held)
 			if err := execOK(t.Context(), boxes[0], release+" && "+release, "releasing"); err != nil {
 				t.Fatal(err)
 			}
