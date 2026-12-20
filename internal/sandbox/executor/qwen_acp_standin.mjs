@@ -48,7 +48,8 @@
 //                     last one's tasks again), each its tasks and then the turns Qwen
 //                     Code opens, each the call it is about (toolUseId, none for
 //                     a shell's), the call of the agent it gives more work
-//                     (again), a note it drains and a hook keeps (drain), its
+//                     (again), a note it drains and a hook keeps (drain), a
+//                     hook letting a prompt by and a reply (hookSays), its
 //                     reply's text and how it ends (reason, none
 //                     for one only a cancel ends); stopAt, the ask at which
 //                     the helper is told to stop; updates, the session/update
@@ -89,6 +90,8 @@
 //                     the hook runs and ending meanwhile;
 //                     usageSlowMs, how long context_usage takes to answer;
 //                     noDrain, a brief's turn that asks for no notes;
+//                     subHook, a sub-agent's UserPromptSubmit hook ending as
+//                     a prompt after the brief's goes in, before its fold;
 //                     heldDrain, the first prompt's turn after the brief's
 //                     draining a note a hook keeps, which ends that turn;
 //                     heldStop, how a prompt's turn after the brief's ends
@@ -211,6 +214,16 @@ async function blockSay(fold) {
   }
   update(rest.at(-1))
   if (fold?.after) await fire(fold)
+}
+
+// hookRan is a UserPromptSubmit hook of agentId's (the main agent's where
+// null) starting and ending, letting its prompt by, as hookBlock tells one.
+function hookRan(agentId) {
+  for (const u of hookBlock.slice(0, 2)) {
+    const life = { ...u._meta.hookLifecycle, agentId }
+    if (life.phase === "ended") life.outcome = "success"
+    update({ ...u, _meta: { hookLifecycle: life } })
+  }
 }
 
 // drainKept is a turn after the brief's draining a note a hook keeps: it marks
@@ -426,6 +439,7 @@ async function held(id, text) {
   if (background?.slowMs) await new Promise((resolve) => setTimeout(resolve, background.slowMs))
   recordPrompt(text)
   const fold = background?.fold
+  if (background?.subHook) hookRan("subagent-1")
   if (fold && !fold.after) await fire(fold)
   request(`${session}########${n}`, "started")
   if (background?.heldDrain && !heldDrained) {
@@ -520,6 +534,12 @@ async function tasks(id) {
     log({ turn: t.toolUseId ?? "shell", ms: told.ms, answer: told.m.result ?? told.m.error })
     notice(about)
     if (t.drain) await drainKept()
+    if (t.hookSays) {
+      hookRan(null)
+      request(turnId, "started")
+      update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: t.hookSays } })
+      usage()
+    }
     if (t.again) {
       const call = { toolCallId: "send-" + turnId, _meta: { toolName: "send_message" } }
       update({ ...call, sessionUpdate: "tool_call", status: "pending", rawInput: {}, _meta: { toolName: "tool_call" } })

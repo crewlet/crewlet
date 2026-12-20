@@ -384,3 +384,33 @@ func TestAQwenNoteOfTheEnginesAKeptNoteCutIsSaidAgain(t *testing.T) {
 			"want the note said twice and the person's kept", code, res.Success, res.Error, said, res.NotesKept, kept)
 	}
 }
+
+// A QWEN HOOK'S END IS OVER AT THE MAIN AGENT'S NEXT REQUEST, AND A
+// SUB-AGENT'S IS NONE OF A PROMPT'S: a hook that let a prompt by in a
+// notice's turn is over once that turn's request starts, so a reply reading
+// like Qwen Code's notice of a block keeps no note; and a sub-agent's hook
+// ending as the engine's note goes in closes no crossing of that note.
+//
+// Mutations: forget a hook at a client's request alone, or take a
+// sub-agent's hook for the main agent's: red.
+func TestAQwenHooksEndIsOverAtTheMainAgentsNextRequest(t *testing.T) {
+	t.Parallel()
+	res, code, kept := qwenKeptRun(t, qwenNote{Seq: 1, ID: "n-1", Inbox: "qwen_1", Message: "use staging",
+		Mark: filepath.Join(t.TempDir(), "never")}, map[string]any{"launched": []string{"c1"}, "noDrain": true,
+		"asks": []map[string]any{
+			{"tasks": []any{qwenTask("agent", "c1", "running")}},
+			{"tasks": []any{qwenTask("agent", "c1", "completed")}, "turns": []map[string]any{{"toolUseId": "c1",
+				"hookSays": "\u2717 **UserPromptSubmit blocked**: a reply of the agent's", "reason": "end_turn"}}},
+			{"tasks": []any{}}}}, nil)
+	if code != 0 || !res.Success || len(res.NotesKept) != 0 || kept != "" {
+		t.Errorf("exit %d, success %v (%s), the run names %q kept and lists %q; want nothing kept",
+			code, res.Success, res.Error, res.NotesKept, kept)
+	}
+	stream, code, _, _, _ := qwenHeldRun(t, map[string]any{"launched": []string{"c1"}, "updates": qwenNever(t, "CRONMARK never"),
+		"subHook": true, "fold": map[string]any{"prompt": "CRONMARK never", "atMs": 0},
+		"asks": []map[string]any{{"tasks": []any{qwenTask("agent", "c1", "running")}}}}, 60_000,
+		`{"do":"say","say":"HOLD-NOTE-1","said":1}`, `@1 {"do":"end","why":"the engine ended it"}`)
+	if folded := (executor.QwenCode{}).Parse(stream).Folded; code != 0 || len(folded) != 1 {
+		t.Errorf("exit %d: the run names %q folded, want the fire a sub-agent's hook came before", code, folded)
+	}
+}

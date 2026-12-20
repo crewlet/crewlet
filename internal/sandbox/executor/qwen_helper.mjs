@@ -264,8 +264,8 @@ class Host {
     this.requests = 0
     // blocked is the prompt of the run's a hook kept from the model, once one
     // did (hooked); shown whether a request of the brief's turn has started;
-    // hookEnded the newest UserPromptSubmit hook to end, until its prompt's
-    // request starts or the prompt is answered (hookOver).
+    // hookEnded the newest UserPromptSubmit hook of the main agent's to end,
+    // until a request of its starts or a prompt is answered (hookOver).
     this.blocked = null
     this.shown = false
     this.hookEnded = null
@@ -441,7 +441,7 @@ class Host {
     const life = meta?.hookLifecycle
     if (this.prompting && clientRequest(update)) this.shown = true
     if (life !== undefined) {
-      if (life.eventName !== "UserPromptSubmit" || life.phase !== "ended") return
+      if (life.eventName !== "UserPromptSubmit" || life.phase !== "ended" || life.agentId != null) return
       if (this.hookEnded?.outcome !== "blocked" || life.outcome === "blocked") this.hookEnded = life
       // A PROMPT'S HOOK HAS RUN: a fire after it is no crossing of the prompt
       // (updated), which a hook that keeps it starts no request for.
@@ -450,7 +450,7 @@ class Host {
       return
     }
     if (this.hookEnded === null) return
-    if (clientRequest(update)) return this.hookOver()
+    if (mainRequest(update)) return this.hookOver()
     const said = /^\u2717 \*\*UserPromptSubmit blocked\*\*:\s*([\s\S]*)$/.exec(String(update?.content?.text ?? ""))
     if (meta === undefined && update.sessionUpdate === "agent_message_chunk" && said) {
       const hook = this.hookEnded
@@ -459,8 +459,9 @@ class Host {
     }
   }
 
-  // hookOver forgets the newest UserPromptSubmit hook to end: its prompt's
-  // request started, Qwen Code said it kept that prompt, or answered it. NOT
+  // hookOver forgets the newest UserPromptSubmit hook to end: a request of the
+  // main agent's started, in whatever turn, Qwen Code said it kept that
+  // prompt, or a prompt was answered. NOT
   // AT ANY OTHER UPDATE: a fire's prompt or another turn's can come between
   // the hook's end and Qwen Code's word of its block.
   hookOver() {
@@ -1561,9 +1562,15 @@ function hookSettings(source) {
 // `…########cron<ms>`), and no other update of a turn carries one (all measured
 // on 0.28.4: acp-notice-refused.jsonl, the probe's cron fire).
 function clientRequest(update) {
+  return mainRequest(update) && /########\d+$/.test(String(update._meta.executionLifecycle.promptId ?? ""))
+}
+
+// mainRequest is whether update starts a request of the main agent's, in any
+// turn: a client's prompt's, a notice's or a scheduled fire's.
+function mainRequest(update) {
   const life = update?._meta?.executionLifecycle
   return update?.sessionUpdate === "agent_message_chunk" && life?.kind === "request" && life.phase === "started" &&
-    life.subagentId === undefined && /########\d+$/.test(String(life.promptId ?? ""))
+    life.subagentId === undefined
 }
 
 // endsWithRunOf is each shell and monitor tasks lists running, which ends with
