@@ -33,15 +33,12 @@ func (b pathBox) Exec(ctx context.Context, cmd string, opts sandbox.ExecOptions)
 
 // A RECORD OF WHAT A RUN SPENT THAT ITS SCRIPT CANNOT READ IS NEVER A LOWER
 // FIGURE CALLED WHOLE: for every runner whose script, or whose count asked of
-// the box, reads the harness's own files, a file or directory of them that is a
-// pipe, a directory, a link or closed leaves the run collected, its spend marked
-// short by a record refused, the record named withheld and its cap not held, and
-// a live count asked of the box an error, never a lower count; the same run with
-// its records as the harness left them is marked nothing of the kind. Each runs
-// the runner's own script parts in a real box. Hermes's live count reads its
-// session store alone, never the plugin's record, which only the collection
-// reads (an auxiliary call is spend, no step), so its record refused leaves
-// that count whole and is said at the collection.
+// the box, reads the harness's own files, one of them a pipe, a directory, a
+// link or closed leaves the run collected, its spend marked short by a record
+// refused, the record named withheld and its cap not held, and a live count
+// that reads it an error, never a lower count (Hermes's reads its store alone);
+// the records as the harness left them mark nothing. Each runs the runner's own
+// script parts in a real box.
 //
 // Mutation: skip what is no plain file, let a failed read pass, drop the
 // collection's reading of the line, or have Hermes's count read its record
