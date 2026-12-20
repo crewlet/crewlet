@@ -2682,8 +2682,8 @@ func cutShort(result Result, why, asked string) Result {
 // worded as the wall-clock cap: the two endings are told apart.
 func endedAtTurnCap(result Result, turnCap int, asked string) Result {
 	result.TurnCapExceeded, result.RoundCapped = true, false
-	return cutShort(result, fmt.Sprintf("the engine ended the run at its turn cap of %d model requests: while it "+
-		"worked, the engine's count of its record showed more requests than the cap allows, or the record held "+
+	return cutShort(result, fmt.Sprintf("the engine ended the run at its turn cap of %d agent steps: while it "+
+		"worked, the engine's count of its record showed more steps than the cap allows, or the record held "+
 		"lines too long to read that could hide them; what it had done by then is collected", turnCap), asked)
 }
 

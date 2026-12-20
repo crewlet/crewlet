@@ -168,9 +168,9 @@ const (
 // tool is asked once more. A check is asked once.
 const holdAsks = 2
 
-// holdAskRequests is the model requests one ask costs, the tool's call and the
+// holdAskSteps is the agent steps one ask costs, the tool's call and the
 // turn's end: a run with fewer left under its cap is not asked.
-const holdAskRequests = 2
+const holdAskSteps = 2
 
 // RunHold is the state of one job's hold, on its run's row. The zero value is
 // a job that has not been held.
@@ -440,7 +440,7 @@ func (h RunHold) decide(report HoldReport, check time.Duration, now coord.StoreN
 		// keep the result from it. The default policy's end is bounded by the check.
 		h.Open, h.Choice, h.WaitFor = false, "", nil
 	}
-	canAsk := !h.ParksOnAnswer() && !report.Deaf && (report.RequestsLeft < 0 || report.RequestsLeft >= holdAskRequests)
+	canAsk := !h.ParksOnAnswer() && !report.Deaf && (report.RequestsLeft < 0 || report.RequestsLeft >= holdAskSteps)
 	tells := h.Why == WhyFinished || h.Why == WhyUnlisted || h.Why == WhyAnswered // worth saying with nothing left running
 	if h.Open && (len(ids) > 0 || tells) {
 		if report.Said < h.Said && canAsk {

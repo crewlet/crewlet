@@ -1005,7 +1005,7 @@ func TestACodexRunsSubAgentsCountTowardItsTurnCapWhileItWorks(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Collect: %v", err)
 	}
-	if !res.TurnCapExceeded || !strings.Contains(res.Error, "the run made 7 model requests") {
+	if !res.TurnCapExceeded || !strings.Contains(res.Error, "the run took 7 agent steps") {
 		t.Errorf("the run collects past its cap %v (%q), want the live count's 7 requests", res.TurnCapExceeded, res.Error)
 	}
 }

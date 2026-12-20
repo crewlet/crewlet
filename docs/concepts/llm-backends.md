@@ -943,7 +943,12 @@ Copilot), and Kimi Code accepts a `.git` file only when its first line is
 `gitdir:`. It keeps project files above the call out of codex, OpenCode, Kimi
 Code, Qwen Code, Hermes and Copilot's instruction files. A `seed_files` entry may not claim the path.
 
-**Not every walk ends there, so each profile closes the rest itself.** Every
+**Not every walk ends there, so each profile closes the rest itself.** These
+profiles drive the engine host's own calls (the reviewer, wake triage and the
+other side passes, `llm_review` and `llm_triage`), never a seat's executor run:
+what a profile switches off below (a memory, a background workflow, a turn
+summary) is off for those judgement calls alone, and a seat's run keeps its
+harness's features in its box ([Code Sandbox](code-sandbox.md)). Every
 built-in profile was measured with the state directory inside a git checkout
 holding the project files that harness reads; none reached a request (each
 profile's comments in the shipped table record versions and measurement). A run
@@ -1129,10 +1134,12 @@ and which the engine takes out of the box once the run is collected — so the
 runner pins where it is kept: Claude Code's `CLAUDE_CONFIG_DIR` is the **box
 home's** `.claude`, never a seat's home on this host (which `config_env` names
 here, and which never reaches a box), and its project directory is one name
-whatever the box's working directory. What a call here switches off stays off
-there: auto memory (`CLAUDE_CODE_DISABLE_AUTO_MEMORY`, here an `isolation_env`,
-in a box pinned by the run's wrapper), so no self-written notes ride a session
-into a later run unseen. A box also pins the context Claude Code compacts at
+whatever the box's working directory. Auto memory is off here
+(`CLAUDE_CODE_DISABLE_AUTO_MEMORY`, an `isolation_env`), since a call on this
+host keeps no seat's memory; in a box it is the seat's own, on as in a person's
+session and carried between its runs
+([Where a seat's harness files are kept](code-sandbox.md#where-a-seats-harness-files-are-kept)).
+A box also pins the context Claude Code compacts at
 (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`), the window of the run's own model, which
 neither a seat's environment nor an image moves
 ([What a continued launch costs](code-sandbox.md#what-a-continued-launch-costs)).
@@ -1204,7 +1211,7 @@ call — the reviewer by `submit_review` — follows
 the same ending with another run, opened by a corrective naming its tool, up to
 twice (see [Turn Engine](turn-engine.md#finishing-correctives)). The executor's run has
 instead the seat's system prompt, which tells it the run ends with that call.
-Its requests are uncapped unless the seat's `role.sandbox.max_turns`, else
+Its agents' steps are uncapped unless the seat's `role.sandbox.max_turns`, else
 `providers.sandbox.default_max_turns`, sets a turn cap, which its harness's own
 stop and the engine's count of its record both hold it to
 ([Each runner's cap](code-sandbox.md#each-runners-cap)).

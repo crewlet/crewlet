@@ -1,0 +1,16 @@
+# The agents' steps in each Grok Build daemon log recorded here, as its recording measured them
+# (2.0.15/turn-cap.measured.txt, 2.0.15/memory/measured.txt): a sub-agent's included; the title,
+# compactions and captures left out. internal/sandbox/executor's cap count and internal/notehelper's
+# Stop hook count must each give these, and every recording needs its row.
+2.0.15/capture-cancelled.daemon-log.txt 1
+2.0.15/capture-retried.daemon-log.txt 1
+2.0.15/capture-timed-out.daemon-log.txt 1
+2.0.15/compacted-cached.daemon-log.txt 6
+2.0.15/resumed-subagent.daemon-log.txt 3
+2.0.15/subagent-steps.daemon-log.txt 5
+2.0.15/turn-cap-capture.daemon-log.txt 3
+2.0.15/turn-cap-memory-stopped.daemon-log.txt 3
+2.0.15/turn-cap-memory-under.daemon-log.txt 2
+2.0.15/turn-cap-stopped.daemon-log.txt 3
+2.0.15/turn-cap-title.daemon-log.txt 3
+2.0.15/turn-cap-under.daemon-log.txt 2

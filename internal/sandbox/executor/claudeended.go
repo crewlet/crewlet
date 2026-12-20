@@ -13,7 +13,8 @@ import (
 // writes an `api-request` as it sends each request and an `assistant` line once
 // it is answered (measured on 2.1.310, 2.1.322 and 2.1.330). So a run's script
 // hands the decoder the totals the run began and ended with ([claudeTotalsEvent]),
-// and marks a request left with no answer ([unansweredMark]).
+// marks a request left with no answer ([unansweredMark]), and marks a run whose
+// memory selector ran ([claudeMemoryEvent]).
 
 // claudeTotalsEvent is the type of the line a run's script adds with the
 // `cost-state` its session held as the run began, null for none, and the one the
@@ -27,10 +28,11 @@ const claudeTotalsRead = unreadRecordShell + `cstate() { ! crplain "$1" || grep 
 `
 
 // claudeTotalsBefore is the part of a run's script that keeps, as cb, the last
-// totals of the session it runs in (s), just before its harness starts: until it
+// totals of the session it runs in (s), just before its harness starts, and
+// what its memory selector's mark starts from ([claudeMemoryBefore]): until it
 // has (ct), nothing the record holds is the run's.
 func claudeTotalsBefore(paths Paths) string {
-	return `cb=$(cstate ` + claudeSessionFile(paths) + "); ct=1\n"
+	return `cb=$(cstate ` + claudeSessionFile(paths) + "); " + claudeMemoryBefore(paths) + "; ct=1\n"
 }
 
 // claudeSessionFile is the path of the run's session record (s), as shell.
@@ -46,6 +48,7 @@ func claudeEndedRead(paths Paths) string {
 	return `[ -n "${ct-}" ] || return 0
 ca=$(cstate ` + main + `); [ -z "$ca" ] || [ "$ca" = "$cb" ] || printf '\n{"type":"` + claudeTotalsEvent +
 		`","before":%s,"after":%s}\n' "${cb:-null}" "$ca"
+! cmselected || printf '\n{"type":"` + claudeMemoryEvent + `"}\n'
 find ` + main + ` ` + shellword.Quote(paths.ClaudeConfigDir()+"/projects/"+claudeProjectDir) + `/"$s"/subagents -name '*.jsonl' -newer ` +
 		shellword.Quote(paths.SessionRecord()) + ` 2> /dev/null | while IFS= read -r cf; do if crplain "$cf"; then ` +
 		claudeUnanswered + ` < "$cf"; else printf '\n%s\n' '` + lostUnreadMark + `'; fi; done`

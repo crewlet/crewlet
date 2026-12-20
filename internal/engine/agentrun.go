@@ -1318,39 +1318,28 @@ func (l *agentLauncher) member(ctx context.Context, manager *sandbox.Manager,
 var _ runner.MemoryTeller = (*agentLauncher)(nil)
 
 // SeatMemory is [runner.MemoryTeller]: which harnesses of the seat's executor
-// chain keep its memory ([executor.MemoryKeepers]), their notes
+// chain keep its memory in their cells ([executor.MemoryKeepers]), their notes
 // ([executor.MemoryNotes]) and the notes of those whose vendor keeps theirs
 // where the member's run is offered it ([Engine.vendorMemory]), whichever a
 // launch picks. None where the chain cannot be walked, which the launch then
 // refuses with its own reason.
 func (l *agentLauncher) SeatMemory(context.Context) prompts.SeatMemory {
-	agents := l.chainAgents()
-	runners := make([]string, 0, len(agents))
-	for _, agent := range agents {
-		runners = append(runners, agent.Harness())
-	}
-	keepers, unkept := executor.MemoryKeepers(runners)
-	return prompts.SeatMemory{Keepers: keepers, Unkept: unkept, Note: executor.MemoryNotes(runners),
-		Elsewhere: executor.MemoryElsewhere(l.engine.vendorMemory(l.company, l.seat, agents))}
+	members := l.chainMemory()
+	keepers, unkept, unkeptCell := executor.MemoryKeepers(members)
+	return prompts.SeatMemory{Keepers: keepers, Unkept: unkept, UnkeptCell: unkeptCell,
+		Note:      executor.MemoryNotes(members),
+		Elsewhere: executor.MemoryElsewhere(l.engine.vendorMemory(l.company, l.seat, l.chainAgents()))}
 }
 
 // vendorMemory is the harness of each of agents, members of seat's executor
 // chain, whose run is offered a memory its vendor keeps
 // ([executor.OffersVendorMemory]), judged on the model and the env that run
-// gets: the seat's own layers as the launch merges them ([declaredEnv]), laid
-// over the entry's by the launch's own composition ([newExecutorRun]), so
-// whatever role.sandbox.env or a setup step sets counts. Each is resolved as
-// the launch resolves it ([resolvedValues]), on the base resolver, which
-// issues nothing: a name that resolves to nothing is not in the box, so it
-// leaves the run offered the memory, and what only an integration mints is
-// never a provider's URL or model. The integrations' box settings and
-// credentials are left out: they set no harness's provider.
+// gets: [Engine.declaredRun], composed by [newExecutorRun].
 func (e *Engine) vendorMemory(c *Company, seat *org.Role, agents []*harness.Provider) []string {
 	if c == nil || c.catalogue == nil || len(agents) == 0 {
 		return nil
 	}
-	declared := runEnv{env: resolvedValues(e.resolver(), declaredEnv(seat, seat.Sandbox, c.catalogue.DefaultSetup(),
-		e.boxDefaults(c.Config, seat.Handle())))}
+	declared := e.declaredRun(c, seat)
 	var vendor []string
 	for _, agent := range agents {
 		run := newExecutorRun(agent, declared)
@@ -1359,6 +1348,19 @@ func (e *Engine) vendorMemory(c *Company, seat *org.Role, agents []*harness.Prov
 		}
 	}
 	return vendor
+}
+
+// declaredRun is the env a run of seat gets before its member's own
+// composition, which [newExecutorRun] lays over it: the seat's own layers as
+// the launch merges them ([declaredEnv]), so whatever role.sandbox.env or a
+// setup step sets counts, each resolved as the launch resolves it
+// ([resolvedValues]), on the base resolver, which issues nothing: a name that
+// resolves to nothing is not in the box, and what only an integration mints
+// is never a provider's URL, a model or a TMPDIR. The integrations' box
+// settings and credentials are left out: they set none of those.
+func (e *Engine) declaredRun(c *Company, seat *org.Role) runEnv {
+	return runEnv{env: resolvedValues(e.resolver(), declaredEnv(seat, seat.Sandbox, c.catalogue.DefaultSetup(),
+		e.boxDefaults(c.Config, seat.Handle())))}
 }
 
 var _ runner.HoldAsker = (*agentLauncher)(nil)
@@ -1371,6 +1373,34 @@ func (l *agentLauncher) AsksHold(context.Context) bool {
 		asker, ok := r.(sandbox.HoldAsker)
 		return err == nil && ok && asker.AsksHold()
 	})
+}
+
+// chainMemory is each member of the seat's executor chain as its memory is
+// kept, in order: its harness, where its cell's boxes keep their homes
+// ([sandbox.Manager.BoxHome]) and the TMPDIR its run gets, from the same view
+// [Engine.vendorMemory] judges by ([Engine.declaredRun]); none where the chain
+// cannot be walked. A TMPDIR resolved on the engine host is that host's view
+// of a direct cell's boxes; a launch's own reading of its start
+// ([executor.Grok]) tells the run in every cell.
+func (l *agentLauncher) chainMemory() []executor.MemoryMember {
+	manager := l.company.catalogue
+	if manager == nil {
+		return nil
+	}
+	members, err := executorRunners(l.company, l.seat, manager)
+	if err != nil {
+		return nil
+	}
+	declared := l.engine.declaredRun(l.company, l.seat)
+	out := make([]executor.MemoryMember, 0, len(members))
+	for _, m := range members {
+		if agent, ok := m.Provider.(*harness.Provider); ok {
+			out = append(out, executor.MemoryMember{Runner: agent.Harness(),
+				Home:    manager.BoxHome(memberCell(l.company, manager, m.Key)),
+				TempDir: newExecutorRun(agent, declared).env["TMPDIR"]})
+		}
+	}
+	return out
 }
 
 // chainHarnesses is the harness of each member of the seat's executor chain, in

@@ -25,7 +25,7 @@ const (
 	// WithheldSessionRecord is a harness's session record, walked for its
 	// notes and newest summary.
 	WithheldSessionRecord WithheldPiece = "session_record"
-	// WithheldRequestRecord is a harness's own record of its model requests,
+	// WithheldRequestRecord is a harness's own record of its agent steps,
 	// which its collection counts against the run's turn cap.
 	WithheldRequestRecord WithheldPiece = "request_record"
 )

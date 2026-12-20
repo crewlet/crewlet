@@ -1213,6 +1213,36 @@ func (l *Local) EngineHost() string {
 	return l.cli.hostAlias()
 }
 
+// BoxHome is the directory every box this backend makes keeps its home at or
+// under, known before one exists ([Manager.BoxHome]): a container's fixed
+// home; a direct box's fixed one where set, else the directory its boxes are
+// made in, as the host resolves it (each box's home lies below it).
+func (l *Local) BoxHome() string {
+	if l.opts.Placement == Container {
+		return DefaultHome
+	}
+	if l.opts.Home != "" {
+		return l.opts.Home
+	}
+	return resolvedPath(filepath.Join(l.root, "boxes"))
+}
+
+// resolvedPath is path with every link of its longest existing ancestor
+// resolved, the rest of it joined on as written: a directory not yet made
+// resolves as the one it will be made in.
+func resolvedPath(path string) string {
+	rest := ""
+	for at := filepath.Clean(path); ; at = filepath.Dir(at) {
+		if real, err := filepath.EvalSymlinks(at); err == nil {
+			return filepath.Join(real, rest)
+		}
+		if filepath.Dir(at) == at {
+			return filepath.Clean(path)
+		}
+		rest = filepath.Join(filepath.Base(at), rest)
+	}
+}
+
 // Create mints a box and, in container mode, starts the container behind it.
 func (l *Local) Create(ctx context.Context, spec Spec) (Sandbox, error) {
 	return l.create(ctx, spec, createOptions{})

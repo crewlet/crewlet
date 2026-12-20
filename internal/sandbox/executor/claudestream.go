@@ -291,6 +291,9 @@ type claudeEvents struct {
 	// ([claudeEvents.totals]): what a run stopped before its result is charged.
 	began, since bool
 	saved        *runSpend
+	// selected is whether the run's memory selector ran, whose request no
+	// figure counts ([claudeMemorySelected]).
+	selected bool
 
 	// last is the input side of the main thread's newest request, 0 where
 	// none since the start or since a line cleared it ([claudeEvents.measure]);
@@ -406,8 +409,18 @@ func (d *claudeEvents) runSpend() (runSpend, bool) {
 // charged its result's main-thread `usage` alone; and, where its session saved no
 // totals, as a harness killed outright leaves it: unknown where it started and no
 // result line was read, which states every figure, and cut where requests
-// followed its last one.
+// followed its last one. Otherwise short where its memory selector ran, whose
+// request neither a result nor the totals count.
 func (d *claudeEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
+	if gap, why := d.figureGap(); gap != "" || !d.selected {
+		return gap, why
+	}
+	return shortBy(spentOf(d), types.SpendWhyMemoryUncounted)
+}
+
+// figureGap is how the figure the run is charged by falls short of what its
+// requests the figure counts spent ([claudeEvents.spendGap]).
+func (d *claudeEvents) figureGap() (types.SpendGap, types.SpendGapWhy) {
 	switch {
 	case d.unresulted() && d.saved != nil:
 		return "", ""
@@ -496,6 +509,8 @@ func (d *claudeEvents) Line(line []byte) {
 			claudeUnbridgedFailure(looseString(ev.Source), looseString(ev.Agent)), transcriptDetailLimit)))
 	case claudeTotalsEvent:
 		d.totals(line)
+	case claudeMemoryEvent:
+		d.selected = true
 	case "system":
 		d.began = d.began || looseString(ev.Subtype) == "init"
 		if looseString(ev.Subtype) == subtypeCompactBoundary {

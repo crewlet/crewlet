@@ -29,6 +29,11 @@ func (p Paths) GrokConfigOurs() string { return p.WorkDir() + "/grok-config-ours
 // starts of its own ([grokSessionGate]).
 func (p Paths) GrokConfigFresh() string { return p.WorkDir() + "/grok-config-fresh.toml" }
 
+// GrokMemoryTemp is where a launch records that Grok Build starts in a
+// temporary directory, where it keeps its memory off ([grokTempStart]):
+// "temp" where it is, empty where not.
+func (p Paths) GrokMemoryTemp() string { return p.WorkDir() + "/grok-memory-temp" }
+
 // GrokSessions is the directory Grok Build keeps every session under, one
 // directory each, a subagent's beside its parent's: whatever directory the run
 // started in, a session resumes from here (measured on 2.0.15).
