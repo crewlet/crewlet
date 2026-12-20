@@ -15,6 +15,7 @@ import { createRoot, type Root } from "react-dom/client";
 import "~/styles/browser.css";
 import type { BrowserView } from "~/protocol/types.ts";
 import { TAKEN, controlEngine, refusal, refusedAt } from "~/test/browserControl.ts";
+import { eventually } from "~/test/settle.ts";
 import {
   CONTROL_ORG,
   CONTROL_READER,
@@ -753,7 +754,8 @@ test("a move of the picture out of view holds no press once the person scrolls i
 // keyboard from the page for the controls, so what is typed next reaches no
 // field the page had in focus before; once the picture stood, a press goes
 // and gives the page the keyboard again.
-// Mutations: say nothing; leave the keyboard with the page.
+// Mutations: say nothing; leave the keyboard with the page; keep it from the
+// page once a press goes; drop a key typed while a batch is out.
 test("a press the picture's move kept from the page is said, and takes the keyboard from it", async () => {
   const { at, above, picture, pressed, done } = await heldAmid({ above: 200 });
   try {
@@ -780,9 +782,11 @@ test("a press the picture's move kept from the page is said, and takes the keybo
     await at.pass(SEEN_MS);
     await userEvent.click(picture);
     await userEvent.keyboard("hi");
-    await at.pass();
     expect(document.activeElement).toBe(sink);
-    expect([pressed(), typed()]).toEqual([[DOWN], "hi"]);
+    // A click and two keys may take one batch more than the job's bucket
+    // holds (`outbox.ts`), the last sent once the faked clock refills it:
+    // `eventually` moves that clock on as it looks, until the page has both.
+    await eventually(() => expect([pressed(), typed()]).toEqual([[DOWN], "hi"]));
   } finally {
     done();
   }
