@@ -28,6 +28,9 @@
 //                     nothing
 //   QWEN_FAKE_CHAT_SEED a chat file of Qwen Code's laid in place before the
 //                     prompt is answered
+//   QWEN_FAKE_TURN_MARK a file written as a turn after the brief's opens to
+//                     drain a note (drain), which a test's bridge holds the
+//                     note back for
 //   QWEN_FAKE_COMPACT a file of one chat_compression record of Qwen Code's,
 //                     recorded between the notes' records and the response
 //                     after them
@@ -45,7 +48,8 @@
 //                     last one's tasks again), each its tasks and then the turns Qwen
 //                     Code opens, each the call it is about (toolUseId, none for
 //                     a shell's), the call of the agent it gives more work
-//                     (again), its reply's text and how it ends (reason, none
+//                     (again), a note it drains and a hook keeps (drain), its
+//                     reply's text and how it ends (reason, none
 //                     for one only a cancel ends); stopAt, the ask at which
 //                     the helper is told to stop; updates, the session/update
 //                     objects the brief's turn sends first (a cron call's, a
@@ -188,6 +192,12 @@ const hookStop = capture(path.join(path.dirname(env.QWEN_FAKE_TURN), "hook-stopp
 // "hook"), or after it (after).
 async function blocked(id, text, fold) {
   if (text !== undefined) recordPrompt(text)
+  await blockSay(fold)
+  send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } })
+}
+
+// blockSay tells of a hook's block as blocked does, its turn left to end.
+async function blockSay(fold) {
   const [started, ...rest] = background?.blockHow === "stop" ? hookStop : hookBlock
   update(started)
   if (background?.blockSaysMs) update(subagentRequest[0])
@@ -199,7 +209,23 @@ async function blocked(id, text, fold) {
   }
   update(rest.at(-1))
   if (fold?.after) await fire(fold)
-  send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } })
+}
+
+// drainKept is a turn after the brief's draining a note a hook keeps: it marks
+// the turn open (QWEN_FAKE_TURN_MARK), asks until it is handed a note, records
+// it and tells of the block.
+async function drainKept() {
+  if (env.QWEN_FAKE_TURN_MARK) fs.writeFileSync(env.QWEN_FAKE_TURN_MARK, "")
+  for (let tries = 0; tries < 200; tries++) {
+    const { m } = await ask("craft/drainMidTurnQueue", { sessionId: session, todoStopGuardWatchQueuedPrompt: true })
+    const notes = m?.result?.messages ?? []
+    if (notes.length > 0) {
+      log({ drain: notes })
+      record(notes)
+      return blockSay()
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
 }
 // notices is the notification hold of each notice not yet told, busy whether a
 // cron turn holds the session.
@@ -482,6 +508,7 @@ async function tasks(id) {
     const told = await ask("_qwencode/start_turn", { sessionId: session, source: "background_notification", turnId, ...about })
     log({ turn: t.toolUseId ?? "shell", ms: told.ms, answer: told.m.result ?? told.m.error })
     notice(about)
+    if (t.drain) await drainKept()
     if (t.again) {
       const call = { toolCallId: "send-" + turnId, _meta: { toolName: "send_message" } }
       update({ ...call, sessionUpdate: "tool_call", status: "pending", rawInput: {}, _meta: { toolName: "tool_call" } })

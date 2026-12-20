@@ -52,6 +52,9 @@ type qwenNote struct {
 	// serves it only once a report says the engine's note of that number heard.
 	AtRest bool `json:"-"`
 	Heard  int  `json:"-"`
+	// Mark, where set, serves it only once that file exists: the stand-in's
+	// turn that drains it has opened (QWEN_FAKE_TURN_MARK).
+	Mark string `json:"-"`
 }
 
 // qwenBridge is a stand-in for the run's notes and skill routes: it serves
@@ -87,7 +90,7 @@ func (b *qwenBridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		for _, n := range b.notes {
 			if n.Seq > after && !slices.Contains(b.reads, n.ID) && (n.After == "" || slices.Contains(b.reads, n.After)) &&
 				(!n.Later || after >= n.Seq-1) && (!n.AtRest || bytes.Contains(asked, []byte(`"report":{"work"`))) &&
-				(n.Heard == 0 || bytes.Contains(asked, []byte(`"said":`+strconv.Itoa(n.Heard)))) {
+				(n.Heard == 0 || bytes.Contains(asked, []byte(`"said":`+strconv.Itoa(n.Heard)))) && (n.Mark == "" || exists(n.Mark)) {
 				served = append(served, n)
 			}
 		}
@@ -1027,4 +1030,10 @@ func TestAQwenRunLoadsItsHomesExtensions(t *testing.T) {
 	if len(argv) == 0 || slices.Contains(argv, any("--extensions")) {
 		t.Errorf("Qwen Code started with %v, want no --extensions", argv)
 	}
+}
+
+// exists is whether a file is at path.
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }

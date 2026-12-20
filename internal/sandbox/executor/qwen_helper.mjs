@@ -486,9 +486,10 @@ class Host {
     }
     const by = `the hook ${hook} (${says})`
     if (mine?.person) mine.kept = true
-    // CUT where the notes were drained into a turn under way, which the block
-    // ends there (measured on 0.28.4).
-    const cut = this.inbox.kept().some((note) => !note.plain)
+    // CUT where the notes were drained into the brief's turn, which the block
+    // ends there (measured on 0.28.4): a notice's turn or a fire's carries no
+    // work the run was asked for.
+    const cut = this.inbox.kept().some((note) => !note.plain) && this.prompting
     this.out({ type: "crewlet_qwen_kept", by, ...(cut ? { cut: true } : {}) })
     process.stderr.write(`crewlet: a UserPromptSubmit hook kept a person's note from the model, so it was not delivered: ${by}\n`)
   }

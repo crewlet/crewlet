@@ -329,3 +329,25 @@ func TestAKeptQwenNoteLeavesHowTheRunEndsToTheTurnBeforeIt(t *testing.T) {
 			code, res.Success, res.Error, res.StoppedAtCap, res.NotesKept, kept)
 	}
 }
+
+// A KEPT QWEN NOTE CUTS ONLY THE BRIEF'S TURN: a person's note drained into
+// the turn telling of a sub-agent's end, after the brief's turn ended with its
+// answer, ends that turn as the hook keeps it, which carried no work the run
+// was asked for, so the run succeeds, the note named kept and nothing cut.
+//
+// Mutation: cut whatever turn the note was drained into: red.
+func TestAKeptQwenNoteCutsOnlyTheBriefsTurn(t *testing.T) {
+	t.Parallel()
+	mark := filepath.Join(t.TempDir(), "turn-open")
+	res, code, kept := qwenKeptRun(t, qwenNote{Seq: 1, ID: "n-1", Inbox: "qwen_1", Message: "use staging", Mark: mark},
+		map[string]any{"launched": []string{"c1"}, "noDrain": true, "asks": []map[string]any{
+			{"tasks": []any{qwenTask("agent", "c1", "running")}},
+			{"tasks": []any{qwenTask("agent", "c1", "completed")}, "turns": []map[string]any{{"toolUseId": "c1", "drain": true,
+				"reason": "end_turn"}}},
+			{"tasks": []any{}}}}, []string{"QWEN_FAKE_TURN_MARK=" + mark})
+	if code != 0 || !res.Success || len(res.NotesKept) != 1 || strings.Contains(res.NotesKept[0], "ended the turn") ||
+		kept != "kept qwen_1\n" {
+		t.Errorf("exit %d, success %v (%s), the run names %q kept and lists %q; want success and the note kept, nothing cut",
+			code, res.Success, res.Error, res.NotesKept, kept)
+	}
+}
