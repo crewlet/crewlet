@@ -11,26 +11,24 @@ import (
 )
 
 // copilotGuardStandIn is a `copilot` that answers the guard as Copilot 1.0.129
-// does, from the row's planted answers: `config --list --json` prints the
-// settings it was asked about (`{}` where there are none or they are empty) or
-// $HOME/answer.settings in their place, $HOME/answer.warnings on stderr, and
-// keeps the settings it was asked about and its environment ($HOME/asked.*);
-// with --repo or --local it prints $HOME/answer.repo or answer.local, `{}`
-// where there is none. Where $HOME/answer.fails is planted it says that on
-// stderr and exits 2, as an older Copilot does. It records any other question
-// ($HOME/asked.other). As the run it records its arguments ($HOME/started) and
-// the home's settings ($HOME/run.settings), saves --experimental into them,
-// and finishes.
+// does, from the row's planted answers, never writing to stderr: `config
+// --list --json` prints the settings it was asked about (`{}` where there are
+// none or they are empty) or $HOME/answer.settings in their place, and keeps
+// the settings it was asked about and its environment ($HOME/asked.*); with
+// --repo or --local it prints $HOME/answer.repo or answer.local, `{}` where
+// there is none. Where $HOME/answer.fails is planted it exits 2, as an older
+// Copilot does. It records any other question ($HOME/asked.other). As the run
+// it records its arguments ($HOME/started) and the home's settings
+// ($HOME/run.settings), saves --experimental into them, and finishes.
 const copilotGuardStandIn = `#!/bin/sh
 case "$1" in --version) echo 'GitHub Copilot CLI 1.0.129.'; exit 0;; esac
 case "$1 $2 $3" in
 "config --list --json")
-  if [ -f "$HOME/answer.fails" ]; then cat "$HOME/answer.fails" >&2; exit 2; fi
+  [ ! -f "$HOME/answer.fails" ] || exit 2
   case "$4" in --repo|--local)
     if [ -f "$HOME/answer.${4#--}" ]; then printf '%s\n' "$(cat "$HOME/answer.${4#--}")"; else echo '{}'; fi; exit 0;; esac
   [ ! -e "$COPILOT_HOME/settings.json" ] || cp "$COPILOT_HOME/settings.json" "$HOME/asked.settings"
   env > "$HOME/asked.env"
-  [ ! -f "$HOME/answer.warnings" ] || cat "$HOME/answer.warnings" >&2
   if [ -f "$HOME/answer.settings" ]; then printf '%s\n' "$(cat "$HOME/answer.settings")"
   elif [ -s "$COPILOT_HOME/settings.json" ]; then printf '%s\n' "$(cat "$COPILOT_HOME/settings.json")"
   else echo '{}'; fi; exit 0;;
@@ -65,7 +63,6 @@ func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 		policy   = "/policy/managed-settings.json"
 		settings = "/.copilot/settings.json"
 		closed   = "so Copilot does not start"
-		dropped  = "Warning: Ignoring values from settings.json because it could not be loaded. Check the file for invalid settings.\n"
 		yoloOn   = `{"disableBypassPermissionsMode":false,"disableBypassPermissionsmode":true}`
 		yoloOff  = `{"disableBypassPermissionsMode":true,"disableBypassPermissionsmode":false}`
 	)
@@ -74,7 +71,6 @@ func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 		emptyHome             bool   // the home's settings.json is there and empty
 		homeLinked            bool   // the home's settings.json is a link to the person's file
 		answer                string // `config --list --json`'s answer in place of the file's own
-		warnings              string // what it says on stderr beside it, which decides nothing
 		aside, quiet          bool   // the run starts with the home's settings held aside, saying so unless quiet
 		repo, local           string // `--repo` and `--local`'s answers
 		askFails              bool   // it answers no --json, exiting 2
@@ -158,16 +154,19 @@ func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 		// under any key, which then loads no extension even under
 		// --experimental, or one holding nothing it applies (measured on
 		// 1.0.129). The run starts with it held aside, saying so where it held
-		// anything, its warning deciding nothing.
+		// anything; no warning of Copilot's decides it.
 		"Copilot rejects the home's settings for an unrelated value": {
-			home: `{"memory":"off"}`, answer: `{}`, warnings: dropped, aside: true},
+			home: `{"memory":"off"}`, answer: `{}`, aside: true},
+		"Copilot rejects the home's settings for a value of another type": {
+			home: `{"model":5}`, answer: `{}`, aside: true},
+		"Copilot answers the home's settings with nothing, rejecting none": {
+			home: `{"theme":5}`, answer: `{}`, aside: true},
 		"Copilot rejects the home's settings for their extensions": {
-			home: `{"extensions":{"mode":"Disabled"}}`, answer: `{}`, warnings: dropped, aside: true},
+			home: `{"extensions":{"mode":"Disabled"}}`, answer: `{}`, aside: true},
 		"Copilot rejects the home's settings turning --yolo off": {bridgeOnly: true,
-			home: `{"memory":"off","permissions":{"disableBypassPermissionsMode":true}}`, answer: `{}`,
-			warnings: dropped, aside: true},
+			home: `{"memory":"off","permissions":{"disableBypassPermissionsMode":true}}`, answer: `{}`, aside: true},
 		"Copilot rejects the home's linked settings": {homeLinked: true,
-			home: `{"model":5}`, answer: `{}`, warnings: dropped, aside: true},
+			home: `{"model":5}`, answer: `{}`, aside: true},
 		"the home's settings hold a comment alone": {home: "// mine\n", answer: `{}`, aside: true},
 		"the home's settings are empty":            {emptyHome: true, aside: true, quiet: true},
 		"the home's settings are an object":        {home: " {}\n", answer: `{}`, aside: true, quiet: true},
@@ -200,8 +199,7 @@ func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 			switchOffCase: switchOffCase{fails: []string{settings + " sets permissions.disableBypassPermissionsMode to true"}}},
 		// AN UNKNOWN KEY ALONE IS ANSWERED, so the file is not held aside.
 		"the home's switch under a key Copilot ignores in another case": {
-			home:     `{"permissionS":{"disableBypassPermissionsMode":true}}`,
-			warnings: "Warning: Ignoring unknown top-level key(s) in user settings file \"/.copilot/settings.json\": \"permissionS\".\n"},
+			home: `{"permissionS":{"disableBypassPermissionsMode":true}}`},
 		"the home's switch beside a spelling Copilot ignores": {bridgeOnly: true,
 			home:          `{"permissions":` + yoloOff + `}`,
 			switchOffCase: switchOffCase{fails: []string{settings + " sets permissions.disableBypassPermissionsMode to true"}}},
@@ -225,8 +223,7 @@ func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 			switchOffCase: switchOffCase{fails: []string{"answered `config --list --json` for", settings +
 				` with disabledMcpServers "crewlet", not a list of strings`}}},
 		"Copilot answers no JSON listing": {home: `{"model":"m"}`, askFails: true,
-			switchOffCase: switchOffCase{fails: []string{"copilot config --list --json exited 2: error: unexpected argument " +
-				"'--json' found", "from 1.0.129 on"}}},
+			switchOffCase: switchOffCase{fails: []string{"copilot config --list --json exited 2", "from 1.0.129 on"}}},
 		// EVERY HOME MCP FILE 1.0.129 WAS MEASURED ON starts the run: its own
 		// server answered beside each, whole files rejected and entries alike.
 		"Copilot rejects the home's MCP file: cut short": {bridgeOnly: true,
@@ -387,14 +384,14 @@ func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 			case tc.home != "" || tc.emptyHome:
 				plant(t, box, map[string]string{".copilot/settings.json": tc.home})
 			}
-			for file, answer := range map[string]string{"answer.settings": tc.answer, "answer.warnings": tc.warnings,
+			for file, answer := range map[string]string{"answer.settings": tc.answer,
 				"answer.repo": tc.repo, "answer.local": tc.local} {
 				if answer != "" {
 					plant(t, box, map[string]string{file: answer})
 				}
 			}
 			if tc.askFails {
-				plant(t, box, map[string]string{"answer.fails": "error: unexpected argument '--json' found\n"})
+				plant(t, box, map[string]string{"answer.fails": ""})
 			}
 			if tc.mcpFile != "" {
 				plant(t, box, map[string]string{".copilot/mcp-config.json": tc.mcpFile})
