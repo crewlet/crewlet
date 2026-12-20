@@ -87,9 +87,9 @@ func TestTheRebuildRoomIsSharedByTheByte(t *testing.T) {
 		for _, release := range small {
 			release()
 		}
-		if disk, space := r.freeBytes(); disk != rebuildRoomBytes || space != rebuildRoomMemoryBytes {
+		if disk, memory := r.freeBytes(); disk != rebuildRoomBytes || memory != rebuildRoomMemoryBytes {
 			t.Errorf("the room holds %d bytes of disk and %d of memory free once all are given back, "+
-				"want its %d and %d", disk, space, rebuildRoomBytes, rebuildRoomMemoryBytes)
+				"want its %d and %d", disk, memory, rebuildRoomBytes, rebuildRoomMemoryBytes)
 		}
 	})
 }
@@ -168,20 +168,20 @@ func TestAStorePastTheRebuildRoomIsToldWhatItIsPast(t *testing.T) {
 	t.Parallel()
 	const n = 1 << 20
 	disk := executorkeep.StoreRebuildBytes(n)
-	space := executorkeep.StoreRebuildDataBytes(n) + executorkeep.StoreRebuildStackBytes
+	memory := executorkeep.StoreRebuildDataBytes(n) + executorkeep.StoreRebuildStackBytes
 	diskPast := fmt.Sprintf("%d bytes of disk asked, the room is %d", disk, disk-1)
-	spacePast := fmt.Sprintf("%d bytes of memory asked, the room is %d", space, space-1)
+	memoryPast := fmt.Sprintf("%d bytes of memory asked, the room is %d", memory, memory-1)
 	for name, c := range map[string]struct {
-		disk, space int64
-		want, not   []string
+		disk, memory int64
+		want, not    []string
 	}{
-		"disk":   {disk - 1, space, []string{diskPast}, []string{"of memory"}},
-		"memory": {disk, space - 1, []string{spacePast}, []string{"of disk"}},
-		"both":   {disk - 1, space - 1, []string{diskPast, spacePast}, nil},
+		"disk":   {disk - 1, memory, []string{diskPast}, []string{"of memory"}},
+		"memory": {disk, memory - 1, []string{memoryPast}, []string{"of disk"}},
+		"both":   {disk - 1, memory - 1, []string{diskPast, memoryPast}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			release, err := newRebuildRoomOf(c.disk, c.space).reserve(t.Context(), n)
+			release, err := newRebuildRoomOf(c.disk, c.memory).reserve(t.Context(), n)
 			if err == nil {
 				release()
 			}
@@ -216,7 +216,7 @@ func TestACancelledRebuildWaitHoldsNothing(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		heldDisk, heldSpace := r.freeBytes()
+		heldDisk, heldMemory := r.freeBytes()
 		ctx, cancel := context.WithCancel(t.Context())
 		waiting := awaitReserve(ctx, r, 64<<20)
 		if !still(waiting) {
@@ -229,14 +229,14 @@ func TestACancelledRebuildWaitHoldsNothing(t *testing.T) {
 		if err := <-waiting; !errors.Is(err, context.Canceled) {
 			t.Errorf("a store whose take ended came to %v, want its take's end named", err)
 		}
-		if disk, space := r.freeBytes(); disk != heldDisk || space != heldSpace {
+		if disk, memory := r.freeBytes(); disk != heldDisk || memory != heldMemory {
 			t.Errorf("the room holds %d and %d free after the cancelled wait, want the %d and %d it held before",
-				disk, space, heldDisk, heldSpace)
+				disk, memory, heldDisk, heldMemory)
 		}
 		held()
 		held()
-		if disk, space := r.freeBytes(); disk != rebuildRoomBytes || space != rebuildRoomMemoryBytes {
-			t.Errorf("the room holds %d and %d free once given back twice, want its %d and %d", disk, space,
+		if disk, memory := r.freeBytes(); disk != rebuildRoomBytes || memory != rebuildRoomMemoryBytes {
+			t.Errorf("the room holds %d and %d free once given back twice, want its %d and %d", disk, memory,
 				rebuildRoomBytes, rebuildRoomMemoryBytes)
 		}
 	})
@@ -326,8 +326,8 @@ func TestTwoTakesRebuildingAtOnceNeitherBlocksTheOther(t *testing.T) {
 		if err := <-waiting; err != nil {
 			t.Errorf("the second take's rebuild: %v", err)
 		}
-		if disk, space := room.rebuild.freeBytes(); disk != rebuildRoomBytes || space != rebuildRoomMemoryBytes {
-			t.Errorf("the rebuild room holds %d and %d free once both are done, want its %d and %d", disk, space,
+		if disk, memory := room.rebuild.freeBytes(); disk != rebuildRoomBytes || memory != rebuildRoomMemoryBytes {
+			t.Errorf("the rebuild room holds %d and %d free once both are done, want its %d and %d", disk, memory,
 				rebuildRoomBytes, rebuildRoomMemoryBytes)
 		}
 	})

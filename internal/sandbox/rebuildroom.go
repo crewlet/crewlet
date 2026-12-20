@@ -26,19 +26,19 @@ var errRebuildRoomHeld = errors.New("sandbox: this node's rebuild room stayed he
 // ([rebuildRoomMemoryBytes]), BY THE BYTE: each rebuild reserves what its store
 // needs of both, so small stores rebuild side by side, only a large one waits,
 // and a process's rebuilds never hold more memory than one at the bound,
-// internal/nodebudget's line. A waiter is served whenever its need fits, never queued behind a
-// larger one as [semaphore.Weighted] would.
+// internal/nodebudget's line. A waiter is served whenever its need fits, never
+// queued behind a larger one as [semaphore.Weighted] would.
 //
 // LOCK ORDER: spool room, then rebuild room. A take reserves it holding its
 // spool room ([spoolHold.scrubbing] is the only way to it), and a rebuild takes
 // spool room only from its own hold, which refuses rather than waits
 // ([spoolHold.takeLocked]); so no holder of either waits for the other.
 type rebuildRoom struct {
-	// disk and data are the whole room, its disk and its memory, free and
-	// space what is free of it.
-	disk, data  int64
-	mu          sync.Mutex
-	free, space int64
+	// disk and memory are the whole room; freeDisk and freeMemory what is
+	// free of each.
+	disk, memory         int64
+	mu                   sync.Mutex
+	freeDisk, freeMemory int64
 	// freed is closed, and replaced, whenever room is given back.
 	freed chan struct{}
 }
@@ -50,19 +50,19 @@ func newRebuildRoom() *rebuildRoom {
 }
 
 // newRebuildRoomOf is an empty room of disk and memory bytes.
-func newRebuildRoomOf(disk, data int64) *rebuildRoom {
-	return &rebuildRoom{disk: disk, data: data, free: disk, space: data, freed: make(chan struct{})}
+func newRebuildRoomOf(disk, memory int64) *rebuildRoom {
+	return &rebuildRoom{disk: disk, memory: memory, freeDisk: disk, freeMemory: memory, freed: make(chan struct{})}
 }
 
-// pastRoom says what of the whole room a rebuild needing disk and space is
+// pastRoom says what of the whole room a rebuild needing disk and memory is
 // past, each need beside its room, or "" for a need the room holds.
-func (r *rebuildRoom) pastRoom(disk, space int64) string {
+func (r *rebuildRoom) pastRoom(disk, memory int64) string {
 	var past []string
 	if disk > r.disk {
 		past = append(past, fmt.Sprintf("%d bytes of disk asked, the room is %d", disk, r.disk))
 	}
-	if space > r.data {
-		past = append(past, fmt.Sprintf("%d bytes of memory asked, the room is %d", space, r.data))
+	if memory > r.memory {
+		past = append(past, fmt.Sprintf("%d bytes of memory asked, the room is %d", memory, r.memory))
 	}
 	return strings.Join(past, "; ")
 }
@@ -72,8 +72,8 @@ func (r *rebuildRoom) pastRoom(disk, space int64) string {
 // waits, and returns what gives it back (safe to call twice). A need past the
 // whole room is refused at once.
 func (r *rebuildRoom) reserve(ctx context.Context, n int64) (release func(), err error) {
-	disk, space := executorkeep.StoreRebuildBytes(n), executorkeep.StoreRebuildMemoryBytes(n)
-	if past := r.pastRoom(disk, space); past != "" {
+	disk, memory := executorkeep.StoreRebuildBytes(n), executorkeep.StoreRebuildMemoryBytes(n)
+	if past := r.pastRoom(disk, memory); past != "" {
 		return nil, fmt.Errorf("%w (%s)", errRebuildPastRoom, past)
 	}
 	began := time.Now()
@@ -81,11 +81,11 @@ func (r *rebuildRoom) reserve(ctx context.Context, n int64) (release func(), err
 	defer cancel()
 	for {
 		r.mu.Lock()
-		if disk <= r.free && space <= r.space {
-			r.free -= disk
-			r.space -= space
+		if disk <= r.freeDisk && memory <= r.freeMemory {
+			r.freeDisk -= disk
+			r.freeMemory -= memory
 			r.mu.Unlock()
-			return sync.OnceFunc(func() { r.give(disk, space) }), nil
+			return sync.OnceFunc(func() { r.give(disk, memory) }), nil
 		}
 		freed := r.freed
 		r.mu.Unlock()
@@ -97,26 +97,26 @@ func (r *rebuildRoom) reserve(ctx context.Context, n int64) (release func(), err
 					"rebuild: %w", err)
 			}
 			return nil, fmt.Errorf("%w (%d bytes of disk, %d of memory) for %s, so the session store, "+
-				"%d bytes, was not kept", errRebuildRoomHeld, r.disk, r.data,
+				"%d bytes, was not kept", errRebuildRoomHeld, r.disk, r.memory,
 				time.Since(began).Round(time.Second), n)
 		}
 	}
 }
 
-// give returns disk and space to the room and wakes every waiter to look
+// give returns disk and memory to the room and wakes every waiter to look
 // again.
-func (r *rebuildRoom) give(disk, space int64) {
+func (r *rebuildRoom) give(disk, memory int64) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.free += disk
-	r.space += space
+	r.freeDisk += disk
+	r.freeMemory += memory
 	close(r.freed)
 	r.freed = make(chan struct{})
 }
 
 // freeBytes is what the room holds free now, of disk and of memory.
-func (r *rebuildRoom) freeBytes() (disk, space int64) {
+func (r *rebuildRoom) freeBytes() (disk, memory int64) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.free, r.space
+	return r.freeDisk, r.freeMemory
 }
