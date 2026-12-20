@@ -505,6 +505,13 @@ type Wake struct {
 	// executor's ([provenance.Executor]), and it carries no keys, owes nothing
 	// and names no conversation.
 	FromRun, FromSeat string
+
+	// Meet and Seq are the meet it was said in and its place in the meet's one
+	// order, "" and 0 for a wake from no meet. A meet's message from a seat
+	// names its run and seat as a run's message does (FromRun, FromSeat); one
+	// the engine says (a leave, a close) names neither.
+	Meet string
+	Seq  int
 }
 
 // Relation is a wake's writer's relation to the turn its run works for,
@@ -543,6 +550,9 @@ type Principal struct {
 
 // FromARun reports whether w is a message another run sent ([Wake.FromRun]).
 func (w Wake) FromARun() bool { return w.FromRun != "" }
+
+// InAMeet reports whether w was said in a meet ([Wake.Meet]).
+func (w Wake) InAMeet() bool { return w.Meet != "" }
 
 // Joined is the agent_turn_joined record of what became of w, handed to job:
 // outcome, at the step at names, nil where no step is known. THE ONE
