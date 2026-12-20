@@ -495,7 +495,9 @@ class Host {
     }
     // THE HOOK'S OWN WORDS QUOTED, as somebody else's (ADR-0040).
     const by = `the hook ${hook}; it said ${JSON.stringify(says)}`
-    if (mine?.person && !mine.over) mine.kept = true
+    // A PERSON'S PROMPT IS KEPT only before its request started: once it is in
+    // front of the agent, its turn is the agent's, however a block ends it.
+    if (mine?.person && !mine.delivered) mine.kept = true
     // CUT where the notes were drained into the brief's turn, which the block
     // ends there (measured on 0.28.4): a notice's turn or a fire's carries no
     // work the run was asked for. The engine's note's turn cut is not heard,

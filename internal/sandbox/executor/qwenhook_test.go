@@ -349,6 +349,31 @@ func TestAKeptQwenNoteLeavesHowTheRunEndsToTheTurnBeforeIt(t *testing.T) {
 	}
 }
 
+// A PERSON'S QWEN NOTE WHOSE TURN A KEPT NOTE CUT ENDS THE RUN AS ITS TURN
+// DID: a person's note taken at rest as a prompt, its request started, is in
+// front of the agent, so a note drained into its turn and kept, which ends
+// that turn, leaves the turn the agent's: the run ends as it did, end_turn,
+// not as the engine's note's turn before it did, at the run's cap.
+//
+// Mutation: take the person's prompt for kept once its request started: red.
+func TestAPersonsQwenNoteWhoseTurnAKeptNoteCutEndsTheRunAsItsTurnDid(t *testing.T) {
+	t.Parallel()
+	const text = "## A note from eve, sent while this turn was running\nuse staging"
+	mark := filepath.Join(t.TempDir(), "turn-open")
+	stream, code, _ := qwenKeptNotesStream(t, []qwenNote{
+		{Seq: 1, ID: "n-1", Inbox: "qwen_1", Message: text, AtRest: true, Heard: 1},
+		{Seq: 2, ID: "n-2", Inbox: "qwen_2", Message: "use prod", Mark: mark}},
+		map[string]any{"launched": []string{"c1"}, "noDrain": true, "drainPrompt": text, "heldStop": "max_turn_requests",
+			"cancelQuiet": true, "asks": []map[string]any{{"tasks": []any{qwenTask("agent", "c1", "running")}}}},
+		[]string{"QWEN_FAKE_TURN_MARK=" + mark}, `{"do":"say","say":"HOLD-NOTE-1","said":1}`, `@1 {"do":"hold"}`,
+		`working {"do":"hold"}`, `@1 {"do":"end","why":"the engine ended it"}`)
+	res := executor.QwenCode{}.Parse(stream)
+	if len(res.NotesKept) != 1 || !res.Success || res.StoppedAtCap {
+		t.Errorf("exit %d, success %v (%s), at the cap %v, the run names %q kept; want one note kept and the run a success",
+			code, res.Success, res.Error, res.StoppedAtCap, res.NotesKept)
+	}
+}
+
 // A KEPT QWEN NOTE CUTS ONLY THE BRIEF'S TURN: a person's note drained into
 // the turn telling of a sub-agent's end, after the brief's turn ended with its
 // answer, ends that turn as the hook keeps it, which carried no work the run

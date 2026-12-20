@@ -100,7 +100,8 @@
 //                     a prompt after the brief's goes in, before its fold,
 //                     and promptHook, the prompt's own letting it by;
 //                     heldDrain, the first prompt's turn after the brief's
-//                     draining a note a hook keeps, which ends that turn;
+//                     draining a note a hook keeps, which ends that turn,
+//                     and drainPrompt, a prompt's text whose turn does so;
 //                     heldStop, how a prompt's turn after the brief's ends
 //                     (end_turn where unset; max_turn_requests, as 0.28.4
 //                     ends the turn that reaches the run's cap, qwen.go);
@@ -458,7 +459,7 @@ async function held(id, text) {
     return
   }
   request(`${session}########${n}`, "started")
-  if (background?.heldDrain && !heldDrained) {
+  if ((background?.heldDrain && !heldDrained) || background?.drainPrompt === text) {
     heldDrained = true
     request(`${session}########${n}`, "ended")
     await drainKept()
