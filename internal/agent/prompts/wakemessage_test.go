@@ -129,3 +129,50 @@ func TestAWakeItemStatesItsWriterTheirRelationAndWhoseAppsTheRunHolds(t *testing
 		}
 	}
 }
+
+// A MEET'S MESSAGE NAMES THE SEAT THAT SAID IT, ITS MEET AND ITS PLACE, AND
+// WHAT TO MAKE OF IT. Under a wake's heading, which the session reader tells an
+// item by, the seat is named by the chart's label, never as a run; the engine's
+// statements on it stand before its fence; the line names the meet and the
+// message's place in the meet's one order, and says a colleague's message there
+// may be a request to weigh, never the "information alone" a wake from outside
+// the requester is. A message the engine said names the engine and is a
+// statement.
+//
+// Mutation: render a meet's message as a run's (drop the InAMeet branch), or
+// leave out its place in the order, and this goes red.
+func TestAMeetsMessageNamesItsSeatItsMeetAndWhatToMakeOfIt(t *testing.T) {
+	t.Parallel()
+	token := provenance.NewBoundary()
+	colleague := provenance.Label{Source: provenance.SourceChatThread, Trust: provenance.TrustColleague}
+	bo := steer.Principal{Kind: types.ActsAsSeat, Name: "Bo Lindqvist (bo, human colleague)"}
+	said := steer.Wake{ID: "m-1", By: "bo", Name: "Ops (ops)", FromRun: "run-ops", FromSeat: "ops",
+		Meet: "meet-7", Seq: 3, OwesAnswer: true, Relation: steer.RelationColleague, WritesFor: bo, RunsFor: bo,
+		Label: colleague, Text: "is the EU cluster on 1.31 yet?"}
+	msg := WakeMessage(said, token, "chat:C1")
+	if !strings.HasPrefix(msg, WakeHeadOpen+"Ops (ops)"+WakeHeadClose+"\n") {
+		t.Errorf("a meet's message does not open naming its seat:\n%s", msg)
+	}
+	fence := strings.Index(msg, "[untrusted:")
+	for _, line := range []string{"Ops (ops) is a colleague in the company",
+		"This run works for Bo Lindqvist", "said this in meet meet-7, message 3,", "It asks you for an answer.",
+		MeetWeigh} {
+		if at := strings.Index(msg, line); at < 0 || at > fence {
+			t.Errorf("a meet's message does not say %q before its fence:\n%s", line, msg)
+		}
+	}
+	for _, never := range []string{"run run-ops", "never as a request", "message_run"} {
+		if strings.Contains(msg, never) {
+			t.Errorf("a meet's message says %q:\n%s", never, msg)
+		}
+	}
+	if fences := provenance.Fences(msg, token); len(fences) != 1 || !strings.Contains(fences[0], "1.31") {
+		t.Errorf("a meet's words are not one fence of the session's token: %q", fences)
+	}
+	engine := WakeMessage(steer.Wake{ID: "m-2", Meet: "meet-7", Seq: 4, RunsFor: bo, Label: colleague,
+		Text: "qa left the meet: paused"}, token, "chat:C1")
+	if !strings.HasPrefix(engine, WakeHeadOpen+MeetEngine+WakeHeadClose+"\n") ||
+		!strings.Contains(engine, MeetEngineSaid) || strings.Contains(engine, MeetWeigh) {
+		t.Errorf("the engine's message in a meet is not named and said as the engine's:\n%s", engine)
+	}
+}
