@@ -987,6 +987,10 @@ func requesterOf(evs []*events.Event, interactions []types.InboundInteraction, s
 		if ask, ok := events.DataAs[*types.A2ARequest](ev); ok {
 			return ask.Requester
 		}
+		// A MEET'S START names its caller, as an ask names its asker.
+		if start, ok := events.DataAs[*types.MeetStart](ev); ok && start != nil {
+			return start.Caller
+		}
 		// A MEET'S MESSAGE is its writing seat's, and the engine's names nobody.
 		if msg, ok := events.DataAs[*types.MeetMessage](ev); ok {
 			return msg.From
@@ -1026,6 +1030,9 @@ func credentialRequesterOf(evs, ask []*events.Event, interactions []types.Inboun
 			continue
 		}
 		if _, ok := events.DataAs[*types.A2ARequest](ev); ok {
+			return "", nil
+		}
+		if _, ok := events.DataAs[*types.MeetStart](ev); ok {
 			return "", nil
 		}
 		if _, ok := events.DataAs[*types.MeetMessage](ev); ok {
@@ -1097,6 +1104,11 @@ func workingForIn(evs []*events.Event) *types.WorkingFor {
 		}
 		if answer, ok := events.DataAs[*types.A2AMessage](ev); ok && answer != nil {
 			return answer.WorkingFor
+		}
+		// A MEET'S START IS WORKED FOR WHOM ITS CALLER WORKED FOR, as an
+		// ask's turn is.
+		if start, ok := events.DataAs[*types.MeetStart](ev); ok && start != nil {
+			return start.Message.WorkingFor
 		}
 		// A MEET'S MESSAGE IS WORKED FOR WHOM ITS CALLER WORKED FOR, off the
 		// meet's record, whoever in it said the words.

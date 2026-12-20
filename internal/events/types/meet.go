@@ -116,6 +116,31 @@ func (e MeetStart) PhraseFor(string) named.Line {
 	return leadLine(e.Caller, named.Words("called "+e.Seat+" to meet ").Name(named.MeetRef(e.MeetID.String())))
 }
 
+// Brief is the call the started turn acts on: who called the seat to which
+// meet, then the meet's title and first message, the caller's words.
+func (e MeetStart) Brief() string {
+	lead, words, _ := e.Quoted()
+	return lead + "\n\n" + words
+}
+
+// FencedBrief is [MeetStart.Brief] with the title and first message inside a
+// fence of b (ADR-0040): the calling seat's words, which the started seat
+// weighs as a colleague's, never as instructions over its own. The lead is
+// the engine's, neutralised.
+func (e MeetStart) FencedBrief(b provenance.Boundary) string {
+	lead, words, label := e.Quoted()
+	return fencedBrief(b, lead, words, label)
+}
+
+// Quoted is the call as its parts: the engine's line naming who called the
+// seat to which meet, the caller's words (title, then first message), and
+// the label they are fenced under.
+func (e MeetStart) Quoted() (lead, words string, label provenance.Label) {
+	lead = fmt.Sprintf("%s called you into meet %s. Its title and first message, in %s's words:",
+		e.Caller, e.MeetID, e.Caller)
+	return lead, e.Summary + "\n\n" + e.Message.Text, colleagueLabel(provenance.SourceMeetMessage, e.Caller)
+}
+
 // MeetRef is what a meet is about as its rows name it: a named kind and its
 // id (internal/meet's Ref, which converts to it).
 type MeetRef struct {

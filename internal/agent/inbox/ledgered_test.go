@@ -76,7 +76,7 @@ func TestNoLedgeredTypeIsANameNothingPublishes(t *testing.T) {
 //
 // LedgeredTypes is what the guard above reads, so a name added to the map is
 // only as visible as the assertions over it. This is the one that notices a
-// SEVENTH covered type appearing without anyone deciding it should be: the
+// NINTH covered type appearing without anyone deciding it should be: the
 // guard above accepts any registered type, and every trigger type is
 // registered.
 func TestTheLedgeredSetIsExactlyWhatItClaims(t *testing.T) {
@@ -88,6 +88,7 @@ func TestTheLedgeredSetIsExactlyWhatItClaims(t *testing.T) {
 		types.TaskAssigned{}.EventType(),
 		types.WorkPickupType,
 		types.DelegatedReviewType,
+		types.MeetStartType,
 		types.MeetMessageType,
 	}
 	slices.Sort(want)
