@@ -3,8 +3,7 @@
 // docs/concepts/code-sandbox.md; kubernetes: ADR-0192, ADR-0194, ADR-0197.
 //
 // A run is DETACHED: the launch starts it, the turn suspends, and the engine
-// resumes that turn with the run's report when it completes, possibly
-// after a restart or on another node. No goroutine waits on a job: none
+// resumes it with the run's report, perhaps after a restart or on another node. No goroutine waits on a job: none
 // survives a restart, and a harness outlives a deploy.
 //
 // A run that asks a person something parks, and the seat goes free. The answer
@@ -23,12 +22,15 @@
 // (ADR-0114). A tool call that needs approval parks its run as an ask does
 // (ADR-0077, heldcall.go).
 //
-// Every subject a run is reached on is named by its row's seat ID (ADR-0013);
-// the handle is this node's bookkeeping key, never an address. A box is
-// touched only on its launching node's host (ADR-0065, boxhost.go); a home
-// file it refused is resolved in it and the target tried once ([HomeFiles]).
-// What a run pushed to Gitlet is the push record's account ([RunPushes]); an
-// unreadable one is said unknown, never left out as "nothing pushed".
+// A run's subjects are named by its row's seat ID (ADR-0013); the handle is
+// this node's bookkeeping key, never an address. A box is touched only on its
+// launching node's host (ADR-0065, boxhost.go); a home file it refused is
+// resolved in it and the target tried once ([HomeFiles]), never out of the
+// home or into the work directory. A relative link in the home every box
+// follows (os.Root's rule) may reach ~/.crewlet: harmless, since file access
+// runs as the run's uid, its owner. What a run pushed to Gitlet is the push
+// record's account ([RunPushes]); an unreadable one is said unknown, never
+// "nothing pushed".
 //
 // AND A HOOK'S NOTE IS READ ONLY ONCE ITS JOB'S SESSION SHOWS IT: a hook only
 // SERVES it ([PendingStore.ServeHook]). Every read of a job's box at its end
@@ -56,7 +58,7 @@
 // ([PendingStore.StampCapture]) with its save point and note cursor, and its
 // outcome stamped: landed, refused, or unresolved (asked again).
 //
-// # Two reads of one job: one holds the place, the other stands by
+// # Two reads of one job
 //
 // The store gives the place to one read; the other takes the session anyway
 // and STANDS BY ([PendingStore.StandBy]), keeping its own only where the first
@@ -110,7 +112,7 @@
 // nothing. The seat's allowance is charged by compare-and-swap before the
 // stamp, amended at the keep to what it uploads, so a failure only over-counts.
 //
-// # A capture no read places is reserved at zero, and raised after its take
+// # A capture no read places is reserved at zero
 //
 // savepoint.go. A save, a take of a job still working and a cut-off capture may
 // lack calls the log holds, so each is reserved at zero and raised after its
@@ -183,7 +185,7 @@
 // [ErrResumeUnavailable] is a failure of routing, not of the run: settling it
 // would discard the turn. [ErrResumeElsewhere] counts nothing toward the resume
 // give-up while a live node may resume it ([CoordinatorOptions.ResumableElsewhere]).
-// [Resumer] hands back an opaque state blob, so this package imports no agent
+// [Resumer] hands back an opaque blob, so this package imports no agent
 // code.
 //
 // # Seat counts
@@ -200,7 +202,7 @@
 // From one listing, the store the arbiter; an unreadable store leaves the
 // counts alone. A recount during which this node moved the seat reads again.
 //
-// # Every write that moves a run between its seat's sets moves the count once
+// # Every move of a run between its seat's sets moves the count once
 //
 // Recorded before it is sent ([Coordinator.writingCount]), keyed by the run's
 // turn; a recount counts a run with a write out where the moves so far leave
@@ -231,7 +233,7 @@
 // failing once its row may be written ends that job ([UnopenedLaunchError]): a
 // row left launching is polled and claimed by nothing.
 //
-// # The seat is held from the row, not from the announcement
+// # The seat is held from the row
 //
 // Counted when the row's write is answered: counted off ExecutorLaunched, the
 // seat's next mail could outrun the count. A reset the row refuses is never a
@@ -416,11 +418,8 @@
 // A pause with `stop_running` must stop work in flight, which a run's turn
 // hears only when it collects. [Coordinator.StopSeat] decides the stop on the
 // row as every ending is decided; the ending ends the job, charges what it
-// spent off its box before the box goes, and closes the turn as stopped.
-//
-// # Not the seat fence
-//
-// The fence is about ownership and leaves a running run alone.
+// spent off its box before the box goes, and closes the turn as stopped. The
+// seat fence, about ownership, leaves a running run alone.
 //
 // # Recovering a seat
 //
