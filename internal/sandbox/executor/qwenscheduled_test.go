@@ -221,3 +221,59 @@ func TestAQwenWakeupReplacesTheOnePending(t *testing.T) {
 		t.Errorf("exit %d: the run names the pending jobs %q, want the second wakeup alone", code, res.Scheduled)
 	}
 }
+
+// A QWEN LOOP'S FIRE NAMES ITS JOB BY ITS ECHO: Qwen Code fires a /loop job's
+// sentinel prompt with an echo of its own (loop-sentinel.updates.jsonl, a
+// `<<loop.md>>` job made and fired on 0.28.4), so a fire folded into the
+// note's turn names that job where it is the one pending of its family, and
+// says others may have been dropped where two are.
+//
+// Mutation: match a fire on its prompt alone, or on any sentinel whatever its
+// family count: red.
+func TestAQwenLoopsFireNamesItsJobByItsEcho(t *testing.T) {
+	t.Parallel()
+	recorded := qwenLoopRecording(t)
+	made, echo := recorded[:5], recorded[len(recorded)-1]["content"].(map[string]any)["text"].(string)
+	second := qwenCron(t, "cron-dynamic", "cron_create", map[string]any{"cron": "0 0 31 2 *", "prompt": "<<loop.md-dynamic>>",
+		"recurring": true}, "Scheduled d0d0d0d0 (0 0 31 2 *)")
+	for name, tc := range map[string]struct {
+		updates []map[string]any
+		folded  []string
+		unsure  bool
+	}{
+		"one of its family": {made, []string{"* * * * * (recurring): <<loop.md>>"}, false},
+		"two of its family": {append(slices.Clone(made), second...), nil, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			stream, code, _, _, _ := qwenHeldRun(t, map[string]any{"launched": []string{"c1"}, "updates": tc.updates,
+				"fold": map[string]any{"prompt": echo, "atMs": 0},
+				"asks": []map[string]any{{"tasks": []any{qwenTask("agent", "c1", "running")}}}}, 60_000,
+				`{"do":"say","say":"HOLD-NOTE-1","said":1}`, `@1 {"do":"end","why":"the engine ended it"}`)
+			res := executor.QwenCode{}.Parse(stream)
+			if code != 0 || !slices.Equal(res.Folded, tc.folded) || res.DroppedUnnamed != tc.unsure {
+				t.Errorf("exit %d: the run names %q folded, others unnamed %v; want %q and %v",
+					code, res.Folded, res.DroppedUnnamed, tc.folded, tc.unsure)
+			}
+		})
+	}
+}
+
+// qwenLoopRecording is loop-sentinel.updates.jsonl's updates: a `<<loop.md>>`
+// job made by its call, a list, and its fire's echo, recorded on 0.28.4.
+func qwenLoopRecording(t *testing.T) []map[string]any {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", "qwen", "0.28.4", "loop-sentinel.updates.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var updates []map[string]any
+	for line := range strings.Lines(string(raw)) {
+		var u map[string]any
+		if err := json.Unmarshal([]byte(line), &u); err != nil {
+			t.Fatal(err)
+		}
+		updates = append(updates, u)
+	}
+	return updates
+}
