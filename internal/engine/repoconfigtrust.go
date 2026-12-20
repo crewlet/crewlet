@@ -41,14 +41,11 @@ var _ builtin.RepoConfigTrusts = runTrusts{}
 var errNoTrustStore = errors.New("engine: this node holds no coordination store, so no seat's trust " +
 	"in a repository's config can be kept")
 
-// errTrustContended is a trust or withdrawal whose record other writers kept
-// changing under it for every attempt.
-var errTrustContended = errors.New("engine: the seat's trust kept changing under this call")
-
 // repoConfigWriteAttempts bounds one call's compare-and-set rounds. A round is
 // lost only when the seat's own runs or a person write the same record within
-// its round trip, so a third loss in a row is a store that answers wrong, not
-// contention worth waiting out.
+// its round trip, so three losses in a row are answered as contention
+// ([builtin.ErrRepoConfigContended]) rather than waited out: the seat calls
+// again, and finds the record settled.
 const repoConfigWriteAttempts = 3
 
 // Trust records the turn's seat's trust in req's config, answering the record
@@ -105,7 +102,7 @@ func (d runTrusts) Trust(ctx context.Context, turn *turnctx.Turn, launch string,
 			return builtin.RepoConfigTrusted{Trust: held, Held: true}, nil
 		}
 	}
-	return builtin.RepoConfigTrusted{}, errTrustContended
+	return builtin.RepoConfigTrusted{}, builtin.ErrRepoConfigContended
 }
 
 // Revoke withdraws the turn's seat's trust at req's digest, answering whether
@@ -144,7 +141,7 @@ func (d runTrusts) Revoke(ctx context.Context, turn *turnctx.Turn, launch string
 			return out, nil
 		}
 	}
-	return builtin.RepoConfigRevoked{}, errTrustContended
+	return builtin.RepoConfigRevoked{}, builtin.ErrRepoConfigContended
 }
 
 // row is the job launch's row, refused as ended unless it still holds that

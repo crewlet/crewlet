@@ -47,6 +47,20 @@ func (trustsDown) RepoConfigTrustsOf(context.Context, uuid.UUID) ([]coord.RepoCo
 	return nil, fmt.Errorf("%w: the trusts did not answer", coord.ErrUnavailable)
 }
 
+// trustsContended is a coordination store where another writer keeps
+// changing the seat's trust: every create finds a record, gone again by the
+// read after it, and every withdrawal finds its version moved.
+type trustsContended struct{ trustBase }
+
+func (trustsContended) PutRepoConfigTrust(context.Context, coord.RepoConfigTrust, uint64) (coord.RepoConfigTrust,
+	bool, error) {
+	return coord.RepoConfigTrust{}, false, nil
+}
+
+func (trustsContended) DeleteRepoConfigTrust(context.Context, coord.RepoConfigTrustRef, uint64) (bool, error) {
+	return false, nil
+}
+
 // trustRig is an engine with a sandbox runtime holding one Antigravity run of
 // seat swe, granted Gitlet's web, whose trusts are kept in fleet and whose
 // audits are kept in sent.
@@ -383,6 +397,37 @@ func TestATrustTheStoreCannotTakeIsAnsweredUnavailable(t *testing.T) {
 		rig.request(builtin.RepoConfigRepo{Name: "web"}, 0))
 	if !errors.Is(err, builtin.ErrRepoConfigRunEnded) {
 		t.Errorf("a job the row no longer holds answered %v, want it ended", err)
+	}
+}
+
+// A TRUST OTHER WRITERS KEEP BEATING IS ANSWERED AS CONTENTION, never as a
+// store that could not be reached: nothing was written, so the run is told to
+// call again, and the audit records the conflict it was told.
+//
+// Mutation: answer it as the node's failure → "could not reach", red.
+func TestATrustOtherWritersKeepBeatingIsAnsweredAsContention(t *testing.T) {
+	t.Parallel()
+	for _, args := range []map[string]any{
+		{"repo": "web", "harness": string(repoconfig.AntigravityCLI), "digest": digestOf(0), "reason": "read it",
+			"roots": []any{map[string]any{"path": ".agents", "files": 1, "bytes": 10}}},
+		{"repo": "web", "harness": string(repoconfig.AntigravityCLI), "digest": digestOf(0), "revoke": true},
+	} {
+		rig := newTrustRig(t)
+		if args["revoke"] == true {
+			putTrust(t, rig.fleet, uuid.MustParse(rig.turn.AgentID()), coord.RepoConfigGitletKey(rig.webID), 0)
+		}
+		rig.e.backends.Fleet = trustsContended{trustBase: rig.fleet}
+		tool := builtin.NewTrustRepositoryConfig(runTrusts{engine: rig.e})
+		got, err := tool.CallForTurn(turnctx.WithJob(t.Context(), rig.launch), rig.turn, args)
+		if err != nil || tools.RefusalOf(got) != tools.RefusalConflict || !strings.Contains(got.Output, "Call it again") ||
+			strings.Contains(got.Output, "could not reach") {
+			t.Fatalf("a call other writers kept beating answered %v %v %q, want a conflict saying to call again",
+				err, tools.RefusalOf(got), got.Output)
+		}
+		if a := rig.audits(); len(a) != 1 || a[0].Outcome != types.AuditRefused ||
+			a[0].Refusal != string(tools.RefusalConflict) {
+			t.Errorf("the call was audited as %+v, want one refused conflict", a)
+		}
 	}
 }
 

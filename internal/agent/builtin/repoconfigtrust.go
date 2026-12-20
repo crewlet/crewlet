@@ -50,6 +50,10 @@ var (
 	// wrapping error saying why: a URL of this company's own Gitlet, whose
 	// checkouts are keyed by their id, or a key past the store's bound.
 	ErrRepoConfigRepoRefused = errors.New("builtin: no trust can name that repository")
+	// ErrRepoConfigContended is a trust or withdrawal whose record other
+	// writes kept changing for every round the desk tried: nothing was
+	// written, and a call again finds the record settled.
+	ErrRepoConfigContended = errors.New("builtin: other writes to the trust kept landing first")
 )
 
 // RepoConfigRefusal is the refusal a desk's error is, "" for the node's own
@@ -62,6 +66,8 @@ func RepoConfigRefusal(err error) tools.Refusal {
 		return tools.RefusalNotRunning
 	case errors.Is(err, ErrRepoConfigOtherHarness), errors.Is(err, ErrRepoConfigRepoRefused):
 		return tools.RefusalInvalid
+	case errors.Is(err, ErrRepoConfigContended):
+		return tools.RefusalConflict
 	}
 	return ""
 }
@@ -278,6 +284,9 @@ func (t *TrustRepositoryConfig) refusal(ctx context.Context, repo RepoConfigRepo
 			"config of a harness your seat's runs run, which a box of yours loads. "+nothing)
 	case errors.Is(err, ErrRepoConfigRepoRefused):
 		return failedArg("repo", tool+": "+deskWhy(err, ErrRepoConfigRepoRefused)+". "+nothing)
+	case errors.Is(err, ErrRepoConfigContended):
+		return refusedBy(tools.RefusalConflict, err, tool+": other writes to this trust, your seat's other "+
+			"runs or a person's, kept landing first while this call tried. "+nothing+" Call it again.")
 	}
 	return nodeFailure(ctx, tool, err, tool+" could not reach the store of your trusts", nothing+
 		" Call it again.")
