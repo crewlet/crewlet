@@ -210,9 +210,9 @@ type kimiEvents struct {
 	spent  kimiRecord
 
 	// made is the steps the records after the mark show the main agent
-	// began, compacted its compactions, and spawned every request of its
-	// sub-agents' ([kimiRequest]).
-	made, compacted, spawned int
+	// began, compacted its compactions, spawned its sub-agents' steps
+	// ([kimiRequest]) and subCompacted their compactions.
+	made, compacted, spawned, subCompacted int
 
 	subagentLedger
 	// agents is each sub-agent the records show started, by its id, reads each
@@ -250,7 +250,9 @@ func (d *kimiEvents) Entries(end bool) []string {
 	return d.transcript.take(end)
 }
 
-// Skipped implements [Decoder].
+// Skipped implements [Decoder]. A usage record whose scope its opening does
+// not show is no undecided count: it is never a step, and the live tally drops
+// it too ([kimiWireCount.Skipped]).
 func (d *kimiEvents) Skipped(line LongLine) {
 	d.transcript.skip(line.Size, line.Bound)
 	switch lineType(line) {
@@ -269,8 +271,6 @@ func (d *kimiEvents) Skipped(line LongLine) {
 				d.recorded(agent, false)
 			case "turn":
 				d.replied(agent)
-			case "":
-				d.undecided++
 			}
 		}
 	case "context.append_loop_event":
@@ -393,11 +393,14 @@ func (d *kimiEvents) stepped(turn string, s kimiStep) {
 }
 
 // recorded notes one request agent's own record shows: a step's, or a
-// compaction's, which answers no sub-agent.
+// compaction's, which answers no sub-agent and is no step; a sub-agent's
+// compaction is spend alone.
 func (d *kimiEvents) recorded(agent string, step bool) {
 	switch {
-	case agent != kimiMain:
+	case agent != kimiMain && step:
 		d.spawned++
+	case agent != kimiMain:
+		d.subCompacted++
 	case step:
 		d.made++
 		d.mainAsksHanded()
@@ -724,16 +727,20 @@ func (d *kimiEvents) Ended() bool { return d.ended && d.turns > 0 }
 
 // Requests implements [Decoder]: [kimiRequests] of its turns' steps
 // ([kimiEvents.requests]) and the records the script adds ([kimiUsage]).
-func (d *kimiEvents) Requests() int { return kimiRequests(d.requests(), d.made, d.compacted+d.spawned) }
+func (d *kimiEvents) Requests() int { return kimiRequests(d.requests(), d.made, d.spawned) }
 
 // kimiRequests is a Kimi run's count, its collection's ([kimiEvents.Requests])
 // and its live watch's ([Kimi.besideStream]) alike: the main agent's steps, the
 // larger of those its stream showed and those its record began, and beside
-// them every request no step of its holds (its compactions, and its
-// sub-agents' requests off their records). The driver mirrors it
+// them its sub-agents' steps off their records; never a compaction's request,
+// which is spend, not a step. The driver mirrors it
 // (kimi_driver.js, requests) and MAY COUNT MORE, NEVER LESS: it takes each
 // sub-agent's steps off its socket too, which the stream leaves out.
 func kimiRequests(streamed, recorded, beside int) int { return max(streamed, recorded) + beside }
+
+// modelCalls is the run's Turns ([sandbox.Result.Turns]): every model call,
+// its steps and every agent's compactions, which are spend and no step.
+func (d *kimiEvents) modelCalls() int { return d.Requests() + d.compacted + d.subCompacted }
 
 // mainRequests implements [mainRequester]: the main agent's steps its turns
 // showed, which the live watch takes the larger of with its record's.
@@ -752,7 +759,7 @@ func (d *kimiEvents) InFlight() int {
 
 // kimiTurnCapEvent is the line the driver adds to the stream as it ends the run
 // at its turn cap: a turn cancelled there, which earlier turns, a goal's
-// included, a sub-agent or a compaction brought on (kimi_driver.js, judged),
+// included, or a sub-agent brought on (kimi_driver.js, judged),
 // or none, where the cap-th request ended its turn with a sub-agent still at
 // work (run). Kimi sends one request more after a cancel and
 // aborts it (measured on 2.7.2), so a run past its cap by that one is stopped at
@@ -769,7 +776,7 @@ func (d *kimiEvents) Result() sandbox.Result {
 		return sandbox.Result{Error: "the harness's output is not its event stream, so it never reported how its run ended"}
 	}
 	text := strings.TrimSpace(d.answer)
-	res := sandbox.Result{Text: text, DeliveredRefs: deliveredRefs(text), Turns: d.Requests()}
+	res := sandbox.Result{Text: text, DeliveredRefs: deliveredRefs(text), Turns: d.modelCalls()}
 	res.Transcript, res.TranscriptElidedLines, res.TranscriptElidedBytes = d.transcript.result()
 	if spent, stated := d.runSpend(); stated {
 		res = spent.on(res)
