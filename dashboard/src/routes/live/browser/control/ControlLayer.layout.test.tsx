@@ -629,6 +629,18 @@ async function heldAmid({ above = 400, below = 1200 } = {}) {
 
 const DOWN = expect.objectContaining({ kind: "mouse", action: "down", clicks: 1 });
 
+/**
+ * Turns the person's wheel by dy at the client point (x, y), and waits for the
+ * scroll it began in scroller to end, as the web browser says (`scrollend`): a
+ * wait that looks again on a timer moves this file's faked clock, which a
+ * press made next is judged by.
+ */
+async function wheeled(scroller: HTMLElement, x: number, y: number, dy: number) {
+  const ended = new Promise((done) => scroller.addEventListener("scrollend", done, { once: true }));
+  await commands.realWheel(x, y, dy);
+  await ended;
+}
+
 // A SCROLL NOBODY'S INPUT BEGAN MOVES THE PICTURE where the person did not
 // make it go, as the dashboard's own does: a press of it is taken only once
 // it has stood where it is. The person's own, their wheel beside it, moves it
@@ -639,10 +651,8 @@ test("a scroll the person's input did not begin holds a press of the picture unt
   try {
     const before = picture.getBoundingClientRect().top;
     const beside = host.querySelector(".browser-control-layer")!.getBoundingClientRect();
-    await commands.realWheel(beside.left + 4, beside.top + 4, 200);
-    await vi.waitFor(() =>
-      expect(picture.getBoundingClientRect().top).toBeCloseTo(before - 200, 0),
-    );
+    await wheeled(scroller, beside.left + 4, beside.top + 4, 200);
+    expect(picture.getBoundingClientRect().top).toBeCloseTo(before - 200, 0);
     await painted();
     engine.forget();
     await userEvent.click(picture);
@@ -722,12 +732,13 @@ test("a move of the picture out of view holds no press once the person scrolls i
     above.style.height = "1620px";
     await painted();
     expect(picture.getBoundingClientRect().top).toBeGreaterThan(innerHeight);
-    await commands.realWheel(
+    await wheeled(
+      scroller,
       innerWidth / 2,
       innerHeight / 2,
       picture.getBoundingClientRect().top - 100,
     );
-    await vi.waitFor(() => expect(picture.getBoundingClientRect().top).toBeLessThan(200));
+    expect(picture.getBoundingClientRect().top).toBeLessThan(200);
     await painted();
     engine.forget();
     await userEvent.click(picture);
