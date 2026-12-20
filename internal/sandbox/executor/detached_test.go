@@ -926,12 +926,10 @@ func TestARunnersRefusalIsItsRecordsWord(t *testing.T) {
 // NO LAUNCH IS AN ARGUMENT: Start writes the run's wrapper to
 // [executor.Paths.Launch] and the harness's script to
 // [executor.Paths.HarnessScript], and hands the box's login shell a command
-// that sources the first, the same few bytes whatever the script, so no
-// launch meets the one argument Linux takes (MAX_ARG_STRLEN, 128 KiB), which a
-// script under a long home passes (Claude Code's at 140 KB under a home of 200
-// bytes, 1.2 MB under one of 3,800). Nor does any command of the clear before
-// it: under a home of 3,800 bytes, near the longest path a home can be, every
-// command any runner hands the box is under that argument.
+// sourcing the first, so no launch meets the one argument Linux takes
+// (MAX_ARG_STRLEN, 128 KiB), which Claude Code's script passes at 140 KB under
+// a home of 200 bytes. Nor does any command of the clear before it: under a
+// home of 3,800 bytes, every command any runner hands the box is under that.
 //
 // Mutation: hand the shell the script itself again, the wrapper the
 // harness's script, or the clear's steps their names as arguments, and every
