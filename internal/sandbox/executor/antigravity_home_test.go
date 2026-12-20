@@ -198,7 +198,7 @@ func TestAnAgyRunAddsOnlyItsTrustedCheckoutsUnderEveryShell(t *testing.T) {
 			t.Errorf("agy started with the roots %q, want the home and trusted (stderr:\n%s)", roots, stderr)
 		}
 		if !strings.Contains(stderr, "declares an MCP server named crewlet") ||
-			!strings.Contains(stderr, "the checkout guarded loads none of its config") {
+			!strings.Contains(stderr, `the checkout "guarded" loads none of its config`) {
 			t.Errorf("stderr does not name the guarded checkout:\n%s", stderr)
 		}
 		rules := boxFile(t, box, home+"/observed.rules")

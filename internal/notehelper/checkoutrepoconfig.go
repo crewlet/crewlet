@@ -8,7 +8,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -228,10 +227,11 @@ func (rc *launchRepoConfig) loads(name, root, gitlet string, refused map[string]
 	}
 	why, guarded := refused[name]
 	if trusted && !guarded {
-		why = rc.ownNames(root, files)
-		if guarded = why != ""; guarded {
-			fmt.Fprintf(stderr, "notehelper: %s, so the checkout %s loads none of its config at this start\n", why,
-				name)
+		file, what := rc.ownNames(root)
+		if guarded = file != ""; guarded {
+			why = "its " + file + " " + what
+			fmt.Fprintf(stderr, "notehelper: its %q %s, so the checkout %q loads none of its config at this start\n",
+				file, what, name)
 		}
 	}
 	switch {
@@ -246,52 +246,69 @@ func (rc *launchRepoConfig) loads(name, root, gitlet string, refused map[string]
 	return false, fmt.Sprintf("its %s config, at digest %s, is not trusted", h, digest)
 }
 
-// ownNames is why the checkout at root may not load: a file of files in
-// which the harness finds its servers or hooks ([handedForm]) declares one of
-// Servers among its `mcpServers` or one of Hooks among its top-level keys,
-// shadowing Crewlet's own or the run's or switching them off, or holds none
-// this can read; "" for neither. Only those keys count, never the name
-// written anywhere else, as in a command or an environment.
-func (rc *launchRepoConfig) ownNames(root string, files []repoconfig.File) string {
+// ownNames is why the checkout at root may not load: file, a file in which
+// the harness finds its servers or hooks ([handedForm]), and what it does,
+// declaring one of Servers among its `mcpServers` or one of Hooks among its
+// top-level keys, shadowing Crewlet's own or the run's or switching them off,
+// or holding none this can read; "" for neither. Only those keys count, never
+// the name written anywhere else, as in a command or an environment.
+func (rc *launchRepoConfig) ownNames(root string) (file, what string) {
 	form := handedForms[rc.Harness]
-	for _, f := range files {
-		kind, plural, names, keys := "an MCP server", "MCP servers", rc.Servers, serverKeys
-		switch {
-		case rc.isFile(f.Path, form.hooks):
-			kind, plural, names, keys = "a hook", "hooks", rc.Hooks, objectKeys
-		case !rc.isFile(f.Path, form.servers):
-			continue
+	for _, p := range rc.readPaths(root, form.servers) {
+		if what = declares(root, p, "an MCP server", "MCP servers", rc.Servers, serverKeys); what != "" {
+			return p, what
 		}
-		raw, err := readBounded(filepath.Join(root, filepath.FromSlash(f.Path)), repoconfig.MaxBytes)
-		var declared []string
-		if err == nil {
-			declared, err = keys(raw)
+	}
+	for _, p := range rc.readPaths(root, form.hooks) {
+		if what = declares(root, p, "a hook", "hooks", rc.Hooks, objectKeys); what != "" {
+			return p, what
 		}
-		if err != nil {
-			return fmt.Sprintf("its %s holds no %s the launch can read, so it cannot tell whether one takes a "+
-				"name Crewlet keeps for its own", f.Path, plural)
-		}
-		for _, name := range names {
-			if slices.Contains(declared, name) {
-				return fmt.Sprintf("its %s declares %s named %s, a name Crewlet keeps for its own", f.Path, kind,
-					name)
+	}
+	return "", ""
+}
+
+// readPaths is each file of patterns under the harness's config roots in the
+// checkout at root, by the path the harness reads it through, a linked
+// directory followed: [repoconfig.Walk] has bounded every link inside the
+// roots, and the file a link reaches is recorded under its own path, not
+// the one the harness opens. Matched under root, whose name may hold a
+// pattern's metacharacters; what is missing or a directory holds nothing.
+func (rc *launchRepoConfig) readPaths(root string, patterns []string) []string {
+	fsys := os.DirFS(root)
+	var out []string
+	for _, r := range repoconfig.Roots(rc.Harness) {
+		for _, pattern := range patterns {
+			matches, _ := fs.Glob(fsys, r+"/"+pattern)
+			for _, p := range matches {
+				if info, err := fs.Stat(fsys, p); errors.Is(err, fs.ErrNotExist) || err == nil && info.IsDir() {
+					continue
+				}
+				out = append(out, p)
 			}
+		}
+	}
+	return out
+}
+
+// declares is what the file p in the checkout at root does with one of names
+// among the keys keys reads: declares it, or holds none this can read; "" for
+// neither.
+func declares(root, p, kind, plural string, names []string, keys func([]byte) ([]string, error)) string {
+	raw, err := readBounded(filepath.Join(root, filepath.FromSlash(p)), repoconfig.MaxBytes)
+	var declared []string
+	if err == nil {
+		declared, err = keys(raw)
+	}
+	if err != nil {
+		return "holds no " + plural + " the launch can read, so it cannot tell whether one takes a name " +
+			"Crewlet keeps for its own"
+	}
+	for _, name := range names {
+		if slices.Contains(declared, name) {
+			return "declares " + kind + " named " + name + ", a name Crewlet keeps for its own"
 		}
 	}
 	return ""
-}
-
-// isFile reports whether p, a checkout-relative path, is one of patterns
-// under any of the harness's config roots.
-func (rc *launchRepoConfig) isFile(p string, patterns []string) bool {
-	for _, root := range repoconfig.Roots(rc.Harness) {
-		for _, pattern := range patterns {
-			if ok, _ := path.Match(root+"/"+pattern, p); ok {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // objectKeys is every key of the JSON object raw, a key given twice listed

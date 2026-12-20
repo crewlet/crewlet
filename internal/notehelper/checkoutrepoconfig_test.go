@@ -158,15 +158,15 @@ func TestALaunchAddsOnlyTheCheckoutsItsSeatTrustsAtTheirDigest(t *testing.T) {
 // A TRUSTED CHECKOUT DECLARING THE RUN'S OWN HOOK OR SERVER IS ADDED AS NO
 // ROOT, listed with the file and why and named on stderr: a run's hook as a
 // top-level key of a root's or plugin's hooks.json (or hooks/hooks.json), a
-// run's server or Crewlet's own as a key of `mcpServers`, in any case and
-// either copy of a key given twice, in a root's or plugin's mcp_config.json;
-// or such a file whose keys cannot be read. The name anywhere else, or in a
-// file agy loads neither from, passes; an untrusted checkout is judged alone.
+// run's server or Crewlet's own as a key of `mcpServers`, in any case, either
+// copy of a twice-given key, in a root's or plugin's mcp_config.json, found
+// by the path agy opens through a linked directory; or such a file unread.
+// The name elsewhere passes; an untrusted checkout is judged alone.
 //
 // Mutations, each red: match the name anywhere; skip the hook files or a
 // plugin's hooks/hooks.json; match `mcpServers` in its case alone; keep the
 // last copy alone; take more after the JSON; judge an untrusted checkout too;
-// name none on stderr.
+// name none on stderr; follow no linked directory.
 func TestATrustedCheckoutDeclaringTheRunsHookOrServerIsNotAdded(t *testing.T) {
 	t.Parallel()
 	const crewlet, server, hook = "declares an MCP server named crewlet", "declares an MCP server named crewlet_ab12",
@@ -200,14 +200,35 @@ func TestATrustedCheckoutDeclaringTheRunsHookOrServerIsNotAdded(t *testing.T) {
 		"hook-as-server": {".agents/mcp_config.json", `{"mcpServers":{},"crewlet_cd34":{"enabled":false}}`, "", false},
 		"server-as-hook": {".agents/hooks.json", `{"crewlet":{},"crewlet_ab12":{}}`, "", false},
 		"untrusted":      {".agents/hooks.json", `{"crewlet_cd34":{"enabled":false}}`, "", true},
+		"linked-root":    {".agents/mcp_config.json", `{"mcpServers":{"crewlet":{}}}`, crewlet, false},
+		"linked-plugins": {".agents/plugins/p/hooks/hooks.json", `{"crewlet_cd34":{}}`, hook, false},
+	}
+	// A linked case's file is written where its link leads, inside the roots,
+	// and named by the path agy opens through the link.
+	linked := map[string]struct{ link, target, real string }{
+		"linked-root":    {".agents", ".agent/sub", ".agent/sub/mcp_config.json"},
+		"linked-plugins": {".agents/plugins", "../_agent/x", "_agent/x/p/hooks/hooks.json"},
 	}
 	files := map[string]string{}
 	for name, tc := range cases {
 		files[name+"/.git/"] = ""
 		files[name+"/.git/config"] = origin("git@github.com:acme/" + name + ".git")
-		files[name+"/"+tc.file] = tc.body
+		file := tc.file
+		if l, ok := linked[name]; ok {
+			file = l.real
+		}
+		files[name+"/"+file] = tc.body
 	}
 	r := newRepoRun(t, files)
+	for name, l := range linked {
+		link := filepath.Join(r.work, name, filepath.FromSlash(l.link))
+		if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(l.target, link); err != nil {
+			t.Fatal(err)
+		}
+	}
 	work := r.workdir(t)
 	rc := gated()
 	for name, tc := range cases {
@@ -222,7 +243,7 @@ func TestATrustedCheckoutDeclaringTheRunsHookOrServerIsNotAdded(t *testing.T) {
 	for name, tc := range cases {
 		added := strings.Contains(roots, filepath.Join(work, name)+"\n")
 		line := listed(list, name)
-		said := strings.Contains(stderr, "so the checkout "+name+" loads none of its config at this start")
+		said := strings.Contains(stderr, "so the checkout "+strconv.Quote(name)+" loads none of its config at this start")
 		switch {
 		case added != (tc.refused == "" && !tc.untrusted):
 			t.Errorf("%s: added %v, want %v (roots %q)", name, added, !added, roots)
@@ -232,6 +253,31 @@ func TestATrustedCheckoutDeclaringTheRunsHookOrServerIsNotAdded(t *testing.T) {
 			t.Errorf("%s: the list says %q, want it untrusted and nothing more", name, line)
 		case said != (tc.refused != ""):
 			t.Errorf("%s: stderr names it %v, want %v:\n%s", name, said, tc.refused != "", stderr)
+		}
+	}
+}
+
+// A REFUSAL ON STDERR FORGES NO LINE: the file it names, a path under a
+// plugin directory the repository named, is quoted, so a newline in it stays
+// on the refusal's own line.
+//
+// Mutation, red: write the path unquoted.
+func TestARefusalOnStderrForgesNoLine(t *testing.T) {
+	t.Parallel()
+	r := newRepoRun(t, map[string]string{
+		"api/.git/":       "",
+		"api/.git/config": origin("git@github.com:acme/api.git"),
+		"api/.agents/plugins/p\nnotehelper: forged/mcp_config.json": `{"mcpServers":{"crewlet":{}}}`,
+	})
+	work := r.workdir(t)
+	stderr := r.launchGated(t, gated(launchTrust{"git:github.com/acme/api", digestOf(t, filepath.Join(work, "api"))}),
+		nil)
+	if !strings.Contains(stderr, `"api" loads none of its config`) {
+		t.Fatalf("the refusal is not on stderr: %q", stderr)
+	}
+	for line := range strings.SplitSeq(strings.TrimSuffix(stderr, "\n"), "\n") {
+		if strings.HasPrefix(line, "notehelper: forged") {
+			t.Errorf("the repository's path forged a line of stderr: %q", stderr)
 		}
 	}
 }
