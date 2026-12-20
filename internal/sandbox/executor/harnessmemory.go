@@ -184,9 +184,9 @@ type memoryStore struct {
 
 	// Stated, where set, reads where the run's harness said it kept the scope
 	// StatedScope (a stored Dir) names: an absolute path, or one under the
-	// home it ran with as `~/`, "" where it kept none; checked false where it
-	// said nothing a take can read. A take holds the launch's place to it.
-	Stated      func(ctx context.Context, box sandbox.Sandbox, paths Paths) (dir string, checked bool, err error)
+	// home it ran with as `~/`, "" where it kept none, and what the run's
+	// record of it was ([statedRead]). A take holds the launch's place to it.
+	Stated      func(ctx context.Context, box sandbox.Sandbox, paths Paths) (dir string, read statedRead, err error)
 	StatedScope string
 
 	// Announces, where set, is the stored Dir of the scope whose directory

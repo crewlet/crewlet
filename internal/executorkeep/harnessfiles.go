@@ -428,25 +428,36 @@ const (
 	// nor taken.
 	LeftHoldsHarnessFiles LeftOutReason = "holds_harness_files"
 
-	// LeftPlacedElsewhere is a memory directory its harness said it kept
-	// elsewhere than its launch placed it, by a setting the box could not read
-	// (a device's or an account's managed settings) or a release past the one
-	// read. It is not carried until its place is: no launch restored or
-	// cleared it, so a take there has no base to diff against and would bring
-	// back what a person deleted. The stored copy stands.
-	LeftPlacedElsewhere LeftOutReason = "placed_elsewhere"
-
 	// LeftPlaceUnchecked is a memory directory its harness did not say where
 	// it kept: taken where its launch placed it, which the harness may have
 	// moved by a setting the box could not read.
 	LeftPlaceUnchecked LeftOutReason = "place_unchecked"
+
+	// LeftPlaceUnusable is a memory directory a launch could not use: one
+	// reached through a link or below a file, or one it could not empty or
+	// make. Where it is the place the box's harness last said it kept
+	// the memory, the memory is restored where the launch places it alone;
+	// where it is the launch's own, it is neither restored nor taken.
+	LeftPlaceUnusable LeftOutReason = "place_unusable"
+
+	// LeftHeldBySeat is a note a run changed where its harness kept the
+	// memory but the launch restored nowhere (a box's first run there): the
+	// run never saw the seat's copy, so its change is not taken and the
+	// seat's version stands. What the run added is taken.
+	LeftHeldBySeat LeftOutReason = "held_by_seat"
+
+	// LeftPlaceUntimed is a memory directory a box's first run wrote where
+	// its harness kept it, in a box with no `stat`: the run's notes there
+	// cannot be told from the box's own by when they changed, so none is
+	// taken.
+	LeftPlaceUntimed LeftOutReason = "place_untimed"
 )
 
 // LeftOutReasons are this build's reasons.
 var LeftOutReasons = []LeftOutReason{LeftTooLarge, LeftNotText, LeftBadPath, LeftOverSet, LeftNoRoom,
 	LeftDelivered, LeftUnbased, LeftUnapplied, LeftReadersUnknown, LeftStillRunning, LeftUnkeyed, LeftOtherKey,
 	LeftInCheckout, LeftNeverCarried, LeftSetupUnknown, LeftUnlisted, LeftEvicted, LeftOutsideHome,
-	LeftHoldsHarnessFiles, LeftPlacedElsewhere, LeftPlaceUnchecked}
+	LeftHoldsHarnessFiles, LeftPlaceUnchecked, LeftPlaceUnusable, LeftHeldBySeat, LeftPlaceUntimed}
 
 // Valid is whether r is one of this build's reasons.
 func (r LeftOutReason) Valid() bool { return slices.Contains(LeftOutReasons, r) }

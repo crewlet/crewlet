@@ -51,6 +51,25 @@
   - `internal/sandbox/executor.TestAClaudeTakeHoldsItsPlaceToWhereTheHarnessSaidItKeptIt`
   - `internal/sandbox/executor.TestEveryDirectoryHoldingAClaudeHarnessFileIsRefused`
   - `internal/sandbox/executor.TestAClaudeMemoryKeptInsideAnotherScopeIsCarriedByNeither`
+  - `internal/sandbox/executor.TestAStatedPlaceIsRestoredAndTakenThere`
+  - `internal/sandbox/executor.TestAStatedPlaceALaunchMayNotUseIsRefused`
+  - `internal/sandbox/executor.TestAStatedPlaceIsEmptiedWholeAndNeverForgotten`
+  - `internal/sandbox/executor.TestEveryRunnerDeclaresWhatItLoadsOfAHome`
+  - `internal/sandbox/executor.TestABoxsFirstRunAtAStatedPlaceAddsAndLosesNothing`
+  - `internal/sandbox/executor.TestAFirstTakeTellsTheRunsFilesByStatusChangeUnderEveryStat`
+  - `internal/sandbox/executor.TestAFirstTakeComparesTimesOfAnyDigitsUnderEveryShell`
+  - `internal/sandbox/executor.TestStartReadsTheStatedPlaceBeforeItClearsTheStream`
+  - `internal/sandbox/executor.TestAForgedRecordOfAStatedPlaceIsNeitherEmptiedNorRead`
+  - `internal/sandbox/executor.TestALaunchsOwnPlaceItCannotEmptyLeavesItsScopeOut`
+  - `internal/sandbox/executor.TestAFirstTakeChecksThePlaceInTheBox`
+  - `internal/sandbox/executor.TestAFirstTakeReadsAnyNumberOfTheRunsFiles`
+  - `internal/sandbox/executor.TestAFirstTakeInABoxWithNoStatNamesItsScope`
+  - `internal/sandbox/executor.TestARunCannotBreakALaunchByWhatItLeavesAtTheKeptPlace`
+  - `internal/sandbox/executor.TestAKeptPlaceTheBoxCannotReachIsNotNoneKept`
+  - `internal/sandbox/executor.TestAScopeTheTakeCannotListIsUnlisted`
+  - `internal/sandbox/executor.TestATakeKeepsOnlyItsOwnHarnesssPlace`
+  - `internal/sandbox/executor.TestAPriorPlaceThatWillNotEmptyLeavesNoScopeOut`
+  - `internal/sandbox/executor.TestAPlaceIsForgottenOnceTheHarnessKeepsNoMemory`
   - `internal/api/queries.TestASeatsHolderIsToldWhereAVendorKeepsItsHarnessMemory`
 - **Tag-status:** unreleased
 
@@ -165,3 +184,47 @@ taken away ([What the count holds against](../docs/concepts/code-sandbox.md#each
 A pass is off only where the harness cannot run it in a box; every store or
 pass a runner keeps off, one off from before this amendment included, says
 why on its row (`Off`).
+
+## Amendment: a stated place
+
+Where a box's setting Crewlet cannot read (a device's or an account's managed
+settings) or a release past the one read moves Claude Code's auto memory, the
+seat's runs in that box would never start with their memory again. The box
+therefore keeps, per harness, where its harness last said it kept it, read
+from that run's own init line, and each later launch in that box restores the
+memory there as well, empties it whole first, and takes it from there. The
+place never leaves the box: no record, set or other box carries it, so a
+launch uses nothing a run of another box wrote, and writes or clears nothing
+the box's own run could not.
+
+A run may have read anybody's words, so a launch still holds the place to
+what a run could not otherwise do with the launch's help: make a harness load
+the seat's memory as its own configuration or instructions. It uses a place
+only under the box's home, outside the workspace and every directory any
+runner declares it loads from (`homeLoads`, every runner held to declaring
+one), in the box on its physical path, never through a link, below a file or
+inside a checkout. Only markdown notes no runner loads by name go there, never
+an executable file, and a take there carries back only such notes. A place it
+cannot empty or make is refused, never the launch; so is the
+launch's own directory it cannot empty, that scope left out.
+
+The first run in a box whose harness moved the memory starts without the
+seat's memory. What it adds is kept: its take carries each note at the place
+its init line names whose status changed no earlier than the launch's record
+(a run cannot set that time), as an addition only. Its changes to notes the
+seat already held are not kept, and the seat's version stands
+(`held_by_seat`). A note the launch left out of its restore that the run
+writes again can overwrite the seat's, as two boxes adding one path can; a
+place on a mount whose times come from another clock may be judged wrongly;
+a file the box's setup writes there in the launch's own second is taken as
+the run's; and a box with no `stat`, or one that will not time the launch's
+record, takes none (`place_untimed`).
+
+Defence in depth, not a gap: a harness or a box image that loads a markdown
+file from a home directory no runner declares (a shell's `~/.bashrc.d/`, an
+ssh `Include`, Copilot's `COPILOT_CUSTOM_INSTRUCTIONS_DIRS`, OpenCode's
+`instructions` globs, a `CLAUDE.md` `@` import), which a run could fill as it
+can fill any file in the home; a racer inside the box between the check and
+the write, which is that box's own compromise. Grok Build, the other runner
+that may share a home, loads no instructions below its start directory
+(2.0.15, measured), so a place below it adds nothing it loads.

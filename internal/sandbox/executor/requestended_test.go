@@ -939,7 +939,8 @@ func TestALookAtAnUnchangedClaudeRecordReadsNothing(t *testing.T) {
 //
 // Mutation: read an earlier subagent pick, a change as out, a half line or only
 // what is newer than a stamp; drop the fold's removal, the index, topic, written
-// check, AutoMem path, notes, re-reads, block size, whole end, gate or dir.
+// check, AutoMem path, notes, re-reads, block size, whole end, gate or dir; or
+// drop the launch's second place.
 func TestAClaudeRunWhoseMemorySelectorRanIsMarked(t *testing.T) {
 	t.Parallel()
 	const earlier, now = "2000-01-01T00:00:00.000Z", "2999-01-01T00:00:00.000Z"
@@ -1003,6 +1004,7 @@ func TestAClaudeRunWhoseMemorySelectorRanIsMarked(t *testing.T) {
 		release          string
 		index, topic     bool
 		moved            bool
+		also             string // the launch's second line, where it restored the memory as well: "default" or "empty"
 		said             string // where the stream's init line says the memory is: "moved", "default" or none
 		before, run, sub func(p executor.Paths) string
 		later            func(p executor.Paths) string
@@ -1062,6 +1064,12 @@ func TestAClaudeRunWhoseMemorySelectorRanIsMarked(t *testing.T) {
 			index: true, topic: true, run: lines(in(now), asked)},
 		"the index left out where the harness said, not where the launch named": {moved: true, said: "default",
 			index: true, topic: true, run: lines(asked)},
+		"the index left out where the harness said, the launch's place as well": {moved: true, also: "default",
+			said: "default", index: true, topic: true, run: lines(asked), want: true},
+		"the index loaded where the harness said, the launch's place as well": {moved: true, also: "default",
+			said: "default", index: true, topic: true, run: lines(in(now), asked)},
+		"the index left out where the harness said, the launch's second line empty": {moved: true, also: "empty",
+			said: "default", index: true, topic: true, run: lines(asked)},
 	}
 	for _, sh := range selectorShells(t) {
 		t.Run(sh.name, func(t *testing.T) {
@@ -1080,6 +1088,12 @@ func TestAClaudeRunWhoseMemorySelectorRanIsMarked(t *testing.T) {
 					if c.moved {
 						index = moved(p)
 						got[p.MemoryAnnounced()] = filepath.Dir(index)
+						switch c.also {
+						case "default":
+							got[p.MemoryAnnounced()] += "\n" + filepath.Dir(p.ClaudeMemoryIndex()) + "\n"
+						case "empty":
+							got[p.MemoryAnnounced()] += "\n\n"
+						}
 					}
 					if c.index {
 						got[index] = "- [A](topic-a.md) — notes\n"

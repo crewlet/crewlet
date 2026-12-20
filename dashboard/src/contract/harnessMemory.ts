@@ -95,8 +95,10 @@ export type HarnessLeftOutWhy =
   | "evicted"
   | "outside_home"
   | "holds_harness_files"
-  | "placed_elsewhere"
-  | "place_unchecked";
+  | "place_unchecked"
+  | "place_unusable"
+  | "held_by_seat"
+  | "place_untimed";
 
 /** One file an apply left out, and why. */
 interface HarnessLeftOutFile {

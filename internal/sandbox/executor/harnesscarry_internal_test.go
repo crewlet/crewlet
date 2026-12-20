@@ -93,7 +93,7 @@ func TestTheSeatsMemoryIsRestoredAndATakeHandsBackWhatTheRunChanged(t *testing.T
 		{Path: cm + "build.md", Content: "make build\n"},
 		{Path: cm + "gone.md", Content: "to be deleted\n"},
 	}}
-	cleared, err := r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem})
+	cleared, err := r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}, "")
 	if err != nil {
 		t.Fatalf("clearMemory: %v", err)
 	}
@@ -177,7 +177,7 @@ func TestWhatALaunchDeliversIntoTheMemoryIsNeverTheSeats(t *testing.T) {
 		{Path: cm + "delivered.md", Content: "the seat's copy\n"},
 		{Path: cm + "own.md", Content: "the seat's own\n"},
 	}}
-	cleared, err := r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem})
+	cleared, err := r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +206,7 @@ func TestWhatALaunchDeliversIntoTheMemoryIsNeverTheSeats(t *testing.T) {
 	// NO MEMORY CARRIED: the scope stays as it is and nothing is recorded.
 	r2, box2, dir2 := memoryBox(t)
 	put(t, dir2, "kept.md", "the box's own\n")
-	if _, err = r2.clearMemory(ctx, box2, PathsFor(box2), sandbox.RunRequest{}); err != nil {
+	if _, err = r2.clearMemory(ctx, box2, PathsFor(box2), sandbox.RunRequest{}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if digest, err := r2.restoreMemory(ctx, box2, PathsFor(box2), sandbox.RunRequest{Memory: nil}, noSetup); err != nil || digest != "" {
@@ -231,7 +231,7 @@ func TestARunsOwnWebToolMarksItsTake(t *testing.T) {
 	ctx := t.Context()
 	paths := PathsFor(box)
 	mem := &sandbox.HarnessMemory{}
-	cleared, err := r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem})
+	cleared, err := r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,7 +274,7 @@ func TestAnotherNodesTakeSeesTheWebTheRunSaw(t *testing.T) {
 	paths := PathsFor(box)
 	launcher := NewClaudeCode()
 	mem := &sandbox.HarnessMemory{}
-	cleared, err := launcher.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem})
+	cleared, err := launcher.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -357,7 +357,7 @@ func TestACarriedSkillsScriptStillRunsAfterASeatMove(t *testing.T) {
 				t.Helper()
 				_, box, _ := memoryBox(t)
 				req := sandbox.RunRequest{Memory: mem, MemorySetup: sandbox.MemorySetup{Made: true}}
-				setup, err := r.clearMemory(t.Context(), box, PathsFor(box), req)
+				setup, err := r.clearMemory(t.Context(), box, PathsFor(box), req, "")
 				if err != nil {
 					t.Fatal(err)
 				}

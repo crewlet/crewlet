@@ -269,12 +269,16 @@ func TestAClaudeAgentsMemoryIndexIsMergedAsAnIndex(t *testing.T) {
 	}
 }
 
-// launchClaudeMemory clears and restores mem in box, as a launch does, and
-// answers the record's digest.
+// launchClaudeMemory clears and restores mem in box, as a launch does, the
+// last run's stream read first, and answers the record's digest.
 func launchClaudeMemory(t *testing.T, r *Runner, box sandbox.Sandbox, mem *sandbox.HarnessMemory) string {
 	t.Helper()
 	ctx, paths := t.Context(), PathsFor(box)
-	cleared, err := r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem})
+	stated, err := r.lastStated(ctx, box, paths)
+	if err != nil {
+		t.Fatalf("lastStated: %v", err)
+	}
+	cleared, err := r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}, stated)
 	if err != nil {
 		t.Fatalf("clearMemory: %v", err)
 	}
@@ -318,7 +322,7 @@ func TestASeatsClaudeMemoryFollowsItWhereTheBoxsSettingKeepsIt(t *testing.T) {
 			t.Errorf("the box holds %q at %s, want %q", got, rel, want)
 		}
 	}
-	if got := readBoxFile("/", paths.memoryAnnounced()); got != paths.Home+"/notes" {
+	if got := readBoxFile("/", paths.memoryAnnounced()); got != paths.Home+"/notes\n" {
 		t.Errorf("the run's script is told the memory lies at %q, want the setting's", got)
 	}
 	put(t, paths.Home, "notes/a.md", "a, edited\n")
@@ -367,22 +371,21 @@ func TestAClaudeMemoryMovedBetweenLaunchesIsEmptiedWhereItWas(t *testing.T) {
 		t.Errorf("a scope outside the home was restored or taken: %+v", take)
 	case leftByPath(take)[claudeAutoMemoryStored] != executorkeep.LeftOutsideHome:
 		t.Errorf("the scope outside the home is named %v, want %q", take.LeftOut, executorkeep.LeftOutsideHome)
-	case readBoxFile("/", paths.memoryAnnounced()) != outside:
+	case readBoxFile("/", paths.memoryAnnounced()) != outside+"\n":
 		t.Errorf("the run's script is not told the memory lies outside the home")
 	}
 }
 
 // A CLAUDE CODE TAKE HOLDS ITS PLACE TO WHERE THE HARNESS SAID IT KEPT ITS
 // MEMORY, its stream's init line as Claude Code prints it (absolute, a slash
-// at its end; `~/` too): elsewhere, the scope is left out, the stored copy
-// standing (placed elsewhere under the home, outside the home beyond it), and
-// so again after a relaunch: a directory no launch restored holds no base, so
-// a take there would bring back what a person deleted and overwrite what
-// another box saved since. A line naming no memory (memory off) names nothing;
-// no line names the scope unchecked and takes it where the launch placed it.
+// at its end; `~/` too): outside the home, the scope is left out, the stored
+// copy standing, and so again after a relaunch. A line naming no memory
+// (memory off) names nothing; no line names the scope unchecked and takes it
+// where the launch placed it. A place elsewhere under the home is
+// [TestABoxsFirstRunAtAStatedPlaceAddsAndLosesNothing]'s.
 //
 // Mutations, each red: skip the check; compare the printed form uncleaned;
-// take a moved scope; name an unchecked take nothing.
+// take a scope outside the home; name an unchecked take nothing.
 func TestAClaudeTakeHoldsItsPlaceToWhereTheHarnessSaidItKeptIt(t *testing.T) {
 	t.Parallel()
 	mem := &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{{Path: cm + "a.md", Content: "a\n"},
@@ -394,8 +397,6 @@ func TestAClaudeTakeHoldsItsPlaceToWhereTheHarnessSaidItKeptIt(t *testing.T) {
 		left    executorkeep.LeftOutReason
 		changes []string // each change's path, and "-" before a removal's
 	}{
-		{name: "moved under the home", stream: func(h string) string { return init(h + "/moved/") },
-			left: executorkeep.LeftPlacedElsewhere},
 		{name: "moved outside the home", stream: func(string) string { return init("/srv/memory/") },
 			left: executorkeep.LeftOutsideHome},
 		{name: "where the launch placed it",

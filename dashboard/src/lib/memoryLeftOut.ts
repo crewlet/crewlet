@@ -28,10 +28,14 @@ export const LEFT_OUT_WHY: Record<HarnessLeftOutWhy, string> = {
   outside_home: "a setting keeps it outside the box's home, which the seat's memory does not hold",
   holds_harness_files:
     "a setting put it at or around the harness's own files or another directory the seat carries",
-  placed_elsewhere:
-    "its harness kept it elsewhere than the box placed it, so it is not carried until its place is",
   place_unchecked:
     "its harness did not say where it kept it, so it was taken where the box placed it",
+  held_by_seat:
+    "the run changed it where its harness kept the memory, which the launch had not restored to, so the seat's version stands",
+  place_untimed:
+    "the box has no stat, so the run's notes where its harness kept them could not be told from the box's own",
+  place_unusable:
+    "its directory is a link, lies below a file, or could not be emptied or made, so the launch did not restore it there",
 };
 
 /** A reason in words, or as it came where a newer build named it. */
