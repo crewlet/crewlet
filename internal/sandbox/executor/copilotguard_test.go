@@ -36,16 +36,16 @@ printf '{"type":"result","sessionId":"%s","exitCode":0}\n' "$s"
 
 // A HOME OR A MACHINE'S POLICY CANNOT SWITCH COPILOT'S BRIDGE OR NOTES
 // EXTENSION OFF UNSEEN (1.0.129 ranks nothing of the run's above them). Before
-// anything is written, a run is refused naming file, key and entry where its
-// user or repository settings (asked only under a .git) disable the bridge,
-// switch the extension or --yolo off or are ignored whole, or the policy
-// blocks either; what does not match starts it, a home MCP file Copilot
-// rejects too. Memory off in the user's settings starts it without
-// --enable-memory, a plain run too; a repository's `memory` changes nothing.
-// Mutations, each red: drop the guard or any check; ask without the run's key;
-// check what the run lacks; fold a name's case or a URL's path; read an allow
-// list's names beside its URLs; name no entry; pass the flag over memory=false
-// or drop it where unset; read a repository's memory; ask its tiers outside one.
+// any write, a run is refused naming file, key and entry where its user or
+// repository settings (asked only under a .git) disable the bridge, switch the
+// extension or --yolo off or are ignored whole, the policy blocks either, or
+// Copilot rejects the policy whole (a plain run too); else it starts, a home
+// MCP file Copilot rejects too. The user's memory off drops --enable-memory, a
+// plain run too; a repository's changes nothing. Mutations, each red: drop the
+// guard or any check; skip a plain run's policy shape; ask without the run's
+// key; check what the run lacks; fold a name's case or a URL's path; read an
+// allow list's names beside its URLs; name no entry; mistake memory's flag or
+// tier; ask a repository's tiers outside one.
 func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 	t.Parallel()
 	const (
@@ -99,6 +99,14 @@ func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 		"a repository's tiers outside a repository are not asked": {outside: true,
 			local: "disabledMcpServers=crewlet\n"},
 		"unset on a run with neither bridge nor notes": {plain: true},
+		// A POLICY COPILOT REJECTS WHOLE stops a run with neither too.
+		"a policy link on a run with neither bridge nor notes": {plain: true, linked: true, policy: `{}`,
+			switchOffCase: switchOffCase{fails: []string{policy + " is a symbolic link", closed}}},
+		"a policy entry Copilot rejects on a run with neither bridge nor notes": {plain: true,
+			policy:        `{"deniedMcpServers":["other"]}`,
+			switchOffCase: switchOffCase{fails: []string{policy + ` lists "other" in deniedMcpServers`, closed}}},
+		"a policy blocking the bridge on a run with neither bridge nor notes": {plain: true,
+			policy: `{"allowedMcpServers":[],"permissions":{"deny":["Mcp(crewlet)"]}}`},
 		"the home disables the bridge": {settings: "experimental=true\ndisabledMcpServers=other\ndisabledMcpServers=crewlet\n",
 			switchOffCase: switchOffCase{fails: []string{settings + " lists crewlet, Crewlet's own MCP server, in disabledMcpServers"}}},
 		"the repository disables the bridge": {repo: "disabledMcpServers=crewlet\n",
