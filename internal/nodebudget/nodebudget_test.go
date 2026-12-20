@@ -710,7 +710,13 @@ func TestTheDeploymentGuideStatesTheReadingsANodeKeeps(t *testing.T) {
 		t.Fatal(err)
 	}
 	page := strings.Join(strings.Fields(string(raw)), " ")
-	mib := func(n int64) string { return fmt.Sprintf("%.0f MiB", float64(n)/(1<<20)) }
+	mib := func(n int64) string { // thousands spaced, as the guide writes them
+		whole := fmt.Sprintf("%.0f", float64(n)/(1<<20))
+		if len(whole) > 3 {
+			whole = whole[:len(whole)-3] + " " + whole[len(whole)-3:]
+		}
+		return whole + " MiB"
+	}
 	tenth := func(n int64) string { return fmt.Sprintf("%.1f MiB", float64(n)/(1<<20)) }
 	const gib = int64(1) << 30
 	budget := func(n nodebudget.Node, memory int64) int64 { return n.WithSets(memory, 0, 0).ReadingBudget }
