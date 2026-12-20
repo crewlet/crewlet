@@ -32,7 +32,7 @@ func meetSweepArgs() map[string]map[string]any {
 		builtin.SpeakInMeetTool:       {"meet_id": sweepMeet, "text": "plain", "wait": true},
 		builtin.WaitInMeetTool:        {"meet_id": sweepMeet},
 		builtin.LeaveMeetTool:         {"meet_id": sweepMeet},
-		builtin.CloseMeetTool:         {"meet_id": sweepMeet, "outcome": "plain", "wait": true},
+		builtin.CloseMeetTool:         {"meet_id": sweepMeet, "meet_outcome": "plain", "wait": true},
 		builtin.AnswerMeetOutcomeTool: {"meet_id": sweepMeet, "verdict": string(meet.VerdictConfirm)},
 		builtin.ReadMeetTool:          {"meet_id": sweepMeet},
 	}
@@ -83,7 +83,7 @@ func (sweepMeets) Answer(context.Context, *turnctx.Turn, string, uuid.UUID, meet
 
 func (d sweepMeets) Read(context.Context, *turnctx.Turn, uuid.UUID, int) (builtin.MeetRead, error) {
 	return builtin.MeetRead{Meet: sweepMeet, Summary: d.words, CalledBy: "agent-cto", OpenedAt: sweepMeetAt,
-		ClosedAt: sweepMeetAt, ClosedBy: "agent-ceo", CloseReason: meet.CloseOutcome, Outcome: d.words,
+		ClosedAt: sweepMeetAt, ClosedBy: "agent-ceo", CloseReason: meet.CloseOutcome, MeetOutcome: d.words,
 		Participants: []builtin.MeetSeat{{Seat: "agent-ceo", Needed: true, State: meet.StateJoined,
 			How: meet.HowRun}},
 		Messages: d.heard(), Answers: d.answers()}, nil
@@ -381,7 +381,7 @@ func TestAWaitSaysHowItEndedAndWhatToDoNext(t *testing.T) {
 	for _, wait := range []bool{false, true} {
 		desk := &meetDesk{}
 		got, _ := meetTool(t, desk, builtin.CloseMeetTool).CallForTurn(ctx, turn, map[string]any{
-			"meet_id": sweepMeet, "outcome": "ship Friday", "wait": wait})
+			"meet_id": sweepMeet, "meet_outcome": "ship Friday", "wait": wait})
 		if got.Failed || len(desk.bounds) != 1 || (desk.bounds[0] > 0) != wait {
 			t.Errorf("a close with wait %v answered %q after waiting %v", wait, got.Output, desk.bounds)
 		}
