@@ -234,11 +234,20 @@ var StoreRoomBytes = StoreRebuildBytes(StoreMaxBytes)
 // StoreRebuildBaseBytes is the data (what Linux counts as VmData and holds
 // to RLIMIT_DATA: private writable mappings) a store's rebuild may already
 // hold when it sets its limit (internal/sandbox/executor's
-// storerebuildchild.go): measured 122 to 130 MiB on a release build at
-// GOMAXPROCS 2, 73 MiB of it its threads' stacks and 32 the Go heap's index,
-// with 30 MiB more, about four threads' 8 MiB stacks, for a runtime or driver
-// that starts more threads. A child holding more rebuilds nothing.
+// storerebuildchild.go): measured 122 to 137 MiB on a release build at
+// GOMAXPROCS 2, its five to nine threads' stacks of [StoreRebuildStackBytes]
+// each and 32 MiB the Go heap's index, with 23 MiB or more, nearly three
+// threads' stacks, for a runtime or driver that starts more threads. A child
+// holding more rebuilds nothing.
 const StoreRebuildBaseBytes = 160 << 20
+
+// StoreRebuildStackBytes is the RLIMIT_STACK a store's rebuild runs under, set
+// before it starts: the C library sizes each thread's stack by it, and the
+// main thread's stack, which RLIMIT_DATA does not count, grows to it. The
+// default most Linux hosts set; at 16 MiB a child held 170 to 186 MiB before
+// its limit, past [StoreRebuildBaseBytes], and at none its main stack would
+// be unbounded.
+const StoreRebuildStackBytes = 8 << 20
 
 // StoreRebuildDataBytes is the data the rebuild of a store and its log of n
 // bytes may hold in all, its RLIMIT_DATA: [StoreRebuildBaseBytes], 64 MiB (one

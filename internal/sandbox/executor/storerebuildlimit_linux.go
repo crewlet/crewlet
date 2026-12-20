@@ -9,7 +9,42 @@ import (
 	"syscall"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/sandbox"
 )
+
+// storeRebuildStackMarker marks a rebuild started again under its stack
+// limit ([holdStack]): one that still finds another refuses rather than
+// starting a third time.
+const storeRebuildStackMarker = "CREWLET_STORE_REBUILD_STACK"
+
+// setStack sets RLIMIT_STACK; a test plants a refusal or a kernel ignoring it.
+var setStack = func(l *syscall.Rlimit) error { return syscall.Setrlimit(syscall.RLIMIT_STACK, l) }
+
+// holdStack runs this process under RLIMIT_STACK
+// executorkeep.StoreRebuildStackBytes, as its stacks were sized when it
+// started: the C library the driver loads sizes every thread's stack by the
+// limit at exec, and the main thread's, outside RLIMIT_DATA, grows to it. A
+// child started under another sets it and starts this binary again, once,
+// before it reads its request; one that cannot set it refuses, naming it.
+func holdStack() error {
+	want := uint64(executorkeep.StoreRebuildStackBytes)
+	var l syscall.Rlimit
+	if err := syscall.Getrlimit(syscall.RLIMIT_STACK, &l); err != nil {
+		return fmt.Errorf("reading the rebuild's stack limit (RLIMIT_STACK): %w", err)
+	}
+	if l.Cur == want {
+		return nil
+	}
+	if os.Getenv(storeRebuildStackMarker) != "" {
+		return fmt.Errorf("started again under a stack limit (RLIMIT_STACK) of %d bytes, it runs under %d", want,
+			l.Cur)
+	}
+	if err := setStack(&syscall.Rlimit{Cur: want, Max: want}); err != nil {
+		return fmt.Errorf("holding the rebuild's stack to %d bytes (RLIMIT_STACK): %w", want, err)
+	}
+	err := syscall.Exec(sandbox.SelfExe(), os.Args, append(os.Environ(), storeRebuildStackMarker+"=1"))
+	return fmt.Errorf("starting the rebuild again under its stack limit: %w", err)
+}
 
 // heldData is the data this process holds now: VmData off /proc/self/status,
 // the private writable mappings RLIMIT_DATA counts.
@@ -60,19 +95,24 @@ func dataLimit(limit uint64) (uint64, error) {
 	if err != nil {
 		return 0, err
 	}
-	return dataLimitOf(limit, held, raceBuild)
+	var stack syscall.Rlimit
+	if err := syscall.Getrlimit(syscall.RLIMIT_STACK, &stack); err != nil {
+		return 0, fmt.Errorf("reading the rebuild's stack limit (RLIMIT_STACK): %w", err)
+	}
+	return dataLimitOf(limit, held, stack.Cur, raceBuild)
 }
 
-// dataLimitOf is [dataLimit] for a process holding held bytes of data, built
-// with the race detector or not.
-func dataLimitOf(limit, held uint64, race bool) (uint64, error) {
+// dataLimitOf is [dataLimit] for a process holding held bytes of data, its
+// threads' stacks sized by a stack limit of stack bytes, built with the race
+// detector or not.
+func dataLimitOf(limit, held, stack uint64, race bool) (uint64, error) {
 	base := uint64(executorkeep.StoreRebuildBaseBytes)
 	if race {
 		return held + storeRebuildRaceFactor*(max(limit, base)-base), nil
 	}
 	if held > base {
-		return 0, fmt.Errorf("it holds %d bytes of data before its limit, past the %d a rebuild's base allows",
-			held, base)
+		return 0, fmt.Errorf("it holds %d bytes of data before its limit, past the %d a rebuild's base allows, "+
+			"its threads' stacks sized by a stack limit (RLIMIT_STACK) of %d bytes", held, base, stack)
 	}
 	return limit, nil
 }

@@ -202,7 +202,10 @@ func dispatchStoreRebuild() {
 		return
 	}
 	code := 0
-	if err := runStoreRebuild(os.Args[2:], os.Stdin, os.Stdout); err != nil {
+	if err := holdStack(); err != nil {
+		fmt.Fprintf(os.Stderr, "%s: %v\n", storeRebuildCommand, err)
+		code = 1
+	} else if err := runStoreRebuild(os.Args[2:], os.Stdin, os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		code = 1
 	}

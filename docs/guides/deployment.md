@@ -1236,24 +1236,26 @@ and the engine compete on size alone: macOS gives an unprivileged
 process no such priority to set.
 
 The rebuild of a kept session's SQLite store runs as a process of its own
-beside the engine too ([its account](../concepts/code-sandbox.md#each-launchs-session-kept)),
-at a box's priority, so the kernel takes it before the engine. Under either
-default above, its kill would still take the engine, so a node hosting boxes
-keeps a line of its memory for its rebuilds: the data they share, 3 040 MiB,
-one store at the bound (256 MiB: 160 MiB its process may hold before its
-limit, 64 MiB and eleven times its store), however many smaller ones rebuild
-side by side within it. Each rebuild is held by `RLIMIT_DATA` to its own
-store's share, and one that reaches it ends and its store is refused. Data is
-the private writable memory the kernel counts (`VmData`), so a rebuild's
-resident anonymous memory is always within it, a bound the kernel enforces;
-its file pages (the engine's own binary and the driver's library, at most
-147 MiB resident) are page cache the kernel can reclaim, and it maps nothing
-shared. The limit needs Linux 4.7 or later with the kernel's
+beside the engine too
+([its account](../concepts/code-sandbox.md#each-launchs-session-kept)), at a
+box's priority, so the kernel takes it before the engine. Under either default
+above, its kill would still take the engine, so a node hosting boxes keeps a
+line of its memory for its rebuilds: the data they share, 3 040 MiB, one store
+at the bound (256 MiB: 160 MiB its process may hold before its limit, 64 MiB
+and eleven times its store), however many smaller ones rebuild side by side
+within it. Each rebuild is held by `RLIMIT_DATA` to its own store's share, and
+one that reaches it ends and its store is refused. Data is the private writable
+memory the kernel counts (`VmData`), so a rebuild's resident anonymous memory
+is always within it and its main thread's stack, which the kernel counts apart
+and holds to the 8 MiB `RLIMIT_STACK` the rebuild is started under, bounds the
+kernel enforces; its file pages (the engine's own binary and the driver's
+library, at most 147 MiB resident) are page cache the kernel can reclaim, and
+it maps nothing shared. The limit needs Linux 4.7 or later with the kernel's
 `ignore_rlimit_data` unset: a rebuild that finds it unenforced refuses its
 store. macOS holds a process to no such limit, so on a macOS engine a rebuild
 runs with no bound on its memory, whatever cell its boxes run in (`direct`, or
-a container runtime such as Docker Desktop): it runs on the engine's host,
-held to its CPU time, file size and life alone.
+a container runtime such as Docker Desktop): it runs on the engine's host, held
+to its CPU time, file size and life alone.
 
 ### The engine's memory limit
 

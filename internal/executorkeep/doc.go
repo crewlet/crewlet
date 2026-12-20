@@ -151,17 +151,19 @@
 // [StoreRebuildDataBytes] of data: the private writable memory the kernel
 // counts as VmData, checked on every mmap, brk, mremap and mprotect that makes
 // memory writable (Linux 4.7 on). Every private page a process can make
-// resident is in such a mapping, so its resident anonymous memory is within
-// the limit, a bound the kernel enforces. What it reserves without writing
-// (Go's page summary and scavenge index, about 1.1 GiB of PROT_NONE; the C
-// allocator's arenas, 64 MiB each) is not counted until it is made writable,
-// and then is. Its file-backed pages are not data: the binary's and the
-// driver's text, at most 147 MiB resident in every case below, the page
-// cache of the engine's own binary, reclaimable. It maps nothing shared
-// (RssShmem 0 throughout; no shared mapping in its smaps), so nothing it
-// holds escapes the limit that way. Measured by bisection to 8 MiB on a
-// release build of the engine's binary, run as the engine runs it
-// (GOMAXPROCS 2), the limit absolute, the 239 and 250 MiB stores each one row:
+// resident is in such a mapping but its main thread's stack, which the kernel
+// counts apart (VmStk) and RLIMIT_STACK holds to [StoreRebuildStackBytes], a
+// limit the child is started under; so its resident anonymous memory is within
+// the limit and that stack, bounds the kernel enforces. What it reserves
+// without writing (Go's page summary and scavenge index, about 1.1 GiB of
+// PROT_NONE; the C allocator's arenas, 64 MiB each) is not counted until it is
+// made writable, and then is. Its file-backed pages are not data: the binary's
+// and the driver's text, at most 147 MiB resident in every case below, the
+// page cache of the engine's own binary, reclaimable. It maps nothing shared
+// (RssShmem 0 throughout; no shared mapping in its smaps), so nothing it holds
+// escapes the limit that way. Measured by bisection to 8 MiB on a release
+// build of the engine's binary, run as the engine runs it (GOMAXPROCS 2), the
+// limit absolute, the 239 and 250 MiB stores each one row:
 //
 //	store                          fails at    rebuilt at   its limit
 //	96 KiB, a few rows             156 MiB     160 MiB      225 MiB

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -126,7 +127,8 @@ func TestARebuildUnheldByItsDataLimitRebuildsNothing(t *testing.T) {
 
 // A REBUILD IS HELD TO ITS DATA, ABSOLUTE: a release build sets the limit it
 // was asked, and holding more than its base before it sets it rebuilds
-// nothing, naming both; a race build, whose detector's shadow is data, is
+// nothing, naming both and the stack limit its threads' stacks were sized by;
+// a race build, whose detector's shadow is data, is
 // held to what it holds and twice the rest.
 //
 // Mutations, each red: drop the base's check; take the race build's form
@@ -135,15 +137,98 @@ func TestARebuildIsHeldToItsDataFromItsBase(t *testing.T) {
 	t.Parallel()
 	base := uint64(executorkeep.StoreRebuildBaseBytes)
 	limit := uint64(executorkeep.StoreRebuildDataBytes(1 << 20))
-	if got, err := dataLimitOf(limit, base, false); err != nil || got != limit {
+	stack := uint64(executorkeep.StoreRebuildStackBytes)
+	if got, err := dataLimitOf(limit, base, stack, false); err != nil || got != limit {
 		t.Errorf("a release build holding its base is held to %d (%v), want %d", got, err, limit)
 	}
-	_, err := dataLimitOf(limit, base+1, false)
-	if want := fmt.Sprintf("holds %d bytes of data before its limit, past the %d", base+1, base); err == nil ||
+	_, err := dataLimitOf(limit, base+1, 2*stack, false)
+	if want := fmt.Sprintf("holds %d bytes of data before its limit, past the %d a rebuild's base allows, its "+
+		"threads' stacks sized by a stack limit (RLIMIT_STACK) of %d bytes", base+1, base, 2*stack); err == nil ||
 		!strings.Contains(err.Error(), want) {
 		t.Errorf("a release build past its base came to %v, want refused saying %q", err, want)
 	}
-	if got, err := dataLimitOf(limit, 3*base, true); err != nil || got != 3*base+2*(limit-base) {
+	if got, err := dataLimitOf(limit, 3*base, stack, true); err != nil || got != 3*base+2*(limit-base) {
 		t.Errorf("a race build holding %d is held to %d (%v), want %d", 3*base, got, err, 3*base+2*(limit-base))
+	}
+}
+
+// stackStartsEnv names a file each start of a stack case's child adds a line
+// to ([TestARebuildRunsUnderItsStackLimitWhateverItsEnginesIs]): a child that
+// would start itself without end stops at its third.
+const stackStartsEnv = "CREWLET_TEST_REBUILD_STACK_STARTS"
+
+// stackChild is a stack case's child: it counts its start, plants the kernel
+// its mode names, holds its stack and says the limit it then runs under.
+func stackChild(mode string) {
+	starts := os.Getenv(stackStartsEnv)
+	f, err := os.OpenFile(starts, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err == nil {
+		_, err = f.WriteString("start\n")
+		err = errors.Join(err, f.Close())
+	}
+	raw, rerr := os.ReadFile(starts)
+	if err = errors.Join(err, rerr); err != nil || strings.Count(string(raw), "start\n") > 2 {
+		fmt.Println("STARTED A THIRD TIME", err)
+		return
+	}
+	switch mode {
+	case "stack-ignored":
+		setStack = func(*syscall.Rlimit) error { return nil }
+	case "stack-refused":
+		setStack = func(*syscall.Rlimit) error { return syscall.EPERM }
+	}
+	err = holdStack()
+	var l syscall.Rlimit
+	_ = syscall.Getrlimit(syscall.RLIMIT_STACK, &l)
+	fmt.Printf("STACK %d %v\n", l.Cur, err)
+}
+
+// A REBUILD RUNS UNDER ITS STACK LIMIT WHATEVER ITS ENGINE'S IS: a child
+// started under 16 MiB or no limit at all starts itself again under
+// executorkeep.StoreRebuildStackBytes, so its threads' stacks, sized at its
+// start, fit its data's base and its main stack is bounded; one started under
+// it starts once. A kernel that leaves the limit as it was fails the child
+// closed at its second start, never a third, and a refused limit fails it
+// closed at once, naming RLIMIT_STACK.
+//
+// Mutations, each red: set no stack limit before starting again; start again
+// without the marker's check; go on past a refused limit.
+func TestARebuildRunsUnderItsStackLimitWhateverItsEnginesIs(t *testing.T) {
+	if mode := os.Getenv(limitedRebuildEnv); mode != "" {
+		if strings.HasPrefix(mode, "stack") {
+			stackChild(mode)
+		}
+		return
+	}
+	t.Parallel()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := uint64(executorkeep.StoreRebuildStackBytes)
+	for _, c := range []struct {
+		stack, mode string
+		starts      int
+		says        string
+	}{
+		{"16384", "stack", 2, fmt.Sprintf("STACK %d <nil>", want)},
+		{"unlimited", "stack", 2, fmt.Sprintf("STACK %d <nil>", want)},
+		{strconv.FormatUint(want>>10, 10), "stack", 1, fmt.Sprintf("STACK %d <nil>", want)},
+		{"16384", "stack-ignored", 2, fmt.Sprintf("STACK %d started again under a stack limit (RLIMIT_STACK) of "+
+			"%d bytes, it runs under %d", 16<<20, want, 16<<20)},
+		{"16384", "stack-refused", 1, fmt.Sprintf("STACK %d holding the rebuild's stack to %d bytes "+
+			"(RLIMIT_STACK): operation not permitted", 16<<20, want)},
+	} {
+		starts := filepath.Join(t.TempDir(), "starts")
+		cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", `ulimit -s "$1" && exec "$2" "$3" -test.timeout=2m`,
+			"sh", c.stack, exe, "-test.run=^TestARebuildRunsUnderItsStackLimitWhateverItsEnginesIs$")
+		cmd.Env = append(os.Environ(), limitedRebuildEnv+"="+c.mode, stackStartsEnv+"="+starts)
+		out, err := cmd.CombinedOutput()
+		raw, _ := os.ReadFile(starts)
+		if got := strings.Count(string(raw), "start\n"); err != nil || got != c.starts ||
+			!strings.Contains(string(out), c.says) {
+			t.Errorf("a %s child under ulimit -s %s started %d times and said %q (%v), want %d starts saying %q",
+				c.mode, c.stack, got, out, err, c.starts, c.says)
+		}
 	}
 }

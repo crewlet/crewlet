@@ -195,8 +195,9 @@ type Lines struct {
 	// Rebuild is its session stores' rebuilds, processes of their own outside
 	// the runtime: the data they share (executorkeep.StoreRoomDataBytes), the
 	// HARD bound the kernel holds each child to: its resident anonymous memory
-	// is within its data, and its file pages are the engine's own binary's
-	// page cache. Zero on a node hosting no boxes.
+	// is within its data but its main thread's stack, held to 8 MiB
+	// (executorkeep.StoreRebuildStackBytes), and its file pages are the
+	// engine's own binary's page cache. Zero on a node hosting no boxes.
 	Rebuild int64
 	// ReadingBudget is the most bytes the readings of its runs hold at once,
 	// inside Runtime: the readings' floor and a typical reading for each of
