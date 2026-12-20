@@ -177,5 +177,58 @@
    "reason": "completed",
    "time": 1797737834406
   }
- ]
+ ],
+ "notification-turn-active": {
+  "code": 0,
+  "msg": "success",
+  "data": {
+   "active": {
+    "prompt_id": "task:agent-kjkqco8v:completed",
+    "user_message_id": "task:agent-kjkqco8v:completed",
+    "status": "running",
+    "content": [
+     {
+      "type": "text",
+      "text": "<notification id=\"task:agent-kjkqco8v:completed\" category=\"task\" type=\"task.completed\" source_kind=\"background_task\" source_id=\"agent-kjkqco8v\" agent_id=\"agent-0\">\nTitle: Background agent completed\nSeverity: info\nWall time: 4.180 seconds\nsub 5 completed.\n<output-file path=\"/tmp/hp/out/k6/home/.kimi-code/sessions/wd_work_d19448aad9c3/session_41a0b3bf-c8d7-49f8-bcf7-f2862d32a9f3/agents/main/tasks/agent-kjkqco8v/output.log\" bytes=\"15\">\nRead the output file to retrieve the result: /tmp/hp/out/k6/home/.kimi-code/sessions/wd_work_d19448aad9c3/session_41a0b3bf-c8d7-49f8-bcf7-f2862d32a9f3/agents/main/tasks/agent-kjkqco8v/output.log\n</output-file>\n</notification>"
+     }
+    ],
+    "created_at": "2026-12-20T04:48:35.599Z"
+   },
+   "queued": []
+  },
+  "request_id": "01MA8WFGDPM5K765FVEQ20EAV3"
+ },
+ "notification-turn-note-queued": {
+  "code": 0,
+  "msg": "success",
+  "data": {
+   "active": {
+    "prompt_id": "task:agent-kjkqco8v:completed",
+    "user_message_id": "task:agent-kjkqco8v:completed",
+    "status": "running",
+    "content": [
+     {
+      "type": "text",
+      "text": "<notification id=\"task:agent-kjkqco8v:completed\" category=\"task\" type=\"task.completed\" source_kind=\"background_task\" source_id=\"agent-kjkqco8v\" agent_id=\"agent-0\">\nTitle: Background agent completed\nSeverity: info\nWall time: 4.180 seconds\nsub 5 completed.\n<output-file path=\"/tmp/hp/out/k6/home/.kimi-code/sessions/wd_work_d19448aad9c3/session_41a0b3bf-c8d7-49f8-bcf7-f2862d32a9f3/agents/main/tasks/agent-kjkqco8v/output.log\" bytes=\"15\">\nRead the output file to retrieve the result: /tmp/hp/out/k6/home/.kimi-code/sessions/wd_work_d19448aad9c3/session_41a0b3bf-c8d7-49f8-bcf7-f2862d32a9f3/agents/main/tasks/agent-kjkqco8v/output.log\n</output-file>\n</notification>"
+     }
+    ],
+    "created_at": "2026-12-20T04:48:35.599Z"
+   },
+   "queued": [
+    {
+     "prompt_id": "crewlet-hold-9",
+     "user_message_id": "crewlet-hold-9",
+     "status": "queued",
+     "content": [
+      {
+       "type": "text",
+       "text": "HOLDNOTE-9 queued behind the notification turn"
+      }
+     ],
+     "created_at": "2026-12-20T04:48:37.319Z"
+    }
+   ]
+  },
+  "request_id": "01MA8WFHDKF9DKWNKJ7HTTQKHS"
+ }
 }

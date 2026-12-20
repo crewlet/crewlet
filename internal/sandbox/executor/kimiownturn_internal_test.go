@@ -54,7 +54,8 @@ func TestAKimiNoteDuringATurnKimiOpenedWaitsForIt(t *testing.T) {
 // driver reads the active prompt off KAP as it sends, never the record. A
 // fire's prompt id is the one 2.7.2 gave a real fire (cron.wire.jsonl), which
 // KAP named the active prompt while it ran, and behind which a prompt posted
-// then was queued and ran as the fire's turn ended (both measured).
+// then was queued and ran as the fire's turn ended (both measured); a notice's
+// is the one KAP named active in a real notice turn (prompts.json).
 //
 // Mutation: read the record, or steer where the active prompt is not the run's.
 func TestAKimiNoteWhileKimisOwnPromptIsActiveIsQueued(t *testing.T) {
@@ -75,8 +76,19 @@ func TestAKimiNoteWhileKimisOwnPromptIsActiveIsQueued(t *testing.T) {
 	if fire == "" {
 		t.Fatal("cron.wire.jsonl holds no cron fire's turn.prompt")
 	}
+	var recorded struct {
+		Data struct {
+			Active struct {
+				PromptID string `json:"prompt_id"`
+			} `json:"active"`
+		} `json:"data"`
+	}
+	_ = json.Unmarshal(kimiRecordedPrompts(t)["notification-turn-active"], &recorded)
+	if notice := recorded.Data.Active.PromptID; !strings.HasPrefix(notice, "task:") {
+		t.Fatalf("the recorded notice turn's active prompt is %q, want a task's notice", notice)
+	}
 	for name, active := range map[string]string{
-		"a task's notice": "task:agent-t2god6ql:completed",
+		"a task's notice": recorded.Data.Active.PromptID,
 		"a cron fire":     fire,
 	} {
 		t.Run(name, func(t *testing.T) {

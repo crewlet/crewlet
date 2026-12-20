@@ -168,8 +168,9 @@ func (p *kimiProbe) grow(text map[string]string) {
 
 // kimiRecorded is 2.7.2's answers to GET /prompts and to a queued prompt's
 // `:abort`, recorded on a real session (testdata/kimi/2.7.2/prompts.json): at
-// rest, a client prompt active with one queued, a cron fire's turn active with
-// a note queued, the abort, and the record of that turn, which ran whole.
+// rest, a client prompt active with one queued, a cron fire's turn and a
+// background task's notice turn each active with a note queued, the abort, and
+// the record of the cron turn, which ran whole.
 var kimiRecorded = sync.OnceValues(func() (map[string]json.RawMessage, error) {
 	raw, err := os.ReadFile(filepath.Join("testdata", "kimi", "2.7.2", "prompts.json"))
 	if err != nil {
@@ -189,9 +190,10 @@ func kimiRecordedPrompts(t *testing.T) map[string]json.RawMessage {
 }
 
 // kimiPromptAs is the active prompt, or the first queued, of the recorded
-// answer named, each of its fields holding the recorded prompt's id holding
-// id instead: the probe answers in 2.7.2's own shape, so a driver reading the
-// id where 2.7.2 does not write it reads none.
+// answer named, each of its fields holding the recorded prompt's id (a
+// client's `crewlet-…`, a cron fire's `msg_…`, a notice's `task:…`) holding id
+// instead: the probe answers in 2.7.2's own shape, so a driver reading the id
+// where 2.7.2 does not write it reads none.
 func kimiPromptAs(t *testing.T, name string, queued bool, id string) map[string]any {
 	var answer struct {
 		Data struct {
@@ -208,7 +210,7 @@ func kimiPromptAs(t *testing.T, name string, queued bool, id string) map[string]
 	}
 	out := map[string]any{}
 	for k, v := range entry {
-		if s, _ := v.(string); strings.HasPrefix(s, "crewlet-") || strings.HasPrefix(s, "msg_") {
+		if s, _ := v.(string); strings.HasPrefix(s, "crewlet-") || strings.HasPrefix(s, "msg_") || strings.HasPrefix(s, "task:") {
 			v = id
 		}
 		out[k] = v
@@ -367,13 +369,19 @@ func (p *kimiProbe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			active = kimiPromptAs(p.t, "client-active-note-queued", false, "crewlet-note-x")
 		case strings.HasPrefix(p.live, "crewlet-"):
 			active = kimiPromptAs(p.t, "client-active-note-queued", false, p.live)
+		case strings.HasPrefix(p.live, "task:"):
+			active = kimiPromptAs(p.t, "notification-turn-active", false, p.live)
 		case p.live != "":
 			active = kimiPromptAs(p.t, "kimi-turn-active", false, p.live)
 		}
 		queued, opens := []any{}, ""
 		if p.queued != "" {
 			if p.listings++; p.listings < p.queueHolds {
-				queued = append(queued, kimiPromptAs(p.t, "kimi-turn-note-queued", true, p.queued))
+				behind := "kimi-turn-note-queued"
+				if strings.HasPrefix(p.live, "task:") {
+					behind = "notification-turn-note-queued"
+				}
+				queued = append(queued, kimiPromptAs(p.t, behind, true, p.queued))
 			} else {
 				opens, p.queued = p.queued, ""
 				p.calls = append(p.calls, "open "+opens)
