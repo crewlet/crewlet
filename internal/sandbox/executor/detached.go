@@ -1802,12 +1802,12 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	case count.Unjudged(judged) && doubted > 0:
 		result.Success = false
 		sentences = append(sentences, fmt.Sprintf("the run's turn cap of %d could not be judged: its count of %d "+
-			"model request(s) leaves out up to %d more its counter was sent but could not count", handle.TurnCap,
+			"agent step(s) leaves out up to %d more its counter was sent but could not count", handle.TurnCap,
 			requests, doubted))
 	case count.Unjudged(judged):
 		result.Success = false
 		sentences = append(sentences, fmt.Sprintf("the run's turn cap of %d could not be judged: %d line(s) of what "+
-			"it was counted off, past the %s a line is read within, may hold a model request whose marker neither "+
+			"it was counted off, past the %s a line is read within, may hold an agent's step whose marker neither "+
 			"end of the line showed", handle.TurnCap, undecided, humanSize(int64(r.lineBound))))
 	}
 	// AND A RUN WHOSE CAP'S ENFORCER NEVER RAN, which a report made a success
