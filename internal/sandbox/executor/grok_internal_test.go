@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -671,31 +672,34 @@ func shellBox(t *testing.T) *sandbox.FakeSandbox {
 }
 
 // GROK COUNTS EACH AGENT STEP OF EVERY RECORDED LOG: the cap's count of each
-// daemon log recorded under testdata/grok is the steps its agents took, as its
-// recording measured them (the stand-in's record of the requests offering the
-// agent's tools, turn-cap.measured.txt, memory/measured.txt), a subagent's
-// included, the title, compactions and captures left out. Every recording has
-// its row, so one of a new release whose wording moved goes red; and a log
-// with no step line is an unknown count, never 0 nor its requests.
+// daemon log recorded under testdata/grok is the steps its recording measured
+// (testdata/grok/steps.txt, which the Stop hook's count is held to too), a
+// subagent's included, the title, compactions and captures left out. Every
+// recording has its row, so one of a new release whose wording moved goes red;
+// an empty log is no step, and one with requests and no step line an unknown
+// count, never 0 nor its requests.
 //
 // Mutation: count usage lines or compactions, leave a subagent's step out
 // (toolName TASK), or read no step as 0, and a case goes red.
 func TestGrokCountsEachAgentStepOfEveryRecordedLog(t *testing.T) {
-	steps := map[string]int{
-		"2.0.15/capture-cancelled.daemon-log.txt": 1, "2.0.15/capture-retried.daemon-log.txt": 1,
-		"2.0.15/capture-timed-out.daemon-log.txt": 1, "2.0.15/compacted-cached.daemon-log.txt": 6,
-		"2.0.15/resumed-subagent.daemon-log.txt": 3, "2.0.15/turn-cap-stopped.daemon-log.txt": 3,
-		"2.0.15/turn-cap-title.daemon-log.txt": 3, "2.0.15/turn-cap-under.daemon-log.txt": 2,
-		"2.0.15/turn-cap-memory-stopped.daemon-log.txt": 3, "2.0.15/turn-cap-capture.daemon-log.txt": 3,
-		"2.0.15/turn-cap-memory-under.daemon-log.txt": 2,
-	}
 	root := filepath.Join("testdata", "grok")
+	steps := map[string]int{}
+	table, err := os.ReadFile(filepath.Join(root, "steps.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for l := range strings.Lines(string(table)) {
+		name, n, _ := strings.Cut(strings.TrimSpace(l), " ")
+		if want, err := strconv.Atoi(n); err == nil && !strings.HasPrefix(name, "#") {
+			steps[name] = want
+		}
+	}
 	seen := map[string]bool{}
 	count := func(log []byte) (int, bool, error) {
 		p, _ := grokDaemonRun(t, nil, map[string][]byte{"daemon-1-aa.log": log})
 		return (Grok{}).storeRequests(t.Context(), shellBox(t), p)
 	}
-	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+	err = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".daemon-log.txt") {
 			return err
 		}
@@ -704,7 +708,7 @@ func TestGrokCountsEachAgentStepOfEveryRecordedLog(t *testing.T) {
 		seen[name] = true
 		want, ok := steps[name]
 		if !ok {
-			t.Errorf("%s has no row: state the steps its recording measured", name)
+			t.Errorf("%s has no row in steps.txt: state the steps its recording measured", name)
 			return nil
 		}
 		log, err := os.ReadFile(path)
@@ -723,6 +727,9 @@ func TestGrokCountsEachAgentStepOfEveryRecordedLog(t *testing.T) {
 		if !seen[name] {
 			t.Errorf("%s has a row and no recording", name)
 		}
+	}
+	if n, ok, err := count(nil); n != 0 || !ok || err != nil {
+		t.Errorf("an empty log read %d (%v, %v), want no step", n, ok, err)
 	}
 	var unmarked []byte
 	for l := range bytes.Lines(grokFixture(t, "turn-cap-title.daemon-log.txt")) {

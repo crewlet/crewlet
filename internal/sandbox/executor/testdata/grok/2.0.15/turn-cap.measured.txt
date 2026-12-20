@@ -18,6 +18,10 @@
 # logs its attempt line before its request and no step line (compacted-cached and resumed-subagent: 10 requests, 6
 # steps, 3 attempts, the title; 4 requests, 3 steps, one its sub-agent's with toolName TASK, 1 attempt).
 #
+# A sub-agent's every step logs the line, toolName TASK (subagent-steps.daemon-log.txt, memory off, --max-turns 10, the
+# main agent calling Task once and its sub-agent, offered the agent's tools but Task, calling Shell twice): 6 requests,
+# the title, 2 main and 3 the sub-agent's; 5 steps, 3 with toolName TASK; end_turn, exit 0.
+#
 # When a step's line shows against when its request reached the stand-in, the log read every 0.1 s, each main
 # request held 1.5 s by the stand-in, 3 runs of 3 steps: +0.140 +0.029 +0.041 +0.015 +0.081 +0.038 +0.066 +0.041
 # -0.005 s; median 0.04 s, max 0.14 s, each well before its answer.
