@@ -127,3 +127,43 @@ func testAWaitInAMeetHearsWhatComesBeforeItsJobParks(t *testing.T, s sandbox.Pen
 		t.Fatalf("the parked job holds %+v; want carried on by mail", got)
 	}
 }
+
+// A MEET'S CLOSING WORD TAKES THE RUN IT CARRIES ON OUT OF THE MEET, and a run
+// leaves a meet by itself once: the closing message heard drops that meet
+// from the run's meets and keeps the rest, and a leave the run made already,
+// or of a run with no row, writes nothing. A meet the run is out of no longer
+// keeps its seat's router reading every few seconds.
+//
+// Mutation: drop the closing message's leave, or leave every meet, and this
+// goes red.
+func testAMeetsClosingWordTakesTheRunItCarriesOnOutOfTheMeet(t *testing.T, s sandbox.PendingStore) {
+	ctx := t.Context()
+	meet, other := uuid.New(), uuid.New()
+	r := run("t1")
+	r.Meets = []uuid.UUID{meet, other}
+	mustLaunched(t, s, r)
+	launch := askMeetWait(t, s, "t1", meet)
+	if err := s.MarkAwaiting(ctx, "t1", sandbox.Clarification{AskedAt: time.Now().UTC()}); err != nil {
+		t.Fatalf("MarkAwaiting: %v", err)
+	}
+	closing := sandbox.Hearing{Launch: launch, Meet: meet, Wake: heardWake("m-9"), Closing: true}
+	if got, err := s.HearInMeet(ctx, "t1", closing); err != nil || got != sandbox.HeardNow {
+		t.Fatalf("the closing word = %q, %v; want heard now", got, err)
+	}
+	if got := mustGet(t, s, "t1").Meets; len(got) != 1 || got[0] != other {
+		t.Fatalf("after the closing word the run is in %v; want only the other meet", got)
+	}
+
+	if left, err := s.LeaveMeet(ctx, "t1", other); err != nil || !left {
+		t.Fatalf("LeaveMeet = %v, %v; want the meet dropped", left, err)
+	}
+	if got := mustGet(t, s, "t1").Meets; got != nil {
+		t.Fatalf("after its last leave the run is in %v; want none", got)
+	}
+	if left, err := s.LeaveMeet(ctx, "t1", other); err != nil || left {
+		t.Errorf("a second leave = %v, %v; want nothing written", left, err)
+	}
+	if left, err := s.LeaveMeet(ctx, "no-such-run", other); err != nil || left {
+		t.Errorf("a leave of a run with no row = %v, %v; want nothing written", left, err)
+	}
+}

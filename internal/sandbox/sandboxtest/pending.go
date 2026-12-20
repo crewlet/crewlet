@@ -196,6 +196,7 @@ func Run(t *testing.T, newStore func(t *testing.T) (sandbox.PendingStore, coord.
 		{"TheEnginesCarryingOnIsAClaimOfItsOwnNeverAnAnswer", testTheEnginesCarryingOnIsAClaimOfItsOwnNeverAnAnswer},
 		{"AWaitInAMeetIsCarriedOnOnceByItsMeetsNextMessage", testAWaitInAMeetIsCarriedOnOnceByItsMeetsNextMessage},
 		{"AWaitInAMeetHearsWhatComesBeforeItsJobParks", testAWaitInAMeetHearsWhatComesBeforeItsJobParks},
+		{"AMeetsClosingWordTakesTheRunItCarriesOnOutOfTheMeet", testAMeetsClosingWordTakesTheRunItCarriesOnOutOfTheMeet},
 		{"AnAnswerIsRecordedOnlyUnderTheSeatsLease", testAnAnswerIsRecordedOnlyUnderTheSeatsLease},
 		{"ARevivalIsRefusedAnAnswerATurnTook", testARevivalIsRefusedAnAnswerATurnTook},
 		{"ANewQuestionForgetsTheLastOnesAnswer", testANewQuestionForgetsTheLastOnesAnswer},

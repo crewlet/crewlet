@@ -116,15 +116,27 @@ type MeetHeard struct {
 
 // Hearing is what carries a job parked on a meet on ([PendingStore.HearInMeet]):
 // the job and the meet it parked in, and the message, sealed by the engine as
-// a wake is; a nil Wake is other mail for the run.
+// a wake is; a nil Wake is other mail for the run. Closing is a message that
+// closes the meet: the run carried on with it is no longer in the meet.
 //
 // NO SEQUENCE FLOOR: a message the job may have read is told again rather than
 // one it never read acked unheard. The wake's id is the meet's delivery's, one
 // per meet, place and recipient, so a delivery offered again is the one held.
 type Hearing struct {
-	Launch string
-	Meet   uuid.UUID
-	Wake   *SealedWake
+	Launch  string
+	Meet    uuid.UUID
+	Wake    *SealedWake
+	Closing bool
+}
+
+// LeaveMeet records that run turnID is no longer in meet id. See the contract
+// on [PendingStore].
+func (s *CoordStore) LeaveMeet(ctx context.Context, turnID string, id uuid.UUID) (bool, error) {
+	_, wrote, err := s.mutate(ctx, turnID, func(run *PendingRun) bool { return run.LeaveMeet(id) })
+	if err != nil {
+		return false, fmt.Errorf("sandbox: run %s leaves meet %s: %w", turnID, id, err)
+	}
+	return wrote, nil
 }
 
 // HeardOutcome is what [PendingStore.HearInMeet] decided.
@@ -190,6 +202,9 @@ func (s *CoordStore) HearInMeet(ctx context.Context, turnID string, h Hearing) (
 			heard := *h.Wake
 			heard.At = s.clock()
 			next.Heard = &heard
+			if h.Closing {
+				run.LeaveMeet(h.Meet)
+			}
 		} else {
 			next.Mail = true
 		}

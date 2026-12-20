@@ -2800,14 +2800,21 @@ type PendingStore interface {
 
 	// HearInMeet records what carries a job parked on a meet on
 	// ([PendingRun.MeetWait]): the message at h's place, or other mail where
-	// h holds none. [HeardNow] where this call wrote it, [HeardBefore] where
-	// the run has it already (at or under [MeetWait.Since], or the message the
-	// row holds), [HeardNotParked] where no job of the row waits in that meet
-	// now, parked or asked and not yet parked ([hearsInMeet]).
+	// h holds none. [HeardNow] where this call wrote it, the meet dropped
+	// from the run's [PendingRun.Meets] where the message closes it;
+	// [HeardBefore] where the run has it already (the message the row holds,
+	// or mail beside it); [HeardNotParked] where no job of the row waits in
+	// that meet now, parked or asked and not yet parked ([hearsInMeet]).
 	// [ErrHeardPending] where another message, or mail, carries the job on and
-	// the next job has not opened. No fence: the delivery
-	// is the seat holder's, and a row that moved on hears nothing.
+	// the next job has not opened. No fence: the delivery is the seat
+	// holder's, and a row that moved on hears nothing.
 	HearInMeet(ctx context.Context, turnID string, h Hearing) (HeardOutcome, error)
+
+	// LeaveMeet drops meet id from the run's [PendingRun.Meets], reporting
+	// whether this call wrote it: false where the run is not in it, has no
+	// row or is ending. No fence: a meet the run is out of is out of it,
+	// whoever learns it (the meet's closing word, a refused wait).
+	LeaveMeet(ctx context.Context, turnID string, id uuid.UUID) (bool, error)
 
 	// MarkHeldCall records that the resume a claim drives is making the held call its
 	// run's job made ([PendingRun.HeldCall]), and answers the held call as the row
