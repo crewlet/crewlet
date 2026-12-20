@@ -118,8 +118,8 @@ func TestARunParkedInAMeetIsCarriedOnDurablyByItsMeetsMessage(t *testing.T) {
 
 // A HELD WAIT IS HANDED EVERY MESSAGE FOR ITS OWN RUN'S JOB UNTIL IT RETURNS.
 // The hand-off is in this process and stamped for the run that holds the wait;
-// a wait of a job the listing no longer names, or in another meet, is handed
-// nothing; messages coming while the wait returns are buffered for it, and
+// a wait of a job the listing no longer names, in another meet, or of another
+// seat, is handed nothing; messages coming while the wait returns are buffered for it, and
 // once it is taken out the next message goes on to the later rules.
 //
 // Mutation: hand a wait of a job not listed, hand a wait taken out, or match
@@ -136,6 +136,11 @@ func TestAHeldWaitIsHandedTheMessagesForItsOwnRunsJobUntilItReturns(t *testing.T
 	defer dropElsewhere()
 	_, take := r.e.meetListens.listen("swe", meet, "run-h", job)
 
+	// ANOTHER SEAT'S DELIVERY hands this seat's wait nothing.
+	if _, heard, err := r.e.heardInMeet(ctx, "qa", r.listed(t), meet, meetMessage("mw-0", "hi")); heard ||
+		err != nil {
+		t.Fatalf("another seat's message = %v, %v; want the later rules'", heard, err)
+	}
 	for _, id := range []string{"mw-1", "mw-2"} {
 		heardBy, heard, err := r.e.heardInMeet(ctx, "swe", r.listed(t), meet, meetMessage(id, "ready? "+id))
 		if err != nil || !heard || heardBy.TurnID != "run-h" || heardBy.LaunchID != job {
@@ -311,26 +316,32 @@ func TestAMessageHandedToACutWaitIsFiledForItsJobOnce(t *testing.T) {
 		if got := <-end; got.err == nil || len(got.heard) != 0 {
 			t.Fatalf("the cut hold ended %+v; want cut, returning nothing", got)
 		}
+		filed := func() int {
+			row, _, err := steers.store.Get(t.Context(), "run-1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			n := 0
+			for _, note := range row.Steer.Notes {
+				if note.Wake == nil {
+					continue
+				}
+				for _, w := range note.Wake.Wakes {
+					if w.ID == "mw-1" {
+						n++
+					}
+				}
+			}
+			return n
+		}
+		if got := filed(); got != 1 {
+			t.Fatalf("the cut wait's message is filed %d times; want once", got)
+		}
 		if err := steers.fileWake(t.Context(), "run-1", job, stamp(sandbox.PendingRun{})); err != nil {
 			t.Fatal(err)
 		}
-		row, _, err := steers.store.Get(t.Context(), "run-1")
-		if err != nil {
-			t.Fatal(err)
-		}
-		filed := 0
-		for _, n := range row.Steer.Notes {
-			if n.Wake == nil {
-				continue
-			}
-			for _, w := range n.Wake.Wakes {
-				if w.ID == "mw-1" {
-					filed++
-				}
-			}
-		}
-		if filed != 1 {
-			t.Fatalf("the cut wait's message is filed %d times; want once", filed)
+		if got := filed(); got != 1 {
+			t.Fatalf("filed again by its id, the message is on the record %d times; want once", got)
 		}
 	})
 }
