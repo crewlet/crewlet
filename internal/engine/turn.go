@@ -2023,9 +2023,9 @@ func ReplyFor(evs []*events.Event) turn.Reply {
 			// types.A2AMessageType is deliberately absent: that hop wakes
 			// the REQUESTER with an answer it asked for, on a channel that
 			// is already closed. Nobody is waiting on what this turn does
-			// with it. So is types.MeetStartType: a seat a meet starts
-			// speaks in the meet, which no tool of its turn writes yet, so
-			// no delivery check can hold the turn to it.
+			// with it. So are types.MeetStartType and MeetMessageType: a
+			// seat a meet starts or tells speaks in the meet, which no tool
+			// of its turn writes yet, so no delivery check holds it to that.
 		}
 		out = strongerReply(out, owed)
 	}
