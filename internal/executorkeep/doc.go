@@ -149,21 +149,30 @@
 // A harness's SQLite store is rebuilt in a process of its own
 // (internal/sandbox/executor's storerebuildchild.go), held to an address
 // space past what it holds once the driver is loaded:
-// [StoreRebuildAddressBytes], 256 MiB and eleven times its store's bytes.
-// Measured by bisection on a release build (GOMAXPROCS 2), one row as large
-// as its store at 512-byte pages, the driver's costliest:
+// [StoreRebuildAddressBytes], 256 MiB and eleven times n, its store's and
+// log's bytes. Measured by bisection to 16 MiB on a release build
+// (GOMAXPROCS 2), the 239 and 250 MiB stores each one row:
 //
-//	row        refused at   rebuilt at   the cap
-//	16 MiB     256 MiB      384 MiB      432 MiB
-//	64 MiB     512 MiB      768 MiB      960 MiB
-//	239 MiB    2,432 MiB    2,560 MiB    2,885 MiB
-//	tiny       8 MiB        16 MiB       256 MiB
+//	store                          fails at    rebuilt at   the cap
+//	96 KiB, a few rows             64 MiB      72 MiB       257 MiB
+//	1 MiB, one row                 25 MiB      33 MiB       267 MiB
+//	16 MiB, one row                230 MiB     243 MiB      433 MiB
+//	64 MiB, one row                754 MiB     769 MiB      965 MiB
+//	239 MiB, text, 512-byte pages  2,295 MiB   2,306 MiB    2,894 MiB
+//	239 MiB, blob, 512-byte pages  2,340 MiB   2,351 MiB    2,894 MiB
+//	250 MiB, text, 4096-byte pages 2,362 MiB   2,374 MiB    3,008 MiB
+//	243 MiB of 4 KiB rows          343 MiB     354 MiB      2,929 MiB
 //
-// Past the smallest, each MiB of row takes about ten more of address space
-// (the driver's insert, the row as read, scrubbed and written); eleven keeps
-// a margin over each, and the base the driver's and the runtime's own
-// mappings need, which a 16 MiB row's shows. A row is never larger than its
-// store. The node's rebuilds share one store at the bound's
+// A large row takes nine to eleven MiB of address space for each of its
+// own (the driver's insert, the row as read, scrubbed and written), so the
+// cap is 23 to 27% over the least that rebuilds a row of 64 MiB or more.
+// That margin is what the bisection cannot show: one build on one machine,
+// while what a process holds before its limit moves with the allocator's
+// arenas (65 MiB between two runs of the same store, measured) and what the
+// driver and the runtime allocate moves with their versions. A race build
+// takes about twice as much (a 40 MiB row refused at 696 MiB, rebuilt within
+// 1 GiB) and doubles the cap; a release is never race-built. A row is never
+// larger than its store. The node's rebuilds share one store at the bound's
 // ([StoreRoomAddressBytes], 3 GiB), the line internal/nodebudget keeps: the
 // address space, not what is resident, since Linux bounds a process's
 // resident memory by nothing it can set, and resident is within it.

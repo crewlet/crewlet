@@ -234,10 +234,10 @@ var StoreRoomBytes = StoreRebuildBytes(StoreMaxBytes)
 // StoreRebuildAddressBytes is the address space the rebuild of a store and
 // its log of n bytes may take past what its process holds once the driver is
 // loaded (internal/sandbox/executor's storerebuildchild.go): 256 MiB and
-// eleven times n, from a bisection of one row as large as its store at
-// 512-byte pages, the costliest (a 16 MiB row's past 256 MiB, a 64 MiB row's
-// past 512, a 239 MiB row's past 2,432 MiB and within 2,560). The package
-// doc's "A session store's rebuild" has the table.
+// eleven times n, 23 to 27% over the least a release build rebuilds a row as
+// large as its store in (a 64 MiB row's 769 MiB, a 239 MiB blob's 2,351 MiB),
+// for what one machine's bisection cannot show. The package doc's "A session
+// store's rebuild" has the table and the margin's reasons.
 func StoreRebuildAddressBytes(n int64) int64 { return 256<<20 + 11*n }
 
 // StoreRoomAddressBytes is the address space every rebuild on a node shares,
