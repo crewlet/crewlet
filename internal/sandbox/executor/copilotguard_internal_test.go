@@ -126,10 +126,10 @@ func TestAGuardedCopilotRunFailsInTheGuardsWordsOrClosed(t *testing.T) {
 
 // THE GUARD JUDGES A SERVER AS COPILOT'S MANAGED LISTS DO, case for case as
 // 1.0.129 offered or withheld a stdio server `mini` and HTTP servers `web`
-// and `web2` under root's policy (policy2 to policy4): a URL's glob, its
-// scheme's case, its host's and its path's, its port, a name's case, an empty
-// allow list, a command's whole argv, and a name beside a URL or a command
-// entry, each entry kind counting for its own transport alone.
+// and `web2` under a policy root owns, measured: a URL's glob, its scheme's
+// case, its host's and its path's, its port, a name's case, an empty allow
+// list, a command's whole argv, and a name beside a URL or a command entry,
+// each entry kind counting for its own transport alone.
 //
 // Mutations, each red: compare the path without case, or the scheme or host
 // with it; fold a name's case; let a name count beside an entry of its own
@@ -201,7 +201,7 @@ func TestTheGuardJudgesAServerAsCopilotsListsDo(t *testing.T) {
 // THE GUARD REFUSES EVERY SERVER-LIST SHAPE COPILOT REJECTS, naming the file,
 // the place Copilot's own schema error names and what is there, and the rule:
 // each shape measured on 1.0.129 as root to stop Copilot with "Settings failed
-// schema validation: <place>: <reason>" (policy3, policy4).
+// schema validation: <place>: <reason>".
 //
 // Mutations, each red: skip an entry's types, its key count or its keys, a
 // list's own type; name the entry where Copilot names its value.

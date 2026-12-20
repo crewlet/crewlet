@@ -184,7 +184,7 @@ func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 			switchOffCase: switchOffCase{fails: []string{policy + " sets allowManagedMcpServersOnly to true"}}},
 		"the policy denies another server's tools": {policy: `{"permissions":{"deny":["Mcp(other/x)"]}}`,
 			switchOffCase: switchOffCase{fails: []string{policy + ` lists "Mcp(other/x)" in permissions.deny`}}},
-		// A STRICT LOCK OF ANY VALUE BUT false LOCKS BOTH (policy5).
+		// A STRICT LOCK OF ANY VALUE BUT false LOCKS BOTH (measured on 1.0.129).
 		"a strict list naming no surface locks MCP servers": {bridgeOnly: true,
 			policy:        `{"strictPluginOnlyCustomization":["bogus"]}`,
 			switchOffCase: switchOffCase{fails: []string{policy + ` sets strictPluginOnlyCustomization to ["bogus"], which locks MCP servers`}}},
