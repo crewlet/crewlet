@@ -101,7 +101,7 @@ func (ClaudeCode) Session(req sandbox.RunRequest) Session {
 	return Session{ID: uuid.NewString()}
 }
 
-// Command builds the headless `claude -p` invocation as ONE SCRIPT, so the
+// Script is the headless `claude -p` run as ONE SCRIPT, so the
 // wrapper's redirections (brief on stdin, stream, error file) reach every step:
 // the end protocol first (end.go); `claude --version` read once ([claudeRelease])
 // to decide what the harness is started with; the session named and recorded
@@ -109,11 +109,11 @@ func (ClaudeCode) Session(req sandbox.RunRequest) Session {
 // request can end it ([launchHarness]); then its session packed ([claudeCapture]),
 // exiting with the harness's status. Pure and deterministic, so a test can pin
 // the flags; [claudeScript] explains them.
-func (ClaudeCode) Command(req sandbox.RunRequest, session Session, paths Paths, configPath string) string {
-	return "sh -c " + shellword.Quote(claudeScript(req, session, paths, configPath, sandbox.JobStopGrace))
+func (ClaudeCode) Script(req sandbox.RunRequest, session Session, paths Paths, configPath string) string {
+	return claudeScript(req, session, paths, configPath, sandbox.JobStopGrace)
 }
 
-// claudeScript is a Claude Code run's script ([ClaudeCode.Command]), giving its
+// claudeScript is a Claude Code run's script ([ClaudeCode.Script]), giving its
 // harness stop to go once asked to end: [sandbox.JobStopGrace], or a case's
 // shorter one.
 //
@@ -893,7 +893,7 @@ func floorArgs(version string) string {
 }
 
 // WriteConfig writes the run's system text and settings where
-// [ClaudeCode.Command] names them, and renders the scoped MCP surface: every
+// [ClaudeCode.Script] names them, and renders the scoped MCP surface: every
 // run's settings ([claudeSettings]) always, the rest where there is some, and
 // for a run that may start a hook of the engine's why the box's settings would
 // run none ([Paths.ClaudeHooksOff]). A RUN WIRED TO ITS NOTES HAS ITS SYSTEM
@@ -1078,7 +1078,7 @@ func claudeCodeMCP(s sandbox.MCPServer) map[string]any {
 // after the harness exits, so it is read whole however long the stream grew. The
 // done marker is the only completion signal.
 //
-// THE BRIEF ON STDIN, for the reasons [ClaudeCode.Command] gives. The variables
+// THE BRIEF ON STDIN, for the reasons [ClaudeCode.Script] gives. The variables
 // that switch hooks and the bridge off, start the hosted mode, or switch
 // compaction off or move its point are UNSET before the harness starts
 // ([claudeSwitchesOff], [claudeHostedOff], [claudeCompactionOff]), for
@@ -2016,11 +2016,11 @@ func (ClaudeCode) artifactFiles(p Paths) []string {
 		p.ClaudeSettingsGuarded() + ".np", p.ClaudeNotesSettingsGuarded() + ".np",
 		p.ClaudeCheckoutLaunch(), p.ClaudeNoteHelper(), p.ClaudeRepoInstructions(),
 		p.ClaudeThreadLines(), p.ClaudeAgentRecords(), p.ClaudeAgentRecords() + ".next", p.ClaudeAgentRecords() + ".last",
-		p.ClaudeDebugLog(), p.ClaudeMarks()}
+		p.ClaudeDebugLog(), p.ClaudeMarks(), p.claudeMemorySeen()}
 }
 
 // artifactDirs is the directories a Claude Code run leaves in its box of its
 // own.
 func (ClaudeCode) artifactDirs(p Paths) []string {
-	return []string{p.ClaudeSkillsPlugin(), p.ClaudeCheckoutsPlugin(), p.ClaudeRepo()}
+	return []string{p.ClaudeSkillsPlugin(), p.ClaudeCheckoutsPlugin(), p.claudeMemoryLooks()}
 }

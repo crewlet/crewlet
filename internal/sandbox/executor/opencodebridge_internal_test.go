@@ -60,7 +60,7 @@ func TestAnOpenCodeRunWhoseBridgeAnotherDocumentDeclaresDoesNotStart(t *testing.
 		})
 	}
 	paths := PathsFor(sandbox.NewFakeSandbox("box-1"))
-	script := OpenCode{}.Command(sandbox.RunRequest{MCPServers: servers}, Session{ID: "s"}, paths, "")
+	script := OpenCode{}.Script(sandbox.RunRequest{MCPServers: servers}, Session{ID: "s"}, paths, "")
 	if !strings.Contains(script, "config.get") {
 		t.Error("a run with the bridge is started without the check over config.get")
 	}

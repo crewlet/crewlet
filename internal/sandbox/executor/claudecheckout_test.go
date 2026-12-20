@@ -195,7 +195,7 @@ func TestAClaudeCodeRunStartsItsCheckoutsHookByItsRelease(t *testing.T) {
 					}
 					writeStandIn(t, p.ClaudeNoteHelper(), "#!/bin/sh\nexit 0\n")
 				}
-				args, stderr := scriptArgv(t, sh, scriptOf(t, commandOf(claude(), sandbox.RunRequest{Brief: "x"}, p, "")), tc.version)
+				args, stderr := scriptArgv(t, sh, scriptFor(claude(), sandbox.RunRequest{Brief: "x"}, p, ""), tc.version)
 				argv := strings.Join(args, "\n")
 				settings := p.ClaudeSettings()
 				if tc.pinned {
@@ -269,7 +269,7 @@ exec sleep 30
 				if len(argv) == 0 {
 					argv = []string{"sh"}
 				}
-				script := scriptOf(t, commandOf(claude(), sandbox.RunRequest{Brief: "x"}, p, ""))
+				script := scriptFor(claude(), sandbox.RunRequest{Brief: "x"}, p, "")
 				cmd := exec.Command(argv[0], append(append([]string{}, argv[1:]...), "-c", sh.prelude+script)...) //nolint:gosec // the script under test
 				cmd.Env = []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "FAKE_DIR=" + dir, "HOME=" + p.Home}
 				var stderr strings.Builder
@@ -329,7 +329,7 @@ func TestAClaudeCodeRunSaysWhatItsHookLeftOutOnceItStops(t *testing.T) {
 				if len(argv) == 0 {
 					argv = []string{"sh"}
 				}
-				script := scriptOf(t, commandOf(claude(), sandbox.RunRequest{Brief: "x"}, p, ""))
+				script := scriptFor(claude(), sandbox.RunRequest{Brief: "x"}, p, "")
 				cmd := exec.Command(argv[0], append(append([]string{}, argv[1:]...), "-c", sh.prelude+script)...) //nolint:gosec // the script under test
 				cmd.Env = []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "HOME=" + p.Home}
 				var stderr strings.Builder
@@ -441,7 +441,7 @@ func TestARunWhoseOnlyHookIsItsCheckoutsStartsWithoutItWhereHooksAreOff(t *testi
 				if tc.helper {
 					writeStandIn(t, p.ClaudeNoteHelper(), "#!/bin/sh\nexit 0\n")
 				}
-				script := scriptOf(t, commandOf(claude(), sandbox.RunRequest{Brief: "x", Steer: tc.steer}, p, ""))
+				script := scriptFor(claude(), sandbox.RunRequest{Brief: "x", Steer: tc.steer}, p, "")
 				args, stderr, err := claudeScriptRun(t, sh, script, tc.version)
 				if refused := err != nil && args == nil; refused != tc.refused {
 					t.Fatalf("the run was refused: %v, want %v (script error %v, argv %q)\n%s", refused, tc.refused,

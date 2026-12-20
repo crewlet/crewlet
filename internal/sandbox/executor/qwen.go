@@ -69,12 +69,12 @@ func (QwenCode) Session(req sandbox.RunRequest) Session {
 	return Session{ID: uuid.NewString()}
 }
 
-// Command is the run's script: the end protocol (end.go), then the helper as
+// Script is the run's script: the end protocol (end.go), then the helper as
 // the run's harness, reading the brief on stdin ([QwenCode.Output]). An end
 // request reaches the helper as SIGTERM, which it answers with
 // session/cancel, never passing the signal to Qwen Code (qwen_helper.mjs).
-func (QwenCode) Command(req sandbox.RunRequest, session Session, paths Paths, _ string) string {
-	return "sh -c " + shellword.Quote(qwenScript(req, session, paths, sandbox.JobStopGrace))
+func (QwenCode) Script(req sandbox.RunRequest, session Session, paths Paths, _ string) string {
+	return qwenScript(req, session, paths, sandbox.JobStopGrace)
 }
 
 // qwenRelease is the Qwen Code release this build drives, its profile's

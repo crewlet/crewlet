@@ -282,7 +282,7 @@ func TestTheNextJobsClearEndsATurnsBeatLeftRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 	exited, tries, _ := startedBeat(t, p, false)
-	if err := NewOpenCode().ClearArtifacts(t.Context(), box); err != nil {
+	if _, err := NewOpenCode().ClearArtifacts(t.Context(), box); err != nil {
 		t.Fatalf("ClearArtifacts: %v", err)
 	}
 	// Every try the beat made before its end landed before the clear returned.
@@ -330,7 +330,7 @@ func TestTheScriptsEndAndTheNextJobsClearEndAStopHookLeftAsking(t *testing.T) {
 			t.Fatal(err)
 		}
 		return p, func() {
-			if err := NewGrok().ClearArtifacts(t.Context(), box); err != nil {
+			if _, err := NewGrok().ClearArtifacts(t.Context(), box); err != nil {
 				t.Fatalf("ClearArtifacts: %v", err)
 			}
 		}
@@ -450,7 +450,7 @@ func TestTheClearStopsABeatInAWorkDirectoryTheRunLocked(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(p.WorkDir(), 0o700) })
-	if err := r.ClearArtifacts(t.Context(), box); err != nil {
+	if _, err := r.ClearArtifacts(t.Context(), box); err != nil {
 		t.Fatalf("ClearArtifacts: %v", err)
 	}
 	if _, err := os.Lstat(p.HoldBeat()); !os.IsNotExist(err) {

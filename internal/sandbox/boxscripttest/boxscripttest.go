@@ -447,14 +447,3 @@ func Unheld(script string) []string {
 	}
 	return unheld
 }
-
-// InShell is the script a command runs: the one `sh -c` or `sh -lc` is
-// handed, quoted as the runner quotes it, else the command.
-func InShell(cmd string) string {
-	for _, prefix := range []string{"sh -c '", "sh -lc '"} {
-		if quoted, ok := strings.CutPrefix(cmd, prefix); ok && strings.HasSuffix(quoted, "'") {
-			return strings.ReplaceAll(strings.TrimSuffix(quoted, "'"), `'\''`, "'")
-		}
-	}
-	return cmd
-}
