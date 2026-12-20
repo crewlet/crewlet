@@ -1,4 +1,4 @@
-# ADR-0214: A repository's harness config loads only at the digest its seat trusted
+# ADR-0215: A repository's harness config loads only at the digest its seat trusted
 
 - **Status:** accepted
 - **Authority:** `internal/repoconfig`

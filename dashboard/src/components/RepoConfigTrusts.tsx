@@ -1,7 +1,7 @@
 /**
  * The repository configs seats trust, each with its revoke: one seat's on its
  * Settings tab, every seat's on Settings › Access › Repository configs
- * (`lib/repoConfigTrusts.ts`, ADR-0214).
+ * (`lib/repoConfigTrusts.ts`, ADR-0215).
  *
  * A row names the repository, where its config was read, the harness, the
  * digest and what each config directory held, who trusted it, when and why.

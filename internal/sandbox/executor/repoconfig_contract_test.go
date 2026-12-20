@@ -94,7 +94,7 @@ p=$$; : > "$HOME/trust.argv"
 while [ -n "$p" ] && [ "$p" -gt 1 ]; do tr '\0' '\n' < /proc/$p/cmdline >> "$HOME/trust.argv"; echo >> "$HOME/trust.argv"; p=$(sed -n 's/^PPid:[[:space:]]*//p' /proc/$p/status); done
 `
 
-// A RUN ADDS ONLY CHECKOUTS ITS SEAT TRUSTS (ADR-0214): for every runner, a
+// A RUN ADDS ONLY CHECKOUTS ITS SEAT TRUSTS (ADR-0215): for every runner, a
 // real box's home holds a checkout trusted at its digest, a granted Gitlet
 // one trusted under its grant's key, one trusted at another digest and one
 // not trusted, each with config under every root. Every checkout a run hands

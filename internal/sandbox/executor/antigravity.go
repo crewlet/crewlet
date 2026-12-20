@@ -32,7 +32,7 @@ const AntigravityCLIName = "antigravity-cli"
 // A run loads what a person's session in a checkout loads, as the same agent
 // ([agyAgent]), its sign-in in its shell; the box is the boundary. It starts
 // in a run directory of its own ([agyRunDir]), each checkout its seat trusts
-// an `--add-dir` root ([agyRoots], ADR-0214), its instructions, servers,
+// an `--add-dir` root ([agyRoots], ADR-0215), its instructions, servers,
 // hooks and agent written there fresh under names a repository cannot know
 // ([Paths.AgyNames], [agyGuard]). It mints its conversation's id off the
 // stream's `init` ([sessionMinter]); the conversation is one SQLite file,
@@ -288,7 +288,7 @@ func agyRunDir() string {
 
 // agyRoots is the part of a run's script that decides its roots, "$ch/roots":
 // each checkout in the home whose config its seat trusts at the digest it
-// holds now (ADR-0214). A root loads all of a checkout's config and a
+// holds now (ADR-0215). A root loads all of a checkout's config and a
 // directory that is no root none of it (measured on 1.5.30). After the guard
 // names the checkouts that take the run's names ([agyGuard]), checkout-launch
 // digests each, writes the trusted rest as the roots, push targets first, and
@@ -529,7 +529,7 @@ func agyToolsInstruction(servers []string) string {
 }
 
 // agyRepoConfigInstruction is what every run is told of its checkouts' own
-// config (ADR-0214): what loads only at a trusted digest, where this start's
+// config (ADR-0215): what loads only at a trusted digest, where this start's
 // list of what did not is, how to trust one, and what no trust can cover and
 // why ([repoconfig.Walk]); helper false, a box without the note helper, which
 // digests nothing and hands nothing.
@@ -843,7 +843,7 @@ func agyHelper(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest,
 // an agents directory of the home defines its agent ([agyAgentName]), whose
 // name it sets in an. agyguardrepos holds each checkout's root files to the
 // same; one that fails is named on stderr and in [Paths.AgyCheckoutRefused],
-// so the launch adds it as no root, and the run goes on (ADR-0214). A server
+// so the launch adds it as no root, and the run goes on (ADR-0215). A server
 // named as Crewlet's own is the launch's to find, reading mcpServers, where
 // a grep would match the name anywhere ([checkoutRepoConfig].OwnServer).
 func agyGuard(paths Paths) string {

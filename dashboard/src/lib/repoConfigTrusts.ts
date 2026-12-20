@@ -1,5 +1,5 @@
 /**
- * The repository configs seats trust (ADR-0214): the read Settings › Access ›
+ * The repository configs seats trust (ADR-0215): the read Settings › Access ›
  * Repository configs and a seat's section of the same name draw from, the
  * revoke both offer, and the words they say it in
  * (`internal/api/repoconfigapi`, docs/guides/tools-and-mcp.md).

@@ -1370,7 +1370,7 @@ export const WORKSPACES: WorkspaceRow[] = [
         group: "Access",
       },
       {
-        // WHAT EACH SEAT LETS A REPOSITORY RUN IN ITS BOX (ADR-0214): the
+        // WHAT EACH SEAT LETS A REPOSITORY RUN IN ITS BOX (ADR-0215): the
         // repository configs seats trust, each revoked here.
         key: "repo-configs",
         label: "Repository configs",

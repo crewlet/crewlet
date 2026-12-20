@@ -1,5 +1,5 @@
 /**
- * Settings › Access › Repository configs (ADR-0214): every repository config a
+ * Settings › Access › Repository configs (ADR-0215): every repository config a
  * seat trusts, read off `GET /setup/access/repo-config-trusts`, each with its
  * revoke (`components/RepoConfigTrusts.tsx`). A seat's own are on its Settings
  * tab too.

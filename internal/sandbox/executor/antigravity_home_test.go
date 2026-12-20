@@ -19,7 +19,7 @@ import (
 // LOADS FROM WHAT ITS SEAT TRUSTS. Every file 1.5.30 loads from a home and a
 // checkout's root, its login and an earlier conversation are whole as `agy`
 // starts; the roots are the home and the checkout trusted at its digest, not
-// one trusted at another or none (ADR-0214), each of which has its
+// one trusted at another or none (ADR-0215), each of which has its
 // instructions as rules and its skills, unnamed, in the run directory beside
 // the rule listing it; the run directory holds the run's own server, hook and
 // agent; the update switch is set, and the box's own project reaches it.

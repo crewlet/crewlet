@@ -419,7 +419,7 @@ func runAgyGuard(t *testing.T, paths Paths, after string) (bool, string, string)
 // FROM THE HOME NAMES ONE OF ITS OWN NAMES, which would switch its hooks off
 // or shadow its bridge (measured on 1.5.30), naming the file, in every root
 // spelling and plugin directory. A CHECKOUT'S SUCH FILE REFUSES ONLY THAT
-// CHECKOUT (ADR-0214), named on stderr and in the refused file, so the launch
+// CHECKOUT (ADR-0215), named on stderr and in the refused file, so the launch
 // adds it as no root. A file agy does not load and any other name pass.
 //
 // Mutations, each red: drop a spelling; skip the checkouts' roots; skip a

@@ -1,5 +1,5 @@
 /**
- * The repository configs seats trust (ADR-0214), as
+ * The repository configs seats trust (ADR-0215), as
  * `/setup/access/repo-config-trusts` sends them (`internal/api/repoconfigapi`):
  * each one seat's trust in one digest of one repository's own config for one
  * harness, which that harness's next start loads while the files still match.

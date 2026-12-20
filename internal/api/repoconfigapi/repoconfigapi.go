@@ -1,5 +1,5 @@
 // Package repoconfigapi is Settings › Access's view of the repository configs
-// each seat trusts (coord.RepoConfigTrust, ADR-0214): `GET
+// each seat trusts (coord.RepoConfigTrust, ADR-0215): `GET
 // /setup/access/repo-config-trusts`, every seat's or one's (`?seat=`), `GET
 // /setup/access/repo-config-trusts/{id}`, one, and `DELETE` of that address,
 // a person's revoke.

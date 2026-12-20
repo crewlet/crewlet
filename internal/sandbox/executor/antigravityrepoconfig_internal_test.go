@@ -16,7 +16,7 @@ import (
 // Crewlet keeps, byte for byte;
 // and a launch that handed none, handed them unread or handed another
 // harness's is unread, never an empty list, which would tell the run its seat
-// trusts nothing (ADR-0214).
+// trusts nothing (ADR-0215).
 //
 // Mutations, each red: write a nil read as an empty trusted list; take
 // another harness's read; drop Gitlet, the guard's file or the own server.
@@ -77,7 +77,7 @@ func TestAnUntrustedAntigravityCheckoutIsHandedEverySpellingsRules(t *testing.T)
 	}
 }
 
-// EVERY RUN IS TOLD HOW ITS CHECKOUTS' OWN CONFIG LOADS (ADR-0214): only at a
+// EVERY RUN IS TOLD HOW ITS CHECKOUTS' OWN CONFIG LOADS (ADR-0215): only at a
 // trusted digest, from the next start; the rule naming what did not load at
 // this one; the helper's repo-config command by its path in this box and the
 // tool to pass its output to; what no trust can cover and why; and that a
@@ -106,7 +106,7 @@ func TestEveryAntigravityRunIsToldHowItsCheckoutsConfigLoads(t *testing.T) {
 	}
 }
 
-// NO SWITCH A RUN SETS LOADS A DIRECTORY'S CONFIG (ADR-0214): 1.5.30 adds a
+// NO SWITCH A RUN SETS LOADS A DIRECTORY'S CONFIG (ADR-0215): 1.5.30 adds a
 // root only for `--add-dir` (measured: testdata/agy/1.5.30/trust/measured.txt),
 // which the command takes from the roots alone, so its own flags name none,
 // nor `--project` or `--new-project`; and the variables it pins and unsets
