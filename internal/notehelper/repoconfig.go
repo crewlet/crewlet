@@ -164,16 +164,28 @@ func repoNamed(origin, gitlet string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("its origin remote names no repository a trust can: %w", err)
 	}
-	if base, err := repoconfig.RemoteKey(strings.TrimRight(gitlet, "/") + "/_"); gitlet != "" && err == nil {
-		if name, under := strings.CutPrefix(key, strings.TrimSuffix(base, "_")); under {
-			if !gitref.ValidRepoName(name) {
-				return "", fmt.Errorf("its origin remote is on this company's Gitlet but names no "+
-					"repository there (%s)", strings.TrimPrefix(key, repoconfig.RemotePrefix))
-			}
-			return name, nil
+	if name, under := gitletName(key, gitlet); under {
+		if !gitref.ValidRepoName(name) {
+			return "", fmt.Errorf("its origin remote is on this company's Gitlet but names no "+
+				"repository there (%s)", strings.TrimPrefix(key, repoconfig.RemotePrefix))
 		}
+		return name, nil
 	}
 	return remoteSpelling(key)
+}
+
+// gitletName is the path under gitlet, the base Gitlet's clones come from, of
+// the remote whose key is key, and whether it is under that base at all
+// (compared by key, so a user part or a default port changes nothing).
+func gitletName(key, gitlet string) (string, bool) {
+	if gitlet == "" {
+		return "", false
+	}
+	base, err := repoconfig.RemoteKey(strings.TrimRight(gitlet, "/") + "/_")
+	if err != nil {
+		return "", false
+	}
+	return strings.CutPrefix(key, strings.TrimSuffix(base, "_"))
 }
 
 // remoteSpelling is a remote URL whose key is key, spelt from its host and

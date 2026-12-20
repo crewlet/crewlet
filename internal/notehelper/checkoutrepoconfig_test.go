@@ -1,0 +1,323 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/repoconfig"
+)
+
+// agyLaunchSpec is the spec an Antigravity CLI run's launch gives the core
+// (internal/sandbox/executor's agyCheckouts).
+func agyLaunchSpec() checkoutSpec {
+	return checkoutSpec{Instructions: append(names([]string{"AGENTS.md"}, []string{"GEMINI.md"}),
+		instructionSlot{Tree: &instructionTree{Tree: ".agents/rules", Suffix: ".md", Form: formAgy}}),
+		Reserved: []string{"crewlet"}}
+}
+
+// gated is the repoConfig of an Antigravity CLI run, its rules bound at
+// 24,000 bytes as the runner's.
+func gated(trusted ...launchTrust) *launchRepoConfig {
+	return &launchRepoConfig{Harness: repoconfig.AntigravityCLI, Trusted: trusted, RuleMax: 24000}
+}
+
+// launchGated runs checkout-launch in r's working directory under the agy
+// spec and rc, first handed first and env its environment, and is its stderr.
+func (r repoRun) launchGated(t *testing.T, rc *launchRepoConfig, env map[string]string, first ...string) string {
+	t.Helper()
+	raw, err := json.Marshal(launchConfig{State: r.state, Agents: r.agents, First: first, RepoConfig: rc,
+		checkoutSpec: agyLaunchSpec()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := filepath.Join(t.TempDir(), "launch.json")
+	if err = os.WriteFile(config, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var errs bytes.Buffer
+	if err = checkoutLaunch(config, r.work, strings.NewReader(""), &errs, func(k string) string { return env[k] }); err != nil {
+		t.Fatalf("the launch failed: %v\n%s", err, errs.String())
+	}
+	return errs.String()
+}
+
+// digestOf is the digest of the agy config of the checkout at root.
+func digestOf(t *testing.T, root string) string {
+	t.Helper()
+	files, err := repoconfig.Walk(os.DirFS(root).(fs.ReadLinkFS), repoconfig.AntigravityCLI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := repoconfig.Digest(repoconfig.AntigravityCLI, files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+// origin is a checkout's git config naming url its origin.
+func origin(url string) string { return "[remote \"origin\"]\n\turl = " + url + "\n" }
+
+// A LAUNCH ADDS ONLY THE CHECKOUTS ITS SEAT TRUSTS, AT THEIR DIGEST: a granted
+// Gitlet checkout keyed by its grant's id and a remote's by its origin, each
+// whose config digests to a trust of that key, push targets first; never one
+// trusted at another digest, one not trusted, a Gitlet clone the run was not
+// granted (even with a trust filed under its URL's key), one the guard
+// refused (a refusal with no reason too) or one whose config no trust can
+// cover, each listed under its checkout with why; one with no config is
+// neither. Roots are claimed, unhanded; the others' instructions are handed.
+//
+// Mutations, each red: drop the digest compare; let a mismatched digest or
+// another key's trust through; key a granted checkout by its remote; ignore
+// the guard or an empty reason; add the roots in directory order.
+func TestALaunchAddsOnlyTheCheckoutsItsSeatTrustsAtTheirDigest(t *testing.T) {
+	t.Parallel()
+	hooks := `{"hooks":{}}`
+	files := map[string]string{}
+	for _, name := range []string{"api", "web", "old", "new", "shell", "guarded", "blank", "plain", "linked"} {
+		files[name+"/.git/"] = ""
+		files[name+"/AGENTS.md"] = strings.ToUpper(name) + "-AGENTS"
+		if name != "plain" {
+			files[name+"/.agents/hooks.json"] = hooks
+		}
+	}
+	files["web/.git/config"] = origin("https://git.example.com/box/git/web.git")
+	files["shell/.git/config"] = origin("https://git.example.com/box/git/shell.git")
+	for _, name := range []string{"api", "old", "new", "guarded", "blank", "plain", "linked"} {
+		files[name+"/.git/config"] = origin("git@github.com:acme/" + name + ".git")
+	}
+	files["old/.agents/mcp_config.json"] = `{"mcpServers":{}}`
+	r := newRepoRun(t, files)
+	if err := os.Symlink("/etc/passwd", filepath.Join(r.work, "linked", ".agents", "out")); err != nil {
+		t.Fatal(err)
+	}
+	work := r.workdir(t)
+	refused := filepath.Join(t.TempDir(), "refused")
+	if err := os.WriteFile(refused, []byte("guarded\tits .agents/hooks.json names the run's hook crewlet_1\n"+
+		"blank\t\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	same := digestOf(t, filepath.Join(work, "api"))
+	webID := uuid.New()
+	rc := gated(launchTrust{"git:github.com/acme/api", same}, launchTrust{coord.RepoConfigGitletKey(webID), same},
+		launchTrust{"git:github.com/acme/old", same}, launchTrust{"git:git.example.com/box/git/shell", same},
+		launchTrust{"git:github.com/acme/guarded", same}, launchTrust{"git:github.com/acme/blank", same},
+		launchTrust{"git:github.com/acme/web", same})
+	rc.Gitlet, rc.Refused = map[string]string{"web": coord.RepoConfigGitletKey(webID)}, refused
+	r.launchGated(t, rc, map[string]string{gitURLVar: "https://git.example.com/box/git/"}, "web")
+
+	if got, want := read(t, filepath.Join(r.state, repoConfigRoots)),
+		filepath.Join(work, "web")+"\n"+filepath.Join(work, "api")+"\n"; got != want {
+		t.Errorf("the launch adds %q, want %q", got, want)
+	}
+	if handed := read(t, filepath.Join(r.state, "handed")); !strings.HasPrefix(handed, "web\napi\n") {
+		t.Errorf("the handed file is %q, want the roots claimed first", handed)
+	}
+	list := read(t, filepath.Join(r.state, repoConfigRules, repoConfigList))
+	for name, why := range map[string]string{
+		"old":     "which none of its trusts names: it changed since the seat trusted it",
+		"new":     "is not trusted",
+		"shell":   "the run was not granted; check it out with " + builtin.CodeCheckoutTool,
+		"guarded": "is trusted but not loaded: its .agents/hooks.json names the run's hook crewlet_1",
+		"blank":   "is trusted but not loaded: its config names one of the run's own names",
+		"linked":  "no trust can cover its antigravity-cli config",
+	} {
+		if line := listed(list, name); !strings.Contains(line, why) {
+			t.Errorf("the list says of %s %q, want %q", name, line, why)
+		}
+	}
+	for _, name := range []string{"api", "web", "plain"} {
+		if line := listed(list, name); line != "" {
+			t.Errorf("the list names %s: %q", name, line)
+		}
+	}
+	rules := handedRules(t, r)
+	for _, name := range []string{"old", "new", "shell", "guarded", "blank", "plain", "linked"} {
+		if !strings.Contains(rules, strings.ToUpper(name)+"-AGENTS") {
+			t.Errorf("%s, not added, is not handed its AGENTS.md: %s", name, rules)
+		}
+	}
+	for _, name := range []string{"API", "WEB"} {
+		if strings.Contains(rules, name+"-AGENTS") {
+			t.Errorf("a root's AGENTS.md is handed too, which it loads itself: %s", rules)
+		}
+	}
+}
+
+// listed is the line of list about the checkout name, "" for none.
+func listed(list, name string) string {
+	for line := range strings.SplitSeq(list, "\n") {
+		if strings.HasPrefix(line, "- `"+name+"` ") {
+			return line
+		}
+	}
+	return ""
+}
+
+// handedRules is every handed rule's loaded body, as agy reads it, joined;
+// it fails on one agy would not load.
+func handedRules(t *testing.T, r repoRun) string {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join(r.state, repoConfigRules))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bodies []string
+	for _, e := range entries {
+		raw := read(t, filepath.Join(r.state, repoConfigRules, e.Name()))
+		body, ok := agyRule([]byte(raw), nil)
+		if !ok || len(raw) > 24000 {
+			t.Errorf("the rule %s is not one agy loads whole: %q", e.Name(), raw)
+		}
+		bodies = append(bodies, string(body))
+	}
+	return strings.Join(bodies, "\n")
+}
+
+// A CHECKOUT NOT ADDED IS HANDED WHAT A ROOT WOULD LOAD OF IT WITHOUT TRUST:
+// each instruction file a rule agy loads (always_on), under a line naming the
+// checkout and the file, one past what a rule holds named for the model to
+// read instead, said; each skill of every config root's skills copied as
+// `<tag>:<skill>` with no frontmatter name, so agy lists it by that directory
+// (measured), its description kept. A root's skills are not copied, and a
+// nested firing copies none: agy lists skills only as it starts. A later
+// launch places none of an earlier one's rules or copies.
+//
+// Mutations, each red: keep the copy's name, or write it renamed; write a
+// rule without the frontmatter; hand a file past the bound whole; keep an
+// earlier launch's files.
+func TestACheckoutNotAddedIsHandedItsInstructionsAndSkills(t *testing.T) {
+	t.Parallel()
+	r := newRepoRun(t, map[string]string{
+		"web/.git/":                       "",
+		"web/.git/config":                 origin("https://github.com/acme/web"),
+		"web/AGENTS.md":                   "WEB",
+		"web/GEMINI.md":                   strings.Repeat("g", 24000),
+		"web/.agents/rules/a.md":          "---\ntrigger: always_on\n---\nWEB-RULE\n",
+		"web/.agent/skills/fix/SKILL.md":  "---\nname: fixer\ndescription: Fix it.\n---\nBODY\n",
+		"web/.agent/skills/fix/notes.txt": "N",
+		"api/.git/":                       "",
+		"api/.git/config":                 origin("https://github.com/acme/api"),
+		"api/.agents/skills/own/SKILL.md": "---\nname: own\n---\n",
+	})
+	work := r.workdir(t)
+	said := r.launchGated(t, gated(launchTrust{"git:github.com/acme/api", digestOf(t, filepath.Join(work, "api"))}),
+		nil)
+
+	rules := handedRules(t, r)
+	for _, want := range []string{"checked out as `web` (" + filepath.Join(work, "web") + "), from " +
+		filepath.Join(work, "web", "AGENTS.md") + ":\n\nWEB", "WEB-RULE",
+		"from " + filepath.Join(work, "web", "GEMINI.md") + ", are not handed here"} {
+		if !strings.Contains(rules, want) {
+			t.Errorf("the handed rules lack %q: %s", want, rules)
+		}
+	}
+	if strings.Contains(rules, "ggg") || !strings.Contains(said, "GEMINI.md are named, not handed") {
+		t.Errorf("a file past the rule bound is handed whole, or not said: %q", said)
+	}
+	skill := read(t, filepath.Join(r.state, repoConfigSkills, "web:fix", "SKILL.md"))
+	if skill != "---\ndescription: Fix it.\n---\nBODY\n" {
+		t.Errorf("the copy's SKILL.md is %q, want it with no name", skill)
+	}
+	if read(t, filepath.Join(r.state, repoConfigSkills, "web:fix", "notes.txt")) != "N" {
+		t.Error("the copy lacks the skill's other files")
+	}
+	if _, err := os.Stat(filepath.Join(r.state, repoConfigSkills, "api:own")); !os.IsNotExist(err) {
+		t.Errorf("a root's skill is copied: %v", err)
+	}
+	c, err := readNested(filepath.Join(r.state, "nested.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.SkillDirs) > 0 || c.Skills != "" {
+		t.Errorf("a nested firing copies skills: %+v", c.checkoutSpec)
+	}
+	r.launchGated(t, gated(launchTrust{"git:github.com/acme/api", digestOf(t, filepath.Join(work, "api"))},
+		launchTrust{"git:github.com/acme/web", digestOf(t, filepath.Join(work, "web"))}), nil)
+	if left, _ := filepath.Glob(filepath.Join(r.state, "*", "web*")); len(left) > 0 {
+		t.Errorf("a launch adding web keeps an earlier launch's rules or copies of it: %v", left)
+	}
+}
+
+// A LAUNCH WHOSE TRUSTS WERE NOT READ ADDS NO CHECKOUT, and says so on stderr
+// and to the model; a checkout it would have added is handed as any other.
+//
+// Mutation: list the checkouts as untrusted in place of the unread line, or
+// say it nowhere on stderr, and this goes red.
+func TestALaunchWhoseTrustsWereNotReadAddsNoCheckout(t *testing.T) {
+	t.Parallel()
+	r := newRepoRun(t, map[string]string{"web/.git/": "", "web/.git/config": origin("https://github.com/acme/web"),
+		"web/AGENTS.md": "WEB", "web/.agents/hooks.json": "{}"})
+	rc := gated()
+	rc.Unread = true
+	said := r.launchGated(t, rc, nil)
+	if got := read(t, filepath.Join(r.state, repoConfigRoots)); got != "" {
+		t.Errorf("an unread launch adds %q", got)
+	}
+	if !strings.Contains(said, "could not be read") {
+		t.Errorf("stderr says %q", said)
+	}
+	list := read(t, filepath.Join(r.state, repoConfigRules, repoConfigList))
+	if !strings.Contains(list, "could not be read at this start") || strings.Contains(list, "not trusted") {
+		t.Errorf("the list is %q", list)
+	}
+	if !strings.Contains(handedRules(t, r), "WEB") {
+		t.Error("the checkout is not handed its instructions")
+	}
+}
+
+// THE LIST IS ONE RULE THE HARNESS KEEPS WHOLE: past RuleMax its last lines
+// give way to one counting them, and it never passes the bound.
+//
+// Mutation: drop the count's reserve, or the bound, and this goes red.
+func TestTheListOfCheckoutsThatDidNotLoadIsOneRuleKeptWhole(t *testing.T) {
+	t.Parallel()
+	rc := gated()
+	rc.RuleMax = minRuleMax
+	var lines []string
+	for i := range 40 {
+		lines = append(lines, "- `"+strings.Repeat("c", i+1)+"` (/h): its antigravity-cli config is not trusted")
+	}
+	list := rc.list(lines)
+	if len(list) > rc.RuleMax {
+		t.Errorf("the list is %d bytes, past %d", len(list), rc.RuleMax)
+	}
+	shown := strings.Count(list, "is not trusted")
+	if want := "- and " + strconv.Itoa(40-shown) + " more, past what one rule holds\n"; shown == 40 ||
+		!strings.HasSuffix(list, want) {
+		t.Errorf("the list ends %q, want %q", list[max(0, len(list)-80):], want)
+	}
+	if _, ok := agyRule([]byte(list), nil); !ok {
+		t.Error("the list is not a rule agy loads")
+	}
+}
+
+// A LAUNCH REFUSES A REPOCONFIG IT CANNOT FOLLOW: a harness the helper does
+// not gate, a rule bound too small for its list, or trusts beside Unread.
+//
+// Mutation: drop a check, and its case goes red.
+func TestALaunchRefusesARepoConfigItCannotFollow(t *testing.T) {
+	t.Parallel()
+	for name, rc := range map[string]launchRepoConfig{
+		"harness":  {Harness: "claude-code", RuleMax: 24000},
+		"rule max": {Harness: repoconfig.AntigravityCLI, RuleMax: minRuleMax - 1},
+		"unread":   {Harness: repoconfig.AntigravityCLI, RuleMax: 24000, Unread: true, Trusted: []launchTrust{{"k", "d"}}},
+	} {
+		if err := rc.check(); err == nil {
+			t.Errorf("%s: the launch takes %+v", name, rc)
+		}
+	}
+	if err := gated().check(); err != nil {
+		t.Errorf("the launch refuses a repoConfig it can follow: %v", err)
+	}
+}

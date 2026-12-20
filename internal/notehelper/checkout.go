@@ -57,11 +57,13 @@ type checkoutSpec struct {
 	ListedAs   string         `json:"listedAs,omitempty"`
 	HomeSkills []skillDirSlot `json:"homeSkills,omitempty"`
 	// held is the names the home takes, read once a firing ([homeNames]);
-	// gate the firing's [checkoutGate] where Gated, and room what its answer
-	// has left ([claimRoom]). None is on the wire.
-	held *homeNames
-	gate *checkoutGate
-	room claimRoom
+	// gate the firing's [checkoutGate] where Gated, room what its answer has
+	// left ([claimRoom]), and unnamed a copy keeping no frontmatter name
+	// ([handedForm]). None is on the wire.
+	held    *homeNames
+	gate    *checkoutGate
+	room    claimRoom
+	unnamed bool
 }
 
 // skillSep is what joins a copy's tag and skill: `:` (the zero value), or `-`
@@ -86,15 +88,17 @@ func (s skillSep) String() string {
 // (the repositories the run pushes to), the spec, NestedSkillsOnly for a
 // nested adapter that hands skills alone (its spec then names no instruction
 // file); Budget, the bound the sections share with what loads beside them (nil
-// for none); Skipped, lines for the run's skip log ([skippedLog]). The working
-// directory is the adapter's own.
+// for none); Skipped, lines for the run's skip log ([skippedLog]); RepoConfig,
+// for a harness that loads a checkout's own config only as a root it adds. The
+// working directory is the adapter's own.
 type launchConfig struct {
-	State            string        `json:"state"`
-	Agents           string        `json:"agents"`
-	First            []string      `json:"first"`
-	NestedSkillsOnly bool          `json:"nestedSkillsOnly,omitempty"`
-	Budget           *launchBudget `json:"budget,omitempty"`
-	Skipped          []string      `json:"skipped,omitempty"`
+	State            string            `json:"state"`
+	Agents           string            `json:"agents"`
+	First            []string          `json:"first"`
+	NestedSkillsOnly bool              `json:"nestedSkillsOnly,omitempty"`
+	Budget           *launchBudget     `json:"budget,omitempty"`
+	Skipped          []string          `json:"skipped,omitempty"`
+	RepoConfig       *launchRepoConfig `json:"repoConfig,omitempty"`
 	checkoutSpec
 }
 
@@ -141,10 +145,11 @@ type handedSkill struct {
 // runCheckoutLaunch hands the checkouts under its working directory their
 // instructions and skills as the run starts, and writes the state a nested
 // adapter reads. Exit 0 once written, 1 where it could not write them.
-func runCheckoutLaunch(_ context.Context, f flags, stdin io.Reader, _, stderr io.Writer, _ func(string) string) int {
+func runCheckoutLaunch(_ context.Context, f flags, stdin io.Reader, _, stderr io.Writer,
+	getenv func(string) string) int {
 	cwd, err := os.Getwd()
 	if err == nil {
-		err = checkoutLaunch(f.config, cwd, stdin, stderr)
+		err = checkoutLaunch(f.config, cwd, stdin, stderr, getenv)
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "notehelper: handing the run's repositories their instructions: %v\n", err)
@@ -154,8 +159,9 @@ func runCheckoutLaunch(_ context.Context, f flags, stdin io.Reader, _, stderr io
 }
 
 // checkoutLaunch is checkout-launch run in the working directory cwd, a
-// gated spec's gate read from stdin.
-func checkoutLaunch(config, cwd string, stdin io.Reader, stderr io.Writer) error {
+// gated spec's gate read from stdin, and the base Gitlet's clones come from
+// read from getenv ([gitURLVar]).
+func checkoutLaunch(config, cwd string, stdin io.Reader, stderr io.Writer, getenv func(string) string) error {
 	raw, err := readBounded(config, maxConfig)
 	if err != nil {
 		return err
@@ -180,6 +186,11 @@ func checkoutLaunch(config, cwd string, stdin io.Reader, stderr io.Writer) error
 		// a checkout with no text and no name.
 		return fmt.Errorf("the launch config's budget of form %q needs \"gated\": its room charges the "+
 			"instructions Hermes's gate answers for each checkout", budgetHermes)
+	}
+	if c.RepoConfig != nil {
+		if err = c.RepoConfig.check(); err != nil {
+			return err
+		}
 	}
 	if _, ok := listingRules[c.ListedAs]; c.ListedAs != "" && !ok {
 		return fmt.Errorf("the launch config's listedAs %q is none of %q, %q, %q and %q", c.ListedAs, listedGrok,
@@ -208,10 +219,24 @@ func checkoutLaunch(config, cwd string, stdin io.Reader, stderr io.Writer) error
 		return err
 	}
 	keepSkipped(c.State, c.Skipped, stderr)
-	handed, err := handCheckouts(c.State, work, c.First, c.checkoutSpec,
+	launchSpec, roots := c.checkoutSpec, []string(nil)
+	if c.RepoConfig != nil {
+		if roots, err = c.RepoConfig.start(c.State, work, c.First, getenv(gitURLVar), stderr); err != nil {
+			return err
+		}
+		launchSpec = c.RepoConfig.handedSpec(launchSpec, c.State)
+	}
+	handed, err := handCheckouts(c.State, work, c.First, launchSpec,
 		unboundNames(&firingBound{left: math.MaxInt, count: byteCount, unitBytes: 1}), &skips{stderr: stderr})
 	if err != nil {
 		return err
+	}
+	if c.RepoConfig != nil {
+		// HANDED AS RULE FILES, never as one section file: the harness keeps
+		// only part of a rule past its bound, so each file is one rule.
+		if err = c.RepoConfig.handRules(c.State, roots, handed, c.Reserved, &skips{stderr: stderr}); err != nil {
+			return err
+		}
 	}
 	var sections []string
 	switch {
@@ -225,7 +250,7 @@ func checkoutLaunch(config, cwd string, stdin io.Reader, stderr io.Writer) error
 	kept := make([]launched, 0, len(handed))
 	for _, h := range handed {
 		kept = append(kept, launched{Name: h.name, Root: h.root, Text: h.text})
-		if c.Budget == nil && h.text != "" {
+		if c.Budget == nil && c.RepoConfig == nil && h.text != "" {
 			sections = append(sections, checkoutSection(h))
 		}
 	}
@@ -1123,7 +1148,8 @@ func slug(s, keep string) string {
 // other line as it was, and the description it holds ([skillDescription]);
 // false for a file that does not open with `---`, which no harness lists. A
 // harness lists a skill by its frontmatter's name, and a seat's skill loads
-// are reported by names a repository's never take.
+// are reported by names a repository's never take. A name of "" drops the
+// key, for a harness that then lists the skill by its directory's name.
 func renameSkill(raw []byte, name string) ([]byte, string, bool) {
 	text := strings.TrimSuffix(string(raw), "\n")
 	if len(raw) == 0 {
@@ -1134,7 +1160,10 @@ func renameSkill(raw []byte, name string) ([]byte, string, bool) {
 		return nil, "", false
 	}
 	var out strings.Builder
-	out.WriteString(lines[0] + "\n" + "name: \"" + name + "\"\n")
+	out.WriteString(lines[0] + "\n")
+	if name != "" {
+		out.WriteString("name: \"" + name + "\"\n")
+	}
 	var front []string
 	inFront, drop := true, false
 	for _, line := range lines[1:] {
