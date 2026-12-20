@@ -24,6 +24,7 @@ export const LEFT_OUT_WHY: Record<HarnessLeftOutWhy, string> = {
   never_carried: "its harness's own state or configuration, never carried with the seat",
   setup_unknown: "shared with the box's setup, which could not be listed",
   unlisted: "more than one listing of it reads",
+  evicted: "the oldest of the files its harness never loads, dropped for a newer file",
 };
 
 /** A reason in words, or as it came where a newer build named it. */

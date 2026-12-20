@@ -170,6 +170,45 @@ func reportedRun(t testing.TB, h executor.Harness, stream string) (*executor.Run
 	return runner, b
 }
 
+// A GROK COUNT THAT SHOWS NO STEP FAILS A CAPPED RUN: daemon logs that gained
+// answered requests and no agent's step, as a release that words the step's
+// line otherwise writes them, leave the run's turn count unknown, never 0 nor
+// the requests charged (5, past a cap of 3). The live watch never ends the
+// run for it; the collection fails a capped run, its cap not held and said so
+// in its error and transcript, and leaves an uncapped one the success it
+// reported. Neither counts the request record withheld.
+//
+// Mutation: read the unknown count as 0 or as the requests charged, or let a
+// capped run with it succeed, and a check goes red.
+func TestAGrokCountThatShowsNoStepFailsACappedRun(t *testing.T) {
+	t.Parallel()
+	for _, turnCap := range []int{3, 0} {
+		runner, b := reportedRun(t, executor.Grok{}, requestStreams[executor.GrokName](5))
+		b.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
+			if strings.Contains(cmd, "daemon-logs") {
+				return sandbox.ExecResult{Stdout: "unmarked\n"}, nil
+			}
+			return sandbox.ExecResult{}, nil
+		}
+		live, err := executor.Watch(runner, runner.Count(sandbox.RunHandle{TurnCap: 3})).Read(t.Context(), b)
+		if err == nil || live.PastCap(3) {
+			t.Errorf("the live read is %+v (%v), want no count and the run not past its cap", live, err)
+		}
+		res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{TurnCap: turnCap}, queue.NewAnswerBudget(nil))
+		if err != nil || res.TurnCapExceeded || len(res.Withheld) > 0 {
+			t.Errorf("cap %d: collected exceeded %v, withheld %v (%v); want no verdict and nothing withheld",
+				turnCap, res.TurnCapExceeded, res.Withheld, err)
+		}
+		const said = "its record of them showed answered requests and no agent's step, so its steps were not counted"
+		capped := turnCap > 0
+		if res.Success == capped || strings.Contains(res.Error, said) != capped ||
+			strings.Contains(res.Transcript, "this run's turn count is unknown") != capped {
+			t.Errorf("cap %d: collected success %v, %q, transcript %q; want a capped run failed with its cap "+
+				"not held, an uncapped one the success it reported", turnCap, res.Success, res.Error, res.Transcript)
+		}
+	}
+}
+
 // A RUN PAST ITS CAP NEVER COLLECTS AS A SUCCESS, for every runner: the
 // engine's cap over the requests its stream shows, decided once in the
 // collection, whatever the run reported and whatever held the cap in its box.
@@ -201,7 +240,7 @@ func TestARunPastItsTurnCapNeverCollectsAsASuccess(t *testing.T) {
 				}
 			}
 			res := collectCapped(t, h, stream(made), made-1)
-			want := fmt.Sprintf("the turn cap of %d was exceeded: the run made %d model requests", made-1, made)
+			want := fmt.Sprintf("the turn cap of %d was exceeded: the run took %d agent steps", made-1, made)
 			if res.Success || !res.TurnCapExceeded || res.RoundCapped || !strings.HasPrefix(res.Error, want) {
 				t.Fatalf("%d requests past a cap of %d: success %v, exceeded %v, capped %v, error %q; want %q first",
 					made, made-1, res.Success, res.TurnCapExceeded, res.RoundCapped, res.Error, want)
@@ -380,7 +419,7 @@ func TestAMuseRunEndedMidRequestCollectsItsRequests(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Collect: %v", err)
 	}
-	const want = "the turn cap of 3 was exceeded: the run made 4 model requests"
+	const want = "the turn cap of 3 was exceeded: the run took 4 agent steps"
 	if res.Success || !res.TurnCapExceeded || !strings.Contains(res.Error, want) {
 		t.Fatalf("a run ended mid-request with 4 traces under a cap of 3: success %v, exceeded %v, error %q; "+
 			"want %q", res.Success, res.TurnCapExceeded, res.Error, want)

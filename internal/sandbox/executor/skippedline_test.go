@@ -92,12 +92,33 @@ func TestACappedRunWhoseSkippedLineMayHideARequestIsNeverASuccess(t *testing.T) 
 		}
 		return res
 	}
-	if res := collect(1); res.Success || !strings.Contains(res.Error, "could not be judged") {
+	const said = "could not be judged: 1 line(s) of what it was counted off"
+	if res := collect(1); res.Success || !strings.Contains(res.Error, said) ||
+		!strings.Contains(res.Error, "may hold an agent's step whose marker neither end of the line showed") {
 		t.Fatalf("an undecided line that could pass the cap: success %v, error %q", res.Success, res.Error)
 	}
 	for _, turnCap := range []int{2, 0} {
 		if res := collect(turnCap); !res.Success {
 			t.Fatalf("under a cap of %d, which the undecided line cannot pass: %q", turnCap, res.Error)
 		}
+	}
+}
+
+// A COUNTER'S DOUBT THAT COULD PASS THE CAP FAILS THE RUN, SAID AS ITS OWN:
+// an OpenCode run whose count plugin counted 2 agent steps and was sent 2 more
+// it could not count could have passed a cap of 3, which cannot be judged,
+// whatever its report said; the failure names the steps and the doubt.
+//
+// Mutation: drop the doubt from the judgment, or say it as another's, and the
+// run collects otherwise.
+func TestACountersDoubtThatCouldPassTheCapFailsTheRun(t *testing.T) {
+	t.Parallel()
+	runner, b := reportedRun(t, executor.OpenCode{}, requestStreams[executor.OpenCodeName](2))
+	b.Put(paths(b).OpenCodeCount(), keptDoubt("2", "2"))
+	res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{TurnCap: 3}, queue.NewAnswerBudget(nil))
+	const want = "the run's turn cap of 3 could not be judged: its count of 2 agent step(s) leaves out up to 2 " +
+		"more its counter was sent but could not count"
+	if err != nil || res.Success || !strings.Contains(res.Error, want) {
+		t.Errorf("collected success %v, %q (%v); want a failure saying %q", res.Success, res.Error, err, want)
 	}
 }

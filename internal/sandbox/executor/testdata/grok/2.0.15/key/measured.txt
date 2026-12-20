@@ -1,0 +1,27 @@
+# grok build 2.0.15 with GROK_MEMORY=1, started in a home outside any repository (its working directory, as a box
+# starts it): the directory under ~/.grok/memory-v2/workspaces/ it kept that home's memory in: realpath<TAB>directory,
+# split at the line's last tab. The real directory was started in as /dev/shm/p3g/k/link, a symlink to it, and named
+# by its target. Homes of 1,028 and 2,034 bytes started no session (exit 1). Measured against a stand-in model.
+/dev/shm/p3g/k/plain	plain-5b4c1ee9
+/dev/shm/p3g/k/Home.Dir x	home-dir-x-087a95cf
+/dev/shm/p3g/k/x..y	x-y-dda22155
+/dev/shm/p3g/k/-lead	lead-b79a5a7a
+/dev/shm/p3g/k/trail-	trail-8d8f3487
+/dev/shm/p3g/k/A__B	a-b-90059d1c
+/dev/shm/p3g/k/UPPER	upper-50a636e3
+/dev/shm/p3g/k/café	caf-0f2d6426
+/dev/shm/p3g/k/Ünï	n-0a617cfb
+/dev/shm/p3g/k/smile😀x	smile-x-cc577b81
+/dev/shm/p3g/k/9lives	9lives-1ced676a
+/dev/shm/p3g/k/a.b.c	a-b-c-ab1b7734
+/dev/shm/p3g/k/real	real-69fe5ca0
+/dev/shm/p3g/k/___	workspace-cf83da68
+/dev/shm/p3g/k/日本	workspace-19f23518
+/dev/shm/p3g/k/NNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNN	nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn-41e0df92
+/dev/shm/p3g/k/mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm	mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm-1b2b567d
+/dev/shm/p3g/k/pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp/q	q-b68f8da6
+/dev/shm/p3g/k/rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr/s	s-6ee71d46
+/dev/shm/p3g/k/tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt/uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu/v	v-50f48eeb
+/dev/shm/p3g/home	home-32e2a881
+/dev/shm/p3g/home3	home3-5333d644
+/dev/shm/p3g/d	d-8a6f1888

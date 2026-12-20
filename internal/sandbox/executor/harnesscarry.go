@@ -224,6 +224,24 @@ func (memoryStore) under(dirs []string, home string) bool {
 	return slices.ContainsFunc(dirs, func(d string) bool { return within(home, d) })
 }
 
+// unloaded reports whether rel, a path under row's root, lies under one of
+// its [memoryStore.Unloaded] paths, whose names may be [path.Match] patterns.
+func (row memoryStore) unloaded(paths Paths, rel string) bool {
+	names := strings.Split(row.homeRel(paths, rel), "/")
+	return slices.ContainsFunc(row.Unloaded, func(d string) bool {
+		glob := strings.Split(d, "/")
+		if len(glob) > len(names) {
+			return false
+		}
+		for i, g := range glob {
+			if ok, err := path.Match(g, names[i]); err != nil || !ok {
+				return false
+			}
+		}
+		return true
+	})
+}
+
 // homeRel is rel, a path under row's root, as a path under the box's home.
 func (row memoryStore) homeRel(paths Paths, rel string) string {
 	return strings.TrimPrefix(path.Join(row.Root(paths), rel), paths.Home+"/")
@@ -938,8 +956,9 @@ func readIfAny(ctx context.Context, box sandbox.Sandbox, paths Paths, p string) 
 }
 
 // memoryKeys is each keyed scope of row's directory in box, by its Dir,
-// from the realpath of the box's workspace, the harness's working directory;
-// a scope whose rule is not measured for that path is named by none.
+// from the realpath of the harness's working directory, the box's workspace
+// unless the row starts it elsewhere ([memoryStore.StartsIn]); a scope whose
+// rule is not measured for that path is named by none.
 func memoryKeys(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore) (map[string]string, error) {
 	keys := map[string]string{}
 	realpath, resolved := "", false
@@ -948,8 +967,12 @@ func memoryKeys(ctx context.Context, box sandbox.Sandbox, paths Paths, row memor
 			continue
 		}
 		if !resolved {
+			dir := path.Join(paths.Home, sandbox.WorkspaceSubdir)
+			if row.StartsIn != nil {
+				dir = row.StartsIn(paths)
+			}
 			var err error
-			if realpath, err = boxWorkspace(ctx, box, paths); err != nil {
+			if realpath, err = boxRealpath(ctx, box, dir, "the harness's working directory"); err != nil {
 				return nil, err
 			}
 			resolved = true
@@ -964,13 +987,19 @@ func memoryKeys(ctx context.Context, box sandbox.Sandbox, paths Paths, row memor
 // boxWorkspace is the realpath of the box's workspace, made if missing: the
 // working directory a harness that keys by its path keys by.
 func boxWorkspace(ctx context.Context, box sandbox.Sandbox, paths Paths) (string, error) {
-	ws := shellword.Quote(path.Join(paths.Home, sandbox.WorkspaceSubdir))
-	res, err := box.Exec(ctx, "mkdir -p -- "+ws+" && cd -- "+ws+" && pwd -P", sandbox.ExecOptions{})
+	return boxRealpath(ctx, box, path.Join(paths.Home, sandbox.WorkspaceSubdir), "the box's workspace")
+}
+
+// boxRealpath is the realpath of dir in box, made if missing; what names dir
+// in an error.
+func boxRealpath(ctx context.Context, box sandbox.Sandbox, dir, what string) (string, error) {
+	q := shellword.Quote(dir)
+	res, err := box.Exec(ctx, "mkdir -p -- "+q+" && cd -- "+q+" && pwd -P", sandbox.ExecOptions{})
 	if err == nil && res.ExitCode != 0 {
 		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
 	}
 	if err != nil {
-		return "", fmt.Errorf("executor: resolving the box's workspace: %w", err)
+		return "", fmt.Errorf("executor: resolving %s: %w", what, err)
 	}
 	return strings.TrimSuffix(res.Stdout, "\n"), nil
 }
@@ -1015,7 +1044,7 @@ func (row memoryStore) shadowing(paths Paths, read memoryRead, launched map[stri
 		names := map[string]string{} // a skill's directory: its name
 		for p := range listed {
 			if path.Base(p) == executorkeep.SkillFile && within(p, sc.stored()) &&
-				!row.under(row.Unloaded, row.homeRel(paths, p)) {
+				!row.unloaded(paths, p) {
 				names[path.Dir(p)] = row.SkillName(read.files[p], path.Base(path.Dir(p)))
 			}
 		}
@@ -1192,7 +1221,7 @@ func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 		scope, _ := row.scopeOf(paths, p)
 		change := executorkeep.FileChange{Path: p, Kind: scope.Kind, Format: row.formatOf(p), Digest: digest,
 			Size: int64(len(content)), Executable: read.executable[p], Captured: &content,
-			Unloaded: row.under(row.Unloaded, row.homeRel(paths, p))}
+			Unloaded: row.unloaded(paths, p)}
 		if had {
 			change.Base = &base
 		}

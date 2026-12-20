@@ -124,7 +124,7 @@ func TestACappedAgyRunIsCollectedByTheRequestsItSent(t *testing.T) {
 				t.Errorf("collected exceeded %v under a cap of %d, want %v: %q", res.TurnCapExceeded, tc.turnCap,
 					!tc.within, res.Error)
 			}
-			if !tc.within && !strings.Contains(res.Error, "the run made 4 model requests") {
+			if !tc.within && !strings.Contains(res.Error, "the run took 4 agent steps") {
 				t.Errorf("the verdict says %q, want the 4 requests sent", res.Error)
 			}
 			if tc.refused && (len(res.Withheld) != 0 || !res.Success) {

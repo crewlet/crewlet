@@ -269,6 +269,28 @@ func (m *Manager) EngineHost(placement Placement) EngineHost {
 	return ""
 }
 
+// BoxHome is the directory every box of placement keeps its home at or under,
+// as the harness in it sees it, from its backend before any such box exists:
+// a seat's prompt says whose memory travels with it from the chain's cells,
+// where a harness keeps its memory off for some homes. "" where no backend
+// serves the cell, or its backend cannot say.
+func (m *Manager) BoxHome(placement Placement) string {
+	provider, err := m.Provider(placement)
+	if err != nil {
+		return ""
+	}
+	if homed, ok := provider.(boxHomer); ok {
+		return homed.BoxHome()
+	}
+	return ""
+}
+
+// boxHomer is a backend that knows where its boxes' homes lie before it makes
+// one ([Manager.BoxHome]).
+type boxHomer interface {
+	BoxHome() string
+}
+
 // CellOf is the cell a run's box is in: the one its row names, else (only a
 // hand-built row names none) this catalogue's default, as [Manager.Provider]
 // reaches it.
