@@ -36,7 +36,7 @@ import (
 //     data nodes hold counts once.
 //   - A turn's part answers `nodes`, those that PUBLISHED its rows
 //     ([store.EventLog.TurnNodes]); a custody keeper holds rows of a turn run elsewhere.
-const Protocol = 10
+const Protocol = 11
 
 // Subject is where a history question is scattered: ONE subject for the whole
 // fleet, every data node serving it, because the answerers are every data node
@@ -182,6 +182,7 @@ type listParams struct {
 	Limit        int         `json:"limit"`
 
 	ChannelID  string `json:"channel_id,omitempty"`
+	MeetID     string `json:"meet_id,omitempty"`
 	AgentID    string `json:"agent_id,omitempty"`
 	AnsweredBy string `json:"answered_by,omitempty"`
 	Suspended  *bool  `json:"suspended,omitempty"`
@@ -201,7 +202,7 @@ func listParamsOf(q store.ListQuery) listParams {
 		TraceID: q.TraceID, Actor: q.Actor, TurnID: q.TurnID,
 		WorkKey: q.WorkKey, WorkItem: q.WorkItem, RelatedAgent: q.RelatedAgent,
 		Since: q.Since, Until: q.Until, Before: cursorOf(q.Before), Limit: q.Limit,
-		ChannelID: q.ChannelID, AgentID: q.AgentID, AnsweredBy: q.AnsweredBy,
+		ChannelID: q.ChannelID, MeetID: q.MeetID, AgentID: q.AgentID, AnsweredBy: q.AnsweredBy,
 		Suspended: q.Suspended, Failed: q.Failed, FeedOnly: q.FeedOnly, FloorAt: q.FloorAt,
 	}
 }
@@ -212,7 +213,7 @@ func (p listParams) query() store.ListQuery {
 		TraceID: p.TraceID, Actor: p.Actor, TurnID: p.TurnID,
 		WorkKey: p.WorkKey, WorkItem: p.WorkItem, RelatedAgent: p.RelatedAgent,
 		Since: p.Since, Until: p.Until, Before: p.Before.cursor(), Limit: p.Limit,
-		ChannelID: p.ChannelID, AgentID: p.AgentID, AnsweredBy: p.AnsweredBy,
+		ChannelID: p.ChannelID, MeetID: p.MeetID, AgentID: p.AgentID, AnsweredBy: p.AnsweredBy,
 		Suspended: p.Suspended, Failed: p.Failed, FeedOnly: p.FeedOnly, FloorAt: p.FloorAt,
 	}
 }

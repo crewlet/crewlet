@@ -1759,9 +1759,10 @@ func (s Sources) eventFilters(p Params) (store.ListQuery, error) {
 		// filter beside it, where `trace` is the whole trace oldest first.
 		TraceID: p.String("trace_id"),
 		// ONE AGENT-TO-AGENT CONVERSATION, by the channel id its events
-		// carry. The conversation's own page links here, and before this
-		// the link could only land on the unfiltered log.
+		// carry, and ONE MEET by its id. Each one's own page links here,
+		// and before this the link could only land on the unfiltered log.
 		ChannelID:    strings.TrimSpace(p.String("channel_id")),
+		MeetID:       strings.TrimSpace(p.String("meet_id")),
 		Actor:        p.String("actor"),
 		RelatedAgent: p.String("agent"),
 		// TURN_ID WAS DECLARED, DOCUMENTED AGAINST MIGRATION 0015, AND

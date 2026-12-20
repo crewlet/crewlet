@@ -153,6 +153,7 @@ func Envelope(ev *events.Event) (livestate.Envelope, bool) {
 		// which the event log narrows by too.
 		AgentID:   tags["agent_id"],
 		ChannelID: tags["channel_id"],
+		MeetID:    tags["meet_id"],
 	}, true
 }
 

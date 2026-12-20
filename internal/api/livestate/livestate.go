@@ -1061,6 +1061,7 @@ func (s *LiveState) recordEvent(env *Envelope) {
 		Failed:    env.Failed,
 		AgentID:   env.AgentID,
 		ChannelID: env.ChannelID,
+		MeetID:    env.MeetID,
 	}
 	s.feed = append(s.feed, row)
 	s.trimFeed()
