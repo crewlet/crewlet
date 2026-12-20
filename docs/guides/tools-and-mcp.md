@@ -584,7 +584,8 @@ drops the oldest, named in `dropped`. With `revoke: true` it withdraws one,
 named by `repo`, `harness` and `digest`. The answer's `result` is `trusted`,
 `already trusted`, `withdrawn` or `nothing to withdraw`, the repository's
 names under its label. Each call that reaches the engine is audited as
-`repo_config_trust_acted`.
+`repo_config_trust_acted`. An administrator lists every seat's trusts and
+revokes one through [`/setup/access/repo-config-trusts`](../reference/api-endpoints.md#a-seats-trusted-repository-configs).
 
 **Every revision is a commit id or a ref.** A whole or abbreviated commit id
 (7 or more hex digits) costs nothing; anything else — a branch, a tag, a

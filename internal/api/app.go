@@ -23,6 +23,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/operator"
 	"github.com/crewlet/crewlet/internal/api/pagepolicy"
 	"github.com/crewlet/crewlet/internal/api/queries"
+	"github.com/crewlet/crewlet/internal/api/repoconfigapi"
 	"github.com/crewlet/crewlet/internal/api/stream"
 	"github.com/crewlet/crewlet/internal/api/webhooks"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
@@ -993,6 +994,19 @@ func New(opts Options) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
+	// SETTINGS › ACCESS'S TRUSTED REPOSITORY CONFIGS, each seat's handle read
+	// off the chart the node runs, and each revoke audited.
+	trustSurface, err := repoconfigapi.New(repoconfigapi.Options{Store: opts.Runtime.RepoConfigTrusts(),
+		Org: func() *org.Organization {
+			if sources.Company == nil {
+				return nil
+			}
+			_, o := sources.Company()
+			return o
+		}, Audit: opts.Audit, Clock: opts.FleetTime})
+	if err != nil {
+		return nil, err
+	}
 	// A SEAT'S BROWSER, streamed to a person who may watch it, where the
 	// engine built followers: decided as `executor_browser` is, by the same
 	// decision over the same record, and held to its credential as the
@@ -1239,6 +1253,9 @@ func New(opts Options) (*App, error) {
 		// that record every call of theirs, refused ones included, as an
 		// `mcp_server_acted`, so no refused write logs a line here.
 		{"mcp", mcpSurface, nil},
+		// A REVOKE RECORDS EVERY CALL OF ITS OWN, refused ones included,
+		// as a `repo_config_trust_acted`.
+		{"repository config trusts", trustSurface, nil},
 	} {
 		var mounted authz.Mux = mux
 		if surface.log != nil {
