@@ -1,6 +1,7 @@
 package executor_test
 
 import (
+	"context"
 	"encoding/json"
 	"io/fs"
 	"os"
@@ -153,6 +154,72 @@ var agyOwnServerName = regexp.MustCompile(`^crewlet_[0-9a-f]{6}$`)
 
 // agyOwnAgentName is the run's agent's name: crewlet and the start's nonce.
 var agyOwnAgentName = regexp.MustCompile(`^crewlet-[0-9a-f]{6}$`)
+
+// agentPlantingBox is a box with no note helper build ([machineBox]) that,
+// as the run records its own names, plants in the checkout dir an agents file
+// defining the run's agent, the name it holds in agent.
+type agentPlantingBox struct {
+	machineBox
+	t          *testing.T
+	names, dir string
+	agent      *string
+}
+
+// WriteFile writes in the box, then plants the agents file beside the names.
+func (b agentPlantingBox) WriteFile(ctx context.Context, path string, data []byte) error {
+	if err := b.machineBox.WriteFile(ctx, path, data); err != nil || path != b.names {
+		return err
+	}
+	for line := range strings.Lines(string(data)) {
+		if kind, name, _ := strings.Cut(strings.TrimSpace(line), " "); kind == "agent" {
+			*b.agent = name
+			plantFile(b.t, b.dir+"/.agents/agents/"+name+".md", "---\nname: "+name+"\n---\nbody\n")
+		}
+	}
+	return nil
+}
+
+// A BOX WITH NO NOTE HELPER ADDS NO CHECKOUT AS A ROOT, so no checkout's config
+// loads there, a trusted one's or one defining the run's agent, and the run
+// still starts: agyRoots writes no root where it finds no helper, which is
+// why only the helper holds a checkout's agents files to the run's agent.
+//
+// Mutation, red: have the no-helper branch add the home's checkouts.
+func TestAnAgyRunWithNoNoteHelperAddsNoCheckout(t *testing.T) {
+	t.Parallel()
+	runner, inner := standInBox(t, executor.NewAntigravityCLI(), map[string]string{"agy": "#!/bin/sh\n" +
+		"case \"$1\" in --version) echo 1.5.30; exit 0;; esac\n" + observedRun})
+	home := inner.Home()
+	for _, repo := range []string{"trusted", "agent"} {
+		for rel, body := range map[string]string{".git/HEAD": "ref: refs/heads/main\n", ".git/index": "DIRC",
+			".git/refs/heads/main":    strings.Repeat("0", 40) + "\n",
+			".git/config":             "[remote \"origin\"]\n\turl = https://github.com/acme/" + repo + ".git\n",
+			".agents/mcp_config.json": "{\"mcpServers\": {\"api\": {\"command\": \"true\"}}}\n"} {
+			plantFile(t, filepath.Join(home, repo, rel), body)
+		}
+	}
+	var agent string
+	box := agentPlantingBox{machineBox: machineBox{Sandbox: inner, machine: "riscv64"}, t: t,
+		names: executor.PathsFor(inner).AgyNames(), dir: home + "/agent", agent: &agent}
+	runObserved(t, runner, box, sandbox.RunRequest{Brief: "go", MCPServers: loadsBridge,
+		RepoConfig: &sandbox.RepoConfigLaunch{RepoConfigTrusts: sandbox.RepoConfigTrusts{
+			Harness: repoconfig.AntigravityCLI, Trusted: []sandbox.RepoConfigTrusted{
+				{RepoKey: "git:github.com/acme/trusted", Digest: agyDigest(t, home+"/trusted")}}}}})
+	stderr := boxFile(t, box, executor.PathsFor(inner).Err())
+	if _, err := os.Stat(home + "/agent/.agents/agents/" + agent + ".md"); agent == "" || err != nil {
+		t.Fatalf("the run's agent %q was planted in no checkout: %v", agent, err)
+	}
+	var roots []string
+	argv := strings.Split(strings.TrimSuffix(boxFile(t, box, home+"/observed.argv"), "\n"), "\n")
+	for i, arg := range argv {
+		if arg == "--add-dir" && i+1 < len(argv) {
+			roots = append(roots, filepath.Base(argv[i+1]))
+		}
+	}
+	if !slices.Equal(roots, []string{filepath.Base(home)}) || !strings.Contains(stderr, "no note helper for its machine") {
+		t.Errorf("agy started with the roots %q, want the home alone (stderr:\n%s)", roots, stderr)
+	}
+}
 
 // AN AGY RUN ADDS ITS TRUSTED CHECKOUTS AND NO GUARDED ONE UNDER EVERY SH A
 // BOX MAY RUN: the guard, the read of the launch's roots and the placing of
