@@ -71,8 +71,10 @@ type kimiProbe struct {
 	// with idleWhenSent the socket's last event does.
 	turnCap      int
 	idleOnCancel bool
-	// cancels is each `:cancel`'s body.
+	// cancels is each `:cancel`'s body; a cancel naming an agent in stopped,
+	// which a cancel before stopped with its parent, is refused.
 	cancels      []string
+	stopped      map[string]bool
 	idleWhenSent bool
 	sent         chan struct{}
 	sentOnce     sync.Once
@@ -399,10 +401,18 @@ func (p *kimiProbe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	case path == "/api/v1/sessions/session_probe:cancel":
 		p.record("cancel")
+		var named struct {
+			Agent string `json:"agent_id"`
+		}
+		_ = json.Unmarshal(body, &named)
 		p.mu.Lock()
 		p.cancels = append(p.cancels, string(body))
-		onCancel := p.onCancel
+		onCancel, stopped := p.onCancel, p.stopped[named.Agent]
 		p.mu.Unlock()
+		if stopped {
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 40400, "msg": "agent not found"})
+			return
+		}
 		if onCancel != nil {
 			onCancel(string(body))
 		}

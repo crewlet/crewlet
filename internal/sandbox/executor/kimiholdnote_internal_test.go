@@ -93,13 +93,15 @@ func TestAKimiHoldNoteQueuedBehindAKimiTurnIsNotLost(t *testing.T) {
 	}
 }
 
-// A HELD KIMI RUN STOPS EVERY SUB-AGENT IT REPORTED, AT ANY DEPTH: a sub-agent
-// of a sub-agent out of its turn is reported beside its parent, so told to
-// end, the run cancels each by its agent, its background with it, never only
-// the main agent's own.
+// A HELD KIMI RUN STOPS EVERY SUB-AGENT IT REPORTED, AT ANY DEPTH, DEEPEST
+// FIRST: a sub-agent of a sub-agent out of its turn is reported beside its
+// parent, so told to end, the run cancels each by its agent, its background
+// with it, never only the main agent's own; the nested one first, since its
+// parent's cancel stops it too and a cancel of it after would be refused.
 //
-// Mutation: stop only the main agent's sub-agents: the nested one is reported
-// and left running.
+// Mutations: stop only the main agent's sub-agents: the nested one is reported
+// and left running; cancel the parent first: the run says a sub-agent it
+// ended was not stopped.
 func TestAHeldKimiRunStopsEverySubAgentItReported(t *testing.T) {
 	t.Parallel()
 	shell, _ := kimiShell(t)
@@ -116,6 +118,9 @@ func TestAHeldKimiRunStopsEverySubAgentItReported(t *testing.T) {
 				"agent-0": `{"type":"task.terminated","agentId":"agent-0","info":{"taskId":"agent-q7k2m9xa","status":"failed","detached":true,"kind":"agent","agentId":"agent-1"},"time":3}` + "\n"})
 			return
 		}
+		probe.mu.Lock()
+		probe.stopped = map[string]bool{"agent-1": true}
+		probe.mu.Unlock()
 		probe.grow(kimiStoppedRecords())
 	}
 	probe.idle <- struct{}{}
@@ -132,9 +137,9 @@ func TestAHeldKimiRunStopsEverySubAgentItReported(t *testing.T) {
 	}
 	probe.mu.Lock()
 	defer probe.mu.Unlock()
-	want := []string{`{"agent_id":"agent-0","include_background":true}`, `{"agent_id":"agent-1","include_background":true}`}
-	if !slices.Equal(probe.cancels, want) {
-		t.Errorf("cancels %q, want %q", probe.cancels, want)
+	want := []string{`{"agent_id":"agent-1","include_background":true}`, `{"agent_id":"agent-0","include_background":true}`}
+	if !slices.Equal(probe.cancels, want) || strings.Contains(probe.stderr.String(), "did not stop") {
+		t.Errorf("cancels %q, stderr:\n%s\nwant %q, each stopped", probe.cancels, probe.stderr.String(), want)
 	}
 }
 

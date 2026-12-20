@@ -1195,8 +1195,9 @@ async function holdHolds(session) {
 }
 
 // stopHeld stops what runs once the engine ended the run: each sub-agent the
-// run reported (holdListed), at any depth, by `:cancel` naming its agent, its
-// own background with it, and each shell by its process group. A stopped
+// run reported (holdListed), at any depth and deepest first, by `:cancel`
+// naming its agent, its own background with it, so no cancel names one its
+// parent's cancel already stopped; and each shell by its process group. A stopped
 // sub-agent's task ends `failed` ("Aborted by the user") and Kimi opens a turn
 // to tell the main agent (measured on 2.7.2), which runs whole: a turn Kimi
 // opens is never cut. A note of the engine's still queued is withdrawn first
@@ -1204,8 +1205,10 @@ async function holdHolds(session) {
 async function stopHeld() {
   holdStopUntil = Date.now() + holdEndBoundMs
   await holdWithdraw()
-  for (const task of [...atWork.values()]) {
-    if (!holdListed(task) || typeof task.agent !== "string" || task.agent === "") continue
+  const listed = [...atWork.values()].filter((task) => holdListed(task) && typeof task.agent === "string" && task.agent !== "")
+  const parent = new Map(listed.map((task) => [task.agent, task.of]))
+  const depth = (agent, seen = new Set()) => (parent.has(agent) && !seen.has(agent) ? 1 + depth(parent.get(agent), seen.add(agent)) : 0)
+  for (const task of listed.sort((a, b) => depth(b.agent) - depth(a.agent))) {
     const stopped = await call("POST", `/api/v1/sessions/${sid}:cancel`, { agent_id: task.agent, include_background: true })
     if (!stopped.ok) process.stderr.write(`crewlet: Kimi did not stop the sub-agent ${task.agent} the engine ended: ${stopped.why}\n`)
   }
