@@ -324,6 +324,10 @@ type Sources struct {
 		AllChannels(ctx context.Context) ([]coord.Channel, error)
 	}
 
+	// Meets is the fleet's meet record ([MeetRecords]). Nil leaves `meets`
+	// and `meet` unregistered.
+	Meets MeetRecords
+
 	// Knowledge resolves the company's ONE knowledge backend, behind the
 	// same seam a seat's own turn searches through, so an operator
 	// asking "what would an agent find" gets the answer an agent would
@@ -1240,6 +1244,14 @@ func Register(r *Registry, s Sources) {
 		// EVERY SEAT'S ASKS OF EVERY OTHER: the company-wide trail, so
 		// admin's, as `events` is.
 		r.Register("a2a_channels", Requires(iam.GrantAdmin), s.a2aChannels)
+	}
+	if s.Meets != nil {
+		// EVERY SEAT'S MEETS AND WHAT WAS SAID IN THEM: the company-wide
+		// trail, so admin's, as `events` and `a2a_channels` are.
+		r.Register("meets", Requires(iam.GrantAdmin), s.meets)
+		if s.Events != nil {
+			r.Register("meet", Requires(iam.GrantAdmin), s.meetByID)
+		}
 	}
 	if s.Files != nil {
 		// A PROJECT'S FILES, a page at a time in path order. The bytes are

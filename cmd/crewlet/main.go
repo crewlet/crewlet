@@ -50,6 +50,7 @@ import (
 	"github.com/crewlet/crewlet/internal/jobsupervisor"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/mcprelay"
+	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/observe"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/research"
@@ -2060,6 +2061,9 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			// a channel is opened by the node owning the requester's seat, so
 			// a per-node read would differ by answerer.
 			Channels: e.Backends().Fleet,
+			// The fleet's meet record, for the same reason: a meet is
+			// written by whichever node holds the seat that moves it.
+			Meets: meet.NewStore(e.Backends().Fleet),
 			// The fleet's record of the operating insights it shares (ADR-0119).
 			Insights: e.Backends().Fleet,
 			// The company's limits record, whose notices every member reads.
