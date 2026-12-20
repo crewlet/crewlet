@@ -933,6 +933,7 @@ an item wins:
 |---|---|---|
 | `trigger` | the wake is about one item | a Worklet wake names its task; a Jira webhook its issue by **issue id**; a GitHub event `<repository id>#<number>` and a GitLab one `<project id>!<iid>` (or `#<iid>` for an issue). A code host's numeric repository or project id survives a rename or transfer; GitHub's global id is not used because a pull request has two (a comment carries its issue face's, a review its pull request face's) |
 | `asked_by` | the turn answers a colleague's `a2a_ask` | the item the **asking** turn was on, carried on the `a2a_request` wake: help given on a task is work on it, and the colleague's own trigger names nothing |
+| `called_by` | the turn hears a meet's message | the item the meet is about, the **calling** turn's, carried on the `meet_message` wake: work in a meet on a task is work on it |
 | `resume` | the turn resumes after its executor parked it | the item the executor's row recorded at launch (the resuming event, a box's completion or a person's chat answer, names none) |
 | `sole_write` | nothing above named an item, and the turn's own writes committed to **exactly one** task | resolved at completion only, because only then is "exactly one" a fact |
 
@@ -941,7 +942,7 @@ keys are **absent**, not null. A wake that names no item (a person's priority
 list changing, a branch build, a Jira delivery that carried an issue key and no
 issue id) names nothing rather than an item keyed on a label.
 
-The first three are known before the turn runs, so `agent_turn_started`, every
+The first four are known before the turn runs, so `agent_turn_started`, every
 phase record and the live frames carry them from the start. The fourth appears
 only on the two completion records. **A write** is a task record Worklet's
 writer *committed* (`applied` or `pending`), made through any of the turn's
@@ -1158,7 +1159,7 @@ All fields are optional; defaults apply when absent.
 | `internal/tools/surface.go` | Phase-specific tool surface (filter + catalogue) |
 | `internal/agent/builtin/a2a.go` | `a2a_ask`, the only colleague wrapper; outreach to a third-party app goes through that app's MCP tools directly (`colleague.go` beside it is `lookup_colleague`) |
 | `internal/notify/status.go` | Working-status sessions: conversation resolution, `addressed` gating, heartbeat + clear |
-| `internal/engine/worksubject.go` | Which work item a turn is on: the four rules, in order, and the sources whose wakes can name one |
+| `internal/engine/worksubject.go` | Which work item a turn is on: the five rules, in order, and the sources whose wakes can name one |
 
 ---
 
