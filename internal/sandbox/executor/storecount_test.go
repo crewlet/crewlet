@@ -219,8 +219,8 @@ func TestAStoreCountPastItsTimeIsNoCount(t *testing.T) {
 }
 
 // A HERMES RECORD THAT IS THERE AND CANNOT BE READ IS NO COUNT: a pipe, which an
-// open would wait on, a directory, a link or a closed file, for the store, the log
-// SQLite opens beside it or the plugin's record, is answered unread and why,
+// open would wait on, a directory, a link or a closed file, for the store or the
+// log SQLite opens beside it, is answered unread and why,
 // never as no requests, and a launch begins nowhere in such a store.
 //
 // Mutation: count either as none, or open one unjudged, and its rows go red.
@@ -228,7 +228,7 @@ func TestAHermesRecordThatCannotBeReadIsNoCount(t *testing.T) {
 	t.Parallel()
 	python := prereqtest.OnPath(t, "python3", "the case runs Hermes's store count", "install python3")
 	sh := prereqtest.OnPath(t, "sh", "the case stands a pipe for a record", "install a POSIX shell")
-	for _, what := range []string{"state.db", "state.db-wal", "record"} {
+	for _, what := range []string{"state.db", "state.db-wal"} {
 		for how, command := range unreadableBy {
 			t.Run(what+"/"+how, func(t *testing.T) {
 				t.Parallel()
@@ -238,9 +238,6 @@ func TestAHermesRecordThatCannotBeReadIsNoCount(t *testing.T) {
 				if out, err := exec.CommandContext(ctx, python, "-I", "-c", hermesStore, dir+"/state.db").CombinedOutput(); err != nil {
 					t.Fatalf("writing the store: %v: %s", err, out)
 				}
-				if err := os.WriteFile(dir+"/record", []byte(`{"aux_task":"title_generation"}`+"\n"), 0o600); err != nil {
-					t.Fatal(err)
-				}
 				if what == "state.db-wal" {
 					if err := os.WriteFile(dir+"/"+what, nil, 0o600); err != nil {
 						t.Fatal(err)
@@ -249,18 +246,18 @@ func TestAHermesRecordThatCannotBeReadIsNoCount(t *testing.T) {
 				if out, err := exec.CommandContext(ctx, sh, "-c", command, "sh", dir+"/"+what, dir+"/aside").CombinedOutput(); err != nil {
 					t.Fatalf("%v: %s", err, out)
 				}
-				out, err := exec.CommandContext(ctx, python, "-I", "hermes_carry.py", "requests", dir+"/state.db", "t", "1",
-					dir+"/record").CombinedOutput()
+				out, err := exec.CommandContext(ctx, python, "-I", "hermes_carry.py", "requests", dir+"/state.db", "t",
+					"1").CombinedOutput()
 				got := strings.TrimSpace(string(out))
 				if how == "closed" && os.Geteuid() == 0 {
-					if err != nil || got != "crewlet-carry ok 5" { // permissions close nothing to root.
-						t.Errorf("answered %q (%v), want the store's 4 and the record's 1", got, err)
+					if err != nil || got != "crewlet-carry ok 4" { // permissions close nothing to root.
+						t.Errorf("answered %q (%v), want the store's 4", got, err)
 					}
 				} else if err != nil || !strings.HasPrefix(got, "crewlet-carry unread ") {
 					t.Errorf("answered %q (%v), want it unread and why", got, err)
 				}
 				// WHERE A LAUNCH BEGINS IN SUCH A STORE IS NO PLACE, never its start.
-				if what == "record" || how == "closed" && os.Geteuid() == 0 {
+				if how == "closed" && os.Geteuid() == 0 {
 					return
 				}
 				if out, err := exec.CommandContext(ctx, python, "-I", "hermes_carry.py", "top", dir+"/state.db").Output(); err == nil ||
@@ -310,12 +307,10 @@ db.commit()
 // past where the run began, but the notes Hermes writes as one, an
 // interrupt's and a failed turn's, which no answer carries the marks of
 // (measured on 0.23.3); never another session's rows, nor a store holding no
-// messages. Added: the auxiliary calls the run's plugin recorded, which leave
-// no row, never the loop's responses it also holds nor a torn line.
+// messages.
 //
 // Mutation: count every assistant row, the newest session alone, the
-// compaction lineage alone, from the store's first row, or every record line:
-// the count is not 4 and 6.
+// compaction lineage alone, or from the store's first row: the count is not 4.
 func TestHermesStoreCountsARunsAnswersNotItsNotes(t *testing.T) {
 	t.Parallel()
 	python := prereqtest.OnPath(t, "python3", "the case runs Hermes's store count", "install python3")
@@ -323,11 +318,10 @@ func TestHermesStoreCountsARunsAnswersNotItsNotes(t *testing.T) {
 	if out, err := exec.CommandContext(t.Context(), python, "-I", "-c", hermesStore, db).CombinedOutput(); err != nil {
 		t.Fatalf("writing the store: %v: %s", err, out)
 	}
-	record := filepath.Join(t.TempDir(), "hermes-requests.jsonl")
 	count := func(dbPath, after string) string {
 		t.Helper()
 		out, err := exec.CommandContext(t.Context(), python, "-I", "hermes_carry.py", "requests", dbPath, "t",
-			after, record).CombinedOutput()
+			after).CombinedOutput()
 		if err != nil {
 			t.Fatalf("hermes_carry.py requests: %v: %s", err, out)
 		}
@@ -338,15 +332,5 @@ func TestHermesStoreCountsARunsAnswersNotItsNotes(t *testing.T) {
 	}
 	if got := count(filepath.Join(t.TempDir(), "none.db"), "0"); got != "crewlet-carry ok 0" {
 		t.Errorf("a store not there reads %q, want none", got)
-	}
-	lines := `{"api_request_id":"a1","turn_id":"t","usage":{"input_tokens":5}}` + "\n" +
-		`{"api_request_id":"a2","aux_task":"compression","usage":{"input_tokens":80004}}` + "\n" +
-		`{"api_request_id":"a3","aux_task":"title_generation","usage":{"input_tokens":9}}` + "\n" +
-		`{"api_request_id":"a4","aux_task":"compre`
-	if err := os.WriteFile(record, []byte(lines), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if got := count(db, "1"); got != "crewlet-carry ok 6" {
-		t.Errorf("the run's answers and recorded auxiliary calls read %q, want 4 and 2", got)
 	}
 }
