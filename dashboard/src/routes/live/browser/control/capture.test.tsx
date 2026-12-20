@@ -1389,6 +1389,55 @@ test("a press goes only once the picture has stood where it is, and its click wi
   expect(said).toBe(3);
 });
 
+// A DRAG MADE AS THE PICTURE MOVED WAITS FOR IT TO STAND: its moves go
+// nowhere until then, the page keeping the pointer where it last had it, and
+// a let go made before then goes there too, said; once the picture stood,
+// the drag goes on from where the pointer is. A click whose let go came
+// before then, with no move kept from the page, goes whole where it was
+// pressed, and nothing is said.
+//
+// Mutations: send a held button's moves whatever the picture did; let go
+// where the pointer is; say nothing of it.
+test("a drag waits for the picture to stand, and a let go before then goes where it last went", () => {
+  const { picture } = mount();
+  const mouse = (action: string, x: number, extra: Record<string, unknown> = {}) => ({
+    kind: "mouse",
+    action,
+    x,
+    y: 100,
+    ...extra,
+    frame: REF,
+  });
+  fireEvent.mouseDown(picture, { clientX: 100, clientY: 50, button: 0, detail: 1 });
+  fireEvent.mouseMove(picture, { clientX: 110, clientY: 50, buttons: 1 });
+  standing = false;
+  fireEvent.mouseMove(picture, { clientX: 120, clientY: 50, buttons: 1 });
+  fireEvent.mouseMove(picture, { clientX: 130, clientY: 50, buttons: 1 });
+  standing = true;
+  fireEvent.mouseMove(picture, { clientX: 140, clientY: 50, buttons: 1 });
+  standing = false;
+  fireEvent.mouseMove(picture, { clientX: 150, clientY: 50, buttons: 1 });
+  fireEvent.mouseUp(picture, { clientX: 160, clientY: 50, button: 0 });
+  expect(pushed).toEqual([
+    [mouse("down", 200, { button: "left", clicks: 1 })],
+    [mouse("move", 220)],
+    [mouse("move", 280)],
+    [mouse("up", 280, { button: "left" })],
+  ]);
+  expect(said).toBe(1);
+
+  pushed = [];
+  standing = true;
+  fireEvent.mouseDown(picture, { clientX: 100, clientY: 50, button: 0, detail: 1 });
+  standing = false;
+  fireEvent.mouseUp(picture, { clientX: 100, clientY: 50, button: 0 });
+  expect(pushed).toEqual([
+    [mouse("down", 200, { button: "left", clicks: 1 })],
+    [mouse("up", 200, { button: "left" })],
+  ]);
+  expect(said).toBe(1);
+});
+
 // A MIDDLE LET GO IS CLAIMED, and its auxclick, since on Linux the person's
 // browser would paste their own selection into the focus, the sink among
 // them: Chromium at the let go, Firefox at the auxclick. The press and its

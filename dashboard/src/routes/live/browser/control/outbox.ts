@@ -268,8 +268,9 @@ export type InputNotice =
   /** The browser restarted, what it had not played dropped. */
   | { kind: "restarted" }
   /**
-   * A press made as the picture moved where it could not be kept
-   * (`steady.ts`), kept from the point of the page it was aimed at.
+   * A press, or a drag's let go, made as the picture moved where it could
+   * not be kept (`steady.ts`), kept from the point of the page it was aimed
+   * at.
    */
   | { kind: "moved" };
 
@@ -801,8 +802,9 @@ export class Outbox {
   }
 
   /**
-   * A press the person made as the picture moved where it could not be kept
-   * did not reach the page: said, while input is taken.
+   * A press, or a drag's let go, the person made as the picture moved where it
+   * could not be kept did not reach where they aimed: said, while input is
+   * taken.
    */
   moved(): void {
     if (this.accepting()) this.say({ kind: "moved" });

@@ -54,7 +54,9 @@
  * later press of a click that went goes only while the picture still stood,
  * and the rest of the click nowhere once one did not; where none of it went,
  * the first press made once the picture stood begins the page's click,
- * counted from it ([Capturer.clickOf]).
+ * counted from it ([Capturer.clickOf]). A held button's moves wait for it to
+ * stand, the page keeping the pointer where it last had it, and its let go
+ * made before then goes there, said where a move was kept from the page.
  *
  * # Keys and text
  *
@@ -209,7 +211,7 @@ export interface CaptureOutbox {
    * page at at.
    */
   release(at?: number): void;
-  /** A press did not reach the page, the picture having moved as it was made: said. */
+  /** A press or a drag's let go missed where it was aimed, the picture having moved: said. */
   moved(): void;
 }
 
@@ -553,6 +555,11 @@ class Capturer {
    * presses went nowhere before any went, which the page never had.
    */
   private click = { went: false, cut: false, before: 0 };
+  /**
+   * Where the page last had the pointer while a button is down on it, and
+   * whether a move was kept from it since, the picture having moved.
+   */
+  private drag: { at: Point; held: boolean } | null = null;
   /** Escape held: its modifiers, and whether another key cut its hold short and sent it. */
   private escape: { modifiers: BrowserModifier[]; sent: boolean } | null = null;
   private leaveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -588,6 +595,7 @@ class Capturer {
   /** Lets go of what the box holds down, as the person's hands leave the browser. */
   private letGo(): void {
     this.buttons.clear();
+    this.drag = null;
     this.options.outbox.release();
   }
 
@@ -776,11 +784,21 @@ class Capturer {
         )
       ) {
         this.buttons.set(e.button, button);
+        this.drag = { at, held: false };
       }
     },
     onMouseMove: (e: MouseEvent<HTMLElement>): void => {
       const at = this.point(e.currentTarget, e.clientX, e.clientY);
       if (!at || !this.options.outbox.accepting()) return;
+      // A DRAG MADE AS THE PICTURE MOVED waits for it to stand, the page
+      // keeping the pointer where it last had it.
+      if (this.drag) {
+        if (!this.options.stood(e.timeStamp)) {
+          this.drag.held = true;
+          return;
+        }
+        this.drag = { at, held: false };
+      }
       this.options.outbox.push(
         [{ kind: "mouse", action: "move", ...at, ...holding(modifiersOf(e)) }],
         e.timeStamp,
@@ -793,7 +811,13 @@ class Capturer {
       const button = this.buttons.get(e.button);
       if (!button) return;
       this.buttons.delete(e.button);
-      const at = this.point(e.currentTarget, e.clientX, e.clientY);
+      const drag = this.drag;
+      if (this.buttons.size === 0) this.drag = null;
+      // LET GO AS THE PICTURE MOVED, where the page last had the pointer: a
+      // drag ends where it went while the person saw the picture stand.
+      const stood = this.options.stood(e.timeStamp);
+      if (!stood && drag?.held) this.options.outbox.moved();
+      const at = stood || !drag ? this.point(e.currentTarget, e.clientX, e.clientY) : drag.at;
       const up: BrowserInputEvent | null = at && { kind: "mouse", action: "up", ...at, button };
       // Let go off the page, or not taken, the press still ends.
       if (!up || !this.options.outbox.push([{ ...up, ...holding(modifiersOf(e)) }], e.timeStamp)) {
