@@ -183,7 +183,7 @@ func keepStated(ctx context.Context, box sandbox.Sandbox, paths Paths, harness, 
 	read statedRead) (string, error) {
 	at := paths.memoryStated(harness)
 	if read == statedSaid {
-		res, err := box.Exec(ctx, clearLaunchFiles(at), sandbox.ExecOptions{})
+		res, err := box.Exec(ctx, clearLaunchFiles(paths.WorkDir(), at), sandbox.ExecOptions{})
 		switch {
 		case err != nil:
 			return "", fmt.Errorf("executor: keeping where the seat's harness kept its memory: %w", err)

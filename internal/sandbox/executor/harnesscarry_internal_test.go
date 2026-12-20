@@ -467,65 +467,89 @@ func lockedDir(t *testing.T, home, dir string) {
 	t.Cleanup(func() { _ = os.Chmod(p, 0o700) })
 }
 
-// THE CLEAR REMOVES EVERY PATH IT CAN, then fails where one stayed: a path the
-// box may not remove (in a directory it may not write) keeps none listed after
-// it, such as the artefacts' clear's later ones, and the caller still learns.
+// THE CLEAR REMOVES EVERY PATH IT CAN, then exits 1 where one stayed: a path
+// the box may not remove (in a directory it may not write, outside the work
+// directory) keeps none listed after it, and a caller that reads the exit
+// learns of it; the artefacts' clear does not, and Start learns at its write,
+// which names the path. Below the work directory it opens what a run locked
+// above a path, never through a link.
 //
-// Mutation: exit at the first path that stays.
+// Mutations, each red: exit at the first path that stays; open nothing above
+// a path; open through a link.
 func TestTheClearRemovesEveryPathItCan(t *testing.T) {
 	t.Parallel()
 	_, box, _ := memoryBox(t)
 	dir := t.TempDir()
+	within := filepath.Join(dir, "work")
 	put(t, dir, "held/stuck", "a\n")
 	put(t, dir, "gone", "b\n")
-	held, stuck, gone := filepath.Join(dir, "held"), filepath.Join(dir, "held", "stuck"), filepath.Join(dir, "gone")
-	if err := os.Chmod(held, 0o500); err != nil {
+	put(t, within, "a/b/nested", "c\n")
+	put(t, dir, "elsewhere/linked", "d\n")
+	if err := os.Symlink(filepath.Join(dir, "elsewhere"), filepath.Join(within, "link")); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(held, 0o700) })
-	res, err := box.Exec(t.Context(), clearLaunchFiles(stuck, gone), sandbox.ExecOptions{})
+	for _, d := range []string{filepath.Join(dir, "held"), filepath.Join(dir, "elsewhere"), filepath.Join(within, "a", "b"),
+		filepath.Join(within, "a"), within} {
+		if err := os.Chmod(d, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(d, 0o700) })
+	}
+	stuck, gone := filepath.Join(dir, "held", "stuck"), filepath.Join(dir, "gone")
+	nested, linked := filepath.Join(within, "a", "b", "nested"), filepath.Join(within, "link", "linked")
+	res, err := box.Exec(t.Context(), clearLaunchFiles(within, stuck, gone, nested, linked), sandbox.ExecOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if res.ExitCode != 1 {
 		t.Errorf("the clear of a path that stayed exited %d, want 1", res.ExitCode)
 	}
-	if _, err := os.Lstat(gone); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("the clear kept %s, listed after one that stayed: %v", gone, err)
+	for _, p := range []string{gone, nested} {
+		if _, err := os.Lstat(p); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("the clear kept %s, listed after one that stayed or below a locked directory: %v", p, err)
+		}
 	}
-	if _, err := os.Lstat(stuck); err != nil {
-		t.Errorf("the box removed %s from a directory it may not write, so nothing stayed: %v", stuck, err)
+	for _, p := range []string{stuck, filepath.Join(dir, "elsewhere", "linked")} {
+		if _, err := os.Lstat(p); err != nil {
+			t.Errorf("the clear removed %s, from a directory it may not write or through a link: %v", p, err)
+		}
+	}
+	if fi, err := os.Stat(filepath.Join(dir, "elsewhere")); err != nil || fi.Mode().Perm() != 0o500 {
+		t.Errorf("the clear changed the directory a link reached: %v, %v", fi, err)
 	}
 }
 
 // A RUN CANNOT BREAK A TAKE OR A LAUNCH BY WHAT IT LEAVES IN THE BOX: a
 // directory, with one inside it the box cannot enter, where the engine keeps
 // its record, stages a read or leaves an artefact is removed before the next
-// write; a file the box cannot read is read as none, the stream as showing web
-// use, which it may have hidden. The take, a kept box's revert, the artefacts'
-// clear, the next launch and its take go on. Hermes stages the owners' read and
-// keeps a setup.
+// write, as is one in a work directory the run locked; a file the box cannot
+// read is read as none, the stream as showing web use, which it may have
+// hidden. The take, a kept box's revert, the artefacts' clear, the next launch
+// and its take go on. Hermes stages the owners' read and keeps a setup.
 //
-// Mutations, each red: remove them plainly; fail on a record that will not
-// read; write each staged read without removing what stands there; clear the
-// artefacts plainly; read an unreadable stream, init line or owner's file.
+// Mutations, each red: remove them plainly, or with no parent opened; fail on
+// a record that will not read; write each staged read without removing what
+// stands there; clear the artefacts plainly; read an unreadable stream or
+// owner's file.
 func TestARunCannotBreakATakeOrALaunchByWhatItLeavesInTheWorkDirectory(t *testing.T) {
 	t.Parallel()
 	manifest := func(p Paths) string { return p.HermesHome() + "/" + hermesSkillsDir + "/.bundled_manifest" }
+	const dir, unreadable, locked = "dir", "unreadable", "locked"
 	for _, c := range []struct {
-		name       string
-		hermes     bool
-		at         func(p Paths) string
-		unreadable bool
+		name   string
+		hermes bool
+		at     func(p Paths) string
+		left   string
 	}{
-		{"the record", false, Paths.memoryLaunchRecord, false},
-		{"the listing", false, Paths.memoryListing, false},
-		{"the owners' read", true, Paths.memoryOwnerRead, false},
-		{"the setup's read", true, Paths.memorySetupRead, false},
-		{"the announcement", false, Paths.memoryAnnounced, false},
-		{"an artefact", false, Paths.Brief, false},
-		{"an unreadable stream", false, Paths.Stream, true},
-		{"an unreadable manifest", true, manifest, true},
+		{"the record", false, Paths.memoryLaunchRecord, dir},
+		{"the listing", false, Paths.memoryListing, dir},
+		{"the owners' read", true, Paths.memoryOwnerRead, dir},
+		{"the setup's read", true, Paths.memorySetupRead, dir},
+		{"the announcement", false, Paths.memoryAnnounced, dir},
+		{"an artefact", false, Paths.Brief, dir},
+		{"an unreadable stream", false, Paths.Stream, unreadable},
+		{"an unreadable manifest", true, manifest, unreadable},
+		{"a locked work directory", false, Paths.WorkDir, locked},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -541,16 +565,25 @@ func TestARunCannotBreakATakeOrALaunchByWhatItLeavesInTheWorkDirectory(t *testin
 			mem := &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{{Path: stored, Content: "a\n"}}}
 			first := launchMemory(t, r, box, mem, made)
 			at := c.at(paths)
-			if err := os.RemoveAll(at); err != nil {
-				t.Fatal(err)
-			}
-			if c.unreadable {
+			switch c.left {
+			case locked:
+				if err := os.Chmod(at, 0o500); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Chmod(at, 0o700) })
+			case unreadable:
+				if err := os.RemoveAll(at); err != nil {
+					t.Fatal(err)
+				}
 				put(t, filepath.Dir(at), filepath.Base(at), "unread\n")
 				if err := os.Chmod(at, 0); err != nil {
 					t.Fatal(err)
 				}
 				t.Cleanup(func() { _ = os.Chmod(at, 0o600) })
-			} else {
+			default:
+				if err := os.RemoveAll(at); err != nil {
+					t.Fatal(err)
+				}
 				rel, err := filepath.Rel(paths.Home, at)
 				if err != nil {
 					t.Fatal(err)
@@ -561,7 +594,7 @@ func TestARunCannotBreakATakeOrALaunchByWhatItLeavesInTheWorkDirectory(t *testin
 			switch {
 			case err != nil:
 				t.Errorf("the take failed: %v", err)
-			case c.unreadable && !c.hermes && !take.Web:
+			case c.left == unreadable && !c.hermes && !take.Web:
 				t.Errorf("a stream that will not read shows no web use")
 			}
 			next := sandbox.MemorySetup{}
