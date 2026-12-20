@@ -50,7 +50,9 @@
 // did not land. The usage is: run the transition inside [Store.Update]'s
 // apply (or on [Open]'s value before [Store.Create]), keep the row in the
 // closure, and publish it once the write returns nil. The store publishes
-// nothing.
+// nothing. The two wakes are built off the record too ([Meet.Message],
+// [Meet.Start]), so whichever node sends one, a turn it starts continues
+// the caller's conversation and item and works for whom the caller does.
 //
 // A transition that would change nothing answers [ErrNoChange] (leaving a meet
 // already left, closing one already closed): Update writes nothing and the
