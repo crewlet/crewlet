@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -164,25 +165,27 @@ func TestAnAuditRecordOutlivesItsRequest(t *testing.T) {
 // the context without the budget's deadline, or on the caller's own.
 func TestAnAuditRecordIsPublishedWithinTheAuditBudget(t *testing.T) {
 	t.Parallel()
-	pub := &deadlineLog{}
-	ctx, cancel := context.WithCancel(iam.WithPrincipal(t.Context(), founder))
-	cancel()
-	before := time.Now()
-	operator.Audit(ctx, pub, operator.Acted(ctx, types.TransportAct,
-		worklet.CreateWorkItemTool, newKey(), types.AuditApplied, "", ""))
-	after := time.Now()
-	if !pub.set {
-		t.Fatal("the record was published on a context with no deadline, so a broker " +
-			"that never answers holds the call for ever")
-	}
-	if pub.err != nil {
-		t.Errorf("the publish saw %v: it inherited its caller's cancellation", pub.err)
-	}
-	if pub.deadline.Before(before.Add(operator.AuditPublishBudget)) ||
-		pub.deadline.After(after.Add(operator.AuditPublishBudget)) {
-		t.Errorf("the publish's deadline is %s after it began, want the audit budget, %s",
-			pub.deadline.Sub(before), operator.AuditPublishBudget)
-	}
+	// IN A BUBBLE, whose clock stands still until every goroutine in it
+	// blocks, so the deadline is the budget past the instant read before.
+	synctest.Test(t, func(t *testing.T) {
+		pub := &deadlineLog{}
+		ctx, cancel := context.WithCancel(iam.WithPrincipal(t.Context(), founder))
+		cancel()
+		began := time.Now()
+		operator.Audit(ctx, pub, operator.Acted(ctx, types.TransportAct,
+			worklet.CreateWorkItemTool, newKey(), types.AuditApplied, "", ""))
+		if !pub.set {
+			t.Fatal("the record was published on a context with no deadline, so a broker " +
+				"that never answers holds the call for ever")
+		}
+		if pub.err != nil {
+			t.Errorf("the publish saw %v: it inherited its caller's cancellation", pub.err)
+		}
+		if want := began.Add(operator.AuditPublishBudget); !pub.deadline.Equal(want) {
+			t.Errorf("the publish's deadline is %s, want the audit budget past its start, %s",
+				pub.deadline, want)
+		}
+	})
 }
 
 // deadlineLog records the deadline a publish was made under, and whether its
