@@ -24,8 +24,10 @@ func TestAKeptBoxForgetsItsSessions(t *testing.T) {
 		t.Fatalf("the keep ran %d commands, want the clear and the digests' removal", len(execs))
 	}
 	cleared := reusedBoxClear(t)
-	if execs[len(execs)-2].Command != cleared {
-		t.Errorf("the keep's first command is %q, want the reused box's clear %q", execs[len(execs)-2].Command, cleared)
+	if got := ClearOf(t, box); execs[len(execs)-2].Command != ". "+shellword.Quote(PathsFor(box).ClearScript()) ||
+		got != cleared {
+		t.Errorf("the keep's first command is %q, sourcing %q; want the reused box's clear %q",
+			execs[len(execs)-2].Command, got, cleared)
 	}
 	if gone, ok := ClearedPaths(execs[len(execs)-1].Command); !ok || len(gone) != 1 ||
 		gone[0] != shellword.Quote(PathsFor(box).SessionDigests()) {
@@ -43,9 +45,8 @@ func TestAKeptBoxForgetsItsSessions(t *testing.T) {
 func reusedBoxClear(t *testing.T) string {
 	t.Helper()
 	box := sandbox.NewFakeSandbox("box-1")
-	if err := NewClaudeCode().ClearArtifacts(t.Context(), box); err != nil {
+	if _, err := NewClaudeCode().ClearArtifacts(t.Context(), box); err != nil {
 		t.Fatalf("ClearArtifacts: %v", err)
 	}
-	execs := box.Execs()
-	return execs[len(execs)-1].Command
+	return ClearOf(t, box)
 }

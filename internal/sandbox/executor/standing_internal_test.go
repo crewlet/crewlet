@@ -79,7 +79,7 @@ var standingRoutes = map[string]standingProbe{
 	// a resume is started with --system-prompt-snapshot off on the release
 	// that takes it, and every run appends this launch's file.
 	ClaudeCodeName: {routeReload, func(t *testing.T, h Harness, req sandbox.RunRequest, session Session) {
-		cmd := h.Command(req, session, PathsFor(sandbox.NewFakeSandbox("box-1")), "")
+		cmd := h.Script(req, session, PathsFor(sandbox.NewFakeSandbox("box-1")), "")
 		for _, want := range []string{`--resume`, `--system-prompt-snapshot off`, `--append-system-prompt-file`} {
 			if !strings.Contains(cmd, want) {
 				t.Errorf("a continued run's script lacks %s", want)
@@ -137,7 +137,7 @@ var standingRoutes = map[string]standingProbe{
 		if got := standingFile(t, box, p.AgyStage()+"/AGENTS.md"); !strings.Contains(got, req.System) {
 			t.Errorf("a continued run's AGENTS.md is %q, not this launch's text", got)
 		}
-		if cmd := h.Command(req, session, p, ""); !strings.Contains(cmd, "--resume") {
+		if cmd := h.Script(req, session, p, ""); !strings.Contains(cmd, "--resume") {
 			t.Error("a continued run's script resumes nothing")
 		}
 	}},

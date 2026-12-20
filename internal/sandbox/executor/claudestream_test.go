@@ -1,6 +1,8 @@
 package executor_test
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -311,8 +313,7 @@ func TestTheWrapperCopiesTheResultLineAfterTheHarnessExits(t *testing.T) {
 	b := box(t, runner)
 	p := paths(b)
 	start(t, runner, b)
-	// The script reaches the box single-quoted inside `sh -lc`, so its own
-	// quotes arrive escaped; the order is what is asserted.
+	// The wrapper the job's shell sources; the order is what is asserted.
 	script := lastBackground(t, b)
 	// THE WRAPPER'S OWN status read, the last: the run's script reads its own
 	// first, to pack the harness's session before it exits with that status.
@@ -348,6 +349,47 @@ func TestTheWrapperCopiesTheResultLineAfterTheHarnessExits(t *testing.T) {
 	start(t, oc, ob)
 	if script := lastBackground(t, ob); strings.Contains(script, "tail -n 1 ") {
 		t.Errorf("a harness whose result is its stream had a result copied:\n%s", script)
+	}
+}
+
+// A LAUNCH PAST THE ONE ARGUMENT LINUX TAKES IS COLLECTED: under a home of
+// 1,000 bytes Claude Code's script is past MAX_ARG_STRLEN (128 KiB), and the
+// run, under every shell a box may run as sh, still collects its stand-in's
+// stream, the wrapper sourced and the harness's script run as files
+// ([executor.Paths.Launch], [executor.Paths.HarnessScript]).
+//
+// Mutation: hand the wrapper the harness's script as `sh -c`'s argument
+// again, and every shell goes red.
+func TestALaunchPastTheArgumentLimitIsCollected(t *testing.T) {
+	t.Parallel()
+	for _, sh := range boxShells(t) {
+		t.Run(sh.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			for len(dir) < 1000 {
+				dir = filepath.Join(dir, strings.Repeat("d", 200))
+			}
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			runner, box := realBoxIn(t, dir)
+			runsUnder(t, box, sh, "")
+			p := executor.PathsFor(box)
+			stream := strings.Join(claudeRunStream, "\n") + "\n"
+			if err := box.WriteFile(t.Context(), p.WorkDir()+"/stream.fixture", []byte(stream)); err != nil {
+				t.Fatalf("write the fixture: %v", err)
+			}
+			writeBoxStandIn(t, box, p.BinDir()+"/claude", "#!/bin/sh\ncat '"+p.WorkDir()+"/stream.fixture'\n")
+			_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "fix the flake"})
+			script, err := box.ReadFile(t.Context(), p.HarnessScript())
+			if err != nil || len(script) <= 128<<10 {
+				t.Fatalf("the premise: the harness's script is %d bytes (%v), want past 128 KiB", len(script), err)
+			}
+			if !res.Success || res.Text != "Fixed the race and opened https://github.com/acme/api/pull/9" {
+				t.Errorf("the run collected %q (success %v, %s); want the stand-in's result:\n%s", res.Text,
+					res.Success, res.Error, boxFile(t, box, p.Err()))
+			}
+		})
 	}
 }
 
