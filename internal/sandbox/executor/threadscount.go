@@ -161,8 +161,7 @@ func (b besideThreads) Read(ctx context.Context, box sandbox.Sandbox, stream san
 }
 
 // mainRequester is a decoder that tells its main agent's requests from its
-// sub-agents' ([childrenBesideStream]), or its main loop's from its summaries'
-// ([agyFiredCount]).
+// sub-agents' ([childrenBesideStream]).
 type mainRequester interface{ mainRequests() int }
 
 // mainRequests is the main agent's own requests dec shows, 0 where it does not
@@ -267,6 +266,13 @@ func kimiRequest(line []byte) bool {
 	return bytes.HasPrefix(line, []byte(`{"type":"usage.record"`)) && json.Unmarshal(line, &u) == nil && u.Scope == "session"
 }
 
+// kimiStepBegun reports whether a wire.jsonl line begins one of its agent's
+// steps, the [kimiRequest] that is a step: never a compaction's usage, which
+// is spend.
+func kimiStepBegun(line []byte) bool {
+	return bytes.HasPrefix(line, []byte(kimiLoopPrefix)) && bytes.Contains(line, []byte(kimiStepNeedle))
+}
+
 // kimiMain is the main agent's id, the directory its record is in.
 const kimiMain = "main"
 
@@ -309,7 +315,7 @@ func kimiAgentPlace(_ Paths, root, p string) bool {
 type kimiWireCount struct{ stepped int }
 
 func (k *kimiWireCount) Line(line []byte) {
-	if bytes.HasPrefix(line, []byte(kimiLoopPrefix)) && kimiRequest(line) {
+	if kimiStepBegun(line) {
 		k.stepped++
 	}
 }
@@ -317,7 +323,7 @@ func (k *kimiWireCount) Line(line []byte) {
 // Skipped judges a line too long to decode by its opening, where the wire
 // names its type and an event's.
 func (k *kimiWireCount) Skipped(line LongLine) {
-	if bytes.HasPrefix(line.Head, []byte(kimiLoopPrefix)) && bytes.Contains(line.Head, []byte(kimiStepNeedle)) {
+	if kimiStepBegun(line.Head) {
 		k.stepped++
 	}
 }

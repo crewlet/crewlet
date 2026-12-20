@@ -166,9 +166,11 @@ func (d *agyEvents) Entries(end bool) []string {
 }
 
 // Skipped implements [Decoder]. A response or a checkpoint past the bound is
-// still a request: its head names its type and its tail its usage (both
-// measured within the windows on 1.5.30), so it is counted and charged, its
-// words lost; one whose tail shows no usage is counted, its tokens unread.
+// still a call: its head names its type and its tail its usage (both measured
+// within the windows on 1.5.30), so it is charged and its call counted, its
+// words lost, a response as a step and a checkpoint never one
+// ([agyEvents.Requests]); one whose tail shows no usage is counted, its tokens
+// unread.
 func (d *agyEvents) Skipped(line LongLine) {
 	response := inEither(line, `"step_type":"`+agyResponse+`"`)
 	if response || inEither(line, `"step_type":"`+agyCheckpoint+`"`) {
@@ -435,13 +437,9 @@ func (d *agyEvents) Ended() bool { return d.results > 0 }
 // ([agyDenied]).
 func (d *agyEvents) Requests() int { return d.requests - d.checkpoints }
 
-// mainRequests implements [mainRequester]: every step the stream counts is the
-// main loop's, each firing a PreInvocation ([agyFiredCount]).
-func (d *agyEvents) mainRequests() int { return d.Requests() }
-
 // InFlight implements [Decoder]: none, as the cap's hook stops the run before
 // a main-loop request past it is sent (internal/notehelper's agy-hook), and a
-// checkpoint's requests show only once it is done.
+// checkpoint is no step.
 func (d *agyEvents) InFlight() int { return 0 }
 
 // Result implements [Decoder]: the answer, and how the run ended.

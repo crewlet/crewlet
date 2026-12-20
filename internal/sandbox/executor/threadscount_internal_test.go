@@ -272,7 +272,7 @@ func TestAContinuedKimiRunCountsNoEarlierRunsRequests(t *testing.T) {
 		held := half(records)
 		for path, body := range records {
 			for _, line := range bytes.Split(body, []byte("\n"))[:held[path]] {
-				if bytes.HasPrefix(line, []byte(kimiLoopPrefix)) && kimiRequest(line) {
+				if kimiStepBegun(line) {
 					before++
 				}
 			}

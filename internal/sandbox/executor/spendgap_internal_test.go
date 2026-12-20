@@ -462,8 +462,9 @@ func TestASkippedUsageLineMarksItsRun(t *testing.T) {
 // usage is charged, never counted as a step; a run interrupted while it worked
 // is cut; and a whole run marks nothing.
 //
-// Mutation: drop a case of agyEvents.spendGap, or stop charging a skipped
-// checkpoint, and a row here goes red.
+// Mutation: drop a case of agyEvents.spendGap, stop charging a skipped
+// checkpoint, or count a skipped checkpoint as a step, and a row here goes
+// red.
 func TestEveryAntigravitySpendGapIsMarked(t *testing.T) {
 	t.Parallel()
 	response := `{"event":"step_update","step_update":{"step_index":1,"state":"DONE",` +
