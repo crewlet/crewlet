@@ -849,10 +849,10 @@ func agyHelper(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest,
 // an agents directory of the home defines its agent ([agyAgentName]), whose
 // name it sets in an. agyguardrepos holds each checkout's agents directories
 // to the same; one that fails is named on stderr and in
-// [Paths.AgyCheckoutRefused], so the launch adds it as no root, and the run
-// goes on (ADR-0215). A checkout's hook or server under one of the run's
-// names is the launch's to find, reading hook names and mcpServers keys only,
-// where a grep would match the name anywhere ([checkoutRepoConfig]).
+// [Paths.AgyCheckoutRefused] (a file by its directory where its name would
+// forge a line), so the launch adds it as no root, and the run goes on
+// (ADR-0215). A checkout's hook or server under a run's name is the launch's
+// to find, by hook names and mcpServers keys, never a grep ([checkoutRepoConfig]).
 func agyGuard(paths Paths) string {
 	q := shellword.Quote
 	home := q(paths.Home)
@@ -868,7 +868,7 @@ an=; while read -r kind name; do [ "$kind" != agent ] || an=$name; done < %[2]s
 [ -n "$an" ] || { echo 'crewlet: the run has no agent name to start as' >&2; return 1; }
 for f in %[3]s; do [ -f "$f" ] || continue; if [ "${f##*/}" = "$an.md" ] || grep -qE %[6]s "$f"; then printf 'crewlet: %%s defines an agent named %%s, the name of this run'"'"'s own agent; remove it there\n' "$f" "$an" >&2; return 1; fi; done; }
 agyrefuse() { printf 'crewlet: %%s, so the checkout %%s loads none of its config at this start\n' "$2" "${1##*/}" >&2; printf '%%s\t%%s\n' "${1##*/}" "$2" >> %[5]s; }
-agyguardrepo() { c=$1; for f in %[4]s; do [ -f "$f" ] || continue; r=${f#"$c"/}; if [ "${f##*/}" = "$an.md" ] || grep -qE %[6]s "$f"; then agyrefuse "$c" "its $r defines an agent named $an, the name of this run's own agent"; return 0; fi; done; }
+agyguardrepo() { c=$1; for f in %[4]s; do [ -f "$f" ] || continue; r=${f#"$c"/}; case $r in *[[:cntrl:]]*) r="file in ${r%%/*} whose name holds a control character";; esac; if [ "${f##*/}" = "$an.md" ] || grep -qE %[6]s "$f"; then agyrefuse "$c" "its $r defines an agent named $an, the name of this run's own agent"; return 0; fi; done; }
 agyguardrepos() { : > %[5]s || return 1; for c in %[7]s/*; do case ${c##*/} in .*|*[[:cntrl:]]*) continue;; esac; [ -d "$c" ] && [ -e "$c/.git" ] || continue; agyguardrepo "$c"; done; }
 `, strings.Join(agyNamingFiles(paths), " "), q(paths.AgyNames()), strings.Join(agents, " "),
 		strings.Join(repoAgents, " "), q(paths.AgyCheckoutRefused()), named, home)

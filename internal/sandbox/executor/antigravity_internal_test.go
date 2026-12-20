@@ -521,6 +521,32 @@ func TestTheAntigravityGuardRefusesADefinitionOfTheRunsAgent(t *testing.T) {
 	}
 }
 
+// A CHECKOUT'S AGENTS FILE NAMED TO FORGE A LINE FORGES NONE: where the
+// file defining the run's agent has a newline or a tab in its name, the guard
+// names it by its directory, on stderr and in the refused checkouts' file, so
+// the repository's writer adds no refusal of another checkout and no line of
+// Crewlet's own.
+//
+// Mutation, red: name the file by its path whatever it holds.
+func TestACheckoutsAgentsFileNamedToForgeALineForgesNone(t *testing.T) {
+	t.Parallel()
+	prereqtest.OnPath(t, "grep", "the case runs the guard", "install grep")
+	const agent = "crewlet-ef56ab"
+	paths := agyGuardHome(t, "", map[string]string{
+		"repo/.agents/agents/x\nother\tits config names one of the run's own names\ncrewlet: forged.md": "---\nname: " +
+			agent + "\n---\nbody\n",
+	})
+	stopped, out, listed := runAgyGuard(t, paths, "")
+	want := "repo\tits file in .agents/agents whose name holds a control character defines an agent named " + agent +
+		", the name of this run's own agent\n"
+	if stopped || listed != want {
+		t.Fatalf("refused the run %v; the refused checkouts are %q, want %q (%s)", stopped, listed, want, out)
+	}
+	if lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n"); len(lines) != 1 {
+		t.Errorf("the guard said %d lines, want its one refusal: %q", len(lines), out)
+	}
+}
+
 // EVERY START IS AN AGENT OF ITS OWN, a resumed one's included: each start's
 // stage, and a continued run's fresh stage beside it, holds the agent the
 // names file names, its file named for it, and two starts never share one.
