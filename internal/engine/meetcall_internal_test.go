@@ -15,7 +15,8 @@ import (
 )
 
 // meetCompanyDoc is three agent seats on one node: lead calls, swe and qa are
-// called, swe at a cap of one run.
+// called, swe at a cap of two runs, so a seat decided again has room and only
+// the record keeps a copy of its start from running.
 const meetCompanyDoc = `
 name: Nimbus
 roles:
@@ -23,7 +24,7 @@ roles:
     handle: lead
   - name: SWE
     handle: swe
-    sandbox: {max_concurrent_runs: 1}
+    sandbox: {max_concurrent_runs: 2}
   - name: QA
     handle: qa
 `
@@ -177,8 +178,9 @@ func TestTheRoomDecisionSeesTheCall(t *testing.T) {
 // A STARTED SEAT JOINS ONCE, AND A COPY OF ITS START STARTS NOTHING: the call
 // writes the meet with its first message numbered one and starts swe on its
 // control topic; swe's holder records it joined in a started turn, and the
-// same start taken again finds it no longer called and leaves the record as
-// it was.
+// start taken again, holding a claim it could bind (as a copy whose first claim
+// is spent would claim afresh), finds swe no longer called, gives the claim
+// back and leaves the record as it was.
 //
 // Mutation: take a start whatever the seat's state on the record, and this
 // goes red.
@@ -203,10 +205,18 @@ func TestAStartedSeatJoinsOnceAndACopyOfItsStartStartsNothing(t *testing.T) {
 	}
 
 	msg := m.Message(1, "lead", "lead-turn", []string{"swe"}, "Can we ship on Friday?", true, false)
-	start := m.Start(got.Seats[0].Claim, "swe", msg)
+	fresh, err := r.rt.coordinator.ClaimMeet("swe", m.Conversation, m.ID)
+	if err != nil {
+		t.Fatalf("swe has no slot for the copy's claim: %v", err)
+	}
+	start := m.Start(fresh, "swe", msg)
 	ev := events.New(start, tracing.TraceOf(t.Context()))
 	if res := r.e.takeMeetStart(t.Context(), r.rt, "swe", ev, start); res.Outcome != queue.Ack().Outcome {
 		t.Errorf("a copy of the start was answered %+v, want acked", res)
+	}
+	if release, err := r.rt.coordinator.BindMeetClaim(fresh, "probe"); err == nil {
+		release()
+		t.Error("a copy of the start kept the claim it carried")
 	}
 	again := r.participant(t, m.ID, "swe")
 	if again.State != joined.State || again.How != joined.How || again.TurnID != joined.TurnID ||
