@@ -537,6 +537,12 @@ func uncountedCap(turnCap int, reason sandbox.WithheldReason) string {
 	case sandbox.WithheldUnreached:
 		what = "was not read before its script ended"
 	}
+	return uncountedCapWhat(turnCap, what)
+}
+
+// uncountedCapWhat is [uncountedCap]'s sentence for a record that said what
+// it did: read whole, it cannot tell the steps ([grokUnmarkedWhat]).
+func uncountedCapWhat(turnCap int, what string) string {
 	return fmt.Sprintf("this run had a turn cap of %d agent steps, and its record of them %s, so its "+
 		"steps were not counted", turnCap, what)
 }

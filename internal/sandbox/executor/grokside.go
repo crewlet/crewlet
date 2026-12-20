@@ -43,8 +43,10 @@ const grokStepPrefix = "@anysphere/agent: Running step "
 
 // errGrokUnmarked is daemon logs that gained answered requests and no agent's
 // step ([grokStepPrefix]): a release that no longer logs the line, so the
-// run's turn count is unknown, never 0 and never its requests. Its cap is then
-// held by Grok's own --max-turns alone ([Runner.Collect] marks it).
+// run's turn count is unknown, never 0 and never its requests, and a capped
+// run fails, its cap not held ([grokUnmarkedWhat]): --max-turns holds each
+// turn's main agent alone. A run that ends after its title's answer and
+// before its first step reads so too.
 var errGrokUnmarked = fmt.Errorf("executor: the run's Grok Build daemon logs show requests answered and no agent's step: %w",
 	errStoreAnswer)
 
@@ -167,10 +169,14 @@ func grokDaemonUsage(paths Paths) string {
 		`; else crunread; fi; fi` + "\n" + recordsRead()
 }
 
+// grokUnmarkedWhat is what a capped run's failure says of its record where
+// its steps were unknown ([errGrokUnmarked], [uncountedCapWhat]).
+const grokUnmarkedWhat = "showed answered requests and no agent's step"
+
 // grokUnmarkedNote is what the transcript of a capped run says where its
 // steps were unknown ([errGrokUnmarked]).
 const grokUnmarkedNote = "Grok Build's daemon logs show requests answered and no agent's step, as Grok " +
-	"Build 2.0.15 logs one, so this run's turn count is unknown: only Grok's own --max-turns held its turn cap"
+	"Build 2.0.15 logs one, so this run's turn count is unknown and its turn cap was not held"
 
 // storeRequests implements [storeCounted]: the agents' steps the turn cap
 // counts in what the daemon logs gained since the launch ([grokCapLines]); ok

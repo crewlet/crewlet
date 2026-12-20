@@ -1444,11 +1444,14 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		reason := unreadStore(err)
 		switch {
 		case errors.Is(err, errGrokUnmarked):
-			// THE STEPS ARE UNKNOWN, never 0 and never the requests: marked, and
-			// judged by the harness's own stop alone.
-			pieces.withheld = append(pieces.withheld, sandbox.Withholding{Piece: sandbox.WithheldRequestRecord,
-				Reason: reason})
+			// THE STEPS ARE UNKNOWN, never 0 and never the requests, so a cap is not
+			// held, as for a record unread; a run that ended between its title's
+			// answer and its first step reads so too. A run stopped or cut off
+			// already failed on its ending, which this adds nothing to.
 			stepsUnknown = true
+			if handle.TurnCap > 0 && unheld == "" {
+				unheld = uncountedCapWhat(handle.TurnCap, grokUnmarkedWhat)
+			}
 		case err == nil && began:
 			requests, undecided = n, 0
 		case err == nil:
@@ -1775,8 +1778,8 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	// stop itself is kept either way ([sandbox.Result.StoppedAtCap]).
 	count := sandbox.RequestCount{Requests: requests, InFlight: inFlight, Undecided: undecided}
 	result.RoundCapped = result.StoppedAtCap
-	// A COUNT THAT COULD NOT TELL THE STEPS judges nothing: the harness's own
-	// stop held the cap, and the transcript says the count is unknown.
+	// A COUNT THAT COULD NOT TELL THE STEPS judges nothing: the run's cap was
+	// not held (unheld, above), and the transcript says the count is unknown.
 	judged := handle.TurnCap
 	if stepsUnknown && judged > 0 {
 		judged = 0
