@@ -306,7 +306,7 @@ func deskWhy(err, sentinel error) string {
 // repository's name and key, and the branch, are words its owner and pushers
 // chose.
 type trustRecord struct {
-	Trust   string                 `json:"trust"`
+	Result  string                 `json:"result"`
 	Repo    string                 `json:"repo" untrusted:"name"`
 	RepoKey string                 `json:"repo_key" untrusted:"name"`
 	Harness string                 `json:"harness"`
@@ -318,24 +318,24 @@ type trustRecord struct {
 	Note    string                 `json:"note"`
 }
 
-// What a trust's answer says became of the trust.
+// What a trust's answer says became of the trust, in its `result`.
 const (
 	trustTrusted    = "trusted"
-	trustHeld       = "already_trusted"
-	trustRevoked    = "revoked"
-	trustNotRevoked = "not_trusted"
+	trustHeld       = "already trusted"
+	trustRevoked    = "withdrawn"
+	trustNotRevoked = "nothing to withdraw"
 )
 
 // trustAnswer is a trust as the store holds it, labelled as a repository's
 // words ([provenance.Repository]).
 func trustAnswer(ctx context.Context, turn *turnctx.Turn, got RepoConfigTrusted) (tools.Result, error) {
 	rec := got.Trust
-	out := trustRecord{Trust: trustTrusted, Repo: rec.Repo, RepoKey: rec.RepoKey, Harness: string(rec.Harness),
+	out := trustRecord{Result: trustTrusted, Repo: rec.Repo, RepoKey: rec.RepoKey, Harness: string(rec.Harness),
 		Digest: rec.Digest, Commit: rec.Commit, Branch: rec.Branch, Roots: rec.Roots, Dropped: got.Dropped,
 		Note: "Your runs load this config from the next time your harness starts, while its files match " +
 			"the digest."}
 	if got.Held {
-		out.Trust = trustHeld
+		out.Result = trustHeld
 	}
 	if len(got.Dropped) > 0 {
 		out.Note += fmt.Sprintf(" You hold at most %d trusts of one repository's config, so the oldest were "+
@@ -348,12 +348,12 @@ func trustAnswer(ctx context.Context, turn *turnctx.Turn, got RepoConfigTrusted)
 func revokeAnswer(ctx context.Context, turn *turnctx.Turn, call trustCall,
 	got RepoConfigRevoked) (tools.Result, error) {
 
-	out := trustRecord{Trust: trustRevoked, Repo: got.Repo, RepoKey: got.RepoKey,
+	out := trustRecord{Result: trustRevoked, Repo: got.Repo, RepoKey: got.RepoKey,
 		Harness: string(call.trust.Harness), Digest: call.trust.Digest,
 		Note: "Your runs stop loading this config from the next time your harness starts; a harness " +
 			"already running keeps what it loaded."}
 	if !got.Removed {
-		out.Trust = trustNotRevoked
+		out.Result = trustNotRevoked
 		out.Note = "You held no trust of this repository's config at that digest, so nothing was withdrawn."
 	}
 	return repositoryAnswer(ctx, turn, out)

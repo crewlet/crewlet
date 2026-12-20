@@ -578,8 +578,8 @@ fallover launch runs another member, which loads its own trusts. A seat
 holds at most
 16 trusts of one repository and harness; one more drops the oldest, named in
 `dropped`. With `revoke: true` it withdraws one, named by `repo`, `harness`
-and `digest`. The answer's `trust` is `trusted`, `already_trusted`, `revoked`
-or `not_trusted`, the repository's names under its label. Each call that
+and `digest`. The answer's `result` is `trusted`, `already trusted`,
+`withdrawn` or `nothing to withdraw`, the repository's names under its label. Each call that
 reaches the engine is audited as `repo_config_trust_acted`.
 
 **Every revision is a commit id or a ref.** A whole or abbreviated commit id

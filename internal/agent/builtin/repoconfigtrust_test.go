@@ -111,16 +111,16 @@ func trustCall(t *testing.T, desk builtin.RepoConfigTrusts, args map[string]any)
 	return got
 }
 
-// trustOf is what a trust's answer says became of the trust.
-func trustOf(t *testing.T, got tools.Result) string {
+// resultOf is what a trust's answer says became of the trust.
+func resultOf(t *testing.T, got tools.Result) string {
 	t.Helper()
 	var answer struct {
-		Trust string `json:"trust"`
+		Result string `json:"result"`
 	}
 	if err := json.Unmarshal([]byte(got.Output), &answer); err != nil {
 		t.Fatalf("the answer is not a JSON object: %v\n%s", err, got.Output)
 	}
-	return answer.Trust
+	return answer.Result
 }
 
 // A TRUST CARRIES THE ROOTS THE BOX COUNTED, HELD TO WHAT A RECORD HOLDS: the
@@ -148,7 +148,7 @@ func TestATrustCarriesOnlyRootsARecordCanHold(t *testing.T) {
 		req.Reason == "" {
 		t.Fatalf("the store was asked %+v, want web's roots %+v", req, want)
 	}
-	if trustOf(t, got) != "trusted" || !strings.Contains(got.Output, "next time your harness starts") {
+	if resultOf(t, got) != "trusted" || !strings.Contains(got.Output, "next time your harness starts") {
 		t.Errorf("the answer does not say the config is trusted from the next start:\n%s", got.Output)
 	}
 
@@ -260,7 +260,7 @@ func TestARemoteRepositoryIsTrustedUnderTheKeyTheBoxNamesItBy(t *testing.T) {
 			t.Errorf("trust %d was keyed %q, want %q", i, req.Repo.Remote, want)
 		}
 	}
-	if trustOf(t, second) != "already_trusted" {
+	if resultOf(t, second) != "already trusted" {
 		t.Errorf("the second spelling of one repository was not the trust it already held:\n%s", second.Output)
 	}
 }
@@ -284,7 +284,7 @@ func TestARevokeWithdrawsTheDigestItNamesAlone(t *testing.T) {
 	}
 	revoke := map[string]any{"repo": "web", "harness": onMain["harness"], "digest": onMain["digest"], "revoke": true}
 	got := trustCall(t, desk, revoke)
-	if got.Failed || trustOf(t, got) != "revoked" ||
+	if got.Failed || resultOf(t, got) != "withdrawn" ||
 		!strings.Contains(got.Output, "keeps what it loaded") {
 		t.Fatalf("the withdrawal answered %q", got.Output)
 	}
@@ -293,7 +293,7 @@ func TestARevokeWithdrawsTheDigestItNamesAlone(t *testing.T) {
 		t.Fatalf("the store holds %v after withdrawing one digest, want the other alone", desk.held)
 	}
 	again := trustCall(t, desk, revoke)
-	if again.Failed || trustOf(t, again) != "not_trusted" {
+	if again.Failed || resultOf(t, again) != "nothing to withdraw" {
 		t.Fatalf("withdrawing a digest no longer trusted answered %q", again.Output)
 	}
 }

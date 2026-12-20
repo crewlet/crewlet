@@ -17,7 +17,7 @@ import (
 // Mutation: drop the tag on `repo`, `repo_key` or `branch` and this names it.
 func TestATrustsAnswerDeclaresTheRepositorysNames(t *testing.T) {
 	t.Parallel()
-	declared, err := declaredIn(trustRecord{Trust: trustTrusted, Repo: "web", RepoKey: "gitlet:web",
+	declared, err := declaredIn(trustRecord{Result: trustTrusted, Repo: "web", RepoKey: "gitlet:web",
 		Harness: "antigravity-cli", Digest: "d", Commit: "c", Branch: "main", Note: "n"})
 	if err != nil {
 		t.Fatal(err)
