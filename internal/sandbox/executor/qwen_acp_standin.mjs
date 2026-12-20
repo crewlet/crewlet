@@ -49,7 +49,21 @@
 //                     for one only a cancel ends); stopAt, the ask at which
 //                     the helper is told to stop; updates, the session/update
 //                     objects the brief's turn sends first (a cron call's, a
-//                     cron fire's)
+//                     cron fire's); and, for a held run, at an ask, busy
+//                     "start" or "end", a cron turn of the session's own that
+//                     begins (its fire's prompt busyText) or ends, and
+//                     startTurn, a notification turn asked for there; fold,
+//                     the prompt of a cron fire whose turn begins as the next
+//                     prompt after the brief comes in, once the minute the
+//                     brief's turn ended in is over
+//
+// A held run's helper asks for the active-work heartbeat at initialize: the
+// stand-in then beats each change of what holds the session (a cron turn's
+// `session` hold, a notification's from a task's cancel until its turn
+// ends). A prompt after the brief's is a turn of its own, answered with one
+// reply; a task's cancel is answered as 0.28.4 answers one, and a turn
+// telling of it follows; a notification turn refused is asked again once the
+// prompt that came after it is answered.
 //
 // session/load answers the load of a session the helper continues as ACP's
 // loadSession does: the session's history replayed first as session/update
@@ -112,6 +126,14 @@ let nextID = 1000
 const waiting = new Map()
 const background = JSON.parse(env.QWEN_FAKE_BACKGROUND ?? "null")
 let taskAsks = 0
+// beating is set once the helper asked for the heartbeat, seq its last beat's;
+// prompts counts the session's prompts, deferred the notification turns
+// refused, briefEnded when the brief's turn ended.
+let beating = false
+let seq = 0
+let prompts = 0
+const deferred = []
+let briefEnded = 0
 let cancelled = null
 const cancelArrived = new Promise((resolve) => (cancelled = resolve))
 
@@ -205,6 +227,7 @@ async function replay(promptID) {
       }
       if (owedReply) reply()
       owedReply = false
+      briefEnded = Date.now()
       answer(promptID, m, from)
       return
     }
@@ -221,6 +244,44 @@ const notice = (task, text = "Background agent completed.", source = "background
 const usage = () =>
   update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "" }, _meta: { usage: { inputTokens: 1, outputTokens: 1 } } })
 
+// beat sends the heartbeat, holding holds, where the helper asked for it.
+function beat(holds) {
+  if (beating) log({ beat: holds })
+  if (beating) send({ jsonrpc: "2.0", method: "qwen/notify/channel/active-work", params: { v: 1, seq: ++seq, sessions: [{ sessionId: session, holds }] } })
+}
+
+// notify opens a notification turn telling of about, and runs it whole once
+// accepted; one refused is asked again once the next prompt is answered.
+async function notify(turnId, about, text) {
+  const told = await ask("_qwencode/start_turn", { sessionId: session, source: "background_notification", turnId, ...about })
+  log({ turn: about.toolUseId ?? about.taskId, ms: told.ms, answer: told.m.result ?? told.m.error })
+  if (told.m.result?.accepted === false) {
+    deferred.push(() => notify(turnId + "-again", about, text))
+    return
+  }
+  beat([{ category: "notification", id: turnId }])
+  notice(about, text)
+  usage()
+  send({ jsonrpc: "2.0", method: "_qwencode/end_turn", params: { sessionId: session, reason: "end_turn", turnId } })
+  beat([])
+}
+
+// held answers a held run's prompt after the brief: its turn, with the fold
+// first where one is due, then the notification turns refused before it.
+async function held(id, text) {
+  log({ prompt: text })
+  if (background?.fold) {
+    const next = Math.floor(briefEnded / 60_000) * 60_000 + 60_000
+    while (Date.now() < next + 100) await new Promise((resolve) => setTimeout(resolve, 50))
+    update({ sessionUpdate: "user_message_chunk", content: { type: "text", text: background.fold }, _meta: { source: "cron" } })
+  }
+  update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "NOTE-HEARD" } })
+  usage()
+  send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } })
+  beat([])
+  for (const again of deferred.splice(0)) await again()
+}
+
 // tasks answers an ask of the session's tasks and opens the turns due after it,
 // each told of as 0.28.4 tells one.
 async function tasks(id) {
@@ -228,6 +289,13 @@ async function tasks(id) {
   if (taskAsks + 1 === background.stopAt) process.kill(process.ppid, "SIGTERM")
   const due = taskAsks < background.asks.length
   const now = background.asks[Math.min(taskAsks++, background.asks.length - 1)]
+  if (due && now.busy === "start") {
+    beat([{ category: "session", id: "session:active-turn" }])
+    update({ sessionUpdate: "user_message_chunk", content: { type: "text", text: now.busyText ?? "CRONMARK busy" }, _meta: { source: "cron" } })
+  }
+  if (due && now.busy === "end") beat([])
+  if (due && now.startTurn) notify(`${session}########busy${taskAsks}`, { kind: "shell", taskId: "bg_busy0000", status: "completed" },
+    "Shell command completed.")
   send({ jsonrpc: "2.0", id, result: { v: 1, sessionId: session, tasks: now.tasks } })
   for (const [i, t] of (due ? now.turns ?? [] : []).entries()) {
     const turnId = `${session}########notification${taskAsks}-${i}`
@@ -268,6 +336,10 @@ process.stdin.on("data", (chunk) => {
     switch (m.method) {
       case "initialize":
         answer(m.id, answersTo(start, "initialize")[0], "")
+        if (m.params?._meta?.["qwen.daemon.activeWorkHeartbeat"]) {
+          log({ heartbeat: m.params._meta["qwen.daemon.activeWorkHeartbeat"] })
+          beating = true
+        }
         break
       case "session/new":
         session = m.params?._meta?.["qwen-code/sessionId"] ?? ""
@@ -292,8 +364,18 @@ process.stdin.on("data", (chunk) => {
         tasks(m.id)
         break
       case "session/prompt":
-        replay(m.id)
+        if (prompts++ === 0) replay(m.id)
+        else held(m.id, m.params?.prompt?.[0]?.text ?? "")
         break
+      case "qwen/control/session/task/cancel": {
+        log({ cancel: m.params })
+        send({ jsonrpc: "2.0", id: m.id, result: { cancelled: true, status: "cancelled" } })
+        const agent = m.params?.taskKind === "agent"
+        const call = agent ? String(m.params.taskId).replace(/^general-purpose-/, "") : undefined
+        notify(`${session}########cancel-${m.params?.taskId}`, { kind: m.params?.taskKind, toolUseId: call,
+          taskId: m.params?.taskId, status: "cancelled" }, agent ? "Background agent was cancelled." : "Shell command was cancelled.")
+        break
+      }
       case "session/cancel":
         cancelled()
         break

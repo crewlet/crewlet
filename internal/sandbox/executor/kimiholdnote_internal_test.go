@@ -11,7 +11,7 @@ import (
 // note said heard.
 func kimiHeardSaid(t *testing.T, log string, said float64) bool {
 	t.Helper()
-	_, lines := kimiHeard(t, log)
+	_, lines := holdHeard(t, log)
 	return slices.ContainsFunc(lines, func(line map[string]any) bool {
 		r, ok := line["report"].(map[string]any)
 		return ok && r["said"] == said && r["working"] == nil
@@ -29,7 +29,7 @@ func kimiHeardSaid(t *testing.T, log string, said float64) bool {
 func TestAKimiHoldNoteIsReadByItsTurnWhateverItsPostAnswered(t *testing.T) {
 	t.Parallel()
 	shell, _ := kimiShell(t)
-	helper, log := kimiHoldHelper(t, `{"do":"say","say":"HOLDNOTE 1: what becomes of it?","said":1}`,
+	helper, log := holdHelper(t, `{"do":"say","say":"HOLDNOTE 1: what becomes of it?","said":1}`,
 		`@1 {"do":"end","why":"chosen"}`)
 	probe := &kimiProbe{t: t, idle: make(chan struct{}, 64), grows: []map[string]string{kimiHeldRecords(shell.Process.Pid)},
 		hold:        map[string]any{"url": "https://engine.example.com/mcp/t/hold", "helper": helper, "tries": t.TempDir() + "/tries"},
@@ -46,7 +46,7 @@ func TestAKimiHoldNoteIsReadByItsTurnWhateverItsPostAnswered(t *testing.T) {
 		t.Fatalf("the driver exited %d, want 0:\n%s\n%s", code, stdout, probe.stderr.String())
 	}
 	if !kimiHeardSaid(t, log, 1) {
-		_, lines := kimiHeard(t, log)
+		_, lines := holdHeard(t, log)
 		t.Errorf("the helper heard %v, want a report saying note 1 heard", lines)
 	}
 }
@@ -62,7 +62,7 @@ func TestAKimiHoldNoteIsReadByItsTurnWhateverItsPostAnswered(t *testing.T) {
 func TestAKimiHoldNoteQueuedBehindAKimiTurnIsNotLost(t *testing.T) {
 	t.Parallel()
 	shell, _ := kimiShell(t)
-	helper, log := kimiHoldHelper(t, `{"do":"say","say":"HOLDNOTE 1: what becomes of it?","said":1}`,
+	helper, log := holdHelper(t, `{"do":"say","say":"HOLDNOTE 1: what becomes of it?","said":1}`,
 		`@1 {"do":"end","why":"chosen"}`)
 	// A twelfth of 3 s between looks, so the first second before the driver
 	// reads Kimi's turn counts at most four of the twelve; 24 listings outlast
@@ -103,7 +103,7 @@ func TestAKimiHoldNoteQueuedBehindAKimiTurnIsNotLost(t *testing.T) {
 func TestAHeldKimiRunStopsEverySubAgentItReported(t *testing.T) {
 	t.Parallel()
 	shell, _ := kimiShell(t)
-	helper, log := kimiHoldHelper(t, `{"do":"end","why":"chosen"}`)
+	helper, log := holdHelper(t, `{"do":"end","why":"chosen"}`)
 	records := kimiHeldRecords(shell.Process.Pid)
 	records["agent-0"] += `{"type":"task.started","agentId":"agent-0","info":{"taskId":"agent-q7k2m9xa","description":"bisect the flake","status":"running","detached":true,"kind":"agent","agentId":"agent-1"},"time":1}` + "\n" +
 		`{"type":"turn.ended","agentId":"agent-0","turnId":0,"reason":"completed","durationMs":5,"time":1}` + "\n"
@@ -123,7 +123,7 @@ func TestAHeldKimiRunStopsEverySubAgentItReported(t *testing.T) {
 	if code := kimiDriverEnds(t, cmd); code != 0 {
 		t.Fatalf("the driver exited %d, want 0:\n%s\n%s", code, stdout, probe.stderr.String())
 	}
-	_, lines := kimiHeard(t, log)
+	_, lines := holdHeard(t, log)
 	nested := map[string]any{"id": "agent-q7k2m9xa", "kind": "subagent", "name": "bisect the flake"}
 	if len(lines) == 0 || !slices.ContainsFunc(lines[0]["report"].(map[string]any)["work"].([]any), func(w any) bool {
 		return reflect.DeepEqual(w, nested)
@@ -146,7 +146,7 @@ func TestAHeldKimiRunStopsEverySubAgentItReported(t *testing.T) {
 func TestAKimiHoldNoteStillQueuedAtTheEndIsWithdrawn(t *testing.T) {
 	t.Parallel()
 	shell, _ := kimiShell(t)
-	helper, _ := kimiHoldHelper(t, `{"do":"say","say":"HOLDNOTE 1: what becomes of it?","said":1}`,
+	helper, _ := holdHelper(t, `{"do":"say","say":"HOLDNOTE 1: what becomes of it?","said":1}`,
 		`given {"do":"end","why":"chosen"}`)
 	probe := &kimiProbe{t: t, idle: make(chan struct{}, 64), grows: []map[string]string{kimiHeldRecords(shell.Process.Pid)},
 		hold:       map[string]any{"url": "https://engine.example.com/mcp/t/hold", "helper": helper, "tries": t.TempDir() + "/tries"},

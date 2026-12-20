@@ -22,15 +22,16 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
-// kimiHoldHelper writes a stand-in of the note helper's hold client (hold-stdio)
-// for the driver to start: it logs its arguments and route, then each line the
-// driver writes it, and answers the nth report of the agent at rest with work
-// with the nth of words. A word `@N <line>` waits for such a report saying N
-// heard; `given <line>` answers the next `given` instead. It returns the
-// helper's path and its log's.
-func kimiHoldHelper(t *testing.T, words ...string) (string, string) {
+// holdHelper writes a stand-in of the note helper's hold client (hold-stdio)
+// for a run's script to start: it logs its arguments and route, then each line
+// the script writes it, and answers the nth report of the agent at rest with
+// work with the nth of words. A word `@N <line>` waits for such a report saying
+// N heard; `given <line>` answers the next `given` instead, and `working
+// <line>` the next report of the agent at work. It returns the helper's path
+// and its log's.
+func holdHelper(t *testing.T, words ...string) (string, string) {
 	t.Helper()
-	node := prereqtest.OnPath(t, "node", "the Kimi driver's probe runs the driver under it",
+	node := prereqtest.OnPath(t, "node", "the stand-in hold client runs under it",
 		"install any current node, as ci.yml does (CONTRIBUTING.md, \"A skip is not a pass\")")
 	dir := t.TempDir()
 	helper, log := filepath.Join(dir, "notehelper"), filepath.Join(dir, "heard.jsonl")
@@ -52,7 +53,8 @@ process.stdin.on("data", (chunk) => {
     const word = words[n] ?? ""
     const at = /^@(\d+) /.exec(word)
     if ("given" in heard && word.startsWith("given ")) process.stdout.write(words[n++].slice(6) + "\n")
-    else if (heard.report && !heard.report.working && heard.report.work.length > 0 && word !== "" && !word.startsWith("given ") &&
+    else if (heard.report?.working && word.startsWith("working ")) process.stdout.write(words[n++].slice(8) + "\n")
+    else if (heard.report && !heard.report.working && heard.report.work.length > 0 && word !== "" && !/^(given|working) /.test(word) &&
       (at === null || heard.report.said >= Number(at[1]))) process.stdout.write(words[n++].slice(at === null ? 0 : at[0].length) + "\n")
   }
 })
@@ -60,9 +62,9 @@ process.stdin.on("data", (chunk) => {
 	return helper, log
 }
 
-// kimiHeard is what the stand-in helper logged: how it was started, then each
+// holdHeard is what the stand-in helper logged: how it was started, then each
 // report, given and delivered the driver wrote it, in order.
-func kimiHeard(t *testing.T, log string) (started map[string]any, lines []map[string]any) {
+func holdHeard(t *testing.T, log string) (started map[string]any, lines []map[string]any) {
 	t.Helper()
 	f, err := os.Open(log)
 	if err != nil {
@@ -151,7 +153,7 @@ func kimiShell(t *testing.T) (*exec.Cmd, chan struct{}) {
 func TestAHeldKimiRunAsksTheEngineAndEndsOnItsWord(t *testing.T) {
 	t.Parallel()
 	shell, ended := kimiShell(t)
-	helper, log := kimiHoldHelper(t, `{"do":"say","say":"HOLDNOTE 1: what becomes of it?","said":1}`,
+	helper, log := holdHelper(t, `{"do":"say","say":"HOLDNOTE 1: what becomes of it?","said":1}`,
 		`{"do":"end","why":"chosen"}`)
 	tries := filepath.Join(t.TempDir(), "hold-tries")
 	const route = "https://engine.example.com/mcp/the-token/hold"
@@ -188,7 +190,7 @@ func TestAHeldKimiRunAsksTheEngineAndEndsOnItsWord(t *testing.T) {
 	} else {
 		<-ended
 	}
-	started, lines := kimiHeard(t, log)
+	started, lines := holdHeard(t, log)
 	wantArgs := []any{"-adapter", "hold-stdio", "-hold-env", holdEnv, "-tries", tries, "-tells"}
 	if !reflect.DeepEqual(started["argv"], wantArgs) || started["route"] != route {
 		t.Errorf("the helper was started as %v, want %v with the route in its environment", started, wantArgs)
@@ -226,7 +228,7 @@ func TestAHeldKimiRunAsksTheEngineAndEndsOnItsWord(t *testing.T) {
 func TestAHookThatKeepsTheEnginesNoteFromAKimiRunEndsIt(t *testing.T) {
 	t.Parallel()
 	shell, _ := kimiShell(t)
-	helper, _ := kimiHoldHelper(t, `{"do":"say","say":"HOLDNOTE 1: what becomes of it?","said":1}`)
+	helper, _ := holdHelper(t, `{"do":"say","say":"HOLDNOTE 1: what becomes of it?","said":1}`)
 	probe := &kimiProbe{t: t, idle: make(chan struct{}, 64), grows: []map[string]string{kimiHeldRecords(shell.Process.Pid)},
 		hold:       map[string]any{"url": "https://engine.example.com/mcp/t/hold", "helper": helper, "tries": filepath.Join(t.TempDir(), "tries")},
 		blockHolds: true}
@@ -311,9 +313,9 @@ func TestAKimiRunAsksTheEngineOnlyWhereItHasARoute(t *testing.T) {
 		for file, want := range map[string]string{paths.KimiSettings(): hold, paths.KimiSettingsFresh(): req.FreshWiring.Hold} {
 			var settings kimiSettings
 			readJSON(t, box, file, &settings)
-			var named *kimiHold
+			var named *holdSettings
 			if want != "" {
-				named = &kimiHold{URL: want, Helper: paths.KimiNoteHelper(), Tries: paths.HoldTries(), UnheardMs: 60_000}
+				named = &holdSettings{URL: want, Helper: paths.KimiNoteHelper(), Tries: paths.HoldTries(), UnheardMs: 60_000}
 			}
 			if !reflect.DeepEqual(settings.Hold, named) {
 				t.Errorf("%s names the hold %+v, want %+v", file, settings.Hold, named)

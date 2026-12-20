@@ -741,3 +741,12 @@ func MeasuredApart(t *testing.T) bool { return measuredApart(t) }
 
 // RequireApart is requireApart, for a case outside the package.
 func RequireApart(t testing.TB) { requireApart(t) }
+
+// HoldHelper is holdHelper, a stand-in hold client, for a case outside the
+// package; HoldHeard is holdHeard, what it logged.
+func HoldHelper(t *testing.T, words ...string) (helper, log string) { return holdHelper(t, words...) }
+
+// HoldHeard is holdHeard, for a case outside the package.
+func HoldHeard(t *testing.T, log string) (started map[string]any, lines []map[string]any) {
+	return holdHeard(t, log)
+}

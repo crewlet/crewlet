@@ -118,7 +118,7 @@ type kimiProbe struct {
 	// the run starts.
 	grows   []map[string]string
 	records map[string]string
-	// hold is the settings' hold, its unheardMs [kimiHoldUnheard] unless it
+	// hold is the settings' hold, its unheardMs [holdUnheard] unless it
 	// names one, nil for a run that asks nothing; onPrompt and onCancel run
 	// with each prompt's id and each `:cancel`'s body before it is answered;
 	// holds is each note of the engine's posted, its id then its text, and
@@ -463,7 +463,7 @@ func kimiDriverRun(t *testing.T, probe *kimiProbe, notes string, args ...string)
 		notes = srv.URL + "/mcp/steer"
 	}
 	if probe.hold != nil && probe.hold["unheardMs"] == nil {
-		probe.hold["unheardMs"] = kimiHoldUnheard.Milliseconds()
+		probe.hold["unheardMs"] = holdUnheard.Milliseconds()
 	}
 	settings, _ := json.Marshal(map[string]any{"profile": "crewlet-probe", "notes": notes,
 		"report": probe.report, "reportStaging": probe.report + ".next", "serverPid": filepath.Join(dir, "kimi-server.pid"), "kimi": kimi,

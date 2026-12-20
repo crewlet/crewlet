@@ -1079,7 +1079,7 @@ async function holdSay(text, number) {
 }
 
 // holdUnheard calls lost once note, posted under id, has gone the hold's
-// unheardMs (kimiHold) undelivered while KAP lists it neither active nor
+// unheardMs (holdSettings) undelivered while KAP lists it neither active nor
 // queued, or while the main agent rests: a note queued behind a long turn Kimi
 // opened is waiting, not lost. It looks every twelfth of that bound.
 function holdUnheard(id, note, lost) {

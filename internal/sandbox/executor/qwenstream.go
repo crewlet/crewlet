@@ -29,6 +29,12 @@ const (
 	// qwenScheduledEvent names the jobs the run scheduled with Qwen Code's own
 	// scheduler that were still pending as it ended (qwen_helper.mjs, Schedule).
 	qwenScheduledEvent = "crewlet_qwen_scheduled"
+	// qwenSaidEvent is a note of the engine's said to a held run as a prompt of
+	// its own: its turn's first words start the answer over. qwenCrossedEvent
+	// is a cron fire whose turn crossed such a note (qwen_helper.mjs,
+	// crossings).
+	qwenSaidEvent    = "crewlet_qwen_said"
+	qwenCrossedEvent = "crewlet_qwen_crossed"
 )
 
 // qwenEndTurn is the stopReason of a turn Qwen Code finished: the one success.
@@ -74,6 +80,10 @@ type qwenLineWire struct {
 	Shells json.RawMessage `json:"shells"`
 	// Jobs is the scheduled jobs still pending ([qwenScheduledEvent]).
 	Jobs json.RawMessage `json:"jobs"`
+	// Folded, Dropped and Unsure are a crossing's jobs ([qwenCrossedEvent]).
+	Folded  json.RawMessage `json:"folded"`
+	Dropped json.RawMessage `json:"dropped"`
+	Unsure  json.RawMessage `json:"unsure"`
 }
 
 // qwenUpdateWire is one session/update's update.
@@ -178,9 +188,13 @@ type qwenEvents struct {
 	undecidedLines
 	subagentLedger
 	backgroundShells
-	// fresh is whether a notice opened a turn that has said nothing yet: its
-	// first words start the answer over.
+	// fresh is whether a notice, or a note of the engine's, opened a turn that
+	// has said nothing yet: its first words start the answer over.
 	fresh bool
+	// firesFolded, firesDropped and firesUnnamed are what the run's crossings
+	// named ([qwenCrossedEvent]).
+	firesFolded, firesDropped []string
+	firesUnnamed              bool
 
 	transcript transcriptLines
 
@@ -269,6 +283,17 @@ func (d *qwenEvents) Line(line []byte) {
 		for _, sh := range shells {
 			d.shellStopped(sh.ID, sh.Command)
 		}
+	case qwenSaidEvent:
+		d.fresh = true
+		if l := firstLine(looseString(ev.Message), transcriptDetailLimit); l != "" {
+			d.transcript.add(activityline.Words(activityline.TagSteer, l))
+		}
+	case qwenCrossedEvent:
+		var folded, dropped []string
+		_ = json.Unmarshal(ev.Folded, &folded)
+		_ = json.Unmarshal(ev.Dropped, &dropped)
+		d.firesFolded, d.firesDropped = append(d.firesFolded, folded...), append(d.firesDropped, dropped...)
+		d.firesUnnamed = d.firesUnnamed || string(ev.Unsure) == "true"
 	case qwenScheduledEvent:
 		d.scheduled = nil
 		_ = json.Unmarshal(ev.Jobs, &d.scheduled)
@@ -592,6 +617,9 @@ func (d *qwenEvents) Result() sandbox.Result {
 		DeliveredRefs: deliveredRefs(text), Turns: d.requests}
 	res.Transcript, res.TranscriptElidedLines, res.TranscriptElidedBytes = d.transcript.result()
 	res.Scheduled, res.ScheduledMore = sandbox.BoundShells(d.scheduled)
+	res.Folded, res.FoldedMore = sandbox.BoundShells(d.firesFolded)
+	res.Dropped, res.DroppedMore = sandbox.BoundShells(d.firesDropped)
+	res.DroppedUnnamed = d.firesUnnamed
 	if spend, ok := d.runSpend(); ok {
 		res = spend.on(res)
 	}

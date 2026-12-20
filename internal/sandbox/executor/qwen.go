@@ -245,11 +245,11 @@ var (
 
 // artifactFiles is what a Qwen Code run leaves in a box beside the shared
 // artefacts ([artifactHolder]): its settings ([Paths.QwenSettings], in its
-// work directory, never the home's own), which hold its key, the helper
-// and its configuration, a fresh session's copies of both, and where the run
+// work directory, never the home's own), which hold its key, the helper,
+// the hold client it imports and its configuration, a fresh session's copies of both, and where the run
 // began in its session.
 func (QwenCode) artifactFiles(p Paths) []string {
-	return []string{p.QwenSettings(), p.QwenSettings() + ".fresh", p.QwenHelper(), p.QwenHelperConfig(),
+	return []string{p.QwenSettings(), p.QwenSettings() + ".fresh", p.QwenHelper(), p.HoldClient(), p.QwenHelperConfig(),
 		p.QwenHelperConfig() + ".fresh", p.QwenRunStart(), p.QwenUsageBefore(), p.QwenNoteHelper(), p.QwenCheckoutLaunch(),
 		p.QwenCheckoutSections(), p.QwenContextHomes()}
 }
@@ -272,6 +272,7 @@ func (q QwenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 	files := map[string][]byte{
 		paths.System():     []byte(system),
 		paths.QwenHelper(): qwenHelperScript,
+		paths.HoldClient(): holdClient,
 	}
 	// A FRESH WIRING THAT CHANGES WHAT THE RUN IS WIRED FOR would need settings
 	// the script did not choose, so it is refused, before anything touches the
@@ -293,6 +294,9 @@ func (q QwenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 	if err != nil {
 		return "", err
 	}
+	if !helped && qwenWiredToHold(req) {
+		return "", fmt.Errorf("executor: a Qwen Code run that asks how it ends asks through the note helper: %w", errNoHelperBuild)
+	}
 	// MEMORY ON BUT WHERE ITS KEY WOULD END THE SESSION ([qwenMemoryFits]).
 	realpath, err := boxWorkspace(ctx, box, paths)
 	if err != nil {
@@ -307,7 +311,7 @@ func (q QwenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 	// ([sandbox.RunRequest.FreshWiring], [chatSessionGate]).
 	if f := req.FreshWiring; f != nil {
 		rewired := req
-		rewired.MCPServers, rewired.Steer, rewired.SkillLoads = f.MCPServers, f.Steer, f.SkillLoads
+		rewired.MCPServers, rewired.Steer, rewired.SkillLoads, rewired.Hold = f.MCPServers, f.Steer, f.SkillLoads, f.Hold
 		if err = qwenWired(files, rewired, paths, paths.QwenSettings()+".fresh",
 			paths.QwenHelperConfig()+".fresh", helped, memory); err != nil {
 			return "", err
@@ -494,6 +498,11 @@ type qwenHelperConfig struct {
 	Notes     string `json:"notes,omitempty"`
 	Skills    string `json:"skills,omitempty"`
 	Namespace string `json:"namespace"`
+	// Hold is where the helper asks the engine how the run ends, nil for a
+	// run that asks nothing ([holdSettings]); TurnCap the run's cap on its
+	// model requests (0 none), which a report's requests_left counts down.
+	Hold    *holdSettings `json:"hold,omitempty"`
+	TurnCap int           `json:"turnCap,omitempty"`
 }
 
 // qwenMCPWait bounds the wait for the run's MCP servers to connect before its
@@ -521,8 +530,22 @@ func qwenHelperConfigOf(req sandbox.RunRequest, paths Paths) qwenHelperConfig {
 	if req.SkillLoads.Set() {
 		c.Skills = req.SkillLoads.URL
 	}
+	c.Hold = holdSettingsOf(req.Hold, paths.QwenNoteHelper(), paths)
+	if c.Hold != nil {
+		c.TurnCap = max(req.Limits.MaxTurns, 0)
+	}
 	return c
 }
+
+// qwenWiredToHold is whether the run asks the engine how it ends, under
+// either of its job's bridge tokens ([sandbox.RunRequest.FreshWiring]).
+func qwenWiredToHold(req sandbox.RunRequest) bool {
+	return req.Hold != "" || req.FreshWiring != nil && req.FreshWiring.Hold != ""
+}
+
+// asksHold implements [holdAsker]: the helper asks, where the run has a hold
+// route (qwen_helper.mjs, through hold_client.mjs).
+func (QwenCode) asksHold() {}
 
 // Qwen Code's two sign-ins a run takes: its OpenAI-compatible one, the key
 // from the settings and the endpoint from OPENAI_BASE_URL, as the profile's

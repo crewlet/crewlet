@@ -22,6 +22,9 @@
   - `internal/sandbox/executor.TestAHeldKimiRunAsksTheEngineAndEndsOnItsWord`
   - `internal/sandbox/executor.TestAKimiNoteDuringATurnKimiOpenedWaitsForIt`
   - `internal/sandbox/executor.TestAPendingKimiCronJobIsNamedInTheEndReport`
+  - `internal/sandbox/executor.TestAHeldQwenRunAsksTheEngineAndEndsOnItsWord`
+  - `internal/sandbox/executor.TestAHeldQwenRunSaysTheEnginesNoteOnlyThroughTheGate`
+  - `internal/sandbox/executor.TestAHeldQwenRunNamesTheCronFireItsNoteCrossed`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -121,3 +124,8 @@ held for everything.
   harness tells its agent of a task's end or fires a job it scheduled waits for
   that turn to end. Its schedulers stay on, so a job still pending as the run
   ends is named in its report: a later run of the session may fire it.
+  A harness that starts a scheduled job's turn without asking (Qwen Code
+  0.28.4) can still have one cross a note sent the same instant: it folds the
+  job's prompt into the note's turn and may drop the fires queued behind it
+  (measured). The run's report names them; firing such jobs through the seat's
+  own follow-ups is #2806's.

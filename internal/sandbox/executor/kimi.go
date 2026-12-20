@@ -446,34 +446,9 @@ type kimiSettings struct {
 	// ([kimiNested]), nil in a box with no note helper for its machine.
 	Checkouts *kimiNestedHand `json:"checkouts,omitempty"`
 	// Hold is where the driver asks the engine how the run ends, nil for a run
-	// that asks nothing ([kimiHold]).
-	Hold *kimiHold `json:"hold,omitempty"`
-}
-
-// kimiHold is a run's hold route, the note helper the driver asks it through
-// (its hold-stdio adapter) and the record of its tries ([Paths.HoldTries]).
-// The route names the run's token, as the notes route beside it does: it
-// reaches the helper in its environment alone. UnheardMs is [kimiHoldUnheard].
-type kimiHold struct {
-	URL       string `json:"url"`
-	Helper    string `json:"helper"`
-	Tries     string `json:"tries"`
-	UnheardMs int64  `json:"unheardMs"`
-}
-
-// kimiHoldUnheard is how long the engine's note may wait unheard, KAP listing
-// it neither active nor queued or the main agent at rest, before it counts as
-// not given and the engine says it again under the same id: a minute, as
-// opencode_over.js's UNHEARD_MS, where Kimi opened a queued note's turn 5 ms
-// after the turn before it ended (measured on 2.7.2).
-const kimiHoldUnheard = time.Minute
-
-// kimiHoldOf is the settings' hold for route, nil for none.
-func kimiHoldOf(route string, paths Paths) *kimiHold {
-	if route == "" {
-		return nil
-	}
-	return &kimiHold{URL: route, Helper: paths.KimiNoteHelper(), Tries: paths.HoldTries(), UnheardMs: kimiHoldUnheard.Milliseconds()}
+	// that asks nothing ([holdSettings]): KAP listing a note neither active
+	// nor queued, or the main agent at rest, is what counts as unheard.
+	Hold *holdSettings `json:"hold,omitempty"`
 }
 
 // kimiProfileDir is the directory under the home's agents a run's profile is
@@ -562,7 +537,7 @@ func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	if req.Steer.Set() {
 		settings.Notes = req.Steer.URL
 	}
-	settings.Hold = kimiHoldOf(req.Hold, paths)
+	settings.Hold = holdSettingsOf(req.Hold, paths.KimiNoteHelper(), paths)
 	if err := writeJSON(ctx, box, paths.KimiSettings(), settings); err != nil {
 		return "", fmt.Errorf("executor: writing the Kimi run's settings: %w", err)
 	}
@@ -575,7 +550,7 @@ func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 			settings.Notes = f.Steer.URL
 		}
 		settings.Servers = slices.Sorted(maps.Keys(f.MCPServers))
-		settings.Hold = kimiHoldOf(f.Hold, paths)
+		settings.Hold = holdSettingsOf(f.Hold, paths.KimiNoteHelper(), paths)
 		if err := writeJSON(ctx, box, paths.KimiSettingsFresh(), settings); err != nil {
 			return "", fmt.Errorf("executor: writing the Kimi run's settings for a new session: %w", err)
 		}
