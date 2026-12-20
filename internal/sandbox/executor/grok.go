@@ -1436,7 +1436,7 @@ func writeGrokSkills(ctx context.Context, box sandbox.Sandbox, skills []sandbox.
 func (Grok) artifactFiles(p Paths) []string {
 	return []string{p.GrokConfigFresh(), p.GrokTakeConfig(), p.GrokTakeConfigFresh(), p.GrokThread(),
 		p.GrokNoteHelper(), p.GrokHookIDs(), p.GrokNestedHookID(), p.GrokRecord(), p.GrokCheckoutLaunch(),
-		p.GrokCheckoutSections(), p.GrokDaemonStart()}
+		p.GrokCheckoutSections(), p.GrokDaemonStart(), p.GrokHelper(), p.GrokMemoryTemp()}
 }
 
 // artifactDirs is the directories a Grok Build run leaves in its box of its

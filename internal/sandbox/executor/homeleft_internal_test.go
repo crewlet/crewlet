@@ -2,12 +2,14 @@ package executor
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -45,11 +47,10 @@ func readAt(path string) string {
 // HARNESS KEPT IT: a directory (one inside it locked) where a mend's or a
 // put-back's record is kept is never read, is removed, and the clear says what
 // of which harness's home it leaves ([sandbox.HomeLeft]): nothing where the
-// engine can still name what the run added (Muse Code's servers, from the
-// files its record was written from; a live file the run replaced, the held
-// copy written in its place), and nothing of the person's is taken out by a
-// guess (Kimi Code's and Grok Build's servers stay without their names, Grok
-// Build's memory switch without the box's own settings).
+// engine can still name what the run added (Muse Code's servers from their
+// files; a replaced live file, from the held copy), and nothing of the
+// person's is taken out by a guess (Kimi Code's and Grok Build's servers stay
+// without their names, Grok's memory switch without the box's own settings).
 //
 // Mutations, each red: read a lost record (the clear fails); drop a kind's
 // line (its row's want); take Muse Code's servers from no listing; give Grok
@@ -330,5 +331,53 @@ func TestAKeptBoxForgetsPastARecordARunLeftLost(t *testing.T) {
 	}
 	if _, err := os.Lstat(p.CodexHomeConfig()); !os.IsNotExist(err) {
 		t.Errorf("the lost record stayed after the keep: %v", err)
+	}
+}
+
+// A WORK DIRECTORY A RUN LOCKED HIDES NO BASE: a continued run reads what its
+// session had spent from the job before's result before the clear opens the
+// work directory, so it opens it first; read through a work directory at
+// mode 0000, the base would be lost and the session's whole spend charged
+// again.
+//
+// Mutation: drop the open from baseResult, and this goes red.
+func TestAWorkDirectoryARunLockedHidesNoBase(t *testing.T) {
+	t.Parallel()
+	r, box, _ := memoryBox(t)
+	p := PathsFor(box)
+	const session = "5e55f1d0-0000-4000-8000-00000000c1a0"
+	line := `{"type":"result","subtype":"success","is_error":false,"result":"done","session_id":"` + session +
+		`","num_turns":3,"total_cost_usd":1,"usage":{"input_tokens":100,"output_tokens":10}}`
+	putAt(t, r.harness.Output(p).Result, line)
+	if err := os.Chmod(p.WorkDir(), 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(p.WorkDir(), 0o700) })
+	base, err := r.baseResult(t.Context(), box, p, sandbox.RunRequest{Brief: "b", Resume: session})
+	if err != nil || string(base) != line {
+		t.Errorf("the base read through a locked work directory is %q (%v), want the job before's result", base, err)
+	}
+}
+
+// A DIRECTORY A RUN LEFT WHERE OPENCODE'S POINT IS READ BREAKS NO READ: the
+// read's answers directory, left by a run with one inside it the box cannot
+// enter, is removed whole by the clear the read starts with, so the read
+// answers rather than every one reading as unread (exit 70).
+//
+// Mutation: start the read with a plain `rm -rf`, and this goes red.
+func TestADirectoryARunLeftWhereOpenCodesPointIsReadBreaksNoRead(t *testing.T) {
+	t.Parallel()
+	p := Paths{Home: t.TempDir()}
+	leftDir(t, p.OpenCodePoint())
+	script := openCodePointScript(p, p.OpenCodePoint(), "")
+	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
+	cmd := exec.Command(sh, "-c", script)
+	cmd.Dir, cmd.Env = p.Home, []string{"HOME=" + p.Home, "PATH=/usr/bin:/bin"}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("the read failed on what the run left: %v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "status models") {
+		t.Errorf("the read asked nothing past what the run left:\n%s", out)
 	}
 }

@@ -648,6 +648,18 @@ func QwenRecallParts(p Paths) (start, read string) {
 // ClaudeMemoryEvent is the type of the line that says a run's memory selector ran.
 const ClaudeMemoryEvent = claudeMemoryEvent
 
+// ClaudeMemorySeen is where a run's script notes its memory selector's traces.
+func (p Paths) ClaudeMemorySeen() string { return p.claudeMemorySeen() }
+
+// ClaudeMemoryLooks is where a run's selector watcher keeps its looks.
+func (p Paths) ClaudeMemoryLooks() string { return p.claudeMemoryLooks() }
+
+// ClaudeClear is the clear of every file and directory a Claude Code run
+// leaves of its own ([Runner.ClearArtifacts]), run alone.
+func (p Paths) ClaudeClear() string {
+	return "(" + clearLaunchFiles(p.WorkDir(), append(ClaudeCode{}.artifactFiles(p), ClaudeCode{}.artifactDirs(p)...)...) + ")"
+}
+
 // ClaudeMemoryIndex is where Claude Code keeps the seat's memory index.
 func (p Paths) ClaudeMemoryIndex() string { return p.claudeMemoryDir() + "/" + claudeMemoryIndex }
 

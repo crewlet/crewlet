@@ -2722,5 +2722,5 @@ func (OpenCode) artifactFiles(p Paths) []string {
 func (OpenCode) artifactDirs(p Paths) []string {
 	return []string{p.OpenCodeValues(), p.OpenCodeValuesFresh(), p.OpenCodeSteerPlugin(), p.OpenCodeSkills(),
 		p.OpenCodeSkillsPlugin(), p.OpenCodeToolEnvPlugin(), p.OpenCodeCheckouts(), p.OpenCodeCheckoutsPlugin(),
-		p.OpenCodeCountPlugin(), p.OpenCodeOverPlugin()}
+		p.OpenCodeCountPlugin(), p.OpenCodeOverPlugin(), p.OpenCodePoint()}
 }

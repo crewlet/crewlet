@@ -889,12 +889,14 @@ func museMarkPluginOff(ctx context.Context, box sandbox.Sandbox, paths Paths, of
 // museHold holds the box home's settings as the run finds them
 // ([Paths.MuseHeldSettings], empty where the home has none) and returns them:
 // the copy already held where there is one, which is the home's own, the live
-// file holding an earlier run's.
+// file holding an earlier run's. Held means a regular file ([recordShapes]);
+// anything else there is no copy to read.
 func museHold(ctx context.Context, box sandbox.Sandbox, paths Paths) ([]byte, error) {
-	held, err := heldInBox(ctx, box, paths.MuseHeldSettings())
+	shapes, err := recordShapes(ctx, box, paths.MuseHeldSettings())
 	if err != nil {
 		return nil, err
 	}
+	held := shapes[0] == shapeFile
 	path := paths.MuseSettings()
 	if held {
 		path = paths.MuseHeldSettings()
@@ -1489,7 +1491,7 @@ func museCapabilitiesBack(settings map[string]json.RawMessage, home []byte, file
 func (Muse) artifactFiles(p Paths) []string {
 	return []string{p.MuseChildLines(), p.MuseChildRecords(), p.MuseChildRecords() + ".next", p.MuseHeldOpen(), p.MuseTakeConfig(), p.MuseTakeConfigFresh(), p.MuseNoteHelper(),
 		p.MuseNotesInstall(), p.MuseCheckoutLaunch(), p.MuseCheckoutSections(), p.MuseForeignRules(),
-		p.MuseHomeRulesOwn()}
+		p.MuseHomeRulesOwn(), p.MusePluginOff()}
 }
 
 // artifactDirs is the directories a Muse Code run leaves of its own

@@ -36,6 +36,12 @@ type checkoutHome struct {
 	own string
 }
 
+// checkoutHolder is a runner that hands the checkouts below its run's start
+// directory what its harness would load at their roots ([checkoutHome]).
+type checkoutHolder interface {
+	checkoutHome(paths Paths) checkoutHome
+}
+
 // gateFile is where [checkoutHome]'s gateCmd writes the gate
 // checkout-launch reads: in the state, remade by every run.
 func (h checkoutHome) gateFile() string { return h.state + "/gate.json" }

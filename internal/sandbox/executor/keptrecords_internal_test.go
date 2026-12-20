@@ -1,0 +1,476 @@
+package executor
+
+import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"maps"
+	"os"
+	"path"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// unexportedPaths is each unexported path of [Paths], by its name, which the
+// sweep below cannot reach by reflection: a method expression, or a call with
+// the sweep's sample argument, so an entry whose method is gone does not compile.
+var unexportedPaths = map[string]func(Paths) string{
+	"claudeMemorySeen":     Paths.claudeMemorySeen,
+	"claudeMemoryLooks":    Paths.claudeMemoryLooks,
+	"grokMemoryDir":        Paths.grokMemoryDir,
+	"memoryLaunchRecord":   Paths.memoryLaunchRecord,
+	"memoryAnnounced":      Paths.memoryAnnounced,
+	"memoryListing":        Paths.memoryListing,
+	"memoryOwnerRead":      Paths.memoryOwnerRead,
+	"memorySetupCopy":      Paths.memorySetupCopy,
+	"memorySetupRead":      Paths.memorySetupRead,
+	"memoryStated":         func(p Paths) string { return p.memoryStated("x") },
+	"claudeMemoryDir":      Paths.claudeMemoryDir,
+	"sessionReportStaging": Paths.sessionReportStaging,
+}
+
+// workDirPaths is every path of [Paths] in the work directory, by the name of
+// the method that gives it, read off the package's source: each method of
+// Paths that returns a string, called with a sample for each argument.
+func workDirPaths(t *testing.T) map[string]string {
+	t.Helper()
+	p := Paths{Home: "/h"}
+	out := map[string]string{}
+	for name, params := range pathsMethods(t) {
+		var at string
+		if f, ok := unexportedPaths[name]; ok {
+			at = f(p)
+		} else if m := reflect.ValueOf(p).MethodByName(name); m.IsValid() {
+			args := make([]reflect.Value, m.Type().NumIn())
+			for i := range args {
+				args[i] = reflect.Zero(m.Type().In(i))
+				if m.Type().In(i).Kind() == reflect.String {
+					args[i] = reflect.ValueOf("x").Convert(m.Type().In(i))
+				}
+			}
+			at = m.Call(args)[0].String()
+		} else {
+			t.Fatalf("Paths.%s(%d arguments) is unexported: name it in unexportedPaths", name, params)
+		}
+		if strings.HasPrefix(at, p.WorkDir()+"/") {
+			out[name] = at
+		}
+	}
+	return out
+}
+
+// pathsMethods is each method of Paths in the package's source returning one
+// string, with its count of parameters.
+func pathsMethods(t *testing.T) map[string]int {
+	t.Helper()
+	out := map[string]int{}
+	for _, f := range packageFiles(t) {
+		for _, d := range f.Decls {
+			fd, ok := d.(*ast.FuncDecl)
+			if !ok || fd.Recv == nil || len(fd.Recv.List) != 1 || fd.Type.Results == nil ||
+				len(fd.Type.Results.List) != 1 || len(fd.Type.Results.List[0].Names) > 1 {
+				continue
+			}
+			recv, ok := fd.Recv.List[0].Type.(*ast.Ident)
+			res, isString := fd.Type.Results.List[0].Type.(*ast.Ident)
+			if !ok || recv.Name != "Paths" || !isString || res.Name != "string" {
+				continue
+			}
+			n := 0
+			for _, f := range fd.Type.Params.List {
+				n += max(1, len(f.Names))
+			}
+			out[fd.Name.Name] = n
+		}
+	}
+	return out
+}
+
+// packageFiles is the package's own source, its tests left out.
+func packageFiles(t *testing.T) []*ast.File {
+	t.Helper()
+	names, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fset := token.NewFileSet()
+	var out []*ast.File
+	for _, n := range names {
+		if strings.HasSuffix(n, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, n, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, f)
+	}
+	if len(out) == 0 {
+		t.Fatal("read no source: the sweep would hold nothing")
+	}
+	return out
+}
+
+// clearedOrKept is how the clear before a launch leaves at, a path in the
+// work directory: cleared (removed by name, below a removed directory or by a
+// glob, by the launch's clear or by the memory setup's once it has read its
+// record), kept (a record it keeps, left in shape), or neither.
+func clearedOrKept(p Paths, at string) (cleared, kept bool) {
+	var removed []string
+	for _, h := range Registered() {
+		removed = append(removed, (&Runner{harness: h}).launchClears(p)...)
+	}
+	removed = append(removed, p.memoryLaunchFiles()...)
+	for _, r := range removed {
+		if at == r || strings.HasPrefix(at, r+"/") {
+			cleared = true
+		}
+	}
+	for _, g := range clearGlobs {
+		if ok, _ := path.Match(p.WorkDir()+"/"+g, at); ok {
+			cleared = true
+		}
+	}
+	for _, k := range keptRecords(p) {
+		if ok, _ := path.Match(k.at, at); ok || k.dir && strings.HasPrefix(at, k.at+"/") {
+			kept = true
+		}
+	}
+	return cleared, kept
+}
+
+// EVERY PATH IN THE WORK DIRECTORY IS CLEARED OR KEPT IN SHAPE, so a run can
+// break or skew no later launch by what it leaves at one: the clear before a
+// launch removes it, whatever stands there ([clearLaunchFiles]), or keeps it as
+// a record and leaves it as its readers take it ([keptInShape]). A path that
+// is neither, or both, is named.
+//
+// Mutation: drop a path from its runner's clear lists, or a record from
+// keptRecords, or keep one the clear also removes: this goes red naming it.
+func TestEveryPathInTheWorkDirectoryIsClearedOrKeptInShape(t *testing.T) {
+	t.Parallel()
+	p := Paths{Home: "/h"}
+	paths := workDirPaths(t)
+	if len(paths) < 100 {
+		t.Fatalf("found %d paths in the work directory, want the package's hundreds: the sweep reads too little",
+			len(paths))
+	}
+	for _, name := range slices.Sorted(maps.Keys(paths)) {
+		switch cleared, kept := clearedOrKept(p, paths[name]); {
+		case cleared && kept:
+			t.Errorf("Paths.%s (%s) is kept as a record and removed by the clear", name, paths[name])
+		case !cleared && !kept:
+			t.Errorf("Paths.%s (%s) is neither cleared before a launch nor a kept record: add it to its "+
+				"runner's artifactFiles or artifactDirs, or to keptRecords with why it is kept", name, paths[name])
+		}
+	}
+}
+
+// keptReaders is each function of the package that reads a kept record
+// ([keptRecords]) or a memory setup's file before its clear, by its name, with
+// the call that makes the read safe from what a run left there: the shape
+// looked at first ([recordShapes]), a refusal read as no record
+// ([setupRecordRefused]), or the record staged afresh by the clear of what
+// stood there ([clearLaunchFiles], [memoryListCommand], [readSetupFiles]).
+var keptReaders = map[string]string{
+	"Grok.mendHome":      "recordShapes",
+	"Kimi.mendHome":      "recordShapes",
+	"Muse.mendHome":      "recordShapes",
+	"memorySetup":        "setupRecordRefused",
+	"museHold":           "recordShapes",
+	"Runner.priorPlaces": "setupRecordRefused",
+	"Runner.TakeMemory":  "setupRecordRefused",
+	"judgeSetup":         "readSetupFiles",
+	"keepStated":         "setupRecordRefused",
+	"listScopes":         "memoryListCommand",
+	"readIfAny":          "clearLaunchFiles",
+	"readSetupFiles":     "clearLaunchFiles",
+}
+
+// EVERY READ OF A KEPT RECORD GOES THROUGH ITS SHAPE: a function that hands a
+// kept record's path, or one a memory setup reads before its clear, to a read
+// (a box's ReadFile or OpenFile, or a function of the package that reads its
+// argument) is in keptReaders, and calls the guard it is listed with. A read
+// a new function makes plainly fails here, named.
+//
+// Mutation: read a held copy plainly in kimiHomeMCP, or drop recordShapes from
+// a mend: this goes red.
+func TestEveryReadOfAKeptRecordGoesThroughItsShape(t *testing.T) {
+	t.Parallel()
+	p := Paths{Home: "/h"}
+	kept := map[string]bool{}
+	late := p.memoryLaunchFiles()
+	for name, at := range workDirPaths(t) {
+		if _, isKept := clearedOrKept(p, at); isKept || slices.Contains(late, at) {
+			kept[name] = true
+		}
+	}
+	files := packageFiles(t)
+	funcs := map[string]*ast.FuncDecl{}
+	for _, f := range files {
+		for _, d := range f.Decls {
+			if fd, ok := d.(*ast.FuncDecl); ok && fd.Body != nil {
+				funcs[funcKey(fd)] = fd
+			}
+		}
+	}
+	readers := packageReaders(funcs)
+	found := map[string]bool{}
+	for key, fd := range funcs {
+		if readsKept(fd, kept, readers) {
+			found[key] = true
+		}
+	}
+	for key := range found {
+		guard, listed := keptReaders[key]
+		switch {
+		case !listed:
+			t.Errorf("%s reads a kept record without looking at its shape: read it through recordShapes, "+
+				"or name it in keptReaders with the call that makes the read safe", key)
+		case !calls(funcs[key], guard):
+			t.Errorf("%s reads a kept record and no longer calls %s, its guard", key, guard)
+		}
+	}
+	for key := range keptReaders {
+		if !found[key] {
+			t.Errorf("keptReaders names %s, which reads no kept record: delete the entry", key)
+		}
+	}
+}
+
+// funcKey is fd's name, after its receiver's type where it has one.
+func funcKey(fd *ast.FuncDecl) string {
+	if fd.Recv == nil || len(fd.Recv.List) == 0 {
+		return fd.Name.Name
+	}
+	t := fd.Recv.List[0].Type
+	if s, ok := t.(*ast.StarExpr); ok {
+		t = s.X
+	}
+	if id, ok := t.(*ast.Ident); ok {
+		return id.Name + "." + fd.Name.Name
+	}
+	return fd.Name.Name
+}
+
+// calledName is the name a call calls: an identifier, or a selector's last.
+func calledName(c *ast.CallExpr) string {
+	switch f := c.Fun.(type) {
+	case *ast.Ident:
+		return f.Name
+	case *ast.SelectorExpr:
+		return f.Sel.Name
+	}
+	return ""
+}
+
+// calls is whether fd's body calls name.
+func calls(fd *ast.FuncDecl, name string) bool {
+	hit := false
+	ast.Inspect(fd.Body, func(n ast.Node) bool {
+		if c, ok := n.(*ast.CallExpr); ok && calledName(c) == name {
+			hit = true
+		}
+		return !hit
+	})
+	return hit
+}
+
+// localNames is every name fd declares for itself: its receiver, parameters
+// and results, and every variable and closure in its body. A call of one of
+// them is never a call of the package's function of that name.
+func localNames(fd *ast.FuncDecl) map[string]bool {
+	out := map[string]bool{}
+	fields := func(l *ast.FieldList) {
+		if l == nil {
+			return
+		}
+		for _, f := range l.List {
+			for _, n := range f.Names {
+				out[n.Name] = true
+			}
+		}
+	}
+	fields(fd.Recv)
+	ast.Inspect(fd, func(n ast.Node) bool {
+		switch s := n.(type) {
+		case *ast.FuncType:
+			fields(s.Params)
+			fields(s.Results)
+		case *ast.AssignStmt:
+			if s.Tok == token.DEFINE {
+				for _, l := range s.Lhs {
+					if id, ok := l.(*ast.Ident); ok {
+						out[id.Name] = true
+					}
+				}
+			}
+		case *ast.ValueSpec:
+			for _, n := range s.Names {
+				out[n.Name] = true
+			}
+		case *ast.RangeStmt:
+			for _, e := range []ast.Expr{s.Key, s.Value} {
+				if id, ok := e.(*ast.Ident); ok && s.Tok == token.DEFINE {
+					out[id.Name] = true
+				}
+			}
+		}
+		return true
+	})
+	return out
+}
+
+// isReader is whether c, a call in a function declaring locals, calls one of
+// readers: a box's ReadFile or OpenFile, or a function of the package that
+// reads, never a closure or parameter of the caller's own of that name.
+func isReader(c *ast.CallExpr, locals, readers map[string]bool) bool {
+	name := calledName(c)
+	if id, ok := c.Fun.(*ast.Ident); ok && locals[id.Name] {
+		return false
+	}
+	return readers[name]
+}
+
+// packageReaders is the names of the package's functions that read a file of
+// the box, by a box's ReadFile or OpenFile or by another such function: a
+// name whose every declaration reads, so a method that reads lends its name
+// to no other of that name that does not.
+func packageReaders(funcs map[string]*ast.FuncDecl) map[string]bool {
+	byName := map[string][]*ast.FuncDecl{}
+	for _, fd := range funcs {
+		byName[fd.Name.Name] = append(byName[fd.Name.Name], fd)
+	}
+	readers := map[string]bool{"ReadFile": true, "OpenFile": true}
+	for grown := true; grown; {
+		grown = false
+		for name, decls := range byName {
+			if readers[name] {
+				continue
+			}
+			all := true
+			for _, fd := range decls {
+				all = all && callsReader(fd, readers)
+			}
+			if all {
+				readers[name], grown = true, true
+			}
+		}
+	}
+	return readers
+}
+
+func callsReader(fd *ast.FuncDecl, readers map[string]bool) bool {
+	locals := localNames(fd)
+	hit := false
+	ast.Inspect(fd.Body, func(n ast.Node) bool {
+		if c, ok := n.(*ast.CallExpr); ok && isReader(c, locals, readers) {
+			hit = true
+		}
+		return !hit
+	})
+	return hit
+}
+
+// readsKept is whether fd hands a read a kept path: a call of a kept path's
+// method in the read's arguments, or a variable assigned or ranged from one.
+func readsKept(fd *ast.FuncDecl, kept, readers map[string]bool) bool {
+	locals := localNames(fd)
+	holds := func(e ast.Node) bool {
+		hit := false
+		ast.Inspect(e, func(n ast.Node) bool {
+			if c, ok := n.(*ast.CallExpr); ok && kept[calledName(c)] && len(c.Args) <= 1 {
+				if _, sel := c.Fun.(*ast.SelectorExpr); sel {
+					hit = true
+				}
+			}
+			return !hit
+		})
+		return hit
+	}
+	tainted := map[string]bool{}
+	ast.Inspect(fd.Body, func(n ast.Node) bool {
+		switch s := n.(type) {
+		case *ast.AssignStmt:
+			for i, r := range s.Rhs {
+				if holds(r) && i < len(s.Lhs) {
+					if id, ok := s.Lhs[i].(*ast.Ident); ok {
+						tainted[id.Name] = true
+					}
+				}
+			}
+		case *ast.RangeStmt:
+			if holds(s.X) {
+				if id, ok := s.Value.(*ast.Ident); ok {
+					tainted[id.Name] = true
+				}
+			}
+		}
+		return true
+	})
+	hit := false
+	ast.Inspect(fd.Body, func(n ast.Node) bool {
+		c, ok := n.(*ast.CallExpr)
+		if !ok || !isReader(c, locals, readers) {
+			return !hit
+		}
+		for _, a := range c.Args {
+			if holds(a) {
+				hit = true
+			}
+			if id, ok := a.(*ast.Ident); ok && tainted[id.Name] {
+				hit = true
+			}
+		}
+		return !hit
+	})
+	return hit
+}
+
+// A RECORD A RUN LEFT LOST READS AS NONE AFTER THE CLEAR: a directory at a
+// session's index (where a write by `mv` would land inside it, so no later
+// launch would find its session), a link at the box's digests, a directory at
+// a session's policy, a file at the box's setup copy; and the box's bin,
+// locked, is opened, while a whole record stays as it was.
+//
+// Mutation: drop keptInShape from the clear, or its glob, link or open: red.
+func TestARecordARunLeftLostReadsAsNoneAfterTheClear(t *testing.T) {
+	t.Parallel()
+	r, box, _ := memoryBox(t)
+	p := PathsFor(box)
+	leftDir(t, p.HermesSessions())
+	leftDir(t, p.HermesPolicy("5e55f1d0"))
+	putAt(t, p.Home+"/elsewhere", "a run's\n")
+	if err := os.Symlink(p.Home+"/elsewhere", p.SessionDigests()); err != nil {
+		t.Fatal(err)
+	}
+	putAt(t, p.memorySetupCopy(), "a run's\n")
+	putAt(t, p.HermesEnabled(), "")
+	putAt(t, p.BinDir()+"/tool", "#!/bin/sh\n")
+	if err := os.Chmod(p.BinDir(), 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(p.BinDir(), 0o700) })
+
+	if _, err := r.ClearArtifacts(t.Context(), box); err != nil {
+		t.Fatalf("ClearArtifacts: %v", err)
+	}
+	for _, gone := range []string{p.HermesSessions(), p.HermesPolicy("5e55f1d0"), p.SessionDigests(),
+		p.memorySetupCopy()} {
+		if _, err := os.Lstat(gone); !os.IsNotExist(err) {
+			t.Errorf("%s, which a run left lost, stays after the clear (%v)", gone, err)
+		}
+	}
+	if raw, err := os.ReadFile(p.Home + "/elsewhere"); err != nil || string(raw) != "a run's\n" {
+		t.Errorf("the clear changed what the link led to: %q, %v", raw, err)
+	}
+	if _, err := os.Stat(p.HermesEnabled()); err != nil {
+		t.Errorf("a whole record is gone after the clear: %v", err)
+	}
+	if _, err := os.Stat(p.BinDir() + "/tool"); err != nil {
+		t.Errorf("the box's bin is still closed after the clear: %v", err)
+	}
+}

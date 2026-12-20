@@ -397,12 +397,6 @@ func TestCodexAndPiCheckoutFormsCarryNoGateBesideHermess(t *testing.T) {
 	}
 }
 
-// checkoutHolder is a runner that hands the checkouts below its run's start
-// directory what its harness would load at their roots ([checkoutHome]).
-type checkoutHolder interface {
-	checkoutHome(paths Paths) checkoutHome
-}
-
 // unhandedCheckouts names each of hs that is no [checkoutHolder].
 func unhandedCheckouts(hs []Harness) []string {
 	var out []string

@@ -376,7 +376,7 @@ func startScript(t *testing.T, o scriptOpts) *scriptJob {
 		}
 	}
 	if o.brokenDigests != "" {
-		breakDigestList(t, paths.SessionDigests(), o.brokenDigests)
+		breakDigestList(t.Context(), t, paths.SessionDigests(), o.brokenDigests)
 	}
 	if o.freshBrief != "" {
 		if err := os.WriteFile(paths.FreshBrief(), []byte(o.freshBrief), 0o600); err != nil {

@@ -617,33 +617,12 @@ func (r *Runner) Install(ctx context.Context, box sandbox.Sandbox) error {
 // the session store a run continues, nor its [Paths.SessionDigests].
 func (r *Runner) ClearArtifacts(ctx context.Context, box sandbox.Sandbox) ([]sandbox.HomeLeft, error) {
 	p := PathsFor(box)
-	out := r.harness.Output(p)
-	files := []string{p.Done(), p.ExitCode(), p.MemoryBefore(), p.MemoryAfter(), p.Result(), p.Findings(), p.Brief(), p.FreshBrief(), p.RefusedBrief(), p.System(),
-		p.BaseResult(),
-		p.SessionRecord(), p.SessionReport(), p.sessionReportStaging(), p.SessionCarried(),
-		p.MCPConfig(), p.MCPConfigFresh(),
-		p.BrowserRelay(), p.BrowserRelayContinued(), p.BrowserRelayFresh(), p.BrowserRelayLog(),
-		p.JobScript(), p.JobScript() + ".next", p.JobEnded(), p.JobEnded() + ".next",
-		p.CountRecord(), p.CountRecord() + ".next", p.Over(),
-		// THE ERROR STREAM TOO, and the event stream below, so each job
-		// writes them as new files: a `>` into the last job's would cut it
-		// under a read of it still under way, which then joins two jobs'
-		// bytes ([sandbox.ChangeOf]).
-		p.Err()}
-	files = append(files, packFiles(p.SessionCapture())...)
-	files = append(files, p.holdFiles()...)
-	for i := range executorkeep.SearchedMaxSessions {
-		files = append(files, p.SessionSearched(i))
-	}
-	dirs := []string{p.CommitAttribution(), p.SessionStaging(), p.ProgramStaging()}
 	// The work directory is opened first, a run having perhaps locked it, ahead
 	// of every step that reads or writes in it (a mend's record, a held home
 	// file, a hold's pid); then a Stop hook and a turn's beat the run's script
 	// left running are ended, waiting for their last write ([holdStops]), so
 	// neither marks nor tries into this job's files.
-	work := shellword.Quote(p.WorkDir())
-	if _, err := box.Exec(ctx, "if [ -d "+work+" ] && [ ! -L "+work+" ]; then chmod u+rwx -- "+work+
-		" 2>/dev/null; fi\n"+holdStops(p), sandbox.ExecOptions{}); err != nil {
+	if _, err := box.Exec(ctx, openWorkDir(p)+"\n"+holdStops(p), sandbox.ExecOptions{}); err != nil {
 		return nil, fmt.Errorf("executor: opening the work directory and ending a prior run's holds: %w", err)
 	}
 	var left []sandbox.HomeLeft
@@ -667,11 +646,63 @@ func (r *Runner) ClearArtifacts(ctx context.Context, box sandbox.Sandbox) ([]san
 			}
 			left = append(left, kept...)
 		}
+	}
+	// What the clear keeps is left as its readers take it ([keptInShape]).
+	// Each listed file goes whatever a run left at it or above it
+	// ([clearLaunchFiles]); one that stays is Start's to name at its write.
+	// Saves ([Paths.SessionSave]), pack staging ([Paths.SessionPackStaging])
+	// and an end mark's leftovers ([holdEndedTemps]) are named per taker, pack
+	// or write, so are matched by a glob outside the quotes, else one whose
+	// writer stopped part way would stay for the box's life.
+	work := shellword.Quote(p.WorkDir())
+	cmd := "(" + keptInShape(keptRecords(p)) + "); (" + clearLaunchFiles(p.WorkDir(), r.launchClears(p)...) + ")"
+	for _, glob := range clearGlobs {
+		cmd += "; rm -rf " + work + "/" + glob
+	}
+	if _, err := box.Exec(ctx, cmd, sandbox.ExecOptions{}); err != nil {
+		return nil, fmt.Errorf("executor: clearing the prior run's artefacts: %w", err)
+	}
+	return left, nil
+}
+
+// clearGlobs is what the clear removes by a glob in the work directory, each
+// named per taker, pack or write ([Runner.ClearArtifacts]).
+var clearGlobs = []string{saveFiles, packStagingFiles, holdEndedTemps}
+
+// launchClears is every file and directory the clear before a launch removes
+// by name ([Runner.ClearArtifacts]): a job's own, and each harness's, whichever
+// the box last ran.
+func (r *Runner) launchClears(p Paths) []string {
+	out := r.harness.Output(p)
+	files := []string{p.Done(), p.ExitCode(), p.MemoryBefore(), p.MemoryAfter(), p.Result(), p.Findings(), p.Brief(), p.FreshBrief(), p.RefusedBrief(), p.System(),
+		p.BaseResult(),
+		p.SessionRecord(), p.SessionReport(), p.sessionReportStaging(), p.SessionCarried(),
+		p.MCPConfig(), p.MCPConfigFresh(),
+		p.BrowserRelay(), p.BrowserRelayContinued(), p.BrowserRelayFresh(), p.BrowserRelayLog(),
+		p.JobScript(), p.JobScript() + ".next", p.JobEnded(), p.JobEnded() + ".next",
+		p.CountRecord(), p.CountRecord() + ".next", p.Over(),
+		// THE ERROR STREAM TOO, and the event stream below, so each job
+		// writes them as new files: a `>` into the last job's would cut it
+		// under a read of it still under way, which then joins two jobs'
+		// bytes ([sandbox.ChangeOf]).
+		p.Err()}
+	files = append(files, packFiles(p.SessionCapture())...)
+	files = append(files, p.holdFiles()...)
+	for i := range executorkeep.SearchedMaxSessions {
+		files = append(files, p.SessionSearched(i))
+	}
+	dirs := []string{p.CommitAttribution(), p.SessionStaging(), p.ProgramStaging()}
+	for _, h := range Registered() {
 		if a, ok := h.(artifactHolder); ok {
 			files = append(files, a.artifactFiles(p)...)
 		}
 		if a, ok := h.(artifactDirHolder); ok {
 			dirs = append(dirs, a.artifactDirs(p)...)
+		}
+		// A run's checkout state is remade by every launch's gate, which reads
+		// none of an earlier run's once the clear has put its home back.
+		if c, ok := h.(checkoutHolder); ok {
+			dirs = append(dirs, c.checkoutHome(p).state)
 		}
 	}
 	// The event stream, where it lives apart from the result (which is
@@ -680,19 +711,7 @@ func (r *Runner) ClearArtifacts(ctx context.Context, box sandbox.Sandbox) ([]san
 	if out.Stdout != p.Result() {
 		files = append(files, out.Stdout)
 	}
-	// Each listed file goes whatever a run left at it or above it
-	// ([clearLaunchFiles]); one that stays is Start's to name at its write.
-	// Saves ([Paths.SessionSave]), pack staging ([Paths.SessionPackStaging])
-	// and an end mark's leftovers ([holdEndedTemps]) are named per taker, pack
-	// or write, so are matched by a glob outside the quotes, else one whose
-	// writer stopped part way would stay for the box's life.
-	cmd := "(" + clearLaunchFiles(p.WorkDir(), append(files, dirs...)...) + ")" +
-		"; rm -rf " + work + "/" + saveFiles + "; rm -rf " + work + "/" + packStagingFiles +
-		"; rm -f " + work + "/" + holdEndedTemps
-	if _, err := box.Exec(ctx, cmd, sandbox.ExecOptions{}); err != nil {
-		return nil, fmt.Errorf("executor: clearing the prior run's artefacts: %w", err)
-	}
-	return left, nil
+	return append(files, dirs...)
 }
 
 // ForgetSessions readies a box to be kept after its turn for its
@@ -721,19 +740,6 @@ func (r *Runner) ForgetSessions(ctx context.Context, box sandbox.Sandbox) error 
 		return fmt.Errorf("executor: forgetting the box's session digests: %w", err)
 	}
 	return nil
-}
-
-// heldInBox reports whether path is there in box, a held copy of a home file
-// a run has not put back yet ([homeMender]).
-func heldInBox(ctx context.Context, box sandbox.Sandbox, path string) (bool, error) {
-	res, err := box.Exec(ctx, "[ ! -e "+shellword.Quote(path)+" ] || echo held", sandbox.ExecOptions{})
-	if err == nil && res.ExitCode != 0 {
-		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
-	}
-	if err != nil {
-		return false, fmt.Errorf("executor: looking for %s: %w", path, err)
-	}
-	return strings.TrimSpace(res.Stdout) == "held", nil
 }
 
 // execOK runs cmd in box, an error saying doing where it does not exit 0.
@@ -1082,6 +1088,13 @@ func (r *Runner) refuseSearched(req sandbox.RunRequest) error {
 	return nil
 }
 
+// openWorkDir is the shell opening the box's work directory where a run
+// locked it, never through a link: the box's own user may chmod what it owns.
+func openWorkDir(p Paths) string {
+	work := shellword.Quote(p.WorkDir())
+	return "if [ -d " + work + " ] && [ ! -L " + work + " ]; then chmod u+rwx -- " + work + " 2>/dev/null; fi"
+}
+
 // baseResult is the result the job before req left in box, for a run that
 // continues its session on a harness whose result may state the session's spend
 // ([sessionTotals]), and "" for every other run.
@@ -1101,6 +1114,11 @@ func (r *Runner) baseResult(ctx context.Context, box sandbox.Sandbox, paths Path
 	out := r.harness.Output(paths)
 	if out.Result == "" {
 		return nil, nil
+	}
+	// A WORK DIRECTORY THE RUN LOCKED would hide the base, and the session's
+	// whole spend would be charged again: opened first, as the clear opens it.
+	if _, err := box.Exec(ctx, openWorkDir(paths), sandbox.ExecOptions{}); err != nil {
+		return nil, fmt.Errorf("executor: opening the work directory before reading the session's spend: %w", err)
 	}
 	raw, refusal, err := readWholeBytes(ctx, box, out.Result, "the result the job before it left")
 	if err != nil {

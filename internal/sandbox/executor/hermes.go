@@ -421,5 +421,6 @@ func (Hermes) artifactFiles(p Paths) []string {
 }
 
 // artifactDirs is the staging directory a Hermes run installs its plugin and
-// skills from ([Paths.HermesStage]).
-func (Hermes) artifactDirs(p Paths) []string { return []string{p.HermesStage()} }
+// skills from ([Paths.HermesStage]), and its managed scope, which every launch
+// writes afresh ([hermesInstallOverlay]).
+func (Hermes) artifactDirs(p Paths) []string { return []string{p.HermesStage(), p.HermesManaged()} }

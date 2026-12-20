@@ -244,12 +244,13 @@ func TestStartClearsThePriorRunsArtefacts(t *testing.T) {
 		}
 	}
 	// AND EVERY SAVE'S FILES, EVERY PACK ON DEMAND'S AND EVERY END MARK'S
-	// LEFTOVER, each by its pattern in a statement of its own (joined by `&&`,
-	// one removal that failed would keep them all), under the work directory
-	// quoted, so a home path holding a space is never split into words.
+	// LEFTOVER, whatever a run left at each (a directory too), by its pattern
+	// in a statement of its own (joined by `&&`, one removal that failed would
+	// keep them all), under the work directory quoted, so a home path holding a
+	// space is never split into words.
 	saves := "; rm -rf " + shellword.Quote(p.WorkDir()) + "/session-save*"
 	packs := "; rm -rf " + shellword.Quote(p.WorkDir()) + "/session-pack-staging.*"
-	marks := "; rm -f " + shellword.Quote(p.WorkDir()) + "/.hold-ended-*"
+	marks := "; rm -rf " + shellword.Quote(p.WorkDir()) + "/.hold-ended-*"
 	if !strings.HasSuffix(cleared, saves+packs+marks) {
 		t.Fatalf("the clear does not end with %q, every save's files, every pack's and every end mark's leftover "+
 			"removed: %s", saves+packs+marks, cleared)

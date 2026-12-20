@@ -567,6 +567,8 @@ A run that changes a file of the box home's (its settings, its instruction file,
 | `instructions` | the earlier run's checkouts' instructions in the home's instruction file | each runner that writes them into the home's file |
 | `skills` | copies of a checkout's skills in the home's skills directory | each runner that copies them there |
 
+**Nothing a run leaves in the box's work directory reaches the next launch.** Every file and directory a launch or a run's script writes there is removed by the start's clear, whatever stands at it: a directory it cannot enter, a link (removed, never followed) or a fifo. The work directory itself is opened first, so a run that locked it locks out no read. What the clear keeps (the held home files and records above, the box's session index and digests, Hermes Agent's enabled plugin mark, the login a harness keeps in a database of its own, where each harness last kept its memory, the box's setup copy and its `bin`) is left as its readers take it: such a record that is a link or not a regular file is removed and reads as none, and a kept directory is opened. A test sweeps every path of the work directory the executor names, so a new one is cleared or kept, never neither.
+
 ### What a harness is told
 
 A run is handed two texts, kept apart from the launch all the way to the harness:
