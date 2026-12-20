@@ -75,9 +75,9 @@ var copilotRuleFamilies = []string{"Bash", "Shell", "PowerShell", "Read", "Edit"
 // what switches the extension off for a run that needs it for its checkouts
 // alone, which never refuses the run (copilotExtensionOff); nil for a run with
 // neither servers nor notes. A policy Copilot rejects whole refuses every run,
-// one with neither included ([copilotPolicyShape]). memoryOff is the settings file that turns Copilot
-// Memory off for the run, which then starts without --enable-memory
-// ([copilotMemoryOff]), asked of every run.
+// one with neither included ([copilotPolicyShape]). memoryOff is the settings
+// file that turns Copilot Memory off for the run, which then starts without
+// --enable-memory ([copilotMemoryOff]), asked of every run.
 func copilotGuard(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, paths Paths,
 	policy copilotPolicy, settings []byte) (off []string, memoryOff string, err error) {
 	servers := crewletServers(req.MCPServers)

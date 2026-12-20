@@ -26,10 +26,9 @@ func copilotStartDir(p Paths) string { return path.Join(p.Home, sandbox.Workspac
 // trusted folder trusts what lies below it, a link either way included
 // (measured on 1.0.129). Only the entry is added, every other byte kept as
 // written: Copilot's leading `//` lines, the login, a person's own folders and
-// keys the engine does not know. A file Copilot
-// could not read whole, or whose trustedFolders is no list of folders, is
-// refused naming the file (and the key): Copilot would run without the login
-// and state it holds.
+// keys the engine does not know. A file Copilot could not read whole, or whose
+// trustedFolders is no list of folders, is refused naming the file (and the
+// key): Copilot would run without the login and state it holds.
 func copilotTrustedConfig(raw []byte, file, dir string) ([]byte, bool, error) {
 	header := commentLines(raw)
 	body := raw[len(header):]
