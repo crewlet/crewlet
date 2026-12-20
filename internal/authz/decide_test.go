@@ -330,6 +330,12 @@ func TestTheAuthorityTableDecidesEveryClass(t *testing.T) {
 		{"a person holding admin does not", person("jane.doe", admin),
 			authz.ActionColleagueAsk, authz.Object{Kind: authz.KindPerson, Owner: "cto"},
 			false, authz.ReasonSeatOnly},
+		{"a seat calls a colleague into a meet holding no permission", seat("sre"),
+			authz.ActionMeetCall, authz.Object{Kind: authz.KindPerson, Owner: "cto"},
+			true, authz.ReasonEverybody},
+		{"a person holding admin calls no meet: they are asked on the work", person("jane.doe", admin),
+			authz.ActionMeetCall, authz.Object{Kind: authz.KindPerson, Owner: "cto"},
+			false, authz.ReasonSeatOnly},
 
 		// --- own record ---------------------------------------------- //
 		{"a seat marks its own inbox", seat("sre", worklet),
