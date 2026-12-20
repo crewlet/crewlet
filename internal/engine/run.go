@@ -1167,6 +1167,9 @@ type Engine struct {
 	// runWaits is this node's watches over its seats' runs parked by
 	// `wait_for_run` (runwaits.go, ADR-0176).
 	runWaits runWaits
+	// meetListens is this node's held waits in meets, by seat and meet: each
+	// handed the next message for its job's run (meetlisten.go).
+	meetListens meetListens
 
 	// waitsTold is what each wake waiting behind a busy seat was told of why
 	// it waits, so a person is told each reason once (waittold.go).

@@ -1,0 +1,237 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/agent/steer"
+	"github.com/crewlet/crewlet/internal/sandbox"
+)
+
+// A run listens in a meet it is joined in in one of two ways, and the delivery
+// order hands a meet's message to either before it files a note (CONTRACT's
+// rules 2 and 3; meetroute.go calls [Engine.heardInMeet]):
+//   - HELD: the wait tool's call is held, at most [builtin]'s waitCallBound,
+//     registered here, and handed the message in this process: the call and
+//     the seat's inbox are both on the seat's holder.
+//   - PARKED: the run asked to be carried on by the next message and ended its
+//     turn ([sandbox.MeetWait]); the message is written on its row
+//     ([sandbox.PendingStore.HearInMeet]) and carries it on in its own session.
+
+// meetListens is this node's held waits, by seat handle and meet.
+type meetListens struct {
+	mu   sync.Mutex
+	held map[string]map[uuid.UUID][]*meetListen
+}
+
+// meetListen is one held wait: the run and job holding it, and where each
+// message it hears is handed, buffered so a hand-off never blocks the router.
+type meetListen struct {
+	turn, job string
+	heard     chan steer.Wake
+}
+
+// meetHeardBuffer is how many messages one held wait takes before its call
+// returns them: one from each other seat a meet holds ([sandbox.MaxRunsAround]
+// is eight). One past it goes to the order's later rules, as a note.
+const meetHeardBuffer = sandbox.MaxRunsAround
+
+// listen registers a held wait of job of turn's run in meet on handle's seat,
+// and returns it with what takes it out: every message handed to it, taken
+// out of the registry first, so none is handed after the drain.
+func (l *meetListens) listen(handle string, meet uuid.UUID, turn, job string) (*meetListen,
+	func() []steer.Wake) {
+
+	in := &meetListen{turn: turn, job: job, heard: make(chan steer.Wake, meetHeardBuffer)}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.held == nil {
+		l.held = map[string]map[uuid.UUID][]*meetListen{}
+	}
+	if l.held[handle] == nil {
+		l.held[handle] = map[uuid.UUID][]*meetListen{}
+	}
+	l.held[handle][meet] = append(l.held[handle][meet], in)
+	return in, func() []steer.Wake {
+		l.drop(handle, meet, in)
+		var out []steer.Wake
+		for {
+			select {
+			case w := <-in.heard:
+				out = append(out, w)
+			default:
+				return out
+			}
+		}
+	}
+}
+
+// drop takes in out of the registry, once.
+func (l *meetListens) drop(handle string, meet uuid.UUID, in *meetListen) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	byMeet := l.held[handle]
+	byMeet[meet] = slices.DeleteFunc(byMeet[meet], func(x *meetListen) bool { return x == in })
+	if len(byMeet[meet]) == 0 {
+		delete(byMeet, meet)
+	}
+	if len(byMeet) == 0 {
+		delete(l.held, handle)
+	}
+}
+
+// hand hands the message for meet to the first held wait of handle's seat
+// whose run and job are one of runs, stamped for that run, with room in its
+// buffer: the run that heard it, or false where no listed run holds such a
+// wait in meet. A wait of a job runs no longer lists hears nothing: its run
+// moved on.
+func (l *meetListens) hand(handle string, meet uuid.UUID, runs []sandbox.PendingRun,
+	stamp func(sandbox.PendingRun) steer.Wake) (sandbox.PendingRun, bool) {
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, in := range l.held[handle][meet] {
+		i := slices.IndexFunc(runs, func(run sandbox.PendingRun) bool {
+			return run.TurnID == in.turn && run.LaunchID == in.job
+		})
+		if i < 0 {
+			continue
+		}
+		select {
+		case in.heard <- stamp(runs[i]):
+			return runs[i], true
+		default:
+		}
+	}
+	return sandbox.PendingRun{}, false
+}
+
+// heardInMeet is the delivery order's rules 2 and 3 for a message of meet to
+// handle's seat, runs being the seat's whole active listing, parked rows
+// included, and stamp the message as the run it reaches reads it: handed to a
+// held wait of a listed run, else carrying on a run parked in meet. heard is
+// whether the message is the run's now, durably where it was parked; false
+// and no error is the order's next rule's; an error is undecided. Offered the
+// same delivery again (one id per meet, place and recipient), it answers
+// heard by the run that holds it.
+func (e *Engine) heardInMeet(ctx context.Context, handle string, runs []sandbox.PendingRun, meet uuid.UUID,
+	stamp func(sandbox.PendingRun) steer.Wake) (heardBy sandbox.PendingRun, heard bool, err error) {
+
+	if run, ok := e.meetListens.hand(handle, meet, runs, stamp); ok {
+		return run, true, nil
+	}
+	for _, run := range runs {
+		wait := run.MeetWait
+		if wait == nil || wait.Meet != meet || wait.Job != run.LaunchID {
+			continue
+		}
+		sealed, err := e.runSteers.sealWake(run.TurnID, run.LaunchID, stamp(run))
+		if err != nil {
+			return sandbox.PendingRun{}, false, err
+		}
+		outcome, err := e.hearInMeet(ctx, handle, run, sandbox.Hearing{Launch: run.LaunchID, Meet: meet,
+			Wake: &sealed})
+		switch {
+		case err != nil:
+			// UNDECIDED, [sandbox.ErrHeardPending] too: another message carries
+			// the run on, and this one reaches its next job as a note.
+			return sandbox.PendingRun{}, false, err
+		case outcome != sandbox.HeardNotParked:
+			return run, true, nil
+		}
+	}
+	return sandbox.PendingRun{}, false, nil
+}
+
+// meetHold is how a held wait in a meet ended ([Engine.holdInMeet]).
+type meetHold string
+
+const (
+	// meetHeard is a hold handed the meet's messages.
+	meetHeard meetHold = "heard"
+	// meetOtherMail is a hold ended by other mail for its job: a person's
+	// note, or a wake item for it, which reaches the run at its next step.
+	meetOtherMail meetHold = "other_mail"
+	// meetNothingYet is a hold that reached its bound with nothing heard.
+	meetNothingYet meetHold = "no_message_yet"
+)
+
+// errHoldCut is a hold whose job moved on under it: the run's record ended,
+// its ending was decided, or it names another job.
+var errHoldCut = errors.New("engine: the job holding the wait moved on")
+
+// holdInMeet holds job of turn's run, on handle's seat, in meet for at most
+// bound: until the meet's next messages are handed to it ([meetListens]), or
+// other mail waits for the job on its record, which the run's notes watch
+// shows ([sandbox.PendingStore.WatchNotes]), or the bound. Registered before
+// the first view, so no message falls between the two; mail waiting already
+// ends it at once. A hold cut, its call's context ended or its job moved on,
+// files what it was handed as notes for the job, each once by its id, so no
+// message a delivery acknowledged as heard is lost to a call nobody returned.
+func (e *Engine) holdInMeet(ctx context.Context, handle, turn, job string, meet uuid.UUID,
+	bound time.Duration) ([]steer.Wake, meetHold, error) {
+
+	watch, stop := context.WithCancel(ctx)
+	defer stop()
+	listened, take := e.meetListens.listen(handle, meet, turn, job)
+	cut := func(why error, handed ...steer.Wake) ([]steer.Wake, meetHold, error) {
+		for _, w := range append(handed, take()...) {
+			if err := e.runSteers.fileWake(context.WithoutCancel(ctx), turn, job, w); err != nil {
+				log.WarnContext(ctx, "seat_meet_message_lost", "seat", handle, "turn_id", turn, "job", job,
+					"meet_id", meet.String(), "wake_id", w.ID, "error", err.Error(),
+					"detail", "a held wait was cut with a message handed to it, and its job took no note of it")
+			}
+		}
+		return nil, "", why
+	}
+	views, err := e.runSteers.store.WatchNotes(watch, turn)
+	if err != nil {
+		return cut(err)
+	}
+	timer := time.NewTimer(bound)
+	defer timer.Stop()
+	for {
+		select {
+		case first := <-listened.heard:
+			if ctx.Err() != nil {
+				// CUT AS IT WAS HANDED: nobody reads this call's answer.
+				return cut(ctx.Err(), first)
+			}
+			return append([]steer.Wake{first}, take()...), meetHeard, nil
+		case view, ok := <-views:
+			switch {
+			case !ok:
+				return cut(fmt.Errorf("engine: the notes of run %s stopped: %w", turn, ctx.Err()))
+			case !view.Found || view.EndingDecided || view.LaunchID != job:
+				return cut(errHoldCut)
+			case mailFor(view, job):
+				if heard := take(); len(heard) > 0 {
+					return heard, meetHeard, nil
+				}
+				return nil, meetOtherMail, nil
+			}
+		case <-timer.C:
+			if heard := take(); len(heard) > 0 {
+				return heard, meetHeard, nil
+			}
+			return nil, meetNothingYet, nil
+		case <-ctx.Done():
+			return cut(ctx.Err())
+		}
+	}
+}
+
+// mailFor reports whether a note waits for job on the record view shows: a
+// person's note or a wake item for it, never a late call's result, which is
+// the run's own call and no mail.
+func mailFor(view sandbox.NotesView, job string) bool {
+	return slices.ContainsFunc(view.Steer.Notes, func(n sandbox.RunNote) bool {
+		return n.Waiting() && n.IsFor(job) && n.LateCall == nil
+	})
+}

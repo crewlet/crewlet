@@ -130,6 +130,10 @@ func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event)
 		e.fileSteers(ctx, handle, read, route.memo)
 		route.mu.Unlock()
 	}
+	// MAIL ENDS A WAIT IN A MEET, and waits aside for the job it carries on.
+	if run, carried := e.mailCarriesOn(ctx, handle, listed, conversation, evs); carried && at.Key == "" {
+		at = besideAnswer{Key: sandbox.RunKey(run.TurnID), Run: run.TurnID, Rule: ruleRun}
+	}
 	if at.Key != "" && !busy {
 		held, err := rt.coordinator.KeyBusy(ctx, handle, at.Key)
 		if err != nil {
@@ -165,9 +169,10 @@ func (e *Engine) relatedRun(ctx context.Context, handle string, runs []sandbox.P
 // waitingIn reports whether a run of runs parked on what the engine answers (a
 // run it waits for, or its own calls) works
 // conversation, its own: one that keeps it busy while it waits (ADR-0176).
+// Never one parked in a meet: the mail carries it on ([Engine.mailCarriesOn]).
 func waitingIn(runs []sandbox.PendingRun, conversation string) bool {
 	return slices.ContainsFunc(runs, func(run sandbox.PendingRun) bool {
-		return run.EngineAnswers() && run.ConversationKey == conversation &&
+		return run.EngineAnswers() && run.MeetWait == nil && run.ConversationKey == conversation &&
 			!slices.Contains(sandbox.Holding, run.Status)
 	})
 }
