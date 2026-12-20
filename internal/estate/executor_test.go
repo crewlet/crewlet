@@ -230,6 +230,15 @@ func (l *logbook) Head(_ context.Context, handle, conversationKey string,
 		Siblings: []executordomain.Session{ended}, SiblingsOmitted: 1, Position: atLog(9)}, nil
 }
 
+func (l *logbook) Searched(_ context.Context, handle, conversationKey, harness string,
+	fresh statelog.Freshness) (executordomain.SearchedHeads, error) {
+	l.asked("searched", fresh)
+	s := sessionOf(handle, endedTurn, conversationKey+"/other")
+	s.Harness = harness
+	return executordomain.SearchedHeads{Sessions: []executordomain.Session{s}, Cut: []string{liveTurn},
+		CutUnread: 3}, nil
+}
+
 func (l *logbook) Session(_ context.Context, handle, turn string,
 	fresh statelog.Freshness) (executordomain.SessionRead, error) {
 	l.asked("session", fresh)
@@ -513,7 +522,7 @@ func harnessFileOf(handle, harness, path string) executordomain.HarnessFile {
 	prov := harnessProvenance()
 	return executordomain.HarnessFile{Handle: handle, Harness: harness, Path: path,
 		Kind: executorkeep.FileMemory, Format: executorkeep.WholeFile.Name(), Digest: "digest-1", Size: 5,
-		Executable: true, KeptBytes: 7, Inline: true, Content: "notes",
+		Executable: true, Unloaded: true, KeptBytes: 7, Inline: true, Content: "notes",
 		Object:     objstore.Object{Key: sessionKey, Hash: objstore.HashOf([]byte(path)), Size: 9},
 		ContentKey: "k1", WrittenBy: "engine", WrittenAt: crossedAt,
 		Entries: []executordomain.HarnessEntry{{Key: "memory/a.md", Turn: liveTurn, Provenance: &prov}}}
@@ -634,6 +643,16 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 	whole(t, "an ending", head.Endings[0])
 	hereHead, err := here.Head(ctx, "swe", conversation, linearizable)
 	sameHere(t, "head", head, hereHead, err)
+
+	searched, err := reads.Searched(ctx, "swe", conversation, "hermes", executordomain.SearchedRead())
+	if err != nil || len(searched.Sessions) != 1 || searched.Sessions[0].Harness != "hermes" ||
+		searched.Sessions[0].ConversationKey != conversation+"/other" ||
+		!slices.Equal(searched.Cut, []string{liveTurn}) || searched.CutUnread != 3 {
+		t.Fatalf("searched = (%+v, %v)", searched, err)
+	}
+	whole(t, "a searched session", searched.Sessions[0])
+	hereSearched, err := here.Searched(ctx, "swe", conversation, "hermes", executordomain.SearchedRead())
+	sameHere(t, "searched", searched, hereSearched, err)
 
 	sessionLevel := statelog.Freshness{Level: statelog.ReadSession}
 	row, err := reads.Session(ctx, "swe", liveTurn, sessionLevel)
@@ -1010,8 +1029,8 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 			t.Errorf("harness turn %d ran as %+v, want the engine's %+v", i, got, turn)
 		}
 	}
-	for _, want := range []string{"head:linearizable", "session:session", "sessions:consistent_prefix",
-		"search:linearizable", "handles:linearizable", "handles:stale", "session_held:linearizable",
+	for _, want := range []string{"head:linearizable", "searched:consistent_prefix", "session:session",
+		"sessions:consistent_prefix", "search:linearizable", "handles:linearizable", "handles:stale", "session_held:linearizable",
 		"box_archive:linearizable", "harness_set:linearizable", "harness_sets:linearizable",
 		"harness_file:linearizable", "followups_working_for:linearizable"} {
 		if !slices.Contains(book.heard, want) {

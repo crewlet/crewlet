@@ -534,7 +534,7 @@ describe("answers", () => {
     outbox.push([typed("queued")]);
     first.give(refusal(409, "control_unavailable", { why: "box", play: "batch" }));
     await flush();
-    expect(outbox.state()).toEqual({ unavailable: true, ask: null, notice: null });
+    expect(outbox.state()).toEqual({ unavailable: true, boot: BOOT, ask: null, notice: null });
     expect(await copied).toEqual({ kind: "lost" });
     expect(outbox.accepting()).toBe(false);
     expect(outbox.push([key("Tab")])).toBe(false);
@@ -792,9 +792,86 @@ describe("answers", () => {
     await flush();
     expect(outbox.state()).toEqual({
       unavailable: false,
+      boot: BOOT,
       ask: { what: "page", id: "p1", typed: 0 },
       notice: { kind: "too_long" },
     });
+  });
+
+  // A PRESS KEPT FROM THE PAGE AS THE PICTURE MOVED IS SAID until an act done
+  // since is applied, as any notice is; nothing is said once input is not
+  // taken.
+  // Mutation: say it whatever is taken.
+  test("a press the picture's move kept from the page is said until an act done since is applied", async () => {
+    const { store, outbox } = await holding();
+    outbox.moved();
+    expect(outbox.state().notice).toEqual({ kind: "moved" });
+    outbox.push([key("Enter")]);
+    await flush();
+    expect(batches().map((b) => b.events)).toEqual([[key("Enter")]]);
+    expect(outbox.state().notice).toBeNull();
+    store.letGo();
+    await flush();
+    expect(outbox.accepting()).toBe(false);
+    outbox.moved();
+    expect(outbox.state().notice).toBeNull();
+  });
+
+  // Mutation: leave a notice standing past a copy of nothing; or clear it by
+  // what followed the copy in its batch, unplayed, or by the copy's act alone.
+  test("a copy of nothing clears a notice said before it, as an act applied does", async () => {
+    const { outbox } = await holding();
+    const tooLong = () => {
+      expect(outbox.push([typed("x".repeat(BROWSER_TEXT_MAX_CHARS + 1), "paste")])).toBe(false);
+      expect(outbox.state().notice).toEqual({ kind: "too_long" });
+    };
+    tooLong();
+    answer("input", refusedAt(0, "no_selection"));
+    const copy = outbox.copy();
+    await flush();
+    expect(await copy).toEqual({ kind: "refused", reason: "no_selection" });
+    expect(outbox.state().notice).toBeNull();
+    await wait(1_000);
+
+    // A copy done before the notice says nothing of it, nor does the typing
+    // after it in its batch until that plays.
+    const out = deferred();
+    answer("input", out.promise);
+    outbox.push([key("Home")]);
+    await flush();
+    void outbox.copy();
+    tooLong();
+    outbox.push([typed("y")]);
+    const typing = deferred();
+    answer("input", refusedAt(0, "no_selection"), typing.promise);
+    out.give(applied(batches().at(-1)!));
+    await flush();
+    expect(batches().map((b) => b.events)).toEqual([
+      [{ kind: "copy" }],
+      [key("Home")],
+      [{ kind: "copy" }, typed("y")],
+      [typed("y")],
+    ]);
+    expect(outbox.state().notice).toEqual({ kind: "too_long" });
+    typing.give(applied(batches().at(-1)!));
+    await flush();
+    expect(outbox.state().notice).toBeNull();
+    await wait(1_000);
+
+    // The word let through ahead of it in its batch, given since, clears it.
+    const asked = deferred();
+    answer("input", asked.promise);
+    outbox.push([typed("z")]);
+    await flush();
+    void outbox.copy();
+    asked.give(asking(0, "p1")(batches().at(-1)!));
+    await flush();
+    tooLong();
+    answer("input", refusedAt(2, "no_selection"));
+    outbox.confirmAsk(outbox.state().ask!);
+    await flush();
+    expect(batches().at(-1)?.events).toEqual([word("p1"), typed("z"), { kind: "copy" }]);
+    expect(outbox.state().notice).toBeNull();
   });
 
   // Mutation: read a 200 whose body this build cannot read as applied whole, or one refusing past the batch.
@@ -825,6 +902,7 @@ describe("what needs the person's word", () => {
     await flush();
     expect(outbox.state()).toEqual({
       unavailable: false,
+      boot: BOOT,
       ask: { what: "field", id: "f3", typed: 0 },
       notice: null,
     });
@@ -932,6 +1010,7 @@ describe("what needs the person's word", () => {
       await wait(100);
       expect(outbox.state(), String(field)).toEqual({
         unavailable: false,
+        boot: BOOT,
         ask: null,
         notice: { kind: "refused", reason: "unknown_field", typed: 1 },
       });
@@ -958,7 +1037,7 @@ describe("what needs the person's word", () => {
     outbox.confirmAsk(first);
     outbox.dismissAsk(first);
     await wait(1_000);
-    expect(outbox.state()).toEqual({ unavailable: false, ask: second, notice: null });
+    expect(outbox.state()).toEqual({ unavailable: false, boot: BOOT, ask: second, notice: null });
     expect(batches()).toHaveLength(2);
   });
 
@@ -1018,6 +1097,7 @@ describe("what needs the person's word", () => {
     await wait(5_000);
     expect(outbox.state()).toEqual({
       unavailable: false,
+      boot: BOOT,
       ask: null,
       notice: { kind: "refused", reason: "keys_only", typed: 7 },
     });
@@ -1038,6 +1118,7 @@ describe("what needs the person's word", () => {
       await wait(1_000);
       expect(outbox.state()).toEqual({
         unavailable: false,
+        boot: BOOT,
         ask: null,
         notice: { kind: "refused", reason, typed: 4 },
       });
@@ -1082,6 +1163,7 @@ describe("what needs the person's word", () => {
       await wait(1_000);
       expect(outbox.state(), JSON.stringify(count)).toEqual({
         unavailable: false,
+        boot: BOOT,
         ask: null,
         notice: { kind: "lost" },
       });
@@ -1116,7 +1198,12 @@ describe("what needs the person's word", () => {
     outbox.push([typed("cats")]);
     void outbox.copy().then((a) => answers.push(a));
     outbox.dismissAsk(outbox.state().ask!);
-    const keptOut = { unavailable: false, ask: null, notice: { kind: "kept_out", typed: 1 } };
+    const keptOut = {
+      unavailable: false,
+      boot: BOOT,
+      ask: null,
+      notice: { kind: "kept_out", typed: 1 },
+    };
     expect(outbox.state()).toEqual(keptOut);
     await wait(1_000);
     // None of it went: an Enter after a word kept out would press whatever has the focus.
@@ -1130,6 +1217,7 @@ describe("what needs the person's word", () => {
     await flush();
     expect(outbox.state()).toEqual({
       unavailable: false,
+      boot: BOOT,
       ask: { what: "page", id: "p1", typed: 0 },
       notice: null,
     });
@@ -1151,7 +1239,12 @@ describe("what needs the person's word", () => {
     answer("input", engineJson({ result: "played" }, 200), asking(0, "p1"));
     outbox.confirmAsk(outbox.state().ask!);
     await flush();
-    expect(outbox.state()).toEqual({ unavailable: false, ask: null, notice: { kind: "lost" } });
+    expect(outbox.state()).toEqual({
+      unavailable: false,
+      boot: BOOT,
+      ask: null,
+      notice: { kind: "lost" },
+    });
     outbox.push([typed("y")]);
     await wait(1_000);
     expect(outbox.state().ask).toEqual({ what: "page", id: "p1", typed: 0 });
@@ -1279,6 +1372,51 @@ describe("a page's dialog while a word is asked", () => {
     ).toEqual([[answered("d2")], [word("f3"), typed("abc"), typed("def")]]);
   });
 
+  // AT THE ASK, WHAT WAITS ON THE WORD CLEARS A NOTICE as an act applied
+  // does, and an answer that goes ahead of the word only as it plays: until
+  // then it is no act applied or asked about.
+  //
+  // Mutation: clear a notice at the ask by an answer gone ahead of the word,
+  // or not by what waits on the word.
+  test("at the ask, what waits on the word clears a notice, and an answer ahead only as it plays", async () => {
+    const { outbox } = await holding();
+    const tooLong = () =>
+      expect(outbox.push([typed("x".repeat(BROWSER_TEXT_MAX_CHARS + 1), "paste")])).toBe(false);
+    const first = deferred();
+    const third = deferred();
+    answer("input", first.promise, asking(0, "f3"), third.promise);
+    outbox.push([key("Escape")]);
+    await flush();
+    outbox.push([typed("abc")]);
+    tooLong();
+    outbox.push([answered("d1")]);
+    first.give(applied(batches()[0]!));
+    await flush();
+    expect(batches().map((b) => b.events)).toEqual([
+      [key("Escape")],
+      [typed("abc"), answered("d1")],
+      [answered("d1")],
+    ]);
+    expect(outbox.state()).toMatchObject({ ask: { id: "f3" }, notice: { kind: "too_long" } });
+    third.give(applied(batches()[2]!));
+    await flush();
+    expect(outbox.state()).toMatchObject({ ask: { id: "f3" }, notice: null });
+    outbox.confirmAsk(outbox.state().ask!);
+    await wait(1_000);
+
+    const out = deferred();
+    answer("input", out.promise, asking(0, "f4"));
+    outbox.push([key("Home")]);
+    await flush();
+    outbox.push([typed("ghi")]);
+    tooLong();
+    outbox.push([key("Tab")]);
+    out.give(applied(batches().at(-1)!));
+    await flush();
+    expect(batches().at(-1)?.events).toEqual([typed("ghi"), key("Tab")]);
+    expect(outbox.state()).toMatchObject({ ask: { id: "f4" }, notice: null });
+  });
+
   // ONE ASK AT A TIME: an answer refused for a word while another is asked is
   // dropped and said, and what waits on the first waits still.
   //
@@ -1340,6 +1478,7 @@ describe("a page's dialog while a word is asked", () => {
     ]);
     expect(outbox.state()).toEqual({
       unavailable: false,
+      boot: BOOT,
       ask: null,
       notice: { kind: "kept_out", typed: 0 },
     });
@@ -1400,6 +1539,7 @@ describe("a page's dialog while a word is asked", () => {
     expect(batches().at(-1)?.events).toEqual([release]);
     expect(outbox.state()).toEqual({
       unavailable: false,
+      boot: BOOT,
       ask: null,
       notice: { kind: "kept_out", typed: 0 },
     });
@@ -1484,6 +1624,7 @@ describe("a page's dialog while a word is asked", () => {
     ]);
     expect(outbox.state()).toEqual({
       unavailable: false,
+      boot: BOOT,
       ask: null,
       notice: { kind: "refused", reason: "no_dialog", typed: 0 },
     });
@@ -1507,7 +1648,12 @@ describe("a page's dialog while a word is asked", () => {
     const events = batches().map((b) => b.events);
     expect(events.slice(1, -1)).toEqual(Array.from({ length: 15 }, () => [answered("d1")]));
     expect(events.at(-1)).toEqual([word("f3"), typed("abc")]);
-    expect(outbox.state()).toEqual({ unavailable: false, ask: null, notice: { kind: "lost" } });
+    expect(outbox.state()).toEqual({
+      unavailable: false,
+      boot: BOOT,
+      ask: null,
+      notice: { kind: "lost" },
+    });
   });
 
   // AND ONE GONE STALE ONCE THE WORD IS GIVEN, behind a release put first,
@@ -1535,7 +1681,12 @@ describe("a page's dialog while a word is asked", () => {
     const events = batches().map((b) => b.events);
     expect(events.slice(2, -1)).toEqual(Array.from({ length: 17 }, () => [release]));
     expect(events.at(-1)).toEqual([word("f3"), typed("abc")]);
-    expect(outbox.state()).toEqual({ unavailable: false, ask: null, notice: { kind: "lost" } });
+    expect(outbox.state()).toEqual({
+      unavailable: false,
+      boot: BOOT,
+      ask: null,
+      notice: { kind: "lost" },
+    });
   });
 });
 
@@ -1555,7 +1706,7 @@ describe("a hold's end", () => {
     expect(outbox.state().ask).toEqual({ what: "page", id: "p1", typed: 0 });
     store.letGo();
     await flush();
-    expect(outbox.state()).toEqual({ unavailable: false, ask: null, notice: null });
+    expect(outbox.state()).toEqual({ unavailable: false, boot: BOOT, ask: null, notice: null });
     expect(answers).toEqual([{ kind: "lost" }]);
   });
 });
@@ -1597,6 +1748,7 @@ describe("a new boot", () => {
     await flush();
     expect(refused.outbox.state()).toEqual({
       unavailable: false,
+      boot: "",
       ask: null,
       notice: { kind: "restarted" },
     });
@@ -1605,7 +1757,9 @@ describe("a new boot", () => {
     refused.store.viewed(view("held"), BOOT);
     await wait(5_000);
     expect(batches()).toHaveLength(2);
+    expect(refused.outbox.state().boot).toBe("");
     refused.store.viewed(view("held"), REBOOT);
+    expect(refused.outbox.state().boot).toBe(REBOOT);
     expect(refused.outbox.push([key("Tab")])).toBe(true);
     await flush();
     expect(batches()[2]).toMatchObject({ seq: 3, boot: REBOOT, events: [key("Tab")] });
@@ -1621,6 +1775,7 @@ describe("a new boot", () => {
     asked.store.viewed(view("held"), REBOOT);
     expect(asked.outbox.state()).toEqual({
       unavailable: false,
+      boot: REBOOT,
       ask: null,
       notice: { kind: "restarted" },
     });
@@ -1650,6 +1805,7 @@ describe("a new boot", () => {
       await wait(1_000);
       expect(outbox.state()).toEqual({
         unavailable: false,
+        boot: REBOOT,
         ask: null,
         notice: { kind: "restarted" },
       });
@@ -1696,6 +1852,7 @@ describe("a boot left", () => {
     outbox.push([typed("queued")]);
     store.viewed(view("held"), BOOT);
     expect(outbox.state().notice).toEqual({ kind: "restarted" });
+    expect(outbox.state().boot).toBe(REBOOT);
     expect(outbox.push([move(2)])).toBe(false);
     expect(outbox.push([key("Tab")])).toBe(true);
     out.give(applied(batches()[0]!));
@@ -2534,6 +2691,78 @@ describe("how fast the input shows", () => {
     expect(carried()[2]).toEqual([
       { seq: 1, key_to_paint_ms: 160 },
       { seq: 2, key_to_paint_ms: 80 },
+    ]);
+  });
+
+  // A POINTER'S MOVE IS NO INPUT SHOWN: the box lists a move on the frame
+  // showing the next change within 250 ms, the click the pointer went to among
+  // them, so a sample of it would time the pointer's travel, and a batch of
+  // moves alone gives none, though a tag lists it. Mutation: stamp a batch of
+  // moves alone.
+  test("a batch of pointer moves alone is not measured", async () => {
+    const { outbox } = await holding();
+    outbox.push([move(10)]);
+    await wait(50);
+    outbox.push([button("down")]);
+    await wait(50);
+    expect(batches().map((b) => b.events)).toEqual([[move(10)], [button("down")]]);
+    paint(outbox, [1, 2], 160);
+    await pressed(outbox);
+    expect(carried()[2]).toEqual([{ seq: 2, key_to_paint_ms: 110 }]);
+  });
+
+  // A CLICK CARRYING MOVES IS MEASURED FROM THE CLICK: moves queued behind the
+  // batch in flight ride the click's batch, which is measured, from the press,
+  // never from the move before it. Mutations: leave a batch holding a move
+  // unmeasured; stamp it with the move.
+  test("a click batch carrying moves is measured from the click", async () => {
+    const { outbox } = await holding();
+    const first = deferred();
+    answer("input", first.promise);
+    outbox.push([key("Tab")]);
+    await wait(20);
+    outbox.push([move(10)]);
+    await wait(30);
+    outbox.push([move(20)]);
+    await wait(30);
+    outbox.push([button("down")]);
+    await wait(20);
+    first.give(applied(batches()[0]!));
+    await flush();
+    expect(batches()[1]).toMatchObject({ seq: 2, events: [move(20), button("down")] });
+    paint(outbox, [2], 200);
+    await pressed(outbox);
+    expect(carried()[2]).toEqual([{ seq: 2, key_to_paint_ms: 120 }]);
+  });
+
+  // A DRAG'S MOVES ARE NO INPUT SHOWN EITHER: made with a button held, they
+  // go unmeasured as a hover's do, since one that draws nothing is listed on
+  // the frame showing the let go, while the press and the let go are
+  // measured. Mutation: measure a batch of moves made while the box holds a
+  // button down.
+  test("a drag's batch of moves alone is not measured, its press and let go are", async () => {
+    const { outbox } = await holding();
+    outbox.push([button("down")]);
+    await wait(50);
+    outbox.push([move(10)]);
+    await wait(50);
+    outbox.push([move(20)]);
+    await wait(50);
+    outbox.push([button("up")]);
+    await wait(50);
+    expect(batches().map((b) => b.events)).toEqual([
+      [button("down")],
+      [move(10)],
+      [move(20)],
+      [button("up")],
+    ]);
+    paint(outbox, [1], 60);
+    paint(outbox, [2], 110);
+    paint(outbox, [3, 4], 190);
+    await pressed(outbox);
+    expect(carried()[4]).toEqual([
+      { seq: 1, key_to_paint_ms: 60 },
+      { seq: 4, key_to_paint_ms: 40 },
     ]);
   });
 

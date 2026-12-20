@@ -21,6 +21,18 @@ import (
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
+// ClearedPaths is the quoted paths a clear removes, each whatever a run left
+// there ([clearLaunchFiles]), run alone or within a command
+// ([Runner.ClearArtifacts]); false where cmd holds no such clear.
+func ClearedPaths(cmd string) ([]string, bool) {
+	_, list, ok := strings.Cut(cmd, "cl=0; clo=; for f in ")
+	if !ok {
+		return nil, false
+	}
+	list, _, ok = strings.Cut(list, "; do ")
+	return strings.Fields(list), ok
+}
+
 // GoneFunction is the script text defining `gone` ([goneFunction]).
 const GoneFunction = goneFunction
 
@@ -633,6 +645,16 @@ func QwenRecallParts(p Paths) (start, read string) {
 	return qwenRecallStart(p), qwenLocate(p) + "\n" + qwenLost() + qwenRecallRead()
 }
 
+// ClaudeMemoryEvent is the type of the line that says a run's memory selector ran.
+const ClaudeMemoryEvent = claudeMemoryEvent
+
+// ClaudeMemoryIndex is where Claude Code keeps the seat's memory index.
+func (p Paths) ClaudeMemoryIndex() string { return p.claudeMemoryDir() + "/" + claudeMemoryIndex }
+
+// MemoryAnnounced is where a launch names its harness's memory directory for
+// the run's script ([Paths.memoryAnnounced]).
+func (p Paths) MemoryAnnounced() string { return p.memoryAnnounced() }
+
 // UnansweredMark is the line that says a request had no answer when its run ended.
 const UnansweredMark = unansweredMark
 
@@ -652,7 +674,11 @@ func recordParts(t *testing.T, h Harness, p Paths, session string) (before, afte
 	s := "s=" + q(session) + "\n"
 	switch h.Name() {
 	case ClaudeCodeName:
-		return s + "printf 'id %s\\n' \"$s\" > " + q(p.SessionRecord()) + "\n" + claudeTotalsRead + claudeTotalsBefore(p),
+		// The release as `claude --version` prints it, the newest read or
+		// crrelease's where a case sets one, so no case runs the machine's claude.
+		return s + "claude() { echo \"${crrelease:-2.1.330} (Claude Code)\"; }\n" + claudeRelease +
+				"printf 'id %s\\n' \"$s\" > " + q(p.SessionRecord()) + "\n" + claudeTotalsRead +
+				claudeMemorySelected(p) + claudeTotalsBefore(p),
 			"claudeended() {\n" + claudeEndedRead(p) + "\n}\nclaudeended\n"
 	case CodexName:
 		// The record, as the launch writes it before the run: a sub-agent's
@@ -682,7 +708,15 @@ func recordParts(t *testing.T, h Harness, p Paths, session string) (before, afte
 // OverConditions is each runner's [overWatch] condition judged by its stream
 // alone, by harness.
 func OverConditions(p Paths) map[string]string {
-	return map[string]string{ClaudeCodeName: claudeOver(p), Copilot{}.Name(): copilotOver(p), Grok{}.Name(): grokAgents(p) + grokTurns(p) + grokOver(p)}
+	defs, cond := GrokWatch(p)
+	return map[string]string{ClaudeCodeName: claudeOver(p), Copilot{}.Name(): copilotOver(p), Grok{}.Name(): defs + cond}
+}
+
+// GrokWatch is Grok Build's [overWatch] condition apart from the functions it
+// calls: a case acts between their definition, which takes the log's size at
+// the launch, and a look.
+func GrokWatch(p Paths) (defs, cond string) {
+	return grokAgents(p) + grokTurns(p) + sinceShell(openCodeClock), grokOver(p)
 }
 
 // GrokOverStores puts a main session's store whose agent has answered its
@@ -695,6 +729,16 @@ func GrokOverStores(t *testing.T, p Paths, dir string) string {
 		t.Fatal(err)
 	}
 	return grokNodeRuntime(t)
+}
+
+// GrokCaptureJob puts in p's memory-v2 a workspace's database holding one
+// capture job of status, on the node of runtime (GrokOverStores).
+func GrokCaptureJob(t *testing.T, p Paths, runtime, status string) {
+	t.Helper()
+	grokMemoryDB(t, runtime+"/build/node/bin/node",
+		p.GrokHome()+"/memory-v2/workspaces/box-0a1b2c3d", true,
+		"INSERT INTO capture_sessions(session_id, safe_session) VALUES ('s', 's')", "INSERT INTO capture_jobs(job_id, session_id, "+
+			"from_turn, through_turn, status) VALUES ('cap_1', 's', 0, 0, '"+status+"')")
 }
 
 // OverScript is a script that runs harness as a runner's does, ended under

@@ -258,13 +258,26 @@ func TestARequestUnansweredAsItsRunEndedIsMarked(t *testing.T) {
 
 // A SIDE REQUEST GROK BUILD GAVE UP IS NAMED FOR WHAT IT IS, not as a run
 // interrupted: its run finished. One whose main request was out too is interrupted.
+// So is each memory capture 2.0.15 gave up, as its daemon logged it (measured):
+// one cancelled as a run without --memory-flush exited, and one whose two
+// attempts each timed out at 120 seconds, neither attempt a usage line.
 //
-// Mutation: say either as the other, and a row goes red.
+// Mutation: say either as the other, or read a timed-out capture as answered,
+// and a row goes red.
 func TestASideRequestGrokGaveUpIsNamed(t *testing.T) {
 	t.Parallel()
+	fixture := func(name string) string {
+		raw, err := os.ReadFile(filepath.Join("testdata", "grok", "2.0.15", name+".daemon-log.txt"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
 	for log, want := range map[string]types.SpendGapWhy{
 		grokSteps + grokAnswered + grokSideCut: types.SpendWhySideUnanswered,
 		grokSteps + grokCut + grokSideCut:      types.SpendWhyInterrupted,
+		fixture("capture-cancelled"):           types.SpendWhySideUnanswered,
+		fixture("capture-timed-out"):           types.SpendWhySideUnanswered,
 	} {
 		h := harnessOf(t, executor.GrokName)
 		added := recordsAdded(t, h, nil, func(p executor.Paths) map[string]string {
@@ -706,6 +719,412 @@ func TestAStoppedClaudeCodeRunIsChargedItsSessionsTotals(t *testing.T) {
 			t.Errorf("%s: charged %d in, %d out, marked %q (%q); want %d, %d, %q (%q)\nadded %s", how, res.InputTokens, res.OutputTokens,
 				res.SpendGap, res.SpendGapWhy, c.in, c.out, c.gap, c.why, added)
 		}
+	}
+}
+
+// selectorShell is one sh a box may run a Claude Code run's script under, with
+// the tools it finds there: dir, where set, holds them first on PATH.
+type selectorShell struct {
+	name string
+	argv []string
+	dir  string
+}
+
+// selectorShells are the shells a box's image runs /bin/sh as (sandbox's
+// sweepShells: dash, bash, mksh, busybox's) and this machine's, each with this
+// machine's tools; and busybox's with busybox's own tools first on PATH, its ls
+// and find among them, as an Alpine box has them.
+func selectorShells(t *testing.T) []selectorShell {
+	t.Helper()
+	shells := []selectorShell{{name: "sh", argv: []string{"sh"}}}
+	for _, name := range []string{"dash", "bash", "mksh", "busybox"} {
+		at := prereqtest.OnPath(t, name, "a box's image may run its scripts under it", "install "+name+", as ci.yml does")
+		argv := map[string][]string{"bash": {at, "--posix"}, "busybox": {at, "sh"}}[name]
+		if argv == nil {
+			argv = []string{at}
+		}
+		shells = append(shells, selectorShell{name: name, argv: argv})
+	}
+	busybox := shells[len(shells)-1].argv[0]
+	applets, err := exec.CommandContext(t.Context(), busybox, "--list").Output()
+	if err != nil {
+		t.Fatalf("listing busybox's applets: %v", err)
+	}
+	dir := t.TempDir()
+	for applet := range strings.FieldsSeq(string(applets)) {
+		if err := os.Symlink(busybox, filepath.Join(dir, applet)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return append(shells, selectorShell{name: "busybox-tools", argv: []string{busybox, "sh"}, dir: dir})
+}
+
+// command runs script under sh, with its tools.
+func (sh selectorShell) command(t *testing.T, script string) *exec.Cmd {
+	cmd := exec.CommandContext(t.Context(), sh.argv[0], append(sh.argv[1:len(sh.argv):len(sh.argv)], "-c", script)...) //nolint:gosec // the script under test
+	if sh.dir != "" {
+		cmd.Env = append(os.Environ(), "PATH="+sh.dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	}
+	return cmd
+}
+
+// selectorEnv is what a box's environment may set that a run's selector
+// script must not read: GNU ls's BLOCK_SIZE, which would scale the size a look
+// reads off its listing.
+const selectorEnv = "BLOCK_SIZE=1K; export BLOCK_SIZE\n"
+
+// claudeSelectorRun runs the parts of a Claude Code run's script that mark its
+// memory selector, under sh, as release, around a harness that writes written, the run's
+// records, after before, what they held as it began: the watcher looks once at
+// the session's own, then, where later is set, the transcript takes it: renamed
+// over the old one as a compaction's trim does, written over it in place, or
+// appended, as how says; then the read once the harness is over. It answers
+// what the read added.
+func claudeSelectorRun(t *testing.T, sh selectorShell, release string, before, written func(p executor.Paths) map[string]string,
+	later func(p executor.Paths) string, how string, aged bool) string {
+	t.Helper()
+	p := executor.Paths{Home: t.TempDir()}
+	if err := os.MkdirAll(p.WorkDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	q := shellword.Quote
+	puts := func(records func(p executor.Paths) map[string]string) string {
+		var b strings.Builder
+		if records != nil {
+			for path, content := range records(p) { // as written, a last line cut short too
+				b.WriteString("printf %s " + q(content) + " | { " + appendTo(path) + "; }\n")
+			}
+		}
+		return b.String()
+	}
+	launch, read := executor.RecordParts(t, harnessOf(t, executor.ClaudeCodeName), p, fixtureSession)
+	main := endedRows[executor.ClaudeCodeName].in(p)[0]
+	script := selectorEnv + "cd " + q(p.Home) + "\ncrrelease=" + q(release) + "\n" + puts(before) + launch + puts(written) + "cmmain\n"
+	switch {
+	case later == nil:
+	case how == "in place":
+		script += "cat > " + q(main) + " <<'LINES'\n" + later(p) + "LINES\n"
+	case how == "appended":
+		script += "printf %s " + q(later(p)) + " >> " + q(main) + "\n"
+	default:
+		script += "cat > " + q(main+".trim") + " <<'LINES'\n" + later(p) + "LINES\nmv " + q(main+".trim") + " " + q(main) + "\n"
+	}
+	if aged { // its mtime before the run's, as a write in the tick of a look or the launch leaves it
+		script += "touch -t 200001010000 " + q(main) + "\n"
+	}
+	out, err := sh.command(t, script+read).Output()
+	if err != nil {
+		t.Fatalf("%s: the script's parts failed: %v", sh.name, err)
+	}
+	return string(out)
+}
+
+// THE WATCHER JUDGES THE DIRECTORY THE STREAM'S INIT LINE NAMES ONLY ONCE THE
+// LINE IS WHOLE: a look that finds it half written reads it again at the
+// next, under every sh a box may run.
+//
+// Mutation, red: judge a line still being written.
+func TestTheWatcherReadsTheInitLineOnceItIsWhole(t *testing.T) {
+	t.Parallel()
+	for _, sh := range selectorShells(t) {
+		t.Run(sh.name, func(t *testing.T) {
+			t.Parallel()
+			p := executor.Paths{Home: t.TempDir()}
+			if err := os.MkdirAll(p.WorkDir(), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			head, rest := `{"type":"system","subtype":"init","cwd":"/w",`, `"memory_paths":{"auto":"`+p.Home+`/notes/"}}`
+			if err := os.WriteFile(p.Stream(), []byte(head), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			q := shellword.Quote
+			launch, _ := executor.RecordParts(t, harnessOf(t, executor.ClaudeCodeName), p, fixtureSession)
+			script := selectorEnv + "cd " + q(p.Home) + "\ncrrelease=2.1.330\n" + launch + "cmmain\nprintf '%s\\n' " +
+				q(rest) + " >> " + q(p.Stream()) + "\ncmmain\necho \"at:$cmdir\"\n"
+			out, err := sh.command(t, script).Output()
+			if err != nil {
+				t.Fatalf("the script failed: %v", err)
+			}
+			if want := "at:" + p.Home + "/notes"; !strings.Contains(string(out), want+"\n") {
+				t.Errorf("the watcher judged %q, want %q", out, want)
+			}
+		})
+	}
+}
+
+// A LOOK AT A CLAUDE CODE RECORD WHOSE FILE AND SIZE ARE UNCHANGED READS
+// NOTHING OF IT: the watcher looks at the session's record every second, and a
+// re-read would cost a box's CPU for nothing (claudeMemorySelected). A grown
+// record is read again, and a launch on a fresh session writes nothing to the
+// script's errors; under every sh and tools a box may run, its readers counted
+// by functions, which a shell runs ahead of applets and PATH alike. So is the
+// run's stream: none, an empty one, or one whose init line was read once.
+//
+// Mutation: drop the early return and the unchanged look runs a reader; key it
+// on the file alone, or drop the ls's block size, and the grown one reads
+// nothing; open the record before its error stream is sent away and the fresh
+// launch writes one; read the init line on every look, or an empty stream.
+func TestALookAtAnUnchangedClaudeRecordReadsNothing(t *testing.T) {
+	t.Parallel()
+	for _, sh := range selectorShells(t) {
+		for _, stream := range []string{"", "an empty", "a"} {
+			name := sh.name
+			if stream != "" {
+				name += " with " + stream + " stream"
+			}
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				p := executor.Paths{Home: t.TempDir()}
+				if err := os.MkdirAll(p.WorkDir(), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if stream != "" {
+					init := `{"type":"system","subtype":"init","cwd":"/w","memory_paths":{"auto":"~/notes"}}` + "\n"
+					if stream == "an empty" {
+						init = ""
+					}
+					if err := os.WriteFile(p.Stream(), []byte(init), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				q := shellword.Quote
+				ran := filepath.Join(t.TempDir(), "ran")
+				var counted strings.Builder
+				for _, name := range []string{"awk", "grep", "head", "mktemp", "tail", "tr", "wc"} {
+					counted.WriteString(name + "() { echo " + name + " >> " + q(ran) + "; command " + name + ` "$@"; }` + "\n")
+				}
+				launch, _ := executor.RecordParts(t, harnessOf(t, executor.ClaudeCodeName), p, fixtureSession)
+				main := endedRows[executor.ClaudeCodeName].in(p)[0]
+				line := `{"type":"attachment","attachment":{"type":"relevant_memories","memories":[]},"timestamp":"2999-01-01T00:00:00.000Z"}`
+				looked := func(label string) string {
+					return "rm -f " + q(ran) + "; cmmain; echo " + label + ":$(command tr -d '\\n' 2> /dev/null < " + q(ran) + ")\n"
+				}
+				script := selectorEnv + "cd " + q(p.Home) + "\ncrrelease=2.1.330\n" + launch + "{ " + appendTo(main) + "; } <<'L'\n" +
+					line + "\nL\n" + counted.String() + looked("first") + looked("unchanged") +
+					"echo " + q(line) + " >> " + q(main) + "\n" + looked("grown") + "touch " + q(main) + "\n" + looked("touched")
+				var stderr strings.Builder
+				cmd := sh.command(t, script)
+				cmd.Stderr = &stderr
+				out, err := cmd.Output()
+				if err != nil {
+					t.Fatalf("the script failed: %v\n%s", err, stderr.String())
+				}
+				if stderr.Len() > 0 {
+					t.Errorf("the script wrote errors:\n%s", stderr.String())
+				}
+				got := map[string]string{}
+				for l := range strings.Lines(string(out)) {
+					if label, readers, ok := strings.Cut(strings.TrimSpace(l), ":"); ok {
+						got[label] = readers
+					}
+				}
+				if got["first"] == "" || got["grown"] == "" {
+					t.Errorf("a first look or one at a grown record read nothing: %q", out)
+				}
+				if got["unchanged"] != "" || got["touched"] != "" {
+					t.Errorf("a look at an unchanged record ran %q (a touched one %q), want nothing", got["unchanged"], got["touched"])
+				}
+			})
+		}
+	}
+}
+
+// A CLAUDE CODE RUN WHOSE MEMORY SELECTOR RAN IS MARKED, off its session's own
+// records, each told the run's by its time: where a file the selector picked
+// reached its model or a subagent's, or, from 2.1.330 on, where the index its
+// launch named held notes beside a topic and the instructions, folded to the
+// run's end, left it out. Never off an earlier run's records, another AutoMem
+// entry or change, a lone index or a silent harness; a trace a trim dropped
+// counts, and the end reads every record whole, under every sh a box may run.
+//
+// Mutation: read an earlier subagent pick, a change as out, a half line or only
+// what is newer than a stamp; drop the fold's removal, the index, topic, written
+// check, AutoMem path, notes, re-reads, block size, whole end, gate or dir; or
+// drop the launch's second place.
+func TestAClaudeRunWhoseMemorySelectorRanIsMarked(t *testing.T) {
+	t.Parallel()
+	const earlier, now = "2000-01-01T00:00:00.000Z", "2999-01-01T00:00:00.000Z"
+	attachment := func(ts, body string) string {
+		// The keys after the record's time, as 2.1.330 writes them (measured).
+		return `{"parentUuid":"p","isSidechain":false,"attachment":` + body + `,"type":"attachment","uuid":"u","timestamp":"` +
+			ts + `","userType":"external","entrypoint":"sdk-cli","cwd":"/w","sessionId":"s","version":"2.1.330"}` + "\n"
+	}
+	pickedAt := func(ts, entry string) string {
+		return attachment(ts, `{"type":"relevant_memories","memories":[{"path":"/m/topic.md","content":"x","header":"h",`+
+			`"mtimeMs":1`+entry+`}]}`)
+	}
+	picked := func(ts string) string { return pickedAt(ts, "") }
+	loaded := func(path string) func(ts string) func(p executor.Paths) string {
+		return func(ts string) func(p executor.Paths) string {
+			return func(p executor.Paths) string {
+				at := path
+				if at == "" {
+					at = p.ClaudeMemoryIndex()
+				}
+				return attachment(ts, `{"type":"instructions","files":[{"path":"`+at+`","type":"AutoMem","content":"- [A](a.md)"}]}`)
+			}
+		}
+	}
+	in := loaded("")
+	// Where a launch moved the memory, by a setting it named the script.
+	moved := func(p executor.Paths) string { return p.Home + "/notes/MEMORY.md" }
+	inMoved := func(ts string) func(p executor.Paths) string {
+		return func(p executor.Paths) string {
+			return attachment(ts, `{"type":"instructions","files":[{"path":"`+moved(p)+`","type":"AutoMem","content":"- [A](a.md)"}]}`)
+		}
+	}
+	out := func(ts string) func(p executor.Paths) string {
+		return func(p executor.Paths) string {
+			return attachment(ts, `{"type":"instructions","files":[],"removed":["`+p.ClaudeMemoryIndex()+
+				`"],"changed":true,"reason":"session_start"}`)
+		}
+	}
+	other := func(ts string) string {
+		return attachment(ts, `{"type":"instructions","files":[{"path":"/w/CLAUDE.md","type":"Project","content":"x"}],`+
+			`"changed":true,"reason":"session_start"}`)
+	}
+	lines := func(parts ...any) func(p executor.Paths) string {
+		return func(p executor.Paths) string {
+			var b strings.Builder
+			for _, part := range parts {
+				switch part := part.(type) {
+				case string:
+					b.WriteString(part)
+				case func(p executor.Paths) string:
+					b.WriteString(part(p))
+				}
+			}
+			return b.String()
+		}
+	}
+	asked := claudeAsks + claudeAnswered
+	// Past the pick's own mark, before the record's time.
+	half := strings.Index(picked(now), "memories") + 20
+	rows := map[string]struct {
+		release          string
+		index, topic     bool
+		moved            bool
+		also             string // the launch's second line, where it restored the memory as well: "default" or "empty"
+		said             string // where the stream's init line says the memory is: "moved", "default" or none
+		before, run, sub func(p executor.Paths) string
+		later            func(p executor.Paths) string
+		how              string
+		aged             bool
+		want             bool
+	}{
+		"a file picked":                   {run: lines(asked, picked(now)), want: true},
+		"a file picked by an earlier run": {before: lines(picked(earlier)), run: lines(asked)},
+		"a pick whose entry holds an earlier time": {run: lines(asked, pickedAt(now, `,"timestamp":"`+earlier+`"`)),
+			want: true},
+		"an earlier pick whose entry holds a later time": {before: lines(pickedAt(earlier, `,"timestamp":"`+now+`"`)),
+			run: lines(asked)},
+		"a file picked for a subagent": {run: lines(asked), sub: lines(picked(now)), want: true},
+		"a subagent's earlier pick":    {run: lines(asked), sub: lines(picked(earlier), asked)},
+		"the index left out":           {index: true, topic: true, run: lines(asked), want: true},
+		"the index loaded":             {index: true, topic: true, run: lines(in(now), asked)},
+		"the index loaded by an earlier run": {index: true, topic: true, before: lines(in(earlier)),
+			run: lines(asked)},
+		"the index taken out as a continued run began": {index: true, topic: true, before: lines(in(earlier)),
+			run: lines(out(now), asked), want: true},
+		"another AutoMem file loaded": {index: true, topic: true, run: lines(loaded("/home/x/agent-memory/a/MEMORY.md")(now),
+			asked), want: true},
+		"another file changed after the index was in": {index: true, topic: true,
+			before: lines(in(earlier), other(earlier)), run: lines(other(now), asked)},
+		"an index with no topic beside it": {index: true, run: lines(asked)},
+		"a topic with no index":            {topic: true, run: lines(asked)},
+		"no record written":                {index: true, topic: true},
+		"the index left out in a record aged past its run": {index: true, topic: true, run: lines(asked), aged: true,
+			want: true},
+		"a pick appended to a record aged past its look": {run: lines(asked), later: lines(picked(now)),
+			how: "appended", aged: true, want: true},
+		"a pick a trim dropped": {run: lines(asked, picked(now)), later: lines(asked), want: true},
+		"a record cut in place to a pick": {run: lines(strings.Repeat(asked, 20)), later: lines(picked(now)),
+			how: "in place", want: true},
+		"a longer record with a pick written in place": {run: lines(asked),
+			later: lines(picked(now), strings.Repeat(asked, 20)), how: "in place", want: true},
+		"a longer record with a pick renamed over it": {run: lines(asked),
+			later: lines(picked(now), strings.Repeat(asked, 20)), want: true},
+		"a pick half written as the watcher looked": {run: lines(asked, picked(now)[:half]),
+			later: lines(picked(now)[half:]), how: "appended", want: true},
+		"a long session trimmed after the index was taken out": {index: true, topic: true,
+			before: lines(in(earlier), strings.Repeat(asked, 300)), run: lines(out(now), strings.Repeat(asked, 40)),
+			later: lines(strings.Repeat(asked, 15)), want: true},
+		"a long session trimmed with the index in": {index: true, topic: true,
+			before: lines(in(earlier), strings.Repeat(asked, 300)), run: lines(strings.Repeat(asked, 40)),
+			later: lines(in(now), strings.Repeat(asked, 15))},
+		"the index left out below the floor": {release: "2.1.322", index: true, topic: true, run: lines(asked)},
+		"a file picked below the floor":      {release: "2.1.322", run: lines(asked, picked(now)), want: true},
+		"the index left out where the launch moved it": {moved: true, index: true, topic: true, run: lines(asked),
+			want: true},
+		"the index loaded where the launch moved it": {moved: true, index: true, topic: true,
+			run: lines(inMoved(now), asked)},
+		"the index left out where the launch and the harness put it": {moved: true, said: "moved", index: true,
+			topic: true, run: lines(asked), want: true},
+		"the index loaded where the harness said, not where the launch named": {moved: true, said: "default",
+			index: true, topic: true, run: lines(in(now), asked)},
+		"the index left out where the harness said, not where the launch named": {moved: true, said: "default",
+			index: true, topic: true, run: lines(asked)},
+		"the index left out where the harness said, the launch's place as well": {moved: true, also: "default",
+			said: "default", index: true, topic: true, run: lines(asked), want: true},
+		"the index loaded where the harness said, the launch's place as well": {moved: true, also: "default",
+			said: "default", index: true, topic: true, run: lines(in(now), asked)},
+		"the index left out where the harness said, the launch's second line empty": {moved: true, also: "empty",
+			said: "default", index: true, topic: true, run: lines(asked)},
+	}
+	for _, sh := range selectorShells(t) {
+		t.Run(sh.name, func(t *testing.T) {
+			t.Parallel()
+			for how, c := range rows {
+				release := c.release
+				if release == "" {
+					release = "2.1.330"
+				}
+				before := func(p executor.Paths) map[string]string {
+					got := map[string]string{}
+					if c.before != nil {
+						got[endedRows[executor.ClaudeCodeName].in(p)[0]] = c.before(p)
+					}
+					index := p.ClaudeMemoryIndex()
+					if c.moved {
+						index = moved(p)
+						got[p.MemoryAnnounced()] = filepath.Dir(index)
+						switch c.also {
+						case "default":
+							got[p.MemoryAnnounced()] += "\n" + filepath.Dir(p.ClaudeMemoryIndex()) + "\n"
+						case "empty":
+							got[p.MemoryAnnounced()] += "\n\n"
+						}
+					}
+					if c.index {
+						got[index] = "- [A](topic-a.md) — notes\n"
+					}
+					if c.topic {
+						got[filepath.Dir(index)+"/topic-a.md"] = "---\nname: a\n---\n\nnotes\n"
+					}
+					return got
+				}
+				written := func(p executor.Paths) map[string]string {
+					got := map[string]string{}
+					at := endedRows[executor.ClaudeCodeName].in(p)
+					if dir := map[string]string{"moved": filepath.Dir(moved(p)),
+						"default": filepath.Dir(p.ClaudeMemoryIndex())}[c.said]; dir != "" {
+						got[p.Stream()] = `{"type":"system","subtype":"init","cwd":"/w","memory_paths":{"auto":"` + dir +
+							`/"}}` + "\n"
+					}
+					if c.run != nil {
+						got[at[0]] = c.run(p)
+					}
+					if c.sub != nil {
+						got[at[1]] = c.sub(p)
+					}
+					return got
+				}
+				added := claudeSelectorRun(t, sh, release, before, written, c.later, c.how, c.aged)
+				if marked := strings.Contains(added, `{"type":"`+executor.ClaudeMemoryEvent+`"}`); marked != c.want {
+					t.Errorf("%s: marked %v, want %v\nadded %s", how, marked, c.want, added)
+				}
+			}
+		})
 	}
 }
 

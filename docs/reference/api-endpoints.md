@@ -4186,7 +4186,7 @@ Server → client kinds:
 | `kind` | When | `data` |
 |--------|------|--------|
 | `snapshot` | First envelope after the upgrade, and again on reconnect. | Same payload as `GET /stream/snapshot`. Agents carry their in-flight `live_calls` and `live_call_seq`, so a reconnect re-renders the live rows and restarts the calls' ordering. |
-| `event`    | Every engine event published to `crewlet.events.>`. | `{ id, type, timestamp, source, actor, summary, category, trace_id, span_id, parent_span_id, topic, agent_id?, channel_id?, payload }`: a `/events` row plus the full `payload` (from which the snapshot feed's `failed` flag derives). `agent_id` is the seat the event concerns and `channel_id` its agent-to-agent channel, filled by the rule that fills the store's own column, so live rows narrow to a seat or channel as pages do. `agent_phase_completed` events carry the system prompt, response and tool calls, so LLM invocations stream live; `agent_turn_progress` events (per tool-call round, tagged `turn_id` / `phase` / `iteration`) stream the in-flight call before its phase record exists. |
+| `event`    | Each event the event store keeps and the activity feed carries, as the stream delivers it, which may be before its row is written; and `event_recorded`, a data node's word that its event log wrote the row of a type a screen asks for again, once that row can be read ([Event System](../concepts/event-system.md#a-rows-write-is-announced-where-a-screen-asks-for-it-again)). | `{ id, type, timestamp, source, actor, summary, category, trace_id, span_id, parent_span_id, topic, agent_id?, channel_id?, payload }`: a `/events` row plus the full `payload` (from which the snapshot feed's `failed` flag derives). `agent_id` is the seat the event concerns and `channel_id` its agent-to-agent channel, filled by the rule that fills the store's own column, so live rows narrow to a seat or channel as pages do. `agent_phase_completed` events carry the system prompt, response and tool calls, so LLM invocations stream live; the in-flight call reaches the client in the `agents` push. `event_recorded` names the row (`record_id`, `record_type`, `turn_id`) and is no feed row. |
 | `agents`   | After an event moved agents, or a read did (a run record reconcile, or the seat-lease read of the five-second tick). | The changed agents' overlays, each with `agent_id`, `role`, `activity` and `stopped_reason`: the *result* of the change, so a client merges rather than running its own state machine. Merge an overlay onto the roster row with the same `agent_id`; DROP one for a seat the roster lacks (a seat reaches the roster through the snapshot or a `seats` push, each already carrying its merged overlay). Each of its `live_calls` carries its heavy fields only when their `versions` moved since the last push for that call (paired by `turn_id`); keep the copy you hold of one left out. Every row carries the seat's `live_call_seq`, an empty list included, which orders the calls against a `live_call` answer (see [What the projection carries, and what the wire sends](#what-the-projection-carries-and-what-the-wire-sends)). |
 | `seats`    | After anything changed the company (config activation, hire, move, removal). | The COMPLETE seat list, replacing what the client holds, each row with `agent_id`, current `handle` and `role` (name). Not folded into `agents` because a per-seat merge cannot express a seat's deletion. |
 | `executors`| After an executor was launched in its box, asked a question, finished or was lost, and after a reconcile against the durable run record changed the set. | Every executor in flight. |
@@ -9683,9 +9683,9 @@ Takes one job's [browser](../concepts/code-sandbox.md#taking-control-of-a-seats-
 from its agent for the person asking, or renews their hold on it. The agent is
 held off the browser while the person holds it, and may wait for it back with
 `wait_for_browser`, a tool of its run's bridge, which answers once the hold
-ends, waiting at most four minutes a call. No dashboard screen offers it yet;
-the browser's state and its stream say whether the reader may take it
-(`may_control`).
+ends, waiting at most four minutes a call. The dashboard offers it [beside the
+browser's picture](dashboard-design.md#a-person-takes-a-seats-browser) where the
+browser's state and its stream say the reader may take it (`may_control`).
 
 **Who may.** `executors.browser.control` on the run's seat: its lead or
 `admin`, and only a person signed in through their own dashboard session. A
@@ -9827,8 +9827,9 @@ where that node's own end of it landed. It answers:
 A hand-back is recorded `executor_browser_controlled` `handed_back`, with its
 `result` and whether it left a note, wherever the coordination store holds the
 caller's hold so ended, once however often it is asked and whether or not the
-caller waits for the answer; the note is in no record but the hold's trace in
-the agent's turn. Where the hand-back ended the hold (`delivered`,
+caller waits for the answer; of Crewlet's records only the hold's trace in the
+agent's turn keeps the note, which the agent's session keeps too, as the agent
+is shown it. Where the hand-back ended the hold (`delivered`,
 `undelivered`, or `none` for either), the next `executor_browser` read of the
 job on the same node shows it ended, as
 [after a take](#put-executorsturn_idbrowsercontrol): the browser free, and
@@ -9842,8 +9843,9 @@ Plays a batch of the caller's input in the browser of one job whose hold they
 have: a point pressed or moved, the wheel, a key, text, the tab in view, back,
 forward or reload, a page's dialog or select answered, a field let in, a copy.
 The node holding the seat queues it for the job's box, which applies it in
-order under that hold and answers what it did. No dashboard screen offers it
-yet.
+order under that hold and answers what it did. The dashboard sends one batch
+after another as [a person acts in the browser's
+picture](dashboard-design.md#a-person-takes-a-seats-browser).
 
 **Who may.** As for [a renewal](#put-executorsturn_idbrowsercontrol):
 `executors.browser.control` on the run's seat, and only a person signed in
@@ -9862,11 +9864,11 @@ of the coordination store.
 `boot`, the 16 hex digits of the frames and the state its ids and points were
 read from; `latency`, optional, how fast the hold's earlier batches showed on
 the caller's screen, at most 16 `{"seq", "key_to_paint_ms"}`, each an earlier
-batch's of the hold, from the first thing the caller did of it, or their word
-where it waited on one, to the first paint showing it, of the frame whose
-`batch` lists it ([the stream](#get-executorsturn_idbrowserframes)) or, where
-the caller never painted that one, of the next it painted, 0 to 60,000, kept
-once a batch for
+batch's of the hold, from the first thing the caller did of it but move the
+pointer, or their word where it waited on one, to the first paint showing it, of
+the frame whose `batch` lists it
+([the stream](#get-executorsturn_idbrowserframes)) or, where the caller never
+painted that one, of the next it painted, 0 to 60,000, kept once a batch for
 [the hold's trace](../concepts/code-sandbox.md#what-is-recorded); and 1 to 64
 `events`, played in order, each `{"kind", …}` with its kind's members and no
 other:
@@ -9875,7 +9877,7 @@ other:
 |---|---|---|
 | `mouse` | `action` (`move`, `down`, `up` or `click`), `x`, `y` and `frame`; `button` (`left`, `middle` or `right`), on all but a `move`; `clicks`, 1 to 3, on a `down` or a `click`; `modifiers` | a pointer at `x`, `y`, in CSS pixels of the viewport from 0 to 8,192, as the frame `{"boot", "seq"}` named showed it; a `middle` button's release pastes nothing of the box's own selection |
 | `wheel` | `x`, `y`, `dx`, `dy` (each within ±10,000) and `frame`; `modifiers` | a scroll at that point |
-| `key` | `action` (`down`, `up` or `press`); `key`, a key that types nothing (`Enter`, `Tab`, `Backspace`, `Delete`, `Escape`, the arrows, `Home`, `End`, `PageUp`, `PageDown`, `Insert`, `F1` to `F12`, `Shift`, `Control`, `Alt`, `Meta`, `ContextMenu`), or `code` (`KeyA` to `KeyZ`, `Digit0` to `Digit9`) only with `Alt`, `Control` or `Meta` held, never both; `modifiers` | a key in the page in view, a shortcut by `code` |
+| `key` | `action` (`down`, `up` or `press`); `key`, a key that types nothing (`Enter`, `Tab`, `Backspace`, `Delete`, `Escape`, the arrows, `Home`, `End`, `PageUp`, `PageDown`, `Insert`, `F1` to `F12`, `Shift`, `Control`, `Alt`, `Meta`, `ContextMenu`), or `code`, a key that types a character, by its place on a US layout (`KeyA` to `KeyZ`, `Digit0` to `Digit9`, `Minus`, `Equal`, `BracketLeft`, `BracketRight`, `Backslash`, `Semicolon`, `Quote`, `Comma`, `Period`, `Slash`, `Backquote`, `Space`, `NumpadDivide`, `NumpadMultiply`, `NumpadSubtract`, `NumpadAdd`), only with `Alt`, `Control` or `Meta` held, never both; `modifiers` | a key in the page in view; a shortcut by `code`, which the page reads as that key of the box's keyboard, a US layout, bearing its character there (`Slash`'s `/`, under `Shift` `?`) |
 | `text` | `text`, 1 to 2,000 characters, its only controls the line feed and the tab; `source`, `typed`, `paste` or `ime`; `modifiers`, only `Shift` alone on one space typed | the text committed into the field in focus, inserted whole into a text field and, once a `confirm_field` names it, into an editable element or a page or frame the box could not read; elsewhere a key for each character, printable ASCII alone: in a date or time field, in a field the box cannot read that takes no inserted text (a canvas) once a `confirm_field` names it, and where the focus takes keys alone (a page, a button, a link) once one names its document. A space under `Shift` is a space where it is inserted, and pressed with `Shift` held where it goes as a key, which a page reads as Shift+Space (scrolling up) |
 | `tab` | `tab`, a tab's id | puts that tab in view |
 | `nav` | `action`: `back`, `forward` or `reload` | the tab in view |

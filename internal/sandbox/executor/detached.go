@@ -18,9 +18,11 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/crewlet/crewlet/internal/activityline"
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/envfile"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/gitref"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
@@ -630,7 +632,20 @@ func (r *Runner) ClearArtifacts(ctx context.Context, box sandbox.Sandbox) error 
 		p.Err()}
 	files = append(files, packFiles(p.SessionCapture())...)
 	files = append(files, p.holdFiles()...)
+	for i := range executorkeep.SearchedMaxSessions {
+		files = append(files, p.SessionSearched(i))
+	}
 	dirs := []string{p.CommitAttribution(), p.SessionStaging(), p.ProgramStaging()}
+	// The work directory is opened first, a run having perhaps locked it, ahead
+	// of every step that reads or writes in it (a mend's record, a held home
+	// file, a hold's pid); then a Stop hook and a turn's beat the run's script
+	// left running are ended, waiting for their last write ([holdStops]), so
+	// neither marks nor tries into this job's files.
+	work := shellword.Quote(p.WorkDir())
+	if _, err := box.Exec(ctx, "if [ -d "+work+" ] && [ ! -L "+work+" ]; then chmod u+rwx -- "+work+
+		" 2>/dev/null; fi\n"+holdStops(p), sandbox.ExecOptions{}); err != nil {
+		return fmt.Errorf("executor: opening the work directory and ending a prior run's holds: %w", err)
+	}
 	// EVERY HARNESS'S, not this run's alone: the box may last have run another.
 	// A home file a killed run left holding its settings, the bridge's token
 	// among them, is put back first ([homeMender], [homeKeeper]).
@@ -661,21 +676,15 @@ func (r *Runner) ClearArtifacts(ctx context.Context, box sandbox.Sandbox) error 
 	if out.Stdout != p.Result() {
 		files = append(files, out.Stdout)
 	}
-	// A STOP HOOK AND A TURN'S BEAT THE RUN'S SCRIPT LEFT RUNNING are ended
-	// first, waiting for their last write ([holdStops]), so neither marks nor
-	// tries into this job's files; their own lines, so the removal runs
-	// whether or not one stood.
-	// Only directories are removed recursively, in separate statements rather
-	// than joined by `&&`, so a file that will not go never keeps a directory.
-	// Saves ([Paths.SessionSave]), on-demand pack staging with its held
-	// archive ([Paths.SessionPackStaging]) and an end mark's leftovers
-	// ([holdEndedTemps]) are named per taker, per pack or per write, so they
-	// cannot be listed and are matched by a glob outside the quotes: one whose
-	// writer stopped part way would otherwise stay for the box's life.
-	cmd := holdStops(p) + "rm -f " + shellQuoteAll(files) + "; rm -rf " + shellQuoteAll(dirs) +
-		"; rm -rf " + shellword.Quote(p.WorkDir()) + "/" + saveFiles +
-		"; rm -rf " + shellword.Quote(p.WorkDir()) + "/" + packStagingFiles +
-		"; rm -f " + shellword.Quote(p.WorkDir()) + "/" + holdEndedTemps
+	// Each listed file goes whatever a run left at it or above it
+	// ([clearLaunchFiles]); one that stays is Start's to name at its write.
+	// Saves ([Paths.SessionSave]), pack staging ([Paths.SessionPackStaging])
+	// and an end mark's leftovers ([holdEndedTemps]) are named per taker, pack
+	// or write, so are matched by a glob outside the quotes, else one whose
+	// writer stopped part way would stay for the box's life.
+	cmd := "(" + clearLaunchFiles(p.WorkDir(), append(files, dirs...)...) + ")" +
+		"; rm -rf " + work + "/" + saveFiles + "; rm -rf " + work + "/" + packStagingFiles +
+		"; rm -f " + work + "/" + holdEndedTemps
 	if _, err := box.Exec(ctx, cmd, sandbox.ExecOptions{}); err != nil {
 		return fmt.Errorf("executor: clearing the prior run's artefacts: %w", err)
 	}
@@ -694,7 +703,7 @@ func (r *Runner) ForgetSessions(ctx context.Context, box sandbox.Sandbox) error 
 		return err
 	}
 	p := PathsFor(box)
-	res, err := box.Exec(ctx, "rm -f "+shellword.Quote(p.SessionDigests()), sandbox.ExecOptions{})
+	res, err := box.Exec(ctx, clearLaunchFiles(p.WorkDir(), p.SessionDigests()), sandbox.ExecOptions{})
 	if err == nil && res.ExitCode != 0 {
 		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
 	}
@@ -760,6 +769,9 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	if err := r.refuseCarried(req); err != nil {
 		return sandbox.RunHandle{}, err
 	}
+	if err := r.refuseSearched(req); err != nil {
+		return sandbox.RunHandle{}, err
+	}
 	if err := r.refuseSkills(req); err != nil {
 		return sandbox.RunHandle{}, err
 	}
@@ -785,6 +797,12 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	if err != nil {
 		return sandbox.RunHandle{}, err
 	}
+	// Where the last run's harness said it kept its memory, read before the
+	// clear removes its stream, and kept for the next launch ([Runner.lastStated]).
+	stated, err := r.lastStated(ctx, box, paths)
+	if err != nil {
+		return sandbox.RunHandle{}, err
+	}
 	// The artefacts are cleared unconditionally rather than only on a reuse
 	// path: the runner cannot tell a fresh box from a reused one, and
 	// clearing a fresh box's absent files costs one exec.
@@ -806,6 +824,10 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 				"into the box: %w", err)
 		}
 	}
+	// AND THE SEAT'S OTHER SESSIONS ITS HARNESS SEARCHES, each opened as it is
+	// written: one that cannot be is dropped, and the run starts without it.
+	var notWritten []executorkeep.SearchedLeftOut
+	req.Searched, notWritten = writeSearched(ctx, box, paths, req.Searched)
 	// The session the run works in, named before the harness starts
 	// ([Harness.Session]).
 	session := r.harness.Session(req)
@@ -858,7 +880,7 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	// never taken for the seat's ([Runner.restoreMemory]); what the box's setup
 	// left there listed first, before anything of the seat's is in the box
 	// ([memorySetup]), for the clear to keep and the record to carry.
-	setup, err := r.clearMemory(ctx, box, paths, req)
+	setup, err := r.clearMemory(ctx, box, paths, req, stated)
 	if err != nil {
 		return sandbox.RunHandle{}, err
 	}
@@ -924,7 +946,36 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	log.InfoContext(ctx, "harness_started", "harness", r.harness.Name(), "pid", pid,
 		"session", session.ID, "continues", session.Continues, "carried", req.Carried != nil)
 	return sandbox.RunHandle{CommandID: pid, SessionID: session.ID, FreshSessionID: session.Fresh,
-		MemoryLaunch: memoryLaunch}, nil
+		MemoryLaunch: memoryLaunch, SearchedNotWritten: notWritten}, nil
+}
+
+// writeSearched writes each of searched into box, the i-th written at
+// [Paths.SessionSearched](i), each opened only as it is written and streamed
+// as the carried session is, and answers those written and those not. One
+// whose open or write fails is dropped, whatever it left at its path removed,
+// and named with why, so its run searches the rest.
+func writeSearched(ctx context.Context, box sandbox.Sandbox, paths Paths,
+	searched []sandbox.SearchedSession) ([]sandbox.SearchedSession, []executorkeep.SearchedLeftOut) {
+
+	var written []sandbox.SearchedSession
+	var dropped []executorkeep.SearchedLeftOut
+	for _, s := range searched {
+		at := paths.SessionSearched(len(written))
+		body, err := s.Open(ctx)
+		if err == nil {
+			err = errors.Join(box.WriteStream(ctx, at, body), body.Close())
+		}
+		if err == nil {
+			written = append(written, s)
+			continue
+		}
+		_, rmErr := box.Exec(context.WithoutCancel(ctx), "rm -f "+shellword.Quote(at), sandbox.ExecOptions{})
+		log.WarnContext(ctx, "executor_searched_session_unwritten", "session", s.Archive.SessionID,
+			"turn", s.Turn, "error", redact.Secrets(errors.Join(err, rmErr).Error()))
+		dropped = append(dropped, executorkeep.SearchedLeftOut{Turn: s.Turn, Session: s.Archive.SessionID,
+			Why: executorkeep.SearchedNotWritten})
+	}
+	return written, dropped
 }
 
 // writeRelayWirings writes where the run's browser relay posts, as
@@ -984,6 +1035,38 @@ func (r *Runner) refuseCarried(req sandbox.RunRequest) error {
 	case c.Body == nil:
 		return fmt.Errorf("executor: the carried session %q has no archive to restore",
 			c.Archive.SessionID)
+	}
+	return nil
+}
+
+// refuseSearched refuses a run handed the seat's other sessions
+// ([sandbox.RunRequest.Searched]) that its harness does not search, more than
+// [executorkeep.SearchedMaxSessions], or one another harness or format wrote:
+// each is taken into the store as its harness writes one.
+func (r *Runner) refuseSearched(req sandbox.RunRequest) error {
+	if len(req.Searched) == 0 {
+		return nil
+	}
+	carries, ok := r.harness.(carrier)
+	switch {
+	case !r.SearchesSessions() || !ok:
+		return fmt.Errorf("executor: %s searches no other session, and this run was handed some", r.harness.Name())
+	case len(req.Searched) > executorkeep.SearchedMaxSessions:
+		return fmt.Errorf("executor: this run was handed %d other sessions to search, past the %d one is handed",
+			len(req.Searched), executorkeep.SearchedMaxSessions)
+	}
+	for _, s := range req.Searched {
+		switch {
+		case s.Archive.Harness != r.harness.Name() || s.Archive.Format != carries.ArchiveFormat():
+			return fmt.Errorf("executor: the searched session %q is %q's format %d, and this run takes %s's "+
+				"format %d alone", s.Archive.SessionID, s.Archive.Harness, s.Archive.Format, r.harness.Name(),
+				carries.ArchiveFormat())
+		case !sandbox.ValidSessionID(s.Archive.SessionID):
+			return fmt.Errorf("executor: the searched session %q is not a session id a harness names",
+				s.Archive.SessionID)
+		case s.Open == nil:
+			return fmt.Errorf("executor: the searched session %q has no archive to take in", s.Archive.SessionID)
+		}
 	}
 	return nil
 }
@@ -1160,17 +1243,23 @@ func harnessSwitches(out Output, pins []Pinned) (string, error) {
 }
 
 // releaseAsk is h's version command (version) run in a box as h's launch runs
-// h: under [harnessSwitches] of h's [Harness.Output] and its pins for a request
-// naming nothing, since a read of the release precedes any run and no pin a
-// request moves picks the release (package doc, "A box's release is pinned").
-// A subshell, so the switches end with the read and a script that goes on
-// sees its own environment.
+// h, under [unrequestedSwitches]: a read of the release precedes any run and
+// no pin a request moves picks the release (package doc, "A box's release is
+// pinned"). A subshell, so the switches end with the read and a script that
+// goes on sees its own environment.
 func releaseAsk(ctx context.Context, h Harness, paths Paths, version string) (string, error) {
-	switches, err := harnessSwitches(h.Output(paths), h.Pins(ctx, sandbox.RunRequest{}, paths))
+	switches, err := unrequestedSwitches(ctx, h, paths)
 	if err != nil {
 		return "", fmt.Errorf("executor: asking the box's %s for its release: %w", h.Name(), err)
 	}
 	return "(" + switches + "exec " + version + " < /dev/null)", nil
+}
+
+// unrequestedSwitches are the [harnessSwitches] h's launch sets whatever its
+// request: of h's [Harness.Output] and its pins for a request naming nothing,
+// for a read of the box as h will start in it, before any run.
+func unrequestedSwitches(ctx context.Context, h Harness, paths Paths) (string, error) {
+	return harnessSwitches(h.Output(paths), h.Pins(ctx, sandbox.RunRequest{}, paths))
 }
 
 // finalSystem appends the report instruction, addressed at this box, to the
@@ -1303,6 +1392,9 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		lost      lostSigns
 		// noneAnswered is [decodedStream.noneAnswered].
 		noneAnswered bool
+		// stepsUnknown is a count that could not tell the agents' steps
+		// ([errGrokUnmarked]).
+		stepsUnknown bool
 	)
 	var last streamLast
 	if out.Events {
@@ -1367,6 +1459,15 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		n, began, err := sc.storeRequests(ctx, box, paths)
 		reason := unreadStore(err)
 		switch {
+		case errors.Is(err, errGrokUnmarked):
+			// THE STEPS ARE UNKNOWN, never 0 and never the requests, so a cap is not
+			// held, as for a record unread; a run that ended between its title's
+			// answer and its first step reads so too. A run stopped or cut off
+			// already failed on its ending, which this adds nothing to.
+			stepsUnknown = true
+			if handle.TurnCap > 0 && unheld == "" {
+				unheld = uncountedCapWhat(handle.TurnCap, grokUnmarkedWhat)
+			}
 		case err == nil && began:
 			requests, undecided = n, 0
 		case err == nil:
@@ -1504,6 +1605,8 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	result.Continued, result.HarnessVersion = rec.continued, releaseOf(rec.release)
 	result.FellBack = sandbox.BoundFellBack(rec.why)
 	result.FellBackRefused = result.FellBack != "" && rec.refused
+	result.SearchSkipped = rec.searchSkipped()
+	result.SearchUnremoved = rec.unremoved
 	if result.Captured, err = r.captured(ctx, box, paths, rec); err != nil {
 		return sandbox.Result{}, fmt.Errorf("executor: reading the session the box packed: %w", err)
 	}
@@ -1691,7 +1794,15 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	// stop itself is kept either way ([sandbox.Result.StoppedAtCap]).
 	count := sandbox.RequestCount{Requests: requests, InFlight: inFlight, Undecided: undecided}
 	result.RoundCapped = result.StoppedAtCap
-	if verdict, past := capVerdict(handle.TurnCap, count, result.StoppedAtCap); past {
+	// A COUNT THAT COULD NOT TELL THE STEPS judges nothing: the run's cap was
+	// not held (unheld, above), and the transcript says the count is unknown.
+	judged := handle.TurnCap
+	if stepsUnknown && judged > 0 {
+		judged = 0
+		result.Transcript = strings.TrimSpace(activityline.Words(activityline.TagNote, grokUnmarkedNote) + "\n" +
+			result.Transcript)
+	}
+	if verdict, past := capVerdict(judged, count, result.StoppedAtCap); past {
 		result.Success, result.TurnCapExceeded = false, verdict.exceeded
 		result.RoundCapped = !verdict.exceeded
 		sentences = append(sentences, verdict.sentence)
@@ -1704,15 +1815,15 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	// ([sandbox.RequestCount]). A COUNTER'S DOUBT is said as its own: requests
 	// it was sent but could not count, at most as many as it holds ([keptCount]).
 	switch {
-	case count.Unjudged(handle.TurnCap) && doubted > 0:
+	case count.Unjudged(judged) && doubted > 0:
 		result.Success = false
 		sentences = append(sentences, fmt.Sprintf("the run's turn cap of %d could not be judged: its count of %d "+
-			"model request(s) leaves out up to %d more its counter was sent but could not count", handle.TurnCap,
+			"agent step(s) leaves out up to %d more its counter was sent but could not count", handle.TurnCap,
 			requests, doubted))
-	case count.Unjudged(handle.TurnCap):
+	case count.Unjudged(judged):
 		result.Success = false
 		sentences = append(sentences, fmt.Sprintf("the run's turn cap of %d could not be judged: %d line(s) of what "+
-			"it was counted off, past the %s a line is read within, may hold a model request whose marker neither "+
+			"it was counted off, past the %s a line is read within, may hold an agent's step whose marker neither "+
 			"end of the line showed", handle.TurnCap, undecided, humanSize(int64(r.lineBound))))
 	}
 	// AND A RUN WHOSE CAP'S ENFORCER NEVER RAN, which a report made a success
@@ -1762,11 +1873,11 @@ func capVerdict(turnCap int, count sandbox.RequestCount, stopped bool) (capJudgm
 		return capJudgment{}, false
 	}
 	if stopped && !count.Exceeds(turnCap) {
-		return capJudgment{sentence: fmt.Sprintf("the run was stopped at its turn cap of %d: it made %d model "+
-			"requests, the last already made as its harness was stopped", turnCap, count.Requests)}, true
+		return capJudgment{sentence: fmt.Sprintf("the run was stopped at its turn cap of %d: it took %d agent "+
+			"steps, the last already begun as its harness was stopped", turnCap, count.Requests)}, true
 	}
-	return capJudgment{exceeded: true, sentence: fmt.Sprintf("the turn cap of %d was exceeded: the run made %d "+
-		"model requests", turnCap, count.Requests)}, true
+	return capJudgment{exceeded: true, sentence: fmt.Sprintf("the turn cap of %d was exceeded: the run took %d "+
+		"agent steps", turnCap, count.Requests)}, true
 }
 
 // bridgeUnconnected is a run's failure where its harness ended it without ever

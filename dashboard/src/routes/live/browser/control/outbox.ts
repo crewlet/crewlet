@@ -80,9 +80,10 @@
  * on. A notice stands until another replaces it, or an act the person did
  * since is applied or asked about: what they had done before it says nothing
  * of it. A copy refused `no_selection` drops nothing, its answer saying it:
- * with nothing selected it copied nothing and changed nothing, so what
- * followed it in its batch, a cut's keys among them, goes next, as the
- * person's own browser would go on, ahead of what they did since.
+ * with nothing selected it copied nothing and changed nothing, so it clears a
+ * notice as an act applied does, and what followed it in its batch, a cut's
+ * keys among them, goes next, as the person's own browser would go on, ahead
+ * of what they did since.
  *
  * # What needs the person's word waits for it
  *
@@ -149,29 +150,36 @@
  * # How fast the input shows
  *
  * Each batch is stamped with the instant of the first thing the person did of
- * it, as the DOM event the panel read it from says ([actedAt]), so the wait of
- * a page too busy to read the event at once counts; what waited on their word,
- * no earlier than the word, the time they took to give it being theirs. What
- * goes ahead of a word ([Group.ahead]) waited on none, and keeps its own. A
- * release made as their hands leave, or in place of what was dropped, is
- * nothing they did on the page ([Group.theirs]) and dates no batch; one for a
- * button they let go off the page goes with their let go. The panel says which
- * batches a frame it painted shows, and when ([Outbox.painted]), as the frame's
- * tag lists them: those it is the first to show the change of, which only the
- * box knows. From stamp to paint is the batch's sample, in whole milliseconds,
- * taken once: numbers alone, never a word of what it carried. It rides the next
- * batch made, and one is made only once the batch before it is answered or
- * given up, so a sample goes once both its batch's answer and its paint are
- * known, in either order; it goes once, whatever becomes of the batch carrying
- * it. At most `BROWSER_LATENCY_MAX_SAMPLES` ride one batch, the oldest dropped
- * past that, and only where they fit beside the person's events, else they wait
- * for the next. The engine refuses a batch whole for one sample it does not
- * take, the person's events with it, so a sample past `BROWSER_LATENCY_MAX_MS`,
- * or of another hold, is never sent. A batch no tag lists gives none: it
- * changed nothing on screen, or was refused. Nor does one holding nothing the
- * person did, one done before the stream showing it opened (the person had
- * looked away, and that wait is no screen's), nor a hold's last, which no batch
- * follows.
+ * it but move the pointer, as the DOM event the panel read it from says
+ * ([actedAt]), so the wait of a page too busy to read the event at once counts;
+ * what waited on their word, no earlier than the word, the time they took to
+ * give it being theirs. What goes ahead of a word ([Group.ahead]) waited on
+ * none, and keeps its own. A move, no act of the person's ("Input waits a lease
+ * at most"), dates no batch, a button held or not: the box lists a batch on the
+ * first frame showing a change drawn within 250 ms of it, so a move that draws
+ * nothing, on its way to a click or to a button's let go, is listed on the
+ * frame showing that, and would time the pointer's travel, not how fast input
+ * shows. How fast hovering and dragging show goes unmeasured, even where a move
+ * draws at once, as a slider's does. A release made as their hands leave, or in
+ * place of what was dropped, is nothing they did on the page ([Group.theirs])
+ * and dates no batch either; one for a button they let go off the page goes
+ * with their let go. The panel says which batches a frame it painted shows, and
+ * when ([Outbox.painted]), as the frame's tag lists them: those it is the first
+ * to show the change of, which only the box knows. From stamp to paint is the
+ * batch's sample, in whole milliseconds, taken once: numbers alone, never a
+ * word of what it carried. It rides the next batch made, and one is made only
+ * once the batch before it is answered or given up, so a sample goes once both
+ * its batch's answer and its paint are known, in either order; it goes once,
+ * whatever becomes of the batch carrying it. At most
+ * `BROWSER_LATENCY_MAX_SAMPLES` ride one batch, the oldest dropped past that,
+ * and only where they fit beside the person's events, else they wait for the
+ * next. The engine refuses a batch whole for one sample it does not take, the
+ * person's events with it, so a sample past `BROWSER_LATENCY_MAX_MS`, or of
+ * another hold, is never sent. A batch no tag lists gives none: it changed
+ * nothing on screen, or was refused. Nor does one holding nothing the person
+ * did but move the pointer, one done before the stream showing it opened (the
+ * person had looked away, and that wait is no screen's), nor a hold's last,
+ * which no batch follows.
  *
  * Nothing a person types, pastes or copies is logged here.
  */
@@ -233,9 +241,9 @@ export interface InputAsk {
 
 /**
  * What the panel says of the person's input, until another replaces it, or an
- * act of theirs ([acted]) done since is applied or asked about. `typed` is how
- * many characters of the text dropped went first, as [InputAsk] counts them, 0
- * for none.
+ * act of theirs ([acted]) done since is applied, asked about, or a copy of
+ * nothing. `typed` is how many characters of the text dropped went first, as
+ * [InputAsk] counts them, 0 for none.
  */
 export type InputNotice =
   /**
@@ -258,12 +266,24 @@ export type InputNotice =
   /** A text past the bound, not sent. */
   | { kind: "too_long" }
   /** The browser restarted, what it had not played dropped. */
-  | { kind: "restarted" };
+  | { kind: "restarted" }
+  /**
+   * A press, or a drag's let go, made as the picture moved where it could
+   * not be kept (`steady.ts`), kept from the point of the page it was aimed
+   * at.
+   */
+  | { kind: "moved" };
 
 /** The person's input as the panel draws it. */
 export interface OutboxState {
   /** The box plays no input for this hold (`control_unavailable`): Hand back is left. */
   unavailable: boolean;
+  /**
+   * The boot input goes under: the newest view's, never one the browser has
+   * left, and "" before any and once it has left that. A dialog's or a
+   * select's id names another in another boot.
+   */
+  boot: string;
   /** What waits on the person's word, the rest of their input behind it; null with nothing asked. */
   ask: InputAsk | null;
   notice: InputNotice | null;
@@ -391,9 +411,14 @@ function answersDialog(events: readonly BrowserInputEvent[]): boolean {
   );
 }
 
-/** Whether e is an act of the person's: anything but a move, which hovering makes, and a release. */
-function acted(e: BrowserInputEvent): boolean {
-  return e.kind !== "release" && !(e.kind === "mouse" && e.action === "move");
+/** Whether e only moves the pointer, a button held or not. */
+function moving(e: BrowserInputEvent): boolean {
+  return e.kind === "mouse" && e.action === "move";
+}
+
+/** Whether e is an act of the person's: anything but a move ([moving]) and a release. */
+export function acted(e: BrowserInputEvent): boolean {
+  return e.kind !== "release" && !moving(e);
 }
 
 /** Whether e is typing: a text, or a key. */
@@ -494,7 +519,7 @@ interface Group {
  * page's clock: at, unless the browser gave none or stamps events on another
  * clock, as one counting from 1970 does, which puts it past now; then now.
  */
-function actedAt(at: number | undefined): number {
+export function actedAt(at: number | undefined): number {
   const now = performance.now();
   return at !== undefined && at >= 0 && at <= now ? at : now;
 }
@@ -587,7 +612,7 @@ function holdOf(s: ControlState): Hold | null {
 
 /** A launch's input to its browser ([outboxOf]); the module doc says how it is sent. */
 export class Outbox {
-  private snapshot: OutboxState = { unavailable: false, ask: null, notice: null };
+  private snapshot: OutboxState = { unavailable: false, boot: "", ask: null, notice: null };
   private readonly listeners = new Set<() => void>();
   /** The hold input goes under, null with none. */
   private hold: Hold | null = null;
@@ -777,6 +802,15 @@ export class Outbox {
   }
 
   /**
+   * A press, or a drag's let go, the person made as the picture moved where it
+   * could not be kept did not reach where they aimed: said, while input is
+   * taken.
+   */
+  moved(): void {
+    if (this.accepting()) this.say({ kind: "moved" });
+  }
+
+  /**
    * A frame is painted on the person's screen (`lib/useBrowserStream.ts`'s
    * `onPaint`): each batch its tag lists, of the hold, done since that screen's
    * stream opened and not measured yet, gives its sample.
@@ -936,11 +970,12 @@ export class Outbox {
   private publish(): void {
     const next: OutboxState = {
       unavailable: this.unavailable,
+      boot: this.retired.has(this.boot) ? "" : this.boot,
       ask: this.asked?.ask ?? null,
       notice: this.notice,
     };
     const s = this.snapshot;
-    const same = s.unavailable === next.unavailable && s.ask === next.ask;
+    const same = s.unavailable === next.unavailable && s.boot === next.boot && s.ask === next.ask;
     if (same && s.notice === next.notice) return;
     this.snapshot = next;
     for (const listener of [...this.listeners]) listener();
@@ -1071,10 +1106,13 @@ export class Outbox {
     Object.freeze(events);
     Object.freeze(latency);
     Object.freeze(body);
-    // From the first thing the person did of it, never from a release made
-    // for nothing they did ([Group.theirs]), which would date what they did
-    // early. The word floors only what waited on it, never what goes ahead.
-    const did = groups.filter((g) => g.theirs).map((g) => g.at);
+    // From the first thing the person did of it but move the pointer, which
+    // would time the pointer's travel to what it clicks or lets go (the module
+    // doc), and never from a release made for nothing they did
+    // ([Group.theirs]), which would date what they did early: a batch of those
+    // alone is not measured. The word floors only what waited on it, never
+    // what goes ahead.
+    const did = groups.filter((g) => g.theirs && !g.events.every(moving)).map((g) => g.at);
     const first = did.length > 0 ? Math.min(...did) : null;
     const floored = first === null || groups[0]!.ahead ? first : Math.max(this.worded, first);
     this.stamp(head.seq, floored);
@@ -1168,7 +1206,7 @@ export class Outbox {
       this.dropped(batch, true);
       this.tell(batch, { kind: "lost" });
     } else if (!refused) {
-      this.cleared(batch);
+      this.cleared(batch.act);
     } else if (current && refused.reason === "boot_changed") {
       this.restarted();
     } else if (current) {
@@ -1181,9 +1219,12 @@ export class Outbox {
     this.pump();
   }
 
-  /** batch was applied, or waits on the person's word: a notice said before its newest act is past. */
-  private cleared(batch: Batch): void {
-    if (batch.act > this.noticeAfter) this.notice = null;
+  /**
+   * The person's act-th act ([Group.act]) was applied, was a copy of nothing,
+   * or waits on their word: a notice said before it is past.
+   */
+  private cleared(act: number): void {
+    if (act > this.noticeAfter) this.notice = null;
   }
 
   /**
@@ -1209,9 +1250,12 @@ export class Outbox {
     const left = group.events.slice(from);
     if (refused.reason === "no_selection" && left[0]?.kind === "copy") {
       // A copy begins its group, and its answer is given: the rest goes next.
+      // What played ahead of it, and the copy, clear a notice as acts applied
+      // do; what goes next has not played.
       const after = left.slice(1);
       const rest = after.length > 0 ? [groupOf(after, { ...group, settle: null, typed: 0 })] : [];
       this.queue.unshift(...rest, ...batch.groups.slice(i + 1));
+      this.cleared(Math.max(...batch.groups.slice(0, i + 1).map((g) => g.act)));
       return;
     }
     // Its rest is as old an act, its copy's answer still to come where that is
@@ -1240,7 +1284,9 @@ export class Outbox {
     };
     const ahead = after.filter((g) => !waits(g)).map((g) => ({ ...g, ahead: true }));
     this.queue = [...ahead, ...this.queue.filter(waits)];
-    this.cleared(batch);
+    // What played, and what waits on the word, clear a notice; what goes ahead
+    // of the word has not played.
+    this.cleared(Math.max(...batch.groups.filter((g, k) => k <= i || waits(g)).map((g) => g.act)));
   }
 
   /**

@@ -97,3 +97,191 @@
   white-space: pre-wrap;
   unicode-bidi: plaintext;
 }
+
+/* ---- The page, while held ------------------------------------------------------
+   What the person acts on the page by, under the row: the bar, then what comes
+   by itself, what the page asks first and what became of their input, then the
+   text field and the tabs. Nothing here is drawn over the picture. */
+.browser-control-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-3);
+  min-width: 0;
+}
+.browser-control-presses,
+.browser-control-answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-2);
+}
+.browser-control-tabs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* The tab in view: marked by its ground as by its words, so neither alone says it. */
+.browser-control-tab[aria-current="true"] {
+  background: var(--color-surface-elevated);
+  cursor: default;
+}
+.browser-control-tab-words {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-1) var(--spacing-2);
+  min-width: 0;
+  text-align: start;
+}
+/* A title takes two lines at most (`.clamp`): the tab's host, under it, says
+   where it is. */
+.browser-control-tab-title {
+  color: var(--color-text-primary);
+}
+/* A TAB'S TITLE IS THE PAGE'S WORDS, set apart from Crewlet's by the rule a
+   quotation takes, as a page's words are in what it asks, so a title written
+   as one of Crewlet's presses reads as a tab's. In the ink of the tab's host
+   rather than a border's, which the ground of the tab in front swallows in a
+   dark theme. */
+.browser-control-tab-quote {
+  padding-inline-start: var(--spacing-2);
+  border-inline-start: 2px solid var(--color-text-tertiary);
+}
+/* What names the list, so its presses read as the page's tabs. */
+.browser-control-tabs-heading {
+  margin: 0 0 var(--spacing-1);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-secondary);
+}
+.browser-control-tab-marks {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-1);
+}
+.browser-control-tab-host {
+  flex: 0 0 100%;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-tertiary);
+}
+.browser-control-text {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--spacing-2);
+}
+.browser-control-text > :first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+/* THE SINK, where keys go to the page: out of sight but focusable, so an input
+   method composes in it; while it has focus the picture says so with the ring
+   any focused control wears. */
+.browser-control-sink {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  resize: none;
+  white-space: nowrap;
+}
+.browser-panel:has(.browser-control-sink:focus) > .browser-frame {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+/* WHILE THE PICTURE TAKES THE PERSON'S INPUT, its sink drawn, a finger's pan
+   on it scrolls the page (`capture.ts`), so the dashboard does not scroll
+   under the finger; a pinch still zooms the dashboard. */
+.browser-panel:has(.browser-control-sink) > .browser-frame img {
+  touch-action: pinch-zoom;
+}
+/* WHAT THE PAGE ASKS, set apart from the controls by an edge of its own. */
+.browser-control-page-ask {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  min-width: 0;
+  padding: var(--spacing-3);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+}
+.browser-control-page-ask:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+/* A PAGE'S OWN WORDS, as it wrote them: its lines kept, and set apart from
+   Crewlet's by the rule a quotation takes, on the panel's side whatever their
+   direction. A message runs to 1,000 characters, a line each if the page
+   likes: past a third of the view it scrolls, so the answers stay near it. */
+.browser-control-page-words {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+}
+.browser-control-page-words p {
+  margin: 0;
+}
+.browser-control-page-quote {
+  max-height: calc(100cqb / 3);
+  overflow-y: auto;
+  padding-inline-start: var(--spacing-3);
+  border-inline-start: 2px solid var(--color-border-strong);
+}
+.browser-control-page-quote:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+/* Each line in its own direction, as a page may write lines of both. */
+.browser-control-page-message {
+  font-size: var(--font-size-compact);
+  color: var(--color-text-primary);
+  white-space: pre-wrap;
+  unicode-bidi: plaintext;
+}
+.browser-control-page-text {
+  color: var(--color-text-primary);
+}
+/* THE SELECT'S OPTIONS, which a page may number in hundreds: a list that
+   scrolls within half the view, so the ask's words above it stay in it. */
+.browser-control-options {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100cqb / 2);
+  margin: 0;
+  padding: var(--spacing-1);
+  overflow-y: auto;
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  list-style: none;
+}
+.browser-control-options:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+.browser-control-option-mark {
+  display: inline-flex;
+  flex: 0 0 1rem;
+}
+.browser-control-option-label {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+/* An option's label takes its row's ink, which says it is unavailable or
+   under the arrows. */
+.browser-control-option-label .browser-control-page-text {
+  color: inherit;
+}
+.browser-control-option-note {
+  flex: none;
+  font-size: var(--font-size-xs);
+}
+.browser-control-by-hand {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+}

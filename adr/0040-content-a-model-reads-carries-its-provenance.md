@@ -237,7 +237,10 @@ since a transcript quotes whatever its run's tools returned. A note a person
 sent that run was an instruction to it, and read back it is the history of one,
 fenced like every other entry. The session tools' one door to the rule is
 accounted for among the trust doors, and the sweep derives both tools from what
-their answers carry.
+their answers carry. This binds those two tools: what Hermes Agent's own
+`session_search` hands its model of the same sessions is an exception, decided
+in ADR-0073's amendment "a harness that searches its own store holds the
+seat's other sessions".
 
 ## Amendment: an image a tool's answer carries is vouched for by its text
 

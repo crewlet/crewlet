@@ -62,13 +62,13 @@ func TestARunWhoseSpendRecordCannotBeReadIsChargedAndMarked(t *testing.T) {
 		uncounted bool
 	}{
 		{"no usage file", func(*testing.T, executor.Paths, string) {}, whole, wholeOut, types.SpendWhyUsageLineMissing, false},
-		{"a pipe for the usage file", usage(pipe), whole, wholeOut, types.SpendWhyMemoryUncounted, false},
-		{"a directory for the usage file", usage(directory), whole, wholeOut, types.SpendWhyMemoryUncounted, false},
+		{"a pipe for the usage file", usage(pipe), whole, wholeOut, types.SpendWhyUsageTotalUnread, false},
+		{"a directory for the usage file", usage(directory), whole, wholeOut, types.SpendWhyUsageTotalUnread, false},
 		{"a link for the usage file", usage(func(t *testing.T, at string) { link(t, "/dev/null", at) }), whole, wholeOut,
-			types.SpendWhyMemoryUncounted, false},
+			types.SpendWhyUsageTotalUnread, false},
 		{"a directory for the launch's size", func(t *testing.T, p executor.Paths, _ string) {
 			directory(t, p.QwenUsageBefore())
-		}, whole, wholeOut, types.SpendWhyMemoryUncounted, false},
+		}, whole, wholeOut, types.SpendWhyUsageTotalUnread, false},
 		{"a pipe for the chat file", func(t *testing.T, _ executor.Paths, chat string) { pipe(t, chat) }, streamed,
 			streamedOut, types.SpendWhyRecordRefused, true},
 		{"a directory for the pointer", func(t *testing.T, p executor.Paths, _ string) {

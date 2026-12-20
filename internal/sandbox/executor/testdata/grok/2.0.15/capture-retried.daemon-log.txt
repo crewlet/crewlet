@@ -1,0 +1,32 @@
+[grok-host-server] running in this process through /home/user/.grok/runtime/044cda11689a69e8b64e8dd29d734ac0e81967af41368d10028014522bf54768/grok-host-server.node
+[skills] mirrored 401 files into /home/user/.grok/bundled/skills (0 moved aside, 0 unchanged)
+(node:1579) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+listening unix:///home/user/.grok/agent-host/daemon-1510.sock
+[hostStorage] startup reconciliation walked 0 session dir(s) in 5ms: opened 0 store(s), reclaimed 0 torn seed(s) and 0 orphan(s)
+[hostStorage] seeded host-native storage for session 76567382-c7d3-4ff0-898a-16938ca50c85 (0 piece(s) copied)
+[exec] session ignore scan roots: 1, no home root: off
+21:22:58.281 INFO  [isSandboxHelperSupported] Starting sandbox support check...
+21:22:58.282 INFO  [checkBinaryAvailable] Resolved binary path: undefined
+21:22:58.282 INFO  [checkBinaryAvailable] Binary path not set, returning false
+21:22:58.282 INFO  [isSandboxHelperSupported] Binary not available, returning false. Reason: Sandbox binary path was not configured
+[mcp user] serving /home/user; its MCP servers start at their first use
+21:22:58.424 INFO  CursorPluginsAgentSkillsService load completed meta={durationMs: 140, ruleCount: 0, skillCount: 0}
+@anysphere/agent-host:turn-routing: Selected Agent Host turn runtime {"runtime":"managed-local","disposition":"expected","reason":"private-inference-eligible","conversationId":"76567382-c7d3-4ff0-898a-16938ca50c85","generationUUID":"98775bad-be42-456e-95dc-4e17ca563c09","actionCase":"userMessageAction","modelId":"stub-model"}
+warn @anysphere/agent-host:local-loop-agent-client: Privacy mode unresolved; assuming NO_STORAGE {"requestId":"98775bad-be42-456e-95dc-4e17ca563c09"}
+@anysphere/agent-client:turn-runner: [private_inference_agent_retries] Initial request {"attempt":0,"actionCase":"userMessageAction","requestId":"98775bad-be42-456e-95dc-4e17ca563c09"}
+debug @anysphere/agent-host:local-loop-agent-client: Local loop agent events unbound by policy {"loop":"local_loop","requestId":"98775bad-be42-456e-95dc-4e17ca563c09","attemptRequestId":"98775bad-be42-456e-95dc-4e17ca563c09","reason":"private inference: AdmitRun has no server stream for agent events; only usage is reported"}
+21:22:58.590 INFO  AgentSkillsCursorRulesService load completed meta={durationMs: 312, ruleCount: 21, skillCount: 21, servedFromCache: false}
+@anysphere/agent-host:managed-local-mode-config: Local loop mode tool set {"loop":"local_loop","action":"userMessageAction","modelName":"stub-model","mode":"AGENT","modeConfigRows":5,"askQuestionTool":true,"switchModeTargetModes":["plan","agent"],"useNewPlanModePrompts":false,"askQuestionToolName":"AskQuestion","autoRejectFirstAskQuestion":false,"askQuestionConfigShipped":true,"staticTools":["Shell","Glob","Grep","Await","Read","Delete","StrReplace","Write","EditNotebook","TodoWrite","WebSearch","SendFeedback","Task","GetMcpTools","ListMcpResources","FetchMcpResource","CallMcpTool"],"dynamicTools":[]}
+xai-grok-agent-host usage {"conversationId":"76567382-c7d3-4ff0-898a-16938ca50c85","usage":{"invocationId":"9c502627-0931-43c8-9554-7453776db435","modelId":"stub-model","observedAt":"2026-12-18T21:22:58.784Z","status":1,"usage":{"inputTokens":10,"outputTokens":5,"inputTokensDetails":{"cachedTokens":0},"outputTokensDetails":{"reasoningTokens":0}}}}
+@anysphere/agent: Running step {"loop":"local_loop","action":"userMessageAction","modelName":"stub-model"}
+xai-grok-agent-host usage {"conversationId":"76567382-c7d3-4ff0-898a-16938ca50c85","usage":{"invocationId":"185838e5-08a9-454a-8fbd-836f0b274ac7","modelId":"stub-model","observedAt":"2026-12-18T21:22:58.894Z","status":1,"usage":{"inputTokens":10,"outputTokens":5,"inputTokensDetails":{"cachedTokens":0},"outputTokensDetails":{"reasoningTokens":0}}}}
+debug @anysphere/agent: Setting token details for client token ring {"loop":"local_loop","action":"userMessageAction","modelName":"stub-model","usedTokens":15,"maxTokens":256000,"inputTokens":10,"outputTokens":5,"cacheReadTokens":0,"cacheWriteTokens":0}
+@anysphere/agent-client:turn-runner: [private_inference_agent_retries] Request successful {"attempt":0,"actionCase":"userMessageAction","requestId":"98775bad-be42-456e-95dc-4e17ca563c09","originalRequestId":"98775bad-be42-456e-95dc-4e17ca563c09"}
+agent-host:storage: Turn terminal blob reads {"component":"storage","sessionId":"76567382-c7d3-4ff0-898a-16938ca50c85","turnId":"98775bad-be42-456e-95dc-4e17ca563c09","source":"host_sqlite","count":1,"hits":1,"misses":0,"errors":0}
+xai-grok-agent-host usage {"conversationId":"76567382-c7d3-4ff0-898a-16938ca50c85","usage":{"invocationId":"7fce6768-9d3a-441a-9f15-0918d45a62bb","modelId":"stub-model","observedAt":"2026-12-18T21:22:58.984Z","status":1,"usage":{"inputTokens":10,"outputTokens":5,"inputTokensDetails":{"cachedTokens":0},"outputTokensDetails":{"reasoningTokens":0}}}}
+[memory] memory capture failed {"sessionId":"76567382-c7d3-4ff0-898a-16938ca50c85","jobId":"cap_800c42b44707e694ebdbff24","attempt":1,"class":"malformed_output","terminal":false,"error":"malformed extraction output: Unexpected token 'P', \"PROBE-DONE\" is not valid JSON"}
+[hostStorage] catalog skips 0 child directories
+xai-grok-agent-host usage {"conversationId":"76567382-c7d3-4ff0-898a-16938ca50c85","usage":{"invocationId":"0df277a7-fc75-4298-b694-9558dca5a464","modelId":"stub-model","observedAt":"2026-12-18T21:22:59.032Z","status":1,"usage":{"inputTokens":10,"outputTokens":5,"inputTokensDetails":{"cachedTokens":0},"outputTokensDetails":{"reasoningTokens":0}}}}
+[memory] memory capture failed {"sessionId":"76567382-c7d3-4ff0-898a-16938ca50c85","jobId":"cap_800c42b44707e694ebdbff24","attempt":2,"class":"malformed_output","terminal":false,"error":"malformed extraction output: Unexpected token 'P', \"PROBE-DONE\" is not valid JSON"}
+[mcp user] stopping

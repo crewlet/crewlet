@@ -146,6 +146,9 @@ type KubeBoxes struct {
 
 var _ Provider = (*KubeBoxes)(nil)
 
+// BoxHome is every pod box's home, its fixed one ([Manager.BoxHome]).
+func (k *KubeBoxes) BoxHome() string { return DefaultHome }
+
 // defaultNodeID is the node id a node takes when it names none
 // (config.DefaultNodeID, which this package cannot import).
 const defaultNodeID = "node-0"

@@ -74,7 +74,7 @@ func endWords(b provenance.Boundary, t coord.BrowserControlTenure) string {
 	case coord.ControlHandedBack:
 		how = ", and handed it back"
 	case coord.ControlLapsed:
-		how = ", until Crewlet stopped hearing from them"
+		how = ", until their control timed out"
 	case coord.ControlIdle:
 		how = fmt.Sprintf(", until %s passed without input", statelog.Spoken(browser.IdleLimit))
 	case coord.ControlRevoked:

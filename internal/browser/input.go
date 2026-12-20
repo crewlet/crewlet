@@ -101,7 +101,7 @@ type Event struct {
 	DX        *float64   `json:"dx,omitzero"`
 	DY        *float64   `json:"dy,omitzero"`
 	// Key is a key event's named key; Code, only with Alt, Control or Meta
-	// among its Modifiers, the letter's or digit's key it names by its place.
+	// among its Modifiers, the key it names by its place ([KeyCode]).
 	Key  NamedKey `json:"key,omitzero"`
 	Code KeyCode  `json:"code,omitzero"`
 	// Text is what a person typed, pasted or composed, 1 to MaxTextChars code
@@ -257,10 +257,15 @@ func NamedKeys() []NamedKey {
 // Valid reports whether k is a named key.
 func (k NamedKey) Valid() bool { return slices.Contains(NamedKeys(), k) }
 
-// KeyCode is a letter's or a digit's key by its place, KeyA to KeyZ and
-// Digit0 to Digit9, which a key event names only under Alt, Control or Meta:
-// a shortcut, whose letter no layout changes, while text a person types
-// arrives committed, whatever their layout.
+// KeyCode is a key that types a character, by its place on a US layout as
+// the browser names it (KeyboardEvent.code): a letter's, KeyA to KeyZ; a
+// digit's, Digit0 to Digit9; punctuation's, Minus to Backquote; Space; or a
+// keypad operator's. A key event names one only under Alt, Control or Meta: a
+// shortcut, which a page reads as that key and the character it bears on that
+// layout, the box's keyboard (Playwright's), while text a person types
+// arrives committed, whatever their layout. That keyboard has no ISO layout's
+// extra key (IntlBackslash), and plays the keypad's digits and point as the
+// keys they move by with NumLock off, so none of them is one.
 type KeyCode string
 
 // The key codes.
@@ -301,6 +306,24 @@ const (
 	CodeDigit7 KeyCode = "Digit7"
 	CodeDigit8 KeyCode = "Digit8"
 	CodeDigit9 KeyCode = "Digit9"
+
+	CodeMinus        KeyCode = "Minus"
+	CodeEqual        KeyCode = "Equal"
+	CodeBracketLeft  KeyCode = "BracketLeft"
+	CodeBracketRight KeyCode = "BracketRight"
+	CodeBackslash    KeyCode = "Backslash"
+	CodeSemicolon    KeyCode = "Semicolon"
+	CodeQuote        KeyCode = "Quote"
+	CodeComma        KeyCode = "Comma"
+	CodePeriod       KeyCode = "Period"
+	CodeSlash        KeyCode = "Slash"
+	CodeBackquote    KeyCode = "Backquote"
+	CodeSpace        KeyCode = "Space"
+
+	CodeNumpadDivide   KeyCode = "NumpadDivide"
+	CodeNumpadMultiply KeyCode = "NumpadMultiply"
+	CodeNumpadSubtract KeyCode = "NumpadSubtract"
+	CodeNumpadAdd      KeyCode = "NumpadAdd"
 )
 
 // KeyCodes is every key code.
@@ -308,7 +331,9 @@ func KeyCodes() []KeyCode {
 	return []KeyCode{CodeKeyA, CodeKeyB, CodeKeyC, CodeKeyD, CodeKeyE, CodeKeyF, CodeKeyG, CodeKeyH, CodeKeyI, CodeKeyJ,
 		CodeKeyK, CodeKeyL, CodeKeyM, CodeKeyN, CodeKeyO, CodeKeyP, CodeKeyQ, CodeKeyR, CodeKeyS, CodeKeyT, CodeKeyU,
 		CodeKeyV, CodeKeyW, CodeKeyX, CodeKeyY, CodeKeyZ, CodeDigit0, CodeDigit1, CodeDigit2, CodeDigit3, CodeDigit4,
-		CodeDigit5, CodeDigit6, CodeDigit7, CodeDigit8, CodeDigit9}
+		CodeDigit5, CodeDigit6, CodeDigit7, CodeDigit8, CodeDigit9, CodeMinus, CodeEqual, CodeBracketLeft,
+		CodeBracketRight, CodeBackslash, CodeSemicolon, CodeQuote, CodeComma, CodePeriod, CodeSlash, CodeBackquote,
+		CodeSpace, CodeNumpadDivide, CodeNumpadMultiply, CodeNumpadSubtract, CodeNumpadAdd}
 }
 
 // Valid reports whether c is a key code.

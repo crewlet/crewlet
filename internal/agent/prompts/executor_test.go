@@ -417,16 +417,15 @@ func TestNoMemoryNoteLeavesThePromptAsItWas(t *testing.T) {
 
 // "## YOUR MEMORY" IS TRUE OF EVERY RUN THE CHAIN CAN LAUNCH: a chain of
 // keepers is told its memory stays with the seat; a chain with a member that
-// keeps none is told which harnesses keep it and that a run on another starts
-// without it; a chain that keeps none is told nothing it saves outlasts the run,
-// and nothing of who reads a memory it does not have; a member whose vendor
-// keeps its memory is told where, keepers or none, what may be saved there,
-// and never that nothing outlasts the run nor that its run saves nothing.
-//
-// Mutation, each red: tell a mixed chain the all-keepers sentence; leave a
-// keeper out of the mixed sentence; tell a keeperless chain what memory is for;
-// drop the vendor's note or the save rule, tell its keeperless chain
-// memoryNone, or its mixed chain that the other run saves nothing.
+// keeps none is told which harnesses keep it and that a run on another, or on
+// a keeper in a cell where it keeps none, starts without it; a chain keeping
+// none is told nothing it saves outlasts the run, and nothing of who reads it;
+// a member whose vendor keeps its memory is told where, what may be saved
+// there, and never that nothing outlasts the run. Mutations, each red: tell a
+// mixed chain the all-keepers sentence; leave a keeper out; call a keeper's
+// other cell another harness; tell a keeperless chain what memory is for; drop
+// the vendor's note or the save rule, tell its keeperless chain memoryNone, or
+// its mixed chain that the other run saves nothing.
 func TestYourMemoryIsTrueOfEveryRunTheChainCanLaunch(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -442,10 +441,17 @@ func TestYourMemoryIsTrueOfEveryRunTheChainCanLaunch(t *testing.T) {
 		{"two of three keep it", SeatMemory{Keepers: []string{"Claude Code", "Hermes Agent"}, Unkept: true},
 			[]string{"only Claude Code and Hermes Agent keep it between runs", memoryKept},
 			[]string{"stays with the seat"}},
+		{"one harness, not in another cell", SeatMemory{Keepers: []string{"Grok Build"}, UnkeptCell: true},
+			[]string{"only Grok Build keeps it between runs: a run of this harness in another cell starts without it"},
+			[]string{"another of its harnesses", "stays with the seat"}},
+		{"two, one not in another cell, beside one keeping none", SeatMemory{Keepers: []string{"Grok Build",
+			"Claude Code"}, Unkept: true, UnkeptCell: true},
+			[]string{"a run on another of its harnesses, or of one of them in another cell, starts without it"},
+			[]string{"stays with the seat"}},
 		{"none keeps it", SeatMemory{Unkept: true, Note: "unreachable"},
 			[]string{memoryNone}, []string{memoryKept, "unreachable", "stays with the seat"}},
 		{"none keeps it, a vendor keeps its own", SeatMemory{Unkept: true, Elsewhere: "VENDOR-MARK"},
-			[]string{memoryNoneOwn + " " + memorySave + "\nVENDOR-MARK"},
+			[]string{memoryNoneOwn + " " + memorySave + memorySpans + "\nVENDOR-MARK"},
 			[]string{memoryNone, memoryUse, "stays with the seat"}},
 		{"one keeps it, a vendor keeps its own",
 			SeatMemory{Keepers: []string{"Claude Code"}, Unkept: true, Note: "NOTE-MARK", Elsewhere: "VENDOR-MARK"},
@@ -467,6 +473,35 @@ func TestYourMemoryIsTrueOfEveryRunTheChainCanLaunch(t *testing.T) {
 			if strings.Contains(section, n) {
 				t.Errorf("%s: your_memory says %q:\n%s", tc.name, n, section)
 			}
+		}
+	}
+}
+
+// A SEAT IS TOLD ITS PAST SPANS EVERYONE IT WORKED FOR, whatever keeps its
+// memory: its sessions are the seat's whoever each turn worked for, and a
+// harness's own session search finds them, so "## Your memory" says once that
+// the seat judges what of one person's material it passes to another, naming
+// its memory only where a harness or its vendor keeps one.
+//
+// Mutation: drop the rule from any variant, or name a memory where none is
+// kept, and a case goes red.
+func TestASeatIsToldItsPastSpansEveryoneItWorkedFor(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		memory SeatMemory
+		rule   string
+	}{
+		"a chain that keeps memory": {SeatMemory{Keepers: []string{"Hermes Agent"}}, "Your sessions and memory " + spanPeople},
+		"a chain that keeps none":   {SeatMemory{}, "Your sessions " + spanPeople},
+		"a vendor that keeps its own": {SeatMemory{Unkept: true, Elsewhere: "VENDOR-MARK"},
+			"Your sessions and memory " + spanPeople},
+	} {
+		section, ok := slice(BuildExecutor(lead(), ExecutorInput{Memory: tc.memory}), KeyYourMemory)
+		if !ok {
+			t.Fatalf("%s: no your_memory section", name)
+		}
+		if n := strings.Count(section, spanPeople); n != 1 || !strings.Contains(section, tc.rule) {
+			t.Errorf("%s: your_memory says the rule %d times, want once as %q:\n%s", name, n, tc.rule, section)
 		}
 	}
 }

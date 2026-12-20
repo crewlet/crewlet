@@ -627,7 +627,7 @@ func (a AntigravityCLI) agyStage(ctx context.Context, box sandbox.Sandbox, req s
 	servers map[string]sandbox.MCPServer, steer sandbox.SteerWiring, dir, nonce string, helper bool,
 	paths Paths) ([]string, error) {
 
-	if err := execOK(ctx, box, "rm -rf "+shellword.Quote(dir), "removing an earlier run's staged files"); err != nil {
+	if err := execOK(ctx, box, clearLaunchFiles(paths.WorkDir(), dir), "removing an earlier run's staged files"); err != nil {
 		return nil, err
 	}
 	mcp, names, err := agyMCPConfig(servers, nonce)

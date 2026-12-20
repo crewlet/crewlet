@@ -28,6 +28,7 @@ import {
 import { EXECUTOR_TAIL_POLL_MS } from "~/contract/executor.ts";
 import { EMPTY_VIEW } from "~/lib/useLiveTail.ts";
 import { Waterfall, holdingLine, liveState, steerMarks } from "./Waterfall.tsx";
+import { browserHolds } from "./holds.ts";
 import { withDerived } from "~/test/org.ts";
 import { afterMicrotasks } from "~/test/settle.ts";
 
@@ -127,6 +128,7 @@ function mount(
             model={model}
             phases={phases}
             marks={steerMarks(events, "turn-1")}
+            holds={browserHolds([])}
             agent="SWE"
             selected={selected}
             onSelect={(id) => {
@@ -686,7 +688,9 @@ describe("a person's note", () => {
       expect(screen.getAllByText(tag).length).toBeGreaterThan(0);
     }
     // THE LAUNCH'S BADGE SAYS EVERY END AT ITS STEPS.
-    const badge = within(screen.getByRole("button", { name: /^Launch/ })).getByText("note");
+    const badge = within(screen.getByRole("button", { name: /^Launch/ }))
+      .getByText("note")
+      .closest("[title]")!;
     expect(badge.getAttribute("title")).toBe(
       "Your note was taken here and never reached its reader; Your note was handed over here and never confirmed; " +
         "Your note was read here",
@@ -720,7 +724,9 @@ describe("a person's note", () => {
       ),
     ).toBeTruthy();
     expect(screen.queryByText(/never handed/)).toBeNull();
-    const badge = within(screen.getByRole("button", { name: /^Launch/ })).getByText("note");
+    const badge = within(screen.getByRole("button", { name: /^Launch/ }))
+      .getByText("note")
+      .closest("[title]")!;
     expect(badge.getAttribute("title")).toBe(
       "Your note was taken here and never reached its reader",
     );
@@ -754,10 +760,24 @@ describe("a person's note", () => {
       screen.getByText(/taken by the turn in Execute, but it never reached its reader/),
     ).toBeTruthy();
     expect(screen.queryByText(/never handed/)).toBeNull();
-    const badge = within(screen.getByRole("button", { name: /^Launch/ })).getByText("note");
+    const badge = within(screen.getByRole("button", { name: /^Launch/ }))
+      .getByText("note")
+      .closest("[title]")!;
     expect(badge.getAttribute("title")).toBe(
       "Your note was taken here and never reached its reader",
     );
+  });
+
+  // A TURN WHOSE ANSWER HOLDS ITS NOTES AND NOTHING TIMED draws the notes: the
+  // node that stored its launch may not have answered the fleet's read, and
+  // "Nothing recorded yet" would say nobody sent one.
+  //
+  // Mutation: decide the empty trace by its spans alone.
+  test("a turn with notes and nothing timed draws its notes", async () => {
+    mount([event("agent_turn_steered", 2_000, { note_id: "n1", outcome: "expired" })], RUNNING);
+    await flush();
+    expect(screen.queryByText("Nothing recorded yet.")).toBeNull();
+    expect(screen.getByRole("region", { name: "Notes sent to this turn" })).toBeTruthy();
   });
 
   // NAMED BY ITS HEADING, which a screen reader announces: an `aria-label` on

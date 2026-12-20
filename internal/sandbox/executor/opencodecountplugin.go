@@ -41,6 +41,6 @@ func (openCodeCountCounter) counterPath(paths Paths) string { return paths.OpenC
 // unarmed implements [keptCounter]: a capped run whose plugin never wrote its
 // counter had nothing counting its requests.
 func (openCodeCountCounter) unarmed(turnCap int) string {
-	return fmt.Sprintf("this run had a turn cap of %d model requests, and the plugin that counts them for it "+
-		"never loaded, so its requests were not counted", turnCap)
+	return fmt.Sprintf("this run had a turn cap of %d agent steps, and the plugin that counts them for it "+
+		"never loaded, so its steps were not counted", turnCap)
 }

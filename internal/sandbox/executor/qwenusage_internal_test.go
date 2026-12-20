@@ -91,13 +91,14 @@ func TestAKilledRunIsChargedItsChatFileAndTheGapIsNamed(t *testing.T) {
 
 // AN UNREAD TOTAL MARKS ITS RUN, BUT NEVER OVER AN EARLIER READ'S MARK, AND A
 // WHOLE ONE CLEARS NONE: charged off the record alone, the run is cut, or
-// unknown where the record charged nothing; a run its chat file already
-// marked keeps that reason; a total read whole leaves the mark it found,
-// since the model's shell may have written it.
+// unknown where the record charged nothing, for the total unread, a read's
+// fault that raises `spend_unread`, never the memory pass a counted row counts;
+// a run its chat file already marked keeps that reason; a total read whole
+// leaves the mark it found, since the model's shell may have written it.
 //
 // Mutation: mark a whole total, overwrite an earlier mark, clear a mark on a
-// whole total, mark cut over a charge of nothing, or call a line never written
-// one that does not read, and a row goes red.
+// whole total, mark cut over a charge of nothing, call a line never written
+// one that does not read, or name it memory uncounted: a row goes red.
 func TestAnUnreadTotalMarksItsRunUnlessAnEarlierReadDid(t *testing.T) {
 	t.Parallel()
 	first, second := qwenUsageFixture(t)
@@ -120,9 +121,9 @@ func TestAnUnreadTotalMarksItsRunUnlessAnEarlierReadDid(t *testing.T) {
 		wantWhy types.SpendGapWhy
 	}{
 		{"unread, the record charged some", &runSpend{input: 20, output: 10}, unread, "", "", types.SpendCut,
-			types.SpendWhyMemoryUncounted},
+			types.SpendWhyUsageTotalUnread},
 		{"unread, the record charged nothing", nil, unread, "", "", types.SpendUnknown,
-			types.SpendWhyMemoryUncounted},
+			types.SpendWhyUsageTotalUnread},
 		{"never written, the record charged some", &runSpend{input: 20, output: 10}, unwritten, "", "",
 			types.SpendCut, types.SpendWhyUsageLineMissing},
 		{"never written, the record charged nothing", nil, unwritten, "", "", types.SpendUnknown,

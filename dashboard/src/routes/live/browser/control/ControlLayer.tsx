@@ -12,12 +12,16 @@
  * line; what a press asks, the warning before a take or the hand-back's form;
  * one row of at most two presses; and what is so meanwhile: how control ended,
  * what the state is or waits for, why a press is held, a refusal, a note kept
- * for the person, a late take, the idle warning, an interruption, a picture not
- * shown, who else watches. All the engine says stands under the row, so none
- * of it moves a button from under the pointer.
+ * for the person, the idle warning, the page while held, a late take, an
+ * interruption, a picture not shown, who else watches. The idle warning stands
+ * with the facts of control, near the picture, never past the page's text
+ * field and tabs, out of view; the page's presses take a pointer's press only
+ * once they have stood where they are (`presses.ts`), since it moves them.
  *
- * The row's first place goes on and its second steps back, in every state, so
- * a button that changes as it is reached for does what was meant or less:
+ * All the engine says stands under the row but who has the browser, which
+ * leads every state and can take another line as it changes. So the row's
+ * first place goes on and its second steps back, in every state, and a button
+ * that moves or changes as it is reached for does what was meant or less:
  * Cancel becomes Let go, which ends the same hold, and the take waited for
  * becomes Hand back, which opens its form. What a press asks begins in the
  * row's own place, with words, so the second click of a double click confirms
@@ -48,20 +52,42 @@
  * without the person letting go, who drops it by doing so. Each is labelled
  * with what became of it, and lines it wrote stay its own (`unicode-bidi`).
  *
+ * # The page, while held
+ *
+ * While the reader holds the browser, what they act on the page by stands
+ * under the row and what it says (`Holding.tsx`): the page's bar, what the
+ * page asks, what became of their input, the text field and the tabs, its
+ * picture's props handed to the panel ([ControlLayerProps.onPicture]), whose
+ * own list of the tabs gives way to the page's ([ControlLayerProps.onTabs]).
+ * Meanwhile the picture is kept where the reader sees it, whatever is drawn
+ * above the panel, and a press counts only once it stood there (`steady.ts`,
+ * [ControlLayerProps.frame]). A box that plays no input leaves Hand back alone
+ * ([useWatchOnly]), and the idle warning says to hand it back.
+ *
  * # What is heard, and where focus goes
  *
  * One polite region says each fact once, as it comes true ([useHeard]): no
- * figure that only counts, the idle warning again only as the form opens,
- * which changes what to do before its end, and nothing that was true when the
- * region is first drawn, which arrives with the panel rather than as news. A
- * press moves focus to what its state asks next: the warning, which a repeated
- * Enter cannot confirm, the form's first answer, or the controls themselves
- * once control has ended. A state that changes by itself moves focus only
- * where the control that held it went with it (`lib/focusLanding.ts`).
+ * figure that only counts, the idle warning again only as what to do before
+ * its end changes, and nothing that was true when the region is first drawn,
+ * which arrives with the panel rather than as news. The same words of a later
+ * fact, a second refusal alike, are said again, and the held page's facts of a
+ * change with the layer's, so each change is said whole. A press moves focus
+ * to what its state asks next: the warning, which a repeated Enter cannot
+ * confirm, the form's first answer, or the controls themselves once control
+ * has ended. A state that changes by itself moves focus only where the control
+ * that held it went with it (`lib/focusLanding.ts`); where that was the
+ * picture's own keyboard, as its picture stops being live, to the controls
+ * and none of their presses, since the keys still coming would press one, as
+ * a press on the picture that goes nowhere does ([keepKeys]). Those keys were
+ * meant for the page: until focus leaves the controls, one that types or
+ * moves does nothing there ([typedOn]), where the web browser's own would
+ * scroll the dashboard, find in it or go back a page, taking the picture from
+ * where the person looks again. Tab still moves on, so no keyboard is caught.
  */
 
 import {
   Fragment,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -70,6 +96,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
   type Ref,
+  type RefObject,
 } from "react";
 import { Button, Callout, ConsequenceList, RefusalStrip } from "@crewlethq/ui";
 
@@ -86,9 +113,20 @@ import type { BrowserControl, BrowserControlTaken } from "~/protocol/types.ts";
 import "~/styles/browser-control.css";
 import type { BrowserWatch } from "../watch.ts";
 import { HandBackForm, handBackHeld, type HandBackDraft } from "./HandBackForm.tsx";
+import { Holding, type Fact, type PictureProps } from "./Holding.tsx";
+import { outboxOf } from "./outbox.ts";
 import { WhoHasIt, usePeople, type People, type Somebody } from "./people.tsx";
+import { PictureStood, usePicturePresses, type StillPresses } from "./presses.ts";
+import { useSteady } from "./steady.ts";
 import { Said } from "./Said.tsx";
-import { controlOf, noteOf, ours, type ControlState, type Told } from "./store.ts";
+import {
+  controlOf,
+  noteOf,
+  ours,
+  type ControlState,
+  type ControlStore,
+  type Told,
+} from "./store.ts";
 import {
   ARMING_TITLE,
   ARMING_WORDS,
@@ -99,6 +137,7 @@ import {
   HELD_WORDS,
   IDLE_TITLE,
   KEPT_NEXT,
+  LEAVING_WORDS,
   NOTE_KEPT,
   SUSPENDED_WORDS,
   TAKE_HELD,
@@ -133,11 +172,20 @@ export interface ControlLayerProps {
   watch: Pick<BrowserWatch, "answer" | "screen">;
   /** Whether the panel's picture is live: drawn, and not dimmed. */
   live: boolean;
+  /** The box the panel draws its picture in, kept where the reader sees it while held. */
+  frame: RefObject<HTMLElement | null>;
   /**
    * What the panel calls the press it draws that shows a stopped picture again,
    * or null where it draws none: a reload is none, since it lets go.
    */
   again: string | null;
+  /**
+   * Takes the picture's props while the reader's pointer acts on the page, to
+   * spread on its `<img>`, and null once it does not.
+   */
+  onPicture?: ((picture: PictureProps | null) => void) | undefined;
+  /** Told whether the held page draws the browser's tabs, as presses, in place of the panel's list. */
+  onTabs?: ((drawn: boolean) => void) | undefined;
 }
 
 /** The controls of one launch's browser: a later launch's start afresh. */
@@ -212,37 +260,63 @@ function takeHeld(
   return live ? null : "unseen";
 }
 
+const unwatched = () => () => {};
+
 /**
- * A sentence true now, for the live region, and what makes it news: its words,
- * or its `key` where they change as time passes and say nothing new by it.
+ * Whether the box plays no input for the hold held (`outbox.ts`,
+ * `unavailable`): only Hand back is left then, since nothing can be done in
+ * the page, and the agent is told what the person came to do.
  */
-interface Fact {
-  words: string;
-  key?: string;
+function useWatchOnly(store: ControlStore, holding: boolean): boolean {
+  const outbox = holding ? outboxOf(store) : null;
+  return useSyncExternalStore(
+    outbox?.subscribe ?? unwatched,
+    () => outbox?.state().unavailable === true,
+  );
 }
 
 const keyOf = (fact: Fact) => fact.key ?? fact.words;
+
+/** What the live region says, and how many times it has said something new. */
+interface Heard {
+  said: string;
+  told: number;
+}
+
+/** The held page's facts, as its take's page reported them beside the layer's step. */
+interface PageHeard {
+  take: string;
+  step: string;
+  facts: readonly Fact[];
+}
 
 /**
  * What a live region says of facts: those that came true since the last
  * change, each once, in the words they have then, and none after it is over,
  * so a fact that comes true again is said again. Nothing while the region is
  * not drawn, and nothing true as it is first drawn (the module doc's "What is
- * heard").
+ * heard"). Nothing changes while the held page's facts of a change are still
+ * to come (`ready`): a layout pass, never painted, after which they are said
+ * with the layer's. `told` counts what was said, so the region draws the same
+ * words of a later fact anew.
  */
-function useHeard(facts: readonly Fact[], drawn: boolean): string {
+function useHeard(facts: readonly Fact[], drawn: boolean, ready: boolean): Heard {
   const keys = facts.map(keyOf);
-  const [last, setLast] = useState({ keys, said: "", drawn });
+  const [last, setLast] = useState({ keys, said: "", told: 0, drawn: drawn && ready });
+  if (!ready) return last;
   const same = keys.length === last.keys.length && keys.every((key, i) => key === last.keys[i]);
   if (!drawn || !last.drawn) {
-    if (!same || last.drawn !== drawn || last.said !== "") setLast({ keys, said: "", drawn });
-    return "";
+    if (!same || last.drawn !== drawn || last.said !== "") {
+      setLast({ keys, said: "", told: last.told, drawn });
+    }
+    return { said: "", told: last.told };
   }
-  if (same) return last.said;
+  if (same) return last;
   const fresh = facts.filter((fact) => !last.keys.includes(keyOf(fact)));
   const said = fresh.map((fact) => fact.words).join(" ");
-  setLast({ keys, said, drawn });
-  return said;
+  const told = fresh.length > 0 ? last.told + 1 : last.told;
+  setLast({ keys, said, told, drawn });
+  return { said, told };
 }
 
 /** A note kept on the page: its words, and what became of it ([NOTE_KEPT]). */
@@ -257,11 +331,12 @@ interface KeptNote {
  */
 function keptAt(ended: Extract<ControlState, { phase: "ended" }>, draft: string): KeptNote[] {
   const kept: KeptNote[] = [];
-  const sent = ended.sent?.trim() ?? "";
   const fate = ended.note;
-  if (sent !== "" && fate !== null && fate !== "delivered" && fate !== "none") {
-    kept.push({ words: sent, kind: fate === "unknown" ? "unknown" : "lost" });
-  }
+  // Handed back with the note the agent got: the draft was what went, as the
+  // form takes no word while a hand-back is out.
+  if (fate === "delivered") return kept;
+  const sent = ended.sent?.trim() ?? "";
+  if (sent !== "") kept.push({ words: sent, kind: fate === "unknown" ? "unknown" : "lost" });
   const unsent = noteOf(draft).note.trim();
   if (unsent !== "" && unsent !== sent && ended.end !== "released") {
     kept.push({ words: unsent, kind: "unsent" });
@@ -282,7 +357,43 @@ interface Press {
 
 const NO_DRAFT: HandBackDraft = { result: null, note: "" };
 
-function Layer({ turnId, launchId, agent, watch, live, again }: ControlLayerProps) {
+/** Keys that move a caret in a field, and elsewhere scroll the page or, held with some, go back a page. */
+const MOVING_KEYS = new Set([
+  "ArrowUp",
+  "ArrowDown",
+  "ArrowLeft",
+  "ArrowRight",
+  "Home",
+  "End",
+  "PageUp",
+  "PageDown",
+]);
+
+/** Keys that edit a field's text, beside those typing a character. */
+const EDITING_KEYS = new Set(["Enter", "Backspace", "Delete"]);
+
+/**
+ * Whether e is a key of typing in a field: one that moves, whatever is held
+ * with it, and one that types a character, a space among them, or edits,
+ * held with neither Control nor Meta, whose shortcuts are the person's own.
+ */
+function typedOn(e: { key: string; ctrlKey: boolean; metaKey: boolean }): boolean {
+  if (MOVING_KEYS.has(e.key)) return true;
+  if (e.ctrlKey || e.metaKey) return false;
+  return EDITING_KEYS.has(e.key) || [...e.key].length === 1;
+}
+
+function Layer({
+  turnId,
+  launchId,
+  agent,
+  watch,
+  live,
+  frame,
+  again,
+  onPicture,
+  onTabs,
+}: ControlLayerProps) {
   const store = controlOf(turnId, launchId);
   const state = useSyncExternalStore(store.subscribe, store.state);
   const people = usePeople();
@@ -291,15 +402,15 @@ function Layer({ turnId, launchId, agent, watch, live, again }: ControlLayerProp
   const said = answer?.kind === "answer" ? answer.answer : null;
   const control = said?.control ?? null;
   const mayControl = said?.may_control === true;
-  // The stream's view where the answer is it, which names its boot.
-  const view = said !== null && said === watch.screen.view ? watch.screen.view : null;
 
   useEffect(() => store.retain(), [store]);
-  // BEFORE THE PAINT, so no frame draws a view beside a state it has ended.
-  // A status answer names no boot, and leaves the last a view named.
+  // THE STREAM'S VIEWS ALONE FEED THE STORE, each as it arrived (its module
+  // doc), and BEFORE THE PAINT, so no frame draws a view beside a state it has
+  // ended.
+  const { stop, view, viewedAt } = watch.screen;
   useLayoutEffect(() => {
-    if (answer !== null) store.viewed(control, view?.boot ?? store.boot());
-  }, [store, answer, control, view]);
+    if (view !== null) store.viewed(view.control, view.boot, viewedAt);
+  }, [store, view, viewedAt]);
 
   // THE HAND-BACK'S FORM, kept through an interruption and a refusal, and the
   // notes an end leaves the agent without, kept from the render that draws it.
@@ -312,6 +423,8 @@ function Layer({ turnId, launchId, agent, watch, live, again }: ControlLayerProp
     setWas(state);
     if (state.phase === "ended" && was.phase !== "ended") {
       setKept([...kept, ...keptAt(state, draft.note)]);
+      // The form's words go with the hold: what the person must keep is kept apart.
+      setDraft(NO_DRAFT);
     }
   }
   // A REFUSAL STANDS UNTIL THE PERSON'S NEXT PRESS, which puts it away.
@@ -322,21 +435,60 @@ function Layer({ turnId, launchId, agent, watch, live, again }: ControlLayerProp
   const first = useRef<HTMLButtonElement>(null);
   const focus = useKeptFocus();
   const pressed = useRef(false);
+  /** Where the held page reads the picture's keys, and whether it last took focus here. */
+  const sink = useRef<HTMLTextAreaElement>(null);
+  const typing = useRef(false);
   const holding = state.phase === "held" || state.phase === "suspended";
+  const watchOnly = useWatchOnly(store, holding);
   const form = (holding || state.phase === "handing_back") && open;
+  // WHAT THE HELD PAGE SAYS (`Holding.tsx`), drawn afresh for each take: read
+  // only of the take, and the layer's step, it was drawn beside, and dropped
+  // with the take.
+  const take = holding || state.phase === "handing_back" ? state.take : null;
+  const steady = useSteady(frame, take !== null);
+  // THE ROW MOVES WITH THE PICTURE: under it on a phone, a press aimed at the
+  // picture's foot as it moved would land on Let go.
+  const rowPresses = usePicturePresses(steady.stood);
+  const [page, setPage] = useState<PageHeard | null>(null);
+  if (page !== null && page.take !== take) setPage(null);
+  const onHeard = useCallback(
+    (facts: readonly Fact[], step: string) => {
+      if (take !== null) setPage({ take, step, facts });
+    },
+    [take],
+  );
   const refused =
     state.phase === "idle" || state.phase === "taking" || holding ? state.refusal : null;
   // THE IDLE WARNING ON THE ONE CLOCK: what is left of the hold, redrawn only
-  // as its words change.
+  // as its words change. Where handing it back is all that is left to do, the
+  // form open or a box that plays no input, it says to do so before then.
+  const handing = form || watchOnly;
   const idle = useClock((now) =>
     (state.phase === "held" || state.phase === "suspended") && state.unusedSince !== null
-      ? idleWords(state.taken, state.unusedSince + state.taken.idle_limit_ms - now, form)
+      ? idleWords(state.taken, state.unusedSince + state.taken.idle_limit_ms - now, handing)
       : "",
   );
+  /** The controls' root while it holds the keys the picture let go of, null while not. */
+  const keptKeys = useRef<HTMLElement | null>(null);
+  /**
+   * Hands the keys the picture let go of to the controls and to none of their
+   * presses, the keys still coming being meant for the page: as it stops being
+   * live, where they would press one, and as a press on it goes nowhere, where
+   * they would land on the page's earlier focus.
+   */
+  const keepKeys = useCallback(() => {
+    const el = root.current;
+    el?.focus({ preventScroll: true });
+    keptKeys.current = el !== null && document.activeElement === el ? el : null;
+  }, []);
   useLayoutEffect(() => {
     const ofPress = pressed.current;
     pressed.current = false;
     if (!ofPress && !(focus.gone() && focusOnPage())) return;
+    if (!ofPress && typing.current) {
+      keepKeys();
+      return;
+    }
     const answers = form ? asked.current : null;
     const next =
       state.phase === "confirming"
@@ -433,14 +585,16 @@ function Layer({ turnId, launchId, agent, watch, live, again }: ControlLayerProp
               held: out ? HANDING_WORDS : undefined,
             },
           ]
-        : [
-            { label: CONTROL_ACTIONS.handBack, onPress: press(openForm), out },
-            {
-              label: CONTROL_ACTIONS.letGo,
-              onPress: press(() => store.letGo()),
-              held: out ? HANDING_WORDS : undefined,
-            },
-          ];
+        : watchOnly
+          ? [{ label: CONTROL_ACTIONS.handBack, onPress: press(openForm), out }]
+          : [
+              { label: CONTROL_ACTIONS.handBack, onPress: press(openForm), out },
+              {
+                label: CONTROL_ACTIONS.letGo,
+                onPress: press(() => store.letGo()),
+                held: out ? HANDING_WORDS : undefined,
+              },
+            ];
       if (form) {
         asks = (
           <HandBackForm
@@ -455,11 +609,12 @@ function Layer({ turnId, launchId, agent, watch, live, again }: ControlLayerProp
           />
         );
       } else {
-        says = (
-          <p className="browser-control-says">
-            {state.phase === "suspended" ? WAYS_OUT_WORDS : `${HELD_WORDS} ${WAYS_OUT_WORDS}`}
-          </p>
-        );
+        const line = [
+          ...(state.phase === "suspended" ? [] : [HELD_WORDS]),
+          ...(watchOnly ? [] : [WAYS_OUT_WORDS]),
+          LEAVING_WORDS,
+        ];
+        says = <p className="browser-control-says">{line.join(" ")}</p>;
       }
       break;
     }
@@ -474,7 +629,6 @@ function Layer({ turnId, launchId, agent, watch, live, again }: ControlLayerProp
     );
   // A STREAM THAT ENDED WITH ITS JOB is no picture to bring back: control
   // ends with the job, which the store finds at its next renewal.
-  const { stop } = watch.screen;
   const hidden = holding && stop !== null && stop.code !== "ended" ? unseenWords(again) : null;
   const facts: Fact[] = [];
   const fact = (words: string, key?: string) => facts.push(key ? { words, key } : { words });
@@ -484,16 +638,22 @@ function Layer({ turnId, launchId, agent, watch, live, again }: ControlLayerProp
   if (state.phase === "taking" && state.taken && !state.overdue) fact(`${WAITING_WORDS}.`);
   if (state.phase === "taking" && state.overdue) fact(`${ARMING_TITLE}. ${ARMING_WORDS}`);
   if (state.phase === "handing_back") fact(HANDING_WORDS);
-  // THE IDLE WARNING IS NEWS AS IT COMES, AND AS THE FORM OPENS, which changes
-  // what to do before its end; never as what is left of it counts down.
-  if (idle) fact(idle, form ? "idle, handing back" : "idle");
+  // THE IDLE WARNING IS NEWS AS IT COMES, AND AS WHAT TO DO BEFORE ITS END
+  // CHANGES; never as what is left of it counts down.
+  if (idle) fact(idle, handing ? "idle, handing back" : "idle");
   if (hidden) fact(`${UNSEEN_TITLE}. ${hidden}`);
   if (refusal) fact(refusal);
   // NOTHING TO SAY, NOTHING DRAWN: a browser nobody can take, or whose box has
   // yet to say it can be, leaves the picture the whole panel.
   const drawn =
     has !== null || presses !== null || !!refusal || kept.length > 0 || state.phase === "ended";
-  const heard = useHeard(facts, drawn);
+  // THE HELD PAGE'S FACTS OF A CHANGE COME A LAYOUT PASS AFTER THE LAYER'S, so
+  // the region waits for the page's report of the layer's step: said apart,
+  // the page's going or coming back would take the layer's news away before a
+  // screen reader read it.
+  const step = JSON.stringify(facts.map(keyOf));
+  const pageFacts = take !== null && page?.take === take && page.step === step ? page.facts : null;
+  const heard = useHeard([...facts, ...(pageFacts ?? [])], drawn, take === null || !!pageFacts);
   if (!drawn) return null;
 
   const why = presses?.[0].out ? undefined : presses?.[0].held;
@@ -510,19 +670,38 @@ function Layer({ turnId, launchId, agent, watch, live, again }: ControlLayerProp
       aria-label={controlsLabel(agent)}
       tabIndex={-1}
       className="browser-control-layer"
-      onFocus={focus.onFocus}
-      onBlur={focus.onBlur}
+      onFocus={(event) => {
+        focus.onFocus(event);
+        const target: EventTarget = event.target;
+        typing.current = target === sink.current;
+      }}
+      onBlur={(event) => {
+        focus.onBlur(event);
+        // Moved off within the page, not by the window losing focus, which
+        // keeps the root the active element.
+        const target: EventTarget = event.target;
+        if (target === keptKeys.current && document.activeElement !== target) {
+          keptKeys.current = null;
+        }
+      }}
+      onKeyDown={(event) => {
+        // KEYS THE PICTURE LET GO OF DO NOTHING HERE (the module doc's "What
+        // is heard, and where focus goes").
+        const target: EventTarget = event.target;
+        if (target === keptKeys.current && typedOn(event)) event.preventDefault();
+      }}
     >
       {has && <WhoHasIt who={has.who} sentence={has.sentence} />}
       {asks}
       {presses && (
-        <div className="browser-control-row">
+        <div className="browser-control-row" {...rowPresses.watch}>
           <RowButton
             ref={first}
             press={presses[0]}
+            taken={rowPresses.taken}
             primary={state.phase !== "idle" && state.phase !== "ended"}
           />
-          {presses[1] && <RowButton press={presses[1]} />}
+          {presses[1] && <RowButton press={presses[1]} taken={rowPresses.taken} />}
         </div>
       )}
       {state.phase === "ended" && <Ended state={state} />}
@@ -532,14 +711,32 @@ function Layer({ turnId, launchId, agent, watch, live, again }: ControlLayerProp
       {kept.length > 0 && (
         <Kept kept={kept} next={mayControl || state.phase === "taking" || holding} />
       )}
-      {state.phase === "taking" && state.overdue && (
-        <Callout variant="warning" title={ARMING_TITLE}>
-          {ARMING_WORDS}
-        </Callout>
-      )}
       {idle && (
         <Callout variant="warning" title={IDLE_TITLE}>
           {idle}
+        </Callout>
+      )}
+      {(holding || state.phase === "handing_back") && (
+        <PictureStood value={steady.stood}>
+          <Holding
+            key={state.take}
+            store={store}
+            phase={state.phase}
+            checking={state.phase !== "handing_back" && state.checking}
+            screen={watch.screen}
+            live={live}
+            onPicture={onPicture}
+            onTabs={onTabs}
+            sink={sink}
+            step={step}
+            onHeard={onHeard}
+            away={keepKeys}
+          />
+        </PictureStood>
+      )}
+      {state.phase === "taking" && state.overdue && (
+        <Callout variant="warning" title={ARMING_TITLE}>
+          {ARMING_WORDS}
         </Callout>
       )}
       {state.phase === "suspended" && <Callout variant="info">{SUSPENDED_WORDS}</Callout>}
@@ -554,20 +751,25 @@ function Layer({ turnId, launchId, agent, watch, live, again }: ControlLayerProp
         </p>
       )}
       <span className="sr-only" role="status">
-        {heard}
+        <span key={heard.told}>{heard.said}</span>
       </span>
     </div>
   );
 }
 
-/** One of the row's two buttons: held, it keeps focus and says why on hover as on the page. */
+/**
+ * One of the row's two buttons: held, it keeps focus and says why on hover as
+ * on the page; a click it does not take ([StillPresses.taken]) does nothing.
+ */
 function RowButton({
   ref,
   press,
+  taken,
   primary = false,
 }: {
   ref?: Ref<HTMLButtonElement>;
   press: Press;
+  taken: StillPresses["taken"];
   primary?: boolean;
 }) {
   return (
@@ -577,7 +779,9 @@ function RowButton({
       loading={press.out}
       disabledReason={press.held}
       title={press.held}
-      onClick={press.onPress}
+      onClick={(e) => {
+        if (taken(e)) press.onPress?.();
+      }}
     >
       {press.label}
     </Button>

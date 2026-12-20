@@ -43,7 +43,7 @@ func TestEveryInputListIsReadByItsValid(t *testing.T) {
 	}
 	candidates := []string{"", "Mouse", "shift", "alt", "told", "dblclick", "back ", "applied", "Space", "enter",
 		"F13", "F0", "KeyAA", "Keya", "Digit10", "Digit", "a", "1", "pasted", "IME", "hold", "Spacebar", "Done",
-		"couldn't"}
+		"couldn't", "IntlBackslash", "Numpad7", "NumpadDecimal", "NumpadEnter", "slash", "/"}
 	for _, l := range lists {
 		candidates = append(candidates, l.list...)
 	}

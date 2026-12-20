@@ -623,6 +623,9 @@ type FakeProvider struct {
 	// Made, when set, is handed every box Create makes, before Create
 	// answers: a case scripts a fresh box's commands there.
 	Made func(box *FakeSandbox)
+	// Home is where this backend's boxes keep their homes, as
+	// [FakeProvider.BoxHome] answers: empty, a container's.
+	Home string
 	// HostAlias is the name the engine host answers to inside this backend's
 	// boxes, standing in for a container runtime's alias: what
 	// [Manager.EngineHost] reads of its cell and what each box it makes
@@ -677,6 +680,17 @@ func (p *FakeProvider) Create(ctx context.Context, spec Spec) (Sandbox, error) {
 		p.checks[box.id] = CheckBox{SandboxID: box.id, Check: spec.Check, Placement: spec.Placement}
 	}
 	return box, nil
+}
+
+// BoxHome is [FakeProvider.Home], else a container's fixed home, as
+// [Local.BoxHome] answers its cell's.
+func (p *FakeProvider) BoxHome() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.Home != "" {
+		return p.Home
+	}
+	return DefaultHome
 }
 
 // EngineHost is [FakeProvider.HostAlias], as [Local.EngineHost] answers its
@@ -898,6 +912,11 @@ type FakeRunner struct {
 	// stands in for refuses a session at its script. Set them before the
 	// first launch.
 	Refuses, RefusedSaid bool
+
+	// Searches is what [FakeRunner.SearchesSessions] answers: the harness this
+	// fake stands in for searches its own store. Set it before the first
+	// launch.
+	Searches bool
 
 	// Exports is what [FakeRunner.ExportsTelemetry] answers: the harness this
 	// fake stands in for exports its run's OTLP to the engine's receiver.
@@ -2316,6 +2335,15 @@ func (r *FakeRunner) RefusesResume() bool {
 	defer r.mu.Unlock()
 	return r.Refuses
 }
+
+// SearchesSessions implements [SessionSearcher].
+func (r *FakeRunner) SearchesSessions() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.Searches
+}
+
+var _ SessionSearcher = (*FakeRunner)(nil)
 
 // FellBackRefused implements [ResumeRefuser].
 func (r *FakeRunner) FellBackRefused(context.Context, Sandbox) (bool, error) {

@@ -112,4 +112,35 @@
 // THE HARNESS READS THEM UNFENCED, as it loaded them, so the memory is an
 // exception to ADR-0040 that this provenance, the executor prompt's rule and
 // a person's delete stand in for (ADR-0211).
+//
+// # A harness searches the seat's other sessions
+//
+// A harness that searches its own store (Hermes Agent's `session_search`)
+// finds there whatever the box holds. So a launch puts there, beside the
+// session the run continues, the heads of the seat's other conversations of
+// that harness, newest end first, within [SearchedMaxSessions] and
+// [SearchedPlainMaxBytes], each read twice as a continued session is. They are
+// the seat's own sessions whoever each turn worked for, the ones the seat's
+// list_sessions and read_session read (ADR-0073's amendment): the seat's
+// prompt tells it it judges what of one person's material it passes to
+// another. A company that keeps no session hands none. A searched session is
+// read, never resumed, so it binds to no entry.
+//
+// EACH IS BEST EFFORT: one past a bound, the launch's wait on their reads, or
+// what the box can take in is left out and named with why ([SearchedWhy]), on
+// the launch's record ([SessionsSearched]) or, for the box's own skips, on
+// its collection's; the run starts without it. The box takes them in under the
+// pinned release's schema alone and only their own rows, keeps them in its
+// store between runs, and reconciles them in place at the next launch: one
+// handed again unchanged is kept unread, one no longer handed or changed is
+// deleted, and only the rest are taken in; an earlier run's own session is
+// deleted with every row naming it, and a session carried in from another box
+// is restored into the same store, so a run in a box that ran before pays
+// only for what changed, whichever conversation it continues. A delete leaves
+// no byte of what it deleted in the store's file. Its pack dumps the run's
+// lineage alone.
+//
+// THE HARNESS READS THEM UNFENCED, as its search hands them, where
+// read_session fences every word: an exception to ADR-0040 that ADR-0073's
+// amendment decides, naming what stands in for the fence.
 package executorkeep

@@ -431,3 +431,34 @@ func startedHook(t *testing.T, p Paths) (exited <-chan leftEnd, asks <-chan stru
 	}
 	return exited, asked
 }
+
+// THE ARTEFACTS' CLEAR STOPS A BEAT IN A WORK DIRECTORY THE RUN LOCKED: it
+// opens the work directory before it reads the marks there ([holdStops]), so
+// a run that took its own read or search permission off it still has its beat
+// told to stop, rather than outlived by the clear's removal of its mark.
+//
+// Mutation: open the work directory after holdStops, or not at all.
+func TestTheClearStopsABeatInAWorkDirectoryTheRunLocked(t *testing.T) {
+	t.Parallel()
+	r, box, _ := memoryBox(t)
+	p := PathsFor(box)
+	if err := os.MkdirAll(p.WorkDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	exited, _, _ := startedBeat(t, p, false)
+	if err := os.Chmod(p.WorkDir(), 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(p.WorkDir(), 0o700) })
+	if err := r.ClearArtifacts(t.Context(), box); err != nil {
+		t.Fatalf("ClearArtifacts: %v", err)
+	}
+	if _, err := os.Lstat(p.HoldBeat()); !os.IsNotExist(err) {
+		t.Fatalf("the beat's mark stands after the clear of a locked work directory: %v", err)
+	}
+	// Outlived rather than told, a beat finds its mark gone once the clear
+	// removed it, says so and stops: the clear never stopped it.
+	if e := <-exited; e.err != nil || strings.Contains(e.stderr, "no longer names this beat") {
+		t.Errorf("the beat ended %v (%q), want an exit of its own on being told", e.err, e.stderr)
+	}
+}

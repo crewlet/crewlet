@@ -119,6 +119,16 @@ export const LIVE_CALL_DETAIL = {
 export const MAX_EVENTS = 400;
 
 /**
+ * The type of a data node's word that its event log wrote the row of an
+ * announced type, once the row can be read (`types.EventRecorded`): pushed as
+ * an `event` to the readers of the row it names, and never a feed row. A
+ * screen reading that row asks for it again as the word lands, as an open
+ * trace asks for its turn (`protocol/store.ts`'s `recorded`). HELD BY
+ * `internal/events/types.TestTheDashboardHearsARowsAnnouncedWrite`.
+ */
+export const RECORDED_EVENT_TYPE = "event_recorded";
+
+/**
  * How long a query waits for its answer ONCE SENT.
  *
  * The clock starts when the frame goes out, not when the query is made, so time

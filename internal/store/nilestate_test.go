@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"path/filepath"
@@ -212,6 +213,10 @@ func TestAHandleThatIsNotOpenAnswersRatherThanPanics(t *testing.T) {
 		"SetEventSeats": func(t *testing.T) {
 			d.SetEventSeats(func(string) (string, bool) { return "", false })
 			d.SetEventSeats(nil)
+		},
+		"SetEventsRecorded": func(t *testing.T) {
+			d.SetEventsRecorded(func(context.Context, []store.EventRecord) {})
+			d.SetEventsRecorded(nil)
 		},
 
 		// ---- the sub-handles: BUILDING one must not panic -----------------
