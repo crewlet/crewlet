@@ -988,13 +988,13 @@ func TestARecordRefusedForWhatItIsLeavesTheReadUnjudged(t *testing.T) {
 	}
 }
 
-// A DROPPED LINE COUNTS AS A WHOLE LINE DOES: a compaction's boundary, or the
-// line a fork's transcript opens with, dropped to its ends for room, is read
-// again whole at its end and counted as it would have been: the compaction as
-// a request, the fork's parent's reply as none of its own.
+// A DROPPED LINE COUNTS AS A WHOLE LINE DOES: a reply naming its id only
+// past its opening, or the line a fork's transcript opens with, dropped to its
+// ends for room, is read again whole at its end and counted as it would have
+// been: the reply as a step, the fork's parent's reply as none of its own.
 //
 // Mutation: judge a dropped line by its ends, as a line past the bound, and
-// the compaction is missed, the parent's reply counted.
+// the reply is left undecided, the parent's reply counted.
 func TestADroppedLineCountsAsAWholeLineDoes(t *testing.T) {
 	t.Parallel()
 	const room = 72 << 10
@@ -1003,8 +1003,8 @@ func TestADroppedLineCountsAsAWholeLineDoes(t *testing.T) {
 		name, opening, rest string
 		want                int
 	}{
-		{name: "compaction", opening: `{"type":"system","subtype":"` + subtypeCompactBoundary + `","content":"` + pad,
-			rest: `"}` + "\n", want: 3},
+		{name: "reply", opening: `{"message":{"role":"assistant","model":"m","content":"` + pad,
+			rest: `","id":"msg_late"},"type":"assistant"}` + "\n", want: 3},
 		{name: "fork", opening: `{"type":"` + claudeForkRef + `","pad":"` + pad,
 			rest: `"}` + "\n" + `{"message":{"id":"msg_parent","role":"assistant","model":"m"},"type":"assistant"}` + "\n" +
 				`{"message":{"role":"user","content":"go"},"type":"user"}` + "\n" +
