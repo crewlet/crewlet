@@ -85,6 +85,9 @@
 //                     the hook runs and ending meanwhile;
 //                     usageSlowMs, how long context_usage takes to answer;
 //                     noDrain, a brief's turn that asks for no notes;
+//                     heldStop, how a prompt's turn after the brief's ends
+//                     (end_turn where unset; max_turn_requests, as 0.28.4
+//                     ends the turn that reaches the run's cap, qwen.go);
 //                     cancelQuiet, a task's cancel told of in no turn, the
 //                     session beaten at rest at once
 //
@@ -402,7 +405,7 @@ async function held(id, text) {
   reply()
   if (fold?.after) await fire(fold)
   const told = deferred.splice(0).map((again) => again())
-  send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } })
+  send({ jsonrpc: "2.0", id, result: { stopReason: background?.heldStop ?? "end_turn" } })
   beat()
   await Promise.all(told)
 }

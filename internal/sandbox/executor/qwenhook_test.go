@@ -308,3 +308,24 @@ func TestAKeptQwenNoteCrossesNoFireAndAFireNeverHidesItsBlock(t *testing.T) {
 		})
 	}
 }
+
+// A KEPT QWEN NOTE LEAVES HOW THE RUN ENDS TO THE TURN BEFORE IT: Qwen Code
+// ends a prompt a hook keeps end_turn with no request, no turn of the
+// agent's, so a person's note kept after the engine's note's turn reached the
+// run's cap (max_turn_requests, as 0.28.4 ends that turn: qwen.go,
+// maxSessionTurns) leaves the run ended at its cap, not a success.
+//
+// Mutation: take the kept note's end as the run's: red.
+func TestAKeptQwenNoteLeavesHowTheRunEndsToTheTurnBeforeIt(t *testing.T) {
+	t.Parallel()
+	const text = "## A note from eve, sent while this turn was running\nuse staging"
+	res, code, kept := qwenKeptRun(t, qwenNote{Seq: 1, ID: "n-1", Inbox: "qwen_1", Message: text, AtRest: true, Heard: 1},
+		map[string]any{"launched": []string{"c1"}, "noDrain": true, "blockPrompt": text, "heldStop": "max_turn_requests",
+			"cancelQuiet": true, "asks": []map[string]any{{"tasks": []any{qwenTask("agent", "c1", "running")}}}}, nil,
+		`{"do":"say","say":"HOLD-NOTE-1","said":1}`, `@1 {"do":"hold"}`, `working {"do":"hold"}`,
+		`@1 {"do":"end","why":"the engine ended it"}`)
+	if len(res.NotesKept) != 1 || kept != "kept qwen_1\n" || res.Success || !res.StoppedAtCap {
+		t.Errorf("exit %d, success %v (%s), at the cap %v, the run names %q kept and lists %q; want the note kept and the run ended at its cap",
+			code, res.Success, res.Error, res.StoppedAtCap, res.NotesKept, kept)
+	}
+}
