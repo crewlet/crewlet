@@ -160,17 +160,18 @@ type RepoConfigTrust struct {
 	Digest  string             `json:"digest"`
 
 	// Repo is the repository's name as a person reads it. Commit and Branch
-	// are what the config was read at, "" where the seat did not say.
-	Repo   string `json:"repo"`
+	// are what the config was read at, "" where the seat did not say. Repo
+	// and Branch are named by the repository's owner and pushers.
+	Repo   string `json:"repo" untrusted:"name"`
 	Commit string `json:"commit,omitempty"`
-	Branch string `json:"branch,omitempty"`
+	Branch string `json:"branch,omitempty" untrusted:"name"`
 
 	// Roots are the harness's config roots the config held, each once.
 	Roots []RepoConfigRoot `json:"roots"`
 
-	// Reason is why the seat trusted it; By is who did, as the audit names
-	// them, and At when.
-	Reason string    `json:"reason,omitempty"`
+	// Reason is why the seat trusted it, in the seat's words; By is who did,
+	// as the audit names them, and At when.
+	Reason string    `json:"reason,omitempty" untrusted:"fence"`
 	By     string    `json:"by"`
 	At     time.Time `json:"at"`
 
