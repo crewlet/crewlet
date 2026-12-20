@@ -181,16 +181,81 @@ const (
 	kubeStaged  = "crewlet-staged"
 )
 
+// The words a script says, first, of a path whose way it refused ([kubeWay]).
+const (
+	kubeOutside = "crewlet-outside"
+	kubeLoops   = "crewlet-loops"
+)
+
+// boxLinkHops is how many links a box follows on a file's way before it
+// refuses it as a loop: os.Root's own bound, under which the local boxes walk,
+// so the kubernetes script ([kubeWay]) and the twin refuse where they do.
+const boxLinkHops = 8
+
+// boxLinkPast is a shell pattern for one hop past [boxLinkHops]: the script
+// counts hops as dots, never as a number.
+const boxLinkPast = "?????????"
+
+// kubeWay walks $p's directories beneath the home as a local box's root walks
+// them ([os.Root]): a relative link that stays in the home is followed; one
+// that is absolute or climbs above the home, even on its way back, is refused
+// as leading out, and past [boxLinkHops] as a loop. p is left the path walked,
+// its last element as asked, which the same exec then looks at and opens.
+const kubeWay = `h='` + DefaultHome + `' w='` + DefaultHome + `' n=
+case $p in "$h"/*) ;; *) echo ` + kubeOutside + `; exit 0 ;; esac
+r=${p#"$h"/}
+while :; do
+	case $r in */*) ;; *) break ;; esac
+	c=${r%%/*}
+	r=${r#*/}
+	case $c in
+	'' | .) ;;
+	..)
+		if [ "$w" = "$h" ]; then echo ` + kubeOutside + `; exit 0; fi
+		w=${w%/*} ;;
+	*)
+		if [ -L "$w/$c" ]; then
+			n=$n.
+			case $n in ` + boxLinkPast + `*) echo ` + kubeLoops + `; exit 0 ;; esac
+			t=$(readlink "$w/$c" && echo .) || exit 1
+			t=${t%??}
+			case $t in /*) echo ` + kubeOutside + `; exit 0 ;; esac
+			r=$t/$r
+		else
+			w=$w/$c
+		fi ;;
+	esac
+done
+p=$w/$r
+`
+
+// wayRefused is the refusal of p whose way a script refused with word.
+func (b *kubeBox) wayRefused(p, word string) error {
+	if word == kubeLoops {
+		return &PathRefusedError{Path: p, Refusal: PathLoops, err: fmt.Errorf("sandbox: kubernetes box %s: the "+
+			"way to %s goes through more than %d links, so it was not followed", b.id, p, boxLinkHops)}
+	}
+	return &PathRefusedError{Path: p, Refusal: PathOutside, err: fmt.Errorf("sandbox: kubernetes box %s: a link "+
+		"on the way to %s is absolute or leads out of the home %s, and a box's file is reached only through "+
+		"relative links that stay in its home: point the link at a directory under the home, relative to it",
+		b.id, p, DefaultHome)}
+}
+
+// kubeWalked is the script lines that walk abs ([kubeWay]) and name the file
+// to stage it as, stage's name beside the walked path, as $t.
+func kubeWalked(abs, stage string) string {
+	return "p=" + shellword.Quote(abs) + "\n" + kubeWay + `t=${p%/*}/` + shellword.Quote(path.Base(stage)) + "\n"
+}
+
 // kubeRegular is the script line that refuses to replace anything at $p but
 // a regular file, saying what it is instead.
 const kubeRegular = `if [ -L "$p" ] || { [ -e "$p" ] && [ ! -f "$p" ]; }; then ` + kubeKind +
 	`; echo "` + kubeNotRegular + ` $k"; exit 0; fi` + "\n"
 
-// staging is the script lines that stage stdin beside $p as $t, under the
+// staging is the script lines that stage stdin beside the walked $p as $t, under the
 // box's own file mode, removed on any exit until the script clears the trap.
 func staging(abs, stage string) string {
-	q := shellword.Quote
-	return "p=" + q(abs) + "; t=" + q(stage) + "\nmkdir -p -- " + q(path.Dir(abs)) + " || exit 1\n" + kubeRegular +
+	return kubeWalked(abs, stage) + "mkdir -p -- \"${p%/*}\" || exit 1\n" + kubeRegular +
 		"umask 077\ntrap 'rm -f -- \"$t\"' EXIT\ncat > \"$t\" || exit 1\n" + kubeStagedSize + "\n"
 }
 
@@ -213,8 +278,7 @@ func kubeWriting(abs, stage string, n int64) string {
 // kubeLanding is WriteStream's second script: the staged file, n bytes as
 // the engine sent it, renamed over a regular file or nothing.
 func kubeLanding(abs, stage string, n int64) string {
-	q := shellword.Quote
-	return "p=" + q(abs) + "; t=" + q(stage) + "\ntrap 'rm -f -- \"$t\"' EXIT\n" + kubeStagedSize + "; if ! " +
+	return kubeWalked(abs, stage) + "trap 'rm -f -- \"$t\"' EXIT\n" + kubeStagedSize + "; if ! " +
 		kubeSizeIs(n) + `; then echo "short $s" >&2; exit 1; fi` + "\n" + kubeRegular +
 		`mv -f -- "$t" "$p" || exit 1` + "\necho " + kubeWritten + "\n"
 }
@@ -251,6 +315,9 @@ func (b *kubeBox) write(ctx context.Context, p, script string, payload io.Reader
 		return fmt.Errorf("sandbox: kubernetes box %s could not write %s: %w", b.id, p, err)
 	}
 	said := lastLine(stdout.String())
+	if said == kubeOutside || said == kubeLoops {
+		return b.wayRefused(p, said)
+	}
 	if word, kind, ok := strings.Cut(said, " "); ok && word == kubeNotRegular {
 		named, known := kubeKinds[kind]
 		if !known {
@@ -281,9 +348,9 @@ func (b *kubeBox) WriteStream(ctx context.Context, p string, content io.Reader) 
 	source := &kubeCounted{held: &heldReader{r: readUnder(ctx, content)}}
 	staged := b.write(ctx, p, staging(abs, stage)+"trap - EXIT\necho \""+kubeStaged+" $s\"\n", source)
 	source.held.release()
-	q := shellword.Quote
 	unstage := func() {
-		if err := b.control(context.WithoutCancel(ctx), "remove a staged write", "rm -f -- "+q(stage)); err != nil {
+		script := kubeWalked(abs, stage) + `rm -f -- "$t"`
+		if err := b.control(context.WithoutCancel(ctx), "remove a staged write", script); err != nil {
 			log.WarnContext(ctx, "kubernetes_box_stage_not_removed", "sandbox_id", b.id, "error", err.Error())
 		}
 	}

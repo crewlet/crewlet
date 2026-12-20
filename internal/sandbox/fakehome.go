@@ -41,15 +41,12 @@ func (s *FakeSandbox) clearLocked(p string) string {
 	return at
 }
 
-// linkLocked is the first link of at's components, the last one included
-// where last is set, and the rest of at after it. s.mu is held.
-func (s *FakeSandbox) linkLocked(at string, last bool) (string, string, bool) {
+// linkLocked is the first link of at's components, and the rest of at after
+// it. s.mu is held.
+func (s *FakeSandbox) linkLocked(at string) (string, string, bool) {
 	for i := 1; i <= len(at); i++ {
 		if i < len(at) && at[i] != '/' {
 			continue
-		}
-		if i == len(at) && !last {
-			break
 		}
 		if _, ok := s.links[at[:i]]; ok {
 			return at[:i], at[i:], true
@@ -59,28 +56,40 @@ func (s *FakeSandbox) linkLocked(at string, last bool) (string, string, bool) {
 }
 
 // landLocked is the file p names as a local box's contract reaches it, or
-// that contract's refusal. s.mu is held.
+// that contract's refusal. Its walk is [kubeWay]'s, which is [os.Root]'s: a
+// relative link on the way followed, an absolute one or one climbing above the
+// home refused as leading out, and past [boxLinkHops] a loop. s.mu is held.
 func (s *FakeSandbox) landLocked(p string, write bool) (string, error) {
 	at := path.Clean(p)
 	if len(s.links) == 0 && len(s.specials) == 0 {
 		return at, nil
 	}
-	for hops := 0; ; hops++ {
-		link, rest, ok := s.linkLocked(at, false)
-		if !ok {
-			break
+	outside := &PathRefusedError{Path: p, Refusal: PathOutside,
+		err: fmt.Errorf("sandbox: %s leads out of the box's home %s", p, s.home)}
+	if rel, ok := strings.CutPrefix(at, s.home+"/"); ok {
+		w, rest, hops := s.home, strings.Split(rel, "/"), 0
+		for len(rest) > 1 {
+			c := rest[0]
+			rest = rest[1:]
+			switch target, link := s.links[w+"/"+c]; {
+			case c == "" || c == ".":
+			case c == ".." && w == s.home:
+				return "", outside
+			case c == "..":
+				w = path.Dir(w)
+			case !link:
+				w += "/" + c
+			case hops == boxLinkHops:
+				return "", &PathRefusedError{Path: p, Refusal: PathLoops,
+					err: fmt.Errorf("sandbox: %s leads through links that never end", p)}
+			case path.IsAbs(target):
+				return "", outside
+			default:
+				hops++
+				rest = append(strings.Split(target, "/"), rest...)
+			}
 		}
-		target := s.links[link]
-		next := path.Join(path.Dir(link), target) + rest
-		switch {
-		case hops == homeLinkHops:
-			return "", &PathRefusedError{Path: p, Refusal: PathLoops,
-				err: fmt.Errorf("sandbox: %s leads through links that never end", p)}
-		case path.IsAbs(target) || !beneathOrAt(s.home, next):
-			return "", &PathRefusedError{Path: p, Refusal: PathOutside,
-				err: fmt.Errorf("sandbox: %s leads out of the box's home %s", p, s.home)}
-		}
-		at = path.Clean(next)
+		at = w + "/" + rest[0]
 	}
 	if _, ok := s.links[at]; ok {
 		return "", &NotRegularFileError{Path: p, Kind: kindSymlink, Write: write}
@@ -96,7 +105,7 @@ func (s *FakeSandbox) landLocked(p string, write bool) (string, error) {
 func (s *FakeSandbox) followLocked(p string) (string, bool) {
 	at := path.Clean(p)
 	for hops := 0; ; hops++ {
-		link, rest, ok := s.linkLocked(at, true)
+		link, rest, ok := s.linkLocked(at)
 		if !ok {
 			return at, false
 		}

@@ -183,6 +183,7 @@ func TestEveryBoxScriptOfTheSandboxHoldsItsNumbersInAShellOf32BitIntegers(t *tes
 		"a start's gap":          jobGap + "sleep 1 & " + startReport,
 		"a pod's write":          kubeWriting("/home/box/f", "/home/box/.s", 5),
 		"a pod's streamed write": kubeLanding("/home/box/f", "/home/box/.s", 5),
+		"a pod's read":           kubeOpen("/home/box/f", kubeSought),
 		"a kept pod's scan":      scan,
 		"a home file's resolve":  homeResolveScript,
 	}

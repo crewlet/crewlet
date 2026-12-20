@@ -82,7 +82,7 @@ func kubeStat(at string) string { return "stat -L -c " + shellword.Quote(kubeSta
 // the box's own user, or a file, with its open's identity. read then reads fd 3 to stdout, failing the exec
 // where it fails; and the identity of fd 3 once read goes to stderr.
 func kubeOpen(p, read string) string {
-	return "p=" + shellword.Quote(p) + "\n" +
+	return "p=" + shellword.Quote(p) + "\n" + kubeWay +
 		`if [ ! -e "$p" ] && [ ! -L "$p" ]; then echo ` + kubeAbsent + "; exit 0; fi\n" +
 		`if [ -L "$p" ] || [ ! -f "$p" ]; then ` + kubeKind + `; echo "` + kubeNotRegular + ` $k"; exit 0; fi` + "\n" +
 		`if [ ! -r "$p" ]; then echo ` + kubeDenied + "; exit 0; fi\n" +
@@ -205,6 +205,9 @@ func (b *kubeBox) open(ctx context.Context, p, script string, span kubeSpan) (Fi
 			kind = "something other than a file"
 		}
 		return FileIdentity{}, nil, &NotRegularFileError{Path: p, Kind: kind}
+	case kubeOutside, kubeLoops:
+		_ = s.Close()
+		return FileIdentity{}, nil, b.wayRefused(p, word)
 	case kubeDenied:
 		_ = s.Close()
 		return FileIdentity{}, nil, &PathRefusedError{Path: p, Refusal: PathDenied,
@@ -340,7 +343,7 @@ func (r *kubeRead) Change() (FileChange, error) {
 	if said && r.opened.SameFile(end) {
 		told = r.opened.Change(end)
 	}
-	res, err := r.box.Exec(r.ctx, `p=`+shellword.Quote(r.path)+"\n"+`if [ ! -e "$p" ]; then echo `+kubeAbsent+
+	res, err := r.box.Exec(r.ctx, `p=`+shellword.Quote(r.path)+"\n"+kubeWay+`if [ ! -e "$p" ]; then echo `+kubeAbsent+
 		"; exit 0; fi\n"+kubeStat(`"$p"`)+"\n", ExecOptions{Cwd: DefaultHome})
 	switch {
 	case err != nil:
@@ -348,7 +351,8 @@ func (r *kubeRead) Change() (FileChange, error) {
 	case res.ExitCode != 0:
 		return "", fmt.Errorf("sandbox: kubernetes box %s could not stat %s again (exit %d): %s", r.box.id, r.path,
 			res.ExitCode, strings.TrimSpace(res.Stderr))
-	case strings.TrimSpace(res.Stdout) == kubeAbsent:
+	case strings.TrimSpace(res.Stdout) == kubeAbsent, strings.TrimSpace(res.Stdout) == kubeOutside,
+		strings.TrimSpace(res.Stdout) == kubeLoops:
 		return told, nil
 	}
 	now, err := parseKubeIdentity(res.Stdout)
