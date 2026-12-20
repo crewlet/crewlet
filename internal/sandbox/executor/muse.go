@@ -111,10 +111,10 @@ func (Muse) Session(req sandbox.RunRequest) Session {
 	return Session{ID: uuid.NewString()}
 }
 
-// Command is the run as ONE SCRIPT ([museScript]), so the wrapper's
+// Script is the run as ONE SCRIPT ([museScript]), so the wrapper's
 // redirections (the stream, the error file) reach each step.
-func (Muse) Command(req sandbox.RunRequest, session Session, paths Paths, _ string) string {
-	return "sh -c " + shellword.Quote(museScript(req, session, paths, sandbox.JobStopGrace))
+func (Muse) Script(req sandbox.RunRequest, session Session, paths Paths, _ string) string {
+	return museScript(req, session, paths, sandbox.JobStopGrace)
 }
 
 // museScript is a Muse Code run's script, giving its harness stop to go once
@@ -746,7 +746,11 @@ func museMergeSystem(ctx context.Context, box sandbox.Sandbox, paths Paths, syst
 	if settings["run"], err = json.Marshal(run); err != nil {
 		return fmt.Errorf("executor: encoding Muse Code's settings: %w", err)
 	}
-	if err = writeJSON(ctx, box, path, settings); err != nil {
+	blob, err := json.MarshalIndent(settings, "", "  ")
+	if err != nil {
+		return fmt.Errorf("executor: encoding Muse Code's settings: %w", err)
+	}
+	if err = writeHome(ctx, box, paths, path, blob); err != nil {
 		return fmt.Errorf("executor: writing Muse Code's settings: %w", err)
 	}
 	return nil
@@ -889,12 +893,14 @@ func museMarkPluginOff(ctx context.Context, box sandbox.Sandbox, paths Paths, of
 // museHold holds the box home's settings as the run finds them
 // ([Paths.MuseHeldSettings], empty where the home has none) and returns them:
 // the copy already held where there is one, which is the home's own, the live
-// file holding an earlier run's.
+// file holding an earlier run's. Held means a regular file ([recordShapes]);
+// anything else there is no copy to read.
 func museHold(ctx context.Context, box sandbox.Sandbox, paths Paths) ([]byte, error) {
-	held, err := heldInBox(ctx, box, paths.MuseHeldSettings())
+	shapes, err := recordShapes(ctx, box, paths.MuseHeldSettings())
 	if err != nil {
 		return nil, err
 	}
+	held := shapes[0] == shapeFile
 	path := paths.MuseSettings()
 	if held {
 		path = paths.MuseHeldSettings()
@@ -1184,7 +1190,7 @@ func writeMuseCheckouts(ctx context.Context, box sandbox.Sandbox, req sandbox.Ru
 func museWiring(paths Paths) string {
 	q := shellword.Quote
 	plugin := paths.MuseNotesPlugin()
-	errs := q(paths.WorkDir() + "/muse-wiring-error")
+	errs := q(paths.MuseWiringError())
 	installed := q(paths.MuseNotesInstall())
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
@@ -1224,64 +1230,168 @@ func museUnwire(paths Paths) string {
 `
 }
 
-var _ homeMender = Muse{}
+var (
+	_ homeMender = Muse{}
+	_ homeLeaver = Muse{}
+)
 
 // mendHome takes what a run killed before its script put the home's settings
 // back left in them out before the next run in the box, whichever harness it
 // runs: the servers it added, by the names it recorded
 // ([Paths.MuseServersAdded]), with their bridge's token, and its standing
-// instructions and its plugin's capability records, the home's own put back
-// from the held copy ([Paths.MuseHeldSettings], [museAppendBack],
-// [museCapabilitiesBack]). Every other key stays as the file holds it, an
-// edit made since included; nothing where neither is held.
-func (Muse) mendHome(ctx context.Context, box sandbox.Sandbox, p Paths) error {
-	added, err := heldInBox(ctx, box, p.MuseServersAdded())
+// instructions and plugin capability records, the home's own put back from
+// the held copy ([Paths.MuseHeldSettings], [museAppendBack],
+// [museCapabilitiesBack]); other keys stay, nothing where neither is held. A
+// RECORD A RUN LEFT LOST ([shapeLost]) is never read: the servers are named
+// from the files it was written from ([museServersListed]), else stay, as does
+// what a lost held copy would restore, each said ([sandbox.HomeLeft]), the held
+// copy set aside where the servers stay ([heldAside]); settings that lead to
+// no regular file are removed, the held copy written in their place.
+func (Muse) mendHome(ctx context.Context, box sandbox.Sandbox, p Paths) ([]sandbox.HomeLeft, error) {
+	shapes, err := shapesOf(ctx, box, p.MuseSettings(), p.MuseServersAdded(), p.MuseHeldSettings())
 	if err != nil {
-		return err
+		return nil, err
 	}
-	held, err := heldInBox(ctx, box, p.MuseHeldSettings())
-	if err != nil || !added && !held {
-		return err
+	added, held, live := shapes[0], shapes[1], shapes[2]
+	if added == shapeAbsent && held == shapeAbsent {
+		return nil, nil
 	}
-	var names, home []byte
-	if added {
-		if names, err = box.ReadFile(ctx, p.MuseServersAdded()); err != nil {
-			return fmt.Errorf("executor: reading the servers a Muse Code run added: %w", err)
+	var left []sandbox.HomeLeft
+	var names []string
+	unnamed := false
+	switch added {
+	case shapeFile:
+		var raw []byte
+		if raw, err = box.ReadFile(ctx, p.MuseServersAdded()); err != nil {
+			return nil, fmt.Errorf("executor: reading the servers a Muse Code run added: %w", err)
 		}
+		names = strings.Fields(string(raw))
+	case shapeLost:
+		var listed []string
+		var ok bool
+		if listed, ok, err = museServersListed(ctx, box, p); err != nil {
+			return nil, err
+		}
+		names, unnamed = listed, !ok
 	}
-	if held {
+	var home []byte
+	switch held {
+	case shapeFile:
 		if home, err = box.ReadFile(ctx, p.MuseHeldSettings()); err != nil {
-			return fmt.Errorf("executor: reading the box home's own Muse Code settings, held: %w", err)
+			return nil, fmt.Errorf("executor: reading the box home's own Muse Code settings, held: %w", err)
+		}
+	case shapeLost:
+		left = append(left, sandbox.HomeLeft{Harness: MuseName, What: sandbox.HomeLeftSettings})
+	}
+	switch live {
+	case shapeFile:
+		if err = museMendSettings(ctx, box, p, names, home, held == shapeFile); err != nil {
+			return nil, err
+		}
+		if unnamed {
+			left = append(left, sandbox.HomeLeft{Harness: MuseName, What: sandbox.HomeLeftServers})
+			if held == shapeFile {
+				if err = setAside(ctx, box, p.MuseHeldSettings(), p.MuseSettings()); err != nil {
+					return nil, err
+				}
+				left = append(left, sandbox.HomeLeft{Harness: MuseName, What: sandbox.HomeLeftHeld})
+			}
+		}
+	case shapeLost:
+		// THE RUN'S OWN, nothing of the home's in it to mend: removed, and the
+		// home's own written in its place where it was held.
+		if err = execOK(ctx, box, clearLaunchFiles(p.WorkDir(), p.MuseSettings()), "removing what a killed "+
+			"Muse Code run left in place of the box home's settings"); err != nil {
+			return nil, err
+		}
+		if held == shapeFile && len(bytes.TrimSpace(home)) > 0 {
+			if err = writeHome(ctx, box, p, p.MuseSettings(), home); err != nil {
+				return nil, fmt.Errorf("executor: putting back the box home's own Muse Code settings: %w", err)
+			}
 		}
 	}
+	return left, execOK(ctx, box, clearLaunchFiles(p.WorkDir(), p.MuseServersAdded(), p.MuseHeldSettings()),
+		"removing the record of a Muse Code run's servers and the home's held settings")
+}
+
+// museMendSettings takes names out of the box home's Muse Code settings, a
+// regular file, and, where home holds the home's own (held), puts its
+// standing instructions and capability records back ([Muse.mendHome]).
+func museMendSettings(ctx context.Context, box sandbox.Sandbox, p Paths, names []string, home []byte,
+	held bool) error {
 	raw, err := box.ReadFile(ctx, p.MuseSettings())
 	if err != nil {
 		return fmt.Errorf("executor: reading the box home's Muse Code settings: %w", err)
 	}
-	if len(bytes.TrimSpace(raw)) > 0 {
-		var settings map[string]json.RawMessage
-		if err = json.Unmarshal(raw, &settings); err != nil || settings == nil {
-			return fmt.Errorf("executor: the box home's Muse Code settings (%s) are no JSON object (%v), so an "+
-				"earlier run's MCP servers and standing instructions cannot be taken out: fix or remove the file",
-				p.MuseSettings(), err)
-		}
-		if err = museServersOut(settings, strings.Fields(string(names)), p.MuseSettings()); err != nil {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return nil
+	}
+	var settings map[string]json.RawMessage
+	if err = json.Unmarshal(raw, &settings); err != nil || settings == nil {
+		return fmt.Errorf("executor: the box home's Muse Code settings (%s) are no JSON object (%v), so an "+
+			"earlier run's MCP servers and standing instructions cannot be taken out: fix or remove the file",
+			p.MuseSettings(), err)
+	}
+	if err = museServersOut(settings, names, p.MuseSettings()); err != nil {
+		return err
+	}
+	if held {
+		if err = museAppendBack(settings, home, p.MuseSettings()); err != nil {
 			return err
 		}
-		if held {
-			if err = museAppendBack(settings, home, p.MuseSettings()); err != nil {
-				return err
-			}
-			if err = museCapabilitiesBack(settings, home, p.MuseSettings()); err != nil {
-				return err
-			}
-		}
-		if err = writeJSON(ctx, box, p.MuseSettings(), settings); err != nil {
-			return fmt.Errorf("executor: writing Muse Code's settings: %w", err)
+		if err = museCapabilitiesBack(settings, home, p.MuseSettings()); err != nil {
+			return err
 		}
 	}
-	return execOK(ctx, box, "rm -f "+shellword.Quote(p.MuseServersAdded())+" "+shellword.Quote(p.MuseHeldSettings()),
-		"removing the record of a Muse Code run's servers and the home's held settings")
+	blob, err := json.MarshalIndent(settings, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err = writeHome(ctx, box, p, p.MuseSettings(), blob); err != nil {
+		return fmt.Errorf("executor: writing Muse Code's settings: %w", err)
+	}
+	return nil
+}
+
+// museServersListed is the names of the servers a run's script added, read
+// as the script recorded them ([museWiring]): each regular `<name>.json` in
+// its servers' directory ([Paths.MuseServers]), which the clear removes only
+// after the mend, a name Muse would not take left out. Not ok where that
+// directory is not one (absent, a link, a file).
+func museServersListed(ctx context.Context, box sandbox.Sandbox, p Paths) ([]string, bool, error) {
+	d := shellword.Quote(p.MuseServers())
+	res, err := box.Exec(ctx, `if [ -L `+d+` ] || [ ! -d `+d+` ]; then exit 3; fi; for f in `+d+`/*.json; do `+
+		`if [ -f "$f" ] && [ ! -L "$f" ]; then n=${f##*/}; printf '%s\n' "${n%.json}"; fi; done`,
+		sandbox.ExecOptions{})
+	switch {
+	case err != nil:
+		return nil, false, fmt.Errorf("executor: listing the servers a Muse Code run added: %w", err)
+	case res.ExitCode == 3:
+		return nil, false, nil
+	case res.ExitCode != 0:
+		return nil, false, fmt.Errorf("executor: listing the servers a Muse Code run added: exit %d: %s",
+			res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
+	}
+	var names []string
+	for _, n := range strings.Fields(res.Stdout) {
+		if museServerName(n) {
+			names = append(names, n)
+		}
+	}
+	return names, true, nil
+}
+
+// homeLeft places what a Muse Code clear can leave: the home's settings,
+// which hold both the servers a run added and its standing instructions.
+func (m Muse) homeLeft(paths Paths, kind sandbox.HomeLeftKind) (string, string, bool) {
+	if kind == sandbox.HomeLeftServers || kind == sandbox.HomeLeftSettings {
+		return "Muse Code", paths.MuseSettings(), true
+	}
+	if kind == sandbox.HomeLeftHeld {
+		return "Muse Code", heldAside(paths.MuseSettings()), true
+	}
+	at, ok := checkoutLeft(m.checkoutHome(paths), kind)
+	return "Muse Code", at, ok
 }
 
 // museServersOut takes each of names out of settings' `mcpServers`, file
@@ -1400,7 +1510,7 @@ func museCapabilitiesBack(settings map[string]json.RawMessage, home []byte, file
 func (Muse) artifactFiles(p Paths) []string {
 	return []string{p.MuseChildLines(), p.MuseChildRecords(), p.MuseChildRecords() + ".next", p.MuseHeldOpen(), p.MuseTakeConfig(), p.MuseTakeConfigFresh(), p.MuseNoteHelper(),
 		p.MuseNotesInstall(), p.MuseCheckoutLaunch(), p.MuseCheckoutSections(), p.MuseForeignRules(),
-		p.MuseHomeRulesOwn()}
+		p.MuseHomeRulesOwn(), p.MusePluginOff(), p.MuseWiringError()}
 }
 
 // artifactDirs is the directories a Muse Code run leaves of its own

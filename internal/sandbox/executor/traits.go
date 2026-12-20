@@ -279,9 +279,11 @@ type homeKeeper interface {
 // leaves are taken out by name, every other entry kept, an edit made since
 // included: Go, not a shell command, so it is no [homeKeeper]. The clear before
 // every run, whichever harness it runs, calls it ([Runner.ClearArtifacts]); it
-// does nothing where nothing is held.
+// does nothing where nothing is held. A record of the run's a run left lost
+// ([shapeLost]) never fails it: what it then cannot take out stays, and it
+// answers what, for the launch's transcript ([sandbox.HomeLeft]).
 type homeMender interface {
-	mendHome(ctx context.Context, box sandbox.Sandbox, p Paths) error
+	mendHome(ctx context.Context, box sandbox.Sandbox, p Paths) ([]sandbox.HomeLeft, error)
 }
 
 // artifactDirHolder is a harness whose runs leave directories of their own in

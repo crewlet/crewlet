@@ -166,6 +166,10 @@ export const GIVEN: ReadonlySet<string> = new Set([
  * SCHEDULER's cron fire — the wake that starts a turn — rather than work a
  * turn did. The trigger is already on the Turn screen, as the brief.
  *
+ * A MEET'S ROWS are here as the colleague rows are: each records a change a
+ * turn made to a meet it was in (its call, a join, a decline, a leave, a
+ * message, the close, a verdict), stamped with that turn's id.
+ *
  * `knowledge_read` is here for every one of its ways in, the two the ENGINE
  * chose (`prefetch`, `skill_injected`) as well as the three the model did. The
  * GIVEN band draws only the prefetch blocks and the prompt weights, so a row
@@ -184,4 +188,11 @@ export const DID: ReadonlySet<string> = new Set([
   "a2a_channel_opened",
   "a2a_message_sent",
   "a2a_channel_closed",
+  "meet_called",
+  "meet_joined",
+  "meet_declined",
+  "meet_left",
+  "meet_message_sent",
+  "meet_closed",
+  "meet_confirmed",
 ]);

@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
-	"github.com/crewlet/crewlet/internal/sandbox/boxscripttest"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
@@ -26,7 +25,7 @@ import (
 func TestACopilotRunsEndIsMarkedBeforeItsHarnessIsSignalled(t *testing.T) {
 	p := Paths{Home: t.TempDir()}
 	req := sandbox.RunRequest{Brief: "x", Model: "m", Limits: sandbox.Limits{MaxTurns: 3}}
-	if script := boxscripttest.InShell((Copilot{}).Command(req, (Copilot{}).Session(req), p, "")); !strings.Contains(script,
+	if script := (Copilot{}).Script(req, (Copilot{}).Session(req), p, ""); !strings.Contains(script,
 		copilotEndHarness(p)) {
 		t.Fatal("a Copilot run's script ends its harness with no end mark")
 	}

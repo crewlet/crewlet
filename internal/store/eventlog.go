@@ -107,8 +107,8 @@ type EventRecord struct {
 
 	// Tags are the filterable dimensions the writer extracted. The
 	// promoted columns (agent_id, agent_role, task_id, channel_id, sender,
-	// and since schema/0033 work_item) are copies of six of these; the rest
-	// exist only here.
+	// work_item, answered_by and meet_id) are copies of eight of these; the
+	// rest exist only here.
 	Tags map[string]string `json:"tags,omitempty"`
 
 	// WorkKey is the unit of work this row's run was an attempt at — see
@@ -464,13 +464,13 @@ INSERT INTO crewlet_events (
 	phase, worker, model, turn_id, work_key, iteration,
 	input_tokens, output_tokens, total_tokens,
 	cache_read_tokens, cache_write_tokens, provider_key, work_item,
-	calls, spend_stage, answered_by, node,
+	calls, spend_stage, answered_by, node, meet_id,
 	read_repo_id, read_principal_kind, read_principal, read_via, read_seat, read_bytes, read_reads,
 	segment_start, segment_ms, work_start, work_ms, wait_from_ms, wait_ms, spend_gap,
 	spend_gap_expected
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
 	?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-	?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (event_time, event_id) DO NOTHING`
 
 // ErrIncompleteRecord reports a record missing part of its identity.
@@ -594,7 +594,7 @@ func prepareEvent(rec EventRecord, seats SeatResolver) (eventRow, error) {
 	return eventRow{rec: rec, tags: tags, tagJSON: string(tagJSON), refs: refsColumn(rec.Refs),
 		payload: string(payload), spend: spend, read: repoReadFor(rec.Type, payload),
 		segment: segmentSpanFor(rec.Type, payload),
-		parties: partiesOf(tags, seats),
+		parties: partiesOf(tags, meetSeats(tags, payload), seats),
 		origins: TurnOrigins(rec.Type, payload)}, nil
 }
 
@@ -660,6 +660,9 @@ func (r eventRow) insert(ctx context.Context, tx *sql.Tx) error {
 		// a custody keeper writes rows another node published. See
 		// node/0054.
 		rec.Node,
+		// WHICH MEET, off the `meet_id` tag, for the reason work_item
+		// is a copy of its own. See node/0088.
+		tags["meet_id"],
 		read.repo, read.kind, read.principal, read.via, read.seat, read.bytes, read.reads,
 		r.segment.start, r.segment.ms,
 		r.segment.work.start, r.segment.work.ms, r.segment.work.waitFrom, r.segment.work.waitMS,
@@ -787,12 +790,13 @@ func (d *DB) recorded(ctx context.Context, recs []EventRecord) {
 // partiesOf names every agent an event involves, by AGENT ID, deduplicated.
 //
 // IDs, never names: two seats may share a name. The parties are the event's own
-// `agent_id` and each seat a participant tag names, resolved through seats.
-// [seatTagKeys] name seats on every event; `sender` only on an A2A channel's own
-// records (carrying `channel_id`), where it is the seat that spoke. On an
-// external notification it is a vendor-side name that, resolved as a handle,
-// would file a stranger's message under whichever seat shares it.
-func partiesOf(tags map[string]string, seats SeatResolver) []string {
+// `agent_id`, each seat a participant tag names and each of handles (a meet's
+// row's seats, [meetSeats]), resolved through seats. [seatTagKeys] name seats
+// on every event; `sender` only on an A2A channel's own records (carrying
+// `channel_id`), where it is the seat that spoke. On an external notification
+// it is a vendor-side name that, resolved as a handle, would file a stranger's
+// message under whichever seat shares it.
+func partiesOf(tags map[string]string, handles []string, seats SeatResolver) []string {
 	seen := make(map[string]struct{}, len(seatTagKeys)+2)
 	var out []string
 	add := func(id string) {
@@ -823,7 +827,34 @@ func partiesOf(tags map[string]string, seats SeatResolver) []string {
 	if tags["channel_id"] != "" {
 		resolve(tags["sender"])
 	}
+	for _, handle := range handles {
+		resolve(handle)
+	}
 	return out
+}
+
+// meetSeats is every seat a meet's row names, read off its payload: who wrote
+// it (`sender`), the seat it is about (`seat`), who called the meet (`caller`),
+// each addressee (`to`) and each seat called (`seats`). Only on a row carrying
+// `meet_id`, where each is a seat's handle by the meet's own contract; another
+// type's `to` or `seat` may be anything (a fleet member, a node).
+func meetSeats(tags map[string]string, payload []byte) []string {
+	if tags["meet_id"] == "" {
+		return nil
+	}
+	var row struct {
+		Sender string   `json:"sender"`
+		Seat   string   `json:"seat"`
+		Caller string   `json:"caller"`
+		To     []string `json:"to"`
+		Seats  []string `json:"seats"`
+	}
+	// A payload that does not read names no more than its tags do: the row
+	// is still written, with the parties the tags name.
+	if json.Unmarshal(payload, &row) != nil {
+		return nil
+	}
+	return slices.Concat([]string{row.Sender, row.Seat, row.Caller}, row.To, row.Seats)
 }
 
 // listColumns is every column a listing reads. `payload` is absent

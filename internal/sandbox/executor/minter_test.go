@@ -184,12 +184,11 @@ func TestAReusedBoxKeepsNoSessionReport(t *testing.T) {
 	t.Parallel()
 	runner := executor.New(executor.Minter{})
 	b := box(t, runner)
-	if err := runner.ClearArtifacts(t.Context(), b); err != nil {
+	if _, err := runner.ClearArtifacts(t.Context(), b); err != nil {
 		t.Fatalf("ClearArtifacts: %v", err)
 	}
 	p := paths(b)
-	execs := b.Execs()
-	clear := execs[len(execs)-1].Command
+	clear := executor.ClearOf(t, b)
 	for _, path := range []string{p.SessionReport(), executor.SessionReportStaging(p)} {
 		if !strings.Contains(clear, shellword.Quote(path)+" ") {
 			t.Errorf("the clear leaves %s:\n%s", path, clear)
