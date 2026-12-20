@@ -419,6 +419,12 @@ type RunHandle struct {
 	// write into the box, and why, which its run does not search.
 	SearchedNotWritten []executorkeep.SearchedLeftOut
 
+	// HomeLeft is what the clear before the job's launch could not take out of
+	// its harness's home, a killed run's record of it lost, which the job's
+	// transcript says ([LaunchRecord.HomeLeft]); a later read takes it from
+	// the record, each valid pair once.
+	HomeLeft []HomeLeft
+
 	// BridgeHolderChanged says the job is collected for another node than the
 	// one that launched it: its seat moved since the launch, so a connection
 	// the node serving its bridge saw may have been lost with that node before
@@ -489,6 +495,43 @@ type Result struct {
 	// main agent's whole, the shells' results only absent from it.
 	ShellsStopped     []string
 	ShellsStoppedMore int
+
+	// Scheduled names the jobs the run scheduled in its harness's own
+	// scheduler that were still pending as it ended, by schedule and prompt,
+	// which a later run may fire where its harness keeps them; TimedOut names the work its
+	// harness's own time limit stopped before it finished. Each bounded as
+	// [BoundShells] bounds a shell's name, its More counting the rest, and set
+	// by a runner's collection off its harness's records; the run's report
+	// says both ([harnessLeftText]). No mark: neither is missing from the
+	// answer unsaid, its agent was told of a stop, and a job is the run's own.
+	Scheduled     []string
+	ScheduledMore int
+	TimedOut      []string
+	TimedOutMore  int
+
+	// Folded names the jobs of its harness's own scheduler whose fire its
+	// harness folded into the turn of a note the engine gave the run, by
+	// schedule and prompt: the agent read the prompt there, and no turn of the
+	// job's own ran. Dropped names the other jobs due then whose fires the
+	// harness may have dropped as it did so, and DroppedUnnamed says it may have
+	// dropped others the runner could not name. Bounded and set as [Scheduled];
+	// the run's report says them ([harnessLeftText]). No mark: the agent was
+	// not asked to act on them, and a job is the run's own.
+	Folded         []string
+	FoldedMore     int
+	Dropped        []string
+	DroppedMore    int
+	DroppedUnnamed bool
+
+	// NotesKept names, by the hook and what it said, each person's note its
+	// harness's own hook kept from the agent: the note was not delivered, and
+	// the run went on, as the hook is the person's own. Bounded and set as
+	// [Scheduled]; the run's report says them ([harnessLeftText]). No mark: a
+	// block that cut the agent's work short says so in its entry, and fails
+	// the run where no later turn carried that work on (Qwen Code's drained
+	// note, internal/sandbox/executor's qwenEvents).
+	NotesKept     []string
+	NotesKeptMore int
 
 	// SessionID is the harness session the run worked in, as its harness reported it
 	// or, where it reported nothing — or nothing shaped as a harness's session

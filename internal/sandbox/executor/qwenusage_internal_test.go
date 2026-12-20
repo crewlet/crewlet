@@ -61,6 +61,36 @@ func TestARunWithRecallIsChargedItsUsageLineAndNoEarlierRunsInAKeptHome(t *testi
 	}
 }
 
+// A FRESH QWEN SESSION'S USAGE LINE IS CHARGED WHATEVER NOTES ITS RUN KEPT:
+// the record of the run's start lists, past its first line, each note a hook
+// kept ([qwenRunFrom]), so only that line says whether the session was the
+// run's own, and one an earlier run left is charged no line.
+//
+// Mutation: read the record past its first line: red.
+func TestAFreshQwenSessionsUsageLineIsChargedWhateverNotesItsRunKept(t *testing.T) {
+	_, second := qwenUsageFixture(t)
+	for _, c := range []struct {
+		name, start string
+		fresh       bool
+	}{
+		{"no note kept", "s 0\n", true},
+		{"a note kept", "s 0\nkept qwen_1\n", true},
+		{"an earlier run's lines", "s 3\nkept qwen_1\n", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			box := qwenUsageBox(t, "0", second)
+			box.Put(PathsFor(box).QwenRunStart(), c.start)
+			total, err := QwenCode{}.usageTotal(t.Context(), box, PathsFor(box), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (total.why == "") != c.fresh {
+				t.Errorf("the usage line is refused for %q; want it charged %v", total.why, c.fresh)
+			}
+		})
+	}
+}
+
 func TestAKilledRunIsChargedItsChatFileAndTheGapIsNamed(t *testing.T) {
 	first, _ := qwenUsageFixture(t)
 	// A kill -9 writes no line: the file stands at its launch size.
