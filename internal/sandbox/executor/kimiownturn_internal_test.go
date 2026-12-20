@@ -2,6 +2,7 @@ package executor
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -90,6 +91,48 @@ func TestAKimiNoteWhileKimisOwnPromptIsActiveIsQueued(t *testing.T) {
 			defer probe.mu.Unlock()
 			if len(probe.steers) != 0 || !slices.Contains(probe.posted, "crewlet-note-inbox1 ## A note from ada\n\nAlso docs.") {
 				t.Errorf("steers %q, posted %q; want the note posted as a prompt, never steered", probe.steers, probe.posted)
+			}
+		})
+	}
+}
+
+// A STEER THAT LOST THE RACE IS SAID: the run's own turn can end between the
+// read of KAP's active prompt and the steer, and a turn Kimi opens then takes
+// the steer and loses its request. The main agent's record names the turn
+// that took it (prompt.steered, its activePromptId), so a steer taken into a
+// turn none of the run's own is said on stderr; one into the run's own is not.
+//
+// Mutation: say nothing, or say it of every steer: red.
+func TestAKimiSteerThatLostTheRaceIsSaid(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		active func(p *kimiProbe) string
+		said   bool
+	}{
+		"into a turn Kimi opened": {func(*kimiProbe) string { return "task:agent-t2god6ql:completed" }, true},
+		"into the run's own turn": {func(p *kimiProbe) string { return p.prompt }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			probe := &kimiProbe{t: t, idle: make(chan struct{}, 4),
+				early: []map[string]any{kimiNote(1, "inbox1", "## A note from ada\n\nTarget main.")}}
+			probe.onSteer = func(id string) {
+				probe.mu.Lock()
+				active := c.active(probe)
+				probe.mu.Unlock()
+				probe.grow(map[string]string{"main": fmt.Sprintf(`{"type":"prompt.steered","agentId":"main","activePromptId":%q,"promptIds":[%q],"messageId":%q}`, active, id, id) + "\n"})
+			}
+			cmd, stdout := kimiDriverRun(t, probe, "")
+			if code := kimiDriverEnds(t, cmd); code != 0 {
+				t.Fatalf("the driver exited %d, want 0:\n%s", code, stdout)
+			}
+			probe.mu.Lock()
+			defer probe.mu.Unlock()
+			if len(probe.steers) != 1 {
+				t.Fatalf("steers %q, want the note steered", probe.steers)
+			}
+			if said := strings.Contains(probe.stderr.String(), "lost the race"); said != c.said {
+				t.Errorf("stderr:\n%s\nsaid the steer lost the race: %v, want %v", probe.stderr.String(), said, c.said)
 			}
 		})
 	}

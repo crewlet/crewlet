@@ -121,14 +121,16 @@ type kimiProbe struct {
 	grows   []map[string]string
 	records map[string]string
 	// hold is the settings' hold, its unheardMs [holdUnheard] unless it
-	// names one, nil for a run that asks nothing; onPrompt and onCancel run
-	// with each prompt's id and each `:cancel`'s body before it is answered;
+	// names one, nil for a run that asks nothing; onPrompt, onSteer and
+	// onCancel run with each prompt's id, each steer's and each `:cancel`'s
+	// body before it is answered;
 	// holds is each note of the engine's posted, its id then its text, and
 	// with blockHolds the main agent's turns hold each as a turn a hook
 	// blocked. With queueHolds a note of the engine's is listed queued that
 	// many times, then its turn runs (kimiNoteTurn), recorded as `open <id>`.
 	hold       map[string]any
 	onPrompt   func(id string)
+	onSteer    func(id string)
 	onCancel   func(body string)
 	holds      []string
 	blockHolds bool
@@ -356,7 +358,11 @@ func (p *kimiProbe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if n := len(p.steers); n <= len(p.steerCodes) {
 			code = p.steerCodes[n-1]
 		}
+		onSteer := p.onSteer
 		p.mu.Unlock()
+		if onSteer != nil {
+			onSteer(steer.ID)
+		}
 		p.idle <- struct{}{}
 		if code != 0 {
 			_ = json.NewEncoder(w).Encode(map[string]any{"code": code, "msg": "prompt_id conflict"})

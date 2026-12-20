@@ -972,7 +972,8 @@ function readRecord(agent, file) {
 }
 
 // noteRecord reads one line of agent's record: a background task but a shell
-// begun or ended, a step or a compaction (requests), and the main agent's turns.
+// begun or ended, a step or a compaction (requests), and the main agent's turns
+// and the steers it took.
 function noteRecord(agent, line) {
   if (line.startsWith('{"type":"context.append_loop_event"')) {
     if (!line.includes('"event":{"type":"step.begin"')) return
@@ -982,6 +983,7 @@ function noteRecord(agent, line) {
     for (const [id, task] of atWork) if (task.of === agent && task.told) atWork.delete(id)
     return
   }
+  if (agent === "main" && line.startsWith('{"type":"prompt.steered"')) return steeredInto(parsed(line))
   if (line.startsWith('{"type":"usage.record"')) {
     if (parsed(line)?.usageScope === "session") compacted.set(agent, (compacted.get(agent) ?? 0) + 1)
     return
@@ -1044,7 +1046,20 @@ async function steerable() {
 // (steerable), so neither ever cuts a turn Kimi opened itself.
 async function handOver(id, text) {
   const route = (await steerable()) ? "steer" : "prompts"
-  return call("POST", `/api/v1/sessions/${sid}/${route}`, { prompt_id: id, content: [{ type: "text", text }], disabled_tools: disabledTools() })
+  const handed = await call("POST", `/api/v1/sessions/${sid}/${route}`, { prompt_id: id, content: [{ type: "text", text }], disabled_tools: disabledTools() })
+  // The main agent's record says which turn took a steer (steeredInto).
+  if (route === "steer") readAgents()
+  return handed
+}
+
+// steeredInto reads a steer the main agent's record took (prompt.steered): one
+// whose active prompt is none of the run's own lost the race steerable leaves,
+// and is said, since the turn Kimi opened that took it lost its request.
+function steeredInto(event) {
+  const active = event?.activePromptId
+  if (typeof active !== "string" || ours.has(active) || hands.has(active)) return
+  const ids = (event.promptIds ?? []).join(", ")
+  process.stderr.write(`crewlet: a steer (${ids}) lost the race to the end of the run's own turn: Kimi took it into a turn it opened itself (${active}), whose request is lost\n`)
 }
 
 // holdSay posts the engine's note number, text, to the session: under its
