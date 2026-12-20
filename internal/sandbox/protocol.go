@@ -1484,6 +1484,13 @@ type RunRequest struct {
 	// for a push the record already names is the same delivery said twice.
 	ReportedRepos []string
 
+	// RepoConfig is the seat's trust in repositories' own config for the
+	// run's harness, with the key of each Gitlet repository the run is
+	// granted ([RepoConfigLaunch]). Nil where the harness loads no
+	// repository's config at a trusted digest, or the launch carries none: a
+	// runner whose harness does then loads no checkout's config.
+	RepoConfig *RepoConfigLaunch
+
 	// Skills are skills the run's harness is handed as its OWN — see [Skill]:
 	// written where the harness reads skills of its own, listed to its model
 	// beside the ones the box and the checkout hold, and loaded with the
