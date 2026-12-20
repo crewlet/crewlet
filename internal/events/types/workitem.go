@@ -103,6 +103,11 @@ const (
 	// item the ASKING turn was on. Help given on a task is work on it.
 	BasisAskedBy WorkItemBasis = "asked_by"
 
+	// BasisCalledBy: the turn hears a meet's message, and inherits the item
+	// the meet is about, the CALLING turn's. Work in a meet on a task is work
+	// on it.
+	BasisCalledBy WorkItemBasis = "called_by"
+
 	// BasisResume: the turn re-enters a parked run, which recorded the item
 	// it was on when it parked.
 	BasisResume WorkItemBasis = "resume"
@@ -116,7 +121,7 @@ const (
 // Valid reports whether this build knows b.
 func (b WorkItemBasis) Valid() bool {
 	switch b {
-	case BasisTrigger, BasisAskedBy, BasisResume, BasisSoleWrite:
+	case BasisTrigger, BasisAskedBy, BasisCalledBy, BasisResume, BasisSoleWrite:
 		return true
 	}
 	return false

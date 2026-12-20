@@ -50,7 +50,7 @@ func TestAnUnknownWorkBackendIsAValueNotAPanic(t *testing.T) {
 			t.Errorf("%q is not valid", known)
 		}
 	}
-	for _, known := range []WorkItemBasis{BasisTrigger, BasisAskedBy, BasisResume, BasisSoleWrite} {
+	for _, known := range []WorkItemBasis{BasisTrigger, BasisAskedBy, BasisCalledBy, BasisResume, BasisSoleWrite} {
 		if !known.Valid() {
 			t.Errorf("basis %q is not valid", known)
 		}

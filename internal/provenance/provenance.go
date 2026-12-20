@@ -149,6 +149,10 @@ const (
 	// question a colleague asked, or the answer one gave.
 	SourceA2AMessage Source = "a2a_message"
 
+	// SourceMeetMessage is a colleague's message in a meet between agent
+	// seats (internal/meet), or the engine's word on one.
+	SourceMeetMessage Source = "meet_message"
+
 	// SourceExecutor is what a seat's executor said to a person: the
 	// question it stopped to ask, the context it gave with it and the
 	// options it offered; or to another run, a message it sent with
@@ -223,7 +227,7 @@ var Sources = []Source{
 	SourcePageBody, SourcePageComment, SourceWorkDescription, SourceWorkComment,
 	SourceProjectFile, SourceChatThread, SourceChatRoom, SourceArtifactFile,
 	SourceArtifactRow, SourceArtifactComment, SourceChangeNote, SourceAlert, SourceNotification,
-	SourceA2AMessage, SourceExecutor, SourceExecutorSession, SourceBrandVoice, SourceAPIAnswer,
+	SourceA2AMessage, SourceMeetMessage, SourceExecutor, SourceExecutorSession, SourceBrandVoice, SourceAPIAnswer,
 	SourcePageContext,
 	SourceRepoFile, SourceRepoPatch, SourceRepoCommit,
 	SourceChangeDescription, SourceChangeReview, SourceChangeComment, SourceCheckLog,

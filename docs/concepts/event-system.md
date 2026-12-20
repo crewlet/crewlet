@@ -601,6 +601,14 @@ scheduled_fire_superseded  # a fire that waited in its seat's inbox and was
 #      as inbox wakes (a2a_request, a2a_message), which are not stored
 a2a_channel_opened, a2a_message_sent, a2a_channel_closed
 
+# meet: one row per change to a meet's record, its words redacted: the call,
+#       each join, decline and leave (with its reason code), each message,
+#       the close and each participant's verdict on its outcome. The start of
+#       a called seat's turn (meet_start, on its control topic) and each
+#       message's wake (meet_message, one per addressee) are not stored
+meet_called, meet_joined, meet_declined, meet_left
+meet_message_sent, meet_closed, meet_confirmed
+
 # decision: NOTHING in Crewlet publishes these four. DACI discussion is
 #           behavioural guidance on the org's own chat surfaces, and a
 #           decision somebody must make is a structured ask on a work item —
@@ -1144,7 +1152,9 @@ data node that keeps a batch writes each event inside it as the row it is),
 asks for again, which the row it names records: [A row's write is
 announced](#a-rows-write-is-announced-where-a-screen-asks-for-it-again)),
 the two A2A inbox wakes `a2a_request` and `a2a_message` (the ask and the answer are
-already rows as `a2a_channel_opened` and `a2a_message_sent`),
+already rows as `a2a_channel_opened` and `a2a_message_sent`), the two meet
+wakes `meet_start` and `meet_message` (the call and each message are already
+rows as `meet_called` and `meet_message_sent`),
 `executor_answer_given` (the command an answer by turn puts on the seat's control topic:
 what the answer became is `executor_answered`, and that a person gave it is
 their `operator_acted` row), `executor_wait_over` (the wake the engine puts on
