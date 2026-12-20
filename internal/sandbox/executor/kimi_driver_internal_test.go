@@ -553,12 +553,30 @@ func kimiDriverRun(t *testing.T, probe *kimiProbe, notes string, args ...string)
 	cmd.Stdin = strings.NewReader("Fix the flake.\n$(not run)")
 	var stdout bytes.Buffer
 	cmd.Stdout = &stdout
+	cmd.WaitDelay = kimiDescendantsWait
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
+	// Read only once Wait returned, the copy into probe.stderr done.
+	t.Cleanup(func() {
+		if cmd.ProcessState != nil && strings.Contains(probe.stderr.String(), kimiUnsettled) {
+			t.Errorf("the run ended on the bound of its wait for what the engine's end stopped, not on Kimi's word:\n%s", &probe.stderr)
+		}
+	})
 	t.Cleanup(func() { _ = cmd.Process.Kill() })
 	return cmd, &stdout
 }
+
+// kimiUnsettled begins what the driver says when its wait for what the
+// engine's end stopped runs out its bound: no run here ends on it.
+const kimiUnsettled = "crewlet: Kimi did not settle within"
+
+// kimiDescendantsWait is how long Wait waits, once the driver exited, for its
+// descendants (the stand-in server, the hold client) to let go of its output,
+// which is copied, not handed over: a liveness bound, never a decision. The
+// driver bounds its server's stop at stopBoundMs, 10 s, so one still holding
+// on past as long is a stray.
+const kimiDescendantsWait = 10 * time.Second
 
 // kimiDriverEnds waits for the driver to exit and returns its status.
 func kimiDriverEnds(t *testing.T, cmd *exec.Cmd) int {

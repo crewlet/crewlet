@@ -360,8 +360,9 @@ const shells = new Map()
 // shows it, "" before the first.
 let mainPrompt = ""
 // hold is the helper's hold client where the run asks the engine (holdThrough),
-// null otherwise. holdOver is why the engine ended the run, null before, and
-// holdStopUntil when the wait for what stopHeld stopped gives out, 0 before.
+// null otherwise. holdOver is why the engine ended the run, null before,
+// holdStopUntil when the wait for what stopHeld stopped gives out, 0 before,
+// and holdUnsettled whether it gave out with work left (holdHolds).
 // holdGiven is each note's number by its prompt_id, holdNote the one whose turn
 // has not ended (delivered once its turn takes a step), holdDelivered the
 // newest whose turn did, holdHeard the newest whose turn ended, holdAsked
@@ -370,6 +371,7 @@ let mainPrompt = ""
 let hold = null
 let holdOver = null
 let holdStopUntil = 0
+let holdUnsettled = false
 const holdGiven = new Map()
 let holdNote
 let holdDelivered = 0
@@ -1241,7 +1243,12 @@ async function holdHolds(session) {
   const background = session.activity === "background"
   if (holdOver === null) return holdNote !== undefined || (background && (read === true || turning.get("main") || atWork.size > 0 || shells.size > 0))
   if (holdStopUntil === 0) await stopHeld()
-  return Date.now() < holdStopUntil && background && (turning.get("main") || atWork.size > 0 || shells.size > 0)
+  const working = background && (turning.get("main") || atWork.size > 0 || shells.size > 0)
+  if (!working || Date.now() < holdStopUntil) return working
+  // A WAIT THE BOUND ENDS SAYS SO, once, as a Qwen Code run's does.
+  if (!holdUnsettled) process.stderr.write(`crewlet: Kimi did not settle within ${holdEndBoundMs / 1000}s of the engine's end; the run ends\n`)
+  holdUnsettled = true
+  return false
 }
 
 // stopHeld stops what runs once the engine ended the run: each sub-agent the

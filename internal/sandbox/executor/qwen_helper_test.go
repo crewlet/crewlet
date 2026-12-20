@@ -17,6 +17,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/prereqtest"
@@ -126,6 +127,13 @@ type qwenHelperRun struct {
 	cwd    string
 }
 
+// qwenDescendantsWait is how long Wait waits, once the helper exited, for its
+// descendants (the stand-in Qwen Code, the hold client) to let go of the
+// stderr it copies: a liveness bound, never a decision. The helper waits
+// exitWaitMs, 10 s, for Qwen Code to exit, so one still holding on past as
+// long is a stray.
+const qwenDescendantsWait = 10 * time.Second
+
 // qwenUnsettled begins what the helper says when its wait for what the
 // engine's end stopped runs out its bound: no run here ends on it.
 const qwenUnsettled = "crewlet: Qwen Code did not settle within"
@@ -202,6 +210,7 @@ func startQwenHelperAs(t *testing.T, mode string, held []byte, notes string, tur
 	run.cmd.Stdin = strings.NewReader("Run the probe tools.")
 	run.stderr = &lockedBuffer{}
 	run.cmd.Stderr = io.MultiWriter(os.Stderr, run.stderr)
+	run.cmd.WaitDelay = qwenDescendantsWait
 	t.Cleanup(func() {
 		if said := run.stderr.String(); strings.Contains(said, qwenUnsettled) {
 			t.Errorf("the run ended on the bound of its wait for what the engine's end stopped, not on Qwen Code's word:\n%s", said)
