@@ -171,13 +171,12 @@ func TestEveryPathInTheWorkDirectoryIsClearedOrKeptInShape(t *testing.T) {
 }
 
 // EVERY PATH BUILT ONTO THE WORK DIRECTORY IS CLEARED OR KEPT: outside a
-// method of Paths, a string the package's source builds onto the work
-// directory, or onto a path of Paths in it (with `+`, path.Join,
-// filepath.Join or a Sprintf whose format opens with it), directly or through
-// a variable holding one, lands on a path the clear removes or keeps
-// ([clearedOrKept]), or under a directory it does; so a path made where it is
-// used is held as a method's is, and one that is neither is named with the
-// function building it.
+// Paths method, a path built onto the work directory or a Paths path in it
+// (`+`, path.Join, filepath.Join, a Sprintf opening with it), directly or
+// through a variable, quoted for the shell or not, is one the clear removes or
+// keeps ([clearedOrKept]), or under a directory it does. A quoted root's
+// path, or one within a longer string, ends at the shell's next word; a
+// loop's variable over a list the case knows ([rangedLists]) is each word.
 //
 // Mutation: build a path onto the work directory that no list names, in any
 // of those forms (or drop a `.next` from a runner's clear list), and this
@@ -195,16 +194,33 @@ func TestEveryPathBuiltOntoTheWorkDirectoryIsClearedOrKept(t *testing.T) {
 			if !ok || fd.Body == nil || isPathsMethod(fd, methods) {
 				continue
 			}
-			held := heldWorkPaths(fd.Body, paths)
-			root := func(e ast.Expr) (string, bool) {
+			quotes := quoteFuncs(fd.Body)
+			held := heldWorkPaths(fd.Body, paths, quotes)
+			ranged := rangedVars(fd.Body)
+			root := func(e ast.Expr) (workPath, bool) {
 				if id, ok := e.(*ast.Ident); ok {
 					at, ok := held[id.Name]
 					return at, ok
 				}
-				return workPathCall(e, paths)
+				return quotedWorkPath(e, paths, quotes)
 			}
-			judge := func(at string, ops []ast.Expr, sep string) {
-				built++
+			var judge func(base workPath, ops []ast.Expr, sep string)
+			judge = func(base workPath, ops []ast.Expr, sep string) {
+				for i, op := range ops {
+					id, ok := op.(*ast.Ident)
+					if !ok {
+						continue
+					}
+					if words, known := rangedLists[ranged[id.Name]]; known {
+						for _, w := range words {
+							each := slices.Clone(ops)
+							each[i] = &ast.BasicLit{Kind: token.STRING, Value: strconv.Quote(w)}
+							judge(base, each, sep)
+						}
+						return
+					}
+				}
+				at := base.at
 				for i, op := range ops {
 					word, ok := stringLit(t, op)
 					if !ok {
@@ -213,11 +229,29 @@ func TestEveryPathBuiltOntoTheWorkDirectoryIsClearedOrKept(t *testing.T) {
 						at = strings.TrimSuffix(at, "/") + "/x"
 						break
 					}
+					// A quoted root's path ends at the first character no path of the
+					// package holds: the shell's next word, a PATH's colon, a quote.
+					end := len(word)
+					if base.quoted {
+						end = strings.IndexFunc(word, func(r rune) bool {
+							return !strings.ContainsRune(pathRunes, r)
+						})
+						if end == 0 && i == 0 && sep == "" {
+							return
+						}
+						if end < 0 {
+							end = len(word)
+						}
+					}
 					if i > 0 || sep != "" {
 						at += sep
 					}
-					at += word
+					at += word[:end]
+					if end < len(word) {
+						break
+					}
 				}
+				built++
 				if cleared, kept := clearedOrKept(p, at); !cleared && !kept {
 					t.Errorf("%s builds %s onto the work directory, which the clear neither removes nor keeps: "+
 						"make it a method of Paths and add it to its runner's clear lists or to keptRecords",
@@ -231,9 +265,14 @@ func TestEveryPathBuiltOntoTheWorkDirectoryIsClearedOrKept(t *testing.T) {
 					if n.Op != token.ADD || seen[n] {
 						return true
 					}
+					// A root past the first operand is a word of a longer string, a
+					// shell command's: its path ends where the shell's next word begins.
 					ops := addOperands(n, seen)
-					if at, ok := root(ops[0]); ok {
-						judge(at, ops[1:], "")
+					for i, op := range ops {
+						if at, ok := root(op); ok {
+							at.quoted = at.quoted || i > 0
+							judge(at, ops[i+1:], "")
+						}
 					}
 				case *ast.CallExpr:
 					sel, ok := n.Fun.(*ast.SelectorExpr)
@@ -270,6 +309,76 @@ func TestEveryPathBuiltOntoTheWorkDirectoryIsClearedOrKept(t *testing.T) {
 	}
 }
 
+// workPath is a path of the work directory's a function builds on, and
+// whether it is quoted for the shell there.
+type workPath struct {
+	at     string
+	quoted bool
+}
+
+// pathRunes is every character a path of the package's holds, globs included.
+const pathRunes = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-/*?[]+@,%~"
+
+// rangedLists is each list of the package's whose words a loop builds onto
+// the work directory, by the name the loop ranges over.
+var rangedLists = map[string][]string{"clearGlobs": clearGlobs}
+
+// quoteFuncs is each name body binds to shellword.Quote (q := shellword.Quote),
+// with shellword.Quote's own.
+func quoteFuncs(body *ast.BlockStmt) map[string]bool {
+	quotes := map[string]bool{"shellword.Quote": true}
+	ast.Inspect(body, func(n ast.Node) bool {
+		if as, ok := n.(*ast.AssignStmt); ok && len(as.Lhs) == len(as.Rhs) {
+			for i, l := range as.Lhs {
+				if id, ok := l.(*ast.Ident); ok && exprName(as.Rhs[i]) == "shellword.Quote" {
+					quotes[id.Name] = true
+				}
+			}
+		}
+		return true
+	})
+	return quotes
+}
+
+// exprName is e as its source names it, where it is a name or a selector of one.
+func exprName(e ast.Expr) string {
+	switch e := e.(type) {
+	case *ast.Ident:
+		return e.Name
+	case *ast.SelectorExpr:
+		if x, ok := e.X.(*ast.Ident); ok {
+			return x.Name + "." + e.Sel.Name
+		}
+	}
+	return ""
+}
+
+// quotedWorkPath is the work directory's path e calls for ([workPathCall]),
+// itself or quoted by one of quotes.
+func quotedWorkPath(e ast.Expr, paths map[string]string, quotes map[string]bool) (workPath, bool) {
+	if call, ok := e.(*ast.CallExpr); ok && len(call.Args) == 1 && quotes[exprName(call.Fun)] {
+		at, ok := workPathCall(call.Args[0], paths)
+		return workPath{at, true}, ok
+	}
+	at, ok := workPathCall(e, paths)
+	return workPath{at, false}, ok
+}
+
+// rangedVars is each variable body's range loops bind, by its name, with the
+// name of what it ranges over.
+func rangedVars(body *ast.BlockStmt) map[string]string {
+	vars := map[string]string{}
+	ast.Inspect(body, func(n ast.Node) bool {
+		if r, ok := n.(*ast.RangeStmt); ok {
+			if v, ok := r.Value.(*ast.Ident); ok {
+				vars[v.Name] = exprName(r.X)
+			}
+		}
+		return true
+	})
+	return vars
+}
+
 // workPathCall is the path of the Paths method e calls, where it is one of
 // paths (the work directory's).
 func workPathCall(e ast.Expr, paths map[string]string) (string, bool) {
@@ -287,8 +396,8 @@ func workPathCall(e ast.Expr, paths map[string]string) (string, bool) {
 
 // heldWorkPaths is each variable body assigns a path of the work directory's
 // to, by its name, with that path.
-func heldWorkPaths(body *ast.BlockStmt, paths map[string]string) map[string]string {
-	held := map[string]string{}
+func heldWorkPaths(body *ast.BlockStmt, paths map[string]string, quotes map[string]bool) map[string]workPath {
+	held := map[string]workPath{}
 	ast.Inspect(body, func(n ast.Node) bool {
 		var names []*ast.Ident
 		var values []ast.Expr
@@ -306,7 +415,7 @@ func heldWorkPaths(body *ast.BlockStmt, paths map[string]string) map[string]stri
 			if id == nil || i >= len(values) || len(names) != len(values) {
 				continue
 			}
-			if at, ok := workPathCall(values[i], paths); ok {
+			if at, ok := quotedWorkPath(values[i], paths, quotes); ok {
 				held[id.Name] = at
 			}
 		}
