@@ -418,10 +418,11 @@ func TestARebuildCarriesTheStoresHeaderAndSchema(t *testing.T) {
 // A REBUILD KEEPS A STORE'S VALUES BYTE FOR BYTE, whatever type a column
 // declares: a text in a column declared DATE, DATETIME or TIMESTAMP, which
 // the driver would read as a time and write in its own format, and a value
-// past the size the rebuild copies apart, at its rowid.
+// past the size the rebuild copies apart, at its rowid. A store of 512-byte
+// pages is written at 4096.
 //
 // Mutations, each red: read the columns by name, not `+column`; leave out
-// the rows set apart.
+// the rows set apart; write the copy at the store's page size below 4096.
 func TestARebuildKeepsAStoresValuesByteForByte(t *testing.T) {
 	t.Parallel()
 	built := filepath.Join(t.TempDir(), "s")
@@ -477,6 +478,72 @@ func TestARebuildKeepsAStoresValuesByteForByte(t *testing.T) {
 			}
 		}
 		t.Errorf("the rebuilt store holds %d rows, want the store's %d byte for byte", len(got), len(want))
+	}
+	if got := pragma(t, copied, "page_size"); got != storeCopyPageFloor {
+		t.Errorf("a store of 512-byte pages was written at %d, want %d", got, storeCopyPageFloor)
+	}
+}
+
+// A STORE OF SMALL PAGES WHOSE ROWS OVERFLOW 4096 IS REFUSED PAST ITS ROOM,
+// naming the store and its size: written at 4096-byte pages, a 4 KiB row no
+// longer fits one and its copy grows an eighth (12.6%, measured), past the
+// 3/64 and 4 MiB of slack its rebuild's room holds from about 51 MiB. No
+// harness writes pages under 4096.
+//
+// Mutations, each red: write the copy at the store's 512-byte pages (a CPU
+// refusal, or kept); leave the store's name or size out of the refusal.
+func TestAStoreOfSmallPagesPastItsRoomIsRefusedNamingIt(t *testing.T) {
+	t.Parallel()
+	built := filepath.Join(t.TempDir(), "s")
+	db, err := store.CreateForeign(t.Context(), built)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{"PRAGMA page_size = 512", "CREATE TABLE t (v BLOB)"} {
+		if _, err = db.ExecContext(t.Context(), q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	tx, err := db.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := make([]byte, 4<<10)
+	for i := range 56 << 20 / len(row) {
+		row[0], row[1] = byte(i), byte(i>>8) // no two alike, as a harness's rows are not
+		if _, err = tx.ExecContext(t.Context(), "INSERT INTO t VALUES (?)", row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.ExecContext(t.Context(), "PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(built)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log, _ := os.ReadFile(built + storeLogSuffix)
+	n := int64(len(body) + len(log))
+	e := &asideStore{name: "pages.db", dir: t.TempDir(), storeN: int64(len(body)), logN: int64(len(log))}
+	if err := os.WriteFile(e.storePath(), body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if len(log) > 0 {
+		if err := os.WriteFile(e.logPath(), log, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err = rebuildStore(t.Context(), e, io.Discard, newScrubber([]string{storeValue}), nil)
+	if says := fmt.Sprintf("the session store pages.db is not kept: %d bytes with its log, its copy", n); err == nil ||
+		!strings.Contains(err.Error(), says) || !strings.Contains(err.Error(), "its rebuild holds for them") {
+		t.Errorf("a store of %d bytes of 4 KiB rows at 512-byte pages rebuilt with %v, want refused past its "+
+			"room saying %q", n, err, says)
 	}
 }
 

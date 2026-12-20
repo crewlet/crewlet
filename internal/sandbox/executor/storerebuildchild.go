@@ -37,13 +37,11 @@ const StoreRebuildCommand = "store-rebuild"
 
 // The child's limits: its address space past what it holds once the driver
 // is loaded, its CPU time and its life. A store at the bound rebuilt in 32 s
-// of CPU at most and 2.07 GiB resident (one row of 239 MiB at 512-byte pages;
-// 243 MiB of 4 KiB rows took 29 s and 616 MiB), measured. The CPU limit is
-// near six times that, for a slower node's cores, and the life twice the CPU,
-// for a node whose quota throttles it, within the take's own scrub
-// (internal/sandbox's SessionScrubWait). The driver writes rows of 4 KiB at
-// 512-byte pages some fifteen times slower, so such a store past about
-// 85 MiB is refused; no harness writes one.
+// of CPU at most and 1.83 GiB resident (one row of 239 MiB, written at
+// 4096-byte pages; 243 MiB of 4 KiB rows took 29 s and 616 MiB), measured.
+// The CPU limit is near six times that, for a slower node's cores, and the
+// life twice the CPU, for a node whose quota throttles it, within the take's
+// own scrub (internal/sandbox's SessionScrubWait).
 const (
 	storeRebuildAddressBytes = 4 << 30
 	storeRebuildCPU          = 3 * time.Minute

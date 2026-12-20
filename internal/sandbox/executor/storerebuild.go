@@ -523,6 +523,14 @@ const (
 	driverSequencePrefix = driverTablePrefix + "seq___turso_internal_autoincrement_"
 )
 
+// storeCopyPageFloor is the least page size a copy is written at: SQLite's
+// default. The store's own is kept above it; below it, the driver's insert of
+// a row costs twice the memory (measured: a 239 MiB row at 512-byte pages, the
+// child's peak 1.83 GiB resident with the copy at 4096 and 2.07 at 512).
+// Readers take a file's page size from its header, so nothing reads it
+// differently.
+const storeCopyPageFloor = 4096
+
 // run writes the copy.
 func (r *rebuild) run(ctx context.Context, pageSize int) error {
 	var userVersion, appID int64
@@ -543,6 +551,7 @@ func (r *rebuild) run(ctx context.Context, pageSize int) error {
 	// commit writes them again (measured: a 40 MiB row's log at 1.9 times it
 	// at the default, a 250 MiB row's at 1.07 times with the bound's pages),
 	// past the room its log holds. A cache takes memory only as it fills.
+	pageSize = max(pageSize, storeCopyPageFloor)
 	pages := executorkeep.StoreMaxBytes / int64(pageSize)
 	for _, p := range []string{fmt.Sprintf("PRAGMA page_size = %d", pageSize), "PRAGMA synchronous = OFF",
 		fmt.Sprintf("PRAGMA max_page_count = %d", pages), fmt.Sprintf("PRAGMA cache_size = %d", 2*pages)} {
@@ -999,8 +1008,9 @@ func (r *rebuild) account(ctx context.Context) error {
 		logBytes = fileBytes(r.e.copyPath() + storeLogSuffix)
 	}
 	if now := fileBytes(r.e.copyPath()) + logBytes; now > r.room {
-		return errStoreRefused(r.e.name, "its copy and the copy's log came to %d bytes, past the %d its "+
-			"rebuild holds for them", now, r.room)
+		return errStoreRefused(r.e.name, "%d bytes with its log, its copy and the copy's log came to %d bytes, "+
+			"past the %d its rebuild holds for them", fileBytes(r.e.storePath())+fileBytes(r.e.logPath()), now,
+			r.room)
 	}
 	return nil
 }
