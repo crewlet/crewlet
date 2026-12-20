@@ -1182,12 +1182,12 @@ const scheduleTools = new Set(["cron_create", "cron_delete", "loop_wakeup"])
 // dueAt counts its minutes from its last fire seen, a late fire still due.
 const cronEarlyMs = 90_000
 
-// scheduleNow is the clock the run's scheduling reads: the wall clock, which
-// QWEN_FAKE_CLOCK_MS stops at a time of its own for the stand-in's tests
-// alone, the stand-in's schedule clock stopped alike, so a test stands at the
-// minute it needs and waits for none.
-const fakeClockMs = Number(process.env.QWEN_FAKE_CLOCK_MS)
-const scheduleNow = Number.isSafeInteger(fakeClockMs) && fakeClockMs > 0 ? () => fakeClockMs : () => Date.now()
+// scheduleNow is the clock the run's scheduling reads: the wall clock. A test
+// stops it at a time of its own with a module it preloads (`node --import`,
+// testdata/qwen/schedule_clock.mjs) that sets scheduleClock before this runs;
+// no variable, flag or setting of a run's reaches it.
+const scheduleClock = Symbol.for("crewlet.qwen.scheduleNow")
+const scheduleNow = typeof globalThis[scheduleClock] === "function" ? globalThis[scheduleClock] : () => Date.now()
 
 // wakeupSlackMs is how far past a fire's prompt a wakeup set for then counts
 // as due by it: a wakeup fires on its own time, and the second covers the

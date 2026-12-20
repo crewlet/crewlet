@@ -65,8 +65,8 @@
 //                     minute after it no multiple of 30, its updates'
 //                     @IN<ms>@ made the ISO time that far ahead and
 //                     @CRONNEXT@ the schedule of the minute after, all by the
-//                     clock QWEN_FAKE_CLOCK_MS stops, as it stops the
-//                     helper's;
+//                     clock QWEN_FAKE_CLOCK_MS stops, as the test's preload
+//                     stops the helper's (testdata/qwen/schedule_clock.mjs);
 //                     slowMs, how long that prompt's turn takes before its
 //                     request starts;
 //                     crossNotice, a sub-agent's (its call) whose end crosses
@@ -162,7 +162,7 @@ let nextID = 1000
 const waiting = new Map()
 const background = JSON.parse(env.QWEN_FAKE_BACKGROUND ?? "null")
 // scheduleNow is the clock the run's schedule is told by, stopped where the
-// helper's is (QWEN_FAKE_CLOCK_MS).
+// test's preload stops the helper's (QWEN_FAKE_CLOCK_MS).
 const fakeClockMs = Number(env.QWEN_FAKE_CLOCK_MS)
 const scheduleNow = Number.isSafeInteger(fakeClockMs) && fakeClockMs > 0 ? () => fakeClockMs : () => Date.now()
 let taskAsks = 0

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -180,7 +181,12 @@ func startQwenHelperAs(t *testing.T, mode string, held []byte, notes string, tur
 	if err != nil {
 		t.Fatal(err)
 	}
-	run.cmd = exec.CommandContext(t.Context(), node, helper, "run", configPath, qwenCapturedSession, mode)
+	clock, err := filepath.Abs(filepath.Join("testdata", "qwen", "schedule_clock.mjs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	run.cmd = exec.CommandContext(t.Context(), node, "--import", (&url.URL{Scheme: "file", Path: clock}).String(), helper,
+		"run", configPath, qwenCapturedSession, mode)
 	run.cmd.Dir = run.cwd
 	run.cmd.Stdin = strings.NewReader("Run the probe tools.")
 	run.cmd.Stderr = os.Stderr
