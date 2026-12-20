@@ -109,7 +109,7 @@ export const NAMED_DRAWINGS: Record<NamedKind, KindDrawing> = {
     code: true,
     path: KINDS.channel.pathOf,
   },
-  meet: { mark: <MessagesSquareGlyph />, said: "Meet", code: true, path: () => null },
+  meet: { mark: <MessagesSquareGlyph />, said: "Meet", code: true, path: KINDS.meet.pathOf },
   seat: { mark: <UserGlyph />, said: "Seat", code: false, path: KINDS.seat.pathOf },
   chat_room: {
     mark: <MessageSquareGlyph />,
