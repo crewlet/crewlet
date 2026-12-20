@@ -488,8 +488,11 @@ class Host {
     if (mine?.person) mine.kept = true
     // CUT where the notes were drained into the brief's turn, which the block
     // ends there (measured on 0.28.4): a notice's turn or a fire's carries no
-    // work the run was asked for.
-    const cut = this.inbox.kept().some((note) => !note.plain) && this.prompting
+    // work the run was asked for. The engine's note's turn cut is not heard,
+    // so the engine says that note again (holdSend).
+    const drained = this.inbox.kept().some((note) => !note.plain)
+    const cut = drained && this.prompting
+    if (drained && mine?.taken && !mine.person) mine.cut = true
     this.out({ type: "crewlet_qwen_kept", by, ...(cut ? { cut: true } : {}) })
     process.stderr.write(`crewlet: a UserPromptSubmit hook kept a person's note from the model, so it was not delivered: ${by}\n`)
   }
@@ -700,7 +703,8 @@ class Host {
 
   // holdSend writes mine as a session/prompt of its own once the gate opens,
   // never once the run stops, the engine ends it, a hook kept the run's own
-  // prompt, or the note is heard or given up. Its turn's end has it heard.
+  // prompt, or the note is heard or given up. Its turn's end has it heard,
+  // unless a person's note drained into it and kept cut it (block).
   async holdSend(session, text, mine) {
     const off = () => this.stopping || this.outputClosed || this.holdOver !== null || this.blocked !== null || mine.lost ||
       mine.number <= this.heard
@@ -719,7 +723,7 @@ class Host {
     if (typeof reason === "string" && this.blocked === null) {
       this.lastTurn = reason
       this.holdDelivered(mine)
-      this.heard = Math.max(this.heard, mine.number)
+      if (!mine.cut) this.heard = Math.max(this.heard, mine.number)
     } else if (this.blocked === null) {
       process.stderr.write(`crewlet: Qwen Code did not take the engine's note ${mine.number}: ${String(m?.error?.message ?? "")}\n`)
     }

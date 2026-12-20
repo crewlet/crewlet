@@ -1,6 +1,7 @@
 package executor_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 	"os"
@@ -164,6 +165,14 @@ func TestAPersonsQwenNoteAHookKeepsIsNamedAndTheRunGoesOn(t *testing.T) {
 func qwenKeptRun(t *testing.T, note qwenNote, background map[string]any, env []string, words ...string) (
 	res sandbox.Result, code int, kept string) {
 	t.Helper()
+	stream, code, kept := qwenKeptStream(t, note, background, env, words...)
+	return executor.QwenCode{}.Parse(stream), code, kept
+}
+
+// qwenKeptStream is qwenKeptRun's run, its stream unparsed.
+func qwenKeptStream(t *testing.T, note qwenNote, background map[string]any, env []string, words ...string) (
+	stream []byte, code int, kept string) {
+	t.Helper()
 	bridge := newQwenBridge(t, note)
 	helper, log := executor.HoldHelper(t, words...)
 	bridge.asked = log
@@ -173,10 +182,10 @@ func qwenKeptRun(t *testing.T, note qwenNote, background map[string]any, env []s
 	start := filepath.Join(t.TempDir(), "qwen-run-start")
 	run := startQwenHelper(t, bridge.steer(), "acp-note.jsonl", map[string]any{"hold": hold, "turnCap": 50, "kept": start},
 		append([]string{"QWEN_FAKE_BACKGROUND=" + string(raw)}, env...)...)
-	stream, _ := io.ReadAll(run.stdout)
+	stream, _ = io.ReadAll(run.stdout)
 	_ = run.cmd.Wait()
 	record, _ := os.ReadFile(start)
-	return executor.QwenCode{}.Parse(stream), run.cmd.ProcessState.ExitCode(), string(record)
+	return stream, run.cmd.ProcessState.ExitCode(), string(record)
 }
 
 // A PERSON'S QWEN NOTE A HOOK KEEPS LEAVES THE ANSWER AS IT WAS: a note going
@@ -349,5 +358,29 @@ func TestAKeptQwenNoteCutsOnlyTheBriefsTurn(t *testing.T) {
 		kept != "kept qwen_1\n" {
 		t.Errorf("exit %d, success %v (%s), the run names %q kept and lists %q; want success and the note kept, nothing cut",
 			code, res.Success, res.Error, res.NotesKept, kept)
+	}
+}
+
+// A QWEN NOTE OF THE ENGINE'S A KEPT NOTE CUT IS SAID AGAIN: a person's note
+// drained into the engine's note's turn and kept ends that turn part-way, so
+// the note is not heard and the engine says it again, its next turn heard;
+// the person's note is named kept and not given again, as a cut brief with
+// no later work fails the run
+// (TestAQwenRunWhoseTurnAKeptNoteCutIsNoSuccessUnlessATurnCarriedOn).
+//
+// Mutation: hear the engine's note whose turn was cut: red.
+func TestAQwenNoteOfTheEnginesAKeptNoteCutIsSaidAgain(t *testing.T) {
+	t.Parallel()
+	mark := filepath.Join(t.TempDir(), "turn-open")
+	say := `{"do":"say","say":"HOLD-NOTE-1","said":1}`
+	stream, code, kept := qwenKeptStream(t, qwenNote{Seq: 1, ID: "n-1", Inbox: "qwen_1", Message: "use staging", Mark: mark},
+		map[string]any{"launched": []string{"c1"}, "noDrain": true, "heldDrain": true,
+			"asks": []map[string]any{{"tasks": []any{qwenTask("agent", "c1", "running")}}}},
+		[]string{"QWEN_FAKE_TURN_MARK=" + mark}, say, say, `@1 {"do":"end","why":"the engine ended it"}`)
+	res := executor.QwenCode{}.Parse(stream)
+	said := bytes.Count(stream, []byte(`"type":"crewlet_qwen_said"`))
+	if code != 0 || !res.Success || said != 2 || len(res.NotesKept) != 1 || kept != "kept qwen_1\n" {
+		t.Errorf("exit %d, success %v (%s), the engine's note said %d times, the run names %q kept and lists %q; "+
+			"want the note said twice and the person's kept", code, res.Success, res.Error, said, res.NotesKept, kept)
 	}
 }

@@ -89,6 +89,8 @@
 //                     the hook runs and ending meanwhile;
 //                     usageSlowMs, how long context_usage takes to answer;
 //                     noDrain, a brief's turn that asks for no notes;
+//                     heldDrain, the first prompt's turn after the brief's
+//                     draining a note a hook keeps, which ends that turn;
 //                     heldStop, how a prompt's turn after the brief's ends
 //                     (end_turn where unset; max_turn_requests, as 0.28.4
 //                     ends the turn that reaches the run's cap, qwen.go);
@@ -407,6 +409,7 @@ async function notify(turnId, about, text, shown = true) {
 // held answers a held run's prompt after the brief: its turn, with the fold
 // first where one is due; the notices retained are asked anew before the
 // answer and told after it.
+let heldDrained = false
 async function held(id, text) {
   log({ prompt: text, at: Date.now() })
   if (background?.blockPrompt === text) {
@@ -425,6 +428,14 @@ async function held(id, text) {
   const fold = background?.fold
   if (fold && !fold.after) await fire(fold)
   request(`${session}########${n}`, "started")
+  if (background?.heldDrain && !heldDrained) {
+    heldDrained = true
+    request(`${session}########${n}`, "ended")
+    await drainKept()
+    send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } })
+    beat()
+    return
+  }
   update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "NOTE-HEARD" } })
   request(`${session}########${n}`, "ended")
   usage()
