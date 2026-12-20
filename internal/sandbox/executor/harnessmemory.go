@@ -231,9 +231,18 @@ type memoryStore struct {
 	// naming the harness: for a memoryOn harness that would not otherwise find
 	// it ([MemoryNotes]), and for every memoryVendor one, where its vendor
 	// keeps it and who can see and delete it ([MemoryElsewhere]); the seat's
-	// prompt carries it. Constant: nothing a company configures or a person
-	// writes goes into it.
+	// prompt carries it. Every run of the chain reads it, whichever member a
+	// launch picks, so it says its facts of the harness, never of "you", and
+	// names no tool (ADR-0214). Constant: nothing a company configures or a
+	// person writes goes into it.
 	Told string
+
+	// Tools are the tools the harness offers its model to keep or read this
+	// memory, by the names it offers them, measured or read as Why says; none
+	// where it offers none. No text the seat's prompt carries for its chain
+	// names one, nor any other tool a launch decides
+	// (TestTheSeatsMemorySectionNamesNoToolALaunchDecides).
+	Tools []string
 
 	// WebMarks are what the run's stream holds where its harness called its
 	// own web tool (the tools [sandbox.RunRequest.WebDenied] takes away),
@@ -414,7 +423,8 @@ const qwenSystemAbove = "the run's settings are the system tier, read after the 
 // GitHub's, a providers file's or not (all measured, measured.txt). With
 // neither, the run's home decides (its settings.json's model, its
 // providers.json), which the engine does not see: judged offered, as the
-// seat's note says only "where" it is.
+// seat's note says only what becomes of what Copilot saves, true of a run
+// that saves nothing.
 func copilotProviderModel(model string, env map[string]string) bool {
 	if model == "" {
 		model = env["COPILOT_MODEL"]
@@ -431,17 +441,20 @@ func copilotProviderModel(model string, env map[string]string) bool {
 // run started above its checkouts is offered; "repository" only one whose
 // workspace itself lies in a github.com checkout (a direct box's under one),
 // which the prompt, written before the box exists, cannot know, so it says
-// both. The account is the run's sign-in, its entry's unless the seat's env
-// signs in (entryEnv). Measured, testdata/copilot/1.0.114/memory/measured.txt;
-// read, GitHub's copilot-memory and `copilot help config`.
-const copilotMemoryTold = "Where GitHub Copilot CLI offers you store_memory, what you save is kept on GitHub, " +
-	"outside the company, as a \"user\" preference (\"repository\", offered only to a run started inside a " +
-	"github.com checkout, is kept for everyone who can read that repository). A preference sits on the GitHub " +
-	"account this run signs in as, usually its model entry's and so shared with other seats: every seat and " +
-	"person on that account recalls it, the account deletes it at github.com/settings/copilot/memory, and on " +
-	"Copilot Business or Enterprise its organization's or enterprise's admins can see, export and delete it. " +
-	"What Copilot recalls under <memories> was written by anyone on that account, not only this seat. Choose " +
-	"what to save with that in mind."
+// both. Written before a launch picks the chain's member too, it says what
+// becomes of what Copilot saves, true for a run of any member and for a
+// Copilot run offered no memory tool, and names no tool (ADR-0214). The
+// account is the run's sign-in, its entry's unless the seat's env signs in
+// (entryEnv). Measured, testdata/copilot/1.0.114/memory/measured.txt; read,
+// GitHub's copilot-memory and `copilot help config`.
+const copilotMemoryTold = "What GitHub Copilot CLI saves to its memory is kept on GitHub, outside the company, " +
+	"as a \"user\" preference (\"repository\", offered only to a run started inside a github.com checkout, is " +
+	"kept for everyone who can read that repository). A preference sits on the GitHub account a Copilot run " +
+	"signs in as, usually its model entry's and so shared with other seats: every seat and person on that " +
+	"account recalls it, the account deletes it at github.com/settings/copilot/memory, and on Copilot Business " +
+	"or Enterprise its organization's or enterprise's admins can see, export and delete it. What Copilot " +
+	"recalls under <memories> was written by anyone on that account, not only this seat. Choose what to save " +
+	"with that in mind."
 
 // claudeMemoryIndex is Claude Code's memory index, under its memory directory.
 const claudeMemoryIndex = "MEMORY.md"
@@ -473,8 +486,8 @@ var harnessMemory = map[string]memoryStore{
 		Told: "Antigravity CLI keeps across turns only a rule, `~/.gemini/config/rules/<name>.md` opening " +
 			"with the frontmatter `trigger: always_on`, loaded into every turn (about 20,000 tokens of rules " +
 			"in all; past that a rule is only named), and a skill, `~/.gemini/config/skills/<name>/SKILL.md` " +
-			"with `name` and `description` frontmatter, listed by its description. Anything you write " +
-			"elsewhere lasts only for this turn.",
+			"with `name` and `description` frontmatter, listed by its description. Nothing else an Antigravity " +
+			"CLI run writes outlasts its turn.",
 		Why: "measured on 1.5.30 under the run's --agent (testdata/agy/1.5.30/memory): it offers no memory " +
 			"tool and makes no model call of its own for rules or skills; a rule is one file and a skill one " +
 			"directory, neither indexed, and a home holding only the two directories loads both. Of two skills " +
@@ -552,7 +565,8 @@ var harnessMemory = map[string]memoryStore{
 		Loader: "the preferences GitHub serves for the signed-in account at the session's start, in its " +
 			"system prompt under <memories> beside store_memory's and vote_memory's instructions; GitHub " +
 			"decides which and how many",
-		Told: copilotMemoryTold,
+		Told:  copilotMemoryTold,
+		Tools: []string{"store_memory", "vote_memory"},
 		Kept: "GitHub Copilot CLI keeps its memory on GitHub, not here: the account its run signs in as " +
 			"reads and deletes it at github.com/settings/copilot/memory.",
 		Why: "--enable-memory offers store_memory and vote_memory, which call GitHub's Copilot API " +
@@ -658,12 +672,14 @@ var harnessMemory = map[string]memoryStore{
 		Loader: "MEMORY.md and USER.md whole, frozen into its own prompt at the session's start and shown " +
 			"against 2,200 and 1,375 characters, the caps its writes are held to (an over-cap file loads " +
 			"whole); its own skills as every skill in its home",
+		Tools: []string{"memory", "skill_manage", "skills_list", "skill_view"},
 		WebMarks: []string{`"name": "web_search"`, `"name": "web_extract"`, `"name": "x_search"`,
 			`"name": "browser_`},
 		Why: "measured on 0.23.3: ~/.hermes/memories/MEMORY.md and USER.md, entries joined by \\n§\\n, the " +
 			"memory tool's writes landing under the box's launch, the frozen snapshot's two caps, its " +
 			"skill_manage writing skills/<name>/SKILL.md beside the bundled ones its start syncs " +
-			"(.bundled_manifest), and its web tools' names (testdata/hermes/0.23.3/plans/measured.txt); read " +
+			"(.bundled_manifest), which skills_list and skill_view read, and its tools' names, the web's among " +
+			"them (testdata/hermes/0.23.3/plans/measured.txt); read " +
 			"at v0.23.3: the reader (tools/memory_tool_store.py:26,248,702-704), its curator's state " +
 			"(skills/.curator_state, .curator_suppressed, .archive/, and .usage.json, whose created_by: agent " +
 			"opts a skill into curation, no proof of who wrote it: tools/skill_usage.py:290) and its pass, from the gateway's housekeeping every " +
@@ -688,6 +704,7 @@ var harnessMemory = map[string]memoryStore{
 		Background: backgroundNone,
 		Loader: "each scope's MEMORY.md, cut at 512 lines or about 64 KB, and the names of at most 256 of its " +
 			"other notes, in its prompt at the session's start; a note's body when the model reads it",
+		Tools:    []string{"read_memory", "add_memory", "edit_memory"},
 		WebMarks: []string{`"tool_name":"web_fetch"`, `"tool_name":"web_search"`},
 		Why: "measured on 1.4.25: read_memory, add_memory and edit_memory over three scopes, personal " +
 			"(~/.local/share/muse/memory/personal), personal_project (projects/<key>, keyed by the realpath " +

@@ -19,6 +19,8 @@ import (
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/toolname"
+	"github.com/crewlet/crewlet/internal/toolname/toolnametest"
 )
 
 // EVERY REGISTERED RUNNER DECLARES ITS MEMORY STORE ([harnessMemory]): what
@@ -734,15 +736,16 @@ func TestAChainsElsewhereNoteNamesEachVendorHarnessOnceInOrder(t *testing.T) {
 
 // COPILOT'S MEMORY IS GITHUB'S, AND ITS NOTE LETS THE SEAT JUDGE EXPOSURE: a
 // run started above its checkouts is offered store_memory's "user" scope only,
-// one started inside a github.com checkout "repository" too (measured,
-// measured.txt), and the prompt is written before the box exists, so the note
-// says both and where each is kept, that a preference is the sign-in's
-// account, which other seats share, who recalls, deletes and administers it,
-// and that its recall was written by others too.
+// one inside a github.com checkout "repository" too (measured, measured.txt),
+// and the prompt is written before the box exists, so the note says both and
+// where each is kept, that a preference is the sign-in's account, which other
+// seats share, who recalls, deletes and administers it, and that others wrote
+// its recall too, each said of what Copilot saves for a run of any member.
 //
-// Mutation, each red: drop the condition, either scope or where "repository"
-// is offered, the shared account, an audience, the deleter, the recall's
-// writers or the choice; say "repository" is never offered; make the row on.
+// Mutation, each red: drop what Copilot saves, either scope or where
+// "repository" is offered, the shared account, an audience, the deleter, the
+// recall's writers or the choice; say "repository" is never offered, or "this
+// run"; make the row on.
 func TestCopilotsMemoryIsGitHubsAndItsNoteLetsTheSeatJudgeExposure(t *testing.T) {
 	t.Parallel()
 	row := harnessMemory[CopilotName]
@@ -751,12 +754,12 @@ func TestCopilotsMemoryIsGitHubsAndItsNoteLetsTheSeatJudgeExposure(t *testing.T)
 			row.State, CarriesMemory(CopilotName))
 	}
 	for _, c := range []struct{ want, why string }{
-		{"Where GitHub Copilot CLI offers you store_memory", "that the note holds only where the tool is offered"},
+		{"What GitHub Copilot CLI saves to its memory", "that it says what becomes of what Copilot saves"},
 		{"outside the company", "that the memory leaves the company"},
 		{`as a "user" preference`, "the one scope a run is offered, by its name in the tool"},
 		{`"repository", offered only to a run started inside a github.com checkout`, "where the other scope is offered"},
 		{"kept for everyone who can read that repository", "who a repository fact reaches"},
-		{"GitHub account this run signs in as", "whose a preference is"},
+		{"GitHub account a Copilot run signs in as", "whose a preference is"},
 		{"shared with other seats", "that seats signed in as one account share it"},
 		{"every seat and person on that account recalls it", "who recalls a preference"},
 		{"github.com/settings/copilot/memory", "where a preference is deleted"},
@@ -773,6 +776,10 @@ func TestCopilotsMemoryIsGitHubsAndItsNoteLetsTheSeatJudgeExposure(t *testing.T)
 		if strings.Contains(row.Told, never) {
 			t.Errorf("Copilot's memory note says %q, which neither measured case bears out: %q", never, row.Told)
 		}
+	}
+	if strings.Contains(row.Told, "this run") {
+		t.Errorf("Copilot's memory note says \"this run\", which a run of any member of the chain reads as "+
+			"itself: %q", row.Told)
 	}
 	if got := MemoryElsewhere([]string{ClaudeCodeName, CopilotName}); got != row.Told {
 		t.Errorf("a chain holding Copilot is told %q of memory kept elsewhere, want Copilot's note", got)
@@ -818,14 +825,169 @@ func TestACopilotEntryOnItsOwnProviderIsToldOfNoMemory(t *testing.T) {
 	}
 }
 
+// A VENDOR ROW NAMES ITS MEMORY TOOLS, AND EVERY ROW ONLY THOSE ITS WHY SAYS
+// WERE MEASURED OR READ: a vendor's store is reached only through its
+// harness's tools, which the seat's prompt may never name
+// (TestTheSeatsMemorySectionNamesNoToolALaunchDecides), so a vendor row that
+// named none would leave them unswept, and a tool no measurement found would
+// sweep for a name no harness offers.
+//
+// Mutations, each red: drop Copilot's Tools; declare a tool its Why does not
+// name.
+func TestAVendorRowNamesItsMemoryToolsAndEachIsMeasuredOrRead(t *testing.T) {
+	t.Parallel()
+	for name, row := range harnessMemory {
+		if row.State == memoryVendor && len(row.Tools) == 0 {
+			t.Errorf("%s's vendor row names no tool its harness offers for that memory: a vendor's store is "+
+				"reached only through them", name)
+		}
+		for _, tool := range row.Tools {
+			if !strings.Contains(row.Why, tool) {
+				t.Errorf("%s's row declares %s a memory tool, which its Why does not say was measured or read",
+					name, tool)
+			}
+		}
+	}
+}
+
+// NOTHING THE SEAT'S PROMPT SAYS OF ITS CHAIN NAMES A TOOL A LAUNCH DECIDES
+// (ADR-0214): the prompt is written before a launch picks the chain's member,
+// so a run of every member reads each note and the "## Your memory" section
+// around them. Each runner's note, and the section for every runner alone,
+// every pair and the whole roster, a Grok member in a temporary cell beside
+// each, name no tool a runner declares (its memory's, its plans', those its
+// launch turns on or off) and none the engine offers a model
+// (toolnametest.Names).
+//
+// Mutation, red: put back "Where GitHub Copilot CLI offers you store_memory".
+func TestTheSeatsMemorySectionNamesNoToolALaunchDecides(t *testing.T) {
+	t.Parallel()
+	declared := slices.Concat(toolnametest.Names(t), agyBoxTools, agyDenied, claudeAskingTools,
+		claudeWorkflowTools, copilotWorkflowTools, grokDenied, kimiDefaultTools, kimiGoalTools, kimiWorkflowTools,
+		qwenDenied)
+	for _, row := range harnessMemory {
+		declared = append(declared, row.Tools...)
+	}
+	for _, row := range sessionPlans {
+		declared = append(declared, row.Tools...)
+	}
+	slices.Sort(declared)
+	declared = slices.Compact(declared)
+	for _, premise := range []string{"store_memory", "add_memory", "TodoWrite", "CronCreate", toolname.SubmitWork} {
+		if !slices.Contains(declared, premise) {
+			t.Fatalf("the premise: the tools swept lack %s, which a runner or the engine declares", premise)
+		}
+	}
+	namers := make([]func(string) bool, len(declared))
+	for i, tool := range declared {
+		namers[i] = namesTool(tool)
+	}
+	named := func(text string) []string {
+		var out []string
+		for i, names := range namers {
+			if names(text) {
+				out = append(out, declared[i])
+			}
+		}
+		return out
+	}
+	for runner, row := range harnessMemory {
+		if tools := named(row.Told); len(tools) > 0 {
+			t.Errorf("%s's note names %v, which a run of another member of the chain is not offered: %q",
+				runner, tools, row.Told)
+		}
+	}
+	runners, temp := Names(), GrokName+"@/tmp/crewlet/boxes"
+	chains := [][]string{runners, append(slices.Clone(runners), temp)}
+	for _, a := range runners {
+		chains = append(chains, []string{a}, []string{temp, a})
+		for _, b := range runners {
+			chains = append(chains, []string{a, b})
+		}
+	}
+	sections := map[string][]string{}
+	for _, chain := range chains {
+		if section := memorySectionOf(t, membersOf(chain)); sections[section] == nil {
+			sections[section] = chain
+		}
+	}
+	for section, chain := range sections {
+		if tools := named(section); len(tools) > 0 {
+			t.Errorf("a chain of %v is told of its memory naming %v, which a run of another member is not "+
+				"offered:\n%s", chain, tools, section)
+		}
+	}
+}
+
+// namesTool is whether a text names tool as a word of its own: a name with an
+// underscore or a capital past its first letter (store_memory, CronCreate)
+// wherever it stands, a plain word ("memory", "Write") only where the text
+// marks it as code, in backticks or called, as internal/toolname's walk reads
+// one, so prose about memory or writing names no tool.
+func namesTool(tool string) func(text string) bool {
+	word := `(^|[^A-Za-z0-9_])` + regexp.QuoteMeta(tool)
+	if strings.Contains(tool, "_") || strings.ToLower(tool[1:]) != tool[1:] {
+		whole := regexp.MustCompile(word + `($|[^A-Za-z0-9_])`)
+		return func(text string) bool { return strings.Contains(text, tool) && whole.MatchString(text) }
+	}
+	called := regexp.MustCompile(word + `\(`)
+	return func(text string) bool {
+		return strings.Contains(text, tool) && (strings.Contains(text, "`"+tool+"`") || called.MatchString(text))
+	}
+}
+
+// memorySectionOf is the "## Your memory" section the seat's executor prompt
+// carries for a chain of members, as the engine builds it, a vendor member's
+// run judged offered its memory.
+func memorySectionOf(t *testing.T, members []MemoryMember) string {
+	t.Helper()
+	runners := make([]string, len(members))
+	for i, m := range members {
+		runners[i] = m.Runner
+	}
+	keepers, unkept, unkeptCell := memoryKeepers(harnessMemory, members)
+	p := prompts.BuildExecutor(prompts.Seat{}, prompts.ExecutorInput{Memory: prompts.SeatMemory{Keepers: keepers,
+		Unkept: unkept, UnkeptCell: unkeptCell, Note: memoryNotes(harnessMemory, members),
+		Elsewhere: memoryElsewhere(harnessMemory, runners)}})
+	at := 0
+	for _, s := range p.Sections {
+		if s.Key == prompts.KeyYourMemory {
+			return p.Text[at : at+s.Bytes]
+		}
+		at += s.Bytes
+	}
+	t.Fatalf("the executor prompt renders no %q section", prompts.KeyYourMemory)
+	return ""
+}
+
+// EVERY RUNNER'S NOTE SAYS ITS FACTS OF ITS HARNESS, NEVER OF "YOU": a run of
+// every member of the chain reads each note under "## Your memory", whose own
+// words say "you" to that run, so a note saying "you" tells a run of another
+// harness what only its own does, as Antigravity CLI's "Anything you write
+// elsewhere lasts only for this turn" told a Claude Code run, whose memory
+// outlasts it.
+//
+// Mutation, red: say "you" or "your" in a note.
+func TestEveryRunnersNoteSaysItsFactsOfItsHarnessNeverOfYou(t *testing.T) {
+	t.Parallel()
+	you := regexp.MustCompile(`(?i)\byou(r|rs|rself)?\b`)
+	for runner, row := range harnessMemory {
+		if word := you.FindString(row.Told); word != "" {
+			t.Errorf("%s's note says %q, which a run of every member of the chain reads as itself: say it of "+
+				"the harness: %q", runner, word, row.Told)
+		}
+	}
+}
+
 // EVERY RUNNER'S NOTE, TOGETHER, FITS THE ROOM THE PROMPT'S BUDGET CHARGES
-// ([prompts.MemoryNoteTokens], 285): a chain may name every harness with a
+// ([prompts.MemoryNoteTokens], 283): a chain may name every harness with a
 // note, a keeper's or a vendor's, and a longer note added later fails here
 // rather than past the executor prompt's budget, which is measured with that
-// room and no more. Antigravity CLI's is ~101: its two places, their
-// frontmatter and the 20,000-token rules budget it measured
-// (testdata/agy/1.5.30/memory); GitHub Copilot CLI's ~184: the scopes it may
-// be offered and where, whose account that is, who reads it and wrote its recall.
+// room and no more. Antigravity CLI's is ~103: its two places, their
+// frontmatter, the 20,000-token rules budget it measured
+// (testdata/agy/1.5.30/memory) and what else its run writes; GitHub Copilot
+// CLI's ~179: the scopes it may be offered and where, whose account that is,
+// who reads it and wrote its recall.
 func TestEveryRunnersMemoryNoteFitsThePromptsRoomTogether(t *testing.T) {
 	t.Parallel()
 	all := memoryNotes(harnessMemory, membersOf(Names())) + "\n" + memoryElsewhere(harnessMemory, Names())

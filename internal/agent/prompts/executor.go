@@ -178,10 +178,10 @@ func harnesses(names []string) string {
 // ([SeatMemory.Note], [SeatMemory.Elsewhere]): the room
 // TestTheExecutorPromptStaysUnderBudget charges its reference with, so a
 // longer note fails internal/sandbox/executor's sum of them rather than
-// slipping past the budget. Antigravity CLI's (~101) and GitHub Copilot
-// CLI's (~184, the scopes it may be offered and where, who reads it and wrote
-// its recall), ~285 together, which fills it.
-const MemoryNoteTokens = 285
+// slipping past the budget. Antigravity CLI's (~103) and GitHub Copilot
+// CLI's (~179, the scopes it may be offered and where, who reads it and wrote
+// its recall), ~283 together, which fills it.
+const MemoryNoteTokens = 283
 
 // MemoryNoteFits reports whether note is within [MemoryNoteTokens]. Exported
 // for internal/sandbox/executor's test, which holds every runner's note to it.
