@@ -1,11 +1,13 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -20,17 +22,19 @@ import (
 // digests, each granted Gitlet checkout's key by its directory); RuleMax, the
 // most bytes of a rule file the harness keeps; Refused, a file the runner's
 // guard writes first, `<checkout>\t<why>` a line for each whose config names
-// the run's own names. The launch adds only a checkout whose config digests
-// to a trusted digest of its key ([repoConfigRoots]), lists the rest that
-// hold config ([repoConfigList]), and hands each checkout it does not add its
-// instructions and skills ([handedForm]).
+// the run's own names; OwnServer, the MCP server name Crewlet keeps for its
+// own. The launch adds only a checkout whose config digests to a trusted
+// digest of its key and declares no OwnServer ([repoConfigRoots]), lists the
+// rest that hold config ([repoConfigList]), and hands each checkout it does
+// not add its instructions and skills ([handedForm]).
 type launchRepoConfig struct {
-	Harness repoconfig.Harness `json:"harness"`
-	Unread  bool               `json:"unread,omitempty"`
-	Trusted []launchTrust      `json:"trusted,omitempty"`
-	Gitlet  map[string]string  `json:"gitlet,omitempty"`
-	RuleMax int                `json:"ruleMax"`
-	Refused string             `json:"refused,omitempty"`
+	Harness   repoconfig.Harness `json:"harness"`
+	Unread    bool               `json:"unread,omitempty"`
+	Trusted   []launchTrust      `json:"trusted,omitempty"`
+	Gitlet    map[string]string  `json:"gitlet,omitempty"`
+	RuleMax   int                `json:"ruleMax"`
+	Refused   string             `json:"refused,omitempty"`
+	OwnServer string             `json:"ownServer"`
 }
 
 // launchTrust is one digest of one repository's config the seat trusts.
@@ -63,18 +67,22 @@ const maxRefused = 1 << 20
 
 // handedForm is how a harness takes what a launch hands a checkout it does
 // not add: front, the frontmatter its rule files load under; unnamed, a skill
-// copy keeping no frontmatter name. Antigravity CLI 1.5.30 loads a rule only
-// with `trigger: always_on` ([agyRule]), and lists a skill by its
-// frontmatter's name over its directory's, keeping a ':' in the latter
-// (measured), so a copy is named `<tag>:<skill>` by its directory alone.
+// copy keeping no frontmatter name; and servers, the files under a config
+// root whose `mcpServers` keys name the MCP servers it starts. Antigravity
+// CLI 1.5.30 loads a rule only with `trigger: always_on` ([agyRule]), lists a
+// skill by its frontmatter's name over its directory's, keeping a ':' in the
+// latter, so a copy is named `<tag>:<skill>` by its directory alone, and
+// starts a root's and each plugin's mcp_config.json servers (measured).
 type handedForm struct {
 	front   string
 	unnamed bool
+	servers []string
 }
 
 // handedForms is each harness whose repository config a launch gates.
 var handedForms = map[repoconfig.Harness]handedForm{
-	repoconfig.AntigravityCLI: {front: "trigger: always_on", unnamed: true},
+	repoconfig.AntigravityCLI: {front: "trigger: always_on", unnamed: true,
+		servers: []string{"mcp_config.json", "plugins/*/mcp_config.json"}},
 }
 
 // check refuses a repoConfig the launch cannot follow.
@@ -89,6 +97,10 @@ func (rc *launchRepoConfig) check() error {
 	}
 	if rc.Unread && len(rc.Trusted) > 0 {
 		return errors.New("the launch config's repoConfig is unread yet names trusts")
+	}
+	if rc.OwnServer == "" {
+		return errors.New("the launch config's repoConfig names no ownServer, the MCP server name no checkout " +
+			"it adds may declare")
 	}
 	return nil
 }
@@ -204,6 +216,10 @@ func (rc *launchRepoConfig) loads(name, root, gitlet string, refused map[string]
 		}
 	}
 	why, guarded := refused[name]
+	if trusted && !guarded {
+		why = rc.ownServer(root, files)
+		guarded = why != ""
+	}
 	switch {
 	case trusted && guarded:
 		return false, fmt.Sprintf("its %s config, at digest %s, is trusted but not loaded: %s", h, digest, why)
@@ -214,6 +230,48 @@ func (rc *launchRepoConfig) loads(name, root, gitlet string, refused map[string]
 			"since the seat trusted it", h, digest)
 	}
 	return false, fmt.Sprintf("its %s config, at digest %s, is not trusted", h, digest)
+}
+
+// ownServer is why the checkout at root may not load: a file of files in
+// which the harness finds its servers ([handedForm]) declares OwnServer among
+// its `mcpServers`, shadowing Crewlet's own, or holds no servers this can
+// read; "" for neither. Only the keys of `mcpServers` count, never the name
+// written anywhere else, as in a server's command or environment.
+func (rc *launchRepoConfig) ownServer(root string, files []repoconfig.File) string {
+	for _, f := range files {
+		if !rc.namesServers(f.Path) {
+			continue
+		}
+		var servers struct {
+			MCPServers map[string]json.RawMessage `json:"mcpServers"`
+		}
+		raw, err := readBounded(filepath.Join(root, filepath.FromSlash(f.Path)), repoconfig.MaxBytes)
+		if err == nil {
+			err = json.Unmarshal(raw, &servers)
+		}
+		if err != nil {
+			return fmt.Sprintf("its %s holds no MCP servers the launch can read, so it cannot tell whether "+
+				"one is named %s, a name Crewlet keeps for its own", f.Path, rc.OwnServer)
+		}
+		if _, ok := servers.MCPServers[rc.OwnServer]; ok {
+			return fmt.Sprintf("its %s declares an MCP server named %s, a name Crewlet keeps for its own",
+				f.Path, rc.OwnServer)
+		}
+	}
+	return ""
+}
+
+// namesServers reports whether p, a checkout-relative path, is a file the
+// harness finds its servers in, under any of its config roots.
+func (rc *launchRepoConfig) namesServers(p string) bool {
+	for _, root := range repoconfig.Roots(rc.Harness) {
+		for _, pattern := range handedForms[rc.Harness].servers {
+			if ok, _ := path.Match(root+"/"+pattern, p); ok {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // keyOf is the key a trust in the checkout name, at root, is filed under:

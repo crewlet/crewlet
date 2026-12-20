@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/repoconfig"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -813,9 +812,10 @@ func agyHelper(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest,
 // hooks off (`{"<name>":{"enabled":false}}`, measured on 1.5.30), or where
 // an agents directory of the home defines its agent ([agyAgentName]), whose
 // name it sets in an. agyguardrepos holds each checkout's root files to the
-// same, and to no server named as Crewlet's own; one that fails is named on
-// stderr and in [Paths.AgyCheckoutRefused], so the launch adds it as no
-// root, and the run goes on (ADR-0214).
+// same; one that fails is named on stderr and in [Paths.AgyCheckoutRefused],
+// so the launch adds it as no root, and the run goes on (ADR-0214). A server
+// named as Crewlet's own is the launch's to find, reading mcpServers, where
+// a grep would match the name anywhere ([checkoutRepoConfig].OwnServer).
 func agyGuard(paths Paths) string {
 	q := shellword.Quote
 	home := q(paths.Home)
@@ -831,12 +831,12 @@ an=; while read -r kind name; do [ "$kind" != agent ] || an=$name; done < %[2]s
 [ -n "$an" ] || { echo 'crewlet: the run has no agent name to start as' >&2; return 1; }
 for f in %[3]s; do [ -f "$f" ] || continue; if [ "${f##*/}" = "$an.md" ] || grep -qE %[7]s "$f"; then printf 'crewlet: %%s defines an agent named %%s, the name of this run'"'"'s own agent; remove it there\n' "$f" "$an" >&2; return 1; fi; done; }
 agyrefuse() { printf 'crewlet: %%s, so the checkout %%s loads none of its config at this start\n' "$2" "${1##*/}" >&2; printf '%%s\t%%s\n' "${1##*/}" "$2" >> %[6]s; }
-agyguardrepo() { c=$1; for f in %[4]s; do [ -f "$f" ] || continue; r=${f#"$c"/}; while read -r kind name; do [ -n "$name" ] || continue; if grep -qF "\"$name\"" "$f"; then agyrefuse "$c" "its $r defines $name, the name of this run's own $kind"; return 0; fi; done < %[2]s; case $f in */mcp_config.json) if tr -d ' \t\r\n' < "$f" | grep -qF %[8]s; then agyrefuse "$c" "its $r declares an MCP server named %[9]s, a name Crewlet keeps for its own"; return 0; fi;; esac; done
+agyguardrepo() { c=$1; for f in %[4]s; do [ -f "$f" ] || continue; r=${f#"$c"/}; while read -r kind name; do [ -n "$name" ] || continue; if grep -qF "\"$name\"" "$f"; then agyrefuse "$c" "its $r defines $name, the name of this run's own $kind"; return 0; fi; done < %[2]s; done
 for f in %[5]s; do [ -f "$f" ] || continue; r=${f#"$c"/}; if [ "${f##*/}" = "$an.md" ] || grep -qE %[7]s "$f"; then agyrefuse "$c" "its $r defines an agent named $an, the name of this run's own agent"; return 0; fi; done; }
-agyguardrepos() { : > %[6]s || return 1; for c in %[10]s/*; do case ${c##*/} in .*|*[[:cntrl:]]*) continue;; esac; [ -d "$c" ] && [ -e "$c/.git" ] || continue; agyguardrepo "$c"; done; }
+agyguardrepos() { : > %[6]s || return 1; for c in %[8]s/*; do case ${c##*/} in .*|*[[:cntrl:]]*) continue;; esac; [ -d "$c" ] && [ -e "$c/.git" ] || continue; agyguardrepo "$c"; done; }
 `, strings.Join(agyNamingFiles(paths), " "), q(paths.AgyNames()), strings.Join(agents, " "),
 		strings.Join(agyRootNamingFiles(`"$c"`), " "), strings.Join(repoAgents, " "), q(paths.AgyCheckoutRefused()),
-		named, q(`"`+config.ToolServerName+`":`), config.ToolServerName, home)
+		named, home)
 }
 
 // agyNamingFiles are the shell globs of every hooks.json and mcp_config.json agy

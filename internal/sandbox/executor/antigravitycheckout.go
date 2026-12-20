@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/repoconfig"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -39,11 +40,11 @@ func (AntigravityCLI) checkoutHome(paths Paths) checkoutHome {
 // agyRepoConfig is the launch's repoConfig ([checkoutRepoConfig]): the seat's
 // trusts as the launch handed them, unread where it handed none or handed a
 // read for another harness, so no checkout loads on a read that is not this
-// harness's; the rule bound; and the file the guard names refused checkouts
-// in ([agyGuard]).
+// harness's; the rule bound; the file the guard names refused checkouts in
+// ([agyGuard]); and the server name no added checkout may declare.
 func agyRepoConfig(req sandbox.RunRequest, paths Paths) *checkoutRepoConfig {
 	rc := &checkoutRepoConfig{Harness: repoconfig.AntigravityCLI, Unread: true, RuleMax: agyRuleMax,
-		Refused: paths.AgyCheckoutRefused()}
+		Refused: paths.AgyCheckoutRefused(), OwnServer: config.ToolServerName}
 	in := req.RepoConfig
 	if in == nil || in.Harness != repoconfig.AntigravityCLI || in.Unread {
 		return rc

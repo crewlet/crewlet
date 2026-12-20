@@ -12,13 +12,14 @@ import (
 
 // A RUN'S TRUSTS REACH THE HELPER IN THE SHAPE IT READS, AND ONLY ITS OWN
 // HARNESS'S: the trusted keys and digests and each granted checkout's key by
-// its directory, beside the rule bound and the guard's file, byte for byte;
+// its directory, beside the rule bound, the guard's file and the server name
+// Crewlet keeps, byte for byte;
 // and a launch that handed none, handed them unread or handed another
 // harness's is unread, never an empty list, which would tell the run its seat
 // trusts nothing (ADR-0214).
 //
 // Mutations, each red: write a nil read as an empty trusted list; take
-// another harness's read; drop Gitlet or the guard's file.
+// another harness's read; drop Gitlet, the guard's file or the own server.
 func TestARunsTrustsReachTheHelperInTheShapeItReads(t *testing.T) {
 	t.Parallel()
 	p := Paths{Home: "/home/u"}
@@ -35,7 +36,7 @@ func TestARunsTrustsReachTheHelperInTheShapeItReads(t *testing.T) {
 	}
 	read := sandbox.RepoConfigTrusts{Harness: repoconfig.AntigravityCLI,
 		Trusted: []sandbox.RepoConfigTrusted{{RepoKey: "git:example.com/acme/api", Digest: "d0"}}}
-	const tail = `"ruleMax":24000,"refused":"/home/u/.crewlet/agy-checkouts/refused"}`
+	const tail = `"ruleMax":24000,"refused":"/home/u/.crewlet/agy-checkouts/refused","ownServer":"crewlet"}`
 	unread := `{"harness":"antigravity-cli","unread":true,` + tail
 	for name, tc := range map[string]struct {
 		rc   *sandbox.RepoConfigLaunch

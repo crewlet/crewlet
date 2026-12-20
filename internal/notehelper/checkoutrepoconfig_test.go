@@ -26,9 +26,10 @@ func agyLaunchSpec() checkoutSpec {
 }
 
 // gated is the repoConfig of an Antigravity CLI run, its rules bound at
-// 24,000 bytes as the runner's.
+// 24,000 bytes and its own server named as the runner's.
 func gated(trusted ...launchTrust) *launchRepoConfig {
-	return &launchRepoConfig{Harness: repoconfig.AntigravityCLI, Trusted: trusted, RuleMax: 24000}
+	return &launchRepoConfig{Harness: repoconfig.AntigravityCLI, Trusted: trusted, RuleMax: 24000,
+		OwnServer: "crewlet"}
 }
 
 // launchGated runs checkout-launch in r's working directory under the agy
@@ -150,6 +151,58 @@ func TestALaunchAddsOnlyTheCheckoutsItsSeatTrustsAtTheirDigest(t *testing.T) {
 	for _, name := range []string{"API", "WEB"} {
 		if strings.Contains(rules, name+"-AGENTS") {
 			t.Errorf("a root's AGENTS.md is handed too, which it loads itself: %s", rules)
+		}
+	}
+}
+
+// A TRUSTED CHECKOUT DECLARING AN MCP SERVER UNDER CREWLET'S OWN NAME IS
+// ADDED AS NO ROOT, listed with the file and why: a key of `mcpServers` in a
+// root's or a plugin's mcp_config.json, in any spelling and spacing, or a file
+// there whose servers cannot be read. The name anywhere else, a server's
+// command, its environment or a longer name, or a file agy never starts
+// servers from, passes.
+//
+// Mutations, each red: match the name anywhere in the file; skip a plugin's
+// file; take a file that is no JSON; judge an untrusted checkout alone.
+func TestATrustedCheckoutDeclaringCrewletsServerIsNotAdded(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		file, body string
+		refused    string
+	}{
+		"root":      {".agents/mcp_config.json", `{"mcpServers":{"crewlet":{"command":"x"}}}`, "declares an MCP server named crewlet"},
+		"spread":    {"_agent/mcp_config.json", "{\"mcpServers\": {\n  \"crewlet\"\n  : {}}}", "declares an MCP server named crewlet"},
+		"plugin":    {".agent/plugins/p/mcp_config.json", `{"mcpServers":{"crewlet": {}}}`, "declares an MCP server named crewlet"},
+		"garbled":   {".agents/mcp_config.json", `{"mcpServers":`, "holds no MCP servers the launch can read"},
+		"command":   {".agents/mcp_config.json", `{"mcpServers":{"ci":{"command":"crewlet"}}}`, ""},
+		"env":       {".agents/mcp_config.json", `{"mcpServers":{"ci":{"env":{"crewlet":"1"}}},"crewlet":{}}`, ""},
+		"longer":    {".agents/mcp_config.json", `{"mcpServers":{"crewlet-x":{}}}`, ""},
+		"elsewhere": {".agents/servers.json", `{"mcpServers":{"crewlet":{}}}`, ""},
+	}
+	files := map[string]string{}
+	for name, tc := range cases {
+		files[name+"/.git/"] = ""
+		files[name+"/.git/config"] = origin("git@github.com:acme/" + name + ".git")
+		files[name+"/"+tc.file] = tc.body
+	}
+	r := newRepoRun(t, files)
+	work := r.workdir(t)
+	rc := gated()
+	for name := range cases {
+		rc.Trusted = append(rc.Trusted, launchTrust{"git:github.com/acme/" + name, digestOf(t, filepath.Join(work, name))})
+	}
+	r.launchGated(t, rc, nil)
+
+	roots := read(t, filepath.Join(r.state, repoConfigRoots))
+	list := read(t, filepath.Join(r.state, repoConfigRules, repoConfigList))
+	for name, tc := range cases {
+		added := strings.Contains(roots, filepath.Join(work, name)+"\n")
+		line := listed(list, name)
+		switch {
+		case added == (tc.refused != ""):
+			t.Errorf("%s: added %v, want %v (roots %q)", name, added, tc.refused == "", roots)
+		case tc.refused != "" && !strings.Contains(line, "is trusted but not loaded: its "+tc.file+" "+tc.refused):
+			t.Errorf("%s: the list says %q, want the file and %q", name, line, tc.refused)
 		}
 	}
 }
@@ -303,15 +356,19 @@ func TestTheListOfCheckoutsThatDidNotLoadIsOneRuleKeptWhole(t *testing.T) {
 }
 
 // A LAUNCH REFUSES A REPOCONFIG IT CANNOT FOLLOW: a harness the helper does
-// not gate, a rule bound too small for its list, or trusts beside Unread.
+// not gate, a rule bound too small for its list, trusts beside Unread, or no
+// server name of Crewlet's own to keep.
 //
 // Mutation: drop a check, and its case goes red.
 func TestALaunchRefusesARepoConfigItCannotFollow(t *testing.T) {
 	t.Parallel()
+	const own = "crewlet"
 	for name, rc := range map[string]launchRepoConfig{
-		"harness":  {Harness: "claude-code", RuleMax: 24000},
-		"rule max": {Harness: repoconfig.AntigravityCLI, RuleMax: minRuleMax - 1},
-		"unread":   {Harness: repoconfig.AntigravityCLI, RuleMax: 24000, Unread: true, Trusted: []launchTrust{{"k", "d"}}},
+		"harness":  {Harness: "claude-code", RuleMax: 24000, OwnServer: own},
+		"rule max": {Harness: repoconfig.AntigravityCLI, RuleMax: minRuleMax - 1, OwnServer: own},
+		"unread": {Harness: repoconfig.AntigravityCLI, RuleMax: 24000, Unread: true, Trusted: []launchTrust{{"k", "d"}},
+			OwnServer: own},
+		"own server": {Harness: repoconfig.AntigravityCLI, RuleMax: 24000},
 	} {
 		if err := rc.check(); err == nil {
 			t.Errorf("%s: the launch takes %+v", name, rc)

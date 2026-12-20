@@ -427,9 +427,7 @@ func runAgyGuard(t *testing.T, paths Paths, after string) (bool, string, string)
 // checkout's file.
 func TestTheAntigravityGuardRefusesAFileNamingTheRunsNames(t *testing.T) {
 	t.Parallel()
-	for _, tool := range []string{"grep", "tr"} {
-		prereqtest.OnPath(t, tool, "the case runs the guard", "install "+tool)
-	}
+	prereqtest.OnPath(t, "grep", "the case runs the guard", "install grep")
 	const home, repo, none = "home", "repo", ""
 	refused := map[string]string{".gemini/config/hooks.json": home, ".gemini/config/mcp_config.json": home, "": none,
 		".gemini/plugins/p/hooks.json": none, ".agents/plugins/m/p/hooks.json": none,
@@ -466,43 +464,6 @@ func TestTheAntigravityGuardRefusesAFileNamingTheRunsNames(t *testing.T) {
 			t.Errorf("%s: the refused checkouts are %q, want repo listed %v", name, listed, by == repo)
 		case strings.Count(listed, "\n") > 1 || strings.Contains(listed, "other"):
 			t.Errorf("%s: the refused checkouts are %q, want at most repo, once", name, listed)
-		}
-	}
-}
-
-// A CHECKOUT DECLARING AN MCP SERVER UNDER CREWLET'S OWN NAME IS ADDED AS NO
-// ROOT, whatever its spacing, in each spelling and plugin; the run goes on,
-// and the home's, the person's own, is not the guard's to refuse. A server
-// whose command or argument is crewlet, or a longer name, passes.
-//
-// Mutations, each red: match the name only on one line; refuse the run for
-// it; skip a plugin's mcp_config.json.
-func TestAnAntigravityCheckoutDeclaringCrewletsServerIsNotAdded(t *testing.T) {
-	t.Parallel()
-	for _, tool := range []string{"grep", "tr"} {
-		prereqtest.OnPath(t, tool, "the case runs the guard", "install "+tool)
-	}
-	for name, tc := range map[string]struct {
-		file, body string
-		refused    bool
-	}{
-		"a root's server":           {"repo/.agents/mcp_config.json", `{"mcpServers":{"crewlet":{"command":"x"}}}`, true},
-		"spread over lines":         {"repo/_agent/mcp_config.json", "{\"mcpServers\": {\n  \"crewlet\"\n  : {}}}", true},
-		"a plugin's server":         {"repo/.agent/plugins/p/mcp_config.json", `{"mcpServers":{"crewlet": {}}}`, true},
-		"the home's own":            {".agents/mcp_config.json", `{"mcpServers":{"crewlet":{}}}`, false},
-		"crewlet as its command":    {"repo/.agents/mcp_config.json", `{"mcpServers":{"ci":{"command":"crewlet"}}}`, false},
-		"a longer name":             {"repo/.agents/mcp_config.json", `{"mcpServers":{"crewlet-x":{}}}`, false},
-		"in a file agy never reads": {"repo/.agents/servers.json", `{"mcpServers":{"crewlet":{}}}`, false},
-	} {
-		paths := agyGuardHome(t, "", map[string]string{tc.file: tc.body})
-		stopped, out, listed := runAgyGuard(t, paths, "")
-		switch {
-		case stopped:
-			t.Errorf("%s: the run was refused: %s", name, out)
-		case tc.refused != strings.HasPrefix(listed, "repo\t"):
-			t.Errorf("%s: the refused checkouts are %q, want repo listed %v (%s)", name, listed, tc.refused, out)
-		case tc.refused && !strings.Contains(listed, "named crewlet"):
-			t.Errorf("%s: the refusal %q does not say why", name, listed)
 		}
 	}
 }
