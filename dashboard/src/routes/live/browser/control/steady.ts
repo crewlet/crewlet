@@ -9,13 +9,15 @@
  * a notice comes or goes. Each moves the picture, and a press aimed at one
  * point of the page lands, the picture moved under the pointer, on another,
  * done there as the company. So each frame, while the hold lives here, a move
- * of the picture within what scrolls it, which no scroll makes, is undone by
- * scrolling that as far, before the frame is painted ([useSteady]), while the
- * picture is on the screen: a person reading the page elsewhere is not moved
- * along. The web browser's own scroll anchoring is off there meanwhile: it
- * keeps in place the first thing in view, which the live output above the
- * panel can be, and what grows under it moves the rest; it would also scroll
- * for what this undoes, a second time.
+ * of the picture on the screen that no scroll made is undone by scrolling what
+ * holds it as far, before the frame is painted ([useSteady]), while the picture
+ * is on the screen: a person reading the page elsewhere is not moved along. A
+ * move is measured from where the picture was kept, never from the last frame,
+ * so one too slow to show in any frame adds up all the same. The web browser's
+ * own scroll anchoring is off there meanwhile: it keeps in place the first
+ * thing in view, which the live output above the panel can be, and what grows
+ * under it moves the rest; it would also scroll for what this undoes, a second
+ * time.
  *
  * # Where it cannot be kept
  *
@@ -44,11 +46,9 @@ const MOVED_PX = 1;
 interface Place {
   el: HTMLElement;
   scroller: Element;
-  /** Its top within what scrolls it, which scrolling it leaves as it is. */
-  within: number;
   /** How far what scrolls it was scrolled. */
   scrolled: number;
-  /** Where the frame showed it on the screen. */
+  /** Where it is kept on the screen: where a frame showed it, moved since by under [MOVED_PX]. */
   shown: DOMRect;
 }
 
@@ -74,16 +74,7 @@ function scrollerOf(el: HTMLElement): Element {
 
 /** Where el stands now, within scroller. */
 function placeOf(el: HTMLElement, scroller: Element): Place {
-  const shown = el.getBoundingClientRect();
-  const root = scroller === (document.scrollingElement ?? document.documentElement);
-  const top = root ? 0 : scroller.getBoundingClientRect().top + scroller.clientTop;
-  return {
-    el,
-    scroller,
-    within: shown.top - top + scroller.scrollTop,
-    scrolled: scroller.scrollTop,
-    shown,
-  };
+  return { el, scroller, scrolled: scroller.scrollTop, shown: el.getBoundingClientRect() };
 }
 
 /** Whether a box is on the screen. */
@@ -106,7 +97,7 @@ export interface Steady {
  * module doc), and says whether a press came once it stood there.
  */
 export function useSteady(frame: RefObject<HTMLElement | null>, held: boolean): Steady {
-  /** Where the picture stood at the last frame, null with none drawn or nothing held. */
+  /** Where the picture is kept, null with none drawn or nothing held. */
   const last = useRef<Place | null>(null);
   /** When the person's screen last showed the picture moved: -Infinity where it never did. */
   const moved = useRef(-Infinity);
@@ -136,16 +127,19 @@ export function useSteady(frame: RefObject<HTMLElement | null>, held: boolean): 
       // How far the person scrolled it since the last frame: no anchoring
       // does, and this has not yet.
       const theirs = now.scrolled - before.scrolled;
-      // DRAWN ELSEWHERE WITHIN WHAT SCROLLS IT, by what no scroll did: undone
-      // by scrolling as far, where the person can see it.
-      const drift = now.within - before.within;
-      if (Math.abs(drift) >= MOVED_PX && inView(now.shown)) {
-        scroller.scrollBy({ top: drift, behavior: "instant" });
-        now = placeOf(el, scroller);
-      }
       // WHERE THE PERSON'S OWN SCROLL PUTS IT, it moved nowhere they did not see it go.
       const { x, width, height } = before.shown;
-      if (!same(now.shown, new DOMRect(x, before.shown.y - theirs, width, height))) {
+      const kept = new DOMRect(x, before.shown.y - theirs, width, height);
+      // MOVED ON THE SCREEN BY WHAT NO SCROLL DID: undone by scrolling as far,
+      // where the person can see it.
+      const off = now.shown.top - kept.top;
+      if (Math.abs(off) >= MOVED_PX && inView(now.shown)) {
+        scroller.scrollBy({ top: off, behavior: "instant" });
+        now = placeOf(el, scroller);
+      }
+      if (same(now.shown, kept)) {
+        now = { ...now, shown: kept };
+      } else {
         moved.current = performance.now();
         callOff?.();
         callOff = afterPaint(() => {

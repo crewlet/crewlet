@@ -301,6 +301,45 @@ test("what is drawn above a held panel moves its picture nowhere on the screen",
   }
 });
 
+/**
+ * A place's panel held on a laptop's screen, under what the page column draws
+ * above it, with more of the column below it, each that tall: so what scrolls
+ * it can go either way.
+ */
+async function heldAmid(place: BrowserPlace, { above = 1000, below = 1000 } = {}) {
+  await page.viewport(1440, 900);
+  const { panel, picture } = await held(place, 1440, { above });
+  const drawn = drawnAbove();
+  const scroller = drawn.parentElement!;
+  const after = document.createElement("div");
+  after.style.height = `${below}px`;
+  scroller.append(after);
+  await frames(3);
+  return {
+    panel,
+    picture,
+    above: drawn,
+    below: after,
+    scroller,
+    top: () => picture.getBoundingClientRect().top,
+  };
+}
+
+// A MOVE TOO SLOW TO SHOW IN ANY ONE FRAME IS UNDONE ALL THE SAME: each is
+// measured from where the picture was kept, never from the frame before, so
+// half a pixel a frame cannot carry it off a pixel at a time.
+//
+// Mutation: measure each frame's move from the frame before.
+test("a held picture stays put as what is above it grows by half a pixel a frame", async () => {
+  const { above, top } = await heldAmid(BROWSER_PLACES[0]!);
+  const before = top();
+  for (let grown = 0.5; grown <= 120; grown += 0.5) {
+    above.style.height = `${1000 + grown}px`;
+    await frames(1);
+  }
+  expect(Math.abs(top() - before)).toBeLessThan(1);
+});
+
 /** Records each of the frame's chords that ran: Escape's close among them, as a peek binds it. */
 function frameChords(): { fired: string[]; unbind: () => void } {
   const fired: string[] = [];
