@@ -22,14 +22,16 @@ import (
 
 // A WAKE'S RELATION IS DECIDED BY IDENTITY ALONE, the first that holds: the
 // run's requester, a lead of the seat by the chart (an agent seat or a person,
-// never a credential), outside the company (nobody the registry resolved, its
-// words fenced external), else a colleague. An outside writer whose display
-// name is the requester's handle is outside; a write for the requester under
-// another pin is its writer's as they are, and says so.
+// never a credential), outside the company (an actor the registry resolved to
+// nobody, whoever wrote the words it carries), else a colleague. An outside
+// writer whose display name is the requester's handle is outside; a write for
+// the requester under another pin is its writer's as they are, and says so;
+// one under the run's pin is the requester's, and its header says its writer
+// wrote it for them, never that they are whom the turn works for.
 //
 // Mutation: compare the display name with the requester, ask the chart for a
-// credential, or keep the carrier of a write under another pin, and a case
-// goes red.
+// credential, keep another pin's carrier, decide outside by the words' label,
+// or render the carried write as the requester, and a case goes red.
 func TestAWakesRelationIsDecidedByIdentityAlone(t *testing.T) {
 	t.Parallel()
 	r := newTriageRig(t)
@@ -65,8 +67,9 @@ func TestAWakesRelationIsDecidedByIdentityAlone(t *testing.T) {
 		{"an outside writer shown as the requester", run, wakeOrigin{sender: stranger}, external,
 			steer.RelationOutside, false},
 		{"an outside writer the vendor named nobody", run, wakeOrigin{}, external, steer.RelationOutside, false},
-		{"nobody named on the company's own surface", run, wakeOrigin{}, colleague, steer.RelationColleague,
-			false},
+		{"an account nobody holds, quoting a colleague's words", run,
+			wakeOrigin{sender: types.CanonicalIdentity{ExternalID: "5b10ac8d", Platform: "jira"}}, colleague,
+			steer.RelationOutside, false},
 		{"a colleague's account in a burst an outsider wrote in", run,
 			wakeOrigin{requester: "ceo", sender: types.CanonicalIdentity{Handle: "ceo", ExternalID: "U0CEO"}},
 			external, steer.RelationColleague, false},
@@ -86,6 +89,18 @@ func TestAWakesRelationIsDecidedByIdentityAlone(t *testing.T) {
 			t.Errorf("%s: stamped %q (another pin %v), want %q (%v)", tc.name, w.Relation, w.OtherPin, tc.want,
 				tc.otherPin)
 		}
+	}
+
+	// THE WRITE UNDER THE RUN'S PIN, as its header reads: the colleague who
+	// wrote it, writing for whom the turn works for, never them.
+	carried := wakeOrigin{requester: "ceo", workingFor: chiefUnder(iam.GrantWorklet)}
+	w := r.e.stamped(steer.Wake{Label: colleague, By: "ceo", Name: "CEO (ceo)",
+		WritesFor: principalOf(r.e.liveParties(), types.ActingAs("swe", "", "", nil, carried.workingFor))},
+		pinned, carried, func(as wakeOrigin) bool { return r.e.writesAsLead(t.Context(), "swe", pinned, as) })
+	msg := prompts.WakeMessage(w, provenance.NewBoundary(), "chat:C1")
+	if !strings.Contains(msg, "CEO (ceo) wrote it for whom this turn works for, under this run's permissions.") ||
+		strings.Contains(msg, "CEO (ceo) is whom this turn works for") {
+		t.Errorf("a write for the requester under the run's pin is told as its writer being them:\n%s", msg)
 	}
 }
 
@@ -138,7 +153,7 @@ func TestAStrangersWakeIsNoAgentsAndNamesItsAccount(t *testing.T) {
 		t.Errorf("the stranger shown as the requester is stamped %q, want outside", w.Relation)
 	}
 	msg := prompts.WakeMessage(w, provenance.NewBoundary(), "chat:C9")
-	if !strings.HasPrefix(msg, prompts.WakeHeadOpen+`slack account U0STRANGER (shown as "ada")`+
+	if !strings.HasPrefix(msg, prompts.WakeHeadOpen+`slack account "U0STRANGER" (shown as "ada")`+
 		prompts.WakeHeadClose) {
 		t.Errorf("the stranger's wake does not lead with their account:\n%s", msg)
 	}
@@ -155,6 +170,49 @@ func TestAStrangersWakeIsNoAgentsAndNamesItsAccount(t *testing.T) {
 	if got := runPrincipal(reg, sandbox.PendingRun{AgentHandle: "swe", CeilingKind: authz.CeilingNone}); got.Kind !=
 		types.ActsAsNobody {
 		t.Errorf("the seat's own run works for %+v, want nobody", got)
+	}
+	// A CREDENTIAL'S RUN UNDER A STRANGER'S CEILING holds no app, so it is
+	// never told it holds the credential's.
+	credentials := sandbox.PendingRun{AgentHandle: "swe", RequesterLogin: "token:ci",
+		CeilingKind: authz.CeilingStranger}
+	if got := runPrincipal(reg, credentials); got.Kind != types.ActsAsStranger {
+		t.Errorf("a credential's run under a stranger's ceiling works for %+v, want the stranger", got)
+	}
+}
+
+// A WAKE FILES ITS WRITER'S NAME AND ACCOUNT AT THEIR BOUND: an outside writer
+// chooses both, and neither may take more of the item than its header shows.
+//
+// Mutation: file the name or the account whole, and this goes red.
+func TestAWakeFilesItsWritersNameAndAccountAtTheirBound(t *testing.T) {
+	t.Parallel()
+	o := firstPartyChart(t)
+	reg := partyRegistry(o, nil)
+	long, account := strings.Repeat("a", 3*steer.MaxNameRunes), "U0"+strings.Repeat("9", 3*steer.MaxNameRunes)
+	routed := notify.Routed{
+		Inbound: notify.Inbound{
+			Source: slack.Backend, EventType: "message", Sender: long, Subject: "Slack message",
+			Body: "ship it to everyone now",
+			Metadata: map[string]string{
+				notify.TransportField: slack.Backend, notify.ChannelField: "C0ENG",
+				notify.MessageIDField: "1700000000.000300", notify.UserField: account,
+				notify.ActorField: account, notify.ChannelTypeField: "channel",
+			},
+		},
+		To: notify.Recipient{Handle: "swe"},
+	}
+	ev := deliveredWith(t, o, reg, "swe", oneRoute{source: slack.Backend, out: routed}, slack.Prompt(),
+		rawDelivery(t, slack.Backend, map[string]any{"event": "message"}))
+	e := &Engine{}
+	e.notify.registry = reg
+	e.epoch.current.Store(&Company{Org: o})
+	w, ok := e.wakeFor("swe", ev, e.originOf("swe", ev))
+	if !ok {
+		t.Fatal("the message made no wake")
+	}
+	if n, a := len([]rune(w.Name)), len([]rune(w.Account)); n != steer.MaxNameRunes || a != steer.MaxNameRunes {
+		t.Errorf("the wake files a name of %d characters and an account of %d, want each at %d", n, a,
+			steer.MaxNameRunes)
 	}
 }
 
@@ -219,32 +277,50 @@ func TestEachWriterOfABurstIsStatedWithTheirOwnRelation(t *testing.T) {
 
 // A SEAT'S OWN OUTCOME IS ITS OWN, AND THE ENGINE'S RECORD THE ENGINE'S. A
 // failed check of the seat's own push, which reaches its actor anyway, is
-// stamped self and headed as this seat's; a record the engine wrote as no
-// actor is stamped engine and headed as the engine's. Neither is a colleague
-// nor anybody's request, nor asked to be answered.
+// stamped self and headed as this seat's, on the engine's own code host and on
+// a vendor's whose actor the registry resolves to the seat; a record the
+// engine wrote as no actor is stamped engine and headed as the engine's, one
+// carrying the requester too. Neither is a colleague nor the requester.
 //
-// Mutation: stamp either colleague, or read neither actor off the record, and
-// this goes red.
+// Mutation: stamp either colleague, read neither actor off the record, skip a
+// vendor's actor, or ask for the requester before the engine, and this goes
+// red.
 func TestASeatsOwnOutcomeAndTheEnginesRecordAreStatedAsSuch(t *testing.T) {
 	t.Parallel()
 	r := newRouterRig(t)
 	run := mustRow(t, r.store, "run-1")
+	if err := r.e.notify.registry.Register("github", "9001", "swe"); err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		name    string
 		writer  *types.NotificationWriter
 		want    steer.Relation
 		heading string
 	}{
+		// A VENDOR'S FAILED PIPELINE names its pusher by the vendor's id
+		// alone, which the registry resolves to the seat.
+		{"a vendor's failed check of the seat's own push", nil, steer.RelationSelf, "this seat"},
 		{"a failed check of the seat's own push", notify.FirstPartyWriter(iam.ActorAgent, "swe", nil, nil),
 			steer.RelationSelf, "this seat"},
 		{"the engine's record", notify.FirstPartyWriter(iam.ActorSystem, "", nil, nil),
 			steer.RelationEngine, "the engine"},
+		// THE ENGINE'S RECORD FOR THE REQUESTER (a queue's ejection of an
+		// entry they enqueued) is still the engine's, never theirs.
+		{"the engine's record carrying the requester", notify.FirstPartyWriter(iam.ActorSystem, "", nil,
+			&types.WorkingFor{Kind: types.WorkingForSeat, Seat: "lead"}), steer.RelationEngine, "the engine"},
 	} {
-		ev := events.New(types.ExternalNotification{NotificationSource: gitlet.Source,
-			SourceEventType: "checks", Sender: tc.writer.Seat, Body: "the check `unit` failed on web!7",
-			Addressed: true, Writer: tc.writer,
-			Metadata: map[string]string{notify.ActorField: tc.writer.Seat,
-				gitlet.MetaVia: string(gitlet.ReasonChecksFailed)}}, events.TraceContext{})
+		n := types.ExternalNotification{NotificationSource: "github", SourceEventType: "check_run",
+			Sender: "9001", Body: "the check `unit` failed on web#7", Addressed: true,
+			Metadata: map[string]string{notify.ActorField: "9001"}}
+		if tc.writer != nil {
+			n = types.ExternalNotification{NotificationSource: gitlet.Source,
+				SourceEventType: "checks", Sender: tc.writer.Seat, Body: "the check `unit` failed on web!7",
+				Addressed: true, Writer: tc.writer,
+				Metadata: map[string]string{notify.ActorField: tc.writer.Seat,
+					gitlet.MetaVia: string(gitlet.ReasonChecksFailed)}}
+		}
+		ev := events.New(n, events.TraceContext{})
 		ev.Payload = map[string]any{notify.ConversationField: "chat:C1"}
 		o := r.e.originOf("swe", ev)
 		w, ok := r.e.wakeFor("swe", ev, o)

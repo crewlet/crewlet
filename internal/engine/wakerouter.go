@@ -16,7 +16,6 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
-	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
@@ -288,8 +287,7 @@ func runComposes(run sandbox.PendingRun) bool { return somebody(runAs(run)) }
 // another pin ([pinApart]) is its writer's as they are, whom it carried left
 // out. NEVER BY A NAME its payload carries: a writer is whom the registry
 // resolved them to.
-func wakeRelation(run sandbox.PendingRun, o wakeOrigin, label provenance.Label,
-	lead func(wakeOrigin) bool) steer.Relation {
+func wakeRelation(run sandbox.PendingRun, o wakeOrigin, lead func(wakeOrigin) bool) steer.Relation {
 
 	if pinApart(run, o) {
 		o.workingFor = nil
@@ -303,19 +301,20 @@ func wakeRelation(run sandbox.PendingRun, o wakeOrigin, label provenance.Label,
 		return steer.RelationRequester
 	case lead(o):
 		return steer.RelationLead
-	case o.outside(run.AgentHandle, label):
+	case o.outside(run.AgentHandle):
 		return steer.RelationOutside
 	}
 	return steer.RelationColleague
 }
 
 // outside reports whether o's writer holds no seat, person or credential of
-// the company: it writes as nobody, its speaker resolved to no handle or
-// login, and its words are fenced `external`, as an [provenance.Author.Outside]
-// writer's or nobody's on a vendor's surface are ([provenance.TrustFor]).
-func (o wakeOrigin) outside(seat string, label provenance.Label) bool {
+// the company: no record of its own nor the engine's, writing as nobody, its
+// actor resolved to no handle or login. BY THE ACTOR ALONE: the words' label
+// is their author's ([notify.SalientLabel]), who may be a colleague quoted by
+// an account the company does not hold, and it fences the words, never this.
+func (o wakeOrigin) outside(seat string) bool {
 	return !o.self && !o.engine && !somebody(o.as(seat)) && o.login == "" && o.sender.Handle == "" &&
-		o.sender.Login == "" && label.Trust == provenance.TrustExternal
+		o.sender.Login == ""
 }
 
 // stamped is w as filed for run: its writer's relation to the run
@@ -326,21 +325,21 @@ func (o wakeOrigin) outside(seat string, label provenance.Label) bool {
 func (e *Engine) stamped(w steer.Wake, run sandbox.PendingRun, o wakeOrigin,
 	lead func(wakeOrigin) bool) steer.Wake {
 
-	w.Relation = wakeRelation(run, o, w.Label, lead)
+	w.Relation = wakeRelation(run, o, lead)
 	w.OtherPin = pinApart(run, o)
 	w.RunsFor = runPrincipal(e.liveParties(), run)
 	return w
 }
 
 // runPrincipal is whom run works for as a wake's header names them
-// ([runAs]): one acting as nobody that a stranger's turn launched is the
-// stranger's ([sandbox.PendingRun.CeilingKind]), never the seat's own work.
+// ([runAs]): a run a stranger's turn launched is the stranger's
+// ([sandbox.PendingRun.CeilingKind]), whatever it acts as, since its
+// ceiling holds no app; never the seat's own work nor a credential's apps.
 func runPrincipal(parties notify.Parties, run sandbox.PendingRun) steer.Principal {
-	as := runAs(run)
-	if as.Kind == types.ActsAsNobody && run.CeilingKind == authz.CeilingStranger {
-		as = types.ActsAs{Kind: types.ActsAsStranger}
+	if run.CeilingKind == authz.CeilingStranger {
+		return steer.Principal{Kind: types.ActsAsStranger}
 	}
-	return principalOf(parties, as)
+	return principalOf(parties, runAs(run))
 }
 
 // principalOf is as named as a wake's header names them: a seat by the
@@ -392,7 +391,7 @@ func (e *Engine) wakeFor(handle string, ev *events.Event, o wakeOrigin) (steer.W
 	}
 	name, platform, account := by, "", ""
 	switch {
-	case o.outside(handle, *label):
+	case o.outside(handle):
 		name, platform, account = o.sender.DisplayName, o.sender.Platform, o.sender.ExternalID
 	case o.login == "" && o.requester != "":
 		name = principalOf(parties, types.ActsAs{Kind: types.ActsAsSeat, Seat: o.requester}).Name
@@ -411,12 +410,22 @@ func (e *Engine) wakeFor(handle string, ev *events.Event, o wakeOrigin) (steer.W
 	}
 	return steer.Wake{
 		ID: ev.ID.String(), Triggers: []string{ev.ID.String()}, Keys: deliveryKeys(ev),
-		By: by, ByKind: kind, WorkingFor: notify.WorkingForKey(o.workingFor), Name: name, Platform: platform,
-		Account: account, WritesFor: writesFor,
+		By: by, ByKind: kind, WorkingFor: notify.WorkingForKey(o.workingFor), Name: nameCut(name),
+		Platform: platform, Account: nameCut(account), WritesFor: writesFor,
 		Conversation: o.conversation, Partition: notify.KeyOfAll([]*events.Event{ev}), Label: *label,
 		OwesAnswer: obliges(ev), At: ev.Timestamp, Owes: owes, Seen: notify.TriggerOf(ev), Text: ask.Text(),
 		Message: message,
 	}, true
+}
+
+// nameCut is a writer's name or account as a wake files it, at most
+// [steer.MaxNameRunes] characters: what its header shows, and no more of the
+// item's bytes for a name its writer chose.
+func nameCut(name string) string {
+	if runes := []rune(name); len(runes) > steer.MaxNameRunes {
+		return string(runes[:steer.MaxNameRunes])
+	}
+	return name
 }
 
 // seatIsHuman reports whether the live chart holds handle as a person's seat.

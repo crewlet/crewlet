@@ -67,7 +67,7 @@ type wakeSealBody struct {
 	OtherPin     bool             `json:"other_pin"`
 	Name         string           `json:"name" untrusted:"name"`
 	Platform     string           `json:"platform"`
-	Account      string           `json:"account"`
+	Account      string           `json:"account" untrusted:"name"`
 	WritesFor    steer.Principal  `json:"writes_for"`
 	RunsFor      steer.Principal  `json:"runs_for"`
 	FromRun      string           `json:"from_run"`
