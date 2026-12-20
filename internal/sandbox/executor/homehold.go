@@ -143,14 +143,18 @@ func everyStep(steps ...string) string {
 
 // heldAside is where the clear sets the home's own copy of the home file
 // live aside, beside it, when it cannot tell what a run added to live
-// ([sandbox.HomeLeftHeld]): never deleted, as it is the only copy.
+// ([sandbox.HomeLeftHeld]): never deleted, as it is the only copy. A later
+// clear's goes beside it, numbered ([setAside]).
 func heldAside(live string) string { return live + ".crewlet-held" }
 
 // setAside moves held, the home's own copy of the home file live a run's
-// launch held, to [heldAside] of live, over one an earlier clear set there.
+// launch held, to [heldAside] of live, or that name numbered from 1 where
+// anything stands there: an earlier clear's copy, the only one of the home's
+// as it was, is never written over, nor a directory moved into.
 func setAside(ctx context.Context, box sandbox.Sandbox, held, live string) error {
-	return execOK(ctx, box, "mv -f -- "+shellword.Quote(held)+" "+shellword.Quote(heldAside(live)),
-		"setting the home's own "+live+" aside")
+	at := shellword.Quote(heldAside(live))
+	return execOK(ctx, box, `sa=`+at+`; sai=0; while [ -e "$sa" ] || [ -L "$sa" ]; do sai=$((sai + 1)); sa=`+at+
+		`.$sai; done; mv -- `+shellword.Quote(held)+` "$sa"`, "setting the home's own "+live+" aside")
 }
 
 // writeHome writes body over live, a file of the home's, as the home keeps

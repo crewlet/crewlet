@@ -151,3 +151,35 @@ func TestAPutBackWritesThroughAHomeFileKeptAsALink(t *testing.T) {
 		})
 	}
 }
+
+// A HELD COPY SET ASIDE NEVER REPLACES ONE AN EARLIER CLEAR SET ASIDE: each
+// goes to the first free of `<file>.crewlet-held`, `.1`, `.2`, past a
+// directory standing at one, so the home's own as it was before the first
+// loss stays.
+//
+// Mutation: move it over the first name again, and this goes red.
+func TestAHeldCopySetAsideNeverReplacesAnEarlierOne(t *testing.T) {
+	t.Parallel()
+	for _, sh := range boxShellsHere(t) {
+		t.Run(sh.name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			box := sandbox.NewFakeSandbox("box-1")
+			box.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
+				out, err := shellRun(t, sh.argv, root, cmd)
+				return sandbox.ExecResult{Stdout: out}, err
+			}
+			live, held := root+"/home/settings.json", root+"/work/held.json"
+			leftDir(t, heldAside(live)+".1")
+			for _, copy := range []string{"first", "second"} {
+				putAt(t, held, copy)
+				if err := setAside(t.Context(), box, held, live); err != nil {
+					t.Fatalf("setAside: %v", err)
+				}
+			}
+			if a, b := readAt(heldAside(live)), readAt(heldAside(live)+".2"); a != "first" || b != "second" {
+				t.Errorf("the asides hold %q and %q, want the first kept and the second beside it", a, b)
+			}
+		})
+	}
+}

@@ -117,7 +117,8 @@ func homeLeftNotes(p Paths, left []sandbox.HomeLeft) string {
 		case h.What == sandbox.HomeLeftHeld:
 			words = fmt.Sprintf("the clear before this launch found a killed %s run's record of what it added "+
 				"to %s's home settings lost, so it left them as they stand and set the home's own, as they "+
-				"were before that run, aside: compare %s with them in the box", title, title, path)
+				"were before that run, aside: compare %s (numbered where an earlier clear's stood there) with "+
+				"them in the box", title, title, path)
 		case h.What == sandbox.HomeLeftSkills:
 			words = fmt.Sprintf("the clear before this launch found a killed %s run's list of the skills it "+
 				"copied into the box's home lost, so its copies may remain: check %s in the box", title, path)
