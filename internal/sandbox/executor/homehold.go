@@ -63,9 +63,13 @@ func homeTarget(live string) string {
 }
 
 // heldEntry is the shell setting o to the run's entry among a shared hold's
-// holders, from its box's host name and the shell word held, so a release
-// finds it again where the run left its token record lost: a box's host name
-// (a container's own) and its home's held path tell two boxes apart.
+// holders, named from the box's host name and the shell word held. The hold
+// writes it to the token record, which a release reads first; this is its
+// fallback where that record is lost. The held path alone is every container's
+// and pod's same home, and the box id reaches no container or pod. The name
+// lasts as long as the host name: a direct box's host, a container's (a kept
+// container made again gets another), a pod's (its home's new pod another);
+// past that, a token record lost with it leaves the run's entry standing.
 func heldEntry(held string) string {
 	return `o=$(printf '%s %s' "$(uname -n)" ` + held + ` | cksum | tr ' ' -)`
 }
