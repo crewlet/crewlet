@@ -798,6 +798,25 @@ describe("answers", () => {
     });
   });
 
+  // A PRESS KEPT FROM THE PAGE AS THE PICTURE MOVED IS SAID until an act done
+  // since is applied, as any notice is; nothing is said once input is not
+  // taken.
+  // Mutation: say it whatever is taken.
+  test("a press the picture's move kept from the page is said until an act done since is applied", async () => {
+    const { store, outbox } = await holding();
+    outbox.moved();
+    expect(outbox.state().notice).toEqual({ kind: "moved" });
+    outbox.push([key("Enter")]);
+    await flush();
+    expect(batches().map((b) => b.events)).toEqual([[key("Enter")]]);
+    expect(outbox.state().notice).toBeNull();
+    store.letGo();
+    await flush();
+    expect(outbox.accepting()).toBe(false);
+    outbox.moved();
+    expect(outbox.state().notice).toBeNull();
+  });
+
   // Mutation: leave a notice standing past a copy of nothing; or clear it by
   // what followed the copy in its batch, unplayed, or by the copy's act alone.
   test("a copy of nothing clears a notice said before it, as an act applied does", async () => {

@@ -43,6 +43,8 @@ let pushed: BrowserInputEvent[][];
 let copies: BrowserInputEvent[][];
 let instants: number[];
 let releases: number;
+/** How many times the capture said a press did not reach the page, the picture having moved. */
+let said: number;
 let accepting: boolean;
 const answer: Promise<CopyAnswer> = Promise.resolve({ kind: "copied", text: "a", cut: false });
 const onCopy = vi.fn<(answer: Promise<CopyAnswer>) => void>();
@@ -75,11 +77,17 @@ const outbox: CaptureOutbox = {
     releases++;
     if (at !== undefined) instants.push(at);
   },
+  moved: () => {
+    said++;
+  },
 };
+
+/** Where a press that went nowhere hands the keyboard: the controls, which the panel draws. */
+const away = () => document.querySelector<HTMLElement>("[data-controls]")?.focus();
 
 /** A held browser's picture, its sink and the text-input mode's field, as a panel lays them out. */
 function Held() {
-  const capture = useCapture({ outbox, frame: () => FRAME, onCopy, onLeave, asked, stood });
+  const capture = useCapture({ outbox, frame: () => FRAME, onCopy, onLeave, asked, stood, away });
   return (
     <>
       <img alt="the page" {...capture.picture} />
@@ -93,6 +101,7 @@ function Held() {
           Answer
         </button>
       </div>
+      <div data-controls tabIndex={-1} role="group" aria-label="the controls" />
     </>
   );
 }
@@ -175,6 +184,7 @@ beforeEach(() => {
   copies = [];
   instants = [];
   releases = 0;
+  said = 0;
   accepting = true;
   asking = false;
   standing = true;
@@ -1325,14 +1335,14 @@ test("a press is read on the picture, and its let go anywhere ends it", () => {
 // the picture no longer shows, and nor does the rest of its click, even once
 // the picture stands, so no page reads a double click it never had the first
 // of; a later press of a click that went goes only while the picture still
-// stood. Each is judged by when it began, and still gives the page the
-// keyboard.
+// stood. Each is judged by when it began; each that goes nowhere is said and
+// takes the keyboard from the page for the controls, so what is typed next
+// reaches no field the page had in focus before.
 //
 // Mutations: send a press whatever the picture did; judge a click's later
-// presses by its first alone.
+// presses by its first alone; leave the keyboard with the page; say nothing.
 test("a press goes only once the picture has stood where it is, and its click with it", () => {
   const { picture, sink } = mount();
-  act(() => sink.blur());
   releases = 0;
   const at = { clientX: 100, clientY: 50 };
   const down = (detail: number) => ({
@@ -1349,21 +1359,26 @@ test("a press goes only once the picture has stood where it is, and its click wi
   const moved = createEvent.mouseDown(picture, { ...at, button: 0, detail: 1 });
   fireEvent(picture, moved);
   expect(moved.defaultPrevented).toBe(true);
-  expect(document.activeElement).toBe(sink);
   expect(began).toEqual([moved.timeStamp]);
+  expect(said).toBe(1);
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("the controls");
+  expect(releases, "what the box held, let go as the keyboard left").toBe(1);
   fireEvent.mouseUp(picture, { ...at, button: 0 });
+  fireEvent.keyDown(document.activeElement!, { key: "h", code: "KeyH" });
   standing = true;
   fireEvent.mouseDown(picture, { ...at, button: 0, detail: 2 });
   fireEvent.mouseUp(picture, { ...at, button: 0 });
   expect(pushed).toEqual([]);
-  expect(releases).toBe(0);
+  expect(said).toBe(2);
 
   fireEvent.mouseDown(picture, { ...at, button: 0, detail: 1 });
   fireEvent.mouseUp(picture, { ...at, button: 0 });
+  expect(document.activeElement).toBe(sink);
   standing = false;
   fireEvent.mouseDown(picture, { ...at, button: 0, detail: 2 });
   fireEvent.mouseUp(picture, { ...at, button: 0 });
   expect(pushed).toEqual([[down(1)], [up]]);
+  expect(said).toBe(3);
 });
 
 // A MIDDLE LET GO IS CLAIMED, and its auxclick, since on Linux the person's

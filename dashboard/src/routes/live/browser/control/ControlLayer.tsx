@@ -455,6 +455,10 @@ function Layer({
     // A press shows what it asks; what went by itself scrolls nothing.
     (next ?? root.current)?.focus({ preventScroll: !ofPress });
   });
+  // A PRESS ON THE PICTURE THAT WENT NOWHERE hands the keyboard to the
+  // controls and to none of their presses, as a picture that stops being live
+  // does: the keys still coming would land on the page's earlier focus.
+  const away = useCallback(() => root.current?.focus({ preventScroll: true }), []);
   /** act, a press's, then focus where the state it makes is read. */
   const press = (act: () => void) => () => {
     pressed.current = true;
@@ -669,6 +673,7 @@ function Layer({
             sink={sink}
             step={step}
             onHeard={onHeard}
+            away={away}
           />
         </PictureStood>
       )}

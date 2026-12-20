@@ -266,7 +266,12 @@ export type InputNotice =
   /** A text past the bound, not sent. */
   | { kind: "too_long" }
   /** The browser restarted, what it had not played dropped. */
-  | { kind: "restarted" };
+  | { kind: "restarted" }
+  /**
+   * A press made as the picture moved where it could not be kept
+   * (`steady.ts`), kept from the point of the page it was aimed at.
+   */
+  | { kind: "moved" };
 
 /** The person's input as the panel draws it. */
 export interface OutboxState {
@@ -793,6 +798,14 @@ export class Outbox {
     this.noted({ kind: "kept_out", typed: asked.ask.typed });
     this.publish();
     this.pump();
+  }
+
+  /**
+   * A press the person made as the picture moved where it could not be kept
+   * did not reach the page: said, while input is taken.
+   */
+  moved(): void {
+    if (this.accepting()) this.say({ kind: "moved" });
   }
 
   /**

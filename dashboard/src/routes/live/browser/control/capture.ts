@@ -7,35 +7,33 @@
  *
  * On the picture, through its element's props: the mouse's presses, moves and
  * let gos, each read on the frame drawn (`mapping.ts`), a press taking the
- * pointer so its let go comes back wherever it lands. A press goes only once
- * the picture has stood where the person's screen shows it for half a second,
- * as what is drawn above the panel can move it (`steady.ts`), and the rest of
- * its click goes where it went. A finger taps as the mouse events its browser
- * makes of a tap say, and one dragged past that browser's tap ([TOUCH_SLOP_PX])
- * scrolls the page instead, as the wheel at the point under it, by as far as it
- * moved there: while it takes input the picture claims a finger's pan
- * (`touch-action`, in the controls' sheet), so the dashboard does not scroll
- * under it, and leaves a pinch, which zooms the dashboard. A Mac's main button
- * pressed under Control is its secondary click, which opens a context menu: it
- * goes as the right button with Control held, and its let go as the right's,
- * since Chromium on Linux opens the menu for the right one alone, the main one
- * under Control opening a link in a new tab there. A middle let go is claimed,
- * and its auxclick, since on Linux the person's browser would paste their own
- * selection into whatever holds the focus, the sink among them, wherever on the
- * picture it lands (Chromium at the mouseup, Firefox at the auxclick); the box
- * pastes none of its own either. The wheel and the text an edit puts in are
- * read by listeners of their own, since React's wheel listener is passive, so
- * the dashboard would scroll too, and its `onBeforeInput` carries no
- * `inputType`, so a phone's Backspace would read as nothing. Keys and text are
- * read on a sink, a hidden text area a press on the picture focuses, so an
- * input method composes in it; it brings up no keyboard on a phone, whose words
- * go through the text-input mode's field. Every key it reads is claimed
- * (`preventDefault`), so the dashboard's chords, which skip a claimed key,
- * stand aside, but those it leaves to the browser: a character it types, a
- * paste, every key while an input method composes, and a key the box names
- * nothing for pressed with no shortcut's modifier (a keyboard's Copy and Cut
- * keys among them, whose copy and cut the sink then reads). It never joins the
- * kit's layer stack, which would cover the page and close its stream.
+ * pointer so its let go comes back wherever it lands. A finger taps as the
+ * mouse events its browser makes of a tap say, and one dragged past that
+ * browser's tap ([TOUCH_SLOP_PX]) scrolls the page instead, as the wheel at
+ * the point under it, by as far as it moved there: while it takes input the
+ * picture claims a finger's pan (`touch-action`, in the controls' sheet), so
+ * the dashboard does not scroll under it, and leaves a pinch, which zooms the
+ * dashboard. A Mac's main button pressed under Control is its secondary click,
+ * which opens a context menu: it goes as the right button with Control held,
+ * and its let go as the right's, since Chromium on Linux opens the menu for
+ * the right one alone, the main one under Control opening a link in a new tab
+ * there. A middle let go is claimed, and its auxclick, since on Linux the
+ * person's browser would paste their own selection into whatever holds the
+ * focus, the sink among them, wherever on the picture it lands (Chromium at
+ * the mouseup, Firefox at the auxclick); the box pastes none of its own
+ * either. The wheel and the text an edit puts in are read by listeners of
+ * their own, since React's wheel listener is passive, so the dashboard would
+ * scroll too, and its `onBeforeInput` carries no `inputType`, so a phone's
+ * Backspace would read as nothing. Keys and text are read on a sink, a hidden
+ * text area a press on the picture focuses, so an input method composes in it;
+ * it brings up no keyboard on a phone, whose words go through the text-input
+ * mode's field. Every key it reads is claimed (`preventDefault`), so the
+ * dashboard's chords, which skip a claimed key, stand aside, but those it
+ * leaves to the browser: a character it types, a paste, every key while an
+ * input method composes, and a key the box names nothing for pressed with no
+ * shortcut's modifier (a keyboard's Copy and Cut keys among them, whose copy
+ * and cut the sink then reads). It never joins the kit's layer stack, which
+ * would cover the page and close its stream.
  *
  * Each event goes with when the person did it, as its DOM event says
  * (`timeStamp`), so the outbox counts a busy page's wait to read it: a button
@@ -44,6 +42,17 @@
  * sink was let make on a key, an edit or the browser's own copy or cut, goes
  * with that key's: a browser stamps it only as it makes it, after any such
  * wait.
+ *
+ * # As the picture moves
+ *
+ * What is drawn above the panel can move the picture where it cannot be kept
+ * (`steady.ts`), and a press made on it before it has stood for half a second
+ * where the person's screen shows it was aimed at a point it no longer shows.
+ * Such a press goes nowhere, nor does the rest of its click, and is said; it
+ * takes the keyboard from the page for the controls ([CaptureOptions.away]),
+ * where the keys still coming press nothing, since on the page they would go
+ * to what had the focus before. A later press of a click that went goes only
+ * while the picture still stood.
  *
  * # Keys and text
  *
@@ -198,6 +207,8 @@ export interface CaptureOutbox {
    * page at at.
    */
   release(at?: number): void;
+  /** A press did not reach the page, the picture having moved as it was made: said. */
+  moved(): void;
 }
 
 export interface CaptureOptions {
@@ -218,6 +229,8 @@ export interface CaptureOptions {
    * the picture stood where the person's screen shows it (`steady.ts`).
    */
   stood: (began: number) => boolean;
+  /** A press went nowhere: the keyboard leaves the page for the controls. */
+  away: () => void;
 }
 
 /**
@@ -714,11 +727,17 @@ class Capturer {
       const { outbox } = this.options;
       if (!outbox.accepting()) return;
       e.preventDefault();
-      this.sinkEl?.focus({ preventScroll: true });
       // A PRESS MADE AS THE PICTURE MOVED was aimed at a point it no longer
-      // shows: it goes nowhere, nor does the rest of its click.
+      // shows: it goes nowhere, nor does the rest of its click, said, and takes
+      // the keyboard from the page, where what is typed next would go to what
+      // had the focus before.
       this.aimed = (e.detail <= 1 || this.aimed) && this.options.stood(e.timeStamp);
-      if (!this.aimed) return;
+      if (!this.aimed) {
+        outbox.moved();
+        this.options.away();
+        return;
+      }
+      this.sinkEl?.focus({ preventScroll: true });
       const button = buttonOf(e);
       const at = this.point(e.currentTarget, e.clientX, e.clientY);
       if (!button || !at) return;

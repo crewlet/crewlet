@@ -30,7 +30,7 @@ import {
   pageSelect,
   take,
 } from "./testkit.tsx";
-import { PAGE_WROTE } from "./pageWords.ts";
+import { INPUT_WORDS, PAGE_WROTE } from "./pageWords.ts";
 import { SEEN_MS } from "./presses.ts";
 import { LayoutClient, overflowing, sidewaysScrollers } from "~/test/layout.tsx";
 
@@ -733,6 +733,45 @@ test("a move of the picture out of view holds no press once the person scrolls i
     await userEvent.click(picture);
     await at.pass();
     expect(pressed()).toEqual([DOWN]);
+  } finally {
+    done();
+  }
+});
+
+// A PRESS THE PICTURE'S MOVE KEPT FROM THE PAGE IS SAID, and takes the
+// keyboard from the page for the controls, so what is typed next reaches no
+// field the page had in focus before; once the picture stood, a press goes
+// and gives the page the keyboard again.
+// Mutations: say nothing; leave the keyboard with the page.
+test("a press the picture's move kept from the page is said, and takes the keyboard from it", async () => {
+  const { at, above, picture, pressed, done } = await heldAmid({ above: 200 });
+  try {
+    const typed = () =>
+      engine
+        .batches()
+        .flat()
+        .flatMap((e) => (e.kind === "text" ? [e.text] : []))
+        .join("");
+    await userEvent.click(picture);
+    await at.pass();
+    const sink = host.querySelector(".browser-control-sink");
+    expect(document.activeElement).toBe(sink);
+    above.style.height = "180px";
+    await painted();
+    engine.forget();
+    await userEvent.click(picture);
+    await userEvent.keyboard("hi");
+    await at.pass();
+    expect([pressed(), typed()]).toEqual([[], ""]);
+    expect(document.activeElement).toBe(host.querySelector(".browser-control-layer"));
+    expect(host.querySelector(".browser-control-page")?.textContent).toContain(INPUT_WORDS.moved);
+    await painted();
+    await at.pass(SEEN_MS);
+    await userEvent.click(picture);
+    await userEvent.keyboard("hi");
+    await at.pass();
+    expect(document.activeElement).toBe(sink);
+    expect([pressed(), typed()]).toEqual([[DOWN], "hi"]);
   } finally {
     done();
   }

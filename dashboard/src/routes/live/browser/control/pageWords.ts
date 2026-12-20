@@ -212,6 +212,8 @@ export const INPUT_WORDS = {
     "That did not reach the browser: Crewlet could not read what this dashboard sent. Reload the dashboard.",
   tooLong: `That text is too long to send at once. Send at most ${MOST} at a time.`,
   restarted: RESTARTED_WORDS,
+  moved:
+    "The picture moved as you pressed, so your press did not reach the page. Look where it is now, and press again.",
 } as const;
 
 /** A hold whose box plays no input: only Hand back is left. */

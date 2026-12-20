@@ -149,6 +149,8 @@ export interface HoldingProps {
   step: string;
   /** What the layer's live region is to say of this, beside step: as drawn, and at each change. */
   onHeard: (facts: readonly Fact[], step: string) => void;
+  /** Hands the keyboard to the controls, none of their presses: a press on the picture went nowhere. */
+  away: () => void;
 }
 
 const noticeKeys = new WeakMap<InputNotice, number>();
@@ -182,6 +184,8 @@ function noticeWords(notice: InputNotice): string {
       return INPUT_WORDS.tooLong;
     case "restarted":
       return INPUT_WORDS.restarted;
+    case "moved":
+      return INPUT_WORDS.moved;
   }
 }
 
@@ -193,7 +197,7 @@ function noticeWords(notice: InputNotice): string {
  */
 interface Sender extends Pick<
   Outbox,
-  "state" | "subscribe" | "accepting" | "release" | "dismissAsk" | "painted"
+  "state" | "subscribe" | "accepting" | "release" | "dismissAsk" | "painted" | "moved"
 > {
   push(events: BrowserInputEvent[], at: number): boolean;
   copy(after: BrowserInputEvent[], at: number): Promise<CopyAnswer>;
@@ -211,6 +215,7 @@ export function Holding({
   sink,
   step,
   onHeard,
+  away,
 }: HoldingProps) {
   const outbox: Sender = outboxOf(store);
   const box = useSyncExternalStore(outbox.subscribe, outbox.state);
@@ -251,6 +256,7 @@ export function Holding({
       },
       copy: (after, at) => outbox.copy(after, at),
       release: (at) => outbox.release(at),
+      moved: () => outbox.moved(),
     }),
     [outbox, wentOn],
   );
@@ -261,6 +267,7 @@ export function Holding({
       push: () => false,
       copy: () => Promise.resolve<CopyAnswer>({ kind: "lost" }),
       release: acting.release,
+      moved: () => {},
     }),
     [acting],
   );
@@ -278,6 +285,7 @@ export function Holding({
     onCopy: copying.onCopy,
     onLeave: () => keys.current?.focus(),
     asked: () => (asking.current ? askEl.current : null),
+    away,
   });
   const sinkRef = capture.sink.ref;
   const attachSink = useCallback(
