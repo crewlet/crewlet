@@ -215,8 +215,8 @@ func heldLeft(t *testing.T, p executor.Paths) {
 // reads, so nothing is put back or removed by it: the clear says the home's
 // instructions may remain (`instructions`) and removes every mark, .made too.
 //
-// Mutation: keep the made record past the put-back, or never read it, and
-// the check goes red.
+// Mutation: keep the made record past the put-back or where the list is gone,
+// or never read it, and the check goes red.
 func TestAKilledQwenRunsMadeDirectoryGoesWithTheNextRunsClear(t *testing.T) {
 	t.Parallel()
 	for name, listed := range map[string]bool{"its context files listed": true, "its list gone": false} {
@@ -244,20 +244,21 @@ func TestAKilledQwenRunsMadeDirectoryGoesWithTheNextRunsClear(t *testing.T) {
 				planted[homes] = live + "\n"
 			}
 			plant(t, box, planted)
-			handle, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", Model: "qwen3-coder-plus",
-				Env: map[string]string{"OPENAI_API_KEY": "key-placeholder"}})
-			if !res.Success {
-				t.Fatalf("the run failed: %s\n%s", res.Error, boxFile(t, box, p.Err()))
+			// The clear alone, as the next launch runs it: that run's own gate
+			// would make its marks again and hide one the clear left.
+			left, err := runner.ClearArtifacts(t.Context(), box)
+			if err != nil {
+				t.Fatalf("the next run's clear: %v", err)
 			}
 			_, err = os.Lstat(filepath.Join(p.QwenDir(), "a"))
-			said := slices.Contains(handle.HomeLeft, sandbox.HomeLeft{Harness: executor.QwenCodeName,
+			said := slices.Contains(left, sandbox.HomeLeft{Harness: executor.QwenCodeName,
 				What: sandbox.HomeLeftInstructions})
 			switch {
 			case listed && (!os.IsNotExist(err) || said):
-				t.Errorf("~/.qwen/a, which the killed run made, is left after the next run (%v), said %v", err, said)
+				t.Errorf("~/.qwen/a, which the killed run made, is left after the next run's clear (%v), said %v",
+					err, said)
 			case !listed && (err != nil || !said):
-				t.Errorf("with no list, ~/.qwen/a reads %v and the clear said %v; want it left and said", err,
-					handle.HomeLeft)
+				t.Errorf("with no list, ~/.qwen/a reads %v and the clear said %v; want it left and said", err, left)
 			}
 			heldLeft(t, p)
 		})
