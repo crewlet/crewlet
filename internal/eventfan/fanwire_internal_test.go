@@ -187,6 +187,39 @@ func TestTheFeedFilterAndTheSpendCursorCrossTheWire(t *testing.T) {
 	}
 }
 
+// ONE MEET'S FILTER CROSSES THE WIRE, on the listing and its axis: a peer
+// that read either without `meet_id` would answer every row in the window,
+// merged into a meet's page as though each had been said in it.
+//
+// Mutation: drop MeetID from listParamsOf or query, and both cases fail.
+func TestTheMeetFilterCrossesTheWire(t *testing.T) {
+	t.Parallel()
+	at := time.Now().UTC().Truncate(time.Microsecond)
+	list := store.ListQuery{FloorAt: at, MeetID: "m-1", Limit: 10, At: at}
+	raw, err := json.Marshal(listParamsOf(list))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listBack listParams
+	if err := json.Unmarshal(raw, &listBack); err != nil {
+		t.Fatal(err)
+	}
+	if got := listBack.query().MeetID; got != "m-1" {
+		t.Errorf("a listing of meet m-1 came back off the wire asking for meet %q", got)
+	}
+	raw, err = json.Marshal(seriesParamsOf(store.HistogramQuery{ListQuery: list, Bucket: store.BucketHour}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seriesBack seriesParams
+	if err := json.Unmarshal(raw, &seriesBack); err != nil {
+		t.Fatal(err)
+	}
+	if got := seriesBack.query().MeetID; got != "m-1" {
+		t.Errorf("an axis of meet m-1 came back off the wire counting meet %q", got)
+	}
+}
+
 // A SERVER'S CALLS AND THE TURNS THAT MADE THEM ARE ASKED FOR WHOLE: a peer
 // that read a page of turns without `server` or `tool` would answer every turn
 // in the window, merged in as though each had called the tool, and one that
