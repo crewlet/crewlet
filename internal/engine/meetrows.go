@@ -56,8 +56,8 @@ func (e *Engine) publishMeetRow(ctx context.Context, by meetWriter, row events.P
 	}
 }
 
-// meetRowBy is row with by's turn and work key where it has none, as the
-// value the event carries; an error for a row that is not a meet's.
+// meetRowBy is row with by's turn and work key where it has none, still the
+// pointer every event's data is; an error for a row that is not a meet's.
 func meetRowBy(by meetWriter, row events.Payload) (events.Payload, error) {
 	stamp := func(turn, work *string) {
 		if *turn == "" {
@@ -70,25 +70,25 @@ func meetRowBy(by meetWriter, row events.Payload) (events.Payload, error) {
 	switch r := row.(type) {
 	case *types.MeetCalled:
 		stamp(&r.TurnID, &r.WorkKey)
-		return *r, nil
+		return r, nil
 	case *types.MeetJoined:
 		stamp(&r.TurnID, &r.WorkKey)
-		return *r, nil
+		return r, nil
 	case *types.MeetDeclined:
 		stamp(&r.TurnID, &r.WorkKey)
-		return *r, nil
+		return r, nil
 	case *types.MeetLeft:
 		stamp(&r.TurnID, &r.WorkKey)
-		return *r, nil
+		return r, nil
 	case *types.MeetMessageSent:
 		stamp(&r.TurnID, &r.WorkKey)
-		return *r, nil
+		return r, nil
 	case *types.MeetClosed:
 		stamp(&r.TurnID, &r.WorkKey)
-		return *r, nil
+		return r, nil
 	case *types.MeetConfirmed:
 		stamp(&r.TurnID, &r.WorkKey)
-		return *r, nil
+		return r, nil
 	}
 	return nil, fmt.Errorf("engine: %T is not a meet's row, or is not passed by pointer", row)
 }
