@@ -281,7 +281,7 @@ func refOf(r *meet.Ref) *named.Ref {
 	if r == nil || r.Kind == "" || r.ID == "" {
 		return nil
 	}
-	return &named.Ref{Kind: named.Kind(r.Kind), ID: r.ID, Text: r.ID}
+	return &named.Ref{Kind: r.Kind, ID: r.ID, Text: r.ID}
 }
 
 // waitingOf is how a participant's run waits on the meet: a zero Until is a
