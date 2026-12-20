@@ -44,6 +44,13 @@
   - `internal/sandbox/executor.TestEveryMemoryTheLaunchKeepsOffSaysWhy`
   - `internal/sandbox/executor.TestEveryGrokLaunchKeepsMemoryOnAndCaptured`
   - `internal/sandbox.TestAGapItsRunsOwnEndMakesIsExpected`
+  - `internal/sandbox/executor.TestClaudesMemoryIsWhereEveryMeasuredCaseSaidItWas`
+  - `internal/sandbox/executor.TestAClaudeMemoryDirectoryAroundTheHarnessesOwnFilesIsNeverCarried`
+  - `internal/sandbox/executor.TestASeatsClaudeMemoryFollowsItWhereTheBoxsSettingKeepsIt`
+  - `internal/sandbox/executor.TestAClaudeMemoryMovedBetweenLaunchesIsEmptiedWhereItWas`
+  - `internal/sandbox/executor.TestAClaudeTakeHoldsItsPlaceToWhereTheHarnessSaidItKeptIt`
+  - `internal/sandbox/executor.TestEveryDirectoryHoldingAClaudeHarnessFileIsRefused`
+  - `internal/sandbox/executor.TestAClaudeMemoryKeptInsideAnotherScopeIsCarriedByNeither`
   - `internal/api/queries.TestASeatsHolderIsToldWhereAVendorKeepsItsHarnessMemory`
 - **Tag-status:** unreleased
 

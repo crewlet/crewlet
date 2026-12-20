@@ -21,6 +21,18 @@ import (
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
+// ClearedPaths is the quoted paths a clear removes, each whatever a run left
+// there ([clearLaunchFiles]), run alone or within a command
+// ([Runner.ClearArtifacts]); false where cmd holds no such clear.
+func ClearedPaths(cmd string) ([]string, bool) {
+	_, list, ok := strings.Cut(cmd, "cl=0; clo=; for f in ")
+	if !ok {
+		return nil, false
+	}
+	list, _, ok = strings.Cut(list, "; do ")
+	return strings.Fields(list), ok
+}
+
 // GoneFunction is the script text defining `gone` ([goneFunction]).
 const GoneFunction = goneFunction
 
@@ -638,6 +650,10 @@ const ClaudeMemoryEvent = claudeMemoryEvent
 
 // ClaudeMemoryIndex is where Claude Code keeps the seat's memory index.
 func (p Paths) ClaudeMemoryIndex() string { return p.claudeMemoryDir() + "/" + claudeMemoryIndex }
+
+// MemoryAnnounced is where a launch names its harness's memory directory for
+// the run's script ([Paths.memoryAnnounced]).
+func (p Paths) MemoryAnnounced() string { return p.memoryAnnounced() }
 
 // UnansweredMark is the line that says a request had no answer when its run ended.
 const UnansweredMark = unansweredMark

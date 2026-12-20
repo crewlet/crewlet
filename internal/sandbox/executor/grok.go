@@ -1160,7 +1160,7 @@ func (g Grok) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 		return "", fmt.Errorf("executor: writing the Grok Build run's helper: %w", err)
 	}
 	nonce := sessionNonce(session.ID)
-	if err := writeGrokRules(ctx, box, paths.GrokRules(), g.system(req, req.MCPServers, nonce)); err != nil {
+	if err := writeGrokRules(ctx, box, paths.WorkDir(), paths.GrokRules(), g.system(req, req.MCPServers, nonce)); err != nil {
 		return "", err
 	}
 	notes, loads := req.Steer.Set(), req.SkillLoads.Set()
@@ -1259,7 +1259,7 @@ func (g Grok) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	if f := freshSessionWiring(req, session); f != nil {
 		freshNonce := sessionNonce(session.Fresh)
 		freshNames = grokNames(f.MCPServers, freshNonce)
-		if err = writeGrokRules(ctx, box, paths.GrokRulesFresh(), g.system(req, f.MCPServers, freshNonce)); err != nil {
+		if err = writeGrokRules(ctx, box, paths.WorkDir(), paths.GrokRulesFresh(), g.system(req, f.MCPServers, freshNonce)); err != nil {
 			return "", err
 		}
 		// THE FRESH SESSION'S SETTINGS NAME THE RULES DIRECTORY ITS FILE IS
@@ -1303,10 +1303,11 @@ func (g Grok) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	return paths.GrokConfig(), nil
 }
 
-// writeGrokRules writes dir, a rules directory, holding the rule file of
-// system alone ([grokRuleFile]), an earlier run's files gone.
-func writeGrokRules(ctx context.Context, box sandbox.Sandbox, dir, system string) error {
-	if err := execOK(ctx, box, "rm -rf "+shellword.Quote(dir), "removing an earlier run's standing instructions"); err != nil {
+// writeGrokRules writes dir, a rules directory in within (the work
+// directory), holding the rule file of system alone ([grokRuleFile]), an
+// earlier run's files gone whatever it left there ([clearLaunchFiles]).
+func writeGrokRules(ctx context.Context, box sandbox.Sandbox, within, dir, system string) error {
+	if err := execOK(ctx, box, clearLaunchFiles(within, dir), "removing an earlier run's standing instructions"); err != nil {
 		return err
 	}
 	if err := box.WriteFile(ctx, dir+"/"+grokRuleName, grokRuleFile(system)); err != nil {
