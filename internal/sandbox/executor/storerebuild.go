@@ -21,6 +21,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/redact"
+	"github.com/crewlet/crewlet/internal/store"
 )
 
 // A SESSION STORE IS REBUILT THROUGH THE DRIVER, never rewritten in place
@@ -770,8 +771,9 @@ func (r *rebuild) exec(ctx context.Context, o storeObject) error {
 
 // refused is a statement on the copy the copy refused: a file past its room
 // (the child's file-size limit, told by its signal), two values the scrub
-// made equal colliding in a unique column, a copy past its pages, or else
-// what the driver said.
+// made equal colliding in a unique column (a kind the driver names in words
+// alone, beside one mark for every constraint), a copy past its pages (the
+// driver's full mark, [store.ErrFull]), or else what the driver said.
 func (r *rebuild) refused(err error) error {
 	if r.pastFileSize() {
 		return errStoreRefused(r.e.name, "its copy or the copy's log would pass the %d bytes its rebuild holds "+
@@ -780,7 +782,7 @@ func (r *rebuild) refused(err error) error {
 	if strings.Contains(err.Error(), "UNIQUE constraint failed") {
 		return errStoreRefused(r.e.name, "two of its values the scrub made equal collide in a unique column: %v", err)
 	}
-	if strings.Contains(err.Error(), "database or disk is full") {
+	if errors.Is(err, store.ErrFull) {
 		return errStoreRefused(r.e.name, "its copy would pass the %d bytes a store is rebuilt within",
 			executorkeep.StoreMaxBytes)
 	}
