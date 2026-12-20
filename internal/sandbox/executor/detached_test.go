@@ -737,14 +737,18 @@ func alive(yes bool) func(context.Context, string, sandbox.ExecOptions) (sandbox
 	}
 }
 
-// lastBackground is the script the fake was asked to run detached.
+// lastBackground is the script the fake was asked to run detached: the file
+// its login shell sources ([executor.Paths.Launch]).
 func lastBackground(t *testing.T, b *sandbox.FakeSandbox) string {
 	t.Helper()
-	cmds := b.Background()
-	if len(cmds) == 0 {
+	if len(b.Background()) == 0 {
 		t.Fatal("nothing was started in the background")
 	}
-	return cmds[len(cmds)-1]
+	script, err := b.ReadFile(t.Context(), paths(b).Launch())
+	if err != nil || len(script) == 0 {
+		t.Fatalf("the started job's script reads %d bytes (%v), want it written", len(script), err)
+	}
+	return string(script)
 }
 
 // containerLike is a box whose network is not the engine host's, as a
@@ -903,6 +907,42 @@ func TestARunnersRefusalIsItsRecordsWord(t *testing.T) {
 			said, err := runner.FellBackRefused(t.Context(), b)
 			if err != nil || said != tc.said {
 				t.Errorf("the box says %v (%v), want %v", said, err, tc.said)
+			}
+		})
+	}
+}
+
+// NO LAUNCH IS AN ARGUMENT: Start writes the run's whole script to
+// [executor.Paths.Launch] and hands the box's login shell a command that
+// sources it, the same few bytes whatever the script, so no launch meets the
+// one argument Linux takes (MAX_ARG_STRLEN, 128 KiB), which a script under a
+// long home passes (Claude Code's at 140 KB under a home of 200 bytes).
+//
+// Mutation: hand the shell the script itself again, and every runner goes red.
+func TestNoLaunchIsAnArgument(t *testing.T) {
+	t.Parallel()
+	for _, h := range executor.Registered() {
+		t.Run(h.Name(), func(t *testing.T) {
+			t.Parallel()
+			runner := executor.New(h)
+			b := box(t, runner)
+			// A machine the note helper is built for, which Codex's launch asks.
+			b.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
+				if cmd == executor.NoteHelperUname {
+					return sandbox.ExecResult{Stdout: "Linux x86_64\n"}, nil
+				}
+				return sandbox.ExecResult{}, nil
+			}
+			if _, err := runner.Start(t.Context(), b, sandbox.RunRequest{Brief: "x"}); err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			want := "sh -lc " + shellword.Quote(". "+shellword.Quote(paths(b).Launch()))
+			if started := b.Background(); len(started) != 1 || started[0] != want {
+				t.Errorf("the box was handed %d job(s), %d bytes in all; want one, %q", len(started),
+					len(strings.Join(started, "")), want)
+			}
+			if script := lastBackground(t, b); !strings.Contains(script, paths(b).Done()) {
+				t.Errorf("the script the job sources (%d bytes) never writes its done marker", len(script))
 			}
 		})
 	}

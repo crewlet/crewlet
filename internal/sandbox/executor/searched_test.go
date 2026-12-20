@@ -70,12 +70,7 @@ func TestARunIsStartedWithEachSearchedSessionItsRunnerCouldWrite(t *testing.T) {
 	}) {
 		t.Error("what the failed write of d left at its place was not removed")
 	}
-	var script string
-	for _, e := range b.Execs() {
-		if e.Background {
-			script = e.Command
-		}
-	}
+	script := lastBackground(t, b)
 	if !strings.Contains(script, "/searched/s-a") || !strings.Contains(script, "/searched/s-c") ||
 		strings.Contains(script, "/searched/s-b") {
 		t.Error("the run's script does not take in exactly the sessions written")

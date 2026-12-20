@@ -1474,6 +1474,13 @@ const saveTagBytes = 16
 // box's.
 func (p Paths) SessionDigests() string { return p.WorkDir() + "/session-digests" }
 
+// Launch is where the run's whole script is written for the box's login shell
+// to source ([Runner.Start]): handed as an argument it would be held to the
+// one Linux takes (MAX_ARG_STRLEN, 128 KiB), which a launch under a long home
+// passes. A later launch's write replaces it by rename, so a wrapper still
+// reading this one reads it whole; removed by the clear before every run.
+func (p Paths) Launch() string { return p.WorkDir() + "/launch.sh" }
+
 // Brief is where the brief is written for a harness that reads it on stdin
 // ([Output.BriefOnStdin]) rather than on its argv.
 func (p Paths) Brief() string { return p.WorkDir() + "/brief.md" }

@@ -676,7 +676,7 @@ func (r *Runner) launchClears(p Paths) []string {
 	out := r.harness.Output(p)
 	files := []string{p.Done(), p.ExitCode(), p.MemoryBefore(), p.MemoryAfter(), p.Result(), p.Findings(), p.Brief(), p.FreshBrief(), p.RefusedBrief(), p.System(),
 		p.BaseResult(),
-		p.SessionRecord(), p.SessionRecord() + ".next", p.HomeStaged(), p.SessionReport(), p.sessionReportStaging(), p.SessionCarried(),
+		p.Launch(), p.SessionRecord(), p.SessionRecord() + ".next", p.HomeStaged(), p.SessionReport(), p.sessionReportStaging(), p.SessionCarried(),
 		p.MCPConfig(), p.MCPConfigFresh(),
 		p.BrowserRelay(), p.BrowserRelayContinued(), p.BrowserRelayFresh(), p.BrowserRelayLog(),
 		p.JobScript(), p.JobScript() + ".next", p.JobEnded(), p.JobEnded() + ".next",
@@ -955,8 +955,14 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	// A login shell, because a harness installed through nvm, asdf or similar
 	// is on PATH only after a profile a login shell sources. So PATH inside is
 	// the profile's, which is why the box's bin directory is prepended inside
-	// the script ([withBoxBin]): an export around it would be replaced.
-	pid, err := box.StartBackground(ctx, "sh -lc "+shellword.Quote(script), sandbox.ExecOptions{Env: req.Env})
+	// the script ([withBoxBin]): an export around it would be replaced. The
+	// script reaches it as a file it sources, never as its argument
+	// ([Paths.Launch]).
+	if err = box.WriteFile(ctx, paths.Launch(), []byte(script)); err != nil {
+		return sandbox.RunHandle{}, fmt.Errorf("executor: writing the run's script: %w", err)
+	}
+	pid, err := box.StartBackground(ctx, "sh -lc "+shellword.Quote(". "+shellword.Quote(paths.Launch())),
+		sandbox.ExecOptions{Env: req.Env})
 	if err != nil {
 		return sandbox.RunHandle{}, fmt.Errorf("executor: starting %s: %w", r.harness.Name(), err)
 	}
