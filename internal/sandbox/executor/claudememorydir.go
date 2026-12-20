@@ -28,9 +28,17 @@ import (
 // places it anywhere else.
 const (
 	claudeAutoMemoryStored   = ".claude/projects/" + claudeProjectDir + "/memory"
-	claudeUserAgentStored    = ".claude/agent-memory"
-	claudeProjectAgentStored = sandbox.WorkspaceSubdir + "/.claude/agent-memory"
-	claudeLocalAgentStored   = sandbox.WorkspaceSubdir + "/.claude/agent-memory-local"
+	claudeUserAgentStored    = ".claude/" + claudeAgentMemory
+	claudeProjectAgentStored = sandbox.WorkspaceSubdir + "/.claude/" + claudeAgentMemory
+	claudeLocalAgentStored   = sandbox.WorkspaceSubdir + "/.claude/" + claudeLocalAgentMemory
+)
+
+// The names Claude Code gives its agent memory's directories, the user's and
+// project's and the local one, in a configuration directory, a start
+// directory's `.claude` or a remote memory directory's project.
+const (
+	claudeAgentMemory      = "agent-memory"
+	claudeLocalAgentMemory = "agent-memory-local"
 )
 
 // The variables Claude Code places its memory by, as the run's environment
@@ -292,19 +300,21 @@ var claudeMemoryScopes = []memoryScope{
 	{Dir: claudeUserAgentStored, Kind: executorkeep.FileMemory, Refuses: claudeRefuses,
 		Place: func(f memoryFacts) memoryPlace {
 			env := claudeMemoryEnv(f)
-			return claudePlace(f, path.Join(cmp.Or(env[claudeRemoteMemory], claudeConfigDir(f, env)), "agent-memory"))
+			return claudePlace(f, path.Join(cmp.Or(env[claudeRemoteMemory], claudeConfigDir(f, env)), claudeAgentMemory))
 		}},
 	{Dir: claudeProjectAgentStored, Kind: executorkeep.FileMemory, Refuses: claudeRefuses,
-		Place: func(f memoryFacts) memoryPlace { return claudePlace(f, path.Join(f.Realpath, ".claude/agent-memory")) }},
+		Place: func(f memoryFacts) memoryPlace {
+			return claudePlace(f, path.Join(f.Realpath, ".claude", claudeAgentMemory))
+		}},
 	{Dir: claudeLocalAgentStored, Kind: executorkeep.FileMemory, Refuses: claudeRefuses,
 		Place: func(f memoryFacts) memoryPlace {
 			// Under the remote directory where one is set, keyed as the auto
 			// memory's default there is (measured).
 			if remote := claudeMemoryEnv(f)[claudeRemoteMemory]; remote != "" {
 				key := claudeProjectKey(cmp.Or(f.GitRoot, f.Realpath))
-				return claudePlace(f, path.Join(remote, "projects", key, "agent-memory-local"))
+				return claudePlace(f, path.Join(remote, "projects", key, claudeLocalAgentMemory))
 			}
-			return claudePlace(f, path.Join(f.Realpath, ".claude/agent-memory-local"))
+			return claudePlace(f, path.Join(f.Realpath, ".claude", claudeLocalAgentMemory))
 		}},
 }
 
