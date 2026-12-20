@@ -885,14 +885,10 @@ func TestAKeptPlaceTheBoxCannotReachIsNotNoneKept(t *testing.T) {
 // Mutation: compare the two as numbers, and mksh reads 2³¹ as before 2³¹ - 1.
 func TestAFirstTakeComparesTimesOfAnyDigitsUnderEveryShell(t *testing.T) {
 	t.Parallel()
-	bin, dir := t.TempDir(), t.TempDir()
-	sh := prereqtest.OnPath(t, "sh", "every box runs it", "install sh")
-	cat := prereqtest.OnPath(t, "cat", "every box runs it", "install cat")
-	// The stand-in stat, first on the PATH, prints the file's own bytes as its
-	// status change; mksh finds printf on the rest.
-	if err := os.WriteFile(filepath.Join(bin, "stat"), []byte("#!"+sh+"\nexec "+cat+" -- \"$4\"\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	dir := t.TempDir()
+	// The stand-in stat, a function so no busybox prefers its own applet,
+	// prints the file's own bytes as its status change.
+	const standIn = `stat() { cat -- "$4"; }; `
 	times := map[string]string{"past": "2147483648", "before": "2147483646", "same": "2147483647", "longer": "10000000000",
 		"shorter": "999999999"}
 	for name, at := range times {
@@ -904,12 +900,12 @@ func TestAFirstTakeComparesTimesOfAnyDigitsUnderEveryShell(t *testing.T) {
 		if shell == "busybox" {
 			argv = append(argv, "sh")
 		}
-		args := append(argv, "-c", firstTakeEach, "_", "2147483647")
+		args := append(argv, "-c", standIn+firstTakeEach, "_", "2147483647")
 		for _, name := range slices.Sorted(maps.Keys(times)) {
 			args = append(args, "./"+name)
 		}
 		cmd := exec.CommandContext(t.Context(), args[0], args[1:]...)
-		cmd.Dir, cmd.Env = dir, append(os.Environ(), "PATH="+bin+string(filepath.ListSeparator)+os.Getenv("PATH"))
+		cmd.Dir = dir
 		out, err := cmd.Output()
 		if err != nil {
 			t.Fatalf("%s: %v", shell, err)

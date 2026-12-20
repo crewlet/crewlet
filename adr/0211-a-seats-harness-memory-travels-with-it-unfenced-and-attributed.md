@@ -57,6 +57,7 @@
   - `internal/sandbox/executor.TestEveryRunnerDeclaresWhatItLoadsOfAHome`
   - `internal/sandbox/executor.TestABoxsFirstRunAtAStatedPlaceAddsAndLosesNothing`
   - `internal/sandbox/executor.TestAFirstTakeTellsTheRunsFilesByStatusChangeUnderEveryStat`
+  - `internal/sandbox/executor.TestAFirstTakeComparesTimesOfAnyDigitsUnderEveryShell`
   - `internal/sandbox/executor.TestStartReadsTheStatedPlaceBeforeItClearsTheStream`
   - `internal/sandbox/executor.TestAForgedRecordOfAStatedPlaceIsNeitherEmptiedNorRead`
   - `internal/sandbox/executor.TestALaunchsOwnPlaceItCannotEmptyLeavesItsScopeOut`
