@@ -42,8 +42,9 @@
 // lands once. Kimi hands it over as a user message opening a turn after the
 // running tool's result; one sent while the model answers cuts that request
 // short, and at idle a steer starts a turn (measured on 2.7.2). One that comes
-// while the main agent is in a turn Kimi opened itself goes to `/prompts`
-// instead, queued behind that turn (kimiOwnTurn). THIS DRIVER
+// while the main agent is in no turn of the run's own goes to `/prompts`
+// instead, run at once at rest and queued behind a turn Kimi opened itself
+// (steerable). THIS DRIVER
 // CONFIRMS NOTHING: a note counts as read only once the runner finds it in the
 // session's own record (kimitranscript.go), so it never posts the route's /read.
 // As the session goes idle the route is asked once more, briefly (stopAskMs),
@@ -1031,12 +1032,19 @@ function parsed(line) {
   }
 }
 
-// kimiOwnTurn is whether the main agent is in a turn Kimi opened itself, its
-// prompt none of the run's: a background task's notice (`task:<id>:<status>`)
-// or a cron job's fire (measured on 2.7.2), read off its record now.
-function kimiOwnTurn() {
-  readAgents()
-  return turning.get("main") === true && mainPrompt !== "" && !ours.has(mainPrompt) && !hands.has(mainPrompt)
+// steerable is whether a note may be steered into the main agent's turn rather
+// than queued: only where KAP's live active prompt (GET /prompts) is one of the
+// run's own. Anything else — a turn Kimi opened itself (a background task's
+// notice, `task:<id>:<status>`, or a cron job's fire; measured on 2.7.2), a
+// prompt it does not know, none, or no answer — is queued with `/prompts`,
+// which runs at once at rest and waits behind a turn under way, so a note never
+// cuts a turn Kimi opened. A RACE REMAINS: the run's turn can end between this
+// read and the steer, and a turn Kimi opens in that gap takes the steer and
+// loses its request; read live, the gap is one call wide.
+async function steerable() {
+  const prompts = await call("GET", `/api/v1/sessions/${sid}/prompts`)
+  const active = prompts.ok ? prompts.data?.active?.prompt_id : undefined
+  return typeof active === "string" && (ours.has(active) || hands.has(active))
 }
 
 // holdThrough runs the note helper's hold client (hold-stdio) for as long as the
@@ -1320,8 +1328,8 @@ function poller(url) {
         ours.add(notePrefix + note.inbox)
         // A NOTE NEVER CUTS A TURN KIMI OPENED ITSELF: steered into one, it
         // dropped that turn's request and its answer (measured on 2.7.2), so it
-        // is queued behind it as a prompt, which Kimi runs as that turn ends.
-        const sent = kimiOwnTurn() ? "prompts" : "steer"
+        // is steered only into the run's own turn (steerable).
+        const sent = (await steerable()) ? "steer" : "prompts"
         const steered = await call("POST", `/api/v1/sessions/${sid}/${sent}`, { prompt_id: notePrefix + note.inbox, content: [{ type: "text", text: note.message }], disabled_tools: disabledTools() })
         // 40927: the prompt_id is taken, so the note was admitted already.
         if (!steered.ok && steered.code !== 40927) {

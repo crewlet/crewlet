@@ -2,6 +2,7 @@ package executor
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/base64"
@@ -42,11 +43,17 @@ type kimiProbe struct {
 	// adds once a `:wait` has returned idle; idled counts those waits.
 	early, late []map[string]any
 	idled       int
-	// steerCodes is KAP's code for each steer, in turn; past the last, 0.
-	steerCodes []int
+	// steerCodes and promptCodes are KAP's code for each steer and each
+	// prompt posted, in turn; past the last, 0.
+	steerCodes, promptCodes []int
 	// activeAsks is how many asks of the prompts route answer a prompt still
 	// active, as 2.7.2 does between a steered note's turn and the one it opens.
 	activeAsks int
+	// live is the prompt the prompts route answers active: the one posted last
+	// until a `:wait` returns idle, liveID in its place where set (a turn Kimi
+	// opened itself); posted is each prompt posted, its id then its text.
+	live, liveID string
+	posted       []string
 	// home and work are the run's KIMI_CODE_HOME and working directory; a
 	// session created there is filed as Kimi files one, its record holding
 	// its profile's bind (bind), and the continued session is session_probe.
@@ -54,10 +61,11 @@ type kimiProbe struct {
 	prompt           string
 	// webDenied is the run's settings' webDenied; disabled is the brief's
 	// disabled_tools as posted, nil where the body carried none, and
-	// steerDisabled each steer's, "none" where its body carried none.
-	webDenied     bool
-	disabled      *[]string
-	steerDisabled []string
+	// handDisabled each note's, steered or posted, and each hand's, "none"
+	// where its body carried none.
+	webDenied    bool
+	disabled     *[]string
+	handDisabled []string
 	// turnCap is the run's settings' turnCap; with idleOnCancel, a `:cancel`
 	// has the session go idle once the socket has sent every event (sent), and
 	// with idleWhenSent the socket's last event does.
@@ -68,8 +76,9 @@ type kimiProbe struct {
 	idleWhenSent bool
 	sent         chan struct{}
 	sentOnce     sync.Once
-	// idle is sent a value, by each steer, for a `:wait` to return idle; with
-	// none sent every wait is held open until its request ends.
+	// idle is sent a value, by each steer and each note posted as a prompt (the
+	// turn it joins or opens ending), for a `:wait` to return idle;
+	// with none sent every wait is held open until its request ends.
 	idle chan struct{}
 	// servers are the run's MCP servers its settings name, and listed KAP's
 	// answer to the guard's listing of them (an envelope's data, or listCode
@@ -257,13 +266,31 @@ func (p *kimiProbe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			p.holds = append(p.holds, prompt.ID+" "+prompt.Content[0].Text)
 		}
 		p.calls = append(p.calls, "prompt "+recorded)
-		p.brief, p.reportAtBrief, p.prompt, p.disabled = prompt.Content[0].Text, string(report), prompt.ID, prompt.Disabled
+		p.posted = append(p.posted, prompt.ID+" "+prompt.Content[0].Text)
+		if strings.HasPrefix(prompt.ID, "crewlet-brief-") {
+			p.brief, p.reportAtBrief, p.prompt, p.disabled = prompt.Content[0].Text, string(report), prompt.ID, prompt.Disabled
+		}
+		p.live = cmp.Or(p.liveID, prompt.ID)
+		code := 0
+		if n := len(p.posted); n <= len(p.promptCodes) {
+			code = p.promptCodes[n-1]
+		}
 		onPrompt := p.onPrompt
 		p.mu.Unlock()
 		if onPrompt != nil {
 			onPrompt(prompt.ID)
 		}
-		if p.briefed != nil {
+		if strings.HasPrefix(prompt.ID, "crewlet-note-") {
+			p.mu.Lock()
+			p.handDisabled = append(p.handDisabled, disabledOf(prompt.Disabled))
+			p.mu.Unlock()
+			p.idle <- struct{}{}
+		}
+		if code != 0 {
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": code, "msg": "prompt_id conflict"})
+			return
+		}
+		if p.briefed != nil && strings.HasPrefix(prompt.ID, "crewlet-brief-") {
 			close(p.briefed)
 		}
 		ok(map[string]any{"prompt_id": prompt.ID, "status": "running"})
@@ -271,9 +298,12 @@ func (p *kimiProbe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.mu.Lock()
 		p.calls = append(p.calls, "prompts")
 		var active any
-		if p.activeAsks > 0 {
+		switch {
+		case p.activeAsks > 0:
 			p.activeAsks--
 			active = map[string]any{"prompt_id": "crewlet-note-x", "status": "running"}
+		case p.live != "":
+			active = map[string]any{"prompt_id": p.live, "status": "running"}
 		}
 		p.mu.Unlock()
 		ok(map[string]any{"active": active, "queued": []any{}})
@@ -288,11 +318,7 @@ func (p *kimiProbe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.Unmarshal(body, &steer)
 		p.mu.Lock()
 		p.calls = append(p.calls, "steer "+steer.ID)
-		disabled := "none"
-		if steer.Disabled != nil {
-			disabled = strings.Join(*steer.Disabled, ",")
-		}
-		p.steerDisabled = append(p.steerDisabled, disabled)
+		p.handDisabled = append(p.handDisabled, disabledOf(steer.Disabled))
 		p.steers = append(p.steers, steer.ID+" "+steer.Content[0].Text)
 		code := 0
 		if n := len(p.steers); n <= len(p.steerCodes) {
@@ -324,6 +350,7 @@ func (p *kimiProbe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			p.mu.Lock()
 			p.idled++
+			p.live = ""
 			last := "completed"
 			if p.keepHands {
 				last = "failed"
@@ -364,6 +391,15 @@ func (p *kimiProbe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.record("unexpected " + r.Method + " " + path)
 		w.WriteHeader(http.StatusNotFound)
 	}
+}
+
+// disabledOf is a body's disabled_tools as the probe records it, "none" where
+// it carried none.
+func disabledOf(list *[]string) string {
+	if list == nil {
+		return "none"
+	}
+	return strings.Join(*list, ",")
 }
 
 // kimiDriverRun starts the driver against probe, the brief on its stdin, its
@@ -439,18 +475,20 @@ func kimiNote(seq int, inbox, message string) map[string]any {
 }
 
 // THE DRIVER REPORTS THE SESSION ONCE, BEFORE THE BRIEF, POSTS THE BRIEF IN A
-// BODY, AND STEERS EACH NOTE UNDER ITS INBOX ID: a note while the turn runs, a
-// conflict (40927) taken as admitted, a note waiting at idle steered to keep
-// the run going, the route's /read never posted, and the server shut down as
-// the run ends, exiting 0 on a completed turn.
+// BODY, AND SENDS EACH NOTE UNDER ITS INBOX ID: a note while the run's own turn
+// runs steered into it, a note waiting at idle posted as a prompt to keep the
+// run going, a conflict (40927) taken as admitted, the route's /read never
+// posted, and the server shut down as the run ends, exiting 0 on a completed
+// turn.
 //
-// Mutation: write the report after the brief, steer under another prompt_id,
-// re-steer on a conflict, skip the idle ask, or post /read — the case fails.
+// Mutation: write the report after the brief, send under another prompt_id,
+// re-post on a conflict, steer at rest, skip the idle ask, or post /read — the
+// case fails.
 func TestTheKimiDriverReportsOnceAndSteersEachNoteUnderItsInboxID(t *testing.T) {
 	probe := &kimiProbe{t: t, idle: make(chan struct{}, 4),
-		early:      []map[string]any{kimiNote(1, "inbox1", "## A note from ada\n\nTarget main.")},
-		late:       []map[string]any{kimiNote(2, "inbox2", "## A note from bob\n\nAlso docs.")},
-		steerCodes: []int{0, 40927}}
+		early:       []map[string]any{kimiNote(1, "inbox1", "## A note from ada\n\nTarget main.")},
+		late:        []map[string]any{kimiNote(2, "inbox2", "## A note from bob\n\nAlso docs.")},
+		promptCodes: []int{0, 40927}}
 	cmd, stdout := kimiDriverRun(t, probe, "")
 	if code := kimiDriverEnds(t, cmd); code != 0 {
 		t.Fatalf("the driver exited %d, want 0:\n%s", code, stdout)
@@ -463,9 +501,10 @@ func TestTheKimiDriverReportsOnceAndSteersEachNoteUnderItsInboxID(t *testing.T) 
 	if probe.brief != "Fix the flake.\n$(not run)" {
 		t.Errorf("the brief posted = %q, want stdin byte for byte", probe.brief)
 	}
-	if !slices.Equal(probe.steers, []string{"crewlet-note-inbox1 ## A note from ada\n\nTarget main.",
-		"crewlet-note-inbox2 ## A note from bob\n\nAlso docs."}) {
-		t.Errorf("steers = %q, want each note once under its inbox id", probe.steers)
+	if !slices.Equal(probe.steers, []string{"crewlet-note-inbox1 ## A note from ada\n\nTarget main."}) ||
+		!slices.Equal(probe.posted[1:], []string{"crewlet-note-inbox2 ## A note from bob\n\nAlso docs."}) {
+		t.Errorf("steers = %q, posted %q; want the note during the run's turn steered and the one at rest posted, "+
+			"each once under its inbox id", probe.steers, probe.posted)
 	}
 	create := probe.calls[0]
 	if !strings.HasPrefix(create, "create ") || !strings.Contains(create, `"permission_mode":"auto"`) ||
@@ -490,7 +529,7 @@ func TestTheKimiDriverReportsOnceAndSteersEachNoteUnderItsInboxID(t *testing.T) 
 // AND AN UNCAPPED RUN'S THE GOAL TOOLS, FOR THE WHOLE SESSION: AgentSwarm on
 // every run, FetchURL and WebSearch on a denied one, the four goal tools on one
 // with no turn cap, posted as the disabled_tools of the brief and of every
-// steered note, which every agent of the session is held to, a subagent
+// note, steered or posted, which every agent of the session is held to, a subagent
 // included (measured on 2.7.2); a capped run that keeps the web posts the
 // workflow alone, so a carried session gets the others back.
 //
@@ -522,8 +561,8 @@ func TestAKimiRunsBriefDisablesWorkflowsTheWebOfADeniedRunAndTheGoalsOfAnUncappe
 		case !slices.Equal(*probe.disabled, want):
 			t.Errorf("%+v: the brief's disabled_tools = %q, want %q", c, *probe.disabled, want)
 		}
-		if note := strings.Join(want, ","); !slices.Equal(probe.steerDisabled, []string{note}) {
-			t.Errorf("%+v: the steered notes' disabled_tools = %q, want one note with %q", c, probe.steerDisabled, note)
+		if note := strings.Join(want, ","); !slices.Equal(probe.handDisabled, []string{note}) {
+			t.Errorf("%+v: the notes' disabled_tools = %q, want one note with %q", c, probe.handDisabled, note)
 		}
 		probe.mu.Unlock()
 	}

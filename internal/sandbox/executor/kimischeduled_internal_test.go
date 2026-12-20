@@ -12,8 +12,9 @@ import (
 )
 
 // kimiCronWire is the main agent's record of a run whose model scheduled a job
-// with CronCreate (cron.wire.jsonl, the lines of its type a probe kept of a
-// 2.7.2 run: the add, and a fire's cursor), then two lines in the bundle's own
+// with CronCreate (cron.wire.jsonl, the main agent's lines a probe kept of a
+// 2.7.2 run: the brief's turn and the add, then a fire's cursor and the turn
+// the fire opened, its origin `cron_job`), then two lines in the bundle's own
 // schema (cronOps.ts): a one-off job added and its delete, as Kimi writes once
 // one has fired or the model deletes it.
 func kimiCronWire(t *testing.T) string {
