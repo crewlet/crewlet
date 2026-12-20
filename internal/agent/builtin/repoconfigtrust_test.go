@@ -265,6 +265,27 @@ func TestARemoteRepositoryIsTrustedUnderTheKeyTheBoxNamesItBy(t *testing.T) {
 	}
 }
 
+// A TRUST'S KEY IS NEVER TAKEN FOR A REPOSITORY: an answer shows a trust's
+// repo_key (git:<host>/<path>, gitlet:<id>), and a seat passing it back as
+// `repo` is refused, since scp syntax would read it as a remote on the host
+// "git" or "gitlet" and file a trust no launch looks up.
+//
+// Mutation: drop the key-prefix refusal and the keys reach the desk, red.
+func TestATrustsKeyIsNeverTakenForARepository(t *testing.T) {
+	t.Parallel()
+	for _, repo := range []string{repoconfig.RemotePrefix + "github.com/acme/web",
+		coord.RepoConfigGitletPrefix + "0b5c7c5e-8f2a-4c1e-9d3b-2a6f4e8d1c7a"} {
+		desk := &trustDesk{}
+		got := trustCall(t, desk, trustArgsFor(t, repo))
+		if !got.Failed || !strings.Contains(got.Output, "Gitlet name") {
+			t.Errorf("%s was not refused as a trust's key:\n%s", repo, got.Output)
+		}
+		if len(desk.trusts) != 0 {
+			t.Errorf("%s reached the store as %+v", repo, desk.trusts)
+		}
+	}
+}
+
 // A SEAT WITHDRAWS ONE TRUST, AT THE DIGEST IT NAMES: its other digests of the
 // same repository stay, and a withdrawal of a digest it never trusted says
 // nothing was withdrawn. A withdrawal needs no roots.

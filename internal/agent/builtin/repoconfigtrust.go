@@ -472,6 +472,11 @@ func trustRepoArg(repo string) (RepoConfigRepo, *tools.Result) {
 		return refuse("it needs `repo`: a repository's name on Gitlet, or its remote URL.")
 	case gitref.ValidRepoName(repo):
 		return RepoConfigRepo{Name: repo}, nil
+	case strings.HasPrefix(repo, repoconfig.RemotePrefix), strings.HasPrefix(repo, coord.RepoConfigGitletPrefix):
+		// A key an answer showed reads as scp syntax (host "git" or "gitlet"),
+		// which would file the trust under a key no launch looks up.
+		return refuse("`repo` is a trust's key, not a repository: pass the repository's Gitlet name " +
+			"or its remote URL, as the repo-config command printed it.")
 	}
 	key, err := repoconfig.RemoteKey(repo)
 	if err != nil {
