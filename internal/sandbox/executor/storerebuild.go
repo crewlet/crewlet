@@ -338,7 +338,7 @@ func (a *storeAside) rebuildOne(ctx context.Context, e *asideStore, plan *tarPla
 	release := func() {}
 	if a.place.rebuild != nil {
 		var err error
-		if release, err = a.place.rebuild(ctx, executorkeep.StoreRebuildBytes(e.storeN+e.logN)); err != nil {
+		if release, err = a.place.rebuild(ctx, e.storeN+e.logN); err != nil {
 			return fmt.Errorf("executor: the session store %s was not rebuilt: %w", memberNamed(e.name), err)
 		}
 	}
@@ -449,8 +449,7 @@ func rebuildStore(ctx context.Context, e *asideStore, dst io.Writer, s scrubber,
 			_ = os.Remove(p)
 		}
 	}()
-	room := executorkeep.StoreCopyBytes(e.storeN + e.logN)
-	if err := rebuildInChild(ctx, e, storeRebuildLimitsOf(room), s); err != nil {
+	if err := rebuildInChild(ctx, e, storeRebuildLimitsOf(e.storeN+e.logN), s); err != nil {
 		return err
 	}
 	if err := checkRebuilt(e.name, e.copyPath(), s); err != nil {

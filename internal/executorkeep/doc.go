@@ -143,4 +143,28 @@
 // THE HARNESS READS THEM UNFENCED, as its search hands them, where
 // read_session fences every word: an exception to ADR-0040 that ADR-0073's
 // amendment decides, naming what stands in for the fence.
+//
+// # A session store's rebuild: its address space
+//
+// A harness's SQLite store is rebuilt in a process of its own
+// (internal/sandbox/executor's storerebuildchild.go), held to an address
+// space past what it holds once the driver is loaded:
+// [StoreRebuildAddressBytes], 256 MiB and eleven times its store's bytes.
+// Measured by bisection on a release build (GOMAXPROCS 2), one row as large
+// as its store at 512-byte pages, the driver's costliest:
+//
+//	row        refused at   rebuilt at   the cap
+//	16 MiB     256 MiB      384 MiB      432 MiB
+//	64 MiB     512 MiB      768 MiB      960 MiB
+//	239 MiB    2,432 MiB    2,560 MiB    2,885 MiB
+//	tiny       8 MiB        16 MiB       256 MiB
+//
+// Past the smallest, each MiB of row takes about ten more of address space
+// (the driver's insert, the row as read, scrubbed and written); eleven keeps
+// a margin over each, and the base the driver's and the runtime's own
+// mappings need, which a 16 MiB row's shows. A row is never larger than its
+// store. The node's rebuilds share one store at the bound's
+// ([StoreRoomAddressBytes], 3 GiB), the line internal/nodebudget keeps: the
+// address space, not what is resident, since Linux bounds a process's
+// resident memory by nothing it can set, and resident is within it.
 package executorkeep

@@ -10,9 +10,6 @@ import (
 	"github.com/crewlet/crewlet/internal/executorkeep"
 )
 
-// rebuildOf is what a store of n bytes reserves to rebuild.
-func rebuildOf(n int64) int64 { return executorkeep.StoreRebuildBytes(n) }
-
 // awaitReserve starts a reservation of n in its own goroutine, its outcome
 // sent on the channel it returns.
 func awaitReserve(ctx context.Context, r *rebuildRoom, n int64) <-chan error {
@@ -47,19 +44,19 @@ func TestTheRebuildRoomIsSharedByTheByte(t *testing.T) {
 	t.Parallel()
 	inBubble(t, func(t *testing.T) {
 		r := newRebuildRoom()
-		whole, err := r.reserve(t.Context(), rebuildOf(executorkeep.StoreMaxBytes))
+		whole, err := r.reserve(t.Context(), executorkeep.StoreMaxBytes)
 		if err != nil {
 			t.Fatalf("a store at the kept bound in the empty room: %v", err)
 		}
 		whole()
 		began := time.Now()
-		large, err := r.reserve(t.Context(), rebuildOf(200<<20))
+		large, err := r.reserve(t.Context(), 128<<20)
 		if err != nil {
 			t.Fatal(err)
 		}
 		var small []func()
 		for range 4 {
-			release, err := r.reserve(t.Context(), rebuildOf(460<<10))
+			release, err := r.reserve(t.Context(), 460<<10)
 			if err != nil {
 				t.Fatalf("a small store beside a large one: %v", err)
 			}
@@ -68,11 +65,11 @@ func TestTheRebuildRoomIsSharedByTheByte(t *testing.T) {
 		if waited := time.Since(began); waited != 0 {
 			t.Errorf("the small stores waited %s beside the large one, want none", waited)
 		}
-		second := awaitReserve(t.Context(), r, rebuildOf(200<<20))
+		second := awaitReserve(t.Context(), r, 128<<20)
 		if !still(second) {
 			t.Fatal("a second large store was served with the room full, want it waiting")
 		}
-		release, err := r.reserve(t.Context(), rebuildOf(460<<10))
+		release, err := r.reserve(t.Context(), 460<<10)
 		if err != nil || time.Since(began) != 0 {
 			t.Fatalf("a small store asked while a large one waited came to %v after %s, want served at once",
 				err, time.Since(began))
@@ -88,8 +85,39 @@ func TestTheRebuildRoomIsSharedByTheByte(t *testing.T) {
 		for _, release := range small {
 			release()
 		}
-		if free := r.freeBytes(); free != rebuildRoomBytes {
-			t.Errorf("the room holds %d bytes free once all are given back, want its %d", free, rebuildRoomBytes)
+		if disk, space := r.freeBytes(); disk != rebuildRoomBytes || space != rebuildRoomAddressBytes {
+			t.Errorf("the room holds %d bytes of disk and %d of address space free once all are given back, "+
+				"want its %d and %d", disk, space, rebuildRoomBytes, rebuildRoomAddressBytes)
+		}
+	})
+}
+
+// THE REBUILDS OF A PROCESS HOLD ONE AT THE BOUND'S ADDRESS SPACE AT MOST, the
+// line internal/nodebudget keeps for them, however small their stores: stores
+// of a few hundred KiB, whose disk the room has for a hundred, rebuild side
+// by side as far as their address space fits, and the next waits.
+//
+// Mutation: reserve no address space, and the next is served past the line.
+func TestTheRebuildRoomHoldsOneRebuildsAddressSpaceAtMost(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		r := newRebuildRoom()
+		small := int64(460 << 10)
+		fit := rebuildRoomAddressBytes / executorkeep.StoreRebuildAddressBytes(small)
+		if fit*executorkeep.StoreRebuildBytes(small) >= rebuildRoomBytes/2 {
+			t.Fatalf("%d small stores take half the room's disk, so its disk, not its address space, is tested",
+				fit)
+		}
+		for range fit {
+			release, err := r.reserve(t.Context(), small)
+			if err != nil {
+				t.Fatalf("a small store beside others within the address space: %v", err)
+			}
+			defer release()
+		}
+		next := awaitReserve(t.Context(), r, small)
+		if !still(next) {
+			t.Errorf("a store past the room's address space was served beside %d others, want it waiting", fit)
 		}
 	})
 }
@@ -103,7 +131,7 @@ func TestAStorePastTheRebuildRoomIsRefusedAtOnce(t *testing.T) {
 	inBubble(t, func(t *testing.T) {
 		r := newRebuildRoom()
 		began := time.Now()
-		release, err := r.reserve(t.Context(), rebuildRoomBytes+1)
+		release, err := r.reserve(t.Context(), executorkeep.StoreMaxBytes+1)
 		if err == nil {
 			release()
 		}
@@ -128,12 +156,13 @@ func TestACancelledRebuildWaitHoldsNothing(t *testing.T) {
 	t.Parallel()
 	inBubble(t, func(t *testing.T) {
 		r := newRebuildRoom()
-		held, err := r.reserve(t.Context(), rebuildRoomBytes-(1<<20))
+		held, err := r.reserve(t.Context(), 200<<20)
 		if err != nil {
 			t.Fatal(err)
 		}
+		heldDisk, heldSpace := r.freeBytes()
 		ctx, cancel := context.WithCancel(t.Context())
-		waiting := awaitReserve(ctx, r, rebuildOf(1<<20))
+		waiting := awaitReserve(ctx, r, 64<<20)
 		if !still(waiting) {
 			t.Fatal("a store was served with the room full, want it waiting")
 		}
@@ -144,14 +173,15 @@ func TestACancelledRebuildWaitHoldsNothing(t *testing.T) {
 		if err := <-waiting; !errors.Is(err, context.Canceled) {
 			t.Errorf("a store whose take ended came to %v, want its take's end named", err)
 		}
-		if free := r.freeBytes(); free != 1<<20 {
-			t.Errorf("the room holds %d bytes free after the cancelled wait, want the %d it held before",
-				free, 1<<20)
+		if disk, space := r.freeBytes(); disk != heldDisk || space != heldSpace {
+			t.Errorf("the room holds %d and %d free after the cancelled wait, want the %d and %d it held before",
+				disk, space, heldDisk, heldSpace)
 		}
 		held()
 		held()
-		if free := r.freeBytes(); free != rebuildRoomBytes {
-			t.Errorf("the room holds %d bytes free once given back twice, want its %d", free, rebuildRoomBytes)
+		if disk, space := r.freeBytes(); disk != rebuildRoomBytes || space != rebuildRoomAddressBytes {
+			t.Errorf("the room holds %d and %d free once given back twice, want its %d and %d", disk, space,
+				rebuildRoomBytes, rebuildRoomAddressBytes)
 		}
 	})
 }
@@ -164,13 +194,13 @@ func TestARebuildWaitPastTheMinuteIsRefusedByName(t *testing.T) {
 	t.Parallel()
 	inBubble(t, func(t *testing.T) {
 		r := newRebuildRoom()
-		held, err := r.reserve(t.Context(), rebuildRoomBytes)
+		held, err := r.reserve(t.Context(), executorkeep.StoreMaxBytes)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer held()
 		began := time.Now()
-		release, err := r.reserve(t.Context(), rebuildOf(1<<20))
+		release, err := r.reserve(t.Context(), 1<<20)
 		if err == nil {
 			release()
 		}
@@ -208,13 +238,13 @@ func TestTwoTakesRebuildingAtOnceNeitherBlocksTheOther(t *testing.T) {
 			}
 		}()
 		first, second := holds[0].scrubbing(t.TempDir()), holds[1].scrubbing(t.TempDir())
-		rebuilding, err := first.Rebuild(t.Context(), rebuildRoomBytes)
+		rebuilding, err := first.Rebuild(t.Context(), executorkeep.StoreMaxBytes)
 		if err != nil {
 			t.Fatal(err)
 		}
 		waiting := make(chan error, 1)
 		go func() {
-			release, err := second.Rebuild(t.Context(), rebuildOf(1<<20))
+			release, err := second.Rebuild(t.Context(), 1<<20)
 			if err == nil {
 				release()
 			}
@@ -240,9 +270,9 @@ func TestTwoTakesRebuildingAtOnceNeitherBlocksTheOther(t *testing.T) {
 		if err := <-waiting; err != nil {
 			t.Errorf("the second take's rebuild: %v", err)
 		}
-		if free := room.rebuild.freeBytes(); free != rebuildRoomBytes {
-			t.Errorf("the rebuild room holds %d bytes free once both are done, want its %d", free,
-				rebuildRoomBytes)
+		if disk, space := room.rebuild.freeBytes(); disk != rebuildRoomBytes || space != rebuildRoomAddressBytes {
+			t.Errorf("the rebuild room holds %d and %d free once both are done, want its %d and %d", disk, space,
+				rebuildRoomBytes, rebuildRoomAddressBytes)
 		}
 	})
 }

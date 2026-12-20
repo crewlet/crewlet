@@ -243,8 +243,8 @@ func TestARebuiltStoreHoldsNoValueTheScrubTakesOut(t *testing.T) {
 	if strings.Join(order, " ") != "notes.txt conversations/c1.db" {
 		t.Errorf("the kept archive holds %v, want the note, then the store", order)
 	}
-	if want := executorkeep.StoreRebuildBytes(int64(len(src))); !slices.Equal(room.asked, []int64{want}) {
-		t.Errorf("the rebuild reserved %v bytes, want %d: twice the store and its copy's log", room.asked, want)
+	if want := int64(len(src)); !slices.Equal(room.asked, []int64{want}) {
+		t.Errorf("the rebuild reserved room for %v bytes, want the store's %d", room.asked, want)
 	}
 	if room.spoolPeak == 0 || room.spoolPeak >= int64(len(src)) {
 		t.Errorf("the spool's room held %d bytes at most, want the store set aside gzipped, under its %d",
@@ -333,10 +333,9 @@ func TestAStoresWriteAheadLogIsReplayedIntoItsRebuild(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: the scrub: %v", name, err)
 		}
-		if want := executorkeep.StoreRebuildBytes(int64(len(db) + len(log))); !slices.Equal(room.asked,
-			[]int64{want}) {
-			t.Errorf("%s: the rebuild reserved %v bytes, want %d for the store and its log", name, room.asked,
-				want)
+		if want := int64(len(db) + len(log)); !slices.Equal(room.asked, []int64{want}) {
+			t.Errorf("%s: the rebuild reserved room for %v bytes, want the %d of the store and its log", name,
+				room.asked, want)
 		}
 		if strings.Join(order, " ") != "s/session.sqlite" {
 			t.Errorf("%s: the kept archive holds %v, want the store alone", name, order)
@@ -587,7 +586,7 @@ func TestAStoreTheRebuildCannotKeepIsRefusedByName(t *testing.T) {
 		"a rollback journal": {members: []tarMember{storeFile("x.db", agy), storeFile("x.db-journal", "pages")},
 			says: "rollback journal"},
 		"a store twice": {members: []tarMember{storeFile("x.db", agy), storeFile("x.db", agy)}, says: "twice"},
-		"no rebuild room": {members: []tarMember{storeFile("x.db", agy)}, rebuild: 600 << 10,
+		"no rebuild room": {members: []tarMember{storeFile("x.db", agy)}, rebuild: 1,
 			says: "rebuild: the test's room is full"},
 		"no spool room to set it aside": {members: []tarMember{storeFile("x.db", agy)}, spool: 1,
 			says: "spool: the test's room is full"},
@@ -938,10 +937,20 @@ func TestARebuiltCopyIsHeldToItsRebuildsRoom(t *testing.T) {
 			t.Fatal(err)
 		}
 		log, _ := os.ReadFile(built + storeLogSuffix)
-		for _, c := range []struct {
+		cases := []struct {
 			counted int64
 			refused bool
-		}{{counted: int64(len(body) + len(log))}, {counted: 0, refused: true}} {
+		}{{counted: int64(len(body) + len(log))}}
+		// Counted at nothing, its address space is a store of nothing's too
+		// (executorkeep.StoreRebuildAddressBytes), which a 40 MiB row is
+		// past: only rows of 1 MiB reach the room before it.
+		if rows > 1 {
+			cases = append(cases, struct {
+				counted int64
+				refused bool
+			}{counted: 0, refused: true})
+		}
+		for _, c := range cases {
 			e := &asideStore{name: "big.db", dir: t.TempDir(), storeN: c.counted}
 			if err := os.WriteFile(e.storePath(), body, 0o600); err != nil {
 				t.Fatal(err)

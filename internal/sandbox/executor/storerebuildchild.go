@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/nativelib"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -50,17 +51,16 @@ const (
 // node's core count would otherwise spend it before any row.
 const storeRebuildProcs = 2
 
-// The child's limits: its address space past what it holds once the driver
-// is loaded, its CPU time and its life. A store at the bound rebuilt in 32 s
-// of CPU at most and 1.83 GiB resident (one row of 239 MiB, written at
-// 4096-byte pages; 243 MiB of 4 KiB rows took 29 s and 616 MiB), measured.
-// The CPU limit is near six times that, for a slower node's cores, and the
-// life twice the CPU, for a node whose quota throttles it, within the take's
-// own scrub (internal/sandbox's SessionScrubWait).
+// The child's CPU time and life; its address space is its store's
+// (executorkeep.StoreRebuildAddressBytes). A store at the bound rebuilt in
+// 32 s of CPU at most (one row of 239 MiB at 512-byte pages; 243 MiB of 4 KiB
+// rows took 29 s), measured. The CPU limit is near six times that, for a
+// slower node's cores, and the life twice the CPU, for a node whose quota
+// throttles it, within the take's own scrub (internal/sandbox's
+// SessionScrubWait).
 const (
-	storeRebuildAddressBytes = 4 << 30
-	storeRebuildCPU          = 3 * time.Minute
-	storeRebuildTimeout      = 6 * time.Minute
+	storeRebuildCPU     = 3 * time.Minute
+	storeRebuildTimeout = 6 * time.Minute
 )
 
 // storeRebuildWaitDelay bounds the wait for the child's output once it has
@@ -83,9 +83,20 @@ type storeRebuildLimits struct {
 	cpu, life    time.Duration
 }
 
-// storeRebuildLimitsOf is the limits of a rebuild in room.
-func storeRebuildLimitsOf(room int64) storeRebuildLimits {
-	return storeRebuildLimits{room: room, addressBytes: storeRebuildAddressBytes, cpu: storeRebuildCPU,
+// storeRebuildRaceFactor is how many times its cap a race build's rebuild is
+// given ([raceBuild] has the measurement).
+const storeRebuildRaceFactor = 2
+
+// storeRebuildLimitsOf is the limits of the rebuild of a store and its log of
+// n bytes: the room its copy may take (executorkeep.StoreCopyBytes) and the
+// address space the node's rebuild room reserved for it
+// (executorkeep.StoreRebuildAddressBytes).
+func storeRebuildLimitsOf(n int64) storeRebuildLimits {
+	address := uint64(executorkeep.StoreRebuildAddressBytes(n))
+	if raceBuild {
+		address *= storeRebuildRaceFactor
+	}
+	return storeRebuildLimits{room: executorkeep.StoreCopyBytes(n), addressBytes: address, cpu: storeRebuildCPU,
 		life: storeRebuildTimeout}
 }
 

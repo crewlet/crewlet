@@ -231,6 +231,21 @@ func StoreRebuildBytes(n int64) int64 { return n + 2*StoreCopyBytes(n) }
 // 800 MiB.
 var StoreRoomBytes = StoreRebuildBytes(StoreMaxBytes)
 
+// StoreRebuildAddressBytes is the address space the rebuild of a store and
+// its log of n bytes may take past what its process holds once the driver is
+// loaded (internal/sandbox/executor's storerebuildchild.go): 256 MiB and
+// eleven times n, from a bisection of one row as large as its store at
+// 512-byte pages, the costliest (a 16 MiB row's past 256 MiB, a 64 MiB row's
+// past 512, a 239 MiB row's past 2,432 MiB and within 2,560). The package
+// doc's "A session store's rebuild" has the table.
+func StoreRebuildAddressBytes(n int64) int64 { return 256<<20 + 11*n }
+
+// StoreRoomAddressBytes is the address space every rebuild on a node shares,
+// what a store at [StoreMaxBytes] takes (internal/sandbox's rebuildRoom), so
+// the rebuilds of a node never hold more than one at the bound: 3 GiB, the
+// line internal/nodebudget keeps for them.
+var StoreRoomAddressBytes = StoreRebuildAddressBytes(StoreMaxBytes)
+
 // ErrSessionTooLarge reports a session past a bound it is kept within: an
 // archive past its take's ([SessionKeptMaxBytes] at most), a text past
 // [SessionMaxBytes] sealed, or an object past the store's. Nothing is
