@@ -42,6 +42,8 @@ func everyKind() []browser.Event {
 		{Kind: browser.EventConfirmField, Field: "p3"},
 		{Kind: browser.EventCopy},
 		{Kind: browser.EventRelease},
+		{Kind: browser.EventText, Text: " ", Source: browser.SourceTyped,
+			Modifiers: []browser.Modifier{browser.ModifierShift}},
 	}
 }
 
@@ -225,6 +227,48 @@ func TestABatchIsReadWholeOrRefusedNamingItsFirstFault(t *testing.T) {
 	}
 }
 
+// A SHORTCUT IS TAKEN ON EVERY KEY THE BOX'S KEYBOARD TYPES A CHARACTER WITH
+// BUT THE KEYPAD'S DIGITS AND POINT, AND ON NO OTHER: under Alt, Control or
+// Meta a key event names a letter's, a digit's, punctuation's, Space's or a
+// keypad operator's key by its place, and is refused an ISO layout's extra
+// key, which the box's keyboard (Playwright's US layout) lacks, and a keypad
+// digit or point, which it plays as the key it moves by, typing its character
+// under Shift alone; and a code under Shift alone, Space's too, which goes as
+// text.
+//
+// Mutation: drop Slash, Space or NumpadAdd from browser.KeyCodes.
+func TestAShortcutIsTakenOnEveryCharacterKeyButTheKeypadsDigitsAndPoint(t *testing.T) {
+	t.Parallel()
+	shortcut := func(code browser.KeyCode, mods ...browser.Modifier) browser.Event {
+		return browser.Event{Kind: browser.EventKey, Action: "press", Code: code, Modifiers: mods}
+	}
+	control, shift := browser.ModifierControl, browser.ModifierShift
+	for _, tc := range []struct {
+		e    browser.Event
+		want *browser.BatchRefusal
+	}{
+		{shortcut(browser.CodeKeyQ, control), nil},
+		{shortcut(browser.CodeDigit7, control, shift), nil},
+		{shortcut(browser.CodeSlash, control), nil},
+		{shortcut(browser.CodeBracketLeft, browser.ModifierAlt), nil},
+		{shortcut(browser.CodeQuote, control, shift), nil},
+		{shortcut(browser.CodeBackquote, browser.ModifierMeta), nil},
+		{shortcut(browser.CodeSpace, control), nil},
+		{shortcut(browser.CodeNumpadAdd, control, shift), nil},
+		{shortcut(browser.CodeNumpadDivide, browser.ModifierMeta), nil},
+		{shortcut("IntlBackslash", control), &browser.BatchRefusal{Index: 0, Why: browser.FaultValue}},
+		{shortcut("Numpad7", control), &browser.BatchRefusal{Index: 0, Why: browser.FaultValue}},
+		{shortcut("NumpadDecimal", control), &browser.BatchRefusal{Index: 0, Why: browser.FaultValue}},
+		{shortcut(browser.CodeSpace, shift), &browser.BatchRefusal{Index: 0, Why: browser.FaultValue}},
+		{shortcut(browser.CodeMinus), &browser.BatchRefusal{Index: 0, Why: browser.FaultValue}},
+	} {
+		got := browser.CheckBatch(batchOf(tc.e), nil)
+		if (got == nil) != (tc.want == nil) || got != nil && *got != *tc.want {
+			t.Errorf("%s under %v was answered %+v, want %+v", tc.e.Code, tc.e.Modifiers, got, tc.want)
+		}
+	}
+}
+
 // NO REFUSAL OF A BATCH QUOTES WHAT IT CARRIED: a batch refused at an event
 // holding a marker, in its text, key, code, value, field, tab, dialog, select,
 // action or kind, names the event's index and a closed word, never the marker,
@@ -257,6 +301,52 @@ func TestNoRefusalOfABatchQuotesWhatItCarried(t *testing.T) {
 		if got.Index != 1 || !got.Why.Valid() || strings.Contains(said, marker) {
 			t.Errorf("an event of %s was refused as %s, want its index and a closed word, never the marker",
 				e.Kind, said)
+		}
+	}
+}
+
+// A TEXT NAMES SHIFT ALONE, ON ONE SPACE TYPED: Shift changes no space's text
+// but what a page reads of its key, and any other character arrives as what
+// Shift made of it. So a space typed under Shift is taken; Shift on a letter,
+// on two spaces, or on a space pasted or composed is refused keys; and
+// Control, Shift with Alt, Shift twice or none named on a space is refused
+// value, each refusal naming its event.
+//
+// Mutations, each red: take Shift on any text, or on a space pasted; take any
+// modifier on a space; take no modifiers on a text.
+func TestATextNamesShiftAloneOnOneSpaceTyped(t *testing.T) {
+	t.Parallel()
+	const shiftSpace = 18
+	for _, tc := range []struct {
+		name string
+		edit func(e *browser.Event)
+		want browser.BatchFault
+	}{
+		{"a space typed under Shift", func(*browser.Event) {}, ""},
+		{"Shift on a letter typed", func(e *browser.Event) { e.Text = "A" }, browser.FaultKeys},
+		{"Shift on two spaces typed", func(e *browser.Event) { e.Text = "  " }, browser.FaultKeys},
+		{"Shift on a space pasted", func(e *browser.Event) { e.Source = browser.SourcePaste }, browser.FaultKeys},
+		{"Shift on a space an input method committed", func(e *browser.Event) { e.Source = browser.SourceIME },
+			browser.FaultKeys},
+		{"Control on a space typed", func(e *browser.Event) {
+			e.Modifiers = []browser.Modifier{browser.ModifierControl}
+		}, browser.FaultValue},
+		{"Shift and Alt on a space typed", func(e *browser.Event) {
+			e.Modifiers = []browser.Modifier{browser.ModifierShift, browser.ModifierAlt}
+		}, browser.FaultValue},
+		{"Shift twice on a space typed", func(e *browser.Event) {
+			e.Modifiers = []browser.Modifier{browser.ModifierShift, browser.ModifierShift}
+		}, browser.FaultValue},
+		{"modifiers naming none on a space typed", func(e *browser.Event) { e.Modifiers = []browser.Modifier{} },
+			browser.FaultValue},
+	} {
+		got := browser.CheckBatch(batchOf(everyKind()[0], edited(shiftSpace, tc.edit)), nil)
+		var want *browser.BatchRefusal
+		if tc.want != "" {
+			want = &browser.BatchRefusal{Index: 1, Why: tc.want}
+		}
+		if (got == nil) != (want == nil) || got != nil && *got != *want {
+			t.Errorf("%s was answered %+v, want %+v", tc.name, got, want)
 		}
 	}
 }

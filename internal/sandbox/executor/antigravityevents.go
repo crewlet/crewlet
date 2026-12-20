@@ -140,10 +140,11 @@ type agyEvents struct {
 	calls peakMap[int, museCall]
 	seq   int
 
-	requests   int
-	spent      agyUsage
-	spentLines bool
-	skips      usageSkips
+	// requests counts checkpoints too ([agyEvents.mainRequests]).
+	requests, checkpoints int
+	spent                 agyUsage
+	spentLines            bool
+	skips                 usageSkips
 	// lost is whether a reply was cut off and asked for again ([requestLoser]).
 	lost bool
 
@@ -173,6 +174,8 @@ func (d *agyEvents) Skipped(line LongLine) {
 		d.requests++
 		if response {
 			d.answer = ""
+		} else {
+			d.checkpoints++
 		}
 		in, ok1 := windowInt(line.Tail, "input_tokens", true)
 		out, ok2 := windowInt(line.Tail, "output_tokens", true)
@@ -269,11 +272,13 @@ func (d *agyEvents) step(s *agyStep) {
 		// A REPLY CUT OFF: agy states the prompt it sent and no output, then asks
 		// again in a step of its own (measured on 1.5.30), so the prompt is
 		// charged and the run marked short by the reply ([requestLoser]), its
-		// request counted once, with the answer. A 500's step states no usage.
+		// request counted once, with the answer. A 500 writes no step at all:
+		// a capped run's firings count its request ([collectedFirings]).
 		d.spend(s.Usage)
 		d.lost = true
 	case s.Type == agyCheckpoint && s.State == agyDone:
 		d.requests++
+		d.checkpoints++
 		d.spend(s.Usage)
 	case s.Type == agyUserInput:
 		d.answer = ""
@@ -428,6 +433,11 @@ func (d *agyEvents) Ended() bool { return d.results > 0 }
 // one is the fewest it made. A subagent's are in its own conversation, not
 // this stream, and every subagent tool is refused ([agyDenied]).
 func (d *agyEvents) Requests() int { return d.requests }
+
+// mainRequests implements [mainRequester]: the main loop's own, its responses,
+// apart from its checkpoints' summary requests, which fire no PreInvocation
+// ([agyFiredCount]).
+func (d *agyEvents) mainRequests() int { return d.requests - d.checkpoints }
 
 // InFlight implements [Decoder]: none, as the cap's hook stops the run before
 // a main-loop request past it is sent (internal/notehelper's agy-hook), and a

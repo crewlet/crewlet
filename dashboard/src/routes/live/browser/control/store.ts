@@ -79,11 +79,11 @@
  *
  * # A 429 waits a second at least
  *
- * The take, the renewal, the hand-back and the release read the wait a
- * refusal names one way ([namedWaitMs]): a `429`'s is never under a second
- * ([THROTTLED_MIN_MS]), as the dashboard waits every `429`, so one a proxy
- * wrote naming zero is not asked again at once, nor one naming no wait on the
- * backoff, whose first steps are shorter.
+ * The take, the renewal, the hand-back, the release and the outbox's batches
+ * (`outbox.ts`) read the wait a refusal names one way ([namedWaitMs]): a
+ * `429`'s is never under a second ([THROTTLED_MIN_MS]), as the dashboard
+ * waits every `429`, so one a proxy wrote naming zero is not asked again at
+ * once, nor one naming no wait on a backoff, whose first steps are shorter.
  *
  * # Letting go is asked until it is answered
  *
@@ -117,6 +117,15 @@
  * the last refusal and returns to the hold. A last try whose answer was lost
  * may have landed, so its note's fate stays open: an end found later says it
  * is unknown.
+ *
+ * # What the person's input tells the store
+ *
+ * The outbox (`outbox.ts`) reads the hold and the newest view's boot, and
+ * says what became of the person's input: each batch the box queued starts
+ * the idle clock again ([ControlStore.queued]); a refusal only an end of the
+ * hold makes ends it as a renewal's would ([ControlStore.inputRefused]); and
+ * one only a renewal can judge renews at once, input waiting until a renewal
+ * sent since is answered ([ControlStore.recheck]).
  *
  * # The last panel, and the page
  *
@@ -182,13 +191,15 @@ export type ControlState =
       refusal: RestError | null;
     }
   /** A view says held at the take's epoch: since when the browser has gone
-   *  unused, in epoch ms, once that is past the warning, and the last
-   *  hand-back's refusal, if any. */
+   *  unused, in epoch ms, once that is past the warning, whether input waits
+   *  on a renewal to say the hold lives ([ControlStore.recheck]), and the
+   *  last hand-back's refusal, if any. */
   | {
       phase: "held";
       take: string;
       taken: BrowserControlTaken;
       unusedSince: number | null;
+      checking: boolean;
       refusal: RestError | null;
     }
   /** Held, the view no longer saying so: renewals go on, and Let go is offered. */
@@ -197,6 +208,7 @@ export type ControlState =
       take: string;
       taken: BrowserControlTaken;
       unusedSince: number | null;
+      checking: boolean;
       refusal: RestError | null;
     }
   /** Hand back asked, renewals going on until it is answered. */
@@ -257,12 +269,12 @@ function backoffMs(failed: number): number {
 const THROTTLED_MIN_MS = 1_000;
 
 /**
- * The wait err names before its request is asked again, read here for every
- * path: the engine's `Retry-After` on its `503`, and a `429`'s, the engine's
- * or a proxy's, at least [THROTTLED_MIN_MS], one naming no wait included,
- * since the backoff's first steps are shorter; else null.
+ * The wait err names before its request is asked again, read for every path
+ * here and by the outbox: the engine's `Retry-After` on its `503`, and a
+ * `429`'s, the engine's or a proxy's, at least [THROTTLED_MIN_MS], one naming
+ * no wait included, since a backoff's first steps are shorter; else null.
  */
-function namedWaitMs(err: RestError): number | null {
+export function namedWaitMs(err: RestError): number | null {
   if (err.retryHint !== null) return retryAfterMs(err.retryHint);
   if (err.status !== 429) return null;
   return Math.max(throttledWaitMs(err.retryAfterSeconds) ?? 0, THROTTLED_MIN_MS);
@@ -384,6 +396,13 @@ interface Lease {
   usedAt: number;
   idle: boolean;
   overdue: boolean;
+  /** Renewals sent, counted to tell one sent since input was refused ([checkAfter]). */
+  renewals: number;
+  /**
+   * How many renewals had been sent when input was refused in a way only a
+   * renewal sent since can judge; null with none ([ControlStore.recheck]).
+   */
+  checkAfter: number | null;
   /**
    * The last hand-back asked whose note's fate is open: the one asked while
    * `handing_back`, or one returned from whose last try's answer was lost.
@@ -440,6 +459,8 @@ export class ControlStore {
   private panels = 0;
   /** The newest view's word on control; undefined before any. */
   private control: BrowserControl | null | undefined;
+  /** The boot the newest view was numbered under; "" before any. */
+  private viewBoot = "";
   /** Holds over but still sending: a cancelled take finishing, or a release asking. */
   private readonly background = new Set<Hold>();
   private readonly releasing = new Set<Hold>();
@@ -485,17 +506,28 @@ export class ControlStore {
     };
   }
 
-  /** What the newest view of the launch says of control, from whichever panel shows it. */
-  viewed(control: BrowserControl | null): void {
+  /**
+   * What the newest view of the launch says of control, and the boot it was
+   * numbered under, from whichever panel shows it. A change of boot alone is
+   * told to every listener too: the outbox reads it ([outboxOf]).
+   */
+  viewed(control: BrowserControl | null, boot: string): void {
     this.control = control;
+    const booted = boot !== this.viewBoot;
+    this.viewBoot = boot;
     if (!control?.you) this.untold = false;
+    const before = this.snapshot;
     const hold = this.live();
     if (hold) this.judge(hold);
     else if (this.mode.kind === "idle" && overtaken(this.mode.refusal, control)) {
       this.set({ kind: "idle", refusal: null });
     }
-    this.publish();
+    // Once: a boot alone is told where the state, published above, did not move.
+    this.publish(booted && this.snapshot === before);
   }
+
+  /** The boot the newest view was numbered under; "" before any, or where the box had reported none. */
+  readonly boot = (): string => this.viewBoot;
 
   /** Take pressed: its warning is shown, nothing sent. */
   ask(): void {
@@ -580,6 +612,38 @@ export class ControlStore {
     if (hold?.lease) this.anchorIdle(hold, hold.lease);
   }
 
+  /**
+   * The person's input refused in a way only the hold's renewal can judge:
+   * the engine's `403`, which one kind of refusal answers ending nothing and
+   * another having ended the hold `revoked`, or a box finding no hold held.
+   * A renewal goes at once, and the state says `checking`, input waiting,
+   * until one sent from now on is answered `200`; its refusal ends the hold
+   * as any renewal's does. One in flight, sent before, is followed at once
+   * by another.
+   */
+  recheck(): void {
+    const hold = this.live();
+    const lease = hold?.lease;
+    if (!hold || !lease || hold.over) return;
+    lease.checkAfter = lease.renewals;
+    this.publish();
+    this.renewNow(hold, lease);
+  }
+
+  /**
+   * The person's input refused as only an end of the hold refuses it: the
+   * hold over (`control_not_held`), the run's record gone (`not_running`),
+   * or the person signed out (`401`). The hold ends as a renewal so refused
+   * ends it ([ending]); a `403` is the renewal's to judge ([recheck]), and
+   * any other refusal ends nothing.
+   */
+  inputRefused(err: RestError): void {
+    const hold = this.live();
+    const lease = hold?.lease;
+    const ended = err.status === 403 ? null : ending(err);
+    if (hold && lease && !hold.over && ended) this.ended(hold, lease, ended);
+  }
+
   /** The page came into view: a live hold is renewed at once. */
   shown(): void {
     const hold = this.live();
@@ -625,11 +689,15 @@ export class ControlStore {
     this.publish();
   }
 
-  /** The state as the mode and its hold say it, published where it changed. */
-  private publish(): void {
+  /**
+   * The state as the mode and its hold say it, published where it changed;
+   * every listener told even where it did not, if told, for the view's boot.
+   */
+  private publish(told = false): void {
     const next = this.stateOf();
-    if (same(next, this.snapshot)) return;
-    this.snapshot = next;
+    const changed = !same(next, this.snapshot);
+    if (!changed && !told) return;
+    if (changed) this.snapshot = next;
     for (const listener of [...this.listeners]) listener();
   }
 
@@ -657,7 +725,14 @@ export class ControlStore {
         return { phase: "handing_back", take, taken };
       default: {
         const unusedSince = lease.idle ? lease.usedAt : null;
-        return { phase: lease.phase, take, taken, unusedSince, refusal: lease.refusal };
+        return {
+          phase: lease.phase,
+          take,
+          taken,
+          unusedSince,
+          checking: lease.checkAfter !== null,
+          refusal: lease.refusal,
+        };
       }
     }
   }
@@ -822,6 +897,8 @@ export class ControlStore {
       usedAt: 0,
       idle: false,
       overdue: false,
+      renewals: 0,
+      checkAfter: null,
       handing: null,
       handingSent: false,
       handingFailed: 0,
@@ -927,6 +1004,7 @@ export class ControlStore {
     this.clear(hold, "renew");
     lease.renewing = true;
     const sentAt = performance.now();
+    const sent = ++lease.renewals;
     try {
       // The renewal period, not the transport's 30 s, which equals the lease:
       // a renewal stuck that long would outlive it.
@@ -942,21 +1020,37 @@ export class ControlStore {
     }
     lease.renewing = false;
     // Let go meanwhile, the release still asking counts on the lease renewed.
-    if (hold.over) lease.leasedAt = Math.max(lease.leasedAt, sentAt);
-    else this.leased(hold, lease, sentAt);
+    if (hold.over) {
+      lease.leasedAt = Math.max(lease.leasedAt, sentAt);
+      return;
+    }
+    this.leased(hold, lease, sentAt);
+    if (lease.checkAfter === null) return;
+    // Only a renewal sent since input was refused says the hold outlived it ([recheck]).
+    if (sent > lease.checkAfter) {
+      lease.checkAfter = null;
+      this.publish();
+    } else {
+      this.renewNow(hold, lease);
+    }
+  }
+
+  /** The hold found over by a refusal: ended as it says, or, handed back, left to a hand-back's try in flight. */
+  private ended(hold: Hold, lease: Lease, ended: { end: ControlEnd; note: NoteFate }): void {
+    if (ended.end === "handed_back" && lease.handingSent) {
+      // The try in flight says the note's fate; nothing is left to renew.
+      lease.handedBack = true;
+      this.clear(hold, "lease");
+    } else {
+      // Any other end, or handed back with no try in flight: [ending] says the note's fate.
+      this.endHold(hold, ended.end, ended.note);
+    }
   }
 
   private renewRefused(hold: Hold, lease: Lease, err: RestError): void {
     const ended = ending(err);
     if (ended) {
-      if (ended.end === "handed_back" && lease.handingSent) {
-        // The try in flight says the note's fate; nothing is left to renew.
-        lease.handedBack = true;
-        this.clear(hold, "lease");
-      } else {
-        // Any other end, or handed back with no try in flight: [ending] says the note's fate.
-        this.endHold(hold, ended.end, ended.note);
-      }
+      this.ended(hold, lease, ended);
       return;
     }
     if (!passing(err)) {

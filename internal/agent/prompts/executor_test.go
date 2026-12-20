@@ -445,7 +445,7 @@ func TestYourMemoryIsTrueOfEveryRunTheChainCanLaunch(t *testing.T) {
 		{"none keeps it", SeatMemory{Unkept: true, Note: "unreachable"},
 			[]string{memoryNone}, []string{memoryKept, "unreachable", "stays with the seat"}},
 		{"none keeps it, a vendor keeps its own", SeatMemory{Unkept: true, Elsewhere: "VENDOR-MARK"},
-			[]string{memoryNoneOwn + " " + memorySave + "\nVENDOR-MARK"},
+			[]string{memoryNoneOwn + " " + memorySave + memorySpans + "\nVENDOR-MARK"},
 			[]string{memoryNone, memoryUse, "stays with the seat"}},
 		{"one keeps it, a vendor keeps its own",
 			SeatMemory{Keepers: []string{"Claude Code"}, Unkept: true, Note: "NOTE-MARK", Elsewhere: "VENDOR-MARK"},
@@ -467,6 +467,35 @@ func TestYourMemoryIsTrueOfEveryRunTheChainCanLaunch(t *testing.T) {
 			if strings.Contains(section, n) {
 				t.Errorf("%s: your_memory says %q:\n%s", tc.name, n, section)
 			}
+		}
+	}
+}
+
+// A SEAT IS TOLD ITS PAST SPANS EVERYONE IT WORKED FOR, whatever keeps its
+// memory: its sessions are the seat's whoever each turn worked for, and a
+// harness's own session search finds them, so "## Your memory" says once that
+// the seat judges what of one person's material it passes to another, naming
+// its memory only where a harness or its vendor keeps one.
+//
+// Mutation: drop the rule from any variant, or name a memory where none is
+// kept, and a case goes red.
+func TestASeatIsToldItsPastSpansEveryoneItWorkedFor(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		memory SeatMemory
+		rule   string
+	}{
+		"a chain that keeps memory": {SeatMemory{Keepers: []string{"Hermes Agent"}}, "Your sessions and memory " + spanPeople},
+		"a chain that keeps none":   {SeatMemory{}, "Your sessions " + spanPeople},
+		"a vendor that keeps its own": {SeatMemory{Unkept: true, Elsewhere: "VENDOR-MARK"},
+			"Your sessions and memory " + spanPeople},
+	} {
+		section, ok := slice(BuildExecutor(lead(), ExecutorInput{Memory: tc.memory}), KeyYourMemory)
+		if !ok {
+			t.Fatalf("%s: no your_memory section", name)
+		}
+		if n := strings.Count(section, spanPeople); n != 1 || !strings.Contains(section, tc.rule) {
+			t.Errorf("%s: your_memory says the rule %d times, want once as %q:\n%s", name, n, tc.rule, section)
 		}
 	}
 }

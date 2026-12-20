@@ -12,9 +12,9 @@
  * line; what a press asks, the warning before a take or the hand-back's form;
  * one row of at most two presses; and what is so meanwhile: how control ended,
  * what the state is or waits for, why a press is held, a refusal, a note kept
- * for the person, a late take, the idle warning, an interruption, a picture not
- * shown, who else watches. All the engine says stands under the row, so none
- * of it moves a button from under the pointer.
+ * for the person, the page while held, a late take, the idle warning, an
+ * interruption, a picture not shown, who else watches. All the engine says
+ * stands under the row, so none of it moves a button from under the pointer.
  *
  * The row's first place goes on and its second steps back, in every state, so
  * a button that changes as it is reached for does what was meant or less:
@@ -48,20 +48,32 @@
  * without the person letting go, who drops it by doing so. Each is labelled
  * with what became of it, and lines it wrote stay its own (`unicode-bidi`).
  *
+ * # The page, while held
+ *
+ * While the reader holds the browser, what they act on the page by stands
+ * under the row and what it says (`Holding.tsx`): the page's bar, what the
+ * page asks, what became of their input, the text field and the tabs, its
+ * picture's props handed to the panel ([ControlLayerProps.onPicture]). A box
+ * that plays no input leaves Hand back alone ([useWatchOnly]), and the idle
+ * warning says to hand it back.
+ *
  * # What is heard, and where focus goes
  *
  * One polite region says each fact once, as it comes true ([useHeard]): no
- * figure that only counts, the idle warning again only as the form opens,
- * which changes what to do before its end, and nothing that was true when the
- * region is first drawn, which arrives with the panel rather than as news. A
- * press moves focus to what its state asks next: the warning, which a repeated
- * Enter cannot confirm, the form's first answer, or the controls themselves
- * once control has ended. A state that changes by itself moves focus only
- * where the control that held it went with it (`lib/focusLanding.ts`).
+ * figure that only counts, the idle warning again only as what to do before
+ * its end changes, and nothing that was true when the region is first drawn,
+ * which arrives with the panel rather than as news. The same words of a later
+ * fact, a second refusal alike, are said again, and the held page's facts of a
+ * change with the layer's, so each change is said whole. A press moves focus
+ * to what its state asks next: the warning, which a repeated Enter cannot
+ * confirm, the form's first answer, or the controls themselves once control
+ * has ended. A state that changes by itself moves focus only where the control
+ * that held it went with it (`lib/focusLanding.ts`).
  */
 
 import {
   Fragment,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -86,9 +98,18 @@ import type { BrowserControl, BrowserControlTaken } from "~/protocol/types.ts";
 import "~/styles/browser-control.css";
 import type { BrowserWatch } from "../watch.ts";
 import { HandBackForm, handBackHeld, type HandBackDraft } from "./HandBackForm.tsx";
+import { Holding, type Fact, type PictureProps } from "./Holding.tsx";
+import { outboxOf } from "./outbox.ts";
 import { WhoHasIt, usePeople, type People, type Somebody } from "./people.tsx";
 import { Said } from "./Said.tsx";
-import { controlOf, noteOf, ours, type ControlState, type Told } from "./store.ts";
+import {
+  controlOf,
+  noteOf,
+  ours,
+  type ControlState,
+  type ControlStore,
+  type Told,
+} from "./store.ts";
 import {
   ARMING_TITLE,
   ARMING_WORDS,
@@ -138,6 +159,11 @@ export interface ControlLayerProps {
    * or null where it draws none: a reload is none, since it lets go.
    */
   again: string | null;
+  /**
+   * Takes the picture's props while the reader's pointer acts on the page, to
+   * spread on its `<img>`, and null once it does not.
+   */
+  onPicture?: ((picture: PictureProps | null) => void) | undefined;
 }
 
 /** The controls of one launch's browser: a later launch's start afresh. */
@@ -212,37 +238,63 @@ function takeHeld(
   return live ? null : "unseen";
 }
 
+const unwatched = () => () => {};
+
 /**
- * A sentence true now, for the live region, and what makes it news: its words,
- * or its `key` where they change as time passes and say nothing new by it.
+ * Whether the box plays no input for the hold held (`outbox.ts`,
+ * `unavailable`): only Hand back is left then, since nothing can be done in
+ * the page, and the agent is told what the person came to do.
  */
-interface Fact {
-  words: string;
-  key?: string;
+function useWatchOnly(store: ControlStore, holding: boolean): boolean {
+  const outbox = holding ? outboxOf(store) : null;
+  return useSyncExternalStore(
+    outbox?.subscribe ?? unwatched,
+    () => outbox?.state().unavailable === true,
+  );
 }
 
 const keyOf = (fact: Fact) => fact.key ?? fact.words;
+
+/** What the live region says, and how many times it has said something new. */
+interface Heard {
+  said: string;
+  told: number;
+}
+
+/** The held page's facts, as its take's page reported them beside the layer's step. */
+interface PageHeard {
+  take: string;
+  step: string;
+  facts: readonly Fact[];
+}
 
 /**
  * What a live region says of facts: those that came true since the last
  * change, each once, in the words they have then, and none after it is over,
  * so a fact that comes true again is said again. Nothing while the region is
  * not drawn, and nothing true as it is first drawn (the module doc's "What is
- * heard").
+ * heard"). Nothing changes while the held page's facts of a change are still
+ * to come (`ready`): a layout pass, never painted, after which they are said
+ * with the layer's. `told` counts what was said, so the region draws the same
+ * words of a later fact anew.
  */
-function useHeard(facts: readonly Fact[], drawn: boolean): string {
+function useHeard(facts: readonly Fact[], drawn: boolean, ready: boolean): Heard {
   const keys = facts.map(keyOf);
-  const [last, setLast] = useState({ keys, said: "", drawn });
+  const [last, setLast] = useState({ keys, said: "", told: 0, drawn: drawn && ready });
+  if (!ready) return last;
   const same = keys.length === last.keys.length && keys.every((key, i) => key === last.keys[i]);
   if (!drawn || !last.drawn) {
-    if (!same || last.drawn !== drawn || last.said !== "") setLast({ keys, said: "", drawn });
-    return "";
+    if (!same || last.drawn !== drawn || last.said !== "") {
+      setLast({ keys, said: "", told: last.told, drawn });
+    }
+    return { said: "", told: last.told };
   }
-  if (same) return last.said;
+  if (same) return last;
   const fresh = facts.filter((fact) => !last.keys.includes(keyOf(fact)));
   const said = fresh.map((fact) => fact.words).join(" ");
-  setLast({ keys, said, drawn });
-  return said;
+  const told = fresh.length > 0 ? last.told + 1 : last.told;
+  setLast({ keys, said, told, drawn });
+  return { said, told };
 }
 
 /** A note kept on the page: its words, and what became of it ([NOTE_KEPT]). */
@@ -282,7 +334,7 @@ interface Press {
 
 const NO_DRAFT: HandBackDraft = { result: null, note: "" };
 
-function Layer({ turnId, launchId, agent, watch, live, again }: ControlLayerProps) {
+function Layer({ turnId, launchId, agent, watch, live, again, onPicture }: ControlLayerProps) {
   const store = controlOf(turnId, launchId);
   const state = useSyncExternalStore(store.subscribe, store.state);
   const people = usePeople();
@@ -291,12 +343,15 @@ function Layer({ turnId, launchId, agent, watch, live, again }: ControlLayerProp
   const said = answer?.kind === "answer" ? answer.answer : null;
   const control = said?.control ?? null;
   const mayControl = said?.may_control === true;
+  // The stream's view where the answer is it, which names its boot.
+  const view = said !== null && said === watch.screen.view ? watch.screen.view : null;
 
   useEffect(() => store.retain(), [store]);
   // BEFORE THE PAINT, so no frame draws a view beside a state it has ended.
+  // A status answer names no boot, and leaves the last a view named.
   useLayoutEffect(() => {
-    if (answer !== null) store.viewed(control);
-  }, [store, answer, control]);
+    if (answer !== null) store.viewed(control, view?.boot ?? store.boot());
+  }, [store, answer, control, view]);
 
   // THE HAND-BACK'S FORM, kept through an interruption and a refusal, and the
   // notes an end leaves the agent without, kept from the render that draws it.
@@ -320,14 +375,29 @@ function Layer({ turnId, launchId, agent, watch, live, again }: ControlLayerProp
   const focus = useKeptFocus();
   const pressed = useRef(false);
   const holding = state.phase === "held" || state.phase === "suspended";
+  const watchOnly = useWatchOnly(store, holding);
   const form = (holding || state.phase === "handing_back") && open;
+  // WHAT THE HELD PAGE SAYS (`Holding.tsx`), drawn afresh for each take: read
+  // only of the take, and the layer's step, it was drawn beside, and dropped
+  // with the take.
+  const take = holding || state.phase === "handing_back" ? state.take : null;
+  const [page, setPage] = useState<PageHeard | null>(null);
+  if (page !== null && page.take !== take) setPage(null);
+  const onHeard = useCallback(
+    (facts: readonly Fact[], step: string) => {
+      if (take !== null) setPage({ take, step, facts });
+    },
+    [take],
+  );
   const refused =
     state.phase === "idle" || state.phase === "taking" || holding ? state.refusal : null;
   // THE IDLE WARNING ON THE ONE CLOCK: what is left of the hold, redrawn only
-  // as its words change.
+  // as its words change. Where handing it back is all that is left to do, the
+  // form open or a box that plays no input, it says to do so before then.
+  const handing = form || watchOnly;
   const idle = useClock((now) =>
     (state.phase === "held" || state.phase === "suspended") && state.unusedSince !== null
-      ? idleWords(state.taken, state.unusedSince + state.taken.idle_limit_ms - now, form)
+      ? idleWords(state.taken, state.unusedSince + state.taken.idle_limit_ms - now, handing)
       : "",
   );
   useLayoutEffect(() => {
@@ -430,14 +500,16 @@ function Layer({ turnId, launchId, agent, watch, live, again }: ControlLayerProp
               held: out ? HANDING_WORDS : undefined,
             },
           ]
-        : [
-            { label: CONTROL_ACTIONS.handBack, onPress: press(openForm), out },
-            {
-              label: CONTROL_ACTIONS.letGo,
-              onPress: press(() => store.letGo()),
-              held: out ? HANDING_WORDS : undefined,
-            },
-          ];
+        : watchOnly
+          ? [{ label: CONTROL_ACTIONS.handBack, onPress: press(openForm), out }]
+          : [
+              { label: CONTROL_ACTIONS.handBack, onPress: press(openForm), out },
+              {
+                label: CONTROL_ACTIONS.letGo,
+                onPress: press(() => store.letGo()),
+                held: out ? HANDING_WORDS : undefined,
+              },
+            ];
       if (form) {
         asks = (
           <HandBackForm
@@ -452,11 +524,11 @@ function Layer({ turnId, launchId, agent, watch, live, again }: ControlLayerProp
           />
         );
       } else {
-        says = (
-          <p className="browser-control-says">
-            {state.phase === "suspended" ? WAYS_OUT_WORDS : `${HELD_WORDS} ${WAYS_OUT_WORDS}`}
-          </p>
-        );
+        const line = [
+          ...(state.phase === "suspended" ? [] : [HELD_WORDS]),
+          ...(watchOnly ? [] : [WAYS_OUT_WORDS]),
+        ];
+        if (line.length > 0) says = <p className="browser-control-says">{line.join(" ")}</p>;
       }
       break;
     }
@@ -481,16 +553,22 @@ function Layer({ turnId, launchId, agent, watch, live, again }: ControlLayerProp
   if (state.phase === "taking" && state.taken && !state.overdue) fact(`${WAITING_WORDS}.`);
   if (state.phase === "taking" && state.overdue) fact(`${ARMING_TITLE}. ${ARMING_WORDS}`);
   if (state.phase === "handing_back") fact(HANDING_WORDS);
-  // THE IDLE WARNING IS NEWS AS IT COMES, AND AS THE FORM OPENS, which changes
-  // what to do before its end; never as what is left of it counts down.
-  if (idle) fact(idle, form ? "idle, handing back" : "idle");
+  // THE IDLE WARNING IS NEWS AS IT COMES, AND AS WHAT TO DO BEFORE ITS END
+  // CHANGES; never as what is left of it counts down.
+  if (idle) fact(idle, handing ? "idle, handing back" : "idle");
   if (hidden) fact(`${UNSEEN_TITLE}. ${hidden}`);
   if (refusal) fact(refusal);
   // NOTHING TO SAY, NOTHING DRAWN: a browser nobody can take, or whose box has
   // yet to say it can be, leaves the picture the whole panel.
   const drawn =
     has !== null || presses !== null || !!refusal || kept.length > 0 || state.phase === "ended";
-  const heard = useHeard(facts, drawn);
+  // THE HELD PAGE'S FACTS OF A CHANGE COME A LAYOUT PASS AFTER THE LAYER'S, so
+  // the region waits for the page's report of the layer's step: said apart,
+  // the page's going or coming back would take the layer's news away before a
+  // screen reader read it.
+  const step = JSON.stringify(facts.map(keyOf));
+  const pageFacts = take !== null && page?.take === take && page.step === step ? page.facts : null;
+  const heard = useHeard([...facts, ...(pageFacts ?? [])], drawn, take === null || !!pageFacts);
   if (!drawn) return null;
 
   const why = presses?.[0].out ? undefined : presses?.[0].held;
@@ -529,6 +607,19 @@ function Layer({ turnId, launchId, agent, watch, live, again }: ControlLayerProp
       {kept.length > 0 && (
         <Kept kept={kept} next={mayControl || state.phase === "taking" || holding} />
       )}
+      {(holding || state.phase === "handing_back") && (
+        <Holding
+          key={state.take}
+          store={store}
+          phase={state.phase}
+          checking={state.phase !== "handing_back" && state.checking}
+          screen={watch.screen}
+          live={live}
+          onPicture={onPicture}
+          step={step}
+          onHeard={onHeard}
+        />
+      )}
       {state.phase === "taking" && state.overdue && (
         <Callout variant="warning" title={ARMING_TITLE}>
           {ARMING_WORDS}
@@ -551,7 +642,7 @@ function Layer({ turnId, launchId, agent, watch, live, again }: ControlLayerProp
         </p>
       )}
       <span className="sr-only" role="status">
-        {heard}
+        <span key={heard.told}>{heard.said}</span>
       </span>
     </div>
   );

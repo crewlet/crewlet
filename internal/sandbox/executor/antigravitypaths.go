@@ -96,5 +96,14 @@ func (p Paths) AgyDenied() string { return p.WorkDir() + "/agy-denied" }
 // script that is ending the run, until the shells are gone ([agyOver]).
 func (p Paths) AgyAtRest() string { return p.WorkDir() + "/agy-at-rest" }
 
+// AgyTranscriptStart names a continued conversation's transcript and its lines
+// at the launch, an earlier job's, which a Stop that asks passes over.
+func (p Paths) AgyTranscriptStart() string { return p.WorkDir() + "/agy-transcript-start" }
+
 // AgyEnding is [Paths.AgyAtRest] once the run is being ended.
 func (p Paths) AgyEnding() string { return p.WorkDir() + "/agy-ending" }
+
+// AgyFired is a capped run's record of its main-loop requests as each is sent,
+// a newline for each PreInvocation its cap lets through, written by the note
+// helper's agy-hook ([agyFiredCount]).
+func (p Paths) AgyFired() string { return p.WorkDir() + "/agy-fired" }
