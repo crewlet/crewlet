@@ -1,9 +1,7 @@
 package executor
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -161,6 +159,11 @@ func copilotScript(req sandbox.RunRequest, session Session, paths Paths, configP
 		// a later release does. ask_and_wait is on the bridge.
 		"--no-ask-user",
 		"--no-auto-update", "--disable-client-telemetry",
+		// The extension loads only under experimental (1.0.129, measured), and
+		// the flag sets it however the home's settings do, `false` included,
+		// so the run never writes them; Copilot saves it there itself, and the
+		// script puts the home's file back ([Copilot.homeRestore]).
+		"--experimental",
 		// The GitHub MCP server Copilot starts on its own is no tool of the
 		// seat's: the seat's tools are its bridge's.
 		"--disable-builtin-mcps",
@@ -721,38 +724,26 @@ func (Copilot) Events() Decoder { return &copilotEvents{} }
 // result IS its stream.
 func (Copilot) Parse(stdout []byte) sandbox.Result { return decodeAll(&copilotEvents{}, stdout) }
 
-// copilotSettings is the keys a run sets in the home's user-level settings
-// ([Paths.CopilotSettings], [copilotMergedSettings]): `experimental`, without
-// which 1.0.129 loads no extension in prompt mode (measured), so neither the
-// notes nor the turn cap would run. A repository's `experimental: false` does
-// not reach it: extension settings are read from the user's settings alone
-// (measured).
-type copilotSettings struct {
-	Experimental bool `json:"experimental"`
-}
-
 // WriteConfig writes what a Copilot run reads from its home and its work
-// directory, once the guard has passed the run ([copilotGuard]): its
-// settings' keys ([copilotMergedSettings]); its standing instructions
-// ([Paths.CopilotInstructions]), told of notes where it is wired to them; its
-// extension where it reads notes, has a turn cap or a bridge to guard
-// ([Paths.CopilotExtension]); and its MCP servers, returning the file
+// directory, once the guard has passed the run ([copilotGuard]): its standing
+// instructions ([Paths.CopilotInstructions]), told of notes where it is wired
+// to them; its extension where it reads notes, has a turn cap or a bridge to
+// guard ([Paths.CopilotExtension]); and its MCP servers, returning the file
 // `--additional-mcp-config` names, which Copilot adds to the home's own
 // `mcp-config.json`, with a fresh session's copies beside them
 // ([sandbox.RunRequest.FreshWiring]). What an earlier run wrote there the
-// clear removes first ([Copilot.artifactFiles], [Copilot.artifactDirs]).
+// clear removes first ([Copilot.artifactFiles], [Copilot.artifactDirs]). The
+// home's settings.json it never writes: Copilot saves the run's
+// `--experimental` there itself, so the file is held and put back
+// ([Copilot.homeRestore]).
 func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, _ Session,
 	paths Paths) (string, error) {
-	settings, err := copilotMergedSettings(ctx, box, paths.CopilotSettings(), copilotSettings{Experimental: true})
-	if err != nil {
-		return "", err
-	}
 	helper, helperErr := noteHelperFor(ctx, box)
 	if helperErr != nil && !errors.Is(helperErr, errNoHelperBuild) {
 		return "", helperErr
 	}
 	// THE GUARD BEFORE ANY WRITE: a refused run leaves the home as it found it.
-	off, memoryOff, err := copilotGuard(ctx, box, req, paths, c.policy, settings)
+	off, memoryOff, err := copilotGuard(ctx, box, req, paths, c.policy)
 	if err != nil {
 		return "", err
 	}
@@ -785,11 +776,11 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 			return "", fmt.Errorf("executor: trusting the run's start directory in Copilot's config: %w", err)
 		}
 	}
+	// HELD FOR COPILOT'S OWN SAVE: under `--experimental` it writes the file
+	// whole, through a link where it is one, its comments dropped (measured
+	// on 1.0.129).
 	if err = holdHome(ctx, box, paths.CopilotSettings(), paths.CopilotHeldSettings()); err != nil {
 		return "", err
-	}
-	if err = writeHome(ctx, box, paths, paths.CopilotSettings(), settings); err != nil {
-		return "", fmt.Errorf("executor: writing Copilot's settings: %w", err)
 	}
 	system := req.System
 	if req.Steer.Set() {
@@ -862,34 +853,6 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 	return paths.MCPConfig(), nil
 }
 
-// copilotMergedSettings is file, the home's user-level settings, with own's
-// keys ([copilotSettings]) set in it, keeping every other key a person or the
-// image put there: Copilot reads user settings from that one file and has no
-// layer a run could add beside it (1.0.129), so the run's keys are merged in.
-// A file holding no JSON object is refused, naming it, rather than replaced.
-func copilotMergedSettings(ctx context.Context, box sandbox.Sandbox, file string,
-	own copilotSettings) ([]byte, error) {
-	raw, err := readHomeKept(ctx, box, file)
-	if err != nil {
-		return nil, fmt.Errorf("executor: reading Copilot's settings %s: %w", file, err)
-	}
-	settings := map[string]any{}
-	if len(bytes.TrimSpace(raw)) > 0 {
-		if err = json.Unmarshal(raw, &settings); err != nil || settings == nil {
-			return nil, fmt.Errorf("executor: Copilot's settings %s hold no JSON object (%v): fix the file, "+
-				"or remove it from the box", file, err)
-		}
-	}
-	keys, err := json.Marshal(own)
-	if err != nil {
-		return nil, err
-	}
-	if err = json.Unmarshal(keys, &settings); err != nil {
-		return nil, err
-	}
-	return json.MarshalIndent(settings, "", "  ")
-}
-
 // writeCopilotExtension writes the extension with settings, wired to steer's
 // notes route where it is set, to file.
 func writeCopilotExtension(ctx context.Context, box sandbox.Sandbox, file string, steer sandbox.SteerWiring,
@@ -950,15 +913,15 @@ func copilotMCP(s sandbox.MCPServer) map[string]any {
 func (Copilot) exportsTelemetry() bool { return true }
 
 // artifactFiles is the files a Copilot run leaves in its box of its own: a
-// fresh session's extension, the notes extension's state and the guard's
-// settings beside the work directory. Everything in its home (the login, the
+// fresh session's extension and the notes extension's state beside the work
+// directory. Everything in its home (the login, the
 // sessions, a person's own settings, instructions, extensions, hooks, MCP
 // servers, plugins, skills and agents) is kept, and loads as it would for
 // them: the run's settings and instructions are put back to the home's own
 // ([Copilot.homeRestore]).
 func (Copilot) artifactFiles(p Paths) []string {
 	return []string{p.CopilotExtensionFresh(), p.CopilotNotesState(), p.CopilotNotesState() + ".tmp",
-		p.CopilotGuardSettings(), p.CopilotRunInstructions(), p.CopilotNoteHelper(), p.CopilotCheckoutLaunch(),
+		p.CopilotRunInstructions(), p.CopilotNoteHelper(), p.CopilotCheckoutLaunch(),
 		p.CopilotRepoInstructions(), p.CopilotAttempt(), p.CopilotStoreCheck(), p.CopilotExtensionOff(), p.CopilotArmed(),
 		p.CopilotMemoryOff(), p.CopilotEnding()}
 }
@@ -986,9 +949,12 @@ func (c Copilot) homeRestore(p Paths) string {
 }
 
 // artifactDirs is the run's own notes extension ([Paths.CopilotExtension]),
-// which a later run with neither notes nor a cap must not find; the home's
-// other extensions stay beside it.
-func (Copilot) artifactDirs(p Paths) []string { return []string{p.CopilotExtension()} }
+// which a later run with neither notes nor a cap must not find, the home's
+// other extensions staying beside it; and the guard's scratch home, left only
+// where its ask was killed ([Paths.CopilotGuardDir]).
+func (Copilot) artifactDirs(p Paths) []string {
+	return []string{p.CopilotExtension(), p.CopilotGuardDir()}
+}
 
 // notesOffWhy is what switches Copilot's reading of notes off once the guard
 // passed the run ([copilotGuard]): a policy GitHub serves the account, which no

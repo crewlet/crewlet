@@ -18,7 +18,7 @@ import (
 // directories and the home's skills as the harness starts, and ends the run
 // with an answer.
 const copilotRepoStandIn = `#!/bin/sh
-case "$1" in --version) echo 'GitHub Copilot CLI 1.0.129.'; exit 0;; config) exit 0;; esac
+case "$1" in --version) echo 'GitHub Copilot CLI 1.0.129.'; exit 0;; config) [ "$3" != --json ] || echo '{}'; exit 0;; esac
 s="$HOME/seen"; mkdir -p "$s"
 cat "$COPILOT_HOME/copilot-instructions.md" > "$s/instructions" 2> /dev/null
 printf '%s' "${COPILOT_CUSTOM_INSTRUCTIONS_DIRS-unset}" > "$s/dirs"
@@ -179,18 +179,19 @@ func TestWhatACheckoutBelowTheStartDirectoryBringsACopilotRun(t *testing.T) {
 
 // copilotBudgetStandIn is the `copilot` the budget rows run, its extension's
 // part played where the run wrote one that hands checkouts (copilot_steer.js),
-// the guard's `config --list` answered from $HOME/answer.settings and an
-// extension written said to run (its mark written) unless $HOME/noext: Copilot
-// 1.0.129's static budget as a byte bound ($HOME/limit) on copilot-instructions.md.
-// A new session stores its attempt's kept sets. Past the bound the launch is
-// refused before any request (section 13's stream, exit 1) and a new session
-// deleted (row R19w) unless $HOME/leave says the delete failed. Within it the
-// run answers, or with $HOME/late is stopped after its first answer (row
-// R15h). $HOME/armonce runs the extension at the first attempt alone, and
-// $HOME/early exits before any session starts, as a failed sign-in does. Each
-// attempt's home file, brief, directories and number are recorded.
+// the guard's `config --list --json` answered from $HOME/answer.settings ({}
+// for none, or a repo), an extension written said to run (its mark written) unless
+// $HOME/noext: Copilot 1.0.129's static budget as a byte bound ($HOME/limit) on
+// copilot-instructions.md. A new session stores its attempt's kept sets. Past
+// the bound the launch is refused before any request (section 13's stream,
+// exit 1) and a new session deleted (row R19w) unless $HOME/leave says the
+// delete failed. Within it the run answers, or with $HOME/late is stopped after
+// its first answer (row R15h). $HOME/armonce runs the extension at the first
+// attempt alone, $HOME/early exits before any session starts, as a failed
+// sign-in does, and each attempt's home file, brief, dirs and number are kept.
 const copilotBudgetStandIn = `#!/bin/sh
-case "$1" in --version) echo 'GitHub Copilot CLI 1.0.129.'; exit 0;; config) cat "$HOME/answer.settings" 2> /dev/null; exit 0;; esac
+case "$1" in --version) echo 'GitHub Copilot CLI 1.0.129.'; exit 0;; config)
+  if [ -z "$4" ] && [ -f "$HOME/answer.settings" ]; then cat "$HOME/answer.settings"; else echo '{}'; fi; exit 0;; esac
 ext=; if [ ! -e "$HOME/noext" ] && grep -q '"helper":"/' "$COPILOT_HOME/extensions/crewlet-notes/extension.mjs" 2> /dev/null; then ext=1; fi
 id=; prev=; for a in "$@"; do [ "$prev" = --session-id ] && id=$a; prev=$a; done
 d="$COPILOT_HOME/session-state/$id"; s="$HOME/seen"; mkdir -p "$s"
@@ -440,7 +441,7 @@ func TestACopilotRunWithItsExtensionOffGoesOnWithoutItsCheckoutWork(t *testing.T
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			runner, box := copilotBudgetBox(t, limit, "alpha", "beta")
-			plantFile(t, box.Home()+"/answer.settings", "extensions.mode=disabled\n")
+			plantFile(t, box.Home()+"/answer.settings", `{"extensions":{"enabled":false,"mode":"disabled"}}`+"\n")
 			_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", MCPServers: loadsBridge})
 			errs := boxFile(t, box, executor.PathsFor(box).Err())
 			if n := strings.Count(errs, "a repository cloned during the run is not handed"); n != 1 ||

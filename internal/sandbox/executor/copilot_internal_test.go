@@ -1132,18 +1132,19 @@ func TestACopilotTranscriptFilesTheNoteUnderItsHeading(t *testing.T) {
 // servers added, never enabled over a person's `disabledMcpServers` (the guard
 // refuses that for the bridge), the session by `--session-id`, never
 // `--trust-folder` (1.0.129 refuses it beside `--session-id`, which every
-// launch passes) nor `-p`, and Copilot Memory on, which prompt mode starts
-// off, unless the launch found it turned off.
+// launch passes) nor `-p`, extensions loaded by `--experimental` rather than a
+// write of the home's settings, and Copilot Memory on, which prompt mode
+// starts off, unless the launch found it turned off.
 //
 // Mutation: add `--enable-mcp-server`, `--trust-folder` or `-p`, or drop
-// `--enable-memory` or its condition: the case fails.
+// `--experimental`, `--enable-memory` or its condition: the case fails.
 func TestACopilotRunIsStartedOnItsPosture(t *testing.T) {
 	paths := Paths{Home: "/box"}
 	req := sandbox.RunRequest{Model: "gpt-5.2", Effort: "high", Limits: sandbox.Limits{MaxTurns: 3},
 		MCPServers: map[string]sandbox.MCPServer{"crewlet": {}, "linear": {}}}
 	script := copilotScript(req, Session{ID: "s-1"}, paths, paths.MCPConfig(), time.Second)
 	for _, want := range []string{"copilot --output-format json --yolo --no-ask-user --no-auto-update",
-		"--disable-client-telemetry", "--disable-builtin-mcps", "--sync-session=off",
+		"--disable-client-telemetry", "--experimental", "--disable-builtin-mcps", "--sync-session=off",
 		"[ -e '" + paths.CopilotMemoryOff() + `' ] || set -- "$@" --enable-memory`,
 		"--additional-mcp-config '@/box/.crewlet/mcp.json'",
 		"--model 'gpt-5.2'",
@@ -1160,8 +1161,7 @@ func TestACopilotRunIsStartedOnItsPosture(t *testing.T) {
 			invocation = l
 		}
 	}
-	for _, refused := range []string{"--trust-folder", " -p ", "--prompt", "--resume", "--experimental",
-		"--enable-mcp-server"} {
+	for _, refused := range []string{"--trust-folder", " -p ", "--prompt", "--resume", "--enable-mcp-server"} {
 		if strings.Contains(invocation, refused) {
 			t.Errorf("the invocation holds %q: %s", refused, invocation)
 		}
@@ -1331,51 +1331,40 @@ func TestACopilotRunIsPinnedToItsHomeAndTrust(t *testing.T) {
 	}
 }
 
-// A RUN SETS ITS OWN KEYS IN THE HOME'S SETTINGS AND KEEPS THE REST: Copilot
-// reads user settings from one file, so the run's `experimental` is merged
-// into whatever a person or the image wrote there, over their own value. A
-// file holding no JSON object is refused by name, not
-// replaced.
+// A RUN NEVER WRITES THE HOME'S SETTINGS: `--experimental` loads its extension
+// and Copilot saves it there itself, so the file a person or the image wrote
+// stays byte for byte, one Copilot reads and the engine's own parse would not
+// (comments, a trailing comma) included, and one that is no object left to
+// Copilot's own refusal.
 //
-// Mutation: write the run's keys whole again, or replace an unreadable file.
-func TestACopilotRunSetsItsKeysInTheHomesSettings(t *testing.T) {
-	for name, tc := range map[string]struct {
-		home string
-		want map[string]any
-	}{
-		"no settings": {want: map[string]any{"experimental": true}},
-		"a person's settings": {home: `{"model":"gpt-x","experimental":false,"hooks":{"sessionStart":[]}}`,
-			want: map[string]any{"model": "gpt-x", "experimental": true,
-				"hooks": map[string]any{"sessionStart": []any{}}}},
-		"an empty file": {home: "\n", want: map[string]any{"experimental": true}},
+// Mutation: write the run's keys merged into the file again, or refuse a file
+// the engine cannot parse: the case fails.
+func TestACopilotRunNeverWritesTheHomesSettings(t *testing.T) {
+	for name, home := range map[string]string{
+		"no settings":         "",
+		"a person's settings": `{"model":"gpt-x","experimental":false,"hooks":{"sessionStart":[]}}`,
+		"comments and a trailing comma": "// mine\n{\"model\":\"gpt-x\",\n " +
+			`"sandbox":{"userPolicy":{"network":{"proxy":{"password":"p4ss-word"}}}},` + "\n}\n",
+		"keys in another case and order": `{"permissions":{"x":1},"Permissions":{"x":2},"Experimental":false}`,
+		"not an object":                  "[1]",
 	} {
 		t.Run(name, func(t *testing.T) {
 			box := sandbox.NewFakeSandbox("b")
 			paths := PathsFor(box)
-			if tc.home != "" {
-				box.Put(paths.CopilotSettings(), tc.home)
+			if home != "" {
+				box.Put(paths.CopilotSettings(), home)
 			}
 			if _, err := (Copilot{}).WriteConfig(t.Context(), box, sandbox.RunRequest{}, Session{}, paths); err != nil {
 				t.Fatalf("WriteConfig: %v", err)
 			}
-			raw, _ := box.ReadFile(t.Context(), paths.CopilotSettings())
-			var got map[string]any
-			if err := json.Unmarshal(raw, &got); err != nil || !reflect.DeepEqual(got, tc.want) {
-				t.Errorf("settings = %s (%v), want %v", raw, err, tc.want)
+			raw, err := box.ReadFile(t.Context(), paths.CopilotSettings())
+			if home == "" && err == nil && raw != nil {
+				t.Errorf("a run wrote settings %q into a home that had none", raw)
+			}
+			if home != "" && string(raw) != home {
+				t.Errorf("settings = %q, want the home's %q byte for byte", raw, home)
 			}
 		})
-	}
-	for _, bad := range []string{"not json", "[1]", "null"} {
-		box := sandbox.NewFakeSandbox("b")
-		paths := PathsFor(box)
-		box.Put(paths.CopilotSettings(), bad)
-		_, err := (Copilot{}).WriteConfig(t.Context(), box, sandbox.RunRequest{}, Session{}, paths)
-		if err == nil || !strings.Contains(err.Error(), paths.CopilotSettings()) {
-			t.Errorf("settings %q: err = %v, want a refusal naming the file", bad, err)
-		}
-		if raw, _ := box.ReadFile(t.Context(), paths.CopilotSettings()); string(raw) != bad {
-			t.Errorf("settings %q were replaced by %q", bad, raw)
-		}
 	}
 }
 
@@ -1535,15 +1524,15 @@ func TestACopilotRunTrustsItsStartDirectoryInItsConfig(t *testing.T) {
 	})
 }
 
-// WriteConfig writes the run's settings, instructions told of notes, its
+// WriteConfig writes the run's instructions told of notes, its
 // extension wired to its route, its cap and its state under a key minted for
 // this launch, and its MCP servers; the login's config.json keeps its tokens
 // as the box's seeded login has them, gaining only the start directory among
 // its trusted folders. Two launches of one session get two keys, so the
 // second counts nothing the first left.
 //
-// Mutation: rewrite config.json's tokens, drop `experimental`, wire the
-// extension to no state, or key it on the session; the case fails.
+// Mutation: rewrite config.json's tokens, wire the extension to no state, or
+// key it on the session; the case fails.
 func TestCopilotWriteConfigWritesItsHomeAndKeepsTheLogin(t *testing.T) {
 	box := sandbox.NewFakeSandbox("b")
 	paths := PathsFor(box)
@@ -1572,11 +1561,6 @@ func TestCopilotWriteConfigWritesItsHomeAndKeepsTheLogin(t *testing.T) {
 		!reflect.DeepEqual(config, want) {
 		t.Errorf("config.json = %s (%v), want the login as seeded, trusting the start directory",
 			read(paths.CopilotConfig()), err)
-	}
-	var settings map[string]any
-	_ = json.Unmarshal([]byte(read(paths.CopilotSettings())), &settings)
-	if settings["experimental"] != true {
-		t.Errorf("settings = %v, want experimental", settings)
 	}
 	if got := read(paths.CopilotRunInstructions()); !strings.HasPrefix(got, "Work well.\n\n") ||
 		!strings.HasSuffix(got, CopilotSteerInstruction) {
@@ -1626,7 +1610,7 @@ func TestCopilotWriteConfigWritesItsHomeAndKeepsTheLogin(t *testing.T) {
 
 // A run with neither notes nor a cap is written no extension, and what an
 // earlier run wrote is the clear's to remove: the instructions, a fresh
-// session's copy, the guard's copy of the settings, the file saying memory is
+// session's copy, the guard's scratch home, the file saying memory is
 // off and the run's own notes extension, and nothing else of the home's.
 //
 // Mutation: clear the whole extensions directory, or write the extension for
@@ -1642,11 +1626,11 @@ func TestACopilotRunsArtifactsAreItsHomesOwnFiles(t *testing.T) {
 	}
 	files, dirs := (Copilot{}).artifactFiles(paths), (Copilot{}).artifactDirs(paths)
 	if !slices.Equal(files, []string{paths.CopilotExtensionFresh(), paths.CopilotNotesState(),
-		paths.CopilotNotesState() + ".tmp", paths.CopilotGuardSettings(), paths.CopilotRunInstructions(),
+		paths.CopilotNotesState() + ".tmp", paths.CopilotRunInstructions(),
 		paths.CopilotNoteHelper(), paths.CopilotCheckoutLaunch(), paths.CopilotRepoInstructions(),
 		paths.CopilotAttempt(), paths.CopilotStoreCheck(), paths.CopilotExtensionOff(),
 		paths.CopilotArmed(), paths.CopilotMemoryOff(), paths.CopilotEnding()}) ||
-		!slices.Equal(dirs, []string{paths.CopilotExtension()}) {
+		!slices.Equal(dirs, []string{paths.CopilotExtension(), paths.CopilotGuardDir()}) {
 		t.Fatalf("artifacts = %v, %v", files, dirs)
 	}
 }

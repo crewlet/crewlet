@@ -2,6 +2,7 @@ package executor
 
 import (
 	"bytes"
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -301,5 +302,53 @@ func TestTheGuardReadsAPolicysOtherKeysAsCopilotDoes(t *testing.T) {
 				t.Errorf("%s: reason %d is %q, want it to name %q", tc.policy, i, said[i], want)
 			}
 		}
+	}
+}
+
+// A GUARD ASK KILLED OR CANCELLED LEAVES NO SCRATCH: the script's own trap
+// never runs where the box's Exec ended it, so the launch removes the guard's
+// home itself, on a context its cancellation does not reach, and the run is
+// refused saying why. Each ask is bounded by [copilotGuardWait].
+//
+// Mutations, each red: drop the removal; remove on the cancelled context; ask
+// unbounded.
+func TestAGuardAskKilledOrCancelledLeavesNoScratch(t *testing.T) {
+	for name, kill := range map[string]func(cancel func()) (sandbox.ExecResult, error){
+		"timed out": func(func()) (sandbox.ExecResult, error) {
+			return sandbox.ExecResult{ExitCode: 124, Stderr: "timed out after 30s"}, nil
+		},
+		"cancelled": func(cancel func()) (sandbox.ExecResult, error) {
+			cancel()
+			return sandbox.ExecResult{}, context.Canceled
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			box := sandbox.NewFakeSandbox("b")
+			paths := PathsFor(box)
+			var bound float64
+			removed := false
+			box.ExecFunc = func(ctx context.Context, cmd string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
+				switch {
+				case strings.Contains(cmd, "config --list --json"):
+					bound = opts.TimeoutSec
+					return kill(cancel)
+				case strings.HasPrefix(cmd, "rm -rf ") && strings.Contains(cmd, paths.CopilotGuardDir()):
+					removed = ctx.Err() == nil
+				}
+				return sandbox.ExecResult{}, nil
+			}
+			_, _, err := copilotGuard(ctx, box, sandbox.RunRequest{}, paths, copilotPolicy{})
+			if err == nil || !strings.Contains(err.Error(), "asking the box's Copilot") {
+				t.Errorf("a killed ask refused the run with %v, want the guard saying so", err)
+			}
+			if !removed {
+				t.Errorf("the guard's scratch %s was not removed on a live context", paths.CopilotGuardDir())
+			}
+			if bound != copilotGuardWait.Seconds() {
+				t.Errorf("the ask was bounded at %v s, want %v", bound, copilotGuardWait.Seconds())
+			}
+		})
 	}
 }

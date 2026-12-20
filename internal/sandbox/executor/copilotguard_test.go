@@ -1,7 +1,6 @@
 package executor_test
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,21 +11,34 @@ import (
 )
 
 // copilotGuardStandIn is a `copilot` that answers the guard as Copilot 1.0.129
-// does, from the row's planted answers: `config --list` prints
-// $HOME/answer.settings (its stdout and stderr, as the guard reads them
-// together) and keeps the settings it was asked about, and with --repo or
-// --local $HOME/answer.repo or answer.local; it records any other question
-// ($HOME/asked.other). As the run it records its start and its arguments
-// ($HOME/started) and finishes.
+// does, from the row's planted answers: `config --list --json` prints the
+// settings it was asked about (`{}` where there are none or they are empty)
+// or $HOME/answer.settings in their place, on stderr $HOME/answer.warnings,
+// and keeps the settings it was asked about and its environment
+// ($HOME/asked.settings, asked.env); with --repo or --local it prints
+// $HOME/answer.repo or answer.local, `{}` where there is none. Where
+// $HOME/answer.fails is planted it says that on stderr and exits 2, as an
+// older Copilot does. It records any other question ($HOME/asked.other). As
+// the run it records its arguments ($HOME/started) and the home's settings
+// ($HOME/run.settings) and finishes.
 const copilotGuardStandIn = `#!/bin/sh
 case "$1" in --version) echo 'GitHub Copilot CLI 1.0.129.'; exit 0;; esac
-case "$1 $2" in
-"config --list") case "$3" in --repo|--local) cat "$HOME/answer.${3#--}" 2> /dev/null; exit 0;; esac
-  cp "$COPILOT_HOME/settings.json" "$HOME/asked.settings"; cat "$HOME/answer.settings" 2> /dev/null; exit 0;;
-mcp\ *|config\ *) printf '%s\n' "$*" >> "$HOME/asked.other"; exit 0;;
+case "$1 $2 $3" in
+"config --list --json")
+  if [ -f "$HOME/answer.fails" ]; then cat "$HOME/answer.fails" >&2; exit 2; fi
+  case "$4" in --repo|--local)
+    if [ -f "$HOME/answer.${4#--}" ]; then printf '%s\n' "$(cat "$HOME/answer.${4#--}")"; else echo '{}'; fi; exit 0;; esac
+  [ ! -e "$COPILOT_HOME/settings.json" ] || cp "$COPILOT_HOME/settings.json" "$HOME/asked.settings"
+  env > "$HOME/asked.env"
+  [ ! -f "$HOME/answer.warnings" ] || cat "$HOME/answer.warnings" >&2
+  if [ -f "$HOME/answer.settings" ]; then printf '%s\n' "$(cat "$HOME/answer.settings")"
+  elif [ -s "$COPILOT_HOME/settings.json" ]; then printf '%s\n' "$(cat "$COPILOT_HOME/settings.json")"
+  else echo '{}'; fi; exit 0;;
 esac
+case "$1" in mcp|config) printf '%s\n' "$*" >> "$HOME/asked.other"; exit 0;; esac
 s= p=; for a; do [ "$p" = --session-id ] && s=$a; p=$a; done
 cat > /dev/null; printf '%s\n' "$@" > "$HOME/started"
+[ ! -e "$COPILOT_HOME/settings.json" ] || cp "$COPILOT_HOME/settings.json" "$HOME/run.settings"
 printf '{"type":"session.start","data":{"sessionId":"%s"}}\n' "$s"
 [ ! -f "$COPILOT_HOME/extensions/crewlet-notes/extension.mjs" ] ||
   echo '{"type":"session.info","data":{"message":"crewlet: the run'"'"'s extension is running"}}'
@@ -36,16 +48,16 @@ printf '{"type":"result","sessionId":"%s","exitCode":0}\n' "$s"
 
 // A HOME OR A MACHINE'S POLICY CANNOT SWITCH COPILOT'S BRIDGE OR NOTES
 // EXTENSION OFF UNSEEN (1.0.129 ranks nothing of the run's above them). Before
-// any write, a run is refused naming file, key and entry where its user or
-// repository settings (asked only under a .git) disable the bridge, switch the
-// extension or --yolo off or are ignored whole, the policy blocks either, or
-// Copilot rejects the policy whole (a plain run too); else it starts, a home
-// MCP file Copilot rejects too. The user's memory off drops --enable-memory, a
-// plain run too; a repository's changes nothing. Mutations, each red: drop the
-// guard or any check; skip a plain run's policy shape; ask without the run's
-// key; check what the run lacks; fold a name's case or a URL's path; read an
-// allow list's names beside its URLs; name no entry; mistake memory's flag or
-// tier; ask a repository's tiers outside one; read the home's bypass as printed.
+// any write, a run is refused naming file, key and entry where Copilot's answer
+// for its user or repository settings (asked under a .git) disables the bridge
+// or the extension or --yolo, or it warns it ignores the user's whole, where the
+// policy blocks either, or Copilot rejects it whole (a plain run too); else it
+// starts on the home's settings as they are. Copilot is asked about the home's
+// bytes in a scratch home, gone after; memory off drops --enable-memory.
+// Mutations, red: drop the guard or any check; read the warning beside no
+// rejection; ask about other bytes; fold a key's, a name's or a URL's case;
+// read an answer of no object as unset; mistake memory's tier; ask outside a
+// repository; keep the scratch; ask outside the run's environment.
 func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 	t.Parallel()
 	const (
@@ -53,50 +65,63 @@ func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 		settings = "/.copilot/settings.json"
 		closed   = "so Copilot does not start"
 		dropped  = "Warning: Ignoring values from settings.json because it could not be loaded. Check the file for invalid settings.\n"
+		yoloOn   = `{"disableBypassPermissionsMode":false,"disableBypassPermissionsmode":true}`
+		yoloOff  = `{"disableBypassPermissionsMode":true,"disableBypassPermissionsmode":false}`
 	)
 	for name, tc := range map[string]struct {
-		home, settings, policy string
-		repo, local            string // `config --list --repo` and `--local`
-		linked, notOwned, dir  bool
-		bridgeOnly, notesOnly  bool
-		plain                  bool   // neither bridge nor notes
-		outside                bool   // no .git above the start directory, repo or local planted
-		mcpFile                string // the home's mcp-config.json
-		memoryOff              bool   // the run starts without --enable-memory
+		home, policy          string
+		emptyHome             bool   // the home's settings.json is there and empty
+		answer                string // `config --list --json`'s answer in place of the file's own
+		warnings              string // what it says on stderr beside it
+		repo, local           string // `--repo` and `--local`'s answers
+		askFails              bool   // it answers no --json, exiting 2
+		linked, notOwned, dir bool
+		bridgeOnly, notesOnly bool
+		plain                 bool   // neither bridge nor notes
+		outside               bool   // no .git above the start directory, repo or local planted
+		mcpFile               string // the home's mcp-config.json
+		memoryOff             bool   // the run starts without --enable-memory
 		switchOffCase
 	}{
-		"nothing switches either off": {settings: "experimental=true\n"},
+		"nothing switches either off": {},
 		"entries naming others, and values Copilot keeps": {
-			home:     `{"model":"m","extensions":{"mode":"load_and_augment"}}`,
-			settings: "experimental=true\nextensions.mode=load_and_augment\nextensions.disabledExtensions=user:other\nextensions.disabledExtensions=crewlet-notes\nmodel=m\ndisabledMcpServers=other\n",
-			repo:     "disabledMcpServers=Crewlet\n", local: "disabledMcpServers=other\n",
+			home: `{"model":"m","extensions":{"mode":"load_and_augment","disabledExtensions":["user:other",` +
+				`"crewlet-notes"]},"disabledMcpServers":["other"]}`,
+			repo: `{"disabledMcpServers":["Crewlet"]}`, local: `{"disabledMcpServers":["other"]}`,
 			policy: `{"deniedMcpServers":[{"serverName":"other"},{"serverName":"Crewlet"},{"serverUrl":"http://127.0.0.1:9/MCP/*"}],
 				"allowedMcpServers":[{"serverUrl":"HTTP://127.0.0.1:9/*"},{"serverName":"other"}],"allowManagedHooksOnly":true,
 				"disableBypassPermissionsMode":5,"permissions":{"deny":["Shell(rm)","shell(git push)"]}}`},
+		// COPILOT READS WHAT THE ENGINE'S OWN PARSE WOULD REFUSE, so the guard
+		// asks it about the home's bytes, as the run starts on them.
+		"a home with comments and a trailing comma": {
+			home:   "// mine\n{\"model\":\"m\",\n \"memory\": false,\n}\n",
+			answer: `{"model":"m","memory":false}`, memoryOff: true},
 		// A RUN WITHOUT NOTES OR A CAP STARTS: its extension would hand
 		// only checkouts, so it is not written and the run says so once.
 		"the extension's switches on a run without it": {bridgeOnly: true,
-			settings:      dropped + "extensions.mode=disabled\nextensions.disabledExtensions=user:crewlet-notes\n",
+			home:          `{"extensions":{"mode":"Disabled","disabledExtensions":["user:crewlet-notes"]}}`,
+			answer:        `{"extensions":{"enabled":false,"mode":"disabled","disabledExtensions":["user:crewlet-notes"]}}`,
+			warnings:      dropped,
 			switchOffCase: switchOffCase{says: []string{"a repository cloned during the run is not handed"}}},
 		"the bridge's switches on a run without it": {notesOnly: true,
-			settings: "disabledMcpServers=crewlet\n",
-			policy:   `{"deniedMcpServers":[{"serverName":"crewlet"}],"allowedMcpServers":[],"permissions":{"deny":["Mcp(crewlet)"]}}`},
+			home:   `{"disabledMcpServers":["crewlet"]}`,
+			policy: `{"deniedMcpServers":[{"serverName":"crewlet"}],"allowedMcpServers":[],"permissions":{"deny":["Mcp(crewlet)"]}}`},
 		// A PERSON'S "memory": false WINS: the flag would outrank it.
-		"the home turns memory off": {settings: "experimental=true\nmemory=false\n", memoryOff: true},
-		"memory off on a run with neither bridge nor notes": {plain: true, settings: "memory=false\n",
+		"the home turns memory off": {home: `{"memory":false}`, memoryOff: true},
+		"memory off on a run with neither bridge nor notes": {plain: true, home: `{"memory":false}`,
 			memoryOff: true},
-		"memory on, and unset, keep the flag": {settings: "memory=true\n", repo: "memorySomething=false\n"},
+		"memory on, and unset, keep the flag": {home: `{"memory":true}`, repo: `{"memorySomething":false}`},
 		// THE USER'S FILE ALONE: 1.0.129 refuses `memory` in a repository's
 		// files and ignores it there, either way (measured.txt).
-		"the repository's false leaves memory on": {repo: "memory=false\n"},
-		"the local file's off leaves memory on":   {local: "memory=off\n"},
-		"the repository's true leaves the home's false": {settings: "memory=false\n", repo: "memory=true\n",
+		"the repository's false leaves memory on": {repo: `{"memory":false}`},
+		"the local file's false leaves memory on": {local: `{"memory":false}`},
+		"the repository's true leaves the home's false": {home: `{"memory":false}`, repo: `{"memory":true}`,
 			memoryOff: true},
-		"the local file's true leaves the home's false": {settings: "memory=false\n", local: "memory=true\n",
+		"the local file's true leaves the home's false": {home: `{"memory":false}`, local: `{"memory":true}`,
 			memoryOff: true},
 		// NO REPOSITORY, NO REPOSITORY TIER: Copilot reads none there.
 		"a repository's tiers outside a repository are not asked": {outside: true,
-			local: "disabledMcpServers=crewlet\n"},
+			local: `{"disabledMcpServers":["crewlet"]}`},
 		"unset on a run with neither bridge nor notes": {plain: true},
 		// A POLICY COPILOT REJECTS WHOLE stops a run with neither too.
 		"a policy link on a run with neither bridge nor notes": {plain: true, linked: true, policy: `{}`,
@@ -106,58 +131,88 @@ func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 			switchOffCase: switchOffCase{fails: []string{policy + ` sets deniedMcpServers.0 to "other"`, closed}}},
 		"a policy blocking the bridge on a run with neither bridge nor notes": {plain: true,
 			policy: `{"allowedMcpServers":[],"permissions":{"deny":["Mcp(crewlet)"]}}`},
-		"the home disables the bridge": {settings: "experimental=true\ndisabledMcpServers=other\ndisabledMcpServers=crewlet\n",
+		"the home disables the bridge": {home: `{"disabledMcpServers":["other","crewlet"]}`,
 			switchOffCase: switchOffCase{fails: []string{settings + " lists crewlet, Crewlet's own MCP server, in disabledMcpServers"}}},
-		"the repository disables the bridge": {repo: "disabledMcpServers=crewlet\n",
+		"the repository disables the bridge": {repo: `{"disabledMcpServers":["crewlet"]}`,
 			switchOffCase: switchOffCase{fails: []string{".github/copilot/settings.json lists crewlet, Crewlet's own MCP server"}}},
-		"the repository's local file disables the bridge": {local: "disabledMcpServers=crewlet\n",
+		"the repository's local file disables the bridge": {local: `{"disabledMcpServers":["crewlet"]}`,
 			switchOffCase: switchOffCase{fails: []string{".github/copilot/settings.local.json lists crewlet"}}},
-		// `config --list` prints the mode Copilot resolves from both keys.
+		// COPILOT ANSWERS EXTENSIONS RESOLVED, `enabled` and `mode` both.
 		"the home switches extensions off": {
 			home:          `{"extensions":{"enabled":false}}`,
-			settings:      "experimental=true\nextensions.enabled=false\nextensions.mode=disabled\n",
+			answer:        `{"extensions":{"enabled":false,"mode":"disabled"}}`,
 			switchOffCase: switchOffCase{fails: []string{settings + " turns extensions off"}}},
 		"the home's legacy mode switches extensions off": {
 			home:          `{"extensions":{"mode":"load_only"}}`,
-			settings:      "experimental=true\nextensions.enabled=false\nextensions.mode=disabled\n",
+			answer:        `{"extensions":{"enabled":false,"mode":"disabled"}}`,
 			switchOffCase: switchOffCase{fails: []string{settings + " turns extensions off"}}},
 		"the home's enabled outranks its legacy mode": {
-			home:     `{"extensions":{"mode":"disabled","enabled":true}}`,
-			settings: "experimental=true\nextensions.enabled=true\nextensions.mode=load_and_augment\n"},
-		"the home disables the run's extension": {settings: "extensions.disabledExtensions=user:other\nextensions.disabledExtensions=user:crewlet-notes\n",
+			home:   `{"extensions":{"mode":"disabled","enabled":true}}`,
+			answer: `{"extensions":{"enabled":true,"mode":"load_and_augment"}}`},
+		"the home disables the run's extension": {
+			home:          `{"extensions":{"disabledExtensions":["user:other","user:crewlet-notes"]}}`,
 			switchOffCase: switchOffCase{fails: []string{settings + " lists user:crewlet-notes, the run's notes extension, in extensions.disabledExtensions"}}},
+		// A FILE COPILOT REJECTS AND AN EMPTY ONE BOTH ANSWER `{}`: only its
+		// warning tells them apart (measured on 1.0.129).
 		"Copilot ignores the home's settings whole": {
-			home:          `{"extensions":{"mode":"Disabled"}}`,
-			settings:      dropped,
+			home: `{"extensions":{"mode":"Disabled"}}`, answer: `{}`, warnings: dropped,
 			switchOffCase: switchOffCase{fails: []string{settings + " holds a value Copilot rejects", "Ignoring values from settings.json"}}},
-		// THE HOME'S BYPASS SWITCH BY ITS JSON: true or any string turns --yolo
-		// off and only the boolean false leaves it on, though `config --list`
-		// prints the string "false" as the boolean's line (measured on 1.0.129).
+		"the home's settings are empty": {emptyHome: true},
+		// THE HOME'S BYPASS SWITCH AS COPILOT'S ANSWER HAS IT: true or any
+		// string turns --yolo off and only the boolean false leaves it on; a
+		// top-level key's case it folds or not, of two spellings the last
+		// winning, and inside `permissions` only the exact key counts in either
+		// order (measured on 1.0.129).
 		"the home turns --yolo off": {bridgeOnly: true, home: `{"permissions":{"disableBypassPermissionsMode":true}}`,
-			settings:      "permissions.disableBypassPermissionsMode=true\n",
 			switchOffCase: switchOffCase{fails: []string{settings + " sets permissions.disableBypassPermissionsMode to true", "--yolo"}}},
 		"the home's legacy disable turns --yolo off": {bridgeOnly: true,
 			home:          `{"permissions":{"disableBypassPermissionsMode":"disable"}}`,
-			settings:      "permissions.disableBypassPermissionsMode=disable\n",
 			switchOffCase: switchOffCase{fails: []string{settings + ` sets permissions.disableBypassPermissionsMode to "disable"`}}},
 		"a value of the home's it does not know turns --yolo off": {bridgeOnly: true,
 			home:          `{"permissions":{"disableBypassPermissionsMode":"x"}}`,
-			settings:      "permissions.disableBypassPermissionsMode=x\n",
 			switchOffCase: switchOffCase{fails: []string{settings + ` sets permissions.disableBypassPermissionsMode to "x"`}}},
 		"the home's disabled turns --yolo off": {bridgeOnly: true,
 			home:          `{"permissions":{"disableBypassPermissionsMode":"disabled"}}`,
-			settings:      "permissions.disableBypassPermissionsMode=disabled\n",
 			switchOffCase: switchOffCase{fails: []string{settings + ` sets permissions.disableBypassPermissionsMode to "disabled"`}}},
 		"the home's string false turns --yolo off": {bridgeOnly: true,
 			home:          `{"permissions":{"disableBypassPermissionsMode":"false"}}`,
-			settings:      "permissions.disableBypassPermissionsMode=false\n",
 			switchOffCase: switchOffCase{fails: []string{settings + ` sets permissions.disableBypassPermissionsMode to "false"`}}},
 		"the home's empty string turns --yolo off": {bridgeOnly: true,
 			home:          `{"permissions":{"disableBypassPermissionsMode":""}}`,
-			settings:      "permissions.disableBypassPermissionsMode=\n",
 			switchOffCase: switchOffCase{fails: []string{settings + ` sets permissions.disableBypassPermissionsMode to ""`}}},
-		"the home's false leaves --yolo on": {home: `{"permissions":{"disableBypassPermissionsMode":false}}`,
-			settings: "permissions.disableBypassPermissionsMode=false\n"},
+		"the home's false leaves --yolo on": {home: `{"permissions":{"disableBypassPermissionsMode":false}}`},
+		"the home's switch under a key Copilot reads in another case": {bridgeOnly: true,
+			home:          `{"Permissions":{"disableBypassPermissionsMode":true}}`,
+			answer:        `{"permissions":{"disableBypassPermissionsMode":true}}`,
+			switchOffCase: switchOffCase{fails: []string{settings + " sets permissions.disableBypassPermissionsMode to true"}}},
+		"the home's switch under a key Copilot ignores in another case": {
+			home:     `{"permissionS":{"disableBypassPermissionsMode":true}}`,
+			warnings: "Warning: Ignoring unknown top-level key(s) in user settings file \"/.copilot/settings.json\": \"permissionS\".\n"},
+		"the home's switch beside a spelling Copilot ignores": {bridgeOnly: true,
+			home:          `{"permissions":` + yoloOff + `}`,
+			switchOffCase: switchOffCase{fails: []string{settings + " sets permissions.disableBypassPermissionsMode to true"}}},
+		"the home's switch after a spelling Copilot ignores": {bridgeOnly: true,
+			home:          `{"permissions":{"disableBypassPermissionsmode":false,"disableBypassPermissionsMode":true}}`,
+			switchOffCase: switchOffCase{fails: []string{settings + " sets permissions.disableBypassPermissionsMode to true"}}},
+		"a spelling of the home's switch Copilot ignores": {home: `{"permissions":` + yoloOn + `}`},
+		"a spelling of the home's switch Copilot ignores, first": {
+			home: `{"permissions":{"disableBypassPermissionsmode":true,"disableBypassPermissionsMode":false}}`},
+		// AN ANSWER OF NO OBJECT, or a Copilot without --json, refuses the run.
+		"Copilot answers its JSON listing with no object": {
+			answer: "error: unexpected argument '--json' found",
+			switchOffCase: switchOffCase{fails: []string{"answered `config --list --json` for", settings +
+				` with "error: unexpected argument '--json' found", not an object`}}},
+		"Copilot answers its JSON listing with permissions of another type": {
+			answer: `{"permissions":true}`,
+			switchOffCase: switchOffCase{fails: []string{"answered `config --list --json` for", settings +
+				" with permissions true, not an object"}}},
+		"Copilot answers its JSON listing with servers of another type": {
+			answer: `{"disabledMcpServers":"crewlet"}`,
+			switchOffCase: switchOffCase{fails: []string{"answered `config --list --json` for", settings +
+				` with disabledMcpServers "crewlet", not a list of strings`}}},
+		"Copilot answers no JSON listing": {home: `{"model":"m"}`, askFails: true,
+			switchOffCase: switchOffCase{fails: []string{"copilot config --list --json exited 2: error: unexpected argument " +
+				"'--json' found", "from 1.0.129 on"}}},
 		// EVERY HOME MCP FILE 1.0.129 WAS MEASURED ON starts the run: its own
 		// server answered beside each, whole files rejected and entries alike.
 		"Copilot rejects the home's MCP file: cut short": {bridgeOnly: true,
@@ -166,7 +221,7 @@ func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 		"Copilot rejects the home's MCP file: an unknown type": {bridgeOnly: true,
 			mcpFile: `{"mcpServers":{"mini":{"type":"nosuch"}}}`},
 		"Copilot rejects the home's MCP file: not JSON":   {bridgeOnly: true, mcpFile: "not json"},
-		"Copilot rejects the home's MCP file: an array":   {bridgeOnly: true, settings: "experimental=true\n", mcpFile: "[]"},
+		"Copilot rejects the home's MCP file: an array":   {bridgeOnly: true, mcpFile: "[]"},
 		"Copilot rejects the home's MCP file: no servers": {bridgeOnly: true, mcpFile: "{}"},
 		"Copilot rejects an entry of the home's MCP file": {bridgeOnly: true,
 			mcpFile: `{"mcpServers":{"mini":{"type":"local","command":"python3","args":["-I","m.py"],"tools":["*"]},"broken":{"type":"local"}}}`},
@@ -262,6 +317,25 @@ func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 		"a rule family named in lower case is known": {policy: `{"permissions":{"deny":["shell(rm)"]}}`},
 		"an unknown key beside the rule families is ignored": {
 			policy: `{"permissions":{"deny":["CustomTool(x)","Domain(example.com)"],"bogusKey":true}}`},
+		// COPILOT READS THE POLICY'S KEYS EXACTLY at every level, in either
+		// order: a key in another case is one it ignores, or in a server
+		// list's entry one it rejects (measured on 1.0.129).
+		"the policy's switch under a key in another case": {policy: `{"Permissions":{"disableBypassPermissionsMode":true}}`},
+		"the policy's switch in another case":             {policy: `{"permissions":{"disableBypassPermissionsmode":true}}`},
+		"the policy's switch beside a spelling in another case": {notesOnly: true,
+			policy:        `{"permissions":` + yoloOff + `}`,
+			switchOffCase: switchOffCase{fails: []string{policy + " sets permissions.disableBypassPermissionsMode to true"}}},
+		"the policy's switch after a spelling in another case": {notesOnly: true,
+			policy:        `{"permissions":{"disableBypassPermissionsmode":false,"disableBypassPermissionsMode":true}}`,
+			switchOffCase: switchOffCase{fails: []string{policy + " sets permissions.disableBypassPermissionsMode to true"}}},
+		"a spelling of the policy's switch in another case": {policy: `{"permissions":` + yoloOn + `}`},
+		"a spelling of the policy's switch in another case, first": {
+			policy: `{"permissions":{"disableBypassPermissionsmode":true,"disableBypassPermissionsMode":false}}`},
+		"the policy's strict lock in another case": {policy: `{"StrictPluginOnlyCustomization":true}`},
+		"the policy's allow list in another case":  {policy: `{"allowedmcpservers":[]}`},
+		"a server list's entry naming its key in another case": {plain: true,
+			policy:        `{"deniedMcpServers":[{"servername":"mini"}]}`,
+			switchOffCase: switchOffCase{fails: []string{policy + " sets deniedMcpServers.0 to {", closed}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -275,6 +349,7 @@ func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 			}
 			t.Cleanup(func() { box.Close(t.Context()) })
 			home := box.Home()
+			paths := executor.PathsFor(box)
 			owner := os.Getuid()
 			if tc.notOwned {
 				owner++
@@ -283,12 +358,21 @@ func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 			if err = runner.Install(t.Context(), box); err != nil {
 				t.Fatal(err)
 			}
-			writeBoxStandIn(t, box, executor.PathsFor(box).BinDir()+"/copilot", copilotGuardStandIn)
-			if tc.home != "" {
+			writeBoxStandIn(t, box, paths.BinDir()+"/copilot", copilotGuardStandIn)
+			// A login profile turning Copilot offline, which the run unsets.
+			plant(t, box, map[string]string{".profile": "export COPILOT_OFFLINE=true\n"})
+			if tc.home != "" || tc.emptyHome {
 				plant(t, box, map[string]string{".copilot/settings.json": tc.home})
 			}
-			plant(t, box, map[string]string{"answer.settings": tc.settings, "answer.repo": tc.repo,
-				"answer.local": tc.local})
+			for file, answer := range map[string]string{"answer.settings": tc.answer, "answer.warnings": tc.warnings,
+				"answer.repo": tc.repo, "answer.local": tc.local} {
+				if answer != "" {
+					plant(t, box, map[string]string{file: answer})
+				}
+			}
+			if tc.askFails {
+				plant(t, box, map[string]string{"answer.fails": "error: unexpected argument '--json' found\n"})
+			}
 			if tc.mcpFile != "" {
 				plant(t, box, map[string]string{".copilot/mcp-config.json": tc.mcpFile})
 			}
@@ -333,9 +417,10 @@ func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 					t.Errorf("copilot was started with --enable-memory %v where the settings turn memory "+
 						"off %v:\n%s", on, tc.memoryOff, args)
 				}
-				if tc.plain {
-					return
+				if !strings.Contains(string(args), "--experimental\n") {
+					t.Errorf("copilot was started without --experimental, so it loads no extension:\n%s", args)
 				}
+				checkSettingsAre(t, home, "run.settings", "the run started on", tc.home, tc.home != "" || tc.emptyHome)
 			} else {
 				before, _ := os.ReadFile(home + settings)
 				if _, err = runner.Start(t.Context(), box, req); err == nil {
@@ -358,16 +443,40 @@ func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 				if _, written := os.Stat(home + "/.copilot/config.json"); written == nil {
 					t.Error("a refused run wrote the home's config.json")
 				}
+			}
+			if _, left := os.Lstat(paths.CopilotGuardDir()); left == nil {
+				t.Errorf("the guard left its scratch %s behind", paths.CopilotGuardDir())
+			}
+			if tc.askFails {
 				return
 			}
-			var asked map[string]any
-			if raw, _ := os.ReadFile(filepath.Join(home, "asked.settings")); json.Unmarshal(raw, &asked) != nil ||
-				asked["experimental"] != true {
-				t.Errorf("Copilot was asked about settings %s, want the run's own beside the home's", raw)
+			checkSettingsAre(t, home, "asked.settings", "Copilot was asked about", tc.home, tc.home != "" || tc.emptyHome)
+			env, _ := os.ReadFile(filepath.Join(home, "asked.env"))
+			for _, want := range []string{"COPILOT_HOME=" + paths.CopilotGuardDir() + "/home\n", "COPILOT_AUTO_UPDATE=false\n",
+				"GITHUB_COPILOT_PROMPT_MODE_EXTENSIONS=true\n"} {
+				if !strings.Contains("\n"+string(env), "\n"+want) {
+					t.Errorf("Copilot was asked without %q in the run's environment:\n%s", want, env)
+				}
+			}
+			if strings.Contains("\n"+string(env), "\nCOPILOT_OFFLINE=") {
+				t.Errorf("Copilot was asked with the profile's COPILOT_OFFLINE, which the run unsets:\n%s", env)
 			}
 			if raw, _ := os.ReadFile(filepath.Join(home, "asked.other")); len(raw) > 0 {
 				t.Errorf("the guard asked Copilot more than the settings: %s", raw)
 			}
 		})
+	}
+}
+
+// checkSettingsAre fails t unless the stand-in's record file under home holds
+// the home's settings byte for byte, or is absent where the home had none.
+func checkSettingsAre(t *testing.T, home, file, what, want string, there bool) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(home, file))
+	switch {
+	case !there && err == nil:
+		t.Errorf("%s settings %q in a home that has none", what, raw)
+	case there && (err != nil || string(raw) != want):
+		t.Errorf("%s settings %q (%v), want the home's %q byte for byte", what, raw, err, want)
 	}
 }
