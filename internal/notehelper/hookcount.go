@@ -230,11 +230,12 @@ func readDaemonStart(path string) (map[string]int64, error) {
 // past its lines at the launch, and each sub-agent's the script names in
 // children (`<lines at the launch> <path>` a line), each step's trace, never a
 // compaction's summary requests; a line past [engineLineBytes] is a trace
-// where either end names one, as that count counts a line it skips.
+// where either end names one, and a session event whose ends show none leaves
+// the count unknown ([errCountUnknown]), as that count judges a line it skips.
 type museStepCount struct {
 	pointer, children string
 	tails             map[string]*recordTail
-	n                 int
+	n, unread         int
 }
 
 func newMuseStepCount(pointer, children string) *museStepCount {
@@ -266,6 +267,9 @@ func (m *museStepCount) made() (int, error) {
 			return 0, err
 		}
 	}
+	if m.unread > 0 {
+		return 0, errCountUnknown
+	}
 	return m.n, nil
 }
 
@@ -273,10 +277,14 @@ func (m *museStepCount) made() (int, error) {
 // (internal/sandbox/executor's museTraceNeedle).
 const museTraceNeedle = `"kind":"model_input_trace_recorded"`
 
-// long counts the request of a line past the bound, off its ends.
+// long counts the step of a line past the bound, off its ends; a session
+// event whose ends show no trace may be one, so it is unread.
 func (m *museStepCount) long(head, tail []byte) {
-	if bytes.Contains(head, []byte(museTraceNeedle)) || bytes.Contains(tail, []byte(museTraceNeedle)) {
+	switch {
+	case bytes.Contains(head, []byte(museTraceNeedle)) || bytes.Contains(tail, []byte(museTraceNeedle)):
 		m.n++
+	case bytes.Contains(head, []byte(`"payload_type":"runtime.session"`)):
+		m.unread++
 	}
 }
 
