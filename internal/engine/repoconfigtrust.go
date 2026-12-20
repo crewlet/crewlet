@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/api/auth"
+	"github.com/crewlet/crewlet/internal/api/operator"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -369,7 +370,7 @@ func (d runTrusts) audit(ctx context.Context, act types.RepoConfigTrustActed, wr
 	ev := events.NewFrom(types.NewRepoConfigTrustActed(act), tracing.TraceOf(ctx))
 	ev.Source = types.OperatorSource
 	// A FRESH BUDGET: the call's context may be spent, and the record stands.
-	publishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), auditPublishBudget)
+	publishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), operator.AuditPublishBudget)
 	defer cancel()
 	if perr := e.backends.Queue.Publish(publishCtx, topics.Event(ev.Type), ev); perr != nil {
 		log.WarnContext(ctx, "repo_config_trust_not_audited", "seat", act.AgentHandle,
