@@ -64,6 +64,13 @@ const boxGitBase = "https://git.example.com/box/git"
 
 func newTrustRig(t *testing.T) *trustRig {
 	t.Helper()
+	return newTrustRigOn(t, executor.AntigravityCLIName)
+}
+
+// newTrustRigOn is [newTrustRig] with its run on agent, the harness the
+// launch picked.
+func newTrustRigOn(t *testing.T, agent string) *trustRig {
+	t.Helper()
 	ctx := t.Context()
 	fleet := coordmemory.NewFleet()
 	sent := &publishedQueue{}
@@ -75,7 +82,7 @@ func newTrustRig(t *testing.T) *trustRig {
 		Org: &org.Organization{Name: "Acme", Roles: []*org.Role{seat}}}
 	webID := uuid.New()
 	row, err := pending.BeginLaunch(ctx, sandbox.PendingRun{TurnID: tc.RunID, AgentHandle: tc.Handle(),
-		AgentID: tc.AgentID(), Role: "SWE", Harness: executor.AntigravityCLIName,
+		AgentID: tc.AgentID(), Role: "SWE", Harness: agent,
 		Placement: string(sandbox.Direct), Reply: "tool", CreatedAt: time.Now().UTC(),
 		Repos: []sandbox.RunRepo{{Repo: "web", RepoID: webID.String(), Branch: "seats/swe/x",
 			Access: sandbox.RepoWrite}}}, sandbox.Fence{})
@@ -83,6 +90,32 @@ func newTrustRig(t *testing.T) *trustRig {
 		t.Fatalf("begin the launch: %v", err)
 	}
 	return &trustRig{e: e, fleet: fleet, sent: sent, turn: tc, launch: row.LaunchID, webID: webID}
+}
+
+// chain makes the live company hold the rig's seat on the executor chain
+// keys, drawn from zulu (Claude Code) and agy (Antigravity), both with an
+// in-box runner.
+func (r *trustRig) chain(t *testing.T, keys org.ProviderKeys) {
+	t.Helper()
+	agy := harnessProvider(t, chainMember{key: "agy", agent: executor.AntigravityCLIName, model: "gemini-golden"})
+	zulu := harnessProvider(t, chainMember{key: "zulu", agent: "claude-code", model: "claude-golden"})
+	models, err := phase.NewRegistry([]phase.Entry{{Key: "zulu", Provider: zulu}, {Key: "agy", Provider: agy}})
+	if err != nil {
+		t.Fatalf("NewRegistry: %v", err)
+	}
+	manager, err := sandbox.NewManager(sandbox.ManagerOptions{
+		Providers:        map[sandbox.Placement]sandbox.Provider{sandbox.Direct: sandbox.NewFakeProvider()},
+		DefaultPlacement: sandbox.Direct,
+		Runners: map[string]sandbox.Runner{
+			executor.AntigravityCLIName: sandbox.NewFakeRunner(executor.AntigravityCLIName),
+			"claude-code":               sandbox.NewFakeRunner("claude-code"),
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	r.turn.Seat.LLM = keys
+	r.e.epoch.current.Store(&Company{Org: r.turn.Org, Models: models, catalogue: manager})
 }
 
 // digestOf is a distinct digest per n.
@@ -211,6 +244,42 @@ func TestATrustNamesOnlyARepositoryItsRunCanLoadForItsOwnHarness(t *testing.T) {
 	}
 	if a := rig.audits(); len(a) != 1 || strings.Contains(fmt.Sprintf("%+v", a[0]), "sk-not-real") {
 		t.Errorf("the remote's trust was audited as %+v, its URL's credential included", a)
+	}
+}
+
+// A TRUST MAY NAME ANY HARNESS A LAUNCH OF ITS SEAT RUNS: a fallover launch
+// runs another member of the seat's executor chain and loads that member's
+// trusts, so a run on Claude Code may trust Antigravity's config where
+// Antigravity is in its seat's chain, and is refused it, naming the harnesses
+// the seat's runs do run, where it is not.
+//
+// Mutation: hold the harness to the run's own → the chain case is refused, red.
+func TestATrustMayNameAnyHarnessOfItsSeatsExecutorChain(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		chain org.ProviderKeys
+		ok    bool
+	}{
+		{"Antigravity later in the chain", org.ProviderKeys{"zulu", "agy"}, true},
+		{"a chain without Antigravity", org.ProviderKeys{"zulu"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rig := newTrustRigOn(t, "claude-code")
+			rig.chain(t, tc.chain)
+			got, err := runTrusts{engine: rig.e}.Trust(t.Context(), rig.turn, rig.launch,
+				rig.request(builtin.RepoConfigRepo{Name: "web"}, 0))
+			switch {
+			case tc.ok && (err != nil || got.Trust.Harness != repoconfig.AntigravityCLI || len(rig.held(t)) != 1):
+				t.Fatalf("a trust of a chain member's config answered %+v, %v; want it written", got, err)
+			case !tc.ok && (!errors.Is(err, builtin.ErrRepoConfigOtherHarness) ||
+				!strings.Contains(err.Error(), `your seat's runs run "claude-code", not "antigravity-cli"`)):
+				t.Fatalf("a trust of a harness outside the chain answered %v, want it refused naming claude-code", err)
+			case !tc.ok && len(rig.held(t)) != 0:
+				t.Fatalf("a refused trust left %+v", rig.held(t))
+			}
+		})
 	}
 }
 

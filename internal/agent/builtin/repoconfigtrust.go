@@ -43,9 +43,9 @@ var (
 	ErrRepoNotCheckedOut = errors.New("builtin: the run did not check the repository out")
 	// ErrRepoConfigRunEnded is a call from a run that is no longer running.
 	ErrRepoConfigRunEnded = errors.New("builtin: the run is no longer running")
-	// ErrRepoConfigOtherHarness is a trust for a harness the run does not
-	// run, whose config its box never loads.
-	ErrRepoConfigOtherHarness = errors.New("builtin: the run does not run that harness")
+	// ErrRepoConfigOtherHarness is a trust for a harness no launch of the
+	// seat runs, whose config no box of its loads.
+	ErrRepoConfigOtherHarness = errors.New("builtin: no run of the seat runs that harness")
 	// ErrRepoConfigRepoRefused is a repository no trust can be keyed by, the
 	// wrapping error saying why: a URL of this company's own Gitlet, whose
 	// checkouts are keyed by their id, or a key past the store's bound.
@@ -151,8 +151,9 @@ func (t *TrustRepositoryConfig) Description() string {
 		"fork, an outsider's branch) ask with " + AskAndWaitTool + " first. Pass the digest and roots " +
 		"exactly as the repo-config command your instructions name printed them, with why you trust it: " +
 		"the digest covers every file as you read it, so a file changed since loads nothing until you " +
-		"trust it again. With revoke: true it withdraws a trust you gave, named by repo, harness and " +
-		"digest; a harness already running keeps what it loaded."
+		"trust it again. You may trust the config of any harness your seat's runs may run. With revoke: " +
+		"true it withdraws a trust you gave, named by repo, harness and digest; a harness already " +
+		"running keeps what it loaded."
 }
 
 // Parameters is a trust's schema: the repository, its harness, the digest
@@ -274,7 +275,7 @@ func (t *TrustRepositoryConfig) refusal(ctx context.Context, repo RepoConfigRepo
 			" End your turn.")
 	case errors.Is(err, ErrRepoConfigOtherHarness):
 		return failedArg("harness", tool+": "+deskWhy(err, ErrRepoConfigOtherHarness)+": trust only the "+
-			"config of the harness your run runs, the one its box loads. "+nothing)
+			"config of a harness your seat's runs run, which a box of yours loads. "+nothing)
 	case errors.Is(err, ErrRepoConfigRepoRefused):
 		return failedArg("repo", tool+": "+deskWhy(err, ErrRepoConfigRepoRefused)+". "+nothing)
 	}

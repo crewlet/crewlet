@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/repoconfig"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/tracing"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // runTrusts is where `trust_repository_config` keeps a seat's trusts in a
@@ -52,7 +53,8 @@ const repoConfigWriteAttempts = 3
 // the store holds: Held where it was there already, and Dropped the digests of
 // the same repository and harness removed past
 // [coord.MaxRepoConfigTrustsPerRepo]. Refused, naming why, for a job that is
-// no longer running, another harness's config, or a repository it cannot key.
+// no longer running, a harness no launch of the seat runs, or a repository it
+// cannot key.
 func (d runTrusts) Trust(ctx context.Context, turn *turnctx.Turn, launch string,
 	req builtin.RepoConfigTrustRequest) (_ builtin.RepoConfigTrusted, err error) {
 
@@ -65,9 +67,8 @@ func (d runTrusts) Trust(ctx context.Context, turn *turnctx.Turn, launch string,
 	if err != nil {
 		return builtin.RepoConfigTrusted{}, err
 	}
-	if run.Harness != string(req.Harness) {
-		return builtin.RepoConfigTrusted{}, fmt.Errorf("%w: this run runs %s, not %s",
-			builtin.ErrRepoConfigOtherHarness, run.Harness, req.Harness)
+	if err = d.mayTrust(run, turn, req.Harness); err != nil {
+		return builtin.RepoConfigTrusted{}, err
 	}
 	ref, fleet, err := d.ref(run, turn, req.Repo, req.Harness, req.Digest)
 	if err != nil {
@@ -196,6 +197,29 @@ func (d runTrusts) ref(run sandbox.PendingRun, turn *turnctx.Turn, repo builtin.
 			builtin.CodeCheckoutTool)
 	}
 	return ref, e.backends.Fleet, nil
+}
+
+// mayTrust refuses h unless a launch of the turn's seat may run it: the
+// run's own harness, or any member of the seat's executor chain in the live
+// company, since a fallover launch runs that member and loads its trusts.
+func (d runTrusts) mayTrust(run sandbox.PendingRun, turn *turnctx.Turn, h repoconfig.Harness) error {
+	runs := []string{run.Harness}
+	if c := d.engine.Company(); c != nil && c.Org != nil {
+		if id, err := uuid.Parse(turn.AgentID()); err == nil {
+			if seat := c.Org.AgentSeatByID(id); seat != nil {
+				for _, agent := range chainAgents(c, seat) {
+					if !slices.Contains(runs, agent.Harness()) {
+						runs = append(runs, agent.Harness())
+					}
+				}
+			}
+		}
+	}
+	if slices.Contains(runs, string(h)) {
+		return nil
+	}
+	return fmt.Errorf("%w: your seat's runs run %s, not %q", builtin.ErrRepoConfigOtherHarness,
+		words.And(runs), h)
 }
 
 // trustHeld is the record of ref the store holds, with its version.

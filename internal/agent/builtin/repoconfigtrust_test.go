@@ -319,8 +319,8 @@ func TestATrustIsRefusedWhereNoRunOfASeatCanHoldIt(t *testing.T) {
 	}{
 		{builtin.ErrRepoNotCheckedOut, tools.RefusalNotFound, builtin.CodeCheckoutTool},
 		{builtin.ErrRepoConfigRunEnded, tools.RefusalNotRunning, "no longer running"},
-		{fmt.Errorf("%w: this run runs claude-code", builtin.ErrRepoConfigOtherHarness), tools.RefusalInvalid,
-			"this run runs claude-code: trust only"},
+		{fmt.Errorf("%w: your seat's runs run claude-code", builtin.ErrRepoConfigOtherHarness),
+			tools.RefusalInvalid, "your seat's runs run claude-code: trust only"},
 		{fmt.Errorf("%w: name it as you checked it out", builtin.ErrRepoConfigRepoRefused), tools.RefusalInvalid,
 			"name it as you checked it out. Nothing was trusted."},
 		{fmt.Errorf("%w: the store is away", coord.ErrUnavailable), tools.RefusalUnavailable,
