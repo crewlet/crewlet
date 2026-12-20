@@ -4,8 +4,8 @@
 //
 // A run is DETACHED: the launch starts it, the turn suspends, and the engine
 // resumes that turn with the run's report when it completes, possibly
-// after a restart or on another node. Nothing parks a goroutine on a job: a
-// goroutine does not survive a restart, and a harness outlives a deploy.
+// after a restart or on another node. No goroutine waits on a job: none
+// survives a restart, and a harness outlives a deploy.
 //
 // A run that asks a person something parks, and the seat goes free. The answer
 // is matched by the CONVERSATION it was asked in ([ConversationRef.Answers]),
@@ -25,10 +25,10 @@
 //
 // Every subject a run is reached on is named by its row's seat ID (ADR-0013);
 // the handle is this node's bookkeeping key, never an address. A box is
-// touched only on its launching node's host (ADR-0065, boxhost.go). What a run
-// pushed to Gitlet is the push record's account ([RunPushes]); an unreadable
-// record is said unknown, never left out, since silence reads as "nothing
-// pushed".
+// touched only on its launching node's host (ADR-0065, boxhost.go); a home
+// file it refused is resolved in it and the target tried once ([HomeFiles]).
+// What a run pushed to Gitlet is the push record's account ([RunPushes]); an
+// unreadable one is said unknown, never left out as "nothing pushed".
 //
 // AND A HOOK'S NOTE IS READ ONLY ONCE ITS JOB'S SESSION SHOWS IT: a hook only
 // SERVES it ([PendingStore.ServeHook]). Every read of a job's box at its end
@@ -188,8 +188,8 @@
 //
 // # Seat counts
 //
-// Both counts move in one step under the lock (a park is a decrement and an
-// increment), clamped at zero, and the inbox hold follows at the transition.
+// Both counts move in one step under the lock (a park moves both), clamped at
+// zero, and the inbox hold follows at the transition.
 // A seat holds up to its cap of runs in [Holding], one per conversation
 // (ADR-0169): a launch or an answer's resume reserves its slot with its write,
 // under the lock, or waits ([SeatFull], [ConversationBusy]). Mail waiting on a
@@ -197,8 +197,8 @@
 //
 // # Recounting a seat
 //
-// From one listing, the store the arbiter; a store that cannot be read leaves
-// the counts alone. A recount during which this node moved the seat reads again.
+// From one listing, the store the arbiter; an unreadable store leaves the
+// counts alone. A recount during which this node moved the seat reads again.
 //
 // # Every write that moves a run between its seat's sets moves the count once
 //

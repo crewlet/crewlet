@@ -38,6 +38,11 @@ type FakeSandbox struct {
 	id    string
 	home  string
 	files map[string][]byte
+	// links and specials are what [FakeSandbox.LinkInPlace] and
+	// [FakeSandbox.PipeInPlace] put at a path: a link's target as written, a
+	// special file's kind ([NotRegularFileError.Kind]).
+	links    map[string]string
+	specials map[string]string
 	// inodes is each file's identity, a new one each time a write replaces
 	// it, kept by an edit in place ([FakeSandbox.AppendInPlace]): a body asks
 	// it as a host box asks its descriptor ([ChangeOf]).
@@ -123,7 +128,7 @@ var _ Sandbox = (*FakeSandbox)(nil)
 // [MaxFileBytes], as every real box does.
 func NewFakeSandbox(id string) *FakeSandbox {
 	return &FakeSandbox{id: id, home: DefaultHome, files: map[string][]byte{}, inodes: map[string]uint64{},
-		edits: map[string]uint64{}}
+		edits: map[string]uint64{}, links: map[string]string{}, specials: map[string]string{}}
 }
 
 // EngineHost is the name the engine host answers to inside the box, as a
@@ -201,6 +206,9 @@ func (s *FakeSandbox) Exec(ctx context.Context, cmd string, opts ExecOptions) (E
 		}
 		kernel, _ := s.EngineKernel()
 		return ExecResult{Stdout: hostreach.Answer(kernel)}, nil
+	}
+	if cmd == homeResolveScript {
+		return s.resolveHome(opts.Env), nil
 	}
 	if s.ExecFunc != nil {
 		return s.ExecFunc(ctx, cmd, opts)
@@ -294,6 +302,12 @@ func (s *FakeSandbox) WriteFile(ctx context.Context, p string, content []byte) e
 // way leaves the file as it was, as every real backend's staged write does
 // ([Sandbox.WriteStream]). An empty source stores nil, read as an empty file.
 func (s *FakeSandbox) WriteStream(ctx context.Context, p string, content io.Reader) error {
+	s.mu.Lock()
+	_, refused := s.landLocked(p, true)
+	s.mu.Unlock()
+	if refused != nil {
+		return refused
+	}
 	got, err := io.ReadAll(readUnder(ctx, content))
 	if err != nil {
 		return fmt.Errorf("sandbox: write %s: %w", p, err)
@@ -306,7 +320,11 @@ func (s *FakeSandbox) WriteStream(ctx context.Context, p string, content io.Read
 	if s.closed {
 		return errors.New("sandbox: box is closed")
 	}
-	s.replaceLocked(p, got)
+	at, err := s.landLocked(p, true)
+	if err != nil {
+		return err
+	}
+	s.replaceLocked(at, got)
 	return nil
 }
 
@@ -317,7 +335,7 @@ func (s *FakeSandbox) WriteStream(ctx context.Context, p string, content io.Read
 // ([FakeSandbox.CapReads]) — by the real backends' own rule ([readCapped]), so
 // a test through this twin certifies no read a real box would refuse.
 func (s *FakeSandbox) ReadFile(ctx context.Context, p string) ([]byte, error) {
-	content, err := s.content(p)
+	content, _, err := s.content(p)
 	if err != nil || content == nil {
 		return nil, err
 	}
@@ -327,7 +345,7 @@ func (s *FakeSandbox) ReadFile(ctx context.Context, p string) ([]byte, error) {
 // OpenWhole opens the file as it stands now, refused past the box's whole-read
 // cap as [FakeSandbox.ReadFile] refuses it.
 func (s *FakeSandbox) OpenWhole(ctx context.Context, p string) (io.ReadCloser, int64, error) {
-	content, err := s.content(p)
+	content, at, err := s.content(p)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -335,22 +353,22 @@ func (s *FakeSandbox) OpenWhole(ctx context.Context, p string) (io.ReadCloser, i
 	if limit := s.ReadCap(); size > int64(limit) {
 		return nil, 0, &FileTooLargeError{Path: p, Limit: limit, Size: size}
 	}
-	return s.body(p, content, 0, size), size, nil
+	return s.body(at, content, 0, size), size, nil
 }
 
 // OpenFile streams the file whole, as every real backend does: a machine
 // stream is never refused for its size.
 func (s *FakeSandbox) OpenFile(ctx context.Context, p string) (io.ReadCloser, error) {
-	content, err := s.content(p)
+	content, at, err := s.content(p)
 	if err != nil {
 		return nil, err
 	}
-	return s.body(p, content, 0, int64(len(content))), nil
+	return s.body(at, content, 0, int64(len(content))), nil
 }
 
 // ReadTail answers the file's last n bytes and its whole size.
 func (s *FakeSandbox) ReadTail(ctx context.Context, p string, n int) (FileTail, error) {
-	content, err := s.content(p)
+	content, _, err := s.content(p)
 	if err != nil {
 		return FileTail{}, err
 	}
@@ -363,13 +381,13 @@ func (s *FakeSandbox) ReadTail(ctx context.Context, p string, n int) (FileTail, 
 
 // OpenTail streams the file's last n bytes, with its whole size.
 func (s *FakeSandbox) OpenTail(ctx context.Context, p string, n int64) (io.ReadCloser, int64, error) {
-	content, err := s.content(p)
+	content, at, err := s.content(p)
 	if err != nil {
 		return nil, 0, err
 	}
 	size := int64(len(content))
 	start := max(size-max(n, 0), 0)
-	return s.body(p, content, start, size-start), size, nil
+	return s.body(at, content, start, size-start), size, nil
 }
 
 // OpenRange streams at most n bytes of the file from off, with its whole size:
@@ -378,13 +396,13 @@ func (s *FakeSandbox) OpenRange(ctx context.Context, p string, off, n int64) (io
 	if err := rangeRefused(p, off, n); err != nil {
 		return nil, 0, err
 	}
-	content, err := s.content(p)
+	content, at, err := s.content(p)
 	if err != nil {
 		return nil, 0, err
 	}
 	size := int64(len(content))
 	from := min(off, size)
-	return s.body(p, content, from, min(n, size-from)), size, nil
+	return s.body(at, content, from, min(n, size-from)), size, nil
 }
 
 // body is the read of the n bytes from from of a file whose whole the open
@@ -438,16 +456,21 @@ func (d deliveredReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// content is one file's bytes, or the error a test scripted for reading it.
-func (s *FakeSandbox) content(p string) ([]byte, error) {
+// content is one file's bytes and where p landed ([FakeSandbox.landLocked]),
+// or the error a test scripted for reading it.
+func (s *FakeSandbox) content(p string) ([]byte, string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.ReadErr != nil {
 		if err := s.ReadErr(path.Clean(p)); err != nil {
-			return nil, err
+			return nil, "", err
 		}
 	}
-	return slices.Clone(s.files[path.Clean(p)]), nil
+	at, err := s.landLocked(p, false)
+	if err != nil {
+		return nil, "", err
+	}
+	return slices.Clone(s.files[at]), at, nil
 }
 
 // Touch records when it came, on the clock the case runs under, and ends
@@ -560,6 +583,8 @@ func (s *FakeSandbox) Put(p, content string) {
 func (s *FakeSandbox) replaceLocked(p string, content []byte) {
 	s.inode++
 	s.files[path.Clean(p)], s.inodes[path.Clean(p)] = content, s.inode
+	delete(s.links, path.Clean(p))
+	delete(s.specials, path.Clean(p))
 }
 
 // AppendInPlace adds more to the end of the file at p, the same file, as a

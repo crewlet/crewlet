@@ -184,6 +184,7 @@ func TestEveryBoxScriptOfTheSandboxHoldsItsNumbersInAShellOf32BitIntegers(t *tes
 		"a pod's write":          kubeWriting("/home/box/f", "/home/box/.s", 5),
 		"a pod's streamed write": kubeLanding("/home/box/f", "/home/box/.s", 5),
 		"a kept pod's scan":      scan,
+		"a home file's resolve":  homeResolveScript,
 	}
 	for which, script := range scripts {
 		for _, unheld := range boxscripttest.Unheld(script) {

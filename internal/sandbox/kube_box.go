@@ -225,7 +225,7 @@ func kubeStage(abs string) (string, error) {
 	if _, err := rand.Read(id[:]); err != nil {
 		return "", fmt.Errorf("sandbox: drawing a staged file's name: %w", err)
 	}
-	return path.Join(path.Dir(abs), ".crewlet-write-"+hex.EncodeToString(id[:])), nil
+	return path.Join(path.Dir(abs), kubeStagedPrefix+hex.EncodeToString(id[:])), nil
 }
 
 // WriteFile implements [Sandbox] in one exec: content staged beside the path,
