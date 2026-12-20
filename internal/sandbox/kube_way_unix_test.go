@@ -78,8 +78,7 @@ func TestAKubernetesBoxWalksAFilesWayAsARootDoesInEveryShell(t *testing.T) {
 		for shell, argv := range sweepShells(t) {
 			t.Run(shell+"/"+rel, func(t *testing.T) {
 				t.Parallel()
-				script := strings.ReplaceAll("p="+path.Join(DefaultHome, rel)+"\n"+kubeWay+
-					`printf '%s\n' "$p"`, DefaultHome, home)
+				script := kubeOnHost("p="+path.Join(DefaultHome, rel)+"\n"+kubeWay+`printf '%s\n' "$p"`, home)
 				cmd := exec.CommandContext(t.Context(), argv[0], append(argv[1:], "-c", script)...) //nolint:gosec // the case's own script
 				out, err := cmd.Output()
 				if err != nil {
