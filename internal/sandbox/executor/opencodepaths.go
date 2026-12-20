@@ -144,3 +144,28 @@ func (p Paths) OpenCodeCheckoutsOffBy() string { return p.OpenCodeCheckouts() + 
 // written and named as the notes plugin is ([Paths.OpenCodeSteerPlugin]), and
 // for the same reasons a directory of its own.
 func (p Paths) OpenCodeCheckoutsPlugin() string { return p.WorkDir() + "/opencode-checkouts-plugin" }
+
+// OpenCodeServer is where a run's script keeps its OpenCode server's address
+// while it runs.
+func (p Paths) OpenCodeServer() string { return p.WorkDir() + "/opencode-server" }
+
+// OpenCodeVersionRead is where a run's script reads OpenCode's version into.
+func (p Paths) OpenCodeVersionRead() string { return p.WorkDir() + "/opencode-version" }
+
+// OpenCodeAnswer is the answer of the one OpenCode call a run's script has
+// under way ([openCodeAnswerFile]).
+func (p Paths) OpenCodeAnswer() string { return p.WorkDir() + "/opencode-answer" }
+
+// OpenCodeContext is where a run's script measures the message list's pages
+// ([openCodeContext]).
+func (p Paths) OpenCodeContext() string { return p.WorkDir() + "/opencode-context" }
+
+// OpenCodeCall is the pid and status files' stem of a bounded call tag names
+// ([openCodeBounded]), the clear removing every tag's ([openCodeCallFiles]).
+func (p Paths) OpenCodeCall(tag string) string { return p.WorkDir() + "/" + openCodeCallStem + tag }
+
+// openCodeCallStem begins every [Paths.OpenCodeCall].
+const openCodeCallStem = "opencode-call-"
+
+// openCodeCallFiles is the pattern every bounded call's files match.
+const openCodeCallFiles = openCodeCallStem + "*"

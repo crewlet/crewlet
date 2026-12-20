@@ -1186,7 +1186,7 @@ func writeMuseCheckouts(ctx context.Context, box sandbox.Sandbox, req sandbox.Ru
 func museWiring(paths Paths) string {
 	q := shellword.Quote
 	plugin := paths.MuseNotesPlugin()
-	errs := q(paths.WorkDir() + "/muse-wiring-error")
+	errs := q(paths.MuseWiringError())
 	installed := q(paths.MuseNotesInstall())
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
@@ -1235,16 +1235,16 @@ var (
 // back left in them out before the next run in the box, whichever harness it
 // runs: the servers it added, by the names it recorded
 // ([Paths.MuseServersAdded]), with their bridge's token, and its standing
-// instructions and its plugin's capability records, the home's own put back
-// from the held copy ([Paths.MuseHeldSettings], [museAppendBack],
-// [museCapabilitiesBack]). Every other key stays as the file holds it, an
-// edit made since included; nothing where neither is held. A RECORD A RUN
-// LEFT LOST ([shapeLost]) is never read: the servers are named from the
-// files it was written from ([museServersListed]), else stay, as does what
-// a lost held copy would restore, each said ([sandbox.HomeLeft]); settings
-// that are no regular file are removed, the held copy written in their place.
+// instructions and plugin capability records, the home's own put back from
+// the held copy ([Paths.MuseHeldSettings], [museAppendBack],
+// [museCapabilitiesBack]); other keys stay, nothing where neither is held. A
+// RECORD A RUN LEFT LOST ([shapeLost]) is never read: the servers are named
+// from the files it was written from ([museServersListed]), else stay, as does
+// what a lost held copy would restore, each said ([sandbox.HomeLeft]), the held
+// copy set aside where the servers stay ([heldAside]); settings that lead to
+// no regular file are removed, the held copy written in their place.
 func (Muse) mendHome(ctx context.Context, box sandbox.Sandbox, p Paths) ([]sandbox.HomeLeft, error) {
-	shapes, err := recordShapes(ctx, box, p.MuseServersAdded(), p.MuseHeldSettings(), p.MuseSettings())
+	shapes, err := shapesOf(ctx, box, p.MuseSettings(), p.MuseServersAdded(), p.MuseHeldSettings())
 	if err != nil {
 		return nil, err
 	}
@@ -1254,6 +1254,7 @@ func (Muse) mendHome(ctx context.Context, box sandbox.Sandbox, p Paths) ([]sandb
 	}
 	var left []sandbox.HomeLeft
 	var names []string
+	unnamed := false
 	switch added {
 	case shapeFile:
 		var raw []byte
@@ -1267,9 +1268,7 @@ func (Muse) mendHome(ctx context.Context, box sandbox.Sandbox, p Paths) ([]sandb
 		if listed, ok, err = museServersListed(ctx, box, p); err != nil {
 			return nil, err
 		}
-		if names = listed; !ok {
-			left = append(left, sandbox.HomeLeft{Harness: MuseName, What: sandbox.HomeLeftServers})
-		}
+		names, unnamed = listed, !ok
 	}
 	var home []byte
 	switch held {
@@ -1284,6 +1283,15 @@ func (Muse) mendHome(ctx context.Context, box sandbox.Sandbox, p Paths) ([]sandb
 	case shapeFile:
 		if err = museMendSettings(ctx, box, p, names, home, held == shapeFile); err != nil {
 			return nil, err
+		}
+		if unnamed {
+			left = append(left, sandbox.HomeLeft{Harness: MuseName, What: sandbox.HomeLeftServers})
+			if held == shapeFile {
+				if err = setAside(ctx, box, p.MuseHeldSettings(), p.MuseSettings()); err != nil {
+					return nil, err
+				}
+				left = append(left, sandbox.HomeLeft{Harness: MuseName, What: sandbox.HomeLeftHeld})
+			}
 		}
 	case shapeLost:
 		// THE RUN'S OWN, nothing of the home's in it to mend: removed, and the
@@ -1331,7 +1339,11 @@ func museMendSettings(ctx context.Context, box sandbox.Sandbox, p Paths, names [
 			return err
 		}
 	}
-	if err = writeJSON(ctx, box, p.MuseSettings(), settings); err != nil {
+	blob, err := json.MarshalIndent(settings, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err = writeHome(ctx, box, p, p.MuseSettings(), blob); err != nil {
 		return fmt.Errorf("executor: writing Muse Code's settings: %w", err)
 	}
 	return nil
@@ -1370,6 +1382,9 @@ func museServersListed(ctx context.Context, box sandbox.Sandbox, p Paths) ([]str
 func (m Muse) homeLeft(paths Paths, kind sandbox.HomeLeftKind) (string, string, bool) {
 	if kind == sandbox.HomeLeftServers || kind == sandbox.HomeLeftSettings {
 		return "Muse Code", paths.MuseSettings(), true
+	}
+	if kind == sandbox.HomeLeftHeld {
+		return "Muse Code", heldAside(paths.MuseSettings()), true
 	}
 	at, ok := checkoutLeft(m.checkoutHome(paths), kind)
 	return "Muse Code", at, ok
@@ -1491,7 +1506,7 @@ func museCapabilitiesBack(settings map[string]json.RawMessage, home []byte, file
 func (Muse) artifactFiles(p Paths) []string {
 	return []string{p.MuseChildLines(), p.MuseChildRecords(), p.MuseChildRecords() + ".next", p.MuseHeldOpen(), p.MuseTakeConfig(), p.MuseTakeConfigFresh(), p.MuseNoteHelper(),
 		p.MuseNotesInstall(), p.MuseCheckoutLaunch(), p.MuseCheckoutSections(), p.MuseForeignRules(),
-		p.MuseHomeRulesOwn(), p.MusePluginOff()}
+		p.MuseHomeRulesOwn(), p.MusePluginOff(), p.MuseWiringError()}
 }
 
 // artifactDirs is the directories a Muse Code run leaves of its own

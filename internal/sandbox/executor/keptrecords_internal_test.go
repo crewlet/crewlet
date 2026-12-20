@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -169,16 +170,114 @@ func TestEveryPathInTheWorkDirectoryIsClearedOrKeptInShape(t *testing.T) {
 	}
 }
 
+// EVERY PATH BUILT ONTO THE WORK DIRECTORY IS CLEARED OR KEPT: outside a
+// method of Paths, a string the package's source builds with `+` onto the
+// work directory, or onto a path of Paths in it, lands on a path the clear
+// removes or keeps ([clearedOrKept]), or under a directory it does; so a path
+// made where it is used is held as a method's is, and one that is neither is
+// named with the function building it.
+//
+// Mutation: build a path onto the work directory that no list names (or drop
+// a `.next` from a runner's clear list), and this goes red.
+func TestEveryPathBuiltOntoTheWorkDirectoryIsClearedOrKept(t *testing.T) {
+	t.Parallel()
+	p := Paths{Home: "/h"}
+	paths := workDirPaths(t)
+	paths["WorkDir"] = p.WorkDir()
+	methods := pathsMethods(t)
+	built := 0
+	for _, f := range packageFiles(t) {
+		for _, d := range f.Decls {
+			fd, ok := d.(*ast.FuncDecl)
+			if !ok || fd.Body == nil || isPathsMethod(fd, methods) {
+				continue
+			}
+			seen := map[ast.Expr]bool{}
+			ast.Inspect(fd.Body, func(n ast.Node) bool {
+				be, ok := n.(*ast.BinaryExpr)
+				if !ok || be.Op != token.ADD || seen[be] {
+					return true
+				}
+				ops := addOperands(be, seen)
+				call, ok := ops[0].(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				sel, ok := call.Fun.(*ast.SelectorExpr)
+				if !ok {
+					return true
+				}
+				at, ok := paths[sel.Sel.Name]
+				if !ok {
+					return true
+				}
+				built++
+				rest := false
+				for _, op := range ops[1:] {
+					lit, isLit := op.(*ast.BasicLit)
+					if !isLit || lit.Kind != token.STRING {
+						rest = true
+						break
+					}
+					word, err := strconv.Unquote(lit.Value)
+					if err != nil {
+						t.Fatal(err)
+					}
+					at += word
+				}
+				if rest {
+					// What follows is not known here: only a directory the clear
+					// removes or keeps holds whatever it is.
+					at = strings.TrimSuffix(at, "/") + "/x"
+				}
+				if cleared, kept := clearedOrKept(p, at); !cleared && !kept {
+					t.Errorf("%s builds %s onto the work directory, which the clear neither removes nor keeps: "+
+						"make it a method of Paths and add it to its runner's clear lists or to keptRecords",
+						fd.Name.Name, at)
+				}
+				return true
+			})
+		}
+	}
+	if built < 20 {
+		t.Fatalf("found %d paths built onto the work directory, want the package's dozens: the sweep reads too "+
+			"little", built)
+	}
+}
+
+// isPathsMethod reports whether fd is a method of Paths giving a path.
+func isPathsMethod(fd *ast.FuncDecl, methods map[string]int) bool {
+	if fd.Recv == nil || len(fd.Recv.List) != 1 {
+		return false
+	}
+	recv, ok := fd.Recv.List[0].Type.(*ast.Ident)
+	_, gives := methods[fd.Name.Name]
+	return ok && recv.Name == "Paths" && gives
+}
+
+// addOperands is the operands of the `+` chain be, in order, each `+` of it
+// marked seen so the chain is judged once, whole.
+func addOperands(be *ast.BinaryExpr, seen map[ast.Expr]bool) []ast.Expr {
+	seen[be] = true
+	var out []ast.Expr
+	if x, ok := be.X.(*ast.BinaryExpr); ok && x.Op == token.ADD {
+		out = addOperands(x, seen)
+	} else {
+		out = []ast.Expr{be.X}
+	}
+	return append(out, be.Y)
+}
+
 // keptReaders is each function of the package that reads a kept record
 // ([keptRecords]) or a memory setup's file before its clear, by its name, with
 // the call that makes the read safe from what a run left there: the shape
-// looked at first ([recordShapes]), a refusal read as no record
+// looked at first ([recordShapes], [shapesOf]), a refusal read as no record
 // ([setupRecordRefused]), or the record staged afresh by the clear of what
 // stood there ([clearLaunchFiles], [memoryListCommand], [readSetupFiles]).
 var keptReaders = map[string]string{
-	"Grok.mendHome":      "recordShapes",
-	"Kimi.mendHome":      "recordShapes",
-	"Muse.mendHome":      "recordShapes",
+	"Grok.mendHome":      "shapesOf",
+	"Kimi.mendHome":      "shapesOf",
+	"Muse.mendHome":      "shapesOf",
 	"memorySetup":        "setupRecordRefused",
 	"museHold":           "recordShapes",
 	"Runner.priorPlaces": "setupRecordRefused",
@@ -376,7 +475,8 @@ func callsReader(fd *ast.FuncDecl, readers map[string]bool) bool {
 }
 
 // readsKept is whether fd hands a read a kept path: a call of a kept path's
-// method in the read's arguments, or a variable assigned or ranged from one.
+// method in the read's arguments, or a variable assigned or ranged from one,
+// or ranged from a variable holding one.
 func readsKept(fd *ast.FuncDecl, kept, readers map[string]bool) bool {
 	locals := localNames(fd)
 	holds := func(e ast.Node) bool {
@@ -403,7 +503,8 @@ func readsKept(fd *ast.FuncDecl, kept, readers map[string]bool) bool {
 				}
 			}
 		case *ast.RangeStmt:
-			if holds(s.X) {
+			x, ranged := s.X.(*ast.Ident)
+			if holds(s.X) || ranged && tainted[x.Name] {
 				if id, ok := s.Value.(*ast.Ident); ok {
 					tainted[id.Name] = true
 				}

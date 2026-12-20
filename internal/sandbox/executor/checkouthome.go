@@ -453,11 +453,29 @@ func (h checkoutHome) putBack() string {
 	}
 	q := shellword.Quote
 	at := q(h.held + heldLive)
-	// WHICH CANDIDATE WAS HELD, LOST, leaves the held copy nowhere to go.
+	// WHICH CANDIDATE WAS HELD, LOST, or naming no candidate, leaves the held
+	// copy nowhere to go: never written over a file the harness does not read.
 	lost := homeLost(strings.Join([]string{at, q(h.held), q(h.held + heldNone), q(h.held + heldLink)}, " "),
 		sandbox.HomeLeftInstructions, at)
-	return fmt.Sprintf(`{ if %[4]s; then %[5]s; elif [ -f %[1]s ]; then rhl=$(cat %[1]s) && %[2]s && %[3]s && rm -f %[1]s; fi; }`, at,
-		putBackHomeAt(`"$rhl"`, h.held, sandbox.HomeLeftInstructions), h.removeMade(`"$rhl"`), lostFile(at), lost)
+	return fmt.Sprintf(`{ if %[4]s; then %[5]s; elif [ -f %[1]s ]; then rhl=$(cat %[1]s) && if %[6]s; then %[2]s && %[3]s && rm -f %[1]s; `+
+		`else %[5]s; fi; fi; }`, at, putBackHomeAt(`"$rhl"`, h.held, sandbox.HomeLeftInstructions), h.removeMade(`"$rhl"`),
+		lostFile(at), lost, h.candidate(`"$rhl"`))
+}
+
+// candidate is the shell test for the shell word live naming one of the home
+// files the harness reads: one of h.agents, or a line of agentsFrom where that
+// is a file of the run's own.
+func (h checkoutHome) candidate(live string) string {
+	q := shellword.Quote
+	if h.agentsFrom != "" {
+		from := q(h.agentsFrom)
+		return `{ [ -f ` + from + ` ] && [ ! -L ` + from + ` ] && grep -Fxq -- ` + live + ` ` + from + `; }`
+	}
+	words := make([]string, len(h.agents))
+	for i, a := range h.agents {
+		words[i] = q(a)
+	}
+	return `{ case ` + live + ` in ` + strings.Join(words, "|") + `) true;; *) false;; esac; }`
 }
 
 // removeMade is the shell removing, once the home file at the shell word live

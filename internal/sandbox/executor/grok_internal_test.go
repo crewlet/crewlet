@@ -1023,7 +1023,7 @@ func TestEveryGrokLaunchKeepsMemoryOnAndCaptured(t *testing.T) {
 		p := PathsFor(box)
 		for file, content := range c.files {
 			if file == "" {
-				file = p.GrokConfigBox()
+				file = p.GrokConfig()
 			}
 			if err := box.WriteFile(t.Context(), file, []byte(content)); err != nil {
 				t.Fatal(err)

@@ -3,6 +3,7 @@ package executor
 import (
 	"context"
 	"fmt"
+	"path"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -140,20 +141,35 @@ func everyStep(steps ...string) string {
 	return b.String()
 }
 
+// heldAside is where the clear sets the home's own copy of the home file
+// live aside, beside it, when it cannot tell what a run added to live
+// ([sandbox.HomeLeftHeld]): never deleted, as it is the only copy.
+func heldAside(live string) string { return live + ".crewlet-held" }
+
+// setAside moves held, the home's own copy of the home file live a run's
+// launch held, to [heldAside] of live, over one an earlier clear set there.
+func setAside(ctx context.Context, box sandbox.Sandbox, held, live string) error {
+	return execOK(ctx, box, "mv -f -- "+shellword.Quote(held)+" "+shellword.Quote(heldAside(live)),
+		"setting the home's own "+live+" aside")
+}
+
 // writeHome writes body over live, a file of the home's, as the home keeps
-// it: through the link where live is one, by the box's own shell from a
-// staged copy in the run's work directory (the box writes no file through a
-// link from outside it); otherwise as a file.
+// it: through the link where live or a directory above it is one (a dotfiles
+// checkout), by the box's own shell from a staged copy in the run's work
+// directory (the box writes no file through a link from outside it);
+// otherwise as a file.
 func writeHome(ctx context.Context, box sandbox.Sandbox, paths Paths, live string, body []byte) error {
 	q := shellword.Quote
-	res, err := box.Exec(ctx, "[ ! -L "+q(live)+" ] || echo link", sandbox.ExecOptions{})
+	dir := q(path.Dir(live))
+	res, err := box.Exec(ctx, "if [ -L "+q(live)+" ]; then echo link; elif [ -d "+dir+" ] && "+
+		`[ "$(cd -P -- `+dir+` && pwd -P)" != `+dir+" ]; then echo link; fi", sandbox.ExecOptions{})
 	if err != nil {
 		return fmt.Errorf("executor: looking at %s: %w", live, err)
 	}
 	if strings.TrimSpace(res.Stdout) != "link" {
 		return box.WriteFile(ctx, live, body)
 	}
-	staged := paths.WorkDir() + "/home-staged"
+	staged := paths.HomeStaged()
 	if err = box.WriteFile(ctx, staged, body); err != nil {
 		return err
 	}

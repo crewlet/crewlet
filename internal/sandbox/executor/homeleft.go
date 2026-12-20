@@ -3,6 +3,7 @@ package executor
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -28,17 +29,35 @@ const (
 	shapeLost
 )
 
-// recordShapes is how each of paths stands in box, in one exec, at the box's
-// own user: a link at the path, or a directory above it in the work directory
-// that is one, reads as lost. The box names only the paths where something
-// stands, by their place in paths, so a box that names none holds none.
+// recordShapes is how each of paths, records the work directory keeps, stands
+// in box ([shapesOf]).
 func recordShapes(ctx context.Context, box sandbox.Sandbox, paths ...string) ([]recordShape, error) {
+	return shapesOf(ctx, box, "", paths...)
+}
+
+// shapesOf is how each of records stands in box, then the home file live
+// where one is given, in one exec at the box's own user. A record that is a
+// link, or under one in the work directory, reads as lost; live is judged as
+// the home keeps it, through a link, lost only where it leads to no regular
+// file. The box names only the paths where something stands, by their place;
+// one it cannot look at (a directory above it closed) fails the exec rather
+// than read as none.
+func shapesOf(ctx context.Context, box sandbox.Sandbox, live string, records ...string) ([]recordShape, error) {
 	var b strings.Builder
 	// Each path's place is written in, so the script reads no number.
-	b.WriteString(`crs() { if [ -L "$2" ] || [ -L "${2%/*}" ]; then echo "$1 lost"; elif [ -f "$2" ]; then ` +
-		`echo "$1 file"; elif [ -e "$2" ]; then echo "$1 lost"; fi; }`)
-	for i, p := range paths {
+	b.WriteString(`crx() { d=${2%/*}; while [ -n "$d" ] && [ ! -e "$d" ]; do n=${d%/*}; [ "$n" != "$d" ] || n=; ` +
+		`d=$n; done; [ -z "$d" ] || [ ! -d "$d" ] || [ -x "$d" ] || { echo "crewlet: $2 cannot be looked at: ` +
+		`$d is closed" >&2; exit 1; }; }; crs() { if [ -L "$2" ] || [ -L "${2%/*}" ]; then echo "$1 lost"; ` +
+		`elif [ -f "$2" ]; then echo "$1 file"; elif [ -e "$2" ]; then echo "$1 lost"; else crx "$@"; fi; }; ` +
+		`crl() { if [ -f "$2" ]; then echo "$1 file"; elif [ -e "$2" ]; then echo "$1 lost"; ` +
+		`elif [ ! -L "$2" ]; then crx "$@"; fi; }`)
+	paths := records
+	for i, p := range records {
 		fmt.Fprintf(&b, "; crs %d %s", i, shellword.Quote(p))
+	}
+	if live != "" {
+		paths = append(slices.Clip(records), live)
+		fmt.Fprintf(&b, "; crl %d %s", len(records), shellword.Quote(live))
 	}
 	res, err := box.Exec(ctx, b.String(), sandbox.ExecOptions{})
 	if err == nil && res.ExitCode != 0 {
@@ -95,6 +114,10 @@ func homeLeftNotes(p Paths, left []sandbox.HomeLeft) string {
 			words = fmt.Sprintf("the clear before this launch found a killed %s run's record of the MCP servers "+
 				"it added lost, so servers a past run added to %s's home settings may remain: check %s in "+
 				"the box", title, title, path)
+		case h.What == sandbox.HomeLeftHeld:
+			words = fmt.Sprintf("the clear before this launch found a killed %s run's record of what it added "+
+				"to %s's home settings lost, so it left them as they stand and set the home's own, as they "+
+				"were before that run, aside: compare %s with them in the box", title, title, path)
 		case h.What == sandbox.HomeLeftSkills:
 			words = fmt.Sprintf("the clear before this launch found a killed %s run's list of the skills it "+
 				"copied into the box's home lost, so its copies may remain: check %s in the box", title, path)

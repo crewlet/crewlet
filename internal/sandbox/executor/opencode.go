@@ -508,8 +508,8 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 	doc := shellword.Quote(paths.CredentialDocument())
 	next := shellword.Quote(paths.CredentialDocument() + ".next")
 	loop := shellword.Quote(paths.CredentialDocument() + ".sync")
-	srv := shellword.Quote(paths.WorkDir() + "/opencode-server")
-	vrr := shellword.Quote(paths.WorkDir() + "/opencode-version")
+	srv := shellword.Quote(paths.OpenCodeServer())
+	vrr := shellword.Quote(paths.OpenCodeVersionRead())
 	ans := openCodeAnswerFile(paths)
 	cfg := shellword.Quote(paths.OpenCodeConfig())
 
@@ -776,7 +776,7 @@ const openCodeTrimStart = trimStartVar + `=; [ "$k" != no ] || ` + trimStartVar 
 // The export and the message list's pages have their own ([openCodePack],
 // [openCodeContext]).
 func openCodeAnswerFile(paths Paths) string {
-	return shellword.Quote(paths.WorkDir() + "/opencode-answer")
+	return shellword.Quote(paths.OpenCodeAnswer())
 }
 
 // openCodeForgetLogins removes, through the run's server and ans, every login
@@ -1018,7 +1018,7 @@ func openCodePackAt(paths Paths, staged, dest, server, call string, bounded bool
 func openCodeContext(paths Paths, times openCodeTimes) string {
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
-	line(`ctxfile=%s ctxcur= ctxn=0 ctxleft=%d`, shellword.Quote(paths.WorkDir()+"/opencode-context"),
+	line(`ctxfile=%s ctxcur= ctxn=0 ctxleft=%d`, shellword.Quote(paths.OpenCodeContext()),
 		openCodeContextBytes)
 	line(`while [ -z "$endasked" ] && [ "$ctxn" -lt %d ]; do`, openCodeContextPages)
 	line(`  ctxn=$((ctxn + 1))`)
@@ -1106,7 +1106,7 @@ func openCodeBounded(paths Paths, times openCodeTimes) string {
 	return sinceShell(times.clock) + fmt.Sprintf(`bcur=
 bounded() { bt=$1 bw=$2 bx=$3; shift 3; bf=%[1]s"$bt"; if [ "$bx" = e ] && [ -n "$endasked" ]; then return 124; fi; rm -f "$bf.pid" "$bf.done"; ( trap 'echo 143 > "$bf.done"; exit 143' TERM HUP; "$@" < /dev/null & echo $! > "$bf.pid"; wait $!; echo $? > "$bf.done" ) & bs=$! bcur=$bt bn=0; bd=$(%[2]s); until [ -s "$bf.done" ]; do if { [ "$bx" = e ] && [ -n "$endasked" ]; } || { [ $((bn %% 10)) = 0 ] && crewlet_since bd && [ "$ce" -ge "$bw" ]; }; then unbound; return 124; fi; sleep 0.1; bn=$((bn + 1)); done; wait "$bs" 2> /dev/null || wait "$bs" 2> /dev/null; bc=$(cat "$bf.done"); rm -f "$bf.pid" "$bf.done"; bcur=; return "$bc"; }
 unbound() { [ -n "$bcur" ] || return 0; bf=%[1]s"$bcur" bi=0; until [ -s "$bf.pid" ] || [ "$bi" -ge %[3]d ]; do sleep 0.1; bi=$((bi + 1)); done; bp=$(cat "$bf.pid" 2> /dev/null); [ -z "$bp" ] || [ -s "$bf.done" ] || kill "$bp" 2> /dev/null; bi=0; until [ -s "$bf.done" ] || [ "$bi" -ge %[3]d ]; do sleep 0.1; bi=$((bi + 1)); done; if [ ! -s "$bf.done" ] && [ -n "$bp" ]; then kill -9 "$bp" 2> /dev/null; bi=0; until [ -s "$bf.done" ] || [ "$bi" -ge %[3]d ]; do sleep 0.1; bi=$((bi + 1)); done; fi; [ ! -s "$bf.done" ] || wait "$bs" 2> /dev/null || wait "$bs" 2> /dev/null; rm -f "$bf.pid" "$bf.done"; bcur=; }
-`, shellword.Quote(paths.WorkDir()+"/opencode-call-"), times.clock, grace)
+`, shellword.Quote(paths.OpenCodeCall("")), times.clock, grace)
 }
 
 // openCodeEndCalls is every call a run's script makes to its own server that
@@ -2714,7 +2714,8 @@ func (OpenCode) notesOffWhy() string {
 func (OpenCode) artifactFiles(p Paths) []string {
 	return []string{p.OpenCodeConfig(), p.OpenCodeRenewExport(), p.OpenCodeCount(), p.OpenCodeCount() + ".next",
 		p.OpenCodeCountLost(), p.OpenCodeRequestLost(), p.OpenCodeOver(), p.OpenCodeOver() + ".next", p.OpenCodeOver() + ".ended",
-		p.OpenCodeOver() + ".jobs"}
+		p.OpenCodeOver() + ".jobs", p.OpenCodeServer(), p.OpenCodeVersionRead(), p.OpenCodeAnswer(),
+		p.OpenCodeContext(), p.CredentialDocument() + ".next", p.CredentialDocument() + ".sync"}
 }
 
 // artifactDirs is the directories an OpenCode run leaves in its box of its

@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // leftDir makes a directory at path with one inside it cannot enter, as a run
@@ -44,17 +46,16 @@ func readAt(path string) string {
 }
 
 // A RECORD A RUN LEFT LOST NEVER FAILS THE NEXT LAUNCH'S CLEAR, WHICHEVER
-// HARNESS KEPT IT: a directory (one inside it locked) where a mend's or a
-// put-back's record is kept is never read, is removed, and the clear says what
-// of which harness's home it leaves ([sandbox.HomeLeft]): nothing where the
-// engine can still name what the run added (Muse Code's servers from their
-// files; a replaced live file, from the held copy), and nothing of the
-// person's is taken out by a guess (Kimi Code's and Grok Build's servers stay
-// without their names, Grok's memory switch without the box's own settings).
+// HARNESS KEPT IT, UNDER EVERY SHELL A BOX MAY RUN: such a record is never
+// read, is removed, and the clear says what of which harness's home it leaves
+// ([sandbox.HomeLeft]); nothing of the person's is taken out by a guess or
+// deleted (servers stay without their names, the held copy set aside), and a
+// home file kept through a link is mended through it.
 //
-// Mutations, each red: read a lost record (the clear fails); drop a kind's
-// line (its row's want); take Muse Code's servers from no listing; give Grok
-// Build's memory switch back without the kept copy.
+// Mutations, each red: read a lost record; drop a kind's line; take Muse
+// Code's servers from no listing; give Grok's memory switch back without the
+// kept copy; mend Kimi Code by name with nothing held; delete a held copy;
+// judge a live file as a record.
 func TestARecordARunLeftLostNeverFailsTheClear(t *testing.T) {
 	t.Parallel()
 	const run = "crewlet-abc123"
@@ -80,11 +81,16 @@ func TestARecordARunLeftLostNeverFailsTheClear(t *testing.T) {
 		}},
 		{name: "muse servers' record and listing", plant: func(t *testing.T, p Paths) {
 			putAt(t, p.MuseSettings(), museLive)
+			putAt(t, p.MuseHeldSettings(), `{"own":1}`)
 			leftDir(t, p.MuseServersAdded())
-		}, want: []sandbox.HomeLeft{{Harness: MuseName, What: sandbox.HomeLeftServers}},
+		}, want: []sandbox.HomeLeft{{Harness: MuseName, What: sandbox.HomeLeftServers},
+			{Harness: MuseName, What: sandbox.HomeLeftHeld}},
 			check: func(t *testing.T, p Paths) {
 				if got := readAt(p.MuseSettings()); !strings.Contains(got, run) {
 					t.Errorf("the home's settings are %s: a server no record names was taken out", got)
+				}
+				if got := readAt(heldAside(p.MuseSettings())); got != `{"own":1}` {
+					t.Errorf("the held copy set aside is %q, want the home's own", got)
 				}
 			}},
 		{name: "muse held settings", plant: func(t *testing.T, p Paths) {
@@ -114,12 +120,52 @@ func TestARecordARunLeftLostNeverFailsTheClear(t *testing.T) {
 			putAt(t, p.KimiMCPConfig(), kimiLive)
 			putAt(t, p.KimiHomeMCPConfig(), `{"mcpServers":{"home":{"command":"h"}}}`)
 			leftDir(t, p.KimiMCPOurs())
-		}, want: []sandbox.HomeLeft{{Harness: KimiName, What: sandbox.HomeLeftServers}},
+		}, want: []sandbox.HomeLeft{{Harness: KimiName, What: sandbox.HomeLeftServers},
+			{Harness: KimiName, What: sandbox.HomeLeftHeld}},
 			check: func(t *testing.T, p Paths) {
 				if got := readAt(p.KimiMCPConfig()); got != kimiLive {
 					t.Errorf("the home's mcp.json is %s: it changed with no record of the run's servers", got)
 				}
+				if got := readAt(heldAside(p.KimiMCPConfig())); !strings.Contains(got, `"home"`) {
+					t.Errorf("the held copy set aside is %q, want the home's own", got)
+				}
 			}},
+		{name: "kimi put back, its names left", plant: func(t *testing.T, p Paths) {
+			putAt(t, p.KimiMCPConfig(), `{"mcpServers":{"github":{"command":"own"}}}`)
+			putAt(t, p.KimiMCPOurs(), `["github"]`)
+		}, check: func(t *testing.T, p Paths) {
+			if got := readAt(p.KimiMCPConfig()); got != `{"mcpServers":{"github":{"command":"own"}}}` {
+				t.Errorf("the home's mcp.json is %s, want the home's own as the put-back left it", got)
+			}
+			if _, err := os.Lstat(p.KimiMCPOurs()); err == nil {
+				t.Error("the record of the run's servers stays after the clear")
+			}
+		}},
+		{name: "kimi names never written", plant: func(t *testing.T, p Paths) {
+			putAt(t, p.KimiMCPConfig(), `{"mcpServers":{"home":{"command":"h"}}}`)
+			putAt(t, p.KimiHomeMCPConfig(), `{"mcpServers":{"home":{"command":"h"}}}`)
+		}, check: func(t *testing.T, p Paths) {
+			if got := readAt(p.KimiMCPConfig()); got != `{"mcpServers":{"home":{"command":"h"}}}` {
+				t.Errorf("the home's mcp.json is %s, want it as it stood", got)
+			}
+		}},
+		{name: "kimi mcp.json through a dotfiles link", plant: func(t *testing.T, p Paths) {
+			putAt(t, p.Home+"/dotfiles/kimi/mcp.json", strings.Replace(kimiLive, `{"mcpServers":{`,
+				`{"mcpServers":{"since":{"command":"s"},`, 1))
+			if err := os.Symlink("dotfiles/kimi", p.KimiHome()); err != nil {
+				t.Fatal(err)
+			}
+			putAt(t, p.KimiHomeMCPConfig(), `{"mcpServers":{"home":{"command":"h"}}}`)
+			putAt(t, p.KimiMCPOurs(), `["crewlet"]`)
+		}, check: func(t *testing.T, p Paths) {
+			if fi, err := os.Lstat(p.KimiHome()); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+				t.Errorf("the home's link to its dotfiles is gone (%v)", err)
+			}
+			if got := readAt(p.Home + "/dotfiles/kimi/mcp.json"); strings.Contains(got, `"crewlet"`) ||
+				!strings.Contains(got, `"home"`) || !strings.Contains(got, `"since"`) {
+				t.Errorf("the dotfiles' mcp.json is %s, want the run's server out and the rest as it stood", got)
+			}
+		}},
 		{name: "kimi live mcp.json", plant: func(t *testing.T, p Paths) {
 			putAt(t, p.KimiHomeMCPConfig(), `{"mcpServers":{"home":{"command":"h"}}}`)
 			putAt(t, p.KimiMCPOurs(), `["crewlet"]`)
@@ -143,10 +189,14 @@ func TestARecordARunLeftLostNeverFailsTheClear(t *testing.T) {
 			putAt(t, p.GrokConfig(), grokLive)
 			putAt(t, p.GrokConfigBox(), "[mcp_servers.home]\ncommand = \"h\"\n")
 			leftDir(t, p.GrokConfigOurs())
-		}, want: []sandbox.HomeLeft{{Harness: GrokName, What: sandbox.HomeLeftServers}},
+		}, want: []sandbox.HomeLeft{{Harness: GrokName, What: sandbox.HomeLeftServers},
+			{Harness: GrokName, What: sandbox.HomeLeftHeld}},
 			check: func(t *testing.T, p Paths) {
 				if got := readAt(p.GrokConfig()); !strings.Contains(got, run) {
 					t.Errorf("the box's settings are %s: a server no record names was taken out", got)
+				}
+				if got := readAt(heldAside(p.GrokConfig())); !strings.Contains(got, "mcp_servers.home") {
+					t.Errorf("the kept copy set aside is %q, want the box's own", got)
 				}
 			}},
 		{name: "grok live settings", plant: func(t *testing.T, p Paths) {
@@ -206,21 +256,66 @@ func TestARecordARunLeftLostNeverFailsTheClear(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			r, box, _ := memoryBox(t)
-			p := PathsFor(box)
-			c.plant(t, p)
-			left, err := r.ClearArtifacts(t.Context(), box)
-			if err != nil {
-				t.Fatalf("the clear failed on what the run left: %v", err)
-			}
-			if !slices.Equal(left, c.want) {
-				t.Errorf("the clear says it left %v, want %v", left, c.want)
-			}
-			if c.check != nil {
-				c.check(t, p)
+			for _, sh := range boxShellsHere(t) {
+				t.Run(sh.name, func(t *testing.T) {
+					t.Parallel()
+					r, local, _ := memoryBox(t)
+					box := underShellBox{Sandbox: local, argv: sh.argv}
+					p := PathsFor(box)
+					c.plant(t, p)
+					left, err := r.ClearArtifacts(t.Context(), box)
+					if err != nil {
+						t.Fatalf("the clear failed on what the run left: %v", err)
+					}
+					if !slices.Equal(left, c.want) {
+						t.Errorf("the clear says it left %v, want %v", left, c.want)
+					}
+					if c.check != nil {
+						c.check(t, p)
+					}
+				})
 			}
 		})
 	}
+}
+
+// shellHere is a shell a box's image may run its scripts under, by its argv
+// before -c.
+type shellHere struct {
+	name string
+	argv []string
+}
+
+// boxShellsHere is every shell a box may run (sh, dash, bash, mksh and
+// busybox's), each found through prereqtest.
+func boxShellsHere(t *testing.T) []shellHere {
+	t.Helper()
+	var out []shellHere
+	for _, name := range []string{"sh", "dash", "bash", "mksh", "busybox"} {
+		argv := []string{prereqtest.OnPath(t, name, "a box's image may run its scripts under it",
+			"install "+name+", as ci.yml does")}
+		if name == "busybox" {
+			argv = append(argv, "sh")
+		}
+		out = append(out, shellHere{name: name, argv: argv})
+	}
+	return out
+}
+
+// underShellBox is a box that runs every command it is handed under the shell argv
+// names.
+type underShellBox struct {
+	sandbox.Sandbox
+
+	argv []string
+}
+
+func (b underShellBox) Exec(ctx context.Context, cmd string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
+	words := make([]string, 0, len(b.argv)+2)
+	for _, a := range b.argv {
+		words = append(words, shellword.Quote(a))
+	}
+	return b.Sandbox.Exec(ctx, strings.Join(append(words, "-c", shellword.Quote(cmd)), " "), opts)
 }
 
 // A PUT-BACK THAT FAILS FOR ANY OTHER REASON STILL FAILS THE CLEAR: only what
@@ -247,6 +342,31 @@ func TestAPutBackThatFailsOtherwiseFailsTheClear(t *testing.T) {
 	}
 }
 
+// A HOME FILE THE CLEAR CANNOT LOOK AT FAILS IT: a live file under a closed
+// directory is neither absent nor the run's, so the clear refuses to mend
+// rather than drop the held copy as if the home had none.
+//
+// Mutation: let shapesOf read what it cannot look at as absent, and this goes
+// red.
+func TestAHomeFileTheClearCannotLookAtFailsIt(t *testing.T) {
+	t.Parallel()
+	r, box, _ := memoryBox(t)
+	p := PathsFor(box)
+	putAt(t, p.KimiMCPConfig(), `{"mcpServers":{"home":{"command":"h"}}}`)
+	putAt(t, p.KimiHomeMCPConfig(), `{"mcpServers":{"home":{"command":"h"}}}`)
+	putAt(t, p.KimiMCPOurs(), `["crewlet"]`)
+	if err := os.Chmod(p.KimiHome(), 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(p.KimiHome(), 0o700) })
+	if _, err := r.ClearArtifacts(t.Context(), box); err == nil {
+		t.Error("the clear passed with the home's Kimi Code mcp.json out of its sight")
+	}
+	if got := readAt(p.KimiHomeMCPConfig()); got == "" {
+		t.Error("the held copy is gone after a clear that could not look at the home's file")
+	}
+}
+
 // EVERY RUNNER A CLEAR CAN NAME FITS THE RECORD, AND EVERY PAIR IT CAN LEAVE
 // IS PLACED: the runners the executor registers are within
 // sandbox.HomeLeftHarnessesMax, each name within its bound, and a harness that
@@ -266,7 +386,7 @@ func TestEveryPairAClearCanLeaveIsPlaced(t *testing.T) {
 		}
 		var can []sandbox.HomeLeftKind
 		if _, ok := h.(homeMender); ok {
-			can = append(can, sandbox.HomeLeftServers, sandbox.HomeLeftSettings)
+			can = append(can, sandbox.HomeLeftServers, sandbox.HomeLeftSettings, sandbox.HomeLeftHeld)
 		}
 		if k, ok := h.(homeKeeper); ok {
 			restore := k.homeRestore(p)
@@ -334,28 +454,41 @@ func TestAKeptBoxForgetsPastARecordARunLeftLost(t *testing.T) {
 	}
 }
 
-// A WORK DIRECTORY A RUN LOCKED HIDES NO BASE: a continued run reads what its
+// NOTHING A RUN LOCKED HIDES THE BASE: a continued run reads what its
 // session had spent from the job before's result before the clear opens the
-// work directory, so it opens it first; read through a work directory at
-// mode 0000, the base would be lost and the session's whole spend charged
-// again.
+// work directory, so it opens the directory and the result first; read
+// through either at mode 0000, the base would be lost and the session's whole
+// spend charged again.
 //
-// Mutation: drop the open from baseResult, and this goes red.
-func TestAWorkDirectoryARunLockedHidesNoBase(t *testing.T) {
+// Mutation: drop either open from baseResult, and a case goes red.
+func TestNothingARunLockedHidesTheBase(t *testing.T) {
 	t.Parallel()
-	r, box, _ := memoryBox(t)
-	p := PathsFor(box)
-	const session = "5e55f1d0-0000-4000-8000-00000000c1a0"
-	line := `{"type":"result","subtype":"success","is_error":false,"result":"done","session_id":"` + session +
-		`","num_turns":3,"total_cost_usd":1,"usage":{"input_tokens":100,"output_tokens":10}}`
-	putAt(t, r.harness.Output(p).Result, line)
-	if err := os.Chmod(p.WorkDir(), 0); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(p.WorkDir(), 0o700) })
-	base, err := r.baseResult(t.Context(), box, p, sandbox.RunRequest{Brief: "b", Resume: session})
-	if err != nil || string(base) != line {
-		t.Errorf("the base read through a locked work directory is %q (%v), want the job before's result", base, err)
+	for _, c := range []struct {
+		name   string
+		locked func(p Paths, result string) string
+	}{
+		{"the work directory", func(p Paths, _ string) string { return p.WorkDir() }},
+		{"the result", func(_ Paths, result string) string { return result }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			r, box, _ := memoryBox(t)
+			p := PathsFor(box)
+			const session = "5e55f1d0-0000-4000-8000-00000000c1a0"
+			line := `{"type":"result","subtype":"success","is_error":false,"result":"done","session_id":"` +
+				session + `","num_turns":3,"total_cost_usd":1,"usage":{"input_tokens":100,"output_tokens":10}}`
+			putAt(t, r.harness.Output(p).Result, line)
+			locked := c.locked(p, r.harness.Output(p).Result)
+			if err := os.Chmod(locked, 0); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+			base, err := r.baseResult(t.Context(), box, p, sandbox.RunRequest{Brief: "b", Resume: session})
+			if err != nil || string(base) != line {
+				t.Errorf("the base read through %s at mode 0000 is %q (%v), want the job before's result", c.name,
+					base, err)
+			}
+		})
 	}
 }
 

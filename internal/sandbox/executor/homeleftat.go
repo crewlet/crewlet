@@ -64,10 +64,11 @@ func (p Pi) homeLeft(paths Paths, kind sandbox.HomeLeftKind) (string, string, bo
 
 // homeLeft names Qwen Code's own context file for its instructions: the file
 // a run held is the first of the home's that was there ([Paths.QwenContextHomes]),
-// resolved in the box at the run's start, and QWEN.md where no setting renames it.
+// resolved in the box at the run's start, so QWEN.md where no setting renames
+// it and else the one context.fileName names, which the note says.
 func (q QwenCode) homeLeft(p Paths, k sandbox.HomeLeftKind) (string, string, bool) {
 	if k == sandbox.HomeLeftInstructions {
-		return "Qwen Code", p.QwenDir() + "/QWEN.md", true
+		return "Qwen Code", p.QwenDir() + "/QWEN.md (or the context file its context.fileName setting names)", true
 	}
 	at, ok := checkoutLeft(q.checkoutHome(p), k)
 	return "Qwen Code", at, ok

@@ -417,7 +417,8 @@ func (Hermes) artifactFiles(p Paths) []string {
 		p.HermesRecord(), p.HermesOpenRequests(), p.HermesNotesURL(), p.HermesNotesURLFresh(), p.HermesSkillsURL(),
 		p.HermesSkillsURLFresh(), p.HermesBrief(), p.HermesStderr(), p.HermesCarry(), p.HermesCarryErrors(),
 		p.HermesRecordRead(), p.HermesRunStart(), p.HermesNoteHelper(), p.HermesCheckoutLaunch(),
-		p.HermesCheckoutSections(), p.HermesSystem(), p.HermesSearched()}
+		p.HermesCheckoutSections(), p.HermesSystem(), p.HermesSearched(), p.HermesInstalledSkills() + ".next",
+		p.HermesSessions() + ".next"}
 }
 
 // artifactDirs is the staging directory a Hermes run installs its plugin and

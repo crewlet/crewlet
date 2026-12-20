@@ -667,7 +667,7 @@ func (r *Runner) ClearArtifacts(ctx context.Context, box sandbox.Sandbox) ([]san
 
 // clearGlobs is what the clear removes by a glob in the work directory, each
 // named per taker, pack or write ([Runner.ClearArtifacts]).
-var clearGlobs = []string{saveFiles, packStagingFiles, holdEndedTemps}
+var clearGlobs = []string{saveFiles, packStagingFiles, holdEndedTemps, openCodeCallFiles}
 
 // launchClears is every file and directory the clear before a launch removes
 // by name ([Runner.ClearArtifacts]): a job's own, and each harness's, whichever
@@ -676,7 +676,7 @@ func (r *Runner) launchClears(p Paths) []string {
 	out := r.harness.Output(p)
 	files := []string{p.Done(), p.ExitCode(), p.MemoryBefore(), p.MemoryAfter(), p.Result(), p.Findings(), p.Brief(), p.FreshBrief(), p.RefusedBrief(), p.System(),
 		p.BaseResult(),
-		p.SessionRecord(), p.SessionReport(), p.sessionReportStaging(), p.SessionCarried(),
+		p.SessionRecord(), p.SessionRecord() + ".next", p.HomeStaged(), p.SessionReport(), p.sessionReportStaging(), p.SessionCarried(),
 		p.MCPConfig(), p.MCPConfigFresh(),
 		p.BrowserRelay(), p.BrowserRelayContinued(), p.BrowserRelayFresh(), p.BrowserRelayLog(),
 		p.JobScript(), p.JobScript() + ".next", p.JobEnded(), p.JobEnded() + ".next",
@@ -1115,9 +1115,15 @@ func (r *Runner) baseResult(ctx context.Context, box sandbox.Sandbox, paths Path
 	if out.Result == "" {
 		return nil, nil
 	}
-	// A WORK DIRECTORY THE RUN LOCKED would hide the base, and the session's
-	// whole spend would be charged again: opened first, as the clear opens it.
-	if _, err := box.Exec(ctx, openWorkDir(paths), sandbox.ExecOptions{}); err != nil {
+	// A WORK DIRECTORY OR RESULT THE RUN LOCKED would hide the base, and the
+	// session's whole spend would be charged again: opened first, as the clear
+	// opens the directory, each result where it is a file of the box's own.
+	open := openWorkDir(paths)
+	for _, f := range []string{out.Result, paths.BaseResult()} {
+		q := shellword.Quote(f)
+		open += "; if [ -f " + q + " ] && [ ! -L " + q + " ]; then chmod u+r -- " + q + " 2>/dev/null; fi"
+	}
+	if _, err := box.Exec(ctx, open, sandbox.ExecOptions{}); err != nil {
 		return nil, fmt.Errorf("executor: opening the work directory before reading the session's spend: %w", err)
 	}
 	raw, refusal, err := readWholeBytes(ctx, box, out.Result, "the result the job before it left")

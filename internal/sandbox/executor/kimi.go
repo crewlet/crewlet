@@ -552,78 +552,90 @@ var (
 // the next run in the box, whichever harness it runs: the file as it stands
 // less that run's servers, by the names it recorded ([Paths.KimiMCPOurs]),
 // each given back the home's own of its name from the held copy
-// ([kimiMCPLeftOut]); nothing where neither is there. A RECORD A RUN LEFT
-// LOST ([shapeLost]), or one gone beside the other, is never read: without
-// the names the run's servers stay, and without the held copy the home's own
-// of their names are not given back, each said ([sandbox.HomeLeft]); a
-// `mcp.json` that is no regular file is the run's, removed, the held copy
-// written in its place.
+// ([kimiMCPLeftOut]). Written in that order (held, names, live), so no held
+// copy means the run's put-back ran, and no names that it added none. A
+// RECORD A RUN LEFT LOST ([shapeLost]) is never read, each said
+// ([sandbox.HomeLeft]): without the names the file stays and the held copy is
+// set aside ([heldAside]); a `mcp.json` that leads to no regular file is the
+// run's, removed, the held copy written in its place.
 func (Kimi) mendHome(ctx context.Context, box sandbox.Sandbox, p Paths) ([]sandbox.HomeLeft, error) {
-	shapes, err := recordShapes(ctx, box, p.KimiHomeMCPConfig(), p.KimiMCPOurs(), p.KimiMCPConfig())
+	shapes, err := shapesOf(ctx, box, p.KimiMCPConfig(), p.KimiHomeMCPConfig(), p.KimiMCPOurs())
 	if err != nil {
 		return nil, err
 	}
 	held, ours, live := shapes[0], shapes[1], shapes[2]
-	if held == shapeAbsent && ours == shapeAbsent {
-		return nil, nil
+	records := clearLaunchFiles(p.WorkDir(), p.KimiHomeMCPConfig(), p.KimiMCPOurs())
+	if held == shapeAbsent {
+		return nil, execOK(ctx, box, records, "removing the record of a Kimi Code run's servers")
 	}
 	var left []sandbox.HomeLeft
 	var home, names []byte
-	if held == shapeFile {
+	switch held {
+	case shapeFile:
 		if home, err = box.ReadFile(ctx, p.KimiHomeMCPConfig()); err != nil {
 			return nil, fmt.Errorf("executor: reading the box home's own Kimi Code mcp.json, held: %w", err)
 		}
-	} else {
+	case shapeLost:
 		left = append(left, sandbox.HomeLeft{Harness: KimiName, What: sandbox.HomeLeftSettings})
 	}
 	if ours == shapeFile {
 		if names, err = box.ReadFile(ctx, p.KimiMCPOurs()); err != nil {
 			return nil, fmt.Errorf("executor: reading the record of a Kimi Code run's MCP servers: %w", err)
 		}
-	} else {
-		left = append(left, sandbox.HomeLeft{Harness: KimiName, What: sandbox.HomeLeftServers})
 	}
 	var put []byte
-	switch {
-	case live == shapeFile && ours == shapeFile:
-		var raw []byte
-		if raw, err = box.ReadFile(ctx, p.KimiMCPConfig()); err != nil {
-			return nil, fmt.Errorf("executor: reading the box home's Kimi Code mcp.json: %w", err)
+	switch live {
+	case shapeFile:
+		switch ours {
+		case shapeLost:
+			left = append(left, sandbox.HomeLeft{Harness: KimiName, What: sandbox.HomeLeftServers})
+			if held == shapeFile {
+				if err = setAside(ctx, box, p.KimiHomeMCPConfig(), p.KimiMCPConfig()); err != nil {
+					return nil, err
+				}
+				left = append(left, sandbox.HomeLeft{Harness: KimiName, What: sandbox.HomeLeftHeld})
+			}
+		case shapeFile:
+			var raw []byte
+			if raw, err = box.ReadFile(ctx, p.KimiMCPConfig()); err != nil {
+				return nil, fmt.Errorf("executor: reading the box home's Kimi Code mcp.json: %w", err)
+			}
+			var mended string
+			if mended, err = kimiMCPLeftOut(string(home), string(raw), names); err != nil {
+				return nil, err
+			}
+			if put = []byte(mended); len(put) == 0 {
+				if err = execOK(ctx, box, "rm -f "+shellword.Quote(p.KimiMCPConfig()), "removing the box "+
+					"home's Kimi Code mcp.json, which held a killed run's servers alone"); err != nil {
+					return nil, err
+				}
+			}
 		}
-		var mended string
-		mended, err = kimiMCPLeftOut(string(home), string(raw), names)
-		if err != nil {
-			return nil, err
-		}
-		if put = []byte(mended); len(put) == 0 {
-			err = execOK(ctx, box, "rm -f "+shellword.Quote(p.KimiMCPConfig()), "removing the box home's "+
-				"Kimi Code mcp.json, which held a killed run's servers alone")
-		}
-		if err != nil {
-			return nil, err
-		}
-	case live == shapeLost:
+	case shapeLost:
 		if err = execOK(ctx, box, clearLaunchFiles(p.WorkDir(), p.KimiMCPConfig()), "removing what a killed "+
 			"Kimi Code run left in place of the box home's mcp.json"); err != nil {
 			return nil, err
 		}
 		put = home
-	case live == shapeAbsent:
+	case shapeAbsent:
 		put = home
 	}
 	if len(bytes.TrimSpace(put)) > 0 {
-		if err = box.WriteFile(ctx, p.KimiMCPConfig(), put); err != nil {
+		if err = writeHome(ctx, box, p, p.KimiMCPConfig(), put); err != nil {
 			return nil, fmt.Errorf("executor: putting back the box home's own Kimi Code mcp.json: %w", err)
 		}
 	}
-	return left, execOK(ctx, box, clearLaunchFiles(p.WorkDir(), p.KimiHomeMCPConfig(), p.KimiMCPOurs()),
-		"removing the box home's held Kimi Code mcp.json and the record of a run's servers")
+	return left, execOK(ctx, box, records, "removing the box home's held Kimi Code mcp.json and the record of "+
+		"a run's servers")
 }
 
 // homeLeft places what a Kimi Code clear can leave: the home's `mcp.json`.
 func (k Kimi) homeLeft(paths Paths, kind sandbox.HomeLeftKind) (string, string, bool) {
 	if kind == sandbox.HomeLeftServers || kind == sandbox.HomeLeftSettings {
 		return "Kimi Code", paths.KimiMCPConfig(), true
+	}
+	if kind == sandbox.HomeLeftHeld {
+		return "Kimi Code", heldAside(paths.KimiMCPConfig()), true
 	}
 	at, ok := checkoutLeft(k.checkoutHome(paths), kind)
 	return "Kimi Code", at, ok
