@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
+	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // spend is a result's charge, compared field by field.
@@ -303,7 +305,7 @@ func TestALaunchAfterAStoppedRelaunchIsChargedOnlyItsOwnDelta(t *testing.T) {
 	// THE CLEAR REMOVES THE KEPT BASE, as a real box's does: what the next
 	// launch is charged from is only what its Start kept again.
 	b.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
-		if strings.HasPrefix(cmd, "rm -f ") && strings.Contains(cmd, p.BaseResult()) {
+		if removed, ok := executor.ClearedPaths(cmd); ok && slices.Contains(removed, shellword.Quote(p.BaseResult())) {
 			b.Put(p.BaseResult(), "")
 		}
 		return sandbox.ExecResult{}, nil

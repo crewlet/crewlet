@@ -1,7 +1,7 @@
 package executor
 
 import (
-	"strings"
+	"slices"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -30,8 +30,11 @@ func TestAKeptBoxForgetsItsSessions(t *testing.T) {
 	if got, want := execs[len(execs)-1].Command, "rm -f "+shellword.Quote(PathsFor(box).SessionDigests()); got != want {
 		t.Errorf("the keep's last command is %q, want %q", got, want)
 	}
-	if !strings.Contains(cleared, "rm -f ") {
-		t.Errorf("the clear %q removes nothing", cleared)
+	removed, ok := ClearedPaths(cleared)
+	for _, path := range []string{PathsFor(box).SessionRecord(), PathsFor(box).SessionCapture()} {
+		if !ok || !slices.Contains(removed, shellword.Quote(path)) {
+			t.Errorf("the clear %q leaves the session's %s", cleared, path)
+		}
 	}
 }
 

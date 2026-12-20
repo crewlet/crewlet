@@ -661,13 +661,14 @@ func (r *Runner) ClearArtifacts(ctx context.Context, box sandbox.Sandbox) error 
 	if out.Stdout != p.Result() {
 		files = append(files, out.Stdout)
 	}
-	// Each goes whatever a run left at it, and though another will not
-	// ([clearLaunchFiles]): Start then writes a regular file.
+	// Each goes whatever a run left at it or above it in the work directory,
+	// and though another will not ([clearLaunchFiles]): Start then writes a
+	// regular file. A path that stays is Start's to name, at its write.
 	// Saves ([Paths.SessionSave]) and on-demand pack staging with its held
 	// archive ([Paths.SessionPackStaging]) are named per taker or per pack, so
 	// they cannot be listed and are matched by a glob outside the quotes: one
 	// whose node stopped part way would otherwise stay for the box's life.
-	cmd := "(" + clearLaunchFiles(append(files, dirs...)...) + ")" +
+	cmd := "(" + clearLaunchFiles(p.WorkDir(), append(files, dirs...)...) + ")" +
 		"; rm -rf " + shellword.Quote(p.WorkDir()) + "/" + saveFiles +
 		"; rm -rf " + shellword.Quote(p.WorkDir()) + "/" + packStagingFiles
 	if _, err := box.Exec(ctx, cmd, sandbox.ExecOptions{}); err != nil {

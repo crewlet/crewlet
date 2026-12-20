@@ -25,7 +25,7 @@ import (
 // run left there ([Runner.ClearArtifacts], [clearLaunchFiles]); false where cmd
 // is not that clear.
 func ClearedPaths(cmd string) ([]string, bool) {
-	list, ok := strings.CutPrefix(cmd, "(cl=0; for f in ")
+	_, list, ok := strings.Cut(cmd, "(cl=0; clo=; for f in ")
 	if !ok {
 		return nil, false
 	}
