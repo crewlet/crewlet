@@ -54,12 +54,12 @@ func (e *Engine) takeMeetStart(ctx context.Context, rt *sandboxRuntime, handle s
 	bound := e.bindMeetClaim(ctx, rt, m, handle, start.ClaimID, runID)
 	switch {
 	case bound.why != "":
-		if _, err := e.declineMeetSeat(ctx, meetWriter{Seat: handle}, m.ID, handle, bound.why); err != nil {
+		if _, err = e.declineMeetSeat(ctx, meetWriter{Seat: handle}, m.ID, handle, bound.why); err != nil {
 			return nakFailure(ctx, err)
 		}
 		return queue.Ack()
 	case bound.run != nil:
-		if _, err := e.joinMeetSeat(ctx, m.ID, handle, meet.HowRun, bound.run.LaunchID, bound.run.TurnID); err != nil {
+		if _, err = e.joinMeetSeat(ctx, m.ID, handle, meet.HowRun, bound.run.LaunchID, bound.run.TurnID); err != nil {
 			return nakFailure(ctx, err)
 		}
 		return queue.Ack()

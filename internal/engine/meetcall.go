@@ -357,7 +357,7 @@ func (e *Engine) callMeet(ctx context.Context, in meetCalling) (meetCalled, erro
 	if err != nil {
 		return meetCalled{}, err
 	}
-	if err := meetWords(in); err != nil {
+	if err = meetWords(in); err != nil {
 		return meetCalled{}, err
 	}
 	// The holders are told the title as the record will hold it, redacted;
