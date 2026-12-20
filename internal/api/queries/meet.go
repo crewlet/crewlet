@@ -163,8 +163,9 @@ func (s Sources) meets(ctx context.Context, p Params) (any, error) {
 	}
 	rows := make([]MeetRow, 0, len(all))
 	for _, m := range all {
-		if keep(m) && (seat == "" || m.Caller.Seat == seat || slices.ContainsFunc(m.Participants,
-			func(p meet.Participant) bool { return p.Seat == seat })) {
+		// The caller is the record's first participant, so a seat is matched
+		// on the participants alone.
+		if _, in := m.Participant(seat); keep(m) && (seat == "" || in) {
 			rows = append(rows, meetRow(m))
 		}
 	}
@@ -295,12 +296,4 @@ func waitingOf(w *meet.Waiting) string {
 	default:
 		return "held"
 	}
-}
-
-// nonNil is a list sent as `[]` rather than `null`, which the wire declares.
-func nonNil(s []string) []string {
-	if s == nil {
-		return []string{}
-	}
-	return s
 }
