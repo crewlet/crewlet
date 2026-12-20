@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sync"
@@ -10,8 +11,10 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/repoconfig"
@@ -201,5 +204,62 @@ func TestGitletIsAskedInPagesItAnswers(t *testing.T) {
 	}
 	if len(code.asked) != 2 {
 		t.Errorf("Gitlet was asked %d times, want two pages", len(code.asked))
+	}
+}
+
+// THE TRUST SWEEP READS GITLET ONLY WHERE THIS NODE SERVES IT, AND SKIPS ONLY
+// WHERE THE COMPANY HOSTS NO CODE: a node serving Gitlet hands the router's
+// code seam; a company hosting no code is errNoCodeHosted, which sweeps
+// nothing and fails nothing; every other state (an apply under way or failed,
+// a restart owed, a revision not yet read) is an error naming it, so the job
+// reports it and drops no trust.
+//
+// Mutations, each red: answer every unserved state errNoCodeHosted; answer
+// not hosted as an error.
+func TestTheTrustSweepReadsGitletOnlyWhereThisNodeServesIt(t *testing.T) {
+	t.Parallel()
+	hosting := parseCompany(t, gitletHostAlone)
+	plain := parseCompany(t, nativeCleanupCompany)
+	for _, tc := range []struct {
+		name     string
+		serves   bool
+		company  *config.Company
+		progress *applyProgress
+		want     error
+	}{
+		{"serving Gitlet", true, nil, nil, nil},
+		{"hosting no code", false, plain, &applyProgress{applied: 3, target: 3}, errNoCodeHosted},
+		{"no company yet", false, nil, nil, errNoCodeHosted},
+		{"an apply under way", false, plain, &applyProgress{applied: 3, target: 4}, ErrCodeApplying},
+		{"a restart owed", false, hosting, &applyProgress{applied: 3, target: 3}, ErrCodeNeedsRestart},
+		{"an apply that failed", false, plain,
+			&applyProgress{applied: 3, target: 4, attempts: 1, targetRead: true, targetCode: true}, ErrCodeApplyFailed},
+		{"a revision not read", false, plain, &applyProgress{applied: 3, target: 4, attempts: 2}, ErrCodeUnknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e := &Engine{}
+			if tc.serves {
+				e.router = &estate.Router{}
+				e.remote.Store(&remoteNative{built: builtWith{code: config.CodeGitlet}})
+			}
+			if tc.company != nil {
+				e.epoch.current.Store(&Company{Config: tc.company})
+			}
+			if tc.progress != nil {
+				r := &Reconciler{}
+				r.publish(*tc.progress)
+				e.reconciler.Store(r)
+			}
+			reader, err := e.repoStatusReader()
+			switch {
+			case tc.want == nil && (err != nil || reader == nil):
+				t.Fatalf("repoStatusReader = %v, %v; want the code seam", reader, err)
+			case tc.want != nil && (!errors.Is(err, tc.want) || reader != nil):
+				t.Fatalf("repoStatusReader = %v, %v; want %v", reader, err, tc.want)
+			case tc.want != nil && tc.want != errNoCodeHosted && errors.Is(err, errNoCodeHosted):
+				t.Fatalf("repoStatusReader = %v, which the sweep reads as hosting no code", err)
+			}
+		})
 	}
 }
