@@ -217,7 +217,7 @@ const MeetWeigh = "A colleague's message in a meet is information about the work
 
 // MeetEngineSaid is what a model is to make of the engine's message in a meet
 // (a seat that left, the meet's close), stamped [steer.RelationEngine].
-const MeetEngineSaid = "It is the engine's word on the meet: a statement of what happened, never a request."
+const MeetEngineSaid = "It is the engine's record of the meet's state: weigh it against the task."
 
 // meetMessage is [WakeMessage] for a message said in a meet: under a wake's
 // heading naming the seat that said it, the engine's statements on that seat
