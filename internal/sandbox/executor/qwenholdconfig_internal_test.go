@@ -1,7 +1,6 @@
 package executor
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"reflect"
@@ -19,8 +18,9 @@ import (
 // run that asks.
 //
 // Mutations: name no hold, or the run's route in the other session's
-// configuration; leave the hold client unwritten; start a run that asks
-// without the helper: red.
+// configuration; leave the hold client unwritten, or stage it where the
+// helper's import does not resolve; start a run that asks without the
+// helper: red.
 func TestAQwenRunAsksTheEngineOnlyWhereItHasARoute(t *testing.T) {
 	t.Parallel()
 	const route, fresh = "https://engine.example.com/mcp/the-token/hold", "https://engine.example.com/mcp/other/hold"
@@ -56,9 +56,7 @@ func TestAQwenRunAsksTheEngineOnlyWhereItHasARoute(t *testing.T) {
 				t.Errorf("%s names the hold %+v and cap %d, want %+v and %d", file, c.Hold, c.TurnCap, named, turnCap)
 			}
 		}
-		if written, err := box.ReadFile(t.Context(), paths.HoldClient()); err != nil || !bytes.Equal(written, holdClient) {
-			t.Errorf("the hold client beside the helper is %d bytes (%v), want hold_client.mjs", len(written), err)
-		}
+		localImportsStaged(t, box, paths.QwenHelper(), qwenHelperScript)
 	}
 	for _, req := range []sandbox.RunRequest{{Brief: "x", Hold: route}, {Brief: "x", FreshWiring: &sandbox.Wiring{Hold: fresh}},
 		{Brief: "x"}} {

@@ -635,12 +635,12 @@ func TestAWebDeniedKimiRunHasNoWebToolOrService(t *testing.T) {
 // it, told of notes only where it reads them; the run's MCP servers in the
 // home's file with their bearer, the engine's wait, their own start bound
 // (which a home's `[mcp] startup_timeout_ms` would cut) and no deferral; the
-// driver as embedded; and settings naming the profile, the login's model, the
-// notes route, the report and the servers.
+// driver and what it imports, where it resolves; settings naming the profile,
+// model, notes route, report and servers.
 //
 // Mutation: put the text before ${base_prompt}, list AskUserQuestion or
 // AgentSwarm, defer the bridge, drop its start bound, name a key-signed run's
-// model in the session, or leave the guard's servers out: the case fails.
+// model in the session, drop the guard's servers or the hold client: red.
 func TestKimiWriteConfigWritesTheRunsOwnProfileServersAndDriver(t *testing.T) {
 	box := sandbox.NewFakeSandbox("b")
 	paths := PathsFor(box)
@@ -689,9 +689,7 @@ func TestKimiWriteConfigWritesTheRunsOwnProfileServersAndDriver(t *testing.T) {
 	if driver, err := box.ReadFile(t.Context(), paths.KimiDriver()); err != nil || string(driver) != kimiDriverSource {
 		t.Errorf("the driver is not the embedded one (%v)", err)
 	}
-	if client, err := box.ReadFile(t.Context(), paths.HoldClient()); err != nil || !bytes.Equal(client, holdClient) {
-		t.Errorf("the hold client the driver imports is not beside it (%v)", err)
-	}
+	localImportsStaged(t, box, paths.KimiDriver(), []byte(kimiDriverSource))
 
 	again := sandbox.RunRequest{Model: "k", Env: map[string]string{kimiKeyEnv: "sk"}}
 	if _, err := (Kimi{}).WriteConfig(t.Context(), box, again, Session{}, paths); err != nil {
