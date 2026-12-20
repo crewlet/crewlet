@@ -35,14 +35,14 @@ func (b pathBox) Exec(ctx context.Context, cmd string, opts sandbox.ExecOptions)
 // FIGURE CALLED WHOLE: for every runner whose script, or whose count asked of
 // the box, reads the harness's own files, one of them a pipe, a directory, a
 // link or closed leaves the run collected, its spend marked short by a record
-// refused, the record named withheld and its cap not held, and a live count
-// that reads it an error, never a lower count (Hermes's reads its store alone);
-// the records as the harness left them mark nothing. Each runs the runner's own
-// script parts in a real box.
+// refused and the record named withheld, its cap unheld unless a store count
+// reading none of it counted its steps, and a live count that reads it an
+// error, never a lower count; the records as the harness left them mark
+// nothing. Each runs the runner's own script parts in a real box.
 //
 // Mutation: skip what is no plain file, let a failed read pass, drop the
-// collection's reading of the line, or have Hermes's count read its record
-// again, and a runner's rows go red.
+// collection's reading of the line, have Hermes's count read its record again,
+// or keep a cap unheld its store counted, and a runner's rows go red.
 func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 	t.Parallel()
 	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
@@ -63,14 +63,16 @@ func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 		`"kind":"model_completed","usage":{"input_tokens":9,"output_tokens":1}`, 1) + "\n"
 	wire := `{"type":"usage.record","agentId":"main","usage":{"inputOther":7,"output":1},"usageScope":"turn"}` + "\n"
 	// Each runner's records, by path, as the run writes them, what it is charged
-	// of them, whole, and the paths refused, one a row: a file's, or a
-	// directory's, under a name ending in a slash, for which no directory stands:
-	// an empty one holds no record, which is none refused.
+	// of them, whole, the paths refused, one a row: a file's, or a directory's,
+	// under a name ending in a slash, for which no directory stands: an empty one
+	// holds no record, which is none refused; and what its store count reads,
+	// for one counted off its store ([executor.StoreCounted]).
 	for _, c := range []struct {
 		harness executor.Harness
 		in, out int
 		records func(p executor.Paths) map[string]string
 		refused func(p executor.Paths) map[string]string
+		store   func(p executor.Paths) []string
 	}{
 		{executor.Codex{}, 8, 2, func(p executor.Paths) map[string]string {
 			day := p.CodexSessions() + "/2026/11/25/rollout-2026-11-25T00-00-0"
@@ -80,25 +82,27 @@ func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 			return map[string]string{"its rollout": day + "0-" + fixtureSession + ".jsonl",
 				"a sub-agent's rollout": day + "1-" + codexSubAgent + ".jsonl",
 				"its day/":              p.CodexSessions() + "/2026/11/25", "its sessions/": p.CodexSessions()}
-		}},
+		}, nil},
 		{executor.Copilot{}, 5, 1, func(p executor.Paths) map[string]string {
 			return map[string]string{p.CopilotHome() + "/session-state/" + fixtureSession + "/events.jsonl": copilotUsage(5) + "\n"}
 		}, func(p executor.Paths) map[string]string {
 			dir := p.CopilotHome() + "/session-state/" + fixtureSession
 			return map[string]string{"its journal": dir + "/events.jsonl", "its session/": dir, "every session/": p.CopilotHome() + "/session-state"}
-		}},
+		}, nil},
 		{executor.Grok{}, 30, 3, func(p executor.Paths) map[string]string {
 			return map[string]string{p.GrokDaemonLogs() + "/daemon-1-aa.log": grokLine("a"),
 				p.GrokDaemonLogs() + "/daemon-2-bb.log": grokLine("b") + grokLine("c")}
 		}, func(p executor.Paths) map[string]string {
 			return map[string]string{"one of its logs": p.GrokDaemonLogs() + "/daemon-2-bb.log", "its logs/": p.GrokDaemonLogs(),
 				"the launch's sizes": p.GrokDaemonStart()}
-		}},
+		}, func(p executor.Paths) []string { return []string{p.GrokDaemonLogs(), p.GrokDaemonStart()} }},
 		{executor.Hermes{}, 4, 1, func(p executor.Paths) map[string]string {
 			return map[string]string{p.HermesRecord(): `{"turn_id":"t_1","finish_reason":"stop","usage":{"input_tokens":4,"output_tokens":1}}` + "\n",
 				p.HermesRunStart(): "t 1\n", p.HermesCarry(): string(executor.HermesCarryScript)}
 		}, func(p executor.Paths) map[string]string {
 			return map[string]string{"its record": p.HermesRecord()}
+		}, func(p executor.Paths) []string {
+			return []string{p.HermesRunStart(), p.HermesStateDB(), p.HermesCarry()}
 		}},
 		{executor.Kimi{}, 14, 2, func(p executor.Paths) map[string]string {
 			agents := p.KimiSessions() + "/wd_1/session_1/agents"
@@ -109,7 +113,7 @@ func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 				"its workspace/": p.KimiSessions() + "/wd_1", "its session/": p.KimiSessions() + "/wd_1/session_1",
 				"a subagent/": agents + "/agent-0", "its sessions/": p.KimiSessions(),
 				"the lines before": p.KimiLinesBefore()}
-		}},
+		}, nil},
 		{executor.Muse{}, 9, 1, func(p executor.Paths) map[string]string {
 			dir := p.MuseSessions() + "/2026/11/25/" + fixtureSession
 			return map[string]string{dir + "/session.jsonl": museEvent(1, "model_input_trace_recorded") + "\n",
@@ -119,12 +123,12 @@ func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 			return map[string]string{"its thread": dir + "/session.jsonl", "its day/": p.MuseSessions() + "/2026/11/25",
 				"its year/": p.MuseSessions() + "/2026", "its session/": dir, "its task/": dir + "/subagent/t1", "a subagent's record": dir + "/subagent/t1/session.jsonl",
 				"its subagents/": dir + "/subagent", "the lines before": p.MuseChildLines()}
-		}},
+		}, nil},
 	} {
 		// collect is the run collected: its records, an earlier run's where
-		// earlier, then refuse, the shell that stands something else for one, with
-		// a bin of programs its scripts find first.
-		collect := func(t *testing.T, earlier bool, refuse func(p executor.Paths, bin string) string) sandbox.Result {
+		// earlier, then refuse, the shell that stands something else for the one
+		// named what, with a bin of programs its scripts find first.
+		collect := func(t *testing.T, earlier bool, what string, refuse func(p executor.Paths, bin string) string) sandbox.Result {
 			t.Helper()
 			local, err := sandbox.NewLocal(sandbox.LocalOptions{Placement: sandbox.Direct, StateDir: t.TempDir()})
 			if err != nil {
@@ -194,12 +198,10 @@ func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 				}
 			}
 			runner := executor.New(c.harness)
-			// Hermes's count reads the record by itself, with none of [failReads]'s programs.
-			_, failing := os.Stat(filepath.Join(box.bin, "sed"))
-			if executor.StoreCounted(c.harness) && (failing != nil || c.harness.Name() != executor.HermesName) {
+			if executor.StoreCounted(c.harness) {
 				// THE LIVE COUNT ASKS THE BOX ALONE, with no stream to say it.
 				live, err := executor.Watch(runner, runner.Count(sandbox.RunHandle{TurnCap: 1000})).Read(t.Context(), box)
-				reads := refuse != nil && c.harness.Name() != executor.HermesName
+				reads := what != "" && storeReads(c.store(p), c.refused(p)[what])
 				if root := os.Geteuid() == 0; (err != nil) != reads && !root && !earlier && !killed { // permissions close nothing to root.
 					t.Errorf("the live count read %+v (%v); want an error where a record it reads is refused, and none "+
 						"where none is", live, err)
@@ -221,7 +223,9 @@ func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 					res.SpendGap, res.SpendGapWhy, res.Withheld)
 			}
 		}
-		shortFor := func(t *testing.T, res sandbox.Result, reason sandbox.WithheldReason, why types.SpendGapWhy) {
+		// shortFor wants the run's spend short and its record withheld, and its
+		// cap unheld unless held, its store having counted its steps.
+		shortFor := func(t *testing.T, res sandbox.Result, reason sandbox.WithheldReason, why types.SpendGapWhy, held bool) {
 			t.Helper()
 			withheld := sandbox.Withholding{Piece: sandbox.WithheldRequestRecord, Reason: reason}
 			want := types.SpendCut
@@ -235,23 +239,29 @@ func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 			if !slices.Contains(res.Withheld, withheld) {
 				t.Errorf("withheld %v, want the record named", res.Withheld)
 			}
-			if res.Success || !strings.Contains(res.Error, "its steps were not counted") {
+			if !held && (res.Success || !strings.Contains(res.Error, "its steps were not counted")) {
 				t.Errorf("success %v (%q); want its cap not held", res.Success, res.Error)
 			}
+			if held && (!res.Success || strings.Contains(res.Error, "steps were not counted")) {
+				t.Errorf("success %v (%q); want its cap held, its store having counted its steps", res.Success, res.Error)
+			}
 		}
-		short := func(t *testing.T, res sandbox.Result) {
+		// short is shortFor a record refused, the one named what: a cap is held
+		// where a store count reads none of it.
+		short := func(t *testing.T, res sandbox.Result, what string) {
 			t.Helper()
-			shortFor(t, res, sandbox.WithheldRefused, types.SpendWhyRecordRefused)
+			held := c.store != nil && !storeReads(c.store(executor.Paths{Home: "/h"}), c.refused(executor.Paths{Home: "/h"})[what])
+			shortFor(t, res, sandbox.WithheldRefused, types.SpendWhyRecordRefused, held)
 		}
 		t.Run(c.harness.Name()+"/as the harness left them", func(t *testing.T) {
 			t.Parallel()
-			whole(t, collect(t, false, nil))
+			whole(t, collect(t, false, "", nil))
 		})
 		// A SCRIPT THAT ENDED once its harness had, before it read a record.
 		t.Run(c.harness.Name()+"/never read", func(t *testing.T) {
 			t.Parallel()
-			shortFor(t, collect(t, false, func(executor.Paths, string) string { return killsItself }),
-				sandbox.WithheldUnreached, types.SpendWhyRecordUnreached)
+			shortFor(t, collect(t, false, "", func(executor.Paths, string) string { return killsItself }),
+				sandbox.WithheldUnreached, types.SpendWhyRecordUnreached, c.store != nil)
 		})
 		// WHAT AN EARLIER RUN LEFT beside this one's record is none of its own,
 		// at its launch or its end: a link, here to what holds the record, or a
@@ -266,11 +276,11 @@ func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 				}
 				t.Run(c.harness.Name()+"/beside its record/"+how, func(t *testing.T) {
 					t.Parallel()
-					whole(t, collect(t, false, stray))
+					whole(t, collect(t, false, "", stray))
 				})
 				t.Run(c.harness.Name()+"/beside its record at the launch/"+how, func(t *testing.T) {
 					t.Parallel()
-					if res := collect(t, true, stray); res.InputTokens+res.OutputTokens != 0 || len(res.Withheld) > 0 {
+					if res := collect(t, true, "", stray); res.InputTokens+res.OutputTokens != 0 || len(res.Withheld) > 0 {
 						t.Errorf("charged %d in, %d out, withheld %v; want none of an earlier run's, and nothing withheld",
 							res.InputTokens, res.OutputTokens, res.Withheld)
 					}
@@ -289,7 +299,7 @@ func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 				t.Run(c.harness.Name()+"/"+strings.TrimSuffix(what, "/")+"/"+how, func(t *testing.T) {
 					t.Parallel()
 					aside := filepath.Join(t.TempDir(), "aside")
-					res := collect(t, false, func(p executor.Paths, _ string) string {
+					res := collect(t, false, what, func(p executor.Paths, _ string) string {
 						at := c.refused(p)[what]
 						t.Cleanup(func() { _ = os.Chmod(at, 0o700) })
 						return "set -- " + shellword.Quote(at) + " " + shellword.Quote(aside) + "\n" + command
@@ -298,7 +308,7 @@ func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 						whole(t, res) // permissions close nothing to root.
 						return
 					}
-					short(t, res)
+					short(t, res, what)
 					if dir && res.InputTokens+res.OutputTokens >= c.in+c.out {
 						t.Errorf("charged %d in, %d out, as much as the records refused hold", res.InputTokens, res.OutputTokens)
 					}
@@ -310,10 +320,10 @@ func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 			// A READ THAT FAILS on a plain file, which no judging of it foretells.
 			t.Run(c.harness.Name()+"/"+what+"/a failed read", func(t *testing.T) {
 				t.Parallel()
-				short(t, collect(t, false, func(p executor.Paths, bin string) string {
+				short(t, collect(t, false, what, func(p executor.Paths, bin string) string {
 					failReads(t, bin, c.refused(p)[what])
 					return ""
-				}))
+				}), what)
 			})
 		}
 		if !slices.Contains([]string{executor.CodexName, executor.CopilotName, executor.GrokName, executor.KimiName,
@@ -324,7 +334,7 @@ func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 		// charge it nothing and are never taken for none.
 		t.Run(c.harness.Name()+"/not counted at the launch", func(t *testing.T) {
 			t.Parallel()
-			res := collect(t, true, func(_ executor.Paths, bin string) string {
+			res := collect(t, true, "", func(_ executor.Paths, bin string) string {
 				executor.WriteHostProgram(t, filepath.Join(bin, "wc"), "#!/bin/sh\nexit 1\n")
 				return ""
 			})
@@ -332,7 +342,7 @@ func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 				t.Errorf("charged %d in, %d out, an earlier run's", res.InputTokens, res.OutputTokens)
 			}
 			if c.harness.Name() != executor.GrokName {
-				short(t, res)
+				short(t, res, "")
 			} else if res.Success || !strings.Contains(res.Error, "its steps were not counted") || !res.SpendGap.Gapped() {
 				// Its logs unmeasured, it is read off its stream alone.
 				t.Errorf("success %v (%q), marked %q; want its cap not held and its spend marked", res.Success, res.Error, res.SpendGap)
@@ -398,6 +408,14 @@ func TestAScriptThatReadsRecordsSaysWhenItHas(t *testing.T) {
 // codexSubAgent is the thread of a Codex run's sub-agent, whose rollout
 // names the run's session.
 const codexSubAgent = "0b5e0000-0000-4000-8000-00000000000c"
+
+// storeReads is whether a store count reading paths reads at, or below or
+// above it.
+func storeReads(paths []string, at string) bool {
+	return slices.ContainsFunc(paths, func(p string) bool {
+		return p == at || strings.HasPrefix(at, p+"/") || strings.HasPrefix(p, at+"/")
+	})
+}
 
 // failReads puts in bin, for each program a script reads a record with, one
 // that fails where it is handed the file at refused and is the host's own

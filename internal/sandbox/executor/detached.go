@@ -1379,6 +1379,9 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		// stepsUnknown is a count that could not tell the agents' steps
 		// ([errGrokUnmarked]).
 		stepsUnknown bool
+		// recordUnheld is unheld set by a record the stream could not read
+		// alone, which a store's count of the steps answers ([storeCounted]).
+		recordUnheld bool
 	)
 	var last streamLast
 	if out.Events {
@@ -1401,7 +1404,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 			pieces.withheld = append(pieces.withheld, sandbox.Withholding{Piece: sandbox.WithheldRequestRecord,
 				Reason: streamed.unread})
 			if handle.TurnCap > 0 && unheld == "" {
-				unheld = uncountedCap(handle.TurnCap, streamed.unread)
+				unheld, recordUnheld = uncountedCap(handle.TurnCap, streamed.unread), true
 			}
 		}
 	}
@@ -1453,7 +1456,12 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 				unheld = uncountedCapWhat(handle.TurnCap, grokUnmarkedWhat)
 			}
 		case err == nil && began:
+			// THE STORE COUNTED THE STEPS, so a record the stream could not read
+			// leaves the spend short and withheld, never the cap unheld.
 			requests, undecided = n, 0
+			if recordUnheld {
+				unheld = ""
+			}
 		case err == nil:
 			// NOWHERE TO COUNT FROM: the run recorded no place it began, so the
 			// stream's count stands, a lower bound, never none.
