@@ -154,22 +154,24 @@ func TestAHandAHookKeepsNeverEndsAKimiRun(t *testing.T) {
 			want := "crewlet: a UserPromptSubmit hook kept the instructions and skills of a checkout cloned during the run " +
 				"from the model: " + filepath.Join(probe.home, "config.toml") +
 				`: its [[hooks]] entry event UserPromptSubmit, matcher "^for |^ship", command "exit 2"` + "\n"
-			if len(probe.steers) != 2 || string(skipped) != want {
-				t.Errorf("after %d hands the skip log holds %q, want once\n%q", len(probe.steers), skipped, want)
+			hands := slices.Concat(probe.steers, probe.posted[1:])
+			if len(hands) != 2 || string(skipped) != want {
+				t.Errorf("after %d hands the skip log holds %q, want once\n%q", len(hands), skipped, want)
 			}
 		})
 	}
 }
 
-// A FIRING IN FLIGHT AS THE SESSION GOES IDLE IS STEERED BEFORE THE RUN ENDS:
-// the clone the run's last call made is handed, its turn waited out, so the
-// driver settles every firing, one at a time, before it judges the run over.
-// Here the session reads idle once the first firing has begun, which is held
-// until it has, a second call's end coming meanwhile.
+// A FIRING IN FLIGHT AS THE SESSION GOES IDLE IS HANDED OVER BEFORE THE RUN
+// ENDS: the clone the run's last call made is handed, its turn waited out, so
+// the driver settles every firing, one at a time, before it judges the run
+// over. Here the session reads idle once the first firing has begun, which is
+// held until it has, a second call's end coming meanwhile; the session at
+// rest, the hand is posted as a prompt.
 //
 // Mutation: judge the run at idle without settling the firings, or run
 // firings at once (the later one alone then settled): red.
-func TestAKimiFiringInFlightAtIdleIsSteeredBeforeTheRunEnds(t *testing.T) {
+func TestAKimiFiringInFlightAtIdleIsHandedOverBeforeTheRunEnds(t *testing.T) {
 	probe, dir := kimiHands(t, []string{kimiToolEnded("main", "call_1"), kimiToolEnded("main", "call_2")},
 		"for `late` with root /w/late")
 	hold := filepath.Join(dir, "hold")
@@ -194,11 +196,36 @@ func TestAKimiFiringInFlightAtIdleIsSteeredBeforeTheRunEnds(t *testing.T) {
 	}
 	probe.mu.Lock()
 	defer probe.mu.Unlock()
-	if len(probe.steers) != 1 || !strings.HasSuffix(probe.steers[0], " for `late` with root /w/late") {
-		t.Errorf("steers = %q, want the held firing's hand", probe.steers)
+	if len(probe.steers) != 0 || len(probe.posted) != 2 || !strings.HasSuffix(probe.posted[1], " for `late` with root /w/late") {
+		t.Errorf("steers %q, posted %q; want the held firing's hand posted after the brief", probe.steers, probe.posted)
 	}
-	steered := slices.IndexFunc(probe.calls, func(c string) bool { return strings.HasPrefix(c, "steer ") })
-	if settled := slices.Index(probe.calls, "prompts"); steered < 0 || settled < steered {
-		t.Errorf("calls = %q, want the hand steered before the session's prompts are first asked after", probe.calls)
+	handed := slices.IndexFunc(probe.calls, func(c string) bool { return strings.HasPrefix(c, "prompt crewlet-checkouts-") })
+	if settled := slices.Index(probe.calls[handed+1:], "prompts"); handed < 0 || settled < 0 {
+		t.Errorf("calls = %q, want the hand posted before the run's prompts are asked once more", probe.calls)
+	}
+}
+
+// A CHECKOUT'S HAND NEVER CUTS A TURN KIMI OPENED ITSELF: handed over as a
+// note is, a clone made during a background task's notice turn (its prompt
+// `task:<id>:<status>`, KAP's active prompt) is posted as a prompt, which Kimi
+// queues behind that turn, never steered into it, which would drop the turn's
+// request and its answer (measured on 2.7.2).
+//
+// Mutation: steer every hand, or read the active prompt as the run's own: red.
+func TestAKimiCloneDuringATurnKimiOpenedIsPostedAsAPrompt(t *testing.T) {
+	t.Parallel()
+	probe, _ := kimiHands(t, []string{kimiToolEnded("main", "call_1")}, "for `late` with root /w/late")
+	probe.liveID = "task:agent-t2god6ql:completed"
+	cmd, stdout := kimiDriverRun(t, probe, "")
+	if code := kimiDriverEnds(t, cmd); code != 0 {
+		t.Fatalf("the driver exited %d, want 0:\n%s%s", code, stdout, &probe.stderr)
+	}
+	probe.mu.Lock()
+	defer probe.mu.Unlock()
+	hand := slices.IndexFunc(probe.posted, func(p string) bool {
+		return strings.HasPrefix(p, "crewlet-checkouts-") && strings.HasSuffix(p, " for `late` with root /w/late")
+	})
+	if len(probe.steers) != 0 || hand < 0 {
+		t.Errorf("steers %q, posted %q; want the hand posted as a prompt, never steered", probe.steers, probe.posted)
 	}
 }

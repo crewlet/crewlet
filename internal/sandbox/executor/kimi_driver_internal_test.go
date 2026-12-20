@@ -61,8 +61,8 @@ type kimiProbe struct {
 	prompt           string
 	// webDenied is the run's settings' webDenied; disabled is the brief's
 	// disabled_tools as posted, nil where the body carried none, and
-	// handDisabled each note's, steered or posted, and each hand's, "none"
-	// where its body carried none.
+	// handDisabled each note's and hand's, steered or posted, "none" where its
+	// body carried none.
 	webDenied    bool
 	disabled     *[]string
 	handDisabled []string
@@ -76,8 +76,8 @@ type kimiProbe struct {
 	idleWhenSent bool
 	sent         chan struct{}
 	sentOnce     sync.Once
-	// idle is sent a value, by each steer and each note posted as a prompt (the
-	// turn it joins or opens ending), for a `:wait` to return idle;
+	// idle is sent a value, by each steer and each note or hand posted as a
+	// prompt (the turn it joins or opens ending), for a `:wait` to return idle;
 	// with none sent every wait is held open until its request ends.
 	idle chan struct{}
 	// servers are the run's MCP servers its settings name, and listed KAP's
@@ -226,7 +226,7 @@ func (p *kimiProbe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.record("turns")
 		p.mu.Lock()
 		turns := slices.Clone(p.turns)
-		for _, s := range p.steers {
+		for _, s := range slices.Concat(p.steers, p.posted) {
 			if id, text, _ := strings.Cut(s, " "); p.keepHands && strings.HasPrefix(id, "crewlet-checkouts-") {
 				turns = append(turns, map[string]any{"turn_id": "t_hand", "outcome": "failed", "end_reason": "blocked",
 					"steps": []any{}, "items": []map[string]any{{"type": "user_message", "item_id": id, "text": text}}})
@@ -280,7 +280,7 @@ func (p *kimiProbe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if onPrompt != nil {
 			onPrompt(prompt.ID)
 		}
-		if strings.HasPrefix(prompt.ID, "crewlet-note-") {
+		if strings.HasPrefix(prompt.ID, "crewlet-note-") || strings.HasPrefix(prompt.ID, "crewlet-checkouts-") {
 			p.mu.Lock()
 			p.handDisabled = append(p.handDisabled, disabledOf(prompt.Disabled))
 			p.mu.Unlock()

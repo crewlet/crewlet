@@ -71,11 +71,12 @@
 // and skills only where a session starts, so after each of the main loop's
 // tool calls ends (`item.ended`; a subagent's calls send no event, measured on
 // 2.7.2) the note helper's kimi-nested adapter hands each checkout cloned
-// since, once (kimirepo.go), and its text is steered into the session under a
-// prompt_id of its own (handPrefix), one firing at a time, every firing
-// settled before the run is judged over. Kimi cuts the request in
-// flight and sends it again with the steer, one request more per firing that
-// hands anything. A hand a hook keeps from the model never ends the run: the
+// since, once (kimirepo.go), and its text is handed over as a note is
+// (handOver) under a prompt_id of its own (handPrefix), one firing at a time,
+// every firing settled before the run is judged over. Steered into the run's
+// own turn, Kimi cuts the request in flight and sends it again with the hand,
+// one request more per firing that hands anything; posted behind a turn Kimi
+// opened, it opens a turn of its own. A hand a hook keeps from the model never ends the run: the
 // run's skip log says so once (handsKept), and the run's outcome is its last
 // turn's that no such hand opened.
 
@@ -332,7 +333,7 @@ let refused = ""
 // allows). ours is every prompt this run posted, brief and notes.
 const ran = new Set()
 const ours = new Set()
-// hands is every checkout's hand steered; handing settles once no firing
+// hands is every checkout's hand handed over; handing settles once no firing
 // runs, and again is a firing asked for while one ran.
 const hands = new Set()
 let handing = Promise.resolve()
@@ -470,7 +471,7 @@ async function run() {
     const session = waited.data?.session ?? {}
     for (const pending of waited.data?.pending_interactions ?? []) await answer(pending)
     if (session.activity === "turn") continue
-    // A HAND IN FLIGHT IS STEERED BEFORE THE RUN IS JUDGED OVER: the clone
+    // A HAND IN FLIGHT IS HANDED OVER BEFORE THE RUN IS JUDGED OVER: the clone
     // the run's last call made is handed, and its turn waited out below.
     await handing
     // NOT IDLE WHILE A PROMPT IS ACTIVE OR QUEUED: between the turn a note was
@@ -619,8 +620,8 @@ function outcome(turns, last) {
   return last
 }
 
-// hand runs a firing of the note helper's kimi-nested adapter and steers what
-// it hands, one firing at a time: one asked for while another runs is run
+// hand runs a firing of the note helper's kimi-nested adapter and hands over
+// what it hands (handOver), one firing at a time: one asked for while another runs is run
 // once that ends, as it may find a checkout the other did not (A CHECKOUT
 // CLONED DURING THE RUN).
 function hand() {
@@ -639,7 +640,7 @@ function hand() {
   })()
 }
 
-// handOnce is one firing: the helper's text steered whole, its own trouble
+// handOnce is one firing: the helper's text handed over whole, its own trouble
 // passed on to the run's error stream.
 async function handOnce() {
   const c = settings.checkouts
@@ -650,11 +651,11 @@ async function handOnce() {
       resolve(error ? "" : stdout)
     }),
   )
-  // NOTHING PAST THE TURN CAP (judged): the steer would open a turn.
+  // NOTHING PAST THE TURN CAP (judged): the hand would open a turn.
   if (text === "" || life.signal.aborted || capped) return
   const id = handPrefix + randomUUID()
   hands.add(id)
-  const steered = await call("POST", `/api/v1/sessions/${sid}/steer`, { prompt_id: id, content: [{ type: "text", text }], disabled_tools: disabledTools() })
+  const steered = await handOver(id, text)
   if (!steered.ok) process.stderr.write("crewlet: Kimi refused the instructions and skills of a checkout cloned during the run: " + steered.why + "\n")
 }
 
@@ -1047,6 +1048,14 @@ async function steerable() {
   return typeof active === "string" && (ours.has(active) || hands.has(active))
 }
 
+// handOver gives the main agent text under id, a person's note or a checkout's
+// hand alike: steered into the run's own turn, else posted to `/prompts`
+// (steerable), so neither ever cuts a turn Kimi opened itself.
+async function handOver(id, text) {
+  const route = (await steerable()) ? "steer" : "prompts"
+  return call("POST", `/api/v1/sessions/${sid}/${route}`, { prompt_id: id, content: [{ type: "text", text }], disabled_tools: disabledTools() })
+}
+
 // holdThrough runs the note helper's hold client (hold-stdio) for as long as the
 // run goes on, as opencode_over.js's holdThrough does, and returns what to call
 // when what is reported changes (changed) and when a note is in front of the
@@ -1328,9 +1337,8 @@ function poller(url) {
         ours.add(notePrefix + note.inbox)
         // A NOTE NEVER CUTS A TURN KIMI OPENED ITSELF: steered into one, it
         // dropped that turn's request and its answer (measured on 2.7.2), so it
-        // is steered only into the run's own turn (steerable).
-        const sent = (await steerable()) ? "steer" : "prompts"
-        const steered = await call("POST", `/api/v1/sessions/${sid}/${sent}`, { prompt_id: notePrefix + note.inbox, content: [{ type: "text", text: note.message }], disabled_tools: disabledTools() })
+        // is steered only into the run's own turn (handOver).
+        const steered = await handOver(notePrefix + note.inbox, note.message)
         // 40927: the prompt_id is taken, so the note was admitted already.
         if (!steered.ok && steered.code !== 40927) {
           admitted.delete(note.inbox)
