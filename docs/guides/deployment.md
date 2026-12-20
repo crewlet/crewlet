@@ -1250,8 +1250,10 @@ its file pages (the engine's own binary and the driver's library, at most
 147 MiB resident) are page cache the kernel can reclaim, and it maps nothing
 shared. The limit needs Linux 4.7 or later with the kernel's
 `ignore_rlimit_data` unset: a rebuild that finds it unenforced refuses its
-store. macOS holds a process to no such limit, so a rebuild there runs held to
-its CPU time, file size and life alone, with no limit on its memory.
+store. macOS holds a process to no such limit, so on a macOS engine a rebuild
+runs with no bound on its memory, whatever cell its boxes run in (`direct`, or
+a container runtime such as Docker Desktop): it runs on the engine's host,
+held to its CPU time, file size and life alone.
 
 ### The engine's memory limit
 
