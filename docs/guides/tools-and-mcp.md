@@ -570,9 +570,12 @@ one digest of a repository's config for one `harness`: `repo` (a Gitlet name
 the run checked out, kept by the repository's id, or a remote URL of another
 host; a URL of the company's own Gitlet is refused with the name to pass
 instead), the `digest` and `roots` (each config directory with its file and
-byte counts) the box's repo-config command printed, `reason`, and optionally
-`commit` and `branch`. The box digests the files again at each start and loads
-them only while the digest matches, so a file changed since loads nothing.
+byte counts), `reason`, and optionally `commit` and `branch`. The box's note
+helper prints all but `reason` as one JSON object, run in the checkout as
+`-adapter repo-config -harness <harness>`: a Gitlet clone named by its name,
+any other by its remote's host and path, never a credential. The box digests
+the files again at each start and loads them only while the digest matches, so
+a file changed since loads nothing.
 `harness` may be any harness of the seat's executor chain, not only the one
 this run runs: a fallover launch runs another member, which loads its own
 trusts. A seat holds at most 16 trusts of one repository and harness; one more

@@ -290,17 +290,17 @@
 //
 // Serving a harness, 0 on SIGTERM or SIGINT and once its connection closes; 1
 // when the harness cannot be reached; 2 for a command line or environment it
-// cannot run with; checkout-launch exits 1 where it could not write the
-// instructions, codex-renew where it could not renew them, and codex-bridge
-// where the run may not start or it cannot tell, codex-settle where it cannot
-// read the threads, codex-hold 3 where the harness's server is gone with the
-// work the run held or cannot be dialled or joined, hold-stdio 1 where it
-// cannot tell the plugin the run ends, codex-materialize where a compressed
-// rollout is left, and agy-save where it wrote no store. A route that refuses
-// the helper (401 or 404: its token no longer resolves, or no such route) ends
-// only what that route is for, logged: the notes route its polls, the skill
-// route its reports, the rest going on. -interrupt-once exits 0 once it
-// interrupted the turn in flight, 3 where none was, 1 where it cannot tell;
+// cannot run with; checkout-launch exits 1 where it wrote no instructions,
+// codex-renew where it renewed none, and codex-bridge where the run may not
+// start or it cannot tell, codex-settle where it cannot read the threads,
+// codex-hold 3 where the harness's server is gone with the work the run held
+// or cannot be dialled or joined, hold-stdio 1 where it cannot tell the plugin
+// the run ends, codex-materialize where a compressed rollout is left, agy-save
+// where it wrote no store, repo-config where it printed no trust. A route that
+// refuses the helper (401 or 404: its token no longer resolves, or no such
+// route) ends only what that route is for, logged: the notes route its polls,
+// the skill route its reports, the rest going on. -interrupt-once exits 0 once
+// it interrupted the turn in flight, 3 where none was, 1 where it cannot tell;
 // codex-alive 0 where a dial is taken, 3 where it is refused or the socket is
 // gone, 1 where it cannot tell. Errors go to stderr, the run's error stream.
 //
@@ -396,6 +396,9 @@ type flags struct {
 	kept string
 	// agy-save's: the conversation's store, and the file its save is written to.
 	db, out string
+	// repo-config's: the harness whose config it digests, and a directory of
+	// the checkout.
+	harness, dir string
 	// codex-settle's: read the run's sub-agents once rather than until none
 	// works, the lines of -rollout an earlier run wrote, and the file holding
 	// the threads it last found undelivered.
