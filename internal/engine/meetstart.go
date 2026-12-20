@@ -174,12 +174,15 @@ func (e *Engine) runMeetStart(ctx context.Context, handle string, m meet.Meet, r
 	evs []*events.Event) {
 
 	ctx = tracing.WithRemote(ctx, triggerTrace(evs))
-	ctx, done, err := e.admitResume(ctx, handle, m.Conversation, sandbox.ResumeAnswer)
+	admitted, done, err := e.admitResume(ctx, handle, m.Conversation, sandbox.ResumeAnswer)
 	if err != nil {
-		e.leaveMeetSeat(ctx, m.ID, handle, admissionReason(err))
+		// A REFUSAL HANDS BACK NO CONTEXT, and one refused as the node stops
+		// has its lifetime ended: the leave is written regardless.
+		e.leaveMeetSeat(context.WithoutCancel(ctx), m.ID, handle, admissionReason(err))
 		return
 	}
 	defer done()
+	ctx = admitted
 	depth, chain := delegationOf(evs)
 	req := Request{
 		RunID: runID, Handle: handle, Events: evs, Trigger: evs,

@@ -208,7 +208,9 @@ func TestAStartedSeatJoinsOnceAndACopyOfItsStartStartsNothing(t *testing.T) {
 	if res := r.e.takeMeetStart(t.Context(), r.rt, "swe", ev, start); res.Outcome != queue.Ack().Outcome {
 		t.Errorf("a copy of the start was answered %+v, want acked", res)
 	}
-	if again := r.participant(t, m.ID, "swe"); again != joined {
+	again := r.participant(t, m.ID, "swe")
+	if again.State != joined.State || again.How != joined.How || again.TurnID != joined.TurnID ||
+		again.LaunchID != joined.LaunchID || !again.At.Equal(joined.At) {
 		t.Errorf("a copy of the start rewrote swe's place: %+v, was %+v", again, joined)
 	}
 }
@@ -270,5 +272,41 @@ func TestASeatClaimedUnderAnOlderLeaseIsLostToItsNextHolder(t *testing.T) {
 	}
 	if p := r.participant(t, current, "swe"); p.State != meet.StateCalled {
 		t.Errorf("swe claimed under this node's lease is %s %s, want still called", p.State, p.Reason)
+	}
+}
+
+// A STARTED TURN REFUSED ITS ADMISSION LEAVES THE MEET: swe is recorded joined
+// in the turn its start runs, but a turn of swe already holds the meet's
+// conversation, so the started turn is refused and swe leaves, saying why,
+// rather than staying joined in a turn that never ran.
+//
+// Mutation: record the leave under the refusal's context, which is nil, and
+// this goes red.
+func TestAStartedTurnRefusedItsAdmissionLeavesTheMeet(t *testing.T) {
+	t.Parallel()
+	r := newMeetRig(t)
+	_, release, err := r.e.node.AdmitTurn(t.Context(), "swe", "chatlet:c1")
+	if err != nil {
+		t.Fatalf("the premise: admit swe's turn on the meet's conversation: %v", err)
+	}
+	t.Cleanup(release)
+	call := meet.Call{Caller: meet.Caller{Seat: "lead", TurnID: "lead-turn"}, Summary: "the release plan",
+		Conversation: "chatlet:c1"}
+	m, _, err := meet.Open(uuid.New(), call, []meet.Participant{{Seat: "swe", State: meet.StateCalled}},
+		time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.e.meets.Create(t.Context(), m); err != nil {
+		t.Fatal(err)
+	}
+	if joined, err := r.e.joinMeetSeat(t.Context(), m.ID, "swe", meet.HowStarted, "", "run-1"); err != nil ||
+		!joined {
+		t.Fatalf("joinMeetSeat = %v, %v", joined, err)
+	}
+	start := m.Start(uuid.New(), "swe", m.Message(1, "lead", "lead-turn", nil, "Ship it?", false, false))
+	r.e.runMeetStart(t.Context(), "swe", m, "run-1", []*events.Event{events.New(start, tracing.TraceOf(t.Context()))})
+	if p := r.participant(t, m.ID, "swe"); p.State != meet.StateLeft || p.Reason != meet.ReasonAtCapacity {
+		t.Errorf("swe refused its turn is %s %s, want left at_capacity", p.State, p.Reason)
 	}
 }
