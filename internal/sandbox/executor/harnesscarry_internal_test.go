@@ -2,6 +2,7 @@ package executor
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"maps"
 	"os"
@@ -472,10 +473,10 @@ func lockedDir(t *testing.T, home, dir string) {
 // directory) keeps none listed after it, and a caller that reads the exit
 // learns of it; the artefacts' clear does not, and Start learns at its write,
 // which names the path. Below the work directory it opens what a run locked
-// above a path, never through a link.
+// above a path, never through a link, and never by a `..` out of it.
 //
 // Mutations, each red: exit at the first path that stays; open nothing above
-// a path; open through a link.
+// a path; open through a link; walk a path naming `..`.
 func TestTheClearRemovesEveryPathItCan(t *testing.T) {
 	t.Parallel()
 	_, box, _ := memoryBox(t)
@@ -485,11 +486,12 @@ func TestTheClearRemovesEveryPathItCan(t *testing.T) {
 	put(t, dir, "gone", "b\n")
 	put(t, within, "a/b/nested", "c\n")
 	put(t, dir, "elsewhere/linked", "d\n")
+	put(t, dir, "escaped/out", "e\n")
 	if err := os.Symlink(filepath.Join(dir, "elsewhere"), filepath.Join(within, "link")); err != nil {
 		t.Fatal(err)
 	}
 	for _, d := range []string{filepath.Join(dir, "held"), filepath.Join(dir, "elsewhere"), filepath.Join(within, "a", "b"),
-		filepath.Join(within, "a"), within} {
+		filepath.Join(within, "a"), within, filepath.Join(dir, "escaped")} {
 		if err := os.Chmod(d, 0o500); err != nil {
 			t.Fatal(err)
 		}
@@ -497,7 +499,8 @@ func TestTheClearRemovesEveryPathItCan(t *testing.T) {
 	}
 	stuck, gone := filepath.Join(dir, "held", "stuck"), filepath.Join(dir, "gone")
 	nested, linked := filepath.Join(within, "a", "b", "nested"), filepath.Join(within, "link", "linked")
-	res, err := box.Exec(t.Context(), clearLaunchFiles(within, stuck, gone, nested, linked), sandbox.ExecOptions{})
+	escaped := within + "/../escaped/out" // joined by hand: filepath.Join would clean the `..` away
+	res, err := box.Exec(t.Context(), clearLaunchFiles(within, stuck, gone, nested, linked, escaped), sandbox.ExecOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -509,13 +512,60 @@ func TestTheClearRemovesEveryPathItCan(t *testing.T) {
 			t.Errorf("the clear kept %s, listed after one that stayed or below a locked directory: %v", p, err)
 		}
 	}
-	for _, p := range []string{stuck, filepath.Join(dir, "elsewhere", "linked")} {
+	for _, p := range []string{stuck, filepath.Join(dir, "elsewhere", "linked"), filepath.Join(dir, "escaped", "out")} {
 		if _, err := os.Lstat(p); err != nil {
-			t.Errorf("the clear removed %s, from a directory it may not write or through a link: %v", p, err)
+			t.Errorf("the clear removed %s, from a directory it may not write, through a link or a `..`: %v", p, err)
 		}
 	}
-	if fi, err := os.Stat(filepath.Join(dir, "elsewhere")); err != nil || fi.Mode().Perm() != 0o500 {
-		t.Errorf("the clear changed the directory a link reached: %v, %v", fi, err)
+	for _, d := range []string{"elsewhere", "escaped"} {
+		if fi, err := os.Stat(filepath.Join(dir, d)); err != nil || fi.Mode().Perm() != 0o500 {
+			t.Errorf("the clear changed %s, which a link or a `..` reached: %v, %v", d, fi, err)
+		}
+	}
+}
+
+// A RUN CANNOT BREAK A LAUNCH OR A KEEP BY WHAT IT LEAVES WHERE ONE STAGES
+// ITS FILES: a directory, with one inside it the box cannot enter, at Grok
+// Build's standing instructions, Antigravity's staged run directory or a kept
+// box's session digests is cleared ([clearLaunchFiles]), and the launch or
+// keep goes on.
+//
+// Mutation: remove any of them plainly.
+func TestARunCannotBreakALaunchByWhatItLeavesWhereItsHarnessIsStaged(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		at func(Paths) string
+		do func(context.Context, sandbox.Sandbox, Paths) error
+	}{
+		"grok's standing instructions": {Paths.GrokRules, func(ctx context.Context, box sandbox.Sandbox, p Paths) error {
+			return writeGrokRules(ctx, box, p.WorkDir(), p.GrokRules(), "rule")
+		}},
+		"antigravity's staged run": {Paths.AgyStage, func(ctx context.Context, box sandbox.Sandbox, p Paths) error {
+			_, err := AntigravityCLI{}.agyStage(ctx, box, sandbox.RunRequest{Brief: "x", Model: "m"}, nil,
+				sandbox.SteerWiring{}, p.AgyStage(), "n", false, p)
+			return err
+		}},
+		"a kept box's session digests": {Paths.SessionDigests, func(ctx context.Context, box sandbox.Sandbox, _ Paths) error {
+			return NewClaudeCode().ForgetSessions(ctx, box)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, box, _ := memoryBox(t)
+			p := PathsFor(box)
+			inner := filepath.Join(c.at(p), "inner")
+			put(t, inner, "deep", "x\n")
+			if err := os.Chmod(inner, 0); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(inner, 0o700) })
+			if err := c.do(t.Context(), box, p); err != nil {
+				t.Fatalf("what a run left at %s broke it: %v", c.at(p), err)
+			}
+			if _, err := os.Lstat(inner); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the run's directory at %s stands: %v", inner, err)
+			}
+		})
 	}
 }
 

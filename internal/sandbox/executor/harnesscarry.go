@@ -620,18 +620,20 @@ type memoryCleared struct {
 
 // clearLaunchFiles removes files the engine keeps, stages or leaves in the
 // box, whatever a run left at one: a directory, a subdirectory it cannot
-// enter (made enterable first, the run's files being the box user's), never
-// following a link. For a path below within (the work directory), it first
-// opens each directory from within down to the path's parent, which a run may
-// have locked, stopping at a link. It removes every one it can, then exits 1
-// where one stayed.
+// enter (made enterable first, the run's files being the box user's). For a
+// path below within (the work directory) and naming no `..`, it first opens
+// each directory from within down to the path's parent, which a run may have
+// locked. It opens nothing through a link and removes a link at a path, never
+// its target; a link a run left in a parent it did not open is still followed
+// by `rm`, as the box's own user, so with nothing gained. It removes every one
+// it can, then exits 1 where one stayed.
 func clearLaunchFiles(within string, files ...string) string {
 	q := shellword.Quote
 	quoted := make([]string, len(files))
 	for i, f := range files {
 		quoted[i] = q(f)
 	}
-	return "cl=0; clo=; for f in " + strings.Join(quoted, " ") + `; do case $f in ` + q(within) + `/*) clp=` +
+	return "cl=0; clo=; for f in " + strings.Join(quoted, " ") + `; do case $f in ..|../*|*/../*|*/..) ;; ` + q(within) + `/*) clp=` +
 		q(within) + `; clr=${f#"$clp"/}; while [ -d "$clp" ] && [ ! -L "$clp" ]; do case $clo in *"|$clp|"*) ;; ` +
 		`*) chmod u+rwx -- "$clp" 2>/dev/null; clo="$clo|$clp|" ;; esac; case $clr in */*) ` +
 		`clp=$clp/${clr%%/*}; clr=${clr#*/} ;; *) break ;; esac; done ;; esac; ` +

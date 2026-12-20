@@ -27,8 +27,9 @@ func TestAKeptBoxForgetsItsSessions(t *testing.T) {
 	if execs[len(execs)-2].Command != cleared {
 		t.Errorf("the keep's first command is %q, want the reused box's clear %q", execs[len(execs)-2].Command, cleared)
 	}
-	if got, want := execs[len(execs)-1].Command, "rm -f "+shellword.Quote(PathsFor(box).SessionDigests()); got != want {
-		t.Errorf("the keep's last command is %q, want %q", got, want)
+	if gone, ok := ClearedPaths(execs[len(execs)-1].Command); !ok || len(gone) != 1 ||
+		gone[0] != shellword.Quote(PathsFor(box).SessionDigests()) {
+		t.Errorf("the keep's last command is %q, want the clear of the digests alone", execs[len(execs)-1].Command)
 	}
 	removed, ok := ClearedPaths(cleared)
 	for _, path := range []string{PathsFor(box).SessionRecord(), PathsFor(box).SessionCapture()} {

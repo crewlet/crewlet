@@ -14,12 +14,13 @@ import (
 // configuration, socket and routes among them) and every harness's
 // directories whole (Claude Code's skills plugin, OpenCode's values and
 // plugins), each from the interface that names it, a harness naming none
-// (Codex) leaving nothing to remove whole. It first ends a Stop hook and a
-// turn's beat the run's script left running ([holdStops]), on lines of their
-// own, so the removal runs whether or not one stood.
+// (Codex) leaving nothing to remove whole. Before any of it, it opens the work
+// directory, then ends a Stop hook and a turn's beat the run's script left
+// running ([holdStops]).
 //
 // Mutation: skip artifactDirHolder in ClearArtifacts, or skip artifactHolder,
-// or clear before holdStops, and a case goes red.
+// or open the work directory or end the holds after a harness's mend, and a
+// case goes red.
 func TestAReusedBoxKeepsNoHarnesssFilesOrDirectories(t *testing.T) {
 	t.Parallel()
 	box := sandbox.NewFakeSandbox("box-1")
@@ -31,9 +32,10 @@ func TestAReusedBoxKeepsNoHarnesssFilesOrDirectories(t *testing.T) {
 	if len(execs) == 0 {
 		t.Fatal("the clear ran nothing in the box")
 	}
-	clear := execs[len(execs)-1].Command
-	if !strings.HasPrefix(clear, holdStops(p)+"(") {
-		t.Errorf("the clear does not first end a Stop hook and a turn's beat left running, on lines of their own:\n%s", clear)
+	first, clear := execs[0].Command, execs[len(execs)-1].Command
+	opens, rest, _ := strings.Cut(first, "\n")
+	if !strings.Contains(opens, "chmod u+rwx -- "+shellword.Quote(p.WorkDir())) || rest != holdStops(p) {
+		t.Errorf("the clear does not first open the work directory, then end a Stop hook and a turn's beat left running:\n%s", first)
 	}
 	cleared, ok := ClearedPaths(clear)
 	if !ok {

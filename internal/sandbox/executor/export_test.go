@@ -21,11 +21,11 @@ import (
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
-// ClearedPaths is the quoted paths the artefact clear removes, each whatever a
-// run left there ([Runner.ClearArtifacts], [clearLaunchFiles]); false where cmd
-// is not that clear.
+// ClearedPaths is the quoted paths a clear removes, each whatever a run left
+// there ([clearLaunchFiles]), run alone or within a command
+// ([Runner.ClearArtifacts]); false where cmd holds no such clear.
 func ClearedPaths(cmd string) ([]string, bool) {
-	_, list, ok := strings.Cut(cmd, "(cl=0; clo=; for f in ")
+	_, list, ok := strings.Cut(cmd, "cl=0; clo=; for f in ")
 	if !ok {
 		return nil, false
 	}
