@@ -75,9 +75,15 @@ func Box(t *testing.T, fresh func(t *testing.T) (sandbox.Sandbox, InPlace)) {
 // the file its open opened (a kubernetes box, whose reads are separate execs):
 // a file replaced at its path since is [sandbox.ErrCannotReadAgain], never
 // another file's bytes.
+//
+// Link puts a symbolic link at path whose target is as written, an absolute
+// one in the box's own spelling, and Pipe a named pipe; each replaces what is
+// there and makes the path's directory ([HomeFiles]).
 type InPlace struct {
 	Append      func(t *testing.T, path string, more []byte)
 	Truncate    func(t *testing.T, path string, n int64)
+	Link        func(t *testing.T, path, target string)
+	Pipe        func(t *testing.T, path string)
 	AgainByPath bool
 }
 

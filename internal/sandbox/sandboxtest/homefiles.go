@@ -1,0 +1,484 @@
+package sandboxtest
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/sandbox"
+)
+
+// HomeFiles drives the file contract for a HOME FILE kept as a link
+// ([sandbox.HomeFiles]): a link in the home is read and written where it
+// leads, through the contract, and every other link stays refused.
+//
+// ONE SUITE FOR EVERY BACKEND, the twin included, as [Box] is: each resolves a
+// link in its own box and accesses its own files. fresh is as [Box]'s, its
+// [InPlace] with Link and Pipe.
+func HomeFiles(t *testing.T, fresh func(t *testing.T) (sandbox.Sandbox, InPlace)) {
+	t.Helper()
+	cases := []struct {
+		name string
+		fn   func(*testing.T, sandbox.Sandbox, InPlace)
+	}{
+		{"AHomeFileIsReadAndWrittenWhereItsLinkLeads", testAHomeFileIsReadAndWrittenWhereItsLinkLeads},
+		{"EveryReadOfAHomeFileFollowsItsLink", testEveryReadOfAHomeFileFollowsItsLink},
+		{"AWriteUnderALinkedDirectoryMakesWhatIsMissing", testAWriteUnderALinkedDirectoryMakesWhatIsMissing},
+		{"ALinkOutOfTheHomeIsRefusedSayingWhereItLeads", testALinkOutOfTheHomeIsRefusedSayingWhereItLeads},
+		{"ALinkIntoTheWorkDirectoryIsRefused", testALinkIntoTheWorkDirectoryIsRefused},
+		{"APathInTheWorkDirectoryIsNeverResolved", testAPathInTheWorkDirectoryIsNeverResolved},
+		{"ALinkLoopIsRefused", testALinkLoopIsRefused},
+		{"ARefusalNoLinkMadeIsTheBoxsOwn", testARefusalNoLinkMadeIsTheBoxsOwn},
+		{"ALinkSwappedInAfterTheResolveIsRefused", testALinkSwappedInAfterTheResolveIsRefused},
+		{"AStaleTargetIsResolvedAgainOnceAndNoMore", testAStaleTargetIsResolvedAgainOnceAndNoMore},
+		{"AStagedLeftoverBesideALinkedTargetIsRemovedByAWrite", testAStagedLeftoverBesideALinkedTargetIsRemovedByAWrite},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			box, edit := fresh(t)
+			c.fn(t, box, edit)
+		})
+	}
+}
+
+// watched is a box counting its execs and its whole reads and writes. after
+// runs once the next exec has answered, every after each.
+type watched struct {
+	sandbox.Sandbox
+	mu                   sync.Mutex
+	execs, reads, writes int
+	after, every         func()
+}
+
+func (w *watched) Exec(ctx context.Context, cmd string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
+	res, err := w.Sandbox.Exec(ctx, cmd, opts)
+	w.mu.Lock()
+	w.execs++
+	after, every := w.after, w.every
+	w.after = nil
+	w.mu.Unlock()
+	if after != nil {
+		after()
+	}
+	if every != nil {
+		every()
+	}
+	return res, err
+}
+
+func (w *watched) ReadFile(ctx context.Context, path string) ([]byte, error) {
+	w.mu.Lock()
+	w.reads++
+	w.mu.Unlock()
+	return w.Sandbox.ReadFile(ctx, path)
+}
+
+func (w *watched) WriteFile(ctx context.Context, path string, content []byte) error {
+	w.mu.Lock()
+	w.writes++
+	w.mu.Unlock()
+	return w.Sandbox.WriteFile(ctx, path, content)
+}
+
+// counts is how many execs, whole reads and writes the box was asked for.
+func (w *watched) counts() (execs, reads, writes int) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.execs, w.reads, w.writes
+}
+
+// set sets the box's after and every.
+func (w *watched) set(after, every func()) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.after, w.every = after, every
+}
+
+// homeFiles is box watched, and its home files with the work directory at
+// ~/.crewlet.
+func homeFiles(t *testing.T, box sandbox.Sandbox) (*watched, *sandbox.HomeFiles) {
+	t.Helper()
+	w := &watched{Sandbox: box}
+	h, err := sandbox.NewHomeFiles(w, homePath(box, ".crewlet"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return w, h
+}
+
+// homePath is rel under the box's home.
+func homePath(box sandbox.Sandbox, rel string) string {
+	return strings.TrimRight(box.Home(), "/") + "/" + rel
+}
+
+// read is path's content through box, failing the case on an error.
+func read(t *testing.T, box sandbox.Sandbox, path string) string {
+	t.Helper()
+	got, err := box.ReadFile(t.Context(), path)
+	if err != nil {
+		t.Fatalf("ReadFile %s: %v", path, err)
+	}
+	return string(got)
+}
+
+// refusedFor is whether err is a refusal of a path for where it leads, of
+// the kind given, naming every one of words.
+func refusedFor(err error, kind sandbox.PathRefusal, words ...string) bool {
+	var refused *sandbox.PathRefusedError
+	if !errors.As(err, &refused) || refused.Refusal != kind {
+		return false
+	}
+	for _, word := range words {
+		if !strings.Contains(err.Error(), word) {
+			return false
+		}
+	}
+	return true
+}
+
+// linkRefused is whether err is the contract's refusal of what a path is or
+// where it leads.
+func linkRefused(err error) bool {
+	var refused *sandbox.PathRefusedError
+	return errors.Is(err, sandbox.ErrNotRegularFile) || errors.As(err, &refused)
+}
+
+// A HOME FILE IS READ AND WRITTEN WHERE ITS LINK LEADS, a link at the file or
+// on the way to it, absolute or relative, or a chain of them: the write lands
+// in the target, so the link stays a link.
+//
+// Mutation: return the contract's refusal, or retry at the asked path.
+func testAHomeFileIsReadAndWrittenWhereItsLinkLeads(t *testing.T, box sandbox.Sandbox, edit InPlace) {
+	_, h := homeFiles(t, box)
+	abs := func(rel string) string { return homePath(box, rel) }
+	for _, c := range []struct {
+		name  string
+		links [][2]string
+		asked string
+		file  string
+	}{
+		{"absolute, at the file", [][2]string{{".kimi-code/mcp.json", abs("dotfiles/kimi/mcp.json")}},
+			".kimi-code/mcp.json", "dotfiles/kimi/mcp.json"},
+		{"relative, at the file", [][2]string{{".qwen/settings.json", "../dotfiles/qwen/settings.json"}},
+			".qwen/settings.json", "dotfiles/qwen/settings.json"},
+		{"absolute, on the way", [][2]string{{".codex", abs("dotfiles/codex")}}, ".codex/config.toml",
+			"dotfiles/codex/config.toml"},
+		{"relative, on the way", [][2]string{{".grok", "dotfiles/grok"}}, ".grok/config.json",
+			"dotfiles/grok/config.json"},
+		{"a chain", [][2]string{{".pi/agent.json", "../.pi-old/agent.json"},
+			{".pi-old/agent.json", abs("dotfiles/pi/agent.json")}}, ".pi/agent.json", "dotfiles/pi/agent.json"},
+	} {
+		write(t, box, abs(c.file), []byte("seed"))
+		for _, link := range c.links {
+			edit.Link(t, abs(link[0]), link[1])
+		}
+		asked := abs(c.asked)
+		if got, err := h.ReadFile(t.Context(), asked); err != nil || string(got) != "seed" {
+			t.Errorf("%s: ReadFile through the link = %q, %v; want the target's %q", c.name, got, err, "seed")
+		}
+		if err := h.WriteFile(t.Context(), asked, []byte("written")); err != nil {
+			t.Errorf("%s: WriteFile through the link: %v", c.name, err)
+		} else if got := read(t, box, abs(c.file)); got != "written" {
+			t.Errorf("%s: the target holds %q after a write through the link, want %q", c.name, got, "written")
+		}
+		if err := h.WriteStream(t.Context(), asked, strings.NewReader("streamed")); err != nil {
+			t.Errorf("%s: WriteStream through the link: %v", c.name, err)
+		} else if got := read(t, box, abs(c.file)); got != "streamed" {
+			t.Errorf("%s: the target holds %q after a stream through the link, want %q", c.name, got, "streamed")
+		}
+	}
+}
+
+// EVERY READ OF A HOME FILE FOLLOWS ITS LINK, each open sized as the target's
+// own: the whole read, the whole open, the stream, the tail and its stream,
+// and a range.
+//
+// Mutation: leave one of the reads on the box's own contract.
+func testEveryReadOfAHomeFileFollowsItsLink(t *testing.T, box sandbox.Sandbox, edit InPlace) {
+	_, h := homeFiles(t, box)
+	ctx := t.Context()
+	whole := pattern(1000)
+	write(t, box, homePath(box, "dotfiles/agent/events.jsonl"), whole)
+	edit.Link(t, homePath(box, ".agent/events.jsonl"), homePath(box, "dotfiles/agent/events.jsonl"))
+	asked := homePath(box, ".agent/events.jsonl")
+	streamed := func(name string, r io.ReadCloser, size int64, err error, want []byte) {
+		t.Helper()
+		if err != nil {
+			t.Errorf("%s through the link: %v", name, err)
+			return
+		}
+		defer func() { _ = r.Close() }()
+		got, err := io.ReadAll(r)
+		if err != nil || !bytes.Equal(got, want) || size != int64(len(whole)) {
+			t.Errorf("%s through the link = %d bytes of %d (%v), want %d of %d", name, len(got), size, err,
+				len(want), len(whole))
+		}
+	}
+	if got, err := h.ReadFile(ctx, asked); err != nil || !bytes.Equal(got, whole) {
+		t.Errorf("ReadFile through the link = %d bytes, %v; want the target's %d", len(got), err, len(whole))
+	}
+	r, size, err := h.OpenWhole(ctx, asked)
+	streamed("OpenWhole", r, size, err, whole)
+	r, err = h.OpenFile(ctx, asked)
+	streamed("OpenFile", r, int64(len(whole)), err, whole)
+	tail, err := h.ReadTail(ctx, asked, 10)
+	if err != nil || !bytes.Equal(tail.Data, whole[990:]) || tail.Size != int64(len(whole)) {
+		t.Errorf("ReadTail through the link = %d bytes of %d, %v; want the target's last 10 of %d",
+			len(tail.Data), tail.Size, err, len(whole))
+	}
+	r, size, err = h.OpenTail(ctx, asked, 10)
+	streamed("OpenTail", r, size, err, whole[990:])
+	r, size, err = h.OpenRange(ctx, asked, 100, 50)
+	streamed("OpenRange", r, size, err, whole[100:150])
+}
+
+// A WRITE UNDER A LINKED DIRECTORY MAKES WHAT IS MISSING IN THE TARGET: the
+// directories a harness's session file needs, beneath the directory the link
+// names, made there rather than refused.
+//
+// Mutation: resolve only a path whose every directory exists.
+func testAWriteUnderALinkedDirectoryMakesWhatIsMissing(t *testing.T, box sandbox.Sandbox, edit InPlace) {
+	_, h := homeFiles(t, box)
+	write(t, box, homePath(box, "dotfiles/codex/keep"), []byte("k"))
+	edit.Link(t, homePath(box, ".codex"), homePath(box, "dotfiles/codex"))
+	if err := h.WriteFile(t.Context(), homePath(box, ".codex/sessions/2026/new.jsonl"), []byte("new")); err != nil {
+		t.Fatalf("WriteFile under the linked directory: %v", err)
+	}
+	if got := read(t, box, homePath(box, "dotfiles/codex/sessions/2026/new.jsonl")); got != "new" {
+		t.Errorf("the target directory holds %q, want %q", got, "new")
+	}
+	err := h.WriteStream(t.Context(), homePath(box, ".codex/archive/s.tar"), strings.NewReader("archive"))
+	if err != nil {
+		t.Fatalf("WriteStream under the linked directory: %v", err)
+	}
+	if got := read(t, box, homePath(box, "dotfiles/codex/archive/s.tar")); got != "archive" {
+		t.Errorf("the target directory holds %q, want %q", got, "archive")
+	}
+}
+
+// A LINK OUT OF THE HOME IS REFUSED, SAYING WHERE IT LEADS and what to do: keep
+// the file under the home. Neither read nor write reaches the target.
+//
+// Mutation: follow a target out of the home, or refuse it without the link,
+// where it leads or the remedy.
+func testALinkOutOfTheHomeIsRefusedSayingWhereItLeads(t *testing.T, box sandbox.Sandbox, edit InPlace) {
+	_, h := homeFiles(t, box)
+	asked := homePath(box, ".kimi-code/mcp.json")
+	edit.Link(t, asked, "../../outside/mcp.json")
+	words := []string{asked, "outside/mcp.json", "~/dotfiles", "~/.crewlet"}
+	if got, err := h.ReadFile(t.Context(), asked); !refusedFor(err, sandbox.PathOutside, words...) || got != nil {
+		t.Errorf("ReadFile of a link out of the home = %q, %v; want it refused as leading out, naming %q",
+			got, err, words)
+	}
+	if err := h.WriteFile(t.Context(), asked, []byte("x")); !refusedFor(err, sandbox.PathOutside, words...) {
+		t.Errorf("WriteFile of a link out of the home = %v; want it refused as leading out, naming %q", err, words)
+	}
+	if err := h.WriteStream(t.Context(), asked, strings.NewReader("x")); !refusedFor(err, sandbox.PathOutside,
+		words...) {
+		t.Errorf("WriteStream of a link out of the home = %v; want it refused as leading out, naming %q", err, words)
+	}
+}
+
+// A LINK INTO THE WORK DIRECTORY IS REFUSED as one out of the home is: a home
+// file must not read or forge the engine's own records.
+//
+// Mutation: judge the target by the home alone.
+func testALinkIntoTheWorkDirectoryIsRefused(t *testing.T, box sandbox.Sandbox, edit InPlace) {
+	_, h := homeFiles(t, box)
+	write(t, box, homePath(box, ".crewlet/token"), []byte("secret"))
+	asked := homePath(box, ".codex/auth.json")
+	edit.Link(t, asked, "../.crewlet/token")
+	if got, err := h.ReadFile(t.Context(), asked); !refusedFor(err, sandbox.PathOutside, asked, "~/.crewlet") ||
+		got != nil {
+		t.Errorf("ReadFile of a link into the work directory = %q, %v; want it refused, naming it", got, err)
+	}
+	if err := h.WriteFile(t.Context(), asked, []byte("forged")); !refusedFor(err, sandbox.PathOutside, asked) {
+		t.Errorf("WriteFile of a link into the work directory = %v; want it refused", err)
+	}
+	if got := read(t, box, homePath(box, ".crewlet/token")); got != "secret" {
+		t.Errorf("the work directory's file holds %q, want it untouched", got)
+	}
+}
+
+// A PATH IN THE WORK DIRECTORY IS NEVER RESOLVED: a link a run planted there
+// stays refused as the contract refuses it, and the box is not asked.
+//
+// Mutation: resolve every path under the home.
+func testAPathInTheWorkDirectoryIsNeverResolved(t *testing.T, box sandbox.Sandbox, edit InPlace) {
+	w, h := homeFiles(t, box)
+	write(t, box, homePath(box, "elsewhere/report"), []byte("planted"))
+	asked := homePath(box, ".crewlet/report")
+	edit.Link(t, asked, homePath(box, "elsewhere/report"))
+	if got, err := h.ReadFile(t.Context(), asked); !errors.Is(err, sandbox.ErrNotRegularFile) || got != nil {
+		t.Errorf("ReadFile of a link in the work directory = %q, %v; want it refused as a link", got, err)
+	}
+	if err := h.WriteFile(t.Context(), asked, []byte("x")); !errors.Is(err, sandbox.ErrNotRegularFile) {
+		t.Errorf("WriteFile of a link in the work directory = %v; want it refused as a link", err)
+	}
+	if execs, _, _ := w.counts(); execs != 0 {
+		t.Errorf("the box was asked to resolve %d times, want none for the work directory", execs)
+	}
+}
+
+// A LINK LOOP IS REFUSED as leading round, never followed without end.
+//
+// Mutation: answer a loop as the contract's refusal of the link.
+func testALinkLoopIsRefused(t *testing.T, box sandbox.Sandbox, edit InPlace) {
+	_, h := homeFiles(t, box)
+	edit.Link(t, homePath(box, ".loop/a"), "b")
+	edit.Link(t, homePath(box, ".loop/b"), "a")
+	asked := homePath(box, ".loop/a")
+	if _, err := h.ReadFile(t.Context(), asked); !refusedFor(err, sandbox.PathLoops, asked) {
+		t.Errorf("ReadFile of a link loop = %v; want it refused as looping, naming it", err)
+	}
+	if err := h.WriteFile(t.Context(), asked, []byte("x")); !refusedFor(err, sandbox.PathLoops, asked) {
+		t.Errorf("WriteFile of a link loop = %v; want it refused as looping, naming it", err)
+	}
+}
+
+// A REFUSAL NO LINK MADE IS THE BOX'S OWN, word for word, and the access is
+// not tried again: a named pipe in the home is refused once.
+//
+// Mutation: retry where the resolution found no link, or answer another error.
+func testARefusalNoLinkMadeIsTheBoxsOwn(t *testing.T, box sandbox.Sandbox, edit InPlace) {
+	w, h := homeFiles(t, box)
+	asked := homePath(box, ".config/pipe")
+	edit.Pipe(t, asked)
+	_, own := box.ReadFile(t.Context(), asked)
+	_, err := h.ReadFile(t.Context(), asked)
+	var refused *sandbox.NotRegularFileError
+	if !errors.As(err, &refused) || own == nil || err.Error() != own.Error() {
+		t.Errorf("ReadFile of a named pipe = %v; want the box's own %v", err, own)
+	}
+	ownWrite := box.WriteFile(t.Context(), asked, []byte("x"))
+	err = h.WriteFile(t.Context(), asked, []byte("x"))
+	if !errors.As(err, &refused) || ownWrite == nil || err.Error() != ownWrite.Error() {
+		t.Errorf("WriteFile of a named pipe = %v; want the box's own %v", err, ownWrite)
+	}
+	if execs, reads, writes := w.counts(); execs != 2 || reads != 1 || writes != 1 {
+		t.Errorf("the box was asked %d resolutions, %d reads and %d writes; want one resolution and one access "+
+			"each, none again", execs, reads, writes)
+	}
+}
+
+// A LINK SWAPPED IN AFTER THE RESOLVE IS REFUSED, NOT FOLLOWED: the access at
+// the target goes through the contract, so a target the box made a link
+// between the two is refused as one, though it leads inside the home.
+//
+// Mutation: resolve again and follow where the target is refused.
+func testALinkSwappedInAfterTheResolveIsRefused(t *testing.T, box sandbox.Sandbox, edit InPlace) {
+	w, h := homeFiles(t, box)
+	secret := homePath(box, "secret.txt")
+	write(t, box, secret, []byte("secret"))
+	for _, which := range []string{"read", "write"} {
+		target := homePath(box, "dotfiles/"+which+"/f")
+		asked := homePath(box, "."+which+"/f")
+		write(t, box, target, []byte("seed"))
+		edit.Link(t, asked, target)
+		w.set(func() { edit.Link(t, target, secret) }, nil)
+		if which == "read" {
+			if got, err := h.ReadFile(t.Context(), asked); !linkRefused(err) || string(got) == "secret" {
+				t.Errorf("ReadFile of a target swapped for a link = %q, %v; want it refused", got, err)
+			}
+			continue
+		}
+		if err := h.WriteFile(t.Context(), asked, []byte("forged")); !linkRefused(err) {
+			t.Errorf("WriteFile of a target swapped for a link = %v; want it refused", err)
+		}
+		if got := read(t, box, secret); got != "secret" {
+			t.Errorf("the file the swapped link names holds %q, want it untouched", got)
+		}
+	}
+}
+
+// A STALE TARGET IS RESOLVED AGAIN ONCE AND NO MORE: a target cached from an
+// earlier read is read without asking the box; one the contract now refuses is
+// resolved again, and one refused after that is the answer, not a loop.
+//
+// Mutation: drop the cache, resolve a refused target without bound, or keep
+// using a refused one.
+func testAStaleTargetIsResolvedAgainOnceAndNoMore(t *testing.T, box sandbox.Sandbox, edit InPlace) {
+	w, h := homeFiles(t, box)
+	file := func(n string) string { return homePath(box, "dotfiles/"+n+"/f") }
+	for _, n := range []string{"one", "two", "three", "four"} {
+		write(t, box, file(n), []byte(n))
+	}
+	asked := homePath(box, ".stale/f")
+	edit.Link(t, asked, file("one"))
+	check := func(want string, execs int) {
+		t.Helper()
+		got, err := h.ReadFile(t.Context(), asked)
+		if err != nil || string(got) != want {
+			t.Errorf("ReadFile = %q, %v; want %q", got, err, want)
+		}
+		if n, _, _ := w.counts(); n != execs {
+			t.Errorf("the box was asked to resolve %d times, want %d", n, execs)
+		}
+	}
+	check("one", 1)
+	check("one", 1)
+	edit.Link(t, file("one"), file("two"))
+	check("two", 2)
+	edit.Link(t, file("two"), file("three"))
+	w.set(nil, func() { edit.Link(t, file("three"), file("four")) })
+	if got, err := h.ReadFile(t.Context(), asked); !linkRefused(err) || string(got) == "four" {
+		t.Errorf("ReadFile of a target refused again after its second resolve = %q, %v; want it refused", got, err)
+	}
+	if n, _, _ := w.counts(); n != 3 {
+		t.Errorf("the box was asked to resolve %d times in all, want 3: one more for the stale target", n)
+	}
+}
+
+// A STAGED LEFTOVER BESIDE A LINKED TARGET IS REMOVED BY A WRITE: a write
+// killed before its rename leaves its staged file (".crewlet-tmp-" on the
+// engine host, ".crewlet-write-" in a pod) in the person's own directory, and
+// the next write there through the link removes it. A read removes nothing,
+// and nothing else is touched.
+//
+// Mutation: sweep on a read, sweep no prefix, or sweep every file.
+func testAStagedLeftoverBesideALinkedTargetIsRemovedByAWrite(t *testing.T, box sandbox.Sandbox, edit InPlace) {
+	dir := func(rel string) string { return homePath(box, "dotfiles/kimi/"+rel) }
+	leftovers := []string{dir(".crewlet-tmp-left"), dir(".crewlet-write-left")}
+	write(t, box, dir("mcp.json"), []byte("seed"))
+	write(t, box, dir("notes"), []byte("keep"))
+	asked := homePath(box, ".kimi-code/mcp.json")
+	edit.Link(t, asked, dir("mcp.json"))
+	for _, how := range []string{"WriteFile", "WriteStream"} {
+		_, h := homeFiles(t, box)
+		for _, left := range leftovers {
+			write(t, box, left, []byte("partial"))
+		}
+		if _, err := h.ReadFile(t.Context(), asked); err != nil {
+			t.Fatalf("ReadFile through the link: %v", err)
+		}
+		for _, left := range leftovers {
+			if got := read(t, box, left); got != "partial" {
+				t.Errorf("a read through the link left %s holding %q, want it untouched", left, got)
+			}
+		}
+		var err error
+		if how == "WriteFile" {
+			err = h.WriteFile(t.Context(), asked, []byte(how))
+		} else {
+			err = h.WriteStream(t.Context(), asked, strings.NewReader(how))
+		}
+		if err != nil {
+			t.Fatalf("%s through the link: %v", how, err)
+		}
+		for _, left := range leftovers {
+			if got := read(t, box, left); got != "" {
+				t.Errorf("%s through the link left %s holding %q, want it removed", how, left, got)
+			}
+		}
+		if got := read(t, box, dir("notes")); got != "keep" {
+			t.Errorf("%s through the link left the directory's own file holding %q, want %q", how, got, "keep")
+		}
+		if got := read(t, box, dir("mcp.json")); got != how {
+			t.Errorf("%s through the link: the target holds %q, want %q", how, got, how)
+		}
+	}
+}
