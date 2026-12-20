@@ -8,6 +8,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/toolname"
 )
 
 // A HARNESS'S OWN MEMORY is the seat's only memory, and travels with the seat
@@ -333,16 +334,6 @@ func (p Paths) claudeMemoryDir() string {
 	return p.ClaudeConfigDir() + "/projects/" + claudeProjectDir + "/memory"
 }
 
-// claudeFlagAbove is why nothing but managed settings flips a switch the run's
-// `--settings` pins, Claude Code's flagSettings (2.1.330, read): its settings
-// merge user, project, local, flag and policy, the later winning, and its
-// environment applies flagSettings' `env` after the process's and every file's
-// but policy's (envAboveProjectSettings), so a checkout's .claude/settings.json
-// and settings.local.json lose to it. Policy, above it, is server-managed (the
-// login's organization), MDM or a managed-settings.json: never a checkout's.
-const claudeFlagAbove = "the run's --settings (flagSettings), after the user's, a checkout's project and local " +
-	"settings and their env; only policy settings (server-managed, MDM, managed-settings.json) are above"
-
 // qwenSystemAbove is why nothing flips a switch the run's settings pin: they
 // are Qwen Code's system tier (QWEN_CODE_SYSTEM_SETTINGS_PATH, [Paths.QwenSettings]).
 const qwenSystemAbove = "the run's settings are the system tier, read after the home's and the workspace's and " +
@@ -427,38 +418,32 @@ var harnessMemory = map[string]memoryStore{
 	ClaudeCodeName: {State: memoryOn, Name: "Claude Code", Root: Paths.claudeMemoryDir,
 		Scopes:  []memoryScope{{Dir: "", Kind: executorkeep.FileMemory}},
 		Formats: map[string]string{claudeMemoryIndex: executorkeep.ClaudeMemoryIndex.Name()},
-		// CLAUDE_CODE_DISABLE_AUTO_MEMORY=0 is forced on, outranking every
-		// setting, so autoMemoryEnabled is not set: the env outranks it (read
-		// from 2.1.330). Below 2.1.310, handed no pinned copy, memory stays off.
-		Pins: []memoryPin{
-			{Setting: "env.CLAUDE_CODE_DISABLE_AUTO_MEMORY", Value: "0", Layer: layerSettingsFile, Above: claudeFlagAbove},
-			{Setting: "env.CLAUDE_CODE_POST_TURN_MEMORY", Value: "", Layer: layerSettingsFile,
-				Above: claudeFlagAbove, Off: true},
-			{Setting: "env.CLAUDE_CODE_POST_TURN_MEMORY_CONFIG", Value: "", Layer: layerSettingsFile,
-				Above: claudeFlagAbove, Off: true},
-			{Setting: "env.CLAUDE_CODE_POST_TURN_MEMORY_SYNC", Value: "", Layer: layerSettingsFile,
-				Above: claudeFlagAbove, Off: true},
-			{Setting: "autoDreamEnabled", Value: "false", Layer: layerSettingsFile, Above: claudeFlagAbove, Off: true},
-		},
-		// The consolidation pass (autoDream) and the post-turn pass are model
-		// calls on the server's default, whose spend no run's stream counts.
-		// The memory selector is too, and is left as a person's session has it
-		// (its Why).
-		Background: backgroundOff,
-		Off: "the consolidation pass (autoDream) and the post-turn pass: model calls on the server's default " +
-			"whose spend no run's stream counts, kept off from before ADR-0211's amendment, which turns them on " +
-			"with the run's spend marked cut",
+		Unswitched: "on by 2.1.330's own default (autoMemoryEnabled true, CLAUDE_CODE_DISABLE_AUTO_MEMORY " +
+			"unset), the run's settings naming no switch, so a person's setting in the box's home, its " +
+			"policy or the start directory's .claude decides as it would in their own session (read, the " +
+			"binary; measured, TestAClaudeRunsMemoryIsSwitchedAsAPersonsSessionIs)",
+		// The selector's request; the dream and post-turn passes a box cannot
+		// run (the Why).
+		Background: backgroundUncounted,
+		MarkedBy: "claudeEvents.spendGap: a run whose script found, in its session's record, a file the " +
+			"selector picked reach the model or the selector's gate keep the index out (claudeMemorySelected)",
 		Loader:   "MEMORY.md, its first 200 lines or 25,000 characters; topic files on demand",
 		WebMarks: []string{`"name":"WebFetch"`, `"name":"WebSearch"`},
-		Why: "read from the 2.1.330 linux-x64 binary (its passes need a login to run): the directory " +
-			"(<config>/projects/<project>/memory under CLAUDE_CONFIG_DIR and CLAUDE_CODE_PROJECT_DIR_NAME), the " +
-			"index's `- [Title](file.md)` lines, the loader's 200 lines and 25,000 characters, the env switch's " +
-			"forced_on and the dream setting (both also read in 2.1.310 and 2.1.322), the post-turn pass " +
-			"running only when CLAUDE_CODE_POST_TURN_MEMORY is set, no variable switching the dream pass, and " +
-			"the settings' precedence (claudeFlagAbove); and measured against a stand-in, the selector " +
-			"(selectRelevantMemories), which runs where Anthropic's flag tengu_moth_copse (off by default) " +
-			"or CLAUDE_MEMORY_STORES is set, neither pinned, and whose request the result's usage, per-model " +
-			"usage and cost leave out"},
+		Why: "read from the 2.1.330 linux-x64 binary and measured against a stand-in: the directory " +
+			"(<config>/projects/<project>/memory under CLAUDE_CONFIG_DIR and CLAUDE_CODE_PROJECT_DIR_NAME, " +
+			"one per seat since a fresh launch holds no repository until " + toolname.CodeCheckout + ", ADR-0093), the " +
+			"index's `- [Title](file.md)` lines and the loader's 200 lines and 25,000 characters. Three " +
+			"passes of its own: the selector (selectRelevantMemories), which runs where Anthropic's flag " +
+			"tengu_moth_copse or CLAUDE_MEMORY_STORES is set, a request no result, per-model usage, cost " +
+			"or session total counts; the dream pass (autoDream), which refuses every SDK entrypoint, and " +
+			"-p always runs as sdk-cli (measured: no request with its flag seeded); and the post-turn " +
+			"pass, which runs only with Anthropic's hosted memory server mounted, as only its hosted carrier " +
+			"(CLAUDE_CODE_REMOTE, which the wrapper unsets) mounts it: with CLAUDE_CODE_POST_TURN_MEMORY " +
+			"and its config set, a seat's own server named memory listing memory_write, with or without " +
+			"the hosted server's x-mcp-server-id, was connected and the pass still found no write tool " +
+			"(measured); an account's connectors are named claude.ai, never memory. Either of the last " +
+			"two runs by itself, unmarked, if a later release opens it, since the script reads a release " +
+			"past 2.1.330 as 2.1.330"},
 	CodexName: {State: memoryOff,
 		Pins: []memoryPin{{Setting: "features.memories", Value: "false", Layer: layerCLIFlag,
 			Above: "a `-c` on the app-server's command line (codexPosture), the session-flags layer " +

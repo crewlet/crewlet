@@ -11,8 +11,8 @@
   - `internal/sandbox/executor.TestTheSeatsMemoryIsRestoredAndATakeHandsBackWhatTheRunChanged`
   - `internal/sandbox/executor.TestWhatALaunchDeliversIntoTheMemoryIsNeverTheSeats`
   - `internal/sandbox/executor.TestARunsOwnWebToolMarksItsTake`
+  - `internal/sandbox/executor.TestAClaudeRunsMemoryIsSwitchedAsAPersonsSessionIs`
   - `internal/sandbox/executor.TestEveryMemoryPinIsWhereItsLayerSays`
-  - `internal/sandbox/executor.TestACheckoutsSettingsDoNotMoveWhatAClaudeLaunchPins`
   - `internal/sandbox/executor.TestABoxsHermesMemorySettingsStand`
   - `internal/sandbox/executor.TestACheckoutsCodexConfigDoesNotMoveWhatALaunchPins`
   - `internal/sandbox/executor.TestNothingAgyLoadsAgentsOrPluginsFromIsCarried`
@@ -40,6 +40,7 @@
   - `internal/api/queries.TestADeliveredRefusalIsShownAfterItsRunIsGone`
   - `internal/executordomain.TestAnApplyOfNoFileRecordsWhatItLeftOut`
   - `internal/sandbox/executor.TestEveryMemoryBackgroundNamesItsReader`
+  - `internal/sandbox/executor.TestAClaudeRunWhoseMemorySelectorRanIsMarked`
   - `internal/sandbox/executor.TestEveryMemoryTheLaunchKeepsOffSaysWhy`
   - `internal/sandbox/executor.TestEveryGrokLaunchKeepsMemoryOnAndCaptured`
   - `internal/sandbox.TestAGapItsRunsOwnEndMakesIsExpected`

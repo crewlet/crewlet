@@ -223,22 +223,20 @@ func memoryScopePaths(paths Paths) []string {
 
 // EVERY MEMORY PIN IS WHERE ITS LAYER SAYS: each switch a row of
 // [harnessMemory] pins is in what its runner's launch writes at that layer,
-// at the row's value: Claude Code's pinned `--settings` copy, Qwen Code's
-// system-tier settings, Codex's `-c` command line, Copilot's and Grok's
-// command lines, Grok's settings file and Hermes's managed overlay. A row's
-// word for its layer is thus the launch's, not a claim beside it.
+// at the row's value: Qwen Code's system-tier settings, Codex's `-c` command
+// line, Copilot's and Grok's command lines, Grok's settings file and Hermes's
+// managed overlay. A row's word for its layer is thus the launch's, not a
+// claim beside it.
 //
 // Mutations, each red: drop `features.memories=false` from codexPosture; drop
 // `--enable-memory` from copilotScript; drop `--memory-flush` from grokScript
-// or memory_v2.enabled from grokConfig; leave autoDreamEnabled out of Claude
-// Code's pinned copy; pin a row's switch at a layer its launch does not write.
+// or memory_v2.enabled from grokConfig; pin a row's switch at a layer its
+// launch does not write.
 func TestEveryMemoryPinIsWhereItsLayerSays(t *testing.T) {
 	t.Parallel()
 	paths := Paths{Home: "/home/crewlet"}
 	req := sandbox.RunRequest{Brief: "x", Model: "m"}
 	written := map[string]map[memoryLayer]map[string]string{
-		ClaudeCodeName: {layerSettingsFile: flatSettings(t,
-			newClaudePinnedSettings(claudeSettingsPin(sandbox.ExecutorWindow{Tokens: 200_000}, false)))},
 		QwenCodeName: {layerSettingsFile: flatSettings(t, qwenSettings(req, paths, false, true))},
 		CodexName:    {layerCLIFlag: codexOverrides(codexPosture(req))},
 		CopilotName:  {layerCLIFlag: copilotFlags(t, copilotScript(req, Session{ID: "s"}, paths, "", sandbox.JobStopGrace))},
