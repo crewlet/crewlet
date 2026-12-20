@@ -48,11 +48,13 @@
  * What is drawn above the panel can move the picture where it cannot be kept
  * (`steady.ts`), and a press made on it before it has stood for half a second
  * where the person's screen shows it was aimed at a point it no longer shows.
- * Such a press goes nowhere, nor does the rest of its click, and is said; it
- * takes the keyboard from the page for the controls ([CaptureOptions.away]),
- * where the keys still coming press nothing, since on the page they would go
- * to what had the focus before. A later press of a click that went goes only
- * while the picture still stood.
+ * Such a press goes nowhere, and is said; it takes the keyboard from the page
+ * for the controls ([CaptureOptions.away]), where the keys still coming press
+ * nothing, since on the page they would go to what had the focus before. A
+ * later press of a click that went goes only while the picture still stood,
+ * and the rest of the click nowhere once one did not; where none of it went,
+ * the first press made once the picture stood begins the page's click,
+ * counted from it ([Capturer.clickOf]).
  *
  * # Keys and text
  *
@@ -545,8 +547,12 @@ class Capturer {
   private sinkEl: HTMLTextAreaElement | null = null;
   /** The buttons the person holds down on the picture, as sent, by the DOM's: a let go is its press's. */
   private readonly buttons = new Map<number, MouseButton>();
-  /** Whether the click last pressed is the person's, aimed at a picture that stood: its later presses go only where it did. */
-  private aimed = true;
+  /**
+   * The click last pressed on the picture: whether a press of it went, whether
+   * one was then kept from the page, which ends it there, and how many of its
+   * presses went nowhere before any went, which the page never had.
+   */
+  private click = { went: false, cut: false, before: 0 };
   /** Escape held: its modifiers, and whether another key cut its hold short and sent it. */
   private escape: { modifiers: BrowserModifier[]; sent: boolean } | null = null;
   private leaveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -583,6 +589,27 @@ class Capturer {
   private letGo(): void {
     this.buttons.clear();
     this.options.outbox.release();
+  }
+
+  /**
+   * How many presses of its click the page has had with one of detail clicks,
+   * made where the picture had stood or not; null where it goes nowhere. So
+   * no page reads a double click it never had the first of, and a person
+   * whose press went nowhere and who presses again at once, which their
+   * browser counts as the same click's, is not held off past the picture's
+   * standing.
+   */
+  private clickOf(detail: number, stood: boolean): number | null {
+    if (detail <= 1) this.click = { went: false, cut: false, before: 0 };
+    const click = this.click;
+    const press = Math.max(detail, 1);
+    if (!stood || click.cut) {
+      if (click.went) click.cut = true;
+      else click.before = press;
+      return null;
+    }
+    click.went = true;
+    return press - click.before;
   }
 
   private sendEscape(modifiers: BrowserModifier[], at: number): void {
@@ -728,11 +755,10 @@ class Capturer {
       if (!outbox.accepting()) return;
       e.preventDefault();
       // A PRESS MADE AS THE PICTURE MOVED was aimed at a point it no longer
-      // shows: it goes nowhere, nor does the rest of its click, said, and takes
-      // the keyboard from the page, where what is typed next would go to what
-      // had the focus before.
-      this.aimed = (e.detail <= 1 || this.aimed) && this.options.stood(e.timeStamp);
-      if (!this.aimed) {
+      // shows: it goes nowhere, said, and takes the keyboard from the page,
+      // where what is typed next would go to what had the focus before.
+      const click = this.clickOf(e.detail, this.options.stood(e.timeStamp));
+      if (click === null) {
         outbox.moved();
         this.options.away();
         return;
@@ -741,7 +767,7 @@ class Capturer {
       const button = buttonOf(e);
       const at = this.point(e.currentTarget, e.clientX, e.clientY);
       if (!button || !at) return;
-      const clicks = Math.min(Math.max(e.detail, 1), BROWSER_MAX_CLICKS);
+      const clicks = Math.min(click, BROWSER_MAX_CLICKS);
       const held = holding(modifiersOf(e));
       if (
         outbox.push(

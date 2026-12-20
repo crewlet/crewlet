@@ -1331,16 +1331,17 @@ test("a press is read on the picture, and its let go anywhere ends it", () => {
   expect(fireEvent.contextMenu(picture, at)).toBe(true);
 });
 
-// A PRESS MADE AS THE PICTURE MOVED GOES NOWHERE, aimed at a point of the page
-// the picture no longer shows, and nor does the rest of its click, even once
-// the picture stands, so no page reads a double click it never had the first
-// of; a later press of a click that went goes only while the picture still
-// stood. Each is judged by when it began; each that goes nowhere is said and
-// takes the keyboard from the page for the controls, so what is typed next
-// reaches no field the page had in focus before.
+// A PRESS MADE AS THE PICTURE MOVED GOES NOWHERE, judged by when it began: it
+// is said, and takes the keyboard from the page for the controls, so what is
+// typed next reaches no field the page had in focus. Where none of a click
+// went, its first press made once the picture stood begins the page's click,
+// counted from it; a later press of a click that went goes only while the
+// picture still stood, and the rest of it nowhere once one did not.
 //
 // Mutations: send a press whatever the picture did; judge a click's later
-// presses by its first alone; leave the keyboard with the page; say nothing.
+// presses by its first alone; hold the rest of a click none of which went;
+// count a click begun afresh from its first press; leave the keyboard with
+// the page; say nothing.
 test("a press goes only once the picture has stood where it is, and its click with it", () => {
   const { picture, sink } = mount();
   releases = 0;
@@ -1365,17 +1366,24 @@ test("a press goes only once the picture has stood where it is, and its click wi
   expect(releases, "what the box held, let go as the keyboard left").toBe(1);
   fireEvent.mouseUp(picture, { ...at, button: 0 });
   fireEvent.keyDown(document.activeElement!, { key: "h", code: "KeyH" });
+  expect(pushed).toEqual([]);
+
   standing = true;
   fireEvent.mouseDown(picture, { ...at, button: 0, detail: 2 });
   fireEvent.mouseUp(picture, { ...at, button: 0 });
-  expect(pushed).toEqual([]);
-  expect(said).toBe(2);
-
-  fireEvent.mouseDown(picture, { ...at, button: 0, detail: 1 });
+  fireEvent.mouseDown(picture, { ...at, button: 0, detail: 3 });
   fireEvent.mouseUp(picture, { ...at, button: 0 });
   expect(document.activeElement).toBe(sink);
+  expect(pushed).toEqual([[down(1)], [up], [down(2)], [up]]);
+
+  pushed = [];
+  fireEvent.mouseDown(picture, { ...at, button: 0, detail: 1 });
+  fireEvent.mouseUp(picture, { ...at, button: 0 });
   standing = false;
   fireEvent.mouseDown(picture, { ...at, button: 0, detail: 2 });
+  fireEvent.mouseUp(picture, { ...at, button: 0 });
+  standing = true;
+  fireEvent.mouseDown(picture, { ...at, button: 0, detail: 3 });
   fireEvent.mouseUp(picture, { ...at, button: 0 });
   expect(pushed).toEqual([[down(1)], [up]]);
   expect(said).toBe(3);
