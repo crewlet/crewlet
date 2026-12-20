@@ -13,6 +13,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -781,6 +782,11 @@ func (r *rebuild) refused(err error) error {
 // replacing it. Each column is read as `+column`, SQLite's no-op on any value,
 // so the driver sees no declared type: it parses a text in a column declared
 // DATE, DATETIME or TIMESTAMP into a time and writes it back in its own format.
+//
+// A ROW PAST [storeRowApartBytes] IS COPIED APART, once the table's read has
+// ended: read again by its rowid and its read closed before its write, so the
+// driver's hold of it as read and the engine's as scanned are gone while the
+// driver writes it, the costliest moment of a rebuild.
 func (r *rebuild) copyTable(ctx context.Context, table string) error {
 	cols, err := r.columns(ctx, table)
 	if err != nil {
@@ -790,47 +796,146 @@ func (r *rebuild) copyTable(ctx context.Context, table string) error {
 	for _, c := range cols {
 		names, reads = append(names, quoteIdent(c)), append(reads, "+"+quoteIdent(c))
 	}
-	rows, err := r.from.QueryContext(ctx, "SELECT "+strings.Join(reads, ", ")+" FROM "+quoteIdent(table))
+	read := "SELECT " + strings.Join(reads, ", ") + " FROM " + quoteIdent(table)
+	copied, err := r.scrubbedName(ctx, table)
 	if err != nil {
-		return refusedRead(r.e, err)
-	}
-	defer func() { _ = rows.Close() }()
-	if table, err = r.scrubbedName(ctx, table); err != nil {
 		return err
 	}
-	insert, err := r.to.PrepareContext(ctx, "INSERT OR ABORT INTO "+quoteIdent(table)+"("+strings.Join(names, ", ")+
+	insert, err := r.to.PrepareContext(ctx, "INSERT OR ABORT INTO "+quoteIdent(copied)+"("+strings.Join(names, ", ")+
 		") VALUES("+strings.TrimSuffix(strings.Repeat("?, ", len(names)), ", ")+")")
 	if err != nil {
 		return r.refused(err)
 	}
 	defer func() { _ = insert.Close() }()
-	values, ptrs := make([]any, len(names)), make([]any, len(names))
-	for i := range values {
-		ptrs[i] = &values[i]
+	row := newStoreRow(len(names))
+	apart, err := r.copyRows(ctx, read, row, insert)
+	if err != nil {
+		return err
 	}
+	for _, rowid := range apart {
+		debug.FreeOSMemory() // the read's copies of this row, and the last row's
+		if err = r.readApart(ctx, read+" WHERE rowid = "+strconv.FormatInt(rowid, 10), row); err != nil {
+			return err
+		}
+		if err = r.copyRow(ctx, row, insert, true); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// storeRowApartBytes is the row past which [rebuild.copyTable] copies a row
+// apart: at 1 MiB the extra read by rowid costs nothing beside the row's own
+// copies, and no harness's row is near it. Measured, a 239 MiB row at
+// 512-byte pages peaked at 3.0 GiB resident copied in place and at 2.07 GiB
+// apart.
+const storeRowApartBytes = 1 << 20
+
+// storeRow is one row as read and as written: its cells as scanned, the
+// pointers the scan writes through, and its values as scrubbed.
+type storeRow struct {
+	cells  []storeCell
+	ptrs   []any
+	values []any
+}
+
+func newStoreRow(n int) *storeRow {
+	row := &storeRow{cells: make([]storeCell, n), ptrs: make([]any, n), values: make([]any, n)}
+	for i := range row.cells {
+		row.ptrs[i] = &row.cells[i]
+	}
+	return row
+}
+
+// bytes is what the row's texts and blobs hold.
+func (row *storeRow) bytes() int64 {
+	var n int64
+	for _, c := range row.cells {
+		switch v := c.v.(type) {
+		case string:
+			n += int64(len(v))
+		case []byte:
+			n += int64(len(v))
+		}
+	}
+	return n
+}
+
+// copyRows copies the rows read reads through insert, and answers the rowid
+// of each row past [storeRowApartBytes] in place of copying it.
+func (r *rebuild) copyRows(ctx context.Context, read string, row *storeRow, insert *sql.Stmt) ([]int64, error) {
+	rows, err := r.from.QueryContext(ctx, read)
+	if err != nil {
+		return nil, refusedRead(r.e, err)
+	}
+	defer func() { _ = rows.Close() }()
+	var large []int64
 	for rows.Next() {
 		if err = readEnded(r.ended); err != nil {
-			return err
+			return nil, err
 		}
-		if err = rows.Scan(ptrs...); err != nil {
-			return refusedRead(r.e, err)
+		if err = rows.Scan(row.ptrs...); err != nil {
+			return nil, refusedRead(r.e, err)
 		}
-		for i, v := range values {
-			if values[i], err = r.scrubbed(ctx, v); err != nil {
-				return err
-			}
+		if rowid, ok := row.cells[0].v.(int64); ok && row.bytes() > storeRowApartBytes {
+			large = append(large, rowid)
+			clear(row.cells)
+			continue
 		}
-		if _, err = insert.ExecContext(ctx, values...); err != nil {
-			return r.refused(err)
-		}
-		if err = r.account(ctx); err != nil {
-			return err
+		if err = r.copyRow(ctx, row, insert, false); err != nil {
+			return nil, err
 		}
 	}
 	if err = rows.Err(); err != nil {
+		return nil, refusedRead(r.e, err)
+	}
+	return large, nil
+}
+
+// readApart scans the one row read reads into row and closes its read, so
+// neither the driver nor database/sql holds a copy of it once it returns.
+func (r *rebuild) readApart(ctx context.Context, read string, row *storeRow) error {
+	if err := readEnded(r.ended); err != nil {
+		return err
+	}
+	rows, err := r.from.QueryContext(ctx, read)
+	if err != nil {
+		return refusedRead(r.e, err)
+	}
+	defer func() { _ = rows.Close() }()
+	if !rows.Next() {
+		if err = rows.Err(); err == nil {
+			err = errors.New("the row is gone")
+		}
+		return refusedRead(r.e, err)
+	}
+	if err = rows.Scan(row.ptrs...); err != nil {
 		return refusedRead(r.e, err)
 	}
 	return nil
+}
+
+// copyRow writes row, each value scrubbed, through insert; for a row copied
+// apart, with the garbage of its read and scrub given back to the system
+// first.
+func (r *rebuild) copyRow(ctx context.Context, row *storeRow, insert *sql.Stmt, large bool) error {
+	var err error
+	for i := range row.cells {
+		v := row.cells[i].v
+		row.cells[i].v, row.values[i] = nil, nil
+		if row.values[i], err = r.scrubbed(ctx, v); err != nil {
+			return err
+		}
+	}
+	if large {
+		debug.FreeOSMemory()
+	}
+	_, err = insert.ExecContext(ctx, row.values...)
+	clear(row.values)
+	if err != nil {
+		return r.refused(err)
+	}
+	return r.account(ctx)
 }
 
 // columns are table's columns as `SELECT *` names them, read off a statement
@@ -848,6 +953,16 @@ func (r *rebuild) columns(ctx context.Context, table string) ([]string, error) {
 	return cols, nil
 }
 
+// storeCell is one value of a row as the driver hands it over: database/sql
+// passes a Scanner the driver's value itself, where a scan into an any copies
+// a blob first.
+type storeCell struct{ v any }
+
+func (c *storeCell) Scan(src any) error {
+	c.v = src
+	return nil
+}
+
 // scrubbedName is a table's name as the copy's scrubbed CREATE text names it.
 func (r *rebuild) scrubbedName(ctx context.Context, name string) (string, error) {
 	scrubbed, err := scrubStoreValue(ctx, []byte(name), r.s, r.marks, r.buffers)
@@ -856,14 +971,17 @@ func (r *rebuild) scrubbedName(ctx context.Context, name string) (string, error)
 
 // scrubbed is a value read from the store as the copy holds it: text and blob
 // scrubbed at their own length, each kept its own kind; a number or NULL as
-// it came.
+// it came. ONE COPY IS WORKED ON and one written out, the value's own let go
+// once copied: a row is as large as the store, and every copy of it is held in
+// the child's memory at once (docs/concepts/code-sandbox.md).
 func (r *rebuild) scrubbed(ctx context.Context, v any) (any, error) {
 	switch x := v.(type) {
 	case string:
 		out, err := scrubStoreValue(ctx, []byte(x), r.s, r.marks, r.buffers)
-		return string(out), err
+		return handOver(out), err
 	case []byte:
-		return scrubStoreValue(ctx, x, r.s, r.marks, r.buffers)
+		// The driver's bytes, which the scrub may not write.
+		return scrubStoreValue(ctx, slices.Clone(x), r.s, r.marks, r.buffers)
 	}
 	return v, nil
 }
@@ -954,10 +1072,11 @@ func ownMarker(b []byte) bool {
 // A value's length is its record's layout, and a blob's (a protobuf's frames)
 // its own, so nothing moves. Its redaction writes through a set of buffers
 // lent by buffers and given back: a stream's own are sized to its stages'
-// bounds, whose allocation took most of a small row's rebuild.
+// bounds, whose allocation took most of a small row's rebuild. v is the
+// caller's own copy, which the scrub writes over.
 func scrubStoreValue(ctx context.Context, v []byte, s scrubber, marks *storeMarkers,
 	buffers *redact.StageBuffers) ([]byte, error) {
-	out := slices.Clone(v)
+	out := v
 	if s.values != nil {
 		for at := 0; at < len(out); {
 			matched := s.values.match(out[at:])

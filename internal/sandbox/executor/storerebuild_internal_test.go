@@ -418,9 +418,10 @@ func TestARebuildCarriesTheStoresHeaderAndSchema(t *testing.T) {
 // A REBUILD KEEPS A STORE'S VALUES BYTE FOR BYTE, whatever type a column
 // declares: a text in a column declared DATE, DATETIME or TIMESTAMP, which
 // the driver would read as a time and write in its own format, and a value
-// past a mebibyte, at its rowid.
+// past the size the rebuild copies apart, at its rowid.
 //
-// Mutation, red: read the columns by name, not `+column`.
+// Mutations, each red: read the columns by name, not `+column`; leave out
+// the rows set apart.
 func TestARebuildKeepsAStoresValuesByteForByte(t *testing.T) {
 	t.Parallel()
 	built := filepath.Join(t.TempDir(), "s")
@@ -428,7 +429,7 @@ func TestARebuildKeepsAStoresValuesByteForByte(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	large := strings.Repeat("a large value, ", 1<<17)
+	large := strings.Repeat("a large value, ", storeRowApartBytes/8)
 	for _, q := range []string{"PRAGMA page_size = 512",
 		"CREATE TABLE t (at TIMESTAMP, d DATETIME, day DATE, v TEXT)",
 		"INSERT INTO t VALUES ('2025-01-02 03:04:05', '2025-01-02 03:04:05.123', '2025-01-02', 'small')",
@@ -955,7 +956,7 @@ func TestAStoresValuesAreScrubbedThroughOneSetOfBuffers(t *testing.T) {
 	buffers := redact.NewStageBuffers(1)
 	value := bytes.Repeat([]byte("a tool call read main.go and said "+storeValue+" "), 60)
 	scrub := func() {
-		out, err := scrubStoreValue(t.Context(), value, s, marks, buffers)
+		out, err := scrubStoreValue(t.Context(), bytes.Clone(value), s, marks, buffers)
 		if err != nil || bytes.Contains(out, []byte(storeValue)) {
 			t.Fatalf("a value scrubbed to %q, %v", out, err)
 		}
