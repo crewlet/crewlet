@@ -104,6 +104,7 @@
 | `oidc` | The OpenID Connect relying party for the one issuer a node configures (ADR-0185): discovery, PKCE S256, the code exchange and every ID token check. Holds no session; `api/authapi` signs the person in |
 | `oidc/oidctest` | An OpenID Connect issuer a test serves itself over https: discovery, keys, PKCE-checked codes and ID tokens a test reshapes to prove each refusal |
 | `mcp/catalogue` | The MCP servers this build knows: the curated table, the one recognition of a configured server by address or command, and the search of a community registry |
+| `meet` | A meet between agent seats: its record (who is in it and in which run, its budget, how it closed; no words but its title), the transitions that return each change with its row, and the store over the fleet's. |
 | `a2a` | Agent-to-agent asking: one ask, one answer, then closed; the channel is an authorization record over the durable seat inbox, with a `Service` that addresses and a `Sweeper` that retires. |
 | `decision` | The shape of a structured ask (question, two to four options, recommendation, evidence, role) and its validation, shared by the tracker and executor asks that put a choice to a person. |
 | `delegated` | Delegated decisions (ADR-0125): the typed act of a request that waits on a person, how a panel's verdicts combine, and the engine's limits, escalating paths and required checks that bound a delegate; values only. |

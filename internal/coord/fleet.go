@@ -1752,6 +1752,7 @@ type Fleet interface {
 	Budgets
 	Plane
 	Channels
+	Meets
 	Follows
 	ChatReads
 	HomeBoards

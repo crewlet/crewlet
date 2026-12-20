@@ -1712,6 +1712,13 @@ type PendingRun struct {
 	// round; read through [PendingRun.RoundBrowserHolds].
 	BrowserHolds *BrowserHolds `json:"browser_holds,omitempty"`
 
+	// Meets is every meet between seats the run is in (internal/meet), oldest
+	// first, at most [MaxRunMeets]: written by the join that puts it in one,
+	// cleared by its leave ([PendingRun.JoinMeet], [PendingRun.LeaveMeet]).
+	// What the seat's holder reads to hand a meet's message to this run and
+	// no other. An older build carries it whole in [PendingRun.Extra].
+	Meets []uuid.UUID `json:"meets,omitempty"`
+
 	// Hold is the hold of the job whose main agent came to rest with work still
 	// running: what the agent chose for it and, while the run is held, what a
 	// person is shown ([RunHold]). Nil until it is asked about or chosen for, and
