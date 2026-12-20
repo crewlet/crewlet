@@ -1213,7 +1213,7 @@ func TestAKimiRunGoesOnWhereAHookKeepsAPersonsNoteFromTheModel(t *testing.T) {
 				return
 			}
 			want := filepath.Join(probe.home, "config.toml") + `: its [[hooks]] entry event UserPromptSubmit, matcher "^ship", ` +
-				`command "exit 2", which said "no notes"`
+				`command "exit 2"; it said "no notes"`
 			// The stream's entry whole, and the run's as its report bounds one.
 			said, _ := json.Marshal(want)
 			bounded, _ := sandbox.BoundShells([]string{want})

@@ -148,7 +148,7 @@ func TestAPersonsQwenNoteAHookKeepsIsNamedAndTheRunGoesOn(t *testing.T) {
 	}
 	want := `the hook "command #1" of its user settings, `
 	if len(res.NotesKept) != 1 || !strings.HasPrefix(res.NotesKept[0], want) ||
-		!strings.HasSuffix(res.NotesKept[0], qwenHookFile+`, which said "probe hook stopped STOPME"`) {
+		!strings.HasSuffix(res.NotesKept[0], qwenHookFile+`; it said "probe hook stopped STOPME"`) {
 		t.Errorf("the run names %q kept, want the hook, its settings and what it said, quoted", res.NotesKept)
 	}
 	if got := bridge.read(); len(got) != 0 {

@@ -237,11 +237,11 @@ type qwenEvents struct {
 	// answer nor transcript, has passed.
 	noted  *qwenNoted
 	notice bool
-	// cut is the newest hook to keep a note drained into a turn, which the
-	// block ended there before its agent finished, while no reply of the main
-	// agent's has followed to carry the work on: the run is no success. A
-	// reply after the engine's end (engineEnded) is teardown, the turn telling
-	// of a sub-agent that end stopped, and carries nothing on.
+	// cut is the newest hook to keep a note drained into the brief's turn,
+	// which the block ended there before its agent finished, while no reply of
+	// the main agent's has followed to carry the work on: the run is no
+	// success. A reply after the engine's end (engineEnded) is teardown, the
+	// turn telling of a sub-agent that end stopped, and carries nothing on.
 	cut         string
 	engineEnded bool
 

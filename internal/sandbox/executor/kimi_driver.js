@@ -581,7 +581,7 @@ async function blocked(turns) {
       notesKept.add(prompt.item_id)
       const sources = await hooksFor("UserPromptSubmit", prompt.text ?? "")
       // THE HOOK'S OWN WORDS QUOTED, as somebody else's (ADR-0040).
-      const by = `${sources.length > 0 ? sources.join("; ") : "no UserPromptSubmit hook Kimi lists matches it"}, which said ${JSON.stringify(said)}`
+      const by = `${sources.length > 0 ? sources.join("; ") : "no UserPromptSubmit hook Kimi lists matches it"}; it said ${JSON.stringify(said)}`
       say({ type: "crewlet.note_kept", by })
       process.stderr.write(`crewlet: a UserPromptSubmit hook kept a person's note from the model, so it was not delivered: ${by}\n`)
       continue

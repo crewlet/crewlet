@@ -461,9 +461,9 @@ class Host {
 
   // hookOver forgets the newest UserPromptSubmit hook to end: a request of the
   // main agent's started, in whatever turn, Qwen Code said it kept that
-  // prompt, or a prompt was answered. NOT
-  // AT ANY OTHER UPDATE: a fire's prompt or another turn's can come between
-  // the hook's end and Qwen Code's word of its block.
+  // prompt, or a prompt was answered. NOT AT ANY OTHER UPDATE: a fire's prompt
+  // or a sub-agent's update can come between the hook's end and Qwen Code's
+  // word of its block.
   hookOver() {
     this.hookEnded = null
   }
@@ -486,12 +486,15 @@ class Host {
       return
     }
     // THE HOOK'S OWN WORDS QUOTED, as somebody else's (ADR-0040).
-    const by = `the hook ${hook}, which said ${JSON.stringify(says)}`
+    const by = `the hook ${hook}; it said ${JSON.stringify(says)}`
     if (mine?.person) mine.kept = true
     // CUT where the notes were drained into the brief's turn, which the block
     // ends there (measured on 0.28.4): a notice's turn or a fire's carries no
     // work the run was asked for. The engine's note's turn cut is not heard,
-    // so the engine says that note again (holdSend).
+    // so the engine says that note again (holdSend). A fire queued behind a
+    // prompt shows its prompt before that prompt's answer, but makes its first
+    // request, and so drains, only after it (measured on 0.28.4), so neither
+    // flag is still set in a fire's turn.
     const drained = this.inbox.kept().some((note) => !note.plain)
     const cut = drained && this.prompting
     if (drained && mine?.taken && !mine.person) mine.cut = true

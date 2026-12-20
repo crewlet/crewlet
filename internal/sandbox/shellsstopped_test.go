@@ -204,10 +204,10 @@ func TestARunsReportNamesItsPendingJobsAndWhatItsHarnessesLimitCut(t *testing.T)
 func TestARunsReportSaysThePersonsNoteAHookKeptFromItsAgent(t *testing.T) {
 	t.Parallel()
 	text := runReport(PendingRun{}, Result{Success: true, Text: "done",
-		NotesKept:     []string{`the hook "command #1" of its user settings, /home/agent/.qwen/settings.json, which said "no deploys today"`},
+		NotesKept:     []string{`the hook "command #1" of its user settings, /home/agent/.qwen/settings.json; it said "no deploys today"`},
 		NotesKeptMore: 1})
 	for _, want := range []string{`A hook of its harness's own kept a person's note from its agent, so that note was not ` +
-		`delivered: the hook "command #1" of its user settings, /home/agent/.qwen/settings.json, which said "no deploys today".`,
+		`delivered: the hook "command #1" of its user settings, /home/agent/.qwen/settings.json; it said "no deploys today".`,
 		"Hooks of its harness's own kept 1 more of a person's notes from its agent."} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the report lacks %q:\n%s", want, text)
