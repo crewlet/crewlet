@@ -2034,6 +2034,9 @@ func (s *CoordStore) AttachSandbox(ctx context.Context, turnID string, box BoxRe
 			// What its launch restored of its harness's memory, by the box's
 			// record's digest ([LaunchRecord.MemoryLaunch]).
 			run.Launch.MemoryLaunch = box.MemoryLaunch
+			// What the clear before it could not take out of its harness's
+			// home ([LaunchRecord.HomeLeft]).
+			run.Launch.HomeLeft = homeLeftOnce(box.HomeLeft)
 			// And who woke its turn, to the turn's memory ledger
 			// ([PendingRun.MemoryAuthors]).
 			for _, a := range box.MemoryAuthors {

@@ -175,8 +175,8 @@ func hermesPackAt(paths Paths, staged, dest, nothing string, at trimPoints) stri
 	line(`if [ "$pe" = 0 ]; then`)
 	line(`  if command -v tar > /dev/null 2>&1 && command -v gzip > /dev/null 2>&1; then`)
 	line(`    rm -rf %[1]s; mkdir -p %[2]s || pe=1`, q(staged), q(staged+"/in"))
-	line(`    [ "$pe" != 0 ] || case "$(hcarry dump %[1]s "$sid" %[2]s-"$sid" %[3]s/%[4]s)" in "crewlet-carry ok") ;; "crewlet-carry none") pe=3;; *) pe=1; cp %[5]s %[6]s 2> /dev/null;; esac`,
-		q(paths.HermesStateDB()), q(paths.WorkDir()+"/hermes-policy"), q(staged+"/in"), hermesArchiveMember,
+	line(`    [ "$pe" != 0 ] || case "$(hcarry dump %[1]s "$sid" %[2]s"$sid" %[3]s/%[4]s)" in "crewlet-carry ok") ;; "crewlet-carry none") pe=3;; *) pe=1; cp %[5]s %[6]s 2> /dev/null;; esac`,
+		q(paths.HermesStateDB()), q(paths.HermesPolicy("")), q(staged+"/in"), hermesArchiveMember,
 		q(paths.HermesCarryErrors()), q(staged+"/error"))
 	line(`    if [ "$pe" = 0 ]; then if %[1]s && %[2]s && %[3]s && %[4]s && %[5]s && mv -f %[6]s %[7]s; then packed=1; %[8]s; else pe=1; fi; fi`,
 		trimStaged(Hermes{}, at, member), repack, trimPacked(Hermes{}, at, member, staged, repack),
@@ -226,7 +226,7 @@ func hermesSessionGate(req sandbox.RunRequest, session Session, paths Paths, rew
 	q := shellword.Quote
 	// THE LAUNCH KEPT AS IT STARTS, not once it exits, so a session whose
 	// first launch was cut off still continues under it.
-	keep := fmt.Sprintf(`printf '%%s%%s\n' %s "$PWD" > %s-"$sid"`, q(hermesPolicy(req)), q(paths.WorkDir()+"/hermes-policy"))
+	keep := fmt.Sprintf(`printf '%%s%%s\n' %s "$PWD" > %s"$sid"`, q(hermesPolicy(req)), q(paths.HermesPolicy("")))
 	if !session.Continues {
 		line(`sid=%s k=no w= refused=`, q(session.ID))
 		line(`%s`, keep)
@@ -257,10 +257,10 @@ func hermesSessionGate(req sandbox.RunRequest, session Session, paths Paths, rew
 	// THE LAUNCH HERMES FROZE WITH THE SESSION: a resume naming another model,
 	// effort or round cap, or from another working directory, is refused or
 	// runs in the old one (measured on 0.23.3), so it starts a session of its own.
-	line(`if [ -z "$w" ] && [ ! -f %s-"$sid" ]; then w='no launch of it was kept to continue it under'; fi`,
-		q(paths.WorkDir()+"/hermes-policy"))
-	line(`if [ -z "$w" ] && [ "$(cat %s-"$sid" 2> /dev/null)" != "$(printf '%%s%%s' %s "$PWD")" ]; then w='its launch (model, effort, round cap or working directory) is not the one Hermes froze with the session'; fi`,
-		q(paths.WorkDir()+"/hermes-policy"), q(hermesPolicy(req)))
+	line(`if [ -z "$w" ] && [ ! -f %s"$sid" ]; then w='no launch of it was kept to continue it under'; fi`,
+		q(paths.HermesPolicy("")))
+	line(`if [ -z "$w" ] && [ "$(cat %s"$sid" 2> /dev/null)" != "$(printf '%%s%%s' %s "$PWD")" ]; then w='its launch (model, effort, round cap or working directory) is not the one Hermes froze with the session'; fi`,
+		q(paths.HermesPolicy("")), q(hermesPolicy(req)))
 	// THE MODEL ROUTE HERMES FROZE, which a resume keeps whatever the box's
 	// configuration says (measured on 0.23.3), so a continued session would
 	// keep a route its entry no longer names.
@@ -364,13 +364,13 @@ func hermesRestore(paths Paths) string {
 		"[ -f " + q(from) + " ]",
 		"[ ! -L " + q(from) + " ]",
 		"endgw",
-		"rs=$(hcarry reseat " + q(from) + " " + q(paths.HermesStateDB()) + " " + q(paths.WorkDir()+"/hermes-policy") +
-			"-\"$sid\" \"$sid\" " + q(paths.HermesSearchedHeld()) + ")",
+		"rs=$(hcarry reseat " + q(from) + " " + q(paths.HermesStateDB()) + " " + q(paths.HermesPolicy("")) +
+			"\"$sid\" \"$sid\" " + q(paths.HermesSearchedHeld()) + ")",
 		"case \"$rs\" in 'crewlet-carry ok '?*) rs=${rs#crewlet-carry ok };; *) false;; esac",
 		// The store is the archive's alone now: no other session's index line or launch stays.
 		"printf '%s %s\\n' \"$sid\" \"$rs\" > " + q(paths.HermesSessions()+".next"),
-		"for f in " + q(paths.WorkDir()+"/hermes-policy") + "-*; do [ \"$f\" = " + q(paths.WorkDir()+"/hermes-policy") +
-			"-\"$sid\" ] || rm -f \"$f\"; done",
+		"for f in " + q(paths.HermesPolicy("")) + "*; do [ \"$f\" = " + q(paths.HermesPolicy("")) +
+			"\"$sid\" ] || rm -f \"$f\"; done",
 		"mv -f " + q(paths.HermesSessions()+".next") + " " + q(paths.HermesSessions()),
 	}, " && ")
 }
@@ -418,8 +418,8 @@ func hermesSearched(paths Paths, searched []sandbox.SearchedSession) string {
 	line(`  for f in %s/*; do [ ! -e "$f" ] || srch="$srch ${f##*/}:%s"; done`, in, executorkeep.SearchedNotTaken)
 	index := q(paths.HermesSessions())
 	line(`  { [ "$k" != yes ] || grep "^$sid " %[1]s 2> /dev/null; } > %[1]s.next; mv -f %[1]s.next %[1]s`, index)
-	policy := q(paths.WorkDir() + "/hermes-policy")
-	line(`  for f in %[1]s-*; do [ "$f" = %[1]s-"$sid" ] || rm -f "$f"; done`, policy)
+	policy := q(paths.HermesPolicy(""))
+	line(`  for f in %[1]s*; do [ "$f" = %[1]s"$sid" ] || rm -f "$f"; done`, policy)
 	line(`fi`)
 	line(`rm -rf %s`, in)
 	return b.String()

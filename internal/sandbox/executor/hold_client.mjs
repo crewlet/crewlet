@@ -1,0 +1,147 @@
+// The hold client a run's own node script asks the engine through how the run
+// ends where its main agent leaves work running, one copy for each such script
+// (opencode_over.js, kimi_driver.js, qwen_helper.mjs), written beside it in the box
+// (holdclient.go). It runs the note helper's hold client (`-adapter
+// hold-stdio`, whose lines internal/notehelper's holdstdio.go gives) for as
+// long as the run goes on, and starts it again where it exits: a box that
+// never starts one reports nothing, and the engine ends it as silent.
+import { spawn } from "node:child_process"
+
+// HOLD_ENV is the variable the helper reads the hold route from, set in its
+// environment alone: the route names the run's token.
+const HOLD_ENV = "CREWLET_HOLD_URL"
+
+// AGAIN_MS is the pause before a helper that exited with the run going on is
+// started again, doubled to AGAIN_MOST_MS.
+const AGAIN_MS = 1_000
+const AGAIN_MOST_MS = 30_000
+
+// NAME_CHARS bounds what a piece of work is named by in a report, which keeps
+// a report within the line the helper reads (holdLineBytes) whatever command a
+// shell runs. A name is cut at a word: one the cut runs through is left out
+// whole, since the helper redacts what it is sent and a credential cut short
+// is no longer recognised.
+const NAME_CHARS = 400
+
+// boundedName is name held to NAME_CHARS.
+export const boundedName = (name) => {
+  if (name.length <= NAME_CHARS) return name
+  const cut = name.slice(0, NAME_CHARS + 1)
+  return cut.slice(0, Math.max(cut.search(/\s\S*$/), 0)).trimEnd()
+}
+
+// unheardClock calls lost once a note given to the session has gone unheardMs
+// undelivered while not waiting: waiting says whether it waits behind a turn
+// of the harness's own (queued behind it, or the agent at work), time that is
+// not counted, and may answer a promise; over says the note needs no more
+// watching (delivered, or replaced). A note queued behind a long turn is
+// waiting, not lost. It looks every twelfth of the bound: a note is given up
+// at most 5 s past a minute's bound, for twelve looks a minute, each one call
+// of a harness's prompt listing at most.
+export function unheardClock({ unheardMs, waiting, over, lost }) {
+  const step = unheardMs / 12
+  let unheard = 0
+  const count = (waits) => {
+    if (over()) return
+    if (!waits) unheard += step
+    if (unheard >= unheardMs) lost()
+    else setTimeout(look, step).unref?.()
+  }
+  const look = () => {
+    if (over()) return
+    const waits = waiting()
+    if (waits instanceof Promise) waits.then(count, () => count(false))
+    else count(waits)
+  }
+  setTimeout(look, step).unref?.()
+}
+
+// holdThrough runs the helper for as long as the run goes on, and returns what
+// to call when what is reported changes (changed) and when a note is in front
+// of the main agent (delivered, its number), which the helper keeps at once.
+// report is
+// what to send, or null with nothing to ask; say hands a note to the session,
+// resolving false where it could not; end is told why once, and nothing is
+// asked after; gone, where given, says the run is over and no helper is to be
+// started again.
+export function holdThrough({ helper, url, tries, report, say, end, gone = () => false }) {
+  let child
+  let sent
+  let given = 0
+  let over = false
+  let again = AGAIN_MS
+  // write sends to one helper: an answer goes to the helper that asked, never its
+  // replacement, which asked nothing.
+  const write = (to, line) => {
+    try {
+      to.stdin.write(JSON.stringify(line) + "\n")
+    } catch {
+      // The helper is gone: started again once it closes, which sends the report anew.
+    }
+  }
+  const changed = () => {
+    if (over || child === undefined) return
+    const now = JSON.stringify(report())
+    if (now === sent) return
+    sent = now
+    write(child, { report: JSON.parse(now) })
+  }
+  const start = () => {
+    if (over || gone()) return
+    // A helper just started has nothing to ask, as a null report says, so it is
+    // sent the report only once there is one.
+    sent = "null"
+    const mine = spawn(helper, ["-adapter", "hold-stdio", "-hold-env", HOLD_ENV, "-tries", tries, "-tells"], {
+      env: { ...process.env, [HOLD_ENV]: url },
+      stdio: ["pipe", "pipe", "inherit"],
+    })
+    child = mine
+    let lost = false
+    const restart = (why) => {
+      if (lost || over || gone()) return
+      lost = true
+      process.stderr.write(`crewlet: the note helper asking the engine how this run ends ${why}; started again\n`)
+      setTimeout(start, again).unref()
+      again = Math.min(again * 2, AGAIN_MOST_MS)
+    }
+    mine.on("error", (err) => restart(`could not run: ${err.message}`))
+    // On 'close', not 'exit': its output read to the end, so an `end` it said
+    // before exiting is heard rather than raced by a replacement.
+    mine.on("close", (code, signal) => restart(`exited (${signal ?? code})`))
+    mine.stdin.on("error", () => {})
+    // A HELPER STARTED AGAIN is told the newest note delivered, which one that
+    // exited may not have kept.
+    if (given > 0) write(mine, { delivered: given })
+    let partial = ""
+    mine.stdout.setEncoding("utf8")
+    mine.stdout.on("data", (chunk) => {
+      const lines = (partial + chunk).split("\n")
+      partial = lines.pop()
+      for (const line of lines) {
+        let word
+        try {
+          word = JSON.parse(line)
+        } catch {
+          continue
+        }
+        again = AGAIN_MS
+        if (word?.do === "end") {
+          over = true
+          end(typeof word.why === "string" ? word.why : "")
+        } else if (word?.do === "say") {
+          Promise.resolve()
+            .then(() => say(word.say, word.said))
+            .then((given) => write(mine, { given: given === true }), () => write(mine, { given: false }))
+        }
+      }
+    })
+    changed()
+  }
+  start()
+  const delivered = (number) => {
+    if (number <= given) return
+    given = number
+    if (child !== undefined) write(child, { delivered: number })
+  }
+  return { changed, delivered }
+}

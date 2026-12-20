@@ -22,9 +22,8 @@ import (
 // reads each.
 
 // hookLeft is what a run capped at limit has left once made says what it
-// made, in its runner's unit (agy's still its responses and checkpoints); nil
-// for a run with no cap, which reports none, as is a count made says is
-// unknown ([errCountUnknown]).
+// made, in agent steps; nil for a run with no cap, which reports none, as is
+// a count made says is unknown ([errCountUnknown]).
 func hookLeft(limit int, made func() (int, error)) func(context.Context) (*int, error) {
 	if limit <= 0 {
 		return nil
@@ -41,18 +40,17 @@ func hookLeft(limit int, made func() (int, error)) func(context.Context) (*int, 
 	}
 }
 
-// agyStreamCount is an Antigravity CLI run's requests off its job's stream, by
-// internal/sandbox/executor's agyEvents.Requests: one for each agent_response
-// step done and one for each checkpoint done, whose summary requests fire no
-// PreInvocation; a line past [engineLineBytes] is counted by the type its
-// head or tail names, as that count counts a line it skips. Where fired names
-// the run's firings ([agyFired]) it is the larger of that and the firings with
-// the checkpoints, as the engine's count of a capped run is, live and at its
-// collection.
+// agyStreamCount is an Antigravity CLI run's agent steps off its job's stream,
+// by internal/sandbox/executor's agyEvents.Requests: one for each
+// agent_response step done, never a checkpoint's summary requests, which are
+// spend; a line past [engineLineBytes] is counted by the type its head or tail
+// names, as that count counts a line it skips. Where fired names the run's
+// firings ([agyFired]) it is the larger of that and the firings, as the
+// engine's count of a capped run is, live and at its collection.
 type agyStreamCount struct {
-	tail                   *recordTail
-	fired                  string
-	responses, checkpoints int
+	tail      *recordTail
+	fired     string
+	responses int
 }
 
 func newAgyStreamCount(stream, fired string) *agyStreamCount {
@@ -66,7 +64,7 @@ func (a *agyStreamCount) made() (int, error) {
 	if err := a.tail.read(a.line); err != nil {
 		return 0, err
 	}
-	n := a.responses + a.checkpoints
+	n := a.responses
 	if a.fired == "" {
 		return n, nil
 	}
@@ -75,7 +73,7 @@ func (a *agyStreamCount) made() (int, error) {
 	case err == nil && fired.Size() > math.MaxInt32:
 		return math.MaxInt32, nil
 	case err == nil:
-		return max(n, int(fired.Size())+a.checkpoints), nil
+		return max(n, int(fired.Size())), nil
 	case os.IsNotExist(err):
 		return n, nil
 	}
@@ -94,11 +92,8 @@ func (a *agyStreamCount) line(raw []byte) {
 	if json.Unmarshal(raw, &e) != nil || e.Event != "step_update" || e.Step == nil || e.Step.State != "DONE" {
 		return
 	}
-	switch e.Step.Type {
-	case "agent_response":
+	if e.Step.Type == "agent_response" {
 		a.responses++
-	case "checkpoint":
-		a.checkpoints++
 	}
 }
 
@@ -112,11 +107,8 @@ func (a *agyStreamCount) long(head, tail []byte) {
 	names := func(step string) bool {
 		return bytes.Contains(head, []byte(step)) || bytes.Contains(tail, []byte(step))
 	}
-	switch {
-	case names(`"step_type":"agent_response"`):
+	if names(`"step_type":"agent_response"`) {
 		a.responses++
-	case names(`"step_type":"checkpoint"`):
-		a.checkpoints++
 	}
 }
 

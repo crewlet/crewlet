@@ -22,8 +22,8 @@ func (OpenCode) asksHold() {}
 // openCodeOverOptions is the plugin's options: where it leaves its word and, for
 // a run that asks at hold (a reference, "" for none), the note helper it asks
 // through (hold-stdio), the box's record of its tries, the id its notes are
-// admitted under but for each one's number, and the count of requests with its
-// cap, zero for none.
+// admitted under but for each one's number, the count of requests with its
+// cap, zero for none, and how long a note may go unheard ([holdUnheard]).
 //
 // AN ID OF THE JOB'S OWN, random and in [openCodeSteerIDs]'s form: a session
 // outlives its job, so another job's note of the same number is another note,
@@ -36,6 +36,7 @@ func openCodeOverOptions(paths Paths, hold string, maxTurns int) map[string]any 
 	job := make([]byte, 12)
 	rand.Read(job) //nolint:errcheck // never fails (crypto/rand)
 	options["hold"], options["helper"], options["tries"] = hold, paths.OpenCodeNoteHelper(), paths.HoldTries()
+	options["unheardMs"] = holdUnheard.Milliseconds()
 	options["notes"] = "msg_" + hex.EncodeToString(job)
 	options["count"], options["cap"] = paths.OpenCodeCount(), maxTurns
 	return options

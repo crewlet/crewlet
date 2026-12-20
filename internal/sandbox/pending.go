@@ -3531,6 +3531,10 @@ type BoxRef struct {
 	// senders that woke its turn, added to the run's [PendingRun.MemoryAuthors].
 	MemoryLaunch  string
 	MemoryAuthors []provenance.Author
+
+	// HomeLeft is the job's [RunHandle.HomeLeft], written onto its record by the
+	// same attach ([LaunchRecord.HomeLeft]).
+	HomeLeft []HomeLeft
 }
 
 // PriorBox is the box a relaunch found on its run's row ([PendingRun.Prior]).
@@ -4113,6 +4117,12 @@ type LaunchRecord struct {
 	// setup listing alone, which a take applies nothing from.
 	MemoryLaunch string `json:"memory_launch,omitempty"`
 
+	// HomeLeft is what the clear before this job's launch could not take out of
+	// its harness's home ([RunHandle.HomeLeft]): each valid pair once, so the
+	// record holds at most every kind for every runner ([homeLeftRowBytes]). A
+	// kind a later build names is a value, its words this build's generic ones.
+	HomeLeft []HomeLeft `json:"home_left,omitempty"`
+
 	// Extra is every key of the job's record THIS BUILD DOES NOT KNOW, kept verbatim and
 	// written back by every write that is not a relaunch's (a later build's fact survives
 	// this build's status flips, leases, bridged calls and notes, wirekeys.go) and dropped
@@ -4294,5 +4304,5 @@ func (r PendingRun) Held(c fleettime.Clock) bool {
 // command and session.
 func (r PendingRun) Handle() RunHandle {
 	return RunHandle{CommandID: r.CommandID, SessionID: r.SessionID, TurnCap: r.Launch.TurnCap,
-		BridgeUnconnected: !r.Launch.BridgeConnected}
+		BridgeUnconnected: !r.Launch.BridgeConnected, HomeLeft: r.Launch.HomeLeft}
 }

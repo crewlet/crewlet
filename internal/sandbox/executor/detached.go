@@ -130,13 +130,14 @@ type Harness interface {
 	// ([sandbox.RunHandle.SessionID]).
 	Session(req sandbox.RunRequest) Session
 
-	// Command builds the headless invocation of a run that works in session.
-	// The brief and system text are final (the base appended the report
+	// Script is the shell script of the headless run that works in session,
+	// which Start writes to [Paths.HarnessScript] for the wrapper to run as a
+	// file. The brief and system text are final (the base appended the report
 	// instruction), except the notes instruction, which a harness that reads
 	// notes adds where a note can reach its run ([noteReader]). System text goes
 	// on the channel that adds to the harness's own system prompt, never into
 	// the prompt it runs.
-	Command(req sandbox.RunRequest, session Session, paths Paths, configPath string) string
+	Script(req sandbox.RunRequest, session Session, paths Paths, configPath string) string
 
 	// Output is where the harness's stdout lands and how its result is read
 	// back, declared so the shared wrapper and reads need not know which
@@ -615,12 +616,83 @@ func (r *Runner) Install(ctx context.Context, box sandbox.Sandbox) error {
 // nothing stale survives, and every file a run starts with is new to its box
 // (across a VM mount a host-replaced file reads as missing for ~1 s). Never
 // the session store a run continues, nor its [Paths.SessionDigests].
-func (r *Runner) ClearArtifacts(ctx context.Context, box sandbox.Sandbox) error {
+func (r *Runner) ClearArtifacts(ctx context.Context, box sandbox.Sandbox) ([]sandbox.HomeLeft, error) {
 	p := PathsFor(box)
+	// The work directory is opened first, a run having perhaps locked it, ahead
+	// of every step that reads or writes in it (a mend's record, a held home
+	// file, a hold's pid); then a Stop hook and a turn's beat the run's script
+	// left running are ended, waiting for their last write ([holdStops]), so
+	// neither marks nor tries into this job's files.
+	if _, err := box.Exec(ctx, openWorkDir(p)+"\n"+holdStops(p), sandbox.ExecOptions{}); err != nil {
+		return nil, fmt.Errorf("executor: opening the work directory and ending a prior run's holds: %w", err)
+	}
+	var left []sandbox.HomeLeft
+	// EVERY HARNESS'S, not this run's alone: the box may last have run another.
+	// A home file a killed run left holding its settings, the bridge's token
+	// among them, is put back first ([homeMender], [homeKeeper]).
+	for _, h := range Registered() {
+		if m, ok := h.(homeMender); ok {
+			mended, err := m.mendHome(ctx, box, p)
+			if err != nil {
+				return nil, fmt.Errorf("executor: taking a killed %s run's entries out of the box home: %w", h.Name(), err)
+			}
+			left = append(left, mended...)
+		}
+		if k, ok := h.(homeKeeper); ok {
+			// A PUT-BACK THAT FAILS FAILS THE CLEAR: the home file would keep the
+			// killed run's settings, its bridge token among them, for this run.
+			kept, err := homeRestored(ctx, box, h.Name(), k.homeRestore(p))
+			if err != nil {
+				return nil, err
+			}
+			left = append(left, kept...)
+		}
+	}
+	// What the clear keeps is left as its readers take it ([keptInShape]).
+	// Each listed file goes whatever a run left at it or above it
+	// ([clearLaunchFiles]); one that stays is Start's to name at its write.
+	// Saves ([Paths.SessionSave]), pack staging ([Paths.SessionPackStaging])
+	// and an end mark's leftovers ([holdEndedTemps]) are named per taker, pack
+	// or write, so are matched by a glob outside the quotes, else one whose
+	// writer stopped part way would stay for the box's life.
+	work := shellword.Quote(p.WorkDir())
+	cmd := "(" + keptInShape(keptRecords(p)) + "); (" + clearLaunchFiles(p.WorkDir(), r.launchClears(p)...) + ")"
+	for _, glob := range clearGlobs {
+		cmd += "; rm -rf " + work + "/" + glob
+	}
+	if _, err := sourced(ctx, box, p, cmd); err != nil {
+		return nil, fmt.Errorf("executor: clearing the prior run's artefacts: %w", err)
+	}
+	return left, nil
+}
+
+// sourced runs script by the box's shell sourcing it from [Paths.ClearScript],
+// for [Paths.Launch]'s reason: a step of the clear names the home's paths so
+// many times that under a long home (3,800 bytes) it passes the one argument
+// Linux takes. What stands at that place goes first, the work directory open
+// by then ([Runner.ClearArtifacts]).
+func sourced(ctx context.Context, box sandbox.Sandbox, p Paths, script string) (sandbox.ExecResult, error) {
+	if _, err := box.Exec(ctx, clearLaunchFiles(p.WorkDir(), p.ClearScript()), sandbox.ExecOptions{}); err != nil {
+		return sandbox.ExecResult{}, fmt.Errorf("executor: clearing the place of the clear's script: %w", err)
+	}
+	if err := box.WriteFile(ctx, p.ClearScript(), []byte(script)); err != nil {
+		return sandbox.ExecResult{}, fmt.Errorf("executor: writing the clear's script: %w", err)
+	}
+	return box.Exec(ctx, ". "+shellword.Quote(p.ClearScript()), sandbox.ExecOptions{})
+}
+
+// clearGlobs is what the clear removes by a glob in the work directory, each
+// named per taker, pack or write ([Runner.ClearArtifacts]).
+var clearGlobs = []string{saveFiles, packStagingFiles, holdEndedTemps, openCodeCallFiles}
+
+// launchClears is every file and directory the clear before a launch removes
+// by name ([Runner.ClearArtifacts]): a job's own, and each harness's, whichever
+// the box last ran.
+func (r *Runner) launchClears(p Paths) []string {
 	out := r.harness.Output(p)
 	files := []string{p.Done(), p.ExitCode(), p.MemoryBefore(), p.MemoryAfter(), p.Result(), p.Findings(), p.Brief(), p.FreshBrief(), p.RefusedBrief(), p.System(),
 		p.BaseResult(),
-		p.SessionRecord(), p.SessionReport(), p.sessionReportStaging(), p.SessionCarried(),
+		p.Launch(), p.HarnessScript(), p.ClearScript(), p.SessionRecord(), p.SessionRecord() + ".next", p.HomeStaged(), p.SessionReport(), p.sessionReportStaging(), p.SessionCarried(),
 		p.MCPConfig(), p.MCPConfigFresh(),
 		p.BrowserRelay(), p.BrowserRelayContinued(), p.BrowserRelayFresh(), p.BrowserRelayLog(),
 		p.JobScript(), p.JobScript() + ".next", p.JobEnded(), p.JobEnded() + ".next",
@@ -636,38 +708,17 @@ func (r *Runner) ClearArtifacts(ctx context.Context, box sandbox.Sandbox) error 
 		files = append(files, p.SessionSearched(i))
 	}
 	dirs := []string{p.CommitAttribution(), p.SessionStaging(), p.ProgramStaging()}
-	// The work directory is opened first, a run having perhaps locked it, ahead
-	// of every step that reads or writes in it (a mend's record, a held home
-	// file, a hold's pid); then a Stop hook and a turn's beat the run's script
-	// left running are ended, waiting for their last write ([holdStops]), so
-	// neither marks nor tries into this job's files.
-	work := shellword.Quote(p.WorkDir())
-	if _, err := box.Exec(ctx, "if [ -d "+work+" ] && [ ! -L "+work+" ]; then chmod u+rwx -- "+work+
-		" 2>/dev/null; fi\n"+holdStops(p), sandbox.ExecOptions{}); err != nil {
-		return fmt.Errorf("executor: opening the work directory and ending a prior run's holds: %w", err)
-	}
-	// EVERY HARNESS'S, not this run's alone: the box may last have run another.
-	// A home file a killed run left holding its settings, the bridge's token
-	// among them, is put back first ([homeMender], [homeKeeper]).
 	for _, h := range Registered() {
-		if m, ok := h.(homeMender); ok {
-			if err := m.mendHome(ctx, box, p); err != nil {
-				return fmt.Errorf("executor: taking a killed %s run's entries out of the box home: %w", h.Name(), err)
-			}
-		}
-		if k, ok := h.(homeKeeper); ok {
-			// A PUT-BACK THAT FAILS FAILS THE CLEAR: the home file would keep the
-			// killed run's settings, its bridge token among them, for this run.
-			if err := execOK(ctx, box, k.homeRestore(p), "putting back the box home's own files a killed "+
-				h.Name()+" run held"); err != nil {
-				return err
-			}
-		}
 		if a, ok := h.(artifactHolder); ok {
 			files = append(files, a.artifactFiles(p)...)
 		}
 		if a, ok := h.(artifactDirHolder); ok {
 			dirs = append(dirs, a.artifactDirs(p)...)
+		}
+		// A run's checkout state is remade by every launch's gate, which reads
+		// none of an earlier run's once the clear has put its home back.
+		if c, ok := h.(checkoutHolder); ok {
+			dirs = append(dirs, c.checkoutHome(p).state)
 		}
 	}
 	// The event stream, where it lives apart from the result (which is
@@ -676,19 +727,7 @@ func (r *Runner) ClearArtifacts(ctx context.Context, box sandbox.Sandbox) error 
 	if out.Stdout != p.Result() {
 		files = append(files, out.Stdout)
 	}
-	// Each listed file goes whatever a run left at it or above it
-	// ([clearLaunchFiles]); one that stays is Start's to name at its write.
-	// Saves ([Paths.SessionSave]), pack staging ([Paths.SessionPackStaging])
-	// and an end mark's leftovers ([holdEndedTemps]) are named per taker, pack
-	// or write, so are matched by a glob outside the quotes, else one whose
-	// writer stopped part way would stay for the box's life.
-	cmd := "(" + clearLaunchFiles(p.WorkDir(), append(files, dirs...)...) + ")" +
-		"; rm -rf " + work + "/" + saveFiles + "; rm -rf " + work + "/" + packStagingFiles +
-		"; rm -f " + work + "/" + holdEndedTemps
-	if _, err := box.Exec(ctx, cmd, sandbox.ExecOptions{}); err != nil {
-		return fmt.Errorf("executor: clearing the prior run's artefacts: %w", err)
-	}
-	return nil
+	return append(files, dirs...)
 }
 
 // ForgetSessions readies a box to be kept after its turn for its
@@ -699,8 +738,14 @@ func (r *Runner) ClearArtifacts(ctx context.Context, box sandbox.Sandbox) error 
 // the box holds no record of a session of its own; and the capture, an
 // archive no credential scan reads into, goes with the rest.
 func (r *Runner) ForgetSessions(ctx context.Context, box sandbox.Sandbox) error {
-	if err := r.ClearArtifacts(ctx, box); err != nil {
+	left, err := r.ClearArtifacts(ctx, box)
+	if err != nil {
 		return err
+	}
+	// NO LAUNCH OF ITS OWN to say it in: logged, with the box.
+	for _, h := range left {
+		log.WarnContext(ctx, "executor_clear_left_home", "harness", h.Harness, "what", h.What,
+			"sandbox_id", box.ID())
 	}
 	p := PathsFor(box)
 	res, err := box.Exec(ctx, clearLaunchFiles(p.WorkDir(), p.SessionDigests()), sandbox.ExecOptions{})
@@ -711,19 +756,6 @@ func (r *Runner) ForgetSessions(ctx context.Context, box sandbox.Sandbox) error 
 		return fmt.Errorf("executor: forgetting the box's session digests: %w", err)
 	}
 	return nil
-}
-
-// heldInBox reports whether path is there in box, a held copy of a home file
-// a run has not put back yet ([homeMender]).
-func heldInBox(ctx context.Context, box sandbox.Sandbox, path string) (bool, error) {
-	res, err := box.Exec(ctx, "[ ! -e "+shellword.Quote(path)+" ] || echo held", sandbox.ExecOptions{})
-	if err == nil && res.ExitCode != 0 {
-		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
-	}
-	if err != nil {
-		return false, fmt.Errorf("executor: looking for %s: %w", path, err)
-	}
-	return strings.TrimSpace(res.Stdout) == "held", nil
 }
 
 // execOK runs cmd in box, an error saying doing where it does not exit 0.
@@ -806,7 +838,8 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	// The artefacts are cleared unconditionally rather than only on a reuse
 	// path: the runner cannot tell a fresh box from a reused one, and
 	// clearing a fresh box's absent files costs one exec.
-	if err = r.ClearArtifacts(ctx, box); err != nil {
+	homeLeft, err := r.ClearArtifacts(ctx, box)
+	if err != nil {
 		return sandbox.RunHandle{}, err
 	}
 	if len(base) > 0 {
@@ -905,7 +938,7 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 		hooks = paths.GitHooks()
 	}
 	out := r.harness.Output(paths)
-	inner := withBoxBin(r.harness.Command(req, session, paths, configPath), paths)
+	inner := withBoxBin("sh "+shellword.Quote(paths.HarnessScript()), paths)
 	script, err := wrapperScript(inner, out, r.harness.Pins(ctx, req, paths), paths, hooks, directHosts(req))
 	if err != nil {
 		return sandbox.RunHandle{}, err
@@ -938,15 +971,26 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	// A login shell, because a harness installed through nvm, asdf or similar
 	// is on PATH only after a profile a login shell sources. So PATH inside is
 	// the profile's, which is why the box's bin directory is prepended inside
-	// the script ([withBoxBin]): an export around it would be replaced.
-	pid, err := box.StartBackground(ctx, "sh -lc "+shellword.Quote(script), sandbox.ExecOptions{Env: req.Env})
+	// the script ([withBoxBin]): an export around it would be replaced. The
+	// wrapper reaches the shell as a file it sources, and the harness's script
+	// the wrapper as a file it runs, never either as an argument
+	// ([Paths.Launch], [Paths.HarnessScript]).
+	if err = box.WriteFile(ctx, paths.HarnessScript(),
+		[]byte(r.harness.Script(req, session, paths, configPath))); err != nil {
+		return sandbox.RunHandle{}, fmt.Errorf("executor: writing the harness's script: %w", err)
+	}
+	if err = box.WriteFile(ctx, paths.Launch(), []byte(script)); err != nil {
+		return sandbox.RunHandle{}, fmt.Errorf("executor: writing the run's script: %w", err)
+	}
+	pid, err := box.StartBackground(ctx, "sh -lc "+shellword.Quote(". "+shellword.Quote(paths.Launch())),
+		sandbox.ExecOptions{Env: req.Env})
 	if err != nil {
 		return sandbox.RunHandle{}, fmt.Errorf("executor: starting %s: %w", r.harness.Name(), err)
 	}
 	log.InfoContext(ctx, "harness_started", "harness", r.harness.Name(), "pid", pid,
 		"session", session.ID, "continues", session.Continues, "carried", req.Carried != nil)
 	return sandbox.RunHandle{CommandID: pid, SessionID: session.ID, FreshSessionID: session.Fresh,
-		MemoryLaunch: memoryLaunch, SearchedNotWritten: notWritten}, nil
+		MemoryLaunch: memoryLaunch, SearchedNotWritten: notWritten, HomeLeft: homeLeft}, nil
 }
 
 // writeSearched writes each of searched into box, the i-th written at
@@ -1071,6 +1115,13 @@ func (r *Runner) refuseSearched(req sandbox.RunRequest) error {
 	return nil
 }
 
+// openWorkDir is the shell opening the box's work directory where a run
+// locked it, never through a link: the box's own user may chmod what it owns.
+func openWorkDir(p Paths) string {
+	work := shellword.Quote(p.WorkDir())
+	return "if [ -d " + work + " ] && [ ! -L " + work + " ]; then chmod u+rwx -- " + work + " 2>/dev/null; fi"
+}
+
 // baseResult is the result the job before req left in box, for a run that
 // continues its session on a harness whose result may state the session's spend
 // ([sessionTotals]), and "" for every other run.
@@ -1090,6 +1141,17 @@ func (r *Runner) baseResult(ctx context.Context, box sandbox.Sandbox, paths Path
 	out := r.harness.Output(paths)
 	if out.Result == "" {
 		return nil, nil
+	}
+	// A WORK DIRECTORY OR RESULT THE RUN LOCKED would hide the base, and the
+	// session's whole spend would be charged again: opened first, as the clear
+	// opens the directory, each result where it is a file of the box's own.
+	open := openWorkDir(paths)
+	for _, f := range []string{out.Result, paths.BaseResult()} {
+		q := shellword.Quote(f)
+		open += "; if [ -f " + q + " ] && [ ! -L " + q + " ]; then chmod u+r -- " + q + " 2>/dev/null; fi"
+	}
+	if _, err := box.Exec(ctx, open, sandbox.ExecOptions{}); err != nil {
+		return nil, fmt.Errorf("executor: opening the work directory before reading the session's spend: %w", err)
 	}
 	raw, refusal, err := readWholeBytes(ctx, box, out.Result, "the result the job before it left")
 	if err != nil {
@@ -1395,6 +1457,9 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		// stepsUnknown is a count that could not tell the agents' steps
 		// ([errGrokUnmarked]).
 		stepsUnknown bool
+		// recordUnheld is unheld set by a record the stream could not read
+		// alone, which a store's count of the steps answers ([storeCounted]).
+		recordUnheld bool
 	)
 	var last streamLast
 	if out.Events {
@@ -1417,7 +1482,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 			pieces.withheld = append(pieces.withheld, sandbox.Withholding{Piece: sandbox.WithheldRequestRecord,
 				Reason: streamed.unread})
 			if handle.TurnCap > 0 && unheld == "" {
-				unheld = uncountedCap(handle.TurnCap, streamed.unread)
+				unheld, recordUnheld = uncountedCap(handle.TurnCap, streamed.unread), true
 			}
 		}
 	}
@@ -1469,7 +1534,12 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 				unheld = uncountedCapWhat(handle.TurnCap, grokUnmarkedWhat)
 			}
 		case err == nil && began:
+			// THE STORE COUNTED THE STEPS, so a record the stream could not read
+			// leaves the spend short and withheld, never the cap unheld.
 			requests, undecided = n, 0
+			if recordUnheld {
+				unheld = ""
+			}
 		case err == nil:
 			// NOWHERE TO COUNT FROM: the run recorded no place it began, so the
 			// stream's count stands, a lower bound, never none.
@@ -1665,6 +1735,11 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 			return sandbox.Result{}, tailErr
 		}
 		result.Transcript = tail.transcript()
+	}
+	// AND WHAT THE CLEAR BEFORE ITS LAUNCH COULD NOT TAKE OUT of a harness's
+	// home ([homeLeftNotes]), first, as the launch found it.
+	if len(handle.HomeLeft) > 0 {
+		result.Transcript = strings.TrimSpace(homeLeftNotes(paths, handle.HomeLeft) + result.Transcript)
 	}
 
 	codeText, refusal, err := pieces.exitCode.text()

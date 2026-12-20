@@ -166,3 +166,93 @@ func (r *coordRig) complete(turnID string) error {
 	payload, ev := r.completion(turnID)
 	return r.coordinator.OnCompleted(r.t.Context(), payload, ev)
 }
+
+// A RUN'S REPORT NAMES THE JOBS ITS HARNESS STILL HOLDS AND THE WORK ITS
+// HARNESS'S OWN LIMIT CUT, whatever ended the run: a pending job fires in a
+// later run of the session, and a timed-out task's result is not in the
+// answer. Nothing is said of a run that left neither.
+//
+// Mutation: drop either line, or say one for a run with none, and a case
+// reads it.
+func TestARunsReportNamesItsPendingJobsAndWhatItsHarnessesLimitCut(t *testing.T) {
+	t.Parallel()
+	text := runReport(PendingRun{}, Result{Success: true, Text: "done",
+		Scheduled: []string{"*/5 * * * *: check the deploy"}, ScheduledMore: 1,
+		TimedOut: []string{"sub-agent: research the flake"}})
+	for _, want := range []string{
+		`Jobs it scheduled with its harness were still pending as it ended, and a later run may fire those its ` +
+			`harness keeps past it: "*/5 * * * *: check the deploy" (and 1 more).`,
+		`Its harness's own time limit stopped work it had started before that work finished: ` +
+			`"sub-agent: research the flake".`,
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the report lacks %q:\n%s", want, text)
+		}
+	}
+	if text := runReport(PendingRun{}, Result{Success: true, Text: "done"}); strings.Contains(text, "harness") {
+		t.Errorf("a run that left nothing says:\n%s", text)
+	}
+}
+
+// A RUN'S REPORT SAYS A PERSON'S NOTE ITS HARNESS'S OWN HOOK KEPT FROM ITS AGENT:
+// the note was not delivered, which nothing else in the report says, and the
+// hook that kept it, with its word, is how its sender finds why. Nothing is
+// said of a run whose notes all went in.
+//
+// Mutation: drop the line, quote its hook again, or say it for a run with
+// none: red.
+func TestARunsReportSaysThePersonsNoteAHookKeptFromItsAgent(t *testing.T) {
+	t.Parallel()
+	text := runReport(PendingRun{}, Result{Success: true, Text: "done",
+		NotesKept:     []string{`the hook "command #1" of its user settings, /home/agent/.qwen/settings.json; it said "no deploys today"`},
+		NotesKeptMore: 1})
+	for _, want := range []string{`A hook of its harness's own kept a person's note from its agent, so that note was not ` +
+		`delivered: the hook "command #1" of its user settings, /home/agent/.qwen/settings.json; it said "no deploys today".`,
+		"Hooks of its harness's own kept 1 more of a person's notes from its agent."} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the report lacks %q:\n%s", want, text)
+		}
+	}
+	if text := runReport(PendingRun{}, Result{Success: true, Text: "done"}); strings.Contains(text, "not delivered") {
+		t.Errorf("a run whose notes all went in says:\n%s", text)
+	}
+}
+
+// A RUN'S REPORT SAYS A JOB'S FIRE ITS HARNESS FOLDED INTO THE ENGINE'S NOTE, AND
+// THE FIRES IT MAY HAVE DROPPED AS IT DID: the folded prompt reached the agent
+// inside another turn, and a dropped fire never ran. Where the runner could not
+// name every job due then, the report says others may have been dropped.
+//
+// Mutation: drop either line, or the words for the jobs not named, and a case
+// reads it.
+func TestARunsReportNamesTheScheduledFiresItsHarnessFoldedOrDropped(t *testing.T) {
+	t.Parallel()
+	folded := `A job it scheduled with its harness fired as the engine gave it a note, and its harness folded the job's ` +
+		`prompt into the note's turn, where its agent read it: "* * * * * (recurring): CRONMARK-A tick".`
+	dropped := `Its harness may have dropped the fires of other jobs due then, a one-time job's for good`
+	for _, tc := range []struct {
+		name   string
+		result Result
+		want   []string
+	}{
+		{"named", Result{Folded: []string{"* * * * * (recurring): CRONMARK-A tick"},
+			Dropped: []string{"* * * * * (recurring): CRONMARK-B tick", "5 9 * * * (once): CRONMARK-C"}},
+			[]string{folded, dropped + `: "* * * * * (recurring): CRONMARK-B tick", "5 9 * * * (once): CRONMARK-C".`}},
+		{"named and not", Result{Folded: []string{"* * * * * (recurring): CRONMARK-A tick"},
+			Dropped: []string{"* * * * * (recurring): CRONMARK-B tick"}, DroppedUnnamed: true},
+			[]string{folded, dropped + `: "* * * * * (recurring): CRONMARK-B tick", and others it did not name.`}},
+		{"none named", Result{Folded: []string{"* * * * * (recurring): CRONMARK-A tick"}, DroppedUnnamed: true},
+			[]string{folded, dropped + "."}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			tc.result.Success, tc.result.Text = true, "done"
+			text := runReport(PendingRun{}, tc.result)
+			for _, want := range tc.want {
+				if !strings.Contains(text, want) {
+					t.Errorf("the report lacks %q:\n%s", want, text)
+				}
+			}
+		})
+	}
+}

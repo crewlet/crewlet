@@ -94,7 +94,7 @@ func TestAQwenRunsSettingsAreTheMeasuredShapesAndFollowItsWiring(t *testing.T) {
 	}
 	want := map[string]any{"authType": "openai", "qwenHome": p.QwenDir(), "servers": []any{"crewlet"},
 		"bridge": "crewlet", "mcpWaitMs": float64(60000), "notes": qwenWired().Steer.URL,
-		"skills": qwenWired().SkillLoads.URL, "namespace": "crewlet"}
+		"skills": qwenWired().SkillLoads.URL, "namespace": "crewlet", "kept": p.QwenRunStart()}
 	for key, value := range want {
 		got, _ := json.Marshal(helper[key])
 		if exp, _ := json.Marshal(value); string(got) != string(exp) {
@@ -145,7 +145,7 @@ func TestAQwenRunIsItsHelperUnderTheEndProtocol(t *testing.T) {
 	req := qwenWired()
 	session := q.Session(req)
 	p := executor.Paths{Home: "/home/box"}
-	script := scriptOf(t, q.Command(req, session, p, ""))
+	script := q.Script(req, session, p, "")
 	for _, want := range []string{"trap endask USR1", "s='" + session.ID + "' k=no w= cf=\n",
 		`if [ "$k" = yes ]; then m=load; else m=new; fi`,
 		"node '" + p.QwenHelper() + "' run '" + p.QwenHelperConfig() + `' "$s" "$m" <&3 3<&- &`} {

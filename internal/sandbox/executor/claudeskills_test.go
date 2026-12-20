@@ -92,18 +92,18 @@ func TestAClaudeCodeRunsSkillsAreAddedByItsRelease(t *testing.T) {
 		return older
 	}
 
-	required := scriptOf(t, commandOf(claude(),
-		sandbox.RunRequest{Brief: "x", Skills: handedSkills(), SkillLoads: skillWiring()}, p, ""))
+	required := scriptFor(claude(),
+		sandbox.RunRequest{Brief: "x", Skills: handedSkills(), SkillLoads: skillWiring()}, p, "")
 	if older := tail(required); !strings.HasSuffix(older, "; exit 1") {
 		t.Errorf("an older release runs a run with a required skill: %s", older)
 	}
 	advisory := handedSkills()[1:]
-	script := scriptOf(t, commandOf(claude(),
-		sandbox.RunRequest{Brief: "x", Skills: advisory, SkillLoads: skillWiring()}, p, ""))
+	script := scriptFor(claude(),
+		sandbox.RunRequest{Brief: "x", Skills: advisory, SkillLoads: skillWiring()}, p, "")
 	if older := tail(script); strings.Contains(older, "exit") || !strings.Contains(older, "starts without") {
 		t.Errorf("an older release refuses a run whose skills are advisory, or says nothing: %s", older)
 	}
-	if plain := scriptOf(t, commandOf(claude(), sandbox.RunRequest{Brief: "x"}, p, "")); strings.Contains(plain, p.ClaudeSkillsPlugin()) {
+	if plain := scriptFor(claude(), sandbox.RunRequest{Brief: "x"}, p, ""); strings.Contains(plain, p.ClaudeSkillsPlugin()) {
 		t.Errorf("a run handed no skills is started with the skills' plugin:\n%s", plain)
 	}
 }

@@ -68,7 +68,15 @@ const (
 	// [mediaRowBytes], [browserHoldRowBytes]).
 	// The conversation's read ([PendingRun.Base]) is at [ConversationBaseMaxBytes].
 	ExtraRowBytes = 256<<10 - wakeRowBytes - wroteRowBytes - parkedRowBytes - mediaRowBytes -
-		browserHoldRowBytes - memoryRowBytes - holdRowBytes
+		browserHoldRowBytes - memoryRowBytes - holdRowBytes - homeLeftRowBytes
+
+	// homeLeftRowBytes is the figure of what the clear before the job's launch
+	// could not take out of its harness's home ([LaunchRecord.HomeLeft]),
+	// moved out of the room a later build adds keys in: every kind this build
+	// names for [HomeLeftHarnessesMax] runners, each name at its bound, 5,166
+	// bytes with the field's name, which 5.5 KiB leaves a little over
+	// (TestWhatAClearLeftInAHomeFitsItsFigure weighs it).
+	homeLeftRowBytes = 5<<10 + 512
 
 	// holdRowBytes is the figure of the job's hold ([PendingRun.Hold]), moved
 	// out of the room a later build adds keys in: three lists of [MaxHeldWork]
@@ -293,8 +301,8 @@ const (
 // stated before them was read by nothing, and stayed what it was while the row
 // grew.
 const (
-	measuredOtherFields = 2_479_507
-	measuredSpare       = 348_141
+	measuredOtherFields = 2_484_673
+	measuredSpare       = 348_607
 	measuredHold        = 25_076
 )
 

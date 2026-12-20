@@ -311,7 +311,7 @@ func TestARunnerDeclaringTheMostHistoryItResumesHoldsItsRunsToIt(t *testing.T) {
 	for _, name := range Names() {
 		h := harnessNamed(name)
 		bound := New(h).ResidentPeak().ResumesUpTo
-		script := h.Command(sandbox.RunRequest{Model: "m"}, session, paths, "")
+		script := h.Script(sandbox.RunRequest{Model: "m"}, session, paths, "")
 		if bound > 0 && !strings.Contains(script, strconv.FormatInt(bound, 10)) {
 			t.Errorf("%s declares it resumes up to %d bytes, and its script holds no run to it", name, bound)
 		}
@@ -322,7 +322,7 @@ func TestARunnerDeclaringTheMostHistoryItResumesHoldsItsRunsToIt(t *testing.T) {
 		t.Errorf("Hermes's script does not count its history against its declaration: no %q", want)
 	}
 	grok := New(Grok{}).ResidentPeak().ResumesUpTo
-	if script := (Grok{}).Command(sandbox.RunRequest{Model: "m"}, session, paths, ""); grok != 0 ||
+	if script := (Grok{}).Script(sandbox.RunRequest{Model: "m"}, session, paths, ""); grok != 0 ||
 		strings.Contains(script, "crewlet-carry over") {
 		t.Errorf("Grok Build declares it resumes up to %d bytes and checks its history: it resumed every size "+
 			"measured, so it declares none and checks nothing", grok)
