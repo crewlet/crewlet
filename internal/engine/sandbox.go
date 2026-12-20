@@ -17,6 +17,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/execstate"
 	"github.com/crewlet/crewlet/internal/agent/inbox"
 	"github.com/crewlet/crewlet/internal/agent/ledger"
@@ -2603,6 +2604,9 @@ func sandboxTurnRef(ctx context.Context, t *turnctx.Turn, role string,
 		// is still bounded by — see [sandbox.PendingRun.RequesterLogin].
 		RequesterLogin: t.RequesterLogin,
 		RequesterApps:  slices.Clone(t.RequesterApps),
+		// AND THE KIND OF CEILING it acts under, which tells a stranger's run
+		// from the seat's own — see [sandbox.PendingRun.CeilingKind].
+		CeilingKind: builtin.TurnCeilingKind(t, t.Handle()),
 		// AND WHEN THE TURN'S CAP ENDS, for the poll to end a run that
 		// outlasts it — see [sandbox.PendingRun.Deadline].
 		Deadline: t.Deadline,

@@ -78,6 +78,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/routing"
@@ -292,6 +293,8 @@ func inbound(t statelog.AlarmTransition) notify.Inbound {
 		Subject:   subject(t),
 		Body:      t.Detail,
 		Metadata:  meta,
+		// THE ENGINE WROTE IT, as no actor: a wake names it as the engine's.
+		Writer: notify.FirstPartyWriter(iam.ActorSystem, "", nil, nil),
 		// WHAT STARTS THE TURN THIS WAKES: the alarm instance, under what it
 		// did — so the turns an alarm started are found from the alarm
 		// (`GET /turns?origin=alarm:<instance>`), its fire's and its clear's

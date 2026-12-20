@@ -176,10 +176,37 @@ func composeCeiling(ctx context.Context, turn *turnctx.Turn, seat string, r Requ
 	// one, works for whoever the handing turn did, never the seat that asked
 	// or answered.
 	as := types.ActingAs(seat, turn.Requester, turn.RequesterLogin, turn.RequesterApps, turn.WorkingFor)
-	if as.Kind == types.ActsAsNobody && turn.WorkingFor == nil && unknownSender(turn, seat) {
+	if strangers(turn, seat, as) {
 		return authz.Ceiling{Kind: authz.CeilingStranger}, nil
 	}
 	return ceilingActingAs(ctx, as, r)
+}
+
+// strangers reports a turn of seat acting as nobody and carrying nobody that
+// a sender the company does not know woke: a stranger's, never the seat's own.
+func strangers(turn *turnctx.Turn, seat string, as types.ActsAs) bool {
+	return as.Kind == types.ActsAsNobody && turn.WorkingFor == nil && unknownSender(turn, seat)
+}
+
+// TurnCeilingKind is the kind of turn's ceiling on seat as [composeCeiling]
+// reads it from identity alone, with no directory read: what a run's row
+// records at launch (internal/sandbox's PendingRun.CeilingKind), which tells
+// a stranger's run from the seat's own work where both act as nobody. A
+// credential a directory read would refuse still reads as a requester here.
+func TurnCeilingKind(turn *turnctx.Turn, seat string) authz.CeilingKind {
+	if turn == nil {
+		return authz.CeilingNone
+	}
+	switch as := types.ActingAs(seat, turn.Requester, turn.RequesterLogin, turn.RequesterApps,
+		turn.WorkingFor); {
+	case strangers(turn, seat, as):
+		return authz.CeilingStranger
+	case as.Kind == types.ActsAsSeat, as.Kind == types.ActsAsCredential && len(as.Apps) > 0:
+		return authz.CeilingRequester
+	case as.Kind == types.ActsAsNobody:
+		return authz.CeilingNone
+	}
+	return authz.CeilingStranger
 }
 
 // ceilingActingAs composes the ceiling of whom a turn acts as on this node: a

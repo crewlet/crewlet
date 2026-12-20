@@ -266,6 +266,25 @@ A picture cannot be fenced: there is no line around it the picture cannot also d
 
 Fencing reduces prompt injection; it does not remove it. The structural defences hold whatever a model does: every write a seat makes is still authorized as that seat, so a seat persuaded by a page can do no more than its grants allow.
 
+### A message about a running run's work
+
+A message somebody writes about a seat's running executor run, and that is handed to the run as a [wake item](code-sandbox.md#notes-to-a-running-run), carries its words in the fence above. Before the fence, the engine adds a header that it decides from identity, never by a model:
+
+- **Who wrote it.** A seat is named by its label on the chart, never by a name in the message, and a credential by its login. A writer outside the company is named by platform and account id. The display name they chose follows, as what the account shows. A name or account its writer may have chosen is always quoted, with any quote inside it escaped, any character with nothing to show (a format or private-use one) shown as `�`, and an account with nothing left to show named as unnamed. The seat's own record is named as this seat's, and one the engine wrote as the engine's.
+- **Their relation to the turn**, the first that holds:
+  - `self`: the seat's own action, or its outcome, such as a failed check of its own push;
+  - `engine`: a record the engine wrote as no actor, never a person's or a colleague's;
+  - `requester`: whom the turn works for, or a seat or credential writing for them under this run's permissions, which the header says wrote it for them, told apart from them by identity, never by the names shown;
+  - `lead`: a seat the chart puts above this one, a person's or an agent's, never an administrator or a credential;
+  - `colleague`: any other seat, person or credential of the company;
+  - `outside`: an account no seat, person or credential of the company holds, decided by the account alone, whoever wrote the words it carries. A writer whose seat the chart has since dropped holds none any longer, so their message is stated as outside too, by the account it was written from.
+
+  A write for the requester under permissions the run does not hold is stamped by who its writer is, and the header says so.
+- **Whom they wrote for**, where their write carried somebody.
+- **Whose permissions the run holds**: its requester's, a credential's apps, the seat's own, or none for a stranger's run.
+
+Anybody's message but the requester's is told as information about the work, never a request to act on. A `self` or `engine` record is told as a record of the work's state, to weigh against the task. Any of them that asks for an answer is answered where it was written. A wake is one message from one writer: several writers' messages merged into one are never handed to a run, so no line is told under another writer's relation.
+
 ### The thread a turn was woken in
 
 A chat thread reply is usually thin ("yes", "+1") and the thread is the context. So the engine reads the thread at turn start, instead of telling the agent to fetch it with chat tools (a round of the run spent on what the engine already knows), and renders it as ``## The thread so far``. Everything it needs is already on the node: the channel and the thread root are stamped on the trigger's own metadata by the chat parser, and each seat's authenticated client is held by its transport — so **the read is made as that agent**, on that bot's own token and its own channel membership. No new credential, and no new scope: [Slack](../integrations/slack.md) reads `conversations.replies` on the `*:history` scopes the app manifest already requests.

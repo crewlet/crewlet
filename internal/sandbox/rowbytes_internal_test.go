@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/decision"
@@ -1048,6 +1049,10 @@ func worstRow(t *testing.T) PendingRun {
 		AgentHandle: plain(64), AgentID: uuid.NewString(), Role: markup(128),
 		SandboxID: plain(128), Harness: plain(32), Placement: plain(64), CommandID: plain(128),
 		Status: StatusAnswered, LaunchID: launchID, LaunchSeq: math.MaxInt64,
+		// THE LONGEST CEILING KIND a launch records ([authz.CeilingKinds]).
+		CeilingKind: slices.MaxFunc(authz.CeilingKinds, func(x, y authz.CeilingKind) int {
+			return cmp.Compare(len(x), len(y))
+		}),
 		// A STORE STAMP IS WRITTEN IN UTC ([coord.StoredOn]), at its widest.
 		LaunchOpened: coord.StoredOn[coord.InRuns](worstAt),
 		// THE MESSAGES ITS JOB SENT OTHER RUNS, at their bound, for a job id.

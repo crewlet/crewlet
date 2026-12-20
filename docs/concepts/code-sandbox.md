@@ -3384,8 +3384,11 @@ an item **once**, after a batch or at the finish, where it may change the run's
 report, and OpenCode at its next poll; one answer carries a person's notes
 first, then wakes, then late calls. Each message opens with
 `## A message from <writer> about this work, sent while this turn was running`,
-then a line saying where it was written and whether it asks for an answer, then
-the writer's words, at most a thousand characters, inside their
+then the engine's line saying who the writer is to the turn, whom they wrote
+for and whose permissions the run holds ([the wake's
+header](agent-runtime.md#a-message-about-a-running-runs-work)), then a line
+saying where it was written and whether it asks for an answer, then the
+writer's words, at most a thousand characters, inside their
 [fence](agent-runtime.md#text-somebody-else-wrote); an item past what one
 answer carries beside a person's widest note keeps its newest messages whole
 and says how many earlier ones it leaves out. **Once a read is confirmed**, by
@@ -3434,7 +3437,7 @@ model only describes it; the engine decides (ADR-0168):
 
 | Triage | What the engine does |
 |---|---|
-| `input` | Files it as a wake, a lead's line adding that the writer is not whom the turn works for: information to read and, where it asks, answer where it was written, never a request to act on. Claimed at its read, as above. |
+| `input` | Files it as a wake, a lead's stamped `lead`, its line adding that the writer is not whom the turn works for: information to read and, where it asks, answer where it was written, never a request to act on. Claimed at its read, as above. |
 | `steer` | From a person the chart says leads the seat, files it as that lead's [note](turn-engine.md#steering-a-running-turn), several of their messages in one read as one note, oldest first; claimed at the filing (`joined`, naming the turn). While a note of theirs waits unread, their next messages wait to become the next note; past the turn's ten notes they stay. Any other steer is a request. |
 | `request` | Stays for a turn of its own, held to its own writer. |
 | `noise` | Absorbed (recorded worked by the running turn, `turn_trigger_skipped` disposition `absorbed` naming it) only when it owes nothing (no answer owed, not addressed to the seat, no question put to it) and was written in the run's own conversation. A person's message to the seat there (a reply in a thread it follows) is absorbed only once its Chatlet receipt says so. One that owes anything, or comes from another thread or room, stays for a turn of its own. |
