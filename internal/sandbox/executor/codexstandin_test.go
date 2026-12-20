@@ -294,8 +294,8 @@ const codexStandInClone = `  if [ -e "$rec/clone-src" ]; then
 const codexStandInThread = "019a1f62-fbda-7aa2-af57-6c0abeb8e50b"
 
 // codexStandIn is a box's stand-in `codex`: `--version` prints release;
-// `app-server` over stdio (the guard) records argv, directory, home and
-// requests and prints record/config-read, else the run's layers; `--listen`
+// `app-server` over stdio (the guard) records argv, directory, home,
+// environment and requests and prints record/config-read, else the run's layers; `--listen`
 // records argv and runs this binary as the server; `exec` appends its argv to
 // record/execs and its environment to record/env-every, the first records argv,
 // stdin and environment, clones ([codexStandInClone]), answers `done` on its
@@ -321,7 +321,7 @@ func codexStandIn(t *testing.T, box sandbox.Sandbox, release, record string) {
 rec=%[1]s
 dies() { sp=$(cat "$rec/server-pid"); kill -9 "$sp"; i=0; while kill -0 "$sp" 2> /dev/null && [ "$i" -lt 200 ]; do sleep 0.05; i=$((i+1)); done; ! kill -0 "$sp" 2> /dev/null || : > "$rec/server-outlived-kill"; [ ! -e "$rec/await-guard" ] || { i=0; until [ -e %[10]s ] || [ -e %[11]s ] || [ "$i" -ge 200 ]; do sleep 0.05; i=$((i+1)); done; [ -e %[10]s ] || [ -e %[11]s ] || : > "$rec/guard-unseen"; }; }
 if [ "$1" = app-server ] && [ "$2" != --listen ]; then
-  printf '%%s\n' "$@" > "$rec/guard-argv"; pwd -P > "$rec/guard-cwd"; printf '%%s\n' "$CODEX_HOME" > "$rec/guard-home"
+  printf '%%s\n' "$@" > "$rec/guard-argv"; pwd -P > "$rec/guard-cwd"; printf '%%s\n' "$CODEX_HOME" > "$rec/guard-home"; env > "$rec/guard-env"
   cp "$CODEX_HOME/config.toml" "$rec/guard-config.toml" 2> /dev/null
   i=0; while [ "$i" -lt 3 ] && IFS= read -r l; do printf '%%s\n' "$l" >> "$rec/guard-stdin"; i=$((i+1)); done
   if [ -e "$rec/config-read" ]; then cat "$rec/config-read"; else printf '%%s\n' '{"id":2,"result":{"config":{},"layers":[{"name":{"type":"sessionFlags"},"config":{}},{"name":{"type":"user","file":"/h/config.toml"},"config":{}}]}}'; fi; exit 0
