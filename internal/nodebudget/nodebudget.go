@@ -555,6 +555,10 @@ func (n Node) at(memory int64, readSlots, advances, restores int) Lines {
 	if floor, _ := n.BoxFloor(); floor > 0 && readSlots == 0 {
 		l.Serving = cache.ServingMemoryPerCore
 	}
+	// Every box node keeps the line, whatever its company runs now: a revision
+	// can hand any box node a store-holding seat without a restart, and a line
+	// keyed to the boot-time company would refuse that seat's stores until one,
+	// limiting a harness feature. crewlet/crewlet#2888 sizes lines per revision.
 	if n.Work.Boxes {
 		l.Rebuild = executorkeep.StoreRoomDataBytes
 	}
