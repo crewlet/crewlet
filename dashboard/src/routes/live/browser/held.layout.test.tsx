@@ -130,7 +130,11 @@ async function held(
     view(browserView(PLACE_TURN, launch, FREE)),
     frame(await jpeg(shown.width, shown.height), figures),
   ]);
-  await pictured(panel, shown.width);
+  const picture = await pictured(panel, shown.width);
+  // THE PICTURE IN THE MIDDLE OF THE SCREEN, where the pointer can reach all of
+  // it: scrolled there before the hold, which takes any scroll but the
+  // person's for a move of the picture (`control/steady.ts`).
+  picture.scrollIntoView({ block: "center" });
   /** The picture's place in its panel, whatever a press scrolled into view. */
   const frameTop = () =>
     panel.querySelector(".browser-frame")!.getBoundingClientRect().top -
@@ -151,9 +155,6 @@ async function held(
   await eventually(() => expect(press(panel, CONTROL_ACTIONS.handBack), place.name).not.toBeNull());
   /** How far the take moved the picture: the label's row giving up Stop watching. */
   const moved = frameTop() - before;
-  // THE PICTURE IN THE MIDDLE OF THE SCREEN, where the pointer can reach all of it.
-  const picture = panel.querySelector<HTMLImageElement>(".browser-frame img")!;
-  picture.scrollIntoView({ block: "center" });
   const sink = await eventually(() => {
     const found = panel.querySelector<HTMLTextAreaElement>("textarea.browser-control-sink");
     expect(found?.getAttribute("aria-label"), place.name).toBe(SINK_LABEL);
@@ -307,12 +308,10 @@ async function pressed(picture: HTMLImageElement, x: number, y: number) {
 // the picture under the pointer, and a press aimed at one point of the page
 // land on another. What scrolls it scrolls as far instead, before the move is
 // painted, so a press made at once lands where it was aimed; growing or
-// shrinking, so long as what scrolls it can go that far. The person's own
-// scroll stays where they put it, and with the picture out of view what they
-// read is not moved.
+// shrinking, so long as what scrolls it can go that far. With the picture out
+// of view what they read is not moved.
 //
-// Mutations: keep nothing in place; undo the person's own scroll as well;
-// keep a picture out of view in place.
+// Mutations: keep nothing in place; keep a picture out of view in place.
 test("what is drawn above a held panel moves its picture nowhere on the screen", async () => {
   for (const place of BROWSER_PLACES) {
     const { picture, above, scroller, top } = await heldAmid(place);
@@ -326,9 +325,6 @@ test("what is drawn above a held panel moves its picture nowhere on the screen",
 
     above.style.height = "1000px";
     await eventually(() => expect(Math.abs(top() - before), place.name).toBeLessThan(1));
-    scroller.scrollBy({ top: 40, behavior: "instant" });
-    await frames(3);
-    expect(top() - before, `${place.name}: the person's scroll`).toBeCloseTo(-40, 0);
 
     scroller.scrollTo({ top: 0, behavior: "instant" });
     await frames(3);
@@ -386,6 +382,28 @@ test("at the end of what scrolls it, a held picture moves only where what shrink
     expect(top() - before, `${place.name}: what shrinks below moves it`).toBeCloseTo(120, 0);
     await letGo();
   }
+});
+
+// THE PERSON'S OWN SCROLL MOVES THE PICTURE WITH THE PAGE, where they see it
+// go, and a press made at once lands where it was aimed: their wheel, beside
+// the picture, which takes no wheel there. A scroll nobody's input began, as
+// the dashboard's own, is not undone either (the press is held:
+// `ControlLayer.layout.test.tsx`).
+//
+// Mutations: undo every scroll; take no scroll for the person's.
+test("the person's wheel moves a held picture with the page, and a press at once lands", async () => {
+  const { picture, scroller, top } = await heldAmid(BROWSER_PLACES[0]!);
+  const before = top();
+  const { band } = clientPointOf(picture, 0, 0);
+  await commands.realWheel(band.x, band.y, 300);
+  await eventually(() => expect(top() - before).toBeCloseTo(-300, 0));
+  await frames(3);
+  expect(top() - before, "undone").toBeCloseTo(-300, 0);
+  const { down, step } = await pressed(picture, 150, 600);
+  expect(Math.abs(down.y - 600)).toBeLessThanOrEqual(step);
+  scroller.scrollBy({ top: -200, behavior: "instant" });
+  await frames(3);
+  expect(top() - before, "the dashboard's own scroll").toBeCloseTo(-100, 0);
 });
 
 // A SCROLL UNDER WAY GOES ITS WHOLE WAY, what is drawn above growing meanwhile

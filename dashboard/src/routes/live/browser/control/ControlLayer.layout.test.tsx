@@ -7,7 +7,7 @@
  * a time on one line, and focus drawn where it lands.
  */
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { page, userEvent } from "vitest/browser";
+import { commands, page, userEvent } from "vitest/browser";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 
@@ -583,6 +583,129 @@ test.each(["the picture", "Send"])(
     }
   },
 );
+
+declare module "vitest/browser" {
+  interface BrowserCommands {
+    realWheel: (x: number, y: number, dy: number) => Promise<void>;
+  }
+}
+
+/**
+ * A held panel showing PICTURE in a column that scrolls, as the shell's own
+ * does (the document never scrolls: `styles/base.css`), under what is drawn
+ * above it and over what is drawn below it, each that tall, the picture
+ * having stood; how to press it, and the presses the page was sent.
+ */
+async function heldAmid({ above = 400, below = 1200 } = {}) {
+  const scroller = document.createElement("div");
+  scroller.style.cssText = "height: 100dvh; overflow-y: auto;";
+  const before = document.createElement("div");
+  before.style.height = `${above}px`;
+  const after = document.createElement("div");
+  after.style.height = `${below}px`;
+  document.body.append(scroller);
+  scroller.append(before, host, after);
+  const at = await mounted(1100);
+  await hold(at);
+  at.show({ ...showing({}), frame: PICTURE });
+  await painted();
+  await painted();
+  await at.pass(SEEN_MS);
+  const picture = host.querySelector<HTMLElement>(".browser-frame img")!;
+  return {
+    at,
+    above: before,
+    below: after,
+    scroller,
+    picture,
+    pressed: () =>
+      engine
+        .batches()
+        .flat()
+        .filter((e) => e.kind === "mouse" && e.action === "down"),
+    done: () => scroller.remove(),
+  };
+}
+
+const DOWN = expect.objectContaining({ kind: "mouse", action: "down", clicks: 1 });
+
+// A SCROLL NOBODY'S INPUT BEGAN MOVES THE PICTURE where the person did not
+// make it go, as the dashboard's own does: a press of it is taken only once
+// it has stood where it is. The person's own, their wheel beside it, moves it
+// where they see it go, and a press made at once is taken.
+// Mutations: take every scroll for the person's; take none for theirs.
+test("a scroll the person's input did not begin holds a press of the picture until it stood", async () => {
+  const { at, picture, scroller, pressed, done } = await heldAmid();
+  try {
+    const before = picture.getBoundingClientRect().top;
+    const beside = host.querySelector(".browser-control-layer")!.getBoundingClientRect();
+    await commands.realWheel(beside.left + 4, beside.top + 4, 200);
+    await vi.waitFor(() =>
+      expect(picture.getBoundingClientRect().top).toBeCloseTo(before - 200, 0),
+    );
+    await painted();
+    engine.forget();
+    await userEvent.click(picture);
+    await at.pass();
+    expect(pressed()).toEqual([DOWN]);
+
+    scroller.scrollBy({ top: -100, behavior: "instant" });
+    await painted();
+    engine.forget();
+    await userEvent.click(picture);
+    await at.pass();
+    expect(pressed()).toEqual([]);
+    await painted();
+    await at.pass(SEEN_MS);
+    await userEvent.click(picture);
+    await at.pass();
+    expect(pressed()).toEqual([DOWN]);
+  } finally {
+    done();
+  }
+});
+
+// WHAT SHRINKS AT THE END OF WHAT SCROLLS THE PICTURE moves it there, the web
+// browser putting the scroll at the new end, and nothing can scroll it back:
+// a press of it is taken only once it has stood where it is, though the
+// person's own act set it off, as the idle warning under the picture goes
+// once they act.
+// Mutation: take the web browser's own scroll for a scroll.
+test("what shrinks below at the end of what scrolls it holds a press of the picture", async () => {
+  const { at, picture, below, scroller, pressed, done } = await heldAmid({
+    above: 600,
+    below: 150,
+  });
+  try {
+    scroller.scrollTo({ top: scroller.scrollHeight, behavior: "instant" });
+    await painted();
+    await painted();
+    await at.pass(SEEN_MS);
+    const before = picture.getBoundingClientRect().top;
+    expect([before >= 0, picture.getBoundingClientRect().bottom + 120 <= innerHeight]).toEqual([
+      true,
+      true,
+    ]);
+    const act = { bubbles: true, cancelable: true };
+    host
+      .querySelector(".browser-control-layer")!
+      .dispatchEvent(new PointerEvent("pointerdown", act));
+    below.style.height = "30px";
+    await painted();
+    expect(picture.getBoundingClientRect().top - before).toBeCloseTo(120, 0);
+    engine.forget();
+    await userEvent.click(picture);
+    await at.pass();
+    expect(pressed()).toEqual([]);
+    await painted();
+    await at.pass(SEEN_MS);
+    await userEvent.click(picture);
+    await at.pass();
+    expect(pressed()).toEqual([DOWN]);
+  } finally {
+    done();
+  }
+});
 
 // Mutation: draw what the page asks over the picture, or above it.
 test.each([1100, 390])("at %ipx what the page asks moves no part of the picture", async (width) => {
