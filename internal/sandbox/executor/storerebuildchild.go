@@ -28,10 +28,9 @@ import (
 // code, where a bomb or a crash would end the engine. So the rebuild is this
 // very binary run again ([sandbox.SelfExe]), dispatched by this package's init
 // ([dispatchStoreRebuild]), with no environment but the driver's library cache,
-// in the store's own directory, its OOM priority a box's and its CPU time,
-// file size and, on Linux, data held to limits it sets before it opens
-// anything ([limitStoreRebuild]), and the take's time and [storeRebuildTimeout]
-// to live.
+// in the store's own directory, its OOM priority a box's, its CPU time, file
+// size and (on Linux) data held to limits it sets before it opens anything
+// ([limitStoreRebuild]), and the take's time and [storeRebuildTimeout] to live.
 // Its request and answer are JSON; a child ending without an answer refuses the
 // store. The engine checks the copy itself ([checkRebuilt]);
 // docs/concepts/code-sandbox.md has the whole account.
