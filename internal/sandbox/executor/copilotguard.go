@@ -279,7 +279,8 @@ func copilotMemoryOff(out string, paths Paths) string {
 // holding exactly one of them, of its type ([copilotMatcher]): Copilot rejects
 // a policy whose list is no list or holds anything else, and does not start
 // (measured on 1.0.129 in both lists: no list, a second key, an unknown key,
-// a string, a number or null for a string, a string for the command).
+// a string, a number, a boolean or null for a string, a string for the command
+// or a null in it, its place named as `allowedMcpServers.0.serverCommand.1`).
 var copilotMatcherKeys = []string{"serverName", "serverUrl", "serverCommand"}
 
 // copilotMatcher is one entry of a managed `allowedMcpServers` or
@@ -317,7 +318,18 @@ func copilotDecodeMatcher(raw json.RawMessage) (copilotMatcher, string, json.Raw
 		case "serverUrl":
 			bad = null || json.Unmarshal(value, &m.ServerURL) != nil
 		case "serverCommand":
-			bad = null || json.Unmarshal(value, &m.ServerCommand) != nil
+			// ITEM BY ITEM: a []string decode reads a null item as "", which
+			// Copilot refuses, naming the item.
+			var items []json.RawMessage
+			if bad = null || json.Unmarshal(value, &items) != nil; bad {
+				break
+			}
+			m.ServerCommand = make([]string, len(items))
+			for i, item := range items {
+				if copilotNull(item) || json.Unmarshal(item, &m.ServerCommand[i]) != nil {
+					return m, fmt.Sprintf(".serverCommand.%d", i), item
+				}
+			}
 		default:
 			return m, "", raw
 		}
