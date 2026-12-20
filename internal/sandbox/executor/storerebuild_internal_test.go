@@ -1115,3 +1115,32 @@ func TestAStoresValuesAreScrubbedThroughOneSetOfBuffers(t *testing.T) {
 			"buffers' %d", len(value), each, set)
 	}
 }
+
+// A COPY PAST ITS ROOM IS TOLD BY THE FILE-SIZE LIMIT'S SIGNAL, NEVER BY THE
+// DRIVER'S WORDS: the driver hands EFBIG on as text wrapping its generic error
+// (measured: "turso: error: I/O error (pwrite): file too large"), so a refusal
+// is past the room whatever the words say once the signal came
+// ([watchFileSize]), and is the driver's own refusal without it.
+//
+// Mutation: decide by the words "file too large", and both cases go red.
+func TestACopyPastItsRoomIsToldByTheSignalNotTheDriversWords(t *testing.T) {
+	t.Parallel()
+	past := "its copy or the copy's log would pass the 16384 bytes its rebuild holds for them"
+	for _, c := range []struct {
+		name, says string
+		signalled  bool
+		want       string
+	}{
+		{"signalled, in other words", "turso: error: I/O error (pwritev): File Too Large", true, past},
+		{"the words, unsignalled", "turso: error: I/O error (pwrite): file too large", false,
+			"its copy refused turso: error: I/O error (pwrite): file too large"},
+	} {
+		r := &rebuild{e: &asideStore{name: "x.db"}, room: 16 << 10,
+			pastFileSize: func() bool { return c.signalled }}
+		err := r.refused(errors.New(c.says))
+		if !errors.Is(err, errRedaction) || !strings.Contains(err.Error(), c.want) ||
+			(!c.signalled && strings.Contains(err.Error(), past)) {
+			t.Errorf("%s: a copy refused with %q came to %v, want a refusal saying %q", c.name, c.says, err, c.want)
+		}
+	}
+}

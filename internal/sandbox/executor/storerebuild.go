@@ -508,8 +508,11 @@ type rebuild struct {
 	buffers *redact.StageBuffers
 	ended   func() error
 	// room is what the copy and its log may hold of the store's rebuild room,
-	// beside the store and log it reads ([executorkeep.StoreCopyBytes]).
-	room int64
+	// beside the store and log it reads ([executorkeep.StoreCopyBytes]), each
+	// file held to it by the child's file-size limit; pastFileSize says a
+	// write passed that limit ([watchFileSize]).
+	room         int64
+	pastFileSize func() bool
 	// sequenced says the store holds sqlite_sequence.
 	sequenced bool
 }
@@ -765,20 +768,21 @@ func (r *rebuild) exec(ctx context.Context, o storeObject) error {
 	return r.account(ctx)
 }
 
-// refused is a statement on the copy the copy refused: two values the scrub
-// made equal colliding in a unique column, a copy past its pages or a file
-// past its room (the child's file-size limit), or else what the driver said.
+// refused is a statement on the copy the copy refused: a file past its room
+// (the child's file-size limit, told by its signal), two values the scrub
+// made equal colliding in a unique column, a copy past its pages, or else
+// what the driver said.
 func (r *rebuild) refused(err error) error {
+	if r.pastFileSize() {
+		return errStoreRefused(r.e.name, "its copy or the copy's log would pass the %d bytes its rebuild holds "+
+			"for them", r.room)
+	}
 	if strings.Contains(err.Error(), "UNIQUE constraint failed") {
 		return errStoreRefused(r.e.name, "two of its values the scrub made equal collide in a unique column: %v", err)
 	}
 	if strings.Contains(err.Error(), "database or disk is full") {
 		return errStoreRefused(r.e.name, "its copy would pass the %d bytes a store is rebuilt within",
 			executorkeep.StoreMaxBytes)
-	}
-	if strings.Contains(err.Error(), "file too large") {
-		return errStoreRefused(r.e.name, "its copy or the copy's log would pass the %d bytes its rebuild holds "+
-			"for them", r.room)
 	}
 	return errStoreRefused(r.e.name, "its copy refused %v", err)
 }
