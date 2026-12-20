@@ -6,7 +6,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/events"
-	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/named"
 	"github.com/crewlet/crewlet/internal/provenance"
 )
@@ -83,14 +82,10 @@ func (e MeetMessage) PhraseFor(string) named.Line {
 
 // Quoted is the message's words and the label they are fenced under, with no
 // lead: the line naming its writer and its meet is the reader's to write
-// (internal/agent/prompts' meet note). A seat's words are a colleague's, as on
-// an agent-to-agent channel; the engine's (a leave, the close) are its own.
+// (internal/agent/prompts' meet note). A seat's words are a colleague's, as
+// [MeetStart]'s are, through the one door both take ([colleagueLabel]).
 func (e MeetMessage) Quoted() (lead, words string, label provenance.Label) {
-	writer := provenance.Author{Kind: iam.ActorSystem}
-	if e.From != "" {
-		writer = provenance.Author{Kind: iam.ActorAgent, Seat: e.From}
-	}
-	return "", e.Text, provenance.LabelForHosted("", provenance.SourceMeetMessage, []provenance.Author{writer}, true)
+	return "", e.Text, colleagueLabel(provenance.SourceMeetMessage, e.From)
 }
 
 // MeetStart is the trigger of the turn a call starts for a seat it claimed:
