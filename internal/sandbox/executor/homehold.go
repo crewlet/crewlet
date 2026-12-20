@@ -2,6 +2,7 @@ package executor
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"strings"
 
@@ -113,6 +114,11 @@ func readHomeKept(ctx context.Context, box sandbox.Sandbox, live string) ([]byte
 	return box.ReadFile(ctx, live)
 }
 
+// homeStagingName is where [writeHome] stages a write through a link to
+// target: beside it, so the move over it is a rename, under a name no other
+// run's write shares, since two runs' links may lead to one file.
+func homeStagingName(target string) string { return target + ".crewlet-part." + rand.Text() }
+
 // writeHome writes body over live, a file of the home's, as the home keeps
 // it, whole or not at all: where live is a link, over the file it leads to,
 // staged beside that file and moved over it by the box's own shell (the box
@@ -138,7 +144,7 @@ func writeHome(ctx context.Context, box sandbox.Sandbox, paths Paths, live strin
 		return fmt.Errorf("executor: %s is a symbolic link leading nowhere, through which the run would create the "+
 			"file it names: point the link at its file, or remove it", live)
 	}
-	staged, next := paths.WorkDir()+"/home-staged", target+".crewlet-part"
+	staged, next := paths.WorkDir()+"/home-staged", homeStagingName(target)
 	if err = box.WriteFile(ctx, staged, body); err != nil {
 		return err
 	}

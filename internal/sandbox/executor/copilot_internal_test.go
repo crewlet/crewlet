@@ -1511,7 +1511,8 @@ func TestACopilotRunTrustsItsStartDirectoryInItsConfig(t *testing.T) {
 		if after, err := os.Stat(target); err != nil || os.SameFile(before, after) {
 			t.Errorf("the linked file was written in place (%v), want it replaced whole by a rename", err)
 		}
-		for _, left := range []string{target + ".crewlet-part", paths.WorkDir() + "/home-staged"} {
+		parts, _ := filepath.Glob(target + ".crewlet-part*")
+		for _, left := range append(parts, paths.WorkDir()+"/home-staged") {
 			if _, err := os.Lstat(left); !os.IsNotExist(err) {
 				t.Errorf("%s was left behind (%v)", left, err)
 			}
