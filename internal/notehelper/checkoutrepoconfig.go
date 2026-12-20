@@ -203,7 +203,7 @@ func (rc *launchRepoConfig) loads(name, root, gitlet string, refused map[string]
 	if rc.Unread {
 		return false, ""
 	}
-	files, err := repoconfig.Walk(os.DirFS(root).(fs.ReadLinkFS), h)
+	files, err := repoconfig.Walk(newCheckoutFS(root), h)
 	if err == nil && len(files) == 0 {
 		return false, ""
 	}
@@ -253,13 +253,13 @@ func (rc *launchRepoConfig) loads(name, root, gitlet string, refused map[string]
 // or holding none this can read; "" for neither. Only those keys count, never
 // the name written anywhere else, as in a command or an environment.
 func (rc *launchRepoConfig) ownNames(root string) (file, what string) {
-	form := handedForms[rc.Harness]
-	for _, p := range rc.readPaths(root, form.servers) {
+	form, fsys := handedForms[rc.Harness], newCheckoutFS(root)
+	for _, p := range rc.readPaths(fsys, form.servers) {
 		if what = declares(root, p, "an MCP server", "MCP servers", rc.Servers, serverKeys); what != "" {
 			return p, what
 		}
 	}
-	for _, p := range rc.readPaths(root, form.hooks) {
+	for _, p := range rc.readPaths(fsys, form.hooks) {
 		if what = declares(root, p, "a hook", "hooks", rc.Hooks, objectKeys); what != "" {
 			return p, what
 		}
@@ -268,13 +268,12 @@ func (rc *launchRepoConfig) ownNames(root string) (file, what string) {
 }
 
 // readPaths is each file of patterns under the harness's config roots in the
-// checkout at root, by the path the harness reads it through, a linked
-// directory followed: [repoconfig.Walk] has bounded every link inside the
-// roots, and the file a link reaches is recorded under its own path, not
-// the one the harness opens. Matched under root, whose name may hold a
-// pattern's metacharacters; what is missing or a directory holds nothing.
-func (rc *launchRepoConfig) readPaths(root string, patterns []string) []string {
-	fsys := os.DirFS(root)
+// checkout fsys ([checkoutFS]), by the path the harness reads it through, a
+// linked directory followed: [repoconfig.Walk] has bounded every link inside
+// the roots, and the file a link reaches is recorded under its own path, not
+// the one the harness opens. Matched under the checkout, whose name may hold
+// a pattern's metacharacters; what is missing or a directory holds nothing.
+func (rc *launchRepoConfig) readPaths(fsys fs.FS, patterns []string) []string {
 	var out []string
 	for _, r := range repoconfig.Roots(rc.Harness) {
 		for _, pattern := range patterns {

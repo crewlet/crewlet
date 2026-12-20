@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -94,7 +93,7 @@ func repoConfigOf(dir string, h repoconfig.Harness, gitlet string) (repoConfigAr
 	if err != nil {
 		return repoConfigArgs{}, fmt.Errorf("the checkout at %s: %w", top, err)
 	}
-	files, err := repoconfig.Walk(os.DirFS(top).(fs.ReadLinkFS), h)
+	files, err := repoconfig.Walk(newCheckoutFS(top), h)
 	if err != nil {
 		return repoConfigArgs{}, fmt.Errorf("the checkout at %s: %w", top, err)
 	}

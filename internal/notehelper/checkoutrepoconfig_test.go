@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -427,6 +428,74 @@ func TestALaunchWhoseCheckoutsGitConfigIsAFIFOIsNeverWaitedOn(t *testing.T) {
 	if line := listed(list, "web"); !strings.Contains(line, "no origin remote") {
 		t.Errorf("the list says of web %q", line)
 	}
+}
+
+// swapFS is a checkout whose writer swaps a FIFO in at swap as it is first
+// opened: between a walk's or a glob's listing and its open.
+type swapFS struct {
+	checkoutFS
+	t       *testing.T
+	swap    string
+	swapped bool
+}
+
+func (s *swapFS) Open(name string) (fs.File, error) {
+	if name == s.swap && !s.swapped {
+		s.swapped = true
+		at := filepath.Join(s.root, filepath.FromSlash(name))
+		if err := os.RemoveAll(at); err != nil {
+			s.t.Fatal(err)
+		}
+		if err := syscall.Mkfifo(at, 0o600); err != nil {
+			s.t.Fatal(err)
+		}
+	}
+	return s.checkoutFS.Open(name)
+}
+
+// A CHECKOUT'S FIFO SWAPPED IN AFTER ITS LISTING IS NEVER WAITED ON: where the
+// writer puts a FIFO at a file a walk listed regular, or at a directory a
+// glob found, before it is opened, the open answers at once, the walk refused
+// and the glob finding nothing there. A hang is bounded by the test binary's
+// -timeout.
+//
+// Mutations, each red: open without O_NONBLOCK (blocks); drop the check of
+// what was opened (the walk digests the FIFO as an empty file).
+func TestACheckoutsFIFOSwappedInAfterItsListingIsNeverWaitedOn(t *testing.T) {
+	t.Parallel()
+	plant := func(t *testing.T, file string) string {
+		t.Helper()
+		root := t.TempDir()
+		at := filepath.Join(root, filepath.FromSlash(file))
+		if err := os.MkdirAll(filepath.Dir(at), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(at, []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return root
+	}
+	t.Run("walk", func(t *testing.T) {
+		t.Parallel()
+		fsys := &swapFS{checkoutFS: newCheckoutFS(plant(t, ".agents/hooks.json")), t: t, swap: ".agents/hooks.json"}
+		files, err := repoconfig.Walk(fsys, repoconfig.AntigravityCLI)
+		if !fsys.swapped || !errors.Is(err, errNotFileOrDir) {
+			t.Errorf("a FIFO swapped in (%v) at a listed file walked to %v, %v; want %v", fsys.swapped, files, err,
+				errNotFileOrDir)
+		}
+	})
+	t.Run("glob", func(t *testing.T) {
+		t.Parallel()
+		root := plant(t, ".agents/plugins/p/hooks.json")
+		patterns := []string{"plugins/*/hooks.json"}
+		if got := gated().readPaths(newCheckoutFS(root), patterns); len(got) != 1 {
+			t.Fatalf("the glob finds %q before the swap, want the one file", got)
+		}
+		fsys := &swapFS{checkoutFS: newCheckoutFS(root), t: t, swap: ".agents/plugins"}
+		if got := gated().readPaths(fsys, patterns); !fsys.swapped || len(got) != 0 {
+			t.Errorf("a FIFO swapped in (%v) at a listed directory globbed to %q, want nothing", fsys.swapped, got)
+		}
+	})
 }
 
 // THE LIST IS ONE RULE THE HARNESS KEEPS WHOLE: past RuleMax its last lines

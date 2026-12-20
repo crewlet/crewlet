@@ -1286,6 +1286,62 @@ func openDir(dir string) (*os.File, error) {
 	return os.OpenFile(dir, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NONBLOCK, 0) //nolint:gosec // a checkout's directory the harness itself would read
 }
 
+// errNotFileOrDir is a path a walk opened that holds neither a regular file
+// nor a directory.
+var errNotFileOrDir = errors.New("is neither a regular file nor a directory")
+
+// checkoutFS is os.DirFS of a checkout whose every open waits on nothing, as
+// [openRegular]'s: a walk or a glob opens what an Lstat or a listing found, and
+// a FIFO the checkout's writer swaps in between is refused at its open rather
+// than blocking it. Lstat, Stat and ReadLink open nothing.
+type checkoutFS struct {
+	fs.ReadLinkFS // os.DirFS(root): its Lstat and ReadLink
+	root          string
+}
+
+// newCheckoutFS is the checkout at root as a [checkoutFS].
+func newCheckoutFS(root string) checkoutFS {
+	return checkoutFS{ReadLinkFS: os.DirFS(root).(fs.ReadLinkFS), root: root}
+}
+
+// Open opens name without waiting, refused where it holds neither a regular
+// file nor a directory.
+func (c checkoutFS) Open(name string) (fs.File, error) {
+	full, err := c.path("open", name)
+	if err != nil {
+		return nil, err
+	}
+	file, err := os.OpenFile(full, os.O_RDONLY|syscall.O_NONBLOCK, 0) //nolint:gosec // a checkout's file the harness itself would read
+	if err != nil {
+		return nil, err
+	}
+	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() && !info.IsDir() {
+		_ = file.Close()
+		if err == nil {
+			err = &fs.PathError{Op: "open", Path: name, Err: errNotFileOrDir}
+		}
+		return nil, err
+	}
+	return file, nil
+}
+
+// Stat is what name holds, a link followed, opening nothing.
+func (c checkoutFS) Stat(name string) (fs.FileInfo, error) {
+	full, err := c.path("stat", name)
+	if err != nil {
+		return nil, err
+	}
+	return os.Stat(full)
+}
+
+// path is name under the checkout's root, refused as os.DirFS refuses it.
+func (c checkoutFS) path(op, name string) (string, error) {
+	if !fs.ValidPath(name) {
+		return "", &fs.PathError{Op: op, Path: name, Err: fs.ErrInvalid}
+	}
+	return filepath.Join(c.root, filepath.FromSlash(name)), nil
+}
+
 // readHanded is the checkouts the run has handed, one name a line, in the
 // order they were claimed.
 func readHanded(path string) ([]string, error) {

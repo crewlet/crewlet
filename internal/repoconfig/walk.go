@@ -18,7 +18,9 @@ import (
 // every file under each of h's [Roots] that exists, never following a link
 // (package doc). It refuses, before hashing past them, a config beyond
 // [MaxFiles] or [MaxBytes], and one holding a link out of the roots, a file
-// that is neither regular nor a link, or a path that is not UTF-8.
+// that is neither regular nor a link, or a path that is not UTF-8. fsys's
+// Open must not wait on what it opens: the checkout's writer may swap a FIFO
+// in where a listing found a file or a directory.
 func Walk(fsys fs.ReadLinkFS, h Harness) ([]File, error) {
 	roots := Roots(h)
 	if roots == nil {
