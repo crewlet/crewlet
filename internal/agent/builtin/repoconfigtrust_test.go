@@ -237,19 +237,21 @@ func TestATrustCallIsReadStrictly(t *testing.T) {
 }
 
 // A REPOSITORY FROM ANOTHER HOST IS KEYED BY ITS REMOTE, the key the box names
-// its checkout's origin by (repoconfig.RemoteKey), so the https and ssh
+// its checkout's origin by (repoconfig.RemoteKey), so the https, ssh and git://
 // spellings of one repository are one trust; a Gitlet name is handed on as it
-// is, for the engine to name by its id.
+// is, for the engine to name by its id. A git:// URL is not a trust's key,
+// though both open with "git:".
 //
-// Mutation: hand the store the URL as it was spelt and the two spellings are
-// two trusts, red.
+// Mutations, red: hand the store the URL as it was spelt and the spellings
+// are several trusts; refuse every "git:" prefix and git:// is refused.
 func TestARemoteRepositoryIsTrustedUnderTheKeyTheBoxNamesItBy(t *testing.T) {
 	t.Parallel()
 	desk := &trustDesk{}
 	first := trustCall(t, desk, trustArgsFor(t, "https://GitHub.com/acme/web.git"))
 	second := trustCall(t, desk, trustArgsFor(t, "git@github.com:acme/web"))
-	if first.Failed || second.Failed {
-		t.Fatalf("a remote's trust was refused: %s / %s", first.Output, second.Output)
+	third := trustCall(t, desk, trustArgsFor(t, "git://github.com/acme/web"))
+	if first.Failed || second.Failed || third.Failed {
+		t.Fatalf("a remote's trust was refused: %s / %s / %s", first.Output, second.Output, third.Output)
 	}
 	want, err := repoconfig.RemoteKey("https://github.com/acme/web")
 	if err != nil {
@@ -260,8 +262,10 @@ func TestARemoteRepositoryIsTrustedUnderTheKeyTheBoxNamesItBy(t *testing.T) {
 			t.Errorf("trust %d was keyed %q, want %q", i, req.Repo.Remote, want)
 		}
 	}
-	if resultOf(t, second) != "already trusted" {
-		t.Errorf("the second spelling of one repository was not the trust it already held:\n%s", second.Output)
+	for _, again := range []tools.Result{second, third} {
+		if resultOf(t, again) != "already trusted" {
+			t.Errorf("another spelling of one repository was not the trust it already held:\n%s", again.Output)
+		}
 	}
 }
 

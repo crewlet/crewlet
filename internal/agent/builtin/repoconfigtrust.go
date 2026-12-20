@@ -472,7 +472,7 @@ func trustRepoArg(repo string) (RepoConfigRepo, *tools.Result) {
 		return refuse("it needs `repo`: a repository's name on Gitlet, or its remote URL.")
 	case gitref.ValidRepoName(repo):
 		return RepoConfigRepo{Name: repo}, nil
-	case strings.HasPrefix(repo, repoconfig.RemotePrefix), strings.HasPrefix(repo, coord.RepoConfigGitletPrefix):
+	case isTrustKey(repo):
 		// A key an answer showed reads as scp syntax (host "git" or "gitlet"),
 		// which would file the trust under a key no launch looks up.
 		return refuse("`repo` is a trust's key, not a repository: pass the repository's Gitlet name " +
@@ -485,6 +485,17 @@ func trustRepoArg(repo string) (RepoConfigRepo, *tools.Result) {
 			strings.TrimPrefix(err.Error(), repoconfig.ErrRemote.Error()+": "))
 	}
 	return RepoConfigRepo{Name: repo, Remote: key}, nil
+}
+
+// isTrustKey reports whether repo is spelt as a trust's key: a key prefix
+// with no "//" after it, since git://<host>/<path> is a URL RemoteKey names.
+func isTrustKey(repo string) bool {
+	for _, prefix := range []string{repoconfig.RemotePrefix, coord.RepoConfigGitletPrefix} {
+		if rest, ok := strings.CutPrefix(repo, prefix); ok && !strings.HasPrefix(rest, "//") {
+			return true
+		}
+	}
+	return false
 }
 
 // rootsArg is the roots a trust covers, each an object of exactly its three
