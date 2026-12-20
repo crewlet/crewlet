@@ -65,7 +65,11 @@
 //                     slowMs, how long that prompt's turn says nothing first
 //                     (its model's answer);
 //                     noticeInPrompt, a sub-agent's (its call) whose end is
-//                     told as that prompt's turn begins
+//                     told as that prompt's turn begins; blockBrief, and
+//                     blockPrompt (a prompt's text), the prompt a person's
+//                     UserPromptSubmit hook blocks, as 0.28.4 told such a
+//                     block (hook-blocked.updates.jsonl) and ended its turn,
+//                     blockSaysMs after the hook's end before saying why
 //
 // A held run's helper asks for the active-work heartbeat at initialize: the
 // stand-in then beats each change of what holds the session (a cron turn's
@@ -147,6 +151,16 @@ let seq = 0
 let prompts = 0
 const deferred = []
 let briefEnded = 0
+// hookBlock is 0.28.4's updates for a prompt a UserPromptSubmit hook blocked.
+const hookBlock = capture(path.join(path.dirname(env.QWEN_FAKE_TURN), "hook-blocked.updates.jsonl"))
+
+// blocked tells of a prompt's block by a hook and ends its turn, as 0.28.4 does.
+async function blocked(id) {
+  for (const fields of hookBlock.slice(0, -1)) update(fields)
+  if (background?.blockSaysMs) await new Promise((resolve) => setTimeout(resolve, background.blockSaysMs))
+  update(hookBlock.at(-1))
+  send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } })
+}
 // notices is the notification hold of each notice not yet told, busy whether a
 // cron turn holds the session.
 const notices = new Set()
@@ -313,6 +327,11 @@ async function notify(turnId, about, text) {
 // answer and told after it.
 async function held(id, text) {
   log({ prompt: text, at: Date.now() })
+  if (background?.blockPrompt === text) {
+    await blocked(id)
+    beat()
+    return
+  }
   const call = background?.noticeInPrompt
   if (call) notify(`${session}########prompt-${call}`, { kind: "agent", toolUseId: call, status: "completed",
     taskId: "general-purpose-" + call })
@@ -423,7 +442,8 @@ process.stdin.on("data", (chunk) => {
         tasks(m.id)
         break
       case "session/prompt":
-        if (prompts++ === 0) replay(m.id)
+        if (prompts++ === 0 && background?.blockBrief) blocked(m.id)
+        else if (prompts === 1) replay(m.id)
         else held(m.id, m.params?.prompt?.[0]?.text ?? "")
         break
       case "qwen/control/session/task/cancel": {

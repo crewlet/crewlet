@@ -262,6 +262,10 @@ class Host {
     this.cronTurn = false
     this.gated = () => {}
     this.requests = 0
+    // blocked is the prompt of the run's a hook kept from the model, once one
+    // did (hooked); shown whether the brief's turn has shown anything else.
+    this.blocked = null
+    this.shown = false
   }
 
   async run(brief) {
@@ -324,12 +328,19 @@ class Host {
     }
     this.prompting = false
     const briefed = ended?.result?.stopReason
-    const shells = this.config.hold && briefed === "end_turn" ? await this.holdSettle(session)
-      : await this.settle(session, briefed === "end_turn")
+    const goes = briefed === "end_turn" && this.blocked === null
+    const shells = this.config.hold && goes ? await this.holdSettle(session) : await this.settle(session, goes)
     if (briefed === "end_turn") {
       if (this.stopping) ended = { result: { stopReason: "cancelled" } }
       else if (this.outputClosed) ended = { error: { message: "Qwen Code closed its output with subagents at work" } }
       else ended = { result: { stopReason: this.lastTurn } }
+    }
+    if (this.blocked !== null && !this.stopping) {
+      const b = this.blocked
+      const message = `Qwen Code kept ${b.what} from the model: a UserPromptSubmit hook blocked it (${b.says}); ` +
+        `the hook "${b.name}" of its ${b.source} settings; such a hook must not block the run's own brief or notes`
+      process.stderr.write("crewlet: " + message + "\n")
+      ended = { error: { message } }
     }
     if (shells.length > 0) this.out({ type: "crewlet_qwen_shells", shells })
     const jobs = this.schedule.pending()
@@ -411,6 +422,29 @@ class Host {
       "The run was not started"
   }
 
+  // hooked reads a UserPromptSubmit hook's block of a prompt of the run's:
+  // Qwen Code keeps it from the model, says so in a chunk of its own, and
+  // ends the prompt's turn end_turn with no request, a drained note's ending
+  // the turn it came into (measured on 0.28.4 with a hook in the home's
+  // settings; a repository's never ran). The run then ends failed, naming
+  // the hook and what it kept, as a Kimi run does.
+  hooked(update) {
+    if (update?._meta?.parentToolCallId) return
+    const life = update?._meta?.hookLifecycle
+    if (life === undefined && this.prompting && update?.sessionUpdate !== "user_message_chunk") this.shown = true
+    if (life?.eventName === "UserPromptSubmit" && life.phase === "ended" && life.outcome === "blocked" && this.blocked === null) {
+      const mine = this.sending
+      const what = mine?.written && !mine.delivered ? `the engine's note ${mine.number} on the work the run left running`
+        : this.prompting && !this.shown ? "the run's brief" : "a person's note"
+      this.blocked = { what, name: String(life.name ?? ""), source: String(life.source ?? ""), says: "" }
+      this.gate()
+      this.nudge()
+      return
+    }
+    const said = /^\u2717 \*\*UserPromptSubmit blocked\*\*:\s*([\s\S]*)$/.exec(String(update?.content?.text ?? ""))
+    if (this.blocked?.says === "" && update?.sessionUpdate === "agent_message_chunk" && said) this.blocked.says = said[1].trim()
+  }
+
   // told follows what the main agent left in the background and what it was told
   // of it. EVERY END IS TOLD IN A NOTICE: in a turn of its own, or inside a turn
   // already under way, which no _qwencode/start_turn announces. A task a message
@@ -479,7 +513,7 @@ class Host {
       gone: () => this.stopping || this.outputClosed || !this.settling,
     })
     let shells = []
-    while (!this.stopping && !this.outputClosed) {
+    while (!this.stopping && !this.outputClosed && this.blocked === null) {
       const asked = this.turned
       const reply = await this.call("qwen/status/session/tasks", { sessionId: session }, true, stopWaitMs)
       if (reply?.error) {
@@ -499,6 +533,9 @@ class Host {
       if (reply && this.listed.length === 0 && !this.owed && asked === this.turned && this.holdResting()) break
       await this.pause(taskPollMs)
     }
+    // A NOTE A HOOK BLOCKED IS ANSWERED AFTER QWEN CODE SAYS WHY (hooked), so
+    // the run waits for its answer before it tells the block.
+    while (this.blocked !== null && this.sending !== null && !this.stopping && !this.outputClosed) await this.pause(taskPollMs)
     if (this.stopping && this.turns.size > 0 && !this.outputClosed) await this.pause(stopWaitMs)
     this.settling = false
     return this.stopping ? [] : shells
@@ -582,6 +619,9 @@ class Host {
       }
       return
     }
+    // A HOOK'S WORD IS NOT THE NOTE SHOWING: Qwen Code reports each prompt's
+    // UserPromptSubmit hooks before the prompt reaches the model, or not.
+    if (update?._meta?.hookLifecycle || this.blocked !== null) return
     if (mine?.written && !update?._meta?.parentToolCallId) this.holdDelivered(mine)
   }
 
@@ -618,11 +658,11 @@ class Host {
     const m = await this.call("session/prompt", { sessionId: session, prompt: [{ type: "text", text }] }, true)
     mine.taken = false
     const reason = m?.result?.stopReason
-    if (typeof reason === "string") {
+    if (typeof reason === "string" && this.blocked === null) {
       this.lastTurn = reason
       this.holdDelivered(mine)
       this.heard = Math.max(this.heard, mine.number)
-    } else {
+    } else if (this.blocked === null) {
       process.stderr.write(`crewlet: Qwen Code did not take the engine's note ${mine.number}: ${String(m?.error?.message ?? "")}\n`)
     }
     this.crossings(mine)
@@ -838,6 +878,7 @@ class Host {
         this.failedRequest = String(life.executionId ?? "")
       }
       const update = m.params?.update
+      this.hooked(update)
       this.told(update)
       const fired = this.schedule.update(update)
       process.stdout.write(line + "\n")
