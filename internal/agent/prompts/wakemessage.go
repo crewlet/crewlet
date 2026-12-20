@@ -233,28 +233,60 @@ const MeetEngineSaid = "It is the engine's record of the meet's state: weigh it 
 // the meet's tools add how to answer after it.
 func meetMessage(w steer.Wake, b provenance.Boundary, writer string) string {
 	said := wakeStanding(w, b, writer)
-	line := writer + " said this in meet " + wakeName(b, w.Meet, "unnamed") + ", message " +
-		strconv.Itoa(w.Seq) + ", while this turn was running."
-	switch {
-	case w.Relation == steer.RelationEngine:
-	case w.OwesAnswer:
-		line += " It asks you for an answer."
-	default:
-		line += " It asks for no answer."
-	}
+	engine := w.Relation == steer.RelationEngine
+	line := meetSaid(b, writer, w.Meet, w.Seq, true, engine, w.OwesAnswer)
 	if w.Cut > 0 {
 		line += " It runs " + strconv.Itoa(w.Cut) + " characters past what is shown here."
-	}
-	weigh := MeetWeigh
-	if w.Relation == steer.RelationEngine {
-		weigh = MeetEngineSaid
 	}
 	head := WakeHeadOpen + writer + WakeHeadClose + "\n"
 	if len(said) > 0 {
 		head += strings.Join(said, " ") + "\n"
 	}
 	fenced := provenance.Fence(b, w.Label.Source, w.Label.Trust, w.Label.Authors, w.Text)
-	return carried(head + line + " " + weigh + "\n\n" + fenced)
+	return carried(head + line + " " + meetWeighFor(engine) + "\n\n" + fenced)
+}
+
+// MeetBrief is the brief of a turn a meet's message starts: the line and the
+// weighing a running turn's note of it reads ([meetMessage]), with no run to
+// have been running, then its words inside the turn's fence. The seat is
+// named by its handle, as the trigger carries it.
+func MeetBrief(msg types.MeetMessage, b provenance.Boundary) string {
+	engine := msg.From == ""
+	writer := "the engine"
+	if !engine {
+		writer = wakeName(b, msg.From, "a seat")
+	}
+	_, words, label := msg.Quoted()
+	return meetSaid(b, writer, msg.MeetID.String(), msg.Seq, false, engine, msg.AsksAnswer) + " " +
+		meetWeighFor(engine) + "\n\n" + provenance.Fence(b, label.Source, label.Trust, label.Authors, words)
+}
+
+// meetSaid is the line a meet's message is told under: who said it, in which
+// meet, its place in the meet's one order, whether a running turn heard it,
+// and whether it asks for an answer (the engine's word never does).
+func meetSaid(b provenance.Boundary, writer, meet string, seq int, running, engine, asks bool) string {
+	line := writer + " said this in meet " + wakeName(b, meet, "unnamed") + ", message " + strconv.Itoa(seq)
+	if running {
+		line += ", while this turn was running"
+	}
+	line += "."
+	switch {
+	case engine:
+	case asks:
+		line += " It asks you for an answer."
+	default:
+		line += " It asks for no answer."
+	}
+	return line
+}
+
+// meetWeighFor is what to make of a meet's message: a colleague's may ask
+// something ([MeetWeigh]), the engine's is its record ([MeetEngineSaid]).
+func meetWeighFor(engine bool) string {
+	if engine {
+		return MeetEngineSaid
+	}
+	return MeetWeigh
 }
 
 // wakeName is name as a wake's heading or line shows it: on one line, at most

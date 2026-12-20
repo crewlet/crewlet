@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -226,5 +228,37 @@ func TestAMeetsMessageNamesItsSeatItsMeetAndWhatToMakeOfIt(t *testing.T) {
 	if !strings.HasPrefix(engine, WakeHeadOpen+"the engine"+WakeHeadClose+"\n") ||
 		!strings.Contains(engine, MeetEngineSaid) || strings.Contains(engine, MeetWeigh) {
 		t.Errorf("the engine's message in a meet is not named and said as the engine's:\n%s", engine)
+	}
+}
+
+// A TURN A MEET'S MESSAGE STARTS READS IT AS A RUNNING TURN'S NOTE DOES: the
+// same line naming the seat, the meet and its place, whether it asks, and what
+// to make of it, without saying a turn was running; its words in one fence of
+// the turn's token. The engine's word is its record, asking nothing.
+//
+// Mutation: give the brief its own line or weighing, or keep "while this turn
+// was running" in it, and this goes red.
+func TestATurnAMeetStartsReadsItsMessageAsANoteDoes(t *testing.T) {
+	t.Parallel()
+	token := provenance.NewBoundary()
+	msg := types.MeetMessage{MeetID: uuid.MustParse("6f1c1a52-8a3e-4d47-9a52-0d2f1f2b9c11"), Seq: 3, From: "ops",
+		Text: "is the EU cluster on 1.31 yet?", AsksAnswer: true}
+	brief := MeetBrief(msg, token)
+	want := "ops said this in meet " + msg.MeetID.String() + ", message 3. It asks you for an answer. " + MeetWeigh
+	if !strings.HasPrefix(brief, want+"\n\n") {
+		t.Errorf("the brief does not open %q:\n%s", want, brief)
+	}
+	note := WakeMessage(steer.Wake{ID: "m-1", Name: "ops", FromSeat: "ops", Meet: msg.MeetID.String(), Seq: 3,
+		OwesAnswer: true, Relation: steer.RelationColleague, Text: msg.Text}, token, "")
+	if !strings.Contains(note, strings.Replace(want, "message 3.", "message 3, while this turn was running.", 1)) {
+		t.Errorf("the note does not tell the brief's line:\n%s", note)
+	}
+	if fences := provenance.Fences(brief, token); len(fences) != 1 || !strings.Contains(fences[0], "1.31") {
+		t.Errorf("the words are not one fence of the turn's token: %q", fences)
+	}
+	msg.From, msg.AsksAnswer = "", false
+	if engine := MeetBrief(msg, token); !strings.HasPrefix(engine, "the engine said this in meet") ||
+		!strings.Contains(engine, MeetEngineSaid) || strings.Contains(engine, "It asks") {
+		t.Errorf("the engine's word does not read as its record:\n%s", engine)
 	}
 }
