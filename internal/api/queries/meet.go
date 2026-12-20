@@ -190,10 +190,10 @@ func (s Sources) meetByID(ctx context.Context, p Params) (any, error) {
 		return nil, fmt.Errorf("%w: the id parameter is a meet's id", ErrBadParams)
 	}
 	ans := MeetAnswer{Available: true, Messages: []MeetMessage{}, Objections: []MeetObjection{}}
-	switch m, err := s.Meets.Get(ctx, id); {
-	case errors.Is(err, meet.ErrNoMeet):
-	case err != nil:
-		ans.Available, ans.Note = false, err.Error()
+	switch m, readErr := s.Meets.Get(ctx, id); {
+	case errors.Is(readErr, meet.ErrNoMeet):
+	case readErr != nil:
+		ans.Available, ans.Note = false, readErr.Error()
 	default:
 		row := meetRow(m)
 		ans.Meet = &row
