@@ -183,7 +183,7 @@ func (d WorkDeps) readDecision(ctx context.Context, tool string, actor Actor,
 	}
 	checked, err := worklet.ValidateDecision(ctx, asked, actor.Kind, evidenceLookup{
 		work: d, pages: pageReader,
-	})
+	}, tools.Offered(ctx))
 	switch {
 	case errors.Is(err, worklet.ErrInvalid):
 		return nil, refusalOf(refusedBy(tools.RefusalInvalid, err, fmt.Sprintf(

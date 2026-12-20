@@ -29,6 +29,7 @@
   - the dashboard's `src/routes/live/browser/BrowserPanel.test.tsx` (the panel is never part of the page outline Ask Crewlet is sent)
   - the dashboard's `src/app/assistant/view.test.ts` (nothing in a subtree marked `data-assistant-private` is in that outline)
   - the dashboard's `src/routes/live/trace/holds.test.tsx` (nor who used the browser or what they did there, as a turn's trace says it)
+  - the dashboard's `src/routes/live/browser/control/ControlLayer.test.tsx` (nor are the controls a person takes the browser by, in any of their states)
 - **Tag-status:** unreleased
 
 ## The decision

@@ -606,22 +606,33 @@ const (
 
 type codeStatus struct{ deps HealthDeps }
 
-var _ tools.SeatCallable = (*codeStatus)(nil)
+var (
+	_ tools.SeatCallable   = (*codeStatus)(nil)
+	_ tools.DescribedAmong = (*codeStatus)(nil)
+)
 
 func (t *codeStatus) Name() string { return CodeStatusTool }
 
-func (t *codeStatus) Description() string {
+// Description is [codeStatus.DescriptionAmong] for a reader offered nothing
+// beside it.
+func (t *codeStatus) Description() string { return t.DescriptionAmong(nil) }
+
+// DescriptionAmong is the tool for a reader offered the tools named in offered:
+// the listing a `repo` is named as, named where the reader holds it, as its
+// schema cannot (ADR-0214).
+func (t *codeStatus) DescriptionAmong(offered []string) string {
 	return fmt.Sprintf("The company's Gitlet nodes as each states itself: its cache's bytes against "+
 		"its budget, how many repositories it holds a copy of, the copies it evicted and repaired "+
 		"over the last hour and day, and the fleet's hottest repositories — each node's own count "+
 		"of the fetches, clones, pushes and bytes it served of one, and its copy there, the %d "+
-		"hottest of the hour and of the day. With `repo`, that one repository on every Gitlet node "+
+		"hottest of the hour and of the day. With `repo`%s, that one repository on every Gitlet node "+
 		"instead. Gitlet nodes by id, a page at a time: pass `next` back as `cursor` until no `next` "+
 		"comes back; the hot list rides the first page. `node` reads one Gitlet node, with its own hot "+
 		"list. A page asks only its own Gitlet nodes. It reports what the nodes counted and judges "+
 		"nothing; `coverage` names a node of the page that did not answer, and its `complete` says "+
 		"whether every node the page lists answered — on the fleet's first page, whose hot list is "+
-		"every Gitlet node's, whether every Gitlet node did.", cache.HotRepos)
+		"every Gitlet node's, whether every Gitlet node did.", cache.HotRepos,
+		ifOffered(offered, CodeListReposTool, ", named as "+CodeListReposTool+" lists it"))
 }
 
 func (t *codeStatus) Parameters() map[string]any {
@@ -630,7 +641,7 @@ func (t *codeStatus) Parameters() map[string]any {
 		"properties": map[string]any{
 			"repo": map[string]any{
 				"type": "string",
-				"description": "One repository's name, as " + CodeListReposTool + " lists it, " +
+				"description": "One repository's name, as the repositories are listed, " +
 					"to read on every Gitlet node; the fleet's hottest when left out.",
 			},
 			"node": map[string]any{

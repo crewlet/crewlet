@@ -36,7 +36,7 @@ func TestValidateDecisionResolvesTasksAndRequiresPages(t *testing.T) {
 		{Kind: decision.EvidenceTask, Ref: "ENG-7", Label: "the audit"},
 		{Kind: decision.EvidencePage, Ref: "KB/Audit plan"},
 	}
-	got, err := worklet.ValidateDecision(t.Context(), d, worklet.AuthorAgent, lookup)
+	got, err := worklet.ValidateDecision(t.Context(), d, worklet.AuthorAgent, lookup, nil)
 	if err != nil {
 		t.Fatalf("a decision citing a real task and page was refused: %v", err)
 	}
@@ -61,7 +61,7 @@ func TestValidateDecisionResolvesTasksAndRequiresPages(t *testing.T) {
 	} {
 		d := *decisionFixture()
 		d.Evidence = []decision.Evidence{c.evidence}
-		_, err := worklet.ValidateDecision(t.Context(), d, worklet.AuthorAgent, lookup)
+		_, err := worklet.ValidateDecision(t.Context(), d, worklet.AuthorAgent, lookup, nil)
 		if err == nil {
 			t.Errorf("%s: accepted", name)
 			continue
@@ -104,7 +104,7 @@ func TestATaskEvidenceLabelIsStoredWithoutTheKeyTheLinkSays(t *testing.T) {
 	for _, c := range table.Cases {
 		d := *decisionFixture()
 		d.Evidence = []decision.Evidence{{Kind: decision.EvidenceTask, Ref: "GP-20", Label: c.Label}}
-		got, err := worklet.ValidateDecision(t.Context(), d, worklet.AuthorAgent, lookup)
+		got, err := worklet.ValidateDecision(t.Context(), d, worklet.AuthorAgent, lookup, nil)
 		if err != nil {
 			t.Fatalf("%q: refused: %v", c.Label, err)
 		}
@@ -567,7 +567,7 @@ func TestADecisionsShapeAndEvidenceAreCheckedInOnePass(t *testing.T) {
 			`decision.evidence[0].ref names the work item "ENG-404"`},
 		"": {`recommended is "neither"`, `evidence[0].ref names the work item "ENG-404"`},
 	} {
-		_, err := worklet.ValidateDecisionAt(t.Context(), d, worklet.AuthorAgent, lookup, prefix)
+		_, err := worklet.ValidateDecisionAt(t.Context(), d, worklet.AuthorAgent, lookup, prefix, nil)
 		if !errors.Is(err, worklet.ErrInvalid) {
 			t.Fatalf("prefix %q: ValidateDecisionAt = %v, want a refusal", prefix, err)
 		}
@@ -640,7 +640,7 @@ func TestAnArtifactLinkThisEngineHandedOutIsCitedAsTheArtifact(t *testing.T) {
 	lookup := fakeEvidence{own: map[string]string{own: id}}
 	d := *decisionFixture()
 	d.Evidence = []decision.Evidence{{Kind: decision.EvidenceURL, Ref: own, Label: "version 8"}}
-	got, err := worklet.ValidateDecision(t.Context(), d, worklet.AuthorAgent, lookup)
+	got, err := worklet.ValidateDecision(t.Context(), d, worklet.AuthorAgent, lookup, nil)
 	if err != nil {
 		t.Fatalf("a decision citing the engine's own artifact link was refused: %v", err)
 	}
@@ -653,7 +653,7 @@ func TestAnArtifactLinkThisEngineHandedOutIsCitedAsTheArtifact(t *testing.T) {
 
 	d.Evidence = []decision.Evidence{{Kind: decision.EvidenceURL,
 		Ref: art.Link("http://elsewhere.test")}}
-	if _, err := worklet.ValidateDecision(t.Context(), d, worklet.AuthorAgent, lookup); !errors.Is(err, worklet.ErrInvalid) ||
+	if _, err := worklet.ValidateDecision(t.Context(), d, worklet.AuthorAgent, lookup, nil); !errors.Is(err, worklet.ErrInvalid) ||
 		!strings.Contains(err.Error(), "https://") {
 		t.Errorf("another host's http address answered %v, want the https refusal", err)
 	}

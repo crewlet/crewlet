@@ -827,20 +827,6 @@ func (r *Runner) seatMemory(ctx context.Context) prompts.SeatMemory {
 	return prompts.SeatMemory{}
 }
 
-// HoldAsker is an [AgentLauncher] that says whether a harness of the seat's
-// executor chain asks what becomes of the work its agent leaves running
-// ([prompts.ExecutorInput.AsksHold]), asked as [MemoryTeller] is. OPTIONAL: a
-// launcher without it has none that does.
-type HoldAsker interface {
-	AsksHold(ctx context.Context) bool
-}
-
-// asksHold is the launcher's [HoldAsker] answer, false where it has none.
-func (r *Runner) asksHold(ctx context.Context) bool {
-	a, ok := r.cfg.Launcher.(HoldAsker)
-	return ok && a.AsksHold(ctx)
-}
-
 // HoldingsAsker is an [AgentLauncher] that reads which of a round's calls the
 // cut-off kept session a relaunch continues holds (internal/sandbox's
 // HoldingsOf), off the capture basis names, through the runner of the member

@@ -187,9 +187,11 @@ func toolDefs(ops []growth.Operation) []growth.Tool {
 			})), "account")},
 		{Name: toolAdUnitUpsert, Class: growth.ClassOperate,
 			Operations: []string{"adsense.accounts.adclients.adunits.create", adUnitPatchOp},
-			Description: "Create a display ad unit, or rename, archive or reactivate one. Nothing serves until " +
-				"a page carries its code; a live unit's size or type is the ad every visitor sees, so it is asked " +
-				"through adsense_publish. AdSense for Platforms projects only, until Google enables others.",
+			Description: "Create a display ad unit, or rename, archive or reactivate one: AdSense for Platforms " +
+				"projects only, until Google enables others. Nothing serves until a page carries its code; a live " +
+				"unit's size or type is the ad every visitor sees, so changing it is a public-class call, held for " +
+				"an administrator's approval.",
+			Then: toolPublish,
 			Parameters: toolschema.Object(map[string]any{
 				"account":      accountArg(),
 				"ad_client":    clientArg(),

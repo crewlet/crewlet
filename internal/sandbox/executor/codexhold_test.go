@@ -24,8 +24,8 @@ type heldReportBody struct {
 	Said    int                `json:"said"`
 	Tells   bool               `json:"tells"`
 	Working bool               `json:"working"`
-	// RequestsLeft is a capped run's at rest.
-	RequestsLeft *int `json:"requests_left"`
+	// StepsLeft is a capped run's at rest.
+	StepsLeft *int `json:"steps_left"`
 }
 
 // holdRoute is a stand-in hold route: each report is answered with the next of
@@ -352,7 +352,7 @@ func TestACappedHeldCodexRunReportsWhatItsCapLeaves(t *testing.T) {
 			route := newHoldRoute(t, `{"do":"end","why":"chosen"}`)
 			runToEnd(t, runner, box, sandbox.RunRequest{Brief: "fan out", Hold: route.url,
 				Limits: sandbox.Limits{MaxTurns: 5}})
-			if got := route.all(); len(got) != 1 || got[0].RequestsLeft == nil || *got[0].RequestsLeft != c.want {
+			if got := route.all(); len(got) != 1 || got[0].StepsLeft == nil || *got[0].StepsLeft != c.want {
 				t.Errorf("a cap of five reported %+v, want one report at rest with %d left", got, c.want)
 			}
 		})

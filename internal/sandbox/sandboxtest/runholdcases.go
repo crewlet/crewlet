@@ -23,7 +23,7 @@ var runHoldCases = []struct {
 
 // heldReport is a box's word that a sub-agent of its run still works.
 func heldReport() sandbox.HoldReport {
-	return sandbox.HoldReport{RequestsLeft: -1, Work: []sandbox.HeldWork{
+	return sandbox.HoldReport{StepsLeft: -1, Work: []sandbox.HeldWork{
 		{ID: "a1", Kind: sandbox.WorkSubagent, Name: "survey the code"}}}
 }
 
@@ -123,7 +123,7 @@ func testAQuestionIsItsJobsAlone(t *testing.T, s sandbox.PendingStore) {
 			"question to put", h, ok, err)
 	}
 	rests := func(h sandbox.RunHold, now coord.StoreNow[coord.InRuns]) sandbox.RunHold {
-		h, _ = h.Next(sandbox.HoldReport{RequestsLeft: -1}, time.Hour, now)
+		h, _ = h.Next(sandbox.HoldReport{StepsLeft: -1}, time.Hour, now)
 		return h
 	}
 	if h, ok, err := s.StepHold(t.Context(), "t1", first, rests); !ok || err != nil || h.Ended != sandbox.WhyAsked {

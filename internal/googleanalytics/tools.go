@@ -78,7 +78,8 @@ func toolDefs(ops []growth.Operation) []growth.Tool {
 			Description: "Read a property's last 30 minutes of activity (60 on Analytics 360). Never cached.",
 			Parameters:  realtime},
 		{Name: toolMarkKeyEvent, Class: growth.ClassOperate, Operations: []string{"analyticsadmin.properties.keyEvents.create"},
-			Description: "Mark an event as a key event on a property. It changes reporting only; unmarking is google_analytics_admin's keyEvents.delete.",
+			Description: "Mark an event as a key event on a property. It changes reporting only; unmarking is keyEvents.delete, an admin-class method.",
+			Then:        toolAdmin,
 			Parameters:  keyEvent},
 	}
 	for _, class := range []growth.Class{growth.ClassRead, growth.ClassOperate, growth.ClassAdmin} {

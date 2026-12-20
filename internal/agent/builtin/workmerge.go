@@ -32,18 +32,28 @@ type mergeWorkItem struct {
 	deps WorkDeps
 }
 
-var _ tools.SeatCallable = (*mergeWorkItem)(nil)
+var (
+	_ tools.SeatCallable   = (*mergeWorkItem)(nil)
+	_ tools.DescribedAmong = (*mergeWorkItem)(nil)
+)
 
 func (t *mergeWorkItem) Name() string { return worklet.MergeWorkItemTool }
 
-func (t *mergeWorkItem) Description() string {
+// Description is [mergeWorkItem.DescriptionAmong] for a reader offered nothing
+// beside it.
+func (t *mergeWorkItem) Description() string { return t.DescriptionAmong(nil) }
+
+// DescriptionAmong is the tool for a reader offered the tools named in offered:
+// the comment that says what was folded, named where the reader holds it
+// (ADR-0214).
+func (t *mergeWorkItem) DescriptionAmong(offered []string) string {
 	return "Fold a duplicate work item into the one that survives: the " +
 		"duplicate is linked to it, its subtasks are re-parented onto it, " +
 		"and the duplicate is closed as `cancelled`. Nothing is destroyed " +
 		"and the duplicate stays readable, so the history of both is intact. " +
 		"Use this rather than closing by hand — a cancelled item with " +
-		"subtasks still under it hides work nobody will find. Say what you " +
-		"folded and why with " + worklet.CommentOnWorkTool + "."
+		"subtasks still under it hides work nobody will find." + ifOffered(offered, worklet.CommentOnWorkTool,
+		" Say what you folded and why with "+worklet.CommentOnWorkTool+".")
 }
 
 func (t *mergeWorkItem) Parameters() map[string]any {

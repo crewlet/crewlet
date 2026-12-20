@@ -708,6 +708,7 @@ describe("a press answers only what was seen", () => {
       },
     ],
     ["a tab", {}, (_, ago) => void pointed(tabs()[1]!, ago)],
+    ["Back", {}, (_, ago) => void pointed(button("Back"), ago)],
   ])(
     "%s made too soon does nothing, however late the page reads it",
     async (_what, view, press) => {
@@ -747,6 +748,7 @@ describe("a press answers only what was seen", () => {
       },
       [{ kind: "text", text: "hello", source: "typed" }],
     ],
+    ["Back", {}, (_, ago) => void pointed(button("Back"), ago), [{ kind: "nav", action: "back" }]],
   ])(
     "%s pressed before the frame that shows it was painted does nothing",
     async (_what, view, press, events) => {
@@ -1492,6 +1494,26 @@ describe("the page's bar", () => {
     ]);
   });
 
+  // THE TABS ARE THE PAGE'S, under a heading of their own in view, each title
+  // set apart by the rule a quotation takes, so a title written as one of
+  // Crewlet's presses reads as a tab's; a tab with no title is said in
+  // Crewlet's words, which are not set apart.
+  //
+  // Mutations: name the list for a screen reader alone; draw a title as the
+  // press's own words.
+  test("the tabs stand under their heading, each title set apart as the page's", async () => {
+    await holding({
+      tabs: [pageTab("t1", "Hand back", { front: true }), pageTab("t2", "")],
+    });
+    const list = screen.getByRole("list", { name: TABS_LABEL });
+    const heading = document.getElementById(list.getAttribute("aria-labelledby") ?? "");
+    expect(heading?.textContent).toBe(TABS_LABEL);
+    expect(heading?.classList.contains("sr-only")).toBe(false);
+    const [titled, untitled] = within(list).getAllByRole("button");
+    expect(titled!.querySelector(".browser-control-tab-quote")?.textContent).toBe("Hand back");
+    expect(untitled!.querySelector(".browser-control-tab-quote")).toBeNull();
+  });
+
   // A COPY IS WRITTEN AT ITS PRESS, of words still to come, and said once;
   // the next is heard as well, though its words are the same.
   //
@@ -1777,6 +1799,38 @@ describe("the page while its picture is not live", () => {
 });
 
 describe("the page while held", () => {
+  // KEYS THE PICTURE LETS GO OF BY ITSELF, as it stops being live, land on the
+  // controls and none of their presses: the keys still coming would press one.
+  // There a key that types or moves does nothing, as it would scroll the
+  // dashboard or go back a page; Tab moves on, a shortcut is the person's, and
+  // once the keyboard has left the controls they take no key.
+  //
+  // Mutations: land them where a control that goes lands its focus, the row's
+  // first press; leave such keys to the web browser; take Tab or a shortcut;
+  // go on taking them once the keyboard has left.
+  test("keys the picture lets go of by itself land on the controls, and do nothing there", async () => {
+    const at = await holding();
+    keysToPage();
+    expect(focused()).toBe(sink());
+    at.show({ live: false });
+    await at.pass();
+    expect(screen.queryByLabelText(SINK_LABEL)).toBeNull();
+    expect(focused()).toBe(layer());
+    /** Whether a key pressed on the controls is left to the web browser. */
+    const left = (key: string, held: Record<string, boolean> = {}) =>
+      fireEvent.keyDown(layer(), { key, ...held });
+    const typed = [" ", "x", "Enter", "Backspace", "ArrowDown", "PageDown", "End", "Home"];
+    expect(typed.map((key) => left(key))).toEqual(typed.map(() => false));
+    expect([left("ArrowLeft", { altKey: true }), left("ArrowUp", { metaKey: true })]).toEqual([
+      false,
+      false,
+    ]);
+    expect([left("Tab"), left("f", { ctrlKey: true })]).toEqual([true, true]);
+    act(() => button("Hand back").focus());
+    act(() => layer().focus());
+    expect(left(" ")).toBe(true);
+  });
+
   // THE BAR FIRST, with how keys leave the page drawn under it for every
   // hand; then what the page asks, near the picture even on a phone; then the
   // text field and the tabs, which what comes by itself moves.
@@ -1862,7 +1916,6 @@ describe("the page while held", () => {
 
 describe("when the person did it", () => {
   const confirm = { dialogs: [pageDialog("d1", "confirm", "Go on?")] };
-  const click = (el: HTMLElement) => createEvent.click(el, { detail: 1 });
   /** How long a case holds Space down. */
   const HELD_MS = 300;
   /** Past SEEN_MS by more than any press here is made before it is read: each is taken. */
@@ -1934,8 +1987,8 @@ describe("when the person did it", () => {
       },
       [{ kind: "select", select: "s4", value: "v2" }],
     ],
-    ["Back", {}, () => late(button("Back"), click), [{ kind: "nav", action: "back" }]],
-    ["Copy", {}, () => late(button("Copy"), click), [{ kind: "copy" }]],
+    ["Back", {}, () => pointed(button("Back")), [{ kind: "nav", action: "back" }]],
+    ["Copy", {}, () => pointed(button("Copy")), [{ kind: "copy" }]],
     ["a tab", {}, () => pointed(tabs()[1]!), [{ kind: "tab", tab: "t2" }]],
     [
       "Send",

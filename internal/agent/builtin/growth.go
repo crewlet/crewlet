@@ -137,13 +137,22 @@ type growthTool struct {
 	def     growth.Tool
 }
 
-var _ tools.SeatCallable = (*growthTool)(nil)
+var (
+	_ tools.SeatCallable   = (*growthTool)(nil)
+	_ tools.DescribedAmong = (*growthTool)(nil)
+)
 
 func (t *growthTool) Name() string { return t.def.Name }
 
-// Description is the catalog's, and what lies above the tool's class there.
-func (t *growthTool) Description() string {
-	if above := t.product.Catalog().Above(t.def.Name); above != "" {
+// Description is [growthTool.DescriptionAmong] for a reader offered nothing
+// beside it.
+func (t *growthTool) Description() string { return t.DescriptionAmong(nil) }
+
+// DescriptionAmong is the catalog's, and what lies above the tool's class
+// there, each higher tool named only where the reader is offered it
+// ([growth.Catalog.Above]).
+func (t *growthTool) DescriptionAmong(offered []string) string {
+	if above := t.product.Catalog().Above(t.def.Name, offered); above != "" {
 		return t.def.Description + " " + above
 	}
 	return t.def.Description
@@ -167,7 +176,8 @@ func (t *growthTool) admitted(ctx context.Context, turn *turnctx.Turn) (string, 
 	}
 	if level := t.product.Level(handle); !level.Allows(t.def.Class) {
 		r := refused(tools.RefusalForbidden, fmt.Sprintf("%s didn't run: its calls are %s-class. %s No vendor "+
-			"was reached.", t.Name(), t.def.Class, t.product.Catalog().WayThrough(t.Name(), level)))
+			"was reached.", t.Name(), t.def.Class, t.product.Catalog().WayThrough(t.Name(), level,
+			tools.Offered(ctx))))
 		return "", &r
 	}
 	return handle, nil
@@ -179,7 +189,7 @@ func (t *growthTool) CallForTurn(ctx context.Context, turn *turnctx.Turn, args m
 		return *refusal, nil
 	}
 	call := growth.Call{ID: uuid.Must(uuid.NewV7()).String(), Handle: handle, Turn: turn.RunID, Tool: t.Name(),
-		Args: args}
+		Args: args, Offered: tools.Offered(ctx)}
 	if t.def.Class == growth.ClassRead {
 		answer, err := t.product.Run(ctx, call)
 		if err != nil {
@@ -231,7 +241,7 @@ func (t *growthTool) within(ctx context.Context, handle string, hold growth.Hold
 	}
 	r := refused(tools.RefusalForbidden, fmt.Sprintf("%s didn't run: as its target reads now, this change is %s, "+
 		"which %s does not make. %s No vendor was changed.", t.Name(), hold.Class, t.Name(),
-		t.product.Catalog().WayTo(hold.Class, t.product.Level(handle))))
+		t.product.Catalog().WayTo(hold.Class, t.product.Level(handle), tools.Offered(ctx))))
 	return &r
 }
 
@@ -320,7 +330,7 @@ func (t *growthHeldTool) BeforeHold(ctx context.Context, turn *turnctx.Turn, _ m
 // (package growth), and the seat's level already allows operate.
 func (t *growthHeldTool) PrepareHold(ctx context.Context, turn *turnctx.Turn, args map[string]any) (HeldPrep, *tools.Result) {
 	handle := turn.Handle()
-	call := growth.Call{Handle: handle, Turn: turn.RunID, Tool: t.Name(), Args: args}
+	call := growth.Call{Handle: handle, Turn: turn.RunID, Tool: t.Name(), Args: args, Offered: tools.Offered(ctx)}
 	hold, err := t.product.Prepare(ctx, call)
 	if err != nil {
 		r := growthFailure(ctx, t.Name(), err, false)
@@ -371,7 +381,7 @@ func (t *growthHeldTool) CallForTurn(ctx context.Context, turn *turnctx.Turn, ar
 			"the call was approved. Nothing was sent."), nil
 	}
 	call := growth.Call{Handle: handle, Turn: turn.RunID, Tool: t.Name(), Args: args, HeldCall: approval.HeldID,
-		Approver: approval.By}
+		Approver: approval.By, Offered: tools.Offered(ctx)}
 	answer, err := t.product.Apply(ctx, call, approval.Binding)
 	switch {
 	case errors.Is(err, growth.ErrMoved):

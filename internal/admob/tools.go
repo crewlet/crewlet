@@ -164,7 +164,8 @@ func toolDefs(ops []growth.Operation) []growth.Tool {
 		{Name: toolAppCreate, Class: growth.ClassOperate, Operations: []string{"admob.accounts.apps.create"},
 			Description: "Add an app to an account by the name you give it, not linked to a store. Google " +
 				"reviews it; no API removes it. Linking an app to its store listing cannot be undone, so it is " +
-				"asked through admob_admin.",
+				"an admin-class method, held for an administrator's approval.",
+			Then: toolAdmin,
 			Parameters: toolschema.Object(map[string]any{
 				"account":            accountArg(),
 				"platform":           str("", "IOS", "ANDROID"),
@@ -203,7 +204,9 @@ func toolDefs(ops []growth.Operation) []growth.Tool {
 		{Name: toolGroupUpsert, Class: growth.ClassOperate,
 			Operations: []string{"admob.accounts.mediationGroups.create", "admob.accounts.mediationGroups.patch"},
 			Description: "Create a mediation group, or change one: its lines' ad sources, eCPM, mode and " +
-				"state, and its ad units. Removing a line cannot be undone, so it is asked through admob_admin.",
+				"state, and its ad units. Removing a line cannot be undone, so it is an admin-class change, held " +
+				"for an administrator's approval.",
+			Then: toolAdmin,
 			Parameters: toolschema.Object(map[string]any{
 				"account":            accountArg(),
 				"mediation_group_id": str("The group to change; absent creates one."),
@@ -218,7 +221,8 @@ func toolDefs(ops []growth.Operation) []growth.Tool {
 				"admob.accounts.mediationGroups.mediationAbExperiments.stop"},
 			Description: "Start a mediation A/B experiment on a group, or stop the running one keeping the " +
 				"control lines (VARIANT_CHOICE_A). Keeping the treatment's (VARIANT_CHOICE_B) removes every control " +
-				"line it lacks, so it is asked through admob_admin.",
+				"line it lacks, so it is an admin-class change, held for an administrator's approval.",
+			Then: toolAdmin,
 			Parameters: toolschema.Object(map[string]any{
 				"account":            accountArg(),
 				"mediation_group_id": str("The mediation group."),

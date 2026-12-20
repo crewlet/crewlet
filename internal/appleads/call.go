@@ -57,6 +57,9 @@ type made struct {
 	account string
 	roles   []string
 	seat    *config.RoleAppleAds
+	// offered is the tools the calling seat is offered ([growth.Call.Offered]),
+	// which a refusal names a tool to ask with from.
+	offered []string
 }
 
 // toolClass is the class each tool calls with.
@@ -82,17 +85,18 @@ func invalid(format string, args ...any) error {
 	return growth.Refuse(growth.RefusedInvalid, fmt.Sprintf(format, args...)+" No call was made.")
 }
 
-// concrete makes args, a call of tool by handle, concrete: its requests in the
-// tool's operations, their paths, queries and bodies held to their shapes, the
-// ad account among the seat's and the connection reaching it, whose roles
-// there must allow every request.
-func (p *Product) concrete(ctx context.Context, handle, tool string, args map[string]any) (made, error) {
-	seat, err := p.seat(handle)
+// concrete makes call concrete: its requests in its tool's operations, their
+// paths, queries and bodies held to their shapes, the ad account among the
+// seat's and the connection reaching it, whose roles there must allow every
+// request.
+func (p *Product) concrete(ctx context.Context, call growth.Call) (made, error) {
+	seat, err := p.seat(call.Handle)
 	if err != nil {
 		return made{}, err
 	}
-	m := made{tool: tool, seat: seat}
-	switch tool {
+	args := call.Args
+	m := made{tool: call.Tool, seat: seat, offered: call.Offered}
+	switch call.Tool {
 	case ToolPause:
 		err = m.pauses(args)
 	case ToolSetBids:
@@ -135,7 +139,7 @@ func (m *made) generic(args map[string]any) error {
 	op, ok := Catalog().Operation(id)
 	def, _ := Catalog().Tool(m.tool)
 	if !ok || !slices.Contains(def.Operations, op.ID) {
-		return Catalog().Outside(m.tool, id, growth.LevelOf(m.seat.Level))
+		return Catalog().Outside(m.tool, id, growth.LevelOf(m.seat.Level), m.offered)
 	}
 	t := target{op: op}
 	var err error

@@ -1,7 +1,8 @@
 /**
  * A seat's browser as its box reports it: the screen a stream shows, its tabs
- * as text, and one line saying what is shown and why. What it draws is
- * composed by `watch.ts`, once for each place that draws it.
+ * as text, and one line saying what is shown and why; and, for a person who may
+ * take it, its controls (`control/`). What it draws is composed by `watch.ts`,
+ * once for each place that draws it.
  *
  * NEVER PART OF THE PAGE OUTLINE Ask Crewlet is sent: the root is marked
  * `data-assistant-private` (`app/assistant/fields.ts`), so the frame, the tabs,
@@ -17,21 +18,45 @@
  * THE PICTURE DIMS WHENEVER IT IS NOT LIVE: no fresh frame of the open stream,
  * the stream not live or stopped, an outcome other than `ready`, or a presence
  * or run state the box card's row words, looked up in the row's own tables so
- * a value the engine adds dims exactly where the row words it. Watch-only:
- * the picture takes no focus, and Stop watching ends the watch the engine
- * records, as leaving the screen does.
+ * a value the engine adds dims exactly where the row words it.
  *
- * FOCUS NEVER FALLS OUT OF THE PANEL, and moves for nothing else: a control
- * that goes while it holds focus (Watch here or Watch again with its line,
- * Stop watching as the stream ends) hands it to the control that takes its
- * place, else to the panel itself. Watch becoming Stop watching keeps its node.
+ * WATCHED, UNTIL THIS TAB TAKES IT. Wherever the browser can be taken, its
+ * controls stand beside the picture for every reader of it (`controls.ts`):
+ * who has it, and what the reader may do. Watched, the picture takes nothing,
+ * and Stop watching ends the watch the engine records, as leaving the screen
+ * does. While this tab takes or holds the browser, Stop watching gives way to
+ * the controls' own ways out, since a hold without its picture is blind, and
+ * the picture takes what the controls hand it: the pointer, and after a press
+ * on it the keyboard, read on a sink of theirs; and the tabs, listed as text,
+ * give way to the controls' own, which put a tab in view. The controls keep
+ * the picture's box where the reader sees it meanwhile (`control/steady.ts`).
+ * A panel whose browser cannot be taken loads none of them, and is drawn as
+ * it always was.
+ *
+ * AN ESCAPE CLOSES NOTHING AROUND A BROWSER THIS TAB HOLDS, whatever is held
+ * with it: pressed in the panel it is claimed, since it was meant for the
+ * page, or is the hold that left the picture still down, while the span or
+ * the peek it would close takes the panel with it, and the last panel going
+ * lets go. Stop watching's place is kept meanwhile, unseen and out of reach,
+ * so the label's row keeps its lines and the picture stays where the press
+ * that took it was.
+ *
+ * FOCUS NEVER FALLS OUT OF THE PANEL, and moves for nothing else: a press
+ * that shows or stops the picture and goes while it holds focus (Watch here
+ * or Watch again with its line, Stop watching as the stream ends) hands it to
+ * the one that takes its place, and any other control to the panel itself, a
+ * notice's Try again as its load goes out among them. The controls keep the
+ * same rule inside their own group first, and move focus besides only where a
+ * press of theirs or on the picture, or Escape held in it, asks. Watch
+ * becoming Stop watching keeps its node.
  */
 
-import { useCallback, useLayoutEffect, useRef, type ReactNode, type Ref } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { Button, Disclosure, Tag, cx, useScreenBelow } from "@crewlethq/ui";
 import { GlobeGlyph } from "@crewlethq/icons/glyphs";
 
 import { PRIVATE_ATTRIBUTE } from "~/app/assistant/fields.ts";
+import { isRowKey } from "~/app/keymap.ts";
 import { PHONE_BREAKPOINT } from "~/app/layout.ts";
 import { QueryState } from "~/components/common.tsx";
 import { BROWSER_FRAME_MAX_HEIGHT, BROWSER_FRAME_MAX_WIDTH } from "~/contract/browser.ts";
@@ -44,9 +69,12 @@ import type { BrowserTab, ExecutorBrowserAnswer, RestError } from "~/protocol/in
 // than in the first paint every reader loads.
 import "~/styles/browser.css";
 import { SHORTENED, displayAddress } from "./address.ts";
+import type { PictureProps } from "./control/Holding.tsx";
+import { useControls } from "./controls.ts";
 import { outcomeOf, statusOf, type BrowserAnswer, type BrowserWatch } from "./watch.ts";
 import {
   ASKING_WORDS,
+  CONTROLS_FAILED_WORDS,
   HALTED_WORDS,
   KEPT_WORDS,
   LAUNCHING_WORDS,
@@ -347,17 +375,35 @@ export function BrowserPanel({ watch, agent }: { watch: BrowserWatch; agent: str
     : `${BROWSER_FRAME_MAX_WIDTH} / ${BROWSER_FRAME_MAX_HEIGHT}`;
   const expected = !frame && screen.stop === null && outcome !== null && FRAMED.includes(outcome);
   const label = panelLabel(agent);
+  const controls = useControls(watch);
+  const [picture, setPicture] = useState<PictureProps | null>(null);
+  /** Whether the controls draw the browser's tabs, as presses, where the panel lists them. */
+  const [tabsPressed, setTabsPressed] = useState(false);
+  /** The press drawn that shows a stopped picture again: the notice's, or the label's own. */
+  const watchAgain = screen.stop?.code === "halted" && watch.mayOpen;
+  const again =
+    notice?.press === "here" || notice?.press === "again"
+      ? PANEL_ACTIONS[notice.press]
+      : watchAgain
+        ? PANEL_ACTIONS.watch
+        : null;
 
   // FOCUS NEVER FALLS OUT OF THE PANEL. What last took focus in it (`held`,
   // kept while the window is behind) that a commit took away, or left unable
-  // to hold it, hands focus to the control in its place, else to the panel.
+  // to hold it, hands focus to the control in its place, else to the panel:
+  // the label's press and the notice's stand in each other's place.
   const root = useRef<HTMLElement | null>(null);
+  /** The box the picture is drawn in, which the controls keep where the reader sees it while held. */
+  const frameBox = useRef<HTMLDivElement | null>(null);
   const control = useRef<HTMLButtonElement | null>(null);
   const pressed = useRef<HTMLButtonElement | null>(null);
+  /** Whether what last took focus here is a press that shows or stops the picture. */
+  const watchPress = useRef(false);
   const held = useKeptFocus();
   useLayoutEffect(() => {
     if (!held.gone() || !focusOnPage()) return;
-    (control.current ?? pressed.current ?? root.current)?.focus({ preventScroll: true });
+    const next = watchPress.current ? (control.current ?? pressed.current) : null;
+    (next ?? root.current)?.focus({ preventScroll: true });
   });
   const watched = watch.ref;
   const attach = useCallback(
@@ -385,32 +431,66 @@ export function BrowserPanel({ watch, agent }: { watch: BrowserWatch; agent: str
       tabIndex={-1}
       className="browser-panel"
       aria-label={label}
-      onFocus={held.onFocus}
+      onFocus={(event) => {
+        held.onFocus(event);
+        const target: EventTarget = event.target;
+        watchPress.current = target === control.current || target === pressed.current;
+      }}
       onBlur={held.onBlur}
+      onKeyDown={(event) => {
+        if (controls.holds && isRowKey("browser.leave", event.nativeEvent)) {
+          event.preventDefault();
+        }
+      }}
       {...{ [PRIVATE_ATTRIBUTE]: "" }}
     >
       <div className="browser-panel-label">
-        <GlobeGlyph size="sm" />
-        <span className="browser-panel-name t-label">{label}</span>
+        <span className="browser-panel-name">
+          <GlobeGlyph size="sm" />
+          <span className="t-label">{label}</span>
+        </span>
         {open ? (
-          <Button ref={control} size="small" variant="secondary" onClick={screen.halt}>
-            {PANEL_ACTIONS.stop}
-          </Button>
-        ) : screen.stop?.code === "halted" && watch.mayOpen ? (
+          controls.holds ? (
+            <Button size="small" variant="secondary" inert style={{ visibility: "hidden" }}>
+              {PANEL_ACTIONS.stop}
+            </Button>
+          ) : (
+            <Button ref={control} size="small" variant="secondary" onClick={screen.halt}>
+              {PANEL_ACTIONS.stop}
+            </Button>
+          )
+        ) : watchAgain ? (
           <Button ref={control} size="small" variant="secondary" onClick={screen.again}>
             {PANEL_ACTIONS.watch}
           </Button>
         ) : null}
       </div>
       {frame ? (
-        <div className={cx("browser-frame", stale && "is-stale")} style={{ aspectRatio: ratio }}>
+        <div
+          ref={frameBox}
+          className={cx("browser-frame", stale && "is-stale")}
+          style={{ aspectRatio: ratio }}
+        >
           {/* NO DECODING HINT: every picture it is handed is decoded already
               (`lib/useBrowserStream.ts`), and `async` would let a browser
               paint the box before a picture it held was decoded, empty. */}
-          <img src={frame.url} alt={frameAlt(agent, title)} draggable={false} />
+          <img {...picture} src={frame.url} alt={frameAlt(agent, title)} draggable={false} />
         </div>
       ) : (
-        expected && <div className="browser-frame" style={{ aspectRatio: ratio }} />
+        expected && <div ref={frameBox} className="browser-frame" style={{ aspectRatio: ratio }} />
+      )}
+      {controls.Layer && (
+        <controls.Layer
+          turnId={watch.turnId}
+          launchId={watch.launchId}
+          agent={agent}
+          watch={watch}
+          live={frame !== null && !stale}
+          frame={frameBox}
+          again={again}
+          onPicture={setPicture}
+          onTabs={setTabsPressed}
+        />
       )}
       {notice && (
         <div className="browser-notice">
@@ -428,11 +508,21 @@ export function BrowserPanel({ watch, agent }: { watch: BrowserWatch; agent: str
           {press("reload")}
         </div>
       )}
+      {controls.failed && (
+        <div className="browser-notice">
+          <span className="t-caption">{CONTROLS_FAILED_WORDS}</span>
+          {press("reload")}
+          <Button size="small" variant="secondary" onClick={controls.retry}>
+            {PANEL_ACTIONS.retry}
+          </Button>
+        </div>
+      )}
       <span className="sr-only" role="status">
         {notice?.spoken ??
           (open ? STREAM_WORDS[screen.state === "live" ? "live" : "connecting"] : "")}
+        {controls.failed && ` ${CONTROLS_FAILED_WORDS}`}
       </span>
-      {view && <Tabs tabs={view.tabs} />}
+      {view && !tabsPressed && <Tabs tabs={view.tabs} />}
     </section>
   );
 }

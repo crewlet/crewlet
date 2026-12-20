@@ -126,13 +126,14 @@ func joinInvalid(found []error) error {
 // ValidateDecision is [ValidateDecisionAt] for a work item's ask, whose
 // decision is its `decision` argument.
 func ValidateDecision(ctx context.Context, d decision.Decision, author AuthorKind,
-	lookup EvidenceLookup) (decision.Decision, error) {
-	return ValidateDecisionAt(ctx, d, author, lookup, decision.FieldPrefix)
+	lookup EvidenceLookup, offered []string) (decision.Decision, error) {
+	return ValidateDecisionAt(ctx, d, author, lookup, decision.FieldPrefix, offered)
 }
 
 // ValidateDecisionAt is [validDecision] plus the checks that need the world, in
 // ONE PASS (ADR-0059): every fault comes back in one refusal, each named under
-// prefix. It returns the decision as it is to be stored.
+// prefix, naming only tools the author holds, offered. It returns the decision
+// as it is to be stored.
 //
 // A task and a page are stored by id, since a move retires a key and a rename
 // a page's title-address, and a page must exist, or the person deciding follows
@@ -142,7 +143,7 @@ func ValidateDecision(ctx context.Context, d decision.Decision, author AuthorKin
 // looked up, so it is named once. A lookup that FAILS is returned unmarked: the
 // caller cannot fix it by changing the decision.
 func ValidateDecisionAt(ctx context.Context, d decision.Decision, author AuthorKind,
-	lookup EvidenceLookup, prefix string) (decision.Decision, error) {
+	lookup EvidenceLookup, prefix string, offered []string) (decision.Decision, error) {
 
 	d = ownLinksCited(d, lookup)
 	var found []error
@@ -150,7 +151,7 @@ func ValidateDecisionAt(ctx context.Context, d decision.Decision, author AuthorK
 		found = append(found, err)
 	}
 	if !decision.EngineOptions(ctx) {
-		if err := d.ReservedFaultAt(prefix); err != nil {
+		if err := d.ReservedFaultAt(prefix, offered); err != nil {
 			found = append(found, invalid("%w", err))
 		}
 	}

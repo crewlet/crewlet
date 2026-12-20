@@ -38,19 +38,28 @@ type placeWorkItem struct {
 	deps WorkDeps
 }
 
-var _ tools.SeatCallable = (*placeWorkItem)(nil)
+var (
+	_ tools.SeatCallable   = (*placeWorkItem)(nil)
+	_ tools.DescribedAmong = (*placeWorkItem)(nil)
+)
 
 func (t *placeWorkItem) Name() string { return worklet.PlaceWorkItemTool }
 
-func (t *placeWorkItem) Description() string {
+// Description is [placeWorkItem.DescriptionAmong] for a reader offered nothing
+// beside it.
+func (t *placeWorkItem) Description() string { return t.DescriptionAmong(nil) }
+
+// DescriptionAmong is the tool for a reader offered the tools named in offered:
+// the move to another project named where the reader holds it (ADR-0214).
+func (t *placeWorkItem) DescriptionAmong(offered []string) string {
 	return "Place a work item on its project's board: drop it `before` or " +
 		"`after` another item of the same project, and optionally into " +
 		"another lane with `status` — both in one call. Name the neighbour, " +
 		"never a position; the engine places it between that item and the " +
 		"one beside it as the board stands when the drop lands. `if_match` " +
 		"is the item's `version` as you read it, and a drop of an item " +
-		"somebody changed since is refused. To move an item to another " +
-		"project, use " + worklet.MoveWorkItemTool + "."
+		"somebody changed since is refused." + ifOffered(offered, worklet.MoveWorkItemTool, " To move an item "+
+		"to another project, use "+worklet.MoveWorkItemTool+".")
 }
 
 func (t *placeWorkItem) Parameters() map[string]any {
