@@ -475,7 +475,7 @@ class Host {
   // named on the stream as not delivered, and the run goes on (Inbox.kept).
   block(life, says) {
     const mine = this.sending
-    const hook = `"${String(life.name ?? "")}" of ${hookSettings(String(life.source ?? ""))}`
+    const hook = `${JSON.stringify(String(life.name ?? ""))} of ${hookSettings(String(life.source ?? ""))}`
     const engine = mine?.written && !mine.delivered && !mine.person
     if (engine || (this.prompting && !this.shown)) {
       if (this.blocked !== null) return
@@ -485,7 +485,8 @@ class Host {
       this.nudge()
       return
     }
-    const by = `the hook ${hook} (${says})`
+    // THE HOOK'S OWN WORDS QUOTED, as somebody else's (ADR-0040).
+    const by = `the hook ${hook}, which said ${JSON.stringify(says)}`
     if (mine?.person) mine.kept = true
     // CUT where the notes were drained into the brief's turn, which the block
     // ends there (measured on 0.28.4): a notice's turn or a fire's carries no

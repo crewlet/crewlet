@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/prereqtest"
+	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
 // kimiProbe is a stand-in of `kimi web` and the notes route the driver
@@ -1212,8 +1213,12 @@ func TestAKimiRunGoesOnWhereAHookKeepsAPersonsNoteFromTheModel(t *testing.T) {
 				return
 			}
 			want := filepath.Join(probe.home, "config.toml") + `: its [[hooks]] entry event UserPromptSubmit, matcher "^ship", ` +
-				`command "exit 2" (no notes)`
-			if !slices.Equal(res.NotesKept, []string{want}) || strings.Contains(stdout.String(), `"type":"crewlet.refused"`) {
+				`command "exit 2", which said "no notes"`
+			// The stream's entry whole, and the run's as its report bounds one.
+			said, _ := json.Marshal(want)
+			bounded, _ := sandbox.BoundShells([]string{want})
+			if !strings.Contains(stdout.String(), `"by":`+string(said)) || !slices.Equal(res.NotesKept, bounded) ||
+				strings.Contains(stdout.String(), `"type":"crewlet.refused"`) {
 				t.Errorf("the run names %q kept, want %q and no refusal:\n%s", res.NotesKept, want, stdout)
 			}
 		})

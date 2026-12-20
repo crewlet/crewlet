@@ -342,8 +342,9 @@ func (d *qwenEvents) Line(line []byte) {
 		}
 		d.notice = true
 		by := firstNonBlank(looseString(ev.By), "a hook Qwen Code did not name")
+		// THE CUT FIRST: the report keeps an entry's head (sandbox.BoundShells).
 		if string(ev.Cut) == "true" {
-			by += ", and Qwen Code ended the turn the note came into, before its agent finished"
+			by = "Qwen Code ended the brief's turn the note came into, before its agent finished; " + by
 			d.cut = by
 		}
 		d.kept = append(d.kept, by)

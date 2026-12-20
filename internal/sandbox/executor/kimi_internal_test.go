@@ -785,13 +785,13 @@ func TestAKimiInboxIDIsTheJobsAndTheNotesWithinTheBound(t *testing.T) {
 func TestAKimiTurnAHookKeptIsNoTurnOfTheRuns(t *testing.T) {
 	t.Parallel()
 	stream := string(kimiFixture(t, "2.7.2", "hook-blocked-person-note.events.jsonl")) +
-		`{"type":"crewlet.note_kept","by":"config.toml: its [[hooks]] entry (probe hook home blocked STEERBLOCK)"}` + "\n" +
+		`{"type":"crewlet.note_kept","by":"config.toml: its [[hooks]] entry, which said \"probe hook home blocked STEERBLOCK\""}` + "\n" +
 		`{"type":"crewlet.end","asked":false,"code":0}` + "\n"
 	res := Kimi{}.Parse([]byte(stream))
 	if !res.Success || res.Text != "MAIN-DONE" {
 		t.Errorf("success %v (%s), answer %q; want the brief's turn's", res.Success, res.Error, res.Text)
 	}
-	if want := []string{"config.toml: its [[hooks]] entry (probe hook home blocked STEERBLOCK)"}; !slices.Equal(res.NotesKept, want) {
+	if want := []string{`config.toml: its [[hooks]] entry, which said "probe hook home blocked STEERBLOCK"`}; !slices.Equal(res.NotesKept, want) {
 		t.Errorf("the run names %q kept, want %q", res.NotesKept, want)
 	}
 }
