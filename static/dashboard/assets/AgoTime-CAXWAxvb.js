@@ -1,1 +1,0 @@
-import{Co as e,Ko as t}from"./refusal-B7EZoY5R.js";import{t as n}from"./ago-fK7SG82T.js";import{n as r}from"./clock-BtADvN18.js";import{t as i}from"./react-Bss6qGM2.js";var a=i();function o({value:i,now:o,...s}){let c=r(e=>n(i,o??e,s));return t(i)?(0,a.jsx)(`time`,{dateTime:i??void 0,title:e(i),children:c}):(0,a.jsx)(a.Fragment,{children:`–`})}export{o as t};

@@ -459,31 +459,33 @@ func TestARunsLastLimitReportRidesItsResult(t *testing.T) {
 	}
 }
 
-// A CLAUDE CODE COMPACTION IS A REQUEST OF THE RUN'S: its summary request
-// names no assistant message, so the run's count takes each compaction the
-// stream recorded beside the messages it named.
+// A CLAUDE CODE COMPACTION IS NO AGENT STEP: its summary request is spend
+// the run's cap does not count, so the count takes the messages the stream
+// named alone, past a compaction of the main agent's or a sub-agent's.
 //
-// Mutation: count the messages alone, and the run counts two of three.
-func TestAClaudeCompactionIsARequestOfTheRuns(t *testing.T) {
+// Mutation: count each compaction's boundary, and the run counts four steps
+// of two.
+func TestAClaudeCompactionIsNoAgentStep(t *testing.T) {
 	t.Parallel()
 	dec := executor.ClaudeCode{}.Events()
 	for _, l := range []string{
 		`{"type":"assistant","message":{"id":"msg_1","role":"assistant","content":[{"type":"text","text":"a"}],"usage":{"input_tokens":1,"output_tokens":1}}}`,
 		`{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto"}}`,
+		`{"type":"system","subtype":"compact_boundary","parent_tool_use_id":"toolu_1","compact_metadata":{"trigger":"auto"}}`,
 		`{"type":"assistant","message":{"id":"msg_2","role":"assistant","content":[{"type":"text","text":"b"}],"usage":{"input_tokens":1,"output_tokens":1}}}`,
 	} {
 		dec.Line([]byte(l))
 	}
-	if dec.Requests() != 3 {
-		t.Fatalf("requests %d, want the 2 messages and the compaction's", dec.Requests())
+	if dec.Requests() != 2 {
+		t.Fatalf("steps %d, want the 2 messages alone", dec.Requests())
 	}
 }
 
 // A CLAUDE CODE MESSAGE OF ITS OWN IS NO REQUEST: once Claude Code ends a turn
 // itself ("Autocompact is thrashing", measured on 2.1.330), it writes an
 // assistant message of the model `<synthetic>`, which no model request made,
-// so the count takes the messages and compactions alone, the synthetic one
-// read whole or past the line bound alike.
+// so the count takes the steps alone, the synthetic one read whole or past
+// the line bound alike.
 //
 // Mutation: count the synthetic message, read whole or long, and the run
 // counts more requests than it made.
@@ -502,8 +504,8 @@ func TestAClaudeCodeMessageOfItsOwnIsNoRequest(t *testing.T) {
 	for _, l := range stream {
 		dec.Line([]byte(l))
 	}
-	if dec.Requests() != 3 {
-		t.Errorf("read whole: requests %d, want the 2 messages and the compaction's", dec.Requests())
+	if dec.Requests() != 2 {
+		t.Errorf("read whole: steps %d, want the 2 messages", dec.Requests())
 	}
 	long := executor.ClaudeCode{}.Events()
 	for _, l := range stream[:3] {
@@ -511,7 +513,7 @@ func TestAClaudeCodeMessageOfItsOwnIsNoRequest(t *testing.T) {
 	}
 	long.Skipped(executor.LongLine{Size: 1 << 30, Bound: 1 << 20, Head: []byte(synthetic[:200]),
 		Tail: []byte(synthetic[len(synthetic)-40:])})
-	if long.Requests() != 3 || long.Undecided() != 0 {
-		t.Errorf("read past the bound: requests %d, undecided %d; want 3 and none", long.Requests(), long.Undecided())
+	if long.Requests() != 2 || long.Undecided() != 0 {
+		t.Errorf("read past the bound: steps %d, undecided %d; want 2 and none", long.Requests(), long.Undecided())
 	}
 }

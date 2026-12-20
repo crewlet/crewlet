@@ -13,6 +13,7 @@ import { playwright } from "@vitest/browser-playwright";
 import app from "./vite.config.ts";
 import { CASE_BOUND_MS, HOOK_BOUND_MS } from "./src/test/bounds.ts";
 import { dictationCommands, dictationSocket } from "./src/test/dictationSocket.ts";
+import { realInputCommands } from "./src/test/realInput.ts";
 
 /** Two seconds of a voiced tone, the fake microphone's sound for the dictation suite. */
 function microphoneFixture(): string {
@@ -58,7 +59,8 @@ const config = mergeConfig(
       browser: {
         enabled: true,
         headless: true,
-        // A fake microphone playing the fixture, allowed without a prompt.
+        // A fake microphone playing the fixture, and the clipboard a held
+        // browser's copy writes, both allowed without a prompt.
         provider: playwright({
           launchOptions: {
             args: [
@@ -67,10 +69,10 @@ const config = mergeConfig(
               `--use-file-for-fake-audio-capture=${microphoneFixture()}%noloop`,
             ],
           },
-          contextOptions: { permissions: ["microphone"] },
+          contextOptions: { permissions: ["microphone", "clipboard-read", "clipboard-write"] },
         }),
         instances: [{ browser: "chromium" }],
-        commands: dictationCommands,
+        commands: { ...dictationCommands, ...realInputCommands },
       },
     },
   }),

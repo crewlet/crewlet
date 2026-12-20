@@ -75,7 +75,7 @@ func postHold(t *testing.T, endpoint, method, body string) (*http.Response, stri
 }
 
 // A BOX'S REPORT REACHES THE SESSION WHOLE and its answer the box: a run with
-// no cap has no requests left to count, which is not none left.
+// no cap has no steps left to count, which is not none left.
 func TestABoxAsksWhatToDoWithWorkStillRunning(t *testing.T) {
 	t.Parallel()
 	var got []sandbox.HoldReport
@@ -86,7 +86,7 @@ func TestABoxAsksWhatToDoWithWorkStillRunning(t *testing.T) {
 		}
 	})
 	resp, body := postHold(t, endpoint, http.MethodPost,
-		`{"work":[{"id":"a1","kind":"subagent","name":"survey"}],"said":2,"tells":true,"requests_left":0,"later":1}`)
+		`{"work":[{"id":"a1","kind":"subagent","name":"survey"}],"said":2,"tells":true,"steps_left":0,"later":1}`)
 	var word mcpbridge.HoldWord
 	if err := json.Unmarshal([]byte(body), &word); err != nil || resp.StatusCode != http.StatusOK ||
 		word != (mcpbridge.HoldWord{Do: sandbox.HoldSay, Say: "choose", Said: 3}) {
@@ -96,7 +96,7 @@ func TestABoxAsksWhatToDoWithWorkStillRunning(t *testing.T) {
 		t.Errorf("a report of nothing running answered %d %s", resp.StatusCode, body)
 	}
 	want := []sandbox.HoldReport{{Work: []sandbox.HeldWork{{ID: "a1", Kind: sandbox.WorkSubagent, Name: "survey"}},
-		Said: 2, Tells: true}, {Work: []sandbox.HeldWork{}, RequestsLeft: -1}}
+		Said: 2, Tells: true}, {Work: []sandbox.HeldWork{}, StepsLeft: -1}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("the session was told %+v, want %+v", got, want)
 	}

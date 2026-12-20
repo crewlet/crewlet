@@ -5958,9 +5958,10 @@ export interface BrowserInputBody {
 /**
  * How fast an earlier batch of the hold showed on this screen
  * (`browser.LatencySample`): whole milliseconds from the first thing the person
- * did of it, or their word where it waited on one, to the first paint showing
- * it, of the frame whose tag lists it or, where this screen never painted that
- * one, of the next it painted. Numbers alone, never a word of what it carried.
+ * did of it but move the pointer, or their word where it waited on one, to the
+ * first paint showing it, of the frame whose tag lists it or, where this screen
+ * never painted that one, of the next it painted. Numbers alone, never a word
+ * of what it carried.
  */
 export interface BrowserLatencySample {
   seq: number;

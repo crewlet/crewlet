@@ -1211,7 +1211,7 @@ func TestTheLargestReportFitsTheHold(t *testing.T) {
 			work[i] = HeldWork{ID: fmt.Sprintf("%0*d", MaxWorkIDBytes, from+i), Kind: WorkUnknown,
 				Name: strings.Repeat("<\x01", 2<<10)}
 		}
-		return HoldReport{Work: work, Said: said, RequestsLeft: -1}
+		return HoldReport{Work: work, Said: said, StepsLeft: -1}
 	}
 	named := make([]string, MaxHeldWork)
 	for i := range named {
