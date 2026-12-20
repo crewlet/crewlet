@@ -44,10 +44,10 @@
 //
 // # Bounds
 //
-// [MaxFiles] holds the manifest a seat's model copies into its tool call to a
-// cost worth paying, and [MaxBytes] the hashing every start pays before its
-// harness runs; a config past either is refused whole, never cut, since a
-// digest over part of it would trust the rest unread.
+// [MaxFiles] and [MaxBytes] hold what every start pays to walk and digest a
+// config before its harness runs under a second, as measured at each; a
+// config past either is refused whole, never cut, since a digest over part of
+// it would trust the rest unread.
 //
 // # Remotes
 //

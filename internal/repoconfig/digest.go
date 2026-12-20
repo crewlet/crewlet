@@ -12,17 +12,18 @@ import (
 	"unicode/utf8"
 )
 
-// MaxFiles is the most files a trusted config may hold. A seat's model copies
-// the manifest into its tool call at some 45 tokens an entry, so 256 keeps a
-// call near 12k tokens, while an Antigravity config of hooks, servers, agents,
-// rules and skills runs to tens of files. A judgment call: no measurement of
-// real repositories' configs backs it.
-const MaxFiles = 256
+// MaxFiles is the most files a trusted config may hold, set by what checking
+// one costs: every start walks and digests the config before its harness
+// runs. BenchmarkWalkAndDigest on two cores of an AMD EPYC-Rome VM (with
+// SHA-NI), four runs at 1 KiB a file and at MaxBytes in all: 1,024 files
+// 18-114 ms, 4,096 files 72-301 ms, 16,384 files 304-386 ms. 16,384 is the
+// largest count measured under a second, with room for a slower box.
+const MaxFiles = 16 << 10
 
-// MaxBytes is the most bytes a trusted config's files may hold together. The
-// box hashes all of them at every start before its harness runs, and SHA-256
-// without CPU extensions runs near 400 MB/s, so 64 MiB costs a start under a
-// fifth of a second; config past it is assets, not config.
+// MaxBytes is the most bytes a trusted config's files may hold together:
+// config past it is assets, not config. One file of MaxBytes hashes in
+// 53-63 ms on MaxFiles' VM; SHA-256 without CPU extensions runs near
+// 400 MB/s, some 170 ms, so a walk at both bounds still costs under a second.
 const MaxBytes = 64 << 20
 
 // digestVersion opens every digest, so a change to the encoding is a new

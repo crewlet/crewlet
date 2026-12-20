@@ -66,7 +66,8 @@ func TestACheckoutWithNoRootHasAnEmptyConfig(t *testing.T) {
 // WHAT NO DIGEST CAN STAND FOR MAKES THE CHECKOUT UNTRUSTABLE, refused
 // whole: a link whose target leaves the roots (its content could change what
 // loads with no change to the digest), a pipe, an unknown harness, and a
-// config past the bounds, refused rather than cut.
+// config past the bounds, refused rather than cut; one at them is walked.
+// Mutation, red: refuse at MaxFiles-1 files.
 func TestWalkRefusesWhatNoDigestCanStandFor(t *testing.T) {
 	t.Parallel()
 	link := func(target string) fstest.MapFS {
@@ -74,7 +75,7 @@ func TestWalkRefusesWhatNoDigestCanStandFor(t *testing.T) {
 	}
 	many := fstest.MapFS{}
 	for i := range repoconfig.MaxFiles + 1 {
-		many[".agents/skills/"+strings.Repeat("s", i+1)] = &fstest.MapFile{Data: []byte("x")}
+		many[fmt.Sprintf(".agents/skills/s%05d", i)] = &fstest.MapFile{Data: []byte("x")}
 	}
 	for name, tc := range map[string]struct {
 		fsys    fstest.MapFS
@@ -93,6 +94,11 @@ func TestWalkRefusesWhatNoDigestCanStandFor(t *testing.T) {
 		if !errors.Is(err, tc.want) {
 			t.Errorf("%s: Walk = %d files, %v; want %v", name, len(files), err, tc.want)
 		}
+	}
+	// A config at the bound is walked whole.
+	delete(many, fmt.Sprintf(".agents/skills/s%05d", repoconfig.MaxFiles))
+	if files, err := repoconfig.Walk(many, repoconfig.AntigravityCLI); err != nil || len(files) != repoconfig.MaxFiles {
+		t.Errorf("a config of MaxFiles files: Walk = %d files, %v; want %d", len(files), err, repoconfig.MaxFiles)
 	}
 	// A link to another root's spelling stays inside the roots.
 	if _, err := repoconfig.Walk(link("../.agent/hooks.json"), repoconfig.AntigravityCLI); err != nil {
