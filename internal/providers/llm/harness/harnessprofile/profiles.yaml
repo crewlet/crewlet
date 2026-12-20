@@ -2082,11 +2082,11 @@ copilot:
   # so a value standing alone after one would be read into it.
   #
   # The `.git` file the engine writes into the call's directory ends the
-  # walk for instruction files, hooks and repository settings there. The
-  # harness's custom-agent discovery walks past it to the enclosing repository's
-  # root and opens every .github/agents and .claude/agents file on the way;
-  # none reaches a request, because the task tool that lists them is not
-  # among the available tools.
+  # walk for instruction files, hooks and repository settings there
+  # (measured on 1.0.129). The harness's custom-agent discovery walks past
+  # it to the enclosing repository's root and opens every .github/agents and
+  # .claude/agents file on the way; none reaches a request, because the task
+  # tool that lists them is not among the available tools.
   #
   # NOT --no-custom-instructions: it switches off the AGENTS.md this
   # profile's append channel writes. Memory is off in prompt mode unless
