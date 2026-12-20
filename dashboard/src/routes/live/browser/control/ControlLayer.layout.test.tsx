@@ -792,6 +792,46 @@ test("a press the picture's move kept from the page is said, and takes the keybo
   }
 });
 
+// A LET GO THE PICTURE'S MOVE KEPT FROM WHERE IT WAS AIMED IS SAID until an
+// act done after it is applied: the let go is what the words are of, so the
+// box applying it, where the page last had the pointer, leaves them standing.
+// Mutation: say it before the let go is queued.
+test("a let go the picture's move kept from its aim is said until a later act is applied", async () => {
+  const { at, above, picture, done } = await heldAmid({ above: 200 });
+  try {
+    const said = () =>
+      host.querySelector(".browser-control-page")?.textContent?.includes(INPUT_WORDS.moved);
+    /** Each batch's pointer events, by what they did. */
+    const sent = () =>
+      engine.batches().map((batch) => batch.map((e) => (e.kind === "mouse" ? e.action : e.kind)));
+    const { left, top, width, height } = picture.getBoundingClientRect();
+    const aim = { clientX: left + width / 2, clientY: top + height / 2, bubbles: true };
+    const aside = { ...aim, clientX: aim.clientX + 40 };
+    engine.forget();
+    picture.dispatchEvent(
+      new MouseEvent("mousedown", { ...aim, button: 0, buttons: 1, detail: 1 }),
+    );
+    await at.pass();
+    above.style.height = "180px";
+    await painted();
+    picture.dispatchEvent(new MouseEvent("mousemove", { ...aside, buttons: 1 }));
+    picture.dispatchEvent(new MouseEvent("mouseup", { ...aside, button: 0, detail: 1 }));
+    await eventually(() => expect(sent()).toEqual([["down"], ["up"]]));
+    // The pointer moving on is no act of the person's, and goes in a batch of
+    // its own once the let go's is answered: the sign the box applied it.
+    picture.dispatchEvent(new MouseEvent("mousemove", { ...aim, buttons: 0 }));
+    await eventually(() => expect(sent()).toEqual([["down"], ["up"], ["move"]]));
+    expect(said()).toBe(true);
+    await painted();
+    await at.pass(SEEN_MS);
+    pressNow(picture);
+    await eventually(() => expect(said()).toBe(false));
+    expect(sent().flat()[3]).toBe("down");
+  } finally {
+    done();
+  }
+});
+
 /** Presses the middle of el in the task this runs in, as a press the page reads at once. */
 function pressNow(el: HTMLElement) {
   const { left, top, width, height } = el.getBoundingClientRect();

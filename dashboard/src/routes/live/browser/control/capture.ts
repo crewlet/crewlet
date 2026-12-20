@@ -211,7 +211,10 @@ export interface CaptureOutbox {
    * page at at.
    */
   release(at?: number): void;
-  /** A press or a drag's let go missed where it was aimed, the picture having moved: said. */
+  /**
+   * A press or a drag's let go missed where it was aimed, the picture having
+   * moved: said, until an act queued after it is applied (`outbox.ts`).
+   */
   moved(): void;
 }
 
@@ -816,13 +819,15 @@ class Capturer {
       // LET GO AS THE PICTURE MOVED, where the page last had the pointer: a
       // drag ends where it went while the person saw the picture stand.
       const stood = this.options.stood(e.timeStamp);
-      if (!stood && drag?.held) this.options.outbox.moved();
       const at = stood || !drag ? this.point(e.currentTarget, e.clientX, e.clientY) : drag.at;
       const up: BrowserInputEvent | null = at && { kind: "mouse", action: "up", ...at, button };
       // Let go off the page, or not taken, the press still ends.
       if (!up || !this.options.outbox.push([{ ...up, ...holding(modifiersOf(e)) }], e.timeStamp)) {
         this.options.outbox.release(e.timeStamp);
       }
+      // SAID ONCE THE LET GO IS QUEUED, the act the words are of: said before
+      // it, the box applying it would clear them at once.
+      if (!stood && drag?.held) this.options.outbox.moved();
     },
     onAuxClick: (e: MouseEvent<HTMLElement>): void => {
       if (e.button === 1) e.preventDefault();
