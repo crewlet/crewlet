@@ -124,7 +124,9 @@ func childRebuilt(t *testing.T, name string, l storeRebuildLimits) (largest int6
 // passes the child's data ([holdData]), the store refused by its name and
 // size, and is kept where that data holds it; a CHECK taking CPU time row by
 // row is refused at the child's CPU time, and at its life where its CPU time
-// is longer; a copy past its room is refused, no file of it written past it.
+// is longer; a copy past its room is refused, no file of it written past it,
+// by the copy's count between rows, and by the child's file-size limit within
+// a row whose one statement passes the room before the count.
 //
 // Mutations, each red: set no data limit; set no CPU limit; give the child no
 // life; set no file-size limit.
@@ -148,6 +150,8 @@ func TestABombInAStoresSchemaEndsTheChildNotTheEngine(t *testing.T) {
 			"ran past the 2s"},
 		{"a copy past its room", "agy-1.5.30.store", limits(16<<10, 1<<30, time.Minute, time.Minute),
 			"its rebuild holds for them"},
+		{"a row past its room", "big-row.store", limits(16<<10, 1<<30, time.Minute, time.Minute),
+			"its copy or the copy's log would pass the 16384 bytes its rebuild holds for them"},
 	} {
 		largest, err := childRebuilt(t, c.fixture, c.l)
 		if err == nil || !errors.Is(err, errRedaction) || !strings.Contains(err.Error(), c.says) {

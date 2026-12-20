@@ -205,3 +205,11 @@ forged("table-as-select", "CREATE TABLE t AS SELECT '%s' AS a" % PATH)
 forged("check-extension", "CREATE TABLE t(a CHECK (load_extension('%s') IS NULL))" % PATH)
 forged("check-memory", "CREATE TABLE t(a CHECK (length(zeroblob(536870912)) > 0))")
 forged("check-cpu", "CREATE TABLE t(a CHECK (length(randomblob(50000000)) > 0))", rows=400)
+
+# One row of 64 KiB, whose single statement takes a rebuild in a 16 KiB room
+# past it before the rebuild counts its copy: the child's file-size limit
+# alone refuses it.
+p, c = fresh("big-row.db")
+c.execute("CREATE TABLE t(a)")
+c.execute("INSERT INTO t VALUES (zeroblob(65536))")
+done(p, c, "big-row")
