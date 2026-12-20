@@ -775,3 +775,23 @@ func TestAKimiInboxIDIsTheJobsAndTheNotesWithinTheBound(t *testing.T) {
 		t.Fatalf("ceiling %d, want the engine's item bound", k.pollCeiling())
 	}
 }
+
+// A TURN A HOOK KEPT IS NO TURN OF THE RUN'S WORK: KAP's events for a person's
+// note a hook blocked (2.7.2's own, recorded) are a turn ended `failed`,
+// `blocked`, with the hook's word as its message. The run's outcome and answer
+// stay its brief's, and the note is named kept, not delivered.
+//
+// Mutation: read the kept turn as the last, or its word as the answer: red.
+func TestAKimiTurnAHookKeptIsNoTurnOfTheRuns(t *testing.T) {
+	t.Parallel()
+	stream := string(kimiFixture(t, "2.7.2", "hook-blocked-person-note.events.jsonl")) +
+		`{"type":"crewlet.note_kept","by":"config.toml: its [[hooks]] entry (probe hook home blocked STEERBLOCK)"}` + "\n" +
+		`{"type":"crewlet.end","asked":false,"code":0}` + "\n"
+	res := Kimi{}.Parse([]byte(stream))
+	if !res.Success || res.Text != "MAIN-DONE" {
+		t.Errorf("success %v (%s), answer %q; want the brief's turn's", res.Success, res.Error, res.Text)
+	}
+	if want := []string{"config.toml: its [[hooks]] entry (probe hook home blocked STEERBLOCK)"}; !slices.Equal(res.NotesKept, want) {
+		t.Errorf("the run names %q kept, want %q", res.NotesKept, want)
+	}
+}

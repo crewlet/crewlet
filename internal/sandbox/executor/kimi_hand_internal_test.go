@@ -118,8 +118,8 @@ func TestAKimiRunHandsACheckoutAtTheMainLoopsToolCalls(t *testing.T) {
 // A HAND A HOOK KEEPS FROM THE MODEL NEVER ENDS A KIMI RUN: the hand
 // carries no note, brief or tool of the run's, so the run goes on and ends 0,
 // its outcome its last turn's before the kept hand's, the skip log saying
-// once which hook kept it; a note the same hook keeps still ends the run,
-// naming the note.
+// once which hook kept it; a person's note the same hook keeps is still named
+// on the stream as not delivered.
 //
 // Mutation: refuse a kept hand, take its turn for the run's outcome, write
 // nothing or a line per hand, or let a kept hand hide a kept note: red.
@@ -143,8 +143,8 @@ func TestAHandAHookKeepsNeverEndsAKimiRun(t *testing.T) {
 			probe.mu.Lock()
 			defer probe.mu.Unlock()
 			if note {
-				if code != 1 || !strings.Contains(probe.stderr.String(), "Kimi kept the note a from the model") {
-					t.Errorf("the driver exited %d saying %q, want the note's refusal", code, &probe.stderr)
+				if res := (Kimi{}).Parse(stdout.Bytes()); code != 0 || len(res.NotesKept) != 1 {
+					t.Errorf("the driver exited %d naming %q kept, want 0 and the note named", code, res.NotesKept)
 				}
 				return
 			}

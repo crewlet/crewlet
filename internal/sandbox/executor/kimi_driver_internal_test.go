@@ -1170,17 +1170,17 @@ func TestAKimiRunEndsWhereKimiDeniesItsOwnTool(t *testing.T) {
 	}
 }
 
-// A NOTE A HOOK KEEPS FROM THE MODEL ENDS THE RUN as the session goes idle:
+// A PERSON'S NOTE A HOOK KEEPS FROM THE MODEL IS NAMED, AND THE RUN GOES ON:
 // Kimi's record of the main agent's turns holds the note's turn ended
 // `blocked` before any step, as a UserPromptSubmit hook ends it (measured on
-// 2.7.2), and the run fails naming the note and each such hook config.toml
-// lists whose matcher matches its text; a blocked turn of a prompt this run
-// did not post is not the run's.
+// 2.7.2); the hook is the person's own, so the run ends well, the stream
+// naming the note not delivered with each hook config.toml lists whose matcher
+// matches its text. A blocked turn of a prompt this run did not post is not
+// the run's.
 //
 // Mutation: skip the turns check, take any prompt as the run's, name a hook
-// whose matcher does not match, or drop the stream's refusal line: a case
-// fails.
-func TestAKimiRunEndsWhereAHookKeepsANoteFromTheModel(t *testing.T) {
+// whose matcher does not match, or end the run on the note: a case fails.
+func TestAKimiRunGoesOnWhereAHookKeepsAPersonsNoteFromTheModel(t *testing.T) {
 	blocked := func(prompt string) []map[string]any {
 		return []map[string]any{{"turn_id": "t_2", "end_reason": "blocked", "steps": []any{}, "items": []map[string]any{
 			{"type": "user_message", "item_id": prompt, "text": "ship it"},
@@ -1192,32 +1192,29 @@ func TestAKimiRunEndsWhereAHookKeepsANoteFromTheModel(t *testing.T) {
 	for _, c := range []struct {
 		name  string
 		turns []map[string]any
-		code  int
+		kept  bool
 	}{
-		{"the run's own note", blocked(KimiNoteID("a")), 1},
-		{"a prompt the run did not post", blocked(KimiNoteID("other")), 0},
+		{"the run's own note", blocked(KimiNoteID("a")), true},
+		{"a prompt the run did not post", blocked(KimiNoteID("other")), false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			probe := &kimiProbe{t: t, idle: make(chan struct{}, 1), early: []map[string]any{kimiNote(1, "a", "ship it")},
 				turns: c.turns, config: hooks}
 			cmd, stdout := kimiDriverRun(t, probe, "")
-			if code := kimiDriverEnds(t, cmd); code != c.code {
-				t.Fatalf("the driver exited %d, want %d:\n%s%s", code, c.code, stdout, &probe.stderr)
+			if code := kimiDriverEnds(t, cmd); code != 0 {
+				t.Fatalf("the driver exited %d, want 0:\n%s%s", code, stdout, &probe.stderr)
 			}
-			if c.code == 0 {
+			res := Kimi{}.Parse(stdout.Bytes())
+			if !c.kept {
+				if len(res.NotesKept) != 0 {
+					t.Errorf("the run names %q kept, want none", res.NotesKept)
+				}
 				return
 			}
-			probe.mu.Lock()
-			defer probe.mu.Unlock()
-			want := []string{"Kimi kept the note a from the model: a UserPromptSubmit hook blocked it (no notes)",
-				filepath.Join(probe.home, "config.toml") + `: its [[hooks]] entry event UserPromptSubmit, matcher "^ship"`}
-			for _, w := range want {
-				if !strings.Contains(probe.stderr.String(), w) {
-					t.Errorf("the driver said %q, want %q", probe.stderr.String(), w)
-				}
-			}
-			if strings.Contains(probe.stderr.String(), "^never") || !strings.Contains(stdout.String(), `"type":"crewlet.refused"`) {
-				t.Errorf("the driver named a hook that does not match, or put no refusal on the stream:\n%s%s", stdout, &probe.stderr)
+			want := filepath.Join(probe.home, "config.toml") + `: its [[hooks]] entry event UserPromptSubmit, matcher "^ship", ` +
+				`command "exit 2" (no notes)`
+			if !slices.Equal(res.NotesKept, []string{want}) || strings.Contains(stdout.String(), `"type":"crewlet.refused"`) {
+				t.Errorf("the run names %q kept, want %q and no refusal:\n%s", res.NotesKept, want, stdout)
 			}
 		})
 	}

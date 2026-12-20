@@ -31,9 +31,10 @@
 // The home's config.toml and plugins hold the rest, which no layer the run
 // writes undoes: a `[tools]` list leaving the run's tools inactive refuses the
 // run before the brief (tools); a hook that keeps one of them from running
-// (PreToolUse), or keeps the brief or a note from the model
+// (PreToolUse), or keeps the brief or the engine's note from the model
 // (UserPromptSubmit), ends it as Kimi reports that (denial, blocked), each
-// naming the file and entry Kimi itself lists (hooksFor).
+// naming the file and entry Kimi itself lists (hooksFor); one that keeps a
+// person's note is named the same way and the run goes on.
 //
 // HOW A NOTE ARRIVES. While the session works, the notes route is polled and
 // each note posted to `/steer` under a prompt_id made of its inbox id
@@ -314,6 +315,9 @@ let refused = ""
 // allows). ours is every prompt this run posted, brief and notes.
 const ran = new Set()
 const ours = new Set()
+// notesKept is every person's note a hook kept from the model, said once
+// (blocked).
+const notesKept = new Set()
 // hands is every checkout's hand handed over; handing settles once no firing
 // runs, and again is a firing asked for while one ran.
 const hands = new Set()
@@ -564,18 +568,25 @@ function denial(event) {
 // Kimi's record of the main agent's turns holds a turn of one of the run's
 // prompts that ended `blocked` before any step, as a UserPromptSubmit hook
 // blocking it ends one (measured on 2.7.2, the brief's and a note's alike).
-// turns is that record's newest page, oldest first.
+// turns is that record's newest page, oldest first. A PERSON'S NOTE KEPT is no
+// reason: the hook is theirs, so the note is said on the stream as not
+// delivered, naming each hook that matches it, and the run goes on.
 async function blocked(turns) {
   for (const turn of turns) {
     const prompt = keptBy(turn, ours)
     if (prompt === undefined) continue
-    const said = (turn.items ?? []).find((i) => i?.type === "assistant_message")?.text ?? ""
-    const what = prompt.item_id.startsWith(briefPrefix)
-      ? "the run's brief"
-      : prompt.item_id.startsWith(holdPrefix)
-        ? "the engine's note on the work the run left running"
-        : `the note ${prompt.item_id.slice(notePrefix.length)}`
-    return hookBlock({ event: "UserPromptSubmit", value: prompt.text ?? "", what: `Kimi kept ${what} from the model`, says: said.replace(/<\/?hook_result[^>]*>/g, "").trim() })
+    const said = ((turn.items ?? []).find((i) => i?.type === "assistant_message")?.text ?? "").replace(/<\/?hook_result[^>]*>/g, "").trim()
+    if (prompt.item_id.startsWith(notePrefix)) {
+      if (notesKept.has(prompt.item_id)) continue
+      notesKept.add(prompt.item_id)
+      const sources = await hooksFor("UserPromptSubmit", prompt.text ?? "")
+      const by = `${sources.length > 0 ? sources.join("; ") : "no UserPromptSubmit hook Kimi lists matches it"} (${said})`
+      say({ type: "crewlet.note_kept", by })
+      process.stderr.write(`crewlet: a UserPromptSubmit hook kept a person's note from the model, so it was not delivered: ${by}\n`)
+      continue
+    }
+    const what = prompt.item_id.startsWith(briefPrefix) ? "the run's brief" : "the engine's note on the work the run left running"
+    return hookBlock({ event: "UserPromptSubmit", value: prompt.text ?? "", what: `Kimi kept ${what} from the model`, says: said })
   }
   return ""
 }
@@ -603,11 +614,14 @@ async function handsKept(turns) {
 }
 
 // outcome is the run's outcome: the session's, unless its last turns are
-// checkout hands a hook kept from the model, then that of the last turn
-// before them, since a kept hand fails a turn the run's work never was.
+// prompts a hook kept from the model, a checkout's hand or a person's note
+// (blocked refuses the rest), then that of the last turn before them, since a
+// kept prompt fails a turn the run's work never was.
 function outcome(turns, last) {
   for (let i = turns.length - 1; i >= 0; i--) {
-    if (keptBy(turns[i], hands) === undefined) return i === turns.length - 1 ? last : turns[i].outcome
+    if (keptBy(turns[i], hands) === undefined && keptBy(turns[i], ours) === undefined) {
+      return i === turns.length - 1 ? last : turns[i].outcome
+    }
   }
   return last
 }
@@ -1152,7 +1166,7 @@ function holdTurned() {
 }
 
 // holdBlocked ends the run where a hook kept a prompt of its own, the engine's
-// note included, from the model (blocked).
+// note included, from the model, and names a person's note one kept (blocked).
 async function holdBlocked() {
   const page = await call("GET", `/api/v1/sessions/${sid}/agents/main/turns?page_size=200`)
   const why = await blocked(page.ok ? (page.data?.turns ?? []) : [])

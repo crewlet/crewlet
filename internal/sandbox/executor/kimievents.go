@@ -29,6 +29,9 @@ type kimiFrame struct {
 	Code   json.RawMessage `json:"code"`
 	// Why is a `crewlet.refused` line's: why the driver's guard ended the run.
 	Why string `json:"why"`
+	// By is a `crewlet.note_kept` line's: the hook that kept a person's note
+	// from the model, and what it said.
+	By string `json:"by"`
 
 	// A wire line's, after the script's mark: whose it is, a usage record's
 	// figures and scope, and how a turn ended, with its error.
@@ -184,6 +187,11 @@ type kimiEvents struct {
 	// which fails it whatever its turns answered: a guard ending a run mid-turn
 	// leaves the turn's earlier text as its answer.
 	refused string
+	// notesKept names each person's note a hook kept from the model
+	// ([kimiNoteKept]), and keptTurn is the newest turn such a block opened
+	// ([kimiHookKept]), whose hook's word is no answer.
+	notesKept []string
+	keptTurn  string
 
 	// steps is the most steps each turn was seen to make, a model request
 	// each, by turn.
@@ -292,7 +300,15 @@ func (d *kimiEvents) Line(line []byte) {
 	switch f.Type {
 	case "turn.updated":
 		d.stepped(f.TurnID, f.Step)
+	case "turn.started":
+		if kimiHookKept(f.Turn) {
+			d.keptTurn = f.Turn.TurnID
+		}
 	case "turn.ended":
+		if !d.marked && kimiHookKept(f.Turn) {
+			d.keptTurn = f.Turn.TurnID
+			return
+		}
 		if d.marked {
 			if f.Reason == "completed" {
 				d.replied(f.AgentID)
@@ -321,6 +337,8 @@ func (d *kimiEvents) Line(line []byte) {
 		d.ended, d.asked, d.code = true, f.Asked, int(looseInt(f.Code))
 	case "crewlet.refused":
 		d.refused = firstNonBlank(d.refused, f.Why)
+	case kimiNoteKept:
+		d.notesKept = append(d.notesKept, f.By)
 	case kimiShellStopped:
 		d.shellStopped(f.Task, f.Command)
 	case kimiTurnCapEvent:
@@ -400,6 +418,17 @@ func (d *kimiEvents) replied(agent string) {
 // kimiShellStopped is the type of the driver's line for a shell it ended, which
 // alone kept a sub-agent's answer back (kimi_driver.js, releaseAnswers).
 const kimiShellStopped = "crewlet.shell_stopped"
+
+// kimiNoteKept is the driver's line for a person's note a hook kept from the
+// model: the note was not delivered, and the run went on (kimi_driver.js,
+// blocked).
+const kimiNoteKept = "crewlet.note_kept"
+
+// kimiHookKept reports whether t is a turn a hook's block opened and ended:
+// `blocked` before any step, its items the prompt and the hook's word (KAP's
+// events on 2.7.2, testdata kimi/2.7.2/hook-blocked-note.json). No turn of the
+// run's work, so neither its outcome nor its word is the run's.
+func kimiHookKept(t kimiTurn) bool { return t.EndReason == "blocked" && len(t.Steps) == 0 }
 
 // kimiReaders are the tools whose result can hold a task's output: one that only
 // waits for a task says it ended, and one that stops it says so.
@@ -597,7 +626,7 @@ func (d *kimiEvents) item(turn string, it kimiItem) {
 		if text == "" {
 			return
 		}
-		if !d.following {
+		if !d.following && turn != d.keptTurn {
 			step := fmt.Sprintf("%s:%d", turn, it.StepIndex)
 			if step != d.step || d.answer == "" {
 				d.answer, d.step = it.Text, step
@@ -790,5 +819,6 @@ func (d *kimiEvents) Result() sandbox.Result {
 	res.ScheduledMore += d.scheduledMore
 	res.TimedOut, res.TimedOutMore = sandbox.BoundShells(d.timedOut)
 	res.TimedOutMore += d.timedOutMore
+	res.NotesKept, res.NotesKeptMore = sandbox.BoundShells(d.notesKept)
 	return res
 }
