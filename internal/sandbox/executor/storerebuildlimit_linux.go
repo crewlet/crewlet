@@ -106,24 +106,22 @@ func dataLimit(limit uint64) (uint64, error) {
 	if err != nil {
 		return 0, err
 	}
-	var stack syscall.Rlimit
-	if err := syscall.Getrlimit(syscall.RLIMIT_STACK, &stack); err != nil {
-		return 0, fmt.Errorf("reading the rebuild's stack limit (RLIMIT_STACK): %w", err)
-	}
-	return dataLimitOf(limit, held, stack.Cur, raceBuild)
+	return dataLimitOf(limit, held, raceBuild)
 }
 
-// dataLimitOf is [dataLimit] for a process holding held bytes of data, its
-// threads' stacks sized by a stack limit of stack bytes, built with the race
-// detector or not.
-func dataLimitOf(limit, held, stack uint64, race bool) (uint64, error) {
+// dataLimitOf is [dataLimit] for a process holding held bytes of data, built
+// with the race detector or not. A child past its base says so as the bug it
+// is: its stack limit is always [executorkeep.StoreRebuildStackBytes] here
+// ([holdStack]), so nothing an operator sets moves what it starts with.
+func dataLimitOf(limit, held uint64, race bool) (uint64, error) {
 	base := uint64(executorkeep.StoreRebuildBaseBytes)
 	if race {
 		return held + storeRebuildRaceFactor*(max(limit, base)-base), nil
 	}
 	if held > base {
-		return 0, fmt.Errorf("it holds %d bytes of data before its limit, past the %d a rebuild's base allows, "+
-			"its threads' stacks sized by a stack limit (RLIMIT_STACK) of %d bytes", held, base, stack)
+		return 0, fmt.Errorf("it holds %d bytes of data before its limit, past the %d a rebuild's base allows "+
+			"(executorkeep.StoreRebuildBaseBytes): this build starts a rebuild heavier than its base was "+
+			"measured at, a bug to report", held, base)
 	}
 	return limit, nil
 }

@@ -140,9 +140,9 @@ func TestARebuildUnheldByItsDataLimitRebuildsNothing(t *testing.T) {
 
 // A REBUILD IS HELD TO ITS DATA, ABSOLUTE: a release build sets the limit it
 // was asked, and holding more than its base before it sets it rebuilds
-// nothing, naming both and the stack limit its threads' stacks were sized by;
-// a race build, whose detector's shadow is data, is
-// held to what it holds and twice the rest.
+// nothing, naming both and the constant the base is, as a bug to report; a
+// race build, whose detector's shadow is data, is held to what it holds and
+// twice the rest.
 //
 // Mutations, each red: drop the base's check; take the race build's form
 // for a release's.
@@ -150,17 +150,16 @@ func TestARebuildIsHeldToItsDataFromItsBase(t *testing.T) {
 	t.Parallel()
 	base := uint64(executorkeep.StoreRebuildBaseBytes)
 	limit := uint64(executorkeep.StoreRebuildDataBytes(1 << 20))
-	stack := uint64(executorkeep.StoreRebuildStackBytes)
-	if got, err := dataLimitOf(limit, base, stack, false); err != nil || got != limit {
+	if got, err := dataLimitOf(limit, base, false); err != nil || got != limit {
 		t.Errorf("a release build holding its base is held to %d (%v), want %d", got, err, limit)
 	}
-	_, err := dataLimitOf(limit, base+1, 2*stack, false)
-	if want := fmt.Sprintf("holds %d bytes of data before its limit, past the %d a rebuild's base allows, its "+
-		"threads' stacks sized by a stack limit (RLIMIT_STACK) of %d bytes", base+1, base, 2*stack); err == nil ||
-		!strings.Contains(err.Error(), want) {
+	_, err := dataLimitOf(limit, base+1, false)
+	if want := fmt.Sprintf("holds %d bytes of data before its limit, past the %d a rebuild's base allows "+
+		"(executorkeep.StoreRebuildBaseBytes): this build starts a rebuild heavier than its base was measured "+
+		"at, a bug to report", base+1, base); err == nil || !strings.Contains(err.Error(), want) {
 		t.Errorf("a release build past its base came to %v, want refused saying %q", err, want)
 	}
-	if got, err := dataLimitOf(limit, 3*base, stack, true); err != nil || got != 3*base+2*(limit-base) {
+	if got, err := dataLimitOf(limit, 3*base, true); err != nil || got != 3*base+2*(limit-base) {
 		t.Errorf("a race build holding %d is held to %d (%v), want %d", 3*base, got, err, 3*base+2*(limit-base))
 	}
 }
