@@ -97,6 +97,12 @@ func TestARunParkedInAMeetIsCarriedOnDurablyByItsMeetsMessage(t *testing.T) {
 	if !ok || opened.Text != "the API is ready" {
 		t.Fatalf("the row's message opens as %q, %v for its job", opened.Text, ok)
 	}
+	w.e.runWaits.mu.Lock()
+	_, watching := w.e.runWaits.running["swe"]
+	w.e.runWaits.mu.Unlock()
+	if !watching {
+		t.Fatal("the message is written and the seat's watch is asleep: nothing delivers the carrying on")
+	}
 	select {
 	case got := <-delivered:
 		if got.TurnID != "run-m" || got.LaunchID != job {
