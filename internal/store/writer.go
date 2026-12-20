@@ -41,6 +41,9 @@ var tagKeys = map[string]string{
 	"task_id":    "task_id",
 	"channel_id": "channel_id",
 	"sender":     "sender",
+	// WHICH MEET between agent seats the row records (internal/meet): every
+	// row of one meet carries it, and node/0088 makes it a column.
+	"meet_id": "meet_id",
 	// The identity of one unit of agent work. Almost every event a turn
 	// publishes carries it — each phase record, the turn's own completion,
 	// a provider fallback, a guard breach, a sandbox suspend and its
