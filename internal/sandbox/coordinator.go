@@ -6528,6 +6528,10 @@ type AskedRun struct {
 	Called        []types.CallReturned
 	CallsReturned bool
 
+	// Meet is what carried a run parked on a meet on ([PendingRun.MeetWait]):
+	// the message heard there, still sealed, or other mail; nil otherwise.
+	Meet *MeetHeard
+
 	// Refused is set where the question's outcome is no answer but the REFUSAL of a
 	// reply too large to be one ([PendingRun.AnswerRefusal]): what the run is told
 	// (how many messages, the figures) in place of an answer, Answer and By empty.

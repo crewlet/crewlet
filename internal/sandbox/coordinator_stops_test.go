@@ -1502,6 +1502,13 @@ func (s *refusingStore) ClaimWaitOver(ctx context.Context, turnID, launch string
 	return s.inner.ClaimWaitOver(ctx, turnID, launch, fence)
 }
 
+func (s *refusingStore) HearInMeet(ctx context.Context, turnID string, h Hearing) (HeardOutcome, error) {
+	if s.called("HearInMeet") {
+		return "", errRefusedCall
+	}
+	return s.inner.HearInMeet(ctx, turnID, h)
+}
+
 func (s *refusingStore) TakeWaitOver(ctx context.Context, turnID, launch string, fence Fence) (bool, error) {
 	if s.called("TakeWaitOver") {
 		return false, errRefusedCall
