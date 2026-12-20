@@ -250,14 +250,15 @@ func TestACallSomeNeededSeatCannotJoinStartsNothingAndNamesEverySeat(t *testing.
 }
 
 // THE MEET TOOLS ACT ONLY FOR A SEAT'S EXECUTOR RUN AND HOLD THEIR ARGUMENTS.
-// A call naming no job is refused as unavailable before the engine is asked;
+// A call naming no job, or made for no seat, is refused as unavailable before
+// the engine is asked;
 // a message past its bound is refused, never cut; a summary is one line; a
 // call names at most meet.MaxColleagues colleagues, each an agent other than
 // the caller, once; an objection carries its reason; and the engine's refusal
 // is said as it words it, under its class.
 //
-// Mutation: cut a long message to fit (cut-message), or let a person be
-// called, and this goes red.
+// Mutation: cut a long message to fit (cut-message), let a person be called,
+// or act for a run of no seat, and this goes red.
 func TestTheMeetToolsActOnlyForASeatsRunAndHoldTheirArguments(t *testing.T) {
 	t.Parallel()
 	turn, _ := readerTurn(t)
@@ -314,9 +315,18 @@ func TestTheMeetToolsActOnlyForASeatsRunAndHoldTheirArguments(t *testing.T) {
 			}
 		})
 	}
-	desk := &meetDesk{refuse: &builtin.MeetRefused{Reason: builtin.MeetRefusedEveryoneWaits,
+	seatless, _ := readerTurn(t)
+	seatless.RunID, seatless.Seat = turn.RunID, nil
+	desk := &meetDesk{}
+	got, _ := meetTool(t, desk, builtin.SpeakInMeetTool).CallForTurn(ctx, seatless, map[string]any{
+		"meet_id": sweepMeet, "text": "hi"})
+	if tools.RefusalOf(got) != tools.RefusalUnavailable || desk.said != nil {
+		t.Errorf("a run of no seat's executor answered %v %q, reaching the engine: %v", tools.RefusalOf(got),
+			got.Output, desk.said != nil)
+	}
+	desk = &meetDesk{refuse: &builtin.MeetRefused{Reason: builtin.MeetRefusedEveryoneWaits,
 		Said: "everyone else in the meet waits"}}
-	got, _ := meetTool(t, desk, builtin.WaitInMeetTool).CallForTurn(ctx, turn, map[string]any{"meet_id": sweepMeet})
+	got, _ = meetTool(t, desk, builtin.WaitInMeetTool).CallForTurn(ctx, turn, map[string]any{"meet_id": sweepMeet})
 	if tools.RefusalOf(got) != tools.RefusalConflict || got.Output != "everyone else in the meet waits" {
 		t.Errorf("the engine's refusal is said as %+v", got)
 	}
@@ -424,10 +434,13 @@ func TestThePromptsMeetToolsAreTheOnesARunUsesInAMeet(t *testing.T) {
 // left, is named with why in the model's own words, never Crewlet's fallback
 // for a reason it does not know.
 //
-// Mutation: drop a reason's sentence, and this goes red.
+// Mutation: drop a reason's sentence, or key it to the empty reason, and this
+// goes red.
 func TestEveryReasonASeatIsOutOfAMeetIsSaid(t *testing.T) {
 	t.Parallel()
-	unknown := builtin.ReasonSaid("")
+	// A reason no build has, never "": a sentence keyed to the empty reason
+	// would then be the fallback every reason is held apart from.
+	unknown := builtin.ReasonSaid("not_a_reason")
 	for _, r := range meet.Reasons {
 		if said := builtin.ReasonSaid(r); said == unknown || said == "" {
 			t.Errorf("%s is said as %q", r, said)
