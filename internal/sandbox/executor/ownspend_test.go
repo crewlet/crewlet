@@ -304,11 +304,11 @@ func TestALaunchAfterAStoppedRelaunchIsChargedOnlyItsOwnDelta(t *testing.T) {
 	p := paths(b)
 	// THE CLEAR REMOVES THE KEPT BASE, as a real box's does: what the next
 	// launch is charged from is only what its Start kept again.
-	b.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
+	b.ExecFunc = func(ctx context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
 		if cmd != ". "+shellword.Quote(p.ClearScript()) {
 			return sandbox.ExecResult{}, nil
 		}
-		clear, _ := b.ReadFile(t.Context(), p.ClearScript())
+		clear, _ := b.ReadFile(ctx, p.ClearScript())
 		if removed, ok := executor.ClearedPaths(string(clear)); ok && slices.Contains(removed, shellword.Quote(p.BaseResult())) {
 			b.Put(p.BaseResult(), "")
 		}

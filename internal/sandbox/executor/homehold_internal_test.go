@@ -13,9 +13,8 @@ import (
 
 // shellRun runs cmd under the shell argv names, from dir, answering what it
 // printed.
-func shellRun(t *testing.T, argv []string, dir, cmd string) (string, error) {
-	t.Helper()
-	c := exec.CommandContext(t.Context(), argv[0], append(argv[1:], "-c", cmd)...) //nolint:gosec // the case's own shell
+func shellRun(ctx context.Context, argv []string, dir, cmd string) (string, error) {
+	c := exec.CommandContext(ctx, argv[0], append(argv[1:], "-c", cmd)...) //nolint:gosec // the case's own shell
 	c.Dir = dir
 	out, err := c.Output()
 	return string(out), err
@@ -90,11 +89,11 @@ func TestWriteHomeJudgesALinkAsTheHomeKeepsIt(t *testing.T) {
 					live := tc.plant(t, root, home)
 					box := sandbox.NewFakeSandbox("box-1")
 					var verdict string
-					box.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
+					box.ExecFunc = func(ctx context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
 						if !strings.HasPrefix(cmd, "if [ -L ") {
 							return sandbox.ExecResult{}, nil
 						}
-						out, err := shellRun(t, sh.argv, root, cmd)
+						out, err := shellRun(ctx, sh.argv, root, cmd)
 						verdict = strings.TrimSpace(out)
 						return sandbox.ExecResult{Stdout: out}, err
 					}
@@ -137,7 +136,7 @@ func TestAPutBackWritesThroughAHomeFileKeptAsALink(t *testing.T) {
 					putAt(t, dots, tc.owned)
 					linkTo(t, dots, tc.live(p))
 					putAt(t, tc.held(p), tc.home)
-					if out, err := shellRun(t, sh.argv, root, tc.restore(p)); err != nil {
+					if out, err := shellRun(t.Context(), sh.argv, root, tc.restore(p)); err != nil {
 						t.Fatalf("the put-back failed: %v (%s)", err, out)
 					}
 					if fi, err := os.Lstat(tc.live(p)); err != nil || fi.Mode()&os.ModeSymlink == 0 {
@@ -165,8 +164,8 @@ func TestAHeldCopySetAsideNeverReplacesAnEarlierOne(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
 			box := sandbox.NewFakeSandbox("box-1")
-			box.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
-				out, err := shellRun(t, sh.argv, root, cmd)
+			box.ExecFunc = func(ctx context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
+				out, err := shellRun(ctx, sh.argv, root, cmd)
 				return sandbox.ExecResult{Stdout: out}, err
 			}
 			live, held := root+"/home/settings.json", root+"/work/held.json"

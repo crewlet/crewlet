@@ -464,7 +464,7 @@ func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	if f := req.FreshWiring; f != nil {
 		ours = append(ours, slices.Collect(maps.Keys(f.MCPServers))...)
 	}
-	if err := writeJSON(ctx, box, paths.KimiMCPOurs(), slices.Compact(slices.Sorted(slices.Values(ours)))); err != nil {
+	if err = writeJSON(ctx, box, paths.KimiMCPOurs(), slices.Compact(slices.Sorted(slices.Values(ours)))); err != nil {
 		return "", fmt.Errorf("executor: recording the Kimi run's own MCP servers: %w", err)
 	}
 	system := req.System
@@ -472,7 +472,7 @@ func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 		system = withNoteInstruction(system, k.NoteInstruction())
 	}
 	profile := paths.KimiAgents() + "/" + kimiProfileDir + "/" + name + ".md"
-	if err := box.WriteFile(ctx, profile, []byte(kimiProfile(name, system, req.WebDenied,
+	if err = box.WriteFile(ctx, profile, []byte(kimiProfile(name, system, req.WebDenied,
 		req.Limits.MaxTurns <= 0))); err != nil {
 		return "", fmt.Errorf("executor: writing the Kimi run's agent profile: %w", err)
 	}
