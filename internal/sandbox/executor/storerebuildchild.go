@@ -27,12 +27,12 @@ import (
 // code, where a bomb or a crash would end the engine. So the rebuild is this
 // very binary run again ([sandbox.SelfExe], `crewlet store-rebuild`,
 // [StoreRebuildCommand]) with no environment but the driver's library cache,
-// in the store's own directory, its address space, CPU time and file size held
-// to limits it sets itself before it opens anything ([limitStoreRebuild]), and
-// the take's time and [storeRebuildTimeout] to live. Its request and answer
-// are JSON; a child that ends without an answer refuses the store. The engine
-// checks the copy itself ([checkRebuilt]); docs/concepts/code-sandbox.md has
-// the whole account.
+// in the store's own directory, its OOM priority a box's and its address
+// space, CPU time and file size held to limits it sets itself before it opens
+// anything ([limitStoreRebuild]), and the take's time and
+// [storeRebuildTimeout] to live. Its request and answer are JSON; a child that
+// ends without an answer refuses the store. The engine checks the copy itself
+// ([checkRebuilt]); docs/concepts/code-sandbox.md has the whole account.
 
 // StoreRebuildCommand is the subcommand a store is rebuilt under: `crewlet
 // store-rebuild`, the binary's own dispatch [RunStoreRebuild].
@@ -214,13 +214,21 @@ func RunStoreRebuild(args []string, stdin io.Reader, stdout io.Writer) error {
 	return json.NewEncoder(stdout).Encode(answer)
 }
 
-// limitStoreRebuild holds this process to the child's limits: no file it
+// raiseOOMScore is [sandbox.RaiseOOMScoreAsBox], which a test's child fails.
+var raiseOOMScore = sandbox.RaiseOOMScoreAsBox
+
+// limitStoreRebuild holds this process to the child's limits: first a box's
+// OOM priority ([sandbox.RaiseOOMScoreAsBox]), since the memory it takes is
+// the box's file's doing and the engine's cgroup holds it; then no file it
 // writes past room, which its copy and the copy's log share; its CPU time, at
 // whose end the kernel kills it; and, where the kernel enforces one, its
-// address space ([addressSpaceLimit]). The driver's library is loaded first:
-// it is the engine's own, read from the engine's cache, and a cache to heal
-// is written past any store's room.
+// address space ([addressSpaceLimit]). The driver's library is loaded before
+// the limits: it is the engine's own, read from the engine's cache, and a
+// cache to heal is written past any store's room.
 func limitStoreRebuild(req storeRebuildRequest) error {
+	if _, err := raiseOOMScore(); err != nil {
+		return fmt.Errorf("going before the engine when memory runs out: %w", err)
+	}
 	if err := store.PrepareForeign(); err != nil {
 		return err
 	}
