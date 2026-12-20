@@ -128,8 +128,10 @@ func TestEachHarnessReportsWhatItsRunHasLeftUnderItsCap(t *testing.T) {
 		{name: "muse, an event past the bound showing no trace", fire: func(t *testing.T, ask stopAsk) {
 			f := museStopBox(t)
 			main := filepath.Join(t.TempDir(), "session.jsonl")
+			// Past the bound, its kind in the middle: neither end the hook keeps shows it.
 			write(t, main, trace+`{"payload_type":"runtime.session","payload":{"event":{"input":"`+
-				strings.Repeat("x", engineLineBytes)+`","kind":"model_input_trace_recorded"}}}`+"\n")
+				strings.Repeat("x", engineLineBytes)+`","kind":"model_input_trace_recorded","z":"`+
+				strings.Repeat("x", 32<<10)+`"}}}`+"\n")
 			write(t, f.pointer, main+"\n0\n")
 			f.limit = 10
 			fireOn(t.Context(), museHook, f, ask, museStop, museHoldEnv)
