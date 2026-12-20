@@ -870,17 +870,19 @@ func TestARunContinuingASessionCarriesEveryBriefItsBoxMayHand(t *testing.T) {
 }
 
 // A RUNNER REFUSES A SESSION AT ITS SCRIPT WHERE IT DECLARES THE MOST ITS
-// HARNESS RESUMES, and the box's word on it is its session record's `refused`
-// line: yes where the line says so, no where it says nothing, as on a record
-// not yet written.
+// HARNESS RESUMES, OR GATES WHAT A RESUME LOADS, and the box's word on it is
+// its session record's `refused` line: yes where the line says so, no where it
+// says nothing, as on a record not yet written.
 //
-// Mutation: declare every runner refusing, read the word off another line, or
-// answer yes on a blank one, and a case goes red.
+// Mutation: declare every runner refusing, or Antigravity CLI's not, read the
+// word off another line, or answer yes on a blank one, and a case goes red.
 func TestARunnersRefusalIsItsRecordsWord(t *testing.T) {
 	t.Parallel()
-	if !executor.NewHermes().RefusesResume() || executor.NewClaudeCode().RefusesResume() {
-		t.Errorf("Hermes refuses %v and Claude Code %v, want only Hermes, which declares a bound",
-			executor.NewHermes().RefusesResume(), executor.NewClaudeCode().RefusesResume())
+	if !executor.NewHermes().RefusesResume() || !executor.NewAntigravityCLI().RefusesResume() ||
+		executor.NewClaudeCode().RefusesResume() {
+		t.Errorf("Hermes refuses %v, Antigravity CLI %v and Claude Code %v, want Hermes, which declares a "+
+			"bound, and Antigravity CLI, which gates the roots a resume loads", executor.NewHermes().RefusesResume(),
+			executor.NewAntigravityCLI().RefusesResume(), executor.NewClaudeCode().RefusesResume())
 	}
 	for name, tc := range map[string]struct {
 		record string

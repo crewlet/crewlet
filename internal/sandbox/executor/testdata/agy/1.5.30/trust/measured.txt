@@ -85,8 +85,8 @@
 #                                installation id, migrations, no trusted
 #                                workspace; jetbox_summaries_proto.pb: each
 #                                conversation's workspace URIs (rd and every
-#                                --add-dir), a record (I: nothing reads it to
-#                                decide loading)
+#                                --add-dir), which with the conversation's
+#                                store decides what a resume loads (M6)
 #   no file under ~/.gemini names trust after headless starts, but the
 #   conversation stores (content not read) and a plugin marketplace cache
 #
@@ -143,3 +143,50 @@
 # resumed start that adds the root, SessionStart hooks aside (M3); agy's own
 # trust question and record cover the start directory in its TUI only and
 # gate no headless start (M4); nothing but --add-dir adds a root (M5).
+#
+# M6, a resumed conversation keeps every root it was ever given (M): home H
+# a root; A a git checkout in H; X a git checkout outside H; each with the
+# full set above. Every start as the runner starts it: rd at the same path, a
+# fresh agent name, H the first --add-dir.
+#   start 1   --add-dir H, H/A, X (new conversation): A and X load in full
+#             (rules, AGENTS.md, GEMINI.md, skills, plugin rule and skill,
+#             servers in the system instruction; every hook fired,
+#             SessionStart included; both servers per root started).
+#   start 2   --resume <id> with --add-dir H only (same conversation_id;
+#             request 0 carries 6 contents): A and X STILL load in full.
+#             Request 0's system instruction holds
+#             <RULE[<H>/A/.agents/rules/r-a.md]>, <RULE[<H>/A/AGENTS.md]>,
+#             "sk-a (<H>/A/.agents/skills/sk-a/SKILL.md)", servers srv_a,
+#             pl-a_srvp_a and X's alike; A's and X's hooks and plugin hooks
+#             fired (PreInvocation, PreToolUse, PostToolUse, Stop); A's and
+#             X's servers started (initialize, tools/list). No A or X marker
+#             in the contents: they come from the roots, not the history.
+#   start 3   A's hooks.json, plugin hooks.json and rule edited to new
+#             markers; --resume <id> with --add-dir H, H/A (X not given):
+#             only the NEW hooks fired (ANEW-HOOK, ANEW-PLUGHOOK:
+#             PreInvocation, PreToolUse, PostToolUse, Stop), the old markers
+#             none; the rule inlined is the new text (MARK-ANEW-RULE; the old
+#             MARK-A-RULE absent). X, not given, still loaded in full, hooks
+#             fired and servers started. So each start re-reads every root's
+#             files as they stand now, and the root SET is the union of every
+#             --add-dir the conversation was ever given.
+#   control   a new conversation (no --resume), --add-dir H only: nothing
+#             of A or X in any request, none of their hooks fired, none of
+#             their servers started (as M1).
+#   where     the roots are kept with the conversation:
+#             conversations/<id>.db names A's and X's paths (41 times after
+#             start 1, 55 after 2, 71 after 3), as do
+#             jetbox_summaries_proto.pb and conversation_summaries.db. With
+#             both summary files removed before start 2 (a second run), start 2
+#             still loaded A and X in full, hooks and servers included, and
+#             agy wrote both files back naming A and X: a conversation's
+#             record of its roots decides what a resume loads, and removing
+#             the summaries does not drop a root (the conversation's own .db
+#             not tried).
+#
+# So: a root once given is loaded on every resume of that conversation,
+# given or not; a revoked or changed trust does not fall back to untrusted
+# on a resume, so the runner starts a new conversation where a root it was
+# given is no longer added. Only a new conversation loads exactly the --add-dir roots it
+# is given. A changed digest on a root still given loads the new bytes (the
+# changed hooks fire), never the old.

@@ -31,6 +31,13 @@ func (p Paths) AgyConversations() string { return p.AgyHome() + "/conversations"
 // subagents' conversations.
 func (p Paths) AgyBrain() string { return p.AgyHome() + "/brain" }
 
+// AgyGiven is where a run records, a file per conversation named for its id,
+// the checkouts that conversation was ever given as roots, an absolute path a
+// line ([agyGiven]): beside its store, so it is packed with it, since a
+// resume loads every root its conversation was ever given (measured on
+// 1.5.30). Crewlet's own: agy names no such directory.
+func (p Paths) AgyGiven() string { return p.AgyHome() + "/" + agyGivenDir }
+
 // AgyLogs is where each Antigravity CLI process writes a log of its own, named
 // for the second it started (measured on 1.5.30).
 func (p Paths) AgyLogs() string { return p.AgyHome() + "/log" }
@@ -53,6 +60,11 @@ func (p Paths) AgyBrief() string { return p.WorkDir() + "/agy-brief.jsonl" }
 // AgyFreshBrief is [Paths.AgyBrief] for a session a continuing run's script
 // starts of its own.
 func (p Paths) AgyFreshBrief() string { return p.WorkDir() + "/agy-brief-fresh.jsonl" }
+
+// AgyRefusedBrief is [Paths.AgyFreshBrief] told under resume_refused
+// ([sandbox.RunRequest.RefusedBrief]), handed where the script refuses the
+// conversation for a root its start no longer adds ([agyGiven]).
+func (p Paths) AgyRefusedBrief() string { return p.WorkDir() + "/agy-brief-refused.jsonl" }
 
 // AgyTakeConfig is the note helper's take config ([takeConfig]), which every
 // hook of the run reads; AgyTakeConfigFresh a fresh session's.

@@ -595,8 +595,18 @@ func (r *Runner) ResumesOnLaunchRoute() bool { return ResumesOnLaunchRoute(r.har
 // RefusesResume reports whether this runner's script starts a session of its
 // own where its harness would not load the one continued: it declares the
 // most history its harness resumes ([ResidentPeak.ResumesUpTo]), which the
-// script checks the session against (Hermes Agent's session gate).
-func (r *Runner) RefusesResume() bool { return r.harness.ResidentPeak().ResumesUpTo > 0 }
+// script checks the session against (Hermes Agent's session gate), or its
+// script refuses a session for what its resume would load ([resumeGated]).
+func (r *Runner) RefusesResume() bool {
+	gated, ok := r.harness.(resumeGated)
+	return r.harness.ResidentPeak().ResumesUpTo > 0 || ok && gated.gatesResume()
+}
+
+// resumeGated is a harness whose script refuses to resume a session whose
+// resume would load what this start may not, writing `refused yes`
+// ([sessionRecord].refused): Antigravity CLI's, for a root its start no
+// longer adds ([agyGiven]).
+type resumeGated interface{ gatesResume() bool }
 
 // FellBackRefused is the box's word that its script refused the session the
 // run continued: the record's `refused` line ([parseSessionRecord]), which the

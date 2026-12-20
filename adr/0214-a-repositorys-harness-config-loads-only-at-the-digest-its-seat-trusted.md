@@ -5,6 +5,7 @@
 - **Enforced-by:**
   - `internal/sandbox/executor.TestARunAddsOnlyCheckoutsItsSeatTrusts`
   - `internal/sandbox/executor.TestAnAgyRunAddsOnlyItsTrustedCheckoutsUnderEveryShell`
+  - `internal/sandbox/executor.TestAResumedAgyConversationNeverLoadsARootItsStartDoesNotAdd`
   - `internal/sandbox/executor.TestNoSwitchAnAntigravityRunSetsLoadsADirectorysConfig`
   - `internal/sandbox/executor.TestARunsTrustsReachTheHelperInTheShapeItReads`
   - `internal/notehelper.TestALaunchAddsOnlyTheCheckoutsItsSeatTrustsAtTheirDigest`
@@ -28,7 +29,12 @@ not among the seat's trusts for the run's harness loads none of it. For every
 runner, the checkouts a run loads config from are a subset of those trusted
 at a matching digest; for Antigravity CLI, whose gate is a root, they are the
 same set, less a checkout that names the run's own hooks, server or agent, or
-declares a server named `crewlet`, which is named and not added.
+declares a server named `crewlet`, which is named and not added. A trust
+withdrawn, or a digest that moved, falls back to untrusted at the next start,
+a resume included: agy resumes a conversation with every root it was ever
+given, so a conversation given a root its start no longer adds is not
+resumed, and the run starts a new one, saying so to the seat and in the run
+report.
 
 **A key is the one both sides compute.** A Gitlet repository is keyed
 `gitlet:<id>` by the grant the run checked it out under, so a rename moves

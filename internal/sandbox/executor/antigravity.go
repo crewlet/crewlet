@@ -48,6 +48,7 @@ var (
 	_ artifactHolder = AntigravityCLI{}
 	_ router         = AntigravityCLI{}
 	_ limitGate      = AntigravityCLI{}
+	_ resumeGated    = AntigravityCLI{}
 )
 
 // NewAntigravityCLI returns the runner.
@@ -74,6 +75,10 @@ func (AntigravityCLI) ResidentPeak() ResidentPeak {
 // an id its conversations directory holds continues it, whatever directory
 // the run starts in (measured on 1.5.30).
 func (AntigravityCLI) Resumes() bool { return true }
+
+// gatesResume says the script refuses a conversation that was given a root
+// its start no longer adds ([agyGiven]).
+func (AntigravityCLI) gatesResume() bool { return true }
 
 // mintsSession says Antigravity CLI names its own conversation: `--resume` and
 // `--conversation` on an id it does not hold fail "conversation … not found"
@@ -136,14 +141,14 @@ var agyRelease = `v=$(agy --version < /dev/null 2> /dev/null | head -n 1)
 
 // agyScript is a run's script, giving its harness the job's grace
 // ([sandbox.JobStopGrace]) to go once asked to end: the end protocol
-// (end.go); the release read and held to [agySupported]; the session
-// settled, restored where it was carried, and
-// recorded ([agySessionGate], [Paths.SessionRecord]); a fresh run directory
-// staged ([agyRunDir]); the guard ([agyGuard]); the harness run under the end
-// protocol ([launchHarness]) with each trusted checkout an `--add-dir`, its id
-// reported off its stream's `init` ([reportSession]); and, once it exits, the
-// run directory removed and the conversation packed ([agyCapture]), exiting
-// with the harness's status.
+// (end.go); the release held to [agySupported]; the session settled and
+// restored where carried ([agySessionGate]); the guard ([agyGuard]) and the
+// roots ([agyRoots]); a resume refused for a root it no longer adds
+// ([agyGiven], [agyFallBack]); the session recorded ([Paths.SessionRecord]);
+// a fresh run directory ([agyRunDir]) and the arguments ([agyArgs]); the
+// harness run under the end protocol ([launchHarness]), its id reported off
+// its `init` ([reportSession]); and, once it exits, the run directory removed
+// and the conversation packed ([agyCapture]), exiting with its status.
 //
 // THE BRIEF IS ONE `stream-json` LINE ON STDIN ([Paths.AgyBrief]).
 func agyScript(req sandbox.RunRequest, session Session, paths Paths) string {
@@ -157,17 +162,21 @@ func agyScript(req sandbox.RunRequest, session Session, paths Paths) string {
 		q(agySupported()), agySupported(), agySupported())
 	line(`p=%s`, q(paths.AgyBrief()))
 	line(`st=%s`, q(paths.AgyStage()))
-	b.WriteString(agySessionGate(session, paths, req.FreshWiring != nil))
+	b.WriteString(agySessionGate(session, paths))
+	b.WriteString(agyGuard(paths))
+	line(`agyguard || exit 1`)
+	b.WriteString(agyRoots(paths))
+	b.WriteString(agyGiven(session, paths))
+	b.WriteString(agyFallBack(session, paths, req.FreshWiring != nil))
 	b.WriteString(hookHoldGate(req, session, paths))
 	if req.Hold != "" {
 		b.WriteString(agyTranscriptStart(paths))
 	}
-	line(`printf 'id %%s\ncontinued %%s\nwhy %%s\nrelease %%s\n' "$s" "$k" "$w" "$rv" > %s`, q(paths.SessionRecord()))
+	line(`printf 'id %%s\ncontinued %%s\nwhy %%s\nrefused %%s\nrelease %%s\n' "$s" "$k" "$w" "$refused" "$rv" > %s`,
+		q(paths.SessionRecord()))
 	line(`exec < "$p" || { echo 'crewlet: the brief could not be read' >&2; exit 1; }`)
 	b.WriteString(agyRunDir())
-	b.WriteString(agyGuard(paths))
-	line(`agyguard || exit 1`)
-	b.WriteString(agyRoots(paths))
+	b.WriteString(agyArgs(paths))
 	line(`cd "$rd" || { echo 'crewlet: the run directory could not be entered' >&2; exit 1; }`)
 	b.WriteString(agyThread(paths))
 	line(`( while kill -0 $$ 2> /dev/null; do agythread && exit 0; sleep 0.1; done ) &`)
@@ -277,29 +286,49 @@ func agyRunDir() string {
 	return b.String()
 }
 
-// agyRoots is the part of a run's script that sets its arguments: an
-// `--add-dir` for the home first, where run_command runs (measured), then
-// one for each checkout in it whose config its seat trusts at the digest it
-// holds now (ADR-0214), then `--resume` where the gate continues a session.
-// A root loads all of a checkout's config and a directory that is no root
-// none of it (measured on 1.5.30). After the guard names the checkouts that
-// take the run's names ([agyGuard]), checkout-launch digests each, writes the
-// trusted rest as the roots, push targets first, and hands every other its
-// instructions and skills, placed here in the run directory beside a rule
-// listing what did not load ([agyCheckouts], [agyRepoConfig]). With no note
-// helper nothing is digested, so no checkout is added.
+// agyRoots is the part of a run's script that decides its roots, "$ch/roots":
+// each checkout in the home whose config its seat trusts at the digest it
+// holds now (ADR-0214). A root loads all of a checkout's config and a
+// directory that is no root none of it (measured on 1.5.30). After the guard
+// names the checkouts that take the run's names ([agyGuard]), checkout-launch
+// digests each, writes the trusted rest as the roots, push targets first, and
+// lays out for every other its instructions and skills beside a rule listing
+// what did not load ([agyCheckouts], [agyRepoConfig]), which [agyArgs]
+// places. With no note helper nothing is digested, so no checkout is a root.
 func agyRoots(paths Paths) string {
 	q := shellword.Quote
 	return fmt.Sprintf(`ch=%[1]s; { rm -rf "$ch" && mkdir -p "$ch"; } || { echo 'crewlet: the run could not keep the state of its repositories' >&2; exit 1; }
 agyguardrepos || { echo 'crewlet: the run could not check its repositories'"'"' config' >&2; exit 1; }
-set -- --add-dir %[3]s
 if [ -f %[2]s ]; then chmod 700 %[2]s && ( cd %[3]s && %[2]s -adapter checkout-launch -config %[4]s < /dev/null ) && [ -f "$ch/roots" ] || { echo 'crewlet: the run could not keep the state of its repositories' >&2; exit 1; }
-while IFS= read -r c; do [ -z "$c" ] || set -- "$@" --add-dir "$c"; done < "$ch/roots"
-for d in rules skills; do [ ! -d "$ch/$d" ] || { mkdir -p "$rd/.agents/$d" && cp -R "$ch/$d"/. "$rd/.agents/$d"/; } || { echo 'crewlet: the run could not hand its repositories their instructions and skills' >&2; exit 1; }; done
-else echo 'crewlet: this box has no note helper for its machine, so no repository'"'"'s own config loads and none is handed its instructions or skills' >&2; fi
-[ "$k" != yes ] || set -- "$@" --resume "$s"
+else echo 'crewlet: this box has no note helper for its machine, so no repository'"'"'s own config loads and none is handed its instructions or skills' >&2; : > "$ch/roots" || exit 1; fi
 `, q(paths.AgyCheckouts()), q(paths.AgyNoteHelper()), q(paths.Home), q(paths.AgyCheckoutLaunch()))
 }
+
+// agyArgs is the part of a run's script that sets its arguments: an
+// `--add-dir` for the home first, where run_command runs (measured), then one
+// for each root ([agyRoots]), then `--resume` where the gate continues a
+// session, its roots recorded first ([agyGiven]). It places what the launch
+// laid out in the run directory, and where the script refused the
+// conversation asked, a rule telling the new one why ([agyRestartRule]), which
+// 1.5.30 inlines in its first request (measured, M2).
+func agyArgs(paths Paths) string {
+	q := shellword.Quote
+	rules := `"$rd/.agents/rules"`
+	return fmt.Sprintf(`set -- --add-dir %[1]s
+while IFS= read -r c; do [ -z "$c" ] || set -- "$@" --add-dir "$c"; done < "$ch/roots"
+for d in rules skills; do [ ! -d "$ch/$d" ] || { mkdir -p "$rd/.agents/$d" && cp -R "$ch/$d"/. "$rd/.agents/$d"/; } || { echo 'crewlet: the run could not hand its repositories their instructions and skills' >&2; exit 1; }; done
+[ -z "$refused" ] || { mkdir -p %[2]s && printf '%%s\n' --- 'trigger: always_on' --- > %[2]s/%[4]s && printf %[3]s "$ws" "$w" >> %[2]s/%[4]s; } || { echo 'crewlet: the run could not tell its new conversation why it began' >&2; exit 1; }
+if [ "$k" = yes ]; then set -- "$@" --resume "$s"; agygiven || { echo 'crewlet: the run could not record which repositories its conversation was given' >&2; exit 1; }; fi
+`, q(paths.Home), rules, q(agyRestartText), agyRestartRule)
+}
+
+// agyRestartText is the body of the rule [agyArgs] writes under its
+// always-on frontmatter, a printf format of the id of the conversation
+// refused and why.
+const agyRestartText = "This conversation is new. This run was asked to continue " +
+	"the Antigravity CLI conversation %s, and started this one in its place because %s. The brief says what " +
+	"that conversation did; a checkout whose config did not load at this start is named, with why, in " +
+	"`" + agyRepoConfigList + "` where it is still here.\n"
 
 // agyWatch is the part of a run's script that defines agywatch, the fail-closed
 // stop behind the hook that refuses the run's tools ([agyDenied]): while the
@@ -330,7 +359,7 @@ func agyWatch(paths Paths) string {
 // reported for collection ([reportSession]). Whole lines only: the pattern
 // ends at the id's closing quote. False until the line is there.
 func agyThread(paths Paths) string {
-	return fmt.Sprintf(`agythread() { t=$(head -n 1 %s 2> /dev/null | sed -n 's/^{"event":"init","conversation_id":"\([0-9a-f-]*\)".*/\1/p'); [ -n "$t" ] || return 1; s=$t; %s; }
+	return fmt.Sprintf(`agythread() { t=$(head -n 1 %s 2> /dev/null | sed -n 's/^{"event":"init","conversation_id":"\([0-9a-f-]*\)".*/\1/p'); [ -n "$t" ] || return 1; s=$t; agygiven || echo 'crewlet: the run could not record which repositories its conversation was given, so a resume of it starts anew' >&2; %s; }
 `, shellword.Quote(paths.Result()), reportSession(paths, "s"))
 }
 
@@ -384,7 +413,7 @@ func (AntigravityCLI) Parse(stdout []byte) sandbox.Result { return decodeAll(&ag
 // artifactFiles is every file of the run's own the clear removes before the
 // next run ([artifactHolder]).
 func (AntigravityCLI) artifactFiles(p Paths) []string {
-	return []string{p.AgyBrief(), p.AgyFreshBrief(), p.AgyTakeConfig(), p.AgyTakeConfigFresh(), p.AgyNames(),
+	return []string{p.AgyBrief(), p.AgyFreshBrief(), p.AgyRefusedBrief(), p.AgyTakeConfig(), p.AgyTakeConfigFresh(), p.AgyNames(),
 		p.AgyNoteHelper(), p.AgyCheckoutLaunch(), p.AgyCheckoutSections(), p.AgyCheckoutCopied(), p.AgyDenied(),
 		p.AgyAtRest(), p.AgyAtRest() + ".next", p.AgyEnding(), p.AgyFired()}
 }
@@ -750,8 +779,9 @@ func (a AntigravityCLI) WriteConfig(ctx context.Context, box sandbox.Sandbox, re
 	if err = box.WriteFile(ctx, paths.AgyNames(), []byte(record.String())); err != nil {
 		return "", fmt.Errorf("executor: recording the run's own names: %w", err)
 	}
-	for file, brief := range map[string]string{paths.AgyBrief(): req.Brief, paths.AgyFreshBrief(): req.FreshBrief} {
-		if brief == "" || file == paths.AgyFreshBrief() && req.Resume == "" {
+	for file, brief := range map[string]string{paths.AgyBrief(): req.Brief, paths.AgyFreshBrief(): req.FreshBrief,
+		paths.AgyRefusedBrief(): req.RefusedBrief} {
+		if brief == "" || file != paths.AgyBrief() && req.Resume == "" {
 			continue
 		}
 		line, lerr := agyBriefLine(brief)

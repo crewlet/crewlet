@@ -616,7 +616,7 @@ func TestEveryPlanStoreDropsItsFilesOnReset(t *testing.T) {
 	gates := map[string]func(Session, Paths) string{
 		ClaudeCodeName:     func(s Session, p Paths) string { return claudeSessionGate(s, p, false) },
 		QwenCodeName:       func(s Session, p Paths) string { return chatSessionGate(s, p, qwenGate(p, nil)) },
-		AntigravityCLIName: func(s Session, p Paths) string { return agySessionGate(s, p, false) },
+		AntigravityCLIName: func(s Session, p Paths) string { return agySessionGate(s, p) },
 	}
 	for _, runner := range slices.Sorted(maps.Keys(sessionPlans)) {
 		row := sessionPlans[runner]
