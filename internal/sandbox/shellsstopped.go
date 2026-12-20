@@ -74,9 +74,15 @@ func shellsStoppedText(result Result) string {
 // none for none of them.
 func harnessLeftText(result Result) []string {
 	var lines []string
-	if len(result.NotesKept) > 0 {
+	// A LINE EACH, AS SAID: an entry names its hook as its harness quotes one,
+	// which quoting the entry again would escape.
+	for _, by := range result.NotesKept {
 		lines = append(lines, "A hook of its harness's own kept a person's note from its agent, so that note was "+
-			"not delivered: "+quotedNames(result.NotesKept, result.NotesKeptMore)+".")
+			"not delivered: "+by+".")
+	}
+	if result.NotesKeptMore > 0 {
+		lines = append(lines, fmt.Sprintf("Hooks of its harness's own kept %d more of a person's notes from its agent.",
+			result.NotesKeptMore))
 	}
 	if len(result.Folded) > 0 {
 		lines = append(lines, "A job it scheduled with its harness fired as the engine gave it a note, and its harness "+

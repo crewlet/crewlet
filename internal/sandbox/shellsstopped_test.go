@@ -199,15 +199,19 @@ func TestARunsReportNamesItsPendingJobsAndWhatItsHarnessesLimitCut(t *testing.T)
 // hook that kept it, with its word, is how its sender finds why. Nothing is
 // said of a run whose notes all went in.
 //
-// Mutation: drop the line, or say it for a run with none: red.
+// Mutation: drop the line, quote its hook again, or say it for a run with
+// none: red.
 func TestARunsReportSaysThePersonsNoteAHookKeptFromItsAgent(t *testing.T) {
 	t.Parallel()
 	text := runReport(PendingRun{}, Result{Success: true, Text: "done",
-		NotesKept: []string{`/home/agent/.qwen/settings.json: the hook "command #1" (no deploys today)`}, NotesKeptMore: 1})
-	want := `A hook of its harness's own kept a person's note from its agent, so that note was not delivered: ` +
-		`"/home/agent/.qwen/settings.json: the hook \"command #1\" (no deploys today)" (and 1 more).`
-	if !strings.Contains(text, want) {
-		t.Errorf("the report lacks %q:\n%s", want, text)
+		NotesKept:     []string{`the hook "command #1" of its user settings, /home/agent/.qwen/settings.json (no deploys today)`},
+		NotesKeptMore: 1})
+	for _, want := range []string{`A hook of its harness's own kept a person's note from its agent, so that note was not ` +
+		`delivered: the hook "command #1" of its user settings, /home/agent/.qwen/settings.json (no deploys today).`,
+		"Hooks of its harness's own kept 1 more of a person's notes from its agent."} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the report lacks %q:\n%s", want, text)
+		}
 	}
 	if text := runReport(PendingRun{}, Result{Success: true, Text: "done"}); strings.Contains(text, "not delivered") {
 		t.Errorf("a run whose notes all went in says:\n%s", text)
