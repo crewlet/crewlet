@@ -120,10 +120,15 @@ func (b *qwenBridge) read() []string {
 type qwenHelperRun struct {
 	cmd    *exec.Cmd
 	stdout io.ReadCloser
+	stderr *lockedBuffer
 	log    string
 	home   string
 	cwd    string
 }
+
+// qwenUnsettled begins what the helper says when its wait for what the
+// engine's end stopped runs out its bound: no run here ends on it.
+const qwenUnsettled = "crewlet: Qwen Code did not settle within"
 
 // startQwenHelper starts the helper as a run's script does for a new
 // session, its `qwen` the stand-in replaying turn, its configuration config
@@ -195,7 +200,13 @@ func startQwenHelperAs(t *testing.T, mode string, held []byte, notes string, tur
 		"run", configPath, qwenCapturedSession, mode)
 	run.cmd.Dir = run.cwd
 	run.cmd.Stdin = strings.NewReader("Run the probe tools.")
-	run.cmd.Stderr = os.Stderr
+	run.stderr = &lockedBuffer{}
+	run.cmd.Stderr = io.MultiWriter(os.Stderr, run.stderr)
+	t.Cleanup(func() {
+		if said := run.stderr.String(); strings.Contains(said, qwenUnsettled) {
+			t.Errorf("the run ended on the bound of its wait for what the engine's end stopped, not on Qwen Code's word:\n%s", said)
+		}
+	})
 	run.cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"QWEN_FAKE_START="+filepath.Join(captures, "acp-wsmcp.jsonl"),
 		"QWEN_FAKE_TURN="+filepath.Join(captures, turn), "QWEN_FAKE_HOME="+run.home, "QWEN_FAKE_LOG="+run.log)

@@ -106,7 +106,8 @@
 //                     (end_turn where unset; max_turn_requests, as 0.28.4
 //                     ends the turn that reaches the run's cap, qwen.go);
 //                     cancelQuiet, a task's cancel told of in no turn, the
-//                     session beaten at rest at once
+//                     session beaten at rest at once ("together", in the
+//                     answer's own write, so the helper reads both at once)
 //
 // A held run's helper asks for the active-work heartbeat at initialize: the
 // stand-in then beats each change of what holds the session (a cron turn's
@@ -396,12 +397,14 @@ const usage = () =>
   update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "" }, _meta: { usage: { inputTokens: 1, outputTokens: 1 } } })
 
 // beat sends the heartbeat, holding what holds the session now, where the
-// helper asked for it.
-function beat() {
+// helper asked for it, in one write after before, where given.
+function beat(before) {
   const holds = [...(busy ? [{ category: "session", id: "session:active-turn" }] : []),
     ...[...notices].map((id) => ({ category: "notification", id }))]
+  const lines = before === undefined ? [] : [JSON.stringify(before)]
   if (beating) log({ beat: holds, at: Date.now() })
-  if (beating) send({ jsonrpc: "2.0", method: "qwen/notify/channel/active-work", params: { v: 1, seq: ++seq, sessions: [{ sessionId: session, holds }] } })
+  if (beating) lines.push(JSON.stringify({ jsonrpc: "2.0", method: "qwen/notify/channel/active-work", params: { v: 1, seq: ++seq, sessions: [{ sessionId: session, holds }] } }))
+  if (lines.length > 0) process.stdout.write(lines.map((line) => line + "\n").join(""))
 }
 
 // notify opens a notification turn telling of about, and runs it whole once
@@ -635,7 +638,12 @@ process.stdin.on("data", (chunk) => {
         break
       case "qwen/control/session/task/cancel": {
         log({ cancel: m.params })
-        send({ jsonrpc: "2.0", id: m.id, result: { cancelled: true, status: "cancelled" } })
+        const stopped = { jsonrpc: "2.0", id: m.id, result: { cancelled: true, status: "cancelled" } }
+        if (background?.cancelQuiet === "together") {
+          beat(stopped)
+          break
+        }
+        send(stopped)
         if (background?.cancelQuiet) {
           beat()
           break

@@ -820,19 +820,29 @@ class Host {
   // stopped task's end is told in a turn of its own, which runs whole, so a
   // sub-agent stopped is heard (measured on 0.28.4). A note already written
   // runs whole too, past the bound: its prompt is the session's to answer.
+  // THE BEAT AT REST THAT ENDS THE WAIT comes after the last cancel's answer
+  // in Qwen Code's output, counted from the beat as that answer was read, not
+  // as its await resumed, by when a beat read with it has been counted, nor
+  // from before the cancels, which a periodic beat passes before a stopped
+  // task's turn opens. A wait the bound ends says so.
   async holdStop(session) {
+    let beat = this.beat.seq
     for (const t of this.listed) {
       const done = await this.call("qwen/control/session/task/cancel", { sessionId: session, taskId: String(t.id),
         taskKind: t.kind }, true, stopWaitMs)
+      beat = done?.beatSeq ?? this.beat.seq
       if (!done || done.error) {
         process.stderr.write(`crewlet: Qwen Code did not stop the ${t.kind} ${t.id} the engine ended: ` +
           `${String(done?.error?.message ?? "no answer")}\n`)
       }
     }
-    const beat = this.beat.seq
     const until = Date.now() + holdEndBoundMs
     while (!this.stopping && !this.outputClosed && this.listed.length > 0) {
-      if (this.turns.size === 0 && this.sending === null && ((this.beat.seq > beat && this.quiet()) || Date.now() >= until)) break
+      if (this.turns.size === 0 && this.sending === null && this.beat.seq > beat && this.quiet()) break
+      if (this.turns.size === 0 && this.sending === null && Date.now() >= until) {
+        process.stderr.write(`crewlet: Qwen Code did not settle within ${holdEndBoundMs / 1000}s of the engine's end; the run ends\n`)
+        break
+      }
       await this.pause(taskPollMs)
     }
   }
@@ -990,7 +1000,10 @@ class Host {
     if (m.id !== undefined && m.method === undefined) {
       const settle = this.pending.get(m.id)
       this.pending.delete(m.id)
-      settle?.(m)
+      // THE HEARTBEAT AS THE ANSWER WAS READ: the caller resumes only once
+      // the rest of its read is handled, a beat after the answer with it
+      // (holdStop).
+      settle?.({ ...m, beatSeq: this.beat.seq })
       return
     }
     if (m.method === "qwen/notify/channel/active-work") {

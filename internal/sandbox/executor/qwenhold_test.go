@@ -340,3 +340,33 @@ func TestAQwenNoteInFlightAsTheRunEndsRunsWhole(t *testing.T) {
 		t.Errorf("exit %d, stopped %v: the hold client heard %v, want the note delivered after the stop", code, cancelled, heard)
 	}
 }
+
+// A QWEN RUN THE ENGINE ENDS SETTLES ON THE BEAT AFTER ITS STOP: Qwen Code
+// answers the cancel of the task the engine's end stopped and beats the
+// session at rest, which ends the run's wait, never its bound, whether the
+// helper reads the answer and the beat apart or in one read, where the beat
+// is counted before the cancel's await resumes.
+//
+// Mutation: count from the beat as the cancel's await resumes: red (one read).
+func TestAQwenRunTheEngineEndsSettlesOnTheBeatAfterItsStop(t *testing.T) {
+	t.Parallel()
+	for name, how := range map[string]any{"one read": "together", "two writes": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			helper, _ := executor.HoldHelper(t, `{"do":"end","why":"the engine ended it"}`)
+			raw, _ := json.Marshal(map[string]any{"launched": []string{"c1"}, "cancelQuiet": how,
+				"asks": []map[string]any{{"tasks": []any{qwenTask("agent", "c1", "running")}}}})
+			hold := map[string]any{"url": "https://engine.example.com/mcp/the-token/hold", "helper": helper,
+				"tries": filepath.Join(t.TempDir(), "tries"), "unheardMs": 60_000}
+			run := startQwenHelper(t, "", "acp-note.jsonl", map[string]any{"hold": hold, "turnCap": 50},
+				"QWEN_FAKE_BACKGROUND="+string(raw))
+			_, _ = io.ReadAll(run.stdout)
+			_ = run.cmd.Wait()
+			cancelled := slices.ContainsFunc(run.standinSaw(t), func(s map[string]any) bool { return s["cancel"] != nil })
+			if said := run.stderr.String(); run.cmd.ProcessState.ExitCode() != 0 || !cancelled || strings.Contains(said, qwenUnsettled) {
+				t.Errorf("exit %d, stopped %v: the run said\n%s\nwant it stopped and settled on Qwen Code's beat",
+					run.cmd.ProcessState.ExitCode(), cancelled, said)
+			}
+		})
+	}
+}

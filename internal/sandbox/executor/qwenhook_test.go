@@ -340,7 +340,7 @@ func TestAKeptQwenNoteLeavesHowTheRunEndsToTheTurnBeforeIt(t *testing.T) {
 	const text = "## A note from eve, sent while this turn was running\nuse staging"
 	res, code, kept := qwenKeptRun(t, qwenNote{Seq: 1, ID: "n-1", Inbox: "qwen_1", Message: text, AtRest: true, Heard: 1},
 		map[string]any{"launched": []string{"c1"}, "noDrain": true, "blockPrompt": text, "heldStop": "max_turn_requests",
-			"cancelQuiet": true, "asks": []map[string]any{{"tasks": []any{qwenTask("agent", "c1", "running")}}}}, nil,
+			"cancelQuiet": "together", "asks": []map[string]any{{"tasks": []any{qwenTask("agent", "c1", "running")}}}}, nil,
 		`{"do":"say","say":"HOLD-NOTE-1","said":1}`, `@1 {"do":"hold"}`, `working {"do":"hold"}`,
 		`@1 {"do":"end","why":"the engine ended it"}`)
 	if len(res.NotesKept) != 1 || kept != "kept qwen_1\n" || res.Success || !res.StoppedAtCap {
@@ -364,7 +364,7 @@ func TestAPersonsQwenNoteWhoseTurnAKeptNoteCutEndsTheRunAsItsTurnDid(t *testing.
 		{Seq: 1, ID: "n-1", Inbox: "qwen_1", Message: text, AtRest: true, Heard: 1},
 		{Seq: 2, ID: "n-2", Inbox: "qwen_2", Message: "use prod", Mark: mark}},
 		map[string]any{"launched": []string{"c1"}, "noDrain": true, "drainPrompt": text, "heldStop": "max_turn_requests",
-			"cancelQuiet": true, "asks": []map[string]any{{"tasks": []any{qwenTask("agent", "c1", "running")}}}},
+			"cancelQuiet": "together", "asks": []map[string]any{{"tasks": []any{qwenTask("agent", "c1", "running")}}}},
 		[]string{"QWEN_FAKE_TURN_MARK=" + mark}, `{"do":"say","say":"HOLD-NOTE-1","said":1}`, `@1 {"do":"hold"}`,
 		`working {"do":"hold"}`, `@1 {"do":"end","why":"the engine ended it"}`)
 	res := executor.QwenCode{}.Parse(stream)
@@ -476,7 +476,7 @@ func TestAKeptQwenNoteInAFiresTurnCutsNoPrompts(t *testing.T) {
 			{Seq: 1, ID: "n-1", Inbox: "qwen_1", Message: "use staging", AtRest: true},
 			{Seq: 2, ID: "n-2", Inbox: "qwen_2", Message: "use prod", Mark: mark}},
 			map[string]any{"launched": []string{"c1"}, "noDrain": true, "updates": qwenNever(t, tick), "asks": agent,
-				"heldStop": "max_turn_requests", "cancelQuiet": true,
+				"heldStop": "max_turn_requests", "cancelQuiet": "together",
 				"fold": map[string]any{"prompt": tick, "atMs": 0, "after": true, "drain": true}},
 			[]string{"QWEN_FAKE_TURN_MARK=" + mark}, `{"do":"hold"}`, `working {"do":"hold"}`, end)
 		res := executor.QwenCode{}.Parse(stream)
