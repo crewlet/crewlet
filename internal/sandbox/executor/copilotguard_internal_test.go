@@ -234,16 +234,17 @@ func TestTheGuardRefusesEveryServerListShapeCopilotRejects(t *testing.T) {
 	}
 }
 
-// THE GUARD READS A POLICY'S OTHER KEYS AS 1.0.129 DOES, each of policy5's
-// cases as root: a null server list or permissions of another shape stops
-// Copilot, which the guard refuses naming the place Copilot's schema error
-// names; a strict lock of any value but false locks MCP servers and
-// extensions alike; allowManagedMcpServersOnly set to anything but false,
-// null included, admits no server the run adds; a top-level
-// disableBypassPermissionsMode and allowManagedHooksOnly are ignored.
+// THE GUARD READS A POLICY'S OTHER KEYS AS 1.0.129 DOES (each case measured
+// as root): a null server list or permissions of another shape, null in it
+// included, stops Copilot, refused naming the place Copilot's error names; a
+// strict lock or allowManagedMcpServersOnly of any value but false, null
+// included, is on, the lock locking MCP servers and extensions alike;
+// disableBypassPermissionsMode true or any string, "false" and "" included,
+// turns --yolo off; a top-level one and allowManagedHooksOnly are ignored.
 //
 // Mutations, each red: read a null list as unset, a strict lock as a boolean
-// only, a null allowManagedMcpServersOnly as off, or permissions untyped.
+// only, a null allowManagedMcpServersOnly or strict lock as off, permissions
+// untyped, a null in permissions as unset, or the string "false" as off.
 func TestTheGuardReadsAPolicysOtherKeysAsCopilotDoes(t *testing.T) {
 	const file = "/etc/github-copilot/managed-settings.json"
 	req := sandbox.RunRequest{MCPServers: map[string]sandbox.MCPServer{
@@ -261,10 +262,20 @@ func TestTheGuardReadsAPolicysOtherKeysAsCopilotDoes(t *testing.T) {
 		{policy: `{"permissions":{"deny":"x"}}`, refused: "permissions.deny"},
 		{policy: `{"permissions":{"deny":[5]}}`, refused: "permissions.deny.0"},
 		{policy: `{"permissions":{"disableBypassPermissionsMode":5}}`, refused: "permissions.disableBypassPermissionsMode"},
+		{policy: `{"permissions":null}`, refused: "permissions"},
+		{policy: `{"permissions":{"deny":null}}`, refused: "permissions.deny"},
+		{policy: `{"permissions":{"disableBypassPermissionsMode":null}}`, refused: "permissions.disableBypassPermissionsMode"},
+		{policy: `{"permissions":{}}`},
+		{policy: `{"permissions":{"disableBypassPermissionsMode":false}}`},
+		{policy: `{"permissions":{"disableBypassPermissionsMode":"false"}}`, says: []string{`disableBypassPermissionsMode to "false", which turns --yolo off`}},
+		{policy: `{"permissions":{"disableBypassPermissionsMode":""}}`, says: []string{`disableBypassPermissionsMode to "", which turns --yolo off`}},
+		{policy: `{"permissions":{"disableBypassPermissionsMode":"disabled"}}`, says: []string{`disableBypassPermissionsMode to "disabled", which turns --yolo off`}},
 		{policy: `{"disableBypassPermissionsMode":5}`},
 		{policy: `{"strictPluginOnlyCustomization":"yes"}`, says: locked},
 		{policy: `{"strictPluginOnlyCustomization":[5]}`, says: locked},
 		{policy: `{"strictPluginOnlyCustomization":["bogus"]}`, says: locked},
+		{policy: `{"strictPluginOnlyCustomization":null}`, says: locked},
+		{policy: `{"strictPluginOnlyCustomization":false}`},
 		{policy: `{"allowManagedMcpServersOnly":"true"}`, says: []string{`allowManagedMcpServersOnly to "true"`}},
 		{policy: `{"allowManagedMcpServersOnly":null}`, says: []string{"allowManagedMcpServersOnly to null"}},
 		{policy: `{"allowManagedHooksOnly":1}`},

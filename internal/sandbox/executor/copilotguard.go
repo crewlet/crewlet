@@ -341,8 +341,9 @@ type copilotManaged struct {
 // symbolic link, not a regular file, not root's, not a JSON object (comments
 // and trailing commas included), names an unknown rule family, sets a server
 // list that is no list of its matchers ([copilotMatcherKeys]), null included,
-// or permissions of another shape ([copilotPermissionsRule]); all measured on
-// 1.0.129. Asked of every run, which Copilot fails to start alike.
+// or permissions of another shape ([copilotPermissionsRule]), null for it or
+// either key of it included; all measured on 1.0.129. Asked of every run,
+// which Copilot fails to start alike.
 func copilotPolicyShape(answer string, policy copilotPolicy) (*copilotManaged, string) {
 	file := policy.path()
 	closed := "so Copilot does not start"
@@ -367,18 +368,18 @@ func copilotPolicyShape(answer string, policy copilotPolicy) (*copilotManaged, s
 			codexShown(shown), rule, closed)
 	}
 	// A TOP-LEVEL disableBypassPermissionsMode AND allowManagedHooksOnly ARE
-	// IGNORED, of any type, and so are not read (measured on 1.0.129). Null
-	// for permissions or either key of it is not measured and reads as unset.
+	// IGNORED, of any type, and so are not read; null for permissions or
+	// either key of it is no object, list or switch (all measured on 1.0.129).
 	m := copilotManaged{ManagedOnly: object["allowManagedMcpServersOnly"],
 		Strict: object["strictPluginOnlyCustomization"]}
-	if raw, ok := object["permissions"]; ok && !copilotNull(raw) {
+	if raw, ok := object["permissions"]; ok {
 		var perms map[string]json.RawMessage
-		if json.Unmarshal(raw, &perms) != nil {
+		if json.Unmarshal(raw, &perms) != nil || perms == nil {
 			return refuse("permissions", raw, copilotPermissionsRule)
 		}
-		if deny, ok := perms["deny"]; ok && !copilotNull(deny) {
+		if deny, ok := perms["deny"]; ok {
 			var rules []json.RawMessage
-			if json.Unmarshal(deny, &rules) != nil {
+			if json.Unmarshal(deny, &rules) != nil || rules == nil {
 				return refuse("permissions.deny", deny, copilotPermissionsRule)
 			}
 			for i, entry := range rules {
@@ -394,10 +395,10 @@ func copilotPolicyShape(answer string, policy copilotPolicy) (*copilotManaged, s
 				m.Deny = append(m.Deny, rule)
 			}
 		}
-		if bypass, ok := perms["disableBypassPermissionsMode"]; ok && !copilotNull(bypass) {
+		if bypass, ok := perms["disableBypassPermissionsMode"]; ok {
 			var on bool
 			var named string
-			if json.Unmarshal(bypass, &on) != nil && json.Unmarshal(bypass, &named) != nil {
+			if copilotNull(bypass) || (json.Unmarshal(bypass, &on) != nil && json.Unmarshal(bypass, &named) != nil) {
 				return refuse("permissions.disableBypassPermissionsMode", bypass, copilotPermissionsRule)
 			}
 			m.Bypass = bypass
@@ -434,11 +435,10 @@ func copilotPolicyShape(answer string, policy copilotPolicy) (*copilotManaged, s
 // entry matching a server, an allow list leaving it out,
 // `allowManagedMcpServersOnly` (any value but false, null included), any
 // `Mcp(...)` deny rule (every call is then refused for want of an approval),
-// `strictPluginOnlyCustomization` (any value but false, a string and a list
-// of any items included, locking both) and `disableBypassPermissionsMode`
-// (true or a string; no extension loads either) switch the server or the
-// extension off. All measured on 1.0.129 but a null strict lock, which is
-// read as allowManagedMcpServersOnly's null is.
+// `strictPluginOnlyCustomization` (any value but false, null, a string and a
+// list of any items included, locking both) and `disableBypassPermissionsMode`
+// (true or any string, "false" and "" included; no extension loads either)
+// switch the server or the extension off. All measured on 1.0.129.
 func copilotPolicyVerdict(file string, m copilotManaged, req sandbox.RunRequest, servers []string,
 	notes bool) []string {
 	var said []string
