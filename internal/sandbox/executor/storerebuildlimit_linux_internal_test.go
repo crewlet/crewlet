@@ -27,7 +27,11 @@ const limitedRebuildEnv = "CREWLET_TEST_REBUILD_LIMITED"
 // memory a box's store makes it take is never the engine's to die for. A child
 // that cannot raise it sets no limit and rebuilds nothing: it fails closed.
 //
-// Mutations, each red: raise no OOM score; go on past a raise that failed.
+// Its CPU time's hard limit is a grace past the soft one
+// ([storeRebuildCPUGraceSeconds]), where the kernel kills it.
+//
+// Mutations, each red: raise no OOM score; go on past a raise that failed;
+// set the CPU time's hard limit at its soft one.
 func TestARebuildGoesBeforeItsEngineWhenMemoryRunsOut(t *testing.T) {
 	if os.Getenv(limitedRebuildEnv) == "fail" {
 		raiseOOMScore = func() (int, error) { return 0, errors.New("planted refusal") }
@@ -53,7 +57,9 @@ func TestARebuildGoesBeforeItsEngineWhenMemoryRunsOut(t *testing.T) {
 			fmt.Println("LIMITS", err)
 			return
 		}
-		fmt.Printf("OOM %s\n", strings.TrimSpace(string(raw)))
+		var cpu syscall.Rlimit
+		_ = syscall.Getrlimit(syscall.RLIMIT_CPU, &cpu)
+		fmt.Printf("CPU %d %d\nOOM %s\n", cpu.Cur, cpu.Max, strings.TrimSpace(string(raw)))
 		return
 	}
 	t.Parallel()
@@ -84,6 +90,10 @@ func TestARebuildGoesBeforeItsEngineWhenMemoryRunsOut(t *testing.T) {
 	}
 	if want := min(engine+1000, 1000); got != want || (engine < 1000 && got <= engine) {
 		t.Errorf("a rebuild beside an engine at %d runs at oom_score_adj %d, want %d", engine, got, want)
+	}
+	if want := fmt.Sprintf("CPU 60 %d\n", 60+storeRebuildCPUGraceSeconds); !strings.Contains(string(out), want) {
+		t.Errorf("the child set its limits and said %q, want its CPU time held %q: killed a grace past it", out,
+			strings.TrimSpace(want))
 	}
 	failing := exec.CommandContext(t.Context(), sandbox.SelfExe(),
 		"-test.run=^TestARebuildGoesBeforeItsEngineWhenMemoryRunsOut$", "-test.timeout=2m")
