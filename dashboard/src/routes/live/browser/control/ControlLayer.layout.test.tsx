@@ -738,6 +738,67 @@ test("a move of the picture out of view holds no press once the person scrolls i
   }
 });
 
+/** Presses the middle of el in the task this runs in, as a press the page reads at once. */
+function pressNow(el: HTMLElement) {
+  const { left, top, width, height } = el.getBoundingClientRect();
+  const at = { clientX: left + width / 2, clientY: top + height / 2, bubbles: true };
+  el.dispatchEvent(new MouseEvent("mousedown", { ...at, button: 0, detail: 1, cancelable: true }));
+  el.dispatchEvent(new MouseEvent("mouseup", { ...at, button: 0, detail: 1, cancelable: true }));
+}
+
+// A PRESS STANDS FROM THE FRAME THAT SHOWS THE PICTURE WHERE IT IS: one made
+// as it moved, before any frame showed it moved, is held; so is one made after
+// the frame that saw the move, before its paint; and one SEEN_MS after that
+// frame, but less after its paint, which a busy page puts off.
+// Mutations: judge a press by when the picture last moved alone; stamp the
+// move only once painted; stamp it only as the frame sees it.
+test("a press of the picture is held from a move to SEEN_MS after the frame that shows it", async () => {
+  const { at, above, picture, pressed, done } = await heldAmid();
+  try {
+    const shrink = (px: number) => {
+      above.style.height = `${parseFloat(above.style.height) - px}px`;
+    };
+    engine.forget();
+    shrink(20);
+    pressNow(picture);
+    await at.pass();
+    expect(pressed(), "before any frame").toEqual([]);
+    await painted();
+    await at.pass(SEEN_MS);
+
+    shrink(20);
+    await new Promise<void>((seen) =>
+      requestAnimationFrame(() => {
+        pressNow(picture);
+        seen();
+      }),
+    );
+    await at.pass();
+    expect(pressed(), "the frame that saw it").toEqual([]);
+    await painted();
+    await at.pass(SEEN_MS);
+
+    shrink(20);
+    await new Promise<void>((seen) =>
+      requestAnimationFrame(() => {
+        vi.advanceTimersByTime(SEEN_MS);
+        seen();
+      }),
+    );
+    await painted();
+    pressNow(picture);
+    await at.pass();
+    expect(pressed(), "SEEN_MS after the frame, less after its paint").toEqual([]);
+    await painted();
+    await at.pass(SEEN_MS);
+    pressNow(picture);
+    await at.pass();
+    expect(pressed()).toEqual([DOWN]);
+  } finally {
+    done();
+  }
+});
+
 // Mutation: draw what the page asks over the picture, or above it.
 test.each([1100, 390])("at %ipx what the page asks moves no part of the picture", async (width) => {
   const at = await mounted(width);
