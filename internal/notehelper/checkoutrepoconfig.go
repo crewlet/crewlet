@@ -14,6 +14,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/repoconfig"
+	"github.com/crewlet/crewlet/internal/toolname"
 )
 
 // launchRepoConfig is a launch config's `repoConfig`, for a harness that loads
@@ -299,7 +300,7 @@ func (rc *launchRepoConfig) keyOf(name, root, gitlet string) (string, error) {
 	}
 	if _, under := gitletName(key, gitlet); under {
 		return "", errors.New("it is a clone of this company's Gitlet the run was not granted; check it out " +
-			"with code_checkout")
+			"with " + toolname.CodeCheckout)
 	}
 	return key, nil
 }
