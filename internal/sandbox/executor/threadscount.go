@@ -304,40 +304,26 @@ func kimiAgentPlace(_ Paths, root, p string) bool {
 }
 
 // kimiWireCount counts one agent's wire.jsonl as the collection counts the
-// lines the script appends of it ([kimiRequest], [kimiUsage]): its steps
-// ([stepTally]) and its compactions apart.
-type kimiWireCount struct{ stepped, compacted, unread int }
+// lines the script appends of it ([kimiRequest]): its steps ([stepTally]),
+// never a compaction's usage, which is spend.
+type kimiWireCount struct{ stepped int }
 
 func (k *kimiWireCount) Line(line []byte) {
-	switch {
-	case !kimiRequest(line):
-	case bytes.HasPrefix(line, []byte(kimiLoopPrefix)):
+	if bytes.HasPrefix(line, []byte(kimiLoopPrefix)) && kimiRequest(line) {
 		k.stepped++
-	default:
-		k.compacted++
 	}
 }
 
 // Skipped judges a line too long to decode by its opening, where the wire
 // names its type and an event's.
 func (k *kimiWireCount) Skipped(line LongLine) {
-	switch {
-	case bytes.HasPrefix(line.Head, []byte(kimiLoopPrefix)):
-		if bytes.Contains(line.Head, []byte(kimiStepNeedle)) {
-			k.stepped++
-		}
-	case bytes.HasPrefix(line.Head, []byte(`{"type":"usage.record"`)):
-		switch windowField(line.Head, "usageScope", false) {
-		case "session":
-			k.compacted++
-		case "":
-			k.unread++
-		}
+	if bytes.HasPrefix(line.Head, []byte(kimiLoopPrefix)) && bytes.Contains(line.Head, []byte(kimiStepNeedle)) {
+		k.stepped++
 	}
 }
 
-func (k *kimiWireCount) requests() int  { return k.stepped + k.compacted }
-func (k *kimiWireCount) undecided() int { return k.unread }
+func (k *kimiWireCount) requests() int  { return k.stepped }
+func (k *kimiWireCount) undecided() int { return 0 }
 func (k *kimiWireCount) steps() int     { return k.stepped }
 
 // kimiThreads is the part of a run's script that defines what its watcher names

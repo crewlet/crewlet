@@ -200,8 +200,8 @@ type kimiEvents struct {
 	spent  kimiRecord
 
 	// made is the steps the records after the mark show the main agent
-	// began, compacted its compactions, and spawned every request of its
-	// sub-agents' ([kimiRequest]).
+	// began, compacted its compactions, and spawned its sub-agents' steps
+	// ([kimiRequest]).
 	made, compacted, spawned int
 
 	subagentLedger
@@ -361,11 +361,14 @@ func (d *kimiEvents) stepped(turn string, s kimiStep) {
 }
 
 // recorded notes one request agent's own record shows: a step's, or a
-// compaction's, which answers no sub-agent.
+// compaction's, which answers no sub-agent and is no step; a sub-agent's
+// compaction is spend alone.
 func (d *kimiEvents) recorded(agent string, step bool) {
 	switch {
 	case agent != kimiMain:
-		d.spawned++
+		if step {
+			d.spawned++
+		}
 	case step:
 		d.made++
 		d.mainAsksHanded()
@@ -609,13 +612,13 @@ func (d *kimiEvents) Ended() bool { return d.ended && d.turns > 0 }
 
 // Requests implements [Decoder]: [kimiRequests] of its turns' steps
 // ([kimiEvents.requests]) and the records the script adds ([kimiUsage]).
-func (d *kimiEvents) Requests() int { return kimiRequests(d.requests(), d.made, d.compacted+d.spawned) }
+func (d *kimiEvents) Requests() int { return kimiRequests(d.requests(), d.made, d.spawned) }
 
 // kimiRequests is a Kimi run's count, its collection's ([kimiEvents.Requests])
 // and its live watch's ([Kimi.besideStream]) alike: the main agent's steps, the
 // larger of those its stream showed and those its record began, and beside
-// them every request no step of its holds (its compactions, and its
-// sub-agents' requests off their records). The driver mirrors it
+// them its sub-agents' steps off their records; never a compaction's request,
+// which is spend, not a step. The driver mirrors it
 // (kimi_driver.js, requests) and MAY COUNT MORE, NEVER LESS: it takes each
 // sub-agent's steps off its socket too, which the stream leaves out.
 func kimiRequests(streamed, recorded, beside int) int { return max(streamed, recorded) + beside }
@@ -637,7 +640,7 @@ func (d *kimiEvents) InFlight() int {
 
 // kimiTurnCapEvent is the line the driver adds to the stream as it ends the run
 // at its turn cap: a turn cancelled there, which earlier turns, a goal's
-// included, a sub-agent or a compaction brought on (kimi_driver.js, judged),
+// included, or a sub-agent brought on (kimi_driver.js, judged),
 // or none, where the cap-th request ended its turn with a sub-agent still at
 // work (run). Kimi sends one request more after a cancel and
 // aborts it (measured on 2.7.2), so a run past its cap by that one is stopped at
