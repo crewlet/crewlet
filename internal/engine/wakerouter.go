@@ -165,8 +165,12 @@ func (e *Engine) originOf(handle string, ev *events.Event) wakeOrigin {
 // recordActor reports, of notification ev woken for seat handle, whether its
 // actor is that seat (a first-party writer's seat, or a vendor actor the
 // registry resolves to it: [notify.SelfAction]), as its own action's outcome
-// is, and whether the engine wrote it as no actor ([iam.ActorSystem]).
+// is, and whether the engine wrote it as no actor ([iam.ActorSystem]), as it
+// writes a meet's message naming no seat.
 func recordActor(registry *notify.Registry, handle string, ev *events.Event) (self, engine bool) {
+	if msg, ok := events.DataAs[*types.MeetMessage](ev); ok && msg != nil {
+		return false, msg.From == ""
+	}
 	n, ok := events.DataAs[*types.ExternalNotification](ev)
 	if !ok || n == nil {
 		return false, false
@@ -256,8 +260,10 @@ func wroteAbout(wrote []types.WrittenRecord, o wakeOrigin) bool {
 		(conversation.Valid() && slices.Contains(wrote, conversation))
 }
 
-// ownChannel is the wake types answered on a channel of their own ([routeOf]).
-var ownChannel = []string{types.DelegatedReviewType, types.A2ARequestType, types.A2AMessageType}
+// ownChannel is the wake types answered on a channel of their own ([routeOf]):
+// a meet's message is decided before routing ([Engine.routeMeet]), never by it.
+var ownChannel = []string{types.DelegatedReviewType, types.A2ARequestType, types.A2AMessageType,
+	types.MeetMessageType}
 
 // as is whom o writes as toward seat's runs ([types.ActingAs]), by identity
 // alone, with no directory read.
