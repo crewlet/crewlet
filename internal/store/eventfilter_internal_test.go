@@ -35,6 +35,7 @@ func TestEveryPartiallyIndexedFilterSeeksItsIndex(t *testing.T) {
 		{"work_key", ListQuery{WorkKey: "wk-1"}, "crewlet_events_work_key_idx"},
 		{"work_item", ListQuery{WorkItem: "native:t-1"}, "crewlet_events_work_item_idx"},
 		{"channel_id", ListQuery{ChannelID: "ch-1"}, "crewlet_events_channel_idx"},
+		{"meet_id", ListQuery{MeetID: "m-1"}, "crewlet_events_meet_idx"},
 		{"agent_id", ListQuery{AgentID: "id-sre"}, "crewlet_events_agent_id_time_idx"},
 		{"answered_by", ListQuery{AnsweredBy: "ana"}, "crewlet_events_answered_by_idx"},
 	} {
@@ -167,6 +168,7 @@ func TestEveryGroupedReadSeeksItsFiltersIndex(t *testing.T) {
 		{"unit of work", ListQuery{WorkKey: "wk-1"}, "crewlet_events_work_key_idx"},
 		{"work item", ListQuery{WorkItem: "native:t-1"}, "crewlet_events_work_item_idx"},
 		{"channel", ListQuery{ChannelID: "ch-1"}, "crewlet_events_channel_idx"},
+		{"meet", ListQuery{MeetID: "m-1"}, "crewlet_events_meet_idx"},
 		{"failed", ListQuery{Failed: new(bool)}, ""},
 	}
 	for _, c := range filters {
