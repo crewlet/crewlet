@@ -899,6 +899,7 @@ a screen, and every workspace and section the code declares is below.
 | `#/settings/tokens` | **API tokens**, this node's Tier A token labels, each joined to the directory row its login names and the seat that row binds (`/iam/node-tokens`), and, where the company document is managed, the tokens that alone may write it *(needs Admin access)*. Never a value. A person's own tokens are on their Account | |
 | `#/settings/sign-in` | **Sign-in policy**, how the company's people sign in, each changed in place: whether two-step verification is required, the shortest password, how long a session lives (from sign-in and unused) and how long a step-up lasts, beside the limits the answering node's operator holds them within *(needs Admin access)* | |
 | `#/settings/delegated-decisions` | **Settings › Delegated decisions** ([Delegated decisions](../guides/delegated-decisions.md)): whether delegation is on, each rule as the engine numbers it (the kinds it delegates, its delegates, the people it escalates to, the paths a merge or deploy rule always puts to people and its spot-check rate), the limits the engine holds every delegate to, then the digest (what delegates decided on one company day, the last whole one unless `day=` names another), the spot-checks and the flagged denials of the week before, one toolbar narrowing all three and each list's foot saying how many of its rows it shows and whether the log held more (`delegated_decisions`) *(an administrator's and the people a rule escalates to; the engine refuses anybody else, so the row names no grant)*. The switch, **Add a rule** and each rule's change and removal write the `delegated_decisions` block (`PATCH /config`), an administrator's; the rule sheet offers the company's GitHub repositories, branches and check names (`delegated_repositories`, `delegated_branches`, `delegated_checks`) | `day=` (a company day, `2026-11-09`) · `q=` · `verdict=allow\|escalate\|deny` · `by=agent\|person\|engine` |
+| `#/settings/repo-configs` | **Repository configs**, every repository config an agent seat trusts ([`trust_repository_config`](../guides/tools-and-mcp.md)): the repository, the branch and commit it was read at, the harness, the digest and what each config directory held, who trusted it, when and why, narrowed by a search, each revoked after asking *(needs Admin access)* | |
 | `#/settings/audit` | **Audit log**: every write a person or a token made, every call they made at runtime and every watch and take of an agent's browser, the identity estate's own trail, every artifact's history (an administrator's read of somebody's private artifact said in words), and every configuration revision labelled with the kind of writer it recorded (`agent`, `human`, `operator` or `system`) *(needs Admin access)*. Where the company's plan [withholds the audit log](../guides/operate.md#withholding-features), the notice with the plan link alone, and where it withholds the export, the export's press answers with that notice. No detail route | `window=` · `actor=` · `kind=worklet\|doclet\|config\|credentials\|runtime\|identity\|artifacts` |
 | `#/settings/nodes` · `#/settings/nodes/{node}` | **Nodes**, leases (each seat's holder and **since** when), duties, config rollout, and the fleet broker's members as the nodes advertise them and as its metadata group counts them *(needs Admin access)* | |
 | `#/settings/config` · `#/settings/config/revisions` · `#/settings/config/revisions/{id}` | **Configuration** *(needs Admin access)*: `revisions` lands on the History lens; one revision's page draws no lenses. The Active lens's **Edit** (the document as YAML, a file importable over it, checked with `PUT /config?dry_run=true` before it is saved) and **Reload** (`POST /config/reload`), and a revision's **Revert to this revision** on its page and its peek (`POST /config/revisions/{id}/revert`, shown the diff it applies), each asked first and carrying the summary the person writes | `lens=active\|entities\|audit\|diff` |
@@ -1944,7 +1945,7 @@ Under the transcript are the session's **plans and task lists** (`executor_sessi
 
 **Settings** is the seat's half of the company document, read by its handle (the seat and its home unit, whose `mcp_env` a seat inherits per variable) through the same one read the Setup card makes (`useSeatSetup`): the company document for an admin, the seat's and its unit's own entities for the lead of its unit, and nothing asked for anybody else, whose tab names the access in the frame's words ("Reading this seat's settings needs Admin access", and, for a seat in a unit, that whoever leads it or a unit above it reads them too). "No company configuration is active" is said only of a read that came back with no document. Every other outcome (still out, waiting on who the reader is included; refused naming the access; absent) has its own sentence, never an empty value.
 
-It draws identity and contacts, the model and budget with each capped window's live meter, and a seat's tool credentials by server and **variable name only**: no value the engine sent for a credential reaches the page, not the reference, not the mask. A person's has no model, budget or credential card, because the engine refuses all three on a human seat. Every value there is changed in the org editor ("Edit in org"). Under the setup an agent's Settings tab carries its **Schedules** and its **Access** (its access to every integration the company has connected, drawn and edited with each integration's own Agents tab narrowed to this agent, so a save here is the same save as on the integration's page), each a section a `tab=` names on its own.
+It draws identity and contacts, the model and budget with each capped window's live meter, and a seat's tool credentials by server and **variable name only**: no value the engine sent for a credential reaches the page, not the reference, not the mask. A person's has no model, budget or credential card, because the engine refuses all three on a human seat. Every value there is changed in the org editor ("Edit in org"). Under the setup an agent's Settings tab carries its **Schedules**, its **Access** (its access to every integration the company has connected, drawn and edited with each integration's own Agents tab narrowed to this agent, so a save here is the same save as on the integration's page) and its **Repository configs** (Settings › Access › Repository configs narrowed to this seat, asked by its agent id; an administrator's, so anybody else is told what would open it and nothing is asked), each a section a `tab=` names on its own.
 
 ### The attention queue
 
@@ -4111,7 +4112,7 @@ as page-bar tabs, in five groups:
   not called Spend: without Worklet it is the group's only row and read "Spend ›
   Spend".
 - **Access**: People, Service accounts, API tokens, Sign-in policy, Delegated
-  decisions and Audit log.
+  decisions, Repository configs and Audit log.
 - **Engine**: Nodes, Configuration, Backups & retention and File storage.
 
 **It lists only what lives in it.** A place that moved to Company (the charter,
@@ -4563,6 +4564,21 @@ board: "Delegates decided N requests yesterday", put away for its company day an
 linking here at that day (`day=`), and "A delegate flagged N requests as harmful",
 put away until a newer flag and linking here (`DelegatedNotices`). Home's digest
 stays about the last whole day.
+
+**Repository configs** (`#/settings/repo-configs`) lists every repository config an
+agent seat trusts ([`trust_repository_config`](../guides/tools-and-mcp.md)), read
+whole off `GET /setup/access/repo-config-trusts` (admin's). Each row names its
+seat (linking to that seat's own section), the repository, the branch and short
+commit it was read at, the harness, the digest's first 12 hex digits (the whole
+on hover), each config directory's file and byte counts, who trusted it and when,
+and the seat's reason as plain text. The search narrows the rows by seat,
+repository, harness, digest or reason. **Revoke** asks first, saying the seat's
+next start of that harness treats the config as untrusted and a run going now
+keeps what it loaded, and sends `DELETE` with the version read as `If-Match`.
+Nothing moves until the engine answers; a refusal stays in the dialog in its
+words, and one saying the trust moved since it was read, or is gone, reads the
+list again and leaves only **Close**. The Audit log's `repo_config_trust_acted`
+rows link here.
 
 **An admin writes the directory from here** (see
 [A write control is never hidden](#a-write-control-is-never-hidden) for why the

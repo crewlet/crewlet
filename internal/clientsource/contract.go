@@ -1316,6 +1316,13 @@ var contract = []Entry{
 		"internal/api/queries.TestTheDelegatedDecisionsScreenReadsWhatTheAnswerSends"},
 	{"DelegatedGiver", ReadUnion, "internal/api/queries.TestTheDelegatedDecisionsScreenReadsWhatTheAnswerSends"},
 	{"DelegatedPath", ReadUnion, "internal/api/queries.TestTheDelegatedDecisionsScreenReadsWhatTheAnswerSends"},
+	// repoConfig.ts
+	{"RepoConfigRoot", ReadInterface, "internal/api/repoconfigapi.TestTheTrustScreensReadWhatTheRoutesSend"},
+	{"RepoConfigTrust", ReadInterface, "internal/api/repoconfigapi.TestTheTrustScreensReadWhatTheRoutesSend"},
+	{"RepoConfigTrustsAnswer", ReadInterface,
+		"internal/api/repoconfigapi.TestTheTrustScreensReadWhatTheRoutesSend"},
+	{"RepoConfigRevokeAnswer", ReadInterface,
+		"internal/api/repoconfigapi.TestTheTrustScreensReadWhatTheRoutesSend"},
 	// growth.ts
 	{"GrowthClass", ReadUnion, "internal/growth.TestTheDashboardReadsTheGrowthWire"},
 	{"GrowthAct", ReadUnion, "internal/growth.TestTheDashboardReadsTheGrowthWire"},

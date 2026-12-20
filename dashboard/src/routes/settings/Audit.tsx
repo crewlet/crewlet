@@ -406,10 +406,13 @@ const RUNTIME_ROW: Record<
     noSubject: "No agent recorded",
   }),
   // A REPOSITORY CONFIG TRUST NAMES THE REPOSITORY AND WHAT WAS DONE (a trust
-  // or a revoke); the seat, the harness and the digest are in its summary.
+  // or a revoke), linked to Settings › Access › Repository configs, where the
+  // trusts are read and revoked; the seat, the harness and the digest are in
+  // its summary.
   repo_config_trust_acted: (row) => ({
     kind: row.tags?.action ? `repository config ${row.tags.action}` : "repository config",
     subject: row.tags?.repo ?? "",
+    path: ["settings", "repo-configs"],
     noSubject: "No repository recorded",
   }),
 };

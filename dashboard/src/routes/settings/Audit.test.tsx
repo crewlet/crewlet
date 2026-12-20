@@ -725,10 +725,11 @@ test("a take of an agent's browser is a Live row naming the agent", async () => 
 });
 
 // A SEAT'S TRUST IN A REPOSITORY'S CONFIG IS AN ACCESS ROW NAMING THE
-// REPOSITORY, whoever acted: the seat in its own run, or a person revoking it.
+// REPOSITORY, whoever acted: the seat in its own run, or a person revoking it,
+// linked to Settings › Access › Repository configs, where it is revoked.
 //
-// Mutation: map the trust to another Where in runtimeWhere, or draw its
-// subject from another tag, and the row is not this one.
+// Mutation: map the trust to another Where in runtimeWhere, draw its subject
+// from another tag, or drop its path, and the row is not this one.
 test("a repository config trust is an Access row naming the repository", async () => {
   serving({
     events: {
@@ -755,7 +756,9 @@ test("a repository config trust is an Access row naming the repository", async (
   const row = screen
     .getByText("repository config trust")
     .closest(".crewlet-data-grid__row") as HTMLElement;
-  expect(within(row).getByText("web")).toBeTruthy();
+  expect(within(row).getByRole("link", { name: "web" }).getAttribute("href")).toBe(
+    "#/settings/repo-configs",
+  );
   expect(within(row).getByText("Access")).toBeTruthy();
   expect(runtimeWhere({ type: "repo_config_trust_acted", tags: { repo: "web" } })).toBe("access");
 });
