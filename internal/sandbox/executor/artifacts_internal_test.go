@@ -2,6 +2,7 @@ package executor
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -13,10 +14,12 @@ import (
 // configuration, socket and routes among them) and every harness's
 // directories whole (Claude Code's skills plugin, OpenCode's values and
 // plugins), each from the interface that names it, a harness naming none
-// (Codex) leaving nothing to remove whole.
+// (Codex) leaving nothing to remove whole. It first ends a Stop hook and a
+// turn's beat the run's script left running ([holdStops]), on lines of their
+// own, so the removal runs whether or not one stood.
 //
 // Mutation: skip artifactDirHolder in ClearArtifacts, or skip artifactHolder,
-// and a case goes red.
+// or clear before holdStops, and a case goes red.
 func TestAReusedBoxKeepsNoHarnesssFilesOrDirectories(t *testing.T) {
 	t.Parallel()
 	box := sandbox.NewFakeSandbox("box-1")
@@ -29,6 +32,9 @@ func TestAReusedBoxKeepsNoHarnesssFilesOrDirectories(t *testing.T) {
 		t.Fatal("the clear ran nothing in the box")
 	}
 	clear := execs[len(execs)-1].Command
+	if !strings.HasPrefix(clear, holdStops(p)+"(") {
+		t.Errorf("the clear does not first end a Stop hook and a turn's beat left running, on lines of their own:\n%s", clear)
+	}
 	cleared, ok := ClearedPaths(clear)
 	if !ok {
 		t.Fatalf("the clear is not one removal of every artefact before the rest:\n%s", clear)

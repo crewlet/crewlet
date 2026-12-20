@@ -918,11 +918,11 @@ func TestAnEventItsPageCannotTakeIsRefusedWithWhy(t *testing.T) {
 // over, is answered undeclared at index 0 with nothing applied, not even the
 // events before it this build reads, and takes its place, so the next batch
 // applies. A person's text is 1 to control.text_chars code points, well formed,
-// its only controls LF and TAB; a key names a key that types no text, or a
-// letter's or digit's place under Alt, Control or Meta. On each Node.
-//
-// Mutations, each red: apply the events it reads; count text in UTF-16
-// units; read a code without a modifier that makes it a shortcut.
+// its only controls LF and TAB, its only modifier Shift on one space typed; a
+// key names a key that types no text, or under Alt, Control or Meta the place
+// of one that types a character. On each Node. Mutations, each red: apply the
+// events it reads; count text in UTF-16 units; read a code without a modifier
+// that makes it a shortcut, or modifiers on any text.
 func TestABatchThisBuildCannotReadIsRefusedWhole(t *testing.T) {
 	with := func(e map[string]any, k string, v any) map[string]any {
 		out := maps.Clone(e)
@@ -930,6 +930,7 @@ func TestABatchThisBuildCannotReadIsRefusedWhole(t *testing.T) {
 		return out
 	}
 	text := map[string]any{"kind": "text", "text": "a", "source": "typed"}
+	space := map[string]any{"kind": "text", "text": " ", "source": "typed"}
 	key := map[string]any{"kind": "key", "action": "press", "modifiers": []string{"Control"}, "key": "Enter"}
 	code := map[string]any{"kind": "key", "action": "press", "modifiers": []string{"Control"}, "code": "KeyA"}
 	accept := map[string]any{"kind": "dialog", "dialog": "d1", "action": "accept"}
@@ -944,14 +945,21 @@ func TestABatchThisBuildCannotReadIsRefusedWhole(t *testing.T) {
 		"text holding half a surrogate pair":         with(text, "text", json.RawMessage(`"a\ud800b"`)),
 		"text of no source":                          map[string]any{"kind": "text", "text": "a"},
 		"text of a source no person's text comes by": with(text, "source", "voice"),
-		"text with modifiers":                        with(text, "modifiers", []string{"Shift"}),
+		"Shift on a letter":                          with(text, "modifiers", []string{"Shift"}),
+		"Shift on two spaces":                        with(with(space, "text", "  "), "modifiers", []string{"Shift"}),
+		"Shift on a space pasted":                    with(with(space, "source", "paste"), "modifiers", []string{"Shift"}),
+		"Control on a space":                         with(space, "modifiers", []string{"Control"}),
+		"Shift and Meta on a space":                  with(space, "modifiers", []string{"Shift", "Meta"}),
+		"Shift twice on a space":                     with(space, "modifiers", []string{"Shift", "Shift"}),
+		"modifiers naming none on a space":           with(space, "modifiers", []string{}),
+		"Shift on a space, as no list":               with(space, "modifiers", "Shift"),
 		"a key of no action":                         with(key, "action", "tap"),
 		"a key naming a key and a code":              with(key, "code", "KeyA"),
 		"a key naming a key that types text":         with(key, "key", "a"),
 		"a key naming neither":                       map[string]any{"kind": "key", "action": "press"},
 		"a code under no modifier":                   with(code, "modifiers", []string{}),
 		"a code under Shift alone":                   with(code, "modifiers", []string{"Shift"}),
-		"a code off the list":                        with(code, "code", "Space"),
+		"a code off the list":                        with(code, "code", "IntlBackslash"),
 		"a dismissal with text":                      with(with(accept, "action", "dismiss"), "text", "a"),
 		"a prompt's answer of no code point":         with(accept, "text", ""),
 		"a confirm_field naming no field":            map[string]any{"kind": "confirm_field", "field": "s1"},
@@ -991,8 +999,9 @@ func TestABatchThisBuildCannotReadIsRefusedWhole(t *testing.T) {
 		widest := strings.Repeat("\U0001D11E", browser.MaxTextChars)
 		p.send(next, moveTo(4), browser.Event{Kind: browser.EventText, Text: widest, Source: browser.SourcePaste},
 			browser.Event{Kind: browser.EventKey, Action: string(browser.KeyPress), Code: browser.CodeKeyZ,
-				Modifiers: []browser.Modifier{browser.ModifierMeta}})
-		p.applied("the batch after them, its text at the bound in four bytes a code point", next, 3)
+				Modifiers: []browser.Modifier{browser.ModifierMeta}}, shiftSpace)
+		p.applied("the batch after them, its text at the bound in four bytes a code point, a space under Shift",
+			next, 4)
 	})
 }
 
@@ -1062,6 +1071,10 @@ func typed(s string) browser.Event {
 	return browser.Event{Kind: browser.EventText, Text: s, Source: browser.SourceTyped}
 }
 
+// shiftSpace is a space typed under Shift, as a person types it.
+var shiftSpace = browser.Event{Kind: browser.EventText, Text: " ", Source: browser.SourceTyped,
+	Modifiers: []browser.Modifier{browser.ModifierShift}}
+
 // pressed is a press of key with mods held.
 func pressed(key browser.NamedKey, mods ...browser.Modifier) browser.Event {
 	return browser.Event{Kind: browser.EventKey, Action: string(browser.KeyPress), Key: key, Modifiers: mods}
@@ -1081,12 +1094,12 @@ var safeField = map[string]any{"class": "safe", "typed": false, "inserts": true,
 // release a click lands at, a release event, a Tab, Enter or Escape, a key
 // under Alt, Control or Meta, a tab, a navigation, a dialog's answer or a
 // choice has the next read it again, as the next batch and another page do,
-// a move, a wheel or another key not; text, after any event the page heard,
+// a move, a wheel or another key not; text, after anything the page heard,
 // a copy and a word alone reaching the box. Each Node, on the probe's clock.
 //
 // Mutations, each red: read the guard at every key; keep the finding past a
-// Tab, a press, its release, a release event, a shortcut, a dialog's answer
-// or a choice, or onto another page; keep it for text past a key.
+// Tab, a press, its release, a release event, a shortcut, a dialog's answer,
+// a choice or onto another page, or for text past a key or a modifier let go.
 func TestTheGuardIsReadOnceABatchUntilFocusMayMove(t *testing.T) {
 	x, y := 5.0, 5.0
 	at := func(action browser.MouseAction) browser.Event {
@@ -1106,7 +1119,8 @@ func TestTheGuardIsReadOnceABatchUntilFocusMayMove(t *testing.T) {
 		}{
 			{"keys held down after text", []browser.Event{typed("ab"), pressed(browser.KeyBackspace),
 				pressed(browser.KeyBackspace), pressed(browser.KeyArrowLeft, browser.ModifierShift)}, 1},
-			{"text after keys", []browser.Event{typed("ab"), pressed(browser.KeyBackspace), typed("c")}, 2},
+			{"text after keys, Shift let go", []browser.Event{typed("ab"), pressed(browser.KeyBackspace), typed("c")},
+				3},
 			{"text after text", []browser.Event{typed("a"), typed("b")}, 2},
 			{"a move and a wheel between keys", []browser.Event{pressed(browser.KeyArrowLeft), moveTo(1), wheel,
 				pressed(browser.KeyArrowRight)}, 1},
@@ -1118,7 +1132,7 @@ func TestTheGuardIsReadOnceABatchUntilFocusMayMove(t *testing.T) {
 			{"a release event between", []browser.Event{typed("a"), {Kind: browser.EventRelease}, typed("b")}, 2},
 			{"a Tab between", []browser.Event{typed("a"), pressed(browser.KeyTab), typed("b")}, 2},
 			{"a Shift-Tab between", []browser.Event{typed("a"), pressed(browser.KeyTab, browser.ModifierShift),
-				typed("b")}, 2},
+				typed("b")}, 3},
 			{"Enter between", []browser.Event{typed("a"), pressed(browser.KeyEnter), typed("b")}, 2},
 			{"Escape between", []browser.Event{pressed(browser.KeyArrowUp), pressed(browser.KeyEscape),
 				pressed(browser.KeyArrowUp)}, 2},
@@ -1132,9 +1146,9 @@ func TestTheGuardIsReadOnceABatchUntilFocusMayMove(t *testing.T) {
 			{"a choice between", []browser.Event{typed("a"), chosen("s1", "b"), typed("b")}, 2},
 			{"a shortcut between", []browser.Event{typed("a"), {Kind: browser.EventKey,
 				Action: string(browser.KeyPress), Code: browser.CodeKeyK,
-				Modifiers: []browser.Modifier{browser.ModifierControl}}, typed("b")}, 2},
+				Modifiers: []browser.Modifier{browser.ModifierControl}}, typed("b")}, 3},
 			{"Alt on a named key between", []browser.Event{typed("a"), pressed(browser.KeyArrowLeft,
-				browser.ModifierAlt), typed("b")}, 2},
+				browser.ModifierAlt), typed("b")}, 3},
 			{"two batches", []browser.Event{typed("a")}, 1},
 		} {
 			seq := int64(i + 1)

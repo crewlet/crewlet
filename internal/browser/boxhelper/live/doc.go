@@ -87,9 +87,8 @@
 // While the page changes the screen takes one capture a slot and runs no
 // screencast: Chromium's screencast copies every frame the compositor draws,
 // sixty a second on a page that moves, whatever its parameters ask, since
-// they act only on the copies; under a person's hold, captures sent a moving
-// page at 6.8 to 7.2 a second (ADR-0191). A capture that shows what the one
-// before it did, its bytes and the page's size and scale alike, is not sent,
+// they act only on the copies. A capture that shows what the one before it
+// did, its bytes and the page's size and scale alike, is not sent,
 // and a screencast stands watch instead: on a still page the compositor draws
 // nothing, so it costs nothing there. It is started with every frame and
 // nothing else, at the quality of the capture that found the page still and
@@ -143,22 +142,23 @@
 // mapped on, and an older one, or another boot's, maps nothing they still see.
 //
 // A batch of a person's input an applied event of which draws is told to the
-// screen with the relay's handover instant (dispatched_ms) and the instant
-// its last event finished. The first frame asked at or after that, a capture
-// by when it was asked and a screencast's first frame by when it was drawn,
-// goes once none is in flight, not waiting for its slot, and carries
-// the batch's tag (internal/browser's BatchTag), box_ms its at_ms less the
-// handover, within frames.box_ms_max, else sent untagged, logged. A frame
-// asked before waits its slot untagged: stamped as it is answered, it may
-// still show the page before the batch. Batches applied before one frame tag
-// it with the newest, the older dropped; one untagged frames.tag_drop_ms
-// after it applied is dropped, as is the oldest past control.records. A
-// capture taken for a batch that fails is taken again no sooner. A batch that
-// ends with a dialog open on the page in view, which it opened or played under,
-// is not told, and one opening there drops the batches told: what they led to
-// is the dialog, which the state names, and a frame would show them only once
-// it is answered, counting its time. The batch answering it ends with it
-// closed, Playwright telling it closed before the answer settles.
+// screen with the relay's handover instant (dispatched_ms) and the instant its
+// last event finished. The first frame asked at or after that goes at once, its
+// tag (internal/browser's BatchTag) listing the batches it is the first to show
+// and box_ms, its at_ms less the newest's handover. One asked before waits its
+// slot untagged: stamped as it is answered, it may show the page before the
+// batch. A screencast's first frame lists no batch wholly between the still
+// capture and the one before, which agree: one waits for a change, let go if
+// older than a batch listed. A still page sends nothing until it changes, and a
+// change drawn frames.tag_drop_ms or more after a batch applied is taken as
+// none of its doing: the batch is let go untagged, as a click on nothing, a
+// drag's release and its moves before the one that drops are. That is judged by
+// when the change was drawn, so a slow capture is still measured; a page that
+// keeps changing shows a batch in its next frame, however late. A batch ending
+// with a dialog open on the page in view, which it opened or played under, is
+// not told, and one opening there drops those told: what they led to is the
+// dialog, which the state names, and a frame would show them only once it is
+// answered, counting its time.
 //
 // # The state and the check-in
 //

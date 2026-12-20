@@ -34,10 +34,24 @@
  * that commit the stream acts no more, though React closes it a task later, so
  * neither a decode nor a record answering after touches anything. The last
  * picture stays while the panel does, the stream closed or not.
+ *
+ * HOW FAST A PERSON'S INPUT SHOWS IS MEASURED AT THE PAINT. A frame's batch
+ * tag lists the batches it is the first to show, and whoever asks
+ * ([BrowserScreen.onPaint]) is told of it once a picture showing them is
+ * painted: the commit that hands the picture to the panel, the animation frame
+ * that draws it, then the first task after that frame. A picture never
+ * painted, overtaken or not decoded, leaves its tag to the next one painted of
+ * its boot, now the first to show those batches. A stream opened as the panel
+ * comes back into view begins with the newest frame there is, which may be the
+ * first to show what the person did before they looked away: each paint says
+ * when its stream opened ([BrowserPaint.since]), so their time away is never
+ * counted. While nobody asks no tag is kept and no animation frame asked for,
+ * so a watcher pays nothing.
  */
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import { BROWSER_LATENCY_MAX_SAMPLES } from "~/contract/browser.ts";
 import {
   openBrowserStream,
   type BrowserStream,
@@ -45,12 +59,21 @@ import {
   type BrowserStreamState,
   type BrowserStreamStop,
 } from "~/protocol/browserStream.ts";
-import type { BrowserFrameMeta, BrowserView } from "~/protocol/types.ts";
+import type { BrowserBatchTag, BrowserFrameMeta, BrowserView } from "~/protocol/types.ts";
 
 /** A frame as the panel draws it: its picture's object URL and its metadata. */
 export interface BrowserPicture {
   url: string;
   meta: BrowserFrameMeta;
+}
+
+/** A picture painted, the first to show the batches of input tag lists; its instants by `performance.now()`. */
+export interface BrowserPaint {
+  tag: BrowserBatchTag;
+  /** When it was painted. */
+  at: number;
+  /** When the stream showing it opened, a redial being the same stream: input done before then is not measured by it. */
+  since: number;
 }
 
 export interface BrowserScreen {
@@ -72,12 +95,25 @@ export interface BrowserScreen {
   again: () => void;
   /** Stop watching: close the stream at once, keeping the last picture. */
   halt: () => void;
+  /**
+   * Tells listener each batch tag painted while the panel is seen, until the
+   * function returned is called: the same function for the panel's life.
+   */
+  onPaint: (listener: (paint: BrowserPaint) => void) => () => void;
 }
 
-/** A picture held, with the image that decoded it or is decoding it. */
+/** A picture held, with the image that decoded it or is decoding it, and its frame's place among those that came. */
 interface Held {
   picture: BrowserPicture;
   decoder: HTMLImageElement;
+  place: number;
+}
+
+/** A batch tag no picture painted has shown yet, with its frame's boot and place among those that came. */
+interface Unpainted {
+  tag: BrowserBatchTag;
+  boot: string;
+  place: number;
 }
 
 /** The pictures held: the one shown, and the newest frame decoding. */
@@ -113,6 +149,11 @@ export function useBrowserStream(
   const opened = useRef(0);
   const stream = useRef<BrowserStream | null>(null);
   const pictures = useRef<Pictures>({ shown: null, decoding: null });
+  const came = useRef(0);
+  const [listeners] = useState(() => new Set<(paint: BrowserPaint) => void>());
+  const unpainted = useRef<Unpainted[]>([]);
+  /** When the open stream opened ([BrowserPaint.since]). */
+  const since = useRef(0);
   const isOpen = open !== null && open.key === key;
   // A STREAM ABOUT TO OPEN IS ALREADY CONNECTING: the effect below opens it in
   // the commit of the render that finds it may, so nothing reads it closed in
@@ -125,6 +166,7 @@ export function useBrowserStream(
       if (held) URL.revokeObjectURL(held.picture.url);
     }
     pictures.current = { shown: null, decoding: null };
+    unpainted.current = [];
   }, []);
 
   // ONLY THE NEWEST FRAME DECODES INTO THE PICTURE SHOWN: a decode answering
@@ -182,6 +224,35 @@ export function useBrowserStream(
     };
   }, [key, forget]);
 
+  // PAINTED BY THE FIRST TASK AFTER THE ANIMATION FRAME THAT DRAWS IT: this
+  // commit handed the picture to the panel's `<img>`. One replaced before that
+  // frame never was, and its tags are told of the next; a panel not seen draws
+  // nothing a person waits for, so what it still held is measured by nothing.
+  useLayoutEffect(() => {
+    if (!visible) {
+      unpainted.current = [];
+      return;
+    }
+    const held = pictures.current.shown;
+    if (held === null || held.picture !== frame) return;
+    if (!unpainted.current.some((u) => u.place <= held.place)) return;
+    const asked = requestAnimationFrame(() => {
+      const { port1, port2 } = new MessageChannel();
+      port1.onmessage = () => {
+        const at = performance.now();
+        port1.close();
+        const waiting = unpainted.current;
+        unpainted.current = waiting.filter((u) => u.place > held.place);
+        for (const { tag, boot, place } of waiting) {
+          if (place > held.place || boot !== held.picture.meta.boot) continue;
+          for (const listener of [...listeners]) listener({ tag, at, since: since.current });
+        }
+      };
+      port2.postMessage(null);
+    });
+    return () => cancelAnimationFrame(asked);
+  }, [frame, visible, listeners]);
+
   useEffect(() => {
     if (!visible) {
       setOpen(null);
@@ -195,6 +266,7 @@ export function useBrowserStream(
     let live = true;
     const acts = () => live && onScreen.current === key;
     const n = open.n;
+    since.current = performance.now();
     const shown = (record: BrowserStreamShown) => {
       if (record.kind === "view") {
         setReceived(record.head.view);
@@ -205,7 +277,14 @@ export function useBrowserStream(
       const url = URL.createObjectURL(new Blob(record.parts as BlobPart[], { type: "image/jpeg" }));
       const decoder = new Image();
       decoder.src = url;
-      decode({ picture: { url, meta: record.head.frame }, decoder });
+      const meta = record.head.frame;
+      const place = ++came.current;
+      if (meta.batch && listeners.size > 0) {
+        unpainted.current.push({ tag: meta.batch, boot: meta.boot, place });
+        // As many as one batch of samples can carry: past that the oldest go.
+        if (unpainted.current.length > BROWSER_LATENCY_MAX_SAMPLES) unpainted.current.shift();
+      }
+      decode({ picture: { url, meta }, decoder, place });
       setFresh(true);
     };
     const watched = openBrowserStream(turnId, launchId, {
@@ -230,7 +309,7 @@ export function useBrowserStream(
       setState("closed");
       setFresh(false);
     };
-  }, [open, key, turnId, launchId, decode]);
+  }, [open, key, turnId, launchId, decode, listeners]);
 
   const again = useCallback(() => setStop(null), []);
 
@@ -239,6 +318,16 @@ export function useBrowserStream(
     setStop({ code: "halted", motion: false });
     setOpen(null);
   }, []);
+
+  const onPaint = useCallback(
+    (listener: (paint: BrowserPaint) => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    [listeners],
+  );
 
   return {
     frame,
@@ -250,5 +339,6 @@ export function useBrowserStream(
     fresh,
     again,
     halt,
+    onPaint,
   };
 }

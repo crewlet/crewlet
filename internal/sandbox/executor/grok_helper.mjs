@@ -1,6 +1,7 @@
 // The Grok Build run's helper (grok.go), run on the node Grok Build's own
 // runtime ships (`<runtime>/<build>/node/bin/node`). Every command fails
-// closed: a store it cannot read is refused with a reason on stderr, exit 3.
+// closed: a store it cannot read is refused with a reason on stderr, exit 3,
+// as is any error it did not foresee, so no failure reads as an exit 1 answer.
 //
 //   export <session.sqlite> <out.jsonl>
 //       the session's conversation, one message a line in Cursor's own
@@ -28,8 +29,9 @@
 //       global/ or workspaces/<key>/; exit 1 where none holds one. A launch
 //       starts every database afresh, so a row is the run's
 //   capturing <memory-v2 dir>
-//       whether a capture job is still to settle, exit 0: a row of capture_jobs
-//       pending or running in a scope's database; exit 1 where none is
+//       whether a capture job is still to settle, exit 0, printing the ids of
+//       every such job, sorted, on one line: a row of capture_jobs pending or
+//       running in a scope's database; exit 1 where none is
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -413,11 +415,11 @@ async function cut(store) {
   }
 }
 
-// held reports whether a row of table matching where is in the database of a
-// memory-v2 scope under dir, global/ or workspaces/<key>/: false where no
+// held is the column of every row of table matching where in the database of
+// a memory-v2 scope under dir, global/ or workspaces/<key>/: none where no
 // scope's database holds the table. A scope or database that is a link, or one
 // that does not read, is refused: what it holds is not known.
-async function held(dir, table, where) {
+async function held(dir, table, where, column) {
   const lst = (p) => {
     try {
       return fs.lstatSync(p)
@@ -426,8 +428,9 @@ async function held(dir, table, where) {
       return refuse(`the memory store ${p} could not be read: ${e.message}`)
     }
   }
+  const rows = []
   const top = lst(dir)
-  if (!top) return false
+  if (!top) return rows
   if (!top.isDirectory()) refuse(`the memory store ${dir} is no directory`)
   const scopes = [path.join(dir, 'global')]
   const workspaces = path.join(dir, 'workspaces')
@@ -445,51 +448,61 @@ async function held(dir, table, where) {
     const db = await open(store)
     try {
       const has = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table)
-      if (has && db.prepare(`SELECT EXISTS(SELECT 1 FROM ${table} WHERE ${where}) AS held`).get().held) return true
+      if (has) for (const r of db.prepare(`SELECT ${column} AS v FROM ${table} WHERE ${where}`).all()) rows.push(String(r.v))
     } catch (e) {
       refuse(`the memory database ${store} does not read: ${e.message}`)
     } finally {
       db.close()
     }
   }
-  return false
+  return rows
 }
 
 // dreamed: a Dream's claim, a row of consolidation_operations, which Grok
 // creates with a workspace's database and a claim, batch Dream's too, inserts
 // before any model call (2.0.15's SQL).
-const dreamed = (dir) => held(dir, 'consolidation_operations', '1')
+const dreamed = async (dir) => (await held(dir, 'consolidation_operations', '1', '1')).length > 0
 
-// capturing: a capture job not yet settled, pending or running in capture_jobs
-// (2.0.15's schema), one waiting to be retried included.
-const capturing = (dir) => held(dir, 'capture_jobs', "status IN ('pending', 'running')")
+// capturing: the ids of the capture jobs not yet settled, pending or running in
+// capture_jobs (2.0.15's schema), one waiting to be retried included, sorted.
+const capturing = async (dir) => (await held(dir, 'capture_jobs', "status IN ('pending', 'running')", 'job_id')).sort()
 
 const [cmd, ...args] = process.argv.slice(2)
-switch (cmd) {
-  case 'export':
-    if (args.length !== 2) refuse('export takes <session.sqlite> <out.jsonl>')
-    await exportSession(args[0], args[1])
-    break
-  case 'over':
-    if (args.length !== 3) refuse("over takes <session.sqlite> <summary's opening> <stop feedback's opening>")
-    process.exit((await over(...args)) ? 0 : 1)
-    break
-  case 'snapshot':
-    if (args.length !== 2) refuse('snapshot takes <session.sqlite> <out.sqlite>')
-    await snapshot(args[0], args[1])
-    break
-  case 'cut':
-    if (args.length !== 1) refuse('cut takes <copy.sqlite>')
-    await cut(args[0])
-    break
-  case 'dreamed':
-    if (args.length !== 1) refuse('dreamed takes <memory-v2 dir>')
-    process.exit((await dreamed(args[0])) ? 0 : 1)
-    break
-  case 'capturing':
-    if (args.length !== 1) refuse('capturing takes <memory-v2 dir>')
-    process.exit((await capturing(args[0])) ? 0 : 1)
-    break
-  default:
-    refuse(`unknown command ${JSON.stringify(cmd)}`)
+try {
+  switch (cmd) {
+    case 'export':
+      if (args.length !== 2) refuse('export takes <session.sqlite> <out.jsonl>')
+      await exportSession(args[0], args[1])
+      break
+    case 'over':
+      if (args.length !== 3) refuse("over takes <session.sqlite> <summary's opening> <stop feedback's opening>")
+      process.exit((await over(...args)) ? 0 : 1)
+      break
+    case 'snapshot':
+      if (args.length !== 2) refuse('snapshot takes <session.sqlite> <out.sqlite>')
+      await snapshot(args[0], args[1])
+      break
+    case 'cut':
+      if (args.length !== 1) refuse('cut takes <copy.sqlite>')
+      await cut(args[0])
+      break
+    case 'dreamed':
+      if (args.length !== 1) refuse('dreamed takes <memory-v2 dir>')
+      process.exit((await dreamed(args[0])) ? 0 : 1)
+      break
+    case 'capturing':
+      if (args.length !== 1) refuse('capturing takes <memory-v2 dir>')
+      {
+        // EXIT BY CODE, not process.exit: a pipe's write may still be out
+        // (asynchronous off Linux), and the ids are the answer.
+        const jobs = await capturing(args[0])
+        if (jobs.length > 0) process.stdout.write(jobs.join(' ') + '\n')
+        process.exitCode = jobs.length > 0 ? 0 : 1
+      }
+      break
+    default:
+      refuse(`unknown command ${JSON.stringify(cmd)}`)
+  }
+} catch (e) {
+  refuse(`the helper failed: ${e && e.message ? e.message : e}`)
 }

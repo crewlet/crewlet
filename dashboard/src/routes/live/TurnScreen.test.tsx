@@ -19,12 +19,14 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { TURN_TABS, TurnPeek, TurnScreen } from "./Turn.tsx";
 import { WATCH_TAB, watchHref } from "~/lib/turns.ts";
 import { ABSORBED } from "~/contract/turnbands.ts";
+import { RECORDED_EVENT_TYPE } from "~/contract/wire.ts";
 import { Router } from "~/app/router.tsx";
 import { HOLD_FRAMES } from "~/lib/scroller.ts";
 import { ClientContext } from "~/lib/store-hooks.ts";
 import { ViewerProvider } from "~/lib/viewer.ts";
 import { LiveSocket, Store } from "~/protocol/index.ts";
 import type { EventRecord, TurnAnswer } from "~/protocol/index.ts";
+import { engineFile } from "~/test/engineFiles.ts";
 import { ZERO_VERSIONS } from "~/test/liveCall.ts";
 import { afterMicrotasks, settled } from "~/test/settle.ts";
 import {
@@ -947,6 +949,94 @@ test("phases that land while the turn's read is out cost one read after it, and 
   await settled(() => asked);
   expect(screen.getByText(/middle not shown/), "the read out lands").toBeTruthy();
   expect(asked, "and one read after it, for the phases it was sent before").toBe(3);
+});
+
+/** A record of a person's hold of the browser, as the engine's own type writes it. */
+const HELD = engineFile<Record<string, Record<string, unknown>>>(
+  "internal/events/types/testdata/browser_holds.json",
+)["released"]!;
+
+/** An event as the feed brings it. */
+const pushed = (e: EventRecord) => ({ ...e, failed: false });
+
+/** The feed's word that an event log wrote `record`, a row of `turn`. */
+function written(turn: string, record: string, type = "agent_turn_browser_held") {
+  return pushed(
+    event({
+      type: RECORDED_EVENT_TYPE,
+      id: `recorded-${record}`,
+      category: "",
+      payload: { record_id: record, record_type: type, turn_id: turn },
+    }),
+  );
+}
+
+// A PERSON'S HOLD OF THE BROWSER IS RECORDED WITH NO PHASE OF THE TURN, so an
+// open trace asks for its turn again as the feed brings an event log's word
+// that it wrote that record, which comes once the row can be read: the answer
+// then has it. Not for the record as the stream carries it, before any log may
+// have written it, nor another turn's word, nor any other event; and a reader
+// on another turn asks nothing for this one's.
+//
+// Mutations, each red: ask on no word; ask on every turn's word; ask as the
+// stream carries the record; match a word by its record rather than its turn.
+test("an open trace asks for its turn again as the feed says a hold's record of it was written", async () => {
+  onTab("timeline");
+  const OTHER = "t-78";
+  const store = new Store();
+  const socket = new LiveSocket(store);
+  const asked: Record<string, number> = {};
+  const held = event({
+    type: "agent_turn_browser_held",
+    id: "held-1",
+    category: "system",
+    timestamp: "2026-09-13T10:03:00Z",
+    payload: { ...HELD, turn_id: TURN, launch_id: "L1" },
+  });
+  let events = [launched("2026-09-13T10:01:20Z")];
+  (
+    socket as unknown as { query: (what: string, p: { turn_id: string }) => Promise<unknown> }
+  ).query = (what, p) => {
+    if (what !== "turn") return Promise.resolve({});
+    asked[p.turn_id] = (asked[p.turn_id] ?? 0) + 1;
+    return Promise.resolve({
+      turn_id: p.turn_id,
+      nodes: [],
+      events: p.turn_id === TURN ? events : [],
+      truncated: false,
+    });
+  };
+  render(
+    <ClientContext.Provider value={{ store, socket }}>
+      <ViewerProvider>
+        <Router>
+          <TurnScreen turnId={TURN} />
+          <TurnPeek turnId={OTHER} />
+        </Router>
+      </ViewerProvider>
+    </ClientContext.Provider>,
+  );
+  await waitFor(() => expect(asked).toEqual({ [TURN]: 1, [OTHER]: 1 }));
+
+  act(() => {
+    store.applyEvent(pushed(held));
+    store.applyEvent(written("t-79", "held-9"));
+    store.applyEvent(
+      pushed(event({ type: "agent_turn_steered", category: "system", payload: { turn_id: TURN } })),
+    );
+  });
+  await settled(() => asked[TURN] ?? 0);
+  expect(asked, "asked for a record the stream carried, or another's word").toEqual({
+    [TURN]: 1,
+    [OTHER]: 1,
+  });
+  expect(document.querySelectorAll(".browser-hold")).toHaveLength(0);
+
+  events = [...events, held];
+  act(() => store.applyEvent(written(TURN, "held-1")));
+  await settled(() => asked[TURN] ?? 0);
+  expect(asked, "this turn's trace alone asks once").toEqual({ [TURN]: 2, [OTHER]: 1 });
+  expect(document.querySelectorAll(".browser-hold"), "and its answer has the hold").toHaveLength(1);
 });
 
 // ---------------------------------------------------------------------------

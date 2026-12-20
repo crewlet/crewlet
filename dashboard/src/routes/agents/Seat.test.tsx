@@ -293,7 +293,7 @@ const DEFAULTS: Record<string, unknown> = {
   work_items: { items: [], total_hint: 0 },
   seat_activity: { since: "", until: "", days: 7, seats: [], quantile_resolution: 0.06 },
   // THE MEMORY TAB DRAWS THE SEAT'S HARNESS MEMORY: none kept.
-  seat_harness_memory: { handle: "swe", harnesses: [], read_level: "stale" },
+  seat_harness_memory: { handle: "swe", harnesses: [], vendor_kept: [], read_level: "stale" },
   // THE MEMORY TAB LISTS THE SEAT'S EXECUTOR SESSIONS under its memory, so
   // every case that opens it is answered a list — none, here — and a session
   // the address names reads as one whose turn captured nothing.

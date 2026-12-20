@@ -623,7 +623,7 @@ function pricesOnScreen(): string[] {
 }
 
 /** A seat's harness memory with nothing kept, which the memory tab draws. */
-const NO_HARNESS_MEMORY = { handle: "ceo", harnesses: [], read_level: "stale" };
+const NO_HARNESS_MEMORY = { handle: "ceo", harnesses: [], vendor_kept: [], read_level: "stale" };
 
 /** A seat's executor sessions with none kept, which Memory lists under it. */
 const NO_SESSIONS = {

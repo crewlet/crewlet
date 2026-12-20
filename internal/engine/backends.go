@@ -312,6 +312,10 @@ func OpenBackends(ctx context.Context, b *config.Bootstrap, rec *metrics.Recorde
 	// instead ([observe.Custody], armed by [New] once the estate client exists).
 	if HoldsEstate(b) {
 		out.Queue.AddPublishListener(observe.NewWriter(db.Events()).Listen())
+		// Told of the rows it writes, this node's own and a custody keeper's
+		// alike, the log announces those a screen asks for again
+		// (observe.Announcer).
+		db.SetEventsRecorded(observe.NewAnnouncer(out.Queue).Recorded())
 	}
 	return out, nil
 }

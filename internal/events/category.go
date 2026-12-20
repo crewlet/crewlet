@@ -516,6 +516,10 @@ var excluded = map[string]Exclusion{
 		"for the batch would describe the transport and repeat every event " +
 		"in it — and on the node that published it, it would be handed to " +
 		"custody in a batch of its own"},
+	"event_recorded": {Cause: CauseAlreadyRecorded, Reason: "a data node's WORD that its event log wrote " +
+		"the row of a type a screen asks for again (events.Announced), published once the row " +
+		"can be read. The row it names is the record, so a row for the word would record that " +
+		"write beside it"},
 	"raw_webhook": {Cause: CauseAlreadyRecorded, Reason: "the delivery is ALREADY a row: the webhook " +
 		"receiver publishes inbound_delivery beside it, filed under the " +
 		"provider's own label with the provider's bytes as its payload. This " +
@@ -602,12 +606,34 @@ var unfed = map[string]string{
 		"counts",
 }
 
+// announced are the PERSISTED types whose row's write is announced, each with
+// the reason: the data node that writes such a row publishes event_recorded
+// naming it once it can be read (internal/observe's package doc says why the
+// feed's own copy of the event cannot say so). A screen asks for such a record
+// again as its word lands, where nothing else would move it.
+var announced = map[string]string{
+	"agent_turn_browser_held": "an open trace asks for its turn again as a person's hold of " +
+		"its browser is recorded: no phase of the turn lands with it, the agent's launch " +
+		"running on in its box",
+}
+
+// Announced reports whether the write of a persisted type's row is announced
+// as event_recorded.
+func Announced(eventType string) bool {
+	_, ok := announced[eventType]
+	return ok
+}
+
+// AnnouncedReasons returns every announced type with its reason.
+func AnnouncedReasons() map[string]string { return maps.Clone(announced) }
+
 // liveOnly is the subset of [excluded] that still drives the live projection.
 //
 // A subset rather than the same set: agent_turn_progress, the two seat
 // lifecycle events and the budget snapshot move a live row without joining the
-// activity feed, while raw_webhook reaches the projector not at all, because it
-// is published onto the inbound notification topic rather than onto
+// activity feed, and event_recorded moves the screens reading the row it
+// names, while raw_webhook reaches the projector not at all, because it is
+// published onto the inbound notification topic rather than onto
 // crewlet.events.* — the feed hears a delivery through inbound_delivery.
 var liveOnly = map[string]bool{
 	"agent_turn_progress": true,
@@ -615,6 +641,7 @@ var liveOnly = map[string]bool{
 	"agent_terminated":    true,
 	"budget_meters":       true,
 	"seat_inbox_waiting":  true,
+	"event_recorded":      true,
 }
 
 // Category names an event type's dashboard category and reports whether the

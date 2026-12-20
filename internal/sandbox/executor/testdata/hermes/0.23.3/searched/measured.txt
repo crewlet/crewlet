@@ -1,0 +1,190 @@
+# hermes 0.23.3: its own session_search (tools/session_search_tool.session_search, reading through
+# persistence_assembly.open_persistence_reader) over stores hermes_carry.py's search built from this directory's
+# parent's fixtures, run under Python 3.13.5 against the release's own source, its persistence package whole;
+# ruamel.yaml, python-dotenv and httpx, which no step measured calls, stood in by empty modules.
+# Searched: session-compacted.jsonl as recorded, and session-failed.jsonl with user_id, session_key and chat_id
+# set to another person's (uid:20000, agent:main:slack:dm:U0OTHER), each packed as a run's archive.
+# "continued": the store holds session-steered.jsonl's session (restored, title 11111111-...0001) beside them;
+# "fresh": a store built for them alone, no bookkeeping row in it. Each read before and after a writer open of
+# the store, as the gateway's. Queries: lorem3 (compacted's words), processed (failed's), steer (steered's), ""
+# (browse). Session ids: 5ce8... steered, ea1f... compacted, 7872... failed.
+# Answer: session_search filters on no column that names whom a session worked for (user_id, session_key,
+# chat_id): the failed session under another person's ids is found. It filters on source (kanban, subagent and
+# tool hidden): a session taken in keeps its own row's source, so it is hidden only where Hermes hides its own.
+python 3.13.5
+case continued
+  search: crewlet-carry ok 2 taken a0 local-ea1f3946d3520be16f611ee7367518e570e846c06e424cd32a9a70382b40fccb; taken a1 local-787296bfc9ca5a4e71a50693dc3b27a5aa76a9575c4188e0cca1d792da08da29;
+  reader alone: Hermes's reader opens the store
+  reader alone: query 'lorem3': ok True, sessions ['local-ea1f3946d3520be16f611ee7367518e570e846c06e424cd32a9a70382b40fccb'] (0.085 s)
+  reader alone: query 'processed': ok True, sessions ['local-787296bfc9ca5a4e71a50693dc3b27a5aa76a9575c4188e0cca1d792da08da29'] (0.020 s)
+  reader alone: query 'steer': ok True, sessions ['local-5ce85016f900d581d907a3b31188a495db138d524f1f8fe72a0a6b1324fa4b55'] (0.020 s)
+  reader alone: query '': ok True, sessions ['local-5ce85016f900d581d907a3b31188a495db138d524f1f8fe72a0a6b1324fa4b55', 'local-787296bfc9ca5a4e71a50693dc3b27a5aa76a9575c4188e0cca1d792da08da29', 'local-ea1f3946d3520be16f611ee7367518e570e846c06e424cd32a9a70382b40fccb'] (0.019 s)
+  after the gateway's writer opened it: Hermes's reader opens the store
+  after the gateway's writer opened it: query 'lorem3': ok True, sessions ['local-ea1f3946d3520be16f611ee7367518e570e846c06e424cd32a9a70382b40fccb'] (0.014 s)
+  after the gateway's writer opened it: query 'processed': ok True, sessions ['local-787296bfc9ca5a4e71a50693dc3b27a5aa76a9575c4188e0cca1d792da08da29'] (0.014 s)
+  after the gateway's writer opened it: query 'steer': ok True, sessions ['local-5ce85016f900d581d907a3b31188a495db138d524f1f8fe72a0a6b1324fa4b55'] (0.013 s)
+  after the gateway's writer opened it: query '': ok True, sessions ['local-5ce85016f900d581d907a3b31188a495db138d524f1f8fe72a0a6b1324fa4b55', 'local-787296bfc9ca5a4e71a50693dc3b27a5aa76a9575c4188e0cca1d792da08da29', 'local-ea1f3946d3520be16f611ee7367518e570e846c06e424cd32a9a70382b40fccb'] (0.012 s)
+case fresh
+  search: crewlet-carry ok 2 taken a0 local-ea1f3946d3520be16f611ee7367518e570e846c06e424cd32a9a70382b40fccb; taken a1 local-787296bfc9ca5a4e71a50693dc3b27a5aa76a9575c4188e0cca1d792da08da29;
+  reader alone: Hermes's reader opens the store
+  reader alone: query 'lorem3': ok True, sessions ['local-ea1f3946d3520be16f611ee7367518e570e846c06e424cd32a9a70382b40fccb'] (0.032 s)
+  reader alone: query 'processed': ok True, sessions ['local-787296bfc9ca5a4e71a50693dc3b27a5aa76a9575c4188e0cca1d792da08da29'] (0.018 s)
+  reader alone: query 'steer': ok True, sessions [] (0.012 s)
+  reader alone: query '': ok True, sessions ['local-787296bfc9ca5a4e71a50693dc3b27a5aa76a9575c4188e0cca1d792da08da29', 'local-ea1f3946d3520be16f611ee7367518e570e846c06e424cd32a9a70382b40fccb'] (0.013 s)
+  after the gateway's writer opened it: Hermes's reader opens the store
+  after the gateway's writer opened it: query 'lorem3': ok True, sessions ['local-ea1f3946d3520be16f611ee7367518e570e846c06e424cd32a9a70382b40fccb'] (0.019 s)
+  after the gateway's writer opened it: query 'processed': ok True, sessions ['local-787296bfc9ca5a4e71a50693dc3b27a5aa76a9575c4188e0cca1d792da08da29'] (0.018 s)
+  after the gateway's writer opened it: query 'steer': ok True, sessions [] (0.016 s)
+  after the gateway's writer opened it: query '': ok True, sessions ['local-787296bfc9ca5a4e71a50693dc3b27a5aa76a9575c4188e0cca1d792da08da29', 'local-ea1f3946d3520be16f611ee7367518e570e846c06e424cd32a9a70382b40fccb'] (0.019 s)
+case hidden source
+  search: crewlet-carry ok 1 taken a0 local-ea1f3946d3520be16f611ee7367518e570e846c06e424cd32a9a70382b40fccb;
+  query 'lorem3' over a session of source subagent: sessions []
+# At the bound, on two VM cores of their own, two runs: sixteen archives of session-compacted.jsonl under ids of
+# their own, each grown with user messages of 4 KiB of words (each its own display identity and uid) to 16 MiB,
+# 256 MiB of dumps in all (SearchedMaxSessions, SearchedPlainMaxBytes): a store's first launch, fresh and
+# continued, taking them in; then one such session of 256 MiB restored as a continued session is
+# (SessionPlainMaxBytes). Each later launch kind is measured below.
+bound: 16 archives, 256 MiB of dumps, 5 MiB gzipped
+  fresh, first launch: search crewlet-carry ok 16 in 146.2 s, store 699 MiB (16 taken, 0 kept, 0 removed, 0 skipped, 0 unremoved)
+  continued, first launch: search crewlet-carry ok 16 in 157.9 s, store 699 MiB (16 taken, 0 kept, 0 removed, 0 skipped, 0 unremoved)
+  restore of one session of 256 MiB: crewlet-carry ok local-ea1f3946d3520be16f611ee7367518e570e846c06e424cd32a9a70382b400016 in 157.4 s, store 702 MiB
+bound: 16 archives, 256 MiB of dumps, 5 MiB gzipped
+  fresh, first launch: search crewlet-carry ok 16 in 163.6 s, store 699 MiB (16 taken, 0 kept, 0 removed, 0 skipped, 0 unremoved)
+  continued, first launch: search crewlet-carry ok 16 in 115.8 s, store 699 MiB (16 taken, 0 kept, 0 removed, 0 skipped, 0 unremoved)
+  restore of one session of 256 MiB: crewlet-carry ok local-ea1f3946d3520be16f611ee7367518e570e846c06e424cd32a9a70382b400016 in 105.1 s, store 702 MiB
+# What a fresh run writes into its store, on real Hermes 0.23.3: two fresh launches in one direct box, each handed
+# the compacted and the failed sessions, the stand-in model calling session_search. Each table's rows the first run
+# added to the store the carry script built from the two archives alone, each row named by the columns naming the
+# run's session (run0) or its admission (adm0), or a searched one; state_meta by key. Then the second launch's
+# store against the first's, and every row of the second's still naming the first run's session or admission.
+run sessions: ['local-507622ddddb2c39ce812607c805bd1918ae8872430e3375127e0859947f65f65'] admissions: ['b6eb400d731743c9b1f5de59b0ab42e1'] workers: []
+  gateway_heartbeats                 +1 -0  names none x1
+  gateway_routing                    +2 -0  entry_jsoninrun0, session_keyinrun0 x2
+  messages                           +6 -0  session_id=run0 x4; platform_message_id=adm0, session_id=run0 x1; contentincompacted, session_id=run0 x1
+  messages_fts                       +6 -0  names none x5; contentincompacted x1
+  messages_fts_data                  +5 -14  names none x5
+  messages_fts_docsize               +6 -0  names none x6
+  messages_fts_idx                   +1 -10  names none x1
+  messages_fts_trigram               +4 -0  names none x4
+  messages_fts_trigram_data          +4 -2  names none x4
+  messages_fts_trigram_docsize       +4 -0  names none x4
+  messages_fts_trigram_idx           +2 -0  names none x2
+  runtime_epoch                      +1 -0  names none x1
+  schema_version                     +1 -0  names none x1
+  session_admissions                 +1 -0  admission_id=adm0, lineage_jsoninrun0, target_session_id=run0 x1
+  session_model_usage                +1 -0  session_id=run0 x1
+  sessions                           +1 -0  chat_id=run0, id=run0, origin_jsoninrun0, session_keyinrun0 x1
+  sqlite_sequence                    +2 -1  names none x2
+  state_meta                         +8 -0  names none x6; keyinrun0, valueinrun0 x1; keyinadm0, valueincompacted, valueinrun0 x1
+      state_meta key store_instance_id -> 
+      state_meta key store_created_at_utc -> 
+      state_meta key message_uid_backfill -> 
+      state_meta key legacy_refusal_repair -> 
+      state_meta key fts_storage_version -> 
+      state_meta key db_file_generation -> 
+      state_meta key gateway.local_policy.v1:local-507622ddddb2c39ce812607c805bd1918ae8872430e3375127e0859947f6 -> names run0
+      state_meta key gateway.admission.result.v1.b6eb400d731743c9b1f5de59b0ab42e1 -> names run0,compacted
+  system_prompts                     +2 -0  names none x2
+second launch: carry search kept both (no rebuild); its store against the first's:
+run sessions: ['local-8bbb88a4f012da3a997274b7c10a7ee391d3c85312cbf8e95a254d8409455cf2'] admissions: ['b0d1c9929a5944a1921db08f93d3f333'] workers: []
+  gateway_heartbeats                 +1 -0  names none x1
+  gateway_routing                    +2 -2  entry_jsoninrun0, session_keyinrun0 x2
+  messages                           +4 -6  session_id=run0 x2; platform_message_id=adm0, session_id=run0 x1; contentinfailed, session_id=run0 x1
+  messages_fts                       +3 -5  names none x2; contentinfailed x1
+  messages_fts_data                  +7 -2  names none x7
+  messages_fts_docsize               +4 -6  names none x4
+  messages_fts_idx                   +5 -0  names none x5
+  messages_fts_trigram               +1 -2  names none x1
+  messages_fts_trigram_data          +5 -2  names none x5
+  messages_fts_trigram_docsize       +3 -4  names none x3
+  messages_fts_trigram_idx           +3 -0  names none x3
+  runtime_epoch                      +1 -1  names none x1
+  session_admissions                 +1 -1  admission_id=adm0, lineage_jsoninrun0, target_session_id=run0 x1
+  session_model_usage                +1 -1  session_id=run0 x1
+  sessions                           +1 -1  chat_id=run0, id=run0, origin_jsoninrun0, session_keyinrun0 x1
+  sqlite_sequence                    +2 -2  names none x2
+  state_meta                         +2 -2  keyinrun0, valueinrun0 x1; keyinadm0, valueinfailed, valueinrun0 x1
+      state_meta key gateway.local_policy.v1:local-8bbb88a4f012da3a997274b7c10a7ee391d3c85312cbf8e95a254d840945 -> names run0
+      state_meta key gateway.admission.result.v1.b0d1c9929a5944a1921db08f93d3f333 -> names run0,failed
+residue of the earlier run's ['b6eb400d731743c9b1f5de59b0ab42e1', 'local-507622ddddb2c39ce812607c805bd1918ae8872430e3375127e0859947f65f65'] -> none
+# Each later launch kind at the bound, on two VM cores of their own, two runs, the sixteen above taken in first.
+# The same conversation: the store continued, handed the sixteen unchanged, then one of them changed; its own
+# session the steered fixture's, then one of SessionPlainMaxBytes. Fresh after a run: the store holding that
+# session too, live with its admission, keys and a route, the fresh run handed the sixteen unchanged, then (from
+# the same store) one changed; then the earlier session's rows left by id. Another conversation: that store,
+# continuing another session carried to it (compacted-twice's, then a second of SessionPlainMaxBytes): the
+# reseat, then the search. Every delete merges the full-text indexes and copies the store into a new file, so
+# the file shrinks to its live rows (695 MiB, from 699; 1393 from 1401) and its cost grows with the store. The
+# kinds' alternative, building the store again, costs a first launch (above), and for another conversation the
+# carried session's restore too.
+  same conversation, small own, next, unchanged: search crewlet-carry ok 16 in 0.1 s, store 699 MiB (0 taken, 16 kept, 0 removed, 0 skipped, 0 unremoved)
+  same conversation, small own, next, one changed: search crewlet-carry ok 16 in 23.1 s, store 695 MiB (1 taken, 15 kept, 1 removed, 0 skipped, 0 unremoved)
+  same conversation, own at the bound, next, unchanged: search crewlet-carry ok 16 in 0.1 s, store 1401 MiB (0 taken, 16 kept, 0 removed, 0 skipped, 0 unremoved)
+  same conversation, own at the bound, next, one changed: search crewlet-carry ok 16 in 40.6 s, store 1393 MiB (1 taken, 15 kept, 1 removed, 0 skipped, 0 unremoved)
+  fresh after a run (steered), unchanged: search crewlet-carry ok 16 in 17.6 s, store 695 MiB (0 taken, 16 kept, 0 removed, 0 skipped, 0 unremoved), earlier rows left 0
+  fresh after a run (steered), one changed: search crewlet-carry ok 16 in 25.9 s, store 695 MiB (1 taken, 15 kept, 1 removed, 0 skipped, 0 unremoved), earlier rows left 0
+  fresh after a run (at the bound), unchanged: search crewlet-carry ok 16 in 75.5 s, store 695 MiB (0 taken, 16 kept, 0 removed, 0 skipped, 0 unremoved), earlier rows left 0
+  fresh after a run (at the bound), one changed: search crewlet-carry ok 16 in 98.6 s, store 696 MiB (1 taken, 15 kept, 1 removed, 0 skipped, 0 unremoved), earlier rows left 0
+  another conversation (steered, carried compacted-twice), unchanged: reseat crewlet-carry ok local-04d91ea4252bab4f1ecf79dd3acee04ecea3c499618babffa524e713a7fe9ad1 in 27.9 s, search crewlet-carry ok 16 in 0.1 s, 28.0 s in all, store 695 MiB (0 taken, 16 kept, 0 removed, 0 skipped, 0 unremoved)
+  another conversation (steered, carried compacted-twice), one changed: reseat crewlet-carry ok local-04d91ea4252bab4f1ecf79dd3acee04ecea3c499618babffa524e713a7fe9ad1 in 26.4 s, search crewlet-carry ok 16 in 20.4 s, 46.8 s in all, store 696 MiB (1 taken, 15 kept, 1 removed, 0 skipped, 0 unremoved)
+  another conversation (at the bound, carried another at the bound), unchanged: reseat crewlet-carry ok local-ea1f3946d3520be16f611ee7367518e570e846c06e424cd32a9a70382b400017 in 194.4 s, search crewlet-carry ok 16 in 0.1 s, 194.5 s in all, store 1393 MiB (0 taken, 16 kept, 0 removed, 0 skipped, 0 unremoved)
+  another conversation (at the bound, carried another at the bound), one changed: reseat crewlet-carry ok local-ea1f3946d3520be16f611ee7367518e570e846c06e424cd32a9a70382b400017 in 230.5 s, search crewlet-carry ok 16 in 43.9 s, 274.4 s in all, store 1393 MiB (1 taken, 15 kept, 1 removed, 0 skipped, 0 unremoved)
+  same conversation, small own, next, unchanged: search crewlet-carry ok 16 in 0.1 s, store 699 MiB (0 taken, 16 kept, 0 removed, 0 skipped, 0 unremoved)
+  same conversation, small own, next, one changed: search crewlet-carry ok 16 in 24.7 s, store 695 MiB (1 taken, 15 kept, 1 removed, 0 skipped, 0 unremoved)
+  same conversation, own at the bound, next, unchanged: search crewlet-carry ok 16 in 0.1 s, store 1401 MiB (0 taken, 16 kept, 0 removed, 0 skipped, 0 unremoved)
+  same conversation, own at the bound, next, one changed: search crewlet-carry ok 16 in 43.2 s, store 1393 MiB (1 taken, 15 kept, 1 removed, 0 skipped, 0 unremoved)
+  fresh after a run (steered), unchanged: search crewlet-carry ok 16 in 19.4 s, store 695 MiB (0 taken, 16 kept, 0 removed, 0 skipped, 0 unremoved), earlier rows left 0
+  fresh after a run (steered), one changed: search crewlet-carry ok 16 in 25.7 s, store 695 MiB (1 taken, 15 kept, 1 removed, 0 skipped, 0 unremoved), earlier rows left 0
+  fresh after a run (at the bound), unchanged: search crewlet-carry ok 16 in 73.8 s, store 695 MiB (0 taken, 16 kept, 0 removed, 0 skipped, 0 unremoved), earlier rows left 0
+  fresh after a run (at the bound), one changed: search crewlet-carry ok 16 in 88.5 s, store 696 MiB (1 taken, 15 kept, 1 removed, 0 skipped, 0 unremoved), earlier rows left 0
+  another conversation (steered, carried compacted-twice), unchanged: reseat crewlet-carry ok local-04d91ea4252bab4f1ecf79dd3acee04ecea3c499618babffa524e713a7fe9ad1 in 28.6 s, search crewlet-carry ok 16 in 0.1 s, 28.7 s in all, store 695 MiB (0 taken, 16 kept, 0 removed, 0 skipped, 0 unremoved)
+  another conversation (steered, carried compacted-twice), one changed: reseat crewlet-carry ok local-04d91ea4252bab4f1ecf79dd3acee04ecea3c499618babffa524e713a7fe9ad1 in 35.2 s, search crewlet-carry ok 16 in 19.6 s, 54.7 s in all, store 696 MiB (1 taken, 15 kept, 1 removed, 0 skipped, 0 unremoved)
+  another conversation (at the bound, carried another at the bound), unchanged: reseat crewlet-carry ok local-ea1f3946d3520be16f611ee7367518e570e846c06e424cd32a9a70382b400017 in 189.4 s, search crewlet-carry ok 16 in 0.1 s, 189.5 s in all, store 1393 MiB (0 taken, 16 kept, 0 removed, 0 skipped, 0 unremoved)
+  another conversation (at the bound, carried another at the bound), one changed: reseat crewlet-carry ok local-ea1f3946d3520be16f611ee7367518e570e846c06e424cd32a9a70382b400017 in 269.0 s, search crewlet-carry ok 16 in 39.5 s, 308.5 s in all, store 1393 MiB (1 taken, 15 kept, 1 removed, 0 skipped, 0 unremoved)
+# The box's SQLite, read through `hermes --run-module` as the carry script runs: Hermes 0.23.3's Python (uv's
+# CPython 3.14) links SQLite 3.53.1, `pragma secure_delete` 0 by default, FTS5 taking 'secure-delete'. A page
+# Hermes frees, or a cell it moves, keeps its bytes until reused; so a delete merges each index into its live
+# rows and copies the store into a new file (hermes_carry.py's fts_merged and scrubbed).
+  sqlite 3.53.1, secure_delete default 0, fts5 secure-delete accepted
+# FTS5's 'secure-delete' instead of the merge, SQLite 3.46.1 (the host's Python) on one laptop core: a table of
+# messages of 4 KiB with two external-content indexes as Hermes's (one unicode61, one trigram) and its delete
+# triggers, one session's N rows deleted beside another's N with the option set on both indexes first, against
+# the same delete followed by 'optimize' on both. The option's cost grows
+# faster than N, hours at SessionPlainMaxBytes (65,536 such messages); a plain delete and 'optimize' grows with
+# the index, 1.1 s beside 16,000 rows.
+  N=500: secure-delete 6.19 s, delete and optimize 0.14 s
+  N=1000: secure-delete 8.87 s, delete and optimize 0.32 s
+  N=2000: secure-delete 34.84 s, delete and optimize 0.69 s
+  N=500 beside 16,000: delete and optimize 1.13 s
+# Each step of a delete at the bound, on two VM cores, under the box's default (secure_delete off on every
+# connection but where a step sets it): a fresh run in a box whose store holds the sixteen above beside an earlier
+# run's session of SessionPlainMaxBytes, its search handed the sixteen unchanged, the carry script cut to each
+# step. The merge costs most; the copy of the 695 MiB left takes 2.2 s, and a merge without it, its pages written
+# into the old file through the log, costs more. Without the copy, a word Hermes's own merges or rewrites freed
+# stays (TestASessionDeletedFromAHermesStoreLeavesNoByteOfItsWords: on freelist pages freed before the carry ran,
+# which secure_delete on the carry's connection does not reach); with it, secure_delete and a checkpoint add none.
+  store before: 1401 MiB
+  delete alone: 33.2 s, store 1401 MiB
+  delete, secure_delete on: 34.4 s, store 1401 MiB
+  delete, secure_delete on, merge, wal_checkpoint(TRUNCATE): 66.2 s, store 1401 MiB
+  delete, merge, copy (as built): 56.1 s, store 695 MiB
+  delete, secure_delete on, merge, checkpoint, copy: 70.0 s, store 695 MiB
+  VACUUM INTO alone, of the 695 MiB store: 2.2 s
+# Each launch kind on real Hermes 0.23.3, four launches in one direct box, each handed the compacted and the
+# failed sessions, the stand-in model calling session_search: conversation A fresh; B fresh (fresh after a run);
+# A continued from the archive its first launch captured (another conversation: the session gate's reseat); A
+# again (the same conversation). For each of the last three, on copies of the store the launch started from: the
+# carry script in place, against a store built again from the run's pack and the two archives, every row of the
+# 27 tables compared (the full-text indexes derive from messages; message ids and display order aside, which a
+# store built again numbers afresh), each step timed under Hermes's own interpreter on two VM cores.
+  fresh after a run: in place 0.14 s (2 kept), built again 1.38 s (2 taken); 27 tables the same
+  another conversation: in place reseat 0.14 s + search 0.09 s (2 kept), built again restore 0.91 s + search 0.16 s (2 taken); 27 tables the same
+  same conversation: in place 0.23 s (2 kept), built again dump 0.13 s + restore 1.78 s + search 0.20 s (2 taken); 26 tables the same, gateway_routing holding in place the route Hermes keeps for the run's own session (1 row, built again 0)
+# The dropped conversation's words in the bytes of the store and its log: after B's launch (A's session deleted
+# by its search) MAINBRIEF 0; on copies of the store B started from, MAINBRIEF 1 without the copy into a new
+# file, 0 without the indexes' merge, 1 without either; after the reseat, B's OTHERBRIEF 0.
+# What the four launches wrote, by table (all 27, and the two full-text indexes): sessions, messages and both
+# indexes, session_model_usage, session_admissions, state_meta, system_prompts, gateway_routing,
+# gateway_heartbeats, runtime_epoch and schema_version. None left a row in async_delegations, compression_locks,
+# conversation_generations, delivery_obligations, gateway_hygiene_state, the eight hosted_room tables,
+# resumable_subagents, session_turn_leases, worker_executions or worker_receipts: a real turn wrote none of them.

@@ -913,6 +913,11 @@ type FakeRunner struct {
 	// first launch.
 	Refuses, RefusedSaid bool
 
+	// Searches is what [FakeRunner.SearchesSessions] answers: the harness this
+	// fake stands in for searches its own store. Set it before the first
+	// launch.
+	Searches bool
+
 	// Exports is what [FakeRunner.ExportsTelemetry] answers: the harness this
 	// fake stands in for exports its run's OTLP to the engine's receiver.
 	// Set it before the first launch.
@@ -2330,6 +2335,15 @@ func (r *FakeRunner) RefusesResume() bool {
 	defer r.mu.Unlock()
 	return r.Refuses
 }
+
+// SearchesSessions implements [SessionSearcher].
+func (r *FakeRunner) SearchesSessions() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.Searches
+}
+
+var _ SessionSearcher = (*FakeRunner)(nil)
 
 // FellBackRefused implements [ResumeRefuser].
 func (r *FakeRunner) FellBackRefused(context.Context, Sandbox) (bool, error) {

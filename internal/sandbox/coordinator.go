@@ -715,6 +715,10 @@ type CoordinatorOptions struct {
 	// fresh id, so a minting harness's job binds only the session it continued.
 	Holders SessionHolders
 
+	// Searches is the seat's other sessions a harness searching its own store
+	// is handed (searched.go). Nil hands none.
+	Searches SessionSearches
+
 	// Saves is the fleet's ledger of each seat's saves, which a save of a running
 	// job is charged against before its stamp (saveledger.go): the engine's
 	// coordination store. Nil takes no save.
@@ -882,7 +886,8 @@ type Coordinator struct {
 	// bound, still being kept ([captureRestFor]); holdingsWait bounds reading what a cut-off session
 	// holds ([holdingsReadWait]).
 	restore      SessionRestore
-	holders      SessionHolders // [CoordinatorOptions.Holders]
+	holders      SessionHolders  // [CoordinatorOptions.Holders]
+	searches     SessionSearches // [CoordinatorOptions.Searches]
 	relaunchWait time.Duration
 	captureRest  func(archive int64, media int, bound captureBound) time.Duration
 	holdingsWait time.Duration
@@ -1205,6 +1210,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		keep:               opts.Keep,
 		restore:            opts.Restore,
 		holders:            opts.Holders,
+		searches:           opts.Searches,
 		saves: saveState{ledger: opts.Saves, slots: make(chan struct{}, maxConcurrentSaves),
 			memos: map[string]*saveMemo{}},
 		sharedPack:    make(chan struct{}, 1),
@@ -2676,9 +2682,9 @@ func cutShort(result Result, why, asked string) Result {
 // worded as the wall-clock cap: the two endings are told apart.
 func endedAtTurnCap(result Result, turnCap int, asked string) Result {
 	result.TurnCapExceeded, result.RoundCapped = true, false
-	return cutShort(result, fmt.Sprintf("the engine ended the run at its turn cap of %d model requests: while it "+
-		"worked its stream showed more requests than the cap allows, or lines too long to read that could hide "+
-		"them; what it had done by then is collected", turnCap), asked)
+	return cutShort(result, fmt.Sprintf("the engine ended the run at its turn cap of %d agent steps: while it "+
+		"worked, the engine's count of its record showed more steps than the cap allows, or the record held "+
+		"lines too long to read that could hide them; what it had done by then is collected", turnCap), asked)
 }
 
 // readPushes sets what a collected run pushed to Gitlet on its result, from the
@@ -3002,6 +3008,12 @@ func collectedRecord(run PendingRun, facts LaunchRecord, result Result, pinned i
 		Brief:                   string(facts.Brief),
 		HarnessSessionContinued: result.Continued,
 		SessionNotContinued:     finalNotContinued(run, facts, result),
+		// AND THE SEAT'S OTHER SESSIONS ITS BOX DID NOT TAKE IN, by the box's
+		// word, each held to its shape where it was read.
+		SessionsSearchSkipped: result.SearchSkipped,
+		// AND A DELETE ITS STORE REFUSED, at the executor log's bound for a
+		// reason: the box's word, which its agent can write.
+		SessionsSearchUnremoved: unkeptReason(result.SearchUnremoved),
 	}
 	// The window the run was pinned to, as its runner pins the model its launch
 	// recorded ([windowPinner]), none for a runner that pins none.
@@ -3010,7 +3022,7 @@ func collectedRecord(run PendingRun, facts LaunchRecord, result Result, pinned i
 		rec.SessionTakenBytes = kept.Bytes
 		// AND WHY IT WAS NOT KEPT, at the executor log's bound for the reason: it
 		// quotes the take's refusal, which can quote the box's archive.
-		rec.SessionNotKept = boundReason(kept.NotKept, executorkeep.UnkeptReasonMaxBytes)
+		rec.SessionNotKept = unkeptReason(kept.NotKept)
 		rec.SessionNotKeptLoss = kept.Loss
 	}
 	rec.StartedAt = facts.StartedAt.UTC()

@@ -8074,6 +8074,10 @@ ul.md-tasks > li > input[type="checkbox"] {
   font-size: var(--font-size-xs);
   text-align: start;
   cursor: pointer;
+  /* THE WATERFALL'S SURFACE UNDER A LANE'S MARKS, whatever the lane's wash: the
+     rung the palette measures a tag's ink over. Over a chosen lane's tint a
+     note's mark read 4.4:1 in light. */
+  --crewlet-tag-ground: var(--color-surface-elevated);
 }
 .waterfall-rows li:last-child .wf-row {
   border-bottom: 0;
@@ -8098,11 +8102,13 @@ ul.md-tasks > li > input[type="checkbox"] {
 .wf-name {
   min-width: 0;
 }
-/* THE NAME KEEPS ITS WORDS, the model beside it gives way first: with both
-   shrinking alike, a narrow label read "Reflect… after the last p…" — half
-   of each, and neither the span a reader was looking for. */
+/* THE NAME KEEPS ITS WORDS while the model beside it can give: the model,
+   server or harness grows from nothing into what the line leaves it, up to its
+   own width, so it is cut first. Shrinking both alike drew "Reflect… after
+   the last p…": half of each, and neither the span a reader looked for. */
 .wf-sub {
-  flex: 0 1000 auto;
+  flex: 1 1 0;
+  max-width: max-content;
   min-width: 0;
   color: var(--color-text-tertiary);
   font-family: var(--font-family-mono);
@@ -8113,14 +8119,6 @@ ul.md-tasks > li > input[type="checkbox"] {
 .wf-row:is([data-kind="turn"], [data-kind="phase"], [data-kind="invocation"], [data-kind="run"])
   .wf-name {
   font-weight: var(--font-weight-medium);
-}
-.wf-steer {
-  flex: none;
-  padding: 0 var(--spacing-1);
-  border-radius: var(--radius-chip);
-  background: var(--color-feedback-info-soft);
-  color: var(--color-feedback-info-ink);
-  font-size: var(--font-size-2xs);
 }
 .wf-track {
   position: relative;

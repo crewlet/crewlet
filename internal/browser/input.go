@@ -80,13 +80,13 @@ func (b Batch) Command(epoch int64) Command {
 // each left out where its kind has none: a mouse event's Action (a
 // MouseAction), point (X, Y, viewport CSS pixels from 0 to MaxDeviceSize),
 // Button (on all but a move), Clicks (1 to MaxClicks, on a down or a click),
-// Modifiers and Frame; a wheel's point, DX and DY (each within
-// MaxWheelDelta), Modifiers and Frame; a key event's Action (a KeyAction),
-// Key or Code, and Modifiers; a text event's Text and Source; a tab event's
-// Tab, put in view; a nav event's Action (a NavAction); a dialog event's
-// Dialog and Action (a DialogAction), and a prompt's answer as Text; a select
-// event's Select and the one Value chosen, at most MaxOptionValueBytes, left
-// out where it is an option's empty value; a confirm_field's Field; and a
+// Modifiers and Frame; a wheel's point, DX and DY (each within MaxWheelDelta),
+// Modifiers and Frame; a key event's Action (a KeyAction), Key or Code, and
+// Modifiers; a text event's Text, Source and, on a space typed, Modifiers; a
+// tab event's Tab, put in view; a nav event's Action (a NavAction); a dialog
+// event's Dialog and Action (a DialogAction), and a prompt's answer as Text; a
+// select event's Select and the one Value chosen, at most MaxOptionValueBytes,
+// left out where it is an option's empty value; a confirm_field's Field; and a
 // copy and a release, none. A point is a pointer, since 0 is one.
 type Event struct {
 	Kind   EventKind   `json:"kind"`
@@ -101,13 +101,16 @@ type Event struct {
 	DX        *float64   `json:"dx,omitzero"`
 	DY        *float64   `json:"dy,omitzero"`
 	// Key is a key event's named key; Code, only with Alt, Control or Meta
-	// among its Modifiers, the letter's or digit's key it names by its place.
+	// among its Modifiers, the key it names by its place ([KeyCode]).
 	Key  NamedKey `json:"key,omitzero"`
 	Code KeyCode  `json:"code,omitzero"`
 	// Text is what a person typed, pasted or composed, 1 to MaxTextChars code
 	// points with LF and TAB its only controls, as Source says it came; or,
 	// accepting a prompt, their answer, so bounded, left out to take the
-	// prompt's own default.
+	// prompt's own default. Of a person's text only one space typed names
+	// Modifiers, Shift alone: Shift changes no space's text but what a page
+	// reads of its key (Shift+Space scrolls up), and any other character
+	// arrives as what Shift made of it.
 	Text   string     `json:"text,omitzero" untrusted:"fence"`
 	Source TextSource `json:"source,omitzero"`
 	Tab    string     `json:"tab,omitzero"`
@@ -254,10 +257,15 @@ func NamedKeys() []NamedKey {
 // Valid reports whether k is a named key.
 func (k NamedKey) Valid() bool { return slices.Contains(NamedKeys(), k) }
 
-// KeyCode is a letter's or a digit's key by its place, KeyA to KeyZ and
-// Digit0 to Digit9, which a key event names only under Alt, Control or Meta:
-// a shortcut, whose letter no layout changes, while text a person types
-// arrives committed, whatever their layout.
+// KeyCode is a key that types a character, by its place on a US layout as
+// the browser names it (KeyboardEvent.code): a letter's, KeyA to KeyZ; a
+// digit's, Digit0 to Digit9; punctuation's, Minus to Backquote; Space; or a
+// keypad operator's. A key event names one only under Alt, Control or Meta: a
+// shortcut, which a page reads as that key and the character it bears on that
+// layout, the box's keyboard (Playwright's), while text a person types
+// arrives committed, whatever their layout. That keyboard has no ISO layout's
+// extra key (IntlBackslash), and plays the keypad's digits and point as the
+// keys they move by with NumLock off, so none of them is one.
 type KeyCode string
 
 // The key codes.
@@ -298,6 +306,24 @@ const (
 	CodeDigit7 KeyCode = "Digit7"
 	CodeDigit8 KeyCode = "Digit8"
 	CodeDigit9 KeyCode = "Digit9"
+
+	CodeMinus        KeyCode = "Minus"
+	CodeEqual        KeyCode = "Equal"
+	CodeBracketLeft  KeyCode = "BracketLeft"
+	CodeBracketRight KeyCode = "BracketRight"
+	CodeBackslash    KeyCode = "Backslash"
+	CodeSemicolon    KeyCode = "Semicolon"
+	CodeQuote        KeyCode = "Quote"
+	CodeComma        KeyCode = "Comma"
+	CodePeriod       KeyCode = "Period"
+	CodeSlash        KeyCode = "Slash"
+	CodeBackquote    KeyCode = "Backquote"
+	CodeSpace        KeyCode = "Space"
+
+	CodeNumpadDivide   KeyCode = "NumpadDivide"
+	CodeNumpadMultiply KeyCode = "NumpadMultiply"
+	CodeNumpadSubtract KeyCode = "NumpadSubtract"
+	CodeNumpadAdd      KeyCode = "NumpadAdd"
 )
 
 // KeyCodes is every key code.
@@ -305,7 +331,9 @@ func KeyCodes() []KeyCode {
 	return []KeyCode{CodeKeyA, CodeKeyB, CodeKeyC, CodeKeyD, CodeKeyE, CodeKeyF, CodeKeyG, CodeKeyH, CodeKeyI, CodeKeyJ,
 		CodeKeyK, CodeKeyL, CodeKeyM, CodeKeyN, CodeKeyO, CodeKeyP, CodeKeyQ, CodeKeyR, CodeKeyS, CodeKeyT, CodeKeyU,
 		CodeKeyV, CodeKeyW, CodeKeyX, CodeKeyY, CodeKeyZ, CodeDigit0, CodeDigit1, CodeDigit2, CodeDigit3, CodeDigit4,
-		CodeDigit5, CodeDigit6, CodeDigit7, CodeDigit8, CodeDigit9}
+		CodeDigit5, CodeDigit6, CodeDigit7, CodeDigit8, CodeDigit9, CodeMinus, CodeEqual, CodeBracketLeft,
+		CodeBracketRight, CodeBackslash, CodeSemicolon, CodeQuote, CodeComma, CodePeriod, CodeSlash, CodeBackquote,
+		CodeSpace, CodeNumpadDivide, CodeNumpadMultiply, CodeNumpadSubtract, CodeNumpadAdd}
 }
 
 // Valid reports whether c is a key code.
@@ -328,7 +356,7 @@ func TextSources() []TextSource { return []TextSource{SourceTyped, SourcePaste, 
 // Valid reports whether s is a source of committed text.
 func (s TextSource) Valid() bool { return slices.Contains(TextSources(), s) }
 
-// Modifier is a key held through a mouse, wheel or key event.
+// Modifier is a key held through a mouse, wheel, key or text event.
 type Modifier string
 
 // The modifiers, spelled as the browser names its keys.
