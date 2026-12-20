@@ -131,13 +131,14 @@ type Hearing struct {
 type HeardOutcome string
 
 const (
-	// HeardNow: the row took it, and the run is to be carried on with it.
+	// HeardNow is a message or mail the row took: the run is to be carried on
+	// with it.
 	HeardNow HeardOutcome = "heard"
-	// HeardBefore: the message is the one the row holds already, or mail
-	// beside one: the run has it, and nothing is written.
+	// HeardBefore is the message the row holds already, or mail beside one:
+	// the run has it, and nothing is written.
 	HeardBefore HeardOutcome = "heard_before"
-	// HeardNotParked: no job of the row waits in that meet now. The message
-	// is the delivery order's to place elsewhere.
+	// HeardNotParked is a row with no job waiting in that meet now: the
+	// message is the delivery order's to place elsewhere.
 	HeardNotParked HeardOutcome = "not_parked"
 )
 
