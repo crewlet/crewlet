@@ -279,8 +279,14 @@ const NOT_A_DRAFT: Readonly<Record<string, string>> = {
     "one message: a comment on a whole version, posted and cleared; an open artifact declares no draft",
   "routes/artifacts/comments/DraftComposer.tsx":
     "one message: a comment on a pinned part, posted and cleared; an open artifact declares no draft",
+  "routes/live/browser/control/Copying.tsx":
+    "not an editor: a copy's words the clipboard refused, read only, to copy by hand, gone with the hold, in a panel Ask Crewlet is sent no part of",
   "routes/live/browser/control/HandBackForm.tsx":
     "one message: the note a seat's browser is handed back with, sent once, in a panel Ask Crewlet is sent no part of",
+  "routes/live/browser/control/Holding.tsx":
+    "one message: text sent to the page of a seat's browser a person holds, sent and cleared, in a panel Ask Crewlet is sent no part of",
+  "routes/live/browser/control/PageAsks.tsx":
+    "one message: a person's answer to a page's prompt in a seat's browser, sent once and gone with its dialog, in a panel Ask Crewlet is sent no part of",
   "routes/org/builder/dialogParts.tsx":
     "modal: the fields of the builder's side sheet and dialogs, the sheet's or the dialog's own until its Apply, Add, Move or Delete records them",
   "routes/settings/AccessDialogs.tsx":

@@ -1169,7 +1169,24 @@
   - `internal/agent/builtin.TestTheResetIsTheSeatLeadsAlone`
   - `internal/sandbox/executor.TestEveryPlanStoreDropsItsFilesOnReset`
   - `internal/sandbox/executor.TestTheResetRefusesARunnerWithoutPlanFiles`
-- **Measured:** a harness's session of a day's work compresses to one or two mebibytes, and one that read a whole 20 MiB PDF, Claude Code's limit, to 40.1 MiB as kept; bounded here at 48 MiB of text and 94 MiB in all, so a session holding more than that is not kept (crewlet/crewlet#1626); at the reference company's 3 000 turns a day the log that names the sessions grows about 32 MB a day, about a kibibyte of it each turn's first read of its conversation (its `begin`), while the sessions themselves would be gigabytes; crewlet-operator's smallest data volumes leave 448 MiB (12Gi with the objects in S3, and 16Gi beside the nats bucket) above the other logs at their floors, and this log, scaled to its 64 MiB floor there, still fits both — the minimum classes do not move, but the least a fresh node boots in rises by 64 MiB of logs (12348030975 bytes of broker on nats, up 85.3 MiB with the bucket's quarter beside it, and 64 MiB on S3), which is what the operator's own floors follow. At that floor the log holds about two days at the reference company's rate, under the seven-day `min_age` a healthy trim keeps, so a company above about thirty seats on those volumes sets `stream.executor_log_max_bytes` or a larger volume, and `log_ceiling_short` says so; a continued session's first request: Claude Code 2.1.310 and 2.1.322 compact before it at 167,000 tokens under a 200,000-token window (a count of 165,922 sent whole, one of 167,834 compacted, the harness's own count of it replicated to the token on both), and a resume adds at most 2,597 bytes of records beside its brief and its turn's attachments at most 2,232; the count's rule matched the harness's recorded count to 73 tokens at 186 real compactions, each just before its boundary, and the bound read at or above that replica at 376,937 cut points of real sessions; the take's meter walks a 118 MiB thread in 1.61 to 1.75 s beside its scrub's 10.7 to 10.8 s, and the collection's read of a main thread at its 256 MiB bound of ordinary lines takes 1.96 to 2.00 s (`BenchmarkTheMeterAtItsBounds`, `BenchmarkTheMainThreadReadAtItsBound`, on two dedicated cores), within the 15 s wait at twice its figure; a continued Claude Code session hands its model what a reading of its kept archive counts on, as probe T measured 2.1.310 and 2.1.322 continue one: 14 continuations a release, 25 whole-line results after the last restart among them and 4 of those off the chain parallel calls leave, every one carried once with its call, and a result the harness wrote itself only for a call its file held none of; five continuations each carrying a seat server's call and its result whatever its server's state; a task notification carried verbatim; every path behind a flag Anthropic's servers set read in both releases' shipped code, not run; the chain a resume hands its model, its leaf and what it recovers off it read in both releases' shipped code, and the rule the reading builds on it reading every one of the 402 of the probes' 432 main sessions that hold a call (no reading for none) and leaving not whole three of the 80 subagent threads it reads there: P2(d)'s torn thread in its two copies, whose line 25 is no record, and its box's copy cut back whole, a record of its own on a branch its own load does not hand (the strict rule); and a reading holds what its readers read of a line, never the line: a whole PDF's Read, 55,924,056 bytes on one line, is read in 26 to 35 ms holding 146.5 to 151.5 KiB (`BenchmarkAReaderAtALineOfAnyLength`), 255 MiB of ordinary lines, the plaintext's bound, in 3.1 to 3.2 s, four prompts of about 64 MiB to it in 1.09 to 1.11 s, the slowest archive measured, a subagent's lines of blocks to the plaintext's and the lines' bounds (2^20 lines, past which a reading fails closed), in 21.4 to 22.6 s, inside the reading's 30 s wait, a thread at both bounds of the model of the resume in 2.3 to 2.5 s, holding 43 MiB, a reading's worst, and an ordinary session in 72 to 88 ms (`BenchmarkAReadingAtItsBounds`, on a dedicated two-core build slot); a seat's saves of its running sessions hold at most its session budget again in the object store while they wait for the collector; a Codex 0.171.0 rollout cut to its first line and everything from its newest `compacted` line (17 lines, 36,975 bytes of 514,791) resumed from a fresh `CODEX_HOME` with the same request as the whole one, 8 input items and 38,769 bytes each with the same instructions and tools, only the new message's minted id differing; a Hermes Agent 0.23.3 dump cut to all but its inactive messages below its newest compaction summary, each settled admission's stored result slimmed (125,568 bytes of 900,353), resumed in a fresh home with the same requests as the whole one, over 13 request pairs in three cases, one that compacted again included, only a UTC time Hermes writes into a file's name differing; a Claude Code transcript gzips 10.4 to one, past the 5.33 of the plaintext and archive bounds, so text meets the plaintext bound first
+  - `internal/executordomain.TestAHarnessSearchesTheSeatsOtherSessions`
+  - `internal/sandbox.TestAHarnessSearchingItsStoreIsHandedTheSeatsOtherSessions`
+  - `internal/sandbox.TestACompanyThatKeepsNoSessionHandsASearchingHarnessNone`
+  - `internal/sandbox.TestALaunchWaitsOnItsSearchedSessionsReadsBoundedly`
+  - `internal/sandbox/executor.TestARunIsStartedWithEachSearchedSessionItsRunnerCouldWrite`
+  - `internal/sandbox/executor.TestARunHandedSearchedSessionsItCannotTakeInIsRefused`
+  - `internal/sandbox/executor.TestAHermesStoreHoldsItsSessionAndTheSessionsItWasHandedAlone`
+  - `internal/sandbox/executor.TestAHermesStoreKeepsTheSessionsItTookInReconciledInPlace`
+  - `internal/sandbox/executor.TestAFreshRunInABoxThatRanBeforePaysOnlyTheDelta`
+  - `internal/sandbox/executor.TestASessionDeletedFromAHermesStoreLeavesNoByteOfItsWords`
+  - `internal/sandbox/executor.TestAHermesBoxContinuingAnotherConversationKeepsItsSearchedSessionsInPlace`
+  - `internal/sandbox/executor.TestAStopAtAnyStepOfAHermesStoreSwapLeavesOneWholeStore`
+  - `internal/sandbox/executor.TestAHermesStoresMessageIdsGrowByTheMessagesTakenIn`
+  - `internal/sandbox.TestALaunchTellsItsDecisionBeforeItReadsTheSearchedSessions`
+  - `internal/sandbox/executor.TestASearchedSessionIsTakenInOnlyUnderThePinnedSchemaAndOnlyItsOwnRows`
+  - `internal/sandbox/executor.TestADumpOfACopiedHermesStoreIsTakenIn`
+  - `internal/sandbox/executor.TestAHermesRunsScriptTakesItsSearchedSessionsIn`
+- **Measured:** a harness's session of a day's work compresses to one or two mebibytes, and one that read a whole 20 MiB PDF, Claude Code's limit, to 40.1 MiB as kept; bounded here at 48 MiB of text and 94 MiB in all, so a session holding more than that is not kept (crewlet/crewlet#1626); at the reference company's 3 000 turns a day the log that names the sessions grows about 32 MB a day, about a kibibyte of it each turn's first read of its conversation (its `begin`), while the sessions themselves would be gigabytes; crewlet-operator's smallest data volumes leave 448 MiB (12Gi with the objects in S3, and 16Gi beside the nats bucket) above the other logs at their floors, and this log, scaled to its 64 MiB floor there, still fits both — the minimum classes do not move, but the least a fresh node boots in rises by 64 MiB of logs (12348030975 bytes of broker on nats, up 85.3 MiB with the bucket's quarter beside it, and 64 MiB on S3), which is what the operator's own floors follow. At that floor the log holds about two days at the reference company's rate, under the seven-day `min_age` a healthy trim keeps, so a company above about thirty seats on those volumes sets `stream.executor_log_max_bytes` or a larger volume, and `log_ceiling_short` says so; a continued session's first request: Claude Code 2.1.310 and 2.1.322 compact before it at 167,000 tokens under a 200,000-token window (a count of 165,922 sent whole, one of 167,834 compacted, the harness's own count of it replicated to the token on both), and a resume adds at most 2,597 bytes of records beside its brief and its turn's attachments at most 2,232; the count's rule matched the harness's recorded count to 73 tokens at 186 real compactions, each just before its boundary, and the bound read at or above that replica at 376,937 cut points of real sessions; the take's meter walks a 118 MiB thread in 1.61 to 1.75 s beside its scrub's 10.7 to 10.8 s, and the collection's read of a main thread at its 256 MiB bound of ordinary lines takes 1.96 to 2.00 s (`BenchmarkTheMeterAtItsBounds`, `BenchmarkTheMainThreadReadAtItsBound`, on two dedicated cores), within the 15 s wait at twice its figure; a continued Claude Code session hands its model what a reading of its kept archive counts on, as probe T measured 2.1.310 and 2.1.322 continue one: 14 continuations a release, 25 whole-line results after the last restart among them and 4 of those off the chain parallel calls leave, every one carried once with its call, and a result the harness wrote itself only for a call its file held none of; five continuations each carrying a seat server's call and its result whatever its server's state; a task notification carried verbatim; every path behind a flag Anthropic's servers set read in both releases' shipped code, not run; the chain a resume hands its model, its leaf and what it recovers off it read in both releases' shipped code, and the rule the reading builds on it reading every one of the 402 of the probes' 432 main sessions that hold a call (no reading for none) and leaving not whole three of the 80 subagent threads it reads there: P2(d)'s torn thread in its two copies, whose line 25 is no record, and its box's copy cut back whole, a record of its own on a branch its own load does not hand (the strict rule); and a reading holds what its readers read of a line, never the line: a whole PDF's Read, 55,924,056 bytes on one line, is read in 26 to 35 ms holding 146.5 to 151.5 KiB (`BenchmarkAReaderAtALineOfAnyLength`), 255 MiB of ordinary lines, the plaintext's bound, in 3.1 to 3.2 s, four prompts of about 64 MiB to it in 1.09 to 1.11 s, the slowest archive measured, a subagent's lines of blocks to the plaintext's and the lines' bounds (2^20 lines, past which a reading fails closed), in 21.4 to 22.6 s, inside the reading's 30 s wait, a thread at both bounds of the model of the resume in 2.3 to 2.5 s, holding 43 MiB, a reading's worst, and an ordinary session in 72 to 88 ms (`BenchmarkAReadingAtItsBounds`, on a dedicated two-core build slot); a seat's saves of its running sessions hold at most its session budget again in the object store while they wait for the collector; a Codex 0.171.0 rollout cut to its first line and everything from its newest `compacted` line (17 lines, 36,975 bytes of 514,791) resumed from a fresh `CODEX_HOME` with the same request as the whole one, 8 input items and 38,769 bytes each with the same instructions and tools, only the new message's minted id differing; a Hermes Agent 0.23.3 dump cut to all but its inactive messages below its newest compaction summary, each settled admission's stored result slimmed (125,568 bytes of 900,353), resumed in a fresh home with the same requests as the whole one, over 13 request pairs in three cases, one that compacted again included, only a UTC time Hermes writes into a file's name differing; a Claude Code transcript gzips 10.4 to one, past the 5.33 of the plaintext and archive bounds, so text meets the plaintext bound first; a Hermes Agent 0.23.3 box handed sixteen searched sessions at `SearchedPlainMaxBytes` (256 MiB of dumps) takes them into its store in 116 to 164 s at its first launch, where the restore of one continued session at the same bound takes 105 to 157 s on the same two cores; a later launch keeps them, each delete then merging the full-text indexes and copying the store into a new file: continuing the same conversation in 0.1 s where none changed and 23 to 43 s where one did, its collection waiting on no delete; a fresh run in a box that ran before, deleting the earlier run's own session in place, in 18 to 26 s beside a small one and 74 to 99 s beside one of 256 MiB; continuing another conversation, deleting the previous one and restoring the carried one in place, in 28 to 55 s where both are small and 189 to 309 s where both are of 256 MiB, where building the store again took 116 to 164 s, and 221 to 321 s with the carried session's restore; on real 0.23.3, four launches in one box, one of each kind, left each store holding, table by table, what one built again holds, but for the route the harness keeps for the run's own conversation; a delete by FTS5's `secure-delete` instead of the merge costs more than linearly in the rows deleted, hours for a session of 256 MiB (`internal/sandbox/executor/testdata/hermes/0.23.3/searched/measured.txt`); the launch's own reads of them are held to `searchedReadWait`'s 15 s, not measured against a real object store
 - **Tag-status:** unreleased
 
 ## The decision
@@ -7084,6 +7101,92 @@ never rewritten. The engine records the reset only once every node the log
 counts reads version 19 (`statelog.Readers`), and announces it once it lands
 (`session_plans_reset`).
 
+## Amendment: a harness that searches its own store holds the seat's other sessions
+
+Hermes Agent's `session_search` reads every session in its store, and a launch
+restored only the one it continues, so the model searched nothing of the
+seat's past.
+
+**A launch of a harness that searches hands its run the heads of the seat's
+other conversations of that harness** (`executordomain.Reader.Searched`, read
+at `consistent_prefix`, and `sandbox.SessionSearches`), newest end first, at
+most `executorkeep.SearchedMaxSessions` and `executorkeep.SearchedPlainMaxBytes`
+of plaintext, each opened as a continued session is and held to its digest,
+and none where the company keeps no session. They are the seat's sessions
+WHOEVER ITS TURNS ACTED FOR, as the seat's `list_sessions` and `read_session`
+already read them: a transcript keeps no record of whose permission each part
+needed, so no requester's ceiling can be held over it, and the seat's prompt
+tells it it judges what of one person's material it passes to another. A
+searched session is read, never resumed, so the entry rule above does not bind
+it.
+
+**Each is best effort.** One past a bound, past the launch's wait on their
+first reads (`sandbox.searchedReadWait`), not written into the box, or not
+taken in by it is left out and named with why
+(`executorkeep.SearchedWhy`): the launch's on `executor_launched`, the box's on
+`executor_collected`. The run starts without it.
+
+**The box's store keeps them between runs, reconciled in place.** The run's
+script adds them to the store the session gate leaves (the continued
+session's tree, or a store of their own for a run that starts one), under the
+store schema of the release it pins alone and only each archive's own
+sessions, messages and system prompts; the full-text index's own triggers file
+them. It records each with its archive's digest in a file the box keeps
+between runs (`executor.Paths.HermesSearchedHeld`), written before each is
+committed, so a killed run leaves none unrecorded. The record carries its
+version: one of another version, or of none, is not trusted, and the store
+is built again. The next run's search keeps
+one handed again unchanged, unread; deletes in place one no longer handed or
+changed, its messages and the system prompts no other session names with it,
+under the store's own foreign keys and triggers; and takes in only the rest.
+Taking them in and out on every run would cost a launch at the bounds
+minutes before its harness starts and again before its collection. A session of the
+run's own tree is never deleted, whatever the record names: an earlier run's
+searched session can be the very conversation this run continues. A session
+neither the tree nor the record names, an earlier run's own, is deleted in the
+same transaction with every row the pinned release keys by it (its admissions,
+workers and their receipts, the state keys naming it or them, its routes,
+messages and usage; measured, below). So is every other row of a table the
+pack does not carry that names no session of the tree, and, for a fresh run,
+the store's own bookkeeping: the store then holds what one built again from
+the run's pack and the searched archives holds, but for the rows the harness
+keeps for the run's own conversation. A run continuing a conversation its box
+did not run last is restored into the same store in one transaction: the old
+conversation deleted so, the searched sessions kept, their messages renumbered
+past the carried session's where the two meet (the carried session's ids are
+named by its own stored results), and the carried rows inserted. A taken or
+renumbered session's messages are numbered one after another past the highest
+id the store has used, so ids grow by the messages taken in, never by the ids
+they had, which compound launch over launch. So a launch in a box that ran
+before pays only for what changed, whichever conversation it continues. A
+delete leaves none of a deleted session's words in the store's file: each
+full-text index is merged into one segment of its live rows (FTS5's
+`optimize`), and the store is then copied into a new file holding only its
+live rows, because the pinned release's SQLite frees pages without overwriting
+them (measured, below). The copy, like a store built again, takes the
+store's place in an order a stop at any step survives: the old store's
+write-ahead log checkpointed into it and emptied (where a reader keeps its
+frames, no copy: the store is built again, keeping nothing of the old file or
+its log), the new file written and synced,
+the emptied log removed, the new file renamed over the old and the directory
+synced; so a stopped box holds the old store or the new, whole, never one
+missing a commit or a stale log read against the new. A delete the store
+refuses, one after which a column
+naming a session by its name still names one deleted, or one after which the
+store's rows, counted, are not those a store built again holds, makes none:
+the store is built again from the run's session, and why is named on
+`executor_collected` (`sessions_search_unremoved`). The pack dumps the run's
+lineage alone.
+
+**Hermes reads them unfenced, as its search hands them: an exception to
+ADR-0040.** `session_search` answers from the store inside the harness, so no
+fence can be put around what it hands the model, where `read_session` fences
+every word of the same sessions at `external`. What stands in the fence's
+place: each is the seat's own session, whose outsiders' words reached it
+fenced when its run first read them; the executor prompt's rule that the seat
+judges what of one person's material it passes to another; and a person's
+delete of the turn, after which no launch hands it and the next search
+deletes it from the store.
 
 ## Amendment: a harness's SQLite store is rebuilt through the driver
 
@@ -7095,8 +7198,10 @@ changed malformed, and a scrubbed write-ahead log's frames dropped by
 SQLite, with every row they held. A take now sets each store and its log
 aside on the node's disk, reads it through the engine's own driver
 (`store.OpenForeign`, read-only) and writes its rows again into a fresh
-file, every value scrubbed at its own length, then reads the file's bytes
-for anything the scrub takes out before it keeps it; a store it cannot
+file, every value scrubbed at its own length, in a child process held to
+limits of its own, since the store's schema is the box's text, which the
+driver evaluates (`crewlet store-rebuild`); the engine then reads the
+file's bytes for anything the scrub takes out before it keeps it; a store it cannot
 rebuild so refuses the take, naming why (`docs/concepts/code-sandbox.md`,
 "Each launch's session, kept"). Both harnesses resume the rebuild as their
 own store (`internal/sandbox/executor/testdata/agy/1.5.30/store-rebuild/`
@@ -7105,10 +7210,11 @@ and `…/grok/2.0.15/store-rebuild/`, each a `measured.txt`).
 **A node's rebuild room holds the rebuild.** A store is set aside gzipped
 in its take's spool room, where the spool would have held it, and rebuilt
 in a room every rebuild of the process shares, `rebuildRoomBytes`: a store
-as large as the kept bound unpacked and its copy, with the copy's log at
-4 MiB, 192 MiB (`executorkeep.StoreRoomBytes`). Each rebuild reserves twice
-its own store and log and those 4 MiB, so small stores rebuild side by side
+at 256 MiB, what a take's scrub reads, unpacked, and its copy and the
+copy's log, each held to the store, 3/64 of it for the log's frame headers
+and 4 MiB, 800 MiB (`executorkeep.StoreRoomBytes`). Each rebuild reserves
+its own store and log and twice their copy's share, so small stores rebuild side by side
 and a large one waits, for the spool room's minute, taken after its spool
 room and never waited for by its holders. `takeRoomBytes` (96.23 MiB) and
 `spoolRoomBytes` (481.17 MiB) stay; each engine process's temporary
-directory needs the two rooms, 673.17 MiB (`docs/guides/deployment.md`).
+directory needs the two rooms, 1281.17 MiB (`docs/guides/deployment.md`).

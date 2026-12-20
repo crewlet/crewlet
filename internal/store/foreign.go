@@ -23,6 +23,10 @@ import (
 // directory.
 var foreignSession = []string{"PRAGMA temp_store = MEMORY"}
 
+// PrepareForeign readies the driver's native library as the first foreign
+// file's open would: for a process that loads it before it limits itself.
+func PrepareForeign() error { return prepareTursoLibrary() }
+
 // OpenForeign opens the SQLite file at path to read it, on one connection
 // that refuses every write (`query_only`). A write-ahead log beside it is
 // replayed as the file is read. It refuses a path that holds no file.

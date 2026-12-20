@@ -62,7 +62,7 @@ for create in creates:
     c.execute(create)
 c.execute("INSERT INTO trajectory_meta VALUES ('11111111-2222-4333-8444-000000000001', 'cascade-1', 1, 2)")
 for i in range(4):
-    text = ("step %d said %s and then %s, done." % (i, VALUE, SHAPE)).encode()
+    text = ("step %d said %s and then %s, done; and %s again." % (i, VALUE, SHAPE, SHAPE)).encode()
     c.execute("INSERT INTO steps(idx, step_type, status, metadata, step_payload) VALUES (?, ?, ?, ?, ?)",
               (i, 14, 3, frame(1, b"meta-%d" % i), frame(1, text) + frame(2, struct.pack("<q", i))))
 data = bytearray(b"g" * 60000)
@@ -161,3 +161,47 @@ c.execute("DROP TABLE logs")
 c.execute("CREATE TABLE t(id INTEGER PRIMARY KEY, v TEXT)")
 c.execute("INSERT INTO t(v) VALUES ('b')")
 done(p, c, "sequence-empty")
+
+# What the rebuild refuses of a name the driver keeps for its own: a table so
+# named, and the driver's sequence of a table that declares no AUTOINCREMENT,
+# the keyword only in its strings and comments.
+p, c = fresh("driver-table.db")
+c.execute("CREATE TABLE __turso_internal_other(x)")
+done(p, c, "driver-table")
+p, c = fresh("driver-sequence-orphan.db")
+c.execute("CREATE TABLE plain(id INTEGER PRIMARY KEY /* AUTOINCREMENT */, v TEXT DEFAULT 'AUTOINCREMENT')")
+c.execute("INSERT INTO plain(v) VALUES ('a')")
+# Shaped and filled as the driver keeps a sequence, so the driver opens it.
+c.execute("CREATE TABLE __turso_internal_seq___turso_internal_autoincrement_plain(value INTEGER PRIMARY KEY, "
+          "is_called INTEGER, start INTEGER, inc INTEGER, min INTEGER, max INTEGER, cycle INTEGER)")
+c.execute("INSERT INTO __turso_internal_seq___turso_internal_autoincrement_plain VALUES (1, 1, 1, 1, 1, "
+          "9223372036854775807, 0)")
+done(p, c, "driver-sequence-orphan")
+
+# Stores whose schema the box wrote itself (writable_schema), which only the
+# rebuild's child runs: a table row carrying a second statement reaching
+# another file (PATH, which a test replaces with a path of its own at the same
+# length), a table row that is no CREATE, a table row made AS SELECT (a form
+# SQLite never stores), a CHECK loading an extension, one taking half a
+# gigabyte of memory, and one taking CPU time, row by row.
+PATH = "P" * 200
+
+
+def forged(name, sql, rows=1):
+    p, c = fresh(name + ".db")
+    c.execute("CREATE TABLE t(a)")
+    for i in range(rows):
+        c.execute("INSERT INTO t VALUES (?)", ("row %d" % i,))
+    c.execute("PRAGMA writable_schema = ON")
+    c.execute("UPDATE sqlite_schema SET sql = ? WHERE name = 't'", (sql,))
+    c.execute("PRAGMA writable_schema = OFF")
+    done(p, c, name)
+
+
+forged("tail-vacuum", "CREATE TABLE t(a); VACUUM INTO '%s'" % PATH)
+forged("tail-attach", "CREATE TABLE t(a); ATTACH '%s' AS x" % PATH)
+forged("kind-vacuum", "VACUUM INTO '%s'" % PATH)
+forged("table-as-select", "CREATE TABLE t AS SELECT '%s' AS a" % PATH)
+forged("check-extension", "CREATE TABLE t(a CHECK (load_extension('%s') IS NULL))" % PATH)
+forged("check-memory", "CREATE TABLE t(a CHECK (length(zeroblob(536870912)) > 0))")
+forged("check-cpu", "CREATE TABLE t(a CHECK (length(randomblob(50000000)) > 0))", rows=400)

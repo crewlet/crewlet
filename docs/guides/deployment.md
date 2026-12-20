@@ -1153,13 +1153,13 @@ boxes are files beside them (`<box root>/kept/`), so the next engine on that
 volume keeps them, on a node without `data` too. It also decides what becomes
 of a working tree mid-run ([below](#a-restart-and-the-executors-on-its-host)).
 
-**Give each engine process 673.17 MiB free in its temporary directory.** A
+**Give each engine process 1281.17 MiB free in its temporary directory.** A
 node that runs seats spools each executor session it keeps or saves, sealed,
 beside its scrub's spool, until its upload ends, and rebuilds each session
 store it keeps, in a directory of each engine process's own under the
 process's temporary directory (`$TMPDIR`, else `/tmp`). Every spool of one
 process shares one fixed room of 481.17 MiB and every rebuild another of
-192 MiB, so two engines on one host need it twice, beside what their runs and
+800 MiB, so two engines on one host need it twice, beside what their runs and
 tool servers write there. Nothing checks the room at boot: a take whose spool finds the disk
 full keeps nothing, and the turn's next launch continues the newest kept
 session ([A session's spools on its
@@ -2404,6 +2404,7 @@ decision as a value, so the rule below can be checked rather than remembered.
 | `tool_skill_page_changed` | Already recorded | A **nudge** between nodes that one tool-skill page moved, so every node's registry re-reads it rather than only the node that won the webhook. The delivery that caused it is **already** a row (the `webhook` category above), and what the change did is a log line on each node, so a durable row would record one wiki edit once more per member of the fleet. |
 | `operator_tools_changed` | Already recorded | A **nudge** between nodes that what one node's [operator catalogue](../reference/api-endpoints.md#operatormcp--your-own-assistant) is built from changed, so every node tells the MCP clients listening on it to list their tools again — the listing may reach any node, and the last nudge follows the last node's change. The apply that moved the catalogue is **already** a row (`config_revision_applied`), so a durable row per node per change would record one revision once more per member of the fleet. |
 | `custody_batch` | Already recorded | A **carrier**, not an event: a node without the `data` role keeps no event log, so it publishes its events in batches and one data node writes each event inside as the row it is ([custody](#custody-the-rows-of-a-node-without-data)). A row for the batch would describe the transport and repeat every event in it. |
+| `event_recorded` | Already recorded | A **word**, not an event of its own: a data node's, that its event log wrote the row of a type a screen asks for again, published once the row can be read ([Event System](../concepts/event-system.md#a-rows-write-is-announced-where-a-screen-asks-for-it-again)). The row it names is **already** the record. It still reaches the live projection. |
 | `seat_inbox_waiting` | Periodic snapshot | A **snapshot** of what waits in the inboxes of the seats one node holds, published every five seconds when a count moved and every thirty when none did, so a durable row per report is readings the next one supersedes; the live projection holds the current one. |
 | `budget_meters` | Periodic snapshot | A **snapshot** of the shared token counters, published by every node on a 15-second tick and at once when a budget window first refuses a charge, so a durable row per report is about two million a year per node to answer a question the live projection and `GET /budgets` answer for free. What the audit log holds instead is the spend the counter is charged with, recorded per phase in the `agent_phase_completed` rows, per launch of an executor's run in the `executor_collected` rows and per auxiliary purpose in the `auxiliary_spend` rows every spend query folds, so "what did we spend last month" is answerable and "what was the counter reading at 14:03:15" is not a question anybody asks. It still drives the live projection. |
 

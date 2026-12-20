@@ -97,7 +97,7 @@ func (AntigravityCLI) Session(req sandbox.RunRequest) Session {
 
 // Command is the run as ONE SCRIPT ([agyScript]).
 func (AntigravityCLI) Command(req sandbox.RunRequest, session Session, paths Paths, _ string) string {
-	return "sh -c " + shellword.Quote(agyScript(req, session, paths, sandbox.JobStopGrace))
+	return "sh -c " + shellword.Quote(agyScript(req, session, paths))
 }
 
 // agyDenied is every tool of Antigravity CLI 1.5.30 a run is refused, by the
@@ -132,9 +132,10 @@ const agyCapWords = "crewlet: the run reached its turn cap"
 var agyRelease = `v=$(agy --version < /dev/null 2> /dev/null | head -n 1)
 ` + bareReleaseShell("rv")
 
-// agyScript is a run's script, giving its harness stop to go once asked to
-// end: the end protocol (end.go); the release read and held to
-// [agySupported]; the session settled, restored where it was carried, and
+// agyScript is a run's script, giving its harness the job's grace
+// ([sandbox.JobStopGrace]) to go once asked to end: the end protocol
+// (end.go); the release read and held to [agySupported]; the session
+// settled, restored where it was carried, and
 // recorded ([agySessionGate], [Paths.SessionRecord]); a fresh run directory
 // staged ([agyRunDir]); the guard ([agyGuard]); the harness run under the end
 // protocol ([launchHarness]) with each checkout an `--add-dir`, its id
@@ -143,11 +144,11 @@ var agyRelease = `v=$(agy --version < /dev/null 2> /dev/null | head -n 1)
 // with the harness's status.
 //
 // THE BRIEF IS ONE `stream-json` LINE ON STDIN ([Paths.AgyBrief]).
-func agyScript(req sandbox.RunRequest, session Session, paths Paths, stop time.Duration) string {
+func agyScript(req sandbox.RunRequest, session Session, paths Paths) string {
 	q := shellword.Quote
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
-	b.WriteString(endPrologue(paths, stop))
+	b.WriteString(endPrologue(paths, sandbox.JobStopGrace))
 	b.WriteString(endHarness(""))
 	b.WriteString(agyRelease)
 	line(`if [ "$rv" != %s ]; then printf 'crewlet: this box runs Antigravity CLI %%s, and this runner runs Antigravity CLI %s alone: install Antigravity CLI %s\n' "${rv:-that prints no release}" >&2; exit 1; fi`,
@@ -155,6 +156,10 @@ func agyScript(req sandbox.RunRequest, session Session, paths Paths, stop time.D
 	line(`p=%s`, q(paths.AgyBrief()))
 	line(`st=%s`, q(paths.AgyStage()))
 	b.WriteString(agySessionGate(session, paths, req.FreshWiring != nil))
+	b.WriteString(hookHoldGate(req, session, paths))
+	if req.Hold != "" {
+		b.WriteString(agyTranscriptStart(paths))
+	}
 	line(`printf 'id %%s\ncontinued %%s\nwhy %%s\nrelease %%s\n' "$s" "$k" "$w" "$rv" > %s`, q(paths.SessionRecord()))
 	line(`exec < "$p" || { echo 'crewlet: the brief could not be read' >&2; exit 1; }`)
 	b.WriteString(agyRunDir())
@@ -176,6 +181,7 @@ func agyScript(req sandbox.RunRequest, session Session, paths Paths, stop time.D
 	watch, unwatch := overWatch(paths, over, endShells)
 	b.WriteString(launchWatched(agyCommand(req), "( agywatch ) & wpid=$!\n"+watch, paths))
 	b.WriteString(unwatch)
+	b.WriteString(holdStops(paths))
 	line(`end "$wpid"; wpid=; end "$tpid"; tpid=; agythread || :`)
 	b.WriteString(lost)
 	line(`[ ! -s %[1]s ] || printf '{"event":%[2]q,"tool":"%%s"}\n' "$(cat %[1]s)" >> %[3]s`,
@@ -377,7 +383,7 @@ func (AntigravityCLI) Parse(stdout []byte) sandbox.Result { return decodeAll(&ag
 func (AntigravityCLI) artifactFiles(p Paths) []string {
 	return []string{p.AgyBrief(), p.AgyFreshBrief(), p.AgyTakeConfig(), p.AgyTakeConfigFresh(), p.AgyNames(),
 		p.AgyNoteHelper(), p.AgyCheckoutLaunch(), p.AgyCheckoutSections(), p.AgyCheckoutCopied(), p.AgyDenied(),
-		p.AgyAtRest(), p.AgyAtRest() + ".next", p.AgyEnding()}
+		p.AgyAtRest(), p.AgyAtRest() + ".next", p.AgyEnding(), p.AgyFired()}
 }
 
 // artifactDirs is every directory of the run's own the clear removes.
@@ -508,8 +514,14 @@ func (a AntigravityCLI) system(req sandbox.RunRequest, servers []string, paths P
 // printf of its own; PreInvocation and Stop saying whether the agent rests
 // ([agyAsks], [agyRests]); and, where the box holds the note helper, the two
 // running its agy-hook, where the run is capped or wired to its notes, and
-// PreInvocation its agy-nested ([agyCheckouts]).
-func agyHooks(paths Paths, name string, cap int, notes, helper bool) ([]byte, error) {
+// PreInvocation its agy-nested ([agyCheckouts]). Where hold says so, Stop's
+// agy-hook also asks at the hold route, under [hookHoldSeconds]
+// ([hookHoldArgs]); its `end` needs no mark, since the rest it keeps ends the
+// run's commands ([agyOver]). It reads the transcript past an
+// earlier job's lines ([Paths.AgyTranscriptStart]); a capped run's records each
+// request sent ([Paths.AgyFired]) and counts what is left as the run's live
+// count does ([agyFiredCount]).
+func agyHooks(paths Paths, name string, cap int, notes, helper, hold bool) ([]byte, error) {
 	q := shellword.Quote
 	type command struct {
 		Type    string `json:"type"`
@@ -537,6 +549,9 @@ func agyHooks(paths Paths, name string, cap int, notes, helper bool) ([]byte, er
 		return strings.Join(append([]string{q(paths.AgyNoteHelper()), "-adapter", adapter, "-config", q(config)}, more...), " ")
 	}
 	take := run("agy-hook", paths.AgyTakeConfig(), "-step-cap", strconv.Itoa(cap))
+	if cap > 0 {
+		take += " -fired " + q(paths.AgyFired())
+	}
 	before, rests := "", ""
 	if cap > 0 || notes {
 		before = take
@@ -546,6 +561,17 @@ func agyHooks(paths Paths, name string, cap int, notes, helper bool) ([]byte, er
 	}
 	events["PreInvocation"] = append(once(agyAsks(paths, before)), once(run("agy-nested", paths.AgyCheckouts()+"/nested.json"))...)
 	events["Stop"] = once(agyRests(paths, rests))
+	if hold {
+		asks := append(hookHoldArgs(paths, false), "-pointer", paths.AgyTranscriptStart())
+		if cap > 0 {
+			asks = append(asks, "-stream", AntigravityCLI{}.Output(paths).Stdout)
+		}
+		for i, a := range asks {
+			asks[i] = q(a)
+		}
+		rests = take + " " + strings.Join(asks, " ")
+		events["Stop"] = []command{{Type: "command", Command: agyRests(paths, rests), Timeout: hookHoldSeconds}}
+	}
 	return json.Marshal(map[string]any{name: events})
 }
 
@@ -575,7 +601,7 @@ func (a AntigravityCLI) agyStage(ctx context.Context, box sandbox.Sandbox, req s
 		return nil, fmt.Errorf("executor: the run's standing instructions are %d bytes, past the %d "+
 			"Antigravity CLI keeps of AGENTS.md; shorten the seat's prompt or policies", len(system), agyRuleMax)
 	}
-	hooks, err := agyHooks(paths, agyHookName(nonce), req.Limits.MaxTurns, steer.Set(), helper)
+	hooks, err := agyHooks(paths, agyHookName(nonce), req.Limits.MaxTurns, steer.Set(), helper, helper && req.Hold != "")
 	if err != nil {
 		return nil, err
 	}
@@ -665,6 +691,9 @@ func (a AntigravityCLI) WriteConfig(ctx context.Context, box sandbox.Sandbox, re
 	if err != nil {
 		return "", err
 	}
+	if err = writeHookHold(ctx, box, req, session, paths); err != nil {
+		return "", err
+	}
 	if fresh != nil {
 		more, ferr := a.agyStage(ctx, box, req, fresh.MCPServers, fresh.Steer, paths.AgyStageFresh(), nonce, helper,
 			paths)
@@ -706,13 +735,13 @@ func agyHelper(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest,
 	paths Paths) (bool, error) {
 
 	err := writeNoteHelper(ctx, box, paths.AgyNoteHelper())
-	needed := req.Limits.MaxTurns > 0 || req.Steer.Set() || fresh != nil && fresh.Steer.Set()
+	needed := req.Limits.MaxTurns > 0 || req.Steer.Set() || fresh != nil && fresh.Steer.Set() || req.Hold != ""
 	switch {
 	case errors.Is(err, errNoHelperBuild) && !needed:
 		return false, nil
 	case err != nil:
-		return false, fmt.Errorf("executor: the run is capped or takes notes, which its hooks need the note "+
-			"helper for: %w", err)
+		return false, fmt.Errorf("executor: the run is capped, takes notes or asks what to do with work left "+
+			"running, which its hooks need the note helper for: %w", err)
 	}
 	configs := map[string]*sandbox.Wiring{paths.AgyTakeConfig(): {MCPServers: req.MCPServers, Steer: req.Steer}}
 	if fresh != nil {

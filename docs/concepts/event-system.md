@@ -754,10 +754,12 @@ agent_turn_browser_held    # a person's hold of this turn's browser, once it
                            # and note, which is on no other record; and how
                            # fast the person's input showed (latency, null
                            # where the node took no sample): key_to_paint,
-                           # their screen's, from a batch's first event to
-                           # its paint of the frame showing it, and box, the
-                           # box's claim, from its relay handing the batch
-                           # over to that frame, two clocks never compared,
+                           # their screen's, from the first thing they did
+                           # of a batch, or their word where it waited on
+                           # one, to the first paint showing it, and box,
+                           # the box's claim, from its relay handing over
+                           # the newest batch a tag lists to the frame it
+                           # tags, two clocks never compared,
                            # each {samples, p50_ms, p95_ms} by nearest rank
                            # over its newest 1,024 samples, one a batch, or
                            # null.
@@ -1138,6 +1140,9 @@ the seats one node holds, which the next report supersedes; the live projection
 reads it), `raw_webhook` (the delivery is already a row, as the `inbound_delivery` its
 edge publishes beside it), `custody_batch` (a carrier rather than an event: the
 data node that keeps a batch writes each event inside it as the row it is),
+`event_recorded` (a data node's word that its event log wrote a row a screen
+asks for again, which the row it names records: [A row's write is
+announced](#a-rows-write-is-announced-where-a-screen-asks-for-it-again)),
 the two A2A inbox wakes `a2a_request` and `a2a_message` (the ask and the answer are
 already rows as `a2a_channel_opened` and `a2a_message_sent`),
 `executor_answer_given` (the command an answer by turn puts on the seat's control topic:
@@ -1515,6 +1520,10 @@ The JetStream backend implements it as a per-caller **ephemeral consumer** on th
 The dashboard's `/ws/stream` endpoint is fed by one such subscription per node, the projector, and the in-process `api/stream` both updates the live-state projection and fans every event out to every connected WebSocket. See [API Endpoints — Live Stream](../reference/api-endpoints.md#live-stream).
 
 The pattern accepts subject wildcards: `*` matches one segment, `>` matches one-or-more trailing segments. Crewlet's subject grammar **is** NATS grammar, so the wildcards a caller writes are the ones the broker matches, with no translation layer.
+
+### A row's write is announced where a screen asks for it again
+
+The projector hears an event as the stream delivers it, which can be before its row is written: the publishing node's [listener](#publish-listeners) writes it once the broker has acknowledged it, and a node without `data`'s waits up to a second in [custody](../guides/deployment.md#custody-the-rows-of-a-node-without-data) before a data node writes it. A screen that asks the store again as the feed brings an event can therefore be answered without that event's row. For the types whose readers nothing else moves (`events.Announced`), the data node whose event log wrote the row publishes the stream-only `event_recorded` once the row can be read: `record_id`, `record_type` and the row's `turn_id`. The log tells of each write it commits, from either writer, and only the write can say the row is there; the live projection pushes the word to the readers of the row it names, as an `event`. A write made again, as an event published again or a custody batch delivered again before it was settled, is announced again, for one more read by each screen on the row, so a word lost the first time, its publish failed or its node stopped before it, goes out with the repeat. Today the one such type is a person's hold of a seat's browser (`agent_turn_browser_held`), which no phase of its turn lands with: an open trace asks for its turn again as the word lands. A row whose word is never sent (its data node of an older build, or the word lost with no repeat) or never heard (a stalled tab drops its oldest frames, and a gap in the projector's feed loses what the stream no longer holds) shows at the screen's next read.
 
 ---
 

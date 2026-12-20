@@ -170,12 +170,21 @@ func (p *screenProbe) cdpFrame(id string) screenAnswer {
 }
 
 // cdpFrameOf has the session send a screencast frame of session id showing
-// jpeg, base64, of the 1280 by 800 page at scale.
+// jpeg, base64, of the 1280 by 800 page at scale, drawn now.
 func (p *screenProbe) cdpFrameOf(id, jpeg string, scale float64) screenAnswer {
 	p.t.Helper()
 	return p.do(map[string]any{"op": "cdp_frame", "jpeg_b64": jpeg, "session_id": id,
-		"metadata": map[string]any{"deviceWidth": 1280, "deviceHeight": 800, "offsetTop": 0, "pageScaleFactor": scale,
-			"timestamp": 1764000000.25}})
+		"metadata": map[string]any{"deviceWidth": 1280, "deviceHeight": 800, "offsetTop": 0, "pageScaleFactor": scale}})
+}
+
+// drawn has the session send the screen a screencast frame of session id
+// showing the page changed, drawn at at on the probe's clock.
+func (p *screenProbe) drawn(id string, at int64) screenAnswer {
+	p.t.Helper()
+	return p.do(map[string]any{"op": "cdp_frame", "session_id": id,
+		"jpeg_b64": b64(solid(p.t, 64, 40, color.RGBA{R: 200, G: 60, B: 40, A: 255})),
+		"metadata": map[string]any{"deviceWidth": 1280, "deviceHeight": 800, "offsetTop": 0, "pageScaleFactor": 1,
+			"timestamp": float64(at) / 1000}})
 }
 
 // shots has the session answer its next captures with jpegs, base64, in
@@ -221,7 +230,12 @@ func tagOf(f screenEvent) string {
 	if f.Batch == nil {
 		return fmt.Sprintf("frame %d untagged", f.Seq)
 	}
-	return fmt.Sprintf("frame %d tagged %d/%d after %d ms", f.Seq, f.Batch.Epoch, f.Batch.Seq, f.Batch.BoxMS)
+	return fmt.Sprintf("frame %d tagged %d/%v after %d ms", f.Seq, f.Batch.Epoch, f.Batch.Seqs, f.Batch.BoxMS)
+}
+
+// tagged is whether the screen tagged f with epoch's seqs after boxMS.
+func tagged(f screenEvent, boxMS, epoch int64, seqs ...int64) bool {
+	return reflect.DeepEqual(f.Batch, &browser.BatchTag{Epoch: epoch, Seqs: seqs, BoxMS: boxMS})
 }
 
 // cast brings a screen opened on a still page to its screencast: its opening
@@ -394,17 +408,17 @@ func TestTheScreenKeepsTheFramesItLastSent(t *testing.T) {
 }
 
 // THE FIRST FRAME ASKED AFTER A BATCH APPLIED IS TAGGED AND SKIPS ITS SLOT: at
-// two a second over a changing page, a capture asked before a person's batch
-// applied waits its slot untagged, as it may show the page before it; the
-// first asked after is taken as the frame before is acknowledged, a slot
-// early, tagged {epoch, seq, box_ms}, box_ms its at_ms less the handover; two
-// batches before one frame tag it with the newer, the older no later frame; a
-// batch tags 4,999 ms after it applied, not 5,000 (live.TagDropMS); past
-// control.records waiting, the oldest is dropped. On each Node, on the probe's
-// clock. Mutations, each red: tag the first frame sent after a batch whenever
-// asked; tag a capture by when it was answered; take the capture after a batch
-// at its slot; rush a held frame whenever a batch waits; tag with the oldest
-// batch; keep a batch past tag_drop_ms; keep every batch waiting.
+// two a second over a changing page, a capture asked before a batch applied
+// waits its slot untagged; the first asked after goes as the frame before is
+// acknowledged, its tag listing every batch that applied since the last,
+// box_ms its at_ms less the newest's handover, however long one waited, past
+// live.TagDropMS too; past control.records the oldest waiting is dropped, and
+// a tag lists the newest browser.MaxTagBatches. On each Node, on the probe's
+// clock. Mutations, each red: tag the frame sent after a batch whenever asked,
+// or a capture by its answer; take the capture after a batch at its slot; rush
+// a held frame whenever a batch waits; list only the newest; time box_ms from
+// the oldest; drop a batch by its age on a changing page; keep, or list, every
+// batch waiting.
 func TestTheFirstFrameAskedAfterABatchAppliedIsTaggedAndSkipsItsSlot(t *testing.T) {
 	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
 		p := screenOn(t, env, browser.WatchFPS)
@@ -423,9 +437,8 @@ func TestTheFirstFrameAskedAfterABatchAppliedIsTaggedAndSkipsItsSlot(t *testing.
 		}
 		p.ack(2)
 		f := p.forwarded()
-		if want := (&browser.BatchTag{Epoch: 1, Seq: 1, BoxMS: 50}); len(f) != 3 || f[2].At != t0+slot+100 ||
-			!reflect.DeepEqual(f[2].Batch, want) {
-			t.Fatalf("frame 2 acknowledged, the screen sent %v at %v, want frame 3 at once, at %d, tagged 1/1 after "+
+		if len(f) != 3 || f[2].At != t0+slot+100 || !tagged(f[2], 50, 1, 1) {
+			t.Fatalf("frame 2 acknowledged, the screen sent %v at %v, want frame 3 at once, at %d, tagged 1/[1] after "+
 				"50 ms", tagsOf(f[2:]), atsOf(f[2:]), t0+slot+100)
 		}
 		p.advance(50)
@@ -436,43 +449,41 @@ func TestTheFirstFrameAskedAfterABatchAppliedIsTaggedAndSkipsItsSlot(t *testing.
 		p.ack(4)
 		p.advance(int(slot))
 		f = p.forwarded()
-		if want := (&browser.BatchTag{Epoch: 1, Seq: 3, BoxMS: 15}); len(f) != 5 || !reflect.DeepEqual(f[3].Batch, want) ||
-			f[4].Batch != nil {
-			t.Fatalf("two batches before one frame, the screen sent %v, want frame 4 tagged 1/3 after 15 ms and "+
+		if len(f) != 5 || !tagged(f[3], 15, 1, 2, 3) || f[4].Batch != nil {
+			t.Fatalf("two batches before one frame, the screen sent %v, want frame 4 tagged 1/[2 3] after 15 ms and "+
 				"frame 5 untagged", tagsOf(f[3:]))
 		}
 		at := f[4].At
 		p.batched(1, 4, at-10, at)
-		p.advance(live.TagDropMS - 1)
+		p.advance(2 * live.TagDropMS)
 		p.ack(5)
-		at += live.TagDropMS - 1
-		p.batched(1, 5, at-10, at)
-		p.advance(live.TagDropMS)
-		p.ack(6)
-		f = p.forwarded()
-		if len(f) != 7 || f[5].Batch == nil || f[5].Batch.Seq != 4 || f[6].Batch != nil {
-			t.Fatalf("the screen sent %v, want a batch 4,999 ms on tagging frame 6 and one 5,000 ms on dropped",
-				tagsOf(f[5:]))
+		if f = p.forwarded(); len(f) != 6 || !tagged(f[5], 2*live.TagDropMS+10, 1, 4) {
+			t.Fatalf("a batch waiting %d ms for the frame before to be acknowledged, the screen sent %v, want frame 6 "+
+				"tagged 1/[4] after %d ms", 2*live.TagDropMS, tagsOf(f[5:]), 2*live.TagDropMS+10)
 		}
-		p.ack(7)
+		p.ack(6)
 		now := p.advance(0).Now
 		p.holdCaptures(true)
-		p.batched(1, 6, now-5, now)
+		p.batched(1, 5, now-5, now)
 		p.advance(1)
-		newest := int64(6 + browser.MaxOutcomeRecords)
-		for seq := int64(7); seq <= newest; seq++ {
+		newest := int64(5 + browser.MaxOutcomeRecords)
+		for seq := int64(6); seq <= newest; seq++ {
 			p.batched(1, seq, now-4, now+1)
 		}
 		p.holdCaptures(false)
 		p.advance(int(slot))
-		p.ack(8)
-		if f = p.forwarded(); len(f) != 9 || f[7].Batch != nil || f[8].Batch == nil || f[8].Batch.Seq != newest {
-			t.Errorf("past %d batches waiting, the screen sent %v, want the oldest dropped, frame 8 untagged, and "+
-				"frame 9 tagged with batch %d", browser.MaxOutcomeRecords, tagsOf(f[7:]), newest)
+		p.ack(7)
+		var listed []int64
+		for seq := newest - browser.MaxTagBatches + 1; seq <= newest; seq++ {
+			listed = append(listed, seq)
 		}
-		if len(f) == 9 && f[7].At != f[6].At+slot {
-			t.Errorf("frame 8, asked before the batches applied, went at %d, want its slot, %d", f[7].At,
-				f[6].At+slot)
+		if f = p.forwarded(); len(f) != 8 || f[6].Batch != nil || !tagged(f[7], slot+5, 1, listed...) {
+			t.Fatalf("past %d batches waiting, the screen sent %v, want the oldest dropped, frame 7 untagged, and "+
+				"frame 8 tagged 1/%v after %d ms", browser.MaxOutcomeRecords, tagsOf(f[6:]), listed, slot+5)
+		}
+		if f[6].At != f[5].At+slot {
+			t.Errorf("frame 7, asked before the batches applied, went at %d, want its slot, %d", f[6].At,
+				f[5].At+slot)
 		}
 	})
 }
@@ -483,8 +494,9 @@ func TestTheFirstFrameAskedAfterABatchAppliedIsTaggedAndSkipsItsSlot(t *testing.
 // Chromium holds one while a dialog is open is tagged by no frame once a
 // dialog opens on the page in view, that capture sent untagged at its slot, as
 // its box_ms would count the dialog's time; and the batch that answered the
-// dialog, told before that capture came, tags the first frame asked after it
-// applied, not that one. On the probe's clock, on each Node.
+// dialog, told before that capture came, is the one batch on the tag of the
+// first frame asked after it applied, not of that one. On the probe's clock,
+// on each Node.
 //
 // Mutations, each red: drop nothing as a dialog opens; drop the batches
 // waiting for a dialog on any page.
@@ -501,9 +513,9 @@ func TestADialogOnThePageInViewLeavesTheBatchesWaitingUntagged(t *testing.T) {
 		p.do(map[string]any{"op": "asked", "id": "t2"})
 		p.ack(2)
 		f := p.forwarded()
-		if want := (&browser.BatchTag{Epoch: 1, Seq: 1, BoxMS: 40}); len(f) != 3 || !reflect.DeepEqual(f[2].Batch, want) {
+		if len(f) != 3 || !tagged(f[2], 40, 1, 1) {
 			t.Fatalf("a dialog on another tab, then frame 2 acknowledged, the screen sent %v, want frame 3 tagged "+
-				"1/1 after 40 ms", tagsOf(f[1:]))
+				"1/[1] after 40 ms", tagsOf(f[1:]))
 		}
 		now = p.advance(50).Now
 		p.batched(1, 2, now-30, now-10)
@@ -516,11 +528,9 @@ func TestADialogOnThePageInViewLeavesTheBatchesWaitingUntagged(t *testing.T) {
 		p.advance(int(t0 + 2*slot + 100 - now))
 		p.ack(4)
 		f = p.forwarded()
-		if want := (&browser.BatchTag{Epoch: 1, Seq: 3, BoxMS: 2*slot + 100 - (slot + 430)}); len(f) != 5 ||
-			f[3].Batch != nil || !reflect.DeepEqual(f[4].Batch, want) {
+		if boxMS := 2*slot + 100 - (slot + 430); len(f) != 5 || f[3].Batch != nil || !tagged(f[4], boxMS, 1, 3) {
 			t.Fatalf("a batch waiting as a dialog opened on the page in view, then the batch answering it, the "+
-				"screen sent %v, want frame 4 untagged and frame 5 tagged 1/3 after %d ms", tagsOf(f[3:]),
-				want.BoxMS)
+				"screen sent %v, want frame 4 untagged and frame 5 tagged 1/[3] after %d ms", tagsOf(f[3:]), boxMS)
 		}
 	})
 }
@@ -529,9 +539,8 @@ func TestADialogOnThePageInViewLeavesTheBatchesWaitingUntagged(t *testing.T) {
 // cast and still, a batch of a person's input applies a fifth of a slot after
 // the screencast's first frame was sent, taking no capture beside the
 // screencast; its change stops the screencast and is captured in the change's
-// own turn, four fifths of a slot early, and sent tagged; and a batch applied
-// as the page settles tags the next screencast's first frame, by when it was
-// drawn. On the probe's clock, on each Node.
+// own turn, four fifths of a slot early, and sent tagged. On the probe's
+// clock, on each Node.
 //
 // Mutation: take the capture after a batch at its slot.
 func TestTheChangeABatchMakesToAStillPageIsSentAtOnceTagged(t *testing.T) {
@@ -544,19 +553,361 @@ func TestTheChangeABatchMakesToAStillPageIsSentAtOnceTagged(t *testing.T) {
 		}
 		p.cdpFrame("c1")
 		f := p.forwarded()
-		if want := (&browser.BatchTag{Epoch: 1, Seq: 1, BoxMS: 40}); p.count("stopped") != 1 || len(f) != 3 ||
-			f[2].Capture != "screenshot" || f[2].At != now || !reflect.DeepEqual(f[2].Batch, want) {
-			t.Fatalf("the batch's change made %d stops and sent %v at %v, want one stop and frame 3, a capture at "+
-				"once, at %d, tagged 1/1 after 40 ms", p.count("stopped"), tagsOf(f[2:]), atsOf(f[2:]), now)
+		if p.count("stopped") != 1 || len(f) != 3 || f[2].Capture != "screenshot" || f[2].At != now ||
+			!tagged(f[2], 40, 1, 1) {
+			t.Errorf("the batch's change made %d stops and sent %v at %v, want one stop and frame 3, a capture at "+
+				"once, at %d, tagged 1/[1] after 40 ms", p.count("stopped"), tagsOf(f[2:]), atsOf(f[2:]), now)
+		}
+	})
+}
+
+// A BATCH TWO CAPTURES THAT AGREE BRACKET IS ON NO SCREENCAST'S FIRST FRAME:
+// at ten frames a second, a batch handed over as the page's capture was
+// answered and applied as the next, alike it, was asked drew nothing, so the
+// screencast that capture starts sends its first frame at its slot, untagged;
+// the change the batch draws 115 ms on is captured at once, tagged with it.
+// So too where that first frame comes 20 ms after it was drawn, past a batch
+// applied in between. On the probe's clock, on each Node.
+//
+// Mutations, each red: ask the first frame when drawn whatever waits; take a
+// batch handed over as the capture was answered, or applied as the next was
+// asked, as outside the two; count a batch applied after the first frame was
+// drawn; leave the batches at an untagged first frame asked.
+func TestABatchTwoCapturesThatAgreeBracketIsOnNoScreencastsFirstFrame(t *testing.T) {
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		p := screenOn(t, env, browser.ControlFPS)
+		slot := int64(1000 / browser.ControlFPS)
+		t0 := p.forwarded()[0].At
+		p.ack(1)
+		now := p.advance(int(slot / 2)).Now
+		p.batched(1, 1, t0, now)
+		if f := p.forwarded(); p.count("started") != 1 || len(f) != 1 {
+			t.Fatalf("a batch handed over as the opening capture was answered and applied as the next, alike it, was "+
+				"asked, the screen started %d screencasts and sent %v, want one start and its first frame held for "+
+				"its slot", p.count("started"), tagsOf(f[1:]))
+		}
+		p.advance(int(slot / 2))
+		f := p.forwarded()
+		if len(f) != 2 || f[1].Capture != "screencast" || f[1].At != t0+slot || f[1].Batch != nil {
+			t.Fatalf("the slot after, the screen sent %v at %v, want the screencast's first frame at %d, untagged",
+				tagsOf(f[1:]), atsOf(f[1:]), t0+slot)
+		}
+		p.ack(2)
+		now = p.advance(70).Now
+		p.drawn("c1", now-5)
+		if f = p.forwarded(); len(f) != 3 || f[2].Capture != "screenshot" || f[2].At != now ||
+			!tagged(f[2], now-t0, 1, 1) {
+			t.Fatalf("the batch's change drawn %d ms after it applied, the screen sent %v at %v, want frame 3, a "+
+				"capture at once, at %d, tagged 1/[1] after %d ms", now-5-(t0+slot/2), tagsOf(f[2:]), atsOf(f[2:]),
+				now, now-t0)
+		}
+
+		answered := now
+		p.ack(3)
+		p.do(map[string]any{"op": "cdp_shots", "shots_b64": []string{p.still}, "cast_late_ms": 20})
+		now = p.advance(50).Now
+		p.batched(1, 2, answered, now)
+		now = p.advance(10).Now
+		p.batched(1, 3, now-6, now-4)
+		p.advance(10)
+		if f = p.forwarded(); p.count("started") != 2 || len(f) != 3 {
+			t.Fatalf("a first frame drawn before a batch applied came after it, the screen started %d screencasts "+
+				"and sent %v, want a second start and its first frame held for its slot", p.count("started"),
+				tagsOf(f[3:]))
+		}
+		p.advance(int(answered + slot - (now + 10)))
+		if f = p.forwarded(); len(f) != 4 || f[3].Capture != "screencast" || f[3].At != answered+slot ||
+			f[3].Batch != nil {
+			t.Errorf("the slot after, the screen sent %v at %v, want the screencast's first frame at %d, untagged",
+				tagsOf(f[3:]), atsOf(f[3:]), answered+slot)
+		}
+	})
+}
+
+// A SCREENCAST'S FIRST FRAME LISTS A BATCH NO TWO AGREEING CAPTURES BRACKET:
+// at ten frames a second, a batch applied while the capture that finds the
+// page still is answered, after it was asked, tags that screencast's first
+// frame, sent at once; so does one handed over while the capture before was
+// taken, which may show what the batch drew, though the capture asked after
+// the batch applied agrees with it. On the probe's clock, on each Node.
+//
+// Mutations, each red: ask the first frame as the capture before the still
+// one whatever waits; take a batch applied after the still capture was asked,
+// or one handed over before the capture before it was answered, as one they
+// bracket.
+func TestAScreencastsFirstFrameListsABatchNoTwoAgreeingCapturesBracket(t *testing.T) {
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		p := screenOn(t, env, browser.ControlFPS)
+		slot := int64(1000 / browser.ControlFPS)
+		p.holdCaptures(true)
+		p.ack(1)
+		p.advance(int(slot))
+		now := p.advance(10).Now
+		p.batched(1, 1, now-8, now-2)
+		p.holdCaptures(false)
+		f := p.forwarded()
+		if p.count("started") != 1 || len(f) != 2 || f[1].Capture != "screencast" || f[1].At != now ||
+			!tagged(f[1], 8, 1, 1) {
+			t.Fatalf("a batch applied while the capture that found the page still was answered, the screen started "+
+				"%d screencasts and sent %v at %v, want its first frame at once, at %d, tagged 1/[1] after 8 ms",
+				p.count("started"), tagsOf(f[1:]), atsOf(f[1:]), now)
+		}
+
+		p.ack(2)
+		now = p.advance(10).Now
+		p.drawn("c1", now)
+		p.holdCaptures(true)
+		p.advance(int(slot - 10))
+		now = p.advance(10).Now
+		p.batched(1, 2, now-6, now-2)
+		p.holdCaptures(false)
+		p.ack(3)
+		f = p.forwarded()
+		if len(f) != 4 || f[2].Capture != "screenshot" || f[2].Batch != nil || f[3].Capture != "screencast" ||
+			f[3].At != now || !tagged(f[3], 6, 1, 2) {
+			t.Errorf("a batch handed over while the page's capture was taken, then a capture alike it, the screen "+
+				"sent %v at %v, want frame 3 untagged and the screencast's first frame at once, at %d, tagged 1/[2] "+
+				"after 6 ms", tagsOf(f[2:]), atsOf(f[2:]), now)
+		}
+	})
+}
+
+// A FIRST FRAME LISTS NO BRACKETED BATCH BESIDE ONE IT SHOWS: at ten frames a
+// second, a screencast's first frame lists a batch handed over while the
+// capture before the still one was taken, not one those two captures, which
+// agree, bracket after it, which waits for the change it draws, captured at
+// once and tagged with it; and lists a batch applied while the still capture
+// was answered, not one they bracket before it, let go, as a tag lists
+// batches in order. On the probe's clock, on each Node.
+//
+// Mutations, each red: list every batch the frame's drawing follows once it
+// shows one; keep the bracketed batch before one listed; let go the one after
+// the newest listed; leave that one unasked.
+func TestAFirstFrameListsNoBracketedBatchBesideOneItShows(t *testing.T) {
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		p := screenOn(t, env, browser.ControlFPS)
+		slot := int64(1000 / browser.ControlFPS)
+		p.ack(1)
+		p.advance(int(slot))
+		if f := p.forwarded(); len(f) != 2 || f[1].Capture != "screencast" {
+			t.Fatalf("a still page's second capture sent %v, want the screencast's first frame", tagsOf(f[1:]))
+		}
+		p.ack(2)
+		now := p.advance(10).Now
+		p.drawn("c1", now)
+		p.holdCaptures(true)
+		p.advance(int(slot - 10))
+		now = p.advance(10).Now
+		p.batched(1, 1, now-6, now-2)
+		p.holdCaptures(false)
+		answered := now
+		now = p.advance(5).Now
+		p.batched(1, 2, answered+1, now-1)
+		p.ack(3)
+		f := p.forwarded()
+		if len(f) != 4 || f[2].Capture != "screenshot" || f[2].Batch != nil || f[3].Capture != "screencast" ||
+			f[3].At != now || !tagged(f[3], 11, 1, 1) {
+			t.Fatalf("a batch handed over while the page's capture was taken and one handed over once it was "+
+				"answered, then a capture alike it, the screen sent %v at %v, want frame 3 untagged and the "+
+				"screencast's first frame at once, at %d, tagged 1/[1] after 11 ms", tagsOf(f[2:]), atsOf(f[2:]), now)
+		}
+		p.ack(4)
+		now = p.advance(50).Now
+		p.drawn("c2", now-5)
+		if f = p.forwarded(); len(f) != 5 || f[4].Capture != "screenshot" || f[4].At != now ||
+			!tagged(f[4], now-(answered+1), 1, 2) {
+			t.Fatalf("the bracketed batch's change drawn 45 ms after it applied, the screen sent %v at %v, want "+
+				"frame 5, a capture at once, at %d, tagged 1/[2] after %d ms", tagsOf(f[4:]), atsOf(f[4:]), now,
+				now-(answered+1))
+		}
+
+		answered = now
+		now = p.advance(5).Now
+		p.batched(1, 3, answered+1, now-1)
+		p.holdCaptures(true)
+		p.ack(5)
+		now = p.advance(10).Now
+		p.batched(1, 4, now-8, now-2)
+		p.holdCaptures(false)
+		if f = p.forwarded(); len(f) != 6 || f[5].Capture != "screencast" || f[5].At != now ||
+			!tagged(f[5], 8, 1, 4) {
+			t.Fatalf("a batch the next two captures bracket, then one applied while the second was answered, the "+
+				"screen sent %v at %v, want the screencast's first frame at once, at %d, tagged 1/[4] after 8 ms",
+				tagsOf(f[5:]), atsOf(f[5:]), now)
+		}
+		sent := now
+		p.ack(6)
+		now = p.advance(30).Now
+		p.drawn("c3", now)
+		p.advance(int(sent + slot - now))
+		if f = p.forwarded(); len(f) != 7 || f[6].Capture != "screenshot" || f[6].At != sent+slot ||
+			f[6].Batch != nil {
+			t.Errorf("a change drawn 41 ms after the batch let go applied, the screen sent %v at %v, want frame 7, "+
+				"a capture at its slot, at %d, untagged", tagsOf(f[6:]), atsOf(f[6:]), sent+slot)
+		}
+	})
+}
+
+// A RESIZE IS A BATCH'S DOING ONLY WITHIN THE WINDOW: a page cast and still,
+// a batch applied 20 ms before the page is resized, as a click that opens a
+// panel does, is on the tag of the capture taken at once after it, and one
+// applied live.TagDropMS before is on none, the capture at its slot. On the
+// probe's clock, on each Node.
+//
+// Mutation: keep every batch waiting as the page is resized.
+func TestAResizeIsABatchsDoingOnlyWithinTheWindow(t *testing.T) {
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		p := screenOn(t, env, browser.WatchFPS)
+		slot := p.cast()
+		now := p.advance(slot).Now
+		p.batched(1, 1, now-40, now-20)
+		p.do(map[string]any{"op": "cdp_resized", "times": 1})
+		f := p.forwarded()
+		if len(f) != 3 || f[2].Capture != "screenshot" || f[2].At != now || !tagged(f[2], 40, 1, 1) {
+			t.Fatalf("a batch applied 20 ms before the page was resized, the screen sent %v at %v, want frame 3, a "+
+				"capture at once, at %d, tagged 1/[1] after 40 ms", tagsOf(f[2:]), atsOf(f[2:]), now)
 		}
 		p.ack(3)
-		now = p.advance(20).Now
-		p.batched(1, 2, now-15, now-5)
+		cast := p.advance(slot).Now
+		p.ack(4)
+		p.batched(1, 2, cast-40, cast-20)
+		resized := p.advance(live.TagDropMS - 20).Now
+		p.do(map[string]any{"op": "cdp_resized", "times": 1})
+		p.advance(int(cast + int64(slot) - resized))
+		if f = p.forwarded(); len(f) != 5 || f[4].Capture != "screenshot" || f[4].At != cast+int64(slot) ||
+			f[4].Batch != nil {
+			t.Errorf("a batch applied %d ms before the page was resized, the screen sent %v at %v, want frame 5, a "+
+				"capture at its slot, at %d, untagged", live.TagDropMS, tagsOf(f[4:]), atsOf(f[4:]),
+				cast+int64(slot))
+		}
+	})
+}
+
+// A BATCH A STILL PAGE DRAWS NOTHING FOR IS ON NO TAG: a change a page cast
+// and still draws a millisecond within live.TagDropMS of a batch applying is
+// taken as that batch's, however late the box takes the frame that says so;
+// one drawn live.TagDropMS after is not, and its frame lists only a batch that
+// applied since, so no figure counts a batch's wait for what it never changed,
+// as the moves of a drag before the one that drops, or a release that changes
+// nothing; and a change with no batch within it is untagged. On the probe's
+// clock, on each Node.
+//
+// Mutations, each red: keep every batch waiting for the next change; judge the
+// change by when its frame came; judge it as its capture is sent; let a batch
+// go a millisecond early.
+func TestABatchAStillPageDrawsNothingForIsOnNoTag(t *testing.T) {
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		p := screenOn(t, env, browser.WatchFPS)
+		slot := p.cast()
+		// still acknowledges frame seq, the capture of a change, and lets the
+		// page settle into a screencast again, its first frame acknowledged:
+		// the clock then.
+		still := func(seq int64) int64 {
+			t.Helper()
+			p.ack(seq)
+			p.advance(slot)
+			if f := p.forwarded(); len(f) != int(seq)+1 || f[seq].Capture != "screencast" || f[seq].Batch != nil {
+				t.Fatalf("the page settled after frame %d, the screen sent %v, want a screencast's first frame, "+
+					"untagged", seq, tagsOf(f[seq:]))
+			}
+			p.ack(seq + 1)
+			return p.advance(0).Now
+		}
+		const late = 300
+		now := p.advance(slot).Now
+		p.batched(1, 1, now-40, now-10)
+		p.advance(live.TagDropMS - 11 + late)
+		p.drawn("c1", now-10+live.TagDropMS-1)
+		f := p.forwarded()
+		if want := int64(live.TagDropMS + 29 + late); len(f) != 3 || !tagged(f[2], want, 1, 1) {
+			t.Fatalf("a change drawn %d ms after a batch applied, its frame %d ms late, was sent as %v, want frame 3 "+
+				"tagged 1/[1] after %d ms", live.TagDropMS-1, late, tagsOf(f[2:]), want)
+		}
+
+		now = still(3)
+		p.batched(1, 2, now-40, now-10)
+		p.batched(1, 3, now-20, now-9)
+		p.advance(live.TagDropMS - 10)
+		p.batched(1, 5, now+live.TagDropMS-60, now+live.TagDropMS-30)
+		p.drawn("c2", now-10+live.TagDropMS)
 		f = p.forwarded()
-		if want := (&browser.BatchTag{Epoch: 1, Seq: 2, BoxMS: 15}); p.count("started") != 2 || len(f) != 4 ||
-			f[3].Capture != "screencast" || !reflect.DeepEqual(f[3].Batch, want) {
-			t.Errorf("the page settled after a second batch, the screen started %d screencasts and sent %v, want a "+
-				"second start whose first frame is tagged 1/2 after 15 ms", p.count("started"), tagsOf(f[3:]))
+		if len(f) != 5 || !tagged(f[4], 50, 1, 3, 5) {
+			t.Fatalf("a change drawn %d, %d and 20 ms after batches 2, 3 and 5 applied was sent as %v, want frame 5 "+
+				"tagged 1/[3 5] after 50 ms", live.TagDropMS, live.TagDropMS-1, tagsOf(f[4:]))
+		}
+
+		now = still(5)
+		p.batched(1, 6, now-40, now-10)
+		p.advance(live.TagDropMS)
+		p.cdpFrame("c3")
+		p.advance(slot)
+		if f = p.forwarded(); len(f) != 7 || f[6].Batch != nil {
+			t.Errorf("a change %d ms after the only batch applied was sent as %v, want frame 7 untagged",
+				live.TagDropMS+10, tagsOf(f[6:]))
+		}
+	})
+}
+
+// A PAGE COME INTO VIEW IS A BATCH'S DOING ONLY WITHIN THE WINDOW: a page cast
+// and still, a batch applied 20 ms before another page comes into view, as a
+// click that opens a tab does, is on the tag of that page's opening capture,
+// and one applied live.TagDropMS before is on none, what came being none of
+// its doing. On the probe's clock, on each Node.
+//
+// Mutation: keep every batch waiting as a page comes into view.
+func TestAPageComeIntoViewIsABatchsDoingOnlyWithinTheWindow(t *testing.T) {
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		p := screenOn(t, env, browser.WatchFPS)
+		slot := p.cast()
+		now := p.advance(slot).Now
+		p.batched(1, 1, now-40, now-20)
+		p.do(map[string]any{"op": "show", "id": "t2"})
+		f := p.forwarded()
+		if len(f) != 3 || f[2].Tab != "t2" || !tagged(f[2], 40, 1, 1) {
+			t.Fatalf("a batch applied 20 ms before page t2 came into view, the screen sent %v of %s, want frame 3 of "+
+				"t2 tagged 1/[1] after 40 ms", tagsOf(f[2:]), f[len(f)-1].Tab)
+		}
+		p.ack(3)
+		p.advance(slot)
+		p.ack(4)
+		now = p.advance(0).Now
+		p.batched(1, 2, now-40, now-20)
+		p.advance(live.TagDropMS - 20)
+		p.do(map[string]any{"op": "show", "id": "t3"})
+		p.advance(slot)
+		if f = p.forwarded(); len(f) != 5 || f[4].Tab != "t3" || f[4].Batch != nil {
+			t.Errorf("a batch applied %d ms before page t3 came into view, the screen sent %v of %s, want frame 5 of "+
+				"t3 untagged", live.TagDropMS, tagsOf(f[4:]), f[len(f)-1].Tab)
+		}
+	})
+}
+
+// A TAG LISTS THE NEWEST HOLD'S BATCHES ITS FRAME FIRST SHOWS: at two frames a
+// second over a changing page, two batches of one hold and then the first and
+// third of the next, told while a frame awaits its acknowledgement, tag the
+// frame asked once it is with the newer hold's two, never the second, which
+// drew nothing and the screen was not told of, box_ms the third's; the older
+// hold's, its batches past their hold, go with them, listed by no frame. On
+// the probe's clock, on each Node.
+//
+// Mutations, each red: list the batches of any hold; time box_ms from the
+// oldest batch's handover; leave the older hold's waiting.
+func TestATagListsTheNewestHoldsBatchesItsFrameFirstShows(t *testing.T) {
+	boxhelpertest.EachNode(t, func(t *testing.T, env boxhelpertest.Env) {
+		p := screenOn(t, env, browser.WatchFPS)
+		slot := int64(1000 / browser.WatchFPS)
+		p.shots(pictures(t, 3)...)
+		now := p.advance(100).Now
+		p.batched(1, 7, now-60, now-50)
+		p.batched(1, 8, now-45, now-40)
+		p.batched(2, 1, now-35, now-30)
+		p.batched(2, 3, now-25, now-20)
+		p.ack(1)
+		p.ack(2)
+		p.advance(int(slot))
+		if f := p.forwarded(); len(f) != 3 || f[1].At != now || !tagged(f[1], 25, 2, 1, 3) || f[2].Batch != nil {
+			t.Errorf("four batches of two holds before one frame, the screen sent %v at %v, want frame 2 at once, "+
+				"at %d, tagged 2/[1 3] after 25 ms, and frame 3 untagged", tagsOf(f[1:]), atsOf(f[1:]), now)
 		}
 	})
 }
@@ -590,10 +941,9 @@ func TestACaptureABatchRushedThatFailsIsTakenAgainOnlyASlotOn(t *testing.T) {
 		}
 		p.advance(1)
 		f := p.forwarded()
-		if want := (&browser.BatchTag{Epoch: 1, Seq: 1, BoxMS: slot + 30}); len(f) != 2 || f[1].At != now+slot ||
-			!reflect.DeepEqual(f[1].Batch, want) {
-			t.Errorf("a slot after the failed capture the screen sent %v at %v, want frame 2 at %d tagged 1/1 after "+
-				"%d ms", tagsOf(f[1:]), atsOf(f[1:]), now+slot, slot+30)
+		if len(f) != 2 || f[1].At != now+slot || !tagged(f[1], slot+30, 1, 1) {
+			t.Errorf("a slot after the failed capture the screen sent %v at %v, want frame 2 at %d tagged 1/[1] "+
+				"after %d ms", tagsOf(f[1:]), atsOf(f[1:]), now+slot, slot+30)
 		}
 	})
 }
@@ -640,10 +990,9 @@ func TestATagTheHubWouldRefuseGoesUntagged(t *testing.T) {
 		p.ack(3)
 		now := p.advance(100).Now
 		p.batched(1, 3, now-30, now-10)
-		if f := p.forwarded(); len(f) != 4 || !reflect.DeepEqual(f[3].Batch, &browser.BatchTag{Epoch: 1, Seq: 3,
-			BoxMS: 30}) {
-			t.Errorf("a batch within the bounds after them had the screen send %v, want frame 4 tagged 1/3 after 30 ms",
-				tagsOf(f[3:]))
+		if f := p.forwarded(); len(f) != 4 || !tagged(f[3], 30, 1, 3) {
+			t.Errorf("a batch within the bounds after them had the screen send %v, want frame 4 tagged 1/[3] after "+
+				"30 ms", tagsOf(f[3:]))
 		}
 	})
 }

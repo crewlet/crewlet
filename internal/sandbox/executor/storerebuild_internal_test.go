@@ -14,12 +14,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
@@ -286,7 +288,8 @@ func TestARebuiltStoreHoldsNoValueTheScrubTakesOut(t *testing.T) {
 }
 
 // sameBytesButValue reports where got is not want with each engine value
-// replaced by marker, and the shape by a marker of the store's own.
+// replaced by marker, and each of the shape's places by a marker of the
+// store's own.
 func sameBytesButValue(t *testing.T, table string, want, got, marker []byte) {
 	t.Helper()
 	if len(got) != len(want) {
@@ -294,11 +297,17 @@ func sameBytesButValue(t *testing.T, table string, want, got, marker []byte) {
 		return
 	}
 	expect := bytes.ReplaceAll(want, []byte(storeValue), marker)
-	if at := bytes.Index(expect, []byte(storeShape)); at >= 0 {
+	for from := 0; ; {
+		at := bytes.Index(expect[from:], []byte(storeShape))
+		if at < 0 {
+			break
+		}
+		at += from
 		if !ownMarker(got[at : at+len(storeShape)]) {
 			t.Errorf("%s holds %q where the shape was, not a marker", table, got[at:at+len(storeShape)])
 		}
 		copy(expect[at:], got[at:at+len(storeShape)])
+		from = at + len(storeShape)
 	}
 	if !bytes.Equal(got, expect) {
 		t.Errorf("%s holds a value changed past the value and the shape:\n%q\nwant\n%q", table, got, expect)
@@ -408,14 +417,16 @@ func TestARebuildCarriesTheStoresHeaderAndSchema(t *testing.T) {
 
 // A STORE THE REBUILD CANNOT KEEP REFUSES THE TAKE, NAMED, AND LEAVES NOTHING
 // BEHIND: no SQLite file, UTF-16 text, a virtual table, a table WITHOUT ROWID,
-// two values the scrub made one in a unique column (under UNIQUE and under
-// REPLACE), a log without its store, a store's rollback journal, a store
-// twice, no spool room to set it aside, no rebuild room, and a take ended
-// mid-rebuild; each a refusal saying why, its files removed and both rooms
-// given back.
+// a table named as the driver's own, the driver's sequence of a table with no
+// AUTOINCREMENT (the word only in a string and a comment), two values the
+// scrub made one in a unique column (under UNIQUE and under REPLACE), a log
+// without its store, a rollback journal, a store twice, no spool room, no
+// rebuild room, and a take ended mid-rebuild; each a refusal saying why, its
+// files removed and both rooms given back.
 //
 // Mutations, each red: insert under the table's own conflict clause; let a
-// journal through; drop the header's checks; leave a store's directory.
+// journal through; drop the header's checks; leave a store's directory; skip
+// every object named as the driver's; skip the driver's sequence of any table.
 func TestAStoreTheRebuildCannotKeepIsRefusedByName(t *testing.T) {
 	t.Parallel()
 	agy := storeFixture(t, "agy-1.5.30.store")
@@ -431,6 +442,10 @@ func TestAStoreTheRebuildCannotKeepIsRefusedByName(t *testing.T) {
 		"a virtual table": {members: []tarMember{storeFile("x.db", storeFixture(t, "virtual.store"))}, says: "virtual table"},
 		"WITHOUT ROWID": {members: []tarMember{storeFile("x.db", storeFixture(t, "without-rowid.store"))},
 			says: "WITHOUT ROWID"},
+		"a table named as the driver's": {members: []tarMember{storeFile("x.db",
+			storeFixture(t, "driver-table.store"))}, says: "the driver keeps for its own"},
+		"the driver's sequence of no AUTOINCREMENT table": {members: []tarMember{storeFile("x.db",
+			storeFixture(t, "driver-sequence-orphan.store"))}, says: "the driver keeps for its own"},
 		"a collision under UNIQUE": {members: []tarMember{storeFile("x.db", storeFixture(t, "collide-unique.store"))},
 			says: "collide"},
 		"a collision under REPLACE": {members: []tarMember{storeFile("x.db",
@@ -475,53 +490,136 @@ func rebuiltOnce(t *testing.T, body []byte) []byte {
 	return out.Bytes()
 }
 
-// AN AUTOINCREMENT TABLE'S SEQUENCE IS CARRIED, so a harness's next row in a
-// restored store takes an id no row of the store ever had: s gave 1-5 and lost
-// 5 and Emptied gave 1-3 and lost them all, where the copy's own rows would
-// say 4 and nothing. Each is kept under its table's name as the copy holds it.
-// A store whose AUTOINCREMENT tables are all dropped (Codex 0.171's state_5)
-// keeps an empty sqlite_sequence and is kept. A rebuilt store rebuilt again,
-// as a restored one is at its next take, comes back the same bytes.
+// writableStore is body written to a file and opened through the driver to
+// write, as a harness writes a restored store, and where it is.
+func writableStore(t *testing.T, body []byte) (*sql.DB, string) {
+	t.Helper()
+	db := openStore(t, body)
+	if _, err := db.ExecContext(t.Context(), "PRAGMA query_only = 0"); err != nil {
+		t.Fatal(err)
+	}
+	var path string
+	if err := db.QueryRowContext(t.Context(), "SELECT file FROM pragma_database_list WHERE name = 'main'").
+		Scan(&path); err != nil {
+		t.Fatal(err)
+	}
+	return db, path
+}
+
+// sequencesOf is each AUTOINCREMENT table's sequence db holds, by its table's
+// name lowercased.
+func sequencesOf(t *testing.T, db *sql.DB) map[string]int64 {
+	t.Helper()
+	rows, err := db.QueryContext(t.Context(), "SELECT name, seq FROM sqlite_sequence")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]int64{}
+	for rows.Next() {
+		var name string
+		var seq int64
+		if err := rows.Scan(&name, &seq); err != nil {
+			t.Fatal(err)
+		}
+		got[strings.ToLower(name)] = seq
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+// insertedID is the id a harness's next row in table takes.
+func insertedID(t *testing.T, db *sql.DB, table string) int64 {
+	t.Helper()
+	res, err := db.ExecContext(t.Context(), "INSERT INTO "+table+"(v) VALUES ('next')")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// AN AUTOINCREMENT TABLE'S SEQUENCE IS CARRIED, so a restored store's next row
+// takes an id no row of it ever had: s gave 1-5 and lost 5 (its sequence past
+// its largest id), Emptied gave 1-3 and lost them all, where the copy's rows
+// would say 4 and nothing. A store whose AUTOINCREMENT tables are all dropped
+// (Codex 0.171's state_5) keeps an empty sqlite_sequence and is kept. Over two
+// takes with a harness writing between them (a row taken and lost, then its
+// sequence moved on as SQLite alone moves it), the next row still takes an id
+// past every one given; and a rebuilt store rebuilt again is the same bytes.
 //
 // Mutations, each red: carry nothing; keep the copy's value over the store's;
-// refuse sqlite_sequence; copy the driver's own tables.
+// refuse sqlite_sequence; skip no driver's sequence; insert under the
+// store's spelling of the name.
 func TestAnAutoincrementSequenceIsCarriedPastEveryIdTheStoreGave(t *testing.T) {
 	t.Parallel()
 	once := rebuiltOnce(t, []byte(storeFixture(t, "autoincrement.store")))
-	db := openStore(t, once)
-	got, tables := map[string]int64{}, map[string]string{}
-	for q, into := range map[string]func(name string, seq int64){
-		"SELECT name, seq FROM sqlite_sequence": func(name string, seq int64) { got[name] = seq },
-		"SELECT name, 0 FROM sqlite_schema WHERE type = 'table'": func(name string, _ int64) {
-			tables[strings.ToLower(name)] = name
-		},
-	} {
-		rows, err := db.QueryContext(t.Context(), q)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for rows.Next() {
-			var name string
-			var seq int64
-			if err := rows.Scan(&name, &seq); err != nil {
-				t.Fatal(err)
-			}
-			into(name, seq)
-		}
-		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-			t.Fatal(err)
-		}
-	}
-	want := map[string]int64{tables["s"]: 5, tables["emptied"]: 3}
-	if len(got) != len(want) || got[tables["s"]] != 5 || got[tables["emptied"]] != 3 {
-		t.Errorf("the rebuilt store's sequences are %v, want %v under the names its tables hold", got, want)
+	if got := sequencesOf(t, openStore(t, once)); len(got) != 2 || got["s"] != 5 || got["emptied"] != 3 {
+		t.Errorf("the rebuilt store's sequences are %v, want s at 5 and emptied at 3", got)
 	}
 	if twice := rebuiltOnce(t, once); !bytes.Equal(once, twice) {
 		t.Errorf("a rebuilt store rebuilt again came back %d bytes unlike its %d", len(twice), len(once))
 	}
+	db, path := writableStore(t, once)
+	if id := insertedID(t, db, "s"); id != 6 {
+		t.Errorf("a restored store's next row took id %d, want 6, past the 5 its store gave", id)
+	}
+	for _, q := range []string{"DELETE FROM s WHERE id = 6", "UPDATE sqlite_sequence SET seq = 9 WHERE lower(name) = 's'",
+		"PRAGMA wal_checkpoint(TRUNCATE)"} {
+		if _, err := db.ExecContext(t.Context(), q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	written, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, _ := writableStore(t, rebuiltOnce(t, written))
+	if id := insertedID(t, again, "s"); id != 10 {
+		t.Errorf("a store written between two takes gave its next row id %d, want 10, past the 9 it gave", id)
+	}
+	if id := insertedID(t, again, "emptied"); id != 4 {
+		t.Errorf("a table that lost every row gave its next row id %d, want 4", id)
+	}
 	empty := openStore(t, rebuiltOnce(t, []byte(storeFixture(t, "sequence-empty.store"))))
 	if rows := rowsOf(t, empty, "t"); len(rows) != 1 {
 		t.Errorf("a store with an empty sqlite_sequence rebuilt to rows %v, want its one row", rows)
+	}
+}
+
+// ONLY THE AUTOINCREMENT KEYWORD MARKS A TABLE'S SEQUENCE AS THE DRIVER'S: the
+// word in a table's CREATE text, in any case, never inside a string, a quoted
+// name or a comment, nor as part of a longer word; anywhere else, the
+// sequence named for the table is refused rather than skipped.
+//
+// Mutations, each red: read the keyword anywhere in the text; read through any
+// one kind of quote or comment; read the keyword within a longer word.
+func TestOnlyTheAutoincrementKeywordMarksATablesSequenceAsTheDrivers(t *testing.T) {
+	t.Parallel()
+	for create, want := range map[string]bool{
+		"CREATE TABLE s(id INTEGER PRIMARY KEY AUTOINCREMENT, v TEXT)":            true,
+		"CREATE TABLE s(id integer primary key autoincrement)":                    true,
+		"CREATE TABLE s(id INTEGER PRIMARY KEY\n\tAUTOINCREMENT)":                 true,
+		"CREATE TABLE s(v DEFAULT 'it''s', id INTEGER PRIMARY KEY AUTOINCREMENT)": true,
+		"CREATE TABLE s(id INTEGER PRIMARY KEY, v DEFAULT 'AUTOINCREMENT')":       false,
+		"CREATE TABLE s(id INTEGER PRIMARY KEY, v DEFAULT 'it''s AUTOINCREMENT')": false,
+		`CREATE TABLE s(id INTEGER PRIMARY KEY, "AUTOINCREMENT" TEXT)`:            false,
+		"CREATE TABLE s(id INTEGER PRIMARY KEY, `AUTOINCREMENT` TEXT)":            false,
+		"CREATE TABLE s(id INTEGER PRIMARY KEY, [AUTOINCREMENT] TEXT)":            false,
+		"CREATE TABLE s(id INTEGER PRIMARY KEY -- AUTOINCREMENT\n)":               false,
+		"CREATE TABLE s(id INTEGER PRIMARY KEY /* AUTOINCREMENT */)":              false,
+		"CREATE TABLE s(id INTEGER PRIMARY KEY, notAUTOINCREMENT TEXT)":           false,
+	} {
+		if got := autoincrementTable(create); got != want {
+			t.Errorf("%q declares AUTOINCREMENT: %v, want %v", create, got, want)
+		}
 	}
 }
 
@@ -629,58 +727,109 @@ func TestARebuiltGrokStoreExportsItsRecord(t *testing.T) {
 	}
 }
 
-// A REBUILT COPY IS HELD TO ITS SHARE OF ITS REBUILD'S ROOM: as much as the
-// store and log it reads, and the copy's log. A store of six mebibytes
-// rebuilds where its reservation counts it, and is refused by name, its copy
-// removed, where the reservation counts it at nothing.
+// zeroReader reads zeros without end.
+type zeroReader struct{}
+
+func (zeroReader) Read(p []byte) (int, error) {
+	clear(p)
+	return len(p), nil
+}
+
+// A TAKE'S STORES ARE BOUND BY THE PLAINTEXT IT READS, NEVER BY WHAT THEY PACK
+// TO: a store past the kept bound as the archive holds it is set aside, as is
+// one at the plaintext bound, and one past that is refused by name before a
+// byte of it is read.
 //
-// Mutation: count the copy against nothing, and the second rebuild is kept.
+// Mutation, red: bound the stores by the kept bound.
+func TestATakesStoresAreBoundByThePlaintextItReads(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		size    int64
+		refused bool
+	}{
+		{size: executorkeep.SessionKeptMaxBytes + 1},
+		{size: executorkeep.SessionPlainMaxBytes},
+		{size: executorkeep.SessionPlainMaxBytes + 1, refused: true},
+	} {
+		a := &storeAside{place: spoolPlace{dir: t.TempDir()}}
+		h := &tar.Header{Name: "x.db", Size: c.size, Mode: 0o600, Typeflag: tar.TypeReg}
+		err := a.setAside(0, h, "x.db", io.LimitReader(zeroReader{}, c.size))
+		switch {
+		case c.refused && (!errors.Is(err, errRedaction) || !strings.Contains(err.Error(), "x.db")):
+			t.Errorf("stores of %d bytes: %v, want them refused by name", c.size, err)
+		case !c.refused && err != nil:
+			t.Errorf("stores of %d bytes: %v, want them set aside", c.size, err)
+		}
+		a.remove()
+	}
+}
+
+// A REBUILT COPY IS HELD TO ITS SHARE OF ITS REBUILD'S ROOM: as much as the
+// store and log it reads, and the copy's log's slack, its copy and log each
+// within it. A store of six mebibytes in six rows, or of 40 MiB in one row,
+// past what the driver's default cache holds, whose checkpoint holds the row
+// in the log and the copy at once, rebuilds where its reservation counts it,
+// and is refused by name, its copy removed, where the reservation counts it
+// at nothing.
+//
+// Mutations, each red: count the copy against nothing; give the copy's files
+// no slack past the store; leave the copy's cache at the driver's default,
+// which writes a large row's pages to the log twice.
 func TestARebuiltCopyIsHeldToItsRebuildsRoom(t *testing.T) {
 	t.Parallel()
-	built := filepath.Join(t.TempDir(), "s")
-	db, err := store.CreateForeign(t.Context(), built)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = db.ExecContext(t.Context(), "CREATE TABLE t (v BLOB)"); err != nil {
-		t.Fatal(err)
-	}
-	for i := range 6 {
-		if _, err = db.ExecContext(t.Context(), "INSERT INTO t VALUES (?)", bytes.Repeat([]byte{byte(i)}, 1<<20)); err != nil {
+	for _, shape := range []struct{ rows, size int }{{6, 6 << 20}, {1, 40 << 20}} {
+		rows := shape.rows
+		built := filepath.Join(t.TempDir(), "s")
+		db, err := store.CreateForeign(t.Context(), built)
+		if err != nil {
 			t.Fatal(err)
 		}
-	}
-	if err = db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	body, err := os.ReadFile(built)
-	if err != nil {
-		t.Fatal(err)
-	}
-	log, _ := os.ReadFile(built + storeLogSuffix)
-	for _, c := range []struct {
-		counted int64
-		refused bool
-	}{{counted: int64(len(body) + len(log))}, {counted: 0, refused: true}} {
-		e := &asideStore{name: "big.db", dir: t.TempDir(), storeN: c.counted}
-		if err := os.WriteFile(e.storePath(), body, 0o600); err != nil {
+		if _, err = db.ExecContext(t.Context(), "CREATE TABLE t (v BLOB)"); err != nil {
 			t.Fatal(err)
 		}
-		if len(log) > 0 {
-			if err := os.WriteFile(e.logPath(), log, 0o600); err != nil {
+		for i := range rows {
+			row := bytes.Repeat([]byte{byte(i)}, shape.size/rows)
+			if _, err = db.ExecContext(t.Context(), "INSERT INTO t VALUES (?)", row); err != nil {
 				t.Fatal(err)
 			}
 		}
-		err := rebuildStore(t.Context(), e, io.Discard, newScrubber([]string{storeValue}), nil)
-		switch {
-		case c.refused && (err == nil || !strings.Contains(err.Error(), "past the")):
-			t.Errorf("a store counted at %d bytes rebuilt with %v, want its copy refused past its room",
-				c.counted, err)
-		case !c.refused && err != nil:
-			t.Errorf("a store counted at its %d bytes: %v", c.counted, err)
+		// Counted at the store alone: a log the insert left as large as the
+		// row would give the copy its room twice over.
+		if _, err = db.ExecContext(t.Context(), "PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
+			t.Fatal(err)
 		}
-		if _, statErr := os.Stat(e.copyPath()); !errors.Is(statErr, os.ErrNotExist) {
-			t.Errorf("a store counted at %d bytes left its copy: %v", c.counted, statErr)
+		if err = db.Close(); err != nil {
+			t.Fatal(err)
+		}
+		body, err := os.ReadFile(built)
+		if err != nil {
+			t.Fatal(err)
+		}
+		log, _ := os.ReadFile(built + storeLogSuffix)
+		for _, c := range []struct {
+			counted int64
+			refused bool
+		}{{counted: int64(len(body) + len(log))}, {counted: 0, refused: true}} {
+			e := &asideStore{name: "big.db", dir: t.TempDir(), storeN: c.counted}
+			if err := os.WriteFile(e.storePath(), body, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if len(log) > 0 {
+				if err := os.WriteFile(e.logPath(), log, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err := rebuildStore(t.Context(), e, io.Discard, newScrubber([]string{storeValue}), nil)
+			switch {
+			case c.refused && (err == nil || !strings.Contains(err.Error(), "its rebuild holds for them")):
+				t.Errorf("%d rows counted at %d bytes rebuilt with %v, want the copy refused past its room",
+					rows, c.counted, err)
+			case !c.refused && err != nil:
+				t.Errorf("%d rows counted at their %d bytes: %v", rows, c.counted, err)
+			}
+			if _, statErr := os.Stat(e.copyPath()); !errors.Is(statErr, os.ErrNotExist) {
+				t.Errorf("%d rows counted at %d bytes left their copy: %v", rows, c.counted, statErr)
+			}
 		}
 	}
 }
@@ -727,5 +876,36 @@ func TestAGrokSessionKeepsNoValueInItsStoreNorItsMeta(t *testing.T) {
 	}
 	if mark := "[r1]********"; !strings.Contains(kept[store], mark) {
 		t.Errorf("the kept session.sqlite holds no %s where the value was", mark)
+	}
+}
+
+// A STORE'S VALUES ARE SCRUBBED THROUGH ONE SET OF STAGE BUFFERS: a small
+// value's scrub allocates far less than one set of the redaction's stage
+// buffers, which a stream of its own allocates and which took most of a small
+// row's rebuild (220 MiB of 4 KiB rows: 7 minutes; 27 seconds once lent one
+// set). Not parallel, so the allocations it reads are its own.
+//
+// Mutation, red: scrub each value through a stream's own buffers.
+func TestAStoresValuesAreScrubbedThroughOneSetOfBuffers(t *testing.T) {
+	s, marks := newScrubber([]string{storeValue}), &storeMarkers{of: map[string]int{}}
+	buffers := redact.NewStageBuffers(1)
+	value := bytes.Repeat([]byte("a tool call read main.go and said "+storeValue+" "), 60)
+	scrub := func() {
+		out, err := scrubStoreValue(t.Context(), value, s, marks, buffers)
+		if err != nil || bytes.Contains(out, []byte(storeValue)) {
+			t.Fatalf("a value scrubbed to %q, %v", out, err)
+		}
+	}
+	scrub()
+	const values = 64
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	for range values {
+		scrub()
+	}
+	runtime.ReadMemStats(&after)
+	if each, set := (after.TotalAlloc-before.TotalAlloc)/values, uint64(redact.StageSetBytes()); each > set/8 {
+		t.Errorf("a value of %d bytes allocated %d bytes to scrub, want under an eighth of a set of stage "+
+			"buffers' %d", len(value), each, set)
 	}
 }

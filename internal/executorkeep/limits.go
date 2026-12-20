@@ -196,10 +196,12 @@ const SpoolMembersMostBytes = (256<<20/(64<<10) + 1) * GzipMemberBytes
 const SpoolSegmentBytes = objstore.MiB
 
 // StoreMaxBytes bounds a take's session stores and their write-ahead logs
-// together (internal/sandbox/executor's storerebuild.go), and the copy of one
-// it rebuilds, whose page count the driver holds to it. [SessionKeptMaxBytes],
-// so a session at the kept bound whose store is all of it still rebuilds.
-const StoreMaxBytes = SessionKeptMaxBytes
+// together as the archive holds them (internal/sandbox/executor's
+// storerebuild.go), and the copy of one it rebuilds, whose page count the
+// driver holds to it. [SessionPlainMaxBytes]: a store is plaintext the take
+// reads, whatever it packs to, so a session whose store is all the take reads
+// still rebuilds, and its copy is kept within [SessionKeptMaxBytes] packed.
+const StoreMaxBytes = SessionPlainMaxBytes
 
 // StoreLogMaxBytes is the most a rebuilt copy's write-ahead log holds before
 // it is checkpointed into the copy: FOUR MEBIBYTES, four of the spool's files,
@@ -207,15 +209,26 @@ const StoreMaxBytes = SessionKeptMaxBytes
 // stay few.
 const StoreLogMaxBytes = 4 << 20
 
+// StoreCopyBytes is the most a store and its log of n bytes rebuild into: the
+// copy and the copy's log together, between rows, and each file alone, at
+// any instant (the rebuild's file-size limit): as much as the store, 3/64 of
+// it again and the copy's log's slack ([StoreLogMaxBytes]). The log holds a
+// row's pages each as a frame, the page and a 24-byte header, and a page is
+// 512 bytes at least, so a row as large as the store takes 24/512 of it more
+// in the log (a 40 MiB row at 512-byte pages: a log of 42 MiB, measured).
+func StoreCopyBytes(n int64) int64 { return n + n*3/64 + StoreLogMaxBytes }
+
 // StoreRebuildBytes is the disk a store and its log of n bytes take to
-// rebuild: the two written out for the driver to read, the copy, held to as
-// much, and the copy's log ([StoreLogMaxBytes]), which a page of slack keeps
-// past one statement's pages.
-func StoreRebuildBytes(n int64) int64 { return 2*n + StoreLogMaxBytes }
+// rebuild: the two written out for the driver to read, and the copy and the
+// copy's log, each up to [StoreCopyBytes]. Both may near it at once: a
+// checkpoint writes the log's pages, a row's past the slack among them, into
+// the copy while the log still holds them, so one row as large as the store
+// takes three times it and its frame headers.
+func StoreRebuildBytes(n int64) int64 { return n + 2*StoreCopyBytes(n) }
 
 // StoreRoomBytes is what a store at [StoreMaxBytes] takes to rebuild, the
 // room every rebuild on a node shares (internal/sandbox's rebuildRoomBytes):
-// 192 MiB.
+// 800 MiB.
 var StoreRoomBytes = StoreRebuildBytes(StoreMaxBytes)
 
 // ErrSessionTooLarge reports a session past a bound it is kept within: an
@@ -224,6 +237,26 @@ var StoreRoomBytes = StoreRebuildBytes(StoreMaxBytes)
 // recorded, and the turn's next launch starts from the session the row already
 // names, or fresh.
 var ErrSessionTooLarge = errors.New("executorkeep: the session is over its size bound")
+
+// THE SEAT'S OTHER SESSIONS a launch hands a harness that searches its own
+// store (internal/sandbox's RunRequest.Searched), newest first; a session past
+// either bound is left out, and the launch says which.
+const (
+	// SearchedMaxSessions bounds how many the log's read answers: SIXTEEN, as
+	// many ended rows as a conversation's head read already answers in one
+	// routed reply (executordomain.MaxEndings), so the read fits where that
+	// one does. Each is read whole twice from the object store before the run
+	// starts, so the bound is also what a launch waits on.
+	SearchedMaxSessions = 16
+
+	// SearchedPlainMaxBytes bounds the plaintext they expand to together: one
+	// session's ([SessionPlainMaxBytes]), as much again as the session a box
+	// continues may hold, so its store needs at most about twice the room of
+	// that session's restore (699 MiB beside 702 MiB, measured in
+	// internal/sandbox/executor/testdata/hermes/0.23.3/searched/measured.txt).
+	// A session stating none is counted at it, never low.
+	SearchedPlainMaxBytes = SessionPlainMaxBytes
+)
 
 // SessionPlainMaxBytes bounds one captured session's archive as it expands:
 // 256 MiB of plaintext, what its take's scrub reads (internal/sandbox/executor's

@@ -310,6 +310,23 @@ func TestAStreamOnlyEventPushesNoFeedRow(t *testing.T) {
 	}
 }
 
+// A ROW'S ANNOUNCED WRITE GOES OUT AS AN EVENT, to the readers of the row it
+// names (an event reaches only an admin, as the turn's read does), and moves
+// nothing else: it is the word an open trace asks for its turn again on.
+//
+// Mutation: push only what Events marks, and nothing is pushed.
+func TestARowsAnnouncedWriteIsPushedAsAnEvent(t *testing.T) {
+	t.Parallel()
+	s, c := newService(t, stream.Options{Fleet: fleettime.New(nil, nil)})
+	s.Ingest(livestate.Envelope{
+		ID: "e1", Type: "event_recorded", Timestamp: "2026-06-14T12:00:00Z",
+		Payload: map[string]any{"record_id": "r-1", "record_type": "agent_turn_browser_held", "turn_id": "tn-1"},
+	})
+	if kinds := kindsOf(c); !slices.Equal(kinds, []stream.Kind{stream.KindEvent}) {
+		t.Errorf("kinds = %v, want the announced write as an event alone", kinds)
+	}
+}
+
 func TestAnEventThatMovesNothingPushesNothing(t *testing.T) {
 	t.Parallel()
 	// Anything not named by the change did not move and is not re-sent.

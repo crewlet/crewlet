@@ -1238,6 +1238,7 @@ package executor
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"strconv"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -1319,6 +1320,14 @@ func (p Paths) SessionCapture() string { return p.WorkDir() + "/session-capture"
 // ([sandbox.RunRequest.Carried]), for its script to restore before the harness
 // takes the session up. Removed by the script once it has been read.
 func (p Paths) SessionCarried() string { return p.WorkDir() + "/session-carried" }
+
+// SessionSearched is where a run is handed the i-th of the seat's other
+// sessions its harness's store is to hold beside its own
+// ([sandbox.RunRequest.Searched]), written as it starts as [Paths.SessionCarried]
+// is, and removed by the script once read ([hermesSearched]).
+func (p Paths) SessionSearched(i int) string {
+	return p.WorkDir() + "/session-searched-" + strconv.Itoa(i)
+}
 
 // SessionStaging is the DIRECTORY a run's script packs a capture and unpacks a
 // carried session in before it moves either into place — so neither is ever

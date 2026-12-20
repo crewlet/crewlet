@@ -20,7 +20,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/redact"
-	"github.com/crewlet/crewlet/internal/store"
 )
 
 // A SESSION STORE IS REBUILT THROUGH THE DRIVER, never rewritten in place
@@ -80,9 +79,18 @@ func storeExt(name string) bool {
 // the redaction's refusal ([errRedaction]), so the session is stamped with
 // the reason and not kept.
 func errStoreRefused(name, why string, args ...any) error {
-	return fmt.Errorf("%w: the session store %s is not kept: %s", errRedaction, memberNamed(name),
-		fmt.Sprintf(why, args...))
+	return &storeRefusal{name: name, why: fmt.Sprintf(why, args...)}
 }
+
+// storeRefusal is [errStoreRefused]'s error: the store's name and why, which
+// a rebuild's child answers with ([storeRebuildAnswer]).
+type storeRefusal struct{ name, why string }
+
+func (r *storeRefusal) Error() string {
+	return fmt.Sprintf("%v: the session store %s is not kept: %s", errRedaction, memberNamed(r.name), r.why)
+}
+
+func (r *storeRefusal) Unwrap() error { return errRedaction }
 
 // storeAside is a take's stores and their logs, each set aside gzipped as the
 // spool writes, in a directory of its own in the take's spool directory and
@@ -427,43 +435,24 @@ type storeObject struct {
 }
 
 // rebuildStore rebuilds the store e holds, its log replayed, into a fresh file
-// through the driver, and writes that file to dst: its page size, every table
-// with every row at its own rowid and each value scrubbed at its own length
-// ([scrubStoreValue]), every index, view and trigger, its
-// user_version and application_id; then the file is checked
-// ([checkRebuilt]). Every refusal names why ([errStoreRefused]).
+// through the driver, in a process of its own ([rebuildInChild]), and writes
+// that file to dst: its page size, every table with every row at its own
+// rowid and each value scrubbed at its own length ([scrubStoreValue]), every
+// index, view and trigger, its user_version and application_id; then the
+// engine checks the file ([checkRebuilt]). Every refusal names why
+// ([errStoreRefused]).
 func rebuildStore(ctx context.Context, e *asideStore, dst io.Writer, s scrubber, ended func() error) error {
-	pageSize, err := readStoreHeader(e.name, e.storePath())
-	if err != nil {
-		return err
-	}
-	from, err := store.OpenForeign(ctx, e.storePath())
-	if err != nil {
-		return refusedRead(e, err)
-	}
-	defer func() { _ = from.Close() }()
-	copied, err := store.CreateForeign(ctx, e.copyPath())
-	if err != nil {
-		return err
-	}
-	r := &rebuild{e: e, from: from, to: copied, s: s, ended: ended, room: e.storeN + e.logN +
-		executorkeep.StoreLogMaxBytes, marks: &storeMarkers{of: map[string]int{}}}
+	copyLog := e.copyPath() + storeLogSuffix
 	defer func() {
-		for _, p := range []string{e.copyPath(), e.copyPath() + storeLogSuffix} {
+		for _, p := range []string{e.copyPath(), copyLog} {
 			_ = os.Remove(p)
 		}
 	}()
-	err = r.run(ctx, pageSize)
-	if cerr := copied.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = r.account(ctx)
-	}
-	if err != nil {
+	room := executorkeep.StoreCopyBytes(e.storeN + e.logN)
+	if err := rebuildInChild(ctx, e, storeRebuildLimitsOf(room), s); err != nil {
 		return err
 	}
-	if err = checkRebuilt(e.name, e.copyPath(), s); err != nil {
+	if err := checkRebuilt(e.name, e.copyPath(), s); err != nil {
 		return err
 	}
 	f, err := os.Open(e.copyPath())
@@ -514,18 +503,24 @@ type rebuild struct {
 	from, to *sql.DB
 	s        scrubber
 	marks    *storeMarkers
-	ended    func() error
+	// buffers lends every value's redaction the one set of stage buffers it
+	// writes through ([scrubStoreValue]).
+	buffers *redact.StageBuffers
+	ended   func() error
 	// room is what the copy and its log may hold of the store's rebuild room,
-	// beside the store and log it reads: as much as those, and the log's
-	// ([executorkeep.StoreRebuildBytes]).
+	// beside the store and log it reads ([executorkeep.StoreCopyBytes]).
 	room int64
 	// sequenced says the store holds sqlite_sequence.
 	sequenced bool
 }
 
-// driverTablePrefix begins the name of every table the driver keeps of its
-// own, an AUTOINCREMENT table's sequence among them.
-const driverTablePrefix = "__turso_internal_"
+// driverTablePrefix begins the name of every object the driver keeps of its
+// own, and driverSequencePrefix the table it keeps beside each AUTOINCREMENT
+// table, the table's name after it.
+const (
+	driverTablePrefix    = "__turso_internal_"
+	driverSequencePrefix = driverTablePrefix + "seq___turso_internal_autoincrement_"
+)
 
 // run writes the copy.
 func (r *rebuild) run(ctx context.Context, pageSize int) error {
@@ -541,16 +536,22 @@ func (r *rebuild) run(ctx context.Context, pageSize int) error {
 		return err
 	}
 	// A SCRATCH FILE: nothing of it outlives the take, so no commit waits on
-	// the disk; its pages are held to the room it rebuilds in.
+	// the disk; its pages are held to the room it rebuilds in. Its cache is
+	// twice those pages, so a row's pages reach the log once, as it commits:
+	// the driver spills a row's pages into the log past its cache, and the
+	// commit writes them again (measured: a 40 MiB row's log at 1.9 times it
+	// at the default, a 250 MiB row's at 1.07 times with the bound's pages),
+	// past the room its log holds. A cache takes memory only as it fills.
+	pages := executorkeep.StoreMaxBytes / int64(pageSize)
 	for _, p := range []string{fmt.Sprintf("PRAGMA page_size = %d", pageSize), "PRAGMA synchronous = OFF",
-		fmt.Sprintf("PRAGMA max_page_count = %d", executorkeep.StoreMaxBytes/int64(pageSize))} {
+		fmt.Sprintf("PRAGMA max_page_count = %d", pages), fmt.Sprintf("PRAGMA cache_size = %d", 2*pages)} {
 		if _, err = r.to.ExecContext(ctx, p); err != nil {
 			return errStoreRefused(r.e.name, "its copy's %q: %v", p, err)
 		}
 	}
 	for _, o := range objects {
 		if o.kind == "table" {
-			if err = r.exec(ctx, o.sql.String); err != nil {
+			if err = r.exec(ctx, o); err != nil {
 				return err
 			}
 		}
@@ -568,7 +569,7 @@ func (r *rebuild) run(ctx context.Context, pageSize int) error {
 	for _, kind := range []string{"index", "view", "trigger"} {
 		for _, o := range objects {
 			if o.kind == kind && o.sql.Valid {
-				if err = r.exec(ctx, o.sql.String); err != nil {
+				if err = r.exec(ctx, o); err != nil {
 					return err
 				}
 			}
@@ -593,26 +594,47 @@ func (r *rebuild) run(ctx context.Context, pageSize int) error {
 // which their tables' constraints make again, ANALYZE's statistics, which hold
 // copies of indexed values and which no harness needs to resume, and
 // sqlite_sequence, which the copy's AUTOINCREMENT tables make again and
-// [rebuild.carrySequences] fills. So are the driver's own tables, which a
-// store rebuilt before holds and which those tables make again too.
+// [rebuild.carrySequences] fills. So is the driver's sequence of each of the
+// store's AUTOINCREMENT tables, which a store rebuilt before holds and its
+// table makes again. Any other object named as the driver's is refused: the
+// driver refuses to write it, and no store it did not write has one.
 func (r *rebuild) schema(ctx context.Context) ([]storeObject, error) {
 	rows, err := r.from.QueryContext(ctx, "SELECT type, name, sql FROM sqlite_schema ORDER BY rowid")
 	if err != nil {
 		return nil, refusedRead(r.e, err)
 	}
-	defer func() { _ = rows.Close() }()
-	var objects []storeObject
+	var all []storeObject
 	for rows.Next() {
 		var o storeObject
 		if err = rows.Scan(&o.kind, &o.name, &o.sql); err != nil {
+			_ = rows.Close()
 			return nil, refusedRead(r.e, err)
 		}
+		all = append(all, o)
+	}
+	if err = errors.Join(rows.Err(), rows.Close()); err != nil {
+		return nil, refusedRead(r.e, err)
+	}
+	autoincrement := map[string]bool{}
+	for _, o := range all {
+		if o.kind == "table" && autoincrementTable(o.sql.String) {
+			autoincrement[strings.ToLower(o.name)] = true
+		}
+	}
+	var objects []storeObject
+	for _, o := range all {
 		lower := strings.ToLower(o.name)
 		switch {
 		case lower == "sqlite_sequence":
 			r.sequenced = true
 			continue
-		case strings.HasPrefix(lower, "sqlite_") || strings.HasPrefix(lower, driverTablePrefix):
+		case o.kind == "table" && strings.HasPrefix(lower, driverSequencePrefix) &&
+			autoincrement[strings.TrimPrefix(lower, driverSequencePrefix)]:
+			continue
+		case strings.HasPrefix(lower, driverTablePrefix):
+			return nil, errStoreRefused(r.e.name, "its %s %s takes a name the driver keeps for its own",
+				keptString(r.s, o.kind), keptString(r.s, o.name))
+		case strings.HasPrefix(lower, "sqlite_"):
 			continue
 		case o.kind == "table" && virtualTable(o.sql.String):
 			return nil, errStoreRefused(r.e.name, "its table %s is a virtual table, which the rebuild does not write",
@@ -623,10 +645,25 @@ func (r *rebuild) schema(ctx context.Context) ([]storeObject, error) {
 		}
 		objects = append(objects, o)
 	}
-	if err = rows.Err(); err != nil {
-		return nil, refusedRead(r.e, err)
-	}
 	return objects, nil
+}
+
+// autoincrementTable says whether a table's CREATE text declares an
+// AUTOINCREMENT column: the keyword as a word of the text ([sqlToken]), never
+// within a string, a quoted name or a comment, where the text may spell it as
+// anything.
+func autoincrementTable(create string) bool {
+	for i := 0; i < len(create); {
+		_, word, next, ok := sqlToken(create, i)
+		if !ok {
+			return false
+		}
+		if strings.EqualFold(word, "AUTOINCREMENT") {
+			return true
+		}
+		i = next
+	}
+	return false
 }
 
 // carrySequences sets each AUTOINCREMENT table's sequence in the copy to the
@@ -661,7 +698,7 @@ func (r *rebuild) carrySequences(ctx context.Context) error {
 		return refusedRead(r.e, err)
 	}
 	for _, s := range seqs {
-		name, err := r.scrubbedName(s.name)
+		name, err := r.scrubbedName(ctx, s.name)
 		if err != nil {
 			return err
 		}
@@ -701,12 +738,17 @@ func withoutRowid(create string) bool {
 	return strings.Contains(strings.ToUpper(strings.Join(strings.Fields(opts), " ")), "WITHOUT ROWID")
 }
 
-// exec runs a schema statement of the store's on the copy, its text scrubbed
-// as a value is.
-func (r *rebuild) exec(ctx context.Context, text string) error {
-	scrubbed, err := scrubStoreValue([]byte(text), r.s, r.marks)
+// exec runs a schema row of the store's on the copy, its text scrubbed as a
+// value is and refused unless it is one statement making an object of its
+// row's kind ([oneStatementOf]).
+func (r *rebuild) exec(ctx context.Context, o storeObject) error {
+	scrubbed, err := scrubStoreValue(ctx, []byte(o.sql.String), r.s, r.marks, r.buffers)
 	if err != nil {
 		return err
+	}
+	if !oneStatementOf(o.kind, string(scrubbed)) {
+		return errStoreRefused(r.e.name, "its %s %s is not one statement making a %s", keptString(r.s, o.kind),
+			keptString(r.s, o.name), keptString(r.s, o.kind))
 	}
 	if _, err = r.to.ExecContext(ctx, string(scrubbed)); err != nil {
 		return r.refused(err)
@@ -715,7 +757,8 @@ func (r *rebuild) exec(ctx context.Context, text string) error {
 }
 
 // refused is a statement on the copy the copy refused: two values the scrub
-// made equal colliding in a unique column, or else what the driver said.
+// made equal colliding in a unique column, a copy past its pages or a file
+// past its room (the child's file-size limit), or else what the driver said.
 func (r *rebuild) refused(err error) error {
 	if strings.Contains(err.Error(), "UNIQUE constraint failed") {
 		return errStoreRefused(r.e.name, "two of its values the scrub made equal collide in a unique column: %v", err)
@@ -723,6 +766,10 @@ func (r *rebuild) refused(err error) error {
 	if strings.Contains(err.Error(), "database or disk is full") {
 		return errStoreRefused(r.e.name, "its copy would pass the %d bytes a store is rebuilt within",
 			executorkeep.StoreMaxBytes)
+	}
+	if strings.Contains(err.Error(), "file too large") {
+		return errStoreRefused(r.e.name, "its copy or the copy's log would pass the %d bytes its rebuild holds "+
+			"for them", r.room)
 	}
 	return errStoreRefused(r.e.name, "its copy refused %v", err)
 }
@@ -746,7 +793,7 @@ func (r *rebuild) copyTable(ctx context.Context, table string) error {
 	for _, c := range cols[1:] {
 		names = append(names, quoteIdent(c))
 	}
-	if table, err = r.scrubbedName(table); err != nil {
+	if table, err = r.scrubbedName(ctx, table); err != nil {
 		return err
 	}
 	insert, err := r.to.PrepareContext(ctx, "INSERT OR ABORT INTO "+quoteIdent(table)+"("+strings.Join(names, ", ")+
@@ -767,7 +814,7 @@ func (r *rebuild) copyTable(ctx context.Context, table string) error {
 			return refusedRead(r.e, err)
 		}
 		for i, v := range values {
-			if values[i], err = r.scrubbed(v); err != nil {
+			if values[i], err = r.scrubbed(ctx, v); err != nil {
 				return err
 			}
 		}
@@ -785,21 +832,21 @@ func (r *rebuild) copyTable(ctx context.Context, table string) error {
 }
 
 // scrubbedName is a table's name as the copy's scrubbed CREATE text names it.
-func (r *rebuild) scrubbedName(name string) (string, error) {
-	scrubbed, err := scrubStoreValue([]byte(name), r.s, r.marks)
+func (r *rebuild) scrubbedName(ctx context.Context, name string) (string, error) {
+	scrubbed, err := scrubStoreValue(ctx, []byte(name), r.s, r.marks, r.buffers)
 	return string(scrubbed), err
 }
 
 // scrubbed is a value read from the store as the copy holds it: text and blob
 // scrubbed at their own length, each kept its own kind; a number or NULL as
 // it came.
-func (r *rebuild) scrubbed(v any) (any, error) {
+func (r *rebuild) scrubbed(ctx context.Context, v any) (any, error) {
 	switch x := v.(type) {
 	case string:
-		out, err := scrubStoreValue([]byte(x), r.s, r.marks)
+		out, err := scrubStoreValue(ctx, []byte(x), r.s, r.marks, r.buffers)
 		return string(out), err
 	case []byte:
-		return scrubStoreValue(x, r.s, r.marks)
+		return scrubStoreValue(ctx, x, r.s, r.marks, r.buffers)
 	}
 	return v, nil
 }
@@ -888,8 +935,11 @@ func ownMarker(b []byte) bool {
 // engine value taken out, then every shape of a secret redacted, as a text's
 // are ([scrubber], redact), each marker from the store's own ([storeMarkers]).
 // A value's length is its record's layout, and a blob's (a protobuf's frames)
-// its own, so nothing moves.
-func scrubStoreValue(v []byte, s scrubber, marks *storeMarkers) ([]byte, error) {
+// its own, so nothing moves. Its redaction writes through a set of buffers
+// lent by buffers and given back: a stream's own are sized to its stages'
+// bounds, whose allocation took most of a small row's rebuild.
+func scrubStoreValue(ctx context.Context, v []byte, s scrubber, marks *storeMarkers,
+	buffers *redact.StageBuffers) ([]byte, error) {
 	out := slices.Clone(v)
 	if s.values != nil {
 		for at := 0; at < len(out); {
@@ -903,8 +953,14 @@ func scrubStoreValue(v []byte, s scrubber, marks *storeMarkers) ([]byte, error) 
 		}
 	}
 	pieces := &storePieces{in: out, out: make([]byte, 0, len(out)), marks: marks}
+	set, err := buffers.Take(ctx)
+	if err != nil {
+		return nil, err
+	}
 	stream := redact.NewPieceStream(pieces)
-	_, err := stream.Write(out)
+	stream.Resume(set)
+	defer stream.Park()
+	_, err = stream.Write(out)
 	if cerr := stream.Close(); err == nil {
 		err = cerr
 	}
@@ -956,8 +1012,10 @@ func (p *storePieces) WritePiece(text []byte, from, to int, marker bool) error {
 
 // windowBytes is the length of the stretches of each engine value the check
 // of a rebuilt store looks for ([checkRebuilt]): twelve, half again the
-// shortest value the scrub takes out ([minScrubBytes]), so a value cut
-// across a page's end is found by either part of twelve bytes or more.
+// shortest value the scrub takes out ([minScrubBytes]). A value cut across a
+// page's end is found by a part of twelve bytes or more, which one under 24
+// bytes may not leave: the check is a backstop behind the rebuild, which
+// writes no value unscrubbed, never its proof.
 const windowBytes = 12
 
 // checkRebuilt checks a rebuilt store's file byte by byte, its free space and

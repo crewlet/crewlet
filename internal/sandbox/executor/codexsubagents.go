@@ -39,10 +39,6 @@ func (p Paths) CodexHeld() string { return p.WorkDir() + "/codex-held" }
 // CodexNote is [Paths.CodexHeld]'s note.
 func (p Paths) CodexNote() string { return p.WorkDir() + "/codex-note" }
 
-// codexHoldEnv is the variable codex-hold reads the hold route from, set in its
-// environment alone, as [codexNotesEnv].
-const codexHoldEnv = "CREWLET_HOLD_URL"
-
 // asksHold implements [holdAsker]: codex-hold asks, where the run has a hold route.
 func (Codex) asksHold() {}
 
@@ -176,7 +172,7 @@ func codexRun(paths Paths, limit int, hold bool) string {
 // record of its tries ([codexRun]).
 func codexAsks(paths Paths) string {
 	q := shellword.Quote
-	return fmt.Sprintf(`%s=$(cat %s) %s -adapter codex-hold -hold-env %[1]s -tries %[4]s`, codexHoldEnv,
+	return fmt.Sprintf(`%s=$(cat %s) %s -adapter codex-hold -hold-env %[1]s -tries %[4]s`, holdEnv,
 		q(paths.HoldURL()), q(paths.CodexNoteHelper()), q(paths.HoldTries()))
 }
 
