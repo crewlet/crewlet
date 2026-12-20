@@ -778,21 +778,23 @@ func (r *rebuild) refused(err error) error {
 // row a transaction, so the copy's log holds one row's pages past what
 // [rebuild.account] last let it reach. INSERT OR ABORT overrides a table's own
 // REPLACE: a row the scrub made equal to another refuses the store rather than
-// replacing it.
+// replacing it. Each column is read as `+column`, SQLite's no-op on any value,
+// so the driver sees no declared type: it parses a text in a column declared
+// DATE, DATETIME or TIMESTAMP into a time and writes it back in its own format.
 func (r *rebuild) copyTable(ctx context.Context, table string) error {
-	rows, err := r.from.QueryContext(ctx, "SELECT rowid, * FROM "+quoteIdent(table))
+	cols, err := r.columns(ctx, table)
+	if err != nil {
+		return err
+	}
+	names, reads := []string{"rowid"}, []string{"rowid"}
+	for _, c := range cols {
+		names, reads = append(names, quoteIdent(c)), append(reads, "+"+quoteIdent(c))
+	}
+	rows, err := r.from.QueryContext(ctx, "SELECT "+strings.Join(reads, ", ")+" FROM "+quoteIdent(table))
 	if err != nil {
 		return refusedRead(r.e, err)
 	}
 	defer func() { _ = rows.Close() }()
-	cols, err := rows.Columns()
-	if err != nil {
-		return refusedRead(r.e, err)
-	}
-	names := []string{"rowid"}
-	for _, c := range cols[1:] {
-		names = append(names, quoteIdent(c))
-	}
 	if table, err = r.scrubbedName(ctx, table); err != nil {
 		return err
 	}
@@ -802,7 +804,7 @@ func (r *rebuild) copyTable(ctx context.Context, table string) error {
 		return r.refused(err)
 	}
 	defer func() { _ = insert.Close() }()
-	values, ptrs := make([]any, len(cols)), make([]any, len(cols))
+	values, ptrs := make([]any, len(names)), make([]any, len(names))
 	for i := range values {
 		ptrs[i] = &values[i]
 	}
@@ -829,6 +831,21 @@ func (r *rebuild) copyTable(ctx context.Context, table string) error {
 		return refusedRead(r.e, err)
 	}
 	return nil
+}
+
+// columns are table's columns as `SELECT *` names them, read off a statement
+// that reads no row.
+func (r *rebuild) columns(ctx context.Context, table string) ([]string, error) {
+	rows, err := r.from.QueryContext(ctx, "SELECT * FROM "+quoteIdent(table)+" LIMIT 0")
+	if err != nil {
+		return nil, refusedRead(r.e, err)
+	}
+	defer func() { _ = rows.Close() }()
+	cols, err := rows.Columns()
+	if err != nil {
+		return nil, refusedRead(r.e, err)
+	}
+	return cols, nil
 }
 
 // scrubbedName is a table's name as the copy's scrubbed CREATE text names it.

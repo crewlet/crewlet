@@ -415,6 +415,70 @@ func TestARebuildCarriesTheStoresHeaderAndSchema(t *testing.T) {
 	}
 }
 
+// A REBUILD KEEPS A STORE'S VALUES BYTE FOR BYTE, whatever type a column
+// declares: a text in a column declared DATE, DATETIME or TIMESTAMP, which
+// the driver would read as a time and write in its own format, and a value
+// past a mebibyte, at its rowid.
+//
+// Mutation, red: read the columns by name, not `+column`.
+func TestARebuildKeepsAStoresValuesByteForByte(t *testing.T) {
+	t.Parallel()
+	built := filepath.Join(t.TempDir(), "s")
+	db, err := store.CreateForeign(t.Context(), built)
+	if err != nil {
+		t.Fatal(err)
+	}
+	large := strings.Repeat("a large value, ", 1<<17)
+	for _, q := range []string{"PRAGMA page_size = 512",
+		"CREATE TABLE t (at TIMESTAMP, d DATETIME, day DATE, v TEXT)",
+		"INSERT INTO t VALUES ('2025-01-02 03:04:05', '2025-01-02 03:04:05.123', '2025-01-02', 'small')",
+		"INSERT INTO t VALUES ('Jan 2', 'not a time', '', '" + large + "')",
+		"INSERT INTO t VALUES (1735787045, NULL, 'x', 'after the large one')",
+		"PRAGMA wal_checkpoint(TRUNCATE)"} {
+		if _, err = db.ExecContext(t.Context(), q); err != nil {
+			t.Fatalf("%.60s: %v", q, err)
+		}
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(built)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, _, err := scrubbedStores(t, []tarMember{storeFile("s.db", string(body))}, []string{storeValue},
+		&storeRoom{}, nil)
+	if err != nil {
+		t.Fatalf("the scrub: %v", err)
+	}
+	raw := func(db *sql.DB) []string {
+		rows, err := db.QueryContext(t.Context(),
+			"SELECT rowid, typeof(at), hex(at), hex(d), hex(day), hex(v) FROM t ORDER BY rowid")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = rows.Close() }()
+		var out []string
+		for rows.Next() {
+			var id, typ, at, d, day, v string
+			if err := rows.Scan(&id, &typ, &at, &d, &day, &v); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, strings.Join([]string{id, typ, at, d, day, v}, " "))
+		}
+		return out
+	}
+	copied := openStore(t, kept["s.db"])
+	if want, got := raw(openStore(t, body)), raw(copied); !slices.Equal(got, want) || len(got) != 3 {
+		for i := range min(len(got), len(want)) {
+			if got[i] != want[i] {
+				t.Errorf("row %d of the rebuilt store is %.120s, want the store's %.120s", i, got[i], want[i])
+			}
+		}
+		t.Errorf("the rebuilt store holds %d rows, want the store's %d byte for byte", len(got), len(want))
+	}
+}
+
 // A STORE THE REBUILD CANNOT KEEP REFUSES THE TAKE, NAMED, AND LEAVES NOTHING
 // BEHIND: no SQLite file, UTF-16 text, a virtual table, a table WITHOUT ROWID,
 // a table named as the driver's own, the driver's sequence of a table with no
