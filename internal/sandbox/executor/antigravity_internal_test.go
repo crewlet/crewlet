@@ -386,14 +386,13 @@ func TestAntigravitysBoxRefusalIsPrintedWhole(t *testing.T) {
 }
 
 // agyGuardHome is a box home for the guard's cases: the run's names, a
-// checkout `repo` and another `other`, and files, by path relative to it.
+// checkout `repo`, and files, by path relative to it.
 func agyGuardHome(t *testing.T, names string, files map[string]string) Paths {
 	t.Helper()
 	paths := Paths{Home: t.TempDir()}
 	for rel, body := range map[string]string{".crewlet/agy-names": cmp.Or(names,
 		"server crewlet_ab12\nhook crewlet_cd34\nagent crewlet-ef56ab\n"),
-		".gemini/config/hooks.json": `{"someone_else":{}}`, "repo/.git/HEAD": "ref: refs/heads/main\n",
-		"other/.git/HEAD": "ref: refs/heads/main\n"} {
+		".gemini/config/hooks.json": `{"someone_else":{}}`, "repo/.git/HEAD": "ref: refs/heads/main\n"} {
 		files[rel] = cmp.Or(files[rel], body)
 	}
 	for rel, body := range files {
@@ -404,28 +403,16 @@ func agyGuardHome(t *testing.T, names string, files map[string]string) Paths {
 			t.Fatal(err)
 		}
 	}
-	if err := os.MkdirAll(paths.AgyCheckouts(), 0o700); err != nil {
-		t.Fatal(err)
-	}
 	return paths
 }
 
-// runAgyGuard runs the guard over paths: agyguard, then, where it passed,
-// agyguardrepos; answering whether the run was refused, what it said, and
-// the refused checkouts' file.
-func runAgyGuard(t *testing.T, paths Paths, after string) (bool, string, string) {
+// runAgyGuard runs the guard over paths, then after where it passed,
+// answering whether the run was refused and what it said.
+func runAgyGuard(t *testing.T, paths Paths, after string) (bool, string) {
 	t.Helper()
-	return runAgyGuardUnder(t, []string{"sh"}, paths, after)
-}
-
-// runAgyGuardUnder is [runAgyGuard] under the shell argv names.
-func runAgyGuardUnder(t *testing.T, argv []string, paths Paths, after string) (bool, string, string) {
-	t.Helper()
-	script := agyGuard(paths) + "agyguard || exit 1\nagyguardrepos || exit 2\n" + after
-	cmd := exec.CommandContext(t.Context(), argv[0], append(argv[1:len(argv):len(argv)], "-c", script)...) //nolint:gosec // the guard under test
-	out, err := cmd.CombinedOutput()
-	refused, _ := os.ReadFile(paths.AgyCheckoutRefused())
-	return err != nil, string(out), string(refused)
+	out, err := exec.CommandContext(t.Context(), "sh", "-c", agyGuard(paths)+"agyguard || exit 1\n"+after).
+		CombinedOutput()
+	return err != nil, string(out)
 }
 
 // THE GUARD REFUSES A RUN WHERE A hooks.json OR mcp_config.json AGY LOADS
@@ -434,8 +421,8 @@ func runAgyGuardUnder(t *testing.T, argv []string, paths Paths, after string) (b
 // spelling and plugin directory. A CHECKOUT'S SUCH FILE IS NOT THE GUARD'S:
 // the launch reads its hook names and mcpServers keys alone (the note
 // helper's TestATrustedCheckoutDeclaringTheRunsHookOrServerIsNotAdded), so the
-// guard neither refuses the run nor lists the checkout. A file agy does not
-// load and any other name pass.
+// guard does not refuse the run. A file agy does not load and any other name
+// pass.
 //
 // Mutations, each red: drop a spelling; skip a plugin directory or a plugin's
 // hooks/hooks.json; refuse the run for a checkout's file; grep a checkout's
@@ -467,41 +454,40 @@ func TestTheAntigravityGuardRefusesAFileNamingTheRunsNames(t *testing.T) {
 			files[file] = `{"crewlet_cd34":{"enabled":false},"mcpServers":{"crewlet_ab12":{}}}`
 		}
 		paths := agyGuardHome(t, "", files)
-		stopped, out, listed := runAgyGuard(t, paths, "")
+		stopped, out := runAgyGuard(t, paths, "")
 		switch {
 		case stopped != (by == home):
 			t.Errorf("%s: refused the run %v, want %v: %s", name, stopped, by == home, out)
 		case by == home && !strings.Contains(out, filepath.Join(paths.Home, file)):
 			t.Errorf("%s: the guard does not name the file: %s", name, out)
-		case listed != "":
-			t.Errorf("%s: the guard lists the refused checkouts %q, want none", name, listed)
 		}
 	}
 }
 
-// THE GUARD REFUSES A RUN WHERE THE HOME DEFINES ITS AGENT, and adds no
-// checkout that does: in the home's agents directory or a root's, in every
-// spelling agy reads, by the file's name or its frontmatter's, naming the
-// file; a definition of another name passes, and a run with no agent name is
-// refused.
+// THE GUARD REFUSES A RUN WHERE THE HOME DEFINES ITS AGENT: in the home's
+// agents directory or a root's, in every spelling agy reads, by the file's
+// name or its frontmatter's, naming the file; a definition of another name
+// passes, and a run with no agent name is refused. A CHECKOUT'S DEFINITION IS
+// NOT THE GUARD'S: the launch reads it (the note helper's
+// TestATrustedCheckoutDefiningTheRunsAgentIsNotAdded), and the run goes on.
 //
-// Mutations, each red: skip the checkouts' roots; drop a spelling; match the
-// file's name alone; refuse the run for a checkout's definition.
+// Mutations, each red: drop a spelling; match the file's name alone; refuse
+// the run for a checkout's definition.
 func TestTheAntigravityGuardRefusesADefinitionOfTheRunsAgent(t *testing.T) {
 	t.Parallel()
 	prereqtest.OnPath(t, "grep", "the case runs the guard", "install grep")
 	const agent = "crewlet-ef56ab"
 	type plant struct{ file, body string }
 	type guardCase struct {
-		plant        plant
-		names        string
-		refuse, repo bool
+		plant  plant
+		names  string
+		refuse bool
 	}
 	named := func(name string) string { return "---\nname: " + name + "\ntools: []\n---\nbody\n" }
 	cases := map[string]guardCase{
 		"home config":     {plant: plant{".gemini/config/agents/" + agent + ".md", named(agent)}, refuse: true},
 		"another name":    {plant: plant{"repo/.agents/agents/crewlet-000000.md", named("crewlet-000000")}},
-		"by its own name": {plant: plant{"repo/.agent/agents/mine.md", named(agent)}, repo: true},
+		"by its own name": {plant: plant{"repo/.agent/agents/mine.md", named(agent)}},
 		"quoted name":     {plant: plant{"_agent/agents/mine.md", named(`"` + agent + `"`)}, refuse: true},
 		"a longer name":   {plant: plant{"repo/.agents/agents/mine.md", named(agent + "0")}},
 		"no agent name":   {names: "server crewlet_ab12\n", refuse: true},
@@ -510,7 +496,7 @@ func TestTheAntigravityGuardRefusesADefinitionOfTheRunsAgent(t *testing.T) {
 		cases[dir+" by file name"] = guardCase{plant: plant{dir + "/" + agent + ".md", "no frontmatter\n"},
 			refuse: true}
 		cases["repo/"+dir+" by file name"] = guardCase{plant: plant{"repo/" + dir + "/" + agent + ".md",
-			"no frontmatter\n"}, repo: true}
+			"no frontmatter\n"}}
 	}
 	for name, tc := range cases {
 		files := map[string]string{}
@@ -518,51 +504,15 @@ func TestTheAntigravityGuardRefusesADefinitionOfTheRunsAgent(t *testing.T) {
 			files[tc.plant.file] = tc.plant.body
 		}
 		paths := agyGuardHome(t, tc.names, files)
-		stopped, out, listed := runAgyGuard(t, paths, `printf '%s' "$an"`)
+		stopped, out := runAgyGuard(t, paths, `printf '%s' "$an"`)
 		switch {
 		case stopped != tc.refuse:
 			t.Errorf("%s: refused %v, want %v (%s)", name, stopped, tc.refuse, out)
 		case tc.refuse && tc.plant.file != "" && !strings.Contains(out, filepath.Join(paths.Home, tc.plant.file)):
 			t.Errorf("%s: the refusal does not name the file: %s", name, out)
-		case tc.repo != strings.HasPrefix(listed, "repo\t"):
-			t.Errorf("%s: the refused checkouts are %q, want repo listed %v", name, listed, tc.repo)
-		case tc.repo && !strings.Contains(listed, strings.TrimPrefix(tc.plant.file, "repo/")):
-			t.Errorf("%s: the refusal %q does not name the file", name, listed)
 		case !tc.refuse && !strings.HasSuffix(out, agent):
 			t.Errorf("%s: the guard set the agent %q, want %q", name, out, agent)
 		}
-	}
-}
-
-// A CHECKOUT'S AGENTS FILE NAMED TO FORGE A LINE FORGES NONE: where the
-// file defining the run's agent has a newline or a tab in its name, the guard
-// names it by its directory, on stderr and in the refused checkouts' file, so
-// the repository's writer adds no refusal of another checkout and no line of
-// Crewlet's own.
-//
-// Mutation, red: name the file by its path whatever it holds. Under every sh
-// a box may run, since the control-character class is a case pattern's.
-func TestACheckoutsAgentsFileNamedToForgeALineForgesNone(t *testing.T) {
-	t.Parallel()
-	prereqtest.OnPath(t, "grep", "the case runs the guard", "install grep")
-	const agent = "crewlet-ef56ab"
-	want := "repo\tits file in .agents/agents whose name holds a control character defines an agent named " + agent +
-		", the name of this run's own agent\n"
-	for _, sh := range boxShellsHere(t) {
-		t.Run(sh.name, func(t *testing.T) {
-			t.Parallel()
-			paths := agyGuardHome(t, "", map[string]string{
-				"repo/.agents/agents/x\nother\tits config names one of the run's own names\ncrewlet: forged.md": "---\n" +
-					"name: " + agent + "\n---\nbody\n",
-			})
-			stopped, out, listed := runAgyGuardUnder(t, sh.argv, paths, "")
-			if stopped || listed != want {
-				t.Fatalf("refused the run %v; the refused checkouts are %q, want %q (%s)", stopped, listed, want, out)
-			}
-			if lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n"); len(lines) != 1 {
-				t.Errorf("the guard said %d lines, want its one refusal: %q", len(lines), out)
-			}
-		})
 	}
 }
 

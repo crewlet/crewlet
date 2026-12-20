@@ -15,21 +15,22 @@ import (
 
 // A RUN'S TRUSTS REACH THE HELPER IN THE SHAPE IT READS, AND ONLY ITS OWN
 // HARNESS'S: the trusted keys and digests and each granted checkout's key by
-// its directory, beside the rule bound, the guard's file and the server and
-// hook names Crewlet keeps for its own and the run's, byte for byte;
+// its directory, beside the rule bound and the server, hook and agent names
+// Crewlet keeps for its own and the run's, byte for byte;
 // and a launch that handed none, handed them unread or handed another
 // harness's is unread, never an empty list, which would tell the run its seat
 // trusts nothing (ADR-0215).
 //
 // Mutations, each red: write a nil read as an empty trusted list; take
-// another harness's read; drop Gitlet, the guard's file, Crewlet's own server
-// or the run's names.
+// another harness's read; drop Gitlet, Crewlet's own server or the run's
+// names.
 func TestARunsTrustsReachTheHelperInTheShapeItReads(t *testing.T) {
 	t.Parallel()
 	p := Paths{Home: "/home/u"}
 	launch := func(rc *sandbox.RepoConfigLaunch) string {
 		spec := agyCheckouts
-		spec.RepoConfig = agyRepoConfig(sandbox.RunRequest{RepoConfig: rc}, p, []string{"crewlet_ab12"}, "crewlet_cd34")
+		spec.RepoConfig = agyRepoConfig(sandbox.RunRequest{RepoConfig: rc}, []string{"crewlet_ab12"}, "crewlet_cd34",
+			"crewlet-ef56ab")
 		var config struct {
 			RepoConfig json.RawMessage `json:"repoConfig"`
 		}
@@ -40,8 +41,8 @@ func TestARunsTrustsReachTheHelperInTheShapeItReads(t *testing.T) {
 	}
 	read := sandbox.RepoConfigTrusts{Harness: repoconfig.AntigravityCLI,
 		Trusted: []sandbox.RepoConfigTrusted{{RepoKey: "git:example.com/acme/api", Digest: "d0"}}}
-	const tail = `"ruleMax":24000,"refused":"/home/u/.crewlet/agy-checkouts/refused",` +
-		`"servers":["crewlet","crewlet_ab12"],"hooks":["crewlet_cd34"]}`
+	const tail = `"ruleMax":24000,"servers":["crewlet","crewlet_ab12"],"hooks":["crewlet_cd34"],` +
+		`"agent":"crewlet-ef56ab"}`
 	unread := `{"harness":"antigravity-cli","unread":true,` + tail
 	for name, tc := range map[string]struct {
 		rc   *sandbox.RepoConfigLaunch
@@ -142,12 +143,13 @@ func TestNoSwitchAnAntigravityRunSetsLoadsADirectorysConfig(t *testing.T) {
 }
 
 // A RUN'S LAUNCH HOLDS THE CHECKOUTS IT ADDS TO THE NAMES THE RUN RECORDS: the
-// servers and hook of its names file, and Crewlet's own server, so a trusted
-// checkout declaring one is added as no root (the note helper's
-// TestATrustedCheckoutDeclaringTheRunsHookOrServerIsNotAdded).
+// servers, hook and agent of its names file, and Crewlet's own server, so a
+// trusted checkout declaring or defining one is added as no root (the note
+// helper's TestATrustedCheckoutDeclaringTheRunsHookOrServerIsNotAdded and
+// TestATrustedCheckoutDefiningTheRunsAgentIsNotAdded).
 //
 // Mutations, each red: write the launch before the names are drawn; drop the
-// run's servers or its hook.
+// run's servers, its hook or its agent.
 func TestARunsLaunchHoldsItsCheckoutsToTheNamesItRecords(t *testing.T) {
 	t.Parallel()
 	box := sandbox.NewFakeSandbox("b")
@@ -166,7 +168,7 @@ func TestARunsLaunchHoldsItsCheckoutsToTheNamesItRecords(t *testing.T) {
 	}
 	want := map[string][]string{"server": {config.ToolServerName}}
 	for l := range strings.Lines(readBox(t, box, p.AgyNames())) {
-		if kind, name, ok := strings.Cut(strings.TrimSpace(l), " "); ok && kind != "agent" {
+		if kind, name, ok := strings.Cut(strings.TrimSpace(l), " "); ok {
 			want[kind] = append(want[kind], name)
 		}
 	}
@@ -174,14 +176,16 @@ func TestARunsLaunchHoldsItsCheckoutsToTheNamesItRecords(t *testing.T) {
 		RepoConfig struct {
 			Servers []string `json:"servers"`
 			Hooks   []string `json:"hooks"`
+			Agent   string   `json:"agent"`
 		} `json:"repoConfig"`
 	}
 	if err := json.Unmarshal([]byte(readBox(t, box, p.AgyCheckoutLaunch())), &launch); err != nil {
 		t.Fatal(err)
 	}
-	if got := launch.RepoConfig; len(want["server"]) != 3 || len(want["hook"]) != 1 ||
-		!slices.Equal(got.Servers, want["server"]) || !slices.Equal(got.Hooks, want["hook"]) {
-		t.Errorf("the launch holds checkouts to the servers %q and hooks %q, want %q and %q", got.Servers, got.Hooks,
-			want["server"], want["hook"])
+	if got := launch.RepoConfig; len(want["server"]) != 3 || len(want["hook"]) != 1 || len(want["agent"]) != 1 ||
+		!slices.Equal(got.Servers, want["server"]) || !slices.Equal(got.Hooks, want["hook"]) ||
+		got.Agent != want["agent"][0] {
+		t.Errorf("the launch holds checkouts to the servers %q, hooks %q and agent %q, want %q, %q and %q",
+			got.Servers, got.Hooks, got.Agent, want["server"], want["hook"], want["agent"])
 	}
 }

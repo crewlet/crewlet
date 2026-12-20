@@ -90,11 +90,6 @@ func (p Paths) AgyNoteHelper() string { return p.WorkDir() + "/agy-notehelper" }
 // ([agyRoots]).
 func (p Paths) AgyCheckouts() string { return p.WorkDir() + "/agy-checkouts" }
 
-// AgyCheckoutRefused is where the guard names, `<checkout>\t<why>` a line,
-// each checkout whose config names the run's own names or a name Crewlet
-// keeps, so the launch adds none of them ([agyGuard]).
-func (p Paths) AgyCheckoutRefused() string { return p.AgyCheckouts() + "/refused" }
-
 // AgyCheckoutLaunch is the helper's checkout-launch config ([agyCheckouts]).
 func (p Paths) AgyCheckoutLaunch() string { return p.WorkDir() + "/agy-checkout-launch.json" }
 

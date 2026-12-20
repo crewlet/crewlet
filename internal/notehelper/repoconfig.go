@@ -93,7 +93,7 @@ func repoConfigOf(dir string, h repoconfig.Harness, gitlet string) (repoConfigAr
 	if err != nil {
 		return repoConfigArgs{}, fmt.Errorf("the checkout at %s: %w", top, err)
 	}
-	files, err := repoconfig.Walk(newCheckoutFS(top), h)
+	files, err := repoconfig.Walk(checkoutFiles(top), h)
 	if err != nil {
 		return repoConfigArgs{}, fmt.Errorf("the checkout at %s: %w", top, err)
 	}

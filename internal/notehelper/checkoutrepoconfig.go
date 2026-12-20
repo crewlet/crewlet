@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -23,22 +24,21 @@ import (
 // `--add-dir`): the seat's trusts as the launch carried them
 // (sandbox.RepoConfigLaunch: the harness, Unread, the trusted keys and
 // digests, each granted Gitlet checkout's key by its directory); RuleMax, the
-// most bytes of a rule file the harness keeps; Refused, a file the runner's
-// guard writes first, `<checkout>\t<why>` a line for each defining the run's
-// agent; Servers and Hooks, the names Crewlet keeps for its own and the run's.
-// The launch adds only a checkout whose config digests to a trusted digest of
-// its key and declares none of them ([launchRepoConfig.ownNames]), lists the
-// rest that hold config ([repoConfigList]), and hands each checkout it does
-// not add its instructions and skills ([handedForm]).
+// most bytes of a rule file the harness keeps; Servers, Hooks and Agent, the
+// names Crewlet keeps for its own and the run's. The launch adds only a
+// checkout whose config digests to a trusted digest of its key and declares
+// or defines none of them ([launchRepoConfig.ownNames]), lists the rest that
+// hold config ([repoConfigList]), and hands each checkout it does not add its
+// instructions and skills ([handedForm]).
 type launchRepoConfig struct {
 	Harness repoconfig.Harness `json:"harness"`
 	Unread  bool               `json:"unread,omitempty"`
 	Trusted []launchTrust      `json:"trusted,omitempty"`
 	Gitlet  map[string]string  `json:"gitlet,omitempty"`
 	RuleMax int                `json:"ruleMax"`
-	Refused string             `json:"refused,omitempty"`
 	Servers []string           `json:"servers"`
 	Hooks   []string           `json:"hooks"`
+	Agent   string             `json:"agent"`
 }
 
 // launchTrust is one digest of one repository's config the seat trusts.
@@ -65,10 +65,6 @@ const repoConfigList = "crewlet-repo-config.md"
 // and the line that ends one cut short, whatever the checkouts.
 const minRuleMax = 1 << 10
 
-// maxRefused bounds the guard's Refused file: a line a checkout, each naming
-// a file and a name, far past any home's checkouts.
-const maxRefused = 1 << 20
-
 // handedForm is how a harness takes what a launch hands a checkout it does
 // not add: front, the frontmatter its rule files load under; unnamed, a skill
 // copy keeping no frontmatter name; servers, the files under a config root
@@ -77,19 +73,22 @@ const maxRefused = 1 << 20
 // only with `trigger: always_on` ([agyRule]), lists a skill by its
 // frontmatter's name over its directory's, keeping a ':' in the latter, so a
 // copy is named `<tag>:<skill>` by its directory alone, and loads a root's
-// and each plugin's servers and hooks from these files (measured).
+// and each plugin's servers and hooks from these files (measured); and agents,
+// the files whose name or frontmatter `name:` names an agent it may start as.
 type handedForm struct {
 	front   string
 	unnamed bool
 	servers []string
 	hooks   []string
+	agents  []string
 }
 
 // handedForms is each harness whose repository config a launch gates.
 var handedForms = map[repoconfig.Harness]handedForm{
 	repoconfig.AntigravityCLI: {front: "trigger: always_on", unnamed: true,
 		servers: []string{"mcp_config.json", "plugins/*/mcp_config.json"},
-		hooks:   []string{"hooks.json", "plugins/*/hooks.json", "plugins/*/hooks/hooks.json"}},
+		hooks:   []string{"hooks.json", "plugins/*/hooks.json", "plugins/*/hooks/hooks.json"},
+		agents:  []string{"agents/*"}},
 }
 
 // check refuses a repoConfig the launch cannot follow.
@@ -105,9 +104,9 @@ func (rc *launchRepoConfig) check() error {
 	if rc.Unread && len(rc.Trusted) > 0 {
 		return errors.New("the launch config's repoConfig is unread yet names trusts")
 	}
-	if len(rc.Servers) == 0 || len(rc.Hooks) == 0 {
-		return errors.New("the launch config's repoConfig names no servers or no hooks, the names no checkout " +
-			"it adds may declare")
+	if len(rc.Servers) == 0 || len(rc.Hooks) == 0 || rc.Agent == "" {
+		return errors.New("the launch config's repoConfig names no servers, hooks or agent, the names no " +
+			"checkout it adds may declare")
 	}
 	return nil
 }
@@ -167,10 +166,6 @@ func (rc *launchRepoConfig) start(state, work string, first []string, gitlet str
 // checkout's label. A clone still running is neither: a firing hands it.
 func (rc *launchRepoConfig) decide(work string, first []string, gitlet string, stderr io.Writer) (roots,
 	listed []string, err error) {
-	refused, err := rc.refusals()
-	if err != nil {
-		return nil, nil, err
-	}
 	names, err := checkoutNames(work, first)
 	if err != nil {
 		return nil, nil, err
@@ -180,7 +175,7 @@ func (rc *launchRepoConfig) decide(work string, first []string, gitlet string, s
 		if !cloneFinished(root) {
 			continue
 		}
-		loads, why := rc.loads(name, root, gitlet, refused, stderr)
+		loads, why := rc.loads(name, root, gitlet, stderr)
 		switch {
 		case loads:
 			roots = append(roots, name)
@@ -193,17 +188,16 @@ func (rc *launchRepoConfig) decide(work string, first []string, gitlet string, s
 
 // loads reports whether the checkout name, at root, loads its own config: it
 // holds some, all of it a trust can cover, keyed ([launchRepoConfig.keyOf])
-// and digested to a digest the seat trusts for that key, and no guard refused
-// it; else why not, "" where it holds none or no trust was read. A trusted
-// one refused for its servers or hooks is named on stderr too, as the
-// runner's guard names its own refusals.
-func (rc *launchRepoConfig) loads(name, root, gitlet string, refused map[string]string, stderr io.Writer) (bool,
-	string) {
+// and digested to a digest the seat trusts for that key, and declaring none
+// of the run's own names ([launchRepoConfig.ownNames]); else why not, "" where
+// it holds none or no trust was read. A trusted one refused for its names is
+// named on stderr too, as the runner's guard names its own refusals.
+func (rc *launchRepoConfig) loads(name, root, gitlet string, stderr io.Writer) (bool, string) {
 	h := rc.Harness
 	if rc.Unread {
 		return false, ""
 	}
-	files, err := repoconfig.Walk(newCheckoutFS(root), h)
+	files, err := repoconfig.Walk(checkoutFiles(root), h)
 	if err == nil && len(files) == 0 {
 		return false, ""
 	}
@@ -225,17 +219,16 @@ func (rc *launchRepoConfig) loads(name, root, gitlet string, refused map[string]
 			trusted, other = trusted || t.Digest == digest, true
 		}
 	}
-	why, guarded := refused[name]
-	if trusted && !guarded {
-		file, what := rc.ownNames(root)
-		if guarded = file != ""; guarded {
+	var why string
+	if trusted {
+		if file, what := rc.ownNames(root); file != "" {
 			why = "its " + file + " " + what
 			fmt.Fprintf(stderr, "notehelper: its %q %s, so the checkout %q loads none of its config at this start\n",
 				file, what, name)
 		}
 	}
 	switch {
-	case trusted && guarded:
+	case trusted && why != "":
 		return false, fmt.Sprintf("its %s config, at digest %s, is trusted but not loaded: %s", h, digest, why)
 	case trusted:
 		return true, ""
@@ -247,13 +240,14 @@ func (rc *launchRepoConfig) loads(name, root, gitlet string, refused map[string]
 }
 
 // ownNames is why the checkout at root may not load: file, a file in which
-// the harness finds its servers or hooks ([handedForm]), and what it does,
-// declaring one of Servers among its `mcpServers` or one of Hooks among its
-// top-level keys, shadowing Crewlet's own or the run's or switching them off,
-// or holding none this can read; "" for neither. Only those keys count, never
-// the name written anywhere else, as in a command or an environment.
+// the harness finds its servers, hooks or agents ([handedForm]), and what it
+// does, declaring one of Servers among its `mcpServers` or one of Hooks among
+// its top-level keys, shadowing Crewlet's own or the run's or switching them
+// off, or defining Agent ([definesAgent]), or holding none this can read; ""
+// for none. Only those keys count, never the name written anywhere else, as
+// in a command or an environment.
 func (rc *launchRepoConfig) ownNames(root string) (file, what string) {
-	form, fsys := handedForms[rc.Harness], newCheckoutFS(root)
+	form, fsys := handedForms[rc.Harness], checkoutFiles(root)
 	for _, p := range rc.readPaths(fsys, form.servers) {
 		if what = declares(root, p, "an MCP server", "MCP servers", rc.Servers, serverKeys); what != "" {
 			return p, what
@@ -264,7 +258,60 @@ func (rc *launchRepoConfig) ownNames(root string) (file, what string) {
 			return p, what
 		}
 	}
+	for _, p := range rc.readPaths(fsys, form.agents) {
+		if what = rc.definesAgent(fsys, p); what != "" {
+			return p, what
+		}
+	}
 	return "", ""
+}
+
+// definesAgent is what the file p of the checkout fsys does with the run's
+// Agent: defines it, by its name `<Agent>.md` or a line `name: <Agent>`, the
+// name quoted or not, as the runner's guard holds the home's agents
+// (internal/sandbox/executor's agyGuard); or holds nothing this can read; ""
+// for neither, and for what is no regular file, which defines no agent.
+func (rc *launchRepoConfig) definesAgent(fsys fs.FS, p string) string {
+	defines := "defines an agent named " + rc.Agent + ", the name of this run's own agent"
+	if info, err := fs.Stat(fsys, p); err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	if path.Base(p) == rc.Agent+".md" {
+		return defines
+	}
+	file, err := fsys.Open(p)
+	if errors.Is(err, errNotFileOrDir) || errors.Is(err, fs.ErrNotExist) {
+		return ""
+	}
+	var raw []byte
+	if err == nil {
+		raw, err = io.ReadAll(io.LimitReader(file, repoconfig.MaxBytes+1))
+		_ = file.Close()
+	}
+	if err != nil || len(raw) > repoconfig.MaxBytes {
+		return "holds no agent the launch can read, so it cannot tell whether it defines this run's own agent"
+	}
+	for line := range strings.Lines(string(raw)) {
+		if namesAgent(strings.TrimSuffix(line, "\n"), rc.Agent) {
+			return defines
+		}
+	}
+	return ""
+}
+
+// namesAgent reports whether line is `name:` and agent, the name between
+// blanks and at most one quote on either side: grep -E's
+// `^name:[[:space:]]*["']?<agent>["']?[[:space:]]*$`, the runner's guard's.
+func namesAgent(line, agent string) bool {
+	name, ok := strings.CutPrefix(line, "name:")
+	name = strings.Trim(name, " \t\v\f\r")
+	if name != "" && strings.ContainsRune(`"'`, rune(name[0])) {
+		name = name[1:]
+	}
+	if name != "" && strings.ContainsRune(`"'`, rune(name[len(name)-1])) {
+		name = name[:len(name)-1]
+	}
+	return ok && name == agent
 }
 
 // readPaths is each file of patterns under the harness's config roots in the
@@ -408,38 +455,6 @@ func (rc *launchRepoConfig) keyOf(name, root, gitlet string) (string, error) {
 			"with " + toolname.CodeCheckout)
 	}
 	return key, nil
-}
-
-// refusals is the guard's Refused file, why by checkout name; none where the
-// runner names no file or its guard wrote none. A file past [maxRefused] is
-// refused whole, so no refusal is dropped unread.
-func (rc *launchRepoConfig) refusals() (map[string]string, error) {
-	out := map[string]string{}
-	if rc.Refused == "" {
-		return out, nil
-	}
-	raw, err := readBounded(rc.Refused, maxRefused+1)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return out, nil
-	case err != nil:
-		return nil, fmt.Errorf("the guard's refusals: %w", err)
-	case len(raw) > maxRefused:
-		return nil, fmt.Errorf("the guard's refusals, %s, pass %d bytes", rc.Refused, maxRefused)
-	}
-	for line := range strings.SplitSeq(string(raw), "\n") {
-		name, why, _ := strings.Cut(line, "\t")
-		if name == "" {
-			continue
-		}
-		if why = strings.TrimSpace(why); why == "" {
-			why = "its config names one of the run's own names"
-		}
-		if _, ok := out[name]; !ok {
-			out[name] = why
-		}
-	}
-	return out, nil
 }
 
 // list is the rule naming listed, within RuleMax: the lines that fit, then

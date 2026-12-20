@@ -1299,8 +1299,10 @@ type checkoutFS struct {
 	root          string
 }
 
-// newCheckoutFS is the checkout at root as a [checkoutFS].
-func newCheckoutFS(root string) checkoutFS {
+// checkoutFiles is the checkout at root as every walk, glob and read of its
+// harness config takes it: a [checkoutFS]. A test stands in for it to put a
+// writer between a listing and its open.
+var checkoutFiles = func(root string) fs.ReadLinkFS {
 	return checkoutFS{ReadLinkFS: os.DirFS(root).(fs.ReadLinkFS), root: root}
 }
 
