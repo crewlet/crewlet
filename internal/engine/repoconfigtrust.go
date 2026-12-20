@@ -198,8 +198,9 @@ func (d runTrusts) ref(run sandbox.PendingRun, turn *turnctx.Turn, repo builtin.
 
 // notOwnGitlet refuses a remote on this company's own Gitlet, in each spelling
 // a seat meets: the base a box dials, as this node reads it and as the run's
-// cell rewrites a loopback host, and the deployment's own addresses, whose
-// /git/ a person clones from and whose public listener serves /box/git/. A
+// cell rewrites a loopback host, and the deployment's own addresses' /git/,
+// which a person clones from, and /box/git/, which its public listener serves.
+// Another path on those hosts is no Gitlet repository and stays a remote. A
 // launch keys a Gitlet checkout by its id and never reads such a URL, so a
 // trust filed under one would never load; the refusal names the spelling that
 // does. The repository is named by its host and path, never the URL as spelt.
@@ -210,15 +211,12 @@ func (d runTrusts) notOwnGitlet(run sandbox.PendingRun, repo builtin.RepoConfigR
 		cell = c.catalogue.EngineHost(c.catalogue.CellOf(run))
 	}
 	own, name := false, ""
-	for _, base := range []struct{ url, repos string }{
-		{e.boxGitURL, ""}, {cell.Address(e.boxGitURL), ""},
-		{e.externalBase, auth.GitPrefix}, {e.webhookBase, auth.BoxGitPrefix},
-	} {
-		rest, under := remoteUnder(base.url, repo.Remote)
+	for _, base := range []string{e.boxGitURL, cell.Address(e.boxGitURL),
+		gitBelow(e.externalBase, auth.GitPrefix), gitBelow(e.webhookBase, auth.BoxGitPrefix)} {
+		rest, under := remoteUnder(base, repo.Remote)
 		own = own || under
-		if held, ok := strings.CutPrefix(rest, strings.TrimPrefix(base.repos, "/")); under && ok &&
-			gitref.ValidRepoName(held) {
-			name = held
+		if under && gitref.ValidRepoName(rest) {
+			name = rest
 		}
 	}
 	if !own {
@@ -230,6 +228,15 @@ func (d runTrusts) notOwnGitlet(run sandbox.PendingRun, repo builtin.RepoConfigR
 	}
 	return fmt.Errorf("%w: %s is on this company's Gitlet, whose checkouts load by the repository's id, "+
 		"never by a URL; pass repo as %s", builtin.ErrRepoConfigRepoRefused, repoConfigName(repo), spelling)
+}
+
+// gitBelow is the URL of the git route prefix on the deployment address
+// base, or "" where base is unset.
+func gitBelow(base, prefix string) string {
+	if base == "" {
+		return ""
+	}
+	return strings.TrimRight(base, "/") + strings.TrimSuffix(prefix, "/")
 }
 
 // remoteUnder reports whether the remote key lies under the URL base, and its

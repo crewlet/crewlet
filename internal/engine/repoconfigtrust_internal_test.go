@@ -463,15 +463,16 @@ func TestARevokeWithdrawsOnlyTheDigestItNames(t *testing.T) {
 
 // A URL OF THIS COMPANY'S OWN GITLET IS REDIRECTED TO THE NAME THAT LOADS, in
 // every spelling a seat meets: the box base as this node reads it and as a
-// container box dials it, the address a person clones from, the public
-// listener's box path, and any other page of the deployment. A launch keys a
-// Gitlet checkout by its id, so a trust under such a URL would never load. The
+// container box dials it, the address a person clones from (its /git/), and
+// the public listener's box path (its /box/git/). A launch keys a Gitlet
+// checkout by its id, so a trust under such a URL would never load. The
 // refusal names code_checkout, the repository by its host and path, and the
 // name where the URL holds it; no credential in the URL reaches the answer,
-// the audit or the node's log. Not parallel: it captures the process's log.
+// the audit or the node's log. Another path on those hosts is trusted as the
+// remote it names. Not parallel: it captures the process's log.
 //
 // Mutations, each red: drop the code_checkout naming; name the repository by
-// the URL as spelt; drop any one spelling.
+// the URL as spelt; drop any one spelling; take a whole host as the Gitlet.
 func TestEverySpellingOfThisCompanysGitletIsRedirectedToItsName(t *testing.T) {
 	logs := captureEngineLogs(t)
 	const secret = "sk-not-real"
@@ -485,8 +486,10 @@ func TestEverySpellingOfThisCompanysGitletIsRedirectedToItsName(t *testing.T) {
 		{"the address a person clones from", "https://x-access-token:" + secret + "@crewlet.example.com/git/web.git",
 			`"web"`},
 		{"the public listener's box path", "https://hooks.example.com/box/git/web", `"web"`},
-		{"another page of the deployment", "https://crewlet.example.com/gitlet/repos/web",
+		{"a Gitlet path naming no repository", "https://crewlet.example.com/git/a/b",
 			"pass repo as the name you checked it out under with " + builtin.CodeCheckoutTool},
+		{"another path on the address a person clones from", "https://crewlet.example.com/gitlet/repos/web", ""},
+		{"another path on the public listener", "https://hooks.example.com/hooks/web", ""},
 		{"a dashboard link", "https://x-access-token:" + secret + "@crewlet.example.com/#/gitlet/repos/web",
 			"neither a Gitlet repository's name nor a remote"},
 	} {
@@ -501,6 +504,15 @@ func TestEverySpellingOfThisCompanysGitletIsRedirectedToItsName(t *testing.T) {
 				"repo": tc.url, "harness": string(repoconfig.AntigravityCLI), "digest": digestOf(0),
 				"roots": []any{map[string]any{"path": ".agents", "files": 1, "bytes": 10}}, "reason": "read it",
 			})
+			if tc.says == "" {
+				key, keyErr := repoconfig.RemoteKey(tc.url)
+				held := rig.held(t)
+				if err != nil || got.Failed || keyErr != nil || len(held) != 1 || held[0].RepoKey != key {
+					t.Fatalf("a trust of %s answered %v %q and left %+v; want it trusted as the remote %q",
+						tc.name, err, got.Output, held, key)
+				}
+				return
+			}
 			if err != nil || tools.RefusalOf(got) != tools.RefusalInvalid || !strings.Contains(got.Output, tc.says) {
 				t.Fatalf("a trust of %s answered %v %v %q, want an invalid refusal saying %q", tc.name, err,
 					tools.RefusalOf(got), got.Output, tc.says)
