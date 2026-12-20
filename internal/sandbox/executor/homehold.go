@@ -93,22 +93,55 @@ func everyStep(steps ...string) string {
 	return b.String()
 }
 
+// readHomeKept is live, a file of the home's, as the home keeps it: through the
+// link where live is one, by the box's own shell (a box's files are read from
+// outside it only where they lie), nothing where the link leads nowhere;
+// otherwise as a file, nothing where there is none.
+func readHomeKept(ctx context.Context, box sandbox.Sandbox, live string) ([]byte, error) {
+	q := shellword.Quote(live)
+	res, err := box.Exec(ctx, "if [ -L "+q+" ]; then printf l; if [ -e "+q+" ]; then cat -- "+q+"; fi; fi",
+		sandbox.ExecOptions{})
+	if err == nil && res.ExitCode != 0 {
+		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
+	}
+	if err != nil {
+		return nil, fmt.Errorf("executor: reading %s through its link: %w", live, err)
+	}
+	if body, linked := strings.CutPrefix(res.Stdout, "l"); linked {
+		return []byte(body), nil
+	}
+	return box.ReadFile(ctx, live)
+}
+
 // writeHome writes body over live, a file of the home's, as the home keeps
-// it: through the link where live is one, by the box's own shell from a
-// staged copy in the run's work directory (the box writes no file through a
-// link from outside it); otherwise as a file.
+// it, whole or not at all: where live is a link, over the file it leads to,
+// staged beside that file and moved over it by the box's own shell (the box
+// writes no file through a link from outside it), the link kept; otherwise as
+// a file ([sandbox.Sandbox.WriteFile] stages and renames too). A link leading
+// nowhere is refused naming it: written through, it would create the file it
+// names, wherever that is.
 func writeHome(ctx context.Context, box sandbox.Sandbox, paths Paths, live string, body []byte) error {
 	q := shellword.Quote
-	res, err := box.Exec(ctx, "[ ! -L "+q(live)+" ] || echo link", sandbox.ExecOptions{})
+	res, err := box.Exec(ctx, "if [ -L "+q(live)+" ]; then if [ -e "+q(live)+" ]; then echo link; readlink -f -- "+
+		q(live)+"; else echo nowhere; fi; fi", sandbox.ExecOptions{})
+	if err == nil && res.ExitCode != 0 {
+		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
+	}
 	if err != nil {
 		return fmt.Errorf("executor: looking at %s: %w", live, err)
 	}
-	if strings.TrimSpace(res.Stdout) != "link" {
+	kind, target, _ := strings.Cut(strings.TrimSpace(res.Stdout), "\n")
+	switch {
+	case kind == "":
 		return box.WriteFile(ctx, live, body)
+	case kind != "link" || target == "":
+		return fmt.Errorf("executor: %s is a symbolic link leading nowhere, through which the run would create the "+
+			"file it names: point the link at its file, or remove it", live)
 	}
-	staged := paths.WorkDir() + "/home-staged"
+	staged, next := paths.WorkDir()+"/home-staged", target+".crewlet-part"
 	if err = box.WriteFile(ctx, staged, body); err != nil {
 		return err
 	}
-	return execOK(ctx, box, "cat "+q(staged)+" > "+q(live)+" && rm -f "+q(staged), "writing "+live+" through its link")
+	return execOK(ctx, box, "if cp "+q(staged)+" "+q(next)+" && mv -f "+q(next)+" "+q(target)+"; then rm -f "+
+		q(staged)+"; else rm -f "+q(next)+" "+q(staged)+"; false; fi", "writing "+live+" through its link to "+target)
 }

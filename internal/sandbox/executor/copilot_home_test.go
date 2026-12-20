@@ -178,20 +178,27 @@ func copilotLoads(t *testing.T) {
 // home: as `copilot` starts the instructions file holds the run's text with
 // the person's after it, and the settings the run's `experimental` beside the
 // person's keys; once the run ends both files are the person's again, byte
-// for byte, a link the person keeps one still a link.
+// for byte, a link the person keeps one still a link, each read and written
+// through it.
 //
 // Mutations, each red: write the run's text alone; drop the script's put-back;
-// put back by moving the held copy over the link.
+// put back by moving the held copy over the link; read a linked file as the
+// box's own.
 func TestACopilotRunKeepsThePersonsOwnInstructionsAndSettings(t *testing.T) {
 	t.Parallel()
 	runner, box := standInBox(t, executor.NewCopilot(), map[string]string{"copilot": copilotLoadsStandIn})
 	p := executor.PathsFor(box)
 	const settings, own = `{"theme":"dark","experimental":false}`, "PERSON'S OWN\n"
-	plantFile(t, p.CopilotSettings(), settings)
-	dotfile := box.Home() + "/dotfiles/copilot-instructions.md"
+	dotfile, dotSettings := box.Home()+"/dotfiles/copilot-instructions.md", box.Home()+"/dotfiles/copilot-settings.json"
+	plantFile(t, dotSettings, settings)
 	plantFile(t, dotfile, own)
-	if err := os.Symlink(dotfile, p.CopilotInstructions()); err != nil {
+	if err := os.MkdirAll(p.CopilotHome(), 0o700); err != nil {
 		t.Fatal(err)
+	}
+	for target, link := range map[string]string{dotfile: p.CopilotInstructions(), dotSettings: p.CopilotSettings()} {
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
 	}
 	runObserved(t, runner, box, sandbox.RunRequest{Brief: "go", System: "SEAT"})
 
@@ -204,11 +211,13 @@ func TestACopilotRunKeepsThePersonsOwnInstructionsAndSettings(t *testing.T) {
 		seen["experimental"] != true || seen["theme"] != "dark" {
 		t.Errorf("copilot started with settings %v (%v), want the run's experimental beside the person's", seen, err)
 	}
-	if got := boxFile(t, box, p.CopilotSettings()); got != settings {
+	if got := boxFile(t, box, dotSettings); got != settings {
 		t.Errorf("the person's settings read %s after the run, want %s", got, settings)
 	}
-	if fi, err := os.Lstat(p.CopilotInstructions()); err != nil || fi.Mode()&os.ModeSymlink == 0 {
-		t.Errorf("the person's linked instructions are no link after the run (%v)", err)
+	for _, link := range []string{p.CopilotInstructions(), p.CopilotSettings()} {
+		if fi, err := os.Lstat(link); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+			t.Errorf("the person's linked %s is no link after the run (%v)", link, err)
+		}
 	}
 	if got := boxFile(t, box, dotfile); got != own {
 		t.Errorf("the person's instructions read %q after the run, want %q", got, own)

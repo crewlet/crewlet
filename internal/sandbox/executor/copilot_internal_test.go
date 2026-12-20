@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -1381,13 +1382,15 @@ func TestACopilotRunSetsItsKeysInTheHomesSettings(t *testing.T) {
 // A RUN TRUSTS ITS START DIRECTORY WHERE COPILOT READS TRUST, config.json's
 // trustedFolders, adding its entry and leaving every other byte as written:
 // Copilot's comment lines, the login, a person's own folders and keys the
-// engine does not know. A directory already trusted, a second run's on the same
-// home included, leaves the file as it was. A file Copilot could not read, or a
-// trustedFolders that is no list of folders, refuses the run naming the file
-// (and the key) before anything is written.
+// engine does not know, through a link replacing the file it leads to whole. A
+// directory already trusted, a second run's on the same home included, leaves
+// the file as it was. A file Copilot could not read, a trustedFolders that is
+// no list of folders, or a link leading nowhere refuses the run naming the
+// file (and the key) before anything is written.
 //
 // Mutation: skip the write, drop the comment lines, append the start directory
-// again, re-encode the file, or replace an unreadable file; a case fails.
+// again, re-encode the file, replace an unreadable file, write through a link
+// in place, or create a file through a link leading nowhere; a case fails.
 func TestACopilotRunTrustsItsStartDirectoryInItsConfig(t *testing.T) {
 	box := sandbox.NewFakeSandbox("b")
 	start := copilotStartDir(PathsFor(box))
@@ -1448,6 +1451,81 @@ func TestACopilotRunTrustsItsStartDirectoryInItsConfig(t *testing.T) {
 			t.Errorf("config %q: settings.json = %q, want nothing written before the refusal", bad.home, raw)
 		}
 	}
+	// THROUGH A LINK, WHOLE: the file it leads to is replaced by a rename from
+	// beside it, the link kept; a link leading nowhere is refused, naming it,
+	// and nothing is created where it points.
+	linked := func(t *testing.T, content string) (sandbox.Sandbox, Paths, string) {
+		local, err := sandbox.NewLocal(sandbox.LocalOptions{Placement: sandbox.Direct, StateDir: t.TempDir()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		box, err := local.Create(t.Context(), sandbox.Spec{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { box.Close(t.Context()) })
+		paths := PathsFor(box)
+		target := box.Home() + "/dotfiles/copilot-config.json"
+		for _, dir := range []string{paths.CopilotHome(), path.Dir(target)} {
+			if err = os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if content != "" {
+			if err = os.WriteFile(target, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err = os.Symlink(target, paths.CopilotConfig()); err != nil {
+			t.Fatal(err)
+		}
+		return box, paths, target
+	}
+	write := func(t *testing.T, box sandbox.Sandbox, paths Paths) error {
+		runner := Copilot{policy: copilotPolicy{file: box.Home() + "/no-policy.json", owner: os.Getuid()}}
+		_, err := runner.WriteConfig(t.Context(), box, sandbox.RunRequest{}, Session{}, paths)
+		return err
+	}
+	t.Run("a linked config", func(t *testing.T) {
+		box, paths, target := linked(t, `{"a":1}`)
+		before, err := os.Stat(target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = write(t, box, paths); err != nil {
+			t.Fatalf("WriteConfig through a linked config.json: %v", err)
+		}
+		start := `"` + copilotStartDir(paths) + `"`
+		if raw, _ := os.ReadFile(target); string(raw) != `{"a":1,"trustedFolders":[`+start+`]}` {
+			t.Errorf("the linked file = %s, want it trusting the start directory", raw)
+		}
+		if fi, err := os.Lstat(paths.CopilotConfig()); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+			t.Errorf("config.json is no longer a link (%v)", err)
+		}
+		if after, err := os.Stat(target); err != nil || os.SameFile(before, after) {
+			t.Errorf("the linked file was written in place (%v), want it replaced whole by a rename", err)
+		}
+		for _, left := range []string{target + ".crewlet-part", paths.WorkDir() + "/home-staged"} {
+			if _, err := os.Lstat(left); !os.IsNotExist(err) {
+				t.Errorf("%s was left behind (%v)", left, err)
+			}
+		}
+	})
+	t.Run("a link leading nowhere", func(t *testing.T) {
+		box, paths, target := linked(t, "")
+		err := write(t, box, paths)
+		if err == nil || !strings.Contains(err.Error(), paths.CopilotConfig()) ||
+			!strings.Contains(err.Error(), "leading nowhere") {
+			t.Errorf("WriteConfig through a link leading nowhere = %v, want a refusal naming %s",
+				err, paths.CopilotConfig())
+		}
+		if _, err := os.Lstat(target); !os.IsNotExist(err) {
+			t.Errorf("the run created %s through the link (%v)", target, err)
+		}
+		if raw, _ := os.ReadFile(paths.CopilotSettings()); len(raw) != 0 {
+			t.Errorf("settings.json = %q, want nothing written before the refusal", raw)
+		}
+	})
 }
 
 // WriteConfig writes the run's settings, instructions told of notes, its

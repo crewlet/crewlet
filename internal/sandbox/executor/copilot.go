@@ -747,7 +747,7 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 	if err != nil {
 		return "", err
 	}
-	login, err := box.ReadFile(ctx, paths.CopilotConfig())
+	login, err := readHomeKept(ctx, box, paths.CopilotConfig())
 	if err != nil {
 		return "", fmt.Errorf("executor: reading Copilot's config %s: %w", paths.CopilotConfig(), err)
 	}
@@ -866,7 +866,7 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 // A file holding no JSON object is refused, naming it, rather than replaced.
 func copilotMergedSettings(ctx context.Context, box sandbox.Sandbox, file string,
 	own copilotSettings) ([]byte, error) {
-	raw, err := box.ReadFile(ctx, file)
+	raw, err := readHomeKept(ctx, box, file)
 	if err != nil {
 		return nil, fmt.Errorf("executor: reading Copilot's settings %s: %w", file, err)
 	}
