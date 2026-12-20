@@ -13,6 +13,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/gitlet/cache"
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc"
 	"github.com/crewlet/crewlet/internal/nodebudget"
@@ -65,13 +66,14 @@ func runtimeOverhead() int64 {
 // at the transfers its row says (gitletRows): Gitlet keeps the runtime's share,
 // the page cache and the read lane from its background work, its serving share
 // giving way for the budget's floor, the limit takes the page cache and the
-// read lane out beside git's transfers and that budget, and so the limit holds
-// the executor's pools with the heap's room and the runtime's own overhead.
+// read lane out beside git's transfers and that budget, and a node running
+// seats its stores' rebuilds, and so the limit holds the executor's pools with
+// the heap's room and the runtime's own overhead.
 //
 // Mutations, each red: drop the read lane, the page cache or the tenth from
-// what Gitlet keeps, or the read lane or the page cache from what the limit
-// takes out; size the limit by the node's whole memory; boot a shape at the
-// fixture's transfers instead of its row's.
+// what Gitlet keeps, or the read lane, the page cache or the rebuilds from what
+// the limit takes out; size the limit by the node's whole memory; boot a shape
+// at the fixture's transfers instead of its row's.
 func TestAGitletNodesReserveAndLimitKeepTheSameLines(t *testing.T) {
 	t.Parallel()
 	rows := gitletRows(t)
@@ -81,7 +83,7 @@ func TestAGitletNodesReserveAndLimitKeepTheSameLines(t *testing.T) {
 		cores  int
 		memory int64
 	}{
-		{withoutSeats, 1, 2 << 30}, {every, 2, 4 << 30}, {every, 4, 8 << 30}, {withoutSeats, 8, 16 << 30},
+		{withoutSeats, 1, 2 << 30}, {every, 2, 8 << 30}, {every, 4, 12 << 30}, {withoutSeats, 8, 16 << 30},
 	} {
 		row, ok := rows[gitletShape{shape.cores, shape.memory, shape.roles == nil}]
 		if !ok {
@@ -112,10 +114,10 @@ func TestAGitletNodesReserveAndLimitKeepTheSameLines(t *testing.T) {
 				t.Errorf("the background budget is %d, want %d: the memory less every line (%+v), the transfers "+
 					"and the serving share, given way for the floor", budget, want, lines)
 			}
-			limit := (shape.memory - transfers - budget - lines.PageCache - lines.ReadLane) / 10 * 9
-			if got := l.seen(); !slices.Equal(got, []int64{limit}) {
+			limit := (shape.memory - transfers - budget - lines.PageCache - lines.ReadLane - lines.Rebuild) / 10 * 9
+			if got := l.seen(); !slices.Equal(got, []int64{limit}) || (shape.roles == nil) != (lines.Rebuild > 0) {
 				t.Errorf("the node set limits %v, want [%d]: nine tenths of the memory less the transfers, the "+
-					"budget, the page cache and the read lane", got, limit)
+					"budget, the page cache, the read lane and its stores' rebuilds (%d)", got, limit, lines.Rebuild)
 			}
 			pools := gitWork(boot.Profile("node-a"), &boot).MemoryPools(shape.memory)
 			if overhead := runtimeOverhead(); limit < pools+overhead {
@@ -308,7 +310,7 @@ func TestAGitletNodesDefaultLanesMakeRoomForTheReadingsFloor(t *testing.T) {
 // A GITLET NODE SHORT OF ITS BACKGROUND'S FLOOR IS REFUSED AS IT BOOTS, never
 // booted to log code_cache_memory_short: 2 GiB running seats beside Gitlet keeps
 // more than its memory for its lines and its one transfer, naming the readings'
-// floor among its lines, and 4 GiB holds them with the floor beside them
+// floor among its lines, and 8 GiB holds them with the floor beside them
 // ([maintenanceFits]).
 //
 // Mutation: drop the check from limitMemory, and the 2 GiB node boots.
@@ -322,7 +324,7 @@ func TestAGitletNodeShortOfItsFloorIsRefusedAsItBoots(t *testing.T) {
 		t.Fatalf("2 GiB running seats beside Gitlet booted as %v, want ErrMaintenanceFloorShort naming its "+
 			"shortfall and %q among its lines", err, readings)
 	}
-	bootSizedCodeNode(t, nil, 4<<30, func(o *Options) {
+	bootSizedCodeNode(t, nil, 8<<30, func(o *Options) {
 		o.Bootstrap.Gitlet.MaxProcesses, o.Bootstrap.Gitlet.MaxTransfers = 2, 2
 	})
 }
@@ -370,10 +372,11 @@ func TestAnUnsetProcessCountBootsAtWhatTheMemoryHolds(t *testing.T) {
 }
 
 // A NODE WITHOUT GITLET LIMITS ITS HEAP TO NINE TENTHS OF ITS MEMORY LESS ITS
-// PAGE CACHE, read as the node's (nodememory), since no git process shares it.
+// PAGE CACHE AND ITS STORES' REBUILDS, read as the node's (nodememory), since
+// no git process shares it; a rebuild is a process of its own.
 //
 // Mutations, each red: set no limit where no Gitlet runs; leave the page
-// cache in.
+// cache or the rebuilds' line in.
 func TestANodeWithoutGitletLimitsItsHeapByItsMemory(t *testing.T) {
 	t.Parallel()
 	m, err := nodememory.Read()
@@ -386,9 +389,10 @@ func TestANodeWithoutGitletLimitsItsHeapByItsMemory(t *testing.T) {
 	boot := testBootstrap(t)
 	boot.Node.Roles = roles
 	cached := store.PageCacheShare(0, storeOptions(&boot, 0).NodeConnections(heldLogs(&boot)))
-	if got, want := l.seen(), []int64{(m.Bytes - cached) / 10 * 9}; !slices.Equal(got, want) {
+	rebuilds := executorkeep.StoreRoomAddressBytes
+	if got, want := l.seen(), []int64{(m.Bytes - cached - rebuilds) / 10 * 9}; !slices.Equal(got, want) {
 		t.Errorf("a node without the gitlet role set limits %v, want %v (nine tenths of %d less its %d of "+
-			"page cache)", got, want, m.Bytes, cached)
+			"page cache and its %d of rebuilds)", got, want, m.Bytes, cached, rebuilds)
 	}
 }
 

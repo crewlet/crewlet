@@ -1235,13 +1235,27 @@ Docker and Podman set neither, so the engine there loses only the process the ke
 and the engine compete on size alone: macOS gives an unprivileged
 process no such priority to set.
 
+The rebuild of a kept session's SQLite store runs as a process of its own
+beside the engine too ([its account](../concepts/code-sandbox.md#each-launchs-session-kept)),
+at a box's priority, so the kernel takes it before the engine. Under either
+default above, its kill would still take the engine, so a node hosting boxes
+keeps a line of its memory for its rebuilds: the address space they share,
+3 GiB, one store at the bound (256 MiB, eleven times that and 256 MiB), however
+many smaller ones rebuild side by side within it. Each rebuild is held to its
+own store's share of that address space, and one that reaches it is ended and
+its store refused. The line counts that address space, the most the child
+can ever hold, and not the 1.8 GiB a rebuild at the bound was measured to keep
+resident: Linux lets a process hold itself to an address space, never to a
+resident size, and resident memory is always within it.
+
 ### The engine's memory limit
 
 The engine sets the Go runtime's memory limit (`GOMEMLIMIT`) as its runtime
 starts, to nine tenths of what its process may hold: the node's memory (the
 least of the machine's and every cgroup limit) less what the node holds
 outside the runtime. That is the store's [page cache](#the-page-cache), its
-[boxes' line](#the-boxes-line) and, on a node serving Gitlet, 224 MiB for each
+[boxes' line](#the-boxes-line), on a node hosting boxes its session stores'
+rebuilds ([above](#when-the-host-runs-out-of-memory)) and, on a node serving Gitlet, 224 MiB for each
 admitted git transfer, the background budget its maintenance may hold and its
 read lane's git processes. Near the
 limit the collector works harder rather than let the heap grow, so the
@@ -1359,9 +1373,9 @@ further run it holds at once, of what is past its floors: with
 holds at the lightest one-turn peak among its harnesses; with no such line
 (`container` boxes with a memory of their own), a reading for each turn it runs
 at once (`node.max_concurrent`), at most 458 MiB at the defaults, 764 MiB of
-the runtime's line, which such a node reaches from about 8 GiB (341 MiB at
-4 GiB). A node of two cores with a line of Claude Code's `direct` runs keeps
-94 MiB at 4 GiB, 282 MiB at 8 GiB and 646 MiB at 16 GiB. After
+the runtime's line, which such a node reaches from about 8 GiB (223 MiB at
+7 GiB). A node of two cores with a line of Claude Code's `direct` runs keeps
+129 MiB at 8 GiB, 505 MiB at 16 GiB and 1281 MiB at 32 GiB. After
 each charge the readings least recently advanced are let go until the rest fit,
 and one that alone holds past the budget is let go itself, so the readings
 never hold more; each is counted on `crewlet.executor.readings.dropped` and
@@ -1392,11 +1406,11 @@ A node whose memory cannot hold the engine's lines, the readings' floor and
 the first set among them, and one run (or the set line) does not start; nor
 does one hosting boxes with no line of its own (`container` boxes with a
 memory of their own) whose memory cannot hold the engine's lines. On eight
-cores or fewer such a node needs 2 710 MiB with `data`, `ingress` and `seats`
-at the default `node.max_concurrent`, and 2 412 MiB running only seats at
+cores or fewer such a node needs 5 986 MiB with `data`, `ingress` and `seats`
+at the default `node.max_concurrent`, and 5 622 MiB running only seats at
 `node.max_concurrent` 8; where its objects are in a bucket
 (`store.objects.backend: s3`), so it seals and restores its kept boxes, these
-are 2 969 MiB and 2 671 MiB. Its error names its memory and what bound it (the
+are 6 245 MiB and 5 864 MiB. Its error names its memory and what bound it (the
 container's or EngineClass's limit, `memory.max`, where that is the least,
 else the machine's own memory, MemTotal), what the engine keeps and
 the readings' floor among it, the runs and the harness, the shortfall, and
@@ -2238,7 +2252,7 @@ running seats also holds its harness calls and boxes
 alone take it past its memory, leaving nothing for its background work's
 floor ([Memory](../concepts/gitlet.md#the-cache-on-a-gitlet-node)).
 It is refused at boot: at the default `node.max_concurrent` give a node running
-seats beside Gitlet 4 GiB of memory or more in all, or run Gitlet on a node of
+seats beside Gitlet 8 GiB of memory or more in all, or run Gitlet on a node of
 its own.
 
 The node that publishes also holds:

@@ -2148,8 +2148,8 @@ seats also holds its harness calls
 ([Replica count](../guides/deployment.md#replica-count)), and its boxes' harness
 runs on its own host keep a line of their own, sized after one run and Gitlet's
 shape ([The boxes' line](../guides/deployment.md#the-boxes-line)): with Claude
-Code's 226 MiB runs in `direct` boxes, a seats node of 8 GiB on four cores keeps Gitlet 4 GiB, two
-cores' shape, and its boxes 398 MiB.
+Code's 226 MiB runs in `direct` boxes, a seats node of 12 GiB on four cores keeps Gitlet 4 GiB, two
+cores' shape, and its boxes 1 126 MiB.
 The rest is the budget of its background work, never less than its
 **floor**: one compaction of a repository of 100 000 objects at the default
 limits, 375 MiB, the repository its transfer lane is sized for, whose merges
@@ -2230,18 +2230,18 @@ At the default lanes, with and without seats beside Gitlet (MiB, rounded):
 | 2 GiB, one core | no | 167 | 284 | 128 | 128 | 2 | 4 | 518 | 375 | about 100 000 |
 | 2 GiB, one core | yes | 2 255 | 284 | 128 | 128 | 1 | none | 0 | 0 | refused at boot |
 | 4 GiB, two cores | no | 167 | 284 | 256 | 256 | 6 | 12 | 1 371 | 418 | about 157 000 |
-| 4 GiB, two cores | yes | 2 470 | 284 | 256 | 256 | 2 | 2 | 6 | 375 | about 100 000 |
+| 8 GiB, two cores | yes | 2 901 | 284 | 512 | 256 | 3 | 6 | 119 | 375 | about 100 000 |
 | 8 GiB, four cores | no | 167 | 284 | 512 | 512 | 13 | 28 | 2 939 | 866 | about 751 000 |
-| 8 GiB, four cores | yes | 2 977 | 284 | 512 | 512 | 9 | 18 | 1 515 | 375 | about 100 000 |
+| 12 GiB, four cores | yes | 2 977 | 284 | 768 | 512 | 10 | 22 | 2 045 | 389 | about 118 000 |
 | 16 GiB, eight cores | no | 167 | 284 | 1 024 | 1 024 | 27 | 60 | 6 075 | 1 762 | about 1 940 000 |
-| 16 GiB, eight cores | yes | 3 131 | 284 | 1 024 | 1 024 | 23 | 50 | 4 778 | 991 | about 917 000 |
+| 20 GiB, eight cores | yes | 3 131 | 284 | 1 024 | 1 024 | 25 | 55 | 5 226 | 1 119 | about 1 087 000 |
 
 Its pools, page cache and read lane alone outgrow 2 GiB, and a node keeps at
 least one transfer, so 2 GiB running seats beside Gitlet is refused at boot,
-1 347 MiB short of its lines, its one transfer and its background budget's floor,
+4 419 MiB short of its lines, its one transfer and its background budget's floor,
 and 1 GiB without seats, 218 MiB short:
 at the default `node.max_concurrent`, a node running seats beside Gitlet needs
-4 GiB of memory or more in all, or Gitlet on a node of its own.
+8 GiB of memory or more in all, or Gitlet on a node of its own.
 
 The table is sized on the default object store, `nats`. On `s3`, whose buffers
 are larger, a node's lanes differ on these rows, derived as the table's are, at
@@ -2251,11 +2251,11 @@ its shapes and defaults:
 |---|---|---|---|
 | 2 GiB, one core | no | 2 | 3 |
 | 4 GiB, two cores | no | 5 | 11 |
-| 4 GiB, two cores | yes | 1 | 1 |
+| 8 GiB, two cores | yes | 3 | 5 |
 | 8 GiB, four cores | no | 12 | 27 |
-| 8 GiB, four cores | yes | 8 | 17 |
+| 12 GiB, four cores | yes | 10 | 21 |
 | 16 GiB, eight cores | no | 26 | 59 |
-| 16 GiB, eight cores | yes | 22 | 49 |
+| 20 GiB, eight cores | yes | 24 | 54 |
 
 The budget does not bound the clones themselves, which take the node's git
 transfer slots, four a core and no more than one for each 512 MiB of the memory the

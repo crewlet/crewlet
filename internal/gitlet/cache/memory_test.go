@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitlet/cache"
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc"
@@ -1346,13 +1347,13 @@ func TestTheConceptPageSizesAGitletNodeByTheCachesOwnFigures(t *testing.T) {
 		return memory - cache.MemoryReserve(transfers, cores, memory, 0), transfers
 	}
 	// A SEATS NODE WITH BOX RUNS, Claude Code's, keeps Gitlet two cores' shape
-	// of 8 GiB on four and its boxes the rest (nodebudget's order of keeping).
+	// of 12 GiB on four and its boxes the rest (nodebudget's order of keeping).
 	claude, _ := executor.ResidentPeakOn("claude-code", sandbox.Direct)
 	boxNode := budgetNode(t, nodeWork(true), 4)
 	boxNode.Runs = []config.HostRun{{Harness: "claude-code", Cell: config.PlacementDirect}}
-	boxLines := boxNode.WithSets(8<<30, 4, 0) // its sets come from the box line, whatever Gitlet's lanes
-	if kept := int64(8<<30) - boxLines.Kept(); kept != 2*gitproc.CoreMemory {
-		t.Errorf("a seats node of 8 GiB on four cores with box runs keeps Gitlet %d, want two cores' shape", kept)
+	boxLines := boxNode.WithSets(12<<30, 4, 0) // its sets come from the box line, whatever Gitlet's lanes
+	if kept := int64(12<<30) - boxLines.Kept(); kept != 2*gitproc.CoreMemory {
+		t.Errorf("a seats node of 12 GiB on four cores with box runs keeps Gitlet %d, want two cores' shape", kept)
 	}
 	shape, _ := left(4, 4*gitproc.CoreMemory)
 	large, _ := left(4, 16<<30)
@@ -1375,7 +1376,7 @@ func TestTheConceptPageSizesAGitletNodeByTheCachesOwnFigures(t *testing.T) {
 		fmt.Sprintf("keeps %s of it for every git transfer it admits at once and %s for each core its git runs on",
 			amount(t, gitproc.TransferMemory), amount(t, cache.ServingMemoryPerCore)),
 		fmt.Sprintf("the cores the memory backs at %s a core", amount(t, gitproc.CoreMemory)),
-		fmt.Sprintf("with Claude Code's %s MiB runs in `direct` boxes, a seats node of 8 GiB on four cores keeps "+
+		fmt.Sprintf("with Claude Code's %s MiB runs in `direct` boxes, a seats node of 12 GiB on four cores keeps "+
 			"Gitlet %s, two cores' shape, and its boxes %s MiB.", mib(claude.Base()), amount(t, 2*gitproc.CoreMemory),
 			mib(boxLines.Boxes)),
 		fmt.Sprintf("a node of 64 cores and 16 GiB admits %d transfers rather than %d, and runs as the %s-core node "+
@@ -1462,12 +1463,20 @@ func seatsBesideGitlet(t *testing.T) []string {
 		seats  bool
 	}
 	// Each size of CoreMemory a core, with seats and without, and the
-	// smallest a node without seats is refused at.
+	// smallest a node without seats is refused at. Past one core, a node
+	// running seats keeps its stores' rebuilds too (nodebudget's Rebuild),
+	// and the page cache its share of what they add: its rows add both, to
+	// the GiB, so each holds its cores' shape.
 	shapes := []shape{{1, 1 << 30, false}}
+	rebuilds := (executorkeep.StoreRoomAddressBytes*16/15 + 1<<30 - 1) / (1 << 30) << 30
 	var onS3 []string
 	for _, cores := range []int{1, 2, 4, 8} {
 		for _, seats := range []bool{false, true} {
-			shapes = append(shapes, shape{cores, int64(cores) * gitproc.CoreMemory, seats})
+			memory := int64(cores) * gitproc.CoreMemory
+			if seats && cores > 1 {
+				memory += rebuilds
+			}
+			shapes = append(shapes, shape{cores, memory, seats})
 		}
 	}
 	for _, sh := range shapes {
