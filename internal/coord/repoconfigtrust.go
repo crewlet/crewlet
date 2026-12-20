@@ -202,7 +202,6 @@ func (t RepoConfigTrust) Validate() error {
 	if err := t.Ref().Validate(); err != nil {
 		return err
 	}
-	roots := repoconfig.Roots(t.Harness)
 	switch {
 	case !t.Harness.Valid():
 		return fmt.Errorf("coord: a repository config trust names the harness %q, whose config this build "+
@@ -215,26 +214,38 @@ func (t RepoConfigTrust) Validate() error {
 	case len(t.Repo) > MaxRepoConfigRepoNameBytes || len(t.Branch) > MaxRepoConfigBranchBytes ||
 		len(t.Reason) > MaxRepoConfigReasonBytes || len(t.By) > MaxActorBytes:
 		return fmt.Errorf("coord: the trust of %s holds a field past its bound (Bounded cuts each)", t.RepoKey)
-	case len(t.Roots) == 0:
-		return fmt.Errorf("coord: the trust of %s names no config root its files lie under", t.RepoKey)
 	}
+	if err := CheckRepoConfigRoots(t.Harness, t.Roots); err != nil {
+		return fmt.Errorf("%w (the trust of %s)", err, t.RepoKey)
+	}
+	return nil
+}
+
+// CheckRepoConfigRoots reports why roots are not what a trust of h's config
+// holds: each one of h's [repoconfig.Roots], named once, with a file at least,
+// and all within [repoconfig.MaxFiles] and [repoconfig.MaxBytes]. The tool a
+// seat trusts through holds its call to it, so a call the store would refuse
+// is refused naming the field.
+func CheckRepoConfigRoots(h repoconfig.Harness, roots []RepoConfigRoot) error {
+	if len(roots) == 0 {
+		return errors.New("coord: a repository config trust names no config root its files lie under")
+	}
+	known := repoconfig.Roots(h)
 	var files, bytes int64
-	for i, r := range t.Roots {
+	for i, r := range roots {
 		switch {
-		case !slices.Contains(roots, r.Path):
-			return fmt.Errorf("coord: the trust of %s names %q, which is not one of %s's config roots",
-				t.RepoKey, r.Path, t.Harness)
-		case slices.ContainsFunc(t.Roots[:i], func(o RepoConfigRoot) bool { return o.Path == r.Path }):
-			return fmt.Errorf("coord: the trust of %s names the root %q twice", t.RepoKey, r.Path)
+		case !slices.Contains(known, r.Path):
+			return fmt.Errorf("coord: %q is not one of %s's config directories", r.Path, h)
+		case slices.ContainsFunc(roots[:i], func(o RepoConfigRoot) bool { return o.Path == r.Path }):
+			return fmt.Errorf("coord: the root %q is named twice", r.Path)
 		case r.Files < 1 || r.Bytes < 0:
-			return fmt.Errorf("coord: the trust of %s counts %d files and %d bytes under %q", t.RepoKey,
-				r.Files, r.Bytes, r.Path)
+			return fmt.Errorf("coord: the root %q counts %d files and %d bytes", r.Path, r.Files, r.Bytes)
 		}
 		files, bytes = files+int64(r.Files), bytes+r.Bytes
 	}
 	if files > repoconfig.MaxFiles || bytes > repoconfig.MaxBytes {
-		return fmt.Errorf("coord: the trust of %s counts %d files and %d bytes, past the %d and %d a trusted "+
-			"config holds", t.RepoKey, files, bytes, repoconfig.MaxFiles, repoconfig.MaxBytes)
+		return fmt.Errorf("coord: the roots count %d files and %d bytes, past the %d and %d a trusted "+
+			"config holds", files, bytes, repoconfig.MaxFiles, repoconfig.MaxBytes)
 	}
 	return nil
 }

@@ -274,10 +274,9 @@ func TestATrustTheStoreCannotTakeIsAnsweredUnavailable(t *testing.T) {
 	rig := newTrustRig(t)
 	rig.e.backends.Fleet = trustsDown{trustBase: rig.fleet}
 	tool := builtin.NewTrustRepositoryConfig(runTrusts{engine: rig.e})
-	digest, manifest := trustManifest(t)
 	got, err := tool.CallForTurn(turnctx.WithJob(t.Context(), rig.launch), rig.turn, map[string]any{
-		"repo": "web", "harness": string(repoconfig.AntigravityCLI), "digest": digest, "manifest": manifest,
-		"reason": "read every hook",
+		"repo": "web", "harness": string(repoconfig.AntigravityCLI), "digest": digestOf(0),
+		"roots": []any{map[string]any{"path": ".agents", "files": 1, "bytes": 10}}, "reason": "read every hook",
 	})
 	if err != nil || tools.RefusalOf(got) != tools.RefusalUnavailable ||
 		!strings.Contains(got.Output, "Nothing was trusted") {
@@ -295,19 +294,6 @@ func TestATrustTheStoreCannotTakeIsAnsweredUnavailable(t *testing.T) {
 	if !errors.Is(err, builtin.ErrRepoConfigRunEnded) {
 		t.Errorf("a job the row no longer holds answered %v, want it ended", err)
 	}
-}
-
-// trustManifest is one hook file's manifest and its digest, as the box prints.
-func trustManifest(t *testing.T) (string, []any) {
-	t.Helper()
-	f := repoconfig.File{Path: ".agents/hooks.json", Kind: repoconfig.KindFile, SHA256: strings.Repeat("ab", 32),
-		Bytes: 10}
-	digest, err := repoconfig.Digest(repoconfig.AntigravityCLI, []repoconfig.File{f})
-	if err != nil {
-		t.Fatalf("Digest: %v", err)
-	}
-	return digest, []any{map[string]any{"path": f.Path, "kind": string(f.Kind), "sha256": f.SHA256,
-		"bytes": float64(f.Bytes)}}
 }
 
 // A SEAT WITHDRAWS ONE TRUST: the digest it names goes, its other digests

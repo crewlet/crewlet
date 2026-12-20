@@ -74,8 +74,9 @@ type RepoConfigRepo struct {
 	Remote string
 }
 
-// RepoConfigTrustRequest is a trust a seat asks for, its manifest checked
-// against its digest: the roots it holds, what it was read at, and why.
+// RepoConfigTrustRequest is a trust a seat asks for, as the box's repo-config
+// command printed it: the digest, the roots it covers and their counts, what
+// it was read at, and why.
 type RepoConfigTrustRequest struct {
 	Repo    RepoConfigRepo
 	Harness repoconfig.Harness
@@ -114,9 +115,10 @@ type RepoConfigRevoked struct {
 // harness config through, or nil without the engine's store of trusts.
 //
 // A checkout's own config (hooks, servers, agents, rules, skills) loads in a
-// seat's box only at a digest that seat trusted (internal/repoconfig); the
-// run reads the files with its own tools and hands over their manifest, which
-// is recomputed here, so the trust names exactly what was read. Only the
+// seat's box only at a digest that seat trusted (internal/repoconfig). The
+// files live in the box alone, so the box digests them, once when the run
+// reads them to trust and again at each start, and the trust names that
+// digest: a file changed since the run read it loads nothing. Only the
 // executor run's surface offers it: no other phase has a checkout to trust.
 func NewTrustRepositoryConfig(desk RepoConfigTrusts) *TrustRepositoryConfig {
 	if desk == nil {
@@ -146,14 +148,15 @@ func (t *TrustRepositoryConfig) Description() string {
 		"and load agents, plugins, rules and skills from the repository. Your runs load a checkout's config " +
 		"only at a digest you trusted, from the next time your harness starts; until then it does not load. Read the files " +
 		"first and trust only config you would run yourself, as a person trusts a folder; when unsure (a " +
-		"fork, an outsider's branch) ask with " + AskAndWaitTool + " first. Pass the manifest and digest " +
+		"fork, an outsider's branch) ask with " + AskAndWaitTool + " first. Pass the digest and roots " +
 		"exactly as the repo-config command your instructions name printed them, with why you trust it: " +
-		"the digest is computed again and a mismatch is refused. With revoke: true it withdraws a trust " +
-		"you gave, named by repo, harness and digest; a harness already running keeps what it loaded."
+		"the digest covers every file as you read it, so a file changed since loads nothing until you " +
+		"trust it again. With revoke: true it withdraws a trust you gave, named by repo, harness and " +
+		"digest; a harness already running keeps what it loaded."
 }
 
-// Parameters is a trust's schema: the repository, its harness, the manifest
-// and digest the box printed, and why; or a withdrawal.
+// Parameters is a trust's schema: the repository, its harness, the digest
+// and roots the box printed, and why; or a withdrawal.
 func (t *TrustRepositoryConfig) Parameters() map[string]any {
 	var harnesses []any
 	for _, h := range harnessNames() {
@@ -172,15 +175,15 @@ func (t *TrustRepositoryConfig) Parameters() map[string]any {
 				"description": "The harness whose config it is."},
 			"digest": map[string]any{"type": "string",
 				"description": "The config's digest as printed: 64 lowercase hex digits."},
-			"manifest": map[string]any{"type": "array", "maxItems": repoconfig.MaxFiles,
-				"description": "Every file of the config, as printed. Not with revoke.",
+			"roots": map[string]any{"type": "array", "minItems": 1, "maxItems": len(rootNames()),
+				"description": "Each config directory the config holds files under, with its file and " +
+					"byte counts, as printed. Not with revoke.",
 				"items": map[string]any{"type": "object", "additionalProperties": false,
-					"required": []any{"path", "kind", "sha256", "bytes"},
+					"required": []any{"path", "files", "bytes"},
 					"properties": map[string]any{
-						"path":   map[string]any{"type": "string"},
-						"kind":   map[string]any{"type": "string", "enum": manifestKinds()},
-						"sha256": map[string]any{"type": "string"},
-						"bytes":  map[string]any{"type": "integer", "minimum": 0},
+						"path":  map[string]any{"type": "string", "enum": rootNames()},
+						"files": map[string]any{"type": "integer", "minimum": 1, "maximum": repoconfig.MaxFiles},
+						"bytes": map[string]any{"type": "integer", "minimum": 0, "maximum": repoconfig.MaxBytes},
 					}}},
 			"commit": map[string]any{"type": "string",
 				"description": "The commit the config was read at, as printed. Not with revoke."},
@@ -204,9 +207,18 @@ func harnessNames() []string {
 	return out
 }
 
-// manifestKinds is the manifest's kinds as the schema's enum.
-func manifestKinds() []any {
-	return []any{string(repoconfig.KindFile), string(repoconfig.KindExec), string(repoconfig.KindLink)}
+// rootNames is every config directory of every harness whose config a seat
+// may trust, each once, as the schema's enum.
+func rootNames() []any {
+	var out []any
+	for _, h := range repoconfig.Harnesses {
+		for _, root := range repoconfig.Roots(h) {
+			if !slices.Contains(out, any(root)) {
+				out = append(out, root)
+			}
+		}
+	}
+	return out
 }
 
 // Call is [TrustRepositoryConfig.CallForTurn] with no turn, which no run
@@ -357,16 +369,16 @@ func (c trustCall) revokeRequest() RepoConfigRevokeRequest {
 }
 
 // trustKeys are the keys a call may hold, revokeKeys those a withdrawal may,
-// and manifestKeys those each manifest entry must.
+// and rootKeys those each root must.
 var (
-	trustKeys    = []string{"repo", "harness", "digest", "manifest", "commit", "branch", "reason", "revoke"}
-	revokeKeys   = []string{"repo", "harness", "digest", "revoke"}
-	manifestKeys = []string{"path", "kind", "sha256", "bytes"}
+	trustKeys  = []string{"repo", "harness", "digest", "roots", "commit", "branch", "reason", "revoke"}
+	revokeKeys = []string{"repo", "harness", "digest", "revoke"}
+	rootKeys   = []string{"path", "files", "bytes"}
 )
 
 // trustArgs is the call read STRICTLY, as a checkout is and for its reason:
-// a trust enables code, so an unknown key, a value in the wrong shape, a
-// manifest whose digest is not the one named, or a withdrawal carrying a
+// a trust enables code, so an unknown key, a value in the wrong shape, roots
+// the harness does not read or past the bounds, or a withdrawal carrying a
 // trust's fields is refused naming the field before the engine is asked.
 func trustArgs(args map[string]any) (trustCall, *tools.Result) {
 	refuse := func(field, format string, a ...any) (trustCall, *tools.Result) {
@@ -416,18 +428,9 @@ func trustArgs(args map[string]any) (trustCall, *tools.Result) {
 		}
 		return call, nil
 	}
-	files, refusal := manifestArg(args["manifest"])
+	roots, refusal := rootsArg(harness, args["roots"])
 	if refusal != nil {
 		return trustCall{}, refusal
-	}
-	computed, err := repoconfig.Digest(harness, files)
-	switch {
-	case err != nil:
-		return refuse("manifest", "the manifest cannot be trusted: %s.",
-			strings.TrimPrefix(err.Error(), "repoconfig: "))
-	case computed != digest:
-		return refuse("digest", "the manifest's digest is %s, not the %s it was given with: pass the "+
-			"manifest and digest exactly as one run of the repo-config command printed them.", computed, digest)
 	}
 	commit := text["commit"]
 	if commit != "" && !isCommitID(commit) {
@@ -441,7 +444,7 @@ func trustArgs(args map[string]any) (trustCall, *tools.Result) {
 		return refuse("reason", "`reason` is %d bytes; it holds at most %d.", len(reason),
 			coord.MaxRepoConfigReasonBytes)
 	}
-	call.trust.Roots = rootsOf(harness, files)
+	call.trust.Roots = roots
 	call.trust.Commit, call.trust.Branch, call.trust.Reason = commit, text["branch"], reason
 	return call, nil
 }
@@ -468,79 +471,55 @@ func trustRepoArg(repo string) (RepoConfigRepo, *tools.Result) {
 	return RepoConfigRepo{Name: repo, Remote: key}, nil
 }
 
-// manifestArg is the manifest read entry by entry, each entry an object of
-// exactly its four keys, refused naming the entry otherwise.
-func manifestArg(raw any) ([]repoconfig.File, *tools.Result) {
-	refuse := func(format string, a ...any) ([]repoconfig.File, *tools.Result) {
-		r := failedArg("manifest", TrustRepositoryConfigTool+": "+fmt.Sprintf(format, a...)+
-			" Nothing was changed.")
+// rootsArg is the roots a trust covers, each an object of exactly its three
+// keys, held to what a record holds ([coord.CheckRepoConfigRoots]) and put in
+// [repoconfig.Roots]' order; refused naming the entry otherwise.
+func rootsArg(h repoconfig.Harness, raw any) ([]coord.RepoConfigRoot, *tools.Result) {
+	refuse := func(format string, a ...any) ([]coord.RepoConfigRoot, *tools.Result) {
+		r := failedArg("roots", TrustRepositoryConfigTool+": "+fmt.Sprintf(format, a...)+" Nothing was changed.")
 		return nil, &r
 	}
 	list, ok := argval.List(raw)
 	switch {
 	case raw == nil:
-		return refuse("it needs `manifest`: every file of the config, as printed.")
+		return refuse("it needs `roots`: each config directory with its file and byte counts, as printed.")
 	case !ok:
-		return refuse("`manifest` is not a list of files.")
-	case len(list) == 0:
-		return refuse("`manifest` lists no file: a config with no files has nothing to trust.")
+		return refuse("`roots` is not a list of config directories.")
 	}
-	files := make([]repoconfig.File, 0, len(list))
+	roots := make([]coord.RepoConfigRoot, 0, len(list))
 	for i, item := range list {
 		entry, ok := argval.Object(item)
 		if !ok {
-			return refuse("manifest[%d] is not an object of %s.", i, words.And(manifestKeys))
+			return refuse("roots[%d] is not an object of %s.", i, words.And(rootKeys))
 		}
 		for key := range entry {
-			if !slices.Contains(manifestKeys, key) {
-				return refuse("manifest[%d] holds %q, which is not one of %s.", i, clip(key), words.Or(manifestKeys))
+			if !slices.Contains(rootKeys, key) {
+				return refuse("roots[%d] holds %q, which is not one of %s.", i, clip(key), words.Or(rootKeys))
 			}
 		}
-		var f repoconfig.File
-		var kind string
-		for _, field := range []struct {
-			key  string
-			into *string
-		}{{"path", &f.Path}, {"kind", &kind}, {"sha256", &f.SHA256}} {
-			v, isText := argval.String(entry[field.key])
-			if !isText || entry[field.key] == nil {
-				return refuse("manifest[%d].%s is not a string.", i, field.key)
-			}
-			*field.into = v
+		path, isText := argval.String(entry["path"])
+		if !isText || entry["path"] == nil {
+			return refuse("roots[%d].path is not a string.", i)
 		}
-		f.Kind = repoconfig.Kind(kind)
-		size, ok := argval.Whole(entry["bytes"])
-		if !ok || entry["bytes"] == nil {
-			return refuse("manifest[%d].bytes is not a whole number.", i)
+		files, okFiles := argval.Whole(entry["files"])
+		size, okBytes := argval.Whole(entry["bytes"])
+		if !okFiles || !okBytes || entry["files"] == nil || entry["bytes"] == nil {
+			return refuse("roots[%d] does not count its files and bytes in whole numbers.", i)
 		}
-		f.Bytes = int64(size)
-		files = append(files, f)
+		roots = append(roots, coord.RepoConfigRoot{Path: path, Files: files, Bytes: int64(size)})
 	}
-	return files, nil
+	if err := coord.CheckRepoConfigRoots(h, roots); err != nil {
+		return refuse("%s: pass them as printed.", strings.TrimPrefix(err.Error(), "coord: "))
+	}
+	order := repoconfig.Roots(h)
+	slices.SortFunc(roots, func(a, b coord.RepoConfigRoot) int {
+		return slices.Index(order, a.Path) - slices.Index(order, b.Path)
+	})
+	return roots, nil
 }
 
 // isCommitID reports whether s is a commit's full id: 40 lowercase hex
 // digits, or 64 in a repository of SHA-256 objects.
 func isCommitID(s string) bool {
 	return (len(s) == 40 || len(s) == 64) && strings.Trim(s, "0123456789abcdef") == ""
-}
-
-// rootsOf is each of h's roots files holds, with its file and byte counts, in
-// [repoconfig.Roots]'s order. The manifest's digest was checked, so every
-// path lies under exactly one root.
-func rootsOf(h repoconfig.Harness, files []repoconfig.File) []coord.RepoConfigRoot {
-	var out []coord.RepoConfigRoot
-	for _, root := range repoconfig.Roots(h) {
-		held := coord.RepoConfigRoot{Path: root}
-		for _, f := range files {
-			if f.Path == root || strings.HasPrefix(f.Path, root+"/") {
-				held.Files++
-				held.Bytes += f.Bytes
-			}
-		}
-		if held.Files > 0 {
-			out = append(out, held)
-		}
-	}
-	return out
 }

@@ -568,14 +568,16 @@ repository's own config (hooks, servers, agents, plugins, rules, skills) only
 at a digest the seat trusted: Antigravity CLI. It records the seat's trust in
 one digest of a repository's config for one `harness`: `repo` (a Gitlet name
 the run checked out, kept by the repository's id, or a remote URL of another
-host; a URL of the company's own Gitlet is refused), the `manifest` and
-`digest` the box printed (the digest is computed again and a mismatch is
-refused), `reason`, and optionally `commit` and `branch`. A seat holds at most
+host; a URL of the company's own Gitlet is refused), the `digest` and
+`roots` (each config directory with its file and byte counts) the box's
+repo-config command printed, `reason`, and optionally `commit` and `branch`.
+The box digests the files again at each start and loads them only while the
+digest matches, so a file changed since loads nothing. A seat holds at most
 16 trusts of one repository and harness; one more drops the oldest, named in
 `dropped`. With `revoke: true` it withdraws one, named by `repo`, `harness`
 and `digest`. The answer's `trust` is `trusted`, `already_trusted`, `revoked`
 or `not_trusted`, the repository's names under its label. Each call that
-reaches the store is audited as `repo_config_trust_acted`.
+reaches the engine is audited as `repo_config_trust_acted`.
 
 **Every revision is a commit id or a ref.** A whole or abbreviated commit id
 (7 or more hex digits) costs nothing; anything else — a branch, a tag, a

@@ -28,8 +28,9 @@ var golden = []repoconfig.File{
 const goldenDigest = "8ddc4970931e578a803824437e83bff68806c69ab5e57e7bb8abc89d534f3b1d"
 
 // THE DIGEST IS THE PACKAGE DOC'S VERSIONED ENCODING, byte for byte: the
-// engine's recompute and the helper's walk in the box must agree on it, so a
-// vector computed outside Go holds it.
+// helper's digest when a seat trusts and its digest at each later start, by
+// whichever build the box then runs, must agree on it, so a vector computed
+// outside Go holds it.
 func TestTheDigestIsTheVersionedEncoding(t *testing.T) {
 	t.Parallel()
 	got, err := repoconfig.Digest(repoconfig.AntigravityCLI, golden)

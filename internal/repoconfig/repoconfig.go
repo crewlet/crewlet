@@ -1,11 +1,11 @@
 // Package repoconfig is the one reading of a checkout's own harness config
 // that a seat may trust: which files count, how they are digested, and how a
-// repository's remote is named. The engine recomputes the digest a seat hands
-// it when the seat trusts a config, and the note helper computes it in the
-// box at each start, where the files are; a trust holds only while the two
-// agree byte for byte, so both call this package. It imports nothing outside
-// the standard library, so the helper's builds stay small (as
-// internal/skillname).
+// repository's remote is named. The files live in the box alone, so the note
+// helper digests them there: once when a seat reads a config to trust it (the
+// digest the seat hands its tool) and again at each start; a trust holds only
+// while the two agree byte for byte. The engine keys the trust's repository
+// here too. It imports nothing outside the standard library, so the helper's
+// builds stay small (as internal/skillname).
 //
 // # What counts
 //
@@ -38,9 +38,9 @@
 // target as the kernel does, a link at a time with each `..` taken after the
 // link before it, never lexically, and refuses a chain past the kernel's 40
 // links, which loads nothing. It refuses a device, pipe or
-// socket, and a path that is not UTF-8, which the manifest's JSON would
-// rewrite so that no recomputed digest could match. A checkout Walk refuses
-// is one no seat can trust.
+// socket, and a path that is not UTF-8, which no tool shows the seat as it
+// is, so it could not read what it would trust. A checkout Walk refuses is
+// one no seat can trust.
 //
 // # Bounds
 //

@@ -32,7 +32,7 @@ func checkout() fstest.MapFS {
 	}
 }
 
-// THE BOX'S WALK IS THE MANIFEST THE ENGINE DIGESTS: every file under a
+// THE BOX'S WALK IS THE MANIFEST THE DIGEST STANDS FOR: every file under a
 // root, in byte order, each of its kind, a link as its target text and never
 // its target's content, and nothing outside the roots (instructions, source,
 // a look-alike directory, a root's spelling below the checkout's top).
@@ -108,8 +108,8 @@ func TestWalkRefusesWhatNoDigestCanStandFor(t *testing.T) {
 
 // ON A REAL CHECKOUT A ROOT THAT IS A LINK IS NEVER WALKED: it is digested
 // as its target text, and the directory it names is walked only where it is
-// itself a root. A path that is not UTF-8 is refused, since the manifest's
-// JSON would rewrite it and no recomputed digest could match.
+// itself a root. A path that is not UTF-8 is refused, since no tool shows it
+// to the seat as it is.
 func TestARealCheckoutsLinksAreNeverFollowed(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
