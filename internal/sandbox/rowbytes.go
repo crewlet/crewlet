@@ -64,11 +64,18 @@ const (
 	// tellings, and [BrowserHolds.Extra] and its holds'), carried without reading:
 	// STATED HERE, so the next field a build adds is added inside it, and that
 	// build moves its own figure out, as the wake items, writes, captures'
-	// media and browser holds took theirs ([wakeRowBytes], [wroteRowBytes],
-	// [mediaRowBytes], [browserHoldRowBytes]).
+	// media, browser holds and meets took theirs ([wakeRowBytes], [wroteRowBytes],
+	// [mediaRowBytes], [browserHoldRowBytes], [meetsRowBytes]).
 	// The conversation's read ([PendingRun.Base]) is at [ConversationBaseMaxBytes].
 	ExtraRowBytes = 256<<10 - wakeRowBytes - wroteRowBytes - parkedRowBytes - mediaRowBytes -
-		browserHoldRowBytes - memoryRowBytes - holdRowBytes
+		browserHoldRowBytes - memoryRowBytes - holdRowBytes - meetsRowBytes
+
+	// meetsRowBytes is the figure of the meets the run is in
+	// ([PendingRun.Meets]), moved out of the room a later build adds keys in:
+	// [MaxRunMeets] ids as JSON writes them, 322 bytes with the field's name,
+	// which half a KiB leaves a little over (TestTheWholeRowFitsItsBudget
+	// weighs them).
+	meetsRowBytes = 512
 
 	// holdRowBytes is the figure of the job's hold ([PendingRun.Hold]), moved
 	// out of the room a later build adds keys in: three lists of [MaxHeldWork]
@@ -293,8 +300,8 @@ const (
 // stated before them was read by nothing, and stayed what it was while the row
 // grew.
 const (
-	measuredOtherFields = 2_479_477
-	measuredSpare       = 348_171
+	measuredOtherFields = 2_479_799
+	measuredSpare       = 348_361
 	measuredHold        = 25_076
 )
 
