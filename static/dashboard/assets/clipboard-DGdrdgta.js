@@ -1,0 +1,1 @@
+import{Eh as e}from"./index-BkTfQKOq.js";async function t(t){let n=typeof navigator>`u`?void 0:navigator.clipboard,r=typeof ClipboardItem>`u`?void 0:ClipboardItem;if(r?.supports?.(`text/plain`)&&n?.write){let e=t().then(e=>new Blob([e],{type:`text/plain`}));try{return await n.write([new r({"text/plain":e})]),!0}catch{return await e,!1}}return e(await t())}export{t};
