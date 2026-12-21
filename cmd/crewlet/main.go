@@ -272,7 +272,7 @@ Usage:
   crewlet validate [flags]    Check both config tiers, or one document (a repository's
                               .crewlet/checks.yaml among them), without starting anything
   crewlet schema [tier]       Print a tier's JSON Schema (company by default),
-                              or the issue report catalogue
+                              or the issue report or insights catalogue
   crewlet migrate [config]    Apply pending schema migrations (-check reports only)
   crewlet budgets show        Show the durable token counters: each scope's day,
                               week and month, its ceiling and its state

@@ -53,7 +53,7 @@ subcommand below is served by it.
 | `crewlet chatlet erase <room-id> -message ID... -reason TEXT -confirm N [-op-id ID]` | Destroy the named messages on every data node (e.g. a pasted credential). No inverse: `admin`, a recent proof, never a seat |
 | `crewlet chatlet prune <room-id> -cutoff TIME -confirm TIME [-op-id ID]` | Destroy everything a room said before an instant, on every data node, now rather than at its [retention](../concepts/chatlet.md#retention) horizon. Same authority as `erase` |
 | `crewlet chatlet retention <room-id> -days N \| -company -confirm N\|company [-op-id ID]` | Set how long a room keeps messages (`0` for ever) or return it to the company's `chat.chatlet.message_retention_days`; `-confirm` repeats the horizon. A shorter horizon is a delayed prune: same authority as `erase` |
-| `crewlet schema [company\|bootstrap\|issue-report-catalogue]` | Print the JSON Schema for a config tier, or the [issue report catalogue](../guides/engine-issue-reports.md#what-is-reported) (editor autocomplete, CI, [AI-assisted authoring](../getting-started/ai-authoring.md)) |
+| `crewlet schema [company\|bootstrap\|issue-report-catalogue\|insights-catalogue]` | Print the JSON Schema for a config tier (editor autocomplete, CI, [AI-assisted authoring](../getting-started/ai-authoring.md)), or the catalogue of [issue reports](../guides/engine-issue-reports.md#what-is-reported) or [operating insights](../guides/operating-insights.md) |
 | `crewlet config import <company.yaml>` | Load a company file as a new `company_config` revision: through a running node's `PUT /config` (activates fleet-wide), or offline as what this node boots on (published at its next start only while the fleet still runs the revision the import was built on). The printed line says which |
 | `crewlet config export [--revision <UUID>]` | Dump the company this node knows (or the given revision) as YAML to stdout |
 | `crewlet iam <command>` | People, seats, invitations, permissions, sessions and tokens, through a running node. See [`crewlet iam`](#crewlet-iam) |
@@ -2578,11 +2578,14 @@ repository and the join runbook.
 ## `crewlet schema`
 
 ```
-crewlet schema [company|bootstrap|issue-report-catalogue] [-o PATH]
+crewlet schema [company|bootstrap|issue-report-catalogue|insights-catalogue] [-o PATH]
 ```
 
 Prints the JSON Schema for a config tier, `company` (Tier B, the default) or
-`bootstrap` (Tier A), to stdout, or to `PATH` with `-o/--output`.
+`bootstrap` (Tier A), to stdout, or to `PATH` with `-o`. The other two names print
+a catalogue instead: every class of
+[issue report](../guides/engine-issue-reports.md#what-is-reported), or every
+[operating insight](../guides/operating-insights.md), this build can send.
 
 The schema is **generated from the config types the loader uses**, so it cannot
 drift from what the engine accepts. Every config type forbids unknown keys, so
