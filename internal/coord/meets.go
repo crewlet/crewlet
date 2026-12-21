@@ -181,6 +181,16 @@ const MaxMeetCodeBytes = 32
 // launch's or a job's, each a UUID or an engine-minted key of one.
 const MaxMeetIDBytes = 128
 
+// MaxMeetRunBytes is the most a run participant's turn id takes: a UUID's 36,
+// as the engine mints every turn id. Held apart from [MaxMeetIDBytes] since
+// every participant may carry one and the widest record must fit its key's
+// class.
+const MaxMeetRunBytes = 36
+
+// MaxMeetKeyBytes is the most a participant's key takes, as the closer is
+// named: a seat handle, or one, a slash and a run's turn id.
+const MaxMeetKeyBytes = iam.MaxLogin + 1 + MaxMeetRunBytes
+
 // MaxMeetRefBytes is the most a ref's id takes: a work item's id or key, a
 // change's `<repository>!<number>`, a page's or a room's id.
 const MaxMeetRefBytes = 256
@@ -222,7 +232,7 @@ func (m Meet) Check() error {
 		{"conversation", m.Conversation, MaxConversationIDBytes}, {"basis", m.Basis, MaxMeetCodeBytes},
 		{"caller's seat", m.Caller.Seat, iam.MaxLogin}, {"caller's turn", m.Caller.TurnID, MaxMeetIDBytes},
 		{"caller's launch", m.Caller.LaunchID, MaxMeetIDBytes},
-		{"close reason", m.CloseReason, MaxMeetCodeBytes}, {"closer", m.ClosedBy, iam.MaxLogin},
+		{"close reason", m.CloseReason, MaxMeetCodeBytes}, {"closer", m.ClosedBy, MaxMeetKeyBytes},
 		{"outcome's kind", posted.Kind, MaxMeetCodeBytes}, {"outcome's id", posted.ID, MaxMeetRefBytes},
 	}
 	for _, f := range fields {
@@ -279,7 +289,7 @@ func (p MeetParticipant) check() error {
 		field, value string
 		max          int
 	}{
-		{"seat", p.Seat, iam.MaxLogin}, {"run", p.Run, MaxMeetIDBytes}, {"state", p.State, MaxMeetCodeBytes},
+		{"seat", p.Seat, iam.MaxLogin}, {"run", p.Run, MaxMeetRunBytes}, {"state", p.State, MaxMeetCodeBytes},
 		{"way of joining", p.How, MaxMeetCodeBytes}, {"launch", p.LaunchID, MaxMeetIDBytes},
 		{"turn", p.TurnID, MaxMeetIDBytes}, {"claiming node", claim.Node, MaxNodeIDBytes},
 		{"reason", p.Reason, MaxMeetCodeBytes}, {"waiting job", waiting.Job, MaxMeetIDBytes},

@@ -858,8 +858,8 @@ type Coordinator struct {
 	wakesEnded      func(ctx context.Context, run PendingRun, wakes []RunNote)
 	// meetsLeft is [CoordinatorOptions.MeetsLeft].
 	meetsLeft func(ctx context.Context, run PendingRun)
-	// freshSession is [CoordinatorOptions.FreshSession].
-	freshSession func(ctx context.Context, turnID, launch string)
+	// onFreshSession is [CoordinatorOptions.FreshSession].
+	onFreshSession func(ctx context.Context, turnID, launch string)
 	// served is [CoordinatorOptions.Served].
 	served func(ctx context.Context, run PendingRun) []string
 	// seatCap is [CoordinatorOptions.SeatCap].
@@ -1214,7 +1214,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		steersConfirmed:    opts.SteersConfirmed,
 		wakesEnded:         opts.WakesEnded,
 		meetsLeft:          opts.MeetsLeft,
-		freshSession:       opts.FreshSession,
+		onFreshSession:     opts.FreshSession,
 		served:             opts.Served,
 		seatCap:            opts.SeatCap,
 		readings:           opts.Readings,

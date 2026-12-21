@@ -1534,8 +1534,8 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	}
 
 	// AND WHOM THE RUN TALKS WITH LIVE IS TOLD it goes on in a fresh session.
-	if continued.notContinued != nil && c.freshSession != nil {
-		c.freshSession(ctx, req.Turn.TurnID, opened.LaunchID)
+	if continued.notContinued != nil && c.onFreshSession != nil {
+		c.onFreshSession(ctx, req.Turn.TurnID, opened.LaunchID)
 	}
 
 	return LaunchResult{

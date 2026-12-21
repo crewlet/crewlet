@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/agent/steer"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/meet"
@@ -317,5 +318,20 @@ func TestAHoldTakesEveryPlaceOfTheSeatOutOfItsMeets(t *testing.T) {
 			p := r.participant(t, got.Meet.ID, key)
 			return p.State == meet.StateLeft && p.Reason == meet.ReasonOutOfBudget
 		})
+	}
+}
+
+// EVERY TURN ID THE ENGINE MINTS FITS A MEET RECORD'S RUN: a run participant
+// is stored by its turn id under coord.MaxMeetRunBytes, so a longer id would
+// leave every call naming that run unwritten.
+//
+// Mutation: lower the bound below a UUID's 36 bytes, or mint a named turn id,
+// and this goes red.
+func TestEveryMintedTurnIDFitsAMeetRecordsRun(t *testing.T) {
+	t.Parallel()
+	for range 64 {
+		if id := newRunID(); len(id) > coord.MaxMeetRunBytes {
+			t.Fatalf("turn id %q is %d bytes, past a meet record's %d for a run", id, len(id), coord.MaxMeetRunBytes)
+		}
 	}
 }

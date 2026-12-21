@@ -250,16 +250,14 @@ func TestACallSomeNeededSeatCannotJoinStartsNothingAndNamesEverySeat(t *testing.
 	}
 }
 
-// THE MEET TOOLS ACT ONLY FOR A SEAT'S EXECUTOR RUN AND HOLD THEIR ARGUMENTS.
-// A call naming no job, or made for no seat, is refused as unavailable before
-// the engine is asked;
-// a message past its bound is refused, never cut; a summary is one line; a
-// call names at most meet.MaxColleagues colleagues, each an agent other than
-// the caller, once; an objection carries its reason; and the engine's refusal
-// is said as it words it, under its class.
-//
-// A call names at least one colleague or run, and a run by its turn id,
-// once, never the calling run, at most meet.MaxColleagues of both together.
+// THE MEET TOOLS ACT ONLY FOR A SEAT'S EXECUTOR RUN AND HOLD THEIR ARGUMENTS:
+// a call naming no job, or made for no seat, is refused as unavailable before
+// the engine is asked; a message past its bound is refused, never cut; a
+// summary is one line; a call names at least one colleague or run and at most
+// meet.MaxColleagues of both, each colleague an agent other than the caller
+// and each run by its turn id, once, never the calling run; an objection
+// carries its reason; and the engine's refusal is said as it words it, under
+// its class.
 //
 // Mutation: cut a long message to fit (cut-message), let a person be called,
 // let the calling run be named, drop a run's default need, or act for a run
@@ -345,11 +343,12 @@ func TestTheMeetToolsActOnlyForASeatsRunAndHoldTheirArguments(t *testing.T) {
 	}
 	desk := &meetDesk{}
 	if _, err := meetTool(t, desk, builtin.CallMeetTool).CallForTurn(ctx, turn, map[string]any{
-		"runs":    []any{map[string]any{"turn_id": otherRun}, map[string]any{"turn_id": manyRuns[0], "needed": false}},
+		"runs": []any{map[string]any{"turn_id": strings.ToUpper(otherRun)},
+			map[string]any{"turn_id": manyRuns[0], "needed": false}},
 		"summary": "s", "message": "hi"}); err != nil || desk.called == nil ||
 		!slices.Equal(desk.called.Runs, []builtin.MeetRun{{Turn: otherRun, Needed: true}, {Turn: manyRuns[0]}}) {
-		t.Errorf("a call of two runs alone reached the engine as %+v (%v), want both, the first needed", desk.called,
-			err)
+		t.Errorf("a call of two runs alone reached the engine as %+v (%v), want both as the engine mints "+
+			"turn ids, the first needed", desk.called, err)
 	}
 	seatless, _ := readerTurn(t)
 	seatless.RunID, seatless.Seat = turn.RunID, nil

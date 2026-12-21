@@ -25,7 +25,7 @@ func (e *Engine) sayFreshSession(ctx context.Context, turnID, launch string, fel
 	case err != nil:
 		log.WarnContext(ctx, "meet_fresh_session_unsaid", "turn_id", turnID, "launch_id", launch,
 			"error", err.Error(), "detail", "the run goes on in a fresh session and its meets are not "+
-				"told; read_meet still has their words for it")
+				"told; "+toolname.ReadMeet+" still has their words for it")
 		return
 	case !found, run.LaunchID != launch, run.LaunchSeq < 2, len(run.Meets) == 0:
 		return
