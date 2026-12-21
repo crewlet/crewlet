@@ -495,13 +495,13 @@ func TestAHoldersLeaseOutlastsOneMissedTouch(t *testing.T) {
 // entry went untouched past the lease, on this host (its records gone) or
 // another, is dropped by the next hold, which writes the person's own back
 // and holds it; its end leaves the person's own, nothing beside it. One
-// within the lease still holds the file, whatever host its entry names (this
-// host's name on another machine included), and the next run's end leaves
-// the file as the runs left it.
+// within the lease, whatever host its entry names (this host's name on
+// another machine included), or whose time no stat reads (said on the error
+// stream), still holds the file; a BSD's stat (no -c) reads it too.
 //
 // Mutations, each red: keep every other holder; take a holder whose records
-// are gone, or that names this host, as dead at once; never let a lease
-// lapse; let every lease lapse.
+// are gone, or naming this host, as dead at once; never let a lease lapse;
+// let every lease lapse; take an unread entry as dead; read no BSD's time.
 func TestADeadHolderNeverKeepsThePersonsOwnFromGoingBack(t *testing.T) {
 	t.Parallel()
 	const person, run = `{"theme":"dark"}`, `{"run":1}`
@@ -510,9 +510,9 @@ func TestADeadHolderNeverKeepsThePersonsOwnFromGoingBack(t *testing.T) {
 		name string
 		// here: a holder on this host whose records went, else an entry of host
 		// (or this host's own name, where named) out of sight; its age.
-		here, named bool
-		age         time.Duration
-		live        bool
+		here, named, unread, bsd bool
+		age                      time.Duration
+		live                     bool
 	}{
 		{name: "on this host, its records gone, past the lease", here: true, age: past},
 		{name: "on this host, its records gone, within the lease", here: true, age: within, live: true},
@@ -520,6 +520,8 @@ func TestADeadHolderNeverKeepsThePersonsOwnFromGoingBack(t *testing.T) {
 		{name: "on another host, within the lease", age: within, live: true},
 		{name: "on another machine of this host's name, within the lease", named: true, age: within, live: true},
 		{name: "on another machine of this host's name, past the lease", named: true, age: past},
+		{name: "its time unread, past the lease", here: true, unread: true, age: past, live: true},
+		{name: "its time read by a BSD's stat, past the lease", here: true, bsd: true, age: past},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -530,8 +532,22 @@ func TestADeadHolderNeverKeepsThePersonsOwnFromGoingBack(t *testing.T) {
 			s.bin[1] = t.TempDir()
 			s.bin[0] = s.bin[1]
 			putAt(t, s.bin[1]+"/uname", "#!/bin/sh\necho shared.example\n")
-			if err := os.Chmod(s.bin[1]+"/uname", 0o700); err != nil {
-				t.Fatal(err)
+			if tc.unread {
+				putAt(t, s.bin[1]+"/stat", "#!/bin/sh\nexit 1\n")
+			}
+			// A BSD'S STAT, which takes no -c and answers -f %m.
+			if tc.bsd {
+				gnu, err := exec.LookPath("stat")
+				if err != nil {
+					t.Fatal(err)
+				}
+				putAt(t, s.bin[1]+"/stat", "#!/bin/sh\n[ \"$1\" = -f ] && [ \"$2\" = %m ] || exit 1\nexec "+
+					shellword.Quote(gnu)+" -c %Y \"$4\"\n")
+			}
+			for _, f := range []string{"uname", "stat"} {
+				if err := os.Chmod(s.bin[1]+"/"+f, 0o700); err != nil && !os.IsNotExist(err) {
+					t.Fatal(err)
+				}
 			}
 			entry := k + ".d/0123456789abcdef01234567"
 			if tc.here {
@@ -560,6 +576,9 @@ func TestADeadHolderNeverKeepsThePersonsOwnFromGoingBack(t *testing.T) {
 			res, err := s.boxes[1].Exec(t.Context(), cmd, sandbox.ExecOptions{})
 			if err != nil || res.ExitCode != 0 {
 				t.Fatalf("the run's hold: %v, exit %d: %s", err, res.ExitCode, res.Stderr)
+			}
+			if said := strings.Contains(res.Stderr, "is kept as live"); said != tc.unread {
+				t.Errorf("the hold said an unread entry is kept: %v, want %v (%q)", said, tc.unread, res.Stderr)
 			}
 			if got := readAt(s.paths[1].CopilotHeldSettings()); got != person {
 				t.Errorf("the run holds %q, want the person's own %q", got, person)

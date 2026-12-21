@@ -113,14 +113,18 @@ func heldLock(failed string) string {
 // The holder's token record at that path naming the entry, where this host
 // sees it, proves it live; otherwise the lease alone decides
 // ([heldLapseSeconds]), on every host: a host name may name two machines (a
-// default name, a container given its host's), so it never proves death.
+// default name, a container given its host's), so it never proves death. An
+// entry whose time no stat here reads (`-c %Y`, or a BSD's `-f %m`) is kept
+// as live, said on the error stream.
 func heldReap() string {
 	return fmt.Sprintf(`hn=$(uname -n); hrw=$(date +%%s); m= b= r=; for f in "$k.d"/*; do `+
 		`{ [ -e "$f" ] || [ -L "$f" ]; } || continue; n=${f##*/}; if [ -n "$o" ] && [ "$n" = "$o" ]; then m=1; continue; fi; `+
 		`eh= ep=; if [ -f "$f" ] && [ ! -L "$f" ]; then { IFS= read -r eh; IFS= read -r ep; } < "$f" || :; fi; `+
 		`if [ -n "$ep" ] && [ -f "$ep%[1]s" ] && [ ! -L "$ep%[1]s" ] && `+
 		`[ "$(cat "$ep%[1]s" 2> /dev/null)" = "$n" ]; then b=1; continue; fi; `+
-		`hra=$(stat -c %%Y -- "$f" 2> /dev/null) || hra=; %[4]s; if [ "$hrg" -lt %[2]d ]; then b=1; continue; fi; `+
+		`hra=$(stat -c %%Y -- "$f" 2> /dev/null) || hra=$(stat -f %%m -- "$f" 2> /dev/null) || hra=; `+
+		`case $hra in ''|*[!0-9]*) echo "crewlet: no time of $f could be read, so its holder is kept as live" >&2; `+
+		`b=1; continue;; esac; %[4]s; if [ "$hrg" -lt %[2]d ]; then b=1; continue; fi; `+
 		`%[3]s; r=1; done`, heldToken, heldLapseSeconds, removeAny(`"$f"`), heldAge)
 }
 
