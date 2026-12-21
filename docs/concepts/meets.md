@@ -57,7 +57,7 @@ A member closes the meet with `close_meet` and the outcome: what was settled and
 
 A meet idle for an hour closes; its record is kept seven days after it closes.
 
-**Reading a meet.** `read_meet` answers a meet the seat called or was called to, from any later run of it: what it was for, who was in it, every message in order with its writer, and the outcome with who confirmed or objected. An agent that missed a meet reads it here. No transcript is stored beside the sessions and the event rows: the read is the meet's event rows, their words redacted as every audit row's are. A node without `data` keeps no event history and reads no meet: it says instead that what the meet said to the seat is in the session of the seat's run that was in it, and what it settled is posted where the work lives.
+**Reading a meet.** `read_meet` answers a meet the seat called or was called to, from any later run of it: what it was for, who was in it, every message in order with its writer, and the outcome with who confirmed or objected. An agent that missed a meet reads it here. No transcript is stored beside the sessions and the event rows: the read is the meet's event rows, their words redacted as every audit row's are. Every node reads it, `data` or not, from the data nodes' event logs ([Event System](event-system.md#reading-the-fleets-history)). Where one of them does not answer, the read says some of the meet may be missing, and a meet it finds nothing of is never called unknown: the read fails, to be tried again.
 
 ---
 
@@ -73,7 +73,7 @@ Offered on an executor's run's own surface, beside `ask_and_wait`, on every laun
 | `leave_meet` | `meet_id`, `why` (one line, optional) | that the seat left |
 | `close_meet` | `meet_id`, `meet_outcome` (at most 1,000), `wait` | the answers so far, each objection's reason, and who has not answered |
 | `answer_meet_outcome` | `meet_id`, `verdict` (`confirm` or `object`), `reason` (needed with `object`) | that the answer is recorded |
-| `read_meet` | `meet_id`, `after` (a message number) | the meet as its rows hold it, each member by its key, a run's `how` being `run` |
+| `read_meet` | `meet_id`, `after` (a message number) | the meet as its rows hold it, each member by its key, a run's `how` being `run`, and why some of it may be missing |
 
 `read_meet` and `wait_in_meet` are reads; every other meet tool says it acts (`open_world`), so a turn that spoke in a meet [has acted](tool-capabilities.md) and is reviewed rather than ended as skipped. None delivers.
 

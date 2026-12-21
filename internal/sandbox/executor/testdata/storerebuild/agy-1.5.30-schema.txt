@@ -1,0 +1,25 @@
+PRAGMA page_size = 32768
+PRAGMA auto_vacuum = 2
+PRAGMA journal_mode = wal
+PRAGMA encoding = UTF-8
+PRAGMA user_version = 1
+PRAGMA application_id = 0
+PRAGMA freelist_count = 0
+table trajectory_meta ON trajectory_meta: CREATE TABLE `trajectory_meta` (`trajectory_id` text,`cascade_id` text,`trajectory_type` integer,`source` integer,PRIMARY KEY (`trajectory_id`))
+index sqlite_autoindex_trajectory_meta_1 ON trajectory_meta: None
+table steps ON steps: CREATE TABLE `steps` (`idx` integer,`step_type` integer NOT NULL DEFAULT 0,`status` integer NOT NULL DEFAULT 0,`has_subtrajectory` numeric NOT NULL DEFAULT false,`metadata` blob,`error_details` blob,`permissions` blob,`task_details` blob,`render_info` blob,`step_payload` blob,`step_format` integer NOT NULL DEFAULT 0,PRIMARY KEY (`idx`))
+index idx_steps_status ON steps: CREATE INDEX `idx_steps_status` ON `steps`(`status`)
+index idx_steps_step_type ON steps: CREATE INDEX `idx_steps_step_type` ON `steps`(`step_type`)
+table gen_metadata ON gen_metadata: CREATE TABLE `gen_metadata` (`idx` integer,`data` blob,`size` integer NOT NULL DEFAULT 0,PRIMARY KEY (`idx`))
+table executor_metadata ON executor_metadata: CREATE TABLE `executor_metadata` (`idx` integer,`data` blob,PRIMARY KEY (`idx`))
+table parent_references ON parent_references: CREATE TABLE `parent_references` (`idx` integer,`data` blob,PRIMARY KEY (`idx`))
+table trajectory_metadata_blob ON trajectory_metadata_blob: CREATE TABLE `trajectory_metadata_blob` (`id` text DEFAULT "main",`data` blob,PRIMARY KEY (`id`))
+index sqlite_autoindex_trajectory_metadata_blob_1 ON trajectory_metadata_blob: None
+table battle_mode_infos ON battle_mode_infos: CREATE TABLE `battle_mode_infos` (`idx` integer,`data` blob,PRIMARY KEY (`idx`))
+rows trajectory_meta 1
+rows steps 2
+rows gen_metadata 1
+rows executor_metadata 1
+rows parent_references 0
+rows trajectory_metadata_blob 1
+rows battle_mode_infos 0

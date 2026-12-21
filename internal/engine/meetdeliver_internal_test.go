@@ -88,9 +88,8 @@ func TestACallsJoinedRunsNameTheMeetOnTheirRows(t *testing.T) {
 			t.Errorf("%s's row is in %v, want the meet", turn, got)
 		}
 	}
-	first := uuid.NewSHA1(meetWakeNamespace, []byte(m.ID.String()+"/1/swe")).String()
 	eventually(t, "the first message to reach swe-work", func() bool {
-		return slices.Contains(r.wakesOn(t, "swe-work"), first)
+		return slices.Contains(r.wakesOn(t, "swe-work"), meetWakeID(m, 1, "swe"))
 	})
 }
 
@@ -130,6 +129,12 @@ func TestAClosingWordTakesTheMeetOffTheRun(t *testing.T) {
 	t.Parallel()
 	r := newMeetRig(t)
 	m := r.meetWithSwe(t)
+	// The closing word is the meet's last: the call's first message is filed
+	// before it, as the meet sends them. Handed after it on a record this case
+	// leaves open, it would join swe-work again by the meet's work.
+	eventually(t, "the call's first message to reach swe-work", func() bool {
+		return slices.Contains(r.wakesOn(t, "swe-work"), meetWakeID(m, 1, "swe"))
+	})
 	ev := events.New(meetFor("swe", m.Message(2, "", "", nil, "The meet closed.", false, true)),
 		tracing.TraceOf(t.Context()))
 	if _, decided := r.dispatch(t, ev, r.e.conditionsFor(nil)("swe")); !decided {
@@ -301,5 +306,39 @@ func TestATurnAMeetMessageStartsIsTheSeatsInTheMeet(t *testing.T) {
 	r.e.joinMeetTurn(t.Context(), "swe", "swe-later", []*events.Event{ev})
 	if p := r.participant(t, m.ID, "swe"); p.State != meet.StateLeft {
 		t.Errorf("a seat that left is %+v after a turn of it, want still left", p)
+	}
+}
+
+// A RELAUNCH NEVER HOLDS A MEET'S NOTE PAST ONE READ: a note decided for the
+// run's old job, refused there, is filed into the job the same run now runs,
+// at once, so neither the run nor the seat's queue behind it waits on a read
+// again.
+//
+// Mutation: leave a note refused for a moved job undecided, and this goes
+// red.
+func TestARelaunchedRunTakesAMeetsNoteInItsNewJob(t *testing.T) {
+	t.Parallel()
+	r := newMeetRig(t)
+	m := r.meetWithSwe(t)
+	first := uuid.NewSHA1(meetWakeNamespace, []byte(m.ID.String()+"/1/swe")).String()
+	eventually(t, "the first message to reach swe-work", func() bool {
+		return slices.Contains(r.wakesOn(t, "swe-work"), first)
+	})
+	stale := r.row(t, "swe-work")
+	r.launchSwe(t, "swe-work", "chatlet:c1")
+	if r.row(t, "swe-work").LaunchID == stale.LaunchID {
+		t.Fatal("the relaunch kept swe-work's job")
+	}
+	cur, err := r.e.meets.Get(t.Context(), m.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg := cur.Message(cur.Seq+1, "lead", "lead-turn", []string{"swe"}, "is the canary green?", false, false)
+	ev := events.New(msg, events.TraceContext{})
+	got := r.e.noteMeet(t.Context(), meetSeat{handle: "swe", key: "swe"}, ev, &msg, cur,
+		meetVerdict{act: meetNote, run: stale})
+	if filed := slices.Contains(r.wakesOn(t, "swe-work"), ev.ID.String()); got != meetNote || !filed {
+		t.Errorf("a note decided for swe-work's old job came to %v, filed: %v; want it in the new job", got,
+			filed)
 	}
 }

@@ -32,7 +32,7 @@ func TestAPanicWhileAJSONFileIsReadLeavesNothingOfTheScrubRunning(t *testing.T) 
 	// well past its header.
 	first := &panicAfter{r: bytes.NewReader(archive), left: len(archive) / 2, value: planted}
 	err := scrubContained(t.Context(), func() error {
-		return scrubArchive(archiveTar, first, reopenOf(archive), io.Discard, newScrubber(nil), testBounds)
+		return scrubArchive(t.Context(), archiveTar, first, reopenOf(archive), io.Discard, newScrubber(nil), testBounds)
 	})
 	if err == nil || !strings.Contains(err.Error(), planted) {
 		t.Fatalf("the take answered %v; want the panic, said", err)

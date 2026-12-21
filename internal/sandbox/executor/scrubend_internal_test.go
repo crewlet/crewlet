@@ -256,7 +256,7 @@ type heldSpool struct {
 
 // of is the room, spooling in dir.
 func (h *heldSpool) of(dir string) sandbox.SessionSpool {
-	return sandbox.SessionSpool{Dir: dir,
+	return sandbox.SessionSpool{Dir: dir, Rebuild: rebuildAnywhere,
 		Take: func(n int64) error {
 			h.mu.Lock()
 			defer h.mu.Unlock()

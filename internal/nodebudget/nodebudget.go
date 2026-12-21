@@ -128,6 +128,21 @@
 // [Node.RestoresAtMost], and the node restores no more at once than its lines
 // count (internal/sandbox's CoordinatorOptions.Restores).
 //
+// # A session store's rebuild
+//
+// A node hosting boxes rebuilds the SQLite stores their kept sessions hold
+// (internal/sandbox/executor's storerebuild.go), each in a process of its own
+// beside the engine, outside the runtime, held to data (private writable
+// memory, RLIMIT_DATA) by its store's size
+// (executorkeep.StoreRebuildDataBytes), and its main thread's stack, which the
+// kernel counts apart, to 8 MiB (executorkeep.StoreRebuildStackBytes). Its
+// rebuilds share one room of the two, a store at the bound's
+// (executorkeep.StoreRoomMemoryBytes), so their line is that room: ONE rebuild
+// at the bound, however many smaller ones run side by side within it.
+// The child goes before the engine when memory runs out (internal/sandbox's
+// RaiseOOMScoreAsBox), but a cgroup that ends every process at once ends the
+// engine with it, so the line keeps it from being needed.
+//
 // # The answers in flight
 //
 // Every payload answer the node builds for a peer, and every collection of a
@@ -141,6 +156,7 @@ package nodebudget
 
 import (
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/gitlet/cache"
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -177,6 +193,13 @@ type Lines struct {
 	// other lines and Gitlet's own shape, never below [Node.BoxFloor]; zero on
 	// a node hosting none of its company's boxes on its own host.
 	Boxes int64
+	// Rebuild is its session stores' rebuilds, processes of their own outside
+	// the runtime: the memory they share (executorkeep.StoreRoomMemoryBytes),
+	// each child's data and main thread's stack, HARD bounds the kernel holds
+	// it to (RLIMIT_DATA, RLIMIT_STACK), within which all its resident
+	// anonymous memory lies; its file pages are the engine's own binary's page
+	// cache. Zero on a node hosting no boxes.
+	Rebuild int64
 	// ReadingBudget is the most bytes the readings of its runs hold at once,
 	// inside Runtime: the readings' floor and a typical reading for each of
 	// Readings past its one, of what is past the floors ([Node.WithSets]);
@@ -533,6 +556,13 @@ func (n Node) at(memory int64, readSlots, advances, restores int) Lines {
 	if floor, _ := n.BoxFloor(); floor > 0 && readSlots == 0 {
 		l.Serving = cache.ServingMemoryPerCore
 	}
+	// Every box node keeps the line, whatever its company runs now: a revision
+	// can hand any box node a store-holding seat without a restart, and a line
+	// keyed to the boot-time company would refuse that seat's stores until one,
+	// limiting a harness feature. crewlet/crewlet#2888 sizes lines per revision.
+	if n.Work.Boxes {
+		l.Rebuild = executorkeep.StoreRoomMemoryBytes
+	}
 	l.Boxes = n.boxes(memory, l.Kept(), readSlots)
 	return l
 }
@@ -543,13 +573,13 @@ const AnswersLine = queue.AnswerBudgetBytes * 10 / 9
 // Kept is what the node keeps beside Gitlet before sizing its lanes and its
 // background budget: every line.
 func (l Lines) Kept() int64 {
-	return l.Runtime + l.Answers + l.PageCache + l.ReadLane + l.Serving + l.Boxes
+	return l.Runtime + l.Answers + l.PageCache + l.ReadLane + l.Serving + l.Rebuild + l.Boxes
 }
 
 // Outside is what of the lines the node holds outside the Go runtime: the
-// page cache, the read lane and the boxes' harness runs, which the limit takes
-// out beside git's transfers and background budget.
-func (l Lines) Outside() int64 { return l.PageCache + l.ReadLane + l.Boxes }
+// page cache, the read lane, the stores' rebuilds and the boxes' harness runs,
+// which the limit takes out beside git's transfers and background budget.
+func (l Lines) Outside() int64 { return l.PageCache + l.ReadLane + l.Rebuild + l.Boxes }
 
 // Limit is the Go runtime's memory limit on a node of memory bytes of which
 // outside is held outside the runtime: nine tenths of what that leaves, or

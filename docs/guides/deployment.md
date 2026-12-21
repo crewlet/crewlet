@@ -1153,13 +1153,14 @@ boxes are files beside them (`<box root>/kept/`), so the next engine on that
 volume keeps them, on a node without `data` too. It also decides what becomes
 of a working tree mid-run ([below](#a-restart-and-the-executors-on-its-host)).
 
-**Give each engine process 481.17 MiB free in its temporary directory.** A
+**Give each engine process 1281.17 MiB free in its temporary directory.** A
 node that runs seats spools each executor session it keeps or saves, sealed,
-beside its scrub's spool, until its upload ends, in a directory of each engine
-process's own under the process's temporary directory (`$TMPDIR`, else
-`/tmp`). Every spool of one process shares one fixed room of 481.17 MiB, so
-two engines on one host need it twice, beside what their runs and tool servers
-write there. Nothing checks the room at boot: a take whose spool finds the disk
+beside its scrub's spool, until its upload ends, and rebuilds each session
+store it keeps, in a directory of each engine process's own under the
+process's temporary directory (`$TMPDIR`, else `/tmp`). Every spool of one
+process shares one fixed room of 481.17 MiB and every rebuild another of
+800 MiB, so two engines on one host need it twice, beside what their runs and
+tool servers write there. Nothing checks the room at boot: a take whose spool finds the disk
 full keeps nothing, and the turn's next launch continues the newest kept
 session ([A session's spools on its
 node](../concepts/code-sandbox.md#a-sessions-spools-on-its-node)).
@@ -1234,18 +1235,42 @@ Docker and Podman set neither, so the engine there loses only the process the ke
 and the engine compete on size alone: macOS gives an unprivileged
 process no such priority to set.
 
+The rebuild of a kept session's SQLite store runs as a process of its own
+beside the engine too
+([its account](../concepts/code-sandbox.md#each-launchs-session-kept)), at a
+box's priority, so the kernel takes it before the engine. Under either default
+above, its kill would still take the engine, so a node hosting boxes keeps a
+line of its memory for its rebuilds: the memory they share, 3 048 MiB, one
+store at the bound (256 MiB: 160 MiB its process may hold before its limit,
+64 MiB and eleven times its store, and 8 MiB for its main thread's stack),
+however many smaller ones rebuild side by side within it. Each rebuild is held
+by `RLIMIT_DATA` to its own store's share of data, and one that reaches it ends
+and its store is refused. Data is the private writable memory the kernel counts
+(`VmData`), so a rebuild's resident anonymous memory is always within it and
+its main thread's stack, which the kernel counts apart and holds to the 8 MiB
+`RLIMIT_STACK` the rebuild is started under: bounds the kernel enforces, both
+in the line. Its file pages (the engine's own binary and the driver's
+library, at most 147 MiB resident) are page cache the kernel can reclaim, and
+it maps nothing shared. The limit needs Linux 4.7 or later with the kernel's
+`ignore_rlimit_data` unset: a rebuild that finds it unenforced refuses its
+store. macOS holds a process to no such limit, so on a macOS engine a rebuild
+runs with no bound on its memory, whatever cell its boxes run in (`direct`, or
+a container runtime such as Docker Desktop): it runs on the engine's host, held
+to its CPU time, file size and life alone.
+
 ### The engine's memory limit
 
 The engine sets the Go runtime's memory limit (`GOMEMLIMIT`) as its runtime
 starts, to nine tenths of what its process may hold: the node's memory (the
-least of the machine's and every cgroup limit) less what the node holds
-outside the runtime. That is the store's [page cache](#the-page-cache), its
-[boxes' line](#the-boxes-line) and, on a node serving Gitlet, 224 MiB for each
-admitted git transfer, the background budget its maintenance may hold and its
-read lane's git processes. Near the
-limit the collector works harder rather than let the heap grow, so the
-executor's pools are kept at half again their live size, not twice it, and a
-Gitlet node keeps the same lines from its background work
+least of the machine's and every cgroup limit) less what the node holds outside
+the runtime. That is the store's [page cache](#the-page-cache), its
+[boxes' line](#the-boxes-line), on a node hosting boxes its session stores'
+rebuilds ([above](#when-the-host-runs-out-of-memory)) and, on a node serving
+Gitlet, 224 MiB for each admitted git transfer, the background budget its
+maintenance may hold and its read lane's git processes. Near the limit the
+collector works harder rather than let the heap grow, so the executor's pools
+are kept at half again their live size, not twice it, and a Gitlet node keeps
+the same lines from its background work
 ([Memory](../concepts/gitlet.md#the-cache-on-a-gitlet-node)). The tenth it
 leaves is for what no line counts: native fragmentation. `engine_memory_limit`
 logs the limit, the memory and where it was read, what git holds, everything
@@ -1358,9 +1383,9 @@ further run it holds at once, of what is past its floors: with
 holds at the lightest one-turn peak among its harnesses; with no such line
 (`container` boxes with a memory of their own), a reading for each turn it runs
 at once (`node.max_concurrent`), at most 458 MiB at the defaults, 764 MiB of
-the runtime's line, which such a node reaches from about 8 GiB (341 MiB at
-4 GiB). A node of two cores with a line of Claude Code's `direct` runs keeps
-94 MiB at 4 GiB, 282 MiB at 8 GiB and 646 MiB at 16 GiB. After
+the runtime's line, which such a node reaches from about 8 GiB (247 MiB at
+7 GiB). A node of two cores with a line of Claude Code's `direct` runs keeps
+141 MiB at 8 GiB, 505 MiB at 16 GiB and 1 293 MiB at 32 GiB. After
 each charge the readings least recently advanced are let go until the rest fit,
 and one that alone holds past the budget is let go itself, so the readings
 never hold more; each is counted on `crewlet.executor.readings.dropped` and
@@ -1391,11 +1416,11 @@ A node whose memory cannot hold the engine's lines, the readings' floor and
 the first set among them, and one run (or the set line) does not start; nor
 does one hosting boxes with no line of its own (`container` boxes with a
 memory of their own) whose memory cannot hold the engine's lines. On eight
-cores or fewer such a node needs 2 710 MiB with `data`, `ingress` and `seats`
-at the default `node.max_concurrent`, and 2 412 MiB running only seats at
+cores or fewer such a node needs 5 961 MiB with `data`, `ingress` and `seats`
+at the default `node.max_concurrent`, and 5 598 MiB running only seats at
 `node.max_concurrent` 8; where its objects are in a bucket
 (`store.objects.backend: s3`), so it seals and restores its kept boxes, these
-are 2 969 MiB and 2 671 MiB. Its error names its memory and what bound it (the
+are 6 220 MiB and 5 840 MiB. Its error names its memory and what bound it (the
 container's or EngineClass's limit, `memory.max`, where that is the least,
 else the machine's own memory, MemTotal), what the engine keeps and
 the readings' floor among it, the runs and the harness, the shortfall, and
@@ -2237,7 +2262,7 @@ running seats also holds its harness calls and boxes
 alone take it past its memory, leaving nothing for its background work's
 floor ([Memory](../concepts/gitlet.md#the-cache-on-a-gitlet-node)).
 It is refused at boot: at the default `node.max_concurrent` give a node running
-seats beside Gitlet 4 GiB of memory or more in all, or run Gitlet on a node of
+seats beside Gitlet 8 GiB of memory or more in all, or run Gitlet on a node of
 its own.
 
 The node that publishes also holds:
@@ -2938,7 +2963,7 @@ behind a gate that reads the room left *before* it starts:
   collected, and they reach the seat's counter and the company's in the windows
   of collection. A launch that takes a counter past its cap is logged as
   `sandbox_spend_over_budget`. Its gate is
-  `turn_engine.executor_min_budget_tokens` (default 66 000), with the launch's
+  `turn_engine.executor_min_budget_tokens` (default 66 400), with the launch's
   brief counted beside it: every launch, a turn's first and each relaunch, is
   refused while a capped window of the seat or company has less than that left,
   and the seat [parks](../concepts/agent-runtime.md#the-budget-park) until the

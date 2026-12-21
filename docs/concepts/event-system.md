@@ -1411,12 +1411,13 @@ sequenceDiagram
     A->>D: merged turns + coverage{nodes, complete: false}
 ```
 
-- **The question travels, not the data.** The asker reads its own store
+- **The question travels, not the data.** A data node asking reads its own store
   directly and scatters the same question over the broker's ephemeral
   request/reply: no stream, no consumer, no stored record, because a read of
   the event log must not grow it. The roster is the live data nodes, read off the presence
-  leases: a node without `data` keeps no event store and serves no API, so it
-  neither asks nor is asked; the asker is always a data node. The read
+  leases: a node without `data` keeps no event store, so it is never asked. It
+  still asks for the turns it runs (a seat's pauses, a meet's words), with no
+  part of its own, and is never named in `coverage`. The read
   ends once every data node on it has answered, by name, or at the budget,
   never at a count of replies: a draining node gives its lease back first
   and answers until it stops, and its answer is kept, but it never stands

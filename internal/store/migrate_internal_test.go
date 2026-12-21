@@ -187,11 +187,12 @@ func (g *beginGate) begin(ctx context.Context) error {
 
 // A MIGRATION THAT FAILS SAYS WHICH FILE, AFTER WHICH, AND HOW, in closed values
 // beside the driver's words: a report of it may name the failure and nothing of
-// the rows that caused it. The driver's mark decides the class, and a busy file
-// is the host's.
+// the rows that caused it. The driver's mark decides the class: a busy file is
+// the host's, and the page-limit mark ([ErrFull]), which no full disk carries,
+// is not.
 //
-// Mutation: read the class off the error's text, or count From from the files
-// this run applied alone, and a case goes red.
+// Mutation: read the class off the error's text, count From from the files
+// this run applied alone, or read ErrFull as the host's, and a case goes red.
 func TestAFailedMigrationSaysWhichAfterWhichAndHow(t *testing.T) {
 	t.Parallel()
 	files := SchemaVersions(EstateNode)
@@ -206,7 +207,7 @@ func TestAFailedMigrationSaysWhichAfterWhichAndHow(t *testing.T) {
 		"a statement":  {fmt.Errorf("%w: no such column: jane_doe", turso.ErrTursoGeneric), MigrationStatement},
 		"a misuse":     {turso.ErrTursoMisuse, MigrationMisuse},
 		"a busy file":  {turso.ErrTursoBusy, MigrationEnvironment},
-		"a full disk":  {fmt.Errorf("%w: no room", ErrFull), MigrationEnvironment},
+		"a page limit": {fmt.Errorf("%w: page limit", ErrFull), MigrationOther},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
