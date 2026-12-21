@@ -36,8 +36,8 @@ func homeRefused(t *testing.T, err error) *homeRefusal {
 // load, a checkout's, Crewlet's own server name and the name elsewhere pass.
 //
 // Mutations, each red: drop a spelling, the customization root or the
-// plugin-only directory; take a plugin-only directory's root files; hold the
-// home to Crewlet's own name; judge the checkouts first.
+// plugin-only directory; take a plugin-only or an agents-only directory's
+// root files; hold the home to Crewlet's own name; judge the checkouts first.
 func TestAHomeDeclaringTheRunsHookOrServerRefusesTheStart(t *testing.T) {
 	t.Parallel()
 	const both = `{"crewlet_cd34":{"enabled":false},"mcpServers":{"crewlet_ab12":{}}}`
@@ -50,6 +50,8 @@ func TestAHomeDeclaringTheRunsHookOrServerRefusesTheStart(t *testing.T) {
 		"cli home root":       {".gemini/antigravity-cli/hooks.json", both, ""},
 		"cli home servers":    {".gemini/antigravity-cli/mcp_config.json", both, ""},
 		"builtin root":        {".gemini/antigravity-cli/builtin/mcp_config.json", both, ""},
+		"gemini root":         {".gemini/mcp_config.json", both, ""},
+		"gemini plugin":       {".gemini/plugins/p/mcp_config.json", both, ""},
 		"a checkout's":        {"repo/.agents/hooks.json", both, ""},
 		"a checkout's plugin": {"repo/.agent/plugins/p/hooks/hooks.json", both, ""},
 		"crewlet's own":       {".gemini/config/mcp_config.json", `{"mcpServers":{"crewlet":{}}}`, ""},
@@ -98,12 +100,13 @@ func TestAHomeDeclaringTheRunsHookOrServerRefusesTheStart(t *testing.T) {
 }
 
 // A HOME DEFINING THE RUN'S AGENT REFUSES THE START, naming the file: in the
-// customization root's agents directory or a root spelling's, by the file's
-// name or its frontmatter's `name:`, quoted or not. Another or a longer name,
-// a checkout's definition and the antigravity-cli home's agents pass.
+// agents directory of the customization root, a root spelling, ~/.gemini or
+// the antigravity-cli home, or of a plugin of any of them, by the file's name
+// or its frontmatter's `name:`, quoted or not. Another or a longer name, a
+// checkout's definition, one nested deeper and the builtin's pass.
 //
-// Mutations, each red: drop a spelling; match the file's name alone; take
-// agents from a plugin-only directory.
+// Mutations, each red: drop a spelling, the plugins' agents or the
+// agents-only directories; match the file's name alone.
 func TestAHomeDefiningTheRunsAgentRefusesTheStart(t *testing.T) {
 	t.Parallel()
 	named := func(name string) string { return "---\nname: " + name + "\ntools: []\n---\nbody\n" }
@@ -118,11 +121,19 @@ func TestAHomeDefiningTheRunsAgentRefusesTheStart(t *testing.T) {
 		"another name":    {".agents/agents/" + "crewlet-000000.md", named("crewlet-000000"), false},
 		"a longer name":   {".agents/agents/mine.md", named(runAgent + "0"), false},
 		"a checkout's":    {"repo/.agents/agents/" + runAgent + ".md", named(runAgent), false},
-		"cli home agents": {".gemini/antigravity-cli/agents/" + runAgent + ".md", named(runAgent), false},
+		"cli home agents": {".gemini/antigravity-cli/agents/" + runAgent + ".md", named(runAgent), true},
+		"gemini agents":   {".gemini/agents/mine.md", named(runAgent), true},
+		"nested":          {".gemini/config/agents/sub/" + runAgent + ".md", named(runAgent), false},
+		"builtin agents":  {".gemini/antigravity-cli/builtin/agents/" + runAgent + ".md", named(runAgent), false},
+		"another dir":     {".gemini/antigravity/agents/" + runAgent + ".md", named(runAgent), false},
+	}
+	for _, dir := range []string{".gemini/config", ".gemini/antigravity-cli", ".gemini"} {
+		cases[dir+" plugin"] = agentCase{dir + "/plugins/p/agents/mine.md", named(runAgent), true}
 	}
 	for _, dir := range repoconfig.Roots(repoconfig.AntigravityCLI) {
 		cases[dir+" by file"] = agentCase{dir + "/agents/" + runAgent + ".md", "no frontmatter\n", true}
 		cases[dir+" by name"] = agentCase{dir + "/agents/mine.md", named(runAgent), true}
+		cases[dir+" plugin"] = agentCase{dir + "/plugins/p/agents/" + runAgent + ".md", "x", true}
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

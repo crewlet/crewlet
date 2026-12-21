@@ -67,3 +67,22 @@
 # start writes into contrib/ only keep.txt and
 # skills/document_deliverables/SKILL.md, as builtin/.manifest lists: a skill,
 # which takes no name the launch holds.
+#
+# Where an agent <a>.md defines --agent <a> (M): "started" with its body in
+# the first request, "unknown" agy's `unknown agent "<a>"` before any.
+#   agents/ of ~/.gemini/config/, ~/.gemini/,
+#   ~/.gemini/antigravity-cli/                      started
+#   agents/ of a plugin with a plugin.json under
+#   ~/.gemini/config/plugins/, ~/.gemini/plugins/,
+#   ~/.gemini/antigravity-cli/plugins/, .agents/plugins/
+#                                                   started
+#   the same, no plugin.json (~/.gemini/config/plugins/,
+#   ~/.gemini/antigravity-cli/plugins/)             unknown
+#   agents/sub/ of ~/.gemini/config/, ~/.gemini/,
+#   ~/.gemini/antigravity-cli/, .agents/            unknown
+#   agents/ of ~/.gemini/antigravity/, ~/.gemini/<other>/,
+#   ~/.gemini/antigravity-cli/config/, ~/, ~/.config/antigravity-cli/
+#                                                   unknown
+#   agents/ of a plugin added under builtin/plugins/ unknown
+# Beside that agent, ~/.gemini/plugins/<p>/'s mcp_config.json and hooks.json
+# loaded nothing, nor did ~/.gemini/'s or ~/.gemini/antigravity-cli/'s own.

@@ -48,12 +48,14 @@ type launchRepoConfig struct {
 // launchHome is the box home whose config the harness loads at every start:
 // Dir, the home; Roots, the directories under it loaded as a config root (its
 // files, agents and plugins, [handedForm]); Plugins, those whose plugins
-// alone load; Servers, the run's own servers. Crewlet's own name is not among
+// alone load; Agents, those whose agents alone load, their own and their
+// plugins'; Servers, the run's own servers. Crewlet's own name is not among
 // them: the home is the seat's own, which a repository is not.
 type launchHome struct {
 	Dir     string   `json:"dir"`
 	Roots   []string `json:"roots"`
 	Plugins []string `json:"plugins,omitempty"`
+	Agents  []string `json:"agents,omitempty"`
 	Servers []string `json:"servers,omitempty"`
 }
 
@@ -84,14 +86,14 @@ const minRuleMax = 1 << 10
 // handedForm is how a harness takes what a launch hands a checkout it does
 // not add: front, the frontmatter its rule files load under; unnamed, a skill
 // copy keeping no frontmatter name; servers, the files under a config root
-// whose `mcpServers` keys name the MCP servers it starts; and hooks, those
-// whose top-level keys name its hooks. Antigravity CLI 1.5.30 loads a rule
-// only with `trigger: always_on` ([agyRule]), lists a skill by its
-// frontmatter's name over its directory's, keeping a ':' in the latter, so a
-// copy is named `<tag>:<skill>` by its directory alone, and loads a root's
-// and each plugin's servers and hooks from these files (measured), each file
-// as the JSON jsonAs gives of it by the pattern that found it; and agents,
-// the files whose name or frontmatter `name:` names an agent it may start as.
+// whose `mcpServers` keys name the MCP servers it starts; hooks, those whose
+// top-level keys name its hooks; and agents, those defining its agents.
+// Antigravity CLI 1.5.30 loads a rule only with `trigger: always_on`
+// ([agyRule]), lists a skill by its frontmatter's name over its directory's,
+// keeping a ':' in the latter, so a copy is named `<tag>:<skill>` by its
+// directory alone, and loads a root's and each plugin's servers, hooks and
+// agents from these files (measured), each JSON one as jsonAs reads it by the
+// pattern that found it, each agent named by its file or its `name:`.
 type handedForm struct {
 	front   string
 	unnamed bool
@@ -106,7 +108,7 @@ var handedForms = map[repoconfig.Harness]handedForm{
 	repoconfig.AntigravityCLI: {front: "trigger: always_on", unnamed: true,
 		servers: []string{"mcp_config.json", "plugins/*/mcp_config.json"},
 		hooks:   []string{"hooks.json", "plugins/*/hooks.json", "plugins/*/hooks/hooks.json"},
-		agents:  []string{"agents/*"}, jsonAs: agyJSON},
+		agents:  []string{"agents/*", "plugins/*/agents/*"}, jsonAs: agyJSON},
 }
 
 // check refuses a repoConfig the launch cannot follow.
@@ -130,7 +132,7 @@ func (rc *launchRepoConfig) check() error {
 		return errors.New("the launch config's repoConfig names no home, as an absolute dir with its config " +
 			"roots, whose config the harness loads beside the checkouts'")
 	}
-	for _, dir := range slices.Concat(rc.Home.Roots, rc.Home.Plugins) {
+	for _, dir := range slices.Concat(rc.Home.Roots, rc.Home.Plugins, rc.Home.Agents) {
 		if dir == "." || !fs.ValidPath(dir) {
 			return fmt.Errorf("the launch config's repoConfig home names %q, no directory under the home", dir)
 		}
@@ -155,7 +157,7 @@ func (r *homeRefusal) Error() string {
 // process in a reused box swapped in.
 func (rc *launchRepoConfig) checkHome() error {
 	h := rc.Home
-	file, what := rc.ownNamesIn(checkoutFiles(h.Dir), h.Roots, h.Plugins, h.Servers)
+	file, what := rc.ownNamesIn(checkoutFiles(h.Dir), h.Roots, h.Plugins, h.Agents, h.Servers)
 	if file == "" {
 		return nil
 	}
@@ -298,13 +300,14 @@ func (rc *launchRepoConfig) loads(name, root, gitlet string, stderr io.Writer) (
 // for none. Only those keys count, never the name written anywhere else, as
 // in a command or an environment.
 func (rc *launchRepoConfig) ownNames(root string) (file, what string) {
-	return rc.ownNamesIn(checkoutFiles(root), repoconfig.Roots(rc.Harness), nil, rc.Servers)
+	return rc.ownNamesIn(checkoutFiles(root), repoconfig.Roots(rc.Harness), nil, nil, rc.Servers)
 }
 
 // ownNamesIn is [launchRepoConfig.ownNames] of the config fsys holds under
-// roots, each a config root, and plugins, each a directory whose plugins alone
-// load, servers the server names none may declare.
-func (rc *launchRepoConfig) ownNamesIn(fsys fs.FS, roots, plugins, servers []string) (file, what string) {
+// roots, each a config root, plugins, each a directory whose plugins alone
+// load, and agents, each one whose agents alone load, servers the server names
+// none may declare.
+func (rc *launchRepoConfig) ownNamesIn(fsys fs.FS, roots, plugins, agents, servers []string) (file, what string) {
 	form := handedForms[rc.Harness]
 	for _, c := range readPaths(fsys, roots, plugins, form.servers) {
 		if what = declares(fsys, c, "an MCP server", "MCP servers", servers, form.jsonAs, serverKeys); what != "" {
@@ -316,7 +319,7 @@ func (rc *launchRepoConfig) ownNamesIn(fsys fs.FS, roots, plugins, servers []str
 			return c.path, what
 		}
 	}
-	for _, c := range readPaths(fsys, roots, plugins, form.agents) {
+	for _, c := range readPaths(fsys, slices.Concat(roots, agents), plugins, form.agents) {
 		if what = rc.definesAgent(fsys, c); what != "" {
 			return c.path, what
 		}

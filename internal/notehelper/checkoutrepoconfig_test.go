@@ -42,7 +42,8 @@ func gated(trusted ...launchTrust) *launchRepoConfig {
 // (internal/sandbox/executor's agyHome), its own server crewlet_ab12.
 func agyHome(dir string) *launchHome {
 	return &launchHome{Dir: dir, Roots: append([]string{".gemini/config"}, repoconfig.Roots(repoconfig.AntigravityCLI)...),
-		Plugins: []string{".gemini/antigravity-cli", ".gemini/antigravity-cli/builtin"}, Servers: []string{"crewlet_ab12"}}
+		Plugins: []string{".gemini/antigravity-cli", ".gemini/antigravity-cli/builtin"},
+		Agents:  []string{".gemini", ".gemini/antigravity-cli"}, Servers: []string{"crewlet_ab12"}}
 }
 
 // launchGated runs checkout-launch in r's working directory under the agy
@@ -597,13 +598,14 @@ func TestATrustedCheckoutWhoseAgentsFileCannotBeReadIsNotAdded(t *testing.T) {
 
 // A TRUSTED CHECKOUT DEFINING THE RUN'S AGENT IS ADDED AS NO ROOT, listed with
 // the file and why and named on stderr: a regular file of any spelling's
-// agents directory named for the agent, or whose line `name:` names it,
-// quoted or not. Another or a longer name, the name past `name:`'s line, a
-// directory under the agent's name, and an untrusted checkout's file pass.
+// agents directory, or of a plugin's there, named for the agent, or whose
+// line `name:` names it, quoted or not. Another or a longer name, the name
+// past `name:`'s line, a directory under the agent's name, one nested deeper
+// and an untrusted checkout's file pass.
 //
-// Mutations, each red: drop a spelling; match the file's name alone; match
-// the name anywhere in a line; take a longer name; judge an untrusted
-// checkout too.
+// Mutations, each red: drop a spelling or the plugins' agents; match the
+// file's name alone; match the name anywhere in a line; take a longer name;
+// judge an untrusted checkout too.
 func TestATrustedCheckoutDefiningTheRunsAgentIsNotAdded(t *testing.T) {
 	t.Parallel()
 	named := func(name string) string { return "---\nname: " + name + "\ntools: []\n---\nbody\n" }
@@ -622,6 +624,8 @@ func TestATrustedCheckoutDefiningTheRunsAgentIsNotAdded(t *testing.T) {
 		"untrusted":     {".agents/agents/" + runAgent + ".md", "x", false, true},
 		"elsewhere":     {".agents/rules/" + runAgent + ".md", named(runAgent), false, false},
 		"two quotes":    {".agents/agents/mine.md", named(`""` + runAgent), false, false},
+		"a plugin's":    {".agents/plugins/p/agents/mine.md", named(runAgent), true, false},
+		"nested":        {".agents/agents/sub/" + runAgent + ".md", "x", false, false},
 	}
 	for _, dir := range repoconfig.Roots(repoconfig.AntigravityCLI) {
 		label := strings.NewReplacer(".", "dot ", "_", "underscore ").Replace(dir)
@@ -793,15 +797,15 @@ func TestALaunchRefusesARepoConfigItCannotFollow(t *testing.T) {
 		}
 	}
 	for _, dir := range []string{"", "/etc", ".", "..", "../x", ".agents/../..", ".agents/"} {
-		for _, plugins := range []bool{false, true} {
+		for list, dirs := range map[string]func(*launchHome) *[]string{
+			"roots":   func(h *launchHome) *[]string { return &h.Roots },
+			"plugins": func(h *launchHome) *[]string { return &h.Plugins },
+			"agents":  func(h *launchHome) *[]string { return &h.Agents },
+		} {
 			rc, bad := gated(), *home
-			if plugins {
-				bad.Plugins = append(slices.Clone(bad.Plugins), dir)
-			} else {
-				bad.Roots = append(slices.Clone(bad.Roots), dir)
-			}
+			*dirs(&bad) = append(slices.Clone(*dirs(&bad)), dir)
 			if rc.Home = &bad; rc.check() == nil {
-				t.Errorf("the launch takes a home naming %q among its roots or plugins (%v)", dir, plugins)
+				t.Errorf("the launch takes a home naming %q among its %s", dir, list)
 			}
 		}
 	}
