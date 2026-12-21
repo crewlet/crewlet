@@ -473,7 +473,7 @@ func (b *directBox) homeRel(path string) (string, error) {
 // explain is a failed access to path (rel in the box's home) as this box
 // reports it. The root decided the refusal ([boxLayout.openHome]); this only
 // says why: where rel leads as the host's links stand now ([hostbox.SafeJoin])
-// tells an escape ([directBox.escapeError]) from a path that cannot be
+// tells a way out of the home ([wayOutWords]) from a path that cannot be
 // resolved at all (one under a file, say, which reported as an escape sends
 // its reader hunting a symlink). Absence, not a regular file and past its cap
 // are the access's own and pass through. A refusal the path itself earned is a
@@ -484,7 +484,8 @@ func (b *directBox) explain(path, rel string, err error) error {
 	}
 	switch _, check := hostbox.SafeJoin(b.layout.home(), rel); {
 	case errors.Is(check, hostbox.ErrEscape), leftRoot(err):
-		return b.escapeError(path)
+		return &PathRefusedError{Path: path, Refusal: PathOutside, err: localErrorf("local sandbox %s: %s",
+			b.layout.id, wayOutWords(path, b.layout.home()))}
 	case check != nil:
 		return refusedPath(path, localErrorf("local sandbox %s could not resolve %q: %v",
 			b.layout.id, path, check), check, err)
@@ -708,8 +709,8 @@ func (b *containerBox) explain(path, rel string, err error) error {
 	}
 	switch _, check := hostbox.SafeJoin(b.layout.home(), rel); {
 	case errors.Is(check, hostbox.ErrEscape), leftRoot(err):
-		return &PathRefusedError{Path: path, Refusal: PathOutside, err: localErrorf("%q resolves outside the "+
-			"sandbox home mount at %s — it would be written to the engine host itself", path, b.layout.home())}
+		return &PathRefusedError{Path: path, Refusal: PathOutside, err: localErrorf("container sandbox %s: %s",
+			b.layout.id, wayOutWords(path, b.layout.home()))}
 	case check != nil:
 		// Not an escape — see [directBox.explain].
 		return refusedPath(path, localErrorf("%q could not be resolved under the sandbox home mount at %s: %v",

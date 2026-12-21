@@ -63,8 +63,10 @@ func testALinkOnAFilesWayIsFollowedAsARootFollowsIt(t *testing.T, box sandbox.Sa
 	for name, access := range accesses {
 		for _, refused := range []string{".b/f", ".c/f", ".d/f"} {
 			_, err := access(t.Context(), homePath(box, refused), []byte(name))
-			if !refusedFor(err, sandbox.PathOutside) {
-				t.Errorf("%s ~/%s = %v, want it refused as leading out of the home", name, refused, err)
+			words := []string{homePath(box, refused), "is absolute or leads out of the home"}
+			if !refusedFor(err, sandbox.PathOutside, words...) {
+				t.Errorf("%s ~/%s = %v, want it refused as leading out of the home, in the words every "+
+					"box says it in", name, refused, err)
 			}
 		}
 	}

@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"errors"
 	"fmt"
 	"path"
 	"slices"
@@ -73,7 +74,7 @@ func (s *FakeSandbox) linkLocked(at string) (string, string, bool) {
 func (s *FakeSandbox) landLocked(p string, write bool) (string, error) {
 	at := path.Clean(p)
 	outside := &PathRefusedError{Path: p, Refusal: PathOutside,
-		err: fmt.Errorf("sandbox: %s leads out of the box's home %s", p, s.home)}
+		err: errors.New("sandbox: " + wayOutWords(p, s.home))}
 	if rel, ok := strings.CutPrefix(at, s.home+"/"); ok {
 		w, rest, hops := s.home, strings.Split(rel, "/"), 0
 		for len(rest) > 1 {

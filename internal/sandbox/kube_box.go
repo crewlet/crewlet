@@ -259,10 +259,8 @@ func (b *kubeBox) wayRefused(p, word string) error {
 		return &PathRefusedError{Path: p, Refusal: PathLoops, err: fmt.Errorf("sandbox: kubernetes box %s: the "+
 			"way to %s goes through more than %d links, so it was not followed", b.id, p, boxLinkHops)}
 	}
-	return &PathRefusedError{Path: p, Refusal: PathOutside, err: fmt.Errorf("sandbox: kubernetes box %s: a link "+
-		"on the way to %s is absolute or leads out of the home %s, and a box's file is reached only through "+
-		"relative links that stay in its home: point the link at a directory under the home, relative to it",
-		b.id, p, DefaultHome)}
+	return &PathRefusedError{Path: p, Refusal: PathOutside, err: fmt.Errorf("sandbox: kubernetes box %s: %s",
+		b.id, wayOutWords(p, DefaultHome))}
 }
 
 // kubeWalked is the script lines that walk abs ([kubeWay]) and name the file

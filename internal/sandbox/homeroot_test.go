@@ -81,24 +81,18 @@ var links = map[string]func(t *testing.T, home, outside string) string{
 	},
 }
 
-// localBoxes are the two cells' boxes, each with the wording its escapes are
-// refused in.
-var localBoxes = map[string]struct {
-	fresh  func(t *testing.T) Sandbox
-	escape string
-}{
-	"direct": {
-		fresh:  func(t *testing.T) Sandbox { return mustCreate(t, newDirect(t), Spec{}) },
-		escape: "refuses to touch",
-	},
-	"container": {
-		fresh: func(t *testing.T) Sandbox {
-			box, _ := NewContainerBoxAt(t.TempDir())
-			return box
-		},
-		escape: "resolves outside the sandbox home mount",
+// localBoxes are the two cells' boxes.
+var localBoxes = map[string]func(t *testing.T) Sandbox{
+	"direct": func(t *testing.T) Sandbox { return mustCreate(t, newDirect(t), Spec{}) },
+	"container": func(t *testing.T) Sandbox {
+		box, _ := NewContainerBoxAt(t.TempDir())
+		return box
 	},
 }
+
+// wayOut is the words every box refuses a way out of its home in
+// ([wayOutWords]), whichever link on the way led out.
+const wayOut = "is absolute or leads out of the home"
 
 // A LOCAL BOX'S FILES ARE REACHED ONLY BENEATH ITS HOME: a link in place of
 // .crewlet/, absolute or climbing out, refuses every read, write and directory
@@ -110,12 +104,12 @@ var localBoxes = map[string]struct {
 // the box rather than being refused.
 func TestALocalBoxReachesItsFilesOnlyBeneathItsHome(t *testing.T) {
 	t.Parallel()
-	for cell, kind := range localBoxes {
+	for cell, fresh := range localBoxes {
 		for how, target := range links {
 			t.Run(cell+"/"+how, func(t *testing.T) {
 				t.Parallel()
 				ctx := t.Context()
-				box := kind.fresh(t)
+				box := fresh(t)
 				home := layoutOf(t, box).home()
 				outside := outsideTheBox(t)
 				if err := os.Symlink(target(t, home, outside), filepath.Join(home, ".crewlet")); err != nil {
@@ -130,8 +124,8 @@ func TestALocalBoxReachesItsFilesOnlyBeneathItsHome(t *testing.T) {
 						t.Errorf("%s through the link was not refused", op)
 						return
 					}
-					if !strings.Contains(err.Error(), kind.escape) {
-						t.Errorf("%s = %v; want it refused as the escape it is (%q)", op, err, kind.escape)
+					if !strings.Contains(err.Error(), wayOut) {
+						t.Errorf("%s = %v; want it refused as the escape it is (%q)", op, err, wayOut)
 					}
 				}
 				refused("WriteFile", box.WriteFile(ctx, in("brief.md"), []byte("the brief")))
@@ -259,11 +253,11 @@ func TestADirectBoxCommandEntersItsWorkingDirectoryFromItsHome(t *testing.T) {
 // link to a sibling directory lands there, and reads back.
 func TestALinkThatStaysInTheHomeIsFollowedWhereItLeads(t *testing.T) {
 	t.Parallel()
-	for cell, kind := range localBoxes {
+	for cell, fresh := range localBoxes {
 		t.Run(cell, func(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
-			box := kind.fresh(t)
+			box := fresh(t)
 			home := layoutOf(t, box).home()
 			if err := os.MkdirAll(filepath.Join(home, "meta"), 0o700); err != nil {
 				t.Fatal(err)
@@ -410,12 +404,12 @@ func TestALocalBoxRefusesWhatIsNotADirectoryOnTheWayAtOnce(t *testing.T) {
 			return nil
 		}
 	}
-	for cell, kind := range localBoxes {
+	for cell, fresh := range localBoxes {
 		for what, create := range kinds {
 			t.Run(cell+"/"+what, func(t *testing.T) {
 				t.Parallel()
 				ctx := t.Context()
-				box := kind.fresh(t)
+				box := fresh(t)
 				home := layoutOf(t, box).home()
 				if err := os.RemoveAll(filepath.Join(home, ".crewlet")); err != nil {
 					t.Fatal(err)
