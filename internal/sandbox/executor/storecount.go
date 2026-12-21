@@ -110,13 +110,13 @@ func (Hermes) storeRequests(ctx context.Context, box sandbox.Sandbox, paths Path
 			firstLine(string(raw), transcriptDetailLimit), errStoreAnswer)
 	}
 	q := shellword.Quote
-	res, err := box.Exec(ctx, storeCountBounded(hermesCarryRun(paths)+fmt.Sprintf("hcarry requests %s %s %d",
-		q(paths.HermesStateDB()), q(session), after), storeCountWait),
+	res, err := box.Exec(ctx, storeCountBounded(hermesCarryAsk(paths, fmt.Sprintf("requests %s %s %d",
+		q(paths.HermesStateDB()), q(session), after)), storeCountWait),
 		sandbox.ExecOptions{TimeoutSec: storeCountWait.Seconds()})
 	if err != nil {
 		return 0, false, fmt.Errorf("executor: counting the run's requests in its Hermes session: %w", err)
 	}
-	count, said := strings.CutPrefix(strings.TrimSpace(res.Stdout), "crewlet-carry ok ")
+	count, said := strings.CutPrefix(hermesCarryAnswer(res), "crewlet-carry ok ")
 	n, err := strconv.Atoi(count)
 	if !said || err != nil || n < 0 {
 		return 0, false, fmt.Errorf("executor: counting the run's requests in its Hermes session answered %q: %s: %w",
