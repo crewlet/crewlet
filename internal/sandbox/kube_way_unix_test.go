@@ -320,9 +320,11 @@ func TestAHomeFilesWriteJudgesItsTargetByModeInEveryShell(t *testing.T) {
 // RUNS, a write and a streamed write's landing alike: a crash between the two
 // would otherwise leave the name holding a file whose bytes never reached the
 // disk, where a local box's write ([hostbox.ReplaceFileStaged]) syncs first.
+// A sync of the stage that fails (an I/O error) fails the write, its stage
+// removed and the file untouched, though a sync of everything would pass.
 //
-// Mutation: drop the sync, or sync after the rename, and the stage is not
-// what was synced.
+// Mutation: drop the sync, sync after the rename, or fall back to a sync of
+// everything, and a row goes red.
 func TestABoxScriptsWriteSyncsItsStageBeforeItsRenameInEveryShell(t *testing.T) {
 	t.Parallel()
 	prereqtest.OnPath(t, "readlink", "a kubernetes box's walk of a file's way runs it", "install GNU coreutils")
@@ -355,6 +357,33 @@ func TestABoxScriptsWriteSyncsItsStageBeforeItsRenameInEveryShell(t *testing.T) 
 				if got, err := os.ReadFile(synced); err != nil || string(got) != "new" {
 					t.Errorf("the %s synced %q (%v), want its stage, holding the write, before the rename",
 						name, got, err)
+				}
+				// A sync of the file failing as a disk's I/O error does; one of
+				// everything, which no fsync's error reaches, passing.
+				failing := `sync() { [ $# -eq 0 ] || { echo "sync: $2: Input/output error" >&2; return 1; }; }` + "\n"
+				if err := os.WriteFile(filepath.Join(home, "f"), []byte("old"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if name == "landing" {
+					if err := os.WriteFile(filepath.Join(home, ".crewlet-write-0"), []byte("new"), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				cmd = exec.CommandContext(t.Context(), argv[0], append(argv[1:], "-c", kubeOnHost(failing+script, home))...) //nolint:gosec // the case's own script
+				cmd.Stdin = strings.NewReader("new")
+				var stderr strings.Builder
+				cmd.Stderr = &stderr
+				if out, err := cmd.Output(); err == nil || lastLine(string(out)) == kubeWritten {
+					t.Errorf("the %s whose sync failed said %q (%v), want it failed", name, out, err)
+				}
+				if !strings.Contains(stderr.String(), "Input/output error") {
+					t.Errorf("the %s whose sync failed said %q on stderr, want the sync's error", name, stderr.String())
+				}
+				if _, err := os.Lstat(filepath.Join(home, ".crewlet-write-0")); !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("the %s whose sync failed left its stage (%v), want it removed", name, err)
+				}
+				if got, err := os.ReadFile(filepath.Join(home, "f")); err != nil || string(got) != "old" {
+					t.Errorf("the %s whose sync failed left the file holding %q (%v), want it untouched", name, got, err)
 				}
 			})
 		}

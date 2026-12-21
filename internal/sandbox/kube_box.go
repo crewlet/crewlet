@@ -544,10 +544,12 @@ const homeKeepMode = `if [ -f "$p" ]; then m=$(stat -L -c %a "./$p") && chmod "$
 
 // kubeSynced is the script line that flushes the staged $t to its disk before
 // it is renamed into place, as a local box's write syncs its stage: a crash
-// between the two would otherwise leave the name holding an empty file. `sync
-// FILE` is GNU coreutils' (8.24 on) and BusyBox's; a sync that takes no file
-// flushes every filesystem, which holds the same.
-const kubeSynced = `sync -- "./$t" 2> /dev/null || sync || exit 1` + "\n"
+// between the two would otherwise leave the name holding an empty file. No
+// sync refuses the operand (measured: GNU coreutils 8.23 and BusyBox 1.21.1,
+// 1.26.2 and 1.35.0's musl build ignore it, flushing every filesystem; toybox
+// 0.7.3 to 0.8.11 silently; coreutils 9.7 and BusyBox 1.28.1 on fsync it), so
+// its failure is the file's, never retried as a sync that would hide its EIO.
+const kubeSynced = `sync -- "./$t" || exit 1` + "\n"
 
 // homeGuard is the lines a home file's write adds before it looks at $p, and
 // none for a box's own write.
