@@ -175,10 +175,13 @@ var kubeKinds = map[string]string{
 	"char": "a character device", "block": "a block device", "dangling": kindDangling,
 }
 
-// The words a write's script answers in.
+// The words a write's script answers in: kubeStaged is followed by the
+// staged size and the staged file's path, kubeMoved says the way to a staged
+// write's file no longer leads beside its staged file.
 const (
 	kubeWritten = "crewlet-written"
 	kubeStaged  = "crewlet-staged"
+	kubeMoved   = "crewlet-moved"
 )
 
 // The words a script says, first, of a path whose way it refused ([kubeWay]):
@@ -225,11 +228,11 @@ while :; do
 		if [ -L "$w/$c" ]; then
 			n=$n.
 			case $n in ` + boxLinkPast + `*) echo ` + kubeLoops + `; exit 0 ;; esac
-			t=$(readlink "$w/$c" && echo .) || exit 1
-			t=${t%??}
-			case $t in /*) echo ` + kubeOutside + `; exit 0 ;; esac
+			q=$(readlink "$w/$c" && echo .) || exit 1
+			q=${q%??}
+			case $q in /*) echo ` + kubeOutside + `; exit 0 ;; esac
 			if [ -n "$x" ] && [ -z "$l" ] && [ ! -e "$w/$c" ]; then l=$w/$c; fi
-			r=$t/$r
+			r=$q/$r
 		elif [ -e "$w/$c" ] && [ ! -d "$w/$c" ]; then
 			p=$w/$c
 			if [ -f "$p" ]; then k=file; else ` + kubeKind + `; fi
@@ -352,12 +355,26 @@ func kubeWriting(abs, stage string, n int64) string {
 		kubeRegular + `mv -f -- "$t" "$p" || exit 1` + "\necho " + kubeWritten + "\n"
 }
 
-// kubeLanding is WriteStream's second script: the staged file, n bytes as
-// the engine sent it, renamed over a regular file or nothing.
-func kubeLanding(abs, stage string, n int64) string {
-	return kubeWalked(abs, stage) + "trap 'rm -f -- \"$t\"' EXIT\n" + kubeStagedSize + "; if ! " +
-		kubeSizeIs(n) + `; then echo "short $s" >&2; exit 1; fi` + "\n" + kubeRegular +
+// kubeLanding is WriteStream's second script: the file staged at staged, as
+// the first named it, n bytes as the engine sent it, renamed over a regular
+// file or nothing beside it. It is removed on any other exit, a refused walk
+// included, since its path is held before the walk.
+func kubeLanding(abs, staged string, n int64) string {
+	return "t=" + shellword.Quote(staged) + "\ntrap 'rm -f -- \"$t\"' EXIT\n" + kubeWalk(abs, true) +
+		`[ "$t" = "$w/${t##*/}" ] || { echo ` + kubeMoved + `; exit 0; }` + "\nt=${t##*/}\n" + kubeStagedSize +
+		"; if ! " + kubeSizeIs(n) + `; then echo "short $s" >&2; exit 1; fi` + "\n" + kubeRegular +
 		`mv -f -- "$t" "$p" || exit 1` + "\necho " + kubeWritten + "\n"
+}
+
+// kubeStagedAt is the staged file a WriteStream's first script named on its
+// kubeStaged line, else stage, the path the engine asked it to stage at: one
+// that never answered names nothing better.
+func kubeStagedAt(said, stage string) string {
+	rest, ok := strings.CutPrefix(said, kubeStaged+" ")
+	if _, at, named := strings.Cut(rest, " "); ok && named && path.IsAbs(at) && path.Base(at) == path.Base(stage) {
+		return at
+	}
+	return stage
 }
 
 // kubeStage is a fresh name to stage a write of abs under, beside it.
@@ -380,29 +397,34 @@ func (b *kubeBox) WriteFile(ctx context.Context, p string, content []byte) error
 	if err != nil {
 		return err
 	}
-	return b.write(ctx, p, kubeWriting(abs, stage, int64(len(content))), bytes.NewReader(content))
+	_, err = b.write(ctx, p, kubeWriting(abs, stage, int64(len(content))), bytes.NewReader(content))
+	return err
 }
 
-// write runs a write's script with payload on stdin, answering its refusal
-// of a file that is not regular, or its failure.
-func (b *kubeBox) write(ctx context.Context, p, script string, payload io.Reader) error {
+// write runs a write's script with payload on stdin, answering the line it
+// said last, and its refusal of a file that is not regular, or its failure.
+func (b *kubeBox) write(ctx context.Context, p, script string, payload io.Reader) (string, error) {
 	var stdout, stderr capture
 	code, err := b.run(ctx, b.script(script, ExecOptions{Cwd: DefaultHome}), payload, &stdout, &stderr)
 	if err != nil {
-		return fmt.Errorf("sandbox: kubernetes box %s could not write %s: %w", b.id, p, err)
+		return "", fmt.Errorf("sandbox: kubernetes box %s could not write %s: %w", b.id, p, err)
 	}
 	said := lastLine(stdout.String())
 	if refused := b.waySaid(p, said, true); refused != nil {
-		return refused
+		return said, refused
 	}
-	if word, value, _ := strings.Cut(said, " "); word == kubeNotRegular {
-		return &NotRegularFileError{Path: p, Kind: kubeKindNamed(value), Write: true}
+	switch word, value, _ := strings.Cut(said, " "); word {
+	case kubeNotRegular:
+		return said, &NotRegularFileError{Path: p, Kind: kubeKindNamed(value), Write: true}
+	case kubeMoved:
+		return said, fmt.Errorf("sandbox: kubernetes box %s: the way to %s changed between staging its write "+
+			"and landing it, so the write was not landed", b.id, p)
 	}
 	if code != 0 || (said != kubeWritten && !strings.HasPrefix(said, kubeStaged+" ")) {
-		return fmt.Errorf("sandbox: kubernetes box %s could not write %s (exit %d): %s", b.id, p, code,
+		return said, fmt.Errorf("sandbox: kubernetes box %s could not write %s (exit %d): %s", b.id, p, code,
 			strings.TrimSpace(stderr.String()))
 	}
-	return nil
+	return said, nil
 }
 
 // WriteStream implements [Sandbox] in two execs: the first stages content
@@ -419,10 +441,11 @@ func (b *kubeBox) WriteStream(ctx context.Context, p string, content io.Reader) 
 		return err
 	}
 	source := &kubeCounted{held: &heldReader{r: readUnder(ctx, content)}}
-	staged := b.write(ctx, p, staging(abs, stage)+"trap - EXIT\necho \""+kubeStaged+" $s\"\n", source)
+	said, staged := b.write(ctx, p, staging(abs, stage)+"trap - EXIT\necho \""+kubeStaged+" $s $w/$t\"\n", source)
 	source.held.release()
+	at := kubeStagedAt(said, stage)
 	unstage := func() {
-		script := kubeWalked(abs, stage) + `rm -f -- "$t"`
+		script := "rm -f -- " + shellword.Quote(at)
 		if err := b.control(context.WithoutCancel(ctx), "remove a staged write", script); err != nil {
 			log.WarnContext(ctx, "kubernetes_box_stage_not_removed", "sandbox_id", b.id, "error", err.Error())
 		}
@@ -440,7 +463,8 @@ func (b *kubeBox) WriteStream(ctx context.Context, p string, content io.Reader) 
 		unstage()
 		return fmt.Errorf("sandbox: kubernetes box %s staged %s before its content ended", b.id, p)
 	}
-	return b.write(context.WithoutCancel(ctx), p, kubeLanding(abs, stage, n), nil)
+	_, err = b.write(context.WithoutCancel(ctx), p, kubeLanding(abs, at, n), nil)
+	return err
 }
 
 // kubeCounted counts what a write's content yields, and whether it ended.

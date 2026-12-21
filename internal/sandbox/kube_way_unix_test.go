@@ -4,6 +4,7 @@ package sandbox
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path"
@@ -168,6 +169,67 @@ func TestAKubernetesBoxEntersOnlyTheDirectoryItWalkedInEveryShell(t *testing.T) 
 				}
 				if got, want := strings.TrimSuffix(string(out), "\n"), c.want(home); got != want {
 					t.Errorf("the walk of ~/%s said %q, want %q", c.rel, got, want)
+				}
+			})
+		}
+	}
+}
+
+// A KUBERNETES STREAMED WRITE'S STAGED FILE IS REMOVED WHEREVER ITS LANDING
+// ENDS, a walk the landing refuses included, in every shell: the staging
+// names the file it staged by the directory its walk reached, and the landing
+// holds that path before it walks. Where the way still leads there, the file
+// lands and nothing staged is left.
+//
+// Mutation: find the staged file by the landing's own walk, and a refused
+// walk leaves it beside the file.
+func TestAKubernetesStagedWriteIsRemovedWhereItsLandingIsRefused(t *testing.T) {
+	t.Parallel()
+	prereqtest.OnPath(t, "readlink", "a kubernetes box's walk of a file's way runs it", "install GNU coreutils")
+	abs, stage := DefaultHome+"/.a/f", DefaultHome+"/.a/.crewlet-write-0"
+	for shell, argv := range sweepShells(t) {
+		for name, repoint := range map[string]bool{"landed": false, "refused": true} {
+			t.Run(shell+"/"+name, func(t *testing.T) {
+				t.Parallel()
+				home := filepath.Join(t.TempDir(), "home")
+				if err := os.MkdirAll(filepath.Join(home, "real"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink("real", filepath.Join(home, ".a")); err != nil {
+					t.Fatal(err)
+				}
+				run := func(script, stdin string) string {
+					cmd := exec.CommandContext(t.Context(), argv[0], append(argv[1:], "-c", kubeOnHost(script, home))...) //nolint:gosec // the case's own script
+					cmd.Stdin = strings.NewReader(stdin)
+					out, err := cmd.Output()
+					if err != nil {
+						t.Fatalf("the script failed: %v", err)
+					}
+					return strings.ReplaceAll(lastLine(string(out)), home, DefaultHome)
+				}
+				at := kubeStagedAt(run(staging(abs, stage)+"trap - EXIT\necho \""+kubeStaged+" $s $w/$t\"\n", "abc"), stage)
+				if at != DefaultHome+"/real/.crewlet-write-0" {
+					t.Fatalf("the staging named %q, want the staged file where its walk reached", at)
+				}
+				if repoint {
+					if err := os.Remove(filepath.Join(home, ".a")); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Symlink("/", filepath.Join(home, ".a")); err != nil {
+						t.Fatal(err)
+					}
+				}
+				said := run(kubeLanding(abs, at, 3), "")
+				got, err := os.ReadFile(filepath.Join(home, "real/f"))
+				switch {
+				case repoint && (said != kubeOutside || err == nil):
+					t.Errorf("the landing through a re-pointed way said %q and left f %q (%v), want it refused "+
+						"and nothing landed", said, got, err)
+				case !repoint && (said != kubeWritten || string(got) != "abc"):
+					t.Errorf("the landing said %q and left f %q (%v), want it written", said, got, err)
+				}
+				if _, err := os.Lstat(filepath.Join(home, "real/.crewlet-write-0")); !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("the staged file is still there (%v), want it removed however the landing ended", err)
 				}
 			})
 		}
