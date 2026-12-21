@@ -3819,8 +3819,11 @@ latter. The
 engine reads the build from the directory `CREWLET_NOTE_HELPER_DIR` names, and only there while it is set; else beside its own executable (a
 release archive, `make crewlet`), then under `/usr/local/share/crewlet` (the
 image). An engine that finds none refuses the run, naming where it looked, and
-so does one that finds a helper built from other source than its own (each
-carries a digest of the helper's source), naming both. The run's script starts it
+so does one that finds a helper built from other source than its own, naming
+both: the build stamps the engine and its helpers with a digest of the helper's
+source, and a release's helpers with its tag too, which is what an engine
+`go install` built at that tag requires. An engine with neither stamp (`go run`,
+a bare `go build`) refuses every run that needs the helper, naming `make crewlet`. The run's script starts it
 beside the app-server and stops it with `exec`; its errors go to the run's error
 stream. The same helper holds a run to its round cap and reports its skill loads
 ([Codex](#codex)). It polls the run's notes route **outbound**, as OpenCode's plugin does
