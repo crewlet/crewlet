@@ -92,9 +92,21 @@
 # What of that holds only under a condition (M): with the home no --add-dir
 # root (a checkout the only one), every ~/.gemini/ row above started as
 # before, but ~/.agents/agents/ gave "unknown": a root spelling's agents load
-# only from a root, and a run always adds the home first. A plugin's agents
-# need its plugin.json, as above. No environment variable adds a directory
-# (testdata/agy/1.5.30/trust/measured.txt in internal/sandbox/executor).
+# only from a root. A run passes the home as its first --add-dir, then each
+# checkout it adds (internal/sandbox/executor's agyRoots), so the home's
+# spellings always load. A plugin's agents need its plugin.json, as above.
+#
+# No directory loaded only under a setting (M). The first start writes
+# ~/.gemini/config/config.json as {"plugins":{"swarm":{"enabled":true}}};
+# a plugin absent from it loaded. "enabled": true for a plugin with no
+# plugin.json (under ~/.gemini/config/plugins/,
+# ~/.gemini/antigravity-cli/plugins/, ~/.gemini/plugins/ or a checkout's
+# .agents/plugins/) or for one added under builtin/plugins/ loaded none of
+# its servers, hooks or agent. "enabled": false switched a plugin off, at
+# ~/.gemini/config/plugins/ and a checkout's .agents/plugins/ alike, which
+# the helper does not read: reading more refuses more. No environment
+# variable adds a directory (testdata/agy/1.5.30/trust/measured.txt in
+# internal/sandbox/executor).
 #
 # A checkout added as an --add-dir root beside the home (M): its
 # .agents/agents/ and .agents/plugins/<p>/agents/ (with a plugin.json)
@@ -102,6 +114,10 @@
 # .gemini/antigravity-cli/ and its own top level, and of a plugin under
 # .gemini/plugins/, .gemini/config/plugins/ and
 # .gemini/antigravity-cli/plugins/, gave "unknown"; the mcp_config.json and
-# hooks.json of its .gemini/ and .gemini/config/, and its
-# .gemini/antigravity-cli/mcp_config.json, loaded nothing (its
-# .agents/mcp_config.json started).
+# hooks.json of its .gemini/ and .gemini/config/, its
+# .gemini/antigravity-cli/mcp_config.json and hooks.json, and the
+# mcp_config.json and hooks.json of a plugin (with a plugin.json) under its
+# .gemini/plugins/, .gemini/config/plugins/ and
+# .gemini/antigravity-cli/plugins/, loaded nothing (its
+# .agents/mcp_config.json, and its .agents/plugins/<p>/'s servers, hooks and
+# agent, started). So no directory under a checkout's .gemini/ loads.

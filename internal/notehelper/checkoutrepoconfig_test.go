@@ -178,16 +178,16 @@ func TestALaunchAddsOnlyTheCheckoutsItsSeatTrustsAtTheirDigest(t *testing.T) {
 
 // A TRUSTED CHECKOUT DECLARING THE RUN'S OWN HOOK OR SERVER IS ADDED AS NO
 // ROOT, listed with the file and why and named on stderr: a run's hook as a
-// top-level key of a root's or plugin's hooks.json (or hooks/hooks.json), a
-// run's server or Crewlet's own as a key of `mcpServers`, in any case, either
-// copy of a twice-given key, in a root's or plugin's mcp_config.json, found
-// by the path agy opens through a link, each file parsed as agy parses it; or
-// such a file unread, or unparsable and quoting such a name. The name
-// elsewhere passes; an untrusted checkout is judged alone.
+// top-level key of a root's or plugin's hooks.json, a run's server or
+// Crewlet's own as a key of `mcpServers`, in any case, either copy of a twice-
+// given key, in a root's or plugin's mcp_config.json, found through a link,
+// each file parsed as agy parses it; or such a file unread, or unparsable and
+// quoting such a name. The name elsewhere, .gemini/ too, passes; an untrusted
+// checkout is judged alone.
 //
-// Mutations, each red: match the name anywhere; skip the hook files or a
-// plugin's hooks/hooks.json; match `mcpServers` in its case alone; keep one
-// copy; read mcp_config.json as plain JSON; judge an untrusted checkout too.
+// Mutations, each red: match the name anywhere; skip hooks.json or a plugin's
+// hooks/hooks.json; match `mcpServers` in its case alone; keep one copy; read
+// mcp_config.json as plain JSON; judge an untrusted checkout; root .gemini/.
 func TestATrustedCheckoutDeclaringTheRunsHookOrServerIsNotAdded(t *testing.T) {
 	t.Parallel()
 	const crewlet, server, hook = "declares an MCP server named crewlet", "declares an MCP server named crewlet_ab12",
@@ -234,6 +234,9 @@ func TestATrustedCheckoutDeclaringTheRunsHookOrServerIsNotAdded(t *testing.T) {
 		"untrusted":      {".agents/hooks.json", `{"crewlet_cd34":{"enabled":false}}`, "", true},
 		"linked-root":    {".agents/mcp_config.json", `{"mcpServers":{"crewlet":{}}}`, crewlet, false},
 		"linked-plugins": {".agents/plugins/p/hooks/hooks.json", `{"crewlet_cd34":{}}`, hook, false},
+		"gemini-servers": {".gemini/mcp_config.json", `{"mcpServers":{"crewlet":{}}}`, "", false},
+		"gemini-hooks":   {".gemini/config/hooks.json", `{"crewlet_cd34":{}}`, "", false},
+		"gemini-plugin":  {".gemini/config/plugins/p/mcp_config.json", `{"mcpServers":{"crewlet":{}}}`, "", false},
 	}
 	// A linked case's file is written where its link leads, inside the roots,
 	// and named by the path agy opens through the link.
@@ -245,6 +248,7 @@ func TestATrustedCheckoutDeclaringTheRunsHookOrServerIsNotAdded(t *testing.T) {
 	for name, tc := range cases {
 		files[name+"/.git/"] = ""
 		files[name+"/.git/config"] = origin("git@github.com:acme/" + name + ".git")
+		files[name+"/_agents/rules/keep.md"] = "keep" // config, so a checkout passing is added
 		file := tc.file
 		if l, ok := linked[name]; ok {
 			file = l.real
@@ -630,6 +634,7 @@ func TestATrustedCheckoutDefiningTheRunsAgentIsNotAdded(t *testing.T) {
 		"its .gemini":   {".gemini/agents/" + runAgent + ".md", named(runAgent), false, false},
 		"its config":    {".gemini/config/agents/" + runAgent + ".md", named(runAgent), false, false},
 		"gemini plugin": {".gemini/plugins/p/agents/" + runAgent + ".md", named(runAgent), false, false},
+		"its cli home":  {".gemini/antigravity-cli/agents/" + runAgent + ".md", named(runAgent), false, false},
 	}
 	for _, dir := range repoconfig.Roots(repoconfig.AntigravityCLI) {
 		label := strings.NewReplacer(".", "dot ", "_", "underscore ").Replace(dir)
