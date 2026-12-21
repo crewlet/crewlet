@@ -19,7 +19,7 @@ directory of its own. So an ADR here never restates its authority; it names it.
 ## Why these exist at all, when the package docs are this good
 
 They do not exist because the reasoning was missing. Before the first record
-below was written, the rule it carries was already stated correctly in
+here was written, the rule it carries was already stated correctly in
 `internal/statelog/doc.go`, in `docs/guides/replication.md`, in
 `docs/concepts/architecture.md` and in `CLAUDE.md`. It was still not taken into
 account, and the reason is visible in the tree: **every rule here that has a

@@ -2079,6 +2079,13 @@ record back, and `internal/adr` checks that anchor both ways inside `make
 check`: a record whose authority does not cite it fails, and so does a doc
 citing a record that does not exist.
 
+A record takes the number of the pull request that adds it, written with at
+least four digits (`adr/2950-a-short-title.md`, its heading the same number):
+open the pull request first, then name the record by it. One pull request adds one
+record, and an existing record keeps its number and its file. The sign-off
+job's `scripts/check-adr-numbers.sh` holds this; `make adr-number-check PR=<n>`
+runs it locally.
+
 `Enforced-by: nothing` is allowed and often honest. It goes in `adr.Unenforced`
 with a sentence saying what a gate would have to look at, checked two-sided, so
 an entry that stops being true also fails. `adr/README.md` records why each
