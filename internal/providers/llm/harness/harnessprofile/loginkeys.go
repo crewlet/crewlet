@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 )
 
 // KeepLogin is what a refresh carries back of home, the credential file named
@@ -65,9 +66,9 @@ type absentIdentity struct{}
 // carryKey sets the value at path in dst, the shared copy, to src's, a home's:
 // a `*` part walks every key of an object, or index of an array, that both
 // hold, so an entry the home added is never carried. Only a leaf dst already
-// holds takes a value, and only a string for a string or a number for a
-// number ([sameScalar]): a value the home lacks, or of another kind, leaves
-// dst's. A path ending at an object or array carries nothing.
+// holds takes a value, and only one of its kind ([sameLeaf]): a value the home
+// lacks, or of another kind, leaves dst's. A path ending at an object, or at an
+// array holding anything but strings or numbers, carries nothing.
 func carryKey(dst, src any, path []string) {
 	if len(path) == 0 {
 		return
@@ -99,7 +100,7 @@ func carryKey(dst, src any, path []string) {
 		return
 	}
 	if len(path) == 1 {
-		if current, present := d[path[0]]; present && sameScalar(current, from) {
+		if current, present := d[path[0]]; present && sameLeaf(current, from) {
 			d[path[0]] = from
 		}
 		return
@@ -107,6 +108,29 @@ func carryKey(dst, src any, path []string) {
 	if next, present := d[path[0]]; present {
 		carryKey(next, from, path[1:])
 	}
+}
+
+// sameLeaf reports whether from may replace current, a leaf of the shared
+// copy: a scalar of current's kind ([sameScalar]), or, where current is an
+// array, an array, with every element of both one kind of scalar (Claude
+// Code's scopes, which a refresh rewrites whole). An object is never carried,
+// whole or in an array, so a home cannot plant one in the shared login.
+func sameLeaf(current, from any) bool {
+	held, isArray := current.([]any)
+	if !isArray {
+		return sameScalar(current, from)
+	}
+	next, isArray := from.([]any)
+	if !isArray {
+		return false
+	}
+	elements := append(slices.Clone(held), next...)
+	for _, element := range elements {
+		if !sameScalar(elements[0], element) {
+			return false
+		}
+	}
+	return true
 }
 
 // sameScalar reports whether a and b are both strings, or both numbers of one

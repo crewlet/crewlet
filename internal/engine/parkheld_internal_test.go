@@ -17,8 +17,8 @@ import (
 )
 
 // WHETHER A PARK HOLDS A SEAT'S INBOX IS ASKED OF THE NODE HOLDING THE SEAT. A
-// park lives in its holder's process, so a reader on another node — the idle
-// sweep, wherever the maintenance duty is — asks the incarnation the seat's
+// park lives in its holder's process, so a reader on another node — the atlas
+// wake, wherever it runs — asks the incarnation the seat's
 // lease names, and is answered for each seat with that node's own parks, never
 // the reader's, whatever the reader's clock says of the lease's deadline. A
 // reader holding the seat answers itself; a seat no node holds is in no park.

@@ -424,7 +424,7 @@ References *inside the org chart itself* (a unit's `lead`, a `manages` entry, a 
 
 Hierarchy is encoded through `manages` on roles: a Team Lead manages Engineers, a VP manages Team Leads. See [Agent Runtime](agent-runtime.md) for how it drives execution.
 
-- **Authority** flows from hierarchy, beside the [permissions](identity-and-access.md#access-admin-and-one-permission-per-app) a person holds: a lead re-orders their reports' queues, pauses, steers and answers for their agents, reads their trail and edits their own team. The agent's identity prompt names the manager so handoffs (a Slack mention, a Jira comment, or `a2a_ask` during Execute) reach the right person.
+- **Authority** flows from hierarchy, beside the [permissions](identity-and-access.md#access-admin-and-one-permission-per-app) a person holds: a lead re-orders their reports' queues, pauses, steers and answers for their agents, reads their trail and edits their own team. The agent's identity prompt names the manager so handoffs (a Slack mention, a Jira comment, or a [meet](meets.md) during Execute) reach the right person.
 - **Task assignment** is the unit lead's job: the lead agent reasons about its members and assigns tasks.
 
 #### Managing by unit key

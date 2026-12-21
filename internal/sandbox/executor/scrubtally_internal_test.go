@@ -71,7 +71,7 @@ func TestACountIsNeverBelowWhatTheScrubTookOut(t *testing.T) {
 			tally := newScrubTally(tc.carries, tc.session)
 			meter := newContextMeter(t.Context(), tc.carries, tc.session, tc.release, new(passBudget))
 			var kept bytes.Buffer
-			err = scrubArchive(tc.carries.layout(), bytes.NewReader(tc.archive), reopenOf(tc.archive),
+			err = scrubArchive(t.Context(), tc.carries.layout(), bytes.NewReader(tc.archive), reopenOf(tc.archive),
 				io.MultiWriter(&kept, meter), takeScrubber(tc.carries, tc.values), testBounds.tallying(tally))
 			meter.finish(err, tally.taken)
 			if err != nil {
@@ -108,7 +108,7 @@ func TestATallyCountsWhatEachKeptByteLostOnce(t *testing.T) {
 	archive := tarOfMembers(t, []tarMember{{h: qwenMember, body: body}})
 	tally := newScrubTally(QwenCode{}, "")
 	var kept bytes.Buffer
-	if err := scrubArchive(archiveTar, bytes.NewReader(archive), reopenOf(archive), &kept,
+	if err := scrubArchive(t.Context(), archiveTar, bytes.NewReader(archive), reopenOf(archive), &kept,
 		newScrubber([]string{value}), testBounds.tallying(tally)); err != nil {
 		t.Fatalf("the scrub: %v", err)
 	}

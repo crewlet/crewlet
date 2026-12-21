@@ -3,6 +3,8 @@ package queries
 import (
 	"context"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/eventfan"
 	"github.com/crewlet/crewlet/internal/store"
 )
@@ -20,6 +22,9 @@ type FleetEvents interface {
 	ByID(ctx context.Context, id string) (store.EventRecord, eventfan.Coverage, error)
 	Trace(ctx context.Context, id string) (eventfan.Trace, eventfan.Coverage, error)
 	Turn(ctx context.Context, id string) (eventfan.TurnDetail, eventfan.Coverage, error)
+	// Meet is every row carrying one meet's id, payload included: its
+	// messages in the meet's own order, the rest by time.
+	Meet(ctx context.Context, id uuid.UUID) (eventfan.MeetDetail, eventfan.Coverage, error)
 	// Turns is asked at [store.TurnQuery.At]'s pair, which every node cuts
 	// a window of whole days from — one reading of the fleet's time, so
 	// pages cut a moment apart are never merged, and a second read composed

@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bufio"
 	"compress/gzip"
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -37,16 +38,19 @@ var errUnitSpoolPastRoom = errors.New("executor: the scrub's spool would pass th
 // spoolPlace is where a take's scrub spools and in what room: a directory of
 // its process's own, and the take's room, which take debits before a byte is
 // written and give credits as one leaves the disk, both refused past or
-// counted in the room the take holds ([sandbox.SessionSpool]); spooled is told
-// once the first reading has written all it will.
+// counted in the room the take holds ([sandbox.SessionSpool]); rebuild
+// reserves the node's rebuild room for a store it rebuilds there
+// ([storeAside]); spooled is told once the first reading has written all it
+// will.
 //
-// A ZERO DIRECTORY is the system's temporary one, a nil take no bound, and a
-// nil give or spooled tells nobody: a scrub a test runs. A take always names
-// them ([Runner.TakeSession] refuses one that does not).
+// A ZERO DIRECTORY is the system's temporary one, a nil take or rebuild no
+// bound, and a nil give or spooled tells nobody: a scrub a test runs. A take
+// always names them ([Runner.TakeSession] refuses one that does not).
 type spoolPlace struct {
 	dir     string
 	take    func(int64) error
 	give    func(int64)
+	rebuild func(ctx context.Context, n int64) (release func(), err error)
 	spooled func()
 }
 

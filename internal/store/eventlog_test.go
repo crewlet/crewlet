@@ -28,7 +28,8 @@ func TestEveryEventReadIsFlooredAtTheInstantItIsAskedAt(t *testing.T) {
 	if err := log.Append(t.Context(), store.EventRecord{
 		ID: "edge", Type: "agent_phase_completed", Category: "agent", Time: edge,
 		TraceID: "tr-edge", Actor: "PM", Node: "node-a",
-		Tags:    map[string]string{"turn_id": "tn-edge", "agent_id": "id-pm", "agent_role": "PM"},
+		Tags: map[string]string{"turn_id": "tn-edge", "agent_id": "id-pm", "agent_role": "PM",
+			"meet_id": "mt-edge"},
 		Payload: []byte(`{}`),
 	}); err != nil {
 		t.Fatalf("append: %v", err)
@@ -86,6 +87,13 @@ func TestEveryEventReadIsFlooredAtTheInstantItIsAskedAt(t *testing.T) {
 		{"TurnClosing", func(at time.Time) (int, error) {
 			rows, err := log.TurnClosing(ctx, "tn-edge", 5, 0, at)
 			return len(rows), err
+		}},
+		{"Meet", func(at time.Time) (int, error) {
+			rows, _, err := log.Meet(ctx, "mt-edge", 0, at)
+			return len(rows), err
+		}},
+		{"MeetEventCount", func(at time.Time) (int, error) {
+			return log.MeetEventCount(ctx, "mt-edge", at)
 		}},
 		{"TurnTraces", func(at time.Time) (int, error) {
 			traces, err := log.TurnTraces(ctx, "tn-edge", at)

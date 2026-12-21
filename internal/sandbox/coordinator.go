@@ -481,8 +481,7 @@ type CoordinatorOptions struct {
 
 	// CloseStopped ends the turn of a run a person stopped ([Coordinator.StopSeat])
 	// and answers how it ended for the executor log ([Coordinator.publishEnd]):
-	// by whom and why, whether its reply reached anybody ([RunCalls]), and the
-	// answer to the colleague whose ask the turn took up ([PendingRun.ColleagueAsk]).
+	// by whom and why, and whether its reply reached anybody ([RunCalls]).
 	// A turn PARKED on the run is also closed on the record
 	// ([types.AgentTurnStopped], [RunStop.Collected]). The engine implements it:
 	// only the agent layer reads [PendingRun.ExecuteState]. EVERY STOP, PARKED OR
@@ -494,15 +493,12 @@ type CoordinatorOptions struct {
 	CloseStopped func(ctx context.Context, run PendingRun, calls RunCalls) (executorkeep.Ending, error)
 
 	// TurnLost is handed every run whose decided ending is a LOSS
-	// ([PendingRun.lost]), to settle what the parked turn still owed outside the
-	// run: the colleague whose a2a_ask woke it ([PendingRun.ColleagueAsk]) is told
-	// it was lost, and how the turn ended is recorded ([Coordinator.publishEnd],
-	// [RunCalls]). THE ONE TERMINAL OF A PARKED TURN NO TURN FRAME ENDS (a resume
-	// ends a collected run's, [CoordinatorOptions.CloseStopped] a stop's); without
-	// it the ask waited for the idle sweep. A STEP OF THE ENDING, after the
-	// announcement and before the record is deleted, decided ONCE
-	// ([PendingRun.OwedEnd]); BEST EFFORT toward the asker, whose refusal must not
-	// hold the seat's inbox. Nil does nothing.
+	// ([PendingRun.lost]), to record how the parked turn ended
+	// ([Coordinator.publishEnd], [RunCalls]). THE ONE TERMINAL OF A PARKED TURN
+	// NO TURN FRAME ENDS (a resume ends a collected run's,
+	// [CoordinatorOptions.CloseStopped] a stop's). A STEP OF THE ENDING, after
+	// the announcement and before the record is deleted, decided ONCE
+	// ([PendingRun.OwedEnd]). Nil does nothing.
 	TurnLost func(ctx context.Context, run PendingRun, calls RunCalls) executorkeep.Ending
 
 	// SteersEnded publishes what became of every note a person sent the run's
@@ -525,6 +521,12 @@ type CoordinatorOptions struct {
 	// repeated by a later attempt; it answers nothing, since a meet's word is
 	// best effort and never holds an ending. Nil leaves none.
 	MeetsLeft func(ctx context.Context, run PendingRun)
+
+	// FreshSession tells whom the run talks with live (the engine: its meets)
+	// that the job launch opened on turnID's row continues no session of the
+	// run's own ([LaunchRecord.NotContinued]): once, by the launch that decided
+	// it, once its job is recorded. Best effort; nil tells nobody.
+	FreshSession func(ctx context.Context, turnID, launch string)
 
 	// SteersConfirmed publishes, as delivered, every note and wake item a hook's
 	// serve to the run's job is recorded as having handed over ([readByServeOf]),
@@ -856,6 +858,8 @@ type Coordinator struct {
 	wakesEnded      func(ctx context.Context, run PendingRun, wakes []RunNote)
 	// meetsLeft is [CoordinatorOptions.MeetsLeft].
 	meetsLeft func(ctx context.Context, run PendingRun)
+	// onFreshSession is [CoordinatorOptions.FreshSession].
+	onFreshSession func(ctx context.Context, turnID, launch string)
 	// served is [CoordinatorOptions.Served].
 	served func(ctx context.Context, run PendingRun) []string
 	// seatCap is [CoordinatorOptions.SeatCap].
@@ -1210,6 +1214,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		steersConfirmed:    opts.SteersConfirmed,
 		wakesEnded:         opts.WakesEnded,
 		meetsLeft:          opts.MeetsLeft,
+		onFreshSession:     opts.FreshSession,
 		served:             opts.Served,
 		seatCap:            opts.SeatCap,
 		readings:           opts.Readings,

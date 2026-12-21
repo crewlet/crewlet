@@ -1,0 +1,49 @@
+# Grok Build 2.0.15 (agent-host-2.0.15-linux-x86_64, by its published
+# sha256), headless (text output), against a stand-in for xAI's Responses API
+# on loopback that logs every request whole, behind a proxy that refuses all
+# egress; each home fresh.
+#
+# Turn 1 in home S, session -s <id>: "Keep this phrase: <VALUE>. Reply.",
+# VALUE a planted 32-byte value. Its store, sessions/<id>/session.sqlite,
+# copied by the session-store helper (grok_helper.mjs snapshot): 65,536 B,
+# journal delete, auto_vacuum 2, VALUE 3 times (ItemTable's
+# listingProjection title and two cursorDiskKV blobs); its meta.json, which
+# holds the session's title, VALUE once. Both then put through this
+# package's take: scrubTar over an archive holding <id>/session.sqlite and
+# <id>/meta.json, with VALUE the engine's value. The store was rebuilt
+# through the driver (tursogo 0.8.4) by rebuildStore, VALUE replaced in
+# every value by its marker, [r1] filled with * to VALUE's length, the
+# blobs' keys (agentKv:blob:<sha256 of the blob>) left as they were;
+# meta.json was scrubbed as text, VALUE as [REDACTED:engine-secret]. The
+# rebuild reserved 4,325,376 bytes of the rebuild room.
+#
+# Turn 2, "Second turn, reply.", resumed (-r <id>) in two fresh homes, one
+# holding the store and meta.json as Grok wrote them (control), one the
+# take's:
+#
+#                          control         rebuilt
+#   store, bytes           65,536          61,440
+#   store, VALUE / [r1]    3 / 0           0 / 3
+#   store header           journal delete, journal WAL, auto_vacuum 0;
+#                          auto_vacuum 2   table names as lower case
+#                                          (itemtable, cursordiskkv), which
+#                                          SQLite resolves without regard
+#                                          to case
+#   exit                   0               0
+#   turn 2's request       83,298 B        83,298 B
+#     VALUE / [r1]         1 / 0           0 / 1
+#   requests' diff         -               the user query's VALUE as its
+#                                          marker, and nothing else but the
+#                                          date line
+#   store after turn 2     VALUE 3         VALUE 0, [r1] 2
+#   files holding VALUE    2 (store,       none
+#     after turn 2         meta.json)
+#   helper export          2 lines in each
+#   integrity_check        ok              ok
+#
+# So 2.0.15 resumes the take's rebuilt store and does not check a blob
+# against its key: the rebuild keeps the keys as they were. On resume Grok
+# writes the listingProjection title again from meta.json, so it holds
+# meta.json's marker after turn 2, not [r1]. A run with meta.json left
+# holding VALUE found the store after turn 2 holding it again (VALUE 1,
+# [r1] 2).

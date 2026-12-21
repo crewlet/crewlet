@@ -226,8 +226,8 @@ func (e *Engine) publishPrefetchSummary(ctx context.Context, seat *org.Role,
 //     ([types.ExternalNotification.SubjectIsLabel], as chat's does, the same
 //     words on every chat turn), then its salient body, a burst's
 //     per sender without re-sent copies (notify's mergedSalient);
-//   - anything else stating an ask (a schedule's task, a colleague's question
-//     or answer): its brief, the ask itself, naming the colleague who asked.
+//   - a colleague's call into a meet: its words under the line naming them;
+//   - anything else stating an ask (a schedule's task): its brief.
 //
 // Any other event adds nothing, not even the type name DescribeTrigger falls
 // back to, which would be a word every such turn is judged against.
@@ -238,7 +238,7 @@ func turnAsk(evs []*events.Event) string {
 // turnAskFor is [turnAsk] part by part, each part labelled with who wrote it
 // ([prefetch.Ask]): a notification's salient body labelled exactly as its
 // source labelled the body the trigger fenced ([notify.SalientLabel]) at the
-// trust its writers earn from self, and a colleague's ask or answer as its
+// trust its writers earn from self, and a colleague's call into a meet as its
 // fenced brief. A subject line and a schedule's task hold nobody's words but
 // the company's and carry no label.
 func turnAskFor(prompts notify.Prompts, parties notify.Parties, self string,
@@ -283,7 +283,7 @@ func eventAsk(prompts notify.Prompts, parties notify.Parties, self string,
 		}
 		return part, true
 	}
-	// A COLLEAGUE'S ASK OR ANSWER is the colleague's words under the line
+	// A COLLEAGUE'S CALL INTO A MEET is the colleague's words under the line
 	// naming them, labelled as the trigger fences them.
 	if quoted, ok := ev.Data.(quotedBriefer); ok {
 		lead, words, label := quoted.Quoted()
@@ -333,8 +333,8 @@ func threadOf(evs []*events.Event) notify.Thread {
 }
 
 // notificationsIn reads the notifications out of a turn's trigger envelopes.
-// Any other waking event (a scheduled fire, a sandbox completion, an
-// agent-to-agent ask) has no sender or recon flag and adds nothing, not an
+// Any other waking event (a scheduled fire, a sandbox completion, a
+// meet's start) has no sender or recon flag and adds nothing, not an
 // error.
 func notificationsIn(evs []*events.Event) []*types.ExternalNotification {
 	out := make([]*types.ExternalNotification, 0, len(evs))

@@ -172,7 +172,7 @@ func healthAnnotations(name string) (tools.Annotations, bool) {
 // admitted to cannot differ (a model shown a refused tool reaches for it round
 // after round). ONLY A REFUSAL WITHHOLDS: on [ErrUndecidable] the tool is
 // offered and the call decides again, so silence never hides a tool a seat
-// holds. An MCP or agent-to-agent tool has no row to ask. Asked outside any
+// holds. An MCP tool has no row to ask. Asked outside any
 // turn, as [Admits] says: whoever wakes a turn bounds its calls, never the offer.
 func Withheld(ctx context.Context, authorize Authorizer, snapshot tools.Snapshot) []string {
 	var out []string

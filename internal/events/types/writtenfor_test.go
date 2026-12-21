@@ -151,14 +151,14 @@ func TestAnEmptyPinArrivesAPinOfNone(t *testing.T) {
 				name, raw, got, err)
 		}
 	}
-	raw, err := json.Marshal(events.New(types.A2ARequest{ChannelID: "ch-1", WorkingFor: &carrier}, events.TraceContext{}))
-	var ask events.Event
+	raw, err := json.Marshal(events.New(types.MeetStart{Message: types.MeetMessage{WorkingFor: &carrier}}, events.TraceContext{}))
+	var start events.Event
 	if err == nil {
-		err = json.Unmarshal(raw, &ask)
+		err = json.Unmarshal(raw, &start)
 	}
-	req, ok := events.DataAs[*types.A2ARequest](&ask)
-	if err != nil || !ok || !pinnedToNone(req.WorkingFor) {
-		t.Errorf("an ask pinned to none goes out as %s and arrives as %+v (%v)", raw, req, err)
+	got, ok := events.DataAs[*types.MeetStart](&start)
+	if err != nil || !ok || !pinnedToNone(got.Message.WorkingFor) {
+		t.Errorf("a meet's start pinned to none goes out as %s and arrives as %+v (%v)", raw, got, err)
 	}
 }
 

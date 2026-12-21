@@ -98,7 +98,7 @@ func TraceOf(ctx context.Context) events.TraceContext {
 // loses half a tree.
 //
 // An unusable id returns ctx unchanged rather than erroring: the wire feeds
-// this, and some wakes (an A2A ask or reply, a sandbox answer) carry no trace.
+// this, and some wakes (a sandbox answer) carry no trace.
 // A new root is the honest answer, not a refused turn.
 func WithRemote(ctx context.Context, tc events.TraceContext) context.Context {
 	traceID, err := trace.TraceIDFromHex(tc.TraceID)

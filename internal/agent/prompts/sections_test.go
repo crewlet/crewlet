@@ -60,7 +60,7 @@ func TestATitleStandsBesideTheNameWhereverASeatIsIntroduced(t *testing.T) {
 func TestHumanColleaguesNoteAppearsOnlyInMixedOrgs(t *testing.T) {
 	t.Parallel()
 	mixed := BuildExecutor(seatIn(mixedAcme(), "eng"), ExecutorInput{}).Text
-	contains(t, mixed, "## Human colleagues", "never over A2A", "asynchronously",
+	contains(t, mixed, "## Human colleagues", "never in a meet", "asynchronously",
 		// Both markers, because the identity line and the roster mark a
 		// person differently, and a note naming one would leave the other
 		// unexplained.

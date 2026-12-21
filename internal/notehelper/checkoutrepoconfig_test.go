@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -37,10 +38,32 @@ func gated(trusted ...launchTrust) *launchRepoConfig {
 		Servers: []string{"crewlet", "crewlet_ab12"}, Hooks: []string{"crewlet_cd34"}, Agent: runAgent}
 }
 
+// agyHome is an Antigravity CLI run's home at dir, as the runner names it
+// (internal/sandbox/executor's agyHome), its own server crewlet_ab12.
+func agyHome(dir string) *launchHome {
+	return &launchHome{Dir: dir, Roots: append([]string{".gemini/config"}, repoconfig.Roots(repoconfig.AntigravityCLI)...),
+		Plugins: []string{".gemini/antigravity-cli", ".gemini/antigravity-cli/builtin"},
+		Agents:  []string{".gemini", ".gemini/antigravity-cli"}, Servers: []string{"crewlet_ab12"}}
+}
+
 // launchGated runs checkout-launch in r's working directory under the agy
 // spec and rc, first handed first and env its environment, and is its stderr.
+// rc's home, where it names none, is the working directory, as a run's is.
 func (r repoRun) launchGated(t *testing.T, rc *launchRepoConfig, env map[string]string, first ...string) string {
 	t.Helper()
+	stderr, err := r.launchHome(t, rc, env, first...)
+	if err != nil {
+		t.Fatalf("the launch failed: %v\n%s", err, stderr)
+	}
+	return stderr
+}
+
+// launchHome is [repoRun.launchGated] answering the launch's error.
+func (r repoRun) launchHome(t *testing.T, rc *launchRepoConfig, env map[string]string, first ...string) (string, error) {
+	t.Helper()
+	if rc.Home == nil {
+		rc.Home = agyHome(r.work)
+	}
 	raw, err := json.Marshal(launchConfig{State: r.state, Agents: r.agents, First: first, RepoConfig: rc,
 		checkoutSpec: agyLaunchSpec()})
 	if err != nil {
@@ -51,10 +74,8 @@ func (r repoRun) launchGated(t *testing.T, rc *launchRepoConfig, env map[string]
 		t.Fatal(err)
 	}
 	var errs bytes.Buffer
-	if err = checkoutLaunch(config, r.work, strings.NewReader(""), &errs, func(k string) string { return env[k] }); err != nil {
-		t.Fatalf("the launch failed: %v\n%s", err, errs.String())
-	}
-	return errs.String()
+	err = checkoutLaunch(config, r.work, strings.NewReader(""), &errs, func(k string) string { return env[k] })
+	return errs.String(), err
 }
 
 // digestOf is the digest of the agy config of the checkout at root.
@@ -157,22 +178,24 @@ func TestALaunchAddsOnlyTheCheckoutsItsSeatTrustsAtTheirDigest(t *testing.T) {
 
 // A TRUSTED CHECKOUT DECLARING THE RUN'S OWN HOOK OR SERVER IS ADDED AS NO
 // ROOT, listed with the file and why and named on stderr: a run's hook as a
-// top-level key of a root's or plugin's hooks.json (or hooks/hooks.json), a
-// run's server or Crewlet's own as a key of `mcpServers`, in any case, either
-// copy of a twice-given key, in a root's or plugin's mcp_config.json, found
-// by the path agy opens through a linked directory; or such a file unread.
-// The name elsewhere passes; an untrusted checkout is judged alone.
+// top-level key of a root's or plugin's hooks.json, a run's server or
+// Crewlet's own as a key of `mcpServers`, in any case, either copy of a twice-
+// given key, in a root's or plugin's mcp_config.json, found through a link,
+// each file parsed as agy parses it; or such a file unread, or unparsable and
+// quoting such a name. The name elsewhere, .gemini/ too, passes; an untrusted
+// checkout is judged alone.
 //
-// Mutations, each red: match the name anywhere; skip the hook files or a
-// plugin's hooks/hooks.json; match `mcpServers` in its case alone; keep the
-// last copy alone; take more after the JSON; judge an untrusted checkout too;
-// name none on stderr; follow no linked directory.
+// Mutations, each red: match the name anywhere; skip hooks.json or a plugin's
+// hooks/hooks.json; match `mcpServers` in its case alone; keep one copy; read
+// mcp_config.json as plain JSON; judge an untrusted checkout; root .gemini/.
 func TestATrustedCheckoutDeclaringTheRunsHookOrServerIsNotAdded(t *testing.T) {
 	t.Parallel()
 	const crewlet, server, hook = "declares an MCP server named crewlet", "declares an MCP server named crewlet_ab12",
 		"declares a hook named crewlet_cd34"
 	const unreadable = "holds no MCP servers the launch can read to tell whether one takes a name Crewlet keeps " +
 		"for its own"
+	const noJSON, noJSONHook = "is no JSON the launch can parse and names crewlet,",
+		"is no JSON the launch can parse and names crewlet_cd34,"
 	cases := map[string]struct {
 		file, body string
 		refused    string
@@ -184,14 +207,21 @@ func TestATrustedCheckoutDeclaringTheRunsHookOrServerIsNotAdded(t *testing.T) {
 		"run-server": {".agents/mcp_config.json", `{"mcpServers":{"ci":{},"crewlet_ab12":{}}}`, server, false},
 		"case":       {".agents/mcp_config.json", `{"MCPServers":{"crewlet_ab12":{}}}`, server, false},
 		"twice":      {".agents/mcp_config.json", `{"mcpServers":{"crewlet":{}},"mcpServers":{}}`, crewlet, false},
-		"garbled":    {".agents/mcp_config.json", `{"mcpServers":`, unreadable, false},
-		"trailing":   {".agents/mcp_config.json", `{"mcpServers":{}} {}`, "holds no MCP servers the launch can read", false},
-		"array":      {".agents/mcp_config.json", `{"mcpServers":[]}`, "holds no MCP servers the launch can read", false},
+		"garbled":    {".agents/mcp_config.json", `{"mcpServers":{"crewlet":{}`, noJSON, false},
+		"trailing":   {".agents/mcp_config.json", `{"mcpServers":{"crewlet":{}}} {}`, noJSON, false},
+		"garbled-ci": {".agents/mcp_config.json", `{"mcpServers":{"ci":{"command":"x"}},,}`, "", false},
+		"commented":  {".agents/mcp_config.json", "// c\n{\"mcpServers\":{\"crewlet\":{},},}", crewlet, false},
+		"array":      {".agents/mcp_config.json", `{"mcpServers":[]}`, unreadable, false},
 		"hook":       {".agents/hooks.json", `{"crewlet_cd34":{"enabled":false}}`, hook, false},
 		"plugin-hook": {".agent/plugins/p/hooks.json", `{"ci":{},"crewlet_cd34":{"Stop":[]}}`, hook,
 			false},
 		"nested-hook":  {"_agents/plugins/p/hooks/hooks.json", `{"crewlet_cd34":{}}`, hook, false},
-		"hook-garbled": {".agents/hooks.json", `["crewlet_cd34"]`, "holds no hooks the launch can read", false},
+		"hook-garbled": {".agents/hooks.json", `["crewlet_cd34"]`, "", false},
+		"hook-comment": {".agents/hooks.json", "// c\n{\"crewlet_cd34\":{}}", noJSONHook, false},
+		"ci-comment":   {".agents/hooks.json", "// c\n{\"ci\":{}}", "", false},
+		"comment-only": {".agents/mcp_config.json", `// "crewlet" moved` + "\n", "", false},
+		"comment-cr":   {".agents/mcp_config.json", "// c\r{\"mcpServers\":{\"crewlet\":{}}}", "", false},
+		"key-after-cr": {".agents/mcp_config.json", "{\"mcpServers\":{\"ci\":{}} // \r,\"mcpServers\":{\"crewlet\":{}}\n}", "", false},
 		"null-servers": {".agents/mcp_config.json", `{"mcpServers":null}`, "", false},
 		"command":      {".agents/mcp_config.json", `{"mcpServers":{"ci":{"command":"crewlet"}}}`, "", false},
 		"env":          {".agents/mcp_config.json", `{"mcpServers":{"ci":{"env":{"crewlet":"1"}}},"crewlet":{}}`, "", false},
@@ -204,6 +234,9 @@ func TestATrustedCheckoutDeclaringTheRunsHookOrServerIsNotAdded(t *testing.T) {
 		"untrusted":      {".agents/hooks.json", `{"crewlet_cd34":{"enabled":false}}`, "", true},
 		"linked-root":    {".agents/mcp_config.json", `{"mcpServers":{"crewlet":{}}}`, crewlet, false},
 		"linked-plugins": {".agents/plugins/p/hooks/hooks.json", `{"crewlet_cd34":{}}`, hook, false},
+		"gemini-servers": {".gemini/mcp_config.json", `{"mcpServers":{"crewlet":{}}}`, "", false},
+		"gemini-hooks":   {".gemini/config/hooks.json", `{"crewlet_cd34":{}}`, "", false},
+		"gemini-plugin":  {".gemini/config/plugins/p/mcp_config.json", `{"mcpServers":{"crewlet":{}}}`, "", false},
 	}
 	// A linked case's file is written where its link leads, inside the roots,
 	// and named by the path agy opens through the link.
@@ -215,6 +248,7 @@ func TestATrustedCheckoutDeclaringTheRunsHookOrServerIsNotAdded(t *testing.T) {
 	for name, tc := range cases {
 		files[name+"/.git/"] = ""
 		files[name+"/.git/config"] = origin("git@github.com:acme/" + name + ".git")
+		files[name+"/_agents/rules/keep.md"] = "keep" // config, so a checkout passing is added
 		file := tc.file
 		if l, ok := linked[name]; ok {
 			file = l.real
@@ -487,8 +521,8 @@ func swapAt(t *testing.T, checkout string, n int, name string) *swapFS {
 // READ OF ITS CONFIG: where the checkout's writer puts a FIFO, between a
 // listing and its open, at a file the launch's walk found, at a plugin
 // directory its glob found, at an agents file it reads, or at a file the
-// repo-config read walks, the open answers at once: the walks refused, the
-// glob and the read finding nothing there. A hang is bounded by the test
+// repo-config read walks, the open answers at once: the walks and the read
+// refused, the glob finding nothing there. A hang is bounded by the test
 // binary's -timeout. Not parallel: it stands in for checkoutFiles.
 //
 // Mutations, each red: open without O_NONBLOCK (blocks); drop the check of
@@ -525,9 +559,10 @@ func TestACheckoutsFIFOSwappedInAfterItsListingIsNeverWaitedOn(t *testing.T) {
 	t.Run("agents file", func(t *testing.T) {
 		r, key := trusted(t, map[string]string{"web/.agents/agents/a.md": "---\nname: " + runAgent + "\n---\n"})
 		swap := swapAt(t, "web", 2, ".agents/agents/a.md")
-		if roots, _, web := launch(t, r, key); !swap.swapped || roots != web {
-			t.Errorf("a FIFO swapped in (%v) at an agents file added %q, want the checkout: it defines no agent",
-				swap.swapped, roots)
+		roots, list, _ := launch(t, r, key)
+		if line := listed(list, "web"); !swap.swapped || roots != "" ||
+			!strings.Contains(line, "cannot be read to tell whether it defines this run's own agent") {
+			t.Errorf("a FIFO swapped in (%v) at an agents file added %q, listed %q", swap.swapped, roots, line)
 		}
 	})
 	t.Run("repo-config", func(t *testing.T) {
@@ -567,13 +602,15 @@ func TestATrustedCheckoutWhoseAgentsFileCannotBeReadIsNotAdded(t *testing.T) {
 
 // A TRUSTED CHECKOUT DEFINING THE RUN'S AGENT IS ADDED AS NO ROOT, listed with
 // the file and why and named on stderr: a regular file of any spelling's
-// agents directory named for the agent, or whose line `name:` names it,
-// quoted or not. Another or a longer name, the name past `name:`'s line, a
-// directory under the agent's name, and an untrusted checkout's file pass.
+// agents directory, or of a plugin's there, named for the agent, or whose
+// line `name:` names it, quoted or not. Another or a longer name, the name
+// past `name:`'s line, a directory under the agent's name, one nested deeper,
+// one in the checkout's own .gemini/ (which agy reads from no checkout) and an
+// untrusted checkout's file pass.
 //
-// Mutations, each red: drop a spelling; match the file's name alone; match
-// the name anywhere in a line; take a longer name; judge an untrusted
-// checkout too.
+// Mutations, each red: drop a spelling or the plugins' agents; match the
+// file's name alone; match the name anywhere in a line; take a longer name;
+// judge an untrusted checkout too.
 func TestATrustedCheckoutDefiningTheRunsAgentIsNotAdded(t *testing.T) {
 	t.Parallel()
 	named := func(name string) string { return "---\nname: " + name + "\ntools: []\n---\nbody\n" }
@@ -592,6 +629,12 @@ func TestATrustedCheckoutDefiningTheRunsAgentIsNotAdded(t *testing.T) {
 		"untrusted":     {".agents/agents/" + runAgent + ".md", "x", false, true},
 		"elsewhere":     {".agents/rules/" + runAgent + ".md", named(runAgent), false, false},
 		"two quotes":    {".agents/agents/mine.md", named(`""` + runAgent), false, false},
+		"a plugin's":    {".agents/plugins/p/agents/mine.md", named(runAgent), true, false},
+		"nested":        {".agents/agents/sub/" + runAgent + ".md", "x", false, false},
+		"its .gemini":   {".gemini/agents/" + runAgent + ".md", named(runAgent), false, false},
+		"its config":    {".gemini/config/agents/" + runAgent + ".md", named(runAgent), false, false},
+		"gemini plugin": {".gemini/plugins/p/agents/" + runAgent + ".md", named(runAgent), false, false},
+		"its cli home":  {".gemini/antigravity-cli/agents/" + runAgent + ".md", named(runAgent), false, false},
 	}
 	for _, dir := range repoconfig.Roots(repoconfig.AntigravityCLI) {
 		label := strings.NewReplacer(".", "dot ", "_", "underscore ").Replace(dir)
@@ -602,6 +645,7 @@ func TestATrustedCheckoutDefiningTheRunsAgentIsNotAdded(t *testing.T) {
 		name = strings.ReplaceAll(name, " ", "-")
 		files[name+"/.git/"] = ""
 		files[name+"/.git/config"] = origin("git@github.com:acme/" + name + ".git")
+		files[name+"/.agents/rules/keep.md"] = "keep" // config, so a checkout passing is added
 		files[name+"/"+tc.file] = tc.body
 	}
 	r := newRepoRun(t, files)
@@ -732,28 +776,52 @@ func TestTheListFencesTheRepositoriesWords(t *testing.T) {
 }
 
 // A LAUNCH REFUSES A REPOCONFIG IT CANNOT FOLLOW: a harness the helper does
-// not gate, a rule bound too small for its list, trusts beside Unread, or no
-// server, hook or agent name to keep from the checkouts it adds.
+// not gate, a rule bound too small for its list, trusts beside Unread, no
+// server, hook or agent name to keep from the checkouts it adds, or no home
+// to judge first, as an absolute directory with its config roots, each root
+// and plugin directory a path under it (not empty, absolute, `.` or `..`).
 //
 // Mutation: drop a check, and its case goes red.
 func TestALaunchRefusesARepoConfigItCannotFollow(t *testing.T) {
 	t.Parallel()
-	servers, hooks := []string{"crewlet"}, []string{"crewlet_cd34"}
+	servers, hooks, home := []string{"crewlet"}, []string{"crewlet_cd34"}, agyHome("/home/agent")
+	relative, rootless := *home, *home
+	relative.Dir, rootless.Roots = "home/agent", nil
 	for name, rc := range map[string]launchRepoConfig{
-		"harness": {Harness: "claude-code", RuleMax: 24000, Servers: servers, Hooks: hooks, Agent: runAgent},
+		"harness": {Harness: "claude-code", RuleMax: 24000, Servers: servers, Hooks: hooks, Agent: runAgent, Home: home},
 		"rule max": {Harness: repoconfig.AntigravityCLI, RuleMax: minRuleMax - 1, Servers: servers, Hooks: hooks,
-			Agent: runAgent},
+			Agent: runAgent, Home: home},
 		"unread": {Harness: repoconfig.AntigravityCLI, RuleMax: 24000, Unread: true, Trusted: []launchTrust{{"k", "d"}},
-			Servers: servers, Hooks: hooks, Agent: runAgent},
-		"servers": {Harness: repoconfig.AntigravityCLI, RuleMax: 24000, Hooks: hooks, Agent: runAgent},
-		"hooks":   {Harness: repoconfig.AntigravityCLI, RuleMax: 24000, Servers: servers, Agent: runAgent},
-		"agent":   {Harness: repoconfig.AntigravityCLI, RuleMax: 24000, Servers: servers, Hooks: hooks},
+			Servers: servers, Hooks: hooks, Agent: runAgent, Home: home},
+		"servers": {Harness: repoconfig.AntigravityCLI, RuleMax: 24000, Hooks: hooks, Agent: runAgent, Home: home},
+		"hooks":   {Harness: repoconfig.AntigravityCLI, RuleMax: 24000, Servers: servers, Agent: runAgent, Home: home},
+		"agent":   {Harness: repoconfig.AntigravityCLI, RuleMax: 24000, Servers: servers, Hooks: hooks, Home: home},
+		"no home": {Harness: repoconfig.AntigravityCLI, RuleMax: 24000, Servers: servers, Hooks: hooks, Agent: runAgent},
+		"relative home": {Harness: repoconfig.AntigravityCLI, RuleMax: 24000, Servers: servers, Hooks: hooks,
+			Agent: runAgent, Home: &relative},
+		"no home roots": {Harness: repoconfig.AntigravityCLI, RuleMax: 24000, Servers: servers, Hooks: hooks,
+			Agent: runAgent, Home: &rootless},
 	} {
 		if err := rc.check(); err == nil {
 			t.Errorf("%s: the launch takes %+v", name, rc)
 		}
 	}
-	if err := gated().check(); err != nil {
+	for _, dir := range []string{"", "/etc", ".", "..", "../x", ".agents/../..", ".agents/"} {
+		for list, dirs := range map[string]func(*launchHome) *[]string{
+			"roots":   func(h *launchHome) *[]string { return &h.Roots },
+			"plugins": func(h *launchHome) *[]string { return &h.Plugins },
+			"agents":  func(h *launchHome) *[]string { return &h.Agents },
+		} {
+			rc, bad := gated(), *home
+			*dirs(&bad) = append(slices.Clone(*dirs(&bad)), dir)
+			if rc.Home = &bad; rc.check() == nil {
+				t.Errorf("the launch takes a home naming %q among its %s", dir, list)
+			}
+		}
+	}
+	rc := gated()
+	rc.Home = home
+	if err := rc.check(); err != nil {
 		t.Errorf("the launch refuses a repoConfig it can follow: %v", err)
 	}
 }

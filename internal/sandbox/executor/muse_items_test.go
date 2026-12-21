@@ -47,12 +47,10 @@ func TestEveryRenderedItemFitsAMuseHookAnswer(t *testing.T) {
 			t.Fatalf("%s: the late call's account is %d units, want 4505", name, got)
 		}
 		wake := steer.Wake{By: "ada", Conversation: "c", Label: label, Text: of(steer.MaxWakeRunes)}
-		message := steer.Wake{By: "ada", FromRun: "r1", FromSeat: "dev", Label: label, Text: of(steer.MaxWakeRunes)}
 		items := map[string]string{
-			"late call":     late,
-			"note":          prompts.SteerMessage("ada", of(steer.MaxNoteRunes)),
-			"wake":          prompts.WakeMessage(wake, provenance.NewBoundary(), "c"),
-			"run's message": prompts.WakeMessage(message, provenance.NewBoundary(), ""),
+			"late call": late,
+			"note":      prompts.SteerMessage("ada", of(steer.MaxNoteRunes)),
+			"wake":      prompts.WakeMessage(wake, provenance.NewBoundary(), "c"),
 		}
 		for kind, item := range items {
 			for _, event := range executor.MuseHookEvents {

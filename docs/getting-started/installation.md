@@ -14,7 +14,7 @@ a file that exists). Use a glibc base, or the published container image
 (`debian:trixie-slim`). macOS binaries are unaffected.
 
 **Memory, for Gitlet beside seats.** A node that hosts code on
-[Gitlet](../guides/gitlet.md) and runs seats too needs 4 GiB of memory or more
+[Gitlet](../guides/gitlet.md) and runs seats too needs 8 GiB of memory or more
 at the default `node.max_concurrent`; on less it is refused at boot, or at the
 activation that brings Gitlet up, naming the shortfall ([the sizes](../concepts/gitlet.md#the-cache-on-a-gitlet-node)).
 
@@ -116,7 +116,9 @@ A binary from `go install` carries no note helper, the small program a seat's
 executor writes into its box, so every executor launch is refused until it finds
 one: put the `notehelper-*` files from the release archive of the same
 version beside it, or in a directory `CREWLET_NOTE_HELPER_DIR` names (while that
-is set, the engine looks nowhere else).
+is set, the engine looks nowhere else). It takes only that release's helpers, so
+a binary installed at a commit (`@main`, `@<sha>`) launches no executor: build
+from source or run the image.
 
 Or take a signed release binary: every tag publishes archives for linux and
 macOS on amd64 and arm64, plus a `checksums.txt` with a keyless
@@ -208,7 +210,9 @@ make crewlet
 ```
 
 It builds `./crewlet` and, beside it, the note helper an executor writes into its
-box (a bare `go build ./cmd/crewlet` builds no helper). That is the whole setup; see [CONTRIBUTING.md](https://github.com/crewlet/crewlet/blob/main/CONTRIBUTING.md) for test and lint commands.
+box, stamping both with the helper's source. A bare `go build ./cmd/crewlet` or
+`go run ./cmd/crewlet` builds no helper and stamps nothing, so its engine
+launches no executor. That is the whole setup; see [CONTRIBUTING.md](https://github.com/crewlet/crewlet/blob/main/CONTRIBUTING.md) for test and lint commands.
 
 ## Infrastructure
 

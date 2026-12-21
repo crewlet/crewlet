@@ -69,6 +69,7 @@ var handsOverWords = map[string]string{
 	builtin.CodeLogTool:              "TestEveryUntrustedReadIsFenced/code_log",
 	builtin.CodeReadTool:             "TestEveryUntrustedReadIsFenced/code_read",
 	builtin.CodeRevertTool:           "TestEveryUntrustedReadIsFenced/code_revert",
+	builtin.CloseMeetTool:            "TestAMeetsWordsReachAModelFencedAsTheirWritersWords/close_meet",
 	builtin.CodeSearchTool:           "TestCodeSearchHitsAreFenced",
 	builtin.CommentOnPageTool:        "TestEveryUntrustedReadIsFenced/comment_on_page",
 	worklet.DescribeProjectTool:      "TestEveryUntrustedReadIsFenced/describe_project",
@@ -90,14 +91,17 @@ var handsOverWords = map[string]string{
 	builtin.QueryArtifactDataTool:    "TestEveryDataToolResultIsFenced",
 	builtin.ReadArtifactDataTool:     "TestEveryDataToolResultIsFenced",
 	builtin.ReadChannelTool:          "TestEveryUntrustedReadIsFenced/read_channel",
+	builtin.ReadMeetTool:             "TestAMeetsWordsReachAModelFencedAsTheirWritersWords/read_meet",
 	builtin.ReadSessionTool:          "TestEveryUntrustedReadIsFenced/read_session",
 	worklet.ReadProjectFileTool:      "TestEveryUntrustedReadIsFenced/read_project_file",
 	builtin.SearchKnowledgeTool:      "TestSearchKnowledgeFencesWhatAPageSays",
 	builtin.SearchMessagesTool:       "TestEveryUntrustedReadIsFenced/search_messages",
 	builtin.SearchWorkItemsTool:      "TestEveryUntrustedReadIsFenced/search_work_items",
+	builtin.SpeakInMeetTool:          "TestAMeetsWordsReachAModelFencedAsTheirWritersWords/speak_in_meet",
 	worklet.TaskActivityTool:         "TestEveryUntrustedReadIsFenced/task_activity",
 	chatlet.UpdateChannelTool:        "TestEveryUntrustedReadIsFenced/update_channel",
 	builtin.WaitForBrowserTool:       "TestAHandBackNoteReachesTheModelFencedAsAColleaguesWords",
+	builtin.WaitInMeetTool:           "TestAMeetsWordsReachAModelFencedAsTheirWritersWords/wait_in_meet",
 	worklet.WorkInboxTool:            "TestEveryUntrustedReadIsFenced/work_inbox",
 
 	builtin.TrustRepositoryConfigTool: "TestATrustsAnswerNamesTheRepositoryAsItsOwnersWords",
@@ -282,15 +286,16 @@ func sweepCalls(t *testing.T) []sweepCall {
 			if name == builtin.AskToMergeTool || name == builtin.AskToDeployTool {
 				c.refused = tools.RefusalForbidden
 			}
-			// A MESSAGE OR A WAIT acts for the job that calls, which the
-			// sweep's turn names none of; neither answers anybody's words.
-			if name == builtin.MessageRunTool || name == builtin.WaitForRunTool {
+			// A WAIT acts for the job that calls, which the sweep's turn names
+			// none of, and answers nobody's words.
+			if name == builtin.WaitForRunTool {
 				c.refused = tools.RefusalUnavailable
 			}
 			// A WAIT FOR A HAND-BACK is made from the job whose browser it
-			// waits on, which names it, and a trust from the job whose seat
-			// trusts.
-			if name == builtin.WaitForBrowserTool || name == builtin.TrustRepositoryConfigTool {
+			// waits on, which names it, a trust from the job whose seat trusts,
+			// and a meet's call from the job in it.
+			if name == builtin.WaitForBrowserTool || name == builtin.TrustRepositoryConfigTool ||
+				slices.Contains(builtin.MeetToolNames(), name) {
 				c.job = sweepJob
 			}
 			out = append(out, c)
@@ -448,7 +453,7 @@ func newSweepRig(t *testing.T) *sweepRig {
 	poison(t, reflect.ValueOf(&pending).Elem(), words)
 	followUps := &followUpLedger{pending: map[string][]executordomain.FollowUp{"agent-cto": {pending}}}
 
-	deps := builtin.Deps{A2A: &asker{},
+	deps := builtin.Deps{
 		Sessions:   kept.deps(),
 		FollowUps:  followUps.deps(),
 		ToolSkills: sweepToolSkills{}, Knowledge: sweepSearcher{words: words},
@@ -475,6 +480,14 @@ func newSweepRig(t *testing.T) *sweepRig {
 	// same requester carries the sweep's words in its title.
 	for _, tool := range builtin.NewRunTools(sweepRuns{}) {
 		if err := seat.RegisterWith(tool, tools.OriginBuiltin, tools.Annotations{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// AND THE MEET TOOLS, handed to an executor's surface outside the registry
+	// too: what a meet hands back carries the sweep's words in every field its
+	// records declare.
+	for _, entry := range builtin.NewMeetTools(sweepMeets{words: words}) {
+		if err := seat.RegisterWith(entry.Tool, entry.Origin, entry.Annotations); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -550,6 +563,7 @@ func newSweepRig(t *testing.T) *sweepRig {
 	maps.Copy(args, everyWriteCall)
 	maps.Copy(args, codeSweepArgs())
 	maps.Copy(args, atlasSweepCalls())
+	maps.Copy(args, meetSweepArgs())
 	// NO RENAME, which is the container's lead's: the sweep's chart leads
 	// projects and nothing else, and a save is what is being swept.
 	args[builtin.SavePageTool] = map[string]any{"page": "p1", "base_version": 4, "body": "plain"}
@@ -604,7 +618,6 @@ func commentSweepArgs(artifact string, th artifactsdomain.CommentThread) map[str
 // plain words, so whatever an answer carries of the sweep's came from a store.
 func sweepArgs(artifact string) map[string]map[string]any {
 	return map[string]map[string]any{
-		builtin.A2AAskTool:               {"target": "agent-ceo", "brief": "a plain brief"},
 		builtin.AnswerExecutorTool:       {"turn_id": "turn-1", "launch_id": "launch-turn-1", "answer": "yes"},
 		builtin.ArtifactFormatTool:       {"kind": "doc"},
 		builtin.ArtifactMarkInboxTool:    {"read": []any{"r-1"}},

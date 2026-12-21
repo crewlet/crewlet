@@ -126,27 +126,38 @@ func TestAStartedSeatContinuesTheCallersConversationElseItsTaskElseTheMeets(t *t
 	}
 }
 
-// A CALL ASKS EACH SEAT ONCE, AND NEVER ITS OWN: a seat named twice is asked
-// once, needed if either naming needed it; the caller's own seat, an empty
-// name, no seat and more than the colleagues a meet holds are refused.
+// A CALL ASKS EACH SEAT AND RUN ONCE, AND NEVER ITS OWN: a seat or run named
+// twice is asked once, needed if either naming needed it; a run of the
+// caller's seat is asked beside the seats; the caller's own seat, the calling
+// run, an empty name, nobody and more than the colleagues a meet holds are
+// refused.
+//
+// Mutation: dedupe runs by seat alone, or let the calling run through, and
+// this goes red.
 func TestACallAsksEachSeatOnceAndNeverItsOwn(t *testing.T) {
 	t.Parallel()
-	got, err := meetInvitesOf("lead", []meetInvite{{Seat: "swe"}, {Seat: " qa "}, {Seat: "swe", Needed: true}})
-	if err != nil || len(got) != 2 || got[0] != (meetInvite{Seat: "swe", Needed: true}) ||
-		got[1] != (meetInvite{Seat: "qa"}) {
-		t.Errorf("the seats asked are %+v (%v), want swe needed and qa, each once", got, err)
+	caller := sandbox.PendingRun{AgentHandle: "lead", TurnID: "turn-1"}
+	got, err := meetInvitesOf(caller, []meetInvite{{Seat: "swe"}, {Seat: " qa "}, {Seat: "swe", Needed: true},
+		{Seat: "lead", Run: "turn-2"}, {Seat: "lead", Run: "turn-3"}, {Seat: "lead", Run: "turn-2", Needed: true}})
+	if err != nil || len(got) != 4 || got[0] != (meetInvite{Seat: "swe", Needed: true}) ||
+		got[1] != (meetInvite{Seat: "qa"}) || got[2] != (meetInvite{Seat: "lead", Run: "turn-2", Needed: true}) ||
+		got[3] != (meetInvite{Seat: "lead", Run: "turn-3"}) {
+		t.Errorf("the seats asked are %+v (%v), want swe needed, qa, lead/turn-2 needed and lead/turn-3, each "+
+			"once", got, err)
 	}
 	many := make([]meetInvite, meet.MaxColleagues+1)
 	for i := range many {
 		many[i].Seat = "seat-" + string(rune('a'+i))
 	}
 	for name, seats := range map[string][]meetInvite{
-		"its own seat": {{Seat: "swe"}, {Seat: "lead"}},
-		"an empty one": {{Seat: " "}},
-		"none":         nil,
-		"too many":     many,
+		"its own seat":                  {{Seat: "swe"}, {Seat: "lead"}},
+		"its own run":                   {{Seat: "swe"}, {Seat: "lead", Run: "turn-1"}},
+		"a run named as another seat's": {{Seat: "swe", Run: "turn-2"}},
+		"an empty one":                  {{Seat: " "}},
+		"none":                          nil,
+		"too many":                      many,
 	} {
-		if _, err := meetInvitesOf("lead", seats); err == nil {
+		if _, err := meetInvitesOf(caller, seats); err == nil {
 			t.Errorf("%s: the call was taken, want refused", name)
 		}
 	}

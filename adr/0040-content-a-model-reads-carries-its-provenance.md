@@ -255,3 +255,7 @@ taken and again where it is written to a harness). Only the engine's own tools
 attach one: a third-party server's image stays the one line describing it,
 since nothing the engine wrote says whose it is. A record of the call keeps the
 image's type and size, never the picture.
+
+## Amendment: a colleague's words arrive in a meet
+
+There is no agent-to-agent channel any more ([ADR-0216](0216-agents-meet-live.md)). A colleague's words reach a model as a meet's message, fenced as that colleague's, and Crewlet's own messages in a meet as the engine's.

@@ -330,14 +330,14 @@ func TestIdentityLineAndSectionAgreeOnATopLevelSeat(t *testing.T) {
 
 // THE REVIEW IS THE SMALLER PROMPT of one seat's turn (a one-line identity and
 // its rules, never the executor's scaffold); the turn's budget counts the
-// roster once on that premise. Measured with EVERY GATE ON in both (the
-// review's `a2a_ask`, referenceExecutor's), since an ungated review is the
-// smallest there is and would prove nothing.
+// roster once on that premise. Measured with EVERY GATE ON in the executor's
+// (referenceExecutor's), since an ungated one is the smallest there is and
+// would prove nothing; the review has no gate.
 func TestTheReviewPromptIsSmallerThanTheExecutors(t *testing.T) {
 	t.Parallel()
 	s := lead()
 	exec := BuildExecutor(s, referenceExecutor(t)).Text
-	review := BuildReview(s, ReviewInput{OffersA2A: true}).Text
+	review := BuildReview(s, ReviewInput{}).Text
 	if len(review) >= len(exec) {
 		t.Errorf("review prompt (%d) is not smaller than the executor's (%d)",
 			len(review), len(exec))
@@ -363,7 +363,7 @@ var forbiddenToolNames = []string{
 func TestPhaseContractsNameNoVendorTools(t *testing.T) {
 	t.Parallel()
 	excludes(t, BuildExecutor(engineer(), ExecutorInput{}).Text, forbiddenToolNames...)
-	excludes(t, BuildReview(engineer(), ReviewInput{OffersA2A: true}).Text,
+	excludes(t, BuildReview(engineer(), ReviewInput{}).Text,
 		forbiddenToolNames...)
 }
 
@@ -372,8 +372,8 @@ func TestPhaseContractsNameNoVendorTools(t *testing.T) {
 func TestPhaseContractHeadersNameNoSpecificPlatforms(t *testing.T) {
 	t.Parallel()
 	contains(t, ExecutorHeader, "originating channel's reply tool")
-	// The review header with every gated rule rendered, so none hides a name.
-	review := reviewHeader(ReviewInput{OffersA2A: true})
+	// The review header as every seat's review renders it.
+	review := reviewHeader(ReviewInput{})
 	for _, product := range []string{"Slack", "Jira", "Confluence", "Copilot", "GitHub"} {
 		if strings.Contains(ExecutorHeader, product) {
 			t.Errorf("ExecutorHeader names %q", product)

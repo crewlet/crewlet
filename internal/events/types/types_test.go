@@ -36,9 +36,6 @@ func catalogue() []events.Payload {
 		// notification.go
 		ExternalNotification{}, TurnTriggerSkipped{},
 		NotificationsCoalesced{}, NotificationSkipped{}, WakeHeld{},
-		// a2a.go
-		A2ARequest{}, A2AMessage{},
-		A2AChannelOpened{}, A2AMessageSent{}, A2AChannelClosed{},
 		// meet.go
 		MeetMessage{}, MeetStart{},
 		MeetCalled{}, MeetJoined{}, MeetDeclined{}, MeetLeft{}, MeetMessageSent{}, MeetClosed{}, MeetConfirmed{},
@@ -112,11 +109,6 @@ func catalogue() []events.Payload {
 // publishes and decodes. Sorted, because it is compared against
 // events.RegisteredTypes.
 var wireTypes = []string{
-	"a2a_channel_closed",
-	"a2a_channel_opened",
-	"a2a_message",
-	"a2a_message_sent",
-	"a2a_request",
 	"agent_phase_completed",
 	"agent_phase_started",
 	"agent_spawned",
@@ -401,11 +393,6 @@ var wireTags = map[string][]string{
 	"notifications_coalesced":     {"agent_handle", "count", "first_at", "last_at", "notification_source", "partition_key"},
 	"notification_skipped":        {"detail", "handle", "notification_source", "reason"},
 	"wake_held":                   {"agent_handle", "agent_id", "notification_source", "origin"},
-	"a2a_request":                 {"channel_id", "content", "requester", "sender_role", "work_item", "work_item_basis", "working_for"},
-	"a2a_message":                 {"channel_id", "content", "question", "sender", "sender_role", "session_not_continued", "working_for"},
-	"a2a_channel_opened":          {"channel_id", "participants", "requester", "target", "turn_id", "work_key"},
-	"a2a_message_sent":            {"channel_id", "content", "message_id", "recipient", "sender", "sender_role", "turn_id", "work_key"},
-	"a2a_channel_closed":          {"channel_id", "closed_by", "duration_ms", "message_count", "participants", "turn_id", "work_key"},
 	"budget_exhausted":            {"agent_id", "budget_type", "max_tokens", "period", "resets_at", "role", "turn_id", "used_tokens", "window", "work_key"},
 	"budget_meters":               {"meter_id", "org", "seats", "seq", "timezone"},
 	"seat_inbox_waiting":          {"reporter_id", "seats", "seq"},
@@ -418,13 +405,13 @@ var wireTags = map[string][]string{
 	"llm_fleet_moved":             {"agent_id", "fleet", "from", "job", "role", "subject", "to", "turn_id", "why", "work"},
 	"llm_fleet_full":              {"first_room_at", "first_room_member", "fleet", "waiting"},
 	"llm_fleet_room":              {"fleet", "member", "released"},
-	"meet_message": {"asks_answer", "closing", "conversation", "from", "from_turn", "meet_id", "seq", "text", "to",
-		"work_item", "work_item_basis", "working_for"},
+	"meet_message": {"asks_answer", "closing", "conversation", "for", "from", "from_turn", "meet_id", "seq", "text",
+		"to", "work_item", "work_item_basis", "working_for"},
 	"meet_start":        {"caller", "claim_id", "meet_id", "message", "seat", "summary"},
-	"meet_called":       {"caller", "depth", "meet_id", "seats", "summary", "turn_id", "work", "work_key"},
-	"meet_joined":       {"how", "launch_id", "meet_id", "seat", "turn_id", "work_key"},
-	"meet_declined":     {"meet_id", "reason", "seat", "turn_id", "work_key"},
-	"meet_left":         {"meet_id", "reason", "seat", "turn_id", "work_key"},
+	"meet_called":       {"caller", "depth", "meet_id", "runs", "seats", "summary", "turn_id", "work", "work_key"},
+	"meet_joined":       {"how", "launch_id", "meet_id", "run", "seat", "turn_id", "work_key"},
+	"meet_declined":     {"meet_id", "reason", "run", "seat", "turn_id", "work_key"},
+	"meet_left":         {"meet_id", "reason", "run", "seat", "turn_id", "work_key"},
 	"meet_message_sent": {"asks_answer", "closing", "content", "meet_id", "sender", "seq", "to", "turn_id", "work_key"},
 	"meet_closed": {"close_reason", "closed_by", "duration_ms", "meet_id", "message_count", "outcome", "turn_id",
 		"work_key"},
@@ -1131,6 +1118,7 @@ func TestATriggerNamesWhatStartedTheTurn(t *testing.T) {
 	t.Parallel()
 	chat := TriggerOrigin{Kind: OriginChatMessage, ID: "msg-1", Reason: "answerer"}
 	early := TriggerOrigin{Kind: OriginChatMessage, ID: "msg-0", Reason: "answerer"}
+	meetOrigin := uuid.MustParse("6f1c2d3e-4a5b-4c6d-8e7f-9a0b1c2d3e4f")
 	trace := events.TraceContext{}
 	for name, tc := range map[string]struct {
 		event *events.Event
@@ -1140,14 +1128,16 @@ func TestATriggerNamesWhatStartedTheTurn(t *testing.T) {
 			Origin: chat}, trace), chat},
 		"a schedule": {events.New(TaskAssigned{Schedule: "daily standup"}, trace),
 			TriggerOrigin{Kind: OriginSchedule, ID: "daily standup"}},
-		"a colleague's ask": {events.New(A2ARequest{ChannelID: "ch-1"}, trace),
-			TriggerOrigin{Kind: OriginColleagueAsk, ID: "ch-1"}},
 		"a code notice": {events.New(ExternalNotification{NotificationSource: "code",
 			Origin: TriggerOrigin{Kind: OriginCodeChange, ID: "web!42", Reason: "review_requested"}}, trace),
 			TriggerOrigin{Kind: OriginCodeChange, ID: "web!42", Reason: "review_requested"}},
 		"an alarm": {events.New(ExternalNotification{NotificationSource: "alarms",
 			Origin: TriggerOrigin{Kind: OriginAlarm, ID: "feed_stopped:code", Reason: "fired"}}, trace),
 			TriggerOrigin{Kind: OriginAlarm, ID: "feed_stopped:code", Reason: "fired"}},
+		"a meet's call": {events.New(MeetStart{MeetID: meetOrigin, Seat: "swe"}, trace),
+			TriggerOrigin{Kind: OriginMeet, ID: meetOrigin.String()}},
+		"a meet's message": {events.New(MeetMessage{MeetID: meetOrigin, Seq: 3, From: "lead"}, trace),
+			TriggerOrigin{Kind: OriginMeet, ID: meetOrigin.String()}},
 		"a vendor's message": {events.New(ExternalNotification{NotificationSource: "slack"},
 			trace), TriggerOrigin{}},
 		"a burst of messages": {events.New(ExternalNotification{NotificationSource: "chat",

@@ -93,9 +93,9 @@ type Event struct {
 	ParentSpanID string `json:"parent_span_id"`
 
 	// Turn-engine bookkeeping. Populated on outbound events by the turn
-	// engine and forwarded by the notification and A2A services, so an
-	// agent woken by a colleague handoff inherits the correct depth and
-	// chain.
+	// engine and forwarded wherever one turn wakes another (a notification,
+	// a meet), so an agent woken by a colleague inherits the correct depth
+	// and chain.
 	DelegationDepth int      `json:"delegation_depth"`
 	ParentTurnID    string   `json:"parent_turn_id"`
 	DelegationChain []string `json:"delegation_chain,omitempty"`

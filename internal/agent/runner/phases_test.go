@@ -340,6 +340,9 @@ type buildOpts struct {
 
 	// runs is the runs in flight around the run ([runner.Config.Runs]).
 	runs runner.RunsAround
+
+	// meets is the meet desk ([runner.Config.Meets]).
+	meets runner.Meets
 }
 
 func buildWith(t *testing.T, entries []phase.Entry, opts buildOpts) (*runner.Runner, *tools.Registry) {
@@ -434,6 +437,7 @@ func buildWith(t *testing.T, entries []phase.Entry, opts buildOpts) (*runner.Run
 		RepoTrust:         opts.repoTrust,
 		Browser:           opts.browser,
 		Runs:              opts.runs,
+		Meets:             opts.meets,
 		Turn:              runTurn,
 		Budget:            opts.budget,
 		Sessions:          sessions,

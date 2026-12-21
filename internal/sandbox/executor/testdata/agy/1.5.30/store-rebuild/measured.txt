@@ -1,0 +1,33 @@
+# antigravity-cli 1.5.30 (the published linux-x64 build, by its SHA-512),
+# headless (stream-json), against a stand-in Gemini API on loopback that logs
+# every request whole and answers "OK"; each home fresh, with the key sign-in.
+#
+# Turn 1 in home A: "Keep this phrase: <VALUE>. Reply OK.", VALUE a planted
+# 32-byte value. Its conversation store, conversations/<id>.db, then put
+# through this package's take: scrubTar over an archive holding it, with
+# VALUE the engine's value, so the store was set aside, rebuilt through the
+# driver (tursogo 0.8.4) by rebuildStore and kept, VALUE replaced in every
+# value by its marker, [r1] filled with * to VALUE's length. The rebuild
+# reserved 5,111,808 bytes of the rebuild room.
+#
+# Turn 2, "Second turn, reply DONE2.", resumed (--resume <id>) in two fresh
+# homes, one holding the store as agy wrote it (control), one the take's:
+#
+#                          control         rebuilt
+#   store, bytes           458,752         425,984
+#   store, VALUE / [r1]    3 / 0           0 / 3
+#   store pragmas          page_size 32768, user_version 1, encoding UTF-8,
+#                          journal WAL in both; auto_vacuum 2 / 0 (the
+#                          driver writes none)
+#   store CREATE text      2 of 11 objects identical: the driver writes its
+#                          own spacing (",`x`" as ", `x`", false as FALSE)
+#   exit                   0               0
+#   events                 init 1, step_update 3, result 1, in both
+#   turn 2's request       41,928 B        41,928 B
+#     VALUE / [r1]         1 / 0           0 / 1
+#   steps after turn 2     5               5
+#   store after turn 2     VALUE 3, [r1] 0; VALUE 0, [r1] 3; -wal 0 B in both
+#   integrity_check        ok              ok
+#
+# So agy 1.5.30 resumes the take's rebuilt store as it does its own, at the
+# same request size, with the marker where the value was.

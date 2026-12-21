@@ -489,7 +489,7 @@ func TestTheDispatchedRequestCarriesEveryFieldTheLoopGatesOn(t *testing.T) {
 // trigger reaches the loop with an obligation the gates cannot read.
 func TestEveryDerivableReplyReachesTheLoop(t *testing.T) {
 	t.Parallel()
-	for _, want := range []turn.Reply{turn.NoReply(), turn.ToolReply("slack"), turn.EngineReply()} {
+	for _, want := range []turn.Reply{turn.NoReply(), turn.ToolReply("slack")} {
 		if got := turnInputFor(Request{WorkKey: "wk", RunID: "run"}, want).Reply; !got.Equal(want) {
 			t.Errorf("Reply = %q, want %q", got, want)
 		}

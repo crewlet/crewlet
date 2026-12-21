@@ -32,7 +32,7 @@ fired it).
 | Any launch, of a session a run [ran out of context](#a-session-that-ran-out-of-context-is-retired) in | Never that session: a session of its own |
 | Anything else | A session of its own, and where a session was lost, it says why ([When a run does not continue its session](#when-a-run-does-not-continue-its-session)) |
 
-A turn that serves no conversation (a colleague's ask, a generic source's wake)
+A turn that serves no conversation (a generic source's wake)
 continues nothing from an earlier turn: its own relaunches continue its session,
 and its next wake starts fresh.
 
@@ -49,12 +49,11 @@ has the mechanism):
   reviewer's last word; whether its reply reached each party waiting and on what
   surfaces, every one it owed named, or that this is not known; what its
   reviewer said landed; what blocked it; who stopped it and why; what failed,
-  as the engine recorded it; that its newest session was not kept, and why; the
-  engine's answer to a colleague's ask it took up; and what it was asked. A
-  reply that reached the party waiting is not said again; one that did not may
-  still be owed; everything else a turn did took effect, so follow up rather
-  than redo. It is history, not current state: where it and the task disagree,
-  the task wins.
+  as the engine recorded it; that its newest session was not kept, and why; and
+  what it was asked. A reply that reached the party waiting is not said again;
+  one that did not may still be owed; everything else a turn did took effect,
+  so follow up rather than redo. It is history, not current state: where it and
+  the task disagree, the task wins.
 - **Where the new turn begins.** A continued session gets a lead first, saying:
   everything above is the conversation through the base's turn and the instant it
   ended (where that turn's end said it went on past the session, up to the instant
@@ -168,7 +167,7 @@ older session instead, which ends before that work."
 |---|---|---|
 | `too_large` | yes | the session was past what one is kept at, taken or sealed: 94 MiB in all, at most 48 MiB of it text ([code sandbox](code-sandbox.md#a-sessions-large-payloads-kept-apart)) |
 | `keep_failed` | yes | its take, pack, scrub or stream failed, a taker lease or the company's policy could not be read, the run's bridged log could not be read, or a minted session was not bound |
-| `no_spool_room` | yes | the node's spools held their whole room for the take's minute ([code sandbox](code-sandbox.md#a-sessions-spools-on-its-node)) |
+| `no_spool_room` | yes | the node's spools, or its store rebuilds, held their whole room for the take's minute ([code sandbox](code-sandbox.md#a-sessions-spools-on-its-node)) |
 | `store_refused` | yes | the object store refused the upload, or took none of it however often it was asked within the keep's budget; its reservation or the seat's session budget spent |
 | `log_refused` | yes | the executor log refused the capture's record or never answered it, its row names another, or the conversation could not be read |
 | `capture_late` | yes | a newer capture was still being kept past what a capture of its size takes at the floors (eight and a half minutes for half a mebibyte, thirty-four at the text bound and fifty-eight and two thirds at the kept bound, thirty seconds more for each media object its take cut apart), which a relaunch waits out and no longer ([code sandbox](code-sandbox.md#a-relaunch-continues-the-turns-session)) |
@@ -211,10 +210,8 @@ own box holds, which went on past every capture of it.
   card on the turn says it in its header and its body, and an executor's page on
   the running launch and on each collected one;
 - the turn's conversation is told the turn's first verdict, once per turn and in
-  its sentence alone, never the detail: a colleague who asked over
-  [A2A](event-system.md#ephemeral-a2a-channels-internala2a) beside the engine's
-  answer, in a field of its own read after the colleague's words and outside
-  their fence; a conversation on the engine's own [chat](chatlet.md), once the
+  its sentence alone, never the detail: a conversation on the engine's own
+  [chat](chatlet.md), once the
   turn's end is on the executor log, in a line of the engine's own, in the
   thread the turn answers or its direct conversation, which wakes nobody. A turn
   whose run's record is gone by its end (finished by the seat's next holder, or

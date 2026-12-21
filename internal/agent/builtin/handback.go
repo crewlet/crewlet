@@ -6,8 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
-	"strings"
 
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/decision"
@@ -57,8 +57,8 @@ func (t *HandBack) Description() string {
 		"its heading. It then runs as a turn of its own once this run leaves the seat, and that turn answers " +
 		"it, so this run owes it nothing: use it for a message that asks for work your requester's ask " +
 		"does not cover. There is no undo. Only a message filed for the job running now can be handed " +
-		"back: one another run sent, one given before this run last started or stopped for an " +
-		"answer, or a note, which states no id, cannot be, so answer it, or escalate it."
+		"back: one given before this run last started or stopped for an answer, or a note, which " +
+		"states no id, cannot be, so answer it, or escalate it."
 }
 
 // Parameters is the hand-back's schema.
@@ -144,25 +144,9 @@ func handBackNotRunning() tools.Result {
 		"messages are answered as its ending left them. End your turn.")
 }
 
-// handBackRefusal says each wake a hand-back refused and why, by id.
+// handBackRefusal says each wake a hand-back refused, by id: every refusal is
+// [sandbox.HandBackNotHanded].
 func handBackRefusal(r *sandbox.WakeRefused) string {
-	var never, fromRuns []string
-	for id, why := range r.Wakes {
-		if why == sandbox.HandBackFromRun {
-			fromRuns = append(fromRuns, id)
-			continue
-		}
-		never = append(never, id)
-	}
-	slices.Sort(never)
-	slices.Sort(fromRuns)
-	var said []string
-	if len(never) > 0 {
-		said = append(said, "not filed for the job running now, the only job that hands back a message "+
-			"(one from before this run last started or stopped for an answer is not): "+words.And(never))
-	}
-	if len(fromRuns) > 0 {
-		said = append(said, "sent by another run, which waits on no answer: "+words.And(fromRuns))
-	}
-	return strings.Join(said, "; ")
+	return "not filed for the job running now, the only job that hands back a message (one from before " +
+		"this run last started or stopped for an answer is not): " + words.And(slices.Sorted(maps.Keys(r.Wakes)))
 }

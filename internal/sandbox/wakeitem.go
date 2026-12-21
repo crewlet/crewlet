@@ -55,17 +55,10 @@ type SealedWake struct {
 	// At is when the store filed it, on the clock of the node that did.
 	At time.Time `json:"at"`
 
-	// From is the turn id of the run that sent it with `message_run`, "" for a
-	// wake from the seat's inbox: IN THE CLEAR, so the store holds the job to
-	// [MaxJobRunMessages] and a reader opens it in the run messages' own seal
-	// domain, whose body names the same run, so no writer of the store can
-	// say a wake is a run's message nor a run's message a wake (ADR-0176).
-	From string `json:"from,omitempty"`
-
 	// HandedBack is the run's job handing the wake back to its writer, to run
 	// as a turn of its own ([PendingStore.HandBackWakes]); nil for one it kept.
-	// IN THE CLEAR, as From is: no seal says who reads it, and a writer of the
-	// store who set it could only make its delivery run once more.
+	// IN THE CLEAR: no seal says who reads it, and a writer of the store who
+	// set it could only make its delivery run once more.
 	HandedBack *WakeHandBack `json:"handed_back,omitempty"`
 
 	// Extra is every key of the section this build does not know: see
@@ -185,9 +178,6 @@ func (s *CoordStore) FileWake(ctx context.Context, turnID string, filing WakeFil
 	case filing.Launch == "" || !validWakeID(wake.ID) || len(wake.Sealed) == 0:
 		return RunNote{}, fmt.Errorf("sandbox: a wake for run %s names its job, its seal, and an id of 1 to %d "+
 			"bytes of the id charset", turnID, MaxWakeIDBytes)
-	case wake.From != "" && !validWakeID(wake.From):
-		return RunNote{}, fmt.Errorf("sandbox: wake %s for run %s names a sending run outside the id charset",
-			wake.ID, turnID)
 	case len(wake.Sealed) > MaxWakeItemBytes:
 		return RunNote{}, fmt.Errorf("sandbox: wake %s for run %s is sealed in %d bytes, past the %d a wake item "+
 			"holds: %w", wake.ID, turnID, len(wake.Sealed), MaxWakeItemBytes, ErrWakeTooLarge)
@@ -197,18 +187,13 @@ func (s *CoordStore) FileWake(ctx context.Context, turnID string, filing WakeFil
 	}
 	wake.At = s.clock()
 	var (
-		item                        RunNote
-		closed, spent, others, full bool
+		item                RunNote
+		closed, spent, full bool
 	)
 	_, won, found, err := s.writeFound(ctx, turnID, true, Fence{}, func(run *PendingRun) bool {
-		item, closed, spent, others, full = RunNote{}, false, false, false, false
+		item, closed, spent, full = RunNote{}, false, false, false
 		if run.LaunchID != filing.Launch || !slices.Contains(ItemStatuses, run.Status) {
 			closed = true
-			return false
-		}
-		if wake.From != "" && runMessagesIn(run.Steer.Notes, filing.Launch) >= MaxJobRunMessages &&
-			!slices.ContainsFunc(run.Steer.Notes, func(n RunNote) bool { return n.holdsWake(wake.ID) }) {
-			others = true
 			return false
 		}
 		notes := slices.Clone(run.Steer.Notes)
@@ -265,9 +250,6 @@ func (s *CoordStore) FileWake(ctx context.Context, turnID string, filing WakeFil
 	case spent:
 		return RunNote{}, fmt.Errorf("sandbox: wake %s for run %s's job %s: %w", wake.ID, turnID,
 			filing.Launch, ErrWakesSpent)
-	case others:
-		return RunNote{}, fmt.Errorf("sandbox: message %s for run %s's job %s, which holds %d from other runs: %w",
-			wake.ID, turnID, filing.Launch, MaxJobRunMessages, ErrRunMessagesSpent)
 	case full:
 		return RunNote{}, fmt.Errorf("sandbox: wake %s would put run %s in meet %s: %w", wake.ID, turnID,
 			filing.Meet.ID, ErrRunMeetsFull)
@@ -282,16 +264,11 @@ func (n RunNote) holdsWake(id string) bool {
 
 // joinable reports whether wake may join item, its job's newest wake item: one
 // waiting that nothing served, no hook and no poll, with room under
-// [MaxItemWakes] and [MaxWakeItemBytes], neither of them another run's message. A wake joining an item once served
+// [MaxItemWakes] and [MaxWakeItemBytes]. A wake joining an item once served
 // would reach no harness: a hook serves an item once, and a poll's harness has
 // admitted it as it was.
 func joinable(item RunNote, wake SealedWake) bool {
 	if !item.Waiting() || item.Served != "" || len(item.Serves) > 0 || len(item.Wake.Wakes) >= MaxItemWakes {
-		return false
-	}
-	// ANOTHER RUN'S MESSAGE IS AN ITEM OF ITS OWN, so it is handed over whole,
-	// never left out of an item's answer for length (ADR-0176).
-	if wake.From != "" || slices.ContainsFunc(item.Wake.Wakes, func(w SealedWake) bool { return w.From != "" }) {
 		return false
 	}
 	size := len(wake.Sealed)
@@ -332,13 +309,10 @@ const (
 	// relaunch among them, whose delivery that let go of), or one nothing
 	// served it.
 	HandBackNotHanded HandBackWhy = "not_handed"
-	// HandBackFromRun is another run's message ([SealedWake.From]), which no
-	// delivery of the seat stands for.
-	HandBackFromRun HandBackWhy = "from_run"
 )
 
-// Valid reports whether w is one of the two.
-func (w HandBackWhy) Valid() bool { return w == HandBackNotHanded || w == HandBackFromRun }
+// Valid reports whether w is one this build names.
+func (w HandBackWhy) Valid() bool { return w == HandBackNotHanded }
 
 // WakeRefused is the wakes a hand-back refused, by id, and why: nothing was
 // handed back ([PendingStore.HandBackWakes]).
@@ -364,9 +338,6 @@ func handBackPlace(notes []RunNote, launch, id string) (item, wake int, why Hand
 		return item, -1, HandBackNotHanded
 	}
 	wake = slices.IndexFunc(notes[item].Wake.Wakes, func(w SealedWake) bool { return w.ID == id })
-	if notes[item].Wake.Wakes[wake].From != "" {
-		return item, wake, HandBackFromRun
-	}
 	return item, wake, ""
 }
 
@@ -398,10 +369,10 @@ func (r PendingRun) HandBackRefused(launch string, ids []string) error {
 // See the contract on [PendingStore].
 //
 // ONE LIVE WRITE, all or nothing, pinned to the job and [ItemStatuses]: each id
-// names a wake of an item filed for that job and served to it, never another
-// run's message, else nothing is written and [*WakeRefused] names each. A wake
-// already handed back is left as it is. The answer is every item holding one of
-// ids, as the record now holds it.
+// names a wake of an item filed for that job and served to it, else nothing is
+// written and [*WakeRefused] names each. A wake already handed back is left as
+// it is. The answer is every item holding one of ids, as the record now holds
+// it.
 func (s *CoordStore) HandBackWakes(ctx context.Context, turnID, launch string, ids []string) ([]RunNote, error) {
 	if launch == "" || len(ids) == 0 {
 		return nil, fmt.Errorf("sandbox: a hand-back on run %s names its job and a wake", turnID)

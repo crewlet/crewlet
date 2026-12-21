@@ -51,7 +51,7 @@ func TestALateCallReachesItsRoundsLogThroughItsSessionsLedger(t *testing.T) {
 		t.Fatalf("the relaunch works in round %q, want the one it carried on, %q", next.Round, first.Round)
 	}
 	started := time.Date(2026, 11, 9, 9, 0, 0, 0, time.UTC)
-	if err := l.Record(ctx, "run-1", mcpbridge.Call{Call: tools.Call{Name: "a2a_ask"}, Seq: 1,
+	if err := l.Record(ctx, "run-1", mcpbridge.Call{Call: tools.Call{Name: "call_meet"}, Seq: 1,
 		StartedAt: started}); err != nil {
 		t.Fatalf("Record: %v", err)
 	}
@@ -60,7 +60,7 @@ func TestALateCallReachesItsRoundsLogThroughItsSessionsLedger(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BridgeLog: %v", err)
 	}
-	if len(logged.Calls) != 1 || logged.Calls[0].Name != "a2a_ask" || !logged.Calls[0].Late {
+	if len(logged.Calls) != 1 || logged.Calls[0].Name != "call_meet" || !logged.Calls[0].Late {
 		t.Fatalf("the round's log lists %+v, want the old session's late call, marked", logged.Calls)
 	}
 	// AND A RESUME OF THE NEXT JOB HANDS THE RUNNER THE CALL MARKED, which no
@@ -110,7 +110,7 @@ func TestARecordOfAnEarlierRoundReachesTheNextRoundsLogThroughItsSessionsLedger(
 		t.Fatalf("the send-back works in round %q, the one before it: the case exercises nothing", next.Round)
 	}
 	started := time.Date(2026, 11, 18, 9, 0, 0, 0, time.UTC)
-	if err := l.Record(ctx, "run-1", mcpbridge.Call{Call: tools.Call{Name: "a2a_ask"}, Seq: 4,
+	if err := l.Record(ctx, "run-1", mcpbridge.Call{Call: tools.Call{Name: "call_meet"}, Seq: 4,
 		StartedAt: started, Abandoned: true}); err != nil {
 		t.Fatalf("the record of the earlier round answered %v, want no error", err)
 	}
@@ -121,7 +121,7 @@ func TestARecordOfAnEarlierRoundReachesTheNextRoundsLogThroughItsSessionsLedger(
 	if err != nil {
 		t.Fatalf("BridgeLog: %v", err)
 	}
-	if len(logged.Calls) != 1 || logged.Calls[0].Name != "a2a_ask" || !logged.Calls[0].Late ||
+	if len(logged.Calls) != 1 || logged.Calls[0].Name != "call_meet" || !logged.Calls[0].Late ||
 		logged.Calls[0].Seq != 0 {
 		t.Errorf("the next round's log lists %+v, want the earlier round's call, late with no place", logged.Calls)
 	}
@@ -187,14 +187,14 @@ func TestAResumeHandsTheRunnerHowManyLateCallsItsLogDropped(t *testing.T) {
 // dropped.
 func TestALaunchedSessionsCallOutlivingItsJobIsListedInItsRound(t *testing.T) {
 	t.Parallel()
-	asked := newHeldTool("a2a_ask")
+	asked := newHeldTool("call_meet")
 	run := launchBridged(t, "t-late-round", asked)
 	first := run.row(t, "t-late-round")
 
 	answered := make(chan struct{})
 	go func() {
 		defer close(answered)
-		run.call(t, "a2a_ask")
+		run.call(t, "call_meet")
 	}()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -213,7 +213,7 @@ func TestALaunchedSessionsCallOutlivingItsJobIsListedInItsRound(t *testing.T) {
 	<-answered
 
 	logged := run.calls(t, "t-late-round")
-	if len(logged.Calls) != 1 || logged.Calls[0].Name != "a2a_ask" || !logged.Calls[0].Late {
+	if len(logged.Calls) != 1 || logged.Calls[0].Name != "call_meet" || !logged.Calls[0].Late {
 		t.Fatalf("the round's log lists %+v, want the call that outlived its job, marked late", logged.Calls)
 	}
 }
@@ -293,7 +293,7 @@ func TestALateCallsAppendIsAskedOnceAndAnswersNoError(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		store := &replacedStore{}
 		l, _ := readingLedger(store)
-		if err := l.Record(t.Context(), "run-1", mcpbridge.Call{Call: tools.Call{Name: "a2a_ask"}, Seq: 1}); err != nil {
+		if err := l.Record(t.Context(), "run-1", mcpbridge.Call{Call: tools.Call{Name: "call_meet"}, Seq: 1}); err != nil {
 			t.Errorf("a late call's update answered %v, want no error: an error is one its bridge says, and "+
 				"an owed one it asks for again", err)
 		}

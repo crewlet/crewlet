@@ -19,8 +19,8 @@ import (
 // it does not (measured on 1.5.30), and which the engine reads
 // ([agyTranscriptMember]); then `crewlet-roots/<id>`, the roots it was ever
 // given ([agyGiven]), where the box holds them; then its plan files
-// ([sessionPlans]). The store passes the scrub at its own length
-// ([rewriteStore]). A layout an older reader cannot read is a new format.
+// ([sessionPlans]). The scrub rebuilds the store ([storeAside]). A layout an
+// older reader cannot read is a new format.
 const agyArchiveFormat = 1
 
 // ArchiveFormat is the layout a run packs its conversation in ([carrier]).
@@ -344,10 +344,11 @@ func agyGivenMember(paths Paths, indent string) string {
 		agyGivenDir)
 }
 
-// agyNoSaver is why a box with no note helper saves no conversation: the
-// helper is what copies the store beside its working harness.
-const agyNoSaver = "this box has no note helper for its machine, which copies Antigravity CLI's store " +
-	"beside its working harness"
+// agyNoSaver is why a box holding no note helper saves no conversation: the
+// helper is what copies the store beside its working harness. A run never
+// starts without it ([agyHelper]), so only its removal since leaves none.
+const agyNoSaver = "this box holds no note helper, which copies Antigravity CLI's store beside its working " +
+	"harness"
 
 // agyNoteSaver is the shell that has the box's note helper write out, the
 // store of the conversation "$s" folded at its last commit (its agy-save),

@@ -57,6 +57,21 @@ func stagedJournal(dir string) string { return CredentialJournal(dir) + ".tmp" }
 // held to, decompressed.
 const MaxCredentialBytes = 1 << 20
 
+// ReadCredentialFile reads in, the login file at path, whole, refused past
+// [MaxCredentialBytes] without reading on: the shared login would not hold it,
+// and the copy a home's harness or a box's run wrote does not get to size the
+// engine's memory. path is what an error names.
+func ReadCredentialFile(in io.Reader, path string) ([]byte, error) {
+	content, err := io.ReadAll(io.LimitReader(in, MaxCredentialBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("reading %s: %w", path, err)
+	}
+	if len(content) > MaxCredentialBytes {
+		return nil, fmt.Errorf("%s is larger than %d bytes, which is not a login", path, MaxCredentialBytes)
+	}
+	return content, nil
+}
+
 // journalVersion is the one journal shape this build writes and finishes. A
 // journal of another version is refused rather than read, because a build that
 // finished a write it only half understood would put a login nobody wrote in

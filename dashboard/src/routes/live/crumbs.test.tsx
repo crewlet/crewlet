@@ -3,16 +3,16 @@
  * under Activity.
  *
  * Every screen here draws a name for its object — a turn's plan summary, a
- * trace's opening span, an event's own sentence, an executor's task, who
- * asked whom on an A2A channel — and for as long as none of them published it,
- * the frame around them had nothing and fell back to the one thing the route
- * carries: the id. So a reader's recents was a stack of uuids, the trail ended
- * in one, and four tabs open on four turns were four indistinguishable hex
- * strings. The machinery was already there and right — `crumbsFor` takes the
- * labels a screen publishes, `Shell` titles the tab from the trail it builds
- * and `remember` stores that same string — and these five screens were the
- * ones not holding up their end of it. `Seat.crumb.test.tsx` is the same bug,
- * caught earlier, on the seat screen.
+ * trace's opening span, an event's own sentence, an executor's task — and for
+ * as long as none of them published it, the frame around them had nothing and
+ * fell back to the one thing the route carries: the id. So a reader's recents
+ * was a stack of uuids, the trail ended in one, and four tabs open on four
+ * turns were four indistinguishable hex strings. The machinery was already
+ * there and right — `crumbsFor` takes the labels a screen publishes, `Shell`
+ * titles the tab from the trail it builds and `remember` stores that same
+ * string — and these four screens were the ones not holding up their end of
+ * it. `Seat.crumb.test.tsx` is the same bug, caught earlier, on the seat
+ * screen.
  *
  * THE ID STAYS WHERE THERE IS NO NAME, which is the other half and the easier
  * one to break: a placeholder is a worse label than an identifier, because two
@@ -28,7 +28,6 @@ import { TurnScreen } from "./Turn.tsx";
 import { TraceScreen } from "./Trace.tsx";
 import { EventScreen } from "./Event.tsx";
 import { ExecutorScreen } from "./Executors.tsx";
-import { ChannelScreen } from "./Conversations.tsx";
 import { Shell } from "~/app/Shell.tsx";
 import { Router } from "~/app/router.tsx";
 import { ClientContext } from "~/lib/store-hooks.ts";
@@ -36,8 +35,7 @@ import { FRAME_ANSWERS } from "~/test/viewer.ts";
 import { noteReader } from "~/lib/reader.ts";
 import { recentsKey, resetForTest } from "~/lib/recents.ts";
 import { LiveSocket, Store } from "~/protocol/index.ts";
-import type { EventRecord, OrgProjection } from "~/protocol/index.ts";
-import { withDerived } from "~/test/org.ts";
+import type { EventRecord } from "~/protocol/index.ts";
 import { afterMicrotasks } from "~/test/settle.ts";
 
 class InertWebSocket {
@@ -75,15 +73,9 @@ async function settle() {
  * entry are four things `Shell` derives from one published value, and a test
  * that rendered the screen alone would assert none of them.
  */
-function mount(
-  hash: string,
-  node: ReactNode,
-  answers: Record<string, unknown>,
-  org?: OrgProjection,
-) {
+function mount(hash: string, node: ReactNode, answers: Record<string, unknown>) {
   location.hash = hash;
   const store = new Store();
-  if (org) store.applyOrg(withDerived(org));
   const socket = new LiveSocket(store);
   (socket as unknown as { query: (what: string) => Promise<unknown> }).query = (what: string) =>
     Promise.resolve(answers[what] ?? FRAME_ANSWERS[what] ?? {});
@@ -326,40 +318,4 @@ test("an executor is named by the task it was given", async () => {
 
   expect(here()).toBe("Drop the Pulsar backend");
   expect(recents()).toEqual(["Drop the Pulsar backend"]);
-});
-
-const CHANNEL = "77e58cab-c425-4036-9911-aa0b1c2d3e4f";
-
-test("an A2A channel is named by who asked whom", async () => {
-  mount(
-    `#/live/a2a/${CHANNEL}`,
-    <ChannelScreen id={CHANNEL} />,
-    {
-      a2a_channels: {
-        available: true,
-        channels: [
-          {
-            id: CHANNEL,
-            requester: "ceo",
-            target: "cto",
-            messages: 2,
-            opened_at: "2026-09-13T10:00:00Z",
-            last_at: "2026-09-13T10:01:00Z",
-            closed_at: "",
-          },
-        ],
-      },
-    },
-    {
-      name: "Acme",
-      roles: [
-        { name: "Chief Executive Officer", handle: "ceo" },
-        { name: "Chief Technology Officer", handle: "cto" },
-      ],
-    },
-  );
-  await settle();
-
-  expect(here()).toBe("Chief Executive Officer → Chief Technology Officer");
-  expect(recents()).toEqual(["Chief Executive Officer → Chief Technology Officer"]);
 });

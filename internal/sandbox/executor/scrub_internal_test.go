@@ -342,7 +342,7 @@ func TestATarIsWrittenWithEachMembersSizeAsRewritten(t *testing.T) {
 	})
 	s := newScrubber([]string{"opaque-engine-value"})
 	var out bytes.Buffer
-	err := scrubTar(bytes.NewReader(archive), reopenOf(archive), &out, s, testBounds)
+	err := scrubTar(t.Context(), bytes.NewReader(archive), reopenOf(archive), &out, s, testBounds)
 	if err != nil {
 		t.Fatalf("scrubTar: %v", err)
 	}
@@ -392,7 +392,7 @@ func TestAChangedArchiveNamesItsMemberShort(t *testing.T) {
 		"its kind": tarOfMembers(t, []tarMember{{h: tar.Header{Name: name, Mode: 0o700, Typeflag: tar.TypeDir}}}),
 	} {
 		first := tarOf(t, map[string]string{name: torn})
-		err := scrubTar(bytes.NewReader(first), reopenOf(again), io.Discard, s, testBounds)
+		err := scrubTar(t.Context(), bytes.NewReader(first), reopenOf(again), io.Discard, s, testBounds)
 		if err == nil {
 			t.Errorf("%s: an archive that changed between its readings was written", change)
 			continue
@@ -501,10 +501,11 @@ func TestTheScrubReadsNothingPastItsBoundsAndRefusesNothingForItsLength(t *testi
 	bomb := tarOf(t, map[string]string{
 		"projects/p/s.jsonl": strings.Repeat(`{"text":"ordinary"}`+"\n", (2<<20)/20),
 	})
-	if err := scrubTar(bytes.NewReader(bomb), reopenOf(bomb), io.Discard, s, small); !errors.Is(err, errScrubBound) {
+	if err := scrubTar(t.Context(), bytes.NewReader(bomb), reopenOf(bomb), io.Discard, s,
+		small); !errors.Is(err, errScrubBound) {
 		t.Errorf("a tar expanding past its plaintext's bound: %v, want errScrubBound", err)
 	}
-	if err := scrubTar(bytes.NewReader(bomb), reopenOf(bomb), io.Discard, s, testBounds); err != nil {
+	if err := scrubTar(t.Context(), bytes.NewReader(bomb), reopenOf(bomb), io.Discard, s, testBounds); err != nil {
 		t.Errorf("the same tar within its bounds: %v", err)
 	}
 	export := gzipOf(t, `{"messages":[`+strings.Repeat(`"ordinary",`, (2<<20)/11)+`"end"]}`)
@@ -521,7 +522,8 @@ func TestTheScrubReadsNothingPastItsBoundsAndRefusesNothingForItsLength(t *testi
 			strings.Repeat(keyLine+"\n", (3<<20)/len(keyLine))},
 	} {
 		archive := tarOf(t, files)
-		if err := scrubTar(bytes.NewReader(archive), reopenOf(archive), io.Discard, s, testBounds); err != nil {
+		if err := scrubTar(t.Context(), bytes.NewReader(archive), reopenOf(archive), io.Discard, s,
+			testBounds); err != nil {
 			t.Errorf("%s: %v, want it kept", name, err)
 		}
 	}
@@ -561,7 +563,7 @@ func TestATarLeavesTheBoxWithOnlyItsSessionsFiles(t *testing.T) {
 			body: `{"subject":"opaque-engine-value","status":"in_prog`},
 	})
 	var out bytes.Buffer
-	if err := scrubTar(bytes.NewReader(archive), reopenOf(archive), &out,
+	if err := scrubTar(t.Context(), bytes.NewReader(archive), reopenOf(archive), &out,
 		newScrubber([]string{"opaque-engine-value"}), testBounds); err != nil {
 		t.Fatalf("scrubTar: %v", err)
 	}
@@ -1019,7 +1021,7 @@ func TestTheScrubKeepsEveryRecordWhereClaudeCodeFindsIt(t *testing.T) {
 	archive := tarOf(t, files)
 	var out bytes.Buffer
 	s := newScrubber([]string{ctSession, ltServer}).cuttingDefinitions(true)
-	if err := scrubTar(bytes.NewReader(archive), reopenOf(archive), &out, s, testBounds); err != nil {
+	if err := scrubTar(t.Context(), bytes.NewReader(archive), reopenOf(archive), &out, s, testBounds); err != nil {
 		t.Fatalf("scrubTar: %v", err)
 	}
 	scrubbed := untarOf(t, out.Bytes())

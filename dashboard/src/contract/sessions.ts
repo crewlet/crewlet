@@ -194,8 +194,6 @@ interface SessionEnding {
    *  cut to stay bounded, and the calls it kept show no delivery. Never sent
    *  beside `delivered`. */
   delivery_unknown?: boolean;
-  /** The engine's own outcome of a colleague's ask the turn answered. */
-  answer?: string;
   /** The reviewer's account of what landed — a model's words. */
   completed_work?: string;
   /** The executor's own evidence of what stopped a blocked round. */

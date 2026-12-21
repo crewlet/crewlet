@@ -663,7 +663,7 @@ func TestATurnAWriteWokeIsStillItsRequestersWhenItResumes(t *testing.T) {
 			t.Errorf("%s: the dispatched turn works for %+v, want ada", family.name, dispatched.WorkingFor)
 			continue
 		}
-		ref := sandboxTurnRef(t.Context(), dispatched, "SWE", nil)
+		ref := sandboxTurnRef(t.Context(), dispatched, "SWE")
 		if !reflect.DeepEqual(ref.WorkingFor, ada) {
 			t.Errorf("%s: the launch records the run working for %+v, want ada", family.name, ref.WorkingFor)
 		}

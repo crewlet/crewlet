@@ -91,12 +91,11 @@ func signInCases() []signInCase {
 			without: "endpoint that takes no key",
 		},
 		{
-			// Grok declares no login subcommand, so `crewlet llm login
-			// sub` refuses for it: the route that works is a login made
-			// with the harness by hand, adopted.
-			name: "a harness with no login command of its own", agent: "grok",
-			problem: "`crewlet llm login sub -from-host`",
-			without: "run `crewlet llm login sub`",
+			// Grok's login is `grok login`, which `crewlet llm login sub`
+			// runs: no longer a login made by hand and adopted.
+			name: "a harness whose login command the engine runs", agent: "grok",
+			problem: "run `crewlet llm login sub`",
+			without: "declares no login subcommand",
 		},
 		{
 			// A harness that keeps no login of its own (Qwen Code with its
@@ -110,9 +109,10 @@ func signInCases() []signInCase {
 		},
 		{
 			// Qwen Code's paid login is made with the harness by hand: the
-			// route is adopting it.
+			// route is adopting it, since `crewlet llm login sub` refuses.
 			name: "Qwen Code's paid login, not adopted", agent: "qwen-code",
 			problem: "`crewlet llm login sub -from-host`",
+			without: "run `crewlet llm login sub`",
 		},
 		{
 			name: "Qwen Code's paid login on disk", agent: "qwen-code", files: true,

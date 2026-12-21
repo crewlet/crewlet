@@ -167,14 +167,10 @@ func (s *CoordStore) BeginLaunch(ctx context.Context, run PendingRun, fence Fenc
 	created.Steer = RunSteer{Seat: bytes.Clone(run.Steer.Seat)}
 	openNotes(&created.Steer, run, run.LaunchID, now)
 	// A TRIGGER'S WORDS, HELD TO THEIR SHARE OF THE ROW ([MaxRunTitleBytes]):
-	// the run's two names and the asking colleague's question, which nothing
-	// else bounds below the broker's payload. Here because identity fields are
-	// never rewritten: a relaunch keeps the row's.
+	// the run's two names, which nothing else bounds below the broker's
+	// payload. Here because identity fields are never rewritten: a relaunch
+	// keeps the row's.
 	created.TaskDescription, created.Label = keptTitle(run.TaskDescription), keptTitle(run.Label)
-	if ask := run.ColleagueAsk; ask != nil {
-		held := ask.WithQuestion(keptQuestion(ask.question))
-		created.ColleagueAsk = &held
-	}
 	raw, err := encodeRun(created)
 	if err != nil {
 		return PendingRun{}, err
@@ -3741,10 +3737,9 @@ func outranked(run PendingRun, fence Fence) bool {
 
 // encodeRun writes a run back whole, unknown keys included (top level from
 // [PendingRun.Extra], sections' own, wirekeys.go) under [marshalCarrying]'s
-// rule: declared fields win. Its colleague's ask is written as stored
-// ([storedRun]), never as served.
+// rule: declared fields win.
 func encodeRun(run PendingRun) ([]byte, error) {
-	raw, err := marshalCarrying(storedRunOf(run), pendingRunKeys(), run.Extra)
+	raw, err := marshalCarrying(run, pendingRunKeys(), run.Extra)
 	if err != nil {
 		return nil, fmt.Errorf("sandbox: encode run %s: %w", run.TurnID, err)
 	}
@@ -3808,16 +3803,14 @@ func (u *undecodableReport) skipped(ctx context.Context, key string, err error) 
 }
 
 // decodeRun reads a run and KEEPS what it cannot read (see
-// [PendingRun.Extra] for the rolling upgrade that loses it otherwise). Its
-// colleague's ask is read as stored ([storedRun]).
+// [PendingRun.Extra] for the rolling upgrade that loses it otherwise).
 func decodeRun(record coord.Record) (_ PendingRun, err error) {
 	defer origin.Stamp(&err)
-	var stored storedRun
-	extra, err := unmarshalCarrying(record.Value, &stored, pendingRunKeys())
+	var run PendingRun
+	extra, err := unmarshalCarrying(record.Value, &run, pendingRunKeys())
 	if err != nil {
 		return PendingRun{}, fmt.Errorf("sandbox: decode run %s: %w", record.Key, err)
 	}
-	run := stored.run()
 	run.Extra = extra
 	run.forgetOtherJobs()
 	// A LAUNCH'S STAMP IS ITS OPENING WRITE'S: written zero, read as the stamp

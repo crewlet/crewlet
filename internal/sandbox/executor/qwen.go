@@ -296,9 +296,6 @@ func (q QwenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 	if err != nil {
 		return "", err
 	}
-	if !helped && qwenWiredToHold(req) {
-		return "", fmt.Errorf("executor: a Qwen Code run that asks how it ends asks through the note helper: %w", errNoHelperBuild)
-	}
 	// MEMORY ON BUT WHERE ITS KEY WOULD END THE SESSION ([qwenMemoryFits]).
 	realpath, err := boxWorkspace(ctx, box, paths)
 	if err != nil {
@@ -560,8 +557,9 @@ func (QwenCode) asksHold() {}
 // Qwen Code's two sign-ins a run takes: its OpenAI-compatible one, the key
 // from the settings and the endpoint from OPENAI_BASE_URL, as the profile's
 // text phases sign in; and its paid login, read from the home's
-// subscription_credentials.json, its endpoint a constant of the bundle
-// (0.28.4's own names, NOT MEASURED against Qwen's service).
+// subscription_credentials.json, its endpoint a constant of the bundle (the
+// names 0.28.4 and 0.30.9 run on against a stand-in, harnessprofile's
+// testdata/qwen-code/refresh.measured.txt; NOT MEASURED against Qwen's service).
 const (
 	qwenAuthOpenAI       = "openai"
 	qwenAuthSubscription = "qwen-subscription"

@@ -42,21 +42,19 @@
   - `internal/agent/prefetch.TestAnotherWritersWaitingMessageIsOwedItsOwnTurn`
   - `internal/agent/builtin.TestWhoAHandOnWorksForIsTheHandingTurnsOwnCeiling`
   - `internal/agent/builtin.TestAHandedOnTurnIsHeldToWhoeverItCarried`
-  - `internal/agent/builtin.TestAColleaguesAskCarriesWhoeverTheAskingTurnWorksFor`
+  - `internal/agent/builtin.TestAHandOnCarriesWhoeverTheHandingTurnWorksFor`
   - `internal/agent/builtin.TestAnAgentsCommentAndResolveCarryWhomItsTurnWorksForPinned`
   - `internal/sandbox.TestARunIsCarriedAsWhateverHandedItOnPinIncluded`
   - `internal/gitlet.TestWhomACodeWriteIsMadeForIsWellFormed`
   - `internal/notify.TestWorkingForKeyKeysACarrierAsThePartitionSplitsIt`
   - `internal/events/types.TestAnEmptyPinArrivesAPinOfNone`
   - `internal/events/types.TestAPinIsASeatsExpandedGrantsOrAStrangers`
-  - `internal/a2a.TestAnAskAndItsAnswerCarryAPinOfTheirOwn`
   - `internal/engine.TestOnlyTheRunsRequesterJoinsItAndOnlyAboutItsWork`
   - `internal/engine.TestAWriteForTheRequesterUnderAnotherPinIsNeverALeads`
   - `internal/sandbox.TestAReplyAnswersOnlyARunWorkingForWhomItWasWrittenFor`
   - `internal/sandbox.TestTwoRunsShareARequesterOnlyUnderOnePin`
-  - `internal/engine.TestNoWordsPassBetweenRunsForOnePersonUnderTwoPins`
+  - `internal/engine.TestNoWaitPassesBetweenRunsForOnePersonUnderTwoPins`
   - `internal/engine.TestAHandOnWakesATurnWorkingForWhoeverItCarried`
-  - `internal/engine.TestAnAnswerIsWorkedForWhoeverItsAskWasWorkedFor`
   - `internal/events/types.TestAnAgentsWriteStatesWhomItWasMadeFor`
   - `internal/events/types.TestWhomAWriteWasMadeForCrossesTheWireAsStated`
   - `internal/agent/builtin.TestAWriteCarriesWhoeverTheWritingTurnWorksFor`
@@ -631,3 +629,7 @@ reads every carrier, and holds the woken turn to the directory now, the rule bef
 An older seat node keys a pinned carrier by its seat alone, so until the roll completes its marks of
 a chat edit worked through match no newer node's wake for the same edit, which then runs again (a
 duplicate, the safe direction).
+
+## Amendment: a meet's call carries the requester in place of an ask
+
+A colleague is reached only in a meet ([ADR-0216](0216-agents-meet-live.md)): the call carries whom the calling turn works for, its pin included (`types.WorkingFor` on the meet's messages), and the turn a call starts works for them. There is no answer to carry it back: the caller hears its colleagues in the meet, in its own turn.

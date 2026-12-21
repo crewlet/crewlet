@@ -6,6 +6,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/ledger"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/toolname"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -86,18 +87,22 @@ const (
 	// answer only exists if a tool put it there.
 	ReplyTool ReplyKind = "tool"
 
-	// ReplyEngine — a colleague asked over A2A, and the engine itself
-	// returns the turn's artifact on the channel the ask opened. The seat
-	// delivers by ANSWERING; there is no tool for it to call, and demanding
-	// one would loop every colleague exchange to exhaustion.
-	ReplyEngine ReplyKind = "engine"
+	// ReplyMeet — a colleague in a meet waits on this seat: the meet started
+	// the turn, or a colleague's message in it asks the seat for an answer.
+	// The seat answers IN THE MEET, with a meet tool that puts its words
+	// there ([meetAnswers]). Awaited, so the turn may not end as no_action,
+	// and never corrected ([Check], [OverrideDone]): the engine tells the
+	// meet of a seat whose turn ends silent, and a meet closed under the run
+	// leaves it nothing to say, so a correction would loop. A meet is no
+	// delivery: a tool obligation merged beside it outranks it.
+	ReplyMeet ReplyKind = "meet"
 )
 
 // NoReply is the obligation of a turn nobody asked for.
 func NoReply() Reply { return Reply{Kind: ReplyNone} }
 
-// EngineReply is the obligation of an A2A ask, which the engine answers itself.
-func EngineReply() Reply { return Reply{Kind: ReplyEngine} }
+// MeetReply is the obligation of a turn a colleague in a meet waits on.
+func MeetReply() Reply { return Reply{Kind: ReplyMeet} }
 
 // ToolReply is the obligation of a turn somebody is waiting on, optionally
 // naming the surface they are waiting on. Pass "" when the trigger does not
@@ -121,7 +126,7 @@ func (r Reply) Valid() bool {
 			return false
 		}
 	}
-	return r.Kind == ReplyNone || r.Kind == ReplyTool || r.Kind == ReplyEngine
+	return r.Kind == ReplyNone || r.Kind == ReplyTool || r.Kind == ReplyMeet
 }
 
 // Equal reports whether r and o owe the same answers in the same order: a
@@ -151,11 +156,11 @@ func (r Reply) Owed() []Reply {
 }
 
 // With is r holding owed too, ONE ANSWER PER SURFACE OR ITEM: a stronger kind
-// replaces a weaker one (a tool's outranks the engine's, which outranks none);
-// a tool answer r already holds, or one any delivery gives while r owes a
-// delivery anywhere, changes nothing; an item's moves to the head, so
-// [Reply.Item] names the pickup the turn answers typed (ADR-0122); any other
-// is held beside the rest. Invalid owed changes nothing.
+// replaces a weaker one ([replyRank]); a tool answer r already holds, or one
+// any delivery gives while r owes a delivery anywhere, changes nothing; an
+// item's moves to the head, so [Reply.Item] names the pickup the turn answers
+// typed (ADR-0122); any other is held beside the rest. Invalid owed changes
+// nothing.
 func (r Reply) With(owed Reply) Reply {
 	if !owed.Valid() || replyRank[owed.Kind] < replyRank[r.Kind] {
 		return r
@@ -194,13 +199,14 @@ func (r Reply) with(one Reply) Reply {
 	return out
 }
 
-// replyRank orders the obligation kinds for [Reply.With]: the one the engine
-// enforces outranks the one it answers itself, and both outrank none. A value
-// not in the map ranks zero, below every real obligation.
+// replyRank orders the obligation kinds for [Reply.With]: a tool's is the one
+// the engine ENFORCES ([Check], [OverrideDone]); a meet's answer is no
+// delivery, so it ranks below it; both outrank none. A value not in the map
+// ranks zero, below every real obligation.
 var replyRank = map[ReplyKind]int{
-	ReplyNone:   1,
-	ReplyEngine: 2,
-	ReplyTool:   3,
+	ReplyNone: 1,
+	ReplyMeet: 2,
+	ReplyTool: 3,
 }
 
 // Unanswered is the first answer r owes that calls deliver nowhere it is owed
@@ -285,7 +291,7 @@ const PickupUntyped = "this turn answers a work pickup, and nothing typed is on 
 func UntypedPickup(w Work, reply Reply) bool { return reply.Item != "" && !w.Answer.Accepted() }
 
 // Awaited reports whether anyone is waiting for this turn's answer.
-func (r Reply) Awaited() bool { return r.Kind == ReplyTool || r.Kind == ReplyEngine }
+func (r Reply) Awaited() bool { return r.Kind == ReplyTool || r.Kind == ReplyMeet }
 
 // Outcome is what the executor says it did.
 type Outcome string
@@ -374,13 +380,19 @@ func KnownDelivered(calls []ledger.Call, s Surface) bool {
 // each party who is waiting, ON THE SURFACE THEY ARE WAITING ON
 // ([deliveredOn]): EVERY ANSWER OWED ([Reply.Owed]), since a turn that
 // answered one writer has not answered another waiting elsewhere
-// ([Reply.Unanswered]).
+// ([Reply.Unanswered]). For [ReplyMeet], a meet tool's call that put the
+// seat's words in the meet ([meetAnswers]).
 func DeliveredTo(calls []ledger.Call, s Surface, reply Reply) bool {
+	if reply.Kind == ReplyMeet {
+		return slices.ContainsFunc(calls, func(c ledger.Call) bool {
+			return !c.Failed && slices.Contains(meetAnswers, c.Name)
+		})
+	}
 	_, missed := reply.Unanswered(calls, s)
 	return !missed
 }
 
-// deliveredOn is [DeliveredTo] for one answer, on its surface alone.
+// deliveredOn is [DeliveredTo] for one tool answer, on its surface alone.
 //
 // The flat [Delivered] lets a Slack DM's turn discharge its obligation by
 // filing a work item. NARROWED ONLY WHERE IT CAN BE; both fallbacks use the
@@ -405,18 +417,23 @@ func deliveredOn(calls []ledger.Call, s Surface, reply Reply) bool {
 
 // Answered reports whether the party waiting on this turn has its answer.
 //
-// Only [ReplyTool] is a question about tool calls ([DeliveredTo]).
-// [ReplyEngine] is delivered by construction (the record carries whether the
-// engine's reply went, which this cannot see) and [ReplyNone] has no answer
-// missing; asking the tool record on all three filed them as never delivered.
-// It feeds the executor log's ending: [Result.Delivered] where the loop ended
+// [ReplyTool] and [ReplyMeet] are questions about tool calls ([DeliveredTo]).
+// [ReplyNone] has no answer missing; asking the tool record of it filed it as
+// never delivered. It feeds the executor log's ending: [Result.Delivered]
+// where the loop ended
 // the turn, this over bridged calls where a loss or stop left no frame.
 func Answered(calls []ledger.Call, s Surface, reply Reply) bool {
-	if reply.Kind != ReplyTool {
+	if reply.Kind != ReplyTool && reply.Kind != ReplyMeet {
 		return true
 	}
 	return DeliveredTo(calls, s, reply)
 }
+
+// meetAnswers is every meet tool that puts the seat's words in a meet: a
+// message, a leave, a close with its outcome, an answer to an outcome. A wait
+// or a read says nothing there.
+var meetAnswers = []string{toolname.SpeakInMeet, toolname.LeaveMeet, toolname.CloseMeet,
+	toolname.AnswerMeetOutcome}
 
 // Record is what every delivery check reads: every call this turn's CLOSED
 // rounds made, then the current round's.
@@ -650,8 +667,10 @@ func Check(w Work, earlier []ledger.Iteration, reply Reply, s Surface) Verdict {
 	delivered := DeliveredTo(record, s, reply)
 
 	// A rescue never takes any fast path. The engine wrote the outcome,
-	// so there is nothing here anybody committed to.
-	if w.Rescued {
+	// so there is nothing here anybody committed to. Nor is a meet's
+	// answer corrected ([ReplyMeet]): the live submission refused its
+	// no_action, and a silent turn is the engine's to tell the meet of.
+	if w.Rescued || reply.Kind == ReplyMeet {
 		return Verdict{}
 	}
 
@@ -696,8 +715,6 @@ func Check(w Work, earlier []ledger.Iteration, reply Reply, s Surface) Verdict {
 	// An unaddressed turn owes nobody a posted answer: a scheduled review
 	// that read a dashboard and found nothing wrong has genuinely delivered,
 	// and demanding a call there loops every research turn to exhaustion.
-	// An A2A ask is answered by the engine itself, so there is no call to
-	// look for.
 	if w.Outcome == OutcomeDelivered && reply.Kind == ReplyTool && !delivered {
 		// THE ANSWER STILL OWED, named, where the turn owes more than one.
 		reply, _ = reply.Unanswered(record, s)
@@ -746,12 +763,12 @@ func Check(w Work, earlier []ledger.Iteration, reply Reply, s Surface) Verdict {
 // OverrideDone reports whether a reviewer's `done` has to be overturned.
 //
 // THE LAST LAYER: Check reads the executor's claim before the reviewer looks,
-// this reads the reviewer's verdict against the same record. A reviewer judging
-// the produced TEXT says done though nothing put the answer anywhere a person
-// can see.
+// this reads the reviewer's verdict against the same record: a reviewer judging
+// the produced TEXT says done though nothing put the answer where people see.
 //
 // It fires only when somebody is waiting for a TOOL to have delivered (a
-// research turn may end in prose; the engine returns an A2A artifact itself).
+// research turn may end in prose; a meet's answer is never corrected,
+// [ReplyMeet]).
 // Judged on the TURN's record, as [Check] is. A turn that called something
 // that acts without delivering has it named ([ActedWith]), and "reached
 // somebody" is said only of a delivery known ([KnownDelivered]).

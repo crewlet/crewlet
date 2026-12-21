@@ -207,15 +207,30 @@ func serviceInstruments() []Instrument {
 			Shows: "What became of each call an executor's run made to the tools " +
 				"for the runs in flight around it (ADR-0176), by `tool` (the " +
 				"run tool called, or `wait_answered` for the engine's answer " +
-				"to a wait): `listed`, `sent`, `waited`, " +
+				"to a wait): `listed`, `waited`, " +
 				"`resumed` when a wait's run left its seat and the wait was " +
 				"answered, `failed` when a store or the publish failed, or " +
 				"`refused_` and the reason (`self`, `unknown_run`, `requester`, " +
-				"`not_working`, `harness`, `bound`, `cycle`, `caller_done`, " +
-				"`invalid`, `unreachable` for another seat's run the caller's may not ask). " +
+				"`not_working`, `cycle`, `caller_done`, `invalid`, `unreachable` " +
+				"for another seat's run the caller's may not wait on). " +
 				"`refused_requester` climbing is runs of one seat working for " +
-				"different people on the same work; `refused_bound` runs talking " +
-				"past what a handoff needs. The `seat_run_*` lines name the runs.",
+				"different people on the same work. The `seat_run_*` lines name the runs.",
+		},
+		{
+			Name: SeatMeetCalls, Kind: KindCounter, Unit: UnitCount,
+			Attributes: []string{"tool", "outcome"},
+			Shows: "What became of each call an executor's run made to the meet " +
+				"tools (docs/concepts/meets.md), by `tool` (the meet tool called; " +
+				"a speak's wait counts as a wait): `started`, or `not_started` " +
+				"when a needed colleague could not join; `sent`; a wait's end: " +
+				"`heard`, `other_mail`, `no_message_yet` or `parked`; `left`, " +
+				"`closed`, `answered`, `read`; `failed` when a store or the " +
+				"publish failed; or `refused_` and the reason (`unknown_meet`, " +
+				"`not_in_meet`, `left`, `closed`, `not_closed`, `answered`, " +
+				"`budget`, `everyone_waits`, `meets_full`, `caller_done`, " +
+				"`invalid`). `not_started` climbing is seats " +
+				"calling colleagues who are busy or paused; `refused_budget` meets " +
+				"talking past their 16 messages. The `seat_meet_*` lines name the meet.",
 		},
 
 		// ---- the object store's S3 requests ---------------------------
@@ -320,7 +335,10 @@ func serviceInstruments() []Instrument {
 				"sealed bound) too small for the takes that end at once on " +
 				"the node; beside a `taken` tail of tens of seconds, a store " +
 				"uploading too slowly for the minute. Both are engine " +
-				"constants, not settings: report it with both readings.",
+				"constants, not settings: report it with both readings. A " +
+				"take whose session store found no room to rebuild in the " +
+				"process's rebuild room (800 MiB) within the minute is " +
+				"refused as `no_spool_room` too, and is not a wait here.",
 		},
 		{
 			Name: ExecutorBoxMemoryWait, Kind: KindHistogram, Unit: UnitMilliseconds,
@@ -478,7 +496,9 @@ func serviceInstruments() []Instrument {
 				"until the scrub ends. Near the room for long is a node whose takes outrun " +
 				"its uploads, where `crewlet.executor.spool.wait` starts " +
 				"counting `refused`; above zero with no run ending or saving " +
-				"on the node is a spool never given back.",
+				"on the node is a spool never given back. The session stores " +
+				"its takes rebuild take a room of their own beside it " +
+				"(800 MiB), which this does not count.",
 		},
 		{
 			Name: ExecutorSessionNotContinued, Kind: KindCounter, Unit: UnitCount,

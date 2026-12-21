@@ -355,7 +355,7 @@ roles:
 	rules := run.fileRules()
 	for rel, source := range files {
 		if rules[rel].Name != filepath.Base(source) || len(rules[rel].RefreshKeys) == 0 {
-			t.Errorf("%s is handed the rule %+v, want its own, naming the token fields it carries back", rel, rules[rel])
+			t.Errorf("%s is handed the rule %+v, want its own, naming the fields it carries back", rel, rules[rel])
 		}
 	}
 	if env["CLAUDE_CODE_OAUTH_TOKEN"] != "sk-ant-oat-travelling" {

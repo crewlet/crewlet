@@ -91,7 +91,7 @@ func TestAResumedTurnsDeliveryIsUnknownBesideACallWhoseOutcomeIsUnknown(t *testi
 		"no call whose outcome is unknown":       {in: resumeInput{}},
 		"a reply the record shows":               {in: inFlight, delivered: true},
 	} {
-		ending := resumedEnding(tc.in, turn.Result{Delivered: tc.delivered}, reply, colleagueAnswer{})
+		ending := resumedEnding(tc.in, turn.Result{Delivered: tc.delivered}, reply)
 		if ending.Delivered != tc.delivered || ending.DeliveryUnknown != tc.unknown {
 			t.Errorf("%s: the turn ended delivered %v, unknown %v; want %v, %v", name, ending.Delivered,
 				ending.DeliveryUnknown, tc.delivered, tc.unknown)

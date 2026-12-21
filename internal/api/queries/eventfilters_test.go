@@ -60,16 +60,16 @@ func filterFixture(t *testing.T) (*queries.Registry, map[string]string) {
 	log := openStore(t).Events()
 	at := time.Now().UTC().Add(-30 * time.Minute)
 	for i, row := range []struct {
-		id, handle, turn, channel, trace, typ string
-		failed                                bool
+		id, handle, turn, trace, typ string
+		failed                       bool
 	}{
-		{"p-phase", "eng-payments", "turn-p", "ch-p", "trace-p", "agent_phase_completed", false},
-		{"p-done", "eng-payments", "turn-p", "ch-p", "trace-p", "turn_completed", false},
-		{"s-phase", "eng-search", "turn-s", "ch-s", "trace-s", "agent_phase_completed", true},
-		{"s-done", "eng-search", "turn-s", "ch-s", "trace-s", "turn_completed", false},
+		{"p-phase", "eng-payments", "turn-p", "trace-p", "agent_phase_completed", false},
+		{"p-done", "eng-payments", "turn-p", "trace-p", "turn_completed", false},
+		{"s-phase", "eng-search", "turn-s", "trace-s", "agent_phase_completed", true},
+		{"s-done", "eng-search", "turn-s", "trace-s", "turn_completed", false},
 	} {
 		body := map[string]any{"agent_id": ids[row.handle], "role": "Engineer",
-			"turn_id": row.turn, "channel_id": row.channel}
+			"turn_id": row.turn}
 		if row.failed {
 			body["failed"] = true
 		}
@@ -179,22 +179,22 @@ func TestTheTurnsThatEndedAreCountedOnceEach(t *testing.T) {
 	}
 }
 
-// ONE CONVERSATION AND ONE TRACE, as filters that page and take a window.
+// ONE TRACE, as a filter that pages and takes a window.
 //
-// Mutation: drop `channel_id` from the filter reader, and the channel's page is
-// the whole log.
-func TestTheEventsCanBeNarrowedToAChannelAndATrace(t *testing.T) {
+// Mutation: drop `trace_id` from the filter reader, and the trace's page is the
+// whole log.
+func TestTheEventsCanBeNarrowedToATrace(t *testing.T) {
 	t.Parallel()
 	r, _ := filterFixture(t)
-	if got := eventIDs(t, r, map[string]any{"channel_id": "ch-p"}); !slices.Equal(got, []string{"p-done", "p-phase"}) {
-		t.Errorf("events on ch-p = %v, want the payments seat's two", got)
+	if got := eventIDs(t, r, map[string]any{"trace_id": "trace-p"}); !slices.Equal(got, []string{"p-done", "p-phase"}) {
+		t.Errorf("events on trace-p = %v, want the payments seat's two", got)
 	}
 	if got := eventIDs(t, r, map[string]any{"trace_id": "trace-s"}); !slices.Equal(got, []string{"s-done", "s-phase"}) {
 		t.Errorf("events on trace-s = %v, want the search seat's two", got)
 	}
-	series := askRaw(t, r, "event_series", map[string]any{"channel_id": "ch-s", "bucket": "hour"}).(queries.SeriesAnswer)
+	series := askRaw(t, r, "event_series", map[string]any{"trace_id": "trace-s", "bucket": "hour"}).(queries.SeriesAnswer)
 	if series.Total != 2 || series.Failed != 1 {
-		t.Errorf("the axis on ch-s counts %d with %d failed, want 2 with 1 — the failed "+
+		t.Errorf("the axis on trace-s counts %d with %d failed, want 2 with 1 — the failed "+
 			"split rides the same filters", series.Total, series.Failed)
 	}
 }

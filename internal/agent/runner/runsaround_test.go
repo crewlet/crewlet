@@ -23,22 +23,21 @@ func (a aroundRuns) Around(context.Context, string) ([]prompts.RunAround, error)
 }
 
 func (aroundRuns) Tools() []tools.Callable {
-	return []tools.Callable{stubTool{name: toolname.ListRuns}, stubTool{name: toolname.MessageRun},
-		stubTool{name: toolname.WaitForRun}}
+	return []tools.Callable{stubTool{name: toolname.ListRuns}, stubTool{name: toolname.WaitForRun}}
 }
 
 // A LAUNCH LISTS THE RUNS AROUND IT, AND OFFERS THEIR TOOLS, ONLY WHEN THERE ARE
 // SOME. A run launched beside its seat's other runs reads them in its brief,
-// one line each, and is offered list_runs, message_run and wait_for_run on its
-// surface; a run alone is told nothing of other runs and offered none of the
-// three, though its surface holds them for a rebuild to find.
+// one line each, and is offered list_runs and wait_for_run on its surface; a
+// run alone is told nothing of other runs and offered neither, though its
+// surface holds them for a rebuild to find.
 //
-// Mutation: offer the three whatever the read found (always-offered), or list
+// Mutation: offer the two whatever the read found (always-offered), or list
 // an empty section, and this goes red.
 func TestALaunchListsTheRunsAroundItAndOffersTheirToolsOnlyWhenThereAreSome(t *testing.T) {
 	t.Parallel()
 	entries := []phase.Entry{{Key: "default", Provider: &scriptedProvider{}}}
-	names := []string{toolname.ListRuns, toolname.MessageRun, toolname.WaitForRun}
+	names := []string{toolname.ListRuns, toolname.WaitForRun}
 	beside := []prompts.RunAround{{Turn: "t-2", Seat: "cto", OwnSeat: true, Stage: "running", SameRequester: true,
 		Title: "add the logout button", Label: provenance.ExecutorSession("cto"), TakesMessages: true}}
 	for name, tc := range map[string]struct {

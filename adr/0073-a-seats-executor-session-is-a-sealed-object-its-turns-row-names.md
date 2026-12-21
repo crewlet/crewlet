@@ -56,8 +56,6 @@
   - `internal/engine.TestALaunchStoppedBeforeItsParkEndsOnTheExecutorLogOnce`
   - `internal/engine.TestALostTurnEndsAsLostOnTheExecutorLog`
   - `internal/engine.TestTheEndCarriesTheTurnsOwnDecisionAndBreach`
-  - `internal/engine.TestTheEndSaysWhatTheEngineAnsweredAColleague`
-  - `internal/engine.TestWhatTheEngineAnsweredAColleagueIsWhatItsReplyDid`
   - `internal/engine.TestAStopsAccountReadsEveryRoundsCalls`
   - `internal/engine.TestAResumeThatParksAgainRecordsNoEndUntilItsTurnEnds`
   - `internal/engine.TestAResumedTurnStoppedAtItsFirstRoundEndsAsStopped`
@@ -3667,9 +3665,9 @@ an owed read came before its brief's read, so it is never the job's own.
 round on, held to the ledger's budgets. The fresh brief is the longer for every call of the round,
 and the launch's floor counts it (ADR-0066's amendment on a launch's brief). A
 set of reads left out is at most `sandbox.MaxBridgeCalls` places, refused past
-it at the launch and at a capture's stamp, and the row's measured figures
-(`sandbox.measuredOtherFields`) carry the two sets on the job's record and the
-one on each capture at that bound.
+it at the launch and at a capture's stamp, and the worst row
+(`sandbox.TestTheWholeRowFitsItsBudget`) carries the two sets on the job's
+record and the one on each capture at that bound.
 
 **Mid-upgrade.** The fields are wire-additive (`omitempty`): an older build
 carries `brief_omitted` and `fresh_omitted` in `LaunchRecord.Extra`, and
@@ -5091,7 +5089,7 @@ hold a stale save, and nothing reads the field but through one rule
 (`PendingRun.savingTake`, `PendingRun.saving`), which a walk of the module's
 sources holds every reader to. A save is never final, holds no note and is
 never stood by for, so the row's worst case carries a third capture short of
-those fields, and `measuredOtherFields` and `measuredSpare` restate the row.
+those fields, and `TestTheWholeRowFitsItsBudget` weighs that row.
 
 A save takes its place only while its job RUNS UNDECIDED
 (`PendingStore.ReserveSave`, `licensesSave`), decided in one read-decide-write
@@ -7187,3 +7185,42 @@ fenced when its run first read them; the executor prompt's rule that the seat
 judges what of one person's material it passes to another; and a person's
 delete of the turn, after which no launch hands it and the next search
 deletes it from the store.
+
+## Amendment: a harness's SQLite store is rebuilt through the driver
+
+The scrub kept a harness's SQLite store (Antigravity CLI's conversation,
+Grok Build's `session.sqlite`) by rewriting its bytes at their own length.
+That left what no byte edit reaches: a value split across overflow pages
+whole to SQL, fragments in freed pages and slack, an index over a value it
+changed malformed, and a scrubbed write-ahead log's frames dropped by
+SQLite, with every row they held. A take now sets each store and its log
+aside on the node's disk, reads it through the engine's own driver
+(`store.OpenForeign`, read-only) and writes its rows again into a fresh
+file, every value scrubbed at its own length, in a child process held to
+limits of its own, since the store's schema is the box's text, which the
+driver evaluates (the engine's binary run again); the engine then reads the
+file's bytes for anything the scrub takes out before it keeps it; a store it
+cannot rebuild so refuses the take, naming why (`docs/concepts/code-sandbox.md`,
+"Each launch's session, kept"). Both harnesses resume the rebuild as their
+own store (`internal/sandbox/executor/testdata/agy/1.5.30/store-rebuild/`
+and `…/grok/2.0.15/store-rebuild/`, each a `measured.txt`).
+
+**A node's rebuild room holds the rebuild.** A store is set aside gzipped
+in its take's spool room, where the spool would have held it, and rebuilt
+in a room every rebuild of the process shares, `rebuildRoomBytes`: a store
+at 256 MiB, what a take's scrub reads, unpacked, and its copy and the
+copy's log, each held to the store, 3/64 of it for the log's frame headers
+and 4 MiB, 800 MiB (`executorkeep.StoreRoomBytes`). Each rebuild reserves
+its own store and log and twice their copy's share, so small stores rebuild
+side by side and a large one waits, for the spool room's minute, taken after
+its spool room and never waited for by its holders. The room holds memory
+too: each rebuild reserves the data its child is held to and its main stack,
+and the process's rebuilds share one store's at the bound, 3 048 MiB, the line
+a node hosting boxes keeps of its memory (`internal/executorkeep`'s package
+doc, "A session store's rebuild: its data"). `takeRoomBytes` (96.23 MiB) and
+`spoolRoomBytes` (481.17 MiB) stay; each engine process's temporary
+directory needs the two rooms, 1281.17 MiB (`docs/guides/deployment.md`).
+
+## Amendment: an end names no answer to a colleague
+
+A turn's end records no engine answer to a colleague's ask: colleagues speak in a meet ([ADR-0216](0216-agents-meet-live.md)), and the engine answers nobody on a turn's behalf.

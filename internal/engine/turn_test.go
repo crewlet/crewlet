@@ -1070,7 +1070,7 @@ func TestTheTriggersDelegationReachesTheTurn(t *testing.T) {
 	}
 	e := newEngine(t, engine.Options{Dispatch: d})
 
-	ask := ev("a2a_request")
+	ask := ev(types.TaskAssigned{}.EventType())
 	ask.DelegationDepth = 2
 	ask.DelegationChain = []string{"ceo", "cto"}
 	if res := engine.MailboxTurn(context.Background(), e, "ceo", []*events.Event{ask}); res.Outcome != queue.OutcomeAck {

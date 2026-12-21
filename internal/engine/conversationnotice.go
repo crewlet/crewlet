@@ -14,11 +14,11 @@ import (
 
 // A turn's conversation is told what its runs' sessions lost, once per turn and
 // in the engine's sentence alone ([sandbox.PendingRun.ConversationNotice]): a
-// colleague who asked, in the engine's answer (a2a.go); a conversation on the
-// engine's own chat, by the engine, in a line of its own in the thread the turn
-// answers, which wakes nobody. A reply the seat posts elsewhere is the seat's
-// words, composed in its box and posted by its own tool, which the engine adds
-// none to; the turn's page and the seat's Sessions say it there.
+// conversation on the engine's own chat, by the engine, in a line of its own in
+// the thread the turn answers, which wakes nobody. A reply the seat posts
+// elsewhere is the seat's words, composed in its box and posted by its own
+// tool, which the engine adds none to; the turn's page and the seat's Sessions
+// say it there.
 
 // conversationNotice says it on the engine's own chat ([sandbox.ConversationTeller]).
 type conversationNotice struct{ engine *Engine }

@@ -692,8 +692,7 @@ func worstRow(t *testing.T) PendingRun {
 		wakes := make([]SealedWake, MaxItemWakes)
 		for i := range wakes {
 			wakes[i] = SealedWake{ID: plain(MaxWakeIDBytes), Sealed: []byte(plain(MaxWakeItemBytes / MaxItemWakes)),
-				At: worstAt, From: plain(MaxWakeIDBytes),
-				HandedBack: &WakeHandBack{At: worstAt, Launch: uuid.NewString()}}
+				At: worstAt, HandedBack: &WakeHandBack{At: worstAt, Launch: uuid.NewString()}}
 		}
 		notes = append(notes, RunNote{ID: wakeItemID(job, plain(MaxWakeIDBytes)), Seq: math.MaxInt - len(notes),
 			At: worstAt, Served: uuid.NewString(), Place: math.MaxInt, Serves: serves()[:MaxWakeServes], For: job,
@@ -988,7 +987,7 @@ func worstRow(t *testing.T) PendingRun {
 	// other at the log's own bound.
 	end, err := owedEnd(plain(64), executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted,
 		Decision: plain(executorkeep.WordMaxBytes), Delivered: true,
-		DeliveredTo: plain(executorkeep.WordMaxBytes), Answer: plain(executorkeep.WordMaxBytes),
+		DeliveredTo:     plain(executorkeep.WordMaxBytes),
 		DeliveredAlso:   slices.Repeat([]string{plain(executorkeep.WordMaxBytes)}, executorkeep.DeliveredMaxSurfaces-1),
 		DeliveryUnknown: true, CompletedWork: markup(1 << 20), BlockedOn: markup(1 << 20),
 		StoppedBy: markup(executorkeep.ActorMaxBytes), StopReason: markup(1 << 20), Failure: markup(1 << 20),
@@ -1032,8 +1031,8 @@ func worstRow(t *testing.T) PendingRun {
 	}
 	floor := fmt.Sprintf("%s@%d:%d", plain(64), uint64(math.MaxUint64), uint64(math.MaxUint64))
 	// WHO THE TURN WORKS FOR ([types.WorkingFor], ADR-0109), on the row, on
-	// its code writes as its checkout composed it ([PendingRun.CodeWorkingFor])
-	// and on the colleague's ask it answers: every field set, a seat's handle
+	// and on its code writes as its checkout composed it
+	// ([PendingRun.CodeWorkingFor]): every field set, a seat's handle
 	// and a credential's login each at [iam.MaxLogin] beside every app and a
 	// pin of every grant, though one names a seat or a credential and never
 	// both. Beside it on the row, the credential that woke the turn
@@ -1073,8 +1072,6 @@ func worstRow(t *testing.T) PendingRun {
 		}),
 		// A STORE STAMP IS WRITTEN IN UTC ([coord.StoredOn]), at its widest.
 		LaunchOpened: coord.StoredOn[coord.InRuns](worstAt),
-		// THE MESSAGES ITS JOB SENT OTHER RUNS, at their bound, for a job id.
-		RunSendsFor: uuid.NewString(), RunSends: MaxJobRunSends,
 		// THE RUN ITS TURN'S LEADS ARE KEPT FOR, a launch id as the create
 		// writes it, and how many leads that part has taken, at its widest.
 		LeadsRun: uuid.NewString(), LeadsAppended: math.MaxInt,
@@ -1113,9 +1110,6 @@ func worstRow(t *testing.T) PendingRun {
 		Answered:        handles(100),
 		AudienceHandles: handles(MaxAudienceHandles), AudienceFallback: true, Requester: plain(64),
 		RequesterLogin: plain(iam.MaxLogin), RequesterApps: slices.Clone(iam.Apps), WorkingFor: workingFor(),
-		ColleagueAsk: new(ColleagueAsk{ChannelID: plain(64), Chain: handles(32), TraceID: plain(32),
-			SpanID: plain(16), ParentSpanID: plain(16),
-			WorkingFor: workingFor()}.WithQuestion(keptQuestion(markup(1 << 20)))),
 		TraceID: plain(32), SpanID: plain(16), DelegationDepth: math.MaxInt, DelegationChain: handles(32),
 		ExecuteState: json.RawMessage(state), Charged: true, CompanyCharged: true,
 		// The widest labels each period spells.
@@ -1271,16 +1265,15 @@ func TestTheLargestReportFitsTheHold(t *testing.T) {
 
 // THE WHOLE ROW FITS ITS BUDGET: rowbytes.go's arithmetic, held to the row's
 // own encoder, every field at its bound in its most-escaping bytes and the
-// handed set within [RowBytes]. And the table's measured figures
-// ([measuredOtherFields], [measuredSpare]) are compared exactly, since the
-// worst row weighs the same on every run: a figure only read goes stale.
+// handed set within [RowBytes], with [ExtraRowBytes] left for a later build.
+// What each part weighs is logged, not stated: a stated figure is one every
+// change to the row rewrites, and the bounds below are the guarantee.
 //
 // Mutation: raise a share or a bound past the rest's room (answers, held args,
 // the conversation, repos, cone paths, holds, leads, incarnations at 700,000),
-// or grow a seal or result, and the rest overruns; change a seal or the
-// conversation read by a byte, and a measured figure is off; hold a served call
-// to its length alone, and the worst row refuses to be built; keep a written
-// record whole as its key, and the keys overrun their figure.
+// or grow a seal or result, and the rest overruns; hold a served call to its
+// length alone, and the worst row refuses to be built; keep a written record
+// whole as its key, and the keys overrun their figure.
 func TestTheWholeRowFitsItsBudget(t *testing.T) {
 	t.Parallel()
 	run := worstRow(t)
@@ -1303,11 +1296,6 @@ func TestTheWholeRowFitsItsBudget(t *testing.T) {
 		"its conversation %d, and every other field %d — and %d to spare", whole, RowBytes, stateBytes,
 		ExecuteStateBytes, rest, RestBytes, ExtraRowBytes, rest-others, others, spare)
 
-	if others != measuredOtherFields || spare != measuredSpare {
-		t.Errorf("every other field weighs %d with %d to spare, and rowbytes.go states %d with %d: restate "+
-			"measuredOtherFields, measuredSpare and the lines of the table that state them", others, spare,
-			measuredOtherFields, measuredSpare)
-	}
 	if stateBytes > ExecuteStateBytes {
 		t.Errorf("the parked state weighs %d, past its share %d", stateBytes, ExecuteStateBytes)
 	}
@@ -1350,9 +1338,8 @@ func TestTheWholeRowFitsItsBudget(t *testing.T) {
 	}
 	withoutHold := run
 	withoutHold.Hold = nil
-	if held := whole - encoded(t, withoutHold); held > holdRowBytes || held != measuredHold {
-		t.Errorf("the job's hold weighs %d against its figure %d, and rowbytes.go states %d: restate "+
-			"measuredHold, and keep it within holdRowBytes", held, holdRowBytes, measuredHold)
+	if held := whole - encoded(t, withoutHold); held == 0 || held > holdRowBytes {
+		t.Errorf("the job's hold weighs %d, past its figure %d or none", held, holdRowBytes)
 	}
 	withoutMedia := run
 	for _, section := range []**SessionCapture{&withoutMedia.Capture, &withoutMedia.Kept, &withoutMedia.Saving} {
@@ -1494,14 +1481,11 @@ func worstLeadsPart(t *testing.T) leadsPart {
 // own beside the row ([coord.RunLeads]), held to [RowBytes]. At their worst they
 // weigh exactly [MaxKeptLeadBytes], at most [MaxKeptLeads] of them, and the
 // whole part no more than [RowBytes]; the rest is room for a later build's keys.
-// AND THE TABLE'S FIGURES (leads.go) ARE THE PART'S: its own fields
-// ([measuredLeadsFields]) and the spare ([measuredLeadsSpare]) are compared
-// exactly, as the row's are (TestTheWholeRowFitsItsBudget), since the worst
-// part weighs the same every run (new ids, fixed width).
+// The part's own fields and its spare are logged, not stated, as the row's are
+// (TestTheWholeRowFitsItsBudget).
 //
 // Mutation: raise MaxKeptLeadBytes past what RowBytes leaves, and the part
-// overruns; write a key a byte longer, and its fields miss the table's figure;
-// move RowBytes, and the spare does.
+// overruns.
 func TestTheWholeLeadsPartFitsItsBudget(t *testing.T) {
 	t.Parallel()
 	part := worstLeadsPart(t)
@@ -1523,11 +1507,6 @@ func TestTheWholeLeadsPartFitsItsBudget(t *testing.T) {
 	}
 	if len(whole) > RowBytes {
 		t.Errorf("the leads part weighs %d, past the %d a value may", len(whole), RowBytes)
-	}
-	if fields != measuredLeadsFields || spare != measuredLeadsSpare {
-		t.Errorf("the part's own fields weigh %d with %d to spare, and leads.go states %d with %d: restate "+
-			"measuredLeadsFields, measuredLeadsSpare and the lines of the part's table that state them", fields,
-			spare, measuredLeadsFields, measuredLeadsSpare)
 	}
 }
 

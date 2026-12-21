@@ -116,11 +116,17 @@ type Company struct {
 	BrowserWaitTool tools.Callable
 
 	// RunsAround is what an executor's run sees the runs in flight around it
-	// with (ADR-0176): the read its launch's brief lists, and `list_runs`,
-	// `message_run` and `wait_for_run` on its surface ([runner.Config.Runs]).
+	// with (ADR-0176): the read its launch's brief lists, and `list_runs` and
+	// `wait_for_run` on its surface ([runner.Config.Runs]).
 	// Built with the builtins ([Engine.equip]); nil on an epoch built without
 	// an engine.
 	RunsAround runner.RunsAround
+
+	// Meets is the engine's meet desk (docs/concepts/meets.md): the seven
+	// meet tools on an executor's run's surface, `call_meet` offered where
+	// the run may call ([runner.Config.Meets]). Built with the builtins
+	// ([Engine.equip]); nil on an epoch built without an engine.
+	Meets runner.Meets
 	// HoldTool records an executor's run's call to a tool at Needs approval
 	// as the question it parks on (ADR-0077), on that run's surface alone
 	// ([runner.Config.Hold]). Nil without an engine or the fleet keyring's
@@ -315,10 +321,10 @@ func (c *Company) RunnerFor(ctx context.Context, handle string, reg *tools.Regis
 	// resume paths must both carry it.
 	if !in.Reply.Valid() {
 		return nil, fmt.Errorf(
-			"engine: RunnerInput.Reply is %q for %q, which is not one of %q, %q "+
-				"or %q — derive it from the trigger (ReplyFor) or carry it off the "+
+			"engine: RunnerInput.Reply is %q for %q, which is not one of %q, "+
+				"%q or %q — derive it from the trigger (ReplyFor) or carry it off the "+
 				"pending run's row, because the submission check reads it",
-			in.Reply.Kind, handle, turn.ReplyNone, turn.ReplyTool, turn.ReplyEngine)
+			in.Reply.Kind, handle, turn.ReplyNone, turn.ReplyTool, turn.ReplyMeet)
 	}
 	// A pickup's turn carries the read of its answer, for the same reason:
 	// without it the submission checks hold the turn to nothing on its item
@@ -390,6 +396,7 @@ func (c *Company) RunnerFor(ctx context.Context, handle string, reg *tools.Regis
 		HandBack:  c.HandBackTool,
 		Hold:      c.HoldTool,
 		Runs:      c.RunsAround,
+		Meets:     c.Meets,
 		// Opened by the caller, which files it where a person's note finds it.
 		Steer: in.Steer,
 	})
@@ -398,9 +405,10 @@ func (c *Company) RunnerFor(ctx context.Context, handle string, reg *tools.Regis
 // RunToolNames is the names of the tools this epoch hands an executor's run
 // beside its registry's ([Company.RunnerFor]): ask_and_wait, its checkout, a
 // browser seat's wait for its browser, finish_run, which a run's bridge lists
-// only where its box asks, hand_back_message, and the tools for the runs around it. No registry
-// holds them, so a tool's description, read as a run reads it, is rendered
-// among them and the registry's ([tools.DescriptionAmong]).
+// only where its box asks, hand_back_message, the tools for the runs around it
+// and the meet tools. No registry holds them, so a tool's description, read as
+// a run reads it, is rendered among them and the registry's
+// ([tools.DescriptionAmong]).
 func (c *Company) RunToolNames() []string {
 	var out []string
 	for _, tool := range []tools.Callable{c.AskTool, c.CheckoutTool, c.BrowserWaitTool, c.FinishTool,
@@ -412,6 +420,11 @@ func (c *Company) RunToolNames() []string {
 	if c.RunsAround != nil {
 		for _, tool := range c.RunsAround.Tools() {
 			out = append(out, tool.Name())
+		}
+	}
+	if c.Meets != nil {
+		for _, entry := range c.Meets.Entries() {
+			out = append(out, entry.Tool.Name())
 		}
 	}
 	return out

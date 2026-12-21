@@ -44,8 +44,6 @@ func TestTheEngineSweepsEveryShortHorizonTable(t *testing.T) {
 		// Not webhook_deliveries, rate_limits, turn_completions or
 		// config_apply_status: coordination buckets, which the broker
 		// ages.
-		"a2a_channels",
-		"a2a_channels_idle",
 		// The access log's operation ledger, swept per node like every
 		// domain's.
 		"access_ops",
@@ -283,26 +281,24 @@ func TestAStoppedEngineGivesItsDutiesBackAndKeepsItsHolds(t *testing.T) {
 	}
 }
 
-// AN IDLE ASK OUTLASTS THE LONGEST SILENCE OF ONE THAT IS STILL OWED.
+// AN IDLE MEET OUTLASTS THE LONGEST SILENCE OF A MESSAGE STILL ON ITS WAY.
 //
-// The idle sweep closes a channel quiet for [maintenance.ChannelIdleTimeout]
-// unless its ask waits where the engine can see it. An ask in flight it cannot
-// see: a dead node's unacknowledged delivery (the broker's ack wait),
-// redelivered once the seat's next holder takes its lease, whose dispatch
-// writes the run's record. A shorter timeout closes the channel of an ask about
-// to be answered, and the answer is refused.
+// The engine closes a meet quiet for [meet.IdleClose]. A message in flight it
+// cannot see: a dead node's unacknowledged delivery (the broker's ack wait),
+// redelivered once the seat's next holder takes its lease. A shorter close
+// ends a meet whose message is about to land, and the message is refused.
 //
 // Three constants in three packages, nothing else connecting them; only the
 // order is asserted, for TestARevisionOutlivesTheAuditRowThatNamesIt's reason.
-func TestAnIdleAskOutlastsTheSilenceOfOneStillOwed(t *testing.T) {
+func TestAnIdleMeetOutlastsTheSilenceOfAMessageStillOnItsWay(t *testing.T) {
 	t.Parallel()
 	silence := jetstream.DefaultAckWait + seat.SeatLeaseTTL
-	if maintenance.ChannelIdleTimeout <= silence {
-		t.Errorf("an idle A2A channel is closed after %v, and an ask still owed its answer can "+
-			"be silent for %v (the broker's ack wait %v, a seat lease %v).\nThe sweep would "+
-			"close the channel of an ask about to be answered, and the answer would be refused. "+
-			"Raise ChannelIdleTimeout, or shorten what it outlasts.",
-			maintenance.ChannelIdleTimeout, silence, jetstream.DefaultAckWait, seat.SeatLeaseTTL)
+	if meet.IdleClose <= silence {
+		t.Errorf("an idle meet is closed after %v, and a message still on its way can be silent "+
+			"for %v (the broker's ack wait %v, a seat lease %v).\nThe engine would close a meet "+
+			"whose message is about to land, and the message would be refused. Raise "+
+			"meet.IdleClose, or shorten what it outlasts.",
+			meet.IdleClose, silence, jetstream.DefaultAckWait, seat.SeatLeaseTTL)
 	}
 }
 
@@ -315,8 +311,6 @@ func TestEveryRetentionOutlastsTheSweepInterval(t *testing.T) {
 		// Not turn_completions or chat_thread_follows: coordination
 		// buckets age them, and coordtest holds those horizons.
 		"scheduled_runs":         maintenance.ScheduledRunRetention,
-		"a2a_channels":           maintenance.ChannelRetention,
-		"a2a_channels_idle":      maintenance.ChannelIdleTimeout,
 		"activation_bodies":      coord.BodyRetention,
 		"seat_mailboxes":         maintenance.MailboxRetirementGrace,
 		"chat_read_state":        maintenance.ChatReadForgetGrace,

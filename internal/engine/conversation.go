@@ -17,14 +17,14 @@ import (
 )
 
 // A CONVERSATION'S NEXT TURN, AS ITS DISPATCH READS IT: the head, read ONCE at
-// dispatch through the estate router at `linearizable` (internal/executordomain's
-// Reader.Head), so an end another node published is in the answering copy. The
-// turn renders how earlier turns ended (internal/agent/prompts'
-// BuildConversationEndings), and its first launch freezes the read on the run
-// record (internal/sandbox's conversationbase.go); a relaunch continues that
-// base and never reads the head again. FAIL OPEN, as every log reader is: a
-// failed read is logged (`executor_conversation_unread`) and the turn runs with
-// less context. No key (an A2A ask) or
+// dispatch through the estate router at `linearizable`
+// (internal/executordomain's Reader.Head), so an end another node published is
+// in the answering copy. The turn renders how earlier turns ended
+// (internal/agent/prompts' BuildConversationEndings), and its first launch
+// freezes the read on the run record (internal/sandbox's conversationbase.go);
+// a relaunch continues that base and never reads the head again. FAIL OPEN, as
+// every log reader is: a failed read is logged (`executor_conversation_unread`)
+// and the turn runs with less context. No key or
 // `turn_engine.conversation_session.enabled: false` reads nothing, though ends
 // are recorded. A SCHEDULE'S FIRE IS A TURN OF ONE: it carries the schedule's
 // conversation (internal/notify's ScheduleConversation).
@@ -322,7 +322,7 @@ func turnEndingOf(s executordomain.Session) prompts.TurnEnding {
 	if e == nil {
 		return t
 	}
-	t.Outcome, t.Decision, t.Answer = string(e.Outcome), e.Decision, e.Answer
+	t.Outcome, t.Decision = string(e.Outcome), e.Decision
 	t.Delivered, t.DeliveredTo, t.DeliveryUnknown = e.Delivered, e.DeliveredTo, e.DeliveryUnknown
 	t.DeliveredAlso = e.DeliveredAlso
 	t.CompletedWork, t.BlockedOn = e.CompletedWork, e.BlockedOn

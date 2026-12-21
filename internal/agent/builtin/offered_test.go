@@ -375,7 +375,7 @@ func TestAFollowUpToolSaysAHarnesssOwnSchedulingStartsNoTurn(t *testing.T) {
 // stopped move's restore, a missing page's search, my_work's call that answers
 // a question and its pointer to the inbox, the lookup a refusal of an unknown
 // handle, a message to nobody and a share with no seat point to, and the
-// warning that a2a_ask reaches no person each answer a caller offered the tool
+// warning that call_meet reaches no person each answer a caller offered the tool
 // with it and any other with none, as an operator's assistant holds
 // restore_work_item and work_inbox and never lookup_colleague, and a seat the
 // reverse.
@@ -444,7 +444,7 @@ func TestAnAnswerNamesAnotherToolOnlyToACallerOfferedIt(t *testing.T) {
 			}
 			return got
 		}},
-		"a person looked up": {builtin.A2AAskTool, func(t *testing.T, ctx context.Context) tools.Result {
+		"a person looked up": {builtin.CallMeetTool, func(t *testing.T, ctx context.Context) tools.Result {
 			tool := registered(t, builtin.Deps{}, builtin.LookupColleagueTool)
 			got, err := tool.(tools.SeatCallable).CallForTurn(ctx, turnFor(t, "agent-ceo"),
 				map[string]any{"query": "U0FOUNDER"})

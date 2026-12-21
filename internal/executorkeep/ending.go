@@ -63,12 +63,10 @@ type Ending struct {
 
 	// Delivered reports that the turn's reply reached the party waiting on
 	// it, and DeliveredTo is the surface it was delivered on (a chat
-	// backend, a tracker, `a2a` for a colleague's channel), a word JSON
-	// writes as itself ([plainWord]). Answer is the engine's own outcome of
-	// an agent-to-agent ask the turn answered, where it answered one.
+	// backend, a tracker, `meet` for a colleague in a meet), a word JSON
+	// writes as itself ([plainWord]).
 	Delivered   bool   `json:"delivered,omitempty"`
 	DeliveredTo string `json:"delivered_to,omitempty"`
-	Answer      string `json:"answer,omitempty"`
 
 	// DeliveredAlso is every further surface the reply was owed on, beside
 	// DeliveredTo, each held to DeliveredTo's rule: a turn owing several
@@ -235,7 +233,6 @@ func (e Ending) Validate() error {
 		max          int
 	}{
 		{"decision", e.Decision, WordMaxBytes},
-		{"answer", e.Answer, WordMaxBytes},
 		{"stopped_by", e.StoppedBy, ActorMaxBytes},
 		{"kept_on", e.KeptOn, NodeIDMaxBytes},
 	} {
@@ -428,7 +425,7 @@ func plainWord(s string) bool {
 func (e Ending) Within() bool {
 	return e.Outcome.Valid() &&
 		len(e.Decision) <= WordMaxBytes && e.surfacesWithin() &&
-		len(e.Answer) <= WordMaxBytes && len(e.StoppedBy) <= ActorMaxBytes &&
+		len(e.StoppedBy) <= ActorMaxBytes &&
 		len(e.KeptOn) <= NodeIDMaxBytes && len(e.CompletedWork) <= CompletedWorkMaxBytes &&
 		len(e.BlockedOn) <= BlockedOnMaxBytes &&
 		len(e.StopReason) <= StopReasonMaxBytes && len(e.Failure) <= FailureMaxBytes &&

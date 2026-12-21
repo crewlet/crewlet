@@ -430,8 +430,8 @@ func testAJobsWakesCrowdOutNoLateCall(t *testing.T, s sandbox.PendingStore) {
 }
 
 // A JOB HANDS BACK ONLY A WAKE IT WAS SERVED, all or nothing: never one nothing
-// served it, another run's message, a wake of another job's (a job before a
-// park among them, whose delivery the park let go of), nor for a job the
+// served it, a wake of another job's (a job before a park among them, whose
+// delivery the park let go of), nor for a job the
 // record no longer names, nor once the run's ending is decided. A hand-back
 // marks the wake with its job, and one made again changes nothing. The run as
 // a read holds it refuses each the same way (PendingRun.HandBackRefused).
@@ -444,25 +444,22 @@ func testAJobHandsBackOnlyAWakeItWasServed(t *testing.T, s sandbox.PendingStore)
 	ctx := t.Context()
 	job := mustLaunched(t, s, run(turn))
 	served := fileWake(t, s, turn, job, sealedWake("w-served", 64))
-	fromRun := sealedWake("w-run", 64)
-	fromRun.From = "t-other"
-	sent := fileWake(t, s, turn, job, fromRun)
-	if _, err := s.ServeHook(ctx, turn, hookServeOf(t, s, turn, job, "take-1", served.ID, sent.ID)); err != nil {
+	if _, err := s.ServeHook(ctx, turn, hookServeOf(t, s, turn, job, "take-1", served.ID)); err != nil {
 		t.Fatal(err)
 	}
 	fileWake(t, s, turn, job, sealedWake("w-unserved", 64))
 	var refused *sandbox.WakeRefused
-	_, err := s.HandBackWakes(ctx, turn, job, []string{"w-served", "w-unserved", "w-run", "w-none"})
-	if !errors.As(err, &refused) || len(refused.Wakes) != 3 || refused.Wakes["w-unserved"] != sandbox.HandBackNotHanded ||
-		refused.Wakes["w-none"] != sandbox.HandBackNotHanded || refused.Wakes["w-run"] != sandbox.HandBackFromRun {
-		t.Fatalf("a hand-back of a served wake beside three it was never handed = %v, want those three refused", err)
+	_, err := s.HandBackWakes(ctx, turn, job, []string{"w-served", "w-unserved", "w-none"})
+	if !errors.As(err, &refused) || len(refused.Wakes) != 2 || refused.Wakes["w-unserved"] != sandbox.HandBackNotHanded ||
+		refused.Wakes["w-none"] != sandbox.HandBackNotHanded {
+		t.Fatalf("a hand-back of a served wake beside two it was never handed = %v, want those two refused", err)
 	}
 	if handedBack(t, s, turn, "w-served") != nil {
 		t.Fatal("a refused hand-back marked the wake it could have handed back")
 	}
-	read := mustGet(t, s, turn).HandBackRefused(job, []string{"w-served", "w-unserved", "w-run", "w-none"})
-	if !errors.As(read, &refused) || len(refused.Wakes) != 3 {
-		t.Errorf("the read refuses the same hand-back with %v, want the store's three", read)
+	read := mustGet(t, s, turn).HandBackRefused(job, []string{"w-served", "w-unserved", "w-none"})
+	if !errors.As(read, &refused) || len(refused.Wakes) != 2 {
+		t.Errorf("the read refuses the same hand-back with %v, want the store's two", read)
 	}
 	if _, err = s.HandBackWakes(ctx, turn, "job-other", []string{"w-served"}); !errors.Is(err, sandbox.ErrWakeClosed) {
 		t.Errorf("a hand-back for a job the record does not name = %v, want ErrWakeClosed", err)

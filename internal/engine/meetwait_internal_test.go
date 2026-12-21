@@ -111,7 +111,8 @@ func TestAHeldWaitHearsTheMeetsNextMessageAtBothCallSites(t *testing.T) {
 		if closing {
 			from, text = "", "The meet closed."
 		}
-		ev := events.New(m.Message(seq, from, "", nil, text, !closing, closing), tracing.TraceOf(t.Context()))
+		ev := events.New(meetFor("swe", m.Message(seq, from, "", nil, text, !closing, closing)),
+			tracing.TraceOf(t.Context()))
 		deliver(ev)
 		got := <-end
 		if got.err != nil || got.got.Ended != meetHeard || len(got.got.Heard) != 1 ||
@@ -179,7 +180,8 @@ func TestAParkedRunIsCarriedOnByItsMeetsNextMessage(t *testing.T) {
 		sandbox.Clarification{AskedAt: time.Now().UTC()}); err != nil {
 		t.Fatalf("MarkAwaiting: %v", err)
 	}
-	ev := events.New(m.Message(2, "", "", nil, "The meet closed.", false, true), tracing.TraceOf(t.Context()))
+	ev := events.New(meetFor("swe", m.Message(2, "", "", nil, "The meet closed.", false, true)),
+		tracing.TraceOf(t.Context()))
 	if res, decided := r.dispatch(t, ev, r.e.conditionsFor(nil)("swe")); !decided ||
 		res.Outcome != queue.Ack().Outcome {
 		t.Fatalf("the dispatcher answered %+v (decided %v), want it acked", res, decided)

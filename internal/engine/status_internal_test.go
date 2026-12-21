@@ -432,8 +432,8 @@ func TestTheIndicatorFollowsTheTurnsPhases(t *testing.T) {
 	}
 }
 
-// A TURN NOBODY IS WATCHING A COMPOSER FOR RAISES NOTHING: a schedule tick, an
-// A2A ask, a sandbox completion and a work-item assignment stamp no transport,
+// A TURN NOBODY IS WATCHING A COMPOSER FOR RAISES NOTHING: a schedule tick, a
+// meet's call, a sandbox completion and a work-item assignment stamp no transport,
 // so there is no conversation to raise one in.
 func TestANonChatTriggerRaisesNoIndicator(t *testing.T) {
 	t.Parallel()
@@ -700,7 +700,7 @@ func TestAParkedRunTakesItsIndicatorDown(t *testing.T) {
 	ws.awaitShown(t, 1)
 	endWorkingStatus(t.Context(), coding, true)
 
-	// A colleague's ask lands in the same thread while the box runs, and it
+	// Another message lands in the same thread while the box runs, and it
 	// is a different turn: the session is shared and reference-counted.
 	alongside := e.beginWorkingStatus(t.Context(), "swe", "run-alongside",
 		[]*events.Event{chatTrigger("D0ANA")})
@@ -764,7 +764,7 @@ func TestASettledRunTakesItsIndicatorDown(t *testing.T) {
 	ws.awaitShown(t, 1)
 	endWorkingStatus(t.Context(), coding, true)
 
-	// A colleague's ask lands in the same thread while the box runs, and it
+	// Another message lands in the same thread while the box runs, and it
 	// is a different turn: the session is shared and reference-counted.
 	alongside := e.beginWorkingStatus(t.Context(), "swe", "run-alongside",
 		[]*events.Event{chatTrigger("D0ANA")})

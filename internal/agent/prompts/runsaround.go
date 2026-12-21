@@ -15,7 +15,7 @@ import (
 // title; another requester's shows its stage and item alone, since its task's
 // words carry its requester's data (ADR-0109).
 type RunAround struct {
-	// Turn is its turn id, which `message_run` and `wait_for_run` name.
+	// Turn is its turn id, which `wait_for_run` names.
 	Turn string
 
 	// Seat is its seat's handle, and OwnSeat whether that is the caller's.
@@ -53,7 +53,7 @@ type RunAround struct {
 	Label provenance.Label
 
 	// TakesMessages says its harness reads a message between its steps now,
-	// so `message_run` reaches it.
+	// so a meet's message reaches it.
 	TakesMessages bool
 }
 
@@ -91,10 +91,17 @@ const KeyRunsAround = "runs_around"
 // runsAroundHeader opens [RunsAround]'s section.
 const runsAroundHeader = "## Other runs in flight around this one"
 
+// RunsMeet is what `call_meet` reaches from the launch [RunsAround] lists the
+// runs around: Offered says the launch is offered it at all, Colleagues that its
+// turn may call other seats with it, which a turn at the depth limit may not,
+// though it still meets its own seat's runs.
+type RunsMeet struct{ Offered, Colleagues bool }
+
 // RunsAround is the section of a launch's brief listing the runs in flight
 // around it, one line each in `list_runs`'s form, under b, with one line on
-// when to use the tools: "" for none, so a run alone is told nothing.
-func RunsAround(runs []RunAround, b provenance.Boundary) string {
+// when to use the tools, a meet with the runs meet reaches among them: "" for
+// none, so a run alone is told nothing.
+func RunsAround(runs []RunAround, b provenance.Boundary, meet RunsMeet) string {
 	if len(runs) == 0 {
 		return ""
 	}
@@ -104,14 +111,41 @@ func RunsAround(runs []RunAround, b provenance.Boundary) string {
 		"or on a work item or conversation that this run or the other filed or wrote. " +
 		"Before you start, check whether one works on the " +
 		"same work item, branch or conversation as you: then call `" + toolname.ListRuns + "` to see where it " +
-		"stands, `" + toolname.MessageRun + "` to tell it what you are doing or found (it reads your message " +
-		"at its next step; only a run working for the same requester as you takes one), or `" +
-		toolname.WaitForRun + "` to park until it finishes rather than duplicate or collide with its work. " +
-		"A run on unrelated work is unrelated: leave it be.\n")
+		"stands, or `" + toolname.WaitForRun + "` to park until it finishes rather than duplicate or collide " +
+		"with its work. " +
+		"A run on unrelated work is unrelated: leave it be.")
+	w.WriteString(meetAround(runs, meet))
+	w.WriteString("\n")
 	for _, r := range runs {
 		w.WriteString("\n- " + RunLine(r, b))
 	}
 	return w.String()
+}
+
+// meetAround is the sentence offering a meet with the runs around a launch that
+// meet reaches, "" for none: another seat's by its handle, which joins it in
+// that run, since a meet finds the runs on the caller's work as this list does
+// (internal/engine's runsDesk), and the caller's own seat's by turn id in
+// `runs`. A run that collides with a colleague's is told it can settle it with
+// them live, not only wait for them (docs/concepts/meets.md).
+func meetAround(runs []RunAround, meet RunsMeet) string {
+	if !meet.Offered {
+		return ""
+	}
+	own := slices.ContainsFunc(runs, func(r RunAround) bool { return r.OwnSeat })
+	other := meet.Colleagues && slices.ContainsFunc(runs, func(r RunAround) bool { return !r.OwnSeat })
+	call, talk := "`"+toolname.CallMeet+"`", ", where both of you talk without ending your turns."
+	switch {
+	case own && other:
+		return " To work something out with one of these runs, meet it: " + call + " with its seat's handle, " +
+			"or with its turn id in `runs` for your own seat's" + talk
+	case other:
+		return " To work something out with one of these runs, meet it: " + call + " with its seat's handle" + talk
+	case own:
+		return " To work something out with one of your own seat's runs, meet it: " + call +
+			" with its turn id in `runs`" + talk
+	}
+	return ""
 }
 
 // RunLine is one run as [RunsAround] lists it, under b: its turn and seat,

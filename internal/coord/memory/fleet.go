@@ -41,14 +41,13 @@ type Fleet struct {
 
 	mu sync.Mutex
 
-	windows  map[windowKey]int
-	claims   map[string]claimEntry[coord.InClaims]
-	spends   map[string]claimEntry[coord.InSpends]
-	worked   map[string]workedEntry
-	applies  map[string]coord.NodeApply
-	budgets  map[string]coord.Tally
-	channels map[string]coord.Channel
-	meets    map[uuid.UUID][]byte
+	windows map[windowKey]int
+	claims  map[string]claimEntry[coord.InClaims]
+	spends  map[string]claimEntry[coord.InSpends]
+	worked  map[string]workedEntry
+	applies map[string]coord.NodeApply
+	budgets map[string]coord.Tally
+	meets   map[uuid.UUID][]byte
 	// meetWatchers are the open watches of one meet each, told of every
 	// write of it under the lock that made it ([Fleet.WatchMeet]).
 	meetWatchers map[uuid.UUID]map[*watcher[coord.MeetUpdate]]struct{}
@@ -321,7 +320,6 @@ func NewFleet() *Fleet {
 		worked:            map[string]workedEntry{},
 		applies:           map[string]coord.NodeApply{},
 		budgets:           map[string]coord.Tally{},
-		channels:          map[string]coord.Channel{},
 		meets:             map[uuid.UUID][]byte{},
 		follows:           map[string]followEntry{},
 		chatReads:         map[string]coord.ChatReadState{},
@@ -892,109 +890,6 @@ func (f *Fleet) Usage(_ context.Context, windows coord.Windows) ([]coord.Usage, 
 	return out, nil
 }
 
-// ---- the agent-to-agent channels --------------------------------------- //
-
-// OpenChannel records a new channel, ignoring an id that already exists.
-//
-// Ignoring rather than overwriting: the id is minted per ask, so a collision
-// means a retried publish of ONE ask, and overwriting would reset the message
-// counter and replace the participants of a channel already carrying an
-// answer.
-func (f *Fleet) OpenChannel(_ context.Context, ch coord.Channel) error {
-	if ch.ID == "" {
-		return errors.New("coord/memory: a channel needs an id")
-	}
-	if err := ch.Check(); err != nil {
-		return err
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if _, exists := f.channels[ch.ID]; exists {
-		return nil
-	}
-	f.channels[ch.ID] = normalizeChannel(ch)
-	return nil
-}
-
-// Channel reads one record.
-func (f *Fleet) Channel(_ context.Context, id string) (coord.Channel, bool, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	ch, ok := f.channels[id]
-	// A VALUE. coord.Channel holds no reference types, so the copy is
-	// complete — a field that later does will break this, which is why the
-	// suite asserts it rather than trusting the shape.
-	return ch, ok, nil
-}
-
-// CloseChannel ends a channel, leaving an already-closed one untouched.
-func (f *Fleet) CloseChannel(_ context.Context, id string, at time.Time) (coord.Channel, bool, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	ch, ok := f.channels[id]
-	if !ok {
-		return coord.Channel{}, false, nil
-	}
-	if ch.Open() {
-		ch.ClosedAt = at.UTC()
-		ch.LastAt = at.UTC()
-		f.channels[id] = ch
-	}
-	return ch, true, nil
-}
-
-// CountChannelMessage records one message against a channel's own budget.
-func (f *Fleet) CountChannelMessage(_ context.Context, id string, at time.Time) (coord.Channel, bool, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	ch, ok := f.channels[id]
-	if !ok {
-		return coord.Channel{}, false, nil
-	}
-	ch.Messages++
-	ch.LastAt = at.UTC()
-	f.channels[id] = ch
-	return ch, true, nil
-}
-
-// OpenChannels returns every channel still open, by id.
-func (f *Fleet) OpenChannels(context.Context) ([]coord.Channel, error) {
-	return f.listChannels(coord.Channel.Open), nil
-}
-
-// AllChannels returns every channel this store still holds, by id.
-func (f *Fleet) AllChannels(context.Context) ([]coord.Channel, error) {
-	return f.listChannels(func(coord.Channel) bool { return true }), nil
-}
-
-// listChannels is the one walk both listings take — see the KV store's own
-// note: two near-identical loops are how one of them stops matching.
-func (f *Fleet) listChannels(keep func(coord.Channel) bool) []coord.Channel {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var out []coord.Channel
-	for _, id := range slices.Sorted(maps.Keys(f.channels)) {
-		if ch := f.channels[id]; keep(ch) {
-			out = append(out, ch)
-		}
-	}
-	return out
-}
-
-// PurgeChannels deletes channels closed before the cutoff.
-func (f *Fleet) PurgeChannels(_ context.Context, cutoff time.Time) (int64, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var n int64
-	for id, ch := range f.channels {
-		if !ch.Open() && ch.ClosedAt.Before(cutoff) {
-			delete(f.channels, id)
-			n++
-		}
-	}
-	return n, nil
-}
-
 // ---- the agent meets ---------------------------------------------------- //
 
 // A meet is held ENCODED, as the KV backend holds it: what a caller reads is
@@ -1180,20 +1075,6 @@ func (f *Fleet) toldOfMeet(id uuid.UUID, raw []byte) {
 	for w := range f.meetWatchers[id] {
 		w.push(u)
 	}
-}
-
-// normalizeChannel puts every stamp in UTC.
-//
-// The KV backend gets this for free — JSON round-trips a time.Time through
-// RFC 3339 and back in UTC — so the twin has to do it explicitly or the two
-// backends disagree about a stamp a caller handed in with a zone.
-func normalizeChannel(ch coord.Channel) coord.Channel {
-	ch.OpenedAt = ch.OpenedAt.UTC()
-	ch.LastAt = ch.LastAt.UTC()
-	if !ch.ClosedAt.IsZero() {
-		ch.ClosedAt = ch.ClosedAt.UTC()
-	}
-	return ch
 }
 
 // ---- the scheduled-fire claims ----------------------------------------- //

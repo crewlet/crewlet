@@ -182,8 +182,8 @@ const (
 // its ending was decided, or it names another job.
 var errHoldCut = errors.New("engine: the job holding the wait moved on")
 
-// holdInMeet holds job of turn's run, on handle's seat, in meet id for at most
-// bound: until the meet's next messages are handed to it ([meetListens]), or
+// holdInMeet holds job of turn's run, on handle's seat, waiting as key's
+// participant, in meet id for at most bound: until the meet's next messages are handed to it ([meetListens]), or
 // other mail waits for the job on its record, which the run's notes watch
 // shows ([sandbox.PendingStore.WatchNotes]), or the meet's record, states (a
 // [meet.Store.Watch]; nil watches none), says it closed or the seat is out of
@@ -192,7 +192,7 @@ var errHoldCut = errors.New("engine: the job holding the wait moved on")
 // ends it at once. A hold cut, its call's context ended or its job moved on,
 // files what it was handed as notes for the job, each once by its id, so no
 // message a delivery acknowledged as heard is lost to a call nobody returned.
-func (e *Engine) holdInMeet(ctx context.Context, handle, turn, job string, id uuid.UUID,
+func (e *Engine) holdInMeet(ctx context.Context, handle, key, turn, job string, id uuid.UUID,
 	bound time.Duration, states <-chan meet.Meet) ([]meetHeardMsg, meetHold, error) {
 
 	watch, stop := context.WithCancel(ctx)
@@ -244,7 +244,7 @@ func (e *Engine) holdInMeet(ctx context.Context, handle, turn, job string, id uu
 				states = nil
 				continue
 			case m.Open():
-				p, in := m.Participant(handle)
+				p, in := m.Participant(key)
 				if in && p.State == meet.StateJoined {
 					continue
 				}

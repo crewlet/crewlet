@@ -126,7 +126,6 @@ func worstEnding() executorkeep.Ending {
 		// EVERY SURFACE IS A WORD JSON WRITES AS ITSELF (the ending refuses one
 		// it escapes), so its heaviest is its bound.
 		Delivered: true, DeliveredTo: strings.Repeat("s", executorkeep.WordMaxBytes),
-		Answer: worst(executorkeep.WordMaxBytes),
 		DeliveredAlso: slices.Repeat([]string{strings.Repeat("s", executorkeep.WordMaxBytes)},
 			executorkeep.DeliveredMaxSurfaces-1),
 		CompletedWork: worst(executorkeep.CompletedWorkMaxBytes), BlockedOn: worst(executorkeep.BlockedOnMaxBytes),

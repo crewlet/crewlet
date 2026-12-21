@@ -19,7 +19,7 @@ var meetReasons = map[meet.Reason]string{
 	meet.ReasonEnded:            "its turn ended",
 	meet.ReasonLost:             "its run was lost",
 	meet.ReasonStopped:          "its run was stopped",
-	meet.ReasonLeft:             "it left",
+	meet.ReasonLeft:             "it chose to",
 	meet.ReasonConversationHeld: "a person is holding the conversation its turn would continue",
 }
 

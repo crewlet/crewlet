@@ -57,8 +57,6 @@ const (
 	Turn Kind = "turn"
 	// Schedule is a schedule, `<scope type>/<scope id>/<name>`.
 	Schedule Kind = "schedule"
-	// Channel is an agent-to-agent channel by its id.
-	Channel Kind = "a2a_channel"
 	// Meet is a meet between agent seats by its id.
 	Meet Kind = "meet"
 	// Seat is a seat by its handle.
@@ -69,7 +67,7 @@ const (
 
 // Kinds is every kind, in a stable order.
 var Kinds = []Kind{WorkItem, Change, Commit, Repository, Page, Artifact, Turn,
-	Schedule, Channel, Meet, Seat, Room}
+	Schedule, Meet, Seat, Room}
 
 // Valid reports a kind this build names.
 func (k Kind) Valid() bool { return slices.Contains(Kinds, k) }
@@ -176,9 +174,6 @@ func ScheduleRef(scopeType, scopeID, name, text string) Ref {
 	}
 	return Ref{Kind: Schedule, ID: scopeType + "/" + scopeID + "/" + name, Text: text}
 }
-
-// ChannelRef names an agent-to-agent channel, spelled as its id.
-func ChannelRef(id string) Ref { return Ref{Kind: Channel, ID: id, Text: id} }
 
 // MeetRef names a meet between agent seats, spelled as its id.
 func MeetRef(id string) Ref { return Ref{Kind: Meet, ID: id, Text: id} }
