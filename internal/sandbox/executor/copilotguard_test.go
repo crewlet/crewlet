@@ -634,13 +634,13 @@ func (b failsToStart) StartBackground(context.Context, string, sandbox.ExecOptio
 // wrapper has taken its claim, as its first line does, and the run has saved
 // its own settings over the person's.
 type beganThenFailed struct {
-	sandbox.Sandbox
+	homeBox
 
 	t *testing.T
 }
 
 func (b beganThenFailed) StartBackground(ctx context.Context, _ string, _ sandbox.ExecOptions) (string, error) {
-	p := executor.PathsFor(b.Sandbox)
+	p := executor.PathsFor(b.homeBox)
 	launch, err := os.ReadFile(p.Launch())
 	if err != nil {
 		b.t.Fatal(err)
@@ -670,7 +670,7 @@ func TestAStartThatFailsAfterItsJobBeganPutsNothingBackUnderIt(t *testing.T) {
 	runner, box := standInBox(t, executor.NewCopilot(), map[string]string{"copilot": copilotGuardStandIn})
 	paths := executor.PathsFor(box)
 	plant(t, box, map[string]string{".copilot/settings.json": person})
-	_, err := runner.Start(t.Context(), beganThenFailed{Sandbox: box, t: t}, sandbox.RunRequest{Brief: "go",
+	_, err := runner.Start(t.Context(), beganThenFailed{homeBox: asHomeBox(box), t: t}, sandbox.RunRequest{Brief: "go",
 		MCPServers: loadsBridge, Steer: loadsSteer})
 	if err == nil || !strings.Contains(err.Error(), "the job had begun as its start failed") {
 		t.Fatalf("the start answered %v, want its failure saying the job began", err)
