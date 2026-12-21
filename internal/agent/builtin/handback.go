@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/decision"
@@ -58,7 +59,8 @@ func (t *HandBack) Description() string {
 		"it, so this run owes it nothing: use it for a message that asks for work your requester's ask " +
 		"does not cover. There is no undo. Only a message filed for the job running now can be handed " +
 		"back: one given before this run last started or stopped for an answer, or a note, which " +
-		"states no id, cannot be, so answer it, or escalate it."
+		"states no id, cannot be, so answer it, or escalate it. Nor can a meet's message: answer it in " +
+		"the meet, or leave the meet."
 }
 
 // Parameters is the hand-back's schema.
@@ -144,9 +146,25 @@ func handBackNotRunning() tools.Result {
 		"messages are answered as its ending left them. End your turn.")
 }
 
-// handBackRefusal says each wake a hand-back refused, by id: every refusal is
-// [sandbox.HandBackNotHanded].
+// handBackRefusal says each wake a hand-back refused, by id, grouped by why.
 func handBackRefusal(r *sandbox.WakeRefused) string {
-	return "not filed for the job running now, the only job that hands back a message (one from before " +
-		"this run last started or stopped for an answer is not): " + words.And(slices.Sorted(maps.Keys(r.Wakes)))
+	var said []string
+	for _, why := range []sandbox.HandBackWhy{sandbox.HandBackNotHanded, sandbox.HandBackInAMeet} {
+		var ids []string
+		for _, id := range slices.Sorted(maps.Keys(r.Wakes)) {
+			if r.Wakes[id] == why {
+				ids = append(ids, id)
+			}
+		}
+		switch {
+		case len(ids) == 0:
+		case why == sandbox.HandBackInAMeet:
+			said = append(said, "said in a meet, which is answered in the meet, or left with "+
+				toolname.LeaveMeet+": "+words.And(ids))
+		default:
+			said = append(said, "not filed for the job running now, the only job that hands back a message "+
+				"(one from before this run last started or stopped for an answer is not): "+words.And(ids))
+		}
+	}
+	return strings.Join(said, "; ")
 }
