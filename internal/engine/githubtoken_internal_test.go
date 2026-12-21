@@ -1089,6 +1089,22 @@ func (b *unwritableBox) WriteStream(ctx context.Context, path string, content io
 	return b.FakeSandbox.WriteStream(ctx, path, content)
 }
 
+// WriteFileStaged and WriteStreamStaged fail as WriteFile does: a home file's
+// write takes them.
+func (b *unwritableBox) WriteFileStaged(ctx context.Context, path string, content []byte, stage string) error {
+	if b.refuse != nil {
+		return b.refuse
+	}
+	return b.FakeSandbox.WriteFileStaged(ctx, path, content, stage)
+}
+
+func (b *unwritableBox) WriteStreamStaged(ctx context.Context, path string, content io.Reader, stage string) error {
+	if b.refuse != nil {
+		return b.refuse
+	}
+	return b.FakeSandbox.WriteStreamStaged(ctx, path, content, stage)
+}
+
 // tokenFiles finds only whole references to the seat's own variable: a file
 // that mentions it inside other text is the box's own content, expanded
 // there, and a file naming another seat's is not this seat's to keep.
