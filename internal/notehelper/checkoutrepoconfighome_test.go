@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -243,6 +244,7 @@ func TestAHomeFileIsReadAsAgyParsesIt(t *testing.T) {
 		"servers in a comment":   {servers, `{"mcpServers":{} /* ,"mcpServers":{"crewlet_ab12":{}} */}`, ""},
 		"servers in a string":    {servers, `{"mcpServers":{"ci":{"command":"{\"crewlet_ab12\":{}}"}}}`, ""},
 		"servers escaped":        {servers, `{"mcpServers":{"crewlet\u005fab12":{}}}`, server},
+		"servers escaped upper":  {servers, `{"mcpServers":{"crewlet\u005Fab12":{}}} x`, noJSON},
 		"servers hash comment":   {servers, "# c\n" + own, noJSON},
 		"servers unquoted":       {servers, `{mcpServers:{crewlet_ab12:{}}}`, ""},
 		"servers single-quoted":  {servers, `{'mcpServers':{'crewlet_ab12':{}}}`, ""},
@@ -307,25 +309,31 @@ func escaped(name string) string {
 	return b.String()
 }
 
-// A FILE THAT DOES NOT PARSE IS SEARCHED IN MEMORY ONE NAME LONG: a launch
-// reads 64 MiB at most, and the search for a run's name in a file that size
-// of empty strings, of escapes, or of escaped quotes, each a string to try,
-// costs the allocations an empty file does, never one a string. Not
-// parallel: testing.AllocsPerRun counts the whole process's allocations.
+// A FILE THAT DOES NOT PARSE IS SEARCHED IN MEMORY ONE NAME LONG: the search
+// for a run's name in a file of empty strings, of escapes, or of escaped
+// quotes, each a string to try, costs the allocations an empty file does and
+// a few KiB however long the file. 1 MiB shows that as well as the 64 MiB a
+// launch reads would, at a sixty-fourth of the cost. Not parallel: the counts
+// are the whole process's.
 //
 // Mutations, each red: keep every string read; decode each with
-// encoding/json.
+// encoding/json; take a buffer as long as the file.
 func TestAnUnparsableFileIsSearchedInBoundedMemory(t *testing.T) {
 	names := []string{"crewlet", "crewlet_ab12"}
 	empty := testing.AllocsPerRun(1, func() { quotesName(nil, names) })
-	for name, body := range map[string]string{
-		"empty strings":  strings.Repeat(`"",`, repoconfig.MaxBytes/3),
-		"escapes":        strings.Repeat(`"\u0041\n",`, repoconfig.MaxBytes/12),
-		"escaped quotes": strings.Repeat(`\"`, repoconfig.MaxBytes/32),
-	} {
-		raw := []byte(body + " x")
+	const size = 1 << 20
+	for name, unit := range map[string]string{"empty strings": `"",`, "escapes": `"\u0041\n",`,
+		"escaped quotes": `\"`} {
+		raw := append(bytes.Repeat([]byte(unit), size/len(unit)), " x"...)
 		if got := testing.AllocsPerRun(1, func() { quotesName(raw, names) }); got > empty+1 {
 			t.Errorf("%s: the search made %v allocations over %d bytes, want at most %v", name, got, len(raw), empty+1)
+		}
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		quotesName(raw, names)
+		runtime.ReadMemStats(&after)
+		if got := after.TotalAlloc - before.TotalAlloc; got > 16<<10 {
+			t.Errorf("%s: the search allocated %d bytes over %d, want at most 16 KiB", name, got, len(raw))
 		}
 	}
 }
