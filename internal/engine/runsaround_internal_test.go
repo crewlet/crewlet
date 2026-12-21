@@ -145,7 +145,7 @@ func TestListRunsShowsATitleOnlyForTheSameRequester(t *testing.T) {
 		t.Errorf("another requester's run is shown as %+v, want its stage and item alone", other)
 	}
 	b := provenance.NewBoundary()
-	brief := prompts.RunsAround(around, b)
+	brief := prompts.RunsAround(around, b, prompts.RunsMeet{})
 	if strings.Contains(brief, "private plan") || !strings.Contains(brief, "a run for another requester") ||
 		!slices.ContainsFunc(provenance.Fences(brief, b), func(f string) bool {
 			return strings.Contains(f, "add the logout button") && strings.Contains(f, "source=executor_session")
@@ -523,7 +523,7 @@ func TestOtherSeatsRunsOnTheSameWorkAreListedByHowTheyRelate(t *testing.T) {
 	if linked := got["run-linked"]; linked.SameRequester || linked.Title != "" {
 		t.Errorf("another requester's run of another seat is shown as %+v", linked)
 	}
-	if brief := prompts.RunsAround(around, provenance.NewBoundary()); !strings.Contains(brief,
+	if brief := prompts.RunsAround(around, provenance.NewBoundary(), prompts.RunsMeet{}); !strings.Contains(brief,
 		"turn `run-item` (seat qa), running, on the same work item as yours") {
 		t.Errorf("the brief does not relate another seat's run:\n%s", brief)
 	}
@@ -601,7 +601,7 @@ func TestARunAndTheRunOnTheTicketItFiledSeeEachOther(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if brief := prompts.RunsAround(around, b); !strings.Contains(brief,
+	if brief := prompts.RunsAround(around, b, prompts.RunsMeet{}); !strings.Contains(brief,
 		"turn `run-thread` (seat swe), running, it filed or wrote the work item or conversation you are on") {
 		t.Errorf("the ticket's run's brief does not say the thread's run filed its work:\n%s", brief)
 	}
