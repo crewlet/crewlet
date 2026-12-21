@@ -600,8 +600,9 @@ func TestATrustedCheckoutWhoseAgentsFileCannotBeReadIsNotAdded(t *testing.T) {
 // the file and why and named on stderr: a regular file of any spelling's
 // agents directory, or of a plugin's there, named for the agent, or whose
 // line `name:` names it, quoted or not. Another or a longer name, the name
-// past `name:`'s line, a directory under the agent's name, one nested deeper
-// and an untrusted checkout's file pass.
+// past `name:`'s line, a directory under the agent's name, one nested deeper,
+// one in the checkout's own .gemini/ (which agy reads from no checkout) and an
+// untrusted checkout's file pass.
 //
 // Mutations, each red: drop a spelling or the plugins' agents; match the
 // file's name alone; match the name anywhere in a line; take a longer name;
@@ -626,6 +627,9 @@ func TestATrustedCheckoutDefiningTheRunsAgentIsNotAdded(t *testing.T) {
 		"two quotes":    {".agents/agents/mine.md", named(`""` + runAgent), false, false},
 		"a plugin's":    {".agents/plugins/p/agents/mine.md", named(runAgent), true, false},
 		"nested":        {".agents/agents/sub/" + runAgent + ".md", "x", false, false},
+		"its .gemini":   {".gemini/agents/" + runAgent + ".md", named(runAgent), false, false},
+		"its config":    {".gemini/config/agents/" + runAgent + ".md", named(runAgent), false, false},
+		"gemini plugin": {".gemini/plugins/p/agents/" + runAgent + ".md", named(runAgent), false, false},
 	}
 	for _, dir := range repoconfig.Roots(repoconfig.AntigravityCLI) {
 		label := strings.NewReplacer(".", "dot ", "_", "underscore ").Replace(dir)
@@ -636,6 +640,7 @@ func TestATrustedCheckoutDefiningTheRunsAgentIsNotAdded(t *testing.T) {
 		name = strings.ReplaceAll(name, " ", "-")
 		files[name+"/.git/"] = ""
 		files[name+"/.git/config"] = origin("git@github.com:acme/" + name + ".git")
+		files[name+"/.agents/rules/keep.md"] = "keep" // config, so a checkout passing is added
 		files[name+"/"+tc.file] = tc.body
 	}
 	r := newRepoRun(t, files)

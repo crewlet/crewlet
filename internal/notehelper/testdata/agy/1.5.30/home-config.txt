@@ -85,4 +85,23 @@
 #                                                   unknown
 #   agents/ of a plugin added under builtin/plugins/ unknown
 # Beside that agent, ~/.gemini/plugins/<p>/'s mcp_config.json and hooks.json
-# loaded nothing, nor did ~/.gemini/'s or ~/.gemini/antigravity-cli/'s own.
+# loaded nothing, nor did ~/.gemini/'s or ~/.gemini/antigravity-cli/'s own,
+# nor those of ~/.gemini/antigravity/, ~/.gemini/antigravity-cli/config/ and
+# ~/.config/antigravity-cli/.
+#
+# What of that holds only under a condition (M): with the home no --add-dir
+# root (a checkout the only one), every ~/.gemini/ row above started as
+# before, but ~/.agents/agents/ gave "unknown": a root spelling's agents load
+# only from a root, and a run always adds the home first. A plugin's agents
+# need its plugin.json, as above. No environment variable adds a directory
+# (testdata/agy/1.5.30/trust/measured.txt in internal/sandbox/executor).
+#
+# A checkout added as an --add-dir root beside the home (M): its
+# .agents/agents/ and .agents/plugins/<p>/agents/ (with a plugin.json)
+# started; agents/ of its .gemini/, .gemini/config/,
+# .gemini/antigravity-cli/ and its own top level, and of a plugin under
+# .gemini/plugins/, .gemini/config/plugins/ and
+# .gemini/antigravity-cli/plugins/, gave "unknown"; the mcp_config.json and
+# hooks.json of its .gemini/ and .gemini/config/, and its
+# .gemini/antigravity-cli/mcp_config.json, loaded nothing (its
+# .agents/mcp_config.json started).

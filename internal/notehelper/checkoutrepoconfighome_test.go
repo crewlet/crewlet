@@ -52,6 +52,7 @@ func TestAHomeDeclaringTheRunsHookOrServerRefusesTheStart(t *testing.T) {
 		"builtin root":        {".gemini/antigravity-cli/builtin/mcp_config.json", both, ""},
 		"gemini root":         {".gemini/mcp_config.json", both, ""},
 		"gemini plugin":       {".gemini/plugins/p/mcp_config.json", both, ""},
+		"another gemini dir":  {".gemini/antigravity/mcp_config.json", both, ""},
 		"a checkout's":        {"repo/.agents/hooks.json", both, ""},
 		"a checkout's plugin": {"repo/.agent/plugins/p/hooks/hooks.json", both, ""},
 		"crewlet's own":       {".gemini/config/mcp_config.json", `{"mcpServers":{"crewlet":{}}}`, ""},
