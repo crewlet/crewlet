@@ -151,9 +151,9 @@ func (b *kubeBox) Exec(ctx context.Context, cmd string, opts ExecOptions) (ExecR
 	// Its input follows the script's line on the exec's stdin, as a write's
 	// content does, held so the exec's stream reads none of it once Exec has
 	// returned ([heldReader]); none is /dev/null, never the frame's stdin.
-	body, input := "exec /bin/sh -c "+shellword.Quote(cmd)+" </dev/null", io.Reader(nil)
+	body, input, held := "exec /bin/sh -c "+shellword.Quote(cmd)+" </dev/null", io.Reader(nil), (*heldReader)(nil)
 	if opts.Stdin != nil {
-		held := &heldReader{r: opts.Stdin}
+		held = &heldReader{r: opts.Stdin}
 		defer held.release()
 		body, input = "exec /bin/sh -c "+shellword.Quote(cmd), held
 	}
@@ -172,7 +172,9 @@ func (b *kubeBox) Exec(ctx context.Context, cmd string, opts ExecOptions) (ExecR
 	case err != nil:
 		return ExecResult{}, err
 	}
-	return ExecResult{ExitCode: code, Stdout: stdout.String(), Stderr: stderr.String()}, nil
+	// A source that failed is closed to the command as an end, which it cannot
+	// tell from the input's own ([stdinUnread]).
+	return ExecResult{ExitCode: code, Stdout: stdout.String(), Stderr: stderr.String()}, stdinUnread(held)
 }
 
 // control runs script for one of the box's own requests (a job's probe or

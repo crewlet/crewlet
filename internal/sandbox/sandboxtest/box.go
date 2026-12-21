@@ -57,6 +57,8 @@ func Box(t *testing.T, fresh func(t *testing.T) (sandbox.Sandbox, InPlace)) {
 		{"AStagedWriteGoesThroughItsNameAndNoOther", testAStagedWriteGoesThroughItsNameAndNoOther},
 		{"AnExecHandsItsStdinToTheCommand", testAnExecHandsItsStdinToTheCommand},
 		{"ABackgroundJobIsHandedNoStdin", testABackgroundJobIsHandedNoStdin},
+		{"AnExecIsNeverHeldByAnInputThatStalls", testAnExecIsNeverHeldByAnInputThatStalls},
+		{"AnExecWhoseInputFailsIsAnError", testAnExecWhoseInputFailsIsAnError},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

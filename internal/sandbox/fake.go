@@ -223,6 +223,9 @@ func (s *FakeSandbox) Exec(ctx context.Context, cmd string, opts ExecOptions) (E
 	case homeClearScript:
 		return s.clearStaged(opts.Env), nil
 	}
+	if s.ExecFunc != nil && opts.Stdin != nil {
+		return fakeExecFed(ctx, cmd, opts, s.ExecFunc)
+	}
 	if s.ExecFunc != nil {
 		return s.ExecFunc(ctx, cmd, opts)
 	}
@@ -230,6 +233,44 @@ func (s *FakeSandbox) Exec(ctx context.Context, cmd string, opts ExecOptions) (E
 	s.commands = append(s.commands, cmd)
 	s.mu.Unlock()
 	return ExecResult{}, nil
+}
+
+// fakeExecFed runs run on a command handed opts.Stdin as a backend runs one:
+// its input held ([heldReader]), so a source that blocks holds neither the
+// exec's timeout (exit 124), nor its caller's cancel, nor its return once run
+// has answered, and a source that failed is the exec's error.
+func fakeExecFed(ctx context.Context, cmd string, opts ExecOptions,
+	run func(context.Context, string, ExecOptions) (ExecResult, error)) (ExecResult, error) {
+	timeout := time.Duration(opts.TimeoutSec * float64(time.Second))
+	if timeout <= 0 {
+		timeout = ControlTimeout
+	}
+	bounded, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	held := &heldReader{r: readUnder(bounded, opts.Stdin)}
+	defer held.release()
+	opts.Stdin = held
+	type answer struct {
+		res ExecResult
+		err error
+	}
+	done := make(chan answer, 1)
+	go func() {
+		res, err := run(bounded, cmd, opts)
+		done <- answer{res, err}
+	}()
+	select {
+	case a := <-done:
+		if a.err != nil {
+			return a.res, a.err
+		}
+		return a.res, stdinUnread(held)
+	case <-bounded.Done():
+		if cancelledBy(ctx) {
+			return ExecResult{}, fmt.Errorf("sandbox: fake box's command was stopped by its caller: %w", ctx.Err())
+		}
+		return ExecResult{ExitCode: 124, Stderr: fmt.Sprintf("timed out after %s", timeout)}, nil
+	}
 }
 
 // StartBackground records the command and hands back a handle whose job

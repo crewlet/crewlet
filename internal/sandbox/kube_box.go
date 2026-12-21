@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 
 	"github.com/crewlet/crewlet/internal/hostbox"
 	"github.com/crewlet/crewlet/internal/shellword"
@@ -610,14 +609,15 @@ func (b scripted) writeFile(ctx context.Context, p, abs, stage string, content [
 }
 
 // write runs a write's script with payload on stdin, answering the line it
-// said last, and its refusal of a file that is not regular, or its failure.
+// said last, and its refusal of a file that is not regular, or its failure:
+// the line too where the exec failed, so a stage it claimed is removed.
 func (b scripted) write(ctx context.Context, p, script string, payload io.Reader) (string, error) {
 	var stdout, stderr capture
 	code, err := b.run(ctx, script, payload, &stdout, &stderr)
-	if err != nil {
-		return "", fmt.Errorf("sandbox: %s could not write %s: %w", b.name, p, err)
-	}
 	said := lastLine(stdout.String())
+	if err != nil {
+		return said, fmt.Errorf("sandbox: %s could not write %s: %w", b.name, p, err)
+	}
 	if refused := b.said(p, said, true); refused != nil {
 		return said, refused
 	}
@@ -662,10 +662,10 @@ func (b *kubeBox) WriteStreamStaged(ctx context.Context, p string, content io.Re
 
 // writeStream is p, walked as abs, streamed through the staged file stage.
 func (b scripted) writeStream(ctx context.Context, p, abs, stage string, content io.Reader) error {
-	source := &kubeCounted{held: &heldReader{r: readUnder(ctx, content)}}
+	source := &heldReader{r: readUnder(ctx, content)}
 	said, staged := b.write(ctx, p, stagingBy(b.walk, abs, stage)+"trap - EXIT\necho \""+kubeStaged+" $s $w/$t\"\n",
 		source)
-	source.held.release()
+	source.release()
 	at, made := kubeStagedAt(said, stage)
 	unstage := func() {
 		if !made {
@@ -675,9 +675,9 @@ func (b scripted) writeStream(ctx context.Context, p, abs, stage string, content
 			log.WarnContext(ctx, "kubernetes_box_stage_not_removed", "sandbox_id", b.id, "error", err.Error())
 		}
 	}
-	if failed := source.held.failed.Load(); failed != nil {
+	if unread := source.unread(); unread != nil {
 		unstage()
-		return &contentUnread{err: *failed}
+		return &contentUnread{err: unread}
 	}
 	if staged != nil {
 		unstage()
@@ -690,60 +690,6 @@ func (b scripted) writeStream(ctx context.Context, p, abs, stage string, content
 	}
 	_, err := b.write(context.WithoutCancel(ctx), p, landingBy(b.walk, abs, at, n), nil)
 	return err
-}
-
-// kubeCounted counts what a write's content yields, and whether it ended.
-type kubeCounted struct {
-	held *heldReader
-	mu   sync.Mutex
-	n    int64
-	eof  bool
-}
-
-func (c *kubeCounted) Read(p []byte) (int, error) {
-	n, err := c.held.Read(p)
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.n += int64(n)
-	c.eof = c.eof || errors.Is(err, io.EOF)
-	return n, err
-}
-
-// read is how much the content yielded, and whether it ended.
-func (c *kubeCounted) read() (int64, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.n, c.eof
-}
-
-// heldReader reads its source only until released, and never closes it: an
-// exec's stream may go on reading its stdin after the write returns. failed
-// keeps the source's own error, so a write whose content failed is never
-// blamed on the box ([kubeBox.WriteStream]).
-type heldReader struct {
-	mu       sync.Mutex
-	r        io.Reader
-	released bool
-	failed   atomic.Pointer[error]
-}
-
-func (h *heldReader) Read(p []byte) (int, error) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.released {
-		return 0, errors.New("sandbox: the write already returned")
-	}
-	n, err := h.r.Read(p)
-	if err != nil && !errors.Is(err, io.EOF) {
-		h.failed.CompareAndSwap(nil, &err)
-	}
-	return n, err
-}
-
-func (h *heldReader) release() {
-	h.mu.Lock()
-	h.released = true
-	h.mu.Unlock()
 }
 
 // errContentUnread is a write whose own content failed to read: the engine's

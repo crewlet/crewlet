@@ -83,20 +83,39 @@ func hostProc(ctx context.Context, cmd hostCommand, stdout, stderr io.Writer) (*
 	proc.Dir = cmd.cwd
 	proc.Env = hostbox.Environ(cmd.env)
 	procgroup.Detach(proc)
+	// THE COPY OF ITS INPUT IS OURS, NOT os/exec's, whose Wait waits for it: a
+	// source that blocks (a read's range, sent once the read has its header)
+	// would hold the reap of a command that exited, or was killed, without
+	// reading it. Held ([heldReader]), it is released at the reap; Wait closes
+	// the pipe, so a copy into a command that is gone fails.
+	var feed io.WriteCloser
 	if cmd.stdin != nil {
-		// Read under ctx, so a copy into a command that is gone stops at the
-		// next piece rather than holding its reap.
-		proc.Stdin = readUnder(ctx, cmd.stdin)
+		var err error
+		if feed, err = proc.StdinPipe(); err != nil {
+			return nil, fmt.Errorf("sandbox: a pipe for %q's input: %w", cmd.argv[0], err)
+		}
 	}
 	proc.Stdout, proc.Stderr = stdout, stderr
 	if err := proc.Start(); err != nil {
 		return nil, fmt.Errorf("sandbox: starting %q: %w", cmd.argv[0], err)
 	}
+	var held *heldReader
+	if feed != nil {
+		held = &heldReader{r: readUnder(ctx, cmd.stdin)}
+		defer held.release()
+		go func() {
+			_, _ = io.Copy(feed, held)
+			_ = feed.Close()
+		}()
+	}
 	done := make(chan error, 1)
 	go func() { done <- proc.Wait() }()
 	select {
-	case err := <-done:
-		return proc.ProcessState, exitOnly(err)
+	case waited := <-done:
+		if err := exitOnly(waited); err != nil {
+			return proc.ProcessState, err
+		}
+		return proc.ProcessState, stdinUnread(held)
 	case <-ctx.Done():
 		logSignal("kill", proc.Process.Pid, procgroup.Kill(proc.Process.Pid))
 		// Reap it, so the liveness probe does not read a zombie as alive.

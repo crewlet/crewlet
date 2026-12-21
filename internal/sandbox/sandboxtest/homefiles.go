@@ -40,6 +40,7 @@ func HomeFiles(t *testing.T, fresh func(t *testing.T) (sandbox.Sandbox, InPlace)
 		{"ATargetOutOfTheHomeThatIsNoFileIsRefused", testATargetOutOfTheHomeThatIsNoFileIsRefused},
 		{"AChainOutOfTheHomeIsFollowedThrough40LinksAndNoMore", testAChainOutOfTheHomeIsFollowedThrough40LinksAndNoMore},
 		{"AKilledWriteOutOfTheHomeIsClearedByItsRecord", testAKilledWriteOutOfTheHomeIsClearedByItsRecord},
+		{"AStreamOutOfTheHomeWhoseSourceBreaksLeavesNoStage", testAStreamOutOfTheHomeWhoseSourceBreaksLeavesNoStage},
 		{"ALinkIntoTheWorkDirectoryIsRefused", testALinkIntoTheWorkDirectoryIsRefused},
 		{"APathInTheWorkDirectoryIsNeverResolved", testAPathInTheWorkDirectoryIsNeverResolved},
 		{"ALinkLoopIsRefused", testALinkLoopIsRefused},
@@ -653,6 +654,39 @@ func testAKilledWriteOutOfTheHomeIsClearedByItsRecord(t *testing.T, box sandbox.
 	}
 	if got, there := edit.Peek(t, homePath(box, ".crewlet/home-staged")); there {
 		t.Errorf("the clear left the records: %q", got)
+	}
+}
+
+// A STREAM OUT OF THE HOME WHOSE SOURCE BREAKS LEAVES NO STAGE: the box's
+// exec fails for its input, after the script made and filled its stage, and
+// the write still removes that stage by what the script said, never leaving
+// it to the next launch's clear; the target is as it was.
+//
+// Mutation: answer nothing the failed exec said, and its stage stays.
+func testAStreamOutOfTheHomeWhoseSourceBreaksLeavesNoStage(t *testing.T, box sandbox.Sandbox, edit InPlace) {
+	w, h := homeFiles(t, box)
+	target := beyond(box, "broken/settings.json")
+	edit.Plant(t, target, []byte("old"))
+	asked := homePath(box, ".config/broken/settings.json")
+	edit.Link(t, asked, target)
+	w.mu.Lock()
+	w.stages = nil
+	w.mu.Unlock()
+	broken := &brokenSource{head: pieces{rest: pattern(wholeReadBytes / 2), size: streamPiece}}
+	if err := h.WriteStream(t.Context(), asked, broken); err == nil {
+		t.Fatal("a stream out of the home whose source broke off succeeded")
+	}
+	w.mu.Lock()
+	stages := slices.Clone(w.stages)
+	w.mu.Unlock()
+	if len(stages) != 1 {
+		t.Fatalf("the broken stream staged at %q, want one stage", stages)
+	}
+	if got, there := edit.Peek(t, stages[0]); there {
+		t.Errorf("the broken stream left its stage %s holding %d bytes", stages[0], len(got))
+	}
+	if got, _ := edit.Peek(t, target); string(got) != "old" {
+		t.Errorf("the broken stream left the target holding %q, want %q", got, "old")
 	}
 }
 

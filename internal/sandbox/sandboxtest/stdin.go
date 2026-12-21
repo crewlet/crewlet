@@ -3,9 +3,12 @@ package sandboxtest
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"sync"
 	"testing"
+	"testing/iotest"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -120,5 +123,71 @@ func testABackgroundJobIsHandedNoStdin(t *testing.T, box sandbox.Sandbox, _ InPl
 	id, err := box.StartBackground(t.Context(), StdinSum, sandbox.ExecOptions{Stdin: bytes.NewReader([]byte("x"))})
 	if err == nil {
 		t.Errorf("StartBackground with a stdin started job %q, want it refused", id)
+	}
+}
+
+// stalled is an input that hands nothing on until its test ends, its first
+// Read signalled on reading, as a source whose writer is held up elsewhere.
+type stalled struct {
+	reading chan struct{}
+	once    sync.Once
+	end     <-chan struct{}
+}
+
+func newStalled(t *testing.T) *stalled {
+	end := make(chan struct{})
+	t.Cleanup(func() { close(end) })
+	return &stalled{reading: make(chan struct{}), end: end}
+}
+
+func (s *stalled) Read([]byte) (int, error) {
+	s.once.Do(func() { close(s.reading) })
+	<-s.end
+	return 0, io.EOF
+}
+
+// AN EXEC IS NEVER HELD BY AN INPUT THAT STALLS: a command that ends without
+// reading it returns at its end, one that reads it ends at its timeout (exit
+// 124) or its caller's cancel, and each returns while the input still stalls.
+//
+// Mutation: have the exec wait for its input's copy (os/exec's own Stdin, a
+// release that waits on the Read in flight), and a row never returns.
+func testAnExecIsNeverHeldByAnInputThatStalls(t *testing.T, box sandbox.Sandbox, _ InPlace) {
+	res, err := box.Exec(t.Context(), StdinUnread, sandbox.ExecOptions{Stdin: newStalled(t)})
+	if err != nil || res.ExitCode != 0 {
+		t.Errorf("a command that read none of a stalled input = exit %d, %v (%s); want it ended, exit 0",
+			res.ExitCode, err, res.Stderr)
+	}
+	res, err = box.Exec(t.Context(), StdinSum, sandbox.ExecOptions{Stdin: newStalled(t), TimeoutSec: 0.5})
+	if err != nil || res.ExitCode != 124 {
+		t.Errorf("a command reading a stalled input past its timeout = exit %d, %v (%s); want exit 124",
+			res.ExitCode, err, res.Stderr)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	in := newStalled(t)
+	go func() {
+		<-in.reading
+		cancel()
+	}()
+	if _, err := box.Exec(ctx, StdinSum, sandbox.ExecOptions{Stdin: in}); !errors.Is(err, context.Canceled) {
+		t.Errorf("a command reading a stalled input, its caller cancelling = %v, want the cancel", err)
+	}
+}
+
+// errBroken is what an input that fails part way fails with.
+var errBroken = errors.New("the input's source broke")
+
+// AN EXEC WHOSE INPUT FAILS IS AN ERROR, naming the source's own: the command
+// sees only an early end, which it cannot tell from the input's own.
+//
+// Mutation: answer the command's exit alone, and the truncated input passes
+// as whole.
+func testAnExecWhoseInputFailsIsAnError(t *testing.T, box sandbox.Sandbox, _ InPlace) {
+	in := io.MultiReader(bytes.NewReader([]byte("part of it\n")), iotest.ErrReader(errBroken))
+	res, err := box.Exec(t.Context(), StdinSum, sandbox.ExecOptions{Stdin: in})
+	if !errors.Is(err, errBroken) {
+		t.Errorf("a command whose input broke = exit %d, %v (%s); want the source's error", res.ExitCode, err,
+			res.Stderr)
 	}
 }
