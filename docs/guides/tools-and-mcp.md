@@ -544,6 +544,12 @@ the same requester its `conversation` kind, `this_conversation`, `branch`,
 a `reason` and the `branch` the run pushed, records the wait, and tells the run
 to end its turn.
 
+**Nor are the seven meet tools:** `call_meet`, `speak_in_meet`,
+`wait_in_meet`, `leave_meet`, `close_meet`, `answer_meet_outcome` and
+`read_meet`, offered on an executor's run's surface beside `ask_and_wait` on
+every launch whose node holds the meet desk, `call_meet` only where the run may
+call one. Their arguments and answers are in [Meets](../concepts/meets.md#the-tools).
+
 **Nor is `wait_for_browser`,** offered on a browser seat's executor run's
 surface beside `ask_and_wait`, for the run to wait while a person has taken its
 browser ([Taking control of a seat's

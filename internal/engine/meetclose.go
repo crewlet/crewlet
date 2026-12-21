@@ -15,40 +15,42 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
-// The engine closes a meet three ways beside a seat's close: its messages
-// spent ([Engine.sendMeet]), nothing said in it for [meet.IdleClose]
-// ([meetSweep]), and fewer than two seats left in it ([Engine.leaveMeetIf]).
-// Each is the engine's closing word and the close in ONE write, the word
-// delivered after it, so every run still in the meet hears the close: a held
-// wait returns it, a parked run is carried on by it, and a note of it takes the
-// meet off the run's row (docs/concepts/event-system.md, "A meet's message
-// reaches a run").
+// A meet closes four ways: a seat's close with its outcome ([meetDesk.Close]),
+// its messages spent ([Engine.sendMeet]), nothing said in it for
+// [meet.IdleClose] ([meetSweep]), and fewer than two seats left in it
+// ([Engine.leaveMeetIf]). Each is the engine's closing word and the close in
+// ONE write, the word delivered after it, so every other run still in the meet
+// hears the close: a held wait returns it, a parked run is carried on by it,
+// and a note of it takes the meet off the run's row
+// (docs/concepts/event-system.md, "A meet's message reaches a run").
 
 // closeWithWord is next with the engine's closing word numbered and the meet
-// closed for why, inside the [meet.Store.Update] that decides the close: the
-// word's seq and the close's row, for [Engine.sayClosed] once the write lands.
-func closeWithWord(next meet.Meet, why meet.CloseReason, at time.Time) (meet.Meet, int, types.MeetClosed,
-	error) {
+// closed by by (empty: the engine) for why, inside the [meet.Store.Update]
+// that decides the close: the word's seq and the close's row, for
+// [Engine.sayClosed] once the write lands.
+func closeWithWord(next meet.Meet, by string, why meet.CloseReason, at time.Time) (meet.Meet, int,
+	types.MeetClosed, error) {
 
 	next, seq, err := next.Send("", nil, false, true, at)
 	if err != nil {
 		return meet.Meet{}, 0, types.MeetClosed{}, err
 	}
-	next, closed, err := next.Close("", why, at)
+	next, closed, err := next.Close(by, why, at)
 	return next, seq, closed, err
 }
 
-// sayClosed publishes the closing word seq of final, text, and the close's
-// row, and delivers the word to every seat joined in it.
-func (e *Engine) sayClosed(ctx context.Context, final meet.Meet, seq int, text string,
+// sayClosed publishes the closing word seq of final, text, and the close's row
+// as by wrote it (the zero writer: the engine), and delivers the word to every
+// seat joined in it but by's, which closed it and knows.
+func (e *Engine) sayClosed(ctx context.Context, by meetWriter, final meet.Meet, seq int, text string,
 	closed types.MeetClosed) error {
 
 	word := final.Message(seq, "", "", nil, text, false, true)
 	wordRow := meet.MessageSent(final.ID, seq, "", nil, text, false, true)
 	e.publishMeetRow(ctx, meetWriter{}, &wordRow)
-	e.publishMeetRow(ctx, meetWriter{}, &closed)
-	everyone, _ := meetAddressees(final, "", nil)
-	return e.deliverMeet(ctx, final, word, meetWriter{}, everyone)
+	e.publishMeetRow(ctx, by, &closed)
+	rest, _ := meetAddressees(final, by.Seat, nil)
+	return e.deliverMeet(ctx, final, word, meetWriter{}, rest)
 }
 
 // meetLastLeftWord is the engine's closing word to the one seat a leave left
@@ -126,7 +128,7 @@ func (e *Engine) closeIdleMeet(ctx context.Context, id uuid.UUID, cutoff time.Ti
 		if !m.Open() || !m.LastAt.Before(cutoff) {
 			return m, meet.ErrNoChange
 		}
-		next, n, row, err := closeWithWord(m, meet.CloseIdle, at)
+		next, n, row, err := closeWithWord(m, "", meet.CloseIdle, at)
 		seq, closed = n, row
 		return next, err
 	})
@@ -136,7 +138,7 @@ func (e *Engine) closeIdleMeet(ctx context.Context, id uuid.UUID, cutoff time.Ti
 	case err != nil:
 		return false, fmt.Errorf("engine: closing idle meet %s: %w", id, err)
 	}
-	if err := e.sayClosed(ctx, final, seq, meetIdleWord, closed); err != nil {
+	if err := e.sayClosed(ctx, meetWriter{}, final, seq, meetIdleWord, closed); err != nil {
 		log.WarnContext(ctx, "meet_word_unsent", "meet", id.String(), "error", err.Error())
 	}
 	return true, nil

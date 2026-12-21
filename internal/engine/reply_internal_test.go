@@ -74,8 +74,8 @@ func TestReplyIsDerivedForEveryLedgeredTriggerType(t *testing.T) {
 		types.WorkPickupType:                     turn.ReplyTool,
 		types.DelegatedReviewType:                turn.ReplyTool,
 		types.ExternalNotification{}.EventType(): turn.ReplyNone,
-		types.MeetStartType:                      turn.ReplyNone,
-		types.MeetMessageType:                    turn.ReplyNone,
+		types.MeetStartType:                      turn.ReplyMeet,
+		types.MeetMessageType:                    turn.ReplyMeet,
 	}
 	for _, kind := range inbox.LedgeredTypes() {
 		if _, ok := want[kind]; !ok {
@@ -205,5 +205,71 @@ func TestAnInformedAnswerOwesTheChatSurface(t *testing.T) {
 	}
 	if got := ReplyFor([]*events.Event{&back}); got != turn.ToolReply("slack") {
 		t.Errorf("an informed answer off the wire owes %+v, want slack", got)
+	}
+}
+
+// A COLLEAGUE IN A MEET IS ANSWERED IN THE MEET, ONLY WHERE ONE ASKS: a meet's
+// start and a colleague's question owe a meet's answer, off the wire too, and
+// such a wake is never absorbed by a running run; Crewlet's own word, even one
+// marked as asking, its close and a message asking nothing owe nothing. A tool
+// or an A2A obligation beside a meet's wins in either order, since a meet tool
+// delivers nothing; and the turn's end names the meet as where it was owed.
+//
+// Mutation: owe a meet's answer for Crewlet's word or a message asking
+// nothing, rank the meet's above a tool's or an ask's, or end a meet's turn
+// naming no surface, and this goes red.
+func TestAColleagueInAMeetIsAnsweredInTheMeetOnlyWhereOneAsks(t *testing.T) {
+	t.Parallel()
+	said := func(from string, asks, closing bool) *events.Event {
+		return events.New(types.MeetMessage{Seq: 3, From: from, Text: "and the canary?", AsksAnswer: asks,
+			Closing: closing}, events.TraceContext{})
+	}
+	asked := said("lead", true, false)
+	for name, tc := range map[string]struct {
+		ev   *events.Event
+		want turn.ReplyKind
+	}{
+		"a meet's start":          {wake(t, types.MeetStartType), turn.ReplyMeet},
+		"a colleague's question":  {asked, turn.ReplyMeet},
+		"a colleague's statement": {said("lead", false, false), turn.ReplyNone},
+		"Crewlet's word":          {said("", true, false), turn.ReplyNone},
+		"Crewlet's close":         {said("", false, true), turn.ReplyNone},
+	} {
+		if got := ReplyFor([]*events.Event{tc.ev}); got.Kind != tc.want {
+			t.Errorf("%s owes %s, want %s", name, got, tc.want)
+		}
+		owes := tc.want == turn.ReplyMeet
+		if got := absorbable(wakeFacts{owes: owesAnything(tc.ev), here: true}); got == owes {
+			t.Errorf("%s: absorbable by a running run %v, want %v", name, got, !owes)
+		}
+	}
+	raw, err := json.Marshal(asked)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var back events.Event
+	if err := json.Unmarshal(raw, &back); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if got := ReplyFor([]*events.Event{&back}); got.Kind != turn.ReplyMeet {
+		t.Errorf("a colleague's question off the wire owes %s, want meet", got)
+	}
+	assigned, ask := wake(t, types.TaskAssigned{}.EventType()), wake(t, types.A2ARequestType)
+	for _, tc := range []struct {
+		evs  []*events.Event
+		want turn.ReplyKind
+	}{
+		{[]*events.Event{asked, assigned}, turn.ReplyTool},
+		{[]*events.Event{assigned, asked}, turn.ReplyTool},
+		{[]*events.Event{asked, ask}, turn.ReplyEngine},
+		{[]*events.Event{ask, asked}, turn.ReplyEngine},
+		{[]*events.Event{inbound(false), asked}, turn.ReplyMeet},
+	} {
+		if got := ReplyFor(tc.evs); got.Kind != tc.want {
+			t.Errorf("a partition of %d wakes beside a meet's question owes %s, want %s", len(tc.evs), got, tc.want)
+		}
+	}
+	if got := replySurface(turn.MeetReply()); got != replyMeet {
+		t.Errorf("a meet's turn ends owed on %q, want %q", got, replyMeet)
 	}
 }

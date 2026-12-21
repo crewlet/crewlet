@@ -309,6 +309,68 @@ func readTurnPart(ctx context.Context, log store.EventSnapshot, id string, floor
 	return part, nil
 }
 
+// meetPart is one node's share of one meet: its rows, payload included, how
+// many it keeps and the ones it holds unsettled ([tracePart]'s fields, for its
+// reason). A meet's rows are a few dozen, so one read holds them all but for a
+// fault, which [MeetDetail.Cut] says.
+type meetPart struct {
+	Rows      []store.EventRecord  `json:"rows"`
+	Total     int                  `json:"total"`
+	Unsettled []store.UnsettledRow `json:"unsettled,omitempty"`
+}
+
+// held is how many rows of the meet the node holds, kept or not.
+func (p meetPart) held() int { return p.Total + len(p.Unsettled) }
+
+func (p meetPart) rows() int { return len(p.Rows) }
+
+func (p meetPart) keep(n int) any {
+	return meetPart{Rows: p.Rows[:n], Total: p.Total, Unsettled: p.Unsettled}
+}
+
+// unsent is [tracePart.unsent] for a meet's rows.
+func (p meetPart) unsent() (last *store.EventRecord, held bool) {
+	if p.held() <= len(p.Rows) {
+		return nil, false
+	}
+	return lastOf(p.Rows), true
+}
+
+// meetPartOf reads one node's share of a meet from ONE SNAPSHOT of its log,
+// for [tracePartOf]'s reason.
+func meetPartOf(ctx context.Context, log *store.EventLog, id string, floorAt time.Time) (meetPart, error) {
+	var part meetPart
+	err := log.Snapshot(ctx, func(s store.EventSnapshot) error {
+		rows, cut, err := s.Meet(ctx, id, AnswerBytes, floorAt)
+		if err != nil {
+			return err
+		}
+		part = meetPart{Rows: rows, Total: len(rows)}
+		if cut || len(rows) >= store.MaxMeetEvents {
+			// ASKED, NOT INFERRED, and degrading, as a trace's count is.
+			total, countErr := s.MeetEventCount(ctx, id, floorAt)
+			if countErr != nil {
+				logger.WarnContext(ctx, "meet_extent_unavailable", "meet", id, "error", countErr)
+			} else {
+				part.Total = total
+			}
+		}
+		named, err := s.Unsettled(ctx, "meet_id", id, floorAt)
+		if err != nil {
+			return err
+		}
+		if len(named) > 0 {
+			part.Total = max(part.Total-len(named), 0)
+			part.Unsettled = named
+		}
+		return nil
+	})
+	if err != nil {
+		return meetPart{}, err
+	}
+	return part, nil
+}
+
 // headWithin is a turn's opening rows cut to what budget bytes hold
 // ([store.RecordBytes]), the first row always kept.
 func headWithin(head []store.EventRecord, budget int) []store.EventRecord {

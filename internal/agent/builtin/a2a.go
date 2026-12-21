@@ -174,31 +174,7 @@ func (t *a2aAsk) CallForTurn(ctx context.Context, turn *turnctx.Turn, args map[s
 		resolved.Handle, resolved.Name, id)}, nil
 }
 
-// resolve turns a model's spelling into a real seat, or explains why not.
-//
-// Two classes: a spelling that names nobody, or several, is the `target`
-// argument's fault; a turn with no organization in scope is this node's.
+// resolve turns a model's spelling into a real seat ([resolveSeat]).
 func (t *a2aAsk) resolve(turn *turnctx.Turn, target string) (colleague.Seat, *tools.Result) {
-	if turn.Org == nil {
-		return colleague.Seat{}, refusalOf(refusedBy(tools.RefusalUnavailable, waitless(),
-			"No organization is in scope, so there is nobody to ask."))
-	}
-	found := colleague.Resolve(target, Corpus(turn.Org, t.env, turn.WithholdsContacts))
-	switch len(found) {
-	case 0:
-		return colleague.Seat{}, refusalOf(failed(fmt.Sprintf(
-			"No colleague matches %q. Call "+LookupColleagueTool+" to find the right handle.",
-			clip(target))))
-	case 1:
-		return found[0].Seat, nil
-	}
-	// EVERY candidate: the wanted handle is as likely to sort past a cap,
-	// leaving the model to choose among options that exclude it.
-	var names []string
-	for _, c := range found {
-		names = append(names, c.Seat.Handle)
-	}
-	return colleague.Seat{}, refusalOf(failed(fmt.Sprintf(
-		"%q is ambiguous — it could be %s. Ask again with one exact handle.",
-		clip(target), strings.Join(names, ", "))))
+	return resolveSeat(turn, t.env, target)
 }

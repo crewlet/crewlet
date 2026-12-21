@@ -792,19 +792,26 @@ func breachAccount(b *turn.Breach) string {
 
 // replySurface is where the party waiting on a turn waits, as its end names it:
 // the surface a tool reply is owed on, `a2a` for the colleague the engine
-// answers, nothing where nobody waits.
+// answers, `meet` for the colleague a meet's answer is owed to, nothing where
+// nobody waits.
 func replySurface(reply turn.Reply) string {
 	switch reply.Kind {
 	case turn.ReplyTool:
 		return reply.Surface
 	case turn.ReplyEngine:
 		return replyA2A
+	case turn.ReplyMeet:
+		return replyMeet
 	}
 	return ""
 }
 
-// replyA2A is the surface a colleague's ask is answered on.
-const replyA2A = "a2a"
+// replyA2A is the surface a colleague's ask is answered on, and replyMeet the
+// one a meet's answer is.
+const (
+	replyA2A  = "a2a"
+	replyMeet = "meet"
+)
 
 // stoppedEnding is how a turn a person stopped ended: stopped, by whom and why
 // — the reason in their own words, kept as theirs, fenced for any model that

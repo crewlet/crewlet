@@ -19,9 +19,9 @@ import (
 // internal/toolname's walk holds every string literal in the module to the
 // tool names a model is offered ([toolnametest.Names]). A phase surface also
 // offers tools no registry row names (the submissions, `ask_and_wait`,
-// `wait_for_browser`, `trust_repository_config`); one the set lacks is a name
-// the walk never reads, so a literal copy of it passes. So each is held to
-// the set here, where the surfaces are built.
+// `wait_for_browser`, `trust_repository_config`, the meet tools); one the set
+// lacks is a name the walk never reads, so a literal copy of it passes. So
+// each is held to the set here, where the surfaces are built.
 //
 // Mutation: declare `ask_and_wait` beside its implementation alone again
 // (builtin.AskAndWaitTool a literal and toolname.AskAndWait gone) and the
@@ -39,6 +39,7 @@ func TestEveryToolAPhaseSurfaceOffersOfItsOwnIsANameTheWalkReads(t *testing.T) {
 		ask:       builtin.NewAskAndWait(builtin.RunAskDeps{Desk: noAsks{}}),
 		browser:   builtin.NewWaitForBrowser(noBrowserWaits{}),
 		repoTrust: builtin.NewTrustRepositoryConfig(noTrusts{}),
+		meets:     meetsDesk{may: true},
 	})
 	if _, _, err := r.Execute(context.Background(), 1, "", nil); err != nil {
 		t.Fatalf("Execute: %v", err)
@@ -79,11 +80,12 @@ func TestEveryToolAPhaseSurfaceOffersOfItsOwnIsANameTheWalkReads(t *testing.T) {
 			}
 		}
 	}
-	// THE CONTROL: the run's two endings, its browser wait and its trust are
-	// among the executor's tools, so the case read the surface the run is offered.
+	// THE CONTROL: the run's two endings, its browser wait, its trust and its
+	// call of a meet are among the executor's tools, so the case read the
+	// surface the run is offered.
 	executor := toolNames(launcher.last(t).Surface.ToolDefs())
 	for _, own := range []string{runner.SubmitWorkTool, builtin.AskAndWaitTool, builtin.WaitForBrowserTool,
-		builtin.TrustRepositoryConfigTool} {
+		builtin.TrustRepositoryConfigTool, builtin.CallMeetTool} {
 		if !slices.Contains(executor, own) {
 			t.Errorf("the executor's run offers %v, without %s", executor, own)
 		}

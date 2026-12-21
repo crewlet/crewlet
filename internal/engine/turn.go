@@ -546,6 +546,11 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 	// queues nothing ([Dispatcher.Meet]).
 	if d.Meet != nil {
 		if result, decided := d.Meet(ctx, handle, evs, conditions, screening); decided {
+			if result.Outcome == queue.OutcomeDefer && d.NoteDeferred != nil {
+				// The deferral quiesces the seat's consumer: noted, the next
+				// lease renew resumes it, which nothing else would.
+				d.NoteDeferred(handle)
+			}
 			return result
 		}
 	}
@@ -1966,14 +1971,12 @@ func triggerTrace(evs []*events.Event) events.TraceContext {
 // get an answer.
 //
 // DERIVED FROM THE TRIGGER, not from the model's say: a declared `skip` on a
-// direct @mention read like the message never arriving. STRONGEST WINS across a coalesced partition, in any arrival order, so a
-// merge cannot launder an obligation: [turn.ReplyTool] beats [turn.ReplyEngine]
-// beats [turn.ReplyNone]. A tool obligation is the one the engine ENFORCES
-// ([turn.Check], [turn.OverrideDone]); an A2A ask is answered from the
-// artifact either way, and engine would let the turn end in text a tool-side
-// requester never sees. The inbox builds no such partition today
+// direct @mention read like the message never arriving. STRONGEST WINS across
+// a coalesced partition, in any arrival order, so a merge cannot launder an
+// obligation ([replyRank]). The inbox builds no such partition today
 // ([inbox.Route]); the ranking is a contract. The default [turn.ReplyNone] is
-// the safe half: a seat wrongly told somebody waits must post on every broadcast.
+// the safe half: a seat wrongly told somebody waits must post on every
+// broadcast.
 func ReplyFor(evs []*events.Event) turn.Reply {
 	out := turn.NoReply()
 	for _, ev := range evs {
@@ -2035,12 +2038,24 @@ func ReplyFor(evs []*events.Event) turn.Reply {
 				owed = turn.ToolReply(cmp.Or(n.Owes, n.NotificationSource))
 			}
 
+		case types.MeetStartType:
+			// A COLLEAGUE CALLED THE SEAT INTO A MEET and waits on it there:
+			// answered in the meet, never on a surface ([turn.ReplyMeet]).
+			owed = turn.MeetReply()
+
+		case types.MeetMessageType:
+			// A COLLEAGUE'S QUESTION IN A MEET: a message reaches only the
+			// seats it addresses ([meetAddressees]), so one that asks for an
+			// answer asks this seat. The engine's word, a close among them
+			// ([meet.Meet.Send]), asks nothing.
+			if m, ok := events.DataAs[*types.MeetMessage](ev); ok && m != nil && m.From != "" && m.AsksAnswer {
+				owed = turn.MeetReply()
+			}
+
 			// types.A2AMessageType is deliberately absent: that hop wakes
 			// the REQUESTER with an answer it asked for, on a channel that
 			// is already closed. Nobody is waiting on what this turn does
-			// with it. So are types.MeetStartType and MeetMessageType: a
-			// seat a meet starts or tells speaks in the meet, which no tool
-			// of its turn writes yet, so no delivery check holds it to that.
+			// with it.
 		}
 		out = strongerReply(out, owed)
 	}
@@ -2059,13 +2074,17 @@ func strongerReply(out, owed turn.Reply) turn.Reply {
 	return out
 }
 
-// replyRank orders the obligations for [ReplyFor]: the one the engine
-// enforces outranks the one it answers itself, and both outrank none. A
-// value not in the map ranks zero, below every real obligation.
+// replyRank orders the obligations for [ReplyFor]: tool, engine, meet, none.
+// A tool obligation is the one the engine ENFORCES ([turn.Check],
+// [turn.OverrideDone]); an A2A ask is answered from the artifact either way,
+// and engine would let the turn end in text a tool-side requester never sees.
+// A meet's answer is no delivery, so it ranks below both. A value not in the
+// map ranks zero, below every real obligation.
 var replyRank = map[turn.ReplyKind]int{
 	turn.ReplyNone:   1,
-	turn.ReplyEngine: 2,
-	turn.ReplyTool:   3,
+	turn.ReplyMeet:   2,
+	turn.ReplyEngine: 3,
+	turn.ReplyTool:   4,
 }
 
 // accessReviewsOnly reports a delivery made only of access reviews.

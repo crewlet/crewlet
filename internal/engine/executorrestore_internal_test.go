@@ -439,7 +439,7 @@ func TestAContinuedLaunchIsHeldToItsSessionsFloor(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			// A DAY OF 100000 WITH 30000 SPENT: room for a fresh launch (the
-			// static floor, 65000, beside its short brief), and none for a
+			// static floor, 66400, beside its short brief), and none for a
 			// session that sends 80000 first.
 			k := newKeptLaunch(t, 80000, 100000, 30000)
 			basis := k.l.ProbeSession(k.ctx)
@@ -953,7 +953,7 @@ func TestALaunchHoldsItsSessionsFloorToTheMemberItPicks(t *testing.T) {
 func TestABoxOnAnotherNodesHostAddsNothingToALaunchsFloor(t *testing.T) {
 	t.Parallel()
 	// A DAY OF 100000 WITH 30000 SPENT: room for a fresh launch (the static
-	// floor, 65000, beside its short brief), and none for the box's session,
+	// floor, 66400, beside its short brief), and none for the box's session,
 	// which sends 80000 first.
 	k := newKeptLaunch(t, 80000, 100000, 30000)
 	k.claimed(t)

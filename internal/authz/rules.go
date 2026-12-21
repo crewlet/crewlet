@@ -57,9 +57,12 @@ const (
 
 	// --- a colleague's ordinary work -------------------------------- //
 	//
-	// AN ASK IS AN AGENT'S, the only one in this block: it spends the
-	// colleague seat's turn — see [rule.seatOnly].
+	// AN ASK AND A MEET'S CALL ARE AN AGENT'S, the only ones in this block:
+	// each spends a colleague seat's turn — see [rule.seatOnly]. The call is
+	// DOTTED: whom a seat may call, which the engine asks seat by seat
+	// (docs/concepts/meets.md), never a tool's gate.
 	ActionColleagueAsk Action = toolname.A2AAsk
+	ActionMeetCall     Action = "meet.call"
 	ActionWorkCreate   Action = toolname.CreateWorkItem
 	ActionWorkUpdate   Action = "update_work_item"
 	ActionWorkComment  Action = toolname.CommentOnWorkItem
@@ -1529,6 +1532,10 @@ var rules = map[Action]rule{
 	// ([rule.seatOnly]).
 	ActionColleagueAsk: {class: ClassEverybody, seatOnly: true, recency: iam.RecencyAny,
 		assist: AssistApprove},
+	// A MEET IS CALLED ON THE ASK'S RULE: an agent's, spending each called
+	// seat's turn.
+	ActionMeetCall: {class: ClassEverybody, seatOnly: true, recency: iam.RecencyAny,
+		assist: AssistApprove},
 
 	// --- whether a seat works, and what its turn is doing ------------- //
 	//
@@ -2196,6 +2203,8 @@ var assistantNever = sync.OnceValue(func() map[Action]neverEntry {
 		ActionArtifactReady: {"render telemetry an open frame reports; a grant renders nothing, " +
 			"so its report would falsify the service objective", tellReady},
 		ActionColleagueAsk: {"an agent seat's own verb, which no person takes", tellSeat},
+		ActionMeetCall: {"an agent seat's own verb: a person is asked on the work, and calls no meet",
+			tellSeat},
 		ActionWithdrawAsk: {"an agent seat's own verb: a person resolves their own question from its " +
 			"work item, and withdraws nothing an agent's run waits on", tellSeat},
 		ActionRequestAccess: {"an agent seat's own verb: a person changes an agent's access in the " +
