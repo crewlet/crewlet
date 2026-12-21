@@ -982,15 +982,16 @@ type Sandbox interface {
 
 	// WriteStream puts what content yields at path whole, exactly as
 	// [Sandbox.WriteFile] puts a byte slice there (staged and renamed, with the
-	// same refusals), for content the engine must not hold in
-	// memory: a harness's session archive from the object store, which grows
-	// with the session.
+	// same refusals), for content the engine must not hold in memory: a
+	// harness's session archive from the object store, which grows with it.
 	//
-	// READ ONCE, A PIECE AT A TIME, and only while ctx lasts: a write whose
-	// caller gave up stops at the next piece. A source that fails part way
-	// fails the write and leaves the file as it was (the staged one is
-	// removed), so an archive cut short is never read as whole. The caller
-	// keeps content: the write neither closes it nor reads it after returning.
+	// READ ONCE, A PIECE AT A TIME, and only while ctx lasts. A source that
+	// fails part way fails the write and leaves the file as it was, so an
+	// archive cut short is never read as whole. The write never closes
+	// content, and no Read starts after it returns, but one in flight then
+	// (an exec copying it: a kubernetes box's, or a container box's script
+	// beyond its home) may finish later, its bytes dropped: the caller must
+	// not reuse or change content's source until that Read ends.
 	WriteStream(ctx context.Context, path string, content io.Reader) error
 
 	// ReadFile reads a file the engine means to read WHOLE (a report, question,
@@ -1148,6 +1149,25 @@ type ExecOptions struct {
 	Env        map[string]string
 	Cwd        string
 	TimeoutSec float64
+	// Stdin is what a foreground command reads on its standard input; nil is
+	// an input already at its end. No Read starts after Exec returns, but one
+	// in flight then may finish later, its bytes dropped: the caller must not
+	// reuse or change the reader's source until that Read returns. A detached
+	// job is handed none: it outlives the caller's reader, so StartBackground
+	// refuses one ([errBackgroundStdin]).
+	Stdin io.Reader
+}
+
+// errBackgroundStdin is a detached job handed a standard input.
+var errBackgroundStdin = errors.New("sandbox: a background job reads no standard input, since it outlives " +
+	"the reader its caller holds: hand the job its input as a file in the box")
+
+// backgroundStdin refuses opts for a detached job where it carries a Stdin.
+func backgroundStdin(opts ExecOptions) error {
+	if opts.Stdin != nil {
+		return errBackgroundStdin
+	}
+	return nil
 }
 
 // JobState is what is known of a detached job ([Sandbox.Job], [Runner.Poll]).

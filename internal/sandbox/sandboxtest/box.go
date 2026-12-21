@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"io"
+	"io/fs"
 	"math"
 	"strings"
 	"testing"
@@ -16,13 +17,14 @@ import (
 // Box drives the FILE CONTRACT every [sandbox.Sandbox] backend keeps: the three
 // reads a harness runner is built on, OpenTail, OpenRange, the seeding write,
 // and the streamed write ([sandbox.Sandbox.WriteStream]): whole, empty, past
-// the read cap, over a file, and from a source that fails part way.
+// the read cap, over a file, and from a source that fails part way; and an
+// exec's stdin and environment ([sandbox.ExecOptions]; the twin: [AnswerExec]).
 //
 // ONE SUITE FOR EVERY BACKEND, the in-memory twin included: a twin answering a
 // file past the cap whole lets a runner test certify a read no real box makes.
 // A backend's own geometry (where a path may point, teardown) is not covered.
 // fresh returns an empty box per case, built with [ReadCap] as its whole-read
-// cap, and how to edit its files in place; every path is under its
+// cap, and how to edit its files in place, every path under its
 // [sandbox.Sandbox.Home].
 func Box(t *testing.T, fresh func(t *testing.T) (sandbox.Sandbox, InPlace)) {
 	t.Helper()
@@ -54,6 +56,11 @@ func Box(t *testing.T, fresh func(t *testing.T) (sandbox.Sandbox, InPlace)) {
 		{"ALinkLeadingToNothingOnAWritesWayIsRefused", testALinkLeadingToNothingOnAWritesWayIsRefused},
 		{"ADirectoryClosedOnAFilesWayIsRefusedAsDenied", testADirectoryClosedOnAFilesWayIsRefusedAsDenied},
 		{"AStagedWriteGoesThroughItsNameAndNoOther", testAStagedWriteGoesThroughItsNameAndNoOther},
+		{"AnExecHandsItsStdinToTheCommand", testAnExecHandsItsStdinToTheCommand},
+		{"ABackgroundJobIsHandedNoStdin", testABackgroundJobIsHandedNoStdin},
+		{"AnExecIsNeverHeldByAnInputThatStalls", testAnExecIsNeverHeldByAnInputThatStalls},
+		{"AnExecWhoseInputFailsIsAnError", testAnExecWhoseInputFailsIsAnError},
+		{"ExecsAtOnceEachRunInTheirOwnEnvironment", testExecsAtOnceEachRunInTheirOwnEnvironment},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -85,7 +92,9 @@ func Box(t *testing.T, fresh func(t *testing.T) (sandbox.Sandbox, InPlace)) {
 // to the box's user (mode 000) and is whether that binds (not for root).
 // AgainByPath is a box that reads a range again by its path, checked to name
 // the file its open opened (a kubernetes box): a file replaced at its path
-// since is [sandbox.ErrCannotReadAgain], never another file's bytes.
+// since is [sandbox.ErrCannotReadAgain], never another file's bytes. Plant
+// puts a file at path, making its directory; Chmod gives path a mode and is
+// whether it binds (a directory's as Close's, a file's always); Mode reads it.
 type InPlace struct {
 	Append      func(t *testing.T, path string, more []byte)
 	Truncate    func(t *testing.T, path string, n int64)
@@ -93,6 +102,9 @@ type InPlace struct {
 	Pipe        func(t *testing.T, path string)
 	Peek        func(t *testing.T, path string) ([]byte, bool)
 	Close       func(t *testing.T, path string) bool
+	Plant       func(t *testing.T, path string, content []byte)
+	Chmod       func(t *testing.T, path string, mode fs.FileMode) bool
+	Mode        func(t *testing.T, path string) fs.FileMode
 	AgainByPath bool
 }
 

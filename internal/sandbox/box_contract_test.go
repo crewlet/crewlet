@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/iotest"
 
@@ -28,6 +29,7 @@ func TestTheFakeKeepsTheFileContract(t *testing.T) {
 	t.Parallel()
 	sandboxtest.Box(t, func(*testing.T) (sandbox.Sandbox, sandboxtest.InPlace) {
 		box := sandbox.NewFakeSandbox("box-1")
+		box.ExecFunc = sandboxtest.AnswerExec
 		return box.CapReads(sandboxtest.ReadCap), sandboxtest.InPlace{
 			Append:   func(_ *testing.T, path string, more []byte) { box.AppendInPlace(path, more) },
 			Truncate: func(_ *testing.T, path string, n int64) { box.TruncateInPlace(path, int(n)) },
@@ -47,11 +49,13 @@ func TestADirectBoxKeepsTheFileContract(t *testing.T) {
 }
 
 // A container box reads and writes on the host side of its mount, so its
-// contract is certified there; what the container itself does is local_test's.
+// contract is certified there, and its execs run on this host through a
+// stand-in runtime ([sandbox.NewContainerBoxOnHost]); what the container
+// itself does is local_test's.
 func TestAContainerBoxKeepsTheFileContract(t *testing.T) {
 	t.Parallel()
 	sandboxtest.Box(t, func(t *testing.T) (sandbox.Sandbox, sandboxtest.InPlace) {
-		box, home := sandbox.NewContainerBoxAt(t.TempDir())
+		box, home := sandbox.NewContainerBoxOnHost(t, t.TempDir())
 		return sandbox.CapReads(box, sandboxtest.ReadCap), hostEdits(box.Home(), home)
 	})
 }
@@ -61,7 +65,13 @@ func TestAContainerBoxKeepsTheFileContract(t *testing.T) {
 // in the box's spelling is spelled as the host side, where the stand-ins'
 // execs see the home.
 func hostEdits(boxHome, hostHome string) sandboxtest.InPlace {
-	at := func(path string) string { return hostHome + strings.TrimPrefix(path, boxHome) }
+	at := func(path string) string {
+		if path == boxHome || strings.HasPrefix(path, boxHome+"/") {
+			// Cleaned: a home not made yet (a pod's) has no ".." to climb.
+			return filepath.Clean(hostHome + strings.TrimPrefix(path, boxHome))
+		}
+		return path // beyond the home, a host path: the box's scripts run on this host
+	}
 	return sandboxtest.InPlace{
 		Link: func(t *testing.T, path, target string) {
 			if rest, ok := strings.CutPrefix(target, boxHome+"/"); ok {
@@ -111,6 +121,40 @@ func hostEdits(boxHome, hostHome string) sandboxtest.InPlace {
 				t.Fatalf("closing %s: %v", path, err)
 			}
 			return os.Geteuid() != 0
+		},
+		Plant: func(t *testing.T, path string, content []byte) {
+			if err := os.WriteFile(replaced(t, at(path)), content, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+		Chmod: func(t *testing.T, path string, mode fs.FileMode) bool {
+			// Through a handle taken first, as Close: a directory's mode keeps
+			// its search bit, which no fork executes, and a file's here none.
+			// Non-blocking, so a named pipe opens with no writer.
+			f, err := os.OpenFile(at(path), os.O_RDONLY|syscall.O_NONBLOCK, 0)
+			if err != nil {
+				t.Fatalf("changing %s's mode: %v", path, err)
+			}
+			info, err := f.Stat()
+			if err != nil {
+				t.Fatalf("changing %s's mode: %v", path, err)
+			}
+			restore := fs.FileMode(0o600)
+			if info.IsDir() {
+				restore = 0o700
+			}
+			t.Cleanup(func() { _ = f.Chmod(restore); _ = f.Close() }) //nolint:gosec // the case's own file
+			if err := f.Chmod(mode); err != nil {
+				t.Fatalf("changing %s's mode: %v", path, err)
+			}
+			return !info.IsDir() || os.Geteuid() != 0
+		},
+		Mode: func(t *testing.T, path string) fs.FileMode {
+			info, err := os.Lstat(at(path))
+			if err != nil {
+				t.Fatalf("the mode of %s: %v", path, err)
+			}
+			return info.Mode() & (fs.ModePerm | fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky)
 		},
 	}
 }
