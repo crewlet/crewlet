@@ -19,8 +19,8 @@ import (
 // it does not (measured on 1.5.30), and which the engine reads
 // ([agyTranscriptMember]); then `crewlet-roots/<id>`, the roots it was ever
 // given ([agyGiven]), where the box holds them; then its plan files
-// ([sessionPlans]). The store passes the scrub at its own length
-// ([rewriteStore]). A layout an older reader cannot read is a new format.
+// ([sessionPlans]). The scrub rebuilds the store ([storeAside]). A layout an
+// older reader cannot read is a new format.
 const agyArchiveFormat = 1
 
 // ArchiveFormat is the layout a run packs its conversation in ([carrier]).

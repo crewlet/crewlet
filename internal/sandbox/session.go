@@ -2733,6 +2733,8 @@ func takeRefusal(ctx context.Context, err error, bound captureBound) (executorke
 			"session is kept within", executorkeep.SessionPlainMaxBytes>>20)
 	case errors.Is(err, executorkeep.ErrSessionTooLarge):
 		return executorkeep.LossTooLarge, tooLargeWhy(err)
+	case errors.Is(err, errRebuildRoomHeld):
+		return executorkeep.LossNoSpoolRoom, err.Error()
 	case ctx.Err() != nil:
 		return executorkeep.LossKeepFailed, fmt.Sprintf("the session could not be taken out of its box within "+
 			"the take's budget (%s at its bound): %v", bound.limits().take, err)

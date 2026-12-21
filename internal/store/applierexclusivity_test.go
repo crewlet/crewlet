@@ -693,6 +693,18 @@ var allowedReplicatedWriter = []allowance{
 			"horizon, so two nodes legitimately hold different rows and " +
 			"deleting on this node's own authority diverges nothing.",
 	},
+
+	// -----------------------------------------------------------------
+	// NOT THE ESTATE. A statement whose table the walk cannot name, on a
+	// database that is no estate of the engine's.
+	// -----------------------------------------------------------------
+	{
+		Prefix: "internal/sandbox/executor/storerebuild.go", Kind: notReplicated,
+		Why: "A take's scrub copies each table of a harness's session store, " +
+			"named by that store's own schema, into a fresh file it opened " +
+			"itself (store.CreateForeign) under the take's spool directory: " +
+			"the harness's file, which no estate holds and no node agrees on.",
+	},
 }
 
 // judge sorts the walk's sites into those an entry allows — naming each entry

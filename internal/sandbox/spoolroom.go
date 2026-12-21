@@ -60,6 +60,21 @@ var scrubSpoolMaxBytes = executorkeep.GzipMostBytes(executorkeep.SessionKeptMaxB
 // room for a session at its bound. 481.17 MiB today.
 var spoolRoomBytes = int64(maxConcurrentSaves+1) * takeRoomBytes
 
+// rebuildRoomBytes is the room every rebuild of a kept session store on one
+// process shares ([rebuildRoom]): a store at the bound's, the most one take's
+// stores come to (executorkeep.StoreRoomBytes, 800 MiB), so such a store
+// always rebuilds, alone. Beside spoolRoomBytes it makes the node's bound,
+// 1281.17 MiB, which docs/guides/deployment.md asks of each engine process's
+// temporary directory.
+var rebuildRoomBytes = executorkeep.StoreRoomBytes
+
+// rebuildRoomMemoryBytes is the memory every rebuild of a kept session store
+// on one process shares ([rebuildRoom]), their data and main stacks: a store
+// at the bound's (executorkeep.StoreRoomMemoryBytes, 3,048 MiB), the line
+// internal/nodebudget keeps for the rebuilds, which run as processes of their
+// own beside the engine (internal/sandbox/executor's storerebuildchild.go).
+var rebuildRoomMemoryBytes = executorkeep.StoreRoomMemoryBytes
+
 // spoolRoomWait is the longest a take waits for room in its spool before it
 // keeps nothing: room comes back as other takes' packs and uploads end,
 // seconds for a session at its bound on a working store, so a minute without
@@ -109,6 +124,9 @@ type SpoolMeter interface {
 type spoolRoom struct {
 	sem   *semaphore.Weighted
 	meter SpoolMeter
+	// rebuild is the process's rebuild room, reached only through a hold of
+	// this one ([spoolHold.scrubbing]): spool room first, then rebuild room.
+	rebuild *rebuildRoom
 
 	mu   sync.Mutex
 	held int64
@@ -116,7 +134,7 @@ type spoolRoom struct {
 
 // newSpoolRoom is an empty room told to meter (nil measures nothing).
 func newSpoolRoom(meter SpoolMeter) *spoolRoom {
-	r := &spoolRoom{sem: semaphore.NewWeighted(spoolRoomBytes), meter: meter}
+	r := &spoolRoom{sem: semaphore.NewWeighted(spoolRoomBytes), meter: meter, rebuild: newRebuildRoom()}
 	if meter != nil {
 		meter.SpoolHeld(0)
 	}
@@ -312,6 +330,7 @@ func (h *spoolHold) scrubbing(dir string) SessionSpool {
 			h.scrub -= n
 			h.used -= n
 		},
+		Rebuild: h.room.rebuild.reserve,
 		Spooled: func() {
 			h.mu.Lock()
 			defer h.mu.Unlock()
