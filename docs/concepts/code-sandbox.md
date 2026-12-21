@@ -3436,7 +3436,10 @@ under their headings (1 to 32 a call, every wake a turn may be handed). A
 note states no id and is never handed back. The rule: only a wake filed for
 the job running now and served to it, its requester's included, and none once
 the run's ending is decided. One filed for an earlier job is refused, read or
-not: the park or relaunch between let its delivery go.
+not: the park or relaunch between let its delivery go. So is a meet's message,
+whose delivery its meet settled as the run took it, so no turn of its own would
+run it: it is answered in the meet, or the run leaves the meet. A wake the node
+cannot open fails the call with nothing marked.
 The ledger marks it handed back by the turn first, then the record marks it,
 all or nothing, so its delivery runs as its writer's own turn once the seat's
 inbox is let go and is recorded worked by that turn, once. In that order a write

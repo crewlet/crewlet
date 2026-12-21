@@ -549,8 +549,9 @@ worked that asks for work beyond its task
 `messages`, 1 to 32 ids, each as stated under the message's heading, and hands
 them back all or nothing: each runs as its writer's own turn once the run
 leaves the seat, and the run owes it no answer. A message filed for an earlier
-job of the run, one never served to it and any once the run is ending are
-refused, each named; a note states no id.
+job of the run, one never served to it, a meet's message (answered in the
+meet, or left with `leave_meet`) and any once the run is ending are refused,
+each named; a note states no id.
 
 **Nor are the seven meet tools:** `call_meet`, `speak_in_meet`,
 `wait_in_meet`, `leave_meet`, `close_meet`, `answer_meet_outcome` and
