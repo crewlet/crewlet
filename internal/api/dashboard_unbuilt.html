@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Crewlet: no dashboard in this build</title>
+  </head>
+  <body>
+    <h1>This engine was built without its dashboard</h1>
+    <p>Its API and live socket work; the dashboard's pages are not in this binary.</p>
+    <p>Install a release, which carries them: an archive, the image
+      <code>ghcr.io/crewlet/crewlet</code>, or
+      <code>go install github.com/crewlet/crewlet/cmd/crewlet@latest</code>.
+      In a checkout, build with <code>make crewlet</code>, which builds the
+      dashboard first.</p>
+  </body>
+</html>
