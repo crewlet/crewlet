@@ -154,17 +154,20 @@ func storeRebuildAnswerOf(err error) storeRebuildAnswer {
 }
 
 // readStoreRebuildAnswer is the child's answer in raw, false for a form this
-// build does not read: a member it does not know, no outcome or two, or a
-// volume's refusal by no errno it knows. THE CHILD CAN BE A NEWER BUILD on
-// macOS, where an upgrade in place moves the binary under the running engine
-// ([sandbox.SelfExe]), and an answer read short would pass a copy half written
-// as rebuilt.
+// build does not read: a member it does not know, no outcome or two, more
+// than one value, or a volume's refusal by no errno it knows. THE CHILD CAN
+// BE A NEWER BUILD on macOS, where an upgrade in place moves the binary under
+// the running engine ([sandbox.SelfExe]), and an answer read short would pass
+// a copy half written as rebuilt.
 func readStoreRebuildAnswer(raw []byte) (storeRebuildAnswer, bool) {
 	var a storeRebuildAnswer
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if dec.Decode(&a) != nil {
 		return storeRebuildAnswer{}, false
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return storeRebuildAnswer{}, false // more was said after it
 	}
 	outcomes := 0
 	for _, said := range []bool{a.Rebuilt, a.Refused != "", a.Volume != "", a.Failed != ""} {

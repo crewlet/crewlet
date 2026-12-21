@@ -415,11 +415,11 @@ func TestAVolumesRefusalUnderARebuildIsTheNodesNotTheStores(t *testing.T) {
 // A COPY IS REBUILT ONLY WHERE ITS CHILD SAYS SO IN A FORM THIS BUILD READS.
 // The child can be a newer build (macOS, upgraded in place), whose answer may
 // name what this one does not know: read short, it would pass a copy half
-// written as rebuilt. An unknown member, no outcome, two of them, or a
-// volume's refusal by an errno of no volume's are each unread.
+// written as rebuilt. An unknown member, no outcome, two of them, a second
+// value, or a volume's refusal by an errno of no volume's are each unread.
 //
 // Mutations, each red: allow unknown members, take any answer or no outcome
-// for one, or skip the errno's check.
+// for one, stop at the first value, or skip the errno's check.
 func TestACopyIsRebuiltOnlyWhereItsChildSaysSo(t *testing.T) {
 	t.Parallel()
 	written, err := json.Marshal(storeRebuildAnswerOf(nil))
@@ -437,6 +437,7 @@ func TestACopyIsRebuiltOnlyWhereItsChildSaysSo(t *testing.T) {
 		"a volume's refusal by no errno":    `{"volume":"the disk is full"}`,
 		"a volume's refusal by another's":   fmt.Sprintf(`{"volume":"no such file","volume_errno":%d}`, syscall.ENOENT),
 		"an errno beside no volume's words": fmt.Sprintf(`{"rebuilt":true,"volume_errno":%d}`, syscall.ENOSPC),
+		"two values":                        `{"rebuilt":true}{"half_written":"its log was left out"}`,
 		"no JSON":                           `rebuilt`,
 	} {
 		if answer, read := readStoreRebuildAnswer([]byte(line)); read {
