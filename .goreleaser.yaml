@@ -1,7 +1,7 @@
 # How a Crewlet release is built.
 #
-# A release is one command, `git tag v0.2.0 && git push origin v0.2.0`, and
-# release.yml does the rest. See RELEASING.md for the runbook.
+# A release is a tag on the commit release-commit.yml makes, and release.yml
+# does the rest once it is pushed. See RELEASING.md for the runbook.
 #
 # THE TAG IS THE VERSION. Nothing in the tree records it: the tag is stamped
 # into `internal/version.value` at link time, so there is no second place for
