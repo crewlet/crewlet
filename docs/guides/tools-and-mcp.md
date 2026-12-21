@@ -544,6 +544,16 @@ the same requester its `conversation` kind, `this_conversation`, `branch`,
 a `reason` and the `branch` the run pushed, records the wait, and tells the run
 to end its turn.
 
+**Nor is `hand_back_message`,** offered on every executor's run's surface
+beside `ask_and_wait`, for a run to hand back a message it was given while it
+worked that asks for work beyond its task
+([Code Sandbox](../concepts/code-sandbox.md#notes-to-a-running-run)). It takes
+`messages`, 1 to 32 ids, each as stated under the message's heading, and hands
+them back all or nothing: each runs as its writer's own turn once the run
+leaves the seat, and the run owes it no answer. A message another run sent, one
+filed for an earlier job of the run, one never served to it and any once the
+run is ending are refused, each named; a note states no id.
+
 **Nor is `wait_for_browser`,** offered on a browser seat's executor run's
 surface beside `ask_and_wait`, for the run to wait while a person has taken its
 browser ([Taking control of a seat's

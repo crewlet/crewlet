@@ -3400,7 +3400,7 @@ first, then wakes, then late calls. Each message opens with
 then the engine's line saying who the writer is to the turn, whom they wrote
 for and whose permissions the run holds ([the wake's
 header](agent-runtime.md#a-message-about-a-running-runs-work)), then a line
-saying where it was written and whether it asks for an answer, then the
+saying where it was written, whether it asks for an answer and its id, then the
 writer's words, at most a thousand characters, inside their
 [fence](agent-runtime.md#text-somebody-else-wrote); an item past what one
 answer carries beside a person's widest note keeps its newest messages whole
@@ -3426,17 +3426,24 @@ launch, told to a fresh session and, as a message it may already show, to a
 continued session that may lack it, as is one its job was served and never
 confirmed. The review reads no wake.
 
-**A run may hand a wake back** with `hand_back_message`, naming the ids its headings
-state. The rule: only a wake filed for the job running now and served to it, its
-requester's included, never one another run sent (it waits on no answer) and
-none once the run's ending is decided. One filed for an earlier job is refused,
+**A run may hand a wake back** with `hand_back_message`, naming the ids stated
+under their headings (1 to 32 a call, every wake a turn may be handed). A
+note states no id and is never handed back. The rule: only a wake filed for
+the job running now and served to it, its requester's included, never one
+another run sent (it waits on no answer) and none once the run's ending is
+decided. One filed for an earlier job is refused,
 read or not: the park or relaunch between let its delivery go.
-The record marks it handed back, all or nothing, and the ledger marks it handed
-back by the turn, so its delivery runs as its writer's own turn once the seat's
-inbox is let go and is recorded worked by that turn, once. Its receipt says it
-waits for that turn (`handed_back`), `agent_turn_joined` records it
-`handed_back`, the turn is no longer held to its answer, and a continued session
-is told it was handed back. A repeat changes nothing; there is no undo.
+The ledger marks it handed back by the turn first, then the record marks it,
+all or nothing, so its delivery runs as its writer's own turn once the seat's
+inbox is let go and is recorded worked by that turn, once. In that order a write
+lost between the two runs the message twice at worst, never drops it: a park
+lets the inbox go, and a record marked with no ledger mark would drop the
+delivery as joined. A delivery another of the seat's runs claimed is left to
+that run, and one it claims after the hand-back it takes over, so its writer's
+turn runs nothing. Its receipt says it waits for that turn (`handed_back`),
+`agent_turn_joined` records it `handed_back`, the turn is no longer held to its
+answer, and a continued session is told it was handed back. A repeat changes
+nothing; there is no undo.
 
 **What the run wrote** is kept on its call log: each bridged call whose write
 landed adds the record it wrote, named exactly as a wake about that record is.
@@ -3467,16 +3474,18 @@ model only describes it; the engine decides (ADR-0168):
 
 | Triage | What the engine does |
 |---|---|
-| `input` | Files it as a wake, a lead's stamped `lead`, its line adding that the writer is not whom the turn works for: information to read and, where it asks, answer where it was written, never a request to act on. Claimed at its read, as above. |
-| `steer` | From a person the chart says leads the seat, files it as that lead's [note](turn-engine.md#steering-a-running-turn), several of their messages in one read as one note, oldest first; claimed at the filing (`joined`, naming the turn). While a note of theirs waits unread, their next messages wait to become the next note; past the turn's ten notes they stay. Any other steer is a request. |
+| `input` | Files it as a wake, a lead's stamped `lead`, its line adding that the writer is not whom the turn works for: information that may also be a request, answered where it asks, where it was written. Claimed at its read, as above. |
+| `steer` | From a person the chart says leads the seat, files it as that lead's [note](turn-engine.md#steering-a-running-turn), several of their messages in one read as one note, oldest first, owing one answer: a message owing another surface or item waits to begin the next; claimed at the filing (`joined`, naming the turn). While a note of theirs waits unread, their next messages wait to become the next note; past the turn's ten notes they stay. Any other steer is a request. |
 | `request` | Stays for a turn of its own, held to its own writer. |
 | `noise` | Absorbed (recorded worked by the running turn, `turn_trigger_skipped` disposition `absorbed` naming it) only when it owes nothing (no answer owed, not addressed to the seat, no question put to it) and was written in the run's own conversation. A person's message to the seat there (a reply in a thread it follows) is absorbed only once its Chatlet receipt says so. One that owes anything, or comes from another thread or room, stays for a turn of its own. |
 
 The triage is told where the wake was written against the run's conversation,
 so the same words in another thread read as that thread's request, not a repeat
 of the running task. **A person's Chatlet message a running turn takes says so
-on its receipt**: read as a wake or filed as a lead's note, it reads "taken into its running work" until the seat answers; absorbed, it
-reads as settled, "nothing to answer, read in its running work". A message
+on its receipt**: read as a wake or filed as a lead's note, it reads "taken
+into its running work" until the seat answers; handed back, "handed back by its
+running work, waiting for a turn of its own" until that turn answers; absorbed,
+it reads as settled, "nothing to answer, read in its running work". A message
 that keeps the seat no receipt, or is gone, is never absorbed.
 
 A triage that decides nothing (no chain, a refusal, ninety seconds, an invalid
