@@ -81,6 +81,13 @@ func (w *writeLog) WriteFile(ctx context.Context, p string, content []byte) erro
 	return w.FakeSandbox.WriteFile(ctx, p, content)
 }
 
+// WriteFileStaged keeps the path as WriteFile does: a home file's write takes
+// it.
+func (w *writeLog) WriteFileStaged(ctx context.Context, p string, content []byte, stage string) error {
+	w.paths = append(w.paths, p)
+	return w.FakeSandbox.WriteFileStaged(ctx, p, content, stage)
+}
+
 // A HERMES RUN NAMES ITS SESSION ITSELF AND CREATES IT ONLY WHERE IT IS NEW:
 // the session is the runner's id as Hermes's title, `-c <id>` on every launch
 // and `--create-if-missing` only on one that starts it; a continued run is

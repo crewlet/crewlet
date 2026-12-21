@@ -42,7 +42,7 @@ func (e *Engine) hearInMeet(ctx context.Context, handle string, run sandbox.Pend
 		if e.meets != nil {
 			// CARRIED ON, the run waits in the meet no longer: its place on
 			// the record would otherwise count it waiting for good.
-			e.unwaitMeet(ctx, h.Meet, handle, h.Launch)
+			e.unwaitRunInMeet(ctx, h.Meet, run, h.Launch)
 		}
 	}
 	return outcome, err

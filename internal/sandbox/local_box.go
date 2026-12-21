@@ -247,7 +247,12 @@ func (b *directBox) workdir(cwd string) (string, error) {
 		named, rel = cwd, resolved
 	}
 	if err := b.layout.mkdirHome(rel); err != nil {
-		return "", b.explain(named, rel, localErrorf("local sandbox %s could not create %s: %v",
+		if notDir := (*NotRegularFileError)(nil); errors.As(err, &notDir) {
+			return "", localCausef(err, "local sandbox %s cannot run a command in %s: %s is %s, not a "+
+				"directory, so nothing runs beneath it: name a working directory whose way under the home "+
+				"is directories", b.layout.id, named, notDir.Path, notDir.Kind)
+		}
+		return "", b.explain(named, rel, localCausef(err, "local sandbox %s could not create %s: %v",
 			b.layout.id, filepath.Join(b.layout.home(), rel), err))
 	}
 	return rel, nil
@@ -473,7 +478,7 @@ func (b *directBox) homeRel(path string) (string, error) {
 // explain is a failed access to path (rel in the box's home) as this box
 // reports it. The root decided the refusal ([boxLayout.openHome]); this only
 // says why: where rel leads as the host's links stand now ([hostbox.SafeJoin])
-// tells an escape ([directBox.escapeError]) from a path that cannot be
+// tells a way out of the home ([wayOutWords]) from a path that cannot be
 // resolved at all (one under a file, say, which reported as an escape sends
 // its reader hunting a symlink). Absence, not a regular file and past its cap
 // are the access's own and pass through. A refusal the path itself earned is a
@@ -484,7 +489,8 @@ func (b *directBox) explain(path, rel string, err error) error {
 	}
 	switch _, check := hostbox.SafeJoin(b.layout.home(), rel); {
 	case errors.Is(check, hostbox.ErrEscape), leftRoot(err):
-		return b.escapeError(path)
+		return &PathRefusedError{Path: path, Refusal: PathOutside, err: localErrorf("local sandbox %s: %s",
+			b.layout.id, wayOutWords(path, b.layout.home()))}
 	case check != nil:
 		return refusedPath(path, localErrorf("local sandbox %s could not resolve %q: %v",
 			b.layout.id, path, check), check, err)
@@ -513,11 +519,44 @@ func (b *directBox) WriteStream(ctx context.Context, path string, content io.Rea
 	if err != nil {
 		return err
 	}
+	return b.writeAt(ctx, path, rel, content, hostbox.ReplaceFileIn)
+}
+
+// WriteFileStaged is [directBox.WriteFile] through the staged file stage, a name
+// beside path its caller recorded ([HomeFiles]).
+func (b *directBox) WriteFileStaged(ctx context.Context, path string, content []byte, stage string) error {
+	return b.WriteStreamStaged(ctx, path, bytes.NewReader(content), stage)
+}
+
+// WriteStreamStaged is [directBox.WriteStream] through the staged file stage.
+func (b *directBox) WriteStreamStaged(ctx context.Context, path string, content io.Reader, stage string) error {
+	rel, err := b.homeRel(path)
+	if err != nil {
+		return err
+	}
+	at, err := b.homeRel(stage)
+	if err != nil {
+		return err
+	}
+	if err := stagedBeside(path, rel, at); err != nil {
+		return err
+	}
+	return b.writeAt(ctx, path, rel, content, func(root *os.Root, name string, content io.Reader) error {
+		return hostbox.ReplaceFileStaged(root, name, at, content)
+	})
+}
+
+// writeAt is a write of path, rel in the home, by replace once its directory
+// is made.
+func (b *directBox) writeAt(ctx context.Context, path, rel string, content io.Reader, replace boxReplace) error {
 	if err := b.layout.mkdirHome(filepath.Dir(rel)); err != nil {
-		return b.explain(path, rel, localErrorf("local sandbox %s could not create %s: %v",
+		if errors.Is(err, ErrNotRegularFile) {
+			return err
+		}
+		return b.explain(path, rel, localCausef(err, "local sandbox %s could not create %s: %v",
 			b.layout.id, filepath.Join(b.layout.home(), filepath.Dir(rel)), err))
 	}
-	return b.explain(path, rel, writeHomeFile(b.layout, rel, path, readUnder(ctx, content)))
+	return b.explain(path, rel, writeHomeFile(b.layout, rel, path, readUnder(ctx, content), replace))
 }
 
 // ReadFile is EMPTY-ON-MISSING: the detached runner polls for marker and
@@ -705,8 +744,8 @@ func (b *containerBox) explain(path, rel string, err error) error {
 	}
 	switch _, check := hostbox.SafeJoin(b.layout.home(), rel); {
 	case errors.Is(check, hostbox.ErrEscape), leftRoot(err):
-		return &PathRefusedError{Path: path, Refusal: PathOutside, err: localErrorf("%q resolves outside the "+
-			"sandbox home mount at %s — it would be written to the engine host itself", path, b.layout.home())}
+		return &PathRefusedError{Path: path, Refusal: PathOutside, err: localErrorf("container sandbox %s: %s",
+			b.layout.id, wayOutWords(path, b.layout.home()))}
 	case check != nil:
 		// Not an escape — see [directBox.explain].
 		return refusedPath(path, localErrorf("%q could not be resolved under the sandbox home mount at %s: %v",
@@ -944,11 +983,44 @@ func (b *containerBox) WriteStream(ctx context.Context, path string, content io.
 	if err != nil {
 		return err
 	}
+	return b.writeAt(ctx, path, rel, content, hostbox.ReplaceFileIn)
+}
+
+// WriteFileStaged is [containerBox.WriteFile] through the staged file stage, a name
+// beside path its caller recorded ([HomeFiles]).
+func (b *containerBox) WriteFileStaged(ctx context.Context, path string, content []byte, stage string) error {
+	return b.WriteStreamStaged(ctx, path, bytes.NewReader(content), stage)
+}
+
+// WriteStreamStaged is [containerBox.WriteStream] through the staged file stage.
+func (b *containerBox) WriteStreamStaged(ctx context.Context, path string, content io.Reader, stage string) error {
+	rel, err := b.homeRel(path)
+	if err != nil {
+		return err
+	}
+	at, err := b.homeRel(stage)
+	if err != nil {
+		return err
+	}
+	if err := stagedBeside(path, rel, at); err != nil {
+		return err
+	}
+	return b.writeAt(ctx, path, rel, content, func(root *os.Root, name string, content io.Reader) error {
+		return hostbox.ReplaceFileStaged(root, name, at, content)
+	})
+}
+
+// writeAt is a write of path, rel in the home, by replace once its directory
+// is made.
+func (b *containerBox) writeAt(ctx context.Context, path, rel string, content io.Reader, replace boxReplace) error {
 	if err := b.layout.mkdirHome(filepath.Dir(rel)); err != nil {
-		return b.explain(path, rel, localErrorf("container sandbox %s could not create %s: %v",
+		if errors.Is(err, ErrNotRegularFile) {
+			return err
+		}
+		return b.explain(path, rel, localCausef(err, "container sandbox %s could not create %s: %v",
 			b.layout.id, filepath.Join(b.layout.home(), filepath.Dir(rel)), err))
 	}
-	return b.explain(path, rel, writeHomeFile(b.layout, rel, path, readUnder(ctx, content)))
+	return b.explain(path, rel, writeHomeFile(b.layout, rel, path, readUnder(ctx, content), replace))
 }
 
 func (b *containerBox) ReadFile(ctx context.Context, path string) ([]byte, error) {
@@ -1171,13 +1243,13 @@ func (l boxLayout) opened(f *os.File, path string) (hostFile, error) {
 // component of the path leads out of the box; and anything at rel that is not
 // a regular file is refused as a [NotRegularFileError] and left as it was. A
 // source failing part way leaves rel as it was ([hostbox.ReplaceFileIn]).
-func writeHomeFile(l boxLayout, rel, path string, content io.Reader) error {
+func writeHomeFile(l boxLayout, rel, path string, content io.Reader, replace boxReplace) error {
 	home, err := l.openHome()
 	if err != nil {
 		return fmt.Errorf("local sandbox: open %s for writing: %w", path, err)
 	}
 	defer func() { _ = home.Close() }()
-	if err := replaceFrom(home, rel, content); err != nil {
+	if err := replaceWith(home, rel, content, replace); err != nil {
 		return fmt.Errorf("local sandbox: write %s: %w", path, err)
 	}
 	return nil

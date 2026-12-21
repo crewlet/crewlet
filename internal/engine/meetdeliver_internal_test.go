@@ -105,7 +105,7 @@ func TestAMeetMessageReachesOnlyTheRunInThatMeet(t *testing.T) {
 	r := newMeetRig(t)
 	m := r.meetWithSwe(t)
 	r.launchSwe(t, "swe-other", "chatlet:c9")
-	ev := events.New(m.Message(2, "lead", "lead-turn", nil, "and the canary?", true, false),
+	ev := events.New(meetFor("swe", m.Message(2, "lead", "lead-turn", nil, "and the canary?", true, false)),
 		tracing.TraceOf(t.Context()))
 	res, decided := r.dispatch(t, ev, r.e.conditionsFor(nil)("swe"))
 	if !decided || res.Outcome != queue.Ack().Outcome {
@@ -130,7 +130,8 @@ func TestAClosingWordTakesTheMeetOffTheRun(t *testing.T) {
 	t.Parallel()
 	r := newMeetRig(t)
 	m := r.meetWithSwe(t)
-	ev := events.New(m.Message(2, "", "", nil, "The meet closed.", false, true), tracing.TraceOf(t.Context()))
+	ev := events.New(meetFor("swe", m.Message(2, "", "", nil, "The meet closed.", false, true)),
+		tracing.TraceOf(t.Context()))
 	if _, decided := r.dispatch(t, ev, r.e.conditionsFor(nil)("swe")); !decided {
 		t.Fatal("the closing word was left to the dispatch")
 	}
@@ -150,7 +151,7 @@ func TestAMeetMessageToAPausedSeatIsNeverDelivered(t *testing.T) {
 	t.Parallel()
 	r := newMeetRig(t)
 	m := r.meetWithSwe(t)
-	ev := events.New(m.Message(2, "lead", "lead-turn", nil, "still there?", true, false),
+	ev := events.New(meetFor("swe", m.Message(2, "lead", "lead-turn", nil, "still there?", true, false)),
 		tracing.TraceOf(t.Context()))
 	c := r.e.conditionsFor(nil)("swe")
 	c.Paused = true
@@ -180,7 +181,8 @@ func TestAMeetMessageNeverWaitsOnAHeldInbox(t *testing.T) {
 	t.Parallel()
 	r := newMeetRig(t)
 	m := r.meetWithSwe(t)
-	ev := events.New(m.Message(2, "lead", "lead-turn", nil, "ping", false, false), tracing.TraceOf(t.Context()))
+	ev := events.New(meetFor("swe", m.Message(2, "lead", "lead-turn", nil, "ping", false, false)),
+		tracing.TraceOf(t.Context()))
 	mail := events.New(types.TaskAssigned{TaskID: "t-1", Agent: "swe"}, tracing.TraceOf(t.Context()))
 	rest := r.e.routeMeets(t.Context(), "swe", nil, []*events.Event{ev, mail})
 	if len(rest) != 1 || rest[0] != mail {
@@ -284,7 +286,7 @@ func TestATurnAMeetMessageStartsIsTheSeatsInTheMeet(t *testing.T) {
 	if _, finished, err := r.rt.pending.Finish(t.Context(), "swe-work", ending.Ending.ID); err != nil || !finished {
 		t.Fatalf("finish swe-work: %v, %v", finished, err)
 	}
-	ev := events.New(m.Message(2, "lead", "lead-turn", nil, "one more", true, false),
+	ev := events.New(meetFor("swe", m.Message(2, "lead", "lead-turn", nil, "one more", true, false)),
 		tracing.TraceOf(t.Context()))
 	if res, decided := r.dispatch(t, ev, r.e.conditionsFor(nil)("swe")); decided {
 		t.Fatalf("a joined seat with room and no run in the meet was answered %+v, want a turn; swe is %+v",

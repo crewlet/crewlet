@@ -1533,6 +1533,11 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 			"unsearched", sessionsSearched.Unsearched)
 	}
 
+	// AND WHOM THE RUN TALKS WITH LIVE IS TOLD it goes on in a fresh session.
+	if continued.notContinued != nil && c.freshSession != nil {
+		c.freshSession(ctx, req.Turn.TurnID, opened.LaunchID)
+	}
+
 	return LaunchResult{
 		LaunchID: opened.LaunchID, SandboxID: box.ID(), CommandID: handle.CommandID,
 		Harness: req.Spec.Harness, Reused: reused, Read: read,

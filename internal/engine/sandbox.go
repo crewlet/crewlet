@@ -3033,6 +3033,8 @@ func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandb
 		// AND A RUN STILL IN A MEET LEAVES IT AS IT ENDS, the rest told by the
 		// engine how it ended (meetclose.go).
 		MeetsLeft: e.leaveRunMeets,
+		// AND A RUN GOING ON IN A FRESH SESSION, said in each of its meets.
+		FreshSession: e.sayRelaunched,
 		// AND EVERY OTHER CONVERSATION WHOSE WAKE A STEP READ is named by the
 		// turn's end, so its next turn continues the session the turn kept.
 		// See wakeitem.go.

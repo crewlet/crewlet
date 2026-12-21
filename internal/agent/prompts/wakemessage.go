@@ -9,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/provenance"
+	"github.com/crewlet/crewlet/internal/toolname"
 )
 
 // WakeHeadOpen and WakeHeadClose are the heading a wake opens with either side
@@ -241,7 +242,8 @@ func MeetBrief(msg types.MeetMessage, b provenance.Boundary) string {
 
 // meetSaid is the line a meet's message is told under: who said it, in which
 // meet, its place in the meet's one order, whether a running turn heard it,
-// and whether it asks for an answer (the engine's word never does).
+// whether it asks for an answer (the engine's word never does), and, for a
+// colleague's, that what the turn says back goes with speak_in_meet.
 func meetSaid(b provenance.Boundary, writer, meet string, seq int, running, engine, asks bool) string {
 	line := writer + " said this in meet " + wakeName(b, meet, "unnamed") + ", message " + strconv.Itoa(seq)
 	if running {
@@ -251,12 +253,16 @@ func meetSaid(b provenance.Boundary, writer, meet string, seq int, running, engi
 	switch {
 	case engine:
 	case asks:
-		line += " It asks you for an answer."
+		line += " It asks you for an answer." + meetAnswerBy
 	default:
-		line += " It asks for no answer."
+		line += " It asks for no answer." + meetAnswerBy
 	}
 	return line
 }
+
+// meetAnswerBy is how a turn says anything back to a colleague's message in a
+// meet: in the meet, where every member reads it, never on the work.
+const meetAnswerBy = " Anything you say back goes in the meet, with `" + toolname.SpeakInMeet + "`."
 
 // meetWeighFor is what to make of a meet's message: a colleague's may ask
 // something ([MeetWeigh]), the engine's is its record ([MeetEngineSaid]).

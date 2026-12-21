@@ -2026,8 +2026,10 @@ func ReplyFor(evs []*events.Event) turn.Reply {
 			}
 
 			// types.MeetStartType and MeetMessageType are deliberately absent:
-			// a seat a meet starts or tells speaks in the meet, which no tool
-			// of its turn writes yet, so no delivery check holds it to that.
+			// a seat a meet starts or tells answers with speak_in_meet, which
+			// reaches colleagues and delivers to nobody waiting outside the
+			// engine, so the delivery check, which counts only deliveries,
+			// cannot hold a turn to it.
 		}
 		out = strongerReply(out, owed)
 	}

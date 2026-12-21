@@ -109,6 +109,10 @@ type waiterRig struct {
 	// current is what the waiter's manager source answers: the rig's own
 	// manager unless a case swaps it, the way an apply does.
 	current atomic.Pointer[Manager]
+
+	// freshSession is what a launch through the rig tells of a session it
+	// lost ([CoordinatorOptions.FreshSession]); nil tells nobody.
+	freshSession func(ctx context.Context, turnID, launch string)
 }
 
 // minted is one reading of the rig's mint.

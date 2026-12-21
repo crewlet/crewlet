@@ -127,6 +127,10 @@ func (e *Engine) equip(ctx context.Context, c *Company) error {
 	if desk := newRunsDesk(e); desk != nil {
 		c.RunsAround = desk
 	}
+	// AND THE MEETS IT CALLS OR IS CALLED TO (docs/concepts/meets.md).
+	if desk := newMeetDesk(e); desk != nil {
+		c.Meets = desk
+	}
 	// AND ITS CALLS THAT NEED APPROVAL, on the same row, their arguments
 	// sealed under the fleet keyring.
 	if hold := builtin.NewCallHold(runAsks{engine: e}, sandbox.NewCallSeal(e.cipher), heldActs{engine: e},

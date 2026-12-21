@@ -60,6 +60,17 @@
 // caller publishes nothing. That is what makes the hold guard, the router's
 // stale-delivery rules and an idle close safe to race one another.
 //
+// # A run of the caller's seat is a participant too
+//
+// A call may name runs of the caller's own seat beside its colleagues
+// ([Participant.Run], by turn id): a seat's runs talk to each other in a
+// meet as seats do. Every participant is named by its key
+// ([Participant.Key]): a seat's handle, or `<seat>/<turn id>` for a run, which
+// no handle can be, since a handle holds no "/". A run joins in its own run,
+// is never started and never claimed, and the outcome is not asked of it: the
+// outcome is its seat's word, given once ([ErrRunAnswers]). Its turn id, not a
+// launch's, keys it, because a run resumed in its own session is relaunched.
+//
 // # Waiting
 //
 // A seat's wait in a meet is its place on the record ([Meet.Wait], [Waiting]),
@@ -77,7 +88,7 @@
 //     where people see it. The send that reaches it is delivered; the engine
 //     then closes the meet (reason budget) and tells the caller to write the
 //     outcome where the work lives.
-//   - [MaxColleagues], seven seats beside the caller: every message is a
+//   - [MaxColleagues], seven seats and runs beside the caller: every message is a
 //     prompt in each recipient's session, eight seats is a seat's own most
 //     runs around it (sandbox.MaxRunsAround), and at seven each speaking once
 //     is half the budget.

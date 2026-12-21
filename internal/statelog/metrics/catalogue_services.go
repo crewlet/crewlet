@@ -216,6 +216,22 @@ func serviceInstruments() []Instrument {
 				"`refused_requester` climbing is runs of one seat working for " +
 				"different people on the same work. The `seat_run_*` lines name the runs.",
 		},
+		{
+			Name: SeatMeetCalls, Kind: KindCounter, Unit: UnitCount,
+			Attributes: []string{"tool", "outcome"},
+			Shows: "What became of each call an executor's run made to the meet " +
+				"tools (docs/concepts/meets.md), by `tool` (the meet tool called; " +
+				"a speak's wait counts as a wait): `started`, or `not_started` " +
+				"when a needed colleague could not join; `sent`; a wait's end: " +
+				"`heard`, `other_mail`, `no_message_yet` or `parked`; `left`, " +
+				"`closed`, `answered`, `read`; `failed` when a store or the " +
+				"publish failed; or `refused_` and the reason (`unknown_meet`, " +
+				"`not_in_meet`, `left`, `closed`, `not_closed`, `answered`, " +
+				"`budget`, `everyone_waits`, `meets_full`, `caller_done`, " +
+				"`invalid`). `not_started` climbing is seats " +
+				"calling colleagues who are busy or paused; `refused_budget` meets " +
+				"talking past their 16 messages. The `seat_meet_*` lines name the meet.",
+		},
 
 		// ---- the object store's S3 requests ---------------------------
 		{

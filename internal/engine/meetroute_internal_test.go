@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"cmp"
+	"slices"
 	"testing"
 	"time"
 
@@ -22,8 +24,14 @@ import (
 // where nothing before it matched. A closed meet's words, and the engine's
 // own, reach a run already there or nobody.
 //
+// A run's key reaches the run its turn id names and no other, never rule 5,
+// leaving `ended` where that run is gone; the seat's own key passes over the
+// seat's runs that are in the meet as runs of their own.
+//
 // Mutation: hand the note to the first routable run whatever its meets
-// (any-run), or ask rule 5 before rule 4 (start-first), and this goes red.
+// (any-run), ask rule 5 before rule 4 (start-first), match a run key by
+// anything but its turn id, or let a seat key reach a run participant's run,
+// and this goes red.
 func TestAMeetMessageFollowsTheDeliveryOrder(t *testing.T) {
 	t.Parallel()
 	id := uuid.New()
@@ -36,6 +44,10 @@ func TestAMeetMessageFollowsTheDeliveryOrder(t *testing.T) {
 	left := open
 	left.Participants = []meet.Participant{{Seat: "lead", State: meet.StateJoined},
 		{Seat: "swe", State: meet.StateLeft, Reason: meet.ReasonPaused}}
+
+	withRun := open
+	withRun.Participants = append(slices.Clone(open.Participants),
+		meet.Participant{Seat: "swe", Run: "in", State: meet.StateJoined})
 
 	inIt := sandbox.PendingRun{TurnID: "in", Status: sandbox.StatusRunning, Meets: []uuid.UUID{id}}
 	other := sandbox.PendingRun{TurnID: "other", Status: sandbox.StatusRunning, ConversationKey: "chatlet:c9"}
@@ -56,6 +68,8 @@ func TestAMeetMessageFollowsTheDeliveryOrder(t *testing.T) {
 	cases := []struct {
 		name string
 		m    meet.Meet
+		// key is the participant the delivery is for; "" is swe's own place.
+		key  string
 		from string
 		runs []sandbox.PendingRun
 		c    inbox.Conditions
@@ -63,42 +77,50 @@ func TestAMeetMessageFollowsTheDeliveryOrder(t *testing.T) {
 		// asked is whether rule 5 is asked.
 		asked bool
 	}{
-		{"a seat that left is stale", left, "lead", []sandbox.PendingRun{inIt}, free,
+		{"a run's key reaches its run alone", withRun, "swe/in", "lead", []sandbox.PendingRun{other, inIt}, free,
+			meetVerdict{act: meetNote, run: inIt}, false},
+		{"a run's key never reaches another run on the work", withRun, "swe/in", "lead",
+			[]sandbox.PendingRun{onTalk}, free, meetVerdict{act: meetLeave, why: meet.ReasonEnded}, false},
+		{"a gone run's key leaves ended", withRun, "swe/in", "lead", []sandbox.PendingRun{other}, free,
+			meetVerdict{act: meetLeave, why: meet.ReasonEnded}, false},
+		{"the seat's key passes over its run in the meet", withRun, "", "lead", []sandbox.PendingRun{inIt}, free,
+			meetVerdict{act: meetStart}, true},
+		{"a seat that left is stale", left, "", "lead", []sandbox.PendingRun{inIt}, free,
 			meetVerdict{act: meetStale}, false},
-		{"an unread pause is undecided", open, "lead", []sandbox.PendingRun{inIt},
+		{"an unread pause is undecided", open, "", "lead", []sandbox.PendingRun{inIt},
 			with(func(c *inbox.Conditions) { c.PauseUnknown = true }), meetVerdict{act: meetUndecided}, false},
-		{"a paused seat leaves", open, "lead", []sandbox.PendingRun{inIt},
+		{"a paused seat leaves", open, "", "lead", []sandbox.PendingRun{inIt},
 			with(func(c *inbox.Conditions) { c.Paused = true }), meetVerdict{act: meetLeave, why: meet.ReasonPaused},
 			false},
-		{"a held company leaves", open, "lead", nil, with(func(c *inbox.Conditions) { c.Held = true }),
+		{"a held company leaves", open, "", "lead", nil, with(func(c *inbox.Conditions) { c.Held = true }),
 			meetVerdict{act: meetLeave, why: meet.ReasonCompanyHeld}, false},
-		{"no model leaves", open, "lead", nil, with(func(c *inbox.Conditions) { c.TurnEngineReady = false }),
+		{"no model leaves", open, "", "lead", nil, with(func(c *inbox.Conditions) { c.TurnEngineReady = false }),
 			meetVerdict{act: meetLeave, why: meet.ReasonNoTurnEngine}, false},
-		{"the run in the meet hears it, not another", open, "lead", []sandbox.PendingRun{other, inIt}, free,
+		{"the run in the meet hears it, not another", open, "", "lead", []sandbox.PendingRun{other, inIt}, free,
 			meetVerdict{act: meetNote, run: inIt}, false},
-		{"a run on the work joins with it", open, "lead", []sandbox.PendingRun{other, onTalk}, free,
+		{"a run on the work joins with it", open, "", "lead", []sandbox.PendingRun{other, onTalk}, free,
 			meetVerdict{act: meetNote, run: onTalk, joins: true}, false},
-		{"a run in it on its own calls is undecided", open, "lead", []sandbox.PendingRun{asking}, free,
+		{"a run in it on its own calls is undecided", open, "", "lead", []sandbox.PendingRun{asking}, free,
 			meetVerdict{act: meetUndecided}, false},
-		{"a run in it that reads no note leaves the seat busy", open, "lead", []sandbox.PendingRun{parked}, free,
+		{"a run in it that reads no note leaves the seat busy", open, "", "lead", []sandbox.PendingRun{parked}, free,
 			meetVerdict{act: meetLeave, why: meet.ReasonBusyOnWork}, false},
-		{"a run on the item that reads no note leaves the seat busy", open, "lead",
+		{"a run on the item that reads no note leaves the seat busy", open, "", "lead",
 			[]sandbox.PendingRun{onItem}, free, meetVerdict{act: meetLeave, why: meet.ReasonBusyOnWork}, false},
-		{"an ending run is no run", open, "lead", []sandbox.PendingRun{ending}, free,
+		{"an ending run is no run", open, "", "lead", []sandbox.PendingRun{ending}, free,
 			meetVerdict{act: meetStart}, true},
-		{"no run there asks rule 5", open, "lead", []sandbox.PendingRun{other}, free,
+		{"no run there asks rule 5", open, "", "lead", []sandbox.PendingRun{other}, free,
 			meetVerdict{act: meetStart}, true},
-		{"a closed meet's word reaches the run in it", closed, "", []sandbox.PendingRun{inIt},
+		{"a closed meet's word reaches the run in it", closed, "", "", []sandbox.PendingRun{inIt},
 			with(func(c *inbox.Conditions) { c.Paused = true }), meetVerdict{act: meetNote, run: inIt}, false},
-		{"a closed meet's word joins no run on the work", closed, "", []sandbox.PendingRun{onTalk}, free,
+		{"a closed meet's word joins no run on the work", closed, "", "", []sandbox.PendingRun{onTalk}, free,
 			meetVerdict{act: meetStale}, false},
-		{"the engine's word starts nothing", open, "", []sandbox.PendingRun{other}, free,
+		{"the engine's word starts nothing", open, "", "", []sandbox.PendingRun{other}, free,
 			meetVerdict{act: meetStale}, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			s := meetSeat{handle: "swe", runs: tc.runs, c: tc.c,
+			s := meetSeat{handle: "swe", key: cmp.Or(tc.key, "swe"), runs: tc.runs, c: tc.c,
 				takes: func(run sandbox.PendingRun) bool { return run.Status == sandbox.StatusRunning }}
 			asked := false
 			got := decideMeet(tc.m, s, tc.from, func() meetVerdict {
@@ -129,7 +151,7 @@ func TestAMeetMessageGoesToTheJoinedAndNamesWhoItMissed(t *testing.T) {
 	if len(to) != 1 || to[0] != "lead" {
 		t.Errorf("swe's word to everyone went to %v, want the caller alone", to)
 	}
-	if len(absent) != 1 || absent[0] != (meetAbsent{Seat: "qa", Reason: meet.ReasonPaused}) {
+	if len(absent) != 1 || absent[0] != (meetAbsent{Key: "qa", Reason: meet.ReasonPaused}) {
 		t.Errorf("it missed %+v, want qa, paused", absent)
 	}
 	if to, _ := meetAddressees(m, "", nil); len(to) != 2 {
@@ -175,6 +197,40 @@ func TestEveryInboxHoldNamesWhatItDoesToTheSeatsMeets(t *testing.T) {
 			t.Errorf("the cap's hold leaves the seat's meets (%s); the router decides its wakes", why)
 		case hold != string(inbox.HoldSandbox) && !why.Valid():
 			t.Errorf("the %q hold leaves the seat's meets for %q, no reason this build knows", hold, why)
+		}
+	}
+}
+
+// A PARTICIPANT IS MATCHED TO ITS RUN IN ONE PLACE: a run's key to the run its
+// turn id names, whatever else is in the meet; the seat's own key to the
+// seat's run whose row names the meet, never a run that is in it as a run of
+// its own, which a seat's message, and a seat's held wait, never reaches.
+//
+// Mutation: match a run key by anything but the turn id, or let the seat's
+// key reach a run participant's run, and this goes red.
+func TestRunInMeetMatchesEachParticipantToItsOwnRun(t *testing.T) {
+	t.Parallel()
+	id := uuid.New()
+	m := meet.Meet{ID: id, Participants: []meet.Participant{{Seat: "lead", State: meet.StateJoined},
+		{Seat: "swe", State: meet.StateJoined}, {Seat: "swe", Run: "two", State: meet.StateJoined}}}
+	seats := sandbox.PendingRun{TurnID: "one", Meets: []uuid.UUID{id}}
+	two := sandbox.PendingRun{TurnID: "two", Meets: []uuid.UUID{id}}
+	elsewhere := sandbox.PendingRun{TurnID: "three"}
+	for _, tc := range []struct {
+		run  sandbox.PendingRun
+		key  string
+		want bool
+	}{
+		{two, "swe/two", true},
+		{seats, "swe/two", false},
+		{elsewhere, "swe/two", false},
+		{seats, "swe", true},
+		{two, "swe", false},
+		{elsewhere, "swe", false},
+		{two, "swe/", false},
+	} {
+		if got := runInMeet(tc.run, m, tc.key); got != tc.want {
+			t.Errorf("run %s is %s's in the meet: %v, want %v", tc.run.TurnID, tc.key, got, tc.want)
 		}
 	}
 }

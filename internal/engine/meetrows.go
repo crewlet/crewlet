@@ -1,12 +1,14 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
 
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/tracing"
@@ -18,11 +20,13 @@ import (
 // broker does not take is said and dropped: the record is what the meet runs
 // on, and the feed lacking a row loses nothing the meet needs.
 
-// meetWriter is the turn that wrote a meet row: its seat, the turn and the
-// unit of work it ran for, and the delegation its envelope carries. The zero
-// value is the engine, writing for nobody's turn.
+// meetWriter is the turn that wrote a meet row: its seat, and Key, its
+// participant's key where that is a run's (empty: the seat's), the turn and
+// the unit of work it ran for, and the delegation its envelope carries. The
+// zero value is the engine, writing for nobody's turn.
 type meetWriter struct {
 	Seat       string
+	Key        string
 	TurnID     string
 	WorkKey    string
 	Depth      int
@@ -34,6 +38,25 @@ type meetWriter struct {
 func meetWriterOf(run sandbox.PendingRun) meetWriter {
 	return meetWriter{Seat: run.AgentHandle, TurnID: run.TurnID, WorkKey: run.WorkKey,
 		Depth: run.DelegationDepth, Chain: run.DelegationChain}
+}
+
+// meetWriterAs is run's turn as a meet row's writer, speaking as the
+// participant key names: its seat's own place or one of its runs'.
+func meetWriterAs(run sandbox.PendingRun, key string) meetWriter {
+	w := meetWriterOf(run)
+	if key != run.AgentHandle {
+		w.Key = key
+	}
+	return w
+}
+
+// key is the participant w writes as, by its key: its run's where it speaks
+// as one, else its seat's; empty for the engine.
+func (w meetWriter) key() string { return cmp.Or(w.Key, w.Seat) }
+
+// meetRunKey is run's key as a run participant of its seat ([meet.Participant.Key]).
+func meetRunKey(run sandbox.PendingRun) string {
+	return meet.Participant{Seat: run.AgentHandle, Run: run.TurnID}.Key()
 }
 
 // publishMeetRow publishes row, a pointer to one of the meet's audit rows, on

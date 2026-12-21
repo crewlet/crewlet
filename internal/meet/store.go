@@ -99,16 +99,16 @@ func (s *Store) AllMeets(ctx context.Context) ([]Meet, error) {
 	return fromRecords(recs, func(Meet) bool { return true })
 }
 
-// OpenFor returns the open meets seat still takes part in (called or joined),
-// by id: what a hold on the seat marks it left in.
+// OpenFor returns the open meets seat still takes part in (called or joined)
+// through any of its participants, the seat's own or one of its runs', by id:
+// what a hold on the seat marks every one of them left in.
 func (s *Store) OpenFor(ctx context.Context, seat string) ([]Meet, error) {
 	recs, err := s.meets.OpenMeets(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("meet: list the open meets of %s: %w", seat, err)
 	}
 	return fromRecords(recs, func(m Meet) bool {
-		p, ok := m.Participant(seat)
-		return ok && p.State.in()
+		return slices.ContainsFunc(m.Participants, func(p Participant) bool { return p.Seat == seat && p.State.in() })
 	})
 }
 
@@ -196,7 +196,8 @@ func toRecord(m Meet) (coord.Meet, error) {
 		rec.OutcomePosted = &posted
 	}
 	for _, p := range m.Participants {
-		stored := coord.MeetParticipant{Seat: p.Seat, Needed: p.Needed, State: string(p.State), How: string(p.How),
+		stored := coord.MeetParticipant{Seat: p.Seat, Run: p.Run, Needed: p.Needed, State: string(p.State),
+			How:    string(p.How),
 			Reason: string(p.Reason), LaunchID: p.LaunchID, TurnID: p.TurnID,
 			Since: p.Since, Spoke: p.Spoke, Asked: p.Asked, At: p.At}
 		if p.ClaimedBy != nil {
@@ -243,7 +244,8 @@ func fromRecord(rec coord.Meet) (Meet, error) {
 		m.OutcomePosted = &posted
 	}
 	for _, p := range rec.Participants {
-		read := Participant{Seat: p.Seat, Needed: p.Needed, State: State(p.State), How: How(p.How),
+		read := Participant{Seat: p.Seat, Run: p.Run, Needed: p.Needed, State: State(p.State),
+			How:    How(p.How),
 			Reason: Reason(p.Reason), LaunchID: p.LaunchID, TurnID: p.TurnID,
 			Since: p.Since, Spoke: p.Spoke, Asked: p.Asked, At: p.At}
 		if p.ClaimedBy != nil {

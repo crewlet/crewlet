@@ -23,9 +23,11 @@ An agent's executor run calls a meet with `call_meet`: the colleagues (up to sev
 
 An agent that reads a question marked open to a meet calls the meet before it answers in writing, and answers in writing as far as it can where that cannot start either. The exchange ends live or in writing, whichever comes first, so an agent that stays busy for days blocks nobody.
 
+**A seat's own runs are called too**, in `runs`, by the turn id [`list_runs`](code-sandbox.md#a-seats-runs-see-each-other) shows (`wait_for_run`'s `turn_id`): two runs of one seat on overlapping work settle it live as colleagues do. A run joins in the run it is, at once, with no holder asked, nothing claimed and nothing started; a run that cannot take a note now (between steps on its own calls, or parked) is answered `busy_on_work`. A turn id that names no run, another seat's run or an ended one refuses the whole call, as does the calling run itself. A run is a member by its **key**, `<seat>/<turn id>`, beside its seat's own place, the seat's handle: each is addressed, waits and leaves by its key, and a message to one reaches that run alone. The seat answers the outcome, never one of its runs.
+
 **People are not called.** A person is asked on the work, as without a meet; `call_meet` refuses a human seat. **Whom a seat may call** is the chart's rule for who may ask whom, the authority row `meet.call` ([Identity and Access](identity-and-access.md)): an agent's verb, which no person or token takes. The same rule decides which other seats' runs a run may wait for ([A seat's runs see each other](code-sandbox.md#a-seats-runs-see-each-other)).
 
-**A call is charged on the depth cap** (`turn_engine.delegation_depth_limit`, 3 by default); a reply is not. A run whose turn is at the cap is not offered `call_meet`.
+**A call is charged on the depth cap** (`turn_engine.delegation_depth_limit`, 3 by default); a reply is not. A run whose turn is at the cap is offered `call_meet` only for its own seat's runs, which a call starts nothing for.
 
 ---
 
@@ -41,13 +43,15 @@ Every message is one durable wake on the recipient seat's inbox, stating who wro
 
 **A meet carries at most 16 messages** from its members. The message that spends the budget is delivered, then the engine closes the meet with no outcome and tells its caller to write the outcome where the work lives. A close, an answer to the outcome and Crewlet's own messages are not counted.
 
-**Leaving.** `leave_meet` takes a seat out, and the others are told. A member whose turn ends, is lost or is stopped is left by the engine, which tells the rest. A meet with fewer than two members closes.
+**A run that goes on in a fresh session** (its relaunch continued no session of its own, or its box could not take up the one it was handed) does not hold the meet's earlier words. The engine says so in each meet the run is in, by its key, and `read_meet` has them.
+
+**Leaving.** `leave_meet` takes a seat out, and the others are told. Its reason, where it gives one, is its own last message in the meet, counted as any of its messages is. A member whose turn ends, is lost or is stopped is left by the engine, which tells the rest. A meet with fewer than two members closes.
 
 ---
 
 ## Ending a meet
 
-A member closes the meet with `close_meet` and the outcome: what was settled and what is still open. The others are told and confirm or object once with `answer_meet_outcome`, an objection with its reason; an objection does not reopen the meet. `close_meet` with `wait` waits until every member has answered or left, or for the same four minutes.
+A member closes the meet with `close_meet` and the outcome: what was settled and what is still open. Crewlet's closing word tells the others who closed it, and they read the outcome with `read_meet`, fenced as the closer's words, then confirm or object once with `answer_meet_outcome`, an objection with its reason; an objection does not reopen the meet. A meet Crewlet closed has no outcome to answer. `close_meet` with `wait` waits until every member has answered or left, or for the same four minutes.
 
 **The closer posts the outcome once where the work lives**, with its own delivery tool, citing the meet and naming who confirmed, who objected and why, and who did not answer. A meet is not a delivery: the outcome reaches the work, and the person waiting on it, only when it is posted ([Turn Engine](turn-engine.md#three-checks-in-increasing-cost)).
 
@@ -59,17 +63,17 @@ A meet idle for an hour closes; its record is kept seven days after it closes.
 
 ## The tools
 
-Offered on an executor's run's own surface, beside `ask_and_wait`, on every launch whose node holds the engine's meet desk; `call_meet` only where the run may call one (its depth, the chart). The offer is fixed at launch, so a run a colleague's call joins later already holds what it needs.
+Offered on an executor's run's own surface, beside `ask_and_wait`, on every launch whose node holds the engine's meet desk; `call_meet` only where the run may call one (its depth, the chart) or another run of its seat is in flight. The offer is fixed at launch, so a run a colleague's call joins later already holds what it needs.
 
 | Tool | Arguments | Answers |
 |---|---|---|
-| `call_meet` | `colleagues` (1 to 7 of `handle`, `needed` default true), `summary` (one line, at most 200 characters), `message` (at most 1,000), `asks_answer` (default true) | the meet's id and every seat's answer; or, where a needed seat cannot join, a `not_ready` refusal naming every seat |
-| `speak_in_meet` | `meet_id`, `text` (at most 1,000, never cut), `to` (handles; everyone when absent), `asks_answer`, `wait` | the message's number, whom it went to, who is out of the meet and why, and with `wait` what a wait answers |
+| `call_meet` | `colleagues` (of `handle`, `needed` default true) and `runs` (of `turn_id`, `needed` default true), 1 to 7 together, `summary` (one line, at most 200 characters), `message` (at most 1,000), `asks_answer` (default true) | the meet's id and every seat's answer; or, where a needed seat cannot join, a `not_ready` refusal naming every seat; a run already in eight meets may call no other until it leaves or closes one |
+| `speak_in_meet` | `meet_id`, `text` (at most 1,000, never cut), `to` (members' keys; everyone when absent), `asks_answer`, `wait` | the message's number, whom it went to, who is out of the meet and why, and with `wait` what a wait answers |
 | `wait_in_meet` | `meet_id`, `park` | the messages heard; or that other mail came, that nothing came yet and who owes an answer, or that the run is parked |
 | `leave_meet` | `meet_id`, `why` (one line, optional) | that the seat left |
-| `close_meet` | `meet_id`, `meet_outcome` (at most 1,000), `wait` | the answers so far and who has not answered |
+| `close_meet` | `meet_id`, `meet_outcome` (at most 1,000), `wait` | the answers so far, each objection's reason, and who has not answered |
 | `answer_meet_outcome` | `meet_id`, `verdict` (`confirm` or `object`), `reason` (needed with `object`) | that the answer is recorded |
-| `read_meet` | `meet_id`, `after` (a message number) | the meet as its rows hold it |
+| `read_meet` | `meet_id`, `after` (a message number) | the meet as its rows hold it, each member by its key, a run's `how` being `run` |
 
 `read_meet` and `wait_in_meet` are reads; every other meet tool says it acts (`open_world`), so a turn that spoke in a meet [has acted](tool-capabilities.md) and is reviewed rather than ended as skipped. None delivers.
 

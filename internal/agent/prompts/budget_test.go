@@ -39,10 +39,10 @@ func withinBudget(t *testing.T, name, prompt string, budget int) {
 // (referenceExecutor), measured with EVERY section a tool on it turns on
 // (escalation, every turn's for a lead on the default tracker, and the code
 // guidance, only a company hosting code's) and no tool catalogue, which the
-// harness delivers. Measured at ~1,697 with `## Your memory` at its longest
+// harness delivers. Measured at ~1,703 with `## Your memory` at its longest
 // (~203, ADR-0211, ADR-0073: six keepers, an unkept harness and cell, a
 // vendor's, whom its past spans), both notes' room (MemoryNoteTokens, 283) and
-// the meet contract to a run that may call one (~270): ~1.7%.
+// the meet contract to a run that may call one (~276): ~1.3%.
 //
 // IT BOUNDS THE PROSE, NOT THE ROSTER: the reference lead has one report. A
 // roster grows with the company, so rosterAllowanceTokens bounds it instead,
@@ -144,10 +144,10 @@ func TestTheBudgetReferencesKeepersFillTheirRoom(t *testing.T) {
 // IT IS MEASURED ON A LEAD OF 500, because the roster is the one section that
 // grows with the company rather than with the diff.
 //
-// Measured at ~3,273 (both prompts' prose with every gated section, the meet
+// Measured at ~3,280 (both prompts' prose with every gated section, the meet
 // contract's ~270 among them, the ~1,000-token roster allowance, the `## Human
 // colleagues` note this fixture triggers, the notes' MemoryNoteTokens and ~30
-// for whom a seat's past spans), ~0.3% under wholeTurnBudget: the next thing
+// for whom a seat's past spans), ~0.1% under wholeTurnBudget: the next thing
 // that wants room takes it from the allowance, or raises the budget with its
 // reason here. The code sections are charged here, not to the allowance: only
 // a seat of a company hosting code renders them, and the allowance is every lead's.

@@ -546,7 +546,9 @@ to end its turn.
 `wait_in_meet`, `leave_meet`, `close_meet`, `answer_meet_outcome` and
 `read_meet`, offered on an executor's run's surface beside `ask_and_wait` on
 every launch whose node holds the meet desk, `call_meet` only where the run may
-call one. Their arguments and answers are in [Meets](../concepts/meets.md#the-tools).
+call one or another run of its seat is in flight. `call_meet` takes colleagues
+by handle in `colleagues` and the seat's own runs by turn id in `runs`. Their
+arguments and answers are in [Meets](../concepts/meets.md#the-tools).
 
 **Nor is `wait_for_browser`,** offered on a browser seat's executor run's
 surface beside `ask_and_wait`, for the run to wait while a person has taken its
