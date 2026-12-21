@@ -5,12 +5,17 @@ import (
 	"database/sql"
 	"errors"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
+	"unsafe"
 
+	"golang.org/x/sys/unix"
 	turso "turso.tech/database/tursogo"
 )
 
@@ -47,7 +52,7 @@ func fullUnderLog(t *testing.T, ready func(context.Context, *sql.DB) error) stri
 // out of the rows) and a prepared statement, on a store and on a foreign
 // file. /dev/full under the log refuses each with a real ENOSPC, so this is
 // what turns red the day the driver rewords its StorageFull kind
-// ([storageFullKind]), and the refusal keeps the driver's error.
+// ([volumeKinds]), and the refusal keeps the driver's error.
 //
 // Mutations, each red: never mark, match the whole message rather than the
 // kind, or leave a way unwrapped (the rows, the statement, the transaction, a
@@ -163,4 +168,105 @@ func TestAMigrationRefusedOnAFullVolumeIsTheHosts(t *testing.T) {
 		t.Errorf("migration %s refused on a full volume came to %v, classed %s, want a full disk classed %s",
 			first, err, got, MigrationEnvironment)
 	}
+}
+
+// refusedWritesEnv makes a run of this binary the child of
+// TestAVolumesRefusalIsToldByItsKind, its value the errno its writes meet;
+// refusedWritesSaid is what the child prints once it has judged a refusal.
+const (
+	refusedWritesEnv  = "CREWLET_TEST_REFUSED_WRITES"
+	refusedWritesSaid = "refused writes judged"
+)
+
+// A VOLUME'S REFUSAL IS TOLD BY ITS KIND, on real refusals: a full disk, a
+// quota spent and a read-only filesystem, the last two of which no test can
+// mount without root. A child process has the kernel refuse its every
+// positioned write with the errno (a seccomp filter), so the kind's words are
+// the driver's own, and this turns red the day it rewords one. Each is the
+// host's to a migration.
+//
+// Mutations, each red: drop a kind from [volumeKinds], or give two kinds one
+// errno.
+func TestAVolumesRefusalIsToldByItsKind(t *testing.T) {
+	t.Parallel()
+	if v := os.Getenv(refusedWritesEnv); v != "" {
+		n, err := strconv.ParseUint(v, 10, 16)
+		if err != nil {
+			t.Fatal(err)
+		}
+		judgeRefusedWrite(t, syscall.Errno(n))
+		return
+	}
+	for name, errno := range map[string]syscall.Errno{
+		"a full disk": syscall.ENOSPC, "a quota spent": syscall.EDQUOT, "a read-only filesystem": syscall.EROFS,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			cmd := exec.CommandContext(t.Context(), os.Args[0], //nolint:gosec // os.Args[0] is this test binary
+				"-test.run=^TestAVolumesRefusalIsToldByItsKind$")
+			cmd.Env = append(os.Environ(), refusedWritesEnv+"="+strconv.Itoa(int(errno)))
+			out, err := cmd.CombinedOutput()
+			if err != nil || !strings.Contains(string(out), refusedWritesSaid) {
+				t.Errorf("a store whose writes meet %v: %v\n%s", errno, err, out)
+			}
+		})
+	}
+}
+
+// judgeRefusedWrite opens a store, has the kernel refuse this process's
+// writes with errno, and holds a write's failure to it.
+func judgeRefusedWrite(t *testing.T, errno syscall.Errno) {
+	t.Helper()
+	pool, err := openPrepared(t.Context(), filepath.Join(t.TempDir(), "x.db"), Options{MaxOpenConns: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = pool.Close() }()
+	if _, err = pool.ExecContext(t.Context(), "CREATE TABLE t(a BLOB)"); err != nil {
+		t.Fatal(err)
+	}
+	if err = refuseWrites(errno); err != nil {
+		t.Fatalf("refuse this process's writes: %v", err)
+	}
+	_, err = pool.ExecContext(t.Context(), "INSERT INTO t VALUES(zeroblob(65536))")
+	if !errors.Is(err, errno) || !errors.Is(err, turso.ErrTursoGeneric) {
+		t.Errorf("a write came to %v, want %v with the driver's error behind it", err, errno)
+	}
+	if got := migrationFailureOf(err); got != MigrationEnvironment {
+		t.Errorf("a migration refused so is classed %s, want %s", got, MigrationEnvironment)
+	}
+	t.Logf("%v", err)
+	_, _ = os.Stdout.WriteString(refusedWritesSaid + "\n")
+}
+
+// refuseWrites has the kernel answer errno to every positioned write of this
+// process's, on every thread, for as long as it lives: a store's writes, and
+// none of a test binary's own, which are plain ones. It needs no privilege.
+func refuseWrites(errno syscall.Errno) error {
+	calls := []uint32{unix.SYS_PWRITE64, unix.SYS_PWRITEV, unix.SYS_PWRITEV2}
+	// The call's number is the first word a filter is handed.
+	filter := []unix.SockFilter{{Code: unix.BPF_LD | unix.BPF_W | unix.BPF_ABS}}
+	for i, call := range calls {
+		filter = append(filter, unix.SockFilter{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K,
+			Jt: uint8(len(calls) - i), K: call}) //nolint:gosec // at most three
+	}
+	filter = append(filter,
+		unix.SockFilter{Code: unix.BPF_RET | unix.BPF_K, K: unix.SECCOMP_RET_ALLOW},
+		unix.SockFilter{Code: unix.BPF_RET | unix.BPF_K, K: unix.SECCOMP_RET_ERRNO | uint32(errno)}) //nolint:gosec // an errno
+	prog := unix.SockFprog{Len: uint16(len(filter)), Filter: &filter[0]} //nolint:gosec // six
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
+		return err
+	}
+	unsynced, _, e := unix.Syscall(unix.SYS_SECCOMP, unix.SECCOMP_SET_MODE_FILTER,
+		unix.SECCOMP_FILTER_FLAG_TSYNC, uintptr(unsafe.Pointer(&prog))) //nolint:gosec // the call's own argument
+	runtime.KeepAlive(filter)
+	if e != 0 {
+		return e
+	}
+	if unsynced != 0 {
+		return errors.New("a thread did not take the filter: " + strconv.Itoa(int(unsynced)))
+	}
+	return nil
 }

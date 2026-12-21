@@ -12,39 +12,55 @@ import (
 	turso "turso.tech/database/tursogo"
 )
 
-// A full volume is told by the driver's own I/O error kind: the package doc's
-// "A full disk is the driver's StorageFull" has why, and what pins its words.
+// A volume's refusal is told by the driver's own I/O error kind: the package
+// doc's "A volume's refusal is the driver's I/O error kind" has why, and what
+// pins its words.
 
-// fullVolumeError is a driver failure that says the volume holding the store
-// had no room left: [syscall.ENOSPC] to every caller that asks, with the
-// driver's own error kept behind it.
-type fullVolumeError struct {
-	dir string
-	err error
+// volumeError is a driver failure that says the volume holding the store
+// refused it: kind's errno to every caller that asks, with the driver's own
+// error kept behind it.
+type volumeError struct {
+	kind volumeKind
+	dir  string
+	err  error
 }
 
-func (e *fullVolumeError) Error() string {
-	return fmt.Sprintf("store: the volume holding %s has no free space or no free inodes left; "+
-		"free some there: %v", e.dir, e.err)
+func (e *volumeError) Error() string {
+	return fmt.Sprintf("store: the volume holding %s %s: %v", e.dir, e.kind.says, e.err)
 }
 
-func (e *fullVolumeError) Unwrap() []error { return []error{syscall.ENOSPC, e.err} }
+func (e *volumeError) Unwrap() []error { return []error{e.kind.errno, e.err} }
 
-// storageFullKind is how the driver's I/O error names ENOSPC: Rust std's
-// io::ErrorKind::StorageFull, which its unix decode_error_kind makes of
-// ENOSPC alone (library/std/src/sys/io/error/unix.rs), as ErrorKind::as_str
-// shows it (library/core/src/io/error.rs). Turso writes a failed write as
-// "I/O error (<call>): <kind>", and tursogo puts its generic mark before it
-// (statusToError: "turso: error: I/O error (pwritev): no storage space").
-// The kind alone is matched, never the call, which differs by write.
-const storageFullKind = "no storage space"
+// volumeKind is one refusal of a volume's: the errno Rust std's unix
+// decode_error_kind makes the kind of, alone
+// (library/std/src/sys/io/error/unix.rs), and what to do about it.
+type volumeKind struct {
+	errno syscall.Errno
+	says  string
+}
 
-// otherDriverMarks are the driver's marks besides its generic one. A failure
-// carrying one is told by it, whatever its words.
-var otherDriverMarks = []error{
-	turso.ErrTursoBusy, turso.ErrTursoInterrupt, turso.ErrTursoMisuse, turso.ErrTursoConstraint,
-	turso.ErrTursoReadOnly, turso.ErrTursoDatabaseFull, turso.ErrTursoNotADb, turso.ErrTursoCorrupt,
-	turso.ErrTursoStmtClosed, turso.ErrTursoConnClosed, turso.ErrTursoRowsClosed, turso.ErrTursoTxDone,
+// volumeKinds are the kinds that name a volume's refusal, by how
+// ErrorKind::as_str shows each (library/core/src/io/error.rs): StorageFull,
+// QuotaExceeded and ReadOnlyFilesystem.
+var volumeKinds = map[string]volumeKind{
+	"no storage space": {syscall.ENOSPC, "has no free space or no free inodes left; free some there"},
+	"quota exceeded":   {syscall.EDQUOT, "is at its quota; free some there or raise it"},
+	"read-only filesystem or storage medium": {syscall.EROFS,
+		"is read-only; find why it was mounted or remounted so, and make it writable"},
+}
+
+// volumeKindOf is the kind a generic failure of the driver's names WHERE THE
+// KIND SITS, so a statement quoting its words is none: Turso writes a failed
+// call as "I/O error (<call>): <kind>", whole, and tursogo puts its generic
+// mark before it (statusToError). The call differs by write and is not read.
+func volumeKindOf(err error) (volumeKind, bool) {
+	call, ok := strings.CutPrefix(err.Error(), turso.ErrTursoGeneric.Error()+": I/O error (")
+	if !ok {
+		return volumeKind{}, false
+	}
+	_, said, _ := strings.Cut(call, "): ")
+	kind, ok := volumeKinds[said]
+	return kind, ok
 }
 
 // volumeMark marks the failures of one store's connections.
@@ -59,21 +75,17 @@ func volumeMarkOf(dsn string) volumeMark {
 	return volumeMark{path: dsn}
 }
 
-// of is err, marked as a full volume where the driver said nothing but its
-// generic failure and that failure names the StorageFull kind.
+// of is err, marked as its volume's refusal where the driver said nothing but
+// its generic failure and that failure names a volume's kind ([volumeKindOf]).
 func (m volumeMark) of(err error) error {
 	if err == nil || m.path == "" || !errors.Is(err, turso.ErrTursoGeneric) {
 		return err
 	}
-	for _, other := range otherDriverMarks {
-		if errors.Is(err, other) {
-			return err
-		}
-	}
-	if !strings.Contains(err.Error(), storageFullKind) {
+	kind, ok := volumeKindOf(err)
+	if !ok {
 		return err
 	}
-	return &fullVolumeError{dir: filepath.Dir(m.path), err: err}
+	return &volumeError{kind: kind, dir: filepath.Dir(m.path), err: err}
 }
 
 // volumeDriver is the driver beneath every other wrapper (begin.go's, a

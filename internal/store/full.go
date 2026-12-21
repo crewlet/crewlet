@@ -8,7 +8,7 @@ import turso "turso.tech/database/tursogo"
 // write the disk refuses for room reaches the caller as its I/O error, "no
 // storage space", unmarked and with no errno
 // (TestTheFullMarkIsAFileAtItsPageLimitNeverAFullDisk), which this package
-// marks [syscall.ENOSPC] by its StorageFull kind ([volumeMark]). A store's
+// marks [syscall.ENOSPC] by its kind ([volumeKinds]). A store's
 // rebuild, the one caller that sets max_page_count, names its page limit by
 // it.
 var ErrFull = turso.ErrTursoDatabaseFull

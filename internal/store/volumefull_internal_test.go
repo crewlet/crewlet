@@ -16,57 +16,55 @@ import (
 	turso "turso.tech/database/tursogo"
 )
 
-// A FULL DISK IS THE DRIVER'S GENERIC FAILURE NAMING THE StorageFull KIND,
-// and only that: the six refusals recorded on full ext4 and XFS volumes
-// (#2910's measurement, pages of 4, 16 and 64 KiB each) and a single
-// write's are ENOSPC, whatever call the driver names. A failure it marks
-// otherwise too (busy, a constraint, its page limit) is told by that mark, and
-// another layer's error is not the driver's, both even in those words; a
-// quota's kind is not read (the package doc says why); a store in memory has
-// no volume. A marked failure keeps the driver's error.
+// A VOLUME'S REFUSAL IS THE DRIVER'S GENERIC FAILURE WHOSE I/O ERROR NAMES THE
+// KIND, and only that: a full disk (the refusal recorded on full ext4 and XFS
+// volumes, #2910's measurement), a quota spent and a read-only filesystem, each
+// its own errno, whatever call the driver names. The kind is read where it
+// sits: a statement quoting its words, a kind this package does not know (a
+// reworded one among them) and a failure of another mark stay what they are;
+// another layer's error is not the driver's, even in those words; and a store
+// in memory has no volume. A marked failure keeps the driver's error.
 //
-// Mutation: never mark, mark every generic failure, mark any failure in the
-// kind's words, ignore the other marks, match the whole message rather than
-// the kind, or drop the driver's error, and a row goes red.
-func TestAFullDiskIsTheDriversStorageFullKindAlone(t *testing.T) {
+// Mutation: drop a kind, match its words anywhere, mark any failure in them,
+// read a store in memory, or drop the driver's error, and a row goes red.
+func TestAVolumesRefusalIsTheDriversKindWhereItSits(t *testing.T) {
 	t.Parallel()
-	generic := func(rest string) error { return fmt.Errorf("%w: %s", turso.ErrTursoGeneric, rest) }
 	const recorded = "turso: error: I/O error (pwritev): no storage space"
+	generic := func(rest string) error { return fmt.Errorf("%w: %s", turso.ErrTursoGeneric, rest) }
 	full := generic("I/O error (pwritev): no storage space")
-	type row struct {
-		dsn    string
-		err    error
-		marked bool
-	}
-	cases := map[string]row{
-		"a single write refused for room":      {dsn: "/v/x.db", err: generic("I/O error (pwrite): no storage space"), marked: true},
-		"a parse error":                        {dsn: "/v/x.db", err: generic(`Parse error: near "SELEC": syntax error`)},
-		"a quota spent":                        {dsn: "/v/x.db", err: generic("I/O error (pwritev): quota exceeded")},
-		"the page limit":                       {dsn: "/v/x.db", err: fmt.Errorf("%w: page limit", ErrFull)},
-		"a busy store, in the kind's words":    {dsn: "/v/x.db", err: fmt.Errorf("%w: %w", turso.ErrTursoBusy, full)},
-		"a constraint, in the kind's words":    {dsn: "/v/x.db", err: fmt.Errorf("%w: %w", turso.ErrTursoConstraint, full)},
-		"another layer's, in the kind's words": {dsn: "/v/x.db", err: errors.New("fault injector: no storage space")},
-		"a cancelled statement":                {dsn: "/v/x.db", err: context.Canceled},
-		"a store in memory refused for room":   {dsn: ":memory:", err: full},
-	}
 	if full.Error() != recorded {
 		t.Fatalf("the driver's generic mark reads %q, not as #2910's measurement recorded it: %q", full, recorded)
 	}
-	for _, fs := range []string{"ext4", "xfs"} {
-		for _, page := range []string{"4096", "16384", "65536"} {
-			cases[fs+" at page "+page+", as recorded"] = row{dsn: "/v/x.db", err: full, marked: true}
-		}
-	}
-	for name, c := range cases {
+	for name, c := range map[string]struct {
+		dsn  string
+		err  error
+		want syscall.Errno // 0 for a failure handed on as it is
+	}{
+		"a full disk, as recorded":           {"/v/x.db", full, syscall.ENOSPC},
+		"a single write refused for room":    {"/v/x.db", generic("I/O error (pwrite): no storage space"), syscall.ENOSPC},
+		"a quota spent":                      {"/v/x.db", generic("I/O error (pwritev): quota exceeded"), syscall.EDQUOT},
+		"a read-only filesystem":             {"/v/x.db", generic("I/O error (pwritev): read-only filesystem or storage medium"), syscall.EROFS},
+		"a kind this package does not know":  {"/v/x.db", generic("I/O error (pwritev): no storage space left"), 0},
+		"a statement quoting the kind":       {"/v/x.db", generic("Parse error: no such function: no storage space"), 0},
+		"a statement quoting a whole error":  {"/v/x.db", generic("Parse error: no such function: I/O error (pwritev): no storage space"), 0},
+		"a parse error":                      {"/v/x.db", generic(`Parse error: near "SELEC": syntax error`), 0},
+		"the page limit":                     {"/v/x.db", fmt.Errorf("%w: page limit", ErrFull), 0},
+		"a busy store, in the kind's words":  {"/v/x.db", fmt.Errorf("%w: I/O error (pwritev): no storage space", turso.ErrTursoBusy), 0},
+		"another layer's, in the same words": {"/v/x.db", errors.New(recorded), 0},
+		"a cancelled statement":              {"/v/x.db", context.Canceled, 0},
+		"a store in memory":                  {":memory:", full, 0},
+	} {
 		got := volumeMarkOf(c.dsn).of(c.err)
-		if errors.Is(got, syscall.ENOSPC) != c.marked {
-			t.Errorf("%s: %v reads as a full disk = %v, want %v", name, got, !c.marked, c.marked)
+		for _, errno := range []syscall.Errno{syscall.ENOSPC, syscall.EDQUOT, syscall.EROFS} {
+			if errors.Is(got, errno) != (errno == c.want) {
+				t.Errorf("%s: %v reads as %v = %v, want %v", name, got, errno, errno != c.want, errno == c.want)
+			}
 		}
 		if !errors.Is(got, c.err) {
 			t.Errorf("%s: the mark dropped the driver's error %v from %v", name, c.err, got)
 		}
-		if c.marked && !strings.Contains(got.Error(), "/v ") {
-			t.Errorf("%s: %v names no directory /v to free", name, got)
+		if c.want != 0 && !strings.Contains(got.Error(), "/v ") {
+			t.Errorf("%s: %v names no directory /v to act on", name, got)
 		}
 	}
 }

@@ -137,34 +137,36 @@
 // holds only this node's facts about it (companyconfig.go). Anything else the
 // COMPANY has to agree on belongs in coord, not here.
 //
-// # A full disk is the driver's StorageFull
+// # A volume's refusal is the driver's I/O error kind
 //
-// The driver hands a write the disk refused for room on as its generic
-// failure and cannot carry the errno: its C boundary answers every call with
+// The driver hands a write its volume refused on as its generic failure and
+// cannot carry the errno: its C boundary answers every call with
 // a status and a message alone, mapped to a sentinel by tursogo v0.8.4's
 // statusToError (bindings_db.go:238), no I/O status among them, and its
 // native library's export list (libturso_sync_sdk_kit) has no extended
 // result code. [ErrFull] is its page limit alone. What the message does carry
-// is the I/O error's kind, which Rust's std decodes from the errno, ENOSPC
-// alone to StorageFull, shown "no storage space" ([storageFullKind]). So
-// every connection, the foreign files' included, passes the full-disk mark
-// ([volumeDriver]), beneath every other wrapper: a failure carrying the
-// generic mark, no other, and that kind becomes [syscall.ENOSPC] with the
-// driver's error kept behind it. Callers match the errno alone: a condition
-// reads it as this node's disk full, a migration as the host's
-// ([MigrationEnvironment]). Success never reaches the mark, and a busy file, a
-// constraint or the page limit keep their own.
+// is the I/O error's kind, which Rust's std decodes from the errno
+// ([volumeKinds]): a full disk, a quota spent and a read-only filesystem each
+// from its errno alone. So every connection, the foreign files' included,
+// passes the volume mark ([volumeDriver]), beneath every other wrapper: a
+// failure carrying the generic mark, no other, and that kind where it sits
+// becomes its errno ([syscall.ENOSPC], EDQUOT, EROFS) with the driver's error
+// kept behind it. Callers match the errno alone: a condition reads it as this
+// node's disk, a migration as the host's ([MigrationEnvironment]). Success
+// never reaches the mark, and a busy file, a constraint or the page limit keep
+// their own.
 //
-// The kind's words are the driver's, so a real ENOSPC pins them on every run:
-// a log on /dev/full refuses each write as a full disk does, and
-// TestAWriteRefusedForRoomIsAFullDisk turns red the day the driver rewords
-// it. statfs cannot stand in: a filesystem refuses a write with room still
-// counted free, by an amount that depends on it and the write. On loop
-// volumes of 64 MiB ext4 and 300 MiB XFS (#2910's measurement), at pages of
-// 4, 16 and 64 KiB, ext4 refused with 0, 8 and 272 KiB available and XFS
-// with 64, 80 and 564 KiB, inodes left on both. A quota (EDQUOT,
-// QuotaExceeded, "quota exceeded") is not read: no test can make a real one
-// to pin its words, so it stays the driver's generic failure.
+// The kinds' words are the driver's, so real refusals pin them on every run: a
+// log on /dev/full (TestAWriteRefusedForRoomIsAFullDisk), and a process whose
+// writes a seccomp filter refuses with each errno
+// (TestAVolumesRefusalIsToldByItsKind). A reworded kind turns them red, and
+// until then reads as the generic failure, never as another class. EIO has no
+// kind of its own in std, so a failing disk stays the generic failure. statfs
+// cannot stand in: a filesystem refuses a write with room still counted free,
+// by an amount that depends on it and the write. On loop volumes of 64 MiB
+// ext4 and 300 MiB XFS (#2910's measurement), at pages of 4, 16 and 64 KiB,
+// ext4 refused with 0, 8 and 272 KiB available and XFS with 64, 80 and
+// 564 KiB, inodes left on both.
 //
 // # An explicit checkpoint is read by its row
 //
