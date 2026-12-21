@@ -8,9 +8,9 @@
 // # The source digest
 //
 // A SHA-256 over the non-test .go files of every package of this module the
-// helper links (`go list -deps`, this package left out, since it holds the
-// result), by import path and file name: derived, so a new import is covered
-// with no list to keep. Module versions are left out: a bump of x/net,
+// helper links (`go list -deps`, this one included: the digest is stamped, so
+// no source holds it), by import path and file name: derived, so a new import
+// is covered with no list to keep. Module versions are left out: a bump of x/net,
 // compress or yaml.v3 changes no flag, config or route between the two.
 // internal/notehelper/helperbuild computes it ([Prefix] and 64 hex digits).
 //

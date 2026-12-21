@@ -85,9 +85,6 @@ func ForHost(goos, goarch string) []Platform {
 // directory of the module, a test's package directory included.
 const pkg = "github.com/crewlet/crewlet/internal/notehelper"
 
-// sourcePkg holds the digest, so it is left out of what the digest covers.
-const sourcePkg = "github.com/crewlet/crewlet/internal/notehelper/helpersource"
-
 // File is the name of the helper's build for a box of p.
 func File(p Platform) string { return "notehelper-" + p.OS + "-" + p.Arch }
 
@@ -188,7 +185,7 @@ func SourceDigest(ctx context.Context, goCmd string) (string, error) {
 			} else if err != nil {
 				return "", fmt.Errorf("helperbuild: reading go list's answer: %w", err)
 			}
-			if p.Module != nil && p.Module.Main && p.ImportPath != sourcePkg {
+			if p.Module != nil && p.Module.Main {
 				dirs[p.ImportPath] = p.Dir
 			}
 		}
