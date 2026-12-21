@@ -90,22 +90,32 @@ func sharedStands(target string) string {
 }
 
 // heldLock is the shell taking the lock of the shared hold "$k" names
-// ([heldShared]), an exclusive create holding a token of this take, and
-// releasing it as its subshell ends where it still holds that token. A lock
-// another take holds is broken once its token has stood unchanged for
-// [heldLockBreak] polls; one that will not be made (its directory no longer
-// takes a file) fails at once, as one not had in [heldLockGiveUp] polls does,
-// saying failed: what was not done.
+// ([heldShared]), an exclusive create holding a token of this take, released
+// as its subshell ends while it still holds that token. A lock whose token X
+// stood [heldLockBreak] polls is broken by one waiter alone: it claims the
+// break by an exclusive create of "$k.lock.X" (past a claim C that stood as
+// long, its claimer killed, of "$CLAIM.C": each name new), and takes the lock
+// by one rename of its token over it, only while it still holds X, so the lock
+// is never absent and a stale breaker finds X gone. A claim no stat dates is
+// live; each take removes the claims. One that will not be made (its directory
+// no longer takes a file) fails at once, as one not had in [heldLockGiveUp]
+// polls does, saying failed: what was not done.
 func heldLock(failed string) string {
-	return fmt.Sprintf(`hln=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n'); [ -n "$hln" ] || exit 1; hlc=0 hlb=0 hls=; `+
-		`until ( set -C; printf '%%s' "$hln" > "$k.lock" ) 2> /dev/null; do `+
+	return fmt.Sprintf(`hln=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n'); [ -n "$hln" ] || exit 1; hlc=0 hlb=0 hls= hlh=; `+
+		`until [ -n "$hlh" ] || ( set -C; printf '%%s' "$hln" > "$k.lock" ) 2> /dev/null; do `+
 		`[ -e "$k.lock" ] || [ -w "$(dirname "$k")" ] || { echo "crewlet: %[4]s: $k.lock will not be made" >&2; exit 1; }; `+
 		`hlr=$(cat "$k.lock" 2> /dev/null) || hlr=; if [ "$hlr" != "$hls" ]; then hls=$hlr hlb=0; `+
-		`elif [ "$hlb" -ge %[1]d ]; then rm -f "$k.lock"; hls= hlb=0; continue; fi; `+
+		`elif [ "$hlb" -ge %[1]d ] && [ -n "$hls" ]; then hlw=$k.lock.$hls hlt=; `+
+		`while :; do if ( set -C; printf '%%s' "$hln" > "$hlw" ) 2> /dev/null; then hlt=$hlw; break; fi; `+
+		`hlq=$(cat "$hlw" 2> /dev/null) || break; [ -n "$hlq" ] || break; hrw=$(date +%%s); `+
+		`hra=$(stat -c %%Y -- "$hlw" 2> /dev/null) || hra=$(stat -f %%m -- "$hlw" 2> /dev/null) || hra=; `+
+		`case $hra in ''|*[!0-9]*) break;; esac; %[5]s; [ "$hrg" -ge %[6]d ] || break; hlw=$hlw.$hlq; done; `+
+		`if [ -n "$hlt" ]; then [ "$(cat "$k.lock" 2> /dev/null)" = "$hls" ] && printf '%%s' "$hln" > "$k.lockn.$hln" && `+
+		`mv -f "$k.lockn.$hln" "$k.lock" && hlh=1; rm -f "$hlt" "$k.lockn.$hln"; fi; hls= hlb=0; continue; fi; `+
 		`[ "$hlc" -lt %[2]d ] || { echo "crewlet: %[4]s: $k.lock stayed taken" >&2; exit 1; }; `+
-		`sleep %[3]s; hlc=$((hlc+1)) hlb=$((hlb+1)); done; `+
+		`sleep %[3]s; hlc=$((hlc+1)) hlb=$((hlb+1)); done; rm -f "$k.lock".?* "$k.lockn".?*; `+
 		`trap '[ "$(cat "$k.lock" 2> /dev/null)" != "$hln" ] || rm -f "$k.lock"' EXIT; trap 'exit 1' HUP INT TERM`,
-		heldLockBreak, heldLockGiveUp, heldLockPoll, failed)
+		heldLockBreak, heldLockGiveUp, heldLockPoll, failed, heldAge, heldLockBreak/10)
 }
 
 // heldReap is the shell, under the lock of the shared hold "$k" names, that
