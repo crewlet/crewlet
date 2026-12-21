@@ -152,7 +152,7 @@ type MeetObjection struct {
 // `available` is the load-bearing field: a record this node could not read is
 // said so, never answered as a company with no meets.
 func (s Sources) meets(ctx context.Context, p Params) (any, error) {
-	state := firstOf(p.String("state"), "open")
+	state := cmp.Or(p.String("state"), "open")
 	keep, known := meetStates[state]
 	if !known {
 		return nil, badParams("state", state, slices.Sorted(maps.Keys(meetStates)))
