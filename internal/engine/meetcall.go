@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/coord"
@@ -36,15 +37,20 @@ import (
 // gives every claim back and writes nothing; otherwise the meet is written and
 // each claimed seat started on its control topic.
 
-// meetInvite is one seat a call asks into the meet, and whether the meet
-// needs it: a needed seat that cannot join stops the whole call.
+// meetInvite is one seat a call asks into the meet, or one run of the
+// caller's own seat (Run, its turn id), and whether the meet needs it: a
+// needed one that cannot join stops the whole call.
 type meetInvite struct {
 	Seat   string
+	Run    string
 	Needed bool
 }
 
+// key is the participant in names ([meet.Participant.Key]).
+func (in meetInvite) key() string { return meet.Participant{Seat: in.Seat, Run: in.Run}.Key() }
+
 // meetCalling is a call as the calling run's tool makes it: its turn, the
-// meet's title, its first message, and the seats.
+// meet's title, its first message, and the seats and runs it calls.
 type meetCalling struct {
 	Turn       string
 	Summary    string
@@ -54,7 +60,7 @@ type meetCalling struct {
 }
 
 // meetCalled is the call's answer: the meet, nil where nothing started, and
-// every seat's answer in the order it was asked.
+// every seat's and run's answer, by key, in the order it was asked.
 type meetCalled struct {
 	Meet  *meet.Meet
 	Seats []meetSeatAnswer
@@ -101,17 +107,23 @@ func meetConversation(caller sandbox.PendingRun, id uuid.UUID) string {
 	return "meet:" + id.String()
 }
 
-// meetInvitesOf is the seats a call asks, each once, refusing a call that asks
-// none, more than [meet.MaxColleagues], or the caller's own seat.
-func meetInvitesOf(caller string, seats []meetInvite) ([]meetInvite, error) {
+// meetInvitesOf is the seats and runs a call asks, each once, refusing a call
+// that asks none, more than [meet.MaxColleagues] together, the caller's own
+// seat, or the calling run.
+func meetInvitesOf(caller sandbox.PendingRun, seats []meetInvite) ([]meetInvite, error) {
 	out := make([]meetInvite, 0, len(seats))
 	for _, s := range seats {
-		s.Seat = strings.TrimSpace(s.Seat)
-		switch i := slices.IndexFunc(out, func(o meetInvite) bool { return o.Seat == s.Seat }); {
+		s.Seat, s.Run = strings.TrimSpace(s.Seat), strings.TrimSpace(s.Run)
+		switch i := slices.IndexFunc(out, func(o meetInvite) bool { return o.key() == s.key() }); {
 		case s.Seat == "":
 			return nil, fmt.Errorf("engine: a meet's seat is named by its handle; one is empty")
-		case s.Seat == caller:
+		case s.Run == "" && s.Seat == caller.AgentHandle:
 			return nil, fmt.Errorf("engine: %s is the calling seat, already in the meet it calls", s.Seat)
+		case s.Run != "" && s.Seat != caller.AgentHandle:
+			return nil, fmt.Errorf("engine: run %s is named as %s's, and a meet calls only the calling seat's "+
+				"own runs", s.Run, s.Seat)
+		case s.Run != "" && s.Run == caller.TurnID:
+			return nil, fmt.Errorf("engine: run %s is the calling run, already in the meet it calls", s.Run)
 		case i >= 0:
 			out[i].Needed = out[i].Needed || s.Needed
 		default:
@@ -120,11 +132,62 @@ func meetInvitesOf(caller string, seats []meetInvite) ([]meetInvite, error) {
 	}
 	switch {
 	case len(out) == 0:
-		return nil, fmt.Errorf("engine: a meet calls at least one seat")
+		return nil, fmt.Errorf("engine: a meet calls at least one seat or run")
 	case len(out) > meet.MaxColleagues:
-		return nil, fmt.Errorf("engine: a meet calls at most %d seats; %d were named", meet.MaxColleagues, len(out))
+		return nil, fmt.Errorf("engine: a meet calls at most %d seats and runs; %d were named", meet.MaxColleagues,
+			len(out))
 	}
 	return out, nil
+}
+
+// errMeetRunRefused refuses a call naming a run that is not one of the
+// caller's seat's runs still running ([meetRunRefused]).
+var errMeetRunRefused = errors.New("engine: a meet's run is not one of the calling seat's live runs")
+
+// meetRunRefused is a run a call named that it may not: why, said as the run
+// is told it, naming what to name instead.
+type meetRunRefused struct{ said string }
+
+func (r *meetRunRefused) Error() string { return errMeetRunRefused.Error() + ": " + r.said }
+func (r *meetRunRefused) Unwrap() error { return errMeetRunRefused }
+
+// meetRunAnswers answers each run invite of the caller's seat on the caller's
+// node, from the run's row, with no holder asked, nothing claimed and nothing
+// started: joined in that run where it is live and takes a note now, else
+// declined, busy on its work or unavailable where its row could not be read.
+// A run no row names, another seat's, or one ending refuses the call.
+func (e *Engine) meetRunAnswers(ctx context.Context, caller sandbox.PendingRun, invites []meetInvite,
+	answers map[string]meetSeatAnswer) error {
+
+	desk := &runsDesk{engine: e}
+	for _, in := range invites {
+		if in.Run == "" {
+			continue
+		}
+		key := in.key()
+		run, found, err := e.runSteers.store.Get(ctx, in.Run)
+		switch {
+		case err != nil:
+			log.WarnContext(ctx, "meet_run_unread", "seat", caller.AgentHandle, "turn_id", in.Run,
+				"error", err.Error(), "detail", "the run is answered unavailable")
+			answers[key] = declined(key, meet.ReasonUnavailable)
+		case !found:
+			return &meetRunRefused{said: "No run has the turn id " + in.Run + ": name a run of your seat as `" +
+				builtin.ListRunsTool + "` shows it."}
+		case run.AgentHandle != caller.AgentHandle:
+			return &meetRunRefused{said: "Run " + in.Run + " is " + run.AgentHandle + "'s, and `runs` names your " +
+				"own seat's: call its seat in `colleagues` instead."}
+		case run.Ending != nil:
+			return &meetRunRefused{said: "Run " + in.Run + " has ended, so it meets nobody: name a run `" +
+				builtin.ListRunsTool + "` shows still running."}
+		case run.LaunchID == "" || !desk.takesMessages(run):
+			answers[key] = declined(key, meet.ReasonBusyOnWork)
+		default:
+			answers[key] = meetSeatAnswer{Seat: key, State: meet.StateJoined, How: meet.HowRun,
+				LaunchID: run.LaunchID, TurnID: run.TurnID}
+		}
+	}
+	return nil
 }
 
 // meetGuards is each seat's answer the caller's node gives without asking
@@ -135,6 +198,9 @@ func (e *Engine) meetGuards(ctx context.Context, caller sandbox.PendingRun,
 	invites []meetInvite) map[string]meetSeatAnswer {
 
 	out := map[string]meetSeatAnswer{}
+	// A RUN OF THE CALLER'S SEAT starts no turn and needs no chart's leave:
+	// [Engine.meetRunAnswers] answers it.
+	invites = slices.DeleteFunc(slices.Clone(invites), func(in meetInvite) bool { return in.Run != "" })
 	c := e.Company()
 	if c == nil || c.Org == nil {
 		for _, in := range invites {
@@ -318,12 +384,12 @@ func (e *Engine) releaseMeet(ctx context.Context, id uuid.UUID, answers map[stri
 	}
 }
 
-// meetProceeds reports whether a call goes on with answers: no needed seat
-// declined, and somebody able to join.
+// meetProceeds reports whether a call goes on with answers: no needed seat or
+// run declined, and somebody able to join.
 func meetProceeds(invites []meetInvite, answers map[string]meetSeatAnswer) bool {
 	anyone := false
 	for _, in := range invites {
-		switch answers[in.Seat].State {
+		switch answers[in.key()].State {
 		case meet.StateDeclined:
 			if in.Needed {
 				return false
@@ -339,21 +405,22 @@ func meetProceeds(invites []meetInvite, answers map[string]meetSeatAnswer) bool 
 func inOrder(invites []meetInvite, answers map[string]meetSeatAnswer) []meetSeatAnswer {
 	out := make([]meetSeatAnswer, 0, len(invites))
 	for _, in := range invites {
-		out = append(out, answers[in.Seat])
+		out = append(out, answers[in.key()])
 	}
 	return out
 }
 
-// callMeet is a meet's call from the calling run in.Turn: every seat answered
-// at once, and the meet started only where no needed seat was declined and
-// somebody can join. Nothing of a call that does not go on is written, and
-// every claim it took is given back.
+// callMeet is a meet's call from the calling run in.Turn: every seat and run
+// answered at once, and the meet started only where no needed one was
+// declined and somebody can join. Nothing of a call that does not go on is
+// written, and every claim it took is given back. A run it may not name is
+// refused ([errMeetRunRefused]) before anybody is asked.
 func (e *Engine) callMeet(ctx context.Context, in meetCalling) (meetCalled, error) {
 	caller, err := e.callerRun(ctx, in.Turn)
 	if err != nil {
 		return meetCalled{}, err
 	}
-	invites, err := meetInvitesOf(caller.AgentHandle, in.Seats)
+	invites, err := meetInvitesOf(caller, in.Seats)
 	if err != nil {
 		return meetCalled{}, err
 	}
@@ -369,12 +436,15 @@ func (e *Engine) callMeet(ctx context.Context, in meetCalling) (meetCalled, erro
 	title := redact.Secrets(strings.TrimSpace(in.Summary))
 	id := uuid.New()
 	answers := e.meetGuards(ctx, caller, invites)
+	if err = e.meetRunAnswers(ctx, caller, invites, answers); err != nil {
+		return meetCalled{}, err
+	}
 	if !meetProceeds(invites, answers) {
 		return meetCalled{Seats: inOrder(invites, answers)}, nil
 	}
 	var rest []string
 	for _, inv := range invites {
-		if _, decided := answers[inv.Seat]; !decided {
+		if _, decided := answers[inv.key()]; !decided {
 			rest = append(rest, inv.Seat)
 		}
 	}
@@ -422,9 +492,9 @@ func meetWords(in meetCalling) error {
 	return nil
 }
 
-// openMeet writes the meet in one create: every seat called, a claimed one
-// under the node and epoch that claimed it, then each run's join and each
-// declined seat's decline, then the first message, numbered one. Each
+// openMeet writes the meet in one create: every seat and run called, a
+// claimed seat under the node and epoch that claimed it, then each run's join
+// and each declined one's decline, then the first message, numbered one. Each
 // transition's row is published once the create has landed, never before.
 // It answers the first message as the started seats are handed it.
 func (e *Engine) openMeet(ctx context.Context, id uuid.UUID, caller sandbox.PendingRun, in meetCalling,
@@ -434,8 +504,8 @@ func (e *Engine) openMeet(ctx context.Context, id uuid.UUID, caller sandbox.Pend
 	at := time.Now().UTC()
 	participants := make([]meet.Participant, 0, len(invites))
 	for _, inv := range invites {
-		p := meet.Participant{Seat: inv.Seat, Needed: inv.Needed, State: meet.StateCalled, At: at}
-		if answer := answers[inv.Seat]; answer.State == meet.StateCalled {
+		p := meet.Participant{Seat: inv.Seat, Run: inv.Run, Needed: inv.Needed, State: meet.StateCalled, At: at}
+		if answer := answers[inv.key()]; answer.State == meet.StateCalled {
 			p.ClaimedBy = &meet.Claim{Node: nodes[inv.Seat], Epoch: answer.Epoch}
 		}
 		participants = append(participants, p)
@@ -451,21 +521,22 @@ func (e *Engine) openMeet(ctx context.Context, id uuid.UUID, caller sandbox.Pend
 		to       []string
 	)
 	for _, inv := range invites {
-		switch answer := answers[inv.Seat]; answer.State {
+		key := inv.key()
+		switch answer := answers[key]; answer.State {
 		case meet.StateJoined:
 			var row types.MeetJoined
-			if m, row, err = m.Join(inv.Seat, meet.HowRun, answer.LaunchID, answer.TurnID, at); err != nil {
-				return meet.Meet{}, types.MeetMessage{}, fmt.Errorf("engine: %s's join: %w", inv.Seat, err)
+			if m, row, err = m.Join(key, meet.HowRun, answer.LaunchID, answer.TurnID, at); err != nil {
+				return meet.Meet{}, types.MeetMessage{}, fmt.Errorf("engine: %s's join: %w", key, err)
 			}
-			joined, to = append(joined, row), append(to, inv.Seat)
+			joined, to = append(joined, row), append(to, key)
 		case meet.StateDeclined:
 			var row types.MeetDeclined
-			if m, row, err = m.Decline(inv.Seat, answer.Reason, at); err != nil {
-				return meet.Meet{}, types.MeetMessage{}, fmt.Errorf("engine: %s's decline: %w", inv.Seat, err)
+			if m, row, err = m.Decline(key, answer.Reason, at); err != nil {
+				return meet.Meet{}, types.MeetMessage{}, fmt.Errorf("engine: %s's decline: %w", key, err)
 			}
 			declines = append(declines, row)
 		default:
-			to = append(to, inv.Seat)
+			to = append(to, key)
 		}
 	}
 	m, seq, err := m.Send(caller.AgentHandle, to, in.AsksAnswer, false, at)
@@ -490,10 +561,11 @@ func (e *Engine) openMeet(ctx context.Context, id uuid.UUID, caller sandbox.Pend
 }
 
 // joinMeetRuns writes m into the row of each run its record names joined: the
-// caller's and each seat's run on the work, so the seat's holder hands the
-// meet's messages to it ([sandbox.PendingRun.Meets]). A run in as many meets
-// as it may be leaves this one busy on its work; a row that could not be
-// written is said, and its seat's messages then find the run on the work.
+// caller's, each seat's run on the work and each run of the caller's seat it
+// called, so the seat's holder hands the meet's messages to it
+// ([sandbox.PendingRun.Meets]). A run in as many meets as it may be leaves
+// this one busy on its work; a row that could not be written is said, and its
+// seat's messages then find the run on the work, a run's its run by turn.
 func (e *Engine) joinMeetRuns(ctx context.Context, m meet.Meet, caller sandbox.PendingRun) meet.Meet {
 	for _, p := range m.Participants {
 		if p.State != meet.StateJoined || p.How != meet.HowRun || p.TurnID == "" {
@@ -502,8 +574,8 @@ func (e *Engine) joinMeetRuns(ctx context.Context, m meet.Meet, caller sandbox.P
 		_, err := e.runSteers.store.JoinMeet(ctx, p.TurnID, m.ID)
 		switch {
 		case err == nil:
-		case errors.Is(err, sandbox.ErrRunMeetsFull) && p.Seat != caller.AgentHandle:
-			e.leaveMeet(ctx, m.ID, p.Seat, meet.ReasonBusyOnWork)
+		case errors.Is(err, sandbox.ErrRunMeetsFull) && p.Key() != caller.AgentHandle:
+			e.leaveMeet(ctx, m.ID, p.Key(), meet.ReasonBusyOnWork)
 			if left, readErr := e.meets.Get(ctx, m.ID); readErr == nil {
 				m = left
 			}
@@ -524,8 +596,8 @@ func (e *Engine) startMeetSeats(ctx context.Context, m meet.Meet, caller sandbox
 	msg types.MeetMessage, answers map[string]meetSeatAnswer) meet.Meet {
 
 	for _, p := range m.Participants {
-		answer := answers[p.Seat]
-		if p.State != meet.StateCalled || answer.State != meet.StateCalled {
+		answer := answers[p.Key()]
+		if p.Run != "" || p.State != meet.StateCalled || answer.State != meet.StateCalled {
 			continue
 		}
 		err := e.publishMeetStart(ctx, m, caller, msg, p.Seat, answer.Claim)
@@ -575,9 +647,9 @@ func chainWith(chain []string, handle string) []string {
 	return append(slices.Clone(chain), handle)
 }
 
-// declineMeetSeat records seat declined in meet id for why, publishes the row as
-// by once the record holds it, and tells the rest in the meet. A seat no longer
-// called is left as it is.
+// declineMeetSeat records the participant key names declined in meet id for
+// why, publishes the row as by once the record holds it, and tells the rest
+// in the meet. One no longer called is left as it is.
 func (e *Engine) declineMeetSeat(ctx context.Context, by meetWriter, id uuid.UUID, seat string,
 	why meet.Reason) (meet.Meet, error) {
 

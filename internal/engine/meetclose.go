@@ -41,7 +41,7 @@ func closeWithWord(next meet.Meet, by string, why meet.CloseReason, at time.Time
 
 // sayClosed publishes the closing word seq of final, text, and the close's row
 // as by wrote it (the zero writer: the engine), and delivers the word to every
-// seat joined in it but by's, which closed it and knows.
+// participant joined in it but by's, which closed it and knows.
 func (e *Engine) sayClosed(ctx context.Context, by meetWriter, final meet.Meet, seq int, text string,
 	closed types.MeetClosed) error {
 
@@ -49,14 +49,14 @@ func (e *Engine) sayClosed(ctx context.Context, by meetWriter, final meet.Meet, 
 	wordRow := meet.MessageSent(final.ID, seq, "", nil, text, false, true)
 	e.publishMeetRow(ctx, meetWriter{}, &wordRow)
 	e.publishMeetRow(ctx, by, &closed)
-	rest, _ := meetAddressees(final, by.Seat, nil)
+	rest, _ := meetAddressees(final, by.key(), nil)
 	return e.deliverMeet(ctx, final, word, meetWriter{}, rest)
 }
 
-// meetLastLeftWord is the engine's closing word to the one seat a leave left
-// in a meet: who left, why, and that the meet closed.
-func meetLastLeftWord(seat string, why meet.Reason) string {
-	return meetLeftWord(seat, why) + " Nobody else is left in this meet, so the engine closed it. The caller " +
+// meetLastLeftWord is the engine's closing word to the one participant a leave
+// left in a meet: who left (by key), why, and that the meet closed.
+func meetLastLeftWord(key string, why meet.Reason) string {
+	return meetLeftWord(key, why) + " Nobody else is left in this meet, so the engine closed it. The caller " +
 		"writes the outcome where the work lives."
 }
 
@@ -172,10 +172,11 @@ func (e *Engine) runSpeaks(ctx context.Context, p meet.Participant) bool {
 }
 
 // leaveRunMeets is a run's ending's step for the meets its row still names
-// ([sandbox.CoordinatorOptions.MeetsLeft]): its seat leaves each meet where the
-// record names this run as the seat's, with how the run ended (stopped by a
-// person, lost, or ended), and the engine tells the rest in it, closing it
-// where fewer than two are left. From the row alone, on whichever node finishes
+// ([sandbox.CoordinatorOptions.MeetsLeft]): the run leaves each meet it is a
+// run participant of, and its seat each where the record names this run as
+// the seat's, with how the run ended (stopped by a person, lost, or ended),
+// and the engine tells the rest in it, closing it where fewer than two are
+// left. From the row alone, on whichever node finishes
 // the ending; repeated after a crash, a leave recorded already is no change and
 // says nothing again.
 func (e *Engine) leaveRunMeets(ctx context.Context, run sandbox.PendingRun) {
@@ -187,12 +188,14 @@ func (e *Engine) leaveRunMeets(ctx context.Context, run sandbox.PendingRun) {
 		why = meet.ReasonLost
 	}
 	for _, id := range run.Meets {
-		if !e.leaveMeetIf(ctx, id, run.AgentHandle, why, func(p meet.Participant) bool {
-			return p.TurnID == run.TurnID
-		}) {
-			log.WarnContext(ctx, "meet_leave_unrecorded", "seat", run.AgentHandle, "turn_id", run.TurnID,
-				"meet", id.String(), "detail", "the run ended and its meet still names it; the idle close "+
-					"ends the meet if nobody else speaks")
+		for _, key := range []string{meetRunKey(run), run.AgentHandle} {
+			if !e.leaveMeetIf(ctx, id, key, why, func(p meet.Participant) bool {
+				return p.TurnID == run.TurnID
+			}) {
+				log.WarnContext(ctx, "meet_leave_unrecorded", "seat", key, "turn_id", run.TurnID,
+					"meet", id.String(), "detail", "the run ended and its meet still names it; the idle close "+
+						"ends the meet if nobody else speaks")
+			}
 		}
 	}
 }

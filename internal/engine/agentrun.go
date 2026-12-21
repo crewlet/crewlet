@@ -1108,6 +1108,8 @@ func (e *Engine) openBridge(ctx context.Context, s *mcpbridge.Session, ledger *b
 	// AND WHERE ITS HARNESS'S CONNECTION IS HELD until its row says so, for a
 	// collection here or the seat's release ([connectMarks]).
 	ledger.marks, ledger.seat = e.connectMarks, s.Handle
+	// AND WHOM ITS BOX'S FALLBACK TO A FRESH SESSION IS TOLD: the run's meets.
+	ledger.fellBack = e.sayFellBack
 	s.Launch, s.LastSeq, s.CallIDMeta, s.CallCeiling = job.LaunchID, job.LastSeq, job.CallIDMeta, job.CallCeiling
 	s.ParkedCalls = job.ParkedCalls
 	s.Park = e.parkOnCall(s.RunID, job.LaunchID)
