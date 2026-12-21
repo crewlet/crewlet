@@ -11,9 +11,11 @@ import (
 // package's source, so nothing in that package is exempt from the source the
 // engine and the helper agree on; leaving it out would let a change to the
 // stamps' format pass as the same source. The listing is this module's own
-// packages, the helper's included. Mutations, red: skip helpersource in the
+// packages, the helper's included. All four box platforms link one set of this
+// module's packages (their files differ inside a package, and every file is
+// hashed), so no row tells them apart. Mutations, red: skip helpersource in the
 // listing; list a package outside the module.
-func TestTheSourceDigestCoversEveryModulePackageTheHelperLinks(t *testing.T) {
+func TestTheSourceDigestCoversTheHelperAndHelpersourceAndNothingOutsideTheModule(t *testing.T) {
 	t.Parallel()
 	dirs, err := sourcePackages(t.Context(), GoCommand())
 	if err != nil {
