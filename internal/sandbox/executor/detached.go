@@ -1006,25 +1006,29 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 // putBackUnstarted puts back what the harness's run held of the box home
 // ([homeKeeper]) where the run failed to start after [Harness.WriteConfig],
 // answering err with what would not go back joined to it. Only once its job
-// is known never to run: a box's start can fail after the job began (an exec
+// is known not to run: a box's start can fail after the job began (an exec
 // cut off once the job was backgrounded, an unrecorded group the box then
 // kills), and a put-back under a running harness would give the person's own
 // back for the harness to write over. So it takes the job's claim
-// ([Paths.JobClaim]) first: where the job took it, the job's own end puts the
-// home back, or, killed, the next clear does.
+// ([Paths.JobClaim]) first; where the job took it, the job is ended first
+// ([Runner.endBegun]): its caller abandons the box, killing it with no trap
+// run and no clear to follow.
 func (r *Runner) putBackUnstarted(ctx context.Context, box sandbox.Sandbox, paths Paths, err error) error {
 	k, ok := r.harness.(homeKeeper)
 	if !ok {
 		return err
 	}
 	claim, claimErr := box.Exec(ctx, jobClaim(paths), sandbox.ExecOptions{})
-	if claimErr == nil && claim.ExitCode != 0 {
-		return errors.Join(err, errors.New("executor: the job had begun as its start failed, so its own end, "+
-			"or the box's next clear, puts the box home's own files back"))
-	}
 	if claimErr != nil {
 		return errors.Join(err, fmt.Errorf("executor: the box home's own files the run held were not put back, "+
 			"as whether its job began could not be read; the box's next clear puts them back: %w", claimErr))
+	}
+	if claim.ExitCode != 0 {
+		if endErr := r.endBegun(ctx, box, paths); endErr != nil {
+			return errors.Join(err, fmt.Errorf("executor: the job had begun as its start failed, and %w, so the "+
+				"box home's own files it held were not put back: the box's next clear puts them back, or, the box "+
+				"gone, the next hold of a shared file once the run's lapsed", endErr))
+		}
 	}
 	res, putErr := sourced(ctx, box, paths, k.homeRestore(paths))
 	if putErr == nil && res.ExitCode != 0 {
@@ -1034,6 +1038,56 @@ func (r *Runner) putBackUnstarted(ctx context.Context, box sandbox.Sandbox, path
 		return errors.Join(err, fmt.Errorf("executor: putting back the box home's own files the run held: %w", putErr))
 	}
 	return err
+}
+
+// endBegunPoll is how often [Runner.endBegun] reads a begun job's end: each
+// read is one exec in the box (a docker or pod exec costs tens of
+// milliseconds), so fifty over the [sandbox.JobKillWait] it waits at most.
+const endBegunPoll = 200 * time.Millisecond
+
+// endBegun ends a job that began though its start failed, which answered no
+// handle, through its end protocol ([Runner.AskEnd]): the script it recorded
+// is asked to end by the box's last job ([sandbox.Sandbox.EndJob]), and is
+// ended once it marks its end ([Paths.Done]) within [sandbox.JobKillWait],
+// its harness's stop and the kernel's. One no process of the job any more
+// (its box killed it) is ended. A job that recorded no script within
+// [sandbox.JobStopGrace] never reached its script's first line, so never its
+// harness, and a hold its put-back drops refuses it there ([heldStands]).
+func (r *Runner) endBegun(ctx context.Context, box sandbox.Sandbox, paths Paths) error {
+	read := "if [ -e " + shellword.Quote(paths.Done()) + " ]; then echo done; else cat " +
+		shellword.Quote(paths.JobScript()) + " 2> /dev/null; fi"
+	start, asked := time.Now(), time.Time{}
+	tick := time.NewTicker(endBegunPoll)
+	defer tick.Stop()
+	for {
+		res, err := box.Exec(ctx, read, sandbox.ExecOptions{})
+		if err != nil {
+			return fmt.Errorf("its end could not be read: %w", err)
+		}
+		if strings.TrimSpace(res.Stdout) == "done" {
+			return nil
+		}
+		if script, ok := parseJobScript(res.Stdout); ok && asked.IsZero() {
+			switch err := box.EndJob(ctx, "", script); {
+			case errors.Is(err, sandbox.ErrNotJobProcess):
+				return nil
+			case err != nil:
+				return fmt.Errorf("its script could not be asked to end: %w", err)
+			}
+			asked = time.Now()
+		}
+		switch {
+		case asked.IsZero() && time.Since(start) >= sandbox.JobStopGrace:
+			return nil
+		case !asked.IsZero() && time.Since(asked) >= sandbox.JobKillWait:
+			return fmt.Errorf("it did not end within %s of being asked", sandbox.JobKillWait)
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("its end was not waited for: %w", context.Cause(ctx))
+		case <-tick.C:
+		}
+	}
 }
 
 // writeSearched writes each of searched into box, the i-th written at
