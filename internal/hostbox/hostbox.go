@@ -401,7 +401,7 @@ func ReplaceFile(dst string, content io.Reader) error {
 // briefly world-readable, and an exclusive create follows no link at all.
 // name's directory must exist.
 func ReplaceFileIn(root *os.Root, name string, content io.Reader) error {
-	return replaceStaged(root, name, filepath.Join(filepath.Dir(name), stagedPrefix+rand.Text()), content)
+	return ReplaceFileStaged(root, name, filepath.Join(filepath.Dir(name), stagedPrefix+rand.Text()), content)
 }
 
 // stagedPrefix starts the name of every file [ReplaceFileIn] stages: a file
@@ -414,10 +414,18 @@ const stagedPrefix = ".crewlet-tmp-"
 // where no write is under way is what a killed write left behind.
 func Staged(name string) bool { return strings.HasPrefix(filepath.Base(name), stagedPrefix) }
 
-// replaceStaged is [ReplaceFileIn] through the staged file tmpName, beneath
-// root and in name's own directory, which it creates exclusively: it fails
-// rather than write through whatever stands there.
-func replaceStaged(root *os.Root, name, tmpName string, content io.Reader) error {
+// ReplaceFileStaged is [ReplaceFileIn] through the staged file tmpName, which
+// the caller names so it can record the name before the file exists (a write
+// killed between staging and renaming leaves it, and the record says where).
+// tmpName is beneath root, in name's own directory so the rename never crosses
+// a filesystem, and created exclusively: the write fails rather than go
+// through whatever stands there.
+func ReplaceFileStaged(root *os.Root, name, tmpName string, content io.Reader) error {
+	if filepath.Dir(filepath.Clean(tmpName)) != filepath.Dir(filepath.Clean(name)) ||
+		filepath.Base(tmpName) == filepath.Base(name) {
+		return fmt.Errorf("hostbox: the staged file %s is not another name in %s's own directory: stage the "+
+			"write beside the file it replaces, under a name of its own", tmpName, name)
+	}
 	tmp, err := root.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, FileMode)
 	if err != nil {
 		return err
