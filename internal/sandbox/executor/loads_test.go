@@ -17,10 +17,21 @@ import (
 // homeCase is what a real box's home holds before a run of one harness, and
 // what the run must leave there: each file left there gone, each kept file
 // whole. Paths are the home's; `workspace/` is the box's working directory,
-// which the run starts in.
+// which the run starts in. bodies holds a file's content where the harness
+// reads it as config, so its path would not do; every other file holds its
+// path ([plantedContent]).
 type homeCase struct {
-	left []string
-	kept []string
+	left   []string
+	kept   []string
+	bodies map[string]string
+}
+
+// content is what [fillHome] writes at rel.
+func (c homeCase) content(rel string) string {
+	if body, ok := c.bodies[rel]; ok {
+		return body
+	}
+	return plantedContent(rel)
 }
 
 // observedRun records, from a stand-in harness, its argv, its environment and
@@ -32,8 +43,8 @@ echo '{"type":"result","status":"success"}'
 `
 
 // fillHome writes every left and kept file of c under box's home, each
-// holding its own path, and an `.env` in the directory above the home, which
-// no run may touch.
+// holding its [homeCase.content], and an `.env` in the directory above the
+// home, which no run may touch.
 func fillHome(t *testing.T, box sandbox.Sandbox, c homeCase) (above string) {
 	t.Helper()
 	for _, rel := range slices.Concat(c.left, c.kept) {
@@ -41,7 +52,7 @@ func fillHome(t *testing.T, box sandbox.Sandbox, c homeCase) (above string) {
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(path, []byte(plantedContent(rel)), 0o600); err != nil {
+		if err := os.WriteFile(path, []byte(c.content(rel)), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -76,7 +87,7 @@ func checkHome(t *testing.T, box sandbox.Sandbox, c homeCase, above string) {
 		}
 	}
 	for _, rel := range c.kept {
-		if got, err := os.ReadFile(filepath.Join(box.Home(), rel)); err != nil || string(got) != plantedContent(rel) {
+		if got, err := os.ReadFile(filepath.Join(box.Home(), rel)); err != nil || string(got) != c.content(rel) {
 			t.Errorf("%s, the home's or the working directory's own, reads %q after the run (%v), "+
 				"want it as it was", rel, got, err)
 		}

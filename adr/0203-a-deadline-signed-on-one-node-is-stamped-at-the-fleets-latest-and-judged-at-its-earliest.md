@@ -493,4 +493,4 @@ ADR-0201's sibling and stay as they are.
 
 ## Amendment: no A2A channel stamps an instant
 
-The A2A channels this record counts among the producers with no sequencer are gone ([ADR-0215](0215-agents-meet-live.md)), and so is their gate.
+The A2A channels this record counts among the producers with no sequencer are gone ([ADR-0216](0216-agents-meet-live.md)), and so is their gate.

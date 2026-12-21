@@ -566,6 +566,32 @@ are ends to tell, once the box has reported each or 10 seconds after it, and
 where that node knows nobody can take the browser at all, and otherwise waits
 up to four minutes for the hold it finds, or one taken meanwhile, to end.
 
+**Nor is `trust_repository_config`,** offered on an executor's run's surface
+beside `ask_and_wait` where a harness of its seat's executor chain loads a
+repository's own config (hooks, servers, agents, plugins, rules, skills) only
+at a digest the seat trusted: Antigravity CLI. It records the seat's trust in
+one digest of a repository's config for one `harness`: `repo` (a Gitlet name
+the run checked out, kept by the repository's id, or a remote URL of another
+host; a URL of the company's own Gitlet is refused with the name to pass
+instead), the `digest` and `roots` (each config directory with its file and
+byte counts), `reason`, and optionally `commit` and `branch`. The box's note
+helper prints all but `reason` as one JSON object, run in the checkout as
+`-adapter repo-config -harness <harness>`: a Gitlet clone named by its name,
+any other by its remote's host and path, never a credential. The box digests
+the files again at each start and loads them only while the digest matches, so
+a file changed since loads nothing ([what an untrusted checkout is handed
+instead](../concepts/code-sandbox.md#which-checkouts-config-loads)).
+`harness` may be any harness of the seat's executor chain, not only the one
+this run runs: a fallover launch runs another member, which loads its own
+trusts. A seat holds at most 16 trusts of one repository and harness; one more
+drops the oldest, named in `dropped`. With `revoke: true` it withdraws one,
+named by `repo`, `harness` and `digest`. The answer's `result` is `trusted`,
+`already trusted`, `withdrawn` or `nothing to withdraw`, the repository's
+names under its label. Each call that reaches the engine is audited as
+`repo_config_trust_acted`. An administrator lists every seat's trusts and
+revokes one on **Settings › Access › Repository configs** or the seat's
+Settings tab, or through [`/setup/access/repo-config-trusts`](../reference/api-endpoints.md#a-seats-trusted-repository-configs).
+
 **Every revision is a commit id or a ref.** A whole or abbreviated commit id
 (7 or more hex digits) costs nothing; anything else — a branch, a tag, a
 whole ref, `HEAD` — is resolved to the commit it points at as part of the

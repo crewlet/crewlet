@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/repoconfig"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -111,6 +112,31 @@ type checkoutSpec struct {
 	// Reserved is the tags no checkout takes beside the seats' namespace: a
 	// prefix the harness refuses a skill's name under.
 	Reserved []string
+	// RepoConfig is, for a harness that loads a checkout's own config only as
+	// a root its run adds, which the launch may add; nil for every other.
+	RepoConfig *checkoutRepoConfig
+}
+
+// checkoutRepoConfig is the helper's launchRepoConfig: the seat's trusts for
+// Harness as the launch handed them (sandbox.RepoConfigLaunch), Unread where
+// it handed none; RuleMax, the most bytes of a rule file the harness keeps;
+// Servers, Hooks and Agent, the MCP server, hook and agent names Crewlet
+// keeps for its own and the run's, which no added checkout may declare.
+type checkoutRepoConfig struct {
+	Harness repoconfig.Harness `json:"harness"`
+	Unread  bool               `json:"unread,omitempty"`
+	Trusted []checkoutTrust    `json:"trusted,omitempty"`
+	Gitlet  map[string]string  `json:"gitlet,omitempty"`
+	RuleMax int                `json:"ruleMax"`
+	Servers []string           `json:"servers"`
+	Hooks   []string           `json:"hooks"`
+	Agent   string             `json:"agent"`
+}
+
+// checkoutTrust is one trusted digest of one repository's config.
+type checkoutTrust struct {
+	RepoKey string `json:"repoKey"`
+	Digest  string `json:"digest"`
 }
 
 // checkoutBudget is the bound a launch's sections share with the text the
@@ -258,8 +284,11 @@ func (h checkoutHome) launchConfig(spec checkoutSpec, repos []string) []byte {
 	if len(spec.Skipped) > 0 {
 		config["skipped"] = spec.Skipped
 	}
+	if spec.RepoConfig != nil {
+		config["repoConfig"] = spec.RepoConfig
+	}
 	launch, _ := json.Marshal(config)
-	return launch // strings, lists, booleans and ints cannot fail to encode
+	return launch // strings, lists, maps of strings, booleans and ints cannot fail to encode
 }
 
 // gate is the part of a run's script that hands the harness its checkouts'

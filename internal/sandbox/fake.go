@@ -907,11 +907,11 @@ type FakeRunner struct {
 	// launch.
 	Fresh bool
 
-	// Refuses is what [FakeRunner.RefusesResume] answers, and RefusedSaid what
-	// [FakeRunner.FellBackRefused] reads off any box: the harness this fake
-	// stands in for refuses a session at its script. Set them before the
-	// first launch.
-	Refuses, RefusedSaid bool
+	// Refuses is what [FakeRunner.ResumeRefusal] answers, and RefusedSaid what
+	// [FakeRunner.FellBackRefusal] reads off any box: the loss under which the
+	// harness this fake stands in for refuses a session at its script. Set
+	// them before the first launch.
+	Refuses, RefusedSaid executorkeep.Loss
 
 	// Searches is what [FakeRunner.SearchesSessions] answers: the harness this
 	// fake stands in for searches its own store. Set it before the first
@@ -2329,8 +2329,8 @@ func (r *FakeRunner) StartsFresh() bool {
 	return r.Fresh
 }
 
-// RefusesResume implements [ResumeRefuser].
-func (r *FakeRunner) RefusesResume() bool {
+// ResumeRefusal implements [ResumeRefuser].
+func (r *FakeRunner) ResumeRefusal() executorkeep.Loss {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.Refuses
@@ -2345,8 +2345,8 @@ func (r *FakeRunner) SearchesSessions() bool {
 
 var _ SessionSearcher = (*FakeRunner)(nil)
 
-// FellBackRefused implements [ResumeRefuser].
-func (r *FakeRunner) FellBackRefused(context.Context, Sandbox) (bool, error) {
+// FellBackRefusal implements [ResumeRefuser].
+func (r *FakeRunner) FellBackRefusal(context.Context, Sandbox) (executorkeep.Loss, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.RefusedSaid, nil

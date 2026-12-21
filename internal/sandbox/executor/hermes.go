@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -30,7 +31,10 @@ const HermesName = "hermes"
 // code-sandbox.md, "Hermes Agent", holds the measurements.
 type Hermes struct{}
 
-var _ Harness = Hermes{}
+var (
+	_ Harness     = Hermes{}
+	_ resumeGated = Hermes{}
+)
 
 // NewHermes returns the runner.
 func NewHermes() *Runner { return New(Hermes{}) }
@@ -75,6 +79,10 @@ func (Hermes) ResidentPeak() ResidentPeak {
 	p.ResumesUpTo = hermesResumeHistoryBytes
 	return p
 }
+
+// resumeRefusal is the loss the session gate refuses a session under where
+// its history is past what a resume carries ([hermesResumeHistoryBytes]).
+func (Hermes) resumeRefusal() executorkeep.Loss { return executorkeep.LossHistoryTooLarge }
 
 // HandsSkills reports that a Hermes run takes skills of its own, installed in
 // [Paths.HermesSkills] beside the box's.

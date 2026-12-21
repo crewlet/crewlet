@@ -3014,7 +3014,7 @@ type PendingStore interface {
 
 	// MarkHarnessEnd records how the job's harness ended and what the newest request of the
 	// session its box ran carried, as a read collecting the job found them
-	// ([LaunchRecord.HarnessEnd], [LaunchRecord.Context], [LaunchRecord.FellBackRefused],
+	// ([LaunchRecord.HarnessEnd], [LaunchRecord.Context], [LaunchRecord.FellBackRefusal],
 	// only ever set), in ONE WRITE, reporting whether
 	// the record changed. CUT OFF ONCE, CUT OFF FOR THE JOB ([HarnessEnd.after]): a cut-off
 	// end is recorded over an own-run end, never the reverse, and nothing over a word this
@@ -3838,11 +3838,12 @@ type LaunchRecord struct {
 	// box ran ([PendingRun.SessionRan]).
 	SessionStart SessionStart `json:"session_start,omitempty"`
 
-	// FellBackRefused is whether the job's box said it started a session of its own
-	// because its harness would not load the one chosen ([Result.FellBackRefused]),
-	// set by the read that collected it ([PendingStore.MarkHarnessEnd]):
-	// [PendingRun.launchVerdict]'s loss where SessionStart is fresh. The box's word.
-	FellBackRefused bool `json:"fell_back_refused,omitempty"`
+	// FellBackRefusal is the loss under which the job's box said its script
+	// refused the session chosen and started one of its own
+	// ([Result.FellBackRefusal]), set by the read that collected it
+	// ([PendingStore.MarkHarnessEnd]): [PendingRun.launchVerdict]'s loss where
+	// SessionStart is fresh. The box's word; "" where it refused none.
+	FellBackRefusal executorkeep.Loss `json:"fell_back_refusal,omitempty"`
 
 	// BridgeConnected is whether the job's harness connected its bridge: listed the tools
 	// of the engine's own MCP server (internal/api/mcpbridge, connected.go), written once

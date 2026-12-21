@@ -31,10 +31,12 @@ import type {
  * FOUR TABS, EACH A GROUP OF SECTIONS. Overview says who the seat is and what
  * it is doing; Work holds its tasks, then its changes and reviews on Gitlet
  * (Code); Activity holds its Turns, then its Memory and sessions;
- * Settings holds its setup, then its Schedules and its Access. Eight tabs were
+ * Settings holds its setup, then its Schedules, its Access and the repository
+ * configs it trusts. Eight tabs were
  * a strip a phone folded half away, and three of them were a single card.
  *
- * THE KIND DECIDES THE SET. Turns, Memory, Schedules and Access are properties
+ * THE KIND DECIDES THE SET. Turns, Memory, Schedules, Access and repository
+ * configs are properties
  * of a RUNTIME, and a human seat has none (it is addressable and never
  * spawned), so a person's page has no Activity tab and no Schedules or Access
  * section. WORK IS ON BOTH: a person has tasks and changes as a seat does.
@@ -45,7 +47,15 @@ export type SeatTab = (typeof AGENT_TABS)[number];
 
 /** A section of a tab: what a `tab=` naming it lands on, scrolled to it. */
 export type SeatSection =
-  "code" | "tokens" | "turns" | "transcripts" | "memory" | "sessions" | "schedules" | "access";
+  | "code"
+  | "tokens"
+  | "turns"
+  | "transcripts"
+  | "memory"
+  | "sessions"
+  | "schedules"
+  | "access"
+  | "repo-configs";
 
 /**
  * The tab each section is drawn on. A `tab=` that names a section (a link a
@@ -60,6 +70,7 @@ export const SECTION_TABS: Readonly<Record<SeatSection, SeatTab>> = {
   sessions: "activity",
   schedules: "settings",
   access: "settings",
+  "repo-configs": "settings",
 };
 
 /** The element id a section is scrolled to by. */

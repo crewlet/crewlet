@@ -1836,7 +1836,7 @@ the same one-relaunch guard (`sandbox.FollowUpSessionRefused`), told in its own
 words what happened. That is the backstop: Hermes's script counts the history a
 resume would carry before its client starts, and past the runner's declared
 bound starts a session of its own on the fresh brief, its verdict
-`resume_refused` (`sandbox.Result.FellBackRefused`), nothing retired.
+`history_too_large` (`sandbox.Result.FellBackRefusal`), nothing retired.
 
 ## Amendment: a job its turn's cap stopped is ended before its session is taken
 
@@ -7188,4 +7188,4 @@ deletes it from the store.
 
 ## Amendment: an end names no answer to a colleague
 
-A turn's end records no engine answer to a colleague's ask: colleagues speak in a meet ([ADR-0215](0215-agents-meet-live.md)), and the engine answers nobody on a turn's behalf.
+A turn's end records no engine answer to a colleague's ask: colleagues speak in a meet ([ADR-0216](0216-agents-meet-live.md)), and the engine answers nobody on a turn's behalf.

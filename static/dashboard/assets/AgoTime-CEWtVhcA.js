@@ -1,1 +1,0 @@
-import{Cp as e,Kp as t,ur as n}from"./index-Dn303RAE.js";import{t as r}from"./ago-DkvPGmxu.js";import{t as i}from"./react-Bss6qGM2.js";var a=i();function o({value:i,now:o,...s}){let c=n(e=>r(i,o??e,s));return t(i)?(0,a.jsx)(`time`,{dateTime:i??void 0,title:e(i),children:c}):(0,a.jsx)(a.Fragment,{children:`–`})}export{o as t};

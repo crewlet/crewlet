@@ -103,6 +103,8 @@ var handsOverWords = map[string]string{
 	builtin.WaitForBrowserTool:       "TestAHandBackNoteReachesTheModelFencedAsAColleaguesWords",
 	builtin.WaitInMeetTool:           "TestAMeetsWordsReachAModelFencedAsTheirWritersWords/wait_in_meet",
 	worklet.WorkInboxTool:            "TestEveryUntrustedReadIsFenced/work_inbox",
+
+	builtin.TrustRepositoryConfigTool: "TestATrustsAnswerNamesTheRepositoryAsItsOwnersWords",
 }
 
 // EVERY TOOL THAT HANDS A MODEL SOMEBODY ELSE'S WORDS IS FENCED, AND THE SET
@@ -290,8 +292,10 @@ func sweepCalls(t *testing.T) []sweepCall {
 				c.refused = tools.RefusalUnavailable
 			}
 			// A WAIT FOR A HAND-BACK is made from the job whose browser it
-			// waits on, which names it, and a meet's call from the job in it.
-			if name == builtin.WaitForBrowserTool || slices.Contains(builtin.MeetToolNames(), name) {
+			// waits on, which names it, a trust from the job whose seat trusts,
+			// and a meet's call from the job in it.
+			if name == builtin.WaitForBrowserTool || name == builtin.TrustRepositoryConfigTool ||
+				slices.Contains(builtin.MeetToolNames(), name) {
 				c.job = sweepJob
 			}
 			out = append(out, c)
@@ -496,6 +500,13 @@ func newSweepRig(t *testing.T) *sweepRig {
 		tools.OriginBuiltin, tools.Annotations{}); err != nil {
 		t.Fatal(err)
 	}
+	// AND AN EXECUTOR'S TRUST OF A CHECKOUT'S CONFIG, handed to its surface
+	// outside the registry too: the trust it answers carries the sweep's
+	// words in the repository's name, key and branch.
+	if err := seat.RegisterWith(builtin.NewTrustRepositoryConfig(sweepRepoTrusts{words: words}),
+		tools.OriginBuiltin, tools.Annotations{}); err != nil {
+		t.Fatal(err)
+	}
 
 	// THE OPERATOR CATALOGUE OVER THE SAME STORES, acting as whoever the
 	// request's principal is, with every seam it alone has wired.
@@ -653,6 +664,8 @@ func sweepArgs(artifact string) map[string]map[string]any {
 		builtin.WriteArtifactDataTool: {"artifact": artifact, "ops": []any{map[string]any{"op": "insert",
 			"collection": "notes", "fields": map[string]any{"note": "plain"}}}},
 		worklet.WriteProjectFileTool: {"project": "ENG", "path": "plain.md", "content": "plain"},
+
+		builtin.TrustRepositoryConfigTool: sweepTrustArgs(),
 	}
 }
 

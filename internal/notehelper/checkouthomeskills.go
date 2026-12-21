@@ -159,7 +159,7 @@ const maxFrontmatter = 64 << 10
 
 // scanFrontmatter reads the file at path a line at a time ([readFrontmatter]).
 func scanFrontmatter(path string, fence, line func(string) bool) bool {
-	file, err := os.Open(path) //nolint:gosec // a skill's file the harness itself would read
+	file, err := openRegular(path)
 	if err != nil {
 		return false
 	}

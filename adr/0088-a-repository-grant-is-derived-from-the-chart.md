@@ -178,4 +178,4 @@ carries nobody stays outside: a vendor's surface. Nothing here bounds what a sea
 
 ## Amendment: a meet's call carries the requester
 
-A colleague is no longer asked with `a2a_ask` ([ADR-0215](0215-agents-meet-live.md)). A colleague the seat calls into a meet works, in the turn the call starts, for whom the calling turn works for, so the grant this record derives is held to the same requester.
+A colleague is no longer asked with `a2a_ask` ([ADR-0216](0216-agents-meet-live.md)). A colleague the seat calls into a meet works, in the turn the call starts, for whom the calling turn works for, so the grant this record derives is held to the same requester.

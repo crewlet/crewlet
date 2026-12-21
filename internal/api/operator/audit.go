@@ -2,6 +2,8 @@ package operator
 
 import (
 	"context"
+	"net/http"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -10,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/jsprovision"
 	crewletmcp "github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -39,7 +42,7 @@ type AuditPublisher interface {
 //
 // It outlives the request: WithoutCancel, because the record must be written
 // EXACTLY when the caller has gone (a closed tab's call may still have
-// landed), bounded by the broker's default publish deadline.
+// landed), bounded by [AuditPublishBudget].
 func Publish(ctx context.Context, pub AuditPublisher, data events.Payload) error {
 	return PublishOnce(ctx, pub, data, Once{})
 }
@@ -60,14 +63,24 @@ func PublishOnce(ctx context.Context, pub AuditPublisher, data events.Payload, o
 }
 
 // Audit is [Publish] for a call that has already happened, its failure
-// logged.
+// logged. Made while [AnswerFirst] serves a request, the record is published
+// once the request's answer is on the wire.
 //
 // # A failure is logged, never answered
 //
 // The call has already happened: failing its answer would tell the caller a
 // write that landed did not.
 func Audit(ctx context.Context, pub AuditPublisher, data events.Payload) {
-	if ev, err := publish(ctx, pub, data, Once{}); err != nil {
+	ev := record(ctx, data, Once{})
+	if held, ok := ctx.Value(heldKey{}).(*heldAudits); ok && held.hold(pub, ev) {
+		return
+	}
+	auditNow(ctx, pub, ev)
+}
+
+// auditNow is [Audit] of the record ev, published now.
+func auditNow(ctx context.Context, pub AuditPublisher, ev *events.Event) {
+	if err := send(ctx, pub, ev); err != nil {
 		log.ErrorContext(context.WithoutCancel(ctx), "operator_audit_not_published",
 			"type", ev.Type, "actor", ev.Actor(), "error", err,
 			"detail", "the call was made and its answer sent; only its "+
@@ -75,15 +88,106 @@ func Audit(ctx context.Context, pub AuditPublisher, data events.Payload) {
 	}
 }
 
-// publish is [PublishOnce], answering the record it built: the one
-// construction of a runtime audit record's envelope.
+// AnswerFirst serves next with each record [Audit] makes for the request held
+// until next has answered, then sends the answer and publishes them in order:
+// a person's call never waits on the broker for its own record, which may
+// take [AuditPublishBudget] while the broker is out. The records are still
+// published (or their failure logged) before the request ends, a panic's
+// included. A JSON answer states its length ([httpjson.Write]), so the client
+// has all of it at the flush. [Publish], whose caller waits on its record,
+// is never held.
+func AnswerFirst(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		held := &heldAudits{}
+		defer held.release(r.Context())
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), heldKey{}, held)))
+		if held.holding() {
+			// Unflushable (a hijacked connection): the answer goes as it would.
+			_ = http.NewResponseController(w).Flush()
+		}
+	})
+}
+
+// heldKey keys a request's [heldAudits] in its context.
+type heldKey struct{}
+
+// heldAudits is the records one request's [Audit] calls made, waiting for its
+// answer to be sent. Locked: a handler may audit from goroutines of its own.
+type heldAudits struct {
+	mu       sync.Mutex
+	released bool
+	records  []heldRecord
+}
+
+// heldRecord is one held record and where it goes.
+type heldRecord struct {
+	pub AuditPublisher
+	ev  *events.Event
+}
+
+// hold keeps ev for the release, and reports false once the request has
+// ended, when a straggler's record is published by its caller at once.
+func (h *heldAudits) hold(pub AuditPublisher, ev *events.Event) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.released {
+		return false
+	}
+	h.records = append(h.records, heldRecord{pub: pub, ev: ev})
+	return true
+}
+
+// holding reports whether a record waits for the release.
+func (h *heldAudits) holding() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.records) > 0
+}
+
+// release publishes every held record, in the order they were made.
+func (h *heldAudits) release(ctx context.Context) {
+	h.mu.Lock()
+	records := h.records
+	h.records, h.released = nil, true
+	h.mu.Unlock()
+	for _, held := range records {
+		auditNow(ctx, held.pub, held.ev)
+	}
+}
+
+// AuditPublishBudget bounds publishing one runtime audit record, the event
+// store's write its listener makes included, on a fresh context since the
+// call's own may be spent. One bound for every audit, a person's call's and
+// the engine's own (an auto-acceptance, a seat's repository config trust).
+// ONE ELECTION of the event stream's leader at the pinned broker
+// ([jsprovision.Election], 10 s): a member's restart, the outage an audit
+// most often meets, moves that leader, and a record held in the client's
+// reconnect buffer meanwhile is answered within one election or not at all.
+// The transport's own term (5 s) and [statelog.ElectionRetryHint] (4 s, an
+// election's shortest) both end inside one.
+const AuditPublishBudget = jsprovision.Election
+
+// publish is [PublishOnce], answering the record it built.
 func publish(ctx context.Context, pub AuditPublisher, data events.Payload, once Once) (*events.Event, error) {
+	ev := record(ctx, data, once)
+	return ev, send(ctx, pub, ev)
+}
+
+// record is the one construction of a runtime audit record's envelope.
+func record(ctx context.Context, data events.Payload, once Once) *events.Event {
 	ev := events.NewFrom(data, tracing.TraceOf(ctx))
 	ev.Source = types.OperatorSource
 	if once.ID != uuid.Nil {
 		ev.ID, ev.Timestamp = once.ID, once.At.UTC()
 	}
-	return ev, pub.Publish(context.WithoutCancel(ctx), topics.Event(ev.Type), ev)
+	return ev
+}
+
+// send publishes ev within [AuditPublishBudget].
+func send(ctx context.Context, pub AuditPublisher, ev *events.Event) error {
+	publishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), AuditPublishBudget)
+	defer cancel()
+	return pub.Publish(publishCtx, topics.Event(ev.Type), ev)
 }
 
 // Acted is one call's runtime audit record, built from the request's

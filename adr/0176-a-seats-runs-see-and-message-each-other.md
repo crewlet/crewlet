@@ -68,4 +68,4 @@ The watch once answered a wait or a call park as an answer by turn, recorded and
 
 ## Amendment: words between runs pass only in a meet
 
-`message_run` is gone ([ADR-0215](0215-agents-meet-live.md)): a run tells another run on the same work what it is doing by calling it into a meet, and the run's message item, its seal (`seat.run.message`) and its bound of two each way go with it. A launch beside the seat's other runs is offered `list_runs` and `wait_for_run`. A wait on another seat's run takes the reach a meet's call takes, the chart's `meet.call` row.
+`message_run` is gone ([ADR-0216](0216-agents-meet-live.md)): a run tells another run on the same work what it is doing by calling it into a meet, and the run's message item, its seal (`seat.run.message`) and its bound of two each way go with it. A launch beside the seat's other runs is offered `list_runs` and `wait_for_run`. A wait on another seat's run takes the reach a meet's call takes, the chart's `meet.call` row.

@@ -81,4 +81,4 @@ certificate authority's rotation, which are decided where they are built.
 
 ## Amendment: the stranger follows a meet's call
 
-A meet called from a stranger's turn starts its colleagues' turns for the stranger too ([ADR-0215](0215-agents-meet-live.md)), as an ask did, so a guest cannot reach a server by asking an agent to call in the one that holds it.
+A meet called from a stranger's turn starts its colleagues' turns for the stranger too ([ADR-0216](0216-agents-meet-live.md)), as an ask did, so a guest cannot reach a server by asking an agent to call in the one that holds it.

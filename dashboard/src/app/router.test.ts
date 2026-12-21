@@ -333,7 +333,15 @@ describe("the navigation grammar", () => {
       Company: ["general", "ask-crewlet"],
       Runtime: ["models", "mcp-tools", "secrets", "limits"],
       Spend: ["spend", "spend-tasks"],
-      Access: ["people", "service-accounts", "tokens", "sign-in", "delegated-decisions", "audit"],
+      Access: [
+        "people",
+        "service-accounts",
+        "tokens",
+        "sign-in",
+        "delegated-decisions",
+        "repo-configs",
+        "audit",
+      ],
       Engine: ["nodes", "config", "backups", "storage", "gitlet", "diagnostics"],
     });
     // IT LANDS ON ITS FIRST SECTION and holds every address under it.

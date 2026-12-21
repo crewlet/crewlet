@@ -258,4 +258,4 @@ image's type and size, never the picture.
 
 ## Amendment: a colleague's words arrive in a meet
 
-There is no agent-to-agent channel any more ([ADR-0215](0215-agents-meet-live.md)). A colleague's words reach a model as a meet's message, fenced as that colleague's, and Crewlet's own messages in a meet as the engine's.
+There is no agent-to-agent channel any more ([ADR-0216](0216-agents-meet-live.md)). A colleague's words reach a model as a meet's message, fenced as that colleague's, and Crewlet's own messages in a meet as the engine's.

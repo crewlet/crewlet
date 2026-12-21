@@ -95,9 +95,10 @@ interface SessionSpent {
 
 /**
  * Why a run did not continue the newest session its turn or conversation left
- * (`executorkeep.Losses`): a fault, or one of the seven deliberate losses
- * (`context_exhausted`, `request_refused`, `resume_refused`, `harness_changed`,
- * `budget_floor`, `entry_changed`, `node_memory`).
+ * (`executorkeep.Losses`): a fault, or one of the nine deliberate losses
+ * (`context_exhausted`, `request_refused`, `resume_refused`, `roots_withheld`,
+ * `history_too_large`, `harness_changed`, `budget_floor`, `entry_changed`,
+ * `node_memory`).
  * A newer engine may send one this build does not name, said as
  * `SESSION_UNNAMED_LOSS`.
  */
@@ -115,6 +116,8 @@ export type SessionLoss =
   | "context_exhausted"
   | "request_refused"
   | "resume_refused"
+  | "roots_withheld"
+  | "history_too_large"
   | "harness_changed"
   | "budget_floor"
   | "entry_changed"
@@ -142,6 +145,8 @@ export const SESSION_LOSS_WORDS: Record<SessionLoss, string> = {
   context_exhausted: "its session ran out of its model's context",
   request_refused: "its model's provider refused the request its session makes",
   resume_refused: "its harness refused to resume its session",
+  roots_withheld: "resuming its session could load a repository's config this start does not",
+  history_too_large: "its session's history is larger than its harness loads on a resume",
   harness_changed:
     "the seat now runs another harness, which cannot continue a session this one wrote",
   budget_floor: "the seat's budget windows cannot carry what its session sends again",

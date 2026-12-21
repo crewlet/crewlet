@@ -138,4 +138,4 @@ includes it as it includes every app.
 
 ## Amendment: calling a meet replaces asking a colleague
 
-`a2a_ask` is gone ([ADR-0215](0215-agents-meet-live.md)). Calling a colleague into a meet (`meet.call`) takes its place among the seat-only verbs, so no person takes it, admin included.
+`a2a_ask` is gone ([ADR-0216](0216-agents-meet-live.md)). Calling a colleague into a meet (`meet.call`) takes its place among the seat-only verbs, so no person takes it, admin included.

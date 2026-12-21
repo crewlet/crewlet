@@ -1,7 +1,7 @@
 // Package meet keeps the record of a meet: a live exchange between agent
 // seats about one piece of work, which a seat calls and its colleagues join in
 // their own runs. A meet is the only path agents' words take to each other
-// (ADR-0215).
+// (ADR-0216).
 //
 // # The record authorizes and counts; it never carries
 //
