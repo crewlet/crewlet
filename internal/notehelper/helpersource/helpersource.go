@@ -32,14 +32,18 @@
 // `go install …@vX` builds an engine no flag stamps, and the helpers beside it
 // come from vX's release archive. A release's helpers also carry
 // [ReleaseStamp] of their tag ([ReleaseVar]), and an engine with no digest
-// requires the stamp of its own module version (runtime/debug's Main.Version).
+// requires the stamp of its own module version (runtime/debug's Main.Version)
+// only when that version is a release tag: not a pseudo-version, and with no
+// vcs.revision recorded, which cmd/go records only for a build in a checkout.
 // One tag is one commit's source, so the two agree without a digest. The tag
 // is hashed so the stamp has a fixed length: a stamp is found by its bytes, and
 // v0.2.0 must not match inside v0.2.0-rc.1.
 //
-// An engine with neither (`go run`, or `go build` with no VCS stamp: version
-// "(devel)") can require no helper, and the executor refuses its launches,
-// naming `make crewlet`.
+// Every other engine requires no helper, and the executor refuses its
+// launches, naming `make crewlet`: `go run`, any `go build` or `go install` in
+// a checkout (at a tag or not, dirty or clean), `go install …@<commit>` (a
+// pseudo-version), and an engine whose stamped digest is not [Prefix] and 64
+// lowercase hex digits.
 package helpersource
 
 import (
