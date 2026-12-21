@@ -46,6 +46,7 @@ function meet(over: Partial<MeetRow> = {}): MeetRow {
     participants: [
       {
         seat: "swe",
+        run: "",
         needed: true,
         state: "joined",
         how: "run",
@@ -241,6 +242,43 @@ test("an objection is drawn with its reason under the outcome", async () => {
   });
   expect(await screen.findByText("Launch on Friday.")).toBeTruthy();
   expect(screen.getByText("The migration needs Monday.")).toBeTruthy();
+});
+
+// A RUN IS ITS SEAT AND ITS TURN: one of the caller's own runs (`pm/t-9`) is
+// named as its seat, with a link to the run, wherever a key names it.
+// Mutation: draw a key through the seat's name alone, or link the run column
+// by the participant's turn alone, and a case fails.
+test("a run of the caller's seat is its seat with a link to its run", async () => {
+  const run = {
+    ...meet().participants[0]!,
+    seat: "pm",
+    run: "t-9",
+    needed: true,
+    turn_id: "",
+    launch_id: "",
+  };
+  mount({
+    meet: () =>
+      answer({
+        meet: meet({
+          participants: [meet().participants[0]!, run],
+          status: "closed",
+          closed_by: "pm/t-9",
+          close_reason: "outcome",
+          closed_at: "2026-12-20T10:05:00Z",
+        }),
+        messages: [{ ...message(1, "The rollback is merged."), from: "pm/t-9", to: ["swe"] }],
+        outcome: "Launch on Friday.",
+      }),
+  });
+  expect(await screen.findByText("The rollback is merged.")).toBeTruthy();
+  const runPage = "#/live/turns/t-9";
+  const named = screen.getAllByRole("link", { name: "its run" });
+  // swe's own run in the grid, then the message's writer and the meet's closer.
+  expect(named.map((a) => a.getAttribute("href"))).toEqual(["#/live/turns/t-2", runPage, runPage]);
+  const row = screen.getByRole("link", { name: "this run" });
+  expect(row.getAttribute("href")).toBe(runPage);
+  expect(screen.queryByText(/pm\/t-9/)).toBeNull();
 });
 
 // A CUT LISTING SAYS SO on every count. Mutation: drop the `cut` branch of a

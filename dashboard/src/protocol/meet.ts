@@ -34,9 +34,12 @@ export interface MeetCaller {
   works_for: string;
 }
 
-/** One called seat. */
+/** One called seat, or one run of the caller's seat. */
 export interface MeetParticipant {
   seat: string;
+  /** A run participant's turn id; empty for a seat's own place. A run gives
+   *  no verdict: its seat answers for it. */
+  run: string;
   /** Whether the caller needed it: a needed seat that cannot join starts nothing. */
   needed: boolean;
   state: MeetParticipantState | string;
@@ -71,7 +74,8 @@ export interface MeetRow {
   /** The messages the meet may carry, and how many it has. */
   budget: number;
   used: number;
-  /** The seat that closed it; empty when the engine did. */
+  /** The key of the participant that closed it (a seat's handle, or
+   *  `<seat>/<turn id>` for a run); empty when the engine did. */
   closed_by: string;
   close_reason: MeetCloseReason | string;
   /** Where the outcome was posted, absent until it was. */
@@ -100,9 +104,10 @@ export interface MeetMessage {
   /** Its place in the meet's one order. */
   seq: number;
   at: string;
-  /** The seat that wrote it; empty for the engine's own word. */
+  /** The key of the participant that wrote it, as `closed_by`; empty for the
+   *  engine's own word. */
   from: string;
-  /** The seats it was addressed to; empty for everyone in the meet. */
+  /** The keys it was addressed to; empty for everyone in the meet. */
   to: string[];
   /** The words, redacted as they were published. */
   words: string;

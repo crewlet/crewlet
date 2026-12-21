@@ -16,7 +16,7 @@
  * read a record that the push already says has not moved.
  */
 
-import { useCallback, useMemo, type ReactNode } from "react";
+import { Fragment, useCallback, useMemo, type ReactNode } from "react";
 import { QueryState } from "~/components/common.tsx";
 import { CoverageNote } from "~/components/CoverageNote.tsx";
 import { NamedRef } from "~/components/NamedRef.tsx";
@@ -63,6 +63,26 @@ function useSeatName(): (handle: string) => string {
   const org = useOrg();
   const index = useMemo(() => indexOrg(org), [org]);
   return useCallback((handle: string) => index.byHandle.get(handle)?.name || handle, [index]);
+}
+
+/**
+ * A participant named by its key: its seat's name, and for one of the caller's
+ * own runs (`<seat>/<turn id>`; a handle never holds "/") a link to that run's
+ * turn, since the seat alone would read as its own place in the meet.
+ */
+function KeyName({ k, seatName }: { k: string; seatName: (handle: string) => string }) {
+  const at = k.indexOf("/");
+  if (at < 0) return <>{seatName(k)}</>;
+  const run = k.slice(at + 1);
+  return (
+    <>
+      {seatName(k.slice(0, at))} (
+      <a className="t-link" href={href(["live", "turns", run])}>
+        its run
+      </a>
+      )
+    </>
+  );
 }
 
 /**
@@ -161,7 +181,7 @@ function Participants({ meet, now }: { meet: MeetRow; now: number }) {
       name="seats"
       aria-label="Who was called"
       rows={meet.participants}
-      rowKey={(p) => p.seat}
+      rowKey={(p) => (p.run ? `${p.seat}/${p.run}` : p.seat)}
       // THE CALL'S OWN ORDER, the caller's list: no head re-sorts it.
       serverSorted
       columns={[
@@ -190,8 +210,14 @@ function Participants({ meet, now }: { meet: MeetRow; now: number }) {
           key: "run",
           header: "Run",
           shrink: true,
+          // A RUN OF THE CALLER'S SEAT is in the meet as that run: its link is
+          // the run it names, whatever its state.
           cell: (p) =>
-            p.turn_id ? (
+            p.run ? (
+              <a className="t-link" href={href(["live", "turns", p.run])}>
+                this run
+              </a>
+            ) : p.turn_id ? (
               <a className="t-link" href={href(["live", "turns", p.turn_id])}>
                 {p.how === "started" ? "started for it" : "its run"}
               </a>
@@ -241,8 +267,19 @@ function Transcript({
       );
     }
     expected = m.seq + 1;
-    const who = m.from ? seatName(m.from) : "Crewlet";
-    const to = m.to.length > 0 ? ` → ${m.to.map(seatName).join(", ")}` : "";
+    const who = m.from ? <KeyName k={m.from} seatName={seatName} /> : "Crewlet";
+    const to =
+      m.to.length > 0 ? (
+        <>
+          {" → "}
+          {m.to.map((k, i) => (
+            <Fragment key={k}>
+              {i > 0 && ", "}
+              <KeyName k={k} seatName={seatName} />
+            </Fragment>
+          ))}
+        </>
+      ) : null;
     lines.push(
       <li key={m.seq} className="col gap-1" data-seq={m.seq}>
         <div className="row gap-2">
@@ -275,7 +312,7 @@ function Outcome({
   if (meet.status === "open") {
     return <p className="t-body secondary">Still open: nobody has closed it with an outcome.</p>;
   }
-  const closer = meet.closed_by ? seatName(meet.closed_by) : "Crewlet";
+  const closer = meet.closed_by ? <KeyName k={meet.closed_by} seatName={seatName} /> : "Crewlet";
   return (
     <div className="col gap-2">
       <p className="t-body">
