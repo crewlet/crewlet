@@ -132,12 +132,16 @@
 // there were as it started; 0.30.9: at most its batch's topics). So the merged
 // count is both sides' less the base's, one side's dream or none, the base
 // keeping that member whole beside its digest ([BaseValuer]), 0 where it kept
-// none. Where both dreamt since the base (lastDreamAt moved), each took the
-// base's notes off, so the two counts add as they stand: exact where each
-// reviewed them all, else over by those both left, which only a dream sooner
-// than due costs. It never goes below 0, which Qwen reads as a broken file. The
-// user file's status and pendingReason follow updatedAt: Qwen derives them
-// from the count again at the next note written (read: 0.28.4's
+// none: both hold the base's notes, or one does and the other's dream reviewed
+// them. The two counts add as they stand where both dreamt since the base
+// (lastDreamAt moved), each having taken those notes off, and where a side's
+// file was started afresh (a createdAt not the base's: Qwen makes a missing or
+// broken file anew, counting from 0) and never held them. That sum may be
+// over, by base notes both dreams left or a fresh file's dream reviewed, which
+// only a dream sooner than due costs; it loses no note either side counts. It
+// never goes below 0, which Qwen reads as a broken file. The user file's
+// status and pendingReason follow updatedAt: Qwen derives them from the count
+// again at the next note written (read: 0.28.4's
 // recordUserAutoMemoryMutation). A copy not in Qwen's layout merges whole
 // ([ErrUnsplit]), the later take's file standing.
 //

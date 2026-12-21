@@ -219,19 +219,73 @@ func TestQwensUserCountKeepsEveryNoteNoDreamReviewed(t *testing.T) {
 			user(0, d1, "2026-12-21T10:00:00.000Z"), 2},
 		{"both dreamt, the turn back at the base's count", user(0, d2, "2026-12-21T09:40:00.000Z"), base,
 			user(2, d1, "2026-12-21T10:00:00.000Z"), 2},
-		{"both counts started afresh", user(1, d0, "2026-12-21T10:00:00.000Z"), user(5, d0, "2026-12-20T08:00:00.000Z"),
+		{"both counts edited below the base's", user(1, d0, "2026-12-21T10:00:00.000Z"), user(5, d0, "2026-12-20T08:00:00.000Z"),
 			user(2, d0, "2026-12-21T09:00:00.000Z"), 0},
 	} {
 		if got := count(c.stored, c.base, c.turned); got != c.want {
 			t.Errorf("%s: the count merged as %v, want %v", c.name, got, c.want)
 		}
 	}
-	digests := BaseOf(QwenMemoryMeta, base)
+}
+
+// A COUNT QWEN STARTED AFRESH LOSES NO NOTE THE OTHER SIDE HOLDS: a file that
+// was missing or broken starts at 0 with a createdAt of its own and none of the
+// base's notes, so the base's count comes off neither, whether the other side
+// dreamt or not, was started afresh too, or never saw a dream in its base; even
+// where the fresh count reached the base's own number.
+//
+// Mutations, each red: take the base's off with a fresh side; look at one side's
+// createdAt alone; know a fresh side by its lost lastDreamAt; decide a count at
+// the base's number before asking which side is fresh.
+func TestACountQwenStartedAfreshLosesNoNoteTheOtherSideHolds(t *testing.T) {
+	t.Parallel()
+	const d0, d1 = "2026-12-19T08:00:00.000Z", "2026-12-21T09:00:00.000Z"
+	user := func(created string, count int, dreamt string) string {
+		members := []any{"version", 1, "createdAt", created, "updatedAt", "2026-12-21T10:00:00.000Z",
+			"dirtyMutations", count, "status", "idle"}
+		if dreamt != "" {
+			members = append(members, "lastDreamAt", dreamt)
+		}
+		return qwenMeta(t, members...)
+	}
+	const was, fresh, fresher = "2026-12-01T08:00:00.000Z", "2026-12-21T08:00:00.000Z", "2026-12-21T08:30:00.000Z"
+	base, undreamt := user(was, 2, d0), user(was, 2, "")
+	for _, c := range []struct {
+		name               string
+		one, base, another string
+		want               float64
+	}{
+		{"never dreamt", user(was, 5, d0), base, user(fresh, 3, ""), 8},
+		{"never dreamt, the fresh count at the base's number", user(was, 5, d0), base, user(fresh, 2, ""), 7},
+		{"never dreamt, the fresh side dreamt since", user(was, 5, d0), base, user(fresh, 1, d1), 6},
+		{"dreamt", user(was, 1, d1), base, user(fresh, 3, ""), 4},
+		{"started afresh too", user(fresher, 4, ""), base, user(fresh, 3, ""), 7},
+		{"a base without a dream", user(was, 5, ""), undreamt, user(fresh, 3, ""), 8},
+		{"a base without a dream, neither fresh", user(was, 5, ""), undreamt, user(was, 4, ""), 7},
+	} {
+		for _, sides := range [][2]string{{c.one, c.another}, {c.another, c.one}} {
+			if got := qwenMerged(t, sides[0], c.base, sides[1])["dirtyMutations"]; got != c.want {
+				t.Errorf("%s: the count merged as %v, want %v, onto\n%s", c.name, got, c.want, sides[0])
+			}
+		}
+	}
+}
+
+// A BASE OF DIGESTS ALONE COUNTS FROM 0: one kept no text of its count, so
+// nothing comes off the sides' sum.
+//
+// Mutation: refuse a base without its count's text, and the sum is gone.
+func TestABaseOfDigestsAloneCountsFromZero(t *testing.T) {
+	t.Parallel()
+	const d0 = "2026-12-19T08:00:00.000Z"
+	user := func(count int) string {
+		return qwenMeta(t, "version", 1, "dirtyMutations", count, "lastDreamAt", d0)
+	}
+	digests := BaseOf(QwenMemoryMeta, user(2))
 	for i := range digests.Entries {
 		digests.Entries[i].Text = ""
 	}
-	m, err := MergeOn(QwenMemoryMeta, ptr(user(5, d0, "2026-12-21T10:00:00.000Z")), &digests,
-		ptr(user(4, d0, "2026-12-21T09:00:00.000Z")))
+	m, err := MergeOn(QwenMemoryMeta, ptr(user(5)), &digests, ptr(user(4)))
 	var got struct{ DirtyMutations int }
 	if err != nil || m.Content == nil || json.Unmarshal([]byte(*m.Content), &got) != nil || got.DirtyMutations != 9 {
 		t.Errorf("over a base of digests alone the count merged as %q, %v; want 9, counted from 0", shown(m), err)

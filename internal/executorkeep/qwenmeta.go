@@ -158,9 +158,9 @@ func (q qwenMemoryMeta) Resolve(stored, captured []Entry, base, values map[strin
 			continue
 		}
 		switch {
-		case k == qwenMetaMutations && (m.changed(qwenStored, k) && m.changed(qwenCaptured, k) || m.bothDreamt()):
+		case k == qwenMetaMutations && (m.changed(qwenStored, k) && m.changed(qwenCaptured, k) || m.countsApart()):
 			// Both counted, if to one number: each side's notes are its own,
-			// and a side that dreamt may have counted back to the base's.
+			// and one that dreamt or started afresh may reach the base's.
 			if text, ok := m.mutations(); ok {
 				m.decided[k] = &text
 				continue
@@ -229,19 +229,23 @@ func (m *qwenMerge) take(side int, k string) {
 	m.decided[k] = nil
 }
 
-// bothDreamt reports whether each side dreamt since the base, its lastDreamAt
-// moved, or gone with a file Qwen started afresh, whose count holds nothing of
-// the base's either.
-func (m *qwenMerge) bothDreamt() bool {
-	return m.changed(qwenStored, "lastDreamAt") && m.changed(qwenCaptured, "lastDreamAt")
+// countsApart reports whether the two counts add as they stand, the base's
+// notes in neither or in one that alone counts them: each side dreamt since the
+// base, its lastDreamAt moved, or one started afresh, its createdAt not the
+// base's. Qwen writes that only as it makes a missing or broken file anew,
+// counting from 0 (read: both bundles' defaultUserMetadata), so it tells a fresh
+// file even where the base never saw a dream, which a lost lastDreamAt would not.
+func (m *qwenMerge) countsApart() bool {
+	return m.changed(qwenStored, "createdAt") || m.changed(qwenCaptured, "createdAt") ||
+		m.changed(qwenStored, "lastDreamAt") && m.changed(qwenCaptured, "lastDreamAt")
 }
 
-// mutations is the user file's count from both sides': their sum less the
-// base's, 0 where it kept none, since each side's holds it once. Where both
-// dreamt each took it off already, so their sum stands: over by what of the
-// base's both dreams left unreviewed (0.30.9's reviewedUserTopics), which no
-// count says, so notes are dreamt over early rather than missed. Never below
-// 0, which Qwen reads as a broken file. False where a side's count is no count.
+// mutations is the user file's count from both sides': their sum, less the
+// base's, 0 where it kept none, unless they stand apart ([qwenMerge.countsApart]).
+// Apart, the sum may be over by notes of the base a dream did review, or both
+// dreams left (0.30.9's reviewedUserTopics), which no count says: notes are
+// dreamt over early rather than missed. Never below 0, which Qwen reads as a
+// broken file. False where a side's count is no count.
 func (m *qwenMerge) mutations() (string, bool) {
 	sn, okS := qwenCount(m.sides[qwenStored][qwenMetaMutations])
 	cn, okC := qwenCount(m.sides[qwenCaptured][qwenMetaMutations])
@@ -249,7 +253,7 @@ func (m *qwenMerge) mutations() (string, bool) {
 		return "", false
 	}
 	n := sn + cn
-	if !m.bothDreamt() {
+	if !m.countsApart() {
 		was, _ := qwenCount(m.values[qwenMetaMutations])
 		n -= was
 	}
