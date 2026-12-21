@@ -376,14 +376,13 @@ func (p *Provider) Logout(ctx context.Context, out, errOut io.Writer) error {
 	}
 	var vendorErr error
 	if len(p.profile.LogoutArgs) > 0 {
-		watch := &logoutWatch{markers: p.profile.LogoutFailureMarkers}
-		watch.split.on = watch.line
-		said := io.Writer(watch)
-		if errOut != nil {
-			said = io.MultiWriter(errOut, watch)
+		said, watch := errOut, (*logoutWatch)(nil)
+		if len(p.profile.LogoutFailureMarkers) > 0 {
+			watch = newLogoutWatch(p.profile.LogoutFailureMarkers, errOut)
+			said = watch
 		}
 		_, vendorErr = p.runInCredentialHome(ctx, syncRefresh, nil, p.profile.LogoutArgs, nil, out, said)
-		if vendorErr == nil {
+		if vendorErr == nil && watch != nil {
 			vendorErr = watch.unconfirmed()
 		}
 	}
@@ -429,15 +428,31 @@ func (p *Provider) Logout(ctx context.Context, out, errOut io.Writer) error {
 // for the profile's logout_failure_markers: a logout that exited 0 saying the
 // vendor never confirmed it (Grok Build 2.0.25, its record) did not revoke
 // the login, so it fails as one that exited non-zero does.
+//
+// ONLY A PROFILE WITH MARKERS IS WATCHED: watching puts a pipe where the
+// operator's stderr was, and a helper a logout left holding that pipe would
+// hold the logout to WaitDelay and fail it. Grok 2.0.25's logout leaves no
+// process behind (measured, its record), so its pipe ends as it exits.
 type logoutWatch struct {
 	markers []string
+	to      io.Writer
 	split   lineSplitter
 	said    string
 }
 
+// newLogoutWatch watches for markers what passes on to to, which may be nil.
+func newLogoutWatch(markers []string, to io.Writer) *logoutWatch {
+	w := &logoutWatch{markers: markers, to: to}
+	w.split.on = w.line
+	return w
+}
+
 func (w *logoutWatch) Write(b []byte) (int, error) {
 	w.split.write(b)
-	return len(b), nil
+	if w.to == nil {
+		return len(b), nil
+	}
+	return w.to.Write(b)
 }
 
 func (w *logoutWatch) line(l string) {
