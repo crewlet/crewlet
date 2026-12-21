@@ -49,3 +49,15 @@
 #   plugins/<new>/{mcp_config,hooks}.json, with a
 #   plugin.json, enabled in config.json or not    NOT loaded
 # The same new plugin under ~/.gemini/antigravity-cli/plugins/ loaded both.
+# Elsewhere under builtin/, nothing added after the first start loaded (M):
+#   mcp_config.json, hooks.json, contrib/mcp_config.json,
+#   contrib/hooks.json, skills/mcp_config.json      NOT loaded
+#   contrib/plugins/p/, with a plugin.json: its
+#   mcp_config.json, hooks.json, hooks/hooks.json   NOT loaded
+#   an agent <a>.md in agents/, contrib/agents/,
+#   plugins/swarm/agents/, contrib/plugins/q/agents/
+#   (--agent <a>)                                   "unknown agent"
+# The same agent in ~/.gemini/config/agents/ started the run. The first
+# start writes into contrib/ only keep.txt and
+# skills/document_deliverables/SKILL.md, as builtin/.manifest lists: a skill,
+# which takes no name the launch holds.
