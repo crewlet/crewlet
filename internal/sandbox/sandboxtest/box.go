@@ -88,7 +88,9 @@ func Box(t *testing.T, fresh func(t *testing.T) (sandbox.Sandbox, InPlace)) {
 // to the box's user (mode 000) and is whether that binds (not for root).
 // AgainByPath is a box that reads a range again by its path, checked to name
 // the file its open opened (a kubernetes box): a file replaced at its path
-// since is [sandbox.ErrCannotReadAgain], never another file's bytes.
+// since is [sandbox.ErrCannotReadAgain], never another file's bytes. Plant
+// puts a file at path, out of the home too, making its directory; ReadOnly
+// makes the file or directory at path read-only, binding as Close does.
 type InPlace struct {
 	Append      func(t *testing.T, path string, more []byte)
 	Truncate    func(t *testing.T, path string, n int64)
@@ -96,6 +98,8 @@ type InPlace struct {
 	Pipe        func(t *testing.T, path string)
 	Peek        func(t *testing.T, path string) ([]byte, bool)
 	Close       func(t *testing.T, path string) bool
+	Plant       func(t *testing.T, path string, content []byte)
+	ReadOnly    func(t *testing.T, path string) bool
 	AgainByPath bool
 }
 

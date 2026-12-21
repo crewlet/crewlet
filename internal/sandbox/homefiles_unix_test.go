@@ -3,6 +3,7 @@
 package sandbox_test
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -24,6 +25,8 @@ func TestTheFakeKeepsTheHomeFileContract(t *testing.T) {
 			Link:     func(_ *testing.T, path, target string) { box.LinkInPlace(path, target) },
 			Pipe:     func(_ *testing.T, path string) { box.PipeInPlace(path) },
 			Peek:     func(_ *testing.T, path string) ([]byte, bool) { return box.PeekInPlace(path) },
+			Plant:    func(_ *testing.T, path string, content []byte) { box.PlantInPlace(path, content) },
+			ReadOnly: func(_ *testing.T, path string) bool { box.ReadOnlyInPlace(path); return true },
 		}
 	})
 }
@@ -131,7 +134,7 @@ func TestAKilledHomeWriteIsClearedByTheNextLaunchOverItsKeptHome(t *testing.T) {
 func hostLinks(boxHome, hostHome string) sandboxtest.InPlace {
 	edit := hostEdits(boxHome, hostHome)
 	edit.Pipe = func(t *testing.T, path string) {
-		if err := unix.Mkfifo(replaced(t, hostHome+strings.TrimPrefix(path, boxHome)), 0o600); err != nil {
+		if err := unix.Mkfifo(replaced(t, filepath.Clean(hostHome+strings.TrimPrefix(path, boxHome))), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -141,13 +144,22 @@ func hostLinks(boxHome, hostHome string) sandboxtest.InPlace {
 // unstaged is a box that wraps another and forwards no staged write.
 type unstaged struct{ sandbox.Sandbox }
 
-// HOME FILES TAKE ONLY A BOX THAT STAGES ITS WRITES: one that would stage
-// under names of its own (a wrapper forwarding no staged write, whose writes
-// would skip its own WriteFile) is refused naming its type, never written
-// through unrecorded.
+// stagedOnly is a box that wraps another and forwards its staged writes but
+// no reach beyond the home.
+type stagedOnly struct {
+	sandbox.Sandbox
+	sandboxtest.StagedWrites
+}
+
+// HOME FILES TAKE ONLY A BOX THAT STAGES ITS WRITES AND REACHES BEYOND ITS
+// HOME: one that would stage under names of its own (a wrapper forwarding no
+// staged write, whose writes would skip its own WriteFile), or could follow
+// no link out of the home, is refused naming its type, never written through
+// unrecorded or left refusing such a link.
 //
-// Mutation: fall back to the plain write, and the wrapper is taken.
-func TestHomeFilesTakeOnlyABoxThatStagesItsWrites(t *testing.T) {
+// Mutation: fall back to the plain write, or to the contract's refusal out of
+// the home, and the wrapper is taken.
+func TestHomeFilesTakeOnlyABoxThatStagesItsWritesAndReachesBeyondItsHome(t *testing.T) {
 	t.Parallel()
 	box := sandbox.NewFakeSandbox("box-1")
 	if _, err := sandbox.NewHomeFiles(box, box.Home()+"/.crewlet"); err != nil {
@@ -156,5 +168,9 @@ func TestHomeFilesTakeOnlyABoxThatStagesItsWrites(t *testing.T) {
 	_, err := sandbox.NewHomeFiles(unstaged{box}, box.Home()+"/.crewlet")
 	if err == nil || !strings.Contains(err.Error(), "sandbox_test.unstaged") {
 		t.Errorf("NewHomeFiles of a box forwarding no staged write = %v, want it refused naming its type", err)
+	}
+	_, err = sandbox.NewHomeFiles(stagedOnly{box, box}, box.Home()+"/.crewlet")
+	if err == nil || !strings.Contains(err.Error(), "sandbox_test.stagedOnly") {
+		t.Errorf("NewHomeFiles of a box reaching nothing beyond its home = %v, want it refused naming its type", err)
 	}
 }

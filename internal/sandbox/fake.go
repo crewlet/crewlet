@@ -46,6 +46,9 @@ type FakeSandbox struct {
 	// shut is the directories [FakeSandbox.CloseInPlace] closed to the box's
 	// user, which no access passes.
 	shut map[string]bool
+	// readOnly is the files and directories [FakeSandbox.ReadOnlyInPlace]
+	// made read-only to the box's user.
+	readOnly map[string]bool
 	// inodes is each file's identity, a new one each time a write replaces
 	// it, kept by an edit in place ([FakeSandbox.AppendInPlace]): a body asks
 	// it as a host box asks its descriptor ([ChangeOf]).
@@ -132,7 +135,7 @@ var _ Sandbox = (*FakeSandbox)(nil)
 func NewFakeSandbox(id string) *FakeSandbox {
 	return &FakeSandbox{id: id, home: DefaultHome, files: map[string][]byte{}, inodes: map[string]uint64{},
 		edits: map[string]uint64{}, links: map[string]string{}, specials: map[string]string{},
-		shut: map[string]bool{}}
+		shut: map[string]bool{}, readOnly: map[string]bool{}}
 }
 
 // EngineHost is the name the engine host answers to inside the box, as a
@@ -381,7 +384,12 @@ func (s *FakeSandbox) ReadFile(ctx context.Context, p string) ([]byte, error) {
 // OpenWhole opens the file as it stands now, refused past the box's whole-read
 // cap as [FakeSandbox.ReadFile] refuses it.
 func (s *FakeSandbox) OpenWhole(ctx context.Context, p string) (io.ReadCloser, int64, error) {
-	content, at, err := s.content(p)
+	return s.openWhole(p, s.landLocked)
+}
+
+// openWhole is [FakeSandbox.OpenWhole] of p as land reaches it.
+func (s *FakeSandbox) openWhole(p string, land fakeLand) (io.ReadCloser, int64, error) {
+	content, at, err := s.contentBy(p, land)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -417,7 +425,12 @@ func (s *FakeSandbox) ReadTail(ctx context.Context, p string, n int) (FileTail, 
 
 // OpenTail streams the file's last n bytes, with its whole size.
 func (s *FakeSandbox) OpenTail(ctx context.Context, p string, n int64) (io.ReadCloser, int64, error) {
-	content, at, err := s.content(p)
+	return s.openTail(p, n, s.landLocked)
+}
+
+// openTail is [FakeSandbox.OpenTail] of p as land reaches it.
+func (s *FakeSandbox) openTail(p string, n int64, land fakeLand) (io.ReadCloser, int64, error) {
+	content, at, err := s.contentBy(p, land)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -429,10 +442,15 @@ func (s *FakeSandbox) OpenTail(ctx context.Context, p string, n int64) (io.ReadC
 // OpenRange streams at most n bytes of the file from off, with its whole size:
 // nothing, with the size, for an offset at or past the end.
 func (s *FakeSandbox) OpenRange(ctx context.Context, p string, off, n int64) (io.ReadCloser, int64, error) {
+	return s.openRange(p, off, n, s.landLocked)
+}
+
+// openRange is [FakeSandbox.OpenRange] of p as land reaches it.
+func (s *FakeSandbox) openRange(p string, off, n int64, land fakeLand) (io.ReadCloser, int64, error) {
 	if err := rangeRefused(p, off, n); err != nil {
 		return nil, 0, err
 	}
-	content, at, err := s.content(p)
+	content, at, err := s.contentBy(p, land)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -494,7 +512,15 @@ func (d deliveredReader) Read(p []byte) (int, error) {
 
 // content is one file's bytes and where p landed ([FakeSandbox.landLocked]),
 // or the error a test scripted for reading it.
-func (s *FakeSandbox) content(p string) ([]byte, string, error) {
+func (s *FakeSandbox) content(p string) ([]byte, string, error) { return s.contentBy(p, s.landLocked) }
+
+// fakeLand is where the twin finds the file a path names, or why it does
+// not: in the home by the box's contract ([FakeSandbox.landLocked]), beyond it
+// as the kernel does ([FakeSandbox.beyondLocked]). s.mu is held.
+type fakeLand func(p string, write bool) (string, error)
+
+// contentBy is [FakeSandbox.content] of p as land reaches it.
+func (s *FakeSandbox) contentBy(p string, land fakeLand) ([]byte, string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.ReadErr != nil {
@@ -502,7 +528,7 @@ func (s *FakeSandbox) content(p string) ([]byte, string, error) {
 			return nil, "", err
 		}
 	}
-	at, err := s.landLocked(p, false)
+	at, err := land(p, false)
 	if err != nil {
 		return nil, "", err
 	}

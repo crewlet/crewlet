@@ -160,6 +160,47 @@ func (b *kubeBox) inHome(p string) (string, error) {
 	return path.Join(DefaultHome, rel), nil
 }
 
+// scripted is a box's files reached by scripts run in it, one exec each, its
+// stdin and stdout streamed (kube_read.go): a kubernetes box's home
+// ([kubeBox.files]), and what a kubernetes or container box reaches beyond
+// its home ([beyondWalk]). name is the box as an error names it; run execs a
+// script; walk is how its scripts walk a path, and said the refusal a walk
+// says ([kubeBox.waySaid], [beyondSaid]); readCap is the box's whole-read cap.
+type scripted struct {
+	id, name string
+	run      func(ctx context.Context, script string, stdin io.Reader, stdout, stderr io.Writer) (int, error)
+	walk     scriptWalk
+	said     func(p, said string, write bool) error
+	readCap  int
+}
+
+// files is the box's home as its scripts reach it.
+func (b *kubeBox) files() scripted {
+	return scripted{id: b.id, name: "kubernetes box " + b.id, run: b.runHome, walk: kubeWalk, said: b.waySaid,
+		readCap: b.readCap}
+}
+
+// runHome runs script from the box's home ([kubeBox.run]).
+func (b *kubeBox) runHome(ctx context.Context, script string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+	return b.run(ctx, b.script(script, ExecOptions{Cwd: DefaultHome}), stdin, stdout, stderr)
+}
+
+// capture runs script, bounded by [ControlTimeout], and is what it said; a
+// non-zero exit is an error saying why.
+func (b scripted) capture(ctx context.Context, script string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, ControlTimeout)
+	defer cancel()
+	var stdout, stderr capture
+	code, err := b.run(ctx, script, nil, &stdout, &stderr)
+	switch {
+	case err != nil:
+		return "", err
+	case code != 0:
+		return "", fmt.Errorf("exit %d: %s", code, strings.TrimSpace(stderr.String()))
+	}
+	return stdout.String(), nil
+}
+
 // The words a read's first line says of its file.
 const (
 	kubeAbsent     = "crewlet-absent"
@@ -196,6 +237,14 @@ const (
 	kubeLoops       = "crewlet-loops"
 	kubeNotDirOnWay = "crewlet-notdir"
 	kubeClosedOnWay = "crewlet-closed"
+)
+
+// The words a write beyond the home says, first, of a directory the box's
+// user cannot write or a file it may not replace ([beyondEnterWrite]), each
+// followed by the path.
+const (
+	kubeUnwritable = "crewlet-unwritable"
+	kubeReadOnly   = "crewlet-readonly"
 )
 
 // boxLinkHops is how many links a box follows on a file's way before it
@@ -325,10 +374,113 @@ func kubeWalk(p string, write bool) string {
 	return "p=" + shellword.Quote(p) + " x=\n" + kubeWay + kubeEnterRead
 }
 
-// kubeWalked is the script lines that walk abs for a write ([kubeWalk]) and
-// name the file to stage it as, stage's name beside it, as $t.
-func kubeWalked(abs, stage string) string {
-	return kubeWalk(abs, true) + `t=` + shellword.Quote(path.Base(stage)) + "\n"
+// beyondWay walks $p's directories from the root as the kernel walks them,
+// and as the person's harness reaches its file: every link followed, an
+// absolute one from the root, a relative one from where it stands, a ".."
+// from where the walk stands; past [homeLinkHops] links a loop. The rest is
+// [kubeWay]'s: anything but a directory on the way refused as what it is, and
+// a directory the box's user may not search as closed. A link leading to
+// nothing is followed, and a write makes what it names. w is the walked
+// directory, "" for the root, and p its file. It runs where [HomeFiles]
+// follows a home file's link out of the home, which the box's own contract
+// never reaches.
+const beyondWay = `w= n=
+case $p in /*) ;; *) echo ` + kubeOutside + `; exit 0 ;; esac
+r=${p#/}
+while :; do
+	case $r in */*) ;; *) break ;; esac
+	c=${r%%/*}
+	r=${r#*/}
+	case $c in
+	'' | .) ;;
+	..) w=${w%/*} ;;
+	*)
+		if [ -L "$w/$c" ]; then
+			n=$n.
+			case $n in ` + homeLinkPast + `*) echo ` + kubeLoops + `; exit 0 ;; esac
+			q=$(readlink "$w/$c" && echo .) || exit 1
+			q=${q%??}
+			case $q in /*) w= ;; esac
+			r=$q/$r
+		elif [ -e "$w/$c" ] && [ ! -d "$w/$c" ]; then
+			p=$w/$c
+			if [ -f "$p" ]; then k=file; else ` + kubeKind + `; fi
+			echo "` + kubeNotDirOnWay + ` $k $p"
+			exit 0
+		elif [ -d "$w/$c" ] && [ ! -x "$w/$c" ]; then
+			echo "` + kubeClosedOnWay + ` $w/$c"
+			exit 0
+		else
+			w=$w/$c
+		fi ;;
+	esac
+done
+p=$w/$r
+`
+
+// beyondEnterRead enters the walked directory for a read beyond the home:
+// one that is not there holds no file. A link swapped in on the way since
+// is followed, as the walk follows one.
+const beyondEnterRead = `cd -P -- "${w:-/}" 2> /dev/null || { echo ` + kubeAbsent + `; exit 0; }
+p=$r
+`
+
+// beyondEnterWrite makes and enters the walked directory for a write beyond
+// the home, refusing one the box's user cannot write, where a write stages,
+// and a file there it cannot write, which a write would replace though the
+// person made it read-only (a /nix/store file): each said by name.
+const beyondEnterWrite = `mkdir -p -- "${w:-/}" 2> /dev/null
+if ! cd -P -- "${w:-/}" 2> /dev/null || [ ! -w . ]; then
+	echo "` + kubeUnwritable + ` ${w:-/}"
+	exit 0
+fi
+if [ -e "$r" ] && [ ! -w "$r" ]; then echo "` + kubeReadOnly + ` $w/$r"; exit 0; fi
+p=$r
+`
+
+// beyondWalk is the script lines that walk p from the root ([beyondWay]) for
+// a write or a read and enter its directory, p left its last element.
+func beyondWalk(p string, write bool) string {
+	if write {
+		return "p=" + shellword.Quote(p) + "\n" + beyondWay + beyondEnterWrite
+	}
+	return "p=" + shellword.Quote(p) + "\n" + beyondWay + beyondEnterRead
+}
+
+// beyondSaid is the refusal of p, beyond box's home, that a script said of
+// its way ([beyondWay], [beyondEnterWrite]) in its line said, or nil where
+// said refuses nothing.
+func beyondSaid(box string) func(p, said string, write bool) error {
+	return func(p, said string, write bool) error {
+		word, value, _ := strings.Cut(said, " ")
+		switch word {
+		case kubeLoops:
+			return beyondLoops(box, p)
+		case kubeNotDirOnWay:
+			return notDirSaid(value, write)
+		case kubeClosedOnWay:
+			return &PathRefusedError{Path: p, Refusal: PathDenied, err: fmt.Errorf("sandbox: box %s may not "+
+				"reach %s: %s on its way is closed to the box's user by its permissions", box, p, value)}
+		case kubeUnwritable:
+			return beyondUnwritable(box, p, value)
+		case kubeReadOnly:
+			return beyondReadOnly(box, value)
+		case kubeOutside:
+			return fmt.Errorf("sandbox: box %s was asked to reach %q, which is no absolute path", box, p)
+		}
+		return nil
+	}
+}
+
+// scriptWalk is the script lines that walk a path for a write or a read and
+// enter its directory, p left its last element: [kubeWalk] in a kubernetes
+// box's home, [beyondWalk] beyond any box's home.
+type scriptWalk func(p string, write bool) string
+
+// kubeWalked is the script lines that walk abs for a write by walk and name
+// the file to stage it as, stage's name beside it, as $t.
+func kubeWalked(walk scriptWalk, abs, stage string) string {
+	return walk(abs, true) + `t=` + shellword.Quote(path.Base(stage)) + "\n"
 }
 
 // kubeRegular is the script line that refuses to replace anything at $p but
@@ -344,8 +496,11 @@ const kubeRegular = `if [ -L "$p" ] || { [ -e "$p" ] && [ ! -f "$p" ]; }; then `
 // noclobber may still open a non-regular file, or a link to one, planted
 // between `[ -e ]` and the shell's stat; the planter is the run's own user,
 // so it gains nothing.
-func staging(abs, stage string) string {
-	return kubeWalked(abs, stage) + kubeRegular + "umask 077\n" +
+func staging(abs, stage string) string { return stagingBy(kubeWalk, abs, stage) }
+
+// stagingBy is [staging] of abs walked by walk.
+func stagingBy(walk scriptWalk, abs, stage string) string {
+	return kubeWalked(walk, abs, stage) + kubeRegular + "umask 077\n" +
 		`if [ -e "$t" ] || [ -L "$t" ] || ! ( set -C; : > "$t" ); then echo "$t is taken" >&2; exit 1; fi` +
 		"\ntrap 'rm -f -- \"$t\"' EXIT\necho \"" + kubeClaimed + " $w/$t\"\ncat > \"$t\" || exit 1\n" +
 		kubeStagedSize + "\n"
@@ -362,8 +517,11 @@ func kubeSizeIs(n int64) string { return `[ "$s" = ` + strconv.FormatInt(n, 10) 
 
 // kubeWriting is WriteFile's script: content of n bytes staged beside abs as
 // stage, held to its length and renamed over a regular file or nothing.
-func kubeWriting(abs, stage string, n int64) string {
-	return staging(abs, stage) + `if ! ` + kubeSizeIs(n) + `; then echo "short $s" >&2; exit 1; fi` + "\n" +
+func kubeWriting(abs, stage string, n int64) string { return writingBy(kubeWalk, abs, stage, n) }
+
+// writingBy is [kubeWriting] of abs walked by walk.
+func writingBy(walk scriptWalk, abs, stage string, n int64) string {
+	return stagingBy(walk, abs, stage) + `if ! ` + kubeSizeIs(n) + `; then echo "short $s" >&2; exit 1; fi` + "\n" +
 		kubeRegular + `mv -f -- "$t" "$p" || exit 1` + "\necho " + kubeWritten + "\n"
 }
 
@@ -371,8 +529,11 @@ func kubeWriting(abs, stage string, n int64) string {
 // the first named it, n bytes as the engine sent it, renamed over a regular
 // file or nothing beside it. It is removed on any other exit, a refused walk
 // included, since its path is held before the walk.
-func kubeLanding(abs, staged string, n int64) string {
-	return "t=" + shellword.Quote(staged) + "\ntrap 'rm -f -- \"$t\"' EXIT\n" + kubeWalk(abs, true) +
+func kubeLanding(abs, staged string, n int64) string { return landingBy(kubeWalk, abs, staged, n) }
+
+// landingBy is [kubeLanding] of abs walked by walk.
+func landingBy(walk scriptWalk, abs, staged string, n int64) string {
+	return "t=" + shellword.Quote(staged) + "\ntrap 'rm -f -- \"$t\"' EXIT\n" + walk(abs, true) +
 		`[ "$t" = "$w/${t##*/}" ] || { echo ` + kubeMoved + `; exit 0; }` + "\nt=${t##*/}\n" + kubeStagedSize +
 		"; if ! " + kubeSizeIs(n) + `; then echo "short $s" >&2; exit 1; fi` + "\n" + kubeRegular +
 		`mv -f -- "$t" "$p" || exit 1` + "\necho " + kubeWritten + "\n"
@@ -416,7 +577,7 @@ func (b *kubeBox) WriteFile(ctx context.Context, p string, content []byte) error
 	if err != nil {
 		return err
 	}
-	return b.writeFileAt(ctx, p, abs, stage, content)
+	return b.files().writeFile(ctx, p, abs, stage, content)
 }
 
 // WriteFileStaged is [kubeBox.WriteFile] through the staged file stage, a
@@ -426,7 +587,7 @@ func (b *kubeBox) WriteFileStaged(ctx context.Context, p string, content []byte,
 	if err != nil {
 		return err
 	}
-	return b.writeFileAt(ctx, p, abs, at, content)
+	return b.files().writeFile(ctx, p, abs, at, content)
 }
 
 // stagedIn is p and stage, a name beside it, in the home.
@@ -442,34 +603,33 @@ func (b *kubeBox) stagedIn(p, stage string) (string, string, error) {
 	return abs, at, stagedBeside(p, abs, at)
 }
 
-// writeFileAt is p, abs in the home, written whole through the staged file
-// stage.
-func (b *kubeBox) writeFileAt(ctx context.Context, p, abs, stage string, content []byte) error {
-	_, err := b.write(ctx, p, kubeWriting(abs, stage, int64(len(content))), bytes.NewReader(content))
+// writeFile is p, walked as abs, written whole through the staged file stage.
+func (b scripted) writeFile(ctx context.Context, p, abs, stage string, content []byte) error {
+	_, err := b.write(ctx, p, writingBy(b.walk, abs, stage, int64(len(content))), bytes.NewReader(content))
 	return err
 }
 
 // write runs a write's script with payload on stdin, answering the line it
 // said last, and its refusal of a file that is not regular, or its failure.
-func (b *kubeBox) write(ctx context.Context, p, script string, payload io.Reader) (string, error) {
+func (b scripted) write(ctx context.Context, p, script string, payload io.Reader) (string, error) {
 	var stdout, stderr capture
-	code, err := b.run(ctx, b.script(script, ExecOptions{Cwd: DefaultHome}), payload, &stdout, &stderr)
+	code, err := b.run(ctx, script, payload, &stdout, &stderr)
 	if err != nil {
-		return "", fmt.Errorf("sandbox: kubernetes box %s could not write %s: %w", b.id, p, err)
+		return "", fmt.Errorf("sandbox: %s could not write %s: %w", b.name, p, err)
 	}
 	said := lastLine(stdout.String())
-	if refused := b.waySaid(p, said, true); refused != nil {
+	if refused := b.said(p, said, true); refused != nil {
 		return said, refused
 	}
 	switch word, value, _ := strings.Cut(said, " "); word {
 	case kubeNotRegular:
 		return said, &NotRegularFileError{Path: p, Kind: kubeKindNamed(value), Write: true}
 	case kubeMoved:
-		return said, fmt.Errorf("sandbox: kubernetes box %s: the way to %s changed between staging its write "+
-			"and landing it, so the write was not landed", b.id, p)
+		return said, fmt.Errorf("sandbox: %s: the way to %s changed between staging its write "+
+			"and landing it, so the write was not landed", b.name, p)
 	}
 	if code != 0 || (said != kubeWritten && !strings.HasPrefix(said, kubeStaged+" ")) {
-		return said, fmt.Errorf("sandbox: kubernetes box %s could not write %s (exit %d): %s", b.id, p, code,
+		return said, fmt.Errorf("sandbox: %s could not write %s (exit %d): %s", b.name, p, code,
 			strings.TrimSpace(stderr.String()))
 	}
 	return said, nil
@@ -488,7 +648,7 @@ func (b *kubeBox) WriteStream(ctx context.Context, p string, content io.Reader) 
 	if err != nil {
 		return err
 	}
-	return b.writeStreamAt(ctx, p, abs, stage, content)
+	return b.files().writeStream(ctx, p, abs, stage, content)
 }
 
 // WriteStreamStaged is [kubeBox.WriteStream] through the staged file stage.
@@ -497,21 +657,21 @@ func (b *kubeBox) WriteStreamStaged(ctx context.Context, p string, content io.Re
 	if err != nil {
 		return err
 	}
-	return b.writeStreamAt(ctx, p, abs, at, content)
+	return b.files().writeStream(ctx, p, abs, at, content)
 }
 
-// writeStreamAt is p, abs in the home, streamed through the staged file stage.
-func (b *kubeBox) writeStreamAt(ctx context.Context, p, abs, stage string, content io.Reader) error {
+// writeStream is p, walked as abs, streamed through the staged file stage.
+func (b scripted) writeStream(ctx context.Context, p, abs, stage string, content io.Reader) error {
 	source := &kubeCounted{held: &heldReader{r: readUnder(ctx, content)}}
-	said, staged := b.write(ctx, p, staging(abs, stage)+"trap - EXIT\necho \""+kubeStaged+" $s $w/$t\"\n", source)
+	said, staged := b.write(ctx, p, stagingBy(b.walk, abs, stage)+"trap - EXIT\necho \""+kubeStaged+" $s $w/$t\"\n",
+		source)
 	source.held.release()
 	at, made := kubeStagedAt(said, stage)
 	unstage := func() {
 		if !made {
 			return
 		}
-		script := "rm -f -- " + shellword.Quote(at)
-		if err := b.control(context.WithoutCancel(ctx), "remove a staged write", script); err != nil {
+		if _, err := b.capture(context.WithoutCancel(ctx), "rm -f -- "+shellword.Quote(at)); err != nil {
 			log.WarnContext(ctx, "kubernetes_box_stage_not_removed", "sandbox_id", b.id, "error", err.Error())
 		}
 	}
@@ -526,9 +686,9 @@ func (b *kubeBox) writeStreamAt(ctx context.Context, p, abs, stage string, conte
 	n, ended := source.read()
 	if !ended {
 		unstage()
-		return fmt.Errorf("sandbox: kubernetes box %s staged %s before its content ended", b.id, p)
+		return fmt.Errorf("sandbox: %s staged %s before its content ended", b.name, p)
 	}
-	_, err := b.write(context.WithoutCancel(ctx), p, kubeLanding(abs, at, n), nil)
+	_, err := b.write(context.WithoutCancel(ctx), p, landingBy(b.walk, abs, at, n), nil)
 	return err
 }
 

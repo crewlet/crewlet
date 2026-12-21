@@ -25,8 +25,8 @@
 // A run's subjects are named by its row's seat ID (ADR-0013); the handle is
 // this node's bookkeeping key, never an address. A box is touched only on its
 // launching node's host (ADR-0065, boxhost.go). [HomeFiles] resolves a refused
-// home file in its box and tries the target once, never out of the home or into
-// the work dir; a relative link (os.Root's rule) may reach ~/.crewlet,
+// home file in its box and tries the target once, wherever it leads but the
+// work dir; a relative link (os.Root's rule) may reach ~/.crewlet,
 // harmless: file access runs as its owner. What a run pushed to Gitlet is its
 // push record's account ([RunPushes]); an unreadable one is said unknown, never
 // "nothing pushed".

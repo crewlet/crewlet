@@ -1,8 +1,10 @@
 package sandbox
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"path"
 	"slices"
 	"strings"
@@ -38,6 +40,23 @@ func (s *FakeSandbox) CloseInPlace(dir string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.shut[path.Clean(dir)] = true
+}
+
+// PlantInPlace puts a file holding content at p, wherever p is, replacing
+// what was there, as the person's own files stand beyond the home.
+func (s *FakeSandbox) PlantInPlace(p string, content []byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.replaceLocked(s.clearLocked(p), slices.Clone(content))
+}
+
+// ReadOnlyInPlace makes the file or directory at p read-only to the box's
+// user, as a mode without write or a read-only mount (/nix/store) does: no
+// write replaces it, or stages in it.
+func (s *FakeSandbox) ReadOnlyInPlace(p string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.readOnly[path.Clean(p)] = true
 }
 
 // PeekInPlace is the file at p as the twin holds it, wherever p is, and
@@ -371,9 +390,10 @@ func (s *FakeSandbox) dropRecord(env map[string]string) ExecResult {
 // clearStaged answers [homeClearScript] from the model: refused where the
 // records' directory is not physically where it is asked to be, else each
 // regular record's stage removed where it is a regular file of that name in
-// its directory, resolved as the kernel does and physically in the home, then
-// every file among the records. A link among them is in the model's links,
-// never its files, so it is passed over, as the script does.
+// its directory (absolute, or relative to the home), resolved as the kernel
+// does and physically out of the work directory, then every file among the
+// records. A link among them is in the model's links, never its files, so it
+// is passed over, as the script does.
 func (s *FakeSandbox) clearStaged(env map[string]string) ExecResult {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -388,14 +408,18 @@ func (s *FakeSandbox) clearStaged(env map[string]string) ExecResult {
 	case dir != path.Join(home, env[homeRecordsAt]):
 		return ExecResult{Stdout: kubeOutside + "\n"}
 	}
+	work := path.Join(home, path.Dir(env[homeRecordsAt]))
 	for record, said := range s.files {
 		if path.Dir(record) != dir {
 			continue
 		}
 		stage := string(said)
+		if !path.IsAbs(stage) {
+			stage = home + "/" + stage
+		}
 		if base := path.Base(stage); !strings.HasPrefix(path.Base(record), ".") &&
 			strings.HasPrefix(base, homeStagedPrefix) && len(base) > len(homeStagedPrefix) {
-			if at, ok := s.cdLocked(home + "/" + path.Dir(stage)); ok && strings.HasPrefix(at+"/", home+"/") {
+			if at, ok := s.cdLocked(path.Dir(stage)); ok && !beneathOrAt(work, at) {
 				if _, file := s.files[path.Join(at, base)]; file {
 					s.clearLocked(path.Join(at, base))
 				}
@@ -404,4 +428,123 @@ func (s *FakeSandbox) clearStaged(env map[string]string) ExecResult {
 		s.clearLocked(record)
 	}
 	return ExecResult{Stdout: homeCleared + "\n"}
+}
+
+// beyondLocked is the file p, absolute and beyond the home, as the kernel
+// reaches it and [beyondWay] walks it: every link on the way followed, an
+// absolute one from the root, past [homeLinkHops] a loop; anything but a
+// directory on the way refused as what it is, a closed directory as closed;
+// a link or a special file at p refused as what it is. s.mu is held.
+func (s *FakeSandbox) beyondLocked(p string, write bool) (string, error) {
+	w, rest, hops := "/", strings.Split(path.Clean(p), "/"), 0
+	for len(rest) > 1 {
+		c := rest[0]
+		rest = rest[1:]
+		at := path.Join(w, c)
+		switch target, link := s.links[at]; {
+		case c == "" || c == ".":
+		case c == "..":
+			w = path.Dir(w)
+		case link:
+			if hops++; hops > homeLinkHops {
+				return "", beyondLoops(s.id, p)
+			}
+			if path.IsAbs(target) {
+				w = "/"
+			}
+			rest = append(strings.Split(target, "/"), rest...)
+		case s.onTheWayLocked(at) != "":
+			return "", &NotRegularFileError{Path: at, Kind: s.onTheWayLocked(at), Write: write, OnTheWay: true}
+		case s.shut[at]:
+			return "", &PathRefusedError{Path: p, Refusal: PathDenied, err: fmt.Errorf("sandbox: box %s may not "+
+				"reach %s: %s on its way is closed to the box's user by its permissions", s.id, p, at)}
+		default:
+			w = at
+		}
+	}
+	at := path.Join(w, rest[0])
+	if _, ok := s.links[at]; ok {
+		return "", &NotRegularFileError{Path: at, Kind: kindSymlink, Write: write}
+	}
+	if kind, ok := s.specials[at]; ok {
+		return "", &NotRegularFileError{Path: at, Kind: kind, Write: write}
+	}
+	return at, nil
+}
+
+// OpenWholeOutside is [FakeSandbox.OpenWhole] of p beyond the home.
+func (s *FakeSandbox) OpenWholeOutside(_ context.Context, p string) (io.ReadCloser, int64, error) {
+	if _, err := beyondPath(p); err != nil {
+		return nil, 0, err
+	}
+	return s.openWhole(p, s.beyondLocked)
+}
+
+// OpenTailOutside is [FakeSandbox.OpenTail] of p beyond the home.
+func (s *FakeSandbox) OpenTailOutside(_ context.Context, p string, n int64) (io.ReadCloser, int64, error) {
+	if _, err := beyondPath(p); err != nil {
+		return nil, 0, err
+	}
+	return s.openTail(p, n, s.beyondLocked)
+}
+
+// OpenRangeOutside is [FakeSandbox.OpenRange] of p beyond the home.
+func (s *FakeSandbox) OpenRangeOutside(_ context.Context, p string, off, n int64) (io.ReadCloser, int64, error) {
+	if _, err := beyondPath(p); err != nil {
+		return nil, 0, err
+	}
+	return s.openRange(p, off, n, s.beyondLocked)
+}
+
+// WriteOutsideStaged is [FakeSandbox.WriteStreamStaged] of p beyond the
+// home, refused as the backends refuse it: a read-only file, or a directory
+// the box's user cannot write, the nearest that stands where the directory
+// would be made.
+func (s *FakeSandbox) WriteOutsideStaged(ctx context.Context, p string, content io.Reader, stage string) error {
+	if _, _, err := beyondStaged(p, stage); err != nil {
+		return err
+	}
+	check := func() (string, error) {
+		at, err := s.beyondLocked(p, true)
+		if err != nil {
+			return "", err
+		}
+		_, link := s.links[path.Clean(stage)]
+		if link || s.existsLocked(stage) {
+			return "", fmt.Errorf("sandbox: %s is taken, so a write of %s cannot stage there", stage, p)
+		}
+		dir := path.Dir(at)
+		standing := dir
+		for standing != "/" && !s.dirLocked(standing) {
+			standing = path.Dir(standing)
+		}
+		switch {
+		case s.readOnly[standing]:
+			return "", beyondUnwritable(s.id, p, dir)
+		case s.readOnly[at]:
+			return "", beyondReadOnly(s.id, at)
+		}
+		return at, nil
+	}
+	s.mu.Lock()
+	_, refused := check()
+	s.mu.Unlock()
+	if refused != nil {
+		return refused
+	}
+	got, err := io.ReadAll(readUnder(ctx, content))
+	if err != nil {
+		return fmt.Errorf("sandbox: write %s: %w", p, err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	at, err := check()
+	if err != nil {
+		return err
+	}
+	if len(got) == 0 {
+		got = nil
+	}
+	s.replaceLocked(at, got)
+	return nil
 }

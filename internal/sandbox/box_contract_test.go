@@ -64,7 +64,13 @@ func TestAContainerBoxKeepsTheFileContract(t *testing.T) {
 // in the box's spelling is spelled as the host side, where the stand-ins'
 // execs see the home.
 func hostEdits(boxHome, hostHome string) sandboxtest.InPlace {
-	at := func(path string) string { return hostHome + strings.TrimPrefix(path, boxHome) }
+	at := func(path string) string {
+		if path == boxHome || strings.HasPrefix(path, boxHome+"/") {
+			// Cleaned: a home not made yet (a pod's) has no ".." to climb.
+			return filepath.Clean(hostHome + strings.TrimPrefix(path, boxHome))
+		}
+		return path // beyond the home, a host path: the box's scripts run on this host
+	}
 	return sandboxtest.InPlace{
 		Link: func(t *testing.T, path, target string) {
 			if rest, ok := strings.CutPrefix(target, boxHome+"/"); ok {
@@ -112,6 +118,34 @@ func hostEdits(boxHome, hostHome string) sandboxtest.InPlace {
 			})
 			if err := os.Chmod(at(path), 0); err != nil {
 				t.Fatalf("closing %s: %v", path, err)
+			}
+			return os.Geteuid() != 0
+		},
+		Plant: func(t *testing.T, path string, content []byte) {
+			if err := os.WriteFile(replaced(t, at(path)), content, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+		ReadOnly: func(t *testing.T, path string) bool {
+			// Through a handle taken first, as Close: a directory's mode keeps
+			// its search bit, which no fork executes.
+			f, err := os.Open(at(path))
+			if err != nil {
+				t.Fatalf("making %s read-only: %v", path, err)
+			}
+			info, err := f.Stat()
+			if err != nil {
+				t.Fatalf("making %s read-only: %v", path, err)
+			}
+			if info.IsDir() {
+				t.Cleanup(func() { _ = f.Chmod(0o700); _ = f.Close() }) //nolint:gosec // the case's own directory
+				err = f.Chmod(0o500)
+			} else {
+				t.Cleanup(func() { _ = f.Chmod(0o600); _ = f.Close() })
+				err = f.Chmod(0o400)
+			}
+			if err != nil {
+				t.Fatalf("making %s read-only: %v", path, err)
 			}
 			return os.Geteuid() != 0
 		},

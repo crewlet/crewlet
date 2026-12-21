@@ -1110,7 +1110,12 @@ func (b *containerBox) OpenRange(ctx context.Context, path string, off, n int64)
 // ([openRegularIn]). The home is closed once the file is open; the open file
 // holds no path anything could move.
 func openHomeFile(l boxLayout, rel, path string) (io.ReadCloser, error) {
-	f, err := openHomeRegular(l, rel)
+	return openFileBy(l, path, func() (*os.File, error) { return openHomeRegular(l, rel) })
+}
+
+// openFileBy is [openHomeFile] of the file open opens.
+func openFileBy(l boxLayout, path string, open func() (*os.File, error)) (io.ReadCloser, error) {
+	f, err := open()
 	switch {
 	case absent(err):
 		return absentFile(), nil
@@ -1128,7 +1133,12 @@ func openHomeFile(l boxLayout, rel, path string) (io.ReadCloser, error) {
 // home: the file's last n bytes as its size stood at the open, a SECTION for
 // [readHomeTail]'s reason, closed with the file.
 func openHomeTail(l boxLayout, rel, path string, n int64) (io.ReadCloser, int64, error) {
-	f, err := openHomeRegular(l, rel)
+	return openTailBy(l, path, n, func() (*os.File, error) { return openHomeRegular(l, rel) })
+}
+
+// openTailBy is [openHomeTail] of the file open opens.
+func openTailBy(l boxLayout, path string, n int64, open func() (*os.File, error)) (io.ReadCloser, int64, error) {
+	f, err := open()
 	switch {
 	case absent(err):
 		return absentFile(), 0, nil
@@ -1147,7 +1157,13 @@ func openHomeTail(l boxLayout, rel, path string, n int64) (io.ReadCloser, int64,
 // SECTION for [readHomeTail]'s reason, closed with the file. An offset at or
 // past that size is nothing, with the size.
 func openHomeRange(l boxLayout, rel, path string, off, n int64) (io.ReadCloser, int64, error) {
-	f, err := openHomeRegular(l, rel)
+	return openRangeBy(l, path, off, n, func() (*os.File, error) { return openHomeRegular(l, rel) })
+}
+
+// openRangeBy is [openHomeRange] of the file open opens.
+func openRangeBy(l boxLayout, path string, off, n int64, open func() (*os.File, error)) (io.ReadCloser, int64,
+	error) {
+	f, err := open()
 	switch {
 	case absent(err):
 		return absentFile(), 0, nil
@@ -1218,7 +1234,12 @@ func readHomeFile(l boxLayout, rel, path string, limit int) ([]byte, error) {
 // a SECTION to that size, so bytes written after the open are not read.
 // Refused past limit as [readHomeFile] refuses it, the file closed.
 func openHomeWhole(l boxLayout, rel, path string, limit int) (io.ReadCloser, int64, error) {
-	f, err := openHomeRegular(l, rel)
+	return openWholeBy(l, path, limit, func() (*os.File, error) { return openHomeRegular(l, rel) })
+}
+
+// openWholeBy is [openHomeWhole] of the file open opens.
+func openWholeBy(l boxLayout, path string, limit int, open func() (*os.File, error)) (io.ReadCloser, int64, error) {
+	f, err := open()
 	switch {
 	case absent(err):
 		return absentFile(), 0, nil

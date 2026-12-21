@@ -150,16 +150,17 @@ func TestAHomeFilesResolutionBoundIsLinuxs(t *testing.T) {
 }
 
 // A CLEAR OF STAGED HOME WRITES REMOVES WHAT ITS RECORDS NAME AND NOTHING
-// ELSE, IN EVERY SHELL A BOX RUNS: a recorded stage goes, with its records and
-// what a killed record write staged among them; another writer's stage beside
-// it, a backend's own, one another directory's records name, a link, a
-// directory, a recorded name without the stage's prefix, one physically out of
-// the home, one a record that is a link names, all stay. Records reached
-// through a link are refused whole; none at all is nothing to clear.
+// ELSE, IN EVERY SHELL A BOX RUNS: a recorded stage goes, in the home or out
+// of it (named relative to the home, through a link, or absolute), with its
+// records and what a killed record write staged among them; another writer's
+// stage beside it, a backend's own, one another directory's records name, a
+// link, a directory, a recorded name without the stage's prefix, one in the
+// work directory however named, one a linked record names, all stay. Records
+// reached through a link are refused whole; none is nothing to clear.
 //
 // Mutation: drop the prefix check, the physical check of the records or of a
 // stage's directory, or the regular-file check of a stage or a record, and a
-// kept file goes.
+// kept file goes; clear only a stage in the home, and one beyond it stays.
 func TestAHomeFilesClearRemovesWhatItsRecordsNameAndNothingElseInEveryShell(t *testing.T) {
 	t.Parallel()
 	for shell, argv := range sweepShells(t) {
@@ -178,12 +179,18 @@ func TestAHomeFilesClearRemovesWhatItsRecordsNameAndNothingElseInEveryShell(t *t
 				"home/d/forged":           "d/.crewlet-home-B",
 				"home/d/.crewlet-write-y": "x", "home/d/notes": "x", "home/d/.crewlet-home-C": "x",
 				"outside/.crewlet-home-O": "x", "outside/.crewlet-home-V": "x", "outside/.crewlet-home-E": "x",
+				"outside/.crewlet-home-S": "x", "home/.crewlet/other/.crewlet-home-W": "x",
+				"home/.crewlet/.crewlet-home-X": "x", "home/.crewlet/.crewlet-home-Y": "x",
 				"home/.crewlet/home-staged/A":              "d/.crewlet-home-A",
 				"home/.crewlet/home-staged/L":              "d/.crewlet-home-L",
 				"home/.crewlet/home-staged/D":              "d/.crewlet-home-D",
 				"home/.crewlet/home-staged/O":              "../outside/.crewlet-home-O",
 				"home/.crewlet/home-staged/N":              "d/notes",
 				"home/.crewlet/home-staged/V":              "via/.crewlet-home-V",
+				"home/.crewlet/home-staged/S":              filepath.Join(dir, "outside/.crewlet-home-S"),
+				"home/.crewlet/home-staged/W":              ".crewlet/other/.crewlet-home-W",
+				"home/.crewlet/home-staged/X":              filepath.Join(dir, "home/.crewlet/.crewlet-home-X"),
+				"home/.crewlet/home-staged/Y":              "work/.crewlet-home-Y",
 				"home/.crewlet/home-staged/.crewlet-tmp-r": "partial",
 				"home/.crewlet/other/C":                    "d/.crewlet-home-C",
 				"outside/recs/E":                           "../outside/.crewlet-home-E",
@@ -194,6 +201,7 @@ func TestAHomeFilesClearRemovesWhatItsRecordsNameAndNothingElseInEveryShell(t *t
 				}
 			}
 			for at, target := range map[string]string{"home.link": "home", "home/via": "../outside",
+				"home/work":              dir + "/home.link/.crewlet",
 				"home/d/.crewlet-home-L": "notes", "home/.crewlet/linked": "../../outside/recs",
 				"home/.crewlet/home-staged/K": "../../d/forged"} {
 				if err := os.Symlink(target, filepath.Join(dir, at)); err != nil {
@@ -219,7 +227,10 @@ func TestAHomeFilesClearRemovesWhatItsRecordsNameAndNothingElseInEveryShell(t *t
 			}
 			for f := range files {
 				_, err := os.Lstat(filepath.Join(dir, f))
-				switch cleared := f == "home/d/.crewlet-home-A" || strings.HasPrefix(f, "home/.crewlet/home-staged/"); {
+				cleared := f == "home/d/.crewlet-home-A" || f == "outside/.crewlet-home-O" ||
+					f == "outside/.crewlet-home-V" || f == "outside/.crewlet-home-S" ||
+					strings.HasPrefix(f, "home/.crewlet/home-staged/")
+				switch {
 				case cleared && err == nil:
 					t.Errorf("the clear left %s", f)
 				case !cleared && err != nil:
