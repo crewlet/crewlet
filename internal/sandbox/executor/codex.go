@@ -247,6 +247,9 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	if len(crewletServers(req.MCPServers)) > 0 {
 		b.WriteString(codexBridgeCheck(req, paths))
 	}
+	if session.Continues {
+		b.WriteString(codexResume(paths, session.ID))
+	}
 
 	// AND ONCE THE THREAD IS KNOWN, ITS ROLLOUT, named for the live count
 	// ([codexPointer]), then its sub-agents' as they start ([codexSpawnedPointer]).
@@ -419,22 +422,44 @@ func codexBridgeCheck(req sandbox.RunRequest, paths Paths) string {
 		}
 		bridges = append(bridges, b)
 	}
-	config, _ := json.Marshal(map[string]any{"socket": paths.CodexSocket(),
-		"wait_seconds": waitSeconds(codexBridgeCheckWait), "bridges": bridges}) // strings and ints cannot fail to encode
-	q := shellword.Quote
-	return fmt.Sprintf(`printf '%%s\n' %s > "$rr/bridge.json" || exit 1
-"$rh" -adapter codex-bridge -config "$rr/bridge.json" < /dev/null &
-cpid=$!
-while kill -0 "$cpid" 2> /dev/null; do [ -z "$endasked" ] || { end "$cpid"; endbefore; }; sleep 0.1; done
-wait "$cpid" || { echo 'crewlet: the run does not start: Codex would not hand its model the engine'"'"'s own tools under their own names, or that could not be checked (above)' >&2; exit 1; }
-`, q(string(config)))
+	return codexAsk("codex-bridge", map[string]any{"socket": paths.CodexSocket(),
+		"wait_seconds": waitSeconds(codexAskWait), "bridges": bridges},
+		"Codex would not hand its model the engine's own tools under their own names, or that could not be checked")
 }
 
-// codexBridgeCheckWait bounds each answer the bridge check waits for: the
-// listing starts every MCP server, the bridge under its own startup bound
-// ([codexMCPStartupWait]), past which the run would fail anyway, so that and
-// the helper's own thirty-second bound on an answer.
-const codexBridgeCheckWait = codexMCPStartupWait + 30*time.Second
+// codexResume is the part of a continued run's script that has the note
+// helper's codex-resume load the session's thread on this launch's model and
+// effort before `exec --remote … resume` joins it (internal/notehelper): Codex
+// resumes a thread on the ones its last turn recorded, so an entry the operator
+// moved to another model, or the next entry of a chain, would run on the
+// earlier one. A run that cannot is not started, never run on the earlier one.
+func codexResume(paths Paths, thread string) string {
+	return `if [ "$k" = yes ]; then
+` + codexAsk("codex-resume", map[string]any{"socket": paths.CodexSocket(), "wait_seconds": waitSeconds(codexAskWait),
+		"thread": thread}, "Codex would not resume the session on this launch's model") + `fi
+`
+}
+
+// codexAsk is the part of a Codex run's script that has the note helper's
+// adapter, handed config, ask the app-server before the thread starts: in the
+// background, so an end request is taken while it waits. The run does not
+// start unless it exits 0, why after the helper's own words.
+func codexAsk(adapter string, config map[string]any, why string) string {
+	raw, _ := json.Marshal(config) // strings and ints cannot fail to encode
+	q := shellword.Quote
+	return fmt.Sprintf(`printf '%%s\n' %[1]s > "$rr/%[2]s.json" || exit 1
+"$rh" -adapter %[2]s -config "$rr/%[2]s.json" < /dev/null &
+cpid=$!
+while kill -0 "$cpid" 2> /dev/null; do [ -z "$endasked" ] || { end "$cpid"; endbefore; }; sleep 0.1; done
+wait "$cpid" || { echo %[3]s >&2; exit 1; }
+`, q(string(raw)), adapter, q("crewlet: the run does not start: "+why+" (above)"))
+}
+
+// codexAskWait bounds each answer [codexAsk] waits for: a tool listing, or a
+// thread's load, starts every MCP server, the bridge under its own startup
+// bound ([codexMCPStartupWait]), past which the run would fail anyway, so that
+// and the helper's own thirty-second bound on an answer.
+const codexAskWait = codexMCPStartupWait + 30*time.Second
 
 // sha256Hex is the SHA-256 of s in hex.
 func sha256Hex(s string) string {
