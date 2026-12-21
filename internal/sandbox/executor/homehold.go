@@ -176,17 +176,40 @@ func holdHomeAt(live, held string) string {
 			`if [ -e "$k" ]; then cp "$k" "$hPART" && mv -f "$hPART" "$h"; else : > "$hNONE"; fi )`)
 }
 
+// HeldRefresh names the process keeping a run's shared holds live
+// ([heldRefresh]), as [Paths.HoldBeat] does a turn's beat.
+func (p Paths) HeldRefresh() string { return p.WorkDir() + "/held-refresh" }
+
 // heldRefresh is the shell, begun by every run's script ([endPrologue]),
 // keeping the run's shared holds live for holders on other hosts: the entry
 // each of its records names ([heldTarget], [heldToken]) touched at once and
 // every [heldRefreshSeconds] while the script lives, never made where it is
-// gone. In the background on none of the script's streams, so nothing waits
-// on it, it looks for the script each second and ends within one of it.
+// gone. Its own sh, on none of the script's streams, so nothing waits on it,
+// in the script's process group, so the job's stop ends it; it looks for the
+// script each second, ending within one of it. The script marks it by id and
+// nonce ([Paths.HeldRefresh]), so nothing of it is written after the script,
+// and the next job's clear ends one whose script's id still answers
+// ([heldRefreshStop]).
 func heldRefresh(paths Paths) string {
-	return fmt.Sprintf(`( hrn=0; while kill -0 $$ 2> /dev/null; do if [ "$hrn" -le 0 ]; then hrn=%[1]d; for hrr in %[2]s/*%[3]s; do `+
-		`hrc=${hrr%%%[3]s}; [ -f "$hrr" ] && [ ! -L "$hrr" ] && [ -f "$hrc%[4]s" ] && [ ! -L "$hrc%[4]s" ] || continue; `+
-		`touch -c -- "$(cat "$hrc%[4]s")%[5]s.d/$(cat "$hrr")" 2> /dev/null; done; fi; hrn=$((hrn-1)); sleep 1 || break; done ) `+
-		`> /dev/null 2>&1 < /dev/null &`+"\n", heldRefreshSeconds, shellword.Quote(paths.WorkDir()), heldToken, heldTarget, heldShared)
+	loop := fmt.Sprintf(`hm=$2 hx=$4 hs=$5 hw=$6; trap '[ "$(cat "$hm" 2> /dev/null)" != "$$ $hx" ] || rm -f "$hm"' EXIT; `+
+		`trap 'exit 0' HUP INT TERM; `+
+		`hrn=0; while kill -0 "$hs" 2> /dev/null; do if [ "$hrn" -le 0 ]; then hrn=%[1]d; for hrr in "$hw"/*%[2]s; do `+
+		`hrc=${hrr%%%[2]s}; [ -f "$hrr" ] && [ ! -L "$hrr" ] && [ -f "$hrc%[3]s" ] && [ ! -L "$hrc%[3]s" ] || continue; `+
+		`touch -c -- "$(cat "$hrc%[3]s")%[4]s.d/$(cat "$hrr")" 2> /dev/null; done; fi; hrn=$((hrn-1)); sleep 1 || exit 0; done`,
+		heldRefreshSeconds, heldToken, heldTarget, heldShared)
+	q := shellword.Quote
+	m := q(paths.HeldRefresh())
+	return `hrx=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n'); if [ -n "$hrx" ]; then sh -c ` + q(loop) +
+		` crewlet-held-refresh -refresh ` + m + ` -refresh-nonce "$hrx" "$$" ` + q(paths.WorkDir()) +
+		` > /dev/null 2>&1 < /dev/null & printf '%s %s' "$!" "$hrx" > ` + m + `.next && mv -f ` + m + `.next ` + m +
+		" || :; fi\n"
+}
+
+// heldRefreshStop is the line of the next job's clear, after [holdStops],
+// whose holdstop it uses, ending a refresher a run's script left
+// ([heldRefresh]) before the put-backs: it marks no entry of the next run's.
+func heldRefreshStop(paths Paths) string {
+	return "holdstop " + shellword.Quote(paths.HeldRefresh()) + " -refresh -refresh-nonce\n"
 }
 
 // holdHomeShell is the shell holding live, a file of the home's, at held

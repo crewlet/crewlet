@@ -620,10 +620,11 @@ func (r *Runner) ClearArtifacts(ctx context.Context, box sandbox.Sandbox) ([]san
 	p := PathsFor(box)
 	// The work directory is opened first, a run having perhaps locked it, ahead
 	// of every step that reads or writes in it (a mend's record, a held home
-	// file, a hold's pid); then a Stop hook and a turn's beat the run's script
-	// left running are ended, waiting for their last write ([holdStops]), so
-	// neither marks nor tries into this job's files.
-	if _, err := box.Exec(ctx, openWorkDir(p)+"\n"+holdStops(p), sandbox.ExecOptions{}); err != nil {
+	// file, a hold's pid); then a Stop hook, a turn's beat and a holds'
+	// refresher the run's script left running are ended, waiting for their
+	// last write ([holdStops], [heldRefreshStop]), so none marks or tries into
+	// this job's files.
+	if _, err := box.Exec(ctx, openWorkDir(p)+"\n"+holdStops(p)+heldRefreshStop(p), sandbox.ExecOptions{}); err != nil {
 		return nil, fmt.Errorf("executor: opening the work directory and ending a prior run's holds: %w", err)
 	}
 	var left []sandbox.HomeLeft
@@ -695,7 +696,7 @@ func (r *Runner) launchClears(p Paths) []string {
 		p.Launch(), p.HarnessScript(), p.ClearScript(), p.SessionRecord(), p.SessionRecord() + ".next", p.HomeStaged(), p.SessionReport(), p.sessionReportStaging(), p.SessionCarried(),
 		p.MCPConfig(), p.MCPConfigFresh(),
 		p.BrowserRelay(), p.BrowserRelayContinued(), p.BrowserRelayFresh(), p.BrowserRelayLog(),
-		p.JobScript(), p.JobScript() + ".next", p.JobEnded(), p.JobEnded() + ".next",
+		p.JobScript(), p.JobScript() + ".next", p.JobEnded(), p.JobEnded() + ".next", p.HeldRefresh(), p.HeldRefresh() + ".next",
 		p.CountRecord(), p.CountRecord() + ".next", p.Over(),
 		// THE ERROR STREAM TOO, and the event stream below, so each job
 		// writes them as new files: a `>` into the last job's would cut it

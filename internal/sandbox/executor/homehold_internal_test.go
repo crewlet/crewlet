@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -796,6 +797,63 @@ func TestAHolderWhoseEntryLapsedWritesNothingBack(t *testing.T) {
 				t.Errorf("the lapsed holder's records stand after its put-back: %q", left)
 			}
 		})
+	}
+}
+
+// A HOLD REFRESHER LIVES NO LONGER THAN ITS RUN: it holds none of the
+// script's streams, and once the script has ended it goes, its mark with it;
+// one whose script's id still answers (a script stuck past its job's stop, or
+// an id reused) is ended by the next job's clear, before the put-backs.
+//
+// Mutations, each red: look for no script; hand it the script's streams;
+// leave it out of the clear.
+func TestAHoldRefresherLivesNoLongerThanItsRun(t *testing.T) {
+	t.Parallel()
+	target := filepath.Join(t.TempDir(), "settings.json")
+	putAt(t, target, `{"theme":"dark"}`)
+	boxes, paths := linkedBoxes(t, 1, target, false)
+	box, p := boxes[0], paths[0]
+	if err := execOK(t.Context(), box, holdHomeShell(p.CopilotSettings(), p.CopilotHeldSettings()), "holding"); err != nil {
+		t.Fatal(err)
+	}
+	mark := shellword.Quote(p.HeldRefresh())
+	// THE MARK SAYS ITS PROCESS, whose streams are read while it runs; then,
+	// its script ended, the process is waited out by its nonce.
+	marked := `until [ -s ` + mark + ` ]; do sleep 0.1; done; read -r rp rx < ` + mark + `; `
+	running := `holds() { [ -r "/proc/$rp/cmdline" ] && tr '\000' '\n' < "/proc/$rp/cmdline" | grep -qx "$rx"; }; `
+	streams := `for fd in 0 1 2; do [ "$(readlink "/proc/$rp/fd/$fd")" = /dev/null ] || ` +
+		`{ echo "the refresher holds stream $fd: $(readlink "/proc/$rp/fd/$fd")" >&2; exit 1; }; done; `
+	pidAt := filepath.Join(t.TempDir(), "refresher")
+	script := heldRefresh(p) + marked + running + `holds || { echo "no refresher runs" >&2; exit 1; }; ` + streams +
+		`printf '%s %s' "$rp" "$rx" > ` + shellword.Quote(pidAt)
+	if err := execOK(t.Context(), box, script, "running a run's script"); err != nil {
+		t.Fatal(err)
+	}
+	after := `read -r rp rx < ` + shellword.Quote(pidAt) + `; ` + running + `i=0; while holds && [ "$i" -lt 600 ]; do ` +
+		`sleep 0.1; i=$((i+1)); done; ! holds || { echo "the refresher outlived its script" >&2; exit 1; }; ` +
+		`[ ! -e ` + mark + ` ] || { echo "the refresher's mark outlived it" >&2; exit 1; }`
+	if err := execOK(t.Context(), box, after, "waiting out the script's refresher"); err != nil {
+		t.Error(err)
+	}
+	// A SCRIPT WHOSE ID STILL ANSWERS: its shell becomes a long sleep.
+	stuck := filepath.Join(t.TempDir(), "stuck")
+	if err := execOK(t.Context(), box, `sh -c '`+strings.ReplaceAll(heldRefresh(p), `'`, `'\''`)+
+		`exec sleep 3600' > /dev/null 2>&1 < /dev/null & echo $! > `+shellword.Quote(stuck)+`; `+marked+
+		`printf '%s %s' "$rp" "$rx" > `+shellword.Quote(pidAt), "starting a stuck script"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if pid, err := strconv.Atoi(strings.TrimSpace(readAt(stuck))); err == nil {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
+	})
+	if _, err := NewCopilot().ClearArtifacts(t.Context(), box); err != nil {
+		t.Fatal(err)
+	}
+	gone := `read -r rp rx < ` + shellword.Quote(pidAt) + `; ` + running +
+		`! holds || { echo "the refresher of a script still answering outlived the clear" >&2; exit 1; }`
+	if err := execOK(t.Context(), box, gone, "looking for the refresher after the clear"); err != nil {
+		t.Error(err)
 	}
 }
 
