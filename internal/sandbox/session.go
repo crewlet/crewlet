@@ -1593,6 +1593,15 @@ func resumeRefused(run PendingRun, result Result) bool {
 		!result.Success && run.Stop == nil && run.Lost == nil && !run.asked()
 }
 
+// outgrewItsModel reports whether a job ran out of its model's context
+// ([ranOutOfContext]) in the session it CONTINUED, by the box's record and the
+// token's word as [resumeRefused] reads them: a session written under a larger
+// window that its harness could not bring under this model's, where one the job
+// started holds only its own brief and work.
+func outgrewItsModel(run PendingRun, result Result) bool {
+	return ranOutOfContext(run, result) && result.Continued && run.Launch.SessionStart != SessionStartFresh
+}
+
 // sessionSpent is how a job failed in a way every later launch of its session
 // meets again, "" where it did not: out of context, refused by its provider,
 // or its resume refused by its harness.

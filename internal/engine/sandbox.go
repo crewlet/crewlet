@@ -1288,9 +1288,9 @@ type resumeInput struct {
 	Rotated *runner.Rotated
 
 	// Refused is set by the resume itself too: the session the run continued
-	// was refused, its request by its provider or its resume by its harness,
-	// so the turn carries its round on once in a fresh session
-	// ([sessionRefused]).
+	// was refused, its request by its provider or its resume by its harness, or
+	// no longer fits its model, so the turn carries its round on once in a fresh
+	// session ([sessionRefused]).
 	Refused *runner.Refused
 
 	// Limited is set by the resume too: the run met its model's limit before
@@ -4559,17 +4559,17 @@ func underlay(env, defaults map[string]string) map[string]string {
 }
 
 // sessionRefused decides whether a collected run is carried on because the
-// session it CONTINUED was refused: its provider refused the request it made
-// (sandbox.RunEnding.Refused), or its harness refused to resume it
-// (sandbox.RunEnding.ResumeRefused). That session is retired at the
-// collection, so the round is relaunched once in a session of its own, which
-// holds nothing of what was refused.
+// session it CONTINUED was refused before the model did any work: its provider
+// refused the request it made (sandbox.RunEnding.Refused), its harness refused
+// to resume it (sandbox.RunEnding.ResumeRefused), or it no longer fits its
+// model's context (sandbox.RunEnding.ContextExhausted). That session is retired
+// at the collection, so the round is relaunched once in a session of its own.
 //
 // ALL OF IT MUST HOLD: a completion; a refused ending; and a job not itself
 // such a relaunch, whatever refused it (once per round). A provider's refusal
 // also needs a session its box said it continued (one it started leaves a
-// fresh one nothing to drop; [refusedSaid]); a refused resume's collection
-// judged that already (internal/sandbox's resumeRefused).
+// fresh one nothing to drop; [refusedSaid]); the other two's collection judged
+// that already (internal/sandbox's resumeRefused, outgrewItsModel).
 func sessionRefused(ctx context.Context, in resumeInput) *runner.Refused {
 	run := in.Run
 	if in.Asked != nil || in.Lost != nil || run.Launch.FollowUp == sandbox.FollowUpSessionRefused {
@@ -4581,6 +4581,12 @@ func sessionRefused(ctx context.Context, in resumeInput) *runner.Refused {
 		refused.Cause, refused.Said = executorkeep.LossRequestRefused, refusedMessage(in.Ended)
 	case in.Ended.ResumeRefused:
 		refused.Cause = executorkeep.LossResumeRefused
+	case in.Ended.ContextExhausted && len(in.Bridged.Calls) == 0 && in.OutputTokens == 0 &&
+		in.SpendGap != types.SpendUnknown:
+		// ONLY WHERE THE RUN IS KNOWN TO HAVE DONE NOTHING: one that worked and
+		// then filled its context is collected, its work the round's, and so is
+		// one whose spend nobody read, whose zero says nothing.
+		refused.Cause = executorkeep.LossContextExhausted
 	default:
 		return nil
 	}

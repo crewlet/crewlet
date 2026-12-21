@@ -4286,8 +4286,8 @@ const (
 	FollowUpSignInReplaced FollowUpReason = "sign_in_replaced"
 	// FollowUpSessionRefused is a job relaunched in a fresh session because the
 	// session the job before it continued was refused: its provider refused the
-	// request it makes, or its harness refused to resume it. ONCE, whatever the
-	// cause: refused again, it is collected.
+	// request it makes, its harness refused to resume it, or it no longer fits
+	// its model. ONCE, whatever the cause: refused again, it is collected.
 	FollowUpSessionRefused FollowUpReason = "session_refused"
 	// FollowUpLimitedBeforeWork is a job relaunched on the next executor member
 	// because the job before it met its model's usage limit before any work.

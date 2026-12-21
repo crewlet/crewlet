@@ -182,7 +182,7 @@
   - `internal/sandbox.TestTheLaunchAfterARefusedResumeStartsFreshSayingSo`
   - `internal/sandbox/executor.TestAHermesResumeItsClientDroppedIsARefusedResume`
   - `internal/engine.TestARunWhoseResumeItsHarnessRefusedIsRelaunchedFreshOnce`
-  - `internal/agent/runner.TestARoundWhoseResumeItsHarnessRefusedIsCarriedOnFresh`
+  - `internal/agent/runner.TestARoundWhoseSessionCouldNotBeTakenUpIsCarriedOnFresh`
   - `internal/executordomain.TestAnEndWhoseCaptureGoesWithItAbsorbsNothing`
   - `internal/executordomain.TestARetiredRowSaysHowItsSessionWasSpent`
   - `internal/executordomain.TestASeatsSearchFindsEverySessionHoldingEveryWord`

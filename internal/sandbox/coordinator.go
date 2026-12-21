@@ -304,6 +304,10 @@ type RunEnding struct {
 	// continued ([resumeRefused]): the resume carries its round on once in a
 	// fresh session, as a refused request's.
 	ResumeRefused bool
+	// ContextExhausted says the session the run continued no longer fits its
+	// model's context ([outgrewItsModel]): where the run ended on it before any
+	// work, the resume carries its round on once in a fresh session too.
+	ContextExhausted bool
 	// At is when the ending was FIRST read back from its box
 	// ([LaunchRecord.CollectedAt]): the instant a vendor reset named as a time of
 	// day ("resets 4:30pm") is the next occurrence after. The first, because a
@@ -1966,7 +1970,8 @@ func (c *Coordinator) completeAdmitted(adm admitted, ev types.ExecutorFinished,
 		SpendGap: result.SpendGap,
 		Ended: RunEnding{Text: result.Text, Error: result.Error, Event: result.Event,
 			Limits: result.Limits, NoLimitExit: result.NoLimitExit, Success: result.Success, At: run.Launch.CollectedAt,
-			Refused: requestRefused(run, result), ResumeRefused: resumeRefused(run, result)},
+			Refused: requestRefused(run, result), ResumeRefused: resumeRefused(run, result),
+			ContextExhausted: outgrewItsModel(run, result)},
 	}, seen)
 	return err
 }
