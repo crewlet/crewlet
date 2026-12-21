@@ -142,6 +142,7 @@ type checkoutRepoHome struct {
 	Dir     string   `json:"dir"`
 	Roots   []string `json:"roots"`
 	Plugins []string `json:"plugins,omitempty"`
+	Agents  []string `json:"agents,omitempty"`
 	Servers []string `json:"servers,omitempty"`
 }
 

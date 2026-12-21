@@ -63,14 +63,16 @@ func agyRepoConfig(req sandbox.RunRequest, paths Paths, servers []string, hook, 
 // agyHome is the box home whose config 1.5.30 loads at every start
 // (measured): its customization root ([Paths.AgyCustomizations]) and the
 // home's root directory in every spelling, each with its hooks.json,
-// mcp_config.json, agents and plugins, and the plugins alone of its own
-// directory ([Paths.AgyHome]) and of its builtin one ([Paths.AgyBuiltin]);
-// held to the run's servers. The run directory, a root too, is made afresh
-// for each start ([agyRunDir]).
+// mcp_config.json, agents and plugins; the plugins alone of its own directory
+// ([Paths.AgyHome]) and of its builtin one ([Paths.AgyBuiltin]); and the
+// agents alone, their own and their plugins', of [Paths.AgyGemini] and
+// [Paths.AgyHome]; held to the run's servers. The run directory, a root too,
+// is made afresh for each start ([agyRunDir]).
 func agyHome(paths Paths, servers []string) *checkoutRepoHome {
 	rel := func(dir string) string { return strings.TrimPrefix(dir, paths.Home+"/") }
 	return &checkoutRepoHome{Dir: paths.Home, Roots: append([]string{rel(paths.AgyCustomizations())}, agyRootDirs...),
-		Plugins: []string{rel(paths.AgyHome()), rel(paths.AgyBuiltin())}, Servers: servers}
+		Plugins: []string{rel(paths.AgyHome()), rel(paths.AgyBuiltin())},
+		Agents:  []string{rel(paths.AgyGemini()), rel(paths.AgyHome())}, Servers: servers}
 }
 
 // agyFiringLimit bounds the files one agy-nested firing hands, each counted

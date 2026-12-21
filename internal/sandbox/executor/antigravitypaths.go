@@ -4,7 +4,13 @@ package executor
 // its conversations and each conversation's brain. ANTIGRAVITY_CONFIG_REL_DIR
 // and ANTIGRAVITY_EXECUTABLE_DATA_DIR are unset for the harness
 // ([agySwitchesOff]), so this is where 1.5.30 keeps them.
-func (p Paths) AgyHome() string { return p.Home + "/.gemini/antigravity-cli" }
+func (p Paths) AgyHome() string { return p.AgyGemini() + "/antigravity-cli" }
+
+// AgyGemini holds Antigravity CLI's customization root and its own
+// directory. Its agents/ and each of its plugins' agents/ define agents a run
+// may start as, though neither its hooks.json nor its mcp_config.json loads
+// (measured on 1.5.30), so its agents are held to the run's ([agyHome]).
+func (p Paths) AgyGemini() string { return p.Home + "/.gemini" }
 
 // AgyBuiltin is where Antigravity CLI 1.5.30 writes what it ships at a home's
 // first start, its builtin plugins (swarm) among them, and leaves it as later
@@ -17,7 +23,7 @@ func (p Paths) AgyBuiltin() string { return p.AgyHome() + "/builtin" }
 // a person's session does (measured on 1.5.30). Its rules and skills are the
 // seat's memory; its two configs are held to the run's names ([agyHome]) and
 // never kept.
-func (p Paths) AgyCustomizations() string { return p.Home + "/.gemini/config" }
+func (p Paths) AgyCustomizations() string { return p.AgyGemini() + "/config" }
 
 // AgyHooksConfig is the home's hooks.json under [Paths.AgyCustomizations],
 // named apart so the memory sweep holds the seat's rules and skills off it
