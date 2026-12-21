@@ -714,6 +714,91 @@ func TestAnEntrysAgeIsReadOffTheClocksLastDigits(t *testing.T) {
 	}
 }
 
+// A HOLDER WHOSE ENTRY LAPSED WRITES NOTHING BACK: a box paused past the
+// lease, its entry dropped by a holder on another host, which may have put
+// the person's own back since, at its end (or its box's clear) changes
+// nothing beside the file nor the file, says so, and leaves no record:
+// whether another holder still holds it, the one that dropped it has since
+// died, or the shared hold has gone with its last holder.
+//
+// Mutations, each red: release as if the entry stood; say nothing where the
+// shared hold has gone.
+func TestAHolderWhoseEntryLapsedWritesNothingBack(t *testing.T) {
+	t.Parallel()
+	const person, run = `{"theme":"dark"}`, `{"run":2}`
+	for _, tc := range []struct {
+		name        string
+		droppedDied bool // the other holder, on another host, has since gone quiet
+		sharedGone  bool // the shared hold went with its last holder
+		clear       bool
+	}{
+		{name: "another holder still holds it"},
+		{name: "the one that dropped it has died", droppedDied: true},
+		{name: "the one that dropped it has died, at the clear", droppedDied: true, clear: true},
+		{name: "the shared hold is gone", sharedGone: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			target := filepath.Join(t.TempDir(), "settings.json")
+			putAt(t, target, person)
+			boxes, paths := linkedBoxes(t, 2, target, false)
+			for i := range boxes {
+				if err := execOK(t.Context(), boxes[i], holdHomeShell(paths[i].CopilotSettings(),
+					paths[i].CopilotHeldSettings()), "holding"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			entry := func(i int) string {
+				return target + heldShared + ".d/" + readAt(paths[i].CopilotHeldSettings()+heldToken)
+			}
+			other := entry(1)
+			if err := os.Remove(entry(0)); err != nil {
+				t.Fatal(err)
+			}
+			if tc.droppedDied {
+				putAt(t, other, "elsewhere.example.com\n/home/crewlet/.copilot/settings.json\n")
+				then := time.Now().Add(-time.Hour)
+				if err := os.Chtimes(other, then, then); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.sharedGone {
+				for _, f := range []string{target + heldShared, target + heldShared + ".d"} {
+					if err := os.RemoveAll(f); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			putAt(t, target, run)
+			cmd := putBackHome(paths[0].CopilotSettings(), paths[0].CopilotHeldSettings(), sandbox.HomeLeftSettings)
+			if tc.clear {
+				cmd = "chl=1; " + cmd
+			}
+			res, err := boxes[0].Exec(t.Context(), cmd, sandbox.ExecOptions{})
+			if err != nil || res.ExitCode != 0 {
+				t.Fatalf("the put-back: %v, exit %d: %s", err, res.ExitCode, res.Stderr)
+			}
+			if got := readAt(target); got != run {
+				t.Errorf("the lapsed holder's put-back wrote %q over the file, want it left %q", got, run)
+			}
+			if !strings.Contains(res.Stderr, "no longer held by the run") {
+				t.Errorf("the put-back said nothing of its lapsed hold: %q", res.Stderr)
+			}
+			if !tc.sharedGone {
+				if got := readAt(target + heldShared); got != person {
+					t.Errorf("the shared copy holds %q, want it left the person's own %q", got, person)
+				}
+				if _, err := os.Lstat(other); err != nil {
+					t.Errorf("the other holder's entry went with the lapsed one's put-back (%v)", err)
+				}
+			}
+			if left, _ := filepath.Glob(paths[0].CopilotHeldSettings() + "*"); len(left) != 0 {
+				t.Errorf("the lapsed holder's records stand after its put-back: %q", left)
+			}
+		})
+	}
+}
+
 // countingSleep is a stand-in `sleep` in a new directory, each call a line in
 // its calls file and, where change is set, a new holder written into the lock
 // at lock, as another take of it would.

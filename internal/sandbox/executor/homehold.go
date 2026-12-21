@@ -256,16 +256,17 @@ func putBackHomeAt(live, held string, kind sandbox.HomeLeftKind) string {
 }
 
 // sharedRelease is the shell releasing the shared hold of "$crl" held at
-// "$crh", under its lock ([heldShared]): dead holders' entries removed
-// ([heldReap]), the run's own too, and where no live one is left the shared
-// copy removed; with restore, the person's own first written over the file it
-// leads to (or that file removed, the person having none) where the run or a
-// dead holder held it. A shared copy that is no file a run's script wrote
-// ([lostFile]) is never read: with restore the shell exits 3 for it, changing
-// nothing, for the clear's release without restore. The target is found from
-// the live file where its record is not a file; the run's held copy is never
-// read. A subshell, for the lock's trap; the records go last, so a release
-// cut short runs again.
+// "$crh", under its lock ([heldShared]): dead holders' entries ([heldReap])
+// and the run's own removed, and the shared copy where no live one is left;
+// with restore, the person's own first written over the file (or that file
+// removed) where the run or a dead holder held it. A shared copy that is no
+// file a script wrote ([lostFile]) is never read: with restore the shell
+// exits 3, for the clear's release without it. The target is found from the
+// live file where its record is not a file. A RUN WHOSE OWN ENTRY IS GONE
+// (the one its token names, else this host's naming its held path) writes
+// nothing and changes nothing, saying so: a host that dropped it as lapsed, a
+// box paused past the lease, may have put the person's own back since. A
+// subshell, for the lock's trap; the records go last, for a rerun.
 func sharedRelease(restore bool) string {
 	failed, gone, lost, back := "$crt was not released", `"$cro" "$crt"`, "", ""
 	if restore {
@@ -275,12 +276,17 @@ func sharedRelease(restore bool) string {
 	return strings.NewReplacer("RESTORE", sharedRestore(`"$crl"`), "KLOST", lostFile(`"$k"`)+" || "+
 		lostFile(`"$k`+heldNone+`"`), "GONE", removeAny(`"$f"`), "LOCK", heldLock(failed), "REAP", heldReap(),
 		"STANDS", sharedStands(`"$t"`), "NONE", heldNone, "PART", heldPart, "SHARED", heldShared,
-		"TARGET", homeTarget(`"$crl"`, "t")).Replace(
+		"TARGET", homeTarget(`"$crl"`, "t"), "LAPSED", `echo "crewlet: $crl was no longer held by the run, its entry `+
+			`gone (dropped as lapsed), so nothing was written back" >&2`).Replace(
 		`( t=; if [ -f "$crt" ] && [ ! -L "$crt" ]; then t=$(cat "$crt") || t=; fi; [ -n "$t" ] || TARGET; ` +
 			`o=; if [ -f "$cro" ] && [ ! -L "$cro" ]; then o=$(cat "$cro") || o=; fi; ` +
-			`if [ -n "$t" ] && STANDS; then k=$tSHARED; LOCK; ` + lost + `REAP; if [ -z "$b" ]; then ` + back +
-			`for f in "$k" "$kNONE" "$kPART"; do GONE; done; fi; [ -z "$o" ] || rm -f "$k.d/$o"; ` +
-			`[ -n "$b" ] || rmdir "$k.d" 2> /dev/null; fi; for f in ` + gone + `; do GONE; done )`)
+			`if [ -n "$t" ] && STANDS; then k=$tSHARED; LOCK; mo=; if [ -n "$o" ]; then ` +
+			`{ [ -e "$k.d/$o" ] || [ -L "$k.d/$o" ]; } && mo=1; else hn=$(uname -n); for f in "$k.d"/*; do ` +
+			`[ -f "$f" ] && [ ! -L "$f" ] || continue; eh= ep=; { IFS= read -r eh; IFS= read -r ep; } < "$f" || :; ` +
+			`if [ "$eh" = "$hn" ] && [ "$ep" = "$crh" ]; then o=${f##*/} mo=1; break; fi; done; fi; ` +
+			`if [ -z "$mo" ]; then LAPSED; else ` + lost + `REAP; if [ -z "$b" ]; then ` + back +
+			`for f in "$k" "$kNONE" "$kPART"; do GONE; done; fi; rm -f "$k.d/$o"; ` +
+			`[ -n "$b" ] || rmdir "$k.d" 2> /dev/null; fi; elif [ -n "$o" ]; then LAPSED; fi; for f in ` + gone + `; do GONE; done )`)
 }
 
 // homeLeftMark begins the line a put-back under the clear prints for what of
