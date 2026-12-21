@@ -1525,6 +1525,13 @@ func TestTheDashboardClientCanReadWhatThisServerSends(t *testing.T) {
 	node := prereqtest.OnPath(t, "node", "the dashboard client replay runs the dashboard's own protocol "+
 		"module under it, the one place both halves of the wire protocol are checked against each other",
 		"install any current node, as ci.yml does (CONTRIBUTING.md, \"A skip is not a pass\")")
+	// The dashboard build's protocol module, which the make targets build first
+	// (the Makefile's UI_BUILT).
+	protocol := filepath.Join(sourcetree.Root(t), "static", "protocol")
+	if _, err := os.Stat(filepath.Join(protocol, "protocol.js")); err != nil {
+		prereqtest.Missing(t, "no protocol module is built in static/protocol, and the client replay runs through it",
+			"run `make dashboard`, or the make target that runs the suite, which builds it")
+	}
 	// A SECOND SEAT WHOSE OWN DAY IS SMALLER THAN ONE MODEL CALL, so the capture
 	// carries a window the gate has REFUSED. THE EXECUTOR'S FLOOR IS OFF
 	// ([withoutExecutorFloor]): the CFO's ceiling is below it, which validation
@@ -1741,14 +1748,6 @@ func TestTheDashboardClientCanReadWhatThisServerSends(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "frames.json")
 	if err := os.WriteFile(path, payload, 0o600); err != nil {
 		t.Fatalf("writing the capture: %v", err)
-	}
-
-	// The dashboard build's protocol module, which main does not commit: the
-	// make targets build it first (the Makefile's UI_BUILT).
-	protocol := filepath.Join(sourcetree.Root(t), "static", "protocol")
-	if _, err := os.Stat(filepath.Join(protocol, "protocol.js")); err != nil {
-		prereqtest.Missing(t, "no protocol module is built in static/protocol, and the client replay runs through it",
-			"run `make dashboard`, or the make target that runs the suite, which builds it")
 	}
 
 	runCtx, runCancel := context.WithTimeout(t.Context(), replayTimeout)
