@@ -69,10 +69,11 @@
 # sign-out could not be confirmed, so this login's session may stay active
 # until it expires." Either way it exited 0. Both answered 401 or 500: the
 # same line, exit 0. One refused and the other 200 (access 200 and refresh
-# 401, or the reverse): "Logged out" alone, exit 0. One answered 500, or its
-# connection closed unanswered, and the other 200, either way round: "Logged
-# out" and the line, exit 0. So the line follows any sign-out that failed (a
-# 404, a 500, no answer) or two refused; a 401 beside a 200 goes unreported.
+# 401, or the reverse): "Logged out" alone, exit 0. One answered 404 or 500,
+# or its connection closed unanswered, and the other 200, either way round:
+# "Logged out" and the line, exit 0. So the line follows a 404, a 500 or no
+# answer to either sign-out, or 401s to both; a 401 beside a 200 goes
+# unreported.
 # The two requests go out together, in either order. With no session: "No
 # cached session to log out of.", exit 0.
 #

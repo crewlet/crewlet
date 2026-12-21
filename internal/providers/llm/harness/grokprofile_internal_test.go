@@ -284,7 +284,7 @@ func TestGrokPrunesWhatACallLeaves(t *testing.T) {
 // `login` writes the login and the config file the real one leaves beside it,
 // `whoami --format json` says whether auth.json holds a session and exits 0
 // either way, and `logout` of a session empties auth.json, leaving loggedOut as
-// its trace (and, unconfirmed, the line Cursor's silence prints), while with
+// its trace (and, unconfirmed, the line a failed sign-out prints), while with
 // none it says "No cached session to log out of." and leaves no trace.
 func grokStandIn(t *testing.T, login []byte, loggedOut string, unconfirmed bool) string {
 	t.Helper()
