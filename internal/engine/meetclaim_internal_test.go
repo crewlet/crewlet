@@ -1,0 +1,180 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/meet"
+	"github.com/crewlet/crewlet/internal/notify"
+	"github.com/crewlet/crewlet/internal/recordseal"
+	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/signedask"
+	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
+	"github.com/crewlet/crewlet/internal/worklet"
+)
+
+var meetClaimRing = recordseal.OneKey("k1", "the meet claim cases' fleet key material")
+
+// meetClaimHolder is node-a's answerer as process owner runs it, counting the
+// calls it decides: each seat claimed.
+func meetClaimHolder(t *testing.T, owner string, decided *atomic.Int32) *meetClaims {
+	t.Helper()
+	c, err := newMeetClaims(meetClaimRing, owner,
+		func(_ context.Context, q meetClaimAsk) ([]meetSeatAnswer, error) {
+			decided.Add(1)
+			out := make([]meetSeatAnswer, 0, len(q.Seats))
+			for _, seat := range q.Seats {
+				out = append(out, meetSeatAnswer{Seat: seat, State: meet.StateCalled, Claim: uuid.New()})
+			}
+			return out, nil
+		},
+		func([]uuid.UUID) int { return 0 }, signedasktest.Uncounted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// meetClaimOf is a call's claim of "swe" addressed to process owner, sealed.
+func meetClaimOf(t *testing.T, c *meetClaims, owner string) (string, []byte) {
+	t.Helper()
+	q := meetClaimAsk{Version: meetClaimWireVersion, ID: signedask.NewID(),
+		Deadline: time.Now().Add(meetClaimAskBudget), Owner: owner, Meet: uuid.New(), CallerTurn: "t1",
+		Summary: "the release plan", Seats: []string{"swe"}}
+	sealed, err := c.wire.SealRequest(q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return q.ID, sealed
+}
+
+// A MEET CLAIM REPLAYED AFTER ITS HOLDER RESTARTS CLAIMS NOTHING: the claim
+// names the holder's incarnation, so the process after a restart answers
+// nothing and decides nothing; the incarnation it names decides it once, and a
+// copy replayed there is refused as taken.
+//
+// Mutation: admit a claim for any incarnation, and this goes red.
+func TestAMeetClaimReplayedAfterItsHolderRestartsClaimsNothing(t *testing.T) {
+	t.Parallel()
+	var before, after atomic.Int32
+	first, restarted := meetClaimHolder(t, "node-a:1", &before), meetClaimHolder(t, "node-a:2", &after)
+	id, sealed := meetClaimOf(t, first, "node-a:1")
+
+	if _, err := restarted.answer(t.Context(), sealed); !errors.Is(err, errMeetClaimNotAddressed) {
+		t.Errorf("the restarted holder answered with %v, want nothing, the claim not addressed to it", err)
+	}
+	if after.Load() != 0 {
+		t.Error("the restarted holder decided a claim addressed to its earlier incarnation")
+	}
+	raw, err := first.answer(t.Context(), sealed)
+	if err != nil {
+		t.Fatalf("the incarnation named did not answer: %v", err)
+	}
+	reply, why, err := first.wire.OpenReply(raw, id)
+	if err != nil || why != "" || len(reply.Seats) != 1 || reply.Seats[0].State != meet.StateCalled {
+		t.Fatalf("the incarnation named answered %+v (%v %s), want swe claimed", reply, err, why)
+	}
+	if _, err := first.answer(t.Context(), sealed); err == nil || before.Load() != 1 {
+		t.Errorf("a copy replayed at the incarnation named was answered (%v) after %d decisions, want refused "+
+			"after one", err, before.Load())
+	}
+}
+
+// A CLAIM OUTLIVES THE CALLER'S WAIT FOR IT: every holder is asked at once and
+// answered within the Ask's budget, and the meet's record and starts are
+// written after, so a claim that lapsed inside the Ask would free a slot the
+// caller was told of.
+func TestAClaimOutlivesTheCallersWaitForIt(t *testing.T) {
+	t.Parallel()
+	if sandbox.MeetClaimLife <= 2*meetClaimAskBudget {
+		t.Errorf("a claim lives %s and the caller waits %s for it, then writes and starts: the claim must "+
+			"outlive the wait several times over", sandbox.MeetClaimLife, meetClaimAskBudget)
+	}
+}
+
+// A STARTED SEAT CONTINUES THE MEET'S CONVERSATION: the caller's where two
+// seats can share it, else its Worklet task's, else the meet's own. Never a
+// schedule's, which each seat it fans out to works alone, and never an event's
+// own fallback.
+func TestAStartedSeatContinuesTheCallersConversationElseItsTaskElseTheMeets(t *testing.T) {
+	t.Parallel()
+	id := uuid.New()
+	task := &types.WorkItem{Backend: types.WorkWorklet, ID: "7c1e", Key: "ENG-412"}
+	thread, onTask := notify.Namespaced("chatlet", "R1"), worklet.ItemConversation("7c1e")
+	daily := notify.ScheduleConversation(types.ScheduleScopeRole, "swe", "daily")
+	for name, c := range map[string]struct {
+		run  sandbox.PendingRun
+		want string
+	}{
+		"a thread":                {sandbox.PendingRun{ConversationKey: thread, WorkItem: task}, thread},
+		"a schedule, on a task":   {sandbox.PendingRun{ConversationKey: daily, WorkItem: task}, onTask},
+		"no conversation, a task": {sandbox.PendingRun{WorkItem: task}, onTask},
+		"an event's own, a task":  {sandbox.PendingRun{ConversationKey: notify.Fallback("e1"), WorkItem: task}, onTask},
+		"another tracker's item": {sandbox.PendingRun{WorkItem: &types.WorkItem{Backend: types.WorkJira, ID: "10042"}},
+			"meet:" + id.String()},
+		"nothing": {sandbox.PendingRun{}, "meet:" + id.String()},
+	} {
+		if got := meetConversation(c.run, id); got != c.want {
+			t.Errorf("%s: the meet's conversation is %q, want %q", name, got, c.want)
+		}
+	}
+}
+
+// A CALL ASKS EACH SEAT ONCE, AND NEVER ITS OWN: a seat named twice is asked
+// once, needed if either naming needed it; the caller's own seat, an empty
+// name, no seat and more than the colleagues a meet holds are refused.
+func TestACallAsksEachSeatOnceAndNeverItsOwn(t *testing.T) {
+	t.Parallel()
+	got, err := meetInvitesOf("lead", []meetInvite{{Seat: "swe"}, {Seat: " qa "}, {Seat: "swe", Needed: true}})
+	if err != nil || len(got) != 2 || got[0] != (meetInvite{Seat: "swe", Needed: true}) ||
+		got[1] != (meetInvite{Seat: "qa"}) {
+		t.Errorf("the seats asked are %+v (%v), want swe needed and qa, each once", got, err)
+	}
+	many := make([]meetInvite, meet.MaxColleagues+1)
+	for i := range many {
+		many[i].Seat = "seat-" + string(rune('a'+i))
+	}
+	for name, seats := range map[string][]meetInvite{
+		"its own seat": {{Seat: "swe"}, {Seat: "lead"}},
+		"an empty one": {{Seat: " "}},
+		"none":         nil,
+		"too many":     many,
+	} {
+		if _, err := meetInvitesOf("lead", seats); err == nil {
+			t.Errorf("%s: the call was taken, want refused", name)
+		}
+	}
+}
+
+// A CALL GOES ON ONLY WHERE NO NEEDED SEAT DECLINED AND SOMEBODY CAN JOIN: a
+// declined optional seat leaves the rest to meet, a declined needed one stops
+// the call, and a call every seat declined starts nothing.
+func TestACallGoesOnOnlyWhereNoNeededSeatDeclinedAndSomebodyCanJoin(t *testing.T) {
+	t.Parallel()
+	invites := []meetInvite{{Seat: "swe", Needed: true}, {Seat: "qa"}}
+	answer := func(swe, qa meet.State) map[string]meetSeatAnswer {
+		return map[string]meetSeatAnswer{"swe": {Seat: "swe", State: swe}, "qa": {Seat: "qa", State: qa}}
+	}
+	for name, c := range map[string]struct {
+		answers map[string]meetSeatAnswer
+		want    bool
+	}{
+		"both can":                  {answer(meet.StateCalled, meet.StateJoined), true},
+		"the optional one declined": {answer(meet.StateJoined, meet.StateDeclined), true},
+		"the needed one declined":   {answer(meet.StateDeclined, meet.StateCalled), false},
+		"both declined":             {answer(meet.StateDeclined, meet.StateDeclined), false},
+	} {
+		if got := meetProceeds(invites, c.answers); got != c.want {
+			t.Errorf("%s: the call goes on %t, want %t", name, got, c.want)
+		}
+	}
+	if !meetProceeds(invites, map[string]meetSeatAnswer{}) {
+		t.Error("a call no guard declined did not go on to ask the holders")
+	}
+}
