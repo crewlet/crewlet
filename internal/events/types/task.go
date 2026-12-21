@@ -587,9 +587,9 @@ func (p WorkPickup) brief() string {
 // brief lists them, and the refusal of an answer in words names them again.
 const PickupAnswers = "- work it: change the item's own fields, its status (start it, finish it, " +
 	"move it to review naming its `reviewer`) or its content, with " + toolname.UpdateWorkItem + ";\n" +
-	"- if a person or a colleague must answer or decide first, ask them with " +
-	toolname.CommentOnWorkItem + " and `ask` (a person with a `decision`), which puts it in " +
-	"their Inbox;\n" +
+	"- if a person or a colleague must answer or decide first, settle it with an AI colleague in a " +
+	"meet where one can start, then work it; otherwise ask them with " + toolname.CommentOnWorkItem +
+	" and `ask` (a person with a `decision`), which puts it in their Inbox;\n" +
 	"- if another item or a pull request blocks it, record it with " + toolname.UpdateWorkItem +
 	" (`waiting_on`), and withdraw in the same step any question of yours that it now covers (" +
 	toolname.WithdrawAsk + " with `replaced_by`);\n" +
