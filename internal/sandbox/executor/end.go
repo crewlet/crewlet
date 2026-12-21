@@ -60,7 +60,7 @@ func endFunction(stop time.Duration) string {
 // `endharness`), the trap, and only then the pid published as `1 <pid>`
 // ([Paths.JobScript]), written beside and moved into place whole. Published
 // after the trap, a request sent through the file always meets the handler,
-// never SIGUSR1's default, which kills. Then [heldRefresh].
+// never SIGUSR1's default, which kills. Then [heldRefresh] and [heldStands].
 //
 // Every name is the protocol's own, apart from the one-letter variables the
 // scripts already keep (s, k, w, h, d, a, b, c, i, z, v).
@@ -70,7 +70,8 @@ func endPrologue(paths Paths, stop time.Duration) string {
 		`endask() { endasked=1; [ -z "$harness" ] || endharness; }
 trap endask USR1
 ` + fmt.Sprintf(`printf '%d %%s\n' "$$" > %s && mv -f %s %s
-`, jobScriptProtocol, next, next, shellword.Quote(paths.JobScript())) + heldRefresh(paths)
+`, jobScriptProtocol, next, next, shellword.Quote(paths.JobScript())) + heldRefresh(paths) +
+		heldStands(paths)
 }
 
 // endHarness is the `endharness` a script's handler runs to end its harness

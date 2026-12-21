@@ -30,8 +30,8 @@ const heldPart = ".tmp"
 // ([holdHomeAt]): the file live leads to, and the run's token, which names its
 // entry among the holders. Written before the entry is made, so a run killed
 // at any point is put back by the next ([putBackHomeAt]); without them the
-// hold is found from the live file, and the run's entry, by its own records
-// being gone, taken as dead ([heldReap]).
+// hold is found from the live file, and the run's entry, its own records gone,
+// left to its lease ([heldReap]).
 const (
 	heldTarget = ".target"
 	heldToken  = ".token"
@@ -42,7 +42,8 @@ const (
 // holders' entries (.d) and their lock (.lock): two boxes' links, or homes,
 // may lead to one file, and a copy of each run's own would hold the other
 // run's bytes as the person's and put them back over the person's. They stand
-// only while a run holds the file: the last to leave removes them.
+// while a run holds the file, and a dead holder's entry until the next hold or
+// put-back of the file drops it: the last to leave removes them.
 const heldShared = ".crewlet-shared"
 
 // heldLockPoll, heldLockBreak and heldLockGiveUp pace a wait for a shared
@@ -57,17 +58,18 @@ const (
 )
 
 // heldRefreshSeconds and heldLapseSeconds are the lease of a shared hold's
-// holder on another host, whose records no box here can read: its run's
-// script touches its entry every minute while it lives ([heldRefresh]), and
-// one untouched for two is dead ([heldReap]). Nothing waits on it: it only
+// holder, on whatever host: its run's script touches its entry every minute
+// while it lives ([heldRefresh]), and
+// one untouched for three is dead ([heldReap]). Nothing waits on it: it only
 // says when a dead holder stops keeping the person's own from going back. A
-// minute costs a box one touch per held file, two ride out a refresh missed
-// by a box stalled under load, and hosts sharing a file keep their clocks
-// seconds apart. A run's life has no bound to lease by instead: a turn has a
-// wall-clock cap only where a schedule's timeout_seconds sets one.
+// minute costs a box one touch per held file; three ride out one missed touch
+// plus the loop's own drift (60 sleeps of a second and its work run past the
+// minute) and clocks seconds apart. A run's life has no bound to lease by
+// instead: a turn has a wall-clock cap only where a schedule's
+// timeout_seconds sets one.
 const (
 	heldRefreshSeconds = 60
-	heldLapseSeconds   = 2 * heldRefreshSeconds
+	heldLapseSeconds   = 3 * heldRefreshSeconds
 )
 
 // homeTarget is the shell setting the variable v to the file the home file
@@ -87,37 +89,58 @@ func sharedStands(target string) string {
 }
 
 // heldLock is the shell taking the lock of the shared hold "$k" names
-// ([heldShared]), an exclusive create holding a token of this take, and
-// releasing it as its subshell ends where it still holds that token. A lock
-// another take holds is broken once its token has stood unchanged for
-// [heldLockBreak] polls; one that will not be made (its directory no longer
-// takes a file) fails at once, as one not had in [heldLockGiveUp] polls does,
-// saying failed: what was not done.
+// ([heldShared]), an exclusive create holding a token of this take, released
+// as its subshell ends while it still holds that token. A lock whose token X
+// stood [heldLockBreak] polls is broken by one waiter alone: it claims the
+// break by an exclusive create of "$k.lock.X" (past a claim C that stood as
+// long, its claimer killed, of "$CLAIM.C": each name new), and takes the lock
+// by one rename of its token, written to "$k.take.<token>", over it, only
+// while it still holds X, so the lock is never absent and a stale breaker finds
+// X gone. A claim no stat dates is live; each take removes the claims, never a
+// take file. One that will not be made (its directory no longer takes a file)
+// fails at once, as one not had in [heldLockGiveUp] polls does, saying failed:
+// what was not done.
 func heldLock(failed string) string {
-	return fmt.Sprintf(`hln=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n'); [ -n "$hln" ] || exit 1; hlc=0 hlb=0 hls=; `+
-		`until ( set -C; printf '%%s' "$hln" > "$k.lock" ) 2> /dev/null; do `+
+	// THE WINDOW the 30 s rule already assumes away: a holder stalled 30 s that
+	// releases between a breaker's check of X and its rename has the next
+	// waiter's take replaced, as a claimer only stalled has its claim passed.
+	// Release's check-then-remove has the same gap; a holder that resumes after
+	// its lock was broken and retaken finds another token and removes nothing.
+	return fmt.Sprintf(`hln=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n'); [ -n "$hln" ] || exit 1; hlc=0 hlb=0 hls= hlh=; `+
+		`until [ -n "$hlh" ] || ( set -C; printf '%%s' "$hln" > "$k.lock" ) 2> /dev/null; do `+
 		`[ -e "$k.lock" ] || [ -w "$(dirname "$k")" ] || { echo "crewlet: %[4]s: $k.lock will not be made" >&2; exit 1; }; `+
 		`hlr=$(cat "$k.lock" 2> /dev/null) || hlr=; if [ "$hlr" != "$hls" ]; then hls=$hlr hlb=0; `+
-		`elif [ "$hlb" -ge %[1]d ]; then rm -f "$k.lock"; hls= hlb=0; continue; fi; `+
+		`elif [ "$hlb" -ge %[1]d ] && [ -n "$hls" ]; then hlw=$k.lock.$hls hlt=; `+
+		`while :; do if ( set -C; printf '%%s' "$hln" > "$hlw" ) 2> /dev/null; then hlt=$hlw; break; fi; `+
+		`hlq=$(cat "$hlw" 2> /dev/null) || break; [ -n "$hlq" ] || break; hrw=$(date +%%s); `+
+		`hra=$(stat -c %%Y -- "$hlw" 2> /dev/null) || hra=$(stat -f %%m -- "$hlw" 2> /dev/null) || hra=; `+
+		`case $hra in ''|*[!0-9]*) break;; esac; %[5]s; [ "$hrg" -ge %[6]d ] || break; hlw=$hlw.$hlq; done; `+
+		`if [ -n "$hlt" ]; then [ "$(cat "$k.lock" 2> /dev/null)" = "$hls" ] && printf '%%s' "$hln" > "$k.take.$hln" && `+
+		`mv -f "$k.take.$hln" "$k.lock" && hlh=1; rm -f "$hlt" "$k.take.$hln"; fi; hls= hlb=0; continue; fi; `+
 		`[ "$hlc" -lt %[2]d ] || { echo "crewlet: %[4]s: $k.lock stayed taken" >&2; exit 1; }; `+
-		`sleep %[3]s; hlc=$((hlc+1)) hlb=$((hlb+1)); done; `+
+		`sleep %[3]s; hlc=$((hlc+1)) hlb=$((hlb+1)); done; rm -f "$k.lock".?*; `+
 		`trap '[ "$(cat "$k.lock" 2> /dev/null)" != "$hln" ] || rm -f "$k.lock"' EXIT; trap 'exit 1' HUP INT TERM`,
-		heldLockBreak, heldLockGiveUp, heldLockPoll, failed)
+		heldLockBreak, heldLockGiveUp, heldLockPoll, failed, heldAge, heldLockBreak/10)
 }
 
 // heldReap is the shell, under the lock of the shared hold "$k" names, that
 // sorts its entries: "$o"'s, where set, the run's own (m); each other one live
-// (b) or dead, removed (r). An entry holds its holder's host and held path. On
-// this host it is live while that path's token record names it, so a holder
-// whose box went, or whose records did, is dead; on another a lease holds it
-// ([heldLapseSeconds]). Host names are taken as each naming one machine.
+// (b) or dead, removed (r). An entry holds its holder's host and held path.
+// The holder's token record at that path naming the entry, where this host
+// sees it, proves it live; otherwise the lease alone decides
+// ([heldLapseSeconds]), on every host: a host name may name two machines (a
+// default name, a container given its host's), so it never proves death. An
+// entry whose time no stat here reads (`-c %Y`, or a BSD's `-f %m`) is kept
+// as live, said on the error stream.
 func heldReap() string {
 	return fmt.Sprintf(`hn=$(uname -n); hrw=$(date +%%s); m= b= r=; for f in "$k.d"/*; do `+
 		`{ [ -e "$f" ] || [ -L "$f" ]; } || continue; n=${f##*/}; if [ -n "$o" ] && [ "$n" = "$o" ]; then m=1; continue; fi; `+
 		`eh= ep=; if [ -f "$f" ] && [ ! -L "$f" ]; then { IFS= read -r eh; IFS= read -r ep; } < "$f" || :; fi; `+
-		`if [ -n "$eh" ] && [ "$eh" = "$hn" ]; then if [ -n "$ep" ] && [ -f "$ep%[1]s" ] && [ ! -L "$ep%[1]s" ] && `+
+		`if [ -n "$ep" ] && [ -f "$ep%[1]s" ] && [ ! -L "$ep%[1]s" ] && `+
 		`[ "$(cat "$ep%[1]s" 2> /dev/null)" = "$n" ]; then b=1; continue; fi; `+
-		`else hra=$(stat -c %%Y -- "$f" 2> /dev/null) || hra=; %[4]s; if [ "$hrg" -lt %[2]d ]; then b=1; continue; fi; fi; `+
+		`hra=$(stat -c %%Y -- "$f" 2> /dev/null) || hra=$(stat -f %%m -- "$f" 2> /dev/null) || hra=; `+
+		`case $hra in ''|*[!0-9]*) echo "crewlet: no time of $f could be read, so its holder is kept as live" >&2; `+
+		`b=1; continue;; esac; %[4]s; if [ "$hrg" -lt %[2]d ]; then b=1; continue; fi; `+
 		`%[3]s; r=1; done`, heldToken, heldLapseSeconds, removeAny(`"$f"`), heldAge)
 }
 
@@ -202,6 +225,21 @@ func heldRefresh(paths Paths) string {
 		` crewlet-held-refresh -refresh ` + m + ` -refresh-nonce "$hrx" "$$" ` + q(paths.WorkDir()) +
 		` > /dev/null 2>&1 < /dev/null & printf '%s %s' "$!" "$hrx" > ` + m + `.next && mv -f ` + m + `.next ` + m +
 		" || :; fi\n"
+}
+
+// heldStands is the shell, run by every run's script before its harness
+// writes anything ([endPrologue]), refusing the run where an entry its records
+// name ([heldTarget], [heldToken]) is gone: nothing touched it between its
+// hold and the script's start, so the lease lapsed and another hold dropped
+// it, and a harness writing now would write over the person's own unheld,
+// with nothing putting it back. The refusal names the file and says to launch
+// again.
+func heldStands(paths Paths) string {
+	return fmt.Sprintf(`for hrr in %[1]s/*%[2]s; do hrc=${hrr%%%[2]s}; `+
+		`[ -f "$hrr" ] && [ ! -L "$hrr" ] && [ -f "$hrc%[3]s" ] && [ ! -L "$hrc%[3]s" ] || continue; `+
+		`hsf=$(cat "$hrc%[3]s"); [ -e "$hsf%[4]s.d/$(cat "$hrr")" ] || { echo "crewlet: $hsf was no longer held `+
+		`for the run as it started (its hold lapsed and another run dropped it), so the run was not started: `+
+		`launch it again" >&2; exit 1; }; done`+"\n", shellword.Quote(paths.WorkDir()), heldToken, heldTarget, heldShared)
 }
 
 // heldRefreshStop is the line of the next job's clear, after [holdStops],
