@@ -101,7 +101,7 @@ if (!existsSync(PROTOCOL)) {
     `replay: no protocol.js in ${PROTOCOL_DIR}.\n` +
       `Set CREWLET_PROTOCOL_ROOT to the directory to test, or leave it unset ` +
       `to use the one in this checkout. If it is missing entirely, the second ` +
-      `Vite build target has not been committed — run \`make dashboard\`, ` +
+      `Vite build target has not been built — run \`make dashboard\`, ` +
       `which emits it into static/protocol beside the app bundle.`,
   );
   process.exit(2);
