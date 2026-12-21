@@ -47,8 +47,11 @@ before:
     # and the image (internal/notehelper/helperbuild's recipe). Built here, not
     # as a `builds` entry, because every archive carries both linux builds (a
     # container's or a pod's box is Linux, and its arch is its own), and a
-    # build's artifacts reach only the archives of their own platform.
-    - go run ./scripts/notehelper -out build/notehelper
+    # build's artifacts reach only the archives of their own platform. Stamped
+    # with the tag, for an engine `go install …@<tag>` builds to recognise
+    # them, and their source digest written for the engine's stamp below
+    # (`go doc ./internal/notehelper/helpersource`).
+    - go run ./scripts/notehelper -out build/notehelper -release {{ if .IsSnapshot }}{{ .Version }}{{ else }}{{ .Tag }}{{ end }} -digest-file build/notehelper.digest
 
 builds:
   - id: crewlet
@@ -107,6 +110,9 @@ builds:
       # snapshot stamps its own version (below), never .Tag, which there is
       # the PREVIOUS release's.
       - -X github.com/crewlet/crewlet/internal/version.value={{ if .IsSnapshot }}{{ .Version }}{{ else }}{{ .Tag }}{{ end }}
+      # The source digest of the helpers the before hook built: the engine
+      # refuses a helper of other source.
+      - -X github.com/crewlet/crewlet/internal/notehelper/helpersource.digest={{ mustReadFile "build/notehelper.digest" }}
     # Pinned to the commit's own timestamp rather than the build's, for the
     # same reason as -trimpath: a rebuild of a tag must be verifiable
     # against the artifact that shipped.

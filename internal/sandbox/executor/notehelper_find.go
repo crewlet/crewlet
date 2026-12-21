@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 
 	"github.com/crewlet/crewlet/internal/notehelper/helperbuild"
@@ -96,14 +97,59 @@ func findNoteHelper(p helperbuild.Platform, search helperSearch) ([]byte, error)
 // (internal/notehelper/helpersource). The stamp is read from the file's bytes,
 // since a darwin engine cannot run a linux helper to ask it.
 func sameSource(path string, helper []byte) error {
-	from := "no source it names"
-	if i := bytes.Index(helper, []byte(helpersource.Prefix)); i >= 0 && i+len(helpersource.Digest) <= len(helper) {
-		from = string(helper[i : i+len(helpersource.Digest)])
+	want, err := requiredStamp(helpersource.Digest(), moduleVersion())
+	if err != nil {
+		return err
 	}
-	if from == helpersource.Digest {
+	return carries(path, helper, want)
+}
+
+// carries refuses a helper whose bytes hold no stamp want requires, naming the
+// source it was built from.
+func carries(path string, helper []byte, want stampRequirement) error {
+	if bytes.Contains(helper, []byte(want.stamp)) {
 		return nil
 	}
-	return fmt.Errorf("executor: the note helper %s was built from %s, and this engine from %s: put the "+
-		"notehelper-linux-* files of this engine's own release or image beside it, or build both with "+
-		"`make crewlet` in one checkout", path, from, helpersource.Digest)
+	from := "no source it names"
+	if i := bytes.Index(helper, []byte(helpersource.Prefix)); i >= 0 && i+digestLen <= len(helper) {
+		from = string(helper[i : i+digestLen])
+	}
+	return fmt.Errorf("executor: the note helper %s was built from %s, and this engine %s: put the "+
+		"notehelper-* files of this engine's own release or image beside it, or build both with "+
+		"`make crewlet` in one checkout", path, from, want.says)
+}
+
+// digestLen is the length of a source digest: its prefix and 64 hex digits.
+const digestLen = len(helpersource.Prefix) + 64
+
+// stampRequirement is the stamp a helper must carry, and how a refusal names
+// it.
+type stampRequirement struct{ stamp, says string }
+
+// requiredStamp is what this engine requires of a helper: the source digest
+// its build stamped, else the release stamp of the module version it was
+// installed at (`go install …@vX` beside vX's archive). With neither, a
+// `go run` or a `go build` with no VCS stamp, it can tell no helper its own.
+func requiredStamp(digest, version string) (stampRequirement, error) {
+	switch {
+	case digest != "":
+		return stampRequirement{stamp: digest, says: "from " + digest}, nil
+	case version != "" && version != "(devel)":
+		return stampRequirement{stamp: helpersource.ReleaseStamp(version),
+			says: "carries no source digest, so it takes only a helper stamped for its module version, " +
+				version + ", as that release's are"}, nil
+	}
+	return stampRequirement{}, errors.New("executor: this engine was built with no note helper source " +
+		"stamped and no module version (`go run`, or a `go build` with no VCS stamp), so no helper " +
+		"is its own and it launches no executor: build it with `make crewlet`, which builds the " +
+		"helpers beside it and stamps both from one source")
+}
+
+// moduleVersion is the main module's version this binary records, empty when
+// it records none.
+func moduleVersion() string {
+	if info, ok := debug.ReadBuildInfo(); ok {
+		return info.Main.Version
+	}
+	return ""
 }

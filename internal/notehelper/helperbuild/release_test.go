@@ -4,11 +4,13 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
 
 	"github.com/crewlet/crewlet/internal/notehelper/helperbuild"
+	"github.com/crewlet/crewlet/internal/notehelper/helpersource"
 	"github.com/crewlet/crewlet/internal/sourcetree"
 )
 
@@ -76,4 +78,71 @@ func TestEveryReleaseArchiveCarriesTheHelpersItsBoxesRun(t *testing.T) {
 			}
 		}
 	}
+}
+
+// A RELEASE STAMPS ITS HELPERS WITH ITS TAG AND ITS ENGINE WITH THEIR SOURCE:
+// the before hook builds the helpers stamped with the version the engine
+// records (internal/version.value's template), for `go install …@<tag>` to
+// take them, and writes their digest to the file the engine's own -X reads,
+// so a release engine takes its archive's helpers and no other source's.
+// goreleaser fails on a file that is missing, but a hook or ldflag deleted
+// fails nothing until an executor launch. Mutations, red: drop the hook's
+// -release or -digest-file, or the engine's digest stamp; read another file.
+func TestAReleaseStampsItsHelpersWithItsTagAndItsEngineWithTheirSource(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile(filepath.Join(sourcetree.Root(t), ".goreleaser.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var release struct {
+		Before struct {
+			Hooks []string `yaml:"hooks"`
+		} `yaml:"before"`
+		Builds []struct {
+			ID      string   `yaml:"id"`
+			LDFlags []string `yaml:"ldflags"`
+		} `yaml:"builds"`
+	}
+	if err = yaml.Unmarshal(raw, &release); err != nil {
+		t.Fatal(err)
+	}
+	var hook []string
+	for _, h := range release.Before.Hooks {
+		if f := strings.Fields(h); len(f) > 2 && f[0] == "go" && f[2] == "./scripts/notehelper" {
+			hook = f
+		}
+	}
+	flag := func(name string) string {
+		if i := slices.Index(hook, name); i >= 0 && i+1 < len(hook) {
+			return hook[i+1]
+		}
+		return ""
+	}
+	digestFile := flag("-digest-file")
+	if hook == nil || digestFile == "" {
+		t.Fatalf("no before hook runs ./scripts/notehelper with -digest-file: %q", release.Before.Hooks)
+	}
+	for _, b := range release.Builds {
+		if b.ID != "crewlet" {
+			continue
+		}
+		stamps := map[string]string{}
+		for _, ld := range b.LDFlags {
+			if v, ok := strings.CutPrefix(ld, "-X "); ok {
+				name, value, _ := strings.Cut(v, "=")
+				stamps[name] = value
+			}
+		}
+		if want := `{{ mustReadFile "` + digestFile + `" }}`; stamps[helpersource.DigestVar] != want {
+			t.Errorf("the engine stamps %s with %q, want %q, the digest the hook writes", helpersource.DigestVar,
+				stamps[helpersource.DigestVar], want)
+		}
+		const version = "github.com/crewlet/crewlet/internal/version.value"
+		if got := strings.Join(hook[slices.Index(hook, "-release")+1:], " "); stamps[version] == "" ||
+			!strings.HasPrefix(got, stamps[version]+" ") {
+			t.Errorf("the helpers are stamped with -release %q, want the engine's version %q", got, stamps[version])
+		}
+		return
+	}
+	t.Fatal(".goreleaser.yaml declares no build crewlet")
 }

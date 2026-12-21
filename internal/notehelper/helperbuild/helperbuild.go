@@ -18,7 +18,10 @@
 // (GOAMD64=v1, GOARM64=v8.0), with -trimpath, no VCS stamp and an empty build
 // id, so the bytes depend on the source, the modules and the toolchain alone.
 // GOFLAGS is cleared: a caller's flags (a test run's -race, a -tags) are for
-// what the caller builds, never for the helper. [StaticEnv] is that
+// what the caller builds, never for the helper. Each build is stamped with the
+// source digest ([SourceDigest]) and, for a release, its tag
+// (internal/notehelper/helpersource): [Build] returns the digest, for the
+// engine built beside it to be stamped with too. [StaticEnv] is that
 // environment, named once so that every box program is built for the same
 // boxes. It builds with the go that builds the engine beside it, with no
 // toolchain pin of its own: the pin to go.mod's go line existed only so
@@ -27,9 +30,10 @@
 // # Tests
 //
 // A test binary whose engine launches a run in a box wraps its run in
-// [WithHelpers], which builds the helpers once into a temporary directory and
-// names it in [DirEnv]. The test binary sits in go's own temporary directory,
-// so nothing is found beside it.
+// [WithHelpers], which builds the helpers once into a temporary directory,
+// names it in [DirEnv] and hands the test binary their digest
+// (helpersource.Adopt), since no flag stamps a test binary. The test binary
+// sits in go's own temporary directory, so nothing is found beside it.
 package helperbuild
 
 import (
@@ -84,10 +88,6 @@ const pkg = "github.com/crewlet/crewlet/internal/notehelper"
 // sourcePkg holds the digest, so it is left out of what the digest covers.
 const sourcePkg = "github.com/crewlet/crewlet/internal/notehelper/helpersource"
 
-// DigestFile is the generated file holding helpersource.Digest, from the
-// module's root.
-const DigestFile = "internal/notehelper/helpersource/digest.go"
-
 // File is the name of the helper's build for a box of p.
 func File(p Platform) string { return "notehelper-" + p.OS + "-" + p.Arch }
 
@@ -104,21 +104,30 @@ func PlatformEnv(p Platform) []string {
 }
 
 // Build writes the helper's build for each of platforms into dir, as [File]
-// names each, by goCmd.
-func Build(ctx context.Context, goCmd, dir string, platforms []Platform) error {
-	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return fmt.Errorf("helperbuild: making %s: %w", dir, err)
+// names each, by goCmd, stamped with its source digest and, when release is
+// not empty, with that release tag's stamp; it returns the digest.
+func Build(ctx context.Context, goCmd, dir string, platforms []Platform, release string) (string, error) {
+	digest, err := SourceDigest(ctx, goCmd)
+	if err != nil {
+		return "", err
+	}
+	if err = os.MkdirAll(dir, 0o750); err != nil {
+		return "", fmt.Errorf("helperbuild: making %s: %w", dir, err)
+	}
+	ldflags := "-ldflags=-s -w -buildid= -X " + helpersource.DigestVar + "=" + digest
+	if release != "" {
+		ldflags += " -X " + helpersource.ReleaseVar + "=" + helpersource.ReleaseStamp(release)
 	}
 	for _, p := range platforms {
 		out := filepath.Join(dir, File(p))
-		cmd := exec.CommandContext(ctx, goCmd, "build", "-trimpath", "-buildvcs=false", //nolint:gosec // the caller's go, building this module's helper
-			"-ldflags=-s -w -buildid=", "-o", out, pkg)
+		cmd := exec.CommandContext(ctx, goCmd, "build", "-trimpath", "-buildvcs=false", ldflags, //nolint:gosec // the caller's go, building this module's helper
+			"-o", out, pkg)
 		cmd.Env = append(os.Environ(), PlatformEnv(p)...)
 		if msg, err := cmd.CombinedOutput(); err != nil {
-			return fmt.Errorf("helperbuild: building %s with %s: %w\n%s", out, goCmd, err, msg)
+			return "", fmt.Errorf("helperbuild: building %s with %s: %w\n%s", out, goCmd, err, msg)
 		}
 	}
-	return nil
+	return digest, nil
 }
 
 // GoCommand is the go a test builds the helper with: the Makefile's
@@ -132,8 +141,8 @@ func GoCommand() string {
 }
 
 // WithHelpers builds the helpers this host's boxes run ([ForHost]) into a
-// temporary directory, names it in [DirEnv], and returns run's status, removing
-// the directory after: a test binary's TestMain runs
+// temporary directory, names it in [DirEnv], hands this binary their digest
+// (helpersource.Adopt), and returns run's status, removing the directory after: a test binary's TestMain runs
 // `os.Exit(helperbuild.WithHelpers(m.Run))`. A build that fails ends the binary
 // with 1, naming why.
 func WithHelpers(run func() int) int {
@@ -143,10 +152,12 @@ func WithHelpers(run func() int) int {
 		return 1
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
-	if err = Build(context.Background(), GoCommand(), dir, ForHost(runtime.GOOS, runtime.GOARCH)); err != nil {
+	digest, err := Build(context.Background(), GoCommand(), dir, ForHost(runtime.GOOS, runtime.GOARCH), "")
+	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
+	helpersource.Adopt(digest)
 	if err = os.Setenv(DirEnv, dir); err != nil {
 		fmt.Fprintln(os.Stderr, "helperbuild:", err)
 		return 1
@@ -154,7 +165,7 @@ func WithHelpers(run func() int) int {
 	return run()
 }
 
-// SourceDigest is helpersource.Digest as the helper's source makes it now (the
+// SourceDigest is the helper's source digest as its source stands now (the
 // package doc of helpersource says what it covers), listed by goCmd.
 func SourceDigest(ctx context.Context, goCmd string) (string, error) {
 	dirs := map[string]string{}
@@ -207,17 +218,4 @@ func SourceDigest(ctx context.Context, goCmd string) (string, error) {
 		}
 	}
 	return helpersource.Prefix + hex.EncodeToString(h.Sum(nil)), nil
-}
-
-// WriteDigest rewrites root's [DigestFile] to hold digest.
-func WriteDigest(root, digest string) error {
-	hexDigest, ok := strings.CutPrefix(digest, helpersource.Prefix)
-	if !ok {
-		return fmt.Errorf("helperbuild: %q is not a note helper source digest", digest)
-	}
-	src := "// Code generated by `go run ./scripts/notehelper -digest`. DO NOT EDIT.\n\n" +
-		"package helpersource\n\n" +
-		"// Digest is the note helper's source, as the package doc says.\n" +
-		"const Digest = Prefix + \"" + hexDigest + "\"\n"
-	return os.WriteFile(filepath.Join(root, DigestFile), []byte(src), 0o644) //nolint:gosec // committed source, read by everyone
 }

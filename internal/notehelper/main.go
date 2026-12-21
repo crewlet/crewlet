@@ -436,10 +436,15 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 	var f flags
 	set := flag.NewFlagSet("notehelper", flag.ContinueOnError)
 	set.SetOutput(stderr)
-	// The source this build was made from, which also keeps the stamp in the
-	// binary for the engine to read (internal/notehelper/helpersource).
+	// The source this build was made from, and the release it was built for,
+	// which also keeps the stamps in the binary for the engine to read
+	// (internal/notehelper/helpersource).
 	set.Usage = func() {
-		_, _ = fmt.Fprintf(stderr, "notehelper, built from %s:\n", helpersource.Digest)
+		_, _ = fmt.Fprintf(stderr, "notehelper, built from %s", helpersource.Digest())
+		if r := helpersource.Release(); r != "" {
+			_, _ = fmt.Fprintf(stderr, " for %s", r)
+		}
+		_, _ = fmt.Fprintln(stderr, ":")
 		set.PrintDefaults()
 	}
 	set.StringVar(&f.adapter, "adapter", "", "the harness to hand notes to: codex-app-server")

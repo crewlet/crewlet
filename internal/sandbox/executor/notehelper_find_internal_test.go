@@ -99,7 +99,7 @@ func TestTheNoteHelperIsReadFromTheFirstDirectoryHoldingIt(t *testing.T) {
 
 // stamped is a stand-in build of this engine's source, told apart by n.
 func stamped(n int) []byte {
-	return []byte("\x7fELF " + helpersource.Digest + " " + string(rune('a'+n)))
+	return []byte("\x7fELF " + helpersource.Digest() + " " + string(rune('a'+n)))
 }
 
 // A HELPER BUILT FROM OTHER SOURCE IS REFUSED, NAMING BOTH: the flags, configs
@@ -119,10 +119,50 @@ func TestAHelperBuiltFromOtherSourceIsRefusedNamingBoth(t *testing.T) {
 		if err == nil || errors.Is(err, errNoHelperBuild) {
 			t.Fatalf("a helper built from %s answered %v, want a refusal", names, err)
 		}
-		for _, want := range []string{path + " was built from " + names, "this engine from " + helpersource.Digest} {
+		for _, want := range []string{path + " was built from " + names, "this engine from " + helpersource.Digest()} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("the refusal %q does not say %q", err, want)
 			}
+		}
+	}
+}
+
+// AN ENGINE REQUIRES THE SOURCE ITS BUILD STAMPED, ELSE ITS RELEASE, ELSE
+// REFUSES: a stamped engine (make, goreleaser, a test binary handed its
+// helpers' digest) takes only a helper of its digest, even one stamped for a
+// release; an unstamped one installed at a version takes only a helper
+// stamped for that version, so v0.2.0 is not served by v0.2.0-rc.1's; and one
+// with neither (`go run`) takes none, naming `make crewlet`. Mutations, red:
+// prefer the release stamp; match a stamp by prefix; accept "(devel)".
+func TestAnEngineRequiresTheSourceItsBuildStampedElseItsReleaseElseRefuses(t *testing.T) {
+	t.Parallel()
+	digest := helpersource.Prefix + strings.Repeat("cd", 32)
+	other := helpersource.Prefix + strings.Repeat("ab", 32)
+	release := func(tag string) string { return helpersource.ReleaseStamp(tag) }
+	for _, c := range []struct {
+		name, digest, version, helper string
+		taken                         bool
+	}{
+		{"stamped, the helper of its source", digest, "v0.2.0", digest, true},
+		{"stamped, a helper of other source for its release", digest, "v0.2.0", other + release("v0.2.0"), false},
+		{"a release, its own release's helper", "", "v0.2.0", other + release("v0.2.0"), true},
+		{"a release, another release's helper", "", "v0.2.0", other + release("v0.2.0-rc.1"), false},
+		{"a release, a helper of no release", "", "v0.2.0", other, false},
+		{"a commit, a checkout's helper", "", "v0.1.1-0.20261221151300-6b95aac069b1+dirty", other, false},
+	} {
+		want, err := requiredStamp(c.digest, c.version)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		err = carries("notehelper-linux-amd64", []byte("\x7fELF "+c.helper+" x"), want)
+		if taken := err == nil; taken != c.taken {
+			t.Errorf("%s: the helper is taken %t (%v), want %t", c.name, taken, err, c.taken)
+		}
+	}
+	for _, version := range []string{"", "(devel)"} {
+		if _, err := requiredStamp("", version); err == nil || !strings.Contains(err.Error(), "`make crewlet`") {
+			t.Errorf("an engine with no stamp and version %q answered %v, want a refusal naming `make crewlet`",
+				version, err)
 		}
 	}
 }
