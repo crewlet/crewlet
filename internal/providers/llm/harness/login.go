@@ -122,8 +122,8 @@ func (p *Provider) loginLeftNothing() error {
 func (p *Provider) CaptureToken(ctx context.Context, stamp Stamper, in io.Reader, errOut io.Writer) (string, error) {
 	if len(p.profile.CaptureTokenArgs) == 0 {
 		// The login route this harness has ([Provider.loginRemedy]): Qwen Code
-		// and Grok declare no login subcommand, so "run `crewlet llm login`"
-		// sent them to a second refusal.
+		// declares no login subcommand, so "run `crewlet llm login`" sent it
+		// to a second refusal.
 		return "", fmt.Errorf("%w: the %q harness mints no headless token, so sign it in "+
 			"with a login instead: %s", ErrNoLoginCommand, p.harness, p.loginRemedy(nil))
 	}
@@ -376,7 +376,15 @@ func (p *Provider) Logout(ctx context.Context, out, errOut io.Writer) error {
 	}
 	var vendorErr error
 	if len(p.profile.LogoutArgs) > 0 {
-		_, vendorErr = p.runInCredentialHome(ctx, syncRefresh, nil, p.profile.LogoutArgs, nil, out, errOut)
+		said, watch := errOut, (*logoutWatch)(nil)
+		if len(p.profile.LogoutFailureMarkers) > 0 {
+			watch = newLogoutWatch(p.profile.LogoutFailureMarkers, errOut)
+			said = watch
+		}
+		_, vendorErr = p.runInCredentialHome(ctx, syncRefresh, nil, p.profile.LogoutArgs, nil, out, said)
+		if vendorErr == nil && watch != nil {
+			vendorErr = watch.unconfirmed()
+		}
 	}
 	unlock, err := p.ws.lockShared(ctx)
 	if err != nil {
@@ -414,6 +422,55 @@ func (p *Provider) Logout(ctx context.Context, out, errOut io.Writer) error {
 			p.ws.CredentialsDir(), p.harness, vendorErr)
 	}
 	return nil
+}
+
+// logoutWatch reads a vendor's logout's stderr, as it passes to the operator,
+// for the profile's logout_failure_markers: a logout that exited 0 saying the
+// vendor never confirmed it (Grok Build 2.0.25, its record) did not revoke
+// the login, so it fails as one that exited non-zero does.
+//
+// ONLY A PROFILE WITH MARKERS IS WATCHED: watching puts a pipe where the
+// operator's stderr was, and a helper a logout left holding that pipe would
+// hold the logout to WaitDelay and fail it. Grok 2.0.25's logout leaves no
+// process behind (measured, its record), so its pipe ends as it exits.
+type logoutWatch struct {
+	markers []string
+	to      io.Writer
+	split   lineSplitter
+	said    string
+}
+
+// newLogoutWatch watches for markers what passes on to to, which may be nil.
+func newLogoutWatch(markers []string, to io.Writer) *logoutWatch {
+	w := &logoutWatch{markers: markers, to: to}
+	w.split.on = w.line
+	return w
+}
+
+func (w *logoutWatch) Write(b []byte) (int, error) {
+	w.split.write(b)
+	if w.to == nil {
+		return len(b), nil
+	}
+	return w.to.Write(b)
+}
+
+func (w *logoutWatch) line(l string) {
+	l = strings.TrimSpace(ansiEscape.ReplaceAllString(l, ""))
+	if w.said == "" && slices.ContainsFunc(w.markers, func(m string) bool { return strings.Contains(l, m) }) {
+		w.said = l
+	}
+}
+
+// unconfirmed is the error a marker made of the logout, nil where none was said.
+func (w *logoutWatch) unconfirmed() error {
+	if rest := w.split.rest(); len(rest) > 0 {
+		w.line(string(rest))
+	}
+	if w.said == "" {
+		return nil
+	}
+	return fmt.Errorf("it exited 0 but said %q", w.said)
 }
 
 // discardLoginHome empties the login home of a login a command left there and
@@ -839,8 +896,8 @@ func (p *Provider) headlessTokenRoute() string {
 // credential directory — what ends a logout — as THIS PROFILE offers them.
 //
 // From the profile, never a fixed list: a fixed list named `crewlet llm login
-// <key>` to an entry whose harness declares no login subcommand (qwen-code,
-// grok), and the one remedy offered first was a command that refuses.
+// <key>` to an entry whose harness declares no login subcommand (qwen-code),
+// and the one remedy offered first was a command that refuses.
 // `-from-host` needs a login it can find in a person's home, the harness's own
 // export or a file the profile names; an import needs nothing, so it is always
 // there.

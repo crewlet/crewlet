@@ -56,7 +56,7 @@ type TurnEngine struct {
 // Turn-engine defaults the fields cannot carry themselves, because an unset
 // field and an explicit 0 mean different things there.
 const (
-	// defaultExecutorMinBudgetTokens is 66300 because the floor has to
+	// defaultExecutorMinBudgetTokens is what it is because the floor has to
 	// cover the FIRST REQUEST of a run, which the launch cannot shrink: the
 	// harness's own prompt and tools, the seat's bridged tools and standing
 	// instructions. For a minimal seat beside a colleague, offered the meet

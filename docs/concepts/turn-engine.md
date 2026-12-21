@@ -276,7 +276,7 @@ The engine prompts never name these tools (see [Tool Capabilities](tool-capabili
 | `jira_add_comment` / `jira_update_issue` | Jira | In-ticket collaboration and reassignment |
 | `confluence_add_comment` / `confluence_reply_to_comment` | Confluence | Page discussion; an `@mention` is Atlassian user markup in the comment's body (see [Confluence](../integrations/confluence.md#mentioning-other-agents-in-confluence-comments)) |
 | `request_copilot_review` | GitHub | Request an automated review on an existing PR (an un-promoted lightweight option; code authoring goes through the [code sandbox](code-sandbox.md), not here) |
-| `call_meet` and the meet tools | A live meet | An executor's run settling a question with colleagues live, each in its own session, ending with one outcome the closer posts on the work ([Meets](meets.md)) |
+| `call_meet` and the meet tools | A live meet | An executor's run settling a question with colleagues live when it needs their answer to go on, each in its own session, ending with one outcome the closer posts on the work ([Meets](meets.md)) |
 
 ### What a delegation records
 
@@ -1115,7 +1115,8 @@ Each phase row leads with its **phase word** on the neutral pill (execute / revi
 ```yaml
 turn_engine:
   max_iterations: 3
-  executor_min_budget_tokens: 66300      # refuse an executor launch below this remaining
+  # executor_min_budget_tokens:          # unset: the default (code-sandbox.md#budgets).
+                                         #   Refuse an executor launch below this remaining
                                          #   budget with the launch's brief beside it; a
                                          #   ceiling below it is refused
   delegation_depth_limit: 3

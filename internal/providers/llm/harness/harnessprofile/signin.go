@@ -143,8 +143,17 @@ type DeviceCodePatterns struct {
 // non-empty string winning: Claude Code prints `authMethod` beside `email` and
 // `orgName`, of which an API-key login has neither.
 type StatusFields struct {
-	Method  []Path `yaml:"method,omitempty"`
-	Account []Path `yaml:"account,omitempty"`
+	// SignedIn is where the JSON says, as a boolean, whether the harness holds a
+	// login, for a harness whose exit does not say: Grok Build's whoami exits 0
+	// signed out. Set, the boolean is the answer whatever the exit, and a
+	// document without one is unknown.
+	SignedIn []Path `yaml:"signed_in,omitempty"`
+	Method   []Path `yaml:"method,omitempty"`
+	Account  []Path `yaml:"account,omitempty"`
+	// Detail is where the JSON says why an answer is unknown, for a harness
+	// that says it there rather than on stderr. Read only beside SignedIn,
+	// without which the exit is the answer; validation refuses it alone.
+	Detail []Path `yaml:"detail,omitempty"`
 }
 
 // ModelAlias is a model name the harness resolves itself ("sonnet" is the harness's
@@ -293,6 +302,18 @@ func (p *Profile) validateSignIn(add func(string, ...any)) {
 	p.validateDeviceLogin(add)
 	if p.StatusFields != nil && len(p.StatusArgs) == 0 {
 		add("status_fields is set with no status_args: nothing prints the JSON they read")
+	}
+	if p.StatusFields != nil && len(p.StatusFields.Detail) > 0 && len(p.StatusFields.SignedIn) == 0 {
+		add("status_fields.detail is set with no status_fields.signed_in: it says why a JSON " +
+			"answer is unknown, and without signed_in the exit is the answer")
+	}
+	if len(p.LogoutFailureMarkers) > 0 && len(p.LogoutArgs) == 0 {
+		add("logout_failure_markers is set with no logout_args: no logout prints them")
+	}
+	for i, m := range p.LogoutFailureMarkers {
+		if problem := sentinelProblem(m); problem != "" {
+			add("logout_failure_markers[%d] %s", i, problem)
+		}
 	}
 	if len(p.StatusTextArgs) > 0 && len(p.StatusArgs) == 0 {
 		add("status_text_args is set with no status_args: the text form is the doctor's " +
@@ -471,8 +492,9 @@ func (p Profile) cloneSignIn(out *Profile) {
 	}
 	out.StatusTextArgs = slices.Clone(p.StatusTextArgs)
 	if p.StatusFields != nil {
-		out.StatusFields = &StatusFields{Method: clonePaths(p.StatusFields.Method),
-			Account: clonePaths(p.StatusFields.Account)}
+		out.StatusFields = &StatusFields{SignedIn: clonePaths(p.StatusFields.SignedIn),
+			Method: clonePaths(p.StatusFields.Method), Account: clonePaths(p.StatusFields.Account),
+			Detail: clonePaths(p.StatusFields.Detail)}
 	}
 	out.ModelAliases = slices.Clone(p.ModelAliases)
 }

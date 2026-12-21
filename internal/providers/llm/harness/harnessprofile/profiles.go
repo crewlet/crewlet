@@ -138,6 +138,7 @@ func (p Profile) Clone() Profile {
 	out.CaptureTokenArgs = append([]string(nil), p.CaptureTokenArgs...)
 	out.StatusArgs = append([]string(nil), p.StatusArgs...)
 	out.LogoutArgs = append([]string(nil), p.LogoutArgs...)
+	out.LogoutFailureMarkers = append([]string(nil), p.LogoutFailureMarkers...)
 	out.PassthroughEnv = append([]string(nil), p.PassthroughEnv...)
 	out.CredentialPaths = append([]string(nil), p.CredentialPaths...)
 	out.VolatilePaths = append([]string(nil), p.VolatilePaths...)
