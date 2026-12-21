@@ -426,12 +426,13 @@ func ReplaceFileStaged(root *os.Root, name, tmpName string, content io.Reader) e
 
 // ReplaceFileStagedMode is [ReplaceFileStaged] whose new file has mode, not
 // [FileMode]: a write that keeps the mode of the file it replaces.
-func ReplaceFileStagedMode(root *os.Root, name, tmpName string, content io.Reader, mode os.FileMode) error {
+func ReplaceFileStagedMode(root *os.Root, name, tmpName string, content io.Reader, mode os.FileMode) (err error) {
 	if filepath.Dir(filepath.Clean(tmpName)) != filepath.Dir(filepath.Clean(name)) ||
 		filepath.Base(tmpName) == filepath.Base(name) {
 		return fmt.Errorf("hostbox: the staged file %s is not another name in %s's own directory: stage the "+
 			"write beside the file it replaces, under a name of its own", tmpName, name)
 	}
+	defer func() { err = writeOf(name, tmpName, err) }()
 	tmp, err := root.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, FileMode)
 	if err != nil {
 		return err
@@ -459,6 +460,21 @@ func ReplaceFileStagedMode(root *os.Root, name, tmpName string, content io.Reade
 		return err
 	}
 	return root.Rename(tmpName, name)
+}
+
+// writeOf is err, a failure of a write of name staged as tmpName, naming name
+// where the system named the staged file: that name is drawn at random, so one
+// failure tried again would read as a new one each time. A staged name taken
+// is about that name, and says it.
+func writeOf(name, tmpName string, err error) error {
+	if moved, ok := errors.AsType[*os.LinkError](err); ok {
+		return &os.PathError{Op: moved.Op, Path: name, Err: moved.Err}
+	}
+	if at, ok := errors.AsType[*os.PathError](err); ok && filepath.Base(at.Path) == filepath.Base(tmpName) &&
+		!errors.Is(err, os.ErrExist) {
+		return &os.PathError{Op: at.Op, Path: name, Err: at.Err}
+	}
+	return err
 }
 
 // Digest is the SHA-256 of what r yields, in lowercase hexadecimal — the form
