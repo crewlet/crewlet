@@ -490,3 +490,16 @@ func meetSection(offered []string) []string {
 		"and posts it once where the work lives, citing the meet; the others confirm or object with `"+
 		toolname.AnswerMeetOutcome+"`.")
 }
+
+// MeetContractTokens is the meet contract at its longest in this package's
+// estimate ([approxTokens]): what a seat beside a colleague carries in its
+// standing instructions, which internal/engine's launch floor test charges
+// beside its tools (ADR-0066). Measured from the text, so a sentence added to
+// the contract is a decision about the floor rather than drift.
+func MeetContractTokens() int { return approxTokens(meetContract()) }
+
+// meetContract is the meet contract at its longest: the section a run offered
+// every meet tool, `call_meet` among them, renders.
+func meetContract() string {
+	return strings.Join(meetSection(append(MeetTools(), toolname.CallMeet)), "\n")
+}

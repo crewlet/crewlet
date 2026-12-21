@@ -49,3 +49,27 @@ func TestTheMeetContractIsToldOnlyToARunOfferedTheToolsItNames(t *testing.T) {
 		})
 	}
 }
+
+// THE MEET CONTRACT'S MEASURE IS THE SECTION A RUN OFFERED EVERY MEET TOOL
+// READS: internal/engine's launch floor test charges MeetContractTokens beside
+// a minimal seat's tools, so a measure of less than the prompt sends would
+// leave the floor short. The section's text is compared, not its tokens: the
+// separators around it are its neighbours' as much as its own.
+//
+// Mutation: measure the contract without `call_meet`, add a part under the
+// meet's heading that meetSection does not return, or answer a figure of its
+// own from MeetContractTokens, and this goes red.
+func TestTheMeetContractsMeasureIsTheSectionARunOfferedEveryMeetToolReads(t *testing.T) {
+	t.Parallel()
+	every := append(MeetTools(), toolname.CallMeet)
+	text, ok := slice(BuildExecutor(engineer(), ExecutorInput{AvailableTools: every, OfferedTools: every}), KeyMeet)
+	if !ok {
+		t.Fatal("a run offered every meet tool reads no meet section")
+	}
+	if got, want := strings.Trim(meetContract(), "\n"), strings.Trim(text, "\n"); got != want {
+		t.Errorf("the meet contract measured is\n%s\nand the section the run reads is\n%s", got, want)
+	}
+	if got, want := MeetContractTokens(), approxTokens(meetContract()); got != want {
+		t.Errorf("MeetContractTokens answers %d, and the contract measures %d", got, want)
+	}
+}
