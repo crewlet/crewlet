@@ -1,0 +1,95 @@
+package sandbox
+
+import (
+	"context"
+	"fmt"
+	"sync"
+)
+
+// boxClaims is which boxes something of this node writes in now, one at a time:
+// a launch in the box its job continues in, from before it takes it until the
+// launch has returned, and a poll's refresh of its job's expiring files. A poll
+// of the last job may still be writing when the next launch clears what a cut
+// write left, and a launch whose seat left and came back may still be working
+// when the turn is launched again. Another node writes in none of these boxes:
+// a host's box is its own ([PriorBox.ReachableFrom]), and a kubernetes home's
+// last pods are ended before its new one is used ([KubeBoxes.endOthersOn]).
+type boxClaims struct {
+	mu   sync.Mutex
+	held map[string]chan struct{}
+}
+
+// try holds box, false where something holds it already.
+func (b *boxClaims) try(box string) (release func(), ok bool) {
+	release, _ = b.take(box)
+	return release, release != nil
+}
+
+// wait holds box once nothing else does, within ctx.
+func (b *boxClaims) wait(ctx context.Context, box string) (release func(), err error) {
+	for {
+		release, held := b.take(box)
+		if release != nil {
+			return release, nil
+		}
+		select {
+		case <-held:
+		case <-ctx.Done():
+			return nil, fmt.Errorf("sandbox: box %s is still being written by its last poll or launch: %w",
+				box, context.Cause(ctx))
+		}
+	}
+}
+
+// take holds box, or answers what closes once its holder lets it go.
+func (b *boxClaims) take(box string) (release func(), held <-chan struct{}) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if holder, ok := b.held[box]; ok {
+		return nil, holder
+	}
+	if b.held == nil {
+		b.held = map[string]chan struct{}{}
+	}
+	done := make(chan struct{})
+	b.held[box] = done
+	return sync.OnceFunc(func() {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		delete(b.held, box)
+		close(done)
+	}), nil
+}
+
+// HoldBox holds box for a poll's refresh of what it holds
+// ([WaiterOptions.Hold]), false while a launch writes in it.
+func (c *Coordinator) HoldBox(box string) (release func(), ok bool) { return c.boxClaims.try(box) }
+
+// launchHolds are the boxes one launch holds until it returns.
+type launchHolds struct {
+	of      *boxClaims
+	release map[string]func()
+}
+
+// wait holds box for the launch once nothing else does; one it holds already
+// stays its own.
+func (h *launchHolds) wait(ctx context.Context, box string) error {
+	if h.release[box] != nil {
+		return nil
+	}
+	release, err := h.of.wait(ctx, box)
+	if err != nil {
+		return err
+	}
+	if h.release == nil {
+		h.release = map[string]func(){}
+	}
+	h.release[box] = release
+	return nil
+}
+
+func (h *launchHolds) end() {
+	for _, release := range h.release {
+		release()
+	}
+}

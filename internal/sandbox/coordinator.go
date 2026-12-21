@@ -881,6 +881,8 @@ type Coordinator struct {
 	taker *takerLease
 	// refresh is [CoordinatorOptions.Refresh].
 	refresh RefreshFunc
+	// boxes are the boxes this node's launches and polls write in now (boxhold.go).
+	boxClaims boxClaims
 	// sessions and keep are [CoordinatorOptions.Sessions] and Keep. Every wait of
 	// the coordinator is a field so a case sets its own: sessionRetry is the
 	// first wait between attempts at a record ([sessionRetryBase]), recordBudget

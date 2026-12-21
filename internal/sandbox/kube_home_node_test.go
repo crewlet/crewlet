@@ -226,6 +226,8 @@ func (n *KeptHomesNode) Take(t *testing.T, base, turn string, spec Spec, setup .
 	if n.NoLead {
 		req.Session.Brief = ""
 	}
+	req.holds = &launchHolds{of: &n.rig.coordinator.boxClaims}
+	defer req.holds.end()
 	before := len(n.meter.said())
 	took := n.rig.coordinator.takeKept(t.Context(), n.manager, req, opened)
 	counted := n.meter.said()[before:]

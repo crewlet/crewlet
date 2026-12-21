@@ -362,18 +362,17 @@ type LaunchRequest struct {
 	// ([Result.Continued]).
 	Decided func(LaunchDecision)
 
-	// Fence is the launching turn's own seat fence — its seat still held
-	// under the grant the turn was admitted on, and no person's pause asking
-	// its running work to stop — asked AGAIN once the job's row exists and
-	// before any box does. Nil asks nothing: a launch no turn makes.
+	// Fence is the launching turn's own seat fence (its seat still held under
+	// the grant the turn was admitted on, no person's pause asking its running
+	// work to stop), asked AGAIN once the job's row exists and before any box
+	// does. Nil asks nothing: a launch no turn makes. ASKED AFTER THE ROW, as a
+	// stop lists the seat's rows ([Coordinator.StopSeat]): one landing between a
+	// launch's first check and its row finds none to end, and the job would
+	// start on a seat just stopped. After it, every stop finds the row or is
+	// what this check refuses by.
 	//
-	// ASKED AFTER THE ROW, not only before the launch, because a stop is
-	// carried out by listing the seat's rows ([Coordinator.StopSeat]): one
-	// that lands while a launch is between its first check and its row finds
-	// no row to end, and the launch then starts a job on a seat a person has
-	// just stopped. With the check after the row, every stop either finds
-	// the row and ends it, or happened before this check and is refused by
-	// it — the node takes the pause into its copy before it lists.
+	// AND BEFORE THE LAUNCH TAKES A BOX AND BEFORE ITS JOB STARTS, each past a
+	// wait the seat may move in: another launch of the turn may have the home.
 	Fence func() error
 
 	// SteerSeat is the turn's seat, sealed by the engine — the anchor a
@@ -483,6 +482,9 @@ type LaunchRequest struct {
 	keptOutcome  executorkeep.BoxOutcome
 	keptHomeOnly bool
 	keptLoss     executorkeep.BoxLoss
+
+	// holds are the boxes the launch holds until it returns (boxhold.go).
+	holds *launchHolds
 }
 
 // AskBrief is what a run is told of asking a person ([LaunchRequest.Ask]). The
@@ -885,6 +887,14 @@ type LaunchResult struct {
 	Brief     BriefKind
 }
 
+// fenced asks the launch's fence whether it may go on ([LaunchRequest.Fence]).
+func (r LaunchRequest) fenced() error {
+	if r.Fence == nil {
+		return nil
+	}
+	return r.Fence()
+}
+
 // Launch provisions a box, starts the harness detached, and persists the row
 // that outlives the turn, holding the seat from the moment that row is written.
 // The order is the contract: the row is created and the box attached before the
@@ -1074,11 +1084,9 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// [LaunchRequest.Fence]. Refused, the launch is over before any box
 	// exists, and the error is the fence's own, so the turn reads it as the
 	// stop or the move it is.
-	if req.Fence != nil {
-		if fenceErr := req.Fence(); fenceErr != nil {
-			c.abandon(ctx, m, req, fence, "")
-			return LaunchResult{}, fenceErr
-		}
+	if err = req.fenced(); err != nil {
+		c.abandon(ctx, m, req, fence, "")
+		return LaunchResult{}, err
 	}
 	// THE TURN'S FIRST READ, RECORDED ON THE EXECUTOR LOG once the record that
 	// froze it exists and the fence has passed: the turn's row then holds the
@@ -1189,7 +1197,15 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		runner Runner
 		reused bool
 	)
+	// THE TURN'S FENCE AGAIN, since the wait for the node's memory may outlast
+	// the seat: a launch that lost it takes no box from the one that has it.
+	if err = req.fenced(); err != nil {
+		c.abandon(ctx, m, req, fence, "")
+		return LaunchResult{}, err
+	}
 	defer c.launchTakes(req.Turn.TurnID)()
+	req.holds = &launchHolds{of: &c.boxClaims}
+	defer req.holds.end()
 	took := c.takeKept(ctx, m, req, opened)
 	req.inKept, req.keptOutcome, req.keptHomeOnly, req.keptLoss = took.box != nil, took.outcome, took.homeOnly, took.reason
 	if took.box != nil {
@@ -1341,6 +1357,12 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	var freshWiring *Wiring
 	if continued.session != "" {
 		freshWiring = fresh
+	}
+	// AND THE FENCE A LAST TIME, before the start clears the box's home and runs
+	// the job in it.
+	if err = req.fenced(); err != nil {
+		c.abandon(ctx, m, req, fence, box.ID())
+		return LaunchResult{}, err
 	}
 	handle, err := runner.Start(ctx, box, RunRequest{
 		System:       buildSystem(req, browserOut),
@@ -1579,6 +1601,11 @@ func (c *Coordinator) acquire(ctx context.Context, m *Manager, req LaunchRequest
 		if nowErr != nil {
 			log.WarnContext(ctx, "sandbox_runs_clock_unread", "turn_id", req.Turn.TurnID,
 				"sandbox_id", prior.SandboxID, "error", nowErr.Error(), "detail", "the box is not continued in")
+		}
+		// NOTHING ELSE OF THIS NODE STILL WRITES IN IT (boxhold.go): a poll of
+		// its last job may.
+		if heldErr := req.holds.wait(ctx, prior.SandboxID); heldErr != nil {
+			return nil, nil, false, heldErr
 		}
 		if prior.ContinuesIn(req.Spec, now) {
 			box, runner, reconnectErr := m.Reconnect(ctx, req.Spec.Placement, prior.SandboxID, req.Spec.Harness)

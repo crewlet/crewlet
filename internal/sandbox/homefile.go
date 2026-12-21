@@ -622,10 +622,10 @@ func (e *unnamedError) Unwrap() error { return e.err }
 // box (a kept local box, a kubernetes home kept on a claim). Its one caller is
 // the clear before a launch, a new wrapper over the home, once every wrapper
 // of it is done (their writes returned), while no run holds the home: a home
-// is one run's at a time, made per launch ([Manager.Acquire]), continued once
-// its job is over ([PriorBox.ContinuesIn]), or taken by exactly one next turn
-// ([KeptFiles.Take]; a claim by a write at the resourceVersion it read,
-// [kubeClaims.Take]).
+// is one launch's at a time, made per launch ([Manager.Acquire]), continued
+// once its job is over ([PriorBox.ContinuesIn]) or taken by one next turn
+// ([KeptFiles.Take], [kubeClaims.Take]), its box held against a poll's refresh
+// and an earlier launch of the turn ([Coordinator.HoldBox]).
 func (h *HomeFiles) ClearStaged(ctx context.Context) error {
 	h.writing.Lock()
 	defer h.writing.Unlock()

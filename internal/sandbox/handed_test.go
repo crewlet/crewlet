@@ -585,7 +585,7 @@ func TestACaptureTakenAfterARenewalHoldsNoRenewedValue(t *testing.T) {
 					t.Errorf("writing the renewal: %v", err)
 				}
 			},
-			Record: rig.coordinator.RecordHanded,
+			Record: rig.coordinator.RecordHanded, Hold: rig.coordinator.HoldBox,
 		})
 		if err != nil {
 			t.Fatalf("NewWaiter: %v", err)
@@ -644,7 +644,7 @@ func TestARenewalTheStoreDidNotAnswerIsKeptOutOfTheBox(t *testing.T) {
 					t.Errorf("writing the renewal: %v", err)
 				}
 			},
-			Record: rig.coordinator.RecordHanded,
+			Record: rig.coordinator.RecordHanded, Hold: rig.coordinator.HoldBox,
 		})
 		if err != nil {
 			t.Fatalf("NewWaiter: %v", err)

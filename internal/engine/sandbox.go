@@ -3270,6 +3270,8 @@ func (e *Engine) sandboxWaiterOptions(rt *sandboxRuntime, interval time.Duration
 		// job's sealed set beside its row, which every capture of the job's
 		// session is scrubbed by (issued.go, "Recorded before it is written").
 		Record: rt.coordinator.RecordHanded,
+		// AND THE BOX HELD WHILE IT DOES, so the next launch in it waits.
+		Hold: rt.coordinator.HoldBox,
 		// AND EVERY BOX IT FINDS RUNNING IS OFFERED FOR A SAVE of its job's
 		// session as it works: decided from the coordinator's memory and taken
 		// on its lifetime, never the poll's ([sandbox.WaiterOptions.Save]).

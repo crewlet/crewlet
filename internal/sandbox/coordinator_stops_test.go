@@ -219,6 +219,19 @@ var coordinatorEntries = map[string][]entryDrive{
 			}
 		},
 	}},
+	"HoldBox": {{
+		// THIS NODE'S MEMORY OF WHO WRITES IN THE BOX, no store read or
+		// written: it cannot move a run.
+		name: "a poll holding the run's box for its refresh",
+		call: func(t *testing.T, rig *coordRig) {
+			run, _, _ := rig.pending.Get(t.Context(), "t1")
+			release, ok := rig.coordinator.HoldBox(run.SandboxID)
+			if !ok {
+				t.Fatalf("the box %q is held though nothing writes in it", run.SandboxID)
+			}
+			release()
+		},
+	}},
 	"AnswerByTurn": {
 		{
 			name: "a person's answer naming the run by its turn",

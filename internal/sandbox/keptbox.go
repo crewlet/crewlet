@@ -1015,6 +1015,13 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		c.dropKept(ctx, m, r, executorkeep.BoxMismatch)
 		return keptTake{reason: executorkeep.BoxMismatch}
 	}
+	// NOTHING ELSE OF THIS NODE STILL WRITES IN IT (boxhold.go), known before the
+	// take: what held it may drop it, which the take then reads.
+	if heldErr := req.holds.wait(ctx, r.Box); heldErr != nil {
+		log.WarnContext(ctx, "sandbox_kept_untaken", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
+			"error", heldErr.Error())
+		return keptTake{reason: executorkeep.BoxFailed}
+	}
 	lost, err := store.Take(ctx, r.Box, r.Turn, req.Turn.TurnID)
 	switch {
 	case err != nil:
