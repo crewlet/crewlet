@@ -15,28 +15,26 @@ import (
 // ([threadReader.Estimating]), by the harness's own rules, which this file
 // holds: a user or assistant record at its message's content, an attachment
 // at its stored rendering, each element rounded as the harness rounds it, in
-// JavaScript's lengths, at both of its text rates. The line's one pass reads
-// each length (claudelineestimatescan.go). The package doc ("What Claude Code
-// estimates a line's content at") has each rule and the shipped code it was
-// read in.
+// JavaScript's lengths. The line's one pass reads each length
+// (claudelineestimatescan.go). The package doc ("What Claude Code estimates a
+// line's content at") has each rule and the shipped code it was read in.
 
-// threadEstimate is Claude Code's estimate of a value's tokens at each of the
-// two rates it counts text at: At3 at three characters a token, the rate of
-// every current model, and At4 at four, the rate of the fourteen older models
-// it names. Each is a sum of per-element charges each rounded as the harness
-// rounds it, so the two are two sums, never one scaled to the other.
-type threadEstimate struct{ At3, At4 int64 }
+// threadEstimate is Claude Code's estimate of a value's tokens, a sum of
+// per-element charges each rounded as the harness rounds it. Text is charged at
+// three characters a token whatever the model: the harness charges some older
+// models at four, so theirs is held to more than the harness counts, never less.
+type threadEstimate int64
 
-// threadEstimateMax is the most either rate of an estimate holds: 2^53 - 1
+// threadEstimateMax is the most an estimate holds: 2^53 - 1
 // ([wireCountMax]), past every model's window by nine orders of magnitude, and
 // where a sum of estimates stops ([threadEstimate.plus]), so a PDF read whose
 // stated pages charge past an int64 reads as at least every window rather than
 // as a wrapped, negative, figure.
 const threadEstimateMax = wireCountMax
 
-// plus is e and o summed, each rate at most [threadEstimateMax].
+// plus is e and o summed, at most [threadEstimateMax].
 func (e threadEstimate) plus(o threadEstimate) threadEstimate {
-	return threadEstimate{At3: min(e.At3+o.At3, threadEstimateMax), At4: min(e.At4+o.At4, threadEstimateMax)}
+	return min(e+o, threadEstimateMax)
 }
 
 // estimateMediaTokens is what the harness charges an image or a document it
@@ -48,19 +46,16 @@ const (
 	estimatePDFPageTokens = 3_000
 )
 
-// estimateFlat is a charge of tokens whatever the rate.
+// estimateFlat is a charge of tokens.
 func estimateFlat(tokens int64) threadEstimate {
-	tokens = min(tokens, threadEstimateMax)
-	return threadEstimate{At3: tokens, At4: tokens}
+	return threadEstimate(min(tokens, threadEstimateMax))
 }
 
-// estimateUnits is a text of units UTF-16 code units at both rates.
-func estimateUnits(units int64) threadEstimate {
-	return threadEstimate{At3: roundedPer(units, 3), At4: roundedPer(units, 4)}
-}
+// estimateUnits is a text of units UTF-16 code units, at three a token.
+func estimateUnits(units int64) threadEstimate { return estimateFlat(roundedPer(units, 3)) }
 
 // estimateHalf is a text of units UTF-16 code units at two characters a token,
-// a JSON-titled text document's rate at either model's (Math.min(n, 2)).
+// a JSON-titled text document's rate (Math.min(n, 2)).
 func estimateHalf(units int64) threadEstimate {
 	return estimateFlat(roundedPer(units, 2))
 }
@@ -360,16 +355,16 @@ func attachmentCharge(typ json.RawMessage, pdf pdfPages, images int64, rendered 
 	bool) {
 	kind, err := wireString("attachment.type", typ)
 	if err != nil {
-		return threadEstimate{}, false
+		return 0, false
 	}
 	switch kind {
 	case attachmentPDFReads:
 		if !pdf.ok {
-			return threadEstimate{}, false
+			return 0, false
 		}
 		return estimateFlat(min(pdf.pages, threadEstimateMax/estimatePDFPageTokens) * estimatePDFPageTokens), true
 	case attachmentPollEvents, attachmentProjectDocs:
-		return threadEstimate{}, false
+		return 0, false
 	}
 	if rendered.ok {
 		e := rendered.est
@@ -379,9 +374,9 @@ func attachmentCharge(typ json.RawMessage, pdf pdfPages, images int64, rendered 
 		return e, true
 	}
 	if typ == nil || slices.Contains(attachmentsOfNoMessage[:], kind) {
-		return threadEstimate{}, true
+		return 0, true
 	}
-	return threadEstimate{}, false
+	return 0, false
 }
 
 // errNotEstimated is a line whose reader did not ask for its estimate
@@ -402,17 +397,17 @@ var errNotEstimated = errors.New("executor: the line's reader did not ask for it
 // past [estimateNestMax], that. Read once, as the line is read.
 func (l threadLine) Estimate() (threadEstimate, error) {
 	if !l.facts().estimating {
-		return threadEstimate{}, errNotEstimated
+		return 0, errNotEstimated
 	}
 	if _, err := l.Message(); err != nil {
-		return threadEstimate{}, err
+		return 0, err
 	}
 	m := &l.facts().message
 	switch {
 	case l.Head.Type != recordUser && l.Head.Type != recordAssistant:
-		return threadEstimate{}, nil
+		return 0, nil
 	case m.estimateErr != nil:
-		return threadEstimate{}, fmt.Errorf("its message's content: %w", m.estimateErr)
+		return 0, fmt.Errorf("its message's content: %w", m.estimateErr)
 	}
 	return m.estimate, nil
 }
@@ -431,14 +426,14 @@ func (l threadLine) Estimate() (threadEstimate, error) {
 // line is read.
 func (l threadLine) AttachmentEstimate() (threadEstimate, bool, error) {
 	if !l.facts().estimating {
-		return threadEstimate{}, false, errNotEstimated
+		return 0, false, errNotEstimated
 	}
 	if _, err := l.AttachmentType(); err != nil {
-		return threadEstimate{}, false, err
+		return 0, false, err
 	}
 	a := &l.facts().attachment
 	if l.Head.Type != recordAttachment || a.kind == 0 {
-		return threadEstimate{}, true, nil
+		return 0, true, nil
 	}
 	return a.estimate, a.estimated, nil
 }

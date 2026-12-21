@@ -105,14 +105,14 @@ func (r *nextReading) line(l threadLine) {
 		return
 	}
 	if digest := sha256.Sum256([]byte(reply.id)); digest != r.runID {
-		r.runID, r.run, r.runVoid = digest, threadEstimate{}, false
+		r.runID, r.run, r.runVoid = digest, 0, false
 	} else {
 		r.run, r.runVoid = r.run.plus(charge), r.runVoid || !ok
 	}
 	if reply.anchors {
 		r.anchor = reply.tokens
 		r.tail, r.tailVoid = r.run, r.runVoid
-		r.kept, r.keptVoid = threadEstimate{}, false
+		r.kept, r.keptVoid = 0, false
 		return
 	}
 	r.tail, r.tailVoid = r.tail.plus(charge), r.tailVoid || !ok
@@ -172,16 +172,16 @@ func nextCharge(l threadLine) (threadEstimate, bool) {
 		e, rendered, err := l.AttachmentEstimate()
 		switch {
 		case err != nil:
-			return threadEstimate{}, false
+			return 0, false
 		case rendered:
 			return e, true
 		}
 		if typ, _ := l.AttachmentType(); typ == attachmentPDFReads {
-			return threadEstimate{}, false
+			return 0, false
 		}
 		return estimateFlat(claudeCharge(l.Size)), true
 	}
-	return threadEstimate{}, true
+	return 0, true
 }
 
 // preserved is the estimate of the stretch the compaction l's boundary kept
@@ -197,22 +197,22 @@ func (r *nextReading) preserved(l threadLine) (threadEstimate, bool) {
 	p, err := l.Preserved()
 	switch {
 	case err != nil:
-		return threadEstimate{}, false
+		return 0, false
 	case !p.Kept:
-		return threadEstimate{}, true
+		return 0, true
 	case r.ringVoid:
-		return threadEstimate{}, false
+		return 0, false
 	}
 	if p.Segment {
 		head, okHead := uuidBytes(p.Head)
 		tail, okTail := uuidBytes(p.Tail)
 		if !okHead || !okTail {
-			return threadEstimate{}, false
+			return 0, false
 		}
 		return r.stretch(head, tail)
 	}
 	if p.More || p.Nowhere || len(p.UUIDs) == 0 {
-		return threadEstimate{}, false
+		return 0, false
 	}
 	return r.stretch(p.UUIDs[0], p.UUIDs[len(p.UUIDs)-1])
 }
@@ -238,14 +238,14 @@ func (r *nextReading) stretch(head, tail [16]byte) (threadEstimate, bool) {
 		last = i
 	}
 	if !sawHead || !sawTail {
-		return threadEstimate{}, false
+		return 0, false
 	}
 	before := r.evicted
 	if first > 0 {
 		before = r.ring[(r.start+first-1)%len(r.ring)].sum
 	}
 	through := r.ring[(r.start+last)%len(r.ring)].sum
-	return threadEstimate{At3: through.At3 - before.At3, At4: through.At4 - before.At4}, true
+	return through - before, true
 }
 
 // refused is a whole line that is no record: the thread is not read whole.
@@ -264,6 +264,5 @@ func (r *nextReading) next() sandbox.NextRequest {
 	if r.unread || !r.chained || r.threadVoid || r.tailVoid || r.keptVoid {
 		return sandbox.NextRequest{}
 	}
-	figure := estimateFlat(r.anchor).plus(r.kept).plus(r.tail)
-	return sandbox.NextRequest{Tokens: figure.At3, OlderTokens: figure.At4}
+	return sandbox.NextRequest{Tokens: int64(estimateFlat(r.anchor).plus(r.kept).plus(r.tail))}
 }

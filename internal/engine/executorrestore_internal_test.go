@@ -254,7 +254,7 @@ func refuseAfter(t *testing.T, pending sandbox.PendingStore, turn string, after 
 	refused := sandbox.SessionCapture{LaunchSeq: row.LaunchSeq, CaptureSeq: after.CaptureSeq + 1,
 		Launch: row.LaunchID, State: sandbox.CaptureRefused, Reason: "past the seat's budget",
 		Harness: "claude-code", SessionID: "s-refused", ContextTokens: contextTokens,
-		NextRequestTokens: contextTokens, NextRequestOlderTokens: contextTokens}
+		NextRequestTokens: contextTokens}
 	if _, err := pending.StampCapture(ctx, turn, refused); err != nil {
 		t.Fatalf("StampCapture: %v", err)
 	}
@@ -325,7 +325,7 @@ func TestARelaunchIsHeldToTheContextOfTheCaptureItContinues(t *testing.T) {
 	basis := k.l.ProbeSession(k.ctx)
 	if !basis.Continues() || basis.CaptureSeq != k.kept.CaptureSeq || basis.ContextTokens != 40000 ||
 		basis.NextRequest != (sandbox.NextRequest{}) || basis.CopyContext != 150000 ||
-		basis.CopyNextRequest != (sandbox.NextRequest{Tokens: 150000, OlderTokens: 150000}) {
+		basis.CopyNextRequest != (sandbox.NextRequest{Tokens: 150000}) {
 		t.Fatalf("the probe answered %+v, want the kept capture at its own 40000 and no estimate, the job's "+
 			"copy at 150000 by both", basis)
 	}

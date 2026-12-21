@@ -1028,10 +1028,9 @@
 // half up, before the elements are summed, so a list of short texts charges
 // less than their summed length would ([estimateUnits]).
 //
-// AT BOTH RATES ([threadEstimate]): the harness reads four characters a token
-// for exactly fourteen older models and three for every other (2.1.322's F_
-// @286842850, 2.1.310's ry @240809635), and which model counts is the reader's
-// to say, so the facts hold the two sums.
+// AT THREE CHARACTERS A TOKEN WHATEVER THE MODEL ([threadEstimate]): the harness
+// reads some older models at four (2.1.322's F_ @286842850, 2.1.310's ry
+// @240809635), whose estimate here is then the larger, the floor's safe side.
 //
 // IN THE LINE'S ONE PASS, HOLDING NO TEXT (claudelineestimatescan.go): each
 // length is the scanner's count as the value passes ([jsonscan.Scanner.Units]
@@ -1079,10 +1078,6 @@
 //     anchors after the boundary the figure holds no system prompt and no
 //     tool definitions, which only a reply's input counts, so it is short of
 //     the request by those: a residual the floor carries.
-//
-// AT BOTH RATES the harness counts text at ([threadEstimate]), since which
-// model the next request goes to is the launch's to pick
-// ([sandbox.NextRequest.At]); the anchor's counts are the same at both.
 //
 // NO FIGURE, where the thread was not read whole (a line the layer refused, a
 // walk ended on an error, no chained line), where a reply's usage does not read

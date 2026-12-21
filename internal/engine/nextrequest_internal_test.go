@@ -35,10 +35,9 @@ func TestTheFloorReadsTheNextRequestWhereTheRecordHoldsOne(t *testing.T) {
 		next sandbox.NextRequest
 		want int64
 	}{
-		"an estimate past the last request's input": {next: sandbox.NextRequest{Tokens: 160_000,
-			OlderTokens: 130_000}, want: 160_000},
-		"an estimate past a compaction": {next: sandbox.NextRequest{Tokens: 20_000}, want: 20_000},
-		"no estimate":                   {want: last},
+		"an estimate past the last request's input": {next: sandbox.NextRequest{Tokens: 160_000}, want: 160_000},
+		"an estimate past a compaction":             {next: sandbox.NextRequest{Tokens: 20_000}, want: 20_000},
+		"no estimate":                               {want: last},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -90,47 +89,6 @@ func TestTheFloorReadsTheNextRequestWhereTheRecordHoldsOne(t *testing.T) {
 			t.Errorf("the launch is held to %+v, want %+v: the copy's next request with the brief", floor, want)
 		}
 	})
-}
-
-// THE FLOOR READS THE MEMBER'S RATE. Claude Code estimates text at four
-// characters a token for fourteen older models and at three for every other, so
-// a continued session's next request is held at the rate of the model the
-// launch's member hands its harness, read off its canonical id however a
-// platform or an opt-in decorates it; an older Opus it runs on its newest, at
-// the newest's three; an alias, whose model this build cannot place, at three,
-// the larger figure.
-//
-// Mutation: read the three-character figure for every model, and this goes red.
-func TestTheFloorReadsTheMembersRate(t *testing.T) {
-	t.Parallel()
-	seat := &org.Role{Name: "Engineer", DeclaredHandle: "swe"}
-	l := &agentLauncher{engine: &Engine{}, seat: seat, turn: &turnctx.Turn{RunID: "run-1", Seat: seat}}
-	next := sandbox.NextRequest{Tokens: 120_000, OlderTokens: 90_000}
-	for model, want := range map[string]int64{
-		"claude-haiku-4-5":           90_000,
-		"claude-sonnet-4-5-20250929": 90_000,
-		"claude-sonnet-4-0":          90_000,
-		"claude-opus-4-1@20250805":   90_000,
-		"claude-opus-4-20250514":     120_000,
-		"claude-opus-4-1":            120_000,
-		"claude-opus-4-6[1m]":        90_000,
-		"claude-3-7-sonnet-latest":   90_000,
-		"claude-opus-5-5":            120_000,
-		"claude-opus-4-7":            120_000,
-		"claude-sonnet-5":            120_000,
-		"sonnet":                     120_000,
-	} {
-		t.Run(model, func(t *testing.T) {
-			t.Parallel()
-			member := harnessProvider(t, chainMember{key: "head", agent: executor.ClaudeCodeName, model: model})
-			req := runner.AgentRunRequest{Brief: "start", Session: &runner.SessionContinuation{Brief: "carry on",
-				Basis: runner.SessionBasis{LaunchSeq: 1, CaptureSeq: 1, SessionID: "s-1",
-					Harness: executor.ClaudeCodeName, ContextTokens: 10_000, NextRequest: next}}}
-			if _, floor := l.continuedFloor(t.Context(), req, member, true); floor.context != want {
-				t.Errorf("a launch on %s is held to a context of %d, want %d", model, floor.context, want)
-			}
-		})
-	}
 }
 
 // THE FLOOR COUNTS THE SUMMARIZED BRIEF. A launch that judges an OpenCode

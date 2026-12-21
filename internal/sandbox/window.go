@@ -34,9 +34,6 @@ type ExecutorWindow struct {
 	Attachments int
 	// Charge is what a brief counts for in the harness's own estimate.
 	Charge Charge
-	// OlderText says the harness counts the model's text at its older rate
-	// ([NextRequest.OlderTokens]).
-	OlderText bool
 }
 
 // Carries reports whether one request under w can carry a continued session whose

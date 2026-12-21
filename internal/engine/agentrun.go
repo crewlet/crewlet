@@ -721,15 +721,8 @@ func (l *agentLauncher) continuedFloor(ctx context.Context, req runner.AgentRunR
 		return stillShort(f)
 	}
 	var keptWhy, inPlaceWhy string
-	// THE RATE THE NEXT REQUEST'S MODEL IS COUNTED AT, which the harness's
-	// estimate of a continued session's next request is read at
-	// ([continuedContext]).
-	var older bool
-	if member != nil {
-		older = memberWindow(member, false).OlderText
-	}
 	if s := req.Session; s != nil {
-		kept := keptFloor(static, s, older)
+		kept := keptFloor(static, s)
 		keptWhy = carried(kept)
 		// THE BRIEFS TOLD BY A READING, AND THE UNHELD ONES, EACH DROPPED
 		// ALONE where theirs beside the session's own is a floor that cannot
@@ -739,11 +732,11 @@ func (l *agentLauncher) continuedFloor(ctx context.Context, req runner.AgentRunR
 		if keptWhy != "" && (s.Exact != nil || s.Unheld != nil) {
 			own := *s
 			own.Exact, own.Unheld = nil, nil
-			if whyOwn := carried(keptFloor(static, &own, older)); whyOwn != "" {
+			if whyOwn := carried(keptFloor(static, &own)); whyOwn != "" {
 				keptWhy = whyOwn
 			} else {
-				without := l.droppedAlone(ctx, s, own, static, older, carried)
-				req.Session, kept, keptWhy = &without, keptFloor(static, &without, older), ""
+				without := l.droppedAlone(ctx, s, own, static, carried)
+				req.Session, kept, keptWhy = &without, keptFloor(static, &without), ""
 			}
 		}
 		if keptWhy == "" {
@@ -754,7 +747,7 @@ func (l *agentLauncher) continuedFloor(ctx context.Context, req runner.AgentRunR
 		// THE LONGER OF ITS TWO BRIEFS, never the summarized one dropped
 		// alone: it is what the launch hands where the box's point does not
 		// prove the held one whole ([runner.Continuation.Summarized]).
-		inPlace := static.continuing(continuedContext(c.NextRequest, c.ContextTokens, older),
+		inPlace := static.continuing(continuedContext(c.NextRequest, c.ContextTokens),
 			max(harness.EstimateTokens(c.Brief), harness.EstimateTokens(c.Summarized)))
 		if inPlaceWhy = carried(inPlace); inPlaceWhy == "" {
 			floor = floor.atLeast(inPlace)
@@ -838,14 +831,13 @@ func toldAgain(req runner.AgentRunRequest, inBox bool) runner.AgentRunRequest {
 // by a reading, logged, and the unheld briefs, marked dropped, so the launch
 // continues the session only in a box whose release the resume was read in.
 func (l *agentLauncher) droppedAlone(ctx context.Context, s *runner.SessionContinuation,
-	own runner.SessionContinuation, static launchFloor, older bool,
-	carried func(launchFloor) string) runner.SessionContinuation {
+	own runner.SessionContinuation, static launchFloor, carried func(launchFloor) string) runner.SessionContinuation {
 
 	without := *s
 	if s.Exact != nil {
 		with := own
 		with.Exact = s.Exact
-		if why := carried(keptFloor(static, &with, older)); why != "" {
+		if why := carried(keptFloor(static, &with)); why != "" {
 			log.InfoContext(ctx, "executor_session_holdings_unused", "seat", l.seat.Handle(),
 				"turn_id", l.turn.RunID, "detail", why, "outcome", floorUnusedOutcome)
 			without.Exact = nil
@@ -854,7 +846,7 @@ func (l *agentLauncher) droppedAlone(ctx context.Context, s *runner.SessionConti
 	if s.Unheld != nil {
 		with := own
 		with.Unheld = s.Unheld
-		if carried(keptFloor(static, &with, older)) != "" {
+		if carried(keptFloor(static, &with)) != "" {
 			without.Unheld, without.UnheldDropped = nil, true
 		}
 	}
@@ -896,9 +888,9 @@ func (l *agentLauncher) refusedIn() []sandbox.BudgetWindow {
 // neither. And the two told as a session that may be a summary, which the
 // launch hands where its box's point does not prove the others whole
 // ([runner.SessionContinuation.Summarized]), never dropped alone. The kept
-// capture's context is its harness's estimate of its next request at the rate
-// older says where the capture holds one ([continuedContext]).
-func keptFloor(static launchFloor, s *runner.SessionContinuation, older bool) launchFloor {
+// capture's context is its harness's estimate of its next request where the
+// capture holds one ([continuedContext]).
+func keptFloor(static launchFloor, s *runner.SessionContinuation) launchFloor {
 	switch {
 	case s.Basis.Continues():
 		// THE KEPT CAPTURE'S OWN CONTEXT, as it measured it, never its job's
@@ -914,7 +906,7 @@ func keptFloor(static launchFloor, s *runner.SessionContinuation, older bool) la
 		if u := s.Unheld; u != nil {
 			brief = max(brief, harness.EstimateTokens(u.Brief), harness.EstimateTokens(u.Replaced))
 		}
-		return static.continuing(continuedContext(s.Basis.NextRequest, s.Basis.ContextTokens, older), brief)
+		return static.continuing(continuedContext(s.Basis.NextRequest, s.Basis.ContextTokens), brief)
 	case s.Basis.ContinuesBase():
 		// THE BASE'S OWN CONTEXT, never the job before's, in the longest of its
 		// briefs: which box the launch gets, the one the last turn left or
@@ -927,19 +919,18 @@ func keptFloor(static launchFloor, s *runner.SessionContinuation, older bool) la
 
 // continuedContext is the context a continued session sends again before a
 // word of its brief, which its launch's floor is made of: next, its harness's
-// own estimate of its next request, at the rate its harness counts the model the
-// launch's member hands it at ([sandbox.NextRequest.At]), where it holds
-// a figure; else last, its last request's input, which under-counts the next
-// request by its reply and all after it, the figure of every record holding no
-// estimate (an older build's, a capture settled off the executor log, a thread
-// not read whole, a harness whose reader estimates none). Never the larger:
+// own estimate of its next request, where it holds a figure; else last, its last
+// request's input, which under-counts the next request by its reply and all
+// after it, the figure of every record holding no estimate (an older build's, a
+// capture settled off the executor log, a thread not read whole, a harness whose
+// reader estimates none). Never the larger:
 // past a compaction no request has followed, last is the compacted-away
 // conversation's and the estimate the nearer, though short of the request by
 // its system prompt and tools until a reply anchors it (the residual
 // internal/sandbox/executor's package doc states).
-func continuedContext(next sandbox.NextRequest, last int64, older bool) int64 {
-	if n := next.At(older); n > 0 {
-		return n
+func continuedContext(next sandbox.NextRequest, last int64) int64 {
+	if next.Tokens > 0 {
+		return next.Tokens
 	}
 	return last
 }

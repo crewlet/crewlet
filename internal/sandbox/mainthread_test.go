@@ -617,7 +617,7 @@ func TestACapturesCountIsHeldToWhatARowCarries(t *testing.T) {
 // off the capture's stamp, and a case goes red.
 func TestTheNextRequestRidesWhereTheCountDoes(t *testing.T) {
 	t.Parallel()
-	estimate := NextRequest{Tokens: 42_000, OlderTokens: 31_500}
+	estimate := NextRequest{Tokens: 42_000}
 	t.Run("the job's record", func(t *testing.T) {
 		t.Parallel()
 		rig := newCoordRig(t)
