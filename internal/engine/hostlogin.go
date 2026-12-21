@@ -19,10 +19,10 @@ import (
 // shows it per node with the command to run there; it is never a sign-in — a
 // person runs `crewlet llm login` on the node.
 //
-// The status command is local but is a process, so it is not run per read: it
-// runs for an entry at boot and every apply, when the login's files change (a
-// stat each [hostLoginBeat]), otherwise every [hostLoginRecheck], and at once
-// on a person's "check now" ([Engine.CheckHostLogin]).
+// The status command is a process that may call its vendor and refresh the
+// login (grok's whoami), so it is not run per read: it runs at boot, every
+// apply, when the login's files change (a stat each [hostLoginBeat]), every
+// [hostLoginRecheck] otherwise, and on "check now" ([Engine.CheckHostLogin]).
 //
 // Who has to agree on it: this node alone, in memory — the login is on its disk.
 
