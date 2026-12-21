@@ -32,7 +32,7 @@ fired it).
 | Any launch, of a session a run [ran out of context](#a-session-that-ran-out-of-context-is-retired) in | Never that session: a session of its own |
 | Anything else | A session of its own, and where a session was lost, it says why ([When a run does not continue its session](#when-a-run-does-not-continue-its-session)) |
 
-A turn that serves no conversation (a colleague's ask, a generic source's wake)
+A turn that serves no conversation (a generic source's wake)
 continues nothing from an earlier turn: its own relaunches continue its session,
 and its next wake starts fresh.
 
@@ -49,8 +49,7 @@ has the mechanism):
   reviewer's last word; whether its reply reached the party waiting and on what
   surface, or that this is not known; what its reviewer said landed; what blocked
   it; who stopped it and why; what failed, as the engine recorded it; that its
-  newest session was not kept, and why; the engine's answer to a colleague's ask
-  it took up; and what it was asked. A reply that reached the party waiting is
+  newest session was not kept, and why; and what it was asked. A reply that reached the party waiting is
   not said again; one that did not may still be owed; everything else a turn did
   took effect, so follow up rather than redo. It is history, not current state:
   where it and the task disagree, the task wins.
@@ -208,10 +207,8 @@ own box holds, which went on past every capture of it.
   card on the turn says it in its header and its body, and an executor's page on
   the running launch and on each collected one;
 - the turn's conversation is told the turn's first verdict, once per turn and in
-  its sentence alone, never the detail: a colleague who asked over
-  [A2A](event-system.md#ephemeral-a2a-channels-internala2a) beside the engine's
-  answer, in a field of its own read after the colleague's words and outside
-  their fence; a conversation on the engine's own [chat](chatlet.md), once the
+  its sentence alone, never the detail: a conversation on the engine's own
+  [chat](chatlet.md), once the
   turn's end is on the executor log, in a line of the engine's own, in the
   thread the turn answers or its direct conversation, which wakes nobody. A turn
   whose run's record is gone by its end (finished by the seat's next holder, or

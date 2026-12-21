@@ -23,9 +23,9 @@ An agent's executor run calls a meet with `call_meet`: the colleagues (up to sev
 
 An agent that reads a question marked open to a meet calls the meet before it answers in writing, and answers in writing as far as it can where that cannot start either. The exchange ends live or in writing, whichever comes first, so an agent that stays busy for days blocks nobody.
 
-**People are not called.** A person is asked on the work, as without a meet; `call_meet` refuses a human seat. **Whom a seat may call** is the chart's rule for who may ask whom, the authority row `meet.call` ([Identity and Access](identity-and-access.md)): an agent's verb, which no person or token takes. The same rule decides which other seats' runs a run may message or wait for ([A seat's runs see each other](code-sandbox.md#a-seats-runs-see-each-other)).
+**People are not called.** A person is asked on the work, as without a meet; `call_meet` refuses a human seat. **Whom a seat may call** is the chart's rule for who may ask whom, the authority row `meet.call` ([Identity and Access](identity-and-access.md)): an agent's verb, which no person or token takes. The same rule decides which other seats' runs a run may wait for ([A seat's runs see each other](code-sandbox.md#a-seats-runs-see-each-other)).
 
-**A call is charged on the depth cap** (`turn_engine.delegation_depth_limit`, 3 by default) as an ask is; a reply is not. A run whose turn is at the cap is not offered `call_meet`.
+**A call is charged on the depth cap** (`turn_engine.delegation_depth_limit`, 3 by default); a reply is not. A run whose turn is at the cap is not offered `call_meet`.
 
 ---
 

@@ -133,7 +133,7 @@ A human can also assign directly, waking the same agent. On `worklet`: from the 
 
 There is no special escalation mechanism. A blocked or out-of-depth agent hands off as a human would:
 
-- The executor reaches its manager with the colleague-surface tool that fits where the work lives: a comment on the work item (`comment_on_work_item` on `worklet`, a Jira comment on `jira`), a Slack mention, or `a2a_ask` for tight-loop sync. If the blocker only becomes clear at review, the reviewer returns `self_iterate` with a note, and the executor's next round makes the outreach. Once the handoff *has* been made, the reviewer ends the turn `done`: the manager's reply re-triggers the agent, so no further round can produce it.
+- The executor reaches its manager with the colleague-surface tool that fits where the work lives: a comment on the work item (`comment_on_work_item` on `worklet`, a Jira comment on `jira`), a Slack mention, or a [meet](meets.md) to settle it live. If the blocker only becomes clear at review, the reviewer returns `self_iterate` with a note, and the executor's next round makes the outreach. Once the handoff *has* been made, the reviewer ends the turn `done`: the manager's reply re-triggers the agent, so no further round can produce it.
 - The `getting-unstuck` tool skill (`examples/tool-skills/getting-unstuck.md`) teaches the discipline: what you tried, options you see, your recommendation, urgency. Never hand a naked problem.
 - The identity prompt names the manager, so the target is always resolvable.
 
@@ -183,7 +183,7 @@ flowchart TD
         direction TB
         A["Agent (e.g. Junior Engineer)<br/>working on task, encounters blocker"]
         B["The executor calls the colleague-surface tool for the manager<br/>(or the reviewer returns self_iterate so the next round makes it),<br/>targeting the surface that fits where the work lives.<br/>Once it has fired, the reviewer ends the turn done"]
-        C["Colleague-surface tool fires<br/>(a work-item comment / slack / jira / confluence / a2a)"]
+        C["Colleague-surface tool fires<br/>(a work-item comment / slack / jira / confluence / meet)"]
         D["Manager sees the mention on the same surface they already<br/>use for human teammates; their next turn fires when they reply"]
         A --> B --> C --> D
     end

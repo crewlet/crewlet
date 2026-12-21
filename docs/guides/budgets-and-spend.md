@@ -41,7 +41,7 @@ A seat's executor is its harness's own run in a box, whose requests the engine n
 - This holds for a run continued in its own box and one restored into another, and for the session a conversation's last turn left (that capture's recorded context).
 - A run continued in its own box is held to the larger of its job's newest capture's measure and what the job's collection found the copy's newest request carried (which a company that keeps no session has alone). A session neither measured has no known context; its launch needs the floor plus the continuing brief.
 - A relaunch below its figure is held (an answer, turned back) as above, one turnover at most.
-- A turn's first launch below its figure **parks the seat's mail on that figure**, never the floor alone: a window with room for a fresh run but not the session would read as having room and hand the delivery straight back into the same refusal. A colleague's ask behind such a park is still owed its answer. The reason names what the figure is made of.
+- A turn's first launch below its figure **parks the seat's mail on that figure**, never the floor alone: a window with room for a fresh run but not the session would read as having room and hand the delivery straight back into the same refusal. The reason names what the figure is made of.
 - A session whose figure is past the most room the capped windows can leave (each ceiling less what the launch's own turn spent there), which no turnover ever leaves, is not continued: the launch starts a session of its own, on the floor with its fresh brief, held as above where past the room.
 - A seat with no capped window continues a session of any size.
 

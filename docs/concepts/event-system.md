@@ -220,7 +220,7 @@ Work reaches a seat by being **published straight to its inbox subject** by what
 
 - the **notification service** (`notify.Service`), which consumes `crewlet.notifications.inbound` in one fleet-wide group, resolves each delivery to its recipients, and publishes a wake to each agent seat's inbox;
 - the **scheduler**, which resolves a firing schedule's target seat and publishes `task_assigned` to that inbox, stamped with the schedule's conversation ([below](#inbox-batching--coalescing)), and records `scheduled_task_fired` on `crewlet.events.*`;
-- the **A2A service**, which publishes the `a2a_request` wake to the target's inbox and the `a2a_message` answer to the asker's;
+- the **meet desk**, which publishes each message of a [meet](meets.md) as a `meet_message` wake to each addressee's inbox;
 - the **work pickup**, which the node holding an agent seat runs once a minute: a seat idle with ready work on Worklet is handed its next item as a `work_pickup` naming it, filed under the item's conversation, once per item version ([Scheduling](scheduling.md#the-work-pickup), [ADR-0112](../../adr/0112-an-idle-seat-is-handed-its-next-ready-item-once-per-item-version.md)). It is the one wake derived from state rather than from a change: an assignment wakes its assignee once, and a turn that did not act on it was otherwise the last word on the item.
 - a **delegated review**, which the node that parks a held request of a [delegated](../guides/delegated-decisions.md) kind publishes to each delegate as a `delegated_review` naming the request, once per request and delegate. It carries no part of the request: the delegate's node reads it where it waits when the turn starts, and a review whose request no longer waits on the delegate starts no turn.
 
@@ -278,11 +278,11 @@ A durable subscription **is** the mailbox, and it exists whether or not anyone i
 
 So every node creates the subscription behind **every agent seat in the company** as it starts, before it claims a single one, and again whenever an applied revision adds a role. Not its own share: a mailbox is a fact about the company, and the node that ends up serving a seat may not be the one that made its mailbox. Creating one is idempotent, so a fleet doing it N times costs N−1 no-ops.
 
-**No wake is published before its mailbox exists.** A boot makes every seat's mailbox (its inbox and its [priority lane](#a-person-waiting-goes-first-the-priority-lane)) and the inbound edge's own mailbox (the router's group on the notifications stream, which is interest-retention too) before it starts anything that publishes: the scheduler, the change feeds and the inbound router. A revision's new seats get their mailboxes **before** its parties are indexed, since from that moment a delivery naming a new seat resolves to it. The node's **wake queue** is the backstop for a create the broker refused. Every producer of a seat's wake (the inbound router, the scheduler, agent-to-agent asks and a park's requeue) publishes through it, and it confirms the seat's mailbox against the node's own set before the wake is sent (a map lookup, no broker call once confirmed; otherwise it runs the mailbox pass on demand). A mailbox it still cannot confirm refuses the wake with a retryable error instead of handing it to a stream that would discard it, and no producer drops a refused wake:
+**No wake is published before its mailbox exists.** A boot makes every seat's mailbox (its inbox and its [priority lane](#a-person-waiting-goes-first-the-priority-lane)) and the inbound edge's own mailbox (the router's group on the notifications stream, which is interest-retention too) before it starts anything that publishes: the scheduler, the change feeds and the inbound router. A revision's new seats get their mailboxes **before** its parties are indexed, since from that moment a delivery naming a new seat resolves to it. The node's **wake queue** is the backstop for a create the broker refused. Every producer of a seat's wake (the inbound router, the scheduler and a park's requeue) publishes through it, and it confirms the seat's mailbox against the node's own set before the wake is sent (a map lookup, no broker call once confirmed; otherwise it runs the mailbox pass on demand). A mailbox it still cannot confirm refuses the wake with a retryable error instead of handing it to a stream that would discard it, and no producer drops a refused wake:
 
 - the inbound router NAKs the delivery and the broker redelivers it;
 - a park's NAK returns the partition;
-- the scheduler and agent-to-agent asks confirm the seat's mailbox **before** they claim the fire or open the channel, so a refusal leaves nothing behind. A deferred fire is retried on the next tick (see [Scheduling](scheduling.md#fires-that-wait-for-a-seats-mailbox)) and a refused ask is reported to the asker to send again.
+- the scheduler confirms the seat's mailbox **before** it claims the fire, so a refusal leaves nothing behind, and a deferred fire is retried on the next tick (see [Scheduling](scheduling.md#fires-that-wait-for-a-seats-mailbox)).
 
 So a trigger aimed at a seat nobody is running yet **waits** instead of vanishing:
 
@@ -368,7 +368,7 @@ The one exception is the seen-through mark above, which keys on the thread, neve
 - Slack: the **whole channel for top-level DM and group-DM messages** (`channel_type` `im`/`mpim`, or a `D`-prefixed channel id when the variant omits the field), so rapid top-level DM messages are one batch; a DM *thread reply* keeps its thread key so the merged trigger never carries the wrong reply target. Elsewhere channel + thread root (`slack:C9:1718.001`): a top-level channel message keys on its own `ts` so replies join it, while unrelated asks in a shared channel never merge.
 - A schedule's fire: its **schedule's conversation**, `schedule/<scope>/<scope id>/<name>` with each part escaped as a URL path segment (`notify.ScheduleConversation`), the scheduler's own stamp. Fires that waited in a seat's inbox together reach it together and run once, as the latest (see [Scheduling](scheduling.md#fires-that-wait-in-a-seats-inbox)).
 - A work pickup: the item's conversation (`work:task:<id>`), one conversation with the item's other wakes.
-- Everything else (a `task_assigned` no schedule names, A2A wakes, notifications without a derivable conversation) keys uniquely on the event id and is **never coalesced**; single-event partitions follow the unbatched dispatch path.
+- Everything else (a `task_assigned` no schedule names, notifications without a derivable conversation) keys uniquely on the event id and is **never coalesced**; single-event partitions follow the unbatched dispatch path.
 
 **Conversation identities** (`notify.Prompt.ConversationIdentity`, namespaced the same way) are the SECOND key, the one that outlives the drain. [Conversation sessions](conversation-sessions.md) carry what the seat did into that conversation's **next** turn, which continues the session its last turn left, and the turn telemetry is stamped with the identity so history can be asked for by thread. The `event:{uuid}` fallback serves both keys, so those consumers store nothing for a trigger without a real conversation (no later message could reproduce the key).
 
@@ -596,10 +596,6 @@ scheduled_fire_superseded  # a fire that waited in its seat's inbox and was
                            # not run, because a later fire of the same
                            # schedule ran in its place; under the skipped
                            # fire's own trace
-
-# a2a: one ask, one answer, then closed. The ask and the answer also travel
-#      as inbox wakes (a2a_request, a2a_message), which are not stored
-a2a_channel_opened, a2a_message_sent, a2a_channel_closed
 
 # meet: one row per change to a meet's record, its words redacted: the call,
 #       each join, decline and leave (with its reason code), each message,
@@ -1151,8 +1147,7 @@ data node that keeps a batch writes each event inside it as the row it is),
 `event_recorded` (a data node's word that its event log wrote a row a screen
 asks for again, which the row it names records: [A row's write is
 announced](#a-rows-write-is-announced-where-a-screen-asks-for-it-again)),
-the two A2A inbox wakes `a2a_request` and `a2a_message` (the ask and the answer are
-already rows as `a2a_channel_opened` and `a2a_message_sent`), the two meet
+the two meet
 wakes `meet_start` and `meet_message` (the call and each message are already
 rows as `meet_called` and `meet_message_sent`),
 `executor_answer_given` (the command an answer by turn puts on the seat's control topic:
@@ -1328,7 +1323,7 @@ Changes are additive-only: new fields get defaults, existing fields are never re
 
 **The queue stamps an event's `timestamp` as it publishes it**, when the event names none: the publishing node's reading of the [fleet's time](../guides/deployment.md#every-machines-clock), at its latest edge, held to 10 seconds and never waiting for a measure, so events two nodes publish order within 20 seconds of the fleet's time. A node's measured stamps never step back: a later measure that puts the fleet's time earlier stamps the instant already stamped, at most 20 seconds ahead of the fleet's time. A node that has not measured stamps its own clock, with no order promised against its measured stamps, and counts the event on `crewlet.event_instants.unmeasured`. An event that names an instant keeps it: a relayed event keeps its first publisher's, and a producer that publishes one event more than once (a retry through a broker outage, a copy to two topics) fixes its instant as it builds it, so every copy is the one row the event store keys on its instant and id ([ADR-0203](../../adr/0203-a-deadline-signed-on-one-node-is-stamped-at-the-fleets-latest-and-judged-at-its-earliest.md#an-events-instant)).
 
-**Twenty seconds is the worst case.** A healthy measure errs by a few milliseconds on a LAN (measured: about 1 ms on a member, 3 to 4 ms on a leaf, on one host) and by about seconds across regions, where NTP holds clocks within a millisecond. So **a wake takes the instant its change's sequencer gave it**, never a node's reading: a Slack, Jira, Confluence, Datadog, GitHub or GitLab delivery wakes under the instant the app gave what it announces (Slack's message `ts`, Jira's and Confluence's `timestamp`, Datadog's alert `date`, a GitHub or GitLab comment's, note's or review's creation), held between its receipt less the app's retry window and its receipt; a change on the engine's own Worklet, Doclet, Chatlet, Gitlet or artifacts wakes under its log's broker instant, which orders the domain's rows. Two replies of one thread are read as their app or log ordered them, whichever node received each; two GitHub replies in one second, or GitLab ones before GitLab 19.0, are read in arrival order, their instants being whole seconds. Only events minted on several nodes with no sequencer (a2a, the scheduler, a code host's event that adds to no thread) order within the band.
+**Twenty seconds is the worst case.** A healthy measure errs by a few milliseconds on a LAN (measured: about 1 ms on a member, 3 to 4 ms on a leaf, on one host) and by about seconds across regions, where NTP holds clocks within a millisecond. So **a wake takes the instant its change's sequencer gave it**, never a node's reading: a Slack, Jira, Confluence, Datadog, GitHub or GitLab delivery wakes under the instant the app gave what it announces (Slack's message `ts`, Jira's and Confluence's `timestamp`, Datadog's alert `date`, a GitHub or GitLab comment's, note's or review's creation), held between its receipt less the app's retry window and its receipt; a change on the engine's own Worklet, Doclet, Chatlet, Gitlet or artifacts wakes under its log's broker instant, which orders the domain's rows. Two replies of one thread are read as their app or log ordered them, whichever node received each; two GitHub replies in one second, or GitLab ones before GitLab 19.0, are read in arrival order, their instants being whole seconds. Only events minted on several nodes with no sequencer (the scheduler, a code host's event that adds to no thread) order within the band.
 
 ---
 
@@ -1573,49 +1568,16 @@ record on `CREWLET_CHAT_LOG`, and the wake is derived from that committed
 record by a durable consumer rather than an inbound webhook. Everything
 after that (routing, inbox, coalescing, turn) is the same
 machinery. A unit's `channel` is what opens its room.
-### Ephemeral A2A channels (`internal/a2a`)
+### Meets (`internal/meet`)
 
-Private 1:1 conversations between agents for tight-loop or mechanical sync that should *not* show on the team's chat or issue tracker. One question, one answer, then the channel closes.
+Live exchanges between agent seats about one piece of work ([Meets](meets.md)). Its record (who was called, who is in it and in which run, who declined or left and why, the message count, how it closed) is the [coordination store](coordination.md)'s `meets` slot, because its seats are usually on different nodes and each node decides a delivery from it at the moment it happens. The record holds no words but the meet's summary: every message travels on the events, as written on the wake that hands it to a seat, redacted on the audit row.
 
-An agent opens one with the `a2a_ask` tool and ends its turn. The brief travels **on the wake event** in the target's inbox, so it reaches whichever node owns that seat. The answering agent's turn **ends with the reply**, which the engine delivers on the same channel, waking the asker. There is no `send_a2a_message` tool and no channel lifecycle for a model to manage: replying is ending the turn.
+A called seat's turn starts from `meet_start`, and each message reaches each addressee as one `meet_message` wake on its inbox: ordinary deliveries, durable and routed to the seat's owner, the start covered by the [completion ledger](seat-ownership.md#the-completion-ledger). Nothing is queued for a seat that cannot take a message: the seat is recorded declined or left with its reason, and the sender is told.
 
-The turn parks on its executor's run when it launches one; the reply comes from whatever ends the turn: the resumed segment that settles the run's review, a person's stop of the run, or the ending of a run lost under the turn (box gone, tail abandoned by a dead node), which tells the asker the run was lost and why. The last two run on whichever node holds the seat, off the ask written on the run's record, since none sees the wake. A turn that ends without parking (delegation depth cap, or broken or stopped at or before launch) answers from its dispatch, saying it could not answer ([Turn Engine](turn-engine.md#who-is-waiting-and-how-they-get-an-answer)). Where the answering turn's run did not continue its session, the `a2a_message` says so in its own `session_not_continued` (the engine's verdict, its detail left out), which the asker reads after the answer and outside the colleague's fence ([When a run does not continue its session](conversation-sessions.md#when-a-run-does-not-continue-its-session)).
-
-```mermaid
-sequenceDiagram
-    participant A as Agent A (asks)
-    participant Q as Inbox topics
-    participant B as Agent B (asked)
-    A->>Q: a2a_ask → open channel, publish brief
-    Q->>B: a2a_request (brief on the event)
-    B->>B: turn launches its executor and parks on the run (the ask on the run's record)
-    B->>B: the run's collection resumes the turn, which ends
-    B->>Q: the engine's reply, close channel
-    Q->>A: a2a_message (the answer)
-    A->>A: turn runs, acts on the answer
-```
-
-Both hops are ordinary inbox deliveries: durable, ordered per conversation, routed to the seat's owner, and covered by the [completion ledger](seat-ownership.md#the-completion-ledger) so a redelivery does not rerun the turn. Channel state (participants, open or closed, message count) lives in the [coordination store](coordination.md)'s `channels` slot, because the parties are usually on different nodes and the answering seat's node authorizes the *answer*. A single node uses the in-process coordination twin, a real implementation of the same contract.
-
-The answering turn closes the channel right after its reply; so does the ending of a run lost under that turn. A channel whose answer never came (crashed turn, node died, reply refused by the broker) is closed by the [maintenance duty](seat-ownership.md#singleton-duties) after **1 hour** idle, and the record is deleted seven days later. Neither is configurable or a bucket age: a clock cannot tell an *open* channel from a closed one and would reap an ask still waiting. Closed records persist so *closed* answers "why did my reply bounce" instead of looking like a typo'd id.
-
-**Idle is not the whole question.** Before closing, the sweep asks the engine whether the asked seat still holds the ask somewhere it will take it up, and spares the channel if so:
-
-- the ask is on the record of the executor its turn launched (can wait days on a person's question; its end answers it);
-- the ask waits in the seat's inbox while it is held: by the seat's executor (no clock bound, [Code Sandbox](code-sandbox.md)), a person's [pause](agent-runtime.md#pausing-a-seat), a spent [budget window](agent-runtime.md#the-budget-park), or any park the holding node keeps (its budget's larger floor for a first launch continuing its conversation's session, or its models' limit). The sweep asks that node, since a park lives only in its holder's process.
-
-Closing under these would refuse the later answer and leave the asker never woken. A spared channel is re-asked every tick; one the engine cannot judge (run records or budget counters unreadable, pauses not yet read, lease unreadable, holder silent past the fleet read budget of two seconds) is spared for that tick.
-
-The timeout covers only an ask in flight where the engine cannot see: the longest such answerable silence is a delivery a dead node held unacknowledged, invisible for the broker's 30-minute [ack wait](#delivery-semantics), redelivered once the lease moves (45 seconds), then the next holder's dispatch, which writes the run's record before its first launch. That is about half an hour; the timeout is twice it, since closing early drops an answer and strands the asker, while closing late only keeps a record open.
-
-Every close publishes `a2a_channel_closed` naming both participants, the message count and the time open, the sweep path included. The duration is the record's `opened_at` to `closed_at`, never two nodes' clocks (skew).
-
-The two paths differ in exactly two fields. A close by the answering turn names that seat in `closed_by` and that run in `turn_id` / `work_key`, so it shows on the turn's page. A sweep close names **neither**; the dashboard renders it as *system closed A2A channel* and keeps it off every turn page.
-
-| Aspect | External Channels (Slack) | A2A channels |
+| Aspect | External Channels (Slack) | Meets |
 |---|---|---|
-| **Lifetime** | Permanent (Slack workspace) | Ephemeral (one question and its answer) |
-| **Backend** | The chat vendor's API + the notification service | Agent inbox topics + the coordination store's `channels` slot |
-| **Persistence** | Yes (Slack history) | State yes, content only as events |
-| **Visibility** | The team sees it | Private to the two agents |
-| **Use case** | Broadcasting, team coordination | Tight-loop / mechanical sync |
+| **Lifetime** | Permanent (Slack workspace) | Until closed, or an hour idle; the record is kept seven days after |
+| **Backend** | The chat vendor's API + the notification service | Agent inbox topics + the coordination store's `meets` slot |
+| **Persistence** | Yes (Slack history) | The record yes, words only as events |
+| **Visibility** | The team sees it | Its members; the outcome is posted where the work lives |
+| **Use case** | Broadcasting, team coordination | Settling a question live |

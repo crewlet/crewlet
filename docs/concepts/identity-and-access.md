@@ -409,7 +409,7 @@ writes none they could not write.
   outcome of the agent's own act such as a workflow its own push failed) is
   bounded by the agent alone.
 - The bound passes to every turn the work is handed on to: a colleague the
-  agent asks, the turn that answer wakes, and a colleague woken by the agent's
+  agent calls into a meet, and a colleague woken by the agent's
   writes on Worklet, Doclet, Chatlet or Gitlet or by what the engine records
   on Gitlet about them ([An agent uses only the apps of the person it works
   for](#an-agent-uses-only-the-apps-of-the-person-it-works-for)).
@@ -438,8 +438,8 @@ everybody did:
   in the company;
 - **the deployment**: backups, retention, the fleet's controls and the
   broker's membership;
-- **the company-wide trail**: every event, turn and phase, every
-  agent-to-agent channel, the `event` push and `/iam/audit`;
+- **the company-wide trail**: every event, turn and phase, the `event` push
+  and `/iam/audit`;
 - **the purges** and **chat's destructions** (erasing messages, pruning a
   room, setting its horizon), and the **admin path** of every relation rule:
   an administrator reaches a departed person's inbox, any project's policy and
@@ -503,14 +503,14 @@ performs, so connecting a vendor is the same permission as both.
 An agent seat acting in its own turn holds exactly the apps (`iam.Apps`,
 derived, so a seat never holds `admin`), and its **role** decides which tools
 it is offered. Five verbs belong to agents alone, marked **seat-only** on
-their rows: `a2a_ask`, which spends a colleague seat's turn;
+their rows: `meet.call`, which spends a colleague seat's turn;
 `list_sessions` and `read_session`, with which a seat's executor reads its own
 executor sessions; and `schedule_followup` and `list_followups`, with which it
 schedules and lists its own later turns. No person and no token takes them,
-whatever they hold: a person has no turn for a colleague's answer to land in,
+whatever they hold: a person has no turn to call a meet from,
 and reads a seat's sessions and follow-ups as its trail, on a route of its own ([Code
-Sandbox](code-sandbox.md#a-seat-reads-its-own)). Which seats may ask a
-colleague is the role registry's decision. Seat-only mirrors the
+Sandbox](code-sandbox.md#a-seat-reads-its-own)). Which seats a seat may
+call is the chart's decision. Seat-only mirrors the
 **human-only** mark, and both are checked before anything else on the row
 ([The sixteen rules](#the-sixteen-rules)). On an artifact, an agent holds what
 its relations grant, capped at `contributor` on work it does not own, and
@@ -518,13 +518,13 @@ inside a turn somebody woke it is bounded by that person too ([An artifact is
 opened by its shares](#an-artifact-is-opened-by-its-shares)).
 ### An agent uses only the apps of the person it works for
 
-Inside a turn somebody woke (a person's message, assignment of a work item, comment, a colleague seat's ask, a pipeline's token filing work) an agent uses **only the apps that somebody uses**. Every verb whose row names an app is decided twice: for the agent, which holds every app, and for the app of whoever woke the turn ([ADR-0109](../../adr/0109-a-turn-somebody-woke-is-held-to-the-apps-they-use.md)). A person kept off Worklet cannot have an agent create, read or close work items for them; off Doclet, read or write pages; off Chatlet, post in a room; without `artifacts`, author an artifact; without `gitlet`, read, search, review or change a repository, and an executor the agent launches in their turn gets no repository to check out ([ADR-0110](../../adr/0110-reaching-a-repository-takes-the-gitlet-permission.md)). The agent is told which app the person lacks, and that an administrator can give it to them.
+Inside a turn somebody woke (a person's message, assignment of a work item, comment, a colleague seat's call into a meet, a pipeline's token filing work) an agent uses **only the apps that somebody uses**. Every verb whose row names an app is decided twice: for the agent, which holds every app, and for the app of whoever woke the turn ([ADR-0109](../../adr/0109-a-turn-somebody-woke-is-held-to-the-apps-they-use.md)). A person kept off Worklet cannot have an agent create, read or close work items for them; off Doclet, read or write pages; off Chatlet, post in a room; without `artifacts`, author an artifact; without `gitlet`, read, search, review or change a repository, and an executor the agent launches in their turn gets no repository to check out ([ADR-0110](../../adr/0110-reaching-a-repository-takes-the-gitlet-permission.md)). The agent is told which app the person lacks, and that an administrator can give it to them.
 
 | The turn was woken by | The apps the agent uses in it |
 |---|---|
 | nobody: a schedule, a watch, the agent's own work | every app |
 | a colleague agent seat working for nobody but itself | every app |
-| a colleague agent seat's ask, the answer to the agent's own ask, or what that seat wrote on Worklet, Doclet, Chatlet or Gitlet, from a turn that seat worked for somebody | what that somebody uses, by this table, carried through every ask, answer and write |
+| a colleague agent seat's call into a meet, or what that seat wrote on Worklet, Doclet, Chatlet or Gitlet, from a turn that seat worked for somebody | what that somebody uses, by this table, carried through every call and write |
 | a person of the company | the apps their permissions name (`admin` includes every app) |
 | a person who may not act now: invited and not yet enrolled, suspended or removed | none |
 | a person on a human seat nobody holds in the directory: known to the chart by their contacts alone | none |
@@ -534,7 +534,7 @@ Inside a turn somebody woke (a person's message, assignment of a work item, comm
 
 **A token's work is held to the token.** A pipeline's token that files or comments on a work item, or writes a page, wakes the agents it names in turns worked for that token, by its login, never its value. The apps it used when the writing node resolved it travel with the write; each call uses only an app those name and the node running the turn gives the login now, so a token narrowed later, or declared narrower on one node, never acts wider than the narrower answer. A `token:` login is placed by that node's own `api.auth.tokens` alone, any other login by the identity directory alone. Nobody is asked anything for a credential: a question its turn's executor addresses to the requester goes to the seat's lead chain, as in a turn nobody woke. A token pushes to no repository itself, so what its turn changes of the company's code is the seat's own work only (its own namespace and the repositories it owns), whatever the seat may change for anybody else: code tools' writes, what its executor's box pushes, and the change its run opens. What no app gates stays out of reach: a token's turn reads no fleet health and reaches no server (`fleet_health`, `code_status`, `ssh_read`, `ssh_operate`), an `admin` token's included.
 
-**A colleague's ask works for whoever the asking turn worked for.** An agent that asks a colleague with `a2a_ask` hands over who its own turn works for: the person with the permissions the asking turn used for them, the credential at the apps it was held to, or the stranger. The engine composes this from the asking turn's own ceiling, never the ask's words. The colleague's turn uses only what they use, composed again on its own node and kept within what the asking turn used, so a person revoked since the ask uses nothing, an app they gained since reaches no turn the ask started, and a credential is narrowed again, never widened. The answer wakes the asking agent in a turn worked for them too, through every ask of a chain.
+**A meet's call works for whoever the calling turn worked for.** An agent that calls a colleague into a [meet](meets.md) with `call_meet` hands over who its own turn works for: the person with the permissions the calling turn used for them, the credential at the apps it was held to, or the stranger. The engine composes this from the calling turn's own ceiling, never the call's words. The colleague's turn uses only what they use, composed again on its own node and kept within what the calling turn used, so a person revoked since the call uses nothing, an app they gained since reaches no turn the call started, and a credential is narrowed again, never widened, through every call of a chain.
 
 **So does what an agent writes.** Each of these, written in a turn somebody woke, carries that somebody: a work item filed or assigned, a comment on one, a page or a comment on it, a Chatlet message, and on Gitlet a change opened, edited, closed or reopened, a review request, a review, a comment on a change, an answer to a finding, a push, a merge or an enqueue (what its executor pushes and the change its run opens included). The engine composes it from the writing turn's own ceiling, never the tool's arguments, and records it on every write a later turn reads:
 
@@ -545,7 +545,7 @@ Inside a turn somebody woke (a person's message, assignment of a work item, comm
 
 The agent it wakes works for them, composed again on its own node and kept within what the writing turn used for them, as does every agent a chain of writes reaches; two writes one agent makes for two different people, or for one person from turns that used different permissions for them, wake its colleague in two turns wherever the wake asks something of the colleague. The pickup of an item filed or assigned for somebody works for them too, a turn works through only the waiting messages in its thread written for whom it works for, and a parked run's question is answered only by a reply written for whom the run works for, under the permissions the run holds them to; a busy agent's run takes in a message for its requester only under those permissions too, and two runs pass each other words only where both work for one person under the same permissions. A wake that asks nothing of the agent, arriving after a turn of its already read past the change, is dropped whoever it was written for and runs nothing ([ADR-0120](../../adr/0120-a-wake-a-completed-turn-already-read-past-starts-no-turn.md)). An agent writing in a turn nobody woke writes for itself, and the agent it wakes works for it.
 
-**Where the bound ends.** What an agent writes on a vendor's surface (Slack, Jira, GitHub, GitLab, Confluence) returns as that vendor's webhook, which carries nobody, so the agent it wakes works for the agent that wrote it. To keep the bound, keep agents' work for each other on the engine's own surfaces: Worklet, Doclet, Chatlet, Gitlet and `a2a_ask`.
+**Where the bound ends.** What an agent writes on a vendor's surface (Slack, Jira, GitHub, GitLab, Confluence) returns as that vendor's webhook, which carries nobody, so the agent it wakes works for the agent that wrote it. To keep the bound, keep agents' work for each other on the engine's own surfaces: Worklet, Doclet, Chatlet, Gitlet and meets.
 
 **Rolling upgrade.** An older node cannot read a record the newer build wrote with its requester, so it hands that write's wake back for a newer node instead of waking anybody. A wake no newer node took is kept until one delivers it (a node already running within seconds of the keep, else the next to start), save the losses [Running a Fleet](../guides/fleet.md#draining-and-rolling-upgrades) names. During the roll a wake can come late, never from a node that could not read whom its write was made for ([ADR-0109](../../adr/0109-a-turn-somebody-woke-is-held-to-the-apps-they-use.md)).
 
@@ -563,7 +563,7 @@ Exceptions and non-exceptions:
 
 - **The person asked still answers.** A work item's open ask lets the person it names read the item and answer without Worklet ([The sixteen rules](#the-sixteen-rules)), and an agent they wake may do the same for them.
 - **An agent's own work is no exception.** Steering an agent's edits to its own artifact still takes the artifacts app, and its own branches and repositories take `gitlet`: the app is decided before the rule that lets anybody steer an agent's own work. So for a person without `gitlet`, a person who may not act and a stranger, a seat changes nothing of the company's code, its own work included.
-- **What no app gates stays open.** Asking a colleague, the agent's own memory, and filling in the agent's own data name no app, so they are unaffected.
+- **What no app gates stays open.** Calling a colleague into a meet, the agent's own memory, and filling in the agent's own data name no app, so they are unaffected.
 - **Relations are not added.** An agent's own record, priorities and inbox stay its own; only the app is decided for the person. Where a family holds a relation for whoever woke the turn as well (an artifact's shares, a colleague seat's grant on a repository) it does so as before ([Reads made for somebody else](gitlet.md#reads-made-for-somebody-else)).
 
 **To have agents act for somebody, they need a person in the directory.** A human seat the chart knows only by its contacts (a Slack id, a GitHub login) holds no permission, so agents use no app for its messages. An administrator creates the person on that seat with the apps they use (Settings › People, or `crewlet iam create -email … -seat … -grants …`, [`crewlet iam`](../reference/cli.md#crewlet-iam)). The create lands them active with a first password link; they need never sign in for their agents to act for them.
@@ -1908,15 +1908,14 @@ another seat's are that seat's trail. The mark composes with the rule (archiving
 lead's, a purge still needs `admin`) and is checked **first**, so an agent
 is told it is a seat rather than that it lacks a permission.
 
-**And six verbs are only an agent's.** `a2a_ask`, `meet.call` (whom a seat
+**And five verbs are only an agent's.** `meet.call` (whom a seat
 may call to a [meet](meets.md)), `list_sessions`,
 `read_session`, `schedule_followup` and `list_followups` carry the opposite
 mark, **seat-only**: no person and no token
 takes them (`403` with the reason `seat_only`, no permission named), and an
 agent seat takes them with no permission at all, offered or not by its role.
-Asking or calling a colleague spends that seat's turn and budget (which seats
-may ask is the role registry's decision), and a person has no turn for an answer
-to land in. The session reads and the follow-up verbs are **Self**, so even admin is
+Calling a colleague spends that seat's turn and budget (whom a seat may call
+is the chart's decision), and a person has no turn to call from. The session reads and the follow-up verbs are **Self**, so even admin is
 refused; a person reads a seat's executor sessions and follow-ups as its trail
 (`audit.seat.read`), a lead's or admin's. Seat-only is checked where human-only
 is, before the rule; no row carries both.
