@@ -641,7 +641,7 @@ func TestABoxPushCarriesWhomItsRunWorksFor(t *testing.T) {
 		run  func(runs *gitlettest.FixtureRuns, ref host.BoxRunRef)
 		want *types.WorkingFor
 	}{
-		{"for a colleague's ask", func(runs *gitlettest.FixtureRuns, ref host.BoxRunRef) { runs.WorkFor(ref, "eve") },
+		{"for a meet's call", func(runs *gitlettest.FixtureRuns, ref host.BoxRunRef) { runs.WorkFor(ref, "eve") },
 			&types.WorkingFor{Kind: types.WorkingForSeat, Seat: "eve"}},
 		{"for a person's ask", func(runs *gitlettest.FixtureRuns, ref host.BoxRunRef) {
 			runs.MadeFor(ref, &types.WorkingFor{Kind: types.WorkingForSeat, Seat: gitlettest.FixturePat})

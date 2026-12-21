@@ -906,7 +906,7 @@ func (r *Runner) executeAsAgentRun(ctx context.Context, round int, notes string,
 	around := r.runsAround(ctx)
 	user = user.Then(prompts.KeyRunsAround, prompts.RunsAround(around, r.cfg.Turn.Context.FenceBoundary()))
 	built, err := r.surfaceWith(phase.Execute, round, snapshot, submit,
-		append(executorActive(snapshot, r.boxServers()), r.runTools(around)...))
+		slices.Concat(executorActive(snapshot, r.boxServers()), r.runTools(around), r.meetTools(ctx, around)))
 	if err != nil {
 		r.steerReturn(ctx, Launched{}, fresh)
 		return turn.Work{}, turn.Surface{}, err

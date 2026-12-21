@@ -192,7 +192,7 @@ func TestASeatsOwnSurfaceStillCarriesTheBuiltins(t *testing.T) {
 	claimed(t, e, 2)
 
 	names := surfaceOf(t, e, "ceo")
-	for _, builtin := range []string{"lookup_colleague", "a2a_ask"} {
+	for _, builtin := range []string{"lookup_colleague", "list_sessions"} {
 		if !slices.Contains(names, builtin) {
 			t.Errorf("the seat lost the %s builtin to its own surface: %v", builtin, names)
 		}
@@ -246,7 +246,7 @@ func TestASharedServersToolsSurviveAConfigApply(t *testing.T) {
 			"the child is still running; only the new epoch's registry was "+
 			"never told about it", after)
 	}
-	for _, builtin := range []string{"lookup_colleague", "a2a_ask"} {
+	for _, builtin := range []string{"lookup_colleague", "list_sessions"} {
 		if !slices.Contains(after, builtin) {
 			t.Errorf("the applied epoch lost the %s builtin: %v", builtin, after)
 		}
@@ -292,7 +292,7 @@ func TestAHeldSeatsPerRoleToolsSurviveAConfigApply(t *testing.T) {
 	// apply re-registers them from that revision's numbers, so a seat's old
 	// registry carried across would pass every check above while serving
 	// the PREVIOUS revision's knobs. Hence identity, not membership.
-	for _, builtin := range []string{"lookup_colleague", "a2a_ask"} {
+	for _, builtin := range []string{"lookup_colleague", "list_sessions"} {
 		if !slices.Contains(names, builtin) {
 			t.Errorf("the applied epoch lost the %s builtin from the seat's "+
 				"own surface: %v", builtin, names)

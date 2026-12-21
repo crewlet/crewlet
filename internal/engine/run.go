@@ -3566,7 +3566,7 @@ func (e *Engine) wakes() queue.EventQueue {
 }
 
 // mailboxConfirmer is what a producer that spends something before it
-// publishes (the scheduler's claim, an agent-to-agent channel) asks first:
+// publishes (the scheduler's claim of a fire) asks first:
 // the node's [node.Node.ConfirmMailbox], so a refusal leaves nothing half
 // done. Nil on an engine with no node, which confirms nothing.
 func (e *Engine) mailboxConfirmer() interface {
@@ -3708,12 +3708,8 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 	reply := ReplyFor(req.Events)
 	turnIdentity := tel.runnerTurn(company, req.Depth, req.DelegationChain,
 		task, reply, e.WithheldContacts())
-	// The colleague's ask this turn answers, if one woke it: answered from this
-	// frame where the turn ends here, from its run's record where it parks on
-	// its executor's run (a2a.go).
-	ask := colleagueAskOf(askOf(req.Events))
-	// And the meets whose message started it, which name it as the seat's
-	// turn in them from here (meetroute.go).
+	// The meets whose message started it, which name it as the seat's turn in
+	// them from here (meetroute.go).
 	e.joinMeetTurn(ctx, req.Handle, req.RunID, req.Events)
 	// The turn's conversation, read once at dispatch under the turn's token
 	// (conversation.go): how its earlier turns ended, told in every brief as the
@@ -3726,7 +3722,7 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 	// (steer.go). With the events the turn was dispatched for, under which a park
 	// recorded the window an earlier try of this delivery's launch was refused
 	// below its floor in, so this launch alone is held after it ([floorWaits]).
-	launcher := e.agentRunFor(company, req.Handle, turnIdentity.Context, ask, conversation, told,
+	launcher := e.agentRunFor(company, req.Handle, turnIdentity.Context, conversation, told,
 		deliveryOf(req.Events), nil, nil)
 	box := steer.New()
 	r, err := company.RunnerFor(ctx, req.Handle, e.seatRegistry(company, req.Handle), RunnerInput{
@@ -3831,26 +3827,21 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 			working = stillWorking(parked, parkErr)
 		}
 	}
-	// And, if a colleague asked for this turn, the answer they wait for, where the
-	// turn ended here (a parked turn is answered by the frame that ends it).
-	// After the completion event, because the reply wakes another seat and this
-	// turn's record should exist first. Not for a turn whose run a stop ended,
-	// between launch and park or while launching ([stoppedByRun]): that stop's
-	// ending answers the colleague and records the end on the executor log
-	// ([sandbox.CoordinatorOptions.CloseStopped]); answered here too, the two
-	// answers race each other's open check and both reach the asker.
+	// The turn's end, where it ended here (a parked turn's is the frame that ends
+	// it). Not for a turn whose run a stop ended, between launch and park or
+	// while launching ([stoppedByRun]): that stop's ending records the end on the
+	// executor log ([sandbox.CoordinatorOptions.CloseStopped]).
 	if stoppedAtPark || stoppedByRun(err) {
 		e.abandonedLaunches.Delete(req.RunID)
 		return res, err
 	}
-	answered := e.answerColleague(ctx, company, answeringOf(req), ask, res, err)
 	_, abandoned := e.abandonedLaunches.LoadAndDelete(req.RunID)
 	switch {
 	case abandoned && turn.Stopped(err):
 		// A launch the turn's fence refused once its run's record was written: the
 		// launch abandoned the record, so no ending of the run owes the turn's end
 		// and this frame records it, stopped, nothing captured since no job ran.
-		e.endTurnNow(ctx, telTurnEnd(tel, stoppedEnding(res, reply, err, answered)))
+		e.endTurnNow(ctx, telTurnEnd(tel, stoppedEnding(res, reply, err)))
 	case abandoned:
 		// A first launch that failed on its way to its box once its record was
 		// written: abandoned as a stopped one is, and ended here, failed, saying
@@ -3858,7 +3849,7 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 		// froze) ends now and releases that base, and the conversation's next turn
 		// is told how this one ended, instead of both waiting a day for retention
 		// to end it as lost.
-		e.endTurnNow(ctx, telTurnEnd(tel, launchAbandonedEnding(res, reply, answered, err)))
+		e.endTurnNow(ctx, telTurnEnd(tel, launchAbandonedEnding(res, reply, err)))
 	case !res.Suspended && err == nil && req.ConversationKey != "":
 		// A turn of a conversation that never launched its executor and ended here
 		// without error (refused before its first round, at the delegation cap)
@@ -3868,7 +3859,7 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 		// delivery goes back to the dispatcher to be parked or run again as a turn
 		// of its own, and an ending recorded for the attempt would tell that turn
 		// its work had failed.
-		e.endTurnNow(ctx, telTurnEnd(tel, endingOf(res, reply, answered)))
+		e.endTurnNow(ctx, telTurnEnd(tel, endingOf(res, reply)))
 	}
 	return res, err
 }

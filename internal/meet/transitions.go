@@ -20,10 +20,11 @@ import (
 
 // Open is meet id as call c makes it at at, with its row. The caller is its
 // first participant, joined in its own run; every seat c names is called,
-// each with the claim of the holder that took its slot where one did. A seat
-// that joins or declines at the call then takes [Meet.Join] or
-// [Meet.Decline] on the value before [Store.Create]. The item, its basis and
-// whom the caller works for are the caller's to set on it.
+// each with the claim of the holder that took its slot where one did, and so
+// is every run of the caller's own seat it names ([Participant.Run]), which
+// no holder claims. A participant that joins or declines at the call then
+// takes [Meet.Join] or [Meet.Decline] on the value before [Store.Create].
+// The item, its basis and whom the caller works for are the caller's to set.
 func Open(id uuid.UUID, c Call, participants []Participant, at time.Time) (Meet, types.MeetCalled, error) {
 	switch {
 	case id == uuid.Nil:
@@ -34,10 +35,11 @@ func Open(id uuid.UUID, c Call, participants []Participant, at time.Time) (Meet,
 		return Meet{}, types.MeetCalled{}, fmt.Errorf("meet: the call's work names no object this build "+
 			"links (%q %q): leave it out, or name a kind of internal/named with its id", c.Work.Kind, c.Work.ID)
 	case len(participants) == 0:
-		return Meet{}, types.MeetCalled{}, errors.New("meet: a call names at least one seat to meet")
+		return Meet{}, types.MeetCalled{}, errors.New("meet: a call names at least one seat or run to meet")
 	case len(participants) > MaxColleagues:
-		return Meet{}, types.MeetCalled{}, fmt.Errorf("meet: a call names at most %d seats beside the caller, "+
-			"and this one names %d: call fewer, or write where the work lives", MaxColleagues, len(participants))
+		return Meet{}, types.MeetCalled{}, fmt.Errorf("meet: a call names at most %d seats and runs beside the "+
+			"caller, and this one names %d: call fewer, or write where the work lives", MaxColleagues,
+			len(participants))
 	}
 	summary, err := title(c.Summary)
 	if err != nil {
@@ -51,28 +53,47 @@ func Open(id uuid.UUID, c Call, participants []Participant, at time.Time) (Meet,
 	}
 	m.Participants = []Participant{{Seat: c.Caller.Seat, State: StateJoined, How: HowRun,
 		LaunchID: c.Caller.LaunchID, TurnID: c.Caller.TurnID, At: at}}
-	seats := make([]string, 0, len(participants))
+	var seats, runs []string
 	for _, p := range participants {
-		switch {
-		case p.Seat == "":
-			return Meet{}, types.MeetCalled{}, errors.New("meet: a called seat needs its handle")
-		case m.indexOf(p.Seat) >= 0:
-			return Meet{}, types.MeetCalled{}, fmt.Errorf("meet: the call names %q twice, or names its caller",
-				p.Seat)
-		case p.State != StateCalled:
-			return Meet{}, types.MeetCalled{}, fmt.Errorf("meet: %q opens %q, not called: join or decline it "+
-				"on the opened meet", p.Seat, p.State)
+		if err := m.callable(p); err != nil {
+			return Meet{}, types.MeetCalled{}, err
 		}
 		var claim *Claim
-		if p.ClaimedBy != nil {
+		if p.ClaimedBy != nil && p.Run == "" {
 			claim = &Claim{Node: p.ClaimedBy.Node, Epoch: p.ClaimedBy.Epoch}
 		}
-		m.Participants = append(m.Participants, Participant{Seat: p.Seat, Needed: p.Needed, State: StateCalled,
-			ClaimedBy: claim, At: at})
-		seats = append(seats, p.Seat)
+		m.Participants = append(m.Participants, Participant{Seat: p.Seat, Run: p.Run, Needed: p.Needed,
+			State: StateCalled, ClaimedBy: claim, At: at})
+		if p.Run != "" {
+			runs = append(runs, p.Run)
+		} else {
+			seats = append(seats, p.Seat)
+		}
 	}
-	return m, types.MeetCalled{MeetID: id, Caller: c.Caller.Seat, Seats: seats, Work: types.MeetRef(c.Work),
-		Summary: summary, Depth: c.Depth, TurnID: c.Caller.TurnID}, nil
+	return m, types.MeetCalled{MeetID: id, Caller: c.Caller.Seat, Seats: seats, Runs: runs,
+		Work: types.MeetRef(c.Work), Summary: summary, Depth: c.Depth, TurnID: c.Caller.TurnID}, nil
+}
+
+// callable refuses p as a participant [Open] adds to m: one with no seat,
+// named twice or naming the caller, not called, or a run that is not another
+// run of the caller's own seat ([Participant.Run]).
+func (m Meet) callable(p Participant) error {
+	switch {
+	case p.Seat == "":
+		return errors.New("meet: a called seat needs its handle")
+	case m.indexOf(p.Key()) >= 0:
+		return fmt.Errorf("meet: the call names %q twice, or names its caller", p.Key())
+	case p.State != StateCalled:
+		return fmt.Errorf("meet: %q opens %q, not called: join or decline it on the opened meet", p.Key(), p.State)
+	case p.Run == "":
+		return nil
+	case p.Seat != m.Caller.Seat:
+		return fmt.Errorf("meet: run %s is %s's, and a call names only its own seat's runs: call %s instead",
+			p.Run, p.Seat, p.Seat)
+	case p.Run == m.Caller.TurnID:
+		return fmt.Errorf("meet: run %s is the caller's own, already in the meet it calls", p.Run)
+	}
+	return nil
 }
 
 // title is the caller's summary as the record holds it: redacted, and refused
@@ -93,23 +114,28 @@ func title(summary string) (string, error) {
 	return redacted, nil
 }
 
-// Join puts seat in the meet, in the run launchID and turnID name, with its
-// row: a called seat at its launch (a started turn's launch may not be known
-// yet, so launchID may be empty), a joined one moving to another run on the
-// work, or one that declined or left coming back. A seat already in it in
-// that run is [ErrNoChange].
-func (m Meet) Join(seat string, how How, launchID, turnID string, at time.Time) (Meet, types.MeetJoined, error) {
+// Join puts the participant key names in the meet, in the run launchID and
+// turnID name, with its row: a called seat at its launch (a started turn's
+// launch may not be known yet, so launchID may be empty), a joined one moving
+// to another run on the work, or one that declined or left coming back. A run
+// participant joins only in its own run, never started. A participant already
+// in it in that run is [ErrNoChange].
+func (m Meet) Join(key string, how How, launchID, turnID string, at time.Time) (Meet, types.MeetJoined, error) {
 	if !how.Valid() {
 		return Meet{}, types.MeetJoined{}, fmt.Errorf("meet: no way of joining %q", how)
 	}
 	if !m.Open() {
 		return Meet{}, types.MeetJoined{}, ErrClosed
 	}
-	i := m.indexOf(seat)
+	i := m.indexOf(key)
 	if i < 0 {
 		return Meet{}, types.MeetJoined{}, ErrNotParticipant
 	}
 	p := m.Participants[i]
+	if p.Run != "" && (how != HowRun || turnID != p.Run) {
+		return Meet{}, types.MeetJoined{}, fmt.Errorf("meet: %q joins in its own run %s alone, never %s in %q",
+			key, p.Run, how, turnID)
+	}
 	if p.State == StateJoined && p.How == how && p.LaunchID == launchID && p.TurnID == turnID {
 		return Meet{}, types.MeetJoined{}, ErrNoChange
 	}
@@ -119,20 +145,21 @@ func (m Meet) Join(seat string, how How, launchID, turnID string, at time.Time) 
 	p.State, p.How, p.LaunchID, p.TurnID, p.Reason, p.ClaimedBy, p.At = StateJoined, how, launchID, turnID, "",
 		nil, at.UTC()
 	m = m.with(i, p)
-	return m, types.MeetJoined{MeetID: m.ID, Seat: seat, How: string(how), LaunchID: launchID, TurnID: turnID}, nil
+	return m, types.MeetJoined{MeetID: m.ID, Seat: p.Seat, Run: p.Run, How: string(how), LaunchID: launchID,
+		TurnID: turnID}, nil
 }
 
-// Decline records that a called seat could not be in the meet, for any
-// reason this build knows, with its row. Only a called seat declines: any
-// other is [ErrNoChange].
-func (m Meet) Decline(seat string, why Reason, at time.Time) (Meet, types.MeetDeclined, error) {
+// Decline records that the called participant key names could not be in the
+// meet, for any reason this build knows, with its row. Only a called one
+// declines: any other is [ErrNoChange].
+func (m Meet) Decline(key string, why Reason, at time.Time) (Meet, types.MeetDeclined, error) {
 	if !why.Valid() {
 		return Meet{}, types.MeetDeclined{}, fmt.Errorf("meet: no reason %q to decline for", why)
 	}
 	if !m.Open() {
 		return Meet{}, types.MeetDeclined{}, ErrClosed
 	}
-	i := m.indexOf(seat)
+	i := m.indexOf(key)
 	if i < 0 {
 		return Meet{}, types.MeetDeclined{}, ErrNotParticipant
 	}
@@ -142,17 +169,17 @@ func (m Meet) Decline(seat string, why Reason, at time.Time) (Meet, types.MeetDe
 	}
 	p.State, p.Reason, p.ClaimedBy, p.At = StateDeclined, why, nil, at.UTC()
 	m = m.with(i, p)
-	return m, types.MeetDeclined{MeetID: m.ID, Seat: seat, Reason: string(why)}, nil
+	return m, types.MeetDeclined{MeetID: m.ID, Seat: p.Seat, Run: p.Run, Reason: string(why)}, nil
 }
 
-// Leave records that seat is no longer in the meet, and why, with its row. A
-// seat that declined or left already, or any seat of a closed meet, is
-// [ErrNoChange]: a closed meet's seats are past leaving it.
-func (m Meet) Leave(seat string, why Reason, at time.Time) (Meet, types.MeetLeft, error) {
+// Leave records that the participant key names is no longer in the meet, and
+// why, with its row. One that declined or left already, or any of a closed
+// meet, is [ErrNoChange]: a closed meet's participants are past leaving it.
+func (m Meet) Leave(key string, why Reason, at time.Time) (Meet, types.MeetLeft, error) {
 	if !why.Valid() {
 		return Meet{}, types.MeetLeft{}, fmt.Errorf("meet: no reason %q to leave for", why)
 	}
-	i := m.indexOf(seat)
+	i := m.indexOf(key)
 	if i < 0 {
 		return Meet{}, types.MeetLeft{}, ErrNotParticipant
 	}
@@ -162,15 +189,15 @@ func (m Meet) Leave(seat string, why Reason, at time.Time) (Meet, types.MeetLeft
 	}
 	p.State, p.Reason, p.ClaimedBy, p.Waiting, p.At = StateLeft, why, nil, nil, at.UTC()
 	m = m.with(i, p)
-	return m, types.MeetLeft{MeetID: m.ID, Seat: seat, Reason: string(why)}, nil
+	return m, types.MeetLeft{MeetID: m.ID, Seat: p.Seat, Run: p.Run, Reason: string(why)}, nil
 }
 
-// Send numbers one message, answering the new seq: from a joined seat, or the
-// engine's own word where from is empty (only it may be closing). A seat's
-// message counts against the budget ([ErrBudgetSpent] once it is spent) and
-// marks what it spoke; asksAnswer marks each addressee asked, every other seat
-// still in it where to is empty. The caller builds the row with
-// [MessageSent], which carries the words.
+// Send numbers one message, answering the new seq: from a joined participant,
+// by its key, or the engine's own word where from is empty (only it may be
+// closing). A participant's message counts against the budget
+// ([ErrBudgetSpent] once it is spent) and marks what it spoke; asksAnswer
+// marks each addressee asked (to holds keys), every other participant still
+// in it where to is empty. The caller builds the row with [MessageSent].
 func (m Meet) Send(from string, to []string, asksAnswer, closing bool, at time.Time) (Meet, int, error) {
 	if !m.Open() {
 		return Meet{}, 0, ErrClosed
@@ -187,12 +214,12 @@ func (m Meet) Send(from string, to []string, asksAnswer, closing bool, at time.T
 			return Meet{}, 0, ErrBudgetSpent
 		}
 	}
-	for _, seat := range to {
-		if seat == from {
-			return Meet{}, 0, fmt.Errorf("meet: %q addressed a message to itself", seat)
+	for _, key := range to {
+		if key == from {
+			return Meet{}, 0, fmt.Errorf("meet: %q addressed a message to itself", key)
 		}
-		if m.indexOf(seat) < 0 {
-			return Meet{}, 0, fmt.Errorf("%w: %q", ErrNotParticipant, seat)
+		if m.indexOf(key) < 0 {
+			return Meet{}, 0, fmt.Errorf("%w: %q", ErrNotParticipant, key)
 		}
 	}
 	m.Participants = slices.Clone(m.Participants)
@@ -203,7 +230,7 @@ func (m Meet) Send(from string, to []string, asksAnswer, closing bool, at time.T
 	}
 	if asksAnswer {
 		for i, p := range m.Participants {
-			addressed := slices.Contains(to, p.Seat) || (len(to) == 0 && p.Seat != from && p.State.in())
+			addressed := slices.Contains(to, p.Key()) || (len(to) == 0 && p.Key() != from && p.State.in())
 			if addressed {
 				m.Participants[i].Asked = m.Seq
 			}
@@ -213,8 +240,8 @@ func (m Meet) Send(from string, to []string, asksAnswer, closing bool, at time.T
 	return m, m.Seq, nil
 }
 
-// MessageSent is the row of message seq, said by from (empty for the engine)
-// to to (empty for everyone): its words redacted, as every meet row's are
+// MessageSent is the row of message seq, said by from (a key, empty for the
+// engine) to to (keys, empty for everyone): its words redacted, as every meet row's are
 // before it is published. The caller adds the turn that wrote it.
 func MessageSent(id uuid.UUID, seq int, from string, to []string, text string, asksAnswer, closing bool,
 ) types.MeetMessageSent {
@@ -222,8 +249,8 @@ func MessageSent(id uuid.UUID, seq int, from string, to []string, text string, a
 		Content: redact.Secrets(text), AsksAnswer: asksAnswer, Closing: closing}
 }
 
-// Close closes the meet, by a seat in it or by the engine where by is empty,
-// with its row; the caller adds the outcome, redacted, and the turn. Every wait
+// Close closes the meet, by the participant whose key is by or by the engine
+// where by is empty, with its row; the caller adds the outcome, redacted, and the turn. Every wait
 // on it ends. A meet closed already is [ErrNoChange].
 func (m Meet) Close(by string, why CloseReason, at time.Time) (Meet, types.MeetClosed, error) {
 	if !why.Valid() {
@@ -246,7 +273,8 @@ func (m Meet) Close(by string, why CloseReason, at time.Time) (Meet, types.MeetC
 }
 
 // Answer records seat's word on the closed meet's outcome, with its row; the
-// caller adds an objection's reason, redacted, and the turn.
+// caller adds an objection's reason, redacted, and the turn. The outcome is
+// the seat's to answer, once, so a run participant's key is [ErrRunAnswers].
 func (m Meet) Answer(seat string, v Verdict, at time.Time) (Meet, types.MeetConfirmed, error) {
 	if !v.Valid() {
 		return Meet{}, types.MeetConfirmed{}, fmt.Errorf("meet: no verdict %q", v)
@@ -254,8 +282,10 @@ func (m Meet) Answer(seat string, v Verdict, at time.Time) (Meet, types.MeetConf
 	if m.Open() {
 		return Meet{}, types.MeetConfirmed{}, ErrNotClosed
 	}
-	if m.indexOf(seat) < 0 {
+	if i := m.indexOf(seat); i < 0 {
 		return Meet{}, types.MeetConfirmed{}, ErrNotParticipant
+	} else if m.Participants[i].Run != "" {
+		return Meet{}, types.MeetConfirmed{}, ErrRunAnswers
 	}
 	if slices.ContainsFunc(m.Confirmations, func(c Confirmation) bool { return c.Seat == seat }) {
 		return Meet{}, types.MeetConfirmed{}, ErrAlreadyConfirmed

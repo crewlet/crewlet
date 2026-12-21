@@ -82,13 +82,14 @@ func TestARunTakenOverIsServedTheSurfaceItLeft(t *testing.T) {
 func TestARunTakenOverIsRefusedANoActionItsRunActedBefore(t *testing.T) {
 	t.Parallel()
 	r, _ := buildWith(t, []phase.Entry{{Key: "default", Provider: &scriptedProvider{}}},
-		buildOpts{reply: turn.NoReply(), register: asksColleagues, calls: turnctx.NewCallLog()})
+		buildOpts{reply: turn.NoReply(), register: callsMeets, calls: turnctx.NewCallLog()})
 	state := execstate.State{
 		Version: execstate.Version, Round: 1,
-		ActiveTools: []string{toolname.A2AAsk, "lookup_colleague", "reflect", "slack_history", "slack_post"},
+		ActiveTools: []string{toolname.CallMeet, "lookup_colleague", "reflect", "slack_history", "slack_post"},
 	}
 	reopened, err := r.ReopenAgentRun(context.Background(), state, []runner.BridgedCall{
-		{Call: ledger.Call{Name: toolname.A2AAsk, Args: map[string]any{"to": "cto"}, Result: "asked"}, Seq: 1},
+		{Call: ledger.Call{Name: toolname.CallMeet, Args: map[string]any{"colleagues": []any{map[string]any{"handle": "cto"}}},
+			Result: "called"}, Seq: 1},
 	}, nil, nil, false)
 	if err != nil {
 		t.Fatalf("ReopenAgentRun: %v", err)
@@ -99,8 +100,8 @@ func TestARunTakenOverIsRefusedANoActionItsRunActedBefore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("submit_work: %v", err)
 	}
-	if !res.Failed || !strings.Contains(res.Output, `called "a2a_ask"`) {
-		t.Errorf("failed = %v, output = %q; want the no_action refused, naming the ask the run "+
+	if !res.Failed || !strings.Contains(res.Output, `called "call_meet"`) {
+		t.Errorf("failed = %v, output = %q; want the no_action refused, naming the call the run "+
 			"made before the takeover", res.Failed, res.Output)
 	}
 }

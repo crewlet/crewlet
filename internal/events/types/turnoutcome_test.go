@@ -46,8 +46,6 @@ func TestATurnsWakeIsWhatWokeIt(t *testing.T) {
 			Origin: types.TriggerOrigin{Kind: types.OriginWorkItem, ID: "W-1", Reason: "mention"}}, "work_item:mention"},
 		{types.Trigger{Type: "schedule_fired",
 			Origin: types.TriggerOrigin{Kind: types.OriginSchedule, ID: "standup"}}, "schedule:standup"},
-		{types.Trigger{Type: "a2a_request", Origin: types.TriggerOrigin{Kind: types.OriginColleagueAsk, ID: "c-1"}},
-			"colleague_ask"},
 		{types.Trigger{Type: "work_pickup"}, "work_pickup"},
 	} {
 		if got := types.WakeOf(tc.trigger); got != tc.want {

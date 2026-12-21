@@ -6,7 +6,7 @@ Agents reach external systems and engine operations through built-in tools and d
 
 ## Built-in Tools
 
-Registered into each epoch's tool registry with origin `builtin`. A tool whose dependency is absent (no store, knowledge backend or A2A channel) is omitted; [Agent Runtime § Built-in Tools](../concepts/agent-runtime.md#built-in-tools) says when each is registered.
+Registered into each epoch's tool registry with origin `builtin`. A tool whose dependency is absent (no store or knowledge backend) is omitted; [Agent Runtime § Built-in Tools](../concepts/agent-runtime.md#built-in-tools) says when each is registered.
 
 | Tool | Description |
 |------|-------------|
@@ -16,7 +16,6 @@ Registered into each epoch's tool registry with origin `builtin`. A tool whose d
 | `schedule_followup` | Schedule a later turn of the agent's own: `task`, and `at` (an instant, a date or a relative word on the company's clock) or `after` (`45m`, `2h`, `3d`) for one turn, or a five-field `cron` (on the company's clock unless `timezone` names one) until `until`. It continues the conversation this turn is on and works for whoever this turn works for, never an argument; every fault is told at once, and nothing is written for a refused call. The way to come back to work later: a harness's own scheduling tools start no turn of the agent's ([A seat's follow-ups](../concepts/scheduling.md#a-seats-follow-ups)). Registered on a node with the executor log |
 | `list_followups` | List the agent's own pending follow-ups, soonest first: each one's task (fenced as the model's words it is), next fire, recurrence, end and the conversation it continues. Registered beside `schedule_followup` |
 | `cancel_followup` | Take off one of the agent's own follow-ups by its id: the same tool a person cancels one with, and an agent's call is about its own seat alone. Registered beside `schedule_followup` |
-| `a2a_ask` | Ask one AI colleague one question over the private A2A channel (see [Turn Engine § Colleague-surface tools](../concepts/turn-engine.md#colleague-surface-tools)) |
 | `search_knowledge` | Search the company knowledge base on a query the agent writes; no turn starts with pages searched for it. `mode` is `hybrid` (default), `keyword` or `semantic` (see [Search](search.md#three-modes-and-what-an-answer-says-it-served)); an answer ranked other than asked says so: a `semantic` search with nothing to rank by meaning runs nothing, and says that tells the seat nothing about whether a page exists. Registered wherever the company has a knowledge backend |
 | `load_tool_skill` | Load the full body of a [Tool Skill](../concepts/tool-skills.md) by key. An unpublished key is answered with near keys ("did you mean") and the keys that exist, at most 30 |
 
@@ -530,8 +529,8 @@ answers, with the commands that clone it, and the box's git reaches nothing
 the run did not check out ([Code
 Sandbox](../concepts/code-sandbox.md#repositories-on-gitlet)).
 
-**Nor are the three tools for the runs around a run:** `list_runs`,
-`message_run` and `wait_for_run`, offered on an executor's run's surface beside
+**Nor are the two tools for the runs around a run:** `list_runs` and
+`wait_for_run`, offered on an executor's run's surface beside
 `ask_and_wait` when its launch found other runs in flight around it, its seat's or other seats' on its work,
 including work one of the two filed or wrote
 ([A seat's runs see each other](../concepts/code-sandbox.md#a-seats-runs-see-each-other)).
@@ -539,10 +538,17 @@ including work one of the two filed or wrote
 `same_conversation`, `linked_item`, `on_what_you_wrote` or `wrote_what_you_are_on`), `stage`,
 `work_item`, `same_requester` and `takes_messages`, and for a run working for
 the same requester its `conversation` kind, `this_conversation`, `branch`,
-`started` and `title`, the title fenced. `message_run` takes a `turn_id` and
-`text` (at most 1,000 characters, never cut). `wait_for_run` takes a `turn_id`,
+`started` and `title`, the title fenced. `wait_for_run` takes a `turn_id`,
 a `reason` and the `branch` the run pushed, records the wait, and tells the run
 to end its turn.
+
+**Nor are the seven meet tools:** `call_meet`, `speak_in_meet`,
+`wait_in_meet`, `leave_meet`, `close_meet`, `answer_meet_outcome` and
+`read_meet`, offered on an executor's run's surface beside `ask_and_wait` on
+every launch whose node holds the meet desk, `call_meet` only where the run may
+call one or another run of its seat is in flight. `call_meet` takes colleagues
+by handle in `colleagues` and the seat's own runs by turn id in `runs`. Their
+arguments and answers are in [Meets](../concepts/meets.md#the-tools).
 
 **Nor is `wait_for_browser`,** offered on a browser seat's executor run's
 surface beside `ask_and_wait`, for the run to wait while a person has taken its
@@ -983,7 +989,7 @@ server's own page:
 
 | `source` | Where the tool came from |
 |---|---|
-| `builtin` | Shipped by the engine, the agent-to-agent tools too (`a2a_ask` is a builtin; "a2a" is a capability, not an origin) |
+| `builtin` | Shipped by the engine, the [meet](../concepts/meets.md) tools too |
 | `mcp:<server>` | Discovered on an MCP server. `<server>` is the **bare** template name, never the per-role instance: two seats' children of one template are the same integration |
 
 Those two are the whole grammar. A server that fails to start shows as a server

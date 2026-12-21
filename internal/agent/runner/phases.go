@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/structured"
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/agent/turn"
+	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/mcp"
@@ -193,9 +194,15 @@ type Config struct {
 
 	// Runs is what the executor's run sees the runs in flight around it with
 	// (ADR-0176): the read its launch's brief lists, and the tools on its
-	// surface (`list_runs`, `message_run`, `wait_for_run`), offered to the run
+	// surface (`list_runs`, `wait_for_run`), offered to the run
 	// where that read found any. Nil reads and offers none.
 	Runs RunsAround
+
+	// Meets is what the executor's run meets colleagues live with
+	// (docs/concepts/meets.md): the meet tools, on every executor surface's
+	// snapshot and offered on every launch, `call_meet` only where
+	// [Meets.MayCall] says. Nil holds and offers none.
+	Meets Meets
 
 	// Steer is where the turn's notes from a person wait (internal/agent/steer):
 	// taken at the opening of every run of the REVIEWER and by the brief of every
@@ -256,6 +263,16 @@ type RunsAround interface {
 
 	// Tools is the tools the run is offered while Around finds any.
 	Tools() []tools.Callable
+}
+
+// Meets is the engine's meet desk as a run's launch reads it.
+type Meets interface {
+	// Entries is the meet tools, with their annotations.
+	Entries() []tools.Entry
+
+	// MayCall reports whether turn's run may call a meet: its depth leaves room
+	// for a call, and the chart lets its seat call some colleague.
+	MayCall(ctx context.Context, turn *turnctx.Turn) bool
 }
 
 // Telling is one late call of the round a job's session is known to hold
@@ -863,6 +880,7 @@ func (r *Runner) executorPrompt(ctx context.Context, notes string,
 func (r *Runner) executorSystem(ctx context.Context, built *tools.Surface) prompts.Prompt {
 	return prompts.BuildExecutor(r.cfg.Seat, prompts.ExecutorInput{
 		AvailableTools: built.Universe().Names(),
+		OfferedTools:   built.Active(),
 		Memory:         r.seatMemory(ctx),
 
 		ThreadContext: r.cfg.Context.ThreadContext,
@@ -1000,13 +1018,9 @@ func (r *Runner) finishWork(phaseCtx context.Context, round int, w work) (turn.W
 // the reviewer is also handed the branches and pull requests the run reported
 // delivering, and its rules say what the log cannot hold
 // ([prompts.ReviewHeader]).
-//
-// A rule for some seats only is gated on the seat's surface: `a2a_ask`, named
-// where the registry carries it.
 func (r *Runner) Review(ctx context.Context, round int, w turn.Work, history []ledger.Iteration) (_ turn.Review, err error) {
 	defer origin.Stamp(&err)
 	snapshot := r.seatSnapshot()
-	_, offersA2A := snapshot.Lookup(toolname.A2AAsk)
 	submit := structured.New(SubmitReviewTool, submitReviewDescription, reviewSchema, decodeReview)
 	surface, err := r.surfaceWith(phase.Review, round, snapshot, submit, nil)
 	if err != nil {
@@ -1029,7 +1043,6 @@ func (r *Runner) Review(ctx context.Context, round int, w turn.Work, history []l
 		RefusedReplies:    refusedReplies(w.RefusedReplies),
 		Delivered:         prompts.DeliveredRefs(w.Refs, w.RefsElided),
 		EarlierIterations: r.priorWork(history),
-		OffersA2A:         offersA2A,
 		// THE SKILLS AN OPERATOR SCOPED TO REVIEW (`phases: [review]`).
 		Skills: offer.Catalogue(),
 		// The servers the seat's registry holds, not the reviewer's own surface (its
@@ -1372,6 +1385,19 @@ func (r *Runner) surfaceWith(ph phase.Phase, round int,
 			var err error
 			snapshot, err = snapshot.With(tools.Entry{Tool: tool, Origin: tools.OriginBuiltin})
 			if err != nil {
+				return nil, fmt.Errorf("runner: %s: %w", ph, err)
+			}
+		}
+	}
+	// AND THE MEET TOOLS, on every executor surface's snapshot for the same
+	// reason; which are ACTIVE is the launch's ([Runner.meetTools]).
+	if ph == phase.Execute && r.cfg.Meets != nil {
+		for _, entry := range r.cfg.Meets.Entries() {
+			if _, held := snapshot.Lookup(entry.Name()); held {
+				continue
+			}
+			var err error
+			if snapshot, err = snapshot.With(entry); err != nil {
 				return nil, fmt.Errorf("runner: %s: %w", ph, err)
 			}
 		}

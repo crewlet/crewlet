@@ -155,7 +155,7 @@ func TestASubmissionWithNoSummaryIsRefused(t *testing.T) {
 // model can still act on it rather than corrected a phase later.
 func TestNoActionIsRefusedOnAnAwaitedTurn(t *testing.T) {
 	t.Parallel()
-	for _, reply := range []turn.Reply{turn.ToolReply(""), turn.EngineReply()} {
+	for _, reply := range []turn.Reply{turn.ToolReply(""), turn.MeetReply()} {
 		tool := workTool(reply)
 		res, _ := tool.Call(context.Background(),
 			args(t, `{"outcome":"no_action","summary":"not for me"}`))
@@ -520,12 +520,11 @@ func TestANoActionRefusalNamesFiveOfEachKindAndCountsTheRest(t *testing.T) {
 	}
 }
 
-// The engine answers a colleague's ask on its own channel, and an unaddressed
-// turn owes nobody a posted answer, so demanding a citation in either case
-// would loop a turn that did exactly the right thing.
+// A meet's answer is no delivery, and an unaddressed turn owes nobody a posted
+// answer, so demanding a citation in either would loop a turn that did right.
 func TestOnlyAToolAwaitedTurnMustCiteACall(t *testing.T) {
 	t.Parallel()
-	for _, reply := range []turn.Reply{turn.NoReply(), turn.EngineReply()} {
+	for _, reply := range []turn.Reply{turn.NoReply(), turn.MeetReply()} {
 		decode := decodeWork(reply, func() []ledger.Call { return nil }, deliverySurface)
 		if _, err := decode(args(t, `{"outcome":"delivered","summary":"answered in prose"}`)); err != nil {
 			t.Errorf("%s: a delivery with no tool call was refused: %v", reply, err)

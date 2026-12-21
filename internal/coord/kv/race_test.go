@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/coord"
@@ -65,7 +66,7 @@ func TestAValveUnderContentionAlwaysAnswers(t *testing.T) {
 
 // THE FLEET STORE'S OTHER RACES OUTLAST MORE LOSSES THAN SIXTEEN. A lost race
 // is a store that answered, so none is an outage within [fleetCASAttempts]: a
-// channel's count ([writeLines]), a follow, and a chat read flush and forget
+// meet's update ([writeLines]), a follow, and a chat read flush and forget
 // ([casRetry]) each lose twenty in a row. The custody claim and the object
 // backend's record take the same [casRetry] but cannot be staged here: they
 // lose only to a key removed between a refused create and the leader's read.
@@ -79,20 +80,14 @@ func TestTheFleetStoresOtherRacesOutlastMoreLossesThanSixteen(t *testing.T) {
 		setup  func(t *testing.T, f *FleetStore)
 		run    func(t *testing.T, f *FleetStore)
 	}{{
-		name:   "a channel's count",
-		bucket: func(f *FleetStore) *jetstream.KeyValue { return &f.channels },
-		key:    encodeKey("ch-1"),
-		setup: func(t *testing.T, f *FleetStore) {
-			if err := f.OpenChannel(t.Context(), coord.Channel{
-				ID: "ch-1", Requester: "a", Target: "b", OpenedAt: time.Now().UTC(),
-			}); err != nil {
-				t.Fatalf("OpenChannel: %v", err)
-			}
-		},
+		name:   "a meet's update",
+		bucket: func(f *FleetStore) *jetstream.KeyValue { return &f.meets },
+		key:    encodeKey(raceMeet.String()),
+		setup:  func(t *testing.T, f *FleetStore) { createRaceMeet(t, f) },
 		run: func(t *testing.T, f *FleetStore) {
-			ch, found, err := f.CountChannelMessage(t.Context(), "ch-1", time.Now())
-			if err != nil || !found || ch.Messages != 1 {
-				t.Fatalf("CountChannelMessage = (%+v, %v, %v), want one message counted", ch, found, err)
+			m, found, err := f.UpdateMeet(t.Context(), raceMeet, countMessage)
+			if err != nil || !found || m.Seq != 1 {
+				t.Fatalf("UpdateMeet = (%+v, %v, %v), want one message counted", m, found, err)
 			}
 		},
 	}, {
@@ -181,14 +176,17 @@ func TestTheFleetStoresOtherRacesOutlastMoreLossesThanSixteen(t *testing.T) {
 func TestARaceEndsAtTheCallersHangUp(t *testing.T) {
 	t.Parallel()
 	store := openFleet(t, embeddedNATS(t))
-	openCountedChannel(t, store, "k")
-	losing := &loseWrites{KeyValue: store.channels, key: encodeKey("k"), forever: true}
-	store.channels = losing
+	createRaceMeet(t, store)
+	if _, _, err := store.UpdateMeet(t.Context(), raceMeet, countMessage); err != nil {
+		t.Fatalf("UpdateMeet: %v", err)
+	}
+	losing := &loseWrites{KeyValue: store.meets, key: encodeKey(raceMeet.String()), forever: true}
+	store.meets = losing
 
 	ctx, cancel := context.WithCancel(t.Context())
 	answered := make(chan error, 1)
 	go func() {
-		_, _, err := store.CountChannelMessage(ctx, "k", time.Now())
+		_, _, err := store.UpdateMeet(ctx, raceMeet, countMessage)
 		answered <- err
 	}()
 	deadline := time.Now().Add(30 * time.Second)
@@ -202,29 +200,41 @@ func TestARaceEndsAtTheCallersHangUp(t *testing.T) {
 	select {
 	case err := <-answered:
 		if !errors.Is(err, context.Canceled) || !errors.Is(err, coord.ErrUnavailable) {
-			t.Fatalf("CountChannelMessage = %v, want the store unavailable for the cancelled context", err)
+			t.Fatalf("UpdateMeet = %v, want the store unavailable for the cancelled context", err)
 		}
 	case <-time.After(30 * time.Second):
 		t.Fatal("the race went on for a caller no longer listening")
 	}
-	store.channels = losing.KeyValue
-	if ch, found, err := store.Channel(t.Context(), "k"); err != nil || !found || ch.Messages != 1 {
-		t.Fatalf("Channel = (%+v, %v, %v), want only the message counted before", ch, found, err)
+	store.meets = losing.KeyValue
+	if m, found, err := store.Meet(t.Context(), raceMeet); err != nil || !found || m.Seq != 1 {
+		t.Fatalf("Meet = (%+v, %v, %v), want only the message counted before", m, found, err)
 	}
 }
 
-// openCountedChannel opens channel id on store with one message already
-// counted, so a write that loses every race leaves a count to compare with.
-func openCountedChannel(t *testing.T, store *FleetStore, id string) {
+// raceMeet is the meet the race cases write, a caller and one colleague.
+var raceMeet = uuid.MustParse("7f3c2a90-0000-4000-8000-0000000000a1")
+
+// createRaceMeet records raceMeet on store, no message counted yet.
+func createRaceMeet(t *testing.T, store *FleetStore) {
 	t.Helper()
-	if err := store.OpenChannel(t.Context(), coord.Channel{
-		ID: id, Requester: "a", Target: "b", OpenedAt: time.Now().UTC(),
-	}); err != nil {
-		t.Fatalf("OpenChannel: %v", err)
+	at := time.Now().UTC()
+	m := coord.Meet{ID: raceMeet, Summary: "settle the release date", Conversation: "meet:" + raceMeet.String(),
+		Caller: coord.MeetCaller{Seat: "lead", TurnID: "turn-1", LaunchID: "launch-1"}, Depth: 1, Budget: 16,
+		Participants: []coord.MeetParticipant{
+			{Seat: "lead", Needed: true, State: "joined", How: "run", LaunchID: "launch-1", TurnID: "turn-1", At: at},
+			{Seat: "eng", Needed: true, State: "called", At: at},
+		},
+		OpenedAt: at, LastAt: at}
+	if created, err := store.CreateMeet(t.Context(), m); err != nil || !created {
+		t.Fatalf("CreateMeet = %v, %v", created, err)
 	}
-	if _, _, err := store.CountChannelMessage(t.Context(), id, time.Now()); err != nil {
-		t.Fatalf("CountChannelMessage: %v", err)
-	}
+}
+
+// countMessage is one message counted on a meet, as a send records it.
+func countMessage(m coord.Meet) (coord.Meet, error) {
+	m.Seq++
+	m.LastAt = time.Now().UTC()
+	return m, nil
 }
 
 // rateCount reads one window's count.

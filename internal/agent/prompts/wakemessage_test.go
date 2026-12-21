@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/provenance"
+	"github.com/crewlet/crewlet/internal/toolname"
 )
 
 // A WAKE IS HANDED IN ITS WRITER'S FENCE, AND NOTHING ITS WRITER CHOSE OPENS A
@@ -200,7 +201,7 @@ func TestAMeetsMessageNamesItsSeatItsMeetAndWhatToMakeOfIt(t *testing.T) {
 	token := provenance.NewBoundary()
 	colleague := provenance.Label{Source: provenance.SourceChatThread, Trust: provenance.TrustColleague}
 	bo := steer.Principal{Kind: types.ActsAsSeat, Name: "Bo Lindqvist (bo, human colleague)"}
-	said := steer.Wake{ID: "m-1", By: "bo", Name: "Ops (ops)", FromRun: "run-ops", FromSeat: "ops",
+	said := steer.Wake{ID: "m-1", By: "bo", Name: "Ops (ops)",
 		Meet: "meet-7", Seq: 3, OwesAnswer: true, Relation: steer.RelationColleague, WritesFor: bo, RunsFor: bo,
 		Label: colleague, Text: "is the EU cluster on 1.31 yet?"}
 	msg := WakeMessage(said, token, "chat:C1")
@@ -215,7 +216,7 @@ func TestAMeetsMessageNamesItsSeatItsMeetAndWhatToMakeOfIt(t *testing.T) {
 			t.Errorf("a meet's message does not say %q before its fence:\n%s", line, msg)
 		}
 	}
-	for _, never := range []string{"run run-ops", "never as a request", "message_run"} {
+	for _, never := range []string{"never as a request"} {
 		if strings.Contains(msg, never) {
 			t.Errorf("a meet's message says %q:\n%s", never, msg)
 		}
@@ -232,23 +233,25 @@ func TestAMeetsMessageNamesItsSeatItsMeetAndWhatToMakeOfIt(t *testing.T) {
 }
 
 // A TURN A MEET'S MESSAGE STARTS READS IT AS A RUNNING TURN'S NOTE DOES: the
-// same line naming the seat, the meet and its place, whether it asks, and what
-// to make of it, without saying a turn was running; its words in one fence of
-// the turn's token. The engine's word is its record, asking nothing.
+// same line naming the seat, the meet and its place, whether it asks, that an
+// answer goes in the meet with speak_in_meet, and what to make of it, without
+// saying a turn was running; its words in one fence of the turn's token. The
+// engine's word is its record, asking nothing and owed no answer.
 //
-// Mutation: give the brief its own line or weighing, or keep "while this turn
-// was running" in it, and this goes red.
+// Mutation: give the brief its own line or weighing, keep "while this turn
+// was running" in it, or drop the speak_in_meet clause, and this goes red.
 func TestATurnAMeetStartsReadsItsMessageAsANoteDoes(t *testing.T) {
 	t.Parallel()
 	token := provenance.NewBoundary()
 	msg := types.MeetMessage{MeetID: uuid.MustParse("6f1c1a52-8a3e-4d47-9a52-0d2f1f2b9c11"), Seq: 3, From: "ops",
 		Text: "is the EU cluster on 1.31 yet?", AsksAnswer: true}
 	brief := MeetBrief(msg, token)
-	want := "ops said this in meet " + msg.MeetID.String() + ", message 3. It asks you for an answer. " + MeetWeigh
+	want := "ops said this in meet " + msg.MeetID.String() + ", message 3. It asks you for an answer. " +
+		"Anything you say back goes in the meet, with `" + toolname.SpeakInMeet + "`. " + MeetWeigh
 	if !strings.HasPrefix(brief, want+"\n\n") {
 		t.Errorf("the brief does not open %q:\n%s", want, brief)
 	}
-	note := WakeMessage(steer.Wake{ID: "m-1", Name: "ops", FromSeat: "ops", Meet: msg.MeetID.String(), Seq: 3,
+	note := WakeMessage(steer.Wake{ID: "m-1", Name: "ops", Meet: msg.MeetID.String(), Seq: 3,
 		OwesAnswer: true, Relation: steer.RelationColleague, Text: msg.Text}, token, "")
 	if !strings.Contains(note, strings.Replace(want, "message 3.", "message 3, while this turn was running.", 1)) {
 		t.Errorf("the note does not tell the brief's line:\n%s", note)
@@ -258,7 +261,8 @@ func TestATurnAMeetStartsReadsItsMessageAsANoteDoes(t *testing.T) {
 	}
 	msg.From, msg.AsksAnswer = "", false
 	if engine := MeetBrief(msg, token); !strings.HasPrefix(engine, "the engine said this in meet") ||
-		!strings.Contains(engine, MeetEngineSaid) || strings.Contains(engine, "It asks") {
+		!strings.Contains(engine, MeetEngineSaid) || strings.Contains(engine, "It asks") ||
+		strings.Contains(engine, toolname.SpeakInMeet) {
 		t.Errorf("the engine's word does not read as its record:\n%s", engine)
 	}
 }

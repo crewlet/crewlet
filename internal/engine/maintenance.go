@@ -9,7 +9,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/crewlet/crewlet/internal/a2a"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -79,37 +78,16 @@ func (e *Engine) maintenanceJobs() []maintenance.Job {
 	// may forget either: a trust holds until withdrawn (repoconfigsweep.go).
 	jobs = append(jobs, e.repoConfigTrustJobs()...)
 	if fleet := e.backends.Fleet; fleet != nil {
-		// The coordination store expires buckets on age, which cannot tell
-		// an OPEN channel from a closed one, so closing an idle ask and
-		// deleting a closed one are decisions, taken under the singleton
-		// duty. [a2a.NewSweeper], not the store, because what
-		// a2a_channel_closed means on the wire is internal/a2a's; and not an
-		// [a2a.Service], whose directory is built from the RUNNING COMPANY
-		// and would tie a fleet-wide record's retention to this node having
-		// applied one, or disarm the sweep when a Service requirement grows.
-		// [colleagueOwed] keeps an ask an executor is working on, or one
-		// waiting in a seat's held inbox, from being closed under it.
-		if queue := e.backends.Queue; queue != nil {
-			sweeper, err := a2a.NewSweeper(a2a.NewCoordStore(fleet), queue,
-				colleagueOwed{engine: e, runs: sandbox.NewCoordStore(fleet, e.FleetTime)}, e.mint)
-			if err != nil {
-				// Logged rather than fatal, as a2aService is: unswept
-				// channels degrade a company, not down it.
-				log.Warn("a2a_sweep_unavailable", "error", err,
-					"hint", "idle agent-to-agent channels will stay open")
-			} else {
-				jobs = append(jobs, maintenance.ChannelJobs(sweeper)...)
-			}
-		}
-		// AND THE MEETS BETWEEN SEATS, for the channels' reason: an open meet
-		// goes quiet without closing, and its record has no age. The engine,
-		// not the store, closes one, because its close is the engine's word
-		// to every seat in it (meetclose.go).
+		// AND THE MEETS BETWEEN SEATS: an open meet goes quiet without
+		// closing, and its record has no age, so closing one and deleting a
+		// closed one are decisions under the singleton duty. The engine, not
+		// the store, closes one, because its close is the engine's word to
+		// every seat in it (meetclose.go).
 		jobs = append(jobs, maintenance.MeetJobs(meetSweep{e: e})...)
-		// AND THE COORDINATION STORE'S OWN REMOVAL MARKERS, for the
-		// channels' reason: their buckets have no age, so a marker stays
-		// unless a decision removes it, and every listing that meets one
-		// pays a leader read. See [maintenance.MarkerJobs].
+		// AND THE COORDINATION STORE'S OWN REMOVAL MARKERS: their buckets
+		// have no age, so a marker stays unless a decision removes it, and
+		// every listing that meets one pays a leader read. See
+		// [maintenance.MarkerJobs].
 		jobs = append(jobs, maintenance.MarkerJobs(fleet)...)
 		// AND THE ACTIVATION'S BODIES no pointer names, at their own
 		// horizon. See [maintenance.BodyJobs].
@@ -188,7 +166,7 @@ func (e *Engine) maintenanceJobs() []maintenance.Job {
 		}
 	}
 	if e.mailboxes != nil {
-		// For the channels' reason: a mailbox has no age that tells a seat
+		// For the meets' reason: a mailbox has no age that tells a seat
 		// in the company from one that left, so retiring a removed seat's
 		// mailbox is a decision against the active revision.
 		jobs = append(jobs, e.mailboxes.Jobs()...)

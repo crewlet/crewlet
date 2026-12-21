@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/meet"
 )
 
@@ -56,14 +57,15 @@ func awaitOutcome(ctx context.Context, meets meetWatch, id uuid.UUID, closer str
 	}
 }
 
-// outcomeOwed is every seat joined in m, closer aside, that has not answered
-// its outcome: what a close's wait waits for. A seat that left before the
-// close owes nothing.
+// outcomeOwed is every seat joined in m that has not answered its outcome,
+// the seat of closer (a participant's key) aside: what a close's wait waits
+// for. A seat that left before the close owes nothing, and a run participant
+// is never asked: the outcome is its seat's word ([meet.ErrRunAnswers]).
 func outcomeOwed(m meet.Meet, closer string) []string {
 	var owed []string
 	for _, p := range m.Participants {
 		answered := slices.ContainsFunc(m.Confirmations, func(c meet.Confirmation) bool { return c.Seat == p.Seat })
-		if p.Seat != closer && p.State == meet.StateJoined && !answered {
+		if p.Run == "" && p.Seat != types.MeetSeatOf(closer) && p.State == meet.StateJoined && !answered {
 			owed = append(owed, p.Seat)
 		}
 	}

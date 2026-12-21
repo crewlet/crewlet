@@ -91,17 +91,6 @@ var refAsks = map[named.Kind]refAsk{
 			}
 			return "", false
 		}},
-	named.Channel: {question: "a2a_channels",
-		params: func(string) (map[string]any, bool) { return map[string]any{"state": "all"}, true },
-		list: func(answer any, id string) (string, bool) {
-			rows, _ := lookup(answer, "channels").([]any)
-			for _, row := range rows {
-				if c, _ := row.(map[string]any); c["id"] == id {
-					return "", true
-				}
-			}
-			return "", false
-		}},
 }
 
 // byParam is the parameters of a question that takes the id under one name.

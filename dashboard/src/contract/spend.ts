@@ -88,11 +88,11 @@ export type WakeKind =
   | "chat_message"
   | "work_item"
   | "schedule"
-  | "colleague_ask"
   | "code_change"
   | "alarm"
   | "delegated_request"
-  | "followup";
+  | "followup"
+  | "meet";
 
 /**
  * The most bands one series answer names (`tokens.MaxSeriesGroups`): past it

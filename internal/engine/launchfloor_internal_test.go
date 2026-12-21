@@ -1144,9 +1144,10 @@ func TestAWaitedLaunchsTurnoverIsItsOwnDeliverys(t *testing.T) {
 func TestAWaitOutlastsEveryRefusalButItsFloors(t *testing.T) {
 	t.Parallel()
 	static := new(config.TurnEngine).ExecutorFloor()
-	const ceiling, others, brief = 70_000, 2_000, 4_000
+	const ceiling, others = 70_000, 2_000
+	brief := ceiling - others/2 - static
 	band := strings.Repeat("a", 4*brief)
-	if need := static + brief; need <= ceiling-others || need > ceiling {
+	if need := static + brief; brief <= 0 || need <= ceiling-others || need > ceiling {
 		t.Fatalf("a floor of %d is not past the %d the window leaves and within its %d ceiling: the case is "+
 			"not the one it means", need, ceiling-others, ceiling)
 	}
@@ -1243,16 +1244,17 @@ func TestADeliveryAnyOfWhoseEventsWaitedIsHeld(t *testing.T) {
 // refused in it is held to its floor; a record naming no window reads as never
 // refused; a failed read drops no session. Only a launch's refusal below its
 // floor names its window, never a round's. Here a busy day of 70000 leaves
-// 68000, so 4000 beside the static floor (69000) is within the room, past what
-// the window leaves. Mutation: leave the wait unbounded, ignore the record, or
-// drop or keep a session wrongly, exactly its floor included.
+// 68000, and the brief takes the static floor to 69000, within the room and
+// past what the window leaves. Mutation: leave the wait unbounded, ignore the
+// record, or drop or keep a session wrongly, exactly its floor included.
 func TestALaunchRefusedBelowItsFloorWaitsOneTurnoverAtMost(t *testing.T) {
 	t.Parallel()
 	static := new(config.TurnEngine).ExecutorFloor()
-	const ceiling, others, brief = 70_000, 2_000, 4_000
+	const ceiling, others = 70_000, 2_000
 	left := ceiling - others
+	brief := ceiling - others/2 - static
 	band := strings.Repeat("a", 4*brief)
-	if need := static + brief; need <= left || need > ceiling {
+	if need := static + brief; brief <= 0 || need <= left || need > ceiling {
 		t.Fatalf("a floor of %d is not past the %d the window leaves and within its %d ceiling: the case is "+
 			"not the one it means", need, left, ceiling)
 	}

@@ -269,7 +269,7 @@ func (e *Engine) budgetPark(ctx context.Context, handle string, delivery []*even
 // and an unparked seat takes each redelivery into it until dead-lettered.
 //
 // ONE RULE for its two readers: the budget stage ([Engine.budgetPark]) and the
-// idle sweep asking whether an ask in that mail is still owed ([colleagueOwed]).
+// atlas wake asking whether the seat takes work ([Engine.budgetParked]).
 // Three-valued as both halves are. THE FLOOR IS THE CALLER'S: the static one,
 // or the one a launch was refused below ([launchFloor]).
 func (m *meter) parks(ctx context.Context, floor launchFloor) (r refusal, refusing, starved bool, err error) {
@@ -438,4 +438,25 @@ func zoneName(loc *time.Location) string {
 		return time.UTC.String()
 	}
 	return loc.String()
+}
+
+// budgetParked reports whether handle's seat's mail waits on its budget: the
+// conditions the budget stage parks it on ([meter.parks]) at the static floor
+// ([floorOf]), where a delivery no launch has been refused for yet parks. A
+// seat with no counter, or nothing capped, is never parked.
+//
+// A recount of the shared counters, so any node answers alike, even before a
+// restarted or moved seat's next delivery parks it. A park on a refused
+// launch's own floor (its brief, its continued session's context) is known
+// only to the node that parked it, so [heldParks] asks that node.
+func (e *Engine) budgetParked(ctx context.Context, c *Company, handle string) (bool, error) {
+	m := e.meterFor(c, handle)
+	if m == nil || !m.basis.capped() {
+		return false, nil
+	}
+	_, refusing, starved, err := m.parks(ctx, launchFloor{static: m.basis.floor})
+	if err != nil {
+		return false, err
+	}
+	return refusing || starved, nil
 }

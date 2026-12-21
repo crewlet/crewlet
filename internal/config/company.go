@@ -1050,7 +1050,7 @@ const (
 
 	// TrackerNone is a company with no tracker at all: nothing is filed or
 	// routed as a work item, and a seat is woken by everything else — chat,
-	// schedules, an A2A ask, and its connected integrations' webhooks (a
+	// schedules, a meet, and its connected integrations' webhooks (a
 	// GitHub or GitLab issue among them).
 	TrackerNone TrackerBackend = "none"
 )

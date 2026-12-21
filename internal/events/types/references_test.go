@@ -116,16 +116,6 @@ func TestEveryLineSaysWhatItNames(t *testing.T) {
 			Pages: []KnowledgeReadPage{{ID: "9", Title: "Runbook"}}},
 		want: "Dev read 'Runbook'",
 	}, {
-		name:    "a colleague's ask names its channel",
-		payload: A2ARequest{Requester: "ana", ChannelID: "ch-1"},
-		want:    "ana asked a colleague on ch-1",
-		refs:    []named.Ref{{Kind: named.Channel, ID: "ch-1", Text: "ch-1"}},
-	}, {
-		name:    "a closed channel names it",
-		payload: A2AChannelClosed{ChannelID: "ch-1", ClosedBy: "ana", MessageCount: 3},
-		want:    "ana closed A2A channel ch-1 (3 messages)",
-		refs:    []named.Ref{{Kind: named.Channel, ID: "ch-1", Text: "ch-1"}},
-	}, {
 		name: "a schedule's fire names the schedule and the seat",
 		payload: ScheduledTaskFired{ScopeType: ScheduleScopeRole, ScopeID: "dev", ScheduleName: "standup",
 			TargetHandle: "dev"},

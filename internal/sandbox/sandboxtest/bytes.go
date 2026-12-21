@@ -453,26 +453,24 @@ func testAParkedStatePastItsShareIsRefused(t *testing.T, s sandbox.PendingStore)
 }
 
 // A RUN'S TITLE IS HELD TO ITS SHARE. What a person reads a run by — its task
-// description and its label — and the question of the colleague its turn
-// answers are a trigger's own words, which nothing else bounds below the
-// broker's payload; the write that creates the row keeps each within its share,
-// as its opening with the cut said, and a relaunch writes none of them again.
+// description and its label — are a trigger's own words, which nothing else
+// bounds below the broker's payload; the write that creates the row keeps each
+// within its share, as its opening with the cut said, and a relaunch writes
+// none of them again.
 //
-// Mutation: write the launch's words as handed, and a pasted megabyte is six on
-// the row.
+// Mutation: write the launch's words as handed, and a pasted megabyte lands on
+// the row in each field.
 func testARunsTitleIsHeldToItsShare(t *testing.T, s sandbox.PendingStore) {
 	ctx := t.Context()
 	words := "please look at this log: " + strings.Repeat("<line>", 1<<20/6)
 	r := run("t-bytes-title")
 	r.TaskDescription, r.Label = words, words
-	asked := sandbox.ColleagueAsk{ChannelID: "a2a-1"}.WithQuestion(words)
-	r.ColleagueAsk = &asked
 	mustLaunched(t, s, r)
 	check := func(step string) {
 		t.Helper()
 		got := mustGet(t, s, r.TurnID)
 		for field, text := range map[string]string{"task description": got.TaskDescription,
-			"label": got.Label, "colleague's question": got.ColleagueAsk.RawQuestion()} {
+			"label": got.Label} {
 			if kept.Quoted(text) > sandbox.MaxRunTitleBytes || !strings.HasPrefix(text, "please look at this log: ") ||
 				!strings.Contains(text, "not kept on the run's record") {
 				t.Errorf("%s: the %s is %d bytes as the row holds it, its share %d, opening %.40q",

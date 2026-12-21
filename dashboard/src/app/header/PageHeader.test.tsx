@@ -680,8 +680,8 @@ test("a workspace closed to the reader as a whole draws no section tabs", () => 
 });
 
 // A TAB THE READER CANNOT OPEN IS LOCKED, as the sidebar's rows and the
-// Settings column's are: Live's Turns, Agent-to-agent and Event log looked
-// open to a Worklet-only reader and then refused. Mutation: drop the grants
+// Settings column's are: Live's Turns and Event log looked open to a
+// Worklet-only reader and then refused. Mutation: drop the grants
 // from the tabs and no tab names what it needs.
 test("a section tab the reader cannot open names the access it needs", () => {
   const live = WORKSPACES.find((w) => w.key === "live")!;

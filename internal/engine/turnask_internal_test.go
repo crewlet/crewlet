@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/agent/execstate"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/events"
@@ -84,13 +86,14 @@ func TestTheTurnsAskIsWhatWasAskedNotTheWrapping(t *testing.T) {
 			wantNot: []string{"2026-09-28T09:00:00Z"},
 		},
 		{
-			name: "a colleague's question names who asked",
-			event: events.New(types.A2ARequest{
-				ChannelID: "ch-1", Requester: "cto", SenderRole: "CTO",
-				Content: "Is runbook step 4 wrong?",
+			name: "a colleague's call into a meet names who called",
+			event: events.New(types.MeetStart{
+				MeetID: uuid.MustParse("7f3c2a90-0000-4000-8000-0000000000a1"), Seat: "swe",
+				Caller: "cto", Summary: "runbook step 4",
+				Message: types.MeetMessage{Seq: 1, From: "cto", Text: "Is runbook step 4 wrong?"},
 			}, events.TraceContext{}),
-			want:    []string{"Is runbook step 4 wrong?", "CTO"},
-			wantNot: []string{"ch-1"},
+			want:    []string{"Is runbook step 4 wrong?", "cto called you"},
+			wantNot: []string{"swe"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -115,7 +118,7 @@ func TestTheTurnsAskIsWhatWasAskedNotTheWrapping(t *testing.T) {
 // here would be a word every such turn is judged against.
 func TestAnEventWithNoAskContributesNothing(t *testing.T) {
 	t.Parallel()
-	bare := &events.Event{Type: types.A2ARequestType}
+	bare := &events.Event{Type: types.MeetStartType}
 	if got := turnAsk([]*events.Event{bare, nil}); got != "" {
 		t.Fatalf("ask = %q, want nothing", got)
 	}
@@ -141,21 +144,22 @@ func TestATurnsSendersAreWhoSpokeInOrderOnce(t *testing.T) {
 }
 
 // WHAT A TURN WAS ASKED REACHES ITS COMPLETED-TURN RECORD where nothing else
-// carries it: a colleague's question brings no interactions, so without it the
-// record would know only who asked.
-func TestAColleaguesQuestionIsCarriedOnTheTurnsRecord(t *testing.T) {
+// carries it: a colleague's call into a meet brings no interactions, so without
+// it the record would know only who called.
+func TestAColleaguesCallIsCarriedOnTheTurnsRecord(t *testing.T) {
 	t.Parallel()
-	_, _, done := turnRecords(t, events.New(types.A2ARequest{
-		ChannelID: "a2a-1", Requester: "lead", SenderRole: "Lead",
-		Content: "which test is flaky?",
+	_, _, done := turnRecords(t, events.New(types.MeetStart{
+		MeetID: uuid.MustParse("7f3c2a90-0000-4000-8000-0000000000a1"), Seat: "swe",
+		Caller: "lead", Summary: "the flaky test",
+		Message: types.MeetMessage{Seq: 1, From: "lead", Text: "which test is flaky?"},
 	}, events.TraceContext{}))
 	if !strings.Contains(done.Ask, "which test is flaky?") {
-		t.Fatalf("ask = %q, want the colleague's question", done.Ask)
+		t.Fatalf("ask = %q, want the colleague's words", done.Ask)
 	}
 	// AND WHOSE WORDS THEY ARE (ADR-0040): the record read after the turn
-	// says the question is the asking colleague's, as the trigger fenced it.
-	want := provenance.LabelFor("", provenance.SourceA2AMessage,
-		[]provenance.Author{{Kind: iam.ActorAgent, Seat: "lead"}})
+	// says the words are the calling colleague's, as the trigger fenced them.
+	want := provenance.LabelForHosted("", provenance.SourceMeetMessage,
+		[]provenance.Author{{Kind: iam.ActorAgent, Seat: "lead"}}, true)
 	if done.AskProvenance == nil || !reflect.DeepEqual(*done.AskProvenance, want) {
 		t.Fatalf("the ask is recorded under %+v, want %+v", done.AskProvenance, want)
 	}

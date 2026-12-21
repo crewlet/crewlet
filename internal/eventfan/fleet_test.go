@@ -632,10 +632,10 @@ func TestAPeerOnAnotherProtocolIsNamedOnEveryQuestion(t *testing.T) {
 	appendTo(t, a, store.EventRecord{ID: "mine", Type: "agent_phase_completed", Category: "agent",
 		Time: at, TraceID: "tr-1", Actor: "Lead",
 		Tags: map[string]string{"turn_id": "t-1", "agent_role": "Lead", "agent_id": "agent-a",
-			"channel_id": "ch-1"}})
+			"meet_id": onlyMeet.String()}})
 	servesAs(t, broker, "node-other", eventfan.Protocol-1, store.EventRecord{ID: "theirs",
 		Type: "agent_phase_completed", Category: "agent", Time: at.Add(time.Second), TraceID: "tr-1",
-		Tags: map[string]string{"turn_id": "t-1"}})
+		Tags: map[string]string{"turn_id": "t-1", "meet_id": onlyMeet.String()}})
 	fan := fanFrom(a, "node-a", "node-other")
 	asked := fmt.Sprintf("v%d", eventfan.Protocol)
 	named := func(t *testing.T, c eventfan.Coverage) {
@@ -651,7 +651,7 @@ func TestAPeerOnAnotherProtocolIsNamedOnEveryQuestion(t *testing.T) {
 		}
 	}
 	t.Run("events", func(t *testing.T) {
-		for _, q := range []store.ListQuery{{Limit: 10}, {ChannelID: "ch-1", Limit: 10}} {
+		for _, q := range []store.ListQuery{{Limit: 10}, {AgentID: "agent-a", Limit: 10}} {
 			got, c, err := fan.List(t.Context(), q)
 			if err != nil {
 				t.Fatal(err)
@@ -687,6 +687,14 @@ func TestAPeerOnAnotherProtocolIsNamedOnEveryQuestion(t *testing.T) {
 	})
 	t.Run("turn", func(t *testing.T) {
 		got, c, err := fan.Turn(t.Context(), "t-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		mineOnly(t, got.Rows)
+		named(t, c)
+	})
+	t.Run("meet", func(t *testing.T) {
+		got, c, err := fan.Meet(t.Context(), onlyMeet)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1017,7 +1025,7 @@ func TestEveryHistoryQuestionIsAskedAtTheAskersInstant(t *testing.T) {
 		Spend: &store.Spend{Phase: "execute", Model: "m", TurnID: "t-edge", TotalTokens: 30}})
 	completionOn(t, b, "b-done", "t-edge", horizon.Add(3*time.Minute))
 	// The work, naming the seat, on the node that held it.
-	appendTo(t, a, store.EventRecord{ID: "a-work", Type: "a2a_asked", Category: "task",
+	appendTo(t, a, store.EventRecord{ID: "a-work", Type: "meet_called", Category: "task",
 		Time: horizon.Add(4 * time.Minute), TraceID: "tr-edge", Actor: "PM",
 		Tags: map[string]string{"agent_id": "agent-pm"}})
 	fan := fanFrom(a, "node-a", "node-b")

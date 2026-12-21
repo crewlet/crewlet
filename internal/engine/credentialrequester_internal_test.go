@@ -148,11 +148,10 @@ func TestACredentialsTurnUsesOnlyWhatEveryOneOfItsWritesCarried(t *testing.T) {
 		t.Errorf("a turn a person spoke first in is worked for the credential %q (%v); requesterOf "+
 			"names the person", login, apps)
 	}
-	ask := []*events.Event{events.New(types.A2ARequest{
-		ChannelID: "c-1", Requester: "cto", Content: "can you look",
-	}, events.TraceContext{})}
-	if login, _ := credentialRequesterOf(ask, ask, []types.InboundInteraction{credential}, "swe"); login != "" {
-		t.Errorf("a colleague's ask is worked for the credential %q; an ask names its asking seat", login)
+	call := []*events.Event{events.New(types.MeetStart{Seat: "swe", Caller: "cto",
+		Message: types.MeetMessage{Seq: 1, From: "cto", Text: "can you look"}}, events.TraceContext{})}
+	if login, _ := credentialRequesterOf(call, call, []types.InboundInteraction{credential}, "swe"); login != "" {
+		t.Errorf("a colleague's call is worked for the credential %q; a call names its calling seat", login)
 	}
 }
 
@@ -189,7 +188,7 @@ func TestACredentialsTurnIsStillItsTurnWhenItResumes(t *testing.T) {
 		t.Fatalf("the dispatched turn is worked for seat %q, credential %q using %v; want token:ci "+
 			"using Worklet", dispatched.Requester, dispatched.RequesterLogin, dispatched.RequesterApps)
 	}
-	ref := sandboxTurnRef(t.Context(), dispatched, "SWE", nil)
+	ref := sandboxTurnRef(t.Context(), dispatched, "SWE")
 	if ref.RequesterLogin != "token:ci" || !slices.Equal(ref.RequesterApps, worklets) {
 		t.Errorf("the launch records credential %q using %v, want token:ci using Worklet",
 			ref.RequesterLogin, ref.RequesterApps)

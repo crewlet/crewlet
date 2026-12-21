@@ -845,7 +845,6 @@ export function SessionAccount({ row }: { row: ExecutorSessionRow }) {
         </p>
       )}
       {row.not_continued_note && <p className="t-caption">{row.not_continued_note}</p>}
-      {ending?.answer && <p className="t-caption">It answered a colleague: {ending.answer}.</p>}
       {ending?.completed_work && <p className="t-body">{ending.completed_work}</p>}
       {ending?.blocked_on && <p className="t-caption">Blocked on: {ending.blocked_on}</p>}
       {ending?.stopped_by && (

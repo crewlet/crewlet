@@ -78,7 +78,9 @@ type MeetCaller struct {
 
 // MeetParticipant is one seat of a meet and where it stands.
 type MeetParticipant struct {
-	Seat     string `json:"seat"`
+	Seat string `json:"seat"`
+	// Run is a run participant's turn id, empty for a seat's.
+	Run      string `json:"run,omitempty"`
 	Needed   bool   `json:"needed,omitempty"`
 	State    string `json:"state"`
 	How      string `json:"how,omitempty"`
@@ -160,9 +162,9 @@ func utcOrZero(t time.Time) time.Time {
 // WHAT A MEET'S RECORD MAY HOLD: its widest is a small value read at the term
 // ([SmallValueBytes]); internal/coord/kv's widest-record test weighs it.
 
-// MaxMeetParticipants is the most seats one meet holds, the caller's own
-// included: internal/meet's MaxColleagues and the caller, which its tests hold
-// this to.
+// MaxMeetParticipants is the most participants one meet holds, seats and runs
+// together, the caller's own included: internal/meet's MaxColleagues and the
+// caller, which its tests hold this to.
 const MaxMeetParticipants = 8
 
 // MaxMeetSummaryBytes is the most the title takes as stored: internal/meet's
@@ -179,6 +181,16 @@ const MaxMeetCodeBytes = 32
 // launch's or a job's, each a UUID or an engine-minted key of one.
 const MaxMeetIDBytes = 128
 
+// MaxMeetRunBytes is the most a run participant's turn id takes: a UUID's 36,
+// as the engine mints every turn id. Held apart from [MaxMeetIDBytes] since
+// every participant may carry one and the widest record must fit its key's
+// class.
+const MaxMeetRunBytes = 36
+
+// MaxMeetKeyBytes is the most a participant's key takes, as the closer is
+// named: a seat handle, or one, a slash and a run's turn id.
+const MaxMeetKeyBytes = iam.MaxLogin + 1 + MaxMeetRunBytes
+
 // MaxMeetRefBytes is the most a ref's id takes: a work item's id or key, a
 // change's `<repository>!<number>`, a page's or a room's id.
 const MaxMeetRefBytes = 256
@@ -191,8 +203,9 @@ const MaxMeetWorkItemBytes = 1 << 10
 // stored: a kind, a seat handle or a login, and two lists of iam's few grants.
 const MaxMeetWorkingForBytes = 1 << 10
 
-// Check refuses a meet that names no id, holds more seats than
-// [MaxMeetParticipants], names a seat twice, or has a field past its bound
+// Check refuses a meet that names no id, holds more participants than
+// [MaxMeetParticipants], names one twice (a seat, or a run of it), or has a
+// field past its bound
 // as stored ([ErrValueTooLarge]). It reads no code: internal/meet holds the
 // vocabularies, and a newer build's code rides this build's writes whole.
 func (m Meet) Check() error {
@@ -200,7 +213,7 @@ func (m Meet) Check() error {
 	case m.ID == uuid.Nil:
 		return errors.New("coord: a meet needs an id")
 	case len(m.Participants) > MaxMeetParticipants:
-		return fmt.Errorf("%w: a meet of %d seats, past the %d it holds", ErrValueTooLarge,
+		return fmt.Errorf("%w: a meet of %d participants, past the %d it holds", ErrValueTooLarge,
 			len(m.Participants), MaxMeetParticipants)
 	case len(m.Confirmations) > MaxMeetParticipants:
 		return fmt.Errorf("%w: a meet of %d confirmations, past the %d it holds", ErrValueTooLarge,
@@ -219,7 +232,7 @@ func (m Meet) Check() error {
 		{"conversation", m.Conversation, MaxConversationIDBytes}, {"basis", m.Basis, MaxMeetCodeBytes},
 		{"caller's seat", m.Caller.Seat, iam.MaxLogin}, {"caller's turn", m.Caller.TurnID, MaxMeetIDBytes},
 		{"caller's launch", m.Caller.LaunchID, MaxMeetIDBytes},
-		{"close reason", m.CloseReason, MaxMeetCodeBytes}, {"closer", m.ClosedBy, iam.MaxLogin},
+		{"close reason", m.CloseReason, MaxMeetCodeBytes}, {"closer", m.ClosedBy, MaxMeetKeyBytes},
 		{"outcome's kind", posted.Kind, MaxMeetCodeBytes}, {"outcome's id", posted.ID, MaxMeetRefBytes},
 	}
 	for _, f := range fields {
@@ -240,10 +253,11 @@ func (m Meet) Check() error {
 		if err := p.check(); err != nil {
 			return err
 		}
-		if seen[p.Seat] {
-			return fmt.Errorf("coord: a meet names the seat %q twice", p.Seat)
+		key := p.Seat + "/" + p.Run
+		if seen[key] {
+			return fmt.Errorf("coord: a meet names the participant %q (run %q) twice", p.Seat, p.Run)
 		}
-		seen[p.Seat] = true
+		seen[key] = true
 	}
 	confirmed := map[string]bool{}
 	for _, c := range m.Confirmations {
@@ -275,7 +289,7 @@ func (p MeetParticipant) check() error {
 		field, value string
 		max          int
 	}{
-		{"seat", p.Seat, iam.MaxLogin}, {"state", p.State, MaxMeetCodeBytes},
+		{"seat", p.Seat, iam.MaxLogin}, {"run", p.Run, MaxMeetRunBytes}, {"state", p.State, MaxMeetCodeBytes},
 		{"way of joining", p.How, MaxMeetCodeBytes}, {"launch", p.LaunchID, MaxMeetIDBytes},
 		{"turn", p.TurnID, MaxMeetIDBytes}, {"claiming node", claim.Node, MaxNodeIDBytes},
 		{"reason", p.Reason, MaxMeetCodeBytes}, {"waiting job", waiting.Job, MaxMeetIDBytes},
@@ -289,9 +303,13 @@ func (p MeetParticipant) check() error {
 
 // Meets is the fleet's record of the meets between agent seats.
 //
-// RAISES rather than answering empty, everywhere, as [Channels] does: "no
-// such meet" refuses a message, and "the store could not be read" is a round
-// to retry. Every write is a compare-and-swap on the record's revision.
+// RAISES rather than answering empty, everywhere: "no such meet" refuses a
+// message, and "the store could not be read" is a round to retry. A backend
+// that collapsed the second into the first would turn a broker blip into
+// meets that refuse every message. Every write is a compare-and-swap on the
+// record's revision. NO AGE: a bucket TTL cannot tell an open record from a
+// closed one, so the idle close and the purge are decisions
+// ([Meets.OpenMeets], [Meets.PurgeMeets]), never a broker's clock.
 type Meets interface {
 	// CreateMeet records a new meet, IGNORING an id that already exists and
 	// answering false: the id is minted per call, so a collision is a retried
@@ -315,8 +333,9 @@ type Meets interface {
 	OpenMeets(ctx context.Context) ([]Meet, error)
 
 	// AllMeets returns every meet this store still holds, open and closed, by
-	// id: a read surface's, apart from OpenMeets for [Channels.AllChannels]'
-	// reason.
+	// id: a read surface's. Apart from OpenMeets because the rules are
+	// opposite: the idle close must see only open meets, while a read surface
+	// must see both, or the history kept until the purge is shown by nothing.
 	AllMeets(ctx context.Context) ([]Meet, error)
 
 	// PurgeMeets deletes meets closed before cutoff, returning the count. An

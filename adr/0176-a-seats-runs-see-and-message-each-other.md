@@ -4,20 +4,14 @@
 - **Authority:** `internal/engine`
 - **Enforced-by:**
   - `internal/engine.TestListRunsShowsATitleOnlyForTheSameRequester`
-  - `internal/engine.TestAMessageIsRefusedAcrossRequestersToItselfPastItsBoundsAndToARunNotWorking`
-  - `internal/engine.TestAnotherRunsMessageIsReadFencedAtTheNextStepAsInformation`
   - `internal/engine.TestAWaitParksAndIsAnsweredOnEachWayItsRunLeaves`
   - `internal/engine.TestAWaitThatWouldCloseACycleOfRunsIsRefused`
-  - `internal/sandbox.TestARunsMessageIsAnItemOfItsOwnWithinItsJobsBounds`
-  - `internal/sandbox.TestAJobsMessagesToOtherRunsAreCountedWithinTheirBound`
   - `internal/sandbox.TestTwoRunsShareARequesterOnlyWhereTheirCeilingsNameOne`
   - `internal/sandbox.TestARunWaitingOnAnotherKeepsItsKeysUntilItResumesOrEnds`
   - `internal/sandbox.TestAReplyNeverAnswersARunWaitingOnAnotherRun`
   - `internal/engine.TestASecondTurnNeverStartsInAWaitingRunsConversation`
   - `internal/agent/runner.TestALaunchListsTheRunsAroundItAndOffersTheirToolsOnlyWhenThereAreSome`
-  - `internal/agent/prompts.TestARunsMessageIsToldAsInformationInItsSendersFence`
   - `internal/engine.TestOtherSeatsRunsOnTheSameWorkAreListedByHowTheyRelate`
-  - `internal/engine.TestAMessageToAnotherSeatsRunCarriesItsRequesterAndNeedsReach`
   - `internal/engine.TestAWaitCycleThroughAnotherSeatsRunIsRefused`
   - `internal/sandbox.TestOtherSeatsRunsOnTheWorkAreOneBoundedListing`
   - `internal/engine.TestARunAndTheRunOnTheTicketItFiledSeeEachOther`
@@ -71,3 +65,7 @@ A wait may name the run's own bridged call in place of a run. A harness that giv
 ## Amendment: the engine's answer is never recorded as an answer
 
 The watch once answered a wait or a call park as an answer by turn, recorded and sealed as an operator's answer with keys saying it was the engine's. A build without those keys, in a rolling upgrade, dropped them and told the run "the person you asked answered". So the watch puts a wake of its own type on the seat's control topic (`executor_wait_over`, naming the run and the job that parked), and the seat's holder carries the run on from its waiting row: it reads how the waited run left, or which calls returned, and claims the run straight out of waiting. The claim keeps its own take and revival on the row, so a holder that stops between the claim and the turn leaves the run waiting again, and one whose turn took it is never carried on twice. A build without the wake drops it as any type it does not know, and finds no answer on the row. A call park is marked in the job's parked calls, never as a wait: that build reads a wait as one on the run it names, and one naming none as that run gone; it parks the call park as the question it reads, put to the seat's people, whose answer is a person's own. That build keeps the parked calls and the claim through its relaunch, as keys it does not know, so each names its job and is read as none under another; and its watch's answer by turn, reaching a run this build carries on, is spent unrecorded.
+
+## Amendment: words between runs pass only in a meet
+
+`message_run` is gone ([ADR-0216](0216-agents-meet-live.md)): a run tells another run on the same work what it is doing by calling it into a meet, and the run's message item, its seal (`seat.run.message`) and its bound of two each way go with it. A launch beside the seat's other runs is offered `list_runs` and `wait_for_run`. A wait on another seat's run takes the reach a meet's call takes, the chart's `meet.call` row.

@@ -140,8 +140,7 @@ func TestAResumeKeepsThePartitionAndTheConversationApart(t *testing.T) {
 func TestOwingAResumesEndNeverFailsTheRun(t *testing.T) {
 	t.Parallel()
 	done := turn.Result{Decision: phase.Done, Artifact: "x"}
-	(&Engine{}).recordResume(context.Background(), resumed(theDM, theDMThread), done,
-		turn.Reply{}, colleagueAnswer{})
+	(&Engine{}).recordResume(context.Background(), resumed(theDM, theDMThread), done, turn.Reply{})
 }
 
 // THREE FACTS HAVE TO REACH THE ROW for any of the above to fire, and the
@@ -292,7 +291,6 @@ func TestAParkedRunsReplyIsReadOffItsRowDefensively(t *testing.T) {
 		{"nobody is waiting", "none", turn.NoReply()},
 		{"somebody is waiting, on no surface the trigger named", "tool", turn.ToolReply("")},
 		{"somebody is waiting on a named surface", "tool:slack", turn.ToolReply("slack")},
-		{"a colleague asked over A2A", "engine", turn.EngineReply()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

@@ -579,36 +579,6 @@ func TestTheRowCarriesTheCredentialATokensTurnIsWorkedFor(t *testing.T) {
 	}
 }
 
-// THE ROW CARRIES THE COLLEAGUE'S ASK THE TURN ANSWERS: the frame that ends a
-// parked turn sees no trigger, and the ask on the row is what it replies to.
-//
-// Mutation: leave the launch's ask off the row, and the row carries none.
-func TestTheRowCarriesTheColleaguesAskTheTurnAnswers(t *testing.T) {
-	t.Parallel()
-	rig := newWaiterRig(t)
-	req := launchReq("t1")
-	asked := ColleagueAsk{ChannelID: "a2a-1", Chain: []string{"ceo"}, TraceID: "tr-ask",
-		SpanID: "sp-ask"}.WithQuestion("which branch?")
-	req.Turn.ColleagueAsk = &asked
-	if _, err := rig.launchVia(t.Context(), rig.manager, req); err != nil {
-		t.Fatalf("Launch: %v", err)
-	}
-	got := rig.get("t1").ColleagueAsk
-	if got == nil || got.ChannelID != "a2a-1" || got.RawQuestion() != "which branch?" ||
-		len(got.Chain) != 1 || got.TraceID != "tr-ask" || got.SpanID != "sp-ask" {
-		t.Fatalf("the row carries ask %+v, want the launch's", got)
-	}
-	if again := launchReq("t2"); again.Turn.ColleagueAsk != nil {
-		t.Fatal("the fixture's turn carries an ask of its own")
-	}
-	if _, err := rig.launchVia(t.Context(), rig.manager, launchReq("t2")); err != nil {
-		t.Fatalf("Launch: %v", err)
-	}
-	if got := rig.get("t2").ColleagueAsk; got != nil {
-		t.Fatalf("a turn no ask woke carries ask %+v", *got)
-	}
-}
-
 // A LAUNCH NAMES ITS RUNNER, and one that names none is refused before its row
 // exists: the runner is the harness of the entry whose login and model the run
 // carries, and a box running some default harness could read neither.
@@ -987,12 +957,42 @@ func (r *waiterRig) launchVia(ctx context.Context, m *Manager, req LaunchRequest
 		Resume: &resumeSpy{}, Audience: &audienceSpy{},
 		Lease: leased(rigLease),
 		Now:   func() time.Time { return r.now }, Mint: r.minted,
+		FreshSession: r.freshSession,
 	})
 	if err != nil {
 		r.t.Fatalf("NewCoordinator: %v", err)
 	}
 	r.t.Cleanup(c.Stop)
 	return c.Launch(ctx, m, req)
+}
+
+// A LAUNCH THAT CONTINUES NO SESSION OF ITS RUN'S SAYS SO, ONCE: the job it
+// opened, once recorded, is named to FreshSession, so the run's meets learn it
+// no longer holds what was said there; a launch that lost nothing names none.
+//
+// Mutation: tell FreshSession of every launch, or of none, and this goes red.
+func TestALaunchThatLostItsSessionSaysSoOnce(t *testing.T) {
+	t.Parallel()
+	rig := newWaiterRig(t)
+	rig.runner.Fresh = true
+	var told []string
+	rig.freshSession = func(_ context.Context, turnID, launch string) { told = append(told, turnID+"/"+launch) }
+	if _, err := rig.launchVia(t.Context(), rig.manager, launchReq("t0")); err != nil {
+		t.Fatalf("Launch t0: %v", err)
+	}
+	if len(told) != 0 {
+		t.Fatalf("a launch that lost nothing told %v", told)
+	}
+	req := launchReq("t1")
+	req.NotContinued = executorkeep.Lost(executorkeep.LossHarnessChanged, executorkeep.InsteadFresh,
+		"the member the launch picked runs another harness")
+	got, err := rig.launchVia(t.Context(), rig.manager, req)
+	if err != nil {
+		t.Fatalf("Launch t1: %v", err)
+	}
+	if want := []string{"t1/" + got.LaunchID}; !slices.Equal(told, want) {
+		t.Errorf("the launch told %v, want %v", told, want)
+	}
 }
 
 // THE ANNOUNCEMENT NAMES THE MEMBER THAT TOOK THE RUN, and its model: a fallback

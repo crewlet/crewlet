@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/agent/inbox"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/events"
@@ -32,22 +34,13 @@ func TestEveryWakeTypeHandsTheTurnItsAsk(t *testing.T) {
 			want: []string{body},
 		},
 		{
-			name: "an A2A ask carries the colleague's question",
-			event: events.New(types.A2ARequest{
-				ChannelID: "ch-1", Requester: "cto", SenderRole: "CTO",
-				Content: "Is runbook step 4 wrong?",
+			name: "a call into a meet carries the colleague's title and first message",
+			event: events.New(types.MeetStart{
+				MeetID: uuid.MustParse("7f3c2a90-0000-4000-8000-0000000000a1"), Seat: "sre",
+				Caller: "cto", Summary: "runbook step 4",
+				Message: types.MeetMessage{Seq: 1, From: "cto", Text: "Is runbook step 4 wrong?"},
 			}, events.TraceContext{}),
-			want: []string{"Is runbook step 4 wrong?", "CTO"},
-		},
-		{
-			// Both halves: the channel is closed when the answer lands,
-			// so without the question the reply has no antecedent.
-			name: "an A2A answer carries the question it answers",
-			event: events.New(types.A2AMessage{
-				ChannelID: "ch-1", Sender: "sre", SenderRole: "SRE",
-				Question: "Is runbook step 4 wrong?", Content: "Yes — it names the old cluster.",
-			}, events.TraceContext{}),
-			want: []string{"Is runbook step 4 wrong?", "Yes — it names the old cluster."},
+			want: []string{"runbook step 4", "Is runbook step 4 wrong?", "cto"},
 		},
 		{
 			name: "a scheduled fire carries the schedule's task text",

@@ -18,8 +18,8 @@ import (
 // carried on the record the write leaves (an item's creation and every move of
 // its assignee, and any other record only where its domain proves an agent may
 // wake for it), so the turn it wakes or hands work to works for them too, never
-// for the writing seat, which holds every app. A colleague's ask carries the
-// same ([A2ARequest]); this is the hop through Worklet, Doclet, Chatlet and
+// for the writing seat, which holds every app. A meet's start carries the
+// same ([MeetStart]); this is the hop through Worklet, Doclet, Chatlet and
 // Gitlet writes. The builder states it (see [WrittenFor.For]); the carrier is
 // the engine's, composed from the call's own bound ceiling
 // (internal/agent/builtin), never from tool arguments or anything a model

@@ -434,12 +434,16 @@ claude-code:
     - ".claude/shell-snapshots"
     - ".claude/telemetry"
   host_credential_paths: [".claude/.credentials.json"]
-  # .credentials.json is a login file, seeded whole. A refresh carries back its
-  # tokens and their expiry alone. NO identity_keys: it names no account, only
-  # claudeAiOauth's tokens, expiry, scopes and plan (measured on 2.1.330); the
-  # account is in .claude.json's oauthAccount, which is pruned, not a login.
+  # .credentials.json is a login file, seeded whole. A refresh rewrites
+  # claudeAiOauth whole from the token answer and the profile (measured on
+  # 2.1.330 and 2.1.353, harnessprofile/testdata/claude-code/refresh.measured.txt):
+  # its tokens, expiry, scopes (the answer's grant, which the next run acts on)
+  # and rate-limit tier, so each is carried back. It keeps subscriptionType and
+  # writes no other key. NO identity_keys: it names no account; the account is
+  # in .claude.json's oauthAccount, which is pruned, not a login.
   refresh_keys:
-    .credentials.json: [claudeAiOauth.accessToken, claudeAiOauth.refreshToken, claudeAiOauth.expiresAt]
+    .credentials.json: [claudeAiOauth.accessToken, claudeAiOauth.refreshToken, claudeAiOauth.expiresAt,
+      claudeAiOauth.scopes, claudeAiOauth.rateLimitTier]
   token_env: "CLAUDE_CODE_OAUTH_TOKEN"
   api_key_env: "ANTHROPIC_API_KEY"
   # How each credential begins: the hint a stored one shows, and what tells

@@ -216,3 +216,7 @@ shape as live output is, so a model that could watch would read whatever the
 agent's browser showed. Its state is decided by it too, so the assistant's
 table keeps the question `executor_browser`, its named route and the stream
 alike, and refuses each in the person's words.
+
+## Amendment: calling a meet is an agent seat's own verb
+
+`a2a_ask` is gone ([ADR-0216](0216-agents-meet-live.md)). Calling a meet (`meet.call`) takes its place among an agent seat's own verbs, which the person's assistant is refused `seat_only` as the person's own click is.

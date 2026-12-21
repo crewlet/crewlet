@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/crewlet/crewlet/internal/toolname"
 )
 
 // The measure is part of the contract: someone "simplifying" it to len(s)/4
@@ -37,10 +39,10 @@ func withinBudget(t *testing.T, name, prompt string, budget int) {
 // (referenceExecutor), measured with EVERY section a tool on it turns on
 // (escalation, every turn's for a lead on the default tracker, and the code
 // guidance, only a company hosting code's) and no tool catalogue, which the
-// harness delivers. Measured at ~1,427 with `## Your memory` at its longest
+// harness delivers. Measured at ~1,703 with `## Your memory` at its longest
 // (~203, ADR-0211, ADR-0073: six keepers, an unkept harness and cell, a
-// vendor's, whom its past spans) and both notes' room (MemoryNoteTokens, 283):
-// ~1.7%.
+// vendor's, whom its past spans), both notes' room (MemoryNoteTokens, 283) and
+// the meet contract to a run that may call one (~276): ~1.3%.
 //
 // IT BOUNDS THE PROSE, NOT THE ROSTER: the reference lead has one report. A
 // roster grows with the company, so rosterAllowanceTokens bounds it instead,
@@ -48,7 +50,7 @@ func withinBudget(t *testing.T, name, prompt string, budget int) {
 func TestTheExecutorPromptStaysUnderBudget(t *testing.T) {
 	t.Parallel()
 	p := BuildExecutor(lead(), referenceExecutor(t)).Text
-	withinBudget(t, "executor", p, 1452)
+	withinBudget(t, "executor", p, 1726)
 }
 
 // THE REFERENCE RENDERS EVERY GATED SECTION: a budget measured on an input
@@ -57,7 +59,8 @@ func TestTheExecutorPromptStaysUnderBudget(t *testing.T) {
 func TestTheBudgetReferenceRendersEveryGatedSection(t *testing.T) {
 	t.Parallel()
 	p := BuildExecutor(lead(), referenceExecutor(t))
-	for _, key := range []string{"escalation", KeyCodeHistory, KeyCodeSearch, KeyCodeWrites, KeyCodeMerging} {
+	for _, key := range []string{"escalation", KeyMeet, KeyCodeHistory, KeyCodeSearch, KeyCodeWrites,
+		KeyCodeMerging} {
 		if _, ok := slice(p, key); !ok {
 			t.Errorf("the reference executor renders no %q section, so the budgets "+
 				"below are measured on a smaller prompt than production's", key)
@@ -67,8 +70,8 @@ func TestTheBudgetReferenceRendersEveryGatedSection(t *testing.T) {
 
 // Review is identity plus the rules that decide its one decision (the evidence
 // pointer, the run's-work-is-in-no-log rule, the settled-delivery note, the
-// incomplete, duplicate, missing-tool and blocked rules), measured with the
-// gated `a2a_ask` rule rendered, the largest a review prompt gets. What a
+// incomplete, duplicate, missing-tool and blocked rules), the same for every
+// seat. What a
 // decision means and what `notes` and `completed_work` carry is the submission
 // schema's, beside its fields. Measured at ~589, so ~8% headroom: the next rule
 // must justify itself here, not slip in.
@@ -78,7 +81,7 @@ func TestTheBudgetReferenceRendersEveryGatedSection(t *testing.T) {
 // so the whole turn's budget below adds nothing for a second roster.
 func TestReviewPromptIsSmall(t *testing.T) {
 	t.Parallel()
-	withinBudget(t, "review", BuildReview(lead(), ReviewInput{OffersA2A: true}).Text, 640)
+	withinBudget(t, "review", BuildReview(lead(), ReviewInput{}).Text, 640)
 }
 
 // sectionText is sections rendered as one prompt renders them: their lines
@@ -106,6 +109,8 @@ func referenceExecutor(t *testing.T) ExecutorInput {
 		AvailableTools: append([]string{
 			escalationTool, "create_work_item", "submit_work",
 		}, slices.Concat(CodeHistoryTools(), CodeSearchTools(), CodeWriteTools(), CodeMergeTools())...),
+		// Every meet tool offered, call_meet among them: the whole contract.
+		OfferedTools: append(MeetTools(), toolname.CallMeet),
 		// The longest "## Your memory": every harness that keeps a seat's
 		// memory named (MemoryKeepersRunes), a member that keeps none and a
 		// keeper's cell where it keeps none, and the two kinds of note at the
@@ -139,18 +144,18 @@ func TestTheBudgetReferencesKeepersFillTheirRoom(t *testing.T) {
 // IT IS MEASURED ON A LEAD OF 500, because the roster is the one section that
 // grows with the company rather than with the diff.
 //
-// Measured at ~3,003 (the prose of both prompts with every gated section, the
-// ~1,000-token roster allowance, the `## Human colleagues` note this fixture
-// triggers, the notes' MemoryNoteTokens and ~30 for whom a seat's past
-// spans), ~0.3% under wholeTurnBudget: the next thing that wants room takes
-// it out of the allowance, or raises the budget with its reason here. The
-// code sections are charged here, not to the allowance: they render only for
-// a seat of a company hosting code, while the allowance is every lead's.
+// Measured at ~3,280 (both prompts' prose with every gated section, the meet
+// contract's ~270 among them, the ~1,000-token roster allowance, the `## Human
+// colleagues` note this fixture triggers, the notes' MemoryNoteTokens and ~30
+// for whom a seat's past spans), ~0.1% under wholeTurnBudget: the next thing
+// that wants room takes it from the allowance, or raises the budget with its
+// reason here. The code sections are charged here, not to the allowance: only
+// a seat of a company hosting code renders them, and the allowance is every lead's.
 func TestTheWholeTurnStaysUnderBudget(t *testing.T) {
 	t.Parallel()
 	seat := bigLead(500)
 	whole := BuildExecutor(seat, referenceExecutor(t)).Text +
-		BuildReview(seat, ReviewInput{OffersA2A: true}).Text
+		BuildReview(seat, ReviewInput{}).Text
 	withinBudget(t, "turn", whole, wholeTurnBudget)
 
 	// THE CONTROL: the same 500 reports uncapped, every one in full. Without it
@@ -168,7 +173,7 @@ func TestTheWholeTurnStaysUnderBudget(t *testing.T) {
 // wholeTurnBudget is the budget TestTheWholeTurnStaysUnderBudget holds the
 // turn to, and the size its control has to exceed: one number, so the control
 // cannot go on proving the allowance against a budget the assertion left.
-const wholeTurnBudget = 3013
+const wholeTurnBudget = 3283
 
 // THE LADDER, and it is an order rather than a set: a lead reads profiles,
 // then names, then one line telling it where the rest of its team went. A

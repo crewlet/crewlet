@@ -40,7 +40,8 @@ func TestAMeetIsReadBackWhole(t *testing.T) {
 		LaunchID: "launch-1"}, Summary: "settle it", Work: meet.Ref{Kind: named.WorkItem, ID: "t-1"},
 		Conversation: "work:task:t-1", Depth: 2,
 	}, []meet.Participant{{Seat: "eng", Needed: true, State: meet.StateCalled,
-		ClaimedBy: &meet.Claim{Node: "node-b", Epoch: 7}}}, opened)
+		ClaimedBy: &meet.Claim{Node: "node-b", Epoch: 7}}, {Seat: "lead", Run: "turn-2", State: meet.StateCalled}},
+		opened)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}

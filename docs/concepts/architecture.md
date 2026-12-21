@@ -441,7 +441,7 @@ comparison of a shared token, because its provider attaches only fixed-value
 headers, with nothing varying with the payload to sign.
 Each delivery is recorded as an `inbound_delivery` event.
 
-A schedule firing, an `a2a_ask` from a colleague and a completed executor launch
+A schedule firing, a meet's call or message and a completed executor launch
 enter further down: they publish straight to
 `crewlet.agent.SEAT-ID.inbox` (or `.control`), and everything from the mailbox
 onward is identical.
@@ -586,7 +586,7 @@ What each of the four holds, in full:
 
 | Tables | What they hold |
 |---|---|
-| **`crewlet_events`** · `crewlet_event_parties` · `crewlet_turn_origins` · `crewlet_spend_days` | The audit log and its party index: this node's own events, and on a data node the batches of a stateless node's events it **keeps** ([custody](../guides/deployment.md#custody-the-rows-of-a-node-without-data)); every row names the node that published it, so a kept row still says where it happened. The turn-origin index holds every object a turn's start record names as what started it (a chat message, a work item, a schedule, a colleague's ask, a change on Gitlet or an alarm), each message a coalesced turn took in included, which is how the turns list's `origin=` finds the turn any of them started. The spend-days index holds a spend record's tokens and calls per company day its budget charged them in, the day a usage day counts them in. Both are written with their record and go with it, on the retention horizon and through custody |
+| **`crewlet_events`** · `crewlet_event_parties` · `crewlet_turn_origins` · `crewlet_spend_days` | The audit log and its party index: this node's own events, and on a data node the batches of a stateless node's events it **keeps** ([custody](../guides/deployment.md#custody-the-rows-of-a-node-without-data)); every row names the node that published it, so a kept row still says where it happened. The turn-origin index holds every object a turn's start record names as what started it (a chat message, a work item, a schedule, a change on Gitlet, an alarm, a delegated request or a follow-up), each message a coalesced turn took in included, which is how the turns list's `origin=` finds the turn any of them started. The spend-days index holds a spend record's tokens and calls per company day its budget charged them in, the day a usage day counts them in. Both are written with their record and go with it, on the retention horizon and through custody |
 | `custody_unsettled` · `custody_unsettled_rows` | The custody batches this node has written and not yet learned whether it keeps, and the identity of every row of each: the fleet decides which data node keeps each batch, create-only in coordination, and a node that crashed between writing a batch and claiming it asks at its next pass and deletes the rows if another node keeps them. The rows are keyed on the event log's own (time, id), so every count that leaves a batch in flight out seeks them from the row it counts — its cost the same beside a few identities as beside the tens of thousands a coordination outage leaves. Normally empty but for the batches of the last few moments; a coordination outage can leave tens of thousands, and a batch whose keeper record [nothing can read](../guides/deployment.md#custody-the-rows-of-a-node-without-data) stays until it ages past the event log's retention |
 | `custody_settled` | The custody batches this node has **settled**, kept or not, so a batch the fleet redelivers — an acknowledgement lost — is written nothing: its kept rows stay counted, and a copy another node keeps is not written back. Swept with the event log |
 | `usage_rederive` | The days a custody batch settled as **kept** has changed since this node's usage publisher last derived them. Every usage count leaves a batch in flight out, so a kept settle makes its rows count on whatever day they fall — possibly a week back — and the publisher, which fingerprints only today and yesterday, derives every day from the oldest of these through the day before yesterday again (none older than the event log's thirty-day read floor). Written in the settle's own transaction, one row per UTC day the settles' oldest rows fall on, and cleared up to the newest the publisher read once those days are published |
@@ -674,7 +674,7 @@ days keep none.
 | **`crewlet_ledger`** · **`crewlet_claims`** · `crewlet_spends` · `crewlet_fires` | Turn completions, webhook delivery claims, the spent markers of one-time setup states, scheduled-fire claims |
 | `crewlet_rebases` | The instant a unit of work's writes are minted at when its own start is older than the operation ledger remembers, so a crash re-run, a retried resume or the next half of the turn mints where the attempt before it did. The bucket's age, 30 days, is the ledger's retention |
 | **`crewlet_token_windows`** · `crewlet_rate` · `crewlet_counter_windows` | The token counters (one record per scope, a slot for each calendar window, aged 32 days past its last charge), the rate windows of the notification valve and of a person's Ask Crewlet turns, each window at most a minute wide and kept three, and the counter windows up to a day wide, aged three days: the requests a [delegate](../guides/delegated-decisions.md) may allow in an hour and the records an agent may make in the [atlas](atlas.md#what-agents-record) in a UTC day |
-| **`crewlet_secrets`** · `crewlet_channels` · `crewlet_sandbox_runs` | The company's sealed credentials, open A2A channels, every agent seat's executor run |
+| **`crewlet_secrets`** · `crewlet_sandbox_runs` | The company's sealed credentials, every agent seat's executor run |
 | `crewlet_meets` | Every meet between agent seats: who was called, who joined and in which run, who declined or left and why, how far its messages have counted and how it closed. It holds no words but the meet's title: the messages and the outcome are on the event rows and in the sessions. **No age**, as the channels: an age cannot tell an open meet from a closed one |
 | `crewlet_follows` | The chat threads each seat follows, so the next reply wakes it whichever node claims that delivery. The bucket's age, 90 days, is the last-activity horizon |
 | `crewlet_chat_reads` | Per human seat — how far its person has read in each room of the engine's own chat, what they have muted and whether they are in do-not-disturb, inherited by the seat's next holder. **Not on the chat log**, deliberately: a cursor is a fact about one reader's attention that nobody replays and every data node would otherwise apply, and at a realistic flush rate it is the highest-volume thing the company writes. **No age** — an expired cursor would mark a room its reader had finished as unread |
@@ -742,8 +742,8 @@ losing one costs a poll interval and never a revision.
 
 **The line was learned, not designed.** Migrations `0010`–`0013` are what
 breaking it cost: the delivery dedupe, the completion ledger, the config
-activation pointer, per-node apply status, the token counter, the A2A channel
-ledger and the detached-run record all started as tables in one node's file,
+activation pointer, per-node apply status, the token counter and the
+detached-run record all started as tables in one node's file,
 where each of them answered a company-wide question with one node's opinion.
 They were moved, and the rule is now the one above. See
 [Coordination](coordination.md).
@@ -918,7 +918,7 @@ here.
 | Leases, buckets, the three-valued answer | `internal/coord` | [Coordination](coordination.md) |
 | The activation pointer and node postures | `internal/configplane` | [Control plane](control-plane.md) |
 | The executor/reviewer loop | `internal/agent/turn`, `runner`, `toolloop` | [Turn engine](turn-engine.md) · [Agent runtime](agent-runtime.md) |
-| The tool registry, MCP children, A2A | `internal/tools`, `internal/mcp`, `internal/a2a` | [Tools & MCP](../guides/tools-and-mcp.md) · [Tool capabilities](tool-capabilities.md) |
+| The tool registry, MCP children | `internal/tools`, `internal/mcp` | [Tools & MCP](../guides/tools-and-mcp.md) · [Tool capabilities](tool-capabilities.md) |
 | Knowledge-base-sourced prompt fragments, and keeping every node's copy current | `internal/agent/skills`, `internal/agent/skillsync` | [Tool skills](tool-skills.md) |
 | Live knowledge search | `internal/knowledge` | [Knowledge system](knowledge-system.md) |
 | A conversation's next turn continuing its last turn's session | `internal/executordomain`, `internal/sandbox`, `internal/engine` (`conversation.go`) | [Conversation sessions](conversation-sessions.md) |

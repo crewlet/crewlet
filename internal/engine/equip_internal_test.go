@@ -109,10 +109,11 @@ func TestSearchKnowledgeIsGatedOnConfigAndResolvedPerCall(t *testing.T) {
 	}
 }
 
-// minimalSeatCompany is a company of one agent seat with nothing of its own:
-// no code host, no tool server, every setting at its default. Its chain's head
-// is swapped for a model that answers every host phase ([swapModel]), and its
-// run launches on a Claude Code entry whose binary does not exist.
+// minimalSeatCompany is an agent seat with nothing of its own beside one
+// colleague to meet: no code host, no tool server, every setting at its
+// default. Its chain's head is swapped for a model that answers every host
+// phase ([swapModel]), and its run launches on a Claude Code entry whose
+// binary does not exist.
 const minimalSeatCompany = `
 name: Acme
 providers:
@@ -133,19 +134,24 @@ roles:
   - name: SWE
     handle: swe
     llm: [only, cli]
+  - name: QA
+    handle: qa
+    llm: [only, cli]
 `
 
 // minimalSeatToolsBudget is the most bytes the tools a minimal agent seat's
 // executor is bridged may weigh ([bridgedBytes]): the least every agent seat's
-// first request carries where its harness sends them up front.
+// first request carries where its harness sends them up front. The seat has a
+// colleague, as a seat in most companies does, so it is offered the meet tools.
 //
-// 138 500 is the 134 962 (76 tools) the launch floor was measured over and
-// most of the slack the floor leaves: its default, 65000, is 858 tokens over
-// the largest first request a minimal seat was measured sending (Muse Code's,
-// its bridged tools at 4.3 bytes a token), about 3 700 bytes of this list.
-// Past it, that request may pass the floor: measure the floor again
-// (ADR-0066) and raise both together.
-const minimalSeatToolsBudget = 138_500
+// 143 000 is most of the 143 080 at which the largest first request a minimal
+// seat was measured sending, Muse Code's 64 142 over 134 962 bytes of tools at
+// 4.3 bytes a token, reaches the floor's default, 66300, beside the meet
+// contract's ~270 tokens: 4 661 over the 138 339 the seat weighs, at least the
+// 4 457 the budget carried before the meet tools (ADR-0066's amendments). Past
+// it, that request may pass the floor: measure the floor again (ADR-0066) and
+// raise both together.
+const minimalSeatToolsBudget = 143_000
 
 // A MINIMAL SEAT'S BRIDGED TOOLS STAY UNDER THEIR BUDGET: each listed tool's
 // name, description, schema and hints is in the first request of every run

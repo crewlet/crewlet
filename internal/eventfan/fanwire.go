@@ -36,7 +36,7 @@ import (
 //     data nodes hold counts once.
 //   - A turn's part answers `nodes`, those that PUBLISHED its rows
 //     ([store.EventLog.TurnNodes]); a custody keeper holds rows of a turn run elsewhere.
-const Protocol = 10
+const Protocol = 11
 
 // Subject is where a history question is scattered: ONE subject for the whole
 // fleet, every data node serving it, because the answerers are every data node
@@ -76,6 +76,10 @@ const (
 	// recent calls: each is on the phase record of the phase that made it,
 	// in the event log of whichever data node ran or kept it.
 	QuestionToolCalls Question = "tool_calls"
+	// QuestionMeet is every row of one meet, payload included: a meet's
+	// members' turns run on whichever nodes hold their seats, each writing
+	// its rows to its own store.
+	QuestionMeet Question = "meet"
 	// QuestionKept is every count's second question: which of the rows some
 	// node named rather than counted — a custody batch it has written and not
 	// settled — each node KEEPS, so the asker counts each such row once
@@ -88,7 +92,7 @@ const (
 var Questions = []Question{
 	QuestionEvents, QuestionEvent, QuestionSeries, QuestionTrace, QuestionTurn,
 	QuestionTurns, QuestionPhases, QuestionSeatPhases, QuestionTraceRows,
-	QuestionPhaseTokens, QuestionNotificationOutcomes, QuestionToolCalls, QuestionKept,
+	QuestionPhaseTokens, QuestionNotificationOutcomes, QuestionToolCalls, QuestionKept, QuestionMeet,
 }
 
 // Valid reports whether q is a question this build answers.
@@ -181,7 +185,6 @@ type listParams struct {
 	Before       *cursorWire `json:"before,omitempty"`
 	Limit        int         `json:"limit"`
 
-	ChannelID  string `json:"channel_id,omitempty"`
 	AgentID    string `json:"agent_id,omitempty"`
 	AnsweredBy string `json:"answered_by,omitempty"`
 	Suspended  *bool  `json:"suspended,omitempty"`
@@ -201,7 +204,7 @@ func listParamsOf(q store.ListQuery) listParams {
 		TraceID: q.TraceID, Actor: q.Actor, TurnID: q.TurnID,
 		WorkKey: q.WorkKey, WorkItem: q.WorkItem, RelatedAgent: q.RelatedAgent,
 		Since: q.Since, Until: q.Until, Before: cursorOf(q.Before), Limit: q.Limit,
-		ChannelID: q.ChannelID, AgentID: q.AgentID, AnsweredBy: q.AnsweredBy,
+		AgentID: q.AgentID, AnsweredBy: q.AnsweredBy,
 		Suspended: q.Suspended, Failed: q.Failed, FeedOnly: q.FeedOnly, FloorAt: q.FloorAt,
 	}
 }
@@ -212,7 +215,7 @@ func (p listParams) query() store.ListQuery {
 		TraceID: p.TraceID, Actor: p.Actor, TurnID: p.TurnID,
 		WorkKey: p.WorkKey, WorkItem: p.WorkItem, RelatedAgent: p.RelatedAgent,
 		Since: p.Since, Until: p.Until, Before: p.Before.cursor(), Limit: p.Limit,
-		ChannelID: p.ChannelID, AgentID: p.AgentID, AnsweredBy: p.AnsweredBy,
+		AgentID: p.AgentID, AnsweredBy: p.AnsweredBy,
 		Suspended: p.Suspended, Failed: p.Failed, FeedOnly: p.FeedOnly, FloorAt: p.FloorAt,
 	}
 }
@@ -525,6 +528,12 @@ func answer(ctx context.Context, log *store.EventLog, q Question, params json.Ra
 			return nil, err
 		}
 		return turnPartOf(ctx, log, p.ID, p.FloorAt)
+	case QuestionMeet:
+		var p idParams
+		if err := decode(&p, func() error { return pinnedFloor(q, p.FloorAt) }); err != nil {
+			return nil, err
+		}
+		return meetPartOf(ctx, log, p.ID, p.FloorAt)
 	case QuestionTurns:
 		var p turnsParams
 		if err := decode(&p, func() error { return pinnedPair(q, p.FloorAt, p.At) }); err != nil {
@@ -657,7 +666,7 @@ const answerWeight = 5 * AnswerBytes
 // holds [answerWeight]; the other questions' answers are a few KiB, which the
 // registration's count bounds ([queue.ConcurrentAnswers]).
 func payloadQuestion(q Question) bool {
-	return q == QuestionTurn || q == QuestionPhases || q == QuestionSeatPhases
+	return q == QuestionTurn || q == QuestionMeet || q == QuestionPhases || q == QuestionSeatPhases
 }
 
 // cuttable is a part that can give up rows to fit the transport, keeping the

@@ -26,7 +26,7 @@ import (
 // event's flat fields mirror its latest constituent, and a chat partition is
 // thread-grained, so a burst never straddles two conversations.
 //
-// Nil for every non-chat trigger (a schedule tick, an A2A ask, a sandbox
+// Nil for every non-chat trigger (a schedule tick, a meet's start, a sandbox
 // completion, a work-item assignment): their events stamp no transport, every
 // driver refuses nil, and nobody is watching a composer for them.
 func chatMetadataOf(evs []*events.Event) map[string]string {

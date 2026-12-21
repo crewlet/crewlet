@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -52,12 +53,12 @@ func (e *Engine) waitInMeet(ctx context.Context, turn, job string, id uuid.UUID,
 	case !found || run.Ending != nil || run.LaunchID != job:
 		return meetWaited{}, errHoldCut
 	}
-	seat := run.AgentHandle
 	m, err := e.meets.Get(ctx, id)
 	if err != nil {
 		return meetWaited{}, err
 	}
-	p, in := m.Participant(seat)
+	key := meetSpeaker(m, run)
+	p, in := m.Participant(key)
 	switch {
 	case !in:
 		return meetWaited{}, meet.ErrNotParticipant
@@ -66,32 +67,45 @@ func (e *Engine) waitInMeet(ctx context.Context, turn, job string, id uuid.UUID,
 	case !m.Open():
 		e.dropMeet(ctx, run, id)
 		return meetWaited{}, meet.ErrClosed
-	case p.State != meet.StateJoined || !runInMeet(run, m):
+	case p.State != meet.StateJoined || !runInMeet(run, m, key):
 		return meetWaited{}, meet.ErrNotParticipant
 	}
-	if err := e.placeMeetWait(ctx, m, seat, job, park, bound); err != nil {
+	if err := e.placeMeetWait(ctx, m, key, job, park, bound); err != nil {
 		if errors.Is(err, meet.ErrClosed) {
 			e.dropMeet(ctx, run, id)
 		}
 		return meetWaited{}, err
 	}
 	if park {
-		return e.parkInMeet(ctx, run, m, seat)
+		return e.parkInMeet(ctx, run, m, key)
 	}
-	return e.holdMeetWait(ctx, run, id, bound)
+	return e.holdMeetWait(ctx, run, id, key, bound)
 }
 
-// placeMeetWait records seat's wait for job on m's record: until bound and its
-// margin, or for good where park. Whether another seat may still speak is read
-// off each joined seat's run row first ([Engine.runSpeaks]); the record's write
-// decides the rest ([meet.Meet.Wait]).
-func (e *Engine) placeMeetWait(ctx context.Context, m meet.Meet, seat, job string, park bool,
+// meetSpeaker is the key run speaks, waits and leaves in m as: the run
+// participant its turn is, else its seat's own place, which a later message
+// may have moved to another of the seat's runs (rule 4), so the seat's earlier
+// run is still its seat's.
+func meetSpeaker(m meet.Meet, run sandbox.PendingRun) string {
+	if key := meetRunKey(run); slices.ContainsFunc(m.Participants, func(p meet.Participant) bool {
+		return p.Key() == key
+	}) {
+		return key
+	}
+	return run.AgentHandle
+}
+
+// placeMeetWait records the wait for job of key's participant on m's record:
+// until bound and its margin, or for good where park. Whether another may
+// still speak is read off each joined participant's run row first
+// ([Engine.runSpeaks]); the record's write decides the rest ([meet.Meet.Wait]).
+func (e *Engine) placeMeetWait(ctx context.Context, m meet.Meet, key, job string, park bool,
 	bound time.Duration) error {
 
 	speaks := map[string]bool{}
 	for _, q := range m.Participants {
-		if q.Seat != seat && q.State == meet.StateJoined {
-			speaks[q.Seat] = e.runSpeaks(ctx, q)
+		if q.Key() != key && q.State == meet.StateJoined {
+			speaks[q.Key()] = e.runSpeaks(ctx, q)
 		}
 	}
 	now := e.runSteers.now().UTC()
@@ -100,8 +114,8 @@ func (e *Engine) placeMeetWait(ctx context.Context, m meet.Meet, seat, job strin
 		until = now.Add(bound + meetWaitMargin)
 	}
 	_, err := e.meets.Update(ctx, m.ID, func(cur meet.Meet) (meet.Meet, error) {
-		return cur.Wait(seat, job, until, now, func(q meet.Participant) bool {
-			said, read := speaks[q.Seat]
+		return cur.Wait(key, job, until, now, func(q meet.Participant) bool {
+			said, read := speaks[q.Key()]
 			return !read || said
 		})
 	})
@@ -112,32 +126,33 @@ func (e *Engine) placeMeetWait(ctx context.Context, m meet.Meet, seat, job strin
 // ([sandbox.MeetWaitQuestion]): the job ends, and the meet's next message, or
 // other mail for it, carries the run on ([Engine.heardInMeet]). A park the
 // row refuses takes the wait off the record again.
-func (e *Engine) parkInMeet(ctx context.Context, run sandbox.PendingRun, m meet.Meet, seat string) (
+func (e *Engine) parkInMeet(ctx context.Context, run sandbox.PendingRun, m meet.Meet, key string) (
 	meetWaited, error) {
 
 	outcome, err := e.runSteers.store.RecordAsk(ctx, run.TurnID, run.LaunchID,
 		sandbox.Ask{Question: sandbox.MeetWaitQuestion, Meet: &sandbox.MeetWait{Meet: m.ID}})
 	switch {
 	case err != nil:
-		e.unwaitMeet(ctx, m.ID, seat, run.LaunchID)
+		e.unwaitMeet(ctx, m.ID, key, run.LaunchID)
 		return meetWaited{}, fmt.Errorf("engine: parking run %s in meet %s: %w", run.TurnID, m.ID, err)
 	case outcome != sandbox.AskRecorded:
 		// ASKED ALREADY IN THIS LAUNCH, or no longer working in it: either
 		// way this job parks on nothing new.
-		e.unwaitMeet(ctx, m.ID, seat, run.LaunchID)
+		e.unwaitMeet(ctx, m.ID, key, run.LaunchID)
 		return meetWaited{}, errHoldCut
 	}
-	return meetWaited{Ended: meetHoldParked, Owed: m.Owed(seat)}, nil
+	return meetWaited{Ended: meetHoldParked, Owed: m.Owed(key)}, nil
 }
 
-// holdMeetWait holds run's job in meet id for at most bound ([Engine.holdInMeet]),
-// over a watch of the meet's record, then takes its wait off the record and
-// answers what it heard, with who still owes an answer as the record stands.
-func (e *Engine) holdMeetWait(ctx context.Context, run sandbox.PendingRun, id uuid.UUID, bound time.Duration) (
-	meetWaited, error) {
+// holdMeetWait holds run's job, waiting as key's participant, in meet id for
+// at most bound ([Engine.holdInMeet]), over a watch of the meet's record, then
+// takes its wait off the record and answers what it heard, with who still
+// owes an answer as the record stands.
+func (e *Engine) holdMeetWait(ctx context.Context, run sandbox.PendingRun, id uuid.UUID, key string,
+	bound time.Duration) (meetWaited, error) {
 
 	seat := run.AgentHandle
-	defer e.unwaitMeet(ctx, id, seat, run.LaunchID)
+	defer e.unwaitMeet(ctx, id, key, run.LaunchID)
 	watch, stop := context.WithCancel(ctx)
 	defer stop()
 	states, err := e.meets.Watch(watch, id)
@@ -147,7 +162,7 @@ func (e *Engine) holdMeetWait(ctx context.Context, run sandbox.PendingRun, id uu
 		log.DebugContext(ctx, "meet_wait_unwatched", "seat", seat, "meet", id.String(), "error", err.Error())
 		states = nil
 	}
-	heard, ended, err := e.holdInMeet(ctx, seat, run.TurnID, run.LaunchID, id, bound, states)
+	heard, ended, err := e.holdInMeet(ctx, seat, key, run.TurnID, run.LaunchID, id, bound, states)
 	if err != nil {
 		return meetWaited{}, err
 	}
@@ -167,22 +182,36 @@ func (e *Engine) holdMeetWait(ctx context.Context, run sandbox.PendingRun, id uu
 		return meetWaited{}, errMeetLeft
 	}
 	if m, err := e.meets.Get(ctx, id); err == nil {
-		out.Owed = m.Owed(seat)
+		out.Owed = m.Owed(key)
 	}
 	return out, nil
 }
 
-// unwaitMeet takes seat's wait for job off meet id's record, whatever ended
-// it, the call's context included. A wait gone already is left as it stands;
+// unwaitMeet takes the wait for job of key's participant off meet id's
+// record, whatever ended it, the call's context included. A wait gone already is left as it stands;
 // one this node could not clear lapses at its Until, or with the seat's leave.
-func (e *Engine) unwaitMeet(ctx context.Context, id uuid.UUID, seat, job string) {
+func (e *Engine) unwaitMeet(ctx context.Context, id uuid.UUID, key, job string) {
 	at := e.runSteers.now().UTC()
 	_, err := e.meets.Update(context.WithoutCancel(ctx), id, func(m meet.Meet) (meet.Meet, error) {
-		return m.Unwait(seat, job, at)
+		return m.Unwait(key, job, at)
 	})
 	if err != nil && !errors.Is(err, meet.ErrNoChange) && !errors.Is(err, meet.ErrNoMeet) {
-		log.WarnContext(ctx, "meet_wait_uncleared", "seat", seat, "meet", id.String(), "job", job,
+		log.WarnContext(ctx, "meet_wait_uncleared", "seat", key, "meet", id.String(), "job", job,
 			"error", err.Error())
+	}
+}
+
+// unwaitRunInMeet is [Engine.unwaitMeet] for run's wait for job, as the
+// participant it speaks as in the meet as the record stands ([meetSpeaker]).
+func (e *Engine) unwaitRunInMeet(ctx context.Context, id uuid.UUID, run sandbox.PendingRun, job string) {
+	at := e.runSteers.now().UTC()
+	_, err := e.meets.Update(context.WithoutCancel(ctx), id, func(m meet.Meet) (meet.Meet, error) {
+		return m.Unwait(meetSpeaker(m, run), job, at)
+	})
+	if err != nil && !errors.Is(err, meet.ErrNoChange) && !errors.Is(err, meet.ErrNoMeet) {
+		log.WarnContext(ctx, "meet_wait_uncleared", "seat", run.AgentHandle, "turn_id", run.TurnID,
+			"meet", id.String(), "job", job, "error", err.Error(),
+			"detail", "the wait lapses at its Until, or with the leave")
 	}
 }
 

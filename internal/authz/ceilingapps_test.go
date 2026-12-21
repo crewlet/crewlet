@@ -176,7 +176,7 @@ func TestARowNamingNoAppIsNotBoundedByTheApps(t *testing.T) {
 	t.Parallel()
 	bot := seat("ops-bot", iam.Apps...)
 	nobody := requester(personLeading("mallory"))
-	for _, a := range []authz.Action{authz.ActionArtifactRead, authz.ActionColleagueAsk} {
+	for _, a := range []authz.Action{authz.ActionArtifactRead, authz.ActionMeetCall} {
 		if apps := appsOf(a); len(apps) != 0 {
 			t.Fatalf("%s's row names %v: the case needs a row naming none", a, apps)
 		}

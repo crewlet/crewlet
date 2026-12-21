@@ -225,18 +225,18 @@ func TestAnOfferIsOneCalls(t *testing.T) {
 	theirs := tools.NewRegistry()
 	mustRegister(t, theirs, asking, tools.OriginBuiltin)
 	mustRegister(t, theirs, tool("comment"), tools.OriginBuiltin)
-	calling := &callingTool{fakeTool: tool("a2a_ask"),
+	calling := &callingTool{fakeTool: tool("call_meet"),
 		theirs: tools.NewSurface("execute", theirs.Snapshot(), []string{"ask", "comment"})}
 	mine := tools.NewRegistry()
 	mustRegister(t, mine, calling, tools.OriginBuiltin)
 	mustRegister(t, mine, tool("lookup_colleague"), tools.OriginBuiltin)
-	surface := tools.NewSurface("execute", mine.Snapshot(), []string{"a2a_ask", "lookup_colleague"})
+	surface := tools.NewSurface("execute", mine.Snapshot(), []string{"call_meet", "lookup_colleague"})
 	for name, ctx := range map[string]context.Context{
-		"a seat's call":                      t.Context(),
-		"a call its bridge lists a2a_ask in": tools.WithListed(t.Context(), []string{"a2a_ask"}),
-		"a call carrying an earlier offer":   tools.WithOffered(t.Context(), []string{"a2a_ask"}),
+		"a seat's call":                        t.Context(),
+		"a call its bridge lists call_meet in": tools.WithListed(t.Context(), []string{"call_meet"}),
+		"a call carrying an earlier offer":     tools.WithOffered(t.Context(), []string{"call_meet"}),
 	} {
-		if _, err := surface.Execute(ctx, llm.ToolCall{Name: "a2a_ask", Arguments: map[string]any{}}); err != nil {
+		if _, err := surface.Execute(ctx, llm.ToolCall{Name: "call_meet", Arguments: map[string]any{}}); err != nil {
 			t.Fatal(err)
 		}
 		if calling.answer != "Ask with comment." || !slices.Equal(asking.lastOffered(), []string{"ask", "comment"}) {

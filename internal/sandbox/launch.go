@@ -119,8 +119,8 @@ type TurnRef struct {
 	// "" for none — what a question addressed to
 	// "requester" is put to. See [PendingRun.Requester].
 	Requester string
-	// WorkingFor is who the turn works for when a colleague's ask, an answer,
-	// or a colleague's write handed it on ([turnctx.Turn.WorkingFor]).
+	// WorkingFor is who the turn works for when a meet's call or a
+	// colleague's write handed it on ([turnctx.Turn.WorkingFor]).
 	WorkingFor *types.WorkingFor
 
 	// RequesterLogin and RequesterApps are the credential acting as no seat
@@ -132,12 +132,6 @@ type TurnRef struct {
 	// CeilingKind is the kind of ceiling the turn acts under, for the row
 	// ([PendingRun.CeilingKind]).
 	CeilingKind authz.CeilingKind
-
-	// ColleagueAsk is the colleague's A2A question the turn answers, nil
-	// for a turn no ask woke — written onto the row, because the segment
-	// that ends a parked turn has no trigger to read it from. See
-	// [PendingRun.ColleagueAsk].
-	ColleagueAsk *ColleagueAsk
 
 	// Meets is the meets between seats the turn was started in, for the row
 	// it creates ([PendingRun.Meets]): a meet's start, or a later message of
@@ -996,9 +990,6 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		// the base this read named, never one read again — see
 		// [LaunchRequest.Base].
 		Base: req.Base,
-		// And the colleague's ask the turn answers, for the segment that
-		// ends it: that frame sees no trigger either.
-		ColleagueAsk: req.Turn.ColleagueAsk,
 		// And the meets it was started in, so the seat's holder hands their
 		// messages to it as notes from its first step ([PendingRun.Meets]).
 		Meets: slices.Clone(req.Turn.Meets),
@@ -1540,6 +1531,11 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 			"agent", req.Turn.AgentHandle, "handed", sessionsSearched.Handed,
 			"left_out", searchedLine(sessionsSearched.LeftOut), "cut_unread", sessionsSearched.CutUnread,
 			"unsearched", sessionsSearched.Unsearched)
+	}
+
+	// AND WHOM THE RUN TALKS WITH LIVE IS TOLD it goes on in a fresh session.
+	if continued.notContinued != nil && c.onFreshSession != nil {
+		c.onFreshSession(ctx, req.Turn.TurnID, opened.LaunchID)
 	}
 
 	return LaunchResult{

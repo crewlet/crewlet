@@ -24,7 +24,7 @@ summary: |
 | Your own team — announcement, blocker, status | Your team's channel (in your identity prompt) |
 | A specific individual (peer or manager) | DM them — see **Sending a DM** below |
 | Work that already has a durable home (work item / page) | Comment on the work item (or update the relevant page) — these outlive the conversation and don't require channel membership |
-| Tight-loop mechanical sync between agents | `a2a_ask` |
+| A question to settle live with other agents | A meet (`call_meet`), its outcome posted where the work lives |
 
 # Finding the right room
 
