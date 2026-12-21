@@ -1115,7 +1115,7 @@ Each phase row leads with its **phase word** on the neutral pill (execute / revi
 ```yaml
 turn_engine:
   max_iterations: 3
-  executor_min_budget_tokens: 66400      # refuse an executor launch below this remaining
+  executor_min_budget_tokens: 66300      # refuse an executor launch below this remaining
                                          #   budget with the launch's brief beside it; a
                                          #   ceiling below it is refused
   delegation_depth_limit: 3
