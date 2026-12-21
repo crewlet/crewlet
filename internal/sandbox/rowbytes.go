@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/kept"
 	"github.com/crewlet/crewlet/internal/redact"
@@ -104,10 +105,10 @@ const (
 	memoryRowBytes = 28 << 10
 
 	// wakeRowBytes is the turn's wake items' figure, moved out of the room a
-	// later build adds keys in: [MaxTurnWakes] items at their bound, a hundred
-	// KiB, which the 102,192 bytes TestTheWholeRowFitsItsBudget weighs them at
-	// leave a little over.
-	wakeRowBytes = 100 << 10
+	// later build adds keys in: [MaxTurnWakes] items at their bound, each wake
+	// handed back ([SealedWake.HandedBack]), 104 KiB, which the 105,616 bytes
+	// TestTheWholeRowFitsItsBudget weighs them at leave a little over.
+	wakeRowBytes = 104 << 10
 
 	// wroteRowBytes is the figure of the keys of what the turn's calls wrote
 	// ([PendingRun.WroteKeys]), moved out of the room a later build adds keys
@@ -269,6 +270,14 @@ const (
 	// wakeItemMessage names how many it leaves out).
 	MaxItemWakes = 4
 
+	// MaxOwedAnswers bounds the answers a turn owes ([PendingRun.ReplyAlso]
+	// beside its head), DERIVED from every source the turn's obligation merges,
+	// each holding one answer per surface or item: its trigger's partition (ONE:
+	// a partition shares a surface, and a pickup's its item), each wake item's
+	// wakes, and each lead's note ([steer.MaxNoteAnswers]). So no answer is
+	// dropped for room: the launch refuses a turn past it instead.
+	MaxOwedAnswers = 1 + MaxTurnWakes*MaxItemWakes + steer.MaxTurnNotes*steer.MaxNoteAnswers
+
 	// MaxWakeItemBytes bounds one wake item's seals together, and so each
 	// wake's ([SealedWake.Sealed], raw: the row writes base64, a third more).
 	// EIGHT KIB: a wake's words are at most a thousand characters
@@ -308,8 +317,8 @@ const (
 // stated before them was read by nothing, and stayed what it was while the row
 // grew.
 const (
-	measuredOtherFields = 2_484_992
-	measuredSpare       = 348_800
+	measuredOtherFields = 2_492_734
+	measuredSpare       = 345_154
 	measuredHold        = 25_076
 )
 

@@ -28,6 +28,7 @@ var wakeItemCases = []struct {
 	{"AWakeItemIsServedOnlyWholeAsItsServerReadIt", testAWakeItemIsServedOnlyWholeAsItsServerReadIt},
 	{"AJobsWakesCrowdOutNoLateCall", testAJobsWakesCrowdOutNoLateCall},
 	{"APersonCannotFileAWake", testAPersonCannotFileAWake},
+	{"AJobHandsBackOnlyAWakeItWasServed", testAJobHandsBackOnlyAWakeItWasServed},
 }
 
 // sealedWake is a wake as the engine hands the store one: its id and size
@@ -422,4 +423,83 @@ func testAJobsWakesCrowdOutNoLateCall(t *testing.T, s sandbox.PendingStore) {
 		t.Errorf("the job holding %d wake items is handed late calls %v, want all %d", sandbox.MaxJobWakes,
 			itemCalls(got), sandbox.MaxJobItems)
 	}
+}
+
+// A JOB HANDS BACK ONLY A WAKE IT WAS SERVED, all or nothing: never one nothing
+// served it, another run's message, a wake of another job's (a job before a
+// park among them, whose delivery the park let go of), nor for a job the
+// record no longer names. A hand-back marks the wake with its job, and one made
+// again changes nothing.
+//
+// Mutation: hand back a wake whichever job it was filed for, and the next job
+// hands back the one its predecessor was served.
+func testAJobHandsBackOnlyAWakeItWasServed(t *testing.T, s sandbox.PendingStore) {
+	const turn = "t-wake-hand-back"
+	ctx := t.Context()
+	job := mustLaunched(t, s, run(turn))
+	served := fileWake(t, s, turn, job, sealedWake("w-served", 64))
+	fromRun := sealedWake("w-run", 64)
+	fromRun.From = "t-other"
+	sent := fileWake(t, s, turn, job, fromRun)
+	if _, err := s.ServeHook(ctx, turn, hookServeOf(t, s, turn, job, "take-1", served.ID, sent.ID)); err != nil {
+		t.Fatal(err)
+	}
+	fileWake(t, s, turn, job, sealedWake("w-unserved", 64))
+	var refused *sandbox.WakeRefused
+	_, err := s.HandBackWakes(ctx, turn, job, []string{"w-served", "w-unserved", "w-run", "w-none"})
+	if !errors.As(err, &refused) || len(refused.Wakes) != 3 || refused.Wakes["w-unserved"] != sandbox.HandBackNotHanded ||
+		refused.Wakes["w-none"] != sandbox.HandBackNotHanded || refused.Wakes["w-run"] != sandbox.HandBackFromRun {
+		t.Fatalf("a hand-back of a served wake beside three it was never handed = %v, want those three refused", err)
+	}
+	if handedBack(t, s, turn, "w-served") != nil {
+		t.Fatal("a refused hand-back marked the wake it could have handed back")
+	}
+	if _, err = s.HandBackWakes(ctx, turn, "job-other", []string{"w-served"}); !errors.Is(err, sandbox.ErrWakeClosed) {
+		t.Errorf("a hand-back for a job the record does not name = %v, want ErrWakeClosed", err)
+	}
+	items, err := s.HandBackWakes(ctx, turn, job, []string{"w-served"})
+	if err != nil || len(items) != 1 || items[0].ID != served.ID {
+		t.Fatalf("a hand-back of the served wake = %+v, %v, want its item", items, err)
+	}
+	first := handedBack(t, s, turn, "w-served")
+	if first == nil || first.Launch != job {
+		t.Fatalf("the served wake is marked %+v, want handed back by job %s", first, job)
+	}
+	if _, err = s.HandBackWakes(ctx, turn, job, []string{"w-served"}); err != nil {
+		t.Fatalf("a hand-back made again = %v", err)
+	}
+	if again := handedBack(t, s, turn, "w-served"); again == nil || !again.At.Equal(first.At) {
+		t.Errorf("a hand-back made again moved the mark to %+v", again)
+	}
+	settled, err := s.SettleHook(ctx, turn, sandbox.HookSettle{Launch: job, Held: []string{"take-1"}})
+	if err != nil || len(settled) == 0 {
+		t.Fatalf("SettleHook = %v, %v", settled, err)
+	}
+	next := run(turn)
+	next.Continues = true
+	opened, err := s.BeginLaunch(ctx, next, sandbox.Fence{})
+	if err != nil {
+		t.Fatalf("relaunch: %v", err)
+	}
+	if _, err := s.HandBackWakes(ctx, turn, opened.LaunchID, []string{"w-served"}); !errors.As(err, &refused) ||
+		refused.Wakes["w-served"] != sandbox.HandBackNotHanded {
+		t.Errorf("the next job's hand-back of a wake its predecessor read = %v, want it refused", err)
+	}
+}
+
+// handedBack is the mark on wake id of turnID's record, nil for none.
+func handedBack(t *testing.T, s sandbox.PendingStore, turnID, id string) *sandbox.WakeHandBack {
+	t.Helper()
+	for _, n := range mustGet(t, s, turnID).Steer.Notes {
+		if !n.IsWake() {
+			continue
+		}
+		for _, w := range n.Wake.Wakes {
+			if w.ID == id {
+				return w.HandedBack
+			}
+		}
+	}
+	t.Fatalf("no wake %s on run %s's record", id, turnID)
+	return nil
 }

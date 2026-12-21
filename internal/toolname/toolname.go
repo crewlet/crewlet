@@ -87,6 +87,11 @@ const AskAndWait = "ask_and_wait"
 // row. The builtins implement it, and the engine's question to the run names it.
 const FinishRun = "finish_run"
 
+// HandBack hands a message an executor's run was given while it works back to
+// its writer, to run as a turn of its own: offered on every seat executor
+// run's surface beside [AskAndWait] and named by no authority row.
+const HandBack = "hand_back_message"
+
 // The executor run's tools for the runs around it (ADR-0176): offered on the
 // run's surface of its own, beside [AskAndWait], while its seat holds other
 // runs, and named by no authority row. The engine hands them to the runner,

@@ -1570,6 +1570,13 @@ func (s *refusingStore) FileWake(ctx context.Context, turnID string, filing Wake
 	return s.inner.FileWake(ctx, turnID, filing)
 }
 
+func (s *refusingStore) HandBackWakes(ctx context.Context, turnID, launch string, ids []string) ([]RunNote, error) {
+	if s.called("HandBackWakes") {
+		return nil, errRefusedCall
+	}
+	return s.inner.HandBackWakes(ctx, turnID, launch, ids)
+}
+
 func (s *refusingStore) CountRunSend(ctx context.Context, turnID, job string, delta int) error {
 	if s.called("CountRunSend") {
 		return errRefusedCall

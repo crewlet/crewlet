@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -59,9 +60,22 @@ type SealedWake struct {
 	// say a wake is a run's message nor a run's message a wake (ADR-0176).
 	From string `json:"from,omitempty"`
 
+	// HandedBack is the run's job handing the wake back to its writer, to run
+	// as a turn of its own ([PendingStore.HandBackWakes]); nil for one it kept.
+	// IN THE CLEAR, as From is: no seal says who reads it, and a writer of the
+	// store who set it could only make its delivery run once more.
+	HandedBack *WakeHandBack `json:"handed_back,omitempty"`
+
 	// Extra is every key of the section this build does not know: see
 	// [RunSteer.Extra].
 	Extra map[string]json.RawMessage `json:"-"`
+}
+
+// WakeHandBack is a wake's job handing it back ([SealedWake.HandedBack]): the
+// job that did, and when, on the clock of the node whose write recorded it.
+type WakeHandBack struct {
+	At     time.Time `json:"at"`
+	Launch string    `json:"launch"`
 }
 
 // IsWake reports whether n is a wake item ([RunNote.Wake]).
@@ -267,4 +281,115 @@ func unreadWakes(notes []RunNote) []RunNote {
 		}
 	}
 	return out
+}
+
+// HandBackWhy is why a hand-back refuses a wake ([WakeRefused]).
+type HandBackWhy string
+
+const (
+	// HandBackNotHanded is a wake not filed for the job running now, THE RULE:
+	// none of the record's, one filed for another job (a job before a park or
+	// relaunch among them, whose delivery that let go of), or one nothing
+	// served it.
+	HandBackNotHanded HandBackWhy = "not_handed"
+	// HandBackFromRun is another run's message ([SealedWake.From]), which no
+	// delivery of the seat stands for.
+	HandBackFromRun HandBackWhy = "from_run"
+)
+
+// Valid reports whether w is one of the two.
+func (w HandBackWhy) Valid() bool { return w == HandBackNotHanded || w == HandBackFromRun }
+
+// WakeRefused is the wakes a hand-back refused, by id, and why: nothing was
+// handed back ([PendingStore.HandBackWakes]).
+type WakeRefused struct {
+	Wakes map[string]HandBackWhy
+}
+
+func (e *WakeRefused) Error() string {
+	ids := slices.Sorted(maps.Keys(e.Wakes))
+	said := make([]string, 0, len(ids))
+	for _, id := range ids {
+		said = append(said, fmt.Sprintf("%s (%s)", id, e.Wakes[id]))
+	}
+	return "sandbox: the hand-back refuses " + strings.Join(said, ", ")
+}
+
+// HandBackWakes marks every wake of ids handed back by the run's job launch.
+// See the contract on [PendingStore].
+//
+// ONE LIVE WRITE, all or nothing, pinned to the job and [ItemStatuses]: each id
+// names a wake of an item filed for that job and served to it, never another
+// run's message, else nothing is written and [*WakeRefused] names each. A wake
+// already handed back is left as it is. The answer is every item holding one of
+// ids, as the record now holds it.
+func (s *CoordStore) HandBackWakes(ctx context.Context, turnID, launch string, ids []string) ([]RunNote, error) {
+	if launch == "" || len(ids) == 0 {
+		return nil, fmt.Errorf("sandbox: a hand-back on run %s names its job and a wake", turnID)
+	}
+	at := s.clock()
+	var (
+		items   []RunNote
+		refused map[string]HandBackWhy
+		closed  bool
+	)
+	_, _, err := s.mutateLive(ctx, turnID, func(run *PendingRun) bool {
+		items, refused, closed = nil, nil, false
+		if run.LaunchID != launch || !slices.Contains(ItemStatuses, run.Status) {
+			closed = true
+			return false
+		}
+		notes := slices.Clone(run.Steer.Notes)
+		changed := false
+		for _, id := range ids {
+			i := slices.IndexFunc(notes, func(n RunNote) bool { return n.holdsWake(id) })
+			if i < 0 || notes[i].For != launch || notes[i].WakeEnd() == types.JoinUnread {
+				refused = withRefusal(refused, id, HandBackNotHanded)
+				continue
+			}
+			item := notes[i]
+			section := *item.Wake
+			section.Wakes = slices.Clone(section.Wakes)
+			w := slices.IndexFunc(section.Wakes, func(w SealedWake) bool { return w.ID == id })
+			switch {
+			case section.Wakes[w].From != "":
+				refused = withRefusal(refused, id, HandBackFromRun)
+				continue
+			case section.Wakes[w].HandedBack == nil:
+				section.Wakes[w].HandedBack = &WakeHandBack{At: at, Launch: launch}
+				item.Wake = &section
+				notes[i], changed = item, true
+			}
+		}
+		if refused != nil {
+			return false
+		}
+		for _, n := range notes {
+			if slices.ContainsFunc(ids, n.holdsWake) {
+				items = append(items, n)
+			}
+		}
+		run.Steer.Notes = notes
+		return changed
+	})
+	switch {
+	case errors.Is(err, ErrRunEnding):
+		return nil, fmt.Errorf("sandbox: a hand-back on run %s: %w", turnID, ErrWakeClosed)
+	case err != nil:
+		return nil, err
+	case refused != nil:
+		return nil, &WakeRefused{Wakes: refused}
+	case closed || items == nil:
+		return nil, fmt.Errorf("sandbox: a hand-back on run %s's job %s: %w", turnID, launch, ErrWakeClosed)
+	}
+	return items, nil
+}
+
+// withRefusal is refused with id refused for why.
+func withRefusal(refused map[string]HandBackWhy, id string, why HandBackWhy) map[string]HandBackWhy {
+	if refused == nil {
+		refused = map[string]HandBackWhy{}
+	}
+	refused[id] = why
+	return refused
 }
