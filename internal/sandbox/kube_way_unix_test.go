@@ -278,9 +278,18 @@ func TestAHomeFilesWriteJudgesItsTargetByModeInEveryShell(t *testing.T) {
 			if err := shut.Chmod(0o500); err != nil {
 				t.Fatal(err)
 			}
-			writeBy := func(sync, rel string) string {
+			// writeBy runs a write's script, or with land a streamed write's
+			// landing of a stage the test leaves, sync prepended.
+			writeBy := func(sync, rel string, land bool) string {
 				abs := DefaultHome + "/" + rel
-				script := sync + writingBy(kubeWalk, abs, path.Dir(abs)+"/.crewlet-write-0", 3, true)
+				stage := path.Dir(abs) + "/.crewlet-write-0"
+				script := sync + writingBy(kubeWalk, abs, stage, 3, true)
+				if land {
+					script = sync + landingBy(kubeWalk, abs, stage, 3, true)
+					if err := os.WriteFile(kubeOnHost(stage, home), []byte("new"), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
 				cmd := exec.CommandContext(t.Context(), argv[0], append(argv[1:], "-c", kubeOnHost(script, home))...) //nolint:gosec // the case's own script
 				cmd.Stdin = strings.NewReader("new")
 				out, err := cmd.Output()
@@ -289,7 +298,7 @@ func TestAHomeFilesWriteJudgesItsTargetByModeInEveryShell(t *testing.T) {
 				}
 				return strings.ReplaceAll(lastLine(string(out)), home, DefaultHome)
 			}
-			write := func(rel string) string { return writeBy("", rel) }
+			write := func(rel string) string { return writeBy("", rel, false) }
 			modeOf := func(rel string) fs.FileMode {
 				info, err := os.Stat(filepath.Join(home, rel))
 				if err != nil {
@@ -324,9 +333,11 @@ func TestAHomeFilesWriteJudgesItsTargetByModeInEveryShell(t *testing.T) {
 				`sync() { shift; cat < "$1" > /dev/null; }` + "\n":                                 "a sync opening as BusyBox's",
 			} {
 				for rel, mode := range map[string]fs.FileMode{"m060": 0o060, "m220": 0o220} {
-					if said := writeBy(sync, rel); said != kubeWritten || modeOf(rel) != mode {
-						t.Errorf("under %s, the write of a file of mode %v said %q, its mode %v; want it "+
-							"written, its mode kept", how, mode, said, modeOf(rel))
+					for _, land := range []bool{false, true} {
+						if said := writeBy(sync, rel, land); said != kubeWritten || modeOf(rel) != mode {
+							t.Errorf("under %s, the write (landing: %v) of a file of mode %v said %q, its "+
+								"mode %v; want it written, its mode kept", how, land, mode, said, modeOf(rel))
+						}
 					}
 				}
 			}
