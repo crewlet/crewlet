@@ -123,11 +123,13 @@ func heldReap() string {
 }
 
 // heldAge is the shell setting hrg to the seconds between the clock readings
-// hra (an entry's time) and hrw (now), negative for an entry ahead of this
-// clock, or to more than any lease where they are 10⁶ s apart or either is no
-// reading: read off their last six digits once the rest agrees or differs by
-// the one a carry makes, so a shell of 32-bit integers (mksh), which wraps
-// the clock itself from 2038-01-19, meets no number past 2·10⁶ ([sinceShell]).
+// hra (an entry's time) and hrw (now), exactly, negative for an entry ahead
+// of this clock: their upper digits (all but the last six) are compared as
+// numbers, and the age is the last six digits' difference where they agree,
+// with 10⁶ added or taken where they differ by one. Upper digits further
+// apart, or no reading, set more than any lease. So a shell of 32-bit
+// integers (mksh), which wraps the clock itself from 2038-01-19, meets no
+// number past 2·10⁶ ([sinceShell]).
 const heldAge = `hrg=9999999; case $hrw:$hra in :*|*:|*[!0-9:]*) ;; *) hrp=${hrw%??????} hrq=${hra%??????}; ` +
 	`hrs=${hrw#"$hrp"} hrt=${hra#"$hrq"}; case ${#hrs}${#hrt} in 66) if [ "$hrp" = "$hrq" ]; then ` +
 	`hrg=$((1$hrs - 1$hrt)); elif [ "${#hrp}" = "${#hrq}" ] && [ "${#hrq}" -le 9 ] && [ "$((1$hrq + 1))" = "1$hrp" ]; ` +

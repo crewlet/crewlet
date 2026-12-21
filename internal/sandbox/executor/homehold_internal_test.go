@@ -690,18 +690,20 @@ func TestTwoHoldersWhoseHashedNamesWouldCollideKeepAnEntryEach(t *testing.T) {
 	}
 }
 
-// AN ENTRY'S AGE IS READ OFF THE CLOCK'S LAST DIGITS: the seconds between an
-// entry's time and now, across a carry into the digits above the last six
-// either way, and past any lease for readings 10⁶ s or more apart or no
-// reading at all, so a holder long dead never reads as just refreshed.
+// AN ENTRY'S AGE IS READ OFF THE CLOCK'S LAST DIGITS, EXACTLY: the seconds
+// between an entry's time and now, across a carry into the digits above the
+// last six either way (10⁶ + 30 s is that, past the lease, never 30), and
+// past any lease for upper digits further apart or no reading at all, so a
+// holder long dead never reads as just refreshed.
 //
-// Mutation: take readings whose upper digits differ by more than a carry as
-// a carry apart, and a row goes red.
+// Mutations, each red: take readings whose upper digits differ by more than a
+// carry as a carry apart; read the age off the last six digits alone.
 func TestAnEntrysAgeIsReadOffTheClocksLastDigits(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ now, at, want string }{
 		{"1800000100", "1800000000", "100"}, {"1800000005", "1799999990", "15"},
 		{"1799999990", "1800000005", "-15"}, {"1800000000", "1797999999", "9999999"},
+		{"1800000030", "1799000000", "1000030"}, {"1800000010", "1799999990", "20"},
 		{"1800000000", "1798000001", "9999999"}, {"1800000000", "", "9999999"}, {"1800000000", "12a", "9999999"},
 	} {
 		out, err := exec.CommandContext(t.Context(), "sh", "-c", `hrw=$1 hra=$2; `+heldAge+`; echo "$hrg"`, "sh",
