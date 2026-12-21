@@ -1869,7 +1869,8 @@ func TestEachExecHasAnEnvFileOfItsOwn(t *testing.T) {
 // engine. An env file an exec of this process still holds stays, since a
 // reattach runs beside that box's execs.
 //
-// Mutation: sweep nothing, or every env file, and a row goes red.
+// Mutation: sweep nothing, sweep every env file, or keep holding what was
+// swept, and a row goes red.
 func TestAnEnvFileAKilledExecLeftIsSweptOnReattach(t *testing.T) {
 	t.Parallel()
 	l := &Local{opts: LocalOptions{Placement: Container}, root: t.TempDir(), cli: containerCLI{path: "/usr/bin/docker"}}
@@ -1894,6 +1895,12 @@ func TestAnEnvFileAKilledExecLeftIsSweptOnReattach(t *testing.T) {
 	}
 	if _, err := os.Stat(left); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("the reattach left the killed exec's env file (%v), want it swept", err)
+	}
+	liveEnv.mu.Lock()
+	_, stale := liveEnv.held[left]
+	liveEnv.mu.Unlock()
+	if stale {
+		t.Errorf("the sweep still holds %s once it is gone, so no exec could ever take its name", left)
 	}
 	if _, err := os.Stat(envFileOf(t, argv)); err != nil {
 		t.Errorf("the reattach swept the env file a live exec holds: %v", err)
