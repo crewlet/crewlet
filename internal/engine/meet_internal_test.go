@@ -448,3 +448,23 @@ func TestASeatsCloseIsToldToEveryoneElseAsTheClosersRow(t *testing.T) {
 		t.Errorf("the close's row is %+v, want swe's, from its turn", row)
 	}
 }
+
+// A READ WHERE NO HISTORY IS KEPT SAYS WHERE THE MEET'S WORDS ARE: a node
+// without an event history reads no meet, and the run is told that what the
+// meet said to its seat is in its run's own session and what it settled is
+// posted where the work lives, so it can go on instead of trying again.
+//
+// Mutation: refuse the read without saying where the words are, and this
+// goes red.
+func TestAReadWhereNoHistoryIsKeptSaysWhereTheMeetsWordsAre(t *testing.T) {
+	t.Parallel()
+	_, err := newMeetDesk(&Engine{id: "n1"}).Read(t.Context(), &turnctx.Turn{RunID: "t1"}, uuid.New(), 0)
+	if err == nil {
+		t.Fatal("a node with no event history read a meet")
+	}
+	for _, where := range []string{"session of the seat's run that was in it", "posted where the work lives"} {
+		if !strings.Contains(err.Error(), where) {
+			t.Errorf("the read's refusal %q does not say %q", err, where)
+		}
+	}
+}

@@ -316,10 +316,10 @@ func (c *Company) RunnerFor(ctx context.Context, handle string, reg *tools.Regis
 	// resume paths must both carry it.
 	if !in.Reply.Valid() {
 		return nil, fmt.Errorf(
-			"engine: RunnerInput.Reply is %q for %q, which is not %q or %q — "+
-				"derive it from the trigger (ReplyFor) or carry it off the "+
+			"engine: RunnerInput.Reply is %q for %q, which is not one of %q, "+
+				"%q or %q — derive it from the trigger (ReplyFor) or carry it off the "+
 				"pending run's row, because the submission check reads it",
-			in.Reply.Kind, handle, turn.ReplyNone, turn.ReplyTool)
+			in.Reply.Kind, handle, turn.ReplyNone, turn.ReplyTool, turn.ReplyMeet)
 	}
 	// A pickup's turn carries the read of its answer, for the same reason:
 	// without it the submission checks hold the turn to nothing on its item

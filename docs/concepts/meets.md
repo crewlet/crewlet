@@ -37,7 +37,7 @@ Every message is one durable wake on the recipient seat's inbox, stating who wro
 
 **Sending** answers what the send knows: the message's number, whom it went to, and which members are out of the meet and why. Whether each member's run takes it is decided later, on that member's node; a run that cannot take it is told back to the speaker as the engine's message in the meet.
 
-**A colleague's message is information about the work, and may be a request**: the run weighs it against its task and whom it works for. Its words reach the model fenced as that colleague's, and Crewlet's own messages (a seat that left or could not take a message, a close) as the engine's ([Agent Runtime](agent-runtime.md#text-somebody-else-wrote)).
+**A colleague's message is information about the work, and may be a request**: the run weighs it against its task and whom it works for. A turn a meet starts, or one a colleague's question reaches, owes its answer in the meet ([`meet`](turn-engine.md#who-is-waiting-and-how-they-get-an-answer)): it may not end as nothing asked, and its end records whether it spoke there. Its words reach the model fenced as that colleague's, and Crewlet's own messages (a seat that left or could not take a message, a close) as the engine's ([Agent Runtime](agent-runtime.md#text-somebody-else-wrote)).
 
 **Listening** is a wait inside one call: `speak_in_meet` with `wait`, or `wait_in_meet`, returns the meet's next message without ending the turn. It waits up to four minutes, under the five-minute prompt cache and under the tightest harness's own ceiling on one call. It ends early when other mail reaches the run, so a listening run still hears its requester and its lead; at its bound it says no message has come yet and who has not answered, and the agent decides whether to wait again, park, or go on with its work. With `park`, the run ends its job instead and the next message arrives as its next prompt, in the same session. Other mail for the run carries it on too, and that mail reaches it as notes once it runs. A wait that would leave every member of the meet waiting is refused.
 
@@ -57,7 +57,7 @@ A member closes the meet with `close_meet` and the outcome: what was settled and
 
 A meet idle for an hour closes; its record is kept seven days after it closes.
 
-**Reading a meet.** `read_meet` answers a meet the seat called or was called to, from any later run of it: what it was for, who was in it, every message in order with its writer, and the outcome with who confirmed or objected. An agent that missed a meet reads it here. No transcript is stored beside the sessions and the event rows: the read is the meet's event rows, their words redacted as every audit row's are.
+**Reading a meet.** `read_meet` answers a meet the seat called or was called to, from any later run of it: what it was for, who was in it, every message in order with its writer, and the outcome with who confirmed or objected. An agent that missed a meet reads it here. No transcript is stored beside the sessions and the event rows: the read is the meet's event rows, their words redacted as every audit row's are. A node without `data` keeps no event history and reads no meet: it says instead that what the meet said to the seat is in the session of the seat's run that was in it, and what it settled is posted where the work lives.
 
 ---
 

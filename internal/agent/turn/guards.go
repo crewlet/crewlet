@@ -21,6 +21,11 @@
 // mid-run is never refuted and posted again. [Acted] decides both whether a
 // `no_action` may end the turn skipped and whether a broken one is run again
 // ([Abandon]), so every correction that turns on an act names its tools.
+//
+// A MEET'S ANSWER IS OWED IN THE MEET ([ReplyMeet]): a turn a meet starts or
+// asks may not end as no_action, and is recorded as answered only by a meet
+// tool that put its words there; it is never corrected for silence, which
+// the engine tells the meet of.
 package turn
 
 import (

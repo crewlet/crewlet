@@ -62,7 +62,7 @@ type Ending struct {
 
 	// Delivered reports that the turn's reply reached the party waiting on
 	// it, and DeliveredTo is the surface it was delivered on (a chat
-	// backend, a tracker).
+	// backend, a tracker, `meet` for a colleague in a meet).
 	Delivered   bool   `json:"delivered,omitempty"`
 	DeliveredTo string `json:"delivered_to,omitempty"`
 

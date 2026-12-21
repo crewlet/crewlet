@@ -546,6 +546,11 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 	// queues nothing ([Dispatcher.Meet]).
 	if d.Meet != nil {
 		if result, decided := d.Meet(ctx, handle, evs, conditions, screening); decided {
+			if result.Outcome == queue.OutcomeDefer && d.NoteDeferred != nil {
+				// The deferral quiesces the seat's consumer: noted, the next
+				// lease renew resumes it, which nothing else would.
+				d.NoteDeferred(handle)
+			}
 			return result
 		}
 	}
@@ -1968,10 +1973,10 @@ func triggerTrace(evs []*events.Event) events.TraceContext {
 // DERIVED FROM THE TRIGGER, not from the model's say: a declared `skip` on a
 // direct @mention read like the message never arriving. STRONGEST WINS across
 // a coalesced partition, in any arrival order, so a merge cannot launder an
-// obligation: [turn.ReplyTool] beats [turn.ReplyNone]. A tool obligation is the
-// one the engine ENFORCES ([turn.Check], [turn.OverrideDone]). The default
-// [turn.ReplyNone] is the safe half: a seat wrongly told somebody waits must
-// post on every broadcast.
+// obligation ([replyRank]). The inbox builds no such partition today
+// ([inbox.Route]); the ranking is a contract. The default [turn.ReplyNone] is
+// the safe half: a seat wrongly told somebody waits must post on every
+// broadcast.
 func ReplyFor(evs []*events.Event) turn.Reply {
 	out := turn.NoReply()
 	for _, ev := range evs {
@@ -2025,11 +2030,19 @@ func ReplyFor(evs []*events.Event) turn.Reply {
 				owed = turn.ToolReply(cmp.Or(n.Owes, n.NotificationSource))
 			}
 
-			// types.MeetStartType and MeetMessageType are deliberately absent:
-			// a seat a meet starts or tells answers with speak_in_meet, which
-			// reaches colleagues and delivers to nobody waiting outside the
-			// engine, so the delivery check, which counts only deliveries,
-			// cannot hold a turn to it.
+		case types.MeetStartType:
+			// A COLLEAGUE CALLED THE SEAT INTO A MEET and waits on it there:
+			// answered in the meet, never on a surface ([turn.ReplyMeet]).
+			owed = turn.MeetReply()
+
+		case types.MeetMessageType:
+			// A COLLEAGUE'S QUESTION IN A MEET: a message reaches only the
+			// seats it addresses ([meetAddressees]), so one that asks for an
+			// answer asks this seat. The engine's word, a close among them
+			// ([meet.Meet.Send]), asks nothing.
+			if m, ok := events.DataAs[*types.MeetMessage](ev); ok && m != nil && m.From != "" && m.AsksAnswer {
+				owed = turn.MeetReply()
+			}
 		}
 		out = strongerReply(out, owed)
 	}
@@ -2048,12 +2061,14 @@ func strongerReply(out, owed turn.Reply) turn.Reply {
 	return out
 }
 
-// replyRank orders the obligations for [ReplyFor]: the one the engine
-// enforces outranks none. A value not in the map ranks zero, below every real
-// obligation.
+// replyRank orders the obligations for [ReplyFor]: tool, meet, none. A tool
+// obligation is the one the engine ENFORCES ([turn.Check],
+// [turn.OverrideDone]); a meet's answer is no delivery, so it ranks below it.
+// A value not in the map ranks zero, below every real obligation.
 var replyRank = map[turn.ReplyKind]int{
 	turn.ReplyNone: 1,
-	turn.ReplyTool: 2,
+	turn.ReplyMeet: 2,
+	turn.ReplyTool: 3,
 }
 
 // accessReviewsOnly reports a delivery made only of access reviews.
