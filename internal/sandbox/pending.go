@@ -2892,6 +2892,13 @@ type PendingStore interface {
 	// item. No fence. See the package doc, "A wake joins a running run".
 	FileWake(ctx context.Context, turnID string, filing WakeFiling) (RunNote, error)
 
+	// JoinMeet adds meet id to the run's [PendingRun.Meets], reporting
+	// whether this call wrote it: false where the run is in it already, has
+	// no row or is ending. Past [MaxRunMeets] it is [ErrRunMeetsFull], the
+	// row unchanged. No fence: the meet's record already names the run, and
+	// the row follows it.
+	JoinMeet(ctx context.Context, turnID string, id uuid.UUID) (bool, error)
+
 	// CountRunSend counts delta messages the job names sent other runs
 	// ([PendingRun.RunSends]): a positive delta only while the record names that
 	// job, launching or running, its ending undecided, else [ErrWakeClosed], and
