@@ -285,8 +285,9 @@ func TestEveryHarnessSaysHowEachLoginFileTravels(t *testing.T) {
 			identity: keys{"config.toml": {"default_provider", "providers", "services"}, "kimi-code.json": {"access_token.@subject"}}},
 		"hermes": {refresh: keys{
 			"auth.json": {"providers.nous.access_token", "providers.nous.refresh_token", "providers.nous.obtained_at",
-				"providers.nous.expires_at", "providers.nous.expires_in"},
-			"nous_auth.json": {"access_token", "refresh_token", "obtained_at", "expires_at"}},
+				"providers.nous.expires_at", "providers.nous.expires_in", "providers.nous.scope",
+				"providers.nous.refresh_expires_at"},
+			"nous_auth.json": {"access_token", "refresh_token", "obtained_at", "expires_at", "scope", "refresh_expires_at"}},
 			identity: keys{"auth.json": {"providers.nous.user_id", "providers.nous.access_token.@subject"},
 				"nous_auth.json": {"user_id", "access_token.@subject"}}},
 		"pi": {refresh: keys{"auth.json": {"*.access", "*.refresh", "*.expires"}},
