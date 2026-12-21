@@ -258,7 +258,9 @@ func TestAHoldTakesTheSeatOutOfItsMeets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.e.meetHoldLanded(seat, pauseReasonBudget)
+	if err := r.e.takeInboxHold(t.Context(), seat, r.e.inboxOf(seat), pauseReasonBudget); err != nil {
+		t.Fatalf("hold swe's inbox on its budget: %v", err)
+	}
 	eventually(t, "swe to leave the meet out of budget", func() bool {
 		p := r.participant(t, m.ID, "swe")
 		return p.State == meet.StateLeft && p.Reason == meet.ReasonOutOfBudget
