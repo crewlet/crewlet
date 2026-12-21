@@ -290,19 +290,38 @@ func (b *kubeBox) wayRefused(p, word string) error {
 		b.id, wayOutWords(p, DefaultHome))}
 }
 
-// kubeWalk is the script lines that walk p ([kubeWay]) for a write or a read.
+// kubeHeld is the script lines that hold the directory entered to be the one
+// walked ([kubeWay]), refusing a link swapped in on the way since as leading
+// out, and leave p the file's last element, so nothing walks the way again.
+// That element's own test and use are one exec, and the engine's access runs
+// as the run's uid, so a swap of it gains the run nothing it lacks.
+const kubeHeld = `[ "$(pwd -P)" = "$(cd -P -- "$h" && pwd -P)${w#"$h"}" ] || { echo ` + kubeOutside + `; exit 0; }
+p=$r
+`
+
+// kubeEnterRead enters the walked directory for a read ([kubeHeld]): one
+// that is not there holds no file.
+const kubeEnterRead = `cd -P -- "$w" 2> /dev/null || { echo ` + kubeAbsent + `; exit 0; }
+` + kubeHeld
+
+// kubeEnterWrite makes and enters the walked directory for a write
+// ([kubeHeld]).
+const kubeEnterWrite = `mkdir -p -- "$w" && cd -P -- "$w" || exit 1
+` + kubeHeld
+
+// kubeWalk is the script lines that walk p ([kubeWay]) for a write or a read
+// and enter its directory, p left its last element.
 func kubeWalk(p string, write bool) string {
-	x := ""
 	if write {
-		x = "1"
+		return "p=" + shellword.Quote(p) + " x=1\n" + kubeWay + kubeEnterWrite
 	}
-	return "p=" + shellword.Quote(p) + " x=" + x + "\n" + kubeWay
+	return "p=" + shellword.Quote(p) + " x=\n" + kubeWay + kubeEnterRead
 }
 
 // kubeWalked is the script lines that walk abs for a write ([kubeWalk]) and
-// name the file to stage it as, stage's name beside the walked path, as $t.
+// name the file to stage it as, stage's name beside it, as $t.
 func kubeWalked(abs, stage string) string {
-	return kubeWalk(abs, true) + `t=${p%/*}/` + shellword.Quote(path.Base(stage)) + "\n"
+	return kubeWalk(abs, true) + `t=` + shellword.Quote(path.Base(stage)) + "\n"
 }
 
 // kubeRegular is the script line that refuses to replace anything at $p but
@@ -313,7 +332,7 @@ const kubeRegular = `if [ -L "$p" ] || { [ -e "$p" ] && [ ! -f "$p" ]; }; then `
 // staging is the script lines that stage stdin beside the walked $p as $t, under the
 // box's own file mode, removed on any exit until the script clears the trap.
 func staging(abs, stage string) string {
-	return kubeWalked(abs, stage) + "mkdir -p -- \"${p%/*}\" || exit 1\n" + kubeRegular +
+	return kubeWalked(abs, stage) + kubeRegular +
 		"umask 077\ntrap 'rm -f -- \"$t\"' EXIT\ncat > \"$t\" || exit 1\n" + kubeStagedSize + "\n"
 }
 

@@ -130,3 +130,46 @@ func walkedAt(home string, reached os.FileInfo) string {
 	})
 	return found
 }
+
+// A KUBERNETES BOX ENTERS ONLY THE DIRECTORY ITS WALK REACHED, in every shell
+// a box's image may run: a link swapped in on the way after the walk is
+// refused as leading out, never walked again, and a write makes the
+// directories it walked before it enters them.
+//
+// Mutation: drop the check of the directory entered, and the swapped way is
+// entered.
+func TestAKubernetesBoxEntersOnlyTheDirectoryItWalkedInEveryShell(t *testing.T) {
+	t.Parallel()
+	prereqtest.OnPath(t, "readlink", "a kubernetes box's walk of a file's way runs it", "install GNU coreutils")
+	const swap = `mv -- "$h/sub" "$h/sub.old" && ln -s elsewhere "$h/sub" || exit 1` + "\n"
+	for _, c := range []struct {
+		name, rel, enter, between string
+		want                      func(home string) string
+	}{
+		{"read", "sub/f", kubeEnterRead, "", func(home string) string { return "f " + home + "/sub" }},
+		{"read swapped", "sub/f", kubeEnterRead, swap, func(string) string { return kubeOutside }},
+		{"write", "new/deep/f", kubeEnterWrite, "", func(home string) string { return "f " + home + "/new/deep" }},
+		{"write swapped", "sub/f", kubeEnterWrite, swap, func(string) string { return kubeOutside }},
+	} {
+		for shell, argv := range sweepShells(t) {
+			t.Run(shell+"/"+c.name, func(t *testing.T) {
+				t.Parallel()
+				home := filepath.Join(t.TempDir(), "home")
+				for _, d := range []string{"sub", "elsewhere"} {
+					if err := os.MkdirAll(filepath.Join(home, d), 0o700); err != nil {
+						t.Fatal(err)
+					}
+				}
+				script := kubeOnHost("p="+path.Join(DefaultHome, c.rel)+" x=\n"+kubeWay+c.between+c.enter+
+					`printf '%s %s\n' "$p" "$(pwd -P)"`, home)
+				out, err := exec.CommandContext(t.Context(), argv[0], append(argv[1:], "-c", script)...).Output() //nolint:gosec // the case's own script
+				if err != nil {
+					t.Fatalf("the walk failed: %v", err)
+				}
+				if got, want := strings.TrimSuffix(string(out), "\n"), c.want(home); got != want {
+					t.Errorf("the walk of ~/%s said %q, want %q", c.rel, got, want)
+				}
+			})
+		}
+	}
+}
