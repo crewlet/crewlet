@@ -1024,90 +1024,213 @@ func TestALockIsBrokenOnlyOnceItsHolderStoodStill(t *testing.T) {
 	}
 }
 
-// TWO BREAKERS OF ONE DEAD LOCK NEVER BOTH HOLD IT: where breaker B judged
-// the dead token X with breaker A, and A broke the lock and took it before B
-// acted, B acts on a view gone stale and never removes A's lock nor enters
-// beside it: it waits on, and takes the lock once A has let it go. The steps
-// are ordered by FIFOs, with no sleep: A's 300th poll waits for B's judging
-// read, which waits for A to hold the lock; B's first poll after acting says
-// so and waits for the test.
-//
-// Mutation: break a lock by removing it, as before, and B enters beside A.
-func TestTwoBreakersOfOneDeadLockNeverBothHoldIt(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	k := filepath.Join(dir, "settings.json"+heldShared)
-	putAt(t, k+".lock", "a-killed-hold")
-	fifo := func(name string) string {
-		path := filepath.Join(dir, name)
-		if err := syscall.Mkfifo(path, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		return path
+// lockRig runs takes of one lock ([heldLock]) as shells whose programs a test
+// stands in for, each step ordered by a FIFO, with no sleep.
+type lockRig struct {
+	t      *testing.T
+	dir, k string
+	fifos  []string
+}
+
+// newLockRig is a rig whose lock, where dead is set, holds dead, a killed
+// take's token. Every FIFO is said to once more as the test ends, without
+// blocking, so no step left waiting (a mutation's) outlives it.
+func newLockRig(t *testing.T, dead string) *lockRig {
+	r := &lockRig{t: t, dir: t.TempDir()}
+	r.k = filepath.Join(r.dir, "settings.json"+heldShared)
+	if dead != "" {
+		putAt(t, r.k+".lock", dead)
 	}
-	judged, taken, acted, releaseA, releaseB := fifo("judged"), fifo("taken"), fifo("acted"), fifo("releaseA"),
-		fifo("releaseB")
-	// EVERY FIFO SAID TO ONCE MORE as the test ends, without blocking, so no
-	// step left waiting (a mutation's) outlives it.
 	t.Cleanup(func() {
-		for _, f := range []string{judged, taken, acted, releaseA, releaseB} {
+		for _, f := range r.fifos {
 			if w, err := os.OpenFile(f, os.O_RDWR, 0); err == nil {
 				_, _ = w.WriteString("\n")
 				_ = w.Close()
 			}
 		}
 	})
+	return r
+}
+
+func (r *lockRig) fifo(name string) string {
+	path := filepath.Join(r.dir, name)
+	if err := syscall.Mkfifo(path, 0o600); err != nil {
+		r.t.Fatal(err)
+	}
+	r.fifos = append(r.fifos, path)
+	return path
+}
+
+// stand is a bin of programs, each counting its own calls into $n before its
+// body runs.
+func (r *lockRig) stand(programs map[string]string) string {
+	bin := r.t.TempDir()
+	for name, body := range programs {
+		calls := shellword.Quote(bin + "/calls-" + name)
+		putAt(r.t, bin+"/"+name, "#!/bin/sh\necho >> "+calls+"\nn=$(wc -l < "+calls+")\n"+body+"\n")
+		if err := os.Chmod(bin+"/"+name, 0o700); err != nil {
+			r.t.Fatal(err)
+		}
+	}
+	return bin
+}
+
+// take starts a take of the lock with bin's programs first on its PATH,
+// running body while it holds the lock.
+func (r *lockRig) take(bin, body string) (*exec.Cmd, *strings.Builder, <-chan error) {
+	path := `"$PATH"`
+	if bin != "" {
+		path = shellword.Quote(bin) + `:"$PATH"`
+	}
+	cmd := exec.CommandContext(r.t.Context(), "sh", "-c", "PATH="+path+"; k="+shellword.Quote(r.k)+"; ( "+
+		heldLock("the test's hold")+"; "+body+" )")
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		r.t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	return cmd, &stderr, done
+}
+
+// said is a channel closed once something says to fifo.
+func said(fifo string) <-chan struct{} {
+	c := make(chan struct{})
+	go func() {
+		if _, err := os.ReadFile(fifo); err == nil {
+			close(c)
+		}
+	}()
+	return c
+}
+
+// standInMv is the real mv, for a stand-in to run.
+func standInMv(t *testing.T) string {
+	mv, err := exec.LookPath("mv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return shellword.Quote(mv)
+}
+
+// left fails t for any lock, claim or take file beside the rig's file.
+func (r *lockRig) left() {
+	locks, _ := filepath.Glob(r.k + ".lock*")
+	takes, _ := filepath.Glob(r.k + ".take*")
+	if len(locks)+len(takes) != 0 {
+		r.t.Errorf("left beside the file once the lock went: %q %q", locks, takes)
+	}
+}
+
+// TWO BREAKERS OF ONE DEAD LOCK NEVER BOTH HOLD IT: of two waiters whose view
+// of the dead token X is the same, the one that claims the break first takes
+// the lock, and the other finds its claim, made in the same breath, live and
+// waits on, taking the lock once let go. Past a killed claimer's claim, both
+// chain to the same next name, and it is made once. B's 300th poll waits for
+// A's claim; A's rename waits for B to give its break up; B's next poll says
+// so and waits for the test.
+//
+// Mutation: pass every claim, and B takes the lock beside A.
+func TestTwoBreakersOfOneDeadLockNeverBothHoldIt(t *testing.T) {
+	t.Parallel()
+	for _, killedClaimer := range []bool{false, true} {
+		t.Run(map[bool]string{false: "a dead lock", true: "past a killed claimer's claim"}[killedClaimer], func(t *testing.T) {
+			t.Parallel()
+			r := newLockRig(t, "a-killed-hold")
+			if killedClaimer {
+				claim := r.k + ".lock.a-killed-hold"
+				putAt(t, claim, "a-killed-breaker")
+				then := time.Now().Add(-time.Hour)
+				if err := os.Chtimes(claim, then, then); err != nil {
+					t.Fatal(err)
+				}
+			}
+			claimed, gaveUp, aIn, bWaits := r.fifo("claimed"), r.fifo("gave-up"), r.fifo("a-in"), r.fifo("b-waits")
+			releaseA, releaseB := r.fifo("release-a"), r.fifo("release-b")
+			q := shellword.Quote
+			binA := r.stand(map[string]string{"sleep": ":",
+				"mv": "echo > " + q(claimed) + "; read -r x < " + q(gaveUp) + "; exec " + standInMv(t) + ` "$@"`})
+			binB := r.stand(map[string]string{"sleep": `case $n in ` + strconv.Itoa(heldLockBreak) + `) read -r x < ` +
+				q(claimed) + `;; ` + strconv.Itoa(heldLockBreak+1) + `) echo > ` + q(gaveUp) + `;; ` +
+				strconv.Itoa(heldLockBreak+2) + `) echo > ` + q(bWaits) + `; read -r x < ` + q(releaseB) + `;; esac`})
+			_, aOut, aDone := r.take(binA, `echo > `+q(aIn)+`; read -r x < `+q(releaseA))
+			_, bOut, bDone := r.take(binB, `: > `+q(r.dir+"/B-in"))
+			for _, step := range []<-chan struct{}{said(aIn), said(bWaits)} {
+				select {
+				case err := <-bDone:
+					t.Fatalf("the second breaker ended (%v, %q) before the first let the lock go: it took it beside", err,
+						bOut.String())
+				case err := <-aDone:
+					t.Fatalf("the first breaker ended (%v, %q) before it was let go", err, aOut.String())
+				case <-step:
+				}
+			}
+			if _, err := os.Stat(r.dir + "/B-in"); err == nil {
+				t.Error("the second breaker entered beside the one that holds the lock")
+			}
+			if lock := readAt(r.k + ".lock"); lock == "" || lock == "a-killed-hold" {
+				t.Errorf("the lock holds %q, want the first breaker's own token", lock)
+			}
+			for _, release := range []string{releaseA, releaseB} {
+				if err := os.WriteFile(release, []byte("\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if release == releaseA {
+					if err := <-aDone; err != nil {
+						t.Fatalf("the breaker that took the lock: %v (%q)", err, aOut.String())
+					}
+				}
+			}
+			if err := <-bDone; err != nil {
+				t.Fatalf("the second breaker, once the lock was let go: %v (%q)", err, bOut.String())
+			}
+			if _, err := os.Stat(r.dir + "/B-in"); err != nil {
+				t.Errorf("the second breaker never took the lock once it was let go: %v", err)
+			}
+			r.left()
+		})
+	}
+}
+
+// A BREAKER WHOSE VIEW WENT STALE TAKES NOTHING: where breaker B judged the
+// dead token X with breaker A, and A broke the lock and took it before B
+// acted, B's claim stands but its check finds X gone, so it never replaces
+// A's lock nor enters beside it: it waits on, and takes the lock once A has
+// let it go. A's 300th poll waits for B's judging read, which waits for A to
+// hold the lock; B's first poll after acting says so and waits for the test.
+//
+// Mutations, each red: break a lock by removing it; take it without asking it
+// still holds X.
+func TestABreakerWhoseViewWentStaleTakesNothing(t *testing.T) {
+	t.Parallel()
+	r := newLockRig(t, "a-killed-hold")
+	judged, taken, acted, releaseA, releaseB := r.fifo("judged"), r.fifo("taken"), r.fifo("acted"),
+		r.fifo("release-a"), r.fifo("release-b")
 	realCat, err := exec.LookPath("cat")
 	if err != nil {
 		t.Fatal(err)
 	}
-	stand := func(name, body string) string {
-		bin := t.TempDir()
-		putAt(t, bin+"/"+name, "#!/bin/sh\necho >> "+shellword.Quote(bin+"/calls")+"\nn=$(wc -l < "+
-			shellword.Quote(bin+"/calls")+")\n"+body)
-		if err := os.Chmod(bin+"/"+name, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		return bin
-	}
 	q := shellword.Quote
-	binA := stand("sleep", `[ "$n" != `+strconv.Itoa(heldLockBreak)+` ] || read -r x < `+q(judged)+"\n")
-	binB := stand("cat", q(realCat)+` "$@"; rc=$?; if [ "$n" = `+strconv.Itoa(heldLockBreak+1)+` ]; then `+
-		`echo > `+q(judged)+`; read -r x < `+q(taken)+`; fi; exit $rc`+"\n")
-	sleepB := stand("sleep", `[ "$n" != `+strconv.Itoa(heldLockBreak+1)+` ] || { echo > `+q(acted)+`; read -r x < `+
-		q(releaseB)+`; }`+"\n")
-	run := func(path, body string) *exec.Cmd {
-		return exec.CommandContext(t.Context(), "sh", "-c", "PATH="+path+`:"$PATH"; k=`+q(k)+"; ( "+
-			heldLock("the test's hold")+"; "+body+" )")
-	}
-	a := run(q(binA), `: > `+q(dir+"/A-in")+`; echo > `+q(taken)+`; read -r x < `+q(releaseA))
-	b := run(q(binB)+":"+q(sleepB), `: > `+q(dir+"/B-in"))
-	var aOut, bOut strings.Builder
-	a.Stderr, b.Stderr = &aOut, &bOut
-	if err := a.Start(); err != nil {
-		t.Fatal(err)
-	}
-	if err := b.Start(); err != nil {
-		t.Fatal(err)
-	}
-	bDone, bActed := make(chan error, 1), make(chan struct{})
-	go func() { bDone <- b.Wait() }()
-	go func() {
-		if _, err := os.ReadFile(acted); err == nil {
-			close(bActed)
-		}
-	}()
+	binA := r.stand(map[string]string{"sleep": `[ "$n" != ` + strconv.Itoa(heldLockBreak) + ` ] || read -r x < ` + q(judged)})
+	binB := r.stand(map[string]string{
+		"cat": q(realCat) + ` "$@"; rc=$?; if [ "$n" = ` + strconv.Itoa(heldLockBreak+1) + ` ]; then echo > ` +
+			q(judged) + `; read -r x < ` + q(taken) + `; fi; exit $rc`,
+		"sleep": `[ "$n" != ` + strconv.Itoa(heldLockBreak+1) + ` ] || { echo > ` + q(acted) + `; read -r x < ` +
+			q(releaseB) + `; }`})
+	_, aOut, aDone := r.take(binA, `: > `+q(r.dir+"/A-in")+`; echo > `+q(taken)+`; read -r x < `+q(releaseA))
+	_, bOut, bDone := r.take(binB, `: > `+q(r.dir+"/B-in"))
 	select {
 	case err := <-bDone:
 		t.Fatalf("the stale breaker ended (%v, %q) while the first held the lock: it entered beside it", err,
 			bOut.String())
-	case <-bActed:
+	case <-said(acted):
 	}
-	if _, err := os.Stat(dir + "/B-in"); err == nil {
+	if _, err := os.Stat(r.dir + "/B-in"); err == nil {
 		t.Error("the stale breaker entered beside the one that holds the lock")
 	}
-	lock := readAt(k + ".lock")
-	if _, err := os.Stat(dir + "/A-in"); err != nil || lock == "" || lock == "a-killed-hold" {
+	lock := readAt(r.k + ".lock")
+	if _, err := os.Stat(r.dir + "/A-in"); err != nil || lock == "" || lock == "a-killed-hold" {
 		t.Errorf("the first breaker held the lock %v, its token %q, want it held by a token of its own", err, lock)
 	}
 	for _, release := range []string{releaseA, releaseB} {
@@ -1115,7 +1238,7 @@ func TestTwoBreakersOfOneDeadLockNeverBothHoldIt(t *testing.T) {
 			t.Fatal(err)
 		}
 		if release == releaseA {
-			if err := a.Wait(); err != nil {
+			if err := <-aDone; err != nil {
 				t.Fatalf("the breaker that took the lock: %v (%q)", err, aOut.String())
 			}
 		}
@@ -1123,20 +1246,65 @@ func TestTwoBreakersOfOneDeadLockNeverBothHoldIt(t *testing.T) {
 	if err := <-bDone; err != nil {
 		t.Fatalf("the stale breaker, once the lock was let go: %v (%q)", err, bOut.String())
 	}
-	if _, err := os.Stat(dir + "/B-in"); err != nil {
+	if _, err := os.Stat(r.dir + "/B-in"); err != nil {
 		t.Errorf("the stale breaker never took the lock once it was let go: %v", err)
 	}
-	if left, _ := filepath.Glob(k + ".lock*"); len(left) != 0 {
-		t.Errorf("left beside the file once the lock went: %q", left)
+	r.left()
+}
+
+// A STALLED HOLDER'S RELEASE NEVER REMOVES ITS BREAKER'S LOCK: holder X stalls
+// past [heldLockBreak] polls, B breaks the lock and takes it, and X, resumed,
+// releases: its check finds B's token, so B's lock stands. X's body waits for
+// the test; B's says it holds the lock and waits too.
+//
+// Mutation: release the lock whatever it holds, and B's lock goes.
+func TestAStalledHoldersReleaseNeverRemovesItsBreakersLock(t *testing.T) {
+	t.Parallel()
+	r := newLockRig(t, "")
+	xIn, bIn, releaseX, releaseB := r.fifo("x-in"), r.fifo("b-in"), r.fifo("release-x"), r.fifo("release-b")
+	q := shellword.Quote
+	_, xOut, xDone := r.take("", `echo > `+q(xIn)+`; read -r x < `+q(releaseX))
+	select {
+	case err := <-xDone:
+		t.Fatalf("the holder ended (%v, %q) before it was let go", err, xOut.String())
+	case <-said(xIn):
 	}
+	x := readAt(r.k + ".lock")
+	_, bOut, bDone := r.take(r.stand(map[string]string{"sleep": ":"}), `echo > `+q(bIn)+`; read -r x < `+q(releaseB))
+	select {
+	case err := <-bDone:
+		t.Fatalf("the breaker ended (%v, %q) without holding the lock", err, bOut.String())
+	case <-said(bIn):
+	}
+	b := readAt(r.k + ".lock")
+	if b == "" || b == x {
+		t.Fatalf("the breaker holds the lock with %q, the stalled holder's %q, want a token of its own", b, x)
+	}
+	if err := os.WriteFile(releaseX, []byte("\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-xDone; err != nil {
+		t.Fatalf("the stalled holder's release: %v (%q)", err, xOut.String())
+	}
+	if got := readAt(r.k + ".lock"); got != b {
+		t.Errorf("after the stalled holder's release the lock holds %q, want the breaker's %q still", got, b)
+	}
+	if err := os.WriteFile(releaseB, []byte("\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-bDone; err != nil {
+		t.Fatalf("the breaker's release: %v (%q)", err, bOut.String())
+	}
+	r.left()
 }
 
 // A KILLED BREAKER'S CLAIM IS PASSED ONCE IT STOOD: a dead lock whose break a
 // claim names, that claim [heldLockBreak] tenths of a second old (its claimer
-// killed claiming), is broken past it, and the claims go with the take; one
-// a claimer just made is a live breaker's, so the hold waits on and gives up.
+// killed claiming), is broken past it, and the claims go with the take, never
+// another breaker's take file; one a claimer just made is a live breaker's,
+// so the hold waits on and gives up.
 //
-// Mutations, each red: pass every claim; pass none.
+// Mutations, each red: pass every claim; pass none; sweep take files too.
 func TestAKilledBreakersClaimIsPassedOnceItStood(t *testing.T) {
 	t.Parallel()
 	for _, aged := range []bool{false, true} {
@@ -1148,6 +1316,8 @@ func TestAKilledBreakersClaimIsPassedOnceItStood(t *testing.T) {
 			putAt(t, lock, "a-killed-hold")
 			claim := lock + ".a-killed-hold"
 			putAt(t, claim, "a-killed-breaker")
+			take := s.target + heldShared + ".take.another-breaker"
+			putAt(t, take, "another-breaker")
 			if aged {
 				then := time.Now().Add(-time.Hour)
 				if err := os.Chtimes(claim, then, then); err != nil {
@@ -1167,6 +1337,9 @@ func TestAKilledBreakersClaimIsPassedOnceItStood(t *testing.T) {
 				}
 				if left, _ := filepath.Glob(lock + ".*"); len(left) != 0 {
 					t.Errorf("claims left beside the lock after its take: %q", left)
+				}
+				if readAt(take) != "another-breaker" {
+					t.Error("the take swept another breaker's take file")
 				}
 				return
 			}
