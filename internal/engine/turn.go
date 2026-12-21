@@ -546,6 +546,11 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 	// queues nothing ([Dispatcher.Meet]).
 	if d.Meet != nil {
 		if result, decided := d.Meet(ctx, handle, evs, conditions, screening); decided {
+			if result.Outcome == queue.OutcomeDefer && d.NoteDeferred != nil {
+				// The deferral quiesces the seat's consumer: noted, the next
+				// lease renew resumes it, which nothing else would.
+				d.NoteDeferred(handle)
+			}
 			return result
 		}
 	}

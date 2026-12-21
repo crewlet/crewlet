@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strconv"
@@ -9,7 +10,9 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/agent/inbox"
 	"github.com/crewlet/crewlet/internal/agent/steer"
+	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -133,6 +136,46 @@ func TestAMessageToAKeyReachesOnlyTheRunItNames(t *testing.T) {
 	}
 	if slices.Contains(r.wakesOn(t, "lead-two"), want) {
 		t.Error("the seat's word reached lead-two, which is in the meet as its own run")
+	}
+}
+
+// A RUN ASKED AN ANSWER BY ITS KEY OWES IT IN THE MEET: the question is filed
+// into the run as a note owing a meet's answer, which its resumed turn is held
+// to ([runSteers.turnReply]), as a turn the meet started would be; a word that
+// asks nothing owes nothing.
+//
+// Mutation: file a run key's note owing nothing, or owe an answer for a word
+// that asks none, and this goes red.
+func TestARunAskedByItsKeyOwesTheAnswerInTheMeet(t *testing.T) {
+	t.Parallel()
+	r := newMeetRig(t)
+	m := r.meetWithLeadsRun(t)
+	eventually(t, "the first message to reach lead-two", func() bool {
+		return slices.Contains(r.wakesOn(t, "lead-two"), meetWakeID(m, 1, "lead/lead-two"))
+	})
+	for _, tc := range []struct {
+		asks bool
+		want string
+	}{{false, ""}, {true, turn.MeetReply().String()}} {
+		cur, err := r.e.meets.Get(t.Context(), m.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lead := r.row(t, "lead-turn")
+		sent, err := r.e.sendMeet(t.Context(), meetWriterAs(lead, meetSpeaker(cur, lead)), cur,
+			cur.Message(0, "lead", lead.TurnID, []string{"lead/lead-two"}, "is the canary green?", tc.asks, false))
+		if err != nil {
+			t.Fatalf("sendMeet: %v", err)
+		}
+		want := meetWakeID(cur, sent.Seq, "lead/lead-two")
+		eventually(t, "the word to reach lead-two", func() bool {
+			return slices.Contains(r.wakesOn(t, "lead-two"), want)
+		})
+		for _, w := range r.wakesOf(t, "lead-two") {
+			if w.ID == want && w.Owes != tc.want {
+				t.Errorf("a word asking an answer %v reached lead-two owing %q, want %q", tc.asks, w.Owes, tc.want)
+			}
+		}
 	}
 }
 
@@ -335,6 +378,68 @@ func TestEveryMintedTurnIDFitsAMeetRecordsRun(t *testing.T) {
 	for range 64 {
 		if id := newRunID(); len(id) > coord.MaxMeetRunBytes {
 			t.Fatalf("turn id %q is %d bytes, past a meet record's %d for a run", id, len(id), coord.MaxMeetRunBytes)
+		}
+	}
+}
+
+// A RELAUNCH NEVER HOLDS A MEET'S NOTE PAST ONE READ: a note decided for the
+// run's old job, refused there, is filed into the job the same run now runs,
+// at once, so neither the run nor the seat's queue behind it waits on a read
+// again.
+//
+// Mutation: leave a note refused for a moved job undecided, and this goes
+// red.
+func TestARelaunchedRunTakesAMeetsNoteInItsNewJob(t *testing.T) {
+	t.Parallel()
+	r := newMeetRig(t)
+	m := r.meetWithLeadsRun(t)
+	eventually(t, "the first message to reach lead-two", func() bool {
+		return slices.Contains(r.wakesOn(t, "lead-two"), meetWakeID(m, 1, "lead/lead-two"))
+	})
+	stale := r.row(t, "lead-two")
+	r.launchLead(t, "lead-two", "chatlet:c7")
+	if r.row(t, "lead-two").LaunchID == stale.LaunchID {
+		t.Fatal("the relaunch kept lead-two's job")
+	}
+	cur, err := r.e.meets.Get(t.Context(), m.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg := cur.Message(cur.Seq+1, "lead", "lead-turn", []string{"lead/lead-two"}, "is the canary green?", false, false)
+	ev := events.New(msg, events.TraceContext{})
+	got := r.e.noteMeet(t.Context(), meetSeat{handle: "lead", key: "lead/lead-two"}, ev, &msg, cur,
+		meetVerdict{act: meetNote, run: stale})
+	if got != meetNote || !slices.Contains(r.wakesOn(t, "lead-two"), ev.ID.String()) {
+		t.Errorf("a note decided for lead-two's old job came to %v, filed: %v; want it in the new job",
+			got, slices.Contains(r.wakesOn(t, "lead-two"), ev.ID.String()))
+	}
+}
+
+// A MEET'S DEFERRAL IS TOLD TO THE SEAT HOST: it quiesces the seat's consumer,
+// which only the next lease renew resumes, and only for a deferral it was told
+// of; one it settles stops nothing.
+//
+// Mutation: return the meet's deferral without telling the host, and this
+// goes red.
+func TestAMeetsDeferralIsToldToTheSeatHost(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		result queue.Result
+		told   int
+	}{{queue.Defer(queue.DeferExecutorHolds, "a run in the meet is between steps"), 1}, {queue.Ack(), 0}} {
+		var told []string
+		d := &Dispatcher{
+			NoteDeferred: func(handle string) { told = append(told, handle) },
+			Meet: func(context.Context, string, []*events.Event, inbox.Conditions, inbox.Screening) (queue.Result,
+				bool) {
+				return tc.result, true
+			},
+		}
+		got := d.Dispatch(t.Context(), "swe", []*events.Event{
+			events.New(types.MeetMessage{Seq: 1, From: "lead", Text: "x"}, events.TraceContext{})})
+		if got.Outcome != tc.result.Outcome || len(told) != tc.told {
+			t.Errorf("a meet's %v came back %v and told the host %d times, want %d", tc.result.Outcome,
+				got.Outcome, len(told), tc.told)
 		}
 	}
 }
