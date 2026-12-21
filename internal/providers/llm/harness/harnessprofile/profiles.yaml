@@ -2676,9 +2676,11 @@ grok:
     signed_in: [["isAuthenticated"]]
     detail: [["message"]]
   # `grok logout` ends the session at Cursor (POST /auth/logout with each
-  # token) and empties auth.json; a sign-out Cursor did not confirm still
-  # exits 0, saying so on stderr (measured on 2.0.25).
+  # token) and empties auth.json; a sign-out Cursor confirmed for neither
+  # token still exits 0, saying so on stderr with the marker below, and one
+  # confirmed for only one says nothing more (measured on 2.0.25).
   logout_args: ["logout"]
+  logout_failure_markers: ["The server sign-out could not be confirmed"]
   # The harness's own framing of what the API refused, measured on 2.0.15
   # with the API at a local stand-in: a 402 reads "Internal error: {"message":
   # "API error (status 402 Payment Required): …", and a 429 is relayed as the

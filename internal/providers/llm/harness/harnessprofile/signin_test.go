@@ -106,6 +106,14 @@ func TestASignInOrLimitFieldTheEngineCannotUseIsRefused(t *testing.T) {
 			overrides: map[string]any{"status_fields": map[string]any{"detail": []any{[]any{"message"}}}},
 			want:      "status_fields.detail is set with no status_fields.signed_in",
 		},
+		"logout_failure_markers with no logout": {
+			overrides: map[string]any{"logout_args": []any{}, "logout_failure_markers": []any{"could not be confirmed"}},
+			want:      "logout_failure_markers is set with no logout_args",
+		},
+		"a logout failure marker with no words": {
+			overrides: map[string]any{"logout_failure_markers": []any{"..."}},
+			want:      "logout_failure_markers[0]",
+		},
 		"an alias version its model does not name": {
 			overrides: map[string]any{"model_aliases": []any{map[string]any{"id": "opus",
 				"model": "claude-opus-5-5", "version": "6"}}},

@@ -307,6 +307,14 @@ func (p *Profile) validateSignIn(add func(string, ...any)) {
 		add("status_fields.detail is set with no status_fields.signed_in: it says why a JSON " +
 			"answer is unknown, and without signed_in the exit is the answer")
 	}
+	if len(p.LogoutFailureMarkers) > 0 && len(p.LogoutArgs) == 0 {
+		add("logout_failure_markers is set with no logout_args: no logout prints them")
+	}
+	for i, m := range p.LogoutFailureMarkers {
+		if problem := sentinelProblem(m); problem != "" {
+			add("logout_failure_markers[%d] %s", i, problem)
+		}
+	}
 	if len(p.StatusTextArgs) > 0 && len(p.StatusArgs) == 0 {
 		add("status_text_args is set with no status_args: the text form is the doctor's " +
 			"reading of the same command")

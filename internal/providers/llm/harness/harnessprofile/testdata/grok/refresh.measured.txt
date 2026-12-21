@@ -67,8 +67,11 @@
 # auth.json as {} (and a managed_config.lock). Answered 200, it printed
 # "Logged out"; answered 404 or unreachable, "Logged out" and "The server
 # sign-out could not be confirmed, so this login's session may stay active
-# until it expires." Either way it exited 0. With no session: "No cached
-# session to log out of.", exit 0.
+# until it expires." Either way it exited 0. Both answered 401 or 500: the
+# same line, exit 0. One refused and the other 200 (access 200 and refresh
+# 401, or the reverse): "Logged out" alone, exit 0, so the line means neither
+# token was confirmed revoked. With no session: "No cached session to log out
+# of.", exit 0.
 #
 # Requests (M): POST api2.cursor.sh/oauth/token, JSON {"grant_type":
 # "refresh_token", "refresh_token"}, no client id; then GET
