@@ -2,6 +2,8 @@ package hostbox
 
 import (
 	"errors"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -452,6 +454,76 @@ func TestReplaceFileInLeavesNothingStagedWhenItsRenameFails(t *testing.T) {
 	if info, err := os.Lstat(filepath.Join(dir, "dst", "inside")); err != nil || !info.IsDir() {
 		t.Errorf("the destination is now %v, %v; want it as it was", info, err)
 	}
+}
+
+// A STAGED REPLACEMENT GOES THROUGH THE NAME IT WAS GIVEN AND NO OTHER: its
+// caller records that name before the file exists, so a write killed between
+// staging and renaming leaves a file the record names. A name outside the
+// destination's own directory, or the destination itself, is refused before
+// anything is written, and a file already at the name (another writer's
+// stage) is refused and left as it is.
+//
+// Mutation: drop the directory check, or stage under a drawn name, and a case
+// goes red.
+func TestAStagedReplacementGoesThroughTheNameItWasGivenAndNoOther(t *testing.T) {
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+	if err := os.MkdirAll(filepath.Join(dir, "d", "sub"), DirMode); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "d", "dst"), []byte("old"), FileMode); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "d", ".other"), []byte("theirs"), FileMode); err != nil {
+		t.Fatal(err)
+	}
+	for _, stage := range []string{"d/sub/.s", "d/dst", ".s", "d/.other"} {
+		if err := ReplaceFileStaged(root, "d/dst", stage, strings.NewReader("new")); err == nil {
+			t.Errorf("a replacement staged at %s succeeded", stage)
+		}
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, "d", ".other")); string(got) != "theirs" {
+		t.Errorf("another writer's stage holds %q after a refused replacement, want it untouched", got)
+	}
+	for _, at := range []string{"d/sub/.s", ".s"} {
+		if _, err := os.Lstat(filepath.Join(dir, at)); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("a refused replacement left %s: %v", at, err)
+		}
+	}
+	staged := &statOnRead{r: strings.NewReader("new"), at: filepath.Join(dir, "d", ".s")}
+	if err := ReplaceFileStaged(root, "d/dst", "d/.s", staged); err != nil {
+		t.Fatalf("a replacement staged beside its destination: %v", err)
+	}
+	if staged.err != nil {
+		t.Errorf("nothing stood at the given name while the content was copied: %v", staged.err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, "d", "dst")); string(got) != "new" {
+		t.Errorf("the destination holds %q, want the replacement's", got)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "d", ".s")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the staged file outlived its rename: %v", err)
+	}
+}
+
+// statOnRead is r, which looks at at on its first read: whether the staged
+// file stands there while its content is copied.
+type statOnRead struct {
+	r      io.Reader
+	at     string
+	looked bool
+	err    error
+}
+
+func (s *statOnRead) Read(p []byte) (int, error) {
+	if !s.looked {
+		s.looked = true
+		_, s.err = os.Lstat(s.at)
+	}
+	return s.r.Read(p)
 }
 
 // THE PUBLISHED TABLE OF WHAT A CHILD SEES IS THESE LISTS, NAME FOR NAME.

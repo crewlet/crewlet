@@ -175,6 +175,24 @@ func TestExecRunsInTheBoxWorkspaceByDefault(t *testing.T) {
 	}
 }
 
+// A DIRECT EXEC WHOSE WORKING DIRECTORY LIES BENEATH A FILE IS REFUSED AS A
+// WORKING DIRECTORY, not as a file the engine would replace: the file named,
+// the command not run. Mutation: pass the way's refusal on as it is, and its
+// words are a write's.
+func TestAnExecBeneathAFileIsRefusedForItsWorkingDirectory(t *testing.T) {
+	t.Parallel()
+	box := mustCreate(t, newDirect(t), Spec{})
+	if err := box.WriteFile(t.Context(), box.Home()+"/f", []byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	_, err := box.Exec(t.Context(), "touch ran", ExecOptions{Cwd: box.Home() + "/f/sub"})
+	if !errors.Is(err, ErrNotRegularFile) || !strings.Contains(err.Error(), "cannot run a command in") ||
+		!strings.Contains(err.Error(), "/f is a regular file, not a directory") ||
+		strings.Contains(err.Error(), "replacing it whole") {
+		t.Fatalf("Exec beneath a file = %v, want it refused for its working directory, naming the file", err)
+	}
+}
+
 func TestExecReportsANonZeroExitRatherThanFailing(t *testing.T) {
 	t.Parallel()
 	local := newDirect(t)

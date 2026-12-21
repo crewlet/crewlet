@@ -279,12 +279,32 @@ A `meet_message` is one wake per seat joined in the meet when the message is num
 
 1. **Not in it.** The seat left or declined since: settled unrun.
 2. **Held.** A person paused the seat, the company is held, or no model can run it: the seat leaves the meet with that reason. A pause this node has not read yet leaves it undecided.
-3. **A run of the seat in the meet** (its row names the meet) reads it as a note at its next step; a run on the meet's work (its conversation or its work item) joins the meet with the note. A run there that reads no note now leaves the seat `busy_on_work`, since a second run on the work would duplicate it; one between steps on its own calls leaves it undecided until it works.
-4. **Room.** With none, a turn of its own starts in the session the seat has for the meet's work, on the call's item and for whom the caller works, decided by the checks a call decides the seat by (a person holding that conversation, the seat's budget and models, its room). At its cap, or where a check refuses, the seat leaves the meet with why.
+3. **Listening.** A run of the seat waiting in the meet hears it: a held wait call is handed it in the seat's node, and a run parked on the meet is carried on by it in its own session ([below](#a-run-waits-in-a-meet)). Settled under that run; a closing message takes the meet off its row in the same write.
+4. **A run of the seat in the meet** (its row names the meet) reads it as a note at its next step; a run on the meet's work (its conversation or its work item) joins the meet with the note. A run there that reads no note now leaves the seat `busy_on_work`, since a second run on the work would duplicate it; one between steps on its own calls leaves it undecided until it works.
+5. **Room.** With none, a turn of its own starts in the session the seat has for the meet's work, on the call's item and for whom the caller works, decided by the checks a call decides the seat by (a person holding that conversation, the seat's budget and models, its room). At its cap, or where a check refuses, the seat leaves the meet with why.
 
 Every decision but "undecided" settles the delivery: it is recorded worked (under the run that took it, or `meet:<id>`), so **a meet's message never waits** on the inbox, aside or parked, and nothing is queued for later. A seat that leaves, or a message a run's note caps refuse, is told to the rest as the engine's own message in the meet. The engine's own messages, and a closed meet's, reach a run already in it or nobody: no turn starts and no seat leaves to hear the engine. A meet's closing message takes the meet off the run's row in the write that hands it over.
 
-**A hold takes the seat out of its open meets.** A pause, the company's hold, a company with no model, or a park on the seat's budget or models marks it left in every meet it is joined in, with that reason, the moment the hold lands, so a message that reached the held inbox in the race is stale when the hold lifts rather than run days later. The cap's hold does not: the seat's node decides its meet's messages on the held inbox.
+**A hold takes the seat out of its open meets.** A pause, the company's hold, a company with no model, or a park on the seat's budget or models marks it left in every meet it is joined in, with that reason, the moment the hold lands, so a message that reached the held inbox in the race is stale when the hold lifts rather than run days later. The cap's hold does not: the seat's node decides its meet's messages on the held inbox. While a seat's listing names a run in a meet, a parked one included, its node re-reads that held inbox every 10 seconds rather than every 2 minutes, so a missed nudge costs a waiting run seconds, not half its wait.
+
+#### A run waits in a meet
+
+A run joined in an open meet waits for its next message in one of two ways:
+
+- **Held**: the wait call is held for at most 4 minutes, under the tightest harness's park and the prompt cache. It returns the messages handed to it (one from each other seat at most), or early, as soon as other mail waits for the run, so a listening run still hears its requester and its lead. It also returns when the meet's record says the meet closed or the seat is out of it, and at its bound with nothing, naming who was asked and has not answered. A message handed to a call cut on the way is filed as the run's note, once.
+- **Parked**: the run ends its turn on an ask put to nobody. It holds no slot and spends nothing until the meet's next message, or other mail for it, carries it on in its own session.
+
+A wait is a place on the meet's record, and any message ends it, so a meet is stuck only once every seat in it waits. A wait that would leave nobody able to speak is refused (`everyone_waits`): another seat must be called, or joined with no live wait and a run that holds its slot and waits on nothing. The record's compare-and-set decides it, so of the last two seats to wait at once, exactly one is refused.
+
+#### The engine closes a meet
+
+Beside a seat's own close, the engine closes a meet in three cases:
+
+- its 16 messages are spent;
+- nothing was said in it for an hour, unless a joined seat's run still holds its slot and waits on nothing;
+- a leave leaves fewer than two seats in it.
+
+Each close is the engine's closing word and the close in one write, the word then delivered to every seat joined, so every waiting run hears it. A run that ends (`ended`), is lost (`lost`) or is stopped by a person (`stopped`) leaves every meet its row names, and the engine tells the rest. The [`maintenance` duty](seat-ownership.md#singleton-duties) runs the idle close and deletes a meet seven days after it closed.
 
 ### A seat's mailbox exists before the seat is running
 
@@ -1391,12 +1411,13 @@ sequenceDiagram
     A->>D: merged turns + coverage{nodes, complete: false}
 ```
 
-- **The question travels, not the data.** The asker reads its own store
+- **The question travels, not the data.** A data node asking reads its own store
   directly and scatters the same question over the broker's ephemeral
   request/reply: no stream, no consumer, no stored record, because a read of
   the event log must not grow it. The roster is the live data nodes, read off the presence
-  leases: a node without `data` keeps no event store and serves no API, so it
-  neither asks nor is asked; the asker is always a data node. The read
+  leases: a node without `data` keeps no event store, so it is never asked. It
+  still asks for the turns it runs (a seat's pauses, a meet's words), with no
+  part of its own, and is never named in `coverage`. The read
   ends once every data node on it has answered, by name, or at the budget,
   never at a count of replies: a draining node gives its lease back first
   and answers until it stops, and its answer is kept, but it never stands

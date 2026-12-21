@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/maintenance"
+	"github.com/crewlet/crewlet/internal/meet"
 )
 
 var base = time.Date(2026, 8, 23, 12, 0, 0, 0, time.UTC)
@@ -621,6 +622,9 @@ func TestAbsentLedgersContributeNoJobs(t *testing.T) {
 	if jobs := maintenance.ChannelJobs(nil); len(jobs) != 0 {
 		t.Fatalf("a nil channel store produced %d jobs", len(jobs))
 	}
+	if jobs := maintenance.MeetJobs(nil); len(jobs) != 0 {
+		t.Fatalf("a nil meet sweep produced %d jobs", len(jobs))
+	}
 	if jobs := maintenance.ScheduleJobs(nil); len(jobs) != 0 {
 		t.Fatalf("a nil schedule ledger produced %d jobs", len(jobs))
 	}
@@ -760,6 +764,38 @@ func TestTheIdleChannelJobDrivesTheSweeperThatAnnounces(t *testing.T) {
 		t.Errorf("the sweep saw cutoffs %v, want the tick's %v", ch.cutoffs, cutoff)
 	}
 	if n, err := jobs[1].Run(context.Background(), base, cutoff); err != nil || n != 5 {
+		t.Fatalf("purge Run = (%d, %v), want the store's count", n, err)
+	}
+}
+
+// A MEET GONE QUIET FOR AN HOUR IS CLOSED BY THE ENGINE'S SWEEP, AND ONE
+// CLOSED A WEEK IS DELETED, both once per fleet: the idle job hands the
+// sweeper the tick's cutoff, never its now, and answers the sweeper's count.
+//
+// Mutation: drive the store's purge from the idle job, swap the horizons, or
+// run either per node, and this goes red.
+func TestTheMeetSweepClosesAQuietMeetAndDeletesAClosedOne(t *testing.T) {
+	t.Parallel()
+	m := &fakeChannels{closed: 2, purged: 4}
+	jobs := maintenance.MeetJobs(m)
+	if len(jobs) != 2 {
+		t.Fatalf("jobs = %d, want the idle close and the purge", len(jobs))
+	}
+	idle, purge := jobs[0], jobs[1]
+	if idle.Name != "meets_idle" || idle.Scope != maintenance.Fleet || idle.Horizon() != meet.IdleClose {
+		t.Fatalf("idle job = %q scope %v horizon %v", idle.Name, idle.Scope, idle.Horizon())
+	}
+	if purge.Scope != maintenance.Fleet || purge.Horizon() != meet.Retention {
+		t.Fatalf("purge job = %q scope %v horizon %v", purge.Name, purge.Scope, purge.Horizon())
+	}
+	cutoff := base.Add(-meet.IdleClose)
+	if n, err := idle.Run(context.Background(), base, cutoff); err != nil || n != 2 {
+		t.Fatalf("idle Run = (%d, %v), want the sweeper's own count", n, err)
+	}
+	if len(m.cutoffs) != 1 || !m.cutoffs[0].Equal(cutoff) {
+		t.Errorf("the sweep saw cutoffs %v, want the tick's %v", m.cutoffs, cutoff)
+	}
+	if n, err := purge.Run(context.Background(), base, cutoff); err != nil || n != 4 {
 		t.Fatalf("purge Run = (%d, %v), want the store's count", n, err)
 	}
 }
