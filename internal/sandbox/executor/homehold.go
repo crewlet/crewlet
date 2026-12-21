@@ -95,12 +95,12 @@ func sharedStands(target string) string {
 // stood [heldLockBreak] polls is broken by one waiter alone: it claims the
 // break by an exclusive create of "$k.lock.X" (past a claim C that stood as
 // long, its claimer killed, of "$CLAIM.C": each name new), and takes the lock
-// by one rename of its token, written to "$k.take.<token>", over it, only
-// while it still holds X, so the lock is never absent and a stale breaker finds
-// X gone. A claim no stat dates is live; each take removes the claims, never a
-// take file. One that will not be made (its directory no longer takes a file)
-// fails at once, as one not had in [heldLockGiveUp] polls does, saying failed:
-// what was not done.
+// by renaming its token, from "$k.lockn.<token>", over it while it still holds
+// X: the lock is never absent, and a stale breaker finds X gone. A claim no
+// stat dates is live. Each take removes the claims and waiters' token files,
+// only after a take, so never a livelock: a breaker whose file went fails its
+// rename and waits on. One not made (its directory takes no file) fails at
+// once, as one not had in [heldLockGiveUp] polls does, saying failed.
 func heldLock(failed string) string {
 	// THE WINDOW the 30 s rule already assumes away: a holder stalled 30 s that
 	// releases between a breaker's check of X and its rename has the next
@@ -116,10 +116,10 @@ func heldLock(failed string) string {
 		`hlq=$(cat "$hlw" 2> /dev/null) || break; [ -n "$hlq" ] || break; hrw=$(date +%%s); `+
 		`hra=$(stat -c %%Y -- "$hlw" 2> /dev/null) || hra=$(stat -f %%m -- "$hlw" 2> /dev/null) || hra=; `+
 		`case $hra in ''|*[!0-9]*) break;; esac; %[5]s; [ "$hrg" -ge %[6]d ] || break; hlw=$hlw.$hlq; done; `+
-		`if [ -n "$hlt" ]; then [ "$(cat "$k.lock" 2> /dev/null)" = "$hls" ] && printf '%%s' "$hln" > "$k.take.$hln" && `+
-		`mv -f "$k.take.$hln" "$k.lock" && hlh=1; rm -f "$hlt" "$k.take.$hln"; fi; hls= hlb=0; continue; fi; `+
+		`if [ -n "$hlt" ]; then [ "$(cat "$k.lock" 2> /dev/null)" = "$hls" ] && printf '%%s' "$hln" > "$k.lockn.$hln" && `+
+		`mv -f "$k.lockn.$hln" "$k.lock" && hlh=1; rm -f "$hlt" "$k.lockn.$hln"; fi; hls= hlb=0; continue; fi; `+
 		`[ "$hlc" -lt %[2]d ] || { echo "crewlet: %[4]s: $k.lock stayed taken" >&2; exit 1; }; `+
-		`sleep %[3]s; hlc=$((hlc+1)) hlb=$((hlb+1)); done; rm -f "$k.lock".?*; `+
+		`sleep %[3]s; hlc=$((hlc+1)) hlb=$((hlb+1)); done; rm -f "$k.lock".?* "$k.lockn".?*; `+
 		`trap '[ "$(cat "$k.lock" 2> /dev/null)" != "$hln" ] || rm -f "$k.lock"' EXIT; trap 'exit 1' HUP INT TERM`,
 		heldLockBreak, heldLockGiveUp, heldLockPoll, failed, heldAge, heldLockBreak/10)
 }
