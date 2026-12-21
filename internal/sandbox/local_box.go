@@ -850,6 +850,9 @@ func (e *envFiles) release(at string) {
 // this process holds: one an engine killed mid-exec left, holding the run's
 // secrets, which no exec's own removal will now reach. Held under liveEnv's
 // lock, so an exec's file is held before it is written and never swept.
+// Only this process reaches these records: a box is attached by its launch
+// node alone, and a node is one process (the store's flock), so a file not
+// held here is a dead engine's, whose exec read it at its start or never ran.
 func (b *containerBox) sweepEnvFiles() {
 	records, err := b.layout.openRecords()
 	if err != nil {
