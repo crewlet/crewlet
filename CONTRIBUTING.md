@@ -243,7 +243,7 @@ go mod tidy -diff        # go.mod / go.sum are already what tidy would write
 scripts/check-signoff.sh # every commit the branch adds is signed off
 scripts/check-signoff_test.sh  # ... and that gate's own suite
 scripts/check-adr-numbers_test.sh  # the ADR number gate's own suite (CI also runs the gate, which needs the PR's number)
-scripts/release-commit_test.sh # a release commit's maker's and check's own suite (release-commit-test)
+scripts/release-commit_test.sh # the release commit's maker's and checks' own suite (release-commit-test)
 scripts/git-pin_test.sh        # the git recipe's and the pin check's own suite (git-test)
 scripts/chromium-pin_test.sh   # the Chromium recipe's and the pin check's own suite (chromium-test)
 scripts/node-pin_test.sh       # the floor Node's recipe's and the pin check's own suite (node-test)

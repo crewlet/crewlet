@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 #
 # check-release-tag.sh — fail unless a release tag names the commit
-# release-commit.sh makes: B, one parent C on main, adding only the dashboard
-# build; and R, B's one child on main, whose tree is C's, so main keeps C's
-# tree and B is in its history. release.yml runs this before it builds
-# anything; that the build in B is what C's source builds is the workflow's
-# next step, which needs npm.
+# release-commit.sh makes: B, whose one parent C is a commit main has stood at,
+# adding only the dashboard build and naming the Node that built it; and R, B's
+# one child on main, whose tree is C's, so main keeps C's tree and B is in its
+# history. release.yml runs this before it builds anything; that the build in B
+# is what C's source builds is check-release-build.sh's, which needs npm.
 #
 # A tag on any other commit is refused, an old-style tag on a plain main commit
 # included: its tree holds no dashboard build, so `go install …@<tag>` would
@@ -35,8 +35,10 @@ read -r -a parents <<<"$(git rev-list --parents -n 1 "$b")"
 [ "${#parents[@]}" -eq 2 ] ||
 	die "$tag's commit $b has $((${#parents[@]} - 1)) parents; a release commit has one, the main commit it builds." "$remedy"
 c="${parents[1]}"
-git merge-base --is-ancestor "$c" "$main" ||
-	die "$tag's commit builds $c, which is not on $main." "$remedy"
+# First-parent, not ancestry: a commit inside a merged pull request is an
+# ancestor too, and main never stood at it.
+grep -qxF -- "$c" <<<"$(git rev-list --first-parent "$main")" ||
+	die "$tag's commit builds $c, which $main never stood at: it is unmerged, or inside a merged pull request." "$remedy"
 
 # Captured, not piped into the loop, so a failing git diff fails the check.
 changed="$(git diff --no-renames --name-only "$c" "$b")"
@@ -54,6 +56,10 @@ for built in static/dashboard/index.html static/protocol/protocol.js; do
 	git cat-file -e "$b:$built" 2>/dev/null ||
 		die "$tag's commit holds no $built, so \`go install …@$tag\` would embed no dashboard." "$remedy"
 done
+
+node="$(git log -1 --format='%(trailers:key=Node-Version,valueonly,separator=%x2C)' "$b")"
+[[ "$node" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+	die "$tag's commit names no Node it was built on (its Node-Version trailer reads '$node'), so nothing can rebuild it." "$remedy"
 
 # R: the one commit on main with B as a parent. A merge commit naming B, or two
 # children, is not the shape release-commit.sh makes.

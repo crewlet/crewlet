@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 #
-# release-commit_test.sh — the suite of release-commit.sh and
-# check-release-tag.sh, the two halves of a release's commit: one makes it,
-# the other holds the tag to it.
+# release-commit_test.sh — the suite of a release's commit: release-commit.sh,
+# which makes it, and check-release-tag.sh and check-release-build.sh, which
+# hold a tag's place in history and its build's bytes to it.
 #
-# Both read and write git history, which no Go test reaches, and regress
+# All three work on git history, which no Go test reaches, and regress
 # silently: a maker whose R misses part of B leaves a build on main, and a
 # check that stops failing publishes a tag whose `go install` embeds no
-# dashboard. Each case builds a throwaway repository and runs the REAL scripts
+# dashboard, or one its source never built. Each case builds a throwaway repository and runs the REAL scripts
 # against it, with the person's git environment and configuration out of
 # reach, as check-signoff_test.sh says why.
 set -euo pipefail
@@ -21,6 +21,7 @@ unset CDPATH
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MAKE_IT="$SCRIPT_DIR/release-commit.sh"
 CHECK="$SCRIPT_DIR/check-release-tag.sh"
+REBUILD="$SCRIPT_DIR/check-release-build.sh"
 
 TMPROOT="$(mktemp -d)"
 trap 'rm -rf "$TMPROOT"' EXIT
@@ -80,13 +81,15 @@ run() { # <name> <want:pass|fail> <words the output says> <command…>
 r="$(newrepo made)"
 build "$r"
 run "a release commit is made on main's commit" pass "on branch release/v0.2.0" \
-	bash -c "cd '$r' && '$MAKE_IT' v0.2.0 main"
+	bash -c "cd '$r' && '$MAKE_IT' v0.2.0 main v26.3.1"
 run "B adds the build" pass "static/dashboard/index.html" \
 	git -C "$r" diff --name-only release/v0.2.0^^ release/v0.2.0^
 run "R restores main's tree" pass "" \
 	test "$(git -C "$r" rev-parse release/v0.2.0^{tree})" = "$(git -C "$r" rev-parse main^{tree})"
 run "both commits are signed off" pass "2" \
 	bash -c "git -C '$r' log --format=%B -2 release/v0.2.0 | grep -c '^Signed-off-by: Release Bot <release-bot@example.com>$'"
+run "B names the Node that built it" pass "v26.3.1" \
+	git -C "$r" log -1 --format='%(trailers:key=Node-Version,valueonly)' release/v0.2.0^
 land "$r" v0.2.0
 run "the tag it makes, landed as a merge commit, passes" pass "removes it on main" \
 	bash -c "cd '$r' && '$CHECK' v0.2.0 main"
@@ -95,23 +98,69 @@ git -C "$r" commit -qam "feat: later work"
 run "main moving on after the release keeps the tag valid" pass "removes it on main" \
 	bash -c "cd '$r' && '$CHECK' v0.2.0 main"
 
+git -C "$r" tag v0.3.0 release/v0.2.0
+run "a tag on R fails" fail "never stood at" bash -c "cd '$r' && '$CHECK' v0.3.0 main"
+git -C "$r" tag v0.4.0 main^
+run "a tag on the release's merge commit fails" fail "has 2 parents" bash -c "cd '$r' && '$CHECK' v0.4.0 main"
+
+# The rebuild. The good build is written out here as what `make dashboard`
+# would write from C; each other one departs from it by one file.
+rebuild() { # <name> <want> <says> <more of the build command>
+	run "$1" "$2" "$3" bash -c "cd '$r' && '$REBUILD' v0.2.0 bash -c '
+		mkdir -p static/dashboard/assets static/protocol
+		echo shell >static/dashboard/index.html
+		echo app >static/dashboard/assets/index-abc.js
+		echo protocol >static/protocol/protocol.js
+		printf \"*\\n!.gitignore\\n\" | tee static/dashboard/.gitignore >static/protocol/.gitignore
+		$4'"
+}
+# Mutations, red: compare nothing; compare without the forced add; leave the
+# trees as checked out before the build.
+rebuild "a build its source reproduces passes" pass "is what" ""
+rebuild "a byte that differs fails, naming the file" fail "M	static/dashboard/index.html" \
+	"echo other >static/dashboard/index.html"
+rebuild "a file only the tag has fails, naming it" fail "D	static/dashboard/assets/index-abc.js" \
+	"rm static/dashboard/assets/index-abc.js"
+rebuild "a file only the rebuild has fails, naming it" fail "A	static/protocol/extra.js" \
+	"echo extra >static/protocol/extra.js"
+rebuild "a build that fails is not a match" fail "the build of" "exit 3"
+run "the rebuild leaves the caller's checkout alone" pass "" \
+	bash -c "cd '$r' && [ \"\$(git rev-parse --abbrev-ref HEAD)\" = main ] && git diff --quiet HEAD"
+
 r="$(newrepo empty)"
 build "$r"
 git -C "$r" add -f static && git -C "$r" commit -qm "chore: a main that still commits the build"
 run "a build main already carries makes an empty B" pass "on branch release/v0.2.0" \
-	bash -c "cd '$r' && '$MAKE_IT' v0.2.0 main"
+	bash -c "cd '$r' && '$MAKE_IT' v0.2.0 main v26.3.1"
 land "$r" v0.2.0
 run "an empty B passes" pass "removes it on main" bash -c "cd '$r' && '$CHECK' v0.2.0 main"
+run "a build main commits does not stand in for the rebuild" fail "D	static/dashboard/index.html" \
+	bash -c "cd '$r' && '$REBUILD' v0.2.0 bash -c 'mkdir -p static/dashboard static/protocol; echo protocol >static/protocol/protocol.js; echo stray >static/dashboard/stray.js'"
 
 r="$(newrepo refusals)"
-run "an unbuilt checkout is refused" fail "make dashboard" bash -c "cd '$r' && '$MAKE_IT' v0.2.0 main"
+run "an unbuilt checkout is refused" fail "make dashboard" bash -c "cd '$r' && '$MAKE_IT' v0.2.0 main v26.3.1"
 build "$r"
-run "a version that is not semver is refused" fail "not a release version" bash -c "cd '$r' && '$MAKE_IT' 0.2.0 main"
+run "a version that is not semver is refused" fail "not a release version" bash -c "cd '$r' && '$MAKE_IT' 0.2.0 main v26.3.1"
+for version in v01.2.3 v1.2 v1.2.3-.. v1.2.3-01 v1.2.3+build; do
+	run "$version is refused" fail "not a release version" \
+		bash -c "cd '$r' && '$MAKE_IT' '$version' main v26.3.1"
+done
+run "a Node that is no release is refused" fail "not a Node release" \
+	bash -c "cd '$r' && '$MAKE_IT' v0.2.0 main 'v26 (latest)'"
+run "a pre-release version is accepted" pass "on branch release/v0.2.0-rc.1" \
+	bash -c "cd '$r' && '$MAKE_IT' v0.2.0-rc.1 main v26.3.1"
 git -C "$r" tag v0.1.0
-run "a version already tagged is refused" fail "tagged already" bash -c "cd '$r' && '$MAKE_IT' v0.1.0 main"
+run "a version already tagged is refused" fail "tagged already" bash -c "cd '$r' && '$MAKE_IT' v0.1.0 main v26.3.1"
 git -C "$r" checkout -q -b side
 echo side >>"$r/main.go" && git -C "$r" commit -qam "feat: unmerged"
-run "a commit main has not merged is refused" fail "not on main" bash -c "cd '$r' && '$MAKE_IT' v0.2.0 main"
+run "a commit main has not merged is refused" fail "not one main has stood at" bash -c "cd '$r' && '$MAKE_IT' v0.2.0 main v26.3.1"
+
+# Mutation, red: test ancestry, not main's first-parent line.
+git -C "$r" commit -q --allow-empty -m "feat: the pull request's last commit"
+git -C "$r" checkout -q main && git -C "$r" merge -q --no-ff --no-edit side
+git -C "$r" checkout -q --detach side^
+run "a commit inside a merged pull request is refused" fail "not one main has stood at" \
+	bash -c "cd '$r' && '$MAKE_IT' v0.2.0 main v26.3.1"
 
 # byhand <repo> <change in B> <change in R>: a release B and R made by hand
 # on main's commit, landed as a merge commit and B tagged v0.2.0, for a case
@@ -123,7 +172,7 @@ byhand() {
 	build "$r"
 	git -C "$r" add -f static
 	(cd "$r" && eval "$2")
-	git -C "$r" commit -qam "build(release): B"
+	git -C "$r" commit -qam "build(release): B" -m "${node-Node-Version: v26.3.1}"
 	b="$(git -C "$r" rev-parse HEAD)"
 	git -C "$r" read-tree -u --reset "$c"
 	(cd "$r" && eval "$3")
@@ -136,6 +185,29 @@ byhand() {
 r="$(newrepo byhand-ok)"
 byhand "$r" : :
 run "a B and R made by hand to the same shape pass" pass "removes it on main" \
+	bash -c "cd '$r' && '$CHECK' v0.2.0 main"
+
+# Mutation, red: accept a B with no trailer.
+r="$(newrepo no-node)"
+node="" byhand "$r" : :
+run "a release commit naming no Node fails" fail "names no Node" \
+	bash -c "cd '$r' && '$CHECK' v0.2.0 main"
+
+# Mutation, red: test ancestry, not main's first-parent line.
+r="$(newrepo inside)"
+git -C "$r" checkout -q -b side
+echo half >>"$r/main.go" && git -C "$r" commit -qam "feat: half a pull request"
+half="$(git -C "$r" rev-parse HEAD)"
+echo whole >>"$r/main.go" && git -C "$r" commit -qam "feat: the rest of it"
+git -C "$r" checkout -q main && git -C "$r" merge -q --no-ff --no-edit side
+git -C "$r" checkout -q --detach "$half"
+build "$r" && git -C "$r" add -f static
+git -C "$r" commit -qm "build(release): B" -m "Node-Version: v26.3.1"
+git -C "$r" tag v0.2.0
+git -C "$r" read-tree -u --reset "$half"
+git -C "$r" commit -qm "build(release): R"
+git -C "$r" checkout -q main && git -C "$r" merge -q --no-ff --no-edit "HEAD@{1}"
+run "a build on a commit inside a merged pull request fails" fail "never stood at" \
 	bash -c "cd '$r' && '$CHECK' v0.2.0 main"
 
 # Mutation, red: accept any changed path.
@@ -164,14 +236,14 @@ run "a removal that leaves part of the build on main fails" fail "does not resto
 
 r="$(newrepo unmerged)"
 build "$r"
-bash -c "cd '$r' && '$MAKE_IT' v0.2.0 main" >/dev/null
+bash -c "cd '$r' && '$MAKE_IT' v0.2.0 main v26.3.1" >/dev/null
 git -C "$r" tag v0.2.0 release/v0.2.0^
 run "a tag whose release pull request is not merged fails" fail "merge its release pull request first" \
 	bash -c "cd '$r' && '$CHECK' v0.2.0 main"
 
 r="$(newrepo direct-merge)"
 build "$r"
-bash -c "cd '$r' && '$MAKE_IT' v0.2.0 main" >/dev/null
+bash -c "cd '$r' && '$MAKE_IT' v0.2.0 main v26.3.1" >/dev/null
 git -C "$r" merge -q --no-ff --no-edit "release/v0.2.0^"
 git -C "$r" tag v0.2.0 release/v0.2.0^
 run "B merged into main without its removal fails" fail "is a parent of the merge commit" \

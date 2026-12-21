@@ -792,10 +792,11 @@ adr-number-test: ## run the ADR number gate's own suite (ci: sign-off)
 	@scripts/check-adr-numbers_test.sh
 
 # The OWN SUITE of a release's commit: scripts/release-commit.sh, which makes
-# it, and scripts/check-release-tag.sh, which release.yml holds a tag to. Both
-# read git history no Go test reaches, and each fails silently: a maker whose
-# second commit misses part of the build leaves it on main, and a check that
-# stops failing publishes a tag whose `go install` embeds no dashboard.
+# it, and scripts/check-release-tag.sh and check-release-build.sh, which
+# release.yml holds a tag to. All read git history no Go test reaches, and each
+# fails silently: a maker whose second commit misses part of the build leaves it
+# on main, and a check that stops failing publishes a tag whose `go install`
+# embeds no dashboard.
 release-commit-test: ## run the release commit's own suite (ci: sign-off)
 	@scripts/release-commit_test.sh
 

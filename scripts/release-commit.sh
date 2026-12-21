@@ -9,18 +9,22 @@
 # Why a tag needs the build in its own commit: `go install …@<tag>` builds the
 # module's tree at the tag, and package static embeds whatever static/dashboard
 # holds there. Main need not commit it (a committed build is rewritten by every
-# pull request that touches the dashboard), so the tag's commit carries it. Why B stays in main's history rather than off it: `git
-# tag --merged` (the shipped check), Go's pseudo-versions (a later main commit
-# names its newest ancestor tag) and `git describe` all read ancestry.
+# pull request that touches the dashboard), so the tag's commit carries it. Why
+# B stays in main's history rather than off it: `git tag --merged` (the shipped
+# check), Go's pseudo-versions (a later main commit names its newest ancestor
+# tag) and `git describe` all read ancestry.
 #
 # R is written from C's own tree, so it removes exactly what B added, B empty
-# or not (an empty B is a build main already carried). check-release-tag.sh
-# holds a pushed tag to this shape. RELEASING.md has the runbook; the
-# release-commit workflow runs this.
+# or not (an empty B is a build main already carried). B's Node-Version trailer
+# names the Node that built it, for release.yml to rebuild on: a newer one may
+# write other bytes. check-release-tag.sh and check-release-build.sh hold a
+# pushed tag to all of it. RELEASING.md has the runbook; the release-commit
+# workflow runs this.
 #
-# Usage: scripts/release-commit.sh <version> <main>
-#   with C checked out, its dashboard built (`make dashboard`), and git's
-#   user.name and user.email set to the identity that signs both commits off.
+# Usage: scripts/release-commit.sh <version> <main> <node version>
+#   with C checked out, its dashboard built (`make dashboard`) on the Node whose
+#   `node --version` is given, and git's user.name and user.email set to the
+#   identity that signs both commits off.
 # Leaves branch release/<version> at R, and prints B and R.
 set -euo pipefail
 
@@ -33,17 +37,24 @@ die() {
 	exit 1
 }
 
-[ $# -eq 2 ] || die "usage: scripts/release-commit.sh <version> <main>"
-version="$1" main="$2"
-[[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] ||
-	die "'$version' is not a release version: v<major>.<minor>.<patch>, with an optional -<pre-release>."
+[ $# -eq 3 ] || die "usage: scripts/release-commit.sh <version> <main> <node version>"
+version="$1" main="$2" node="$3"
+# Semver's own grammar, less build metadata: an image tag cannot hold its `+`.
+number='(0|[1-9][0-9]*)'
+identifier='(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)'
+[[ "$version" =~ ^v$number\.$number\.$number(-$identifier(\.$identifier)*)?$ ]] ||
+	die "'$version' is not a release version: v<major>.<minor>.<patch>, with an optional -<pre-release>, as semver writes them."
+[[ "$node" =~ ^v$number\.$number\.$number$ ]] ||
+	die "'$node' is not a Node release: give what \`node --version\` printed where the dashboard was built."
 git rev-parse --verify --quiet "refs/tags/$version" >/dev/null &&
 	die "$version is tagged already; a release version is never reused."
 c="$(git rev-parse --verify HEAD)"
 git rev-parse --verify --quiet "$main^{commit}" >/dev/null ||
 	die "'$main' does not name a commit in this checkout." "run:  git fetch origin main"
-git merge-base --is-ancestor "$c" "$main" ||
-	die "the checked-out commit $c is not on $main: a release is cut from a commit main has merged."
+# First-parent, not ancestry: a commit inside a merged pull request is an
+# ancestor too, and main never stood at it, so nothing tested its tree.
+grep -qxF -- "$c" <<<"$(git rev-list --first-parent "$main")" ||
+	die "the checked-out commit $c is not one $main has stood at: a release is cut from main's own line, never from inside a pull request."
 [ -z "$(git status --porcelain --untracked-files=no)" ] ||
 	die "the checkout has changes to tracked files; check out the commit clean, then build."
 for built in static/dashboard/index.html static/protocol/protocol.js; do
@@ -69,6 +80,7 @@ The commit $version's tag names: $c with the dashboard build that
 \`go install …@$version\` embeds. The next commit restores $c's tree,
 so main's stays as it was (RELEASING.md).
 
+Node-Version: $node
 Signed-off-by: $name <$email>
 EOF
 )"
