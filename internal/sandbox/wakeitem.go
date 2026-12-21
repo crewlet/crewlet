@@ -355,6 +355,45 @@ func (e *WakeRefused) Error() string {
 	return "sandbox: the hand-back refuses " + strings.Join(said, ", ")
 }
 
+// handBackPlace is where wake id sits on notes, its item and its place there,
+// and why a hand-back by job launch refuses it, "" for none: THE RULE both
+// [PendingStore.HandBackWakes] and [PendingRun.HandBackRefused] hold it to.
+func handBackPlace(notes []RunNote, launch, id string) (item, wake int, why HandBackWhy) {
+	item = slices.IndexFunc(notes, func(n RunNote) bool { return n.holdsWake(id) })
+	if item < 0 || notes[item].For != launch || notes[item].WakeEnd() == types.JoinUnread {
+		return item, -1, HandBackNotHanded
+	}
+	wake = slices.IndexFunc(notes[item].Wake.Wakes, func(w SealedWake) bool { return w.ID == id })
+	if notes[item].Wake.Wakes[wake].From != "" {
+		return item, wake, HandBackFromRun
+	}
+	return item, wake, ""
+}
+
+// HandBackRefused is what a hand-back of ids by job launch meets on the run as
+// r holds it, nil where it would be taken: [ErrWakeClosed] for a job the run no
+// longer runs or an ending decided, [*WakeRefused] naming each wake refused.
+// Read ahead of [PendingStore.HandBackWakes] by a caller that records the
+// hand-back elsewhere FIRST, whose write then holds the same rule live.
+func (r PendingRun) HandBackRefused(launch string, ids []string) error {
+	if launch == "" || len(ids) == 0 {
+		return fmt.Errorf("sandbox: a hand-back on run %s names its job and a wake", r.TurnID)
+	}
+	if r.LaunchID != launch || !slices.Contains(ItemStatuses, r.Status) || r.Ending != nil {
+		return fmt.Errorf("sandbox: a hand-back on run %s's job %s: %w", r.TurnID, launch, ErrWakeClosed)
+	}
+	var refused map[string]HandBackWhy
+	for _, id := range ids {
+		if _, _, why := handBackPlace(r.Steer.Notes, launch, id); why != "" {
+			refused = withRefusal(refused, id, why)
+		}
+	}
+	if refused != nil {
+		return &WakeRefused{Wakes: refused}
+	}
+	return nil
+}
+
 // HandBackWakes marks every wake of ids handed back by the run's job launch.
 // See the contract on [PendingStore].
 //
@@ -382,20 +421,15 @@ func (s *CoordStore) HandBackWakes(ctx context.Context, turnID, launch string, i
 		notes := slices.Clone(run.Steer.Notes)
 		changed := false
 		for _, id := range ids {
-			i := slices.IndexFunc(notes, func(n RunNote) bool { return n.holdsWake(id) })
-			if i < 0 || notes[i].For != launch || notes[i].WakeEnd() == types.JoinUnread {
-				refused = withRefusal(refused, id, HandBackNotHanded)
+			i, w, why := handBackPlace(notes, launch, id)
+			if why != "" {
+				refused = withRefusal(refused, id, why)
 				continue
 			}
 			item := notes[i]
 			section := *item.Wake
 			section.Wakes = slices.Clone(section.Wakes)
-			w := slices.IndexFunc(section.Wakes, func(w SealedWake) bool { return w.ID == id })
-			switch {
-			case section.Wakes[w].From != "":
-				refused = withRefusal(refused, id, HandBackFromRun)
-				continue
-			case section.Wakes[w].HandedBack == nil:
+			if section.Wakes[w].HandedBack == nil {
 				section.Wakes[w].HandedBack = &WakeHandBack{At: at, Launch: launch}
 				item.Wake = &section
 				notes[i], changed = item, true

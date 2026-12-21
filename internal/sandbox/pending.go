@@ -2931,8 +2931,9 @@ type PendingStore interface {
 	// else [ErrWakeClosed]. All or nothing: a wake of an item not filed for
 	// that job or never served to it, or another run's message, refuses the
 	// whole with [*WakeRefused]. One already handed back is left as it is. No
-	// fence. The engine then runs its delivery as its writer's own turn, though
-	// a step read it.
+	// fence. The engine records the hand-back on its ledger FIRST, having read
+	// the rule ahead ([PendingRun.HandBackRefused]), and runs its delivery as
+	// its writer's own turn, though a step read it.
 	HandBackWakes(ctx context.Context, turnID, launch string, ids []string) ([]RunNote, error)
 
 	// JoinMeet adds meet id to the run's [PendingRun.Meets], reporting
