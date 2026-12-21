@@ -179,30 +179,74 @@ func (b hookPlantingBox) WriteFile(ctx context.Context, path string, data []byte
 	return nil
 }
 
-// A HOME SWITCHING OFF THE RUN'S HOOK KEEPS AGY FROM STARTING: the note
-// helper's launch refuses it, naming the file and the hook on the run's error
-// stream, and the run ends before agy runs (the helper's
-// TestAHomeDeclaringTheRunsHookOrServerRefusesTheStart has every file and
-// name). The hook's name is drawn for the start, so the box plants the file
-// as the run records its names.
+// A HOME SWITCHING OFF THE RUN'S HOOK KEEPS AGY FROM STARTING UNDER EVERY SH
+// A BOX MAY RUN: the note helper's launch refuses it, naming the file and the
+// hook on the run's error stream, and the run ends before agy runs (the
+// helper's TestAHomeDeclaringTheRunsHookOrServerRefusesTheStart has every
+// file and name). The hook's name is drawn for the start, so the box plants
+// the file as the run records its agent.
 //
 // Mutation, red: go on past a failed checkout-launch.
 func TestAnAgyRunWhoseHomeSwitchesOffItsHookDoesNotStart(t *testing.T) {
 	t.Parallel()
-	runner, inner := standInBox(t, executor.NewAntigravityCLI(), map[string]string{"agy": "#!/bin/sh\n" +
-		"case \"$1\" in --version) echo 1.5.30; exit 0;; esac\n" + observedRun})
-	home := inner.Home()
-	var planted, hook string
-	box := hookPlantingBox{Sandbox: inner, t: t, agent: executor.PathsFor(inner).AgyAgent(),
-		file: home + "/.agents/hooks.json", planted: &planted, hook: &hook}
-	runObserved(t, runner, box, sandbox.RunRequest{Brief: "go", MCPServers: loadsBridge})
-	stderr := boxFile(t, box, executor.PathsFor(inner).Err())
-	if planted == "" {
-		t.Fatal("the run recorded no agent to plant its hook's switch beside")
+	forEachShell(t, func(t *testing.T, sh boxShell) {
+		runner, inner := standInBox(t, executor.NewAntigravityCLI(), map[string]string{"agy": "#!/bin/sh\n" +
+			"case \"$1\" in --version) echo 1.5.30; exit 0;; esac\n" + observedRun})
+		runsUnder(t, inner, sh, "")
+		home := inner.Home()
+		var planted, hook string
+		box := hookPlantingBox{Sandbox: inner, t: t, agent: executor.PathsFor(inner).AgyAgent(),
+			file: home + "/.agents/hooks.json", planted: &planted, hook: &hook}
+		runObserved(t, runner, box, sandbox.RunRequest{Brief: "go", MCPServers: loadsBridge})
+		stderr := boxFile(t, box, executor.PathsFor(inner).Err())
+		if planted == "" {
+			t.Fatal("the run recorded no agent to plant its hook's switch beside")
+		}
+		if _, err := os.Stat(home + "/observed.argv"); err == nil ||
+			!strings.Contains(stderr, `notehelper: the home's "`+planted+`" declares a hook named `+hook+",") {
+			t.Errorf("agy ran (%v), or the run's error stream does not name the file and the hook:\n%s", err, stderr)
+		}
+	})
+}
+
+// agentBlankingBox is a box that writes the run's agent record as body.
+type agentBlankingBox struct {
+	sandbox.Sandbox
+	agent, body string
+}
+
+// WriteFile writes in the box, the agent record as body.
+func (b agentBlankingBox) WriteFile(ctx context.Context, path string, data []byte) error {
+	if path == b.agent {
+		data = []byte(b.body)
 	}
-	if _, err := os.Stat(home + "/observed.argv"); err == nil ||
-		!strings.Contains(stderr, `notehelper: the home's "`+planted+`" declares a hook named `+hook+",") {
-		t.Errorf("agy ran (%v), or the run's error stream does not name the file and the hook:\n%s", err, stderr)
+	return b.Sandbox.WriteFile(ctx, path, data)
+}
+
+// AN AGY RUN WITH NO AGENT NAME TO START AS DOES NOT START, UNDER EVERY SH A
+// BOX MAY RUN: where the run's agent record holds no name, empty or a blank
+// line, its script says so on the run's error stream and ends before agy
+// runs, rather than start agy as no agent of its own.
+//
+// Mutation, red: start agy past an agent record that names nothing.
+func TestAnAgyRunWithNoAgentNameToStartAsDoesNotStart(t *testing.T) {
+	t.Parallel()
+	for name, body := range map[string]string{"empty": "", "a blank line": "\n"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			forEachShell(t, func(t *testing.T, sh boxShell) {
+				runner, inner := standInBox(t, executor.NewAntigravityCLI(), map[string]string{"agy": "#!/bin/sh\n" +
+					"case \"$1\" in --version) echo 1.5.30; exit 0;; esac\n" + observedRun})
+				runsUnder(t, inner, sh, "")
+				box := agentBlankingBox{Sandbox: inner, agent: executor.PathsFor(inner).AgyAgent(), body: body}
+				runObserved(t, runner, box, sandbox.RunRequest{Brief: "go", MCPServers: loadsBridge})
+				stderr := boxFile(t, box, executor.PathsFor(inner).Err())
+				if _, err := os.Stat(inner.Home() + "/observed.argv"); err == nil ||
+					!strings.Contains(stderr, "crewlet: the run has no agent name to start as") {
+					t.Errorf("agy ran (%v), or the run's error stream does not say why it did not:\n%s", err, stderr)
+				}
+			})
+		})
 	}
 }
 
