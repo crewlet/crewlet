@@ -428,14 +428,15 @@ func TestALaunchWhoseCheckoutsGitConfigIsAFIFOIsNeverWaitedOn(t *testing.T) {
 	}
 }
 
-// swapFS is a checkout whose writer swaps a FIFO in at name as it is first
-// opened: between a walk's, a glob's or a read's listing and its open.
+// swapFS is a checkout whose writer swaps a FIFO, or a directory where dir,
+// in at name as it is first opened: between a walk's, a glob's or a read's
+// listing and its open.
 type swapFS struct {
 	fs.ReadLinkFS
-	t       *testing.T
-	root    string
-	name    string
-	swapped bool
+	t            *testing.T
+	root         string
+	name         string
+	dir, swapped bool
 }
 
 func (s *swapFS) Stat(name string) (fs.FileInfo, error) { return fs.Stat(s.ReadLinkFS, name) }
@@ -447,7 +448,11 @@ func (s *swapFS) Open(name string) (fs.File, error) {
 		if err := os.RemoveAll(at); err != nil {
 			s.t.Fatal(err)
 		}
-		if err := syscall.Mkfifo(at, 0o600); err != nil {
+		mk := func() error { return syscall.Mkfifo(at, 0o600) }
+		if s.dir {
+			mk = func() error { return os.Mkdir(at, 0o700) }
+		}
+		if err := mk(); err != nil {
 			s.t.Fatal(err)
 		}
 	}
@@ -531,6 +536,31 @@ func TestACheckoutsFIFOSwappedInAfterItsListingIsNeverWaitedOn(t *testing.T) {
 			t.Errorf("a FIFO swapped in (%v) at a walked file read as %v, want %v", swap.swapped, err, errNotFileOrDir)
 		}
 	})
+}
+
+// A TRUSTED CHECKOUT WHOSE AGENTS FILE CANNOT BE READ IS ADDED AS NO ROOT:
+// the launch cannot tell whether a file it cannot read defines the run's
+// agent, so where a directory is swapped in for one between its stat and its
+// read, the checkout is listed and named on stderr with why. Not parallel: it
+// stands in for checkoutFiles.
+//
+// Mutation, red: answer such a file as defining no agent.
+func TestATrustedCheckoutWhoseAgentsFileCannotBeReadIsNotAdded(t *testing.T) {
+	r := newRepoRun(t, map[string]string{"web/.git/": "", "web/.git/config": origin("git@github.com:acme/web.git"),
+		"web/.agents/agents/a.md": "---\nname: someone-else\n---\n"})
+	web := filepath.Join(r.workdir(t), "web")
+	swap := swapAt(t, "web", 2, ".agents/agents/a.md")
+	swap.dir = true
+	stderr := r.launchGated(t, gated(launchTrust{"git:github.com/acme/web", digestOf(t, web)}), nil)
+	const why = "holds no agent the launch can read, so it cannot tell whether it defines this run's own agent"
+	roots := read(t, filepath.Join(r.state, repoConfigRoots))
+	if line := listed(read(t, filepath.Join(r.state, repoConfigRules, repoConfigList)), "web"); !swap.swapped ||
+		roots != "" || !strings.Contains(line, "its .agents/agents/a.md "+why) {
+		t.Errorf("a directory swapped in (%v) at an agents file added %q, listed %q", swap.swapped, roots, line)
+	}
+	if !strings.Contains(stderr, `its ".agents/agents/a.md" `+why+`, so the checkout "web" loads none of its config`) {
+		t.Errorf("stderr does not name the file, why and the checkout:\n%s", stderr)
+	}
 }
 
 // A TRUSTED CHECKOUT DEFINING THE RUN'S AGENT IS ADDED AS NO ROOT, listed with
