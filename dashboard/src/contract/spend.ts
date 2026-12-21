@@ -88,7 +88,6 @@ export type WakeKind =
   | "chat_message"
   | "work_item"
   | "schedule"
-  | "colleague_ask"
   | "code_change"
   | "alarm"
   | "delegated_request"

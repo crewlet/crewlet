@@ -232,11 +232,6 @@ export interface FeedRow {
    *  event log narrows its live rows to one seat (`seat=`) exactly as the
    *  engine narrows the rows it pages in. Absent for an event about no seat. */
   agent_id?: string;
-  /** The agent-to-agent channel the event belongs to — the store's own
-   *  `channel_id`, on the live row and the seeded one alike, so the event log
-   *  narrows its live rows to one channel (`channel=`) exactly as the engine
-   *  narrows the rows it pages in. Absent on every event that is not A2A. */
-  channel_id?: string;
   /**
    * The filterable dimensions the store promoted out of the payload — present
    * on a row read from history (`events`), absent on a live one. A listing
@@ -2956,33 +2951,6 @@ export interface FleetAnswer {
 // ---------------------------------------------------------------------------
 // Knowledge
 // ---------------------------------------------------------------------------
-
-/** One open or closed agent-to-agent channel. */
-export interface A2AChannel {
-  id: string;
-  requester: string;
-  target: string;
-  messages: number;
-  opened_at: string;
-  last_at: string;
-  closed_at: string;
-}
-
-export interface A2AAnswer {
-  channels: A2AChannel[];
-  /** False when this node could not read the channel record at all — which
-   *  is not the same fact as a record with no channels in it. */
-  available: boolean;
-  /** Which channels were asked for (`open`, `closed` or `all`). Absent on an
-   *  answer that is not available. */
-  state?: string;
-  /** True when the record held more channels than one answer carries, so
-   *  `channels` is the most recently active of them rather than all of them.
-   *  Absent on an answer that is not available. */
-  truncated?: boolean;
-  /** Why the record could not be read, on an answer that is not available. */
-  note?: string;
-}
 
 export interface KnowledgeHit {
   id: string;
@@ -7109,9 +7077,8 @@ export interface TurnRow {
 /** What started a turn (`types.TriggerOrigin`). `kind` is `chat_message`
  *  (`id` the message's, `reason` the routing reason it reached the seat),
  *  `work_item` (`id` the item's key, `reason` the tracker's), `schedule` (`id`
- *  its name), `colleague_ask` (`id` the colleague channel's), `code_change`
- *  (`id` the change as the Gitlet screens name it, `web!42`, `reason` the code
- *  notice's), `alarm` (`id` the alarm instance as the alarms page names it,
+ *  its name), `code_change` (`id` the change as the Gitlet screens name it,
+ *  `web!42`, `reason` the code notice's), `alarm` (`id` the alarm instance as the alarms page names it,
  *  `reason` its transition: `fired` or `cleared`), `delegated_request`
  *  (`id` the request a delegate decides, `reason` its act) or `followup`
  *  (`id` the follow-up the seat scheduled for itself). OPEN, for
@@ -7121,7 +7088,6 @@ export interface TurnOrigin {
     | "chat_message"
     | "work_item"
     | "schedule"
-    | "colleague_ask"
     | "code_change"
     | "alarm"
     | "delegated_request"
@@ -9305,7 +9271,6 @@ export interface QueryMap {
   page_activity: PageActivityAnswer;
   page_reads: PageReadsAnswer;
   page_revision: PageRevisionBody;
-  a2a_channels: A2AAnswer;
   knowledge: KnowledgeAnswer;
   colleague: ColleagueAnswer;
   config: CompanyDocument | null;
