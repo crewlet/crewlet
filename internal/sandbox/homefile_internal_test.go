@@ -154,19 +154,20 @@ func TestAHomeFilesResolutionBoundIsLinuxs(t *testing.T) {
 // what a killed record write staged among them; another writer's stage beside
 // it, a backend's own, one another directory's records name, a link, a
 // directory, a recorded name without the stage's prefix, one physically out of
-// the home, all stay. Records reached through a link are refused whole; none
-// at all is nothing to clear.
+// the home, one a record that is a link names, all stay. Records reached
+// through a link are refused whole; none at all is nothing to clear.
 //
 // Mutation: drop the prefix check, the physical check of the records or of a
-// stage's directory, or the regular-file check, and a kept file goes.
+// stage's directory, or the regular-file check of a stage or a record, and a
+// kept file goes.
 func TestAHomeFilesClearRemovesWhatItsRecordsNameAndNothingElseInEveryShell(t *testing.T) {
 	t.Parallel()
 	for shell, argv := range sweepShells(t) {
 		t.Run(shell, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
-			for _, d := range []string{"home/d/.crewlet-home-D", "home/.crewlet/home-staged/run-1",
-				"home/.crewlet/home-staged/run-2", "outside/recs"} {
+			for _, d := range []string{"home/d/.crewlet-home-D", "home/.crewlet/home-staged",
+				"home/.crewlet/other", "outside/recs"} {
 				if err := os.MkdirAll(filepath.Join(dir, d), 0o700); err != nil {
 					t.Fatal(err)
 				}
@@ -174,17 +175,18 @@ func TestAHomeFilesClearRemovesWhatItsRecordsNameAndNothingElseInEveryShell(t *t
 			spelled := filepath.Join(dir, "home.link")
 			files := map[string]string{
 				"home/d/.crewlet-home-A": "x", "home/d/.crewlet-home-B": "x", "home/d/.crewlet-tmp-x": "x",
+				"home/d/forged":           "d/.crewlet-home-B",
 				"home/d/.crewlet-write-y": "x", "home/d/notes": "x", "home/d/.crewlet-home-C": "x",
 				"outside/.crewlet-home-O": "x", "outside/.crewlet-home-V": "x", "outside/.crewlet-home-E": "x",
-				"home/.crewlet/home-staged/run-1/A":              "d/.crewlet-home-A",
-				"home/.crewlet/home-staged/run-1/L":              "d/.crewlet-home-L",
-				"home/.crewlet/home-staged/run-1/D":              "d/.crewlet-home-D",
-				"home/.crewlet/home-staged/run-1/O":              "../outside/.crewlet-home-O",
-				"home/.crewlet/home-staged/run-1/N":              "d/notes",
-				"home/.crewlet/home-staged/run-1/V":              "via/.crewlet-home-V",
-				"home/.crewlet/home-staged/run-1/.crewlet-tmp-r": "partial",
-				"home/.crewlet/home-staged/run-2/C":              "d/.crewlet-home-C",
-				"outside/recs/E":                                 "../outside/.crewlet-home-E",
+				"home/.crewlet/home-staged/A":              "d/.crewlet-home-A",
+				"home/.crewlet/home-staged/L":              "d/.crewlet-home-L",
+				"home/.crewlet/home-staged/D":              "d/.crewlet-home-D",
+				"home/.crewlet/home-staged/O":              "../outside/.crewlet-home-O",
+				"home/.crewlet/home-staged/N":              "d/notes",
+				"home/.crewlet/home-staged/V":              "via/.crewlet-home-V",
+				"home/.crewlet/home-staged/.crewlet-tmp-r": "partial",
+				"home/.crewlet/other/C":                    "d/.crewlet-home-C",
+				"outside/recs/E":                           "../outside/.crewlet-home-E",
 			}
 			for f, content := range files {
 				if err := os.WriteFile(filepath.Join(dir, f), []byte(content), 0o600); err != nil {
@@ -192,43 +194,40 @@ func TestAHomeFilesClearRemovesWhatItsRecordsNameAndNothingElseInEveryShell(t *t
 				}
 			}
 			for at, target := range map[string]string{"home.link": "home", "home/via": "../outside",
-				"home/d/.crewlet-home-L": "notes", "home/.crewlet/home-staged/run-3": "../../../outside/recs"} {
+				"home/d/.crewlet-home-L": "notes", "home/.crewlet/linked": "../../outside/recs",
+				"home/.crewlet/home-staged/K": "../../d/forged"} {
 				if err := os.Symlink(target, filepath.Join(dir, at)); err != nil {
 					t.Fatal(err)
 				}
 			}
-			clear := func(owner string) string {
+			clear := func(at string) string {
 				t.Helper()
-				at := ".crewlet/home-staged/" + owner
 				cmd := exec.CommandContext(t.Context(), argv[0], append(argv[1:], "-c", homeClearScript)...) //nolint:gosec // the case's own script
 				cmd.Env = append(os.Environ(), homeDirVar+"="+spelled, homeRecordsVar+"="+spelled+"/"+at,
 					homeRecordsAt+"="+at)
 				out, err := cmd.Output()
 				if err != nil {
-					t.Fatalf("the clear of %s failed: %v (%s)", owner, err, out)
+					t.Fatalf("the clear of %s failed: %v (%s)", at, err, out)
 				}
 				return string(out)
 			}
-			for owner, want := range map[string]string{"run-1": homeCleared, "run-3": kubeOutside,
-				"run-4": homeCleared} {
-				if got := clear(owner); got != want+"\n" {
-					t.Errorf("the clear of %s said %q, want %q", owner, got, want+"\n")
-				}
-			}
-			for _, gone := range []string{"home/d/.crewlet-home-A", "home/.crewlet/home-staged/run-1"} {
-				if _, err := os.Lstat(filepath.Join(dir, gone)); err == nil {
-					t.Errorf("the clear left %s", gone)
+			for at, want := range map[string]string{".crewlet/home-staged": homeCleared,
+				".crewlet/linked": kubeOutside, ".crewlet/none": homeCleared} {
+				if got := clear(at); got != want+"\n" {
+					t.Errorf("the clear of %s said %q, want %q", at, got, want+"\n")
 				}
 			}
 			for f := range files {
-				if f == "home/d/.crewlet-home-A" || strings.HasPrefix(f, "home/.crewlet/home-staged/run-1/") {
-					continue
-				}
-				if _, err := os.Lstat(filepath.Join(dir, f)); err != nil {
+				_, err := os.Lstat(filepath.Join(dir, f))
+				switch cleared := f == "home/d/.crewlet-home-A" || strings.HasPrefix(f, "home/.crewlet/home-staged/"); {
+				case cleared && err == nil:
+					t.Errorf("the clear left %s", f)
+				case !cleared && err != nil:
 					t.Errorf("the clear took %s: %v", f, err)
 				}
 			}
-			for _, kept := range []string{"home/d/.crewlet-home-L", "home/d/.crewlet-home-D"} {
+			for _, kept := range []string{"home/d/.crewlet-home-L", "home/d/.crewlet-home-D",
+				"home/.crewlet/home-staged/K"} {
 				if _, err := os.Lstat(filepath.Join(dir, kept)); err != nil {
 					t.Errorf("the clear took %s: %v", kept, err)
 				}

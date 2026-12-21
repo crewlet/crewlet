@@ -370,8 +370,10 @@ func (s *FakeSandbox) dropRecord(env map[string]string) ExecResult {
 
 // clearStaged answers [homeClearScript] from the model: refused where the
 // records' directory is not physically where it is asked to be, else each
-// record's stage removed where it is a regular file of that name in the home,
-// then every file among the records.
+// regular record's stage removed where it is a regular file of that name in
+// its directory, resolved as the kernel does and physically in the home, then
+// every file among the records. A link among them is in the model's links,
+// never its files, so it is passed over, as the script does.
 func (s *FakeSandbox) clearStaged(env map[string]string) ExecResult {
 	s.mu.Lock()
 	defer s.mu.Unlock()

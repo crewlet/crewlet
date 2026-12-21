@@ -154,7 +154,7 @@ const homeDropScript = `rm -f -- "$` + homeRecordVar + `"`
 // The records' directory is entered only where it physically is
 // $CREWLET_STAGED_RECORDS_AT under the home, so a link a run put there leads
 // no removal elsewhere; a stage is removed only under its own name, a regular
-// file, physically in the home.
+// file, from within its directory once that is physically in the home.
 const homeClearScript = `h=$(cd -P -- "$` + homeDirVar + `" && pwd -P && echo .) || exit 1
 h=${h%??}
 cd -P -- "$` + homeRecordsVar + `" 2> /dev/null || { printf '%s\n' ` + homeCleared + `; exit 0; }
@@ -166,12 +166,10 @@ for r in *; do
 	case $b in
 	` + homeStagedPrefix + `?*)
 		case $s in */*) d=${s%/*} ;; *) d=. ;; esac
-		if d=$(cd -P -- "$h/$d/" 2> /dev/null && pwd -P && echo .); then
-			d=${d%??}
-			case $d/ in
-			"$h"/*) if [ -f "$d/$b" ] && [ ! -L "$d/$b" ]; then rm -f -- "$d/$b" || exit 1; fi ;;
-			esac
-		fi ;;
+		( cd -P -- "$h/$d/" 2> /dev/null || exit 0
+		p=$(pwd -P && echo .) || exit 1
+		case ${p%??}/ in "$h"/*) ;; *) exit 0 ;; esac
+		if [ -f "./$b" ] && [ ! -L "./$b" ]; then rm -f -- "./$b"; fi ) || exit 1 ;;
 	esac
 	rm -f -- "$r" || exit 1
 done
