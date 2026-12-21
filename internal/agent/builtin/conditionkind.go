@@ -141,8 +141,9 @@ func ConditionKind(err error) (string, bool) {
 }
 
 // hostCondition is a failure the host's operating system marked: a disk that
-// is full, read-only or failing, or a process out of file descriptors. Read by the error number the system call returned, never
-// by its words, and no wait clears any of them: somebody has to act on the host.
+// is full, read-only or failing, or a process out of file descriptors. Read
+// by the error number the system call returned, never by its words, and no
+// wait clears any of them: somebody has to act on the host.
 func hostCondition(err error) (conditionSaid, bool) {
 	switch {
 	case errors.Is(err, syscall.ENOSPC), errors.Is(err, syscall.EDQUOT):
