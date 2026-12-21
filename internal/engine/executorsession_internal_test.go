@@ -352,6 +352,39 @@ func TestAStopsAccountReadsEveryRoundsCalls(t *testing.T) {
 	}
 }
 
+// A RUN IS HELD TO EVERY ITEM IT OWES, not its head's alone: two items, the
+// second still the seat's with no typed answer, leave the delivery unmet; both
+// answered stand on the head's answer; a read that fails names its item and
+// leaves the delivery unknown.
+//
+// Mutation: read the head's item alone in answerOfEvery, and the second item's
+// silence lets the delivery stand.
+func TestARunIsHeldToEveryItemItOwes(t *testing.T) {
+	t.Parallel()
+	answers := func(by map[string]types.PickupAnswer, failing string) func(context.Context) (types.PickupAnswer, error) {
+		return func(ctx context.Context) (types.PickupAnswer, error) {
+			return answerOfEvery(ctx, []string{"w-1", "w-2"}, func(_ context.Context, item string) (types.PickupAnswer, error) {
+				if item == failing {
+					return "", errors.New("no data node answered")
+				}
+				return by[item], nil
+			})
+		}
+	}
+	typedThenSilent := map[string]types.PickupAnswer{"w-1": types.PickupTyped, "w-2": types.PickupUnanswered}
+	if delivered, known := heldToItem(t.Context(), "turn-1", []string{"w-1", "w-2"}, true, true,
+		answers(typedThenSilent, "")); delivered || !known {
+		t.Errorf("a run that answered one of two items: delivered %v known %v, want unmet", delivered, known)
+	}
+	both := map[string]types.PickupAnswer{"w-1": types.PickupTyped, "w-2": types.PickupFinished}
+	if got, err := answers(both, "")(t.Context()); err != nil || got != types.PickupTyped {
+		t.Errorf("both items answered read %q, %v, want the head's typed answer", got, err)
+	}
+	if _, err := answers(both, "w-2")(t.Context()); err == nil || !strings.Contains(err.Error(), "w-2") {
+		t.Errorf("a failed read of the second item = %v, want an error naming w-2", err)
+	}
+}
+
 // A LOST OR STOPPED PICKUP'S RUN IS HELD TO ITS ITEM (ADR-0122): a comment the
 // run's calls show delivered nothing while the item is still the seat's with no
 // typed answer on it; a typed answer, or an item that left the seat, lets the
