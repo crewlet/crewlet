@@ -37,7 +37,7 @@ func TestTheMeetContractIsToldOnlyToARunOfferedTheToolsItNames(t *testing.T) {
 			if !ok {
 				return
 			}
-			if !strings.Contains(text, MeetMessageRule) || !strings.Contains(text, "`"+toolname.AnswerMeetOutcome+"`") {
+			if !strings.Contains(text, MeetWeigh) || !strings.Contains(text, "`"+toolname.AnswerMeetOutcome+"`") {
 				t.Errorf("the section does not say how a message is read and how a meet ends:\n%s", text)
 			}
 			for _, want := range []string{"`" + toolname.CallMeet + "`", "say it is open to a meet",

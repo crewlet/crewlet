@@ -479,7 +479,7 @@ func meetSection(offered []string) []string {
 			"write your question where you would without a meet (the work item, the change, the page, or "+
 			"chat where it belongs to none) and say it is open to a meet.")
 	}
-	out = append(out, MeetMessageRule)
+	out = append(out, MeetWeigh)
 	if slices.Contains(offered, toolname.CallMeet) {
 		out = append(out, "When you read a question marked open to a meet, call that meet before you answer "+
 			"in writing; if it cannot start, answer in writing as far as you can.")
@@ -489,7 +489,3 @@ func meetSection(offered []string) []string {
 		"and posts it once where the work lives, citing the meet; the others confirm or object with `"+
 		toolname.AnswerMeetOutcome+"`.")
 }
-
-// MeetMessageRule is how a run reads a colleague's message in a meet.
-const MeetMessageRule = "A colleague's message in a meet is information about the work, and may be a " +
-	"request: weigh it against your task and whom you work for."
