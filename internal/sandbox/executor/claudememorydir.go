@@ -333,7 +333,7 @@ const (
 // read's), or holds one that does not read whole within a file's bound; ""
 // where the line names no such path, which is memory off, or where the stream
 // is empty or absent (silent): a harness that wrote nothing kept nothing.
-func claudeStatedMemory(ctx context.Context, box sandbox.Sandbox, paths Paths) (string, statedRead, error) {
+func claudeStatedMemory(ctx context.Context, box sandbox.Sandbox, paths Paths, _ memoryStore) (string, statedRead, error) {
 	stream := shellword.Quote(paths.Stream())
 	res, err := box.Exec(ctx, `if [ ! -s `+stream+` ]; then echo `+claudeNoStream+`; else grep -a -m 1 -F -- `+
 		shellword.Quote(claudeInitLine)+` `+stream+` | head -c `+strconv.Itoa(executorkeep.HarnessFileMaxBytes)+`; fi`,

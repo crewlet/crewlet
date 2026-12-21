@@ -157,14 +157,16 @@ const qwenProjects = "projects"
 
 // qwenStatedProjects is where the box's Qwen kept its project notes in the
 // run of the box's last launch ([memoryStore.Stated]): the directory under
-// projects/ that launch did not place them in. The launch empties projects/
-// first, so any other one there the run made, which a key the launch did not
-// know (an unread or unmeasured release, one updated under the run) does.
-// Silent where there is none, or no Qwen launch record; of several, the one
-// named by a measured rule for the box's workspace, where exactly one is, else
-// unread: the run started Qwen in another working directory too, or ran two
-// releases, so which is the seat's is not known.
-func qwenStatedProjects(ctx context.Context, box sandbox.Sandbox, paths Paths) (string, statedRead, error) {
+// projects/ that launch did not place them in, where the run left the
+// launch's own place alone ([memoryStore.wroteWherePlaced]), as it does under
+// a key the launch did not know (an unread or unmeasured release, one updated
+// under the run). A run that wrote at the launch's place kept them there
+// (silent), and any other directory is a Qwen started elsewhere in the box,
+// the model's own `qwen -p` in a checkout. The launch empties projects/ first;
+// one that could not says nothing of what it finds. Of several, the one named
+// by a measured rule for the box's workspace, where exactly one is, else unread.
+func qwenStatedProjects(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore) (string, statedRead,
+	error) {
 	raw, err := box.ReadFile(ctx, paths.memoryLaunchRecord())
 	switch {
 	case err != nil && setupRecordRefused(err):
@@ -174,9 +176,14 @@ func qwenStatedProjects(ctx context.Context, box sandbox.Sandbox, paths Paths) (
 	}
 	var rec memoryLaunch
 	_ = json.Unmarshal(raw, &rec) // one that does not read is no record, as a take reads it
-	if rec.Harness != QwenCodeName {
-		return "", statedSilent, nil // no Qwen launch, so no run of its to speak of
+	at := slices.IndexFunc(row.Scopes, func(s memoryScope) bool { return s.Dir == qwenProjects })
+	// NO QWEN LAUNCH, so no run of its to speak of, or one that left projects/
+	// as it stood: a directory there may be older than its run.
+	if rec.Harness != QwenCodeName || at < 0 || slices.Contains(rec.Uncleared, row.Scopes[at].stored()) {
+		return "", statedSilent, nil
 	}
+	places, _ := row.recordedPlaces(rec.Places, rec.Left)
+	own, placed := places[qwenProjects]
 	q := shellword.Quote
 	res, err := box.Exec(ctx, `w=$(cd -P -- `+q(path.Join(paths.Home, sandbox.WorkspaceSubdir))+
 		` 2>/dev/null && pwd -P) && printf 'W%s\0' "$w"
@@ -195,12 +202,17 @@ for d in * .[!.]* ..?*; do [ -d "$d" ] && [ ! -L "$d" ] && printf 'D%s\0' "$d"; 
 		switch {
 		case strings.HasPrefix(w, "W"):
 			realpath = w[1:]
-		case strings.HasPrefix(w, "D") && path.Join(qwenProjects, w[1:]) != rec.Places[qwenProjects]:
+		case strings.HasPrefix(w, "D") && path.Join(qwenProjects, w[1:]) != own:
 			made = append(made, w[1:])
 		}
 	}
 	if len(made) == 0 {
 		return "", statedSilent, nil
+	}
+	if placed {
+		if wrote, err := row.wroteWherePlaced(ctx, box, paths, rec, row.Scopes[at], places); err != nil || wrote {
+			return "", statedSilent, err
+		}
 	}
 	if len(made) > 1 {
 		made = slices.DeleteFunc(made, func(d string) bool { return !qwenMeasuredKey(realpath, d) })

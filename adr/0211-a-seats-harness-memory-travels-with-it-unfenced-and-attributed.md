@@ -214,11 +214,16 @@ its init line names whose status changed no earlier than the launch's record
 (a run cannot set that time), as an addition only. Its changes to notes the
 seat already held are not kept, and the seat's version stands
 (`held_by_seat`). A directory its harness names after the box's path (Qwen
-Code's project notes) is one per box, so the launch restores it at the place
-instead of where it predicted, two copies leaving the take unable to tell
-which the run wrote; its harness says nothing, so the place is the one
-directory under the scope the launch did not make, the scope having been
-emptied, and of several the one a measured rule names for the box, else none.
+Code's project notes) is one per start directory, so the launch restores it
+at the place instead of where it predicted, two copies leaving the take unable
+to tell which the run wrote. Its harness says nothing, so what the run wrote
+does: where it wrote in the launch's own directory, its notes are there, and
+any other is a harness started elsewhere in the box, never taken
+(`other_key`). Only where it left that one alone is the place a directory
+under the scope the launch did not make, the scope having been emptied; of
+several, the one a measured rule names for the box, else none. A write there
+is a status changed after the second of the launch's record, or anything not
+as the launch restored it: the restore itself mostly lies in that second.
 A note the launch left out of its restore that the run writes again can
 overwrite the seat's, as two boxes adding one path can; a place on a mount
 whose times come from another clock may be judged wrongly; a file the box's

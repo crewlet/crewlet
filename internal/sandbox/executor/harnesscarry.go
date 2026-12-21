@@ -1533,7 +1533,7 @@ func (row memoryStore) heldToStated(ctx context.Context, box sandbox.Sandbox, pa
 		return nil, nil // another harness's record, or a forged one: no place of this one's
 	}
 	sc := row.Scopes[at]
-	stated, read, err := row.Stated(ctx, box, paths)
+	stated, read, err := row.Stated(ctx, box, paths, row)
 	if err == nil {
 		_, err = keepStated(ctx, box, paths, harness, stated, read)
 	}

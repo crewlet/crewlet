@@ -613,15 +613,15 @@ func qwenLaunch(t *testing.T, r *Runner, box sandbox.Sandbox, paths Paths, req s
 // A QWEN RUN'S NOTES ARE KEPT WHATEVER KEY IT USED: where its Qwen kept its
 // project notes in a directory the launch did not predict (an unread release,
 // an early pre-release, one updated under the run, an unmeasured rule), the
-// take carries what the run added there under the token and names no directory
-// the launch made, and the next launch restores the seat's notes there and
-// takes from there. Of two, the one a measured rule names is the seat's; where
-// neither or both are, nothing is taken ([qwenStatedProjects]).
+// take carries what the run added there under the token, names its version of a
+// note the seat held (`held_by_seat`) and no directory the launch made, and the
+// next launch restores and takes there. Of two, the one a measured rule names
+// is the seat's; where neither or both are, none is ([qwenStatedProjects]).
 //
 // Mutations, each red: drop the row's Stated; restore a keyed scope at both
 // places; name the launch's own place as another key; refuse two one rule
-// singles out, or take one of two rules both name; judge or check the stated
-// place under the home, not Qwen's root.
+// singles out, or take one of two rules both name; judge the stated place under
+// the home, not Qwen's root; count the restore as the run's write.
 func TestAQwenRunsNotesAreKeptWhateverKeyItUsed(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -630,6 +630,8 @@ func TestAQwenRunsNotesAreKeptWhateverKeyItUsed(t *testing.T) {
 		// ambiguous is a row of which nothing is taken: named, its scope unkeyed
 		// where the launch predicted no directory, else each other_key.
 		ambiguous bool
+		// held is a row whose run also wrote, there, a note the seat held.
+		held bool
 	}{
 		{name: "unreadable version", printed: "qwen code",
 			dirs: func(_, h string) []string { return []string{h} }},
@@ -639,6 +641,8 @@ func TestAQwenRunsNotesAreKeptWhateverKeyItUsed(t *testing.T) {
 			dirs: func(_, h string) []string { return []string{h} }},
 		{name: "a rule no release measured has", printed: qwenKeyNewestRead,
 			dirs: func(string, string) []string { return []string{"-tmp-a-later-rule-0123"} }},
+		{name: "the launch's place left alone", printed: qwenKeyNewestRead, held: true,
+			dirs: func(string, string) []string { return []string{"-elsewhere"} }},
 		{name: "two, one by a measured rule", printed: "qwen code",
 			dirs: func(s, _ string) []string { return []string{s, "-elsewhere"} }},
 		{name: "two, neither by a measured rule", printed: qwenKeyNewestRead, ambiguous: true,
@@ -666,6 +670,9 @@ func TestAQwenRunsNotesAreKeptWhateverKeyItUsed(t *testing.T) {
 			for _, d := range dirs {
 				put(t, paths.QwenMemoryDir(), qwenProjects+"/"+d+"/memory/first.md", "written in "+d+"\n")
 			}
+			if tc.held {
+				put(t, paths.QwenMemoryDir(), qwenProjects+"/"+dirs[0]+"/memory/deploys.md", "Mondays\n")
+			}
 			take, err := r.TakeMemory(ctx, box, nil)
 			if err != nil {
 				t.Fatal(err)
@@ -690,6 +697,13 @@ func TestAQwenRunsNotesAreKeptWhateverKeyItUsed(t *testing.T) {
 			c := changes[stored+"first.md"]
 			if len(changes) != 1 || c.Captured == nil || *c.Captured != "written in "+dirs[0]+"\n" {
 				t.Fatalf("the take changes %v: want first.md from %s alone", keysOf(changes), dirs[0])
+			}
+			if tc.held {
+				if left[stored+"deploys.md"] != executorkeep.LeftHeldBySeat {
+					t.Errorf("the run's version of the seat's note is named %q, want %q", left[stored+"deploys.md"],
+						executorkeep.LeftHeldBySeat)
+				}
+				delete(left, stored+"deploys.md")
 			}
 			for p, why := range left {
 				if p != qwenProjects+"/"+dirs[len(dirs)-1] || len(dirs) == 1 || why != executorkeep.LeftOtherKey {
@@ -717,6 +731,169 @@ func TestAQwenRunsNotesAreKeptWhateverKeyItUsed(t *testing.T) {
 				t.Errorf("the next take changes %v, leaves out %v: want second.md alone", keysOf(changes), take.LeftOut)
 			}
 		})
+	}
+}
+
+// A QWEN RUN THAT WROTE AT THE LAUNCH'S PLACE KEPT ITS NOTES THERE, whatever a
+// Qwen started elsewhere in the box (the model's own `qwen -p` in a checkout)
+// left beside it: the launch's place is taken, the other directory named
+// `other_key`, and the next launch restores at the launch's place. A write is
+// a note added, changed or removed, in the launch record's own second too, in
+// a box that cannot time it as well; a note put back as it was, in a later
+// second; the extractor's own state, which no take carries; or a directory the
+// box cannot list, which leaves the scope out (`unlisted`).
+//
+// Mutations, each red: adopt a lone other directory whatever the launch's place
+// shows; judge that place by time alone, or by content alone; count no file
+// the row never carries, or none it cannot list.
+func TestAQwenRunThatWroteAtTheLaunchsPlaceKeepsItsNotesThere(t *testing.T) {
+	t.Parallel()
+	const note = "/memory/deploys.md"
+	write := func(rel, content string) func(*testing.T, string) {
+		return func(t *testing.T, own string) { t.Helper(); put(t, own, rel, content) }
+	}
+	for _, tc := range []struct {
+		name string
+		// later is a run that wrote after the launch record's second, untimed a
+		// box with no stat.
+		later, untimed bool
+		wrote          func(t *testing.T, own string)
+		// changed is the note the take changes, gone where the run removed it.
+		changed string
+		gone    bool
+		// unlisted is a run that left there what a listing cannot walk.
+		unlisted bool
+	}{
+		{name: "a note added", wrote: write("/memory/x.md", "x\n"), changed: "x.md"},
+		{name: "a note added later", later: true, wrote: write("/memory/x.md", "x\n"), changed: "x.md"},
+		{name: "a note added, untimed", untimed: true, wrote: write("/memory/x.md", "x\n"), changed: "x.md"},
+		{name: "a note changed", wrote: write(note, "Mondays\n"), changed: "deploys.md"},
+		{name: "a note removed", changed: "deploys.md", gone: true, wrote: func(t *testing.T, own string) {
+			t.Helper()
+			if err := os.Remove(own + note); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "every note removed, its directory too", changed: "deploys.md", gone: true,
+			wrote: func(t *testing.T, own string) {
+				t.Helper()
+				if err := os.RemoveAll(own); err != nil {
+					t.Fatal(err)
+				}
+			}},
+		{name: "a note put back as it was", later: true, wrote: write(note, "Fridays\n")},
+		{name: "the extractor's state", wrote: write("/meta.json", "{}\n")},
+		{name: "a directory it locked", unlisted: true,
+			wrote: func(t *testing.T, own string) { t.Helper(); lockedDir(t, own, "locked") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, box, _ := memoryBox(t)
+			r, paths := NewQwenCode(), PathsFor(box)
+			setQwenRelease(t, paths, qwenKeyNewestRead)
+			stored := qwenProjects + "/" + memoryKeyToken + "/memory/"
+			req := sandbox.RunRequest{Memory: &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{
+				{Path: stored + "deploys.md", Content: "Fridays\n"}}}}
+			qwenLaunch(t, r, box, paths, req)
+			own := readLaunchRecord(t, box).Places[qwenProjects]
+			if tc.later {
+				pastSecond(t, t.TempDir(), fileCtime(t, paths.memoryLaunchRecord()))
+			}
+			tc.wrote(t, filepath.Join(paths.QwenMemoryDir(), own))
+			put(t, paths.QwenMemoryDir(), qwenProjects+"/-elsewhere/memory/y.md", "y\n")
+			at := box
+			if tc.untimed {
+				at = noStat{Sandbox: box, path: statlessPath(t)}
+			}
+			take, err := r.TakeMemory(t.Context(), at, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			changes, want := changesByPath(take), 1
+			if tc.changed == "" {
+				want = 0
+			} else if c, ok := changes[stored+tc.changed]; !ok || (c.Captured == nil) != tc.gone {
+				t.Errorf("the take changes %v: want %s, gone %v", keysOf(changes), tc.changed, tc.gone)
+			}
+			if len(changes) != want {
+				t.Errorf("the take changes %v, want %d", keysOf(changes), want)
+			}
+			wantLeft := map[string]executorkeep.LeftOutReason{qwenProjects + "/-elsewhere": executorkeep.LeftOtherKey}
+			if tc.unlisted {
+				wantLeft[qwenProjects+"/"+memoryKeyToken] = executorkeep.LeftUnlisted
+			}
+			if left := leftByPath(take); !maps.Equal(left, wantLeft) {
+				t.Errorf("the take leaves out %v, want %v", left, wantLeft)
+			}
+			qwenLaunch(t, r, at, paths, req)
+			projects, _ := os.ReadDir(filepath.Join(paths.QwenMemoryDir(), qwenProjects))
+			if len(projects) != 1 || path.Join(qwenProjects, projects[0].Name()) != own {
+				t.Errorf("the next launch restored into %v, want %s alone", projects, own)
+			}
+		})
+	}
+}
+
+// WHERE A QWEN RUN KEPT ITS NOTES IS CHECKED IN THE BOX UNDER QWEN'S OWN ROOT, not
+// the home: a directory the run made a checkout of is left out, named so, and
+// nothing in it taken.
+//
+// Mutation, red: check the place under the home.
+func TestAQwenRunsPlaceIsCheckedUnderQwensRoot(t *testing.T) {
+	t.Parallel()
+	_, box, _ := memoryBox(t)
+	r, paths := NewQwenCode(), PathsFor(box)
+	setQwenRelease(t, paths, qwenKeyNewestRead)
+	qwenLaunch(t, r, box, paths, sandbox.RunRequest{Memory: &sandbox.HarnessMemory{}})
+	put(t, paths.QwenMemoryDir(), qwenProjects+"/-elsewhere/.git/HEAD", "ref: refs/heads/main\n")
+	put(t, paths.QwenMemoryDir(), qwenProjects+"/-elsewhere/memory/first.md", "first\n")
+	take, err := r.TakeMemory(t.Context(), box, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if left := leftByPath(take); len(take.Changes) != 0 ||
+		left[qwenProjects+"/"+memoryKeyToken] != executorkeep.LeftInCheckout {
+		t.Errorf("the take changes %v and leaves out %v: want nothing taken, the scope %q", takenPaths(take), left,
+			executorkeep.LeftInCheckout)
+	}
+}
+
+// A LAUNCH THAT COULD NOT EMPTY QWEN'S PROJECTS KEEPS NO PLACE FROM WHAT STAYED:
+// a directory there may be older than its run, so the take, which leaves the
+// scope out (`place_unusable`), names it as no run's, and the next launch that
+// can empty it restores where its rule places the notes.
+//
+// Mutation, red: read what an unemptied projects/ holds as the run's.
+func TestAQwenLaunchThatCouldNotEmptyItsProjectsKeepsNoPlaceFromThem(t *testing.T) {
+	t.Parallel()
+	_, box, _ := memoryBox(t)
+	r, paths := NewQwenCode(), PathsFor(box)
+	setQwenRelease(t, paths, qwenKeyNewestRead)
+	token := qwenProjects + "/" + memoryKeyToken
+	req := sandbox.RunRequest{Memory: &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{
+		{Path: token + "/memory/deploys.md", Content: "Fridays\n"}}}}
+	qwenLaunch(t, r, box, paths, req)
+	own := readLaunchRecord(t, box).Places[qwenProjects]
+	put(t, paths.QwenMemoryDir(), own+"/memory/x.md", "x\n")
+	lockedDir(t, paths.QwenMemoryDir(), qwenProjects+"/-stale/locked")
+	qwenLaunch(t, r, box, paths, req)
+	if rec := readLaunchRecord(t, box); !slices.Equal(rec.Uncleared, []string{token}) {
+		t.Fatalf("the launch named %v uncleared, want %s", rec.Uncleared, token)
+	}
+	take, err := r.TakeMemory(t.Context(), box, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if left := leftByPath(take); left[token] != executorkeep.LeftPlaceUnusable || len(take.Changes) != 0 {
+		t.Errorf("the take leaves out %v and carries %d changes: want %s, %q, and nothing", left, len(take.Changes),
+			token, executorkeep.LeftPlaceUnusable)
+	}
+	if err = os.Chmod(filepath.Join(paths.QwenMemoryDir(), qwenProjects, "-stale", "locked"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	qwenLaunch(t, r, box, paths, req)
+	if at := readLaunchRecord(t, box).Places[qwenProjects]; at != own {
+		t.Errorf("the next launch restored at %s, want %s", at, own)
 	}
 }
 

@@ -166,7 +166,7 @@ func (r *Runner) lastStated(ctx context.Context, box sandbox.Sandbox, paths Path
 	if !on || row.Stated == nil {
 		return "", nil
 	}
-	stated, read, err := row.Stated(ctx, box, paths)
+	stated, read, err := row.Stated(ctx, box, paths, row)
 	if err != nil {
 		return "", err
 	}
@@ -218,9 +218,9 @@ func keepStated(ctx context.Context, box sandbox.Sandbox, paths Paths, harness, 
 // where the launch places it, checked by name and in the box, emptied and
 // made, or refused ([memoryPlacing.alsoRefused]). A keyed scope is restored
 // there INSTEAD, its key predicted or none: its harness keeps one directory
-// per box, so two restored copies would leave the take unable to tell which
-// the run wrote, and the box's own word outranks a rule read off its
-// packages. It empties a place the box's last launch restored to that this
+// per start directory, so two restored copies would leave the take unable to
+// tell which the run wrote, and the box's own word outranks a rule read off
+// its packages. It empties a place the box's last launch restored to that this
 // one does not, as it empties a moved directory.
 func (r *Runner) placeAlso(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore,
 	stated string, prior priorMemory, p *memoryPlacing) error {
@@ -294,19 +294,16 @@ func (row memoryStore) firstAtStated(ctx context.Context, box sandbox.Sandbox, p
 		if !ok || !st.first {
 			continue
 		}
-		res, err := box.Exec(ctx, firstTakeCommand(paths.memoryLaunchRecord(), path.Join(row.Root(paths), st.place)),
-			sandbox.ExecOptions{})
-		if err == nil && res.ExitCode != 0 {
-			err = fmt.Errorf("exit %d", res.ExitCode)
-		}
+		changed, timed, err := runChanged(ctx, box, firstTakeCommand(paths.memoryLaunchRecord(),
+			path.Join(row.Root(paths), st.place)))
 		if err != nil {
-			return nil, nil, fmt.Errorf("executor: reading when the run wrote the seat's memory: %w", err)
+			return nil, nil, err
 		}
-		if res.Stdout == firstTakeUntimed {
+		if !timed {
 			untimed = append(untimed, sc.stored())
 			continue
 		}
-		for f := range strings.SplitSeq(res.Stdout, "\x00") {
+		for _, f := range changed {
 			if rel, ok := strings.CutPrefix(f, "./"); ok {
 				fresh[sc.stored()+"/"+rel] = true
 			}
@@ -315,41 +312,103 @@ func (row memoryStore) firstAtStated(ctx context.Context, box sandbox.Sandbox, p
 	return fresh, untimed, nil
 }
 
-// firstTakeUntimed is what [firstTakeCommand] answers in a box with no `stat`.
+// runChanged is the paths cmd, a [statusCommand], names in box, and false
+// where the box cannot time them.
+func runChanged(ctx context.Context, box sandbox.Sandbox, cmd string) ([]string, bool, error) {
+	res, err := box.Exec(ctx, cmd, sandbox.ExecOptions{})
+	if err == nil && res.ExitCode != 0 {
+		err = fmt.Errorf("exit %d", res.ExitCode)
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("executor: reading when the run wrote the seat's memory: %w", err)
+	}
+	if res.Stdout == firstTakeUntimed {
+		return nil, false, nil
+	}
+	return slices.DeleteFunc(strings.Split(res.Stdout, "\x00"), func(p string) bool { return p == "" }), true, nil
+}
+
+// wroteWherePlaced reports whether the run wrote in sc's directory where the
+// launch placed it, in places: anything there, a directory included (whose
+// status a removal changes), changed status after the launch record's second,
+// or what it holds is not what the launch restored. THE RECORD'S OWN SECOND
+// IS JUDGED BY CONTENT, never by time: the launch restores first and records
+// after ([Runner.restoreMemory]), mostly within one second, so there a time
+// alone would read the launch's restore as the run's write. A box that cannot
+// time anything is judged by content alone, and a directory it cannot list
+// whole counts as written: nothing shows the run left it alone.
+func (row memoryStore) wroteWherePlaced(ctx context.Context, box sandbox.Sandbox, paths Paths, rec memoryLaunch,
+	sc memoryScope, places map[string]string) (bool, error) {
+	changed, _, err := runChanged(ctx, box, changedAfterCommand(paths.memoryLaunchRecord(),
+		path.Join(row.Root(paths), places[sc.Dir])))
+	if err != nil || len(changed) > 0 {
+		return len(changed) > 0, err
+	}
+	others := map[string]bool{}
+	for _, s := range row.Scopes {
+		others[s.stored()] = s.Dir != sc.Dir
+	}
+	read, err := listMemory(ctx, box, paths, row, places, others)
+	if err != nil {
+		return false, err
+	}
+	held := read.listed()
+	for p, base := range rec.Base {
+		if !within(p, sc.stored()) {
+			continue
+		}
+		content, whole := read.files[p]
+		if !whole || base.Digest != executorkeep.FileDigest(content) || base.Executable != read.executable[p] {
+			return true, nil
+		}
+		delete(held, p)
+	}
+	return len(held)+len(read.never)+len(read.unlisted) > 0, nil
+}
+
+// firstTakeUntimed is what a [statusCommand] answers in a box with no `stat`.
 const firstTakeUntimed = "untimed\n"
 
-// firstTakeCommand names, each as `./` and its path under dir and NUL-ended,
-// every file below dir whose status changed no earlier than record's second
-// (none where record is gone): `stat -c %Z`, which coreutils and busybox
-// share, over find's batches, so no number of files makes one argument too
-// long. A box with no stat, or one that will not time the record, answers
-// [firstTakeUntimed].
-func firstTakeCommand(record, dir string) string {
+// firstTakeCommand names every file below dir whose status changed no earlier
+// than record's second ([statusCommand]).
+func firstTakeCommand(record, dir string) string { return statusCommand(record, dir, "! -type d ", 1) }
+
+// changedAfterCommand names dir and every path below it, directories too,
+// whose status changed after record's second ([statusCommand]).
+func changedAfterCommand(record, dir string) string { return statusCommand(record, dir, "", 0) }
+
+// statusCommand names, each as find names it from dir (`./` and its path, or
+// `.`) and NUL-ended, every path of find's which whose status changed after
+// record's second, or in it where same is 1 (none where record is gone):
+// `stat -c %Z`, which coreutils and busybox share, over find's batches, so no
+// number of files makes one argument too long. A box with no stat, or one that
+// will not time the record, answers [firstTakeUntimed].
+func statusCommand(record, dir, which string, same int) string {
 	q := shellword.Quote
 	return `command -v stat >/dev/null 2>&1 || { printf '%s' ` + q(firstTakeUntimed) + `; exit 0; }
 [ -e ` + q(record) + ` ] || [ -L ` + q(record) + ` ] || exit 0
 r=$(stat -c %Z -- ` + q(record) + ` 2>/dev/null) || r=
 case $r in '' | *[!0-9]*) printf '%s' ` + q(firstTakeUntimed) + `; exit 0 ;; esac
 cd -- ` + q(dir) + ` 2>/dev/null || exit 0
-find . ! -type d -exec sh -c ` + q(firstTakeEach) + ` _ "$r" {} +
+find . ` + which + `-exec sh -c ` + q(firstTakeEach) + ` _ "$r" ` + strconv.Itoa(same) + ` {} +
 exit 0`
 }
 
-// firstTakeEach prints, NUL-ended, each of its files after the first argument
-// whose status changed no earlier than that second ($1). Both are stat's
-// digits, with no leading zero (a padded one would order by its length). It
-// compares them as digits, nine at a time behind a 1 (so never past 2³¹, nor
-// read as octal): the clock passes 2³¹ on 2038-01-19, where a shell of 32-bit
-// integers (mksh) wraps. No chunk is past ten digits, but the check that says
+// firstTakeEach prints, NUL-ended, each path after its first two arguments
+// whose status changed after the second $1, or in it where $2 is 1. Both times
+// are stat's digits, with no leading zero (a padded one would order by its
+// length). It compares them as digits, nine at a time behind a 1 (so never past
+// 2³¹, nor read as octal): the clock passes 2³¹ on 2038-01-19, where a shell of
+// 32-bit integers (mksh) wraps. No chunk is past ten digits, but the check that says
 // so stays: it is what bounds x and y for the 32-bit gate
 // (TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers), and a file it
 // fails is taken as not the run's, never compared on.
-const firstTakeEach = `r=$1; shift; for f; do c=$(stat -c %Z -- "$f" 2>/dev/null) || continue
+const firstTakeEach = `r=$1 same=$2; shift 2; for f; do c=$(stat -c %Z -- "$f" 2>/dev/null) || continue
 case $c in '' | *[!0-9]*) continue ;; esac
 a=$c b=$r ge=; [ ${#a} -gt ${#b} ] && ge=1; [ ${#a} -lt ${#b} ] && ge=0
 while [ -z "$ge" ]; do case ${#a} in [1-9]) x=1$a y=1$b ;; *) x=1${a%"${a#?????????}"} y=1${b%"${b#?????????}"} ;; esac
 if [ ${#x} -gt 10 ] || [ ${#y} -gt 10 ]; then ge=0; elif [ "$x" -ne "$y" ]; then if [ "$x" -gt "$y" ]; then ge=1; else ge=0; fi
-else a=${a#"${x#1}"} b=${b#"${y#1}"}; [ -n "$a" ] || ge=1; fi; done
+else a=${a#"${x#1}"} b=${b#"${y#1}"}; [ -n "$a" ] || ge=$same; fi; done
 [ "$ge" = 0 ] || printf '%s\0' "$f"; done`
 
 // heldOnly is what a first take at a stated place carries of content, a file
