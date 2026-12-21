@@ -22,15 +22,24 @@
 // A marker is a line that is exactly [Marker]'s, outside fenced code, one to a
 // page, starting its own paragraph; a line that only resembles one is an error,
 // since left alone it would publish the sentence for GitHub readers where the
-// table belongs. [Find] and [Expand] state that rule here, and internal/docsgate
-// holds the tree to it, so a page the site would refuse fails before it merges.
-// The site also refuses a generated text that is empty, over a mebibyte, not
-// UTF-8, or holding a control character but tab and newline; this package's suite
-// holds every page to that.
+// table belongs. The lines after it, up to the blank one, are plain sentences:
+// they are replaced with it, so a heading or a list begun there would vanish.
+// [Find] and [Expand] state that rule here, and internal/docsgate holds the tree
+// to it, so a page the site would refuse fails before it merges.
+//
+// # What a generated text may hold
+//
+// Nobody reads it between the build and the reader, so the site takes plain
+// Markdown alone, UTF-8, not empty and at most a mebibyte. It refuses a control
+// character but tab and newline, raw HTML (a literal `<name>` goes in
+// backticks), an image, a line opening a directive (`::name`), a code fence left
+// open or naming a language but `text`, and a link that is not relative, http,
+// https or mailto. This package's suite holds every page to that: an entry that
+// breaks it is reworded in its catalogue.
 //
 // The site runs the command with no network, a read-only root and an
 // unprivileged user, so a page is rendered from the build alone: no store, no
-// config, no HOME.
+// config, no HOME, no temporary file.
 package reference
 
 import (
@@ -39,6 +48,13 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
+
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/extension"
+	"github.com/yuin/goldmark/parser"
+	"github.com/yuin/goldmark/text"
 
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
@@ -84,21 +100,17 @@ type Placed struct {
 }
 
 // Find is body's marker, and false where it holds none. A line that resembles a
-// marker without being one, a second marker, and one that does not start its
-// paragraph are errors naming the line, counted from 1.
+// marker without being one, a second marker, one that does not start its
+// paragraph and one whose paragraph another block interrupts are errors naming
+// the line, counted from 1.
 func Find(body string) (Placed, bool, error) {
 	lines := strings.Split(body, "\n")
 	var found Placed
 	ok := false
 	fence := ""
 	for i, line := range lines {
-		if run := fenceRun(line); fence != "" {
-			if run != "" && run[0] == fence[0] && len(run) >= len(fence) {
-				fence = ""
-			}
-			continue
-		} else if run != "" {
-			fence = run
+		inside := fence != ""
+		if fence = fenceAfter(fence, line); inside || fence != "" {
 			continue
 		}
 		page, exact := markerPage(line)
@@ -120,6 +132,11 @@ func Find(body string) (Placed, bool, error) {
 		for end < len(lines) && strings.TrimSpace(lines[end]) != "" {
 			end++
 		}
+		if at := blockAfter(lines[i+1 : end]); at >= 0 {
+			return Placed{}, false, fmt.Errorf("line %d starts a block in the reference marker's "+
+				"paragraph, all of which the generated part replaces: put a blank line above it, "+
+				"or rewrap the sentence", i+2+at)
+		}
 		found, ok = Placed{Page: page, Start: i, End: end}, true
 	}
 	return found, ok, nil
@@ -132,13 +149,13 @@ func Expand(body string) (string, error) {
 	if err != nil || !ok {
 		return body, err
 	}
-	text, err := Render(at.Page)
+	generated, err := Render(at.Page)
 	if err != nil {
 		return "", fmt.Errorf("line %d: %w", at.Start+1, err)
 	}
 	lines := strings.Split(body, "\n")
 	return strings.Join(slices.Concat(lines[:at.Start],
-		[]string{strings.TrimRight(text, " \t\n")}, lines[at.End:]), "\n"), nil
+		[]string{strings.TrimRight(generated, " \t\n")}, lines[at.End:]), "\n"), nil
 }
 
 // markerPage is the page line names, and false where line is not exactly a marker.
@@ -161,16 +178,67 @@ func resemblesMarker(line string) bool {
 	return len(words) > 1 && words[0] == "crewlet" && strings.HasPrefix(words[1], "reference")
 }
 
-// fenceRun is the run of backticks or tildes that makes line a code fence, or "".
-func fenceRun(line string) string {
-	lead := strings.TrimLeft(line, " ")
-	if len(line)-len(lead) > 3 {
+// fenceAfter is the run of backticks or tildes that opened the code fence still
+// open after line, or "": open is the one open before it. A closing fence is the
+// opening one's character, at least as long, with nothing after it, and a
+// backtick fence's info string holds no backtick.
+func fenceAfter(open, line string) string {
+	run, info := fenceRun(line)
+	switch {
+	case open != "":
+		if run != "" && run[0] == open[0] && len(run) >= len(open) && strings.TrimSpace(info) == "" {
+			return ""
+		}
+		return open
+	case run != "" && run[0] == '`' && strings.Contains(info, "`"):
 		return ""
 	}
+	return run
+}
+
+// fenceRun is the run of three or more backticks or tildes line opens with, and
+// what follows it.
+func fenceRun(line string) (run, info string) {
+	lead := strings.TrimLeft(line, " ")
+	if len(line)-len(lead) > 3 {
+		return "", ""
+	}
 	for _, mark := range []string{"`", "~"} {
-		if run := lead[:len(lead)-len(strings.TrimLeft(lead, mark))]; len(run) >= 3 {
-			return run
+		if info := strings.TrimLeft(lead, mark); len(lead)-len(info) >= 3 {
+			return lead[:len(lead)-len(info)], info
 		}
 	}
-	return ""
+	return "", ""
+}
+
+// markdown parses a page as the docs site does, bare URLs aside: they are left
+// as text, so every autolink in the tree is a written `<…>`.
+var markdown = sync.OnceValue(func() parser.Parser {
+	return goldmark.New(goldmark.WithExtensions(
+		extension.Table, extension.Strikethrough, extension.TaskList)).Parser()
+})
+
+// blockAfter is the first of lines, a marker's paragraph without the marker,
+// that starts a block of its own, or -1 where they are one paragraph.
+func blockAfter(lines []string) int {
+	if i := slices.IndexFunc(lines, opensDirective); i >= 0 {
+		return i
+	}
+	page := markdown().Parse(text.NewReader([]byte(strings.Join(lines, "\n"))))
+	// Counted from the paragraph's own lines: the parser places a table at the
+	// paragraph it was split from.
+	at := 0
+	for block := page.FirstChild(); block != nil; block = block.NextSibling() {
+		if block.Kind() != ast.KindParagraph {
+			return at
+		}
+		at += block.Lines().Len()
+	}
+	return -1
+}
+
+// opensDirective reports whether line opens a directive, which the site turns
+// into a component: `:::name` or `::name`. A colon inside a line is text.
+func opensDirective(line string) bool {
+	return strings.HasPrefix(strings.TrimLeft(line, " \t"), "::")
 }

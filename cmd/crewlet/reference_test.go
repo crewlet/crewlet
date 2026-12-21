@@ -2,11 +2,15 @@ package main
 
 import (
 	"bytes"
+	"errors"
+	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/procgroup/procgrouptest"
 	"github.com/crewlet/crewlet/internal/reference"
 )
 
@@ -36,6 +40,35 @@ func TestReferencePrintsExactlyThePage(t *testing.T) {
 			if body, err := os.ReadFile(path); err != nil || string(body) != want {
 				t.Errorf("%v wrote %d bytes (%v), want the page's %d", args, len(body), err, len(want))
 			}
+		}
+	}
+}
+
+// THE PROCESS NEEDS NO HOME AND NO TEMPORARY DIRECTORY, from its first
+// statement: the docs site's build runs it on a read-only root as a user with
+// neither, and a warning about one on stderr is a build nobody can explain.
+func TestReferenceRunsWithNoHomeAndNoTemporaryDirectory(t *testing.T) {
+	t.Parallel()
+	want, err := reference.Render("alarms")
+	if err != nil {
+		t.Fatal(err)
+	}
+	home, temp := filepath.Join(t.TempDir(), "home"), filepath.Join(t.TempDir(), "tmp")
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "reference", "alarms")
+	cmd.Env = []string{mainProbeEnv + "=1", "HOME=" + home, "TMPDIR=" + temp,
+		procgrouptest.GORACE + "=" + procgrouptest.StandInRaceOptions()}
+	var out, errs bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errs
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("reference alarms: %v (%s)", err, errs.String())
+	}
+	if out.String() != want || errs.Len() != 0 {
+		t.Errorf("reference alarms printed %d bytes, want the page's %d, and %q on stderr, want nothing",
+			out.Len(), len(want), errs.String())
+	}
+	for _, dir := range []string{home, temp} {
+		if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("reference alarms made %s (%v)", dir, err)
 		}
 	}
 }
