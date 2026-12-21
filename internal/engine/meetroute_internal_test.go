@@ -200,3 +200,37 @@ func TestEveryInboxHoldNamesWhatItDoesToTheSeatsMeets(t *testing.T) {
 		}
 	}
 }
+
+// A PARTICIPANT IS MATCHED TO ITS RUN IN ONE PLACE: a run's key to the run its
+// turn id names, whatever else is in the meet; the seat's own key to the
+// seat's run whose row names the meet, never a run that is in it as a run of
+// its own, which a seat's message, and a seat's held wait, never reaches.
+//
+// Mutation: match a run key by anything but the turn id, or let the seat's
+// key reach a run participant's run, and this goes red.
+func TestRunInMeetMatchesEachParticipantToItsOwnRun(t *testing.T) {
+	t.Parallel()
+	id := uuid.New()
+	m := meet.Meet{ID: id, Participants: []meet.Participant{{Seat: "lead", State: meet.StateJoined},
+		{Seat: "swe", State: meet.StateJoined}, {Seat: "swe", Run: "two", State: meet.StateJoined}}}
+	seats := sandbox.PendingRun{TurnID: "one", Meets: []uuid.UUID{id}}
+	two := sandbox.PendingRun{TurnID: "two", Meets: []uuid.UUID{id}}
+	elsewhere := sandbox.PendingRun{TurnID: "three"}
+	for _, tc := range []struct {
+		run  sandbox.PendingRun
+		key  string
+		want bool
+	}{
+		{two, "swe/two", true},
+		{seats, "swe/two", false},
+		{elsewhere, "swe/two", false},
+		{seats, "swe", true},
+		{two, "swe", false},
+		{elsewhere, "swe", false},
+		{two, "swe/", false},
+	} {
+		if got := runInMeet(tc.run, m, tc.key); got != tc.want {
+			t.Errorf("run %s is %s's in the meet: %v, want %v", tc.run.TurnID, tc.key, got, tc.want)
+		}
+	}
+}
