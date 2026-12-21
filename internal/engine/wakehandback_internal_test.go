@@ -397,15 +397,24 @@ func TestAHandBackTheLedgerDidNotTakeLeavesTheMessageTheRuns(t *testing.T) {
 	}
 }
 
-// A MESSAGE ANOTHER RUN CLAIMED STAYS THAT RUN'S. The router files a delivery
-// into each related run before either reads it: one run reads and claims it
-// first, the other reads it later and hands it back. The hand-back marks
-// nothing on the ledger, so the delivery stays dropped as the keeper's and its
-// writer is answered once.
+// refusedAsAnotherRuns fails unless err refuses id alone as another run's.
+func refusedAsAnotherRuns(t *testing.T, err error, id string) {
+	t.Helper()
+	var refused *sandbox.WakeRefused
+	if !errors.As(err, &refused) || len(refused.Wakes) != 1 || refused.Wakes[id] != sandbox.HandBackAnotherRuns {
+		t.Errorf("the hand-back = %v, want %s refused as %s", err, id, sandbox.HandBackAnotherRuns)
+	}
+}
+
+// A MESSAGE ANOTHER RUN CLAIMED IS NOT THIS RUN'S TO HAND BACK. The router files
+// a delivery into each related run before either reads it: one run reads and
+// claims it first, the other reads it later. Its hand-back is refused with
+// nothing written, so the claimer's answer stands and this run still owes its
+// own: refused rather than let go, because the claimer may hand it back too.
 //
-// Mutation: drop keptElsewhere's check in markHandedBack, and the delivery
-// runs a turn of its own beside the keeper's answer.
-func TestAMessageAnotherRunClaimedStaysThatRuns(t *testing.T) {
+// Mutation: drop the join mark's claimer from anotherRuns, and the hand-back
+// is taken.
+func TestAMessageAnotherRunClaimedIsNotHandedBack(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	r := newRouterRig(t)
@@ -415,15 +424,12 @@ func TestAMessageAnotherRunClaimedStaysThatRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.readWakes(t, 1)
-	if err := r.runs.handBack(ctx, "run-1", r.job, []string{id}); err != nil {
-		t.Fatalf("handBack: %v", err)
-	}
+	refusedAsAnotherRuns(t, r.runs.handBack(ctx, "run-1", r.job, []string{id}), id)
 	if r.ledger.Worked(ctx, "swe", []string{handedBackKey(id)})[handedBackKey(id)] {
-		t.Error("a hand-back of a message another run claimed marked it handed back")
+		t.Error("a refused hand-back marked the delivery handed back")
 	}
-	d := &Dispatcher{Completions: r.ledger, Ledgered: inbox.Ledgered}
-	if surviving, _ := d.dropWorked(ctx, "swe", []*events.Event{followUp}); len(surviving) != 0 {
-		t.Error("a message another run claimed also runs as a turn of its own")
+	if got := parkedReply(t, r.runs, mustRow(t, r.store, "run-1")); !got.Awaited() {
+		t.Errorf("a run refused its hand-back owes %v, want the follow-up's answer", got)
 	}
 }
 
@@ -490,20 +496,11 @@ func TestARunsEndReportsNothingOfAWakeItHandedBack(t *testing.T) {
 	}
 }
 
-// A MESSAGE ANOTHER LIVE RUN READ STAYS THAT RUN'S, though the ledger names
-// this run: the join mark names only the first claimer. Run-1 read and
-// claimed the message, run-2 read it too, and run-1 hands it back: run-2's
-// record shows the read, so the hand-back marks nothing and run-2 answers it.
-//
-// Mutation: drop the scan of the seat's other runs from keptElsewhere, and
-// the delivery runs a turn of its own beside run-2's answer.
-func TestAMessageAnotherLiveRunReadStaysThatRuns(t *testing.T) {
-	t.Parallel()
+// readOnSecondRun files followUp on a second live run of the swe seat, has that
+// run read and claim it, and answers its job.
+func (r *routerRig) readOnSecondRun(t *testing.T, followUp *events.Event) string {
+	t.Helper()
 	ctx := t.Context()
-	r := newRouterRig(t)
-	followUp := r.post(t, "lead", "chat:C1", "and also bump the version", 7)
-	r.readWakes(t, 1)
-	id := followUp.ID.String()
 	opened, err := r.store.BeginLaunch(ctx, sandbox.PendingRun{
 		TurnID: "run-2", AgentID: sweAgent, AgentHandle: "swe", Role: "SWE", Harness: "claude-code",
 		TraceID: "tr-2", CreatedAt: time.Now().UTC(), Requester: "lead", ConversationKey: "chat:C1",
@@ -512,6 +509,7 @@ func TestAMessageAnotherLiveRunReadStaysThatRuns(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BeginLaunch run-2: %v", err)
 	}
+	id := followUp.ID.String()
 	w := steer.Wake{ID: id, Triggers: []string{id}, By: "lead", ByKind: iam.ActorHuman,
 		Relation: steer.RelationRequester, OwesAnswer: true, Owes: turn.ToolReply("chatlet").String(),
 		At: followUp.Timestamp, Text: "and also bump the version", Conversation: "chat:C1",
@@ -522,15 +520,101 @@ func TestAMessageAnotherLiveRunReadStaysThatRuns(t *testing.T) {
 	box := boundInbox(t, r.runs, r.store, "run-2", opened.LaunchID)
 	viewHolds(t, box, 1)
 	read := box.Take(ctx, mcpbridge.SteerEventToolBatch, hookCall())
-	if _, err := r.store.SettleHook(ctx, "run-2",
-		sandbox.HookSettle{Launch: opened.LaunchID, Held: []string{takeOf(t, read)}}); err != nil {
+	settled, err := r.store.SettleHook(ctx, "run-2",
+		sandbox.HookSettle{Launch: opened.LaunchID, Held: []string{takeOf(t, read)}})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := r.runs.handBack(ctx, "run-1", r.job, []string{id}); err != nil {
-		t.Fatalf("handBack: %v", err)
-	}
+	r.runs.confirmed(ctx, mustRow(t, r.store, "run-2"), settled)
+	return opened.LaunchID
+}
+
+// A MESSAGE TWO RUNS READ IS NEVER LET GO BY BOTH. Each is refused while the
+// other holds it, the first claimer by the other's record and the other by the
+// join mark, so each still owes its answer and the writer is never left with
+// none.
+//
+// Mutation: drop readByOthers from anotherRuns, and run-1's hand-back is taken
+// over run-2's read.
+func TestAMessageTwoRunsReadIsHandedBackByNeither(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	r := newRouterRig(t)
+	followUp := r.post(t, "lead", "chat:C1", "and also bump the version", 7)
+	r.readWakes(t, 1)
+	second := r.readOnSecondRun(t, followUp)
+	id := followUp.ID.String()
+	refusedAsAnotherRuns(t, r.runs.handBack(ctx, "run-1", r.job, []string{id}), id)
+	refusedAsAnotherRuns(t, r.runs.handBack(ctx, "run-2", second, []string{id}), id)
 	if r.ledger.Worked(ctx, "swe", []string{handedBackKey(id)})[handedBackKey(id)] {
-		t.Error("a hand-back of a message another live run read marked it handed back")
+		t.Error("a refused hand-back marked the delivery handed back")
+	}
+	for _, run := range []string{"run-1", "run-2"} {
+		if got := parkedReply(t, r.runs, mustRow(t, r.store, run)); !got.Awaited() {
+			t.Errorf("%s, refused its hand-back, owes %v, want the follow-up's answer", run, got)
+		}
+	}
+}
+
+// A RUN THAT TOOK A HANDED-BACK MESSAGE OVER ANSWERS IT. Run-1 handed it back
+// and run-2 read it after, which stops the writer's own turn; run-2 handing it
+// back too would leave nobody to answer, so it is refused. Run-1's hand-back
+// made again is answered as the first was.
+//
+// Mutation: drop the hand-back mark from anotherRuns and from
+// markHandedBack's read, and run-2 lets go of a message nothing runs.
+func TestAMessageTakenOverIsNotHandedBackAgain(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	r := newRouterRig(t)
+	followUp := r.post(t, "lead", "chat:C1", "and also bump the version", 7)
+	r.readWakes(t, 1)
+	id := followUp.ID.String()
+	if err := r.runs.handBack(ctx, "run-1", r.job, []string{id}); err != nil {
+		t.Fatalf("run-1's hand-back: %v", err)
+	}
+	second := r.readOnSecondRun(t, followUp)
+	refusedAsAnotherRuns(t, r.runs.handBack(ctx, "run-2", second, []string{id}), id)
+	if got := parkedReply(t, r.runs, mustRow(t, r.store, "run-2")); !got.Awaited() {
+		t.Errorf("the run that took the message over owes %v, want its answer", got)
+	}
+	if err := r.runs.handBack(ctx, "run-1", r.job, []string{id}); err != nil {
+		t.Errorf("run-1's hand-back made again = %v, want it taken as the first was", err)
+	}
+}
+
+// racingLedger is a completion ledger on which another run's hand-back mark
+// lands just before this run's: past the check, ahead of the write.
+type racingLedger struct {
+	ledgerstore.Completions
+	key string
+}
+
+func (l racingLedger) Record(ctx context.Context, handle, key, turnID string, at time.Time) error {
+	if key == l.key {
+		if err := l.Completions.Record(ctx, handle, key, "run-2", at); err != nil {
+			return err
+		}
+	}
+	return l.Completions.Record(ctx, handle, key, turnID, at)
+}
+
+// OF TWO HAND-BACKS AT ONCE ONE IS TAKEN: the ledger's mark names one run, and
+// the other is refused with its record unmarked, so it still owes the answer.
+//
+// Mutation: drop markHandedBack's read of its marks, and both are taken.
+func TestOfTwoHandBacksAtOnceOneIsTaken(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	r := newRouterRig(t)
+	followUp := r.post(t, "lead", "chat:C1", "and also bump the version", 7)
+	id := followUp.ID.String()
+	r.runs.claimingIn(racingLedger{Completions: r.ledger, key: handedBackKey(id)})
+	r.readWakes(t, 1)
+	refusedAsAnotherRuns(t, r.runs.handBack(ctx, "run-1", r.job, []string{id}), id)
+	row := mustRow(t, r.store, "run-1")
+	if held := r.runs.carriedWakes(row); len(held) != 1 || held[0].Wake.HandedBack {
+		t.Errorf("the hand-back that lost marked the record: %+v", held)
 	}
 }
 

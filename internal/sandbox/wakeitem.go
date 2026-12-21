@@ -316,10 +316,19 @@ const (
 	// can tell, so it refuses one before either write, and the record's rule
 	// ([handBackPlace]) does not hold it.
 	HandBackInAMeet HandBackWhy = "in_a_meet"
+
+	// HandBackAnotherRuns is a message another run of the seat read and keeps,
+	// or handed back first: its delivery runs no turn for this run's
+	// hand-back, so this run answers it. The engine's to tell, from the
+	// completion ledger and the seat's other runs, as [HandBackInAMeet] is.
+	HandBackAnotherRuns HandBackWhy = "another_runs"
 )
 
+// HandBackWhys is every reason a hand-back refuses a wake for.
+var HandBackWhys = []HandBackWhy{HandBackNotHanded, HandBackInAMeet, HandBackAnotherRuns}
+
 // Valid reports whether w is one this build names.
-func (w HandBackWhy) Valid() bool { return w == HandBackNotHanded || w == HandBackInAMeet }
+func (w HandBackWhy) Valid() bool { return slices.Contains(HandBackWhys, w) }
 
 // WakeRefused is the wakes a hand-back refused, by id, and why: nothing was
 // handed back ([PendingStore.HandBackWakes]).

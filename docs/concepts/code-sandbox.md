@@ -3438,16 +3438,18 @@ the job running now and served to it, its requester's included, and none once
 the run's ending is decided. One filed for an earlier job is refused, read or
 not: the park or relaunch between let its delivery go. So is a meet's message,
 whose delivery its meet settled as the run took it, so no turn of its own would
-run it: it is answered in the meet, or the run leaves the meet. A wake the node
+run it: it is answered in the meet, or the run leaves the meet. So is a message
+another of the seat's runs has taken: one its live record shows it read, one it
+claimed first, or one it handed back first. A wake the node
 cannot open fails the call with nothing marked.
 The ledger marks it handed back by the turn first, then the record marks it,
 all or nothing, so its delivery runs as its writer's own turn once the seat's
 inbox is let go and is recorded worked by that turn, once. In that order a write
 lost between the two runs the message twice at worst, never drops it: a park
 lets the inbox go, and a record marked with no ledger mark would drop the
-delivery as joined. A delivery another of the seat's runs claimed is left to
-that run, and one it claims after the hand-back it takes over, so its writer's
-turn runs nothing. Its receipt says it waits for that turn (`handed_back`),
+delivery as joined. The ledger's mark names one run, so a delivery is handed
+back once: another of the seat's runs that reads it afterwards takes it over,
+its writer's turn runs nothing, and that run answers it. Its receipt says it waits for that turn (`handed_back`),
 `agent_turn_joined` records it `handed_back`, the turn is no longer held to its
 answer, and a continued session is told it was handed back. A repeat changes
 nothing; there is no undo.
