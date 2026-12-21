@@ -338,7 +338,7 @@ func (b *kubeBox) waySaid(p, said string, write bool) error {
 		return &PathRefusedError{Path: p, Refusal: PathDenied, err: fmt.Errorf("sandbox: kubernetes box %s may "+
 			"not reach %s: %s on its way is closed to the box's user by its permissions", b.id, p, value)}
 	case kubeReadOnly:
-		return readOnlyRefused(b.id, value)
+		return readOnlyRefused(b.id, p)
 	}
 	return nil
 }
@@ -476,7 +476,7 @@ func beyondSaid(box string) func(p, said string, write bool) error {
 		case kubeReadOnlyFS:
 			return readOnlyFS(box, p, value)
 		case kubeReadOnly:
-			return readOnlyRefused(box, value)
+			return readOnlyRefused(box, p)
 		case kubeOutside:
 			return fmt.Errorf("sandbox: box %s was asked to reach %q, which is no absolute path", box, p)
 		}
@@ -530,8 +530,10 @@ const kubeTaken = `if [ -e "$t" ] || [ -L "$t" ]; then printf '%s is taken\n' "$
 // whose mode grants no write to anyone: the person made it read-only (a
 // /nix/store file). Judged by the mode's bits, never by the box user's
 // access, which root passes, so a box whose exec runs as root (a rootless
-// runtime's) refuses what any other does; looked at before what $p is.
-const homeReadOnly = `if [ -e "$p" ]; then
+// runtime's) refuses what any other does; looked at before what $p is. A link
+// at $p is passed over: the write refuses it, and the engine resolves it and
+// writes its target, out of the home looking at its directory first.
+const homeReadOnly = `if [ -e "$p" ] && [ ! -L "$p" ]; then
 	m=$(stat -L -c %A "./$p") || exit 1
 	case $m in ??w* | ?????w* | ????????w*) ;; *) printf '%s %s\n' ` + kubeReadOnly + ` "$w/$p"; exit 0 ;; esac
 fi
@@ -539,15 +541,22 @@ fi
 
 // homeKeepMode is the script line that gives a home file's staged $t the
 // mode of the file at $p it replaces, so a write leaves the mode the person
-// gave it; a new file keeps the box's own.
+// gave it; a new file keeps the box's own. It follows [kubeSynced]: a sync
+// opens its file (GNU coreutils' from 8.31 to read, else to write, from 8.24
+// to 8.30 to read only; BusyBox's to read), which a kept mode may deny the
+// box's user. A crash before writeback can leave the stricter 0600, never a
+// looser mode.
 const homeKeepMode = `if [ -f "$p" ]; then m=$(stat -L -c %a "./$p") && chmod "$m" "./$t" || exit 1; fi` + "\n"
 
 // kubeSynced is the script line that flushes the staged $t to its disk before
 // it is renamed into place, as a local box's write syncs its stage: a crash
-// between the two would otherwise leave the name holding an empty file. `sync
-// FILE` is GNU coreutils' (8.24 on) and BusyBox's; a sync that takes no file
-// flushes every filesystem, which holds the same.
-const kubeSynced = `sync -- "./$t" 2> /dev/null || sync || exit 1` + "\n"
+// between the two would otherwise leave the name holding an empty file. No
+// sync refuses the operand (measured: GNU coreutils 8.23, BusyBox 1.21.1, and
+// 1.26.2 and 1.35.0 builds without FEATURE_SYNC_FANCY ignore it, flushing
+// every filesystem; toybox 0.7.3 to 0.8.11 silently; coreutils 9.7 and
+// BusyBox 1.28.1, 1.31.0 and 1.37.0 builds fsync it), so its failure is the
+// file's, never retried as a sync that would hide its EIO.
+const kubeSynced = `sync -- "./$t" || exit 1` + "\n"
 
 // homeGuard is the lines a home file's write adds before it looks at $p, and
 // none for a box's own write.
@@ -584,7 +593,7 @@ func kubeWriting(abs, stage string, n int64) string { return writingBy(kubeWalk,
 // [stagingBy] says, its mode kept ([homeKeepMode]).
 func writingBy(walk scriptWalk, abs, stage string, n int64, home bool) string {
 	return stagingBy(walk, abs, stage, home) + `if ! ` + kubeSizeIs(n) + `; then echo "short $s" >&2; exit 1; fi` +
-		"\n" + kubeRegular + homeKept(home) + kubeSynced + `mv -f -- "$t" "$p" || exit 1` + "\necho " + kubeWritten +
+		"\n" + kubeRegular + kubeSynced + homeKept(home) + `mv -f -- "$t" "$p" || exit 1` + "\necho " + kubeWritten +
 		"\n"
 }
 
@@ -602,7 +611,7 @@ func landingBy(walk scriptWalk, abs, staged string, n int64, home bool) string {
 	return "t=" + shellword.Quote(staged) + "\ntrap 'rm -f -- \"$t\"' EXIT\n" + walk(abs, true) +
 		`[ "$t" = "$w/${t##*/}" ] || { echo ` + kubeMoved + `; exit 0; }` + "\nt=${t##*/}\n" + kubeStagedSize +
 		"; if ! " + kubeSizeIs(n) + `; then echo "short $s" >&2; exit 1; fi` + "\n" + homeGuard(home) + kubeRegular +
-		homeKept(home) + kubeSynced + `mv -f -- "$t" "$p" || exit 1` + "\necho " + kubeWritten + "\n"
+		kubeSynced + homeKept(home) + `mv -f -- "$t" "$p" || exit 1` + "\necho " + kubeWritten + "\n"
 }
 
 // kubeStagedAt is the staged file a WriteStream's first script named on its

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"testing"
 
@@ -99,7 +100,7 @@ func TestTheNoteHelperIsReadFromTheFirstDirectoryHoldingIt(t *testing.T) {
 
 // stamped is a stand-in build of this engine's source, told apart by n.
 func stamped(n int) []byte {
-	return []byte("\x7fELF " + helpersource.Digest + " " + string(rune('a'+n)))
+	return []byte("\x7fELF " + helpersource.Digest() + " " + string(rune('a'+n)))
 }
 
 // A HELPER BUILT FROM OTHER SOURCE IS REFUSED, NAMING BOTH: the flags, configs
@@ -119,10 +120,91 @@ func TestAHelperBuiltFromOtherSourceIsRefusedNamingBoth(t *testing.T) {
 		if err == nil || errors.Is(err, errNoHelperBuild) {
 			t.Fatalf("a helper built from %s answered %v, want a refusal", names, err)
 		}
-		for _, want := range []string{path + " was built from " + names, "this engine from " + helpersource.Digest} {
+		for _, want := range []string{path + " was built from " + names, "this engine from " + helpersource.Digest()} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("the refusal %q does not say %q", err, want)
 			}
+		}
+	}
+}
+
+// A BUILD IS READ FROM WHAT IT RECORDED: a version, and a vcs.revision, which
+// cmd/go records only for a build in a checkout. Mutations, red: look for
+// another setting's key; read the version from anywhere but Main.
+func TestABuildIsReadFromItsRecordedVersionAndRevision(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		info *debug.BuildInfo
+		want engineBuild
+	}{
+		"no build info": {nil, engineBuild{}},
+		"go run":        {&debug.BuildInfo{Main: debug.Module{Version: "(devel)"}}, engineBuild{version: "(devel)"}},
+		"a release":     {&debug.BuildInfo{Main: debug.Module{Version: "v0.2.0"}}, engineBuild{version: "v0.2.0"}},
+		"a checkout at a tag": {&debug.BuildInfo{
+			Main:     debug.Module{Version: "v0.2.0"},
+			Settings: []debug.BuildSetting{{Key: "vcs", Value: "git"}, {Key: "vcs.revision", Value: "0123abcd"}},
+		}, engineBuild{version: "v0.2.0", fromVCS: true}},
+		"a build setting other than the revision": {&debug.BuildInfo{
+			Main:     debug.Module{Version: "v0.2.0"},
+			Settings: []debug.BuildSetting{{Key: "vcs.time", Value: "2026-01-01T00:00:00Z"}},
+		}, engineBuild{version: "v0.2.0"}},
+	} {
+		if got := buildOf(c.info); got != c.want {
+			t.Errorf("%s: read as %+v, want %+v", name, got, c.want)
+		}
+	}
+}
+
+// AN ENGINE REQUIRES THE SOURCE ITS BUILD STAMPED, ELSE ITS RELEASE, ELSE
+// REFUSES: a stamped engine (make, goreleaser, a test binary handed its
+// helpers' digest) takes only a helper of its digest, even one stamped for a
+// release; one `go install …@vX` built takes only vX's helpers, so v0.2.0 is
+// not served by v0.2.0-rc.1's; and every other build (`go run`, a checkout's,
+// a commit's pseudo-version, a stamp cut short) takes none, naming
+// `make crewlet`. Mutations, red: prefer the release stamp; accept a checkout's
+// build or a pseudo-version as a release; accept any stamp.
+func TestAnEngineRequiresTheSourceItsBuildStampedElseItsReleaseElseRefuses(t *testing.T) {
+	t.Parallel()
+	digest := helpersource.Prefix + strings.Repeat("cd", 32)
+	other := helpersource.Prefix + strings.Repeat("ab", 32)
+	release := func(tag string) string { return helpersource.ReleaseStamp(tag) }
+	tagged := engineBuild{version: "v0.2.0"}
+	for _, c := range []struct {
+		name, digest string
+		build        engineBuild
+		helper       string
+		taken        bool
+	}{
+		{"stamped, the helper of its source", digest, tagged, digest, true},
+		{"stamped, a helper of other source for its release", digest, tagged, other + release("v0.2.0"), false},
+		{"a release, its own release's helper", "", tagged, other + release("v0.2.0"), true},
+		{"a release, another release's helper", "", tagged, other + release("v0.2.0-rc.1"), false},
+		{"a release, a helper of no release", "", tagged, other, false},
+	} {
+		want, err := requiredStamp(c.digest, c.build)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		err = carries("notehelper-linux-amd64", []byte("\x7fELF "+c.helper+" x"), want)
+		if taken := err == nil; taken != c.taken {
+			t.Errorf("%s: the helper is taken %t (%v), want %t", c.name, taken, err, c.taken)
+		}
+	}
+	for name, c := range map[string]struct {
+		digest string
+		build  engineBuild
+	}{
+		"go run":                          {"", engineBuild{version: "(devel)"}},
+		"no build info":                   {"", engineBuild{}},
+		"go build in a checkout at a tag": {"", engineBuild{version: "v0.2.0", fromVCS: true}},
+		"go build in a dirty checkout": {"", engineBuild{version: "v0.1.1-0.20261221151300-6b95aac069b1+dirty",
+			fromVCS: true}},
+		"go install at a commit":   {"", engineBuild{version: "v0.1.1-0.20261221151300-6b95aac069b1"}},
+		"a stamp cut short":        {helpersource.Prefix + "cd", tagged},
+		"a stamp of other letters": {helpersource.Prefix + strings.Repeat("CD", 32), tagged},
+	} {
+		if _, err := requiredStamp(c.digest, c.build); err == nil || !strings.Contains(err.Error(), "`make crewlet`") {
+			t.Errorf("%s answered %v, want a refusal naming `make crewlet`", name, err)
 		}
 	}
 }

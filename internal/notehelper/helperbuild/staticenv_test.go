@@ -23,7 +23,7 @@ func TestABoxProgramIsBuiltByTheRecipeWhateverItsCallersEnvironment(t *testing.T
 		t.Setenv(key, value)
 	}
 	dir := t.TempDir()
-	if err := helperbuild.Build(t.Context(), helperbuild.GoCommand(), dir, helperbuild.Platforms); err != nil {
+	if _, err := helperbuild.Build(t.Context(), helperbuild.GoCommand(), dir, helperbuild.Platforms, ""); err != nil {
 		t.Fatal(err)
 	}
 	for _, p := range helperbuild.Platforms {

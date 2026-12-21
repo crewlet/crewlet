@@ -373,16 +373,10 @@ type TurnLeads struct {
 
 // leadsPart is the part beside a run's row holding the turn's leads
 // ([coord.RunLeads]), oldest first, each numbered as taken ([KeptLead.Appended]).
-// It is one store value, held to [RowBytes] as the row is, and split:
-//
-//	the leads it keeps .............. MaxKeptLeadBytes          524,288  (512 KiB)
-//	its own fields, measured ........ measuredLeadsFields            85
-//	to spare, measured .............. measuredLeadsSpare      5,765,973
-//	                                                          ---------
-//	                                  RowBytes                6,290,346
-//
-// The spare is room for a later build's part keys ([leadsPart.Extra]); a key
-// added to a LEAD comes out of the leads' own share.
+// It is one store value, held to [RowBytes] as the row is: [MaxKeptLeadBytes]
+// (512 KiB) for the leads it keeps, and the rest for its own fields and room
+// for a later build's part keys ([leadsPart.Extra]); a key added to a LEAD
+// comes out of the leads' own share. TestTheWholeLeadsPartFitsItsBudget holds it.
 type leadsPart struct {
 	// Run is the run the leads are of ([PendingRun.LeadsRun]): the store may
 	// leave another run's part beside a row its turn created again.
@@ -400,16 +394,6 @@ type leadsPart struct {
 	// kept through every take.
 	Extra map[string]json.RawMessage `json:"-"`
 }
-
-// The part table's measured figures: its own fields at their worst, and what
-// [RowBytes] leaves beside them and its leads at their bound, as
-// TestTheWholeLeadsPartFitsItsBudget measures the worst part. PINNED, as
-// [measuredOtherFields] is: the test compares both exactly, so a change moving
-// either restates both here and in the table.
-const (
-	measuredLeadsFields = 85
-	measuredLeadsSpare  = 5_765_973
-)
 
 // MarshalJSON writes the part with the keys a later build added to it.
 func (p leadsPart) MarshalJSON() ([]byte, error) {

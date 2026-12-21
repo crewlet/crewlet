@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"strconv"
 	"strings"
@@ -107,6 +108,66 @@ func TestALoginStatusIsTheHarnessExitAndItsFields(t *testing.T) {
 			}
 			if !got.State.Valid() || got.CheckedAt.Before(before) {
 				t.Errorf("the status is %q checked at %s, want a valid state checked now", got.State, got.CheckedAt)
+			}
+			got.CheckedAt = time.Time{}
+			if got != c.want {
+				t.Errorf("LoginStatus = %+v, want %+v", got, c.want)
+			}
+		})
+	}
+}
+
+// A STATUS WHOSE EXIT DOES NOT SAY IS READ FROM ITS JSON, in the shapes measured on
+// Grok Build 2.0.25's `whoami --format json`: it exits 0 signed in and signed
+// out alike, so `isAuthenticated` is the answer, and a refresh Cursor refused
+// (or never got) exits 1 with no such field, which is unknown, said in its
+// `message`, never signed out.
+//
+// Mutation: answer by the exit, read a missing boolean as signed out, or drop
+// the message, and a case is red.
+func TestAStatusWhoseExitDoesNotSayIsReadFromItsJSON(t *testing.T) {
+	t.Parallel()
+	run := "-test.run=TestFakeHarness"
+	for name, c := range map[string]struct {
+		env  map[string]string
+		want LoginStatus
+	}{
+		"signed in": {
+			env: map[string]string{"FAKE_STATUS_STDOUT": `{"status": "authenticated", "isAuthenticated": true, ` +
+				`"hasAccessToken": true, "hasRefreshToken": true, "message": "Logged in (unable to fetch user details)"}`},
+			want: LoginStatus{State: LoginSignedIn},
+		},
+		"signed out, exiting 0": {
+			env: map[string]string{"FAKE_STATUS_STDOUT": `{"status": "unauthenticated", "isAuthenticated": false, ` +
+				`"hasAccessToken": false, "hasRefreshToken": false, "message": "Not logged in"}`},
+			want: LoginStatus{State: LoginSignedOut},
+		},
+		"a refused refresh, exiting 1": {
+			env: map[string]string{"FAKE_EXIT": "1", "FAKE_STATUS_STDOUT": `{"status": "error", ` +
+				`"message": "Status check error: auth refresh failed: HTTP 400 Bad Request"}`},
+			want: LoginStatus{State: LoginUnknown,
+				Detail: "the status command exited 1: Status check error: auth refresh failed: HTTP 400 Bad Request"},
+		},
+		"no JSON at all": {
+			env:  map[string]string{"FAKE_STATUS_STDOUT": "Not logged in\n", "FAKE_STATUS_STDERR": "a panic\n"},
+			want: LoginStatus{State: LoginUnknown, Detail: "the status command exited 0: a panic"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			env := map[string]string{"FAKE_STORE": "1"}
+			maps.Copy(env, c.env)
+			p := fakeProvider(t, env, map[string]any{
+				"credential_paths": []any{".fake/creds.json"},
+				"status_args":      []any{run, "store-status"},
+				"status_fields": map[string]any{
+					"signed_in": []any{[]any{"isAuthenticated"}},
+					"detail":    []any{[]any{"message"}},
+				},
+			})
+			got, err := p.LoginStatus(t.Context())
+			if err != nil {
+				t.Fatalf("LoginStatus: %v", err)
 			}
 			got.CheckedAt = time.Time{}
 			if got != c.want {

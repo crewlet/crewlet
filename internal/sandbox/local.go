@@ -1512,10 +1512,12 @@ func (l *Local) reattach(sandboxID string) (Sandbox, error) {
 	if l.opts.Placement == Direct {
 		return &directBox{layout: layout, credentials: credentials}, nil
 	}
-	return &containerBox{
+	box := &containerBox{
 		layout: layout, cli: l.cli,
 		container: l.containerName(sandboxID), credentials: credentials,
-	}, nil
+	}
+	box.sweepEnvFiles()
+	return box, nil
 }
 
 // Kill terminates a box by id WITHOUT resuming it.

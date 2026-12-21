@@ -89,8 +89,8 @@ const (
 	// out of the room a later build adds keys in: three lists of [MaxHeldWork]
 	// ids, [MaxShellsNamed] pieces of work shown with their names at
 	// [MaxShellNameRunes], a withdrawn question at [decision.MaxQuestion]
-	// ([RunHold.Withdrawn]), and the hold's own fields. 26 KiB for the worst
-	// hold ([measuredHold]), the headroom the figure kept before the question.
+	// ([RunHold.Withdrawn]), and the hold's own fields. 26 KiB: the worst hold
+	// with the headroom the figure kept before the question.
 	holdRowBytes = 26 << 10
 
 	// memoryRowBytes is the figure of the turn's harness memory fields
@@ -294,23 +294,6 @@ const (
 	// lead, an admin) sees the question withheld. Who may ANSWER is unchanged:
 	// authorized on the seat and its requester, never on this list.
 	MaxAudienceHandles = 256
-)
-
-// The figures the table above measures rather than shares out: what every
-// other field of the row weighs at its worst, what the rest's share leaves to
-// spare beside it and the room a later build adds fields in, and what the
-// worst job's hold weighs, each as TestTheWholeRowFitsItsBudget measures its
-// model of the worst row.
-//
-// PINNED, so they cannot go stale: that test compares each with what the model
-// weighs, exactly, and fails until a change that moves one (a field the row
-// gains, above all) restates it here and in the table. The figure the table
-// stated before them was read by nothing, and stayed what it was while the row
-// grew.
-const (
-	measuredOtherFields = 2_461_438
-	measuredSpare       = 370_306
-	measuredHold        = 25_076
 )
 
 // The per-call bounds of the bridged call log. See [MaxBridgeCallBytes].

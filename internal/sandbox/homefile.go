@@ -364,11 +364,17 @@ func homeAccess[T any](ctx context.Context, h *HomeFiles, p string, write bool,
 }
 
 // homeReach is access of target, p's links followed: through the contract in the
-// home, by beyond out of it, its failure then naming the link.
+// home, by beyond out of it, its failure naming the link either way, which is
+// the path its caller asked for.
 func homeReach[T any](h *HomeFiles, p string, target homeTarget,
 	access, beyond func(string) (T, error)) (T, error) {
 	if !target.beyond {
-		return access(h.spell(target.at))
+		at := h.spell(target.at)
+		got, err := access(at)
+		if err != nil && at != p {
+			return got, fmt.Errorf("sandbox: %s is a link to %s: %w", p, at, err)
+		}
+		return got, err
 	}
 	got, err := beyond(target.at)
 	if err != nil {

@@ -1864,6 +1864,87 @@ func TestEachExecHasAnEnvFileOfItsOwn(t *testing.T) {
 	}
 }
 
+// AN ENV FILE A KILLED EXEC LEFT IS SWEPT WHEN ITS BOX IS REATTACHED: it holds
+// the run's secrets, and the exec that would have removed it is gone with the
+// engine. An env file an exec of this process still holds stays, since a
+// reattach runs beside that box's execs.
+//
+// Mutation: sweep nothing, sweep every env file, or keep holding what was
+// swept, and a row goes red.
+func TestAnEnvFileAKilledExecLeftIsSweptOnReattach(t *testing.T) {
+	t.Parallel()
+	l := &Local{opts: LocalOptions{Placement: Container}, root: t.TempDir(), cli: containerCLI{path: "/usr/bin/docker"}}
+	layout, err := l.layout("box")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(layout.records(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	left := filepath.Join(layout.records(), envRecord+"-00000000000000ff")
+	if err := os.WriteFile(left, []byte("TOKEN=secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	live := &containerBox{layout: layout, cli: l.cli, container: "c", env: map[string]string{"TOKEN": "s"}}
+	argv, done, err := live.envArgs(nil)
+	if err != nil {
+		t.Fatalf("envArgs: %v", err)
+	}
+	if _, err := l.reattach("box"); err != nil {
+		t.Fatalf("reattach: %v", err)
+	}
+	if _, err := os.Stat(left); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the reattach left the killed exec's env file (%v), want it swept", err)
+	}
+	liveEnv.mu.Lock()
+	_, stale := liveEnv.held[left]
+	liveEnv.mu.Unlock()
+	if stale {
+		t.Errorf("the sweep still holds %s once it is gone, so no exec could ever take its name", left)
+	}
+	if _, err := os.Stat(envFileOf(t, argv)); err != nil {
+		t.Errorf("the reattach swept the env file a live exec holds: %v", err)
+	}
+	done()
+	if _, err := os.Stat(envFileOf(t, argv)); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the live exec's env file outlived its exec: %v", err)
+	}
+	liveEnv.mu.Lock()
+	_, held := liveEnv.held[envFileOf(t, argv)]
+	liveEnv.mu.Unlock()
+	if held {
+		t.Errorf("the live exec's env file is still held once its exec returned")
+	}
+}
+
+// AN ENV FILE A SWEEP IS REMOVING IS NO EXEC'S: the sweep holds each file it
+// takes before it lets go of the lock, removing it outside, so an exec that
+// starts meanwhile cannot hold that name, and one an exec holds is not taken.
+//
+// Mutation: take a file without holding it, and an exec holds what is being
+// removed.
+func TestAnEnvFileASweepIsRemovingIsNoExecs(t *testing.T) {
+	t.Parallel()
+	e := envFiles{held: map[string]struct{}{}}
+	dir := "/records"
+	live := filepath.Join(dir, envRecord+"-00000000000000aa")
+	if !e.hold(live) {
+		t.Fatal("a free name could not be held")
+	}
+	taken := e.sweepable(dir, []string{envRecord + "-00000000000000aa", envRecord + "-00000000000000bb", pidRecord})
+	left := filepath.Join(dir, envRecord+"-00000000000000bb")
+	if !slices.Equal(taken, []string{left}) {
+		t.Fatalf("the sweep took %q, want the one env file nothing held", taken)
+	}
+	if e.hold(left) {
+		t.Error("an exec held the name a sweep is removing")
+	}
+	e.release(left)
+	if !e.hold(left) {
+		t.Error("the name stayed held once the sweep let it go")
+	}
+}
+
 func TestTheContainerMapsInBoxPathsOntoItsSideOfTheMount(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()

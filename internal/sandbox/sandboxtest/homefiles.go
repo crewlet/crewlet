@@ -566,35 +566,41 @@ func testALinkOutOfTheHomeIsFollowedWhereverItLeads(t *testing.T, box sandbox.Sa
 	}
 }
 
-// A WRITE TO A READ-ONLY TARGET FAILS BY NAME, the target untouched, in the
-// home or beyond it, at the link's end or a plain file: one whose mode grants
-// no write (a /nix/store file) is not replaced, though its directory would
-// let it be. The mode decides, never the box user's access, so a box whose
-// exec runs as root refuses it too, and a file whose owner may not write it
-// but its group may is written, its mode kept. It is judged before what it
-// is: a read-only pipe is refused as read-only.
+// A WRITE TO A READ-ONLY TARGET FAILS NAMING THE PATH ASKED, the target
+// untouched, in the home or beyond it, at an absolute or relative link's end,
+// through a link on its way or a plain file: one whose mode grants no write
+// is not replaced, though its directory would let it be. The mode decides,
+// never the box user's access, so a box whose exec runs as root refuses it
+// too, and a file whose owner may not write it but its group may is written,
+// its mode kept. It is judged before what it is: a read-only pipe is refused
+// as read-only.
 //
-// Mutation: judge by access, replace the target whatever its mode, or look
-// at what it is first, and a row goes red.
+// Mutation: judge by access or the link's own path, replace the target
+// whatever its mode, look at what it is first, or name only the target, and
+// a row goes red.
 func testAWriteToAReadOnlyTargetFailsByName(t *testing.T, box sandbox.Sandbox, edit InPlace) {
 	_, h := homeFiles(t, box)
-	for _, c := range []struct{ name, asked, target string }{
-		{"beyond, at a link's end", homePath(box, ".config/ro/settings.json"), beyond(box, "ro/settings.json")},
-		{"in the home, at a link's end", homePath(box, ".config/rolink"), homePath(box, "rotarget")},
-		{"in the home, a plain file", homePath(box, ".config/roplain"), ""},
+	for _, c := range []struct{ name, asked, target, linkAt, linkTo string }{
+		{"beyond, at a link's end", homePath(box, ".config/ro/settings.json"), beyond(box, "ro/settings.json"),
+			homePath(box, ".config/ro/settings.json"), beyond(box, "ro/settings.json")},
+		{"in the home, at a link's end", homePath(box, ".config/rolink"), homePath(box, "rotarget"),
+			homePath(box, ".config/rolink"), homePath(box, "rotarget")},
+		{"in the home, at a relative link's end", homePath(box, ".config/rorel"), homePath(box, "rorel"),
+			homePath(box, ".config/rorel"), "../rorel"},
+		{"in the home, through a link on its way", homePath(box, ".rodir/settings.json"),
+			homePath(box, "rodir/settings.json"), homePath(box, ".rodir"), "rodir"},
+		{"in the home, a plain file", homePath(box, ".config/roplain"), homePath(box, ".config/roplain"), "", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			target := c.target
-			if target == "" {
-				target = c.asked
-			} else {
-				edit.Link(t, c.asked, target)
+			if c.linkAt != "" {
+				edit.Link(t, c.linkAt, c.linkTo)
 			}
 			edit.Plant(t, target, []byte("seed"))
 			edit.Chmod(t, target, 0o444)
 			for _, how := range []string{"WriteFile", "WriteStream"} {
-				if err := writeAs(t.Context(), h, how, c.asked, how); !refusedFor(err, sandbox.PathDenied, "read-only",
-					"writable") {
+				if err := writeAs(t.Context(), h, how, c.asked, how); !refusedFor(err, sandbox.PathDenied, c.asked,
+					"read-only", "writable") {
 					t.Errorf("%s of a read-only target = %v; want it refused by name, saying what to do", how, err)
 				}
 			}
@@ -664,26 +670,34 @@ func testADirectoryAWriteMakesIsTheBoxUsersOwn(t *testing.T, box sandbox.Sandbox
 // A WRITE IN A DIRECTORY THE BOX CANNOT WRITE FAILS BY NAME: a write stages
 // beside the file it replaces, so a writable target whose directory the
 // box's user cannot write is refused naming the directory, never written in
-// place, where a reader could find it half written.
+// place, where a reader could find it half written. Out of the home the
+// directory is looked at first: a read-only target there is refused for it.
 //
-// Mutation: write the target in place where its directory refuses a stage.
+// Mutation: write the target in place where its directory refuses a stage,
+// or judge a target out of the home by its mode before its directory.
 func testAWriteInADirectoryTheBoxCannotWriteFailsByName(t *testing.T, box sandbox.Sandbox, edit InPlace) {
 	_, h := homeFiles(t, box)
-	target := beyond(box, "locked/settings.json")
+	target, readOnly := beyond(box, "locked/settings.json"), beyond(box, "locked/ro.json")
 	edit.Plant(t, target, []byte("seed"))
+	edit.Plant(t, readOnly, []byte("seed"))
+	edit.Chmod(t, readOnly, 0o444)
 	if !edit.Chmod(t, beyond(box, "locked"), 0o500) {
 		return // root writes any directory
 	}
-	asked := homePath(box, ".config/locked/settings.json")
-	edit.Link(t, asked, target)
-	for _, how := range []string{"WriteFile", "WriteStream"} {
-		if err := writeAs(t.Context(), h, how, asked, how); !refusedFor(err, sandbox.PathDenied, asked, "locked",
-			"cannot be written") {
-			t.Errorf("%s in a directory the box cannot write = %v; want it refused naming the directory", how, err)
+	for asked, at := range map[string]string{homePath(box, ".config/locked/settings.json"): target,
+		homePath(box, ".config/locked/ro.json"): readOnly} {
+		edit.Link(t, asked, at)
+		for _, how := range []string{"WriteFile", "WriteStream"} {
+			err := writeAs(t.Context(), h, how, asked, how)
+			if !refusedFor(err, sandbox.PathDenied, asked, "locked", "cannot be written") ||
+				strings.Contains(err.Error(), "its mode granting no write") {
+				t.Errorf("%s of %s in a directory the box cannot write = %v; want it refused naming the "+
+					"directory", how, at, err)
+			}
 		}
-	}
-	if got, _ := edit.Peek(t, target); string(got) != "seed" {
-		t.Errorf("the target holds %q, want it untouched", got)
+		if got, _ := edit.Peek(t, at); string(got) != "seed" {
+			t.Errorf("%s holds %q, want it untouched", at, got)
+		}
 	}
 }
 

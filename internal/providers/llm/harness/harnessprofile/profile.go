@@ -1125,6 +1125,12 @@ type Profile struct {
 	// LogoutArgs revokes the login.
 	LogoutArgs []string `yaml:"logout_args,omitempty"`
 
+	// LogoutFailureMarkers are sentinels LogoutArgs writes on stderr when it
+	// exited 0 without the vendor confirming the revocation, which the logout
+	// then reports as a vendor logout that did not finish. Grok Build's "server
+	// sign-out could not be confirmed" is one.
+	LogoutFailureMarkers []string `yaml:"logout_failure_markers,omitempty"`
+
 	// StdinLogin is a real credential login, where one exists.
 	StdinLogin *StdinLogin `yaml:"stdin_login,omitempty"`
 
@@ -1198,8 +1204,9 @@ type Profile struct {
 	// StatusArgs' own output.
 	StatusTextArgs []string `yaml:"status_text_args,omitempty"`
 
-	// StatusFields locates the sign-in method and account in StatusArgs' JSON
-	// ([StatusFields]). Nil reads only the exit code.
+	// StatusFields locates the sign-in state, method, account and the reason
+	// for an unknown answer in StatusArgs' JSON ([StatusFields]). Nil reads only
+	// the exit code.
 	StatusFields *StatusFields `yaml:"status_fields,omitempty"`
 
 	// ModelAliases are model names the harness resolves itself ([ModelAlias]).
