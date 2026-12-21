@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/toolname"
 )
 
 // fake is a scripted Phases. Each phase reads the round-th entry of its
@@ -210,6 +211,43 @@ func TestNoActionOnAnAwaitedTurnIsCorrectedWithoutAReview(t *testing.T) {
 	}
 }
 
+// A SILENT MEET TURN ENDS WITH NO CORRECTION LOOP. A turn a colleague in a
+// meet waits on that said nothing there, claiming delivery or (past the live
+// submission) no_action, is reviewed once and its done stands, recorded as
+// not having answered: the engine tells the meet of its silence, and a meet
+// closed under the run leaves it nothing to say. One that spoke is answered.
+//
+// Mutation: correct a meet's turn in Check, overturn its done, or record a
+// silent one as answered, and this goes red.
+func TestASilentMeetTurnEndsWithNoCorrectionLoop(t *testing.T) {
+	t.Parallel()
+	waited := []ledger.Call{{Name: toolname.WaitInMeet}}
+	for _, tc := range []struct {
+		work     turn.Work
+		answered bool
+	}{
+		{turn.Work{Outcome: turn.OutcomeDelivered, Summary: "listened", Calls: waited}, false},
+		{turn.Work{Outcome: turn.OutcomeNoAction, Summary: "the meet closed"}, false},
+		{turn.Work{Outcome: turn.OutcomeDelivered, Summary: "answered",
+			Calls: []ledger.Call{{Name: toolname.SpeakInMeet}}}, true},
+	} {
+		f := &fake{works: []turn.Work{tc.work}, surfaces: []turn.Surface{slackSurface()},
+			reviews: []turn.Review{{Decision: phase.Done}}}
+		res, err := turn.Run(context.Background(), f, settings(),
+			turn.Input{RunID: "t1", Reply: turn.MeetReply()})
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		if res.Decision != phase.Done || f.workRounds != 1 || f.revRounds != 1 {
+			t.Errorf("%s: decision %s after %d rounds and %d reviews, want done after one of each",
+				tc.work.Summary, res.Decision, f.workRounds, f.revRounds)
+		}
+		if res.Delivered != tc.answered {
+			t.Errorf("%s: recorded as answered %v, want %v", tc.work.Summary, res.Delivered, tc.answered)
+		}
+	}
+}
+
 // Something already reached the outside world. Ending the turn as "nobody was
 // asking" would file a side effect nobody reviewed and leave the next turn on
 // this thread with no record that it happened.
@@ -386,7 +424,7 @@ func TestDoneIsOverturnedWhenNothingDelivered(t *testing.T) {
 // means the artifact reaches them either way.
 func TestDoneIsNotOverturnedWhenNoToolWasOwed(t *testing.T) {
 	t.Parallel()
-	for _, reply := range []turn.Reply{turn.NoReply(), turn.EngineReply()} {
+	for _, reply := range []turn.Reply{turn.NoReply(), turn.EngineReply(), turn.MeetReply()} {
 		f := &fake{
 			works: []turn.Work{{
 				Outcome: turn.OutcomeDelivered, Summary: "answered in prose",

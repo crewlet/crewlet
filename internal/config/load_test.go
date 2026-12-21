@@ -452,8 +452,8 @@ func TestANumberThatIsNotFiniteIsRefused(t *testing.T) {
 func TestATurnEngineZeroSurvivesTheStore(t *testing.T) {
 	t.Parallel()
 	silent := mustCompany(t, "name: Acme\n")
-	if got := silent.TurnEngine.ExecutorFloor(); got != 65000 {
-		t.Errorf("an unset launch floor is %d, want the shipped 65000", got)
+	if got := silent.TurnEngine.ExecutorFloor(); got != 66000 {
+		t.Errorf("an unset launch floor is %d, want the shipped 66000", got)
 	}
 
 	off := mustCompany(t, "name: Acme\nturn_engine:\n"+

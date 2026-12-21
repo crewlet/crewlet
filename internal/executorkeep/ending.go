@@ -62,7 +62,8 @@ type Ending struct {
 
 	// Delivered reports that the turn's reply reached the party waiting on
 	// it, and DeliveredTo is the surface it was delivered on (a chat
-	// backend, a tracker, `a2a` for a colleague's channel). Answer is the
+	// backend, a tracker, `a2a` for a colleague's channel, `meet` for a
+	// colleague in a meet). Answer is the
 	// engine's own outcome of an agent-to-agent ask the turn answered,
 	// where it answered one.
 	Delivered   bool   `json:"delivered,omitempty"`
