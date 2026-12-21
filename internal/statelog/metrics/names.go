@@ -148,6 +148,7 @@ const (
 	WorkPickups                      = "crewlet.work.pickups"
 	SeatWakesRouted                  = "crewlet.seat.wakes.routed"
 	SeatRunCalls                     = "crewlet.seat.runs.calls"
+	SeatMeetCalls                    = "crewlet.seat.meets.calls"
 	SignedaskIDsHeld                 = "crewlet.signedask.ids_held"
 	TrackerSearchAnswers             = "crewlet.tracker.search.answers"
 	TrackerSearchConcurrency         = "crewlet.tracker.search.concurrency"

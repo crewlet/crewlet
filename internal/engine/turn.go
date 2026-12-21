@@ -2039,8 +2039,10 @@ func ReplyFor(evs []*events.Event) turn.Reply {
 			// the REQUESTER with an answer it asked for, on a channel that
 			// is already closed. Nobody is waiting on what this turn does
 			// with it. So are types.MeetStartType and MeetMessageType: a
-			// seat a meet starts or tells speaks in the meet, which no tool
-			// of its turn writes yet, so no delivery check holds it to that.
+			// seat a meet starts or tells answers with speak_in_meet, which,
+			// like a2a_ask, reaches colleagues and delivers to nobody waiting
+			// outside the engine, so the delivery check, which counts only
+			// deliveries, cannot hold a turn to it.
 		}
 		out = strongerReply(out, owed)
 	}

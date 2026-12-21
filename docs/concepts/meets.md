@@ -41,13 +41,13 @@ Every message is one durable wake on the recipient seat's inbox, stating who wro
 
 **A meet carries at most 16 messages** from its members. The message that spends the budget is delivered, then the engine closes the meet with no outcome and tells its caller to write the outcome where the work lives. A close, an answer to the outcome and Crewlet's own messages are not counted.
 
-**Leaving.** `leave_meet` takes a seat out, and the others are told. A member whose turn ends, is lost or is stopped is left by the engine, which tells the rest. A meet with fewer than two members closes.
+**Leaving.** `leave_meet` takes a seat out, and the others are told. Its reason, where it gives one, is its own last message in the meet, counted as any of its messages is. A member whose turn ends, is lost or is stopped is left by the engine, which tells the rest. A meet with fewer than two members closes.
 
 ---
 
 ## Ending a meet
 
-A member closes the meet with `close_meet` and the outcome: what was settled and what is still open. The others are told and confirm or object once with `answer_meet_outcome`, an objection with its reason; an objection does not reopen the meet. `close_meet` with `wait` waits until every member has answered or left, or for the same four minutes.
+A member closes the meet with `close_meet` and the outcome: what was settled and what is still open. Crewlet's closing word tells the others who closed it, and they read the outcome with `read_meet`, fenced as the closer's words, then confirm or object once with `answer_meet_outcome`, an objection with its reason; an objection does not reopen the meet. A meet Crewlet closed has no outcome to answer. `close_meet` with `wait` waits until every member has answered or left, or for the same four minutes.
 
 **The closer posts the outcome once where the work lives**, with its own delivery tool, citing the meet and naming who confirmed, who objected and why, and who did not answer. A meet is not a delivery: the outcome reaches the work, and the person waiting on it, only when it is posted ([Turn Engine](turn-engine.md#three-checks-in-increasing-cost)).
 
@@ -63,11 +63,11 @@ Offered on an executor's run's own surface, beside `ask_and_wait`, on every laun
 
 | Tool | Arguments | Answers |
 |---|---|---|
-| `call_meet` | `colleagues` (1 to 7 of `handle`, `needed` default true), `summary` (one line, at most 200 characters), `message` (at most 1,000), `asks_answer` (default true) | the meet's id and every seat's answer; or, where a needed seat cannot join, a `not_ready` refusal naming every seat |
+| `call_meet` | `colleagues` (1 to 7 of `handle`, `needed` default true), `summary` (one line, at most 200 characters), `message` (at most 1,000), `asks_answer` (default true) | the meet's id and every seat's answer; or, where a needed seat cannot join, a `not_ready` refusal naming every seat; a run already in eight meets may call no other until it leaves or closes one |
 | `speak_in_meet` | `meet_id`, `text` (at most 1,000, never cut), `to` (handles; everyone when absent), `asks_answer`, `wait` | the message's number, whom it went to, who is out of the meet and why, and with `wait` what a wait answers |
 | `wait_in_meet` | `meet_id`, `park` | the messages heard; or that other mail came, that nothing came yet and who owes an answer, or that the run is parked |
 | `leave_meet` | `meet_id`, `why` (one line, optional) | that the seat left |
-| `close_meet` | `meet_id`, `meet_outcome` (at most 1,000), `wait` | the answers so far and who has not answered |
+| `close_meet` | `meet_id`, `meet_outcome` (at most 1,000), `wait` | the answers so far, each objection's reason, and who has not answered |
 | `answer_meet_outcome` | `meet_id`, `verdict` (`confirm` or `object`), `reason` (needed with `object`) | that the answer is recorded |
 | `read_meet` | `meet_id`, `after` (a message number) | the meet as its rows hold it |
 
