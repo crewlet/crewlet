@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -66,31 +67,39 @@ func x86Box(name string) *sandbox.FakeSandbox {
 }
 
 // A BOX THE HELPER HAS NO BUILD FOR REFUSES CODEX, ANTIGRAVITY CLI AND A HELD
-// OPENCODE RUN, CLEARLY, AND NOTHING ELSE: a container's or a pod's box is
-// asked its kernel and machine, and runs a Linux build on x86_64 or aarch64
-// alone, so one that says another kernel, one that can say neither (no uname,
-// and a kernel before 6.1 naming no arch) and one of another machine each
-// refuse a Codex run, an Antigravity CLI run and an OpenCode run that asks how
-// it ends, which need the helper, naming what the box answered, while every
-// other run starts there without it.
+// OPENCODE, QWEN CODE OR KIMI CODE RUN, CLEARLY, AND NOTHING ELSE: a
+// container's or a pod's box is asked its kernel and machine, and runs a Linux
+// build on x86_64 or aarch64 alone, so one that says another kernel, one that
+// can say neither (no uname, and a kernel before 6.1 naming no arch) and one of
+// another machine each refuse the runs that need the helper, naming what the
+// box answered and what to change, while every other run starts without it.
 //
 // Mutations: drop the kernel's check, and the other kernel's box takes the
-// Linux build; start a held OpenCode run or an agy run without the helper.
-func TestABoxTheHelperHasNoBuildForRefusesCodexAgyAndAHeldOpenCodeRun(t *testing.T) {
+// Linux build; start a held run or an agy run without the helper; drop a
+// refusal's fix; refuse a held Qwen Code run without the box's answer.
+func TestABoxTheHelperHasNoBuildForRefusesCodexAgyAndAHeldRun(t *testing.T) {
 	t.Parallel()
+	const answerFix = "give the box a `uname` that answers `-sm` with its kernel and machine or, with none, " +
+		"a Linux 6.1 or later kernel whose /proc/sys/kernel/arch it can read"
+	held := []string{executor.OpenCodeName, executor.QwenCodeName, executor.KimiName}
 	for _, tc := range []struct {
 		name   string
 		answer sandbox.ExecResult
 		said   string
+		fix    string
 	}{
-		{"another kernel's", sandbox.ExecResult{Stdout: "FreeBSD amd64\n"}, `kernel is "FreeBSD"`},
+		{"another kernel's", sandbox.ExecResult{Stdout: "FreeBSD amd64\n"}, `kernel is "FreeBSD"`, executor.NoHelperBuildFix},
 		{"one that can say neither", sandbox.ExecResult{ExitCode: 2,
-			Stderr: "sh: 1: cannot open /proc/sys/kernel/arch: No such file\n"}, `runs one built for "linux/amd64" and "linux/arm64")`},
-		{"another machine's", sandbox.ExecResult{Stdout: "Linux riscv64\n"}, `machine is "riscv64"`},
-		{"one whose uname says its kernel alone", sandbox.ExecResult{Stdout: "Linux\n"}, "not its kernel and machine"},
+			Stderr: "sh: 1: cannot open /proc/sys/kernel/arch: No such file\n"}, `runs one built for "linux/amd64" and "linux/arm64")`,
+			answerFix},
+		{"another machine's", sandbox.ExecResult{Stdout: "Linux riscv64\n"}, `machine is "riscv64"`, executor.NoHelperBuildFix},
+		{"one whose uname says its kernel alone", sandbox.ExecResult{Stdout: "Linux\n"}, "not its kernel and machine", answerFix},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+			refuses := func(err error) bool {
+				return err != nil && strings.Contains(err.Error(), tc.said) && strings.Contains(err.Error(), tc.fix)
+			}
 			for _, h := range executor.Registered() {
 				box := sandbox.NewFakeSandbox("box-" + h.Name())
 				box.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
@@ -103,35 +112,72 @@ func TestABoxTheHelperHasNoBuildForRefusesCodexAgyAndAHeldOpenCodeRun(t *testing
 				_, err := h.WriteConfig(t.Context(), box, req, h.Session(req), executor.PathsFor(box))
 				needs := h.Name() == executor.CodexName || h.Name() == executor.AntigravityCLIName
 				switch {
-				case needs && (err == nil || !strings.Contains(err.Error(), tc.said)):
-					t.Errorf("%s in %s box: WriteConfig answered %v, want a refusal saying %s", h.Name(), tc.name, err, tc.said)
+				case needs && !refuses(err):
+					t.Errorf("%s in %s box: WriteConfig answered %v, want a refusal saying %s and %s",
+						h.Name(), tc.name, err, tc.said, tc.fix)
 				case !needs && err != nil:
 					t.Errorf("%s in %s box: WriteConfig answered %v, want it started without the helper", h.Name(), tc.name, err)
 				}
-				if h.Name() != executor.OpenCodeName {
+				if !slices.Contains(held, h.Name()) {
 					continue
 				}
 				req.Hold = "http://127.0.0.1:9/mcp/tok/hold"
 				_, err = h.WriteConfig(t.Context(), box, req, h.Session(req), executor.PathsFor(box))
-				if err == nil || !strings.Contains(err.Error(), tc.said) || !strings.Contains(err.Error(), "note helper") {
-					t.Errorf("a held OpenCode run in %s box: WriteConfig answered %v, want a refusal naming the helper, saying %s",
-						tc.name, err, tc.said)
+				if !refuses(err) || !strings.Contains(err.Error(), "note helper") {
+					t.Errorf("a held %s run in %s box: WriteConfig answered %v, want a refusal naming the helper, "+
+						"saying %s and %s", h.Name(), tc.name, err, tc.said, tc.fix)
 				}
 			}
 		})
 	}
 }
 
+// THE NO-BUILD FIX NAMES THE BOXES THE HELPER IS BUILT FOR, AND NO OTHER: each
+// phrase of [executor.NoHelperBuildFix] claims builds, and the claims are
+// helperbuild.Platforms exactly, so adding or dropping a build rewords the fix
+// rather than sending a run where no build is.
+//
+// Mutations, red: drop darwin/amd64 from Platforms; drop aarch64 from the fix.
+func TestTheNoBuildFixNamesEveryBuildAndNoOther(t *testing.T) {
+	t.Parallel()
+	claims := map[string][]helperbuild.Platform{
+		"a box on an x86_64 or aarch64 Linux machine": {{OS: "linux", Arch: "amd64"}, {OS: "linux", Arch: "arm64"}},
+		"a `direct` box on a macOS host":              {{OS: "darwin", Arch: "amd64"}, {OS: "darwin", Arch: "arm64"}},
+	}
+	var claimed []helperbuild.Platform
+	for phrase, platforms := range claims {
+		if !strings.Contains(executor.NoHelperBuildFix, phrase) {
+			t.Errorf("the fix %q does not say %q", executor.NoHelperBuildFix, phrase)
+		}
+		claimed = append(claimed, platforms...)
+	}
+	for _, p := range claimed {
+		if !slices.Contains(helperbuild.Platforms, p) {
+			t.Errorf("the fix sends a run to a %s box, which no note helper is built for", p)
+		}
+	}
+	for _, p := range helperbuild.Platforms {
+		if !slices.Contains(claimed, p) {
+			t.Errorf("the note helper is built for %s, which the fix never names", p)
+		}
+	}
+}
+
 // A DIRECT BOX TAKES THE ENGINE'S OWN PLATFORM'S BUILD, ASKED NOTHING: it runs
 // on the engine's host, so a macOS host's takes the macOS build for its arch,
-// never a Linux one, whatever the host's tools say.
+// never a Linux one, whatever the host's tools say, and a host no build is for
+// is refused, naming the builds and where the run can run instead.
 //
-// Mutations: ask a direct box its uname; take a direct box's build for Linux.
+// Mutations: ask a direct box its uname; take a direct box's build for Linux;
+// drop the fix from the refusal of a platform with no build.
 func TestADirectBoxTakesTheEnginesOwnPlatformsBuild(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ goos, goarch, says string }{
 		{"linux", "amd64", ""},
 		{"darwin", "arm64", "no note helper for a darwin/arm64 box"},
+		{"linux", "riscv64", "no note helper is built for a linux/riscv64 box; the builds are " +
+			`"linux/amd64", "linux/arm64", "darwin/amd64" and "darwin/arm64": no note helper build for this box; ` +
+			executor.NoHelperBuildFix},
 	} {
 		box := &hostFake{FakeSandbox: sandbox.NewFakeSandbox("box-direct"), goos: tc.goos, goarch: tc.goarch}
 		box.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {

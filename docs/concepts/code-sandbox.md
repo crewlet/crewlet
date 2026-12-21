@@ -847,7 +847,7 @@ A run that continues its session also records **where it began in it**: once its
 
 Drives OpenAI's **Codex CLI 0.171.0**, the supported release (`codex --version` prints `codex-cli 0.171.0`). A release is read as a bare MAJOR.MINOR.PATCH: the first word of `--version` starting with a digit must be one, so a pre-release (`0.171.0-alpha.1`) or a version naming none is refused by name before anything runs, as an older release is (`this box runs Codex codex-cli 0.170.2; the codex runner drives 0.171.0 or later`); a newer one runs, each run in a fresh session, since a session continues only on exactly 0.171.0, the box's own copy as much as one carried from another box; and one with no `codex` on its PATH exits 127. `crewlet llm doctor` holds a `direct` cell's codex, the engine host's own, to the same rule and checks it has `codex app-server`.
 
-**The box image.** `codex` is a static musl binary that needs no runtime: install `@openai/codex` with npm and put its vendored binary (`node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex`, or the arm64 one) on the login `PATH`, or the npm launcher, which alone needs node. The image needs nothing for notes: the runner writes its note helper into the box at each launch (below), so it refuses a box the helper has no build for, which `uname -sm` answers: any kernel but Linux (a `direct` box on a macOS host), any machine but x86_64 and aarch64, and a box with no `uname`, such as a distroless image.
+**The box image.** `codex` is a static musl binary that needs no runtime: install `@openai/codex` with npm and put its vendored binary (`node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex`, or the arm64 one) on the login `PATH`, or the npm launcher, which alone needs node. The image needs nothing for notes: the runner writes its [note helper](#codexs-notes) into the box at each launch, so it refuses a box the helper has no build for: a `container` or `kubernetes` box whose kernel is not Linux, whose machine is not x86_64 or aarch64, or that can name neither (no `uname`, and a kernel before 6.1), and a `direct` box on a host of another platform. The refusal says what to change.
 
 **A run is a script around an app-server of its own.** The run:
 
@@ -3804,7 +3804,10 @@ on the engine's host, so it takes the build of the engine's own platform, asked
 nothing. A `container` or `kubernetes` box is Linux and is asked its machine
 (`uname -sm`, or, with no `uname`, the kernel's `/proc/sys/kernel/arch`, Linux
 6.1 on); one that can say neither, or names another, gets no build, and a run
-that needs the helper is refused there, naming what the box answered. The
+that needs the helper is refused there, naming what the box answered and what
+to change: a `uname` that answers or a later kernel, or else a box on an x86_64
+or aarch64 Linux machine or a `direct` box on a macOS host (the cell `run_in`
+picks). A `direct` box on a host no build is for is refused the same way. The
 engine reads the build from the directory `CREWLET_NOTE_HELPER_DIR` names, and only there while it is set; else beside its own executable (a
 release archive, `make crewlet`), then under `/usr/local/share/crewlet` (the
 image). An engine that finds none refuses the run, naming where it looked, and

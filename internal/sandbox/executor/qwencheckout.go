@@ -57,11 +57,15 @@ func (q QwenCode) homeRestore(p Paths) string {
 // writeQwenCheckouts writes what a Qwen Code run hands its checkouts with: the
 // note helper's build for the box and its launch config. It reports whether
 // the box got the helper: one whose machine the engine carries no build for
-// starts without them, its gate saying so.
+// starts without them, its gate saying so, unless the run asks how it ends,
+// which it asks through the helper.
 func writeQwenCheckouts(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, paths Paths) (bool, error) {
-	if err := writeNoteHelper(ctx, box, paths.QwenNoteHelper()); errors.Is(err, errNoHelperBuild) {
+	switch err := writeNoteHelper(ctx, box, paths.QwenNoteHelper()); {
+	case errors.Is(err, errNoHelperBuild) && !qwenWiredToHold(req):
 		return false, nil
-	} else if err != nil {
+	case errors.Is(err, errNoHelperBuild):
+		return false, fmt.Errorf("executor: a Qwen Code run that asks how it ends asks through the note helper: %w", err)
+	case err != nil:
 		return false, err
 	}
 	launch := QwenCode{}.checkoutHome(paths).launchConfig(qwenCheckouts, req.ReportedRepos)

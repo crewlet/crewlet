@@ -252,10 +252,11 @@ func TestAnAgyRunWithNoAgentNameToStartAsDoesNotStart(t *testing.T) {
 
 // AN AGY RUN ON A BOX WITH NO NOTE HELPER BUILD DOES NOT START: only the
 // helper reads the home's config and the checkouts' without waiting on a
-// FIFO, so the launch is refused, naming the box's machine and the helper's
-// work, before anything of the run is written or agy starts.
+// FIFO, so the launch is refused, naming the box's machine, the helper's work
+// and where the run can run instead, before anything of the run is written or
+// agy starts.
 //
-// Mutation, red: start such a run without the helper.
+// Mutations, red: start such a run without the helper; drop the fix.
 func TestAnAgyRunOnABoxWithNoNoteHelperBuildDoesNotStart(t *testing.T) {
 	t.Parallel()
 	runner, inner := standInBox(t, executor.NewAntigravityCLI(), map[string]string{"agy": "#!/bin/sh\n" +
@@ -263,8 +264,9 @@ func TestAnAgyRunOnABoxWithNoNoteHelperBuildDoesNotStart(t *testing.T) {
 	box := machineBox{Sandbox: inner, machine: "riscv64"}
 	_, err := runner.Start(t.Context(), box, sandbox.RunRequest{Brief: "go", MCPServers: loadsBridge})
 	if err == nil || !strings.Contains(err.Error(), `"riscv64"`) ||
-		!strings.Contains(err.Error(), "checks the run's home and its checkouts") {
-		t.Errorf("the run started, or its refusal names neither the machine nor the helper's work: %v", err)
+		!strings.Contains(err.Error(), "checks the run's home and its checkouts") ||
+		!strings.Contains(err.Error(), executor.NoHelperBuildFix) {
+		t.Errorf("the run started, or its refusal names not the machine, the helper's work and the fix: %v", err)
 	}
 	for _, path := range []string{executor.PathsFor(inner).AgyCheckoutLaunch(), inner.Home() + "/observed.argv"} {
 		if _, serr := os.Stat(path); serr == nil {
