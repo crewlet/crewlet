@@ -422,9 +422,11 @@ func readPaths(fsys fs.FS, roots, plugins, patterns []string) []configPath {
 // declares it, or holds none this can read; "" for neither. A file that parses
 // but holds no object declares nothing: the harness loads none of it, and the
 // run's own servers and hooks still load (measured on Antigravity CLI 1.5.30:
-// `null`, a string, an array). One that does not parse declares nothing
-// unless it holds one of names as a string ([quotesName]): every form of that
-// measured loaded nothing, but a form nobody measured may load.
+// `null`, a string, an array), and so does one of nothing but blanks and
+// comments, read as leniently as any harness reads them ([jwccAsJSON]). One
+// that does not parse declares nothing unless it holds one of names as a
+// string ([quotesName]): every form of that measured loaded nothing, but a
+// form nobody measured may load.
 func declares(fsys fs.FS, c configPath, kind, plural string, names []string, as func(string, []byte) []byte,
 	keys func([]byte) ([]string, error)) string {
 	err := errNotFileOrDir
@@ -441,7 +443,9 @@ func declares(fsys fs.FS, c configPath, kind, plural string, names []string, as 
 		err = errors.New("past the bound a launch reads")
 	}
 	var declared []string
-	if parsed := as(c.pattern, raw); err == nil && !json.Valid(parsed) {
+	if parsed := as(c.pattern, raw); err == nil && len(bytes.TrimSpace(jwccAsJSON(raw))) == 0 {
+		return ""
+	} else if err == nil && !json.Valid(parsed) {
 		if name := quotesName(raw, names); name != "" {
 			return "is no JSON the launch can parse and names " + name + ", a name Crewlet keeps for its own"
 		}
