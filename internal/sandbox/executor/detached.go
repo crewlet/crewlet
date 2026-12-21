@@ -696,7 +696,7 @@ func (r *Runner) launchClears(p Paths) []string {
 		p.Launch(), p.HarnessScript(), p.ClearScript(), p.SessionRecord(), p.SessionRecord() + ".next", p.HomeStaged(), p.SessionReport(), p.sessionReportStaging(), p.SessionCarried(),
 		p.MCPConfig(), p.MCPConfigFresh(),
 		p.BrowserRelay(), p.BrowserRelayContinued(), p.BrowserRelayFresh(), p.BrowserRelayLog(),
-		p.JobScript(), p.JobScript() + ".next", p.JobEnded(), p.JobEnded() + ".next", p.HeldRefresh(), p.HeldRefresh() + ".next",
+		p.JobScript(), p.JobScript() + ".next", p.JobEnded(), p.JobEnded() + ".next", p.HeldRefresh(), p.HeldRefresh() + ".next", p.JobClaim(),
 		p.CountRecord(), p.CountRecord() + ".next", p.Over(),
 		// THE ERROR STREAM TOO, and the event stream below, so each job
 		// writes them as new files: a `>` into the last job's would cut it
@@ -1005,11 +1005,26 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 
 // putBackUnstarted puts back what the harness's run held of the box home
 // ([homeKeeper]) where the run failed to start after [Harness.WriteConfig],
-// answering err with what would not go back joined to it.
+// answering err with what would not go back joined to it. Only once its job
+// is known never to run: a box's start can fail after the job began (an exec
+// cut off once the job was backgrounded, an unrecorded group the box then
+// kills), and a put-back under a running harness would give the person's own
+// back for the harness to write over. So it takes the job's claim
+// ([Paths.JobClaim]) first: where the job took it, the job's own end puts the
+// home back, or, killed, the next clear does.
 func (r *Runner) putBackUnstarted(ctx context.Context, box sandbox.Sandbox, paths Paths, err error) error {
 	k, ok := r.harness.(homeKeeper)
 	if !ok {
 		return err
+	}
+	claim, claimErr := box.Exec(ctx, jobClaim(paths), sandbox.ExecOptions{})
+	if claimErr == nil && claim.ExitCode != 0 {
+		return errors.Join(err, errors.New("executor: the job had begun as its start failed, so its own end, "+
+			"or the box's next clear, puts the box home's own files back"))
+	}
+	if claimErr != nil {
+		return errors.Join(err, fmt.Errorf("executor: the box home's own files the run held were not put back, "+
+			"as whether its job began could not be read; the box's next clear puts them back: %w", claimErr))
 	}
 	res, putErr := sourced(ctx, box, paths, k.homeRestore(paths))
 	if putErr == nil && res.ExitCode != 0 {
@@ -1260,6 +1275,13 @@ func (r *Runner) ownSpend(base *piece, result sandbox.Result, streamed *runSpend
 	return less(result, parsed), nil
 }
 
+// jobClaim is the shell taking a launch's claim ([Paths.JobClaim]) by an
+// exclusive create, failing where another took it: the job's wrapper as it
+// begins, or a failed start's put-back ([Runner.putBackUnstarted]).
+func jobClaim(paths Paths) string {
+	return "( set -C; : > " + shellword.Quote(paths.JobClaim()) + " ) 2> /dev/null"
+}
+
 // wrapperScript is the shell line a job runs under: the harness with its stdout
 // and stderr redirected, then its result, its exit code and its done marker.
 //
@@ -1281,6 +1303,9 @@ func wrapperScript(inner string, out Output, pins []Pinned, paths Paths, hooks s
 		return "", err
 	}
 	var b strings.Builder
+	// THE JOB'S CLAIM FIRST, so a start whose failure put the run's home back
+	// first never runs its harness ([Runner.putBackUnstarted]).
+	b.WriteString(jobClaim(paths) + " || exit 1; ")
 	b.WriteString(switches)
 	// AFTER THE PROFILE, BEFORE THE HARNESS, for the reason the unset is: an
 	// entry exported around the shell would be replaced by a profile that

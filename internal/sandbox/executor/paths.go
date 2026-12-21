@@ -1474,6 +1474,12 @@ const saveTagBytes = 16
 // box's.
 func (p Paths) SessionDigests() string { return p.WorkDir() + "/session-digests" }
 
+// JobClaim is taken by a launch's job as its wrapper begins, or by the
+// launch's put-back where the start failed ([jobClaim]), whichever is first:
+// the other then stops, so a home is never put back under a running harness.
+// Removed by the clear before every run.
+func (p Paths) JobClaim() string { return p.WorkDir() + "/job-claim" }
+
 // Launch is where the run's wrapper is written for the box's login shell to
 // source ([Runner.Start]): handed as an argument it would be held to the one
 // Linux takes (MAX_ARG_STRLEN, 128 KiB), which a launch under a long home

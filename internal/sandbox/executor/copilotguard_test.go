@@ -630,6 +630,65 @@ func (b failsToStart) StartBackground(context.Context, string, sandbox.ExecOptio
 	return "", errors.New("the box would not start the job")
 }
 
+// beganThenFailed is a box whose start fails after its job began: the job's
+// wrapper has taken its claim, as its first line does, and the run has saved
+// its own settings over the person's.
+type beganThenFailed struct {
+	sandbox.Sandbox
+
+	t *testing.T
+}
+
+func (b beganThenFailed) StartBackground(ctx context.Context, _ string, _ sandbox.ExecOptions) (string, error) {
+	p := executor.PathsFor(b.Sandbox)
+	launch, err := os.ReadFile(p.Launch())
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	// THE WRAPPER'S FIRST STATEMENT, run as the job would run it.
+	first, _, cut := strings.Cut(string(launch), " || exit 1; ")
+	if !cut || !strings.Contains(first, "set -C") {
+		b.t.Fatalf("the wrapper takes no claim first: %.200s", launch)
+	}
+	if res, err := b.Exec(ctx, first, sandbox.ExecOptions{}); err != nil || res.ExitCode != 0 {
+		b.t.Fatalf("the wrapper's first statement took no claim: %v, exit %d", err, res.ExitCode)
+	}
+	if err := os.WriteFile(p.CopilotSettings(), []byte(`{"experimental":true}`), 0o600); err != nil {
+		b.t.Fatal(err)
+	}
+	return "", errors.New("the box lost the job's exec once it began")
+}
+
+// A START THAT FAILS AFTER ITS JOB BEGAN PUTS NOTHING BACK UNDER IT: where the
+// job's wrapper took its claim before the start failed, the failed start
+// leaves the run's hold standing for the job's own end, saying so, and the
+// box's next clear puts the person's own back.
+//
+// Mutation: put back whatever the job took, and this goes red.
+func TestAStartThatFailsAfterItsJobBeganPutsNothingBackUnderIt(t *testing.T) {
+	const person = "{\n  \"theme\": \"dark\"\n}\n"
+	runner, box := standInBox(t, executor.NewCopilot(), map[string]string{"copilot": copilotGuardStandIn})
+	paths := executor.PathsFor(box)
+	plant(t, box, map[string]string{".copilot/settings.json": person})
+	_, err := runner.Start(t.Context(), beganThenFailed{Sandbox: box, t: t}, sandbox.RunRequest{Brief: "go",
+		MCPServers: loadsBridge, Steer: loadsSteer})
+	if err == nil || !strings.Contains(err.Error(), "the job had begun as its start failed") {
+		t.Fatalf("the start answered %v, want its failure saying the job began", err)
+	}
+	if raw, _ := os.ReadFile(paths.CopilotSettings()); string(raw) != `{"experimental":true}` {
+		t.Errorf("under a job that began the home's settings.json holds %q, want the run's own", raw)
+	}
+	if held, _ := filepath.Glob(paths.CopilotHeldSettings() + "*"); len(held) == 0 {
+		t.Error("under a job that began its run's hold is gone")
+	}
+	if _, err := runner.ClearArtifacts(t.Context(), box); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := os.ReadFile(paths.CopilotSettings()); string(raw) != person {
+		t.Errorf("after the next clear the home's settings.json holds %q, want the person's own %q", raw, person)
+	}
+}
+
 // A RUN THAT FAILS TO START GIVES THE PERSON'S OWN SETTINGS BACK: a start that
 // fails after the run's configuration is written (here as its job would not
 // start) puts back what the run held of the box home, saying why it failed,
