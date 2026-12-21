@@ -172,7 +172,7 @@ const kubeKind = `if [ -L "$p" ]; then k=link; elif [ -d "$p" ]; then k=director
 // kubeKinds are [kubeKind]'s words as a [NotRegularFileError] says them.
 var kubeKinds = map[string]string{
 	"file": "a regular file", "link": kindSymlink, "directory": "a directory", "fifo": "a named pipe", "socket": "a socket",
-	"char": "a character device", "block": "a block device",
+	"char": "a character device", "block": "a block device", "dangling": kindDangling,
 }
 
 // The words a write's script answers in.
@@ -202,10 +202,11 @@ const boxLinkPast = "?????????"
 // them ([os.Root]): a relative link that stays in the home is followed; one
 // that is absolute or climbs above the home, even on its way back, is refused
 // as leading out, and past [boxLinkHops] as a loop; anything but a directory
-// on the way is refused as what it is, as [notDirOnWay] refuses it. p is left
-// the path walked, its last element as asked, which the same exec then looks
-// at and opens.
-const kubeWay = `h='` + DefaultHome + `' w='` + DefaultHome + `' n=
+// on the way is refused as what it is, as [notDirOnWay] refuses it, and for a
+// write ($x set) a link leading to nothing ([kindDangling]), named once the
+// walk through it meets what is not there. p is left the path walked, its
+// last element as asked, which the same exec then looks at and opens.
+const kubeWay = `h='` + DefaultHome + `' w='` + DefaultHome + `' n= l=
 case $p in "$h"/*) ;; *) echo ` + kubeOutside + `; exit 0 ;; esac
 r=${p#"$h"/}
 while :; do
@@ -224,11 +225,15 @@ while :; do
 			t=$(readlink "$w/$c" && echo .) || exit 1
 			t=${t%??}
 			case $t in /*) echo ` + kubeOutside + `; exit 0 ;; esac
+			if [ -n "$x" ] && [ -z "$l" ] && [ ! -e "$w/$c" ]; then l=$w/$c; fi
 			r=$t/$r
 		elif [ -e "$w/$c" ] && [ ! -d "$w/$c" ]; then
 			p=$w/$c
 			if [ -f "$p" ]; then k=file; else ` + kubeKind + `; fi
 			echo "` + kubeNotDirOnWay + ` $k $p"
+			exit 0
+		elif [ -n "$l" ] && [ ! -e "$w/$c" ]; then
+			echo "` + kubeNotDirOnWay + ` dangling $l"
 			exit 0
 		else
 			w=$w/$c
@@ -263,10 +268,19 @@ func (b *kubeBox) wayRefused(p, word string) error {
 		b.id, wayOutWords(p, DefaultHome))}
 }
 
-// kubeWalked is the script lines that walk abs ([kubeWay]) and name the file
-// to stage it as, stage's name beside the walked path, as $t.
+// kubeWalk is the script lines that walk p ([kubeWay]) for a write or a read.
+func kubeWalk(p string, write bool) string {
+	x := ""
+	if write {
+		x = "1"
+	}
+	return "p=" + shellword.Quote(p) + " x=" + x + "\n" + kubeWay
+}
+
+// kubeWalked is the script lines that walk abs for a write ([kubeWalk]) and
+// name the file to stage it as, stage's name beside the walked path, as $t.
 func kubeWalked(abs, stage string) string {
-	return "p=" + shellword.Quote(abs) + "\n" + kubeWay + `t=${p%/*}/` + shellword.Quote(path.Base(stage)) + "\n"
+	return kubeWalk(abs, true) + `t=${p%/*}/` + shellword.Quote(path.Base(stage)) + "\n"
 }
 
 // kubeRegular is the script line that refuses to replace anything at $p but

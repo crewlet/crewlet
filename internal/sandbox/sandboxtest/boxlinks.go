@@ -129,3 +129,37 @@ func testAFileOnTheWayIsRefusedAsOnTheWay(t *testing.T, box sandbox.Sandbox, _ I
 		t.Errorf("the file on the way holds %q, want it untouched", got)
 	}
 }
+
+// A LINK LEADING TO NOTHING ON A WRITE'S WAY IS REFUSED AS ON THE WAY, on
+// every backend, naming the first such link: a local box's root makes no directory
+// through it, so no box writes where it leads. A read finds nothing there.
+// [sandbox.HomeFiles] follows the refusal to where the link leads.
+//
+// Mutation: walk on through the link a write meets, or make the local
+// directory unrefused, and a write lands or fails unclassed on that backend.
+func testALinkLeadingToNothingOnAWritesWayIsRefused(t *testing.T, box sandbox.Sandbox, edit InPlace) {
+	edit.Link(t, homePath(box, ".x"), "nothere")
+	edit.Link(t, homePath(box, ".y"), ".x/sub")
+	for name, access := range boxAccesses(box) {
+		for _, beneath := range []string{".x/f", ".x/sub/f", ".y/f"} {
+			got, err := access(t.Context(), homePath(box, beneath), []byte(name))
+			if name != "WriteFile" && name != "WriteStream" {
+				if err != nil || len(got) != 0 {
+					t.Errorf("%s ~/%s = %q, %v; want nothing there", name, beneath, got, err)
+				}
+				continue
+			}
+			var refused *sandbox.NotRegularFileError
+			if !errors.As(err, &refused) || !refused.OnTheWay || !refused.Write ||
+				refused.Kind != "a link that leads to nothing" || !strings.HasSuffix(refused.Path, "/"+beneath[:2]) {
+				t.Errorf("%s ~/%s = %v, want it refused as ~/%s, a link leading to nothing on the way",
+					name, beneath, err, beneath[:2])
+			}
+		}
+	}
+	for _, landed := range []string{"nothere/f", "nothere/sub/f"} {
+		if got, there := edit.Peek(t, homePath(box, landed)); there {
+			t.Errorf("a write through the link left %q at ~/%s", got, landed)
+		}
+	}
+}

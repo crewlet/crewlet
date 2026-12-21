@@ -28,6 +28,7 @@ func HomeFiles(t *testing.T, fresh func(t *testing.T) (sandbox.Sandbox, InPlace)
 		{"AHomeFileIsReadAndWrittenWhereItsLinkLeads", testAHomeFileIsReadAndWrittenWhereItsLinkLeads},
 		{"EveryReadOfAHomeFileFollowsItsLink", testEveryReadOfAHomeFileFollowsItsLink},
 		{"AWriteUnderALinkedDirectoryMakesWhatIsMissing", testAWriteUnderALinkedDirectoryMakesWhatIsMissing},
+		{"AWriteThroughALinkLeadingToNothingLandsWhereItLeads", testAWriteThroughALinkLeadingToNothingLandsWhereItLeads},
 		{"ALinkOutOfTheHomeIsRefusedSayingWhereItLeads", testALinkOutOfTheHomeIsRefusedSayingWhereItLeads},
 		{"ALinkIntoTheWorkDirectoryIsRefused", testALinkIntoTheWorkDirectoryIsRefused},
 		{"APathInTheWorkDirectoryIsNeverResolved", testAPathInTheWorkDirectoryIsNeverResolved},
@@ -257,6 +258,34 @@ func testAWriteUnderALinkedDirectoryMakesWhatIsMissing(t *testing.T, box sandbox
 	}
 	if got := read(t, box, homePath(box, "dotfiles/codex/archive/s.tar")); got != "archive" {
 		t.Errorf("the target directory holds %q, want %q", got, "archive")
+	}
+}
+
+// A WRITE THROUGH A LINK LEADING TO NOTHING LANDS WHERE THE LINK LEADS, the
+// directories it names made and the link kept: the box refuses the write as
+// on the way ([sandbox.NotRegularFileError]), and the refusal is resolved.
+// A stream's path, which a read finds absent, is resolved as well.
+//
+// Mutation: resolve a stream only where its read is refused, and the stream
+// is refused.
+func testAWriteThroughALinkLeadingToNothingLandsWhereItLeads(t *testing.T, box sandbox.Sandbox, edit InPlace) {
+	_, h := homeFiles(t, box)
+	edit.Link(t, homePath(box, ".x"), "nothere")
+	if err := h.WriteFile(t.Context(), homePath(box, ".x/f"), []byte("w")); err != nil {
+		t.Fatalf("WriteFile through the link leading to nothing: %v", err)
+	}
+	edit.Link(t, homePath(box, ".y"), "nowhere/deep")
+	if err := h.WriteStream(t.Context(), homePath(box, ".y/g"), strings.NewReader("s")); err != nil {
+		t.Fatalf("WriteStream through the link leading to nothing: %v", err)
+	}
+	for at, want := range map[string]string{"nothere/f": "w", "nowhere/deep/g": "s"} {
+		if got := read(t, box, homePath(box, at)); got != want {
+			t.Errorf("~/%s holds %q, want %q", at, got, want)
+		}
+	}
+	write(t, box, homePath(box, "nothere/kept"), []byte("k"))
+	if got := read(t, box, homePath(box, ".x/kept")); got != "k" {
+		t.Errorf("~/.x/kept reads %q once ~/nothere/kept was written, want %q: the link was not kept", got, "k")
 	}
 }
 

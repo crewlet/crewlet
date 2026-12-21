@@ -82,7 +82,7 @@ func kubeStat(at string) string { return "stat -L -c " + shellword.Quote(kubeSta
 // the box's own user, or a file, with its open's identity. read then reads fd 3 to stdout, failing the exec
 // where it fails; and the identity of fd 3 once read goes to stderr.
 func kubeOpen(p, read string) string {
-	return "p=" + shellword.Quote(p) + "\n" + kubeWay +
+	return kubeWalk(p, false) +
 		`if [ ! -e "$p" ] && [ ! -L "$p" ]; then echo ` + kubeAbsent + "; exit 0; fi\n" +
 		`if [ -L "$p" ] || [ ! -f "$p" ]; then ` + kubeKind + `; echo "` + kubeNotRegular + ` $k"; exit 0; fi` + "\n" +
 		`if [ ! -r "$p" ]; then echo ` + kubeDenied + "; exit 0; fi\n" +
@@ -349,7 +349,7 @@ func (r *kubeRead) Change() (FileChange, error) {
 	if said && r.opened.SameFile(end) {
 		told = r.opened.Change(end)
 	}
-	res, err := r.box.Exec(r.ctx, `p=`+shellword.Quote(r.path)+"\n"+kubeWay+`if [ ! -e "$p" ]; then echo `+kubeAbsent+
+	res, err := r.box.Exec(r.ctx, kubeWalk(r.path, false)+`if [ ! -e "$p" ]; then echo `+kubeAbsent+
 		"; exit 0; fi\n"+kubeStat(`"$p"`)+"\n", ExecOptions{Cwd: DefaultHome})
 	switch {
 	case err != nil:

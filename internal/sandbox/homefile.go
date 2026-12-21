@@ -306,7 +306,9 @@ func (h *HomeFiles) WriteFile(ctx context.Context, p string, content []byte) err
 
 // WriteStream implements [Sandbox] through the home file's links. Its content
 // is read once, and a refused write may have read some of it, so the path is
-// asked first by a read of nothing, and resolved where that is refused.
+// asked first by a read of nothing, and resolved where that is refused or
+// finds nothing: a read finds nothing through a link leading to nothing, which
+// a write's way refuses ([kindDangling]).
 func (h *HomeFiles) WriteStream(ctx context.Context, p string, content io.Reader) error {
 	rel, ok := h.linkable(p)
 	if !ok {
@@ -315,10 +317,13 @@ func (h *HomeFiles) WriteStream(ctx context.Context, p string, content io.Reader
 	h.writing.Lock()
 	defer h.writing.Unlock()
 	r, _, err := h.Sandbox.OpenRange(ctx, p, 0, 0)
+	absent := false
 	if r != nil {
+		id, _ := IdentityOf(r)
+		absent = id.Absent
 		_ = r.Close()
 	}
-	if !linkRefused(err) {
+	if !absent && !linkRefused(err) {
 		return h.Sandbox.WriteStream(ctx, p, content)
 	}
 	target, err := h.resolve(ctx, p, rel, err, true)

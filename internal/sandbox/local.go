@@ -210,13 +210,18 @@ func (l boxLayout) openRecords() (*os.Root, error) { return os.OpenRoot(l.record
 
 // mkdirHome makes rel, and every directory above it, in the box's home,
 // through its root. Something other than a directory on the way is refused
-// as what it is ([notDirOnWay]), as a read of a file beneath it is.
+// as what it is ([notDirOnWay]), as a read of a file beneath it is: looked at
+// first, since the root's MkdirAll makes a directory a link leading to nothing
+// names once it is beneath it, and again where the making failed.
 func (l boxLayout) mkdirHome(rel string) error {
 	home, err := l.openHome()
 	if err != nil {
 		return err
 	}
 	defer func() { _ = home.Close() }()
+	if refused := notDirOnWay(home, rel, true); refused != nil {
+		return refused
+	}
 	err = home.MkdirAll(rel, hostbox.DirMode)
 	if err != nil {
 		if refused := notDirOnWay(home, rel, true); refused != nil {

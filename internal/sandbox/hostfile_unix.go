@@ -159,7 +159,8 @@ func notRegularAt(root *os.Root, name string) error {
 
 // notDirOnWay is the refusal of a path whose way to its file holds something
 // other than a directory: the first such component of dir, named for what it
-// is, or nil where every component is a directory by now, or one cannot be
+// is (for a write, a link leading to nothing among them, [kindDangling]), or
+// nil where every component is a directory by now, or one cannot be
 // looked at (the open's own error then says why). Each is looked at through
 // the root, as the open walked it; a look opens nothing, so a pipe is not
 // waited on.
@@ -172,6 +173,10 @@ func notDirOnWay(root *os.Root, dir string, write bool) *NotRegularFileError {
 		way = filepath.Join(way, part)
 		switch kind := kindIn(root, way); kind {
 		case "":
+			if write && danglingIn(root, way) {
+				return &NotRegularFileError{Path: filepath.Join(root.Name(), way), Kind: kindDangling,
+					Write: true, OnTheWay: true}
+			}
 			return nil
 		case "a directory":
 		default:
@@ -180,6 +185,17 @@ func notDirOnWay(root *os.Root, dir string, write bool) *NotRegularFileError {
 		}
 	}
 	return nil
+}
+
+// danglingIn is whether name beneath root is a link whose target is not
+// there: one leading out or round is refused by its own walk, never absent.
+func danglingIn(root *os.Root, name string) bool {
+	info, err := root.Lstat(name)
+	if err != nil || info.Mode()&fs.ModeSymlink == 0 {
+		return false
+	}
+	_, err = root.Stat(name)
+	return errors.Is(err, fs.ErrNotExist)
 }
 
 // kindIn names what name is beneath root ([modeKind]), or "" for a name that

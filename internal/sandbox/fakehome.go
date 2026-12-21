@@ -69,14 +69,15 @@ func (s *FakeSandbox) linkLocked(at string) (string, string, bool) {
 // landLocked is the file p names as a local box's contract reaches it, or
 // that contract's refusal. Its walk is [kubeWay]'s, which is [os.Root]'s: a
 // relative link on the way followed, an absolute one or one climbing above the
-// home refused as leading out, past [boxLinkHops] a loop, and a file on the
-// way refused as what it is. s.mu is held.
+// home refused as leading out, past [boxLinkHops] a loop, a file on the way
+// refused as what it is, and for a write a link leading to nothing, named once
+// the walk through it meets what is not there. s.mu is held.
 func (s *FakeSandbox) landLocked(p string, write bool) (string, error) {
 	at := path.Clean(p)
 	outside := &PathRefusedError{Path: p, Refusal: PathOutside,
 		err: errors.New("sandbox: " + wayOutWords(p, s.home))}
 	if rel, ok := strings.CutPrefix(at, s.home+"/"); ok {
-		w, rest, hops := s.home, strings.Split(rel, "/"), 0
+		w, rest, hops, dangling := s.home, strings.Split(rel, "/"), 0, ""
 		for len(rest) > 1 {
 			c := rest[0]
 			rest = rest[1:]
@@ -89,6 +90,8 @@ func (s *FakeSandbox) landLocked(p string, write bool) (string, error) {
 			case !link && s.onTheWayLocked(w+"/"+c) != "":
 				return "", &NotRegularFileError{Path: w + "/" + c, Kind: s.onTheWayLocked(w + "/" + c),
 					Write: write, OnTheWay: true}
+			case !link && dangling != "" && !s.existsLocked(w+"/"+c):
+				return "", &NotRegularFileError{Path: dangling, Kind: kindDangling, Write: true, OnTheWay: true}
 			case !link:
 				w += "/" + c
 			case hops == boxLinkHops:
@@ -97,6 +100,9 @@ func (s *FakeSandbox) landLocked(p string, write bool) (string, error) {
 			case path.IsAbs(target):
 				return "", outside
 			default:
+				if write && dangling == "" && !s.existsLocked(w+"/"+c) {
+					dangling = w + "/" + c
+				}
 				hops++
 				rest = append(strings.Split(target, "/"), rest...)
 			}
@@ -110,6 +116,75 @@ func (s *FakeSandbox) landLocked(p string, write bool) (string, error) {
 		return "", &NotRegularFileError{Path: p, Kind: kind, Write: write}
 	}
 	return at, nil
+}
+
+// kernelLinkHops is how many links one lookup follows before the kernel
+// refuses it (Linux's SYMLOOP_MAX): the twin's `cd -P`, readlink and `[ -e ]`.
+const kernelLinkHops = 40
+
+// physLocked is p as the kernel resolves it: each link followed where the
+// walk stands, ".." taken from there, never from the spelling. False where a
+// component on the way is not a directory, or past [kernelLinkHops] links;
+// its last element may be anything or nothing. s.mu is held.
+func (s *FakeSandbox) physLocked(p string) (string, bool) {
+	w, rest, hops := "/", strings.Split(p, "/"), 0
+	for len(rest) > 0 {
+		c := rest[0]
+		rest = rest[1:]
+		switch target, link := s.links[path.Join(w, c)]; {
+		case c == "" || c == ".":
+		case c == "..":
+			w = path.Dir(w)
+		case link:
+			if hops++; hops > kernelLinkHops {
+				return "", false
+			}
+			if path.IsAbs(target) {
+				w = "/"
+			}
+			rest = append(strings.Split(target, "/"), rest...)
+		case len(rest) > 0 && !s.dirLocked(path.Join(w, c)):
+			return "", false
+		default:
+			w = path.Join(w, c)
+		}
+	}
+	return w, true
+}
+
+// dirLocked is whether a directory stands at at, a link-free path: the root,
+// the home and what leads to it, or where anything lies beneath, the twin
+// keeping no empty directory. s.mu is held.
+func (s *FakeSandbox) dirLocked(at string) bool {
+	if _, file := s.files[at]; file || s.specials[at] != "" {
+		return false
+	}
+	if _, link := s.links[at]; link {
+		return false
+	}
+	return at == "/" || beneathOrAt(at, s.home) || anyBeneath(s.files, at) || anyBeneath(s.links, at) ||
+		anyBeneath(s.specials, at)
+}
+
+// anyBeneath is whether one of held's names lies beneath the directory at.
+func anyBeneath[V any](held map[string]V, at string) bool {
+	for name := range held {
+		if strings.HasPrefix(name, at+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// existsLocked is whether anything is at p, its links followed, as `[ -e ]`
+// says. s.mu is held.
+func (s *FakeSandbox) existsLocked(p string) bool {
+	at, ok := s.physLocked(p)
+	if !ok {
+		return false
+	}
+	_, file := s.files[at]
+	return file || s.specials[at] != "" || s.dirLocked(at)
 }
 
 // onTheWayLocked is what lies at at where it is not a directory: a file or a
