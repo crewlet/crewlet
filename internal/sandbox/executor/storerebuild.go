@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
@@ -85,14 +86,23 @@ func errStoreRefused(name, why string, args ...any) error {
 }
 
 // storeRefusal is [errStoreRefused]'s error: the store's name and why, which
-// a rebuild's child answers with ([storeRebuildAnswer]).
-type storeRefusal struct{ name, why string }
+// a rebuild's child answers with ([storeRebuildAnswer]), and the condition
+// behind it where one is known.
+type storeRefusal struct {
+	name, why string
+	cause     error
+}
 
 func (r *storeRefusal) Error() string {
 	return fmt.Sprintf("%v: the session store %s is not kept: %s", errRedaction, memberNamed(r.name), r.why)
 }
 
-func (r *storeRefusal) Unwrap() error { return errRedaction }
+func (r *storeRefusal) Unwrap() []error {
+	if r.cause == nil {
+		return []error{errRedaction}
+	}
+	return []error{errRedaction, r.cause}
+}
 
 // storeAside is a take's stores and their logs, each set aside gzipped as the
 // spool writes, in a directory of its own in the take's spool directory and
@@ -592,7 +602,10 @@ func (r *rebuild) run(ctx context.Context, pageSize int) error {
 		}
 	}
 	if err = r.pragmas(ctx, fmt.Sprintf("PRAGMA user_version = %d", userVersion),
-		fmt.Sprintf("PRAGMA application_id = %d", appID), "PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
+		fmt.Sprintf("PRAGMA application_id = %d", appID)); err != nil {
+		return err
+	}
+	if err = r.fold(ctx); err != nil {
 		return err
 	}
 	var integrity string
@@ -770,6 +783,18 @@ func (r *rebuild) exec(ctx context.Context, o storeObject) error {
 	return r.account(ctx)
 }
 
+// fold checkpoints the copy's log into the copy ([store.Checkpoint]), since
+// the copy alone is handed back: a checkpoint the copy refused is read as any
+// statement ([rebuild.refused]), and one that left the log unfolded refuses
+// the store as it is ([storeRebuildAnswer.CheckpointIncomplete]).
+func (r *rebuild) fold(ctx context.Context) error {
+	err := store.Checkpoint(ctx, r.to, r.e.copyPath())
+	if err == nil || errors.Is(err, store.ErrCheckpointIncomplete) {
+		return err
+	}
+	return r.refused(err)
+}
+
 // pragmas runs each of ps on the copy, a refusal read as any statement's
 // ([rebuild.refused]): a pragma writes frames too, which can pass the room.
 func (r *rebuild) pragmas(ctx context.Context, ps ...string) error {
@@ -781,16 +806,17 @@ func (r *rebuild) pragmas(ctx context.Context, ps ...string) error {
 	return nil
 }
 
-// refused is a statement on the copy the copy refused, the driver's marks
-// read first, since a mark names its refusal whatever the files hold: two
-// values the scrub made equal colliding in a unique column (the constraint
-// mark, [store.ErrConstraint], its kind in the words behind it); a copy past
-// its pages (the full mark, [store.ErrFull], which a full disk never
-// carries), told past whichever bound held them; a log at its room, the
-// file-size limit's refusal, which the driver hands on as words alone (the
-// kernel writes up to the limit and refuses past it, and the log is written
-// in order, so a log refused stands at its room); or else what the driver
-// said, a full disk among it.
+// refused is a statement on the copy the copy refused, the marks read
+// first, since a mark names its refusal whatever the files hold: two values
+// the scrub made equal colliding in a unique column (the constraint mark,
+// [store.ErrConstraint], its kind in the words behind it); a copy past its
+// pages (the full mark, [store.ErrFull], which a full disk never carries),
+// told past whichever bound held them; a full volume (ENOSPC, the store's
+// mark of the driver's StorageFull), no refusal of the store's, handed on as it
+// is ([storeRebuildAnswer.DiskFull]); a log at its room, the file-size
+// limit's refusal, which the driver hands on as words alone (the kernel
+// writes up to the limit and refuses past it, and the log is written in
+// order, so a log refused stands at its room); or else what the driver said.
 func (r *rebuild) refused(err error) error {
 	if errors.Is(err, store.ErrConstraint) && strings.Contains(err.Error(), "UNIQUE constraint failed") {
 		return errStoreRefused(r.e.name, "two of its values the scrub made equal collide in a unique column: %v", err)
@@ -801,6 +827,9 @@ func (r *rebuild) refused(err error) error {
 	if errors.Is(err, store.ErrFull) {
 		return errStoreRefused(r.e.name, "its copy would pass the %d bytes a store is rebuilt within",
 			executorkeep.StoreMaxBytes)
+	}
+	if errors.Is(err, syscall.ENOSPC) {
+		return err
 	}
 	if fileBytes(r.e.copyPath()+storeLogSuffix) >= r.room {
 		return r.pastRoom()
@@ -1032,8 +1061,8 @@ func (r *rebuild) scrubbed(ctx context.Context, v any) (any, error) {
 func (r *rebuild) account(ctx context.Context) error {
 	logBytes := fileBytes(r.e.copyPath() + storeLogSuffix)
 	if logBytes > executorkeep.StoreLogMaxBytes {
-		if _, err := r.to.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
-			return r.refused(err)
+		if err := r.fold(ctx); err != nil {
+			return err
 		}
 		logBytes = fileBytes(r.e.copyPath() + storeLogSuffix)
 	}

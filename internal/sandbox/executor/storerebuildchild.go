@@ -122,11 +122,55 @@ type storeRebuildRequest struct {
 }
 
 // storeRebuildAnswer is the child's answer: why the store is refused, as the
-// child's refusal says it ([storeRefusal]'s why), or why its rebuild failed
-// otherwise, or neither, for a copy written.
+// child's refusal says it ([storeRefusal]'s why); or that the volume under
+// its copy is full, as its failure said it, which is the node's condition and
+// no refusal of the store's ([storeRebuildAnswer.err]); or that a checkpoint
+// left the copy's log unfolded ([store.ErrCheckpointIncomplete]), whose cause
+// the driver does not say; or why its rebuild failed otherwise; or none, for a
+// copy written.
 type storeRebuildAnswer struct {
-	Refused string `json:"refused,omitempty"`
-	Failed  string `json:"failed,omitempty"`
+	Refused              string `json:"refused,omitempty"`
+	DiskFull             string `json:"disk_full,omitempty"`
+	CheckpointIncomplete string `json:"checkpoint_incomplete,omitempty"`
+	Failed               string `json:"failed,omitempty"`
+}
+
+// storeRebuildAnswerOf is the child's answer to its rebuild's err. A full
+// volume is told by the store's mark on it ([syscall.ENOSPC]), which the
+// process boundary would otherwise flatten into a failure's words.
+func storeRebuildAnswerOf(err error) storeRebuildAnswer {
+	refused := (*storeRefusal)(nil)
+	switch {
+	case err == nil:
+		return storeRebuildAnswer{}
+	case errors.Is(err, syscall.ENOSPC):
+		return storeRebuildAnswer{DiskFull: err.Error()}
+	case errors.Is(err, store.ErrCheckpointIncomplete):
+		return storeRebuildAnswer{CheckpointIncomplete: err.Error()}
+	case errors.As(err, &refused):
+		return storeRebuildAnswer{Refused: refused.why}
+	}
+	return storeRebuildAnswer{Failed: err.Error()}
+}
+
+// err is what an answer says of the store named name, the child's words
+// scrubbed and redacted ([keptString]). A full volume is ENOSPC, as the
+// take's other writes to that volume meet it (the unpack beside the copy, the
+// spool), which the take's caller reads alike; never the store's refusal.
+func (a storeRebuildAnswer) err(name string, s scrubber) error {
+	switch {
+	case a.DiskFull != "":
+		return fmt.Errorf("executor: the session store %s was not rebuilt, since the volume under its copy "+
+			"is full: %s: %w", memberNamed(name), keptString(s, a.DiskFull), syscall.ENOSPC)
+	case a.CheckpointIncomplete != "":
+		return &storeRefusal{name: name, cause: store.ErrCheckpointIncomplete,
+			why: "its copy's log was left out of the copy: " + keptString(s, a.CheckpointIncomplete)}
+	case a.Refused != "":
+		return errStoreRefused(name, "%s", keptString(s, a.Refused))
+	case a.Failed != "":
+		return errStoreRefused(name, "its rebuild failed: %s", keptString(s, a.Failed))
+	}
+	return nil
 }
 
 // storeRebuildCmd is the child's command for the store in dir: this binary,
@@ -166,12 +210,8 @@ func rebuildInChild(ctx context.Context, e *asideStore, l storeRebuildLimits, s 
 	var answer storeRebuildAnswer
 	answered := runErr == nil && json.Unmarshal(out.Bytes(), &answer) == nil
 	switch {
-	case answered && answer.Refused != "":
-		return errStoreRefused(e.name, "%s", keptString(s, answer.Refused))
-	case answered && answer.Failed != "":
-		return errStoreRefused(e.name, "its rebuild failed: %s", keptString(s, answer.Failed))
 	case answered:
-		return nil
+		return answer.err(e.name, s)
 	case errors.Is(child.Err(), context.DeadlineExceeded):
 		return errStoreRefused(e.name, "its rebuild ran past the %s it is held to", l.life)
 	case cmd.ProcessState != nil && cmd.ProcessState.UserTime()+cmd.ProcessState.SystemTime() >= l.cpu:
@@ -232,13 +272,7 @@ func runStoreRebuild(args []string, stdin io.Reader, stdout io.Writer) error {
 		return fmt.Errorf("%s: %w", storeRebuildCommand, err)
 	}
 	e := &asideStore{name: req.Name, dir: filepath.Clean(req.Dir)}
-	var answer storeRebuildAnswer
-	if err := rebuildCopy(context.Background(), e, req.Room, scrubberOf(req.Values)); err != nil {
-		answer.Failed = err.Error()
-		if refused := (*storeRefusal)(nil); errors.As(err, &refused) {
-			answer.Refused, answer.Failed = refused.why, ""
-		}
-	}
+	answer := storeRebuildAnswerOf(rebuildCopy(context.Background(), e, req.Room, scrubberOf(req.Values)))
 	return json.NewEncoder(stdout).Encode(answer)
 }
 
