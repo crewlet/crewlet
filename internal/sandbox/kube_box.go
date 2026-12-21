@@ -539,7 +539,9 @@ fi
 
 // homeKeepMode is the script line that gives a home file's staged $t the
 // mode of the file at $p it replaces, so a write leaves the mode the person
-// gave it; a new file keeps the box's own.
+// gave it; a new file keeps the box's own. It follows [kubeSynced]: a sync
+// opens its file (GNU's to read, else to write; BusyBox's to read), which a
+// kept mode may deny the box's user.
 const homeKeepMode = `if [ -f "$p" ]; then m=$(stat -L -c %a "./$p") && chmod "$m" "./$t" || exit 1; fi` + "\n"
 
 // kubeSynced is the script line that flushes the staged $t to its disk before
@@ -586,7 +588,7 @@ func kubeWriting(abs, stage string, n int64) string { return writingBy(kubeWalk,
 // [stagingBy] says, its mode kept ([homeKeepMode]).
 func writingBy(walk scriptWalk, abs, stage string, n int64, home bool) string {
 	return stagingBy(walk, abs, stage, home) + `if ! ` + kubeSizeIs(n) + `; then echo "short $s" >&2; exit 1; fi` +
-		"\n" + kubeRegular + homeKept(home) + kubeSynced + `mv -f -- "$t" "$p" || exit 1` + "\necho " + kubeWritten +
+		"\n" + kubeRegular + kubeSynced + homeKept(home) + `mv -f -- "$t" "$p" || exit 1` + "\necho " + kubeWritten +
 		"\n"
 }
 
@@ -604,7 +606,7 @@ func landingBy(walk scriptWalk, abs, staged string, n int64, home bool) string {
 	return "t=" + shellword.Quote(staged) + "\ntrap 'rm -f -- \"$t\"' EXIT\n" + walk(abs, true) +
 		`[ "$t" = "$w/${t##*/}" ] || { echo ` + kubeMoved + `; exit 0; }` + "\nt=${t##*/}\n" + kubeStagedSize +
 		"; if ! " + kubeSizeIs(n) + `; then echo "short $s" >&2; exit 1; fi` + "\n" + homeGuard(home) + kubeRegular +
-		homeKept(home) + kubeSynced + `mv -f -- "$t" "$p" || exit 1` + "\necho " + kubeWritten + "\n"
+		kubeSynced + homeKept(home) + `mv -f -- "$t" "$p" || exit 1` + "\necho " + kubeWritten + "\n"
 }
 
 // kubeStagedAt is the staged file a WriteStream's first script named on its

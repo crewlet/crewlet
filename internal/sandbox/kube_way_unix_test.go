@@ -239,11 +239,14 @@ func TestAKubernetesStagedWriteIsRemovedWhereItsLandingIsRefused(t *testing.T) {
 // A HOME FILE'S WRITE JUDGES ITS TARGET BY ITS MODE, IN EVERY SHELL A BOX
 // RUNS: a file whose mode grants no write is refused by name and untouched,
 // one whose owner may not write it but its group may is replaced, its mode
-// kept, a directory the write makes is 0700 whatever the umask, and a stage
-// no file can be made at is said with the shell's words, never as taken.
+// kept, also where the owner may not read it, under GNU's sync (which opens
+// its file to read, else to write) and BusyBox's (to read), a directory the
+// write makes is 0700 whatever the umask, and a stage no file can be made at
+// is said with the shell's words, never as taken.
 //
 // Mutation: judge by `[ -w ]`, drop the mode's copy or the directories'
-// umask, or say an uncreated stage as taken, and a row goes red.
+// umask, keep the mode before the sync, or say an uncreated stage as taken,
+// and a row goes red.
 func TestAHomeFilesWriteJudgesItsTargetByModeInEveryShell(t *testing.T) {
 	t.Parallel()
 	prereqtest.OnPath(t, "readlink", "a kubernetes box's walk of a file's way runs it", "install GNU coreutils")
@@ -254,13 +257,14 @@ func TestAHomeFilesWriteJudgesItsTargetByModeInEveryShell(t *testing.T) {
 			if err := os.MkdirAll(filepath.Join(home, "shut"), 0o700); err != nil {
 				t.Fatal(err)
 			}
-			for _, name := range []string{"ro", "grp"} {
+			for _, name := range []string{"ro", "grp", "m060", "m220"} {
 				if err := os.WriteFile(filepath.Join(home, name), []byte("seed"), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			}
 			if err := errors.Join(os.Chmod(filepath.Join(home, "ro"), 0o444),
-				os.Chmod(filepath.Join(home, "grp"), 0o464)); err != nil {
+				os.Chmod(filepath.Join(home, "grp"), 0o464), os.Chmod(filepath.Join(home, "m060"), 0o060),
+				os.Chmod(filepath.Join(home, "m220"), 0o220)); err != nil {
 				t.Fatal(err)
 			}
 			// Through a handle taken first: a directory's mode keeps its search
@@ -273,9 +277,9 @@ func TestAHomeFilesWriteJudgesItsTargetByModeInEveryShell(t *testing.T) {
 			if err := shut.Chmod(0o500); err != nil {
 				t.Fatal(err)
 			}
-			write := func(rel string) string {
+			writeBy := func(sync, rel string) string {
 				abs := DefaultHome + "/" + rel
-				script := writingBy(kubeWalk, abs, path.Dir(abs)+"/.crewlet-write-0", 3, true)
+				script := sync + writingBy(kubeWalk, abs, path.Dir(abs)+"/.crewlet-write-0", 3, true)
 				cmd := exec.CommandContext(t.Context(), argv[0], append(argv[1:], "-c", kubeOnHost(script, home))...) //nolint:gosec // the case's own script
 				cmd.Stdin = strings.NewReader("new")
 				out, err := cmd.Output()
@@ -284,6 +288,7 @@ func TestAHomeFilesWriteJudgesItsTargetByModeInEveryShell(t *testing.T) {
 				}
 				return strings.ReplaceAll(lastLine(string(out)), home, DefaultHome)
 			}
+			write := func(rel string) string { return writeBy("", rel) }
 			modeOf := func(rel string) fs.FileMode {
 				info, err := os.Stat(filepath.Join(home, rel))
 				if err != nil {
@@ -300,6 +305,21 @@ func TestAHomeFilesWriteJudgesItsTargetByModeInEveryShell(t *testing.T) {
 			if said := write("grp"); said != kubeWritten || modeOf("grp") != 0o464 {
 				t.Errorf("the write of a group-writable file said %q, its mode %v; want it written, 0464 kept",
 					said, modeOf("grp"))
+			}
+			// sync as GNU's opens its file (to read, else to write) and as
+			// BusyBox's does (to read), each failing where the open does; cat,
+			// whose failed redirection, unlike a special builtin's, ends no shell.
+			for sync, how := range map[string]string{
+				"": "the userland's sync",
+				`sync() { shift; cat < "$1" > /dev/null 2>&1 || cat < /dev/null >> "$1"; }` + "\n": "a sync opening as GNU's",
+				`sync() { shift; cat < "$1" > /dev/null; }` + "\n":                                 "a sync opening as BusyBox's",
+			} {
+				for rel, mode := range map[string]fs.FileMode{"m060": 0o060, "m220": 0o220} {
+					if said := writeBy(sync, rel); said != kubeWritten || modeOf(rel) != mode {
+						t.Errorf("under %s, the write of a file of mode %v said %q, its mode %v; want it "+
+							"written, its mode kept", how, mode, said, modeOf(rel))
+					}
+				}
 			}
 			if said := write("made/deep/f"); said != kubeWritten || modeOf("made") != 0o700 ||
 				modeOf("made/deep") != 0o700 || modeOf("made/deep/f") != 0o600 {
