@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/api/operator"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -326,17 +327,13 @@ func (e *Engine) auditAutoAccepted(ctx context.Context, server, node string, acc
 	ev := events.NewFrom(types.NewMCPServerActed(rec), tracing.TraceOf(ctx))
 	ev.Source = types.OperatorSource
 	// A FRESH BUDGET: the records are written, and the beat's may be spent.
-	publishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), autoAcceptAuditBudget)
+	publishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), operator.AuditPublishBudget)
 	defer cancel()
 	if err := e.backends.Queue.Publish(publishCtx, topics.Event(ev.Type), ev); err != nil {
 		log.WarnContext(ctx, "mcp_tools_auto_accept_not_audited", "server", server, "tools", rec.Accepted,
 			"error", err, "detail", "the changes are accepted; this log line is their record")
 	}
 }
-
-// autoAcceptAuditBudget bounds publishing one auto-acceptance's audit: a few
-// round trips to the broker, as a device sign-in's last write takes.
-const autoAcceptAuditBudget = 10 * time.Second
 
 // changeRecord is what an audit keeps of a change accepted unreviewed: its
 // kind, the parts it moved, and each definition's digest, words and hints.

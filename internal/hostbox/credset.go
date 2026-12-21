@@ -279,7 +279,7 @@ func writeJournal(dir string, raw []byte) error {
 		return err
 	}
 	defer func() { _ = parent.Close() }()
-	return replaceStaged(parent, filepath.Base(journal), filepath.Base(stagedJournal(dir)), bytes.NewReader(raw))
+	return ReplaceFileStaged(parent, filepath.Base(journal), filepath.Base(stagedJournal(dir)), bytes.NewReader(raw))
 }
 
 // sweep removes what a write of dir's login killed between staging a file and

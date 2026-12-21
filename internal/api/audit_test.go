@@ -12,14 +12,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/api"
 	"github.com/crewlet/crewlet/internal/api/operator"
 	"github.com/crewlet/crewlet/internal/api/opkey"
 	"github.com/crewlet/crewlet/internal/api/queries"
+	"github.com/crewlet/crewlet/internal/api/repoconfigapi"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/backup"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
+	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -27,6 +32,7 @@ import (
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/observe"
 	"github.com/crewlet/crewlet/internal/queue/topics"
+	"github.com/crewlet/crewlet/internal/repoconfig"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
@@ -113,8 +119,50 @@ func auditedApp(t *testing.T, taker *fakeBackup) (*api.App, *recordedAudit) {
 		Operator:  operators,
 		Backup:    taker,
 		Audit:     audit,
+		Runtime: &fakeRuntime{state: api.RuntimeState{Posture: "serve"},
+			trusts: trustsHolding(t, auditedTrust)},
 	})
 	return a, audit
+}
+
+// auditedTrust is the one trust of a seat the audited app's store holds.
+var auditedTrust = coord.RepoConfigTrust{Seat: uuid.MustParse("3fc60599-901a-5bd8-8e7b-7df9d04727ad"),
+	RepoKey: "git:github.com/acme/web", Repo: "github.com/acme/web", Harness: repoconfig.AntigravityCLI,
+	Digest: strings.Repeat("a", 64), By: "cto", At: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC),
+	Roots: []coord.RepoConfigRoot{{Path: repoconfig.Roots(repoconfig.AntigravityCLI)[0], Files: 1, Bytes: 10}}}
+
+// trustsHolding is a fleet store holding each trust, as created.
+func trustsHolding(t *testing.T, trusts ...coord.RepoConfigTrust) *coordmemory.Fleet {
+	t.Helper()
+	f := coordmemory.NewFleet()
+	for _, tr := range trusts {
+		if _, ok, err := f.PutRepoConfigTrust(t.Context(), tr, 0); err != nil || !ok {
+			t.Fatalf("filing the trust: %v %v", ok, err)
+		}
+	}
+	return f
+}
+
+// revokeTrust revokes [auditedTrust] as token, under the version its read
+// answers where the token may read it, and under version 1 where it may not.
+func revokeTrust(t *testing.T, a *api.App, token string) int {
+	t.Helper()
+	path := "/setup/access/repo-config-trusts/" + repoconfigapi.TrustID(auditedTrust.Ref())
+	send := func(method, ifMatch string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, path, nil)
+		r.Header.Set("Authorization", "Bearer "+token)
+		if ifMatch != "" {
+			r.Header.Set("If-Match", ifMatch)
+		}
+		rec := httptest.NewRecorder()
+		a.ServeHTTP(rec, r)
+		return rec
+	}
+	version := `"1"`
+	if read := send(http.MethodGet, ""); read.Code == http.StatusOK {
+		version = read.Header().Get("ETag")
+	}
+	return send(http.MethodDelete, version).Code
 }
 
 // actRequest posts one act request under a fresh operation key and returns
@@ -137,11 +185,11 @@ func actRequest(t *testing.T, a *api.App, token, tool, args string) (int, string
 // EVERY RUNTIME WRITE LEAVES EXACTLY ONE AUDIT RECORD, and a request that
 // never reached a write leaves none.
 //
-// The table is the runtime writes this build serves over HTTP outside the
-// configuration and credential surfaces: every act tool call whatever became
-// of it (an authority-table refusal included: somebody made that call), and
-// every backup, each driven through the real app behind the real guard. Each
-// record must be persisted (a category, so the event store writes it), carry
+// The table is the runtime writes served over HTTP outside the configuration
+// and credential surfaces: every act tool call whatever became of it (an
+// authority-table refusal included: somebody made that call), every backup and
+// every revoke of a seat's trusted repository config, each through the real
+// app behind the real guard. Each record must be persisted (a category), carry
 // the operator source every audit reader selects on, name the caller by
 // author, kind and credential, and say what became of the call. The refusals
 // before a call (a read on the write transport, a backup with no destination)
@@ -260,6 +308,28 @@ func TestEachRuntimeWriteEmitsOneAuditedEvent(t *testing.T) {
 			return status, ""
 		},
 		status: http.StatusConflict,
+	}, {
+		// A PERSON'S REVOKE OF A SEAT'S TRUSTED REPOSITORY CONFIG changes
+		// what the seat's next start loads, and leaves no other record.
+		name: "a revoke of a seat's trusted repository config",
+		run: func(t *testing.T, a *api.App) (int, string) {
+			return revokeTrust(t, a, "founder-secret"), ""
+		},
+		status: http.StatusOK,
+		want: &want{eventType: "repo_config_trust_acted", outcome: types.AuditApplied, fields: map[string]any{
+			"action": "revoke", "agent_id": auditedTrust.Seat.String(), "repo_key": auditedTrust.RepoKey,
+			"digest": auditedTrust.Digest,
+		}},
+	}, {
+		name: "a revoke the authority table refuses",
+		run: func(t *testing.T, a *api.App) (int, string) {
+			return revokeTrust(t, a, "ci-secret"), ""
+		},
+		status: http.StatusForbidden,
+		caller: "token:ci",
+		want: &want{eventType: "repo_config_trust_acted", outcome: types.AuditRefused, failed: true,
+			fields: map[string]any{"refusal": "unauthorized", "action": "revoke",
+				"agent_id": auditedTrust.Seat.String()}},
 	}, {
 		name: "a backup that names no destination",
 		run: func(t *testing.T, a *api.App) (int, string) {

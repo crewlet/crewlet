@@ -521,6 +521,13 @@ type Wake struct {
 	// its record in the clear: its delivery runs as a turn of its own, so the
 	// run neither claims it nor owes its answer.
 	HandedBack bool
+
+	// Meet and Seq are the meet it was said in and its place in the meet's one
+	// order, "" and 0 for a wake from no meet. A meet's message from a seat
+	// names its run and seat as a run's message does (FromRun, FromSeat); one
+	// the engine says (a leave, a close) names neither.
+	Meet string
+	Seq  int
 }
 
 // MaxNameRunes bounds a wake's writer's name and account as filed
@@ -576,6 +583,9 @@ type Principal struct {
 
 // FromARun reports whether w is a message another run sent ([Wake.FromRun]).
 func (w Wake) FromARun() bool { return w.FromRun != "" }
+
+// InAMeet reports whether w was said in a meet ([Wake.Meet]).
+func (w Wake) InAMeet() bool { return w.Meet != "" }
 
 // WritesForAnother reports whether w was written for somebody other than its
 // writer ([Wake.WritesFor], [Wake.By]): BY IDENTITY, never by the names they

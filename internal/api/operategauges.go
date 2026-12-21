@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api/configapi"
@@ -29,14 +28,14 @@ type operateRuns interface {
 }
 
 // runningTurns is how many of the fleet's unfinished runs are turns running
-// now: every live one but a run waiting on a person, or on another run, which
-// counts itself. A run whose ending is decided is over. The package doc says
-// why the run record and not each node's turn slots.
+// now: every live one but a run waiting on a person, or on other runs (one to
+// leave its seat, or a message in a meet), which count themselves. A run whose
+// ending is decided is over. The package doc says why the run record and not
+// each node's turn slots.
 func runningTurns(runs []sandbox.PendingRun) int {
 	running := 0
 	for _, run := range runs {
-		waitsOnRun := slices.Contains(sandbox.Awaiting, run.Status) && run.WaitsFor != nil
-		if run.Ending == nil && !run.WaitsOnPerson() && !waitsOnRun {
+		if run.Ending == nil && !run.WaitsOnPerson() && !run.WaitsOnRuns() {
 			running++
 		}
 	}

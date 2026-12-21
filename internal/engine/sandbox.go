@@ -1428,6 +1428,8 @@ func (e *Engine) resumeTurn(ctx context.Context, in resumeInput) error {
 	// lands.
 	input.OnPhase = func(ph phase.Phase) { status.Phase(ph.String()) }
 	input.Resume = runnerResume(in, e.runSteers.carried(in.Run), sandbox.NewCallSeal(e.cipher), e.leads)
+	// AND THE MESSAGE HEARD IN A MEET THE RUN WAITED IN, opened.
+	e.runSteers.openHeard(in.Run.TurnID, in.Asked, input.Resume.Asked)
 	// AND EVERY WAKE A CONTINUATION OF THE RUN'S SESSION MAY HOLD, off the same
 	// record: each one read, and each its job was served and never read.
 	input.Resume.Wakes = e.runSteers.carriedWakes(in.Run)
@@ -2011,6 +2013,11 @@ func runnerAsked(asked *sandbox.AskedRun, seal *sandbox.CallSeal) *runner.Asked 
 		Branch: asked.Branch, SessionID: asked.SessionID, BoxKept: asked.BoxKept,
 		Label: asked.Label, Withdrawn: asked.Withdrawn, Waited: asked.Waited, Called: asked.Called,
 		CallsReturned: asked.CallsReturned,
+	}
+	if m := asked.Meet; m != nil {
+		// UNOPENED UNTIL THE RESUME OPENS IT with the run steers
+		// ([runSteers.openHeard]), which this mapping does not hold.
+		out.Meet = &runner.MeetHeard{Meet: m.Meet, Mail: m.Mail, Unopened: m.Heard != nil}
 	}
 	if refused := asked.Refused; refused != nil {
 		// A REFUSAL, NEVER AN EMPTY ANSWER: the run is told the reply did
@@ -2613,6 +2620,9 @@ func sandboxTurnRef(ctx context.Context, t *turnctx.Turn, role string,
 		// AND THE COLLEAGUE'S ASK the turn answers, for the frame that ends
 		// it — see [sandbox.PendingRun.ColleagueAsk].
 		ColleagueAsk: ask,
+		// AND THE MEETS IT WAS STARTED IN, so their messages reach its run
+		// as notes — see [sandbox.PendingRun.Meets].
+		Meets: slices.Clone(t.Meets),
 	}
 }
 
@@ -3042,6 +3052,9 @@ func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandb
 		// the relaunch's write removed it, its delivery left to a turn of its
 		// own. See wakeitem.go.
 		WakesEnded: e.runSteers.wakesEnded,
+		// AND A RUN STILL IN A MEET LEAVES IT AS IT ENDS, the rest told by the
+		// engine how it ended (meetclose.go).
+		MeetsLeft: e.leaveRunMeets,
 		// AND EVERY OTHER CONVERSATION WHOSE WAKE A STEP READ is named by the
 		// turn's end, so its next turn continues the session the turn kept.
 		// See wakeitem.go.
@@ -3363,11 +3376,11 @@ type seatHold struct{ engine *Engine }
 var _ sandbox.SeatHold = seatHold{}
 
 func (h seatHold) Hold(ctx context.Context, handle string, at queue.Attachment) error {
-	subject, group, err := h.inboxOf(handle)
+	id, err := h.seatOf(handle)
 	if err != nil {
 		return err
 	}
-	return h.engine.backends.Queue.PauseTopic(ctx, subject, group, at, string(inbox.HoldSandbox))
+	return h.engine.takeInboxHold(ctx, id, at, string(inbox.HoldSandbox))
 }
 
 func (h seatHold) Release(ctx context.Context, handle string, at queue.Attachment) error {
@@ -3402,16 +3415,26 @@ func (h seatHold) Readmit(ctx context.Context, handle, key, turn string) (int, e
 // still release the hold it took, or a seat re-added under the same handle
 // would find its inbox held for a run nobody is running.
 func (h seatHold) inboxOf(handle string) (subject, group string, err error) {
+	id, err := h.seatOf(handle)
+	if err != nil {
+		return "", "", err
+	}
+	return topics.AgentInbox(id), topics.AgentInboxGroup(id), nil
+}
+
+// seatOf is the id handle's inbox is named after, in the company this node
+// runs: derived, for the reason [seatHold.inboxOf] gives.
+func (h seatHold) seatOf(handle string) (uuid.UUID, error) {
 	c := h.engine.Company()
 	if c == nil || c.Org == nil {
-		return "", "", fmt.Errorf("engine: this node runs no company, so seat %q "+
+		return uuid.Nil, fmt.Errorf("engine: this node runs no company, so seat %q "+
 			"has no inbox to hold", handle)
 	}
 	id, ok := org.DeriveAgentID(c.Org.Name, handle)
 	if !ok {
-		return "", "", fmt.Errorf("engine: seat %q has no inbox subject", handle)
+		return uuid.Nil, fmt.Errorf("engine: seat %q has no inbox subject", handle)
 	}
-	return topics.AgentInbox(id), topics.AgentInboxGroup(id), nil
+	return id, nil
 }
 
 // holdSandboxSeat is the dispatcher's [Dispatcher.HoldSandbox]: it asks the
@@ -4008,12 +4031,21 @@ func (e *Engine) prepareSeatSandbox(ctx context.Context, rt *sandboxRuntime,
 	// (an apply bringing the runtime up) this node's admission alone did not
 	// keep from happening (internal/sandbox's recoverygate.go).
 	handler := queue.Handler(func(ctx context.Context, ev *events.Event) queue.Result {
+		// A MEET'S START rides the control topic too, never held, and is the
+		// engine's to take: it starts a turn (meetstart.go).
+		if start, ok := events.DataAs[*types.MeetStart](ev); ok && start != nil {
+			return e.takeMeetStart(ctx, rt, handle, ev, *start)
+		}
 		return controlOutcome(ctx, rt.coordinator.OnEvent(ctx, ev))
 	})
 	if e.controlHandler != nil {
 		handler = e.controlHandler(handler)
 	}
 	attach := func(ctx context.Context) error {
+		// BEFORE THE TOPIC ATTACHES, the starts its last holder claimed and
+		// never ran are declined, so one still on its way starts nothing
+		// (meetstart.go).
+		e.sweepLostMeetStarts(ctx, handle, epoch)
 		if err := e.backends.Queue.Subscribe(ctx, control, group, handler); err != nil {
 			return fmt.Errorf("attaching the sandbox control topic: %w", err)
 		}

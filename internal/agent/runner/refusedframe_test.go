@@ -24,9 +24,9 @@ type boxWord struct {
 func (w boxWord) Refused(context.Context) (bool, error) { return w.refused, w.err }
 
 // A RUN WHOSE BOX REFUSED ITS SESSION IS RECORDED READING THE REFUSAL'S WORDS.
-// A relaunch continuing the turn's session on a box whose script refuses a
-// session its harness would not load carries the fresh brief told under
-// resume_refused beside the one told under restore_failed; the box then starts
+// A relaunch continuing the turn's session on a box whose script refuses to
+// resume a session carries the fresh brief told under its loss (roots_withheld,
+// as Antigravity CLI's) beside the one told under restore_failed; the box then starts
 // a session of its own, and the round's last frame states the brief its box
 // handed by the box's own word: the refusal's where it refused, the restore's
 // where it did not. A word that could not be read names neither, since the box
@@ -41,7 +41,7 @@ func TestARunWhoseBoxRefusedItsSessionIsRecordedReadingTheRefusalsWords(t *testi
 	launched, req := launch(t, entries, buildOpts{}, 1, "", nil)
 	bridged := play(t, req, run{calls: []llm.ToolCall{call(t, "slack_post", `{"text":"first pass"}`)}})
 	parked, _ := launched.Suspended()
-	refused, restored := executorkeep.LossResumeRefused.Words(), executorkeep.LossRestoreFailed.Words()
+	refused, restored := executorkeep.LossRootsWithheld.Words(), executorkeep.LossRestoreFailed.Words()
 	// THE RECORD'S OWN WORDS for a brief it cannot name (runner's
 	// unreadFreshBrief), which no model reads.
 	const unread = "could not be read from the box"
@@ -63,7 +63,7 @@ func TestARunWhoseBoxRefusedItsSessionIsRecordedReadingTheRefusalsWords(t *testi
 			relauncher.decides = func(req runner.AgentRunRequest) runner.SessionDecision {
 				// AS A LAUNCH ON A RUNNER THAT REFUSES TELLS IT, before it decides.
 				if tc.word != nil && req.RefusedFor != nil {
-					req.RefusedFor(executorkeep.Lost(executorkeep.LossResumeRefused, executorkeep.InsteadFresh, ""))
+					req.RefusedFor(executorkeep.Lost(executorkeep.LossRootsWithheld, executorkeep.InsteadFresh, ""))
 				}
 				decided := decidedAsAsked(req)
 				decided.Refusal = tc.word

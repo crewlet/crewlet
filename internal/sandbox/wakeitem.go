@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/events/types"
 )
 
@@ -126,6 +128,34 @@ type WakeFiling struct {
 
 	// Wake is the wake as the engine sealed it; the store stamps its At.
 	Wake SealedWake
+
+	// Meet is how filing the wake moves the run's [PendingRun.Meets], in the
+	// same write; zero for none.
+	Meet MeetMove
+}
+
+// MeetMove is the change a meet's message makes to the meets a run is in as
+// it is filed there: the run joins meet ID with it (a run on the meet's work,
+// which a message to its seat brings in), or leaves it (the meet's closing
+// word, so nothing waits on a closed meet's id until the run ends). In the
+// wake's own write, so a run never holds a meet's message without being in
+// the meet, nor stays in a meet whose close it holds.
+type MeetMove struct {
+	ID          uuid.UUID
+	Join, Leave bool
+}
+
+// apply makes m on run: false where the run is in as many meets as it may
+// ([ErrRunMeetsFull]).
+func (m MeetMove) apply(run *PendingRun) bool {
+	switch {
+	case m.Join:
+		_, err := run.JoinMeet(m.ID)
+		return err == nil
+	case m.Leave:
+		run.LeaveMeet(m.ID)
+	}
+	return true
 }
 
 // ErrWakeClosed is a wake a run's record takes no more of for the job it names:
@@ -161,14 +191,17 @@ func (s *CoordStore) FileWake(ctx context.Context, turnID string, filing WakeFil
 	case len(wake.Sealed) > MaxWakeItemBytes:
 		return RunNote{}, fmt.Errorf("sandbox: wake %s for run %s is sealed in %d bytes, past the %d a wake item "+
 			"holds: %w", wake.ID, turnID, len(wake.Sealed), MaxWakeItemBytes, ErrWakeTooLarge)
+	case (filing.Meet.Join || filing.Meet.Leave) && (filing.Meet.ID == uuid.Nil || filing.Meet.Join == filing.Meet.Leave):
+		return RunNote{}, fmt.Errorf("sandbox: wake %s for run %s moves the run into or out of one named meet, "+
+			"not both", wake.ID, turnID)
 	}
 	wake.At = s.clock()
 	var (
-		item                  RunNote
-		closed, spent, others bool
+		item                        RunNote
+		closed, spent, others, full bool
 	)
 	_, won, found, err := s.writeFound(ctx, turnID, true, Fence{}, func(run *PendingRun) bool {
-		item, closed, spent, others = RunNote{}, false, false, false
+		item, closed, spent, others, full = RunNote{}, false, false, false, false
 		if run.LaunchID != filing.Launch || !slices.Contains(ItemStatuses, run.Status) {
 			closed = true
 			return false
@@ -192,6 +225,10 @@ func (s *CoordStore) FileWake(ctx context.Context, turnID string, filing WakeFil
 			if n.For == filing.Launch {
 				newest, job = i, job+1
 			}
+		}
+		if !filing.Meet.apply(run) {
+			full = true
+			return false
 		}
 		if newest >= 0 && joinable(notes[newest], wake) {
 			joined := notes[newest]
@@ -231,6 +268,9 @@ func (s *CoordStore) FileWake(ctx context.Context, turnID string, filing WakeFil
 	case others:
 		return RunNote{}, fmt.Errorf("sandbox: message %s for run %s's job %s, which holds %d from other runs: %w",
 			wake.ID, turnID, filing.Launch, MaxJobRunMessages, ErrRunMessagesSpent)
+	case full:
+		return RunNote{}, fmt.Errorf("sandbox: wake %s would put run %s in meet %s: %w", wake.ID, turnID,
+			filing.Meet.ID, ErrRunMeetsFull)
 	}
 	return item, nil
 }

@@ -78,6 +78,8 @@ type wakeSealBody struct {
 	FromRun      string           `json:"from_run"`
 	FromSeat     string           `json:"from_seat"`
 	Message      string           `json:"message"`
+	Meet         string           `json:"meet"`
+	Seq          int              `json:"seq"`
 }
 
 // errNoWakeSeal is a wake sealed by run steers built with no wake seal.
@@ -108,7 +110,7 @@ func (s *runSteers) sealWake(turnID, job string, w steer.Wake) (_ sandbox.Sealed
 			Owes: w.Owes, Seen: w.Seen, Text: string(runes), Cut: w.Cut, Relation: w.Relation,
 			OtherPin: w.OtherPin, Name: w.Name, Platform: w.Platform, Account: w.Account,
 			WritesFor: w.WritesFor, RunsFor: w.RunsFor,
-			FromRun: w.FromRun, FromSeat: w.FromSeat, Message: w.Message,
+			FromRun: w.FromRun, FromSeat: w.FromSeat, Message: w.Message, Meet: w.Meet, Seq: w.Seq,
 		})
 		if marshalErr != nil {
 			return sandbox.SealedWake{}, fmt.Errorf("engine: sealing wake %s to turn %s: %w", w.ID, turnID,
@@ -168,8 +170,8 @@ func (s *runSteers) openWake(turnID, job string, sealed sandbox.SealedWake) (ste
 		Owes: body.Owes, Seen: body.Seen, Text: body.Text, Cut: body.Cut,
 		Relation: body.Relation, OtherPin: body.OtherPin, Name: body.Name,
 		Platform: body.Platform, Account: body.Account, WritesFor: body.WritesFor, RunsFor: body.RunsFor,
-		FromRun: body.FromRun, FromSeat: body.FromSeat, Message: body.Message,
-		HandedBack: sealed.HandedBack != nil}, true
+		FromRun: body.FromRun, FromSeat: body.FromSeat, Message: body.Message, Meet: body.Meet,
+		Seq: body.Seq, HandedBack: sealed.HandedBack != nil}, true
 }
 
 // sealOf is the seal a wake item's entry is opened in: another run's message's

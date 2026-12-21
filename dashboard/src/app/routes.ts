@@ -473,6 +473,7 @@ export type FramedScreen =
   | { screen: "sign-in" }
   | { screen: "audit" }
   | { screen: "delegated-decisions" }
+  | { screen: "repo-configs" }
   | { screen: "nodes"; node?: string }
   | { screen: "config"; revisions: boolean; revision?: string }
   | { screen: "backups"; domain?: string }
@@ -976,6 +977,7 @@ function settings(rest: string[], screen: Make, under: Under): Route {
     "sign-in": { screen: "sign-in" },
     audit: { screen: "audit" },
     "delegated-decisions": { screen: "delegated-decisions" },
+    "repo-configs": { screen: "repo-configs" },
     storage: { screen: "storage" },
     gitlet: { screen: "code-settings" },
     diagnostics: { screen: "diagnostics" },

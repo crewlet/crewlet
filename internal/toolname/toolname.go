@@ -114,6 +114,13 @@ const (
 // it.
 const WaitForBrowser = "wait_for_browser"
 
+// TrustRepositoryConfig records that a seat trusts a checkout's own harness
+// config at one digest, or withdraws that trust (internal/repoconfig): offered
+// on the executor run's surface beside [AskAndWait], and named by no authority
+// row, since a seat decides only its own trust. The builtins implement it, and
+// the engine hands it to the runner.
+const TrustRepositoryConfig = "trust_repository_config"
+
 // A2AAsk asks a colleague agent one question. The builtins implement it, the
 // authority table names its row,
 // and the review prompt tells a reviewer the next round can reach a colleague

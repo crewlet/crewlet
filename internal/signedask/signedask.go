@@ -78,7 +78,11 @@
 //     control of an agent's browser, put words in front of the agent as that
 //     person, or act in the browser as the person holding it. Its request is
 //     signed, not encrypted, so the note and what a person types cross the
-//     fleet in clear.
+//     fleet in clear;
+//   - a MEET'S CALL TO A SEAT'S HOLDER (internal/engine, `meet.claim`): the
+//     holder decides whether the seat can join and claims one of its slots
+//     for the meet, so unsigned, anybody on the broker could hold any seat's
+//     slots for a meet nobody called.
 //
 // # One frame, the state log's
 //

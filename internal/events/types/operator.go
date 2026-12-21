@@ -48,6 +48,7 @@ var RuntimeAuditTypes = []string{
 	AssistantTurnCompleted{}.EventType(),
 	ExecutorBrowserWatched{}.EventType(),
 	ExecutorBrowserControlled{}.EventType(),
+	RepoConfigTrustActed{}.EventType(),
 }
 
 // AuditOutcome is what became of an audited call.
