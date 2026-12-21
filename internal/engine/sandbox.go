@@ -2613,6 +2613,9 @@ func sandboxTurnRef(ctx context.Context, t *turnctx.Turn, role string,
 		// AND THE COLLEAGUE'S ASK the turn answers, for the frame that ends
 		// it — see [sandbox.PendingRun.ColleagueAsk].
 		ColleagueAsk: ask,
+		// AND THE MEETS IT WAS STARTED IN, so their messages reach its run
+		// as notes — see [sandbox.PendingRun.Meets].
+		Meets: slices.Clone(t.Meets),
 	}
 }
 
@@ -3363,11 +3366,11 @@ type seatHold struct{ engine *Engine }
 var _ sandbox.SeatHold = seatHold{}
 
 func (h seatHold) Hold(ctx context.Context, handle string, at queue.Attachment) error {
-	subject, group, err := h.inboxOf(handle)
+	id, err := h.seatOf(handle)
 	if err != nil {
 		return err
 	}
-	return h.engine.backends.Queue.PauseTopic(ctx, subject, group, at, string(inbox.HoldSandbox))
+	return h.engine.takeInboxHold(ctx, id, at, string(inbox.HoldSandbox))
 }
 
 func (h seatHold) Release(ctx context.Context, handle string, at queue.Attachment) error {
@@ -3402,16 +3405,26 @@ func (h seatHold) Readmit(ctx context.Context, handle, key, turn string) (int, e
 // still release the hold it took, or a seat re-added under the same handle
 // would find its inbox held for a run nobody is running.
 func (h seatHold) inboxOf(handle string) (subject, group string, err error) {
+	id, err := h.seatOf(handle)
+	if err != nil {
+		return "", "", err
+	}
+	return topics.AgentInbox(id), topics.AgentInboxGroup(id), nil
+}
+
+// seatOf is the id handle's inbox is named after, in the company this node
+// runs: derived, for the reason [seatHold.inboxOf] gives.
+func (h seatHold) seatOf(handle string) (uuid.UUID, error) {
 	c := h.engine.Company()
 	if c == nil || c.Org == nil {
-		return "", "", fmt.Errorf("engine: this node runs no company, so seat %q "+
+		return uuid.Nil, fmt.Errorf("engine: this node runs no company, so seat %q "+
 			"has no inbox to hold", handle)
 	}
 	id, ok := org.DeriveAgentID(c.Org.Name, handle)
 	if !ok {
-		return "", "", fmt.Errorf("engine: seat %q has no inbox subject", handle)
+		return uuid.Nil, fmt.Errorf("engine: seat %q has no inbox subject", handle)
 	}
-	return topics.AgentInbox(id), topics.AgentInboxGroup(id), nil
+	return id, nil
 }
 
 // holdSandboxSeat is the dispatcher's [Dispatcher.HoldSandbox]: it asks the

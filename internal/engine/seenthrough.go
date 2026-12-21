@@ -100,9 +100,12 @@ func seenAt(ev *events.Event) (statelog.Position, string) {
 // obliges reports whether ev asks the seat for anything a completed turn in
 // its conversation did not, as its source routed it: addressed to it, owed on
 // a chat surface, or a question put to the room. A Worklet state notice
-// ([worklet.StateNotice]) asks only for its item. Only a notification can be
-// absorbed.
+// ([worklet.StateNotice]) asks only for its item, and a meet's message what
+// its writer asked. Only a notification can be absorbed.
 func obliges(ev *events.Event) bool {
+	if msg, ok := events.DataAs[*types.MeetMessage](ev); ok && msg != nil {
+		return msg.AsksAnswer
+	}
 	n, ok := events.DataAs[*types.ExternalNotification](ev)
 	if !ok || n == nil {
 		return true
