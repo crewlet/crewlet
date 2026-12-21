@@ -440,14 +440,14 @@ func (t *callMeet) Parameters() map[string]any {
 			},
 			"runs": map[string]any{
 				"type": "array", "maxItems": meet.MaxColleagues,
-				"description": "Other runs of your own seat to meet, each in the run it is: by the turn id `" +
-					ListRunsTool + "` shows. A run is never started for a meet.",
+				"description": "Other runs of your own seat, by the turn id `" + ListRunsTool +
+					"` shows: each joins as it runs, never started.",
 				"items": map[string]any{
 					"type": "object",
 					"properties": map[string]any{
 						"turn_id": map[string]any{"type": "string", "description": "The run's turn id."},
-						"needed": map[string]any{"type": "boolean", "description": "Whether the meet is worth " +
-							"holding without it: true (the default) starts nothing unless it can join."},
+						"needed": map[string]any{"type": "boolean", "description": "As a colleague's: " +
+							"true (the default) starts nothing unless it can join."},
 					},
 					"required": []any{"turn_id"},
 				},
@@ -1142,7 +1142,7 @@ func (t *readMeet) Name() string { return ReadMeetTool }
 func (t *readMeet) Description() string {
 	return "Read a meet you called or were called to, in order: what it was for, who was in it, each " +
 		"message with its writer, and its outcome with who confirmed or objected. Each member is named by its " +
-		"key: a seat's handle, or `seat/turn id` for a run of the caller's seat, in it as a run. Use it when " +
+		"key: a seat's handle, or `seat/turn id` for a run. Use it when " +
 		"you missed a meet, or to read again what was said; `after` reads only the messages past that number."
 }
 
