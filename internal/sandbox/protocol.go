@@ -990,7 +990,10 @@ type Sandbox interface {
 	// caller gave up stops at the next piece. A source that fails part way
 	// fails the write and leaves the file as it was (the staged one is
 	// removed), so an archive cut short is never read as whole. The caller
-	// keeps content: the write neither closes it nor reads it after returning.
+	// keeps content: the write never closes it, and no Read starts after it
+	// returns, but one in flight then (a kubernetes box's exec copying it)
+	// may finish later, its bytes dropped: the caller must not reuse or
+	// change content's source until that Read returns.
 	WriteStream(ctx context.Context, path string, content io.Reader) error
 
 	// ReadFile reads a file the engine means to read WHOLE (a report, question,
