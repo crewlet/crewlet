@@ -28,7 +28,7 @@ func TestTheFakeKeepsTheFileContract(t *testing.T) {
 	t.Parallel()
 	sandboxtest.Box(t, func(*testing.T) (sandbox.Sandbox, sandboxtest.InPlace) {
 		box := sandbox.NewFakeSandbox("box-1")
-		box.ExecFunc = sandboxtest.AnswerStdin
+		box.ExecFunc = sandboxtest.AnswerExec
 		return box.CapReads(sandboxtest.ReadCap), sandboxtest.InPlace{
 			Append:   func(_ *testing.T, path string, more []byte) { box.AppendInPlace(path, more) },
 			Truncate: func(_ *testing.T, path string, n int64) { box.TruncateInPlace(path, int(n)) },

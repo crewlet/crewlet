@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"sync"
 	"testing"
 	"testing/iotest"
@@ -13,12 +14,14 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
-// The commands the stdin rows run: [StdinSum] says what its input was as
+// The commands the exec rows run: [StdinSum] says what its input was as
 // POSIX cksum does, a CRC and a length, so a box's output stays a line however
-// much it reads; [StdinUnread] reads none of it.
+// much it reads; [StdinUnread] reads none of it; [EnvSaid] says its
+// $CREWLET_ROW.
 const (
 	StdinSum    = "cksum"
 	StdinUnread = "true"
+	EnvSaid     = `printf '%s' "$CREWLET_ROW"`
 )
 
 // stdinBytes is more than any pipe holds (a Linux pipe's buffer grows to 1
@@ -26,11 +29,14 @@ const (
 // is caught: the command reads it all, the copy blocks on none.
 const stdinBytes = 3 << 20
 
-// AnswerStdin answers the stdin rows' commands for the twin, whose Exec runs
+// AnswerExec answers the exec rows' commands for the twin, whose Exec runs
 // none ([sandbox.FakeSandbox.ExecFunc]): [StdinSum] reads what it is handed
-// to its end, as cksum does, and [StdinUnread] reads none of it.
-func AnswerStdin(_ context.Context, cmd string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
+// to its end, as cksum does, [StdinUnread] reads none of it, and [EnvSaid]
+// says its environment's row.
+func AnswerExec(_ context.Context, cmd string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
 	switch cmd {
+	case EnvSaid:
+		return sandbox.ExecResult{Stdout: opts.Env["CREWLET_ROW"]}, nil
 	case StdinSum:
 		in := opts.Stdin
 		if in == nil {
@@ -190,4 +196,26 @@ func testAnExecWhoseInputFailsIsAnError(t *testing.T, box sandbox.Sandbox, _ InP
 		t.Errorf("a command whose input broke = exit %d, %v (%s); want the source's error", res.ExitCode, err,
 			res.Stderr)
 	}
+}
+
+// EXECS AT ONCE EACH RUN IN THEIR OWN ENVIRONMENT: a backend that hands a
+// command its environment through anything shared between execs (a file) hands
+// one another's.
+//
+// Mutation: write a container box's execs one env file, and a row reads
+// another's.
+func testExecsAtOnceEachRunInTheirOwnEnvironment(t *testing.T, box sandbox.Sandbox, _ InPlace) {
+	const execs = 16
+	var wg sync.WaitGroup
+	for i := range execs {
+		wg.Go(func() {
+			want := "row-" + strconv.Itoa(i)
+			res, err := box.Exec(t.Context(), EnvSaid, sandbox.ExecOptions{Env: map[string]string{"CREWLET_ROW": want}})
+			if err != nil || res.ExitCode != 0 || res.Stdout != want {
+				t.Errorf("an exec among %d at once said %q (exit %d, %v: %s), want its own %q", execs, res.Stdout,
+					res.ExitCode, err, res.Stderr, want)
+			}
+		})
+	}
+	wg.Wait()
 }

@@ -17,7 +17,7 @@ import (
 // reads a harness runner is built on, OpenTail, OpenRange, the seeding write,
 // and the streamed write ([sandbox.Sandbox.WriteStream]): whole, empty, past
 // the read cap, over a file, and from a source that fails part way; and an
-// exec's stdin ([sandbox.ExecOptions.Stdin]; a twin answers [AnswerStdin]).
+// exec's stdin and environment ([sandbox.ExecOptions]; the twin: [AnswerExec]).
 //
 // ONE SUITE FOR EVERY BACKEND, the in-memory twin included: a twin answering a
 // file past the cap whole lets a runner test certify a read no real box makes.
@@ -59,6 +59,7 @@ func Box(t *testing.T, fresh func(t *testing.T) (sandbox.Sandbox, InPlace)) {
 		{"ABackgroundJobIsHandedNoStdin", testABackgroundJobIsHandedNoStdin},
 		{"AnExecIsNeverHeldByAnInputThatStalls", testAnExecIsNeverHeldByAnInputThatStalls},
 		{"AnExecWhoseInputFailsIsAnError", testAnExecWhoseInputFailsIsAnError},
+		{"ExecsAtOnceEachRunInTheirOwnEnvironment", testExecsAtOnceEachRunInTheirOwnEnvironment},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

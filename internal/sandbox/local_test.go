@@ -318,10 +318,12 @@ func TestAFollowUpInAKeptBoxCarriesItsOwnLaunchsEnv(t *testing.T) {
 		t.Fatalf("reattach: %v", err)
 	}
 	reattached := box.(*containerBox)
-	if _, err := reattached.envArgs(map[string]string{"ANTHROPIC_API_KEY": "sk-ant-api03-new"}); err != nil {
+	args, done, err := reattached.envArgs(map[string]string{"ANTHROPIC_API_KEY": "sk-ant-api03-new"})
+	if err != nil {
 		t.Fatalf("envArgs: %v", err)
 	}
-	blob, _ := os.ReadFile(reattached.layout.envFile())
+	defer done()
+	blob, _ := os.ReadFile(envFileOf(t, args))
 	if strings.Contains(string(blob), "CLAUDE_CODE_OAUTH_TOKEN") || !strings.Contains(string(blob), "sk-ant-api03-new") {
 		t.Fatalf("the reattached container's env file = %q, want the follow-up job's credential alone", blob)
 	}
@@ -1751,7 +1753,7 @@ func TestTheContainerEnvGoesInAFileNeverOnTheCommandLine(t *testing.T) {
 		container: "crewlet-sbx-box",
 		env:       map[string]string{"ANTHROPIC_API_KEY": "sk-ant-secret"},
 	}
-	argv, err := box.execArgv("true", ExecOptions{})
+	argv, done, err := box.execArgv("true", ExecOptions{})
 	if err != nil {
 		t.Fatalf("execArgv: %v", err)
 	}
@@ -1762,23 +1764,41 @@ func TestTheContainerEnvGoesInAFileNeverOnTheCommandLine(t *testing.T) {
 	if !strings.Contains(joined, "--env-file") {
 		t.Fatalf("no --env-file in %s", joined)
 	}
-	blob, err := os.ReadFile(box.layout.envFile())
+	file := envFileOf(t, argv)
+	blob, err := os.ReadFile(file)
 	if err != nil {
 		t.Fatalf("env file: %v", err)
 	}
 	if !strings.Contains(string(blob), "ANTHROPIC_API_KEY=sk-ant-secret") {
 		t.Fatalf("env file = %q", blob)
 	}
-	info, err := os.Stat(box.layout.envFile())
+	info, err := os.Stat(file)
 	if err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("env file mode = %v, %v; want 0600", info.Mode().Perm(), err)
 	}
 	// AND NOT IN THE MOUNT: the runtime's client reads it on the host, and
 	// the container's job could replace a file in its home between execs.
-	if within, err := filepath.Rel(box.layout.home(), box.layout.envFile()); err != nil ||
+	if within, err := filepath.Rel(box.layout.home(), file); err != nil ||
 		!strings.HasPrefix(within, "..") {
-		t.Fatalf("the env file %s is under the box's home %s", box.layout.envFile(), box.layout.home())
+		t.Fatalf("the env file %s is under the box's home %s", file, box.layout.home())
 	}
+	// AND GONE ONCE ITS EXEC HAS RETURNED: it holds the seat's key.
+	done()
+	if _, err := os.Lstat(file); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the env file %s outlived its exec: %v", file, err)
+	}
+}
+
+// envFileOf is the file a runtime argv names after --env-file.
+func envFileOf(t *testing.T, argv []string) string {
+	t.Helper()
+	for i, arg := range argv[:max(len(argv)-1, 0)] {
+		if arg == "--env-file" {
+			return argv[i+1]
+		}
+	}
+	t.Fatalf("no --env-file in %q", argv)
+	return ""
 }
 
 // --env-file is line-oriented with no quoting, so a newline forges a variable.
@@ -1793,10 +1813,12 @@ func TestAnUnrepresentableEnvValueIsDroppedRatherThanForgingAVariable(t *testing
 			"INJECTED": "value\nADMIN_TOKEN=forged",
 		},
 	}
-	if _, err := box.envArgs(nil); err != nil {
+	args, done, err := box.envArgs(nil)
+	if err != nil {
 		t.Fatalf("envArgs: %v", err)
 	}
-	blob, err := os.ReadFile(box.layout.envFile())
+	defer done()
+	blob, err := os.ReadFile(envFileOf(t, args))
 	if err != nil {
 		t.Fatalf("env file: %v", err)
 	}
@@ -1808,8 +1830,11 @@ func TestAnUnrepresentableEnvValueIsDroppedRatherThanForgingAVariable(t *testing
 	}
 }
 
-// A stale file would hand one phase another's environment.
-func TestTheEnvFileIsRewrittenPerCall(t *testing.T) {
+// EACH EXEC HAS AN ENV FILE OF ITS OWN: execs run at once, and a shared one
+// would hand one phase, or a home file's resolution, another's environment.
+//
+// Mutation: write one file for every exec, and the setup's is the launch's.
+func TestEachExecHasAnEnvFileOfItsOwn(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	box := &containerBox{
@@ -1817,15 +1842,25 @@ func TestTheEnvFileIsRewrittenPerCall(t *testing.T) {
 		cli:    containerCLI{path: "/usr/bin/docker"}, container: "c",
 		env: map[string]string{"PHASE": "run"},
 	}
-	if _, err := box.envArgs(map[string]string{"SETUP_ONLY": "yes"}); err != nil {
+	setup, doneSetup, err := box.envArgs(map[string]string{"SETUP_ONLY": "yes"})
+	if err != nil {
 		t.Fatalf("envArgs: %v", err)
 	}
-	if _, err := box.envArgs(nil); err != nil {
+	defer doneSetup()
+	launch, doneLaunch, err := box.envArgs(nil)
+	if err != nil {
 		t.Fatalf("envArgs: %v", err)
 	}
-	blob, _ := os.ReadFile(box.layout.envFile())
+	defer doneLaunch()
+	if envFileOf(t, setup) == envFileOf(t, launch) {
+		t.Fatalf("two execs share the env file %s", envFileOf(t, setup))
+	}
+	blob, _ := os.ReadFile(envFileOf(t, launch))
 	if strings.Contains(string(blob), "SETUP_ONLY") {
 		t.Fatalf("the executor's launch inherited the setup phase's environment: %q", blob)
+	}
+	if blob, _ := os.ReadFile(envFileOf(t, setup)); !strings.Contains(string(blob), "SETUP_ONLY") {
+		t.Fatalf("the setup's env file lost its own environment: %q", blob)
 	}
 }
 

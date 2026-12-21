@@ -3,6 +3,8 @@ package sandbox
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -760,16 +762,18 @@ func (b *containerBox) explain(path, rel string, err error) error {
 	return refusedPath(path, err, err)
 }
 
-// envArgs renders the run env as --env-file arguments.
+// envArgs renders the run env as --env-file arguments, and how to remove the
+// file once the exec they start has returned.
 //
 // NOT "-e KEY=value": argv is world-readable (/proc/<pid>/cmdline, ps), and
 // this env carries the seat's LLM key and role.sandbox.env's tokens. The file
 // is one of the box's RECORDS (0700 directory, 0600 file), beside its home and
 // never in it: inside the mount the job could swap it between execs for a link
 // the rewrite would follow onto a host file, or a pipe whose open never returns.
-// Rewritten per call because extra differs between the setup steps and the
-// launched job, and a stale file would hand one phase another's environment.
-func (b *containerBox) envArgs(extra map[string]string) ([]string, error) {
+// ONE PER EXEC, under a name drawn for it: extra differs between execs (the
+// setup steps, the launched job, a home file's resolution), and execs run at
+// once, so a shared file would hand one another's environment.
+func (b *containerBox) envArgs(extra map[string]string) ([]string, func(), error) {
 	merged := make(map[string]string, len(b.env)+len(extra))
 	for key, value := range b.env {
 		merged[key] = value
@@ -778,7 +782,7 @@ func (b *containerBox) envArgs(extra map[string]string) ([]string, error) {
 		merged[key] = value
 	}
 	if len(merged) == 0 {
-		return nil, nil
+		return nil, func() {}, nil
 	}
 	// --env-file is line-oriented KEY=value with no quoting, so a newline in a
 	// value would forge a variable: such a value is dropped LOUDLY, never
@@ -792,17 +796,29 @@ func (b *containerBox) envArgs(extra map[string]string) ([]string, error) {
 		}
 		lines = append(lines, assignment)
 	}
+	var id [8]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return nil, nil, localErrorf("container sandbox %s could not name its env file: %v", b.layout.id, err)
+	}
+	name := envRecord + "-" + hex.EncodeToString(id[:])
 	if err := os.MkdirAll(b.layout.records(), hostbox.DirMode); err != nil {
-		return nil, localErrorf("container sandbox %s could not write its env file: %v", b.layout.id, err)
+		return nil, nil, localErrorf("container sandbox %s could not write its env file: %v", b.layout.id, err)
 	}
 	blob := strings.Join(lines, "\n") + "\n"
-	if err := writeRecord(b.layout, envRecord, []byte(blob)); err != nil {
-		return nil, localErrorf("container sandbox %s could not write its env file: %v", b.layout.id, err)
+	if err := writeRecord(b.layout, name, []byte(blob)); err != nil {
+		return nil, nil, localErrorf("container sandbox %s could not write its env file: %v", b.layout.id, err)
 	}
-	return []string{"--env-file", b.layout.envFile()}, nil
+	remove := func() {
+		if err := removeRecord(b.layout, name); err != nil {
+			localLog.Warn("local_sandbox_env_file_unremoved", "sandbox_id", b.layout.id, "error", err.Error())
+		}
+	}
+	return []string{"--env-file", filepath.Join(b.layout.records(), name)}, remove, nil
 }
 
-func (b *containerBox) execArgv(cmd string, opts ExecOptions) ([]string, error) {
+// execArgv is the runtime's argv for an exec of cmd, and how to remove what
+// it names once the exec has returned ([containerBox.envArgs]).
+func (b *containerBox) execArgv(cmd string, opts ExecOptions) ([]string, func(), error) {
 	cwd := opts.Cwd
 	if cwd == "" {
 		cwd = b.workdir()
@@ -812,19 +828,20 @@ func (b *containerBox) execArgv(cmd string, opts ExecOptions) ([]string, error) 
 		// Without -i the runtime hands the command no input at all.
 		args = append(args, "-i")
 	}
-	envArgs, err := b.envArgs(opts.Env)
+	envArgs, done, err := b.envArgs(opts.Env)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	args = append(args, envArgs...)
-	return append(args, b.container, "/bin/sh", "-c", cmd), nil
+	return append(args, b.container, "/bin/sh", "-c", cmd), done, nil
 }
 
 func (b *containerBox) Exec(ctx context.Context, cmd string, opts ExecOptions) (ExecResult, error) {
-	args, err := b.execArgv(cmd, opts)
+	args, done, err := b.execArgv(cmd, opts)
 	if err != nil {
 		return ExecResult{}, err
 	}
+	defer done()
 	run := b.cli.command(time.Duration(opts.TimeoutSec*float64(time.Second)), args...)
 	run.stdin = opts.Stdin
 	return runHost(ctx, run)
@@ -846,11 +863,12 @@ func (b *containerBox) StartBackground(ctx context.Context, cmd string, opts Exe
 	if err := removeRecord(b.layout, startRecord); err != nil {
 		localLog.Warn("local_sandbox_job_start_unremoved", "sandbox_id", b.layout.id, "error", err.Error())
 	}
-	args, err := b.execArgv(startJob(cmd), opts)
+	args, done, err := b.execArgv(startJob(cmd), opts)
 	if err != nil {
 		return "", err
 	}
 	result, err := runHost(ctx, b.cli.command(0, args...))
+	done()
 	if err != nil {
 		return "", err
 	}
