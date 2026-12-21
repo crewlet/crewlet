@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -36,9 +35,10 @@ func TestEveryRecordAtEveryCapFitsTheDeclaredBound(t *testing.T) {
 	if !ending.Within() {
 		t.Fatal("the premise: an ending fitted to its caps is outside them")
 	}
+	// DISTINCT AND NONE THE TURN'S OWN, every byte one JSON escapes to six.
 	served := make([]string, MaxServed)
 	for i := range served {
-		served[i] = worst(ConversationKeyMaxBytes-1) + strconv.Itoa(i)
+		served[i] = worst(i) + ">" + worst(ConversationKeyMaxBytes-1-i)
 	}
 	absorbs := make([]string, MaxAbsorbs)
 	for i := range absorbs {
@@ -92,7 +92,7 @@ func TestEveryRecordAtEveryCapFitsTheDeclaredBound(t *testing.T) {
 		OperatorID: strings.Repeat("o", iam.MaxLogin)}
 	for name, r := range records {
 		decided, err := decision(stamp, by, r.subject, r.op, r.scope,
-			statelog.NewOpID(monday, "executor-capture"), r.payload, monday.Add(time.Hour))
+			statelog.NewOpID(monday, "executor-capture"), r.payload, monday.Add(time.Hour+123456789))
 		if err != nil {
 			t.Fatalf("%s: encode: %v", name, err)
 		}
@@ -119,27 +119,37 @@ func TestEveryRecordAtEveryCapFitsTheDeclaredBound(t *testing.T) {
 // cap at its heaviest.
 func worst(n int) string { return strings.Repeat("<", n) }
 
-// worstEnding is an ending with every field at its cap, at its heaviest.
+// worstEnding is an ending with every field at its cap, at its heaviest: what
+// [executorkeep.Ending.Validate] admits, the longest outcome, both delivery
+// marks, and every engine word and surface at its cap, each a word JSON writes
+// as itself (the ending refuses one it escapes).
 func worstEnding() executorkeep.Ending {
+	word := strings.Repeat("s", executorkeep.WordMaxBytes)
 	return executorkeep.Ending{
-		Outcome: executorkeep.OutcomeStopped, Decision: worst(executorkeep.WordMaxBytes),
-		// EVERY SURFACE IS A WORD JSON WRITES AS ITSELF (the ending refuses one
-		// it escapes), so its heaviest is its bound.
-		Delivered: true, DeliveredTo: strings.Repeat("s", executorkeep.WordMaxBytes),
-		DeliveredAlso: slices.Repeat([]string{strings.Repeat("s", executorkeep.WordMaxBytes)},
-			executorkeep.DeliveredMaxSurfaces-1),
+		Outcome: slices.MaxFunc(executorkeep.Outcomes, func(a, b executorkeep.Outcome) int {
+			return len(a) - len(b)
+		}),
+		Decision: word, DeliveryUnknown: true, Delivered: true, DeliveredTo: word,
+		DeliveredAlso: slices.Repeat([]string{word}, executorkeep.DeliveredMaxSurfaces-1),
 		CompletedWork: worst(executorkeep.CompletedWorkMaxBytes), BlockedOn: worst(executorkeep.BlockedOnMaxBytes),
 		StoppedBy: worst(executorkeep.ActorMaxBytes), StopReason: worst(executorkeep.StopReasonMaxBytes),
 		Failure: worst(executorkeep.FailureMaxBytes), KeptOn: worst(executorkeep.NodeIDMaxBytes),
-		Unkept:   &executorkeep.Unkept{Loss: executorkeep.LossStoreRefused, LaunchSeq: 1 << 62, CaptureSeq: 1 << 62, Reason: worst(executorkeep.UnkeptReasonMaxBytes)},
+		Unkept: &executorkeep.Unkept{Loss: executorkeep.Loss(word), LaunchSeq: 1 << 62, CaptureSeq: 1 << 62,
+			Reason: worst(executorkeep.UnkeptReasonMaxBytes)},
 		WentOn:   true,
 		LastWord: &executorkeep.CapturePlace{LaunchSeq: 1 << 62, CaptureSeq: 1 << 62},
 		SpentSessions: slices.Repeat([]executorkeep.SpentSession{{Session: worst(executorkeep.SessionIDMaxBytes),
-			Loss: executorkeep.Loss(worst(executorkeep.WordMaxBytes))}}, executorkeep.SpentMaxSessions),
-		NotContinued: slices.Repeat([]executorkeep.NotContinued{{Loss: executorkeep.LossContextExhausted,
-			Instead: executorkeep.InsteadOlder, LostTurn: worst(executorkeep.TurnIDMaxBytes),
+			Loss: executorkeep.Loss(word)}}, executorkeep.SpentMaxSessions),
+		NotContinued: slices.Repeat([]executorkeep.NotContinued{{Loss: executorkeep.Loss(word),
+			Instead: executorkeep.Instead(word), LostTurn: worst(executorkeep.TurnIDMaxBytes),
 			OlderTurn: worst(executorkeep.TurnIDMaxBytes), Detail: worst(executorkeep.UnkeptReasonMaxBytes)}},
 			executorkeep.NotContinuedMaxEntries),
+		Summary: &executorkeep.Summary{Object: objstore.Object{Key: objstore.KeyAt(monday),
+			Hash: objstore.Hash(strings.Repeat("f", 64)), Size: executorkeep.SummarySealedMaxBytes},
+			ContentKey: worst(secrets.MaxStreamKeyIDBytes), At: monday.Add(123456789), Bytes: 1 << 62,
+			Kept: executorkeep.SummaryMaxBytes, Cut: true, Harness: worst(executorkeep.HarnessMaxBytes),
+			Session: worst(executorkeep.SessionIDMaxBytes),
+			Place:   executorkeep.CapturePlace{LaunchSeq: 1 << 62, CaptureSeq: 1 << 62}},
 	}.Fit()
 }
 
