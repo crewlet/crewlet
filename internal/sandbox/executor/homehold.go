@@ -43,7 +43,8 @@ const (
 // holders' entries (.d) and their lock (.lock): two boxes' links, or homes,
 // may lead to one file, and a copy of each run's own would hold the other
 // run's bytes as the person's and put them back over the person's. They stand
-// only while a run holds the file: the last to leave removes them.
+// while a run holds the file, and a dead holder's entry until the next hold or
+// put-back of the file drops it: the last to leave removes them.
 const heldShared = ".crewlet-shared"
 
 // heldLockPoll, heldLockBreak and heldLockGiveUp pace a wait for a shared
