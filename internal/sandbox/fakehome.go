@@ -335,6 +335,33 @@ func (s *FakeSandbox) resolveHome(env map[string]string) ExecResult {
 	return ExecResult{Stdout: strings.Join([]string{homeResolved, home, work, file}, "\n") + "\n"}
 }
 
+// homeWritable answers [homeWritableScript] from the model: what stands at
+// the file, its mode, then the directory a write would stage in, the first
+// on its way that stands.
+func (s *FakeSandbox) homeWritable(env map[string]string) ExecResult {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	at := path.Clean(env[homeAskedVar])
+	say := func(word string) ExecResult { return ExecResult{Stdout: word + "\n"} }
+	if _, link := s.links[at]; link || s.specials[at] != "" || s.dirLocked(at) {
+		return say(homeNotRegular)
+	}
+	if _, ok := s.files[at]; ok && s.readOnlyLocked(at) {
+		return say(homeNoWrite)
+	}
+	dir := path.Dir(at)
+	for dir != "/" && !s.dirLocked(dir) {
+		if _, link := s.links[dir]; link || s.existsLocked(dir) {
+			return say(homeNotRegular)
+		}
+		dir = path.Dir(dir)
+	}
+	if mode, ok := s.modes[dir]; s.shut[dir] || ok && mode&0o200 == 0 {
+		return say(homeDirClosed + " " + dir)
+	}
+	return say(homeWritable)
+}
+
 // dropRecord answers [homeDropScript] as `rm -f` does: whatever but a
 // directory stands at the record, its directory resolved by the kernel.
 func (s *FakeSandbox) dropRecord(env map[string]string) ExecResult {

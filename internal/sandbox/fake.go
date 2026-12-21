@@ -223,6 +223,8 @@ func (s *FakeSandbox) Exec(ctx context.Context, cmd string, opts ExecOptions) (E
 		return s.dropRecord(opts.Env), nil
 	case homeClearScript:
 		return s.clearStaged(opts.Env), nil
+	case homeWritableScript:
+		return s.homeWritable(opts.Env), nil
 	}
 	if s.ExecFunc != nil && opts.Stdin != nil {
 		return fakeExecFed(ctx, cmd, opts, s.ExecFunc)

@@ -92,6 +92,20 @@ func NewHomeFiles(box Sandbox, workDir string) (*HomeFiles, error) {
 		targets: map[string]homeTarget{}}, nil
 }
 
+// Inner is the box a [HomeFiles] wraps, box itself for any other: a box's
+// optional traits (its engine host's alias, its pod's network, its kernel,
+// its platform) are asked of the box that has them, which the wrapper, holding
+// the [Sandbox] methods alone, would answer as none.
+func Inner(box Sandbox) Sandbox {
+	for {
+		h, ok := box.(*HomeFiles)
+		if !ok {
+			return box
+		}
+		box = h.Sandbox
+	}
+}
+
 // homeLinkHops is the most links a resolution follows, every one on the way
 // counted, as the kernel counts a lookup's: Linux's SYMLOOP_MAX, so a chain
 // the kernel would follow is, and one it refuses is refused.
@@ -118,6 +132,14 @@ const (
 	homeResolved = "crewlet-resolved"
 	homeLoops    = "crewlet-loops"
 	homeNewline  = "crewlet-newline"
+)
+
+// The answers of a [homeWritableScript].
+const (
+	homeWritable   = "crewlet-writable"
+	homeNotRegular = "crewlet-not-regular"
+	homeNoWrite    = "crewlet-read-only"
+	homeDirClosed  = "crewlet-dir-closed"
 )
 
 // A home write's staged file and its record ([HomeFiles.recorded]): the
@@ -215,6 +237,68 @@ done
 cd .. && rmdir -- "${` + homeRecordsVar + `##*/}" 2> /dev/null
 printf '%s\n' ` + homeCleared + `
 `
+
+// homeWritableScript judges $CREWLET_HOME_FILE, a home file's resolved path,
+// as a write through its links would land: a file there that is no regular
+// one, one whose mode grants no write, or a directory to stage in the box's
+// user may not write (closed, or on a read-only filesystem) is said by its
+// word, else [homeWritable] ([HomeFiles.Writable]). ONE CONSTANT, so the twin
+// answers it by name ([FakeSandbox.Exec]).
+const homeWritableScript = `f=$` + homeAskedVar + `
+if [ -e "$f" ] || [ -L "$f" ]; then
+	if [ ! -f "$f" ] || [ -L "$f" ]; then printf '%s\n' ` + homeNotRegular + `; exit 0; fi
+	if [ -z "$(find "$f" -prune \( -perm -0200 -o -perm -0020 -o -perm -0002 \) -print)" ]; then
+		printf '%s\n' ` + homeNoWrite + `; exit 0
+	fi
+fi
+d=${f%/*}
+while [ -n "$d" ] && [ ! -d "$d" ]; do
+	if [ -e "$d" ] || [ -L "$d" ]; then printf '%s\n' ` + homeNotRegular + `; exit 0; fi
+	d=${d%/*}
+done
+[ -w "${d:-/}" ] || { printf '%s %s\n' ` + homeDirClosed + ` "${d:-/}"; exit 0; }
+printf '%s\n' ` + homeWritable + `
+`
+
+// Writable refuses p, a home file, where a write through its links would be
+// refused: a loop, a link into the engine's own directory, or what
+// [homeWritableScript] finds. A launch asks it of a home file before it holds
+// it, so a file it could never put back is refused with nothing held.
+func (h *HomeFiles) Writable(ctx context.Context, p string) error {
+	rel, ok := h.linkable(p)
+	if !ok {
+		return nil
+	}
+	target, err := h.resolve(ctx, p, rel, &PathRefusedError{Path: p, Refusal: PathDenied,
+		err: fmt.Errorf("sandbox: box %s could not tell where %s leads", h.ID(), p)}, true)
+	if err != nil {
+		return err
+	}
+	at := target.at
+	if !target.beyond {
+		at = h.spell(at)
+	}
+	ctx, cancel := context.WithTimeout(ctx, ControlTimeout)
+	defer cancel()
+	res, err := h.Exec(ctx, homeWritableScript, ExecOptions{Env: map[string]string{homeAskedVar: at}})
+	if err != nil {
+		return fmt.Errorf("sandbox: box %s could not tell whether %s can be written: %w", h.ID(), p, err)
+	}
+	said := lastLine(res.Stdout)
+	word, dir, _ := strings.Cut(said, " ")
+	switch {
+	case res.ExitCode == 0 && said == homeWritable:
+		return nil
+	case word == homeNotRegular:
+		return &NotRegularFileError{Path: at, Kind: "no regular file", Write: true}
+	case word == homeNoWrite:
+		return readOnlyRefused(h.ID(), at)
+	case word == homeDirClosed && dir != "":
+		return beyondUnwritable(h.ID(), at, dir)
+	}
+	return fmt.Errorf("sandbox: box %s could not tell whether %s can be written (exit %d): %s", h.ID(), p,
+		res.ExitCode, strings.TrimSpace(res.Stderr))
+}
 
 // linkRefused is whether err is a refusal a link may have caused: one the
 // contract gave for what a path is or where it leads.
@@ -538,6 +622,10 @@ func (h *HomeFiles) ClearStaged(ctx context.Context) error {
 	return fmt.Errorf("sandbox: box %s could not clear its staged home writes (exit %d): %s", h.ID(),
 		res.ExitCode, strings.TrimSpace(res.Stderr))
 }
+
+// RecordsDir is where the home's writes record their stages for
+// [HomeFiles.ClearStaged], in the work directory.
+func (h *HomeFiles) RecordsDir() string { return h.spell(path.Join(h.work, homeRecordsDir)) }
 
 // stagedBeside refuses stage, as the staged file of a write of at (p as
 // asked), unless it is another name in at's own directory, both spelled

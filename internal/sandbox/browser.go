@@ -207,7 +207,7 @@ func boxNetwork(ctx context.Context, box Sandbox, step BrowserStep) (hostreach.V
 // in a network namespace of its own, unless its pod shares its node's, which
 // the engine never writes; a box whose handle cannot say is unchecked.
 func podNetwork(box Sandbox) hostreach.Verdict {
-	pod, ok := box.(inPod)
+	pod, ok := Inner(box).(inPod)
 	switch {
 	case !ok:
 		return hostreach.Verdict{Reason: browser.ReasonHostNetwork, Cause: browser.CauseUnchecked,
@@ -228,7 +228,7 @@ func podNetwork(box Sandbox) hostreach.Verdict {
 // its runtime runs on is withheld unasked. Its error is only ctx's own.
 func checkBoxNetwork(ctx context.Context, box Sandbox, env map[string]string) (hostreach.Verdict, error) {
 	var kernel func() (hostreach.Kernel, error)
-	if host, ok := box.(onEngineHost); ok {
+	if host, ok := Inner(box).(onEngineHost); ok {
 		kernel = host.EngineKernel
 	}
 	return hostreach.Check(ctx, hostreach.Request{Kernel: kernel,
