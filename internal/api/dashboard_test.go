@@ -132,8 +132,7 @@ func TestTheDashboardWithATrailingSlashRedirectsToTheDashboard(t *testing.T) {
 }
 
 // AN ENGINE BUILT WITHOUT ITS DASHBOARD SAYS SO AT THE DASHBOARD'S ADDRESS:
-// main commits no dashboard build (package static), so a checkout's `go build`
-// and `go install …@<commit>` embed none, and the address every guide names
+// where package static holds no dashboard build, the address every guide names
 // answers a page naming how to get one, never a 404; with a build, the build's
 // own shell. Every other file is still a 404. Mutations, red: answer the
 // missing shell with the 404; serve the stand-in over a built shell.

@@ -9,9 +9,9 @@ import (
 )
 
 // AN ENGINE BUILT WITHOUT ITS DASHBOARD STILL SHOWS THE GITHUB APP PAGE, only
-// without the mark: the mark is read from the dashboard build (package
-// static), which a checkout's `go build` does not have. Mutations, red: panic
-// on a missing mark again; render the mark's element with an empty source.
+// without the mark, which is read from the dashboard build (package static).
+// Mutations, red: panic on a missing mark again; render the mark's element with
+// an empty source.
 func TestTheGitHubAppPageShowsTheMarkOnlyWhereTheBuildHasOne(t *testing.T) {
 	t.Parallel()
 	built := fstest.MapFS{"dashboard/crewlet-icon.svg": {Data: []byte(`<svg xmlns="http://www.w3.org/2000/svg"/>`)}}

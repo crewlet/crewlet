@@ -176,9 +176,9 @@ func builtDashboard(t testing.TB) embedded {
 }
 
 // requireBuiltDashboard ends a case that reads the dashboard build where the
-// binary embeds none: main commits none (package static), and the make targets
-// build it first (the Makefile's UI_BUILT), so under them its absence fails the
-// case, and only a bare `go test` skips it (internal/prereqtest).
+// binary embeds none: the make targets build it first (the Makefile's
+// UI_BUILT), so under them its absence fails the case, and only a bare `go test`
+// skips it (internal/prereqtest).
 func requireBuiltDashboard(t testing.TB) {
 	t.Helper()
 	if _, err := fs.Stat(static.FS(), "dashboard/index.html"); err != nil {

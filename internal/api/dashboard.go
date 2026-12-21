@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net/http"
@@ -177,10 +178,9 @@ func (a *assets) serveIndex(w http.ResponseWriter, r *http.Request) {
 const shellName = "dashboard/index.html"
 
 // unbuiltShell is the shell an engine built without its dashboard serves:
-// package static holds only what the dashboard build wrote, and a checkout's
-// `go build` or `go install …@<commit>` builds none (main does not commit it;
-// a release tag's commit does). A page saying how to get one, rather than a
-// 404, since the address is the one every guide and link names.
+// package static holds only what the dashboard build wrote, and `go build`
+// cannot run it. A page saying how to get one, rather than a 404, since the
+// address is the one every guide and link names.
 //
 //go:embed dashboard_unbuilt.html
 var unbuiltShell []byte
@@ -263,7 +263,7 @@ func (a *assets) lookup(name string) (*asset, bool) {
 
 	data, err := fs.ReadFile(a.tree, name)
 	switch {
-	case err != nil && name == shellName:
+	case errors.Is(err, fs.ErrNotExist) && name == shellName:
 		data = unbuiltShell
 	case err != nil:
 		return nil, false
