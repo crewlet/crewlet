@@ -1,6 +1,8 @@
 package executor
 
 import (
+	"strings"
+
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/repoconfig"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -40,11 +42,13 @@ func (AntigravityCLI) checkoutHome(paths Paths) checkoutHome {
 // agyRepoConfig is the launch's repoConfig ([checkoutRepoConfig]): the seat's
 // trusts as the launch handed them, unread where it handed none or handed a
 // read for another harness, so no checkout loads on a read that is not this
-// harness's; the rule bound; and the names no added checkout may declare or
-// define: Crewlet's own server's and the run's servers, hook and agent.
-func agyRepoConfig(req sandbox.RunRequest, servers []string, hook, agent string) *checkoutRepoConfig {
+// harness's; the rule bound; the names no added checkout may declare or
+// define: Crewlet's own server's and the run's servers, hook and agent; and
+// the home, held to the run's own ([agyHome]).
+func agyRepoConfig(req sandbox.RunRequest, paths Paths, servers []string, hook, agent string) *checkoutRepoConfig {
 	rc := &checkoutRepoConfig{Harness: repoconfig.AntigravityCLI, Unread: true, RuleMax: agyRuleMax,
-		Servers: append([]string{config.ToolServerName}, servers...), Hooks: []string{hook}, Agent: agent}
+		Servers: append([]string{config.ToolServerName}, servers...), Hooks: []string{hook}, Agent: agent,
+		Home: agyHome(paths, servers)}
 	in := req.RepoConfig
 	if in == nil || in.Harness != repoconfig.AntigravityCLI || in.Unread {
 		return rc
@@ -54,6 +58,18 @@ func agyRepoConfig(req sandbox.RunRequest, servers []string, hook, agent string)
 		rc.Trusted = append(rc.Trusted, checkoutTrust{RepoKey: t.RepoKey, Digest: t.Digest})
 	}
 	return rc
+}
+
+// agyHome is the box home whose config 1.5.30 loads at every start
+// (measured): its customization root ([Paths.AgyCustomizations]) and the
+// home's root directory in every spelling, each with its hooks.json,
+// mcp_config.json, agents and plugins, and the plugins alone of its own
+// directory ([Paths.AgyHome]); held to the run's servers. The run directory,
+// a root too, is made afresh for each start ([agyRunDir]).
+func agyHome(paths Paths, servers []string) *checkoutRepoHome {
+	rel := func(dir string) string { return strings.TrimPrefix(dir, paths.Home+"/") }
+	return &checkoutRepoHome{Dir: paths.Home, Roots: append([]string{rel(paths.AgyCustomizations())}, agyRootDirs...),
+		Plugins: []string{rel(paths.AgyHome())}, Servers: servers}
 }
 
 // agyFiringLimit bounds the files one agy-nested firing hands, each counted

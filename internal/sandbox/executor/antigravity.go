@@ -784,7 +784,7 @@ func (a AntigravityCLI) WriteConfig(ctx context.Context, box sandbox.Sandbox, re
 	}
 	if helper {
 		spec := agyCheckouts
-		spec.RepoConfig = agyRepoConfig(req, names, agyHookName(nonce), agyAgentName(nonce))
+		spec.RepoConfig = agyRepoConfig(req, paths, names, agyHookName(nonce), agyAgentName(nonce))
 		launch := a.checkoutHome(paths).launchConfig(spec, req.ReportedRepos)
 		if err = box.WriteFile(ctx, paths.AgyCheckoutLaunch(), launch); err != nil {
 			return "", fmt.Errorf("executor: writing what hands a checkout cloned during the run its "+

@@ -37,10 +37,31 @@ func gated(trusted ...launchTrust) *launchRepoConfig {
 		Servers: []string{"crewlet", "crewlet_ab12"}, Hooks: []string{"crewlet_cd34"}, Agent: runAgent}
 }
 
+// agyHome is an Antigravity CLI run's home at dir, as the runner names it
+// (internal/sandbox/executor's agyHomeConfig), its own server crewlet_ab12.
+func agyHome(dir string) *launchHome {
+	return &launchHome{Dir: dir, Roots: append([]string{".gemini/config"}, repoconfig.Roots(repoconfig.AntigravityCLI)...),
+		Plugins: []string{".gemini/antigravity-cli"}, Servers: []string{"crewlet_ab12"}}
+}
+
 // launchGated runs checkout-launch in r's working directory under the agy
 // spec and rc, first handed first and env its environment, and is its stderr.
+// rc's home, where it names none, is the working directory, as a run's is.
 func (r repoRun) launchGated(t *testing.T, rc *launchRepoConfig, env map[string]string, first ...string) string {
 	t.Helper()
+	stderr, err := r.launchHome(t, rc, env, first...)
+	if err != nil {
+		t.Fatalf("the launch failed: %v\n%s", err, stderr)
+	}
+	return stderr
+}
+
+// launchHome is [repoRun.launchGated] answering the launch's error.
+func (r repoRun) launchHome(t *testing.T, rc *launchRepoConfig, env map[string]string, first ...string) (string, error) {
+	t.Helper()
+	if rc.Home == nil {
+		rc.Home = agyHome(r.work)
+	}
 	raw, err := json.Marshal(launchConfig{State: r.state, Agents: r.agents, First: first, RepoConfig: rc,
 		checkoutSpec: agyLaunchSpec()})
 	if err != nil {
@@ -51,10 +72,8 @@ func (r repoRun) launchGated(t *testing.T, rc *launchRepoConfig, env map[string]
 		t.Fatal(err)
 	}
 	var errs bytes.Buffer
-	if err = checkoutLaunch(config, r.work, strings.NewReader(""), &errs, func(k string) string { return env[k] }); err != nil {
-		t.Fatalf("the launch failed: %v\n%s", err, errs.String())
-	}
-	return errs.String()
+	err = checkoutLaunch(config, r.work, strings.NewReader(""), &errs, func(k string) string { return env[k] })
+	return errs.String(), err
 }
 
 // digestOf is the digest of the agy config of the checkout at root.
@@ -732,28 +751,38 @@ func TestTheListFencesTheRepositoriesWords(t *testing.T) {
 }
 
 // A LAUNCH REFUSES A REPOCONFIG IT CANNOT FOLLOW: a harness the helper does
-// not gate, a rule bound too small for its list, trusts beside Unread, or no
-// server, hook or agent name to keep from the checkouts it adds.
+// not gate, a rule bound too small for its list, trusts beside Unread, no
+// server, hook or agent name to keep from the checkouts it adds, or no home
+// to judge first, as an absolute directory with its config roots.
 //
 // Mutation: drop a check, and its case goes red.
 func TestALaunchRefusesARepoConfigItCannotFollow(t *testing.T) {
 	t.Parallel()
-	servers, hooks := []string{"crewlet"}, []string{"crewlet_cd34"}
+	servers, hooks, home := []string{"crewlet"}, []string{"crewlet_cd34"}, agyHome("/home/agent")
+	relative, rootless := *home, *home
+	relative.Dir, rootless.Roots = "home/agent", nil
 	for name, rc := range map[string]launchRepoConfig{
-		"harness": {Harness: "claude-code", RuleMax: 24000, Servers: servers, Hooks: hooks, Agent: runAgent},
+		"harness": {Harness: "claude-code", RuleMax: 24000, Servers: servers, Hooks: hooks, Agent: runAgent, Home: home},
 		"rule max": {Harness: repoconfig.AntigravityCLI, RuleMax: minRuleMax - 1, Servers: servers, Hooks: hooks,
-			Agent: runAgent},
+			Agent: runAgent, Home: home},
 		"unread": {Harness: repoconfig.AntigravityCLI, RuleMax: 24000, Unread: true, Trusted: []launchTrust{{"k", "d"}},
-			Servers: servers, Hooks: hooks, Agent: runAgent},
-		"servers": {Harness: repoconfig.AntigravityCLI, RuleMax: 24000, Hooks: hooks, Agent: runAgent},
-		"hooks":   {Harness: repoconfig.AntigravityCLI, RuleMax: 24000, Servers: servers, Agent: runAgent},
-		"agent":   {Harness: repoconfig.AntigravityCLI, RuleMax: 24000, Servers: servers, Hooks: hooks},
+			Servers: servers, Hooks: hooks, Agent: runAgent, Home: home},
+		"servers": {Harness: repoconfig.AntigravityCLI, RuleMax: 24000, Hooks: hooks, Agent: runAgent, Home: home},
+		"hooks":   {Harness: repoconfig.AntigravityCLI, RuleMax: 24000, Servers: servers, Agent: runAgent, Home: home},
+		"agent":   {Harness: repoconfig.AntigravityCLI, RuleMax: 24000, Servers: servers, Hooks: hooks, Home: home},
+		"no home": {Harness: repoconfig.AntigravityCLI, RuleMax: 24000, Servers: servers, Hooks: hooks, Agent: runAgent},
+		"relative home": {Harness: repoconfig.AntigravityCLI, RuleMax: 24000, Servers: servers, Hooks: hooks,
+			Agent: runAgent, Home: &relative},
+		"no home roots": {Harness: repoconfig.AntigravityCLI, RuleMax: 24000, Servers: servers, Hooks: hooks,
+			Agent: runAgent, Home: &rootless},
 	} {
 		if err := rc.check(); err == nil {
 			t.Errorf("%s: the launch takes %+v", name, rc)
 		}
 	}
-	if err := gated().check(); err != nil {
+	rc := gated()
+	rc.Home = home
+	if err := rc.check(); err != nil {
 		t.Errorf("the launch refuses a repoConfig it can follow: %v", err)
 	}
 }

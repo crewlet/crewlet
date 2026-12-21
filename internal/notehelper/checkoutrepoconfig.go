@@ -25,7 +25,8 @@ import (
 // (sandbox.RepoConfigLaunch: the harness, Unread, the trusted keys and
 // digests, each granted Gitlet checkout's key by its directory); RuleMax, the
 // most bytes of a rule file the harness keeps; Servers, Hooks and Agent, the
-// names Crewlet keeps for its own and the run's. The launch adds only a
+// names Crewlet keeps for its own and the run's; Home, the box home, judged
+// first ([launchRepoConfig.checkHome]). The launch adds only a
 // checkout whose config digests to a trusted digest of its key and declares
 // or defines none of them ([launchRepoConfig.ownNames]), lists the rest that
 // hold config ([repoConfigList]), and hands each checkout it does not add its
@@ -39,6 +40,19 @@ type launchRepoConfig struct {
 	Servers []string           `json:"servers"`
 	Hooks   []string           `json:"hooks"`
 	Agent   string             `json:"agent"`
+	Home    *launchHome        `json:"home"`
+}
+
+// launchHome is the box home whose config the harness loads at every start:
+// Dir, the home; Roots, the directories under it loaded as a config root (its
+// files, agents and plugins, [handedForm]); Plugins, those whose plugins
+// alone load; Servers, the run's own servers. Crewlet's own name is not among
+// them: the home is the seat's own, which a repository is not.
+type launchHome struct {
+	Dir     string   `json:"dir"`
+	Roots   []string `json:"roots"`
+	Plugins []string `json:"plugins,omitempty"`
+	Servers []string `json:"servers,omitempty"`
 }
 
 // launchTrust is one digest of one repository's config the seat trusts.
@@ -108,7 +122,35 @@ func (rc *launchRepoConfig) check() error {
 		return errors.New("the launch config's repoConfig names no servers, hooks or agent, the names no " +
 			"checkout it adds may declare")
 	}
+	if rc.Home == nil || !filepath.IsAbs(rc.Home.Dir) || len(rc.Home.Roots) == 0 {
+		return errors.New("the launch config's repoConfig names no home, as an absolute dir with its config " +
+			"roots, whose config the harness loads beside the checkouts'")
+	}
 	return nil
+}
+
+// homeRefusal is the home's file, by its full path, that declares or defines
+// one of the run's own names, or cannot be read to tell: the run does not
+// start.
+type homeRefusal struct{ file, what string }
+
+func (r *homeRefusal) Error() string {
+	return fmt.Sprintf("the home's %q %s, so the run does not start: change it there", r.file, r.what)
+}
+
+// checkHome is a [homeRefusal] where the home's config names one of the run's
+// own: a server of its name shadows the run's, a hook object of its name
+// switches its hooks off (`{"<name>":{"enabled":false}}`), and an agent of
+// its name stands in for the run's (measured on Antigravity CLI 1.5.30). It
+// is read as a checkout's is ([checkoutFiles]), so no open waits on a FIFO a
+// process in a reused box swapped in.
+func (rc *launchRepoConfig) checkHome() error {
+	h := rc.Home
+	file, what := rc.ownNamesIn(checkoutFiles(h.Dir), h.Roots, h.Plugins, h.Servers)
+	if file == "" {
+		return nil
+	}
+	return &homeRefusal{file: filepath.Join(h.Dir, filepath.FromSlash(file)), what: what}
 }
 
 // handedSpec is spec as the launch hands the checkouts it does not add: their
@@ -191,7 +233,7 @@ func (rc *launchRepoConfig) decide(work string, first []string, gitlet string, s
 // and digested to a digest the seat trusts for that key, and declaring none
 // of the run's own names ([launchRepoConfig.ownNames]); else why not, "" where
 // it holds none or no trust was read. A trusted one refused for its names is
-// named on stderr too, as the runner's guard names its own refusals.
+// named on stderr too, as a refusal of the home is ([launchRepoConfig.checkHome]).
 func (rc *launchRepoConfig) loads(name, root, gitlet string, stderr io.Writer) (bool, string) {
 	h := rc.Harness
 	if rc.Unread {
@@ -247,18 +289,25 @@ func (rc *launchRepoConfig) loads(name, root, gitlet string, stderr io.Writer) (
 // for none. Only those keys count, never the name written anywhere else, as
 // in a command or an environment.
 func (rc *launchRepoConfig) ownNames(root string) (file, what string) {
-	form, fsys := handedForms[rc.Harness], checkoutFiles(root)
-	for _, p := range rc.readPaths(fsys, form.servers) {
-		if what = declares(root, p, "an MCP server", "MCP servers", rc.Servers, serverKeys); what != "" {
+	return rc.ownNamesIn(checkoutFiles(root), repoconfig.Roots(rc.Harness), nil, rc.Servers)
+}
+
+// ownNamesIn is [launchRepoConfig.ownNames] of the config fsys holds under
+// roots, each a config root, and plugins, each a directory whose plugins alone
+// load, servers the server names none may declare.
+func (rc *launchRepoConfig) ownNamesIn(fsys fs.FS, roots, plugins, servers []string) (file, what string) {
+	form := handedForms[rc.Harness]
+	for _, p := range readPaths(fsys, roots, plugins, form.servers) {
+		if what = declares(fsys, p, "an MCP server", "MCP servers", servers, serverKeys); what != "" {
 			return p, what
 		}
 	}
-	for _, p := range rc.readPaths(fsys, form.hooks) {
-		if what = declares(root, p, "a hook", "hooks", rc.Hooks, objectKeys); what != "" {
+	for _, p := range readPaths(fsys, roots, plugins, form.hooks) {
+		if what = declares(fsys, p, "a hook", "hooks", rc.Hooks, objectKeys); what != "" {
 			return p, what
 		}
 	}
-	for _, p := range rc.readPaths(fsys, form.agents) {
+	for _, p := range readPaths(fsys, roots, plugins, form.agents) {
 		if what = rc.definesAgent(fsys, p); what != "" {
 			return p, what
 		}
@@ -266,11 +315,10 @@ func (rc *launchRepoConfig) ownNames(root string) (file, what string) {
 	return "", ""
 }
 
-// definesAgent is what the file p of the checkout fsys does with the run's
-// Agent: defines it, by its name `<Agent>.md` or a line `name: <Agent>`, the
-// name quoted or not, as the runner's guard holds the home's agents
-// (internal/sandbox/executor's agyGuard); or holds nothing this can read; ""
-// for neither, and for what is no regular file, which defines no agent.
+// definesAgent is what the file p of fsys does with the run's Agent: defines
+// it, by its name `<Agent>.md` or a line `name: <Agent>` ([namesAgent]); or
+// holds nothing this can read; "" for neither, and for what is no regular
+// file, which defines no agent.
 func (rc *launchRepoConfig) definesAgent(fsys fs.FS, p string) string {
 	defines := "defines an agent named " + rc.Agent + ", the name of this run's own agent"
 	if info, err := fs.Stat(fsys, p); err != nil || !info.Mode().IsRegular() {
@@ -301,7 +349,7 @@ func (rc *launchRepoConfig) definesAgent(fsys fs.FS, p string) string {
 
 // namesAgent reports whether line is `name:` and agent, the name between
 // blanks and at most one quote on either side: grep -E's
-// `^name:[[:space:]]*["']?<agent>["']?[[:space:]]*$`, the runner's guard's.
+// `^name:[[:space:]]*["']?<agent>["']?[[:space:]]*$`.
 func namesAgent(line, agent string) bool {
 	name, ok := strings.CutPrefix(line, "name:")
 	name = strings.Trim(name, " \t\v\f\r")
@@ -314,33 +362,48 @@ func namesAgent(line, agent string) bool {
 	return ok && name == agent
 }
 
-// readPaths is each file of patterns under the harness's config roots in the
-// checkout fsys ([checkoutFS]), by the path the harness reads it through, a
-// linked directory followed: [repoconfig.Walk] has bounded every link inside
-// the roots, and the file a link reaches is recorded under its own path, not
-// the one the harness opens. Matched under the checkout, whose name may hold
-// a pattern's metacharacters; what is missing or a directory holds nothing.
-func (rc *launchRepoConfig) readPaths(fsys fs.FS, patterns []string) []string {
+// readPaths is each file of patterns under roots in fsys ([checkoutFS]), and
+// of those under `plugins/` beneath plugins, by the path the harness reads it
+// through, a linked directory followed: [repoconfig.Walk] has bounded every
+// link inside a checkout's roots, and the file a link reaches is recorded
+// under its own path, not the one the harness opens. Matched under fsys's
+// root, whose name may hold a pattern's metacharacters; what is missing or a
+// directory holds nothing.
+func readPaths(fsys fs.FS, roots, plugins, patterns []string) []string {
 	var out []string
-	for _, r := range repoconfig.Roots(rc.Harness) {
+	add := func(dir, pattern string) {
+		matches, _ := fs.Glob(fsys, dir+"/"+pattern)
+		for _, p := range matches {
+			if info, err := fs.Stat(fsys, p); errors.Is(err, fs.ErrNotExist) || err == nil && info.IsDir() {
+				continue
+			}
+			out = append(out, p)
+		}
+	}
+	for _, r := range roots {
 		for _, pattern := range patterns {
-			matches, _ := fs.Glob(fsys, r+"/"+pattern)
-			for _, p := range matches {
-				if info, err := fs.Stat(fsys, p); errors.Is(err, fs.ErrNotExist) || err == nil && info.IsDir() {
-					continue
-				}
-				out = append(out, p)
+			add(r, pattern)
+		}
+	}
+	for _, r := range plugins {
+		for _, pattern := range patterns {
+			if strings.HasPrefix(pattern, "plugins/") {
+				add(r, pattern)
 			}
 		}
 	}
 	return out
 }
 
-// declares is what the file p in the checkout at root does with one of names
-// among the keys keys reads: declares it, or holds none this can read; "" for
-// neither.
-func declares(root, p, kind, plural string, names []string, keys func([]byte) ([]string, error)) string {
-	raw, err := readBounded(filepath.Join(root, filepath.FromSlash(p)), repoconfig.MaxBytes)
+// declares is what the file p of fsys does with one of names among the keys
+// keys reads: declares it, or holds none this can read; "" for neither.
+func declares(fsys fs.FS, p, kind, plural string, names []string, keys func([]byte) ([]string, error)) string {
+	file, err := fsys.Open(p)
+	var raw []byte
+	if err == nil {
+		raw, err = io.ReadAll(io.LimitReader(file, repoconfig.MaxBytes))
+		_ = file.Close()
+	}
 	var declared []string
 	if err == nil {
 		declared, err = keys(raw)

@@ -15,22 +15,23 @@ import (
 
 // A RUN'S TRUSTS REACH THE HELPER IN THE SHAPE IT READS, AND ONLY ITS OWN
 // HARNESS'S: the trusted keys and digests and each granted checkout's key by
-// its directory, beside the rule bound and the server, hook and agent names
-// Crewlet keeps for its own and the run's, byte for byte;
+// its directory, beside the rule bound, the server, hook and agent names
+// Crewlet keeps for its own and the run's, and the home, held to the run's
+// servers and not Crewlet's own, byte for byte;
 // and a launch that handed none, handed them unread or handed another
 // harness's is unread, never an empty list, which would tell the run its seat
 // trusts nothing (ADR-0215).
 //
 // Mutations, each red: write a nil read as an empty trusted list; take
-// another harness's read; drop Gitlet, Crewlet's own server or the run's
-// names.
+// another harness's read; drop Gitlet, Crewlet's own server, the run's
+// names or the home; hold the home to Crewlet's own server.
 func TestARunsTrustsReachTheHelperInTheShapeItReads(t *testing.T) {
 	t.Parallel()
 	p := Paths{Home: "/home/u"}
 	launch := func(rc *sandbox.RepoConfigLaunch) string {
 		spec := agyCheckouts
-		spec.RepoConfig = agyRepoConfig(sandbox.RunRequest{RepoConfig: rc}, []string{"crewlet_ab12"}, "crewlet_cd34",
-			"crewlet-ef56ab")
+		spec.RepoConfig = agyRepoConfig(sandbox.RunRequest{RepoConfig: rc}, p, []string{"crewlet_ab12"},
+			"crewlet_cd34", "crewlet-ef56ab")
 		var config struct {
 			RepoConfig json.RawMessage `json:"repoConfig"`
 		}
@@ -42,7 +43,8 @@ func TestARunsTrustsReachTheHelperInTheShapeItReads(t *testing.T) {
 	read := sandbox.RepoConfigTrusts{Harness: repoconfig.AntigravityCLI,
 		Trusted: []sandbox.RepoConfigTrusted{{RepoKey: "git:example.com/acme/api", Digest: "d0"}}}
 	const tail = `"ruleMax":24000,"servers":["crewlet","crewlet_ab12"],"hooks":["crewlet_cd34"],` +
-		`"agent":"crewlet-ef56ab"}`
+		`"agent":"crewlet-ef56ab","home":{"dir":"/home/u","roots":[".gemini/config",".agents",".agent","_agents",` +
+		`"_agent"],"plugins":[".gemini/antigravity-cli"],"servers":["crewlet_ab12"]}}`
 	unread := `{"harness":"antigravity-cli","unread":true,` + tail
 	for name, tc := range map[string]struct {
 		rc   *sandbox.RepoConfigLaunch

@@ -32,7 +32,10 @@ func agyLoads(t *testing.T) {
 		".gemini/config/skills/kept/SKILL.md", ".gemini/skills/kept/SKILL.md", ".gemini/config/hooks.json",
 		".gemini/config/mcp_config.json", ".gemini/antigravity-cli/conversations/earlier.db", "AGENTS.md",
 		".config/gcloud/application_default_credentials.json", ".hidden/.git/HEAD", "notes/AGENTS.md"}}
-	c.bodies = map[string]string{}
+	// The home's configs hold JSON the launch reads, naming none of the run's
+	// own: one it cannot read would refuse the start.
+	c.bodies = map[string]string{".gemini/config/hooks.json": `{"kept":{}}` + "\n",
+		".gemini/config/mcp_config.json": `{"mcpServers":{"kept":{"command":"true"}}}` + "\n"}
 	for _, repo := range []string{"trusted", "changed", "untrusted"} {
 		c.kept = append(c.kept, repo+"/AGENTS.md", repo+"/GEMINI.md", repo+"/.agents/hooks.json",
 			repo+"/.agents/mcp_config.json")

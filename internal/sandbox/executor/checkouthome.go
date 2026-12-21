@@ -121,7 +121,8 @@ type checkoutSpec struct {
 // Harness as the launch handed them (sandbox.RepoConfigLaunch), Unread where
 // it handed none; RuleMax, the most bytes of a rule file the harness keeps;
 // Servers, Hooks and Agent, the MCP server, hook and agent names Crewlet
-// keeps for its own and the run's, which no added checkout may declare.
+// keeps for its own and the run's, which no added checkout may declare; Home,
+// the box home, whose config naming the run's own refuses the start.
 type checkoutRepoConfig struct {
 	Harness repoconfig.Harness `json:"harness"`
 	Unread  bool               `json:"unread,omitempty"`
@@ -131,6 +132,17 @@ type checkoutRepoConfig struct {
 	Servers []string           `json:"servers"`
 	Hooks   []string           `json:"hooks"`
 	Agent   string             `json:"agent"`
+	Home    *checkoutRepoHome  `json:"home"`
+}
+
+// checkoutRepoHome is the helper's launchHome: Dir, the box home; Roots, the
+// directories under it the harness loads as a config root; Plugins, those
+// whose plugins alone it loads; Servers, the run's own servers.
+type checkoutRepoHome struct {
+	Dir     string   `json:"dir"`
+	Roots   []string `json:"roots"`
+	Plugins []string `json:"plugins,omitempty"`
+	Servers []string `json:"servers,omitempty"`
 }
 
 // checkoutTrust is one trusted digest of one repository's config.
