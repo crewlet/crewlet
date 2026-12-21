@@ -12,7 +12,9 @@
 # which file. A rename is read as a removal and an addition: one keeping its
 # number is a retitle and passes, and any other loses a record's number, even
 # one renumbered to the pull request's own. A record's file is never removed (a
-# decision undone is superseded), so an old record keeps its number.
+# decision undone is superseded), so an old record keeps its number. Only
+# numbers are compared, so two records swapping slugs passes: each keeps its
+# number.
 #
 # Usage: scripts/check-adr-numbers.sh <base> <head> <pull request number>
 set -euo pipefail

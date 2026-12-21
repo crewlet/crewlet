@@ -94,6 +94,12 @@ git -C "$r" mv adr/0216-an-old-decision.md adr/0216-a-retitled-decision.md
 commit "$r" "docs(adr): retitle a record"
 check "a retitle keeps its number and passes" pass "$r" 2950
 
+r="$(newrepo retitle-and-own)"
+git -C "$r" mv adr/0216-an-old-decision.md adr/0216-a-retitled-decision.md
+echo new >"$r/adr/2950-a-new-decision.md"
+commit "$r" "docs(adr): add a record and retitle the one it supersedes"
+check "a retitle beside the pull request's own record passes" pass "$r" 2950
+
 r="$(newrepo retitle-renumber)"
 git -C "$r" mv adr/0216-an-old-decision.md adr/2951-a-retitled-decision.md
 commit "$r" "docs(adr): retitle and renumber a record"
