@@ -338,7 +338,7 @@ func (b *kubeBox) waySaid(p, said string, write bool) error {
 		return &PathRefusedError{Path: p, Refusal: PathDenied, err: fmt.Errorf("sandbox: kubernetes box %s may "+
 			"not reach %s: %s on its way is closed to the box's user by its permissions", b.id, p, value)}
 	case kubeReadOnly:
-		return readOnlyRefused(b.id, value)
+		return readOnlyRefused(b.id, p)
 	}
 	return nil
 }
@@ -476,7 +476,7 @@ func beyondSaid(box string) func(p, said string, write bool) error {
 		case kubeReadOnlyFS:
 			return readOnlyFS(box, p, value)
 		case kubeReadOnly:
-			return readOnlyRefused(box, value)
+			return readOnlyRefused(box, p)
 		case kubeOutside:
 			return fmt.Errorf("sandbox: box %s was asked to reach %q, which is no absolute path", box, p)
 		}

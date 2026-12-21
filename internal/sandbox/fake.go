@@ -364,8 +364,8 @@ func (s *FakeSandbox) WriteFileStaged(ctx context.Context, p string, content []b
 // WriteStreamStaged is [FakeSandbox.WriteStream] through the staged name
 // stage, refused as every box refuses it unless it is beside p and free: a
 // box creates its stage exclusively. It is a home file's write ([HomeFiles]):
-// refused where p's mode grants no write, looked at before what p is, and
-// keeping p's mode, as every backend's is.
+// refused where the mode of the file p's links lead to grants no write,
+// looked at before what it is, and keeping its mode, as every backend's is.
 func (s *FakeSandbox) WriteStreamStaged(ctx context.Context, p string, content io.Reader, stage string) error {
 	if err := stagedBeside(p, p, stage); err != nil {
 		return err
@@ -373,7 +373,8 @@ func (s *FakeSandbox) WriteStreamStaged(ctx context.Context, p string, content i
 	s.mu.Lock()
 	_, link := s.links[path.Clean(stage)]
 	taken := link || s.existsLocked(stage)
-	readOnly := s.readOnlyLocked(p)
+	at, refused := s.landLocked(p, true)
+	readOnly := refused == nil && s.readOnlyLocked(at)
 	s.mu.Unlock()
 	switch {
 	case readOnly:
