@@ -808,6 +808,7 @@ func TestAMissingAssetIsNotFound(t *testing.T) {
 
 func TestTheRealDashboardIsInTheBinary(t *testing.T) {
 	t.Parallel()
+	requireBuiltDashboard(t)
 	// The product is one binary. A dashboard read from disk beside the
 	// executable would make deployment a copy of two things, and a version
 	// skew between them a supported state.
