@@ -227,7 +227,7 @@ func TestOneHomeFileCandidateNamesNoHeldFile(t *testing.T) {
 		t.Errorf("Codex's gate or put-back names the held file:\n%s\n%s", h.gate(), h.restore())
 	}
 	live := "/home/box/.codex/AGENTS.md"
-	want := "{ " + putBackHome(live, h.held, sandbox.HomeLeftInstructions) + " && " + h.removeMade(shellword.Quote(live)) + "; }"
+	want := "{ " + putBackHome(live, h.held, h.box, sandbox.HomeLeftInstructions) + " && " + h.removeMade(shellword.Quote(live)) + "; }"
 	if got := h.putBack(); got != want {
 		t.Errorf("Codex's put-back is\n%s\nwant\n%s", got, want)
 	}
@@ -436,7 +436,7 @@ func TestCodexAndPiCheckoutFormsCarryNoGateBesideHermess(t *testing.T) {
 		}
 		gate, restore := c.home.gate(), c.home.restore()
 		for what, held := range map[string]bool{
-			"the home file held":           c.home.held != "" && strings.Contains(gate, holdHomeAt(`"$ra"`, c.home.held)),
+			"the home file held":           c.home.held != "" && strings.Contains(gate, holdHomeAt(`"$ra"`, c.home.held, c.home.box)),
 			"the sections written into it": strings.Contains(gate, `> "$ra"`),
 			"the home file put back":       c.home.held != "" && strings.Contains(restore, shellword.Quote(c.home.held)),
 			"checkout-launch on no input":  strings.Contains(gate, "-adapter checkout-launch -config "+shellword.Quote(c.home.launch)+" < /dev/null"),

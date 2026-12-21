@@ -242,7 +242,7 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 			return
 		}
 		err = errors.Join(err, execOK(context.WithoutCancel(ctx), box, putBackHome(paths.CodexLiveConfig(),
-			paths.CodexHomeConfig(), sandbox.HomeLeftSettings), "putting back "+paths.CodexLiveConfig()+" for a run that did not start"))
+			paths.CodexHomeConfig(), paths.Box, sandbox.HomeLeftSettings), "putting back "+paths.CodexLiveConfig()+" for a run that did not start"))
 	}()
 	// THE RUN'S SKILLS FIRST, so the home's switches are held to their files
 	// as Codex resolves a path ([codexSkillPathsSame]).

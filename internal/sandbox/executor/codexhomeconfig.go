@@ -30,7 +30,7 @@ func (p Paths) CodexHomeInstructions() string { return p.WorkDir() + "/codex-hom
 // anything else: no home file keeps an earlier run's entries. The caller puts
 // it back where the run does not start.
 func codexHomeConfig(ctx context.Context, box sandbox.Sandbox, paths Paths) (string, error) {
-	read := "set -e; " + codexRestoreHome(paths) + "; " + holdHomeShell(paths.CodexLiveConfig(), paths.CodexHomeConfig())
+	read := "set -e; " + codexRestoreHome(paths) + "; " + holdHomeShell(paths.CodexLiveConfig(), paths.CodexHomeConfig(), paths.Box)
 	res, err := box.Exec(ctx, read, sandbox.ExecOptions{})
 	if err == nil && res.ExitCode != 0 {
 		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
@@ -39,6 +39,7 @@ func codexHomeConfig(ctx context.Context, box sandbox.Sandbox, paths Paths) (str
 		return "", fmt.Errorf("executor: putting back the box home's own Codex configuration an earlier run "+
 			"left held, and holding it: %w", err)
 	}
+	logHoldSaid(ctx, paths.CodexLiveConfig(), res.Stderr)
 	home, held := strings.CutPrefix(res.Stdout, "h")
 	if !held {
 		return "", nil
@@ -111,5 +112,5 @@ func (Codex) homeRestore(p Paths) string { return codexRestoreHome(p) }
 // script printed dropped ([checkoutHome.dropSkipped]).
 func codexRestoreHome(paths Paths) string {
 	h := Codex{}.checkoutHome(paths)
-	return everyStep(putBackHome(paths.CodexLiveConfig(), paths.CodexHomeConfig(), sandbox.HomeLeftSettings), h.restore(), h.dropSkipped())
+	return everyStep(putBackHome(paths.CodexLiveConfig(), paths.CodexHomeConfig(), paths.Box, sandbox.HomeLeftSettings), h.restore(), h.dropSkipped())
 }

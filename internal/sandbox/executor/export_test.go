@@ -836,11 +836,11 @@ func HoldHeard(t *testing.T, log string) (started map[string]any, lines []map[st
 
 // HoldHome holds live at held in box as a run's launch does ([holdHomeShell]).
 func HoldHome(ctx context.Context, box sandbox.Sandbox, live, held string) error {
-	return execOK(ctx, box, holdHomeShell(live, held), "holding "+live)
+	return execOK(ctx, box, holdHomeShell(live, held, PathsFor(box).Box), "holding "+live)
 }
 
 // PutBackHome puts live back from held in box as a run's end does
 // ([putBackHome]).
 func PutBackHome(ctx context.Context, box sandbox.Sandbox, live, held string) error {
-	return execOK(ctx, box, putBackHome(live, held, sandbox.HomeLeftSettings), "putting back "+live)
+	return execOK(ctx, box, putBackHome(live, held, PathsFor(box).Box, sandbox.HomeLeftSettings), "putting back "+live)
 }

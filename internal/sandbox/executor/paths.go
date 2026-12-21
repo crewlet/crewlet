@@ -1250,17 +1250,20 @@ import (
 // relocated result file paired with a default-home done marker polls forever,
 // and a local backend runs many boxes on one filesystem — a shared
 // /home/user/.crewlet would have every run reading its neighbour's marker.
-type Paths struct{ Home string }
+// Box is the box's id ([sandbox.Sandbox.ID]), naming its entry in a shared
+// hold ([holdHomeAt]), since its home's path is every container's alike.
+type Paths struct{ Home, Box string }
 
 // PathsFor returns the artefact paths for a box.
 func PathsFor(box sandbox.Sandbox) Paths {
-	home := sandbox.DefaultHome
+	home, id := sandbox.DefaultHome, ""
 	if box != nil {
 		if h := strings.TrimRight(box.Home(), "/"); h != "" {
 			home = h
 		}
+		id = box.ID()
 	}
-	return Paths{Home: home}
+	return Paths{Home: home, Box: id}
 }
 
 // WorkDir is the side directory for the detached artefacts.

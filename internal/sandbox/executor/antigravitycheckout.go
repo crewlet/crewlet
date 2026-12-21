@@ -35,7 +35,7 @@ func agyRuleSlots() []checkoutSlot {
 // and the script places them ([agyRoots]); the launch records which, for
 // agy-nested.
 func (AntigravityCLI) checkoutHome(paths Paths) checkoutHome {
-	return checkoutHome{state: paths.AgyCheckouts(), helper: paths.AgyNoteHelper(), launch: paths.AgyCheckoutLaunch(),
+	return checkoutHome{box: paths.Box, state: paths.AgyCheckouts(), helper: paths.AgyNoteHelper(), launch: paths.AgyCheckoutLaunch(),
 		sections: paths.AgyCheckoutSections(), copied: paths.AgyCheckoutCopied()}
 }
 
