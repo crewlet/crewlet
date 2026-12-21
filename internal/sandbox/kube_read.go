@@ -193,6 +193,10 @@ func (b *kubeBox) open(ctx context.Context, p, script string, span kubeSpan) (Fi
 		}
 		return FileIdentity{}, nil, err
 	}
+	if refused := b.waySaid(p, strings.TrimSpace(header), false); refused != nil {
+		_ = s.Close()
+		return FileIdentity{}, nil, refused
+	}
 	word, value, _ := strings.Cut(strings.TrimSpace(header), " ")
 	switch word {
 	case kubeAbsent:
@@ -201,12 +205,6 @@ func (b *kubeBox) open(ctx context.Context, p, script string, span kubeSpan) (Fi
 	case kubeNotRegular:
 		_ = s.Close()
 		return FileIdentity{}, nil, &NotRegularFileError{Path: p, Kind: kubeKindNamed(value)}
-	case kubeNotDirOnWay:
-		_ = s.Close()
-		return FileIdentity{}, nil, notDirSaid(value, false)
-	case kubeOutside, kubeLoops:
-		_ = s.Close()
-		return FileIdentity{}, nil, b.wayRefused(p, word)
 	case kubeDenied:
 		_ = s.Close()
 		return FileIdentity{}, nil, &PathRefusedError{Path: p, Refusal: PathDenied,
@@ -331,7 +329,8 @@ func (r *kubeRead) Identity() FileIdentity { return r.opened }
 // file: absent, or a way refused ([kubeWay]).
 func kubeWayLost(said string) bool {
 	word, _, _ := strings.Cut(said, " ")
-	return word == kubeAbsent || word == kubeOutside || word == kubeLoops || word == kubeNotDirOnWay
+	return word == kubeAbsent || word == kubeOutside || word == kubeLoops || word == kubeNotDirOnWay ||
+		word == kubeClosedOnWay
 }
 
 // Change implements [ChangeOf]: a stat of the path, compared with the open

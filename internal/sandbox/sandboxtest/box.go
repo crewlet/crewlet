@@ -52,6 +52,7 @@ func Box(t *testing.T, fresh func(t *testing.T) (sandbox.Sandbox, InPlace)) {
 			testAFilesWayIsFollowedThroughNoMoreLinksThanARootFollows},
 		{"AFileOnTheWayIsRefusedAsOnTheWay", testAFileOnTheWayIsRefusedAsOnTheWay},
 		{"ALinkLeadingToNothingOnAWritesWayIsRefused", testALinkLeadingToNothingOnAWritesWayIsRefused},
+		{"ADirectoryClosedOnAFilesWayIsRefusedAsDenied", testADirectoryClosedOnAFilesWayIsRefusedAsDenied},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -85,13 +86,16 @@ func Box(t *testing.T, fresh func(t *testing.T) (sandbox.Sandbox, InPlace)) {
 // one in the box's own spelling, and Pipe a named pipe ([HomeFiles]); each
 // replaces what is there and makes the path's directory. Peek is the file at
 // path as the box's host holds it, path out of the home included, and
-// whether there is one: what a refused access must have left alone.
+// whether there is one: what a refused access must have left alone. Close
+// closes the directory at path to the box's user, as a mode of 000 does, and
+// is whether that binds (no mode binds root).
 type InPlace struct {
 	Append      func(t *testing.T, path string, more []byte)
 	Truncate    func(t *testing.T, path string, n int64)
 	Link        func(t *testing.T, path, target string)
 	Pipe        func(t *testing.T, path string)
 	Peek        func(t *testing.T, path string) ([]byte, bool)
+	Close       func(t *testing.T, path string) bool
 	AgainByPath bool
 }
 

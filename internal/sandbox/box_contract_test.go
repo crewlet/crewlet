@@ -33,6 +33,7 @@ func TestTheFakeKeepsTheFileContract(t *testing.T) {
 			Truncate: func(_ *testing.T, path string, n int64) { box.TruncateInPlace(path, int(n)) },
 			Link:     func(_ *testing.T, path, target string) { box.LinkInPlace(path, target) },
 			Peek:     func(_ *testing.T, path string) ([]byte, bool) { return box.PeekInPlace(path) },
+			Close:    func(_ *testing.T, path string) bool { box.CloseInPlace(path); return true },
 		}
 	})
 }
@@ -94,6 +95,13 @@ func hostEdits(boxHome, hostHome string) sandboxtest.InPlace {
 			if err := os.Truncate(at(path), n); err != nil {
 				t.Fatalf("truncating %s: %v", path, err)
 			}
+		},
+		Close: func(t *testing.T, path string) bool {
+			if err := os.Chmod(at(path), 0); err != nil {
+				t.Fatalf("closing %s: %v", path, err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(at(path), 0o700) }) //nolint:gosec // the box's own directory, reopened
+			return os.Geteuid() != 0
 		},
 	}
 }

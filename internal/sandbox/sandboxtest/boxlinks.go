@@ -163,3 +163,26 @@ func testALinkLeadingToNothingOnAWritesWayIsRefused(t *testing.T, box sandbox.Sa
 		}
 	}
 }
+
+// A DIRECTORY CLOSED ON A FILE'S WAY IS REFUSED AS DENIED, by every read and
+// write on every backend, as a local box's root refuses it: never read as
+// nothing there, never a write's unclassed failure. Where the mode binds
+// nothing (the box's user is root), every access goes through.
+//
+// Mutation: drop the kubernetes walk's look at a directory's search
+// permission, and its reads find nothing there.
+func testADirectoryClosedOnAFilesWayIsRefusedAsDenied(t *testing.T, box sandbox.Sandbox, edit InPlace) {
+	write(t, box, homePath(box, "closed/f"), []byte("x"))
+	binds := edit.Close(t, homePath(box, "closed"))
+	for name, access := range boxAccesses(box) {
+		for _, beneath := range []string{"closed/f", "closed/g", "closed/d/g"} {
+			_, err := access(t.Context(), homePath(box, beneath), []byte(name))
+			switch {
+			case binds && !refusedFor(err, sandbox.PathDenied):
+				t.Errorf("%s ~/%s = %v, want it refused as closed to the box's user", name, beneath, err)
+			case !binds && err != nil:
+				t.Errorf("%s ~/%s = %v, want it through: the directory's mode binds nothing", name, beneath, err)
+			}
+		}
+	}
+}

@@ -43,6 +43,9 @@ type FakeSandbox struct {
 	// special file's kind ([NotRegularFileError.Kind]).
 	links    map[string]string
 	specials map[string]string
+	// shut is the directories [FakeSandbox.CloseInPlace] closed to the box's
+	// user, which no access passes.
+	shut map[string]bool
 	// inodes is each file's identity, a new one each time a write replaces
 	// it, kept by an edit in place ([FakeSandbox.AppendInPlace]): a body asks
 	// it as a host box asks its descriptor ([ChangeOf]).
@@ -128,7 +131,8 @@ var _ Sandbox = (*FakeSandbox)(nil)
 // [MaxFileBytes], as every real box does.
 func NewFakeSandbox(id string) *FakeSandbox {
 	return &FakeSandbox{id: id, home: DefaultHome, files: map[string][]byte{}, inodes: map[string]uint64{},
-		edits: map[string]uint64{}, links: map[string]string{}, specials: map[string]string{}}
+		edits: map[string]uint64{}, links: map[string]string{}, specials: map[string]string{},
+		shut: map[string]bool{}}
 }
 
 // EngineHost is the name the engine host answers to inside the box, as a

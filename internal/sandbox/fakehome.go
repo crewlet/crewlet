@@ -32,6 +32,14 @@ func (s *FakeSandbox) PipeInPlace(p string) {
 	s.specials[at] = "a named pipe"
 }
 
+// CloseInPlace closes the directory dir to the box's user, as a mode of 000
+// does: no access passes it.
+func (s *FakeSandbox) CloseInPlace(dir string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.shut[path.Clean(dir)] = true
+}
+
 // PeekInPlace is the file at p as the twin holds it, wherever p is, and
 // whether there is one: no link on its way is followed.
 func (s *FakeSandbox) PeekInPlace(p string) ([]byte, bool) {
@@ -70,8 +78,9 @@ func (s *FakeSandbox) linkLocked(at string) (string, string, bool) {
 // that contract's refusal. Its walk is [kubeWay]'s, which is [os.Root]'s: a
 // relative link on the way followed, an absolute one or one climbing above the
 // home refused as leading out, past [boxLinkHops] a loop, a file on the way
-// refused as what it is, and for a write a link leading to nothing, named once
-// the walk through it meets what is not there. s.mu is held.
+// refused as what it is, a closed directory as closed, and for a write a link
+// leading to nothing, named once the walk through it meets what is not there.
+// s.mu is held.
 func (s *FakeSandbox) landLocked(p string, write bool) (string, error) {
 	at := path.Clean(p)
 	outside := &PathRefusedError{Path: p, Refusal: PathOutside,
@@ -90,6 +99,9 @@ func (s *FakeSandbox) landLocked(p string, write bool) (string, error) {
 			case !link && s.onTheWayLocked(w+"/"+c) != "":
 				return "", &NotRegularFileError{Path: w + "/" + c, Kind: s.onTheWayLocked(w + "/" + c),
 					Write: write, OnTheWay: true}
+			case !link && s.shut[w+"/"+c]:
+				return "", &PathRefusedError{Path: p, Refusal: PathDenied, err: fmt.Errorf("sandbox: %s on the "+
+					"way to %s is closed to the box's user by its permissions", w+"/"+c, p)}
 			case !link && dangling != "" && !s.existsLocked(w+"/"+c):
 				return "", &NotRegularFileError{Path: dangling, Kind: kindDangling, Write: true, OnTheWay: true}
 			case !link:
