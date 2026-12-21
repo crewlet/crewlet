@@ -1,10 +1,13 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -16,6 +19,8 @@ import (
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/executor"
+	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -327,5 +332,95 @@ func TestALaunchHandsItsBoxAStoreToStream(t *testing.T) {
 	raw, _ := io.ReadAll(body)
 	if string(raw) != "the store at db/state.sqlite" || f.Store.Size != 30 || f.Store.Digest != "d" || f.Content != "" {
 		t.Errorf("the store handed over is %+v reading %q", f, raw)
+	}
+}
+
+// A STORE ONE RUN'S TAKE KEEPS REACHES THE SEAT'S NEXT BOX BYTE FOR BYTE, over
+// a booted node's own log, object store and keyring: taken in the take's room,
+// sealed, applied, read back by the next launch and streamed into its box by
+// the runner that launches there. The take's copy is gone before the launch
+// reads, so nothing but the object can have carried it.
+//
+// Mutations, each red: seal the store under another path; hand the launch the
+// store as text; apply the change without its store; leave the kept copy out of
+// the box.
+func TestAStoreReachesTheSeatsNextBoxByteForByte(t *testing.T) {
+	t.Parallel()
+	e := bootDirectoryNode(t, nil)
+	const seat, path = "ceo", ".claude/projects/crewlet/memory/state.sqlite"
+	content := make([]byte, 3*secrets.StreamChunkBytes+17)
+	for i := range content {
+		content[i] = byte(i * 31 >> 3)
+	}
+	first := sandbox.NewFakeRunner(executor.ClaudeCodeName)
+	first.Memory = func(ctx context.Context, _ sandbox.Sandbox, room sandbox.MemoryRoom) sandbox.MemoryTake {
+		at, err := room(ctx)
+		file := filepath.Join(at.Dir, "kept")
+		if err = errors.Join(err, os.WriteFile(file, content, 0o600)); err != nil {
+			t.Errorf("keeping the store in the take's room: %v", err)
+		}
+		digest := executorkeep.FileDigest(string(content))
+		return sandbox.MemoryTake{Harness: executor.ClaudeCodeName,
+			Changes: []executorkeep.FileChange{{Path: path, Kind: executorkeep.FileMemory, Binary: true,
+				Format: executorkeep.WholeFile.Name(), Digest: digest, Size: int64(len(content))}},
+			Stores: map[string]*sandbox.HarnessStore{path: {Size: int64(len(content)), Digest: digest,
+				Open: func(context.Context) (io.ReadCloser, error) { return os.Open(file) }}}}
+	}
+	room := t.TempDir()
+	take, err := first.TakeMemory(t.Context(), nil, nil, func(context.Context) (sandbox.SessionSpool, error) {
+		return sandbox.SessionSpool{Dir: room}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "every node to say it reads a seat's harness files", func() bool {
+		return e.executorMediaRead(t.Context()).harness.reads
+	})
+	left, err := harnessMemoryOf(e).ApplyMemory(t.Context(), sandbox.MemoryCapture{Handle: seat,
+		Harness: take.Harness, Provenance: executorkeep.TurnProvenance{Turn: uuid.NewString()},
+		Changes: take.Changes, Stores: take.Stores})
+	if err != nil || !left.Empty() {
+		t.Fatalf("the apply left out %+v (%v), want nothing", left.Files, err)
+	}
+	if err = os.RemoveAll(room); err != nil {
+		t.Fatal(err)
+	}
+
+	mem := e.launchMemory(t.Context(), seat, executor.ClaudeCodeName)
+	if mem == nil || len(mem.Files) != 1 || mem.Files[0].Store == nil || mem.Files[0].Content != "" {
+		t.Fatalf("the next launch is handed %+v, want the one store to stream", mem)
+	}
+	local, err := sandbox.NewLocal(sandbox.LocalOptions{Placement: sandbox.Direct, StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	box, err := local.Create(t.Context(), sandbox.Spec{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { box.Close(context.WithoutCancel(t.Context())) })
+	next := executor.NewClaudeCode()
+	paths := executor.PathsFor(box)
+	// THE HARNESS ITSELF is a stand-in that ends at once: the restore is done
+	// before the job starts.
+	if err = box.WriteFile(t.Context(), paths.BinDir()+"/claude", []byte("#!/bin/sh\nexit 0\n")); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := box.Exec(t.Context(), "chmod 700 '"+paths.BinDir()+"/claude'", sandbox.ExecOptions{}); err != nil ||
+		res.ExitCode != 0 {
+		t.Fatalf("making the stand-in executable: %+v, %v", res, err)
+	}
+	handle, err := next.Start(t.Context(), box, sandbox.RunRequest{Brief: "go on", Memory: mem,
+		MemorySetup: sandbox.MemorySetup{Made: true}})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	eventually(t, "the stand-in's job to end", func() bool {
+		state, err := next.Poll(t.Context(), box, handle)
+		return err == nil && state.Over()
+	})
+	got, err := os.ReadFile(filepath.Join(paths.Home, path))
+	if err != nil || !bytes.Equal(got, content) {
+		t.Errorf("the next box holds %d bytes of the store (%v), want the %d taken", len(got), err, len(content))
 	}
 }
