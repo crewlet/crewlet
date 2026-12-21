@@ -271,11 +271,12 @@ const (
 	MaxItemWakes = 4
 
 	// MaxOwedAnswers bounds the answers a turn owes ([PendingRun.ReplyAlso]
-	// beside its head), DERIVED from every source the turn's obligation merges,
-	// each holding one answer per surface or item: its trigger's partition (ONE:
-	// a partition shares a surface, and a pickup's its item), each wake item's
-	// wakes, and each lead's note ([steer.MaxNoteAnswers]). So no answer is
-	// dropped for room: the launch refuses a turn past it instead.
+	// beside its head), DERIVED from every source the turn's obligation merges:
+	// its trigger's partition, counted as one (one conversation's, so one
+	// surface, a pickup's its item), each wake item's wakes, and each lead's
+	// note ([steer.MaxNoteAnswers]). A partition owing more (a notification
+	// also owed on its inform surface) spends room the others leave; no answer
+	// is dropped for room, since the launch refuses a turn past it for good.
 	MaxOwedAnswers = 1 + MaxTurnWakes*MaxItemWakes + steer.MaxTurnNotes*steer.MaxNoteAnswers
 
 	// MaxWakeItemBytes bounds one wake item's seals together, and so each
