@@ -323,8 +323,9 @@ func handedBackWorkedKey(trigger string) string {
 // create, so a claim made again changes nothing. A key the ledger does not
 // take is said (steer_wake_unclaimed): that delivery runs as a turn of its
 // own, the safe direction, and the ending claims it again. Then its
-// conversation is read through its position ([runSteers.seeThrough]), and one
-// another run handed back is taken from it ([runSteers.takeHandedBack]).
+// conversation is read through its position ([runSteers.seeThrough]). One
+// another run handed back still runs its own turn, until this run's turn ends
+// with it answered ([runSteers.takenOver]).
 func (s *runSteers) claim(ctx context.Context, ident runIdentity, wakes []steer.Wake) {
 	if s.completions == nil {
 		return
@@ -351,7 +352,6 @@ func (s *runSteers) claim(ctx context.Context, ident runIdentity, wakes []steer.
 		}
 		s.seeThrough(ctx, ident.turn.AgentHandle, w)
 	}
-	s.takeHandedBack(ctx, ident, wakes)
 }
 
 // seeThrough moves the seat's seen-through mark for w's conversation to the

@@ -89,8 +89,7 @@ func TestARefusedHandBackNamesEachMessageAndWhy(t *testing.T) {
 	for _, want := range []string{"not filed for the job running now, the only job that hands back a message",
 		"stopped for an answer is not): \"w-new\" and \"w-old\";",
 		"said in a meet, which is answered in the meet, or left with leave_meet: \"w-meet\";",
-		"taken by another run of yours, which read it or handed it back first, so it runs no turn of its own " +
-			"for this one: \"w-other\".",
+		"read and kept by another run of yours, so this hand-back would start no turn for it: \"w-other\".",
 		"Nothing was handed back"} {
 		if !strings.Contains(got.Output, want) {
 			t.Errorf("the refusal %q does not say %q", got.Output, want)

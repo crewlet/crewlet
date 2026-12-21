@@ -2,14 +2,17 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/steer"
+	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -117,55 +120,34 @@ func (s *runSteers) handBack(ctx context.Context, turnID, launch string, ids []s
 }
 
 // markHandedBack records [handedBackKey] by every delivery of each of wakes, which
-// the run hands back, detail its turn, then reads the marks back: ONE HAND-BACK
-// PER DELIVERY, the run's the mark names. The mark is a create, so of two runs
-// handing one delivery back at once the second is refused
-// ([sandbox.HandBackAnotherRuns]) and still owes its answer. Without that, the
-// second's claim could take the delivery over ([runSteers.takeHandedBack]) as
-// its record let it go, and nobody would answer. A mark the ledger did not
-// take, or does not show, is an error.
+// the run hands back, detail its turn. The mark is a create, so one another run
+// made stands: the delivery runs its own turn once whichever run it names. The
+// first the ledger does not take is the error.
 func (s *runSteers) markHandedBack(ctx context.Context, ident runIdentity, wakes []steer.Wake) error {
-	if s.completions == nil || len(wakes) == 0 {
+	if s.completions == nil {
 		return nil
 	}
 	at := s.now().UTC()
-	keys := []string{}
 	for _, w := range wakes {
 		for _, trigger := range w.Triggers {
-			key := handedBackKey(trigger)
-			keys = append(keys, key)
-			if err := s.completions.Record(ctx, ident.turn.AgentHandle, key, ident.turn.TurnID, at); err != nil {
+			if err := s.completions.Record(ctx, ident.turn.AgentHandle, handedBackKey(trigger),
+				ident.turn.TurnID, at); err != nil {
 				return fmt.Errorf("engine: recording wake %s of turn %s handed back: %w", w.ID,
 					ident.turn.TurnID, err)
 			}
 		}
 	}
-	by := s.completions.WorkedBy(ctx, ident.turn.AgentHandle, keys)
-	refused := map[string]sandbox.HandBackWhy{}
-	for _, w := range wakes {
-		for _, trigger := range w.Triggers {
-			switch owner, shown := by[handedBackKey(trigger)]; {
-			case !shown:
-				return fmt.Errorf("engine: the ledger does not show wake %s of turn %s handed back", w.ID,
-					ident.turn.TurnID)
-			case owner != ident.turn.TurnID:
-				refused[w.ID] = sandbox.HandBackAnotherRuns
-			}
-		}
-	}
-	if len(refused) > 0 {
-		return &sandbox.WakeRefused{Wakes: refused}
-	}
 	return nil
 }
 
 // anotherRuns refuses ([sandbox.HandBackAnotherRuns]) each of wakes another run
-// of the seat has a delivery of, read before anything is written: one it handed
-// back first, one it claimed first, by the join mark's turn ([joinedKey], which
-// names only the first claimer), or one its live record shows read and not
-// handed back. This run's own hand-back made again is never refused. A store or
-// ledger unread refuses nothing: the message then runs twice at worst, and
-// [runSteers.markHandedBack] still holds one hand-back per delivery.
+// of the seat has a delivery of, read before anything is written: one its live
+// record shows read and not handed back, or one it claimed first, by the join
+// mark's turn ([joinedKey], which names only the first claimer), where no run
+// handed it back. That run may have let the seat's inbox go, which drops the
+// delivery, so a mark could start nothing. ONE HANDED BACK ALREADY IS TAKEN:
+// its delivery runs its own turn, unless a run that read it answers it first
+// ([runSteers.takenOver]). A store or ledger unread refuses nothing.
 func (s *runSteers) anotherRuns(ctx context.Context, ident runIdentity, wakes []steer.Wake) error {
 	if s.completions == nil || len(wakes) == 0 {
 		return nil
@@ -185,8 +167,8 @@ func (s *runSteers) anotherRuns(ctx context.Context, ident runIdentity, wakes []
 			if handed && back == ident.turn.TurnID {
 				continue
 			}
-			if claimer := by[joinedKey(t)]; handed || reading[t] ||
-				(claimer != "" && claimer != ident.turn.TurnID) {
+			claimer := by[joinedKey(t)]
+			if reading[t] || (!handed && claimer != "" && claimer != ident.turn.TurnID) {
 				refused[w.ID] = sandbox.HandBackAnotherRuns
 			}
 		}
@@ -226,36 +208,56 @@ func (s *runSteers) readByOthers(ctx context.Context, ident runIdentity) map[str
 	return reading
 }
 
-// takeHandedBack records [handedBackWorkedKey] by each delivery of wakes, which
-// ident's run claimed, that another run handed back ([handedBackKey]'s turn):
-// this run answers it, so its own turn runs nothing. Said where the ledger does
-// not take it: the message then runs twice, never not at all.
-func (s *runSteers) takeHandedBack(ctx context.Context, ident runIdentity, wakes []steer.Wake) {
-	keys := []string{}
-	for _, w := range wakes {
-		if w.HandedBack {
+// takenOver records [handedBackWorkedKey] by each delivery that another run
+// handed back and run's turn, which read it, ANSWERED, as the turn's end owed on
+// the row says ([answeredBy]): its writer's own turn then runs nothing. AT THE
+// TURN'S END, never at the read: a run lost, stopped or abandoned after reading
+// it answers nobody, and the delivery must still run. A mark not made, or made
+// after the inbox was let go, has the message answered twice, never not at all.
+func (s *runSteers) takenOver(ctx context.Context, run sandbox.PendingRun) {
+	var end executorkeep.Ending
+	if s.completions == nil || json.Unmarshal(run.OwedEnd, &end) != nil {
+		return
+	}
+	ident := identityOfRun(run)
+	var triggers, keys []string
+	for _, n := range run.Steer.Notes {
+		if n.WakeEnd() != types.JoinDelivered {
 			continue
 		}
-		for _, t := range w.Triggers {
-			keys = append(keys, handedBackKey(t))
+		for _, w := range s.openWakes(run.TurnID, n) {
+			if w.HandedBack || !answeredBy(end, w) {
+				continue
+			}
+			for _, t := range w.Triggers {
+				triggers, keys = append(triggers, t), append(keys, handedBackKey(t))
+			}
 		}
 	}
 	if len(keys) == 0 {
 		return
 	}
-	by := s.completions.WorkedBy(ctx, ident.turn.AgentHandle, keys)
+	handed := s.completions.Worked(ctx, ident.turn.AgentHandle, keys)
 	at := s.now().UTC()
-	for _, w := range wakes {
-		for _, t := range w.Triggers {
-			if turn := by[handedBackKey(t)]; w.HandedBack || turn == "" || turn == ident.turn.TurnID {
-				continue
-			}
-			if err := s.completions.Record(ctx, ident.turn.AgentHandle, handedBackWorkedKey(t),
-				ident.turn.TurnID, at); err != nil {
-				log.WarnContext(ctx, "steer_wake_unclaimed", "turn_id", ident.turn.TurnID, "wake_id", w.ID,
-					"error", err.Error(), "detail", "the run read a message another run handed back, and the "+
-						"ledger did not record it taken: it also runs as its writer's own turn")
-			}
+	for i, t := range triggers {
+		if !handed[keys[i]] {
+			continue
+		}
+		if err := s.completions.Record(ctx, ident.turn.AgentHandle, handedBackWorkedKey(t),
+			ident.turn.TurnID, at); err != nil {
+			log.WarnContext(ctx, "steer_wake_takeover_unrecorded", "turn_id", ident.turn.TurnID, "trigger", t,
+				"error", err.Error(), "detail", "the run answered a message another run handed back, and the "+
+					"ledger did not record it: it also runs as its writer's own turn")
 		}
 	}
+}
+
+// answeredBy reports whether a turn that ended as end answered w: every answer
+// it owed was delivered, w's among them ([runSteers.turnReply]), or, for a wake
+// that owes none, the turn completed with it read.
+func answeredBy(end executorkeep.Ending, w steer.Wake) bool {
+	if turn.ParseReply(w.Owes).Awaited() {
+		return end.Delivered
+	}
+	return end.Outcome == executorkeep.OutcomeCompleted
 }

@@ -318,8 +318,8 @@ const (
 	HandBackInAMeet HandBackWhy = "in_a_meet"
 
 	// HandBackAnotherRuns is a message another run of the seat read and keeps,
-	// or handed back first: its delivery runs no turn for this run's
-	// hand-back, so this run answers it. The engine's to tell, from the
+	// whose delivery a hand-back could start no turn for, so this run answers
+	// it. One another run handed back is no such message. The engine's to tell, from the
 	// completion ledger and the seat's other runs, as [HandBackInAMeet] is.
 	HandBackAnotherRuns HandBackWhy = "another_runs"
 )
