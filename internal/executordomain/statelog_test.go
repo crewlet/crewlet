@@ -237,6 +237,11 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		put.ObjectSize, put.ContentKey = 8<<10, "k1"
 		subject, op, scope, payload = executordomain.HarnessSubject(id, "claude-code"),
 			executordomain.OpHarnessApply, seatScope(id), h
+	case "HarnessFiles.LeftOut.Files.Size":
+		h := harnessOf(id)
+		h.LeftOut.AddStore("memory/"+id+".sqlite", executorkeep.LeftStoreRefused, 8<<10)
+		subject, op, scope, payload = executordomain.HarnessSubject(id, "claude-code"),
+			executordomain.OpHarnessApply, seatScope(id), h
 	case "RecordEnvelope.Op harness_remove":
 		subject, op, scope = executordomain.HarnessSubject(id, "claude-code"),
 			executordomain.OpHarnessRemove, seatScope(id)
@@ -510,6 +515,7 @@ func TestEveryHarnessRecordIsStampedAboveTheBuildsBeforeIt(t *testing.T) {
 		"HarnessFiles.Put.Executable":                                      executable,
 		"HarnessFiles.Put.Unloaded":                                        unloaded,
 		"HarnessFiles.Put.Binary":                                          executordomain.HarnessRecordVersion,
+		"HarnessFiles.LeftOut.Files.Size":                                  executordomain.HarnessRecordVersion,
 	} {
 		raw, err := carryingSuiteRecord(statelog.VersionedField{Name: name})
 		if err != nil {

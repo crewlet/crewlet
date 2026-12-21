@@ -286,6 +286,8 @@ var versionedFields = statelog.RecordFields{
 		Path: []string{"mutation", "put", "unloaded"}},
 	{Name: "HarnessFiles.Put.Binary", Since: harnessBinaryVersion,
 		Path: []string{"mutation", "put", "binary"}},
+	{Name: "HarnessFiles.LeftOut.Files.Size", Since: harnessBinaryVersion,
+		Path: []string{"mutation", "left_out", "files", "size"}},
 	{Name: "BoxArchive.MemoryLaunch", Since: boxArchiveMemoryVersion, Op: string(OpBoxArchive),
 		Path: []string{"mutation", "memory_launch"}},
 	{Name: "RecordEnvelope.Op followup_set", Since: followUpVersion, Path: []string{"op"},
