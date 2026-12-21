@@ -192,6 +192,15 @@ func killedWrite(t *testing.T, w *watched, write func()) string {
 	return w.stages[0]
 }
 
+// KilledHomeWrite has a new [sandbox.HomeFiles] over box write content to
+// path and kills that write between its stage and its rename, as an engine
+// killed mid-write; it is the stage the write left, beside its record.
+func KilledHomeWrite(t *testing.T, box sandbox.Sandbox, path, content string) string {
+	t.Helper()
+	w, h := homeFiles(t, box)
+	return killedWrite(t, w, func() { _ = writeAs(t.Context(), h, "WriteFile", path, content) })
+}
+
 // counts is how many execs, whole reads and writes the box was asked for.
 func (w *watched) counts() (execs, reads, writes int) {
 	w.mu.Lock()
@@ -656,9 +665,11 @@ func writeAs(ctx context.Context, h *sandbox.HomeFiles, how, path, content strin
 
 // A KILLED WRITE LEAVES ITS TARGET WHOLE, AND A CLEAR TAKES ITS STAGE: a write
 // killed between its stage and its rename leaves the file it was replacing as
-// it was, and its stage, recorded before the stage existed; the next engine's
-// clear of the box removes the stage and its record, so a file put at that
-// name later is no longer the write's.
+// it was, and its stage, recorded before the stage existed; the next launch's
+// clear, a new wrapper over the home, removes the stage and its record, so a
+// file put at that name later is no longer the write's. The suite's box
+// stands for the home; a new pod over a kept kubernetes home is
+// TestAKilledHomeWriteIsClearedByTheNextLaunchOverItsKeptHome.
 //
 // Mutation: record after staging, drop the record in a defer, or keep the
 // record through a clear, and a row goes red.
@@ -690,7 +701,8 @@ func testAKilledWriteLeavesItsTargetWholeAndAClearTakesItsStage(t *testing.T, bo
 // A FAILED WRITE'S LEFT STAGE IS CLEARED BY ITS RECORD: a staged write that
 // fails may leave its stage (a backend's removal of it is best effort, and a
 // pod's may never hear it was made), so a failed write keeps its record, and
-// the clear removes the stage by it.
+// the next launch's clear, a new wrapper over the home, removes the stage by
+// it and the record with it, so a file put at that name later stays.
 //
 // Mutation: drop the record on every return, and the stage outlives it.
 func testAFailedWritesLeftStageIsClearedByItsRecord(t *testing.T, box sandbox.Sandbox, _ InPlace) {
@@ -712,11 +724,15 @@ func testAFailedWritesLeftStageIsClearedByItsRecord(t *testing.T, box sandbox.Sa
 		if got := read(t, box, stages[0]); got != how {
 			t.Fatalf("the failed %s left %s holding %q, want its content", how, stages[0], got)
 		}
-		if err := h.ClearStaged(t.Context()); err != nil {
-			t.Fatalf("ClearStaged after the failed %s: %v", how, err)
-		}
-		if got := read(t, box, stages[0]); got != "" {
-			t.Errorf("a clear left the failed %s's stage holding %q", how, got)
+		for _, want := range []string{"", "planted"} {
+			_, next := homeFiles(t, box)
+			if err := next.ClearStaged(t.Context()); err != nil {
+				t.Fatalf("ClearStaged after the failed %s: %v", how, err)
+			}
+			if got := read(t, box, stages[0]); got != want {
+				t.Errorf("after a clear, the failed %s's stage %s holds %q, want %q", how, stages[0], got, want)
+			}
+			write(t, box, stages[0], []byte("planted"))
 		}
 	}
 	if got := read(t, box, target); got != "old" {
