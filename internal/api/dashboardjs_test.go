@@ -1073,13 +1073,12 @@ const (
 	// a FIFTH face, which every text-bearing screen would fetch, does not fit.
 	fontBudget = 90_000
 	// treeBudget is the whole of static/dashboard, raw, which every binary and image
-	// carries, opened or not. It began at 3 MiB over a 2.3 MB baseline, so a doubled
-	// baseline is still refused; screens fetched only when opened (the rich editor,
-	// brand and folder screens, the assistant's panel, Gitlet) and kit releases account
-	// for its growth. The last measure was 7828.6 KiB, with Live › Meets, and
-	// docs/reference/dashboard-design.md lists what each raise carried. A raise
-	// names its size and cause there and in its commit.
-	treeBudget = 5<<20 + 2709<<10
+	// carries, opened or not. A round cap with room, never moved to the last
+	// measurement, which had every pull request that grew the tree rewrite it. Over
+	// the 30 days to 2026-12-21 it grew from 7175 to 7829 KiB, 22 KiB a day, so the
+	// cap holds about 110 days at that rate and still refuses a build that carries
+	// everything twice. CI's `dashboard build` job says what each change adds.
+	treeBudget = 10 << 20
 )
 
 // TestTheDashboardFitsItsBudget holds the built dashboard to the four numbers
@@ -1235,7 +1234,7 @@ func TestTheDesignReferenceQuotesTheBudgets(t *testing.T) {
 		{"The initial load:", quotedBudget(initialBudget, 1<<10, "KiB")},
 		{"Each chunk fetched later:", quotedBudget(lazyChunkBudget, 1<<10, "KiB")},
 		{"Every font face", quotedBudget(fontBudget, 1000, "KB")},
-		{"The whole of `static/dashboard`", quotedBudget(treeBudget, 1<<10, "KiB")},
+		{"The whole of `static/dashboard`", quotedBudget(treeBudget, 1<<20, "MiB")},
 	}
 	rows := budgetTable(t, string(raw))
 	if len(rows) != len(want) {
