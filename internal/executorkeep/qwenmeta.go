@@ -150,15 +150,16 @@ func (q qwenMemoryMeta) Resolve(stored, captured []Entry, base, values map[strin
 			continue
 		}
 		switch {
-		case !m.changed(qwenCaptured, k):
-			m.take(qwenStored, k)
-		case k == qwenMetaMutations && m.changed(qwenStored, k):
-			// Both counted, if to one number: each side's notes are its own.
+		case k == qwenMetaMutations && (m.changed(qwenStored, k) && m.changed(qwenCaptured, k) || m.bothDreamt()):
+			// Both counted, if to one number: each side's notes are its own,
+			// and a side that dreamt may have counted back to the base's.
 			if text, ok := m.mutations(); ok {
 				m.decided[k] = &text
 				continue
 			}
 			m.take(m.updated, k)
+		case !m.changed(qwenCaptured, k):
+			m.take(qwenStored, k)
 		case !m.both(k):
 			m.take(qwenCaptured, k)
 		default: // updatedAt itself among them: the later of the two
@@ -220,27 +221,31 @@ func (m *qwenMerge) take(side int, k string) {
 	m.decided[k] = nil
 }
 
-// mutations is the user file's count where both sides changed it: a side that
-// dreamt since the base, its lastDreamAt moved, keeps its own count (the later
-// dream's where both did); else the base's count plus each side's increment,
-// the base's 0 where it kept none. False where a side's count is no count.
+// bothDreamt reports whether each side dreamt since the base, its lastDreamAt
+// moved, or gone with a file Qwen started afresh, whose count holds nothing of
+// the base's either.
+func (m *qwenMerge) bothDreamt() bool {
+	return m.changed(qwenStored, "lastDreamAt") && m.changed(qwenCaptured, "lastDreamAt")
+}
+
+// mutations is the user file's count from both sides': their sum less the
+// base's, 0 where it kept none, since each side's holds it once. Where both
+// dreamt each took it off already, so their sum stands: over by what of the
+// base's both dreams left unreviewed (0.30.9's reviewedUserTopics), which no
+// count says, so notes are dreamt over early rather than missed. Never below
+// 0, which Qwen reads as a broken file. False where a side's count is no count.
 func (m *qwenMerge) mutations() (string, bool) {
-	sDreamt, cDreamt := m.changed(qwenStored, "lastDreamAt"), m.changed(qwenCaptured, "lastDreamAt")
-	switch {
-	case sDreamt && cDreamt:
-		return m.sides[m.later(qwenStampOf("lastDreamAt"), m.updated)][qwenMetaMutations], true
-	case sDreamt:
-		return m.sides[qwenStored][qwenMetaMutations], true
-	case cDreamt:
-		return m.sides[qwenCaptured][qwenMetaMutations], true
-	}
 	sn, okS := qwenCount(m.sides[qwenStored][qwenMetaMutations])
 	cn, okC := qwenCount(m.sides[qwenCaptured][qwenMetaMutations])
 	if !okS || !okC {
 		return "", false
 	}
-	was, _ := qwenCount(m.values[qwenMetaMutations])
-	return qwenMutationsText(sn + cn - was), true
+	n := sn + cn
+	if !m.bothDreamt() {
+		was, _ := qwenCount(m.values[qwenMetaMutations])
+		n -= was
+	}
+	return qwenMutationsText(max(0, n)), true
 }
 
 // qwenMetaOrder is decided's present members in stored's order, each one only

@@ -794,7 +794,7 @@ var harnessMemory = map[string]memoryStore{
 		// rule, so each merges by field against its base ([executorkeep.QwenMemoryMeta]):
 		// a field one box changed is its; where both did, the dream's, extraction's
 		// and capacity dream's fields go to the later of each, the rest to the later
-		// updatedAt, and dirtyMutations adds both boxes' notes unless one dreamt.
+		// updatedAt, and dirtyMutations keeps every note neither box's dream reviewed.
 		// dream-baseline.json travels whole, the notes' digests at 0.30.9's last
 		// dream, so the next reads what changed since (read, scheduleDream,
 		// prepareDreamBaseline).

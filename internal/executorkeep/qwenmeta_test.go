@@ -152,17 +152,18 @@ func TestTwoTakesOfQwensMetaKeepEachOnesNewerFacts(t *testing.T) {
 	}
 }
 
-// THE USER FILE'S COUNT OF NOTES SINCE ITS DREAM ADDS BOTH BOXES' NOTES,
-// unless one dreamt: where neither side's lastDreamAt moved, the count is the
-// base's plus each side's increment, the base's the one it kept whole
-// ([BaseValuer]), however far both sides ran past it, and 0 where it kept none
-// (no count, or its digest alone); where one dreamt its count stands, and
-// where both did, the later dream's.
+// THE USER FILE'S COUNT KEEPS EVERY NOTE NO DREAM REVIEWED: both sides' counts
+// less the base's, the one it kept whole ([BaseValuer]), or 0 where it kept none.
+// A dream takes what it reviewed off its own side's count, so the rule stands
+// with one, partial (0.30.9) or not; where both dreamt each took the base's
+// notes off, so it comes off no more, even where a side ended on the base's own
+// number. Never below 0, which Qwen reads as a broken file and starts afresh.
 //
-// Mutations, each red: take the later updatedAt's count; drop a side's
-// increment; ignore the base's count; take two equal counts as one; keep a
-// side that did not dream over one that did; keep the earlier dream's count.
-func TestQwensUserCountAddsBothBoxesNotesUnlessOneDreamt(t *testing.T) {
+// Mutations, each red: drop a side's increment; ignore the base's count; take
+// two equal counts as one; keep a dreaming side's count alone; take the base's
+// off where both dreamt; decide a count one side left at the base's before
+// asking who dreamt; let it go below 0.
+func TestQwensUserCountKeepsEveryNoteNoDreamReviewed(t *testing.T) {
 	t.Parallel()
 	user := func(count int, dreamt, updated string) string {
 		return qwenMeta(t, "version", 1, "updatedAt", updated, "dirtyMutations", count, "status", "pending",
@@ -186,9 +187,17 @@ func TestQwensUserCountAddsBothBoxesNotesUnlessOneDreamt(t *testing.T) {
 		{"both thousands of notes past the base", user(5000, d0, "2026-12-21T10:00:00.000Z"), base,
 			user(4000, d0, "2026-12-21T09:00:00.000Z"), 8998},
 		{"both as many notes", user(4, d0, "2026-12-21T10:00:00.000Z"), base, user(4, d0, "2026-12-21T09:00:00.000Z"), 6},
-		{"the kept copy dreamt", user(0, d1, "2026-12-21T09:00:00.000Z"), base, user(4, d0, "2026-12-21T10:00:00.000Z"), 0},
-		{"the turn dreamt", user(5, d0, "2026-12-21T10:00:00.000Z"), base, user(1, d1, "2026-12-21T09:00:00.000Z"), 1},
-		{"both dreamt", user(3, d2, "2026-12-21T09:40:00.000Z"), base, user(1, d1, "2026-12-21T10:00:00.000Z"), 3},
+		{"the kept copy dreamt", user(0, d1, "2026-12-21T09:00:00.000Z"), base, user(4, d0, "2026-12-21T10:00:00.000Z"), 2},
+		{"the turn dreamt", user(5, d0, "2026-12-21T10:00:00.000Z"), base, user(1, d1, "2026-12-21T09:00:00.000Z"), 4},
+		{"the turn's dream reviewed a part", user(5, d0, "2026-12-21T10:00:00.000Z"), base,
+			user(7, d1, "2026-12-21T09:00:00.000Z"), 10},
+		{"both dreamt", user(3, d2, "2026-12-21T09:40:00.000Z"), base, user(1, d1, "2026-12-21T10:00:00.000Z"), 4},
+		{"both dreamt, the kept copy back at the base's count", user(2, d2, "2026-12-21T09:40:00.000Z"), base,
+			user(0, d1, "2026-12-21T10:00:00.000Z"), 2},
+		{"both dreamt, the turn back at the base's count", user(0, d2, "2026-12-21T09:40:00.000Z"), base,
+			user(2, d1, "2026-12-21T10:00:00.000Z"), 2},
+		{"both counts started afresh", user(1, d0, "2026-12-21T10:00:00.000Z"), user(5, d0, "2026-12-20T08:00:00.000Z"),
+			user(2, d0, "2026-12-21T09:00:00.000Z"), 0},
 	} {
 		if got := count(c.stored, c.base, c.turned); got != c.want {
 			t.Errorf("%s: the count merged as %v, want %v", c.name, got, c.want)

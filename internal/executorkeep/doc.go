@@ -126,11 +126,15 @@
 // by lastCapacityDream.completedAt, else its pending batch's startedAt.
 // updatedAt is the later of the two, and so is any other member: the side
 // whose updatedAt is later, the turn's on a tie, as for a group whose times
-// tie. The user file's dirtyMutations counts
-// the notes written since its dream: where a side dreamt since the base (its
-// lastDreamAt moved) its count stands, the later dream's where both did; else
-// it is the base's count plus each side's increment, the base keeping that
-// member whole beside its digest ([BaseValuer]), 0 where it kept none. The
+// tie. The user file's dirtyMutations counts the notes no dream has reviewed:
+// each note adds one, and a dream takes off what it reviewed (0.28.4: all
+// there were as it started; 0.30.9: at most its batch's topics). So the merged
+// count is both sides' less the base's, one side's dream or none, the base
+// keeping that member whole beside its digest ([BaseValuer]), 0 where it kept
+// none. Where both dreamt since the base (lastDreamAt moved), each took the
+// base's notes off, so the two counts add as they stand: exact where each
+// reviewed them all, else over by those both left, which only a dream sooner
+// than due costs. It never goes below 0, which Qwen reads as a broken file. The
 // user file's status and pendingReason follow updatedAt: Qwen derives them
 // from the count again at the next note written (read: 0.28.4's
 // recordUserAutoMemoryMutation). A copy not in Qwen's layout merges whole
