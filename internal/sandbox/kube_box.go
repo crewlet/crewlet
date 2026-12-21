@@ -530,8 +530,10 @@ const kubeTaken = `if [ -e "$t" ] || [ -L "$t" ]; then printf '%s is taken\n' "$
 // whose mode grants no write to anyone: the person made it read-only (a
 // /nix/store file). Judged by the mode's bits, never by the box user's
 // access, which root passes, so a box whose exec runs as root (a rootless
-// runtime's) refuses what any other does; looked at before what $p is.
-const homeReadOnly = `if [ -e "$p" ]; then
+// runtime's) refuses what any other does; looked at before what $p is. A link
+// at $p is passed over: the write refuses it, and the engine resolves it and
+// writes its target, out of the home looking at its directory first.
+const homeReadOnly = `if [ -e "$p" ] && [ ! -L "$p" ]; then
 	m=$(stat -L -c %A "./$p") || exit 1
 	case $m in ??w* | ?????w* | ????????w*) ;; *) printf '%s %s\n' ` + kubeReadOnly + ` "$w/$p"; exit 0 ;; esac
 fi

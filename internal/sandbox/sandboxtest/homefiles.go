@@ -670,26 +670,34 @@ func testADirectoryAWriteMakesIsTheBoxUsersOwn(t *testing.T, box sandbox.Sandbox
 // A WRITE IN A DIRECTORY THE BOX CANNOT WRITE FAILS BY NAME: a write stages
 // beside the file it replaces, so a writable target whose directory the
 // box's user cannot write is refused naming the directory, never written in
-// place, where a reader could find it half written.
+// place, where a reader could find it half written. Out of the home the
+// directory is looked at first: a read-only target there is refused for it.
 //
-// Mutation: write the target in place where its directory refuses a stage.
+// Mutation: write the target in place where its directory refuses a stage,
+// or judge a target out of the home by its mode before its directory.
 func testAWriteInADirectoryTheBoxCannotWriteFailsByName(t *testing.T, box sandbox.Sandbox, edit InPlace) {
 	_, h := homeFiles(t, box)
-	target := beyond(box, "locked/settings.json")
+	target, readOnly := beyond(box, "locked/settings.json"), beyond(box, "locked/ro.json")
 	edit.Plant(t, target, []byte("seed"))
+	edit.Plant(t, readOnly, []byte("seed"))
+	edit.Chmod(t, readOnly, 0o444)
 	if !edit.Chmod(t, beyond(box, "locked"), 0o500) {
 		return // root writes any directory
 	}
-	asked := homePath(box, ".config/locked/settings.json")
-	edit.Link(t, asked, target)
-	for _, how := range []string{"WriteFile", "WriteStream"} {
-		if err := writeAs(t.Context(), h, how, asked, how); !refusedFor(err, sandbox.PathDenied, asked, "locked",
-			"cannot be written") {
-			t.Errorf("%s in a directory the box cannot write = %v; want it refused naming the directory", how, err)
+	for asked, at := range map[string]string{homePath(box, ".config/locked/settings.json"): target,
+		homePath(box, ".config/locked/ro.json"): readOnly} {
+		edit.Link(t, asked, at)
+		for _, how := range []string{"WriteFile", "WriteStream"} {
+			err := writeAs(t.Context(), h, how, asked, how)
+			if !refusedFor(err, sandbox.PathDenied, asked, "locked", "cannot be written") ||
+				strings.Contains(err.Error(), "its mode granting no write") {
+				t.Errorf("%s of %s in a directory the box cannot write = %v; want it refused naming the "+
+					"directory", how, at, err)
+			}
 		}
-	}
-	if got, _ := edit.Peek(t, target); string(got) != "seed" {
-		t.Errorf("the target holds %q, want it untouched", got)
+		if got, _ := edit.Peek(t, at); string(got) != "seed" {
+			t.Errorf("%s holds %q, want it untouched", at, got)
+		}
 	}
 }
 

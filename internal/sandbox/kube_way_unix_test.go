@@ -241,12 +241,13 @@ func TestAKubernetesStagedWriteIsRemovedWhereItsLandingIsRefused(t *testing.T) {
 // one whose owner may not write it but its group may is replaced, its mode
 // kept, also where the owner may not read it, under GNU's sync (which opens
 // its file to read, else to write) and BusyBox's (to read), a directory the
-// write makes is 0700 whatever the umask, and a stage no file can be made at
-// is said with the shell's words, never as taken.
+// write makes is 0700 whatever the umask, a link at the path is refused as a
+// link, its target never judged, and a stage no file can be made at is said
+// with the shell's words, never as taken.
 //
 // Mutation: judge by `[ -w ]`, drop the mode's copy or the directories'
-// umask, keep the mode before the sync, or say an uncreated stage as taken,
-// and a row goes red.
+// umask, keep the mode before the sync, judge a link's target, or say an
+// uncreated stage as taken, and a row goes red.
 func TestAHomeFilesWriteJudgesItsTargetByModeInEveryShell(t *testing.T) {
 	t.Parallel()
 	prereqtest.OnPath(t, "readlink", "a kubernetes box's walk of a file's way runs it", "install GNU coreutils")
@@ -298,6 +299,14 @@ func TestAHomeFilesWriteJudgesItsTargetByModeInEveryShell(t *testing.T) {
 			}
 			if said := write("ro"); said != kubeReadOnly+" "+DefaultHome+"/ro" {
 				t.Errorf("the write of a read-only file said %q, want it refused by name", said)
+			}
+			// A link at the path is the engine's to resolve, as on every other
+			// backend: the script refuses the link, never judging its target.
+			if err := os.Symlink("ro", filepath.Join(home, "rolink")); err != nil {
+				t.Fatal(err)
+			}
+			if said := write("rolink"); said != kubeNotRegular+" link" {
+				t.Errorf("the write of a link to a read-only file said %q, want the link refused", said)
 			}
 			if got, err := os.ReadFile(filepath.Join(home, "ro")); err != nil || string(got) != "seed" {
 				t.Errorf("the read-only file holds %q (%v), want it untouched", got, err)
