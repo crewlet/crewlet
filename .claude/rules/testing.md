@@ -6,14 +6,14 @@ paths:
   - "**/*.test.ts"
   - "{Makefile,.golangci.yml,.github/workflows/ci.yml}"
   - "internal/{skipgate,solo,fixedwait,e2e}/**"
-  - "scripts/check-signoff*"
+  - "scripts/check-*"
   - ".claude/worktrees/*/**/*_test.go"
   - ".claude/worktrees/*/**/*test/*.go"
   - ".claude/worktrees/*/**/testdata/**"
   - ".claude/worktrees/*/**/*.test.ts"
   - ".claude/worktrees/*/{Makefile,.golangci.yml,.github/workflows/ci.yml}"
   - ".claude/worktrees/*/internal/{skipgate,solo,fixedwait,e2e}/**"
-  - ".claude/worktrees/*/scripts/check-signoff*"
+  - ".claude/worktrees/*/scripts/check-*"
 ---
 
 # Gates and Tests
@@ -22,7 +22,7 @@ paths:
 ## What `make check` runs
 - `gofmt -l` over `go run ./internal/sourcetree/gofiles`, and `golangci-lint run`'s stricter `gofmt` (with `simplify`) and `goimports`: a redundant composite-literal type passes the first and fails the second (`CLAUDE.md` says how to repair both)
 - `go mod tidy -diff` (`make tidy` applies it)
-- `scripts/check-signoff.sh` and its suite `scripts/check-signoff_test.sh`
+- `scripts/check-signoff.sh`, and the suites `check-signoff_test.sh` and `check-adr-numbers_test.sh` (CI alone runs that gate: it needs the PR's number)
 - `scripts/git-pin_test.sh` (`make git-test`), `scripts/chromium-pin_test.sh` (`make chromium-test`), `scripts/node-pin_test.sh` (`make node-test`) and `scripts/sherpa-pin_test.sh` (`make speech-pin-test`): the recipes' and weekly pin checks' suites, offline, building nothing; git's and Node's need GnuPG and `xz`, Chromium's `zip` and `unzip`
 - `scripts/playwright-tree_test.sh` (`make playwright-tree-test`): the Playwright tree recipe's suite, against a stand-in registry and reading no network; it needs `node` and an npm of `MinNPMMajor` or newer
 - `go vet ./...`, the only vet (both test targets run `go test -vet=off`)
@@ -45,7 +45,7 @@ In CI, `test plan` sizes every sharded suite from main's measurement and deals e
 `python3` runs the executor's Hermes plugin and carry-script cases (standard library, `make test`).
 
 ## Writing tests
-- Test files sit beside what they cover, non-Go ones too (the Vitest suites in `dashboard/src`, `internal/e2e/replay.mjs`, `internal/sandbox/executor/opencode_*_probe.mjs`, `internal/browser/boxhelper/boxhelper_probe.mjs`). There is no top-level `tests/` tree
+- Test files sit beside what they cover, non-Go ones too (the Vitest suites in `dashboard/src`, `internal/e2e/replay.mjs`, the `*_probe.mjs` probes). There is no top-level `tests/` tree
 - **A program or directory the suite needs is found through `internal/prereqtest`** (`OnPath`, or `Named` or `NamedDir` for one a variable names): it fails the case under the make targets (`CREWLET_REQUIRE_PREREQUISITES=1`) and skips it only in a bare `go test`. Never a skip, `skipgate` entry or requirement variable of your own. A program no make target requires (a container runtime) keeps its `Environment` entry
 - **A contract with more than one implementation gets ONE suite** (`queuetest`, `coordtest`, `storetest`, `scheduletest`, `sandboxtest`), which every backend runs, the memory twins included
 - **A store on a fresh path starts from the migrated image**: `storetest.OpenNode`, `storetest.OpenEstate`, or `storetest.Seed` before an engine boots on it. Only a test whose subject is migration opens a fresh file with `store.OpenNode`

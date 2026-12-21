@@ -242,6 +242,7 @@ files="$(go run ./internal/sourcetree/gofiles)" && gofmt -l $files  # formatting
 go mod tidy -diff        # go.mod / go.sum are already what tidy would write
 scripts/check-signoff.sh # every commit the branch adds is signed off
 scripts/check-signoff_test.sh  # ... and that gate's own suite
+scripts/check-adr-numbers_test.sh  # the ADR number gate's own suite (CI also runs the gate, which needs the PR's number)
 scripts/git-pin_test.sh        # the git recipe's and the pin check's own suite (git-test)
 scripts/chromium-pin_test.sh   # the Chromium recipe's and the pin check's own suite (chromium-test)
 scripts/node-pin_test.sh       # the floor Node's recipe's and the pin check's own suite (node-test)
@@ -2077,6 +2078,13 @@ detail), an **Enforced-by** (a named test, a compile error, or the literal
 record back, and `internal/adr` checks that anchor both ways inside `make
 check`: a record whose authority does not cite it fails, and so does a doc
 citing a record that does not exist.
+
+A record takes the number of the pull request that adds it, written with at
+least four digits (`adr/2950-a-short-title.md`, its heading the same number):
+open the pull request first, then name the record by it. One pull request adds
+one record, and an existing record keeps its number, and its file but for a
+retitle. The sign-off job's `scripts/check-adr-numbers.sh` holds this; `make
+adr-number-check ADR_PR=<n>` runs it locally.
 
 `Enforced-by: nothing` is allowed and often honest. It goes in `adr.Unenforced`
 with a sentence saying what a gate would have to look at, checked two-sided, so

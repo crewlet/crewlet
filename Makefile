@@ -273,7 +273,7 @@ COMPANY ?=
 
 .PHONY: help build crewlet install fmt tidy image schema metrics-doc alarms-doc derived gate-answer setup-steps ssh-held-words objects-answer broker-answer assistant-fixtures retention-alarms browser-stream browser-holds \
         dashboard dashboard-check dashboard-dev dashboard-test dashboard-lint notehelper \
-        check fmt-check tidy-check signoff-check signoff-test git-test chromium-test node-test playwright-tree-test vet lint test test-norace test-cross cross-targets test-solo test-units test-solo-units test-prebuild \
+        check fmt-check tidy-check signoff-check signoff-test adr-number-check adr-number-test git-test chromium-test node-test playwright-tree-test vet lint test test-norace test-cross cross-targets test-solo test-units test-solo-units test-prebuild \
         require-npm bench git test-gitproc test-capture test-speech speech-pin-test chromium node playwright-tree \
         gitlab-up gitlab-down \
         snapshot clean require-node
@@ -696,7 +696,7 @@ SUITE_ENV = $(REQUIRED) $(GIT_ENV) $(CHROMIUM_ENV) $(NODE_FLOOR_ENV) $(PLAYWRIGH
 # environment and a sub-make inherits the parent's command line, so a value
 # exported in the shell or given to `make check` would run one shard of each
 # half and print that every gate passed.
-check: fmt-check tidy-check signoff-check signoff-test git-test chromium-test node-test speech-pin-test playwright-tree-test vet lint build test-cross dashboard-lint dashboard-check dashboard-test ## every gate CI runs on a PR
+check: fmt-check tidy-check signoff-check signoff-test adr-number-test git-test chromium-test node-test speech-pin-test playwright-tree-test vet lint build test-cross dashboard-lint dashboard-check dashboard-test ## every gate CI runs on a PR
 	@status=0; \
 	$(MAKE) test TEST_SHARD= || status=1; \
 	$(MAKE) test-solo TEST_SHARD= || status=1; \
@@ -755,6 +755,21 @@ signoff-check: ## fail if a commit on this branch is not signed off (ci: sign-of
 # why the suite exists and why it mutation-tests its own assertions.
 signoff-test: ## run the sign-off gate's own suite (ci: sign-off)
 	@scripts/check-signoff_test.sh
+
+# The ADR number gate: a record a pull request adds under adr/ takes that pull
+# request's number (adr/README.md). It needs the number, which a checkout does
+# not know, so `make check` runs only its suite; ci.yml passes the pull
+# request's own base, head and number.
+# ADR_BASE is the main the pull request targets; a fork's clone sets
+# ADR_BASE=upstream/main, since its origin's main may lag and judge others'
+# records. Prefixed, since `?=` takes an exported variable of the same name.
+ADR_BASE ?= origin/main
+adr-number-check: ## fail if a record this branch adds is not numbered by its pull request (ADR_PR=<n>; a fork: ADR_BASE=upstream/main) (ci: sign-off)
+	@git fetch -q "$(firstword $(subst /, ,$(ADR_BASE)))" "$(patsubst $(firstword $(subst /, ,$(ADR_BASE)))/%,%,$(ADR_BASE))"
+	@scripts/check-adr-numbers.sh "$(ADR_BASE)" HEAD "$(ADR_PR)"
+
+adr-number-test: ## run the ADR number gate's own suite (ci: sign-off)
+	@scripts/check-adr-numbers_test.sh
 
 # The OWN SUITE of the git recipe (scripts/git.sh) and of the weekly pin check
 # (scripts/git-pin-check.sh, which .github/workflows/pins.yml runs). Both are

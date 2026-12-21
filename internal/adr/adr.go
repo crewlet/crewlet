@@ -50,8 +50,16 @@
 // holds. Its Authority exists and names the record; its Enforced-by names a
 // gate that exists, in the package a qualified name says, or is the literal
 // "nothing" with the reason. Every citation of a record in the tree names one
-// that exists, and the index lists every record on one row. It runs in make
-// check, because the register it replaced was referred to by nothing.
+// that exists. It runs in make check, because the register it replaced was
+// referred to by nothing.
+//
+// # Numbers
+//
+// A record takes the number of the pull request that adds it, written with at
+// least four digits (2950-a-title.md), so two pull requests open at once never
+// take one number; scripts/check-adr-numbers.sh holds that in CI, where the
+// pull request is known. The directory listing is the index: a hand-kept table
+// of every record was a line each such pull request rewrote.
 package adr
 
 import (
@@ -177,8 +185,9 @@ func (r Record) Status() string { return r.Fields["Status"] }
 // whose enforcement nobody stated is the exact shape this package exists for.
 var Required = []string{"Status", "Authority", "Enforced-by", "Tag-status"}
 
-// fileName matches a record's file: four digits, a dash, a slug.
-var fileName = regexp.MustCompile(`^(\d{4})-[a-z0-9]+(?:-[a-z0-9]+)*\.md$`)
+// fileName matches a record's file: its number of four digits or more, a
+// dash, a slug.
+var fileName = regexp.MustCompile(`^(\d{4,})-[a-z0-9]+(?:-[a-z0-9]+)*\.md$`)
 
 // headerLine matches one field of the header block: its key, and its value
 // when that is written on the line rather than listed beneath it.
@@ -199,10 +208,10 @@ const headingForm = "`# ADR-NNNN: Title`"
 // heading matches the record's own title line: the id, a colon and a space,
 // then the title. The separator is a colon because this repository's prose
 // takes no em dash, and a title read from the line keeps any colon of its own.
-var heading = regexp.MustCompile(`^# (ADR-(\d{4})): (.+)$`)
+var heading = regexp.MustCompile(`^# (ADR-(\d{4,})): (.+)$`)
 
 // Reference matches a record's id wherever it is cited.
-var Reference = regexp.MustCompile(`\bADR-(\d{4})\b`)
+var Reference = regexp.MustCompile(`\bADR-(\d{4,})\b`)
 
 // Load reads every record under root/[Dir].
 //
@@ -213,8 +222,8 @@ var Reference = regexp.MustCompile(`\bADR-(\d{4})\b`)
 // Two records with one number are refused here, at the one reader every check
 // goes through. Consumers key records by id, so a map keeps whichever was read
 // last: one decision's authority would go unchecked and a citation would reach
-// two decisions while the gate certified one. Two branches that each took the
-// next free number and then merged is how it happens.
+// two decisions while the gate certified one. A record numbered by its pull
+// request is how two branches avoid it ([Dir]'s README).
 func Load(root string) ([]Record, error) {
 	dir := filepath.Join(root, Dir)
 	entries, err := os.ReadDir(dir)
@@ -230,7 +239,7 @@ func Load(root string) ([]Record, error) {
 		m := fileName.FindStringSubmatch(e.Name())
 		if m == nil {
 			return nil, fmt.Errorf("adr: %s is not named NNNN-a-short-title.md, "+
-				"so its number cannot be read and the index cannot order it", e.Name())
+				"so its number cannot be read and nothing can cite it", e.Name())
 		}
 		n, _ := strconv.Atoi(m[1])
 		if n == 0 {
@@ -238,9 +247,8 @@ func Load(root string) ([]Record, error) {
 		}
 		if prior, dup := byNumber[n]; dup {
 			return nil, fmt.Errorf("adr: %s and %s are both numbered %04d, so "+
-				"a citation of ADR-%04d reaches two different decisions; give "+
-				"one of them the next free number and move every citation "+
-				"that means it", prior, e.Name(), n, n)
+				"a citation of ADR-%04d reaches two different decisions; a "+
+				"second decision is a pull request of its own, numbered by it", prior, e.Name(), n, n)
 		}
 		byNumber[n] = e.Name()
 		rec, err := parse(filepath.Join(dir, e.Name()), e.Name(), n)
