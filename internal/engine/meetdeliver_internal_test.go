@@ -130,6 +130,12 @@ func TestAClosingWordTakesTheMeetOffTheRun(t *testing.T) {
 	t.Parallel()
 	r := newMeetRig(t)
 	m := r.meetWithSwe(t)
+	// The closing word is the meet's last: the call's first message is filed
+	// before it, as the meet sends them. Handed after it on a record this case
+	// leaves open, it would join swe-work again by the meet's work.
+	eventually(t, "the call's first message to reach swe-work", func() bool {
+		return slices.Contains(r.wakesOn(t, "swe-work"), meetWakeID(m, 1, "swe"))
+	})
 	ev := events.New(meetFor("swe", m.Message(2, "", "", nil, "The meet closed.", false, true)),
 		tracing.TraceOf(t.Context()))
 	if _, decided := r.dispatch(t, ev, r.e.conditionsFor(nil)("swe")); !decided {
