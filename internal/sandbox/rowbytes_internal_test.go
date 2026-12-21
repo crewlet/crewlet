@@ -677,7 +677,7 @@ func worstRow(t *testing.T) PendingRun {
 		wakes := make([]SealedWake, MaxItemWakes)
 		for i := range wakes {
 			wakes[i] = SealedWake{ID: plain(MaxWakeIDBytes), Sealed: []byte(plain(MaxWakeItemBytes / MaxItemWakes)),
-				At: worstAt, From: plain(MaxWakeIDBytes)}
+				At: worstAt}
 		}
 		notes = append(notes, RunNote{ID: wakeItemID(job, plain(MaxWakeIDBytes)), Seq: math.MaxInt - len(notes),
 			At: worstAt, Served: uuid.NewString(), Place: math.MaxInt, Serves: serves()[:MaxWakeServes], For: job,
@@ -971,7 +971,7 @@ func worstRow(t *testing.T) PendingRun {
 	// other at the log's own bound.
 	end, err := owedEnd(plain(64), executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted,
 		Decision: plain(executorkeep.WordMaxBytes), Delivered: true,
-		DeliveredTo: plain(executorkeep.WordMaxBytes), Answer: plain(executorkeep.WordMaxBytes),
+		DeliveredTo:     plain(executorkeep.WordMaxBytes),
 		DeliveryUnknown: true, CompletedWork: markup(1 << 20), BlockedOn: markup(1 << 20),
 		StoppedBy: markup(executorkeep.ActorMaxBytes), StopReason: markup(1 << 20), Failure: markup(1 << 20),
 		Unkept: &executorkeep.Unkept{Loss: executorkeep.LossStoreRefused, LaunchSeq: math.MaxInt64, CaptureSeq: math.MaxInt64,
@@ -1014,8 +1014,8 @@ func worstRow(t *testing.T) PendingRun {
 	}
 	floor := fmt.Sprintf("%s@%d:%d", plain(64), uint64(math.MaxUint64), uint64(math.MaxUint64))
 	// WHO THE TURN WORKS FOR ([types.WorkingFor], ADR-0109), on the row, on
-	// its code writes as its checkout composed it ([PendingRun.CodeWorkingFor])
-	// and on the colleague's ask it answers: every field set, a seat's handle
+	// and on its code writes as its checkout composed it
+	// ([PendingRun.CodeWorkingFor]): every field set, a seat's handle
 	// and a credential's login each at [iam.MaxLogin] beside every app and a
 	// pin of every grant, though one names a seat or a credential and never
 	// both. Beside it on the row, the credential that woke the turn
@@ -1055,8 +1055,6 @@ func worstRow(t *testing.T) PendingRun {
 		}),
 		// A STORE STAMP IS WRITTEN IN UTC ([coord.StoredOn]), at its widest.
 		LaunchOpened: coord.StoredOn[coord.InRuns](worstAt),
-		// THE MESSAGES ITS JOB SENT OTHER RUNS, at their bound, for a job id.
-		RunSendsFor: uuid.NewString(), RunSends: MaxJobRunSends,
 		// THE RUN ITS TURN'S LEADS ARE KEPT FOR, a launch id as the create
 		// writes it, and how many leads that part has taken, at its widest.
 		LeadsRun: uuid.NewString(), LeadsAppended: math.MaxInt,
@@ -1094,9 +1092,6 @@ func worstRow(t *testing.T) PendingRun {
 		Answered:        handles(100),
 		AudienceHandles: handles(MaxAudienceHandles), AudienceFallback: true, Requester: plain(64),
 		RequesterLogin: plain(iam.MaxLogin), RequesterApps: slices.Clone(iam.Apps), WorkingFor: workingFor(),
-		ColleagueAsk: new(ColleagueAsk{ChannelID: plain(64), Chain: handles(32), TraceID: plain(32),
-			SpanID: plain(16), ParentSpanID: plain(16),
-			WorkingFor: workingFor()}.WithQuestion(keptQuestion(markup(1 << 20)))),
 		TraceID: plain(32), SpanID: plain(16), DelegationDepth: math.MaxInt, DelegationChain: handles(32),
 		ExecuteState: json.RawMessage(state), Charged: true, CompanyCharged: true,
 		// The widest labels each period spells.

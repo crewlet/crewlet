@@ -4,11 +4,11 @@
 // Several tables exist to answer a short-horizon question and are written on
 // every event that asks it: have I already handled this delivery, how many
 // notifications in the last second, has this fire already been claimed, has
-// this trigger already been worked, who is on this agent-to-agent channel,
-// where is each node on the config pointer. The same sweep keeps each state-log
-// domain's operation ledger ([StatelogJobs]), the coordination store's
-// removal markers ([MarkerJobs]), which no clock ages and every listing
-// re-reads, and the activation's superseded bodies ([BodyJobs]).
+// this trigger already been worked, where is each node on the config pointer.
+// The same sweep keeps each state-log domain's operation ledger
+// ([StatelogJobs]), the coordination store's removal markers ([MarkerJobs]),
+// which no clock ages and every listing re-reads, and the activation's
+// superseded bodies ([BodyJobs]).
 //
 // They were all designed to be swept — every one of their migrations says
 // so, and each ships the index a range delete needs. The failure to avoid is
@@ -137,10 +137,10 @@ func (s Scope) Valid() bool { return s == Fleet || s == NodeLocal }
 // Job is one unit of housekeeping.
 //
 // One shape for both kinds the sweep has: a range delete over a retention
-// horizon, and the state change that closes an agent-to-agent channel
-// nobody ever answered. Both are "do a bounded amount of tidying and say
-// how many rows it touched", and modelling them separately would mean two
-// loops, two error paths and two log lines saying the same thing.
+// horizon, and the state change that closes a meet nobody spoke in. Both are
+// "do a bounded amount of tidying and say how many rows it touched", and
+// modelling them separately would mean two loops, two error paths and two log
+// lines saying the same thing.
 type Job struct {
 	// Name is what the log calls it — normally the table.
 	Name string

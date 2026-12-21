@@ -119,8 +119,8 @@ type TurnRef struct {
 	// "" for none — what a question addressed to
 	// "requester" is put to. See [PendingRun.Requester].
 	Requester string
-	// WorkingFor is who the turn works for when a colleague's ask, an answer,
-	// or a colleague's write handed it on ([turnctx.Turn.WorkingFor]).
+	// WorkingFor is who the turn works for when a meet's call or a
+	// colleague's write handed it on ([turnctx.Turn.WorkingFor]).
 	WorkingFor *types.WorkingFor
 
 	// RequesterLogin and RequesterApps are the credential acting as no seat
@@ -132,12 +132,6 @@ type TurnRef struct {
 	// CeilingKind is the kind of ceiling the turn acts under, for the row
 	// ([PendingRun.CeilingKind]).
 	CeilingKind authz.CeilingKind
-
-	// ColleagueAsk is the colleague's A2A question the turn answers, nil
-	// for a turn no ask woke — written onto the row, because the segment
-	// that ends a parked turn has no trigger to read it from. See
-	// [PendingRun.ColleagueAsk].
-	ColleagueAsk *ColleagueAsk
 
 	// Deadline is when the turn's wall-clock cap ends, zero for none —
 	// written onto the row so the poll can end a run that outlasts it. See
@@ -986,9 +980,6 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		// the base this read named, never one read again — see
 		// [LaunchRequest.Base].
 		Base: req.Base,
-		// And the colleague's ask the turn answers, for the segment that
-		// ends it: that frame sees no trigger either.
-		ColleagueAsk: req.Turn.ColleagueAsk,
 		// The turn's cap, for the poll — see [PendingRun.Deadline].
 		Deadline: req.Turn.Deadline,
 		// Whose host the box is on — see [PendingRun.LaunchNode]. This

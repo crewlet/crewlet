@@ -618,23 +618,22 @@ func TestAHistogramSplitsEachBarsFailures(t *testing.T) {
 	}
 }
 
-// ONE CONVERSATION AND ONE SEAT, on the listing and its axis alike.
+// ONE SEAT, on the listing and its axis alike.
 //
-// `channel_id` names an agent-to-agent conversation's events and `agent_id` the
-// events one seat published — the seat's derived id, which two unit seats
-// sharing a role name do not share. Both go through the one predicate, so the
-// axis counts exactly the rows the listing returns.
+// `agent_id` names the events one seat published — the seat's derived id, which
+// two unit seats sharing a role name do not share. It goes through the one
+// predicate, so the axis counts exactly the rows the listing returns.
 //
-// Mutation: leave either filter out of [ListQuery]'s predicate and its rows are
+// Mutation: leave the filter out of [ListQuery]'s predicate and its rows are
 // every row.
-func TestTheChannelAndSeatFiltersNarrowTheListingAndItsAxis(t *testing.T) {
+func TestTheSeatFilterNarrowsTheListingAndItsAxis(t *testing.T) {
 	t.Parallel()
 	log := open(t).Events()
 	base := time.Now().UTC().Truncate(time.Hour).Add(-time.Hour)
 	for i, r := range []store.EventRecord{
-		{ID: "asked", Type: "a2a_asked", Tags: map[string]string{"channel_id": "ch-1", "agent_id": "id-sre"}},
-		{ID: "answered", Type: "a2a_answered", Tags: map[string]string{"channel_id": "ch-1", "agent_id": "id-ops"}},
-		{ID: "elsewhere", Type: "a2a_asked", Tags: map[string]string{"channel_id": "ch-2", "agent_id": "id-sre"}},
+		{ID: "asked", Type: "task_assigned", Tags: map[string]string{"agent_id": "id-sre"}},
+		{ID: "answered", Type: "task_assigned", Tags: map[string]string{"agent_id": "id-ops"}},
+		{ID: "elsewhere", Type: "task_assigned", Tags: map[string]string{"agent_id": "id-sre"}},
 		{ID: "unrelated", Type: "agent_phase_completed", Tags: map[string]string{"agent_role": "Site Reliability"}},
 	} {
 		r.Time, r.Category, r.Payload = base.Add(time.Duration(i)*time.Minute), "task", []byte(`{}`)
@@ -647,9 +646,8 @@ func TestTheChannelAndSeatFiltersNarrowTheListingAndItsAxis(t *testing.T) {
 		q    store.ListQuery
 		want []string
 	}{
-		{"channel", store.ListQuery{FloorAt: time.Now(), At: time.Now(), ChannelID: "ch-1"}, []string{"answered", "asked"}},
 		{"seat", store.ListQuery{FloorAt: time.Now(), At: time.Now(), AgentID: "id-sre"}, []string{"elsewhere", "asked"}},
-		{"both", store.ListQuery{FloorAt: time.Now(), At: time.Now(), ChannelID: "ch-1", AgentID: "id-sre"}, []string{"asked"}},
+		{"another seat", store.ListQuery{FloorAt: time.Now(), At: time.Now(), AgentID: "id-ops"}, []string{"answered"}},
 	} {
 		rows, err := log.List(t.Context(), c.q)
 		if err != nil {

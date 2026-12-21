@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -18,15 +17,11 @@ import (
 	"github.com/crewlet/crewlet/internal/toolname"
 )
 
-// A seat's runs see and message each other (ADR-0176). A run lists the other
-// runs its seat holds ([StageOf], [SameRequester]); sends one of them a
-// message, filed as a wake item's entry that names its sending run
-// ([SealedWake.From]), so it rides the wake items' serve, read, telling and
-// end and their share of a session read's hook takes, counted against the
-// receiving job's bound ([MaxJobRunMessages]) and the sending job's
-// ([MaxJobRunSends], [PendingStore.CountRunSend]); and parks until another
-// leaves [Holding] ([RunWait]), as a question parks it, which the engine
-// answers with how that run went. ADR-0176 holds the decisions.
+// A seat's runs see each other (ADR-0176). A run lists the other runs its seat
+// holds ([StageOf], [SameRequester]), and parks until another leaves [Holding]
+// ([RunWait]), as a question parks it, which the engine answers with how that
+// run went. Runs talk in a meet (docs/concepts/meets.md). ADR-0176 holds the
+// decisions.
 
 // RunStage is where one of a seat's runs stands, as `list_runs` and a launch's
 // brief show it ([StageOf]).
@@ -116,24 +111,9 @@ func requesterOf(run PendingRun) principal {
 	return p
 }
 
-// The bounds of what a seat's runs pass each other, each refused naming the
-// bound, never cut.
+// The bounds of a wait on another run, each refused naming the bound, never
+// cut.
 const (
-	// MaxJobRunMessages bounds the messages from other runs one job takes
-	// ([SealedWake.From]), within its [MaxJobWakes] wake items: TWO. A run's
-	// message is information about work two runs share, a branch or a finding,
-	// and one answer to it; a third between two jobs is a conversation that
-	// belongs with their requester. And never more than half the job's wake
-	// items, so another run's messages leave the requester's own follow-ups
-	// room to join.
-	MaxJobRunMessages = MaxJobWakes / 2
-
-	// MaxJobRunSends bounds the messages one job sends other runs
-	// ([PendingRun.RunSends]): TWO, the receiving bound's figure, so one job
-	// answers what it was told and says what it found, and no job fills its
-	// seat's runs with its own words.
-	MaxJobRunSends = MaxJobRunMessages
-
 	// MaxRunWaitReasonBytes bounds why a run waits on another ([RunWait]):
 	// what the question's own bound leaves beside the engine's words before
 	// it ([RunWaitQuestion]), since the reason is drawn where a parked
@@ -155,14 +135,6 @@ const runWaitPrefix = "Waiting for another run: "
 // RunWaitQuestion is the question a run parked by `wait_for_run` is drawn
 // under, as a parked question's title is: the engine's words, then reason.
 func RunWaitQuestion(reason string) string { return runWaitPrefix + reason }
-
-// ErrRunMessagesSpent is a message for a job holding [MaxJobRunMessages] from
-// other runs already; ErrRunSendsSpent one from a job that sent
-// [MaxJobRunSends].
-var (
-	ErrRunMessagesSpent = errors.New("sandbox: the run takes no more messages from other runs in this job")
-	ErrRunSendsSpent    = errors.New("sandbox: this job sent every message to other runs it may")
-)
 
 // RunWait is what a run parked by `wait_for_run` waits on
 // ([PendingRun.WaitsFor]): the run named by Turn, of the seat Seat, until it
@@ -239,64 +211,6 @@ func WaitCycle(run, target string, lookup func(turn string) (PendingRun, bool)) 
 	return true
 }
 
-// CountRunSend counts delta messages job sent other runs on turnID's record,
-// within [MaxJobRunSends]. See the contract on [PendingStore].
-//
-// ONE LIVE WRITE, pinned to the job and [ItemStatuses]: a count for an older
-// job is the job's own no longer, so the job it names starts at none.
-func (s *CoordStore) CountRunSend(ctx context.Context, turnID, job string, delta int) error {
-	var closed, spent bool
-	_, won, found, err := s.writeFound(ctx, turnID, true, Fence{}, func(run *PendingRun) bool {
-		closed, spent = false, false
-		if job == "" || run.LaunchID != job || !slices.Contains(ItemStatuses, run.Status) {
-			closed = true
-			return false
-		}
-		sent := 0
-		if run.RunSendsFor == job {
-			sent = run.RunSends
-		}
-		next := max(sent+delta, 0)
-		if delta > 0 && next > MaxJobRunSends {
-			spent = true
-			return false
-		}
-		run.RunSendsFor, run.RunSends = job, next
-		return true
-	})
-	switch {
-	case errors.Is(err, ErrRunEnding):
-		return fmt.Errorf("sandbox: run %s sends nothing now: %w", turnID, ErrWakeClosed)
-	case err != nil:
-		return err
-	case won:
-		return nil
-	case !found || closed:
-		return fmt.Errorf("sandbox: run %s's job %s sends nothing now: %w", turnID, job, ErrWakeClosed)
-	case spent:
-		return fmt.Errorf("sandbox: run %s's job %s sent %d messages to other runs: %w", turnID, job,
-			MaxJobRunSends, ErrRunSendsSpent)
-	}
-	return nil
-}
-
-// runMessagesIn is how many of job's wake items' entries in notes another run
-// sent ([SealedWake.From]).
-func runMessagesIn(notes []RunNote, job string) int {
-	n := 0
-	for _, note := range notes {
-		if !note.IsWake() || note.For != job {
-			continue
-		}
-		for _, w := range note.Wake.Wakes {
-			if w.From != "" {
-				n++
-			}
-		}
-	}
-	return n
-}
-
 // waitedOf is what the engine's carrying run on says of the run it waited for
 // ([CoordinatorOptions.WaitedFor]): nil for none, and refused where the run
 // waits on no run, or on another than the one named, so no run is told a wait
@@ -326,8 +240,7 @@ func waitedOf(run PendingRun, waited *types.RunWaited) (*types.RunWaited, error)
 
 // ReadsNotes reports whether a run of harness takes a note between its steps
 // here: whether the runner this node's manager holds for it reads them, which
-// another run's message needs ([SealedWake.From]). False with no manager or no
-// such runner.
+// a meet's message needs. False with no manager or no such runner.
 func (c *Coordinator) ReadsNotes(harness string) bool {
 	manager := c.mgr()
 	if manager == nil {

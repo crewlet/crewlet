@@ -1605,13 +1605,6 @@ func (s *refusingStore) FileWake(ctx context.Context, turnID string, filing Wake
 	return s.inner.FileWake(ctx, turnID, filing)
 }
 
-func (s *refusingStore) CountRunSend(ctx context.Context, turnID, job string, delta int) error {
-	if s.called("CountRunSend") {
-		return errRefusedCall
-	}
-	return s.inner.CountRunSend(ctx, turnID, job, delta)
-}
-
 func (s *refusingStore) ListActiveOn(ctx context.Context, on RunsOn) ([]PendingRun, error) {
 	if s.called("ListActiveOn") {
 		return nil, errRefusedCall

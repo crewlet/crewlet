@@ -496,10 +496,9 @@ func testRelatedAgent(t *testing.T, db *store.DB) {
 		TraceID: "tr-2",
 	})
 	write(t, log, store.EventRecord{
-		ID: "asked", Type: "a2a_message_sent", Source: "qa",
-		Time: base.Add(3 * time.Minute), Category: "a2a", Actor: "qa",
-		Tags: map[string]string{"channel_id": "ch-1", "sender": "eng",
-			"recipient": "qa"},
+		ID: "asked", Type: "task_assigned", Source: "eng",
+		Time: base.Add(3 * time.Minute), Category: "task", Actor: "eng",
+		Tags:    map[string]string{"requester": "eng", "recipient": "qa"},
 		TraceID: "tr-3",
 	})
 	write(t, log, store.EventRecord{
@@ -538,13 +537,13 @@ func testRelatedAgent(t *testing.T, db *store.DB) {
 	if len(set) != len(slices.Compact(slices.Clone(set))) {
 		t.Errorf("duplicate ids in %v", set)
 	}
-	// AND THE OTHER END OF THE CHANNEL IS A PARTY TOO.
+	// AND THE ADDRESSED SEAT IS A PARTY TOO.
 	other, err := log.List(ctx, store.ListQuery{FloorAt: time.Now(), At: time.Now(), RelatedAgent: "a-qa"})
 	if err != nil {
 		t.Fatalf("list the other end: %v", err)
 	}
 	if !slices.Contains(ids(other), "asked") {
-		t.Errorf("the A2A recipient's related events %v miss the message it was sent",
+		t.Errorf("the addressed seat's related events %v miss the record addressed to it",
 			ids(other))
 	}
 }

@@ -199,9 +199,9 @@ var (
 	// revisions and status ([coord.MaxApplyNameBytes]) and its error, cut to
 	// [coord.MaxApplyErrorLength], 12 KB were every byte of it escaped.
 	applyStatusHolding = holding{rest: smallValue}
-	// chatterHolding is the agent channels', the thread follows' and the seat
-	// mailboxes' buckets: a seat handle or two ([iam.MaxLogin]), a reason
-	// word ([coord.MaxFollowReasonBytes]), a count and instants.
+	// chatterHolding is the thread follows' and the seat mailboxes' buckets: a
+	// seat handle ([iam.MaxLogin]), a reason word
+	// ([coord.MaxFollowReasonBytes]) and instants.
 	chatterHolding = holding{rest: smallValue}
 	// meetsHolding is the meets bucket's: a meet's record, which names no
 	// words, at most coord.MaxMeetParticipants seats each at its bounds.

@@ -30,24 +30,6 @@ const (
 	// one on every node. Shortening it shortens that re-derived history.
 	ScheduledRunRetention = 7 * 24 * time.Hour
 
-	// ChannelRetention keeps a CLOSED agent-to-agent channel readable for
-	// a week — long enough for an operator to reconstruct an exchange from
-	// the dashboard after a weekend.
-	ChannelRetention = 7 * 24 * time.Hour
-
-	// ChannelIdleTimeout is how long an OPEN channel may stay quiet before
-	// the sweep closes it, where nothing still owes its answer.
-	//
-	// Waits with no clock-sized end are SPARED, not timed (internal/a2a's
-	// Owed). The longest silence left is a delivery a dead node held
-	// unacknowledged: ack wait (jetstream.DefaultAckWait, 30 min), the next
-	// holder's lease (seat.SeatLeaseTTL, 45 s), then its dispatch, which
-	// writes the run's record before the first launch: about half an hour.
-	// An hour doubles it for margin: closing early drops an answer on its
-	// way, closing late only delays a2a_channel_closed.
-	// TestAnIdleAskOutlastsTheSilenceOfOneStillOwed (internal/engine) holds it.
-	ChannelIdleTimeout = time.Hour
-
 	// RevisionRetention is how long a superseded company_config revision
 	// is kept.
 	//
@@ -191,60 +173,6 @@ func StatelogJobs(domains map[string]OpsHorizon) []Job {
 	return jobs
 }
 
-// Channels is the half of the agent-to-agent surface this sweep drives.
-//
-// DECLARED HERE, by the caller, and narrowed to two methods — which is what
-// changed the shape of this job rather than only its type. It used to take
-// a2a.Store and close idle channels through it directly, and that close
-// returned the channels it closed precisely so its caller could announce them;
-// this one threw the list away, so a swept close was the one channel ending
-// that published no event at all. Closing is now asked of internal/a2a, which
-// owns what a close means on the wire — and which asks, before each one,
-// whether the channel's answer is still owed — and internal/maintenance stays a
-// scheduler of jobs rather than a second author of event payloads. a2a.Sweeper
-// is the implementation.
-type Channels interface {
-	// SweepIdle closes every channel idle since before cutoff whose answer
-	// is no longer owed, announces each one, and reports how many it
-	// closed.
-	SweepIdle(ctx context.Context, cutoff time.Time) (int, error)
-
-	// Purge deletes channels closed before cutoff.
-	Purge(ctx context.Context, cutoff time.Time) (int64, error)
-}
-
-// ChannelJobs is the sweep for agent-to-agent channels: close what nobody will
-// answer, then delete what has been closed long enough.
-//
-// TWO jobs: closing is a state change, deleting is garbage collection, and a
-// channel closed this tick gets a week for an operator to read it.
-//
-// A shared record swept here, an exception to the coordination store's
-// retention rule (the mailboxes and [MarkerJobs] are the others): a bucket's
-// age cannot tell an OPEN channel from a closed one, so a TTL would reap the
-// authorization record of an ask still awaiting its answer. Both halves are
-// decisions under the singleton duty. See coord.Channels and
-// internal/store/schema/0012.
-func ChannelJobs(c Channels) []Job {
-	if c == nil {
-		return nil
-	}
-	return []Job{
-		{
-			// The CUTOFF is what this job acts on and the tick's `now` is
-			// not: the sweeper reads its own clock for the close instant,
-			// so a channel's closed_at and the event's duration come from
-			// one reading rather than two.
-			Name: "a2a_channels_idle", Scope: Fleet, Horizon: Fixed(ChannelIdleTimeout),
-			Run: func(ctx context.Context, _, cutoff time.Time) (int64, error) {
-				closed, err := c.SweepIdle(ctx, cutoff)
-				return int64(closed), err
-			},
-		},
-		Purge("a2a_channels", Fleet, Fixed(ChannelRetention), c.Purge),
-	}
-}
-
 // Markers is the coordination store's marker sweep. Declared here, by the
 // consumer, like every other seam in this tree; coord.Fleet is the
 // implementation.
@@ -265,9 +193,9 @@ type Markers interface {
 // secrets) whose record is gone because its node stopped between the two
 // removals. The swept count is both kinds.
 //
-// A shared record swept here, as the channels, mailboxes and chat read state
-// are: these buckets hold records no clock may reap (an open ask, a parked
-// run, a credential). [Fleet]: one copy, so N sweepers would be N times the
+// A shared record swept here, as the meets, mailboxes and chat read state are:
+// these buckets hold records no clock may reap (an open meet, a parked run, a
+// credential). [Fleet]: one copy, so N sweepers would be N times the
 // purges. Its horizon, [coord.MarkerRetention], is where the value is argued.
 func MarkerJobs(m Markers) []Job {
 	if m == nil {
