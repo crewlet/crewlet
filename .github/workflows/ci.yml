@@ -234,7 +234,8 @@ jobs:
   # THE DCO GATE, the one job whose subject is git history rather than the tree:
   # a missing trailer is repaired by rewriting the commit, which costs least
   # before anyone has reviewed it. `make signoff-check` runs the same script
-  # locally.
+  # locally. Beside it, the ADR number gate, which also judges what a pull
+  # request adds rather than the tree.
   #
   # Nothing checked this until it existed, and 61 of the 361 non-merge commits
   # behind it carry no trailer, which is what a convention held by memory alone
@@ -269,6 +270,16 @@ jobs:
       # failing certifies nothing, and one that starts failing wedges every pull
       # request.
       - run: scripts/check-signoff_test.sh
+      # A record the pull request adds under adr/ takes its number
+      # (adr/README.md), so two open at once never take one: the other half of
+      # what a pull request adds that only its history shows.
+      - name: every decision record added is numbered by its pull request
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: scripts/check-adr-numbers.sh "$BASE_SHA" "$HEAD_SHA" "$PR_NUMBER"
+      - run: scripts/check-adr-numbers_test.sh
 
   # THE DASHBOARD'S GATES: `dashboard-lint` (prettier), `dashboard-check` (the
   # rebuild-and-diff below) and `dashboard-test` (typecheck, Vitest and the

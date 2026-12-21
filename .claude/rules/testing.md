@@ -6,14 +6,14 @@ paths:
   - "**/*.test.ts"
   - "{Makefile,.golangci.yml,.github/workflows/ci.yml}"
   - "internal/{skipgate,solo,fixedwait,e2e}/**"
-  - "scripts/check-signoff*"
+  - "scripts/check-*"
   - ".claude/worktrees/*/**/*_test.go"
   - ".claude/worktrees/*/**/*test/*.go"
   - ".claude/worktrees/*/**/testdata/**"
   - ".claude/worktrees/*/**/*.test.ts"
   - ".claude/worktrees/*/{Makefile,.golangci.yml,.github/workflows/ci.yml}"
   - ".claude/worktrees/*/internal/{skipgate,solo,fixedwait,e2e}/**"
-  - ".claude/worktrees/*/scripts/check-signoff*"
+  - ".claude/worktrees/*/scripts/check-*"
 ---
 
 # Gates and Tests
@@ -22,7 +22,7 @@ paths:
 ## What `make check` runs
 - `gofmt -l` over `go run ./internal/sourcetree/gofiles`, and `golangci-lint run`'s stricter `gofmt` (with `simplify`) and `goimports`: a redundant composite-literal type passes the first and fails the second (`CLAUDE.md` says how to repair both)
 - `go mod tidy -diff` (`make tidy` applies it)
-- `scripts/check-signoff.sh` and its suite `scripts/check-signoff_test.sh`
+- `scripts/check-signoff.sh` and suites `scripts/check-{signoff,adr-numbers}_test.sh`
 - `scripts/git-pin_test.sh` (`make git-test`), `scripts/chromium-pin_test.sh` (`make chromium-test`), `scripts/node-pin_test.sh` (`make node-test`) and `scripts/sherpa-pin_test.sh` (`make speech-pin-test`): the recipes' and weekly pin checks' suites, offline, building nothing; git's and Node's need GnuPG and `xz`, Chromium's `zip` and `unzip`
 - `scripts/playwright-tree_test.sh` (`make playwright-tree-test`): the Playwright tree recipe's suite, against a stand-in registry and reading no network; it needs `node` and an npm of `MinNPMMajor` or newer
 - `go vet ./...`, the only vet (both test targets run `go test -vet=off`)
