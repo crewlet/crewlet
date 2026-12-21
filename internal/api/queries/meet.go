@@ -67,7 +67,8 @@ type MeetRow struct {
 	Status       string            `json:"status"`
 	Budget       int               `json:"budget"`
 	Used         int               `json:"used"`
-	// ClosedBy is the seat that closed it, empty when the engine did.
+	// ClosedBy is the key of the participant that closed it (its seat's
+	// handle, or `<seat>/<turn id>` for a run), empty when the engine did.
 	ClosedBy      string     `json:"closed_by"`
 	CloseReason   string     `json:"close_reason"`
 	OutcomePosted *named.Ref `json:"outcome_posted,omitempty"`
@@ -84,10 +85,13 @@ type MeetCaller struct {
 	WorksFor string `json:"works_for"`
 }
 
-// MeetParticipant is one called seat, with its answer to the outcome folded
-// in from the record's confirmations.
+// MeetParticipant is one called seat, or one run of the caller's seat, with a
+// seat's answer to the outcome folded in from the record's confirmations: a
+// run gives none (meet.ErrRunAnswers).
 type MeetParticipant struct {
-	Seat   string `json:"seat"`
+	Seat string `json:"seat"`
+	// Run is a run participant's turn id, empty for a seat's own place.
+	Run    string `json:"run"`
 	Needed bool   `json:"needed"`
 	State  string `json:"state"`
 	How    string `json:"how"`
@@ -122,9 +126,10 @@ type MeetAnswer struct {
 type MeetMessage struct {
 	Seq int    `json:"seq"`
 	At  string `json:"at"`
-	// From is the seat that wrote it, empty for the engine's own word.
+	// From is the key of the participant that wrote it (as ClosedBy), empty
+	// for the engine's own word.
 	From string `json:"from"`
-	// To is the seats it was addressed to, empty for everyone in the meet.
+	// To is the keys it was addressed to, empty for everyone in the meet.
 	To         []string `json:"to"`
 	Words      string   `json:"words" untrusted:"fence"`
 	AsksAnswer bool     `json:"asks_answer"`
@@ -163,8 +168,8 @@ func (s Sources) meets(ctx context.Context, p Params) (any, error) {
 	}
 	rows := make([]MeetRow, 0, len(all))
 	for _, m := range all {
-		// The caller is the record's first participant, so a seat is matched
-		// on the participants alone.
+		// The caller is the record's first participant, and a run joins only
+		// its caller's meet, so a seat is matched by its own key alone.
 		if _, in := m.Participant(seat); keep(m) && (seat == "" || in) {
 			rows = append(rows, meetRow(m))
 		}
@@ -252,9 +257,12 @@ func meetRow(m meet.Meet) MeetRow {
 	}
 	parts := make([]MeetParticipant, 0, len(m.Participants))
 	for _, p := range m.Participants {
-		v := verdicts[p.Seat]
+		var v meet.Confirmation
+		if p.Run == "" {
+			v = verdicts[p.Seat]
+		}
 		parts = append(parts, MeetParticipant{
-			Seat: p.Seat, Needed: p.Needed, State: string(p.State), How: string(p.How),
+			Seat: p.Seat, Run: p.Run, Needed: p.Needed, State: string(p.State), How: string(p.How),
 			Reason: string(p.Reason), At: isoOrEmpty(p.At), Waiting: waitingOf(p.Waiting),
 			TurnID: p.TurnID, LaunchID: p.LaunchID, Verdict: string(v.Verdict), VerdictAt: isoOrEmpty(v.At),
 		})

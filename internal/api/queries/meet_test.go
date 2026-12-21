@@ -25,14 +25,19 @@ import (
 func meetOpened() time.Time { return time.Now().UTC().Add(-time.Hour).Truncate(time.Millisecond) }
 
 // recordMeet opens a meet of caller with seats on the record, as the call
-// writes it, after edit has moved it on.
+// writes it, after edit has moved it on. A `<seat>/<turn id>` key among seats
+// is a run of the caller's seat.
 func recordMeet(t *testing.T, s *meet.Store, caller string, seats []string, at time.Time,
 	edit func(*meet.Meet)) meet.Meet {
 
 	t.Helper()
 	called := make([]meet.Participant, 0, len(seats))
-	for _, seat := range seats {
-		called = append(called, meet.Participant{Seat: seat, Needed: true, State: meet.StateCalled})
+	for _, key := range seats {
+		seat, run, err := meet.ParseKey(key)
+		if err != nil {
+			t.Fatalf("ParseKey: %v", err)
+		}
+		called = append(called, meet.Participant{Seat: seat, Run: run, Needed: true, State: meet.StateCalled})
 	}
 	m, _, err := meet.Open(uuid.New(), meet.Call{Caller: meet.Caller{Seat: caller, TurnID: "turn-" + caller},
 		Summary: caller + " settles it"}, called, at)
@@ -68,22 +73,26 @@ func publish(t *testing.T, log *store.EventLog, id string, at time.Time, e inter
 // across data nodes, and their clocks are not its order: the meet numbers
 // every message (`seq`). The record says who was called and where each
 // stands; the rows say what was said, the outcome and why a seat objected,
-// which the record keeps no words of.
+// which the record keeps no words of. A run of the caller's seat is a
+// participant of its own, named by its turn id, and answers nothing for its
+// seat.
 //
 // Mutation: read the rows from the asker's store alone, order the messages by
-// time, file a confirmation as an objection, or leave the verdicts off the
-// participants, and a case fails.
+// time, file a confirmation as an objection, leave the verdicts off the
+// participants, drop a run's turn id, or give a run its seat's verdict, and a
+// case fails.
 func TestAMeetIsReadWholeAcrossTheFleetInItsOwnOrder(t *testing.T) {
 	t.Parallel()
 	fleet, a, b := twoNodes(t)
 	records := meet.NewStore(coordmemory.NewFleet())
 	at := meetOpened()
-	m := recordMeet(t, records, "lead", []string{"eng", "qa"}, at, func(m *meet.Meet) {
+	m := recordMeet(t, records, "lead", []string{"eng", "qa", "lead/turn-lead-2"}, at, func(m *meet.Meet) {
 		m.Participants[1].State, m.Participants[1].How, m.Participants[1].TurnID = meet.StateJoined,
 			meet.HowRun, "turn-eng"
 		m.Participants[2].State, m.Participants[2].Reason = meet.StateDeclined, meet.ReasonConversationHeld
 		m.ClosedAt, m.ClosedBy, m.CloseReason = at.Add(10*time.Minute), "lead", meet.CloseOutcome
-		m.Confirmations = []meet.Confirmation{{Seat: "eng", Verdict: meet.VerdictObject, At: at.Add(11 * time.Minute)}}
+		m.Confirmations = []meet.Confirmation{{Seat: "eng", Verdict: meet.VerdictObject, At: at.Add(11 * time.Minute)},
+			{Seat: "lead", Verdict: meet.VerdictConfirm, At: at.Add(11 * time.Minute)}}
 	})
 	other := uuid.New()
 	// Message 1 is written LATER by node-b's clock than message 2 by node-a's.
@@ -92,7 +101,10 @@ func TestAMeetIsReadWholeAcrossTheFleetInItsOwnOrder(t *testing.T) {
 	publish(t, a, "said-2", at.Add(time.Minute), types.MeetMessageSent{MeetID: m.ID, Seq: 2, Sender: "eng",
 		Content: "not without the rollback", TurnID: "turn-eng"})
 	publish(t, a, "said-3", at.Add(4*time.Minute), types.MeetMessageSent{MeetID: m.ID, Seq: 3,
-		Content: "qa could not join", Closing: true})
+		Content: "qa could not join"})
+	publish(t, b, "said-4", at.Add(5*time.Minute), types.MeetMessageSent{MeetID: m.ID, Seq: 4,
+		Sender: "lead/turn-lead-2", To: []string{"eng"}, Content: "the rollback is merged", Closing: true,
+		TurnID: "turn-lead-2"})
 	publish(t, b, "closed", at.Add(10*time.Minute), types.MeetClosed{MeetID: m.ID, ClosedBy: "lead",
 		CloseReason: string(meet.CloseOutcome), Outcome: "ship monday, rollback first", MessageCount: 3})
 	publish(t, a, "agreed", at.Add(11*time.Minute), types.MeetConfirmed{MeetID: m.ID, Seat: "lead",
@@ -116,8 +128,8 @@ func TestAMeetIsReadWholeAcrossTheFleetInItsOwnOrder(t *testing.T) {
 			t.Errorf("message %d's to is null, which the wire declares a list", msg.Seq)
 		}
 	}
-	if !slices.Equal(seqs, []int{1, 2, 3}) || !slices.Equal(from, []string{"lead", "eng", ""}) {
-		t.Errorf("messages %v from %v, want 1, 2, 3 from lead, eng and the engine", seqs, from)
+	if !slices.Equal(seqs, []int{1, 2, 3, 4}) || !slices.Equal(from, []string{"lead", "eng", "", "lead/turn-lead-2"}) {
+		t.Errorf("messages %v from %v, want 1 to 4 from lead, eng, the engine and lead's run", seqs, from)
 	}
 	if len(got.Objections) != 1 || got.Objections[0].Seat != "eng" || got.Objections[0].Reason != "monday is a freeze" {
 		t.Errorf("objections %+v, want eng's alone, with its reason", got.Objections)
@@ -130,7 +142,15 @@ func TestAMeetIsReadWholeAcrossTheFleetInItsOwnOrder(t *testing.T) {
 	}
 	byseat := map[string]queries.MeetParticipant{}
 	for _, p := range got.Meet.Participants {
-		byseat[p.Seat] = p
+		key := p.Seat
+		if p.Run != "" {
+			key += "/" + p.Run
+		}
+		byseat[key] = p
+	}
+	if run := byseat["lead/turn-lead-2"]; run.Seat != "lead" || run.Verdict != "" || byseat["lead"].Verdict != "confirm" {
+		t.Errorf("lead's run %+v beside lead %+v, want the run named by its turn id with no verdict, "+
+			"and lead's own confirming", run, byseat["lead"])
 	}
 	if byseat["eng"].Verdict != "object" || byseat["qa"].Reason != "conversation_held" ||
 		got.Meet.CloseReason != "outcome" || got.Meet.Status != "closed" {
