@@ -154,14 +154,14 @@ func TestTwoTakesOfQwensMetaKeepEachOnesNewerFacts(t *testing.T) {
 
 // THE USER FILE'S COUNT OF NOTES SINCE ITS DREAM ADDS BOTH BOXES' NOTES,
 // unless one dreamt: where neither side's lastDreamAt moved, the count is the
-// base's plus each side's increment, the base's found by its digest alone (a
-// base with none counting from zero, one no count in reach spells keeping the
-// larger); where one dreamt its count stands, and where both did, the later
-// dream's.
+// base's plus each side's increment, the base's the one it kept whole
+// ([BaseValuer]), however far both sides ran past it, and 0 where it kept none
+// (no count, or its digest alone); where one dreamt its count stands, and
+// where both did, the later dream's.
 //
 // Mutations, each red: take the later updatedAt's count; drop a side's
-// increment; keep a side that did not dream over one that did; keep the earlier
-// dream's count.
+// increment; ignore the base's count; take two equal counts as one; keep a
+// side that did not dream over one that did; keep the earlier dream's count.
 func TestQwensUserCountAddsBothBoxesNotesUnlessOneDreamt(t *testing.T) {
 	t.Parallel()
 	user := func(count int, dreamt, updated string) string {
@@ -183,14 +183,57 @@ func TestQwensUserCountAddsBothBoxesNotesUnlessOneDreamt(t *testing.T) {
 		{"neither dreamt", user(5, d0, "2026-12-21T10:00:00.000Z"), base, user(4, d0, "2026-12-21T09:00:00.000Z"), 7},
 		{"no base count", user(5, d0, "2026-12-21T10:00:00.000Z"), qwenMeta(t, "version", 1, "lastDreamAt", d0),
 			user(4, d0, "2026-12-21T09:00:00.000Z"), 9},
-		{"a base no count spells", user(5, d0, "2026-12-21T10:00:00.000Z"),
-			strings.Replace(base, `"dirtyMutations": 2`, `"dirtyMutations": 2.0`, 1), user(4, d0, "2026-12-21T09:00:00.000Z"), 5},
+		{"both thousands of notes past the base", user(5000, d0, "2026-12-21T10:00:00.000Z"), base,
+			user(4000, d0, "2026-12-21T09:00:00.000Z"), 8998},
+		{"both as many notes", user(4, d0, "2026-12-21T10:00:00.000Z"), base, user(4, d0, "2026-12-21T09:00:00.000Z"), 6},
 		{"the kept copy dreamt", user(0, d1, "2026-12-21T09:00:00.000Z"), base, user(4, d0, "2026-12-21T10:00:00.000Z"), 0},
 		{"the turn dreamt", user(5, d0, "2026-12-21T10:00:00.000Z"), base, user(1, d1, "2026-12-21T09:00:00.000Z"), 1},
 		{"both dreamt", user(3, d2, "2026-12-21T09:40:00.000Z"), base, user(1, d1, "2026-12-21T10:00:00.000Z"), 3},
 	} {
 		if got := count(c.stored, c.base, c.turned); got != c.want {
 			t.Errorf("%s: the count merged as %v, want %v", c.name, got, c.want)
+		}
+	}
+	digests := BaseOf(QwenMemoryMeta, base)
+	for i := range digests.Entries {
+		digests.Entries[i].Text = ""
+	}
+	m, err := MergeOn(QwenMemoryMeta, ptr(user(5, d0, "2026-12-21T10:00:00.000Z")), &digests,
+		ptr(user(4, d0, "2026-12-21T09:00:00.000Z")))
+	var got struct{ DirtyMutations int }
+	if err != nil || m.Content == nil || json.Unmarshal([]byte(*m.Content), &got) != nil || got.DirtyMutations != 9 {
+		t.Errorf("over a base of digests alone the count merged as %q, %v; want 9, counted from 0", shown(m), err)
+	}
+}
+
+// A BASE KEEPS THE TEXT ONLY OF WHAT ITS FORMAT READS, AND A WRITER TRUSTS IT
+// ONLY AS ITS DIGEST AND ITS CAP SAY: BaseOf keeps the count's member whole and
+// every other entry by its digest alone; a base whose kept text is not its
+// digest's, or past [BaseValueMaxBytes], is one no writer takes as its box's.
+//
+// Mutations, each red: keep every entry's text; leave Within's text
+// unchecked; drop its cap.
+func TestABaseKeepsOnlyTheTextItsFormatReadsAndAWriterHoldsItToItsDigest(t *testing.T) {
+	t.Parallel()
+	content := qwenMeta(t, "version", 1, "dirtyMutations", 3, "lastDreamAt", "2026-12-19T08:00:00.000Z")
+	base := BaseOf(QwenMemoryMeta, content)
+	for _, e := range base.Entries {
+		if want := map[bool]string{true: `  "dirtyMutations": 3`}[e.Key == "dirtyMutations"]; e.Text != want {
+			t.Errorf("the base keeps %s's text %q, want %q", e.Key, e.Text, want)
+		}
+	}
+	if !base.Within() {
+		t.Errorf("the base %+v is not one a writer takes", base)
+	}
+	long := `  "dirtyMutations": ` + strings.Repeat("1", BaseValueMaxBytes)
+	for name, e := range map[string]EntryDigest{
+		"another count's text": {Key: "dirtyMutations", Digest: FileDigest(`  "dirtyMutations": 3`),
+			Text: `  "dirtyMutations": 0`},
+		"text past the cap": {Key: "dirtyMutations", Digest: FileDigest(long), Text: long},
+	} {
+		forged := FileBase{Digest: base.Digest, Entries: []EntryDigest{e}}
+		if forged.Within() {
+			t.Errorf("a base keeping %s is one a writer takes", name)
 		}
 	}
 }

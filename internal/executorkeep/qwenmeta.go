@@ -53,20 +53,19 @@ var qwenMetaGroups = []qwenMetaGroup{
 	}},
 }
 
-// qwenMetaMutations is the user file's count of note writes since its dream.
+// qwenMetaMutations is the user file's count of note writes since its dream,
+// whose base value its merge reads ([qwenMemoryMeta.BaseValues]).
 const qwenMetaMutations = "dirtyMutations"
-
-// qwenMetaMutationsSearch bounds the counts below the smaller side's a merge
-// tries for the base's, whose digest alone crosses ([FileBase]): each note a
-// job writes adds one, so a job's own increments stay far below it, while a
-// count a box made up costs a writer no more than this many digests.
-const qwenMetaMutationsSearch = 4096
 
 // qwenMetaMember opens a top-level member: two spaces and the name's quote,
 // where a nested line has four or more.
 const qwenMetaMember = `  "`
 
 func (qwenMemoryMeta) Name() string { return "qwen_memory_meta" }
+
+// BaseValues implements [BaseValuer]: the count both sides add to needs the
+// base's own ([qwenMerge.mutations]).
+func (qwenMemoryMeta) BaseValues() []string { return []string{qwenMetaMutations} }
 
 func (q qwenMemoryMeta) Split(content string) ([]Entry, error) {
 	var top map[string]json.RawMessage
@@ -127,8 +126,8 @@ func (qwenMemoryMeta) Join(entries []Entry) string {
 }
 
 // Resolve implements [Resolver] by the package doc's rule.
-func (q qwenMemoryMeta) Resolve(stored, captured []Entry, base map[string]string) []Entry {
-	m := qwenMerge{sides: [2]map[string]string{byKey(stored), byKey(captured)}, base: base,
+func (q qwenMemoryMeta) Resolve(stored, captured []Entry, base, values map[string]string) []Entry {
+	m := qwenMerge{sides: [2]map[string]string{byKey(stored), byKey(captured)}, base: base, values: values,
 		decided: map[string]*string{}}
 	m.updated = m.later(qwenStampOf("updatedAt"), qwenCaptured)
 	for _, g := range qwenMetaGroups {
@@ -153,14 +152,15 @@ func (q qwenMemoryMeta) Resolve(stored, captured []Entry, base map[string]string
 		switch {
 		case !m.changed(qwenCaptured, k):
 			m.take(qwenStored, k)
-		case !m.both(k):
-			m.take(qwenCaptured, k)
-		case k == qwenMetaMutations:
+		case k == qwenMetaMutations && m.changed(qwenStored, k):
+			// Both counted, if to one number: each side's notes are its own.
 			if text, ok := m.mutations(); ok {
 				m.decided[k] = &text
 				continue
 			}
 			m.take(m.updated, k)
+		case !m.both(k):
+			m.take(qwenCaptured, k)
 		default: // updatedAt itself among them: the later of the two
 			m.take(m.updated, k)
 		}
@@ -175,11 +175,12 @@ const (
 )
 
 // qwenMerge is one [qwenMemoryMeta.Resolve]: each side's members by name, the
-// base's digests, the side whose updatedAt is later, and each member decided,
-// nil for one the merged file lacks.
+// base's digests and the members it kept whole, the side whose updatedAt is
+// later, and each member decided, nil for one the merged file lacks.
 type qwenMerge struct {
 	sides   [2]map[string]string
 	base    map[string]string
+	values  map[string]string
 	updated int
 	decided map[string]*string
 }
@@ -222,8 +223,7 @@ func (m *qwenMerge) take(side int, k string) {
 // mutations is the user file's count where both sides changed it: a side that
 // dreamt since the base, its lastDreamAt moved, keeps its own count (the later
 // dream's where both did); else the base's count plus each side's increment,
-// the base's found by its digest among the counts it can be, the larger
-// side's where none matches. False where a side's count is no count.
+// the base's 0 where it kept none. False where a side's count is no count.
 func (m *qwenMerge) mutations() (string, bool) {
 	sDreamt, cDreamt := m.changed(qwenStored, "lastDreamAt"), m.changed(qwenCaptured, "lastDreamAt")
 	switch {
@@ -239,17 +239,8 @@ func (m *qwenMerge) mutations() (string, bool) {
 	if !okS || !okC {
 		return "", false
 	}
-	was, had := m.base[qwenMetaMutations]
-	if !had {
-		return qwenMutationsText(sn + cn), true
-	}
-	low := min(sn, cn)
-	for n := low; n >= 0 && n > low-qwenMetaMutationsSearch; n-- {
-		if FileDigest(qwenMutationsText(n)) == was {
-			return qwenMutationsText(sn + cn - n), true
-		}
-	}
-	return qwenMutationsText(max(sn, cn)), true
+	was, _ := qwenCount(m.values[qwenMetaMutations])
+	return qwenMutationsText(sn + cn - was), true
 }
 
 // qwenMetaOrder is decided's present members in stored's order, each one only

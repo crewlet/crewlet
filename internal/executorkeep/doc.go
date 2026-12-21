@@ -129,9 +129,8 @@
 // tie. The user file's dirtyMutations counts
 // the notes written since its dream: where a side dreamt since the base (its
 // lastDreamAt moved) its count stands, the later dream's where both did; else
-// it is the base's count plus each side's increment. Only the base's digest
-// crosses ([FileBase]), so the base's count is the one below both sides'
-// whose member's digest it is, the larger side's where none in reach is. The
+// it is the base's count plus each side's increment, the base keeping that
+// member whole beside its digest ([BaseValuer]), 0 where it kept none. The
 // user file's status and pendingReason follow updatedAt: Qwen derives them
 // from the count again at the next note written (read: 0.28.4's
 // recordUserAutoMemoryMutation). A copy not in Qwen's layout merges whole
