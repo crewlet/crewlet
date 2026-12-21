@@ -401,3 +401,83 @@ func TestQwensProjectSkillsAreTheSeatsNeverTheRunsNamespace(t *testing.T) {
 		}
 	}
 }
+
+// QWEN CODE'S DREAM STATE TRAVELS WITH THE SEAT, ITS LOCKS AND CURSOR NEVER:
+// each project's meta.json and the home's user-memory-meta.json say when its
+// dreams last ran, so a launch restores both where 0.28.4 reads them and a take
+// hands back the run's rewrite of each, against its base and marked unloaded;
+// the extractor's cursor, a project's consolidation.lock and the user dream's
+// user-memory-consolidation.lock beside the user gate never leave the box.
+//
+// Mutations, each red: put meta.json back in the row's Never; drop the
+// user-memory-meta.json scope; list a file scope as a directory; mkdir a file
+// scope's path at the restore; drop the row's Unloaded.
+func TestQwensDreamStateTravelsWithTheSeatAndItsLocksNever(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	_, box, _ := memoryBox(t)
+	r, paths := NewQwenCode(), PathsFor(box)
+	stored := qwenMemoryDir + "/projects/" + memoryKeyToken + "/"
+	mem := &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{
+		{Path: stored + "meta.json", Content: `{"version":1,"lastDreamAt":"2026-12-20T09:00:00.000Z"}`},
+		{Path: qwenUserMeta, Content: `{"dirtyMutations":2,"lastDreamAt":"2026-12-19T09:00:00.000Z"}`},
+		{Path: stored + "memory/MEMORY.md", Content: "- [a](project/a.md) — a\n"}}}
+	req := sandbox.RunRequest{Memory: mem}
+	setup, err := r.clearMemory(ctx, box, paths, req, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = r.restoreMemory(ctx, box, paths, req, setup); err != nil {
+		t.Fatalf("restoreMemory: %v", err)
+	}
+	realpath, err := boxWorkspace(ctx, box, paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, ok := qwenProjectKey(realpath)
+	if !ok {
+		t.Fatalf("the box's workspace %q has no key", realpath)
+	}
+	project := filepath.Join(paths.QwenMemoryDir(), "projects", key)
+	for at, want := range map[string]string{filepath.Join(project, "meta.json"): mem.Files[0].Content,
+		filepath.Join(paths.Home, qwenUserMeta): mem.Files[1].Content} {
+		if got, err := os.ReadFile(at); err != nil || string(got) != want {
+			t.Errorf("%s restored as %q (%v), want the seat's %q", at, got, err, want)
+		}
+	}
+
+	dreamt := `{"version":1,"lastDreamAt":"2026-12-21T09:00:00.000Z","lastDreamSessionId":"s"}`
+	userDreamt := `{"dirtyMutations":0,"lastDreamAt":"2026-12-21T09:00:00.000Z"}`
+	rel, err := filepath.Rel(paths.Home, project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(t, paths.Home, rel+"/meta.json", dreamt)
+	put(t, paths.Home, qwenUserMeta, userDreamt)
+	put(t, paths.Home, rel+"/extract-cursor.json", `{"sessionId":"s","offset":9}`)
+	put(t, paths.Home, rel+"/consolidation.lock", "4242\n")
+	put(t, paths.Home, qwenMemoryDir+"/user-memory-consolidation.lock", "4242\n")
+	take, err := r.TakeMemory(ctx, box, nil)
+	if err != nil {
+		t.Fatalf("TakeMemory: %v", err)
+	}
+	changes := changesByPath(take)
+	for p, want := range map[string]string{stored + "meta.json": dreamt, qwenUserMeta: userDreamt} {
+		c, ok := changes[p]
+		switch {
+		case !ok || c.Captured == nil || *c.Captured != want:
+			t.Errorf("the take hands back %s as %+v, want the run's %q", p, c, want)
+		case c.Base == nil || !c.Unloaded || c.Format != executorkeep.WholeFile.Name():
+			t.Errorf("%s comes back with base %v, unloaded %v, format %q: want its base, unloaded, whole",
+				p, c.Base, c.Unloaded, c.Format)
+		}
+	}
+	if len(changes) != 2 {
+		t.Errorf("the take changes %v, want the two gates alone", keysOf(changes))
+	}
+	for _, f := range take.LeftOut.Files {
+		if strings.Contains(f.Path, "lock") || strings.Contains(f.Path, "cursor") {
+			t.Errorf("the take names %s (%s): a lock or the cursor is never the seat's", f.Path, f.Why)
+		}
+	}
+}

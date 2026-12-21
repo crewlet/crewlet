@@ -27,6 +27,16 @@ const qwenKeyMax = 255
 // ([Paths.QwenMemoryDir]).
 const qwenMemoryDir = ".qwen-memory"
 
+// qwenUserMeta is the user-level dream's gate, under the box's home: 0.28.4
+// writes it after any user note is written (measured,
+// testdata/qwen/0.28.4/memory/measured.txt) and gates the dream over the user
+// notes on its dirtyMutations and lastDreamAt (read, its bundle). Each
+// project's gate is its projects/<key>/meta.json, which extraction writes and
+// the dream stamps (testdata/qwen/0.28.4/dream/measured.json), 24 hours after
+// lastDreamAt beside five sessions since in the box's own chats, which only a
+// kept box holds (read, its bundle's scheduleDream).
+const qwenUserMeta = qwenMemoryDir + "/user-memory-meta.json"
+
 // qwenSkillsDir is where Qwen 0.28.4's skill review writes the skills it makes,
 // each `auto-skill-<name>/SKILL.md`: the project skills directory of the
 // directory it started in, the box's workspace, which it lists at the project

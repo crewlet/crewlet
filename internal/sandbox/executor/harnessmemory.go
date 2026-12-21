@@ -295,12 +295,21 @@ type memoryStore struct {
 type memoryOthers func(ctx context.Context, box sandbox.Sandbox, paths Paths, read memoryRead) (
 	seeded map[string]bool, err error)
 
-// memoryScope is one carried directory of a runner's memory.
+// memoryScope is one carried directory of a runner's memory, or one file.
 type memoryScope struct {
 	// Dir is where the set keeps the scope under Root ([memoryScope.stored]),
 	// and where a box holds it unless the scope is placed.
 	Dir  string
 	Kind executorkeep.FileKind
+
+	// File is a scope that is the one file at Dir, never a directory: a
+	// harness's state kept beside its directories, where a directory scope
+	// would hold its lock too. A listing reads that path alone, never walking
+	// it, and reads a directory or a link there as no file; a clear removes it
+	// as a file (`rm -f`), so a link goes and its target stays, and a
+	// directory stands and leaves the scope out ([memoryLaunch.Uncleared]).
+	// Never keyed, placed, shared, stated or announced, each a directory.
+	File bool
 
 	// Key, on a keyed scope, is the directory under Dir its harness keeps
 	// the box's memory in, named from the realpath of the harness's start
@@ -375,6 +384,15 @@ func (s memoryScope) stored() string {
 		return path.Join(s.Dir, memoryKeyToken)
 	}
 	return s.Dir
+}
+
+// holds reports whether rel, a stored path under Root, lies in s: is its
+// file, or lies under its directory.
+func (s memoryScope) holds(rel string) bool {
+	if s.File {
+		return rel == s.stored()
+	}
+	return within(rel, s.stored())
 }
 
 // inBox is where s's files lie in a box whose placed scopes places names, by
@@ -749,23 +767,26 @@ var harnessMemory = map[string]memoryStore{
 	QwenCodeName: {State: memoryOn, Name: "Qwen Code", Root: func(p Paths) string { return p.Home },
 		Scopes: []memoryScope{{Dir: qwenMemoryDir + "/memories", Kind: executorkeep.FileMemory},
 			{Dir: qwenMemoryDir + "/projects", Kind: executorkeep.FileMemory, Key: qwenProjectKey},
+			// A file: its lock, user-memory-consolidation.lock, lies beside it.
+			{Dir: qwenUserMeta, Kind: executorkeep.FileMemory, File: true},
 			// Shared: a box's setup may leave project skills here too.
 			{Dir: qwenSkillsDir, Kind: executorkeep.FileSkill, Shared: true}},
 		Formats: map[string]string{qwenMemoryDir + "/memories/MEMORY.md": executorkeep.QwenMemoryIndex.Name(),
 			qwenMemoryDir + "/projects/" + memoryKeyToken + "/memory/MEMORY.md": executorkeep.QwenMemoryIndex.Name()},
 		SkillName: qwenListedName, Reserved: qwenReserved,
-		// Its extractor's own state beside each project's notes, and the dream's
-		// lock. THE CURSOR GOES AT EVERY LAUNCH AND NO TURN IS EXTRACTED TWICE FOR
-		// IT (read off 0.28.4's packages/core/src/memory): it only tells a run with
-		// no new user message to skip its extraction (extract.ts,
-		// hasNewUserMessages), and every launch brings one; the extractor is handed
-		// the session's newest entries either way (client.ts,
-		// captureCacheSafeParams). Its mark of an index left to rebuild goes too: the
-		// next note written rebuilds the index whole. meta.json also holds when the
-		// dream last ran, which gates it on its 24 hours only beside the five
-		// sessions since, which a box holds only where it was kept.
-		Never: []string{qwenMemoryDir + "/projects/*/meta.json", qwenMemoryDir + "/projects/*/extract-cursor.json",
-			qwenMemoryDir + "/**/consolidation.lock"},
+		// The extractor's cursor and the dream's lock stay. THE CURSOR GOES AT EVERY
+		// LAUNCH AND NO TURN IS EXTRACTED TWICE FOR IT (read off 0.28.4's
+		// packages/core/src/memory): it only tells a run with no new user message to
+		// skip its extraction (extract.ts, hasNewUserMessages), and every launch
+		// brings one; the extractor is handed the session's newest entries either
+		// way (client.ts, captureCacheSafeParams). A lock is one process's.
+		Never: []string{qwenMemoryDir + "/projects/*/extract-cursor.json", qwenMemoryDir + "/**/consolidation.lock"},
+		// meta.json and user-memory-meta.json travel, whole: they say when each
+		// dream last ran, so a fresh box does not dream again within its 24 hours
+		// (qwenUserMeta). Two takes of one file: the later's stands whole, so a box
+		// that did not dream can put back the earlier lastDreamAt, and the next
+		// dream may come early; one consolidation more, no note lost.
+		Unloaded: []string{qwenMemoryDir + "/projects/*/meta.json", qwenUserMeta},
 		// Memory off where the box's key would end the session ([qwenMemoryFits]);
 		// the dream and the skill review are Crewlet's defaults, below the home's
 		// and the workspace's settings ([qwenDefaults]). Structured recall and
@@ -1027,7 +1048,7 @@ func (row memoryStore) formatOf(rel string) string {
 // inScope reports whether a stored file under Root lies in one of row's
 // scopes, carried or not.
 func (row memoryStore) inScope(rel string) bool {
-	return slices.ContainsFunc(row.Scopes, func(s memoryScope) bool { return within(rel, s.stored()) })
+	return slices.ContainsFunc(row.Scopes, func(s memoryScope) bool { return s.holds(rel) })
 }
 
 // scopeOf is the scope a stored file under Root lies in, and false for one
@@ -1037,7 +1058,7 @@ func (row memoryStore) scopeOf(paths Paths, rel string) (memoryScope, bool) {
 		return memoryScope{}, false
 	}
 	for _, s := range row.Scopes {
-		if within(rel, s.stored()) {
+		if s.holds(rel) {
 			return s, true
 		}
 	}

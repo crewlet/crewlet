@@ -374,8 +374,7 @@ var qwenDenied = []string{"ask_user_question", "enter_plan_mode", "exit_plan_mod
 // is confirmed by its record there; the tools denied ([qwenDenied]); the round
 // cap, as model.maxSessionTurns; the run's skills beside every other level's,
 // with the hook reporting each load. The dream and the skill review are
-// Crewlet's defaults instead ([qwenDefaults]), so a home or a repository
-// decides them.
+// Crewlet's defaults ([qwenDefaults]), for a home or a repository to decide.
 func qwenSettings(req sandbox.RunRequest, paths Paths, helped, memory bool) map[string]any {
 	settings := map[string]any{
 		"general": map[string]any{

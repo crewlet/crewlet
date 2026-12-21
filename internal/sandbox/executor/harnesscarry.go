@@ -325,9 +325,11 @@ func (m memoryRead) asLeft(p string) setupFile {
 
 // memoryListScope is one scope as a listing finds it: its directory in the
 // box under the root, its stored one, what puts it in a checkout
-// ([memoryInCheckout]), and a keyed scope's key directory.
+// ([memoryInCheckout]), a keyed scope's key directory, and whether it is a
+// file scope ([memoryScope.File]), dir its file.
 type memoryListScope struct {
 	dir, stored, checkout, key string
+	file                       bool
 }
 
 // memoryListCommand writes into out a record of every file in scopes under
@@ -351,6 +353,12 @@ func memoryListCommand(root, within, out string, scopes []memoryListScope, each 
 		// no end mark: it reads as unlisted, never failing the listing.
 		list := `ok=1; if [ -d ` + q(s.dir) + ` ]; then find ` + q(s.dir) + ` ! -type d -exec sh -c ` +
 			q(each) + ` _ {} + >> ` + q(out) + ` || ok=; fi`
+		if s.file {
+			// A FILE SCOPE IS ITS ONE PATH, never walked: each reads what stands
+			// there, a directory or a link as no file.
+			list = `ok=1; if [ -e ` + q(s.dir) + ` ] || [ -L ` + q(s.dir) + ` ]; then sh -c ` + q(each) + ` _ ` +
+				q(s.dir) + ` >> ` + q(out) + ` || ok=; fi`
+		}
 		if s.key != "" {
 			parent := path.Dir(s.dir)
 			list += `; if [ -d ` + q(parent) + ` ]; then find ` + q(parent) + ` -mindepth 1 -maxdepth 1 ! -name ` +
@@ -395,7 +403,7 @@ func memoryListScopes(paths Paths, row memoryStore, places map[string]string) []
 			continue
 		}
 		s := memoryListScope{dir: cmp.Or(dir, "."), stored: sc.stored(),
-			checkout: memoryInCheckout(paths, path.Join(row.Root(paths), dir))}
+			checkout: memoryInCheckout(paths, path.Join(row.Root(paths), dir)), file: sc.File}
 		if sc.Key != nil {
 			s.key = path.Base(dir)
 		}
@@ -608,6 +616,9 @@ func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 			for _, d := range dirs {
 				dir := path.Join(row.Root(paths), d)
 				rm := "rm -rf -- " + q(dir)
+				if s.File {
+					rm = "rm -f -- " + q(dir) // a link goes, its target stays; a directory stands
+				}
 				if checkout := memoryInCheckout(paths, dir); checkout != "" {
 					rm = "{ " + checkout + " || " + rm + "; }"
 				}
@@ -1230,14 +1241,14 @@ func (row memoryStore) shadowing(paths Paths, read memoryRead, launched map[stri
 		}
 		names := map[string]string{} // a skill's directory: its name
 		for p := range listed {
-			if path.Base(p) == executorkeep.SkillFile && within(p, sc.stored()) &&
+			if path.Base(p) == executorkeep.SkillFile && sc.holds(p) &&
 				!row.unloaded(paths, p) {
 				names[path.Dir(p)] = row.SkillName(read.files[p], path.Base(path.Dir(p)))
 			}
 		}
 		launchedNames, launchedDirs := map[string]bool{}, map[string]bool{}
 		for p := range launched {
-			if dir := path.Dir(p); path.Base(p) == executorkeep.SkillFile && within(p, sc.stored()) {
+			if dir := path.Dir(p); path.Base(p) == executorkeep.SkillFile && sc.holds(p) {
 				launchedNames[cmp.Or(names[dir], path.Base(dir))], launchedDirs[dir] = true, true
 			}
 		}
