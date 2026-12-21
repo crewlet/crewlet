@@ -221,9 +221,9 @@ func TestARefusedHomeFailsTheLaunchOnALineOfItsOwn(t *testing.T) {
 //
 // Mutations, each red: drop the BOM; read mcp_config.json as plain JSON, a
 // hooks.json with comments or a plugin `hooks`'s as its hooks/hooks.json; cut
-// a comment in a string; match a name by bytes; pass an unparsable file
-// quoting a run's name, or refuse one quoting none; refuse a file holding no
-// object; read past no bound.
+// a comment in a string; end one at a CR; match a name by bytes; pass an
+// unparsable file quoting a run's name, or refuse one quoting none; refuse a
+// file holding no object; read past no bound.
 func TestAHomeFileIsReadAsAgyParsesIt(t *testing.T) {
 	t.Parallel()
 	const hook, server = "declares a hook named crewlet_cd34", "declares an MCP server named crewlet_ab12"
@@ -264,6 +264,11 @@ func TestAHomeFileIsReadAsAgyParsesIt(t *testing.T) {
 		"servers empty":          {servers, "", ""},
 		"servers blank":          {servers, "\ufeff \n\t", ""},
 		"servers comment alone":  {servers, "// crewlet_ab12", ""},
+		"a comment to a CR":      {servers, "// c\r" + own, ""},
+		"a comment to a U+2028":  {servers, "// c\u2028" + own, ""},
+		"a comment to a CRLF":    {servers, "// c\r\n" + own, server},
+		"a key after a CR":       {servers, `{"mcpServers":{"ci":{}} // ` + "\r" + `,"mcpServers":{"crewlet_ab12":{}}` + "\n}", ""},
+		"a key after a LF":       {servers, `{"mcpServers":{"ci":{}} // ` + "\n" + `,"mcpServers":{"crewlet_ab12":{}}` + "\n}", server},
 		"a comment quoting it":   {servers, `// was "crewlet_ab12"` + "\n", ""},
 		"comments quoting it":    {servers, "\ufeff/* \"crewlet_ab12\" */ // \"crewlet_ab12\"", ""},
 		"hooks comment quoting":  {hooks, `// was "crewlet_cd34"`, ""},

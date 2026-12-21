@@ -443,7 +443,7 @@ func declares(fsys fs.FS, c configPath, kind, plural string, names []string, as 
 		err = errors.New("past the bound a launch reads")
 	}
 	var declared []string
-	if parsed := as(c.pattern, raw); err == nil && len(bytes.TrimSpace(jwccAsJSON(raw))) == 0 {
+	if parsed := as(c.pattern, raw); err == nil && len(pastBlanks(bomless(raw))) == 0 {
 		return ""
 	} else if err == nil && !json.Valid(parsed) {
 		if name := quotesName(raw, names); name != "" {
@@ -592,9 +592,10 @@ func bomless(raw []byte) []byte { return bytes.TrimPrefix(raw, []byte("\xef\xbb\
 // Antigravity CLI 1.5.30 reads an mcp_config.json (measured: a `//` or
 // `/* */` comment and a trailing comma load its servers; a `#` comment, an
 // unquoted or single-quoted key, an unclosed `/*`, a doubled comma and
-// trailing text load none), as plain JSON: bomless, each
-// comment a blank and each comma before a closing `}` or `]` dropped, a
-// string's content kept. What is no JWCC stays no JSON.
+// trailing text load none; a `//` comment runs to a line feed, past a CR,
+// U+2028, U+2029, NEL, FF or VT), as plain JSON: bomless, each comment a
+// blank and each comma before a closing `}` or `]` dropped, a string's
+// content kept. What is no JWCC stays no JSON.
 func jwccAsJSON(raw []byte) []byte {
 	raw = bomless(raw)
 	out := make([]byte, 0, len(raw))
@@ -641,6 +642,14 @@ func stringEnd(raw []byte, i int) int {
 // closes reports whether rest, past blanks and JWCC comments, starts with a
 // closing `}` or `]`, so the comma before it trails.
 func closes(rest []byte) bool {
+	rest = pastBlanks(rest)
+	return len(rest) > 0 && (rest[0] == '}' || rest[0] == ']')
+}
+
+// pastBlanks is rest past its JSON blanks and its JWCC comments, each `//`
+// one ended where [jwccAsJSON] ends it: empty where nothing else follows,
+// from the `/*` of a comment never closed, which no JWCC holds.
+func pastBlanks(rest []byte) []byte {
 	for len(rest) > 0 {
 		switch {
 		case bytes.IndexByte([]byte(" \t\r\n"), rest[0]) >= 0:
@@ -648,20 +657,20 @@ func closes(rest []byte) bool {
 		case bytes.HasPrefix(rest, []byte("//")):
 			end := bytes.IndexByte(rest, '\n')
 			if end < 0 {
-				return false
+				return nil
 			}
 			rest = rest[end:]
 		case bytes.HasPrefix(rest, []byte("/*")):
 			end := bytes.Index(rest[2:], []byte("*/"))
 			if end < 0 {
-				return false
+				return rest
 			}
 			rest = rest[2+end+2:]
 		default:
-			return rest[0] == '}' || rest[0] == ']'
+			return rest
 		}
 	}
-	return false
+	return rest
 }
 
 // objectKeys is every key of the JSON object raw, a key given twice listed

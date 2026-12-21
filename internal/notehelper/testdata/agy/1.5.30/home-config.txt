@@ -29,6 +29,12 @@
 #   empty, blank, null,
 #   a string, [], [{..}]   nothing           nothing
 #
+# A // comment runs to a line feed (M, an mcp_config.json at ~/.gemini/config/
+# and .agents/): after "// c" and a CRLF a server loaded; after "// c" and a
+# CR, U+2028, U+2029, NEL, FF or VT it did not. In
+# {"mcpServers":{"ci":..} // <x>,"mcpServers":{"probe":..}<LF>}, ci alone
+# started with a CR or U+2028 as <x>; with a LF both started.
+#
 # A file that is not loaded keeps nothing else from loading (M): beside each
 # such ~/.gemini/config file, the run directory's own .agents/mcp_config.json
 # server started and its .agents/hooks.json hooks fired.

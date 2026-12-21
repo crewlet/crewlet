@@ -219,6 +219,8 @@ func TestATrustedCheckoutDeclaringTheRunsHookOrServerIsNotAdded(t *testing.T) {
 		"hook-comment": {".agents/hooks.json", "// c\n{\"crewlet_cd34\":{}}", noJSONHook, false},
 		"ci-comment":   {".agents/hooks.json", "// c\n{\"ci\":{}}", "", false},
 		"comment-only": {".agents/mcp_config.json", `// "crewlet" moved` + "\n", "", false},
+		"comment-cr":   {".agents/mcp_config.json", "// c\r{\"mcpServers\":{\"crewlet\":{}}}", "", false},
+		"key-after-cr": {".agents/mcp_config.json", "{\"mcpServers\":{\"ci\":{}} // \r,\"mcpServers\":{\"crewlet\":{}}\n}", "", false},
 		"null-servers": {".agents/mcp_config.json", `{"mcpServers":null}`, "", false},
 		"command":      {".agents/mcp_config.json", `{"mcpServers":{"ci":{"command":"crewlet"}}}`, "", false},
 		"env":          {".agents/mcp_config.json", `{"mcpServers":{"ci":{"env":{"crewlet":"1"}}},"crewlet":{}}`, "", false},
