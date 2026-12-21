@@ -39,6 +39,8 @@ type hostCommand struct {
 	cwd     string
 	env     map[string]string
 	timeout time.Duration
+	// stdin is what the command reads, nil for nothing ([ExecOptions.Stdin]).
+	stdin io.Reader
 }
 
 // captureLimit bounds one control command's output in memory, for the
@@ -278,6 +280,7 @@ func (b *directBox) Exec(ctx context.Context, cmd string, opts ExecOptions) (Exe
 		cwd:     b.layout.home(),
 		env:     b.childEnv(opts.Env),
 		timeout: time.Duration(opts.TimeoutSec * float64(time.Second)),
+		stdin:   opts.Stdin,
 	})
 }
 
@@ -294,6 +297,9 @@ func (b *directBox) Exec(ctx context.Context, cmd string, opts ExecOptions) (Exe
 // reads a zombie as ALIVE, so the runner's completion probe would never see
 // the job end. Its stdio is /dev/null: the runner's script redirects output.
 func (b *directBox) StartBackground(ctx context.Context, cmd string, opts ExecOptions) (string, error) {
+	if err := backgroundStdin(opts); err != nil {
+		return "", err
+	}
 	rel, err := b.workdir(opts.Cwd)
 	if err != nil {
 		return "", err
@@ -802,6 +808,10 @@ func (b *containerBox) execArgv(cmd string, opts ExecOptions) ([]string, error) 
 		cwd = b.workdir()
 	}
 	args := []string{"exec", "-w", cwd}
+	if opts.Stdin != nil {
+		// Without -i the runtime hands the command no input at all.
+		args = append(args, "-i")
+	}
 	envArgs, err := b.envArgs(opts.Env)
 	if err != nil {
 		return nil, err
@@ -815,8 +825,9 @@ func (b *containerBox) Exec(ctx context.Context, cmd string, opts ExecOptions) (
 	if err != nil {
 		return ExecResult{}, err
 	}
-	return runHost(ctx, b.cli.command(
-		time.Duration(opts.TimeoutSec*float64(time.Second)), args...))
+	run := b.cli.command(time.Duration(opts.TimeoutSec*float64(time.Second)), args...)
+	run.stdin = opts.Stdin
+	return runHost(ctx, run)
 }
 
 // StartBackground backgrounds the job inside the container and echoes its pid,
@@ -827,6 +838,9 @@ func (b *containerBox) Exec(ctx context.Context, cmd string, opts ExecOptions) (
 // kill tells the job's processes from the box's others (sweep.go), read by
 // this shell before the job exists ([jobGap]).
 func (b *containerBox) StartBackground(ctx context.Context, cmd string, opts ExecOptions) (string, error) {
+	if err := backgroundStdin(opts); err != nil {
+		return "", err
+	}
 	// THE LAST JOB'S RECORD GOES BEFORE THIS ONE STARTS, so a start failing part
 	// way leaves this job with none, never with that one's.
 	if err := removeRecord(b.layout, startRecord); err != nil {

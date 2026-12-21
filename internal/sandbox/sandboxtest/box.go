@@ -16,13 +16,14 @@ import (
 // Box drives the FILE CONTRACT every [sandbox.Sandbox] backend keeps: the three
 // reads a harness runner is built on, OpenTail, OpenRange, the seeding write,
 // and the streamed write ([sandbox.Sandbox.WriteStream]): whole, empty, past
-// the read cap, over a file, and from a source that fails part way.
+// the read cap, over a file, and from a source that fails part way; and an
+// exec's stdin ([sandbox.ExecOptions.Stdin]; a twin answers [AnswerStdin]).
 //
 // ONE SUITE FOR EVERY BACKEND, the in-memory twin included: a twin answering a
 // file past the cap whole lets a runner test certify a read no real box makes.
 // A backend's own geometry (where a path may point, teardown) is not covered.
 // fresh returns an empty box per case, built with [ReadCap] as its whole-read
-// cap, and how to edit its files in place; every path is under its
+// cap, and how to edit its files in place, every path under its
 // [sandbox.Sandbox.Home].
 func Box(t *testing.T, fresh func(t *testing.T) (sandbox.Sandbox, InPlace)) {
 	t.Helper()
@@ -54,6 +55,8 @@ func Box(t *testing.T, fresh func(t *testing.T) (sandbox.Sandbox, InPlace)) {
 		{"ALinkLeadingToNothingOnAWritesWayIsRefused", testALinkLeadingToNothingOnAWritesWayIsRefused},
 		{"ADirectoryClosedOnAFilesWayIsRefusedAsDenied", testADirectoryClosedOnAFilesWayIsRefusedAsDenied},
 		{"AStagedWriteGoesThroughItsNameAndNoOther", testAStagedWriteGoesThroughItsNameAndNoOther},
+		{"AnExecHandsItsStdinToTheCommand", testAnExecHandsItsStdinToTheCommand},
+		{"ABackgroundJobIsHandedNoStdin", testABackgroundJobIsHandedNoStdin},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

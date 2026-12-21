@@ -3,11 +3,6 @@
 package sandbox_test
 
 import (
-	"context"
-	"errors"
-	"io"
-	"os"
-	"os/exec"
 	"strings"
 	"testing"
 
@@ -42,14 +37,14 @@ func TestADirectBoxKeepsTheHomeFileContract(t *testing.T) {
 }
 
 // A container box's files are certified on the host side of its mount, as
-// its file contract is; its execs, `docker exec` for real, run on this host
-// with the home spelled as the mount's host side ([hostExecs]).
+// its file contract is; its execs run on this host through a stand-in runtime
+// with the home spelled as the mount's host side
+// ([sandbox.NewContainerBoxOnHost]).
 func TestAContainerBoxKeepsTheHomeFileContract(t *testing.T) {
 	t.Parallel()
 	sandboxtest.HomeFiles(t, func(t *testing.T) (sandbox.Sandbox, sandboxtest.InPlace) {
-		box, home := sandbox.NewContainerBoxAt(t.TempDir())
-		return hostExecs{Sandbox: sandbox.CapReads(box, sandboxtest.ReadCap), home: home},
-			hostLinks(box.Home(), home)
+		box, home := sandbox.NewContainerBoxOnHost(t, t.TempDir())
+		return sandbox.CapReads(box, sandboxtest.ReadCap), hostLinks(box.Home(), home)
 	})
 }
 
@@ -141,40 +136,6 @@ func hostLinks(boxHome, hostHome string) sandboxtest.InPlace {
 		}
 	}
 	return edit
-}
-
-// hostExecs is a box whose execs run in /bin/sh on this host, its home's
-// spelling in the command and its environment moved to home, as kubetest's
-// pods run theirs.
-type hostExecs struct {
-	sandbox.Sandbox
-	home string
-}
-
-func (b hostExecs) Exec(ctx context.Context, cmd string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
-	move := strings.NewReplacer(b.Home(), b.home)
-	run := exec.CommandContext(ctx, "/bin/sh", "-c", move.Replace(cmd))
-	run.Dir = b.home
-	run.Env = os.Environ()
-	for name, value := range opts.Env {
-		run.Env = append(run.Env, name+"="+move.Replace(value))
-	}
-	var stdout, stderr strings.Builder
-	run.Stdout, run.Stderr = &stdout, &stderr
-	err := run.Run()
-	var exited *exec.ExitError
-	if errors.As(err, &exited) {
-		return sandbox.ExecResult{ExitCode: exited.ExitCode(), Stdout: stdout.String(), Stderr: stderr.String()}, nil
-	}
-	return sandbox.ExecResult{Stdout: stdout.String(), Stderr: stderr.String()}, err
-}
-
-func (b hostExecs) WriteFileStaged(ctx context.Context, path string, content []byte, stage string) error {
-	return b.Sandbox.(sandboxtest.StagedWrites).WriteFileStaged(ctx, path, content, stage)
-}
-
-func (b hostExecs) WriteStreamStaged(ctx context.Context, path string, content io.Reader, stage string) error {
-	return b.Sandbox.(sandboxtest.StagedWrites).WriteStreamStaged(ctx, path, content, stage)
 }
 
 // unstaged is a box that wraps another and forwards no staged write.

@@ -64,6 +64,9 @@ func kubeStart(cmd string) string {
 // holds it open, and the pod's pause process (sharing the pod's process
 // namespace) takes the job as its shell exits, and reaps it.
 func (b *kubeBox) StartBackground(ctx context.Context, cmd string, opts ExecOptions) (string, error) {
+	if err := backgroundStdin(opts); err != nil {
+		return "", err
+	}
 	body := kubeStart(cmd)
 	ctx, cancel := context.WithTimeout(ctx, ControlTimeout)
 	defer cancel()

@@ -199,7 +199,8 @@ type FakeExec struct {
 // or an empty success. The launch's check of the box's network is answered
 // first, by ReachFunc, else as a box off its host's loopback on the double's
 // kernel answers it, so the double's boxes ready a browser as a bridged box
-// on the engine's kernel does.
+// on the engine's kernel does. ExecFunc is handed opts whole, its Stdin
+// included, to read as the command it stands for would.
 func (s *FakeSandbox) Exec(ctx context.Context, cmd string, opts ExecOptions) (ExecResult, error) {
 	s.mu.Lock()
 	s.execs = append(s.execs, FakeExec{Command: cmd, Env: maps.Clone(opts.Env), Cwd: opts.Cwd})
@@ -231,6 +232,9 @@ func (s *FakeSandbox) Exec(ctx context.Context, cmd string, opts ExecOptions) (E
 // StartBackground records the command and hands back a handle whose job
 // finishes when a test calls [FakeRunner.Finish].
 func (s *FakeSandbox) StartBackground(ctx context.Context, cmd string, opts ExecOptions) (string, error) {
+	if err := backgroundStdin(opts); err != nil {
+		return "", err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.background = append(s.background, cmd)

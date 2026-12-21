@@ -28,6 +28,7 @@ func TestTheFakeKeepsTheFileContract(t *testing.T) {
 	t.Parallel()
 	sandboxtest.Box(t, func(*testing.T) (sandbox.Sandbox, sandboxtest.InPlace) {
 		box := sandbox.NewFakeSandbox("box-1")
+		box.ExecFunc = sandboxtest.AnswerStdin
 		return box.CapReads(sandboxtest.ReadCap), sandboxtest.InPlace{
 			Append:   func(_ *testing.T, path string, more []byte) { box.AppendInPlace(path, more) },
 			Truncate: func(_ *testing.T, path string, n int64) { box.TruncateInPlace(path, int(n)) },
@@ -47,11 +48,13 @@ func TestADirectBoxKeepsTheFileContract(t *testing.T) {
 }
 
 // A container box reads and writes on the host side of its mount, so its
-// contract is certified there; what the container itself does is local_test's.
+// contract is certified there, and its execs run on this host through a
+// stand-in runtime ([sandbox.NewContainerBoxOnHost]); what the container
+// itself does is local_test's.
 func TestAContainerBoxKeepsTheFileContract(t *testing.T) {
 	t.Parallel()
 	sandboxtest.Box(t, func(t *testing.T) (sandbox.Sandbox, sandboxtest.InPlace) {
-		box, home := sandbox.NewContainerBoxAt(t.TempDir())
+		box, home := sandbox.NewContainerBoxOnHost(t, t.TempDir())
 		return sandbox.CapReads(box, sandboxtest.ReadCap), hostEdits(box.Home(), home)
 	})
 }
