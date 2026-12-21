@@ -358,38 +358,42 @@ func fileSizeLimitChild() string {
 	return "at the limit"
 }
 
-// A FULL VOLUME UNDER A REBUILD IS THE NODE'S, NOT THE STORE'S. The store
-// marks a write refused on a full volume ENOSPC (internal/store's volume
-// mark); the copy hands it on unrefused, even with its log at the room, the
-// child answers it apart, and the engine returns it as ENOSPC, as the take's
-// other writes to that volume meet it, never as the store's refusal. Words
-// alone would say "its rebuild failed" and refuse a store nothing was wrong
-// with.
+// A VOLUME'S REFUSAL UNDER A REBUILD IS THE NODE'S, NOT THE STORE'S: full, at
+// its quota or read-only. The store marks each its errno (internal/store's
+// volume mark); the copy hands it on unrefused, even with its log at the room,
+// the child answers it apart, and the engine returns the same errno, as the
+// take's other writes to that volume meet it, never as the store's refusal.
+// Words alone would say "its rebuild failed" and refuse a store nothing was
+// wrong with.
 //
-// Mutations, each red: drop the copy's ENOSPC arm, the answer's disk_full, or
-// its reading as ENOSPC.
-func TestAFullVolumeUnderARebuildIsTheNodesNotTheStores(t *testing.T) {
+// Mutations, each red: drop the copy's arm for it, an errno from
+// [copyVolumeErrno], the answer's word, or its errno.
+func TestAVolumesRefusalUnderARebuildIsTheNodesNotTheStores(t *testing.T) {
 	t.Parallel()
 	const room = 16 << 10
-	marked := fmt.Errorf("store: the volume holding /v is full: %w",
-		errors.Join(syscall.ENOSPC, errors.New("turso: error: I/O error (pwritev): no storage space")))
 	r := &rebuild{e: &asideStore{name: "x.db", dir: t.TempDir()}, room: room, held: room}
 	if err := os.WriteFile(r.e.copyPath()+storeLogSuffix, make([]byte, room), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	copied := r.refused(fmt.Errorf("%q: %w", "INSERT", marked))
-	if !errors.Is(copied, syscall.ENOSPC) || errors.Is(copied, errRedaction) {
-		t.Fatalf("a copy refused on a full volume came to %v, want the full volume handed on unrefused", copied)
+	copied := func(errno syscall.Errno) error {
+		marked := fmt.Errorf("store: the volume holding /v refused it: %w",
+			errors.Join(errno, errors.New("turso: error: I/O error (pwritev)")))
+		err := r.refused(fmt.Errorf("%q: %w", "INSERT", marked))
+		if !errors.Is(err, errno) || errors.Is(err, errRedaction) {
+			t.Fatalf("a copy its volume refused (%v) came to %v, want that handed on unrefused", errno, err)
+		}
+		return fmt.Errorf("executor: copy table t: %w", err)
 	}
-	for _, c := range []struct {
-		name     string
-		err      error
-		diskFull bool
-		refusal  string
+	for name, c := range map[string]struct {
+		err     error
+		errno   syscall.Errno
+		refusal string
 	}{
-		{"a full volume", fmt.Errorf("executor: copy table t: %w", copied), true, ""},
-		{"a refusal", errStoreRefused("x.db", "it is no SQLite file"), false, "it is no SQLite file"},
-		{"another failure", errors.New("open copy: permission denied"), false, "its rebuild failed"},
+		"a full volume":      {err: copied(syscall.ENOSPC), errno: syscall.ENOSPC},
+		"a quota spent":      {err: copied(syscall.EDQUOT), errno: syscall.EDQUOT},
+		"a read-only volume": {err: copied(syscall.EROFS), errno: syscall.EROFS},
+		"a refusal":          {err: errStoreRefused("x.db", "it is no SQLite file"), refusal: "it is no SQLite file"},
+		"another failure":    {err: errors.New("open copy: permission denied"), refusal: "its rebuild failed"},
 	} {
 		line, err := json.Marshal(storeRebuildAnswerOf(c.err))
 		if err != nil {
@@ -400,15 +404,10 @@ func TestAFullVolumeUnderARebuildIsTheNodesNotTheStores(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := answer.err("x.db", scrubberOf(nil))
-		switch {
-		case c.diskFull && (!errors.Is(got, syscall.ENOSPC) || errors.Is(got, errRedaction) ||
-			!strings.Contains(got.Error(), "x.db") || !strings.Contains(got.Error(), "full")):
-			t.Errorf("%s: the child's answer %s came to %v, want ENOSPC naming the store, no refusal",
-				c.name, line, got)
-		case !c.diskFull && (errors.Is(got, syscall.ENOSPC) || !errors.Is(got, errRedaction) ||
-			!strings.Contains(got.Error(), c.refusal)):
-			t.Errorf("%s: the child's answer %s came to %v, want the store refused saying %q",
-				c.name, line, got, c.refusal)
+		if errno := copyVolumeErrno(got); errno != c.errno || errors.Is(got, errRedaction) != (c.errno == 0) ||
+			!strings.Contains(got.Error(), "x.db") || !strings.Contains(got.Error(), c.refusal) {
+			t.Errorf("%s: the child's answer %s came to %v, want errno %d naming the store, or its refusal %q",
+				name, line, got, c.errno, c.refusal)
 		}
 	}
 	if got := (storeRebuildAnswer{}).err("x.db", scrubberOf(nil)); got != nil {

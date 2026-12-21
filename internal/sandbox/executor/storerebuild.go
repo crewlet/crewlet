@@ -17,7 +17,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
@@ -86,23 +85,14 @@ func errStoreRefused(name, why string, args ...any) error {
 }
 
 // storeRefusal is [errStoreRefused]'s error: the store's name and why, which
-// a rebuild's child answers with ([storeRebuildAnswer]), and the condition
-// behind it where one is known.
-type storeRefusal struct {
-	name, why string
-	cause     error
-}
+// a rebuild's child answers with ([storeRebuildAnswer]).
+type storeRefusal struct{ name, why string }
 
 func (r *storeRefusal) Error() string {
 	return fmt.Sprintf("%v: the session store %s is not kept: %s", errRedaction, memberNamed(r.name), r.why)
 }
 
-func (r *storeRefusal) Unwrap() []error {
-	if r.cause == nil {
-		return []error{errRedaction}
-	}
-	return []error{errRedaction, r.cause}
-}
+func (r *storeRefusal) Unwrap() error { return errRedaction }
 
 // storeAside is a take's stores and their logs, each set aside gzipped as the
 // spool writes, in a directory of its own in the take's spool directory and
@@ -785,8 +775,8 @@ func (r *rebuild) exec(ctx context.Context, o storeObject) error {
 
 // fold checkpoints the copy's log into the copy ([store.Checkpoint]), since
 // the copy alone is handed back: a checkpoint the copy refused is read as any
-// statement ([rebuild.refused]), and one that left the log unfolded refuses
-// the store as it is ([storeRebuildAnswer.CheckpointIncomplete]).
+// statement ([rebuild.refused]), and one that left the log unfolded is handed
+// on as it is, the volume's ([copyVolumeErrno]).
 func (r *rebuild) fold(ctx context.Context) error {
 	err := store.Checkpoint(ctx, r.to, r.e.copyPath())
 	if err == nil || errors.Is(err, store.ErrCheckpointIncomplete) {
@@ -811,9 +801,9 @@ func (r *rebuild) pragmas(ctx context.Context, ps ...string) error {
 // the scrub made equal colliding in a unique column (the constraint mark,
 // [store.ErrConstraint], its kind in the words behind it); a copy past its
 // pages (the full mark, [store.ErrFull], which a full disk never carries),
-// told past whichever bound held them; a full volume (ENOSPC, the store's
-// mark of the driver's StorageFull), no refusal of the store's, handed on as it
-// is ([storeRebuildAnswer.DiskFull]); a log at its room, the file-size
+// told past whichever bound held them; the volume's refusal (the errno the
+// store marks), none of the store's, handed on as it is
+// ([storeRebuildAnswer.Volume]); a log at its room, the file-size
 // limit's refusal, which the driver hands on as words alone (the kernel
 // writes up to the limit and refuses past it, and the log is written in
 // order, so a log refused stands at its room); or else what the driver said.
@@ -828,7 +818,7 @@ func (r *rebuild) refused(err error) error {
 		return errStoreRefused(r.e.name, "its copy would pass the %d bytes a store is rebuilt within",
 			executorkeep.StoreMaxBytes)
 	}
-	if errors.Is(err, syscall.ENOSPC) {
+	if copyVolumeErrno(err) != 0 {
 		return err
 	}
 	if fileBytes(r.e.copyPath()+storeLogSuffix) >= r.room {

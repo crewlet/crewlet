@@ -76,14 +76,13 @@ func (r *unfoldedRow) Next(dest []driver.Value) error {
 
 // A COPY WHOSE CHECKPOINT LEFT ITS LOG UNFOLDED IS NEVER HANDED BACK: the copy
 // alone is, so a log left out of it is rows the kept session would lack. The
-// rebuild stops at the checkpoint, its child answers it apart
-// (checkpoint_incomplete), and the engine refuses the store for it, a refusal
-// the take reads as any rebuild's (LossKeepFailed), naming the store, the
-// cause kept behind it and no full disk, which the row cannot tell.
+// rebuild stops at the checkpoint, and since nothing else reads the copy's log
+// the engine is told the volume is full, naming the store and refusing nothing
+// of the store's ([copyVolumeErrno]).
 //
-// Mutations, each red: finish the rebuild past the checkpoint's error, or drop
-// the answer's word, and the store is kept or refused without its cause.
-func TestACopyWhoseCheckpointLeftItsLogUnfoldedIsRefused(t *testing.T) {
+// Mutations, each red: finish the rebuild past the checkpoint's error, or read
+// it as the store's failure.
+func TestACopyWhoseCheckpointLeftItsLogUnfoldedIsAFullVolumes(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	e := &asideStore{name: "x.db", dir: t.TempDir()}
@@ -133,9 +132,7 @@ func TestACopyWhoseCheckpointLeftItsLogUnfoldedIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := answer.err(e.name, scrubberOf(nil))
-	if !errors.Is(got, errRedaction) || !errors.Is(got, store.ErrCheckpointIncomplete) ||
-		errors.Is(got, syscall.ENOSPC) || !strings.Contains(got.Error(), e.name) {
-		t.Errorf("the child's answer %s came to %v, want the store refused naming it, the incomplete checkpoint "+
-			"behind it, no full disk", line, got)
+	if !errors.Is(got, syscall.ENOSPC) || errors.Is(got, errRedaction) || !strings.Contains(got.Error(), e.name) {
+		t.Errorf("the child's answer %s came to %v, want a full volume naming the store, no refusal", line, got)
 	}
 }

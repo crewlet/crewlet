@@ -122,49 +122,61 @@ type storeRebuildRequest struct {
 }
 
 // storeRebuildAnswer is the child's answer: why the store is refused, as the
-// child's refusal says it ([storeRefusal]'s why); or that the volume under
-// its copy is full, as its failure said it, which is the node's condition and
-// no refusal of the store's ([storeRebuildAnswer.err]); or that a checkpoint
-// left the copy's log unfolded ([store.ErrCheckpointIncomplete]), whose cause
-// the driver does not say; or why its rebuild failed otherwise; or none, for a
-// copy written.
+// child's refusal says it ([storeRefusal]'s why); or that the volume under its
+// copy refused it, as its failure said it and by which errno, which is the
+// node's condition and no refusal of the store's ([storeRebuildAnswer.err]);
+// or why its rebuild failed otherwise; or none, for a copy written.
 type storeRebuildAnswer struct {
-	Refused              string `json:"refused,omitempty"`
-	DiskFull             string `json:"disk_full,omitempty"`
-	CheckpointIncomplete string `json:"checkpoint_incomplete,omitempty"`
-	Failed               string `json:"failed,omitempty"`
+	Refused     string        `json:"refused,omitempty"`
+	Volume      string        `json:"volume,omitempty"`
+	VolumeErrno syscall.Errno `json:"volume_errno,omitempty"`
+	Failed      string        `json:"failed,omitempty"`
 }
 
-// storeRebuildAnswerOf is the child's answer to its rebuild's err. A full
-// volume is told by the store's mark on it ([syscall.ENOSPC]), which the
-// process boundary would otherwise flatten into a failure's words.
+// storeRebuildAnswerOf is the child's answer to its rebuild's err. A volume's
+// refusal is told by its errno ([copyVolumeErrno]), which the process boundary
+// would otherwise flatten into a failure's words.
 func storeRebuildAnswerOf(err error) storeRebuildAnswer {
-	refused := (*storeRefusal)(nil)
-	switch {
-	case err == nil:
+	if err == nil {
 		return storeRebuildAnswer{}
-	case errors.Is(err, syscall.ENOSPC):
-		return storeRebuildAnswer{DiskFull: err.Error()}
-	case errors.Is(err, store.ErrCheckpointIncomplete):
-		return storeRebuildAnswer{CheckpointIncomplete: err.Error()}
-	case errors.As(err, &refused):
+	}
+	if errno := copyVolumeErrno(err); errno != 0 {
+		return storeRebuildAnswer{Volume: err.Error(), VolumeErrno: errno}
+	}
+	if refused := (*storeRefusal)(nil); errors.As(err, &refused) {
 		return storeRebuildAnswer{Refused: refused.why}
 	}
 	return storeRebuildAnswer{Failed: err.Error()}
 }
 
+// copyVolumeErrno is the errno the volume under a rebuild's copy refused it
+// with (full, at its quota, read-only), as the store marks it, or 0 for a
+// failure that is not the volume's. A CHECKPOINT THAT LEFT THE COPY'S LOG
+// UNFOLDED IS A FULL VOLUME'S: the row alone cannot tell one from a reader
+// holding the log, but the copy has one connection, in the take's own
+// directory, so nothing reads its log, and the busy row left is the one a full
+// ext4 volume was measured to answer (internal/store's package doc).
+func copyVolumeErrno(err error) syscall.Errno {
+	for _, errno := range []syscall.Errno{syscall.ENOSPC, syscall.EDQUOT, syscall.EROFS} {
+		if errors.Is(err, errno) {
+			return errno
+		}
+	}
+	if errors.Is(err, store.ErrCheckpointIncomplete) {
+		return syscall.ENOSPC
+	}
+	return 0
+}
+
 // err is what an answer says of the store named name, the child's words
-// scrubbed and redacted ([keptString]). A full volume is ENOSPC, as the
+// scrubbed and redacted ([keptString]). A volume's refusal is its errno, as the
 // take's other writes to that volume meet it (the unpack beside the copy, the
 // spool), which the take's caller reads alike; never the store's refusal.
 func (a storeRebuildAnswer) err(name string, s scrubber) error {
 	switch {
-	case a.DiskFull != "":
+	case a.Volume != "":
 		return fmt.Errorf("executor: the session store %s was not rebuilt, since the volume under its copy "+
-			"is full: %s: %w", memberNamed(name), keptString(s, a.DiskFull), syscall.ENOSPC)
-	case a.CheckpointIncomplete != "":
-		return &storeRefusal{name: name, cause: store.ErrCheckpointIncomplete,
-			why: "its copy's log was left out of the copy: " + keptString(s, a.CheckpointIncomplete)}
+			"refused it: %s: %w", memberNamed(name), keptString(s, a.Volume), a.VolumeErrno)
 	case a.Refused != "":
 		return errStoreRefused(name, "%s", keptString(s, a.Refused))
 	case a.Failed != "":
