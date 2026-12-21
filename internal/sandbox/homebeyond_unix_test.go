@@ -21,13 +21,13 @@ import (
 // relative from where it stands, a ".." after a link from where the link led,
 // 40 links and no more; a file on the way, a directory closed to the box's
 // user and a loop refused as what each is, and a directory not there read as
-// no file. A write makes what is missing, and refuses by name a directory the
-// box's user cannot write; the file it replaces is judged by the write
-// ([homeReadOnly]).
+// no file, each named as it is spelt, a backslash kept. A write makes what is
+// missing, and refuses by name a directory the box's user cannot write; the
+// file it replaces is judged by the write ([homeReadOnly]).
 //
 // Mutation: refuse an absolute link, take a ".." by the spelling, bound the
-// links lower or not at all, or drop a write's check of its directory, and a
-// row goes red.
+// links lower or not at all, drop a write's check of its directory, or say a
+// path through echo, and a row goes red.
 func TestAWalkBeyondTheHomeReachesAFileAsTheKernelDoesInEveryShell(t *testing.T) {
 	t.Parallel()
 	prereqtest.OnPath(t, "readlink", "a box's walk beyond its home runs it", "install GNU coreutils")
@@ -40,7 +40,7 @@ func TestAWalkBeyondTheHomeReachesAFileAsTheKernelDoesInEveryShell(t *testing.T)
 			t.Fatal(err)
 		}
 	}
-	for _, f := range []string{"out/f", "out/rofile", "file"} {
+	for _, f := range []string{"out/f", "out/rofile", "file", `back\tslash`} {
 		if err := os.WriteFile(filepath.Join(dir, f), []byte("x"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -82,7 +82,7 @@ func TestAWalkBeyondTheHomeReachesAFileAsTheKernelDoesInEveryShell(t *testing.T)
 		"a/f": dir + "/out/f", "b/sub/f": dir + "/out/sub/f", "c/f": dir + "/out/f", "e/../f": dir + "/elsewhere/f",
 		"out/f": dir + "/out/f", "l40/f": dir + "/out/f", "l41/f": kubeLoops, "loop/f": kubeLoops,
 		"file/x": kubeNotDirOnWay + " file " + dir + "/file", "missing/f": kubeAbsent, "dangling/f": kubeAbsent,
-		"closed/f": kubeClosedOnWay + " " + dir + "/closed",
+		"closed/f": kubeClosedOnWay + " " + dir + "/closed", `back\tslash/x`: kubeNotDirOnWay + " file " + dir + `/back\tslash`,
 	}
 	writes := map[string]string{
 		"out/new/deep/f": dir + "/out/new/deep/f", "dangles/f": dir + "/nothere/deep/f",

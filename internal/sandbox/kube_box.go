@@ -294,13 +294,13 @@ while :; do
 		elif [ -e "$w/$c" ] && [ ! -d "$w/$c" ]; then
 			p=$w/$c
 			if [ -f "$p" ]; then k=file; else ` + kubeKind + `; fi
-			echo "` + kubeNotDirOnWay + ` $k $p"
+			printf '%s %s %s\n' ` + kubeNotDirOnWay + ` "$k" "$p"
 			exit 0
 		elif [ -d "$w/$c" ] && [ ! -x "$w/$c" ]; then
-			echo "` + kubeClosedOnWay + ` $w/$c"
+			printf '%s %s\n' ` + kubeClosedOnWay + ` "$w/$c"
 			exit 0
 		elif [ -n "$l" ] && [ ! -e "$w/$c" ]; then
-			echo "` + kubeNotDirOnWay + ` dangling $l"
+			printf '%s dangling %s\n' ` + kubeNotDirOnWay + ` "$l"
 			exit 0
 		else
 			w=$w/$c
@@ -412,10 +412,10 @@ while :; do
 		elif [ -e "$w/$c" ] && [ ! -d "$w/$c" ]; then
 			p=$w/$c
 			if [ -f "$p" ]; then k=file; else ` + kubeKind + `; fi
-			echo "` + kubeNotDirOnWay + ` $k $p"
+			printf '%s %s %s\n' ` + kubeNotDirOnWay + ` "$k" "$p"
 			exit 0
 		elif [ -d "$w/$c" ] && [ ! -x "$w/$c" ]; then
-			echo "` + kubeClosedOnWay + ` $w/$c"
+			printf '%s %s\n' ` + kubeClosedOnWay + ` "$w/$c"
 			exit 0
 		else
 			w=$w/$c
@@ -518,7 +518,7 @@ func stagingBy(walk scriptWalk, abs, stage string, home bool) string {
 	return kubeWalked(walk, abs, stage) + homeGuard(home) + kubeRegular + "umask 077\n" + kubeTaken +
 		`if ! e=$( (set -C; : > "$t") 2>&1 ); then` + "\n\t" + kubeTaken +
 		"\tprintf '%s %s\\n' " + kubeUncreated + ` "$(printf '%s' "$e" | tr '\n' ' ')"` + "\n\texit 0\nfi\n" +
-		"trap 'rm -f -- \"$t\"' EXIT\necho \"" + kubeClaimed + " $w/$t\"\ncat > \"$t\" || exit 1\n" +
+		"trap 'rm -f -- \"$t\"' EXIT\nprintf '%s %s\\n' " + kubeClaimed + ` "$w/$t"` + "\ncat > \"$t\" || exit 1\n" +
 		kubeStagedSize + "\n"
 }
 
@@ -740,8 +740,8 @@ func (b *kubeBox) WriteStreamStaged(ctx context.Context, p string, content io.Re
 // writeStream is p, walked as abs, streamed through the staged file stage.
 func (b scripted) writeStream(ctx context.Context, p, abs, stage string, content io.Reader) error {
 	source := &heldReader{r: readUnder(ctx, content)}
-	said, staged := b.write(ctx, p, stagingBy(b.walk, abs, stage, b.home)+"trap - EXIT\necho \""+kubeStaged+
-		" $s $w/$t\"\n", source)
+	said, staged := b.write(ctx, p, stagingBy(b.walk, abs, stage, b.home)+"trap - EXIT\nprintf '%s %s %s\\n' "+
+		kubeStaged+` "$s" "$w/$t"`+"\n", source)
 	source.release()
 	at, made := kubeStagedAt(said, stage)
 	unstage := func() {
