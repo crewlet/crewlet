@@ -19,7 +19,7 @@ import (
 func TestTheAdoptsStepsRunInTheOrderItsCrashMatrixAssumes(t *testing.T) {
 	t.Parallel()
 	var names []string
-	for _, step := range adoptSteps("live.db", "prepared.db") {
+	for _, step := range adoptSteps("live.db", "prepared.db", Options{}) {
 		names = append(names, step.name)
 	}
 	want := []string{
@@ -53,7 +53,7 @@ func TestTheAdoptsStepsRunInTheOrderItsCrashMatrixAssumes(t *testing.T) {
 // the rename to the FRONT is caught here.
 func TestAnInterruptedAdoptionLeavesOneDatabaseOrTheOther(t *testing.T) {
 	t.Parallel()
-	steps := len(adoptSteps("a", "b"))
+	steps := len(adoptSteps("a", "b", Options{}))
 	for cut := range steps + 1 {
 		t.Run(cutName(cut, steps), func(t *testing.T) {
 			t.Parallel()
@@ -65,7 +65,7 @@ func TestAnInterruptedAdoptionLeavesOneDatabaseOrTheOther(t *testing.T) {
 
 			// THE CRASH: run the prefix and stop, leaving whatever that
 			// step left on disk.
-			for _, step := range adoptSteps(live, prepared)[:cut] {
+			for _, step := range adoptSteps(live, prepared, Options{})[:cut] {
 				if err := step.run(t.Context()); err != nil {
 					t.Fatalf("step %q: %v", step.name, err)
 				}
@@ -121,7 +121,7 @@ func cutName(cut, steps int) string {
 	case steps:
 		return "after_every_step"
 	default:
-		return "after_" + adoptSteps("a", "b")[cut-1].name
+		return "after_" + adoptSteps("a", "b", Options{})[cut-1].name
 	}
 }
 
