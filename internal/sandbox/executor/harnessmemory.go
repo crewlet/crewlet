@@ -774,19 +774,26 @@ var harnessMemory = map[string]memoryStore{
 		Formats: map[string]string{qwenMemoryDir + "/memories/MEMORY.md": executorkeep.QwenMemoryIndex.Name(),
 			qwenMemoryDir + "/projects/" + memoryKeyToken + "/memory/MEMORY.md": executorkeep.QwenMemoryIndex.Name()},
 		SkillName: qwenListedName, Reserved: qwenReserved,
-		// The extractor's cursor and the dream's lock stay. THE CURSOR GOES AT EVERY
-		// LAUNCH AND NO TURN IS EXTRACTED TWICE FOR IT (read off 0.28.4's
-		// packages/core/src/memory): it only tells a run with no new user message to
-		// skip its extraction (extract.ts, hasNewUserMessages), and every launch
-		// brings one; the extractor is handed the session's newest entries either
-		// way (client.ts, captureCacheSafeParams). A lock is one process's.
-		Never: []string{qwenMemoryDir + "/projects/*/extract-cursor.json", qwenMemoryDir + "/**/consolidation.lock"},
-		// meta.json and user-memory-meta.json travel, whole: they say when each
-		// dream last ran, so a fresh box does not dream again within its 24 hours
-		// (qwenUserMeta). Two takes of one file: the later's stands whole, so a box
-		// that did not dream can put back the earlier lastDreamAt, and the next
-		// dream may come early; one consolidation more, no note lost.
-		Unloaded: []string{qwenMemoryDir + "/projects/*/meta.json", qwenUserMeta},
+		// The extractor's cursor, the dreams' locks and their deletion manifest
+		// stay. THE CURSOR GOES AT EVERY LAUNCH AND NO TURN IS EXTRACTED TWICE FOR
+		// IT (read off 0.28.4's packages/core/src/memory): it only tells a run with
+		// no new user message to skip its extraction (extract.ts,
+		// hasNewUserMessages), and every launch brings one; the extractor is handed
+		// the session's newest entries either way (client.ts, captureCacheSafeParams).
+		// A lock is one process's; .dream-operations.json one dream's, removed as
+		// each starts (read, 0.30.9's runDreamByAgent).
+		Never: []string{qwenMemoryDir + "/projects/*/extract-cursor.json", qwenMemoryDir + "/**/consolidation.lock",
+			qwenMemoryDir + "/**/.dream-operations.json"},
+		// The dreams' state travels, whole and never loaded: meta.json, when the
+		// dream and 0.30.9's capacity dream last ran and the capacity batch pending
+		// (lastCapacityDream), and user-memory-meta.json ([qwenUserMeta]), so a fresh
+		// box does not dream again within 24 hours; dream-baseline.json, the notes'
+		// digests at 0.30.9's last dream, so the next reads what changed since (read,
+		// scheduleDream, prepareDreamBaseline). Two takes of one file: the later's
+		// stands, so a box that did not dream can put back the earlier lastDreamAt
+		// and the next dream come early; one consolidation more, no note lost.
+		Unloaded: []string{qwenMemoryDir + "/projects/*/meta.json", qwenMemoryDir + "/projects/*/dream-baseline.json",
+			qwenUserMeta},
 		// Memory off where the box's key would end the session ([qwenMemoryFits]);
 		// the dream and the skill review are Crewlet's defaults, below the home's
 		// and the workspace's settings ([qwenDefaults]). Structured recall and
