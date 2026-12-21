@@ -463,22 +463,21 @@ func MeetTools() []string {
 }
 
 // meetSection is the executor's contract for a meet (docs/concepts/meets.md):
-// how to call one and what to do when it cannot start, only where the run is
-// offered `call_meet`; what a colleague's message in one is and how a meet
-// ends, wherever it is offered the tools used inside one. The refusal of a
-// call carries the second and third sentences again, naming the seats.
+// when to call one rather than write, and what to do when it cannot start, only
+// where the run is offered `call_meet`, whose description says how to call one;
+// what a colleague's message in one is and how a meet ends, wherever it is
+// offered the tools used inside one. The refusal of a call carries the fallback
+// again (internal/agent/builtin's MeetFallback), naming the seats.
 func meetSection(offered []string) []string {
 	if !holdsAll(offered, MeetTools()) {
 		return nil
 	}
 	out := []string{"\n## Meeting colleagues live"}
 	if slices.Contains(offered, toolname.CallMeet) {
-		out = append(out, "`"+toolname.CallMeet+"` meets AI colleagues or your seat's other runs live: name them, say in one line what "+
-			"it is for, and send your first message. Crewlet answers at once for each: joined, or why not. "+
-			"If one you need cannot join, nothing starts. Then either meet those who can and afterwards post "+
-			"the outcome where the work lives for whoever missed it, with what is still needed from them; or "+
-			"write your question where you would without a meet (the work item, the change, the page, or "+
-			"chat where it belongs to none) and say it is open to a meet.")
+		out = append(out, MeetWhen+" If one you need cannot join, nothing starts. Then either meet those who can "+
+			"and afterwards post the outcome where the work lives for whoever missed it, with what is still "+
+			"needed from them; or write your question where you would without a meet (the work item, the "+
+			"change, the page, or chat where it belongs to none) and say it is open to a meet.")
 	}
 	out = append(out, MeetWeigh)
 	if slices.Contains(offered, toolname.CallMeet) {
@@ -489,4 +488,28 @@ func meetSection(offered []string) []string {
 		"answer without ending your turn. One of you closes with `"+toolname.CloseMeet+"` and the outcome, "+
 		"and posts it once where the work lives, citing the meet; the others confirm or object with `"+
 		toolname.AnswerMeetOutcome+"`.")
+}
+
+// MeetWhen is when a run meets rather than writes, and why, which nothing else
+// tells it: a written round between agents ends one turn and waits on another's
+// (docs/concepts/meets.md), so an answer a run needs to go on is met for, and
+// the more rounds it takes the more that saves. Told only how to meet, a run
+// has nothing to weigh against writing as it would to a person. It covers the
+// side that was asked too: a run that must ask back to answer needs an answer.
+// Exported for internal/agent/runner's test of what a launch is told.
+const MeetWhen = "Writing to an AI colleague is slow: each answer waits for your turn to end and theirs to " +
+	"run, while in a meet it comes back within your turn, so the more rounds a question takes, the more a " +
+	"meet saves. When you need an AI colleague's answer to go on, call a meet (`" + toolname.CallMeet + "`)."
+
+// MeetContractTokens is the meet contract at its longest in this package's
+// estimate ([approxTokens]): what a seat beside a colleague carries in its
+// standing instructions, which internal/engine's launch floor test charges
+// beside its tools (ADR-0066). Measured from the text, so a sentence added to
+// the contract is a decision about the floor rather than drift.
+func MeetContractTokens() int { return approxTokens(meetContract()) }
+
+// meetContract is the meet contract at its longest: the section a run offered
+// every meet tool, `call_meet` among them, renders.
+func meetContract() string {
+	return strings.Join(meetSection(append(MeetTools(), toolname.CallMeet)), "\n")
 }

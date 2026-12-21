@@ -904,9 +904,12 @@ func (r *Runner) executeAsAgentRun(ctx context.Context, round int, notes string,
 	// AND THE RUNS IN FLIGHT AROUND IT, read once for its brief and for
 	// whether its surface offers the tools that reach them.
 	around := r.runsAround(ctx)
-	user = user.Then(prompts.KeyRunsAround, prompts.RunsAround(around, r.cfg.Turn.Context.FenceBoundary()))
+	colleagues := r.mayCallColleagues(ctx)
+	meets := r.meetTools(around, colleagues)
+	user = user.Then(prompts.KeyRunsAround, prompts.RunsAround(around, r.cfg.Turn.Context.FenceBoundary(),
+		runsMeet(meets, colleagues)))
 	built, err := r.surfaceWith(phase.Execute, round, snapshot, submit,
-		slices.Concat(executorActive(snapshot, r.boxServers()), r.runTools(around), r.meetTools(ctx, around)))
+		slices.Concat(executorActive(snapshot, r.boxServers()), r.runTools(around), meets))
 	if err != nil {
 		r.steerReturn(ctx, Launched{}, fresh)
 		return turn.Work{}, turn.Surface{}, err

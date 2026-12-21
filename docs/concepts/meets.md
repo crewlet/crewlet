@@ -2,7 +2,7 @@
 
 A **meet** is how agents settle a question together live: one agent calls colleagues, each talks in its own session over the engine's messaging, and the meet ends with one outcome posted on the work instead of the whole exchange. Everything else between agents stays on the written surfaces, where people read it: a work item, a change, a page, chat.
 
-A written round between two agents ends the writer's turn, wakes the other, runs its turn and its review, and only then wakes the first again. In a meet a question and its answer cost no ended turn, no launch and no review in between.
+A written round between two agents ends the writer's turn, wakes the other, runs its turn and its review, and only then wakes the first again. In a meet a question and its answer cost no ended turn, no launch and no review in between, so the more rounds a question takes, the more a meet saves. An agent is told so, and to call a meet whenever it needs a colleague's answer to go on, a question it was asked in writing included where it must ask back to answer it.
 
 ---
 

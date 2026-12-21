@@ -17,7 +17,7 @@ import (
 func TestTheRunsAroundARunAreListedByWhomEachWorksFor(t *testing.T) {
 	t.Parallel()
 	token := provenance.NewBoundary()
-	if got := RunsAround(nil, token); got != "" {
+	if got := RunsAround(nil, token, RunsMeet{Offered: true, Colleagues: true}); got != "" {
 		t.Errorf("a run alone is told %q", got)
 	}
 	runs := []RunAround{
@@ -26,7 +26,7 @@ func TestTheRunsAroundARunAreListedByWhomEachWorksFor(t *testing.T) {
 			Label: provenance.ExecutorSession("swe"), TakesMessages: true},
 		{Turn: "run-c", Seat: "swe", OwnSeat: true, Stage: "parked_on_question", Item: "ENG-2", Title: "bob's plan"},
 	}
-	got := RunsAround(runs, token)
+	got := RunsAround(runs, token, RunsMeet{})
 	if !strings.HasPrefix(got, runsAroundHeader) || strings.Contains(got, "bob's plan") ||
 		!strings.Contains(got, "turn `run-c` (this seat), a run for another requester, parked on question, on work item ENG-2") ||
 		!strings.Contains(got, "in this conversation, branch `logout`") {
@@ -37,24 +37,42 @@ func TestTheRunsAroundARunAreListedByWhomEachWorksFor(t *testing.T) {
 	}
 }
 
-// A RUN OF THE SAME SEAT IS MET, NOT MESSAGED: where a listed run is the
-// caller's own seat's, the section offers a meet with it by its turn id in
-// `runs`; beside another seat's runs alone it offers none, since `runs` names
-// only the caller's own.
+// A RUN AROUND IS MET WHERE `CALL_MEET` REACHES IT, NOT ONLY WAITED FOR: the
+// section offers a meet with the caller's own seat's runs by turn id in `runs`
+// wherever the launch is offered `call_meet`, and with another seat's run by its
+// seat's handle only where its turn may call colleagues, which one at the depth
+// limit may not; a launch not offered the call is told of no meet at all.
 //
-// Mutation: drop the line, or write it whatever the runs' seats, and this goes
-// red.
-func TestTheRunsAroundOfferAMeetWithTheSeatsOwnRuns(t *testing.T) {
+// Mutation: offer the meet with another seat's run whatever the turn may call,
+// drop it, or offer any meet without the call, and this goes red.
+func TestTheRunsAroundOfferAMeetWhereCallMeetReachesThem(t *testing.T) {
 	t.Parallel()
 	token := provenance.NewBoundary()
-	offer := "`" + toolname.CallMeet + "` with its turn id in `runs`"
-	own := RunsAround([]RunAround{{Turn: "run-b", Seat: "swe", OwnSeat: true, Stage: "running"}}, token)
-	if !strings.Contains(own, offer) {
-		t.Errorf("beside its own seat's run, a run is not offered a meet with it:\n%s", own)
-	}
-	other := RunsAround([]RunAround{{Turn: "run-q", Seat: "qa", Stage: "running"}}, token)
-	if strings.Contains(other, offer) {
-		t.Errorf("beside another seat's run alone, a run is offered a meet by `runs`:\n%s", other)
+	byTurn, byHandle := "with its turn id in `runs`", "`"+toolname.CallMeet+"` with its seat's handle"
+	own := RunAround{Turn: "run-b", Seat: "swe", OwnSeat: true, Stage: "running"}
+	other := RunAround{Turn: "run-q", Seat: "qa", Stage: "running", Relation: RelationSameItem}
+	for name, tc := range map[string]struct {
+		runs             []RunAround
+		meet             RunsMeet
+		turnID, ofHandle bool
+	}{
+		"not offered the call": {runs: []RunAround{own, other}, meet: RunsMeet{Colleagues: true}},
+		"its own seat's run":   {runs: []RunAround{own}, meet: RunsMeet{Offered: true}, turnID: true},
+		"another seat's, free to call": {runs: []RunAround{other},
+			meet: RunsMeet{Offered: true, Colleagues: true}, ofHandle: true},
+		"another seat's, at the cap": {runs: []RunAround{other}, meet: RunsMeet{Offered: true}},
+		"both, free to call": {runs: []RunAround{own, other},
+			meet: RunsMeet{Offered: true, Colleagues: true}, turnID: true, ofHandle: true},
+		"both, at the cap": {runs: []RunAround{own, other}, meet: RunsMeet{Offered: true}, turnID: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got := RunsAround(tc.runs, token, tc.meet)
+			if strings.Contains(got, byTurn) != tc.turnID || strings.Contains(got, byHandle) != tc.ofHandle {
+				t.Errorf("the section offers a meet by turn id %v and by handle %v, want %v and %v:\n%s",
+					strings.Contains(got, byTurn), strings.Contains(got, byHandle), tc.turnID, tc.ofHandle, got)
+			}
+		})
 	}
 }
 
