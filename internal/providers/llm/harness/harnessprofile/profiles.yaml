@@ -2588,9 +2588,8 @@ grok:
   # stopped at that line and fails, rather than passing off what it had
   # written as an answer.
   failure_markers: ["a headless run cannot ask for approval"]
-  # The login file 2.0.15's binary names; `grok login --device-auth` signs in
-  # through Cursor's site, and no account completed one here, so where it
-  # writes is unverified on 2.0.15 (docs/concepts/llm-backends.md).
+  # The login file: `grok login --device-auth` signs in through Cursor's site
+  # and writes it (measured on 2.0.25 against a stand-in, the record below).
   credential_paths: [".grok/auth.json"]
   # What a call leaves in the seat's home, measured on 2.0.15: agent-host/
   # (the daemon's state, every session's store, transcripts, leases, logs),
@@ -2641,13 +2640,15 @@ grok:
     - ".bashrc"
   host_credential_paths: [".grok/auth.json"]
   # A login file, seeded whole. A refresh carries back each entry's token,
-  # refresh token and expiry alone, never its issuer, client or mode. The
-  # account it is: each entry's user_id, the entries keyed
-  # `<issuer>::<client_id>` (so `*`: the key holds dots), and the subject of
-  # its token where that is a JWT. Measured on 1.0; 2.0.15 signs in through
-  # Cursor's site, and its file is unverified.
+  # refresh token, expiry, creation time and team links (which only a refresh
+  # or a sign-in rewrites, and the next run reads), never its issuer, origin or
+  # mode. The account it is: each entry's user_id and its token's subject. The
+  # entries are keyed `<issuer>::<client_id>` on 1.0 and `cursor::session` for
+  # 2.0.25's sign-in through Cursor (so `*`: the key holds dots). Measured on
+  # 1.0 and 2.0.25, harnessprofile/testdata/grok/refresh.measured.txt.
   refresh_keys:
-    auth.json: ["*.key", "*.refresh_token", "*.expires_at"]
+    auth.json: ["*.key", "*.refresh_token", "*.expires_at", "*.create_time", "*.linked_xai_team_id",
+      "*.cursor_team_id"]
   identity_keys:
     auth.json: ["*.user_id", "*.key.@subject"]
   # THE HARNESS'S OWN WORD: signed out, 2.0.15 says "set the XAI_API_KEY

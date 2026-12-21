@@ -74,16 +74,16 @@
   },
   "grok": {
     "carried": {
-      "auth.json": "{\n  \"https://auth.x.ai::client-placeholder\": {\n    \"auth_mode\": \"oidc\",\n    \"email\": \"seat@example.com\",\n    \"expires_at\": \"2026-11-22T11:00:00Z\",\n    \"key\": \"access-2\",\n    \"oidc_client_id\": \"client-placeholder\",\n    \"oidc_issuer\": \"https://auth.x.ai\",\n    \"refresh_token\": \"refresh-2\",\n    \"user_id\": \"user-seat\"\n  }\n}\n"
+      "auth.json": "{\n  \"cursor::session\": {\n    \"api_origin\": \"https://api2.cursor.sh\",\n    \"auth_mode\": \"oidc\",\n    \"coding_data_retention_opt_out\": true,\n    \"create_time\": \"2026-11-22T10:00:00.000000000Z\",\n    \"cursor_team_id\": \"1002\",\n    \"email\": null,\n    \"expires_at\": \"2026-11-22T11:00:00Z\",\n    \"key\": \"access-2\",\n    \"linked_xai_team_id\": \"team-xai-2\",\n    \"oidc_issuer\": \"https://cursor.com\",\n    \"refresh_token\": \"refresh-1\",\n    \"user_id\": \"user-seat\"\n  }\n}\n"
     },
     "other": {
-      "auth.json": "{\n  \"https://auth.x.ai::client-placeholder\": {\n    \"key\": \"access-9\",\n    \"auth_mode\": \"oidc\",\n    \"user_id\": \"user-other\",\n    \"email\": \"seat@example.com\",\n    \"refresh_token\": \"refresh-9\",\n    \"expires_at\": \"2026-11-22T11:00:00Z\",\n    \"oidc_issuer\": \"https://auth.x.ai\",\n    \"oidc_client_id\": \"client-placeholder\"\n  }\n}\n"
+      "auth.json": "{\n  \"cursor::session\": {\n    \"key\": \"access-9\",\n    \"auth_mode\": \"oidc\",\n    \"create_time\": \"2026-11-22T09:00:00.000000000Z\",\n    \"user_id\": \"user-other\",\n    \"email\": null,\n    \"linked_xai_team_id\": \"team-xai-1\",\n    \"cursor_team_id\": \"1001\",\n    \"coding_data_retention_opt_out\": true,\n    \"refresh_token\": \"refresh-9\",\n    \"expires_at\": \"2026-11-22T10:00:00Z\",\n    \"oidc_issuer\": \"https://cursor.com\",\n    \"api_origin\": \"https://api2.cursor.sh\"\n  }\n}\n"
     },
     "refresh": {
-      "auth.json": "{\n  \"https://auth.x.ai::client-placeholder\": {\n    \"key\": \"access-2\",\n    \"auth_mode\": \"oidc\",\n    \"user_id\": \"user-seat\",\n    \"email\": \"seat@example.com\",\n    \"refresh_token\": \"refresh-2\",\n    \"expires_at\": \"2026-11-22T11:00:00Z\",\n    \"oidc_issuer\": \"https://PINNED-CHANGE.example.com\",\n    \"oidc_client_id\": \"client-placeholder\"\n  }\n}\n"
+      "auth.json": "{\n  \"cursor::session\": {\n    \"key\": \"access-2\",\n    \"auth_mode\": \"oidc\",\n    \"create_time\": \"2026-11-22T10:00:00.000000000Z\",\n    \"user_id\": \"user-seat\",\n    \"email\": null,\n    \"linked_xai_team_id\": \"team-xai-2\",\n    \"cursor_team_id\": \"1002\",\n    \"coding_data_retention_opt_out\": true,\n    \"refresh_token\": \"refresh-1\",\n    \"expires_at\": \"2026-11-22T11:00:00Z\",\n    \"oidc_issuer\": \"https://cursor.com\",\n    \"api_origin\": \"https://PINNED-CHANGE.example.com\"\n  }\n}\n"
     },
     "seed": {
-      "auth.json": "{\n  \"https://auth.x.ai::client-placeholder\": {\n    \"key\": \"access-1\",\n    \"auth_mode\": \"oidc\",\n    \"user_id\": \"user-seat\",\n    \"email\": \"seat@example.com\",\n    \"refresh_token\": \"refresh-1\",\n    \"expires_at\": \"2026-11-22T10:00:00Z\",\n    \"oidc_issuer\": \"https://auth.x.ai\",\n    \"oidc_client_id\": \"client-placeholder\"\n  }\n}\n"
+      "auth.json": "{\n  \"cursor::session\": {\n    \"key\": \"access-1\",\n    \"auth_mode\": \"oidc\",\n    \"create_time\": \"2026-11-22T09:00:00.000000000Z\",\n    \"user_id\": \"user-seat\",\n    \"email\": null,\n    \"linked_xai_team_id\": \"team-xai-1\",\n    \"cursor_team_id\": \"1001\",\n    \"coding_data_retention_opt_out\": true,\n    \"refresh_token\": \"refresh-1\",\n    \"expires_at\": \"2026-11-22T10:00:00Z\",\n    \"oidc_issuer\": \"https://cursor.com\",\n    \"api_origin\": \"https://api2.cursor.sh\"\n  }\n}\n"
     }
   },
   "hermes": {
