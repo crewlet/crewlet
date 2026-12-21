@@ -35,7 +35,7 @@ func (ClaudeCode) checkoutHome(paths Paths) checkoutHome {
 	return checkoutHome{state: paths.ClaudeRepo(), helper: paths.ClaudeNoteHelper(), launch: paths.ClaudeCheckoutLaunch(),
 		agents: []string{paths.ClaudeConfigDir() + "/CLAUDE.md"}, held: paths.ClaudeHomeInstructions(),
 		sections: paths.ClaudeRepoInstructions(), skills: paths.ClaudeConfigDir() + "/skills",
-		copied: paths.ClaudeRepoSkills()}
+		copied: paths.ClaudeRepoSkills(), holdsFrom: claudeCheckoutsFloor}
 }
 
 var _ homeKeeper = ClaudeCode{}

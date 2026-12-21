@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -32,6 +33,10 @@ type checkoutHome struct {
 	// file's absence (Muse's foreign rules), the first opening the file the
 	// run makes; homeText keeps the text that file opens with.
 	fallback, homeText string
+	// listFrom is the shell writing agentsFrom, run by the script before the
+	// gate and by the launch's check ([checkoutHome.homeFile]); holdsFrom the
+	// oldest release whose script holds the home file, "" for every one.
+	listFrom, holdsFrom string
 	// own is the run's own instructions, written ahead of the home's
 	// (Copilot's share its one file), "" for none.
 	own string
@@ -52,6 +57,71 @@ func (h checkoutHome) gateFile() string { return h.state + "/gate.json" }
 // (agentsFrom, a path a line, for a harness whose file names a setting
 // decides: Qwen Code's context.fileName).
 func (h checkoutHome) holdsHome() bool { return len(h.agents) > 0 || h.agentsFrom != "" }
+
+// homeHoldable refuses a launch whose script would hold a home instruction
+// file ([checkoutHome.holdHome]) it could never put back, before it starts,
+// nothing of that file held ([sandbox.HomeFiles.Writable]): held, its put-back
+// would fail every later launch's clear in the home, whichever harness ran.
+// Nothing is refused where the box's release holds no home file.
+func (r *Runner) homeHoldable(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, paths Paths) error {
+	c, ok := r.harness.(checkoutHolder)
+	if !ok {
+		return nil
+	}
+	h := c.checkoutHome(paths)
+	live, err := h.homeFile(ctx, box, req, paths)
+	if err != nil || live == "" {
+		return err
+	}
+	refused := sandbox.HomeWritable(ctx, box, live)
+	if refused == nil {
+		return nil
+	}
+	if carries, ok := r.harness.(carrier); ok && h.holdsFrom != "" {
+		release, silent, err := r.boxRelease(ctx, box, carries)
+		if err == nil && silent == "" && !releaseAtLeast(release, h.holdsFrom) {
+			return nil
+		}
+	}
+	return fmt.Errorf("executor: the box home's %s cannot be held and put back: %w", live, refused)
+}
+
+// homeFile is the home instruction file the run's script will hold
+// ([checkoutHome.holdHome]): its first candidate that exists, else its first;
+// "" for none, or for a list the box cannot write, which the script then says
+// in its own words.
+func (h checkoutHome) homeFile(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest,
+	paths Paths) (string, error) {
+	var candidates string
+	switch {
+	case h.agentsFrom != "":
+		candidates = `PATH=` + shellword.Quote(paths.BinDir()) + `:"$PATH"; export PATH; { ` + h.listFrom +
+			`; } > /dev/null 2>&1 || exit 0; cat ` + shellword.Quote(h.agentsFrom)
+	case len(h.agents) == 0:
+		return "", nil
+	case len(h.agents) == 1:
+		return h.agents[0], nil
+	default:
+		candidates = `printf '%s\n' ` + shellQuoteAll(h.agents)
+	}
+	// A LOGIN SHELL WITH THE RUN'S ENVIRONMENT, as the run's wrapper starts it
+	// ([codexGuard]).
+	res, err := box.Exec(ctx, "sh -lc "+shellword.Quote(`{ `+candidates+`; } | { rf=; while IFS= read -r rc; do `+
+		`[ -n "$rf" ] || rf=$rc; [ ! -e "$rc" ] || { rf=$rc; break; }; done; printf '%s%s\n' `+homeHoldMark+` "$rf"; }`),
+		sandbox.ExecOptions{Env: req.Env, TimeoutSec: harnessVersionWait.Seconds()})
+	if err == nil && res.ExitCode != 0 {
+		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
+	}
+	if err != nil {
+		return "", fmt.Errorf("executor: asking the box which home instruction file the run holds: %w", err)
+	}
+	// AFTER THE MARK, as a login shell's profile may print too.
+	_, live, _ := strings.Cut(res.Stdout, homeHoldMark)
+	return strings.TrimSuffix(live, "\n"), nil
+}
+
+// homeHoldMark comes before the file [checkoutHome.homeFile]'s ask names.
+const homeHoldMark = "crewlet-home-hold:"
 
 // heldLive marks which of several home instruction files a run holds
 // (held+heldLive names it), so the put-back restores the one that existed,

@@ -40,7 +40,7 @@ var qwenFiringLimit = 192 << 10
 // beside the run, and ~/.qwen/skills.
 func (QwenCode) checkoutHome(paths Paths) checkoutHome {
 	return checkoutHome{state: paths.QwenCheckouts(), helper: paths.QwenNoteHelper(), launch: paths.QwenCheckoutLaunch(),
-		agentsFrom: paths.QwenContextHomes(), held: paths.QwenHomeInstructions(),
+		agentsFrom: paths.QwenContextHomes(), listFrom: qwenContextNames(paths), held: paths.QwenHomeInstructions(),
 		sections: paths.QwenCheckoutSections(), skills: paths.QwenDir() + "/skills", copied: paths.QwenCheckoutSkills()}
 }
 
@@ -98,12 +98,19 @@ func qwenCheckoutsEntry(paths Paths) map[string]any {
 // ([qwenBlankNamesSaid]).
 func qwenCheckoutsGate(paths Paths) string {
 	h := QwenCode{}.checkoutHome(paths)
-	q := shellword.Quote
 	return "qrestore() { " + h.saySkipped() + "; " + QwenCode{}.homeRestore(paths) + `; [ -z "${qd-}" ] || qrgone; }; trap qrestore EXIT` + "\n" +
 		`trap 'end "$harness"; qrestore; trap - EXIT; exit 143' TERM; trap 'end "$harness"; qrestore; trap - EXIT; exit 130' INT; ` +
 		`trap 'end "$harness"; qrestore; trap - EXIT; exit 129' HUP` + "\n" +
-		"qn=$(node " + q(paths.QwenHelper()) + " checkouts " + q(paths.QwenContextHomes()) + " " +
-		q(paths.QwenCheckoutLaunch()) + " < /dev/null) || exit 1\n" + h.gate() + qwenBlankNamesSaid(h)
+		"qn=$(" + h.listFrom + ") || exit 1\n" + h.gate() + qwenBlankNamesSaid(h)
+}
+
+// qwenContextNames is the shell by which the run's helper names the context
+// files context.fileName settles on, in the home's list and the launch config
+// ([Paths.QwenContextHomes]); run again, it changes neither.
+func qwenContextNames(paths Paths) string {
+	q := shellword.Quote
+	return "node " + q(paths.QwenHelper()) + " checkouts " + q(paths.QwenContextHomes()) + " " +
+		q(paths.QwenCheckoutLaunch()) + " < /dev/null"
 }
 
 // qwenBlankNamesSaid is the shell putting the helper's line on blank-only
