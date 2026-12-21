@@ -4012,12 +4012,15 @@ hermes:
     - ".hermes/auth.json"
     - ".hermes/shared/nous_auth.json"
   # auth.json (the provider choice, the Nous login and the pool) and its
-  # shared copy are login files, seeded whole; a refresh carries back the Nous
-  # login's tokens and expiry alone, never a portal or inference URL, the TLS
-  # settings, the provider choice or the pool, which the harness reseeds from
-  # the Nous login on loading it (0.23.3's persist_nous_credentials and
-  # load_pool, read). Which account: the Nous login's user_id where it has
-  # one, and its access token's subject, a JWT (measured against stubs).
+  # shared copy are login files, seeded whole. A refresh rewrites the Nous
+  # login's tokens, expiry, scope and refresh horizon (refresh_expires_at),
+  # all carried back: the next refresh asks for that scope, and the horizon
+  # says when the sign-in dies. Never a portal or inference URL (a refresh
+  # sets the latter from the answer, else the default), the TLS settings, the
+  # provider choice, the agent key or the pool, which the next run derives
+  # from the login again (measured on 1.0.8, 1.0.3 and 0.23.3,
+  # harnessprofile/testdata/hermes/refresh.measured.txt). Which account: the
+  # Nous login's user_id where it has one, and its access token's subject, a JWT.
   # .env is a MIXED FILE: it is every variable the harness
   # starts with, base URLs and tool settings beside the keys, so a home is
   # seeded with, and a refresh carries back, only the provider API keys: each
@@ -4028,8 +4031,9 @@ hermes:
   # entry on one gives it through its env (env_sign_in).
   refresh_keys:
     auth.json: [providers.nous.access_token, providers.nous.refresh_token, providers.nous.obtained_at,
-      providers.nous.expires_at, providers.nous.expires_in]
-    nous_auth.json: [access_token, refresh_token, obtained_at, expires_at]
+      providers.nous.expires_at, providers.nous.expires_in, providers.nous.scope,
+      providers.nous.refresh_expires_at]
+    nous_auth.json: [access_token, refresh_token, obtained_at, expires_at, scope, refresh_expires_at]
   login_keys:
     .env: &hermes_env_keys [
       ACTUAL_API_KEY, AI_GATEWAY_API_KEY, ALIBABA_CODING_PLAN_API_KEY,
