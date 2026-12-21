@@ -982,18 +982,15 @@ type Sandbox interface {
 
 	// WriteStream puts what content yields at path whole, exactly as
 	// [Sandbox.WriteFile] puts a byte slice there (staged and renamed, with the
-	// same refusals), for content the engine must not hold in
-	// memory: a harness's session archive from the object store, which grows
-	// with the session.
+	// same refusals), for content the engine must not hold in memory: a
+	// harness's session archive from the object store, which grows with it.
 	//
-	// READ ONCE, A PIECE AT A TIME, and only while ctx lasts: a write whose
-	// caller gave up stops at the next piece. A source that fails part way
-	// fails the write and leaves the file as it was (the staged one is
-	// removed), so an archive cut short is never read as whole. The caller
-	// keeps content: the write never closes it, and no Read starts after it
-	// returns, but one in flight then (a kubernetes box's exec copying it)
-	// may finish later, its bytes dropped: the caller must not reuse or
-	// change content's source until that Read returns.
+	// READ ONCE, A PIECE AT A TIME, and only while ctx lasts. A source that
+	// fails part way fails the write and leaves the file as it was, so an
+	// archive cut short is never read as whole. The write never closes
+	// content, and no Read starts after it returns, but one in flight then (a
+	// kubernetes box's exec copying it) may finish later, its bytes dropped:
+	// the caller must not reuse or change content's source until that Read ends.
 	WriteStream(ctx context.Context, path string, content io.Reader) error
 
 	// ReadFile reads a file the engine means to read WHOLE (a report, question,
