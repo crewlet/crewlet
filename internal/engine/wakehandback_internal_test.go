@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/provenance"
+	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -530,5 +531,71 @@ func TestAMessageAnotherLiveRunReadStaysThatRuns(t *testing.T) {
 	}
 	if r.ledger.Worked(ctx, "swe", []string{handedBackKey(id)})[handedBackKey(id)] {
 		t.Error("a hand-back of a message another live run read marked it handed back")
+	}
+}
+
+// A MEET'S MESSAGE IS NEVER HANDED BACK: its meet settled its delivery as the
+// run took it (docs/concepts/event-system.md, "A meet's message reaches a
+// run"), so no turn of its own would run it, and a hand-back would leave the
+// meet unanswered. Refused, the ledger and the record unmarked.
+//
+// Mutation: drop the meet case in handBack, and the hand-back is taken.
+func TestAMeetsMessageIsNeverHandedBack(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	r := newRouterRig(t)
+	said := r.publish(t, "lead", "chat:C1", "which region?", 8, true)
+	w := steer.Wake{ID: said.ID.String(), Triggers: []string{said.ID.String()}, Keys: deliveryKeys(said),
+		By: "lead", ByKind: iam.ActorHuman, Relation: steer.RelationColleague, OwesAnswer: true,
+		Owes: turn.MeetReply().String(), At: said.Timestamp, Text: "which region?", Meet: "meet-1", Seq: 3,
+		Label: provenance.Label{Source: provenance.SourceChatThread, Trust: provenance.TrustColleague}}
+	if err := r.runs.fileWake(ctx, "run-1", r.job, w); err != nil {
+		t.Fatalf("filing the meet's message: %v", err)
+	}
+	r.serveWakes(t, 1)
+	var refused *sandbox.WakeRefused
+	if err := r.runs.handBack(ctx, "run-1", r.job, []string{w.ID}); !errors.As(err, &refused) ||
+		refused.Wakes[w.ID] != sandbox.HandBackInAMeet {
+		t.Fatalf("a hand-back of a meet's message = %v, want it refused as %s", err, sandbox.HandBackInAMeet)
+	}
+	if r.ledger.Worked(ctx, "swe", []string{handedBackKey(w.ID)})[handedBackKey(w.ID)] {
+		t.Error("a refused hand-back of a meet's message marked its delivery handed back")
+	}
+	for _, n := range wakeItems(mustRow(t, r.store, "run-1").Steer.Notes) {
+		for _, sealed := range n.Wake.Wakes {
+			if sealed.HandedBack != nil {
+				t.Errorf("a refused hand-back of a meet's message marked wake %s on the record", sealed.ID)
+			}
+		}
+	}
+}
+
+// A WAKE THIS NODE CANNOT OPEN IS NEVER HANDED BACK: the ledger cannot be
+// marked for a delivery it cannot read, and a record marked without it would
+// let a park drop the message as joined. The call fails, nothing marked.
+//
+// Mutation: drop the count check in handBack, and the record is marked.
+func TestAHandBackOfAWakeThisNodeCannotOpenRecordsNothing(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	r := newRouterRig(t)
+	followUp := r.post(t, "lead", "chat:C1", "and also bump the version", 7)
+	r.readWakes(t, 1)
+	stranger, _ := steersOver(t, recordseal.OneKey("k9", "another fleet's key material"), r.store)
+	stranger.claimingIn(r.ledger)
+	err := stranger.handBack(ctx, "run-1", r.job, []string{followUp.ID.String()})
+	var refused *sandbox.WakeRefused
+	if err == nil || errors.As(err, &refused) || errors.Is(err, sandbox.ErrWakeClosed) {
+		t.Fatalf("a hand-back of a wake this node cannot open = %v, want it failed", err)
+	}
+	if r.ledger.Worked(ctx, "swe", []string{handedBackKey(followUp.ID.String())})[handedBackKey(followUp.ID.String())] {
+		t.Error("the failed hand-back marked the delivery handed back")
+	}
+	for _, n := range wakeItems(mustRow(t, r.store, "run-1").Steer.Notes) {
+		for _, sealed := range n.Wake.Wakes {
+			if sealed.HandedBack != nil {
+				t.Errorf("the failed hand-back marked wake %s on the record", sealed.ID)
+			}
+		}
 	}
 }
