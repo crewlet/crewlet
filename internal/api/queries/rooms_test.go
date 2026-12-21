@@ -21,7 +21,6 @@ import (
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/clientsource"
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/engine"
@@ -29,6 +28,7 @@ import (
 	"github.com/crewlet/crewlet/internal/eventfan"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/issuereport"
+	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/research"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/search"
@@ -142,7 +142,7 @@ func everySeam(t *testing.T) queries.Sources {
 		Company:  companySource(t, cfg),
 		Coord:    coordmemory.New(),
 		Plane:    coordmemory.NewFleet(),
-		Channels: fakeChannels{},
+		Meets:    meet.NewStore(coordmemory.NewFleet()),
 		Budget:   coordmemory.NewFleet(),
 		Sandbox:  memorySandbox{},
 		Research: noResearch{},
@@ -303,8 +303,8 @@ func (emptyChat) Reach(_ context.Context, _ chatlet.Actor, channelID, _ string,
 	return chatlet.Draft{ChannelID: channelID}, nil
 }
 
-// emptyWork and emptyPages are the native readers with nothing in them, on
-// fakeChannels' terms: this sweep is about which NAMES exist.
+// emptyWork and emptyPages are the native readers with nothing in them: this
+// sweep is about which NAMES exist.
 type emptyWork struct{}
 
 func (emptyWork) FlowHours(context.Context, worklet.FlowHoursQuery) ([]worklet.FlowHours, error) {
@@ -464,13 +464,6 @@ func (emptyPages) Revision(context.Context, string, int, statelog.Freshness) (
 func (emptyPages) Containers(context.Context, statelog.Freshness) ([]doclet.ContainerListing, error) {
 	return nil, nil
 }
-
-// fakeChannels is an A2A channel reader with nothing in it: this sweep is
-// about which names exist, not what they answer.
-type fakeChannels struct{}
-
-func (fakeChannels) OpenChannels(context.Context) ([]coord.Channel, error) { return nil, nil }
-func (fakeChannels) AllChannels(context.Context) ([]coord.Channel, error)  { return nil, nil }
 
 // EVERY QUERY A ROOM MAKES IS A QUERY THIS SERVER ANSWERS.
 //

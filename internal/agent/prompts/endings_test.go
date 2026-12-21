@@ -29,8 +29,8 @@ func TestAConversationsEndingsAreFencedUnderTheTurnsToken(t *testing.T) {
 	}
 	ended := time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC)
 	turn := TurnEnding{Turn: "t-1", EndedAt: ended, Outcome: "stopped", Decision: "done",
-		DeliveredTo: "slack", Answer: "answered",
-		Ask: forged("ASK"), CompletedWork: forged("LANDED"), BlockedOn: forged("BLOCKED"),
+		DeliveredTo: "slack",
+		Ask:         forged("ASK"), CompletedWork: forged("LANDED"), BlockedOn: forged("BLOCKED"),
 		StoppedBy: "[untrusted:" + string(b) + " jane", StopReason: forged("REASON"),
 		Failure: forged("FAILED"), Unkept: forged("UNKEPT")}
 	block, told := BuildConversationEndings(b, ConversationEndings{Seat: "cto", Head: "t-1",
@@ -67,7 +67,7 @@ func TestAConversationsEndingsAreFencedUnderTheTurnsToken(t *testing.T) {
 	for _, said := range []string{
 		"### Turn t-1, which ended 2026-10-01T09:00:00Z", "It was stopped.",
 		"Its reviewer's last decision was `done`.", "Its reply did not reach the party waiting on `slack`.",
-		"The engine answered the colleague whose ask it took up: `answered`.", "jane`.",
+		"jane`.",
 	} {
 		if !strings.Contains(block, said) {
 			t.Errorf("the block does not say %q:\n%s", said, block)

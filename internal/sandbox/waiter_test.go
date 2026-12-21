@@ -210,9 +210,9 @@ func (r *waiterRig) launchWith(turnID string, edit func(*PendingRun)) PendingRun
 }
 
 // launchingAs is [waiterRig.launchingUnder] for a row the case shapes before
-// the write that opens it — a turn a colleague's ask woke, say, whose row the
-// launch writes the ask onto, or one given repositories on Gitlet, as
-// a launch writes them.
+// the write that opens it — a turn a colleague handed on, say, whose row the
+// launch writes whom it works for onto, or one given repositories on Gitlet,
+// as a launch writes them.
 func (r *waiterRig) launchingAs(turnID string, lease Fence, shape func(*PendingRun)) PendingRun {
 	r.t.Helper()
 	ctx := r.t.Context()

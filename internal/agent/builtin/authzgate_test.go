@@ -87,8 +87,8 @@ func TestEveryAppOpensAPersonFacingTool(t *testing.T) {
 	}
 }
 
-// NO SEAT-ONLY VERB IS OFFERED TO A PERSON. The table refuses `a2a_ask` (it
-// spends a colleague seat's turn) to anybody but a seat, so a person's
+// NO SEAT-ONLY VERB IS OFFERED TO A PERSON. The table refuses `list_sessions`
+// (a seat's own record) to anybody but a seat, so a person's
 // catalogue listing it would offer a tool every call to which is refused, and
 // a screen a button that never works.
 func TestNoSeatOnlyVerbIsOfferedToAPerson(t *testing.T) {

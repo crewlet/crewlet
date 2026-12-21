@@ -21,14 +21,6 @@ import (
 func wake(t *testing.T, kind string) *events.Event {
 	t.Helper()
 	switch kind {
-	case types.A2ARequestType:
-		return events.New(types.A2ARequest{
-			ChannelID: "a2a-1", Requester: "ceo", Content: "?",
-		}, events.TraceContext{})
-	case types.A2AMessageType:
-		return events.New(types.A2AMessage{
-			ChannelID: "a2a-1", Sender: "cto", Content: "answered",
-		}, events.TraceContext{})
 	case types.TaskAssigned{}.EventType():
 		return events.New(types.TaskAssigned{Description: "ship it"}, events.TraceContext{})
 	case types.WorkPickupType:
@@ -68,8 +60,6 @@ func inbound(addressed bool) *events.Event {
 func TestReplyIsDerivedForEveryLedgeredTriggerType(t *testing.T) {
 	t.Parallel()
 	want := map[string]turn.ReplyKind{
-		types.A2ARequestType:                     turn.ReplyEngine,
-		types.A2AMessageType:                     turn.ReplyNone,
 		types.TaskAssigned{}.EventType():         turn.ReplyTool,
 		types.WorkPickupType:                     turn.ReplyTool,
 		types.DelegatedReviewType:                turn.ReplyTool,
@@ -127,23 +117,11 @@ func TestTheStrongestObligationInAPartitionWins(t *testing.T) {
 	t.Parallel()
 	passing := inbound(false)
 	asked := inbound(true)
-	ask := wake(t, types.A2ARequestType)
+	start := wake(t, types.MeetStartType)
 
-	if got := ReplyFor([]*events.Event{passing, asked}); got.Kind != turn.ReplyTool {
-		t.Errorf("a burst carrying one ask = %s, want tool", got)
-	}
-	// A TOOL OBLIGATION OUTRANKS THE ENGINE'S: only the tool one is enforced
-	// (a round is sent back until a tool delivered), and an A2A ask is
-	// answered from the turn's artifact either way, so engine would let the
-	// turn end in text the tool-side requester never sees.
-	for _, order := range [][]*events.Event{{asked, ask}, {ask, asked}, {ask, passing, asked}} {
+	for _, order := range [][]*events.Event{{passing, asked}, {asked, passing}, {start, passing, asked}} {
 		if got := ReplyFor(order); got.Kind != turn.ReplyTool {
-			t.Errorf("a partition carrying an A2A ask and an addressed notification = %s, want tool", got)
-		}
-	}
-	for _, order := range [][]*events.Event{{passing, ask}, {ask, passing}} {
-		if got := ReplyFor(order); got.Kind != turn.ReplyEngine {
-			t.Errorf("a partition carrying an A2A ask and a passing mention = %s, want engine", got)
+			t.Errorf("a burst carrying one ask = %s, want tool", got)
 		}
 	}
 	// The counterfactual, or a hardcoded obligation passes.
@@ -159,7 +137,7 @@ func TestTheStrongestObligationInAPartitionWins(t *testing.T) {
 // comes off a broker and the loop reads it before anything has vetted it.
 func TestReplyForSkipsNilEvents(t *testing.T) {
 	t.Parallel()
-	if got := ReplyFor([]*events.Event{nil, wake(t, types.A2ARequestType)}); got.Kind != turn.ReplyEngine {
+	if got := ReplyFor([]*events.Event{nil, wake(t, types.WorkPickupType)}); got.Kind != turn.ReplyTool {
 		t.Errorf("ReplyFor with a nil entry = %s", got)
 	}
 }
@@ -212,11 +190,11 @@ func TestAnInformedAnswerOwesTheChatSurface(t *testing.T) {
 // start and a colleague's question owe a meet's answer, off the wire too, and
 // such a wake is never absorbed by a running run; Crewlet's own word, even one
 // marked as asking, its close and a message asking nothing owe nothing. A tool
-// or an A2A obligation beside a meet's wins in either order, since a meet tool
-// delivers nothing; and the turn's end names the meet as where it was owed.
+// obligation beside a meet's wins in either order, since a meet tool delivers
+// nothing; and the turn's end names the meet as where it was owed.
 //
 // Mutation: owe a meet's answer for Crewlet's word or a message asking
-// nothing, rank the meet's above a tool's or an ask's, or end a meet's turn
+// nothing, rank the meet's above a tool's, or end a meet's turn
 // naming no surface, and this goes red.
 func TestAColleagueInAMeetIsAnsweredInTheMeetOnlyWhereOneAsks(t *testing.T) {
 	t.Parallel()
@@ -254,15 +232,13 @@ func TestAColleagueInAMeetIsAnsweredInTheMeetOnlyWhereOneAsks(t *testing.T) {
 	if got := ReplyFor([]*events.Event{&back}); got.Kind != turn.ReplyMeet {
 		t.Errorf("a colleague's question off the wire owes %s, want meet", got)
 	}
-	assigned, ask := wake(t, types.TaskAssigned{}.EventType()), wake(t, types.A2ARequestType)
+	assigned := wake(t, types.TaskAssigned{}.EventType())
 	for _, tc := range []struct {
 		evs  []*events.Event
 		want turn.ReplyKind
 	}{
 		{[]*events.Event{asked, assigned}, turn.ReplyTool},
 		{[]*events.Event{assigned, asked}, turn.ReplyTool},
-		{[]*events.Event{asked, ask}, turn.ReplyEngine},
-		{[]*events.Event{ask, asked}, turn.ReplyEngine},
 		{[]*events.Event{inbound(false), asked}, turn.ReplyMeet},
 	} {
 		if got := ReplyFor(tc.evs); got.Kind != tc.want {

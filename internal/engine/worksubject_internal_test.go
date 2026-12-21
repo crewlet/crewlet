@@ -264,20 +264,20 @@ func TestAChatWakeHasNoItemAtDispatch(t *testing.T) {
 	}
 }
 
-// AN ASK INHERITS THE ASKER'S ITEM.
+// A MEET'S CALL INHERITS THE CALLER'S ITEM.
 //
-// Help given on a task is work on that task, and the answering seat's own
-// trigger names no item — the ask is the only thing that knows which one the
-// colleague was on. So the answering turn is charged to it, under its own
-// basis, whatever basis the asker had.
-func TestAnAskInheritsTheAskersItem(t *testing.T) {
+// Help given on a task is work on that task, and the called seat's own
+// trigger names no item — the call is the only thing that knows which one the
+// colleague was on. So the started turn is charged to it, under its own
+// basis, whatever basis the caller had.
+func TestAMeetsCallInheritsTheCallersItem(t *testing.T) {
 	t.Parallel()
 	asked := workletTask
-	start, summary, done := turnRecords(t, events.New(types.A2ARequest{
-		ChannelID: "a2a-1", Requester: "lead", Content: "which test is flaky?",
-		WorkItem: &asked, WorkItemBasis: types.BasisTrigger,
+	start, summary, done := turnRecords(t, events.New(types.MeetStart{Seat: "swe", Caller: "lead",
+		Message: types.MeetMessage{Seq: 1, From: "lead", Text: "which test is flaky?",
+			WorkItem: &asked, WorkItemBasis: types.BasisTrigger},
 	}, events.TraceContext{}))
-	charged(t, workletTask, types.BasisAskedBy, start, summary, done)
+	charged(t, workletTask, types.BasisCalledBy, start, summary, done)
 }
 
 // A RESUMED TURN KEEPS THE ITEM IT PARKED WITH.
@@ -695,11 +695,11 @@ func TestTheTurnContextCarriesWhoWokeIt(t *testing.T) {
 	t.Parallel()
 	e, _ := starting(t, refusingModels(t))
 	company := e.Company()
-	// THE ASKER IS A SEAT OF THE COMPANY: a requester the chart does not
+	// THE CALLER IS A SEAT OF THE COMPANY: a requester the chart does not
 	// hold is nobody to put a question to, and is recorded as nobody.
 	company.Org.Roles = append(company.Org.Roles, &org.Role{Name: "CEO", DeclaredHandle: "ceo"})
-	ask := events.New(types.A2ARequest{ChannelID: "c1", Requester: "ceo", Content: "why?"},
-		events.TraceContext{})
+	ask := events.New(types.MeetStart{Seat: "swe", Caller: "ceo",
+		Message: types.MeetMessage{Seq: 1, From: "ceo", Text: "why?"}}, events.TraceContext{})
 	tel, err := e.describeTurn(t.Context(), company, Request{
 		RunID: "run-1", Handle: "swe", Events: []*events.Event{ask},
 	})
@@ -707,7 +707,7 @@ func TestTheTurnContextCarriesWhoWokeIt(t *testing.T) {
 		t.Fatalf("describeTurn: %v", err)
 	}
 	if got := tel.runnerTurn(company, 0, nil, "task", turn.Reply{}, nil).Context.Requester; got != "ceo" {
-		t.Errorf("the turn context's requester = %q, want the asking seat", got)
+		t.Errorf("the turn context's requester = %q, want the calling seat", got)
 	}
 	// THE RESUMED TURN AS THE COORDINATOR BUILDS IT ([resumedTurn]), which
 	// is where a resume reads its identity from rather than the row.

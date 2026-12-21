@@ -88,7 +88,7 @@ func endingWordsFor(fires bool) endingWords {
 // TurnEnding is one ended turn of a conversation as the engine recorded its end
 // (internal/executorkeep's Ending and the turn's row).
 //
-// Outcome, Decision, Answer, DeliveredTo and the delivery facts are the
+// Outcome, Decision, DeliveredTo and the delivery facts are the
 // engine's words; every other text is fenced under the turn's token
 // ([endingAccounts]), even the engine's accounts, which quote what a box, a
 // tool or a store said. StoppedBy is a name somebody chose, defused in place.
@@ -97,12 +97,10 @@ type TurnEnding struct {
 	Turn    string
 	EndedAt time.Time
 
-	// Outcome is the engine's word for how it ended, Decision its reviewer's
-	// last decision ("" where no review ran), and Answer the engine's own
-	// outcome of a colleague's ask the turn took up ("" for none).
+	// Outcome is the engine's word for how it ended, and Decision its
+	// reviewer's last decision ("" where no review ran).
 	Outcome  string
 	Decision string
-	Answer   string
 
 	// Delivered says its reply reached the party waiting on DeliveredTo, the
 	// surface it was owed on (set whether or not it went; empty where nobody
@@ -241,10 +239,6 @@ func renderEnding(b provenance.Boundary, seat string, words endingWords, t TurnE
 	w.WriteString("\n" + endingOutcome(b, t))
 	if line := endingDelivery(b, t); line != "" {
 		w.WriteString("\n" + line)
-	}
-	if t.Answer != "" {
-		w.WriteString("\nThe engine answered the colleague whose ask it took up: `" +
-			provenance.Neutralise(b, t.Answer) + "`.")
 	}
 	if t.StoppedBy != "" {
 		w.WriteString("\nIt was stopped by `" + provenance.Neutralise(b, t.StoppedBy) + "`.")

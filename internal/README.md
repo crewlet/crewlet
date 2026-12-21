@@ -89,7 +89,7 @@
 | `agent/skills` | Tool-skill subsystem: guidance from the knowledge base that the registry keeps by source page and that is offered to a phase, with the load-before-use guard. |
 | `agent/skillsync` | The one loop per node that keeps the tool-skill registry current: walks, single-page reads, fleet broadcast, periodic walk and bounded retry, all on one goroutine |
 | `agent/builtin` | The tools the engine itself ships to a seat and the operator, and the one authorizer that gates every one of them at registration. |
-| `agent/colleague` | Resolving a free-text query to one seat or an honest list of candidates, never a guess: the lookup before an A2A ask, a chat mention or a page mention |
+| `agent/colleague` | Resolving a free-text query to one seat or an honest list of candidates, never a guess: the lookup before a meet call, a chat mention or a page mention |
 | `agent/turnctx` | What a turn IS, carried as an explicit argument rather than ambient state: work key, run id, holds, lookups, call log and answers seen, shared safely across its goroutines. |
 | `tools` | The tool registry and the per-phase surfaces built from it: four kinds of tool under one contract, with where each came from recorded at registration. |
 | `tools/argval` | How a first-party tool reads one argument a model sent: one reader per declared type that both decides whether a value is one and returns it, shared by the surface check and the builtin tools (ADR-0059). A leaf over the standard library |
@@ -105,7 +105,6 @@
 | `oidc/oidctest` | An OpenID Connect issuer a test serves itself over https: discovery, keys, PKCE-checked codes and ID tokens a test reshapes to prove each refusal |
 | `mcp/catalogue` | The MCP servers this build knows: the curated table, the one recognition of a configured server by address or command, and the search of a community registry |
 | `meet` | A meet between agent seats: its record (who is in it and in which run, its budget, how it closed; no words but its title), the transitions that return each change with its row, and the store over the fleet's. |
-| `a2a` | Agent-to-agent asking: one ask, one answer, then closed; the channel is an authorization record over the durable seat inbox, with a `Service` that addresses and a `Sweeper` that retires. |
 | `decision` | The shape of a structured ask (question, two to four options, recommendation, evidence, role) and its validation, shared by the tracker and executor asks that put a choice to a person. |
 | `delegated` | Delegated decisions (ADR-0125): the typed act of a request that waits on a person, how a panel's verdicts combine, and the engine's limits, escalating paths and required checks that bound a delegate; values only. |
 | `growth` | The marketing and growth integrations' vocabulary: the six classes, seat levels, each product's catalog of every vendor operation, money in micros, account-local days, report answers and the metrics (ADR-0170, ADR-0171). |

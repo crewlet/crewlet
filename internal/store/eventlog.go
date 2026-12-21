@@ -106,8 +106,8 @@ type EventRecord struct {
 	ParentSpanID string      `json:"parent_span_id"`
 
 	// Tags are the filterable dimensions the writer extracted. The
-	// promoted columns (agent_id, agent_role, task_id, channel_id, sender,
-	// work_item, answered_by and meet_id) are copies of eight of these; the
+	// promoted columns (agent_id, agent_role, task_id, sender, work_item,
+	// answered_by and meet_id) are copies of seven of these; the
 	// rest exist only here.
 	Tags map[string]string `json:"tags,omitempty"`
 
@@ -265,12 +265,10 @@ type ListQuery struct {
 	TraceID  string
 	Actor    string
 
-	// ChannelID selects the events of one agent-to-agent conversation, by
-	// the channel id every A2A event carries — the promoted `channel_id`
-	// column (schema/0001), which is set on those events alone. It is what
-	// a conversation's page asks the log, "what happened on this channel",
-	// and it reads the partial index schema/0034 ships.
-	ChannelID string
+	// MeetID selects the events of one meet, by the meet id every meet event
+	// carries: the promoted `meet_id` column and its partial index. It is
+	// what a meet's page and the event log narrowed to one meet ask.
+	MeetID string
 
 	// AgentID selects the events about ONE agent seat, by the id every node
 	// derives for it ([org.DeriveAgentID], ADR-0013): the promoted, indexed
@@ -454,7 +452,7 @@ const eventInsertSQL = `
 INSERT INTO crewlet_events (
 	event_time, event_id, event_type, source, category,
 	trace_id, span_id, parent_span_id,
-	agent_id, agent_role, task_id, channel_id, sender,
+	agent_id, agent_role, task_id, sender,
 	summary, refs, actor, tags, payload,
 	phase, worker, model, turn_id, work_key, iteration,
 	input_tokens, output_tokens, total_tokens,
@@ -463,7 +461,7 @@ INSERT INTO crewlet_events (
 	read_repo_id, read_principal_kind, read_principal, read_via, read_seat, read_bytes, read_reads,
 	segment_start, segment_ms, work_start, work_ms, wait_from_ms, wait_ms, spend_gap,
 	spend_gap_expected
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
 	?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
 	?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (event_time, event_id) DO NOTHING`
@@ -636,7 +634,7 @@ func (r eventRow) insert(ctx context.Context, tx *sql.Tx) error {
 		EncodeTime(rec.Time), rec.ID, rec.Type, rec.Source, rec.Category,
 		rec.TraceID, rec.SpanID, rec.ParentSpanID,
 		tags["agent_id"], tags["agent_role"], tags["task_id"],
-		tags["channel_id"], tags["sender"],
+		tags["sender"],
 		rec.Summary, r.refs, rec.Actor, r.tagJSON, r.payload,
 		spend.Phase, spend.Worker, spend.Model,
 		spend.TurnID, spend.WorkKey, spend.Iteration,
@@ -787,10 +785,10 @@ func (d *DB) recorded(ctx context.Context, recs []EventRecord) {
 // IDs, never names: two seats may share a name. The parties are the event's own
 // `agent_id`, each seat a participant tag names and each of handles (a meet's
 // row's seats, [meetSeats]), resolved through seats. [seatTagKeys] name seats
-// on every event; `sender` only on an A2A channel's own records (carrying
-// `channel_id`), where it is the seat that spoke. On an external notification
+// on every event; `sender` never resolves here: on an external notification
 // it is a vendor-side name that, resolved as a handle, would file a stranger's
-// message under whichever seat shares it.
+// message under whichever seat shares it, and a meet's sender is among its
+// row's seats already.
 func partiesOf(tags map[string]string, handles []string, seats SeatResolver) []string {
 	seen := make(map[string]struct{}, len(seatTagKeys)+2)
 	var out []string
@@ -818,9 +816,6 @@ func partiesOf(tags map[string]string, handles []string, seats SeatResolver) []s
 	}
 	for _, key := range seatTagKeys {
 		resolve(tags[key])
-	}
-	if tags["channel_id"] != "" {
-		resolve(tags["sender"])
 	}
 	for _, handle := range handles {
 		resolve(handle)
@@ -931,7 +926,7 @@ func (q ListQuery) predicate(floorAt time.Time) (from string, where []string, ar
 	addEq("turn_id", q.TurnID)
 	addIndexed("work_key", q.WorkKey)
 	addIndexed("work_item", q.WorkItem)
-	addIndexed("channel_id", q.ChannelID)
+	addIndexed("meet_id", q.MeetID)
 	addIndexed("answered_by", q.AnsweredBy)
 	if q.Suspended != nil {
 		// [suspendedExpr]'s own rule, qualified for whichever FROM this is.
@@ -1743,10 +1738,10 @@ func refsOf(column string) []named.Ref {
 }
 
 // seatTagKeys are the tag keys that name a SEAT of this company by a handle
-// wherever they appear — an A2A channel's two ends and the one that closed it,
-// and the seat a vendor delivery was addressed to — so each resolves to a party
-// of the event. See [partiesOf] for `sender`, which names one only on an A2A
-// channel's records, and for why `agent_role`, a name, is not here at all.
+// wherever they appear — a record's asking and addressed seats, the one that
+// closed it, and the seat a vendor delivery was addressed to — so each resolves
+// to a party of the event. See [partiesOf] for why `sender` and `agent_role`,
+// a name, are not here at all.
 var seatTagKeys = []string{"requester", "target", "recipient", "closed_by"}
 
 func truncate(recs []EventRecord, limit int) []EventRecord {

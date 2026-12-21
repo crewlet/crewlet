@@ -25,16 +25,6 @@ func answeredMap(t *testing.T, s queries.Sources, what string,
 	return answerMap(t, got, err)
 }
 
-// answeredTranscripts is [answeredMap] for the questions that serve what a
-// turn SAID, which carry their own grant.
-func answeredTranscripts(t *testing.T, s queries.Sources, what string,
-	params map[string]any) map[string]any {
-
-	t.Helper()
-	got, err := askTranscripts(t, s, what, params)
-	return answerMap(t, got, err)
-}
-
 // ---- work_search --------------------------------------------------------- //
 
 // SEARCH IS GATED ON ITS OWN INDEX, not on the tracker. A node holding the

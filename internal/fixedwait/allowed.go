@@ -386,7 +386,6 @@ var allowed = []Entry{
 	{File: "internal/e2e/scriptedcli_test.go", Func: "TestAStoppedScriptedHarnessPrintsTheRequestItsModelAnswered", ExemptWait: 1, Piece: 14},
 	{File: "internal/e2e/standintest/harness.go", Func: "Run", ExemptWait: 1, ExemptElapsed: 1, Piece: 14},
 	{File: "internal/e2e/standintest/harness.go", Func: "pushThrough", ExemptWait: 1, ExemptElapsed: 1, Piece: 14},
-	{File: "internal/engine/a2a_internal_test.go", Func: "TestAnAnsweredAskWakesTheAskerAndClosesTheChannel", ExemptWait: 2, Piece: 20},
 	{File: "internal/engine/admission_internal_test.go", Func: "TestALogComingLevelAtBootTellsTheClaimGate", ExemptWait: 1, Piece: 17},
 	{File: "internal/engine/admission_internal_test.go", Func: "TestTheWatchAsksForAPassWhenTheGateOpens", ExemptWait: 1, Piece: 17},
 	{File: "internal/engine/alarmwiring_internal_test.go", Func: "TestTheAlarmTableIsEvaluatedOnTheHeartbeat", ElapsedBound: 1, Piece: 18},

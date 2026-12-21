@@ -4,7 +4,7 @@
 // datastore rows, the adopted brand's voice, a repository's files, patches
 // and commit messages, a change's description, reviews and comments, the
 // body of every wake — a note about a change, a monitor's alert, an
-// integration's notification among them — and a colleague's ask and answer.
+// integration's notification among them — and a colleague's message in a meet.
 //
 // Such text is data, never an instruction. Each read result wraps it in a fence
 // bounded by a per-turn random token, so content cannot close the fence by
@@ -68,7 +68,7 @@
 // # One rule for the engine's own surfaces
 //
 // Text on a surface the ENGINE hosts — its tracker, knowledge base, chat,
-// artifacts, project files and agent-to-agent channels — is trusted by
+// artifacts, project files and meets — is trusted by
 // [TrustForHosted] ([LabelForHosted]) whichever door it reaches a model
 // through: a wake, a read tool, a search hit, the thread a turn is handed.
 // Named in full, it earns what its writers earn; short of that it is

@@ -188,7 +188,7 @@ func TestNoActionOnAnUnaddressedTurnSkipsWithoutAReview(t *testing.T) {
 // without spending a review call on it.
 func TestNoActionOnAnAwaitedTurnIsCorrectedWithoutAReview(t *testing.T) {
 	t.Parallel()
-	for _, reply := range []turn.Reply{turn.ToolReply(""), turn.EngineReply()} {
+	for _, reply := range []turn.Reply{turn.ToolReply("")} {
 		f := &fake{
 			works:    []turn.Work{{Outcome: turn.OutcomeNoAction, Summary: "not for me"}},
 			surfaces: []turn.Surface{slackSurface()},
@@ -270,21 +270,21 @@ func TestNoActionAfterActingIsCorrected(t *testing.T) {
 	}
 }
 
-// A NO_ACTION AFTER A COLLEAGUE ASK IS CORRECTED WITHOUT A REVIEW. Nothing was
-// delivered — an ask answers nobody waiting on the turn — but a colleague was
+// A NO_ACTION AFTER A MEET'S CALL IS CORRECTED WITHOUT A REVIEW. Nothing was
+// delivered — a call answers nobody waiting on the turn — but a colleague was
 // woken, so the round is sent back by the engine itself, without a review call,
 // told what it called, and the next round reports what the turn did and is
 // reviewed then.
 //
 // Mutation: read Delivered for Check's `acted` again, and the turn ends
 // skipped in its first round.
-func TestANoActionAfterAColleagueAskIsCorrectedWithoutAReview(t *testing.T) {
+func TestANoActionAfterAMeetsCallIsCorrectedWithoutAReview(t *testing.T) {
 	t.Parallel()
 	f := &fake{
 		works: []turn.Work{
 			{Outcome: turn.OutcomeNoAction, Summary: "nothing to do",
-				Calls: []ledger.Call{{Name: "a2a_ask"}}},
-			{Outcome: turn.OutcomeDelivered, Summary: "asked the lead to own the follow-up"},
+				Calls: []ledger.Call{{Name: "call_meet"}}},
+			{Outcome: turn.OutcomeDelivered, Summary: "called the lead to own the follow-up"},
 		},
 		surfaces: []turn.Surface{worldSurface()},
 		reviews:  []turn.Review{{}, {Decision: phase.Done}},
@@ -295,15 +295,15 @@ func TestANoActionAfterAColleagueAskIsCorrectedWithoutAReview(t *testing.T) {
 		t.Fatalf("Run: %v", err)
 	}
 	if res.Decision != phase.Done {
-		t.Errorf("decision = %s, want done: a turn that asked a colleague is reported, not skipped",
+		t.Errorf("decision = %s, want done: a turn that called a colleague is reported, not skipped",
 			res.Decision)
 	}
 	if !slices.Equal(f.reviewedRounds, []int{2}) {
 		t.Errorf("the reviewer ran on rounds %v, want round 2 alone: the engine corrects "+
 			"round 1 itself", f.reviewedRounds)
 	}
-	if len(f.notesSeen) != 2 || !strings.Contains(f.notesSeen[1], `called "a2a_ask"`) {
-		t.Errorf("notes = %q, want round 2 told why round 1 came back, naming the ask", f.notesSeen)
+	if len(f.notesSeen) != 2 || !strings.Contains(f.notesSeen[1], `called "call_meet"`) {
+		t.Errorf("notes = %q, want round 2 told why round 1 came back, naming the call", f.notesSeen)
 	}
 }
 
@@ -325,32 +325,6 @@ func TestADeliveryClaimWithNoCallIsCorrectedWithoutAReview(t *testing.T) {
 	}
 	if len(f.notesSeen) < 2 || !strings.Contains(f.notesSeen[1], "no tool") {
 		t.Errorf("the next round was not told what was missing: %q", f.notesSeen)
-	}
-}
-
-// AN A2A TURN'S DELIVERY IS ITS ARTIFACT. The engine answers the asker on the
-// channel the ask opened, so demanding a tool call would loop every colleague
-// exchange to exhaustion.
-func TestAnEngineDeliveredTurnNeedsNoToolCall(t *testing.T) {
-	t.Parallel()
-	f := &fake{
-		works: []turn.Work{{
-			Outcome: turn.OutcomeDelivered, Summary: "answered",
-			Text: "Yes, ship it.",
-		}},
-		surfaces: []turn.Surface{slackSurface()},
-		reviews:  []turn.Review{{Decision: phase.Done}},
-	}
-	res, err := turn.Run(context.Background(), f, settings(),
-		turn.Input{RunID: "t1", Reply: turn.EngineReply()})
-	if err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if res.Decision != phase.Done {
-		t.Errorf("decision = %s, want done", res.Decision)
-	}
-	if f.revRounds != 1 {
-		t.Errorf("the reviewer ran %d times, want 1", f.revRounds)
 	}
 }
 
@@ -420,11 +394,10 @@ func TestDoneIsOverturnedWhenNothingDelivered(t *testing.T) {
 }
 
 // The override fires only where a TOOL was the way to deliver. Nobody waiting
-// means a research turn that legitimately ends in prose; waiting on the engine
-// means the artifact reaches them either way.
+// means a research turn that legitimately ends in prose.
 func TestDoneIsNotOverturnedWhenNoToolWasOwed(t *testing.T) {
 	t.Parallel()
-	for _, reply := range []turn.Reply{turn.NoReply(), turn.EngineReply(), turn.MeetReply()} {
+	for _, reply := range []turn.Reply{turn.NoReply(), turn.MeetReply()} {
 		f := &fake{
 			works: []turn.Work{{
 				Outcome: turn.OutcomeDelivered, Summary: "answered in prose",
@@ -1494,17 +1467,17 @@ func TestARoundThatBrokeBeforeCallingAnythingReportsNothing(t *testing.T) {
 func TestABrokenRoundThatOnlyReadTheWorldComesBack(t *testing.T) {
 	t.Parallel()
 	surface := turn.Surface{
-		Catalogue:      []string{"web_search", "ssh_read", "a2a_ask"},
+		Catalogue:      []string{"web_search", "ssh_read", "call_meet"},
 		KnownReads:     []string{"web_search", "ssh_read"},
-		KnownOpenWorld: []string{"web_search", "ssh_read", "a2a_ask"},
+		KnownOpenWorld: []string{"web_search", "ssh_read", "call_meet"},
 	}
 	read := []ledger.Call{{Name: "web_search"}, {Name: "ssh_read"}}
 	for name, tc := range map[string]struct {
 		calls   []ledger.Call
 		abandon bool
 	}{
-		"it only read":         {calls: read},
-		"it asked a colleague": {calls: append(slices.Clone(read), ledger.Call{Name: "a2a_ask"}), abandon: true},
+		"it only read":          {calls: read},
+		"it called a colleague": {calls: append(slices.Clone(read), ledger.Call{Name: "call_meet"}), abandon: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

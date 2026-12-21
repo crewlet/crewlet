@@ -8,9 +8,9 @@
  * column, the facts give way in their `drop` order before the sentence does,
  * and the foot says which went.
  *
- * NO HEAD SORTS. The rows are the engine's walk of the log, newest first (or a
- * channel's, oldest first), paged by a cursor: a head that re-sorted the pages
- * loaded would answer a different question under the same arrow.
+ * NO HEAD SORTS. The rows are the engine's walk of the log, newest first,
+ * paged by a cursor: a head that re-sorted the pages loaded would answer a
+ * different question under the same arrow.
  *
  * A card's one-line row is `EventRow compact`, beside the other cards on Live
  * and Home.

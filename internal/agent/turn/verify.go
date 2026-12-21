@@ -61,7 +61,7 @@ const (
 	// ReplyUnset is the zero value, and it is NOT a setting. [Run] refuses
 	// it, and that refusal is the point of naming it.
 	//
-	// None of the four real values is a safe reading of "the caller did not
+	// None of the three real values is a safe reading of "the caller did not
 	// say": permissive exempts a turn that owes somebody an answer, strict
 	// loops every unaddressed turn to exhaustion. A zero value that cannot be
 	// either is one the type has to refuse.
@@ -81,12 +81,6 @@ const (
 	// answer only exists if a tool put it there.
 	ReplyTool ReplyKind = "tool"
 
-	// ReplyEngine — a colleague asked over A2A, and the engine itself
-	// returns the turn's artifact on the channel the ask opened. The seat
-	// delivers by ANSWERING; there is no tool for it to call, and demanding
-	// one would loop every colleague exchange to exhaustion.
-	ReplyEngine ReplyKind = "engine"
-
 	// ReplyMeet — a colleague in a meet waits on this seat: the meet started
 	// the turn, or a colleague's message in it asks the seat for an answer.
 	// The seat answers IN THE MEET, with a meet tool that puts its words
@@ -101,9 +95,6 @@ const (
 // NoReply is the obligation of a turn nobody asked for.
 func NoReply() Reply { return Reply{Kind: ReplyNone} }
 
-// EngineReply is the obligation of an A2A ask, which the engine answers itself.
-func EngineReply() Reply { return Reply{Kind: ReplyEngine} }
-
 // MeetReply is the obligation of a turn a colleague in a meet waits on.
 func MeetReply() Reply { return Reply{Kind: ReplyMeet} }
 
@@ -112,7 +103,7 @@ func MeetReply() Reply { return Reply{Kind: ReplyMeet} }
 // say — see [Reply.Surface].
 func ToolReply(surface string) Reply { return Reply{Kind: ReplyTool, Surface: surface} }
 
-// Valid reports whether this is one of the four real answers.
+// Valid reports whether this is one of the three real answers.
 //
 // [ReplyUnset] is not one, deliberately — see its own doc. An unrecognised
 // value off the wire is not one either: a pending run carries its
@@ -124,7 +115,7 @@ func (r Reply) Valid() bool {
 	if r.Item != "" && r.Kind != ReplyTool {
 		return false
 	}
-	return r.Kind == ReplyNone || r.Kind == ReplyTool || r.Kind == ReplyEngine || r.Kind == ReplyMeet
+	return r.Kind == ReplyNone || r.Kind == ReplyTool || r.Kind == ReplyMeet
 }
 
 // itemMark separates a pickup's item from the rest of a stored obligation. An
@@ -171,9 +162,7 @@ const PickupUntyped = "this turn answers a work pickup, and nothing typed is on 
 func UntypedPickup(w Work, reply Reply) bool { return reply.Item != "" && !w.Answer.Accepted() }
 
 // Awaited reports whether anyone is waiting for this turn's answer.
-func (r Reply) Awaited() bool {
-	return r.Kind == ReplyTool || r.Kind == ReplyEngine || r.Kind == ReplyMeet
-}
+func (r Reply) Awaited() bool { return r.Kind == ReplyTool || r.Kind == ReplyMeet }
 
 // Outcome is what the executor says it did.
 type Outcome string
@@ -291,10 +280,9 @@ func DeliveredTo(calls []ledger.Call, s Surface, reply Reply) bool {
 // Answered reports whether the party waiting on this turn has its answer.
 //
 // [ReplyTool] and [ReplyMeet] are questions about tool calls ([DeliveredTo]).
-// [ReplyEngine] is delivered by construction (the record carries whether the
-// engine's reply went, which this cannot see) and [ReplyNone] has no answer
-// missing; asking the tool record on those filed them as never delivered. It
-// feeds the executor log's ending: [Result.Delivered] where the loop ended
+// [ReplyNone] has no answer missing; asking the tool record of it filed it as
+// never delivered. It feeds the executor log's ending: [Result.Delivered]
+// where the loop ended
 // the turn, this over bridged calls where a loss or stop left no frame.
 func Answered(calls []ledger.Call, s Surface, reply Reply) bool {
 	if reply.Kind != ReplyTool && reply.Kind != ReplyMeet {
@@ -589,8 +577,6 @@ func Check(w Work, earlier []ledger.Iteration, reply Reply, s Surface) Verdict {
 	// An unaddressed turn owes nobody a posted answer: a scheduled review
 	// that read a dashboard and found nothing wrong has genuinely delivered,
 	// and demanding a call there loops every research turn to exhaustion.
-	// An A2A ask is answered by the engine itself, so there is no call to
-	// look for.
 	if w.Outcome == OutcomeDelivered && reply.Kind == ReplyTool && !delivered {
 		on := reply.Surface
 		named := on != "" && s.Reaches(on)
@@ -641,8 +627,8 @@ func Check(w Work, earlier []ledger.Iteration, reply Reply, s Surface) Verdict {
 // the produced TEXT says done though nothing put the answer where people see.
 //
 // It fires only when somebody is waiting for a TOOL to have delivered (a
-// research turn may end in prose; the engine returns an A2A artifact itself;
-// a meet's answer is never corrected, [ReplyMeet]).
+// research turn may end in prose; a meet's answer is never corrected,
+// [ReplyMeet]).
 // Judged on the TURN's record, as [Check] is. A turn that called something
 // that acts without delivering has it named ([ActedWith]), and "reached
 // somebody" is said only of a delivery known ([KnownDelivered]).

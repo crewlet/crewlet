@@ -184,7 +184,7 @@ type Surface struct {
 	//
 	// Separate from Deliveries because the two answer different halves of
 	// the same question and neither contains the other: a deliverable is a
-	// tool whose call reaches somebody WAITING on this turn, and `a2a_ask`
+	// tool whose call reaches somebody WAITING on this turn, and `call_meet`
 	// leaves the process without answering anybody — it wakes a colleague.
 	//
 	// NOT EVERY ONE OF THEM ACTS: one also in KnownReads — a web search,
@@ -481,10 +481,10 @@ func Run(ctx context.Context, ph Phases, set Settings, in Input) (_ Result, err 
 	// suite set it on every case.
 	if !in.Reply.Valid() {
 		return Result{}, fmt.Errorf(
-			"turn: Input.Reply is %q, which is not one of %q, %q, %q or %q — the "+
+			"turn: Input.Reply is %q, which is not one of %q, %q or %q — the "+
 				"caller must derive it from the trigger (engine.ReplyFor) and "+
 				"pass it, because every delivery check reads it",
-			in.Reply, ReplyNone, ReplyTool, ReplyEngine, ReplyMeet)
+			in.Reply, ReplyNone, ReplyTool, ReplyMeet)
 	}
 	if !set.Deadline.IsZero() && set.Fleet.IsZero() {
 		return Result{}, errors.New("turn: Settings.Deadline is set with no Settings.Fleet: the " +

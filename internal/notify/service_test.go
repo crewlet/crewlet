@@ -381,7 +381,7 @@ func TestAWakeCarriesItsSendersName(t *testing.T) {
 
 // THE KIND DECIDES WHO A FIRST-PARTY WRITER IS, NEVER THE SPELLING. A seat's
 // handle is one segment, and so can be a node's name: a writer read off its
-// actor alone would turn the engine's own repair into a colleague's ask
+// actor alone would turn the engine's own repair into a colleague's message
 // wherever a node is named like a seat.
 func TestAFirstPartyWriterIsASeatByItsKindAlone(t *testing.T) {
 	every := slices.Clone(iam.Apps)

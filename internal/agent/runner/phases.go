@@ -194,7 +194,7 @@ type Config struct {
 
 	// Runs is what the executor's run sees the runs in flight around it with
 	// (ADR-0176): the read its launch's brief lists, and the tools on its
-	// surface (`list_runs`, `message_run`, `wait_for_run`), offered to the run
+	// surface (`list_runs`, `wait_for_run`), offered to the run
 	// where that read found any. Nil reads and offers none.
 	Runs RunsAround
 
@@ -1018,13 +1018,9 @@ func (r *Runner) finishWork(phaseCtx context.Context, round int, w work) (turn.W
 // the reviewer is also handed the branches and pull requests the run reported
 // delivering, and its rules say what the log cannot hold
 // ([prompts.ReviewHeader]).
-//
-// A rule for some seats only is gated on the seat's surface: `a2a_ask`, named
-// where the registry carries it.
 func (r *Runner) Review(ctx context.Context, round int, w turn.Work, history []ledger.Iteration) (_ turn.Review, err error) {
 	defer origin.Stamp(&err)
 	snapshot := r.seatSnapshot()
-	_, offersA2A := snapshot.Lookup(toolname.A2AAsk)
 	submit := structured.New(SubmitReviewTool, submitReviewDescription, reviewSchema, decodeReview)
 	surface, err := r.surfaceWith(phase.Review, round, snapshot, submit, nil)
 	if err != nil {
@@ -1047,7 +1043,6 @@ func (r *Runner) Review(ctx context.Context, round int, w turn.Work, history []l
 		RefusedReplies:    refusedReplies(w.RefusedReplies),
 		Delivered:         prompts.DeliveredRefs(w.Refs, w.RefsElided),
 		EarlierIterations: r.priorWork(history),
-		OffersA2A:         offersA2A,
 		// THE SKILLS AN OPERATOR SCOPED TO REVIEW (`phases: [review]`).
 		Skills: offer.Catalogue(),
 		// The servers the seat's registry holds, not the reviewer's own surface (its

@@ -2106,8 +2106,8 @@ export function TurnScreen({ turnId }: { turnId: string }) {
                       <Card.Header
                         icon={<ZapGlyph size="sm" />}
                         count={story.did.length}
-                        // "COLLEAGUES" IS A PROMISE the wire keeps: the A2A records
-                        // carry the publishing turn (internal/a2a/service.go), and
+                        // "COLLEAGUES" IS A PROMISE the wire keeps: a meet's rows
+                        // carry the turn that wrote them, and
                         // internal/events/types/turnbands_client_test.go holds it.
                         subtitle="executor launches, colleagues, skills"
                       >

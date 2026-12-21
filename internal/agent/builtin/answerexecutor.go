@@ -56,8 +56,8 @@ type runParties struct {
 }
 
 // answerExecutor answers a parked executor by naming its turn, so a run with
-// no conversation to reply into (launched by an assignment, a colleague's ask
-// or a schedule: internal/notify's Derived) is answerable too. Its requester
+// no conversation to reply into (launched by an assignment, a meet's call or a
+// schedule: internal/notify's Derived) is answerable too. Its requester
 // (through the rule's self arm, only when the caller IS them, never their
 // lead), the seat's lead or an admin may answer ([authz.ActionExecutorAnswer]).
 //

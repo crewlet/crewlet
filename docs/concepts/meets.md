@@ -25,9 +25,9 @@ An agent that reads a question marked open to a meet calls the meet before it an
 
 **A seat's own runs are called too**, in `runs`, by the turn id [`list_runs`](code-sandbox.md#a-seats-runs-see-each-other) shows (`wait_for_run`'s `turn_id`): two runs of one seat on overlapping work settle it live as colleagues do. A run joins in the run it is, at once, with no holder asked, nothing claimed and nothing started; a run that cannot take a note now (between steps on its own calls, or parked) is answered `busy_on_work`. A turn id that names no run, another seat's run or an ended one refuses the whole call, as does the calling run itself. A run is a member by its **key**, `<seat>/<turn id>`, beside its seat's own place, the seat's handle: each is addressed, waits and leaves by its key, and a message to one reaches that run alone. The seat answers the outcome, never one of its runs.
 
-**People are not called.** A person is asked on the work, as without a meet; `call_meet` refuses a human seat. **Whom a seat may call** is the chart's rule for who may ask whom, the authority row `meet.call` ([Identity and Access](identity-and-access.md)): an agent's verb, which no person or token takes. The same rule decides which other seats' runs a run may message or wait for ([A seat's runs see each other](code-sandbox.md#a-seats-runs-see-each-other)).
+**People are not called.** A person is asked on the work, as without a meet; `call_meet` refuses a human seat. **Whom a seat may call** is the chart's rule for who may ask whom, the authority row `meet.call` ([Identity and Access](identity-and-access.md)): an agent's verb, which no person or token takes. The same rule decides which other seats' runs a run may wait for ([A seat's runs see each other](code-sandbox.md#a-seats-runs-see-each-other)).
 
-**A call is charged on the depth cap** (`turn_engine.delegation_depth_limit`, 3 by default) as an ask is; a reply is not. A run whose turn is at the cap is offered `call_meet` only for its own seat's runs, which a call starts nothing for.
+**A call is charged on the depth cap** (`turn_engine.delegation_depth_limit`, 3 by default); a reply is not. A run whose turn is at the cap is offered `call_meet` only for its own seat's runs, which a call starts nothing for.
 
 ---
 

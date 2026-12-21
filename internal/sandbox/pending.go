@@ -404,32 +404,6 @@ type RecordedEnding struct {
 	Reclaim bool `json:"reclaim,omitempty"`
 }
 
-// ColleagueAsk is the A2A question a colleague put to the seat whose turn
-// launched a run: what the engine replies to, on the channel the ask opened,
-// once that turn ends ([PendingRun.ColleagueAsk]).
-//
-// ON THE ROW because the frame ending a parked turn never saw the ask: it resumes
-// off the control topic on any node, days later, or closes by stop or loss
-// ([CoordinatorOptions.TurnLost]), with no trigger left to read it from.
-// ONLY WHAT THE REPLY NEEDS: channel, echoed question, chain and trace; not the
-// depth ([PendingRun.DelegationDepth]). No Extra, so a later field is a top-level
-// key (wirekeys.go).
-type ColleagueAsk struct {
-	ChannelID string `json:"channel_id"`
-	// question is the colleague's words as asked, `question` on the wire: read
-	// through [ColleagueAsk.Question], redacted, and by the answer alone
-	// [ColleagueAsk.RawQuestion]. Its two encodings are in colleagueask.go.
-	question     string
-	Chain        []string `json:"chain,omitempty"`
-	TraceID      string   `json:"trace_id,omitempty"`
-	SpanID       string   `json:"span_id,omitempty"`
-	ParentSpanID string   `json:"parent_span_id,omitempty"`
-	// WorkingFor is who the answering turn works for
-	// ([types.A2AMessage.WorkingFor]): the ask's carrier, or the asking seat
-	// where the ask was its own work.
-	WorkingFor *types.WorkingFor `json:"working_for,omitempty"`
-}
-
 // RunStop is who ENDED a run by pausing its seat with a stop
 // ([Coordinator.StopSeat]), and what the ending read of the run before it
 // reclaimed the box, recorded on the row ([PendingRun.Stop]).
@@ -1192,14 +1166,15 @@ type PendingRun struct {
 	// PartitionKey is the inbox PARTITION key the run was launched under: the batch
 	// its kick-off trigger arrived in.
 	//
-	// NOT WHAT ADMITS AN ANSWER (the chat prompt tells a seat to reply AS A THREAD,
-	// so an answer to a top-level DM question arrives in a finer partition and
-	// equality never met), but what tells two admitted runs apart: a DM's identity is
-	// the whole channel, so a reply in either of two threads admits both and this
-	// alone says which thread each was asked in ([ConversationRef.Best]). Empty for
-	// wakes naming no conversation (A2A ask, task assignment); a scheduled fire names
-	// its schedule's conversation here and as ConversationKey
-	// (internal/notify's ScheduleConversation).
+	// NOT WHAT ADMITS AN ANSWER (the chat prompt tells a seat to reply AS A
+	// THREAD, so an answer to a top-level DM question arrives in a finer
+	// partition and equality never met), but what tells two admitted runs
+	// apart: a DM's identity is the whole channel, so a reply in either of two
+	// threads admits both and this alone says which thread each was asked in
+	// ([ConversationRef.Best]). Empty for wakes naming no conversation (a
+	// meet's start, task assignment); a scheduled fire names its schedule's
+	// conversation here and as ConversationKey (internal/notify's
+	// ScheduleConversation).
 	PartitionKey string `json:"partition_key,omitempty"`
 
 	// ConversationKey is the durable conversation this run belongs to: what the
@@ -1279,12 +1254,6 @@ type PendingRun struct {
 	// the claim, taken by its turn, revived by the seat's next holder, and
 	// cleared with the question and by an answer recorded.
 	WaitOver *WaitOver `json:"wait_over,omitempty"`
-
-	// RunSendsFor and RunSends are how many messages the job RunSendsFor names
-	// sent other runs ([PendingStore.CountRunSend]), within [MaxJobRunSends]: a
-	// count for an older job counts nothing.
-	RunSendsFor string `json:"run_sends_for,omitempty"`
-	RunSends    int    `json:"run_sends,omitempty"`
 
 	// OwedCall is the person-approved call the round's log is owed ([OwedCall]):
 	// set by the reset that clears a held call whose result is recorded
@@ -1463,16 +1432,10 @@ type PendingRun struct {
 	// relaunch with the fields above.
 	CeilingKind authz.CeilingKind `json:"ceiling_kind,omitempty"`
 
-	// WorkingFor is who the turn works for when a colleague's ask, answer, or
+	// WorkingFor is who the turn works for when a meet's call, or a
 	// write on Worklet, Doclet, Chatlet or Gitlet handed it on
 	// ([types.WorkingFor]); its resumed turn works for them too.
 	WorkingFor *types.WorkingFor `json:"working_for,omitempty"`
-
-	// ColleagueAsk is the colleague's A2A question the turn answers, nil for a
-	// turn no ask woke ([ColleagueAsk]). THE TURN'S, kept by every relaunch's
-	// reset like the identity fields: a reviewer's send-back is the same turn
-	// answering the same ask.
-	ColleagueAsk *ColleagueAsk `json:"colleague_ask,omitempty"`
 
 	// TraceID and SpanID are the trace the run started under, so the follow-up
 	// turn nests beneath it.
@@ -2926,13 +2889,6 @@ type PendingStore interface {
 	// the row follows it.
 	JoinMeet(ctx context.Context, turnID string, id uuid.UUID) (bool, error)
 
-	// CountRunSend counts delta messages the job names sent other runs
-	// ([PendingRun.RunSends]): a positive delta only while the record names that
-	// job, launching or running, its ending undecided, else [ErrWakeClosed], and
-	// within [MaxJobRunSends], else [ErrRunSendsSpent]; a negative one gives a
-	// send back whose message no run took, never below none. No fence.
-	CountRunSend(ctx context.Context, turnID, job string, delta int) error
-
 	// ListActiveOn returns the unfinished runs of seats other than the one on
 	// excepts that are on its work: charged to an item it names, or in its
 	// conversation; on what its caller created or wrote; or that created or
@@ -3138,13 +3094,15 @@ type ConversationRef struct {
 
 // Answers reports whether this delivery is the reply parked run is waiting for.
 //
-// ON THE IDENTITY, where a person answers: a seat replying to a top-level DM replies AS A
-// THREAD, a FINER partition than the channel the run parked under, so partition equality
-// never met; so a top-level reply now also answers a run parked from a thread. A DM is ONE conversation however threaded. Wider means SEVERAL rows can be
-// admitted; [ConversationRef.Best] chooses. AN EMPTY VALUE NEVER MATCHES, either side: two
-// absences would make every A2A or task delivery the answer to every such run, and the
-// engine never offers a delivery nobody can reply into (internal/notify's Derived). A HELD
-// CALL IS NEVER A CONVERSATION'S TO ANSWER (ADR-0077): approval has its own route.
+// ON THE IDENTITY, where a person answers: a seat replying to a top-level DM
+// replies AS A THREAD, a FINER partition than the channel the run parked under,
+// so partition equality never met; so a top-level reply now also answers a run
+// parked from a thread. A DM is ONE conversation however threaded. Wider means
+// SEVERAL rows can be admitted; [ConversationRef.Best] chooses. AN EMPTY VALUE
+// NEVER MATCHES, either side: two absences would make every meet's start or
+// task delivery the answer to every such run, and the engine never offers a
+// delivery nobody can reply into (internal/notify's Derived). A HELD CALL IS
+// NEVER A CONVERSATION'S TO ANSWER (ADR-0077): approval has its own route.
 func (c ConversationRef) Answers(run PendingRun) bool {
 	return run.HeldCall == nil && run.ConversationKey != "" && run.ConversationKey == c.Identity
 }

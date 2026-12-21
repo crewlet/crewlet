@@ -42,7 +42,7 @@ func TestALongTurnsRecoveredEndingHoldsItsReview(t *testing.T) {
 	ending := []string{
 		"turn.guard_breach",                      // the stop
 		"agent_turn_completed", "turn_completed", // the completions
-		"a2a_message", // the colleague's answer
+		"meet_message_sent", // a word said in a meet
 	}
 	// The wake triage spends, one record per message's model and entry: the
 	// ledger flushes them before the completions.

@@ -1175,11 +1175,12 @@ export const WORKSPACES: WorkspaceRow[] = [
         hint: "Every executor in its box, live and finished",
       },
       {
-        key: "a2a",
-        label: "Agent-to-agent",
-        icon: "link",
-        path: ["live", "a2a"],
-        hint: "The private channels seats opened with each other",
+        key: "meets",
+        label: "Meets",
+        icon: "messages-square",
+        path: ["live", "meets"],
+        hint: "Seats talking live, and what they settled",
+        // THE COMPANY-WIDE TRAIL is admin's, as the event log is.
         grants: ["admin"],
       },
       {
@@ -1606,7 +1607,7 @@ export const RESERVED_SEGMENTS: string[] = [
   "seats",
   "turns",
   "executors",
-  "a2a",
+  "meets",
   "traces",
   "events",
   "pages",

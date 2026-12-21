@@ -611,7 +611,7 @@ func TestATombstoneAReplicaServedForALiveKeyIsReadFromTheLeader(t *testing.T) {
 // Every kept marker is a leader read on every listing, and a bucket the broker
 // never ages keeps each one unless the sweep removes it: three markers are
 // three reads before the sweep and none after, which bounds the cost by
-// records removed recently. ON THE CHANNELS BUCKET, which has no age (the
+// records removed recently. ON THE MEETS BUCKET, which has no age (the
 // budgets bucket's age ages its markers, so the sweep leaves it alone); the
 // values are a counter's only because the listing helper reads them.
 func TestATombstoneCostsOneLeaderReadUntilItIsSwept(t *testing.T) {
@@ -620,20 +620,20 @@ func TestATombstoneCostsOneLeaderReadUntilItIsSwept(t *testing.T) {
 	nc := embeddedNATS(t)
 	f := openFleetForTest(t, nc, fmt.Sprintf("f%d", bucketSeq.Add(1)))
 	for _, scope := range []string{"org", "seat-a", "seat-b", "gone-1", "gone-2", "purged"} {
-		putBudget(ctx, t, f.channels, scope, 1)
+		putBudget(ctx, t, f.meets, scope, 1)
 	}
 	for _, scope := range []string{"gone-1", "gone-2"} {
-		if err := f.channels.Delete(ctx, encodeKey(scope)); err != nil {
+		if err := f.meets.Delete(ctx, encodeKey(scope)); err != nil {
 			t.Fatalf("delete: %v", err)
 		}
 	}
-	if err := f.channels.Purge(ctx, encodeKey("purged")); err != nil {
+	if err := f.meets.Purge(ctx, encodeKey("purged")); err != nil {
 		t.Fatalf("purge: %v", err)
 	}
 	want := map[string]int{"org": 1, "seat-a": 1, "seat-b": 1}
 
-	wire := countWireReads(t, nc, f.channels)
-	got, err := listScopes(ctx, f, f.channels)
+	wire := countWireReads(t, nc, f.meets)
+	got, err := listScopes(ctx, f, f.meets)
 	if err != nil {
 		t.Fatalf("listing: %v", err)
 	}
@@ -652,8 +652,8 @@ func TestATombstoneCostsOneLeaderReadUntilItIsSwept(t *testing.T) {
 	if swept != 3 {
 		t.Fatalf("the sweep removed %d markers, want the 3 the bucket held", swept)
 	}
-	wire = countWireReads(t, nc, f.channels)
-	got, err = listScopes(ctx, f, f.channels)
+	wire = countWireReads(t, nc, f.meets)
+	got, err = listScopes(ctx, f, f.meets)
 	if err != nil {
 		t.Fatalf("listing after the sweep: %v", err)
 	}

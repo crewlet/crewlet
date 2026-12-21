@@ -869,7 +869,7 @@ test("a running turn on no item names what woke it after the verb", async () => 
             turn_id: "t-free",
             phase: "execute",
             iteration: 1,
-            trigger: { type: "a2a_request", summary: "Drafting the 2.4 launch brief" },
+            trigger: { type: "meet_called", summary: "Drafting the 2.4 launch brief" },
             round_num: -1,
             rounds_used: 0,
             max_rounds: 24,

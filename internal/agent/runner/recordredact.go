@@ -94,7 +94,7 @@ func recordedNarration(narr []toolloop.Narration) []types.RoundNarration {
 
 // recordedExecutions is a record's tool calls with each call's answer and
 // arguments redacted ([recordedOutput], [redact.Args]): a builtin's, an MCP
-// server's and an A2A agent's answers alike, which all arrive as the loop's
+// server's and a meet's answers alike, which all arrive as the loop's
 // [toolloop.Execution.Output]. The model was handed them as they came.
 func recordedExecutions(execs []toolloop.Execution) []types.ToolExecution {
 	redacted := slices.Clone(execs)

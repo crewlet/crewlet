@@ -21,7 +21,6 @@ export const TAINT_SOURCE_WORDS: Readonly<Record<AssistantTaintSource, string>> 
   change_note: "a note about a change",
   alert: "a monitoring alert",
   notification: "a message from an integration",
-  a2a_message: "a message between agents",
   meet_message: "a message in a meet between agents",
   executor: "an agent's question",
   executor_session: "an agent's earlier run",

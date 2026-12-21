@@ -38,8 +38,8 @@ func TestEveryToolAPhaseSurfaceOffersOfItsOwnIsANameTheWalkReads(t *testing.T) {
 		launcher:  launcher,
 		ask:       builtin.NewAskAndWait(builtin.RunAskDeps{Desk: noAsks{}}),
 		browser:   builtin.NewWaitForBrowser(noBrowserWaits{}),
-		repoTrust: builtin.NewTrustRepositoryConfig(noTrusts{}),
 		meets:     meetsDesk{may: true},
+		repoTrust: builtin.NewTrustRepositoryConfig(noTrusts{}),
 	})
 	if _, _, err := r.Execute(context.Background(), 1, "", nil); err != nil {
 		t.Fatalf("Execute: %v", err)

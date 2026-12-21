@@ -297,7 +297,7 @@ func TestThePromptSaysWhyThisSeatWasWoken(t *testing.T) {
 // to look up — [notify.Parties.ByHandle] exists for exactly the first-party
 // sources. What the resolution buys is the difference between a bare handle
 // and a colleague the agent can act on: a HUMAN replies on their own time and
-// cannot be reached by an agent-to-agent ask, so an agent told to treat them
+// is never called into a meet, so an agent told to treat them
 // as a seat goes looking for a tool that will never answer.
 func TestTheSenderIsResolvedByHandleAndAPersonIsNamedAsOne(t *testing.T) {
 	t.Parallel()
@@ -319,7 +319,7 @@ func TestTheSenderIsResolvedByHandleAndAPersonIsNamedAsOne(t *testing.T) {
 //
 // A human author is a person, under the handle of the seat they hold — and
 // when the roster no longer names that seat, the kind on the record is what
-// still says an agent-to-agent ask reaches nobody there. The roster's own
+// still says nobody there is called into a meet. The roster's own
 // answer wins whenever it has one: the same person is named as the person they
 // are.
 func TestAnAuthorTheRosterDoesNotNameIsDescribedByKind(t *testing.T) {

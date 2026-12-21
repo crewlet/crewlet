@@ -71,15 +71,6 @@ func CheckCustodyNode(node string) error {
 	return holdField("a custody claim", "node", node, MaxNodeIDBytes)
 }
 
-// Check refuses a channel whose parties are not seat handles' width: each is
-// at most [iam.MaxLogin] as stored.
-func (c Channel) Check() error {
-	if err := holdField("a channel", "requester", c.Requester, iam.MaxLogin); err != nil {
-		return err
-	}
-	return holdField("a channel", "target", c.Target, iam.MaxLogin)
-}
-
 // Check refuses a mailbox record whose handle is past a seat handle's width,
 // [iam.MaxLogin] as stored, or that carries a stamp without its mark.
 func (r MailboxRecord) Check() error {
