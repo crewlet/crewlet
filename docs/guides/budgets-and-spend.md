@@ -243,7 +243,7 @@ A run stopped while a model request is out, its own or a subagent's, is charged 
 | Muse Code | its session's `session.jsonl` and each subagent's: a trace or an attempt with no `model_completed` |
 | OpenCode | its server's message list: a stopped session's newest request states no tokens |
 | Pi | its stream: a turn or a compaction begun with no message after it |
-| Qwen Code | its stream, and its chat file for a background subagent's, which the stream leaves out: a request's lifecycle never ended, or ended `cancelled`; its memory's dream and skill review are waited for past the turn, up to 330 seconds, and one still working then is marked so |
+| Qwen Code | its stream, and its chat file for a background subagent's, which the stream leaves out: a request's lifecycle never ended, or ended `cancelled`; its memory's extraction, dream and skill review are waited for past the turn, up to 450 seconds, or twice the box's `memory.agentTimeoutMinutes` and 30 seconds where it is set (0: no limit but the run's own end), and one still working then is marked so |
 
 ### Side requests given up
 
