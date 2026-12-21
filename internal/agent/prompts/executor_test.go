@@ -125,7 +125,7 @@ func TestTheExecutorContractSaysWhatARunDoesWithAnotherWritersMessage(t *testing
 		"fold it in where your requester's ask covers it",
 		"answer it where it asks",
 		"When a decision is not yours to make",
-		"hand it back with `hand_back_message` by its id",
+		"hand it back with `hand_back_message` by the id it states",
 		"you read after `submit_work` is answered, then `submit_work` called again, or handed back.")
 }
 

@@ -45,7 +45,7 @@ const ExecutorHeader = "\n## Your turn" +
 	"\n**A message from somebody other than your requester** may also be a " +
 	"request: fold it in where your requester's ask covers it, and answer it " +
 	"where it asks. Escalate the rest as \"When a decision is not yours to " +
-	"make\" says, or hand it back with `" + toolname.HandBack + "` by its id. One " +
+	"make\" says, or hand it back with `" + toolname.HandBack + "` by the id it states. One " +
 	"you read after `" + toolname.SubmitWork + "` is answered, then `" +
 	toolname.SubmitWork + "` called again, or handed back."
 

@@ -337,9 +337,9 @@ func personNotes(t *testing.T, r *routerRig) []steer.Note {
 
 // AN INPUT WAKE FROM A LEAD OF THE SEAT JOINS AS INFORMATION, AND ONCE READ IT
 // IS CLAIMED AND BINDS THE TURN. Triaged input, it is filed as a wake item the
-// run is told is somebody else's information and never a request; read by a step,
-// its delivery is skipped joined naming the turn, and the answer it asks for
-// binds the resumed turn as the requester's own wake does (ADR-0109's
+// run is told is somebody else's information that may also be a request; read
+// by a step, its delivery is skipped joined naming the turn, and the answer it
+// asks for binds the resumed turn as the requester's own wake does (ADR-0109's
 // amendment).
 //
 // Mutation: stamp the filed wake as the requester's, or drop its owed answer
