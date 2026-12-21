@@ -1828,8 +1828,8 @@ func worstMemoryAuthors() executorkeep.AuthorLedger {
 // worstMemoryLeftOut is a take's left-out files at their widest: as many as
 // are named, each path at its bound in the byte that escapes the most, the
 // longest reason, a store's size, and the count past them at its widest.
-func worstMemoryLeftOut() *executorkeep.LeftOuts {
-	left := &executorkeep.LeftOuts{More: math.MaxInt}
+func worstMemoryLeftOut() *RunLeftOut {
+	left := executorkeep.LeftOuts{More: math.MaxInt}
 	longest := slices.MaxFunc(executorkeep.LeftOutReasons, func(a, b executorkeep.LeftOutReason) int {
 		return cmp.Compare(len(a), len(b))
 	})
@@ -1837,7 +1837,7 @@ func worstMemoryLeftOut() *executorkeep.LeftOuts {
 		left.Files = append(left.Files, executorkeep.LeftOut{Path: strings.Repeat("<", executorkeep.HarnessPathMaxBytes),
 			Why: longest, Size: math.MaxInt64})
 	}
-	return left
+	return NewRunLeftOut(left)
 }
 
 // A TAKE'S MEMORY FIELDS FIT THE FIGURE MOVED OUT FOR THEM: the run's memory

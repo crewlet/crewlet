@@ -3,6 +3,7 @@ package sandbox
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -111,7 +112,7 @@ func TestATakeIsAppliedWithWhatItsTurnReadAndNeverAgainstAnotherLaunch(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	if l := got.MemoryLeftOut; l == nil || len(l.Files) != 1 || l.Files[0] != (executorkeep.LeftOut{Path: "b.md",
+	if l := got.MemoryLeftOut.LeftOuts(); l == nil || len(l.Files) != 1 || l.Files[0] != (executorkeep.LeftOut{Path: "b.md",
 		Why: executorkeep.LeftUnbased}) {
 		t.Errorf("the run records %+v left out, want b.md unbased", l)
 	}
@@ -143,7 +144,7 @@ func TestAnApplyNoDataNodeTookIsNamedOnTheRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if l := got.MemoryLeftOut; l == nil || len(l.Files) != 1 || l.Files[0].Why != executorkeep.LeftUnapplied {
+	if l := got.MemoryLeftOut.LeftOuts(); l == nil || len(l.Files) != 1 || l.Files[0].Why != executorkeep.LeftUnapplied {
 		t.Fatalf("the run records %+v left out, want a.md unapplied", l)
 	}
 	c.applyMemory(ctx, run, MemoryTake{Harness: "claude-code", Launch: "launch-digest"})
@@ -520,4 +521,51 @@ type memoryApplied struct {
 func (m memoryApplied) ApplyMemory(ctx context.Context, c MemoryCapture) (executorkeep.LeftOuts, error) {
 	m.before(c)
 	return m.MemoryWrites.ApplyMemory(ctx, c)
+}
+
+// WHAT A LATER BUILD NESTS IN A RUN'S LEFT-OUT FILES SURVIVES THIS BUILD'S
+// REWRITE OF THE ROW, on a file and beside them, as a key at the row's top
+// does; a new take replaces the section whole, so none of it outlives the
+// files it was said of. A section holding nothing new keeps no copy of itself.
+//
+// Mutations, each red: decode the section into its struct alone; keep a copy
+// of every section.
+func TestARewriteKeepsWhatALaterBuildNestsInTheLeftOutFiles(t *testing.T) {
+	t.Parallel()
+	const later = `{"files":[{"path":"a.sqlite","why":"store_refused","size":7,"sealed":"later"}],"more":0,"since":"later"}`
+	var run PendingRun
+	if err := json.Unmarshal([]byte(`{"turn_id":"t1","memory_left_out":`+later+`}`), &run); err != nil {
+		t.Fatal(err)
+	}
+	if l := run.MemoryLeftOut.LeftOuts(); l == nil || len(l.Files) != 1 || l.Files[0].Size != 7 {
+		t.Fatalf("the section reads as %+v, want its one file", l)
+	}
+	section := func(run PendingRun) string {
+		t.Helper()
+		raw, err := json.Marshal(run)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var row struct {
+			Left json.RawMessage `json:"memory_left_out"`
+		}
+		if err = json.Unmarshal(raw, &row); err != nil {
+			t.Fatal(err)
+		}
+		return string(row.Left)
+	}
+	run.Status = StatusRunning
+	if got := section(run); got != later {
+		t.Errorf("a rewrite of the row left %s, want %s", got, later)
+	}
+	left := executorkeep.LeftOuts{Files: []executorkeep.LeftOut{{Path: "b.md", Why: executorkeep.LeftUnbased}}}
+	run.MemoryLeftOut = NewRunLeftOut(left)
+	const replaced = `{"files":[{"path":"b.md","why":"unbased"}],"more":0}`
+	if got := section(run); got != replaced {
+		t.Errorf("a new take left %s, want %s", got, replaced)
+	}
+	var again RunLeftOut
+	if err := json.Unmarshal([]byte(replaced), &again); err != nil || again.wire != nil {
+		t.Errorf("a section of this build's own keys keeps %s (%v), want nothing", again.wire, err)
+	}
 }

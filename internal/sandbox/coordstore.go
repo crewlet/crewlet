@@ -675,7 +675,7 @@ func (s *CoordStore) RecordMemoryLeftOut(ctx context.Context, turnID, launch str
 			run.MemoryLeftOut = nil
 			return changed
 		}
-		run.MemoryLeftOut = &left
+		run.MemoryLeftOut = NewRunLeftOut(left)
 		return true
 	})
 	if err != nil {
