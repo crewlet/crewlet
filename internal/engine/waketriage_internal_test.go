@@ -252,7 +252,7 @@ func TestALeadsBurstIsOneNoteAndPastTheCapItStays(t *testing.T) {
 		t.Fatalf("a lead's steer was filed as wakes %v too", got)
 	}
 	if got, want := parkedReply(t, r.runs, mustRow(t, r.store, "run-1")),
-		ReplyFor([]*events.Event{first}); got != want || !got.Awaited() {
+		ReplyFor([]*events.Event{first}); !got.Equal(want) || !got.Awaited() {
 		t.Errorf("the turn holding the lead's note owes %v, want the answer their messages asked for, %v", got, want)
 	}
 	third := r.post(t, "boss", "chat:C9", "and tell the team", 9)
@@ -367,7 +367,7 @@ func TestAnInputWakeFromALeadJoinsAsInformationAndBindsTheTurn(t *testing.T) {
 	}
 	r.runs.confirmed(ctx, mustRow(t, r.store, "run-1"), settled)
 	if got, want := parkedReply(t, r.runs, mustRow(t, r.store, "run-1")),
-		ReplyFor([]*events.Event{fact}); got != want || !got.Awaited() {
+		ReplyFor([]*events.Event{fact}); !got.Equal(want) || !got.Awaited() {
 		t.Errorf("the turn whose run read the input owes %v, want its own %v", got, want)
 	}
 	d := &Dispatcher{Completions: r.ledger, Ledgered: inbox.Ledgered}

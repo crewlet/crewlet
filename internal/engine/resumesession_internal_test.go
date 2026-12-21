@@ -300,7 +300,7 @@ func TestAParkedRunsReplyIsReadOffItsRowDefensively(t *testing.T) {
 			if err != nil {
 				t.Fatalf("resumeReply(%q) = %v", tc.stored, err)
 			}
-			if got != tc.want {
+			if !got.Equal(tc.want) {
 				t.Errorf("resumeReply(%q) = %+v, want %+v", tc.stored, got, tc.want)
 			}
 		})

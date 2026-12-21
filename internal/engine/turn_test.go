@@ -1888,7 +1888,7 @@ func TestAMergeCarriesWhatBoundsTheTurn(t *testing.T) {
 	// And the obligation the turn engine enforces is derived from the
 	// constituents, including WHERE it is owed, which a merge must not
 	// launder either.
-	if got := engine.ReplyFor(r.reqs[0].Events); got != turn.ToolReply("slack") {
+	if got := engine.ReplyFor(r.reqs[0].Events); !got.Equal(turn.ToolReply("slack")) {
 		t.Errorf("the turn owes %+v, want a tool delivery on slack", got)
 	}
 }

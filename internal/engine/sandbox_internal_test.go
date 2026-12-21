@@ -1051,7 +1051,7 @@ func TestAResumedRunCarriesEveryFieldTheLoopGatesOn(t *testing.T) {
 	if got.Depth != 3 {
 		t.Errorf("Depth = %d, want 3 — the cap would be checked against zero", got.Depth)
 	}
-	if got.Reply != turn.ToolReply("slack") {
+	if !got.Reply.Equal(turn.ToolReply("slack")) {
 		t.Errorf("Reply = %q — the resumed turn would run with no delivery gate",
 			got.Reply)
 	}
