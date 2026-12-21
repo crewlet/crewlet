@@ -189,8 +189,8 @@ type LaunchRequest struct {
 	// a run reads names its own loss. Nil hands Brief as it is.
 	FreshFor func(verdict *executorkeep.NotContinued) FreshBrief
 
-	// RefusedFor is Brief told under the resume_refused a box whose runner
-	// refuses a session at its script stamps ([ResumeRefuser],
+	// RefusedFor is Brief told under the loss a box whose runner refuses a
+	// session at its script stamps ([ResumeRefuser.ResumeRefusal],
 	// [RunRequest.RefusedBrief]): a telling the box may hand in the fresh
 	// brief's place, never the one the launch hands, so the caller keeps it
 	// apart from FreshFor's. Nil tells none, and such a box hands FreshFor's.
@@ -262,6 +262,11 @@ type LaunchRequest struct {
 	// provenance ([PendingRun.MemoryAuthors]).
 	Memory        *HarnessMemory
 	MemoryAuthors []provenance.Author
+
+	// RepoConfig is the seat's trust in repositories' own config for the
+	// harness the launch runs, nil where that harness loads none at a trusted
+	// digest ([RunRequest.RepoConfig]).
+	RepoConfig *RepoConfigTrusts
 
 	// Browser is a browser seat's setting for the browser the launch readies
 	// in its box, nil for a seat with no browser; see [EnsureBrowser].
@@ -1384,6 +1389,9 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		// THE REPOSITORIES WHOSE PUSHES ARE REPORTED FOR THE RUN, which its
 		// report is told not to name again ([RunRequest.ReportedRepos]).
 		ReportedRepos: repoNames(Pushable(req.Spec.Repos)),
+		// THE SEAT'S TRUSTED REPOSITORY CONFIG, each Gitlet repository keyed
+		// by the id its grant names ([RunRequest.RepoConfig]).
+		RepoConfig: repoConfigLaunch(req.RepoConfig, req.Spec.Repos),
 		// THE SKILLS ITS HARNESS IS HANDED AS ITS OWN, and where it reports
 		// loading one, as the job's own opening answered it — see
 		// [Opening.SkillLoads].

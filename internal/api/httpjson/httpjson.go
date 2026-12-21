@@ -1875,9 +1875,12 @@ func Write(w http.ResponseWriter, status int, body any) {
 }
 
 // writeEncoded answers status with raw, a body already encoded as JSON: the one
-// place the content type is set, for [Write] and [Immutable].
+// place the content type is set, for [Write] and [Immutable]. Its length too,
+// so a client has the whole answer once it is flushed, while its handler still
+// publishes the call's audit (operator.AnswerFirst).
 func writeEncoded(w http.ResponseWriter, status int, raw []byte) {
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Length", strconv.Itoa(len(raw)))
 	w.WriteHeader(status)
 	_, _ = w.Write(raw)
 }

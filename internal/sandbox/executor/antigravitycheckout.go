@@ -1,23 +1,59 @@
 package executor
 
+import (
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/repoconfig"
+	"github.com/crewlet/crewlet/internal/sandbox"
+)
+
 // agyCheckouts is what Antigravity CLI 1.5.30 loads of a repository it is
 // handed as an `--add-dir` root and of no other directory (measured): its
-// AGENTS.md, then its GEMINI.md, then the always-on rules of `.agents/rules`
-// (the helper's agy form), its skills, hooks and MCP servers. A run starts
-// with every checkout a root ([agyRoots]), so the note helper hands only a
-// checkout cloned during the turn, at the next request, its instructions
-// alone: its skills, hooks and servers wait for the next start, a root then.
-// No skill directory: a root's skills load where they are, so none is copied.
-var agyCheckouts = checkoutSpec{Instructions: []checkoutSlot{{Names: []string{"AGENTS.md"}},
-	{Names: []string{"GEMINI.md"}}, {Tree: &checkoutTree{Tree: ".agents/rules", Suffix: ".md", Form: checkoutFormAgy}}},
-	Limit: checkoutUnlimited, FiringLimit: &agyFiringLimit}
+// AGENTS.md, then its GEMINI.md, then the always-on rules of each spelling's
+// `rules` (the helper's agy form), its skills, hooks and MCP servers. A
+// checkout is a root only at a digest its seat trusts ([agyRoots]), so the
+// note helper hands every other checkout its instructions and skills at the
+// launch, and one cloned during the turn its instructions at the next
+// request: its skills, hooks and servers wait for the next start.
+var agyCheckouts = checkoutSpec{Instructions: append([]checkoutSlot{{Names: []string{"AGENTS.md"}},
+	{Names: []string{"GEMINI.md"}}}, agyRuleSlots()...), Limit: checkoutUnlimited, FiringLimit: &agyFiringLimit}
+
+// agyRuleSlots is a tree slot for each spelling's `rules`, which a root loads
+// alike (measured on 1.5.30).
+func agyRuleSlots() []checkoutSlot {
+	slots := make([]checkoutSlot, len(agyRootDirs))
+	for i, dir := range agyRootDirs {
+		slots[i] = checkoutSlot{Tree: &checkoutTree{Tree: dir + "/rules", Suffix: ".md", Form: checkoutFormAgy}}
+	}
+	return slots
+}
 
 // checkoutHome is where an Antigravity CLI run keeps its checkouts' state
-// ([checkoutHome]): no home file and no skills, as each checkout is a root
-// that loads its own ([agyRoots]); the launch records which, for agy-nested.
+// ([checkoutHome]): no home file and no skills directory, as the launch
+// writes the roots, the rules and the skill copies it hands under the state
+// and the script places them ([agyRoots]); the launch records which, for
+// agy-nested.
 func (AntigravityCLI) checkoutHome(paths Paths) checkoutHome {
 	return checkoutHome{state: paths.AgyCheckouts(), helper: paths.AgyNoteHelper(), launch: paths.AgyCheckoutLaunch(),
 		sections: paths.AgyCheckoutSections(), copied: paths.AgyCheckoutCopied()}
+}
+
+// agyRepoConfig is the launch's repoConfig ([checkoutRepoConfig]): the seat's
+// trusts as the launch handed them, unread where it handed none or handed a
+// read for another harness, so no checkout loads on a read that is not this
+// harness's; the rule bound; and the names no added checkout may declare or
+// define: Crewlet's own server's and the run's servers, hook and agent.
+func agyRepoConfig(req sandbox.RunRequest, servers []string, hook, agent string) *checkoutRepoConfig {
+	rc := &checkoutRepoConfig{Harness: repoconfig.AntigravityCLI, Unread: true, RuleMax: agyRuleMax,
+		Servers: append([]string{config.ToolServerName}, servers...), Hooks: []string{hook}, Agent: agent}
+	in := req.RepoConfig
+	if in == nil || in.Harness != repoconfig.AntigravityCLI || in.Unread {
+		return rc
+	}
+	rc.Unread, rc.Gitlet = false, in.Gitlet
+	for _, t := range in.Trusted {
+		rc.Trusted = append(rc.Trusted, checkoutTrust{RepoKey: t.RepoKey, Digest: t.Digest})
+	}
+	return rc
 }
 
 // agyFiringLimit bounds the files one agy-nested firing hands, each counted

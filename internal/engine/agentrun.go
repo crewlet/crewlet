@@ -483,8 +483,11 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 		// what the run then saves of it (harnessmemory.go).
 		Memory:        e.launchMemory(ctx, handle, agent.Harness()),
 		MemoryAuthors: memoryAuthors(l.turn),
-		Browser:       browserLaunch(company, settings, cell),
-		ProviderKey:   member.Key,
+		// AND ITS TRUST IN REPOSITORIES' OWN CONFIG FOR THAT HARNESS, the
+		// member the launch picked (repoconfigtrust.go).
+		RepoConfig:  e.launchRepoConfig(ctx, l.turn, agent.Harness()),
+		Browser:     browserLaunch(company, settings, cell),
+		ProviderKey: member.Key,
 		// THE SIGN-IN THE JOB'S HARNESS IS HANDED, on the job's record: what
 		// its collection compares the entry's against ([Engine.signInReplaced]).
 		SignInID: string(agent.SignInID()),

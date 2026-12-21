@@ -95,6 +95,14 @@ type Company struct {
 	// serve ([Engine.equip]); nil on an epoch whose company hosts no code.
 	CheckoutTool tools.Callable
 
+	// TrustTool is `trust_repository_config`, an executor's run's trust in a
+	// repository's own harness config, on that run's surface alone
+	// ([runner.Config.RepoTrust]) for AskTool's reason, and only a seat's whose
+	// executor chain has a harness that config gates ([Company.RunnerFor]).
+	// Built with the builtins ([Engine.equip]), whatever hosts the code: a
+	// remote's config is trusted too. Nil on an epoch built without an engine.
+	TrustTool tools.Callable
+
 	// BrowserWaitTool is `wait_for_browser`, an executor's run's wait for a
 	// person to hand its browser back (ADR-0191), on that run's surface alone
 	// ([runner.Config.Browser]) and only a browser seat's ([Company.RunnerFor]):
@@ -324,6 +332,12 @@ func (c *Company) RunnerFor(ctx context.Context, handle string, reg *tools.Regis
 	if role.Sandbox != nil && role.Sandbox.Browser {
 		browserWait = c.BrowserWaitTool
 	}
+	// A RUN WHOSE HARNESS GATES A REPOSITORY'S CONFIG ALONE TRUSTS ONE: the
+	// trust does nothing for any other harness's run.
+	var repoTrust tools.Callable
+	if c.TrustTool != nil && gatesRepoConfig(c, role) {
+		repoTrust = c.TrustTool
+	}
 	return runner.New(runner.Config{
 		// The turn's own reading of who may be reached, so the prompt's
 		// roster leaves out exactly whom its tools do, and the chain its
@@ -363,12 +377,13 @@ func (c *Company) RunnerFor(ctx context.Context, handle string, reg *tools.Regis
 		Launcher: in.Launcher,
 		// Built with the epoch's builtins, so the run's evidence is checked
 		// against the tracker and knowledge base a work item's decision is.
-		Ask:      c.AskTool,
-		Checkout: c.CheckoutTool,
-		Browser:  browserWait,
-		Finish:   c.FinishTool,
-		Hold:     c.HoldTool,
-		Runs:     c.RunsAround,
+		Ask:       c.AskTool,
+		Checkout:  c.CheckoutTool,
+		RepoTrust: repoTrust,
+		Browser:   browserWait,
+		Finish:    c.FinishTool,
+		Hold:      c.HoldTool,
+		Runs:      c.RunsAround,
 		// Opened by the caller, which files it where a person's note finds it.
 		Steer: in.Steer,
 	})

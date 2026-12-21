@@ -1,0 +1,68 @@
+# ADR-0215: A repository's harness config loads only at the digest its seat trusted
+
+- **Status:** accepted
+- **Authority:** `internal/repoconfig`
+- **Enforced-by:**
+  - `internal/sandbox/executor.TestARunAddsOnlyCheckoutsItsSeatTrusts`
+  - `internal/sandbox/executor.TestAnAgyRunAddsOnlyItsTrustedCheckoutsUnderEveryShell`
+  - `internal/sandbox/executor.TestAResumedAgyConversationNeverLoadsARootItsStartDoesNotAdd`
+  - `internal/sandbox/executor.TestNoSwitchAnAntigravityRunSetsLoadsADirectorysConfig`
+  - `internal/sandbox/executor.TestARunsTrustsReachTheHelperInTheShapeItReads`
+  - `internal/notehelper.TestALaunchAddsOnlyTheCheckoutsItsSeatTrustsAtTheirDigest`
+  - `internal/notehelper.TestALaunchWhoseTrustsWereNotReadAddsNoCheckout`
+  - `internal/engine.TestATrustLoadsUnderTheKeyItWasFiledUnder`
+  - `internal/engine.TestEverySpellingOfThisCompanysGitletIsRedirectedToItsName`
+  - `internal/engine.TestALaunchWhoseTrustsCannotBeReadCarriesThemUnread`
+  - `internal/sandbox.TestARunIsHandedItsTrustsWithEachGrantKeyedByItsID`
+  - `internal/repoconfig.TestWalkRefusesWhatNoDigestCanStandFor`
+- **Tag-status:** unreleased
+
+## The decision
+
+**A checkout's own harness config (its hooks, MCP servers, agents, plugins,
+rules and skills) loads in a run only where the run's seat trusted that
+repository's config at the digest the box reads at this start.** A seat
+trusts with `trust_repository_config`, passing what the note helper's
+`repo-config` command printed after the seat read the files; every start the
+helper digests each checkout again, and a checkout whose key and digest are
+not among the seat's trusts for the run's harness loads none of it. For every
+runner, the checkouts a run loads config from are a subset of those trusted
+at a matching digest; for Antigravity CLI, whose gate is a root, they are the
+same set, less a checkout that declares the run's own hook or server by its
+key, or a server named `crewlet`, or defines its agent, which is named and
+not added. A trust
+withdrawn, or a digest that moved, falls back to untrusted at the next start,
+a resume included: agy resumes a conversation with every root it was ever
+given, so a conversation given a root its start no longer adds is not
+resumed, and the run starts a new one, saying so to the seat and in the run
+report under its own loss, `roots_withheld`.
+
+**A key is the one both sides compute.** A Gitlet repository is keyed
+`gitlet:<id>` by the grant the run checked it out under, so a rename moves
+nothing; any other by `git:<host>/<path>` of its `origin`
+(`repoconfig.RemoteKey`). A trust a seat hands as a URL of this company's own
+Gitlet is refused, naming the repository it checked out: a launch keys that
+checkout by its id and never reads the URL's key, so the trust would answer
+"trusted" and never load. A Gitlet repository cloned in the shell is not
+granted, so it cannot be trusted until it is checked out with `code_checkout`.
+
+**No switch forces a load.** For Antigravity CLI 1.5.30 a root is the only
+thing that loads a directory's config, so the run adds a checkout with
+`--add-dir` only where it is trusted, and passes neither `--project` nor
+`--new-project`. agy's own trust question covers only its interactive start
+directory and gates no headless start, so it gates nothing here. The run's
+start directory stays its own run directory: starting in a checkout would
+load that checkout whatever its trust.
+
+**An untrusted checkout runs nothing, and the run is told.** Its instructions
+and skills are text, handed as rules and copies; a rule names each checkout
+whose config did not load and why. A start whose trusts the coordination
+store could not answer loads no checkout's config and says so, never reading
+the silence as "trusts nothing". A config holding what no digest can stand for
+(a link leaving its roots, a pipe or device, a path that is not UTF-8, or one
+past the walk's bounds) is one no seat can trust.
+
+**What the digest does not cover** is a script a hook or server runs from
+outside the config's roots: that is repository code the run may execute
+anyway, and the trust gates what the harness enables, as a person's folder
+trust does.

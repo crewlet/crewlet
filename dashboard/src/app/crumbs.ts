@@ -565,6 +565,7 @@ function ownCrumbs(path: string[], labels: Labels): Crumb[] {
     case "storage":
     case "diagnostics":
     case "delegated-decisions":
+    case "repo-configs":
       return sectionPage(where.screen);
     case "code-settings":
       return sectionPage("gitlet");

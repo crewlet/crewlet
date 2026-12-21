@@ -299,6 +299,10 @@ type buildOpts struct {
 	// checkout is the tool the executor checks a Gitlet repository out with
 	// ([runner.Config.Checkout]). Nil offers none: a company hosting no code.
 	checkout tools.Callable
+	// repoTrust is the tool the executor trusts a checkout's harness config
+	// with ([runner.Config.RepoTrust]). Nil offers none: no harness of the
+	// seat's chain gates that config.
+	repoTrust tools.Callable
 	// browser is the tool the executor waits for a person to hand its browser
 	// back with ([runner.Config.Browser]). Nil offers none: a seat with no
 	// browser.
@@ -427,6 +431,7 @@ func buildWith(t *testing.T, entries []phase.Entry, opts buildOpts) (*runner.Run
 		Steer:             opts.steer,
 		Ask:               opts.ask,
 		Checkout:          opts.checkout,
+		RepoTrust:         opts.repoTrust,
 		Browser:           opts.browser,
 		Runs:              opts.runs,
 		Turn:              runTurn,
