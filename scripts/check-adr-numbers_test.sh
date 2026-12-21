@@ -89,6 +89,16 @@ commit "$r" "docs(adr): renumber a record"
 check "a record renumbered to its own pull request's number fails" fail "$r" 2950 \
 	"removes 0216-an-old-decision.md"
 
+r="$(newrepo retitle)"
+git -C "$r" mv adr/0216-an-old-decision.md adr/0216-a-retitled-decision.md
+commit "$r" "docs(adr): retitle a record"
+check "a retitle keeps its number and passes" pass "$r" 2950
+
+r="$(newrepo retitle-renumber)"
+git -C "$r" mv adr/0216-an-old-decision.md adr/2951-a-retitled-decision.md
+commit "$r" "docs(adr): retitle and renumber a record"
+check "a retitle plus renumber fails" fail "$r" 2950 "removes 0216-an-old-decision.md"
+
 r="$(newrepo removed)"
 git -C "$r" rm -q adr/0216-an-old-decision.md
 commit "$r" "docs(adr): remove a record"
