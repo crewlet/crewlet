@@ -1203,7 +1203,7 @@ func sandboxContinuation(c *runner.Continuation) *sandbox.Continuation {
 	out := &sandbox.Continuation{SessionID: c.SessionID, Brief: c.Brief, Told: c.Told, Fresh: c.Fresh}
 	if c.Summarized != "" {
 		out.Summarized, out.SummarizedTold = c.Summarized, c.SummarizedTold
-		out.Count, out.CountProvider = c.Count, c.CountProvider
+		out.Count, out.CountAnchor = c.Count, c.CountAnchor
 	}
 	switch {
 	case c.SignInReplaced:

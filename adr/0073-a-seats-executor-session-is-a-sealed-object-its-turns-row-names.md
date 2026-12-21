@@ -840,9 +840,9 @@
   - `internal/sandbox/executor.TestTheOpenCodeCountHoldsNoStringOfAnExport`
   - `internal/sandbox/executor.TestAnOpenCodeCopyIsReadOffTheExportItsJobLeft`
   - `internal/sandbox.TestTheCollectionReadsAnOpenCodeCopyItsJobEndedItself`
-  - `internal/sandbox.TestTheProviderRidesBesideTheCount`
+  - `internal/sandbox.TestTheAnchorRidesBesideTheCount`
   - `internal/sandbox.TestOpenCodeSendsWholeStrictlyBelowThePoint`
-  - `internal/sandbox.TestAnotherProvidersCountIsNoBound`
+  - `internal/sandbox.TestAnotherAnchorsCountIsNoBound`
   - `internal/sandbox.TestAnOpenCodeContinuationThatMayCompactIsHandedTheSummarizedBrief`
   - `internal/sandbox.TestTheOwnCopyIsReadToo`
   - `internal/sandbox.TestAFailedReadHandsTheSummarizedBrief`
@@ -979,7 +979,7 @@
   - `internal/sandbox/executor.TestAQwenCountIsItsNewestReplysUsageAndAllAfter`
   - `internal/sandbox/executor.TestAQwenPointIsMarkedWhereABoxSettingMovesIt`
   - `internal/sandbox/executor.TestTheChatPointIsTheThresholdOfItsWindow`
-  - `internal/sandbox.TestAnUnanchoredPointIgnoresTheProvider`
+  - `internal/sandbox.TestAnUnanchoredPointIgnoresTheCountsAnchor`
   - `internal/sandbox/executor.TestARunStartIsKeptAsTheLinesItNamed`
   - `internal/sandbox/executor.TestAChangedPrefixLeavesTheCaptureNoStart`
   - `internal/sandbox/executor.TestACarriedSessionContinuesOnlyUnderTheEntryItRanUnder`
@@ -5548,13 +5548,13 @@ held back and how a model's limits combine), and a release
 joins it only once it has been read and probed the same way, the procedure
 the set's own doc states.
 
-**The identity, and the provider beside the count.** Where an OpenCode session
+**The identity, and the anchor beside the count.** Where an OpenCode session
 restarts is the id of its newest compaction message, whatever its status, the
 transcript's own restart rule (`openCodeRestart`), so a job whose compaction
 failed reads as restarted while its count goes on from its last reply, as
 OpenCode's does; it rides `ResumedCount.Restart`, which an OpenCode message id
-(thirty bytes) fits. The provider of the anchor's reply is recorded beside the
-count, never in it (`count_provider` on the capture's stamp and on the job's
+(thirty bytes) fits. The provider of the reply it rests on is recorded beside the
+count, never in it (`count_anchor` on the capture's stamp and on the job's
 record, written and cleared with the count, never carried): `ResumedCount` is
 closed, and an older build that knows it would drop a field added to it on its
 every write. The provider is held to sixty-four bytes of printable ASCII but
@@ -5570,7 +5570,7 @@ which that amendment teaches OpenCode. The
 OpenCode collection's read is held inside the box read's budget as a Claude
 Code one's is (`BoxReadBudget`, `asksMainThread`).
 
-**Mid-upgrade.** `count_provider` is additive on the job's record and the
+**Mid-upgrade.** `count_anchor` is additive on the job's record and the
 capture's stamp, carried in `Extra` by an older build. `unanchored` reads on an
 older build as a mark it does not know, a session that may compact. An older
 host's reply names no provider and an OpenCode collection's read on an older

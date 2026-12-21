@@ -2084,8 +2084,8 @@ func (c *Coordinator) collectClaimed(ctx context.Context, run PendingRun) (Pendi
 	// its turn's end says ([PendingRun.launchVerdict]): only ever set.
 	run.Launch.FellBackRefusal = cmp.Or(run.Launch.FellBackRefusal, result.FellBackRefusal)
 	run.Launch.Context = run.Launch.measured(result.LastRequest, run.LaunchID)
-	run.Launch.ResumedCount, run.Launch.CountProvider, run.Launch.CountRelease = run.Launch.counted(
-		result.ResumedCount, result.CountProvider, result.HarnessVersion)
+	run.Launch.ResumedCount, run.Launch.CountAnchor, run.Launch.CountRelease = run.Launch.counted(
+		result.ResumedCount, result.CountAnchor, result.HarnessVersion)
 	run.Launch.setNextRequest(run.Launch.nextRequested(result.NextRequest))
 	run.Charged, run.CompanyCharged, run.ChargedIn = c.charge(ctx, run, result)
 	run.Launch = c.publishCollected(ctx, run, result)
@@ -2491,7 +2491,7 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	asked := c.asksSummary(runner)
 	reading := c.readMainThread(ctx, run, box, runner, read, at, result, asked)
 	countWithheld(c.collectMeter, reading.Withheld)
-	result.ResumedCount, result.CountProvider, result.NextRequest = reading.Count, reading.Provider, reading.Next
+	result.ResumedCount, result.CountAnchor, result.NextRequest = reading.Count, reading.Anchor, reading.Next
 	if err := c.settleReceipts(ctx, run, reading.Receipts, read); err != nil {
 		return Result{}, false, &boxAnsweredError{err: err, end: at.harnessEnd()}
 	}
@@ -2516,7 +2516,7 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	// and release, its next-request estimate and why its box fell back, in the
 	// same write.
 	c.markHarnessEnd(ctx, run, EndRead{End: result.HarnessEnd, Request: result.LastRequest,
-		Count: result.ResumedCount, CountProvider: result.CountProvider, CountRelease: result.HarnessVersion,
+		Count: result.ResumedCount, CountAnchor: result.CountAnchor, CountRelease: result.HarnessVersion,
 		Next: result.NextRequest, FellBackRefusal: result.FellBackRefusal})
 	if err := box.Pause(ctx); err != nil {
 		log.WarnContext(ctx, "sandbox_pause_failed", "turn_id", run.TurnID, "error", err.Error())

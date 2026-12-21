@@ -553,14 +553,13 @@ type SessionCapture struct {
 	// ([SessionCapture.Bounded]).
 	ResumedCount *ResumedCount `json:"resumed_count,omitempty"`
 
-	// CountProvider is the provider of the reply an OpenCode ResumedCount is
-	// anchored on, as the take read it ([TakenSession.CountProvider]): BESIDE
-	// THE COUNT, NEVER IN IT, since ResumedCount is closed and an older build's
-	// write carries this key in Extra ([LaunchRecord.CountProvider] has why a
-	// count needs it). "" for a Claude Code count, where no reply anchored
-	// one, and on a stamp an older build wrote. Held to [ValidCountProvider]
+	// CountAnchor is what the reply ResumedCount rests on was made under, as the
+	// take read it ([TakenSession.CountAnchor]; [LaunchRecord.CountAnchor] has
+	// why a count needs it): BESIDE THE COUNT, NEVER IN IT, since ResumedCount
+	// is closed and an older build's write carries this key in Extra. "" where
+	// a count needs none and where none was read. Held to [ValidCountAnchor]
 	// ([SessionCapture.Bounded]).
-	CountProvider string `json:"count_provider,omitempty"`
+	CountAnchor string `json:"count_anchor,omitempty"`
 
 	// At is when it was taken, on this node's clock.
 	At time.Time `json:"at"`
@@ -804,9 +803,9 @@ func (c SessionCapture) Bounded() error {
 				len(*count.Restart), RestartIDMaxBytes, ErrCaptureUnbounded)
 		}
 	}
-	if !ValidCountProvider(c.CountProvider) {
-		return fmt.Errorf("sandbox: its count's provider is %d bytes, past the %d it may be or holding a byte "+
-			"a record escapes: %w", len(c.CountProvider), MaxCountProviderBytes, ErrCaptureUnbounded)
+	if !ValidCountAnchor(c.CountAnchor) {
+		return fmt.Errorf("sandbox: its count's anchor is %d bytes, past the %d it may be or holding a byte "+
+			"a record escapes: %w", len(c.CountAnchor), MaxCountAnchorBytes, ErrCaptureUnbounded)
 	}
 	return nil
 }
@@ -2246,10 +2245,9 @@ func (r PendingRun) boundAt(place int64, otherwise captureBound) captureBound {
 // request's context and the harness's own estimate of the next request, read
 // off the archive as it was spooled, for the floor of the launch that
 // continues it, and what the harness counts the archive at with window, the
-// window the run reported ([capturePoint.window]), the provider an
-// OpenCode count is anchored on and a chat file's run start, each stamped with the
-// capture's outcome, which is the stamp that launch reads; and the kept
-// archive's digest left in its box
+// window the run reported ([capturePoint.window]), the count's anchor and a
+// chat file's run start, each stamped with the capture's outcome, which is the
+// stamp that launch reads; and the kept archive's digest left in its box
 // ([TakenSession.Keep]).
 func (c *Coordinator) spooledWhole(ctx context.Context, by time.Time, run PendingRun, spooled *spooledCapture,
 	taken TakenSession, window int64) {
@@ -2263,19 +2261,18 @@ func (c *Coordinator) spooledWhole(ctx context.Context, by time.Time, run Pendin
 		spooled.stamp.NextRequestTokens = taken.Next().Tokens
 	}
 	// AND WHAT THE HARNESS COUNTS THE ARCHIVE AT, as the take read it whole,
-	// beside the window the run reported and the provider of the reply
-	// an OpenCode count is anchored on: what a launch that continues this
-	// capture judges its first request by. Held to what a stamp carries
-	// ([ResumedCount.provided]), so the take never loses its capture to a
-	// count the stamp's bounds refuse.
+	// beside the window the run reported and the count's anchor: what a launch
+	// that continues this capture judges its first request by. Held to what a
+	// stamp carries ([ResumedCount.anchored]), so the take never loses its
+	// capture to a count the stamp's bounds refuse.
 	if taken.Count != nil {
 		if count := taken.Count(); count != nil {
 			count.Window = window
-			var provider string
-			if taken.CountProvider != nil {
-				provider = taken.CountProvider()
+			var anchor string
+			if taken.CountAnchor != nil {
+				anchor = taken.CountAnchor()
 			}
-			spooled.stamp.ResumedCount, spooled.stamp.CountProvider = count.provided(provider)
+			spooled.stamp.ResumedCount, spooled.stamp.CountAnchor = count.anchored(anchor)
 		}
 	}
 	// AND WHERE ITS RUN BEGAN IN A CHAT FILE, as the take found the box's

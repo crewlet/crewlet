@@ -706,12 +706,11 @@ type Result struct {
 	// which reads as a copy that may compact.
 	ResumedCount *ResumedCount
 
-	// CountProvider is the provider of the reply an OpenCode ResumedCount is
-	// anchored on, off the same read: recorded beside the count on the job's
-	// record ([LaunchRecord.CountProvider]) and carried back with it. "" for a
-	// Claude Code count, where no reply anchored one, and from a host of an
-	// older build.
-	CountProvider string
+	// CountAnchor is what the reply ResumedCount rests on was made under, off
+	// the same read: recorded beside the count on the job's record
+	// ([LaunchRecord.CountAnchor]) and carried back with it. "" where it needs
+	// none or none was read, and from a host of an older build.
+	CountAnchor string
 
 	// NextRequest is the harness's own estimate of the next request of the
 	// copy the job's box holds, as the read that collected this result found

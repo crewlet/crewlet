@@ -17,13 +17,13 @@ import (
 )
 
 // countingThread is a [FakeRunner.MainThread] that answers count, its
-// provider and next, and records what it was asked, in order.
+// anchor and next, and records what it was asked, in order.
 type countingThread struct {
-	mu       sync.Mutex
-	count    *ResumedCount
-	provider string
-	next     NextRequest
-	asked    []MainThreadAsk
+	mu     sync.Mutex
+	count  *ResumedCount
+	anchor string
+	next   NextRequest
+	asked  []MainThreadAsk
 }
 
 func (c *countingThread) read(_ context.Context, _ Sandbox, ask MainThreadAsk) MainThreadReading {
@@ -34,7 +34,7 @@ func (c *countingThread) read(_ context.Context, _ Sandbox, ask MainThreadAsk) M
 		return MainThreadReading{Next: c.next}
 	}
 	counted := *c.count
-	return MainThreadReading{Count: &counted, Provider: c.provider, Next: c.next}
+	return MainThreadReading{Count: &counted, Anchor: c.anchor, Next: c.next}
 }
 
 func (c *countingThread) asks() []MainThreadAsk {
@@ -438,22 +438,22 @@ func TestAnOlderBuildsWriteCarriesTheCount(t *testing.T) {
 	t.Parallel()
 	count := &ResumedCount{Tokens: 42_000, Mark: CountMedia, Window: 200_000, Restart: new("u-1")}
 	carried := carriedByAnOlderBuild
-	carried(t, reflect.TypeFor[LaunchRecord](), []string{"resumed_count", "basis_restart", "count_provider",
-		"count_release"}, LaunchRecord{ResumedCount: count, BasisRestart: new("u-0"), CountProvider: "stub",
+	carried(t, reflect.TypeFor[LaunchRecord](), []string{"resumed_count", "basis_restart", "count_anchor",
+		"count_release"}, LaunchRecord{ResumedCount: count, BasisRestart: new("u-0"), CountAnchor: "stub",
 		CountRelease: "2.3.2"}, func(raw []byte) any {
 		var back LaunchRecord
 		if err := json.Unmarshal(raw, &back); err != nil {
 			t.Fatal(err)
 		}
-		return []any{back.ResumedCount, back.BasisRestart, back.CountProvider, back.CountRelease}
+		return []any{back.ResumedCount, back.BasisRestart, back.CountAnchor, back.CountRelease}
 	})
-	carried(t, reflect.TypeFor[SessionCapture](), []string{"resumed_count", "count_provider"},
-		SessionCapture{ResumedCount: count, CountProvider: "stub"}, func(raw []byte) any {
+	carried(t, reflect.TypeFor[SessionCapture](), []string{"resumed_count", "count_anchor"},
+		SessionCapture{ResumedCount: count, CountAnchor: "stub"}, func(raw []byte) any {
 			var back SessionCapture
 			if err := json.Unmarshal(raw, &back); err != nil {
 				t.Fatal(err)
 			}
-			return []any{back.ResumedCount, back.CountProvider}
+			return []any{back.ResumedCount, back.CountAnchor}
 		})
 }
 
@@ -688,25 +688,26 @@ func TestTheNextRequestRidesWhereTheCountDoes(t *testing.T) {
 	})
 }
 
-// THE PROVIDER RIDES BESIDE THE COUNT, AND SO DOES ITS WRITER. The read that
-// collects an OpenCode job names the provider of the reply its count is
-// anchored on, and the collection writes it on the job's record beside the
-// count with the release that wrote the copy, in the same write, carries both
-// back to the claim, and stamps the take's provider on the capture beside its
-// count; a provider no record may carry as itself is written as none, its count
-// unread with it, and a release that is not one as none; and a later read that
-// brings no count leaves all three as they were, since both are the count's.
+// THE ANCHOR RIDES BESIDE THE COUNT, AND SO DOES ITS WRITER. The read that
+// collects a job names what the reply its count rests on was made under (an
+// OpenCode reply's provider), and the collection writes it on the job's record
+// beside the count with the release that wrote the copy, in the same write,
+// carries both back to the claim, and stamps the take's anchor on the capture
+// beside its count; an anchor no record may carry as itself is written as none,
+// its count unread with it, and a release that is not one as none; and a later
+// read that brings no count leaves all three as they were, since both are the
+// count's.
 //
-// Mutation: leave the provider or the writer out of the record's write or out
-// of the claim, the provider off the stamp, keep one no record may carry, or
-// write either where the read brings no count, and a case goes red.
-func TestTheProviderRidesBesideTheCount(t *testing.T) {
+// Mutation: leave the anchor or the writer out of the record's write or out of
+// the claim, the anchor off the stamp, keep one no record may carry, or write
+// either where the read brings no count, and a case goes red.
+func TestTheAnchorRidesBesideTheCount(t *testing.T) {
 	t.Parallel()
 	count := &ResumedCount{Tokens: 40_000, Restart: new("msg_c")}
 	t.Run("the job's record and the claim", func(t *testing.T) {
 		t.Parallel()
 		rig := newCoordRig(t)
-		rig.runner.MainThread = (&countingThread{count: count, provider: "stub"}).read
+		rig.runner.MainThread = (&countingThread{count: count, anchor: "stub"}).read
 		rig.launch("t1")
 		rig.coordinator.countRun("swe", StatusRunning)
 		rig.runner.Finish(Result{Success: true, Text: "done", SessionID: "s-1", HarnessVersion: "2.3.2"})
@@ -718,33 +719,33 @@ func TestTheProviderRidesBesideTheCount(t *testing.T) {
 		rig.resumer.during = func(_ context.Context, run PendingRun) {
 			mu.Lock()
 			defer mu.Unlock()
-			claimed = append(claimed, run.Launch.CountProvider+" "+run.Launch.CountRelease)
+			claimed = append(claimed, run.Launch.CountAnchor+" "+run.Launch.CountRelease)
 		}
 		payload, ev := rig.completion("t1")
 		if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err != nil {
 			t.Logf("OnCompleted: %v", err)
 		}
-		if got := rig.get("t1").Launch; got.CountProvider != "stub" || got.CountRelease != "2.3.2" {
-			t.Errorf("the job's record names the provider %q written by %q, want stub by 2.3.2",
-				got.CountProvider, got.CountRelease)
+		if got := rig.get("t1").Launch; got.CountAnchor != "stub" || got.CountRelease != "2.3.2" {
+			t.Errorf("the job's record names the anchor %q written by %q, want stub by 2.3.2",
+				got.CountAnchor, got.CountRelease)
 		}
 		mu.Lock()
 		defer mu.Unlock()
 		if len(claimed) != 1 || claimed[0] != "stub 2.3.2" {
-			t.Errorf("the resume on the claim read the providers and writers %q, want once stub 2.3.2", claimed)
+			t.Errorf("the resume on the claim read the anchors and writers %q, want once stub 2.3.2", claimed)
 		}
 	})
 	t.Run("the record's own rule", func(t *testing.T) {
 		t.Parallel()
-		held := LaunchRecord{ResumedCount: count, CountProvider: "stub", CountRelease: "2.3.2"}
-		if got, provider, release := held.counted(nil, "", ""); !got.same(count) || provider != "stub" ||
+		held := LaunchRecord{ResumedCount: count, CountAnchor: "stub", CountRelease: "2.3.2"}
+		if got, anchor, release := held.counted(nil, "", ""); !got.same(count) || anchor != "stub" ||
 			release != "2.3.2" {
-			t.Errorf("a read with no count leaves %+v, %q and %q, want the record's own", got, provider, release)
+			t.Errorf("a read with no count leaves %+v, %q and %q, want the record's own", got, anchor, release)
 		}
-		got, provider, _ := held.counted(count, `a"b`, "2.3.2")
-		if provider != "" || got.Mark != CountUnread || got.Restart != nil {
-			t.Errorf("a provider no record may carry is written as %q beside %+v, want none beside an unread "+
-				"count", provider, got)
+		got, anchor, _ := held.counted(count, `a"b`, "2.3.2")
+		if anchor != "" || got.Mark != CountUnread || got.Restart != nil {
+			t.Errorf("an anchor no record may carry is written as %q beside %+v, want none beside an unread "+
+				"count", anchor, got)
 		}
 		if _, _, release := held.counted(count, "stub", "2.3"); release != "" {
 			t.Errorf("a release that is not one is written as %q, want none", release)
@@ -756,20 +757,20 @@ func TestTheProviderRidesBesideTheCount(t *testing.T) {
 			rig, _, _ := keepingRig(t)
 			rig.launchKept(t, "t1")
 			session := rig.runner.Session
-			session.Count, session.CountProvider = count, "stub"
+			session.Count, session.CountAnchor = count, "stub"
 			rig.runner.Finish(Result{Success: true, SessionID: "s-1", Captured: &session.Archive})
 			if _, _, err := rig.coordinator.readBox(t.Context(), rig.get("t1"), BoxReadCollect); err != nil {
 				t.Fatalf("readBox: %v", err)
 			}
 			rig.awaitKeeps()
-			if run := rig.get("t1"); run.Capture == nil || run.Capture.CountProvider != "stub" {
-				t.Errorf("the capture is stamped %+v, want the provider stub", run.Capture)
+			if run := rig.get("t1"); run.Capture == nil || run.Capture.CountAnchor != "stub" {
+				t.Errorf("the capture is stamped %+v, want the anchor stub", run.Capture)
 			}
 		})
 	})
-	if err := (SessionCapture{CountProvider: strings.Repeat("p", MaxCountProviderBytes+1)}).Bounded(); !errors.Is(
+	if err := (SessionCapture{CountAnchor: strings.Repeat("p", MaxCountAnchorBytes+1)}).Bounded(); !errors.Is(
 		err, ErrCaptureUnbounded) {
-		t.Errorf("a stamp naming a provider past its bound is refused with %v, want %v", err, ErrCaptureUnbounded)
+		t.Errorf("a stamp naming an anchor past its bound is refused with %v, want %v", err, ErrCaptureUnbounded)
 	}
 }
 

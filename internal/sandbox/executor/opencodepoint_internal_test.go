@@ -140,8 +140,7 @@ func TestCompactionOffSendsWholeWhateverTheCount(t *testing.T) {
 	models := modelsAnswer(pointModel{provider: "stub", model: "m", context: 200000})
 	off := readPoint("2.3.2", models, configAnswer(stated(200000), `{"compaction":{"auto":false}}`),
 		listingOf())
-	if off.Mark != "" || !off.Never || !off.SendsWhole(&sandbox.ResumedCount{Tokens: 900000}, "stub", "stub",
-		"brief") {
+	if off.Mark != "" || !off.Never || !off.SendsWhole(&sandbox.ResumedCount{Tokens: 900000}, "stub", "brief") {
 		t.Errorf("compaction off reads %+v, want a session sent whole whatever its count", off)
 	}
 	on := readPoint("2.3.2", models, configAnswer(`{"compaction":{"auto":false}}`, stated(200000),

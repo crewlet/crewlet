@@ -4060,15 +4060,15 @@ type LaunchRecord struct {
 	// each read as a copy that may compact.
 	ResumedCount *ResumedCount `json:"resumed_count,omitempty"`
 
-	// CountProvider is the provider of the reply an OpenCode ResumedCount is anchored on,
-	// as the same read found it: the count is OpenCode's estimate for the provider that
-	// answered, to which a continuation on another provider's model is not held. BESIDE
-	// THE COUNT, NEVER IN IT: ResumedCount is closed, so a later build's knowledge of a
-	// count rides a key of the record holding it, which an older build's write carries in
-	// Extra. Written and cleared where the count is ([LaunchRecord.counted]), NEVER
-	// CARRIED. "" for a Claude Code count (no anchoring reply) and an older build's
-	// record. Held to [ValidCountProvider].
-	CountProvider string `json:"count_provider,omitempty"`
+	// CountAnchor is what the reply ResumedCount rests on was made under, which a
+	// continuation must share to be held to the count ([BoxPoint.Anchor]), as the same read
+	// found it: an OpenCode reply's provider, since the count is OpenCode's estimate for the
+	// provider that answered. BESIDE THE COUNT, NEVER IN IT: ResumedCount is closed, so a
+	// later build's knowledge of a count rides a key of the record holding it, which an
+	// older build's write carries in Extra. Written and cleared where the count is
+	// ([LaunchRecord.counted]), NEVER CARRIED. "" for a harness whose count holds whatever
+	// continues it (Claude Code), and where none was read. Held to [ValidCountAnchor].
+	CountAnchor string `json:"count_anchor,omitempty"`
 
 	// CountRelease is the release of the harness whose thread ResumedCount read
 	// ([Result.HarnessVersion]): the writer of the copy the box holds, which a relaunch

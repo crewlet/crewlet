@@ -229,7 +229,7 @@ func openCodePointOf(ask sandbox.PointAsk, a openCodeAnswers) sandbox.BoxPoint {
 			found[m] = why
 		}
 	}
-	point := sandbox.BoxPoint{Release: release, Anchored: true}
+	point := sandbox.BoxPoint{Release: release, Anchor: provider}
 	point.Plugins = slices.Concat(docs.plugins, listing.plugins)
 	if len(point.Plugins) > 0 {
 		mark(sandbox.PointPlugin, "the box loads a plugin other than the engine's own, which can compact the "+

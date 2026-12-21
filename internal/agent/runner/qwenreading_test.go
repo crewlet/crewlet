@@ -27,7 +27,7 @@ func TestAQwenCountThatMayMaskAsksNoReading(t *testing.T) {
 		"a bounded count":       {far, 1},
 	} {
 		basis := openCodeKept
-		basis.Harness, basis.Release, basis.Count, basis.CountProvider = executor.QwenCodeName, "0.28.4",
+		basis.Harness, basis.Release, basis.Count, basis.CountAnchor = executor.QwenCodeName, "0.28.4",
 			tc.count, ""
 		reads := &reading{byContent: true}
 		lostRelaunchWith(t, buildOpts{reads: reads}, basis, nil, runner.Resume{BasisRestart: new(""),

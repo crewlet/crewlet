@@ -712,7 +712,7 @@ func worstRow(t *testing.T) PendingRun {
 		ContentKey: plain(256), Home: markup(1024), Workspace: markup(1024), Final: true, Interrupted: true,
 		Trimmed: true, SeatBudget: math.MaxInt64, Minted: worstAt, Taker: plain(maxIncarnationBytes),
 		TakerEpoch: math.MaxInt64, StandbyTaker: plain(maxIncarnationBytes), StandbyTakerEpoch: math.MaxInt64,
-		StandbyAt: worstAt, ResumedCount: worstCount(), CountProvider: plain(MaxCountProviderBytes)}
+		StandbyAt: worstAt, ResumedCount: worstCount(), CountAnchor: plain(MaxCountAnchorBytes)}
 	for i := range capture.BridgeOpen {
 		capture.BridgeOpen[i] = math.MaxInt
 	}
@@ -921,9 +921,9 @@ func worstRow(t *testing.T) PendingRun {
 		// widest spelling, twenty bytes for an int64's minimum
 		// ([LaunchRecord.Continued]): nothing but the type bounds either.
 		Continued: &ContinuedPoint{LaunchSeq: math.MinInt64, Through: math.MinInt},
-		// AND THE PROVIDER BESIDE IT at its bound, every byte one a record
-		// writes as itself ([ValidCountProvider]).
-		CountProvider: plain(MaxCountProviderBytes),
+		// AND THE ANCHOR BESIDE IT at its bound, every byte one a record
+		// writes as itself ([ValidCountAnchor]).
+		CountAnchor: plain(MaxCountAnchorBytes),
 		// AND THE RELEASE THAT WROTE THE COPY at the most a release is
 		// ([ValidRelease]).
 		CountRelease: plain(executorkeep.HarnessVersionMaxBytes),

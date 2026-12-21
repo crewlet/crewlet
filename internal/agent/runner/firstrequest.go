@@ -36,10 +36,9 @@ type firstRequest struct {
 	// ([SessionBasis.Window]).
 	window sandbox.ExecutorWindow
 	// count is what the session's harness counts it at, nil where nothing
-	// counted it, and provider the provider of the reply an OpenCode count is
-	// anchored on (sandbox.SessionCapture.CountProvider), "" for any other.
-	count    *sandbox.ResumedCount
-	provider string
+	// counted it, and anchor what it rests on (sandbox.SessionCapture.CountAnchor).
+	count  *sandbox.ResumedCount
+	anchor string
 }
 
 // firstRequestVerdict is what a path's first request is known to do before any
@@ -206,13 +205,13 @@ func keptCount(basis SessionBasis, resume *Resume) *sandbox.ResumedCount {
 	return basis.Count.Worse(resume.Count)
 }
 
-// keptCountProvider is the provider of the reply keptCount's count is
-// anchored on: the capture's where its count is the one taken, else the
-// capture's where the copy's own record names the same, and "" where the two
-// differ, which bounds nothing (sandbox.BoxPoint.SendsWhole).
-func keptCountProvider(basis SessionBasis, resume *Resume) string {
-	if basis.Interrupted || resume == nil || basis.CountProvider == resume.CountProvider {
-		return basis.CountProvider
+// keptCountAnchor is keptCount's anchor: the capture's where its count is the
+// one taken, else the capture's where the copy's own record names the same, and
+// "" where the two differ, which bounds nothing where a point is anchored
+// (sandbox.BoxPoint.SendsWhole).
+func keptCountAnchor(basis SessionBasis, resume *Resume) string {
+	if basis.Interrupted || resume == nil || basis.CountAnchor == resume.CountAnchor {
+		return basis.CountAnchor
 	}
 	return ""
 }
@@ -255,7 +254,7 @@ func (r *Runner) judged(ctx context.Context, f firstRequest, path, brief string,
 		}
 		log.InfoContext(ctx, "executor_session_may_compact", "agent_id", r.cfg.Turn.AgentID,
 			"turn_id", r.cfg.Turn.RunID, "path", path, "bound", bound, "mark", string(mark),
-			"provider", f.provider, "brief_tokens", f.traits.Charge.Tokens(int64(len(brief))),
+			"anchor", f.anchor, "brief_tokens", f.traits.Charge.Tokens(int64(len(brief))),
 			"outcome", "the count has no bound, so no box's point can prove the session whole: the "+
 				"continuation is told as a cut-off one, and its guard arms no skill")
 		return true
@@ -316,7 +315,7 @@ func (r *Runner) keptTellings(ctx context.Context, basis SessionBasis, round rou
 	branch string) keptTellings {
 
 	t := keptTellings{f: firstRequest{traits: basis.Traits[basis.Harness], window: basis.Window, count: keptCount(basis, r.cfg.Resume),
-		provider: keptCountProvider(basis, r.cfg.Resume)}, holds: sessionHolds{cutOff: basis.MayLackBrief()}}
+		anchor: keptCountAnchor(basis, r.cfg.Resume)}, holds: sessionHolds{cutOff: basis.MayLackBrief()}}
 	t.holds.restartedInJob = t.f.judges() && keptRestarted(basis, r.cfg.Resume)
 	t.holds.restarted = t.f.judges() && restartedAnywhere(basis.Count)
 	if !basis.Continues() {
@@ -378,7 +377,7 @@ func (t keptTellings) led(ctx context.Context, r *Runner, lead string,
 		// picked, the summarized one beside it, with the count it is judged by.
 		summed := t.summed.led(lead, own)
 		picked.Summarized = &SummarizedTelling{Brief: summed.Brief, Replaced: summed.Replaced, Told: summed.Told}
-		picked.Count, picked.CountProvider = t.f.count, t.f.provider
+		picked.Count, picked.CountAnchor = t.f.count, t.f.anchor
 	} else if t.summed != nil {
 		summed := t.summed.led(lead, own)
 		brief := summed.Replaced
@@ -452,7 +451,7 @@ func (r *Runner) inPlaceTellings(carry carried, basis SessionBasis, round roundC
 	t := inPlaceTellings{holds: sessionHolds{cutOff: r.copyMayLackBrief()}}
 	if r.cfg.Resume != nil {
 		t.f = firstRequest{traits: basis.Traits[r.cfg.Resume.Run.Harness], window: basis.Window, count: r.cfg.Resume.Count,
-			provider: r.cfg.Resume.CountProvider}
+			anchor: r.cfg.Resume.CountAnchor}
 		t.holds.restartedInJob = t.f.judges() && inPlaceRestarted(r.cfg.Resume)
 		t.holds.restarted = t.f.judges() && restartedAnywhere(r.cfg.Resume.Count)
 	}

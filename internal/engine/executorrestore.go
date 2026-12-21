@@ -232,7 +232,7 @@ func (l *agentLauncher) probeSession(ctx context.Context) (runner.SessionBasis, 
 		// AND WHAT ITS HARNESS COUNTS THE CAPTURE'S SESSION AT, as its take
 		// read its archive whole, with the provider an OpenCode count's reply
 		// was answered by: what the kept path's first request is judged by.
-		Count: captured.ResumedCount, CountProvider: captured.CountProvider,
+		Count: captured.ResumedCount, CountAnchor: captured.CountAnchor,
 		// AND THE READS AT OR BELOW IT THE SESSION HOLDS ONLY AS ITS JOB'S
 		// BRIEF'S COUNT, which the brief continuing it tells.
 		Owed: slices.Clone(captured.Omitted),
@@ -684,7 +684,7 @@ func sandboxSession(s *runner.SessionContinuation) *sandbox.SessionContinuation 
 	}
 	if x := s.Summarized; x != nil {
 		out.Summarized = &sandbox.SummarizedTelling{Brief: x.Brief, Replaced: x.Replaced, Told: x.Told}
-		out.Count, out.CountProvider = s.Count, s.CountProvider
+		out.Count, out.CountAnchor = s.Count, s.CountAnchor
 	}
 	if u := s.Unheld; u != nil {
 		out.Unheld = &sandbox.UnheldTelling{Brief: u.Brief, Replaced: u.Replaced, Told: u.Told}

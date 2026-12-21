@@ -98,24 +98,24 @@ const maxCountMarkBytes = 32
 // identity, and its count is [CountUnread].
 const RestartIDMaxBytes = 36
 
-// MaxCountProviderBytes is the longest provider a count names beside it
-// ([SessionCapture.CountProvider], [LaunchRecord.CountProvider]): sixty-four
+// MaxCountAnchorBytes is the longest anchor a count names beside it
+// ([SessionCapture.CountAnchor], [LaunchRecord.CountAnchor]): sixty-four
 // bytes, a provider id OpenCode reads from a configuration key (`anthropic`,
 // `openrouter`, a company's own name for a local server) with room to spare.
-const MaxCountProviderBytes = 64
+const MaxCountAnchorBytes = 64
 
-// ValidCountProvider reports whether p is a provider a record may carry beside
-// a count: none (""), or at most [MaxCountProviderBytes] bytes, each printable
+// ValidCountAnchor reports whether a is an anchor a record may carry beside
+// a count: none (""), or at most [MaxCountAnchorBytes] bytes, each printable
 // ASCII but the five encoding/json escapes (`"`, `\`, `<`, `>` and `&`), so the
 // record writes it as itself and the row's model of its widest record
-// (TestTheWholeRowFitsItsBudget) is exact. A provider that is none of these is
+// (TestTheWholeRowFitsItsBudget) is exact. An anchor that is none of these is
 // none a reader of the session keeps: its count is [CountUnread].
-func ValidCountProvider(p string) bool {
-	if len(p) > MaxCountProviderBytes {
+func ValidCountAnchor(a string) bool {
+	if len(a) > MaxCountAnchorBytes {
 		return false
 	}
-	for i := 0; i < len(p); i++ {
-		switch c := p[i]; {
+	for i := 0; i < len(a); i++ {
+		switch c := a[i]; {
 		case c < 0x20 || c > 0x7e, c == '"', c == '\\', c == '<', c == '>', c == '&':
 			return false
 		}
@@ -238,22 +238,21 @@ func (c *ResumedCount) bounded() *ResumedCount {
 	return &out
 }
 
-// provided is c as a record carries it beside provider, the provider of the
-// reply it is anchored on ([ResumedCount.bounded]), and that provider: a
-// provider no record may carry ([ValidCountProvider]) is none, and the count
-// beside it [CountUnread], its identity with it, as a reader of the session
-// writes a count whose provider does not read; nil for no count, whatever
-// provider is.
-func (c *ResumedCount) provided(provider string) (*ResumedCount, string) {
+// anchored is c as a record carries it beside anchor ([ResumedCount.bounded]),
+// and that anchor: one no record may carry ([ValidCountAnchor]) is none, and the
+// count beside it [CountUnread], its identity with it, as a reader of the
+// session writes a count whose anchor does not read; nil for no count, whatever
+// anchor is.
+func (c *ResumedCount) anchored(anchor string) (*ResumedCount, string) {
 	if c == nil {
 		return nil, ""
 	}
 	out := c.bounded()
-	if !ValidCountProvider(provider) {
+	if !ValidCountAnchor(anchor) {
 		out.Tokens, out.Mark, out.Restart = 0, CountUnread, nil
 		return out, ""
 	}
-	return out, provider
+	return out, anchor
 }
 
 // same reports whether c and o say the same of a session's count, a nil one

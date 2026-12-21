@@ -716,12 +716,12 @@ type Continuation struct {
 	// SummarizedTold what it told of the round: handed where the box's point
 	// does not prove Brief sends the copy whole ([BoxPoint.SendsWhole]).
 	// "" where the runner judged the first request itself. Count and
-	// CountProvider are the copy's count off the job's record and the
-	// provider of the reply it is anchored on, which it is judged by.
+	// CountAnchor are the copy's count off the job's record and its anchor,
+	// which it is judged by.
 	Summarized     string
 	SummarizedTold BriefTold
 	Count          *ResumedCount
-	CountProvider  string
+	CountAnchor    string
 }
 
 // BriefTold is what one brief a launch hands its run told of the round

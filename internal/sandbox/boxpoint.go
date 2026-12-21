@@ -79,11 +79,11 @@ type BoxPoint struct {
 	// where Mark is "" and Never is false; at or below zero, every request
 	// compacts first.
 	Tokens int64
-	// Anchored says the harness anchors its count on a reply of the run's
-	// current provider alone (OpenCode), so a count is judged only where its
-	// provider is the launch's; unset, a count names no provider and is
-	// judged whatever the launch's.
-	Anchored bool
+	// Anchor is what the count's reply must have been made under for the count
+	// to bound this run's first request ([LaunchRecord.CountAnchor]): the
+	// launch's provider in an OpenCode box; "" for a harness whose count holds
+	// whatever continues it.
+	Anchor string
 	// Never says the box's configuration turns compaction off (OpenCode's
 	// `compaction.auto: false`, Claude Code's `autoCompactEnabled`), which
 	// skips every reason but a manual one, the provider's refusal included:
@@ -114,10 +114,9 @@ type BoxPoint struct {
 // OpenCode's box hands over nothing: a box that holds the copy re-imports it
 // first, which tells the session none of the sources that changed
 // (internal/sandbox/executor). False where p is marked, the count has no
-// bound, or, where p is Anchored, its reply's provider (countProvider) is not
-// the launch's (provider): OpenCode anchors its count on a reply of the run's
-// current provider alone, so another provider's count bounds nothing.
-func (p BoxPoint) SendsWhole(count *ResumedCount, countProvider, provider, brief string) bool {
+// bound, or its anchor is not p's: OpenCode anchors its count on a reply of the
+// run's current provider alone, so another provider's count bounds nothing.
+func (p BoxPoint) SendsWhole(count *ResumedCount, anchor, brief string) bool {
 	switch {
 	case p.Mark != "":
 		return false
@@ -125,7 +124,7 @@ func (p BoxPoint) SendsWhole(count *ResumedCount, countProvider, provider, brief
 		return true
 	}
 	bound, ok := count.Bound()
-	if !ok || p.Anchored && (countProvider == "" || countProvider != provider) {
+	if !ok || p.Anchor != "" && anchor != p.Anchor {
 		return false
 	}
 	return bound+p.Charge.Tokens(int64(len(brief)))+p.Charge.Tokens(p.BoxBytes) < p.Tokens

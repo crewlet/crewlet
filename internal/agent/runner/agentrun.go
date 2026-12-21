@@ -320,12 +320,12 @@ type Continuation struct {
 	// summary, beside Brief, where the launch judges its first request in the
 	// box ([firstRequest.byBox]), and SummarizedTold what it told of the
 	// round: handed where the box's point does not prove Brief whole. ""
-	// elsewhere. Count and CountProvider are the job's record's count of the
-	// copy and its reply's provider ([Resume.Count]), which it is judged by.
+	// elsewhere. Count and CountAnchor are the job's record's count of the
+	// copy and its anchor ([Resume.Count]), which it is judged by.
 	Summarized     string
 	SummarizedTold sandbox.BriefTold
 	Count          *sandbox.ResumedCount
-	CountProvider  string
+	CountAnchor    string
 }
 
 // inPlaceNextRequest is the estimate of the next request of the copy a job's
@@ -441,10 +441,10 @@ type SessionContinuation struct {
 	// in its box ([firstRequest.byBox]): handed where that box's point does
 	// not prove the brief it would hand sends the session whole. Never
 	// dropped alone: the floor counts it as it counts Brief. Count and
-	// CountProvider are what the launch judges by ([keptCount]).
-	Summarized    *SummarizedTelling
-	Count         *sandbox.ResumedCount
-	CountProvider string
+	// CountAnchor are what the launch judges by ([keptCount]).
+	Summarized  *SummarizedTelling
+	Count       *sandbox.ResumedCount
+	CountAnchor string
 
 	// Unheld is the briefs for a box whose release the resume was not read
 	// in, beside Brief and Replaced; nil where they would tell the same
@@ -651,10 +651,10 @@ type SessionBasis struct {
 	// (sandbox.SessionCapture.ResumedCount): what the kept path's first
 	// request is judged by ([firstRequest], [keptCount]). Nil where the
 	// capture counted nothing, which reads as a session that may compact.
-	// CountProvider is the provider of the reply an OpenCode count is
-	// anchored on (sandbox.SessionCapture.CountProvider), "" for any other.
-	Count         *sandbox.ResumedCount
-	CountProvider string
+	// CountAnchor is what the count rests on
+	// (sandbox.SessionCapture.CountAnchor).
+	Count       *sandbox.ResumedCount
+	CountAnchor string
 
 	// Window is the least window the engine pins a run of the seat's executor
 	// chain to, over the members whose harness it pins one for (Codex), since
@@ -1247,12 +1247,12 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 	var summarized string
 	var summarizedTold sandbox.BriefTold
 	var count *sandbox.ResumedCount
-	var countProvider string
+	var countAnchor string
 	if summed != nil {
 		summarized = summed.led(lead)
 		summarizedTold = sandbox.BriefTold{Omitted: summed.omitted.reads, LateOmitted: summed.omitted.late,
 			Own: own, Told: summed.told.refs, ToldUnread: summed.told.unread}
-		count, countProvider = r.cfg.Resume.Count, r.cfg.Resume.CountProvider
+		count, countAnchor = r.cfg.Resume.Count, r.cfg.Resume.CountAnchor
 	}
 	// A FRESH RUN'S BRIEF is the round's own, the turn's answers that carried
 	// its work on before, what became of the run before it (what it asked and
@@ -1361,7 +1361,7 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 				Own: append(freshLead(state.Round, history, ""), own...)},
 			// AND THE SAME COPY TOLD AS A SESSION THAT MAY BE A SUMMARY, with
 			// the count the launch judges the held brief by in its box.
-			Summarized: summarized, SummarizedTold: summarizedTold, Count: count, CountProvider: countProvider,
+			Summarized: summarized, SummarizedTold: summarizedTold, Count: count, CountAnchor: countAnchor,
 		},
 		// AND THE READ EVERY BRIEF ABOVE WAS BUILT FROM, so the job's opening
 		// marks late what the log took after it: the job before's calls that

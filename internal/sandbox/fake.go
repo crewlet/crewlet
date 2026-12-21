@@ -1889,9 +1889,9 @@ type FakeSession struct {
 	// ([TakenSession.Next]), zero for none.
 	NextRequest NextRequest
 
-	// CountProvider is the provider the take names beside its count
-	// ([TakenSession.CountProvider]), "" for none.
-	CountProvider string
+	// CountAnchor is the anchor the take names beside its count
+	// ([TakenSession.CountAnchor]), "" for none.
+	CountAnchor string
 
 	// RunLines is the run start's line count the take found whole
 	// ([TakenSession.RunLines]), 0 for none, answered once the take was
@@ -2045,8 +2045,8 @@ func (r *FakeRunner) TakeSession(ctx context.Context, box Sandbox, take SessionT
 		Context:    func() int64 { return session.ContextTokens },
 		Next:       func() NextRequest { return session.NextRequest },
 		Count:      count,
-		CountProvider: func() string {
-			return session.CountProvider
+		CountAnchor: func() string {
+			return session.CountAnchor
 		},
 		RunLines: func() int64 {
 			if !body.ended.Load() {

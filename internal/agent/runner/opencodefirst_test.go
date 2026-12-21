@@ -20,7 +20,7 @@ import (
 // round's first call, counted as count on the stub provider's reply.
 func keptOpenCode(count *sandbox.ResumedCount, interrupted bool) runner.SessionBasis {
 	basis := keptClaude(count, interrupted)
-	basis.Harness, basis.CountProvider = "opencode", "stub"
+	basis.Harness, basis.CountAnchor = "opencode", "stub"
 	return basis
 }
 
@@ -30,15 +30,15 @@ func keptOpenCode(count *sandbox.ResumedCount, interrupted bool) runner.SessionB
 func openCodeCopy(count *sandbox.ResumedCount) func(*runner.Resume) {
 	return func(r *runner.Resume) {
 		copyOf(sandbox.HarnessEndOwnRun, count)(r)
-		r.Run.Harness, r.CountProvider = "opencode", "stub"
+		r.Run.Harness, r.CountAnchor = "opencode", "stub"
 	}
 }
 
 // BY BOX BUILDS BOTH TELLINGS. An OpenCode session whose count has a bound is
 // never judged against a point by the runner, however near one its count is:
 // the held telling is picked, and the one told as a session that may be a
-// summary rides beside it, with the count and its reply's provider the launch
-// judges by, on the kept path and in place alike.
+// summary rides beside it, with the count and its anchor the launch judges by,
+// on the kept path and in place alike.
 //
 // Mutation: leave the summarized telling unbuilt under byBox, or judge an
 // OpenCode count by the window a chain's Codex member is pinned to, and a case
@@ -56,9 +56,9 @@ func TestByBoxBuildsBothTellings(t *testing.T) {
 	case s.Summarized == nil || !strings.Contains(s.Summarized.Replaced, prompts.MayCompactSession) ||
 		!strings.Contains(s.Summarized.Brief, prompts.MayCompactSession):
 		t.Errorf("the kept path hands no summarized telling beside the held one: %+v", s.Summarized)
-	case s.Count == nil || s.Count.Tokens != near.Tokens || s.CountProvider != "stub":
+	case s.Count == nil || s.Count.Tokens != near.Tokens || s.CountAnchor != "stub":
 		t.Errorf("the kept path is judged by %+v on %q, want the capture's count on stub", s.Count,
-			s.CountProvider)
+			s.CountAnchor)
 	}
 	inPlace := guarded{basis: inBoxBasis, bridged: []runner.BridgedCall{earlierCall},
 		carry: func(r *runner.Resume) { answered("use main")(r); openCodeCopy(near)(r) }}.relaunch(t)
@@ -70,8 +70,8 @@ func TestByBoxBuildsBothTellings(t *testing.T) {
 		t.Errorf("the copy's picked brief is the summarized one:\n%s", c.Brief)
 	case !strings.Contains(c.Summarized, prompts.MayCompactSession):
 		t.Errorf("the copy is handed no summarized brief beside the held one:\n%s", c.Summarized)
-	case c.Count == nil || c.Count.Tokens != near.Tokens || c.CountProvider != "stub":
-		t.Errorf("the copy is judged by %+v on %q, want its record's count on stub", c.Count, c.CountProvider)
+	case c.Count == nil || c.Count.Tokens != near.Tokens || c.CountAnchor != "stub":
+		t.Errorf("the copy is judged by %+v on %q, want its record's count on stub", c.Count, c.CountAnchor)
 	}
 }
 
@@ -195,7 +195,7 @@ func TestAPinnedRunsContinuationIsJudgedByItsWindow(t *testing.T) {
 				codexCopy(tc.count)(r)
 				keeps(r)
 			}}.relaunch(t)
-		if s := kept.Session; s == nil || s.Summarized != nil || s.Count != nil || s.CountProvider != "" ||
+		if s := kept.Session; s == nil || s.Summarized != nil || s.Count != nil || s.CountAnchor != "" ||
 			strings.Contains(s.Replaced, prompts.MayCompactSession) != tc.summary ||
 			strings.Contains(s.Replaced, freshHeading) != tc.summary {
 			t.Errorf("%s: the kept path hands %+v, want its window's verdict alone", name, s)
@@ -206,7 +206,7 @@ func TestAPinnedRunsContinuationIsJudgedByItsWindow(t *testing.T) {
 				codexCopy(tc.count)(r)
 				keeps(r)
 			}}.relaunch(t)
-		if c := inPlace.Continue; c.Summarized != "" || c.Count != nil || c.CountProvider != "" ||
+		if c := inPlace.Continue; c.Summarized != "" || c.Count != nil || c.CountAnchor != "" ||
 			strings.Contains(c.Brief, prompts.MayCompactSession) != tc.summary ||
 			strings.Contains(c.Brief, freshHeading) != tc.summary {
 			t.Errorf("%s: the copy is handed %+v, want its window's verdict alone", name, c)

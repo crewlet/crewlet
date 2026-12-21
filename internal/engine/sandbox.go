@@ -1829,7 +1829,7 @@ func runnerResume(in resumeInput, steered []steer.Read, seal *sandbox.CallSeal,
 		// which the copy's own and a capture of the job are compared with: a
 		// relaunch judges whether the session reaches its first request whole
 		// by them ([runner.Resume.Count], [runner.Resume.BasisRestart]).
-		Count: in.Run.Launch.ResumedCount, CountProvider: in.Run.Launch.CountProvider,
+		Count: in.Run.Launch.ResumedCount, CountAnchor: in.Run.Launch.CountAnchor,
 		BasisRestart: in.Run.Launch.RestartBasis(),
 		// AND THE TURN'S LEADS AS THE RESUME READ THEM BESIDE ITS ROW, opened,
 		// those its job's brief told marked: a relaunch continuing that job's
