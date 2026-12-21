@@ -432,11 +432,13 @@ func testAJobsWakesCrowdOutNoLateCall(t *testing.T, s sandbox.PendingStore) {
 // A JOB HANDS BACK ONLY A WAKE IT WAS SERVED, all or nothing: never one nothing
 // served it, another run's message, a wake of another job's (a job before a
 // park among them, whose delivery the park let go of), nor for a job the
-// record no longer names. A hand-back marks the wake with its job, and one made
-// again changes nothing.
+// record no longer names, nor once the run's ending is decided. A hand-back
+// marks the wake with its job, and one made again changes nothing. The run as
+// a read holds it refuses each the same way (PendingRun.HandBackRefused).
 //
 // Mutation: hand back a wake whichever job it was filed for, and the next job
-// hands back the one its predecessor was served.
+// hands back the one its predecessor was served; answer a decided ending's
+// refusal as it is, and the last case goes red.
 func testAJobHandsBackOnlyAWakeItWasServed(t *testing.T, s sandbox.PendingStore) {
 	const turn = "t-wake-hand-back"
 	ctx := t.Context()
@@ -457,6 +459,10 @@ func testAJobHandsBackOnlyAWakeItWasServed(t *testing.T, s sandbox.PendingStore)
 	}
 	if handedBack(t, s, turn, "w-served") != nil {
 		t.Fatal("a refused hand-back marked the wake it could have handed back")
+	}
+	read := mustGet(t, s, turn).HandBackRefused(job, []string{"w-served", "w-unserved", "w-run", "w-none"})
+	if !errors.As(read, &refused) || len(refused.Wakes) != 3 {
+		t.Errorf("the read refuses the same hand-back with %v, want the store's three", read)
 	}
 	if _, err = s.HandBackWakes(ctx, turn, "job-other", []string{"w-served"}); !errors.Is(err, sandbox.ErrWakeClosed) {
 		t.Errorf("a hand-back for a job the record does not name = %v, want ErrWakeClosed", err)
@@ -488,6 +494,15 @@ func testAJobHandsBackOnlyAWakeItWasServed(t *testing.T, s sandbox.PendingStore)
 	if _, err := s.HandBackWakes(ctx, turn, opened.LaunchID, []string{"w-served"}); !errors.As(err, &refused) ||
 		refused.Wakes["w-served"] != sandbox.HandBackNotHanded {
 		t.Errorf("the next job's hand-back of a wake its predecessor read = %v, want it refused", err)
+	}
+	decide(t, s, turn, everyJob(sandbox.Fence{}, sandbox.Active))
+	if _, err := s.HandBackWakes(ctx, turn, opened.LaunchID, []string{"w-served"}); !errors.Is(err,
+		sandbox.ErrWakeClosed) {
+		t.Errorf("a hand-back once the ending is decided = %v, want ErrWakeClosed", err)
+	}
+	if err := mustGet(t, s, turn).HandBackRefused(opened.LaunchID, []string{"w-served"}); !errors.Is(err,
+		sandbox.ErrWakeClosed) {
+		t.Errorf("the read refuses a hand-back once the ending is decided with %v, want ErrWakeClosed", err)
 	}
 }
 
