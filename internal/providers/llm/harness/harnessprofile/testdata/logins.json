@@ -74,16 +74,16 @@
   },
   "grok": {
     "carried": {
-      "auth.json": "{\n  \"https://auth.x.ai::client-placeholder\": {\n    \"auth_mode\": \"oidc\",\n    \"email\": \"seat@example.com\",\n    \"expires_at\": \"2026-11-22T11:00:00Z\",\n    \"key\": \"access-2\",\n    \"oidc_client_id\": \"client-placeholder\",\n    \"oidc_issuer\": \"https://auth.x.ai\",\n    \"refresh_token\": \"refresh-2\",\n    \"user_id\": \"user-seat\"\n  }\n}\n"
+      "auth.json": "{\n  \"cursor::session\": {\n    \"api_origin\": \"https://api2.cursor.sh\",\n    \"auth_mode\": \"oidc\",\n    \"coding_data_retention_opt_out\": true,\n    \"create_time\": \"2026-11-22T10:00:00.000000000Z\",\n    \"cursor_team_id\": \"1002\",\n    \"email\": null,\n    \"expires_at\": \"2026-11-22T11:00:00Z\",\n    \"key\": \"access-2\",\n    \"linked_xai_team_id\": \"team-xai-2\",\n    \"oidc_issuer\": \"https://cursor.com\",\n    \"refresh_token\": \"refresh-1\",\n    \"user_id\": \"user-seat\"\n  }\n}\n"
     },
     "other": {
-      "auth.json": "{\n  \"https://auth.x.ai::client-placeholder\": {\n    \"key\": \"access-9\",\n    \"auth_mode\": \"oidc\",\n    \"user_id\": \"user-other\",\n    \"email\": \"seat@example.com\",\n    \"refresh_token\": \"refresh-9\",\n    \"expires_at\": \"2026-11-22T11:00:00Z\",\n    \"oidc_issuer\": \"https://auth.x.ai\",\n    \"oidc_client_id\": \"client-placeholder\"\n  }\n}\n"
+      "auth.json": "{\n  \"cursor::session\": {\n    \"key\": \"access-9\",\n    \"auth_mode\": \"oidc\",\n    \"create_time\": \"2026-11-22T09:00:00.000000000Z\",\n    \"user_id\": \"user-other\",\n    \"email\": null,\n    \"linked_xai_team_id\": \"team-xai-1\",\n    \"cursor_team_id\": \"1001\",\n    \"coding_data_retention_opt_out\": true,\n    \"refresh_token\": \"refresh-9\",\n    \"expires_at\": \"2026-11-22T10:00:00Z\",\n    \"oidc_issuer\": \"https://cursor.com\",\n    \"api_origin\": \"https://api2.cursor.sh\"\n  }\n}\n"
     },
     "refresh": {
-      "auth.json": "{\n  \"https://auth.x.ai::client-placeholder\": {\n    \"key\": \"access-2\",\n    \"auth_mode\": \"oidc\",\n    \"user_id\": \"user-seat\",\n    \"email\": \"seat@example.com\",\n    \"refresh_token\": \"refresh-2\",\n    \"expires_at\": \"2026-11-22T11:00:00Z\",\n    \"oidc_issuer\": \"https://PINNED-CHANGE.example.com\",\n    \"oidc_client_id\": \"client-placeholder\"\n  }\n}\n"
+      "auth.json": "{\n  \"cursor::session\": {\n    \"key\": \"access-2\",\n    \"auth_mode\": \"oidc\",\n    \"create_time\": \"2026-11-22T10:00:00.000000000Z\",\n    \"user_id\": \"user-seat\",\n    \"email\": null,\n    \"linked_xai_team_id\": \"team-xai-2\",\n    \"cursor_team_id\": \"1002\",\n    \"coding_data_retention_opt_out\": true,\n    \"refresh_token\": \"refresh-1\",\n    \"expires_at\": \"2026-11-22T11:00:00Z\",\n    \"oidc_issuer\": \"https://cursor.com\",\n    \"api_origin\": \"https://PINNED-CHANGE.example.com\"\n  }\n}\n"
     },
     "seed": {
-      "auth.json": "{\n  \"https://auth.x.ai::client-placeholder\": {\n    \"key\": \"access-1\",\n    \"auth_mode\": \"oidc\",\n    \"user_id\": \"user-seat\",\n    \"email\": \"seat@example.com\",\n    \"refresh_token\": \"refresh-1\",\n    \"expires_at\": \"2026-11-22T10:00:00Z\",\n    \"oidc_issuer\": \"https://auth.x.ai\",\n    \"oidc_client_id\": \"client-placeholder\"\n  }\n}\n"
+      "auth.json": "{\n  \"cursor::session\": {\n    \"key\": \"access-1\",\n    \"auth_mode\": \"oidc\",\n    \"create_time\": \"2026-11-22T09:00:00.000000000Z\",\n    \"user_id\": \"user-seat\",\n    \"email\": null,\n    \"linked_xai_team_id\": \"team-xai-1\",\n    \"cursor_team_id\": \"1001\",\n    \"coding_data_retention_opt_out\": true,\n    \"refresh_token\": \"refresh-1\",\n    \"expires_at\": \"2026-11-22T10:00:00Z\",\n    \"oidc_issuer\": \"https://cursor.com\",\n    \"api_origin\": \"https://api2.cursor.sh\"\n  }\n}\n"
     }
   },
   "hermes": {
@@ -161,7 +161,7 @@
     ],
     "carried": {
       "config.toml": "default_model = \"kimi-code/kimi-for-coding\"\ndefault_provider = \"managed:kimi-code\"\nthinking = true\n\n[providers.\"managed:kimi-code\"]\ntype = \"kimi\"\napi_key = \"\"\nbase_url = \"https://api.example.com/coding/v1\"\n\n[providers.\"managed:kimi-code\".oauth]\nstorage = \"file\"\nkey = \"oauth/kimi-code\"\n\n[models.\"kimi-code/kimi-for-coding\"]\nprovider = \"managed:kimi-code\"\nmodel = \"kimi-for-coding\"\n\n[services.moonshot_search]\nbase_url = \"https://api.example.com/coding/v1/search\"\n\n[[hooks]]\nname = \"SHARED-SETTING\"\n",
-      "kimi-code.json": "{\n  \"access_token\": \"access-2\",\n  \"expires_at\": 1795003600,\n  \"expires_in\": 900,\n  \"refresh_token\": \"refresh-2\",\n  \"scope\": \"kimi-code\",\n  \"token_type\": \"Bearer\"\n}\n"
+      "kimi-code.json": "{\n  \"access_token\": \"access-2\",\n  \"expires_at\": 1795003600,\n  \"expires_in\": 900,\n  \"refresh_token\": \"refresh-2\",\n  \"scope\": \"kimi-code search\",\n  \"token_type\": \"Bearer\"\n}\n"
     },
     "other": {
       "config.toml": "default_model = \"kimi-code/kimi-for-coding\"\ndefault_provider = \"managed:kimi-code\"\nthinking = true\n\n[providers.\"managed:kimi-code\"]\ntype = \"kimi\"\napi_key = \"\"\nbase_url = \"https://other.example.com/coding/v1\"\n\n[providers.\"managed:kimi-code\".oauth]\nstorage = \"file\"\nkey = \"oauth/kimi-code\"\n\n[models.\"kimi-code/kimi-for-coding\"]\nprovider = \"managed:kimi-code\"\nmodel = \"kimi-for-coding\"\n\n[services.moonshot_search]\nbase_url = \"https://other.example.com/coding/v1/search\"\n",
@@ -173,7 +173,7 @@
     },
     "refresh": {
       "config.toml": "default_model = \"kimi-code/kimi-for-coding\"\ndefault_provider = \"managed:kimi-code\"\nthinking = true\n\n[providers.\"managed:kimi-code\"]\ntype = \"kimi\"\napi_key = \"\"\nbase_url = \"https://api.example.com/coding/v1\"\n\n[providers.\"managed:kimi-code\".oauth]\nstorage = \"file\"\nkey = \"oauth/kimi-code\"\n\n[models.\"kimi-code/kimi-for-coding\"]\nprovider = \"managed:kimi-code\"\nmodel = \"kimi-for-coding\"\n\n[services.moonshot_search]\nbase_url = \"https://api.example.com/coding/v1/search\"\n",
-      "kimi-code.json": "{\n  \"access_token\": \"access-2\",\n  \"refresh_token\": \"refresh-2\",\n  \"expires_at\": 1795003600,\n  \"scope\": \"PINNED-CHANGE\",\n  \"token_type\": \"Bearer\",\n  \"expires_in\": 900\n}\n"
+      "kimi-code.json": "{\n  \"access_token\": \"access-2\",\n  \"refresh_token\": \"refresh-2\",\n  \"expires_at\": 1795003600,\n  \"scope\": \"kimi-code search\",\n  \"token_type\": \"PINNED-CHANGE\",\n  \"expires_in\": 900\n}\n"
     },
     "seed": {
       "config.toml": "default_model = \"kimi-code/kimi-for-coding\"\ndefault_provider = \"managed:kimi-code\"\nthinking = true\n\n[providers.\"managed:kimi-code\"]\ntype = \"kimi\"\napi_key = \"\"\nbase_url = \"https://api.example.com/coding/v1\"\n\n[providers.\"managed:kimi-code\".oauth]\nstorage = \"file\"\nkey = \"oauth/kimi-code\"\n\n[models.\"kimi-code/kimi-for-coding\"]\nprovider = \"managed:kimi-code\"\nmodel = \"kimi-for-coding\"\n\n[services.moonshot_search]\nbase_url = \"https://api.example.com/coding/v1/search\"\n\n[[hooks]]\nname = \"SHARED-SETTING\"\n",
@@ -213,13 +213,13 @@
   },
   "qwen-code": {
     "carried": {
-      "subscription_credentials.json": "{\n  \"baseUrl\": \"https://auth.qwen.ai\",\n  \"clientId\": \"qwen-code-cli\",\n  \"models\": [\n    \"qwen3-coder-plus\"\n  ],\n  \"revision\": 1,\n  \"tokens\": {\n    \"access_token\": \"access-2\",\n    \"expiresAt\": 1795003600000,\n    \"expires_in\": 3600,\n    \"refresh_token\": \"refresh-2\",\n    \"scope\": \"openid\",\n    \"token_type\": \"Bearer\"\n  }\n}\n"
+      "subscription_credentials.json": "{\n  \"baseUrl\": \"https://auth.qwen.ai\",\n  \"clientId\": \"qwen-code-cli\",\n  \"models\": [\n    \"qwen3-coder-plus\"\n  ],\n  \"revision\": \"rev-1\",\n  \"tokens\": {\n    \"access_token\": \"access-2\",\n    \"expiresAt\": 1795003600000,\n    \"expires_in\": 3600,\n    \"refresh_token\": \"refresh-2\",\n    \"scope\": \"model:invoke profile:read\",\n    \"token_type\": \"Bearer\"\n  }\n}\n"
     },
     "refresh": {
-      "subscription_credentials.json": "{\n  \"revision\": 1,\n  \"baseUrl\": \"https://PINNED-CHANGE.example.com\",\n  \"clientId\": \"qwen-code-cli\",\n  \"models\": [\n    \"qwen3-coder-plus\"\n  ],\n  \"tokens\": {\n    \"access_token\": \"access-2\",\n    \"refresh_token\": \"refresh-2\",\n    \"token_type\": \"Bearer\",\n    \"scope\": \"openid\",\n    \"expires_in\": 3600,\n    \"expiresAt\": 1795003600000\n  }\n}\n"
+      "subscription_credentials.json": "{\n  \"revision\": \"rev-1\",\n  \"baseUrl\": \"https://PINNED-CHANGE.example.com\",\n  \"clientId\": \"qwen-code-cli\",\n  \"models\": [\n    \"qwen3-coder-plus\"\n  ],\n  \"tokens\": {\n    \"access_token\": \"access-2\",\n    \"refresh_token\": \"refresh-2\",\n    \"token_type\": \"Bearer\",\n    \"scope\": \"model:invoke profile:read\",\n    \"expires_in\": 3600,\n    \"expiresAt\": 1795003600000\n  }\n}\n"
     },
     "seed": {
-      "subscription_credentials.json": "{\n  \"revision\": 1,\n  \"baseUrl\": \"https://auth.qwen.ai\",\n  \"clientId\": \"qwen-code-cli\",\n  \"models\": [\n    \"qwen3-coder-plus\"\n  ],\n  \"tokens\": {\n    \"access_token\": \"access-1\",\n    \"refresh_token\": \"refresh-1\",\n    \"token_type\": \"Bearer\",\n    \"scope\": \"openid\",\n    \"expires_in\": 3600,\n    \"expiresAt\": 1795000000000\n  }\n}\n"
+      "subscription_credentials.json": "{\n  \"revision\": \"rev-1\",\n  \"baseUrl\": \"https://auth.qwen.ai\",\n  \"clientId\": \"qwen-code-cli\",\n  \"models\": [\n    \"qwen3-coder-plus\"\n  ],\n  \"tokens\": {\n    \"access_token\": \"access-1\",\n    \"refresh_token\": \"refresh-1\",\n    \"token_type\": \"Bearer\",\n    \"scope\": \"model:invoke\",\n    \"expires_in\": 3600,\n    \"expiresAt\": 1795000000000\n  }\n}\n"
     }
   }
 }
