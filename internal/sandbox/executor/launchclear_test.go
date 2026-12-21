@@ -1,6 +1,7 @@
 package executor_test
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -203,4 +204,110 @@ func hostFile(t *testing.T, path string) string {
 		t.Fatal(err)
 	}
 	return string(raw)
+}
+
+// A START THAT FAILS PAST ITS HOLD PUTS THE HOME FILE BACK AND HOLDS NOTHING:
+// for each runner holding a home file through the shared hold, a launch
+// refused after its hold (by what the home's own file says) leaves the file
+// as the person has it and no held copy, so the person's next edit is what the
+// next run starts on and what its end puts back, never the refused run's copy.
+//
+// Mutation: drop a runner's deferred put-back from its WriteConfig, and its
+// case goes red.
+func TestAStartThatFailsPastItsHoldPutsTheHomeFileBack(t *testing.T) {
+	t.Parallel()
+	muse := "#!/bin/sh\ncase \"$1\" in --version) echo 'Muse Code 1.4.25 (1.4.25-R9361.1)';; esac\n"
+	for _, c := range []struct {
+		name           string
+		runner         func() *executor.Runner
+		standIns       map[string]string
+		planted        map[string]string
+		file, held     func(executor.Paths) string
+		refusing, edit string
+		req            sandbox.RunRequest
+	}{
+		{"kimi", executor.NewKimi, kimiStandIns, nil, executor.Paths.KimiMCPConfig,
+			executor.Paths.KimiHomeMCPConfig, "not json\n", `{"mcpServers":{"home":{"command":"h"}}}`,
+			sandbox.RunRequest{Brief: "go"}},
+		{"grok", executor.NewGrok, map[string]string{"grok": grokInspectStandIn},
+			map[string]string{"inspect.json": grokInspect("", [2]string{"NAME", ""})},
+			executor.Paths.GrokConfig, executor.Paths.GrokConfigBox,
+			"[skills]\ndisabled = [\"crewlet-mcp-github\"]\n", "model = \"grok-4.6\"\n",
+			sandbox.RunRequest{Brief: "go", MCPServers: loadsBridge, Skills: handedSkills(), SkillLoads: skillWiring()}},
+		{"muse", executor.NewMuse, map[string]string{"muse": muse}, nil, executor.Paths.MuseSettings,
+			executor.Paths.MuseHeldSettings,
+			`{"run":{"system_prompt_append":"` + strings.Repeat("h", 65536-4) + `"}}`, `{"schema_version":1}`,
+			sandbox.RunRequest{Brief: "go", System: "xxxxx"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			runner, box := standInBox(t, c.runner(), c.standIns)
+			plant(t, box, c.planted)
+			paths := executor.PathsFor(box)
+			file, held := c.file(paths), c.held(paths)
+			plantFile(t, file, c.refusing)
+			if _, err := runner.Start(t.Context(), box, c.req); err == nil {
+				t.Fatal("the launch the home's file refuses started, so this case shows nothing")
+			}
+			if got := hostFile(t, file); got != c.refusing {
+				t.Errorf("the refused launch left the home's file as %q, want the person's own %q", got, c.refusing)
+			}
+			if _, err := os.Lstat(held); !os.IsNotExist(err) {
+				t.Errorf("the refused launch left its held copy %s (%v)", held, err)
+			}
+			plantFile(t, file, c.edit)
+			if err := launched(t, runner, box); err != nil {
+				t.Fatalf("the launch after the person's edit: %v", err)
+			}
+			if got := hostFile(t, file); got != c.edit {
+				t.Errorf("the next run left the home's file as %q, want the person's edit %q", got, c.edit)
+			}
+		})
+	}
+}
+
+// startRefused is a box whose background start fails: a launch refused once
+// its WriteConfig has written the run's entries into the home.
+type startRefused struct{ homeBox }
+
+func (startRefused) StartBackground(context.Context, string, sandbox.ExecOptions) (string, error) {
+	return "", errors.New("the box would not start the run")
+}
+
+// A START THAT FAILS AFTER ITS CONFIGURATION PUTS THE HOME FILE BACK: for each
+// runner holding a home file through the shared hold, a launch whose run the
+// box will not start, after WriteConfig laid the run's servers into the file,
+// leaves the person's own and nothing held, and the next launch starts and
+// ends on it.
+//
+// Mutation: drop a runner's put-back from its clear, which a start that fails
+// runs ([executor.Runner.Start]), and its case goes red.
+func TestAStartThatFailsAfterItsConfigurationPutsTheHomeFileBack(t *testing.T) {
+	t.Parallel()
+	for _, r := range sharedHolders {
+		t.Run(r.name, func(t *testing.T) {
+			t.Parallel()
+			runner, box := standInBox(t, r.runner(), r.standIns)
+			file := filepath.Join(box.Home(), r.entry)
+			plantFile(t, file, r.own)
+			_, err := runner.Start(t.Context(), startRefused{asHomeBox(box)},
+				sandbox.RunRequest{Brief: "work", MCPServers: loadsBridge})
+			if err == nil || !strings.Contains(err.Error(), "would not start") {
+				t.Fatalf("the launch answered %v, want the box's refusal to start it", err)
+			}
+			if got := hostFile(t, file); got != r.own {
+				t.Errorf("the failed start left the home's file as %q, want the person's own %q", got, r.own)
+			}
+			if held := r.held(executor.PathsFor(box)); hostFile(t, held) != "" {
+				t.Errorf("the failed start left its held copy %s", held)
+			}
+			plantFile(t, filepath.Join(box.Home(), ".go"), "")
+			if err = launched(t, runner, box); err != nil {
+				t.Fatalf("the next launch: %v", err)
+			}
+			if got := hostFile(t, file); got != r.own {
+				t.Errorf("the next run left the home's file as %q, want the person's own %q", got, r.own)
+			}
+		})
+	}
 }
