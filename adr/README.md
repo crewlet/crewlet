@@ -83,7 +83,10 @@ the pull request, then name the file `NNNN-a-short-imperative-title.md` and
 its heading `ADR-NNNN` with that number, four digits or more (`2950-…`). Two
 pull requests open at once never take one number, so neither renumbers its
 record and every citation after the other merges. One pull request adds one
-record, and `scripts/check-adr-numbers.sh` holds its number in CI.
+record, and `scripts/check-adr-numbers.sh` holds its number in CI. A record's
+file is never removed: a decision undone is superseded by a new record, and one
+whose code is gone stays with `Enforced-by: nothing`. A retitle renames the file
+and keeps its number.
 
 Then add the record's id to its authority's doc — a package doc comment for a
 package, the page itself for a page — because the anchor is checked in both
