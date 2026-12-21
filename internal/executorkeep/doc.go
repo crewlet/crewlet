@@ -113,6 +113,29 @@
 // exception to ADR-0040 that this provenance, the executor prompt's rule and
 // a person's delete stand in for (ADR-0211).
 //
+// # Qwen Code's memory metadata
+//
+// [QwenMemoryMeta]'s files say when each dream and extraction last ran, which
+// gates the next, and a seat runs two boxes at once, so the turn and the kept
+// copy both rewriting one file is the rule, and the turn's write winning
+// whole would put back an older lastDreamAt and let a dream run early. Each
+// member is decided against the turn's base ([Resolver]). One only one side
+// changed is that side's. Where both changed, a group Qwen writes together
+// goes as a unit to the side whose own time is later: the dream's by
+// lastDreamAt, the extraction's by lastExtractionAt, 0.30.9's capacity dream
+// by lastCapacityDream.completedAt. updatedAt is the later of the two, and
+// so is any other member: the side whose updatedAt is later, the turn's on a
+// tie, as for a group whose times tie. The user file's dirtyMutations counts
+// the notes written since its dream: where a side dreamt since the base (its
+// lastDreamAt moved) its count stands, the later dream's where both did; else
+// it is the base's count plus each side's increment. Only the base's digest
+// crosses ([FileBase]), so the base's count is the one below both sides'
+// whose member's digest it is, the larger side's where none in reach is. The
+// user file's status and pendingReason follow updatedAt: Qwen derives them
+// from the count again at the next note written (read: 0.28.4's
+// recordUserAutoMemoryMutation). A copy not in Qwen's layout merges whole
+// ([ErrUnsplit]), the later take's file standing.
+//
 // # A harness searches the seat's other sessions
 //
 // A harness that searches its own store (Hermes Agent's `session_search`)

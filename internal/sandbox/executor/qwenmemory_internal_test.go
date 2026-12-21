@@ -196,8 +196,9 @@ func TestAQwenRunKeepsItsProjectNotesWhereItsRowCarriesThem(t *testing.T) {
 	t.Parallel()
 	row := harnessMemory[QwenCodeName]
 	var dir string
-	for file := range row.Formats {
-		if under, ok := strings.CutPrefix(file, qwenMemoryDir+"/"); ok && strings.HasPrefix(under, "projects/") {
+	for file, format := range row.Formats {
+		under, ok := strings.CutPrefix(file, qwenMemoryDir+"/")
+		if ok && strings.HasPrefix(under, "projects/") && format == executorkeep.QwenMemoryIndex.Name() {
 			dir = "<base>/" + strings.ReplaceAll(path.Dir(under), memoryKeyToken, "<key>")
 		}
 	}
@@ -419,9 +420,9 @@ func TestQwensDreamStateTravelsWithTheSeatAndItsLocksNever(t *testing.T) {
 	r, paths := NewQwenCode(), PathsFor(box)
 	stored := qwenMemoryDir + "/projects/" + memoryKeyToken + "/"
 	mem := &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{
-		{Path: stored + "meta.json", Content: `{"version":1,"lastDreamAt":"2026-12-20T09:00:00.000Z"}`},
+		{Path: stored + "meta.json", Content: "{\n  \"version\": 1,\n  \"lastDreamAt\": \"2026-12-20T09:00:00.000Z\"\n}\n"},
 		{Path: stored + "dream-baseline.json", Content: `{"version":1,"topics":{},"sessions":{}}`},
-		{Path: qwenUserMeta, Content: `{"dirtyMutations":2,"lastDreamAt":"2026-12-19T09:00:00.000Z"}`},
+		{Path: qwenUserMeta, Content: "{\n  \"dirtyMutations\": 2,\n  \"lastDreamAt\": \"2026-12-19T09:00:00.000Z\"\n}\n"},
 		{Path: stored + "memory/MEMORY.md", Content: "- [a](project/a.md) — a\n"}}}
 	req := sandbox.RunRequest{Memory: mem}
 	setup, err := r.clearMemory(ctx, box, paths, req, "")
@@ -448,10 +449,11 @@ func TestQwensDreamStateTravelsWithTheSeatAndItsLocksNever(t *testing.T) {
 		}
 	}
 
-	dreamt := `{"version":1,"lastDreamAt":"2026-12-20T09:00:00.000Z","lastCapacityDream":{"fingerprint":"f",` +
-		`"pending":{"startedAt":"2026-12-21T09:00:00.000Z","inputHashes":["h"]}}}`
+	dreamt := "{\n  \"version\": 1,\n  \"lastDreamAt\": \"2026-12-20T09:00:00.000Z\",\n  \"lastCapacityDream\": {\n" +
+		"    \"fingerprint\": \"f\",\n    \"pending\": {\n      \"startedAt\": \"2026-12-21T09:00:00.000Z\",\n" +
+		"      \"inputHashes\": [\n        \"h\"\n      ]\n    }\n  }\n}\n"
 	baseline := `{"version":1,"topics":{"project/a.md":"d"},"sessions":{}}`
-	userDreamt := `{"dirtyMutations":0,"lastDreamAt":"2026-12-21T09:00:00.000Z"}`
+	userDreamt := "{\n  \"dirtyMutations\": 0,\n  \"lastDreamAt\": \"2026-12-21T09:00:00.000Z\"\n}\n"
 	rel, err := filepath.Rel(paths.Home, project)
 	if err != nil {
 		t.Fatal(err)
@@ -468,15 +470,16 @@ func TestQwensDreamStateTravelsWithTheSeatAndItsLocksNever(t *testing.T) {
 		t.Fatalf("TakeMemory: %v", err)
 	}
 	changes := changesByPath(take)
-	for p, want := range map[string]string{stored + "meta.json": dreamt, stored + "dream-baseline.json": baseline,
-		qwenUserMeta: userDreamt} {
+	meta, whole := executorkeep.QwenMemoryMeta.Name(), executorkeep.WholeFile.Name()
+	for p, want := range map[string][2]string{stored + "meta.json": {dreamt, meta},
+		stored + "dream-baseline.json": {baseline, whole}, qwenUserMeta: {userDreamt, meta}} {
 		c, ok := changes[p]
 		switch {
-		case !ok || c.Captured == nil || *c.Captured != want:
-			t.Errorf("the take hands back %s as %+v, want the run's %q", p, c, want)
-		case c.Base == nil || !c.Unloaded || c.Format != executorkeep.WholeFile.Name():
-			t.Errorf("%s comes back with base %v, unloaded %v, format %q: want its base, unloaded, whole",
-				p, c.Base, c.Unloaded, c.Format)
+		case !ok || c.Captured == nil || *c.Captured != want[0]:
+			t.Errorf("the take hands back %s as %+v, want the run's %q", p, c, want[0])
+		case c.Base == nil || c.Base.Unsplit || !c.Unloaded || c.Format != want[1]:
+			t.Errorf("%s comes back with base %v, unloaded %v, format %q: want its keyed base, unloaded, %s",
+				p, c.Base, c.Unloaded, c.Format, want[1])
 		}
 	}
 	if len(changes) != 3 {

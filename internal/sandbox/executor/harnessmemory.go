@@ -772,7 +772,9 @@ var harnessMemory = map[string]memoryStore{
 			// Shared: a box's setup may leave project skills here too.
 			{Dir: qwenSkillsDir, Kind: executorkeep.FileSkill, Shared: true}},
 		Formats: map[string]string{qwenMemoryDir + "/memories/MEMORY.md": executorkeep.QwenMemoryIndex.Name(),
-			qwenMemoryDir + "/projects/" + memoryKeyToken + "/memory/MEMORY.md": executorkeep.QwenMemoryIndex.Name()},
+			qwenMemoryDir + "/projects/" + memoryKeyToken + "/memory/MEMORY.md": executorkeep.QwenMemoryIndex.Name(),
+			qwenMemoryDir + "/projects/" + memoryKeyToken + "/meta.json":        executorkeep.QwenMemoryMeta.Name(),
+			qwenUserMeta: executorkeep.QwenMemoryMeta.Name()},
 		SkillName: qwenListedName, Reserved: qwenReserved,
 		// The extractor's cursor, the dreams' locks and their deletion manifest
 		// stay. THE CURSOR GOES AT EVERY LAUNCH AND NO TURN IS EXTRACTED TWICE FOR
@@ -784,14 +786,17 @@ var harnessMemory = map[string]memoryStore{
 		// each starts (read, 0.30.9's runDreamByAgent).
 		Never: []string{qwenMemoryDir + "/projects/*/extract-cursor.json", qwenMemoryDir + "/**/consolidation.lock",
 			qwenMemoryDir + "/**/.dream-operations.json"},
-		// The dreams' state travels, whole and never loaded: meta.json, when the
-		// dream and 0.30.9's capacity dream last ran and the capacity batch pending
+		// The dreams' state travels, never loaded: meta.json, when the dream and
+		// 0.30.9's capacity dream last ran and the capacity batch pending
 		// (lastCapacityDream), and user-memory-meta.json ([qwenUserMeta]), so a fresh
-		// box does not dream again within 24 hours; dream-baseline.json, the notes'
-		// digests at 0.30.9's last dream, so the next reads what changed since (read,
-		// scheduleDream, prepareDreamBaseline). Two takes of one file: the later's
-		// stands, so a box that did not dream can put back the earlier lastDreamAt
-		// and the next dream come early; one consolidation more, no note lost.
+		// box does not dream again within 24 hours. Two boxes' takes of one are the
+		// rule, so each merges by field against its base ([executorkeep.QwenMemoryMeta]):
+		// a field one box changed is its; where both did, the dream's, extraction's
+		// and capacity dream's fields go to the later of each, the rest to the later
+		// updatedAt, and dirtyMutations adds both boxes' notes unless one dreamt.
+		// dream-baseline.json travels whole, the notes' digests at 0.30.9's last
+		// dream, so the next reads what changed since (read, scheduleDream,
+		// prepareDreamBaseline).
 		Unloaded: []string{qwenMemoryDir + "/projects/*/meta.json", qwenMemoryDir + "/projects/*/dream-baseline.json",
 			qwenUserMeta},
 		// Memory off where the box's key would end the session ([qwenMemoryFits]);

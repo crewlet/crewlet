@@ -1,0 +1,185 @@
+package executorkeep
+
+import (
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+)
+
+// qwenMeta is a metadata file of members in Qwen's layout,
+// JSON.stringify(value, null, 2) and a newline: name, value, name, value.
+func qwenMeta(t *testing.T, members ...any) string {
+	t.Helper()
+	var entries []Entry
+	for i := 0; i < len(members); i += 2 {
+		v, err := json.MarshalIndent(members[i+1], "  ", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		entries = append(entries, Entry{Key: members[i].(string), Text: `  "` + members[i].(string) + `": ` + string(v)})
+	}
+	return QwenMemoryMeta.Join(entries)
+}
+
+// qwenMerged is the merge of the turn's captured onto stored against base in
+// [QwenMemoryMeta], as one object.
+func qwenMerged(t *testing.T, stored, base, captured string) map[string]any {
+	t.Helper()
+	m, err := Merge(QwenMemoryMeta, ptr(stored), ptr(base), ptr(captured))
+	if err != nil || m.Content == nil {
+		t.Fatalf("merge = %q, %v", shown(m), err)
+	}
+	var out map[string]any
+	if err := json.Unmarshal([]byte(*m.Content), &out); err != nil {
+		t.Fatalf("the merged file is no object: %v\n%s", err, *m.Content)
+	}
+	if again, err := QwenMemoryMeta.Split(*m.Content); err != nil || QwenMemoryMeta.Join(again) != *m.Content {
+		t.Errorf("the merged file is not in Qwen's layout (%v):\n%s", err, *m.Content)
+	}
+	return out
+}
+
+// A QWEN METADATA FILE IS ONE ENTRY PER MEMBER: the file as Qwen writes it,
+// a nested object and array among its members, splits by member name and joins
+// back to the same bytes; `{}` and its newline is no member; a copy in another
+// layout (compact, no newline, a member's line indented as a nested one's) is
+// not keyed, and merges whole ([ErrUnsplit]).
+//
+// Mutation: drop the newline from Join, or split a nested member's lines off,
+// and a case goes red.
+func TestAQwenMetadataFileIsOneEntryPerMember(t *testing.T) {
+	t.Parallel()
+	written := "{\n  \"version\": 1,\n  \"lastDreamAt\": \"2026-12-20T09:00:00.000Z\",\n  \"lastCapacityDream\": {\n" +
+		"    \"fingerprint\": \"f\",\n    \"pending\": {\n      \"startedAt\": \"2026-12-21T09:00:00.000Z\",\n" +
+		"      \"inputHashes\": [\n        \"h\"\n      ]\n    }\n  },\n  \"recentSessionIdsSinceDream\": []\n}\n"
+	entries, err := QwenMemoryMeta.Split(written)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var keys []string
+	for _, e := range entries {
+		keys = append(keys, e.Key)
+	}
+	if strings.Join(keys, " ") != "version lastDreamAt lastCapacityDream recentSessionIdsSinceDream" {
+		t.Errorf("the file splits into %q", keys)
+	}
+	if got := QwenMemoryMeta.Join(entries); got != written {
+		t.Errorf("the file joins back as\n%s\nwant\n%s", got, written)
+	}
+	if entries, err := QwenMemoryMeta.Split("{}\n"); err != nil || len(entries) != 0 || QwenMemoryMeta.Join(nil) != "{}\n" {
+		t.Errorf("an empty object splits into %v, %v", entries, err)
+	}
+	for _, other := range []string{`{"version":1}`, strings.TrimSuffix(written, "\n"), "[]\n",
+		"{\n    \"version\": 1\n}\n", "{\n  \"a b\": 1\n}\n"} {
+		if _, err := QwenMemoryMeta.Split(other); err == nil {
+			t.Errorf("%q splits, though Qwen does not write it so", other)
+		}
+		if _, err := Merge(QwenMemoryMeta, ptr(written), ptr(written), ptr(other)); !errors.Is(err, ErrUnsplit) {
+			t.Errorf("a turn's %q merges as %v, want ErrUnsplit, the whole file", other, err)
+		}
+	}
+}
+
+// TWO BOXES' TAKES OF ONE meta.json KEEP EACH ONE'S NEWER FACTS: a member one
+// side changed is that side's; where both changed a group, the group goes whole
+// to the side whose own time is later, whichever side's updatedAt is: the dream
+// to the box that dreamt, the extraction to the later one, a finished capacity
+// dream over a pending one; updatedAt is the later, and a member of no group
+// the later updatedAt's side's.
+//
+// Mutations, each red: merge whole (the later take's file); decide a group by
+// updatedAt; decide a group member by member; keep the earlier updatedAt.
+func TestTwoTakesOfQwensMetaKeepEachOnesNewerFacts(t *testing.T) {
+	t.Parallel()
+	base := qwenMeta(t, "version", 1, "updatedAt", "2026-12-20T08:00:00.000Z",
+		"lastDreamAt", "2026-12-19T08:00:00.000Z", "lastDreamSessionId", "s0", "recentSessionIdsSinceDream", []string{"s0"},
+		"lastExtractionAt", "2026-12-20T08:00:00.000Z", "lastExtractionSessionId", "s0",
+		"legacyMemoryImport", "none")
+	// The kept copy: a box that dreamt, then extracted, its updatedAt earlier.
+	stored := qwenMeta(t, "version", 1, "updatedAt", "2026-12-21T09:05:00.000Z",
+		"lastDreamAt", "2026-12-21T09:00:00.000Z", "lastDreamSessionId", "sa", "recentSessionIdsSinceDream", []string{},
+		"lastExtractionAt", "2026-12-21T09:05:00.000Z", "lastExtractionSessionId", "sa",
+		"legacyMemoryImport", "stored", "lastCapacityDream", map[string]any{"fingerprint": "c", "completedAt": "2026-12-21T09:01:00.000Z"})
+	// The turn's: a box that only extracted, later, and saw a session since the
+	// old dream; its capacity batch still pending.
+	captured := qwenMeta(t, "version", 1, "updatedAt", "2026-12-21T10:00:00.000Z",
+		"lastDreamAt", "2026-12-19T08:00:00.000Z", "lastDreamSessionId", "s0", "recentSessionIdsSinceDream", []string{"s0", "sb"},
+		"lastExtractionAt", "2026-12-21T10:00:00.000Z", "lastExtractionSessionId", "sb",
+		"legacyMemoryImport", "captured", "lastCapacityDream", map[string]any{"fingerprint": "d",
+			"pending": map[string]any{"startedAt": "2026-12-21T09:30:00.000Z", "inputHashes": []string{"h"}}})
+	got := qwenMerged(t, stored, base, captured)
+	want := map[string]any{
+		"lastDreamAt": "2026-12-21T09:00:00.000Z", "lastDreamSessionId": "sa", // the box that dreamt
+		"lastExtractionAt": "2026-12-21T10:00:00.000Z", "lastExtractionSessionId": "sb", // the later extraction
+		"updatedAt": "2026-12-21T10:00:00.000Z", "legacyMemoryImport": "captured", // the later updatedAt
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("%s merged as %v, want %v", k, got[k], v)
+		}
+	}
+	if ids, _ := got["recentSessionIdsSinceDream"].([]any); len(ids) != 0 {
+		t.Errorf("the dream's group split: recentSessionIdsSinceDream merged as %v, want the dreaming box's []", ids)
+	}
+	if c, _ := got["lastCapacityDream"].(map[string]any); c["fingerprint"] != "c" {
+		t.Errorf("lastCapacityDream merged as %v, want the finished one over the pending", got["lastCapacityDream"])
+	}
+
+	// One side alone: the kept copy changed nothing the turn did not, so the turn's stands.
+	if got := qwenMerged(t, base, base, stored); got["lastDreamAt"] != "2026-12-21T09:00:00.000Z" ||
+		got["updatedAt"] != "2026-12-21T09:05:00.000Z" {
+		t.Errorf("a turn alone changing the file merged as %v", got)
+	}
+	if got := qwenMerged(t, captured, base, base); got["lastExtractionAt"] != "2026-12-21T10:00:00.000Z" {
+		t.Errorf("a turn that changed nothing took back the kept copy's extraction: %v", got)
+	}
+	// The kept copy's updatedAt later: a member of no group is its.
+	if got := qwenMerged(t, captured, base, stored); got["legacyMemoryImport"] != "captured" ||
+		got["updatedAt"] != "2026-12-21T10:00:00.000Z" || got["lastDreamAt"] != "2026-12-21T09:00:00.000Z" {
+		t.Errorf("the takes in the other order merged as %v", got)
+	}
+}
+
+// THE USER FILE'S COUNT OF NOTES SINCE ITS DREAM ADDS BOTH BOXES' NOTES,
+// unless one dreamt: where neither side's lastDreamAt moved, the count is the
+// base's plus each side's increment, the base's found by its digest alone (a
+// base with none counting from zero, one no count in reach spells keeping the
+// larger); where one dreamt its count stands, and where both did, the later
+// dream's.
+//
+// Mutations, each red: take the later updatedAt's count; drop a side's
+// increment; keep a side that did not dream over one that did; keep the earlier
+// dream's count.
+func TestQwensUserCountAddsBothBoxesNotesUnlessOneDreamt(t *testing.T) {
+	t.Parallel()
+	user := func(count int, dreamt, updated string) string {
+		return qwenMeta(t, "version", 1, "updatedAt", updated, "dirtyMutations", count, "status", "pending",
+			"lastDreamAt", dreamt)
+	}
+	const d0, d1, d2 = "2026-12-19T08:00:00.000Z", "2026-12-21T09:00:00.000Z", "2026-12-21T09:30:00.000Z"
+	base := user(2, d0, "2026-12-20T08:00:00.000Z")
+	count := func(stored, base, captured string) float64 {
+		t.Helper()
+		n, _ := qwenMerged(t, stored, base, captured)["dirtyMutations"].(float64)
+		return n
+	}
+	for _, c := range []struct {
+		name                 string
+		stored, base, turned string
+		want                 float64
+	}{
+		{"neither dreamt", user(5, d0, "2026-12-21T10:00:00.000Z"), base, user(4, d0, "2026-12-21T09:00:00.000Z"), 7},
+		{"no base count", user(5, d0, "2026-12-21T10:00:00.000Z"), qwenMeta(t, "version", 1, "lastDreamAt", d0),
+			user(4, d0, "2026-12-21T09:00:00.000Z"), 9},
+		{"a base no count spells", user(5, d0, "2026-12-21T10:00:00.000Z"),
+			strings.Replace(base, `"dirtyMutations": 2`, `"dirtyMutations": 2.0`, 1), user(4, d0, "2026-12-21T09:00:00.000Z"), 5},
+		{"the kept copy dreamt", user(0, d1, "2026-12-21T09:00:00.000Z"), base, user(4, d0, "2026-12-21T10:00:00.000Z"), 0},
+		{"the turn dreamt", user(5, d0, "2026-12-21T10:00:00.000Z"), base, user(1, d1, "2026-12-21T09:00:00.000Z"), 1},
+		{"both dreamt", user(3, d2, "2026-12-21T09:40:00.000Z"), base, user(1, d1, "2026-12-21T10:00:00.000Z"), 3},
+	} {
+		if got := count(c.stored, c.base, c.turned); got != c.want {
+			t.Errorf("%s: the count merged as %v, want %v", c.name, got, c.want)
+		}
+	}
+}

@@ -54,6 +54,16 @@ type SkillRecords interface {
 	Loads(records, dir string, isSkill func(dir string) bool) bool
 }
 
+// Resolver is a format that decides each entry itself against the base, where
+// [MergeOn] writes every entry the turn changed: one whose entries the turn and
+// the kept copy both rewrite as a rule, each a fact with its own time
+// ([QwenMemoryMeta]). Resolve is the merged file's entries from stored's and
+// captured's, base being each entry's digest in the turn's base (nil for none).
+type Resolver interface {
+	Format
+	Resolve(stored, captured []Entry, base map[string]string) []Entry
+}
+
 // Formats is a set of formats by name.
 type Formats map[string]Format
 
@@ -81,7 +91,7 @@ func BuiltinFormats() Formats {
 	return Formats{WholeFile.Name(): WholeFile, ClaudeMemoryIndex.Name(): ClaudeMemoryIndex,
 		HermesMemoryEntries.Name(): HermesMemoryEntries, HermesSkillUsage.Name(): HermesSkillUsage,
 		MuseMemoryIndex.Name(): MuseMemoryIndex,
-		QwenMemoryIndex.Name(): QwenMemoryIndex}
+		QwenMemoryIndex.Name(): QwenMemoryIndex, QwenMemoryMeta.Name(): QwenMemoryMeta}
 }
 
 // MergedEntry is one entry of a merged file: its key, and whether the turn
@@ -198,7 +208,7 @@ func Merge(f Format, stored, base, captured *string) (Merged, error) {
 // the turn); one the turn removed goes; one the turn did not touch stays as
 // stored has it, absent where a person deleted it. Stored's order is kept and
 // a new entry is placed after the entry captured had before it ([placeNew]).
-// A file left with no entry goes.
+// A file left with no entry goes. A [Resolver] decides each entry itself.
 func MergeOn(f Format, stored *string, base *FileBase, captured *string) (Merged, error) {
 	s, err := split(f, stored)
 	if err != nil {
@@ -220,18 +230,23 @@ func MergeOn(f Format, stored *string, base *FileBase, captured *string) (Merged
 			wrote[e.Key] = true
 		}
 	}
-	out := make([]Entry, 0, len(s)+len(c))
-	for _, e := range s {
-		_, kept := after[e.Key]
-		if _, had := before[e.Key]; had && !kept {
-			continue
+	var out []Entry
+	if r, ok := f.(Resolver); ok {
+		out = r.Resolve(s, c, before)
+	} else {
+		out = make([]Entry, 0, len(s)+len(c))
+		for _, e := range s {
+			_, kept := after[e.Key]
+			if _, had := before[e.Key]; had && !kept {
+				continue
+			}
+			if wrote[e.Key] {
+				e.Text = after[e.Key]
+			}
+			out = append(out, e)
 		}
-		if wrote[e.Key] {
-			e.Text = after[e.Key]
-		}
-		out = append(out, e)
+		out = placeNew(out, c, wrote)
 	}
-	out = placeNew(out, c, wrote)
 	return finish(f, stored, out, func(e Entry) bool {
 		prior, ok := was[e.Key]
 		return wrote[e.Key] && (!ok || prior != e.Text)
