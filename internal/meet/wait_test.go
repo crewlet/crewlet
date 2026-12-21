@@ -165,3 +165,27 @@ func TestAWaitNamesWhoWasAskedAndHasNotAnswered(t *testing.T) {
 		t.Errorf("the waiter names itself: owed %v", got)
 	}
 }
+
+// A MEET COUNTS ITS SEATS STILL IN IT: called or joined, never one that
+// declined or left, so the last leave is the one that leaves fewer than two.
+//
+// Mutation: count a declined or left seat, or leave out a called one, and a
+// count is off.
+func TestAMeetCountsTheSeatsStillInIt(t *testing.T) {
+	t.Parallel()
+	m := joined(t) // lead and eng joined, qa declined
+	if got := m.Seated(); got != 2 {
+		t.Errorf("lead and eng joined beside a declined qa: %d seated, want 2", got)
+	}
+	left, _, err := m.Leave("eng", meet.ReasonEnded, opened)
+	if err != nil {
+		t.Fatalf("eng leaves: %v", err)
+	}
+	if got := left.Seated(); got != 1 {
+		t.Errorf("after eng left: %d seated, want 1", got)
+	}
+	starting, _ := called(t) // eng called, its turn starting
+	if got := starting.Seated(); got != 2 {
+		t.Errorf("lead joined, eng called: %d seated, want 2", got)
+	}
+}

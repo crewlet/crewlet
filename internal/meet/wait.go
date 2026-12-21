@@ -83,6 +83,18 @@ func (m Meet) Owed(seat string) []string {
 	return owed
 }
 
+// Seated is how many seats are still in m: called or joined. Below two, a
+// meet has nobody left to answer anybody, and the engine closes it.
+func (m Meet) Seated() int {
+	n := 0
+	for _, p := range m.Participants {
+		if p.State.in() {
+			n++
+		}
+	}
+	return n
+}
+
 // waits reports whether p's wait is live at now: a parked run's has no end,
 // and a wait call's ends at its Until.
 func (p Participant) waits(now time.Time) bool {
