@@ -11,15 +11,16 @@ import (
 // complete}`, so a screen renders one callout for all of them and an operator
 // reads one sentence: which node did not answer, and why.
 type Coverage struct {
-	// Nodes is every node the answer asked or heard from, sorted by id. The
-	// asker is always one of them and always answered — its own store is
-	// read directly, and a failure there is an error rather than a gap.
+	// Nodes is every node the answer asked or heard from, sorted by id. A
+	// data node asking is always one of them and always answered — its own
+	// store is read directly, and a failure there is an error rather than a
+	// gap. A node without `data` asking is never one: it holds no part.
 	Nodes []NodeCoverage `json:"nodes"`
 
 	// Complete is true only when the roster could be read and every node
 	// on it answered. False is the honest reading whenever it cannot be
 	// shown true — including when the roster itself was unreadable, when
-	// nobody can say who was missing.
+	// nobody can say who was missing, and when nobody answered at all.
 	Complete bool `json:"complete"`
 }
 
@@ -76,8 +77,12 @@ func (c Coverage) And(other Coverage) Coverage {
 	return out
 }
 
-// solo is the coverage of an answer this node gave alone, with nobody else to
-// ask: complete, because the roster says it is the fleet.
-func solo(self string) Coverage {
-	return Coverage{Nodes: []NodeCoverage{{ID: self, Answered: true}}, Complete: true}
+// alone is the coverage of an answer this node gave without asking anybody: a
+// question with no answer anywhere. Complete; a data node names itself, as it
+// always does, and a node without `data` names nobody.
+func (f *Fleet) alone() Coverage {
+	if f.Local == nil {
+		return Coverage{Nodes: []NodeCoverage{}, Complete: true}
+	}
+	return Coverage{Nodes: []NodeCoverage{{ID: f.Self, Answered: true}}, Complete: true}
 }

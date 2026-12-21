@@ -24,11 +24,13 @@
 // EPHEMERAL verbs ([queue.EventQueue.Ask] and Serve — no stream, no consumer,
 // no record, since a read of the event log that wrote an event would grow the
 // log every time somebody looked at it), every one answers from its own store,
-// and the asker merges. A node without `data` holds no store to answer from and
-// serves no API to ask for — so it neither asks nor is asked, and builds no
-// [Fleet] (internal/engine's armHistory): the roster a Fleet is handed is the
-// data nodes, every asker is one of them, and what a node without `data`
-// published is answered for by the data node that keeps it. Aggregates —
+// and the asker merges. A node without `data` holds no store to answer from, so
+// it is never asked: what it published is answered for by the data node that
+// keeps it. It still ASKS, because the turns it runs read history (a seat's
+// pauses, a meet's words), through a [Fleet] with no local part
+// (internal/engine's armHistory): the roster a Fleet is handed is the data
+// nodes, and an asker without `data` is never on it nor named in a coverage,
+// since no answer is read from it. Aggregates —
 // spend, turn counts, page reads — are the other mechanism and live in the
 // replicated `usage` domain (ADR-0020); this package is only the detail, and
 // only the detail a node still holds.

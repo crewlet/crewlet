@@ -26,27 +26,31 @@ const (
 	historyPartial  = "partial"
 )
 
-// armHistory builds this node's fleet reader and makes the node an answerer.
+// armHistory builds this node's fleet reader and, on a data node, makes the
+// node an answerer.
 //
-// Only on a node that holds data. A node without `data` has no history to
-// answer from (its store is scratch; custody puts each event it publishes in one
-// data node's log, internal/observe), and nothing asks there: the reader's
-// callers are the API's history answers and the live projection's boot seed, and
-// serving the API takes `data` (config refuses `ingress` without it). A reader
-// there would name its empty scratch store as a node every answer was assembled
-// from.
+// EVERY NODE READS: a node without `data` runs turns (`seats`), and what a turn
+// reads of the history (a seat's pauses, a meet's words) is the fleet's. Only a
+// data node ANSWERS: a node without `data` keeps no history (custody puts each
+// event it publishes in one data node's log, internal/observe), so its reader
+// has no local part, asks the data nodes alone and serves nothing. It always
+// has somebody to ask: [New] takes no backends without a broker
+// ([Backends.Complete]), and config gives such a node a leaf or a client.
 func (e *Engine) armHistory(ctx context.Context) error {
-	if e.backends == nil || e.backends.Store == nil || e.local == nil {
+	if e.backends == nil {
 		return nil
 	}
 	e.history = &eventfan.Fleet{
 		Self:      e.id,
-		Local:     e.backends.Store.Events(),
 		Queue:     e.backends.Queue,
 		Roster:    e.dataRoster,
 		Report:    e.reportHistory,
 		FleetTime: e.FleetTime(),
 	}
+	if e.local == nil || e.backends.Store == nil {
+		return nil
+	}
+	e.history.Local = e.backends.Store.Events()
 	if e.backends.Queue == nil {
 		// A NODE WITH NO BROKER IS THE FLEET, which is a legal
 		// deployment rather than a degradation: its reads are its store.
@@ -74,9 +78,8 @@ func (e *Engine) stopHistory(ctx context.Context) {
 }
 
 // History is the fleet's turn-level history, read from every live data node —
-// what the API answers `events`, `turns`, `trace` and their siblings from. Nil
-// on a node without `data`, which serves no API and holds no history (see
-// [Engine.armHistory]).
+// what the API answers `events`, `turns`, `trace` and their siblings from, and
+// what a turn reads on any node ([Engine.armHistory]).
 func (e *Engine) History() *eventfan.Fleet { return e.history }
 
 // reportHistory counts what one history answer covered.
