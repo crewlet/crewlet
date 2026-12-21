@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -182,5 +183,76 @@ func TestAHomeFilesResolutionBoundAndSweepAreTheContracts(t *testing.T) {
 	stage, err := kubeStage("/home/user/f")
 	if err != nil || !strings.HasPrefix(filepath.Base(stage), kubeStagedPrefix) {
 		t.Errorf("a pod's write stages as %q (%v), not under %q", stage, err, kubeStagedPrefix)
+	}
+}
+
+// THE TWIN RESOLVES A HOME FILE AS THE SCRIPT DOES, step for step, over the
+// same tree: the kernel's own lookups physical, so a ".." after a link climbs
+// from where the link led, and only the links the script follows itself
+// counted against its bound, so a directory chain the kernel follows whole
+// costs none of it.
+//
+// Mutation: resolve the twin's lookups by their spelling, or count every hop
+// against the bound, and the twin parts from the shell.
+func TestTheTwinResolvesAHomeFileAsTheScriptDoes(t *testing.T) {
+	t.Parallel()
+	prereqtest.OnPath(t, "readlink", "a box's resolution of its home files runs it", "install GNU coreutils")
+	dir := t.TempDir()
+	homeTree(t, dir)
+	if err := os.MkdirAll(filepath.Join(dir, "home/.dchain/end"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	links := map[string]string{"home/.lp": "dotfiles/kimi", "home/.q": ".lp/../codex",
+		"home/.r": ".lp/../../plain/f"}
+	for i := 1; i <= homeLinkHops+1; i++ {
+		links["home/.dchain/d"+strconv.Itoa(i)] = "d" + strconv.Itoa(i+1)
+	}
+	links["home/.dchain/d"+strconv.Itoa(homeLinkHops+2)] = "end"
+	for at, target := range links {
+		if err := os.Symlink(target, filepath.Join(dir, at)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	twin := NewFakeSandbox("twin")
+	err := filepath.WalkDir(dir, func(p string, e os.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return err
+		case e.Type()&os.ModeSymlink != 0:
+			target, err := os.Readlink(p)
+			twin.links[p] = target
+			return err
+		case e.IsDir():
+			if entries, err := os.ReadDir(p); err != nil || len(entries) > 0 {
+				return err
+			}
+			twin.files[p+"/.keep"] = nil // the twin keeps no empty directory
+		default:
+			twin.files[p] = []byte("x")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, asked := range []string{"plain/f", "a/b/c", ".kimi/mcp.json", ".qwen/a.json", ".qwen/b.json",
+		".codex/sessions/x.jsonl", ".new", ".dir", ".tok", ".out", ".chain/ll", ".chain/l", ".loop/a",
+		".gone/sub/f", ".away/f", ".dloop/f", ".q/x", ".r", ".dchain/d1/f", ".dchain/d2/f"} {
+		env := map[string]string{homeAskedVar: filepath.Join(dir, "home.link", asked),
+			homeDirVar: filepath.Join(dir, "home.link"), homeWorkVar: filepath.Join(dir, "home.link/.crewlet")}
+		cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", homeResolveScript)
+		cmd.Env = os.Environ()
+		for name, value := range env {
+			cmd.Env = append(cmd.Env, name+"="+value)
+		}
+		out, err := cmd.Output()
+		code := 0
+		if err != nil {
+			code = 1
+		}
+		if got := twin.resolveHome(env); got.Stdout != string(out) || got.ExitCode != code {
+			t.Errorf("the twin resolved ~/%s as %q (exit %d), the script as %q (exit %d)", asked, got.Stdout,
+				got.ExitCode, out, code)
+		}
 	}
 }
