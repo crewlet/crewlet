@@ -272,14 +272,17 @@ jobs:
       - run: scripts/check-signoff_test.sh
       # A record the pull request adds under adr/ takes its number
       # (adr/README.md), so two open at once never take one: the other half of
-      # what a pull request adds that only its history shows.
+      # what a pull request adds that only its history shows. Run even when the
+      # sign-off steps fail, so a pull request sees both answers at once.
       - name: every decision record added is numbered by its pull request
+        if: ${{ !cancelled() }}
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: scripts/check-adr-numbers.sh "$BASE_SHA" "$HEAD_SHA" "$PR_NUMBER"
-      - run: scripts/check-adr-numbers_test.sh
+      - if: ${{ !cancelled() }}
+        run: scripts/check-adr-numbers_test.sh
 
   # THE DASHBOARD'S GATES: `dashboard-lint` (prettier), `dashboard-check` (the
   # rebuild-and-diff below) and `dashboard-test` (typecheck, Vitest and the
