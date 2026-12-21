@@ -3456,7 +3456,7 @@ reads):
 
 | `auth.mode` | Routes `doctor` names |
 |---|---|
-| `subscription` | a login: adopt this machine's with `-from-host` where it has one — or, preferred where the harness mints one, a headless token with `-capture-token` — else the harness's own `crewlet llm login <key>`, or, for a harness with no login command (`grok`), a login made with the harness by hand and adopted. A harness that keeps no login at all is named its key instead: `auth.mode: api-key`, with the key as `auth.api_key` |
+| `subscription` | a login: adopt this machine's with `-from-host` where it has one — or, preferred where the harness mints one, a headless token with `-capture-token` — else the harness's own `crewlet llm login <key>`, or, for a harness whose login command the engine does not run (`grok`), a login made with the harness (`grok login`, through Cursor's site on 2.0.25) and adopted. A harness that keeps no login at all is named its key instead: `auth.mode: api-key`, with the key as `auth.api_key` |
 | `api-key` | the key alone: `auth.api_key`, else — unless the variable is [shared](#5-a-metered-api-key) — the harness's key variable, stored with `crewlet secrets set` or exported in the engine's environment. Never a login (it would sit in every seat's home beside the key and leave which the harness bills to the vendor's precedence), never a token (the mode removes it) |
 | `inherit-env` | the variables it forwards, exported in the engine's own environment (never the secret store, which it does not read) and, where that holds no key, a login, as under `subscription` but without `-capture-token`, whose token lands in the secret store |
 
