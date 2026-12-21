@@ -276,7 +276,7 @@ func (k *KubeBoxes) start(ctx context.Context, spec Spec, seat uuid.UUID, size K
 	made, err := k.pods().Create(bounded, k.pod(name, spec, seat, size, claim), metav1.CreateOptions{})
 	cancel()
 	if err != nil {
-		k.unclaim(context.WithoutCancel(ctx), home, claim)
+		k.unclaim(context.WithoutCancel(ctx), home, claim, "")
 		return nil, k.createRefusal(ctx, err)
 	}
 	defer func() {
@@ -287,7 +287,7 @@ func (k *KubeBoxes) start(ctx context.Context, spec Spec, seat uuid.UUID, size K
 			}
 			// UNCLAIMED FIRST: a kept home taken goes back to no owner before its
 			// pod goes, or the collector would delete it with the pod.
-			k.unclaim(cleanup, home, claim)
+			k.unclaim(cleanup, home, claim, made.UID)
 			k.remove(cleanup, name, made.UID)
 		}
 	}()
@@ -298,6 +298,11 @@ func (k *KubeBoxes) start(ctx context.Context, spec Spec, seat uuid.UUID, size K
 		}
 		if err = k.ownClaim(ctx, claim, made, taker); err != nil {
 			return nil, err
+		}
+		if home.taking() {
+			if err = k.endOthersOn(ctx, claim.Name, made.Name); err != nil {
+				return nil, err
+			}
 		}
 	}
 	immutable := true
@@ -872,9 +877,12 @@ func podReady(p *corev1.Pod) bool {
 	return false
 }
 
-func podEnded(p *corev1.Pod) bool {
-	return p.Status.Phase == corev1.PodSucceeded || p.Status.Phase == corev1.PodFailed ||
-		p.DeletionTimestamp != nil
+func podEnded(p *corev1.Pod) bool { return podStopped(p) || p.DeletionTimestamp != nil }
+
+// podStopped is a pod whose processes have all ended: a deleting one's run on
+// for its grace.
+func podStopped(p *corev1.Pod) bool {
+	return p.Status.Phase == corev1.PodSucceeded || p.Status.Phase == corev1.PodFailed
 }
 
 // podStuck is why p can never start as written, or "".

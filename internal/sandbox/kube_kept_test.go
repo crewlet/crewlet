@@ -394,6 +394,96 @@ func TestAKeptHomeIsMountedOnlyByTheTurnThatTookIt(t *testing.T) {
 	}
 }
 
+// ONE LAUNCH OF A TURN WORKS IN A TAKEN HOME AT A TIME, whichever nodes they run
+// on: a turn whose seat moved while a launch readied the home is launched again
+// on another node, and its take ends the first launch's pod and uses its own
+// only once that is gone. One that stays past the take's wait leaves the home
+// unreachable, never shared.
+//
+// Mutation: leave the first pod running, or use the second before the first is
+// gone, and a case goes red.
+func TestALaterLaunchOfATurnEndsTheEarlierOnesPodOnItsHome(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ stays bool }{"goes": {}, "stays": {stays: true}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newKeptKube(t)
+			a, b := f.homes(t, "f1eet/node-1"), f.homes(t, "f1eet/node-2")
+			_, record := keepOne(t, f, a)
+			first, _, err := takeHome(t, a, record, "t2")
+			if err != nil {
+				t.Fatalf("the first launch's take: %v", err)
+			}
+			claim := claimOfPod(t, f, first.ID())
+			if tc.stays {
+				sandbox.WaitKubeHomesWithin(b.KubeBoxes, 300*time.Millisecond, time.Hour, time.Second, time.Hour)
+				f.cluster.SetPod(first.ID(), func(p *corev1.Pod) { p.Finalizers = []string{"test/held"} })
+			}
+			second, _, err := takeHome(t, b, record, "t2")
+			if _, werr := first.Exec(t.Context(), "printf late > notes.txt", sandbox.ExecOptions{}); werr == nil {
+				t.Error("the first launch still writes in the home the second took")
+			}
+			if tc.stays {
+				if !errors.Is(err, sandbox.ErrBoxGone) || !strings.Contains(err.Error(), "did not end within 300ms") {
+					t.Fatalf("the take beside a pod that stays = %v; want the home unreachable", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("the second launch's take: %v", err)
+			}
+			if _, there := f.cluster.Pod(first.ID()); there || claimOfPod(t, f, second.ID()) != claim {
+				t.Errorf("the first launch's pod is there (%v), the second's on %q; want it gone and %q", there,
+					claimOfPod(t, f, second.ID()), claim)
+			}
+			if got := run(t, second, "cat notes.txt"); got != "kept" {
+				t.Errorf("the home the second launch took holds %q, want what was kept", got)
+			}
+		})
+	}
+}
+
+// A LAUNCH WHOSE TURN WAS LAUNCHED AGAIN MEANWHILE LEAVES THE HOME TO THAT ONE:
+// its pod gets no claim another launch's pod came to own since it read it, and
+// neither its undo nor its drop of the box takes the claim from that pod,
+// though the record names their one turn as its taker.
+//
+// Mutation: own a claim another pod owns by now, clear any owner in the undo,
+// or forget by the record alone, and a check goes red.
+func TestALaunchLeavesAHomeItsTurnsLaterLaunchHas(t *testing.T) {
+	t.Parallel()
+	f := newKeptKube(t)
+	homes := f.homes(t, "f1eet/node-1")
+	_, record := keepOne(t, f, homes)
+	claim := f.cluster.Claims()[0]
+	f.cluster.Add(&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "later", Namespace: kubeNamespace}})
+	later, _ := f.cluster.Pod("later")
+	owned := []metav1.OwnerReference{{APIVersion: "v1", Kind: "Pod", Name: later.Name, UID: later.UID}}
+	var once atomic.Bool
+	f.cluster.API().Core.(*fake.Clientset).PrependReactor("update", "persistentvolumeclaims",
+		func(action k8stesting.Action) (bool, runtime.Object, error) {
+			pvc, ok := action.(k8stesting.UpdateAction).GetObject().(*corev1.PersistentVolumeClaim)
+			if ok && len(pvc.OwnerReferences) > 0 && once.CompareAndSwap(false, true) {
+				f.cluster.SetClaim(claim, func(c *corev1.PersistentVolumeClaim) { c.OwnerReferences = owned })
+			}
+			return false, nil, nil
+		})
+	_, _, err := takeHome(t, homes, record, "t2")
+	var lost interface{ Loss() executorkeep.BoxLoss }
+	if !errors.As(err, &lost) || lost.Loss() != executorkeep.BoxTaken {
+		t.Fatalf("TakeBox of a home the turn's later launch has = %v; want it taken", err)
+	}
+	record.TakenBy = "t2"
+	if err := homes.KeptRecords().Forget(t.Context(), record); err != nil {
+		t.Fatalf("Forget: %v", err)
+	}
+	if c, ok := f.cluster.Claim(claim); !ok || c.DeletionTimestamp != nil || len(c.OwnerReferences) != 1 ||
+		c.OwnerReferences[0].Name != "later" {
+		t.Errorf("the claim is held %v, deleting %v, owned by %+v; want the later launch's pod's still", ok,
+			c.DeletionTimestamp != nil, c.OwnerReferences)
+	}
+}
+
 // A TAKE WHOSE START FAILS LEAVES NO POD ON ITS HOME, and the home unowned
 // for the turn that took it: refused the claim's owner, or failing after the
 // pod owns it, the start removes its pod and gives the claim back to no owner

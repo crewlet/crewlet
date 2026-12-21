@@ -382,11 +382,16 @@ func (k *KubeBoxes) createClaim(ctx context.Context, claim *corev1.PersistentVol
 // with a box that ends unkept. The owner does not block the pod's deletion: a
 // keep disowns the claim before its pod goes.
 // A taken claim goes to pod only while its record still names taker, the take's
-// turn ("" for a new claim).
+// turn ("" for a new claim), and no pod owns it that did not when the take read
+// it: another launch of the same turn, whose node took the seat meanwhile.
 func (k *KubeBoxes) ownClaim(ctx context.Context, claim *corev1.PersistentVolumeClaim, pod *corev1.Pod,
 	taker string) error {
+	read := claimOwner(claim)
 	updated, err := k.rewriteClaim(ctx, claim.Name, func(c *corev1.PersistentVolumeClaim) error {
 		if r, ok := claimRecord(c); taker != "" && (!ok || r.TakenBy != taker) {
+			return errClaimMoved
+		}
+		if owner := claimOwner(c); taker != "" && owner != "" && owner != read && owner != pod.UID {
 			return errClaimMoved
 		}
 		c.OwnerReferences = []metav1.OwnerReference{{APIVersion: "v1", Kind: "Pod", Name: pod.Name, UID: pod.UID}}
@@ -406,6 +411,71 @@ func (k *KubeBoxes) ownClaim(ctx context.Context, claim *corev1.PersistentVolume
 	}
 	*claim = *updated
 	return nil
+}
+
+// claimOwner is the UID of the pod that owns c, "" for none.
+func claimOwner(c *corev1.PersistentVolumeClaim) types.UID {
+	for _, o := range c.OwnerReferences {
+		return o.UID
+	}
+	return ""
+}
+
+// endOthersOn ends every pod but the one named mine that mounts claim, and
+// waits until each is gone, once mine owns it: an earlier launch of the turn
+// may still work in the home from the node its seat left, and a volume one
+// cluster node holds is mounted by every pod there. No launch gets the claim
+// after mine but one that ends mine so ([KubeBoxes.ownClaim]). A pod still
+// there past the take's wait ([kubeClaimTakeWait]) leaves the home unreachable.
+func (k *KubeBoxes) endOthersOn(ctx context.Context, claim, mine string) error {
+	bounded, cancel := context.WithTimeout(ctx, kubeCallBudget)
+	pods, err := k.pods().List(bounded, metav1.ListOptions{LabelSelector: kubeLabelManagedBy + "=crewlet," +
+		kubeLabelComponent + "=box," + kubeLabelFor + "=run"})
+	cancel()
+	if err != nil {
+		return kubeRefusal(ctx, "list the pods on the kept home", err)
+	}
+	for i := range pods.Items {
+		p := &pods.Items[i]
+		if p.Name == mine || p.Annotations[kubeAnnotateClaim] != claim || podStopped(p) {
+			continue
+		}
+		if err := k.Kill(ctx, p.Name); err != nil {
+			return err
+		}
+		if err := k.awaitGone(ctx, p); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// awaitGone watches pod until it is gone or ended, so nothing of it runs any
+// more, within the take's wait.
+func (k *KubeBoxes) awaitGone(ctx context.Context, pod *corev1.Pod) error {
+	bounded, cancel := context.WithTimeout(ctx, k.homeWaits.take)
+	defer cancel()
+	for {
+		read, done := context.WithTimeout(bounded, kubeCallBudget)
+		p, err := k.pods().Get(read, pod.Name, metav1.GetOptions{})
+		done()
+		if err == nil && p.UID == pod.UID && !podStopped(p) {
+			_, err = k.watchPod(bounded, p.Name, p.ResourceVersion, podStopped)
+			if err == nil || apierrors.IsResourceExpired(err) || apierrors.IsGone(err) {
+				continue // THE WATCH CLOSED, or its version is too old: read again
+			}
+		}
+		switch {
+		case err == nil || apierrors.IsNotFound(err):
+			return nil
+		case cancelledBy(ctx):
+			return ctx.Err()
+		case bounded.Err() != nil:
+			return claimUnreachable{fmt.Errorf("sandbox: the kept home's last pod %s did not end within %s",
+				pod.Name, k.homeWaits.take)}
+		}
+		return kubeRefusal(ctx, "watch the kept home's last pod", err)
+	}
 }
 
 // errClaimMoved is a claim no longer as its writer read it: deleting, or
@@ -481,16 +551,21 @@ func (k *KubeBoxes) deleteClaimIf(ctx context.Context, name string,
 	return err
 }
 
-// unclaim undoes claim for a start that failed: a taken home goes back to no
-// owner, for its take's caller to judge; a new one is deleted.
-func (k *KubeBoxes) unclaim(ctx context.Context, home *kubeHome, claim *corev1.PersistentVolumeClaim) {
-	if claim == nil {
+// unclaim undoes claim for a start that failed: a taken home its pod owns goes
+// back to no owner, for its take's caller to judge, one another launch's pod
+// owns by now stays that pod's; a new one is deleted. pod is the start's, "" for
+// none made, which owns nothing.
+func (k *KubeBoxes) unclaim(ctx context.Context, home *kubeHome, claim *corev1.PersistentVolumeClaim, pod types.UID) {
+	if claim == nil || home.taking() && pod == "" {
 		return
 	}
 	var err error
 	if home.taking() {
 		var updated *corev1.PersistentVolumeClaim
 		updated, err = k.rewriteClaim(ctx, claim.Name, func(c *corev1.PersistentVolumeClaim) error {
+			if claimOwner(c) != pod {
+				return errClaimMoved
+			}
 			c.OwnerReferences = nil
 			return nil
 		})
@@ -1003,7 +1078,8 @@ func (s *kubeClaims) wentAs(ctx context.Context, turn string) (executorkeep.BoxL
 
 // Forget deletes box's claim where its record is still box's (its turn and
 // its taker), at the version read and judged again on each write between: a
-// claim a take wrote since stays. Every node's watch forgets alike, so only
+// claim a take wrote since stays, and so does one the pod of another launch of
+// the same taker owns by now. Every node's watch forgets alike, so only
 // one delete of a record as read wins, and none of a record taken since.
 //
 // WHY IT WENT IS WRITTEN FIRST ([kubeClaims.noteLoss]): box's reason, else a
@@ -1027,7 +1103,8 @@ func (s *kubeClaims) Forget(ctx context.Context, box KeptBox) error {
 	noted := box.TakenBy != ""
 	err := s.boxes.deleteClaimIf(ctx, name, func(c *corev1.PersistentVolumeClaim) bool {
 		r, ok := claimRecord(c)
-		switch held := ok && r.Turn == box.Turn && r.TakenBy == box.TakenBy; {
+		another := box.TakenBy != "" && len(c.OwnerReferences) > 0 && c.OwnerReferences[0].Name != box.Box
+		switch held := ok && r.Turn == box.Turn && r.TakenBy == box.TakenBy && !another; {
 		case held && !noted:
 			s.noteLoss(ctx, box.Turn, cmp.Or(box.Gone, executorkeep.BoxUnkept), false)
 			noted = true
