@@ -1500,21 +1500,26 @@ qwen-code:
   #
   # The login is 0.28's "Qwen Account with Subscription" (Plus or Pro),
   # `--auth-type qwen-subscription`, made with the harness by hand and
-  # adopted: its tokens in subscription_credentials.json in the home's .qwen
-  # (baseUrl, clientId, tokens {access_token, refresh_token, expiresAt},
-  # models), its endpoint a constant of the bundle that no variable moves. Read from
-  # 0.28.4's bundle and Qwen Code's docs, NOT MEASURED against Qwen's service. Free Qwen
-  # OAuth stays refused by the harness itself ("Qwen OAuth free tier was
-  # discontinued on 2026-04-15").
+  # adopted: subscription_credentials.json in the home's .qwen (revision,
+  # baseUrl, clientId, models, tokens), its endpoints constants of the bundle
+  # that no variable moves. Measured against a stand-in on 0.28.4 and 0.30.9
+  # (harnessprofile/testdata/qwen-code/refresh.measured.txt), NOT against
+  # Qwen's service. Free Qwen OAuth stays refused by the harness itself ("Qwen
+  # OAuth free tier was discontinued on 2026-04-15").
   key_args: ["--auth-type", "openai"]
   subscription_args: ["--auth-type", "qwen-subscription"]
   credential_paths: [".qwen/subscription_credentials.json"]
-  # A login file, seeded whole. A refresh carries back its tokens and expiry
-  # alone, never its baseUrl, clientId or model list (the 0.28.4 schema,
-  # measured against stubs). It names no account; where its access token is a
-  # JWT, its subject is held (not measured).
+  # A login file, seeded whole. A refresh rewrites tokens whole from the token
+  # answer and nothing else (measured, the record above), so its tokens,
+  # expiry and scope (the grant of the token beside it) are carried back. Not
+  # token_type, which the harness refuses unless "Bearer"; nor baseUrl, which
+  # a refresh never writes, no call goes to, and which is no login unless it
+  # is the bundle's; nor models, which only 0.28.4 rewrites, from /models on
+  # every call. It names no account; where its access token is a JWT, its
+  # subject is held (not measured).
   refresh_keys:
-    subscription_credentials.json: [tokens.access_token, tokens.refresh_token, tokens.expiresAt, tokens.expires_in]
+    subscription_credentials.json: [tokens.access_token, tokens.refresh_token, tokens.expiresAt, tokens.expires_in,
+      tokens.scope]
   identity_keys:
     subscription_credentials.json: [tokens.access_token.@subject]
   api_key_env: "OPENAI_API_KEY"
@@ -2594,9 +2599,8 @@ grok:
   # stopped at that line and fails, rather than passing off what it had
   # written as an answer.
   failure_markers: ["a headless run cannot ask for approval"]
-  # The login file 2.0.15's binary names; `grok login --device-auth` signs in
-  # through Cursor's site, and no account completed one here, so where it
-  # writes is unverified on 2.0.15 (docs/concepts/llm-backends.md).
+  # The login file: `grok login --device-auth` signs in through Cursor's site
+  # and writes it (measured on 2.0.25 against a stand-in, the record below).
   credential_paths: [".grok/auth.json"]
   # What a call leaves in the seat's home, measured on 2.0.15: agent-host/
   # (the daemon's state, every session's store, transcripts, leases, logs),
@@ -2647,13 +2651,15 @@ grok:
     - ".bashrc"
   host_credential_paths: [".grok/auth.json"]
   # A login file, seeded whole. A refresh carries back each entry's token,
-  # refresh token and expiry alone, never its issuer, client or mode. The
-  # account it is: each entry's user_id, the entries keyed
-  # `<issuer>::<client_id>` (so `*`: the key holds dots), and the subject of
-  # its token where that is a JWT. Measured on 1.0; 2.0.15 signs in through
-  # Cursor's site, and its file is unverified.
+  # refresh token, expiry, creation time and team links (which only a refresh
+  # or a sign-in rewrites, and the next run reads), never its issuer, origin or
+  # mode. The account it is: each entry's user_id and its token's subject. The
+  # entries are keyed `<issuer>::<client_id>` on 1.0 and `cursor::session` for
+  # 2.0.25's sign-in through Cursor (so `*`: the key holds dots). Measured on
+  # 1.0 and 2.0.25, harnessprofile/testdata/grok/refresh.measured.txt.
   refresh_keys:
-    auth.json: ["*.key", "*.refresh_token", "*.expires_at"]
+    auth.json: ["*.key", "*.refresh_token", "*.expires_at", "*.create_time", "*.linked_xai_team_id",
+      "*.cursor_team_id"]
   identity_keys:
     auth.json: ["*.user_id", "*.key.@subject"]
   # THE HARNESS'S OWN WORD: signed out, 2.0.15 says "set the XAI_API_KEY
@@ -3601,13 +3607,17 @@ kimi-code:
   # those tables alone, a box with the file whole, as a person's own home
   # holds it, and nothing of it is carried back. Which login it is: the provider and
   # services, where its token is sent. A run refreshes only kimi-code.json, a
-  # login file seeded whole whose tokens and expiry alone a refresh carries
-  # back; it names no account, and where its access token is a JWT its
-  # subject is held (not measured).
+  # login file seeded whole, rewriting it whole from the token answer
+  # (measured on 2.10.1, harnessprofile/testdata/kimi-code/refresh.measured.txt):
+  # its tokens, expiry and scope (the grant of the token beside it) are
+  # carried back, not token_type, which no call acts on. It names no account;
+  # its access token, a JWT (read from the bundle), is held by its subject, so
+  # a refused refresh, which empties the tokens, reads as another login and
+  # carries nothing.
   login_keys:
     config.toml: [default_model, default_provider, models, providers, services, thinking]
   refresh_keys:
-    kimi-code.json: [access_token, refresh_token, expires_at, expires_in]
+    kimi-code.json: [access_token, refresh_token, expires_at, expires_in, scope]
   identity_keys:
     config.toml: [default_provider, providers, services]
     kimi-code.json: [access_token.@subject]
@@ -4009,12 +4019,15 @@ hermes:
     - ".hermes/auth.json"
     - ".hermes/shared/nous_auth.json"
   # auth.json (the provider choice, the Nous login and the pool) and its
-  # shared copy are login files, seeded whole; a refresh carries back the Nous
-  # login's tokens and expiry alone, never a portal or inference URL, the TLS
-  # settings, the provider choice or the pool, which the harness reseeds from
-  # the Nous login on loading it (0.23.3's persist_nous_credentials and
-  # load_pool, read). Which account: the Nous login's user_id where it has
-  # one, and its access token's subject, a JWT (measured against stubs).
+  # shared copy are login files, seeded whole. A refresh rewrites the Nous
+  # login's tokens, expiry, scope and refresh horizon (refresh_expires_at),
+  # all carried back: the next refresh asks for that scope, and the horizon
+  # says when the sign-in dies. Never a portal or inference URL (a refresh
+  # sets the latter from the answer, else the default), the TLS settings, the
+  # provider choice, the agent key or the pool, which the next run derives
+  # from the login again (measured on 1.0.8, 1.0.3 and 0.23.3,
+  # harnessprofile/testdata/hermes/refresh.measured.txt). Which account: the
+  # Nous login's user_id where it has one, and its access token's subject, a JWT.
   # .env is a MIXED FILE: it is every variable the harness
   # starts with, base URLs and tool settings beside the keys, so a home is
   # seeded with, and a refresh carries back, only the provider API keys: each
@@ -4025,8 +4038,9 @@ hermes:
   # entry on one gives it through its env (env_sign_in).
   refresh_keys:
     auth.json: [providers.nous.access_token, providers.nous.refresh_token, providers.nous.obtained_at,
-      providers.nous.expires_at, providers.nous.expires_in]
-    nous_auth.json: [access_token, refresh_token, obtained_at, expires_at]
+      providers.nous.expires_at, providers.nous.expires_in, providers.nous.scope,
+      providers.nous.refresh_expires_at]
+    nous_auth.json: [access_token, refresh_token, obtained_at, expires_at, scope, refresh_expires_at]
   login_keys:
     .env: &hermes_env_keys [
       ACTUAL_API_KEY, AI_GATEWAY_API_KEY, ALIBABA_CODING_PLAN_API_KEY,
