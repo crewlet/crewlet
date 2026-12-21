@@ -107,3 +107,17 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
         run: git push origin "release/$VERSION"
+      # The person's next step, ready to paste: the `release` label keeps the
+      # pull request out of the release notes (.github/release.yml).
+      - name: say how to open the pull request
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          {
+            echo "Open the pull request, merge it as a merge commit, then tag B (RELEASING.md):"
+            echo
+            echo '```bash'
+            echo "gh pr create --repo $GITHUB_REPOSITORY --base main --head release/$VERSION --label release \\"
+            echo "  --title 'build(release): cut $VERSION' --body 'The release commit of $VERSION (RELEASING.md).'"
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"

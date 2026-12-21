@@ -184,8 +184,10 @@ provenance the OIDC identity carries and produces binaries nobody checksummed.
    removes it again (`scripts/release-commit.sh` says why both).
 
 7. **Open the branch's pull request and merge it as a merge commit.** Open it
-   yourself: a push by the workflow's own token starts no run, and your pull
-   request runs `ci.yml`. Its diff is empty; its commits are B and R. A merge
+   yourself, with the `gh pr create` line the run's summary prints: a push by
+   the workflow's own token starts no run, and your pull request runs
+   `ci.yml`. It carries the `release` label, which keeps it out of the release
+   notes (`.github/release.yml`). Its diff is empty; its commits are B and R. A merge
    commit keeps B in `main`'s history and `main`'s tree as it was; a squash or
    a rebase would not.
 
@@ -679,7 +681,7 @@ GitHub](https://docs.github.com/en/repositories/releasing-projects-on-github/aut
 
 **They are the whole record of a release** (there is no `CHANGELOG.md`), so pull request titles carry the weight: a title is what a reader deciding whether to upgrade sees, and it is fixed once merged. `CONTRIBUTING.md` asks for titles written as release notes for that reason.
 
-[`.github/release.yml`](.github/release.yml) groups the list into two categories: everything substantive first, then Dependabot's bumps (matched on the `dependencies` label it applies) at the bottom. The last category carries the catch-all `*`, so an unlabelled pull request still appears.
+[`.github/release.yml`](.github/release.yml) groups the list into two categories: everything substantive first, then Dependabot's bumps (matched on the `dependencies` label it applies) at the bottom. The last category carries the catch-all `*`, so an unlabelled pull request still appears. Only a release's own pull request, labelled `release`, is left out (step 7).
 
 **A release that changes what the fleet keyring signs needs a paragraph**, the one operator consequence a title cannot reliably carry. The keyring signs every state-log record, the two per-run sandbox tokens and every session cookie, and the rotation runbook's last step, dropping the old key, now also ends every session still signed under it. An operator reading only titles would do that step at the old cadence and sign the whole company out.
 
