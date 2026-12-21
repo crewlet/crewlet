@@ -132,23 +132,29 @@ func TestABoxTheHelperHasNoBuildForRefusesCodexAgyAndAHeldRun(t *testing.T) {
 	}
 }
 
-// THE NO-BUILD FIX NAMES THE BOXES THE HELPER IS BUILT FOR, AND NO OTHER: each
-// phrase of [executor.NoHelperBuildFix] claims builds, and the claims are
-// helperbuild.Platforms exactly, so adding or dropping a build rewords the fix
-// rather than sending a run where no build is.
+// THE NO-BUILD FIX NAMES THE BOXES THE HELPER IS BUILT FOR, AND NO OTHER: the
+// whole of [executor.NoHelperBuildFix] is its two phrases naming boxes and
+// words naming none, and the builds the phrases claim are
+// helperbuild.Platforms exactly, so adding or dropping a build, or a phrase
+// naming another box, rewords the fix rather than sending a run where no
+// build is.
 //
-// Mutations, red: drop darwin/amd64 from Platforms; drop aarch64 from the fix.
+// Mutations, red: drop darwin/amd64 from Platforms; drop aarch64 from the fix;
+// add "or a FreeBSD host" to it.
 func TestTheNoBuildFixNamesEveryBuildAndNoOther(t *testing.T) {
 	t.Parallel()
+	const linux, macOS = "a box on an x86_64 or aarch64 Linux machine", "a `direct` box on a macOS host"
 	claims := map[string][]helperbuild.Platform{
-		"a box on an x86_64 or aarch64 Linux machine": {{OS: "linux", Arch: "amd64"}, {OS: "linux", Arch: "arm64"}},
-		"a `direct` box on a macOS host":              {{OS: "darwin", Arch: "amd64"}, {OS: "darwin", Arch: "arm64"}},
+		linux: {{OS: "linux", Arch: "amd64"}, {OS: "linux", Arch: "arm64"}},
+		macOS: {{OS: "darwin", Arch: "amd64"}, {OS: "darwin", Arch: "arm64"}},
+	}
+	want := "start the run in " + linux + ", or in " + macOS + " (the `run_in` of its `providers.llm` entry, " +
+		"else `providers.sandbox.default_run_in`, picks the cell)"
+	if executor.NoHelperBuildFix != want {
+		t.Errorf("the fix says\n%q\nwant\n%q", executor.NoHelperBuildFix, want)
 	}
 	var claimed []helperbuild.Platform
-	for phrase, platforms := range claims {
-		if !strings.Contains(executor.NoHelperBuildFix, phrase) {
-			t.Errorf("the fix %q does not say %q", executor.NoHelperBuildFix, phrase)
-		}
+	for _, platforms := range claims {
 		claimed = append(claimed, platforms...)
 	}
 	for _, p := range claimed {
