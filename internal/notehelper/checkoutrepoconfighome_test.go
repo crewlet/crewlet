@@ -208,16 +208,17 @@ func TestARefusedHomeFailsTheLaunchOnALineOfItsOwn(t *testing.T) {
 }
 
 // A HOME FILE IS READ AS AGY PARSES IT (measured on 1.5.30): mcp_config.json
-// as JSON with comments and trailing commas, hooks.json as plain JSON, past a
-// byte order mark, escapes decoded, so a name there refuses the start; one
-// inside a comment or a string, or in a file holding no object, declares
-// nothing. A file that does not parse refuses where it quotes a run's name (a
-// form nobody measured may load), and one past the bound read refuses.
+// as JSON with comments and trailing commas, a root's or plugin's hooks.json
+// as plain JSON whatever the plugin is named, past a BOM, escapes decoded: a
+// name there refuses the start, one in a comment, a string or a file holding
+// no object does not. A file that does not parse refuses where it quotes a
+// run's name (a form nobody measured may load), as does one past the bound.
 //
-// Mutations, each red: drop the BOM; read mcp_config.json as plain JSON, or a
-// hooks.json with comments; cut a comment inside a string; match a name by its
-// bytes; pass an unparsable file whatever it quotes, or refuse one quoting no
-// run's name; refuse a file holding no object; read past no bound.
+// Mutations, each red: drop the BOM; read mcp_config.json as plain JSON, a
+// hooks.json with comments or a plugin `hooks`'s as its hooks/hooks.json; cut
+// a comment in a string; match a name by bytes; pass an unparsable file
+// quoting a run's name, or refuse one quoting none; refuse a file holding no
+// object; read past no bound.
 func TestAHomeFileIsReadAsAgyParsesIt(t *testing.T) {
 	t.Parallel()
 	const hook, server = "declares a hook named crewlet_cd34", "declares an MCP server named crewlet_ab12"
@@ -266,6 +267,8 @@ func TestAHomeFileIsReadAsAgyParsesIt(t *testing.T) {
 		"hooks in an array":      {hooks, `[{"crewlet_cd34":{}}]`, ""},
 		"hooks empty":            {hooks, "", ""},
 		"nested hooks comment":   {".agents/plugins/p/hooks/hooks.json", "// c\n" + `{"crewlet_cd34":{},}`, hook},
+		"plugin named hooks":     {".agents/plugins/hooks/hooks.json", "// c\n" + `{"crewlet_cd34":{}}`, noJSONHook},
+		"its nested hooks":       {".agents/plugins/hooks/hooks/hooks.json", "// c\n" + `{"crewlet_cd34":{},}`, hook},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

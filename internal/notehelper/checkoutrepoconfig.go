@@ -88,15 +88,15 @@ const minRuleMax = 1 << 10
 // frontmatter's name over its directory's, keeping a ':' in the latter, so a
 // copy is named `<tag>:<skill>` by its directory alone, and loads a root's
 // and each plugin's servers and hooks from these files (measured), each file
-// as the JSON jsonAs gives of it; and agents, the files whose name or
-// frontmatter `name:` names an agent it may start as.
+// as the JSON jsonAs gives of it by the pattern that found it; and agents,
+// the files whose name or frontmatter `name:` names an agent it may start as.
 type handedForm struct {
 	front   string
 	unnamed bool
 	servers []string
 	hooks   []string
 	agents  []string
-	jsonAs  func(file string, raw []byte) []byte
+	jsonAs  func(pattern string, raw []byte) []byte
 }
 
 // handedForms is each harness whose repository config a launch gates.
@@ -369,14 +369,15 @@ func namesAgent(line, agent string) bool {
 	return ok && name == agent
 }
 
-// configPath is a config file's path and whether its stat found a regular
-// file: anything else (a FIFO, a device, a socket, or what could not be
+// configPath is a config file's path, the [handedForm] pattern that found it
+// (its role, which a directory's name cannot tell: a plugin may be named
+// `hooks`), and whether its stat found a regular file: anything else (a FIFO, a device, a socket, or what could not be
 // stat'd) is never opened, a device's open being able to act on its own, and
 // is refused as unreadable. An open still waits on nothing ([checkoutFS]),
 // for what is swapped in after the stat.
 type configPath struct {
-	path    string
-	regular bool
+	path, pattern string
+	regular       bool
 }
 
 // readPaths is each file of patterns under roots in fsys ([checkoutFS]), and
@@ -395,7 +396,7 @@ func readPaths(fsys fs.FS, roots, plugins, patterns []string) []configPath {
 			if errors.Is(err, fs.ErrNotExist) || err == nil && info.IsDir() {
 				continue
 			}
-			out = append(out, configPath{path: p, regular: err == nil && info.Mode().IsRegular()})
+			out = append(out, configPath{path: p, pattern: pattern, regular: err == nil && info.Mode().IsRegular()})
 		}
 	}
 	for _, r := range roots {
@@ -437,7 +438,7 @@ func declares(fsys fs.FS, c configPath, kind, plural string, names []string, as 
 		err = errors.New("past the bound a launch reads")
 	}
 	var declared []string
-	if parsed := as(c.path, raw); err == nil && !json.Valid(parsed) {
+	if parsed := as(c.pattern, raw); err == nil && !json.Valid(parsed) {
 		if name := quotesName(raw, names); name != "" {
 			return "is no JSON the launch can parse and names " + name + ", a name Crewlet keeps for its own"
 		}
@@ -482,14 +483,14 @@ func quotesName(raw []byte, names []string) string {
 	return ""
 }
 
-// agyJSON is the JSON Antigravity CLI 1.5.30 parses of file (measured,
-// testdata/agy/1.5.30/home-config.txt): a hooks.json's plain, past a byte
-// order mark, so one with a comment or a trailing comma loads none of its
-// hooks; any other's as [jwccAsJSON]. No plugin's hooks/hooks.json was seen
-// to load in any form, so it is read the more leniently: reading more refuses
-// more.
-func agyJSON(file string, raw []byte) []byte {
-	if path.Base(file) == "hooks.json" && path.Base(path.Dir(file)) != "hooks" {
+// agyJSON is the JSON Antigravity CLI 1.5.30 parses of a file the [handedForm]
+// pattern found (measured, testdata/agy/1.5.30/home-config.txt): a root's or
+// a plugin's hooks.json plain, past a byte order mark, so one with a comment
+// or a trailing comma loads none of its hooks; any other as [jwccAsJSON]. No
+// plugin's hooks/hooks.json was seen to load in any form, so it is read the
+// more leniently: reading more refuses more.
+func agyJSON(pattern string, raw []byte) []byte {
+	if pattern == "hooks.json" || pattern == "plugins/*/hooks.json" {
 		return bomless(raw)
 	}
 	return jwccAsJSON(raw)
