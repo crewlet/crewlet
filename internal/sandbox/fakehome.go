@@ -238,45 +238,23 @@ func (s *FakeSandbox) onTheWayLocked(at string) string {
 	return s.specials[at]
 }
 
-// errHomeUnresolved is a [homeResolveScript] that exits 1: a lookup it
-// relies on failed, or a link out of the root.
-var errHomeUnresolved = errors.New("sandbox: the twin's resolution failed")
-
-// errHomeLoops is a [homeResolveScript] that counted past [homeLinkHops].
-var errHomeLoops = errors.New("sandbox: the twin's resolution looped")
+// errHomeLoops is a [homeResolveScript] that counted past [homeLinkHops],
+// and errHomeNewline one that met a link target holding a newline.
+var (
+	errHomeLoops   = errors.New("sandbox: the twin's resolution looped")
+	errHomeNewline = errors.New("sandbox: the twin's resolution met a newline")
+)
 
 // homeResolution is one run of [homeResolveScript] over the twin's model,
-// step for step: the kernel's own lookups (`cd -P`, `[ -L ]`, readlink) as
-// [FakeSandbox.physLocked] makes them, and n the links the script follows
-// itself, counted as its n is. s.mu is held.
+// step for step: `[ -L ]`, readlink and `[ -d ]` as the model answers them,
+// and n the links followed, every one counted, as the script's n is. s.mu is
+// held.
 type homeResolution struct {
 	s *FakeSandbox
 	n int
 }
 
-// shellDir and shellBase are ${x%/*} and ${x##*/}.
-func shellDir(x string) string {
-	if i := strings.LastIndex(x, "/"); i >= 0 {
-		return x[:i]
-	}
-	return x
-}
-
-func shellBase(x string) string { return x[strings.LastIndex(x, "/")+1:] }
-
-// trimSlash is the script's `case $_d in */)`: one trailing slash dropped,
-// the root kept.
-func trimSlash(d string) string {
-	if trimmed, cut := strings.CutSuffix(d, "/"); cut {
-		if trimmed == "" {
-			return "/"
-		}
-		return trimmed
-	}
-	return d
-}
-
-// hop counts one link the script follows itself.
+// hop counts one link the script follows.
 func (r *homeResolution) hop() error {
 	if r.n++; r.n > homeLinkHops {
 		return errHomeLoops
@@ -284,38 +262,47 @@ func (r *homeResolution) hop() error {
 	return nil
 }
 
-// real is the script's real(): d's longest prefix `cd -P` enters, a link
-// leading to nothing followed by readlink, and the rest appended.
-func (r *homeResolution) real(d string) (string, error) {
-	if d == "" {
-		d = "/"
-	}
-	d, rest := trimSlash(d), ""
-	for {
-		if at, ok := r.s.cdLocked(d); ok {
-			if at == "/" {
-				at = ""
+// real is the script's real(): p walked a component at a time, a link
+// followed and counted, from the first element not there on the rest
+// appended as spelt.
+func (r *homeResolution) real(p string) (string, error) {
+	w, q, rest := "", strings.TrimPrefix(p, "/"), ""
+	for q != "" {
+		c := q
+		if i := strings.Index(q, "/"); i >= 0 {
+			c, q = q[:i], q[i+1:]
+		} else {
+			q = ""
+		}
+		switch target, link := r.s.links[w+"/"+c]; {
+		case c == "" || c == ".":
+		case rest != "":
+			rest += "/" + c
+		case c == "..":
+			if i := strings.LastIndex(w, "/"); i >= 0 {
+				w = w[:i]
 			}
-			return at + rest, nil
-		}
-		if d == "/" {
-			return "", errHomeUnresolved
-		}
-		if target, ok := r.s.readlinkLocked(d); ok {
+		case link:
 			if err := r.hop(); err != nil {
 				return "", err
 			}
-			if !path.IsAbs(target) {
-				target = shellDir(d) + "/" + target
+			if strings.Contains(target, "\n") {
+				return "", errHomeNewline
 			}
-			d = trimSlash(target)
-			continue
-		}
-		rest = "/" + shellBase(d) + rest
-		if d = shellDir(d); d == "" {
-			d = "/"
+			if path.IsAbs(target) {
+				w = ""
+			}
+			if q != "" {
+				q = "/" + q
+			}
+			q = strings.TrimPrefix(target, "/") + q
+		case r.s.dirLocked(w + "/" + c):
+			w += "/" + c
+		default:
+			rest = "/" + c
 		}
 	}
+	return w + rest, nil
 }
 
 // cdLocked is where `cd -P d && pwd -P` lands, and whether it does: a
@@ -325,78 +312,26 @@ func (s *FakeSandbox) cdLocked(d string) (string, bool) {
 	return at, ok && s.dirLocked(at)
 }
 
-// readlinkLocked is the target of the link at p, its directory resolved by
-// the kernel and its last element not followed, and whether one is there,
-// as `[ -L p ]` and readlink answer. s.mu is held.
-func (s *FakeSandbox) readlinkLocked(p string) (string, bool) {
-	base := shellBase(p)
-	if base == "" || base == "." || base == ".." {
-		return "", false
-	}
-	dir, ok := s.cdLocked(shellDir(p))
-	if !ok {
-		return "", false
-	}
-	target, ok := s.links[path.Join(dir, base)]
-	return target, ok
-}
-
-// resolve is the script's answer for the asked file: its directory by real,
-// then its last element while a link.
-func (r *homeResolution) resolve(p string) (string, error) {
-	d, err := r.real(shellDir(p))
-	if err != nil {
-		return "", err
-	}
-	b := shellBase(p)
-	for {
-		target, ok := r.s.readlinkLocked(d + "/" + b)
-		if !ok {
-			return d + "/" + b, nil
-		}
-		if err = r.hop(); err != nil {
-			return "", err
-		}
-		if !path.IsAbs(target) {
-			target = d + "/" + target
-		}
-		switch tb := shellBase(target); tb {
-		case "", ".", "..":
-			var got string
-			if got, err = r.real(target); err != nil {
-				return "", err
-			}
-			d, b = shellDir(got), shellBase(got)
-		default:
-			if d, err = r.real(shellDir(target)); err != nil {
-				return "", err
-			}
-			b = tb
-		}
-	}
-}
-
 // resolveHome answers [homeResolveScript] from the model as a box's shell
 // would ([homeResolution]): the asked file, the home and the work directory
 // resolved.
 func (s *FakeSandbox) resolveHome(env map[string]string) ExecResult {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	r := &homeResolution{s: s}
-	file, err := r.resolve(env[homeAskedVar])
-	var home, work string
-	if err == nil {
-		home, err = r.real(env[homeDirVar])
+	said := []string{homeResolved}
+	for _, asked := range []string{env[homeAskedVar], env[homeDirVar], env[homeWorkVar]} {
+		got, err := (&homeResolution{s: s}).real(asked)
+		switch {
+		case errors.Is(err, errHomeLoops):
+			return ExecResult{Stdout: homeLoops + "\n"}
+		case errors.Is(err, errHomeNewline):
+			return ExecResult{Stdout: homeNewline + "\n"}
+		case got == "":
+			got = "/"
+		}
+		said = append(said, got)
 	}
-	if err == nil {
-		work, err = r.real(env[homeWorkVar])
-	}
-	switch {
-	case errors.Is(err, errHomeLoops):
-		return ExecResult{Stdout: homeLoops + "\n"}
-	case err != nil:
-		return ExecResult{ExitCode: 1, Stderr: err.Error()}
-	}
+	file, home, work := said[1], said[2], said[3]
 	return ExecResult{Stdout: strings.Join([]string{homeResolved, home, work, file}, "\n") + "\n"}
 }
 

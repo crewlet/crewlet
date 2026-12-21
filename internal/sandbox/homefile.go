@@ -92,14 +92,23 @@ func NewHomeFiles(box Sandbox, workDir string) (*HomeFiles, error) {
 		targets: map[string]homeTarget{}}, nil
 }
 
-// homeLinkHops is the most links a resolution follows at a path's last
-// element: Linux's SYMLOOP_MAX, so a chain the kernel would follow is.
-const homeLinkHops = 40
+// homeLinkHops is the most links a resolution follows, every one on the way
+// counted, as the kernel counts a lookup's: Linux's SYMLOOP_MAX, so a chain
+// the kernel would follow is, and one it refuses is refused.
+// homeLinkHopsDarwin is macOS's, which a direct box there resolves under.
+const (
+	homeLinkHops       = 40
+	homeLinkHopsDarwin = 32
+)
 
-// homeLinkPast is a [homeResolveScript] count of hops, one character each,
-// past [homeLinkHops]: a pattern, so the count is never a number a shell of
-// 32-bit integers reads (boxscripttest).
-const homeLinkPast = "?????????????????????????????????????????"
+// homeLinkPast and homeLinkPastDarwin are [homeResolveScript] counts of hops,
+// one character each, past [homeLinkHops] and [homeLinkHopsDarwin]: patterns,
+// so the count is never a number a shell of 32-bit integers reads
+// (boxscripttest).
+const (
+	homeLinkPast       = "?????????????????????????????????????????"
+	homeLinkPastDarwin = "?????????????????????????????????"
+)
 
 // The environment a [homeResolveScript] is handed, and its answers.
 const (
@@ -108,6 +117,7 @@ const (
 	homeWorkVar  = "CREWLET_WORK_DIR"
 	homeResolved = "crewlet-resolved"
 	homeLoops    = "crewlet-loops"
+	homeNewline  = "crewlet-newline"
 )
 
 // A home write's staged file and its record ([HomeFiles.recorded]): the
@@ -122,52 +132,46 @@ const (
 	homeCleared      = "crewlet-cleared"
 )
 
-// homeResolveScript resolves $CREWLET_HOME_FILE in the box: its directory's
-// longest existing prefix by `cd -P`, a dangling link past it followed and the
-// rest appended, then its last element while a link (plain readlink: GNU
-// coreutils and BusyBox both have it). It prints the home, the work directory
-// and the file, each resolved, one a line; the engine judges them. ONE
-// CONSTANT, so the twin answers it by name ([FakeSandbox.Exec]).
-const homeResolveScript = `real() {
-	_d=${1:-/} _rest=
-	case $_d in */) _d=${_d%/}; _d=${_d:-/} ;; esac
-	until _r=$(cd -P "$_d" 2> /dev/null && pwd -P && echo .); do
-		[ "$_d" != / ] || exit 1
-		if [ -L "$_d" ]; then
+// homeResolveScript resolves $CREWLET_HOME_FILE in the box a component at a
+// time, as the kernel does: a link followed by plain readlink (GNU coreutils
+// and BusyBox both have it) and counted, every one on the way, against the
+// system's limit ([homeLinkHops]); from the first element not there on, the
+// rest appended. A link target holding a newline is refused by name, since
+// the answer is lines. It prints the home, the work directory and the file,
+// each resolved, one a line; the engine judges them. ONE CONSTANT, so the
+// twin answers it by name ([FakeSandbox.Exec]).
+const homeResolveScript = `case $(uname -s 2> /dev/null) in
+Darwin) past='` + homeLinkPastDarwin + `' ;;
+*) past='` + homeLinkPast + `' ;;
+esac
+real() {
+	_w= _q=${1#/} _rest=
+	while [ -n "$_q" ]; do
+		case $_q in */*) _c=${_q%%/*} _q=${_q#*/} ;; *) _c=$_q _q= ;; esac
+		case $_c in '' | .) continue ;; esac
+		if [ -n "$_rest" ]; then _rest=$_rest/$_c; continue; fi
+		case $_c in ..) _w=${_w%/*}; continue ;; esac
+		if [ -L "$_w/$_c" ]; then
 			n=$n.
-			case $n in ` + homeLinkPast + `*) printf '%s\n' ` + homeLoops + `; exit 0 ;; esac
-			_t=$(readlink "$_d" && echo .) || exit 1
+			case $n in $past*) printf '%s\n' ` + homeLoops + `; exit 0 ;; esac
+			_t=$(readlink "$_w/$_c" && echo .) || exit 1
 			_t=${_t%??}
-			case $_t in /*) ;; *) _t=${_d%/*}/$_t ;; esac
-			_d=$_t
-			case $_d in */) _d=${_d%/}; _d=${_d:-/} ;; esac
-			continue
+			case $_t in *'
+'*) printf '%s\n' ` + homeNewline + `; exit 0 ;; esac
+			case $_t in /*) _w= ;; esac
+			_q=${_t#/}${_q:+/$_q}
+		elif [ -d "$_w/$_c" ]; then
+			_w=$_w/$_c
+		else
+			_rest=/$_c
 		fi
-		_rest=/${_d##*/}$_rest
-		_d=${_d%/*}
-		_d=${_d:-/}
 	done
-	_r=${_r%??}
-	[ "$_r" != / ] || _r=
-	r=$_r$_rest
+	r=$_w$_rest
 }
-p=$` + homeAskedVar + ` n=
-real "${p%/*}"
-d=$r b=${p##*/}
-while [ -L "$d/$b" ]; do
-	n=$n.
-	case $n in ` + homeLinkPast + `*) printf '%s\n' ` + homeLoops + `; exit 0 ;; esac
-	t=$(readlink "$d/$b" && echo .) || exit 1
-	t=${t%??}
-	case $t in /*) ;; *) t=$d/$t ;; esac
-	case ${t##*/} in
-	'' | . | ..) real "$t"; d=${r%/*} b=${r##*/} ;;
-	*) real "${t%/*}"; d=$r b=${t##*/} ;;
-	esac
-done
-real "$` + homeDirVar + `"; h=$r
-real "$` + homeWorkVar + `"; w=$r
-printf '%s\n' ` + homeResolved + ` "$h" "$w" "$d/$b"
+n=; real "$` + homeAskedVar + `"; f=$r
+n=; real "$` + homeDirVar + `"; h=$r
+n=; real "$` + homeWorkVar + `"; w=$r
+printf '%s\n' ` + homeResolved + ` "${h:-/}" "${w:-/}" "${f:-/}"
 `
 
 // homeDropScript removes $CREWLET_STAGED_RECORD, the record of a write that
@@ -319,6 +323,12 @@ func (h *HomeFiles) resolve(ctx context.Context, p, rel string, refused error, w
 		h.mu.Unlock()
 	}
 	env := map[string]string{homeAskedVar: h.spell(rel), homeDirVar: h.Home(), homeWorkVar: h.spell(h.work)}
+	for _, asked := range env {
+		if strings.Contains(asked, "\n") {
+			return homeTarget{}, &PathRefusedError{Path: p, Refusal: PathDenied, err: fmt.Errorf("sandbox: %q "+
+				"holds a newline, which the engine follows no link through: rename it", asked)}
+		}
+	}
 	ctx, cancel := context.WithTimeout(ctx, ControlTimeout)
 	defer cancel()
 	res, err := h.Exec(ctx, homeResolveScript, ExecOptions{Env: env})
@@ -329,8 +339,13 @@ func (h *HomeFiles) resolve(ctx context.Context, p, rel string, refused error, w
 	switch {
 	case ok && len(said) == 1 && said[0] == homeLoops:
 		return homeTarget{}, &PathRefusedError{Path: p, Refusal: PathLoops, err: fmt.Errorf("sandbox: %s leads "+
-			"through more than %d links, or round to one it passed, so the engine did not follow it: point the "+
-			"link at the file itself", h.spell(rel), homeLinkHops)}
+			"through more links than the box's system follows (%d on Linux, %d on macOS), or round to one it "+
+			"passed, so the engine did not follow it: point the link at the file itself", h.spell(rel),
+			homeLinkHops, homeLinkHopsDarwin)}
+	case ok && len(said) == 1 && said[0] == homeNewline:
+		return homeTarget{}, &PathRefusedError{Path: p, Refusal: PathDenied, err: fmt.Errorf("sandbox: %s leads "+
+			"through a link whose target holds a newline, which the engine follows no link through: point the "+
+			"link at a path without one", h.spell(rel))}
 	case !ok || res.ExitCode != 0 || len(said) != 4 || said[0] != homeResolved:
 		return homeTarget{}, fmt.Errorf("%w (box %s could not resolve where it leads, exit %d: %s)", refused,
 			h.ID(), res.ExitCode, strings.TrimSpace(res.Stderr))
@@ -352,7 +367,7 @@ func (h *HomeFiles) resolve(ctx context.Context, p, rel string, refused error, w
 func homeAnswer(out string) ([]string, bool) {
 	lines := strings.Split(out, "\n")
 	for i, line := range lines {
-		if line == homeResolved || line == homeLoops {
+		if line == homeResolved || line == homeLoops || line == homeNewline {
 			said := lines[i:]
 			if said[len(said)-1] != "" {
 				return nil, false

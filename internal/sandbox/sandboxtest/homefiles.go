@@ -47,6 +47,7 @@ func HomeFiles(t *testing.T, fresh func(t *testing.T) (sandbox.Sandbox, InPlace)
 		{"ALinkIntoTheWorkDirectoryIsRefused", testALinkIntoTheWorkDirectoryIsRefused},
 		{"APathInTheWorkDirectoryIsNeverResolved", testAPathInTheWorkDirectoryIsNeverResolved},
 		{"ALinkLoopIsRefused", testALinkLoopIsRefused},
+		{"ALinkWhoseTargetHoldsANewlineIsRefusedByName", testALinkWhoseTargetHoldsANewlineIsRefusedByName},
 		{"ARefusalNoLinkMadeIsTheBoxsOwn", testARefusalNoLinkMadeIsTheBoxsOwn},
 		{"ALinkSwappedInAfterTheResolveIsRefused", testALinkSwappedInAfterTheResolveIsRefused},
 		{"AStaleTargetIsResolvedAgainOnceAndNoMore", testAStaleTargetIsResolvedAgainOnceAndNoMore},
@@ -728,6 +729,25 @@ func testAChainOutOfTheHomeIsFollowedThrough40LinksAndNoMore(t *testing.T, box s
 			t.Errorf("a chain of 40 links read %q, %v and wrote %v; want it followed", got, err, werr)
 		case n == 41 && (!refusedFor(err, sandbox.PathLoops, asked) || !refusedFor(werr, sandbox.PathLoops, asked)):
 			t.Errorf("a chain of 41 links read %q, %v and wrote %v; want both refused as looping", got, err, werr)
+		}
+	}
+}
+
+// A LINK WHOSE TARGET HOLDS A NEWLINE IS REFUSED BY NAME, read or written,
+// never followed: the box answers its resolution in lines, so such a target
+// could make it answer another path.
+//
+// Mutation: let the resolution follow it, and the answer is misread.
+func testALinkWhoseTargetHoldsANewlineIsRefusedByName(t *testing.T, box sandbox.Sandbox, edit InPlace) {
+	_, h := homeFiles(t, box)
+	asked := homePath(box, ".nl/f")
+	edit.Link(t, homePath(box, ".nl"), homePath(box, "real")+"\n"+homePath(box, "other"))
+	if got, err := h.ReadFile(t.Context(), asked); !refusedFor(err, sandbox.PathDenied, "newline") {
+		t.Errorf("ReadFile through a link whose target holds a newline = %q, %v; want it refused by name", got, err)
+	}
+	for _, how := range []string{"WriteFile", "WriteStream"} {
+		if err := writeAs(t.Context(), h, how, asked, how); !refusedFor(err, sandbox.PathDenied, "newline") {
+			t.Errorf("%s through a link whose target holds a newline = %v; want it refused by name", how, err)
 		}
 	}
 }
