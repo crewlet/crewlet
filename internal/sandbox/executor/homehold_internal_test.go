@@ -10,6 +10,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
@@ -59,7 +60,7 @@ func sharedLeft(t *testing.T, target string) []string {
 // a file the home had none of gone again; a run killed holding it keeps it
 // held until its box's next clear puts it back; nothing is left beside it.
 //
-// Mutations, each red: hold a copy of the file as it stands; put back on
+// Mutations, each red: hold a copy of the file as it stands; restore on
 // every end, not the last; never put back a shared hold; skip the lock.
 func TestTwoRunsHoldingOneFileKeepThePersonsOwn(t *testing.T) {
 	const person = "{\n  // mine\n  \"model\": \"gpt-5.2\"\n}\n"
@@ -126,6 +127,9 @@ func TestTwoRunsHoldingOneFileKeepThePersonsOwn(t *testing.T) {
 			}
 			hold(0)
 			hold(1)
+			if _, err := os.Stat(target + heldShared + ".d"); err != nil {
+				t.Errorf("no holders' directory stands beside the file while runs hold it (%v)", err)
+			}
 			order := []int{0, 1}
 			if tc.bEndsFirst {
 				order = []int{1, 0}
@@ -134,7 +138,14 @@ func TestTwoRunsHoldingOneFileKeepThePersonsOwn(t *testing.T) {
 				if i+1 == tc.killed {
 					continue
 				}
+				before, beforeErr := os.ReadFile(target)
 				end(i)
+				// THE OTHER RUN STILL HOLDS IT, running or killed: this end
+				// leaves the file as the runs left it.
+				if after, afterErr := os.ReadFile(target); n == 0 &&
+					(string(after) != string(before) || (beforeErr == nil) != (afterErr == nil)) {
+					t.Errorf("run %d's end changed the file another run holds from %q to %q", i+1, before, after)
+				}
 				// THE OTHER RUN STILL RUNS, and writes again (Copilot saves as
 				// it goes): its put-back is the one that gives the person's back.
 				if other := order[1-n]; n == 0 && other+1 != tc.killed {
@@ -160,6 +171,9 @@ func TestTwoRunsHoldingOneFileKeepThePersonsOwn(t *testing.T) {
 						t.Errorf("run %d's home settings.json is no link after the runs (%v)", i+1, err)
 					}
 				}
+			}
+			if _, err := os.Lstat(target + heldShared + ".d"); !os.IsNotExist(err) {
+				t.Errorf("the holders' directory stands after the last holder left (%v)", err)
 			}
 			if left := sharedLeft(t, target); len(left) != 0 {
 				t.Errorf("left beside the file: %q", left)
@@ -413,58 +427,331 @@ func TestALostSharedCopyGivesUpTheRunsHold(t *testing.T) {
 	}
 }
 
-// A HOLD RELEASED WITHOUT RESTORE LEAVES THE FILE AND THE HELD COPY: a
-// set-aside keeps the copy, so the release only drops the run's entry, and
-// the shared copy once it was the last; another holder's end still writes the
-// person's own back. It runs any number of times.
+// sharedBoxes is n direct boxes whose Copilot settings.json links to a new
+// file holding person, with hold and back: box i's hold of it and its put-back
+// (under the clear, chl set, where cleared), each run with PATH led by bin
+// where bin is set (a stand-in uname or sleep).
+type sharedBoxes struct {
+	t      *testing.T
+	target string
+	boxes  []sandbox.Sandbox
+	paths  []Paths
+	bin    []string
+}
+
+func newSharedBoxes(t *testing.T, n int, person string) *sharedBoxes {
+	t.Helper()
+	target := filepath.Join(t.TempDir(), "settings.json")
+	putAt(t, target, person)
+	boxes, paths := linkedBoxes(t, n, target, false)
+	return &sharedBoxes{t: t, target: target, boxes: boxes, paths: paths, bin: make([]string, n)}
+}
+
+func (s *sharedBoxes) run(i int, cmd, what string) error {
+	if s.bin[i] != "" {
+		cmd = "PATH=" + shellword.Quote(s.bin[i]) + `:"$PATH"; ` + cmd
+	}
+	return execOK(s.t.Context(), s.boxes[i], cmd, what)
+}
+
+func (s *sharedBoxes) hold(i int) {
+	s.t.Helper()
+	if err := s.run(i, holdHomeShell(s.paths[i].CopilotSettings(), s.paths[i].CopilotHeldSettings()), "holding"); err != nil {
+		s.t.Fatalf("run %d's hold: %v", i+1, err)
+	}
+}
+
+func (s *sharedBoxes) back(i int, cleared bool) {
+	s.t.Helper()
+	cmd := putBackHome(s.paths[i].CopilotSettings(), s.paths[i].CopilotHeldSettings(), sandbox.HomeLeftSettings)
+	if cleared {
+		cmd = "chl=1; " + cmd
+	}
+	if err := s.run(i, cmd, "putting back"); err != nil {
+		s.t.Fatalf("run %d's put-back: %v", i+1, err)
+	}
+}
+
+func (s *sharedBoxes) entries() []string {
+	left, _ := filepath.Glob(s.target + heldShared + ".d/*")
+	return left
+}
+
+// A DEAD HOLDER NEVER KEEPS THE PERSON'S OWN FROM GOING BACK: a holder on this
+// host whose box's records of the hold are gone, or one on another host whose
+// entry went unrefreshed past the lease, is dropped by the next hold, which
+// writes the person's own back over what that run left and holds it; its end
+// leaves the person's own and nothing beside it. A holder on another host
+// refreshed within the lease still holds the file: the next run's end leaves
+// it as the runs left it.
 //
-// Mutation: restore at the release, or drop the shared copy another holder
-// still has, and a row goes red.
-func TestAHoldReleasedWithoutRestoreLeavesTheFileAndTheHeldCopy(t *testing.T) {
+// Mutations, each red: keep every other holder; keep a holder on this host
+// whose records are gone; never let a lease lapse; let every lease lapse.
+func TestADeadHolderNeverKeepsThePersonsOwnFromGoingBack(t *testing.T) {
 	t.Parallel()
 	const person, run = `{"theme":"dark"}`, `{"run":1}`
-	for _, other := range []bool{false, true} {
-		t.Run(map[bool]string{false: "alone", true: "beside another holder"}[other], func(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		age  time.Duration // a holder on another host, its entry this old; 0: one on this host whose records went
+		live bool
+	}{
+		{name: "on this host, its records gone"},
+		{name: "on another host, past the lease", age: (heldLapseSeconds + 60) * time.Second},
+		{name: "on another host, within the lease", age: (heldLapseSeconds - 60) * time.Second, live: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			target := filepath.Join(t.TempDir(), "settings.json")
-			putAt(t, target, person)
-			boxes, paths := linkedBoxes(t, 2, target, false)
-			for i := range map[bool]int{false: 1, true: 2}[other] {
-				if err := execOK(t.Context(), boxes[i], holdHomeShell(paths[i].CopilotSettings(),
-					paths[i].CopilotHeldSettings()), "holding"); err != nil {
+			s := newSharedBoxes(t, 2, person)
+			k := s.target + heldShared
+			if tc.age == 0 {
+				s.hold(0)
+				for _, record := range []string{"", heldTarget, heldToken} {
+					if err := os.Remove(s.paths[0].CopilotHeldSettings() + record); err != nil {
+						t.Fatal(err)
+					}
+				}
+			} else {
+				putAt(t, k, person)
+				putAt(t, k+".d/0123456789abcdef01234567", "elsewhere.invalid\n/nowhere/.crewlet/held\n")
+				then := time.Now().Add(-tc.age)
+				if err := os.Chtimes(k+".d/0123456789abcdef01234567", then, then); err != nil {
 					t.Fatal(err)
 				}
 			}
-			putAt(t, target, run)
-			held := paths[0].CopilotHeldSettings()
-			release := releaseHomeHold(paths[0].CopilotSettings(), held)
-			if err := execOK(t.Context(), boxes[0], release+" && "+release, "releasing"); err != nil {
-				t.Fatal(err)
+			putAt(t, s.target, run)
+			s.hold(1)
+			if got := readAt(s.paths[1].CopilotHeldSettings()); got != person {
+				t.Errorf("the run holds %q, want the person's own %q", got, person)
 			}
-			if got := readAt(target); got != run {
-				t.Errorf("the release left the file holding %q, want it as the run left it, %q", got, run)
+			want := person
+			if tc.live {
+				want = run
 			}
-			if got := readAt(held); got != person {
-				t.Errorf("the release left the held copy %q, want the person's own %q kept", got, person)
+			if got := readAt(s.target); got != want {
+				t.Errorf("after the hold the file holds %q, want %q", got, want)
 			}
-			for _, record := range []string{held + heldTarget, held + heldToken} {
-				if _, err := os.Lstat(record); err == nil {
-					t.Errorf("%s is left after the release", record)
+			putAt(t, s.target, `{"run":2}`)
+			s.back(1, false)
+			if tc.live {
+				if got := readAt(s.target); got != `{"run":2}` {
+					t.Errorf("beside a live holder the run's end left %q, want the file as the runs left it", got)
 				}
-			}
-			if other {
-				if err := execOK(t.Context(), boxes[1], putBackHome(paths[1].CopilotSettings(),
-					paths[1].CopilotHeldSettings(), sandbox.HomeLeftSettings), "putting back"); err != nil {
-					t.Fatal(err)
+				if left := s.entries(); len(left) != 1 {
+					t.Errorf("beside a live holder the entries left are %q, want that holder's alone", left)
 				}
-				if got := readAt(target); got != person {
-					t.Errorf("the other holder's end left %q, want the person's own %q", got, person)
-				}
+				return
 			}
-			if left := sharedLeft(t, target); len(left) != 0 {
+			if got := readAt(s.target); got != person {
+				t.Errorf("the run's end left %q, want the person's own %q", got, person)
+			}
+			if left := sharedLeft(t, s.target); len(left) != 0 {
 				t.Errorf("left beside the file: %q", left)
 			}
 		})
+	}
+}
+
+// A PUT-BACK WHOSE RECORDS WERE DELETED NEVER WRITES OVER ANOTHER HOLDER: a
+// run whose box lost its target and token records, its held copy kept or
+// not, finds the shared hold from the live file, at its script's end or its
+// box's next clear; while another run holds the file it writes nothing over
+// it and only its own entry goes, and that run's end gives the person's own
+// back, nothing left beside it.
+//
+// Mutation: look for a shared hold only through the run's records, and this
+// goes red.
+func TestAPutBackWhoseRecordsWereDeletedNeverWritesOverAnotherHolder(t *testing.T) {
+	t.Parallel()
+	const person, run = `{"theme":"dark"}`, `{"run":2}`
+	for _, held := range []bool{true, false} {
+		for _, cleared := range []bool{false, true} {
+			t.Run(fmt.Sprintf("held copy kept %v, cleared %v", held, cleared), func(t *testing.T) {
+				t.Parallel()
+				s := newSharedBoxes(t, 2, person)
+				s.hold(0)
+				s.hold(1)
+				deleted := []string{heldTarget, heldToken}
+				if !held {
+					deleted = append(deleted, "")
+				}
+				for _, record := range deleted {
+					if err := os.Remove(s.paths[0].CopilotHeldSettings() + record); err != nil {
+						t.Fatal(err)
+					}
+				}
+				putAt(t, s.target, run)
+				s.back(0, cleared)
+				if got := readAt(s.target); got != run {
+					t.Errorf("the put-back wrote %q over the file another run holds, want it as that run left it", got)
+				}
+				if left, _ := filepath.Glob(s.paths[0].CopilotHeldSettings() + "*"); len(left) != 0 {
+					t.Errorf("the run's records stand after its put-back: %q", left)
+				}
+				if left := s.entries(); len(left) != 1 {
+					t.Errorf("after the put-back the entries are %q, want the other holder's alone", left)
+				}
+				s.back(1, false)
+				if got := readAt(s.target); got != person {
+					t.Errorf("the other holder's end left %q, want the person's own %q", got, person)
+				}
+				if left := sharedLeft(t, s.target); len(left) != 0 {
+					t.Errorf("left beside the file: %q", left)
+				}
+			})
+		}
+	}
+}
+
+// posixCksum is POSIX cksum's CRC of b, as `cksum` prints it.
+func posixCksum(b []byte) uint32 {
+	var crc uint32
+	add := func(c byte) {
+		crc ^= uint32(c) << 24
+		for range 8 {
+			if crc&0x80000000 != 0 {
+				crc = crc<<1 ^ 0x04c11db7
+			} else {
+				crc <<= 1
+			}
+		}
+	}
+	for _, c := range b {
+		add(c)
+	}
+	for n := len(b); n > 0; n >>= 8 {
+		add(byte(n))
+	}
+	return ^crc
+}
+
+// collidingHosts is a host name for each of two boxes holding at held0 and
+// held1 under which `printf '%s %s' host held | cksum` prints the same: a
+// name a hash of the host and held path would give both holders' entries.
+func collidingHosts(t *testing.T, held0, held1 string) (string, string) {
+	t.Helper()
+	// Letters and digits in every place: CRC is linear, so names varying in a
+	// few digits alone span too few of its 32 bits to meet.
+	pad0, pad1 := max(0, len(held1)-len(held0)), max(0, len(held0)-len(held1))
+	name := func(side, i, pad int) string {
+		const chars = "0123456789abcdefghijklmnopqrstuvwxyz"
+		b := []byte(fmt.Sprintf("h%d-", side))
+		for n, x := 0, uint64(i)*0x9e3779b97f4a7c15; n < 10+pad; n, x = n+1, x/uint64(len(chars)) {
+			b = append(b, chars[x%uint64(len(chars))])
+		}
+		return string(b)
+	}
+	seen := make(map[uint32]int, 1<<16)
+	for i := range 1 << 16 {
+		seen[posixCksum([]byte(name(0, i, pad0)+" "+held0))] = i
+	}
+	for i := range 1 << 22 {
+		if j, ok := seen[posixCksum([]byte(name(1, i, pad1)+" "+held1))]; ok {
+			return name(0, j, pad0), name(1, i, pad1)
+		}
+	}
+	t.Fatal("no two host names found whose hashed entries collide")
+	return "", ""
+}
+
+// TWO HOLDERS WHOSE HASHED NAMES WOULD COLLIDE KEEP AN ENTRY EACH: under host
+// names whose `cksum` of host and held path agree, each holder's entry is its
+// own token's, so the first to end leaves the file to the other, a holder on
+// another host within its lease, and the other's end gives the person's own
+// back.
+//
+// Mutation: name the entry by the cksum of host and held path, and this goes
+// red.
+func TestTwoHoldersWhoseHashedNamesWouldCollideKeepAnEntryEach(t *testing.T) {
+	t.Parallel()
+	const person, run = `{"theme":"dark"}`, `{"run":1}`
+	s := newSharedBoxes(t, 2, person)
+	hosts := [2]string{}
+	hosts[0], hosts[1] = collidingHosts(t, s.paths[0].CopilotHeldSettings(), s.paths[1].CopilotHeldSettings())
+	for i := range 2 {
+		s.bin[i] = t.TempDir()
+		putAt(t, s.bin[i]+"/uname", "#!/bin/sh\necho "+hosts[i]+"\n")
+		if err := os.Chmod(s.bin[i]+"/uname", 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.hold(0)
+	s.hold(1)
+	if left := s.entries(); len(left) != 2 {
+		t.Fatalf("two holders made the entries %q, want one each", left)
+	}
+	putAt(t, s.target, run)
+	s.back(0, false)
+	if got := readAt(s.target); got != run {
+		t.Errorf("the first holder's end left %q while the other holds it, want it as the runs left it", got)
+	}
+	s.back(1, false)
+	if got := readAt(s.target); got != person {
+		t.Errorf("the last holder's end left %q, want the person's own %q", got, person)
+	}
+}
+
+// AN ENTRY'S AGE IS READ OFF THE CLOCK'S LAST DIGITS: the seconds between an
+// entry's time and now, across a carry into the digits above the last six
+// either way, and past any lease for readings 10⁶ s or more apart or no
+// reading at all, so a holder long dead never reads as just refreshed.
+//
+// Mutation: take readings whose upper digits differ by more than a carry as
+// a carry apart, and a row goes red.
+func TestAnEntrysAgeIsReadOffTheClocksLastDigits(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ now, at, want string }{
+		{"1800000100", "1800000000", "100"}, {"1800000005", "1799999990", "15"},
+		{"1799999990", "1800000005", "-15"}, {"1800000000", "1797999999", "9999999"},
+		{"1800000000", "1798000001", "9999999"}, {"1800000000", "", "9999999"}, {"1800000000", "12a", "9999999"},
+	} {
+		out, err := exec.CommandContext(t.Context(), "sh", "-c", `hrw=$1 hra=$2; `+heldAge+`; echo "$hrg"`, "sh",
+			tc.now, tc.at).Output()
+		if got := strings.TrimSpace(string(out)); err != nil || got != tc.want {
+			t.Errorf("an entry of %q read at %q is %q old (%v), want %q", tc.at, tc.now, got, err, tc.want)
+		}
+	}
+}
+
+// A RUN'S SCRIPT KEEPS ITS SHARED HOLDS LIVE: as it starts ([endPrologue]),
+// the entry each of the run's records names is touched, so a holder on
+// another host takes it as live, and an entry gone (released, or dropped as
+// dead) is never made again. The refresher ends with the script.
+//
+// Mutations, each red: start no refresher; touch an entry that is gone into
+// being.
+func TestARunsScriptKeepsItsSharedHoldsLive(t *testing.T) {
+	t.Parallel()
+	target := filepath.Join(t.TempDir(), "settings.json")
+	putAt(t, target, `{"theme":"dark"}`)
+	boxes, paths := linkedBoxes(t, 1, target, false)
+	putAt(t, paths[0].CodexLiveConfig(), "model = \"gpt-5.2\"\n")
+	for live, held := range map[string]string{paths[0].CopilotSettings(): paths[0].CopilotHeldSettings(),
+		paths[0].CodexLiveConfig(): paths[0].CodexHomeConfig()} {
+		if err := execOK(t.Context(), boxes[0], holdHomeShell(live, held), "holding"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entry := func(held string) string {
+		return readAt(held+heldTarget) + heldShared + ".d/" + readAt(held+heldToken)
+	}
+	kept, gone := entry(paths[0].CopilotHeldSettings()), entry(paths[0].CodexHomeConfig())
+	then := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(kept, then, then); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(gone); err != nil {
+		t.Fatal(err)
+	}
+	// THE GONE ONE'S RECORDS SORT FIRST (codex-… before copilot-…), so it is
+	// passed over before the kept one is touched.
+	k := shellword.Quote(kept)
+	script := endPrologue(paths[0], time.Second) + `i=0; until [ "$(stat -c %Y ` + k + `)" -gt ` +
+		fmt.Sprint(then.Unix()) + ` ] || [ "$i" -ge 300 ]; do sleep 0.1; i=$((i+1)); done; [ "$i" -lt 300 ]`
+	if err := execOK(t.Context(), boxes[0], script, "starting a run's script"); err != nil {
+		t.Errorf("the run's script never touched its entry: %v", err)
+	}
+	if _, err := os.Lstat(gone); !os.IsNotExist(err) {
+		t.Errorf("the run's script made an entry that was gone (%v)", err)
 	}
 }
 

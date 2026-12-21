@@ -28,10 +28,11 @@ const heldLink = ".link"
 const heldPart = ".tmp"
 
 // heldTarget and heldToken are a shared hold's records beside held
-// ([holdHomeAt]): the file live leads to, and the run's entry among its
-// holders. Written before the entry is made, so a run killed at any point is
-// put back by the next ([putBackHomeAt]); one a run left lost is found again
-// ([homeTarget], [heldEntry]).
+// ([holdHomeAt]): the file live leads to, and the run's token, which names its
+// entry among the holders. Written before the entry is made, so a run killed
+// at any point is put back by the next ([putBackHomeAt]); without them the
+// hold is found from the live file, and the run's entry, by its own records
+// being gone, taken as dead ([heldReap]).
 const (
 	heldTarget = ".target"
 	heldToken  = ".token"
@@ -41,7 +42,8 @@ const (
 // copy every run holding that file shares (its .none where there is none), the
 // holders' entries (.d) and their lock (.lock): two boxes' links, or homes,
 // may lead to one file, and a copy of each run's own would hold the other
-// run's bytes as the person's and put them back over the person's.
+// run's bytes as the person's and put them back over the person's. They stand
+// only while a run holds the file: the last to leave removes them.
 const heldShared = ".crewlet-shared"
 
 // heldLockPoll, heldLockBreak and heldLockGiveUp pace a wait for a shared
@@ -54,24 +56,34 @@ const (
 	heldLockGiveUp = 600
 )
 
-// homeTarget is the shell setting t to the file the home file the shell
-// word live names leads to: through a link, or its directory resolved; empty
-// where neither stands.
-func homeTarget(live string) string {
-	return `t=; if [ -L ` + live + ` ]; then t=$(readlink -f -- ` + live + `) || t=; else d=$(dirname ` + live +
-		`); if [ -d "$d" ]; then t=$(cd -P "$d" && pwd -P)/$(basename ` + live + `) || t=; fi; fi`
+// heldRefreshSeconds and heldLapseSeconds are the lease of a shared hold's
+// holder on another host, whose records no box here can read: its run's
+// script touches its entry every minute while it lives ([heldRefresh]), and
+// one untouched for two is dead ([heldReap]). Nothing waits on it: it only
+// says when a dead holder stops keeping the person's own from going back. A
+// minute costs a box one touch per held file, two ride out a refresh missed
+// by a box stalled under load, and hosts sharing a file keep their clocks
+// seconds apart. A run's life has no bound to lease by instead: a turn has a
+// wall-clock cap only where a schedule's timeout_seconds sets one.
+const (
+	heldRefreshSeconds = 60
+	heldLapseSeconds   = 2 * heldRefreshSeconds
+)
+
+// homeTarget is the shell setting the variable v to the file the home file
+// the shell word live names leads to: through a link, or its directory
+// resolved; empty where neither stands.
+func homeTarget(live, v string) string {
+	return v + `=; if [ -L ` + live + ` ]; then ` + v + `=$(readlink -f -- ` + live + `) || ` + v + `=; else crd=$(dirname ` +
+		live + `); if [ -d "$crd" ]; then ` + v + `=$(cd -P "$crd" && pwd -P)/$(basename ` + live + `) || ` + v + `=; fi; fi`
 }
 
-// heldEntry is the shell setting o to the run's entry among a shared hold's
-// holders, named from the box's host name and the shell word held. The hold
-// writes it to the token record, which a release reads first; this is its
-// fallback where that record is lost. The held path alone is every container's
-// and pod's same home, and the box id reaches no container or pod. The name
-// lasts as long as the host name: a direct box's host, a container's (a kept
-// container made again gets another), a pod's (its home's new pod another);
-// past that, a token record lost with it leaves the run's entry standing.
-func heldEntry(held string) string {
-	return `o=$(printf '%s %s' "$(uname -n)" ` + held + ` | cksum | tr ' ' -)`
+// sharedStands is the shell test for a shared hold standing beside the file
+// the shell word target names, lost parts included ([heldShared]).
+func sharedStands(target string) string {
+	k := `"` + strings.TrimSuffix(strings.TrimPrefix(target, `"`), `"`) + heldShared
+	return `{ [ -e ` + k + `.d" ] || [ -e ` + k + `" ] || [ -L ` + k + `" ] || [ -e ` + k + heldNone + `" ] || [ -L ` + k +
+		heldNone + `" ]; }`
 }
 
 // heldLock is the shell taking the lock of the shared hold "$k" names
@@ -86,32 +98,85 @@ func heldLock(failed string) string {
 		heldLockBreak, heldLockGiveUp, heldLockPoll, failed)
 }
 
+// heldReap is the shell, under the lock of the shared hold "$k" names, that
+// sorts its entries: "$o"'s, where set, the run's own (m); each other one live
+// (b) or dead, removed (r). An entry holds its holder's host and held path. On
+// this host it is live while that path's token record names it, so a holder
+// whose box went, or whose records did, is dead; on another a lease holds it
+// ([heldLapseSeconds]). Host names are taken as each naming one machine.
+func heldReap() string {
+	return fmt.Sprintf(`hn=$(uname -n); hrw=$(date +%%s); m= b= r=; for f in "$k.d"/*; do `+
+		`{ [ -e "$f" ] || [ -L "$f" ]; } || continue; n=${f##*/}; if [ -n "$o" ] && [ "$n" = "$o" ]; then m=1; continue; fi; `+
+		`eh= ep=; if [ -f "$f" ] && [ ! -L "$f" ]; then { IFS= read -r eh; IFS= read -r ep; } < "$f" || :; fi; `+
+		`if [ -n "$eh" ] && [ "$eh" = "$hn" ]; then if [ -n "$ep" ] && [ -f "$ep%[1]s" ] && [ ! -L "$ep%[1]s" ] && `+
+		`[ "$(cat "$ep%[1]s" 2> /dev/null)" = "$n" ]; then b=1; continue; fi; `+
+		`else hra=$(stat -c %%Y -- "$f" 2> /dev/null) || hra=; %[4]s; if [ "$hrg" -lt %[2]d ]; then b=1; continue; fi; fi; `+
+		`%[3]s; r=1; done`, heldToken, heldLapseSeconds, removeAny(`"$f"`), heldAge)
+}
+
+// heldAge is the shell setting hrg to the seconds between the clock readings
+// hra (an entry's time) and hrw (now), negative for an entry ahead of this
+// clock, or to more than any lease where they are 10⁶ s apart or either is no
+// reading: read off their last six digits once the rest agrees or differs by
+// the one a carry makes, so a shell of 32-bit integers (mksh), which wraps
+// the clock itself from 2038-01-19, meets no number past 2·10⁶ ([sinceShell]).
+const heldAge = `hrg=9999999; case $hrw:$hra in :*|*:|*[!0-9:]*) ;; *) hrp=${hrw%??????} hrq=${hra%??????}; ` +
+	`hrs=${hrw#"$hrp"} hrt=${hra#"$hrq"}; case ${#hrs}${#hrt} in 66) if [ "$hrp" = "$hrq" ]; then ` +
+	`hrg=$((1$hrs - 1$hrt)); elif [ "${#hrp}" = "${#hrq}" ] && [ "${#hrq}" -le 9 ] && [ "$((1$hrq + 1))" = "1$hrp" ]; ` +
+	`then hrg=$((1$hrs + 1000000 - 1$hrt)); elif [ "${#hrp}" = "${#hrq}" ] && [ "${#hrp}" -le 9 ] && ` +
+	`[ "$((1$hrp + 1))" = "1$hrq" ]; then hrg=$((1$hrs - 1000000 - 1$hrt)); fi;; esac;; esac`
+
+// sharedRestore is the shell writing the shared hold "$k" names back over the
+// file "$t", or removing that file where the person had none, failing with
+// words on the error stream, naming l.
+func sharedRestore(l string) string {
+	return `{ { ` + liveFileOnly(`"$t"`) + ` && if [ -e "$k` + heldNone + `" ]; then rm -f "$t"; elif [ -e "$k" ]; then ` +
+		`cat "$k" > "$t"; fi; } 2> /dev/null || { echo "crewlet: "` + l + `" was not put back from $k" >&2; exit 1; }; }`
+}
+
 // holdHomeAt is the shell holding the home file the shell word live names at
 // held before a run writes in its place, a subshell failing where it cannot.
 // Where held is held already (an earlier run's script ended before it put the
 // home's back), nothing. A link leading nowhere is moved aside whole
 // ([heldLink]). Otherwise the file live leads to, in a directory that takes a
-// new file, is held SHARED ([heldShared]): under the lock, the first holder
-// copies the person's own (or marks there is none), a copy no holder's entry
-// stands beside being dropped first as one a killed hold left, and every
+// new file, is held SHARED ([heldShared]): under the lock, dead holders'
+// entries go ([heldReap]), the person's own written back where none live is
+// left, and a copy no entry stood beside dropped as a killed hold's; the
+// first holder copies the person's own (or marks there is none), and every
 // holder adds its entry and copies that, never the file as another run left
 // it. One in a directory that takes none, or none in a directory there is
 // not, is held as a copy of the run's own ([heldPart], [heldNone]).
 func holdHomeAt(live, held string) string {
 	q := shellword.Quote
-	return fmt.Sprintf(`( l=%s; h=%s; [ ! -e "$h" ] && [ ! -e "$h%s" ] && [ ! -L "$h%s" ] || exit 0; `+
-		`mkdir -p "$(dirname "$h")" || exit 1; `+
-		`if [ -L "$l" ] && [ ! -e "$l" ]; then mv -f "$l" "$h%[4]s"; exit; fi; %[10]s; `+
-		`if [ -z "$t" ] || [ ! -w "$(dirname "$t")" ]; then `+
-		`if [ -e "$l" ]; then cp "$l" "$h%[5]s" && mv -f "$h%[5]s" "$h"; else : > "$h%[3]s"; fi; exit; fi; `+
-		`k=$t%[6]s; %[11]s; [ -n "$o" ] || exit 1; %[9]s; `+
-		`printf '%%s' "$t" > "$h%[8]s" && printf '%%s' "$o" > "$h%[7]s" && `+
-		`e=; for f in "$k.d"/*; do [ ! -e "$f" ] || { e=1; break; }; done; [ -n "$e" ] || rm -f "$k" "$k%[3]s"; `+
-		`{ [ -e "$k" ] || [ -e "$k%[3]s" ] || if [ -e "$t" ]; then cp "$t" "$k%[5]s" && mv -f "$k%[5]s" "$k"; `+
-		`else : > "$k%[3]s"; fi; } && mkdir -p "$k.d" && : > "$k.d/$o" && `+
-		`if [ -e "$k" ]; then cp "$k" "$h%[5]s" && mv -f "$h%[5]s" "$h"; else : > "$h%[3]s"; fi )`,
-		live, q(held), heldNone, heldLink, heldPart, heldShared, heldToken, heldTarget, heldLock("$l was not held"),
-		homeTarget(`"$l"`), heldEntry(`"$h"`))
+	return strings.NewReplacer("NONE", heldNone, "LINK", heldLink, "PART", heldPart, "SHARED", heldShared,
+		"TOKEN", heldToken, "TARGETREC", heldTarget, "LOCK", heldLock("$l was not held"), "REAP", heldReap(),
+		"RESTORE", sharedRestore(`"$l"`), "KLOST", lostFile(`"$k"`)+" || "+lostFile(`"$k`+heldNone+`"`),
+		"GONE", removeAny(`"$f"`), "TARGET", homeTarget(`"$l"`, "t"), "LIVE", live, "HELD", q(held)).Replace(
+		`( l=LIVE; h=HELD; [ ! -e "$h" ] && [ ! -e "$hNONE" ] && [ ! -L "$hLINK" ] || exit 0; ` +
+			`mkdir -p "$(dirname "$h")" || exit 1; ` +
+			`if [ -L "$l" ] && [ ! -e "$l" ]; then mv -f "$l" "$hLINK"; exit; fi; TARGET; ` +
+			`if [ -z "$t" ] || [ ! -w "$(dirname "$t")" ]; then ` +
+			`if [ -e "$l" ]; then cp "$l" "$hPART" && mv -f "$hPART" "$h"; else : > "$hNONE"; fi; exit; fi; ` +
+			`k=$tSHARED; o=$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n'); [ -n "$o" ] || exit 1; LOCK; ` +
+			`printf '%s' "$t" > "$hTARGETREC" && printf '%s' "$o" > "$hTOKEN" || exit 1; REAP; ` +
+			`if [ -z "$b" ]; then if [ -n "$r" ] && ! { KLOST; } && { [ -e "$k" ] || [ -e "$kNONE" ]; }; then RESTORE; ` +
+			`else for f in "$k" "$kNONE" "$kPART"; do GONE; done; fi; fi; ` +
+			`{ [ -e "$k" ] || [ -e "$kNONE" ] || if [ -e "$t" ]; then cp "$t" "$kPART" && mv -f "$kPART" "$k"; ` +
+			`else : > "$kNONE"; fi; } && mkdir -p "$k.d" && printf '%s\n%s\n' "$hn" "$h" > "$k.d/$o" && ` +
+			`if [ -e "$k" ]; then cp "$k" "$hPART" && mv -f "$hPART" "$h"; else : > "$hNONE"; fi )`)
+}
+
+// heldRefresh is the shell, begun by every run's script ([endPrologue]),
+// keeping the run's shared holds live for holders on other hosts: the entry
+// each of its records names ([heldTarget], [heldToken]) touched at once and
+// every [heldRefreshSeconds] while the script lives, never made where it is
+// gone. In the background on none of the script's streams, so nothing waits
+// on it, it looks for the script each second and ends within one of it.
+func heldRefresh(paths Paths) string {
+	return fmt.Sprintf(`( hrn=0; while kill -0 $$ 2> /dev/null; do if [ "$hrn" -le 0 ]; then hrn=%[1]d; for hrr in %[2]s/*%[3]s; do `+
+		`hrc=${hrr%%%[3]s}; [ -f "$hrr" ] && [ ! -L "$hrr" ] && [ -f "$hrc%[4]s" ] && [ ! -L "$hrc%[4]s" ] || continue; `+
+		`touch -c -- "$(cat "$hrc%[4]s")%[5]s.d/$(cat "$hrr")" 2> /dev/null; done; fi; hrn=$((hrn-1)); sleep 1 || break; done ) `+
+		`> /dev/null 2>&1 < /dev/null &`+"\n", heldRefreshSeconds, shellword.Quote(paths.WorkDir()), heldToken, heldTarget, heldShared)
 }
 
 // holdHomeShell is the shell holding live, a file of the home's, at held
@@ -135,23 +200,18 @@ func holdHome(ctx context.Context, box sandbox.Sandbox, live, held string) error
 	return nil
 }
 
-// A home file's hold has three calls: [holdHome] (or [holdHomeAt]) holds it;
-// [putBackHome] releases it with restore, the run's end or the next clear;
-// [releaseHomeHold] releases it without restore, where the clear keeps the
-// held copy another way (a set-aside). Each runs any number of times.
-
 // putBackHome is the shell putting a held home file back once the run has
 // stopped, by its script's end or the next run's clear ([homeKeeper]): a
-// shared hold released with restore ([sharedRelease]); a held link moved back
-// over the run's file ([heldLink]); a copy of the run's own written over the
-// run's, through a link as the home keeps it, or the run's removed where the
-// home had none; a copy cut short first removed ([heldPart]). One command
-// group, its status the put-back's; nothing where none is held. What will
-// not go back says which file on the error stream and fails, held for the
-// next try. A RECORD A RUN LEFT LOST ([lostFile]) is never read ([homeLost]),
-// what is held being kind; a shared hold's own are found again, so only its
-// shared copy can be, and the clear then releases it without restore. A
-// directory or fifo at the live path is removed, the held copy written there.
+// shared hold released with restore ([sharedRelease]), looked for first,
+// whatever records the run left; a held link moved back over the run's file
+// ([heldLink]); a copy of the run's own written over the run's, through a
+// link as the home keeps it, or the run's removed where the home had none; a
+// copy cut short first removed ([heldPart]). One command group, its status
+// the put-back's; nothing where none is held. What will not go back says
+// which file and fails, held for the next try. A RECORD A RUN LEFT LOST
+// ([lostFile]) is never read ([homeLost]), what is held being kind; of a
+// shared hold only its shared copy can be, which the clear then releases
+// without restore. A directory or fifo at the live path is removed.
 func putBackHome(live, held string, kind sandbox.HomeLeftKind) string {
 	return putBackHomeAt(shellword.Quote(live), held, kind)
 }
@@ -167,13 +227,14 @@ func putBackHomeAt(live, held string, kind sandbox.HomeLeftKind) string {
 	// The longer tokens first: a replacer tries its pairs in order.
 	return strings.NewReplacer(
 		"PARTGONE", removeAny(part), "LIVEFILE", liveFileOnly(l), "SAYLOST", homeLost(records, kind, l),
-		"SHAREDBACK", sharedRelease(true), "CLEARRELEASE", `{ [ -z "${chl-}" ] || `+releaseClaimed()+`; }`,
-		"SHAREDHELD", sharedHeld,
+		"SHAREDBACK", sharedRelease(true), "CLEARRELEASE", `{ [ -z "${chl-}" ] || [ -z "$crs" ] || `+sharedRelease(false)+`; }`,
+		"SHAREDHERE", `{ [ -e "$crt" ] || [ -L "$crt" ] || [ -e "$cro" ] || [ -L "$cro" ] || { `+homeTarget(l, "crq")+
+			`; [ -n "$crq" ] && `+sharedStands(`"$crq"`)+`; }; }`,
 		"NONELOST", lostFile(none), "HELDLOST", lostFile(h),
 		"HELD", q(held), "NONE", q(held+heldNone), "LIVE", live, "LINK", q(held+heldLink), "PART", q(held+heldPart),
 		"TARGET", q(held+heldTarget), "TOKEN", q(held+heldToken),
-	).Replace(`{ crh=HELD crn=NONE crl=LIVE crk=LINK crp=PART crt=TARGET cro=TOKEN crhl=; PARTGONE; ` +
-		`if SHAREDHELD; then SHAREDBACK || { [ "$?" = 3 ] && crhl=1; }; ` +
+	).Replace(`{ crh=HELD crn=NONE crl=LIVE crk=LINK crp=PART crt=TARGET cro=TOKEN crhl= crs=; PARTGONE; ` +
+		`if SHAREDHERE; then crs=1; SHAREDBACK || { [ "$?" = 3 ] && crhl=1; }; ` +
 		`elif [ -L "$crk" ]; then { LIVEFILE && rm -f "$crl" && mv -f "$crk" "$crl"; } 2> /dev/null || ` +
 		`{ echo "crewlet: $crl was not put back from $crk" >&2; false; }; ` +
 		`elif [ -e "$crk" ] || NONELOST; then crhl=1; ` +
@@ -184,53 +245,30 @@ func putBackHomeAt(live, held string, kind sandbox.HomeLeftKind) string {
 		`{ [ -z "$crhl" ] || { CLEARRELEASE && SAYLOST; }; }; }`)
 }
 
-// releaseHomeHold is the shell releasing the hold of the home file live at
-// held without restore: a set-aside keeps the held copy instead, so the
-// shared hold's entry goes, its shared copy too where it was the last, and
-// nothing is written over the file; the held copy is left where it is.
-// Nothing where the hold is no shared one.
-func releaseHomeHold(live, held string) string {
-	q := shellword.Quote
-	return "{ crh=" + q(held) + " crn=" + q(held+heldNone) + " crl=" + q(live) + " crt=" + q(held+heldTarget) +
-		" cro=" + q(held+heldToken) + "; " + releaseClaimed() + "; }"
-}
-
-// sharedHeld is the shell test for a shared hold's record ([heldTarget],
-// [heldToken]) standing beside "$crh", lost or not.
-const sharedHeld = `{ [ -e "$crt" ] || [ -L "$crt" ] || [ -e "$cro" ] || [ -L "$cro" ]; }`
-
-// releaseClaimed is the shell releasing, without restore, the shared hold of
-// "$crl" held at "$crh", where one is held ([sharedHeld]).
-func releaseClaimed() string {
-	return `{ ! ` + sharedHeld + ` || ` + sharedRelease(false) + `; }`
-}
-
 // sharedRelease is the shell releasing the shared hold of "$crl" held at
-// "$crh", under its lock ([heldShared]): the run's entry removed and,
-// where no other holder's stands, the shared copy removed; with restore, the
-// person's own first written over the file it leads to (or that file removed,
-// the person having none) where the run was a holder. A shared copy that is
-// no file a run's script wrote ([lostFile]) is never read: with restore the
-// shell exits 3 for it, changing nothing, for the clear's release without
-// restore. A record of the run's lost is found again ([homeTarget],
-// [heldEntry]); its held copy is never read. A subshell, for the lock's trap;
-// the records go last, so a release cut short runs again.
+// "$crh", under its lock ([heldShared]): dead holders' entries removed
+// ([heldReap]), the run's own too, and where no live one is left the shared
+// copy removed; with restore, the person's own first written over the file it
+// leads to (or that file removed, the person having none) where the run or a
+// dead holder held it. A shared copy that is no file a run's script wrote
+// ([lostFile]) is never read: with restore the shell exits 3 for it, changing
+// nothing, for the clear's release without restore. The target is found from
+// the live file where its record is not a file; the run's held copy is never
+// read. A subshell, for the lock's trap; the records go last, so a release
+// cut short runs again.
 func sharedRelease(restore bool) string {
 	failed, gone, lost, back := "$crt was not released", `"$cro" "$crt"`, "", ""
 	if restore {
 		failed, gone, lost = "$crl was not put back", `"$crh" "$crn" "$crk" "$cro" "$crt"`, `! { KLOST; } || exit 3; `
-		back = `if [ -n "$m" ]; then { { TLIVEFILE && if [ -e "$kNONE" ]; then rm -f "$t"; ` +
-			`elif [ -e "$k" ]; then cat "$k" > "$t"; fi; } 2> /dev/null; } || ` +
-			`{ echo "crewlet: $crl was not put back from $k" >&2; exit 1; }; fi; `
+		back = `if [ -n "$m" ] || [ -n "$r" ]; then RESTORE; fi; `
 	}
-	return strings.NewReplacer("TLIVEFILE", liveFileOnly(`"$t"`), "KLOST", lostFile(`"$k"`)+" || "+
-		lostFile(`"$k`+heldNone+`"`), "GONE", removeAny(`"$f"`), "LOCK", heldLock(failed), "NONE", heldNone,
-		"PART", heldPart, "SHARED", heldShared, "TARGET", homeTarget(`"$crl"`), "ENTRY", heldEntry(`"$crh"`)).Replace(
+	return strings.NewReplacer("RESTORE", sharedRestore(`"$crl"`), "KLOST", lostFile(`"$k"`)+" || "+
+		lostFile(`"$k`+heldNone+`"`), "GONE", removeAny(`"$f"`), "LOCK", heldLock(failed), "REAP", heldReap(),
+		"STANDS", sharedStands(`"$t"`), "NONE", heldNone, "PART", heldPart, "SHARED", heldShared,
+		"TARGET", homeTarget(`"$crl"`, "t")).Replace(
 		`( t=; if [ -f "$crt" ] && [ ! -L "$crt" ]; then t=$(cat "$crt") || t=; fi; [ -n "$t" ] || TARGET; ` +
-			`o=; if [ -f "$cro" ] && [ ! -L "$cro" ]; then o=$(cat "$cro") || o=; fi; [ -n "$o" ] || ENTRY; ` +
-			`if [ -n "$t" ]; then k=$tSHARED; LOCK; ` + lost + `b=; m=; ` +
-			`for f in "$k.d"/*; do [ -e "$f" ] || continue; ` +
-			`if [ -n "$o" ] && [ "$f" = "$k.d/$o" ]; then m=1; else b=1; fi; done; if [ -z "$b" ]; then ` + back +
+			`o=; if [ -f "$cro" ] && [ ! -L "$cro" ]; then o=$(cat "$cro") || o=; fi; ` +
+			`if [ -n "$t" ] && STANDS; then k=$tSHARED; LOCK; ` + lost + `REAP; if [ -z "$b" ]; then ` + back +
 			`for f in "$k" "$kNONE" "$kPART"; do GONE; done; fi; [ -z "$o" ] || rm -f "$k.d/$o"; ` +
 			`[ -n "$b" ] || rmdir "$k.d" 2> /dev/null; fi; for f in ` + gone + `; do GONE; done )`)
 }
