@@ -447,6 +447,10 @@ jobs:
     name: dashboard build
     runs-on: *linux
     timeout-minutes: 5 # slowest green 0.6
+    # `actions: read` lists main's runs and downloads their artifacts.
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - *setup-node
@@ -468,6 +472,36 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 30
+      # WHAT THE CHANGE ADDS to the tree every binary carries. Its budget is a cap
+      # with months of room (internal/api, treeBudget), so nothing else says a
+      # change grew it. Against main's newest run that published its size, found
+      # as `test plan` finds main's timings. It reports and never fails the job.
+      - name: say how far the dashboard's size moved from main's
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          size="$(find static/dashboard -type f -printf '%s\n' | awk '{ s += $1 } END { print s + 0 }')"
+          mkdir -p "$RUNNER_TEMP/size"
+          echo "$size" > "$RUNNER_TEMP/size/bytes"
+          main=""
+          for run in $(gh run list -R "$REPO" --workflow ci.yml --branch main --event push --limit 20 --json databaseId --jq '.[].databaseId'); do
+            if gh run download "$run" -R "$REPO" -n dashboard-size -D "$RUNNER_TEMP/main-size" 2> /dev/null; then
+              main="$(head -c 20 "$RUNNER_TEMP/main-size/bytes")"
+              break
+            fi
+          done
+          awk -v size="$size" -v main="$main" 'BEGIN {
+            printf "static/dashboard is %.1f KiB", size / 1024
+            if (main ~ /^[0-9]+$/) printf ", %+.1f KiB on main", (size - main) / 1024
+            print "."
+          }' | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dashboard-size
+          path: ${{ runner.temp }}/size
+          if-no-files-found: error
+          overwrite: true
 
   # ONE SHARD OF THE UNIT SUITE per leg, by Vitest's own deal (`--shard=I/N`):
   # an equal count of files each, every file in one shard, and a shard with none
