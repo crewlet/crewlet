@@ -2676,9 +2676,10 @@ grok:
     signed_in: [["isAuthenticated"]]
     detail: [["message"]]
   # `grok logout` ends the session at Cursor (POST /auth/logout with each
-  # token) and empties auth.json; a sign-out Cursor confirmed for neither
-  # token still exits 0, saying so on stderr with the marker below, and one
-  # confirmed for only one says nothing more (measured on 2.0.25).
+  # token) and empties auth.json, exiting 0 even when a sign-out failed (a
+  # 404, a 500, no answer), which it says on stderr with the marker below. A
+  # 401 for one token beside a 200 for the other it does not report, so that
+  # token may stay live unseen (measured on 2.0.25).
   logout_args: ["logout"]
   logout_failure_markers: ["The server sign-out could not be confirmed"]
   # The harness's own framing of what the API refused, measured on 2.0.15
