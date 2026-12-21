@@ -6,6 +6,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/ledger"
 	"github.com/crewlet/crewlet/internal/agent/turn"
+	"github.com/crewlet/crewlet/internal/toolname"
 )
 
 // REGISTERED AS REACHING SOMEBODY. An MCP-served tool counts unless it is
@@ -171,7 +172,7 @@ func TestAReadOfTheWorldIsNoActButADeliveryAlwaysIs(t *testing.T) {
 func TestAwaitedIsEveryReplyButNone(t *testing.T) {
 	t.Parallel()
 	for r, want := range map[turn.Reply]bool{
-		turn.NoReply(): false, turn.ToolReply(""): true, turn.EngineReply(): true,
+		turn.NoReply(): false, turn.ToolReply(""): true, turn.EngineReply(): true, turn.MeetReply(): true,
 	} {
 		if got := r.Awaited(); got != want {
 			t.Errorf("%s.Awaited() = %v, want %v", r, got, want)
@@ -304,7 +305,7 @@ func TestDeliverersForNamesOnlyTheAwaitedSurface(t *testing.T) {
 func TestAReplyRoundTripsThroughItsStoredForm(t *testing.T) {
 	t.Parallel()
 	for _, want := range []turn.Reply{
-		turn.NoReply(), turn.EngineReply(), turn.ToolReply(""), turn.ToolReply("slack"),
+		turn.NoReply(), turn.EngineReply(), turn.ToolReply(""), turn.ToolReply("slack"), turn.MeetReply(),
 	} {
 		if got := turn.ParseReply(want.String()); got != want {
 			t.Errorf("ParseReply(%q) = %+v, want %+v", want.String(), got, want)
@@ -943,5 +944,43 @@ func TestAFailedPostElsewhereIsNoWriteElsewhere(t *testing.T) {
 		strings.Contains(c, "reached somebody") {
 		t.Errorf("override = %v, correction = %q; want the done overturned without saying "+
 			"the turn reached somebody", override, c)
+	}
+}
+
+// A MEET'S ANSWER IS A MEET TOOL'S CALL, NEVER A DELIVERY. A turn a colleague
+// in a meet waits on is recorded as answered once it put its words in the
+// meet (a message, a leave, a close, an answer to the outcome), never by a
+// wait, a read, a failed call or a delivery elsewhere; and speak_in_meet, an
+// act, delivers no assignment beside it.
+//
+// Mutation: count a wait or a read as the meet's answer, count a meet tool as
+// a delivery, or answer a meet's turn by construction, and this goes red.
+func TestAMeetsAnswerIsAMeetToolsCallNeverADelivery(t *testing.T) {
+	t.Parallel()
+	s := turn.Surface{Deliveries: map[string]string{"comment_on_work_item": "work"},
+		KnownOpenWorld: []string{toolname.SpeakInMeet, toolname.LeaveMeet, toolname.CloseMeet,
+			toolname.AnswerMeetOutcome}}
+	for _, name := range []string{toolname.SpeakInMeet, toolname.LeaveMeet, toolname.CloseMeet,
+		toolname.AnswerMeetOutcome} {
+		if !turn.Answered([]ledger.Call{{Name: name}}, s, turn.MeetReply()) {
+			t.Errorf("a turn that called %s was recorded as not having answered the meet", name)
+		}
+	}
+	for _, calls := range [][]ledger.Call{
+		nil,
+		{{Name: toolname.WaitInMeet}, {Name: toolname.ReadMeet}},
+		{{Name: toolname.SpeakInMeet, Failed: true}},
+		{{Name: "comment_on_work_item"}},
+	} {
+		if turn.Answered(calls, s, turn.MeetReply()) {
+			t.Errorf("%+v was recorded as the meet's answer", calls)
+		}
+	}
+	spoke := []ledger.Call{{Name: toolname.SpeakInMeet}}
+	if !turn.Acted(spoke, s) {
+		t.Fatal("setup: speak_in_meet is not an act on this surface")
+	}
+	if turn.DeliveredTo(spoke, s, turn.ToolReply("")) || turn.Answered(spoke, s, turn.ToolReply("")) {
+		t.Error("speak_in_meet delivered an assignment")
 	}
 }
