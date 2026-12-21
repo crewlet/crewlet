@@ -73,7 +73,6 @@ func everyCondition() map[string]error {
 		out["a host's "+errno.Error()] = fmt.Errorf("write the notes: %w",
 			&os.PathError{Op: "write", Path: "/var/lib/crewlet/notes", Err: errno})
 	}
-	out["a store whose disk is full"] = fmt.Errorf("worklet: %w: no room", store.ErrFull)
 	out["an executor's owner that could not answer"] = fmt.Errorf("query: %w",
 		&sandbox.TailError{Node: "n2", TurnID: "t-1", Failure: sandbox.TailFailedUnanswered})
 	for _, why := range sandbox.Whys {

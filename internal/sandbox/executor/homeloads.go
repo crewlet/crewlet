@@ -137,7 +137,7 @@ func (Pi) homeLoads(paths Paths) homeLoads {
 // homeLoads of Antigravity CLI: it loads agents and rules from an agents
 // directory anywhere in the home ([agyRootDirs]).
 func (AntigravityCLI) homeLoads(paths Paths) homeLoads {
-	l := loadsOf(paths, agyCheckouts, paths.Home+"/.gemini")
+	l := loadsOf(paths, agyCheckouts, paths.AgyGemini())
 	for _, d := range agyRootDirs {
 		if !slices.Contains(l.Dirs, d) {
 			l.Dirs = append(l.Dirs, d)

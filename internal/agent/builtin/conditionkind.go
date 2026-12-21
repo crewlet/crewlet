@@ -6,7 +6,6 @@ import (
 	"syscall"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
-	"github.com/crewlet/crewlet/internal/store"
 )
 
 // The kinds a failed phase or turn records a condition under ([ConditionKind]):
@@ -141,14 +140,13 @@ func ConditionKind(err error) (string, bool) {
 	return said.kind, ok
 }
 
-// hostCondition is a failure the host's operating system or the store's
-// driver marked: a disk that is full, read-only or failing, or a process out of
-// file descriptors. Read by the error number the system call returned, never
-// by its words, and no wait clears any of them: somebody has to act on the host.
+// hostCondition is a failure the host's operating system marked: a disk that
+// is full, read-only or failing, or a process out of file descriptors. Read
+// by the error number the system call returned, never by its words, and no
+// wait clears any of them: somebody has to act on the host.
 func hostCondition(err error) (conditionSaid, bool) {
 	switch {
-	case errors.Is(err, syscall.ENOSPC), errors.Is(err, syscall.EDQUOT),
-		errors.Is(err, store.ErrFull):
+	case errors.Is(err, syscall.ENOSPC), errors.Is(err, syscall.EDQUOT):
 		return conditionSaid{kind: KindDiskFull, clause: "this node's disk is full",
 			person: "This node's disk is full. An administrator needs to make room on it.",
 			stuck:  true}, true

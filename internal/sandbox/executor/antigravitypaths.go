@@ -4,18 +4,30 @@ package executor
 // its conversations and each conversation's brain. ANTIGRAVITY_CONFIG_REL_DIR
 // and ANTIGRAVITY_EXECUTABLE_DATA_DIR are unset for the harness
 // ([agySwitchesOff]), so this is where 1.5.30 keeps them.
-func (p Paths) AgyHome() string { return p.Home + "/.gemini/antigravity-cli" }
+func (p Paths) AgyHome() string { return p.AgyGemini() + "/antigravity-cli" }
+
+// AgyGemini holds Antigravity CLI's customization root and its own
+// directory. Its agents/ and each of its plugins' agents/ define agents a run
+// may start as, though neither its hooks.json nor its mcp_config.json loads
+// (measured on 1.5.30), so its agents are held to the run's ([agyHome]).
+func (p Paths) AgyGemini() string { return p.Home + "/.gemini" }
+
+// AgyBuiltin is where Antigravity CLI 1.5.30 writes what it ships at a home's
+// first start, its builtin plugins (swarm) among them, and leaves it as later
+// starts find it: a file added to a shipped plugin there loads (measured, an
+// mcp_config.json), so its plugins are held to the run's names ([agyHome]).
+func (p Paths) AgyBuiltin() string { return p.AgyHome() + "/builtin" }
 
 // AgyCustomizations is Antigravity CLI's global customization root: the
 // home's hooks.json, mcp_config.json, rules and skills, which a run loads as
 // a person's session does (measured on 1.5.30). Its rules and skills are the
-// seat's memory; its two configs are the guard's ([agyGuard]) and never kept.
-func (p Paths) AgyCustomizations() string { return p.Home + "/.gemini/config" }
+// seat's memory; its two configs are held to the run's names ([agyHome]) and
+// never kept.
+func (p Paths) AgyCustomizations() string { return p.AgyGemini() + "/config" }
 
 // AgyHooksConfig is the home's hooks.json under [Paths.AgyCustomizations],
 // named apart so the memory sweep holds the seat's rules and skills off it
-// (TestNoMemoryScopeIsASessionPathPlanSettingsOrLogin); the guard renders it
-// from the root, its bytes as they were (testdata/agy/guard.sh).
+// (TestNoMemoryScopeIsASessionPathPlanSettingsOrLogin).
 func (p Paths) AgyHooksConfig() string { return p.AgyCustomizations() + "/hooks.json" }
 
 // AgyServersConfig is the home's mcp_config.json, as [Paths.AgyHooksConfig].
@@ -74,10 +86,9 @@ func (p Paths) AgyTakeConfig() string { return p.WorkDir() + "/agy-take.json" }
 // script starts of its own.
 func (p Paths) AgyTakeConfigFresh() string { return p.WorkDir() + "/agy-take-fresh.json" }
 
-// AgyNames is the run-unique names its bridge, hooks and agent stand under,
-// one a line, `server <name>`, `hook <name>` and `agent <name>`, which the
-// guard holds every other source of hooks, servers and agents to ([agyGuard]).
-func (p Paths) AgyNames() string { return p.WorkDir() + "/agy-names" }
+// AgyAgent is the name of the run's agent, one line, drawn for each start
+// ([agyAgentName]), which its script reads to name it in `--agent`.
+func (p Paths) AgyAgent() string { return p.WorkDir() + "/agy-agent" }
 
 // AgyNoteHelper is the note helper's build for the box (internal/notehelper),
 // which every hook of the run runs by its path.

@@ -86,8 +86,9 @@ ci.yml's `macOS` job runs `make test-gitproc` (gitproc's own suite
 on the three pins) on macOS for every pull request, so the recipe's macOS branch
 is built where a Mac contributor builds it; on Linux `make test` runs the same
 packages. It then runs `make test-capture`: internal/flock's pin cases, a
-harness's output capture cases and internal/sockcount's suite, which rest on
-darwin calls no Linux job makes.
+harness's output capture cases, internal/sockcount's suite and a session
+store's rebuild held to its limits, which rest on darwin calls no Linux job
+makes.
 
 **What fetching Chromium takes**: `curl`, `unzip` and the same SHA-256 tool;
 `zip` for `make chromium-test` (the recipe's own suite, in `make check`); and on
