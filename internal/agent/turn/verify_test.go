@@ -385,6 +385,27 @@ func TestAReplyHoldsOneAnswerPerSurfaceAndDropsNone(t *testing.T) {
 	}
 }
 
+// AN ITEM OWED IS THE REPLY'S HEAD, whenever it was added: a pickup's item
+// joining an answer already owed on a surface moves to the head, the surface
+// kept behind it, so whatever reads the head's item (the pickup's answer, the
+// ending's work item) finds it.
+//
+// Mutation: append the item behind the surface in with, and the head names no
+// item.
+func TestAnItemOwedIsTheRepliesHead(t *testing.T) {
+	t.Parallel()
+	item := turn.Reply{Kind: turn.ReplyTool, Item: "w-1"}
+	got := turn.ToolReply("slack").With(item)
+	owed := got.Owed()
+	if got.Item != "w-1" || len(owed) != 2 || owed[1].Surface != "slack" || owed[1].Item != "" {
+		t.Errorf("slack then the item owe %+v, want the item at the head and slack behind it", owed)
+	}
+	second := turn.Reply{Kind: turn.ReplyTool, Item: "w-2"}
+	if both := got.With(second).Owed(); len(both) != 3 || both[0].Item != "w-1" || both[2].Item != "w-2" {
+		t.Errorf("a second item owes %+v, want the first item kept at the head and the second behind", both)
+	}
+}
+
 // ONLY A TOOL OBLIGATION IS A QUESTION ABOUT TOOL CALLS. The ledger asks
 // whether the asker has this turn's answer, and for two of the three
 // obligations the tool record cannot say: an A2A ask is answered by the engine
