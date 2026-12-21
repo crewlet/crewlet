@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
+	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/authz/orgchart"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -672,10 +673,11 @@ func (d *runsDesk) reaches(ctx context.Context, from, to string) bool {
 	return ok
 }
 
-// reachesIn is the A2A reachability `a2a_ask` is held to, asked of o for one
-// seat reaching another: the seat to is an agent's the A2A directory addresses
-// ([agentSeats]), never from's own, and the chart's authority offers from's
-// seat the ask's verb, as the tool's gate decides it ([builtin.Admits]).
+// reachesIn is whether from's seat may call to's into a meet, asked of o: the
+// seat to is an agent's the directory addresses ([agentSeats]), never from's
+// own, and the chart's authority offers from's seat the call's verb
+// ([authz.ActionMeetCall], decided as [builtin.Admits] decides a tool's). A
+// run's message to another seat's run and its wait for one are held to it too.
 func reachesIn(ctx context.Context, o *org.Organization, from, to string, fleet fleettime.Clock) (bool, error) {
 	seat := o.SeatByHandle(from)
 	if seat == nil || from == to {
@@ -685,7 +687,7 @@ func reachesIn(ctx context.Context, o *org.Organization, from, to string, fleet 
 		return false, nil
 	}
 	ctx = iam.WithPrincipal(ctx, turnctx.SeatPrincipal(o, seat))
-	switch err := builtin.Admits(ctx, builtin.Decide(orgchart.Of(o), fleet), builtin.A2AAskTool); {
+	switch err := builtin.Admits(ctx, builtin.Decide(orgchart.Of(o), fleet), string(authz.ActionMeetCall)); {
 	case err == nil:
 		return true, nil
 	case errors.Is(err, builtin.ErrRefused):

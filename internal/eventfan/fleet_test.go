@@ -632,10 +632,10 @@ func TestAPeerOnAnotherProtocolIsNamedOnEveryQuestion(t *testing.T) {
 	appendTo(t, a, store.EventRecord{ID: "mine", Type: "agent_phase_completed", Category: "agent",
 		Time: at, TraceID: "tr-1", Actor: "Lead",
 		Tags: map[string]string{"turn_id": "t-1", "agent_role": "Lead", "agent_id": "agent-a",
-			"channel_id": "ch-1"}})
+			"channel_id": "ch-1", "meet_id": onlyMeet.String()}})
 	servesAs(t, broker, "node-other", eventfan.Protocol-1, store.EventRecord{ID: "theirs",
 		Type: "agent_phase_completed", Category: "agent", Time: at.Add(time.Second), TraceID: "tr-1",
-		Tags: map[string]string{"turn_id": "t-1"}})
+		Tags: map[string]string{"turn_id": "t-1", "meet_id": onlyMeet.String()}})
 	fan := fanFrom(a, "node-a", "node-other")
 	asked := fmt.Sprintf("v%d", eventfan.Protocol)
 	named := func(t *testing.T, c eventfan.Coverage) {
@@ -687,6 +687,14 @@ func TestAPeerOnAnotherProtocolIsNamedOnEveryQuestion(t *testing.T) {
 	})
 	t.Run("turn", func(t *testing.T) {
 		got, c, err := fan.Turn(t.Context(), "t-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		mineOnly(t, got.Rows)
+		named(t, c)
+	})
+	t.Run("meet", func(t *testing.T) {
+		got, c, err := fan.Meet(t.Context(), onlyMeet)
 		if err != nil {
 			t.Fatal(err)
 		}

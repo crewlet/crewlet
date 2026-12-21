@@ -428,14 +428,14 @@ func (l *EventLog) Snapshot(ctx context.Context, fn func(EventSnapshot) error) e
 // what every read answered by a single statement needs and no more.
 func (l *EventLog) live() EventSnapshot { return EventSnapshot{q: l.db.sql} }
 
-// Unsettled is the rows of one trace or one turn — `column` is `trace_id` or
-// `turn_id` — inside the history at floorAt that this node holds of a custody
+// Unsettled is the rows of one trace, turn or meet — `column` is `trace_id`,
+// `turn_id` or `meet_id` — inside the history at floorAt that this node holds of a custody
 // batch it has written and not settled: the rows a count of the trace's or the
 // turn's extent leaves to the asker (see unsettled.go). Read at this snapshot,
 // beside the count it is taken out of. Never nil.
 func (s EventSnapshot) Unsettled(ctx context.Context, column, id string, floorAt time.Time) ([]UnsettledRow, error) {
 	switch column {
-	case "turn_id", "trace_id":
+	case "turn_id", "trace_id", "meet_id":
 	default:
 		return nil, fmt.Errorf("store: unsettled rows: %q is not a countable column", column)
 	}
@@ -1218,6 +1218,50 @@ func (s EventSnapshot) TurnEventCount(ctx context.Context, turnID string, floorA
 	return s.countEvents(ctx, "turn_id", turnID, floorAt)
 }
 
+// Meet returns every event of one meet (docs/concepts/meets.md), OLDEST
+// first, payload included: a meet's messages are read for their words, which
+// only their rows hold. It stops as [EventLog.Turn] does; a meet's rows are far
+// fewer than the cap, so a cut read is a fault, and the caller says so.
+func (l *EventLog) Meet(ctx context.Context, meetID string, maxBytes int, floorAt time.Time) (rows []EventRecord,
+	cut bool, err error,
+) {
+	return l.live().Meet(ctx, meetID, maxBytes, floorAt)
+}
+
+// Meet is [EventLog.Meet] read at this snapshot.
+func (s EventSnapshot) Meet(ctx context.Context, meetID string, maxBytes int, floorAt time.Time) (rows []EventRecord,
+	cut bool, err error,
+) {
+	floor, err := historyFloor(floorAt)
+	if err != nil {
+		return nil, false, err
+	}
+	return s.scanPayloadsWithin(ctx, maxBytes, meetRowsSQL, meetID, floor, MaxMeetEvents)
+}
+
+// meetRowsSQL reads one meet's rows, oldest first, with the predicate of the
+// meet's partial index for [countEventsSQL]'s reason.
+const meetRowsSQL = "SELECT " + listColumns + ", payload FROM crewlet_events " +
+	"WHERE meet_id = ? AND meet_id <> '' AND event_time >= ? " +
+	"ORDER BY event_time ASC, event_id ASC LIMIT ?"
+
+// MaxMeetEvents bounds one meet's read: the trace's cap, twice the ~240 rows
+// the widest meet writes (its call, seven seats' start, join or decline and
+// leave, sixteen counted messages and some nine of the engine's, each with a
+// wake per recipient, its close and seven answers).
+const MaxMeetEvents = MaxTraceEvents
+
+// MeetEventCount is how many rows one meet has in the window, for
+// [EventLog.TurnEventCount]'s reason.
+func (l *EventLog) MeetEventCount(ctx context.Context, meetID string, floorAt time.Time) (int, error) {
+	return l.live().MeetEventCount(ctx, meetID, floorAt)
+}
+
+// MeetEventCount is [EventLog.MeetEventCount] read at this snapshot.
+func (s EventSnapshot) MeetEventCount(ctx context.Context, meetID string, floorAt time.Time) (int, error) {
+	return s.countEvents(ctx, "meet_id", meetID, floorAt)
+}
+
 // TurnTraces is every trace one turn touched, in the order it first touched
 // them.
 //
@@ -1351,13 +1395,13 @@ func (s EventSnapshot) TraceEventCount(ctx context.Context, traceID string, floo
 
 // countEvents counts one id's rows inside the history window.
 //
-// The COLUMN is chosen from this file's own two callers and never from a
+// The COLUMN is chosen from this file's own callers and never from a
 // parameter a request can reach: it is interpolated into the statement, which
 // is the one place in this package where that would be an injection rather
 // than a convenience.
 func (s EventSnapshot) countEvents(ctx context.Context, column, id string, floorAt time.Time) (int, error) {
 	switch column {
-	case "turn_id", "trace_id":
+	case "turn_id", "trace_id", "meet_id":
 	default:
 		return 0, fmt.Errorf("store: count events: %q is not a countable column", column)
 	}
@@ -1366,13 +1410,22 @@ func (s EventSnapshot) countEvents(ctx context.Context, column, id string, floor
 		return 0, err
 	}
 	var n int
-	err = s.q.QueryRowContext(ctx,
-		"SELECT COUNT(*) FROM crewlet_events WHERE "+column+" = ? AND event_time >= ?",
-		id, floor).Scan(&n)
+	err = s.q.QueryRowContext(ctx, countEventsSQL(column), id, floor).Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("store: count events: %w", err)
 	}
 	return n, nil
+}
+
+// countEventsSQL counts one id's rows of column. A meet's column takes its
+// partial index's own predicate (node/0088), redundant to the count and the
+// only thing that lets the planner seek the index ([ListQuery]'s addIndexed).
+func countEventsSQL(column string) string {
+	where := column + " = ?"
+	if column == "meet_id" {
+		where += " AND meet_id <> ''"
+	}
+	return "SELECT COUNT(*) FROM crewlet_events WHERE " + where + " AND event_time >= ?"
 }
 
 // TurnClosing returns the NEWEST rows of one turn, oldest first among

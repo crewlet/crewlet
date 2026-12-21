@@ -371,10 +371,13 @@ func (e *Engine) noteMeet(ctx context.Context, handle string, ev *events.Event, 
 		e.settleMeet(ctx, handle, ev, meetTurn(msg.MeetID))
 		return meetStale
 	}
-	sealed, err := e.runSteers.sealWake(v.run.TurnID, v.run.LaunchID, stamp(v.run))
-	if err == nil {
-		_, err = e.runSteers.store.FileWake(ctx, v.run.TurnID, sandbox.WakeFiling{Launch: v.run.LaunchID,
-			Wake: sealed, Meet: sandbox.MeetMove{ID: msg.MeetID, Join: v.joins, Leave: msg.Closing}})
+	err := e.fileMeetNote(ctx, msg, stamp, v)
+	if fresh, moved := e.meetRunMoved(ctx, v.run, err); moved {
+		// THE RUN WAS RELAUNCHED between its listing and the filing: the same
+		// seat's run in a new job, so the note goes into that job at once
+		// rather than leaving the seat's queue waiting on a read again.
+		v.run, v.joins = fresh, !slices.Contains(fresh.Meets, m.ID)
+		err = e.fileMeetNote(ctx, msg, stamp, v)
 	}
 	switch {
 	case err == nil:
@@ -398,6 +401,34 @@ func (e *Engine) noteMeet(ctx context.Context, handle string, ev *events.Event, 
 	}
 	e.settleMeet(ctx, handle, ev, v.run.TurnID)
 	return meetNote
+}
+
+// fileMeetNote seals stamp's wake for v's run and files it into the run's
+// job, joining or leaving the meet in the same write.
+func (e *Engine) fileMeetNote(ctx context.Context, msg *types.MeetMessage,
+	stamp func(sandbox.PendingRun) steer.Wake, v meetVerdict) error {
+
+	sealed, err := e.runSteers.sealWake(v.run.TurnID, v.run.LaunchID, stamp(v.run))
+	if err != nil {
+		return err
+	}
+	_, err = e.runSteers.store.FileWake(ctx, v.run.TurnID, sandbox.WakeFiling{Launch: v.run.LaunchID,
+		Wake: sealed, Meet: sandbox.MeetMove{ID: msg.MeetID, Join: v.joins, Leave: msg.Closing}})
+	return err
+}
+
+// meetRunMoved is run as its row now reads, true where a filing refused for
+// run's job (err) met the same run live in another job: a relaunch.
+func (e *Engine) meetRunMoved(ctx context.Context, run sandbox.PendingRun, err error) (sandbox.PendingRun, bool) {
+	if !errors.Is(err, sandbox.ErrWakeClosed) {
+		return run, false
+	}
+	fresh, found, gerr := e.runSteers.store.Get(ctx, run.TurnID)
+	if gerr != nil || !found || fresh.LaunchID == run.LaunchID || fresh.Ending != nil ||
+		!slices.Contains(sandbox.ItemStatuses, fresh.Status) {
+		return run, false
+	}
+	return fresh, true
 }
 
 // joinMeetRun records seat in meet id, in run, after the run's row names the
@@ -452,13 +483,14 @@ func (e *Engine) leaveMeetIf(ctx context.Context, id uuid.UUID, seat string, why
 		if err != nil || next.Seated() >= 2 {
 			return next, err
 		}
-		next, closingSeq, closed, err = closeWithWord(next, meet.CloseEveryoneLeft, at)
+		next, closingSeq, closed, err = closeWithWord(next, "", meet.CloseEveryoneLeft, at)
 		return next, err
 	})
 	switch {
 	case err == nil && closingSeq > 0:
 		e.publishMeetRow(ctx, meetWriter{}, &row)
-		if unsent := e.sayClosed(ctx, m, closingSeq, meetLastLeftWord(seat, why), closed); unsent != nil {
+		if unsent := e.sayClosed(ctx, meetWriter{}, m, closingSeq, meetLastLeftWord(seat, why),
+			closed); unsent != nil {
 			log.WarnContext(ctx, "meet_word_unsent", "meet", m.ID.String(), "error", unsent.Error())
 		}
 		return true
@@ -559,7 +591,7 @@ func (e *Engine) sendMeet(ctx context.Context, by meetWriter, m meet.Meet, msg t
 		if msg.From == "" || next.Used < next.Budget {
 			return next, nil
 		}
-		next, closingSeq, closed, err = closeWithWord(next, meet.CloseBudget, at)
+		next, closingSeq, closed, err = closeWithWord(next, "", meet.CloseBudget, at)
 		return next, err
 	})
 	if err != nil {
@@ -576,7 +608,7 @@ func (e *Engine) sendMeet(ctx context.Context, by meetWriter, m meet.Meet, msg t
 	if closingSeq == 0 {
 		return sent, nil
 	}
-	return sent, e.sayClosed(ctx, final, closingSeq, meetBudgetWord, closed)
+	return sent, e.sayClosed(ctx, meetWriter{}, final, closingSeq, meetBudgetWord, closed)
 }
 
 // meetBudgetWord is the engine's closing word on a meet whose messages are

@@ -101,7 +101,7 @@ For **first-party** tools it is a trap: a builtin is a delivery only where the e
 It counts every tool the delivery check counts, and beyond those only what a tool's own hints POSITIVELY say. That half fails open where the delivery check fails closed, because a true answer gives a trigger up. An MCP tool with no hints at all counts here as it counts there. A `no_action` sent back for a call to an MCP tool that no hint marks as a read or as a write (from its server or a `tool_annotations` override) names it as a call the engine cannot tell from a write, not as an act. A tool marked `read_only: false` or `destructive: true`, by its server or an override, is named as an act; `destructive: false` alone marks neither, since it says only that the tool does not destroy, and a read-only tool may carry it.
 
 - a tool the delivery check counts → **yes**;
-- `open_world` is `Yes` and `read_only` is not `Yes` → **yes**: `a2a_ask`, a reaction, publishing an artifact, `ssh_operate`;
+- `open_world` is `Yes` and `read_only` is not `Yes` → **yes**: `a2a_ask`, calling or speaking in a [meet](meets.md), a reaction, publishing an artifact, `ssh_operate`;
 - everything else → **no**: a first-party tool nobody classified (the executor's own `submit_work`), and **a read of the world** (`read_only:
 true` beside `open_world: true`), which reaches outside the process and changes nothing a retry would repeat or anybody needs telling about:
 a web search, or `ssh_read`.
