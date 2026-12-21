@@ -80,8 +80,10 @@ var trustDoors = map[string]trustDoor{
 		// A hand-back's note, as wait_for_browser tells it.
 		"internal/agent/builtin.TestAHandBackNoteReachesTheModelFencedAsAColleaguesWords",
 	}},
+	// A colleague's words on an agent-to-agent channel or a meet's call.
 	"internal/events/types/a2a.go:colleagueLabel": {hosted, []string{
 		"internal/engine.TestEveryWakeTypeFencesSomebodyElsesWords",
+		"internal/events/types.TestAMeetsStartFencesTheCallersWords",
 	}},
 	// A due item's wait, in the words of whoever set it on the item.
 	"internal/events/types/task.go:waitLabel": {hosted, []string{

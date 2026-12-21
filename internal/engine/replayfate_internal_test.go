@@ -33,6 +33,7 @@ var replayAfterRestart = map[string]replayFate{
 	"browser.view":        {addressed: "internal/browser/screen.TestOnlyTheIncarnationTheSeatsLeaseNamesAnswersAView"},
 	"browser.input":       {addressed: "internal/browser/control.TestOnlyTheSeatsHolderAnswersAnInputAndAMoveIsAskedAgain"},
 	"mcpbridge.open":      {addressed: "internal/httprelay.TestAnOpenReplayedAtARestartedHolderRunsNothing"},
+	"meet.claim":          {addressed: "internal/engine.TestAMeetClaimReplayedAfterItsHolderRestartsClaimsNothing"},
 	"mcpbridge.frame":     {tolerated: "a frame goes to its exchange's subject, which nobody serves once the process that opened it restarts"},
 	"seat.steer":          {tolerated: "a restarted desk holds no turn, so the note is answered as no turn's; one that reached a run's record is kept once by its NoteID"},
 	"sandbox.box_read":    {tolerated: "the host reads back only what the run's row still licenses and pauses the box as the collection does"},

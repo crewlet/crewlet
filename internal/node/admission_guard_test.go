@@ -329,9 +329,16 @@ func admissionRules() []admissionRule {
 			within:  []string{"internal/engine.resumer.resume"},
 		},
 		{
+			// A MEET'S STARTED TURN takes the node's admission itself
+			// (admitResume), then runs: the one frame beside the dispatcher.
 			dir: "internal/engine", what: "Engine.runTurn",
 			reaches: selects("runTurn"),
-			within:  []string{"internal/engine.Engine.buildDispatcher"},
+			within:  []string{"internal/engine.Engine.buildDispatcher", "internal/engine.Engine.runMeetStart"},
+		},
+		{
+			dir: "internal/engine", what: "Engine.runMeetStart",
+			reaches: selects("runMeetStart"),
+			within:  []string{"internal/engine.Engine.takeMeetStart"},
 		},
 		{
 			dir: "internal/engine", what: "Engine.mailboxTurn",
