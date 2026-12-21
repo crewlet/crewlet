@@ -33,15 +33,21 @@ const FleetReadBudget = 2 * time.Second
 
 // Fleet answers history questions for the whole fleet.
 //
-// THE LOCAL READ IS NOT A PARTICIPANT LIKE THE OTHERS. This node's own store is
-// read directly, never through the broker, and in parallel with the scatter —
-// so a fleet read costs the slower of the two rather than their sum, and a
-// broker that hiccupped costs the peers' rows rather than the whole answer.
+// THE LOCAL READ IS NOT A PARTICIPANT LIKE THE OTHERS. A data node's own store
+// is read directly, never through the broker, and in parallel with the scatter
+// — so a fleet read costs the slower of the two rather than their sum, and a
+// broker that hiccupped costs the peers' rows rather than the whole answer. A
+// node without `data` has no part of its own: it only asks.
 type Fleet struct {
-	// Self is this node's id, its name in every coverage.
+	// Self is this node's id: what it asks as, and on a data node its name
+	// in every coverage.
 	Self string
 
-	// Local is this node's own event store. Required.
+	// Local is this node's own event store. Nil on a node without `data`,
+	// whose store keeps no history (custody hands its events to a data node,
+	// internal/observe): it reads no part of its own, asks every node the
+	// roster names, and is never named in a coverage, since no answer is
+	// read from it.
 	Local *store.EventLog
 
 	// Queue reaches the rest of the fleet. NIL IS A LEGAL DEPLOYMENT — a
@@ -49,8 +55,9 @@ type Fleet struct {
 	// store is the fleet's.
 	Queue queue.EventQueue
 
-	// Roster answers which nodes are live, this one included. Nil means
-	// this node alone. An error still scatters — whoever answers is merged
+	// Roster answers which data nodes are live. A data node is always one
+	// of them, roster or not. Nil means this node alone, or nobody on a
+	// node without `data`. An error still scatters — whoever answers is merged
 	// — but the answer cannot be called complete, because nobody can say
 	// who was missing.
 	Roster func(ctx context.Context) ([]string, error)
@@ -207,7 +214,9 @@ type peer[T any] struct {
 
 // gathered is one scatter's outcome.
 type gathered[T any] struct {
+	// mine is this node's own part, read only where it has one ([Fleet.Local]).
 	mine     T
+	hasMine  bool
 	peers    []peer[T]
 	coverage Coverage
 	// fanned says anybody else was asked, so a caller knows whether a
@@ -289,16 +298,21 @@ func gather[T any](ctx context.Context, f *Fleet, q Question, params any, ids []
 		}()
 	}
 
-	mine, err := local(ctx)
-	if err != nil {
-		// THE LOCAL READ IS THE ONE FAILURE THAT IS AN ERROR. Every
-		// other node's silence is a gap the coverage names; this one is
-		// the store under the caller's own feet. The scatter is left to
-		// its deadline: its channel is buffered, so it ends on its own.
-		return zero, err
+	out := gathered[T]{fanned: fan}
+	nodes := map[string]NodeCoverage{}
+	if f.Local != nil {
+		mine, err := local(ctx)
+		if err != nil {
+			// THE LOCAL READ IS THE ONE FAILURE THAT IS AN ERROR. Every
+			// other node's silence is a gap the coverage names; this one
+			// is the store under the caller's own feet. The scatter is
+			// left to its deadline: its channel is buffered, so it ends
+			// on its own.
+			return zero, err
+		}
+		out.mine, out.hasMine = mine, true
+		nodes[f.Self] = NodeCoverage{ID: f.Self, Answered: true}
 	}
-	out := gathered[T]{mine: mine, fanned: fan}
-	nodes := map[string]NodeCoverage{f.Self: {ID: f.Self, Answered: true}}
 	for _, node := range peers {
 		nodes[node] = NodeCoverage{ID: node, Error: fmt.Sprintf(
 			"no answer within the %s fleet read budget", budget)}
@@ -326,7 +340,11 @@ func gather[T any](ctx context.Context, f *Fleet, q Question, params any, ids []
 			out.peers = append(out.peers, peer[T]{node: r.node, part: r.part})
 		}
 	}
-	out.coverage.Complete = rosterErr == nil
+	// AN ANSWER FROM NOBODY IS NOT A COMPLETE ONE: a node without `data`
+	// that found no data node live read nothing, and empty would read as a
+	// quiet company.
+	out.coverage.Complete = rosterErr == nil && len(nodes) > 0
+	out.coverage.Nodes = []NodeCoverage{}
 	for _, n := range nodes {
 		out.coverage.Nodes = append(out.coverage.Nodes, n)
 		if !n.Answered {
@@ -372,7 +390,8 @@ func decodeReply[T any](raw []byte, asked int) (node string, part T, why string)
 	return r.Node, part, ""
 }
 
-// roster is who should answer, this node always included.
+// roster is who should answer, this node always included: [gather] asks it
+// nothing, and reads its own store only where it has one.
 func (f *Fleet) roster(ctx context.Context) ([]string, error) {
 	if f.Roster == nil {
 		return []string{f.Self}, nil
@@ -397,10 +416,13 @@ func (f *Fleet) report(q Question, c Coverage, started time.Time) {
 	}
 }
 
-// parts is the asker's part followed by every peer's, in node order.
+// parts is the asker's part, where it has one, followed by every peer's, in
+// node order.
 func (g gathered[T]) parts() []T {
 	out := make([]T, 0, 1+len(g.peers))
-	out = append(out, g.mine)
+	if g.hasMine {
+		out = append(out, g.mine)
+	}
 	for _, p := range g.peers {
 		out = append(out, p.part)
 	}
@@ -423,7 +445,9 @@ func settle[T any](ctx context.Context, f *Fleet, first gathered[T],
 	named func(T) []store.UnsettledRow,
 ) ([]Counted[T], Coverage, error) {
 	parts := make([]Counted[T], 0, 1+len(first.peers))
-	parts = append(parts, Counted[T]{Node: f.Self, Part: first.mine})
+	if first.hasMine {
+		parts = append(parts, Counted[T]{Node: f.Self, Part: first.mine})
+	}
 	for _, p := range first.peers {
 		parts = append(parts, Counted[T]{Node: p.node, Part: p.part})
 	}
@@ -439,7 +463,9 @@ func settle[T any](ctx context.Context, f *Fleet, first gathered[T],
 	if err != nil {
 		return nil, Coverage{}, err
 	}
-	parts[0].Kept = second.mine.Rows
+	if second.hasMine {
+		parts[0].Kept = second.mine.Rows
+	}
 	for _, p := range second.peers {
 		if i := slices.IndexFunc(parts, func(c Counted[T]) bool { return c.Node == p.node }); i >= 0 {
 			parts[i].Kept = p.part.Rows
@@ -536,7 +562,7 @@ func (f *Fleet) Histogram(ctx context.Context, q store.HistogramQuery) (store.Ev
 	for _, node := range refused {
 		coverage = coverage.And(Coverage{Complete: false, Nodes: []NodeCoverage{{
 			ID: node, Error: "it answered a different window, so its bars " +
-				"cannot be summed with this node's",
+				"cannot be summed with the others'",
 		}}})
 	}
 	f.report(QuestionSeries, coverage, started)
@@ -677,7 +703,7 @@ func (f *Fleet) SeatPhases(ctx context.Context, agentID string, before *store.Cu
 	if agentID == "" {
 		// A SEAT NOBODY CAN NAME is a question with no answer, not one
 		// with an empty one — the store says so the same way.
-		return Listing{}, solo(f.Self), nil
+		return Listing{}, f.alone(), nil
 	}
 	floorAt, at := f.now()
 	p := phasesParams{AgentID: agentID, Before: cursorOf(before), FloorAt: floorAt}
@@ -752,10 +778,13 @@ func (f *Fleet) Turns(ctx context.Context, q store.TurnQuery) (TurnPage, Coverag
 		}
 	}
 	if !first.fanned {
-		// THIS NODE IS THE FLEET: its page is whole as it stands, and every
-		// turn on it is listed where it began.
-		for _, p := range first.mine.Turns {
-			turns = append(turns, pagedTurn{TurnPartial: p, listedAt: p.StartedAt})
+		// NOBODY ELSE WAS ASKED: the one page there is (this node's, which
+		// is the fleet) is whole as it stands, and every turn on it is
+		// listed where it began.
+		for _, part := range first.parts() {
+			for _, p := range part.Turns {
+				turns = append(turns, pagedTurn{TurnPartial: p, listedAt: p.StartedAt})
+			}
 		}
 	} else {
 		// A TURN IS PAGED BY WHERE IT IS LISTED, not where it began. The

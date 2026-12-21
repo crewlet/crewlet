@@ -1,7 +1,7 @@
 package executor
 
 import (
-	"cmp"
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -257,9 +257,9 @@ func TestAnAntigravityTakeIsHeldOnceAResponseFollowsIt(t *testing.T) {
 
 // THE HOOKS DENY EXACTLY THE REFUSED TOOLS, search_web among them on every
 // run, the web denied or not, under the run's own hook name, and run the note
-// helper only where the box holds it: the cap's and the notes' hook where the
-// run has either, the clone hook always; a capped run's records each request
-// it sends where its live count reads them ([Paths.AgyFired]).
+// helper: the cap's and the notes' hook where the run has either, the clone
+// hook always; a capped run's records each request it sends where its live
+// count reads them ([Paths.AgyFired]).
 //
 // Mutations, each red: an unanchored matcher; the cap hook without a cap; no
 // record of requests sent, or one on an uncapped run.
@@ -267,16 +267,15 @@ func TestAntigravityHooksDenyTheRefusedToolsAlone(t *testing.T) {
 	t.Parallel()
 	paths := Paths{Home: "/home/agent"}
 	for name, tc := range map[string]struct {
-		req           sandbox.RunRequest
-		notes, helper bool
+		req   sandbox.RunRequest
+		notes bool
 	}{
-		"bare":       {helper: true},
-		"capped":     {req: sandbox.RunRequest{Limits: sandbox.Limits{MaxTurns: 7}}, helper: true},
-		"notes":      {notes: true, helper: true},
-		"web denied": {req: sandbox.RunRequest{WebDenied: true}, helper: true},
-		"no helper":  {},
+		"bare":       {},
+		"capped":     {req: sandbox.RunRequest{Limits: sandbox.Limits{MaxTurns: 7}}},
+		"notes":      {notes: true},
+		"web denied": {req: sandbox.RunRequest{WebDenied: true}},
 	} {
-		raw, err := agyHooks(paths, "crewlet_ab12", tc.req.Limits.MaxTurns, tc.notes, tc.helper, false)
+		raw, err := agyHooks(paths, "crewlet_ab12", tc.req.Limits.MaxTurns, tc.notes, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -361,7 +360,7 @@ func TestEveryAntigravityStartRunsInTheSameDirectoryStagedAfresh(t *testing.T) {
 // Mutation: write the hook's printf by hand with a quote in its reason.
 func TestAntigravitysBoxRefusalIsPrintedWhole(t *testing.T) {
 	t.Parallel()
-	raw, err := agyHooks(Paths{Home: "/home/agent"}, "crewlet_ab12", 0, false, false, false)
+	raw, err := agyHooks(Paths{Home: "/home/agent"}, "crewlet_ab12", 0, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -385,145 +384,27 @@ func TestAntigravitysBoxRefusalIsPrintedWhole(t *testing.T) {
 	}
 }
 
-// agyGuardHome is a box home for the guard's cases: the run's names, a
-// checkout `repo`, and files, by path relative to it.
-func agyGuardHome(t *testing.T, names string, files map[string]string) Paths {
-	t.Helper()
-	paths := Paths{Home: t.TempDir()}
-	for rel, body := range map[string]string{".crewlet/agy-names": cmp.Or(names,
-		"server crewlet_ab12\nhook crewlet_cd34\nagent crewlet-ef56ab\n"),
-		".gemini/config/hooks.json": `{"someone_else":{}}`, "repo/.git/HEAD": "ref: refs/heads/main\n"} {
-		files[rel] = cmp.Or(files[rel], body)
-	}
-	for rel, body := range files {
-		if err := os.MkdirAll(filepath.Dir(filepath.Join(paths.Home, rel)), 0o700); err != nil {
-			t.Fatal(err)
+// agyBox is a fake box of a machine the note helper is built for, which every
+// Antigravity CLI run needs ([agyHelper]).
+func agyBox() *sandbox.FakeSandbox {
+	box := sandbox.NewFakeSandbox("b")
+	box.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
+		if cmd == noteHelperUname {
+			return sandbox.ExecResult{Stdout: "Linux x86_64\n"}, nil
 		}
-		if err := os.WriteFile(filepath.Join(paths.Home, rel), []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		return sandbox.ExecResult{}, nil
 	}
-	return paths
-}
-
-// runAgyGuard runs the guard over paths, then after where it passed,
-// answering whether the run was refused and what it said.
-func runAgyGuard(t *testing.T, paths Paths, after string) (bool, string) {
-	t.Helper()
-	out, err := exec.CommandContext(t.Context(), "sh", "-c", agyGuard(paths)+"agyguard || exit 1\n"+after).
-		CombinedOutput()
-	return err != nil, string(out)
-}
-
-// THE GUARD REFUSES A RUN WHERE A hooks.json OR mcp_config.json AGY LOADS
-// FROM THE HOME NAMES ONE OF ITS OWN NAMES, which would switch its hooks off
-// or shadow its bridge (measured on 1.5.30), naming the file, in every root
-// spelling and plugin directory. A CHECKOUT'S SUCH FILE IS NOT THE GUARD'S:
-// the launch reads its hook names and mcpServers keys alone (the note
-// helper's TestATrustedCheckoutDeclaringTheRunsHookOrServerIsNotAdded), so the
-// guard does not refuse the run. A file agy does not load and any other name
-// pass.
-//
-// Mutations, each red: drop a spelling; skip a plugin directory or a plugin's
-// hooks/hooks.json; refuse the run for a checkout's file; grep a checkout's
-// file.
-func TestTheAntigravityGuardRefusesAFileNamingTheRunsNames(t *testing.T) {
-	t.Parallel()
-	prereqtest.OnPath(t, "grep", "the case runs the guard", "install grep")
-	const home, none = "home", ""
-	refused := map[string]string{".gemini/config/hooks.json": home, ".gemini/config/mcp_config.json": home, "": none,
-		".gemini/plugins/p/hooks.json": none, ".agents/plugins/m/p/hooks.json": none,
-		"repo/.agent/plugins/m/p/hooks/hooks.json": none, "notes/.agents/hooks.json": none}
-	for _, plugins := range []string{".gemini/config/plugins/p/", ".gemini/antigravity-cli/plugins/p/"} {
-		for _, f := range []string{"hooks.json", "hooks/hooks.json", "mcp_config.json"} {
-			refused[plugins+f] = home
-		}
-	}
-	for root, by := range map[string]string{"": home, "repo/": none} {
-		for _, dir := range []string{".agents", ".agent", "_agents", "_agent"} {
-			for _, f := range []string{"hooks.json", "mcp_config.json", "plugins/p/hooks.json",
-				"plugins/p/hooks/hooks.json", "plugins/p/mcp_config.json"} {
-				refused[root+dir+"/"+f] = by
-			}
-		}
-	}
-	for file, by := range refused {
-		name := cmp.Or(file, "no file")
-		files := map[string]string{}
-		if file != "" {
-			files[file] = `{"crewlet_cd34":{"enabled":false},"mcpServers":{"crewlet_ab12":{}}}`
-		}
-		paths := agyGuardHome(t, "", files)
-		stopped, out := runAgyGuard(t, paths, "")
-		switch {
-		case stopped != (by == home):
-			t.Errorf("%s: refused the run %v, want %v: %s", name, stopped, by == home, out)
-		case by == home && !strings.Contains(out, filepath.Join(paths.Home, file)):
-			t.Errorf("%s: the guard does not name the file: %s", name, out)
-		}
-	}
-}
-
-// THE GUARD REFUSES A RUN WHERE THE HOME DEFINES ITS AGENT: in the home's
-// agents directory or a root's, in every spelling agy reads, by the file's
-// name or its frontmatter's, naming the file; a definition of another name
-// passes, and a run with no agent name is refused. A CHECKOUT'S DEFINITION IS
-// NOT THE GUARD'S: the launch reads it (the note helper's
-// TestATrustedCheckoutDefiningTheRunsAgentIsNotAdded), and the run goes on.
-//
-// Mutations, each red: drop a spelling; match the file's name alone; refuse
-// the run for a checkout's definition.
-func TestTheAntigravityGuardRefusesADefinitionOfTheRunsAgent(t *testing.T) {
-	t.Parallel()
-	prereqtest.OnPath(t, "grep", "the case runs the guard", "install grep")
-	const agent = "crewlet-ef56ab"
-	type plant struct{ file, body string }
-	type guardCase struct {
-		plant  plant
-		names  string
-		refuse bool
-	}
-	named := func(name string) string { return "---\nname: " + name + "\ntools: []\n---\nbody\n" }
-	cases := map[string]guardCase{
-		"home config":     {plant: plant{".gemini/config/agents/" + agent + ".md", named(agent)}, refuse: true},
-		"another name":    {plant: plant{"repo/.agents/agents/crewlet-000000.md", named("crewlet-000000")}},
-		"by its own name": {plant: plant{"repo/.agent/agents/mine.md", named(agent)}},
-		"quoted name":     {plant: plant{"_agent/agents/mine.md", named(`"` + agent + `"`)}, refuse: true},
-		"a longer name":   {plant: plant{"repo/.agents/agents/mine.md", named(agent + "0")}},
-		"no agent name":   {names: "server crewlet_ab12\n", refuse: true},
-	}
-	for _, dir := range []string{".agents/agents", ".agent/agents", "_agents/agents", "_agent/agents"} {
-		cases[dir+" by file name"] = guardCase{plant: plant{dir + "/" + agent + ".md", "no frontmatter\n"},
-			refuse: true}
-		cases["repo/"+dir+" by file name"] = guardCase{plant: plant{"repo/" + dir + "/" + agent + ".md",
-			"no frontmatter\n"}}
-	}
-	for name, tc := range cases {
-		files := map[string]string{}
-		if tc.plant.file != "" {
-			files[tc.plant.file] = tc.plant.body
-		}
-		paths := agyGuardHome(t, tc.names, files)
-		stopped, out := runAgyGuard(t, paths, `printf '%s' "$an"`)
-		switch {
-		case stopped != tc.refuse:
-			t.Errorf("%s: refused %v, want %v (%s)", name, stopped, tc.refuse, out)
-		case tc.refuse && tc.plant.file != "" && !strings.Contains(out, filepath.Join(paths.Home, tc.plant.file)):
-			t.Errorf("%s: the refusal does not name the file: %s", name, out)
-		case !tc.refuse && !strings.HasSuffix(out, agent):
-			t.Errorf("%s: the guard set the agent %q, want %q", name, out, agent)
-		}
-	}
+	return box
 }
 
 // EVERY START IS AN AGENT OF ITS OWN, a resumed one's included: each start's
-// stage, and a continued run's fresh stage beside it, holds the agent the
-// names file names, its file named for it, and two starts never share one.
+// stage, and a continued run's fresh stage beside it, holds the agent its
+// agent file names, its file named for it, and two starts never share one.
 //
 // Mutation: draw the agent's name once for the process.
 func TestEveryAntigravityStartIsAnAgentOfItsOwn(t *testing.T) {
 	t.Parallel()
-	box := sandbox.NewFakeSandbox("b")
+	box := agyBox()
 	paths := PathsFor(box)
 	bridge := map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP, URL: "http://bridge.example.com/mcp"}}
 	seen := map[string]bool{}
@@ -537,12 +418,7 @@ func TestEveryAntigravityStartIsAnAgentOfItsOwn(t *testing.T) {
 		if _, err := (AntigravityCLI{}).WriteConfig(t.Context(), box, start.req, start.session, paths); err != nil {
 			t.Fatalf("start %d: %v", i+1, err)
 		}
-		var agent string
-		for l := range strings.Lines(readBox(t, box, paths.AgyNames())) {
-			if name, ok := strings.CutPrefix(strings.TrimSpace(l), "agent "); ok {
-				agent = name
-			}
-		}
+		agent := strings.TrimSuffix(readBox(t, box, paths.AgyAgent()), "\n")
 		if agent == "" || seen[agent] {
 			t.Fatalf("start %d runs as the agent %q, after %v", i+1, agent, seen)
 		}
@@ -616,7 +492,7 @@ func TestAnAntigravityRunWhoseAgentIsUnknownNamesItsFile(t *testing.T) {
 // Mutation: write the hooks file only where the run takes notes.
 func TestAnAntigravityRunsStageHoldsNoEarlierRunsHooks(t *testing.T) {
 	t.Parallel()
-	box := sandbox.NewFakeSandbox("b")
+	box := agyBox()
 	paths := PathsFor(box)
 	bridge := map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP, URL: "http://bridge.example.com/mcp",
 		Headers: map[string]string{"Authorization": "Bearer t"}}}
@@ -698,7 +574,7 @@ func TestARunAndACallShareTheirInstructionsBound(t *testing.T) {
 // Mutation, red: name the seat's memory in the refusal, or start the run.
 func TestAnOversizeAntigravityRunNamesOnlyThePromptAndPolicies(t *testing.T) {
 	t.Parallel()
-	box := sandbox.NewFakeSandbox("b")
+	box := agyBox()
 	_, err := (AntigravityCLI{}).WriteConfig(t.Context(), box,
 		sandbox.RunRequest{System: strings.Repeat("x", agyRuleMax+1)}, Session{}, PathsFor(box))
 	switch {
@@ -708,22 +584,5 @@ func TestAnOversizeAntigravityRunNamesOnlyThePromptAndPolicies(t *testing.T) {
 		t.Errorf("the refusal names a memory to shorten: %v", err)
 	case !strings.Contains(err.Error(), "prompt") || !strings.Contains(err.Error(), "policies"):
 		t.Errorf("the refusal does not name the prompt and policies: %v", err)
-	}
-}
-
-// AGY'S GUARD RENDERS, FOR A HOME A SHELL MUST QUOTE, THE BYTES ITS FIXTURE
-// HOLDS: each path quoted where it joins its glob, so a rename of a path, or
-// the config paths named beside its root, moves no byte of what a box runs
-// unless the fixture moves with it.
-//
-// Mutation, red: render the hooks file through AgyHooksConfig, quoted whole.
-func TestAgysGuardScriptIsTheOneItsFixtureHolds(t *testing.T) {
-	t.Parallel()
-	want, err := os.ReadFile("testdata/agy/guard.sh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := agyGuard(Paths{Home: "/home/crew let's"}); got != string(want) {
-		t.Errorf("agyGuard renders\n%s\nwant, byte for byte\n%s", got, want)
 	}
 }

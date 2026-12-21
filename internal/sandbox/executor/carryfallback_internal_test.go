@@ -60,6 +60,7 @@ func TestAWholeArchiveWhoseTextTheBoxGotWrongFallsBackToTheTrimmedOne(t *testing
 			r := NewCodex()
 			r.now, r.keptText = clock.now, 1
 			spool := sandbox.SessionSpool{Dir: t.TempDir(), Give: func(int64) {},
+				Rebuild: rebuildAnywhere,
 				Take:    func(n int64) error { clock.advance(n, fast); return nil },
 				Spooled: func() { ctx.leave(clock.now(), left) }}
 			taken, err := r.TakeSession(ctx, box, sandbox.SessionTake{Spool: spool,
@@ -118,6 +119,7 @@ func TestATakeClosedWhileTheBoxStallsItsTrimmedArchiveEndsAtOnce(t *testing.T) {
 	r := NewCodex()
 	r.now, r.keptText = clock.now, 1
 	spool := sandbox.SessionSpool{Dir: t.TempDir(), Give: func(int64) {},
+		Rebuild: rebuildAnywhere,
 		Take:    func(n int64) error { clock.advance(n, fast); return nil },
 		Spooled: func() { ctx.leave(clock.now(), left) }}
 	taken, err := r.TakeSession(ctx, box, sandbox.SessionTake{Spool: spool,

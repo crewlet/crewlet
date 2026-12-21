@@ -102,6 +102,10 @@ const MaxLineBytes = maxLineBytes
 // NoteHelperUname is what a box is asked for its note helper's build.
 const NoteHelperUname = noteHelperUname
 
+// NoHelperBuildFix is where a run refused for want of a note helper build can
+// run instead.
+const NoHelperBuildFix = noHelperBuildFix
+
 // ClaudeResultModelsMax is the most models a Claude Code result's spend model
 // by model is read for.
 const ClaudeResultModelsMax = claudeResultModelsMax

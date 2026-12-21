@@ -44,7 +44,7 @@ func TestAChatRunStartIsCheckedOnTheOneRegularMemberFedOnce(t *testing.T) {
 	} {
 		check := newPrefixCheck(want)
 		archive := tarOfMembers(t, tc.members)
-		if err := scrubTar(bytes.NewReader(archive), reopenOf(archive), io.Discard, newScrubber(nil),
+		if err := scrubTar(t.Context(), bytes.NewReader(archive), reopenOf(archive), io.Discard, newScrubber(nil),
 			testBounds.checking(check)); err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}

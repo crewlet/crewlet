@@ -1,8 +1,8 @@
 package executor
 
 import (
-	"context"
 	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -15,22 +15,23 @@ import (
 
 // A RUN'S TRUSTS REACH THE HELPER IN THE SHAPE IT READS, AND ONLY ITS OWN
 // HARNESS'S: the trusted keys and digests and each granted checkout's key by
-// its directory, beside the rule bound and the server, hook and agent names
-// Crewlet keeps for its own and the run's, byte for byte;
+// its directory, beside the rule bound, the server, hook and agent names
+// Crewlet keeps for its own and the run's, and the home, held to the run's
+// servers and not Crewlet's own, byte for byte;
 // and a launch that handed none, handed them unread or handed another
 // harness's is unread, never an empty list, which would tell the run its seat
 // trusts nothing (ADR-0215).
 //
 // Mutations, each red: write a nil read as an empty trusted list; take
-// another harness's read; drop Gitlet, Crewlet's own server or the run's
-// names.
+// another harness's read; drop Gitlet, Crewlet's own server, the run's
+// names or the home; hold the home to Crewlet's own server.
 func TestARunsTrustsReachTheHelperInTheShapeItReads(t *testing.T) {
 	t.Parallel()
 	p := Paths{Home: "/home/u"}
 	launch := func(rc *sandbox.RepoConfigLaunch) string {
 		spec := agyCheckouts
-		spec.RepoConfig = agyRepoConfig(sandbox.RunRequest{RepoConfig: rc}, []string{"crewlet_ab12"}, "crewlet_cd34",
-			"crewlet-ef56ab")
+		spec.RepoConfig = agyRepoConfig(sandbox.RunRequest{RepoConfig: rc}, p, []string{"crewlet_ab12"},
+			"crewlet_cd34", "crewlet-ef56ab")
 		var config struct {
 			RepoConfig json.RawMessage `json:"repoConfig"`
 		}
@@ -42,7 +43,9 @@ func TestARunsTrustsReachTheHelperInTheShapeItReads(t *testing.T) {
 	read := sandbox.RepoConfigTrusts{Harness: repoconfig.AntigravityCLI,
 		Trusted: []sandbox.RepoConfigTrusted{{RepoKey: "git:example.com/acme/api", Digest: "d0"}}}
 	const tail = `"ruleMax":24000,"servers":["crewlet","crewlet_ab12"],"hooks":["crewlet_cd34"],` +
-		`"agent":"crewlet-ef56ab"}`
+		`"agent":"crewlet-ef56ab","home":{"dir":"/home/u","roots":[".gemini/config",".agents",".agent","_agents",` +
+		`"_agent"],"plugins":[".gemini/antigravity-cli",".gemini/antigravity-cli/builtin"],"agents":[".gemini",` +
+		`".gemini/antigravity-cli"],"servers":["crewlet_ab12"]}}`
 	unread := `{"harness":"antigravity-cli","unread":true,` + tail
 	for name, tc := range map[string]struct {
 		rc   *sandbox.RepoConfigLaunch
@@ -88,15 +91,14 @@ func TestAnUntrustedAntigravityCheckoutIsHandedEverySpellingsRules(t *testing.T)
 // this one; the helper's repo-config command by its path in this box and the
 // tool to pass its output to; what no trust can cover and why; and that a
 // Gitlet repository cloned in the shell is trusted only once checked out
-// with code_checkout. A box with no note helper is told nothing loads.
+// with code_checkout.
 //
 // Mutations, each red: drop the paragraph; name the command without its
-// path; drop the code_checkout sentence; tell a box without the helper to
-// trust.
+// path; drop the code_checkout sentence.
 func TestEveryAntigravityRunIsToldHowItsCheckoutsConfigLoads(t *testing.T) {
 	t.Parallel()
 	p := Paths{Home: "/home/u"}
-	system := AntigravityCLI{}.system(sandbox.RunRequest{System: "The seat's prompt."}, nil, p, true)
+	system := AntigravityCLI{}.system(sandbox.RunRequest{System: "The seat's prompt."}, nil, p)
 	for _, want := range []string{"loads only at a digest your seat trusts", "`" + agyRepoConfigList + "`",
 		"`" + p.AgyNoteHelper() + " -adapter repo-config -harness antigravity-cli -dir <checkout>`",
 		"`" + toolname.TrustRepositoryConfig + "`", "`" + toolname.CodeCheckout + "`", "follows more than 40 links",
@@ -105,10 +107,6 @@ func TestEveryAntigravityRunIsToldHowItsCheckoutsConfigLoads(t *testing.T) {
 		if !strings.Contains(system, want) {
 			t.Errorf("the run's standing instructions do not say %q:\n%s", want, system)
 		}
-	}
-	bare := AntigravityCLI{}.system(sandbox.RunRequest{}, nil, p, false)
-	if !strings.Contains(bare, "no repository's own config loads") || strings.Contains(bare, toolname.TrustRepositoryConfig) {
-		t.Errorf("a box without the note helper is told:\n%s", bare)
 	}
 }
 
@@ -142,23 +140,19 @@ func TestNoSwitchAnAntigravityRunSetsLoadsADirectorysConfig(t *testing.T) {
 	}
 }
 
-// A RUN'S LAUNCH HOLDS THE CHECKOUTS IT ADDS TO THE NAMES THE RUN RECORDS: the
-// servers, hook and agent of its names file, and Crewlet's own server, so a
-// trusted checkout declaring or defining one is added as no root (the note
-// helper's TestATrustedCheckoutDeclaringTheRunsHookOrServerIsNotAdded and
-// TestATrustedCheckoutDefiningTheRunsAgentIsNotAdded).
+// A RUN'S LAUNCH HOLDS ITS HOME AND ITS CHECKOUTS TO THE NAMES IT STAGES: the
+// servers of its mcp_config.json, the hook of its hooks.json and the agent
+// its agent file names, Crewlet's own server added for the checkouts alone,
+// so a home or a trusted checkout declaring or defining one is refused (the
+// note helper's TestAHomeDeclaringTheRunsHookOrServerRefusesTheStart and
+// TestATrustedCheckoutDeclaringTheRunsHookOrServerIsNotAdded); the home its
+// own, with every root agy loads there.
 //
 // Mutations, each red: write the launch before the names are drawn; drop the
-// run's servers, its hook or its agent.
-func TestARunsLaunchHoldsItsCheckoutsToTheNamesItRecords(t *testing.T) {
+// run's servers, its hook, its agent or the home; leave the home unwritten.
+func TestARunsLaunchHoldsItsHomeAndCheckoutsToTheNamesItStages(t *testing.T) {
 	t.Parallel()
-	box := sandbox.NewFakeSandbox("b")
-	box.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
-		if cmd == noteHelperUname {
-			return sandbox.ExecResult{Stdout: "Linux x86_64\n"}, nil
-		}
-		return sandbox.ExecResult{}, nil
-	}
+	box := agyBox()
 	p := PathsFor(box)
 	servers := map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP, URL: "http://bridge.example.com/mcp"},
 		"ci": {Command: "ci-mcp"}}
@@ -166,26 +160,47 @@ func TestARunsLaunchHoldsItsCheckoutsToTheNamesItRecords(t *testing.T) {
 		Session{}, p); err != nil {
 		t.Fatalf("WriteConfig: %v", err)
 	}
-	want := map[string][]string{"server": {config.ToolServerName}}
-	for l := range strings.Lines(readBox(t, box, p.AgyNames())) {
-		if kind, name, ok := strings.Cut(strings.TrimSpace(l), " "); ok {
-			want[kind] = append(want[kind], name)
-		}
+	var staged struct {
+		MCPServers map[string]json.RawMessage `json:"mcpServers"`
 	}
+	var hooks map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(readBox(t, box, p.AgyStage()+"/.agents/mcp_config.json")), &staged); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(readBox(t, box, p.AgyStage()+"/.agents/hooks.json")), &hooks); err != nil {
+		t.Fatal(err)
+	}
+	own := slices.Sorted(maps.Keys(staged.MCPServers))
+	hook := slices.Collect(maps.Keys(hooks))
+	agent := strings.TrimSuffix(readBox(t, box, p.AgyAgent()), "\n")
 	var launch struct {
 		RepoConfig struct {
 			Servers []string `json:"servers"`
 			Hooks   []string `json:"hooks"`
 			Agent   string   `json:"agent"`
+			Home    struct {
+				Dir     string   `json:"dir"`
+				Roots   []string `json:"roots"`
+				Plugins []string `json:"plugins"`
+				Agents  []string `json:"agents"`
+				Servers []string `json:"servers"`
+			} `json:"home"`
 		} `json:"repoConfig"`
 	}
 	if err := json.Unmarshal([]byte(readBox(t, box, p.AgyCheckoutLaunch())), &launch); err != nil {
 		t.Fatal(err)
 	}
-	if got := launch.RepoConfig; len(want["server"]) != 3 || len(want["hook"]) != 1 || len(want["agent"]) != 1 ||
-		!slices.Equal(got.Servers, want["server"]) || !slices.Equal(got.Hooks, want["hook"]) ||
-		got.Agent != want["agent"][0] {
+	got, home := launch.RepoConfig, launch.RepoConfig.Home
+	if len(own) != 2 || len(hook) != 1 || agent == "" ||
+		!slices.Equal(got.Servers, append([]string{config.ToolServerName}, own...)) ||
+		!slices.Equal(got.Hooks, hook) || got.Agent != agent {
 		t.Errorf("the launch holds checkouts to the servers %q, hooks %q and agent %q, want %q, %q and %q",
-			got.Servers, got.Hooks, got.Agent, want["server"], want["hook"], want["agent"])
+			got.Servers, got.Hooks, got.Agent, append([]string{config.ToolServerName}, own...), hook, agent)
+	}
+	if !slices.Equal(home.Servers, own) || home.Dir != p.Home ||
+		!slices.Equal(home.Roots, append([]string{".gemini/config"}, agyRootDirs...)) ||
+		!slices.Equal(home.Plugins, []string{".gemini/antigravity-cli", ".gemini/antigravity-cli/builtin"}) ||
+		!slices.Equal(home.Agents, []string{".gemini", ".gemini/antigravity-cli"}) {
+		t.Errorf("the launch holds the home %+v, want %s's roots held to the servers %q", home, p.Home, own)
 	}
 }

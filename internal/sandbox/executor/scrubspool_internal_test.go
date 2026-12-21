@@ -21,7 +21,7 @@ import (
 // unboundSpool is a take's spool in dir whose room never refuses.
 func unboundSpool(dir string) sandbox.SessionSpool {
 	return sandbox.SessionSpool{Dir: dir, Take: func(int64) error { return nil }, Give: func(int64) {},
-		Spooled: func() {}}
+		Rebuild: rebuildAnywhere, Spooled: func() {}}
 }
 
 // spoolLedger is a take's room as a test keeps it: what the spool took and gave
@@ -126,7 +126,7 @@ func TestTheSecondReadingCopiesTheSpoolNeverTheBox(t *testing.T) {
 		return io.NopCloser(bytes.NewReader(archive)), nil
 	}
 	var out bytes.Buffer
-	if err := scrubTar(bytes.NewReader(archive), reopen, &out, s, testBounds); err != nil {
+	if err := scrubTar(t.Context(), bytes.NewReader(archive), reopen, &out, s, testBounds); err != nil {
 		t.Fatal(err)
 	}
 	if opened != 1 {
@@ -172,7 +172,7 @@ func TestAUnitWhoseTextWasLetGoIsReadAgainAsTextAlone(t *testing.T) {
 			s := newScrubber([]string{longValue})
 			transcript := "no JSON\n" + tc.line + "\n"
 			archive := tarOf(t, map[string]string{"projects/p/s.jsonl": transcript})
-			kept, readings, err := scrubTake(archiveTar, archive, s, nil)
+			kept, readings, err := scrubTake(t.Context(), archiveTar, archive, s, nil)
 			if err != nil {
 				t.Fatalf("%s: %v", name, err)
 			}
@@ -288,7 +288,8 @@ func TestAScrubLeavesNoSpoolHoweverItEnds(t *testing.T) {
 	} {
 		dir := t.TempDir()
 		err := scrubContained(t.Context(), func() error {
-			return scrubTar(src(), reopenOf(archive), io.Discard, s, testBounds.spooling(spoolPlace{dir: dir}))
+			return scrubTar(t.Context(), src(), reopenOf(archive), io.Discard, s,
+				testBounds.spooling(spoolPlace{dir: dir}))
 		})
 		if (err == nil) != (name == "kept") {
 			t.Errorf("%s: the scrub ended %v", name, err)
@@ -356,7 +357,7 @@ func TestTheSpoolIsHeldToItsRoom(t *testing.T) {
 		dir := t.TempDir()
 		dst := &counted{}
 		ledger := &spoolLedger{room: tc.room}
-		err := scrubTar(bytes.NewReader(archive), reopenOf(archive), dst, s,
+		err := scrubTar(t.Context(), bytes.NewReader(archive), reopenOf(archive), dst, s,
 			testBounds.spooling(ledger.place(dir)))
 		switch {
 		case tc.kept && err != nil:
@@ -417,7 +418,7 @@ func TestAWayNotKeptTakesNoRoom(t *testing.T) {
 	archive := tarOf(t, map[string]string{"projects/p/s.jsonl": torn + "\n"})
 	ledger := &spoolLedger{}
 	var out bytes.Buffer
-	if err := scrubTar(bytes.NewReader(archive), reopenOf(archive), &out, s,
+	if err := scrubTar(t.Context(), bytes.NewReader(archive), reopenOf(archive), &out, s,
 		testBounds.spooling(ledger.place(t.TempDir()))); err != nil {
 		t.Fatal(err)
 	}
@@ -454,7 +455,7 @@ func TestTheSecondReadingGivesBackWhatItRead(t *testing.T) {
 			worst = max(worst, ledger.used+out-ledger.spooled)
 		}
 	}}
-	if err := scrubTar(bytes.NewReader(archive), reopenOf(archive), dst, s,
+	if err := scrubTar(t.Context(), bytes.NewReader(archive), reopenOf(archive), dst, s,
 		testBounds.spooling(ledger.place(dir))); err != nil {
 		t.Fatal(err)
 	}
@@ -515,7 +516,7 @@ func TestACutBackSpansFiles(t *testing.T) {
 	dir := t.TempDir()
 	ledger := &spoolLedger{}
 	var out bytes.Buffer
-	if err := scrubTar(bytes.NewReader(archive), reopenOf(archive), &out, s,
+	if err := scrubTar(t.Context(), bytes.NewReader(archive), reopenOf(archive), &out, s,
 		testBounds.spooling(ledger.place(dir))); err != nil {
 		t.Fatal(err)
 	}
@@ -550,7 +551,7 @@ func TestAnEarlierMemberRewrittenBetweenReadingsIsKeptAsTheFirstReadingReadIt(t 
 	first := tarOf(t, map[string]string{"a/notes.txt": before, "projects/p/s.jsonl": transcript})
 	again := tarOf(t, map[string]string{"a/notes.txt": after, "projects/p/s.jsonl": transcript})
 	var out bytes.Buffer
-	if err := scrubTar(bytes.NewReader(first), reopenOf(again), &out, s, testBounds); err != nil {
+	if err := scrubTar(t.Context(), bytes.NewReader(first), reopenOf(again), &out, s, testBounds); err != nil {
 		t.Fatal(err)
 	}
 	kept := untarOf(t, out.Bytes())["a/notes.txt"]

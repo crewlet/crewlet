@@ -144,14 +144,20 @@ type handedSkill struct {
 
 // runCheckoutLaunch hands the checkouts under its working directory their
 // instructions and skills as the run starts, and writes the state a nested
-// adapter reads. Exit 0 once written, 1 where it could not write them.
+// adapter reads. Exit 0 once written, 1 where it could not write them or the
+// home refused the start ([homeRefusal]).
 func runCheckoutLaunch(_ context.Context, f flags, stdin io.Reader, _, stderr io.Writer,
 	getenv func(string) string) int {
 	cwd, err := os.Getwd()
 	if err == nil {
 		err = checkoutLaunch(f.config, cwd, stdin, stderr, getenv)
 	}
-	if err != nil {
+	var refused *homeRefusal
+	switch {
+	case errors.As(err, &refused):
+		fmt.Fprintf(stderr, "notehelper: %v\n", err)
+		return exitError
+	case err != nil:
 		fmt.Fprintf(stderr, "notehelper: handing the run's repositories their instructions: %v\n", err)
 		return exitError
 	}
@@ -189,6 +195,9 @@ func checkoutLaunch(config, cwd string, stdin io.Reader, stderr io.Writer, geten
 	}
 	if c.RepoConfig != nil {
 		if err = c.RepoConfig.check(); err != nil {
+			return err
+		}
+		if err = c.RepoConfig.checkHome(); err != nil {
 			return err
 		}
 	}

@@ -133,7 +133,7 @@ func BenchmarkTheScrubAtThePlaintextBound(b *testing.B) {
 				b.Fatalf("the case's plaintext is %d bytes, past the %d one reading reads", plain, bounds.plain)
 			}
 			scrub := func(first io.Reader, reopen func() (io.ReadCloser, error)) error {
-				return scrubTar(first, reopen, io.Discard, s, bounds)
+				return scrubTar(b.Context(), first, reopen, io.Discard, s, bounds)
 			}
 			runtime.GC()
 			for b.Loop() {
@@ -330,7 +330,7 @@ func BenchmarkASecondTakeOfAPDFSession(b *testing.B) {
 	s := newScrubber([]string{"engine-value-one-0001", "engine-value-two-0002", "engine-value-three-03"})
 	take := func(b *testing.B, memo *scrubMemo) *memoUse {
 		use := &memoUse{memo: memo, scope: "agent"}
-		if err := scrubArchive(archiveTar, bytes.NewReader(archive), reopenOf(archive), io.Discard, s,
+		if err := scrubArchive(b.Context(), archiveTar, bytes.NewReader(archive), reopenOf(archive), io.Discard, s,
 			testBounds.remembering(use)); err != nil {
 			b.Fatalf("the take: %v", err)
 		}

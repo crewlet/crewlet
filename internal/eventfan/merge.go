@@ -312,7 +312,8 @@ func identities[T any](parts []Counted[T], named func(T) []store.UnsettledRow) [
 }
 
 // MergeSeries sums several nodes' histograms of ONE window into the fleet's (the
-// first part's, the asker's) and names the nodes whose part it could not sum.
+// first part's: the asker's, or a node without `data`'s first peer's) and names
+// the nodes whose part it could not sum.
 //
 // Summable because the window is PINNED (every node got the asker's clock, so
 // snapped the same edges) and every row is counted once: parts count what their
