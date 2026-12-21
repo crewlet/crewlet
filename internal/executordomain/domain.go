@@ -37,9 +37,9 @@ const ExecutorLogMaxBytes = 512 << 20
 // 43 surfaces its reply can be owed on, words JSON writes as themselves
 // (executorkeep.DeliveredMaxSurfaces). A `capture` at its caps, its
 // [MaxAbsorbs] absorbed turns included, is 78,790 bytes. The bound keeps 1.6
-// KiB of headroom over the worst case. The gate reserve on this log is sized by it, so
-// a bound far above the records holds back room no append can use: at 128 KiB
-// the reserve's fleet term (seven 132 KiB appends and a MiB, about 1.9 MiB)
+// KiB of headroom over the worst case. The gate reserve on this log is sized by
+// it, so a bound far above the records holds back room no append can use: at 128
+// KiB the reserve's fleet term (seven 132 KiB appends and a MiB, about 1.9 MiB)
 // stays under a sixteenth of even the 64 MiB floor.
 const MaxRecordBytes = 128 << 10
 

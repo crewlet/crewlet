@@ -122,8 +122,9 @@ func (l Loss) Valid() bool { return slices.Contains(Losses, l) }
 // Within reports whether l is inside the bound a record holds a loss to: a
 // word of 1 to [WordMaxBytes] bytes of UTF-8 that JSON writes as itself
 // ([wordWithin]), a newer build's included. What every writer and reader of a
-// record holds it to, so a newer build's loss is relayed, never refused. Where this build originates one it is one of [Losses] (the
-// package doc's "A session not continued").
+// record holds it to, so a newer build's loss is relayed, never refused. Where
+// this build originates one it is one of [Losses] (the package doc's "A session
+// not continued").
 func (l Loss) Within() bool { return wordWithin(string(l)) }
 
 // wordWithin reports whether w is an engine word a record holds: a [plainWord]
