@@ -36,6 +36,7 @@ func HomeFiles(t *testing.T, fresh func(t *testing.T) (sandbox.Sandbox, InPlace)
 		{"ARefusalNoLinkMadeIsTheBoxsOwn", testARefusalNoLinkMadeIsTheBoxsOwn},
 		{"ALinkSwappedInAfterTheResolveIsRefused", testALinkSwappedInAfterTheResolveIsRefused},
 		{"AStaleTargetIsResolvedAgainOnceAndNoMore", testAStaleTargetIsResolvedAgainOnceAndNoMore},
+		{"AReadKeepsItsTargetForTheWrappersLifeAndAWriteNone", testAReadKeepsItsTargetForTheWrappersLifeAndAWriteNone},
 		{"AStagedLeftoverBesideALinkedTargetIsRemovedByAWrite", testAStagedLeftoverBesideALinkedTargetIsRemovedByAWrite},
 	}
 	for _, c := range cases {
@@ -488,6 +489,49 @@ func testAStaleTargetIsResolvedAgainOnceAndNoMore(t *testing.T, box sandbox.Sand
 	}
 	if n, _, _ := w.counts(); n != 3 {
 		t.Errorf("the box was asked to resolve %d times in all, want 3: one more for the stale target", n)
+	}
+}
+
+// A READ KEEPS ITS TARGET FOR THE WRAPPER'S LIFE, AND A WRITE NONE: a link
+// re-pointed since a read resolved it, whose old target is still a file, is
+// read from the old target until the wrapper goes (its caller gives one a
+// launch or a collection), and a new wrapper reads the new one. A write
+// resolves the link afresh every time, so it replaces the file the link
+// names now, and asks the box each time.
+//
+// Mutation: drop the read's cache, or cache a write's target, and a row goes
+// red.
+func testAReadKeepsItsTargetForTheWrappersLifeAndAWriteNone(t *testing.T, box sandbox.Sandbox, edit InPlace) {
+	w, h := homeFiles(t, box)
+	file := func(n string) string { return homePath(box, "dotfiles/"+n+"/config") }
+	write(t, box, file("old"), []byte("old"))
+	write(t, box, file("new"), []byte("new"))
+	asked := homePath(box, ".codex/config")
+	edit.Link(t, asked, file("old"))
+	if got, err := h.ReadFile(t.Context(), asked); err != nil || string(got) != "old" {
+		t.Fatalf("ReadFile through the link = %q, %v; want %q", got, err, "old")
+	}
+	edit.Link(t, asked, file("new"))
+	for range 2 {
+		if err := h.WriteFile(t.Context(), asked, []byte("written")); err != nil {
+			t.Fatalf("WriteFile through the re-pointed link: %v", err)
+		}
+	}
+	if execs, _, _ := w.counts(); execs != 3 {
+		t.Errorf("the box was asked to resolve %d times, want 3: once for the read, once for each write", execs)
+	}
+	for at, want := range map[string]string{"old": "old", "new": "written"} {
+		if got := read(t, box, file(at)); got != want {
+			t.Errorf("~/dotfiles/%s/config holds %q, want %q", at, got, want)
+		}
+	}
+	if got, err := h.ReadFile(t.Context(), asked); err != nil || string(got) != "old" {
+		t.Errorf("ReadFile through the re-pointed link = %q, %v; want the old target's %q for the wrapper's life",
+			got, err, "old")
+	}
+	_, fresh := homeFiles(t, box)
+	if got, err := fresh.ReadFile(t.Context(), asked); err != nil || string(got) != "written" {
+		t.Errorf("a new wrapper's ReadFile = %q, %v; want the new target's %q", got, err, "written")
 	}
 }
 

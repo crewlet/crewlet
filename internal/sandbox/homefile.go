@@ -26,18 +26,14 @@ type HomeFiles struct {
 	// work is the engine's own directory, relative to the home: never resolved.
 	work string
 
-	mu      sync.Mutex
-	targets map[string]homeTarget
+	mu sync.Mutex
+	// targets is where each home path's links led when a read last resolved
+	// them, relative to the home: read from for the wrapper's life
+	// ([HomeFiles.target]).
+	targets map[string]string
 	// writing holds every home write, so a sweep of staged leftovers
 	// ([homeResolveScript]) never takes the staged file of a write under way.
 	writing sync.Mutex
-}
-
-// homeTarget is where a home path's links led when last resolved, relative to
-// the home, and whether the staged leftovers beside it were swept.
-type homeTarget struct {
-	rel   string
-	swept bool
 }
 
 // NewHomeFiles is box's file contract for its home files, workDir (the
@@ -48,7 +44,7 @@ func NewHomeFiles(box Sandbox, workDir string) (*HomeFiles, error) {
 		return nil, fmt.Errorf("sandbox: the work directory %q is not under the box's home %s: name the "+
 			"directory the engine keeps its own files in, under the home", workDir, box.Home())
 	}
-	return &HomeFiles{Sandbox: box, work: path.Clean(work), targets: map[string]homeTarget{}}, nil
+	return &HomeFiles{Sandbox: box, work: path.Clean(work), targets: map[string]string{}}, nil
 }
 
 // homeLinkHops is the most links a resolution follows at a path's last
@@ -197,29 +193,38 @@ func homeAccess[T any](ctx context.Context, h *HomeFiles, p string, write bool,
 	return access(h.spell(again))
 }
 
-// target is where rel's links lead: cached where a write needs no sweep the
-// cache has not made, else resolved now.
+// target is where rel's links lead: for a read, where they led when a read
+// last resolved them, which a read takes up while the box accepts it there,
+// so a link re-pointed since whose old target is still a file is read from the
+// old target for the wrapper's life; its caller bounds that by giving a
+// wrapper one launch or one collection. A write resolves afresh each time:
+// what it replaces is the file the link names now.
 func (h *HomeFiles) target(ctx context.Context, p, rel string, refused error, write bool) (string, bool, error) {
-	h.mu.Lock()
-	held, ok := h.targets[rel]
-	h.mu.Unlock()
-	if ok && (held.swept || !write) {
-		return held.rel, true, nil
+	if !write {
+		h.mu.Lock()
+		held, ok := h.targets[rel]
+		h.mu.Unlock()
+		if ok {
+			return held, true, nil
+		}
 	}
 	got, err := h.resolve(ctx, p, rel, refused, write)
 	return got, false, err
 }
 
-// resolve asks the box where rel's links lead ([homeResolveScript]), sweeping
-// the staged leftovers beside it for a write, and caches the answer. A target
-// out of the home or in the work directory, or a loop, is refused; a box whose
-// script failed leaves the access refused as it was, saying why.
-func (h *HomeFiles) resolve(ctx context.Context, p, rel string, refused error, sweep bool) (string, error) {
-	h.mu.Lock()
-	delete(h.targets, rel)
-	h.mu.Unlock()
+// resolve asks the box where rel's links lead ([homeResolveScript]): for a
+// write sweeping the staged leftovers beside it, for a read caching the answer
+// ([HomeFiles.target]). A target out of the home or in the work directory, or
+// a loop, is refused; a box whose script failed leaves the access refused as
+// it was, saying why.
+func (h *HomeFiles) resolve(ctx context.Context, p, rel string, refused error, write bool) (string, error) {
+	if !write {
+		h.mu.Lock()
+		delete(h.targets, rel)
+		h.mu.Unlock()
+	}
 	env := map[string]string{homeAskedVar: h.spell(rel), homeDirVar: h.Home(), homeWorkVar: h.spell(h.work)}
-	if sweep {
+	if write {
 		env[homeSweepVar] = "1"
 	}
 	ctx, cancel := context.WithTimeout(ctx, ControlTimeout)
@@ -242,9 +247,9 @@ func (h *HomeFiles) resolve(ctx context.Context, p, rel string, refused error, s
 	if err != nil {
 		return "", err
 	}
-	if target != rel {
+	if target != rel && !write {
 		h.mu.Lock()
-		h.targets[rel] = homeTarget{rel: target, swept: sweep}
+		h.targets[rel] = target
 		h.mu.Unlock()
 	}
 	return target, nil
