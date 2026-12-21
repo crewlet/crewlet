@@ -464,12 +464,13 @@ helper (`internal/notehelper`), which runs inside a box, needs only Go, so it is
 built, never committed: the release archives carry a build per box arch beside
 the binary, the image under `/usr/local/share/crewlet`, and tests build their own
 (`go doc ./internal/notehelper/helperbuild`). `make crewlet` builds it beside
-`./crewlet`, where the engine looks; an engine with none (a bare `go build`)
-refuses every executor launch, naming where it looked. A change to the helper's source
-(any package of this module it links) regenerates its committed digest with
-`go run ./scripts/notehelper -digest`: the engine refuses a helper built from
-other source, and `internal/notehelper/helperbuild`'s suite fails while the
-digest is stale.
+`./crewlet`, where the engine looks, and stamps both with the helper's source
+digest: the engine refuses a helper built from other source. Nothing about it is
+committed, so a change to the helper's source regenerates nothing. An engine
+built with no stamp (`go run ./cmd/crewlet`, a bare `go build`) launches no
+executor and says so, naming `make crewlet`; use those only for what needs no
+box (`go run ./cmd/crewlet schema …`). Tests build and stamp their own helpers
+(`go doc ./internal/notehelper/helpersource`).
 
 `go mod tidy -diff` gates the silent half of tidiness (an *under*-tidy module
 already stops `go build ./...`): a `require` left behind when its last import was

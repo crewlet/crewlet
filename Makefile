@@ -298,13 +298,13 @@ build: ## compile every package (ci: build + vet)
 	$(GO) build ./...
 
 crewlet: notehelper $(UI_BUILT) ## build the engine binary into ./crewlet, the note helper beside it
-	$(GO) build -o $(BIN) ./cmd/crewlet
+	$(GO) build $(NOTEHELPER_STAMP) -o $(BIN) ./cmd/crewlet
 
 # The note helper beside the installed binary too, where the engine looks.
 install: $(UI_BUILT) ## go install the engine onto your PATH, the note helper beside it
-	$(GO) install ./cmd/crewlet
 	@bin="$$($(GO) env GOBIN)"; [ -n "$$bin" ] || bin="$$($(GO) env GOPATH)/bin"; \
-	$(GO) run ./scripts/notehelper -out "$$bin"
+	$(GO) run ./scripts/notehelper -out "$$bin" -digest-file $(NOTEHELPER_DIGEST)
+	$(GO) install $(NOTEHELPER_STAMP) ./cmd/crewlet
 
 # -s, AND THAT IS NOT THE SAME FLAG `fmt-check` OMITS.
 #
@@ -454,9 +454,15 @@ dashboard-check: $(UI)/node_modules ## fail if static/dashboard, static/artifact
 # helper built from its own source. One recipe for all of them
 # (`go doc ./internal/notehelper/helperbuild`).
 NOTEHELPER_FILES := notehelper-linux-amd64 notehelper-linux-arm64 notehelper-darwin-amd64 notehelper-darwin-arm64
+# The source digest the helpers were last built from, which the engine built
+# beside them is stamped with: an engine refuses a helper of other source, and
+# one stamped with nothing launches no executor
+# (`go doc ./internal/notehelper/helpersource`).
+NOTEHELPER_DIGEST := build/notehelper.digest
+NOTEHELPER_STAMP = -ldflags "-X github.com/crewlet/crewlet/internal/notehelper/helpersource.digest=$$(cat $(NOTEHELPER_DIGEST))"
 
 notehelper: ## build the note helper for every box platform beside ./crewlet
-	$(GO) run ./scripts/notehelper -out $(dir $(BIN))
+	$(GO) run ./scripts/notehelper -out $(dir $(BIN)) -digest-file $(NOTEHELPER_DIGEST)
 
 ##@ The pinned gits
 

@@ -243,7 +243,8 @@ on any pull request touching `.goreleaser.yaml`, `Dockerfile`, `.dockerignore`,
 the git pin or its recipe (`scripts/git-pin.env`, `scripts/git.sh`) or the
 workflow, so the build never first runs on the tag that publishes. Beyond
 `make snapshot`, it runs the built binary, which must report the snapshot's
-version, and holds both platforms' images to [the image scan](#the-image-scan).
+version, finds the note helpers' source digest in every engine and helper it
+built, and holds both platforms' images to [the image scan](#the-image-scan).
 
 No release job reads or saves a cache. A release downloads every module itself,
 checked against `go.sum`, so what a tag signs is built from what `go.sum` pins

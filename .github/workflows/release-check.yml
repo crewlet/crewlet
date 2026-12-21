@@ -116,6 +116,29 @@ jobs:
             exit 1
           }
 
+      - name: Prove every engine and helper carries the helpers' source digest
+        # The other dead stamp: an engine stamped with nothing, or through a
+        # variable that moved, refuses every helper, and only its bytes show it
+        # (`go doc ./internal/notehelper/helpersource`).
+        run: |
+          digest="$(cat build/notehelper.digest)"
+          grep -Eqx 'crewlet-notehelper-source/[0-9a-f]{64}' <<<"${digest}" || {
+            echo "::error::build/notehelper.digest holds ${digest}, not a source digest"
+            exit 1
+          }
+          n=0
+          for f in dist/crewlet_*/crewlet build/notehelper/notehelper-*; do
+            grep -qaF "${digest}" "${f}" || {
+              echo "::error::${f} does not carry ${digest}"
+              exit 1
+            }
+            n=$((n + 1))
+          done
+          [ "${n}" -eq 8 ] || {
+            echo "::error::found ${n} binaries, want four engines and four helpers"
+            exit 1
+          }
+
       # One image per platform, into the local Docker: nothing here pushes.
       - name: build the linux/amd64 image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
