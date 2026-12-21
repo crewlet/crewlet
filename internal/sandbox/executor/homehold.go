@@ -31,8 +31,8 @@ const heldPart = ".tmp"
 // ([holdHomeAt]): the file live leads to, and the run's token, which names its
 // entry among the holders. Written before the entry is made, so a run killed
 // at any point is put back by the next ([putBackHomeAt]); without them the
-// hold is found from the live file, and the run's entry, by its own records
-// being gone, taken as dead ([heldReap]).
+// hold is found from the live file, and the run's entry, its own records gone,
+// left to its lease ([heldReap]).
 const (
 	heldTarget = ".target"
 	heldToken  = ".token"
@@ -58,8 +58,8 @@ const (
 )
 
 // heldRefreshSeconds and heldLapseSeconds are the lease of a shared hold's
-// holder on another host, whose records no box here can read: its run's
-// script touches its entry every minute while it lives ([heldRefresh]), and
+// holder, on whatever host: its run's script touches its entry every minute
+// while it lives ([heldRefresh]), and
 // one untouched for three is dead ([heldReap]). Nothing waits on it: it only
 // says when a dead holder stops keeping the person's own from going back. A
 // minute costs a box one touch per held file; three ride out one missed touch
@@ -109,17 +109,18 @@ func heldLock(failed string) string {
 
 // heldReap is the shell, under the lock of the shared hold "$k" names, that
 // sorts its entries: "$o"'s, where set, the run's own (m); each other one live
-// (b) or dead, removed (r). An entry holds its holder's host and held path. On
-// this host it is live while that path's token record names it, so a holder
-// whose box went, or whose records did, is dead; on another a lease holds it
-// ([heldLapseSeconds]). Host names are taken as each naming one machine.
+// (b) or dead, removed (r). An entry holds its holder's host and held path.
+// The holder's token record at that path naming the entry, where this host
+// sees it, proves it live; otherwise the lease alone decides
+// ([heldLapseSeconds]), on every host: a host name may name two machines (a
+// default name, a container given its host's), so it never proves death.
 func heldReap() string {
 	return fmt.Sprintf(`hn=$(uname -n); hrw=$(date +%%s); m= b= r=; for f in "$k.d"/*; do `+
 		`{ [ -e "$f" ] || [ -L "$f" ]; } || continue; n=${f##*/}; if [ -n "$o" ] && [ "$n" = "$o" ]; then m=1; continue; fi; `+
 		`eh= ep=; if [ -f "$f" ] && [ ! -L "$f" ]; then { IFS= read -r eh; IFS= read -r ep; } < "$f" || :; fi; `+
-		`if [ -n "$eh" ] && [ "$eh" = "$hn" ]; then if [ -n "$ep" ] && [ -f "$ep%[1]s" ] && [ ! -L "$ep%[1]s" ] && `+
+		`if [ -n "$ep" ] && [ -f "$ep%[1]s" ] && [ ! -L "$ep%[1]s" ] && `+
 		`[ "$(cat "$ep%[1]s" 2> /dev/null)" = "$n" ]; then b=1; continue; fi; `+
-		`else hra=$(stat -c %%Y -- "$f" 2> /dev/null) || hra=; %[4]s; if [ "$hrg" -lt %[2]d ]; then b=1; continue; fi; fi; `+
+		`hra=$(stat -c %%Y -- "$f" 2> /dev/null) || hra=; %[4]s; if [ "$hrg" -lt %[2]d ]; then b=1; continue; fi; `+
 		`%[3]s; r=1; done`, heldToken, heldLapseSeconds, removeAny(`"$f"`), heldAge)
 }
 

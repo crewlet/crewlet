@@ -491,49 +491,76 @@ func TestAHoldersLeaseOutlastsOneMissedTouch(t *testing.T) {
 	}
 }
 
-// A DEAD HOLDER NEVER KEEPS THE PERSON'S OWN FROM GOING BACK: a holder on this
-// host whose box's records of the hold are gone, or one on another host whose
-// entry went unrefreshed past the lease, is dropped by the next hold, which
-// writes the person's own back over what that run left and holds it; its end
-// leaves the person's own and nothing beside it. A holder on another host
-// refreshed within the lease still holds the file: the next run's end leaves
-// it as the runs left it.
+// A DEAD HOLDER NEVER KEEPS THE PERSON'S OWN FROM GOING BACK: a holder whose
+// entry went untouched past the lease, on this host (its records gone) or
+// another, is dropped by the next hold, which writes the person's own back
+// and holds it; its end leaves the person's own, nothing beside it. One
+// within the lease still holds the file, whatever host its entry names (this
+// host's name on another machine included), and the next run's end leaves
+// the file as the runs left it.
 //
-// Mutations, each red: keep every other holder; keep a holder on this host
-// whose records are gone; never let a lease lapse; let every lease lapse.
+// Mutations, each red: keep every other holder; take a holder whose records
+// are gone, or that names this host, as dead at once; never let a lease
+// lapse; let every lease lapse.
 func TestADeadHolderNeverKeepsThePersonsOwnFromGoingBack(t *testing.T) {
 	t.Parallel()
 	const person, run = `{"theme":"dark"}`, `{"run":1}`
+	past, within := (heldLapseSeconds+60)*time.Second, (heldLapseSeconds-60)*time.Second
 	for _, tc := range []struct {
 		name string
-		age  time.Duration // a holder on another host, its entry this old; 0: one on this host whose records went
-		live bool
+		// here: a holder on this host whose records went, else an entry of host
+		// (or this host's own name, where named) out of sight; its age.
+		here, named bool
+		age         time.Duration
+		live        bool
 	}{
-		{name: "on this host, its records gone"},
-		{name: "on another host, past the lease", age: (heldLapseSeconds + 60) * time.Second},
-		{name: "on another host, within the lease", age: (heldLapseSeconds - 60) * time.Second, live: true},
+		{name: "on this host, its records gone, past the lease", here: true, age: past},
+		{name: "on this host, its records gone, within the lease", here: true, age: within, live: true},
+		{name: "on another host, past the lease", age: past},
+		{name: "on another host, within the lease", age: within, live: true},
+		{name: "on another machine of this host's name, within the lease", named: true, age: within, live: true},
+		{name: "on another machine of this host's name, past the lease", named: true, age: past},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			s := newSharedBoxes(t, 2, person)
 			k := s.target + heldShared
-			if tc.age == 0 {
+			// THIS HOST'S NAME, the same for both boxes, which a holder of another
+			// machine may share.
+			s.bin[1] = t.TempDir()
+			s.bin[0] = s.bin[1]
+			putAt(t, s.bin[1]+"/uname", "#!/bin/sh\necho shared.example\n")
+			if err := os.Chmod(s.bin[1]+"/uname", 0o700); err != nil {
+				t.Fatal(err)
+			}
+			entry := k + ".d/0123456789abcdef01234567"
+			if tc.here {
 				s.hold(0)
 				for _, record := range []string{"", heldTarget, heldToken} {
 					if err := os.Remove(s.paths[0].CopilotHeldSettings() + record); err != nil {
 						t.Fatal(err)
 					}
 				}
+				entry = s.entries()[0]
 			} else {
-				putAt(t, k, person)
-				putAt(t, k+".d/0123456789abcdef01234567", "elsewhere.invalid\n/nowhere/.crewlet/held\n")
-				then := time.Now().Add(-tc.age)
-				if err := os.Chtimes(k+".d/0123456789abcdef01234567", then, then); err != nil {
-					t.Fatal(err)
+				host := "elsewhere.invalid"
+				if tc.named {
+					host = "shared.example"
 				}
+				putAt(t, k, person)
+				putAt(t, entry, host+"\n/nowhere/.crewlet/held\n")
+			}
+			then := time.Now().Add(-tc.age)
+			if err := os.Chtimes(entry, then, then); err != nil {
+				t.Fatal(err)
 			}
 			putAt(t, s.target, run)
-			s.hold(1)
+			cmd := "PATH=" + shellword.Quote(s.bin[1]) + `:"$PATH"; ` +
+				holdHomeShell(s.paths[1].CopilotSettings(), s.paths[1].CopilotHeldSettings())
+			res, err := s.boxes[1].Exec(t.Context(), cmd, sandbox.ExecOptions{})
+			if err != nil || res.ExitCode != 0 {
+				t.Fatalf("the run's hold: %v, exit %d: %s", err, res.ExitCode, res.Stderr)
+			}
 			if got := readAt(s.paths[1].CopilotHeldSettings()); got != person {
 				t.Errorf("the run holds %q, want the person's own %q", got, person)
 			}
