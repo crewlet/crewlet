@@ -286,14 +286,18 @@ providers:
 `OPENAI_BASE_URL` names DashScope's endpoint, a Coding Plan's or any other
 OpenAI-compatible one; unset, the harness uses an endpoint of its own.
 
-The login is Qwen Code 0.28's paid one, a Qwen Plus or Pro subscription
+The login is Qwen Code's paid one, a Qwen Plus or Pro subscription
 (`--auth-type qwen-subscription`), **not measured against Qwen's service**: the
-engine takes it from Qwen Code's own documentation and bundle. Sign in with `qwen`
+engine takes it from Qwen Code's own documentation and bundle, and 0.28.4 and
+0.30.9 read and refreshed it, measured against a stand-in
+(`internal/providers/llm/harness/harnessprofile/testdata/qwen-code/refresh.measured.txt`).
+Sign in with `qwen`
 yourself on the engine host and adopt the login with `crewlet llm login <entry>
 -from-host`; the entry is `auth.mode: subscription`. The login is
 `~/.qwen/subscription_credentials.json`, copied into each seat's home and into a
-box. Its endpoint is fixed in Qwen Code (`api.qwen.ai`):
-no variable moves it. Free Qwen OAuth stays refused by the harness itself.
+box. Its endpoints are fixed in Qwen Code (`auth.qwen.ai` for the token,
+`api.qwen.ai` for the model): no variable moves them. Free Qwen OAuth stays
+refused by the harness itself.
 
 **Antigravity CLI signs in with a Gemini API key, or with Application Default
 Credentials.** A key is `auth.mode: api-key`, put in `GEMINI_API_KEY`; the run
@@ -470,7 +474,7 @@ so each of these would run with the credential unused:
 | `auth.mode: env` with an `env` that sets none of the profile's `sign_in_env` (on an `env_sign_in` harness: no credential-named variable), or on a harness whose profile declares neither | the mode hands the harness no token, no key and no login, so nothing would sign it in | set the switch or the gateway token your cloud or gateway takes in `env` ([route 7](#7-a-cloud-provider-or-gateway-authmode-env)), or another mode |
 | a name from the profile's `sign_in_env` in `env` under any mode but `env` (Claude Code's `CLAUDE_CODE_USE_BEDROCK`, `ANTHROPIC_AUTH_TOKEN`, ...; Copilot's `GITHUB_TOKEN`) | the mode hands the harness a plan token or a key beside it, which the harness ranks by rules of its own | `auth.mode: env` |
 | `auth.mode: inherit-env` on a harness that names neither variable | nothing would be forwarded | `subscription`, with the key in `env` or a login |
-| `auth.mode: subscription` — the default — on a harness that keeps no login and mints no token but reads a key (`qwen-code`) | `subscription` removes the key variable, so the entry would sign in to nothing | `auth.mode: api-key`, with the key as `auth.api_key` |
+| `auth.mode: subscription` — the default — on a harness that keeps no login and mints no token but reads a key | `subscription` removes the key variable, so the entry would sign in to nothing | `auth.mode: api-key`, with the key as `auth.api_key` |
 | `auth.mode: api-key` with no `auth.api_key` on a harness whose key variable is [shared](#profile-fields) (`qwen-code`'s `OPENAI_API_KEY`) | that variable holds other vendors' keys too, so the engine never reads it in the entry's place | name the key: `auth.api_key: "${DASHSCOPE_API_KEY}"` |
 | `auth.mode: inherit-env` on a harness whose key variable is [shared](#profile-fields) | it would forward whichever vendor's key the engine's process holds under that name | `auth.mode: api-key`, naming the key as `auth.api_key` |
 | the profile's `token_env` or `api_key_env` in `env` | `auth` owns those: whether a value there reaches the harness depends on `auth.mode` and on whether a credential resolves from the secret store or the engine's environment, which the document cannot show | `auth.token`, or `auth.api_key` with `auth.mode: api-key` |
@@ -3452,7 +3456,7 @@ reads):
 
 | `auth.mode` | Routes `doctor` names |
 |---|---|
-| `subscription` | a login: adopt this machine's with `-from-host` where it has one — or, preferred where the harness mints one, a headless token with `-capture-token` — else the harness's own `crewlet llm login <key>`, or, for a harness with no login command (`grok`), a login made with the harness by hand and adopted. A harness that keeps no login at all (`qwen-code`) is named its key instead: `auth.mode: api-key`, with the key as `auth.api_key` |
+| `subscription` | a login: adopt this machine's with `-from-host` where it has one — or, preferred where the harness mints one, a headless token with `-capture-token` — else the harness's own `crewlet llm login <key>`, or, for a harness with no login command (`grok`), a login made with the harness by hand and adopted. A harness that keeps no login at all is named its key instead: `auth.mode: api-key`, with the key as `auth.api_key` |
 | `api-key` | the key alone: `auth.api_key`, else — unless the variable is [shared](#5-a-metered-api-key) — the harness's key variable, stored with `crewlet secrets set` or exported in the engine's environment. Never a login (it would sit in every seat's home beside the key and leave which the harness bills to the vendor's precedence), never a token (the mode removes it) |
 | `inherit-env` | the variables it forwards, exported in the engine's own environment (never the secret store, which it does not read) and, where that holds no key, a login, as under `subscription` but without `-capture-token`, whose token lands in the secret store |
 
