@@ -165,30 +165,9 @@ func WithHelpers(run func() int) int {
 // SourceDigest is the helper's source digest as its source stands now (the
 // package doc of helpersource says what it covers), listed by goCmd.
 func SourceDigest(ctx context.Context, goCmd string) (string, error) {
-	dirs := map[string]string{}
-	for _, p := range Platforms {
-		cmd := exec.CommandContext(ctx, goCmd, "list", "-deps", "-json=ImportPath,Dir,Module", pkg) //nolint:gosec // the caller's go, listing this module's helper
-		cmd.Env = append(os.Environ(), PlatformEnv(p)...)
-		var stderr bytes.Buffer
-		cmd.Stderr = &stderr
-		out, err := cmd.Output()
-		if err != nil {
-			return "", fmt.Errorf("helperbuild: listing the note helper's packages with %s: %w\n%s", goCmd, err, stderr.String())
-		}
-		for dec := json.NewDecoder(bytes.NewReader(out)); ; {
-			var p struct {
-				ImportPath, Dir string
-				Module          *struct{ Main bool }
-			}
-			if err = dec.Decode(&p); errors.Is(err, io.EOF) {
-				break
-			} else if err != nil {
-				return "", fmt.Errorf("helperbuild: reading go list's answer: %w", err)
-			}
-			if p.Module != nil && p.Module.Main {
-				dirs[p.ImportPath] = p.Dir
-			}
-		}
+	dirs, err := sourcePackages(ctx, goCmd)
+	if err != nil {
+		return "", err
 	}
 	h := sha256.New()
 	paths := make([]string, 0, len(dirs))
@@ -215,4 +194,35 @@ func SourceDigest(ctx context.Context, goCmd string) (string, error) {
 		}
 	}
 	return helpersource.Prefix + hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// sourcePackages is every package of this module the helper links on any box
+// platform, by import path, with its directory: what [SourceDigest] hashes.
+func sourcePackages(ctx context.Context, goCmd string) (map[string]string, error) {
+	dirs := map[string]string{}
+	for _, p := range Platforms {
+		cmd := exec.CommandContext(ctx, goCmd, "list", "-deps", "-json=ImportPath,Dir,Module", pkg) //nolint:gosec // the caller's go, listing this module's helper
+		cmd.Env = append(os.Environ(), PlatformEnv(p)...)
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		if err != nil {
+			return nil, fmt.Errorf("helperbuild: listing the note helper's packages with %s: %w\n%s", goCmd, err, stderr.String())
+		}
+		for dec := json.NewDecoder(bytes.NewReader(out)); ; {
+			var p struct {
+				ImportPath, Dir string
+				Module          *struct{ Main bool }
+			}
+			if err = dec.Decode(&p); errors.Is(err, io.EOF) {
+				break
+			} else if err != nil {
+				return nil, fmt.Errorf("helperbuild: reading go list's answer: %w", err)
+			}
+			if p.Module != nil && p.Module.Main {
+				dirs[p.ImportPath] = p.Dir
+			}
+		}
+	}
+	return dirs, nil
 }
