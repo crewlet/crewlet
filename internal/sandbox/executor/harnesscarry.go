@@ -121,6 +121,11 @@ type memoryLaunch struct {
 	// neither restored nor is taken ([executorkeep.LeftUnlisted]).
 	Unlisted []string `json:"unlisted,omitempty"`
 
+	// NotRestored is each store the launch could not write into the box as its
+	// object holds it, with its size: the harness ran without it, so nothing
+	// there is taken and its stored copy stands ([executorkeep.LeftNotRestored]).
+	NotRestored map[string]int64 `json:"not_restored,omitempty"`
+
 	// Unread is a launch, of a row with a shared scope, whose read of the
 	// seat's memory failed: nothing of the seat's was emptied or restored, and
 	// nothing is taken; it records the setup listing for the jobs after it.
@@ -492,7 +497,8 @@ func listScopes(ctx context.Context, box sandbox.Sandbox, paths Paths, row memor
 		switch {
 		case !executorkeep.ValidHarnessPath(rel) || (rec.kind != 'F' && rec.kind != 'B'):
 			read.unread = append(read.unread, rel)
-		case rec.kind == 'B':
+		case rec.kind == 'B' || row.isStore(rel) || row.isStoreSide(rel):
+			// A STORE OR ITS LOG IS NAMED, never handed on as text.
 			read.tooLarge = append(read.tooLarge, rel)
 		default:
 			read.files[rel] = rec.content
@@ -983,12 +989,21 @@ func readListedFiles(r *bufio.Reader) map[string]setupFile {
 // memory. Each placed scope is restored where the clear placed it.
 func (r *Runner) restoreMemory(ctx context.Context, box sandbox.Sandbox, paths Paths,
 	req sandbox.RunRequest, setup memoryCleared) (string, error) {
+	row, on := memoryOf(r.harness.Name())
+	if !on {
+		return "", nil
+	}
+	return r.restoreRow(ctx, box, paths, req, setup, row)
+}
+
+// restoreRow is [Runner.restoreMemory] for the harness's row.
+func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Paths, req sandbox.RunRequest,
+	setup memoryCleared, row memoryStore) (string, error) {
 	placing := setup.placing
 	mem := req.Memory
-	row, on := memoryOf(r.harness.Name())
 	shared := slices.ContainsFunc(row.Scopes, func(s memoryScope) bool { return s.Shared })
 	switch {
-	case !on, mem == nil && !shared:
+	case mem == nil && !shared:
 		return "", nil
 	case mem == nil:
 		return writeMemoryLaunch(ctx, box, paths, memoryLaunch{Harness: r.harness.Name(), Setup: setup.Files,
@@ -1068,6 +1083,23 @@ func (r *Runner) restoreMemory(ctx context.Context, box sandbox.Sandbox, paths P
 	}
 	var runnable []string
 	for i, f := range files {
+		if f.Store != nil {
+			if err = restoreStore(ctx, box, f, boxPaths[i]); err != nil {
+				if ctx.Err() != nil {
+					return "", err
+				}
+				log.WarnContext(ctx, "harness_store_not_restored", "harness", r.harness.Name(), "store", f.Path,
+					"bytes", f.Store.Size, "detail", err.Error())
+				if rec.NotRestored == nil {
+					rec.NotRestored = map[string]int64{}
+				}
+				rec.NotRestored[f.Path] = f.Store.Size
+				delete(rec.Base, f.Path)
+			} else if _, lost := rec.NotRestored[f.Path]; !lost {
+				rec.Base[f.Path] = executorkeep.FileBase{Digest: f.Store.Digest}
+			}
+			continue
+		}
 		if err = box.WriteFile(ctx, boxPaths[i], []byte(f.Content)); err != nil {
 			return "", fmt.Errorf("executor: restoring the seat's memory file %q: %w", f.Path, err)
 		}
@@ -1287,11 +1319,18 @@ func memoryLaunchDigest(raw []byte) string {
 // executable bit is not its base's, each base file gone from a scope listed
 // whole, and each file and scope it cannot take, named. A box with no record
 // of a restore takes nothing.
-func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []string) (sandbox.MemoryTake, error) {
+func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []string,
+	room sandbox.MemoryRoom) (sandbox.MemoryTake, error) {
 	row, on := memoryOf(r.harness.Name())
 	if !on {
 		return sandbox.MemoryTake{}, nil
 	}
+	return r.takeRow(ctx, box, scrub, room, row)
+}
+
+// takeRow is [Runner.TakeMemory] for the harness's row.
+func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []string, room sandbox.MemoryRoom,
+	row memoryStore) (sandbox.MemoryTake, error) {
 	paths := PathsFor(box)
 	raw, err := box.ReadFile(ctx, paths.memoryLaunchRecord())
 	// WHAT A RUN LEFT IN THE RECORD'S PLACE reads as a record that does not
@@ -1459,9 +1498,40 @@ func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 		_, placed := rec.Setup[row.homeRel(paths, p)]
 		return delivered || placed || seeded[p] || installedIn(rec.Installed, p)
 	}
+	for _, p := range slices.Sorted(maps.Keys(rec.NotRestored)) {
+		take.LeftOut.AddStore(p, executorkeep.LeftNotRestored, rec.NotRestored[p])
+	}
+	stores := storeTake{harness: r.harness.Name(), box: box, scrub: scrubber, room: room}
 	for _, p := range read.tooLarge {
-		if !theirs(p) {
+		_, lost := rec.NotRestored[p]
+		switch {
+		case theirs(p), lost, row.isStoreSide(p):
+			continue
+		case !row.isStore(p):
 			take.LeftOut.Add(p, executorkeep.LeftTooLarge)
+			continue
+		}
+		scope, _ := row.scopeOf(paths, p)
+		st, at := atAlso[scope.Dir]
+		base, had := rec.Base[p]
+		switch {
+		case at && !alsoCarries(path.Join(st.place, strings.TrimPrefix(p, scope.stored())), false, loads):
+			take.LeftOut.Add(p, executorkeep.LeftNeverCarried)
+			continue
+		case st.first && !fresh[p]:
+			continue
+		case st.first && had:
+			take.LeftOut.Add(p, executorkeep.LeftHeldBySeat) // a store merges whole, so the seat's stands
+			continue
+		}
+		inBox, _ := row.toBox(p, places)
+		change := executorkeep.FileChange{Path: p, Kind: scope.Kind, Format: executorkeep.WholeFile.Name(),
+			Unloaded: row.unloaded(paths, p), Binary: true}
+		if had {
+			change.Base = &base
+		}
+		if err = stores.keep(ctx, &take, change, path.Join(row.Root(paths), inBox)); err != nil {
+			return sandbox.MemoryTake{}, err
 		}
 	}
 	for _, p := range read.unread {
@@ -1495,7 +1565,7 @@ func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 		}
 		base := rec.Base[p]
 		take.Changes = append(take.Changes, executorkeep.FileChange{Path: p, Kind: scope.Kind,
-			Format: row.formatOf(p), Base: &base})
+			Format: row.formatOf(p), Base: &base, Binary: row.isStore(p)})
 	}
 	return take, nil
 }

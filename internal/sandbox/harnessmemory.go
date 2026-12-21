@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
@@ -30,6 +32,20 @@ type HarnessMemoryFile struct {
 
 	// Executable is whether the box is given it with its executable bit.
 	Executable bool
+
+	// Store is set for a store the harness's row declares, a SQLite file:
+	// Content is then empty, and its bytes are streamed into the box, never
+	// held whole.
+	Store *HarnessStore
+}
+
+// HarnessStore is a store's content outside its box: Size bytes whose SHA-256
+// is Digest, which each Open streams from the start. A reading that is not
+// them fails by its end, so its reader keeps nothing of it.
+type HarnessStore struct {
+	Size   int64
+	Digest string
+	Open   func(ctx context.Context) (io.ReadCloser, error)
 }
 
 // MemoryTake is what a runner took of its harness's memory at a take's final
@@ -43,6 +59,12 @@ type MemoryTake struct {
 	Changes []executorkeep.FileChange
 	LeftOut executorkeep.LeftOuts
 
+	// Stores holds the content of each change that keeps a store
+	// ([executorkeep.FileChange]'s Binary), by its path: on this node's disk,
+	// in the room the take was handed ([MemoryRoom]), so readable until the
+	// take is applied.
+	Stores map[string]*HarnessStore
+
 	// Web says the run's stream shows the harness's own web tool, which reads
 	// words nobody in the company wrote and no fence names.
 	Web bool
@@ -54,9 +76,16 @@ func (t MemoryTake) Empty() bool { return len(t.Changes) == 0 && t.LeftOut.Empty
 // MemoryTaker is a runner that carries its harness's own memory.
 type MemoryTaker interface {
 	// TakeMemory takes box's memory as [MemoryTake] says, scrubbing each
-	// captured file of scrub.
-	TakeMemory(ctx context.Context, box Sandbox, scrub []string) (MemoryTake, error)
+	// captured file of scrub, and each store it keeps in room.
+	TakeMemory(ctx context.Context, box Sandbox, scrub []string, room MemoryRoom) (MemoryTake, error)
 }
+
+// MemoryRoom is where a take rebuilds and holds its harness's stores: a
+// directory of the take's own on this node's disk, and the room of a session's
+// take ([takeRoomBytes]), waited for at the first call and answered again by
+// every later one. Asked only for a box that holds a store, so a harness that
+// keeps text alone never waits for it. A nil room refuses every store.
+type MemoryRoom func(ctx context.Context) (SessionSpool, error)
 
 // MemoryCapture is a turn's take of its seat's harness memory, as the
 // engine applies it ([MemoryWrites]).
@@ -66,6 +95,9 @@ type MemoryCapture struct {
 	Provenance executorkeep.TurnProvenance
 	Changes    []executorkeep.FileChange
 	LeftOut    executorkeep.LeftOuts
+
+	// Stores is [MemoryTake]'s: read before the apply returns.
+	Stores map[string]*HarnessStore
 }
 
 // MemoryWrites applies a turn's take of its harness memory onto the
@@ -96,7 +128,9 @@ func (c *Coordinator) keepMemory(ctx context.Context, run PendingRun, box Sandbo
 		log.WarnContext(ctx, "harness_memory_not_kept", "run", run.TurnID, "detail", err.Error())
 		return
 	}
-	take, err := taker.TakeMemory(ctx, box, scrub)
+	room := memorySpool{c: c}
+	defer room.release()
+	take, err := taker.TakeMemory(ctx, box, scrub, room.spool)
 	if err != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			err = fmt.Errorf("it was not taken within the time a box's read gives it: %w", err)
@@ -108,6 +142,57 @@ func (c *Coordinator) keepMemory(ctx context.Context, run PendingRun, box Sandbo
 		take = take.leftAll(executorkeep.LeftStillRunning)
 	}
 	c.applyMemory(ctx, run, take)
+}
+
+// memorySpool is one memory take's [MemoryRoom], held until its stores are
+// applied and given back before the session's take asks for the same room
+// ([Coordinator.keepMemory]): one take of a run holds room at a time.
+type memorySpool struct {
+	c     *Coordinator
+	asked bool
+	hold  *spoolHold
+	dir   string
+	at    SessionSpool
+	err   error
+}
+
+func (m *memorySpool) spool(ctx context.Context) (SessionSpool, error) {
+	if !m.asked {
+		m.asked = true
+		m.at, m.err = m.open(ctx)
+	}
+	return m.at, m.err
+}
+
+func (m *memorySpool) open(ctx context.Context) (SessionSpool, error) {
+	hold, refused := m.c.awaitSpoolRoom(ctx, takeRoomBytes)
+	if refused != nil {
+		if refused.ended != nil {
+			return SessionSpool{}, fmt.Errorf("sandbox: the take's time ended while it waited for room to keep "+
+				"the harness's stores: %w", refused.ended)
+		}
+		return SessionSpool{}, fmt.Errorf("sandbox: this node's spools held their whole room (%d bytes) for %s",
+			spoolRoomBytes, spoolRoomWait)
+	}
+	m.hold = hold
+	spools, err := m.c.spoolHere()
+	if err != nil {
+		return SessionSpool{}, err
+	}
+	if m.dir, err = os.MkdirTemp(spools, "memory-*"); err != nil {
+		return SessionSpool{}, fmt.Errorf("sandbox: a directory for the harness's stores on this node's disk: %w", err)
+	}
+	return hold.scrubbing(m.dir), nil
+}
+
+// release removes what the take kept on disk, then gives its room back.
+func (m *memorySpool) release() {
+	if m.dir != "" {
+		if err := os.RemoveAll(m.dir); err != nil {
+			log.Warn("harness_stores_not_removed", "dir", m.dir, "detail", err.Error())
+		}
+	}
+	m.hold.release()
 }
 
 // memoryTakeWait bounds the take of a seat's harness memory out of its box: the
@@ -139,11 +224,20 @@ func (c *Coordinator) memoryContext(ctx context.Context) (context.Context, conte
 func (t MemoryTake) leftAll(why executorkeep.LeftOutReason) MemoryTake {
 	var left executorkeep.LeftOuts
 	for _, f := range t.Changes {
-		left.Add(f.Path, why)
+		LeaveOut(&left, f, why)
 	}
 	left.Join(t.LeftOut)
-	t.Changes, t.LeftOut = nil, left
+	t.Changes, t.Stores, t.LeftOut = nil, nil, left
 	return t
+}
+
+// LeaveOut names change f left out for why in left, a store with its size.
+func LeaveOut(left *executorkeep.LeftOuts, f executorkeep.FileChange, why executorkeep.LeftOutReason) {
+	if f.Binary {
+		left.AddStore(f.Path, why, f.Size)
+		return
+	}
+	left.Add(f.Path, why)
 }
 
 // applyMemory applies take of run's box, against the row as it stands now:
@@ -176,7 +270,7 @@ func (c *Coordinator) applyMemory(ctx context.Context, run PendingRun, take Memo
 	prov := current.MemoryAuthors.TurnProvenance
 	prov.Turn, prov.Web = current.TurnID, prov.Web || take.Web
 	left, err := c.memory.ApplyMemory(ctx, MemoryCapture{Handle: current.AgentHandle, Harness: take.Harness,
-		Provenance: prov, Changes: take.Changes, LeftOut: take.LeftOut})
+		Provenance: prov, Changes: take.Changes, LeftOut: take.LeftOut, Stores: take.Stores})
 	if err != nil {
 		log.WarnContext(ctx, "harness_memory_not_kept", "run", run.TurnID, "files", len(take.Changes),
 			"detail", err.Error())

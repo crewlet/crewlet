@@ -283,7 +283,8 @@ func TestASetsStoresAreBoundedTogetherApartFromItsText(t *testing.T) {
 	_, a := fileIn(set, "memory/a.sqlite")
 	_, b := fileIn(set, "memory/b.sqlite")
 	_, notes := fileIn(set, "memory/notes.md")
-	want := []executorkeep.LeftOut{{Path: "memory/b.sqlite", Why: executorkeep.LeftOverSet}}
+	want := []executorkeep.LeftOut{{Path: "memory/b.sqlite", Why: executorkeep.LeftOverSet,
+		Size: executorkeep.HarnessStoresMaxBytes/2 + 1}}
 	if !a || b || !notes || !slices.Equal(res.LeftOut.Files, want) {
 		t.Errorf("the set holds a %v, b %v, the notes %v and left out %+v; want a and the notes, b named %+v",
 			a, b, notes, res.LeftOut.Files, want)

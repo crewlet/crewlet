@@ -158,6 +158,14 @@ type memoryStore struct {
 	// loaded file first ([executorkeep.FileChange], [executorkeep.LeftEvicted]).
 	Unloaded []string
 
+	// Stores are the SQLite files a scope holds that are carried, each a glob
+	// over a stored path as Never's are over the home's, ending in an
+	// extension [storeExt] knows: DECLARED, never told by a file's bytes, so a
+	// harness's new database is not carried before it is measured. Each is
+	// rebuilt and scrubbed by the take and kept whole
+	// ([executorkeep.FileChange]'s Binary).
+	Stores []string
+
 	// Others, where set, names the files a take lists that are not the
 	// seat's though a scope holds them ([memoryOthers]).
 	Others memoryOthers

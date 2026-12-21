@@ -100,7 +100,7 @@ func TestAStatedPlaceIsRestoredAndTakenThere(t *testing.T) {
 	if err := os.Chmod(filepath.Join(paths.Home, "notes/s.md"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	take, err := r.TakeMemory(t.Context(), box, nil)
+	take, err := r.TakeMemory(t.Context(), box, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +175,7 @@ func TestAStatedPlaceALaunchMayNotUseIsRefused(t *testing.T) {
 			case rec.AlsoRefused[claudeAutoMemoryStored] != alsoRefused{Place: c.place, Why: c.why}:
 				t.Errorf("the record names %v, want %q refused as %q", rec.AlsoRefused, c.place, c.why)
 			}
-			take, err := r.TakeMemory(t.Context(), box, nil)
+			take, err := r.TakeMemory(t.Context(), box, nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -277,7 +277,7 @@ func TestALaunchsOwnPlaceItCannotEmptyLeavesItsScopeOut(t *testing.T) {
 	case readBoxFile(paths.Home, ".claude/agent-memory/r/MEMORY.md") != "r\n":
 		t.Errorf("the rest of the seat's memory was not restored")
 	}
-	take, err := r.TakeMemory(t.Context(), box, nil)
+	take, err := r.TakeMemory(t.Context(), box, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -371,7 +371,7 @@ func TestABoxsFirstRunAtAStatedPlaceAddsAndLosesNothing(t *testing.T) {
 	if err := os.Rename(filepath.Join(paths.Home, "elsewhere/in.md"), filepath.Join(paths.Home, "moved/in.md")); err != nil {
 		t.Fatal(err)
 	}
-	take, err := r.TakeMemory(t.Context(), box, nil)
+	take, err := r.TakeMemory(t.Context(), box, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -508,7 +508,7 @@ func TestAFirstTakeChecksThePlaceInTheBox(t *testing.T) {
 			launchClaudeMemory(t, r, box, memoryOfFiles(sandbox.HarnessMemoryFile{Path: cm + "a.md", Content: "a\n"}))
 			c.plant(t, home)
 			saidAt(t, box, filepath.Join(home, c.place)+"/")
-			take, err := r.TakeMemory(t.Context(), box, nil)
+			take, err := r.TakeMemory(t.Context(), box, nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -535,7 +535,7 @@ func TestAFirstTakeReadsAnyNumberOfTheRunsFiles(t *testing.T) {
 	for i := range n {
 		put(t, home, fmt.Sprintf("moved/%s-%d.md", name, i), "x\n")
 	}
-	take, err := r.TakeMemory(t.Context(), box, nil)
+	take, err := r.TakeMemory(t.Context(), box, nil, nil)
 	if err != nil {
 		t.Fatalf("the take failed: %v", err)
 	}
@@ -576,7 +576,7 @@ func TestAFirstTakeInABoxWithNoStatNamesItsScope(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			take, err := r.TakeMemory(t.Context(), noStat{Sandbox: box, path: bin}, nil)
+			take, err := r.TakeMemory(t.Context(), noStat{Sandbox: box, path: bin}, nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -640,7 +640,7 @@ func TestARunCannotBreakALaunchByWhatItLeavesAtTheKeptPlace(t *testing.T) {
 			if readBoxFile(dir, "a.md") != "a\n" {
 				t.Errorf("the launch did not restore the seat's memory")
 			}
-			if _, err := r.TakeMemory(t.Context(), box, nil); err != nil {
+			if _, err := r.TakeMemory(t.Context(), box, nil, nil); err != nil {
 				t.Errorf("the take failed: %v", err)
 			}
 			if got := readBoxFile("/", c.at(paths)); c.said && got != "~/notes/" {
@@ -663,7 +663,7 @@ func TestATakeKeepsOnlyItsOwnHarnesssPlace(t *testing.T) {
 		t.Fatal(err)
 	}
 	saidAt(t, box, "~/elsewhere/")
-	if _, err := r.TakeMemory(t.Context(), box, nil); err != nil {
+	if _, err := r.TakeMemory(t.Context(), box, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, h := range []string{CodexName, ClaudeCodeName} {
@@ -767,7 +767,7 @@ func TestAForgedRecordOfAStatedPlaceIsNeitherEmptiedNorRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	saidAt(t, box, "~/.claude/keep/")
-	take, err := r.TakeMemory(t.Context(), box, nil)
+	take, err := r.TakeMemory(t.Context(), box, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

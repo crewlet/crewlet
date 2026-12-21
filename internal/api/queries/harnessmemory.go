@@ -130,6 +130,10 @@ type HarnessFileRow struct {
 	Format string                `json:"format"`
 	Size   int64                 `json:"size"`
 
+	// Binary is whether it is a store of its harness's, a SQLite file kept
+	// whole and never shown as text; absent for a file of text.
+	Binary bool `json:"binary,omitempty"`
+
 	// WrittenBy is the actor of the record that last wrote the file, and
 	// WrittenAt the log's instant of it.
 	WrittenBy string    `json:"written_by" untrusted:"name"`
@@ -194,7 +198,8 @@ type HarnessFileAnswer struct {
 	// Parts are the file's text in file order: its entries as its format
 	// splits them, or the file whole as one part (key "") where Whole says
 	// why. Empty where Unreadable says why nothing was read. Each carries
-	// its entry's turn and read, so no other list of entries rides along.
+	// its entry's turn and read, so no other list of entries rides along. A
+	// store (File.Binary) is one part of no text: whose turn wrote it.
 	Parts []HarnessFilePart `json:"parts"`
 
 	// PartsOmitted counts the parts past the read's bound, none of whose
@@ -326,6 +331,11 @@ func (s Sources) seatHarnessFile(ctx context.Context, p Params) (any, error) {
 	}
 	out := HarnessFileAnswer{Handle: seat.Handle, Harness: harness, File: harnessFileRow(f).HarnessFileRow,
 		Parts: []HarnessFilePart{}, ReadLevel: fresh.Level}
+	bound := Clamp(p.Int("parts_bytes", 0), SeatHarnessFileViewMaxBytes, SeatHarnessFileViewMaxBytes)
+	if f.Binary {
+		out.Parts, _, _, err = harnessParts([]executorkeep.Entry{{}}, f.Entries, bound)
+		return out, err
+	}
 	content, err := s.HarnessMemory.OpenHarnessFile(ctx, f)
 	switch {
 	case errors.Is(err, executordomain.ErrUnreadable), errors.Is(err, executordomain.ErrNoObjects):
@@ -338,7 +348,6 @@ func (s Sources) seatHarnessFile(ctx context.Context, p Params) (any, error) {
 	}
 	var parts []executorkeep.Entry
 	parts, out.Whole = splitHarnessFile(s.harnessFormats(), f.Format, content)
-	bound := Clamp(p.Int("parts_bytes", 0), SeatHarnessFileViewMaxBytes, SeatHarnessFileViewMaxBytes)
 	if out.Parts, out.PartsOmitted, out.Cut, err = harnessParts(parts, f.Entries, bound); err != nil {
 		return nil, err
 	}
@@ -463,7 +472,7 @@ func harnessFileRow(f executordomain.HarnessFile) HarnessMemoryFile {
 		entries = append(entries, HarnessMemoryEntry{Key: e.Key, Turn: e.Turn, Read: turnRead(e.Provenance)})
 	}
 	return HarnessMemoryFile{HarnessFileRow: HarnessFileRow{Path: f.Path, Kind: f.Kind, Format: f.Format,
-		Size: f.Size, WrittenBy: f.WrittenBy, WrittenAt: f.WrittenAt.UTC()}, Entries: entries}
+		Size: f.Size, Binary: f.Binary, WrittenBy: f.WrittenBy, WrittenAt: f.WrittenAt.UTC()}, Entries: entries}
 }
 
 // leftOutRow is what a set's newest apply left out as this surface shows it,

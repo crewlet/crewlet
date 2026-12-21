@@ -342,7 +342,7 @@ func TestAQwenBoxWhoseKeyWouldEndItsSessionLeavesItsProjectNotesUnkeyed(t *testi
 		string(got) != "- [b](user/b.md) — b\n" {
 		t.Errorf("the box's user notes read %q (%v), want the seat's", got, err)
 	}
-	take, err := r.TakeMemory(ctx, box, nil)
+	take, err := r.TakeMemory(ctx, box, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

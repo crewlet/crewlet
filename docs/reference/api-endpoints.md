@@ -7502,7 +7502,8 @@ own), on every page, empty for none.
 A page holds whole harnesses, in name order, as many as one answer of the
 estate holds; `next_cursor`, absent on the last page, is the `cursor` of the
 next. A file's `kind` is `memory`, `skill` or `instructions`; its `format` is
-how its harness's entries are split. A skill's file names its directory
+how its harness's entries are split; `binary` (absent when false) marks a
+database its harness keeps, carried whole and never shown as text. A skill's file names its directory
 (`skill`) and the files a delete of that skill takes its record out of
 (`skill_records`, unless another kept skill carries its name; absent for a
 skill its harness does not load, such as an archived one). Each entry names its `key` in that format
@@ -7556,7 +7557,9 @@ crosses it ends on a character boundary, the parts after it are counted in
 reader may ask for less with `parts_bytes` (never more): the assistant's read
 asks for 4 KiB, the file's opening, so what it is sent arrives whole in the
 16 KiB its model reads of a step, which reads the answer encoded once more.
-A file kept
+A database
+(`file.binary`) answers one part of no text, naming the turn that wrote it. Any
+other file kept
 in the object store is opened on the node that answers; one that no longer
 opens (gone, or sealed under a key this node lacks) or a node with no object
 store answers `parts: []` and `unreadable`, the engine's sentence of why, never

@@ -107,7 +107,7 @@ func TestTheSeatsMemoryIsRestoredAndATakeHandsBackWhatTheRunChanged(t *testing.T
 	if raw, _ := os.ReadFile(filepath.Join(dir, "build.md")); string(raw) != "make build\n" {
 		t.Errorf("build.md restored as %q", raw)
 	}
-	untouched, err := r.TakeMemory(ctx, box, nil)
+	untouched, err := r.TakeMemory(ctx, box, nil, nil)
 	switch {
 	case err != nil:
 		t.Fatalf("TakeMemory: %v", err)
@@ -126,7 +126,7 @@ func TestTheSeatsMemoryIsRestoredAndATakeHandsBackWhatTheRunChanged(t *testing.T
 	if err = os.Symlink("/etc/passwd", filepath.Join(dir, "link.md")); err != nil {
 		t.Fatal(err)
 	}
-	take, err := r.TakeMemory(ctx, box, []string{secret})
+	take, err := r.TakeMemory(ctx, box, []string{secret}, nil)
 	if err != nil {
 		t.Fatalf("TakeMemory: %v", err)
 	}
@@ -188,11 +188,11 @@ func TestWhatALaunchDeliversIntoTheMemoryIsNeverTheSeats(t *testing.T) {
 	if raw, _ := os.ReadFile(filepath.Join(dir, "delivered.md")); string(raw) != "the launch's copy\n" {
 		t.Errorf("the restore wrote over a file the launch delivered: %q", raw)
 	}
-	if take, err := r.TakeMemory(ctx, box, nil); err != nil || !take.Empty() {
+	if take, err := r.TakeMemory(ctx, box, nil, nil); err != nil || !take.Empty() {
 		t.Fatalf("a take of an untouched box with a delivered file = %+v, %v", take, err)
 	}
 	put(t, dir, "delivered.md", "rewritten by the run\n")
-	take, err := r.TakeMemory(ctx, box, nil)
+	take, err := r.TakeMemory(ctx, box, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +215,7 @@ func TestWhatALaunchDeliversIntoTheMemoryIsNeverTheSeats(t *testing.T) {
 	if _, err = os.Stat(filepath.Join(dir2, "kept.md")); err != nil {
 		t.Errorf("a launch carrying no memory emptied the scope: %v", err)
 	}
-	if take, err := r2.TakeMemory(ctx, box2, nil); err != nil || take.Launch != "" || !take.Empty() {
+	if take, err := r2.TakeMemory(ctx, box2, nil, nil); err != nil || take.Launch != "" || !take.Empty() {
 		t.Errorf("a take after a launch carrying no memory = %+v, %v", take, err)
 	}
 }
@@ -241,13 +241,13 @@ func TestARunsOwnWebToolMarksItsTake(t *testing.T) {
 	if err := box.WriteFile(ctx, paths.Stream(), []byte(`{"type":"assistant","message":{"content":[]}}`+"\n")); err != nil {
 		t.Fatal(err)
 	}
-	if take, err := r.TakeMemory(ctx, box, nil); err != nil || take.Web {
+	if take, err := r.TakeMemory(ctx, box, nil, nil); err != nil || take.Web {
 		t.Fatalf("a run that called no web tool is flagged web: %+v, %v", take, err)
 	}
 	if err := box.WriteFile(ctx, paths.Stream(), []byte(`{"type":"tool_use","id":"t1","name":"WebFetch","input":{}}`+"\n")); err != nil {
 		t.Fatal(err)
 	}
-	if take, err := r.TakeMemory(ctx, box, nil); err != nil || !take.Web {
+	if take, err := r.TakeMemory(ctx, box, nil, nil); err != nil || !take.Web {
 		t.Fatalf("a run that called WebFetch is not flagged web: %+v, %v", take, err)
 	}
 }
@@ -294,7 +294,7 @@ func TestAnotherNodesTakeSeesTheWebTheRunSaw(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Attach: %v", err)
 	}
-	take, err := NewClaudeCode().TakeMemory(ctx, attached, nil)
+	take, err := NewClaudeCode().TakeMemory(ctx, attached, nil, nil)
 	if err != nil {
 		t.Fatalf("TakeMemory: %v", err)
 	}
@@ -368,7 +368,7 @@ func TestACarriedSkillsScriptStillRunsAfterASeatMove(t *testing.T) {
 			}
 			taken := func(box sandbox.Sandbox) map[string]executorkeep.FileChange {
 				t.Helper()
-				take, err := r.TakeMemory(t.Context(), box, nil)
+				take, err := r.TakeMemory(t.Context(), box, nil, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -640,7 +640,7 @@ func TestARunCannotBreakATakeOrALaunchByWhatItLeavesInTheWorkDirectory(t *testin
 				}
 				lockedDir(t, paths.Home, rel+"/locked")
 			}
-			take, err := r.TakeMemory(ctx, box, nil)
+			take, err := r.TakeMemory(ctx, box, nil, nil)
 			switch {
 			case err != nil:
 				t.Errorf("the take failed: %v", err)
@@ -664,7 +664,7 @@ func TestARunCannotBreakATakeOrALaunchByWhatItLeavesInTheWorkDirectory(t *testin
 			if readBoxFile(dir, "a.md") != "a\n" {
 				t.Errorf("the launch did not restore the seat's memory")
 			}
-			if _, err := r.TakeMemory(ctx, box, nil); err != nil {
+			if _, err := r.TakeMemory(ctx, box, nil, nil); err != nil {
 				t.Errorf("the take after the launch failed: %v", err)
 			}
 		})
@@ -690,7 +690,7 @@ func TestAScopeTheTakeCannotListIsUnlisted(t *testing.T) {
 	}
 	lockedDir(t, paths.Home, rel+"/locked")
 	put(t, paths.Home, ".claude/agent-memory/r/MEMORY.md", "r, changed\n")
-	take, err := r.TakeMemory(t.Context(), box, nil)
+	take, err := r.TakeMemory(t.Context(), box, nil, nil)
 	if err != nil {
 		t.Fatalf("the take failed: %v", err)
 	}

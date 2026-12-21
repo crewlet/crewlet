@@ -673,7 +673,12 @@ func (p *harnessPlanner) format(name string) executorkeep.Format {
 // leave names a file the change does not keep, and marks it gone where the
 // set holds none, so no index entry names it.
 func (p *harnessPlanner) leave(path string, why executorkeep.LeftOutReason) {
-	p.leftOut.Add(path, why)
+	p.leaveSized(path, why, 0)
+}
+
+// leaveSized is leave of a store of size bytes, 0 for any other file.
+func (p *harnessPlanner) leaveSized(path string, why executorkeep.LeftOutReason, size int64) {
+	p.leftOut.AddStore(path, why, size)
 	if p.stored(path) == nil {
 		p.goneMark(path)
 	}
@@ -1132,7 +1137,11 @@ func (p *harnessPlanner) bound() {
 			} else if f != nil {
 				kept, files, keyed = kept+f.KeptBytes, files+1, keyed+keyedOf(f.Entries)
 			}
-			p.leave(put.path, executorkeep.LeftOverSet)
+			size := int64(0)
+			if store {
+				size = cost
+			}
+			p.leaveSized(put.path, executorkeep.LeftOverSet, size)
 			left[put.path] = true
 			continue
 		}

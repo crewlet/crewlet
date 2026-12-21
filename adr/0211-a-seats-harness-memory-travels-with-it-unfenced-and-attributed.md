@@ -71,6 +71,11 @@
   - `internal/sandbox/executor.TestAPriorPlaceThatWillNotEmptyLeavesNoScopeOut`
   - `internal/sandbox/executor.TestAPlaceIsForgottenOnceTheHarnessKeepsNoMemory`
   - `internal/api/queries.TestASeatsHolderIsToldWhereAVendorKeepsItsHarnessMemory`
+  - `internal/sandbox/executor.TestADeclaredStoreTravelsWithItsSeatsMemory`
+  - `internal/sandbox/executor.TestAStoreATakeCannotKeepIsNamedWithItsSize`
+  - `internal/sandbox/executor.TestAStoreNotRestoredWholeLeavesTheSeatsCopyStanding`
+  - `internal/engine.TestATakesStoreIsSealedOrNamedWithItsSize`
+  - `internal/executordomain.TestASetsStoresAreBoundedTogetherApartFromItsText`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -228,3 +233,21 @@ can fill any file in the home; a racer inside the box between the check and
 the write, which is that box's own compromise. Grok Build, the other runner
 that may share a home, loads no instructions below its start directory
 (2.0.15, measured), so a place below it adds nothing it loads.
+
+## Amendment: a harness's database is carried whole, rebuilt
+
+A harness that keeps what it learns in a SQLite database has no text to merge
+by entry, and leaving the database behind loses that memory at every box. So
+a store its runner's row declares is carried whole. The take never copies the
+file: it rebuilds it row by row with the job's values scrubbed out, as a
+session's store is, so neither a freed page nor a write-ahead log carries one
+out of the box.
+
+What this decision refused of an archive holds of one store: of two turns that
+both changed it, the one applied last stands. It is taken because no other
+merge is the engine's to make. Merging rows needs the meaning of a schema its
+vendor changes at any release, and a wrong merge is a database the harness
+refuses to open, which loses all of it. The loss is held to the one file: the
+text beside it still merges by entry, and a store neither run changed is never
+written. A store is declared by path, never told by its bytes, so a harness's
+new database is not carried before it is measured.

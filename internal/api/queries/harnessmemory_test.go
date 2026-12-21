@@ -486,6 +486,37 @@ func TestAnObjectBackedFileOpensFromTheStore(t *testing.T) {
 	}
 }
 
+// A STORE IS LISTED AS ONE AND NEVER OPENED AS TEXT: its row says it is binary
+// beside its size, and its own read names the turn that wrote it in one part
+// of no text, reading no object, so nothing says it is unreadable.
+//
+// Mutations, each red: leave the mark off its row, or open it as a text file.
+func TestAStoreIsListedAsOneAndNeverReadAsText(t *testing.T) {
+	t.Parallel()
+	h := newHarnessLog(t)
+	turn := anyTurn()
+	content := "SQLite format 3\x00" + strings.Repeat("\x01", 200)
+	object, err := h.store.PutHarnessStore(t.Context(), "ana", "codex", "state.sqlite", strings.NewReader(content),
+		int64(len(content)), executorkeep.FileDigest(content))
+	if err != nil {
+		t.Fatal(err)
+	}
+	put := inline("state.sqlite", executorkeep.WholeFile.Name(), content, wholeBy(turn.Turn))
+	put.Binary, put.Content, put.Object, put.ObjectHash = true, "", object.Object.Key.String(), string(object.Object.Hash)
+	put.ObjectSize, put.ContentKey = object.Object.Size, object.ContentKey
+	h.write(t, executordomain.OpHarnessApply, executordomain.HarnessFiles{Turn: turn, Handle: "ana", Harness: "codex",
+		Put: []executordomain.HarnessPut{put}})
+
+	file := harnessFile(t, h, "codex", "state.sqlite")
+	if !file.File.Binary || file.File.Size != int64(len(content)) {
+		t.Errorf("the store's row is %+v, want it binary at %d bytes", file.File, len(content))
+	}
+	if len(file.Parts) != 1 || file.Parts[0].Text != "" || file.Parts[0].Turn != turn.Turn ||
+		file.Unreadable != "" || file.Whole != "" || file.Cut {
+		t.Errorf("the store reads %+v, want one part of no text naming its turn", file)
+	}
+}
+
 // oversized is a seat whose one file holds content past any file's cap,
 // which only a reader that skips the log's bounds could hand over.
 type oversized struct {
@@ -729,6 +760,8 @@ func newContractHarness() *contractHarness {
 	skill.Kind = executorkeep.FileSkill
 	usage := file("skills/.usage.json", executorkeep.HermesSkillUsage.Name(), "{}", true, byTurn)
 	usage.Kind = executorkeep.FileSkill
+	store := file("state.sqlite", whole, "", false, byTurn)
+	store.Binary = true
 	return &contractHarness{files: map[string]executordomain.HarnessFile{
 		"skills/.usage.json":     usage,
 		"CLAUDE.md":              file("CLAUDE.md", whole, "answer in English", true, byTurn),
@@ -736,6 +769,7 @@ func newContractHarness() *contractHarness {
 		"lines.md":               file("lines.md", "line_list", "one\ntwo", true, byTurn),
 		"sealed.md":              file("sealed.md", whole, "", false, executordomain.HarnessEntry{}),
 		"skills/deploy/SKILL.md": skill,
+		"state.sqlite":           store,
 	}}
 }
 

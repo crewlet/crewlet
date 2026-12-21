@@ -55,6 +55,9 @@ interface HarnessFileRow {
   /** The format its entries are split by (`whole_file`). */
   format: string;
   size: number;
+  /** A store of its harness's, a SQLite file kept whole and never shown as
+   *  text; absent for a file of text. */
+  binary?: boolean;
   /** The actor of the record that last wrote it, and when. */
   written_by: string;
   written_at: string;
@@ -153,7 +156,8 @@ export interface HarnessFileAnswer {
   handle: string;
   harness: string;
   /** In file order, each with its entry's turn and read; empty where
-   *  `unreadable` says why nothing was read. */
+   *  `unreadable` says why nothing was read. A store (`file.binary`) is one
+   *  part of no text. */
   parts: HarnessFilePart[];
   /** How many parts past the read's bound were left out whole. */
   parts_omitted: number;

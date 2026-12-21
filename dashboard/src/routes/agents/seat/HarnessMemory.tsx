@@ -316,6 +316,7 @@ export function HarnessFileRow({
             {FILE_KIND_LABELS[file.kind]}
           </Tag>
           <span className="t-caption">{fmtBytes(file.size)}</span>
+          {file.binary && <span className="t-caption">database</span>}
           {file.entries.length > 1 && (
             <span className="t-caption">{plural(file.entries.length, "entry", "entries")}</span>
           )}
@@ -373,6 +374,11 @@ export function HarnessFileView({ answer, skill }: { answer: HarnessFileAnswer; 
   return (
     <div className="col gap-1">
       {answer.whole && <p className="t-caption">Shown whole: {answer.whole}</p>}
+      {answer.file.binary && (
+        <p className="t-caption">
+          A database its harness keeps, carried whole: it has no text to show.
+        </p>
+      )}
       {answer.parts.map((part, i) => (
         <HarnessPartView
           key={`${part.key}#${i}`}
@@ -381,6 +387,7 @@ export function HarnessFileView({ answer, skill }: { answer: HarnessFileAnswer; 
           path={answer.file.path}
           part={part}
           deletable={!skill}
+          text={!answer.file.binary}
         />
       ))}
       {answer.cut && (
@@ -398,19 +405,22 @@ export function cutWords(shown: number, size: number, omitted: number): string {
 }
 
 /** One part of a file: its key, its text as the file holds it, and its turn's
- *  marks; a keyed one with its own delete where `deletable`, false in a skill. */
+ *  marks; a keyed one with its own delete where `deletable`, false in a skill.
+ *  A store's part has no `text`: its turn and marks alone. */
 export function HarnessPartView({
   handle,
   harness,
   path,
   part,
   deletable,
+  text,
 }: {
   handle: string;
   harness: string;
   path: string;
   part: HarnessFilePart;
   deletable: boolean;
+  text: boolean;
 }) {
   return (
     <div className="thread-entry">
@@ -425,12 +435,14 @@ export function HarnessPartView({
         </div>
       )}
       {part.read && <TurnReadMarks read={part.read} />}
-      <CodeBlock
-        plain
-        focusWhenScrollable
-        label={part.key ? `${path}: ${part.key}` : path}
-        code={part.text}
-      />
+      {text && (
+        <CodeBlock
+          plain
+          focusWhenScrollable
+          label={part.key ? `${path}: ${part.key}` : path}
+          code={part.text}
+        />
+      )}
     </div>
   );
 }

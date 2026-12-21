@@ -305,9 +305,18 @@ func (a *storeAside) rebuildInto(ctx context.Context, plan *tarPlan, s scrubber,
 		if e.storeAt < 0 {
 			return errStoreRefused(e.name, "the archive holds its write-ahead log without the store")
 		}
-		if err := a.rebuildOne(ctx, e, plan, s, ended); err != nil {
+		var n *counted
+		if err := a.rebuildOne(ctx, e, plan.gate, s, ended, func() (io.Writer, error) {
+			if err := writeMemberHeader(plan.spool, e.kept, e.mode, e.modTime); err != nil {
+				return nil, err
+			}
+			plan.members.putByte(tar.TypeReg)
+			n = &counted{w: plan.spool}
+			return n, nil
+		}); err != nil {
 			return err
 		}
+		plan.members.putNumber(uint64(n.n))
 		a.forget(e)
 		if err := plan.holdPast(); err != nil {
 			return err
@@ -316,9 +325,10 @@ func (a *storeAside) rebuildInto(ctx context.Context, plan *tarPlan, s scrubber,
 	return nil
 }
 
-// rebuildOne rebuilds e into the plan's spool in the room its rebuild reserves
-// of the node's (executorkeep.StoreRebuildBytes): its store and log unpacked
-// for the driver, their gzip given back to the spool, and the copy.
+// rebuildOne rebuilds e into what into opens, once e is unpacked, in the room
+// its rebuild reserves of the node's (executorkeep.StoreRebuildBytes): its
+// store and log unpacked for the driver, their gzip given back to the spool,
+// and the copy.
 //
 // LOCK ORDER: the take's spool room (held since before the scrub), then the
 // scrub's large slot for a store past [scrubPieceBaseBytes], as any one text
@@ -326,9 +336,9 @@ func (a *storeAside) rebuildInto(ctx context.Context, plan *tarPlan, s scrubber,
 // may hold already ([tarPlan.holdPast]), then the rebuild room. A holder of
 // the rebuild room waits for neither, the spool's writes refusing rather than
 // waiting, so a take waiting for it holds nothing its holders wait for.
-func (a *storeAside) rebuildOne(ctx context.Context, e *asideStore, plan *tarPlan, s scrubber,
-	ended func() error) error {
-	if gate := plan.gate; gate.hold != nil && e.storeN+e.logN > scrubPieceBaseBytes {
+func (a *storeAside) rebuildOne(ctx context.Context, e *asideStore, gate pieceGate, s scrubber,
+	ended func() error, into func() (io.Writer, error)) error {
+	if gate.hold != nil && e.storeN+e.logN > scrubPieceBaseBytes {
 		if err := gate.hold(); err != nil {
 			return err
 		}
@@ -354,16 +364,11 @@ func (a *storeAside) rebuildOne(ctx context.Context, e *asideStore, plan *tarPla
 	}
 	a.drop(e.packedPath(false), &e.storeZ)
 	a.drop(e.packedPath(true), &e.logZ)
-	if err := writeMemberHeader(plan.spool, e.kept, e.mode, e.modTime); err != nil {
+	dst, err := into()
+	if err != nil {
 		return err
 	}
-	plan.members.putByte(tar.TypeReg)
-	n := &counted{w: plan.spool}
-	if err := rebuildStore(ctx, e, n, s, ended); err != nil {
-		return err
-	}
-	plan.members.putNumber(uint64(n.n))
-	return nil
+	return rebuildStore(ctx, e, dst, s, ended)
 }
 
 // unpack writes e's store and its log out of their gzip, for the driver to

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"sync"
 	"testing"
@@ -307,12 +308,13 @@ type memoryBeforeSession struct {
 	session func(ctx context.Context) // told the session's take's context as it begins
 }
 
-func (r memoryBeforeSession) TakeMemory(ctx context.Context, box Sandbox, scrub []string) (MemoryTake, error) {
+func (r memoryBeforeSession) TakeMemory(ctx context.Context, box Sandbox, scrub []string,
+	room MemoryRoom) (MemoryTake, error) {
 	*r.order = append(*r.order, "memory")
 	if err := r.hold(ctx); err != nil {
 		return MemoryTake{}, err
 	}
-	return r.FakeRunner.TakeMemory(ctx, box, scrub)
+	return r.FakeRunner.TakeMemory(ctx, box, scrub, room)
 }
 
 func (r memoryBeforeSession) TakeSession(ctx context.Context, box Sandbox, take SessionTake) (TakenSession, error) {
@@ -429,4 +431,96 @@ func TestTheBoxReadBudgetHoldsTheMemorysTake(t *testing.T) {
 	if memoryTakeWait != 6*time.Minute {
 		t.Errorf("a take of the memory is given %v, and the docs say six minutes", memoryTakeWait)
 	}
+}
+
+// roomTaker is a runner whose memory take asks for its room, twice, and hands
+// on a store in it.
+type roomTaker struct {
+	*FakeRunner
+	dir *string
+	err *error
+}
+
+func (r roomTaker) TakeMemory(ctx context.Context, box Sandbox, scrub []string, room MemoryRoom) (MemoryTake, error) {
+	at, err := room(ctx)
+	if err == nil {
+		again, _ := room(ctx)
+		if *r.dir = at.Dir; again.Dir != at.Dir {
+			err = errors.New("a second asking was answered another room")
+		}
+	}
+	*r.err = err
+	if err != nil {
+		return MemoryTake{}, err
+	}
+	take, err := r.FakeRunner.TakeMemory(ctx, box, scrub, room)
+	take.Stores = map[string]*HarnessStore{"a.sqlite": {Size: 1}}
+	return take, err
+}
+
+// A MEMORY TAKE'S ROOM IS HELD UNTIL ITS STORES ARE APPLIED, AND GIVEN BACK
+// BEFORE THE SESSION'S TAKE ASKS FOR IT: one directory of the take's own, there
+// while the apply reads the stores and gone after, and one take's room, so a
+// node whose room holds one take still keeps the session.
+//
+// Mutations, each red: give the room back before the apply, or never; make a
+// directory at each asking; drop the stores from what is applied.
+func TestAMemoryTakesRoomIsHeldUntilItsStoresAreApplied(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, _, _ := keepingRig(t)
+		co := rig.coordinator
+		var dir string
+		var asked error
+		held, there := int64(-1), false
+		writes := &memoryApplies{}
+		co.memory = memoryApplied{MemoryWrites: writes, before: func() {
+			held = co.spoolRoom.heldBytes()
+			_, err := os.Stat(dir)
+			there = dir != "" && err == nil
+		}}
+		rig.runner.Memory = func(context.Context, Sandbox) MemoryTake {
+			return MemoryTake{Harness: "claude-code", Launch: "launch-digest",
+				Changes: []executorkeep.FileChange{memoryChange("a.md", "a")}}
+		}
+		manager, err := NewManager(ManagerOptions{Providers: map[Placement]Provider{Direct: rig.provider},
+			Runners: map[string]Runner{"claude-code": roomTaker{FakeRunner: rig.runner, dir: &dir, err: &asked}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rig.launchWith("t1", restoredAt("launch-digest"))
+		rig.handOver(t, "t1", HandedSecrets{Values: []string{handedToken}})
+		co.SetManager(manager)
+		if _, _, err = co.readBox(t.Context(), rig.get("t1"), BoxReadCollect); err != nil || asked != nil {
+			t.Fatalf("readBox: %v; the take's room: %v", err, asked)
+		}
+		rig.awaitKeeps()
+		if held != takeRoomBytes || !there {
+			t.Errorf("the apply ran with %d bytes of room held and the take's directory there %v, want %d and true",
+				held, there, takeRoomBytes)
+		}
+		if got := writes.applied(); len(got) != 1 || got[0].Stores["a.sqlite"] == nil {
+			t.Errorf("the apply was handed %+v, want the take's store", got)
+		}
+		if _, err = os.Stat(dir); !os.IsNotExist(err) {
+			t.Errorf("the take's directory outlived it (stat: %v)", err)
+		}
+		if left := co.spoolRoom.heldBytes(); left != 0 {
+			t.Errorf("%d bytes of the room are still held once the read is over", left)
+		}
+		if row := rig.get("t1"); row.Capture == nil || row.Capture.State != CaptureLanded {
+			t.Errorf("the session came to %+v, want it kept", row.Capture)
+		}
+	})
+}
+
+// memoryApplied is writes, telling before each apply.
+type memoryApplied struct {
+	MemoryWrites
+	before func()
+}
+
+func (m memoryApplied) ApplyMemory(ctx context.Context, c MemoryCapture) (executorkeep.LeftOuts, error) {
+	m.before()
+	return m.MemoryWrites.ApplyMemory(ctx, c)
 }

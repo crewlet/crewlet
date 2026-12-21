@@ -3,6 +3,8 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"slices"
 	"strings"
 	"testing"
@@ -35,8 +37,31 @@ func (l *harnessLog) ApplyHarnessTurn(_ context.Context, _ executordomain.Call,
 	return executordomain.HarnessResult{LeftOut: t.LeftOut}, l.err
 }
 
-// harnessSeals seals every file it is handed, by path.
-type harnessSeals struct{ sealed []string }
+// harnessSeals seals every file it is handed, by path, a store by what it
+// read of it, or refuses each store with refuse.
+type harnessSeals struct {
+	sealed []string
+	stores map[string]string
+	refuse error
+}
+
+func (s *harnessSeals) PutHarnessStore(_ context.Context, _, _, path string, r io.Reader, size int64,
+	_ string) (executorkeep.SealedObject, error) {
+	if s.refuse != nil {
+		return executorkeep.SealedObject{}, s.refuse
+	}
+	raw, err := io.ReadAll(r)
+	if s.stores == nil {
+		s.stores = map[string]string{}
+	}
+	s.stores[path] = string(raw)
+	return executorkeep.SealedObject{Object: objstore.Object{Key: objstore.Key(uuid.New()), Size: size},
+		ContentKey: "k1"}, err
+}
+
+func (s *harnessSeals) OpenHarnessStore(_ context.Context, f executordomain.HarnessFile) (io.ReadCloser, error) {
+	return io.NopCloser(strings.NewReader("the store at " + f.Path)), nil
+}
 
 func (s *harnessSeals) PutHarnessFile(_ context.Context, _, _, path, content string) (executorkeep.SealedObject, error) {
 	s.sealed = append(s.sealed, path)
@@ -243,5 +268,64 @@ func TestALaunchHandsItsBoxEachFilesExecutableBit(t *testing.T) {
 		{Path: "skills/deploy/run.sh", Content: "b", Executable: true}}
 	if !slices.Equal(mem.Files, want) {
 		t.Errorf("the box is handed %+v, want %+v", mem.Files, want)
+	}
+}
+
+// A TAKE'S STORE IS SEALED FROM WHERE THE TAKE HELD IT, whatever its size, and
+// its change names the object; one that cannot be sealed is named with its
+// size and handed on as no change, which would read as its removal. A store
+// the run removed is handed on as it is.
+//
+// Mutations, each red: send a store with no object, leave a failed one in the
+// apply, drop its size, or seal a removal.
+func TestATakesStoreIsSealedOrNamedWithItsSize(t *testing.T) {
+	t.Parallel()
+	const at, content = "db/state.sqlite", "a store's bytes"
+	store := executorkeep.FileChange{Path: at, Kind: executorkeep.FileMemory, Format: executorkeep.WholeFile.Name(),
+		Digest: executorkeep.FileDigest(content), Size: int64(len(content)), Binary: true}
+	gone := executorkeep.FileChange{Path: "db/old.sqlite", Kind: executorkeep.FileMemory, Binary: true,
+		Format: executorkeep.WholeFile.Name(), Base: &executorkeep.FileBase{Digest: store.Digest}}
+	c := sandbox.MemoryCapture{Handle: "swe", Harness: "codex", Changes: []executorkeep.FileChange{store, gone},
+		Stores: map[string]*sandbox.HarnessStore{at: {Size: store.Size, Digest: store.Digest,
+			Open: func(context.Context) (io.ReadCloser, error) {
+				return io.NopCloser(strings.NewReader(content)), nil
+			}}}}
+	for name, refuse := range map[string]error{"sealed": nil, "refused": errors.New("the object store is full")} {
+		log, seals := &harnessLog{}, &harnessSeals{refuse: refuse}
+		left, err := writesOver(log, seals, true).ApplyMemory(t.Context(), c)
+		if err != nil || len(log.turns) != 1 {
+			t.Fatalf("%s: the apply came to %v with %d turns", name, err, len(log.turns))
+		}
+		files := log.turns[0].Files
+		if last := files[len(files)-1]; last.Path != gone.Path || !last.Removed() {
+			t.Errorf("%s: the removed store was handed on as %+v", name, last)
+		}
+		want := []executorkeep.LeftOut{{Path: at, Why: executorkeep.LeftNoRoom, Size: store.Size}}
+		switch {
+		case refuse == nil && (len(files) != 2 || files[0].Object == nil || seals.stores[at] != content || !left.Empty()):
+			t.Errorf("the store was handed on as %+v, sealed as %q, with %+v left out", files, seals.stores[at], left)
+		case refuse != nil && (len(files) != 1 || !slices.Equal(left.Files, want)):
+			t.Errorf("a store not sealed was handed on in %+v with %+v left out, want %+v", files, left.Files, want)
+		}
+	}
+}
+
+// A LAUNCH HANDS ITS BOX A STORE TO STREAM, never its bytes as text. Mutation:
+// open it as a text file.
+func TestALaunchHandsItsBoxAStoreToStream(t *testing.T) {
+	t.Parallel()
+	mem, err := readMemory(t.Context(), harnessReads{files: []executordomain.HarnessFile{
+		{Path: "db/state.sqlite", Binary: true, Size: 30, Digest: "d"}}}, &harnessSeals{}, "swe", "codex")
+	if err != nil || len(mem.Files) != 1 || mem.Files[0].Store == nil {
+		t.Fatalf("the box is handed %+v, %v, want one store", mem, err)
+	}
+	f := mem.Files[0]
+	body, err := f.Store.Open(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := io.ReadAll(body)
+	if string(raw) != "the store at db/state.sqlite" || f.Store.Size != 30 || f.Store.Digest != "d" || f.Content != "" {
+		t.Errorf("the store handed over is %+v reading %q", f, raw)
 	}
 }

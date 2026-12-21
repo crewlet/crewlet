@@ -247,6 +247,25 @@ test("a file read whole says why, and an unreadable one says why it shows nothin
   expect(screen.getByText(/its object is gone/)).toBeTruthy();
 });
 
+// A STORE HAS NO TEXT: its row says it is a database, and opening it says so
+// beside the turn that wrote it, with no empty code box a reader takes for an
+// empty file.
+test("a store says it is a database and whose turn wrote it, with no text", () => {
+  const store = file({ path: "state.sqlite", binary: true, size: 38 * 1024 * 1024 });
+  const { container } = render(
+    <Router>
+      <HarnessFileRow handle="ana" harness="codex" file={store} now={NOW} />
+      <HarnessFileView
+        answer={answer({ file: store, parts: [{ key: "", text: "", turn_id: TURN, read: null }] })}
+      />
+    </Router>,
+  );
+  expect(screen.getByText("database")).toBeTruthy();
+  expect(screen.getByText(/it has no text to show/)).toBeTruthy();
+  expect(screen.getByRole("link", { name: TURN })).toBeTruthy();
+  expect(container.querySelector("pre")).toBeNull();
+});
+
 // PAST WHERE THE COUNT STOPPED, the screen says "over" that many: the engine
 // stopped telling authors apart there, so the number is a floor.
 test("a count that stopped says over that many more", () => {
