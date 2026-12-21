@@ -24,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/tools"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // The meets an executor's run calls or is called to (docs/concepts/meets.md),
@@ -375,20 +376,12 @@ func (d *meetDesk) Answer(ctx context.Context, t *turnctx.Turn, job string, id u
 
 // Read is meet id as its rows across the fleet hold it ([eventfan.Fleet.Meet]),
 // the record's seats where it is kept still, for a seat that called it or was
-// called to it, from any run of it.
-// errMeetUnread is a read on a node with no event history: the run is told
-// where the meet's words are instead, since it may need them to go on.
-var errMeetUnread = errors.New("engine: this node keeps no event history, so it reads no meet: the " +
-	"messages the meet addressed to this seat are in the session of the seat's run that was in it, " +
-	"and what it settled is posted where the work lives")
-
+// called to it, from any run of it. Where a node keeping the history did not
+// answer, a meet found is said to be incomplete, and one not found is
+// [builtin.ErrMeetUnheard], never unknown: it may be in that node's part.
 func (d *meetDesk) Read(ctx context.Context, t *turnctx.Turn, id uuid.UUID, after int) (builtin.MeetRead, error) {
 	const tool = builtin.ReadMeetTool
-	fleet := d.engine.History()
-	if fleet == nil || d.engine.meets == nil {
-		return builtin.MeetRead{}, d.fail(ctx, tool, t, id.String(), errMeetUnread)
-	}
-	detail, coverage, err := fleet.Meet(ctx, id)
+	detail, coverage, err := d.engine.History().Meet(ctx, id)
 	if err != nil {
 		return builtin.MeetRead{}, d.fail(ctx, tool, t, id.String(), err)
 	}
@@ -402,6 +395,9 @@ func (d *meetDesk) Read(ctx context.Context, t *turnctx.Turn, id uuid.UUID, afte
 	read, found := meetReadOf(id, detail.Rows, record, after)
 	seat := t.Seat.Handle()
 	switch {
+	case !found && !coverage.Complete:
+		return builtin.MeetRead{}, d.fail(ctx, tool, t, id.String(), fmt.Errorf("engine: read meet %s, "+
+			"unanswered by %s: %w", id, words.And(coverage.Missing()), builtin.ErrMeetUnheard))
 	case !found:
 		return builtin.MeetRead{}, d.refuse(ctx, tool, t, id.String(), builtin.MeetRefusedUnknown,
 			"No meet has that id: check the id the call answered.")
@@ -411,10 +407,25 @@ func (d *meetDesk) Read(ctx context.Context, t *turnctx.Turn, id uuid.UUID, afte
 		return builtin.MeetRead{}, d.refuse(ctx, tool, t, id.String(), builtin.MeetRefusedNotIn,
 			"Your seat neither called that meet nor was called to it, so it reads none of it.")
 	}
-	read.Cut = read.Cut || detail.Cut || !coverage.Complete
+	switch {
+	case !coverage.Complete:
+		read.Incomplete = meetReadUnheard
+	case detail.Cut:
+		read.Incomplete = meetReadCut
+	}
 	d.count(ctx, tool, meetCallRead, t, id.String(), nil)
 	return read, nil
 }
+
+// meetReadUnheard and meetReadCut are a read's [builtin.MeetRead.Incomplete]:
+// a node keeping the history that did not answer, and rows past one read's
+// bound or this build's reading.
+const (
+	meetReadUnheard = "A node that keeps the company's history did not answer, so messages, seats or " +
+		"answers of this meet may be missing: read it again shortly for the rest."
+	meetReadCut = "Only part of this meet could be read: some of its rows were past what one read carries, " +
+		"or written by a newer build."
+)
 
 // meetReadOf is meet id as rows hold it, the messages past after, its seats
 // the record's where it is kept still (it alone says which were needed), and
@@ -432,7 +443,7 @@ func meetReadOf(id uuid.UUID, rows []store.EventRecord, record *meet.Meet, after
 	for _, row := range rows {
 		var ev events.Event
 		if err := json.Unmarshal(row.Payload, &ev); err != nil || ev.Data == nil {
-			out.Cut = true
+			out.Incomplete = meetReadCut
 			continue
 		}
 		found = true

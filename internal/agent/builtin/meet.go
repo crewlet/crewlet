@@ -211,7 +211,8 @@ type MeetAnswer struct {
 
 // MeetRead is a meet as `read_meet` answers it, from its event rows: what it
 // was for, who was in it, its messages in order, and its outcome with the
-// seats' answers. Cut is a read that could not hold every row.
+// seats' answers. Incomplete, where set, says why some of it may be missing,
+// so a message not read is never taken for one never said.
 type MeetRead struct {
 	Meet         string           `json:"meet_id"`
 	Summary      string           `json:"summary" untrusted:"name"`
@@ -224,8 +225,14 @@ type MeetRead struct {
 	Participants []MeetSeat       `json:"participants"`
 	Messages     []MeetMessage    `json:"messages"`
 	Answers      []MeetAnswer     `json:"answers,omitempty"`
-	Cut          bool             `json:"cut,omitempty"`
+	Incomplete   string           `json:"incomplete,omitempty"`
 }
+
+// ErrMeetUnheard is a read that found nothing of a meet while a node keeping
+// the company's history did not answer: the meet may be in that node's part,
+// so the read fails rather than call it unknown.
+var ErrMeetUnheard = errors.New("builtin: a node that keeps the company's history did not answer, " +
+	"and none that did holds the meet")
 
 // MeetRefusal is why the engine refused a meet call.
 type MeetRefusal string
@@ -1094,11 +1101,13 @@ func (t *readMeet) CallForTurn(ctx context.Context, turn *turnctx.Turn, args map
 	}
 	after := max(argInt(args, "after", 0), 0)
 	got, err := t.desk.Read(ctx, turn, id, after)
+	if errors.Is(err, ErrMeetUnheard) {
+		return refusedBy(tools.RefusalUnavailable, fmt.Errorf("%w: %w", waits(), err), ReadMeetTool+
+			" read nothing of that meet, and a node that keeps the company's history did not answer: the "+
+			"meet may be there, so this is NOT an unknown meet. Try again shortly."), nil
+	}
 	if err != nil {
-		if _, refused := errors.AsType[*MeetRefused](err); refused {
-			return meetRefusal(ctx, ReadMeetTool, err, ""), nil
-		}
-		return readFailure(ctx, ReadMeetTool, err), nil
+		return meetRefusal(ctx, ReadMeetTool, err, ""), nil
 	}
 	read := newForeignRead(turn, turn.Seat.Handle())
 	// The summary is a name, the caller's: the envelope says whose.
