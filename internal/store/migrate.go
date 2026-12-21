@@ -145,8 +145,9 @@ const (
 	MigrationMisuse MigrationFailure = "misuse"
 	// MigrationOther is any other refusal of the engine's own.
 	MigrationOther MigrationFailure = "other"
-	// MigrationEnvironment is the host's or the moment's: a busy or read-only
-	// file, a full or corrupt one, a cancelled start. No defect of the engine's.
+	// MigrationEnvironment is the host's or the moment's: a busy, read-only or
+	// corrupt file, a closed connection, a cancelled start. No defect of the
+	// engine's.
 	MigrationEnvironment MigrationFailure = "environment"
 )
 
@@ -161,7 +162,7 @@ func migrationFailureOf(err error) MigrationFailure {
 	switch {
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded),
 		errors.Is(err, turso.ErrTursoBusy), errors.Is(err, turso.ErrTursoInterrupt),
-		errors.Is(err, turso.ErrTursoReadOnly), errors.Is(err, ErrFull),
+		errors.Is(err, turso.ErrTursoReadOnly),
 		errors.Is(err, turso.ErrTursoNotADb), errors.Is(err, turso.ErrTursoCorrupt),
 		errors.Is(err, turso.ErrTursoConnClosed), errors.Is(err, sql.ErrConnDone):
 		return MigrationEnvironment

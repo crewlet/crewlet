@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"context"
 	"errors"
 	"slices"
 	"strconv"
@@ -10,7 +9,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/crewlet/crewlet/internal/agent/inbox"
 	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/coord"
@@ -382,14 +380,13 @@ func TestEveryMintedTurnIDFitsAMeetRecordsRun(t *testing.T) {
 	}
 }
 
-// A RELAUNCH NEVER HOLDS A MEET'S NOTE PAST ONE READ: a note decided for the
-// run's old job, refused there, is filed into the job the same run now runs,
-// at once, so neither the run nor the seat's queue behind it waits on a read
-// again.
+// A RELAUNCH NEVER HOLDS A RUN KEY'S NOTE PAST ONE READ: as a seat's (see
+// TestARelaunchedRunTakesAMeetsNoteInItsNewJob), a note decided for a run in
+// the meet by its own key, refused in its old job, is filed into its new one.
 //
 // Mutation: leave a note refused for a moved job undecided, and this goes
 // red.
-func TestARelaunchedRunTakesAMeetsNoteInItsNewJob(t *testing.T) {
+func TestARelaunchedRunInAMeetByItsKeyTakesItsNoteInItsNewJob(t *testing.T) {
 	t.Parallel()
 	r := newMeetRig(t)
 	m := r.meetWithLeadsRun(t)
@@ -412,34 +409,5 @@ func TestARelaunchedRunTakesAMeetsNoteInItsNewJob(t *testing.T) {
 	if got != meetNote || !slices.Contains(r.wakesOn(t, "lead-two"), ev.ID.String()) {
 		t.Errorf("a note decided for lead-two's old job came to %v, filed: %v; want it in the new job",
 			got, slices.Contains(r.wakesOn(t, "lead-two"), ev.ID.String()))
-	}
-}
-
-// A MEET'S DEFERRAL IS TOLD TO THE SEAT HOST: it quiesces the seat's consumer,
-// which only the next lease renew resumes, and only for a deferral it was told
-// of; one it settles stops nothing.
-//
-// Mutation: return the meet's deferral without telling the host, and this
-// goes red.
-func TestAMeetsDeferralIsToldToTheSeatHost(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		result queue.Result
-		told   int
-	}{{queue.Defer(queue.DeferExecutorHolds, "a run in the meet is between steps"), 1}, {queue.Ack(), 0}} {
-		var told []string
-		d := &Dispatcher{
-			NoteDeferred: func(handle string) { told = append(told, handle) },
-			Meet: func(context.Context, string, []*events.Event, inbox.Conditions, inbox.Screening) (queue.Result,
-				bool) {
-				return tc.result, true
-			},
-		}
-		got := d.Dispatch(t.Context(), "swe", []*events.Event{
-			events.New(types.MeetMessage{Seq: 1, From: "lead", Text: "x"}, events.TraceContext{})})
-		if got.Outcome != tc.result.Outcome || len(told) != tc.told {
-			t.Errorf("a meet's %v came back %v and told the host %d times, want %d", tc.result.Outcome,
-				got.Outcome, len(told), tc.told)
-		}
 	}
 }

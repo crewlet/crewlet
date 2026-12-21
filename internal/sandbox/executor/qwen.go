@@ -296,9 +296,6 @@ func (q QwenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 	if err != nil {
 		return "", err
 	}
-	if !helped && qwenWiredToHold(req) {
-		return "", fmt.Errorf("executor: a Qwen Code run that asks how it ends asks through the note helper: %w", errNoHelperBuild)
-	}
 	// MEMORY ON BUT WHERE ITS KEY WOULD END THE SESSION ([qwenMemoryFits]).
 	realpath, err := boxWorkspace(ctx, box, paths)
 	if err != nil {

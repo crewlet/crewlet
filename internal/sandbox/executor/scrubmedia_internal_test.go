@@ -38,7 +38,7 @@ func mediaPayload(seed byte, n int) string {
 func mediaTake(t *testing.T, layout archiveLayout, archive []byte, s scrubber, allowance int64) (whole, body []byte) {
 	t.Helper()
 	var full, framed bytes.Buffer
-	if err := scrubArchive(layout, bytes.NewReader(archive), reopenOf(archive), &full, s,
+	if err := scrubArchive(t.Context(), layout, bytes.NewReader(archive), reopenOf(archive), &full, s,
 		testBounds.splitting(&framed, allowance, textPace)); err != nil {
 		t.Fatalf("the take keeping its media apart: %v", err)
 	}
@@ -49,7 +49,8 @@ func mediaTake(t *testing.T, layout archiveLayout, archive []byte, s scrubber, a
 func inlineTake(t *testing.T, layout archiveLayout, archive []byte, s scrubber) []byte {
 	t.Helper()
 	var full bytes.Buffer
-	if err := scrubArchive(layout, bytes.NewReader(archive), reopenOf(archive), &full, s, testBounds); err != nil {
+	if err := scrubArchive(t.Context(), layout, bytes.NewReader(archive), reopenOf(archive), &full, s,
+		testBounds); err != nil {
 		t.Fatalf("the take keeping its media inline: %v", err)
 	}
 	return full.Bytes()
@@ -868,7 +869,8 @@ func TestTextPastItsBoundIsRefusedBeforeTheSecondReading(t *testing.T) {
 		bounds := testBounds.spooling(spoolPlace{dir: dir}).splitting(&framed, executorkeep.SessionKeptMaxBytes,
 			executorkeep.KeptPaceMiB)
 		bounds.split.textMax = tc.textMax
-		err := scrubArchive(archiveTar, bytes.NewReader(archive), reopenOf(archive), &full, newScrubber(nil), bounds)
+		err := scrubArchive(t.Context(), archiveTar, bytes.NewReader(archive), reopenOf(archive), &full,
+			newScrubber(nil), bounds)
 		switch {
 		case tc.kept && err != nil:
 			t.Errorf("%s: refused: %v", name, err)

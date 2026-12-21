@@ -9,3 +9,6 @@ func boxOOMScore() (int, bool) { return 0, false }
 
 // oomFirst is argv as written off Linux; see [boxOOMScore].
 func oomFirst(argv []string) []string { return argv }
+
+// RaiseOOMScoreAsBox raises nothing off Linux; see [boxOOMScore].
+func RaiseOOMScoreAsBox() (int, error) { return 0, nil }

@@ -336,7 +336,10 @@ func serviceInstruments() []Instrument {
 				"sealed bound) too small for the takes that end at once on " +
 				"the node; beside a `taken` tail of tens of seconds, a store " +
 				"uploading too slowly for the minute. Both are engine " +
-				"constants, not settings: report it with both readings.",
+				"constants, not settings: report it with both readings. A " +
+				"take whose session store found no room to rebuild in the " +
+				"process's rebuild room (800 MiB) within the minute is " +
+				"refused as `no_spool_room` too, and is not a wait here.",
 		},
 		{
 			Name: ExecutorBoxMemoryWait, Kind: KindHistogram, Unit: UnitMilliseconds,
@@ -494,7 +497,9 @@ func serviceInstruments() []Instrument {
 				"until the scrub ends. Near the room for long is a node whose takes outrun " +
 				"its uploads, where `crewlet.executor.spool.wait` starts " +
 				"counting `refused`; above zero with no run ending or saving " +
-				"on the node is a spool never given back.",
+				"on the node is a spool never given back. The session stores " +
+				"its takes rebuild take a room of their own beside it " +
+				"(800 MiB), which this does not count.",
 		},
 		{
 			Name: ExecutorSessionNotContinued, Kind: KindCounter, Unit: UnitCount,

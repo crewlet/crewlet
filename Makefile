@@ -137,12 +137,14 @@ TEST_TIMEOUT := 45m
 # -vet=off, because the vet `go test` runs by default is a DUPLICATE here and
 # not a gate of its own. It is twelve analyzers (cmd/go's defaultVetFlags), and
 # `go vet ./...` runs all twelve and more over the same packages and the same
-# _test.go files — this tree has no race-tagged file, so -race does not change
-# what is analysed. That full vet is `check`'s `vet` prerequisite and a step of
-# ci.yml's `build + vet` job, and it is what certifies vet now: drop either and
-# the copy that used to mask the loss is gone too. What the duplicate cost was
-# a cold vet pass per test package in every test job — run SERIALLY in
-# `test-solo`, whose -p 1 serialises vet with everything else.
+# _test.go files. -race swaps in the tree's one race-tagged file
+# (internal/sandbox/executor's storerebuildrace.go for its !race twin), a
+# single constant no analyzer reads, so it does not change what is analysed
+# in any way vet could report. That full vet is `check`'s `vet` prerequisite
+# and a step of ci.yml's `build + vet` job, and it is what certifies vet now:
+# drop either and the copy that used to mask the loss is gone too. What the
+# duplicate cost was a cold vet pass per test package in every test job — run
+# SERIALLY in `test-solo`, whose -p 1 serialises vet with everything else.
 #
 # GOTESTBUILD is every flag that changes what is COMPILED, held apart so
 # each half's prebuild (below) compiles exactly what its run then finds in the
@@ -507,7 +509,8 @@ test-gitproc: git ## build the pinned gits and run gitproc's own suite on them (
 # it, all under -race. Beside them it runs internal/sockcount's whole suite:
 # what a socket's kernel has done with its bytes, which darwin answers from
 # SO_NWRITE and the bytes written where Linux reads its own count, and which
-# the S3 backend's stall watch and a node's data-link meter both read. On
+# the S3 backend's stall watch and a node's data-link meter both read; and
+# REBUILD_CASES, a session store's rebuild held to its limits (below). On
 # Linux `make test` runs them with the rest, so `check` does not depend on it.
 CAPTURE_CASES := ^(TestAPinIsHeldWhileAChildHoldsItsDescription|TestAProbeLeavesNoLockBehind|TestAPinRefusedByAnotherDescriptionIsAnError|TestNothingWrittenAfterTheEndIsRead|TestAPinLastsWhileAnyHolderHoldsTheDescription|TestAFileThatShrankUnderTheReaderIsRefused|TestACaptureOnAFilesystemWithoutPerDescriptionLocksIsRefused|TestAHeldCaptureIsEmptiedAtTheEnd|TestAnEscapedWriterCannotGrowItsCaptureAfterTheEnd|TestACapturePathReplacedBeforeItsReopenIsNamedAsSuch|TestACredentialCaptureIsInMemory|TestWhatWasReadPastTheBoundIsGivenBackAndRoomKeptAhead|TestARecordPastTheBoundIsReadWholeAndGivenBack|TestTheEndWaitsForTheHarnesssGroup)$$
 
@@ -516,10 +519,21 @@ CAPTURE_CASES := ^(TestAPinIsHeldWhileAChildHoldsItsDescription|TestAProbeLeaves
 # macOS still answers it.
 SUPERVISOR_CASES := ^(TestAJobsOwnTeardownRunsToItsEnd|TestWhatAJobDetached.*|TestWhatASetupStepLeftEndsWithItsBox|TestPauseStopsWhatAJobDetached|TestAKillDoesNotRestOnTheSupervisorItAsked|TestARunCannotNameAnotherBoxsMark|TestADirectCellThat.*|TestAStartFromABinaryThatDispatchesNoSupervisorFails|TestADirectBoxKillsEveryProcessOfItsJobAndKeepsTheBox|TestADirectBoxEndsOnlyAProcessOfItsJob)$$
 
-test-capture: ## run the cases that are macOS's own: flock's pins, the harness capture, socket counts, a direct job's supervisor (ci: macOS)
+# A SESSION STORE'S REBUILD ON MACOS (internal/sandbox/executor's
+# storerebuildlimit_darwin.go), which holds no process to a data limit and
+# kills none at its CPU limit: a rebuild past the data a Linux rebuild is held
+# to is kept, and the rest of its bombs refused; one past its CPU time dies by
+# SIGKILL, killing itself on the SIGXCPU XNU sends, and is refused for its CPU
+# time as on Linux; the handler that kills it does so on the signal; and a
+# write past its file-size limit leaves its file at the limit, XNU clipping it
+# as Linux does, which a rebuild past its room is told by.
+REBUILD_CASES := ^(TestABombInAStoresSchemaEndsTheChildNotTheEngine|TestARebuildPastItsCPUTimeDiesByKillAndIsRefusedForIt|TestARebuildKillsItselfOnItsCPULimitsSignal|TestAWritePastTheFileSizeLimitLeavesItsFileAtTheLimit)$$
+
+test-capture: ## run the cases that are macOS's own: flock's pins, the harness capture, socket counts, a direct job's supervisor, a store's rebuild (ci: macOS)
 	$(REQUIRED) $(SKIPGATE) -- $(GOTEST) -json -run '$(CAPTURE_CASES)' ./internal/flock/ ./internal/providers/llm/harness/
 	$(REQUIRED) $(SKIPGATE) -- $(GOTEST) -json ./internal/sockcount/ ./internal/procgroup/ ./internal/jobsupervisor/
 	$(REQUIRED) $(SKIPGATE) -- $(GOTEST) -json -run '$(SUPERVISOR_CASES)' ./internal/sandbox/
+	$(REQUIRED) $(SKIPGATE) -- $(GOTEST) -json -run '$(REBUILD_CASES)' ./internal/sandbox/executor/
 
 # THE REAL DICTATION RECOGNIZER on a fixture WAV: the pinned library and model
 # (internal/speech's known-answer test, build tag speechmodel), fetched into

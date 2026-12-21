@@ -311,7 +311,7 @@ units:
         token_budget: {week: 250000}
 ```
 
-A day runs local midnight to midnight, a week is the ISO week from Monday, a month the calendar month; each window reopens on its own. Leave a key out for no ceiling on that window; `0` is refused rather than read as unlimited. When a round would take a window past its ceiling, the agent's turn stops immediately and a `budget_exhausted` event is emitted, naming the window and when it resets. Until then the agent's new messages wait on its inbox, and are delivered when the window turns over, or at once if you raise the ceiling. Every turn launches an executor, which needs `turn_engine.executor_min_budget_tokens` (66000 by default) with the run's brief beside it left in every capped window: a seat whose window leaves less waits parked the same way, and a `token_budget` ceiling below that floor is refused when you write it. The run's own spend is charged when it is collected.
+A day runs local midnight to midnight, a week is the ISO week from Monday, a month the calendar month; each window reopens on its own. Leave a key out for no ceiling on that window; `0` is refused rather than read as unlimited. When a round would take a window past its ceiling, the agent's turn stops immediately and a `budget_exhausted` event is emitted, naming the window and when it resets. Until then the agent's new messages wait on its inbox, and are delivered when the window turns over, or at once if you raise the ceiling. Every turn launches an executor, which needs `turn_engine.executor_min_budget_tokens` (66400 by default) with the run's brief beside it left in every capped window: a seat whose window leaves less waits parked the same way, and a `token_budget` ceiling below that floor is refused when you write it. The run's own spend is charged when it is collected.
 
 Usage is **durable**: it lives in the fleet's [coordination store](../concepts/coordination.md), survives restarts and is one number for the whole company however many nodes run it. Read it against a running node:
 
@@ -797,7 +797,7 @@ each), then wire them in:
   `<the API's address>/git/<name>.git` with a token of your own (`crewlet iam
   token -login` mints one) as git's password. [Hosting Code on Gitlet](../guides/gitlet.md)
   walks through it, and it runs beside a GitLab or GitHub connection rather
-  than in place of one. A node hosting it beside its seats needs 4 GiB of
+  than in place of one. A node hosting it beside its seats needs 8 GiB of
   memory or more ([the sizes](../concepts/gitlet.md#the-cache-on-a-gitlet-node))
 - Fill in the [founder seat](../concepts/humans-in-the-org.md#the-founder-seat)
   you already have at the root: add the `contact` identities for each

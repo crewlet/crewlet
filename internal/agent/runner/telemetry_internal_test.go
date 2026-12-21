@@ -230,7 +230,8 @@ func TestALaunchThisNodeCancelledIsCanceled(t *testing.T) {
 // no data node serving, none of a build that reads the call whole, a busy
 // store, a queue down, and a disk full, read-only or failing or descriptors
 // exhausted, read by its system call's errno. A driver message that merely
-// reads like one stays a fault.
+// reads like one stays a fault, and so does the driver's page-limit mark
+// ([store.ErrFull]), which no full disk carries.
 //
 // Mutation: drop the condition arm from ErrorKind and every row reads `error`;
 // drop an errno from the host conditions and its row does; read an estate
@@ -262,7 +263,6 @@ func TestAnOutageIsRecordedUnderItsOwnKind(t *testing.T) {
 			builtin.KindQueueUnavailable},
 		{fmt.Errorf("chatlet: %w", statelog.ErrUnavailable), builtin.KindStateLogUnavailable},
 		{fmt.Errorf("objstore: %w", objstore.ErrFull), builtin.KindFileStoreFull},
-		{fmt.Errorf("worklet: %w: no room", store.ErrFull), builtin.KindDiskFull},
 		{disk(syscall.ENOSPC), builtin.KindDiskFull},
 		{disk(syscall.EDQUOT), builtin.KindDiskFull},
 		{disk(syscall.EROFS), builtin.KindDiskReadOnly},
@@ -270,6 +270,7 @@ func TestAnOutageIsRecordedUnderItsOwnKind(t *testing.T) {
 		{disk(syscall.EMFILE), builtin.KindOpenFilesExhausted},
 		{disk(syscall.ENFILE), builtin.KindOpenFilesExhausted},
 		{errors.New("disk I/O error: no space left on device"), types.ErrorKindUnclassified},
+		{fmt.Errorf("worklet: %w: page limit", store.ErrFull), types.ErrorKindUnclassified},
 	} {
 		if got := ErrorKind(tc.err); got != tc.want {
 			t.Errorf("%v is kind %q, want %q", tc.err, got, tc.want)
