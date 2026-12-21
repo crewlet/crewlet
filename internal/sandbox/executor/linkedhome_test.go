@@ -42,10 +42,12 @@ while IFS= read -r e; do cp -RL "$HOME/$e" "$c/seen/$n"; n=$((n+1)); done < "$c/
 // file) with own in it. lands is a part of what the run lays there, which the
 // harness finds as it starts, "" for an entry the run lays nothing in; engine
 // says the launch itself holds or writes it, before its script runs, so a link
-// it could not be written through refuses the launch.
+// it could not be written through refuses the launch; stays says a run leaves
+// what it laid for the box's later runs, as Hermes Agent's plugin, enabled once
+// a box, is left.
 type linkedEntry struct {
 	entry, file, own, lands string
-	engine                  bool
+	engine, stays           bool
 }
 
 // linkedRunner is one runner's rows: its harness stood in, filing record (a
@@ -162,11 +164,13 @@ echo '{"type":"crewlet_qwen_end","stop_reason":"end_turn"}'
 	},
 	executor.OpenCodeName: {
 		runner: executor.NewOpenCode,
-		// It keeps its state where OpenCode keeps its store, and its server is
-		// killed with a run that is, or the job would outlast its script.
+		// It keeps its state where OpenCode keeps its store, its server answers
+		// with the run's bridge connected, and a killed run's is killed with
+		// it, or the job would outlast its script.
 		stand: func(t *testing.T, box sandbox.Sandbox) {
 			t.Helper()
-			script := strings.Replace(fakeOpenCode, `d="$FAKE_DIR"`, `d="$HOME/.local/share/opencode"; mkdir -p "$d"`, 1)
+			script := strings.Replace(fakeOpenCode, `d="$FAKE_DIR"`, `d="$HOME/.local/share/opencode"; mkdir -p "$d"
+FAKE_MCP_LIST='{"data":[{"name":"crewlet","status":{"status":"connected"}}]}'`, 1)
 			script = strings.Replace(script, "run)\n  authed\n", "run)\n  authed\n"+
 				`[ ! -e "$HOME/.cut" ] || kill -KILL "$(cat "$d/serve.pid")"`+"\n"+linkedStart+`cp "$c/record" "$d/export-doc"`+"\n", 1)
 			standIns(map[string]string{"opencode": script})(t, box)
@@ -291,7 +295,7 @@ case "$1" in --version) echo 'Hermes Agent v0.23.3 (2026.9.24)'; exit 0;; chat) 
 		entries: []linkedEntry{
 			{entry: ".hermes", file: "config.yaml", own: "model: mine\n", lands: linkedSkill},
 			{entry: ".hermes/skills", file: "mine/SKILL.md", own: "Mine.\n", lands: linkedSkill},
-			{entry: ".hermes/plugins", file: "mine/plugin.yaml", own: "name: mine\n", lands: "crewlet"},
+			{entry: ".hermes/plugins", file: "mine/plugin.yaml", own: "name: mine\n", lands: "crewlet", stays: true},
 		},
 	},
 	executor.PiName: {
@@ -506,7 +510,8 @@ func textUnder(t *testing.T, path string) string {
 }
 
 // collects holds the collection of handle's run to what its harness wrote:
-// the session packed, and its record read ([linkedRunner]).
+// the session packed, its record read ([linkedRunner]), and none its script
+// could not read, which would leave the run's spend short.
 func (c linkedCase) collects(t *testing.T, handle sandbox.RunHandle) {
 	t.Helper()
 	res, err := c.run.Collect(t.Context(), c.box, handle, queue.NewAnswerBudget(nil))
@@ -514,6 +519,9 @@ func (c linkedCase) collects(t *testing.T, handle sandbox.RunHandle) {
 		t.Fatalf("Collect: %v", err)
 	}
 	said, _ := os.ReadFile(executor.PathsFor(c.box).Err())
+	if stream := hostFile(t, executor.PathsFor(c.box).Result()); strings.Contains(stream, "crewlet.record_unread") {
+		t.Errorf("the run's script could not read its harness's record:\n%.2000s", stream)
+	}
 	if res.Captured == nil {
 		t.Errorf("the collection packed no session (%q):\n%s", res.Error, said)
 	}
@@ -618,7 +626,7 @@ func (c linkedCase) launchesAndClears(t *testing.T, linked []linkedAt) {
 	c.ended(t, "the next launch, of another harness", c.next, sandbox.RunRequest{Brief: "work"})
 	for _, l := range linked {
 		c.ownKept(t, "the next run", l)
-		if left := textUnder(t, l.target); l.lands != "" && strings.Contains(left, l.lands) {
+		if left := textUnder(t, l.target); l.lands != "" && !l.stays && strings.Contains(left, l.lands) {
 			t.Errorf("the runs left their %q in the target of %s: %.2000q", l.lands, l.entry, left)
 		}
 	}
