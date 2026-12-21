@@ -400,11 +400,12 @@ func (h *HomeFiles) stream(ctx context.Context, at string, content io.Reader) er
 }
 
 // recorded is write, a write of at through the staged name it is handed, that
-// name recorded before the file exists and the record dropped
-// once write returns. Each costs one record write and one exec beyond the
-// write itself. The drop is not deferred: a write killed between its stage and
-// its rename never returns, and keeps its record for [HomeFiles.ClearStaged].
-// A drop that fails leaves a record of a name nothing stands at.
+// name recorded before the file exists and the record dropped once the write
+// lands. Each costs one record write and one exec beyond the write itself. A
+// write killed before its rename never returns, and one that failed may leave
+// its stage (a backend's removal is best effort): both keep the record for
+// [HomeFiles.ClearStaged], which passes over a name nothing stands at, as a
+// drop that fails leaves.
 func (h *HomeFiles) recorded(ctx context.Context, at string, write func(stage string) error) error {
 	rel, _ := hostbox.InHome(h.Home(), at)
 	id := rand.Text()
@@ -414,7 +415,9 @@ func (h *HomeFiles) recorded(ctx context.Context, at string, write func(stage st
 	if err := h.Sandbox.WriteFile(ctx, record, []byte(staged)); err != nil {
 		return fmt.Errorf("sandbox: recording where a write of %s stages, before it does: %w", at, err)
 	}
-	err := write(stage)
+	if err := write(stage); err != nil {
+		return err
+	}
 	drop, cancel := context.WithTimeout(context.WithoutCancel(ctx), ControlTimeout)
 	defer cancel()
 	res, dropped := h.Exec(drop, homeDropScript, ExecOptions{Env: map[string]string{homeRecordVar: record}})
@@ -425,7 +428,7 @@ func (h *HomeFiles) recorded(ctx context.Context, at string, write func(stage st
 		log.WarnContext(ctx, "home_file_record_not_dropped", "sandbox_id", h.ID(), "record", record,
 			"error", dropped.Error())
 	}
-	return err
+	return nil
 }
 
 // ClearStaged removes the staged files the box's home writes recorded and

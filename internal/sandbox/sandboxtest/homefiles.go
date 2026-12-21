@@ -41,6 +41,7 @@ func HomeFiles(t *testing.T, fresh func(t *testing.T) (sandbox.Sandbox, InPlace)
 		{"AStaleTargetIsResolvedAgainOnceAndNoMore", testAStaleTargetIsResolvedAgainOnceAndNoMore},
 		{"AReadKeepsItsTargetForTheWrappersLifeAndAWriteNone", testAReadKeepsItsTargetForTheWrappersLifeAndAWriteNone},
 		{"AKilledWriteLeavesItsTargetWholeAndAClearTakesItsStage", testAKilledWriteLeavesItsTargetWholeAndAClearTakesItsStage},
+		{"AFailedWritesLeftStageIsClearedByItsRecord", testAFailedWritesLeftStageIsClearedByItsRecord},
 		{"AnotherWritersStageSurvivesAWriteAndAClear", testAnotherWritersStageSurvivesAWriteAndAClear},
 		{"AClearOfRecordsReachedThroughALinkIsRefused", testAClearOfRecordsReachedThroughALinkIsRefused},
 	}
@@ -65,9 +66,10 @@ const homeAskedVar = "CREWLET_HOME_FILE"
 
 // watched is a box counting the resolutions it was asked and its whole reads
 // and writes, the engine's records in the work directory not among them, and
-// keeping every stage its writes were handed. after runs once the next
+// keeping every stage its writes were handed, and apart those of the writes
+// that landed. after runs once the next
 // resolution has answered, every after each. A staged write while kill is set
-// is killed ([killedWrite]).
+// is killed ([killedWrite]); while fail is set it fails with its stage left.
 type watched struct {
 	sandbox.Sandbox
 	staged               StagedWrites
@@ -75,8 +77,8 @@ type watched struct {
 	mu                   sync.Mutex
 	execs, reads, writes int
 	after, every         func()
-	stages               []string
-	kill                 bool
+	stages, landed       []string
+	kill, fail           bool
 }
 
 func (w *watched) Exec(ctx context.Context, cmd string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
@@ -115,35 +117,57 @@ func (w *watched) WriteFile(ctx context.Context, path string, content []byte) er
 }
 
 func (w *watched) WriteFileStaged(ctx context.Context, path string, content []byte, stage string) error {
-	w.staging(ctx, stage, bytes.NewReader(content))
-	return w.staged.WriteFileStaged(ctx, path, content, stage)
+	if err := w.staging(ctx, stage, bytes.NewReader(content)); err != nil {
+		return err
+	}
+	return w.landing(stage, w.staged.WriteFileStaged(ctx, path, content, stage))
 }
 
 func (w *watched) WriteStreamStaged(ctx context.Context, path string, content io.Reader, stage string) error {
-	w.staging(ctx, stage, content)
-	return w.staged.WriteStreamStaged(ctx, path, content, stage)
+	if err := w.staging(ctx, stage, content); err != nil {
+		return err
+	}
+	return w.landing(stage, w.staged.WriteStreamStaged(ctx, path, content, stage))
 }
 
-// staging counts a staged write and keeps its stage. While kill is set it
-// leaves the stage holding content, as a write killed before its rename
-// does, and ends the goroutine there, as a killed engine never returns.
-func (w *watched) staging(ctx context.Context, stage string, content io.Reader) {
+// landing keeps stage among the landed writes' where err is nil, and is err.
+func (w *watched) landing(stage string, err error) error {
+	if err == nil {
+		w.mu.Lock()
+		w.landed = append(w.landed, stage)
+		w.mu.Unlock()
+	}
+	return err
+}
+
+// errStageLeft is a staged write that failed with its stage left behind, as
+// a backend's best-effort removal of it may.
+var errStageLeft = errors.New("the write failed after staging, its stage left")
+
+// staging counts a staged write and keeps its stage. While kill or fail is
+// set it leaves the stage holding content, as a write cut before its rename
+// does: kill ends the goroutine there, as a killed engine never returns; fail
+// answers [errStageLeft].
+func (w *watched) staging(ctx context.Context, stage string, content io.Reader) error {
 	w.mu.Lock()
 	w.writes++
 	w.stages = append(w.stages, stage)
-	kill := w.kill
+	kill, fail := w.kill, w.fail
 	w.mu.Unlock()
-	if !kill {
-		return
+	if !kill && !fail {
+		return nil
 	}
 	got, err := io.ReadAll(content)
 	if err == nil {
 		err = w.Sandbox.WriteFile(ctx, stage, got)
 	}
 	if err != nil {
-		panic(fmt.Sprintf("leaving the stage %s of a killed write: %v", stage, err))
+		panic(fmt.Sprintf("leaving the stage %s of a cut write: %v", stage, err))
 	}
-	runtime.Goexit()
+	if kill {
+		runtime.Goexit()
+	}
+	return errStageLeft
 }
 
 // killedWrite runs write with w killing its staged write, as an engine killed
@@ -663,6 +687,43 @@ func testAKilledWriteLeavesItsTargetWholeAndAClearTakesItsStage(t *testing.T, bo
 	}
 }
 
+// A FAILED WRITE'S LEFT STAGE IS CLEARED BY ITS RECORD: a staged write that
+// fails may leave its stage (a backend's removal of it is best effort, and a
+// pod's may never hear it was made), so a failed write keeps its record, and
+// the clear removes the stage by it.
+//
+// Mutation: drop the record on every return, and the stage outlives it.
+func testAFailedWritesLeftStageIsClearedByItsRecord(t *testing.T, box sandbox.Sandbox, _ InPlace) {
+	w, h := homeFiles(t, box)
+	target := homePath(box, ".config/tool/settings.json")
+	write(t, box, target, []byte("old"))
+	for _, how := range []string{"WriteFile", "WriteStream"} {
+		w.mu.Lock()
+		w.fail, w.stages = true, nil
+		w.mu.Unlock()
+		err := writeAs(t.Context(), h, how, target, how)
+		w.mu.Lock()
+		w.fail = false
+		stages := slices.Clone(w.stages)
+		w.mu.Unlock()
+		if !errors.Is(err, errStageLeft) || len(stages) != 1 {
+			t.Fatalf("a failing %s = %v, staged at %q; want it failed once staged", how, err, stages)
+		}
+		if got := read(t, box, stages[0]); got != how {
+			t.Fatalf("the failed %s left %s holding %q, want its content", how, stages[0], got)
+		}
+		if err := h.ClearStaged(t.Context()); err != nil {
+			t.Fatalf("ClearStaged after the failed %s: %v", how, err)
+		}
+		if got := read(t, box, stages[0]); got != "" {
+			t.Errorf("a clear left the failed %s's stage holding %q", how, got)
+		}
+	}
+	if got := read(t, box, target); got != "old" {
+		t.Errorf("the failed writes left the target holding %q, want %q", got, "old")
+	}
+}
+
 // ANOTHER WRITER'S STAGE SURVIVES A WRITE AND A CLEAR: what stands beside a
 // home file under a staged name the run did not record (another engine's,
 // the backends' own, one under the run's own prefix) is never removed, and a
@@ -690,7 +751,7 @@ func testAnotherWritersStageSurvivesAWriteAndAClear(t *testing.T, box sandbox.Sa
 		}
 	}
 	w.mu.Lock()
-	landed := slices.Clone(w.stages)
+	landed := slices.Clone(w.landed)
 	w.mu.Unlock()
 	for _, stage := range landed {
 		write(t, box, stage, []byte("planted"))
