@@ -28,15 +28,16 @@ import (
 // needs. Past it the point is unread and the continuation told as a summary.
 const openCodePointWait = openCodeListenWait
 
-// openCodePointAnswerBytes bounds each answer the read keeps: a box lists the
-// models of the providers whose credentials it holds, 7 to 97 KiB measured
-// with one provider's key, and a box's documents are a few KiB. Past it the
-// point is unread rather than read cut.
-const openCodePointAnswerBytes = 4 << 20
+// pointAnswerBytes bounds each answer a read of a box's point keeps: OpenCode
+// lists the models of the providers whose credentials the box holds, 7 to 97 KiB
+// measured with one provider's key, Codex every model it knows with its
+// prompts, 920 and 1,007 KB (0.171.0, 0.179.0), and a box's documents are a few
+// KiB. Past it the point is unread rather than read cut.
+const pointAnswerBytes = 4 << 20
 
-// openCodePointCleanupWait bounds the removal of the read's answers from the
-// box, a `rm -rf` of a directory of three files.
-const openCodePointCleanupWait = 10 * time.Second
+// pointCleanupWait bounds the removal of a read's answers from the box, a
+// `rm -rf` of a directory of three files.
+const pointCleanupWait = 10 * time.Second
 
 // The share of a model's limit OpenCode holds back below its point where no
 // buffer is set, and the floor it holds back at least once the limit is twice
@@ -136,32 +137,33 @@ func openCodePointScript(paths Paths, dir, version string) string {
 	return b.String()
 }
 
-// pointAnswer is the answer the read left at file, held to
-// [openCodePointAnswerBytes].
+// pointAnswer is the answer a read of a box's point left at file, held to
+// [pointAnswerBytes].
 func pointAnswer(ctx context.Context, box sandbox.Sandbox, file string) ([]byte, error) {
 	body, err := box.OpenFile(ctx, file)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = body.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(body, openCodePointAnswerBytes+1))
+	raw, err := io.ReadAll(io.LimitReader(body, pointAnswerBytes+1))
 	switch {
 	case err != nil:
 		return nil, err
-	case len(raw) > openCodePointAnswerBytes:
-		return nil, fmt.Errorf("it is past %d bytes", openCodePointAnswerBytes)
+	case len(raw) > pointAnswerBytes:
+		return nil, fmt.Errorf("it is past %d bytes", pointAnswerBytes)
 	}
 	return raw, nil
 }
 
-// clearPointAnswers removes the read's answers from the box: config.get
-// answers a document's `{env:…}` and `{file:…}` references resolved, which
-// the box's agent should not find left lying in the work directory. A
+// clearPointAnswers removes a read's answers from the box: OpenCode's config.get
+// answers a document's `{env:…}` and `{file:…}` references resolved, and Codex's
+// config/read the credentials its layers hold, which the box's agent should not
+// find left lying in the work directory. A
 // teardown, so on a context of its own ([context.WithoutCancel]); a removal
 // that fails leaves them to the next read's, which starts by removing them.
 func clearPointAnswers(ctx context.Context, box sandbox.Sandbox, dir string) {
 	_, _ = box.Exec(context.WithoutCancel(ctx), clearLaunchFiles(PathsFor(box).WorkDir(), dir),
-		sandbox.ExecOptions{TimeoutSec: openCodePointCleanupWait.Seconds()})
+		sandbox.ExecOptions{TimeoutSec: pointCleanupWait.Seconds()})
 }
 
 // openCodeAnswers is what the read brought back: the box's release (the

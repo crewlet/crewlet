@@ -6,10 +6,10 @@ import (
 	"strings"
 )
 
-// WHETHER A CONTINUATION'S FIRST REQUEST SENDS ITS SESSION WHOLE, for a
-// harness whose point its box says (every one but Codex): decided by the
-// launch, in the box it gets, off that box's own point; the package doc says
-// why the runner cannot decide it.
+// WHETHER A CONTINUATION'S FIRST REQUEST SENDS ITS SESSION WHOLE: decided by
+// the launch, in the box it gets, off the point that box's harness compacts at,
+// which it alone knows for the run's model. The package doc says why the runner
+// cannot decide it.
 
 // PointMark is why a box's point could not be read for a launch, "" where it
 // was ([BoxPoint.Mark]). Every mark is read as a session that may compact
@@ -37,17 +37,18 @@ const (
 	// PointContextManagement is a document that sets a provider's
 	// `contextManagement` option, which edits the conversation server-side.
 	PointContextManagement PointMark = "contextmanagement"
-	// PointNoModel is a launch that names no `provider/model`, whose window
-	// was not measured.
+	// PointNoModel is a launch that names no model its harness's point can be
+	// read for: no `provider/model` on OpenCode, none in the box's own
+	// configuration either on Codex.
 	PointNoModel PointMark = "nomodel"
 	// PointAbsent is a model the box's catalog does not list (its provider's
 	// credential not in the box among the causes).
 	PointAbsent PointMark = "absent"
 	// PointNative is a model whose compaction is its provider's own.
 	PointNative PointMark = "native"
-	// PointDefaulted is a model whose limit nothing states, so OpenCode holds
-	// it to its default record's 200,000 tokens, which may not be the
-	// server's window.
+	// PointDefaulted is a model whose limit nothing states, so its harness
+	// holds it to a default of its own (OpenCode's 200,000 tokens), which may
+	// not be the server's window.
 	PointDefaulted PointMark = "defaulted"
 	// PointNoLimit is a model whose limit reads as zero with compaction on:
 	// only the provider's refusal compacts it, at a size nothing here knows.
@@ -56,7 +57,9 @@ const (
 	// where its harness compacts by a rule this build does not read: a Qwen
 	// Code box's, found by the key's name in each source's raw bytes, never
 	// parsed, so a false find only tells more; a Claude Code box's, where a
-	// variable moves it off the point it states.
+	// variable moves it off the point it states; a Codex box's, where its
+	// limit counts a part of the session or its model runs under a token
+	// budget.
 	PointSettings PointMark = "settings"
 )
 
@@ -69,8 +72,7 @@ var PointMarks = []PointMark{PointUnread, PointRelease, PointPair, PointPlugin, 
 func (m PointMark) Valid() bool { return slices.Contains(PointMarks, m) }
 
 // BoxPoint is what a box's harness compacts a continued session's first
-// request at, read in that box at the launch ([PointReader];
-// [harnessprofile.FirstRequestBox]).
+// request at, read in that box at the launch ([PointReader]).
 type BoxPoint struct {
 	// Release is the box's harness release, as it answered it.
 	Release string
@@ -81,8 +83,8 @@ type BoxPoint struct {
 	Tokens int64
 	// Anchor is what the count's reply must have been made under for the count
 	// to bound this run's first request ([LaunchRecord.CountAnchor]): the
-	// launch's provider in an OpenCode box; "" for a harness whose count holds
-	// whatever continues it.
+	// launch's provider in an OpenCode box, the word its model's compaction
+	// goes by in a Codex one; "" where the count holds whatever continues it.
 	Anchor string
 	// Never says the box's configuration turns compaction off (OpenCode's
 	// `compaction.auto: false`, Claude Code's `autoCompactEnabled`), which
@@ -115,7 +117,9 @@ type BoxPoint struct {
 // first, which tells the session none of the sources that changed
 // (internal/sandbox/executor). False where p is marked, the count has no
 // bound, or its anchor is not p's: OpenCode anchors its count on a reply of the
-// run's current provider alone, so another provider's count bounds nothing.
+// run's current provider alone, so another provider's count bounds nothing, and
+// Codex first compacts a session last run on a model whose compaction goes by
+// another word, whatever its count.
 func (p BoxPoint) SendsWhole(count *ResumedCount, anchor, brief string) bool {
 	switch {
 	case p.Mark != "":
@@ -161,8 +165,8 @@ type PointAsk struct {
 
 // PointReader is a [Runner] that reads a box's point before a run
 // continues a session there (internal/sandbox/executor's Runner). OPTIONAL:
-// a runner that reads none leaves every continuation judged in its box told as one
-// that may be a summary. Three answers, as [SessionRestorer.CheckCarry]'s: a
+// a runner that reads none leaves every continuation told as one that may be a
+// summary. Three answers, as [SessionRestorer.CheckCarry]'s: a
 // point, a mark, and an error where the box could not be asked.
 type PointReader interface {
 	ReadBoxPoint(ctx context.Context, box Sandbox, ask PointAsk) (BoxPoint, error)

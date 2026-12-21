@@ -15,7 +15,7 @@ import (
 // compacts whatever the brief and no reading is asked; the same capture under
 // a bounded count is asked once, each call keyed by its place.
 //
-// Mutation: ask a reading under compactsWhatever, or key Qwen Code's calls by
+// Mutation: ask a reading of a count with no bound, or key Qwen Code's calls by
 // anything but their place, and a case goes red.
 func TestAQwenCountThatMayMaskAsksNoReading(t *testing.T) {
 	t.Parallel()

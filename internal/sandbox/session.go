@@ -543,8 +543,7 @@ type SessionCapture struct {
 
 	// ResumedCount is what its harness counts the session at before its next
 	// request, as the take read its archive's main thread whole
-	// ([TakenSession.Count], resumed.go), with the window the run that left it
-	// reported ([Result.ReportedWindow]): what a launch that continues
+	// ([TakenSession.Count], resumed.go): what a launch that continues
 	// the capture judges its first request by (internal/agent/runner's
 	// firstRequest). Nil where the take counted nothing (a harness whose taker
 	// counts none, a stamp settled off the executor log, which carries the
@@ -1525,11 +1524,6 @@ type capturePoint struct {
 	// spent is how the job spent its session ([sessionSpent]), "" where it did
 	// not: its capture is refused untaken, stamped with that loss.
 	spent executorkeep.Loss
-	// window is the context window the job's run reported
-	// ([Result.ReportedWindow]), stamped beside the capture's count
-	// ([SessionCapture.ResumedCount]); 0 where it reported none, or nothing
-	// was collected, as a loss's read collects nothing.
-	window int64
 	// summary is the newest summary the read found, which the take keeps
 	// ([readSummary]); nil for none.
 	summary *readSummary
@@ -1549,8 +1543,7 @@ type capturePoint struct {
 // told to stop mid-step whatever its exit.
 func readCapture(read BoxRead, result Result, over bool) capturePoint {
 	return capturePoint{name: string(read), pack: !over, final: over,
-		cutOff: !over || result.Captured == nil || result.HarnessCutOff || result.JobEnd != "",
-		window: result.ReportedWindow}
+		cutOff: !over || result.Captured == nil || result.HarnessCutOff || result.JobEnd != ""}
 }
 
 // spentNotKept is why a job that spent its session by loss ([sessionSpent])
@@ -2160,7 +2153,7 @@ func (c *Coordinator) takeCapture(ctx context.Context, run PendingRun, box Sandb
 			}
 			spooled.summary = at.summary
 			spooledHold = true
-			c.spooledWhole(ctx, by, run, spooled, taken, at.window)
+			c.spooledWhole(ctx, by, run, spooled, taken)
 			return spooled, &SessionKept{CaptureSeq: stamp.CaptureSeq, Bytes: spooled.bytes()}
 		}
 		// ANOTHER READ OF THE SAME RUN HOLDS THIS PLACE — a stop's and a
@@ -2244,13 +2237,12 @@ func (r PendingRun) boundAt(place int64, otherwise captureBound) captureBound {
 // spooledWhole is what a take does once its session is spooled: the last
 // request's context and the harness's own estimate of the next request, read
 // off the archive as it was spooled, for the floor of the launch that
-// continues it, and what the harness counts the archive at with window, the
-// window the run reported ([capturePoint.window]), the count's anchor and a
-// chat file's run start, each stamped with the capture's outcome, which is the
-// stamp that launch reads; and the kept archive's digest left in its box
+// continues it, and what the harness counts the archive at, the count's anchor
+// and a chat file's run start, each stamped with the capture's outcome, which is
+// the stamp that launch reads; and the kept archive's digest left in its box
 // ([TakenSession.Keep]).
 func (c *Coordinator) spooledWhole(ctx context.Context, by time.Time, run PendingRun, spooled *spooledCapture,
-	taken TakenSession, window int64) {
+	taken TakenSession) {
 
 	if taken.Context != nil {
 		spooled.stamp.ContextTokens = taken.Context()
@@ -2261,13 +2253,12 @@ func (c *Coordinator) spooledWhole(ctx context.Context, by time.Time, run Pendin
 		spooled.stamp.NextRequestTokens = taken.Next().Tokens
 	}
 	// AND WHAT THE HARNESS COUNTS THE ARCHIVE AT, as the take read it whole,
-	// beside the window the run reported and the count's anchor: what a launch
-	// that continues this capture judges its first request by. Held to what a
-	// stamp carries ([ResumedCount.anchored]), so the take never loses its
-	// capture to a count the stamp's bounds refuse.
+	// beside the count's anchor: what a launch that continues this capture
+	// judges its first request by. Held to what a stamp carries
+	// ([ResumedCount.anchored]), so the take never loses its capture to a count
+	// the stamp's bounds refuse.
 	if taken.Count != nil {
 		if count := taken.Count(); count != nil {
-			count.Window = window
 			var anchor string
 			if taken.CountAnchor != nil {
 				anchor = taken.CountAnchor()
@@ -2355,7 +2346,7 @@ func (c *Coordinator) standBy(ctx context.Context, by, reserveBy time.Time, run 
 		return nil, nil
 	}
 	spooled.stoodBy, spooled.summary = stoodAt, at.summary
-	c.spooledWhole(ctx, by, run, spooled, taken, at.window)
+	c.spooledWhole(ctx, by, run, spooled, taken)
 	log.InfoContext(ctx, "executor_session_standing_by", "turn_id", run.TurnID, "point", at.name,
 		"capture_seq", stamp.CaptureSeq, "bytes", spooled.bytes(),
 		"detail", "another read of the run holds the capture's place; this one keeps the session it took, "+

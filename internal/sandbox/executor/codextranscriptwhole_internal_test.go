@@ -389,8 +389,8 @@ func (c *codexCounting) readWhole(ctx context.Context, rollout io.Reader) error 
 						Input int64 `json:"input_tokens"`
 						Total int64 `json:"total_tokens"`
 					} `json:"last_token_usage"`
-					Window int64 `json:"model_context_window"`
 				} `json:"info"`
+				Hash     string `json:"comp_hash"`
 				WindowID string `json:"window_id"`
 			} `json:"payload"`
 		}
@@ -398,9 +398,9 @@ func (c *codexCounting) readWhole(ctx context.Context, rollout io.Reader) error 
 			return nil
 		}
 		l := codexCountLine{typ: env.Type, ordinal: env.Ordinal, took: true, payloadType: env.Payload.Type,
-			windowID: env.Payload.WindowID}
+			hash: env.Payload.Hash, windowID: env.Payload.WindowID}
 		if info := env.Payload.Info; info != nil {
-			l.info, l.window = true, info.Window
+			l.info = true
 			if last := info.Last; last != nil {
 				l.last, l.input, l.total = true, last.Input, last.Total
 			}

@@ -46,7 +46,27 @@ func (l *probingLauncher) ProbeSession(context.Context) runner.SessionBasis {
 		// AS AN ENGINE'S LAUNCHER SETS THEM on every basis it answers.
 		basis.Traits = runnerTraits()
 	}
+	if basis.Continues() && basis.Harness == "" {
+		// AS EVERY CAPTURE'S RECORD SAYS, where the case is about neither.
+		basis.Harness, basis.Count = "claude-code", far
+	}
 	return basis
+}
+
+// recordedJob is resume as the record of a collected Claude Code job reads where
+// the case says nothing of the copy its box holds: whose it is, the count its
+// collection took, here far from any point, and that it restarted nowhere.
+func recordedJob(resume *runner.Resume) *runner.Resume {
+	if resume != nil && resume.Run.Harness == "" {
+		resume.Run.Harness = "claude-code"
+		if resume.Count == nil {
+			resume.Count = far
+		}
+		if resume.BasisRestart == nil {
+			resume.BasisRestart = new("")
+		}
+	}
+	return resume
 }
 
 // runnerTraits is what the relaunch reads of each harness this build drives, as
@@ -1110,7 +1130,7 @@ func (g guarded) relaunched(t *testing.T) (*runner.Runner, runner.AgentRunReques
 		Seat:     prompts.Seat{Org: organization, Role: role},
 		Registry: reg, Models: models, Skills: registry,
 		Launcher: asked, Task: "post the summary",
-		Resume: resume,
+		Resume: recordedJob(resume),
 		Turn: runner.Turn{RunID: "t-guard", WorkKey: "wk-t-guard", AgentID: "agent-1",
 			Context: &turnctx.Turn{RunID: "t-guard", WorkKey: "wk-t-guard", Seat: role, Org: organization}},
 		Sessions: sessions,

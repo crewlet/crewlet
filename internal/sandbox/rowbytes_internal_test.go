@@ -1799,14 +1799,14 @@ func TestAnAnswerIsMeasuredAsTheRowWillHoldIt(t *testing.T) {
 }
 
 // worstCount is a count of a session at its widest, as a record carries one
-// ([ResumedCount]): a figure and a window of nineteen digits each, a mark at its
-// bound ([maxCountMarkBytes]), which the engine's own reading words, and a
-// restart at a uuid's thirty-six bytes ([RestartIDMaxBytes]) in the bytes that
-// escape the most, since the box's thread writes it as it likes and the layer
-// hands it on as written; a record refuses or rewrites either past its bound.
+// ([ResumedCount]): a figure of nineteen digits, a mark at its bound
+// ([maxCountMarkBytes]), which the engine's own reading words, and a restart at
+// a uuid's thirty-six bytes ([RestartIDMaxBytes]) in the bytes that escape the
+// most, since the box's thread writes it as it likes and the layer hands it on
+// as written; a record refuses or rewrites either past its bound.
 func worstCount() *ResumedCount {
 	return &ResumedCount{Tokens: math.MaxInt64, Mark: CountMark(strings.Repeat("a", maxCountMarkBytes)),
-		Window: math.MaxInt64, Restart: new(strings.Repeat("<", RestartIDMaxBytes))}
+		Restart: new(strings.Repeat("<", RestartIDMaxBytes))}
 }
 
 // worstMemoryAuthors is a turn's memory ledger at its widest: every named

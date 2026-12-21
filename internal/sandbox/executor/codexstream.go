@@ -570,9 +570,18 @@ func (d *codexEvents) subagentGap() types.SubagentGap {
 	return ""
 }
 
-// reportedWindow implements [windowReporter]: the raw window Codex held the
-// run's model to, from the 95% its token_count states ([codexRawWindow]), in
-// the units the window is pinned and judged in ([codexWindowTokens]).
+// codexRawWindow is the model's own window that a token_count's
+// model_context_window states: Codex reports 95% of it (CODEX-MEASURE §16.4).
+// Rounded down, so a window read is never above the model's; zero for none.
+func codexRawWindow(reported int64) int64 {
+	if reported <= 0 {
+		return 0
+	}
+	return reported * 20 / 19
+}
+
+// reportedWindow implements [windowReporter]: the window Codex held the run's
+// model to ([codexRawWindow]).
 func (d *codexEvents) reportedWindow() int64 {
 	read, ok := d.figures()
 	if !ok {

@@ -7,13 +7,17 @@
   - `internal/sandbox/executor.TestEverySettingsFileHasAPinnedCopyHoldingTheRunsSwitches`
   - `internal/sandbox/executor.TestAClaudeCodePointIsTheBoxsOwnWord`
   - `internal/sandbox/executor.TestTheClaudeCodePointIsAskedAsTheRunStarts`
-  - `internal/sandbox/executor.TestAClaudeCodeThatNeverSaysWhereItCompactsEndsInTheBox`
+  - `internal/sandbox/executor.TestACodexRunCompactsWhereItsHarnessSays`
+  - `internal/sandbox/executor.TestACodexPointIsTheBoxsOwnWord`
+  - `internal/sandbox/executor.TestTheCodexPointIsAskedAsTheRunStarts`
+  - `internal/sandbox/executor.TestACodexCountIsAnchoredOnItsNewestTurnsHash`
+  - `internal/sandbox/executor.TestAHarnessThatNeverSaysWhereItCompactsEndsInTheBox`
   - `internal/sandbox.TestAnUnheldTellingIsJudgedInItsBox`
   - `internal/sandbox.TestACollectedRecordStatesTheWindowItsHarnessReported`
   - `internal/engine.TestNoSessionIsRefusedForAWindowItsHarnessKeeps`
   - `internal/sandbox.TestAResumeHearsThatAContinuedSessionNoLongerFitsItsModel`
   - `internal/engine.TestARunWhoseContinuedSessionNoLongerFitsIsRelaunchedFreshOnce`
-- **Measured:** against a stand-in for the vendor's API, Claude Code 2.1.330 and 2.1.354 compact `claude-opus-5-6` at 967,000 tokens with nothing pinned and at 167,000 pinned to 200,000, and hold a model they do not recognise to 1,000,000 tokens, where 2.1.310 and 2.1.322 assume 200,000; a pin of 1,000,000 leaves Haiku 4.5 at its own 200,000. Asked in its box where it compacts, each of the four answers in 0.28 to 0.6 s with no message sent to a model and no session written. A session of about 567,000 tokens continued on Haiku 4.5, the model that wrote it unavailable, ends in about half a second with `prompt_too_long` and no usage; one of 208,000 compacts and goes on by itself.
+- **Measured:** against a stand-in for the vendor's API, Claude Code 2.1.330 and 2.1.354 compact `claude-opus-5-6` at 967,000 tokens with nothing pinned and at 167,000 pinned to 200,000, and hold a model they do not recognise to 1,000,000 tokens, where 2.1.310 and 2.1.322 assume 200,000; a pin of 1,000,000 leaves Haiku 4.5 at its own 200,000. Asked in its box where it compacts, each of the four answers in 0.28 to 0.6 s with no message sent to a model and no session written. A session of about 567,000 tokens continued on Haiku 4.5, the model that wrote it unavailable, ends in about half a second with `prompt_too_long` and no usage; one of 208,000 compacts and goes on by itself. Codex 0.171.0 and 0.179.0 compact at nine tenths of the window their own catalogue gives the run's model, and of 272,000 tokens for one it lacks; each states its configuration and its catalogue in 0.1 to 0.35 s, no model asked. Continued on a model of another compaction hash, each first summarises the session on the model of its last turn, whatever its size.
 - **Cost-when-tried:** the engine kept a table of Claude models' windows and pinned every run to it, and to 200,000 tokens for a model it did not hold. A 1,000,000-token model released after the build then ran on a fifth of its window, and no session of its past 180,000 tokens was continued (crewlet/crewlet#2946). The flat pin of 100,000 before the table starved runs until their harness stopped them as thrashing (crewlet/crewlet#713).
 - **Tag-status:** unreleased
 
@@ -25,7 +29,7 @@
 
 **No session is refused for a window the engine supposes.** A launch is held to its seat's budget alone. A session its model cannot hold is the harness's to compact; one it ends as out of context, before any work, is retired, and its round is started over once in a session of its own.
 
-**Codex is the exception that still stands**: its runs' compaction limit is pinned from a table of the engine's own, so its sessions are still judged by that table.
+**A session's count is held against a point of its own kind.** OpenCode counts by the provider of its newest reply, and Codex summarises a session, however short, before its first turn on a model of another compaction hash. So a count carries what its newest reply was made under (`count_anchor`), the box says the same of the launch's model, and where the two differ the session may arrive as a summary.
 
 ## Why the obvious alternatives are wrong
 

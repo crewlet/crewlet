@@ -14,7 +14,9 @@ import (
 // AN OPENCODE SESSION'S FIRST REQUEST IS JUDGED BY ITS LAUNCH, in the box it
 // gets: OpenCode compacts at a point its box sets for the run's model, which
 // the runner cannot read, so where the session's count has a bound the runner
-// builds both tellings and hands both, and the launch picks.
+// builds both tellings and hands both, and the launch picks. A Codex session's
+// is judged so too, each on what its count rests on: the provider of the reply
+// it was made under, and the hash of that reply's model.
 
 // keptOpenCode is the turn's kept session of an OpenCode job, saved at the
 // round's first call, counted as count on the stub provider's reply.
@@ -34,44 +36,52 @@ func openCodeCopy(count *sandbox.ResumedCount) func(*runner.Resume) {
 	}
 }
 
-// BY BOX BUILDS BOTH TELLINGS. An OpenCode session whose count has a bound is
-// never judged against a point by the runner, however near one its count is:
-// the held telling is picked, and the one told as a session that may be a
-// summary rides beside it, with the count and its anchor the launch judges by,
-// on the kept path and in place alike.
+// BY BOX BUILDS BOTH TELLINGS. A session whose count has a bound is never judged
+// against a point by the runner, however large its count, since where its
+// harness compacts is its box's to say: the held telling is picked, and the one
+// told as a session that may be a summary rides beside it, with the count and
+// its anchor the launch judges by, on the kept path and in place alike.
 //
-// Mutation: leave the summarized telling unbuilt under byBox, or judge an
-// OpenCode count by the window a chain's Codex member is pinned to, and a case
-// goes red.
+// Mutation: leave the summarized telling unbuilt, judge a harness's count by a
+// window of its models', or drop the anchor, and a case goes red.
 func TestByBoxBuildsBothTellings(t *testing.T) {
 	t.Parallel()
-	kept := guarded{basis: keptOpenCode(near, false), bridged: []runner.BridgedCall{earlierCall},
-		prep: openCodeCopy(near)}.relaunch(t)
-	s := kept.Session
-	switch {
-	case s == nil:
-		t.Fatal("the relaunch continues no kept session")
-	case strings.Contains(s.Replaced, prompts.MayCompactSession):
-		t.Errorf("the kept path's picked telling is the summarized one:\n%s", s.Replaced)
-	case s.Summarized == nil || !strings.Contains(s.Summarized.Replaced, prompts.MayCompactSession) ||
-		!strings.Contains(s.Summarized.Brief, prompts.MayCompactSession):
-		t.Errorf("the kept path hands no summarized telling beside the held one: %+v", s.Summarized)
-	case s.Count == nil || s.Count.Tokens != near.Tokens || s.CountAnchor != "stub":
-		t.Errorf("the kept path is judged by %+v on %q, want the capture's count on stub", s.Count,
-			s.CountAnchor)
-	}
-	inPlace := guarded{basis: inBoxBasis, bridged: []runner.BridgedCall{earlierCall},
-		carry: func(r *runner.Resume) { answered("use main")(r); openCodeCopy(near)(r) }}.relaunch(t)
-	c := inPlace.Continue
-	switch {
-	case c == nil || c.SessionID != "sess-1":
-		t.Fatalf("the relaunch continues %+v in place, want the job's own copy", c)
-	case strings.Contains(c.Brief, prompts.MayCompactSession):
-		t.Errorf("the copy's picked brief is the summarized one:\n%s", c.Brief)
-	case !strings.Contains(c.Summarized, prompts.MayCompactSession):
-		t.Errorf("the copy is handed no summarized brief beside the held one:\n%s", c.Summarized)
-	case c.Count == nil || c.Count.Tokens != near.Tokens || c.CountAnchor != "stub":
-		t.Errorf("the copy is judged by %+v on %q, want its record's count on stub", c.Count, c.CountAnchor)
+	huge := countOf(5_000_000)
+	for harness, anchor := range map[string]string{"opencode": "stub", "codex": "3000"} {
+		basis := keptOpenCode(huge, false)
+		basis.Harness, basis.CountAnchor = harness, anchor
+		copied := func(r *runner.Resume) {
+			openCodeCopy(huge)(r)
+			r.Run.Harness, r.CountAnchor = harness, anchor
+		}
+		kept := guarded{basis: basis, bridged: []runner.BridgedCall{earlierCall}, prep: copied}.relaunch(t)
+		s := kept.Session
+		switch {
+		case s == nil:
+			t.Fatalf("%s: the relaunch continues no kept session", harness)
+		case strings.Contains(s.Replaced, prompts.MayCompactSession):
+			t.Errorf("%s: the kept path's picked telling is the summarized one:\n%s", harness, s.Replaced)
+		case s.Summarized == nil || !strings.Contains(s.Summarized.Replaced, prompts.MayCompactSession) ||
+			!strings.Contains(s.Summarized.Brief, prompts.MayCompactSession):
+			t.Errorf("%s: the kept path hands no summarized telling beside the held one: %+v", harness, s.Summarized)
+		case s.Count == nil || s.Count.Tokens != huge.Tokens || s.CountAnchor != anchor:
+			t.Errorf("%s: the kept path is judged by %+v on %q, want the capture's count on %s", harness, s.Count,
+				s.CountAnchor, anchor)
+		}
+		inPlace := guarded{basis: inBoxBasis, bridged: []runner.BridgedCall{earlierCall},
+			carry: func(r *runner.Resume) { answered("use main")(r); copied(r) }}.relaunch(t)
+		c := inPlace.Continue
+		switch {
+		case c == nil || c.SessionID != "sess-1":
+			t.Fatalf("%s: the relaunch continues %+v in place, want the job's own copy", harness, c)
+		case strings.Contains(c.Brief, prompts.MayCompactSession):
+			t.Errorf("%s: the copy's picked brief is the summarized one:\n%s", harness, c.Brief)
+		case !strings.Contains(c.Summarized, prompts.MayCompactSession):
+			t.Errorf("%s: the copy is handed no summarized brief beside the held one:\n%s", harness, c.Summarized)
+		case c.Count == nil || c.Count.Tokens != huge.Tokens || c.CountAnchor != anchor:
+			t.Errorf("%s: the copy is judged by %+v on %q, want its record's count on %s", harness, c.Count,
+				c.CountAnchor, anchor)
+		}
 	}
 }
 
@@ -171,45 +181,6 @@ func TestAnOpenCodeRestartInTheJobVoidsWhatItsBriefToldHeld(t *testing.T) {
 		}
 		if told.refused != c.summary {
 			t.Errorf("%s: its guard refuses a skill-covered call %v, want %v", name, told.refused, c.summary)
-		}
-	}
-}
-
-// A PINNED RUN'S CONTINUATION IS JUDGED HERE. The engine pins a Codex run's
-// window, so its session is judged by it before the launch, on both paths, and
-// its continuation carries no summarized telling and no count for a launch to
-// judge by; near its threshold it is told as a summary, which tells the fresh
-// task the run keeps, and far from it as held, which does not.
-//
-// Mutation: read Codex's first request as the box's to judge, and a case goes
-// red.
-func TestAPinnedRunsContinuationIsJudgedByItsWindow(t *testing.T) {
-	t.Parallel()
-	keeps := func(r *runner.Resume) { r.Leads = []runner.ResumeLead{{Lead: freshOf("job-1", 1)}} }
-	for name, tc := range map[string]struct {
-		count   *sandbox.ResumedCount
-		summary bool
-	}{"near its threshold": {count: nearPinned, summary: true}, "far from it": {count: far}} {
-		kept := guarded{basis: keptCodex(tc.count, false), bridged: []runner.BridgedCall{earlierCall},
-			prep: func(r *runner.Resume) {
-				codexCopy(tc.count)(r)
-				keeps(r)
-			}}.relaunch(t)
-		if s := kept.Session; s == nil || s.Summarized != nil || s.Count != nil || s.CountAnchor != "" ||
-			strings.Contains(s.Replaced, prompts.MayCompactSession) != tc.summary ||
-			strings.Contains(s.Replaced, freshHeading) != tc.summary {
-			t.Errorf("%s: the kept path hands %+v, want its window's verdict alone", name, s)
-		}
-		inPlace := guarded{basis: inBoxBasis, bridged: []runner.BridgedCall{earlierCall},
-			carry: func(r *runner.Resume) {
-				answered("use main")(r)
-				codexCopy(tc.count)(r)
-				keeps(r)
-			}}.relaunch(t)
-		if c := inPlace.Continue; c.Summarized != "" || c.Count != nil || c.CountAnchor != "" ||
-			strings.Contains(c.Brief, prompts.MayCompactSession) != tc.summary ||
-			strings.Contains(c.Brief, freshHeading) != tc.summary {
-			t.Errorf("%s: the copy is handed %+v, want its window's verdict alone", name, c)
 		}
 	}
 }

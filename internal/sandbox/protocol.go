@@ -687,20 +687,16 @@ type Result struct {
 	// its model to: Claude Code's main thread's model's, any other's least. 0
 	// where it reported none: a run that printed no result, a release that
 	// writes no per-run figures, a harness that states none. The collected
-	// record states it (types.ExecutorCollected's ContextWindowTokens). Where
-	// the engine pins the run's window, it only ever lowers the one a
-	// continuation of the copy is judged under ([ExecutorWindow.SendsWhole]),
-	// so a figure a box forged adds telling and removes none. Set by a runner's
-	// collection, beside its result.
+	// record states it (types.ExecutorCollected's ContextWindowTokens), and
+	// nothing decides by it. Set by a runner's collection, beside its result.
 	ReportedWindow int64
 
 	// ResumedCount is what its harness counts the copy of the session the
 	// job's box holds at before its next request, as the read that collected
 	// this result found it in one read of the job's main thread
-	// ([Coordinator.readMainThread]), with ReportedWindow beside it: recorded
-	// on the job's record with HarnessEnd, in that read's one write
-	// ([LaunchRecord.ResumedCount]), and carried back for the claim it
-	// collects for. Set by the coordinator, never by a runner; nil where the
+	// ([Coordinator.readMainThread]): recorded on the job's record with
+	// HarnessEnd, in that read's one write ([LaunchRecord.ResumedCount]), and
+	// carried back for the claim it collects for. Set by the coordinator, never by a runner; nil where the
 	// read asked no count (a stop's, a loss's, a job of neither Claude Code
 	// nor OpenCode, [asksMainThread]), and from a host of an older build,
 	// which reads as a copy that may compact.

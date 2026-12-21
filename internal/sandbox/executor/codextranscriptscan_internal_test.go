@@ -217,10 +217,11 @@ func TestACollectionsReadOfACodexSessionIsItsWholeLineRead(t *testing.T) {
 
 // CODEX'S COUNT ON THE WALK IS ITS WHOLE-LINE READ'S: over every recorded
 // rollout and every line that moves the count (a token count with and without
-// its usage, a compaction with and without its window id, one past the word
-// bound, members of another kind, a payload written twice), each after a token
-// count and torn, and a line past the bound, the meter reads the figure, the count and the next request
-// the whole-line read reads, and fails where it fails.
+// its usage, a turn with and without its model's hash, a compaction with and
+// without its window id, one past the word bound, members of another kind, a
+// payload written twice), each after a token count and torn, and a line past
+// the bound, the meter reads the figure, the count, its anchor and the next
+// request the whole-line read reads, and fails where it fails.
 //
 // Mutation: read a token count whose usage is null, name a compaction by a
 // window id past the word bound, or read a line one member refuses: a case
@@ -243,6 +244,10 @@ func TestACodexCountOnTheWalkIsItsWholeLineRead(t *testing.T) {
 		`{"type":"compacted","ordinal":9,"payload":{"window_id":`+boundedQuoted(strings.Repeat("w", 300))+`}}`,
 		`{"type":"compacted","ordinal":"9","payload":{}}`, `{"type":"compacted","ordinal":9,"payload":5}`,
 		`{"type":"compacted","payload":{"window_id":5}}`,
+		`{"type":"turn_context","payload":{"comp_hash":"3000"}}`, `{"type":"turn_context","payload":{"comp_hash":null}}`,
+		`{"type":"turn_context","payload":{"comp_hash":3000}}`, `{"type":"turn_context","payload":{"model":"m"}}`,
+		`{"type":"turn_context","payload":{"comp_hash":`+boundedQuoted(strings.Repeat("h", 300))+`}}`,
+		`{"payload":{"comp_hash":"3000"},"type":"turn_context"}`, `{"type":"compacted","payload":{"comp_hash":"3000"}}`,
 		`{"payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":7}}},"type":"event_msg"}`,
 		`{"type":"event_msg","payload":{"type":"x"},"payload":{"type":"token_count","info":{"last_token_usage":`+
 			`{"total_tokens":8}}}}`)

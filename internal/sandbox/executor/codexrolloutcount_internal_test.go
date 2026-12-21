@@ -28,13 +28,12 @@ func codexMetered(t *testing.T, rollout []byte, release string) meterReading {
 // turn, which a carried session's next request opens: the newest
 // token_count's last_token_usage.total_tokens (after a compaction, Codex's
 // own estimate of the replaced history), never the cumulative total and
-// never the items since (CODEX-MEASURE §16.4). The window is the model's own,
-// the reported 95% scaled back; the meter's figure is the newest request's
-// input, and the next request is estimated at the count.
+// never the items since (CODEX-MEASURE §16.4). The meter's figure is the newest
+// request's input, and the next request is estimated at the count.
 //
 // Mutation: anchor on total_token_usage or the first token_count, take the
-// compaction request's 60000 for the history after it, add the note written
-// after the anchor, or report the 95% window, and a figure goes wrong.
+// compaction request's 60000 for the history after it, or add the note written
+// after the anchor, and a figure goes wrong.
 func TestCodexCountsASessionAtItsNewestLastTotalAlone(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -53,11 +52,54 @@ func TestCodexCountsASessionAtItsNewestLastTotalAlone(t *testing.T) {
 		read := codexMetered(t, raw, "0.171.0")
 		n, ok := read.count.Bound()
 		restart, known := read.count.Restarted()
-		if !ok || n != c.count || read.tokens != c.figure || read.next.Tokens != c.count ||
-			read.count.Window != 272000 || !known || restart != c.restart {
-			t.Errorf("%s: count %d (%v) at %q (%v), figure %d, next %d, window %d; want %d at %q, figure %d",
-				c.fixture, n, ok, restart, known, read.tokens, read.next.Tokens, read.count.Window,
-				c.count, c.restart, c.figure)
+		if !ok || n != c.count || read.tokens != c.figure || read.next.Tokens != c.count || !known ||
+			restart != c.restart {
+			t.Errorf("%s: count %d (%v) at %q (%v), figure %d, next %d; want %d at %q, figure %d",
+				c.fixture, n, ok, restart, known, read.tokens, read.next.Tokens, c.count, c.restart, c.figure)
+		}
+	}
+}
+
+// A CODEX COUNT IS ANCHORED ON THE HASH OF THE MODEL ITS NEWEST TURN RAN ON,
+// the word by which Codex takes a session's history for one another model may
+// carry on ([codexPointOf]): the newest turn's, none where that turn's model
+// has none, whatever an earlier one ran on, never one a compaction's own line
+// holds, and none a record may not carry. The box's read names it as the
+// archive's does.
+//
+// Mutation: keep the first turn's, or an earlier one's past a turn with none,
+// read any line's, take one past its bound, or leave it out of the box's
+// reading, and a case goes red.
+func TestACodexCountIsAnchoredOnItsNewestTurnsHash(t *testing.T) {
+	t.Parallel()
+	turn := func(hash string) string {
+		return `{"timestamp":"2026-12-21T21:05:16.120Z","ordinal":90,"type":"turn_context","payload":{"model":"gpt-6-sol"` +
+			hash + `,"effort":"low"}}` + "\n"
+	}
+	named := func(hash string) string { return turn(`,"comp_hash":"` + hash + `"`) }
+	held := strings.Repeat("h", sandbox.MaxCountAnchorBytes)
+	for name, c := range map[string]struct{ lines, want string }{
+		"one turn":                              {named("3000"), "3000"},
+		"a later turn on another":               {named("3000") + named("2911"), "2911"},
+		"a later turn on a model without one":   {named("3000") + turn(""), ""},
+		"a later turn that names none":          {named("3000") + turn(`,"comp_hash":null`), ""},
+		"one at its bound":                      {named(held), held},
+		"one past its bound":                    {named("3000") + named(held+"h"), ""},
+		"one a record would escape":             {named("3000") + named("<3000>"), ""},
+		"a compaction that holds its own after": {named("3000") + `{"type":"compacted","payload":{"window_id":"w","comp_hash":"2911"}}` + "\n", "3000"},
+		"another line that names one":           {named("3000") + `{"type":"world_state","payload":{"comp_hash":"2911"}}` + "\n", "3000"},
+	} {
+		archive := codexArchive(t, append(codexRolloutFixture(t), c.lines...))
+		read, err := codexMeter(t.Context(), bytes.NewReader(archive), "0.171.0", nil)
+		if err != nil || read.anchor != c.want {
+			t.Errorf("%s: the archive's count is anchored on %q (%v), want %q", name, read.anchor, err, c.want)
+		}
+		box := sandbox.NewFakeSandbox("box-codex")
+		box.Put(PathsFor(box).SessionCapture(), string(archive))
+		got := New(Codex{}).ReadMainThread(t.Context(), box, sandbox.MainThreadAsk{Session: codexThread,
+			Release: "0.171.0", Count: true})
+		if got.Anchor != c.want {
+			t.Errorf("%s: the box's count is anchored on %q, want %q", name, got.Anchor, c.want)
 		}
 	}
 }

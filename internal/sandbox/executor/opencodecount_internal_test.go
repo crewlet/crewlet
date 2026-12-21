@@ -408,8 +408,8 @@ func TestAnOpenCodeCopyIsReadOffTheExportItsJobLeft(t *testing.T) {
 	box.Put(paths.SessionCapture(), string(doc))
 	got := New(OpenCode{}).ReadMainThread(t.Context(), box, ask)
 	wantBound(t, got.Count, 1272)
-	if got.Provider != "stub" || got.Next != (sandbox.NextRequest{Tokens: 1272}) {
-		t.Errorf("the read names %q and estimates %+v, want stub and 1272", got.Provider, got.Next)
+	if got.Anchor != "stub" || got.Next != (sandbox.NextRequest{Tokens: 1272}) {
+		t.Errorf("the read names %q and estimates %+v, want stub and 1272", got.Anchor, got.Next)
 	}
 	if delivered := box.Delivered(); delivered != int64(len(doc)) {
 		t.Errorf("the read streamed %d bytes of a %d-byte export, want it once", delivered, len(doc))

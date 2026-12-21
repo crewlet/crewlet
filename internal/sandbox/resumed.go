@@ -127,8 +127,7 @@ func ValidCountAnchor(a string) bool {
 // the brief and the resume's own attachments, read whole off its main thread
 // (internal/sandbox/executor's resumedReading), or what OpenCode counts a
 // session at before its next request, read whole off its export (its
-// openCodeCountReading), or why no bound could be read; the window the run that
-// left the copy reported ([Result.ReportedWindow]); and the thread's newest
+// openCodeCountReading), or why no bound could be read; and the thread's newest
 // restart. CLOSED: a later build adds a key beside it on its record
 // (wirekeys.go's other way), never a field, so it carries no Extra.
 type ResumedCount struct {
@@ -136,10 +135,6 @@ type ResumedCount struct {
 	Tokens int64 `json:"tokens,omitempty"`
 	// Mark is what the bound could not see, "" where Tokens is one.
 	Mark CountMark `json:"mark,omitempty"`
-	// Window is the window the run that left the copy reported, 0 for none. It
-	// only ever lowers the window a continuation is judged under where the
-	// engine pins one ([ExecutorWindow.SendsWhole]).
-	Window int64 `json:"window,omitempty"`
 	// Restart is the uuid of the main thread's newest record where the session
 	// its resume hands its model starts over (the line layer's restart rule; of
 	// an OpenCode session, its newest compaction message's id, openCodeRestart),
@@ -178,9 +173,8 @@ func (c *ResumedCount) Restarted() (string, bool) {
 // Worse is the count a continuation of c's or o's copy, whichever its harness
 // resumes, is judged by: none where either is none, since either may be
 // resumed; else the first mark in precedence, since a mark is no bound; else
-// the larger bound, beside the smaller window either reported. The restart is
-// c's: of a capture and the copy in its job's box, the capture names the
-// restart the launch is compared with.
+// the larger bound. The restart is c's: of a capture and the copy in its job's
+// box, the capture names the restart the launch is compared with.
 func (c *ResumedCount) Worse(o *ResumedCount) *ResumedCount {
 	if c == nil || o == nil {
 		return nil
@@ -191,9 +185,6 @@ func (c *ResumedCount) Worse(o *ResumedCount) *ResumedCount {
 		out.Tokens, out.Mark = 0, firstMark(c.Mark, o.Mark)
 	default:
 		out.Tokens = max(c.Tokens, o.Tokens)
-	}
-	if o.Window > 0 && (out.Window <= 0 || o.Window < out.Window) {
-		out.Window = o.Window
 	}
 	return &out
 }
@@ -266,7 +257,7 @@ func (c *ResumedCount) same(o *ResumedCount) bool {
 	case c.Restart != nil && *c.Restart != *o.Restart:
 		return false
 	}
-	return c.Tokens == o.Tokens && c.Mark == o.Mark && c.Window == o.Window
+	return c.Tokens == o.Tokens && c.Mark == o.Mark
 }
 
 // RestartedSince reports whether a session whose thread last restarted at

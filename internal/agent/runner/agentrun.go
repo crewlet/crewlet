@@ -318,10 +318,11 @@ type Continuation struct {
 
 	// Summarized is the copy's brief told as a session that may be a
 	// summary, beside Brief, where the launch judges its first request in the
-	// box ([firstRequest.byBox]), and SummarizedTold what it told of the
-	// round: handed where the box's point does not prove Brief whole. ""
-	// elsewhere. Count and CountAnchor are the job's record's count of the
-	// copy and its anchor ([Resume.Count]), which it is judged by.
+	// box ([firstRequest.judged]), and SummarizedTold what it told of the
+	// round: handed where the box's point does not prove Brief whole. "" where
+	// Brief is the path's one telling. Count and CountAnchor are the job's
+	// record's count of the copy and its anchor ([Resume.Count]), which it is
+	// judged by.
 	Summarized     string
 	SummarizedTold sandbox.BriefTold
 	Count          *sandbox.ResumedCount
@@ -438,7 +439,7 @@ type SessionContinuation struct {
 
 	// Summarized is the briefs told as a session that may be a summary,
 	// beside Brief and Replaced, where the launch judges the first request
-	// in its box ([firstRequest.byBox]): handed where that box's point does
+	// in its box ([firstRequest.judged]): handed where that box's point does
 	// not prove the brief it would hand sends the session whole. Never
 	// dropped alone: the floor counts it as it counts Brief. Count and
 	// CountAnchor are what the launch judges by ([keptCount]).
@@ -656,20 +657,11 @@ type SessionBasis struct {
 	Count       *sandbox.ResumedCount
 	CountAnchor string
 
-	// Window is the least window the engine pins a run of the seat's executor
-	// chain to, over the members whose harness it pins one for (Codex), since
-	// the launch picks its member only as it launches; Known only where every
-	// one is known ([sandbox.ExecutorWindow.Least]). What such a harness's
-	// first request is judged under ([firstRequest]), lowered where the copy's
-	// run reported a smaller window. Set on every basis the launcher answers,
-	// whether or not it names a session; zero, not Known, for a launcher that
-	// cannot say, which reads as a session that may compact.
-	Window sandbox.ExecutorWindow
-
 	// Traits is what the relaunch reads of each harness a session it may
 	// continue was written by ([sandbox.SessionTraits]), by name: the kept
 	// session's, and the job's whose copy it continues in place. Set on every
-	// basis the launcher answers; a harness it lacks is judged as none.
+	// basis the launcher answers, whether or not it names a session. It lacks a
+	// harness this build does not drive, whose session no launch continues.
 	Traits map[string]sandbox.SessionTraits
 
 	// Base is the session the conversation's last turn left, which the launch
@@ -935,7 +927,7 @@ func (r *Runner) executeAsAgentRun(ctx context.Context, round int, notes string,
 		// AND JUDGED ON THAT LEAD, known before the budget is asked: where
 		// its harness may hand the session to its model as a summary, the
 		// telling of a session that may be one is handed ([firstRequest]).
-		briefs.kept, briefs.keptHolds, briefs.exact, briefs.unheldHolds = r.keptTellings(ctx, basis, collected,
+		briefs.kept, briefs.keptHolds, briefs.exact = r.keptTellings(ctx, basis, collected,
 			round, nil, history, built, fresh, "").led(ctx, r, withLost(r.sendBackLead(notes).Text, contSection),
 			reviewLead(history))
 		// THE COLLECTED JOB'S STATE AS ITS SESSION HOLDS IT ([Resume.parked]):
@@ -1276,7 +1268,7 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 		contSection, contHandover := r.lostSection(basis, basis.NotContinued, built, true)
 		switch {
 		case basis.Continues():
-			briefs.kept, briefs.keptHolds, briefs.exact, briefs.unheldHolds = kept.led(ctx, r,
+			briefs.kept, briefs.keptHolds, briefs.exact = kept.led(ctx, r,
 				withLost(lead, contSection), own)
 		case basis.ContinuesBase():
 			// A TURN THAT HAS KEPT NO SESSION OF ITS OWN — its job lost with

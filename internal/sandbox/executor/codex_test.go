@@ -726,6 +726,57 @@ func TestACodexRunLoadsTheHomesConfigurationWithItsOwnOverIt(t *testing.T) {
 	}
 }
 
+// A CODEX RUN COMPACTS WHERE THE HARNESS AND ITS HOME SAY, in a session of its
+// own and a continued one: the window and the limit the home's config.toml sets
+// stand in the configuration Codex loads, and nothing the engine starts the run
+// with says anything of either, so a model this build has never heard of runs in
+// its whole window.
+//
+// Mutation: pin a window or a limit in the run's configuration or on a command
+// line, or drop the home's, and this goes red.
+func TestACodexRunCompactsWhereItsHarnessSays(t *testing.T) {
+	t.Parallel()
+	const thread = "019a1f00-0000-7000-8000-000000000004"
+	keys := []string{"model_context_window", "model_auto_compact_token_limit"}
+	for name, home := range map[string]string{"a home that says": keys[0] + " = 400000\n" + keys[1] + " = 300000\n",
+		"a home that says nothing": ""} {
+		for run, resume := range map[string]string{"a session of its own": "", "a continued one": thread} {
+			t.Run(name+", "+run, func(t *testing.T) {
+				t.Parallel()
+				runner, box, record := codexBox(t, "0.171.0")
+				p := executor.PathsFor(box)
+				for file, body := range map[string]string{p.CodexLiveConfig(): home,
+					p.CodexSessions() + "/2026/11/21/rollout-2026-11-21T09-00-00-" + thread + ".jsonl": codexInstructionsLine(
+						"an earlier launch's") + "\n"} {
+					if err := box.WriteFile(t.Context(), file, []byte(body)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				_, res := runToEnd(t, runner, box, sandbox.RunRequest{System: seatSystem, Brief: "go on",
+					FreshBrief: "start over", Resume: resume, Model: "gpt-of-next-year"})
+				if !res.Success || res.Continued != (resume != "") {
+					t.Fatalf("the run succeeded %v and continued %v:\n%s", res.Success, res.Continued, boxFile(t, box, p.Err()))
+				}
+				loaded := codexConfigSeen(t, record)
+				started := recordedFile(t, record, "server-argv") + recordedFile(t, record, "exec-argv")
+				if !strings.Contains(started, "gpt-of-next-year") {
+					t.Fatalf("the command lines were not recorded:\n%s", started)
+				}
+				for _, key := range keys {
+					if home == "" && strings.Contains(loaded, key) || strings.Contains(started, key) {
+						t.Errorf("the engine started Codex with a %s of its own, in\n%s\nor on\n%s", key, loaded, started)
+					}
+				}
+				for _, line := range strings.Split(strings.TrimSpace(home), "\n") {
+					if !strings.Contains(loaded, line) {
+						t.Errorf("Codex loaded a configuration without the home's %q:\n%s", line, loaded)
+					}
+				}
+			})
+		}
+	}
+}
+
 // A KILLED CODEX RUN'S LEFTOVERS GO AS THE NEXT RUN STARTS: a run whose job is
 // killed before its script puts the home's config.toml back leaves its own
 // installed, its bridge token in it; the next run's start puts the home's

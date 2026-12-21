@@ -13,14 +13,14 @@ import (
 // clear removes every registered harness's files one by one (Codex's
 // configuration, socket and routes among them) and every harness's
 // directories whole (Claude Code's skills plugin, OpenCode's values and
-// plugins), each from the interface that names it, a harness naming none
-// (Codex) leaving nothing to remove whole. Before any of it, it opens the work
-// directory, then ends a Stop hook and a turn's beat the run's script left
-// running ([holdStops]).
+// plugins, Codex's answers), each from the interface that names it, and never
+// Codex's skill root, which the home's own skills share. Before any of it, it
+// opens the work directory, then ends a Stop hook and a turn's beat the run's
+// script left running ([holdStops]).
 //
 // Mutation: skip artifactDirHolder in ClearArtifacts, or skip artifactHolder,
-// or open the work directory or end the holds after a harness's mend, and a
-// case goes red.
+// or open the work directory or end the holds after a harness's mend, or name
+// Codex's skill root among its directories, and a case goes red.
 func TestAReusedBoxKeepsNoHarnesssFilesOrDirectories(t *testing.T) {
 	t.Parallel()
 	box := sandbox.NewFakeSandbox("box-1")
@@ -47,13 +47,15 @@ func TestAReusedBoxKeepsNoHarnesssFilesOrDirectories(t *testing.T) {
 			t.Errorf("the clear leaves Codex's %s:\n%s", path, clear)
 		}
 	}
-	for _, path := range append((ClaudeCode{}).artifactDirs(p), (OpenCode{}).artifactDirs(p)...) {
+	for _, path := range slices.Concat((ClaudeCode{}).artifactDirs(p), (OpenCode{}).artifactDirs(p),
+		(Codex{}).artifactDirs(p)) {
+
 		if !removes(path) {
 			t.Errorf("the clear leaves the directory %s:\n%s", path, clear)
 		}
 	}
-	if _, names := any(Codex{}).(artifactDirHolder); names {
-		t.Error("Codex names directories to clear, which its skills' shared root must never be")
+	if removes(p.CodexSkills()) {
+		t.Error("the clear removes Codex's skill root, which the home's own skills share")
 	}
 }
 

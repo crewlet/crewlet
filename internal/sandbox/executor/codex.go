@@ -690,9 +690,7 @@ func (Codex) Parse(stdout []byte) sandbox.Result { return decodeAll(&codexEvents
 // artifactFiles is what a Codex run leaves in its box beside the session it
 // continues: its staged configurations with their tokens (config.toml is the
 // home's, put back as the run ends), the socket, the thread, the helper, its
-// routes and its renew config, the server's output. No directory: its skills
-// sit in CODEX_HOME's own skill root beside the home's, and the next Codex run
-// removes the run's ([writeCodexSkills]).
+// routes and its renew config, the server's output.
 func (Codex) artifactFiles(p Paths) []string {
 	return []string{p.CodexConfig(), p.CodexConfigFresh(), p.CodexSocket(),
 		p.CodexCapFired(), p.CodexHelperLost(), p.CodexHelperEnded(), p.CodexSkillsURL(), p.CodexSkillsURLFresh(),
@@ -704,3 +702,8 @@ func (Codex) artifactFiles(p Paths) []string {
 		// the earlier run's start ([codexRunFrom]).
 		p.CodexRunStart(), p.CodexRunStart() + ".next"}
 }
+
+// artifactDirs is the directory a Codex run's launch leaves in its box. Never
+// its skills': they sit in CODEX_HOME's own skill root beside the home's, and
+// the next Codex run removes the run's ([writeCodexSkills]).
+func (Codex) artifactDirs(p Paths) []string { return []string{p.CodexPoint()} }

@@ -33,38 +33,32 @@ const codexChargeBytes sandbox.Charge = 4
 // read: a SET, never a range, as each harness's is ([openCodeCountRead]).
 func codexCountRead(release string) bool { return release == codexCarryRelease }
 
-// codexCounting is one walk's account of a rollout for the count, the meter's
-// figure and the window ([codexCounting.line]).
+// codexCounting is one walk's account of a rollout for the count, what it rests
+// on and the meter's figure ([codexCounting.line]).
 type codexCounting struct {
 	// anchored says a token_count stated Codex's figure, base, and compacted
 	// that a compaction ended after it.
 	anchored, compacted bool
 	base                int64
-	// figure is the input of the newest request that stated one; window the
-	// least raw window Codex reported ([codexRawWindow]).
-	figure, window int64
+	// figure is the input of the newest request that stated one.
+	figure int64
+	// hash is the `comp_hash` of the model the newest turn ran on, "" for one
+	// its catalogue gives none, or none a record may carry: Codex summarises a
+	// session first, on that model and whatever its count, for a turn on one of
+	// another ([codexPointOf]).
+	hash string
 	// restart names the newest compaction, "" for none; unnamed says its
 	// window id did not read as one a count carries.
 	restart string
 	unnamed bool
 }
 
-// codexRawWindow is the model's own window that a rollout's
-// model_context_window states: Codex reports 95% of it, and compacts at 90%
-// of it unless a limit is configured (CODEX-MEASURE §16.4). Rounded down, so
-// a window read is never above the model's; zero for none.
-func codexRawWindow(reported int64) int64 {
-	if reported <= 0 {
-		return 0
-	}
-	return reported * 20 / 19
-}
-
 // codexCountLine is what the count reads of one rollout line on the notes walk
 // ([codexCountLine.read]), each member by its whole-line decode's field
 // ([fieldKind]): its type and ordinal, and its payload's type, last usage,
-// window and window id, held to [transcriptNameMaxBytes] (windowLong says it
-// ran past). A line one member refuses is read as none.
+// compaction hash and window id, each word held to [transcriptNameMaxBytes]
+// (windowLong says the id ran past; a hash that did is none). A line one member
+// refuses is read as none.
 type codexCountLine struct {
 	// compaction, where a read asks the newest summary, is the line's.
 	compaction   *codexCompaction
@@ -74,7 +68,7 @@ type codexCountLine struct {
 	payloadType  string
 	info, last   bool
 	input, total int64
-	window       int64
+	hash         string
 	windowID     string
 	windowLong   bool
 }
@@ -93,8 +87,8 @@ func (l *codexCountLine) read(w *lineWalk) error {
 		case "ordinal":
 			l.ordinal, ok, err = w.intField(k)
 		case "payload":
-			l.payloadType, l.info, l.last, l.input, l.total, l.window = "", false, false, 0, 0, 0
-			l.windowID, l.windowLong = "", false
+			l.payloadType, l.info, l.last, l.input, l.total = "", false, false, 0, 0
+			l.hash, l.windowID, l.windowLong = "", "", false
 			l.compaction.payloadStart()
 			ok, err = w.objectField(k, l.payloadMember(w))
 			l.compaction.payloadTook(ok)
@@ -120,8 +114,12 @@ func (l *codexCountLine) payloadMember(w *lineWalk) func(name string, k jsonscan
 			var id recordWord
 			id, ok, err = w.idField(k)
 			l.windowID, l.windowLong = id.text, id.long
+		case "comp_hash":
+			var hash recordWord
+			hash, ok, err = w.idField(k)
+			l.hash = hash.text
 		case "info":
-			l.info, l.last, l.input, l.total, l.window = k == jsonscan.ObjectStart, false, 0, 0, 0
+			l.info, l.last, l.input, l.total = k == jsonscan.ObjectStart, false, 0, 0
 			ok, err = w.objectField(k, l.infoMember(w))
 		case "message":
 			return l.compaction.messageField(w, k, l.typ)
@@ -139,8 +137,6 @@ func (l *codexCountLine) infoMember(w *lineWalk) func(name string, k jsonscan.Ki
 		var ok bool
 		var err error
 		switch name {
-		case "model_context_window":
-			l.window, ok, err = w.intField(k)
 		case "last_token_usage":
 			l.last, l.input, l.total = k == jsonscan.ObjectStart, 0, 0
 			ok, err = w.objectField(k, l.usageMember(w))
@@ -194,8 +190,10 @@ func (c *codexCounting) line(l *codexCountLine) {
 		if l.input > 0 {
 			c.figure = l.input
 		}
-		if w := codexRawWindow(l.window); w > 0 && (c.window == 0 || w < c.window) {
-			c.window = w
+	case l.typ == "turn_context":
+		c.hash = ""
+		if sandbox.ValidCountAnchor(l.hash) {
+			c.hash = l.hash
 		}
 	}
 }
@@ -211,7 +209,7 @@ func (c *codexCounting) count(marks countMarks) *sandbox.ResumedCount {
 		marks = marks.with(sandbox.CountCompacted)
 	}
 	restart := c.restart
-	out := &sandbox.ResumedCount{Window: c.window, Restart: &restart}
+	out := &sandbox.ResumedCount{Restart: &restart}
 	switch mark := marks.first(); mark {
 	case "":
 		out.Tokens = c.base
@@ -227,8 +225,8 @@ func (c *codexCounting) count(marks countMarks) *sandbox.ResumedCount {
 var errCodexArchive = errors.New("executor: the archive holds no one Codex rollout")
 
 // codexMeter reads a Codex archive, as kept, once within ctx: the figure,
-// Codex's count of the session by the rules of release, and the estimate of
-// its next request, the count's bound; and, into summary where it is not nil,
+// Codex's count of the session by the rules of release with its anchor, and the
+// estimate of its next request, the count's bound; and, into summary where it is not nil,
 // the newest compaction's summary. An archive that does not read to its end,
 // or holds no one rollout, has no figure and an unread count.
 func codexMeter(ctx context.Context, r io.Reader, release string, summary *summaryRead) (meterReading, error) {
@@ -241,7 +239,7 @@ func codexMeter(ctx context.Context, r io.Reader, release string, summary *summa
 	if err != nil {
 		return meterReading{count: (&codexCounting{}).count(marks.with(sandbox.CountUnread))}, err
 	}
-	read := meterReading{tokens: c.figure, count: c.count(marks)}
+	read := meterReading{tokens: c.figure, count: c.count(marks), anchor: c.hash}
 	if n, ok := read.count.Bound(); ok {
 		read.next = sandbox.NextRequest{Tokens: n}
 	}
@@ -364,7 +362,7 @@ func (Codex) readMainThread(ctx context.Context, box sandbox.Sandbox, paths Path
 	defer func() { _ = body.Close() }()
 	read, err := codexMeter(ctx, body, ask.Release, summary)
 	if ask.Count && counts {
-		reading.Count = read.count
+		reading.Count, reading.Anchor = read.count, read.anchor
 	}
 	if ask.Next && counts {
 		reading.Next = read.next
@@ -386,10 +384,10 @@ func (Codex) threadTraits() sandbox.ThreadTraits {
 	return sandbox.ThreadTraits{Reads: true, Summaries: true}
 }
 
-// sessionTraits is how a relaunch judges a Codex session: by the run's window
-// (its profile's first_request), whose limit the runner pins and Codex
-// compacts at; its calls keyed by their own call_id, which a resume replays
-// unchanged; a brief at [codexChargeBytes] (each measured, CODEX-MEASURE §16.4).
+// sessionTraits is how a relaunch judges a Codex session: its calls keyed by
+// their own call_id, which a resume replays unchanged, and a brief at
+// [codexChargeBytes] (each measured, CODEX-MEASURE §16.4), under the point its
+// box states ([Codex.readBoxPoint]).
 func (Codex) sessionTraits() sandbox.SessionTraits {
 	return sandbox.SessionTraits{CallKeying: sandbox.CallKeyingByCallID, Charge: codexChargeBytes}
 }

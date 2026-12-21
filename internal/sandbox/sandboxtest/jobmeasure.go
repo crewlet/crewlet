@@ -134,7 +134,7 @@ func testAJobsCountIsItsOwnReadsAndNeverCarried(t *testing.T, s sandbox.PendingS
 	const turn = "t-count-own"
 	launch := mustLaunched(t, s, run(turn))
 	claimed := mustClaim(t, s, turn)
-	bound := &sandbox.ResumedCount{Tokens: 42_000, Window: 200_000, Restart: new("u-1")}
+	bound := &sandbox.ResumedCount{Tokens: 42_000, Restart: new("u-1")}
 	long := strings.Repeat("u", sandbox.RestartIDMaxBytes+1)
 	mark := func(read *sandbox.ResumedCount) {
 		t.Helper()
@@ -359,7 +359,7 @@ func sameCount(a, b *sandbox.ResumedCount) bool {
 	case a.Restart != nil && *a.Restart != *b.Restart:
 		return false
 	}
-	return a.Tokens == b.Tokens && a.Mark == b.Mark && a.Window == b.Window
+	return a.Tokens == b.Tokens && a.Mark == b.Mark
 }
 
 // sameMeasure reports whether a and b say the same of a session's measure: its

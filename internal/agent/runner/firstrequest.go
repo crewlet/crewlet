@@ -6,116 +6,49 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/ledger"
 	"github.com/crewlet/crewlet/internal/agent/steer"
-	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
 // WHETHER A CONTINUED SESSION REACHES ITS RUN'S FIRST REQUEST WHOLE. A relaunch
 // tells it what it lacks and counts the rest as held, which can be gone: its
-// harness may compact it before that request (internal/sandbox's SendsWhole), and
-// a session its job restarted after its brief holds only what the restart left.
-// So each path decides ONE VALUE, once ([sessionHolds]), after its briefs and
-// lead exist ([firstRequest] judges the held brief, or hands the launch both);
-// its tellings and guard read it, one that may lack what it is counted as holding
-// told as cut off, its guard arming no skill a summary may hold only in words. A
-// thread that ever restarted holds the closed rounds only in a summary no listed
-// call's value compares with ([sessionHolds.closedSummarized], [Runner.otherCalls]).
-// A kept cut-off session may get a telling by a reading of its calls, and an unread
-// release's box an unheld one, each judged on its own brief ([keptTellings]).
+// harness may compact it before that request, and a session its job restarted
+// after its brief holds only what the restart left. WHERE A HARNESS COMPACTS IS
+// ITS OWN, and only the box the launch gets can say it (internal/sandbox's
+// BoxPoint), so a relaunch hands the launch a telling for either
+// ([keptTellings], [inPlaceTellings]), and the launch says which it handed. Each
+// path's telling and its guard read ONE VALUE ([sessionHolds]): one that may
+// lack what it is counted as holding is told as cut off, its guard arming no
+// skill a summary may hold only in words. A thread that ever restarted holds the
+// closed rounds only in a summary no listed call's value compares with
+// ([sessionHolds.closedSummarized], [Runner.otherCalls]).
 
-// firstRequest is how a relaunch judges whether the session a path continues
-// still holds, at its run's first request, what its telling counts as held: its
-// harness may compact it there, leaving the model a summary (internal/sandbox's
-// SendsWhole).
+// firstRequest is what a relaunch knows of whether the session a path continues
+// still holds, at its run's first request, what its telling counts as held.
 type firstRequest struct {
-	// traits is what the relaunch reads of the harness that wrote the
-	// session, the only one that continues it ([SessionBasis.Traits]).
+	// traits is what the relaunch reads of the harness that wrote the session,
+	// the only one that continues it ([SessionBasis.Traits]).
 	traits sandbox.SessionTraits
-	// window is the least window the engine pins a run of the chain to
-	// ([SessionBasis.Window]).
-	window sandbox.ExecutorWindow
 	// count is what the session's harness counts it at, nil where nothing
 	// counted it, and anchor what it rests on (sandbox.SessionCapture.CountAnchor).
 	count  *sandbox.ResumedCount
 	anchor string
 }
 
-// firstRequestVerdict is what a path's first request is known to do before any
-// brief is built.
-type firstRequestVerdict int
-
-const (
-	// byBrief: the brief decides; both tellings are built and the held one's
-	// brief is judged ([firstRequest.compacts]); a cut-off capture a reading
-	// thins gets a third, judged on its own brief ([keptTellings.led]).
-	byBrief firstRequestVerdict = iota
-	// heldWhatever: a harness that continues no session states no first
-	// request (harnessprofile.FirstRequestNone): the held telling, whatever
-	// the brief.
-	heldWhatever
-	// compactsWhatever: a count with no bound, an unknown window, or a count
-	// alone at or past the point: the compacted telling, whatever the brief.
-	compactsWhatever
-	// byBox: the brief and the box decide ([firstRequest.byBox]): both
-	// tellings are built and handed, and the launch hands the held one only
-	// where the box's point proves it whole (sandbox.BoxPoint.SendsWhole).
-	byBox
-)
-
-// judges reports whether this build models the first request of the harness
-// continuing the session: by its window here (internal/sandbox's SendsWhole),
-// or in the box the launch gets ([firstRequest.byBox]). THE ONE PREDICATE the
-// verdicts and a reading's telling read: a session of a harness it does not
-// judge is held whatever its brief and never handed a telling by a reading
-// (ADR-0073, a reading's caller judges the first request).
-func (f firstRequest) judges() bool {
-	return f.traits.FirstRequest == harnessprofile.FirstRequestWindow || f.byBox()
+// firstRequestOf is what basis's traits, count and anchor say of a session
+// harness wrote.
+func firstRequestOf(basis SessionBasis, harness string, count *sandbox.ResumedCount, anchor string) firstRequest {
+	return firstRequest{traits: basis.Traits[harness], count: count, anchor: anchor}
 }
 
-// bounded reports whether the path's count has a bound
-// (sandbox.ResumedCount.Bound).
-func (f firstRequest) bounded() bool {
-	_, ok := f.count.Bound()
-	return ok
-}
-
-// byBox reports whether the path's first request is the launch's to judge, in
-// the box it gets: the harness compacts at a point its box sets for the run's
-// model, which only that box can say ([harnessprofile.FirstRequestBox]).
-func (f firstRequest) byBox() bool { return f.traits.FirstRequest == harnessprofile.FirstRequestBox }
-
-// settled is the verdict before any brief is built: held for a harness this
-// build does not judge, and compacts for a session that does not send whole
-// with no brief at all, since a longer brief never sends whole where a shorter
-// one does not.
-func (f firstRequest) settled() firstRequestVerdict {
-	switch {
-	case !f.judges():
-		return heldWhatever
-	case f.byBox() && !f.bounded():
-		// NO BOUND, NO POINT CAN PROVE IT WHOLE: the launch is handed the
-		// summarized telling alone, and reads nothing.
-		return compactsWhatever
-	case f.byBox():
-		return byBox
-	case !f.window.SendsWhole(f.count, ""):
-		return compactsWhatever
-	}
-	return byBrief
-}
-
-// compacts is THE VERDICT: whether the session's harness may compact it before
-// it reads brief; false for a harness this build does not judge
-// ([firstRequest.judges]); for one the box judges ([firstRequest.byBox]),
-// whether its count has no bound, whatever the brief, since the runner never
-// judges a brief against a point it cannot read. The package's one call of
-// SendsWhole on a brief ([firstRequest.settled] calls it on none).
-func (f firstRequest) compacts(brief string) bool {
-	if f.byBox() {
-		return !f.bounded()
-	}
-	return f.judges() && !f.window.SendsWhole(f.count, brief)
+// judged reports whether a box can judge f: its count has a bound
+// (sandbox.ResumedCount.Bound), so the launch is handed both tellings and hands
+// the held one only where its box's point proves the session whole
+// (sandbox.BoxPoint.SendsWhole). Without one no point can, and it is handed the
+// summarized telling alone.
+func (f firstRequest) judged() bool {
+	_, bounded := f.count.Bound()
+	return bounded
 }
 
 // sessionHolds is what a path's tellings may count the continued session as
@@ -130,18 +63,17 @@ type sessionHolds struct {
 	// restartedInJob says the job's main thread restarted after its brief, or
 	// that cannot be read (sandbox.RestartedSince): a resume hands the model
 	// nothing before the restart but what it left, so the session may lack the
-	// brief and the calls before it. A harness this build judges alone
-	// ([firstRequest.judges]), whose count names its restarts; false for
-	// another harness's.
+	// brief and the calls before it.
 	restartedInJob bool
-	// compacts says its harness may compact it before its first request
-	// ([firstRequest.compacts]).
+	// compacts says its harness may compact it before its first request: the
+	// value of the summarized telling, whether the launch picked it
+	// ([SessionDecision.Summarized]) or was handed it alone
+	// ([firstRequest.judged]).
 	compacts bool
 	// restarted says the thread restarted before its job or in it, or that
 	// cannot be read ([restartedAnywhere]): what it holds from before its
-	// newest restart is that restart's summary, or nothing. A harness this
-	// build judges alone ([firstRequest.judges]). It decides only how the
-	// closed rounds are told ([sessionHolds.closedSummarized]), never the
+	// newest restart is that restart's summary, or nothing. It decides only how
+	// the closed rounds are told ([sessionHolds.closedSummarized]), never the
 	// round's calls: an earlier job's restart in this round was followed by a
 	// telling of the round from its start, and one in a closed round precedes
 	// every call of this one.
@@ -237,58 +169,29 @@ func inPlaceRestarted(resume *Resume) bool {
 	return sandbox.RestartedSince(resume.BasisRestart, resume.Count)
 }
 
-// judged is f's verdict on brief, the held telling's whole brief, where the
-// path was left to its brief, logged as executor_session_may_compact where it
-// switches the telling. exact says a telling by a reading rides beside it
-// ([keptTellings.led]), which the launch may hand instead, so the log says so.
-func (r *Runner) judged(ctx context.Context, f firstRequest, path, brief string, exact bool) bool {
-	if !f.compacts(brief) {
-		return false
-	}
-	bound, _ := f.count.Bound()
-	if f.byBox() {
-		// NO BOX WAS READ: the count has no bound, which no point proves whole.
-		var mark sandbox.CountMark
-		if f.count != nil {
-			mark = f.count.Mark
-		}
-		log.InfoContext(ctx, "executor_session_may_compact", "agent_id", r.cfg.Turn.AgentID,
-			"turn_id", r.cfg.Turn.RunID, "path", path, "bound", bound, "mark", string(mark),
-			"anchor", f.anchor, "brief_tokens", f.traits.Charge.Tokens(int64(len(brief))),
-			"outcome", "the count has no bound, so no box's point can prove the session whole: the "+
-				"continuation is told as a cut-off one, and its guard arms no skill")
-		return true
-	}
+// unbounded logs, as executor_session_may_compact, that path's session is told
+// as one that may be a summary because its count has no bound
+// ([firstRequest.judged]): no box is read, and brief is the telling handed.
+func (r *Runner) unbounded(ctx context.Context, f firstRequest, path, brief string) {
 	var mark sandbox.CountMark
-	var reported int64
 	if f.count != nil {
-		mark, reported = f.count.Mark, f.count.Window
-	}
-	window := int64(f.window.Tokens)
-	if reported > 0 && reported < window {
-		window = reported
-	}
-	outcome := "the continuation is told as a cut-off one, and its guard arms no skill"
-	if exact {
-		outcome += ", unless the launch hands the brief told by its reading (executor_session_holdings_read; " +
-			"where it does not, executor_session_holdings_unused says why)"
+		mark = f.count.Mark
 	}
 	log.InfoContext(ctx, "executor_session_may_compact", "agent_id", r.cfg.Turn.AgentID,
-		"turn_id", r.cfg.Turn.RunID, "path", path, "bound", bound, "mark", string(mark),
-		"reported_window", reported, "pinned_window", f.window.Tokens, "known", f.window.Known,
-		"brief_tokens", f.window.Charge.Tokens(int64(len(brief))), "point", f.window.Point(window),
-		"outcome", outcome)
-	return true
+		"turn_id", r.cfg.Turn.RunID, "path", path, "mark", string(mark), "anchor", f.anchor,
+		"brief_tokens", f.traits.Charge.Tokens(int64(len(brief))),
+		"outcome", "the count has no bound, so no box's point can prove the session whole: the "+
+			"continuation is told as a cut-off one, and its guard arms no skill")
 }
 
-// keptTellings is the kept path's tellings its verdict may hand, built before
-// the relaunch's last ask of the seat's budget, as every brief is: the held one
-// ([sessionHolds]) and the one told as a session that may be a summary, each
-// only where [firstRequest.settled] does not rule it out. The lead, and so the
-// verdict, comes once the call a person approved is made ([keptTellings.led]).
+// keptTellings is the kept path's tellings its launch is handed
+// ([firstRequest.judged]), built before the relaunch's last ask of the seat's
+// budget, as every brief is: the held one ([sessionHolds]) and the one told as a
+// session that may be a summary. The lead comes once the call a person approved
+// is made ([keptTellings.led]).
 //
-// exact is told by a reading of what a cut-off session holds, where the verdict
-// is the brief's ([Runner.heldReading]): as the held telling, as calls it may
+// exact is told by a reading of what a cut-off session holds, where its box
+// judges it ([Runner.heldReading]): as the held telling, as calls it may
 // already show, minus the calls the reading finds held, with an unreported
 // subagent's calls under its name. Nil where none was asked or the reading reads
 // or moves no call.
@@ -304,34 +207,30 @@ type keptTellings struct {
 //
 // THE READING IS ASKED HERE, ONCE PER PATH, never per telling, and only of a
 // cut-off capture ([SessionBasis.MayLackBrief], the only kind a reading reads)
-// whose verdict is the brief's or the box's (byBrief, byBox): a reading may be
-// used only where its caller judges the first request to hand the model the
-// history it read ([firstRequest.judges]). A restart in the capture's job is
-// no bar: the reading counts a call only past the main thread's last restart,
-// and the telling it thins keeps every word a session that may be a summary
-// is told.
+// whose box judges it ([firstRequest.judged]): a reading may be used only where
+// the first request is judged to hand the model the history it read (ADR-0073).
+// A restart in the capture's job is no bar: the reading counts a call only past
+// the main thread's last restart, and the telling it thins keeps every word a
+// session that may be a summary is told.
 func (r *Runner) keptTellings(ctx context.Context, basis SessionBasis, round roundCalls, current int,
 	leadHeld []toldHeld, history []ledger.Iteration, surface *tools.Surface, fresh []steer.Note,
 	branch string) keptTellings {
 
-	t := keptTellings{f: firstRequest{traits: basis.Traits[basis.Harness], window: basis.Window, count: keptCount(basis, r.cfg.Resume),
-		anchor: keptCountAnchor(basis, r.cfg.Resume)}, holds: sessionHolds{cutOff: basis.MayLackBrief()}}
-	t.holds.restartedInJob = t.f.judges() && keptRestarted(basis, r.cfg.Resume)
-	t.holds.restarted = t.f.judges() && restartedAnywhere(basis.Count)
+	t := keptTellings{f: firstRequestOf(basis, basis.Harness, keptCount(basis, r.cfg.Resume),
+		keptCountAnchor(basis, r.cfg.Resume)), holds: sessionHolds{cutOff: basis.MayLackBrief()}}
+	t.holds.restartedInJob = keptRestarted(basis, r.cfg.Resume)
+	t.holds.restarted = restartedAnywhere(basis.Count)
 	if !basis.Continues() {
 		return t
 	}
-	verdict := t.f.settled()
-	if verdict != compactsWhatever {
-		t.held = r.keptSession(basis, round, current, leadHeld, history, surface, fresh, branch, t.holds, nil)
+	summarized := t.holds
+	summarized.compacts = true
+	t.summed = r.keptSession(basis, round, current, leadHeld, history, surface, fresh, branch, summarized, nil)
+	if !t.f.judged() {
+		return t
 	}
-	if verdict != heldWhatever {
-		summarized := t.holds
-		summarized.compacts = true
-		t.summed = r.keptSession(basis, round, current, leadHeld, history, surface, fresh, branch, summarized,
-			nil)
-	}
-	if (verdict == byBrief || verdict == byBox) && basis.MayLackBrief() {
+	t.held = r.keptSession(basis, round, current, leadHeld, history, surface, fresh, branch, t.holds, nil)
+	if basis.MayLackBrief() {
 		if read := r.heldReading(ctx, basis, round, t.holds); read != nil {
 			t.exact = r.keptSession(basis, round, current, leadHeld, history, surface, fresh, branch, t.holds,
 				read)
@@ -340,67 +239,35 @@ func (r *Runner) keptTellings(ctx context.Context, basis SessionBasis, round rou
 	return t
 }
 
-// led is the kept continuation the path's verdict picks, led by lead and own
-// (the leads its launch keeps), and each telling's value,
-// [Runner.sessionDecided] reading the handed one's. The default is the held
-// telling where it sends the session whole, else the summarized one, judged on
-// the LONGER held brief (another box's) as the launch's floor reads it:
-// monotone, the summarized one never the shorter; under byBox both, the held
-// one picked. The exact telling ([SessionContinuation.Exact], resumed by
-// [SessionBasis.Release]) is decided FIRST, on its OWN brief, and rides where
-// it sends whole or the box judges it (else executor_session_holdings_unused).
-// The unheld one ([SessionContinuation.Unheld]) retells every note from a
-// hook's step, so is the longer: where its own brief may compact, it is the
-// summarized telling, value too.
+// led is the kept continuation its launch is handed, led by lead and own (the
+// leads its launch keeps), and the value it was decided by, which
+// [Runner.sessionDecided] reads for the telling the launch says it handed: the
+// held telling, WITH THE SUMMARIZED ONE BESIDE IT and the count it is judged by,
+// and the exact one where a reading told it ([SessionContinuation.Exact],
+// resumed by [SessionBasis.Release]), each judged by the launch on its own
+// brief; or the summarized one alone. Nil where the path continues nothing.
 func (t keptTellings) led(ctx context.Context, r *Runner, lead string,
-	own []sandbox.Lead) (*SessionContinuation, sessionHolds, exactHolds, sessionHolds) {
+	own []sandbox.Lead) (*SessionContinuation, sessionHolds, exactHolds) {
 
-	var exact *ExactTelling
-	var value exactHolds
-	if t.exact != nil && t.f.judges() {
-		told := t.exact.led(lead, own)
-		if t.f.byBox() || !t.f.compacts(told.Replaced) {
-			exact = &ExactTelling{Resumer: t.exact.basis.Release, Brief: told.Brief, Replaced: told.Replaced,
-				Told: told.Told}
-			value = exactHolds{holds: t.holds, held: t.exact.readHeld}
-		} else {
-			log.InfoContext(ctx, "executor_session_holdings_unused", "agent_id", r.cfg.Turn.AgentID,
-				"turn_id", r.cfg.Turn.RunID,
-				"detail", "its harness may compact the session before it reads the brief told by the reading",
-				"outcome", "the launch is offered the session told without the reading; "+
-					"executor_session_not_continued says so where the session itself is not continued")
-		}
-	}
 	picked, holds := t.held.led(lead, own), t.holds
-	if t.summed != nil && t.held != nil && t.f.byBox() {
-		// BOTH TO THE LAUNCH, which judges them in its box: the held telling
-		// picked, the summarized one beside it, with the count it is judged by.
-		summed := t.summed.led(lead, own)
-		picked.Summarized = &SummarizedTelling{Brief: summed.Brief, Replaced: summed.Replaced, Told: summed.Told}
-		picked.Count, picked.CountAnchor = t.f.count, t.f.anchor
-	} else if t.summed != nil {
-		summed := t.summed.led(lead, own)
-		brief := summed.Replaced
-		if picked != nil {
-			brief = picked.Replaced
-		}
-		if r.judged(ctx, t.f, "kept", brief, exact != nil) {
-			picked, holds.compacts = summed, true
-		}
+	switch {
+	case t.summed == nil:
+		return picked, holds, exactHolds{}
+	case t.held == nil:
+		picked, holds.compacts = t.summed.led(lead, own), true
+		r.unbounded(ctx, t.f, "kept", picked.Replaced)
+		return picked, holds, exactHolds{}
 	}
-	if picked == nil {
-		return nil, holds, value, holds
+	summed := t.summed.led(lead, own)
+	picked.Summarized = &SummarizedTelling{Brief: summed.Brief, Replaced: summed.Replaced, Told: summed.Told}
+	picked.Count, picked.CountAnchor = t.f.count, t.f.anchor
+	if t.exact == nil {
+		return picked, holds, exactHolds{}
 	}
-	picked.Exact = exact
-	unheld := holds
-	// Only a held telling carries one, and judged it implies byBrief, under
-	// which t.summed was built.
-	if u := picked.Unheld; u != nil && r.judged(ctx, t.f, "kept_unheld", u.Replaced, false) {
-		summed := t.summed.led(lead, own)
-		picked.Unheld = &UnheldTelling{Brief: summed.Brief, Replaced: summed.Replaced, Told: summed.Told}
-		unheld.compacts = true
-	}
-	return picked, holds, value, unheld
+	told := t.exact.led(lead, own)
+	picked.Exact = &ExactTelling{Resumer: t.exact.basis.Release, Brief: told.Brief, Replaced: told.Replaced,
+		Told: told.Told}
+	return picked, holds, exactHolds{holds: holds, held: t.exact.readHeld}
 }
 
 // exactHolds is the value the exact telling was decided by ([keptTellings.led]):
@@ -435,7 +302,7 @@ func (t inPlaceTelling) led(lead string) string {
 	return brief
 }
 
-// inPlaceTellings is the in-place path's tellings its verdict may hand, as
+// inPlaceTellings is the in-place path's tellings its launch is handed, as
 // [keptTellings] is the kept path's.
 type inPlaceTellings struct {
 	f            firstRequest
@@ -450,52 +317,42 @@ func (r *Runner) inPlaceTellings(carry carried, basis SessionBasis, round roundC
 
 	t := inPlaceTellings{holds: sessionHolds{cutOff: r.copyMayLackBrief()}}
 	if r.cfg.Resume != nil {
-		t.f = firstRequest{traits: basis.Traits[r.cfg.Resume.Run.Harness], window: basis.Window, count: r.cfg.Resume.Count,
-			anchor: r.cfg.Resume.CountAnchor}
-		t.holds.restartedInJob = t.f.judges() && inPlaceRestarted(r.cfg.Resume)
-		t.holds.restarted = t.f.judges() && restartedAnywhere(r.cfg.Resume.Count)
+		t.f = firstRequestOf(basis, r.cfg.Resume.Run.Harness, r.cfg.Resume.Count, r.cfg.Resume.CountAnchor)
+		t.holds.restartedInJob = inPlaceRestarted(r.cfg.Resume)
+		t.holds.restarted = restartedAnywhere(r.cfg.Resume.Count)
 	}
 	build := func(holds sessionHolds) *inPlaceTelling {
 		after, omitted, told := r.inPlaceAfter(carry, round, current, history, surface, holds)
 		return &inPlaceTelling{after: after, omitted: omitted, told: told,
 			notes: r.inPlaceNotes(carry, fresh, holds)}
 	}
-	verdict := t.f.settled()
 	if carry.session() == "" || !carry.boxKept() || !carry.keeps() {
 		// NO COPY CONTINUED IN THAT BOX: one telling, of the notes alone, and
 		// nothing to judge.
-		verdict = heldWhatever
-	}
-	if verdict != compactsWhatever {
 		t.held = build(t.holds)
+		return t
 	}
-	if verdict != heldWhatever {
-		summarized := t.holds
-		summarized.compacts = true
-		t.summed = build(summarized)
+	summarized := t.holds
+	summarized.compacts = true
+	t.summed = build(summarized)
+	if t.f.judged() {
+		t.held = build(t.holds)
 	}
 	return t
 }
 
-// led is the in-place telling the path's verdict picks, led by lead, with the
-// value its telling and guard were decided by ([keptTellings.led]); and,
-// where the launch judges the first request in the box ([firstRequest.byBox]),
-// the summarized telling it hands where the box's point does not prove the
-// held one whole, nil elsewhere.
+// led is the in-place telling its launch is handed, led by lead, with the value
+// its telling and guard were decided by; and the summarized one the launch hands
+// in its place where its box's point does not prove it whole, nil where it is
+// handed one alone ([keptTellings.led]).
 func (t inPlaceTellings) led(ctx context.Context, r *Runner, lead string) (inPlaceTelling, sessionHolds,
 	*inPlaceTelling) {
 
-	holds := t.holds
-	switch {
-	case t.summed == nil:
-		return *t.held, holds, nil
-	case t.held != nil && t.f.byBox():
-		return *t.held, holds, t.summed
-	case t.held != nil && !r.judged(ctx, t.f, "in_place", t.held.led(lead), false):
-		return *t.held, holds, nil
-	case t.held == nil:
-		r.judged(ctx, t.f, "in_place", t.summed.led(lead), false)
+	if t.held != nil {
+		return *t.held, t.holds, t.summed
 	}
+	r.unbounded(ctx, t.f, "in_place", t.summed.led(lead))
+	holds := t.holds
 	holds.compacts = true
 	return *t.summed, holds, nil
 }

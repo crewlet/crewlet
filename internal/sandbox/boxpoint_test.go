@@ -58,8 +58,21 @@ func TestOpenCodeSendsWholeStrictlyBelowThePoint(t *testing.T) {
 			}
 		})
 	}
-	if got := Charge(4).Tokens(8001); got != 2001 {
-		t.Errorf("8,001 bytes at four a token = %d, want 2001", got)
+}
+
+// A CHARGE ROUNDS UP and counts nothing of nothing.
+//
+// Mutation: round down, or charge a negative size, and a case goes red.
+func TestAChargeRoundsUp(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		charge Charge
+		n      int64
+		want   int64
+	}{{2, 10, 5}, {2, 11, 6}, {4, 8001, 2001}, {4, 1, 1}, {4, 0, 0}, {4, -3, 0}, {0, 10, 0}} {
+		if got := c.charge.Tokens(c.n); got != c.want {
+			t.Errorf("%d bytes at %d a token is %d, want %d", c.n, c.charge, got, c.want)
+		}
 	}
 }
 

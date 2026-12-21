@@ -61,9 +61,8 @@ func TestACollectionRecordsTheCountOfTheCopyItsBoxHolds(t *testing.T) {
 		want   *ResumedCount
 	}{
 		"an own run's collection": {read: BoxReadCollect,
-			result: Result{Success: true, Text: "done", SessionID: "s-1", ReportedWindow: 200_000,
-				Captured: &SessionArchive{SessionID: "s-1"}},
-			want: &ResumedCount{Tokens: 42_000, Window: 200_000, Restart: new("")}},
+			result: Result{Success: true, Text: "done", SessionID: "s-1", Captured: &SessionArchive{SessionID: "s-1"}},
+			want:   &ResumedCount{Tokens: 42_000, Restart: new("")}},
 		"a cut-off job's collection": {read: BoxReadCollect,
 			result: Result{Success: true, Text: "done", SessionID: "s-1", HarnessCutOff: true},
 			want:   &ResumedCount{Tokens: 42_000, Restart: new("")}},
@@ -92,7 +91,7 @@ func TestACollectionRecordsTheCountOfTheCopyItsBoxHolds(t *testing.T) {
 
 // THE COLLECTION READS AN OPENCODE COPY ITS JOB ENDED ITSELF: the read that
 // collects an OpenCode job asks the export its script left as the job ended,
-// once, for the count, its provider and the estimate of the next request; and a
+// once, for the count, its anchor and the estimate of the next request; and a
 // job whose harness did not end its own run (cut off, or one its script packed
 // nothing for) is unread with no read, since its script exports the session
 // after its harness stops and that export may lack what the copy holds. A
@@ -119,7 +118,7 @@ func TestTheCollectionReadsAnOpenCodeCopyItsJobEndedItself(t *testing.T) {
 			want: &ResumedCount{Mark: CountUnread}},
 		"a stop's read": {read: BoxReadStop, at: capturePoint{final: true}},
 	} {
-		thread := &countingThread{count: &ResumedCount{Tokens: 42_000, Restart: new("msg_c")}, provider: "stub",
+		thread := &countingThread{count: &ResumedCount{Tokens: 42_000, Restart: new("msg_c")}, anchor: "stub",
 			next: NextRequest{Tokens: 42_000}}
 		rig.runner.MainThread = thread.read
 		got := rig.coordinator.readMainThread(t.Context(), run, nil, rig.runner, tc.read, tc.at, Result{}, false)
@@ -127,8 +126,8 @@ func TestTheCollectionReadsAnOpenCodeCopyItsJobEndedItself(t *testing.T) {
 			t.Errorf("%s: the read counted %+v asking %d times, want %+v asking %d", name, got.Count,
 				len(thread.asks()), tc.want, tc.asked)
 		}
-		if wantProvider := tc.asked == 1; (got.Provider == "stub") != wantProvider {
-			t.Errorf("%s: the read names the provider %q", name, got.Provider)
+		if wantAnchor := tc.asked == 1; (got.Anchor == "stub") != wantAnchor {
+			t.Errorf("%s: the read names the anchor %q", name, got.Anchor)
 		}
 	}
 }
@@ -402,7 +401,7 @@ func TestAClaimIsToldTheCountTheReadMade(t *testing.T) {
 // count on the capture beside its context, with the window the job's run reported:
 // what a launch that continues the capture judges its first request by.
 //
-// Mutation: stamp no count, or no window, and this goes red.
+// Mutation: stamp no count, and this goes red.
 func TestTheCaptureStampsItsCount(t *testing.T) {
 	t.Parallel()
 	inBubble(t, func(t *testing.T) {
@@ -410,14 +409,13 @@ func TestTheCaptureStampsItsCount(t *testing.T) {
 		rig.launchKept(t, "t1")
 		session := rig.runner.Session
 		session.Count = &ResumedCount{Tokens: 42_000, Restart: new("u-1")}
-		rig.runner.Finish(Result{Success: true, SessionID: "s-1", Captured: &session.Archive,
-			ReportedWindow: 200_000})
+		rig.runner.Finish(Result{Success: true, SessionID: "s-1", Captured: &session.Archive})
 		if _, _, err := rig.coordinator.readBox(t.Context(), rig.get("t1"), BoxReadCollect); err != nil {
 			t.Fatalf("readBox: %v", err)
 		}
 		rig.awaitKeeps()
 		run := rig.get("t1")
-		want := &ResumedCount{Tokens: 42_000, Window: 200_000, Restart: new("u-1")}
+		want := &ResumedCount{Tokens: 42_000, Restart: new("u-1")}
 		if run.Capture == nil || !run.Capture.ResumedCount.same(want) {
 			t.Fatalf("the capture is stamped %+v, want the count %+v", run.Capture, want)
 		}
@@ -426,17 +424,17 @@ func TestTheCaptureStampsItsCount(t *testing.T) {
 
 // AN OLDER BUILD'S WRITE CARRIES THE COUNT. A fleet mid-upgrade rewrites the job's
 // record and the capture's stamp on a build that does not know the field, and a
-// relaunch that reads them may run on this build: so the count, the provider
+// relaunch that reads them may run on this build: so the count, the anchor
 // beside it and the restart basis ride each record under their own keys, which
 // a build that does not declare them keeps verbatim and writes back. The
-// provider is a key of the record, never a field of the count, which is closed:
+// anchor is a key of the record, never a field of the count, which is closed:
 // inside it, an older build that knows the count would drop it on every write.
 //
 // Mutation: leave a field off the wire, or drop the carried keys from the
 // encode, and a case goes red.
 func TestAnOlderBuildsWriteCarriesTheCount(t *testing.T) {
 	t.Parallel()
-	count := &ResumedCount{Tokens: 42_000, Mark: CountMedia, Window: 200_000, Restart: new("u-1")}
+	count := &ResumedCount{Tokens: 42_000, Mark: CountMedia, Restart: new("u-1")}
 	carried := carriedByAnOlderBuild
 	carried(t, reflect.TypeFor[LaunchRecord](), []string{"resumed_count", "basis_restart", "count_anchor",
 		"count_release"}, LaunchRecord{ResumedCount: count, BasisRestart: new("u-0"), CountAnchor: "stub",
@@ -689,14 +687,13 @@ func TestTheNextRequestRidesWhereTheCountDoes(t *testing.T) {
 }
 
 // THE ANCHOR RIDES BESIDE THE COUNT, AND SO DOES ITS WRITER. The read that
-// collects a job names what the reply its count rests on was made under (an
-// OpenCode reply's provider), and the collection writes it on the job's record
-// beside the count with the release that wrote the copy, in the same write,
-// carries both back to the claim, and stamps the take's anchor on the capture
-// beside its count; an anchor no record may carry as itself is written as none,
-// its count unread with it, and a release that is not one as none; and a later
-// read that brings no count leaves all three as they were, since both are the
-// count's.
+// collects a job names what the reply its count rests on was made under, and the
+// collection writes it on the job's record beside the count with the release that
+// wrote the copy, in the same write, carries both back to the claim, and stamps
+// the take's anchor on the capture beside its count; an anchor no record may
+// carry as itself is written as none, its count unread with it, and a release
+// that is not one as none; and a later read that brings no count leaves all three
+// as they were, since both are the count's.
 //
 // Mutation: leave the anchor or the writer out of the record's write or out of
 // the claim, the anchor off the stamp, keep one no record may carry, or write
