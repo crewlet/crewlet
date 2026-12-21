@@ -1679,7 +1679,9 @@ func TestNothingOfARunOutlivesIt(t *testing.T) {
 // engine's user. Stand-ins record every kill and sleep, and the exporter is
 // stopped mid-export. A shell's tenth-of-a-second polls (end's, a bounded
 // call's) are left out: one in the exporter's shell is recorded under that
-// shell's pid, which the stop signals by design.
+// shell's pid, which the stop signals by design. A sleep in the script's own
+// shell is recorded under the script's pid, which no wait reaps, so a probe
+// of the script (a background loop's `kill -0 $$`) is no reaped pid's.
 //
 // Mutation: keep the sleep's pid after its wait, and the trap kills it.
 func TestTheLoginExporterSignalsNoPidItHasReaped(t *testing.T) {
@@ -1720,7 +1722,7 @@ sleep() { [ "$1" != 0.1 ] || { command sleep "$@"; return; }; __p=$(exec sh -c '
 			if operand != script {
 				reaped++
 			}
-		case verb == "kill" && ended[operand]:
+		case verb == "kill" && operand != script && ended[operand]:
 			t.Errorf("the script killed %s after that sleep had ended and been reaped", operand)
 		}
 	}
