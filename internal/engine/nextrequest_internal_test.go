@@ -91,12 +91,12 @@ func TestTheFloorReadsTheNextRequestWhereTheRecordHoldsOne(t *testing.T) {
 	})
 }
 
-// THE FLOOR COUNTS THE SUMMARIZED BRIEF. A launch that judges an OpenCode
-// session's first request in its box may hand it the brief told as a session
-// that may be a summary, the longer one, so the floor is the longest of every
-// brief the launch may hand, on the kept path and in place alike; and the
-// summarized brief is never dropped alone: a session whose summarized brief no
-// window carries is not continued, rather than continued with the held brief a
+// THE FLOOR COUNTS THE SUMMARIZED BRIEF. A launch that judges a session's first
+// request in its box may hand it the brief told as a session that may be a
+// summary, the longer one, so the floor is the longest of every brief the launch
+// may hand, on the kept path and in place alike; and the summarized brief is
+// never dropped alone: a session whose summarized brief no window of the seat's
+// leaves room for is not continued, rather than continued with the held brief a
 // box may refuse to prove whole.
 //
 // Mutation: leave the summarized brief out of either floor, or drop it alone,
@@ -121,14 +121,13 @@ func TestTheFloorCountsTheSummarizedBrief(t *testing.T) {
 	if _, floor := l.continuedFloor(t.Context(), inPlace, member, true); floor.brief != want {
 		t.Errorf("an in-place launch is held to a brief of %d, want the summarized one's %d", floor.brief, want)
 	}
-	claude := harnessProvider(t, chainMember{key: "head", agent: executor.ClaudeCodeName, model: "claude-opus-5-5"})
+	_, capped, _ := floorRig(t, 300_000, 0, nil)
 	huge := kept
 	session := *kept.Session
-	session.Basis.Harness = executor.ClaudeCodeName
 	session.Summarized = &runner.SummarizedTelling{Brief: "short", Replaced: strings.Repeat("x", 4_000_000)}
 	huge.Session = &session
-	if got, _ := l.continuedFloor(t.Context(), huge, claude, true); got.Session != nil {
-		t.Errorf("a session whose summarized brief no window carries is continued with %+v, want not continued",
-			got.Session)
+	if got, _ := capped.continuedFloor(t.Context(), huge, member, true); got.Session != nil {
+		t.Errorf("a session whose summarized brief no window has room for is continued with %+v, want not "+
+			"continued", got.Session)
 	}
 }

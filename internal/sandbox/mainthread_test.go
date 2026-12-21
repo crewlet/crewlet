@@ -399,8 +399,8 @@ func TestAClaimIsToldTheCountTheReadMade(t *testing.T) {
 }
 
 // THE CAPTURE STAMPS ITS COUNT. A take that counts the session it keeps stamps the
-// count on the capture beside its context, with the least window the job's run
-// reported: what a launch that continues the capture judges its first request by.
+// count on the capture beside its context, with the window the job's run reported:
+// what a launch that continues the capture judges its first request by.
 //
 // Mutation: stamp no count, or no window, and this goes red.
 func TestTheCaptureStampsItsCount(t *testing.T) {

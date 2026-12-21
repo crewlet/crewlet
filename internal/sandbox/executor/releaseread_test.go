@@ -18,7 +18,8 @@ type releaseTeller interface {
 }
 
 // releaseReadBox is a real box whose stand-in for h's binary (named binary)
-// answers `--version` with printed, keeping the environment it was asked in at
+// answers `--version` with printed, and `-p` (Claude Code's point question)
+// with nothing, keeping the environment either was asked in at
 // [releaseReadEnv]; anything else it is asked exits 0 saying nothing. Its
 // profile sets every name h's launch unsets or pins to a value of its own, as an
 // image or a seat's profile may.
@@ -27,7 +28,8 @@ func releaseReadBox(t *testing.T, h releaseTeller, binary, printed string) (*exe
 	_, box := realBox(t)
 	p := executor.PathsFor(box)
 	writeBoxStandIn(t, box, p.BinDir()+"/"+binary, "#!/bin/sh\n"+
-		`if [ "$1" = --version ]; then env > "$HOME/`+releaseReadEnv+`"; echo `+shellword.Quote(printed)+"; fi\nexit 0\n")
+		`case "$1" in --version | -p) env > "$HOME/`+releaseReadEnv+`" ;; esac`+"\n"+
+		`[ "$1" != --version ] || echo `+shellword.Quote(printed)+"\nexit 0\n")
 	names := slices.Clone(h.Output(p).Unset)
 	for _, pin := range h.Pins(t.Context(), sandbox.RunRequest{}, p) {
 		names = append(names, pin.Name)
@@ -47,17 +49,18 @@ func releaseReadBox(t *testing.T, h releaseTeller, binary, printed string) (*exe
 }
 
 // releaseReadEnv is the file under the box's home a stand-in keeps the
-// environment of its `--version` in ([releaseReadBox]).
+// environment of its `--version` or `-p` in ([releaseReadBox]).
 const releaseReadEnv = "release-read.env"
 
 // EVERY READ OF A BOX'S RELEASE RUNS UNDER ITS LAUNCH'S SWITCHES, for every
 // runner: the carry check's, the copy-continue check's and, for a harness whose
-// point its box says, the point read's, asked with no release in hand. Each
-// sees every pin the launch sets at the launch's value and none of the names
-// the launch unsets, over a profile that sets them all; taken from the
-// runner's own Pins and Output, so a switch added to a launch is held here too.
-// A row for a read its runner does not make passes by asking nothing, and goes
-// red if a read the runner says it made asked the box nothing.
+// point its box says, the point read's, asked with no release in hand (Claude
+// Code's asks for its point, never its release). Each sees every pin the launch
+// sets at the launch's value and none of the names the launch unsets, over a
+// profile that sets them all; taken from the runner's own Pins and Output, so a
+// switch added to a launch is held here too. A row for a read its runner does
+// not make passes by asking nothing, and goes red if a read the runner says it
+// made asked the box nothing.
 //
 // Mutation: run the version command bare in any read (as it ran before), or
 // take the pins without the unsets, and that runner's row goes red.
@@ -96,7 +99,7 @@ func TestEveryReleaseReadRunsUnderItsLaunchsSwitches(t *testing.T) {
 				saw := boxFile(t, b, b.Home()+"/"+releaseReadEnv)
 				if saw == "" {
 					if asked {
-						t.Fatalf("the %s asked the box no release", read)
+						t.Fatalf("the %s asked the box nothing", read)
 					}
 					return
 				}

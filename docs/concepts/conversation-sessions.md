@@ -270,7 +270,8 @@ same way, so the engine continues it no further:
   continued the session and ended before any work (no call through the seat's
   tools, nothing written by its model, its spend read): the session was written
   under a larger window, say, and its harness could not bring it under this
-  model's. It is the one relaunch a
+  model's. The engine judges no session by a window it supposes, so this is
+  where one that does not fit is met. It is the one relaunch a
   [refused](#a-session-its-provider-refuses-is-retired-too) session gets, told
   that the session no longer fits its model, and logged
   `run_relaunched_fresh_session`. One that fails again is collected.

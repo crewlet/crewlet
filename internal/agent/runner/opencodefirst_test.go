@@ -35,13 +35,14 @@ func openCodeCopy(count *sandbox.ResumedCount) func(*runner.Resume) {
 }
 
 // BY BOX BUILDS BOTH TELLINGS. An OpenCode session whose count has a bound is
-// never judged against a point by the runner, however near Claude Code's
-// threshold its count is: the held telling is picked, and the one told as a
-// session that may be a summary rides beside it, with the count and its
-// reply's provider the launch judges by, on the kept path and in place alike.
+// never judged against a point by the runner, however near one its count is:
+// the held telling is picked, and the one told as a session that may be a
+// summary rides beside it, with the count and its reply's provider the launch
+// judges by, on the kept path and in place alike.
 //
 // Mutation: leave the summarized telling unbuilt under byBox, or judge an
-// OpenCode count by Claude Code's window, and a case goes red.
+// OpenCode count by the window a chain's Codex member is pinned to, and a case
+// goes red.
 func TestByBoxBuildsBothTellings(t *testing.T) {
 	t.Parallel()
 	kept := guarded{basis: keptOpenCode(near, false), bridged: []runner.BridgedCall{earlierCall},
@@ -143,7 +144,8 @@ func TestTheGuardOfASummarizedHandoffArmsNothing(t *testing.T) {
 // Its twin whose restart is its launch's is told as holding what its record
 // says.
 //
-// Mutation: keep the restart's gate on Claude Code alone, and a case goes red.
+// Mutation: keep the restart's gate on another harness alone, and a case goes
+// red.
 func TestAnOpenCodeRestartInTheJobVoidsWhatItsBriefToldHeld(t *testing.T) {
 	t.Parallel()
 	active := guarded{basis: inBoxBasis}.relaunch(t).Surface.Active()
@@ -173,25 +175,24 @@ func TestAnOpenCodeRestartInTheJobVoidsWhatItsBriefToldHeld(t *testing.T) {
 	}
 }
 
-// A CLAUDE CODE CONTINUATION IS TOLD AS IT WAS. The launch's judgment in its
-// box is OpenCode's alone: a Claude Code session is judged by its window here,
-// as before, on both paths, and its continuation carries no summarized
-// telling and no count for a launch to judge by; near its threshold it is
-// told as a summary, which tells the fresh task the run keeps, and far from it
-// as held, which does not.
+// A PINNED RUN'S CONTINUATION IS JUDGED HERE. The engine pins a Codex run's
+// window, so its session is judged by it before the launch, on both paths, and
+// its continuation carries no summarized telling and no count for a launch to
+// judge by; near its threshold it is told as a summary, which tells the fresh
+// task the run keeps, and far from it as held, which does not.
 //
-// Mutation: read Claude Code's first request as the box's to judge, and a
-// case goes red.
-func TestAClaudeCodeContinuationIsToldAsOnMain(t *testing.T) {
+// Mutation: read Codex's first request as the box's to judge, and a case goes
+// red.
+func TestAPinnedRunsContinuationIsJudgedByItsWindow(t *testing.T) {
 	t.Parallel()
 	keeps := func(r *runner.Resume) { r.Leads = []runner.ResumeLead{{Lead: freshOf("job-1", 1)}} }
 	for name, tc := range map[string]struct {
 		count   *sandbox.ResumedCount
 		summary bool
-	}{"near its threshold": {count: near, summary: true}, "far from it": {count: far}} {
-		kept := guarded{basis: keptClaude(tc.count, false), bridged: []runner.BridgedCall{earlierCall},
+	}{"near its threshold": {count: nearPinned, summary: true}, "far from it": {count: far}} {
+		kept := guarded{basis: keptCodex(tc.count, false), bridged: []runner.BridgedCall{earlierCall},
 			prep: func(r *runner.Resume) {
-				copyOf(sandbox.HarnessEndOwnRun, tc.count)(r)
+				codexCopy(tc.count)(r)
 				keeps(r)
 			}}.relaunch(t)
 		if s := kept.Session; s == nil || s.Summarized != nil || s.Count != nil || s.CountProvider != "" ||
@@ -202,7 +203,7 @@ func TestAClaudeCodeContinuationIsToldAsOnMain(t *testing.T) {
 		inPlace := guarded{basis: inBoxBasis, bridged: []runner.BridgedCall{earlierCall},
 			carry: func(r *runner.Resume) {
 				answered("use main")(r)
-				copyOf(sandbox.HarnessEndOwnRun, tc.count)(r)
+				codexCopy(tc.count)(r)
 				keeps(r)
 			}}.relaunch(t)
 		if c := inPlace.Continue; c.Summarized != "" || c.Count != nil || c.CountProvider != "" ||

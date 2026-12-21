@@ -340,11 +340,9 @@ type ExecutorCollected struct {
 	// SessionNotKeptLoss is SessionNotKept in the one vocabulary
 	// (executorkeep.Loss), absent beside an absent reason.
 	SessionNotKeptLoss executorkeep.Loss `json:"session_not_kept_loss,omitempty"`
-	// ContextWindowTokens is the context window a run was pinned to, from the
-	// model it ran, as its runner pins it (internal/sandbox's windowPinner;
-	// Claude Code's CLAUDE_CODE_AUTO_COMPACT_WINDOW): the harness compacts under
-	// the smaller of it and the model's own window as it holds the model.
-	// Absent for a harness whose window the engine does not set.
+	// ContextWindowTokens is the context window the run's harness reported
+	// holding its model to (internal/sandbox's Result.ReportedWindow): the
+	// box's word, never one the engine supposed. Absent where it reported none.
 	ContextWindowTokens int `json:"context_window_tokens,omitempty"`
 	// Brief is which of the four briefs the launch handed its run:
 	// `continued` (the turn's session, in its last box), `continued_new_box`

@@ -643,13 +643,13 @@ func droppedVerdict(s *runner.SessionContinuation, loss executorkeep.Loss, why s
 // continuedFloor is req as the seat's budget lets it launch on member (nil
 // where none was picked), and the floor ([launchFloor]) it is held to: the
 // largest of the briefs it may hand, capped at the room the windows leave
-// ([windowRoom], [launchFloor.fresh]).
-// A session survives only on the harness that wrote it
-// ([runner.SessionBasis.Harness]) and only if some window and model can carry
-// its floor ([launchFloor.fits], [launchFloor.carriedBy]); else it is dropped,
-// never waited for. Each session has its own floor, since the box takes the
-// first where it can (continueSession): one drops alone, the other stays, at
-// the larger floor of those offered ([agentLauncher.droppedAlone], [keptFloor]).
+// ([windowRoom], [launchFloor.fresh]). A session survives only on the harness
+// that wrote it ([runner.SessionBasis.Harness]) and only if a budget window can
+// carry its floor ([launchFloor.fits]) and the window its run is pinned to, if
+// any, its first request ([launchFloor.carriedBy]); else it is dropped, never
+// waited for. Each has its own floor, since the box takes the first where it can
+// (continueSession): one drops alone, the other stays, at the larger floor of
+// those offered ([agentLauncher.droppedAlone], [keptFloor]).
 // A try refused below its floor waits one turnover at most
 // ([agentLauncher.refusedIn], [launchFloor.after], [launchFloor.stillShort]).
 func (l *agentLauncher) continuedFloor(ctx context.Context, req runner.AgentRunRequest,
@@ -923,11 +923,11 @@ func keptFloor(static launchFloor, s *runner.SessionContinuation) launchFloor {
 // request's input, which under-counts the next request by its reply and all
 // after it, the figure of every record holding no estimate (an older build's, a
 // capture settled off the executor log, a thread not read whole, a harness whose
-// reader estimates none). Never the larger:
-// past a compaction no request has followed, last is the compacted-away
-// conversation's and the estimate the nearer, though short of the request by
-// its system prompt and tools until a reply anchors it (the residual
-// internal/sandbox/executor's package doc states).
+// reader estimates none). Never the larger: past a compaction no request has
+// followed, last is the compacted-away conversation's and the estimate the
+// nearer, though short of the request by its system prompt and tools until a
+// reply anchors it (the residual internal/sandbox/executor's package doc
+// states).
 func continuedContext(next sandbox.NextRequest, last int64) int64 {
 	if next.Tokens > 0 {
 		return next.Tokens
@@ -936,67 +936,22 @@ func continuedContext(next sandbox.NextRequest, last int64) int64 {
 }
 
 // uncarried is why no launch on member can carry f, "" where one can: one
-// request of the member's model, under the window its harness holds it to on
-// the member's platform where it compacts by its window ([floorWindow],
-// [launchFloor.carriedBy]), and room, the most room a window of the seat's
-// budget can leave the launch as it turns over ([launchFloor.fits]), none to
-// judge where nothing is capped.
+// request under the window its run is pinned to, where the engine pins one
+// ([executor.Window], [launchFloor.carriedBy]), and room, the most room a window
+// of the seat's budget can leave the launch as it turns over
+// ([launchFloor.fits]), none to judge where nothing is capped. A harness that
+// keeps its model's own window is never judged by one here: it compacts a
+// session its model cannot hold, and a run it ends on its context instead is
+// started once more, in a session of its own ([sessionRefused]).
 func uncarried(member *harness.Provider, room windowRoom, f launchFloor) string {
 	if member != nil {
-		if w, ok := floorWindow(member); ok {
+		if w, ok := executor.Window(member.Harness(), member.ModelArgument()); ok {
 			if why := f.carriedBy(w); why != "" {
 				return why
 			}
 		}
 	}
 	return f.fits(room)
-}
-
-// floorWindow is the window one request of member's model can carry, false
-// where its harness compacts by no window: the pin, held to the least window
-// the harness holds the model to on the member's own platform, read exactly
-// off its entry, where that is less ([sandbox.ExecutorWindow.Standard]). So a
-// session kept under a larger window and continued on a member held to
-// 200,000 tokens is judged under 200,000, which one request of that model can
-// carry, and not under the 1,000,000 its pin names.
-func floorWindow(member *harness.Provider) (sandbox.ExecutorWindow, bool) {
-	w, ok := executor.Window(member.Harness(), windowAsk(member, true))
-	if w.Standard > 0 && w.Standard < w.Tokens {
-		w.Tokens = w.Standard
-	}
-	return w, ok
-}
-
-// memberWindow is the window member's harness holds a run of it to, zero where
-// it compacts by no window; exact reads the member's platform off its env
-// ([executor.WindowAsk.Exact]).
-func memberWindow(member *harness.Provider, exact bool) sandbox.ExecutorWindow {
-	w, _ := executor.Window(member.Harness(), windowAsk(member, exact))
-	return w
-}
-
-// windowAsk is what a window of member is asked by.
-func windowAsk(member *harness.Provider, exact bool) executor.WindowAsk {
-	ask := executor.WindowAsk{Model: member.ModelArgument(), SignIn: signInOf(config.HarnessAuthMode(member.AuthMode())),
-		Exact: exact}
-	if exact {
-		ask.Env = member.SandboxEnv()
-	}
-	return ask
-}
-
-// signInOf is how an entry signed in by mode hands its harness credentials, as
-// the executor judges a window's route: first-party alone for a login, a key or
-// the host's own environment (config refuses a sign-in switch in such an
-// entry's env), its own env for `env`, and none this build knows otherwise.
-func signInOf(mode config.HarnessAuthMode) executor.SignIn {
-	switch mode {
-	case config.AuthSubscription, config.AuthAPIKey, config.AuthInheritEnv:
-		return executor.SignInFirstParty
-	case config.AuthEnv:
-		return executor.SignInOwnEnv
-	}
-	return ""
 }
 
 // turnCharged is what t's turn has charged in each window of w, by period, read

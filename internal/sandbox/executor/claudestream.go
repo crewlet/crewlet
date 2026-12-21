@@ -2,6 +2,7 @@ package executor
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -306,10 +307,11 @@ type claudeEvents struct {
 	// ([claudeEvents.spendGap]).
 	subagent bool
 
-	// window is the least context window above zero the run's results
-	// reported holding any model to ([claudeEvents.reportedWindow]), 0 where
-	// none reported one.
-	window int64
+	// mainModel is the main thread's newest reply's model, by version
+	// ([claudeVersionOf]), and window the context window the run's newest result
+	// reported holding it to ([claudeEvents.reportedWindow]), 0 where none did.
+	mainModel string
+	window    int64
 
 	// limits is the stream's last `rate_limit_event` line, verbatim
 	// ([claudeEvents.limitReport]).
@@ -467,7 +469,7 @@ func (d *claudeEvents) state(models map[string]claudeModelUsage) {
 	for _, name := range slices.Sorted(maps.Keys(models)) {
 		m := models[name]
 		d.unsaid = d.unsaid || !d.models[claudeVersionOf(name)]
-		if m.ContextWindow > 0 && (d.window == 0 || m.ContextWindow < d.window) {
+		if m.ContextWindow > 0 && claudeVersionOf(name) == d.mainModel {
 			d.window = m.ContextWindow
 		}
 		d.own.input += m.InputTokens
@@ -530,6 +532,9 @@ func (d *claudeEvents) Line(line []byte) {
 			d.requested(looseString(message.ID), !claudeMainLine(ev.ParentToolUseID))
 			d.since = true
 			d.named(looseString(message.Model))
+			if claudeMainLine(ev.ParentToolUseID) {
+				d.mainModel = claudeVersionOf(looseString(message.Model))
+			}
 			// A reply gone quiet is asked for again without streaming, and no
 			// `api_retry` says so: that answer states its `stop_reason`, which a
 			// streamed one leaves null (measured on 2.1.310).
@@ -609,11 +614,37 @@ const claudeLimitEvent = "rate_limit_event"
 // limitReport is the stream's last limit report line, "" where it wrote none.
 func (d *claudeEvents) limitReport() string { return d.limits }
 
-// reportedWindow is the least context window any result's per-run figures
-// reported for a model, subagents' included, 0 where none did
-// ([sandbox.Result.ReportedWindow]). THE LEAST, so a continuation is told more
-// than it needs, never less. Unread figures report nothing.
+// reportedWindow is the context window the newest result's per-run figures
+// reported holding the main thread's model to, 0 where none did
+// ([sandbox.Result.ReportedWindow]). THE MAIN THREAD'S ALONE: a run's side calls
+// go to a smaller model, whose window is no fact of the session's. Unread
+// figures report nothing.
 func (d *claudeEvents) reportedWindow() int64 { return d.window }
+
+// claudeVersioned is a Claude model id as Claude Code reads its version off one
+// (2.1.322): the family and version, either first, between what a platform adds
+// before them and a `-fast`, a `-latest`, a date and a platform's version suffix
+// after.
+var claudeVersioned = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^(?:(?:[a-z-]+\.)?anthropic\.)?claude-` +
+		`(?:([a-z]+)-(\d{1,2})(?:-(\d{1,2}))?|(\d{1,2})(?:-(\d{1,2}))?-([a-z]+))` +
+		`(?:-fast|-latest)?(?:-v\d{1,3}@\d{8}|[-@]\d{8})?(?:-v\d{1,3}(?::\d{1,3})?)?$`)
+})
+
+// claudeVersionOf names the model an id spells, the same for every spelling of
+// one version and for no two versions: its family and version, where a version
+// with no minor number is its `.0` (claude-opus-4 is claude-opus-4-0), as Claude
+// Code compares two (2.1.322). An id of another form is itself, lowercased, less
+// a `[1m]`.
+func claudeVersionOf(model string) string {
+	m := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(model)), "[1m]")
+	v := claudeVersioned().FindStringSubmatch(m[strings.LastIndex(m, "/")+1:])
+	if v == nil {
+		return m
+	}
+	family, major, minor := v[1]+v[6], v[2]+v[4], v[3]+v[5]
+	return family + " " + major + "." + cmp.Or(minor, "0")
+}
 
 // Skipped counts a line past the stream's bound into the transcript and clears
 // the newest request's figure ([claudeEvents.lost]).

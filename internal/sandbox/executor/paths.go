@@ -915,6 +915,11 @@
 // of the line; the second's ([cutFilter]) copies the line less the elements
 // cut and their commas.
 //
+// # Where a run compacts is its harness's to say
+//
+// No run but Codex's is pinned to a window; where one compacts is asked of its
+// harness, in its box (ADR-2950; claudepoint.go, opencodepoint.go).
+//
 // # An OpenCode continuation's first request, judged in its box
 //
 // OpenCode compacts a session before a request where its count of it reaches

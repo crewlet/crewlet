@@ -107,7 +107,7 @@ func TestAnOpenCodeJobThatConfirmedALateCallIsNotToldItByItsCopy(t *testing.T) {
 					resumed.Steer.Tellings)
 			}
 			resumed.Launch.HarnessEnd = end
-			collectedFarBelow(&resumed.Launch)
+			collectedWhole(&resumed.Launch)
 			brief := relaunchedInPlace(t, asking, runnerResume(resumeInput{Run: resumed, Bridged: logged,
 				BridgedRead: logged.Read(), State: execstate.State{Version: execstate.Version, Round: 1},
 				Asked: &sandbox.AskedRun{Question: "which branch?", Answer: "use main", By: "founder",

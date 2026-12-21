@@ -40,10 +40,20 @@ import (
 // read off: the older of the two releases (2.1.310, 2.1.322) whose counting,
 // anchor rule, estimate and compaction threshold were read and replicated. A
 // thread from an older release, or one naming none, is [sandbox.CountRelease].
-// Never below [claudeSettingsPinFloor]: the threshold is the one the run's
-// settings pin holds against a repository's own settings, so the count is read
-// only where the pin is in force (a test holds the two).
 const claudeCountFloor = "2.1.310"
+
+// claudeChargeBytes is the most tokens n bytes of a Claude Code session can count
+// for, by the harness's own estimate of what lies after its last counted
+// reply: ⌈n/2⌉. The harness counts a text at its UTF-16 length over three or
+// four (by the model), a JSON-titled text document at its length over two, a
+// call at its JSON over three or four, so two bytes a token is at most every
+// rate it charges, and a line's bytes are never fewer than its text's UTF-16
+// length. A later release that counts text below three a character is still
+// covered, which a tighter three bytes a token would not be.
+const claudeChargeBytes sandbox.Charge = 2
+
+// claudeCharge is n bytes at [claudeChargeBytes].
+func claudeCharge(n int) int64 { return claudeChargeBytes.Tokens(int64(n)) }
 
 // countMarks is a set of [sandbox.CountMarks], by their places in that order.
 type countMarks uint16

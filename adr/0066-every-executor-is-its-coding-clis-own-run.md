@@ -26,7 +26,7 @@
   - `internal/engine.TestASessionNoWindowCanCarryIsNotContinued`
   - `internal/engine.TestAContinuedLaunchIsHeldToItsSessionsFloor`
   - `internal/engine.TestASessionNoWindowCanCarryStartsFresh`
-  - `internal/sandbox/executor.TestAContinuedClaudeSessionRunsUnderTheEnginesWindow`
+  - `internal/sandbox/executor.TestAClaudeRunCompactsWhereItsHarnessSays`
   - `internal/agent/prompts.TestEveryReviewIsToldTheRunsLocalWorkIsInNoLog`
   - `internal/sandbox/executor.TestTheClaudeInvocationIsHeadlessAndMachineReadable`
   - `internal/sandbox/executor.TestTheOpenCodeConfigLeavesNoPermissionGateForNobodyToAnswer`
@@ -56,7 +56,6 @@
   - `internal/engine.TestAnInBoxContinuationIsHeldToItsCopysMeasure`
   - `internal/engine.TestAResumeReadsWhatTheJobsCopyCarried`
   - `internal/agent/runner.TestAnInPlaceContinuationIsHeldToTheLargerOfItsCopysAndItsCapturesMeasure`
-  - `internal/engine.TestTheFloorJudgesAMemberUnderTheWindowClaudeCodeHoldsItTo`
   - `internal/engine.TestTheFloorReadsTheNextRequestWhereTheRecordHoldsOne`
   - `internal/sandbox/executor.TestTheNextRequestCountsTheReplysOutputAndTail`
   - `internal/sandbox/executor.TestTheNextRequestRestartsAtACompaction`
@@ -137,6 +136,9 @@ The engine's own OpenCode document sets no `compaction` key: an operator's own
 setting in the box is what that read finds, and the engine's document does not
 outrank a box's managed settings, so a key there would move nothing it could
 rely on.
+
+**Amended by ADR-2950.** A Claude Code run is pinned to no window: where it
+compacts is its harness's own word, as OpenCode's is.
 
 **A model's limit reads the same on this road**
 ([ADR-0064](0064-a-model-at-its-limit-parks-the-seats-it-holds-and-a-seat-says-one-steady-thing.md)).
@@ -341,6 +343,11 @@ its brief; a launch continuing a session whose context a capture measured is
 held to that context with its brief, as before.
 
 ## Amendment: a member is judged under the window Claude Code holds its model to
+
+**Amended by ADR-2950.** No Claude Code member is judged under a window any
+more, and neither is any other whose harness keeps its model's window: only a
+Codex member is, under the one its run is pinned to. The passages above that name
+a window Claude Code holds a model to read so too.
 
 The floor judged a continued Claude Code session under the window the engine pins
 a run of the picked member's model to, 1,000,000 tokens for claude-opus-4-6 and

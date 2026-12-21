@@ -653,19 +653,6 @@ func TestAWriterBelowTheCountFloorLeavesNoCount(t *testing.T) {
 	}
 }
 
-// THE COUNT IS READ ONLY WHERE THE SETTINGS PIN IS IN FORCE: a count is judged
-// against the threshold the run's settings pin over a repository's own, which a
-// release below the pin's floor is never handed: the count's floor is never
-// below the pin's.
-//
-// Mutation: set the count's floor below the pin's, and this goes red.
-func TestTheCountIsReadOnlyWhereThePinIsInForce(t *testing.T) {
-	t.Parallel()
-	if !releaseAtLeast(claudeCountFloor, claudeSettingsPinFloor) {
-		t.Errorf("the count's floor %s is below the settings pin's %s", claudeCountFloor, claudeSettingsPinFloor)
-	}
-}
-
 // cntBox is a box whose main thread of ctSession is body, beside files.
 func cntBox(body string, files map[string]string) (*sandbox.FakeSandbox, Paths) {
 	box := sandbox.NewFakeSandbox("box-count")
@@ -816,38 +803,6 @@ func TestEachRunnerReadsItsOwnHarnesssSession(t *testing.T) {
 	wantMark(t, New(OpenCode{}).ReadMainThread(t.Context(), box, ask).Count, sandbox.CountUnread)
 	ask.Release = "2.1.322"
 	wantBound(t, New(ClaudeCode{}).ReadMainThread(t.Context(), box, ask).Count, 150)
-}
-
-// THE REPORTED WINDOW IS THE LEAST ITS RUN REPORTED, over every model of every
-// result line; a result naming none, or no result, reports nothing.
-//
-// Mutation: keep the newest result's alone, or the largest, and a case goes red.
-func TestTheReportedWindowIsTheLeastItsRunReported(t *testing.T) {
-	t.Parallel()
-	result := func(models string) string {
-		return `{"type":"result","subtype":"success","is_error":false,"result":"done","session_id":"` + ctSession +
-			`","model_usage_since_last_result":{` + models + `}}`
-	}
-	model := func(name string, window int) string {
-		return fmt.Sprintf(`"%s":{"inputTokens":1,"outputTokens":1,"contextWindow":%d}`, name, window)
-	}
-	for name, tc := range map[string]struct {
-		lines []string
-		want  int64
-	}{
-		"two results": {lines: []string{result(model("claude-opus-5-5", 1_000_000) + "," +
-			model("claude-sonnet-4-5", 200_000)), result(model("claude-opus-5-5", 1_000_000))}, want: 200_000},
-		"none named": {lines: []string{result(`"claude-opus-5-5":{"inputTokens":1}`)}},
-		"no result":  {},
-	} {
-		d := ClaudeCode{}.Events().(*claudeEvents)
-		for _, line := range tc.lines {
-			d.Line([]byte(line))
-		}
-		if got := d.reportedWindow(); got != tc.want {
-			t.Errorf("%s: the run reported %d, want %d", name, got, tc.want)
-		}
-	}
 }
 
 // THE COUNT NAMES ITS THREAD'S NEWEST RESTART: the uuid of the newest line the

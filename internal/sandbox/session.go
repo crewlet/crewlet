@@ -543,8 +543,8 @@ type SessionCapture struct {
 
 	// ResumedCount is what its harness counts the session at before its next
 	// request, as the take read its archive's main thread whole
-	// ([TakenSession.Count], resumed.go), with the least window the run that
-	// left it reported ([Result.ReportedWindow]): what a launch that continues
+	// ([TakenSession.Count], resumed.go), with the window the run that left it
+	// reported ([Result.ReportedWindow]): what a launch that continues
 	// the capture judges its first request by (internal/agent/runner's
 	// firstRequest). Nil where the take counted nothing (a harness whose taker
 	// counts none, a stamp settled off the executor log, which carries the
@@ -1526,7 +1526,7 @@ type capturePoint struct {
 	// spent is how the job spent its session ([sessionSpent]), "" where it did
 	// not: its capture is refused untaken, stamped with that loss.
 	spent executorkeep.Loss
-	// window is the least context window the job's run reported
+	// window is the context window the job's run reported
 	// ([Result.ReportedWindow]), stamped beside the capture's count
 	// ([SessionCapture.ResumedCount]); 0 where it reported none, or nothing
 	// was collected, as a loss's read collects nothing.
@@ -2246,7 +2246,7 @@ func (r PendingRun) boundAt(place int64, otherwise captureBound) captureBound {
 // request's context and the harness's own estimate of the next request, read
 // off the archive as it was spooled, for the floor of the launch that
 // continues it, and what the harness counts the archive at with window, the
-// least window the run reported ([capturePoint.window]), the provider an
+// window the run reported ([capturePoint.window]), the provider an
 // OpenCode count is anchored on and a chat file's run start, each stamped with the
 // capture's outcome, which is the stamp that launch reads; and the kept
 // archive's digest left in its box
@@ -2263,7 +2263,7 @@ func (c *Coordinator) spooledWhole(ctx context.Context, by time.Time, run Pendin
 		spooled.stamp.NextRequestTokens = taken.Next().Tokens
 	}
 	// AND WHAT THE HARNESS COUNTS THE ARCHIVE AT, as the take read it whole,
-	// beside the least window the run reported and the provider of the reply
+	// beside the window the run reported and the provider of the reply
 	// an OpenCode count is anchored on: what a launch that continues this
 	// capture judges its first request by. Held to what a stamp carries
 	// ([ResumedCount.provided]), so the take never loses its capture to a
