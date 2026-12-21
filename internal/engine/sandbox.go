@@ -2613,6 +2613,9 @@ func sandboxTurnRef(ctx context.Context, t *turnctx.Turn, role string,
 		// AND THE COLLEAGUE'S ASK the turn answers, for the frame that ends
 		// it — see [sandbox.PendingRun.ColleagueAsk].
 		ColleagueAsk: ask,
+		// AND THE MEETS IT WAS STARTED IN, so their messages reach its run
+		// as notes — see [sandbox.PendingRun.Meets].
+		Meets: slices.Clone(t.Meets),
 	}
 }
 

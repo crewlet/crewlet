@@ -638,19 +638,22 @@ func (e *Engine) routeSeat(ctx context.Context, handle, subject, group string, m
 	if e.dispatch != nil && e.dispatch.Running(handle) {
 		return
 	}
-	runs, err := e.runSteers.store.ListActiveForSeat(ctx, handle)
+	listed, err := e.runSteers.store.ListActiveForSeat(ctx, handle)
 	if err != nil {
 		log.DebugContext(ctx, "seat_router_runs_unread", "seat", handle, "error", err.Error())
 		return
 	}
-	runs = routableRuns(runs)
+	runs := routableRuns(listed)
 	memo.prune(runs)
-	if len(runs) == 0 {
-		return
-	}
 	mail, err := e.backends.Queue.Backlog(ctx, subject, group, routeReadLimit)
 	if err != nil {
 		log.DebugContext(ctx, "seat_router_inbox_unread", "seat", handle, "error", err.Error())
+		return
+	}
+	// A MEET'S MESSAGE IS DECIDED HERE whatever runs take wakes, on the whole
+	// listing: it never waits on the held inbox (meetroute.go).
+	mail = e.routeMeets(ctx, handle, listed, mail)
+	if len(runs) == 0 {
 		return
 	}
 	mail = slices.DeleteFunc(mail, func(ev *events.Event) bool {

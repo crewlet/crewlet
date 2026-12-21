@@ -132,6 +132,13 @@ type Dispatcher struct {
 	SetAside  func(ctx context.Context, handle string, at besideAnswer, evs []*events.Event)
 	HoldAside func(ctx context.Context, handle string)
 
+	// Meet decides a delivery of a meet's message by the meet's delivery
+	// order, before the screening acts on it: decided with the result for
+	// every rule but the turn the order starts, which the dispatch then runs
+	// as any other. Not decided for every other delivery. Nil decides none.
+	Meet func(ctx context.Context, handle string, evs []*events.Event, c inbox.Conditions,
+		screening inbox.Screening) (queue.Result, bool)
+
 	// Budget parks the seat when one of its capped token windows is
 	// refusing, or leaves less room than the delivery's launch needs, and
 	// reports the deferral reason naming the window — see budgetpark.go.
@@ -533,6 +540,14 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 	screening := inbox.Screen(conditions, evs)
 	if screening.NoteDeferred && d.NoteDeferred != nil {
 		d.NoteDeferred(handle)
+	}
+	// A MEET'S MESSAGE IS DECIDED BEFORE THE SCREENING ACTS: a pause would
+	// park it and a seat at its cap defer it, and the meet's delivery order
+	// queues nothing ([Dispatcher.Meet]).
+	if d.Meet != nil {
+		if result, decided := d.Meet(ctx, handle, evs, conditions, screening); decided {
+			return result
+		}
 	}
 	switch screening.Action {
 	case inbox.ActionDrop, inbox.ActionDefer:

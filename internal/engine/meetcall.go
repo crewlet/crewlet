@@ -357,6 +357,10 @@ func (e *Engine) callMeet(ctx context.Context, in meetCalling) (meetCalled, erro
 	if err != nil {
 		return meetCalled{}, err
 	}
+	if len(caller.Meets) >= sandbox.MaxRunMeets {
+		return meetCalled{}, fmt.Errorf("engine: the calling run is in %d meets: %w", len(caller.Meets),
+			sandbox.ErrRunMeetsFull)
+	}
 	if err = meetWords(in); err != nil {
 		return meetCalled{}, err
 	}
@@ -385,6 +389,14 @@ func (e *Engine) callMeet(ctx context.Context, in meetCalling) (meetCalled, erro
 	if err != nil {
 		e.releaseMeet(ctx, id, answers, asked)
 		return meetCalled{}, err
+	}
+	// THE FIRST MESSAGE TO EVERY RUN THAT JOINED, before any start can fail
+	// and say so in the meet: a run reads message 1 before the engine's word
+	// on another seat.
+	m = e.joinMeetRuns(ctx, m, caller)
+	joined, _ := meetAddressees(m, caller.AgentHandle, nil)
+	if err := e.deliverMeet(ctx, m, msg, meetWriterOf(caller), joined); err != nil {
+		log.WarnContext(ctx, "meet_first_message_undelivered", "meet", m.ID.String(), "error", err.Error())
 	}
 	m = e.startMeetSeats(ctx, m, caller, msg, answers)
 	return meetCalled{Meet: &m, Seats: inOrder(invites, answers)}, nil
@@ -477,6 +489,32 @@ func (e *Engine) openMeet(ctx context.Context, id uuid.UUID, caller sandbox.Pend
 	return m, m.Message(seq, caller.AgentHandle, caller.TurnID, to, text, in.AsksAnswer, false), nil
 }
 
+// joinMeetRuns writes m into the row of each run its record names joined: the
+// caller's and each seat's run on the work, so the seat's holder hands the
+// meet's messages to it ([sandbox.PendingRun.Meets]). A run in as many meets
+// as it may be leaves this one busy on its work; a row that could not be
+// written is said, and its seat's messages then find the run on the work.
+func (e *Engine) joinMeetRuns(ctx context.Context, m meet.Meet, caller sandbox.PendingRun) meet.Meet {
+	for _, p := range m.Participants {
+		if p.State != meet.StateJoined || p.How != meet.HowRun || p.TurnID == "" {
+			continue
+		}
+		_, err := e.runSteers.store.JoinMeet(ctx, p.TurnID, m.ID)
+		switch {
+		case err == nil:
+		case errors.Is(err, sandbox.ErrRunMeetsFull) && p.Seat != caller.AgentHandle:
+			e.leaveMeet(ctx, m.ID, p.Seat, meet.ReasonBusyOnWork)
+			if left, err := e.meets.Get(ctx, m.ID); err == nil {
+				m = left
+			}
+		default:
+			log.WarnContext(ctx, "meet_run_unjoined", "meet", m.ID.String(), "seat", p.Seat,
+				"turn_id", p.TurnID, "error", err.Error())
+		}
+	}
+	return m
+}
+
 // startMeetSeats publishes each claimed seat's start on its control topic,
 // which every holder of an agent seat attaches and never holds: one start per
 // seat, its id fixed by the meet and the seat, so a copy is the same start. A
@@ -537,8 +575,9 @@ func chainWith(chain []string, handle string) []string {
 	return append(slices.Clone(chain), handle)
 }
 
-// declineMeetSeat records seat declined in meet id for why, and publishes the
-// row as by once the record holds it. A seat no longer called is left as it is.
+// declineMeetSeat records seat declined in meet id for why, publishes the row as
+// by once the record holds it, and tells the rest in the meet. A seat no longer
+// called is left as it is.
 func (e *Engine) declineMeetSeat(ctx context.Context, by meetWriter, id uuid.UUID, seat string,
 	why meet.Reason) (meet.Meet, error) {
 
@@ -559,6 +598,7 @@ func (e *Engine) declineMeetSeat(ctx context.Context, by meetWriter, id uuid.UUI
 		return meet.Meet{}, fmt.Errorf("engine: %s could not be recorded declined in meet %s: %w", seat, id, err)
 	}
 	e.publishMeetRow(ctx, by, &row)
+	e.tellMeet(ctx, m, meetDeclinedWord(seat, why))
 	return m, nil
 }
 

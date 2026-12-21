@@ -151,6 +151,8 @@ type turnTelemetry struct {
 	// answered are the answers whose deliveries woke the turn ([turnctx.Turn.Answered]).
 	answered      []string
 	workItemBasis types.WorkItemBasis
+	// meets are the meets the turn was started in ([turnctx.Turn.Meets]).
+	meets []uuid.UUID
 
 	// written is the set of items this turn's writes commit to, shared with
 	// every tool call through the turn context and read
@@ -304,6 +306,7 @@ func (e *Engine) describeTurn(ctx context.Context, company *Company, req Request
 	// and a fresh set for what the turn is about to write.
 	t.workItem, t.workItemBasis = workItemOf(req)
 	t.answered = worklet.AnswersIn(req.Events)
+	t.meets = meetsIn(req.Events)
 	t.written = &turnctx.Written{}
 	// AND A FRESH HOLD SET, with no row behind it until a launch opens one:
 	// held in this process's memory while the turn runs, which this node
@@ -405,6 +408,7 @@ func (t turnTelemetry) runnerTurn(company *Company,
 			WorkItem:      t.workItem,
 			WorkItemBasis: t.workItemBasis,
 			Answered:      t.answered,
+			Meets:         t.meets,
 			Written:       t.written,
 			// AND WHAT IT HOLDS FROM GITLET'S EXPIRY, which every
 			// tool call takes its hold in before its request.
@@ -863,6 +867,7 @@ func (e *Engine) describeResume(ctx context.Context, company *Company, in resume
 	t.workItem, t.workItemBasis = resumedWorkItem(in.Run)
 	// AND THE ANSWERS THAT WOKE IT, off the row for the same reason.
 	t.answered = slices.Clone(in.Run.Answered)
+	t.meets = slices.Clone(in.Run.Meets)
 	committed := make([]types.CommittedChange, 0, len(in.State.Committed))
 	for _, c := range in.State.Committed {
 		committed = append(committed, types.CommittedChange(c))

@@ -219,26 +219,7 @@ func (h meetHolder) seat(ctx context.Context, rt *sandboxRuntime, id uuid.UUID, 
 	if answer, found := h.joined(ctx, rt, caller, on, seat); found {
 		return answer
 	}
-	if seatID, err := h.e.seatID(seat); err != nil {
-		return declined(seat, meet.ReasonUnavailable)
-	} else if _, held := h.e.heldConversation(ctx, seatID, seat, call.Conversation); held {
-		return declined(seat, meet.ReasonConversationHeld)
-	}
-	if refusal, refused := h.e.seatCannotRun(ctx, seat, sandbox.ResumeAnswer); refused {
-		switch refusal.Condition {
-		case waitBudget:
-			return declined(seat, meet.ReasonOutOfBudget)
-		case waitProvider:
-			return declined(seat, meet.ReasonModelsAtLimit)
-		}
-		return declined(seat, meet.ReasonUnavailable)
-	}
-	switch why, err := h.room(ctx, seat, call); {
-	case err != nil:
-		log.WarnContext(ctx, "meet_room_undecided", "seat", seat, "meet", id.String(), "error", err.Error(),
-			"detail", "whether the seat takes the call could not be decided, so it is declined")
-		return declined(seat, meet.ReasonUnavailable)
-	case why != "":
+	if why := h.mayStart(ctx, id, call, seat); why != "" {
 		return declined(seat, why)
 	}
 	epoch, owned := h.e.node.Host().MayStart(seat)
@@ -255,6 +236,36 @@ func (h meetHolder) seat(ctx context.Context, rt *sandboxRuntime, id uuid.UUID, 
 		return declined(seat, meet.ReasonUnavailable)
 	}
 	return meetSeatAnswer{Seat: seat, State: meet.StateCalled, Claim: claim, Epoch: epoch}
+}
+
+// mayStart is why a turn of seat may not start in meet id now, "" where it
+// may: a person holding the conversation it would continue, the seat's budget
+// or models, or no room ([meetHolder.room]). A meet's call decides each seat
+// by it, and so does a later message no run of the seat was there to take.
+func (h meetHolder) mayStart(ctx context.Context, id uuid.UUID, call meet.Call, seat string) meet.Reason {
+	if seatID, err := h.e.seatID(seat); err != nil {
+		return meet.ReasonUnavailable
+	} else if _, held := h.e.heldConversation(ctx, seatID, seat, call.Conversation); held {
+		return meet.ReasonConversationHeld
+	}
+	if refusal, refused := h.e.seatCannotRun(ctx, seat, sandbox.ResumeAnswer); refused {
+		switch refusal.Condition {
+		case waitBudget:
+			return meet.ReasonOutOfBudget
+		case waitProvider:
+			return meet.ReasonModelsAtLimit
+		}
+		return meet.ReasonUnavailable
+	}
+	switch why, err := h.room(ctx, seat, call); {
+	case err != nil:
+		log.WarnContext(ctx, "meet_room_undecided", "seat", seat, "meet", id.String(), "error", err.Error(),
+			"detail", "whether the seat takes the meet could not be decided, so it is not in it")
+		return meet.ReasonUnavailable
+	case why != "":
+		return why
+	}
+	return ""
 }
 
 // joined is seat's answer where one of its runs is on the caller's work: joined
