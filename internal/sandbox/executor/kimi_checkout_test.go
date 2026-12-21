@@ -20,12 +20,12 @@ import (
 // kimiCheckoutKAP is a `kimi web`, run under node, that records in $HOME/seen
 // what Kimi Code 2.7.2 reads as a session starts (agents: the home's
 // AGENTS.md, null for none; skills: the home's skills directory's files, a
-// link leading nowhere passed over) and
-// answers the driver's routes as kimiKAP does. Once the brief is posted it
-// copies $HOME/clone-src, where that names a directory, to $HOME/clone-dst,
-// as a clone during a tool call would, and sends two of the main agent's tool
-// calls ending, a subagent's, and the turn's end; the session goes idle at
-// once without a clone, else at the first steer, recording each steer's text
+// link leading nowhere passed over) and answers the driver's routes as kimiKAP
+// does. Once the brief is posted it copies $HOME/clone-src, where that names a
+// directory, to $HOME/clone-dst, as a clone during a tool call would, and sends
+// two of the main agent's tool calls ending, a subagent's, and the turn's end;
+// the session goes idle (the brief its active prompt until then) at once
+// without a clone, else at the first steer, recording each steer's text
 // (steers) and the skills directory then (skills-late). Where $HOME/keep-hands
 // is, each steer's turn ends `blocked`, as a UserPromptSubmit hook's block
 // ends one, the session's last outcome `failed`.
@@ -95,7 +95,7 @@ const server = http.createServer((req, res) => {
       idle = true
       return settle()
     }
-    if (p === "/api/v1/sessions/" + sid + "/prompts") return answer(res, { active: null, queued: [] })
+    if (p === "/api/v1/sessions/" + sid + "/prompts") return answer(res, { active: idle || brief === "" ? null : { prompt_id: brief, status: "running" }, queued: [] })
     if (p === "/api/v1/sessions/" + sid + ":wait") { waits.push(res); return settle() }
     if (p === "/api/v1/sessions/" + sid + "/agents/main/turns") return answer(res, { turns, has_more: false })
     if (p === "/api/v1/sessions/" + sid + ":cancel") return answer(res, {})
@@ -427,7 +427,7 @@ func TestAKimiRunPutsTheHomesAGENTSmdBackHoweverItEnds(t *testing.T) {
 					}
 				}
 				if mode == "kill" {
-					if err := executor.NewClaudeCode().ClearArtifacts(t.Context(), box); err != nil {
+					if _, err := executor.NewClaudeCode().ClearArtifacts(t.Context(), box); err != nil {
 						t.Fatalf("the next run's clear: %v", err)
 					}
 				}

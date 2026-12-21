@@ -114,6 +114,16 @@ func (p Paths) HermesRecordRead() string { return p.WorkDir() + "/hermes-record-
 // failed pack's error names.
 func (p Paths) HermesCarryErrors() string { return p.WorkDir() + "/hermes-carry.err" }
 
+// HermesSearched is what the carry script's search did with each of the seat's
+// other sessions a run was handed ([hermesSearched]): taken, kept from an
+// earlier run, removed, or not taken and why.
+func (p Paths) HermesSearched() string { return p.WorkDir() + "/hermes-searched" }
+
+// HermesSearchedHeld names what the store holds of the seat's other sessions,
+// each archive's name, digest and session ids ([hermesSearched]): KEPT BETWEEN
+// RUNS, as the store is, so a run reconciles the store against it in place.
+func (p Paths) HermesSearchedHeld() string { return p.WorkDir() + "/hermes-searched-held" }
+
 // HermesEnabled marks that the box's Hermes configuration enables the runner's
 // plugin, so later runs in the box skip the enabling command.
 func (p Paths) HermesEnabled() string { return p.WorkDir() + "/hermes-plugin-enabled" }
@@ -146,3 +156,9 @@ func (p Paths) HermesCheckoutSkillsCopied() string {
 // HermesSystem is the system prompt a run launches and renews its session
 // with: the run's own ([Paths.System]) and its checkouts' sections.
 func (p Paths) HermesSystem() string { return p.WorkDir() + "/hermes-system.md" }
+
+// HermesInstalledSkills is the box's list of the skills a Hermes run copied
+// into the home's skills directory, one name a line, which the next run's
+// script removes before copying its own ([hermesInstall]): kept, written
+// afresh beside it and moved over it.
+func (p Paths) HermesInstalledSkills() string { return p.WorkDir() + "/hermes-installed-skills" }

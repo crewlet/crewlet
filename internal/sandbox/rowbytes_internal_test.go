@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/decision"
@@ -676,7 +677,7 @@ func worstRow(t *testing.T) PendingRun {
 		wakes := make([]SealedWake, MaxItemWakes)
 		for i := range wakes {
 			wakes[i] = SealedWake{ID: plain(MaxWakeIDBytes), Sealed: []byte(plain(MaxWakeItemBytes / MaxItemWakes)),
-				At: worstAt, From: plain(MaxWakeIDBytes)}
+				At: worstAt}
 		}
 		notes = append(notes, RunNote{ID: wakeItemID(job, plain(MaxWakeIDBytes)), Seq: math.MaxInt - len(notes),
 			At: worstAt, Served: uuid.NewString(), Place: math.MaxInt, Serves: serves()[:MaxWakeServes], For: job,
@@ -841,6 +842,11 @@ func worstRow(t *testing.T) PendingRun {
 		roundRefusals[i] = RoundRefusal{Job: uuid.NewString(), Messages: math.MaxInt, Bytes: math.MaxInt,
 			MaxBytes: math.MaxInt}
 	}
+	// THE MEETS IT IS IN, as many as a run may be.
+	runMeets := make([]uuid.UUID, MaxRunMeets)
+	for i := range runMeets {
+		runMeets[i] = uuid.New()
+	}
 	// AND THE PEOPLE WHO HELD ITS BROWSER, as many as the round keeps, each
 	// ended, its holder's handle at a seat handle's width and its end the
 	// longest this build writes.
@@ -862,7 +868,9 @@ func worstRow(t *testing.T) PendingRun {
 		NextCheckAt: coord.StoredOn[coord.InRuns](worstAt), HoldBy: HeldByDefault, Choice: HoldKeepOpen, WaitFor: workIDs,
 		Covers: workIDs, Covered: true, Since: coord.StoredOn[coord.InRuns](worstAt), AskAfter: math.MaxInt, Said: math.MaxInt,
 		Why: WhyUnchosen, Open: true, Named: workIDs, Unanswered: math.MaxInt,
-		SaidAt: coord.StoredOn[coord.InRuns](worstAt), Ended: WhyUnchosen}
+		SaidAt: coord.StoredOn[coord.InRuns](worstAt), Ended: WhyUnchosen,
+		PutAt: coord.StoredOn[coord.InRuns](worstAt), Put: true, Answered: true, AnswerSaid: math.MaxInt,
+		AnswerTaken: true, Withdrawn: markup(decision.MaxQuestion)}
 	for _, id := range workIDs[:MaxShellsNamed] {
 		hold.HeldFor = append(hold.HeldFor, HeldWork{ID: id, Kind: WorkSubagent, Name: markup(MaxShellNameRunes)})
 	}
@@ -883,7 +891,8 @@ func worstRow(t *testing.T) PendingRun {
 		TurnCap: math.MaxInt, Brief: BriefKind(plain(32)), NotContinued: worstVerdict(),
 		Handover: SummaryHandover(plain(32)), FreshHandover: SummaryHandover(plain(32)),
 		BriefOmitted: omitted, FreshOmitted: omitted, BriefLateOmitted: lateOmitted, FreshLateOmitted: lateOmitted,
-		LeadMarks: marks, FreshSessionID: plain(128), MemoryLaunch: plain(64), SessionStart: SessionStart(plain(32)), FellBackRefused: true, BridgeConnected: true,
+		LeadMarks: marks, FreshSessionID: plain(128), MemoryLaunch: plain(64), HomeLeft: worstHomeLeft(), SessionStart: SessionStart(plain(32)),
+		FellBackRefusal: executorkeep.Loss(plain(executorkeep.WordMaxBytes)), BridgeConnected: true,
 		Minted:      plain(128),
 		ResumeCarry: ResumeCarry(plain(32)), Iteration: math.MaxInt, Published: true, CollectFailures: math.MaxInt,
 		CollectFailingSince: worstAt, CollectFailingOn: worstWindow(),
@@ -963,7 +972,7 @@ func worstRow(t *testing.T) PendingRun {
 	// other at the log's own bound.
 	end, err := owedEnd(plain(64), executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted,
 		Decision: plain(executorkeep.WordMaxBytes), Delivered: true,
-		DeliveredTo: plain(executorkeep.WordMaxBytes), Answer: plain(executorkeep.WordMaxBytes),
+		DeliveredTo:     plain(executorkeep.WordMaxBytes),
 		DeliveryUnknown: true, CompletedWork: markup(1 << 20), BlockedOn: markup(1 << 20),
 		StoppedBy: markup(executorkeep.ActorMaxBytes), StopReason: markup(1 << 20), Failure: markup(1 << 20),
 		Unkept: &executorkeep.Unkept{Loss: executorkeep.LossStoreRefused, LaunchSeq: math.MaxInt64, CaptureSeq: math.MaxInt64,
@@ -1006,8 +1015,8 @@ func worstRow(t *testing.T) PendingRun {
 	}
 	floor := fmt.Sprintf("%s@%d:%d", plain(64), uint64(math.MaxUint64), uint64(math.MaxUint64))
 	// WHO THE TURN WORKS FOR ([types.WorkingFor], ADR-0109), on the row, on
-	// its code writes as its checkout composed it ([PendingRun.CodeWorkingFor])
-	// and on the colleague's ask it answers: every field set, a seat's handle
+	// and on its code writes as its checkout composed it
+	// ([PendingRun.CodeWorkingFor]): every field set, a seat's handle
 	// and a credential's login each at [iam.MaxLogin] beside every app and a
 	// pin of every grant, though one names a seat or a credential and never
 	// both. Beside it on the row, the credential that woke the turn
@@ -1041,10 +1050,12 @@ func worstRow(t *testing.T) PendingRun {
 		AgentHandle: plain(64), AgentID: uuid.NewString(), Role: markup(128),
 		SandboxID: plain(128), Harness: plain(32), Placement: plain(64), CommandID: plain(128),
 		Status: StatusAnswered, LaunchID: launchID, LaunchSeq: math.MaxInt64,
+		// THE LONGEST CEILING KIND a launch records ([authz.CeilingKinds]).
+		CeilingKind: slices.MaxFunc(authz.CeilingKinds, func(x, y authz.CeilingKind) int {
+			return cmp.Compare(len(x), len(y))
+		}),
 		// A STORE STAMP IS WRITTEN IN UTC ([coord.StoredOn]), at its widest.
 		LaunchOpened: coord.StoredOn[coord.InRuns](worstAt),
-		// THE MESSAGES ITS JOB SENT OTHER RUNS, at their bound, for a job id.
-		RunSendsFor: uuid.NewString(), RunSends: MaxJobRunSends,
 		// THE RUN ITS TURN'S LEADS ARE KEPT FOR, a launch id as the create
 		// writes it, and how many leads that part has taken, at its widest.
 		LeadsRun: uuid.NewString(), LeadsAppended: math.MaxInt,
@@ -1069,7 +1080,7 @@ func worstRow(t *testing.T) PendingRun {
 		ParkedInputTokens: math.MaxInt, ParkedOutputTokens: math.MaxInt,
 		ParkedCacheReadTokens: math.MaxInt, ParkedCacheWriteTokens: math.MaxInt, ParkedSpendGap: types.SpendUnknown,
 		AskedAt: worstAt, Answer: &answer, AnswerRefusal: refusal, DeclinedAnswers: handles(maxDeclinedAnswers),
-		HandBack: handBack, EndingReturnsRefusal: true, RoundRefusals: roundRefusals, BrowserHolds: browserHolds, Hold: hold,
+		HandBack: handBack, EndingReturnsRefusal: true, RoundRefusals: roundRefusals, BrowserHolds: browserHolds, Meets: runMeets, Hold: hold,
 		Ending: &RecordedEnding{ID: uuid.NewString(), At: worstAt, Reason: plain(64), Detail: markup(1 << 10),
 			ErrorKind: plain(32), Returned: true, Unused: true, Reclaim: true},
 		Stop: &RunStop{By: markup(128), ByKind: plain(32), OperatorID: plain(64), Reason: markup(4 * 500),
@@ -1082,9 +1093,6 @@ func worstRow(t *testing.T) PendingRun {
 		Answered:        handles(100),
 		AudienceHandles: handles(MaxAudienceHandles), AudienceFallback: true, Requester: plain(64),
 		RequesterLogin: plain(iam.MaxLogin), RequesterApps: slices.Clone(iam.Apps), WorkingFor: workingFor(),
-		ColleagueAsk: new(ColleagueAsk{ChannelID: plain(64), Chain: handles(32), TraceID: plain(32),
-			SpanID: plain(16), ParentSpanID: plain(16),
-			WorkingFor: workingFor()}.WithQuestion(keptQuestion(markup(1 << 20)))),
 		TraceID: plain(32), SpanID: plain(16), DelegationDepth: math.MaxInt, DelegationChain: handles(32),
 		ExecuteState: json.RawMessage(state), Charged: true, CompanyCharged: true,
 		// The widest labels each period spells.
@@ -1209,7 +1217,7 @@ func TestTheLargestReportFitsTheHold(t *testing.T) {
 			work[i] = HeldWork{ID: fmt.Sprintf("%0*d", MaxWorkIDBytes, from+i), Kind: WorkUnknown,
 				Name: strings.Repeat("<\x01", 2<<10)}
 		}
-		return HoldReport{Work: work, Said: said, RequestsLeft: -1}
+		return HoldReport{Work: work, Said: said, StepsLeft: -1}
 	}
 	named := make([]string, MaxHeldWork)
 	for i := range named {
@@ -1312,10 +1320,16 @@ func TestTheWholeRowFitsItsBudget(t *testing.T) {
 	if holds := whole - encoded(t, withoutHolds); holds > browserHoldRowBytes {
 		t.Errorf("the round's browser holds weigh %d, past their figure %d", holds, browserHoldRowBytes)
 	}
+	withoutMeets := run
+	withoutMeets.Meets = nil
+	if meets := whole - encoded(t, withoutMeets); meets == 0 || meets > meetsRowBytes {
+		t.Errorf("the meets the run is in weigh %d, past their figure %d or none", meets, meetsRowBytes)
+	}
 	withoutHold := run
 	withoutHold.Hold = nil
-	if held := whole - encoded(t, withoutHold); held > holdRowBytes {
-		t.Errorf("the job's hold weighs %d, past its figure %d", held, holdRowBytes)
+	if held := whole - encoded(t, withoutHold); held > holdRowBytes || held != measuredHold {
+		t.Errorf("the job's hold weighs %d against its figure %d, and rowbytes.go states %d: restate "+
+			"measuredHold, and keep it within holdRowBytes", held, holdRowBytes, measuredHold)
 	}
 	withoutMedia := run
 	for _, section := range []**SessionCapture{&withoutMedia.Capture, &withoutMedia.Kept, &withoutMedia.Saving} {
@@ -1371,6 +1385,9 @@ var zeroInTheWorstRow = func() map[string]string {
 			"at their bound",
 		"WaitsFor": "a wait is the job's one question, never beside a held call (RecordAsk takes one per job, " +
 			"and a wait holds no call), and the held call, which the worst row sets, weighs more",
+		"MeetWait": "a wait in a meet is the job's one question, never beside a held call (RecordAsk takes one " +
+			"per job, and a wait holds no call), and the held call, which the worst row sets, weighs more: its " +
+			"arguments at MaxHeldArgsBytes against one message sealed at MaxWakeItemBytes",
 		"WaitOver": "the engine's carrying a run on claims only a run holding no answer (ClaimWaitOver), and an " +
 			"answer recorded clears it (recordOutcome), so it is never beside the answer, which the worst row " +
 			"sets and which weighs more",
@@ -1851,4 +1868,18 @@ func TestARunsMemoryFieldsFitTheirFigure(t *testing.T) {
 	if weight > memoryRowBytes {
 		t.Errorf("a run's memory fields weigh %d, past the %d moved out for them", weight, memoryRowBytes)
 	}
+}
+
+// worstHomeLeft is every pair an attach keeps, twice over, as it writes them
+// ([homeLeftOnce]): every kind for [HomeLeftHarnessesMax] runners, each name
+// at its bound.
+func worstHomeLeft() []HomeLeft {
+	var all []HomeLeft
+	for i := range HomeLeftHarnessesMax * 2 {
+		name := fmt.Sprintf("%0*d", HomeLeftHarnessMaxBytes, i)
+		for _, k := range HomeLeftKinds {
+			all = append(all, HomeLeft{Harness: name, What: k})
+		}
+	}
+	return homeLeftOnce(slices.Concat(all, all))
 }

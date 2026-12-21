@@ -87,9 +87,11 @@ func TestAnOpenCodeRunIsOverThoughAShellStillRuns(t *testing.T) {
 }
 
 // EVERY OPENCODE RUN LOADS THE PLUGIN THAT SAYS IT IS OVER, wired to its notes
-// or not, capped or not, its word where the run's script looks for it.
+// or not, capped or not, its word where the run's script looks for it, and
+// each module it imports beside it, where its import resolves.
 //
-// Mutation: write it for a capped run alone, or hand it another file.
+// Mutations: write it for a capped run alone, hand it another file, or stage
+// the hold client it imports nowhere, or under another name.
 func TestEveryOpenCodeRunLoadsThePluginThatSaysItIsOver(t *testing.T) {
 	t.Parallel()
 	source, err := os.ReadFile("opencode_over.js")
@@ -123,6 +125,7 @@ func TestEveryOpenCodeRunLoadsThePluginThatSaysItIsOver(t *testing.T) {
 		if written, err := b.ReadFile(t.Context(), p.OpenCodeOverPlugin()+"/index.js"); err != nil || !bytes.Equal(written, source) {
 			t.Errorf("%s: the plugin in the box is not opencode_over.js (%v)", name, err)
 		}
+		executor.LocalImportsStaged(t, b, p.OpenCodeOverPlugin()+"/index.js", source)
 	}
 }
 

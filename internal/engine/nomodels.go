@@ -107,12 +107,11 @@ func (e *Engine) pause(ctx context.Context, handle, reason string) error {
 	if err != nil {
 		return err
 	}
-	subject, group := topics.AgentInbox(id), topics.AgentInboxGroup(id)
 	// FOR THE ATTACHMENT THE SEAT HOLDS NOW, which a release ends: a pause
 	// asked after it is refused (seatinbox.go).
 	at := e.inboxOf(id)
 	e.modelHolds.mu.Lock()
-	err = e.backends.Queue.PauseTopic(ctx, subject, group, at, pauseReasonNoTurnEngine)
+	err = e.takeInboxHold(ctx, id, at, pauseReasonNoTurnEngine)
 	if err == nil {
 		e.modelHolds.record(id, modelHold{handle: handle, inbox: at})
 	}
@@ -199,8 +198,7 @@ func (e *Engine) reholdModelHold(ctx context.Context, id uuid.UUID) bool {
 	if !again {
 		return false
 	}
-	subject, group := topics.AgentInbox(id), topics.AgentInboxGroup(id)
-	err := e.backends.Queue.PauseTopic(ctx, subject, group, hold.inbox, pauseReasonNoTurnEngine)
+	err := e.takeInboxHold(ctx, id, hold.inbox, pauseReasonNoTurnEngine)
 	if err == nil {
 		return true
 	}

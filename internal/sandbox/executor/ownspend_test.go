@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
+	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // spend is a result's charge, compared field by field.
@@ -302,8 +304,12 @@ func TestALaunchAfterAStoppedRelaunchIsChargedOnlyItsOwnDelta(t *testing.T) {
 	p := paths(b)
 	// THE CLEAR REMOVES THE KEPT BASE, as a real box's does: what the next
 	// launch is charged from is only what its Start kept again.
-	b.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
-		if strings.HasPrefix(cmd, "rm -f ") && strings.Contains(cmd, p.BaseResult()) {
+	b.ExecFunc = func(ctx context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
+		if cmd != ". "+shellword.Quote(p.ClearScript()) {
+			return sandbox.ExecResult{}, nil
+		}
+		clear, _ := b.ReadFile(ctx, p.ClearScript())
+		if removed, ok := executor.ClearedPaths(string(clear)); ok && slices.Contains(removed, shellword.Quote(p.BaseResult())) {
 			b.Put(p.BaseResult(), "")
 		}
 		return sandbox.ExecResult{}, nil
@@ -373,7 +379,7 @@ func TestAClaudeRunRecordsItsRelease(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			script := scriptOf(t, commandOf(claude(), req, p, ""))
+			script := scriptFor(claude(), req, p, "")
 			// FIRST, AFTER THE END PROTOCOL alone, which a run's script sets
 			// up before it runs anything (end.go).
 			before, _, asked := strings.Cut(script, "v=$(claude --version < /dev/null 2> /dev/null)")
@@ -537,8 +543,8 @@ func fullListOf(parent string, sessions ...string) []string {
 func TestAContinuedOpenCodeRunReadsItsSessionBeforeTheRun(t *testing.T) {
 	t.Parallel()
 	const session = "0123456789abcdef0123456789abcdef"
-	continued := scriptOf(t, commandOf(opencode(), sandbox.RunRequest{Brief: "x", Resume: "ses_" + session},
-		executor.Paths{}, ""))
+	continued := scriptFor(opencode(), sandbox.RunRequest{Brief: "x", Resume: "ses_" + session},
+		executor.Paths{}, "")
 	before := strings.Index(continued, `"type":"crewlet.usage_before"`)
 	run := strings.Index(continued, `opencode run --server "$url"`)
 	if before < 0 || run < 0 || before > run {
@@ -552,7 +558,7 @@ func TestAContinuedOpenCodeRunReadsItsSessionBeforeTheRun(t *testing.T) {
 		!strings.Contains(continued[asked:before], `opencode api --server "$url" session.get --param sessionID="$sid" > `) {
 		t.Errorf("the report before is not the continued session's:\n%s", continued[:run])
 	}
-	fresh := scriptOf(t, commandOf(opencode(), sandbox.RunRequest{Brief: "x"}, executor.Paths{}, ""))
+	fresh := scriptFor(opencode(), sandbox.RunRequest{Brief: "x"}, executor.Paths{}, "")
 	if strings.Contains(fresh, "crewlet.usage_before") {
 		t.Errorf("a fresh run reads a report before its run:\n%s", fresh)
 	}

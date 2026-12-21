@@ -466,8 +466,8 @@ function ownCrumbs(path: string[], labels: Labels): Crumb[] {
     }
     case "executors":
       return where.id ? inside("executors", named(labels, where.id)) : sectionPage("executors");
-    case "a2a":
-      return where.id ? inside("a2a", named(labels, where.id)) : sectionPage("a2a");
+    case "meets":
+      return where.id ? inside("meets", named(labels, where.id)) : sectionPage("meets");
     case "trace":
       // A TRACE HAS NO LIST, so its parent is the workspace itself: the reader
       // who clicks up lands on what is running rather than on a segment named
@@ -565,6 +565,7 @@ function ownCrumbs(path: string[], labels: Labels): Crumb[] {
     case "storage":
     case "diagnostics":
     case "delegated-decisions":
+    case "repo-configs":
       return sectionPage(where.screen);
     case "code-settings":
       return sectionPage("gitlet");

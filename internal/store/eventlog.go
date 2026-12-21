@@ -106,9 +106,9 @@ type EventRecord struct {
 	ParentSpanID string      `json:"parent_span_id"`
 
 	// Tags are the filterable dimensions the writer extracted. The
-	// promoted columns (agent_id, agent_role, task_id, channel_id, sender,
-	// and since schema/0033 work_item) are copies of six of these; the rest
-	// exist only here.
+	// promoted columns (agent_id, agent_role, task_id, sender, work_item,
+	// answered_by and meet_id) are copies of seven of these; the
+	// rest exist only here.
 	Tags map[string]string `json:"tags,omitempty"`
 
 	// WorkKey is the unit of work this row's run was an attempt at — see
@@ -265,12 +265,10 @@ type ListQuery struct {
 	TraceID  string
 	Actor    string
 
-	// ChannelID selects the events of one agent-to-agent conversation, by
-	// the channel id every A2A event carries — the promoted `channel_id`
-	// column (schema/0001), which is set on those events alone. It is what
-	// a conversation's page asks the log, "what happened on this channel",
-	// and it reads the partial index schema/0034 ships.
-	ChannelID string
+	// MeetID selects the events of one meet, by the meet id every meet event
+	// carries: the promoted `meet_id` column and its partial index. It is
+	// what a meet's page and the event log narrowed to one meet ask.
+	MeetID string
 
 	// AgentID selects the events about ONE agent seat, by the id every node
 	// derives for it ([org.DeriveAgentID], ADR-0013): the promoted, indexed
@@ -428,14 +426,14 @@ func (l *EventLog) Snapshot(ctx context.Context, fn func(EventSnapshot) error) e
 // what every read answered by a single statement needs and no more.
 func (l *EventLog) live() EventSnapshot { return EventSnapshot{q: l.db.sql} }
 
-// Unsettled is the rows of one trace or one turn — `column` is `trace_id` or
-// `turn_id` — inside the history at floorAt that this node holds of a custody
+// Unsettled is the rows of one trace, turn or meet — `column` is `trace_id`,
+// `turn_id` or `meet_id` — inside the history at floorAt that this node holds of a custody
 // batch it has written and not settled: the rows a count of the trace's or the
 // turn's extent leaves to the asker (see unsettled.go). Read at this snapshot,
 // beside the count it is taken out of. Never nil.
 func (s EventSnapshot) Unsettled(ctx context.Context, column, id string, floorAt time.Time) ([]UnsettledRow, error) {
 	switch column {
-	case "turn_id", "trace_id":
+	case "turn_id", "trace_id", "meet_id":
 	default:
 		return nil, fmt.Errorf("store: unsettled rows: %q is not a countable column", column)
 	}
@@ -454,18 +452,18 @@ const eventInsertSQL = `
 INSERT INTO crewlet_events (
 	event_time, event_id, event_type, source, category,
 	trace_id, span_id, parent_span_id,
-	agent_id, agent_role, task_id, channel_id, sender,
+	agent_id, agent_role, task_id, sender,
 	summary, refs, actor, tags, payload,
 	phase, worker, model, turn_id, work_key, iteration,
 	input_tokens, output_tokens, total_tokens,
 	cache_read_tokens, cache_write_tokens, provider_key, work_item,
-	calls, spend_stage, answered_by, node,
+	calls, spend_stage, answered_by, node, meet_id,
 	read_repo_id, read_principal_kind, read_principal, read_via, read_seat, read_bytes, read_reads,
 	segment_start, segment_ms, work_start, work_ms, wait_from_ms, wait_ms, spend_gap,
 	spend_gap_expected
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
 	?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-	?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (event_time, event_id) DO NOTHING`
 
 // ErrIncompleteRecord reports a record missing part of its identity.
@@ -490,6 +488,7 @@ func (l *EventLog) Append(ctx context.Context, rec EventRecord) error {
 	}); err != nil {
 		return fmt.Errorf("store: append event %s: %w", rec.ID, err)
 	}
+	l.db.recorded(ctx, []EventRecord{rec})
 	return nil
 }
 
@@ -588,7 +587,7 @@ func prepareEvent(rec EventRecord, seats SeatResolver) (eventRow, error) {
 	return eventRow{rec: rec, tags: tags, tagJSON: string(tagJSON), refs: refsColumn(rec.Refs),
 		payload: string(payload), spend: spend, read: repoReadFor(rec.Type, payload),
 		segment: segmentSpanFor(rec.Type, payload),
-		parties: partiesOf(tags, seats),
+		parties: partiesOf(tags, meetSeats(tags, payload), seats),
 		origins: TurnOrigins(rec.Type, payload)}, nil
 }
 
@@ -635,7 +634,7 @@ func (r eventRow) insert(ctx context.Context, tx *sql.Tx) error {
 		EncodeTime(rec.Time), rec.ID, rec.Type, rec.Source, rec.Category,
 		rec.TraceID, rec.SpanID, rec.ParentSpanID,
 		tags["agent_id"], tags["agent_role"], tags["task_id"],
-		tags["channel_id"], tags["sender"],
+		tags["sender"],
 		rec.Summary, r.refs, rec.Actor, r.tagJSON, r.payload,
 		spend.Phase, spend.Worker, spend.Model,
 		spend.TurnID, spend.WorkKey, spend.Iteration,
@@ -654,6 +653,9 @@ func (r eventRow) insert(ctx context.Context, tx *sql.Tx) error {
 		// a custody keeper writes rows another node published. See
 		// node/0054.
 		rec.Node,
+		// WHICH MEET, off the `meet_id` tag, for the reason work_item
+		// is a copy of its own. See node/0088.
+		tags["meet_id"],
 		read.repo, read.kind, read.principal, read.via, read.seat, read.bytes, read.reads,
 		r.segment.start, r.segment.ms,
 		r.segment.work.start, r.segment.work.ms, r.segment.work.waitFrom, r.segment.work.waitMS,
@@ -743,15 +745,51 @@ func (d *DB) eventSeatsNow() SeatResolver {
 	return nil
 }
 
+// RecordedFunc is told the rows a write of the event log committed, on the
+// writer's goroutine once they can be read: the event [EventLog.Append] wrote,
+// or the batch [EventLog.WriteCustody] wrote. A repeat is told as its first
+// write was, though its insert adds nothing: an event published again, or a
+// batch delivered again before it was settled, so a teller that lost its
+// first word speaks again. A batch settled already is not written, and not
+// told. The rows are written whatever it does.
+type RecordedFunc func(ctx context.Context, recs []EventRecord)
+
+// SetEventsRecorded installs who is told each write of the event log, nil for
+// nobody: internal/observe's Announcer, on a node whose store outlives it. The
+// log tells rather than announces, since it alone knows when a row can be read
+// and it reaches no broker; both writers of a row, a node's own publish
+// listener and a custody keeper, write through it.
+func (d *DB) SetEventsRecorded(fn RecordedFunc) {
+	if d == nil {
+		return
+	}
+	if fn == nil {
+		d.eventsRecorded.Store(nil)
+		return
+	}
+	d.eventsRecorded.Store(&fn)
+}
+
+// recorded tells the installed [RecordedFunc] the rows a write committed.
+func (d *DB) recorded(ctx context.Context, recs []EventRecord) {
+	if d == nil {
+		return
+	}
+	if held := d.eventsRecorded.Load(); held != nil {
+		(*held)(ctx, recs)
+	}
+}
+
 // partiesOf names every agent an event involves, by AGENT ID, deduplicated.
 //
 // IDs, never names: two seats may share a name. The parties are the event's own
-// `agent_id` and each seat a participant tag names, resolved through seats.
-// [seatTagKeys] name seats on every event; `sender` only on an A2A channel's own
-// records (carrying `channel_id`), where it is the seat that spoke. On an
-// external notification it is a vendor-side name that, resolved as a handle,
-// would file a stranger's message under whichever seat shares it.
-func partiesOf(tags map[string]string, seats SeatResolver) []string {
+// `agent_id`, each seat a participant tag names and each of handles (a meet's
+// row's seats, [meetSeats]), resolved through seats. [seatTagKeys] name seats
+// on every event; `sender` never resolves here: on an external notification
+// it is a vendor-side name that, resolved as a handle, would file a stranger's
+// message under whichever seat shares it, and a meet's sender is among its
+// row's seats already.
+func partiesOf(tags map[string]string, handles []string, seats SeatResolver) []string {
 	seen := make(map[string]struct{}, len(seatTagKeys)+2)
 	var out []string
 	add := func(id string) {
@@ -779,10 +817,34 @@ func partiesOf(tags map[string]string, seats SeatResolver) []string {
 	for _, key := range seatTagKeys {
 		resolve(tags[key])
 	}
-	if tags["channel_id"] != "" {
-		resolve(tags["sender"])
+	for _, handle := range handles {
+		resolve(handle)
 	}
 	return out
+}
+
+// meetSeats is every seat a meet's row names, read off its payload: who wrote
+// it (`sender`), the seat it is about (`seat`), who called the meet (`caller`),
+// each addressee (`to`) and each seat called (`seats`). Only on a row carrying
+// `meet_id`, where each is a seat's handle by the meet's own contract; another
+// type's `to` or `seat` may be anything (a fleet member, a node).
+func meetSeats(tags map[string]string, payload []byte) []string {
+	if tags["meet_id"] == "" {
+		return nil
+	}
+	var row struct {
+		Sender string   `json:"sender"`
+		Seat   string   `json:"seat"`
+		Caller string   `json:"caller"`
+		To     []string `json:"to"`
+		Seats  []string `json:"seats"`
+	}
+	// A payload that does not read names no more than its tags do: the row
+	// is still written, with the parties the tags name.
+	if json.Unmarshal(payload, &row) != nil {
+		return nil
+	}
+	return slices.Concat([]string{row.Sender, row.Seat, row.Caller}, row.To, row.Seats)
 }
 
 // listColumns is every column a listing reads. `payload` is absent
@@ -864,7 +926,7 @@ func (q ListQuery) predicate(floorAt time.Time) (from string, where []string, ar
 	addEq("turn_id", q.TurnID)
 	addIndexed("work_key", q.WorkKey)
 	addIndexed("work_item", q.WorkItem)
-	addIndexed("channel_id", q.ChannelID)
+	addIndexed("meet_id", q.MeetID)
 	addIndexed("answered_by", q.AnsweredBy)
 	if q.Suspended != nil {
 		// [suspendedExpr]'s own rule, qualified for whichever FROM this is.
@@ -1151,6 +1213,50 @@ func (s EventSnapshot) TurnEventCount(ctx context.Context, turnID string, floorA
 	return s.countEvents(ctx, "turn_id", turnID, floorAt)
 }
 
+// Meet returns every event of one meet (docs/concepts/meets.md), OLDEST
+// first, payload included: a meet's messages are read for their words, which
+// only their rows hold. It stops as [EventLog.Turn] does; a meet's rows are far
+// fewer than the cap, so a cut read is a fault, and the caller says so.
+func (l *EventLog) Meet(ctx context.Context, meetID string, maxBytes int, floorAt time.Time) (rows []EventRecord,
+	cut bool, err error,
+) {
+	return l.live().Meet(ctx, meetID, maxBytes, floorAt)
+}
+
+// Meet is [EventLog.Meet] read at this snapshot.
+func (s EventSnapshot) Meet(ctx context.Context, meetID string, maxBytes int, floorAt time.Time) (rows []EventRecord,
+	cut bool, err error,
+) {
+	floor, err := historyFloor(floorAt)
+	if err != nil {
+		return nil, false, err
+	}
+	return s.scanPayloadsWithin(ctx, maxBytes, meetRowsSQL, meetID, floor, MaxMeetEvents)
+}
+
+// meetRowsSQL reads one meet's rows, oldest first, with the predicate of the
+// meet's partial index for [countEventsSQL]'s reason.
+const meetRowsSQL = "SELECT " + listColumns + ", payload FROM crewlet_events " +
+	"WHERE meet_id = ? AND meet_id <> '' AND event_time >= ? " +
+	"ORDER BY event_time ASC, event_id ASC LIMIT ?"
+
+// MaxMeetEvents bounds one meet's read: the trace's cap, twice the ~240 rows
+// the widest meet writes (its call, seven seats' start, join or decline and
+// leave, sixteen counted messages and some nine of the engine's, each with a
+// wake per recipient, its close and seven answers).
+const MaxMeetEvents = MaxTraceEvents
+
+// MeetEventCount is how many rows one meet has in the window, for
+// [EventLog.TurnEventCount]'s reason.
+func (l *EventLog) MeetEventCount(ctx context.Context, meetID string, floorAt time.Time) (int, error) {
+	return l.live().MeetEventCount(ctx, meetID, floorAt)
+}
+
+// MeetEventCount is [EventLog.MeetEventCount] read at this snapshot.
+func (s EventSnapshot) MeetEventCount(ctx context.Context, meetID string, floorAt time.Time) (int, error) {
+	return s.countEvents(ctx, "meet_id", meetID, floorAt)
+}
+
 // TurnTraces is every trace one turn touched, in the order it first touched
 // them.
 //
@@ -1284,13 +1390,13 @@ func (s EventSnapshot) TraceEventCount(ctx context.Context, traceID string, floo
 
 // countEvents counts one id's rows inside the history window.
 //
-// The COLUMN is chosen from this file's own two callers and never from a
+// The COLUMN is chosen from this file's own callers and never from a
 // parameter a request can reach: it is interpolated into the statement, which
 // is the one place in this package where that would be an injection rather
 // than a convenience.
 func (s EventSnapshot) countEvents(ctx context.Context, column, id string, floorAt time.Time) (int, error) {
 	switch column {
-	case "turn_id", "trace_id":
+	case "turn_id", "trace_id", "meet_id":
 	default:
 		return 0, fmt.Errorf("store: count events: %q is not a countable column", column)
 	}
@@ -1299,13 +1405,22 @@ func (s EventSnapshot) countEvents(ctx context.Context, column, id string, floor
 		return 0, err
 	}
 	var n int
-	err = s.q.QueryRowContext(ctx,
-		"SELECT COUNT(*) FROM crewlet_events WHERE "+column+" = ? AND event_time >= ?",
-		id, floor).Scan(&n)
+	err = s.q.QueryRowContext(ctx, countEventsSQL(column), id, floor).Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("store: count events: %w", err)
 	}
 	return n, nil
+}
+
+// countEventsSQL counts one id's rows of column. A meet's column takes its
+// partial index's own predicate (node/0088), redundant to the count and the
+// only thing that lets the planner seek the index ([ListQuery]'s addIndexed).
+func countEventsSQL(column string) string {
+	where := column + " = ?"
+	if column == "meet_id" {
+		where += " AND meet_id <> ''"
+	}
+	return "SELECT COUNT(*) FROM crewlet_events WHERE " + where + " AND event_time >= ?"
 }
 
 // TurnClosing returns the NEWEST rows of one turn, oldest first among
@@ -1623,10 +1738,10 @@ func refsOf(column string) []named.Ref {
 }
 
 // seatTagKeys are the tag keys that name a SEAT of this company by a handle
-// wherever they appear — an A2A channel's two ends and the one that closed it,
-// and the seat a vendor delivery was addressed to — so each resolves to a party
-// of the event. See [partiesOf] for `sender`, which names one only on an A2A
-// channel's records, and for why `agent_role`, a name, is not here at all.
+// wherever they appear — a record's asking and addressed seats, the one that
+// closed it, and the seat a vendor delivery was addressed to — so each resolves
+// to a party of the event. See [partiesOf] for why `sender` and `agent_role`,
+// a name, are not here at all.
 var seatTagKeys = []string{"requester", "target", "recipient", "closed_by"}
 
 func truncate(recs []EventRecord, limit int) []EventRecord {

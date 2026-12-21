@@ -50,6 +50,9 @@ type SeatMemoryRemoved struct {
 	Position statelog.Position
 	// Recorded says the seat's harness holds none of what was deleted now.
 	Recorded bool
+	// RecordsKept are the files still holding a deleted skill's record, which
+	// the delete could not read or key; the skill went all the same.
+	RecordsKept []string
 }
 
 // SeatMemoryPart is which part of a delete's target its seat does not hold.
@@ -215,6 +218,12 @@ func (t *deleteSeatMemory) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	}
 	if entry != "" {
 		answer["entry"] = entry
+	}
+	if len(done.RecordsKept) > 0 {
+		answer["records_kept"] = done.RecordsKept
+		answer["records_kept_why"] = "The skill is deleted; these files still hold its record: the delete " +
+			"could not read or key the record, or could not read a skill file to tell its name is not " +
+			"shared. Its harness tolerates a record whose skill is gone."
 	}
 	return jsonResult(answer)
 }

@@ -16,6 +16,7 @@ export { GeneralSettings } from "./General.tsx";
 export { Fleet, NodePeek } from "./Fleet.tsx";
 export { GitletSettings } from "./Gitlet.tsx";
 export { Principles } from "./principles/Principles.tsx";
+export { RepoConfigs } from "./RepoConfigs.tsx";
 export { IntegrationPeek } from "./integrations/catalogue.tsx";
 export { Integrations } from "./integrations/Directory.tsx";
 export { Limits } from "./Limits.tsx";

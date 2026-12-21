@@ -1,0 +1,100 @@
+// Package meet keeps the record of a meet: a live exchange between agent
+// seats about one piece of work, which a seat calls and its colleagues join in
+// their own runs. A meet is the only path agents' words take to each other
+// (ADR-0216).
+//
+// # The record authorizes and counts; it never carries
+//
+// A [Meet] says who was called, who is in it and in which run, who could not
+// be or left and why, how far its messages have counted against the budget,
+// and how it closed. It is what the node holding each seat reads to decide
+// whether a message reaches that seat's run, and what a person reads
+// afterwards to see who took part.
+//
+// It holds NO WORDS but its title ([Meet.Summary], at most [MaxSummaryRunes],
+// redacted before it is written), which every list of meets needs and which a
+// title is short enough to carry. Every message, the outcome and an
+// objection's reason travel on the events (internal/events/types' meet.go):
+// as written on the wake that hands them to a seat, redacted on the audit row
+// people read. A record holding the words would be a second transcript, read
+// by every node that decides a delivery, kept for the retention, and one more
+// place a secret said in a meet survives.
+//
+// # Nothing is queued for a seat that cannot join
+//
+// A message reaches a seat's run that is in the meet, or starts a turn where
+// the seat has room; otherwise it is not delivered, the seat is recorded
+// declined or left with a [Reason], and the sender is told. There is no
+// backlog of meet messages anywhere: a message held for a seat that is paused,
+// out of budget or at capacity would arrive after the exchange it belonged to
+// had moved on, and be answered out of order.
+//
+// # The whole company agrees on it now
+//
+// The record lives in the fleet's coordination store ([coord.Meets]), because
+// its seats are on different nodes and each node decides deliveries from it at
+// the moment they happen. A node's own
+// database would answer "no such meet" to the node that did not write it, and
+// a replicated log would answer late. Every write is a compare-and-swap on
+// the record's revision, asked again on a conflict, so two seats moving at
+// once lose neither move.
+//
+// # A transition returns the record and its row
+//
+// Each change is a pure function of the record that returns the changed
+// record and the one audit row to publish: [Open], which makes the record
+// with every named seat called, then [Meet.Join], [Meet.Decline],
+// [Meet.Leave], [Meet.Close] and [Meet.Answer]. [Meet.Send] returns the new
+// seq, and the caller builds the message's row with [MessageSent], which
+// carries the words the record never holds. So a writer cannot change the
+// record without the row that says so, nor publish a row for a change that
+// did not land. The usage is: run the transition inside [Store.Update]'s
+// apply (or on [Open]'s value before [Store.Create]), keep the row in the
+// closure, and publish it once the write returns nil. The store publishes
+// nothing. The two wakes are built off the record too ([Meet.Message],
+// [Meet.Start]), so whichever node sends one, a turn it starts continues
+// the caller's conversation and item and works for whom the caller does.
+//
+// A transition that would change nothing answers [ErrNoChange] (leaving a meet
+// already left, closing one already closed): Update writes nothing and the
+// caller publishes nothing. That is what makes the hold guard, the router's
+// stale-delivery rules and an idle close safe to race one another.
+//
+// # A run of the caller's seat is a participant too
+//
+// A call may name runs of the caller's own seat beside its colleagues
+// ([Participant.Run], by turn id): a seat's runs talk to each other in a
+// meet as seats do. Every participant is named by its key
+// ([Participant.Key]): a seat's handle, or `<seat>/<turn id>` for a run, which
+// no handle can be, since a handle holds no "/". A run joins in its own run,
+// is never started and never claimed, and the outcome is not asked of it: the
+// outcome is its seat's word, given once ([ErrRunAnswers]). Its turn id, not a
+// launch's, keys it, because a run resumed in its own session is relaunched.
+//
+// # Waiting
+//
+// A seat's wait in a meet is its place on the record ([Meet.Wait], [Waiting]),
+// cleared when the wait ends ([Meet.Unwait]). Any message ends a wait, so a
+// meet is stuck only once every seat in it waits: Wait refuses the wait that
+// would make it so ([ErrEveryoneWaits]), decided in the record's write. Below
+// two seats in it ([Meet.Seated]) nobody is left to answer anybody, and the
+// engine closes it.
+//
+// # The numbers
+//
+//   - [MessageBudget], sixteen messages from the participants (the engine's
+//     own word, the close, the outcome and the confirmations are not counted).
+//     A back-and-forth needing more is a discussion, which belongs on the work,
+//     where people see it. The send that reaches it is delivered; the engine
+//     then closes the meet (reason budget) and tells the caller to write the
+//     outcome where the work lives.
+//   - [MaxColleagues], seven seats and runs beside the caller: every message is a
+//     prompt in each recipient's session, eight seats is a seat's own most
+//     runs around it (sandbox.MaxRunsAround), and at seven each speaking once
+//     is half the budget.
+//   - [IdleClose], an hour without a message: twice the silence of a message
+//     still on its way; and [Retention], seven days after the close, a
+//     weekend's reading.
+//   - [MaxSummaryRunes], two hundred: a title, not a brief, which goes in the
+//     first message.
+package meet

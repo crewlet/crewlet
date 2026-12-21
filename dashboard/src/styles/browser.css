@@ -1,8 +1,9 @@
-/* ---- A seat's browser, watched -------------------------------------------------
-   The panel's own sheet: imported by `routes/live/browser/BrowserPanel.tsx`, so it
-   arrives with the screens that draw the panel (a run's page, a parked turn's
-   Executor card, an open launch span) rather than in the first paint every
-   reader loads. Every rule selects a class of the panel's own.
+/* ---- A seat's browser, watched, and who held it -------------------------------
+   Imported by `routes/live/browser/BrowserPanel.tsx` and, for who held it, by the
+   turn's trace (`routes/live/trace/BrowserHolds.tsx`), so it arrives with the
+   screens that draw either (a run's page, a parked turn's Executor card, a turn's
+   trace) rather than in the first paint every reader loads. Every rule selects a
+   class of theirs.
 
    THE FRAME'S BOX IS THE CARD'S WIDTH AT THE FRAME'S RATIO, never the JPEG's
    pixels: a frame past the stream's bound is replaced by a half-size capture,
@@ -26,9 +27,15 @@
   gap: var(--spacing-2);
   min-width: 0;
 }
+/* The glyph and the name are one item of the row, so a name that wraps, as one
+   word no line holds does, keeps its glyph beside it. */
 .browser-panel-name {
+  display: flex;
   flex: 1 1 auto;
+  align-items: center;
+  gap: var(--spacing-2);
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 .browser-frame {
   width: 100%;
@@ -63,10 +70,12 @@
   padding: 0;
   list-style: none;
 }
+/* A GAP BETWEEN ITS COLUMNS ALONE: on a narrow page an address goes under its
+   title, and stands nearer it than the next tab's. */
 .browser-tab {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: var(--spacing-2);
+  column-gap: var(--spacing-2);
   align-items: baseline;
   min-width: 0;
 }
@@ -94,6 +103,62 @@
 }
 .browser-tab-host {
   direction: rtl;
+}
+/* A LANE SAYING THE BROWSER WAS TAKEN, on its turn's trace, can say four things.
+   Too narrow for them it cuts the launch's harness (`.wf-sub`), then puts a mark
+   with no room beside the launch's name under it, whole: "bro…" names nothing,
+   and the name is what a reader chooses the lane by. The room over and under
+   keeps a second line off the lane's borders, and fits a lane of one line. */
+.wf-label:has(.browser-taken) {
+  flex-wrap: wrap;
+  row-gap: var(--spacing-1);
+  padding-block: calc(var(--spacing-1) * 0.75);
+}
+/* WHO HELD IT: who and when, how it ended and what they said of it, then the
+   facts, the box's under a line saying they are its. The two lists of facts
+   share one column of names, so they read as one. */
+.browser-hold {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--spacing-1) var(--spacing-3);
+  padding-block: var(--spacing-2);
+}
+.browser-hold > * {
+  grid-column: 1 / -1;
+}
+.browser-hold > .span-facts {
+  grid-template-columns: subgrid;
+}
+.browser-hold-line {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+}
+.browser-hold-who {
+  color: var(--color-text-primary);
+  font-weight: var(--font-weight-medium);
+}
+/* THEIR NOTE, in a box of its own, so every line of it stands inside what is
+   theirs: each paragraph runs in its own direction, and one that starts on the
+   other side would leave a bar drawn down one. */
+.browser-hold-note {
+  justify-self: start;
+  max-inline-size: 100%;
+  margin: 0;
+  padding: var(--spacing-1) var(--spacing-2);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-inset);
+  font-size: var(--font-size-xs);
+  line-height: var(--font-line-height-body);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  unicode-bidi: plaintext;
+}
+/* A SITE IS NEVER SPLIT across lines it fits on: the end of one broken at its
+   hyphen reads as another's whole name. */
+.browser-hold-site {
+  display: inline-block;
+  max-inline-size: 100%;
 }
 /* A NARROW PAGE, whatever the window: the label wraps under its button, and a
    tab's address goes under its title. */

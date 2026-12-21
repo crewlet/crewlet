@@ -13,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/redact"
+	"github.com/crewlet/crewlet/internal/toolname"
 )
 
 // # A run held open by what its agent left running
@@ -25,6 +26,24 @@ import (
 //
 // NOTHING BOUNDS A HOLD IN ALL. Every check interval the agent is asked again,
 // and the hold goes on only while it answers that it should. See ADR-0213.
+
+// workLeftRunning is what a run is told of the choice its agent makes before it
+// ends its turn, and of what happens where it makes none, written for tools, the
+// names the run is listed ([buildSystem]): said in its standing instructions as
+// well as in the tool's description, since a harness may show its tools only
+// once they are searched, and only to a run listed `finish_run`, which its
+// bridge lists where its box asks. Not in the seat's executor prompt, which is
+// written before a launch picks the member of the chain whose box runs it
+// (ADR-0214).
+func workLeftRunning(tools []string) string {
+	if !slices.Contains(tools, toolname.FinishRun) {
+		return ""
+	}
+	return "## Work still running when you finish\n" +
+		"Before you end your turn with sub-agents or shells still running, say what becomes of them with `" +
+		toolname.FinishRun + "`: end the run, which stops them, or keep it open for them. " +
+		"Say nothing, and sub-agents are waited for and shells are stopped."
+}
 
 // WorkKind is what a piece of background work is.
 type WorkKind string
@@ -60,11 +79,12 @@ const (
 )
 
 // ValidWorkID reports whether id can name a piece of work: plain characters
-// within [MaxWorkIDBytes], so it is written as it is and an agent can repeat it.
+// within [MaxWorkIDBytes], so it is written as it is and an agent can repeat it,
+// and nothing [redact.Secrets] would change, as a [HeldName] is kept.
 func ValidWorkID(id string) bool {
 	return id != "" && len(id) <= MaxWorkIDBytes && !strings.ContainsFunc(id, func(r rune) bool {
 		return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && !strings.ContainsRune("-_.:/", r)
-	})
+	}) && redact.Secrets(id) == id
 }
 
 // WorkID is the id a hold knows a piece of work by: its box's own where that is
@@ -154,9 +174,12 @@ const (
 	// WhyUnlisted: the agent chose to wait for work that its box does not list,
 	// which finished before its turn ended or never had that id.
 	WhyUnlisted HoldWhy = "unlisted"
-	// WhyAsked: the agent asked a person, who sees the question only once the run
-	// has ended and parked.
+	// WhyAsked: the agent asked a person, and nothing it waits for runs any more,
+	// so the run ends and parks on the question, unanswered.
 	WhyAsked HoldWhy = "asked"
+	// WhyAnswered: the person answered the question the agent asked while held;
+	// or, ending, a box that can take no note ends with the answer still to give.
+	WhyAnswered HoldWhy = "answered"
 )
 
 // holdAsks is how many times an agent is asked what to do with work it chose
@@ -164,9 +187,9 @@ const (
 // tool is asked once more. A check is asked once.
 const holdAsks = 2
 
-// holdAskRequests is the model requests one ask costs, the tool's call and the
+// holdAskSteps is the agent steps one ask costs, the tool's call and the
 // turn's end: a run with fewer left under its cap is not asked.
-const holdAskRequests = 2
+const holdAskSteps = 2
 
 // RunHold is the state of one job's hold, on its run's row. The zero value is
 // a job that has not been held.
@@ -192,6 +215,27 @@ type RunHold struct {
 	// zero for a job that asked nothing: a report its box tried at rest after it
 	// ends the run though none landed ([HeldAsked]).
 	AskedAt coord.Stored[coord.InRuns] `json:"asked_at,omitzero"`
+
+	// PutAt is when an engine claimed putting the job's question to its audience
+	// while the run is held, and Put that it did ([PendingStore.ClaimPut],
+	// [PendingStore.MarkPut]). Answered is a put question answered, its answer
+	// the run's ([PendingStore.RecordAnswer]); AnswerSaid the say that hands it to
+	// the agent, and AnswerTaken that the box took that say. One the box never
+	// took resumes the run at its collection. The coordination store holds them,
+	// on the run's row: the whole company has to agree on them now.
+	PutAt       coord.Stored[coord.InRuns] `json:"put_at,omitzero"`
+	Put         bool                       `json:"put,omitempty"`
+	Answered    bool                       `json:"answered,omitempty"`
+	AnswerSaid  int                        `json:"answer_said,omitempty"`
+	AnswerTaken bool                       `json:"answer_taken,omitempty"`
+
+	// Withdrawn is the job's question as the engine's end withdrew it, written
+	// with the row's question cleared ([PendingStore.WithdrawQuestion]); empty for
+	// one it did not. The mark that the withdrawal is decided: no later collection
+	// parks on it, and each names it in the run's report and, put, announces it
+	// withdrawn ([Coordinator.withdrawAsked]). AskedAt and PutAt stay for that
+	// announcement's identity ([withdrawnRecord]).
+	Withdrawn string `json:"withdrawn,omitempty"`
 
 	// Ended is why the box was told to end, which it is told again however
 	// often it asks; empty for a job that was not.
@@ -223,9 +267,10 @@ type RunHold struct {
 	Named      []string                   `json:"named,omitempty"`
 	Unanswered int                        `json:"unanswered,omitempty"`
 
-	// asked is whether the job's question is on the row, and nobody whether the
-	// engine answers it itself, as [PendingRun.JobHold] reads them.
-	asked, nobody bool
+	// asked is whether the job's question is on the row, nobody whether the
+	// engine answers it itself, and call whether it is a held call's, which
+	// runs on its answer, as [PendingRun.JobHold] reads them.
+	asked, nobody, call bool
 
 	// Extra is every key of the hold this build does not know (wirekeys.go).
 	Extra map[string]json.RawMessage `json:"-"`
@@ -257,13 +302,37 @@ func (r PendingRun) JobHold() RunHold {
 	if r.Hold != nil && r.Hold.Launch == r.LaunchID {
 		h = *r.Hold
 	}
-	h.asked, h.nobody = r.asked(), r.EngineAnswers()
+	// AN ANSWERED QUESTION HOLDS NOTHING MORE, though it stays on the row until
+	// the box takes the answer, so a decline can wait on it again.
+	h.asked, h.nobody, h.call = r.asked() && !h.Answered, r.EngineAnswers(), r.HeldCall != nil
 	return h
 }
 
-// Asked reports whether the job stopped for an answer ([PendingStore.RecordAsk]):
-// its run ends for it, whatever it chose or would choose ([RunHold.Choose]).
+// personAsked reports whether the job's question is a person's own to answer
+// in words, which holds the run on: a held call's runs on its answer, and a
+// call's or another run's the engine answers, so each parks the run instead.
+func (h RunHold) personAsked() bool { return h.asked && !h.nobody && !h.call }
+
+// ParksOnAnswer reports whether the job asked what only the run's end puts (a
+// held call, or a question the engine answers), so it parks on it and chooses
+// nothing more ([RunHold.Choose]); a person's question keeps the hold.
+func (h RunHold) ParksOnAnswer() bool { return h.asked && !h.personAsked() }
+
+// Asked reports whether the job's question waits for an answer
+// ([PendingStore.RecordAsk]). A person's question holds the run on for what
+// still runs, and parks it once nothing does; a call's or another run's ends it
+// for that ([RunHold.Choose]).
 func (h RunHold) Asked() bool { return h.asked }
+
+// ToPut reports whether a person's question is still to be put to its
+// audience while the run is held: claimed by no engine, or claimed and not
+// yet put, which any engine finishes, the publish keyed so a repeat is one.
+func (h RunHold) ToPut() bool { return h.personAsked() && h.Ended == "" && !h.Put }
+
+// putClaimed reports whether an engine claimed putting the question to its
+// audience ([RunHold.PutAt]): its announcement may be out, whether or not the
+// put was marked, so the person may have it.
+func (h RunHold) putClaimed() bool { return h.Put || !h.PutAt.IsZero() }
 
 // HoldReport is what a box says as its main agent rests with work running.
 type HoldReport struct {
@@ -278,9 +347,9 @@ type HoldReport struct {
 	// Tells is whether the harness itself opens a turn for its main agent on
 	// each finish, so the engine need not say it.
 	Tells bool
-	// RequestsLeft is the requests left under the run's cap; negative for a
+	// StepsLeft is the agent steps left under the run's cap; negative for a
 	// run with none.
-	RequestsLeft int
+	StepsLeft int
 	// Deaf is a box that cannot put a note in front of a resting agent.
 	Deaf bool
 }
@@ -298,11 +367,12 @@ type HoldAnswer struct {
 }
 
 // Choose records what the agent chose, for everything the box lists next. A
-// job told to end keeps its end, and one that asked a question is to end.
+// job told to end keeps its end, and one stopped for a held call, a call or
+// another run chooses nothing; a person's question leaves it to the agent.
 func (h RunHold) Choose(choice HoldChoice, waitFor []string, askAfter time.Duration,
 	now coord.StoreNow[coord.InRuns]) RunHold {
 
-	if h.Ended != "" || h.asked {
+	if h.Ended != "" || h.ParksOnAnswer() {
 		return h
 	}
 	h.Choice, h.WaitFor = choice, slices.Clone(waitFor)
@@ -312,14 +382,27 @@ func (h RunHold) Choose(choice HoldChoice, waitFor []string, askAfter time.Durat
 	return h
 }
 
+// unheld reports whether nothing ever held the run open: no choice, no note, no
+// work waited for.
+func (h RunHold) unheld() bool {
+	return h.HeldSince.IsZero() && h.Choice == "" && !h.Open && h.Said == 0 && len(h.WaitFor) == 0
+}
+
 // Next is the hold after report, and what the box is told. check is the seat's
 // check interval.
 func (h RunHold) Next(report HoldReport, check time.Duration, now coord.StoreNow[coord.InRuns]) (RunHold, HoldAnswer) {
 	if h.Ended != "" {
 		return h, HoldAnswer{Do: HoldStop, Why: h.Ended}
 	}
+	if len(report.Work) == 0 && !report.Working && h.unheld() && (!h.asked || h.nobody) {
+		// NOTHING RUNS AND NOTHING WAS HELD: a box at rest asks only whether its
+		// agent asked a person. Answered and left as it was, since recorded, the
+		// end would stop the work a later turn of the same job starts.
+		return h, HoldAnswer{Do: HoldStop, Why: WhyFinished}
+	}
 	h.HeardAt = coord.StoredOn[coord.InRuns](now.Shown())
 	if report.Working {
+		// ITS AGENT IN A TURN, unpaced: a working box reports early on any change.
 		return h, HoldAnswer{Do: HoldWait, Wait: check}
 	}
 	report.Work = keptWork(report.Work)
@@ -333,7 +416,25 @@ func (h RunHold) Next(report HoldReport, check time.Duration, now coord.StoreNow
 		next.HeldFor, next.HeldForMore, next.HoldBy = nil, 0, ""
 		next.Ended = answer.Why
 	}
-	return next, answer
+	return next, next.paced(answer)
+}
+
+// HeldAnswerBeat is the longest a box waits between reports while its run's
+// question is put to a person and unanswered: their answer is said at the next
+// report, so this is how late it reaches the agent. THIRTY SECONDS, the live
+// views' own reconcile interval, at about ten writes of the row per five
+// minutes for each run that asks, where [HoldBeat] alone would leave a person's
+// answer up to five minutes unread.
+const HeldAnswerBeat = 30 * time.Second
+
+// paced is answer with its wait held to [HeldAnswerBeat] while the hold's put
+// question waits on its answer: only a report at rest, since a box whose agent
+// is in a turn reports early on any change, and a cap there writes nothing new.
+func (h RunHold) paced(answer HoldAnswer) HoldAnswer {
+	if answer.Do != HoldStop && h.personAsked() && h.Put && h.Ended == "" {
+		answer.Wait = min(answer.Wait, HeldAnswerBeat)
+	}
+	return answer
 }
 
 // decide is [RunHold.Next] before an ended hold's shown state is cleared.
@@ -342,19 +443,24 @@ func (h RunHold) decide(report HoldReport, check time.Duration, now coord.StoreN
 	for i, w := range report.Work {
 		ids[i] = w.ID
 	}
-	if h.asked && !h.nobody {
-		// A PERSON'S QUESTION OUTRANKS WHAT STILL RUNS: it reaches them once the
-		// run parks, and the tool told the agent that before it asked.
+	if h.Answered && h.AnswerSaid > 0 && report.Said >= h.AnswerSaid {
+		h.AnswerTaken = true
+	}
+	if h.asked && !h.nobody && (len(ids) == 0 || h.call) {
+		// A PERSON'S QUESTION WITH NOTHING LEFT RUNNING parks the run, as one
+		// asked unheld does: its answer resumes it. Held, it was put to them
+		// at once, and an answer reaches the agent as a note (ADR-0213). A
+		// held call runs on its answer, so it parks the run as it always has.
 		return h, HoldAnswer{Do: HoldStop, Why: WhyAsked}
 	}
-	if h.asked {
+	if h.asked && h.nobody {
 		// PARKED ON A CALL OF ITS OWN, or on another run: it can go on with nothing
 		// until that returns, so it chooses nothing more, and what it chose would
 		// keep the result from it. The default policy's end is bounded by the check.
 		h.Open, h.Choice, h.WaitFor = false, "", nil
 	}
-	canAsk := !h.asked && !report.Deaf && (report.RequestsLeft < 0 || report.RequestsLeft >= holdAskRequests)
-	tells := h.Why == WhyFinished || h.Why == WhyUnlisted // worth saying with nothing left running
+	canAsk := !h.ParksOnAnswer() && !report.Deaf && (report.StepsLeft < 0 || report.StepsLeft >= holdAskSteps)
+	tells := h.Why == WhyFinished || h.Why == WhyUnlisted || h.Why == WhyAnswered // worth saying with nothing left running
 	if h.Open && (len(ids) > 0 || tells) {
 		if report.Said < h.Said && canAsk {
 			if h.SaidAt.StoodFor(now, check) {
@@ -366,7 +472,7 @@ func (h RunHold) decide(report HoldReport, check time.Duration, now coord.StoreN
 			// under its own number, which the box admits once.
 			return h, HoldAnswer{Do: HoldSay, Why: h.Why, Said: h.Said, Named: h.Named}
 		}
-		if h.Why != WhyFinished {
+		if h.Why != WhyFinished && h.Why != WhyAnswered {
 			h.Unanswered++
 		}
 		switch {
@@ -377,6 +483,19 @@ func (h RunHold) decide(report HoldReport, check time.Duration, now coord.StoreN
 		}
 	}
 	h.Open = false
+
+	if h.Answered && h.AnswerSaid == 0 {
+		// THE PERSON'S ANSWER IS THE AGENT'S NEXT TURN, once no earlier note is
+		// still to be taken. A box that can take none ends, and its collection
+		// resumes the run with the answer (ADR-0213).
+		if !canAsk {
+			return h, HoldAnswer{Do: HoldStop, Why: WhyAnswered}
+		}
+		var said HoldAnswer
+		h, said = h.say(WhyAnswered, nil, now)
+		h.AnswerSaid = h.Said
+		return h, said
+	}
 
 	if h.Choice != "" && !h.Covered {
 		h.Covers, h.Covered = ids, true
@@ -464,12 +583,18 @@ func (h RunHold) say(why HoldWhy, named []string, now coord.StoreNow[coord.InRun
 	return h, HoldAnswer{Do: HoldSay, Why: why, Said: h.Said, Named: named}
 }
 
+// HeldName is a piece of held work's name as the engine keeps it: bounded and
+// redacted as a stopped shell's is ([BoundShells]). The route takes every name
+// through it as a report is read, whatever the box sent.
+func HeldName(name string) string { return shellLine(redact.Secrets(name)) }
+
 // ShownWork is the first limit pieces of work, as a person or an agent is shown
-// them, each name bounded and redacted as a stopped shell's is ([BoundShells]).
+// them, each name a [HeldName]: again, for work that did not come in through
+// the route.
 func ShownWork(work []HeldWork, limit int) []HeldWork {
 	shown := slices.Clone(work[:min(len(work), limit)])
 	for i := range shown {
-		shown[i].Name = shellLine(redact.Secrets(shown[i].Name))
+		shown[i].Name = HeldName(shown[i].Name)
 	}
 	return shown
 }

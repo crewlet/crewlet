@@ -122,23 +122,22 @@ var museUnanswered = openRequestRead(
 	`/"kind":"`+museCompletedKind+`"/ || /"kind":"external_attempt"/ && /"http_status":[45]/ || `+
 		`/"kind":"terminal"/ && /"terminal":"/ && !/"terminal":"cancelled"/`)
 
-// museCompactions is the compactions' summary requests a run's session
-// records, which Muse makes outside the run's loop: no trace counts them and
-// `run.usage` leaves them out (measured on 1.4.25 against a stand-in: 10
-// requests, 7 traces, and run.usage short by the 3 summaries exactly). A
-// candidate's [museSummaryMetrics] diagnostic states its requests and their
-// usage, whole prompts with the cache inside; the installed event's
-// summarizer_usage repeats the same request without its cache, so only
-// candidates are read, one a compaction. unread says a candidate's metrics did
-// not read, so its requests and usage are neither counted nor charged.
+// museCompactions is the spend of the compactions' summary requests a run's
+// session records, which Muse makes outside the run's loop: no trace counts
+// them and `run.usage` leaves them out (measured on 1.4.25 against a
+// stand-in: 10 requests, 7 traces, and run.usage short by the 3 summaries
+// exactly). They are no agent steps, so the cap counts none. A candidate's
+// [museSummaryMetrics] diagnostic states their usage, whole prompts with the
+// cache inside; the installed event's summarizer_usage repeats the same
+// request without its cache, so only candidates are read, one a compaction.
+// unread says a candidate's metrics did not read, so its usage is not charged.
 type museCompactions struct {
-	calls  int
 	spent  museUsage
 	unread bool
 }
 
 // line reads line, a line of a session.jsonl: a compaction's candidate adds its
-// summary's requests and usage, any other line nothing.
+// summary's usage, any other line nothing.
 func (c *museCompactions) line(line []byte) {
 	var rec struct {
 		PayloadType string `json:"payload_type"`
@@ -157,14 +156,10 @@ func (c *museCompactions) line(line []byte) {
 		return
 	}
 	for _, d := range rec.Payload.Event.Diagnostics {
-		var m struct {
-			museUsage
-			ProviderCalls int `json:"provider_calls"`
-		}
+		var m struct{ museUsage }
 		if d.Reason != museSummaryMetrics || d.Message == nil || json.Unmarshal([]byte(*d.Message), &m) != nil {
 			continue
 		}
-		c.calls += m.ProviderCalls
 		c.spent.add(m.museUsage)
 		return
 	}
@@ -260,12 +255,13 @@ const museTerminalNeedle = `"kind":"terminal"`
 // (`children_included: false`), and its stream carries nothing of a child.
 const museChildMark = "crewlet.child_usage"
 
-// museEvents decodes a Muse Code run's stream ([Decoder]): its answer, off the
-// last `run.terminal.completed` line; how it ended, off the last terminal and
-// any run its cap stopped; the calls for its transcript; its usage, off every
-// `run.usage` and, after the script's mark, its subagents' records. ONE EXEC
-// MAY HOLD SEVERAL RUNS: Muse starts another once a subagent's result arrives
-// after its run ended (measured on 1.4.25).
+// museEvents decodes a Muse Code run's stream ([Decoder]): its answer and how
+// it ended, off the terminal of the run the engine ended ([museEndedEvent]),
+// else the last, none where a run started after it, and any run its cap
+// stopped; the calls for its transcript; its usage, off every `run.usage` and,
+// after the script's mark, its subagents' records. ONE EXEC MAY HOLD SEVERAL
+// RUNS: Muse starts another once a subagent's result arrives after its run
+// ended (measured on 1.4.25).
 type museEvents struct {
 	// skips notes a usage line past the read bound ([spendGapper]).
 	skips usageSkips
@@ -298,7 +294,7 @@ type museEvents struct {
 	// spent is what its children's records state, stated whether `run.usage`
 	// was read, requests how many requests every thread made, off its record's
 	// traces ([museTraceEvent], and a child's after the mark), and compactions
-	// its sessions' summaries.
+	// its sessions' summaries' spend.
 	spent  museUsage
 	stated bool
 	// own is what the main thread's `run.usage` states, and recorded what its
@@ -445,26 +441,56 @@ func (d *museEvents) Line(line []byte) {
 		case p.Event.Kind == museCandidateKind:
 			d.compactions.line(line)
 		}
-	case "run.terminal.completed":
+	case "run.lifecycle.started":
+		// A RUN STARTED SINCE THE LAST TERMINAL ENDS ON ITS OWN: an earlier
+		// run's answer or failure is none of its, and one it never reports
+		// reads as such. Capped stays: the exec's cap stopped a run of it.
+		d.unended()
+	case "run.terminal.completed", "run.terminal.failed":
 		d.flush()
+		d.ending(env.PayloadType, p, line)
+		if d.failure != "" {
+			d.transcript.add(activityline.Words(activityline.TagError, d.failure))
+		}
+	case museEndedEvent:
+		// THE RUN THE ENGINE ENDED ENDS THE EXEC: a run started after its
+		// report is one the end never chose, whose requests and spend count
+		// and whose ending is not the exec's ([museEndedReport]).
+		inner, _ := decodeMuseEnvelope(env.Line)
+		if inner.PayloadType == "run.terminal.completed" || inner.PayloadType == "run.terminal.failed" {
+			var ended musePayload
+			_ = json.Unmarshal(inner.Payload, &ended)
+			d.unended()
+			d.ending(inner.PayloadType, ended, env.Line)
+		}
+	}
+}
+
+// unended forgets how a run ended, its answer with it, the cap aside.
+func (d *museEvents) unended() {
+	d.answer, d.completed, d.failure, d.failureLine, d.limit = "", false, "", "", ""
+}
+
+// ending reads line, a run's terminal record of type kind, its payload p: how
+// the run ended, and its answer where it completed.
+func (d *museEvents) ending(kind string, p musePayload, line []byte) {
+	if kind == "run.terminal.completed" {
 		d.completed, d.failure, d.failureLine, d.limit = true, "", "", ""
 		if !d.following {
 			d.answer = p.Text
 		}
-	case "run.terminal.failed":
-		d.flush()
-		d.completed, d.limit, d.failureLine = false, "", ""
-		d.failure = firstNonBlank(p.Reason, "the run failed")
-		if strings.HasPrefix(p.Reason, museCapped) {
-			d.capped = p.Reason
-		}
-		// WHOLE OR NOT AT ALL: past what a record keeps of an event, the
-		// reason alone is said.
-		d.failureLine = boundedEvent(line)
-		if strings.Contains(p.Reason, museRateLimit) || strings.Contains(p.Reason, museBilling) {
-			d.limit = d.failureLine
-		}
-		d.transcript.add(activityline.Words(activityline.TagError, d.failure))
+		return
+	}
+	d.completed, d.limit = false, ""
+	d.failure = firstNonBlank(p.Reason, "the run failed")
+	if strings.HasPrefix(p.Reason, museCapped) {
+		d.capped = p.Reason
+	}
+	// WHOLE OR NOT AT ALL: past what a record keeps of an event, the reason
+	// alone is said.
+	d.failureLine = boundedEvent(line)
+	if strings.Contains(p.Reason, museRateLimit) || strings.Contains(p.Reason, museBilling) {
+		d.limit = d.failureLine
 	}
 }
 
@@ -641,11 +667,12 @@ func (d *museEvents) limitReport() string { return d.limit }
 // `run.terminal.failed`.
 func (d *museEvents) Ended() bool { return d.completed || d.failure != "" }
 
-// Requests implements [Decoder]: the model requests the session's records
-// trace ([museTraceKind]), the main thread's every exec run's and each
-// subagent's, a workflow's agents among them, as the live count counts them
-// ([Muse.threadsCount]), and its sessions' summaries ([museCompactions]).
-func (d *museEvents) Requests() int { return d.requests + d.compactions.calls }
+// Requests implements [Decoder]: the agent steps the session's records trace
+// ([museTraceKind]), the main thread's every exec run's and each subagent's,
+// a workflow's agents among them, as the live count counts them
+// ([Muse.threadsCount]); never its sessions' summaries, which are spend
+// ([museCompactions]).
+func (d *museEvents) Requests() int { return d.requests }
 
 // InFlight implements [Decoder]: none, as Muse's own --max-model-steps stops
 // before the next request (measured on 1.4.25: a cap of 3, 3 requests).

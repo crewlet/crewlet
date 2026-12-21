@@ -221,24 +221,26 @@ describe("a type this build has never seen", () => {
 
 describe("a band entry is a query predicate", () => {
   // Every row these sets sort came from `EventLog.Turn`, which is
-  // `WHERE turn_id = ?`. Six types were banded whose payloads declare no
-  // `turn_id` key at all, so they could never be in the answer and each band
-  // failed EMPTY — the one way a panel cannot say it is broken.
-  //
-  // THE THREE A2A RECORDS WERE REPAIRED IN THE ENGINE and are banded again;
-  // the three below describe no single turn and never will be. These cases pin what the
-  // screen does with each group NOW, and the wire half is held by
+  // `WHERE turn_id = ?`, so a type banded without a `turn_id` key could never
+  // be in the answer and its band failed EMPTY — the one way a panel cannot
+  // say it is broken. These cases pin what the screen does with each group,
+  // and the wire half is held by
   // `internal/events/types/turnbands_client_test.go`: this file cannot read a
   // Go struct tag, so it asserts the banding and the engine asserts the key.
   // Neither half is the whole claim on its own.
 
-  test("an A2A ask is 'What else it did' again", () => {
-    // The band advertised "colleagues" for these three while none of them
-    // carried a turn id, so an ask was never once drawn under that heading.
-    // The engine stamps the publishing turn on all three now, which is what
-    // makes banding them a promise the wire can keep — and the Go gate's
-    // roster is what announced that the repair had landed.
-    for (const type of ["a2a_channel_opened", "a2a_message_sent", "a2a_channel_closed"]) {
+  test("a meet's rows are 'What else it did'", () => {
+    // Each records a change the turn made to a meet it was in, stamped with
+    // that turn's id, so banding them is a promise the wire keeps.
+    for (const type of [
+      "meet_called",
+      "meet_joined",
+      "meet_declined",
+      "meet_left",
+      "meet_message_sent",
+      "meet_closed",
+      "meet_confirmed",
+    ]) {
       expect(bandOf(event(type)), type).toBe("did");
     }
   });

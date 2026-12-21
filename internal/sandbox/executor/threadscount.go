@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -44,7 +43,7 @@ type threadRecordsCount struct {
 	root    *recordCount
 	as      recordCount
 	of      threadRecords
-	spawned []*recordCount
+	spawned spawnedRecords
 	most    sandbox.RequestCount
 }
 
@@ -64,28 +63,28 @@ func (c *threadRecordsCount) Read(ctx context.Context, box sandbox.Sandbox) (san
 // read is [threadRecordsCount.Read]; with end the job is over, and each record
 // is read as one version ([recordCount.oneVersion]).
 func (c *threadRecordsCount) read(ctx context.Context, box sandbox.Sandbox, end bool) (sandbox.RequestCount, error) {
-	var errs []error
-	under, records := "", []*recordCount{}
+	records := []*recordCount{}
 	if c.root != nil {
-		_, err := c.root.read(ctx, box, end)
-		errs = append(errs, err)
-		under, records = c.root.path, append(records, c.root)
+		records = append(records, c.root)
 	}
-	if c.root == nil || under != "" {
-		errs = append(errs, c.name(ctx, box, under, end))
-	}
-	for _, s := range c.spawned {
-		_, err := s.read(ctx, box, end)
-		errs = append(errs, err)
-	}
-	requests, undecided := 0, 0
-	for _, r := range append(records, c.spawned...) {
+	err := c.spawned.read(ctx, box, end, c.root, func() error {
+		if c.root != nil && c.root.path == "" {
+			return nil
+		}
+		under := ""
+		if c.root != nil {
+			under = c.root.path
+		}
+		return c.name(ctx, box, under, end)
+	})
+	requests, undecided := 0, c.spawned.past
+	for _, r := range append(records, c.spawned.records...) {
 		requests += r.most.Requests
 		undecided += r.most.Undecided
 	}
 	c.most = sandbox.RequestCount{Requests: max(c.most.Requests, requests), InFlight: c.as.inFlight,
 		Undecided: max(c.most.Undecided, undecided)}
-	return c.most, errors.Join(errs...)
+	return c.spawned.unread(c.most), err
 }
 
 // name starts a count of each sub-agent's record the script newly named, held
@@ -96,18 +95,17 @@ func (c *threadRecordsCount) name(ctx context.Context, box sandbox.Sandbox, root
 	if err != nil {
 		return fmt.Errorf("executor: reading the names of the run's sub-agents' records: %w", err)
 	}
+	c.spawned.past = 0
 	for line := range strings.SplitSeq(string(raw), "\n") {
-		if !end && len(c.spawned) >= spawnedRecordsMost {
-			return nil
-		}
 		before, named, ok := strings.Cut(line, " ")
 		skip := lineCount(before)
-		if !ok || skip < 0 || !c.of.holds(paths, root, named) || slices.ContainsFunc(c.spawned,
-			func(r *recordCount) bool { return r.path == named }) {
+		if !ok || skip < 0 || !c.of.holds(paths, root, named) || c.spawned.followed(named) {
 			continue
 		}
-		c.spawned = append(c.spawned, &recordCount{harness: c.of.record, path: named, skip: skip,
-			bound: c.as.bound, readBytes: c.as.readBytes, inFlight: c.as.inFlight})
+		if !c.spawned.follow(&recordCount{harness: c.of.record, path: named, skip: skip, bound: c.as.bound,
+			readBytes: c.as.readBytes, inFlight: c.as.inFlight}, end) {
+			c.spawned.past++
+		}
 	}
 	return nil
 }
@@ -206,7 +204,8 @@ func (c childCounter) Read(ctx context.Context, box sandbox.Sandbox, stream sand
 func (c childCounter) read(ctx context.Context, box sandbox.Sandbox, stream sandbox.RequestCount, end bool) (sandbox.RequestCount, error) {
 	children, err := c.children.read(ctx, box, end)
 	return reachOf(stream, sandbox.RequestCount{Requests: stream.Main + children.Requests, InFlight: stream.InFlight,
-		Undecided: stream.Undecided + children.Undecided}), err
+		Undecided: stream.Undecided + children.Undecided, Unread: stream.Unread + children.Unread,
+		Unjudgeable: stream.Unjudgeable || children.Unjudgeable}), err
 }
 
 // threadsNamed defines the script's `crthreads`, which names every agent's
@@ -267,6 +266,13 @@ func kimiRequest(line []byte) bool {
 	return bytes.HasPrefix(line, []byte(`{"type":"usage.record"`)) && json.Unmarshal(line, &u) == nil && u.Scope == "session"
 }
 
+// kimiStepBegun reports whether a wire.jsonl line begins one of its agent's
+// steps, the [kimiRequest] that is a step: never a compaction's usage, which
+// is spend.
+func kimiStepBegun(line []byte) bool {
+	return bytes.HasPrefix(line, []byte(kimiLoopPrefix)) && bytes.Contains(line, []byte(kimiStepNeedle))
+}
+
 // kimiMain is the main agent's id, the directory its record is in.
 const kimiMain = "main"
 
@@ -304,40 +310,26 @@ func kimiAgentPlace(_ Paths, root, p string) bool {
 }
 
 // kimiWireCount counts one agent's wire.jsonl as the collection counts the
-// lines the script appends of it ([kimiRequest], [kimiUsage]): its steps
-// ([stepTally]) and its compactions apart.
-type kimiWireCount struct{ stepped, compacted, unread int }
+// lines the script appends of it ([kimiRequest]): its steps ([stepTally]),
+// never a compaction's usage, which is spend.
+type kimiWireCount struct{ stepped int }
 
 func (k *kimiWireCount) Line(line []byte) {
-	switch {
-	case !kimiRequest(line):
-	case bytes.HasPrefix(line, []byte(kimiLoopPrefix)):
+	if kimiStepBegun(line) {
 		k.stepped++
-	default:
-		k.compacted++
 	}
 }
 
 // Skipped judges a line too long to decode by its opening, where the wire
 // names its type and an event's.
 func (k *kimiWireCount) Skipped(line LongLine) {
-	switch {
-	case bytes.HasPrefix(line.Head, []byte(kimiLoopPrefix)):
-		if bytes.Contains(line.Head, []byte(kimiStepNeedle)) {
-			k.stepped++
-		}
-	case bytes.HasPrefix(line.Head, []byte(`{"type":"usage.record"`)):
-		switch windowField(line.Head, "usageScope", false) {
-		case "session":
-			k.compacted++
-		case "":
-			k.unread++
-		}
+	if kimiStepBegun(line.Head) {
+		k.stepped++
 	}
 }
 
-func (k *kimiWireCount) requests() int  { return k.stepped + k.compacted }
-func (k *kimiWireCount) undecided() int { return k.unread }
+func (k *kimiWireCount) requests() int  { return k.stepped }
+func (k *kimiWireCount) undecided() int { return 0 }
 func (k *kimiWireCount) steps() int     { return k.stepped }
 
 // kimiThreads is the part of a run's script that defines what its watcher names
@@ -392,15 +384,15 @@ func (claudeAgentRecord) recordTally(context.Context, sandbox.Sandbox, Paths) (r
 
 // claudeAgentCount counts one sub-agent's transcript by the stream's rule
 // ([claudeEvents.Requests]): each assistant message's id once, however many
-// lines repeat it, never a `<synthetic>` one, and one for each compaction.
+// lines repeat it, never a `<synthetic>` one nor a compaction's.
 //
 // A FORK'S OPENS WITH ITS PARENT'S REPLY, the one that started it, between its
 // `fork-context-ref` line and its first user line (measured on 2.1.310 and
 // 2.1.330): the stream counts that one as the main agent's.
 type claudeAgentCount struct {
-	ids                 idSet
-	compactions, unread int
-	parents             bool
+	ids     idSet
+	unread  int
+	parents bool
 }
 
 // claudeForkRef is the type of the line a fork's transcript opens with.
@@ -408,13 +400,11 @@ const claudeForkRef = "fork-context-ref"
 
 func (c *claudeAgentCount) Line(line []byte) {
 	assistant := bytes.Contains(line, []byte(`"assistant"`))
-	if !assistant && !c.parents && !bytes.Contains(line, []byte(subtypeCompactBoundary)) &&
-		!bytes.Contains(line, []byte(claudeForkRef)) {
+	if !assistant && !c.parents && !bytes.Contains(line, []byte(claudeForkRef)) {
 		return
 	}
 	var entry struct {
 		Type    string `json:"type"`
-		Subtype string `json:"subtype"`
 		Message struct {
 			ID    string `json:"id"`
 			Model string `json:"model"`
@@ -429,8 +419,6 @@ func (c *claudeAgentCount) Line(line []byte) {
 		c.parents = true
 	case entry.Type == "user":
 		c.parents = false
-	case entry.Type == "system" && entry.Subtype == subtypeCompactBoundary:
-		c.compactions++
 	case entry.Type == "assistant" && !c.parents && entry.Message.ID != "" && entry.Message.Model != claudeSynthetic:
 		c.ids.add(entry.Message.ID)
 	}
@@ -457,7 +445,7 @@ func (c *claudeAgentCount) Skipped(line LongLine) {
 	}
 }
 
-func (c *claudeAgentCount) requests() int  { return c.ids.len() + c.compactions }
+func (c *claudeAgentCount) requests() int  { return c.ids.len() }
 func (c *claudeAgentCount) undecided() int { return c.unread }
 
 // ClaudeThreadLines is where a Claude Code run's script records how many lines

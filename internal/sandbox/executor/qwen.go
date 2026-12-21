@@ -69,12 +69,12 @@ func (QwenCode) Session(req sandbox.RunRequest) Session {
 	return Session{ID: uuid.NewString()}
 }
 
-// Command is the run's script: the end protocol (end.go), then the helper as
+// Script is the run's script: the end protocol (end.go), then the helper as
 // the run's harness, reading the brief on stdin ([QwenCode.Output]). An end
 // request reaches the helper as SIGTERM, which it answers with
 // session/cancel, never passing the signal to Qwen Code (qwen_helper.mjs).
-func (QwenCode) Command(req sandbox.RunRequest, session Session, paths Paths, _ string) string {
-	return "sh -c " + shellword.Quote(qwenScript(req, session, paths, sandbox.JobStopGrace))
+func (QwenCode) Script(req sandbox.RunRequest, session Session, paths Paths, _ string) string {
+	return qwenScript(req, session, paths, sandbox.JobStopGrace)
 }
 
 // qwenRelease is the Qwen Code release this build drives, its profile's
@@ -181,18 +181,20 @@ var qwenUnanswered = `awk ` + shellword.Quote(
 
 // Output is the helper's stream on stdout, which is also the result: the
 // session/update lines Qwen Code sent and the helper's own, ending with how
-// the turn ended ([qwenEndEvent]). The brief goes on stdin, which the helper
-// reads and sends as the turn's prompt. Unset is what would move what the
-// run depends on: another home (QWEN_HOME, QWEN_RUNTIME_DIR) would hide the
-// settings and the session from the helper, QWEN_CODE_UNATTENDED_RETRY
-// retries a refused request for up to six hours, and QWEN_CODE_SAFE_MODE
-// switches every hook off (measured on 0.28.4), as Claude Code's own safe mode
-// does ([claudeSwitchesOff]); a `.env` or a settings `env` setting it is
-// refused instead ([qwenGuard]).
-// The prompt's variables are pinned ([QwenCode.Pins]).
+// the turn ended ([qwenEndEvent]); the brief goes on stdin. Unset is what
+// would move what the run depends on (each measured on 0.28.4): another home
+// (QWEN_HOME, QWEN_RUNTIME_DIR) hides the settings and the session from the
+// helper, QWEN_CODE_UNATTENDED_RETRY retries a refused request for up to six
+// hours, QWEN_CODE_SAFE_MODE switches every hook off ([claudeSwitchesOff]),
+// QWEN_CODE_MEMORY_STRUCTURED_RECALL and QWEN_CODE_MEMORY_TEAM turn on memory
+// the run's settings keep off, and QWEN_CODE_MEMORY_LOCAL moves the project's
+// notes out of the run's memory directory. A `.env` or a settings `env` turning
+// one of the last four on is refused where it takes effect ([qwenGuard]); the
+// prompt's variables are pinned ([QwenCode.Pins]).
 func (QwenCode) Output(paths Paths) Output {
 	return Output{Stdout: paths.Result(), Events: true, BriefOnStdin: true,
-		Unset: []string{"QWEN_HOME", "QWEN_RUNTIME_DIR", "QWEN_CODE_UNATTENDED_RETRY", "QWEN_CODE_SAFE_MODE"}}
+		Unset: []string{"QWEN_HOME", "QWEN_RUNTIME_DIR", "QWEN_CODE_UNATTENDED_RETRY", "QWEN_CODE_SAFE_MODE",
+			"QWEN_CODE_MEMORY_STRUCTURED_RECALL", "QWEN_CODE_MEMORY_TEAM", "QWEN_CODE_MEMORY_LOCAL"}}
 }
 
 // qwenDashScope is the endpoint Qwen Code's OpenAI-compatible sign-in sends a
@@ -245,11 +247,11 @@ var (
 
 // artifactFiles is what a Qwen Code run leaves in a box beside the shared
 // artefacts ([artifactHolder]): its settings ([Paths.QwenSettings], in its
-// work directory, never the home's own), which hold its key, the helper
-// and its configuration, a fresh session's copies of both, and where the run
+// work directory, never the home's own), which hold its key, the helper,
+// the hold client it imports and its configuration, a fresh session's copies of both, and where the run
 // began in its session.
 func (QwenCode) artifactFiles(p Paths) []string {
-	return []string{p.QwenSettings(), p.QwenSettings() + ".fresh", p.QwenHelper(), p.QwenHelperConfig(),
+	return []string{p.QwenSettings(), p.QwenSettings() + ".fresh", p.QwenHelper(), p.HoldClient(), p.QwenHelperConfig(),
 		p.QwenHelperConfig() + ".fresh", p.QwenRunStart(), p.QwenUsageBefore(), p.QwenNoteHelper(), p.QwenCheckoutLaunch(),
 		p.QwenCheckoutSections(), p.QwenContextHomes()}
 }
@@ -272,6 +274,7 @@ func (q QwenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 	files := map[string][]byte{
 		paths.System():     []byte(system),
 		paths.QwenHelper(): qwenHelperScript,
+		paths.HoldClient(): holdClient,
 	}
 	// A FRESH WIRING THAT CHANGES WHAT THE RUN IS WIRED FOR would need settings
 	// the script did not choose, so it is refused, before anything touches the
@@ -312,7 +315,7 @@ func (q QwenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 	// ([sandbox.RunRequest.FreshWiring], [chatSessionGate]).
 	if f := req.FreshWiring; f != nil {
 		rewired := req
-		rewired.MCPServers, rewired.Steer, rewired.SkillLoads = f.MCPServers, f.Steer, f.SkillLoads
+		rewired.MCPServers, rewired.Steer, rewired.SkillLoads, rewired.Hold = f.MCPServers, f.Steer, f.SkillLoads, f.Hold
 		if err = qwenWired(files, rewired, paths, paths.QwenSettings()+".fresh",
 			paths.QwenHelperConfig()+".fresh", helped, memory); err != nil {
 			return "", err
@@ -364,14 +367,15 @@ var qwenDenied = []string{"ask_user_question", "enter_plan_mode", "exit_plan_mod
 // ([Paths.QwenSettings]): the key, read by the OpenAI sign-in (OPENAI_API_KEY
 // stays in the run's environment too); every MCP server, each tool offered
 // from the start ([qwenMCP]); off: Qwen Code's own co-author trailer (the
-// run's git hook credits a commit), the follow-up suggestion, usage statistics
-// and the update check; managed memory on, its requests counted off the usage
-// file ([markTotal]), off where its key would end the session
-// ([qwenMemoryFits]); the chat file kept, since a note is confirmed by its
-// record there; the tools denied ([qwenDenied]); the round cap, as
-// model.maxSessionTurns; the run's skills beside every other level's, with the
-// hook reporting each load. The dream and the skill review are Crewlet's
-// defaults instead ([qwenDefaults]), so a home or a repository decides them.
+// run's git hook credits a commit), structured recall, team memory, the
+// follow-up suggestion, usage statistics and the update check; managed memory
+// on, its requests counted off the usage file ([markTotal]), off where its key
+// would end the session ([qwenMemoryFits]); the chat file kept, since a note
+// is confirmed by its record there; the tools denied ([qwenDenied]); the round
+// cap, as model.maxSessionTurns; the run's skills beside every other level's,
+// with the hook reporting each load. The dream and the skill review are
+// Crewlet's defaults instead ([qwenDefaults]), so a home or a repository
+// decides them.
 func qwenSettings(req sandbox.RunRequest, paths Paths, helped, memory bool) map[string]any {
 	settings := map[string]any{
 		"general": map[string]any{
@@ -380,11 +384,18 @@ func qwenSettings(req sandbox.RunRequest, paths Paths, helped, memory bool) map[
 			"chatRecording":    true,
 		},
 		// MANAGED MEMORY AT THIS TIER, which outranks the home's and a
-		// checkout's: on, the store the seat's memory is carried in, or off
-		// where its key would end the session. Its extraction's, recall's, the
-		// dream's and the skill review's requests are counted off the usage
-		// file (measured on 0.28.4, testdata/qwen/0.28.4/dream/measured.json).
-		"memory": map[string]any{"enableManagedAutoMemory": memory},
+		// checkout's .qwen/settings.json: on, the store the seat's memory is
+		// carried in, or off where its key would end the session. Its
+		// extraction's, recall's, the dream's and the skill review's requests
+		// are counted off the usage file (measured on 0.28.4,
+		// testdata/qwen/0.28.4/dream/measured.json). Structured recall off,
+		// which brings memory tools and a prompt of its own, and team memory,
+		// which writes outside what a take carries (harnessMemory's row), each
+		// stated here as a home or a checkout turned it on where it went
+		// unstated (measured on 0.28.4, testdata/qwen/0.28.4/memory/measured.txt);
+		// the wrapper unsets the variable above each.
+		"memory": map[string]any{"enableManagedAutoMemory": memory,
+			"enableStructuredRecall": false, "enableTeamMemory": false},
 		// No follow-up suggestion: over ACP, 0.28.4 sends one more request
 		// after a finished turn to suggest the user's next prompt, whose
 		// counts no session/update carries (measured against the stub).
@@ -512,6 +523,14 @@ type qwenHelperConfig struct {
 	Notes     string `json:"notes,omitempty"`
 	Skills    string `json:"skills,omitempty"`
 	Namespace string `json:"namespace"`
+	// Kept is where the helper adds each note a hook kept from the model, a
+	// `kept <inbox id>` line past where the run began ([Paths.QwenRunStart]).
+	Kept string `json:"kept"`
+	// Hold is where the helper asks the engine how the run ends, nil for a
+	// run that asks nothing ([holdSettings]); TurnCap the run's cap on its
+	// model requests (0 none), which a report's steps_left counts down.
+	Hold    *holdSettings `json:"hold,omitempty"`
+	TurnCap int           `json:"turnCap,omitempty"`
 	// Defaults is Crewlet's defaults file ([Paths.QwenSystemDefaults]), which
 	// the helper hands Qwen Code under the keys of a defaults file the box
 	// names itself (QWEN_CODE_SYSTEM_DEFAULTS_PATH), 0.28.4 reading only one.
@@ -545,6 +564,7 @@ func qwenHelperConfigOf(req sandbox.RunRequest, paths Paths) qwenHelperConfig {
 		Servers:      slices.Sorted(maps.Keys(req.MCPServers)),
 		MCPWaitMs:    qwenMCPWait.Milliseconds(),
 		Namespace:    sandbox.SkillNamespace,
+		Kept:         paths.QwenRunStart(),
 		Defaults:     paths.QwenSystemDefaults(),
 		MemoryWaitMs: qwenMemoryWait.Milliseconds(),
 	}
@@ -557,14 +577,29 @@ func qwenHelperConfigOf(req sandbox.RunRequest, paths Paths) qwenHelperConfig {
 	if req.SkillLoads.Set() {
 		c.Skills = req.SkillLoads.URL
 	}
+	c.Hold = holdSettingsOf(req.Hold, paths.QwenNoteHelper(), paths)
+	if c.Hold != nil {
+		c.TurnCap = max(req.Limits.MaxTurns, 0)
+	}
 	return c
 }
+
+// qwenWiredToHold is whether the run asks the engine how it ends, under
+// either of its job's bridge tokens ([sandbox.RunRequest.FreshWiring]).
+func qwenWiredToHold(req sandbox.RunRequest) bool {
+	return req.Hold != "" || req.FreshWiring != nil && req.FreshWiring.Hold != ""
+}
+
+// asksHold implements [holdAsker]: the helper asks, where the run has a hold
+// route (qwen_helper.mjs, through hold_client.mjs).
+func (QwenCode) asksHold() {}
 
 // Qwen Code's two sign-ins a run takes: its OpenAI-compatible one, the key
 // from the settings and the endpoint from OPENAI_BASE_URL, as the profile's
 // text phases sign in; and its paid login, read from the home's
-// subscription_credentials.json, its endpoint a constant of the bundle
-// (0.28.4's own names, NOT MEASURED against Qwen's service).
+// subscription_credentials.json, its endpoint a constant of the bundle (the
+// names 0.28.4 and 0.30.9 run on against a stand-in, harnessprofile's
+// testdata/qwen-code/refresh.measured.txt; NOT MEASURED against Qwen's service).
 const (
 	qwenAuthOpenAI       = "openai"
 	qwenAuthSubscription = "qwen-subscription"

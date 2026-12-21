@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+
+	"github.com/crewlet/crewlet/internal/executorkeep"
 )
 
 // HOW A JOB'S HARNESS ENDED, AND WHAT ITS NEWEST REQUEST CARRIED, ON THE JOB'S
@@ -231,9 +233,9 @@ type EndRead struct {
 	// Next is the harness's own estimate of the copy's next request, off the
 	// same read ([Result.NextRequest]); zero where the read made none.
 	Next NextRequest
-	// FellBackRefused is the box's word that it started a session of its own
-	// because its harness would not load the one chosen ([Result.FellBackRefused]).
-	FellBackRefused bool
+	// FellBackRefusal is the box's word on the loss its script refused the
+	// session chosen under, starting one of its own ([Result.FellBackRefusal]).
+	FellBackRefusal executorkeep.Loss
 }
 
 // NextRequest is what l, a job's record, says the copy its box holds sends

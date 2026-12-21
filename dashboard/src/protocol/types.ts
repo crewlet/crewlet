@@ -44,6 +44,7 @@ import type {
   RunnersAnswer,
 } from "./models.ts";
 import type { FleetsAnswer } from "./fleets.ts";
+import type { MeetAnswer, MeetsAnswer } from "./meet.ts";
 import type { LogPosition } from "./session.ts";
 // THE SHAPES AN ENGINE GATE HOLDS ARE NOT DECLARED HERE. They live in
 // `../contract/`, the one home of every declaration a Go test reads, and this
@@ -57,16 +58,29 @@ import type { OBJECT_FINDINGS, OBJECTS_STATES } from "../contract/fleet.ts";
 import type { BudgetState, GROUPS } from "../contract/spend.ts";
 import type { EXECUTOR_TAIL_OUTCOMES } from "../contract/executor.ts";
 import type {
+  BROWSER_BATCH_RESULTS,
   BROWSER_CHROMIUM_BUILDS,
   BROWSER_CHROMIUM_SANDBOXES,
   BROWSER_CONTROL_PHASES,
+  BROWSER_DIALOG_ACTIONS,
   BROWSER_DIALOG_TYPES,
   BROWSER_ENSURE_VERDICTS,
   BROWSER_HAND_BACK_RESULTS,
+  BROWSER_INPUT_EVENT_KINDS,
+  BROWSER_INPUT_REFUSALS,
+  BROWSER_KEY_ACTIONS,
+  BROWSER_KEY_CODES,
+  BROWSER_MODIFIERS,
+  BROWSER_MOUSE_ACTIONS,
+  BROWSER_MOUSE_BUTTONS,
+  BROWSER_NAMED_KEYS,
+  BROWSER_NAV_ACTIONS,
   BROWSER_NOTE_DELIVERIES,
   BROWSER_RUN_STATES,
+  BROWSER_SHIFT_SPACE,
   BROWSER_STREAM_ENDS,
   BROWSER_SUPERVISOR_PRESENCES,
+  BROWSER_TEXT_SOURCES,
   BROWSER_VIEW_OUTCOMES,
   BROWSER_WITHHELD_CAUSES,
   BROWSER_WITHHELD_REASONS,
@@ -219,11 +233,11 @@ export interface FeedRow {
    *  event log narrows its live rows to one seat (`seat=`) exactly as the
    *  engine narrows the rows it pages in. Absent for an event about no seat. */
   agent_id?: string;
-  /** The agent-to-agent channel the event belongs to — the store's own
-   *  `channel_id`, on the live row and the seeded one alike, so the event log
-   *  narrows its live rows to one channel (`channel=`) exactly as the engine
-   *  narrows the rows it pages in. Absent on every event that is not A2A. */
-  channel_id?: string;
+  /** The meet the event belongs to — the store's own `meet_id`, carried as
+   *  `agent_id` is and for its reason: a meet's page reads its record again
+   *  on each live row naming it, and the event log narrows to one meet
+   *  (`meet=`). Absent on every event that is not a meet's. */
+  meet_id?: string;
   /**
    * The filterable dimensions the store promoted out of the payload — present
    * on a row read from history (`events`), absent on a live one. A listing
@@ -300,6 +314,9 @@ export interface EventRecord {
  */
 export interface ExecutorAnswerPayload {
   delegated_rule?: number;
+  /** What the answer became; `withdrawn` is no answer, but a question the
+   *  engine withdrew as it ended its run at the turn's cap (ADR-0213). */
+  outcome?: string;
 }
 
 export interface EventsPage {
@@ -935,6 +952,10 @@ export interface ExecutorEntry {
    *  never null, on an open question. */
   decision?: WorkDecision;
   audience?: string;
+  /** Whether the question waits on a person: the run is parked on it, or held
+   *  with it put while it still works (ADR-0213), which `status` alone does not
+   *  say. */
+  question_waits: boolean;
   /** The item the launching turn is charged to, when it is on one. */
   work_item?: WorkItemRef | null;
   /** The node driving the run. */
@@ -1080,21 +1101,24 @@ export interface ExecutorRow {
   /**
    * The answers the run's question let go of, by the id of the delivery each
    * arrived in (`answer_executor` answers it as `answer_id`): an answer here was
-   * not used, and the run waits on its question again. Absent on a row from an
-   * engine that does not say.
+   * not used, and the run waits on its question again. Always sent.
    */
-  declined_answers?: string[];
+  declined_answers: string[];
   /**
    * The answer recorded on the run, by the deliveries it arrived in, who gave
    * it and when. The first recorded answer wins: an answer whose id is not
    * here was not used. Empty on a run with no recorded answer. Where
    * `answer_refused` is set, what these name is a reply too large for the
    * executor to take, which closed the question with none of it reaching the
-   * executor: no answer at all.
+   * executor: no answer at all. Always sent, empty strings for no answer.
    */
-  answer_ids?: string[];
-  answered_by?: string;
-  answered_at?: string;
+  answer_ids: string[];
+  answered_by: string;
+  answered_at: string;
+  /** Whether the executor's agent has the recorded answer: a run held open
+   *  for work records its answer while it still runs, and is given it at its
+   *  box's next report (ADR-0213). Always sent. */
+  answer_taken: boolean;
   /**
    * Set where the reply recorded on the run was REFUSED as too large for the
    * executor to take (ADR-0114): it closed the question, the executor is
@@ -1144,6 +1168,13 @@ export interface ExecutorRow {
   put_to_you?: boolean;
   may_answer?: boolean;
   needs_you?: boolean;
+  /** Whether the question waits on a person: parked on it, or held with it put
+   *  while the run still works (ADR-0213). The engine's word; `status` alone
+   *  no longer says it. */
+  question_waits: boolean;
+  /** Since when a person is waited on: the pause, or a held run's put. Empty
+   *  where nobody is. */
+  waiting_since?: string;
 
   /**
    * What this run called through the MCP bridge, in order.
@@ -2926,33 +2957,6 @@ export interface FleetAnswer {
 // ---------------------------------------------------------------------------
 // Knowledge
 // ---------------------------------------------------------------------------
-
-/** One open or closed agent-to-agent channel. */
-export interface A2AChannel {
-  id: string;
-  requester: string;
-  target: string;
-  messages: number;
-  opened_at: string;
-  last_at: string;
-  closed_at: string;
-}
-
-export interface A2AAnswer {
-  channels: A2AChannel[];
-  /** False when this node could not read the channel record at all — which
-   *  is not the same fact as a record with no channels in it. */
-  available: boolean;
-  /** Which channels were asked for (`open`, `closed` or `all`). Absent on an
-   *  answer that is not available. */
-  state?: string;
-  /** True when the record held more channels than one answer carries, so
-   *  `channels` is the most recently active of them rather than all of them.
-   *  Absent on an answer that is not available. */
-  truncated?: boolean;
-  /** Why the record could not be read, on an answer that is not available. */
-  note?: string;
-}
 
 export interface KnowledgeHit {
   id: string;
@@ -5759,8 +5763,8 @@ export interface ExecutorBrowserAnswer {
 /**
  * A frame's metadata as a box's browser sent it (`browser.FrameMeta`): the
  * boot and number it was made under, the tab it shows, how and when it was
- * taken, its JPEG's size, the page's layout it maps a point through, and its
- * bytes.
+ * taken, its JPEG's size, the page's layout it maps a point through, its
+ * bytes, and the batches of a person's input it is the first to show, if any.
  */
 export interface BrowserFrameMeta {
   v: number;
@@ -5778,6 +5782,19 @@ export interface BrowserFrameMeta {
   offset_top: number;
   page_scale: number;
   bytes: number;
+  batch?: BrowserBatchTag;
+}
+
+/**
+ * The batches of a person's input a frame is the first to show
+ * (`browser.BatchTag`): the `seqs` of `epoch`'s, rising, and `box_ms` from the
+ * box's relay handing the last of them over to the frame, by the box's clock,
+ * never compared with another.
+ */
+export interface BrowserBatchTag {
+  epoch: number;
+  seqs: number[];
+  box_ms: number;
 }
 
 /**
@@ -5894,6 +5911,120 @@ export interface BrowserHandBack {
 /** A hand-back's `200`: what became of its note. */
 export interface BrowserHandedBack {
   note: (typeof BROWSER_NOTE_DELIVERIES)[number];
+}
+
+/**
+ * A batch of a person's input (`POST /executors/{turn_id}/browser/input`):
+ * the hold as a renewal names it, the batch's number in the hold, the boot its
+ * points and ids were read from, its events, played in order, and how fast
+ * earlier batches of the hold showed, if any wait to be said.
+ */
+export interface BrowserInputBody {
+  launch_id: string;
+  take: string;
+  epoch: number;
+  seq: number;
+  boot: string;
+  events: BrowserInputEvent[];
+  latency?: BrowserLatencySample[];
+}
+
+/**
+ * How fast an earlier batch of the hold showed on this screen
+ * (`browser.LatencySample`): whole milliseconds from the first thing the person
+ * did of it but move the pointer, or their word where it waited on one, to the
+ * first paint showing it, of the frame whose tag lists it or, where this screen
+ * never painted that one, of the next it painted. Numbers alone, never a word
+ * of what it carried.
+ */
+export interface BrowserLatencySample {
+  seq: number;
+  key_to_paint_ms: number;
+}
+
+/** The frame a point was read from (`browser.FrameRef`): its boot and number. */
+export interface BrowserFrameRef {
+  boot: string;
+  seq: number;
+}
+
+/** A key held through a pointer, key or text event (`browser.Modifier`). */
+export type BrowserModifier = (typeof BROWSER_MODIFIERS)[number];
+
+/**
+ * The members each kind of event takes besides its kind (`browser.Event`), as
+ * the route's reference lists them: a member left out is one the kind does not
+ * take, or whose absence the reference names (a prompt's own default, an
+ * option's empty value). A text is the person's words.
+ */
+interface BrowserInputEventMembers {
+  mouse: {
+    action: (typeof BROWSER_MOUSE_ACTIONS)[number];
+    x: number;
+    y: number;
+    button?: (typeof BROWSER_MOUSE_BUTTONS)[number];
+    clicks?: number;
+    modifiers?: BrowserModifier[];
+    frame: BrowserFrameRef;
+  };
+  wheel: {
+    x: number;
+    y: number;
+    dx: number;
+    dy: number;
+    modifiers?: BrowserModifier[];
+    frame: BrowserFrameRef;
+  };
+  key: {
+    action: (typeof BROWSER_KEY_ACTIONS)[number];
+    key?: (typeof BROWSER_NAMED_KEYS)[number];
+    code?: (typeof BROWSER_KEY_CODES)[number];
+    modifiers?: BrowserModifier[];
+  };
+  // Only one space typed names a modifier, Shift alone, which a page reads
+  // as Shift+Space (`BROWSER_SHIFT_SPACE`).
+  text:
+    | { text: string; source: (typeof BROWSER_TEXT_SOURCES)[number]; modifiers?: never }
+    | {
+        text: (typeof BROWSER_SHIFT_SPACE)["text"];
+        source: (typeof BROWSER_SHIFT_SPACE)["source"];
+        modifiers: [...(typeof BROWSER_SHIFT_SPACE)["modifiers"]];
+      };
+  tab: { tab: string };
+  nav: { action: (typeof BROWSER_NAV_ACTIONS)[number] };
+  dialog: { dialog: string; action: (typeof BROWSER_DIALOG_ACTIONS)[number]; text?: string };
+  select: { select: string; value?: string };
+  confirm_field: { field: string };
+  copy: object;
+  release: object;
+}
+
+/**
+ * One event of a batch: a kind of the engine's (`BROWSER_INPUT_EVENT_KINDS`)
+ * and that kind's members, so a kind the engine adds fails to typecheck here
+ * until its members are declared.
+ */
+export type BrowserInputEvent = {
+  [K in (typeof BROWSER_INPUT_EVENT_KINDS)[number]]: { kind: K } & BrowserInputEventMembers[K];
+}[(typeof BROWSER_INPUT_EVENT_KINDS)[number]];
+
+/**
+ * A batch's `200` (`browserapi.played`): whether the box applied it whole or
+ * refused one event, how many it applied, where it stopped and why, the id of
+ * what it asks the person's word on (`field`), how many characters of the text
+ * refused went first (`typed`, in code points, left out at none), and the text
+ * a copy read, `copied_cut` where the box cut it to fit. The copy is the page's
+ * words.
+ */
+export interface BrowserInputPlayed {
+  result: (typeof BROWSER_BATCH_RESULTS)[number];
+  applied: number;
+  index?: number;
+  reason?: (typeof BROWSER_INPUT_REFUSALS)[number];
+  field?: string;
+  typed?: number;
+  copied?: string;
+  copied_cut: boolean;
 }
 
 /** How a seat's browser's stream says it ended. */
@@ -6952,23 +7083,23 @@ export interface TurnRow {
 /** What started a turn (`types.TriggerOrigin`). `kind` is `chat_message`
  *  (`id` the message's, `reason` the routing reason it reached the seat),
  *  `work_item` (`id` the item's key, `reason` the tracker's), `schedule` (`id`
- *  its name), `colleague_ask` (`id` the colleague channel's), `code_change`
- *  (`id` the change as the Gitlet screens name it, `web!42`, `reason` the code
- *  notice's), `alarm` (`id` the alarm instance as the alarms page names it,
+ *  its name), `code_change` (`id` the change as the Gitlet screens name it,
+ *  `web!42`, `reason` the code notice's), `alarm` (`id` the alarm instance as the alarms page names it,
  *  `reason` its transition: `fired` or `cleared`), `delegated_request`
- *  (`id` the request a delegate decides, `reason` its act) or `followup`
- *  (`id` the follow-up the seat scheduled for itself). OPEN, for
- *  a kind a newer engine adds. */
+ *  (`id` the request a delegate decides, `reason` its act), `followup`
+ *  (`id` the follow-up the seat scheduled for itself) or `meet` (`id` the
+ *  meet whose call or message started it). OPEN, for a kind a newer engine
+ *  adds. */
 export interface TurnOrigin {
   kind:
     | "chat_message"
     | "work_item"
     | "schedule"
-    | "colleague_ask"
     | "code_change"
     | "alarm"
     | "delegated_request"
     | "followup"
+    | "meet"
     | (string & {});
   id: string;
   reason?: string;
@@ -9148,7 +9279,8 @@ export interface QueryMap {
   page_activity: PageActivityAnswer;
   page_reads: PageReadsAnswer;
   page_revision: PageRevisionBody;
-  a2a_channels: A2AAnswer;
+  meets: MeetsAnswer;
+  meet: MeetAnswer;
   knowledge: KnowledgeAnswer;
   colleague: ColleagueAnswer;
   config: CompanyDocument | null;

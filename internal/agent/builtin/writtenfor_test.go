@@ -85,7 +85,7 @@ func writeFamilies() []writeFamily {
 // A WRITE CARRIES WHOEVER THE WRITING TURN WORKS FOR (ADR-0109), composed from
 // the call's bound ceiling on every family alike: a person's turn for the
 // person at the grants it holds them to, a credential's for it at the apps this
-// node holds it to, a turn a colleague's ask woke for whoever that carried,
+// node holds it to, a turn a meet's call started for whoever that carried,
 // within what it pinned (B to C to D carries the founder end to end, and the
 // app she gained since the pin reaches none of it), and a turn nobody woke for
 // nobody beyond its seat, which it still STATES: the stores refuse an agent's
@@ -129,9 +129,9 @@ func TestAWriteCarriesWhoeverTheWritingTurnWorksFor(t *testing.T) {
 			// gives the token no longer.
 			"a credential's turn": {token, &types.WorkingFor{Kind: types.WorkingForCredential, Login: "token:ci",
 				Apps: iam.AppsOf(every)}},
-			"a turn a colleague's ask woke for the founder": {chained, pinnedTo(now)},
-			"a turn a pinned hand-on woke for the founder":  {pinned, pinnedTo(every)},
-			"a turn nobody woke":                            {turnOf(""), nil},
+			"a turn a meet's call started for the founder": {chained, pinnedTo(now)},
+			"a turn a pinned hand-on woke for the founder": {pinned, pinnedTo(every)},
+			"a turn nobody woke":                           {turnOf(""), nil},
 		} {
 			reg, written := family.wire(t, who)
 			got := callAsSeat(t, mustLookup(t, reg, family.tool), c.turn, family.args)

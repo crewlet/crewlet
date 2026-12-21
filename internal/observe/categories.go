@@ -30,6 +30,28 @@
 // each read until it lands, and a late one reaches every open socket
 // (seeding.go).
 //
+// # A record is announced once it can be read
+//
+// The projection hears an event as the stream delivers it, which can be before
+// its row is written: the publishing node's [Writer] writes it once the broker
+// has acknowledged it, and a node without `data`'s waits up to [custodyFlush] in
+// custody before a [Keeper] writes it. So a screen asking the store again as
+// the feed brings an event can be answered without its row, and where nothing
+// else moves that screen, nothing asks again. For those types
+// (events.Announced: a person's hold of a seat's browser, which no phase of
+// its turn lands with) the [Announcer] publishes the stream-only
+// event_recorded naming the row once it can be read, and the projection pushes
+// it to the row's readers. The event log tells the announcer each write it
+// commits (store.DB.SetEventsRecorded), from both writers, since only the
+// write knows the row is there; a wait on a clock would guess at custody's
+// flush and a store's pace. A write made again, as an event published again
+// or a custody batch delivered again before it was settled, is told again,
+// for one more read by each screen on the row, so a word lost the first time,
+// its publish failed or its node stopped before it, goes out with the repeat.
+// A word never sent, by a data node of an older build or lost with no repeat,
+// or never heard, by a stalled tab dropping its oldest frames or across a gap
+// in the projection's feed, leaves the row to the screen's next read.
+//
 // # A custody batch sent back is this node's failure, not the batch's
 //
 // A data node's [Keeper] that could not write or settle a custody batch sends

@@ -3,6 +3,7 @@ package builtin
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -36,14 +37,24 @@ type CatalogueReader interface {
 
 type getWorkCatalogue struct{ deps WorkDeps }
 
-var _ tools.SeatCallable = (*getWorkCatalogue)(nil)
+var (
+	_ tools.SeatCallable   = (*getWorkCatalogue)(nil)
+	_ tools.DescribedAmong = (*getWorkCatalogue)(nil)
+)
 
 func (t *getWorkCatalogue) Name() string { return worklet.GetWorkCatalogueTool }
 
-func (t *getWorkCatalogue) Description() string {
+// Description is [getWorkCatalogue.DescriptionAmong] for a reader offered
+// nothing beside it.
+func (t *getWorkCatalogue) Description() string { return t.DescriptionAmong(nil) }
+
+// DescriptionAmong is the tool for a reader offered the tools named in offered:
+// the create that refuses an undeclared type named where the reader holds it,
+// which a surface serving the reads alone does not (ADR-0214).
+func (t *getWorkCatalogue) DescriptionAmong(offered []string) string {
 	return "The task types this company declares and the custom fields a task " +
-		"may carry. " + worklet.CreateWorkItemTool + " refuses a type that is not here, so read " +
-		"this before inventing one."
+		"may carry. Work is filed only under a type declared here, so read this before inventing " +
+		"one" + ifOffered(offered, worklet.CreateWorkItemTool, ": "+worklet.CreateWorkItemTool+" refuses any other") + "."
 }
 
 func (t *getWorkCatalogue) Parameters() map[string]any {
@@ -88,15 +99,29 @@ func (t *getWorkCatalogue) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 
 type writeWorkCatalogue struct{ deps WorkDeps }
 
-var _ tools.Callable = (*writeWorkCatalogue)(nil)
+var (
+	_ tools.Callable       = (*writeWorkCatalogue)(nil)
+	_ tools.DescribedAmong = (*writeWorkCatalogue)(nil)
+)
 
 func (t *writeWorkCatalogue) Name() string { return worklet.WriteWorkCatalogueTool }
 
-func (t *writeWorkCatalogue) Description() string {
+// Description is [writeWorkCatalogue.DescriptionAmong] for a reader offered
+// nothing beside it.
+func (t *writeWorkCatalogue) Description() string { return t.DescriptionAmong(nil) }
+
+// DescriptionAmong is the tool for a reader offered the tools named in offered:
+// the read whose answer it sends back named where the reader holds it
+// (ADR-0214).
+func (t *writeWorkCatalogue) DescriptionAmong(offered []string) string {
+	read := "the catalogue as it stands"
+	if slices.Contains(offered, worklet.GetWorkCatalogueTool) {
+		read = worklet.GetWorkCatalogueTool
+	}
 	return "Declare the company's task types or its custom fields. Each list " +
 		"REPLACES the one it names, and each declaration in it is WHOLE — a " +
 		"key you leave out is cleared, `config` and its options included — so " +
-		"read " + worklet.GetWorkCatalogueTool + " and send back what it gave you with your " +
+		"read " + read + " and send back what it gave you with your " +
 		"change in it (for `types`, its `declared_types`, the company's own), " +
 		"never a field composed from scratch. The two lists are " +
 		"separate writes: sending only `types` leaves the fields alone, and " +
@@ -465,7 +490,7 @@ func fieldDeclarationSchema() map[string]any {
 func fieldConfigSchema() map[string]any {
 	return map[string]any{
 		"type": "object",
-		"description": "The field's own settings, exactly as " + worklet.GetWorkCatalogueTool + " " +
+		"description": "The field's own settings, exactly as the catalogue " +
 			"returns them. Each key belongs to particular field TYPES and is " +
 			"refused by name on any other. WHOLE, like the declaration around " +
 			"it: a key left out is cleared.",

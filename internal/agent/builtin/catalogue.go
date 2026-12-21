@@ -356,7 +356,6 @@ var filed = []struct {
 	{SSHAskOperateTool, GroupServers, GateSSHOperate, reachesNoVendor},
 
 	{LookupColleagueTool, GroupColleagues, GateEverybody, reachesNoVendor},
-	{A2AAskTool, GroupColleagues, GateEverybody, reachesNoVendor},
 
 	{ListSessionsTool, GroupMemory, GateSelf, reachesNoVendor},
 	{ReadSessionTool, GroupMemory, GateSelf, reachesNoVendor},

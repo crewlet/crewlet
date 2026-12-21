@@ -36,6 +36,7 @@ vi.mock("./HarnessMemoryDelete.tsx", () => ({
 afterEach(cleanup);
 
 const NOW = Date.parse("2026-12-14T10:00:00Z");
+const KEPT = "GitHub Copilot CLI keeps its memory on GitHub, not here.";
 const TURN = "0193f0c2-6a1e-7c55-9d1a-3b6f0e2a4c11";
 
 function file(over: Partial<HarnessMemoryFile> = {}): HarnessMemoryFile {
@@ -82,10 +83,34 @@ function answer(over: Partial<HarnessFileAnswer> = {}): HarnessFileAnswer {
 test("a seat whose harnesses kept nothing says no harness has kept memory yet", () => {
   render(
     <Router>
-      <HarnessSets handle="ana" sets={[]} now={NOW} />
+      <HarnessSets handle="ana" sets={[]} now={NOW} vendorKept={[]} />
     </Router>,
   );
   expect(screen.getByText("No harness has kept memory yet")).toBeTruthy();
+  expect(screen.queryByText(KEPT, { exact: false })).toBeNull();
+});
+
+// A SEAT WHOSE MEMORY A VENDOR KEEPS SAYS WHERE, in the engine's words: the
+// panel lists none of it, empty or beside another harness's files.
+test("a seat whose memory a vendor keeps says where, empty or not", () => {
+  render(
+    <Router>
+      <HarnessSets handle="ana" sets={[]} now={NOW} vendorKept={[KEPT]} />
+    </Router>,
+  );
+  expect(screen.getByText(KEPT, { exact: false })).toBeTruthy();
+  cleanup();
+  render(
+    <Router>
+      <HarnessSets
+        handle="ana"
+        sets={[{ harness: "claude-code", files: [], left_out: null }]}
+        now={NOW}
+        vendorKept={[KEPT]}
+      />
+    </Router>,
+  );
+  expect(screen.getByText(KEPT)).toBeTruthy();
 });
 
 // EACH HARNESS ITS OWN PANEL, each file named with its kind and size, and no
@@ -108,6 +133,7 @@ test("every harness lists its files by path, kind and writer, closed", () => {
           },
         ]}
         now={NOW}
+        vendorKept={[]}
       />
     </Router>,
   );
@@ -255,6 +281,7 @@ test("a set's left-out files head its panel with their reasons and turn", () => 
           },
         ]}
         now={NOW}
+        vendorKept={[]}
       />
     </Router>,
   );
@@ -311,6 +338,7 @@ test("a skill lists its files under one delete of its directory, and they offer 
           },
         ]}
         now={NOW}
+        vendorKept={[]}
       />
       <HarnessFileView
         skill="skills/deploy"

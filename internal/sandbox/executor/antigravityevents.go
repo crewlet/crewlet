@@ -140,10 +140,12 @@ type agyEvents struct {
 	calls peakMap[int, museCall]
 	seq   int
 
-	requests   int
-	spent      agyUsage
-	spentLines bool
-	skips      usageSkips
+	// requests is every model call, the run's Turns ([sandbox.Result.Turns]);
+	// [agyEvents.Requests], its steps, leaves out the checkpoints'.
+	requests, checkpoints int
+	spent                 agyUsage
+	spentLines            bool
+	skips                 usageSkips
 	// lost is whether a reply was cut off and asked for again ([requestLoser]).
 	lost bool
 
@@ -164,15 +166,19 @@ func (d *agyEvents) Entries(end bool) []string {
 }
 
 // Skipped implements [Decoder]. A response or a checkpoint past the bound is
-// still a request: its head names its type and its tail its usage (both
-// measured within the windows on 1.5.30), so it is counted and charged, its
-// words lost; one whose tail shows no usage is counted, its tokens unread.
+// still a call: its head names its type and its tail its usage (both measured
+// within the windows on 1.5.30), so it is charged and its call counted, its
+// words lost, a response as a step and a checkpoint never one
+// ([agyEvents.Requests]); one whose tail shows no usage is counted, its tokens
+// unread.
 func (d *agyEvents) Skipped(line LongLine) {
 	response := inEither(line, `"step_type":"`+agyResponse+`"`)
 	if response || inEither(line, `"step_type":"`+agyCheckpoint+`"`) {
 		d.requests++
 		if response {
 			d.answer = ""
+		} else {
+			d.checkpoints++
 		}
 		in, ok1 := windowInt(line.Tail, "input_tokens", true)
 		out, ok2 := windowInt(line.Tail, "output_tokens", true)
@@ -269,11 +275,13 @@ func (d *agyEvents) step(s *agyStep) {
 		// A REPLY CUT OFF: agy states the prompt it sent and no output, then asks
 		// again in a step of its own (measured on 1.5.30), so the prompt is
 		// charged and the run marked short by the reply ([requestLoser]), its
-		// request counted once, with the answer. A 500's step states no usage.
+		// request counted once, with the answer. A 500 writes no step at all:
+		// a capped run's firings count its request ([collectedFirings]).
 		d.spend(s.Usage)
 		d.lost = true
 	case s.Type == agyCheckpoint && s.State == agyDone:
 		d.requests++
+		d.checkpoints++
 		d.spend(s.Usage)
 	case s.Type == agyUserInput:
 		d.answer = ""
@@ -422,16 +430,16 @@ func (d *agyEvents) limitReport() string { return d.limit }
 // Ended implements [Decoder]: a `result`.
 func (d *agyEvents) Ended() bool { return d.results > 0 }
 
-// Requests implements [Decoder]: one for each `agent_response` step and one
-// for each checkpoint, whose summary requests the stream sums: agy asks again
-// while the model answers with no summary (five times, measured on 1.5.30), so
-// one is the fewest it made. A subagent's are in its own conversation, not
-// this stream, and every subagent tool is refused ([agyDenied]).
-func (d *agyEvents) Requests() int { return d.requests }
+// Requests implements [Decoder]: the run's agent steps, one for each
+// `agent_response` step; never a checkpoint's summary requests, which are
+// spend, charged off the checkpoint's usage. A subagent's are in its own
+// conversation, not this stream, and every subagent tool is refused
+// ([agyDenied]).
+func (d *agyEvents) Requests() int { return d.requests - d.checkpoints }
 
 // InFlight implements [Decoder]: none, as the cap's hook stops the run before
 // a main-loop request past it is sent (internal/notehelper's agy-hook), and a
-// checkpoint's requests show only once it is done.
+// checkpoint is no step.
 func (d *agyEvents) InFlight() int { return 0 }
 
 // Result implements [Decoder]: the answer, and how the run ended.

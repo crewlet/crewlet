@@ -43,10 +43,10 @@ type holdReport struct {
 	Work  []sandbox.HeldWork `json:"work"`
 	Said  int                `json:"said"`
 	Tells bool               `json:"tells"`
-	// RequestsLeft is absent for a run with no cap.
-	RequestsLeft *int `json:"requests_left"`
-	Deaf         bool `json:"deaf"`
-	Working      bool `json:"working"`
+	// StepsLeft is absent for a run with no cap.
+	StepsLeft *int `json:"steps_left"`
+	Deaf      bool `json:"deaf"`
+	Working   bool `json:"working"`
 }
 
 // HoldWord is what the box is told to do next.
@@ -137,14 +137,16 @@ func (b *Bridge) serveHold(w http.ResponseWriter, r *http.Request, opened *bindi
 // would cost the box its hold: an id no agent could repeat is given a stand-in
 // under key ([sandbox.WorkID]), work with none is left out and counted, and a
 // kind this build does not know, a newer box's, is kept as [sandbox.WorkUnknown],
-// as a key it does not know is left unread.
+// as a key it does not know is left unread. Every name is a [sandbox.HeldName]
+// from here on: the box's word that it redacted one is never taken.
 func readHold(body []byte, key func() []byte) (sandbox.HoldReport, int, error) {
 	var in holdReport
 	if err := json.Unmarshal(body, &in); err != nil {
-		return sandbox.HoldReport{}, 0, fmt.Errorf("a report is a JSON object of work, said, tells, requests_left, deaf and working: %w", err)
+		return sandbox.HoldReport{}, 0, fmt.Errorf("a report is a JSON object of work, said, tells, steps_left, deaf and working: %w", err)
 	}
 	named := slices.DeleteFunc(slices.Clone(in.Work), func(w sandbox.HeldWork) bool { return w.ID == "" })
 	for i, work := range named {
+		named[i].Name = sandbox.HeldName(work.Name)
 		if !sandbox.ValidWorkID(work.ID) {
 			named[i].ID = sandbox.WorkID(work.ID, key())
 		}
@@ -153,9 +155,9 @@ func readHold(body []byte, key func() []byte) (sandbox.HoldReport, int, error) {
 		}
 	}
 	left := -1
-	if in.RequestsLeft != nil {
-		left = max(*in.RequestsLeft, 0)
+	if in.StepsLeft != nil {
+		left = max(*in.StepsLeft, 0)
 	}
-	return sandbox.HoldReport{Work: named, Said: in.Said, Tells: in.Tells, RequestsLeft: left,
+	return sandbox.HoldReport{Work: named, Said: in.Said, Tells: in.Tells, StepsLeft: left,
 		Deaf: in.Deaf, Working: in.Working}, len(in.Work) - len(named), nil
 }

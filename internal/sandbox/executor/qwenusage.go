@@ -127,7 +127,9 @@ func (QwenCode) usageTotal(ctx context.Context, box sandbox.Sandbox, paths Paths
 
 // qwenSessionFresh reports whether the run began its own session, off the
 // launch's record of the lines its chat file held ([Paths.QwenRunStart]): none.
-// A record the box refuses, or that does not read, vouches for nothing.
+// That is the record's first line; each past it is a note a hook kept
+// ([qwenRunFrom]). A record the box refuses, or that does not read, vouches
+// for nothing.
 func qwenSessionFresh(ctx context.Context, box sandbox.Sandbox, paths Paths) (bool, error) {
 	raw, err := box.ReadFile(ctx, paths.QwenRunStart())
 	if refusedRecord(err) != "" {
@@ -136,7 +138,8 @@ func qwenSessionFresh(ctx context.Context, box sandbox.Sandbox, paths Paths) (bo
 	if err != nil {
 		return false, fmt.Errorf("executor: reading where Qwen Code's run began in its session: %w", err)
 	}
-	_, lines, _ := strings.Cut(strings.TrimSpace(string(raw)), " ")
+	start, _, _ := strings.Cut(strings.TrimSpace(string(raw)), "\n")
+	_, lines, _ := strings.Cut(start, " ")
 	return lineCount(lines) == 0, nil
 }
 
@@ -252,7 +255,7 @@ func markTotal(spent *runSpend, requests int, total usageTotal, gap types.SpendG
 // reasons: a total never written says the run did not exit cleanly; one that
 // does not read, that what only the total counts may be left out.
 func totalUnread(spent *runSpend, total usageTotal) (types.SpendGap, types.SpendGapWhy) {
-	why := types.SpendWhyMemoryUncounted
+	why := types.SpendWhyUsageTotalUnread
 	if total.unwritten {
 		why = types.SpendWhyUsageLineMissing
 	}

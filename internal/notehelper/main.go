@@ -40,12 +40,11 @@
 //
 // # The routes are secrets
 //
-// The notes route and the skill route carry the run's bridge token in their
-// paths (mcpbridge.SteerURL, mcpbridge.SkillURL), so each is read from the
-// environment variable -notes-env or -skills-env names, never from the
-// command line, which every process in the box can read, and never printed:
-// an error names "the notes route" or "the skill route", never its address
-// ([route.scrub]).
+// The notes, skill and hold routes carry the run's bridge token in their paths
+// (mcpbridge.SteerURL, mcpbridge.SkillURL, mcpbridge.HoldURL), so each is read
+// from the variable -notes-env, -skills-env or -hold-env or the file -hold-file
+// names, never from the command line, which any process in the box reads, and
+// never printed: an error names the route, never its address ([route.scrub]).
 //
 // # When it polls
 //
@@ -103,39 +102,37 @@
 // once its clone has finished (checkoutclone.go; checkout.go) and its skills
 // and the names of its files left out fit what the firing has left, else at a
 // later firing. Its logic names no harness; a runner gives it a spec:
-//   - `instructions`: slots, in order, within `limit`, the harness's own
-//     bound in bytes on what a session started in the checkout reads of them
-//     (Codex: project_doc_max_bytes), omitted for a harness with none, a file
-//     the limit cuts spending all of it; `firingLimit`, a nested firing's
-//     bound on its checkouts' files, each framed, those that fit handed
-//     whole, the rest left out whole and named for the model (Grok and Pi
-//     set none). A list of file names
-//     relative to a checkout's root hands its first regular file (Codex:
-//     [["AGENTS.override.md","AGENTS.md"]]). A tree, {"tree": <dir>,
-//     "suffix": <s>, "form": <harness>, "scoped": {"keys": [...], "whole":
-//     [...]}}, hands each file below dir whose name ends in s, whole, apart by
-//     a blank line, walked depth first, a directory's entries by name in byte
-//     order, a file link followed while it stays in the checkout, and
-//     `scoped` leaving out a file its harness loads only lazily, on a path
-//     its frontmatter names: frontmatter is a line `---` first, after an
-//     optional BOM, to the next `---` line, and the first of keys present in
-//     it holds an entry outside whole. Each form is its harness's walk of
-//     .claude/rules (measured). `copilot` (1.0.114): s in any case, dot
-//     entries skipped, a directory link never followed; keys read as its line
-//     reader reads them, a case-exact `<key>:` line, indentation trimmed,
-//     whose value, split on `,` or read as `[a, b]`, quotes trimmed, is the
-//     entries. `claude` (2.1.310): s in its own case, dot entries walked, a
-//     directory link, dir itself included, followed while it stays in the
-//     checkout, each directory once, an empty file skipped; frontmatter read
-//     as YAML, a file whose frontmatter is not valid YAML left out (it never
-//     loads), a key's value a string or a list's strings, split on `,`,
-//     trimmed, its other entries and another kind holding none. `qwen`
-//     (0.28.4, .qwen/rules): as `claude`, but no link followed at all, each
-//     file's body without frontmatter or HTML comments, none if empty, and
-//     `paths` read as Qwen Code reads them (qwenrule.go). `grok` (1.0):
-//     files directly in dir, dot files too, s in any case, a file link
-//     inside followed, none scoped. `agy` (1.5.30): as `grok`, s case-exact,
-//     no link, a file only if always_on (agyrule.go).
+//   - `instructions`: slots, in order, within `limit`, the harness's own bound
+//     in bytes on what a session started in the checkout reads of them (Codex:
+//     project_doc_max_bytes), omitted for a harness with none, a file the limit
+//     cuts spending all of it; `firingLimit`, a nested firing's bound on its
+//     checkouts' files, each framed, those that fit handed whole, the rest left
+//     out whole and named for the model (Grok and Pi set none). A list of file
+//     names relative to a checkout's root hands its first regular file (Codex:
+//     [["AGENTS.override.md","AGENTS.md"]]). A tree, {"tree": <dir>, "suffix":
+//     <s>, "form": <harness>, "scoped": {"keys": [...], "whole": [...]}}, hands
+//     each file below dir whose name ends in s, whole, apart by a blank line,
+//     walked depth first, a directory's entries by name in byte order, a file
+//     link followed while it stays in the checkout, and `scoped` leaving out a
+//     file its harness loads only lazily, on a path its frontmatter names:
+//     frontmatter is a line `---` first, after an optional BOM, to the next
+//     `---` line, and the first of keys present in it holds an entry outside
+//     whole. Each form is its harness's walk of .claude/rules (measured).
+//     `copilot` (1.0.114): s in any case, dot entries skipped, a directory link
+//     never followed; keys read as its line reader reads them, a case-exact
+//     `<key>:` line, indentation trimmed, whose value, split on `,` or read as
+//     `[a, b]`, quotes trimmed, is the entries. `claude` (2.1.310): s in its
+//     own case, dot entries walked, a directory link, dir itself included,
+//     followed while it stays in the checkout, each directory once, an empty
+//     file skipped; frontmatter read as YAML, a file whose frontmatter is not
+//     valid YAML left out (it never loads), a key's value a string or a list's
+//     strings, split on `,`, trimmed, its other entries and another kind
+//     holding none. `qwen` (0.28.4, .qwen/rules): as `claude`, but no link
+//     followed at all, each file's body without frontmatter or HTML comments,
+//     none if empty, and `paths` read as Qwen Code reads them (qwenrule.go).
+//     `grok` (1.0): files directly in dir, dot files too, s in any case, a file
+//     link inside followed, none scoped. `agy` (1.5.30): as `grok`, s
+//     case-exact, no link, a file only if always_on (agyrule.go).
 //     A tree past 8 directories deep, 1,024 entries or 32 MiB is left out
 //     whole, said: Copilot walks 9 levels and Claude Code 10 at least
 //     (measured), so a deeper tree is the gap. Names as {"names": [...],
@@ -187,33 +184,32 @@
 // it replaces with a section per checkout, "for `<name>` with root <path>" and
 // its instructions, which the runner places where its harness reads them) and
 // `first` (the repositories the run pushes to, handed first; the rest by name),
-// and `nestedSkillsOnly` for a nested adapter that hands no instructions, whose
-// spec then names none to read. Its `budget` (Hermes's, hermesrepo.go, needing
-// `gated`; Muse's, checkoutmuse.go) bounds the sections with what loads
-// beside them; `skipped`
-// lines go to the skip log. It keeps what it handed in state/launched.json, for copilot-launch
-// (copilotrepo.go). It writes state/nested.json, the -config of the harness's
-// nested adapter, which the run's post-tool hook runs after each of the main
-// loop's tool calls: it claims each checkout that appeared since, once, under
-// state's lock, copies its skills, and writes in its harness's shape what the
-// harness does not load itself: codex-nested the instructions and the skills'
-// listing (name, description, the copy's SKILL.md) as its hook's context;
-// claude-nested the listing alone, and nothing for a subagent's call;
-// qwen-nested each instruction file and
-// rule framed as Qwen Code frames a context file, then the listing; grok-nested
-// each file as Grok's `## From: <path>` within its hook cut of 10,000 code
-// points, checkouts whole while they fit, the rest named by path; agy-nested
-// each in agy's `<RULE[path]>`, as a system message; muse-nested
-// as codex-nested in Muse's rules-file wrap, in its 16,384-byte hook bound,
-// main loop only (muserepo.go); pi-nested the same as codex-nested with each
-// file in Pi's `<project_instructions path=...>`, on stdout for the run's
-// extension to add to the tool's result (Pi lists no skill it did not start
-// with and loads instructions only as it starts, measured on 1.6.0), within
-// -room (pirepo.go);
+// and `nestedSkillsOnly` for a nested adapter that hands no instructions (its
+// spec names none). Its `budget` (Hermes's, hermesrepo.go, needing `gated`;
+// Muse's, checkoutmuse.go) bounds the sections with what loads beside them;
+// `skipped` lines go to the skip log; `repoConfig` gates roots
+// (checkoutrepoconfig.go). It keeps what it handed in state/launched.json, for
+// copilot-launch (copilotrepo.go). It writes state/nested.json, the -config of
+// the harness's nested adapter, which the run's post-tool hook runs after each
+// of the main loop's tool calls: it claims each checkout that appeared since,
+// once, under state's lock, copies its skills, and writes in its harness's
+// shape what the harness does not load itself: codex-nested the instructions
+// and the skills' listing (name, description, the copy's SKILL.md) as its
+// hook's context; claude-nested the listing alone, and nothing for a subagent's
+// call; qwen-nested each instruction file and rule framed as Qwen Code frames a
+// context file, then the listing; grok-nested each file as Grok's
+// `## From: <path>` within its hook cut of 10,000 code points, checkouts whole
+// while they fit, the rest named by path; agy-nested each in agy's
+// `<RULE[path]>`, as a system message; muse-nested as codex-nested in Muse's
+// rules-file wrap, in its 16,384-byte hook bound, main loop only (muserepo.go);
+// pi-nested as codex-nested with each file in Pi's
+// `<project_instructions path=...>`, on stdout for the run's extension to add
+// to the tool's result (Pi lists no skill it did not start with and loads
+// instructions only as it starts, measured on 1.6.0), within -room (pirepo.go);
 // copilot-nested the listing alone, added the same way; kimi-nested as
 // pi-nested, for Kimi's `<!-- From: ... -->`, steered in by the run's driver;
-// opencode-nested as pi-nested, after OpenCode's `Instructions from: <path>`.
-// A nested hook only adds to the launch: a run whose settings switch it off
+// opencode-nested as pi-nested, after OpenCode's `Instructions from: <path>`. A
+// nested hook only adds to the launch: a run whose settings switch it off
 // starts, its skip log saying so once; only losing a contract hook (notes,
 // skill loads) refuses. Grok's stays registered, as Grok 1.0 skips it itself
 // (measured). A harness taking checkouts adds a nested adapter, never a second
@@ -291,19 +287,21 @@
 //
 // # Exit
 //
-// 0 on SIGTERM or SIGINT, and once the harness's connection closes (the run is
-// over); 1 when the harness cannot be reached; 2 for a command line or
-// environment it cannot run with; checkout-launch exits 1 where it could not
-// write the instructions, codex-renew where it could not renew them, and
-// codex-bridge where the run may not start or it cannot tell, codex-settle
-// where it cannot read the threads, codex-materialize where a compressed
-// rollout is left, and agy-save where it wrote no store. A route that refuses
-// the helper (401 or 404: its token no longer resolves, or the run has no such
+// Serving a harness, 0 on SIGTERM or SIGINT and once its connection closes; 1
+// when the harness cannot be reached; 2 for a command line or environment it
+// cannot run with; checkout-launch exits 1 where it wrote no instructions,
+// codex-renew where it renewed none, and codex-bridge where the run may not
+// start or it cannot tell, codex-settle where it cannot read the threads,
+// codex-hold 3 where the harness's server is gone with the work the run held
+// or cannot be dialled or joined, hold-stdio 1 where it cannot tell the plugin
+// the run ends, codex-materialize where a compressed rollout is left, agy-save
+// where it wrote no store, repo-config where it printed no trust. A route that
+// refuses the helper (401 or 404: its token no longer resolves, or no such
 // route) ends only what that route is for, logged: the notes route its polls,
-// the skill route its reports, the cap and the other route going on.
-// -interrupt-once exits 0 once it interrupted the turn in flight, 3 where no
-// turn was in flight to interrupt, and 1 where it cannot tell. Every error goes
-// to stderr, which the run's script sends to the run's error stream.
+// the skill route its reports, the rest going on. -interrupt-once exits 0 once
+// it interrupted the turn in flight, 3 where none was, 1 where it cannot tell;
+// codex-alive 0 where a dial is taken, 3 where it is refused or the socket is
+// gone, 1 where it cannot tell. Errors go to stderr, the run's error stream.
 //
 // # Its builds
 //
@@ -342,6 +340,10 @@ const (
 	// exitNothing is -interrupt-once finding no turn in flight: nothing was
 	// cut short, so the next turn would start with no helper bounding it.
 	exitNothing = 3
+	// exitLost is codex-hold or codex-alive finding the harness's server gone:
+	// the work the run held went with it, so nothing the engine says can be
+	// acted on.
+	exitLost = 3
 )
 
 func main() {
@@ -393,12 +395,38 @@ type flags struct {
 	kept string
 	// agy-save's: the conversation's store, and the file its save is written to.
 	db, out string
+	// repo-config's: the harness whose config it digests, and a directory of
+	// the checkout.
+	harness, dir string
 	// codex-settle's: read the run's sub-agents once rather than until none
 	// works, the lines of -rollout an earlier run wrote, and the file holding
 	// the threads it last found undelivered.
 	once        bool
 	after       int
 	undelivered string
+	// codex-hold's and hold-stdio's: the variable holding the hold route, the
+	// record of its tries, where what the engine says is kept, the last of it
+	// the run's agent was given, the run's cap and the turns it has taken,
+	// whether its agent has a turn, whether its harness tells the agent of each
+	// sub-agent's end, and whether it can give a resting agent no note.
+	holdEnv, tries, say  string
+	said, limit, turns   int
+	working, tells, deaf bool
+	// A Stop hook's ask's and hook-beat's ([stopAsk]): the file holding the hold
+	// route; the hook's limit in its harness, in seconds; the file naming the
+	// turn's beat; the file marked as the engine ends the run, and the
+	// harness's stdout, whose size the mark records ([markEnded]); the file
+	// naming the main record and its lines at the launch; the file marked
+	// while a Stop is in flight; the nonces the beat and the hook are named by
+	// ([procMark]); and where the run's requests are counted ([hookLeft]),
+	// agy's PreInvocation firings among them ([agyFired]).
+	holdFile                string
+	hookSeconds             int
+	beat, ended, report     string
+	pointer, asking         string
+	beatNonce, askingNonce  string
+	stream, children, fired string
+	daemonStart, daemonLogs string
 }
 
 // run is the whole program: the exit status for args, the environment

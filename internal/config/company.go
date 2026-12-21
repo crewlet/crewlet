@@ -329,6 +329,7 @@ func (c *Company) validateAdmission(o *org.Organization) error {
 		c.validateSetupStepNames(), c.validateHumanSeatCode(), c.validateHumanSeatGrants(),
 		c.validateAvatars(),
 		c.validateLLMKeys(), c.validateLLMFleets(), c.validateLLMCredentials(), c.validateLLMModels(), c.validateSetupFileHomes(),
+		c.validateWorkflowCaps(),
 		c.validateBrowserSeats(),
 		c.validateRunOptionalKeys(), c.validateReservedSandboxEnv(), c.validateUnitRooms(),
 		c.validateFileRules(), c.validateMCPNames(), c.validateAssistant(), c.validateAdvisor(), c.validateSeatAccess(),
@@ -1049,7 +1050,7 @@ const (
 
 	// TrackerNone is a company with no tracker at all: nothing is filed or
 	// routed as a work item, and a seat is woken by everything else — chat,
-	// schedules, an A2A ask, and its connected integrations' webhooks (a
+	// schedules, a meet, and its connected integrations' webhooks (a
 	// GitHub or GitLab issue among them).
 	TrackerNone TrackerBackend = "none"
 )

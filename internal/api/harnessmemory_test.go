@@ -55,6 +55,8 @@ func (o *oneHarnessFile) OpenHarnessFile(_ context.Context, f executordomain.Har
 	return f.Content, nil
 }
 
+func (o *oneHarnessFile) VendorKept(string) []string { return nil }
+
 // THE HARNESS MEMORY ROUTES ASK THEIR QUESTIONS: the listing under the seat's
 // memory, and one file by its harness's segment and its path in `?path=`,
 // slashes and all, since no segment may hold them.
@@ -112,8 +114,6 @@ func (chunkFormat) Join(entries []executorkeep.Entry) string {
 	}
 	return b.String()
 }
-
-func (chunkFormat) Refers(string, executorkeep.Entry) (string, bool) { return "", false }
 
 // cappedFiles is a seat whose files are each at every cap at once: the
 // largest file, every byte of it `fill`, split into a set's every entry, each

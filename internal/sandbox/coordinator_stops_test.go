@@ -52,6 +52,45 @@ type entryDrive struct {
 	call func(t *testing.T, rig *coordRig)
 }
 
+// heldAsked has t1's job ask a person, as one held open does.
+func heldAsked(t *testing.T, rig *coordRig) {
+	run, _, _ := rig.pending.Get(t.Context(), "t1")
+	if _, err := rig.pending.RecordAsk(t.Context(), "t1", run.LaunchID, whichBranch()); err != nil {
+		t.Logf("RecordAsk: %v", err)
+	}
+}
+
+// heldPut is [heldAsked] with the question put to its audience.
+func heldPut(t *testing.T, rig *coordRig) {
+	heldAsked(t, rig)
+	run, _, _ := rig.pending.Get(t.Context(), "t1")
+	if err := rig.coordinator.PutHeld(t.Context(), "t1", run.LaunchID); err != nil {
+		t.Logf("PutHeld: %v", err)
+	}
+}
+
+// answersHeld is a reply to t1 read off its seat's held inbox.
+func answersHeld(t *testing.T, rig *coordRig) {
+	if _, err := rig.coordinator.AnswerHeldReply(t.Context(), "swe",
+		chatReply(answerOnTheDM, "the release branch", nil)); err != nil {
+		t.Logf("AnswerHeldReply: %v", err)
+	}
+}
+
+// putsHeld puts t1's question while it is held, and holds the put, landed or
+// not, to its one invariant: never marked put without its announcement out, or
+// the person is never asked.
+func putsHeld(t *testing.T, rig *coordRig) {
+	run, _, _ := rig.pending.Get(t.Context(), "t1")
+	if err := rig.coordinator.PutHeld(t.Context(), "t1", run.LaunchID); err != nil {
+		t.Logf("PutHeld: %v", err)
+	}
+	after, found, err := rig.pending.Get(t.Context(), "t1")
+	if err == nil && found && after.JobHold().Put && len(rig.heldQuestions()) == 0 {
+		t.Errorf("the question was marked put with nothing announced: %+v", after.JobHold())
+	}
+}
+
 // coordinatorEntries is EVERY exported [Coordinator] method, with the drives
 // that put a run in front of it.
 //
@@ -129,6 +168,54 @@ var coordinatorEntries = map[string][]entryDrive{
 			if _, err := rig.coordinator.TryResumeFromAnswer(t.Context(), "swe",
 				chatReply(answerOnTheDM, "the release branch", nil)); err != nil {
 				t.Logf("TryResumeFromAnswer: %v", err)
+			}
+		},
+	}},
+	"AnswerHeldReply": {
+		{
+			// A HELD RUN'S PUT QUESTION alone takes it: any other run reads the
+			// reply as no answer, and a refused write leaves it to the next read.
+			name: "a reply on the run's own conversation, read off a busy seat's held inbox",
+			call: answersHeld,
+		},
+		{
+			// THE QUESTION PUT while the run is held, so the record is the held
+			// answer's own: recorded on the running job, or left to the next read.
+			name:    "a reply to a held run's put question",
+			arrange: heldPut,
+			call:    answersHeld,
+		},
+	},
+	"PutHeld": {
+		{
+			// THE QUESTION A HELD RUN ASKED, put to its audience: the claim and
+			// the mark are the run's only writes, and a refused one leaves the
+			// question to put at the next report.
+			name:    "a question asked while the run is held",
+			arrange: heldAsked,
+			call:    putsHeld,
+		},
+		{
+			// CLAIMED BY AN ENGINE THAT STOPPED before its mark: finished here, or
+			// left to put again.
+			name: "a question whose put another engine claimed",
+			arrange: func(t *testing.T, rig *coordRig) {
+				heldAsked(t, rig)
+				run, _, _ := rig.pending.Get(t.Context(), "t1")
+				if _, err := rig.pending.ClaimPut(t.Context(), "t1", run.LaunchID); err != nil {
+					t.Logf("ClaimPut: %v", err)
+				}
+			},
+			call: putsHeld,
+		},
+	},
+	"HeldAnswer": {{
+		// A READ OF THE ROW IT IS HANDED, writing nothing: it cannot move a run.
+		name: "the answer a held run was given, opened for its hold to say",
+		call: func(t *testing.T, rig *coordRig) {
+			run, _, _ := rig.pending.Get(t.Context(), "t1")
+			if _, err := rig.coordinator.HeldAnswer(run); err != nil {
+				t.Logf("HeldAnswer: %v", err)
 			}
 		},
 	}},
@@ -377,6 +464,41 @@ var coordinatorEntries = map[string][]entryDrive{
 	"KeyBusy": {{
 		name: "whether a run still holds the key a delivery would wait aside under",
 		call: func(t *testing.T, rig *coordRig) { _, _ = rig.coordinator.KeyBusy(t.Context(), "swe", RunKey("t1")) },
+	}},
+	"ClaimMeet": {{
+		// IT ENDS NOTHING: a meet's claim reserves a slot in the
+		// coordinator's memory, and reads and writes no run's row.
+		name: "a meet's call claiming one of the seat's slots",
+		call: func(_ *testing.T, rig *coordRig) { _, _ = rig.coordinator.ClaimMeet("swe", "c-meet", uuid.New()) },
+	}},
+	"BindMeetClaim": {{
+		// IT ENDS NOTHING: the bind names the turn the start runs, in memory.
+		name: "a meet's start binding its claim to its turn",
+		call: func(_ *testing.T, rig *coordRig) {
+			id, err := rig.coordinator.ClaimMeet("swe", "c-meet", uuid.New())
+			if err != nil {
+				return
+			}
+			if release, err := rig.coordinator.BindMeetClaim(id, "t-meet"); err == nil {
+				release()
+			}
+		},
+	}},
+	"ReleaseMeetClaim": {{
+		// IT ENDS NOTHING: an unbound claim is given back in memory.
+		name: "a call giving back a claim no start bound",
+		call: func(_ *testing.T, rig *coordRig) {
+			if id, err := rig.coordinator.ClaimMeet("swe", "c-meet", uuid.New()); err == nil {
+				rig.coordinator.ReleaseMeetClaim(id)
+			}
+		},
+	}},
+	"Detach": {{
+		// IT ENDS NOTHING of its own: it runs the function under the
+		// coordinator's lifetime, and a started turn reaches its run as any
+		// turn does, through its launch.
+		name: "a meet's started turn run under the coordinator's lifetime",
+		call: func(_ *testing.T, rig *coordRig) { rig.coordinator.Detach(func(context.Context) {}) },
 	}},
 	"SeatCount": {{
 		name: "the seat's counts against its cap",
@@ -1250,6 +1372,22 @@ func (s *refusingStore) RecordAsk(ctx context.Context, turnID, launch string, as
 	return s.inner.RecordAsk(ctx, turnID, launch, ask)
 }
 
+func (s *refusingStore) ClaimPut(ctx context.Context, turnID, launch string) (HeldPut, error) {
+	if s.called("ClaimPut") {
+		return "", errRefusedCall
+	}
+	return s.inner.ClaimPut(ctx, turnID, launch)
+}
+
+func (s *refusingStore) MarkPut(ctx context.Context, turnID, launch string, answerers Audience,
+	askedAt time.Time,
+) (bool, error) {
+	if s.called("MarkPut") {
+		return false, errRefusedCall
+	}
+	return s.inner.MarkPut(ctx, turnID, launch, answerers, askedAt)
+}
+
 func (s *refusingStore) ListActive(ctx context.Context) ([]PendingRun, error) {
 	if s.called("ListActive") {
 		return nil, errRefusedCall
@@ -1375,12 +1513,42 @@ func (s *refusingStore) TakeAnswer(ctx context.Context, turnID, launch string, f
 	return s.inner.TakeAnswer(ctx, turnID, launch, fence)
 }
 
+func (s *refusingStore) TakeHeldAnswer(ctx context.Context, turnID, launch string, fence Fence) (bool, error) {
+	if s.called("TakeHeldAnswer") {
+		return false, errRefusedCall
+	}
+	return s.inner.TakeHeldAnswer(ctx, turnID, launch, fence)
+}
+
+func (s *refusingStore) WithdrawQuestion(ctx context.Context, turnID, launch string, fence Fence,
+	atDeadline bool,
+) (bool, error) {
+	if s.called("WithdrawQuestion") {
+		return false, errRefusedCall
+	}
+	return s.inner.WithdrawQuestion(ctx, turnID, launch, fence, atDeadline)
+}
+
 func (s *refusingStore) ClaimWaitOver(ctx context.Context, turnID, launch string, fence Fence,
 ) (PendingRun, bool, error) {
 	if s.called("ClaimWaitOver") {
 		return PendingRun{}, false, errRefusedCall
 	}
 	return s.inner.ClaimWaitOver(ctx, turnID, launch, fence)
+}
+
+func (s *refusingStore) HearInMeet(ctx context.Context, turnID string, h Hearing) (HeardOutcome, error) {
+	if s.called("HearInMeet") {
+		return "", errRefusedCall
+	}
+	return s.inner.HearInMeet(ctx, turnID, h)
+}
+
+func (s *refusingStore) LeaveMeet(ctx context.Context, turnID string, id uuid.UUID) (bool, error) {
+	if s.called("LeaveMeet") {
+		return false, errRefusedCall
+	}
+	return s.inner.LeaveMeet(ctx, turnID, id)
 }
 
 func (s *refusingStore) TakeWaitOver(ctx context.Context, turnID, launch string, fence Fence) (bool, error) {
@@ -1451,11 +1619,11 @@ func (s *refusingStore) FileWake(ctx context.Context, turnID string, filing Wake
 	return s.inner.FileWake(ctx, turnID, filing)
 }
 
-func (s *refusingStore) CountRunSend(ctx context.Context, turnID, job string, delta int) error {
-	if s.called("CountRunSend") {
-		return errRefusedCall
+func (s *refusingStore) JoinMeet(ctx context.Context, turnID string, id uuid.UUID) (bool, error) {
+	if s.called("JoinMeet") {
+		return false, errRefusedCall
 	}
-	return s.inner.CountRunSend(ctx, turnID, job, delta)
+	return s.inner.JoinMeet(ctx, turnID, id)
 }
 
 func (s *refusingStore) ListActiveOn(ctx context.Context, on RunsOn) ([]PendingRun, error) {

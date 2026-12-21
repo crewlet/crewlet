@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
+	"github.com/crewlet/crewlet/internal/redact/redacttest"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/toolname"
@@ -74,7 +75,7 @@ func postHold(t *testing.T, endpoint, method, body string) (*http.Response, stri
 }
 
 // A BOX'S REPORT REACHES THE SESSION WHOLE and its answer the box: a run with
-// no cap has no requests left to count, which is not none left.
+// no cap has no steps left to count, which is not none left.
 func TestABoxAsksWhatToDoWithWorkStillRunning(t *testing.T) {
 	t.Parallel()
 	var got []sandbox.HoldReport
@@ -85,7 +86,7 @@ func TestABoxAsksWhatToDoWithWorkStillRunning(t *testing.T) {
 		}
 	})
 	resp, body := postHold(t, endpoint, http.MethodPost,
-		`{"work":[{"id":"a1","kind":"subagent","name":"survey"}],"said":2,"tells":true,"requests_left":0,"later":1}`)
+		`{"work":[{"id":"a1","kind":"subagent","name":"survey"}],"said":2,"tells":true,"steps_left":0,"later":1}`)
 	var word mcpbridge.HoldWord
 	if err := json.Unmarshal([]byte(body), &word); err != nil || resp.StatusCode != http.StatusOK ||
 		word != (mcpbridge.HoldWord{Do: sandbox.HoldSay, Say: "choose", Said: 3}) {
@@ -95,7 +96,7 @@ func TestABoxAsksWhatToDoWithWorkStillRunning(t *testing.T) {
 		t.Errorf("a report of nothing running answered %d %s", resp.StatusCode, body)
 	}
 	want := []sandbox.HoldReport{{Work: []sandbox.HeldWork{{ID: "a1", Kind: sandbox.WorkSubagent, Name: "survey"}},
-		Said: 2, Tells: true}, {Work: []sandbox.HeldWork{}, RequestsLeft: -1}}
+		Said: 2, Tells: true}, {Work: []sandbox.HeldWork{}, StepsLeft: -1}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("the session was told %+v, want %+v", got, want)
 	}
@@ -147,6 +148,44 @@ func TestWorkWithAnIDNobodyCanRepeatIsKept(t *testing.T) {
 	for i, id := range ids(open("job-2"), "make watch")[:3] {
 		if id == kept[i] {
 			t.Errorf("another job's work of the same id is known by %q too", id)
+		}
+	}
+}
+
+// A HELD RUN'S WORK IS KEPT REDACTED, whatever the box sent: the route is
+// where the engine stops trusting the box, so a name holding a credential is
+// redacted and bounded before anything of the engine's sees it, and an id that
+// reads as one is kept under its stand-in.
+//
+// Mutations: take the names as the box sent them; keep a plain id redaction
+// would change.
+func TestAHeldRunsWorkIsKeptRedacted(t *testing.T) {
+	t.Parallel()
+	var got []sandbox.HeldWork
+	endpoint := openHold(t, func(s *mcpbridge.Session) {
+		s.Hold = func(_ context.Context, r sandbox.HoldReport) (mcpbridge.HoldWord, error) {
+			got = r.Work
+			return mcpbridge.HoldWord{Do: sandbox.HoldWait, WaitSeconds: 1}, nil
+		}
+	})
+	for _, shape := range redacttest.Shapes() {
+		name := "deploy --credential " + shape.Sample + " &"
+		report, _ := json.Marshal(map[string]any{"work": []map[string]string{{"id": "s1", "kind": "shell", "name": name}}})
+		if resp, body := postHold(t, endpoint, http.MethodPost, string(report)); resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s: answered %d %s, want the report taken", shape.Name, resp.StatusCode, body)
+		}
+		if len(got) != 1 || got[0].Name != sandbox.HeldName(name) || strings.Contains(got[0].Name, shape.Sample) {
+			t.Errorf("%s: the work is kept as %+v, want its name redacted", shape.Name, got)
+		}
+		if shape.Name != "anthropic-key" {
+			continue
+		}
+		report, _ = json.Marshal(map[string]any{"work": []map[string]string{{"id": shape.Sample, "kind": "shell"}}})
+		if resp, body := postHold(t, endpoint, http.MethodPost, string(report)); resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s: answered %d %s, want the report taken", shape.Name, resp.StatusCode, body)
+		}
+		if len(got) != 1 || got[0].ID == shape.Sample || !sandbox.ValidWorkID(got[0].ID) {
+			t.Errorf("work under a credential's id is kept as %+v, want a stand-in", got)
 		}
 	}
 }
@@ -236,5 +275,79 @@ func TestTheChoiceIsListedOnlyToARunThatIsAsked(t *testing.T) {
 	}
 	if names, _ := listed(t, openHold(t, nil)); !slices.Equal(names, []string{"read_page"}) {
 		t.Errorf("a run that is never asked is listed %v, want read_page alone", names)
+	}
+}
+
+// holdAwareStub is a tool whose description and answer name finish_run only to
+// a reader offered it, as ask_and_wait's do.
+type holdAwareStub struct{ stubTool }
+
+func (h *holdAwareStub) Description() string { return h.DescriptionAmong(nil) }
+
+func (h *holdAwareStub) DescriptionAmong(offered []string) string {
+	if slices.Contains(offered, toolname.FinishRun) {
+		return "Ask, keeping your work running with " + toolname.FinishRun + "."
+	}
+	return "Ask."
+}
+
+func (h *holdAwareStub) Call(ctx context.Context, _ map[string]any) (tools.Result, error) {
+	if tools.Offers(ctx, toolname.FinishRun) {
+		return tools.Result{Output: "Asked; " + toolname.FinishRun + " keeps the run open."}, nil
+	}
+	return tools.Result{Output: "Asked."}, nil
+}
+
+// A RUN IS TOLD OF ANOTHER TOOL ONLY WHERE ITS BRIDGE LISTS IT (ADR-0214): each
+// description is rendered among what the opening lists, not the surface's whole
+// offer, and every call carries that list, so a run whose box never asks, listed
+// no finish_run though its surface holds it, reads of that tool in no
+// description or answer, and one whose box asks reads of it in both.
+//
+// Mutations, each red: render the descriptions among the surface's active
+// names; put no list on a call, or let the surface's offer replace it.
+func TestARunIsToldOfAToolOnlyWhereItsBridgeListsIt(t *testing.T) {
+	t.Parallel()
+	for name, asks := range map[string]bool{"a run whose box asks": true, "a run whose box never asks": false} {
+		endpoint := openHold(t, func(s *mcpbridge.Session) {
+			reg := tools.NewRegistry()
+			for _, tool := range []tools.Callable{&holdAwareStub{stubTool{name: "ask"}},
+				&stubTool{name: toolname.FinishRun}} {
+				if err := reg.Register(tool, tools.OriginBuiltin); err != nil {
+					t.Fatalf("Register(%s): %v", tool.Name(), err)
+				}
+			}
+			s.Surface = tools.NewSurface("execute", reg.Snapshot(), []string{"ask", toolname.FinishRun}).
+				ForTurn(seatTurn())
+			if asks {
+				s.Hold = func(context.Context, sandbox.HoldReport) (mcpbridge.HoldWord, error) {
+					return mcpbridge.HoldWord{}, nil
+				}
+			}
+		})
+		sess := dial(t, endpoint)
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		res, err := sess.ListTools(ctx, nil)
+		cancel()
+		if err != nil {
+			t.Fatalf("%s: ListTools: %v", name, err)
+		}
+		var names []string
+		description := ""
+		for _, tool := range res.Tools {
+			names = append(names, tool.Name)
+			if tool.Name == "ask" {
+				description = tool.Description
+			}
+		}
+		if slices.Contains(names, toolname.FinishRun) != asks {
+			t.Fatalf("the premise: %s is listed %v", name, names)
+		}
+		answer := text(callTool(t, sess, "ask", map[string]any{}))
+		for where, said := range map[string]string{"the description": description, "the answer": answer} {
+			if strings.Contains(said, toolname.FinishRun) != asks {
+				t.Errorf("%s reads %s in %s: %q", name, toolname.FinishRun, where, said)
+			}
+		}
 	}
 }

@@ -994,38 +994,44 @@ func (a *acting) act(t *testing.T, events ...browser.Event) control.InputHeard {
 	}
 }
 
-// shown waits for the frame the box sent its hub tagged with the person's
+// shown waits for the frame the box sent its hub whose tag names the person's
 // batch seq, failing t on none within crossWithin.
 func (a *acting) shown(t *testing.T, seq int64) {
 	t.Helper()
 	a.hub.next(t, fmt.Sprintf("frame tagged with batch %d", seq), 0, func(h heard) bool {
-		return h.verb == "frame" && h.meta.Batch != nil && h.meta.Batch.Epoch == a.epoch && h.meta.Batch.Seq == seq
+		return h.verb == "frame" && namesBatch(h.meta.Batch, a.epoch, seq)
 	})
 }
 
-// tagged is whether a frame the box sent its hub carried the tag of the
-// person's batch seq.
+// tagged is whether a frame the box sent its hub named the person's batch seq
+// in its tag.
 func (a *acting) tagged(seq int64) bool {
 	a.hub.mu.Lock()
 	defer a.hub.mu.Unlock()
 	for _, h := range a.hub.all {
-		if b := h.meta.Batch; h.verb == "frame" && b != nil && b.Epoch == a.epoch && b.Seq == seq {
+		if h.verb == "frame" && namesBatch(h.meta.Batch, a.epoch, seq) {
 			return true
 		}
 	}
 	return false
 }
 
+// namesBatch is whether tag lists batch seq of epoch.
+func namesBatch(tag *browser.BatchTag, epoch, seq int64) bool {
+	return tag != nil && tag.Epoch == epoch && slices.Contains(tag.Seqs, seq)
+}
+
 // boxFigures is each box_ms the frames the box sent its hub carried for a
-// batch of the person's tenure, the first frame tagged with each batch.
+// batch of the person's tenure, the first frame whose tag's newest batch is
+// each, as the job's control takes them.
 func (a *acting) boxFigures() []int64 {
 	a.hub.mu.Lock()
 	defer a.hub.mu.Unlock()
 	seen := map[int64]bool{}
 	var figures []int64
 	for _, h := range a.hub.all {
-		if b := h.meta.Batch; h.verb == "frame" && b != nil && b.Epoch == a.epoch && !seen[b.Seq] {
-			seen[b.Seq] = true
+		if b := h.meta.Batch; h.verb == "frame" && b != nil && b.Epoch == a.epoch && !seen[b.Newest()] {
+			seen[b.Newest()] = true
 			figures = append(figures, b.BoxMS)
 		}
 	}
@@ -1088,8 +1094,11 @@ at('pick').addEventListener('change', () => beacon('pick-' + at('pick').value))
 // drop the guard (the box's); queue no batch; hand back no copied text, or no
 // figures; hand the control no tag; tell the screen of a batch under a dialog.
 func TestAPersonsClicksTypingAndAnswersLandInARealBrowserAcrossTheWire(t *testing.T) {
+	// THE BOX'S WINDOW IS NO SUBJECT OF THIS CASE: a loaded machine may draw a
+	// batch's change past it, which would be let go, so it is a minute here.
+	window := map[string]any{"frames": map[string]any{"tag_drop_ms": browser.MaxLatencyMS}}
 	boxhelpertest.Each(t, func(t *testing.T, env boxhelpertest.Env) {
-		c := crossHold(t, env, boxhelpertest.Options{})
+		c := crossHold(t, env, boxhelpertest.Options{Config: window})
 		c.page.Serve("/input", inputPage)
 		if r := c.model.Call("browser_navigate", map[string]any{"url": c.page.URL() + "input"}); r.Error != nil ||
 			r.IsError {

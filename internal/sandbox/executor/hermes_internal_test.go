@@ -81,6 +81,13 @@ func (w *writeLog) WriteFile(ctx context.Context, p string, content []byte) erro
 	return w.FakeSandbox.WriteFile(ctx, p, content)
 }
 
+// WriteFileStaged keeps the path as WriteFile does: a home file's write takes
+// it.
+func (w *writeLog) WriteFileStaged(ctx context.Context, p string, content []byte, stage string) error {
+	w.paths = append(w.paths, p)
+	return w.FakeSandbox.WriteFileStaged(ctx, p, content, stage)
+}
+
 // A HERMES RUN NAMES ITS SESSION ITSELF AND CREATES IT ONLY WHERE IT IS NEW:
 // the session is the runner's id as Hermes's title, `-c <id>` on every launch
 // and `--create-if-missing` only on one that starts it; a continued run is
@@ -1192,9 +1199,23 @@ func TestACarriedHermesSessionContinuesOnlyUnderItsLaunch(t *testing.T) {
 	})
 }
 
-// hermesCarry runs the carry script's command under the machine's python3 and
-// returns, for a dump, what it wrote; it fails the case where the script did
-// not answer ok.
+// hermesBoxSQLite runs the script at argv[1] with argv[2:] as python3 runs a
+// script, each SQLite connection it opens set as the box's Hermes opens one:
+// secure_delete off (testdata/hermes/0.23.3/searched/measured.txt), whatever
+// the machine's own SQLite was built with.
+const hermesBoxSQLite = `import runpy, sqlite3, sys
+connect = sqlite3.connect
+def box(*args, **kwargs):
+    db = connect(*args, **kwargs)
+    db.execute("pragma secure_delete = off")
+    return db
+sqlite3.connect = box
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")`
+
+// hermesCarry runs the carry script's command under the machine's python3,
+// its SQLite as the box's ([hermesBoxSQLite]), and returns, for a dump, what
+// it wrote; it fails the case where the script did not answer ok.
 func hermesCarry(t *testing.T, command string, args ...string) string {
 	t.Helper()
 	python := prereqtest.OnPath(t, "python3", "the case runs the run's carry script", "install python3")
@@ -1207,7 +1228,7 @@ func hermesCarry(t *testing.T, command string, args ...string) string {
 	if command == "dump" {
 		args = append(args, out)
 	}
-	answer, err := exec.Command(python, append([]string{"-I", carry, command}, args...)...).Output()
+	answer, err := exec.Command(python, append([]string{"-I", "-c", hermesBoxSQLite, carry, command}, args...)...).Output()
 	if err != nil || !strings.HasPrefix(string(answer), "crewlet-carry ok") {
 		t.Fatalf("%s: %v: %s", command, err, answer)
 	}

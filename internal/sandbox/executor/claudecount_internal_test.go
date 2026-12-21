@@ -1185,7 +1185,7 @@ func benchMeterAndScrub(b *testing.B, body []byte) {
 	b.Run("scrub", func(b *testing.B) {
 		for b.Loop() {
 			reopen := func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(archive)), nil }
-			if err := scrubArchive(archiveTar, bytes.NewReader(archive), reopen, io.Discard,
+			if err := scrubArchive(b.Context(), archiveTar, bytes.NewReader(archive), reopen, io.Discard,
 				newScrubber([]string{"sk-ant-not-real-secret"}), plainBounds(scrubPlainMax)); err != nil {
 				b.Fatalf("scrubArchive: %v", err)
 			}
@@ -1290,11 +1290,12 @@ func BenchmarkTheMainThreadReadAtItsBound(b *testing.B) {
 	}
 }
 
-// A COMPACTION IS ITS OWN AGENT'S REQUEST: a sub-agent's is the run's, and not
-// its main agent's.
+// NO AGENT'S COMPACTION IS A STEP OF IT: a boundary is spend, the main agent's
+// or a sub-agent's, so neither the run's count nor its main agent's moves.
 //
-// Mutation: count every boundary as the main agent's.
-func TestAClaudeSubAgentsCompactionIsNotItsMainAgents(t *testing.T) {
+// Mutation: count a sub-agent's boundary as the run's (mainRequests then drops
+// below Requests), or a main agent's as its own.
+func TestNoClaudeAgentsCompactionIsAStepOfIt(t *testing.T) {
 	t.Parallel()
 	dec := ClaudeCode{}.Events()
 	for _, line := range []string{
@@ -1304,7 +1305,7 @@ func TestAClaudeSubAgentsCompactionIsNotItsMainAgents(t *testing.T) {
 	} {
 		dec.Line([]byte(line))
 	}
-	if all, main := dec.Requests(), mainRequests(dec); all != 3 || main != 2 {
-		t.Errorf("the run made %d requests, its main agent %d; want 3 and 2", all, main)
+	if all, main := dec.Requests(), mainRequests(dec); all != 0 || main != 0 {
+		t.Errorf("three compactions counted %d steps, %d of its main agent's; want none", all, main)
 	}
 }

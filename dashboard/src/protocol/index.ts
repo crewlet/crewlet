@@ -44,6 +44,19 @@ export { keepsOperation, layoutOpID, newGateOpID } from "./gate.ts";
 export type { GateAction } from "./gate.ts";
 export { BROKER_FINDING_KINDS, BROKER_KINDS, BROKER_REMOVE_TIMEOUT_MS } from "./broker.ts";
 export type {
+  MeetAnswer,
+  MeetCaller,
+  MeetCloseReason,
+  MeetMessage,
+  MeetObjection,
+  MeetParticipant,
+  MeetParticipantState,
+  MeetReason,
+  MeetRow,
+  MeetsAnswer,
+  MeetVerdict,
+} from "./meet.ts";
+export type {
   BrokerFinding,
   BrokerFindingKind,
   BrokerKind,

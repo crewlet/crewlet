@@ -279,9 +279,11 @@ type homeKeeper interface {
 // leaves are taken out by name, every other entry kept, an edit made since
 // included: Go, not a shell command, so it is no [homeKeeper]. The clear before
 // every run, whichever harness it runs, calls it ([Runner.ClearArtifacts]); it
-// does nothing where nothing is held.
+// does nothing where nothing is held. A record of the run's a run left lost
+// ([shapeLost]) never fails it: what it then cannot take out stays, and it
+// answers what, for the launch's transcript ([sandbox.HomeLeft]).
 type homeMender interface {
-	mendHome(ctx context.Context, box sandbox.Sandbox, p Paths) error
+	mendHome(ctx context.Context, box sandbox.Sandbox, p Paths) ([]sandbox.HomeLeft, error)
 }
 
 // artifactDirHolder is a harness whose runs leave directories of their own in
@@ -314,6 +316,20 @@ func (r *Runner) ReadBoxPoint(ctx context.Context, box sandbox.Sandbox,
 	point.Charge = SessionTraits(r.harness.Name()).Charge
 	return point, err
 }
+
+// sessionSearcher is a harness that searches the sessions its own store holds
+// beside the one it runs in, which its script takes [sandbox.RunRequest.Searched]
+// into. Optional: a harness that is none is handed none.
+type sessionSearcher interface{ searchesSessions() bool }
+
+// SearchesSessions reports whether the runner's harness searches its store
+// ([sandbox.SessionSearcher]).
+func (r *Runner) SearchesSessions() bool {
+	s, ok := r.harness.(sessionSearcher)
+	return ok && s.searchesSessions()
+}
+
+var _ sandbox.SessionSearcher = (*Runner)(nil)
 
 // StartsFresh reports whether the runner's harness continues no earlier
 // session ([resumer]), so every launch on it starts one of its own.

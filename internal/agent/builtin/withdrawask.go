@@ -67,54 +67,85 @@ type withdrawAsk struct {
 	requesters Requesters
 }
 
-var _ tools.SeatCallable = (*withdrawAsk)(nil)
+var (
+	_ tools.SeatCallable   = (*withdrawAsk)(nil)
+	_ tools.DescribedAmong = (*withdrawAsk)(nil)
+)
 
 func (t *withdrawAsk) Name() string { return WithdrawAskTool }
 
-func (t *withdrawAsk) Description() string { return withdrawAskDescription }
+// Description is [withdrawAsk.DescriptionAmong] for a reader offered nothing
+// beside it.
+func (t *withdrawAsk) Description() string { return t.DescriptionAmong(nil) }
 
-// withdrawAskDescription is the tool's contract as a model reads it.
-var withdrawAskDescription = "Withdraw a question you asked that is still open, or a call your " +
-	"executor holds for a person's approval, when it no longer fits: your access changed, " +
-	"the work moved on, or other work now covers it. Name a question on a work item with `item` " +
-	"and `ask` (the question's comment id), or a question or held call your executor waits on " +
-	"with `run` (its turn id). `reason` is required and is what the person reads in their " +
-	"Inbox: say why, in one or two sentences. When you record work that covers a question you " +
-	"asked (a pull request that now runs what you asked a person to run, another work item), " +
-	"withdraw the question in the same step and name that work in `replaced_by`, so the " +
-	"person is not left answering what no longer needs them. A question's options never " +
-	"change once asked, so to re-word a question or change its options, withdraw it and ask " +
-	"again with `" + toolname.CommentOnWorkItem + "`."
+// DescriptionAmong is the tool's contract as a model offered the tools named in
+// offered reads it: of each half the tool is wired with ([WithdrawDeps]) and of
+// no other, since a seat of a company on another tracker or none never asked a
+// question on a work item, and asking again with the comment tool only where
+// offered holds it.
+func (t *withdrawAsk) DescriptionAmong(offered []string) string {
+	what, named, covered := "a question you asked that is still open, or a call your executor "+
+		"holds for a person's approval", "Name a question on a work item with `item` and `ask` "+
+		"(the question's comment id), or a question or held call your executor waits on with "+
+		"`run` (its turn id).", "name that work in `replaced_by`"
+	switch {
+	case !t.deps.tracker():
+		what, named, covered = "a question your executor asked a person that is still open, or a "+
+			"call it holds for a person's approval", "Name it with `run`, the turn id of the run "+
+			"that waits on it.", "say in `reason` what covers it"
+	case t.deps.Desk == nil:
+		what, named = "a question you asked on a work item that is still open", "Name it with "+
+			"`item` and `ask` (the question's comment id)."
+	}
+	again := "withdraw it and ask again"
+	if slices.Contains(offered, toolname.CommentOnWorkItem) {
+		again += " with `" + toolname.CommentOnWorkItem + "`"
+	}
+	return "Withdraw " + what + ", when it no longer fits: your access changed, the work moved " +
+		"on, or other work now covers it. " + named + " `reason` is required and is what the " +
+		"person reads in their Inbox: say why, in one or two sentences. When you record work that " +
+		"covers a question you asked (a pull request that now runs what you asked a person to " +
+		"run, another work item), withdraw the question in the same step and " + covered + ", so " +
+		"the person is not left answering what no longer needs them. A question's options never " +
+		"change once asked, so to re-word a question or change its options, " + again + "."
+}
 
+// Parameters is the arguments of each half the tool is wired with: a question
+// on a work item (`item`, `ask`, `replaced_by`) and what a run waits on (`run`).
 func (t *withdrawAsk) Parameters() map[string]any {
-	return map[string]any{
-		"type": "object",
-		"properties": map[string]any{
-			"item": map[string]any{
-				"type":        "string",
-				"description": "The work item the question is on. " + itemRef,
-			},
-			"ask": map[string]any{
-				"type":        "string",
-				"description": "The question's comment id on that item. It must be yours and still open.",
-			},
-			"run": map[string]any{
-				"type": "string",
-				"description": "The turn id of your executor run that waits on a person for a " +
-					"question or a held call. Instead of `item` and `ask`.",
-			},
-			"reason": map[string]any{
-				"type":        "string",
-				"description": "Why you withdraw it, as the person who reads it should hear it.",
-			},
-			"replaced_by": map[string]any{
-				"type": "string",
-				"description": "What now covers the question, with `item` and `ask`: a link, " +
-					"such as a pull request's URL, or another work item. The person sees it " +
-					"beside your reason. For a work item: " + itemRef,
-			},
+	properties := map[string]any{
+		"reason": map[string]any{
+			"type":        "string",
+			"description": "Why you withdraw it, as the person who reads it should hear it.",
 		},
-		"required": []any{"reason"},
+	}
+	if t.deps.tracker() {
+		properties["item"] = map[string]any{
+			"type":        "string",
+			"description": "The work item the question is on. " + itemRef,
+		}
+		properties["ask"] = map[string]any{
+			"type":        "string",
+			"description": "The question's comment id on that item. It must be yours and still open.",
+		}
+		properties["replaced_by"] = map[string]any{
+			"type": "string",
+			"description": "What now covers the question, with `item` and `ask`: a link, " +
+				"such as a pull request's URL, or another work item. The person sees it " +
+				"beside your reason. For a work item: " + itemRef,
+		}
+	}
+	if t.deps.Desk != nil {
+		run := "The turn id of your executor run that waits on a person for a question or a held call."
+		if t.deps.tracker() {
+			run += " Instead of `item` and `ask`."
+		}
+		properties["run"] = map[string]any{"type": "string", "description": run}
+	}
+	return map[string]any{
+		"type":       "object",
+		"properties": properties,
+		"required":   []any{"reason"},
 	}
 }
 
@@ -161,6 +192,12 @@ func (t *withdrawAsk) CallForTurn(ctx context.Context, turn *turnctx.Turn, args 
 	case item != "" && ask != "":
 		return t.withdrawQuestion(ctx, turn, workingForSeat(ceiling), item, ask, reason, args)
 	}
+	switch {
+	case !t.deps.tracker():
+		return failed(WithdrawAskTool + " needs `run` (what your executor waits on)."), nil
+	case t.deps.Desk == nil:
+		return failed(WithdrawAskTool + " needs `item` and `ask` (a question on a work item)."), nil
+	}
 	return failed(WithdrawAskTool + " needs `item` and `ask` (a question on a work item) or " +
 		"`run` (what your executor waits on)."), nil
 }
@@ -184,7 +221,7 @@ func (t *withdrawAsk) withdrawRun(ctx context.Context, ceiling authz.Ceiling, se
 	if refusal := t.mayWithdrawRun(ctx, ceiling, run); refusal != nil {
 		return *refusal, nil
 	}
-	if run.Ending != nil || !slices.Contains(sandbox.Awaiting, run.Status) ||
+	if !run.QuestionWaits() ||
 		(run.HeldCall == nil && run.Question == "") {
 		return refused(tools.RefusalNotRunning, fmt.Sprintf("Run %s does not wait on a person "+
 			"now: it was answered, or it moved on. Nothing is withdrawn.", run.TurnID)), nil
@@ -207,10 +244,15 @@ func (t *withdrawAsk) withdrawRun(ctx context.Context, ceiling authz.Ceiling, se
 			"seat", seat, "error", err.Error())
 		outcome = statelog.OutcomeUnknown
 	}
+	carries := "once your seat is free"
+	if run.AwaitsHeldAnswer(run.LaunchID) {
+		// HELD OPEN, its work still running: told at its box's next report (ADR-0213).
+		carries = "within about half a minute, as it goes on with its work"
+	}
 	result := map[string]any{
 		"withdrawn": what, "run": run.TurnID, "launch_id": run.LaunchID,
 		"outcome": string(outcome),
-		"note": "The run carries on, told you withdrew it and why, once your seat is free; " +
+		"note": "The run carries on, told you withdrew it and why, " + carries + "; " +
 			"the person no longer sees it waiting.",
 	}
 	if answerID != uuid.Nil {

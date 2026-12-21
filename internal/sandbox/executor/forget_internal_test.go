@@ -1,7 +1,7 @@
 package executor
 
 import (
-	"strings"
+	"slices"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -24,14 +24,20 @@ func TestAKeptBoxForgetsItsSessions(t *testing.T) {
 		t.Fatalf("the keep ran %d commands, want the clear and the digests' removal", len(execs))
 	}
 	cleared := reusedBoxClear(t)
-	if execs[len(execs)-2].Command != cleared {
-		t.Errorf("the keep's first command is %q, want the reused box's clear %q", execs[len(execs)-2].Command, cleared)
+	if got := ClearOf(t, box); execs[len(execs)-2].Command != ". "+shellword.Quote(PathsFor(box).ClearScript()) ||
+		got != cleared {
+		t.Errorf("the keep's first command is %q, sourcing %q; want the reused box's clear %q",
+			execs[len(execs)-2].Command, got, cleared)
 	}
-	if got, want := execs[len(execs)-1].Command, "rm -f "+shellword.Quote(PathsFor(box).SessionDigests()); got != want {
-		t.Errorf("the keep's last command is %q, want %q", got, want)
+	if gone, ok := ClearedPaths(execs[len(execs)-1].Command); !ok || len(gone) != 1 ||
+		gone[0] != shellword.Quote(PathsFor(box).SessionDigests()) {
+		t.Errorf("the keep's last command is %q, want the clear of the digests alone", execs[len(execs)-1].Command)
 	}
-	if !strings.Contains(cleared, "rm -f ") {
-		t.Errorf("the clear %q removes nothing", cleared)
+	removed, ok := ClearedPaths(cleared)
+	for _, path := range []string{PathsFor(box).SessionRecord(), PathsFor(box).SessionCapture()} {
+		if !ok || !slices.Contains(removed, shellword.Quote(path)) {
+			t.Errorf("the clear %q leaves the session's %s", cleared, path)
+		}
 	}
 }
 
@@ -39,9 +45,8 @@ func TestAKeptBoxForgetsItsSessions(t *testing.T) {
 func reusedBoxClear(t *testing.T) string {
 	t.Helper()
 	box := sandbox.NewFakeSandbox("box-1")
-	if err := NewClaudeCode().ClearArtifacts(t.Context(), box); err != nil {
+	if _, err := NewClaudeCode().ClearArtifacts(t.Context(), box); err != nil {
 		t.Fatalf("ClearArtifacts: %v", err)
 	}
-	execs := box.Execs()
-	return execs[len(execs)-1].Command
+	return ClearOf(t, box)
 }

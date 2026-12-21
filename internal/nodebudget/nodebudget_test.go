@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/gitlet/cache"
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc"
 	"github.com/crewlet/crewlet/internal/nodebudget"
@@ -77,10 +78,58 @@ func TestANodesLinesAreItsPoolsItsPageCacheAndItsReadLane(t *testing.T) {
 		if want := reads * gitproc.ReadMemory; l.ReadLane != want {
 			t.Errorf("the read lane is %d, want %d slots at %d", l.ReadLane, reads, gitproc.ReadMemory)
 		}
-		if l.Kept() != l.Runtime+l.Answers+l.PageCache+l.ReadLane || l.Outside() != l.PageCache+l.ReadLane {
-			t.Errorf("lines %+v: kept %d, outside %d, want every line and the page cache with the read lane",
-				l, l.Kept(), l.Outside())
+		if l.Kept() != l.Runtime+l.Answers+l.PageCache+l.ReadLane+l.Rebuild ||
+			l.Outside() != l.PageCache+l.ReadLane+l.Rebuild {
+			t.Errorf("lines %+v: kept %d, outside %d, want every line, and the page cache with the read lane "+
+				"and the rebuilds", l, l.Kept(), l.Outside())
 		}
+	}
+}
+
+// A NODE HOSTING BOXES KEEPS ONE SESSION STORE'S REBUILD AT THE BOUND, outside
+// the runtime: the memory its rebuilds share, the data and main stack every
+// child of theirs is held within, whatever its memory; a node hosting none
+// keeps none.
+//
+// The deployment guide states the line and how a store's share is figured.
+//
+// Mutations, each red: keep no rebuild line; keep it inside the runtime (out
+// of Outside); keep it on a node hosting no boxes; change the share's base or
+// its multiple; leave the stack out of it.
+func TestANodeHostingBoxesKeepsOneStoreRebuildAtTheBound(t *testing.T) {
+	t.Parallel()
+	for _, memory := range []int64{4 << 30, 64 << 30} {
+		l := seatsNode(8, "claude-code").WithSets(memory, 0, 0)
+		if l.Rebuild != executorkeep.StoreRoomMemoryBytes {
+			t.Errorf("at %d bytes: the rebuild line is %d, want the rebuilds' room, %d", memory, l.Rebuild,
+				executorkeep.StoreRoomMemoryBytes)
+		}
+		bare := l
+		bare.Rebuild = 0
+		if l.Outside()-bare.Outside() != l.Rebuild || l.Kept()-bare.Kept() != l.Rebuild {
+			t.Errorf("at %d bytes: the rebuild line is not held outside the runtime and kept", memory)
+		}
+	}
+	if l := (nodebudget.Node{Conns: 32}).Of(8<<30, 0); l.Rebuild != 0 {
+		t.Errorf("a node hosting no boxes keeps a rebuild line of %d, want none", l.Rebuild)
+	}
+	raw, err := os.ReadFile(filepath.Join(sourcetree.Root(t), "docs", "guides", "deployment.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	room := executorkeep.StoreRoomMemoryBytes >> 20
+	want := fmt.Sprintf("the memory they share, %d %03d MiB, one store at the bound (%d MiB: %d MiB its "+
+		"process may hold before its limit, 64 MiB and eleven times its store, and %d MiB for its main "+
+		"thread's stack)", room/1000, room%1000, executorkeep.StoreMaxBytes>>20,
+		executorkeep.StoreRebuildBaseBytes>>20, executorkeep.StoreRebuildStackBytes>>20)
+	if executorkeep.StoreRoomMemoryBytes%(1<<20) != 0 ||
+		executorkeep.StoreRoomMemoryBytes != executorkeep.StoreRebuildDataBytes(executorkeep.StoreMaxBytes)+
+			executorkeep.StoreRebuildStackBytes ||
+		executorkeep.StoreRebuildDataBytes(0) != executorkeep.StoreRebuildBaseBytes+64<<20 ||
+		executorkeep.StoreRebuildDataBytes(1<<20)-executorkeep.StoreRebuildDataBytes(0) != 11<<20 ||
+		!strings.Contains(strings.Join(strings.Fields(string(raw)), " "), want) {
+		t.Errorf("docs/guides/deployment.md does not say %q of a rebuild's memory, its base, 64 MiB, eleven "+
+			"times its store and its main stack", want)
 	}
 }
 
@@ -155,8 +204,8 @@ func TestANodeKeepsItsBoxesAfterTheEnginesLinesARunAndGitletsShape(t *testing.T)
 		cores  int
 		gitlet int64
 	}{
-		{4 * gib, 2, least},
-		{8 * gib, 4, 2 * gitproc.CoreMemory},
+		{7 * gib, 2, least},
+		{11 * gib, 4, 2 * gitproc.CoreMemory},
 		{16 * gib, 4, 4 * gitproc.CoreMemory},
 	} {
 		l := seatsNode(tc.cores, "claude-code").Of(tc.memory, tc.cores)
@@ -173,9 +222,9 @@ func TestANodeKeepsItsBoxesAfterTheEnginesLinesARunAndGitletsShape(t *testing.T)
 			t.Errorf("%d GiB: the boxes keep %d MiB, want the rest past the engine's %d and Gitlet's %d, "+
 				"and at least one run of %d", tc.memory/gib, l.Boxes>>20, engine>>20, tc.gitlet>>20, base>>20)
 		}
-		if l.Outside() != l.PageCache+l.ReadLane+l.Boxes {
-			t.Errorf("%d GiB: outside the runtime %d, want the page cache, the read lane and the boxes",
-				tc.memory/gib, l.Outside())
+		if l.Outside() != l.PageCache+l.ReadLane+l.Rebuild+l.Boxes {
+			t.Errorf("%d GiB: outside the runtime %d, want the page cache, the read lane, the rebuilds and "+
+				"the boxes", tc.memory/gib, l.Outside())
 		}
 	}
 	// AND AT EVERY SIZE BETWEEN, so a core backed before the run's floor is
@@ -246,7 +295,7 @@ func TestANodeServingNoGitletKeepsTheEnginesShareBesideItsBoxes(t *testing.T) {
 		t.Errorf("the engine's own share is %d, want Gitlet's serving figure once, %d", l.Serving,
 			cache.ServingMemoryPerCore)
 	}
-	if l.Kept() != memory || l.Boxes != memory-(l.Runtime+l.Answers+l.PageCache+l.Serving) {
+	if l.Kept() != memory || l.Boxes != memory-(l.Runtime+l.Answers+l.PageCache+l.Serving+l.Rebuild) {
 		t.Errorf("lines %+v keep %d of %d: the boxes take the rest past the engine's", l, l.Kept(), memory)
 	}
 	if floor, by := n.BoxFloor(); floor != baseOf(t, "opencode") || by != "opencode" {
@@ -259,7 +308,7 @@ func TestANodeServingNoGitletKeepsTheEnginesShareBesideItsBoxes(t *testing.T) {
 	}
 	none := seatsNode(cores)
 	if got := none.Of(memory, 0); got.Serving != 0 || got.Boxes != 0 ||
-		got.Kept() != got.Runtime+got.Answers+got.PageCache+got.ReadLane {
+		got.Kept() != got.Runtime+got.Answers+got.PageCache+got.ReadLane+got.Rebuild {
 		t.Errorf("a node with no box runs keeps %+v, want its lines as before", got)
 	}
 }
@@ -655,7 +704,7 @@ func TestADirectRunIsWeighedWithItsSupervisor(t *testing.T) {
 // THE DEPLOYMENT GUIDE STATES THE READINGS A NODE KEEPS, as this build sizes
 // them: the floor and its two parts, the most a node whose boxes have memory of
 // their own keeps, and what a two-core node of Claude Code's direct runs keeps
-// at three sizes. A bound that grows moves every one of them.
+// at three sizes it boots at. A bound that grows moves every one of them.
 //
 // Mutation: state any figure as it was.
 func TestTheDeploymentGuideStatesTheReadingsANodeKeeps(t *testing.T) {
@@ -665,7 +714,13 @@ func TestTheDeploymentGuideStatesTheReadingsANodeKeeps(t *testing.T) {
 		t.Fatal(err)
 	}
 	page := strings.Join(strings.Fields(string(raw)), " ")
-	mib := func(n int64) string { return fmt.Sprintf("%.0f MiB", float64(n)/(1<<20)) }
+	mib := func(n int64) string { // thousands spaced, as the guide writes them
+		whole := fmt.Sprintf("%.0f", float64(n)/(1<<20))
+		if len(whole) > 3 {
+			whole = whole[:len(whole)-3] + " " + whole[len(whole)-3:]
+		}
+		return whole + " MiB"
+	}
 	tenth := func(n int64) string { return fmt.Sprintf("%.1f MiB", float64(n)/(1<<20)) }
 	const gib = int64(1) << 30
 	budget := func(n nodebudget.Node, memory int64) int64 { return n.WithSets(memory, 0, 0).ReadingBudget }
@@ -682,10 +737,11 @@ func TestTheDeploymentGuideStatesTheReadingsANodeKeeps(t *testing.T) {
 		"heaviest runner's): " + tenth(executor.ReadingsFloorBytes()) + ", " + mib(nodebudget.ReadingsFloorLine()) +
 			" of the runtime's line",
 		"at most " + mib(most) + " at the defaults, " + mib(executor.ReadingPoolBytes(most)*10/9) +
-			" of the runtime's line, which such a node reaches from about 8 GiB (" + mib(budget(unlined, 4*gib)) +
-			" at 4 GiB)",
-		"A node of two cores with a line of Claude Code's `direct` runs keeps " + mib(budget(claude, 4*gib)) +
-			" at 4 GiB, " + mib(budget(claude, 8*gib)) + " at 8 GiB and " + mib(budget(claude, 16*gib)) + " at 16 GiB.",
+			" of the runtime's line, which such a node reaches from about 8 GiB (" + mib(budget(unlined, 7*gib)) +
+			" at 7 GiB)",
+		"A node of two cores with a line of Claude Code's `direct` runs keeps " + mib(budget(claude, 8*gib)) +
+			" at 8 GiB, " + mib(budget(claude, 16*gib)) + " at 16 GiB and " + mib(budget(claude, 32*gib)) +
+			" at 32 GiB.",
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("docs/guides/deployment.md does not say %q", want)

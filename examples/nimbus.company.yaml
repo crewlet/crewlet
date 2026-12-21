@@ -915,18 +915,18 @@ units:
               channel and the ENG project's pages.
           # ``each`` again, but for coaching: every direct member runs its own
           # weekly 1:1 with its manager (the CTO).  The engine does the fan-out,
-          # so there is no long manager turn opening N channels.  A 1:1 is
-          # private, so it runs on an A2A channel (a2a_ask) — NOT chat or a work item.
+          # so there is no long manager turn calling N meets.  A 1:1 runs as a
+          # meet (call_meet) — NOT chat or a work item.
           # See the "Manager 1:1" playbook page (LEAD project) and
           # docs/concepts/one-on-ones.md.
           - name: weekly-1on1
             cron: "0 14 * * 4"            # 14:00 every Thursday
             task: >
-              Hold your weekly 1:1 with your manager. Open it on a private A2A
-              channel with a2a_ask (a 1:1 is private — do NOT use chat or a work item),
-              and put the whole review in the one brief — what you shipped, where
-              you are blocked, and the feedback you want — because your manager
-              answers it in one reply. Note the action items you agree on.
+              Hold your weekly 1:1 with your manager: call them into a meet with
+              call_meet and open with the whole review — what you shipped, where
+              you are blocked, and the feedback you want. If they cannot join,
+              send them a direct message saying the 1:1 is open to a meet.
+              Post the action items you agree on where the work lives.
               Follow the "Manager 1:1" playbook page (LEAD project).
         roles:
           - name: Agent SWE

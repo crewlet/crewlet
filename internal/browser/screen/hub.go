@@ -278,7 +278,11 @@ func (h *Hub) Frame(ctx context.Context, meta string, read func() ([]byte, error
 		h.control.Frame(m.Batch)
 	}
 	if len(h.leases) > 0 {
-		h.frame = &frame{Meta: m, JPEG: jpeg}
+		f := &frame{Meta: m, JPEG: jpeg}
+		if h.frame != h.sentFrame {
+			f = f.after(h.frame)
+		}
+		h.frame = f
 		h.changedLocked()
 	}
 	return nil

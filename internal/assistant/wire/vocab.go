@@ -553,8 +553,7 @@ const (
 	ResourceSchedule  ResourceKind = "schedule"
 	ResourceView      ResourceKind = "view"
 	// ResourceRoom is a room of the company's own chat (Chatlet): a named
-	// room or a direct conversation. Not "channel", which is the frame's
-	// word for an A2A channel.
+	// room or a direct conversation.
 	ResourceRoom ResourceKind = "room"
 	// ResourceAtlasEntry is one entry of the company's atlas (ADR-0126),
 	// named by the id its kind and key derive: the frame's `atlas` object,

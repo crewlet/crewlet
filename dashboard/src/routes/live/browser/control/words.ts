@@ -181,6 +181,15 @@ export const HELD_WORDS = "The agent's browser calls are refused until you are d
 export const WAYS_OUT_WORDS = "Hand it back to say how it went, or let go to say nothing.";
 
 /**
+ * That leaving the screen lets go too, saying nothing: the last panel showing
+ * the browser going ends the hold (`store.ts`), and drops a note not yet
+ * handed back, which the form says beside it.
+ */
+export const LEAVING_WORDS = "Leaving this screen lets go.";
+export const LEAVING_NOTE_WORDS =
+  "Leaving this screen before you hand it back lets go without your note.";
+
+/**
  * A hold whose picture is not shown: `press` is what the panel calls showing
  * it again, or null where the panel draws nothing that does and keeps the hold.
  * Neither names Let go, which the hand-back's open form does not offer.
@@ -204,9 +213,15 @@ export function handBackTitle(agent: string): Sentence {
   return ["Hand ", ...whose(agent), " browser back"];
 }
 
-/** The note a hand-back carries, and who reads it. */
+/**
+ * The note a hand-back carries, and what keeps it: the hold's record on the
+ * turn's trace, which administrators read, and the agent's session, since the
+ * agent is shown it, which the seat, its leads and administrators read where
+ * the company keeps sessions (docs/concepts/code-sandbox.md).
+ */
 export const NOTE_LABEL = "What should the agent know?";
-export const NOTE_HELPER = "The agent is shown it, and the trace keeps it.";
+export const NOTE_HELPER =
+  "The agent is shown it. The turn's trace keeps it, and so does the agent's session where your company keeps sessions.";
 
 /**
  * Why a hand-back is held: words still being dictated into the note, which
@@ -361,7 +376,8 @@ export const ARMING_WORDS =
 /**
  * The idle warning: its first figure the take's answer's, and how long is
  * left, `leftMs`, said down to the minute, which a deadline is safest said
- * short of; with the hand-back's form open, `handing`, what to do before then.
+ * short of; where handing it back is all that is left to do, `handing` (its
+ * form open, or a box that plays no input), to do so before then.
  * Not `lib/ago.ts`' words, which round and call an instant past "just now":
  * the end is heard up to a renewal after it, so the warning can stand past it.
  */

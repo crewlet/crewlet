@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/seataccess"
+	"github.com/crewlet/crewlet/internal/toolname"
 )
 
 // A SEAT IS TOLD THE GRANTS ITS CREDENTIAL HOLDS, each with where it applies,
@@ -34,7 +35,7 @@ func TestASeatIsToldTheGrantsItsCredentialHolds(t *testing.T) {
 	cf.Grants = []seataccess.Grant{{Permission: "Origin Write", Scope: []string{"example.com"}}}
 	in.Observed[seataccess.LaneCloudflare] = cf
 	now := capability.Take(in)
-	text := capability.YourAccess(now)
+	text := capability.YourAccess(now, []string{toolname.RequestAccess})
 	for _, want := range []string{
 		"Beside it: Origin Write on example.com until 2026-11-15 18:00 UTC, for one change to api.example.com.",
 		"When Cloudflare refuses a call for a permission you lack (403 \"request is not authorized\"), ask for " +
@@ -68,6 +69,46 @@ func TestASeatIsToldTheGrantsItsCredentialHolds(t *testing.T) {
 	for _, ch := range capability.Diff(old, now) {
 		if ch.Kind == capability.ChangeGrantAdded {
 			t.Errorf("a baseline from before grants were told took one as a change: %+v", ch)
+		}
+	}
+}
+
+// "YOUR ACCESS" NAMES REQUEST_ACCESS ONLY TO A SEAT OFFERED IT, as a seat of a
+// company running no Worklet is not: the way to more access, and to the one
+// permission a vendor refused, is the tool where the seat holds it and a
+// message to an administrator where it does not, read from the seat's offer,
+// never from its snapshot.
+//
+// Mutation: name the tool whatever the offer, in the opening or in a lane's
+// line, and this goes red.
+func TestYourAccessNamesRequestAccessOnlyToASeatOfferedIt(t *testing.T) {
+	t.Parallel()
+	snap := capability.Take(input(company()))
+	refused := "When Cloudflare refuses a call for a permission you lack (403 \"request is not authorized\"), "
+	for name, tc := range map[string]struct {
+		offered []string
+		named   bool
+		want    []string
+	}{
+		"a seat offered it": {[]string{toolname.CommentOnWorkItem, toolname.RequestAccess}, true, []string{
+			"only an administrator changes it: ask one for more with `request_access`. This is current",
+			refused + "ask for that one permission with request_access; never ask a person to change " +
+				"your credential at Cloudflare by hand.",
+		}},
+		"a seat offered no request_access": {[]string{toolname.SubmitWork}, false, []string{
+			"only an administrator changes it: ask one for more in a message. This is current",
+			refused + "ask an administrator for that one permission in a message; never ask a person to " +
+				"change your credential at Cloudflare by hand.",
+		}},
+	} {
+		text := capability.YourAccess(snap, tc.offered)
+		if strings.Contains(text, toolname.RequestAccess) != tc.named {
+			t.Errorf("%s: names %s: %v, want %v:\n%s", name, toolname.RequestAccess, !tc.named, tc.named, text)
+		}
+		for _, want := range tc.want {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s: Your access lacks %q:\n%s", name, want, text)
+			}
 		}
 	}
 }

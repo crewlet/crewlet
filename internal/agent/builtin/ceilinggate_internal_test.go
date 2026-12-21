@@ -10,6 +10,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/mcp"
@@ -159,7 +160,7 @@ func TestAnInToolDecisionIsHeldToTheCeiling(t *testing.T) {
 	ran := &atomic.Int64{}
 	// A row the gate leaves alone (no app), whose tool decides a Worklet verb
 	// inside itself.
-	tool := gate(rowTool{name: string(authz.ActionColleagueAsk), authorize: authorize,
+	tool := gate(rowTool{name: string(authz.ActionMeetCall), authorize: authorize,
 		asks: []authz.Action{authz.ActionWorkCreate}, ran: ran}, authorize, people)
 	res, _, err := tools.Invoke(t.Context(), tools.Invocation{Name: tool.Name(), Tool: tool,
 		Args: tools.ArgsOf(tool, false, map[string]any{}), AsSeat: true, Turn: opsBotTurn("mallory")})
@@ -217,7 +218,7 @@ func TestOneCallComposesItsRequesterOnce(t *testing.T) {
 			t.Fatalf("%s answered %+v (%v), want it run", tool.Name(), res, err)
 		}
 	}
-	thrice := gate(rowTool{name: string(authz.ActionColleagueAsk), authorize: authorize, ran: &atomic.Int64{},
+	thrice := gate(rowTool{name: string(authz.ActionMeetCall), authorize: authorize, ran: &atomic.Int64{},
 		asks: []authz.Action{authz.ActionWorkCreate, authz.ActionWorkCreate, authz.ActionWorkCreate}},
 		authorize, people)
 	invoke(thrice)
@@ -228,7 +229,7 @@ func TestOneCallComposesItsRequesterOnce(t *testing.T) {
 	if n := asked.Load(); n != 2 {
 		t.Errorf("the next call composed %d requesters in all, want a fresh one (2)", n)
 	}
-	appless := gate(rowTool{name: string(authz.ActionColleagueAsk), authorize: authorize, ran: &atomic.Int64{}},
+	appless := gate(rowTool{name: string(authz.ActionMeetCall), authorize: authorize, ran: &atomic.Int64{}},
 		authorize, people)
 	invoke(appless)
 	if n := asked.Load(); n != 2 {
@@ -312,7 +313,7 @@ func TestATokensWorkUsesTheAppsItHolds(t *testing.T) {
 		if subjectOf[string(verb)].inTool {
 			// A ROW ITS TOOL DECIDES, asked from inside a tool whose own row
 			// names no app — as the comment tool asks it.
-			row = rowTool{name: string(authz.ActionColleagueAsk), authorize: authorize,
+			row = rowTool{name: string(authz.ActionMeetCall), authorize: authorize,
 				asks: []authz.Action{verb}, ran: &atomic.Int64{}}
 		}
 		tool := gate(row, authorize, people)
@@ -451,5 +452,37 @@ func TestACallsCeilingIsReadAsTheGateBoundIt(t *testing.T) {
 	c, bound, err := CallCeiling(bindCeiling(iam.WithPrincipal(ctx, seat), turn, r))
 	if !bound || err != nil || c.Kind != authz.CeilingRequester || c.Principal.Seat != "jane" {
 		t.Fatalf("a turn jane woke reads %v (bound %v, %v)", c, bound, err)
+	}
+}
+
+// A RUN'S ROW TELLS A STRANGER'S TURN FROM THE SEAT'S OWN WORK by the kind of
+// ceiling its turn composes to from identity alone: a turn an unknown sender
+// woke is a stranger's; one nobody woke, and one its own act woke, the seat's
+// own; a person's and a credential's carrying apps a requester's; a
+// credential's carrying none a stranger's, as the gate composes each.
+//
+// Mutation: read a turn an unknown sender woke as nobody's, or a credential's
+// carrying no apps as a requester's, and this goes red.
+func TestATurnsCeilingKindTellsAStrangersTurnFromTheSeatsOwn(t *testing.T) {
+	t.Parallel()
+	stranger := opsBotTurn("")
+	stranger.Senders = []types.CanonicalIdentity{{ExternalID: "U0STRANGER", Platform: "slack"}}
+	own := opsBotTurn("")
+	own.Senders = []types.CanonicalIdentity{{Handle: "ops-bot"}}
+	for name, tc := range map[string]struct {
+		turn *turnctx.Turn
+		want authz.CeilingKind
+	}{
+		"an unknown sender's":          {stranger, authz.CeilingStranger},
+		"nobody's":                     {opsBotTurn(""), authz.CeilingNone},
+		"its own act's":                {own, authz.CeilingNone},
+		"a person's":                   {opsBotTurn("lena"), authz.CeilingRequester},
+		"a credential's carrying apps": {tokenTurn("token:ci", iam.GrantWorklet), authz.CeilingRequester},
+		"a credential's carrying none": {tokenTurn("token:ci"), authz.CeilingStranger},
+		"no turn":                      {nil, authz.CeilingNone},
+	} {
+		if got := TurnCeilingKind(tc.turn, "ops-bot"); got != tc.want {
+			t.Errorf("%s turn records ceiling %q, want %q", name, got, tc.want)
+		}
 	}
 }

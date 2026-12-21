@@ -41,10 +41,10 @@ func TestARunWhoseBoxStopsReportingIsEnded(t *testing.T) {
 		first, then *HoldReport
 		fired       int
 	}{
-		"silent once it asked":   {first: &HoldReport{Work: []HeldWork{subWork}, RequestsLeft: -1}, fired: 1},
+		"silent once it asked":   {first: &HoldReport{Work: []HeldWork{subWork}, StepsLeft: -1}, fired: 1},
 		"silent once it held":    {first: &HoldReport{Work: []HeldWork{subWork}, Deaf: true}, fired: 1},
 		"still holding":          {first: &HoldReport{Work: []HeldWork{subWork}, Deaf: true}, then: &HoldReport{Work: []HeldWork{subWork}, Deaf: true}},
-		"its agent in a turn":    {first: &HoldReport{Work: []HeldWork{subWork}, RequestsLeft: -1}, then: &HoldReport{Working: true}},
+		"its agent in a turn":    {first: &HoldReport{Work: []HeldWork{subWork}, StepsLeft: -1}, then: &HoldReport{Working: true}},
 		"told to end":            {first: &HoldReport{}},
 		"a run that never asked": {},
 	} {
@@ -453,9 +453,10 @@ func TestAnEndForSilenceIsRecordedAndSaysWhy(t *testing.T) {
 }
 
 // A HELD RUN WHOSE AGENT ASKED A PERSON ENDS ONCE ITS BOX RESTS SINCE, whether
-// or not a report lands, since only its end puts the question to them: it parks
-// on its question, recorded as stopped to ask, not failed. A box in a turn, or
-// at rest only before the question, holds on.
+// or not a report lands, where no landed report put the question while it held
+// (TestAHeldRunWhoseQuestionWasPutIsNotEndedForIt): only its end puts it then.
+// It parks on its question, recorded as stopped to ask, not failed. A box in a
+// turn, or at rest only before the question, holds on.
 //
 // Mutations: end on any rest; take a turn's try for a rest; collect it without
 // its question.

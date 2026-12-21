@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/gitref"
 	"github.com/crewlet/crewlet/internal/hostbox"
 	"github.com/crewlet/crewlet/internal/logging"
@@ -151,7 +152,7 @@ type Spec struct {
 
 	// CredentialRules is, by a path of CredentialFiles, the rule a local box
 	// seeds that file and writes it back by (harnessprofile.FileRule): a mixed
-	// file's login fields alone, a refresh's token fields alone, and only a
+	// file's login fields alone, the fields a refresh rewrites alone, and only a
 	// copy of the seeded login's account. A file with none is seeded whole and
 	// never written back.
 	CredentialRules map[string]harnessprofile.FileRule
@@ -414,6 +415,16 @@ type RunHandle struct {
 	// answers, says nothing either way.
 	BridgeUnconnected bool
 
+	// SearchedNotWritten is each of [RunRequest.Searched] the runner could not
+	// write into the box, and why, which its run does not search.
+	SearchedNotWritten []executorkeep.SearchedLeftOut
+
+	// HomeLeft is what the clear before the job's launch could not take out of
+	// its harness's home, a killed run's record of it lost, which the job's
+	// transcript says ([LaunchRecord.HomeLeft]); a later read takes it from
+	// the record, each valid pair once.
+	HomeLeft []HomeLeft
+
 	// BridgeHolderChanged says the job is collected for another node than the
 	// one that launched it: its seat moved since the launch, so a connection
 	// the node serving its bridge saw may have been lost with that node before
@@ -485,6 +496,43 @@ type Result struct {
 	ShellsStopped     []string
 	ShellsStoppedMore int
 
+	// Scheduled names the jobs the run scheduled in its harness's own
+	// scheduler that were still pending as it ended, by schedule and prompt,
+	// which a later run may fire where its harness keeps them; TimedOut names the work its
+	// harness's own time limit stopped before it finished. Each bounded as
+	// [BoundShells] bounds a shell's name, its More counting the rest, and set
+	// by a runner's collection off its harness's records; the run's report
+	// says both ([harnessLeftText]). No mark: neither is missing from the
+	// answer unsaid, its agent was told of a stop, and a job is the run's own.
+	Scheduled     []string
+	ScheduledMore int
+	TimedOut      []string
+	TimedOutMore  int
+
+	// Folded names the jobs of its harness's own scheduler whose fire its
+	// harness folded into the turn of a note the engine gave the run, by
+	// schedule and prompt: the agent read the prompt there, and no turn of the
+	// job's own ran. Dropped names the other jobs due then whose fires the
+	// harness may have dropped as it did so, and DroppedUnnamed says it may have
+	// dropped others the runner could not name. Bounded and set as [Scheduled];
+	// the run's report says them ([harnessLeftText]). No mark: the agent was
+	// not asked to act on them, and a job is the run's own.
+	Folded         []string
+	FoldedMore     int
+	Dropped        []string
+	DroppedMore    int
+	DroppedUnnamed bool
+
+	// NotesKept names, by the hook and what it said, each person's note its
+	// harness's own hook kept from the agent: the note was not delivered, and
+	// the run went on, as the hook is the person's own. Bounded and set as
+	// [Scheduled]; the run's report says them ([harnessLeftText]). No mark: a
+	// block that cut the agent's work short says so in its entry, and fails
+	// the run where no later turn carried that work on (Qwen Code's drained
+	// note, internal/sandbox/executor's qwenEvents).
+	NotesKept     []string
+	NotesKeptMore int
+
 	// SessionID is the harness session the run worked in, as its harness reported it
 	// or, where it reported nothing — or nothing shaped as a harness's session
 	// id — as the run's script recorded it before the harness started.
@@ -512,12 +560,25 @@ type Result struct {
 	// ([BoundFellBack]): the line it is read from is a file in the box.
 	FellBack string
 
-	// FellBackRefused says the run fell back ([Result.FellBack]) because its
-	// harness would not load the session's history, which its script judged
-	// before the harness started (Hermes Agent's alone, a history past its
-	// client's frame): [executorkeep.LossResumeRefused] rather than
-	// [executorkeep.LossRestoreFailed] ([finalNotContinued]). The box's word.
-	FellBackRefused bool
+	// FellBackRefusal is the loss under which the run's script refused the
+	// session before its harness started, where it fell back for that
+	// ([Result.FellBack], [ResumeRefuser]): its verdict's loss in place of
+	// [executorkeep.LossRestoreFailed] ([finalNotContinued]). "" where the
+	// script refused none. The box's word, as its runner's own loss.
+	FellBackRefusal executorkeep.Loss
+
+	// SearchSkipped is each of [RunRequest.Searched] the run's script did not
+	// take into its harness's store, by session id, and why: the box's word,
+	// read off its record, each id one a harness mints and each why one this
+	// build names, at most [executorkeep.SearchedMaxSessions].
+	SearchSkipped []executorkeep.SearchedLeftOut
+
+	// SearchUnremoved is why the run's script could not delete from its
+	// harness's store the sessions an earlier run in the box took in that this
+	// run was not handed, or holds changed, so it built the store again from
+	// the run's own session: the box's word, unbounded here and held to its
+	// bound where the record is published. "" where it deleted them, or none.
+	SearchUnremoved string
 
 	// HarnessVersion is the release of the harness that ran, as its `--version` gave
 	// it ("2.1.310"), read by the run's script in the box; "" where it
@@ -571,6 +632,21 @@ type Result struct {
 	// to the node that collects, which could not tell it from a cap's.
 	AskedPastHarness bool
 
+	// EndedAtDeadline says the read judged the job it ended ended at its turn's
+	// deadline: recorded so, or past it on the fleet's clock as the read began.
+	// Set by the read of the box, never by a runner, and carried to the node
+	// that collects: ONE JUDGMENT of the end ([engineEndOf]), never made again at
+	// a later clock reading, where a deadline passing mid-collection would turn
+	// an end the read kept a question for into one that withdraws it.
+	EndedAtDeadline bool
+
+	// Withdrawn is the question a collection withdrew ([RunHold.Withdrawn]) from
+	// a run read at no engine's end, a job that finished by itself: said in the
+	// run's report ([runReport]), as an ending's note says it at every other end
+	// ([cutShort]), so the seat is told whatever the person was. Set by the
+	// collection, never by a runner.
+	Withdrawn string `json:"withdrawn,omitempty"`
+
 	// Kept is what the read that collected this result kept of the job's
 	// session ([Coordinator.takeCapture]), made on the node whose host the
 	// box is on and carried back with the result to whichever node collects,
@@ -586,6 +662,14 @@ type Result struct {
 	// coordinator, never by a runner; empty from a host of an older build,
 	// which is never read as an own run.
 	HarnessEnd HarnessEnd
+
+	// HoldSaid is the newest note of the hold its agent was given, by its number:
+	// the run's own stream where its harness says it there, and its record of
+	// tries ([HoldTries.Given]), read only for a run whose answer was said while
+	// it was held and not yet reported taken: what tells an answer the agent had
+	// from one it never saw, so a run is never both told and resumed with it
+	// (ADR-0213). Zero, from a host of an older build too, is no note given.
+	HoldSaid int `json:"hold_said,omitempty"`
 
 	// LastRequest is what the newest request of the session the job's box ran
 	// carried, as the run's own account measured it once the job was over
@@ -736,8 +820,9 @@ type Result struct {
 	// past its cap too.
 	StoppedAtCap bool
 
-	// TurnCapExceeded says the run's stream shows more model requests than
-	// the round cap its launch handed it ([RunHandle.TurnCap],
+	// TurnCapExceeded says the engine's count of the run, off its stream or
+	// the record that replaces it, shows more agent steps than the round
+	// cap its launch handed it ([RunHandle.TurnCap],
 	// types.ExecutorErrorTurnCapExceeded): whatever held the cap in its box
 	// did not, so the run fails whatever it reported. Set by the runner's
 	// collection, never a decoder, from the engine's own cap; and by the
@@ -1273,6 +1358,10 @@ type HoldTries struct {
 	// Rested is the last try made with the main agent at rest, a turn's beat
 	// never: what says a run that asked a person may end ([HeldAsked]).
 	Rested *time.Duration
+	// Given is the number of the newest note the box's agent was given, written
+	// as its harness puts the note in the session, before the agent acts on
+	// it; zero for none.
+	Given int
 }
 
 // HoldAsker is the optional word of a runner whose box asks the engine what to
@@ -1356,6 +1445,17 @@ type RunRequest struct {
 	// format the runner's, or the run is refused.
 	Carried *CarriedSession
 
+	// Searched is the seat's other sessions ([Coordinator.searchedSessions]),
+	// for a runner whose harness searches the sessions of its own store
+	// ([SessionSearcher]): each opened as it is written into the box, one
+	// that cannot be dropped and named ([RunHandle.SearchedNotWritten]), and
+	// taken into the store by the run's script beside the session it runs in,
+	// a run starting one of its own included. At most
+	// [executorkeep.SearchedMaxSessions], each of the runner's harness and
+	// format; any for another runner, or past those, refuses the run
+	// (internal/sandbox/executor's Runner.refuseSearched).
+	Searched []SearchedSession
+
 	// PlansReset says a person reset the plans of the session Resume names
 	// since its turn read the conversation ([executorkeep.TurnRow.PlansReset]):
 	// a runner keeping them apart from the transcript removes the session's
@@ -1374,12 +1474,11 @@ type RunRequest struct {
 	// where Resume is: a run that starts a session is handed Brief.
 	FreshBrief string
 
-	// RefusedBrief is FreshBrief told under resume_refused, for a runner whose
-	// script starts a session of its own where its harness would not load the
-	// one continued ([ResumeRefuser]): the script hands it in FreshBrief's
-	// place on that verdict alone, so the model reads the loss the record
-	// says ([Result.FellBackRefused]). Empty for every other runner, and
-	// where FreshBrief is.
+	// RefusedBrief is FreshBrief told under the loss a runner's script refuses
+	// to resume a session under ([ResumeRefuser]): the script hands it in
+	// FreshBrief's place on that verdict alone, so the model reads the loss
+	// the record says ([Result.FellBackRefusal]). Empty for every other
+	// runner, and where FreshBrief is.
 	RefusedBrief string
 
 	Env map[string]string
@@ -1419,6 +1518,13 @@ type RunRequest struct {
 	// entry and it never reaches Muse Code's runner.
 	WebDenied bool
 
+	// Workflows is the entry's `workflows`: the run may start its harness's own
+	// multi-agent workflows where [RunRequest.WorkflowsOn] says. Only a harness
+	// whose workflows this build holds to the run's charge and cap is handed
+	// it; config refuses it on any other (docs/concepts/llm-backends.md,
+	// "Workflows").
+	Workflows bool
+
 	// MCPServers are the MCP servers the engine hands the run, keyed by
 	// server name: its tool bridge, and the seat's servers that run in its
 	// box. SERVER-LEVEL ONLY — there is no per-tool allowlist, because the
@@ -1448,6 +1554,13 @@ type RunRequest struct {
 	// `Delivered:` line only for what it delivered somewhere else: a line
 	// for a push the record already names is the same delivery said twice.
 	ReportedRepos []string
+
+	// RepoConfig is the seat's trust in repositories' own config for the
+	// run's harness, with the key of each Gitlet repository the run is
+	// granted ([RepoConfigLaunch]). Nil where the harness loads no
+	// repository's config at a trusted digest, or the launch carries none: a
+	// runner whose harness does then loads no checkout's config.
+	RepoConfig *RepoConfigLaunch
 
 	// Skills are skills the run's harness is handed as its OWN — see [Skill]:
 	// written where the harness reads skills of its own, listed to its model
@@ -1485,6 +1598,15 @@ type RunRequest struct {
 	// is left exactly as the box and the repository configure it.
 	Attribution *CommitAttribution
 }
+
+// WorkflowsOn reports whether the run is offered its harness's own workflows:
+// its entry turns them on ([RunRequest.Workflows]) and it has a turn cap. The
+// cap is the only bound on any harness's workflow agents, which its own turn
+// limit does not stop and whose spend is charged only once the run ends.
+// Config refuses an uncapped seat on such an entry; a revision applied past
+// that rule (a newer peer's) still runs none uncapped. The one rule every
+// runner reads.
+func (r RunRequest) WorkflowsOn() bool { return r.Workflows && r.Limits.MaxTurns > 0 }
 
 // SkillNamespace is what a run's harness lists every skill of
 // [RunRequest.Skills] under: `crewlet:<name>` ([Skill.Listed]).

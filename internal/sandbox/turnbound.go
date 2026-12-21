@@ -103,6 +103,13 @@ func (c *Coordinator) completeAtDeadline(ctx context.Context, ev types.ExecutorF
 			return err
 		}
 	}
+	// AN ANSWER ITS AGENT WAS GIVEN WHILE HELD is announced and taken here too,
+	// as at any completion ([Coordinator.takeSaidAnswer]): no resume follows to
+	// announce it, and its announcement at its record may have been lost.
+	var stop bool
+	if run, stop, err = c.takeSaidAnswer(ctx, run, result, fence); stop {
+		return err
+	}
 	c.endAtDeadline(ctx, run, why, result.DeliveredRefs, result.DeliveredRefsElided)
 	return nil
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
@@ -38,9 +39,9 @@ const (
 	// harnessColumns are a file row's columns, its content included, and
 	// harnessBareColumns the same with the content left out, its presence
 	// alone told.
-	harnessColumns = `path, kind, format, digest, size, executable, kept_bytes, content IS NOT NULL, content, object,
+	harnessColumns = `path, kind, format, digest, size, executable, unloaded, kept_bytes, content IS NOT NULL, content, object,
 		object_hash, object_size, content_key, written_by, written_at`
-	harnessBareColumns = `path, kind, format, digest, size, executable, kept_bytes, content IS NOT NULL, '', object,
+	harnessBareColumns = `path, kind, format, digest, size, executable, unloaded, kept_bytes, content IS NOT NULL, '', object,
 		object_hash, object_size, content_key, written_by, written_at`
 
 	// harnessSetStatement is one harness's files of a seat, in path order;
@@ -99,6 +100,11 @@ type HarnessFile struct {
 	// Executable is whether a launch restores it with its executable bit.
 	Executable bool
 
+	// Unloaded is whether its harness keeps it and never loads it
+	// ([executorkeep.FileChange]'s Unloaded): a full set gives its room to a
+	// file the harness loads ([executorkeep.LeftEvicted]).
+	Unloaded bool
+
 	// Inline says the row holds the content, which Content then is, unless
 	// the read left contents out. Otherwise Object names the sealed object
 	// holding it under ContentKey ([SessionStore.OpenHarnessFile]).
@@ -149,6 +155,29 @@ func (s HarnessSet) Bytes() int64 {
 		n += f.KeptBytes
 	}
 	return n
+}
+
+// SkillRecords is each file of the set that keeps skills' records by name
+// ([executorkeep.SkillRecords], by formats) and whose harness loads the skill
+// at dir: the files a delete of dir takes its record out of, unless another
+// skill the set holds carries its name.
+func (s HarnessSet) SkillRecords(formats executorkeep.Formats, dir string) []HarnessFile {
+	isSkill := func(d string) bool {
+		for _, f := range s.Files {
+			if f.Kind == executorkeep.FileSkill && f.Path == d+"/"+executorkeep.SkillFile {
+				return true
+			}
+		}
+		return false
+	}
+	var out []HarnessFile
+	for _, f := range s.Files {
+		records, ok := formats[f.Format].(executorkeep.SkillRecords)
+		if ok && !strings.HasPrefix(f.Path, dir+"/") && records.Loads(f.Path, dir, isSkill) {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // HarnessRead is one harness's set as [Reader.HarnessSet] answers it, where it
@@ -323,7 +352,7 @@ func scanHarnessFile(row rowScanner, handle, harness string) (HarnessFile, error
 		objectSize, at  int64
 		inline          bool
 	)
-	if err := row.Scan(&f.Path, &kind, &f.Format, &f.Digest, &f.Size, &f.Executable, &f.KeptBytes, &inline,
+	if err := row.Scan(&f.Path, &kind, &f.Format, &f.Digest, &f.Size, &f.Executable, &f.Unloaded, &f.KeptBytes, &inline,
 		&content, &object, &objectHash, &objectSize, &f.ContentKey, &f.WrittenBy, &at); err != nil {
 		return HarnessFile{}, err
 	}

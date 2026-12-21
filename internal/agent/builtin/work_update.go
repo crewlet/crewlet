@@ -38,11 +38,22 @@ type updateWorkItem struct {
 	deps WorkDeps
 }
 
-var _ tools.SeatCallable = (*updateWorkItem)(nil)
+var (
+	_ tools.SeatCallable   = (*updateWorkItem)(nil)
+	_ tools.DescribedAmong = (*updateWorkItem)(nil)
+)
 
 func (t *updateWorkItem) Name() string { return UpdateWorkItemTool }
 
-func (t *updateWorkItem) Description() string {
+// Description is [updateWorkItem.DescriptionAmong] for a reader offered
+// nothing beside it.
+func (t *updateWorkItem) Description() string { return t.DescriptionAmong(nil) }
+
+// DescriptionAmong is the tool for a reader offered the tools named in offered:
+// the withdrawal a dependency that answers a question makes, and where an atlas
+// entry's id is read, each named where the reader holds that tool, which a
+// person's assistant does not for withdraw_ask (ADR-0214).
+func (t *updateWorkItem) DescriptionAmong(offered []string) string {
 	return "Change a work item: its status, assignee, priority, title, " +
 		"description, labels, checklists, or whether you watch it; or answer, " +
 		"with `verified`, the check it asks you to make. Only the " +
@@ -51,7 +62,12 @@ func (t *updateWorkItem) Description() string {
 		"`reviewer`. Say WHY you closed something with " +
 		worklet.CommentOnWorkTool + " — an item that went to `cancelled` with no " +
 		"word is one somebody has to reconstruct. Closing as a duplicate " +
-		"also names the item that survives, in `duplicate_of`."
+		"also names the item that survives, in `duplicate_of`." +
+		ifOffered(offered, WithdrawAskTool, " When what you add to `waiting_on` covers a question you asked a "+
+			"person on this item, withdraw that question in the same step with "+WithdrawAskTool+
+			" and `replaced_by`.") +
+		ifOffered(offered, AtlasSearchTool, " An atlas entry's id is the one "+AtlasSearchTool+" answers.") +
+		strings.TrimSuffix(" "+projectReadsSentence(offered, ", and the labels it declares with "), " ")
 }
 
 func (t *updateWorkItem) Parameters() map[string]any {
@@ -80,7 +96,7 @@ func (t *updateWorkItem) Parameters() map[string]any {
 			"labels": map[string]any{
 				"type": "array",
 				"description": "REPLACES the item's labels. Each must be a " +
-					"tag this project declares — " + worklet.DescribeProjectTool + " lists them.",
+					"tag this project declares.",
 				"items": map[string]any{"type": "string"},
 			},
 			"labels_create_missing": map[string]any{
@@ -119,19 +135,16 @@ func (t *updateWorkItem) Parameters() map[string]any {
 			},
 			"waiting_on": setArgSchema("The items this one is blocked BY. " + itemRefs +
 				" A pull request under the company's GitHub owners, by its URL, blocks it " +
-				"until it merges or closes, when you are told to update the item. When it " +
-				"covers a question you asked a person on this item, withdraw that question " +
-				"in the same step with " + WithdrawAskTool + " and `replaced_by`."),
+				"until it merges or closes, when you are told to update the item."),
 			"blocking":     setArgSchema("The items blocked BY this one. " + itemRefs),
 			"linked":       setArgSchema("Related items, with no blocking meaning. " + itemRefs),
 			"linked_pages": setArgSchema("Knowledge-base pages this item references, by page id."),
 			"linked_entries": setArgSchema("Entries of the company's atlas this item touches (the " +
-				"servers, services, databases, domains or accounts the work changes), each by its id " +
-				"as " + AtlasSearchTool + " answers it, or by its exact name or key."),
+				"servers, services, databases, domains or accounts the work changes), each by its " +
+				"atlas id, or by its exact name or key."),
 			"fields": map[string]any{
 				"type": "object",
-				"description": "Custom fields, keyed by SLUG — read them with " +
-					worklet.GetWorkCatalogueTool + " or " + worklet.DescribeProjectTool + ". A value is " +
+				"description": "Custom fields, keyed by SLUG. A value is " +
 					"checked against the field's own declaration and refused " +
 					"naming the rule, never rounded or coerced to fit; null " +
 					"clears a field.",

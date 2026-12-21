@@ -206,10 +206,10 @@ member never blocks the others and none continues another's session. It
 resolves **direct** roles only, never descendant units.
 
 A standup is just a scheduled task: the runner does any fan-in with the tools it
-has (`a2a_ask`, Slack reads, the roster). There is no "standup" primitive; the
+has (a meet, Slack reads, the roster). There is no "standup" primitive; the
 same shape covers retros, sprint kickoffs, demo-prep, on-call handoffs and
-[manager 1:1s](one-on-ones.md) (an `each` schedule where each report opens a
-private A2A review with its manager).
+[manager 1:1s](one-on-ones.md) (an `each` schedule where each report calls its
+manager into a meet).
 
 ---
 
@@ -580,8 +580,8 @@ outlives the node and the turn that set it
   `list_followups` lists the seat's pending ones and `cancel_followup` takes one
   off ([Tools & MCP](../guides/tools-and-mcp.md#built-in-tools)). The seat, the
   turn and whom it works for come from the turn, never an argument. A harness's
-  own scheduling, cron and loop tools are off in a seat's run, which ends with
-  its turn: these are how an agent comes back to work later.
+  own scheduling, cron and loop tools, which some harnesses offer in a run,
+  start no turn of the seat's: these are how an agent comes back to work later.
 - **Fired by the same tick, sent until it is confirmed.** Each tick reads the
   follow-ups due across every seat and sends each through the dispatcher a
   schedule's fire takes: claimed in the `fires` slot (scope `followup`, the

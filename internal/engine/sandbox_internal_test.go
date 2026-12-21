@@ -246,12 +246,11 @@ roles:
 	if run.model != text {
 		t.Errorf("the run's model = %q, want %q, the value every text call passes", run.model, text)
 	}
-	// The run is a script quoted for `sh -c`; its quoting undone, the model
-	// is an argument of its own.
+	// In the run's script the model is an argument of its own.
 	req := sandbox.RunRequest{Brief: "x", Model: run.model}
-	cmd := executor.OpenCode{}.Command(req, executor.OpenCode{}.Session(req), executor.Paths{}, "")
-	if script := strings.ReplaceAll(cmd, `'\''`, "'"); !strings.Contains(script, "--model '"+text+"'") {
-		t.Errorf("the agent run gave:\n%s\nwant --model %q, the value every text call passes", cmd, text)
+	script := executor.OpenCode{}.Script(req, executor.OpenCode{}.Session(req), executor.Paths{}, "")
+	if !strings.Contains(script, "--model '"+text+"'") {
+		t.Errorf("the agent run gave:\n%s\nwant --model %q, the value every text call passes", script, text)
 	}
 }
 
@@ -356,7 +355,7 @@ roles:
 	rules := run.fileRules()
 	for rel, source := range files {
 		if rules[rel].Name != filepath.Base(source) || len(rules[rel].RefreshKeys) == 0 {
-			t.Errorf("%s is handed the rule %+v, want its own, naming the token fields it carries back", rel, rules[rel])
+			t.Errorf("%s is handed the rule %+v, want its own, naming the fields it carries back", rel, rules[rel])
 		}
 	}
 	if env["CLAUDE_CODE_OAUTH_TOKEN"] != "sk-ant-oat-travelling" {

@@ -197,10 +197,12 @@ var failureEvents = map[string]struct{}{
 }
 
 // executorEvents feed the running-executors panel: started → tracked;
-// clarification → awaiting a person; completed, failed or stopped → dropped.
+// clarification → awaiting a person; answered → waiting on nobody; completed,
+// failed or stopped → dropped.
 var executorEvents = map[string]struct{}{
 	"executor_launched": {},
 	"executor_asked":    {},
+	"executor_answered": {},
 	"executor_finished": {},
 	"executor_failed":   {},
 	"executor_stopped":  {},
@@ -641,6 +643,13 @@ func (s *LiveState) Apply(env *Envelope) (change Change) {
 		return s.applyWaiting(payload)
 	}
 
+	// A ROW'S WRITE, announced by the data node that wrote it: pushed for the
+	// screens reading that row to ask for it again, and never a feed row.
+	if env.Type == "event_recorded" {
+		change.Recorded = true
+		return change
+	}
+
 	// The in-flight call is stream-only: update it, but never let it into
 	// the persisted-event buffer.
 	if env.Type == "agent_turn_progress" {
@@ -1049,9 +1058,9 @@ func (s *LiveState) recordEvent(env *Envelope) {
 		// Read off the envelope Apply just stamped, rather than derived a
 		// second time: one derivation is what keeps the live row and the
 		// seeded one agreeing about the same event.
-		Failed:    env.Failed,
-		AgentID:   env.AgentID,
-		ChannelID: env.ChannelID,
+		Failed:  env.Failed,
+		AgentID: env.AgentID,
+		MeetID:  env.MeetID,
 	}
 	s.feed = append(s.feed, row)
 	s.trimFeed()

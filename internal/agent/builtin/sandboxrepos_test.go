@@ -225,7 +225,7 @@ func TestARunsCheckoutCarriesWhomItsTurnWorksFor(t *testing.T) {
 		woke func(turn *turnctx.Turn)
 		want *types.WorkingFor
 	}{
-		{"a colleague's ask", func(turn *turnctx.Turn) { turn.Requester = "agent-ceo" },
+		{"a meet's call", func(turn *turnctx.Turn) { turn.Requester = "agent-ceo" },
 			heldByCodeRequester("agent-ceo")},
 		{"a person's ask", func(turn *turnctx.Turn) { turn.Requester = "founder" },
 			heldByCodeRequester("founder")},

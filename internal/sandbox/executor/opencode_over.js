@@ -11,26 +11,20 @@
 //
 // WHERE THE RUN ASKS THE ENGINE (the `hold` option, its hold route) the word is
 // the engine's `end` and nothing else: asked each time the main agent rests with
-// a subagent or a shell still running (hold_ask.js). It then stands for good,
-// its first line `STEP ended`, since what is left running is to be stopped.
+// a subagent or a shell still running, through the note helper's hold client
+// (`helper`, its hold-stdio adapter, whose lines internal/notehelper's
+// holdstdio.go gives). It then stands for good, its first line `STEP ended`,
+// since what is left running is to be stopped.
 
 import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
-
-import { askHold } from "./hold_ask.js"
+import { boundedName, holdThrough, unheardClock } from "./hold_client.mjs"
 
 // SEEN_IDS is opencode_count.js's window, for its reason: each instance's
 // subscription hears an event, and a copy heard late would undo a later one.
 const SEEN_IDS = 4096
 
-// UNHEARD_MS is how long a note given to the session may go undelivered before
-// it counts as not given: the engine then says it again, under the same id.
-const UNHEARD_MS = 60_000
-
 // PROMPT_MS bounds the call that gives one.
 const PROMPT_MS = 30_000
-
-// NAME_CHARS bounds what a piece of work is named by in a report.
-const NAME_CHARS = 400
 
 const states = (globalThis[Symbol.for("crewlet.over")] ??= new Map())
 
@@ -55,6 +49,8 @@ const stateFor = (file, main, hold, prompt) => {
   let note
   let heard = 0
   let tell = () => {}
+  // deliver keeps a note in front of the agent in the record of tries.
+  let deliver = () => {}
   const busy = () => !begun || working.has(main) || untold.size > 0
   const say = () => {
     const over = hold ? told : !busy() && working.size === 0 && shells.size > 0
@@ -105,14 +101,16 @@ const stateFor = (file, main, hold, prompt) => {
       if (d.sessionID === main) step = d.assistantMessageID
     },
     "session.inbox.delivered": (d) => {
-      if (given.has(d.inboxID)) note = { said: given.get(d.inboxID), delivered: true }
+      if (!given.has(d.inboxID)) return
+      note = { said: given.get(d.inboxID), delivered: true }
+      deliver(note.said)
     },
     "shell.created": (d) => shells.set(d.info?.id, { command: d.info?.command, owner: d.info?.metadata?.sessionID }),
     "shell.exited": (d) => shells.delete(d.id),
     "shell.deleted": (d) => shells.delete(d.id),
   }
   if (hold) {
-    const named = (id, kind, name) => ({ id: String(id), kind, name: String(name ?? "").slice(0, NAME_CHARS) })
+    const named = (id, kind, name) => ({ id: String(id), kind, name: boundedName(String(name ?? "")) })
     // A SHELL OF A SUBAGENT STILL AT WORK IS THAT SUBAGENT'S: each command it runs
     // is one (2.3.2), and listed they would have the main agent asked about each.
     const work = () => [
@@ -125,20 +123,21 @@ const stateFor = (file, main, hold, prompt) => {
     const report = () => {
       const left = work()
       const resting = !busy() && note === undefined
-      if (!resting) return asked ? { work: left, said: heard, tells: true, working: true } : null
+      if (!resting) return asked ? { work: left, said: heard, working: true } : null
       if (left.length === 0) return null
       asked = true
-      const requests = hold.requests()
-      return { work: left, said: heard, tells: true, ...(requests === undefined ? {} : { requests_left: requests }) }
+      const stepsLeft = hold.stepsLeft()
+      return { work: left, said: heard, ...(stepsLeft === undefined ? {} : { steps_left: stepsLeft }) }
     }
-    const changed = askHold({
+    const { changed, delivered } = holdThrough({
+      helper: hold.helper,
       url: hold.url,
       tries: hold.tries,
       report,
       // A REPEAT IS ADMITTED ONCE: OpenCode answers one under an id it holds with
       // the first (2.3.2), so a note said again is never put to the agent twice.
       async say(text, number) {
-        if (number === heard) {
+        if (number <= heard) {
           changed()
           return true
         }
@@ -153,7 +152,10 @@ const stateFor = (file, main, hold, prompt) => {
           tell()
           return true
         }
-        setTimeout(undelivered, UNHEARD_MS)
+        // NOT GIVEN once it has gone the hold's unheardMs undelivered with the
+        // main agent at rest: while the agent works, OpenCode's inbox holds the
+        // note behind its turn, and the engine then says it again under its id.
+        unheardClock({ unheardMs: hold.unheardMs, waiting: () => working.has(main), over: () => note !== mine, lost: undelivered })
         try {
           await Promise.race([prompt({ sessionID: main, id, text }), new Promise((done) => setTimeout(done, PROMPT_MS))])
         } catch {
@@ -166,6 +168,7 @@ const stateFor = (file, main, hold, prompt) => {
         say()
       },
     })
+    deliver = delivered
     const key = () => (!busy() && note === undefined ? JSON.stringify(work().map((w) => w.id)) : "")
     let last = ""
     tell = () => {
@@ -200,10 +203,11 @@ export default {
     const file = ctx?.options?.file
     const main = globalThis.process?.env?.CREWLET_RUN_SESSION ?? ""
     if (typeof file !== "string" || file === "" || main === "") return undefined
-    const { hold: url, tries, notes, count, cap } = ctx.options
-    // requests is what is left under the run's cap, undefined with none, off the
-    // count opencode_count.js keeps; none left where that cannot be read.
-    const requests = () => {
+    const { hold: url, helper, tries, notes, count, cap, unheardMs } = ctx.options
+    // stepsLeft is what is left under the run's cap, undefined with none, off the
+    // count opencode_count.js keeps (its answered requests); none left where that
+    // cannot be read.
+    const stepsLeft = () => {
       if (!(cap > 0)) return undefined
       try {
         return Math.max(0, cap - JSON.parse(readFileSync(count, "utf8")).requests) || 0
@@ -211,7 +215,7 @@ export default {
         return 0
       }
     }
-    const asks = typeof url === "string" && url !== "" ? { url, tries, notes, requests } : undefined
+    const asks = typeof url === "string" && url !== "" ? { url, helper, tries, notes, stepsLeft, unheardMs } : undefined
     const state = stateFor(file, main, asks, (note) => ctx.session.prompt(note))
     // For the server's whole life, as opencode_count.js listens.
     const listen = async () => {

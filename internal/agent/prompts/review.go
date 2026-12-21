@@ -57,12 +57,6 @@ const ReviewHeader = "\n## REVIEW phase" +
 	"reach in `notes`; the next round reaches them with its own tools, " +
 	"wherever the work lives."
 
-// reviewA2ARule names the agent-to-agent tool among the ways the next round
-// can reach somebody, rendered only where the seat holds it
-// ([ReviewInput.OffersA2A]): a reviewer told to send a round to a tool the
-// seat does not have writes notes the next round can only fail to follow.
-const reviewA2ARule = " An agent colleague is reached with `" + toolname.A2AAsk + "`."
-
 // reviewBlockedOutcome closes the blocked rule: the two answers past "not
 // yet", and the one obligation no handoff discharges. The rule splits on
 // whether the log shows the person told: once asked, their reply re-triggers
@@ -129,10 +123,6 @@ type ReviewInput struct {
 	// and then dropped rather than "(none)": its absence can mean only that,
 	// and the header refers to it conditionally.
 	EarlierIterations string
-
-	// OffersA2A is whether the seat holds a2a_ask, which gates the blocked
-	// rule's naming it among the ways the next round reaches a colleague.
-	OffersA2A bool
 
 	// Skills is the tool-skill registry: a skill listing the review phase
 	// surfaces here, keyed on MCPServers, though Review has no domain tools,
@@ -276,7 +266,7 @@ func heldUntil(by coord.BrowserControlEnd, result browser.HandBackResult) string
 		}
 		return ", and handed it back"
 	case coord.ControlLapsed:
-		return ", until Crewlet stopped hearing from them"
+		return ", until their control timed out"
 	case coord.ControlIdle:
 		return ", until it went without their input past the hold's idle limit"
 	case coord.ControlJobEnded:
@@ -325,14 +315,10 @@ func RefusedReplies(replies []RefusedReply) string {
 	return strings.Join(lines, "\n")
 }
 
-// reviewHeader is [ReviewHeader] with the rule that holds only for some seats:
-// a function of the seat's surface, never the round, so it stays byte-stable.
-func reviewHeader(in ReviewInput) string {
-	header := ReviewHeader
-	if in.OffersA2A {
-		header += reviewA2ARule
-	}
-	return header + reviewBlockedOutcome
+// reviewHeader is [ReviewHeader] closed by the blocked rule's answers: the same
+// for every seat and round, so it stays byte-stable.
+func reviewHeader(ReviewInput) string {
+	return ReviewHeader + reviewBlockedOutcome
 }
 
 // outcomeLine renders the outcome word with who wrote it: a reviewer reading

@@ -9,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/activityline"
 	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/textcut"
@@ -21,7 +22,7 @@ import (
 // only spend record. Worst case, measured redacted ([fitText],
 // [boundTranscript]): (3 × 256 KiB + 16 of refs [MaxDeliveredRefBytes] + 1 of
 // question [decision.MaxQuestion] + 64 of diagnostic [events.MaxDiagnosticBytes] +
-// 2 of reasons [MaxFellBackBytes], [boundReason]) × 6 for JSON ≈ 5 MiB, plus
+// 3 of reasons [MaxFellBackBytes], [boundReason]) × 6 for JSON ≈ 5 MiB, plus
 // a few KiB of identifiers; a new field of box-written text needs a term here.
 // Past it the report keeps whole lines from its start, the failure both ends,
 // each with a note where the rest was ([wholeLines]); the transcript whole
@@ -145,6 +146,11 @@ func (e *NotRegularFileError) Is(target error) bool { return target == ErrNotReg
 // kindSymlink is the [NotRegularFileError.Kind] of a symbolic link.
 const kindSymlink = "a symbolic link"
 
+// kindDangling is the [NotRegularFileError.Kind] of a link on a write's way
+// whose target is not there: a directory os.Root will not make through it,
+// so no box writes beneath it; a read finds nothing there.
+const kindDangling = "a link that leads to nothing"
+
 // readCapped reads r whole, REFUSING more than limit ([readLimit]) rather than
 // returning its first part: the rule every backend's [Sandbox.ReadFile]
 // follows. It reads limit+1 so an overrun is visible.
@@ -194,6 +200,11 @@ const MaxFellBackBytes = 1 << 10
 // runner reads it, and again as the record is published ([collectedRecord]),
 // which trusts no runner, nor a host of another build, to have bounded it.
 func BoundFellBack(why string) string { return boundReason(why, MaxFellBackBytes) }
+
+// unkeptReason is why a launch's record says a session was not kept, or none
+// was searched, at the executor log's bound for it
+// (executorkeep.UnkeptReasonMaxBytes, [boundReason]).
+func unkeptReason(why string) string { return boundReason(why, executorkeep.UnkeptReasonMaxBytes) }
 
 // boundReason is a reason as the launch's record carries it: REDACTED WHOLE,
 // THEN CUT to bound bytes on a character and marked within it

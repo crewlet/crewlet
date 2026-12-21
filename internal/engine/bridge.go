@@ -153,6 +153,10 @@ type bridgeLedger struct {
 	// ([sandbox.NudgeSubmitted]) once a `submit_work` is in its log. Nil
 	// leaves it to the run's next poll.
 	nudge func(ctx context.Context, n sandbox.Nudge)
+	// fellBack tells the run's meets that the job's box started a session
+	// of its own in place of the one its launch continued
+	// ([Engine.sayFreshSession]): once, by the write recording the start.
+	fellBack func(ctx context.Context, runID, launch string)
 
 	// log is where the ledger says what it could not record; nil is the
 	// engine's own ([bridgeLedger.logger]).
@@ -480,11 +484,15 @@ func (l *bridgeLedger) started(ctx context.Context, runID string, start sandbox.
 func (l *bridgeLedger) recordStart(base context.Context, runID, launch string, start sandbox.SessionStart) {
 	ctx, cancel := context.WithTimeout(base, sandbox.RowBudget(l.store, sessionStartRecordBudget))
 	defer cancel()
-	if _, err := l.store.MarkSessionStart(ctx, runID, launch, start); err != nil {
+	marked, err := l.store.MarkSessionStart(ctx, runID, launch, start)
+	if err != nil {
 		log.WarnContext(ctx, "executor_session_start_unrecorded", "run_id", runID,
 			"launch_id", launch, "session_start", string(start), "error", err.Error(),
 			"detail", "the run's tools are held to the session its box started; a later "+
 				"rebuild of its skill guard takes that session for one of its own")
+	}
+	if marked && start == sandbox.SessionStartFresh && l.fellBack != nil {
+		l.fellBack(ctx, runID, launch)
 	}
 }
 

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -49,4 +50,18 @@ func TestACheckoutOfABranchAnotherRunPushesIsRefused(t *testing.T) {
 	if err := branchWorkedBeside(t.Context(), store, own, web("seats/swe/ENG-1", sandbox.RepoWrite)); err != nil {
 		t.Fatalf("the run's own branch checked out again = %v, want granted", err)
 	}
+}
+
+// fakeSeatRuns is the fleet's executor records as [branchWorkedBeside] reads
+// them.
+type fakeSeatRuns struct{ runs []sandbox.PendingRun }
+
+func (f fakeSeatRuns) ListActiveForSeat(_ context.Context, handle string) ([]sandbox.PendingRun, error) {
+	var out []sandbox.PendingRun
+	for _, run := range f.runs {
+		if run.AgentHandle == handle {
+			out = append(out, run)
+		}
+	}
+	return out, nil
 }

@@ -55,6 +55,8 @@ var answerDecls = map[string]answerDecl{
 		"size and a sentence held to boxArchiveDetailMax (sandbox.BoxArchiveReply), under 2 KiB"},
 	"internal/engine|topics.HeldPark": {small: "whether a park holds a seat's inbox (heldParkReply), " +
 		"under 1 KiB"},
+	"internal/engine|topics.HeldMeet": {small: "each asked seat's answer to a meet's claim (meetClaimReply): " +
+		"a state, a reason and ids, no more seats than meet.MaxColleagues"},
 	"internal/engine|topics.CodeHolds": {small: "which of the asked keys a running turn holds " +
 		"(codeHoldsAnswer), no more than the request named"},
 	"internal/presence|topics.PresenceAsk": {small: "the people of one room on this node, a name and a " +

@@ -14,10 +14,9 @@ import (
 
 // A TURN LOST WITH ITS RUN IS HANDED TO THE ENGINE, as a step of the run's
 // ending: after its announcement, before its delete, once per attempt, and only
-// for a loss. No frame of a parked turn ends a loss, so the engine's answer to
-// the colleague whose ask woke the turn comes from here
-// ([CoordinatorOptions.TurnLost]); a turn that came back, or was stopped, is
-// answered by the frame that ended it.
+// for a loss. No frame of a parked turn ends a loss, so the record of how it
+// ended comes from here ([CoordinatorOptions.TurnLost]); a turn that came back,
+// or was stopped, is ended by the frame that ended it.
 
 // lostSpy records what an ending hands [CoordinatorOptions.TurnLost], and what
 // stood when it did.
@@ -63,17 +62,18 @@ func (s *lostSpy) seen() []lostCall {
 	return slices.Clone(s.calls)
 }
 
-// askedBy is the ask a colleague put to the turn every case here launches.
-var askedBy = ColleagueAsk{ChannelID: "a2a-1", Chain: []string{"ceo"}}.
-	WithQuestion("Which branch carries the fix?")
+// handedOn is whom the turn every case here launches works for: a colleague's
+// hand-on, which only the row carries to the ending.
+var handedOn = types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ceo"}
 
-// launchAsked launches a running run for a turn a colleague's ask woke, its row
-// carrying the ask as a real launch writes it ([TurnRef.ColleagueAsk]).
-func (r *coordRig) launchAsked(turnID string) {
+// launchHandedOn launches a running run for a turn a colleague handed on, its
+// row carrying whom it works for as a real launch writes it
+// ([TurnRef.WorkingFor]).
+func (r *coordRig) launchHandedOn(turnID string) {
 	r.t.Helper()
 	r.launchingAs(turnID, rigLease, func(run *PendingRun) {
-		asked := askedBy
-		run.ColleagueAsk = &asked
+		w := handedOn
+		run.WorkingFor = &w
 	})
 	r.suspend(turnID)
 	r.coordinator.countRun("swe", StatusRunning)
@@ -91,8 +91,8 @@ func (r *coordRig) loseOnCollect(t *testing.T, turnID string) {
 	}
 }
 
-// A LOST RUN HANDS ITS TURN TO THE ENGINE ONCE, AS IT STANDS: the ask the turn
-// carries and the ending that says why it was lost, after the loss is announced
+// A LOST RUN HANDS ITS TURN TO THE ENGINE ONCE, AS IT STANDS: whom the turn
+// works for and the ending that says why it was lost, after the loss is announced
 // and while the record still exists.
 //
 // Mutation: drop the step from the ending, or make it after the delete, and
@@ -101,7 +101,7 @@ func TestALostRunHandsItsTurnToTheEngineBeforeItsRecordGoes(t *testing.T) {
 	t.Parallel()
 	rig := newCoordRig(t)
 	spy := watchLosses(rig)
-	rig.launchAsked("t1")
+	rig.launchHandedOn("t1")
 
 	rig.loseOnCollect(t, "t1")
 
@@ -110,9 +110,9 @@ func TestALostRunHandsItsTurnToTheEngineBeforeItsRecordGoes(t *testing.T) {
 		t.Fatalf("the lost run was handed over %d times, want once", len(calls))
 	}
 	got := calls[0]
-	if got.run.ColleagueAsk == nil || got.run.ColleagueAsk.ChannelID != askedBy.ChannelID ||
-		got.run.ColleagueAsk.RawQuestion() != askedBy.RawQuestion() {
-		t.Errorf("the engine was handed ask %+v, want the one the turn's row carries", got.run.ColleagueAsk)
+	if got.run.WorkingFor == nil || got.run.WorkingFor.Seat != handedOn.Seat {
+		t.Errorf("the engine was handed a turn working for %+v, want whom the turn's row carries",
+			got.run.WorkingFor)
 	}
 	if got.run.Ending == nil || got.run.Ending.Reason != types.ExecutorFailureCollect ||
 		got.run.Ending.Detail == "" {
@@ -121,7 +121,7 @@ func TestALostRunHandsItsTurnToTheEngineBeforeItsRecordGoes(t *testing.T) {
 	}
 	if !got.recorded {
 		t.Error("the run was handed over after its record was deleted: a crash between the two " +
-			"leaves the asker unanswered by every later attempt")
+			"leaves the turn's ending unrecorded by every later attempt")
 	}
 	if got.announced != 1 {
 		t.Errorf("the run was handed over with %d announcements of its loss out, want it after the one",
@@ -140,7 +140,7 @@ func TestALostRunIsHandedOverOnlyOnceItsLossIsAnnounced(t *testing.T) {
 	t.Parallel()
 	rig := newCoordRig(t)
 	spy := watchLosses(rig)
-	rig.launchAsked("t1")
+	rig.launchHandedOn("t1")
 	rig.failPublishes(errors.New("the broker is unreachable"))
 
 	rig.loseOnCollect(t, "t1")
@@ -160,8 +160,8 @@ func TestALostRunIsHandedOverOnlyOnceItsLossIsAnnounced(t *testing.T) {
 	rig.finished("t1")
 }
 
-// ONLY A LOSS IS HANDED OVER, or the asker is told a turn that answered it was
-// lost: a resumed turn, a stopped one and an abandoned resume whose turn ran
+// ONLY A LOSS IS HANDED OVER, or a turn that ended is recorded as lost too: a
+// resumed turn, a stopped one and an abandoned resume whose turn ran
 // were each answered by their own frame. A resume that broke before its turn
 // began, and a suspension the engine could not record, are losses: no frame
 // of the turn answers either.
@@ -177,7 +177,7 @@ func TestOnlyALossHandsItsTurnToTheEngine(t *testing.T) {
 		lost  bool
 	}{
 		{"collected, its turn resumed and ended", func(t *testing.T, rig *coordRig) {
-			rig.launchAsked("t1")
+			rig.launchHandedOn("t1")
 			rig.runner.Finish(Result{Success: true, Text: "done"})
 			payload, ev := rig.completion("t1")
 			if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err != nil {
@@ -185,12 +185,12 @@ func TestOnlyALossHandsItsTurnToTheEngine(t *testing.T) {
 			}
 		}, false},
 		{"stopped by a person", func(t *testing.T, rig *coordRig) {
-			rig.launchAsked("t1")
+			rig.launchHandedOn("t1")
 			rig.stop(t)
 			rig.fireRetries()
 		}, false},
 		{"its resume abandoned after its turn ran", func(t *testing.T, rig *coordRig) {
-			rig.launchAsked("t1")
+			rig.launchHandedOn("t1")
 			rig.resumer.failWith(abandoned)
 			rig.runner.Finish(Result{Success: true, Text: "done"})
 			payload, ev := rig.completion("t1")
@@ -199,7 +199,7 @@ func TestOnlyALossHandsItsTurnToTheEngine(t *testing.T) {
 			}
 		}, false},
 		{"its resume broken before its turn began", func(t *testing.T, rig *coordRig) {
-			rig.launchAsked("t1")
+			rig.launchHandedOn("t1")
 			rig.resumer.mu.Lock()
 			rig.resumer.beforeTurn = true
 			rig.resumer.mu.Unlock()
@@ -211,13 +211,13 @@ func TestOnlyALossHandsItsTurnToTheEngine(t *testing.T) {
 			}
 		}, true},
 		{"its box gone at its collection", func(t *testing.T, rig *coordRig) {
-			rig.launchAsked("t1")
+			rig.launchHandedOn("t1")
 			rig.loseOnCollect(t, "t1")
 		}, true},
 		{"its suspension never recorded", func(t *testing.T, rig *coordRig) {
 			rig.launchingAs("t1", rigLease, func(run *PendingRun) {
-				asked := askedBy
-				run.ColleagueAsk = &asked
+				w := handedOn
+				run.WorkingFor = &w
 			})
 			if err := rig.coordinator.FailRun(t.Context(), "t1",
 				types.ExecutorFailureSuspensionUnrecorded, "the parked turn state could not be written"); err != nil {
@@ -233,11 +233,11 @@ func TestOnlyALossHandsItsTurnToTheEngine(t *testing.T) {
 			rig.finished("t1")
 			calls := spy.seen()
 			switch {
-			case tc.lost && (len(calls) != 1 || calls[0].run.ColleagueAsk == nil):
-				t.Fatalf("a lost run was handed over as %+v, want once, carrying its ask", calls)
+			case tc.lost && (len(calls) != 1 || calls[0].run.WorkingFor == nil):
+				t.Fatalf("a lost run was handed over as %+v, want once, carrying its row", calls)
 			case !tc.lost && len(calls) != 0:
-				t.Fatalf("a run that was not lost was handed over %d times as one: its asker would "+
-					"be told a turn that answered it was lost", len(calls))
+				t.Fatalf("a run that was not lost was handed over %d times as one: a turn that "+
+					"ended would be recorded as lost", len(calls))
 			}
 		})
 	}
@@ -276,7 +276,7 @@ func TestAnEndingHandsTheEngineTheTurnsCalls(t *testing.T) {
 					record(calls)
 					return executorkeep.Ending{Outcome: executorkeep.OutcomeStopped}, nil
 				}
-				rig.launchAsked("t1")
+				rig.launchHandedOn("t1")
 				row, ok, err := rig.pending.Get(ctx, "t1")
 				if err != nil || !ok {
 					t.Fatalf("Get = %v, %v", ok, err)

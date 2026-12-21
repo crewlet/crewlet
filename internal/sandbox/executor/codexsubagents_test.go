@@ -18,12 +18,17 @@ import (
 const codexStandInSub = "019a1f62-0000-7000-8000-0000000000a1"
 
 // codexSubAgentBox is codexBox with the stand-in app-server holding the run's
-// thread and threads, each `<id> <parent>`, those named in active working. Its
-// `exec` on the follow-up brief keeps it in record/stdin-follow; with
-// record/follow-fails fails its turn (exit 1); else appends a response to the
-// run's rollout, adds the thread record/again names, working, beside the
-// run's, and answers `after-subagents`. record/notify-first and notify-after
-// are appended to the rollout before and after a first exec's turn.
+// thread and threads, each `<id> <parent>`, those named in active working; a
+// first turn makes record/block-follow's path a directory. Its `exec` on the
+// follow-up brief keeps it in record/stdin-follow; follow-fails fails its turn;
+// else it appends a response to the rollout, adds the thread record/again
+// names, working, and answers `after-subagents`. notify-first and notify-after
+// go to the rollout around a first turn. On a brief opening HOLDNOTE it keeps
+// it in record/stdin-note and, with await-beat, waits up to 10 s for
+// record/beat; note-fails fails its turn; else it appends note-notifies and a
+// response, answering `after-note`. <turn>-server-dies fails either turn once
+// the server it kills is gone (server-outlived-kill where not), and with
+// await-guard once the run's guard marked its helper (else guard-unseen).
 func codexSubAgentBox(t *testing.T, threads []string, active ...string) (*executor.Runner, sandbox.Sandbox, string) {
 	t.Helper()
 	runner, box, record := codexBox(t, "0.171.0")
@@ -302,16 +307,15 @@ func TestACodexRunWhoseProviderStatesNoUsageStillHoldsItsCap(t *testing.T) {
 
 // A BRIEF THE RUN CANNOT WRITE ENDS ITS FURTHER TURNS, NO TURN TAKEN: no
 // retry with no turn, no turn on another brief, and no delivery said to have
-// failed, since none was tried; the result it left undelivered is marked.
+// failed, since none was tried; the result it left undelivered is marked. The
+// run's own turn leaves a directory at the brief, past Start's clear.
 //
 // Mutation: go on to the turn's line on a failed write, and the run says its
 // delivery turn failed, or loops on a turn it never takes.
 func TestACodexBriefItCannotWriteEndsItsFurtherTurns(t *testing.T) {
 	t.Parallel()
 	runner, box, record := codexSubAgentBox(t, []string{codexStandInSub + " " + codexStandInThread})
-	if err := os.MkdirAll(executor.PathsFor(box).CodexFollowUp(), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	plantFile(t, filepath.Join(record, "block-follow"), executor.PathsFor(box).CodexFollowUp())
 	_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "fan out"})
 	if execs := recorded(t, record, "execs"); len(execs) != 1 {
 		t.Errorf("execs %q; want the run's own turn alone", execs)

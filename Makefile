@@ -137,12 +137,14 @@ TEST_TIMEOUT := 45m
 # -vet=off, because the vet `go test` runs by default is a DUPLICATE here and
 # not a gate of its own. It is twelve analyzers (cmd/go's defaultVetFlags), and
 # `go vet ./...` runs all twelve and more over the same packages and the same
-# _test.go files — this tree has no race-tagged file, so -race does not change
-# what is analysed. That full vet is `check`'s `vet` prerequisite and a step of
-# ci.yml's `build + vet` job, and it is what certifies vet now: drop either and
-# the copy that used to mask the loss is gone too. What the duplicate cost was
-# a cold vet pass per test package in every test job — run SERIALLY in
-# `test-solo`, whose -p 1 serialises vet with everything else.
+# _test.go files. -race swaps in the tree's one race-tagged file
+# (internal/sandbox/executor's storerebuildrace.go for its !race twin), a
+# single constant no analyzer reads, so it does not change what is analysed
+# in any way vet could report. That full vet is `check`'s `vet` prerequisite
+# and a step of ci.yml's `build + vet` job, and it is what certifies vet now:
+# drop either and the copy that used to mask the loss is gone too. What the
+# duplicate cost was a cold vet pass per test package in every test job — run
+# SERIALLY in `test-solo`, whose -p 1 serialises vet with everything else.
 #
 # GOTESTBUILD is every flag that changes what is COMPILED, held apart so
 # each half's prebuild (below) compiles exactly what its run then finds in the
@@ -269,7 +271,7 @@ COMPANY ?=
 
 .DEFAULT_GOAL := help
 
-.PHONY: help build crewlet install fmt tidy image schema metrics-doc alarms-doc derived gate-answer setup-steps ssh-held-words objects-answer broker-answer assistant-fixtures retention-alarms browser-stream \
+.PHONY: help build crewlet install fmt tidy image schema metrics-doc alarms-doc derived gate-answer setup-steps ssh-held-words objects-answer broker-answer assistant-fixtures retention-alarms browser-stream browser-holds \
         dashboard dashboard-check dashboard-dev dashboard-test dashboard-lint notehelper \
         check fmt-check tidy-check signoff-check signoff-test git-test chromium-test node-test playwright-tree-test vet lint test test-norace test-cross cross-targets test-solo test-units test-solo-units test-prebuild \
         require-npm bench git test-gitproc test-capture test-speech speech-pin-test chromium node playwright-tree \
@@ -507,7 +509,8 @@ test-gitproc: git ## build the pinned gits and run gitproc's own suite on them (
 # it, all under -race. Beside them it runs internal/sockcount's whole suite:
 # what a socket's kernel has done with its bytes, which darwin answers from
 # SO_NWRITE and the bytes written where Linux reads its own count, and which
-# the S3 backend's stall watch and a node's data-link meter both read. On
+# the S3 backend's stall watch and a node's data-link meter both read; and
+# REBUILD_CASES, a session store's rebuild held to its limits (below). On
 # Linux `make test` runs them with the rest, so `check` does not depend on it.
 CAPTURE_CASES := ^(TestAPinIsHeldWhileAChildHoldsItsDescription|TestAProbeLeavesNoLockBehind|TestAPinRefusedByAnotherDescriptionIsAnError|TestNothingWrittenAfterTheEndIsRead|TestAPinLastsWhileAnyHolderHoldsTheDescription|TestAFileThatShrankUnderTheReaderIsRefused|TestACaptureOnAFilesystemWithoutPerDescriptionLocksIsRefused|TestAHeldCaptureIsEmptiedAtTheEnd|TestAnEscapedWriterCannotGrowItsCaptureAfterTheEnd|TestACapturePathReplacedBeforeItsReopenIsNamedAsSuch|TestACredentialCaptureIsInMemory|TestWhatWasReadPastTheBoundIsGivenBackAndRoomKeptAhead|TestARecordPastTheBoundIsReadWholeAndGivenBack|TestTheEndWaitsForTheHarnesssGroup)$$
 
@@ -516,10 +519,21 @@ CAPTURE_CASES := ^(TestAPinIsHeldWhileAChildHoldsItsDescription|TestAProbeLeaves
 # macOS still answers it.
 SUPERVISOR_CASES := ^(TestAJobsOwnTeardownRunsToItsEnd|TestWhatAJobDetached.*|TestWhatASetupStepLeftEndsWithItsBox|TestPauseStopsWhatAJobDetached|TestAKillDoesNotRestOnTheSupervisorItAsked|TestARunCannotNameAnotherBoxsMark|TestADirectCellThat.*|TestAStartFromABinaryThatDispatchesNoSupervisorFails|TestADirectBoxKillsEveryProcessOfItsJobAndKeepsTheBox|TestADirectBoxEndsOnlyAProcessOfItsJob)$$
 
-test-capture: ## run the cases that are macOS's own: flock's pins, the harness capture, socket counts, a direct job's supervisor (ci: macOS)
+# A SESSION STORE'S REBUILD ON MACOS (internal/sandbox/executor's
+# storerebuildlimit_darwin.go), which holds no process to a data limit and
+# kills none at its CPU limit: a rebuild past the data a Linux rebuild is held
+# to is kept, and the rest of its bombs refused; one past its CPU time dies by
+# SIGKILL, killing itself on the SIGXCPU XNU sends, and is refused for its CPU
+# time as on Linux; the handler that kills it does so on the signal; and a
+# write past its file-size limit leaves its file at the limit, XNU clipping it
+# as Linux does, which a rebuild past its room is told by.
+REBUILD_CASES := ^(TestABombInAStoresSchemaEndsTheChildNotTheEngine|TestARebuildPastItsCPUTimeDiesByKillAndIsRefusedForIt|TestARebuildKillsItselfOnItsCPULimitsSignal|TestAWritePastTheFileSizeLimitLeavesItsFileAtTheLimit)$$
+
+test-capture: ## run the cases that are macOS's own: flock's pins, the harness capture, socket counts, a direct job's supervisor, a store's rebuild (ci: macOS)
 	$(REQUIRED) $(SKIPGATE) -- $(GOTEST) -json -run '$(CAPTURE_CASES)' ./internal/flock/ ./internal/providers/llm/harness/
 	$(REQUIRED) $(SKIPGATE) -- $(GOTEST) -json ./internal/sockcount/ ./internal/procgroup/ ./internal/jobsupervisor/
 	$(REQUIRED) $(SKIPGATE) -- $(GOTEST) -json -run '$(SUPERVISOR_CASES)' ./internal/sandbox/
+	$(REQUIRED) $(SKIPGATE) -- $(GOTEST) -json -run '$(REBUILD_CASES)' ./internal/sandbox/executor/
 
 # THE REAL DICTATION RECOGNIZER on a fixture WAV: the pinned library and model
 # (internal/speech's known-answer test, build tag speechmodel), fetched into
@@ -1326,6 +1340,16 @@ retention-alarms: ## regenerate internal/api/testdata/retention_alarms.json from
 browser-stream: ## regenerate internal/api/browserapi/testdata/stream.json from the frames stream's record writer
 	CREWLET_REGENERATE_BROWSER_STREAM=1 $(GO) test ./internal/api/browserapi -count=1 \
 	  -run TestTheStreamFixtureIsTheCodecsOwn
+
+# internal/events/types/testdata/browser_holds.json is a person's holds of a
+# seat's browser as agent_turn_browser_held records them, one of each way a
+# hold ends, written from the event's own type and never hand-edited. The
+# turn trace's suites draw the SAME records, so a field the type changes is a
+# failing Go test until this runs and a failing Vitest suite until the trace
+# follows it. Read the diff before committing it, as with `derived`.
+browser-holds: ## regenerate internal/events/types/testdata/browser_holds.json from the hold record's own type
+	CREWLET_REGENERATE_BROWSER_HOLDS=1 $(GO) test ./internal/events/types -count=1 \
+	  -run TestTheBrowserHoldsFixtureIsTheRecordsOwnJSON
 
 # THE ENGINE IMAGE, built as CI builds every one: goreleaser builds the
 # binaries into dist/ (.goreleaser.yaml, stamped `main-` and the commit), and

@@ -14,7 +14,7 @@ a file that exists). Use a glibc base, or the published container image
 (`debian:trixie-slim`). macOS binaries are unaffected.
 
 **Memory, for Gitlet beside seats.** A node that hosts code on
-[Gitlet](../guides/gitlet.md) and runs seats too needs 4 GiB of memory or more
+[Gitlet](../guides/gitlet.md) and runs seats too needs 8 GiB of memory or more
 at the default `node.max_concurrent`; on less it is refused at boot, or at the
 activation that brings Gitlet up, naming the shortfall ([the sizes](../concepts/gitlet.md#the-cache-on-a-gitlet-node)).
 

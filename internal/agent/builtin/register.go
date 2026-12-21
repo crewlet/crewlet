@@ -21,15 +21,12 @@ import (
 // every seat, while the seat arrives on each call (tools.SeatCallable).
 // Per-seat deps would list every builtin once per colleague.
 //
-// Every field is optional: a node without a store, or a company without A2A,
-// gets the tools it can serve rather than a boot failure or a nil dereference.
+// Every field is optional: a node without a store gets the tools it can serve
+// rather than a boot failure or a nil dereference.
 type Deps struct {
-	// A2A opens agent-to-agent channels. Nil omits a2a_ask.
-	A2A Asker
-
 	// Env resolves a `${VAR}` the chart's contacts carry (a Slack id, an
-	// operator binding) for lookup_colleague and a2a_ask through this node's
-	// chain: its secret store, then the environment it was handed. Nil reads
+	// operator binding) for lookup_colleague through this node's chain: its
+	// secret store, then the environment it was handed. Nil reads
 	// the process environment, as a registry built outside an engine has.
 	// It is the chain notification routing resolves the same fields through,
 	// so a person a notification mentions is also found by a lookup.
@@ -186,7 +183,6 @@ func Register(reg *tools.Registry, deps Deps) ([]string, error) {
 	// every other addressing decision goes through it.
 	candidates := []candidate{
 		{&lookupColleague{env: deps.Env}, true},
-		{&a2aAsk{svc: deps.A2A, env: deps.Env, requesters: deps.Requesters}, deps.A2A != nil},
 		// THE SEAT'S OWN SESSIONS, all three parts or neither: missing any one,
 		// neither tool can answer a call. See sessions.go.
 		{&listSessions{deps: deps.Sessions}, deps.Sessions.serves()},
@@ -397,13 +393,9 @@ func annotationsFor(name string) tools.Annotations {
 		// Reads, and idempotent, so a phase may retry one. The session tools
 		// read the seat's own record and take no hold.
 		return tools.Annotations{ReadOnly: mcp.Yes, Idempotent: mcp.Yes}
-	case A2AAskTool:
-		// It leaves this process. Not destructive (a message, not an edit), and
-		// not idempotent: asking twice spends two of a colleague's turns.
-		return tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.No, OpenWorld: mcp.Yes}
 	case WithdrawAskTool, RequestAccessTool, SSHAskOperateTool:
 		// A QUESTION TO A PERSON, or its withdrawal, posted where they read
-		// it: a call of one acts, as a2a_ask's does. Not idempotent: a second
+		// it: a call of one acts. Not idempotent: a second
 		// call is a second question, or a withdrawal refused.
 		return tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.No, OpenWorld: mcp.Yes}
 	case ReadChannelTool, ListChannelsTool, SearchMessagesTool,

@@ -25,6 +25,9 @@ type recorder struct {
 	mu        sync.Mutex
 	published []publication
 	err       error
+	// refuse, when set, is the error a publish of an event gets, nil to take
+	// it: a queue that refuses one kind of record and takes the rest.
+	refuse func(*events.Event) error
 
 	// before, when set, runs at the top of every Publish, OUTSIDE this
 	// recorder's own lock so the hook can read the rest of the world.
@@ -57,6 +60,11 @@ func (r *recorder) Publish(_ context.Context, topic string, ev *events.Event) er
 	defer r.mu.Unlock()
 	if r.err != nil {
 		return r.err
+	}
+	if r.refuse != nil {
+		if err := r.refuse(ev); err != nil {
+			return err
+		}
 	}
 	ev = r.stamp.Stamp(ev)
 	r.published = append(r.published, publication{topic: topic, event: ev})
@@ -101,6 +109,10 @@ type waiterRig struct {
 	// current is what the waiter's manager source answers: the rig's own
 	// manager unless a case swaps it, the way an apply does.
 	current atomic.Pointer[Manager]
+
+	// freshSession is what a launch through the rig tells of a session it
+	// lost ([CoordinatorOptions.FreshSession]); nil tells nobody.
+	freshSession func(ctx context.Context, turnID, launch string)
 }
 
 // minted is one reading of the rig's mint.
@@ -198,9 +210,9 @@ func (r *waiterRig) launchWith(turnID string, edit func(*PendingRun)) PendingRun
 }
 
 // launchingAs is [waiterRig.launchingUnder] for a row the case shapes before
-// the write that opens it — a turn a colleague's ask woke, say, whose row the
-// launch writes the ask onto, or one given repositories on Gitlet, as
-// a launch writes them.
+// the write that opens it — a turn a colleague handed on, say, whose row the
+// launch writes whom it works for onto, or one given repositories on Gitlet,
+// as a launch writes them.
 func (r *waiterRig) launchingAs(turnID string, lease Fence, shape func(*PendingRun)) PendingRun {
 	r.t.Helper()
 	ctx := r.t.Context()

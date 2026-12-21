@@ -40,14 +40,14 @@ func TestTheCatalogueCarriesTheRegistrysOwnOriginGrammar(t *testing.T) {
 	served := queries.CatalogueRow(tools.Entry{
 		Tool:   catalogueTool{name: "search"},
 		Origin: tools.Origin("tavily"),
-	}, "")
+	}, "", nil)
 	if served.Source != "mcp:tavily" {
 		t.Errorf("source = %q, want the prefixed grammar every reader tests for",
 			served.Source)
 	}
 	own := queries.CatalogueRow(tools.Entry{
 		Tool: catalogueTool{name: builtin.GetPageTool}, Origin: tools.OriginBuiltin,
-	}, "")
+	}, "", nil)
 	if own.Source != "builtin" {
 		t.Errorf("source = %q for the engine's own tool", own.Source)
 	}
@@ -68,7 +68,7 @@ func TestAnUnadvertisedHintTravelsAsItself(t *testing.T) {
 		Annotations: tools.Annotations{
 			Title: "Post", ReadOnly: mcp.No, OpenWorld: mcp.Yes,
 		},
-	}, "slack")
+	}, "slack", nil)
 
 	if got.Annotations.ReadOnly != "no" || got.Annotations.OpenWorld != "yes" {
 		t.Errorf("annotations = %+v, want what the registry recorded", got.Annotations)
@@ -99,7 +99,7 @@ func TestTheSchemaTravelsWhole(t *testing.T) {
 	}
 	got := queries.CatalogueRow(tools.Entry{
 		Tool: catalogueTool{name: "move", schema: schema}, Origin: tools.OriginBuiltin,
-	}, "")
+	}, "", nil)
 	props, _ := got.InputSchema["properties"].(map[string]any)
 	if len(props) != 1 {
 		t.Errorf("input_schema = %v, want the schema's own field names", got.InputSchema)
@@ -109,7 +109,7 @@ func TestTheSchemaTravelsWhole(t *testing.T) {
 	// on the length.
 	if bare := queries.CatalogueRow(tools.Entry{
 		Tool: catalogueTool{name: "ping"}, Origin: tools.OriginBuiltin,
-	}, ""); len(bare.InputSchema) != 0 {
+	}, "", nil); len(bare.InputSchema) != 0 {
 		t.Errorf("input_schema = %v for a tool that takes none", bare.InputSchema)
 	}
 }
@@ -145,7 +145,7 @@ func TestABuiltinsRowNamesItsGroupAndWhoMayCallIt(t *testing.T) {
 			Tool: catalogueTool{name: toolname.SubmitWork}, Origin: tools.OriginBuiltin,
 		}, "", "", "not in the catalogue"},
 	} {
-		got := queries.CatalogueRow(c.entry, "")
+		got := queries.CatalogueRow(c.entry, "", nil)
 		if got.Group != c.group || got.Gate != c.gate {
 			t.Errorf("%s (%s): group %q, gate %q; want %q, %q",
 				c.name, c.reason, got.Group, got.Gate, c.group, c.gate)
@@ -162,7 +162,7 @@ func catalogueBuiltins() []queries.ToolRow {
 			Tool:        catalogueTool{name: name, schema: schema},
 			Origin:      tools.OriginBuiltin,
 			Annotations: a,
-		}, "")
+		}, "", nil)
 	}
 	read := tools.Annotations{ReadOnly: mcp.Yes, Idempotent: mcp.Yes}
 	return []queries.ToolRow{
@@ -257,7 +257,7 @@ func TestACatalogueRowCarriesTheEnginesRiskReading(t *testing.T) {
 		{"silent", tools.Annotations{}, mcp.RiskDestructive, false, true},
 	} {
 		row := queries.CatalogueRow(tools.Entry{Tool: catalogueTool{name: c.name},
-			Origin: tools.OriginBuiltin, Annotations: c.hints}, "")
+			Origin: tools.OriginBuiltin, Annotations: c.hints}, "", nil)
 		if row.Risk != c.want || row.RiskDeclared != c.declared || row.External != c.external {
 			t.Errorf("%s reads %s (declared %v, external %v), want %s (declared %v, external %v)",
 				c.name, row.Risk, row.RiskDeclared, row.External, c.want, c.declared, c.external)
@@ -280,7 +280,7 @@ func TestTheCatalogueIsWhatTheToolScreensRead(t *testing.T) {
 	t.Parallel()
 	served := queries.CatalogueRow(tools.Entry{
 		Tool: catalogueTool{name: "create_issue"}, Origin: tools.Origin("github"),
-	}, "github")
+	}, "github", nil)
 	rows := []map[string]any{asMap(t, served)}
 	for _, row := range catalogueBuiltins() {
 		rows = append(rows, asMap(t, row))

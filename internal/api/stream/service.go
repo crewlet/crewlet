@@ -358,8 +358,9 @@ func (s *Service) Ingest(env livestate.Envelope) {
 	// The event first. A client dedupes by event id, so a feed row that
 	// also appears in a snapshot is harmless — but a derived push arriving
 	// before the event that caused it would briefly show a consequence
-	// with no cause in the feed beside it.
-	if change.Events {
+	// with no cause in the feed beside it. A row's announced write goes
+	// out as an event too, to the same readers as the row's own.
+	if change.Events || change.Recorded {
 		s.hub.Broadcast(Push(KindEvent, env, now))
 	}
 	s.pushAgents(change, now)

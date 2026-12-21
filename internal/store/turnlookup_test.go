@@ -12,7 +12,7 @@ import (
 // `turn_id` is promoted out of the payload by the spend extractor, whose
 // subject is SPEND — so it reads one event type and returns nil for the rest.
 // That is right for the rollup and wrong for identity: a delivery, a tool call
-// or an A2A ask carries a turn id without carrying a token count, and a trace
+// or a meet's call carries a turn id without carrying a token count, and a trace
 // built only from phase completions is missing most of what happened.
 func TestATurnReadsEveryEventItTouchedNotOnlyItsPhases(t *testing.T) {
 	t.Parallel()

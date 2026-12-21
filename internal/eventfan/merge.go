@@ -2,9 +2,11 @@ package eventfan
 
 import (
 	"cmp"
+	"encoding/json"
 	"slices"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/tokens"
 )
@@ -310,7 +312,8 @@ func identities[T any](parts []Counted[T], named func(T) []store.UnsettledRow) [
 }
 
 // MergeSeries sums several nodes' histograms of ONE window into the fleet's (the
-// first part's, the asker's) and names the nodes whose part it could not sum.
+// first part's: the asker's, or a node without `data`'s first peer's) and names
+// the nodes whose part it could not sum.
 //
 // Summable because the window is PINNED (every node got the asker's clock, so
 // snapped the same edges) and every row is counted once: parts count what their
@@ -452,6 +455,65 @@ func MergeTrace(parts []Counted[tracePart]) (rows []store.EventRecord, total int
 		rows = rows[:store.MaxTraceEvents]
 	}
 	return rows, max(total, len(rows))
+}
+
+// MergeMeet merges every node's share of one meet, oldest first but for its
+// messages (`meet_message_sent`), which take the places messages hold in the
+// order the meet numbered them.
+//
+// BY NUMBER, NOT BY TIME: each member's rows are written by the node holding
+// its seat, on that node's clock, so two messages said a moment apart on two
+// nodes can sort by time against the order the meet numbered them in, which
+// is the order every member read them. The cut is a trace's ([MergeTrace]),
+// made on time before the messages are put in order, since it is where a
+// node's unsent rows begin.
+func MergeMeet(parts []Counted[meetPart]) (rows []store.EventRecord, total int) {
+	groups := make([][]store.EventRecord, 0, len(parts))
+	var known opening
+	for _, c := range parts {
+		p := c.Part
+		groups = append(groups, p.Rows)
+		total += p.Total
+		if last, held := p.unsent(); held {
+			known.stopAt(last)
+		}
+	}
+	total += len(once(parts, func(p meetPart) []store.UnsettledRow { return p.Unsettled }))
+	rows = union(groups...)
+	slices.SortFunc(rows, oldestFirst)
+	rows = known.cut(rows)
+	if len(rows) > store.MaxMeetEvents {
+		rows = rows[:store.MaxMeetEvents]
+	}
+	said := types.MeetMessageSent{}.EventType()
+	var at []int
+	var messages []store.EventRecord
+	for i, r := range rows {
+		if r.Type == said {
+			at = append(at, i)
+			messages = append(messages, r)
+		}
+	}
+	// STABLE, so a row whose number cannot be read keeps its place by time
+	// among its equals rather than an arbitrary one.
+	slices.SortStableFunc(messages, func(a, b store.EventRecord) int {
+		return cmp.Compare(seqOf(a), seqOf(b))
+	})
+	for i, place := range at {
+		rows[place] = messages[i]
+	}
+	return rows, max(total, len(rows))
+}
+
+// seqOf is a meet message row's number, or 0 when its payload holds none.
+func seqOf(r store.EventRecord) int {
+	var p struct {
+		Seq int `json:"seq"`
+	}
+	if json.Unmarshal(r.Payload, &p) != nil {
+		return 0
+	}
+	return p.Seq
 }
 
 // opening is how far an oldest-first view of several nodes' rows is known:

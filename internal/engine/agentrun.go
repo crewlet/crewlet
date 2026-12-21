@@ -56,11 +56,6 @@ type agentLauncher struct {
 	turn    *turnctx.Turn
 	seat    *org.Role
 	company *Company
-	// ask is the colleague's question the turn answers, nil for none,
-	// which the run's record carries to the frame that ends the turn
-	// ([sandbox.ColleagueAsk]).
-	ask *sandbox.ColleagueAsk
-
 	// conversation is what the turn's dispatch read of its conversation
 	// ([Engine.readConversation]): the base its first launch continues and
 	// freezes, answered with no further read. Set on a dispatched segment's
@@ -478,12 +473,16 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 		Model:     run.model,
 		Effort:    run.effort,
 		WebDenied: run.webDenied,
+		Workflows: run.workflows,
 		// THE SEAT'S OWN MEMORY FOR ITS HARNESS, and who woke the turn, for
 		// what the run then saves of it (harnessmemory.go).
 		Memory:        e.launchMemory(ctx, handle, agent.Harness()),
 		MemoryAuthors: memoryAuthors(l.turn),
-		Browser:       browserLaunch(company, settings, cell),
-		ProviderKey:   member.Key,
+		// AND ITS TRUST IN REPOSITORIES' OWN CONFIG FOR THAT HARNESS, the
+		// member the launch picked (repoconfigtrust.go).
+		RepoConfig:  e.launchRepoConfig(ctx, l.turn, agent.Harness()),
+		Browser:     browserLaunch(company, settings, cell),
+		ProviderKey: member.Key,
 		// THE SIGN-IN THE JOB'S HARNESS IS HANDED, on the job's record: what
 		// its collection compares the entry's against ([Engine.signInReplaced]).
 		SignInID: string(agent.SignInID()),
@@ -1104,6 +1103,8 @@ func (e *Engine) openBridge(ctx context.Context, s *mcpbridge.Session, ledger *b
 	// AND WHERE ITS HARNESS'S CONNECTION IS HELD until its row says so, for a
 	// collection here or the seat's release ([connectMarks]).
 	ledger.marks, ledger.seat = e.connectMarks, s.Handle
+	// AND WHOM ITS BOX'S FALLBACK TO A FRESH SESSION IS TOLD: the run's meets.
+	ledger.fellBack = e.sayFellBack
 	s.Launch, s.LastSeq, s.CallIDMeta, s.CallCeiling = job.LaunchID, job.LastSeq, job.CallIDMeta, job.CallCeiling
 	s.ParkedCalls = job.ParkedCalls
 	s.Park = e.parkOnCall(s.RunID, job.LaunchID)
@@ -1317,30 +1318,59 @@ func (l *agentLauncher) member(ctx context.Context, manager *sandbox.Manager,
 var _ runner.MemoryTeller = (*agentLauncher)(nil)
 
 // SeatMemory is [runner.MemoryTeller]: which harnesses of the seat's executor
-// chain keep its memory ([executor.MemoryKeepers]) and their notes
-// ([executor.MemoryNotes]), whichever a launch picks. None where the chain
-// cannot be walked, which the launch then refuses with its own reason.
+// chain keep its memory in their cells ([executor.MemoryKeepers]), their notes
+// ([executor.MemoryNotes]) and the notes of those whose vendor keeps theirs
+// where the member's run is offered it ([Engine.vendorMemory]), whichever a
+// launch picks. None where the chain cannot be walked, which the launch then
+// refuses with its own reason.
 func (l *agentLauncher) SeatMemory(context.Context) prompts.SeatMemory {
-	runners := l.chainHarnesses()
-	keepers, unkept := executor.MemoryKeepers(runners)
-	return prompts.SeatMemory{Keepers: keepers, Unkept: unkept, Note: executor.MemoryNotes(runners)}
+	members := l.chainMemory()
+	keepers, unkept, unkeptCell := executor.MemoryKeepers(members)
+	return prompts.SeatMemory{Keepers: keepers, Unkept: unkept, UnkeptCell: unkeptCell,
+		Note:      executor.MemoryNotes(members),
+		Elsewhere: executor.MemoryElsewhere(l.engine.vendorMemory(l.company, l.seat, l.chainAgents()))}
 }
 
-var _ runner.HoldAsker = (*agentLauncher)(nil)
-
-// AsksHold is [runner.HoldAsker]: whether any harness of the seat's executor
-// chain does ([sandbox.HoldAsker]), whichever a launch picks.
-func (l *agentLauncher) AsksHold(context.Context) bool {
-	return slices.ContainsFunc(l.chainHarnesses(), func(name string) bool {
-		r, err := l.company.catalogue.RunnerFor(name)
-		asker, ok := r.(sandbox.HoldAsker)
-		return err == nil && ok && asker.AsksHold()
-	})
+// vendorMemory is the harness of each of agents, members of seat's executor
+// chain, whose run is offered a memory its vendor keeps
+// ([executor.OffersVendorMemory]), judged on the model and the env that run
+// gets: [Engine.declaredRun], composed by [newExecutorRun].
+func (e *Engine) vendorMemory(c *Company, seat *org.Role, agents []*harness.Provider) []string {
+	if c == nil || c.catalogue == nil || len(agents) == 0 {
+		return nil
+	}
+	declared := e.declaredRun(c, seat)
+	var vendor []string
+	for _, agent := range agents {
+		run := newExecutorRun(agent, declared)
+		if executor.OffersVendorMemory(agent.Harness(), run.env, run.model) {
+			vendor = append(vendor, agent.Harness())
+		}
+	}
+	return vendor
 }
 
-// chainHarnesses is the harness of each member of the seat's executor chain, in
-// order; none where the chain cannot be walked.
-func (l *agentLauncher) chainHarnesses() []string {
+// declaredRun is the env a run of seat gets before its member's own
+// composition, which [newExecutorRun] lays over it: the seat's own layers as
+// the launch merges them ([declaredEnv]), so whatever role.sandbox.env or a
+// setup step sets counts, each resolved as the launch resolves it
+// ([resolvedValues]), on the base resolver, which issues nothing: a name that
+// resolves to nothing is not in the box, and what only an integration mints
+// is never a provider's URL, a model or a TMPDIR. The integrations' box
+// settings and credentials are left out: they set none of those.
+func (e *Engine) declaredRun(c *Company, seat *org.Role) runEnv {
+	return runEnv{env: resolvedValues(e.resolver(), declaredEnv(seat, seat.Sandbox, c.catalogue.DefaultSetup(),
+		e.boxDefaults(c.Config, seat.Handle())))}
+}
+
+// chainMemory is each member of the seat's executor chain as its memory is
+// kept, in order: its harness, where its cell's boxes keep their homes
+// ([sandbox.Manager.BoxHome]) and the TMPDIR its run gets, from the same view
+// [Engine.vendorMemory] judges by ([Engine.declaredRun]); none where the chain
+// cannot be walked. A TMPDIR resolved on the engine host is that host's view
+// of a direct cell's boxes; a launch's own reading of its start
+// ([executor.Grok]) tells the run in every cell.
+func (l *agentLauncher) chainMemory() []executor.MemoryMember {
 	manager := l.company.catalogue
 	if manager == nil {
 		return nil
@@ -1349,13 +1379,41 @@ func (l *agentLauncher) chainHarnesses() []string {
 	if err != nil {
 		return nil
 	}
-	runners := make([]string, 0, len(members))
+	declared := l.engine.declaredRun(l.company, l.seat)
+	out := make([]executor.MemoryMember, 0, len(members))
 	for _, m := range members {
 		if agent, ok := m.Provider.(*harness.Provider); ok {
-			runners = append(runners, agent.Harness())
+			out = append(out, executor.MemoryMember{Runner: agent.Harness(),
+				Home:    manager.BoxHome(memberCell(l.company, manager, m.Key)),
+				TempDir: newExecutorRun(agent, declared).env["TMPDIR"]})
 		}
 	}
-	return runners
+	return out
+}
+
+// chainAgents is [chainAgents] of the launcher's own seat.
+func (l *agentLauncher) chainAgents() []*harness.Provider {
+	return chainAgents(l.company, l.seat)
+}
+
+// chainAgents is each member of seat's executor chain a launch can take
+// ([executorRunners]), in order; none where the chain cannot be walked.
+func chainAgents(c *Company, seat *org.Role) []*harness.Provider {
+	manager := c.catalogue
+	if manager == nil {
+		return nil
+	}
+	members, err := executorRunners(c, seat, manager)
+	if err != nil {
+		return nil
+	}
+	agents := make([]*harness.Provider, 0, len(members))
+	for _, m := range members {
+		if agent, ok := m.Provider.(*harness.Provider); ok {
+			agents = append(agents, agent)
+		}
+	}
+	return agents
 }
 
 // executorRunners is seat's executor chain as a launch can take it: every
@@ -1480,7 +1538,7 @@ func bridgeServers(endpoint string, s *mcpbridge.Session, wait time.Duration) ma
 // resumed one; nil otherwise. See [agentLauncher.delivery],
 // [agentLauncher.notes] and [agentLauncher.relaunchRefusedIn].
 func (e *Engine) agentRunFor(company *Company, handle string, t *turnctx.Turn,
-	ask *sandbox.ColleagueAsk, conversation *conversationRead, told *toldTurn, delivery []uuid.UUID,
+	conversation *conversationRead, told *toldTurn, delivery []uuid.UUID,
 	notes *rowSource, relaunchRefusedIn *sandbox.BudgetWindow,
 ) runner.AgentLauncher {
 	if t == nil || company == nil || company.Models == nil {
@@ -1490,7 +1548,7 @@ func (e *Engine) agentRunFor(company *Company, handle string, t *turnctx.Turn,
 	if seat == nil {
 		return nil
 	}
-	return &agentLauncher{engine: e, turn: t, seat: seat, company: company, ask: ask,
+	return &agentLauncher{engine: e, turn: t, seat: seat, company: company,
 		conversation: conversation, told: told, delivery: delivery, notes: notes,
 		relaunchRefusedIn: relaunchRefusedIn}
 }
@@ -1533,5 +1591,5 @@ func maxTurnsFor(settings *org.RoleSandbox) *int {
 // runTurnRef is what the run's durable row records about the turn that
 // launched it. See [sandboxTurnRef].
 func (l *agentLauncher) runTurnRef(ctx context.Context) sandbox.TurnRef {
-	return sandboxTurnRef(ctx, l.turn, l.seat.Name, l.ask)
+	return sandboxTurnRef(ctx, l.turn, l.seat.Name)
 }

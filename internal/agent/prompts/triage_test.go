@@ -49,29 +49,6 @@ func TestATriageReadsTheWakeAndTheTaskInTheirFences(t *testing.T) {
 	}
 }
 
-// A WAKE FROM SOMEBODY THE TURN DOES NOT WORK FOR SAYS SO: information about
-// the work, never a request to act on (ADR-0109's amendment). One from the
-// requester says nothing of the kind.
-//
-// Mutation: drop the Informs line, and this goes red.
-func TestAnotherWritersWakeIsToldAsInformation(t *testing.T) {
-	t.Parallel()
-	token := provenance.NewBoundary()
-	w := steer.Wake{By: "ceo", Conversation: "chat:C1", Text: "the customer is on EU",
-		Label: provenance.Label{Source: provenance.SourceChatThread, Trust: provenance.TrustColleague}}
-	if msg := WakeMessage(w, token, "chat:C1"); strings.Contains(msg, "not whom this turn works for") {
-		t.Errorf("the requester's own wake is told as another writer's:\n%s", msg)
-	}
-	w.Informs = true
-	msg := WakeMessage(w, token, "chat:C1")
-	if !strings.Contains(msg, "ceo is not whom this turn works for") || !strings.Contains(msg, "never as a request") {
-		t.Errorf("another writer's wake is not told as information:\n%s", msg)
-	}
-	if !strings.HasPrefix(msg, WakeHeadOpen+"ceo"+WakeHeadClose) {
-		t.Errorf("the heading the session reader tells a wake by moved:\n%s", msg)
-	}
-}
-
 // A TRIAGE IS TOLD WHERE THE MESSAGE WAS WRITTEN AGAINST THE RUNNING TASK'S
 // CONVERSATION, and to read a message from another conversation as about what
 // is said there: the same words in another thread are not a repeat of the task.

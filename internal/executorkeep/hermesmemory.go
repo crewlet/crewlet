@@ -68,8 +68,6 @@ func (hermesMemoryEntries) Join(entries []Entry) string {
 	return strings.Join(texts, hermesEntryDelimiter)
 }
 
-func (hermesMemoryEntries) Refers(string, Entry) (string, bool) { return "", false }
-
 // HermesStrip is s without the leading and trailing characters Python's
 // str.strip takes: Unicode white space and the separators U+001C to U+001F.
 func HermesStrip(s string) string {

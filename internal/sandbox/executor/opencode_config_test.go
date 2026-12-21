@@ -728,7 +728,7 @@ func TestAReusedBoxKeepsNoEarlierRunsConfiguration(t *testing.T) {
 		sandbox.RunRequest{MCPServers: seatServers(), Steer: steerWiring}, executor.Session{}, p); err != nil {
 		t.Fatalf("WriteConfig: %v", err)
 	}
-	if err := runner.ClearArtifacts(t.Context(), box); err != nil {
+	if _, err := runner.ClearArtifacts(t.Context(), box); err != nil {
 		t.Fatalf("ClearArtifacts: %v", err)
 	}
 	for _, gone := range []string{p.OpenCodeConfig(), p.OpenCodeValues(), p.OpenCodeSteerPlugin()} {

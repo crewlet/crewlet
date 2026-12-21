@@ -101,7 +101,7 @@ func (ClaudeCode) Session(req sandbox.RunRequest) Session {
 	return Session{ID: uuid.NewString()}
 }
 
-// Command builds the headless `claude -p` invocation as ONE SCRIPT, so the
+// Script is the headless `claude -p` run as ONE SCRIPT, so the
 // wrapper's redirections (brief on stdin, stream, error file) reach every step:
 // the end protocol first (end.go); `claude --version` read once ([claudeRelease])
 // to decide what the harness is started with; the session named and recorded
@@ -109,11 +109,11 @@ func (ClaudeCode) Session(req sandbox.RunRequest) Session {
 // request can end it ([launchHarness]); then its session packed ([claudeCapture]),
 // exiting with the harness's status. Pure and deterministic, so a test can pin
 // the flags; [claudeScript] explains them.
-func (ClaudeCode) Command(req sandbox.RunRequest, session Session, paths Paths, configPath string) string {
-	return "sh -c " + shellword.Quote(claudeScript(req, session, paths, configPath, sandbox.JobStopGrace))
+func (ClaudeCode) Script(req sandbox.RunRequest, session Session, paths Paths, configPath string) string {
+	return claudeScript(req, session, paths, configPath, sandbox.JobStopGrace)
 }
 
-// claudeScript is a Claude Code run's script ([ClaudeCode.Command]), giving its
+// claudeScript is a Claude Code run's script ([ClaudeCode.Script]), giving its
 // harness stop to go once asked to end: [sandbox.JobStopGrace], or a case's
 // shorter one.
 //
@@ -137,8 +137,11 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 		"--permission-mode", "bypassPermissions",
 	}
 	// ONE FLAG FOR EVERY TOOL REFUSED ([claudeDisallowedTools]), before "$@",
-	// whose first value is a flag, so the list takes these alone.
-	parts = append(append(parts, "--disallowedTools"), claudeDisallowedTools(req)...)
+	// whose first value is a flag, so the list takes these alone; none where
+	// none is, as the flag with no value would take the next flag for one.
+	if refused := claudeDisallowedTools(req); len(refused) > 0 {
+		parts = append(append(parts, "--disallowedTools"), refused...)
+	}
 	parts = append(parts,
 		// WHAT THE SCRIPT DECIDED BY THE HARNESS'S RELEASE: the run's settings, and
 		// the session, NAMED ON EVERY RUN ([claudeSessionGate]): a new one under the
@@ -223,6 +226,7 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 	// WHAT IT LOST READ, AND THE LOG REMOVED, on a teardown's signal as at its
 	// own end, once the harness is gone.
 	b.WriteString(claudeTotalsRead)
+	b.WriteString(claudeMemorySelected(paths))
 	line("claudeended() {\n%s\n}", claudeEndedRead(paths))
 	line("lost() {\n{ %s\nclaudeended; } >> %s\nrm -f %s; }", lostRequestRead(paths.ClaudeDebugLog(), claudeLostLine, claudeLastAttempt),
 		shellword.Quote(paths.ClaudeMarks()), shellword.Quote(paths.ClaudeDebugLog()))
@@ -279,7 +283,7 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 	// EVERY SUB-AGENT'S TRANSCRIPT NAMED for the count ([claudeThreads]) as
 	// the run goes, and once more when its harness is gone, for its collection.
 	watched, unwatched := threadsWatch()
-	b.WriteString(claudeThreads(paths) + watched)
+	b.WriteString(claudeThreads(paths) + watched + claudeMemoryWatch())
 	b.WriteString(guardBefore)
 	b.WriteString(launchWatched(strings.Join(parts, " "), watch, paths))
 	b.WriteString(unwatched + "crthreads .last\n" + unwatch + claudeOverLine(paths))
@@ -291,20 +295,35 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 }
 
 // claudeWorkflowTools is Claude Code's own multi-agent workflow, a script that
-// starts many agents at once, off in every run (docs/concepts/llm-backends.md):
-// Claude Code's own cap stops none of them (measured on 2.1.310, 2.1.322 and
-// 2.1.330: `--max-turns 1` let each finish). CLAUDE_CODE_DISABLE_WORKFLOWS, pinned beside it
-// ([claudeSessionLayout]), takes the feature away with its tool.
+// starts many agents at once, off in a run not offered it
+// ([sandbox.RunRequest.WorkflowsOn], docs/concepts/llm-backends.md), where
+// [claudeWorkflowsOff] is pinned beside it. ON, ITS AGENTS ARE THE RUN'S
+// (measured on 2.1.310, 2.1.322 and 2.1.330 through the runner's own launch;
+// 2.1.330's runs are TestAClaudeWorkflowRunIsChargedItsAgents's fixtures): the
+// first result's spend sums them, the live count reads their transcripts, a
+// stop or kill ends them, and the engine's watch holds them to the turn cap,
+// which `--max-turns` does not.
 var claudeWorkflowTools = []string{"Workflow"}
 
+// claudeWorkflowsOff is the switch that takes Claude Code's workflows away with
+// their tool, pinned to 1 in a run not offered them
+// ([sandbox.RunRequest.WorkflowsOn]) and ABSENT in one that is: the harness
+// offers them by default (each release).
+const claudeWorkflowsOff = "CLAUDE_CODE_DISABLE_WORKFLOWS"
+
 // claudeDisallowedTools is every tool of Claude Code's own a run is refused: its
-// workflows, and the web where the entry denies it, as its runs on the engine
-// host have none. On 2.1.330, under bypassPermissions, each is refused as
-// "disabled for this session, in subagents as well as here"; a repository's
-// settings allowing a web tool, or an agent of its own listing it, did not bring
-// it back.
+// workflows unless it is offered them ([sandbox.RunRequest.WorkflowsOn]), the
+// web where the entry denies it.
+// On 2.1.330, under bypassPermissions, each is refused as "disabled for this
+// session, in subagents as well as here"; a repository's settings allowing a
+// web tool, or an agent of its own listing it, did not bring it back. A
+// workflow's agents are refused the web too (2.1.310, 2.1.322 and 2.1.330;
+// TestAWorkflowAgentIsRefusedTheWebWhenItsEntryDeniesIt).
 func claudeDisallowedTools(req sandbox.RunRequest) []string {
-	tools := slices.Clone(claudeWorkflowTools)
+	var tools []string
+	if !req.WorkflowsOn() {
+		tools = slices.Clone(claudeWorkflowTools)
+	}
 	if req.WebDenied {
 		tools = append(tools, "WebFetch", "WebSearch")
 	}
@@ -874,7 +893,7 @@ func floorArgs(version string) string {
 }
 
 // WriteConfig writes the run's system text and settings where
-// [ClaudeCode.Command] names them, and renders the scoped MCP surface: every
+// [ClaudeCode.Script] names them, and renders the scoped MCP surface: every
 // run's settings ([claudeSettings]) always, the rest where there is some, and
 // for a run that may start a hook of the engine's why the box's settings would
 // run none ([Paths.ClaudeHooksOff]). A RUN WIRED TO ITS NOTES HAS ITS SYSTEM
@@ -907,10 +926,10 @@ func (c ClaudeCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sa
 	if err = box.WriteFile(ctx, paths.ClaudeNoProxy(), []byte(list)); err != nil {
 		return "", fmt.Errorf("executor: writing the Claude Code settings' NO_PROXY entries: %w", err)
 	}
-	pin := claudeSettingsPin(claudeCodeWindow(req.Model))
+	pin := claudeSettingsPin(claudeCodeWindow(req.Model), req.WorkflowsOn())
 	maps.Copy(pin, bypass)
 	if err = writeClaudeSettingsPair(ctx, box, paths.ClaudeSettings(), paths.ClaudeSettingsPinned(),
-		newClaudeSettings(bypass), newClaudePinnedSettings(pin)); err != nil {
+		newClaudeSettings(bypass), newClaudeSettings(pin)); err != nil {
 		return "", err
 	}
 	if len(req.Skills) > 0 {
@@ -946,7 +965,7 @@ func (c ClaudeCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sa
 	if req.Steer.Set() {
 		if err = writeClaudeSettingsPair(ctx, box, paths.ClaudeNotesSettings(), paths.ClaudeNotesSettingsPinned(),
 			claudeSteerSettings(req.Steer, newClaudeSettings(bypass)),
-			claudeSteerSettings(req.Steer, newClaudePinnedSettings(pin))); err != nil {
+			claudeSteerSettings(req.Steer, newClaudeSettings(pin))); err != nil {
 			return "", err
 		}
 		told := withNoteInstruction(req.System, c.NoteInstruction())
@@ -1059,15 +1078,14 @@ func claudeCodeMCP(s sandbox.MCPServer) map[string]any {
 // after the harness exits, so it is read whole however long the stream grew. The
 // done marker is the only completion signal.
 //
-// THE BRIEF ON STDIN, for the reasons [ClaudeCode.Command] gives. The variables
+// THE BRIEF ON STDIN, for the reasons [ClaudeCode.Script] gives. The variables
 // that switch hooks and the bridge off, start the hosted mode, or switch
 // compaction off or move its point are UNSET before the harness starts
 // ([claudeSwitchesOff], [claudeHostedOff], [claudeCompactionOff]), for
 // [ClaudeCode.Pins] to pin the session's layout over.
 func (ClaudeCode) Output(paths Paths) Output {
 	return Output{Stdout: paths.Stream(), Events: true, Result: paths.Result(), Marks: paths.ClaudeMarks(),
-		BriefOnStdin: true, Unset: slices.Concat(claudeSwitchesOff, claudeHostedOff, claudeCompactionOff,
-			claudeMemoryPassOff)}
+		BriefOnStdin: true, Unset: slices.Concat(claudeSwitchesOff, claudeHostedOff, claudeCompactionOff)}
 }
 
 // claudeVertexRegions is the per-model Vertex region variables 2.1.330 reads
@@ -1113,7 +1131,7 @@ func (ClaudeCode) Pins(ctx context.Context, req sandbox.RunRequest, paths Paths)
 				"window, so the run compacts at the fallback window; the harness lowers it to the "+
 				"model's own window where that is smaller")
 	}
-	return claudeSessionLayout(paths, window)
+	return claudeSessionLayout(paths, window, req.WorkflowsOn())
 }
 
 // claudeProjectDir is the name every Claude Code run in a box files its
@@ -1121,11 +1139,12 @@ func (ClaudeCode) Pins(ctx context.Context, req sandbox.RunRequest, paths Paths)
 // CLAUDE_CODE_PROJECT_DIR_NAME ([claudeSessionLayout]). Unpinned, the harness names
 // that directory after the run's working directory, which in a `direct` box is
 // a path holding the box's own id: so a session restored into another box would
-// sit in a directory no run there looks in first, and its capture would have to
-// find it by search. One constant for every run, since every run in a box is
-// the engine's; it matches the `^[A-Za-z0-9_-]{1,64}$` the harness holds the name
-// to, and a release before 2.1.234, which reads no such variable, files the
-// session where it always did.
+// sit in a directory no run there looks in first. It names the seat's memory
+// directory too, one per seat: a run starts above its checkouts, and a fresh
+// launch holds no repository until `code_checkout` (ADR-0093), so a key per
+// repository would split one task's memory between its runs. It matches the
+// `^[A-Za-z0-9_-]{1,64}$` the harness holds the name to; a release before
+// 2.1.234, which reads no such variable, files the session where it always did.
 const claudeProjectDir = "crewlet"
 
 // claudeSessionLayout is what the wrapper pins for every Claude Code run in a
@@ -1136,28 +1155,26 @@ const claudeProjectDir = "crewlet"
 // home's own, [claudeStateLink]; the login stays at `.claude/.credentials.json`,
 // where a local box is seeded); CLAUDE_CODE_PROJECT_DIR_NAME, [claudeProjectDir],
 // so a transcript is `<config>/projects/crewlet/<session>.jsonl` whatever the
-// working directory (2.1.234+); auto memory off below the pinned settings; the
-// compaction window; no self-update (the package doc's "A box's release is
-// pinned"); no workflows ([claudeWorkflowTools]); and [claudeWaitCeiling]. The
+// working directory (2.1.234+); the compaction window; no self-update (the
+// package doc's "A box's release is pinned"); [claudeWorkflowsOff] as
+// [sandbox.RunRequest.WorkflowsOn] says; and [claudeWaitCeiling]. The
 // transcript's trim is the script's ([claudeLocalGCFloor]).
-func claudeSessionLayout(paths Paths, window sandbox.ExecutorWindow) []Pinned {
-	return []Pinned{
+func claudeSessionLayout(paths Paths, window sandbox.ExecutorWindow, workflows bool) []Pinned {
+	pins := []Pinned{
 		{Name: "CLAUDE_CONFIG_DIR", Value: paths.ClaudeConfigDir()},
 		{Name: "CLAUDE_CODE_PROJECT_DIR_NAME", Value: claudeProjectDir},
-		// OFF FOR A RELEASE HANDED NO PINNED SETTINGS: the pinned copy turns the
-		// seat's memory on ([newClaudePinnedSettings], [claudeSettingsPin]), and
-		// a release before [claudeSettingsPinFloor] would run the consolidation
-		// pass on its server's default, which no run's stream counts.
-		{Name: "CLAUDE_CODE_DISABLE_AUTO_MEMORY", Value: "1"},
 		// The model's window ([claudeCodeWindow]), compacted at less the
 		// harness's headroom; a subagent's `autoCompactWindow` can only LOWER it
 		// (2.1.312+), so no request carries more. The switches that move it are
 		// unset ([claudeCompactionOff]) and pinned in the settings.
 		{Name: "CLAUDE_CODE_AUTO_COMPACT_WINDOW", Value: strconv.Itoa(window.Tokens)},
 		{Name: "DISABLE_AUTOUPDATER", Value: "1"},
-		{Name: "CLAUDE_CODE_DISABLE_WORKFLOWS", Value: "1"},
 		{Name: claudeWaitCeiling, Value: "0"},
 	}
+	if !workflows {
+		pins = append(pins, Pinned{Name: claudeWorkflowsOff, Value: "1"})
+	}
+	return pins
 }
 
 // claudeRetentionDays is the `cleanupPeriodDays` every Claude Code run is
@@ -1192,10 +1209,6 @@ type claudeSettings struct {
 	// Env is the settings pin ([claudeSettingsPin]) in a file's pinned copy,
 	// and nil, so left out, in the file itself.
 	Env map[string]string `json:"env,omitempty"`
-
-	// AutoDreamEnabled is false in a pinned copy alone
-	// ([newClaudePinnedSettings]), left out of the file itself.
-	AutoDreamEnabled *bool `json:"autoDreamEnabled,omitempty"`
 }
 
 // newClaudeSettings is every Claude Code run's settings, with env as its `env`
@@ -1205,25 +1218,11 @@ func newClaudeSettings(env map[string]string) claudeSettings {
 	return claudeSettings{CleanupPeriodDays: claudeRetentionDays, Env: env}
 }
 
-// newClaudePinnedSettings is a pinned copy's settings ([claudeSettingsPinFloor]):
-// the pin as its `env` block, which turns the seat's memory on
-// ([claudeSettingsPin]), and that memory's background consolidation off
-// (`autoDreamEnabled` false, which no repository's settings outrank): the pass
-// is a model call on the server's default, whose spend no run's stream counts.
-// The key is in the settings schema from 2.1.310, the pin's floor, to 2.1.330
-// (read from each binary).
-func newClaudePinnedSettings(env map[string]string) claudeSettings {
-	off := false
-	s := newClaudeSettings(env)
-	s.AutoDreamEnabled = &off
-	return s
-}
-
 // claudeSettingsPin is the `env` block of every pinned settings file
 // ([claudeSettingsPinFloor]): CLAUDE_CODE_AUTO_COMPACT_WINDOW at the window
 // [claudeSessionLayout] pins, the two compaction overrides and every resume
 // switch ([claudeResumeSwitches]) blank, DISABLE_AUTOUPDATER and
-// CLAUDE_CODE_DISABLE_WORKFLOWS 1, and [claudeWaitCeiling] 0.
+// [claudeWorkflowsOff] as [claudeSessionLayout] pins it, and [claudeWaitCeiling] 0.
 //
 // THE WRAPPER'S AND SCRIPT'S PINS AGAIN: the harness assigns every settings
 // source's `env` after it starts, a later source winning (2.1.310, 2.1.322), so a
@@ -1231,25 +1230,18 @@ func newClaudePinnedSettings(env map[string]string) claudeSettings {
 // `--settings` comes after it. BLANK, NOT LEFT OUT: a missing key leaves the
 // repository's value, and a blank reads as unset. NOT pinned: a managed settings
 // file, and DISABLE_AUTO_COMPACT and DISABLE_COMPACT, left to the repository.
-func claudeSettingsPin(window sandbox.ExecutorWindow) map[string]string {
+func claudeSettingsPin(window sandbox.ExecutorWindow, workflows bool) map[string]string {
 	pin := map[string]string{
 		"CLAUDE_CODE_AUTO_COMPACT_WINDOW":     strconv.Itoa(window.Tokens),
 		"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":     "",
 		"CLAUDE_CODE_BLOCKING_LIMIT_OVERRIDE": "",
 		"DISABLE_AUTOUPDATER":                 "1",
-		"CLAUDE_CODE_DISABLE_WORKFLOWS":       "1",
 		claudeWaitCeiling:                     "0",
-		// THE SEAT'S MEMORY ON (ADR-0211), over the wrapper's "1"
-		// ([claudeSessionLayout]) and whatever a repository's settings say: a
-		// defined, false value is "forced_on", which no setting outranks
-		// (2.1.310 to 2.1.330, read from each binary). So autoMemoryEnabled
-		// is not set: the env outranks it (read from 2.1.330).
-		"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "0",
+	}
+	if !workflows {
+		pin[claudeWorkflowsOff] = "1"
 	}
 	for _, name := range claudeResumeSwitches {
-		pin[name] = ""
-	}
-	for _, name := range claudeMemoryPassOff {
 		pin[name] = ""
 	}
 	return pin
@@ -1260,13 +1252,6 @@ func claudeSettingsPin(window sandbox.ExecutorWindow) map[string]string {
 // stops them after ten minutes (2.1.310). A background shell it waits for too
 // is the script's to end ([claudeOver]).
 const claudeWaitCeiling = "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"
-
-// claudeMemoryPassOff is the post-turn memory pass's switches, unset by the
-// wrapper and blank in every pinned copy: set, the harness runs a model call
-// after a turn to write memory, whose spend no run's stream counts; unset, it
-// runs none (2.1.330, read: the pass is configured from these alone).
-var claudeMemoryPassOff = []string{"CLAUDE_CODE_POST_TURN_MEMORY", "CLAUDE_CODE_POST_TURN_MEMORY_CONFIG",
-	"CLAUDE_CODE_POST_TURN_MEMORY_SYNC"}
 
 // claudeArchiveFormat is the layout a Claude Code run packs its session in
 // ([claudeCapture]), and the one it restores ([claudeSessionGate]): one
@@ -1382,7 +1367,10 @@ func (ClaudeCode) ContinuesWriter(writer string) (bool, string) {
 // the wrapper, running after all three, reaches: so they are UNSET, not refused
 // in config, on every run, since the bridge is every run's tools. A settings
 // file's `disableAllHooks` is the box's own, never overruled: a run starting a
-// hook it switches off is refused ([claudeHooksOff]). No --setting-sources (it drops CLAUDE.md) and no --include-hook-events.
+// hook it switches off is refused ([claudeHooksOff]). No --setting-sources (it
+// drops CLAUDE.md) and no --include-hook-events. Bare mode also switches memory
+// off, which a person does in a box with autoMemoryEnabled or
+// CLAUDE_CODE_DISABLE_AUTO_MEMORY, both of which reach the harness.
 var claudeSwitchesOff = []string{"CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_SAFE_MODE"}
 
 // claudeHostedOff is every variable that starts Claude Code in the mode of
@@ -2028,11 +2016,11 @@ func (ClaudeCode) artifactFiles(p Paths) []string {
 		p.ClaudeSettingsGuarded() + ".np", p.ClaudeNotesSettingsGuarded() + ".np",
 		p.ClaudeCheckoutLaunch(), p.ClaudeNoteHelper(), p.ClaudeRepoInstructions(),
 		p.ClaudeThreadLines(), p.ClaudeAgentRecords(), p.ClaudeAgentRecords() + ".next", p.ClaudeAgentRecords() + ".last",
-		p.ClaudeDebugLog(), p.ClaudeMarks()}
+		p.ClaudeDebugLog(), p.ClaudeMarks(), p.claudeMemorySeen()}
 }
 
 // artifactDirs is the directories a Claude Code run leaves in its box of its
 // own.
 func (ClaudeCode) artifactDirs(p Paths) []string {
-	return []string{p.ClaudeSkillsPlugin(), p.ClaudeCheckoutsPlugin(), p.ClaudeRepo()}
+	return []string{p.ClaudeSkillsPlugin(), p.ClaudeCheckoutsPlugin(), p.claudeMemoryLooks()}
 }

@@ -173,7 +173,8 @@ func (t tasksTold) carries(lead sandbox.Lead) bool {
 // person's answer, or the engine's to a wait or to calls the run parked on,
 // each sealed under a kind of its own (sandbox.LeadKindCalled).
 func answerKind(kind sandbox.LeadKind) bool {
-	return kind == sandbox.LeadKindAnswer || kind == sandbox.LeadKindCalled || kind == sandbox.LeadKindWaited
+	return kind == sandbox.LeadKindAnswer || kind == sandbox.LeadKindCalled || kind == sandbox.LeadKindWaited ||
+		kind == sandbox.LeadKindMeet
 }
 
 // from is where the task told again at place starts carrying earlier answers
@@ -456,6 +457,9 @@ func answerItself(kind sandbox.LeadKind, a sandbox.LeadAnswer, result *sandbox.H
 		default:
 			w.WriteString(h.told(b))
 		}
+	case kind == sandbox.LeadKindMeet && a.Meet != nil:
+		w.WriteString("### What came in a meet this work waited in" + at.named + "\n" + meetAgain(a, b))
+		return w.String()
 	case a.Waited != nil:
 		w.WriteString("### A run this work waited for" + at.named + "\n" +
 			Asked{Question: a.Question, Waited: a.Waited}.waited(b, "A run of this work"))
@@ -540,6 +544,16 @@ func (a *Asked) lead() *sandbox.Lead {
 		Withdrawn: a.Withdrawn, Waited: a.Waited, Called: a.Called}
 	kind := sandbox.LeadKindAnswer
 	switch {
+	case a.Meet != nil:
+		kind, answer.Question = sandbox.LeadKindMeet, ""
+		answer.Meet = &sandbox.LeadMeet{Meet: a.Meet.Meet, Mail: a.Meet.Mail, Unopened: a.Meet.Unopened}
+		if h := a.Meet.Heard; h != nil {
+			// THE MESSAGE'S WORDS, kept as an answer's are, fenced as its
+			// writer's when told again.
+			label := h.Label
+			answer.Words, answer.Cut = keptWords(h.Text)
+			answer.By, answer.Label = h.By, &label
+		}
 	case a.Waited != nil:
 		kind = sandbox.LeadKindWaited
 	case a.CallsReturned:
@@ -759,6 +773,8 @@ func earlierKind(kind sandbox.LeadKind) prompts.EarlierKind {
 		return prompts.EarlierWait
 	case sandbox.LeadKindCalled:
 		return prompts.EarlierCalls
+	case sandbox.LeadKindMeet:
+		return prompts.EarlierMeet
 	}
 	return prompts.EarlierAnswer
 }

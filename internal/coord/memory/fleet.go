@@ -41,19 +41,22 @@ type Fleet struct {
 
 	mu sync.Mutex
 
-	windows   map[windowKey]int
-	claims    map[string]claimEntry[coord.InClaims]
-	spends    map[string]claimEntry[coord.InSpends]
-	worked    map[string]workedEntry
-	applies   map[string]coord.NodeApply
-	budgets   map[string]coord.Tally
-	channels  map[string]coord.Channel
-	follows   map[string]followEntry
-	chatReads map[string]coord.ChatReadState
-	fires     map[string]map[string]time.Time
-	custody   map[string]string
-	rebases   map[string]rebaseEntry
-	runs      map[string]coord.Record
+	windows map[windowKey]int
+	claims  map[string]claimEntry[coord.InClaims]
+	spends  map[string]claimEntry[coord.InSpends]
+	worked  map[string]workedEntry
+	applies map[string]coord.NodeApply
+	budgets map[string]coord.Tally
+	meets   map[uuid.UUID][]byte
+	// meetWatchers are the open watches of one meet each, told of every
+	// write of it under the lock that made it ([Fleet.WatchMeet]).
+	meetWatchers map[uuid.UUID]map[*watcher[coord.MeetUpdate]]struct{}
+	follows      map[string]followEntry
+	chatReads    map[string]coord.ChatReadState
+	fires        map[string]map[string]time.Time
+	custody      map[string]string
+	rebases      map[string]rebaseEntry
+	runs         map[string]coord.Record
 	// runStandings is each record's standing as its last write stated it,
 	// by turn id; a record whose last write stated none has no entry.
 	runStandings map[string]coord.RunStanding
@@ -210,6 +213,9 @@ type Fleet struct {
 	// accepted are the definitions MCP tools' levels were decided on, by
 	// their whole key.
 	accepted entryRecords[coord.MCPAcceptedTool, coord.MCPAcceptedUpdate]
+	// repoConfigTrusts are the repository configs each seat trusts, by their
+	// whole key.
+	repoConfigTrusts entryRecords[coord.RepoConfigTrust, coord.RepoConfigTrust]
 
 	// oauth are each family's OAuth grants and sign-ins in progress, by
 	// the grant's name.
@@ -314,7 +320,7 @@ func NewFleet() *Fleet {
 		worked:            map[string]workedEntry{},
 		applies:           map[string]coord.NodeApply{},
 		budgets:           map[string]coord.Tally{},
-		channels:          map[string]coord.Channel{},
+		meets:             map[uuid.UUID][]byte{},
 		follows:           map[string]followEntry{},
 		chatReads:         map[string]coord.ChatReadState{},
 		fires:             map[string]map[string]time.Time{},
@@ -365,6 +371,7 @@ func NewFleet() *Fleet {
 		oauth:             newGrantFamilies(),
 		googleIdentities:  newGoogleIdentityRecords(),
 		accepted:          newAcceptedRecords(),
+		repoConfigTrusts:  newRepoConfigTrustRecords(),
 		bodies:            map[string]storedBody{},
 	}
 }
@@ -883,121 +890,191 @@ func (f *Fleet) Usage(_ context.Context, windows coord.Windows) ([]coord.Usage, 
 	return out, nil
 }
 
-// ---- the agent-to-agent channels --------------------------------------- //
+// ---- the agent meets ---------------------------------------------------- //
 
-// OpenChannel records a new channel, ignoring an id that already exists.
-//
-// Ignoring rather than overwriting: the id is minted per ask, so a collision
-// means a retried publish of ONE ask, and overwriting would reset the message
-// counter and replace the participants of a channel already carrying an
-// answer.
-func (f *Fleet) OpenChannel(_ context.Context, ch coord.Channel) error {
-	if ch.ID == "" {
-		return errors.New("coord/memory: a channel needs an id")
+// A meet is held ENCODED, as the KV backend holds it: what a caller reads is
+// decoded afresh, so nothing it changes reaches the store, and the twin's
+// answer is byte for byte the KV's (an instant's zone, a compacted work item).
+
+// storedMeet is m as the store keeps it, refused where [coord.Meet.Check]
+// refuses it.
+func storedMeet(m coord.Meet) ([]byte, error) {
+	if err := m.Check(); err != nil {
+		return nil, err
 	}
-	if err := ch.Check(); err != nil {
-		return err
+	raw, err := json.Marshal(m.Clone())
+	if err != nil {
+		return nil, fmt.Errorf("coord/memory: encode the meet: %w", err)
 	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if _, exists := f.channels[ch.ID]; exists {
-		return nil
-	}
-	f.channels[ch.ID] = normalizeChannel(ch)
-	return nil
+	return raw, nil
 }
 
-// Channel reads one record.
-func (f *Fleet) Channel(_ context.Context, id string) (coord.Channel, bool, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	ch, ok := f.channels[id]
-	// A VALUE. coord.Channel holds no reference types, so the copy is
-	// complete — a field that later does will break this, which is why the
-	// suite asserts it rather than trusting the shape.
-	return ch, ok, nil
+// readMeet is a stored meet decoded afresh.
+func readMeet(id uuid.UUID, raw []byte) (coord.Meet, error) {
+	var m coord.Meet
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return coord.Meet{}, fmt.Errorf("%w: decode the meet: %w", coord.ErrUnavailable, err)
+	}
+	m.ID = id
+	return m.Clone(), nil
 }
 
-// CloseChannel ends a channel, leaving an already-closed one untouched.
-func (f *Fleet) CloseChannel(_ context.Context, id string, at time.Time) (coord.Channel, bool, error) {
+// CreateMeet records a new meet, ignoring an id that already exists.
+func (f *Fleet) CreateMeet(_ context.Context, m coord.Meet) (bool, error) {
+	raw, err := storedMeet(m)
+	if err != nil {
+		return false, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	ch, ok := f.channels[id]
+	if _, exists := f.meets[m.ID]; exists {
+		return false, nil
+	}
+	f.meets[m.ID] = raw
+	f.toldOfMeet(m.ID, raw)
+	return true, nil
+}
+
+// Meet reads one record.
+func (f *Fleet) Meet(_ context.Context, id uuid.UUID) (coord.Meet, bool, error) {
+	f.mu.Lock()
+	raw, ok := f.meets[id]
+	f.mu.Unlock()
 	if !ok {
-		return coord.Channel{}, false, nil
+		return coord.Meet{}, false, nil
 	}
-	if ch.Open() {
-		ch.ClosedAt = at.UTC()
-		ch.LastAt = at.UTC()
-		f.channels[id] = ch
+	m, err := readMeet(id, raw)
+	if err != nil {
+		return coord.Meet{}, false, err
 	}
-	return ch, true, nil
+	return m, true, nil
 }
 
-// CountChannelMessage records one message against a channel's own budget.
-func (f *Fleet) CountChannelMessage(_ context.Context, id string, at time.Time) (coord.Channel, bool, error) {
+// UpdateMeet writes apply's answer to the stored meet. Under the twin's one
+// lock, so apply is called once and no write lands between its read and its
+// write: the compare-and-swap the KV backend asks again on a conflict.
+func (f *Fleet) UpdateMeet(_ context.Context, id uuid.UUID,
+	apply func(coord.Meet) (coord.Meet, error)) (coord.Meet, bool, error) {
+
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	ch, ok := f.channels[id]
+	raw, ok := f.meets[id]
 	if !ok {
-		return coord.Channel{}, false, nil
+		return coord.Meet{}, false, nil
 	}
-	ch.Messages++
-	ch.LastAt = at.UTC()
-	f.channels[id] = ch
-	return ch, true, nil
+	stored, err := readMeet(id, raw)
+	if err != nil {
+		return coord.Meet{}, false, err
+	}
+	next, err := apply(stored)
+	if err != nil {
+		return coord.Meet{}, false, err
+	}
+	next.ID = id
+	if raw, err = storedMeet(next); err != nil {
+		return coord.Meet{}, false, err
+	}
+	f.meets[id] = raw
+	f.toldOfMeet(id, raw)
+	written, err := readMeet(id, raw)
+	if err != nil {
+		return coord.Meet{}, false, err
+	}
+	return written, true, nil
 }
 
-// OpenChannels returns every channel still open, by id.
-func (f *Fleet) OpenChannels(context.Context) ([]coord.Channel, error) {
-	return f.listChannels(coord.Channel.Open), nil
+// OpenMeets returns every meet still open, by id.
+func (f *Fleet) OpenMeets(context.Context) ([]coord.Meet, error) {
+	return f.listMeets(coord.Meet.Open)
 }
 
-// AllChannels returns every channel this store still holds, by id.
-func (f *Fleet) AllChannels(context.Context) ([]coord.Channel, error) {
-	return f.listChannels(func(coord.Channel) bool { return true }), nil
+// AllMeets returns every meet this store still holds, by id.
+func (f *Fleet) AllMeets(context.Context) ([]coord.Meet, error) {
+	return f.listMeets(func(coord.Meet) bool { return true })
 }
 
-// listChannels is the one walk both listings take — see the KV store's own
-// note: two near-identical loops are how one of them stops matching.
-func (f *Fleet) listChannels(keep func(coord.Channel) bool) []coord.Channel {
+// listMeets is the one walk both listings take, in the KV backend's order.
+func (f *Fleet) listMeets(keep func(coord.Meet) bool) ([]coord.Meet, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	var out []coord.Channel
-	for _, id := range slices.Sorted(maps.Keys(f.channels)) {
-		if ch := f.channels[id]; keep(ch) {
-			out = append(out, ch)
+	var out []coord.Meet
+	for id, raw := range f.meets {
+		m, err := readMeet(id, raw)
+		if err != nil {
+			return nil, err
+		}
+		if keep(m) {
+			out = append(out, m)
 		}
 	}
-	return out
+	slices.SortFunc(out, func(a, b coord.Meet) int { return cmp.Compare(a.ID.String(), b.ID.String()) })
+	return out, nil
 }
 
-// PurgeChannels deletes channels closed before the cutoff.
-func (f *Fleet) PurgeChannels(_ context.Context, cutoff time.Time) (int64, error) {
+// PurgeMeets deletes meets closed before the cutoff.
+func (f *Fleet) PurgeMeets(_ context.Context, cutoff time.Time) (int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var n int64
-	for id, ch := range f.channels {
-		if !ch.Open() && ch.ClosedAt.Before(cutoff) {
-			delete(f.channels, id)
+	for id, raw := range f.meets {
+		m, err := readMeet(id, raw)
+		if err != nil {
+			return n, err
+		}
+		if !m.Open() && m.ClosedAt.Before(cutoff) {
+			delete(f.meets, id)
+			f.toldOfMeet(id, nil)
 			n++
 		}
 	}
 	return n, nil
 }
 
-// normalizeChannel puts every stamp in UTC.
-//
-// The KV backend gets this for free — JSON round-trips a time.Time through
-// RFC 3339 and back in UTC — so the twin has to do it explicitly or the two
-// backends disagree about a stamp a caller handed in with a zone.
-func normalizeChannel(ch coord.Channel) coord.Channel {
-	ch.OpenedAt = ch.OpenedAt.UTC()
-	ch.LastAt = ch.LastAt.UTC()
-	if !ch.ClosedAt.IsZero() {
-		ch.ClosedAt = ch.ClosedAt.UTC()
+// WatchMeet streams one meet, its state when the watch began included, then
+// each write of it and its purge, queued under the lock that made each.
+func (f *Fleet) WatchMeet(ctx context.Context, id uuid.UUID) (<-chan coord.MeetUpdate, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	first := coord.MeetUpdate{}
+	if raw, ok := f.meets[id]; ok {
+		m, err := readMeet(id, raw)
+		if err != nil {
+			return nil, err
+		}
+		first = coord.MeetUpdate{Meet: m, Found: true}
 	}
-	return ch
+	w := newWatcher(first)
+	if f.meetWatchers == nil {
+		f.meetWatchers = map[uuid.UUID]map[*watcher[coord.MeetUpdate]]struct{}{}
+	}
+	if f.meetWatchers[id] == nil {
+		f.meetWatchers[id] = map[*watcher[coord.MeetUpdate]]struct{}{}
+	}
+	f.meetWatchers[id][w] = struct{}{}
+	return w.serve(ctx, func() {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		delete(f.meetWatchers[id], w)
+		if len(f.meetWatchers[id]) == 0 {
+			delete(f.meetWatchers, id)
+		}
+	}), nil
+}
+
+// toldOfMeet queues the meet's new state, raw as stored or nil for none, on
+// every open watch of it. The caller holds the lock.
+func (f *Fleet) toldOfMeet(id uuid.UUID, raw []byte) {
+	u := coord.MeetUpdate{}
+	if raw != nil {
+		m, err := readMeet(id, raw)
+		if err != nil {
+			return
+		}
+		u = coord.MeetUpdate{Meet: m, Found: true}
+	}
+	for w := range f.meetWatchers[id] {
+		w.push(u)
+	}
 }
 
 // ---- the scheduled-fire claims ----------------------------------------- //

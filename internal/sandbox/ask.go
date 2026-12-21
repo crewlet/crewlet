@@ -88,6 +88,13 @@ type Ask struct {
 	// leaves [Holding]. Recorded on the row as [PendingRun.WaitsFor].
 	Wait *RunWait
 
+	// Meet is the meet the job parks in until its next message there for the
+	// run, or other mail for it, nil for every other ask: its Question is
+	// [MeetWaitQuestion], it is put to nobody (To and Decision empty), and the
+	// engine carries it on ([PendingStore.HearInMeet]). Recorded on the row as
+	// [PendingRun.MeetWait], its Job the parking job's.
+	Meet *MeetWait
+
 	// Call is the job's own bridged call it parks on, answered still running
 	// before its harness's ceiling (callwait.go), nil for every other ask: the
 	// ask's one field. Added to [PendingRun.ParkedCalls] WHATEVER THE JOB ASKED
@@ -127,7 +134,7 @@ func (a Ask) ownFaults() []error {
 	if a.Call != nil {
 		found := a.Call.validate()
 		if a.Question != "" || a.Context != "" || a.To != "" || a.Branch != "" || a.Decision != nil ||
-			a.Held != nil || a.Wait != nil {
+			a.Held != nil || a.Wait != nil || a.Meet != nil {
 			found = append(found, fieldRefusal("call", "is a park on the job's own call, which asks "+
 				"nothing else"))
 		}
@@ -147,7 +154,7 @@ func (a Ask) ownFaults() []error {
 		note(decision.CheckText("question", a.Question, decision.MaxQuestion, true))
 	}
 	note(decision.CheckText("context", a.Context, MaxAskContextBytes, false))
-	note(decision.CheckText("to", a.To, MaxAskToBytes, a.Wait == nil))
+	note(decision.CheckText("to", a.To, MaxAskToBytes, a.Wait == nil && a.Meet == nil))
 	// THE ENGINE'S ONE GRAMMAR OF A BRANCH (ADR-0008): it refuses what git
 	// does, non-UTF-8 (the JSON row would turn it into another branch's
 	// name), and past [gitref.MaxBranchBytes], a ref no push to Gitlet makes.
@@ -157,6 +164,13 @@ func (a Ask) ownFaults() []error {
 			"pushed it, or leave it out", a.Branch, gitref.MaxBranchBytes)))
 	}
 	switch {
+	case a.Meet != nil:
+		// A WAIT IN A MEET IS PUT TO NOBODY, as a wait on a run is: the next
+		// message in the meet answers it.
+		found = append(found, a.Meet.validate()...)
+		if a.Wait != nil || a.Held != nil || a.Decision != nil || a.To != "" || a.Question != MeetWaitQuestion {
+			note(fieldRefusal("meet", "names a meet to wait in on an ask that is also another question"))
+		}
 	case a.Wait != nil:
 		// A WAIT IS PUT TO NOBODY: the engine answers it with how the run it
 		// waits for went, so it offers no choice and names no audience.
@@ -271,9 +285,10 @@ func (o AskOutcome) Valid() bool {
 func (r PendingRun) asked() bool { return r.Question != "" }
 
 // AskedBy reports whether job `launch` is the job the row holds and has asked
-// a person a question ([PendingStore.RecordAsk]): the job is then parking, and
-// its run's only remaining move is to end. A job the row no longer holds has
-// asked nothing, whatever it called: its question went with it.
+// a person a question ([PendingStore.RecordAsk]): the job then parks on it,
+// held on first while work it keeps runs (ADR-0213), and submits nothing
+// before the answer. A job the row no longer holds has asked nothing, whatever
+// it called: its question went with it.
 func (r PendingRun) AskedBy(launch string) bool {
 	return launch != "" && r.LaunchID == launch && r.asked()
 }
@@ -282,7 +297,7 @@ func (r PendingRun) AskedBy(launch string) bool {
 // everything the job asked on its way out gone.
 func withoutQuestion(r PendingRun) PendingRun {
 	r.Question, r.QuestionContext, r.Decision, r.Audience, r.Branch = "", "", nil, "", ""
-	r.HeldCall, r.WaitsFor, r.ParkedCalls = nil, nil, nil
+	r.HeldCall, r.WaitsFor, r.MeetWait, r.ParkedCalls = nil, nil, nil, nil
 	return r
 }
 

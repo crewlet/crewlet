@@ -440,6 +440,7 @@ describe("live state", () => {
     activity,
   });
   const run: ExecutorEntry = {
+    question_waits: false,
     turn_id: "t",
     role: "Dev",
     agent_handle: "dev",

@@ -1,0 +1,12 @@
+-- A seat's harness file says whether its harness loads it, so a full set gives
+-- its room to a file the harness loads over the oldest stored one it never
+-- loads (internal/executorkeep's LeftEvicted).
+--
+-- `unloaded` is 1 where the harness keeps the file and never loads it (Hermes
+-- Agent's archived skills, Grok Build's observations), copied from a harness
+-- record as every other column of the row is (0229).
+--
+-- NO BACKFILL: no record written before this build says it, and one that does
+-- is stamped at executor record version 23, which an older build retains
+-- rather than applies without it.
+ALTER TABLE executor_harness_files ADD COLUMN unloaded INTEGER NOT NULL DEFAULT 0;

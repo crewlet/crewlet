@@ -19,7 +19,7 @@ import (
 // process. It stays at the engine's OOM priority, argv raising its own
 // ([oomFirst]): the kernel takes the job before what ends the job.
 func supervised(argv []string) []string {
-	return jobsupervisor.Argv(selfExe(), JobStopGrace, argv)
+	return jobsupervisor.Argv(SelfExe(), JobStopGrace, argv)
 }
 
 // supervisorStartWait is how long a supervisor has to say its job runs. One
@@ -37,7 +37,7 @@ const detachedGap = "a process a run detaches is ended only when its box is kept
 // for a host where it can do it all ([ProbeDirect]); an error is a host where no
 // job starts.
 func supervisionGap() (string, error) {
-	gap, err := jobsupervisor.Probe(selfExe(), supervisorStartWait)
+	gap, err := jobsupervisor.Probe(SelfExe(), supervisorStartWait)
 	if gap != "" {
 		gap = detachedGap + gap
 	}

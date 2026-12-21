@@ -7,17 +7,18 @@ import (
 	"log"
 )
 
-// THE ANTIGRAVITY CLI HOOK ADAPTER (-adapter agy-hook), a one-shot one: the
-// run directory's `.agents/hooks.json` runs the helper once per firing of its
+// THE ANTIGRAVITY CLI HOOK ADAPTER (-adapter agy-hook), a one-shot one: the run
+// directory's `.agents/hooks.json` runs the helper once per firing of its
 // PreInvocation and Stop hooks, the hook's JSON on stdin (measured on 1.5.30).
-// A PreInvocation at or past -step-cap, which counts the turn's main-loop
-// requests from 0 (`invocationNum`, carried across a Stop's continue), ends
-// the turn ([agyCapAnswer]); one after the first takes at the bridge's
-// after-a-batch boundary, as its request follows a step's results; a Stop
-// takes at the finish. The answer goes on stdout, the token on stderr. The
-// engine's own count of the stream's requests holds the cap too, a
-// checkpoint's included, which fires no PreInvocation (measured); this is
-// its fast stop.
+// A PreInvocation at or past -step-cap, which counts the run's main-loop
+// requests from 0 (`invocationNum`, carried on across a Stop's continue, an
+// error's too: 0, 1, Stop, 2, measured), ends the turn ([agyCapAnswer]); one
+// after the first takes at the bridge's after-a-batch boundary, as its request
+// follows a step's results; a Stop takes at the finish. The answer goes on
+// stdout, the token on stderr. A PreInvocation under the cap is recorded in
+// -fired ([agyFired]). The engine's own count of the run's steps holds the cap
+// too, never a checkpoint's summary requests, which fire no PreInvocation
+// (measured) and are spend; this is its fast stop.
 
 // agyInputBytes bounds the hook's input read: ids, paths, the model's name and
 // the turn's last user input, which is the brief.
@@ -27,6 +28,8 @@ const agyInputBytes = 16 << 20
 type agyHookInput struct {
 	Event      string `json:"hookEventName"`
 	Invocation int    `json:"invocationNum"`
+	FullyIdle  bool   `json:"fullyIdle"`
+	Transcript string `json:"transcriptPath"`
 }
 
 // agyCapWords is the error the cap's stop writes, which 1.5.30 hands on as its
@@ -46,7 +49,13 @@ var agyCapAnswer = func() string {
 // take's token on stderr. Every failure exits 0 with nothing on stdout, so the
 // harness goes on with nothing handed over and the note is told again.
 func runAgyHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writer,
-	_ func(string) string) int {
+	getenv func(string) string) int {
+	return agyHook(ctx, f, stdin, stdout, stderr, getenv, hookAsk)
+}
+
+// agyHook is [runAgyHook] asking through ask.
+func agyHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writer,
+	getenv func(string) string, ask stopAsk) int {
 
 	logger := log.New(stderr, "notehelper: ", 0)
 	raw, err := io.ReadAll(io.LimitReader(stdin, agyInputBytes))
@@ -59,15 +68,22 @@ func runAgyHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io
 		logger.Print("the hook's input is not the JSON object Antigravity CLI hands a hook")
 		return exitDone
 	}
-	var boundary string
-	switch {
-	case in.Event == "PreInvocation" && f.stepCap > 0 && in.Invocation >= f.stepCap:
+	if in.Event == "PreInvocation" && f.stepCap > 0 && in.Invocation >= f.stepCap {
 		_, _ = io.WriteString(stdout, agyCapAnswer)
 		return exitDone
+	}
+	if in.Event == "PreInvocation" && f.fired != "" {
+		if err = agyFired(f.fired); err != nil {
+			logger.Printf("the request could not be recorded: %v", err)
+		}
+	}
+	var boundary string
+	switch {
 	case in.Event == "PreInvocation" && in.Invocation > 0:
 		boundary = boundaryBatch
 	case in.Event == "Stop":
 		boundary = boundaryFinish
+		defer ask.rest(f)()
 	default:
 		return exitDone
 	}
@@ -76,24 +92,42 @@ func runAgyHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io
 		logger.Print(err)
 		return exitDone
 	}
-	if cfg.Endpoint == "" {
+	answer, token := "", ""
+	if cfg.Endpoint != "" {
+		took, cancel := context.WithTimeout(ctx, onceBudget)
+		answer, token, err = take(took, cfg, boundary)
+		cancel()
+		if err != nil {
+			logger.Printf("no note was taken: %v", err)
+		}
+	}
+	if answer != "" {
+		// THE ANSWER FIRST, then its token: a token on the record stands for an
+		// answer written whole.
+		if _, err := io.WriteString(stdout, answer); err != nil {
+			return exitDone
+		}
+		_, _ = io.WriteString(stderr, token+"\n")
+		if in.Event == "Stop" {
+			ask.given(ctx, f, readSaid(f.say), stderr)
+		}
 		return exitDone
 	}
-	ctx, cancel := context.WithTimeout(ctx, onceBudget)
-	defer cancel()
-	answer, token, err := take(ctx, cfg, boundary)
-	switch {
-	case err != nil:
-		logger.Printf("no note was taken: %v", err)
-		return exitDone
-	case answer == "":
+	if in.Event != "Stop" || !hookHoldWired(f) {
 		return exitDone
 	}
-	// THE ANSWER FIRST, then its token: a token on the record stands for an
-	// answer written whole.
-	if _, err := io.WriteString(stdout, answer); err != nil {
-		return exitDone
+	// TELLS IS FALSE: agy opens a turn as a background command ends (measured),
+	// but not while its agent rests in this hook, so the engine says it. Its
+	// `end` needs no mark: the hook answers nothing, the run's script keeps the
+	// rest's record and ends the commands (internal/sandbox/executor's agyOver).
+	var left func(context.Context) (*int, error)
+	if f.stream != "" {
+		left = hookLeft(f.stepCap, newAgyStreamCount(f.stream, f.fired).made)
 	}
-	_, _ = io.WriteString(stderr, token+"\n")
+	word, said := ask.ask(ctx, f, stderr, "agy-hook", newAgyWatch(in.Transcript, in.FullyIdle, f.pointer).look,
+		left)
+	if word.Do == "say" && writeBlock(stdout, "continue", word.Say, 0) {
+		ask.handed(ctx, f, word, said, stderr)
+	}
 	return exitDone
 }

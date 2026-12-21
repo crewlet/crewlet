@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/events"
 )
 
@@ -219,6 +221,16 @@ func TestSummaries(t *testing.T) {
 			AnswerBytes: 16<<10 + 1, AnswerMaxBytes: 16 << 10},
 		want: "Dev was answered with an answer of 17 KiB, past the 16 KiB an answer may be; the " +
 			"question is still waiting for a shorter one",
+	}, {
+		// A WITHDRAWN QUESTION WAS NOBODY'S ANSWER (ADR-0213), and the record
+		// names both ends that withdraw one, since it does not say which.
+		// Mutation: let it fall through to "was answered", and the feed says a
+		// person answered a question nobody did; name the cap alone, and a
+		// deadline's reads as a cap's.
+		name:    "a question withdrawn at the turn's cap or deadline reads as no answer",
+		payload: ExecutorAnswered{RoleName: "Dev", Outcome: AnswerWithdrawn},
+		want: "Dev had its executor's question withdrawn unanswered: the executor was ended at its " +
+			"turn's cap or wall-clock deadline, and no answer is waited for",
 	}, {
 		name:    "a guard breach names the invariant",
 		payload: TurnGuardBreach{RoleName: "Dev", Kind: GuardStall, Detail: "unchanged artifact"},
@@ -573,11 +585,11 @@ func TestSummaryLeadsWithTheResolvedActor(t *testing.T) {
 		// message the bus published on somebody's behalf is still that
 		// person's message.
 		name: "from the payload's own sender",
-		payload: A2AMessageSent{
-			ChannelID: "chan-1", Sender: "PM", Recipient: "Dev",
+		payload: MeetMessageSent{
+			MeetID: uuid.MustParse("7f3c2a90-0000-4000-8000-000000000001"), Seq: 3, Sender: "PM",
 		},
-		source: "a2a_service",
-		want:   "PM sent A2A message on chan-1 → Dev",
+		source: "meet",
+		want:   "PM said in meet 7f3c2a90-0000-4000-8000-000000000001 (message 3)",
 	}}
 
 	for _, tc := range cases {

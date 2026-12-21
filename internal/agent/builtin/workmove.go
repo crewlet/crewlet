@@ -178,10 +178,15 @@ func (d WorkDeps) moveStopped(ctx context.Context, actor Actor, from, named stri
 	}
 	duty := "the Worklet duty finishes the walk on its own once nobody is " +
 		"walking it; read the item with " + GetWorkItemTool + " to see it done"
+	// WHO RESTORES IT: a caller holding the trash's restore does, with it; a
+	// seat, which no catalogue gives one, waits for a person (ADR-0214).
+	restored := "a person has to restore it or purge it first"
+	if tools.Offers(ctx, worklet.RestoreWorkItemTool) {
+		restored = "it has to be restored with " + worklet.RestoreWorkItemTool + " or purged first"
+	}
 	frozen := fmt.Sprintf("%s is in the trash under it and still in its old "+
-		"project, and a task in the trash is frozen, so the move waits for it: "+
-		"it has to be restored ("+worklet.RestoreWorkItemTool+", where you have it) or purged "+
-		"first", stopped.Waiting)
+		"project, and a task in the trash is frozen, so the move waits for it: %s",
+		stopped.Waiting, restored)
 	again := sameCall(actor, tool)
 	var next string
 	switch {

@@ -19,7 +19,7 @@ import (
 // end applies ([wentOnVersion]). A record above it is RETAINED rather than
 // skipped (the framework's deferral contract), so a rolling upgrade reduces
 // coverage rather than causing an outage.
-const RecordVersion = followUpVersion
+const RecordVersion = harnessUnloadedVersion
 
 // baseRecordVersion is version 1, the base format.
 const baseRecordVersion = 1
@@ -116,11 +116,12 @@ const harnessVersion = 16
 
 // HarnessRecordVersion is the highest version a record of a seat's harness
 // files is stamped at: the op's own ([harnessVersion]) or, where it writes an
-// executable file, that field's ([harnessExecutableVersion]). Exported for the
+// executable or an unloaded file, that field's ([harnessExecutableVersion],
+// [harnessUnloadedVersion]). Exported for the
 // gate that writes any of them only once every node applying the log reads
 // them all (statelog.Readers), so a rolling upgrade defers none of a seat's
 // records behind one.
-const HarnessRecordVersion = max(harnessVersion, harnessExecutableVersion)
+const HarnessRecordVersion = max(harnessVersion, harnessExecutableVersion, harnessUnloadedVersion)
 
 // boxArchiveVersion stamps every record of a sealed box ([OpBoxArchive],
 // [BoxArchive]). An older build retains it: applied without it, its estate
@@ -169,6 +170,13 @@ const boxArchiveMemoryVersion = 21
 // once every node applying the log reads it (statelog.Readers, internal/engine's
 // follow-up port), so a rolling upgrade defers none of a seat's records.
 const followUpVersion = 22
+
+// harnessUnloadedVersion stamps a record writing a harness file its harness
+// never loads ([HarnessPut.Unloaded]), which the apply keeps on the file's row.
+// An older build retains it: applied without it, its row would say the file
+// is loaded, and a writer reading that row would never give its room to a
+// file the harness loads. Gated as [HarnessRecordVersion] is.
+const harnessUnloadedVersion = 23
 
 // FollowUpRecordVersion is what every follow-up record is stamped at, exported
 // for the gate that writes one only once every reader reads it.
@@ -265,6 +273,8 @@ var versionedFields = statelog.RecordFields{
 		Equals: string(OpPlansReset)},
 	{Name: "HarnessFiles.Put.Executable", Since: harnessExecutableVersion,
 		Path: []string{"mutation", "put", "executable"}},
+	{Name: "HarnessFiles.Put.Unloaded", Since: harnessUnloadedVersion,
+		Path: []string{"mutation", "put", "unloaded"}},
 	{Name: "BoxArchive.MemoryLaunch", Since: boxArchiveMemoryVersion, Op: string(OpBoxArchive),
 		Path: []string{"mutation", "memory_launch"}},
 	{Name: "RecordEnvelope.Op followup_set", Since: followUpVersion, Path: []string{"op"},

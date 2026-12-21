@@ -200,6 +200,26 @@ describe("the reader", () => {
     }
   });
 
+  // THE PICTURE STANDS WITHOUT ITS BATCH TAG, which only measures how fast a
+  // person's input shows: one this build cannot read is left off, and the
+  // frame handed on. Mutations: fail the stream for it; hand it on unread.
+  test("a frame whose batch tag cannot be read is handed on without it", () => {
+    const tag = { epoch: 3, seqs: [4, 6], box_ms: 90 };
+    for (const [what, batch] of [
+      ["no object", "4"],
+      ["null", null],
+      ["an epoch below 1", { ...tag, epoch: 0 }],
+      ["one seq, not a list", { ...tag, seqs: 4 }],
+      ["a seq below 1", { ...tag, seqs: [0, 4] }],
+      ["a seq that is no number", { ...tag, seqs: ["4"] }],
+      ["milliseconds below 0", { ...tag, box_ms: -1 }],
+    ] as const) {
+      expect(read([HELLO, frame(JPEG, { batch })]), what).toEqual(read([HELLO, frame(JPEG)]));
+    }
+    const { records } = read([HELLO, frame(JPEG, { batch: tag })]);
+    expect(records.at(-1)).toMatchObject({ kind: "frame", head: { frame: { batch: tag } } });
+  });
+
   // THE HELLO FIRST, ONCE, FOR THE JOB ASKED, its launch compared as the UUID
   // the engine writes back. Mutation: accept each.
   test("a record before the hello, a second hello, and a hello for another job fail", () => {

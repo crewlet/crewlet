@@ -358,11 +358,11 @@ func TestQwenCodeSeatAppendsAndASidePassReplaces(t *testing.T) {
 // A KEY OR THE PAID LOGIN SIGNS THE HARNESS IN, EACH CHOSEN ON ARGV. A key
 // runs `--auth-type openai` where it always was (argv byte for byte as before
 // the login), its key in OPENAI_API_KEY; the login runs `--auth-type
-// qwen-subscription` in a home holding the adopted
-// subscription_credentials.json, whole. Without the flag the harness exits
-// "No auth type is selected" unless OPENAI_MODEL or QWEN_MODEL is set. The
-// login's file is its documented shape (0.28.4), NOT MEASURED against Qwen's
-// service.
+// qwen-subscription` in a home holding the adopted subscription_credentials.json,
+// whole. Without the flag the harness exits "No auth type is selected" unless
+// OPENAI_MODEL or QWEN_MODEL is set. The file is the shape 0.28.4 and 0.30.9
+// read and refresh against a stand-in (harnessprofile's
+// testdata/qwen-code/refresh.measured.txt), NOT against Qwen's service.
 //
 // Mutations, each red: leave the sign-in flag in complete_args (a login call
 // signs in as openai); swap key_args and subscription_args; drop

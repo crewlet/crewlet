@@ -1,9 +1,17 @@
 package executor
 
 import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/crewlet/crewlet/internal/prereqtest"
+	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
 // A MACHINE'S POLICY CANNOT SWITCH A CLAUDE CODE RUN'S HOOKS OFF UNSEEN
@@ -23,7 +31,7 @@ func TestAManagedPolicySwitchingClaudeCodesHooksOffRefusesTheRun(t *testing.T) {
 		for _, f := range files {
 			b.WriteString(boxFilesMark + strconv.Itoa(len(f[1])) + " " + f[0] + "\n" + f[1])
 		}
-		return b.String()
+		return b.String() + boxFilesEnd
 	}
 	const repo = "/home/u/workspace/.claude/settings.json"
 	const managed = "/etc/claude-code/managed-settings.json"
@@ -57,7 +65,11 @@ func TestAManagedPolicySwitchingClaudeCodesHooksOffRefusesTheRun(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			got := claudeHooksOffVerdict(boxFilesParse(answer(tc.files...)), tc.notes, nil)
+			files, whole := boxFilesParse(answer(tc.files...))
+			if !whole {
+				t.Fatal("a whole answer reads as cut")
+			}
+			got := claudeHooksOffVerdict(files, tc.notes, nil)
 			if tc.names == "" && got != "" {
 				t.Fatalf("a run nothing switches off is refused: %s", got)
 			}
@@ -65,5 +77,73 @@ func TestAManagedPolicySwitchingClaudeCodesHooksOffRefusesTheRun(t *testing.T) {
 				t.Fatalf("the refusal does not say %q: %q", tc.names, got)
 			}
 		})
+	}
+}
+
+// A BOX'S ANSWER NAMING ITS FILES READS AS CUT WHEREVER ITS OUTPUT BOUND CUT IT:
+// inside a file, inside a mark's line, between two files, or before the close,
+// the bound's note following what it kept, or the note alone; and where the
+// note fills the last file's declared size exactly, which reads like a whole
+// section. Only sections then the close, as the box's shell prints them, are
+// whole. So a reader never takes a cut answer for all the box holds.
+//
+// Mutation: skip what is no section, read a section past its end as whole, or
+// drop the close, and a row goes red.
+func TestABoxFilesAnswerCutAnywhereReadsCut(t *testing.T) {
+	t.Parallel()
+	const note = "\n(9 more bytes of output not kept: past the 256 KiB a control command's output may hold)"
+	one := boxFilesMark + "2 /a\nab"
+	for name, c := range map[string]struct {
+		out   string
+		files int // of a whole answer
+	}{
+		"whole":                   {one + boxFilesMark + "3 /b\ncde" + boxFilesEnd, 2},
+		"none":                    {boxFilesEnd, 0},
+		"cut between two files":   {one + note, -1},
+		"cut inside a file":       {one + boxFilesMark + "3 /b\ncd" + note, -1},
+		"cut in a mark's line":    {one + boxFilesMark + "3 /" + note, -1},
+		"cut in the close":        {one + boxFilesEnd[:5] + note, -1},
+		"the note alone":          {note[1:], -1},
+		"nothing":                 {"", -1},
+		"the note filling a file": {one + boxFilesMark + strconv.Itoa(len("cd"+note)) + " /b\ncd" + note, -1},
+		"past the close":          {one + boxFilesEnd + "x", -1},
+	} {
+		files, whole := boxFilesParse(c.out)
+		if whole != (c.files >= 0) || whole && len(files) != c.files {
+			t.Errorf("%s: read %d files, whole %v; want %d (-1: cut)", name, len(files), whole, c.files)
+		}
+	}
+	dir := t.TempDir()
+	for name, body := range map[string]string{"a": "{}", "b": "crewlet-files-end\n"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sh := prereqtest.OnPath(t, "sh", "the box's shell prints the answer", "install a POSIX shell")
+	out, err := exec.Command(sh, "-c", boxFilesCommand([]string{dir + "/*"})).Output()
+	if files, whole := boxFilesParse(string(out)); err != nil || !whole || len(files) != 2 ||
+		string(files[1].raw) != "crewlet-files-end\n" {
+		t.Errorf("the box's shell answered %q (%v): read %d files, whole %v; want both, whole", out, err,
+			len(files), whole)
+	}
+}
+
+// A CUT ANSWER OF CLAUDE CODE'S SETTINGS READS AS SWITCHING ITS HOOKS OFF: a
+// file past the box's output bound may hold the switch, so the run takes the
+// path a file saying so takes (refused for its hooks, or started without the
+// checkouts' hook), never a launch error that would stop every run of the box,
+// nor hooks a file it never read switched off.
+//
+// Mutation: fail the read, or leave either answer empty, and this goes red.
+func TestACutAnswerOfClaudeCodesSettingsSwitchesItsHooksOff(t *testing.T) {
+	t.Parallel()
+	box := sandbox.NewFakeSandbox("b")
+	box.ExecFunc = func(context.Context, string, sandbox.ExecOptions) (sandbox.ExecResult, error) {
+		return sandbox.ExecResult{Stdout: boxFilesMark + "2 /etc/claude-code/managed-settings.json\n{}" +
+			"\n(9 more bytes of output not kept: past the 256 KiB a control command's output may hold)"}, nil
+	}
+	why, by, err := claudeHooksOff(t.Context(), box, PathsFor(box), true, nil)
+	if err != nil || !strings.Contains(why, claudeHooksCut) || !slices.Equal(by, []string{claudeHooksCut}) {
+		t.Fatalf("a cut answer read as switched off %q, by %q (%v); want %q for both", why, by, err, claudeHooksCut)
 	}
 }

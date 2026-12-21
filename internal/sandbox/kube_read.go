@@ -82,7 +82,7 @@ func kubeStat(at string) string { return "stat -L -c " + shellword.Quote(kubeSta
 // the box's own user, or a file, with its open's identity. read then reads fd 3 to stdout, failing the exec
 // where it fails; and the identity of fd 3 once read goes to stderr.
 func kubeOpen(p, read string) string {
-	return "p=" + shellword.Quote(p) + "\n" +
+	return kubeWalk(p, false) +
 		`if [ ! -e "$p" ] && [ ! -L "$p" ]; then echo ` + kubeAbsent + "; exit 0; fi\n" +
 		`if [ -L "$p" ] || [ ! -f "$p" ]; then ` + kubeKind + `; echo "` + kubeNotRegular + ` $k"; exit 0; fi` + "\n" +
 		`if [ ! -r "$p" ]; then echo ` + kubeDenied + "; exit 0; fi\n" +
@@ -193,6 +193,10 @@ func (b *kubeBox) open(ctx context.Context, p, script string, span kubeSpan) (Fi
 		}
 		return FileIdentity{}, nil, err
 	}
+	if refused := b.waySaid(p, strings.TrimSpace(header), false); refused != nil {
+		_ = s.Close()
+		return FileIdentity{}, nil, refused
+	}
 	word, value, _ := strings.Cut(strings.TrimSpace(header), " ")
 	switch word {
 	case kubeAbsent:
@@ -200,11 +204,7 @@ func (b *kubeBox) open(ctx context.Context, p, script string, span kubeSpan) (Fi
 		return FileIdentity{Absent: true}, nil, nil
 	case kubeNotRegular:
 		_ = s.Close()
-		kind, ok := kubeKinds[value]
-		if !ok {
-			kind = "something other than a file"
-		}
-		return FileIdentity{}, nil, &NotRegularFileError{Path: p, Kind: kind}
+		return FileIdentity{}, nil, &NotRegularFileError{Path: p, Kind: kubeKindNamed(value)}
 	case kubeDenied:
 		_ = s.Close()
 		return FileIdentity{}, nil, &PathRefusedError{Path: p, Refusal: PathDenied,
@@ -325,6 +325,14 @@ func (r *kubeRead) Close() error { return r.stream.Close() }
 // Identity implements [IdentityOf].
 func (r *kubeRead) Identity() FileIdentity { return r.opened }
 
+// kubeWayLost is whether a stat by path said its path no longer reaches a
+// file: absent, or a way refused ([kubeWay]).
+func kubeWayLost(said string) bool {
+	word, _, _ := strings.Cut(said, " ")
+	return word == kubeAbsent || word == kubeOutside || word == kubeLoops || word == kubeNotDirOnWay ||
+		word == kubeClosedOnWay
+}
+
 // Change implements [ChangeOf]: a stat of the path, compared with the open
 // as a local box compares its descriptor now, where the path still names the
 // file; else what the read's own descriptor said once read, the only word
@@ -340,7 +348,7 @@ func (r *kubeRead) Change() (FileChange, error) {
 	if said && r.opened.SameFile(end) {
 		told = r.opened.Change(end)
 	}
-	res, err := r.box.Exec(r.ctx, `p=`+shellword.Quote(r.path)+"\n"+`if [ ! -e "$p" ]; then echo `+kubeAbsent+
+	res, err := r.box.Exec(r.ctx, kubeWalk(r.path, false)+`if [ ! -e "$p" ]; then echo `+kubeAbsent+
 		"; exit 0; fi\n"+kubeStat(`"$p"`)+"\n", ExecOptions{Cwd: DefaultHome})
 	switch {
 	case err != nil:
@@ -348,7 +356,7 @@ func (r *kubeRead) Change() (FileChange, error) {
 	case res.ExitCode != 0:
 		return "", fmt.Errorf("sandbox: kubernetes box %s could not stat %s again (exit %d): %s", r.box.id, r.path,
 			res.ExitCode, strings.TrimSpace(res.Stderr))
-	case strings.TrimSpace(res.Stdout) == kubeAbsent:
+	case kubeWayLost(strings.TrimSpace(res.Stdout)):
 		return told, nil
 	}
 	now, err := parseKubeIdentity(res.Stdout)
@@ -377,7 +385,7 @@ func (r *kubeRead) ReadAgain(p []byte, off int64) (int, error) {
 	want := min(int64(len(p)), r.most-off)
 	start := r.from + off
 	id, s, err := r.box.open(r.ctx, r.path, kubeOpen(r.path, kubeSought), kubeRange(start, want))
-	if notRegular := (*NotRegularFileError)(nil); errors.As(err, &notRegular) {
+	if errors.Is(err, ErrNotRegularFile) || errors.As(err, new(*PathRefusedError)) {
 		return 0, fmt.Errorf("%w: %s is no longer the file the read opened", ErrCannotReadAgain, r.path)
 	}
 	if err != nil {

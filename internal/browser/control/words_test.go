@@ -187,7 +187,7 @@ func TestTheWordsOfEveryEndSayWhoHadTheBrowserWhenAndHowItEnded(t *testing.T) {
 	how := map[coord.BrowserControlEnd]string{
 		coord.ControlReleased:   ", and let it go.",
 		coord.ControlHandedBack: ", and handed it back.",
-		coord.ControlLapsed:     ", until Crewlet stopped hearing from them.",
+		coord.ControlLapsed:     ", until their control timed out.",
 		coord.ControlIdle:       ", until " + statelog.Spoken(browser.IdleLimit) + " passed without input.",
 		coord.ControlRevoked:    ", until they lost the right to control it.",
 		unknownEnd:              ".",

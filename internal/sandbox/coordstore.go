@@ -167,14 +167,10 @@ func (s *CoordStore) BeginLaunch(ctx context.Context, run PendingRun, fence Fenc
 	created.Steer = RunSteer{Seat: bytes.Clone(run.Steer.Seat)}
 	openNotes(&created.Steer, run, run.LaunchID, now)
 	// A TRIGGER'S WORDS, HELD TO THEIR SHARE OF THE ROW ([MaxRunTitleBytes]):
-	// the run's two names and the asking colleague's question, which nothing
-	// else bounds below the broker's payload. Here because identity fields are
-	// never rewritten: a relaunch keeps the row's.
+	// the run's two names, which nothing else bounds below the broker's
+	// payload. Here because identity fields are never rewritten: a relaunch
+	// keeps the row's.
 	created.TaskDescription, created.Label = keptTitle(run.TaskDescription), keptTitle(run.Label)
-	if ask := run.ColleagueAsk; ask != nil {
-		held := ask.WithQuestion(keptQuestion(ask.question))
-		created.ColleagueAsk = &held
-	}
 	raw, err := encodeRun(created)
 	if err != nil {
 		return PendingRun{}, err
@@ -353,6 +349,7 @@ func (s *CoordStore) resetLaunch(ctx context.Context, run PendingRun, fence Fenc
 		existing.QuestionContext, existing.Decision = "", nil
 		// The held call and its audience are the old job's.
 		existing.HeldCall, existing.WaitsFor, existing.ParkedCalls, existing.WaitOver = nil, nil, nil, nil
+		existing.MeetWait = nil
 		existing.AudienceHandles, existing.AudienceFallback = nil, false
 		// EVERYTHING ITS ANSWER WAS MEASURED AGAINST: the next question is
 		// anchored on its own asking, and a reply one question declined may be
@@ -1079,9 +1076,10 @@ func (s *CoordStore) ReleaseClaim(ctx context.Context, turnID string, release Re
 		if len(run.ChargedIn) == 0 {
 			run.ChargedIn = release.ChargedIn
 		}
-		if run.Answer != nil && run.Answer.Taken() {
+		if run.Answer != nil && run.Answer.Taken() && !run.JobHold().AnswerTaken {
 			// A retry gave the claim back, so the answer is the run's again
-			// ([RecordedAnswer.TakenAt]).
+			// ([RecordedAnswer.TakenAt]); never one its agent took while held,
+			// which no claim gave it and none takes back (ADR-0213).
 			answer := *run.Answer
 			answer.TakenAt = time.Time{}
 			run.Answer = &answer
@@ -1189,6 +1187,21 @@ func (s *CoordStore) MarkAwaiting(ctx context.Context, turnID string, q Clarific
 		return fmt.Errorf("sandbox: parking run %s on a question with no instant it was asked at", turnID)
 	}
 	_, _, err := s.mutateLive(ctx, turnID, func(run *PendingRun) bool {
+		run.ParkedInputTokens, run.ParkedOutputTokens = q.InputTokens, q.OutputTokens
+		run.ParkedCacheReadTokens, run.ParkedCacheWriteTokens = q.CacheReadTokens, q.CacheWriteTokens
+		run.ParkedSpendGap = q.SpendGap
+		// THE PARK SETTLES THE JOB'S COMPLETION: a refusal the seat's holder owed
+		// is owed no more ([LaunchRecord.RefusalOwed]).
+		run.Launch.RefusalOwed, run.Launch.RefusalOwedSince = "", time.Time{}
+		if run.HeldAnswerUntaken() {
+			// ANSWERED WHILE HELD, the box never took it: parked answered, to be
+			// resumed on it, its question and audience kept for a decline to wait
+			// on again (ADR-0213).
+			answer := *run.Answer
+			answer.From = StatusAwaiting
+			run.Status, run.Answer = StatusAnswered, &answer
+			return true
+		}
 		run.Status = StatusAwaiting
 		// THE FIRST OF THEM, held to [MaxAudienceHandles], in resolution order (a
 		// `team`: its lead then people in chart order; the fallback: nearest lead
@@ -1196,16 +1209,10 @@ func (s *CoordStore) MarkAwaiting(ctx context.Context, turnID string, q Clarific
 		run.AudienceHandles = slices.Clone(q.Answerers.Handles[:min(len(q.Answerers.Handles),
 			MaxAudienceHandles)])
 		run.AudienceFallback = q.Answerers.Fallback
-		run.ParkedInputTokens, run.ParkedOutputTokens = q.InputTokens, q.OutputTokens
-		run.ParkedCacheReadTokens, run.ParkedCacheWriteTokens = q.CacheReadTokens, q.CacheWriteTokens
-		run.ParkedSpendGap = q.SpendGap
 		// A NEW QUESTION, measured from its own asking, with no answer or declined
 		// reply: both belong to the question they were matched to.
 		run.AskedAt = q.AskedAt
 		run.Answer, run.DeclinedAnswers, run.AnswerRefusal, run.WaitOver = nil, nil, nil, nil
-		// THE PARK SETTLES THE JOB'S COMPLETION: a refusal the seat's holder owed
-		// is owed no more ([LaunchRecord.RefusalOwed]).
-		run.Launch.RefusalOwed, run.Launch.RefusalOwedSince = "", time.Time{}
 		return true
 	})
 	return err
@@ -1333,7 +1340,15 @@ func (s *CoordStore) recordOutcome(ctx context.Context, turnID, launch string, a
 		}
 		recorded := answer
 		recorded.From = run.Status
-		run.Status = StatusAnswered
+		if run.AwaitsHeldAnswer(launch) {
+			// HELD: the answer is the job's, which goes on as one that asked
+			// nothing, and its hold hands the answer over (ADR-0213).
+			hold := run.JobHold()
+			hold.Answered = true
+			run.Hold = &hold
+		} else {
+			run.Status = StatusAnswered
+		}
 		run.Answer = &recorded
 		// THE QUESTION'S OUTCOME IS THIS ANSWER, not the engine's carrying on
 		// a claim of it gave back ([WaitOver]).
@@ -2016,6 +2031,9 @@ func (s *CoordStore) AttachSandbox(ctx context.Context, turnID string, box BoxRe
 			// What its launch restored of its harness's memory, by the box's
 			// record's digest ([LaunchRecord.MemoryLaunch]).
 			run.Launch.MemoryLaunch = box.MemoryLaunch
+			// What the clear before it could not take out of its harness's
+			// home ([LaunchRecord.HomeLeft]).
+			run.Launch.HomeLeft = homeLeftOnce(box.HomeLeft)
 			// And who woke its turn, to the turn's memory ledger
 			// ([PendingRun.MemoryAuthors]).
 			for _, a := range box.MemoryAuthors {
@@ -2782,19 +2800,30 @@ func (s *CoordStore) StepHold(ctx context.Context, turnID, launch string,
 		return RunHold{}, false, fmt.Errorf("sandbox: reading the clock run %s is held by: %w", turnID, err)
 	}
 	var next RunHold
+	live := false
 	_, won, err := s.mutateLive(ctx, turnID, func(run *PendingRun) bool {
 		if run.LaunchID != launch || (run.Status != StatusLaunching && run.Status != StatusRunning) {
+			live = false
 			return false
 		}
-		next = step(run.JobHold(), now)
+		held := run.JobHold()
+		held.Launch = launch
+		next = step(held, now)
 		next.Launch = launch
+		// A STEP THAT CHANGED NOTHING WRITES NOTHING: a rest answered off the row
+		// ([RunHold.Next]) leaves it as it was, a row never held included.
+		live = true
+		if reflect.DeepEqual(next, held) {
+			return false
+		}
 		run.Hold = &next
+		run.takeHeldAnswer(s.clock())
 		return true
 	})
 	if errors.Is(err, ErrRunEnding) {
 		return RunHold{}, false, nil
 	}
-	if err != nil || !won {
+	if err != nil || (!won && !live) {
 		return RunHold{}, false, err
 	}
 	return next, true, nil
@@ -2840,6 +2869,7 @@ func (s *CoordStore) RecordAsk(ctx context.Context, turnID, launch string, ask A
 			if full = len(run.ParkedCalls) >= MaxParkedCalls; full {
 				return false
 			}
+			run.askAgain()
 			call := *ask.Call
 			call.Ask, call.Job = !run.asked(), launch
 			if call.Ask {
@@ -2847,13 +2877,20 @@ func (s *CoordStore) RecordAsk(ctx context.Context, turnID, launch string, ask A
 			}
 			run.ParkedCalls = append(slices.Clip(run.ParkedCalls), call)
 			return true
-		case run.asked():
+		case run.asked() && !run.AnswerSaidWhileHeld(launch):
 			refusal = AskAlreadyAsked
 			return false
 		}
+		run.askAgain() // a question in the turn a held answer gave spends that answer
 		run.Question, run.QuestionContext = ask.Question, ask.Context
 		run.Decision, run.Audience = ask.Decision, ask.To
 		run.WaitsFor = ask.Wait
+		if ask.Meet != nil {
+			// THE PARK'S OWN JOB, whatever the ask carried ([MeetWait.Job]).
+			wait := *ask.Meet
+			wait.Job = launch
+			run.MeetWait = &wait
+		}
 		if ask.Held != nil {
 			// A HELD CALL NAMES NO BRANCH (the run did not choose to stop): an
 			// earlier question's branch stays for the job carrying on.
@@ -3265,7 +3302,7 @@ func (s *CoordStore) MarkEndedAsked(ctx context.Context, turnID, launch string, 
 	rested += time.Since(read)
 	return s.markBeingEnded(ctx, turnID, launch, func(run *PendingRun) bool {
 		hold := run.JobHold()
-		if !hold.Asked() || run.EngineAnswers() || hold.Ended != "" || hold.AskedAt.IsZero() ||
+		if !hold.Asked() || hold.Put || run.EngineAnswers() || hold.Ended != "" || hold.AskedAt.IsZero() ||
 			hold.AskedAt.Age(now) <= rested {
 			return false
 		}
@@ -3313,15 +3350,15 @@ func (s *CoordStore) MarkHarnessEnd(ctx context.Context, turnID, launch string, 
 		next, measure := run.Launch.HarnessEnd.after(read.End), run.Launch.measured(read.Request, launch)
 		count, provider, release := run.Launch.counted(read.Count, read.CountProvider, read.CountRelease)
 		estimate := run.Launch.nextRequested(read.Next)
-		refused := run.Launch.FellBackRefused || read.FellBackRefused
+		refused := cmp.Or(run.Launch.FellBackRefusal, read.FellBackRefusal)
 		if next == run.Launch.HarnessEnd && measure.same(run.Launch.Context) &&
 			count.same(run.Launch.ResumedCount) && provider == run.Launch.CountProvider &&
 			release == run.Launch.CountRelease && estimate == run.Launch.NextRequest() &&
-			refused == run.Launch.FellBackRefused {
+			refused == run.Launch.FellBackRefusal {
 			return false
 		}
 		run.Launch.HarnessEnd, run.Launch.Context, run.Launch.ResumedCount = next, measure, count
-		run.Launch.FellBackRefused = refused
+		run.Launch.FellBackRefusal = refused
 		run.Launch.CountProvider, run.Launch.CountRelease = provider, release
 		run.Launch.setNextRequest(estimate)
 		return true
@@ -3700,10 +3737,9 @@ func outranked(run PendingRun, fence Fence) bool {
 
 // encodeRun writes a run back whole, unknown keys included (top level from
 // [PendingRun.Extra], sections' own, wirekeys.go) under [marshalCarrying]'s
-// rule: declared fields win. Its colleague's ask is written as stored
-// ([storedRun]), never as served.
+// rule: declared fields win.
 func encodeRun(run PendingRun) ([]byte, error) {
-	raw, err := marshalCarrying(storedRunOf(run), pendingRunKeys(), run.Extra)
+	raw, err := marshalCarrying(run, pendingRunKeys(), run.Extra)
 	if err != nil {
 		return nil, fmt.Errorf("sandbox: encode run %s: %w", run.TurnID, err)
 	}
@@ -3767,16 +3803,14 @@ func (u *undecodableReport) skipped(ctx context.Context, key string, err error) 
 }
 
 // decodeRun reads a run and KEEPS what it cannot read (see
-// [PendingRun.Extra] for the rolling upgrade that loses it otherwise). Its
-// colleague's ask is read as stored ([storedRun]).
+// [PendingRun.Extra] for the rolling upgrade that loses it otherwise).
 func decodeRun(record coord.Record) (_ PendingRun, err error) {
 	defer origin.Stamp(&err)
-	var stored storedRun
-	extra, err := unmarshalCarrying(record.Value, &stored, pendingRunKeys())
+	var run PendingRun
+	extra, err := unmarshalCarrying(record.Value, &run, pendingRunKeys())
 	if err != nil {
 		return PendingRun{}, fmt.Errorf("sandbox: decode run %s: %w", record.Key, err)
 	}
-	run := stored.run()
 	run.Extra = extra
 	run.forgetOtherJobs()
 	// A LAUNCH'S STAMP IS ITS OPENING WRITE'S: written zero, read as the stamp

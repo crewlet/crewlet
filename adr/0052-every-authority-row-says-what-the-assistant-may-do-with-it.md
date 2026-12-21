@@ -28,6 +28,8 @@
   - `internal/api/browserapi.TestOnlyAPersonSignedInThroughTheirOwnBrowserTakesABrowser`
   - the dashboard's `src/routes/live/browser/BrowserPanel.test.tsx` (the panel is never part of the page outline Ask Crewlet is sent)
   - the dashboard's `src/app/assistant/view.test.ts` (nothing in a subtree marked `data-assistant-private` is in that outline)
+  - the dashboard's `src/routes/live/trace/holds.test.tsx` (nor who used the browser or what they did there, as a turn's trace says it)
+  - the dashboard's `src/routes/live/browser/control/ControlLayer.test.tsx` (nor are the controls a person takes the browser by, in any of their states)
 - **Tag-status:** unreleased
 
 ## The decision
@@ -214,3 +216,7 @@ shape as live output is, so a model that could watch would read whatever the
 agent's browser showed. Its state is decided by it too, so the assistant's
 table keeps the question `executor_browser`, its named route and the stream
 alike, and refuses each in the person's words.
+
+## Amendment: calling a meet is an agent seat's own verb
+
+`a2a_ask` is gone ([ADR-0216](0216-agents-meet-live.md)). Calling a meet (`meet.call`) takes its place among an agent seat's own verbs, which the person's assistant is refused `seat_only` as the person's own click is.

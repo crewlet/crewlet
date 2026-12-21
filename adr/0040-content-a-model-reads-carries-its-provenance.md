@@ -237,7 +237,10 @@ since a transcript quotes whatever its run's tools returned. A note a person
 sent that run was an instruction to it, and read back it is the history of one,
 fenced like every other entry. The session tools' one door to the rule is
 accounted for among the trust doors, and the sweep derives both tools from what
-their answers carry.
+their answers carry. This binds those two tools: what Hermes Agent's own
+`session_search` hands its model of the same sessions is an exception, decided
+in ADR-0073's amendment "a harness that searches its own store holds the
+seat's other sessions".
 
 ## Amendment: an image a tool's answer carries is vouched for by its text
 
@@ -252,3 +255,7 @@ taken and again where it is written to a harness). Only the engine's own tools
 attach one: a third-party server's image stays the one line describing it,
 since nothing the engine wrote says whose it is. A record of the call keeps the
 image's type and size, never the picture.
+
+## Amendment: a colleague's words arrive in a meet
+
+There is no agent-to-agent channel any more ([ADR-0216](0216-agents-meet-live.md)). A colleague's words reach a model as a meet's message, fenced as that colleague's, and Crewlet's own messages in a meet as the engine's.

@@ -8,12 +8,25 @@
   - `internal/sandbox.TestAnAgentsOwnWaitNeverPutsTheCheckOff`
   - `internal/sandbox.TestAnAgentThatCannotAnswerIsNotAsked`
   - `internal/sandbox.TestARunWhoseBoxStopsReportingIsEnded`
-  - `internal/sandbox.TestAQuestionEndsTheHold`
+  - `internal/sandbox.TestAPersonsQuestionKeepsTheHold`
   - `internal/sandbox.TestAHeldRunThatAskedAPersonEndsOnceItsBoxRestsSince`
   - `internal/api/mcpbridge.TestAHoldThatCannotBeAnsweredIsAskedAgain`
   - `internal/api/mcpbridge.TestTheChoiceIsListedOnlyToARunThatIsAsked`
   - `internal/engine.TestAHoldIsCheckedAsTheSeatSays`
   - `internal/config.TestAHeldRunIsAlwaysChecked`
+  - `internal/sandbox.TestAHeldRunsQuestionIsPutOnceAcrossAFailedPublish`
+  - `internal/sandbox.TestAHeldRunsAnswerIsResumedOnlyWhereItsAgentNeverHadIt`
+  - `internal/sandbox.TestAQuestionPutWhileHeldOutlivesAnEndingThatCanParkIt`
+  - `internal/sandbox.TestAWithdrawalIsAnnouncedOnceItIsDecided`
+  - `internal/sandbox.TestAWithdrawalIsAnnouncedAsItsRowEnds`
+  - `internal/sandbox/executor.TestAHeldKimiRunAsksTheEngineAndEndsOnItsWord`
+  - `internal/sandbox/executor.TestAKimiNoteDuringATurnKimiOpenedWaitsForIt`
+  - `internal/sandbox/executor.TestAPendingKimiCronJobIsNamedInTheEndReport`
+  - `internal/sandbox/executor.TestAHeldQwenRunAsksTheEngineAndEndsOnItsWord`
+  - `internal/sandbox/executor.TestAHeldQwenRunSaysTheEnginesNoteOnlyThroughTheGate`
+  - `internal/sandbox/executor.TestAHeldQwenRunNamesTheCronFireItsNoteCrossed`
+  - `internal/sandbox/executor.TestAQwenNoteQwenCodeHoldsIsNotLost`
+  - `internal/sandbox/executor.TestAnOpenCodeNoteQueuedBehindALongTurnIsNotLost`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -28,7 +41,7 @@ the agent, hold, or end.
 **Silence loses no more than it did.** An agent that chose nothing is asked
 twice. Then the default policy applies, one rule for every harness: its
 sub-agents are waited for, its shells end with the run. An agent with fewer
-than the two requests an ask costs left under its cap is not asked.
+than the two agent steps an ask costs left under its cap is not asked.
 
 **Nothing bounds a hold in all.** Every check interval (two hours unless the
 company or the seat says otherwise) the agent is asked again, and the hold goes
@@ -43,14 +56,34 @@ item and a schedule each start the seat's next turn already, so an agent that
 wants one sets it and ends its run. A third value would be a second way to
 write the same record.
 
-**A question to a person ends the hold.** It reaches them only once the run has
-ended and parked, so held on, they would wait for the work instead of it. The
-work is lost, as `ask_and_wait` says before the agent asks. A report the engine
-turns away holds the question no longer: once the box has tried to report at
-rest since it was asked, the node that launched the run ends it, and it parks
-as if the box had been told to end. A run that stopped
-for its own call or another run keeps nobody waiting and had no warning: its
-sub-agents get one check interval.
+**A question to a person keeps the hold.** It is put to them at once, once
+across engines (a claim, a publish keyed by the job, a mark), and the run holds
+on for its work; with nothing left running it parks on the question as an
+unheld run does. Their answer, recorded in one write that finds the run held or
+parked, is the agent's next note. A run that ends before its box records that
+note given is resumed with the answer instead, so the agent has it once, never
+twice. The question stays on the record until the box takes the answer, so a
+run that parks first still waits on it.
+
+**An end only the engine made keeps a question put; one that spends the turn
+withdraws it.** A box gone silent, a script past its harness, or an end no
+record explains parks the run on a question the person already has, even one
+whose put was claimed and never marked, since its announcement may be out. The
+turn cap and the wall-clock deadline leave no turn to act on an answer, so
+there the question is withdrawn: cleared from the record in the collection that
+ends the run, in the same write that marks it withdrawn and records a deadline's
+end, so a retried collection decides as that one did; said in the run's report;
+and then announced to the person, as an answer recorded `withdrawn` that closes
+it: every collection that finds the mark publishes it, and so does the ending
+that takes the row, each publish under one identity collapsing into one record,
+never one for a question still waiting.
+
+**A question only the run's end puts ends the hold**: a held call, or a
+person's question no landed report put. A report the engine turns away holds
+it no longer: once the box has tried to report at rest since it was asked, the
+node that launched the run ends it, and it parks as if the box had been told to
+end. A run that stopped for its own call or another run keeps nobody waiting
+and had no warning: its sub-agents get one check interval.
 
 ## Why the engine answers, and not the box
 
@@ -87,4 +120,14 @@ held for everything.
   resting agent and end its harness cleanly. Until then its run ends as its own
   script and its harness have it, which wait for sub-agents to differing
   degrees, and `finish_run` is not listed to it.
-- A held seat is busy: its next message waits or reaches the run as a note.
+- A held seat is busy: its next message waits or reaches the run as a note, and
+  a reply answering the question it put is the run's answer, not a message.
+- A note never costs the harness a turn of its own: one that comes while the
+  harness tells its agent of a task's end or fires a job it scheduled waits for
+  that turn to end. Its schedulers stay on, so a job still pending as the run
+  ends is named in its report: a later run of the session may fire it.
+  A harness that starts a scheduled job's turn without asking (Qwen Code
+  0.28.4) can still have one cross a note sent the same instant: it folds the
+  job's prompt into the note's turn and may drop the fires queued behind it
+  (measured). The run's report names them; firing such jobs through the seat's
+  own follow-ups is #2806's.

@@ -14,10 +14,10 @@ import (
 func claude() executor.Harness   { return executor.ClaudeCode{} }
 func opencode() executor.Harness { return executor.OpenCode{} }
 
-// commandOf is h's command for req, in the session h names for it as a
+// scriptFor is h's script for req, in the session h names for it as a
 // run's start does ([executor.Harness.Session]).
-func commandOf(h executor.Harness, req sandbox.RunRequest, paths executor.Paths, config string) string {
-	return h.Command(req, h.Session(req), paths, config)
+func scriptFor(h executor.Harness, req sandbox.RunRequest, paths executor.Paths, config string) string {
+	return h.Script(req, h.Session(req), paths, config)
 }
 
 // ---------------------------------------------------------------------
@@ -26,7 +26,7 @@ func commandOf(h executor.Harness, req sandbox.RunRequest, paths executor.Paths,
 
 func TestTheClaudeInvocationIsHeadlessAndMachineReadable(t *testing.T) {
 	t.Parallel()
-	cmd := scriptOf(t, commandOf(claude(), sandbox.RunRequest{Brief: "fix the flake"}, executor.Paths{}, ""))
+	cmd := scriptFor(claude(), sandbox.RunRequest{Brief: "fix the flake"}, executor.Paths{}, "")
 	for _, want := range []string{
 		"claude -p ", // headless
 		// A STREAM, so a run says what it is doing while it does it; and
@@ -49,7 +49,7 @@ func TestTheClaudeInvocationIsHeadlessAndMachineReadable(t *testing.T) {
 func TestUnsetClaudeLimitsAppendNoFlags(t *testing.T) {
 	t.Parallel()
 	p := executor.Paths{}
-	cmd := scriptOf(t, commandOf(claude(), sandbox.RunRequest{Brief: "x"}, p, ""))
+	cmd := scriptFor(claude(), sandbox.RunRequest{Brief: "x"}, p, "")
 	for _, absent := range []string{"--max-turns", "--model", "--mcp-config", p.ClaudeNotesSettings()} {
 		if strings.Contains(cmd, absent) {
 			t.Fatalf("%q was added for an unset value:\n%s", absent, cmd)
@@ -59,11 +59,11 @@ func TestUnsetClaudeLimitsAppendNoFlags(t *testing.T) {
 
 func TestSetClaudeLimitsBecomeFlags(t *testing.T) {
 	t.Parallel()
-	cmd := scriptOf(t, commandOf(claude(), sandbox.RunRequest{
+	cmd := scriptFor(claude(), sandbox.RunRequest{
 		Brief:  "x",
 		Limits: sandbox.Limits{MaxTurns: 30},
 		Model:  "claude-opus-5",
-	}, executor.Paths{}, "/box/.crewlet/mcp.json"))
+	}, executor.Paths{}, "/box/.crewlet/mcp.json")
 	for _, want := range []string{
 		"--max-turns 30", "--model 'claude-opus-5'",
 		"--mcp-config '/box/.crewlet/mcp.json'",
@@ -79,61 +79,85 @@ func TestSetClaudeLimitsBecomeFlags(t *testing.T) {
 // set, neither is.
 func TestAnEntrysEffortReachesTheBoxsHarness(t *testing.T) {
 	t.Parallel()
-	cmd := scriptOf(t, commandOf(claude(), sandbox.RunRequest{Brief: "x", Model: "opus", Effort: "xhigh"},
-		executor.Paths{}, ""))
+	cmd := scriptFor(claude(), sandbox.RunRequest{Brief: "x", Model: "opus", Effort: "xhigh"},
+		executor.Paths{}, "")
 	if want := `if at 2 1 163; then set -- "$@" --effort 'xhigh'; fi`; !strings.Contains(cmd, want) {
 		t.Errorf("the claude-code run is missing %q:\n%s", want, cmd)
 	}
-	cmd = scriptOf(t, commandOf(opencode(), sandbox.RunRequest{Brief: "x",
-		Model: "anthropic/claude-sonnet-5", Effort: "high"}, executor.Paths{}, ""))
+	cmd = scriptFor(opencode(), sandbox.RunRequest{Brief: "x",
+		Model: "anthropic/claude-sonnet-5", Effort: "high"}, executor.Paths{}, "")
 	if want := "--model 'anthropic/claude-sonnet-5#high'"; !strings.Contains(cmd, want) {
 		t.Errorf("the opencode run is missing %q:\n%s", want, cmd)
 	}
 	for _, h := range []executor.Harness{claude(), opencode()} {
-		cmd = scriptOf(t, commandOf(h, sandbox.RunRequest{Brief: "x", Model: "anthropic/claude-sonnet-5"},
-			executor.Paths{}, ""))
+		cmd = scriptFor(h, sandbox.RunRequest{Brief: "x", Model: "anthropic/claude-sonnet-5"},
+			executor.Paths{}, "")
 		if strings.Contains(cmd, "--effort") || strings.Contains(cmd, "#") && strings.Contains(cmd, "claude-sonnet-5#") {
 			t.Errorf("%T passes an effort nobody set:\n%s", h, cmd)
 		}
 	}
 }
 
-// A CLAUDE CODE RUN IS REFUSED ITS WORKFLOWS, AND ITS WEB WHERE THE ENTRY DENIES
-// IT, all on one --disallowedTools, which on 2.1.330 refused them under
-// bypassPermissions, in subagents too. The list takes values until the next
-// flag, so nothing but those names stands before one. Read off the argv the
-// harness was started with, since a run's script adds flags of its own.
+// A CLAUDE CODE RUN IS REFUSED ITS WORKFLOWS UNLESS ITS ENTRY TURNS THEM ON AND
+// IT HAS A TURN CAP, AND ITS WEB WHERE THE ENTRY DENIES IT, all on one
+// --disallowedTools, which on 2.1.322 and 2.1.330 refused them in subagents and
+// a workflow's agents too (TestAWorkflowAgentIsRefusedTheWebWhenItsEntryDeniesIt).
+// The list takes values until the next flag, so only those names stand before
+// one; a run refused nothing has none. Read off the argv the harness started
+// with, since a run's script adds flags of its own.
 //
-// Mutation: drop the list, leave a tool off it, or add a second one, in either
-// spelling, where the launch is built or where the script adds its flags.
+// Mutation: drop the list, leave a tool off it, refuse the workflows of a capped
+// run that turns them on, offer them to an uncapped one, or add a second list,
+// in either spelling, and a case goes red.
 func TestAClaudeRunIsRefusedItsWorkflowsAndADeniedWeb(t *testing.T) {
 	t.Parallel()
-	for denied, want := range map[bool][]string{false: {"Workflow"}, true: {"Workflow", "WebFetch", "WebSearch"}} {
-		runner, b := sessionBox(t, "2.1.330")
-		runToEnd(t, runner, b, sandbox.RunRequest{Brief: "x", WebDenied: denied})
-		argv := argvOf(t, b)
-		var lists [][]string
-		for i, arg := range argv {
-			flag, value, joined := strings.Cut(arg, "=")
-			if flag != "--disallowedTools" && flag != "--disallowed-tools" {
-				continue
-			}
-			var list []string
-			if joined {
-				list = append(list, value)
-			}
-			for _, name := range argv[i+1:] {
-				if strings.HasPrefix(name, "-") {
-					break
-				}
-				list = append(list, name)
-			}
-			lists = append(lists, list)
+	for _, c := range []struct {
+		denied, workflows bool
+		turns             int
+		want              []string
+	}{{false, false, 5, []string{"Workflow"}}, {true, false, 5, []string{"Workflow", "WebFetch", "WebSearch"}},
+		{true, true, 5, []string{"WebFetch", "WebSearch"}}, {false, true, 5, nil},
+		{false, true, 0, []string{"Workflow"}}, {true, true, 0, []string{"Workflow", "WebFetch", "WebSearch"}}} {
+		for _, release := range []string{"2.1.322", "2.1.330"} {
+			claudeRefusal(t, release, c.denied, c.workflows, c.turns, c.want)
 		}
-		// ONE FLAG: nothing here says whether Claude Code joins a second list or drops the first.
-		if len(lists) != 1 || !slices.Equal(lists[0], want) {
-			t.Errorf("web denied %v: the run is refused %q, want one list of %q: %q", denied, lists, want, argv)
+	}
+}
+
+// claudeRefusal checks the --disallowedTools a run on release, its web denied,
+// its workflows on or not and its turn cap turns, is started with against want.
+func claudeRefusal(t *testing.T, release string, denied, workflows bool, turns int, want []string) {
+	t.Helper()
+	runner, b := sessionBox(t, release)
+	runToEnd(t, runner, b, sandbox.RunRequest{Brief: "x", WebDenied: denied, Workflows: workflows,
+		Limits: sandbox.Limits{MaxTurns: turns}})
+	argv := argvOf(t, b)
+	var lists [][]string
+	for i, arg := range argv {
+		flag, value, joined := strings.Cut(arg, "=")
+		if flag != "--disallowedTools" && flag != "--disallowed-tools" {
+			continue
 		}
+		var list []string
+		if joined {
+			list = append(list, value)
+		}
+		for _, name := range argv[i+1:] {
+			if strings.HasPrefix(name, "-") {
+				break
+			}
+			list = append(list, name)
+		}
+		lists = append(lists, list)
+	}
+	// ONE FLAG: nothing here says whether Claude Code joins a second list or drops the first.
+	switch {
+	case want == nil && len(lists) != 0:
+		t.Errorf("%s, web denied %v, workflows %v, cap %d: the run is refused %q, want no list: %q", release,
+			denied, workflows, turns, lists, argv)
+	case want != nil && (len(lists) != 1 || !slices.Equal(lists[0], want)):
+		t.Errorf("%s, web denied %v, workflows %v, cap %d: the run is refused %q, want one list of %q: %q",
+			release, denied, workflows, turns, lists, want, argv)
 	}
 }
 
@@ -262,17 +286,6 @@ func TestEmptyClaudeOutputIsAFailure(t *testing.T) {
 // opencode: the invocation
 // ---------------------------------------------------------------------
 
-// scriptOf is the script inside an OpenCode invocation: the command is
-// `sh -c '<script>'`, quoted the way the runner quotes everything.
-func scriptOf(t *testing.T, cmd string) string {
-	t.Helper()
-	quoted, ok := strings.CutPrefix(cmd, "sh -c '")
-	if !ok || !strings.HasSuffix(quoted, "'") {
-		t.Fatalf("the invocation is not one quoted script:\n%s", cmd)
-	}
-	return strings.ReplaceAll(strings.TrimSuffix(quoted, "'"), `'\''`, "'")
-}
-
 // THE RUN IS AGAINST A SERVER OF ITS OWN, streaming JSON, under a session it
 // names — and the brief is NOT on its argv, which OpenCode re-quotes: it
 // arrives on stdin.
@@ -281,7 +294,7 @@ func TestTheOpenCodeInvocationRunsAgainstItsOwnServer(t *testing.T) {
 	h := opencode()
 	req := sandbox.RunRequest{Brief: `fix "zebra-17"`}
 	session := h.Session(req)
-	script := scriptOf(t, h.Command(req, session, executor.Paths{Home: "/box"}, ""))
+	script := h.Script(req, session, executor.Paths{Home: "/box"}, "")
 	for _, want := range []string{
 		"sid='" + session.ID + "' k=no",
 		"opencode serve --hostname 127.0.0.1 --port 0",
@@ -321,7 +334,7 @@ func TestAnOpenCodeEntrysModelIsPassedAsWritten(t *testing.T) {
 		"anthropic/claude-sonnet-5",
 		"openrouter/anthropic/claude-sonnet-5",
 	} {
-		script := scriptOf(t, commandOf(opencode(), sandbox.RunRequest{Brief: "x", Model: model}, executor.Paths{}, ""))
+		script := scriptFor(opencode(), sandbox.RunRequest{Brief: "x", Model: model}, executor.Paths{}, "")
 		if !strings.Contains(script, "--model '"+model+"'") {
 			t.Errorf("%q gave:\n%s\nwant the model as written", model, script)
 		}
@@ -365,7 +378,12 @@ func writeOpenCodeConfig(t *testing.T, req sandbox.RunRequest) (openCodeConfig, 
 // writeOpenCodeConfigIn is [writeOpenCodeConfig], with the box it wrote to.
 func writeOpenCodeConfigIn(t *testing.T, req sandbox.RunRequest) (openCodeConfig, string, *sandbox.FakeSandbox) {
 	t.Helper()
-	b := sandbox.NewFakeSandbox("box-1")
+	return writeOpenCodeConfigOn(t, sandbox.NewFakeSandbox("box-1"), req)
+}
+
+// writeOpenCodeConfigOn is writeOpenCodeConfigIn in box b.
+func writeOpenCodeConfigOn(t *testing.T, b *sandbox.FakeSandbox, req sandbox.RunRequest) (openCodeConfig, string, *sandbox.FakeSandbox) {
+	t.Helper()
 	path, err := opencode().WriteConfig(t.Context(), b, req, executor.Session{}, executor.PathsFor(b))
 	if err != nil || path == "" {
 		t.Fatalf("WriteConfig = %q, %v", path, err)
@@ -859,19 +877,19 @@ func TestAContinuedRunResumesTheAskingRunsSession(t *testing.T) {
 
 	// A SCRIPT, which decides the session where the box holds it
 	// (TestAContinuedRunWhoseSessionIsMissingStartsANewOneAndSaysSo).
-	cmd := scriptOf(t, commandOf(claude(), continued, executor.Paths{}, ""))
+	cmd := scriptFor(claude(), continued, executor.Paths{}, "")
 	if !strings.Contains(cmd, "--resume 'ses_0123456789abcdef0123456789abcdef'") {
 		t.Errorf("Claude Code does not resume the asking run's session: %s", cmd)
 	}
-	if fresh := commandOf(claude(), sandbox.RunRequest{Brief: "x"}, executor.Paths{}, ""); strings.Contains(fresh, "--resume") {
+	if fresh := scriptFor(claude(), sandbox.RunRequest{Brief: "x"}, executor.Paths{}, ""); strings.Contains(fresh, "--resume") {
 		t.Errorf("a fresh Claude Code run resumes something: %s", fresh)
 	}
 
-	script := scriptOf(t, commandOf(opencode(), continued, executor.Paths{}, ""))
+	script := scriptFor(opencode(), continued, executor.Paths{}, "")
 	if !strings.Contains(script, "sid='ses_0123456789abcdef0123456789abcdef' k=yes") {
 		t.Errorf("OpenCode does not work in the asking run's session:\n%s", script)
 	}
-	if fresh := scriptOf(t, commandOf(opencode(), sandbox.RunRequest{Brief: "x"}, executor.Paths{}, "")); strings.Contains(fresh, "0123456789abcdef0123456789abcdef") {
+	if fresh := scriptFor(opencode(), sandbox.RunRequest{Brief: "x"}, executor.Paths{}, ""); strings.Contains(fresh, "0123456789abcdef0123456789abcdef") {
 		t.Errorf("a fresh OpenCode run works in the asking run's session:\n%s", fresh)
 	}
 }

@@ -136,9 +136,9 @@ func senderLabel(n notify.Inbound, parties notify.Parties) string {
 // handle invites a reply to a colleague who does not exist. A human writes as
 // the seat they hold, so the roster ordinarily names them; the person label is
 // what is left once the seat is removed from the chart, and it keeps the one
-// thing an agent must not get wrong: nobody answers an agent-to-agent ask
-// there. A credential's label is the same promise for a record naming one,
-// which no write of this build makes.
+// thing an agent must not get wrong: nobody there is called into a meet. A
+// credential's label is the same promise for a record naming one, which no
+// write of this build makes.
 func AuthorLabel(handle string, kind AuthorKind, parties notify.Parties) string {
 	if parties != nil && handle != "" {
 		if party, ok := parties.ByHandle(handle); ok {
@@ -149,11 +149,10 @@ func AuthorLabel(handle string, kind AuthorKind, parties notify.Parties) string 
 	}
 	switch kind {
 	case AuthorHuman:
-		return handle + " (a person — not a seat you can reach with an " +
-			"agent-to-agent ask)"
+		return handle + " (a person — not a seat you can call into a meet)"
 	case AuthorOperator:
 		return handle + " (a credential, through the API — not a seat you can " +
-			"reach with an agent-to-agent ask)"
+			"call into a meet)"
 	case AuthorSystem:
 		return "the engine itself (a system line describing the room, not " +
 			"somebody speaking in it)"

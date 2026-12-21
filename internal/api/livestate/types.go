@@ -49,12 +49,11 @@ type Envelope struct {
 	// seat.
 	AgentID string `json:"agent_id,omitempty"`
 
-	// ChannelID is the agent-to-agent channel the event belongs to — the
-	// store's promoted `channel_id`, read by the same rule as AgentID and for
-	// its reason: the event log narrows to one channel (`channel=`), and the
-	// rows the socket pushes have to be narrowed by the value the store
-	// narrows its pages by. Empty on every event that is not an A2A one.
-	ChannelID string `json:"channel_id,omitempty"`
+	// MeetID is the meet the event belongs to: the store's promoted `meet_id`,
+	// read by the same rule as AgentID and for its reason, so a meet's page
+	// reads its record again on each of its live rows and the event log
+	// narrows its live rows to one meet (`meet=`). Empty on every other event.
+	MeetID string `json:"meet_id,omitempty"`
 
 	// Failed says whether the work this event reports failed.
 	//
@@ -91,9 +90,8 @@ type FeedRow struct {
 	Failed       bool        `json:"failed"`
 	// AgentID is [Envelope.AgentID], carried onto the payload-free row.
 	AgentID string `json:"agent_id,omitempty"`
-	// ChannelID is the A2A channel the event belongs to — see
-	// [Envelope.ChannelID].
-	ChannelID string `json:"channel_id,omitempty"`
+	// MeetID is the meet the event belongs to: see [Envelope.MeetID].
+	MeetID string `json:"meet_id,omitempty"`
 }
 
 // WebhookTopic is the topic a webhook delivery's envelope and feed row name.
@@ -554,6 +552,12 @@ type ExecutorEntry struct {
 	Decision        *decision.Decision `json:"decision,omitempty"`
 	Audience        string             `json:"audience,omitempty"`
 
+	// QuestionWaits is whether the run's question waits on a person
+	// ([sandbox.PendingRun.QuestionWaits]): parked on it, or held with it put
+	// while the run still works (ADR-0213), which Status alone does not say.
+	// A status, not the body: never withheld.
+	QuestionWaits bool `json:"question_waits"`
+
 	// AudienceHandles are the seats the parked question may be answered by
 	// ([sandbox.PendingRun.AudienceHandles]), which is who is shown the
 	// question whatever their reach to the seat that asked it
@@ -680,11 +684,15 @@ type Change struct {
 	Tokens    bool
 	Events    bool
 	Budget    bool
+	// Recorded is a data node's word that it wrote a row a screen asks for
+	// again (event_recorded): pushed to the feed's readers as it came, and
+	// kept nowhere, the row it names being the record.
+	Recorded bool
 }
 
 // Moved reports whether anything changed at all.
 func (c Change) Moved() bool {
-	return len(c.Agents) > 0 || c.Executors || c.Tokens || c.Events || c.Budget
+	return len(c.Agents) > 0 || c.Executors || c.Tokens || c.Events || c.Budget || c.Recorded
 }
 
 func (c *Change) agentMoved(agentID string) {

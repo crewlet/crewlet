@@ -151,7 +151,7 @@ func TestAHermesCountTheBoxCouldNotTakeIsNeverNone(t *testing.T) {
 		case c.err != nil && err == nil:
 			t.Errorf("%s: the collection is success %v, exceeded %v, with no error", c.name, res.Success,
 				res.TurnCapExceeded)
-		case c.err == nil && (err != nil || res.Success || !strings.Contains(res.Error, "its requests were not counted")):
+		case c.err == nil && (err != nil || res.Success || !strings.Contains(res.Error, "its steps were not counted")):
 			t.Errorf("%s: the collection is success %v, %q (%v); want it collected, its cap not held", c.name,
 				res.Success, res.Error, err)
 		}
@@ -170,7 +170,7 @@ func TestAStoreCountWithNoPlaceItBeganHoldsNoCap(t *testing.T) {
 		runner, b := reportedRun(t, executor.Hermes{}, requestStreams[executor.HermesName](1))
 		b.Put(paths(b).HermesRunStart(), start)
 		res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{TurnCap: 3}, queue.NewAnswerBudget(nil))
-		if err != nil || res.Success || !strings.Contains(res.Error, "its requests were not counted") {
+		if err != nil || res.Success || !strings.Contains(res.Error, "its steps were not counted") {
 			t.Errorf("%s: success %v, %q (%v); want it collected, its cap not held", name, res.Success, res.Error, err)
 		}
 	}
@@ -219,8 +219,8 @@ func TestAStoreCountPastItsTimeIsNoCount(t *testing.T) {
 }
 
 // A HERMES RECORD THAT IS THERE AND CANNOT BE READ IS NO COUNT: a pipe, which an
-// open would wait on, a directory, a link or a closed file, for the store, the log
-// SQLite opens beside it or the plugin's record, is answered unread and why,
+// open would wait on, a directory, a link or a closed file, for the store or the
+// log SQLite opens beside it, is answered unread and why,
 // never as no requests, and a launch begins nowhere in such a store.
 //
 // Mutation: count either as none, or open one unjudged, and its rows go red.
@@ -228,7 +228,7 @@ func TestAHermesRecordThatCannotBeReadIsNoCount(t *testing.T) {
 	t.Parallel()
 	python := prereqtest.OnPath(t, "python3", "the case runs Hermes's store count", "install python3")
 	sh := prereqtest.OnPath(t, "sh", "the case stands a pipe for a record", "install a POSIX shell")
-	for _, what := range []string{"state.db", "state.db-wal", "record"} {
+	for _, what := range []string{"state.db", "state.db-wal"} {
 		for how, command := range unreadableBy {
 			t.Run(what+"/"+how, func(t *testing.T) {
 				t.Parallel()
@@ -238,9 +238,6 @@ func TestAHermesRecordThatCannotBeReadIsNoCount(t *testing.T) {
 				if out, err := exec.CommandContext(ctx, python, "-I", "-c", hermesStore, dir+"/state.db").CombinedOutput(); err != nil {
 					t.Fatalf("writing the store: %v: %s", err, out)
 				}
-				if err := os.WriteFile(dir+"/record", []byte(`{"aux_task":"title_generation"}`+"\n"), 0o600); err != nil {
-					t.Fatal(err)
-				}
 				if what == "state.db-wal" {
 					if err := os.WriteFile(dir+"/"+what, nil, 0o600); err != nil {
 						t.Fatal(err)
@@ -249,18 +246,18 @@ func TestAHermesRecordThatCannotBeReadIsNoCount(t *testing.T) {
 				if out, err := exec.CommandContext(ctx, sh, "-c", command, "sh", dir+"/"+what, dir+"/aside").CombinedOutput(); err != nil {
 					t.Fatalf("%v: %s", err, out)
 				}
-				out, err := exec.CommandContext(ctx, python, "-I", "hermes_carry.py", "requests", dir+"/state.db", "t", "1",
-					dir+"/record").CombinedOutput()
+				out, err := exec.CommandContext(ctx, python, "-I", "hermes_carry.py", "requests", dir+"/state.db", "t",
+					"1").CombinedOutput()
 				got := strings.TrimSpace(string(out))
 				if how == "closed" && os.Geteuid() == 0 {
-					if err != nil || got != "crewlet-carry ok 5" { // permissions close nothing to root.
-						t.Errorf("answered %q (%v), want the store's 4 and the record's 1", got, err)
+					if err != nil || got != "crewlet-carry ok 4" { // permissions close nothing to root.
+						t.Errorf("answered %q (%v), want the store's 4", got, err)
 					}
 				} else if err != nil || !strings.HasPrefix(got, "crewlet-carry unread ") {
 					t.Errorf("answered %q (%v), want it unread and why", got, err)
 				}
 				// WHERE A LAUNCH BEGINS IN SUCH A STORE IS NO PLACE, never its start.
-				if what == "record" || how == "closed" && os.Geteuid() == 0 {
+				if how == "closed" && os.Geteuid() == 0 {
 					return
 				}
 				if out, err := exec.CommandContext(ctx, python, "-I", "hermes_carry.py", "top", dir+"/state.db").Output(); err == nil ||
@@ -276,14 +273,15 @@ func TestAHermesRecordThatCannotBeReadIsNoCount(t *testing.T) {
 // argv[1]: the sessions and messages columns the count reads, the run's session
 // titled "t", rotated once by a compaction into a child, a subagent it
 // delegated to (rotated once too), another session beside it, and the rows its
-// count is held to.
+// count is held to, among them an in-place compaction's copies (rows 11 and
+// 12), each under its response's message_uid.
 const hermesStore = `
 import sqlite3, sys
 db = sqlite3.connect(sys.argv[1])
 db.execute("create table sessions (id text, title text, started_at real, parent_session_id text, source text, " +
            "model_config text, end_reason text)")
 db.execute("create table messages (id integer primary key, session_id text, role text, content text, " +
-           "display_kind text, display_metadata text)")
+           "display_kind text, display_metadata text, message_uid text)")
 db.executemany("insert into sessions values (?, ?, ?, ?, ?, ?, ?)", [
     ("root", None, 1, None, "cli", None, "compression"), ("child", "t", 2, "root", "cli", None, None),
     ("other", "u", 3, None, "cli", None, None),
@@ -300,7 +298,12 @@ db.executemany("insert into messages (id, session_id, role, content, display_kin
     (7, "other", "assistant", "another session's", None, None),
     (8, "child", "tool", "{}", None, None),
     (9, "sub", "assistant", "a delegate's answer", None, None),
-    (10, "subnext", "assistant", "its answer past a compaction", None, None)])
+    (10, "subnext", "assistant", "its answer past a compaction", None, None),
+    (11, "child", "assistant", "", None, None),
+    (12, "child", "assistant", "an earlier launch's answer", None, None)])
+db.execute("update messages set message_uid = 'uid-' || id")
+db.execute("update messages set message_uid = 'uid-3' where id = 11")
+db.execute("update messages set message_uid = 'uid-1' where id = 12")
 db.commit()
 `
 
@@ -309,13 +312,13 @@ db.commit()
 // compaction rotated it through and those of the subagents it delegated to,
 // past where the run began, but the notes Hermes writes as one, an
 // interrupt's and a failed turn's, which no answer carries the marks of
-// (measured on 0.23.3); never another session's rows, nor a store holding no
-// messages. Added: the auxiliary calls the run's plugin recorded, which leave
-// no row, never the loop's responses it also holds nor a torn line.
+// (measured on 0.23.3), each response once however many copies a compaction
+// wrote of it; never another session's rows, a copy of an earlier launch's
+// response, nor a store holding no messages.
 //
-// Mutation: count every assistant row, the newest session alone, the
-// compaction lineage alone, from the store's first row, or every record line:
-// the count is not 4 and 6.
+// Mutation: count every assistant row, every row rather than every response,
+// the newest session alone, the compaction lineage alone, or from the store's
+// first row: the count is not 4.
 func TestHermesStoreCountsARunsAnswersNotItsNotes(t *testing.T) {
 	t.Parallel()
 	python := prereqtest.OnPath(t, "python3", "the case runs Hermes's store count", "install python3")
@@ -323,11 +326,10 @@ func TestHermesStoreCountsARunsAnswersNotItsNotes(t *testing.T) {
 	if out, err := exec.CommandContext(t.Context(), python, "-I", "-c", hermesStore, db).CombinedOutput(); err != nil {
 		t.Fatalf("writing the store: %v: %s", err, out)
 	}
-	record := filepath.Join(t.TempDir(), "hermes-requests.jsonl")
 	count := func(dbPath, after string) string {
 		t.Helper()
 		out, err := exec.CommandContext(t.Context(), python, "-I", "hermes_carry.py", "requests", dbPath, "t",
-			after, record).CombinedOutput()
+			after).CombinedOutput()
 		if err != nil {
 			t.Fatalf("hermes_carry.py requests: %v: %s", err, out)
 		}
@@ -339,14 +341,61 @@ func TestHermesStoreCountsARunsAnswersNotItsNotes(t *testing.T) {
 	if got := count(filepath.Join(t.TempDir(), "none.db"), "0"); got != "crewlet-carry ok 0" {
 		t.Errorf("a store not there reads %q, want none", got)
 	}
-	lines := `{"api_request_id":"a1","turn_id":"t","usage":{"input_tokens":5}}` + "\n" +
-		`{"api_request_id":"a2","aux_task":"compression","usage":{"input_tokens":80004}}` + "\n" +
-		`{"api_request_id":"a3","aux_task":"title_generation","usage":{"input_tokens":9}}` + "\n" +
-		`{"api_request_id":"a4","aux_task":"compre`
-	if err := os.WriteFile(record, []byte(lines), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if got := count(db, "1"); got != "crewlet-carry ok 6" {
-		t.Errorf("the run's answers and recorded auxiliary calls read %q, want 4 and 2", got)
+}
+
+// A HERMES RUN'S STEPS ARE ITS RESPONSES, NOT A COMPACTION'S COPIES OF THEM:
+// in 0.23.3's own stores (testdata/hermes/0.23.3), an in-place compaction
+// writes the messages it keeps again under new ids with each one's
+// message_uid, and hermes_carry.py's requests counts each response once, as
+// many as the session's session_model_usage calls (9 and 21), never the
+// compression's two. A run continuing the session past row 6 counts the
+// responses past it, a copy of one at or before it none at all: 8's, and the
+// five after the compaction.
+//
+// Mutation: count every assistant row past the run's start (12, 31, 9), or a
+// copy of an earlier launch's response, and a case goes red.
+func TestAHermesRunsStepsAreItsResponsesNotACompactionsCopies(t *testing.T) {
+	t.Parallel()
+	python := prereqtest.OnPath(t, "python3", "the case runs Hermes's store count", "install python3")
+	for _, c := range []struct {
+		fixture, title, after, want string
+	}{
+		{"session-compacted.jsonl", "dddddddd-1111-4222-8333-444455556666", "0", "9"},
+		{"session-compacted.jsonl", "dddddddd-1111-4222-8333-444455556666", "6", "6"},
+		{"session-compacted-twice.jsonl", "5b5b5b5b-2222-4222-8333-444455556666", "0", "21"},
+	} {
+		t.Run(c.fixture+" past "+c.after, func(t *testing.T) {
+			t.Parallel()
+			db := filepath.Join(t.TempDir(), "state.db")
+			fixture := filepath.Join("testdata", "hermes", "0.23.3", c.fixture)
+			if out, err := exec.CommandContext(t.Context(), python, "-I", "-c", hermesFixtureStore, fixture,
+				db).CombinedOutput(); err != nil {
+				t.Fatalf("writing the store: %v: %s", err, out)
+			}
+			out, err := exec.CommandContext(t.Context(), python, "-I", "hermes_carry.py", "requests", db, c.title,
+				c.after).CombinedOutput()
+			if got := strings.TrimSpace(string(out)); err != nil || got != "crewlet-carry ok "+c.want {
+				t.Errorf("the run's steps past row %s read %q (%v), want %s", c.after, got, err, c.want)
+			}
+		})
 	}
 }
+
+// hermesFixtureStore is a Python script that writes the sessions and messages
+// of the dumped Hermes store at argv[1] (a testdata/hermes fixture) to a
+// store at argv[2], under the dump's own definitions of the two tables: each
+// row's text and numbers, a blob (dumped as an object) left out.
+const hermesFixtureStore = `
+import json, sqlite3, sys
+db = sqlite3.connect(sys.argv[2])
+rows = [json.loads(line) for line in open(sys.argv[1])]
+for r in rows:
+    if r.get("kind") == "table" and r["ddl"].split("(")[0].split()[-1] in ("sessions", "messages"):
+        db.execute(r["ddl"])
+for r in rows:
+    if r.get("t") in ("sessions", "messages"):
+        cols = [k for k in r["r"] if not isinstance(r["r"][k], dict)]
+        db.execute("insert into %s (%s) values (%s)" % (r["t"], ",".join(cols), ",".join("?" * len(cols))),
+                   [r["r"][k] for k in cols])
+db.commit()
+`

@@ -57,7 +57,7 @@ func TestPendingStoreContract(t *testing.T) {
 }
 
 // NOTHING EMPTY EVER ANSWERS ANYTHING, a rule of the value rather than of the
-// store. A run launched by an A2A wake or a task assignment carries no
+// store. A run launched by a meet's start or a task assignment carries no
 // conversation, so two absences comparing equal would splice the first thing a
 // person said to a seat into somebody else's executor. The value decides which
 // parked run a delivery answers ([sandbox.ConversationRef.Best]), so every

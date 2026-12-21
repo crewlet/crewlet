@@ -48,15 +48,15 @@ func writtenQwen(t *testing.T, req sandbox.RunRequest) (settings, helper map[str
 // A QWEN RUN'S SETTINGS ARE THE MEASURED SHAPES, AND ITS HOOK AND SKILLS
 // FOLLOW ITS WIRING: the key in the settings and the shell's environment; the
 // bridge as `httpUrl` held to the question hold, its tools always offered;
-// managed memory on; co-author trailer, statistics and updates
-// off, the chat file kept; ask and plan tools denied, agent offered; the run's
-// skills named, a hook reporting a load; the note instruction last; the helper
-// told the routes and the bridge, nothing secret. A run wired to nothing has
-// no hook, skills or instruction; one handed no key signs in with the paid login.
-//
-// Mutations, each red: key to OPENAI_API_KEY (or unset for the shell); drop
-// alwaysLoadTools; gitCoAuthor on; drop a denied tool, or deny agent; an
-// unwired instruction or hook; the helper handed the key; keyless as openai.
+// managed memory on, structured recall and team memory off; co-author trailer,
+// statistics and updates off, the chat file kept; ask and plan tools denied,
+// agent offered; the run's skills named, a hook reporting a load; the note
+// instruction last; the helper told the routes and the bridge, nothing secret.
+// A run wired to nothing has no hook, skills or instruction; one handed no key
+// signs in with the paid login. Mutations, each red: key to OPENAI_API_KEY (or
+// unset for the shell); drop alwaysLoadTools; gitCoAuthor on; drop a denied
+// tool or a memory switch, or deny agent; an unwired instruction or hook; the
+// helper handed the key; keyless as openai.
 func TestAQwenRunsSettingsAreTheMeasuredShapesAndFollowItsWiring(t *testing.T) {
 	t.Parallel()
 	settings, helper, b, p := writtenQwen(t, qwenWired())
@@ -65,7 +65,7 @@ func TestAQwenRunsSettingsAreTheMeasuredShapesAndFollowItsWiring(t *testing.T) {
 		`"apiKey":"key-placeholder"`,
 		`"httpUrl":"http://127.0.0.1:7/mcp/run-token-placeholder"`, `"timeout":300000`, `"alwaysLoadTools":true`,
 		`"gitCoAuthor":{"commit":false,"pr":false}`, `"enableManagedAutoMemory":true`,
-		`"usageStatisticsEnabled":false`,
+		`"enableStructuredRecall":false`, `"enableTeamMemory":false`, `"usageStatisticsEnabled":false`,
 		`"enableAutoUpdate":false`,
 		`"chatRecording":true`, `"enableFollowupSuggestions":false`,
 		`"directories":["` + p.QwenSkills() + `"]`, `"matcher":"skill"`, `"timeout":10,"type":"command"`,
@@ -93,8 +93,8 @@ func TestAQwenRunsSettingsAreTheMeasuredShapesAndFollowItsWiring(t *testing.T) {
 	}
 	want := map[string]any{"authType": "openai", "qwenHome": p.QwenDir(), "servers": []any{"crewlet"},
 		"bridge": "crewlet", "mcpWaitMs": float64(60000), "notes": qwenWired().Steer.URL,
-		"skills": qwenWired().SkillLoads.URL, "namespace": "crewlet", "defaults": p.QwenSystemDefaults(),
-		"memoryWaitMs": float64(330000)}
+		"skills": qwenWired().SkillLoads.URL, "namespace": "crewlet", "kept": p.QwenRunStart(),
+		"defaults": p.QwenSystemDefaults(), "memoryWaitMs": float64(330000)}
 	for key, value := range want {
 		got, _ := json.Marshal(helper[key])
 		if exp, _ := json.Marshal(value); string(got) != string(exp) {
@@ -145,7 +145,7 @@ func TestAQwenRunIsItsHelperUnderTheEndProtocol(t *testing.T) {
 	req := qwenWired()
 	session := q.Session(req)
 	p := executor.Paths{Home: "/home/box"}
-	script := scriptOf(t, q.Command(req, session, p, ""))
+	script := q.Script(req, session, p, "")
 	for _, want := range []string{"trap endask USR1", "s='" + session.ID + "' k=no w= cf=\n",
 		`if [ "$k" = yes ]; then m=load; else m=new; fi`,
 		"node '" + p.QwenHelper() + "' run '" + p.QwenHelperConfig() + `' "$s" "$m" <&3 3<&- &`} {
@@ -199,8 +199,9 @@ func TestQwensDreamAndSkillReviewAreDefaultsEveryTierOutranks(t *testing.T) {
 	if err := json.Unmarshal(raw, &measured); err != nil {
 		t.Fatalf("the fixture does not decode: %v", err)
 	}
-	for workspace, want := range map[string]string{"/home/user/workspace": `{"enableManagedAutoMemory":true}`,
-		"/" + strings.Repeat("w", 255): `{"enableManagedAutoMemory":false}`} {
+	const offs = `,"enableStructuredRecall":false,"enableTeamMemory":false}`
+	for workspace, want := range map[string]string{"/home/user/workspace": `{"enableManagedAutoMemory":true` + offs,
+		"/" + strings.Repeat("w", 255): `{"enableManagedAutoMemory":false` + offs} {
 		b := sandbox.NewFakeSandbox("box-1")
 		b.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
 			if strings.HasSuffix(cmd, "pwd -P") {

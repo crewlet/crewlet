@@ -11,12 +11,16 @@
   - `internal/sandbox/executor.TestTheSeatsMemoryIsRestoredAndATakeHandsBackWhatTheRunChanged`
   - `internal/sandbox/executor.TestWhatALaunchDeliversIntoTheMemoryIsNeverTheSeats`
   - `internal/sandbox/executor.TestARunsOwnWebToolMarksItsTake`
-  - `internal/sandbox/executor.TestTheSeatsClaudeMemoryIsOnAndItsBackgroundPassesOff`
+  - `internal/sandbox/executor.TestAClaudeRunsMemoryIsSwitchedAsAPersonsSessionIs`
   - `internal/sandbox/executor.TestEveryMemoryPinIsWhereItsLayerSays`
-  - `internal/sandbox/executor.TestACheckoutsSettingsDoNotMoveWhatAClaudeLaunchPins`
-  - `internal/sandbox/executor.TestABoxsHermesConfigDoesNotMoveWhatALaunchPins`
+  - `internal/sandbox/executor.TestABoxsHermesMemorySettingsStand`
   - `internal/sandbox/executor.TestACheckoutsCodexConfigDoesNotMoveWhatALaunchPins`
   - `internal/sandbox/executor.TestNothingAgyLoadsAgentsOrPluginsFromIsCarried`
+  - `internal/sandbox/executor.TestCopilotsMemoryIsGitHubsAndItsNoteLetsTheSeatJudgeExposure`
+  - `internal/sandbox/executor.TestACopilotEntryOnItsOwnProviderIsToldOfNoMemory`
+  - `internal/sandbox/executor.TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen`
+  - `internal/agent/prompts.TestYourMemoryIsTrueOfEveryRunTheChainCanLaunch`
+  - `internal/engine.TestASeatIsToldWhereItsChainsHarnessesKeepMemory`
   - `internal/sandbox.TestATakeIsAppliedWithWhatItsTurnReadAndNeverAgainstAnotherLaunch`
   - `internal/sandbox.TestAnApplyNoDataNodeTookIsNamedOnTheRun`
   - `internal/sandbox.TestARunsMemoryFieldsFitTheirFigure`
@@ -36,6 +40,37 @@
   - `internal/api/queries.TestADeliveredRefusalIsShownAfterItsRunIsGone`
   - `internal/executordomain.TestAnApplyOfNoFileRecordsWhatItLeftOut`
   - `internal/sandbox/executor.TestEveryMemoryBackgroundNamesItsReader`
+  - `internal/sandbox/executor.TestAClaudeRunWhoseMemorySelectorRanIsMarked`
+  - `internal/sandbox/executor.TestEveryMemoryTheLaunchKeepsOffSaysWhy`
+  - `internal/sandbox/executor.TestEveryGrokLaunchKeepsMemoryOnAndCaptured`
+  - `internal/sandbox.TestAGapItsRunsOwnEndMakesIsExpected`
+  - `internal/sandbox/executor.TestClaudesMemoryIsWhereEveryMeasuredCaseSaidItWas`
+  - `internal/sandbox/executor.TestAClaudeMemoryDirectoryAroundTheHarnessesOwnFilesIsNeverCarried`
+  - `internal/sandbox/executor.TestASeatsClaudeMemoryFollowsItWhereTheBoxsSettingKeepsIt`
+  - `internal/sandbox/executor.TestAClaudeMemoryMovedBetweenLaunchesIsEmptiedWhereItWas`
+  - `internal/sandbox/executor.TestAClaudeTakeHoldsItsPlaceToWhereTheHarnessSaidItKeptIt`
+  - `internal/sandbox/executor.TestEveryDirectoryHoldingAClaudeHarnessFileIsRefused`
+  - `internal/sandbox/executor.TestAClaudeMemoryKeptInsideAnotherScopeIsCarriedByNeither`
+  - `internal/sandbox/executor.TestAStatedPlaceIsRestoredAndTakenThere`
+  - `internal/sandbox/executor.TestAStatedPlaceALaunchMayNotUseIsRefused`
+  - `internal/sandbox/executor.TestAStatedPlaceIsEmptiedWholeAndNeverForgotten`
+  - `internal/sandbox/executor.TestEveryRunnerDeclaresWhatItLoadsOfAHome`
+  - `internal/sandbox/executor.TestABoxsFirstRunAtAStatedPlaceAddsAndLosesNothing`
+  - `internal/sandbox/executor.TestAFirstTakeTellsTheRunsFilesByStatusChangeUnderEveryStat`
+  - `internal/sandbox/executor.TestAFirstTakeComparesTimesOfAnyDigitsUnderEveryShell`
+  - `internal/sandbox/executor.TestStartReadsTheStatedPlaceBeforeItClearsTheStream`
+  - `internal/sandbox/executor.TestAForgedRecordOfAStatedPlaceIsNeitherEmptiedNorRead`
+  - `internal/sandbox/executor.TestALaunchsOwnPlaceItCannotEmptyLeavesItsScopeOut`
+  - `internal/sandbox/executor.TestAFirstTakeChecksThePlaceInTheBox`
+  - `internal/sandbox/executor.TestAFirstTakeReadsAnyNumberOfTheRunsFiles`
+  - `internal/sandbox/executor.TestAFirstTakeInABoxWithNoStatNamesItsScope`
+  - `internal/sandbox/executor.TestARunCannotBreakALaunchByWhatItLeavesAtTheKeptPlace`
+  - `internal/sandbox/executor.TestAKeptPlaceTheBoxCannotReachIsNotNoneKept`
+  - `internal/sandbox/executor.TestAScopeTheTakeCannotListIsUnlisted`
+  - `internal/sandbox/executor.TestATakeKeepsOnlyItsOwnHarnesssPlace`
+  - `internal/sandbox/executor.TestAPriorPlaceThatWillNotEmptyLeavesNoScopeOut`
+  - `internal/sandbox/executor.TestAPlaceIsForgottenOnceTheHarnessKeepsNoMemory`
+  - `internal/api/queries.TestASeatsHolderIsToldWhereAVendorKeepsItsHarnessMemory`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -48,16 +83,31 @@ seat's turns run in, from the executor log's set for the seat and harness, and
 taken at the end of each job: what the run changed against what its launch
 restored is applied onto the set entry by entry (`executorkeep.MergeOn`), so
 two turns' memories merge and a person's delete during a turn sticks. A store
-that rests on state the box does not carry stays off. A harness's background
-memory pass stays on: spend no run's stream counts is marked `cut` on the run
-(`types.SpendWhyMemoryUncounted`) and stated in the docs, never avoided by
-switching the pass off ([below](#amendment-a-background-memory-pass-stays-on-its-uncounted-spend-marked-cut)).
-Each switch that keeps a store working is pinned at the layer that wins, one
-no checkout's own settings outrank; a pass Crewlet turns on that its harness
-leaves off is a default below the box's own settings (below). Each runner says
-whether its memory makes model calls of its own:
-none, off, counted or uncounted; off only for a pass the harness cannot run in
-a box, the row saying why.
+that rests on state the box does not carry stays off, and a background memory
+pass stays on ([below](#amendment-a-background-memory-pass-stays-on-its-uncounted-spend-marked-cut)).
+A switch Crewlet turns on sits below the person's own settings: it is set only
+where no file below it the box holds (its home's, its image's, a managed file
+an organization puts there) turns it either way, and at a layer every setting
+above it outranks (Grok Build's GROK_MEMORY, its `--no-memory` and its
+`requirements.toml`), so a person who turned their harness's memory off keeps
+it off. An organization's binding off is the layer that outranks every other
+(Grok Build's `requirements.toml` pin), which Crewlet honours. An unsigned one
+in the home binds nothing: Grok deletes it (measured). The system-wide one
+binds by the guide Grok 2.0.15 bundles (read, not measured: a system-wide pin
+is untested on 2.0.15). A remote managed value that ranks below
+the person's own file is a default, outranked by Crewlet's as by theirs on
+their laptop: Grok Build's (`Managed: user`) ranks below `[memory_v2] enabled`
+in any config file (read from the priority order in the guide Grok 2.0.15
+bundles, not measured: that takes a team login). Crewlet neither carries nor
+fetches a remote snapshot. Grok Build's `GROK_CONFIG` overlay (`env_overlay`)
+merges above `config.toml` and below `requirements.toml` (read from the same
+guide's configuration page; the binary's list of layers is no precedence
+order, naming `env_overlay` after `user_config`). No overlay reaches a run:
+it strips `GROK_CONFIG` and `GROK_CONFIG_PATH`. Nor could one set memory
+either way: its allowlist holds no memory key.
+A switch Crewlet keeps off is pinned at the layer that wins, one no checkout's
+own settings outrank. Each runner says whether its memory makes model calls of
+its own: none, off, counted or uncounted.
 
 **It comes back unfenced, as the harness loads it: an exception to ADR-0040.**
 The harness reads its memory itself, before any tool answers, so no fence can
@@ -87,6 +137,24 @@ whose readers could not be told leaves out is named on the run's record; what
 an apply a node took left out also rides that apply onto the log beside the
 set, so a person sees it after the run is gone.
 
+## Amendment: a store its vendor keeps off the box is on, never carried, and told
+
+A harness whose vendor keeps its memory off the box (GitHub Copilot CLI's, on
+GitHub) runs with it on, as a person's session has it: nothing of it rests on
+the box, so the rule that such a store stays off does not reach it, and
+switching it off would lose what the seat is given its harness for. It is
+never carried (a `vendor` row: no root, scope or format), and no Crewlet
+surface lists or deletes it. The seat is told instead: the row's note says
+where the store lives, who reads, deletes and administers what is saved
+there, and who wrote what it recalls, so the seat judges what to save. It is
+named last in `## Your memory`, keepers or none, for a member whose run is
+offered it, judged on its model and on the env the run gets (`OffWhen`,
+`OffModel`), and a person reading the seat's memory is told where it lives
+(`Kept`) for the same members. The prompt's save rule holds there as in a
+carried store, so a chain whose only memory is a vendor's is told it too. A
+person's setting that turns the store off wins where the run's switch would
+outrank it.
+
 ## Why the obvious alternative is wrong
 
 **Fencing the memory by handing it to the run in its brief.** The harness
@@ -107,15 +175,56 @@ requests, the row names that reader (`counted`, `CountedBy`); where nothing
 the run reads counts some of them, the row names the reader that marks the
 run's figure `cut` (`types.SpendWhyMemoryUncounted`) wherever they may have run
 (`uncounted`, `MarkedBy`), and the harness's docs say which calls the figure
-leaves out. The run is charged a lower bound that says it is one. The count
+leaves out. The run is charged a lower bound that says it is one, and since
+that is the harness as documented, not a fault, it raises no `spend_unread`
+(`SpendGapWhy.Expected`), and never hides a gap that does. The count
 already works this way for what reaches the model outside the harness's
 stream: it does not bound it, and the run is told so rather than the feature
 taken away ([What the count holds against](../docs/concepts/code-sandbox.md#each-runners-cap)).
-A pass is off only where the harness cannot run it in a box, its row saying
-why.
+A pass is off only where the harness cannot run it in a box; every store or
+pass a runner keeps off, one off from before this amendment included, says
+why on its row (`Off`).
 
-A pass Crewlet turns on is written as a default, below the home's and the
-repository's settings, never pinned over them: their explicit `false` turns it
-off, as in a person's own session, since pinning it on would take a person's
-choice away as surely as pinning it off takes the harness's feature
-(`layerDefaults`; Qwen Code's dream and skill review).
+## Amendment: a stated place
+
+Where a box's setting Crewlet cannot read (a device's or an account's managed
+settings) or a release past the one read moves Claude Code's auto memory, the
+seat's runs in that box would never start with their memory again. The box
+therefore keeps, per harness, where its harness last said it kept it, read
+from that run's own init line, and each later launch in that box restores the
+memory there as well, empties it whole first, and takes it from there. The
+place never leaves the box: no record, set or other box carries it, so a
+launch uses nothing a run of another box wrote, and writes or clears nothing
+the box's own run could not.
+
+A run may have read anybody's words, so a launch still holds the place to
+what a run could not otherwise do with the launch's help: make a harness load
+the seat's memory as its own configuration or instructions. It uses a place
+only under the box's home, outside the workspace and every directory any
+runner declares it loads from (`homeLoads`, every runner held to declaring
+one), in the box on its physical path, never through a link, below a file or
+inside a checkout. Only markdown notes no runner loads by name go there, never
+an executable file, and a take there carries back only such notes. A place it
+cannot empty or make is refused, never the launch; so is the
+launch's own directory it cannot empty, that scope left out.
+
+The first run in a box whose harness moved the memory starts without the
+seat's memory. What it adds is kept: its take carries each note at the place
+its init line names whose status changed no earlier than the launch's record
+(a run cannot set that time), as an addition only. Its changes to notes the
+seat already held are not kept, and the seat's version stands
+(`held_by_seat`). A note the launch left out of its restore that the run
+writes again can overwrite the seat's, as two boxes adding one path can; a
+place on a mount whose times come from another clock may be judged wrongly;
+a file the box's setup writes there in the launch's own second is taken as
+the run's; and a box with no `stat`, or one that will not time the launch's
+record, takes none (`place_untimed`).
+
+Defence in depth, not a gap: a harness or a box image that loads a markdown
+file from a home directory no runner declares (a shell's `~/.bashrc.d/`, an
+ssh `Include`, Copilot's `COPILOT_CUSTOM_INSTRUCTIONS_DIRS`, OpenCode's
+`instructions` globs, a `CLAUDE.md` `@` import), which a run could fill as it
+can fill any file in the home; a racer inside the box between the check and
+the write, which is that box's own compromise. Grok Build, the other runner
+that may share a home, loads no instructions below its start directory
+(2.0.15, measured), so a place below it adds nothing it loads.

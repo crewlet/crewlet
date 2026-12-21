@@ -107,7 +107,17 @@ func (p Paths) CopilotStoreCheck() string { return p.WorkDir() + "/copilot-store
 // where it does.
 func (p Paths) CopilotExtensionOff() string { return p.WorkDir() + "/copilot-extension-off" }
 
+// CopilotMemoryOff is the file a launch writes where the person's settings
+// turn Copilot Memory off ([copilotMemoryOff]): the script then starts the
+// run without --enable-memory. Its text names the file and the key.
+func (p Paths) CopilotMemoryOff() string { return p.WorkDir() + "/copilot-memory-off" }
+
 // CopilotArmed is the mark the run's extension writes as its session starts,
 // removed before every attempt: its absence says the extension never ran
 // ([copilotAttempts]).
 func (p Paths) CopilotArmed() string { return p.WorkDir() + "/copilot-armed" }
+
+// CopilotEnding is the mark the run's script writes as the engine ends the
+// run, before it signals Copilot ([copilotEndHarness]): the extension stays
+// past Copilot's SIGTERM to refuse the main agent's every prompt.
+func (p Paths) CopilotEnding() string { return p.WorkDir() + "/copilot-ending" }

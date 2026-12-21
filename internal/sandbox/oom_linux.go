@@ -65,3 +65,20 @@ func oomFirst(argv []string) []string {
 	raise := "echo " + strconv.Itoa(score) + " >" + selfOOMScoreAdjFile + "; exec \"$@\""
 	return append([]string{"/bin/sh", "-c", raise, "sh"}, argv...)
 }
+
+// RaiseOOMScoreAsBox raises this process's own oom_score_adj to what a box
+// beside it runs at ([boxOOMScoreAdj] of the value it inherited, its
+// engine's), and answers it: for a process the engine starts to work through
+// a box's own words, whose memory is the box's (internal/sandbox/executor's
+// store rebuild). Written by the process itself, as [oomFirst]'s are.
+func RaiseOOMScoreAsBox() (int, error) {
+	engine, err := readOOMScoreAdj(selfOOMScoreAdjFile)
+	if err != nil {
+		return 0, err
+	}
+	score := boxOOMScoreAdj(engine)
+	if err = os.WriteFile(selfOOMScoreAdjFile, []byte(strconv.Itoa(score)), 0o600); err != nil {
+		return 0, fmt.Errorf("raising the oom_score_adj to %d: %w", score, err)
+	}
+	return score, nil
+}

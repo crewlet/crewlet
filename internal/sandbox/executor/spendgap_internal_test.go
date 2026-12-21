@@ -34,13 +34,17 @@ func claudeAssistant(id, parent string) string {
 // EVERY CLAUDE CODE GAP IS MARKED, and only a gap: a run that made requests and
 // left no result line is unknown; one whose result's per-model figures did not
 // read, or whose release states none while its sub-agents made requests, is
-// cut, since it is charged its result's main-thread usage alone. A whole run,
-// old release or new, has none.
+// cut, since it is charged its result's main-thread usage alone. One whose
+// script marked its memory selector ([claudeMemoryEvent]) is short of that
+// request, which neither its result nor its saved totals count, after its
+// result or stopped before it. A whole run, old release or new, has none.
 //
-// Mutation: drop a case of claudeEvents.spendGap, or count a line with no
-// parent key as a sub-agent's, and a row here goes red.
+// Mutation: drop a case of claudeEvents.spendGap, count a line with no parent
+// key as a sub-agent's, or read the selector's mark only where a result was
+// read, and a row here goes red.
 func TestEveryClaudeCodeSpendGapIsMarked(t *testing.T) {
 	t.Parallel()
+	selected := `{"type":"` + claudeMemoryEvent + `"}`
 	result := `{"type":"result","subtype":"success","is_error":false,"result":"done","num_turns":1,` +
 		`"usage":{"input_tokens":10,"output_tokens":2}`
 	perRun := `,"model_usage_since_last_result":{"claude-test":{"inputTokens":10,"outputTokens":2}}`
@@ -60,11 +64,21 @@ func TestEveryClaudeCodeSpendGapIsMarked(t *testing.T) {
 		{"per-run figures with sub-agents", []string{claudeAssistant("msg_1", "null"),
 			claudeAssistant("msg_2", `"toolu_1"`), result + perRun + `}`}, ""},
 		{"no request", nil, ""},
+		{"the selector ran", []string{claudeAssistant("msg_1", "null"), result + perRun + `}`, selected},
+			types.SpendCut},
+		{"the selector ran in a run stopped before its result", []string{claudeAssistant("msg_1", "null"),
+			`{"type":"` + claudeTotalsEvent + `","before":null,"after":{"modelUsage":{"claude-test":` +
+				`{"inputTokens":10,"outputTokens":2}},"totalCostUSD":0.1}}`, selected}, types.SpendCut},
+		{"the selector ran in a run that spent nothing", []string{
+			result + `,"model_usage_since_last_result":{}}`, selected}, types.SpendUnknown},
 	} {
 		got, why := gapOf(&claudeEvents{}, strings.Join(c.lines, "\n"))
 		if got != c.want || (got != "") != why.Valid() {
 			t.Errorf("%s: the gap is %q (%q), want %q with a reason of the set where there is one", c.name, got,
 				why, c.want)
+		}
+		if strings.HasPrefix(c.name, "the selector") && why != types.SpendWhyMemoryUncounted {
+			t.Errorf("%s: the gap says %q, want %q", c.name, why, types.SpendWhyMemoryUncounted)
 		}
 	}
 }
@@ -321,12 +335,13 @@ var compactions = []types.SpendGapWhy{types.SpendWhyUsageLineUnread, types.Spend
 // spendGapRows is every registered runner's row.
 var spendGapRows = map[string]spendGapRow{
 	ClaudeCodeName: {Cases: []types.SpendGapWhy{types.SpendWhyNoResult, types.SpendWhyModelUsageUnread,
-		types.SpendWhySubagentsUnsaid}},
+		types.SpendWhySubagentsUnsaid, types.SpendWhyMemoryUncounted}},
 	CodexName: {Cases: []types.SpendGapWhy{types.SpendWhyRolloutUnread, types.SpendWhyRolloutLineTorn,
-		types.SpendWhyNoResponse, types.SpendWhyResponsesUnread, types.SpendWhyDeliveryFailed}},
+		types.SpendWhyNoResponse, types.SpendWhyResponsesUnread, types.SpendWhyDeliveryFailed,
+		types.SpendWhyNoteTurnFailed}},
 	QwenCodeName: {Record: true, Cases: []types.SpendGapWhy{types.SpendWhyRecordMissing,
 		types.SpendWhyRecordBehind, types.SpendWhyRecordChanged, types.SpendWhyRecordRefused,
-		types.SpendWhyRecordLineUnread, types.SpendWhyRecordTokensUnread, types.SpendWhyMemoryUncounted,
+		types.SpendWhyRecordLineUnread, types.SpendWhyRecordTokensUnread, types.SpendWhyUsageTotalUnread,
 		types.SpendWhyUsageLineMissing, types.SpendWhyRecallLogMissing}},
 	OpenCodeName: {Cases: []types.SpendGapWhy{types.SpendWhyReportBefore, types.SpendWhyReportsMissing,
 		types.SpendWhyReportAfter, types.SpendWhySessionUnlisted, types.SpendWhySessionsPastList}},
@@ -458,11 +473,12 @@ func TestASkippedUsageLineMarksItsRun(t *testing.T) {
 // event at all is unknown; a stream that ended with no result, a run killed
 // inside a checkpoint or a response agy writes only once done, is cut, or
 // unknown where nothing was stated; a skipped checkpoint whose tail shows its
-// usage is charged and counted; a run interrupted while it worked is cut; and
-// a whole run marks nothing.
+// usage is charged, never counted as a step; a run interrupted while it worked
+// is cut; and a whole run marks nothing.
 //
-// Mutation: drop a case of agyEvents.spendGap, or stop charging a skipped
-// checkpoint, and a row here goes red.
+// Mutation: drop a case of agyEvents.spendGap, stop charging a skipped
+// checkpoint, or count a skipped checkpoint as a step, and a row here goes
+// red.
 func TestEveryAntigravitySpendGapIsMarked(t *testing.T) {
 	t.Parallel()
 	response := `{"event":"step_update","step_update":{"step_index":1,"state":"DONE",` +
@@ -495,8 +511,8 @@ func TestEveryAntigravitySpendGapIsMarked(t *testing.T) {
 		Head: []byte(`{"event":"step_update","step_update":{"step_type":"checkpoint"`),
 		Tail: []byte(`"usage":{"input_tokens":30,"output_tokens":4}}}`)})
 	decodeAll(d, []byte(result))
-	if got, why := d.spendGap(); got != "" || d.Requests() != 2 || d.spent.InputTokens != 40 {
-		t.Errorf("a skipped checkpoint showing its usage marks %q (%q), counts %d requests and charges %d "+
-			"input, want none, 2 and 40", got, why, d.Requests(), d.spent.InputTokens)
+	if got, why := d.spendGap(); got != "" || d.Requests() != 1 || d.spent.InputTokens != 40 {
+		t.Errorf("a skipped checkpoint showing its usage marks %q (%q), counts %d steps and charges %d "+
+			"input, want none, the response's 1 and 40", got, why, d.Requests(), d.spent.InputTokens)
 	}
 }

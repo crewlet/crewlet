@@ -63,6 +63,23 @@
 // approval, or a definition a change can hold, [Entry].Unreviewed, ADR-0078),
 // so the entry a bridged call's run writes before it runs keeps no digest of a
 // call that may be held.
+//
+// # A tool names another only to a reader offered it
+//
+// A model told to call a tool it lacks calls it anyway, so a description, a
+// result or a refusal names another tool only where its reader is offered that
+// one (ADR-0214). A description that does is a [DescribedAmong], rendered
+// among the surface's active names ([DescriptionAmong]); its Description is
+// the text for a reader offered nothing beside it, so a reader that says
+// nothing is told of no other tool. A call carries its caller's offer on its
+// context ([WithOffered]: a [Surface]'s active names, or an operator
+// catalogue's), in place of the offer of any call it is made from, and an
+// answer asks it with [Offers]; a call that carries none is answered naming no
+// other tool.
+// A reader listed fewer tools than its surface offers, as a bridge lists a
+// run's harness `finish_run` only where its box asks, is described among what
+// it is listed ([Surface.ToolDefsListed]), and each of its calls carries that
+// list to the surface, which narrows that call's offer to it ([WithListed]).
 package tools
 
 import (
@@ -191,8 +208,8 @@ type Entry struct {
 	// its SERVER ([deliverySurface]). First-party because keying on ORIGIN
 	// fails for a builtin that reaches the asker (a work-item comment). Not
 	// derived from Annotations: a write (ReadOnly==No && OpenWorld!=No) is
-	// also a2a_ask, which would count though the engine carries its answer
-	// back.
+	// also call_meet, which would count though its words reach only the
+	// seats in the meet.
 	Surface string
 
 	// ServerDescription is what the operator says this tool's MCP server is
@@ -534,7 +551,7 @@ func (r *Registry) MCPNames() []string {
 // POSITIVELY say it is a read (fail closed), to its own SERVER, the name an
 // inbound notification from that vendor reports itself under. A first-party
 // tool delivers only when registered with [DeliversTo]: a work-item comment
-// reaches the tracker, a2a_ask nobody (the engine carries its answer back).
+// reaches the tracker, call_meet nobody (its words stay among the meet's seats).
 //
 // Not an origin test (a seat answering in in-process Worklet looped to
 // failure), nor a flat set of NAMES (a tracker write would discharge a Slack

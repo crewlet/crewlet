@@ -13,9 +13,11 @@
 import { act, cleanup, render, renderHook } from "@testing-library/react";
 import { useEffect, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
+import { BROWSER_LATENCY_MAX_SAMPLES } from "~/contract/browser.ts";
 import { setTabReader } from "~/protocol/signin.ts";
+import type { BrowserBatchTag } from "~/protocol/types.ts";
 import {
   browserView,
   end,
@@ -29,7 +31,7 @@ import {
   type StreamRecord,
 } from "~/test/browserStream.ts";
 import { eventually } from "~/test/settle.ts";
-import { useBrowserStream, type BrowserScreen } from "./useBrowserStream.ts";
+import { useBrowserStream, type BrowserPaint, type BrowserScreen } from "./useBrowserStream.ts";
 
 const TURN = "turn-7";
 const LAUNCH = "6f2d9c1e-4b7a-4e3f-8a5d-1c9e7b3f2a60";
@@ -583,6 +585,28 @@ test("a refused view keeps the last one read, and is handed on as it came", asyn
   expect(result.current.received).toEqual(newer);
 });
 
+// EACH VIEW READ COMES WITH WHEN IT ARRIVED, on the page's clock, so a reader
+// every panel of the job feeds (the controls' store) tells it from a newer
+// one another panel heard; a refused view leaves it as it was.
+//
+// Mutation: hand each view on with no time, or a refused one's.
+test("each view read is handed on with when it arrived, and a refused one changes nothing", async () => {
+  const { result } = mount();
+  const ready = browserView(TURN, LAUNCH);
+  expect(result.current.viewedAt).toBe(0);
+  const before = performance.now();
+  await say(hello(TURN, LAUNCH), view(ready));
+  const first = result.current.viewedAt;
+  expect(first).toBeGreaterThanOrEqual(before);
+  expect(first).toBeLessThanOrEqual(performance.now());
+  await settle(5_000);
+  await say(view({ ...ready, outcome: "streaming" }));
+  expect(result.current.viewedAt).toBe(first);
+  const later = performance.now();
+  await say(view(ready));
+  expect(result.current.viewedAt).toBeGreaterThanOrEqual(later);
+});
+
 // A NEW LAUNCH'S FIRST COMMITTED RENDER SHOWS NOTHING OF THE LAST ONE'S: no
 // picture, view or stop of the job before it, but the person's own, beside the
 // answer its place holds for the new launch. Mutation: drop the last launch's
@@ -612,4 +636,249 @@ test("the render that names a new launch commits none of the last launch's scree
   committed.length = 0;
   rerender({ launchId: NEXT });
   expect(committed[0]).toEqual({ launchId: NEXT, frame: null, view: null, stop: null });
+});
+
+describe("how fast a person's input shows", () => {
+  /** The animation frames asked for and neither drawn nor called off, and the tasks posted, as the case lets them come. */
+  let draws: Map<number, () => void>;
+  let tasks: (() => void)[];
+  /** The picture the panel drew as each animation frame was asked for. */
+  let asked: (string | null)[];
+  /** Every paint told. */
+  let told: BrowserPaint[];
+
+  beforeEach(() => {
+    draws = new Map();
+    tasks = [];
+    asked = [];
+    told = [];
+    vi.stubGlobal("requestAnimationFrame", (draw: () => void) => {
+      asked.push(document.querySelector("img")?.getAttribute("src") ?? null);
+      draws.set(asked.length, draw);
+      return asked.length;
+    });
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => draws.delete(id));
+    vi.stubGlobal(
+      "MessageChannel",
+      class {
+        port1 = { onmessage: () => {}, close: () => {} };
+        port2 = { postMessage: () => tasks.push(() => this.port1.onmessage()) };
+      },
+    );
+  });
+
+  /** The browser draws its next animation frame. */
+  const animationFrame = () => {
+    const due = [...draws.values()];
+    draws.clear();
+    for (const draw of due) draw();
+  };
+  /** The browser runs the tasks posted. */
+  const task = () => {
+    for (const run of tasks.splice(0)) run();
+  };
+  const paint = () => {
+    animationFrame();
+    task();
+  };
+  const tag = (seqs: number[], epoch = 7): BrowserBatchTag => ({ epoch, seqs, box_ms: 90 });
+  /** A frame tagged with seqs, the boot's n-th picture. */
+  const tagged = (seqs: number[], meta: Record<string, unknown> = {}) =>
+    frame(JPEG, { batch: tag(seqs), ...meta });
+  const toldOf = () => told.map((t) => t.tag.seqs);
+
+  let screen: BrowserScreen;
+  /** The panel as it draws: its picture, the one the hook hands it. */
+  function Panel({ launchId, visible }: { launchId: string; visible: boolean }) {
+    screen = useBrowserStream(TURN, launchId, { visible, mayOpen: true, startHalted: false });
+    return screen.frame ? <img alt="" src={screen.frame.url} /> : null;
+  }
+  /** The panel on the open stream of LAUNCH, its tags told to the case where it listens. */
+  async function panel(listening = true) {
+    const { rerender } = render(<Panel launchId={LAUNCH} visible />);
+    await settle();
+    await say(hello(TURN, LAUNCH));
+    if (listening) screen.onPaint((p) => told.push(p));
+    return {
+      draw: (launchId: string, visible: boolean) =>
+        rerender(<Panel launchId={launchId} visible={visible} />),
+    };
+  }
+
+  // PAINTED IS ON SCREEN, not handed over: the picture's decode, the commit
+  // that gives it to the `<img>` and the animation frame that draws it all
+  // come before it, and the first task after that frame is when it is told,
+  // once. Mutations: tell the tag as the frame comes, as it is decoded, in the
+  // commit, or in the animation frame; tell it again at the next paint.
+  test("a frame's tag is told once, after the commit, the animation frame and the task that follow its decode", async () => {
+    await panel();
+    await say(tagged([1, 2]));
+    expect(asked, "while the picture decodes").toEqual([]);
+    await decode("blob:frame/1");
+    expect(asked, "the picture drawn as the animation frame is asked for").toEqual([
+      "blob:frame/1",
+    ]);
+    await settle(5);
+    animationFrame();
+    await settle(3);
+    expect(told, "before the task after the animation frame").toEqual([]);
+    const at = performance.now();
+    task();
+    expect(told).toEqual([{ tag: tag([1, 2]), at, since: 0 }]);
+    await say(frame(JPEG));
+    await decode("blob:frame/2");
+    paint();
+    expect(told).toHaveLength(1);
+  });
+
+  // A TAG OUTLIVES ITS PICTURE: one never painted leaves its tag to the next
+  // one that is, tagged or not, now the first to show those batches.
+  // Mutations: drop the tag of a picture overtaken, or of one not decoded, or
+  // of one replaced before the animation frame that would draw it; or tell
+  // that last one's though it was never drawn.
+  test("the tag of a picture never painted is told with the next one painted", async () => {
+    await panel();
+    await say(tagged([1]));
+    await say(tagged([2]));
+    await decode("blob:frame/2");
+    paint();
+    expect(toldOf(), "one overtaken").toEqual([[1], [2]]);
+    await say(tagged([3]));
+    await decode("blob:frame/3", "refused");
+    await say(frame(JPEG));
+    await decode("blob:frame/4");
+    paint();
+    expect(toldOf().slice(2), "one not decoded").toEqual([[3]]);
+    await say(tagged([4]));
+    await decode("blob:frame/5");
+    await say(tagged([5]));
+    await decode("blob:frame/6");
+    expect(draws.size, "only the newest picture is still to be drawn").toBe(1);
+    await settle(9);
+    paint();
+    expect(toldOf().slice(3), "one replaced before it was drawn").toEqual([[4], [5]]);
+    expect(told.at(-2)!.at).toBe(told.at(-1)!.at);
+  });
+
+  // A PAINT TELLS WHAT IT SHOWS AND NO MORE: a newer frame still decoding
+  // keeps its tag, and a picture drawn is told of at its own paint though
+  // another took its place before the task after it. Mutations: tell every tag
+  // held at any paint; call the report off with the picture.
+  test("a paint tells the tags of its picture and those before it, never a newer frame's", async () => {
+    await panel();
+    await say(tagged([1]));
+    await decode("blob:frame/1");
+    await say(tagged([2]));
+    paint();
+    expect(toldOf()).toEqual([[1]]);
+    await decode("blob:frame/2");
+    animationFrame();
+    await say(tagged([3]));
+    await decode("blob:frame/3");
+    await settle(4);
+    const drawn = performance.now();
+    task();
+    expect(told.slice(1)).toEqual([{ tag: tag([2]), at: drawn, since: 0 }]);
+    paint();
+    expect(toldOf()).toEqual([[1], [2], [3]]);
+  });
+
+  // ONE BOOT'S PICTURE SHOWS NOTHING OF ANOTHER'S INPUT: the browser that took
+  // it is gone. Mutation: tell a tag whatever boot the picture painted is of.
+  test("a tag never painted goes with its boot", async () => {
+    await panel();
+    await say(tagged([1]));
+    await say(tagged([2], { boot: "fedcba9876543210" }));
+    await decode("blob:frame/2");
+    paint();
+    expect(toldOf()).toEqual([[2]]);
+  });
+
+  // ONE WHO ONLY WATCHES PAYS NOTHING: no animation frame is asked for, and no
+  // tag kept for whoever listens later. Mutations: ask for an animation frame
+  // at every picture; keep tags nobody asked for; go on telling a listener
+  // that stopped.
+  test("with nobody listening no animation frame is asked for and no tag is kept", async () => {
+    await panel(false);
+    await say(tagged([1]));
+    await decode("blob:frame/1");
+    expect(asked).toEqual([]);
+    const stop = screen.onPaint((p) => told.push(p));
+    await say(frame(JPEG));
+    await decode("blob:frame/2");
+    expect(asked, "for a picture that shows no batch").toEqual([]);
+    await say(tagged([2]));
+    await decode("blob:frame/3");
+    paint();
+    expect(toldOf()).toEqual([[2]]);
+    stop();
+    await say(tagged([3]));
+    await decode("blob:frame/4");
+    expect(asked).toHaveLength(1);
+  });
+
+  // WHAT NOBODY SAW SHOW IS NOT MEASURED: a panel that left view, and a launch
+  // another replaced, take the tags they had not told with them, so a person
+  // who comes back minutes later does not count as a slow screen. Mutations:
+  // keep the tags of a panel out of view, or of the launch before.
+  test("a panel out of view and a replaced launch tell nothing of what they held", async () => {
+    const at = await panel();
+    await say(tagged([1]));
+    await decode("blob:frame/1");
+    at.draw(LAUNCH, false);
+    paint();
+    at.draw(LAUNCH, true);
+    await settle();
+    paint();
+    expect(told, "a panel out of view").toEqual([]);
+    await say(hello(TURN, LAUNCH), tagged([2]));
+    await decode("blob:frame/2");
+    animationFrame();
+    at.draw(NEXT, true);
+    await settle();
+    task();
+    await say(hello(TURN, NEXT), frame(JPEG));
+    await decode("blob:frame/3");
+    paint();
+    expect(told, "a replaced launch").toEqual([]);
+  });
+
+  // THE TIME A PERSON LOOKED AWAY IS NO SCREEN'S: the stream opened as they
+  // come back begins with the newest frame there is, which may be the first to
+  // show what they did before, so each paint says when its stream opened. A
+  // redial is the same stream, since they waited through it. Mutations: say
+  // when the panel's first stream opened; say when the last redial did.
+  test("a paint says when its stream opened, a redial being the same stream", async () => {
+    const at = await panel();
+    await say(end("draining"));
+    await settle(1_000);
+    expect(bodies, "dialled again").toHaveLength(2);
+    await say(hello(TURN, LAUNCH), tagged([1]));
+    await decode("blob:frame/1");
+    paint();
+    expect(told).toEqual([{ tag: tag([1]), at: 1_000, since: 0 }]);
+    at.draw(LAUNCH, false);
+    await settle(8_000);
+    at.draw(LAUNCH, true);
+    await settle();
+    expect(bodies, "opened again").toHaveLength(3);
+    await settle(70);
+    await say(hello(TURN, LAUNCH), tagged([2]));
+    await decode("blob:frame/2");
+    paint();
+    expect(told.slice(1)).toEqual([{ tag: tag([2]), at: 9_070, since: 9_000 }]);
+  });
+
+  // NO MORE IS KEPT THAN ONE BATCH OF SAMPLES CARRIES, the newest, though no
+  // picture is ever painted. Mutations: keep every tag; keep the oldest.
+  test("the newest tags alone are kept while no picture is painted", async () => {
+    await panel();
+    const past = BROWSER_LATENCY_MAX_SAMPLES + 2;
+    for (let n = 1; n <= past; n++) await say(tagged([n]));
+    await decode(`blob:frame/${past}`);
+    paint();
+    expect(toldOf()).toEqual(
+      Array.from({ length: BROWSER_LATENCY_MAX_SAMPLES }, (_, i) => [i + 3]),
+    );
+  });
 });

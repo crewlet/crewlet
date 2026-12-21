@@ -14,36 +14,42 @@ import (
 // configuration, socket and routes among them) and every harness's
 // directories whole (Claude Code's skills plugin, OpenCode's values and
 // plugins), each from the interface that names it, a harness naming none
-// (Codex) leaving nothing to remove whole.
+// (Codex) leaving nothing to remove whole. Before any of it, it opens the work
+// directory, then ends a Stop hook and a turn's beat the run's script left
+// running ([holdStops]).
 //
-// Mutation: skip artifactDirHolder in ClearArtifacts, skip artifactHolder, or
-// remove a directory with `rm -f`, and a case goes red.
+// Mutation: skip artifactDirHolder in ClearArtifacts, or skip artifactHolder,
+// or open the work directory or end the holds after a harness's mend, and a
+// case goes red.
 func TestAReusedBoxKeepsNoHarnesssFilesOrDirectories(t *testing.T) {
 	t.Parallel()
 	box := sandbox.NewFakeSandbox("box-1")
 	p := PathsFor(box)
-	if err := NewCodex().ClearArtifacts(t.Context(), box); err != nil {
+	if _, err := NewCodex().ClearArtifacts(t.Context(), box); err != nil {
 		t.Fatalf("ClearArtifacts: %v", err)
 	}
 	execs := box.Execs()
 	if len(execs) == 0 {
 		t.Fatal("the clear ran nothing in the box")
 	}
-	clear := execs[len(execs)-1].Command
-	files, rest, ok := strings.Cut(strings.TrimPrefix(clear, "rm -f "), "; rm -rf ")
-	if !ok {
-		t.Fatalf("the clear is not `rm -f <files>; rm -rf <dirs>; …`:\n%s", clear)
+	first, clear := execs[0].Command, ClearOf(t, box)
+	opens, rest, _ := strings.Cut(first, "\n")
+	if !strings.Contains(opens, "chmod u+rwx -- "+shellword.Quote(p.WorkDir())) || rest != holdStops(p) {
+		t.Errorf("the clear does not first open the work directory, then end a Stop hook and a turn's beat left running:\n%s", first)
 	}
-	dirs, _, _ := strings.Cut(rest, "; ")
-	removes := func(list, path string) bool { return slices.Contains(strings.Fields(list), shellword.Quote(path)) }
+	cleared, ok := ClearedPaths(clear)
+	if !ok {
+		t.Fatalf("the clear is not one removal of every artefact before the rest:\n%s", clear)
+	}
+	removes := func(path string) bool { return slices.Contains(cleared, shellword.Quote(path)) }
 	for _, path := range (Codex{}).artifactFiles(p) {
-		if !removes(files, path) {
+		if !removes(path) {
 			t.Errorf("the clear leaves Codex's %s:\n%s", path, clear)
 		}
 	}
 	for _, path := range append((ClaudeCode{}).artifactDirs(p), (OpenCode{}).artifactDirs(p)...) {
-		if !removes(dirs, path) {
-			t.Errorf("the clear does not remove the directory %s whole:\n%s", path, clear)
+		if !removes(path) {
+			t.Errorf("the clear leaves the directory %s:\n%s", path, clear)
 		}
 	}
 	if _, names := any(Codex{}).(artifactDirHolder); names {
@@ -67,14 +73,12 @@ func TestAReusedBoxKeepsNoneOfASplitRunnersArtifacts(t *testing.T) {
 	t.Parallel()
 	box := sandbox.NewFakeSandbox("box-1")
 	p := PathsFor(box)
-	if err := NewClaudeCode().ClearArtifacts(t.Context(), box); err != nil {
+	if _, err := NewClaudeCode().ClearArtifacts(t.Context(), box); err != nil {
 		t.Fatalf("ClearArtifacts: %v", err)
 	}
-	execs := box.Execs()
-	clear := execs[len(execs)-1].Command
-	files, rest, _ := strings.Cut(strings.TrimPrefix(clear, "rm -f "), "; rm -rf ")
-	dirs, _, _ := strings.Cut(rest, "; ")
-	removes := func(list, path string) bool { return slices.Contains(strings.Fields(list), shellword.Quote(path)) }
+	clear := ClearOf(t, box)
+	cleared, _ := ClearedPaths(clear)
+	removes := func(path string) bool { return slices.Contains(cleared, shellword.Quote(path)) }
 	for _, c := range []struct {
 		name  string
 		files []string
@@ -90,23 +94,22 @@ func TestAReusedBoxKeepsNoneOfASplitRunnersArtifacts(t *testing.T) {
 			t.Errorf("%s names files %v and directories %v, want both", c.name, c.files, c.dirs)
 		}
 		for _, path := range c.files {
-			if !removes(files, path) {
+			if !removes(path) {
 				t.Errorf("the clear leaves %s's file %s", c.name, path)
 			}
 		}
 		for _, path := range c.dirs {
-			if !removes(dirs, path) {
-				t.Errorf("the clear does not remove %s's directory %s whole", c.name, path)
+			if !removes(path) {
+				t.Errorf("the clear leaves %s's directory %s", c.name, path)
 			}
 		}
 	}
 }
 
 // A RUNNER NAMES EACH ARTIFACT ONCE, A FILE OR A DIRECTORY: the clear removes
-// its files one by one and its directories whole, so a directory listed among
-// its files too is cleared by the wrong rule beside the right one, and a test
-// of either list alone passes it. Every registered runner that names both
-// keeps them disjoint.
+// both alike, whatever a run left there, so a path in both lists is one the
+// runner says two things of, and a test of either list alone passes it. Every
+// registered runner that names both keeps them disjoint.
 //
 // Mutation: list one of any runner's directories among its files, and its
 // row goes red.
@@ -143,14 +146,13 @@ func TestEachJobWritesItsStreamsAsNewFiles(t *testing.T) {
 	for _, r := range []*Runner{NewClaudeCode(), NewOpenCode()} {
 		box := sandbox.NewFakeSandbox("box-1")
 		p := PathsFor(box)
-		if err := r.ClearArtifacts(t.Context(), box); err != nil {
+		if _, err := r.ClearArtifacts(t.Context(), box); err != nil {
 			t.Fatalf("%s: ClearArtifacts: %v", r.Name(), err)
 		}
-		execs := box.Execs()
-		clear := execs[len(execs)-1].Command
-		files, _, _ := strings.Cut(strings.TrimPrefix(clear, "rm -f "), "; rm -rf ")
+		clear := ClearOf(t, box)
+		cleared, _ := ClearedPaths(clear)
 		for _, path := range []string{p.Err(), r.harness.Output(p).Stdout} {
-			if !slices.Contains(strings.Fields(files), shellword.Quote(path)) {
+			if !slices.Contains(cleared, shellword.Quote(path)) {
 				t.Errorf("%s's clear leaves %s for the next job to write into:\n%s", r.Name(), path, clear)
 			}
 		}

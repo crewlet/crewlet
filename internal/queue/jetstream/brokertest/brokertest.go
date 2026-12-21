@@ -193,16 +193,16 @@ const CodeCacheMaxBytes = config.GitletCacheMaxBytesFloor
 const GitTransfers = 4
 
 // GitProcesses is the git process slots a node fixture declares: four, the
-// concept page's 8 GiB, four-core node. Unset, they follow the machine's
+// concept page's 12 GiB, four-core node running seats. Unset, they follow the machine's
 // cores as far as the declared memory holds their read lane, 128 MiB each, so
 // a case's lanes would be its runner's.
 const GitProcesses = 4
 
 // GitletMemory is the memory a node fixture's Gitlet is told it has
-// ([GitletMemoryIn]): the concept page's 8 GiB, four-core node, which holds
+// ([GitletMemoryIn]): the concept page's 12 GiB, four-core node, which holds
 // seats beside Gitlet, its four transfers and its background work's floor.
 // Unread, it is the runner's, and a node short of that floor is refused.
-const GitletMemory = 8 << 30
+const GitletMemory = 12 << 30
 
 // GitletCacheIn declares g's code cache budget, transfer lane and process
 // slots, for a node fixture whose broker [StoreIn] sized on the same volume —

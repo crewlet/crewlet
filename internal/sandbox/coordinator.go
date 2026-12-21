@@ -481,8 +481,7 @@ type CoordinatorOptions struct {
 
 	// CloseStopped ends the turn of a run a person stopped ([Coordinator.StopSeat])
 	// and answers how it ended for the executor log ([Coordinator.publishEnd]):
-	// by whom and why, whether its reply reached anybody ([RunCalls]), and the
-	// answer to the colleague whose ask the turn took up ([PendingRun.ColleagueAsk]).
+	// by whom and why, and whether its reply reached anybody ([RunCalls]).
 	// A turn PARKED on the run is also closed on the record
 	// ([types.AgentTurnStopped], [RunStop.Collected]). The engine implements it:
 	// only the agent layer reads [PendingRun.ExecuteState]. EVERY STOP, PARKED OR
@@ -494,15 +493,12 @@ type CoordinatorOptions struct {
 	CloseStopped func(ctx context.Context, run PendingRun, calls RunCalls) (executorkeep.Ending, error)
 
 	// TurnLost is handed every run whose decided ending is a LOSS
-	// ([PendingRun.lost]), to settle what the parked turn still owed outside the
-	// run: the colleague whose a2a_ask woke it ([PendingRun.ColleagueAsk]) is told
-	// it was lost, and how the turn ended is recorded ([Coordinator.publishEnd],
-	// [RunCalls]). THE ONE TERMINAL OF A PARKED TURN NO TURN FRAME ENDS (a resume
-	// ends a collected run's, [CoordinatorOptions.CloseStopped] a stop's); without
-	// it the ask waited for the idle sweep. A STEP OF THE ENDING, after the
-	// announcement and before the record is deleted, decided ONCE
-	// ([PendingRun.OwedEnd]); BEST EFFORT toward the asker, whose refusal must not
-	// hold the seat's inbox. Nil does nothing.
+	// ([PendingRun.lost]), to record how the parked turn ended
+	// ([Coordinator.publishEnd], [RunCalls]). THE ONE TERMINAL OF A PARKED TURN
+	// NO TURN FRAME ENDS (a resume ends a collected run's,
+	// [CoordinatorOptions.CloseStopped] a stop's). A STEP OF THE ENDING, after
+	// the announcement and before the record is deleted, decided ONCE
+	// ([PendingRun.OwedEnd]). Nil does nothing.
 	TurnLost func(ctx context.Context, run PendingRun, calls RunCalls) executorkeep.Ending
 
 	// SteersEnded publishes what became of every note a person sent the run's
@@ -517,6 +513,20 @@ type CoordinatorOptions struct {
 	// the ending is decided is refused ([PendingStore.FileNote]). Nil publishes
 	// nothing.
 	SteersEnded func(ctx context.Context, run PendingRun) error
+
+	// MeetsLeft takes an ending run out of every meet its row names
+	// ([PendingRun.Meets]): the engine records its seat left each, with how
+	// the run ended, and tells the rest. A STEP OF THE ENDING like
+	// SteersEnded, from the row alone, made before the record is deleted and
+	// repeated by a later attempt; it answers nothing, since a meet's word is
+	// best effort and never holds an ending. Nil leaves none.
+	MeetsLeft func(ctx context.Context, run PendingRun)
+
+	// FreshSession tells whom the run talks with live (the engine: its meets)
+	// that the job launch opened on turnID's row continues no session of the
+	// run's own ([LaunchRecord.NotContinued]): once, by the launch that decided
+	// it, once its job is recorded. Best effort; nil tells nobody.
+	FreshSession func(ctx context.Context, turnID, launch string)
 
 	// SteersConfirmed publishes, as delivered, every note and wake item a hook's
 	// serve to the run's job is recorded as having handed over ([readByServeOf]),
@@ -715,6 +725,10 @@ type CoordinatorOptions struct {
 	// fresh id, so a minting harness's job binds only the session it continued.
 	Holders SessionHolders
 
+	// Searches is the seat's other sessions a harness searching its own store
+	// is handed (searched.go). Nil hands none.
+	Searches SessionSearches
+
 	// Saves is the fleet's ledger of each seat's saves, which a save of a running
 	// job is charged against before its stamp (saveledger.go): the engine's
 	// coordination store. Nil takes no save.
@@ -842,6 +856,10 @@ type Coordinator struct {
 	steersEnded     func(ctx context.Context, run PendingRun) error
 	steersConfirmed func(ctx context.Context, run PendingRun, notes []RunNote)
 	wakesEnded      func(ctx context.Context, run PendingRun, wakes []RunNote)
+	// meetsLeft is [CoordinatorOptions.MeetsLeft].
+	meetsLeft func(ctx context.Context, run PendingRun)
+	// onFreshSession is [CoordinatorOptions.FreshSession].
+	onFreshSession func(ctx context.Context, turnID, launch string)
 	// served is [CoordinatorOptions.Served].
 	served func(ctx context.Context, run PendingRun) []string
 	// seatCap is [CoordinatorOptions.SeatCap].
@@ -882,7 +900,8 @@ type Coordinator struct {
 	// bound, still being kept ([captureRestFor]); holdingsWait bounds reading what a cut-off session
 	// holds ([holdingsReadWait]).
 	restore      SessionRestore
-	holders      SessionHolders // [CoordinatorOptions.Holders]
+	holders      SessionHolders  // [CoordinatorOptions.Holders]
+	searches     SessionSearches // [CoordinatorOptions.Searches]
 	relaunchWait time.Duration
 	captureRest  func(archive int64, media int, bound captureBound) time.Duration
 	holdingsWait time.Duration
@@ -967,6 +986,9 @@ type Coordinator struct {
 	// conversations (seatcap.go). Under mu.
 	reserved map[string]int
 	heldRuns map[string]heldRun
+	// claims are the meets' claims this node holds, by claim id, each one of
+	// reserved's slots (meetclaim.go). Under mu.
+	claims map[uuid.UUID]*meetClaim
 	// waitingRuns is each run parked by `wait_for_run` this node counts, by
 	// turn: out of [Holding], its keys stay held while it waits, so its mail
 	// waits aside behind it (ADR-0176's amendment). Under mu.
@@ -1191,6 +1213,8 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		steersEnded:        opts.SteersEnded,
 		steersConfirmed:    opts.SteersConfirmed,
 		wakesEnded:         opts.WakesEnded,
+		meetsLeft:          opts.MeetsLeft,
+		onFreshSession:     opts.FreshSession,
 		served:             opts.Served,
 		seatCap:            opts.SeatCap,
 		readings:           opts.Readings,
@@ -1205,6 +1229,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		keep:               opts.Keep,
 		restore:            opts.Restore,
 		holders:            opts.Holders,
+		searches:           opts.Searches,
 		saves: saveState{ledger: opts.Saves, slots: make(chan struct{}, maxConcurrentSaves),
 			memos: map[string]*saveMemo{}},
 		sharedPack:    make(chan struct{}, 1),
@@ -1236,6 +1261,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		runs:         map[string]seatRuns{},
 		reserved:     map[string]int{},
 		heldRuns:     map[string]heldRun{},
+		claims:       map[uuid.UUID]*meetClaim{},
 		waitingRuns:  map[string]heldRun{},
 		freed:        map[string][]freedKey{},
 		asideFull:    map[string]bool{},
@@ -1478,6 +1504,47 @@ func (c *Coordinator) collectionSlot(ctx context.Context, turnID string) (func()
 // claim back uncounted ([Coordinator.collectFailedAt]), and a stop or a loss
 // keeps its ending for the retry.
 var errReadUnstarted = errors.New("sandbox: the read of the run's box did not start")
+
+// takeSaidAnswer records the answer run's agent was given while held as taken
+// ([Coordinator.heldAnswerTaken]) where the collection's result says it was
+// given, at every completion that collects the job. One that fails is HANDED
+// BACK, as a park's announcement that did not land is: a claim kept would leave
+// the retried completion nothing to claim. stop says the completion ends here,
+// with err.
+func (c *Coordinator) takeSaidAnswer(ctx context.Context, run PendingRun, result Result, fence Fence,
+) (_ PendingRun, stop bool, err error) {
+	if !run.heldAnswerSaid() || result.HoldSaid < run.JobHold().AnswerSaid {
+		return run, false, nil
+	}
+	if run, err = c.heldAnswerTaken(ctx, run, fence); err == nil {
+		return run, false, nil
+	}
+	if errors.Is(err, errAnnounceUnsent) {
+		logUnannounced(ctx, run, err)
+	}
+	if unclaimErr := c.unclaim(ctx, run, collectUnrevertedDetail); unclaimErr != nil {
+		//nolint:nilerr // Deliberate, as at the park: the claim did not go
+		// back, so the run has been ended.
+		return run, true, nil
+	}
+	return run, true, err
+}
+
+// logUnannounced says a collection of run handed its claim back for a record
+// the queue did not take ([errAnnounceUnsent]).
+func logUnannounced(ctx context.Context, run PendingRun, cause error) {
+	log.WarnContext(ctx, "sandbox_collect_unannounced", "turn_id", run.TurnID,
+		"error", cause.Error(),
+		"detail", "the queue did not take a record the collection owes a person; the claim is "+
+			"handed back uncounted and the collection is asked again until it does")
+}
+
+// errAnnounceUnsent is a record a collection owes a person that the queue did
+// not take: a put question withdrawn as its run ended ([Coordinator.withdrawAsked])
+// or a held answer its agent took ([Coordinator.heldAnswerTaken]). Decided on the
+// row before it is published, so the claim goes back uncounted and the retry
+// publishes it again under the same identity.
+var errAnnounceUnsent = errors.New("sandbox: the queue did not take a record owed to a person")
 
 // SeatRuns is what this node knows about one seat's detached runs: whether one
 // HOLDS the seat, and whether one is waiting for a person's answer. How many,
@@ -1874,6 +1941,12 @@ func (c *Coordinator) completeAdmitted(adm admitted, ev types.ExecutorFinished,
 		return err
 	}
 
+	// AN ANSWER ITS AGENT WAS GIVEN WHILE HELD is the run's, never resumed with
+	// again: the run finishes as any other (ADR-0213).
+	var stop bool
+	if run, stop, err = c.takeSaidAnswer(ctx, run, result, fence); stop {
+		return err
+	}
 	if run.asked() {
 		return c.park(ctx, run, result)
 	}
@@ -1941,7 +2014,7 @@ func (c *Coordinator) settledConnect(ctx context.Context, run PendingRun, read B
 func (c *Coordinator) collectClaimed(ctx context.Context, run PendingRun) (PendingRun, Result, bool, error) {
 	// THE CLAIM AS THE READ LEAVES IT, marked once its box answered
 	// ([Coordinator.collect]): every later hand-back carries it.
-	run, result, ended, err := c.collect(ctx, run)
+	run, result, end, err := c.collect(ctx, run)
 	if err != nil {
 		// ONE VERDICT ON THE READ'S FAILURE ([collectVerdict]), acted on as it is,
 		// never re-judged at a later clock reading. A read only the box's host
@@ -1962,11 +2035,15 @@ func (c *Coordinator) collectClaimed(ctx context.Context, run PendingRun) (Pendi
 	if err = c.drainCalls(ctx, run); err != nil {
 		return run, Result{}, false, c.collectFailed(ctx, run, err)
 	}
-	if ended && !run.Launch.endedToAsk() {
+	if end != endNone && !keepsQuestion(run, end) || run.JobHold().Withdrawn != "" {
 		// NO QUESTION, whatever it asked on its way: a run being stopped is not
 		// one a person's answer could continue ([endedAtDeadline]), so it is
-		// collected and resumed like any ending, nothing parked.
-		run = withoutQuestion(run)
+		// collected and resumed like any ending, nothing parked, and its row
+		// cleared of it ([Coordinator.withdrawAsked]). One already marked
+		// withdrawn is announced again at whatever end this read finds.
+		if run, err = c.withdrawAsked(ctx, run, end); err != nil {
+			return run, Result{}, false, c.collectFailed(ctx, run, err)
+		}
 	}
 
 	// WRITTEN BEFORE THE TURN RESUMES, since its reviewer's send-back relaunches
@@ -2000,7 +2077,7 @@ func (c *Coordinator) collectClaimed(ctx context.Context, run PendingRun) (Pendi
 	run.Launch.HarnessEnd = run.Launch.HarnessEnd.after(result.HarnessEnd)
 	// And why its box fell back, as the read recorded it too, for the verdict
 	// its turn's end says ([PendingRun.launchVerdict]): only ever set.
-	run.Launch.FellBackRefused = run.Launch.FellBackRefused || result.FellBackRefused
+	run.Launch.FellBackRefusal = cmp.Or(run.Launch.FellBackRefusal, result.FellBackRefusal)
 	run.Launch.Context = run.Launch.measured(result.LastRequest, run.LaunchID)
 	run.Launch.ResumedCount, run.Launch.CountProvider, run.Launch.CountRelease = run.Launch.counted(
 		result.ResumedCount, result.CountProvider, result.HarnessVersion)
@@ -2075,6 +2152,15 @@ func (c *Coordinator) collectFailedAt(ctx context.Context, run PendingRun, cause
 		return fmt.Errorf("sandbox: collecting %s: %w", run.TurnID, cause)
 	}
 	now := verdict.at
+	if errors.Is(cause, errAnnounceUnsent) {
+		logUnannounced(ctx, run, cause)
+		if err := c.unclaimAt(ctx, run, collectUnrevertedDetail, failure{}, nil,
+			BudgetWindow{}); err != nil {
+			//nolint:nilerr // As below: the run has been ended and announced.
+			return nil
+		}
+		return fmt.Errorf("sandbox: collecting %s: %w", run.TurnID, cause)
+	}
 	if errors.Is(cause, ErrStoreSilent) {
 		// The coordination store did not answer a step the collection needs
 		// ([ErrStoreSilent]): handed back uncounted and NAK'd. For this node's own
@@ -2160,13 +2246,14 @@ type runOutcome struct {
 // collect reconnects, reads the result, and pauses the box rather than tearing
 // it down: a relaunch continues in it, a parked run waits in it, a retried
 // resume reads it again; the pause reaper bounds it ([PendingRun.HeldSince]).
-// ended reports a run its turn's wall-clock cap ended ([PendingRun.Deadline]), or
-// the node that launched it ([LaunchRecord.beingEnded]): the read ends the job
-// first, its bridge session closed before ([CoordinatorOptions.Ended]), and the
-// result says what cut it off. The claim is
-// marked the moment the box answered ([PendingRun.BoxAnswered]). See the
-// package doc, "Collecting a box".
-func (c *Coordinator) collect(ctx context.Context, run PendingRun) (PendingRun, Result, bool, error) {
+// end is why the engine ended the job, if it did ([engineEndOf]): its turn's
+// wall-clock cap ([PendingRun.Deadline]) or the node that launched it
+// ([LaunchRecord.beingEnded]). The read ends the job first, its bridge session
+// closed before ([CoordinatorOptions.Ended]), and the result says what cut it
+// off. DECIDED ONCE, here, and carried: the collection acts on this end, never
+// one judged again. The claim is marked the moment the box answered
+// ([PendingRun.BoxAnswered]). See the package doc, "Collecting a box".
+func (c *Coordinator) collect(ctx context.Context, run PendingRun) (PendingRun, Result, engineEnd, error) {
 	if c.ended != nil && (run.PastDeadline(c.fleet()) || run.Launch.beingEnded()) {
 		c.ended(run.TurnID)
 	}
@@ -2174,7 +2261,7 @@ func (c *Coordinator) collect(ctx context.Context, run PendingRun) (PendingRun, 
 	// node's work under the turn the result is fitted for.
 	result, ended, err := c.boxResult(ctx, run, BoxReadCollect)
 	if err != nil {
-		return run, Result{}, false, err
+		return run, Result{}, endNone, err
 	}
 	// THE BOX ANSWERED, ending the run of failed collections behind this one
 	// whatever a later step does ([Release.BoxAnswered], [Release.HarnessEnd]).
@@ -2183,18 +2270,23 @@ func (c *Coordinator) collect(ctx context.Context, run PendingRun) (PendingRun, 
 	// it reads no row for what the host's store says (renew.go).
 	run.BoxAnswered, run.BoxHarnessEnd = true, result.HarnessEnd
 	readTheBox(ctx)
-	switch {
-	case !ended:
-	case run.Launch.EndedAtTurnCap:
-		result = endedAtTurnCap(result, run.Launch.TurnCap, run.Question)
-	case run.Launch.EndedHeld != "":
-		result = endedHeld(result, run.Launch, run.Question)
-	case run.Launch.EndedPastHarness || result.AskedPastHarness:
-		result = endedPastHarness(result, run.Question)
-	case run.Deadline.IsZero():
-		result = endedByEngine(result, run.Question)
-	default:
-		result = endedAtDeadline(result, run.Deadline.Shown(), run.Question)
+	end := engineEndOf(run, result, ended)
+	asked := askedSaid(run, end)
+	switch end {
+	case endNone:
+		if run.JobHold().Withdrawn != "" {
+			result.Withdrawn = asked
+		}
+	case endTurnCap:
+		result = endedAtTurnCap(result, run.Launch.TurnCap, asked)
+	case endHeld:
+		result = endedHeld(result, run.Launch, asked)
+	case endPastHarness:
+		result = endedPastHarness(result, asked)
+	case endUnexplained:
+		result = endedByEngine(result, asked)
+	case endDeadline:
+		result = endedAtDeadline(result, run.Deadline.Shown(), asked)
 	}
 	if ended {
 		result = withoutShells(result)
@@ -2203,11 +2295,11 @@ func (c *Coordinator) collect(ctx context.Context, run PendingRun) (PendingRun, 
 	// WHAT IT PUSHED, read here, where the result is used: the push record is
 	// Gitlet's, which the seat's node reaches ([RunPushes]).
 	if result, err = c.readPushes(ctx, run, result); err != nil {
-		return run, Result{}, false, err
+		return run, Result{}, endNone, err
 	}
 	// HELD TO THE RECORD'S BOUND here, where every collected result enters,
 	// so the launch's record, the park and the run's report carry one text.
-	return run, fitText(result), ended, nil
+	return run, fitText(result), end, nil
 }
 
 // noteReader is a [Runner] whose harness takes a person's notes to its run's turn
@@ -2286,7 +2378,8 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	// A JOB THE LAUNCHING NODE IS ENDING ([LaunchRecord.beingEnded]) is ended so
 	// too, recorded before it was announced.
 	recorded := run.Launch.EndedAtDeadline || run.Launch.beingEnded()
-	capped := read == BoxReadCollect && (recorded || run.PastDeadline(c.fleet()))
+	past := run.PastDeadline(c.fleet())
+	capped := read == BoxReadCollect && (recorded || past)
 	ended, over, working := capped && recorded, true, false
 	sawWorking := func() {
 		working = true
@@ -2329,6 +2422,18 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	if run, result, err = c.bindCollected(ctx, run, runner, result); err != nil {
 		return Result{}, false, err
 	}
+	// AN ANSWER SAID TO A HELD RUN is judged on what the box recorded of the notes
+	// its agent was given, read with the job over (its record of tries, or the
+	// run's own stream, as its harness keeps it): a report it never made would
+	// otherwise resume the run with an answer it already had ([Result.HoldSaid]).
+	if asker, ok := runner.(HoldAsker); ok && run.heldAnswerSaid() {
+		tries, err := asker.HoldTries(ctx, box, handle)
+		if err != nil {
+			return Result{}, false, fmt.Errorf("sandbox: reading which notes run %s's agent was given: %w",
+				run.TurnID, err)
+		}
+		result.HoldSaid = max(result.HoldSaid, tries.Given)
+	}
 	// THE JOB'S OWN RECORD THAT A REQUEST ENDED IT ([Result.JobEnd]) is the same
 	// sight where the job's record did not take this read's: only a cap and the
 	// launching node's poll ask a collected job to end (stops and losses are
@@ -2343,6 +2448,9 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	if run.Launch.finishedItself(result, working) {
 		ended = false
 	}
+	// WHETHER THE DEADLINE ENDED IT, judged here once on the clock reading the
+	// cap was judged on ([Result.EndedAtDeadline]).
+	result.EndedAtDeadline = ended && read == BoxReadCollect && (run.Launch.EndedAtDeadline || past)
 	result = result.gapJudged(ended || working)
 	// WHAT THE RUN SAYS IT SPENT IS NEVER A REFUND — see [Result.usageFloored].
 	var floored bool
@@ -2404,7 +2512,7 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	// same write.
 	c.markHarnessEnd(ctx, run, EndRead{End: result.HarnessEnd, Request: result.LastRequest,
 		Count: result.ResumedCount, CountProvider: result.CountProvider, CountRelease: result.HarnessVersion,
-		Next: result.NextRequest, FellBackRefused: result.FellBackRefused})
+		Next: result.NextRequest, FellBackRefusal: result.FellBackRefusal})
 	if err := box.Pause(ctx); err != nil {
 		log.WarnContext(ctx, "sandbox_pause_failed", "turn_id", run.TurnID, "error", err.Error())
 	} else if err := c.markBoxPaused(ctx, run); err != nil {
@@ -2594,9 +2702,9 @@ func cutShort(result Result, why, asked string) Result {
 // worded as the wall-clock cap: the two endings are told apart.
 func endedAtTurnCap(result Result, turnCap int, asked string) Result {
 	result.TurnCapExceeded, result.RoundCapped = true, false
-	return cutShort(result, fmt.Sprintf("the engine ended the run at its turn cap of %d model requests: while it "+
-		"worked its stream showed more requests than the cap allows, or lines too long to read that could hide "+
-		"them; what it had done by then is collected", turnCap), asked)
+	return cutShort(result, fmt.Sprintf("the engine ended the run at its turn cap of %d agent steps: while it "+
+		"worked, the engine's count of its record showed more steps than the cap allows, or the record held "+
+		"lines too long to read that could hide them; what it had done by then is collected", turnCap), asked)
 }
 
 // readPushes sets what a collected run pushed to Gitlet on its result, from the
@@ -2920,6 +3028,12 @@ func collectedRecord(run PendingRun, facts LaunchRecord, result Result, pinned i
 		Brief:                   string(facts.Brief),
 		HarnessSessionContinued: result.Continued,
 		SessionNotContinued:     finalNotContinued(run, facts, result),
+		// AND THE SEAT'S OTHER SESSIONS ITS BOX DID NOT TAKE IN, by the box's
+		// word, each held to its shape where it was read.
+		SessionsSearchSkipped: result.SearchSkipped,
+		// AND A DELETE ITS STORE REFUSED, at the executor log's bound for a
+		// reason: the box's word, which its agent can write.
+		SessionsSearchUnremoved: unkeptReason(result.SearchUnremoved),
 	}
 	// The window the run was pinned to, as its runner pins the model its launch
 	// recorded ([windowPinner]), none for a runner that pins none.
@@ -2928,7 +3042,7 @@ func collectedRecord(run PendingRun, facts LaunchRecord, result Result, pinned i
 		rec.SessionTakenBytes = kept.Bytes
 		// AND WHY IT WAS NOT KEPT, at the executor log's bound for the reason: it
 		// quotes the take's refusal, which can quote the box's archive.
-		rec.SessionNotKept = boundReason(kept.NotKept, executorkeep.UnkeptReasonMaxBytes)
+		rec.SessionNotKept = unkeptReason(kept.NotKept)
 		rec.SessionNotKeptLoss = kept.Loss
 	}
 	rec.StartedAt = facts.StartedAt.UTC()
@@ -2991,29 +3105,33 @@ func collectedRecord(run PendingRun, facts LaunchRecord, result Result, pinned i
 // the box stays paused, TTL ticking, unless zero, when it is torn down and the run
 // parks straight into reseed (the answer resumes either way).
 func (c *Coordinator) park(ctx context.Context, run PendingRun, result Result) error {
+	// ANSWERED WHILE HELD, its box never took the answer: parked answered and
+	// resumed on it at once. A QUESTION PUT WHILE HELD was announced then, once
+	// across engines: the park moves the run to awaiting on its row alone,
+	// which every live view reads back (ADR-0213).
+	heldAnswered := run.HeldAnswerUntaken()
+	h := run.JobHold()
+	announced := heldAnswered || h.Put
 	// THE ANCHOR, taken BEFORE the announcement: nobody can answer before this
-	// instant, so an earlier reply is not its answer ([PendingRun.AskedAt]).
+	// instant, so an earlier reply is not its answer ([PendingRun.AskedAt]). A
+	// question put while held keeps the instant it was put at.
 	asked := c.now()
-	announcement := types.ExecutorAsked{
-		Agent: run.AgentID, AgentHandle: run.AgentHandle, RoleName: run.Role,
-		TurnID: run.TurnID, WorkKey: run.WorkKey, SandboxID: run.SandboxID,
-		Question: run.Question, QuestionContext: run.QuestionContext, Decision: run.Decision,
-		Audience: run.Audience,
-		// THE IDENTITY, like the launch announcement: this event is display and
-		// the durable thread is what a feed reader means by the conversation.
-		ConversationKey: run.ConversationKey,
-		// The item recorded at launch, so the question shows against its work.
-		WorkItem: run.WorkItem,
-		// THE QUESTION'S OWN JOB and any call it holds, so a live surface offers
-		// the answer the engine takes for it.
-		LaunchID: run.LaunchID,
-		HeldCall: run.HeldCall.Ref(),
+	if h.Put && !run.AskedAt.IsZero() {
+		asked = run.AskedAt
 	}
+	announcement := askedAnnouncement(run)
 	ev := events.New(announcement, events.TraceContext{
 		TraceID: run.TraceID, ParentSpanID: run.SpanID,
 	})
 	ev.Source = run.Role
-	if err := c.queue.Publish(ctx, topics.Event(announcement.EventType()), ev); err != nil {
+	if !announced && h.putClaimed() {
+		// A PUT CLAIMED AND NEVER MARKED, its announcement perhaps out: finished
+		// here under the put's own id, which collapses with any copy, and
+		// anchored at its claim ([Coordinator.PutHeld]).
+		announcement, ev = heldPutEvent(run)
+		asked = h.PutAt.Shown()
+	}
+	if err := c.announceUnlessAnnounced(ctx, announced, announcement, ev); err != nil {
 		if unclaimErr := c.unclaim(ctx, run, parkUnannouncedDetail); unclaimErr != nil {
 			//nolint:nilerr // Deliberate, as at the record below: the
 			// claim did not go back, so the run has been ended and a
@@ -3025,7 +3143,11 @@ func (c *Coordinator) park(ctx context.Context, run PendingRun, result Result) e
 
 	// BEING WRITTEN FROM HERE: a recount counts the run as the claim it still is
 	// until the write's answer moves it (countwrite.go).
-	write := c.writingCount(run, StatusResumed, StatusAwaiting)
+	parkedAs := StatusAwaiting
+	if heldAnswered {
+		parkedAs = StatusAnswered
+	}
+	write := c.writingCount(run, StatusResumed, parkedAs)
 	defer c.settleWrite(write)
 	err := c.pending.MarkAwaiting(ctx, run.TurnID, Clarification{
 		InputTokens: result.InputTokens, OutputTokens: result.OutputTokens,
@@ -3094,14 +3216,33 @@ func (c *Coordinator) park(ctx context.Context, run PendingRun, result Result) e
 		c.parked(ctx, run)
 	}
 
-	if run.PauseTTLSeconds == 0 {
+	switch {
+	case run.PauseTTLSeconds == 0 && heldAnswered:
+		// The answer stays owed and the resume re-seeds from the branch.
+		c.teardown(ctx, run)
+		if _, err := c.pending.ExpirePause(ctx, run.TurnID); err != nil {
+			log.WarnContext(ctx, "sandbox_reseed_mark_failed", "turn_id", run.TurnID, "error", err.Error())
+		}
+	case run.PauseTTLSeconds == 0:
 		c.teardown(ctx, run)
 		if err := c.pending.SetStatus(ctx, run.TurnID, StatusReseed, fenceOf(run)); err != nil {
 			log.WarnContext(ctx, "sandbox_reseed_mark_failed", "turn_id", run.TurnID, "error", err.Error())
 		}
-	} else {
+	default:
 		// ITS BOX STAYS on the node's box disk, inside the kept boxes' budget.
 		c.parkRoom(ctx, run)
+	}
+	if heldAnswered {
+		parked, ok, err := c.pending.Get(ctx, run.TurnID)
+		if err != nil || !ok || parked.Status != StatusAnswered {
+			log.WarnContext(ctx, "sandbox_held_answer_unqueued", "turn_id", run.TurnID, "found", ok,
+				"detail", "the run parked on the answer it was given while held, and its resume was not "+
+					"queued here; the seat's preparation takes over what its runs are owed")
+			return nil
+		}
+		c.queueOwed(ctx, parked)
+		log.InfoContext(ctx, "sandbox_run_parked_answered", "turn_id", run.TurnID)
+		return nil
 	}
 	log.InfoContext(ctx, "sandbox_run_awaiting_clarification",
 		"turn_id", run.TurnID, "audience", run.Audience)
@@ -3144,14 +3285,14 @@ func (c *Coordinator) TryResumeFromAnswer(ctx context.Context, handle string, re
 	// its writer reads nothing of the identity directory.
 	mayAnswer := false
 	for range len(runs) + 1 {
-		if recorded, ok := reply.recordedOn(runs); ok {
+		if recorded, ok := reply.recordedOn(runs); ok && (!reply.heldOnly || recorded.AnsweredHeld()) {
 			// A COPY OF AN ANSWER ALREADY RECORDED: spent as the answer it is, and
 			// if this node is not driving its resume it starts (the recording node
 			// may have stopped). A copy of a REFUSAL'S delivery is kept again until
 			// the refusal leaves the run ([Coordinator.refusedReply]), spent at once
 			// where the attempt this copy starts kept it.
 			c.clearAnswerAttempts(recorded.AgentHandle, recorded.TurnID)
-			kept := false
+			kept := recorded.AnsweredHeld()
 			if recorded.Status == StatusAnswered && !c.owes(recorded.TurnID) {
 				kept = c.resumeOwed(ctx, recorded)
 			}
@@ -3221,12 +3362,17 @@ func (c *Coordinator) TryResumeFromAnswer(ctx context.Context, handle string, re
 			// record; otherwise off the row ([Coordinator.refusedReply]).
 			c.clearAnswerAttempts(recorded.AgentHandle, recorded.TurnID)
 			c.announceRefusal(ctx, recorded, trigger)
-			kept := c.resumeOwed(ctx, recorded)
+			kept := recorded.AnsweredHeld() || c.resumeOwed(ctx, recorded)
 			return c.refusedReply(ctx, recorded, reply, kept), nil
 		}
 		if won {
 			c.clearAnswerAttempts(recorded.AgentHandle, recorded.TurnID)
-			c.resumeOwed(ctx, recorded)
+			if recorded.AnsweredHeld() {
+				// THE HOLD HANDS IT TO THE RUN, which resumes nothing (ADR-0213).
+				c.announceHeldAnswer(ctx, recorded, chatAnswerer(trigger))
+			} else {
+				c.resumeOwed(ctx, recorded)
+			}
 			return AnswerConsumed, nil
 		}
 		// LOST: another reply was recorded first or the run moved on; read again
@@ -3365,7 +3511,7 @@ func (c *Coordinator) AnswerByTurn(ctx context.Context, given types.ExecutorAnsw
 			answered(run, types.AnswerGone)
 			return AnswerNotMine, nil
 		}
-		if !slices.Contains(Awaiting, run.Status) || given.LaunchID != run.LaunchID {
+		if !run.AwaitsAnswer(given.LaunchID) {
 			// NOT WAITING ON THE QUESTION THIS ANSWERS: answered another way or
 			// moved on since ("The question it answers" above).
 			answered(run, types.AnswerNotAwaiting)
@@ -3437,7 +3583,11 @@ func (c *Coordinator) AnswerByTurn(ctx context.Context, given types.ExecutorAnsw
 			"answered_by", given.AnsweredBy, "answered_by_kind", given.AnsweredByKind,
 			"operator_id", given.OperatorID)
 		c.clearAnswerAttempts(recorded.AgentHandle, recorded.TurnID)
-		c.queueOwed(ctx, recorded)
+		if recorded.AnsweredHeld() {
+			c.announceHeldAnswer(ctx, recorded, words.answerer())
+		} else {
+			c.queueOwed(ctx, recorded)
+		}
 		return AnswerConsumed, nil
 	}
 	return AnswerDeferred, fmt.Errorf("sandbox: run %s kept changing under the answer it was given",
@@ -3626,6 +3776,18 @@ func (c *Coordinator) announceAnswered(ctx context.Context, run PendingRun,
 func (c *Coordinator) announceAnsweredAs(ctx context.Context, run PendingRun,
 	via types.AnswerVia, outcome types.AnswerOutcome, by answerer, as recordIdentity,
 ) {
+	if err := c.publishAnswered(ctx, run, via, outcome, by, as); err != nil {
+		log.WarnContext(ctx, "sandbox_answer_announce_failed",
+			"turn_id", run.TurnID, "via", string(via), "outcome", string(outcome),
+			"error", err.Error())
+	}
+}
+
+// publishAnswered is [Coordinator.announceAnsweredAs] for a caller that owes the
+// record: the publish's error is its to act on.
+func (c *Coordinator) publishAnswered(ctx context.Context, run PendingRun,
+	via types.AnswerVia, outcome types.AnswerOutcome, by answerer, as recordIdentity,
+) error {
 	payload := types.ExecutorAnswered{
 		Agent: run.AgentID, AgentHandle: run.AgentHandle, RoleName: run.Role,
 		TurnID: run.TurnID, WorkKey: run.WorkKey, WorkItem: run.WorkItem,
@@ -3653,11 +3815,7 @@ func (c *Coordinator) announceAnsweredAs(ctx context.Context, run PendingRun,
 		ev.Timestamp = as.at.UTC()
 	}
 	ev.Source = run.Role
-	if err := c.queue.Publish(ctx, topics.Event(payload.EventType()), ev); err != nil {
-		log.WarnContext(ctx, "sandbox_answer_announce_failed",
-			"turn_id", run.TurnID, "via", string(via), "outcome", string(outcome),
-			"error", err.Error())
-	}
+	return c.queue.Publish(ctx, topics.Event(payload.EventType()), ev)
 }
 
 // resumeAndSettle re-enters the parked turn, then settles the box; seen is what
@@ -4527,6 +4685,36 @@ func (c *Coordinator) announceEnding(ctx context.Context, run PendingRun) error 
 	return nil
 }
 
+// announceUnlessAnnounced publishes a park's announcement, unless its question
+// was put while the run was held, and announced then.
+func (c *Coordinator) announceUnlessAnnounced(ctx context.Context, announced bool,
+	announcement types.ExecutorAsked, ev *events.Event) error {
+	if announced {
+		return nil
+	}
+	return c.queue.Publish(ctx, topics.Event(announcement.EventType()), ev)
+}
+
+// askedAnnouncement is the announcement of the question run's job asked, as
+// a park and a held run's put make it.
+func askedAnnouncement(run PendingRun) types.ExecutorAsked {
+	return types.ExecutorAsked{
+		Agent: run.AgentID, AgentHandle: run.AgentHandle, RoleName: run.Role,
+		TurnID: run.TurnID, WorkKey: run.WorkKey, SandboxID: run.SandboxID,
+		Question: run.Question, QuestionContext: run.QuestionContext, Decision: run.Decision,
+		Audience: run.Audience,
+		// THE IDENTITY, like the launch announcement: this event is display and
+		// the durable thread is what a feed reader means by the conversation.
+		ConversationKey: run.ConversationKey,
+		// The item recorded at launch, so the question shows against its work.
+		WorkItem: run.WorkItem,
+		// THE QUESTION'S OWN JOB and any call it holds, so a live surface offers
+		// the answer the engine takes for it.
+		LaunchID: run.LaunchID,
+		HeldCall: run.HeldCall.Ref(),
+	}
+}
+
 // endingNamespace derives the ids decided endings are announced under.
 var endingNamespace = uuid.MustParse("3c1f5a52-9d0e-5b8a-8f47-2a6d1e9b7c40")
 
@@ -4801,9 +4989,10 @@ var errAskAway = errors.New("sandbox: the ending's next step is made off this fr
 // finishEnding does what a decided ending ([PendingRun.Ending]) still has to do,
 // in a fixed order, deleting the record last: let a held reply go, publish owed
 // copies, end and read a stopped or lost job before its box goes (a lost one's
-// served notes settled, then the row read again), reclaim the box, announce, hand
-// a loss to the engine or close a stopped turn, publish unreported notes, record
-// the turn's end on the executor log, delete. Waits not the frame's own run only
+// served notes settled, then the row read again), reclaim the box, announce (and
+// say a question a collection withdrew withdrawn, a refused publish holding the
+// ending), hand a loss to the engine or close a stopped turn, publish unreported
+// notes, record the turn's end on the executor log, delete. Waits not the frame's own run only
 // on the ending's retry (mayAsk); elsewhere it is handed over ([errAskAway]).
 // Every step is harmless repeated, so a crash resumes where it stopped; a refused
 // delete ([ErrHandBackOwed], [ErrAnswerOwed], [ErrEndOwed]) reruns the steps. See
@@ -4833,7 +5022,7 @@ func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, mayAsk, 
 		run, rowRead = current, true
 	}
 	var handed []string
-	reclaimed, announced, ended, named := false, false, false, false
+	reclaimed, announced, withdrawn, ended, named, leftMeets := false, false, false, false, false, false
 	for range endingRounds {
 		if run.answerOwed() {
 			owing, err := c.letGoAnswer(ctx, run)
@@ -4935,6 +5124,17 @@ func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, mayAsk, 
 			}
 			announced = true
 		}
+		// A QUESTION A COLLECTION WITHDREW is said withdrawn as a loss or a stop
+		// takes the row ([Coordinator.announceWithdrawn]), never lost with a
+		// collection that stopped between the mark and its publish: one record
+		// with any a collection published. A turn that came back was collected,
+		// and every collection that finds the mark announces it.
+		if run.announces() && !withdrawn {
+			if err := c.announceWithdrawn(ctx, run); err != nil {
+				return fmt.Errorf("sandbox: ending run %s: %w", run.TurnID, err)
+			}
+			withdrawn = true
+		}
 		if len(run.OwedEnd) == 0 && !run.EndRecorded {
 			// AFTER THE ANNOUNCEMENT, the record of the loss or stop the end and the
 			// colleague's answer tell of, and ONCE: owed on the row and recorded
@@ -4970,6 +5170,13 @@ func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, mayAsk, 
 					"recorded: %w", run.TurnID, err)
 			}
 			ended = true
+		}
+		// THE MEETS ITS ROW STILL NAMES are left, the rest told how it ended:
+		// best effort, as a colleague's answer is, so a meet's record never
+		// holds the run's ending. Once each attempt, harmless repeated.
+		if !leftMeets && c.meetsLeft != nil && len(run.Meets) > 0 {
+			c.meetsLeft(ctx, run)
+			leftMeets = true
 		}
 		if len(run.OwedEnd) > 0 {
 			if !mayAsk && c.keepsSessions() {
@@ -5855,7 +6062,7 @@ func (c *Coordinator) reapTail(ctx context.Context, run PendingRun, owner string
 	if moved, did, handled := c.reviveWaitOver(ctx, run, fence); handled {
 		return moved, did
 	}
-	if run.Status == StatusResumed && run.Answer != nil && !run.Answer.Taken() {
+	if run.Status == StatusResumed && run.Answer != nil && !run.Answer.Taken() && run.Answer.parked() {
 		why := c.revivable(run)
 		if why == "" {
 			answered, took, err := c.reviveAnswer(ctx, run, fence)
@@ -6173,6 +6380,7 @@ func (c *Coordinator) ReleaseSeat(handle string) {
 	maps.DeleteFunc(c.writing, func(_ string, w *runWrites) bool { return w.handle == handle })
 	// AND ITS SLOTS AND HELD RUNS with them: a recovery here counts afresh.
 	delete(c.reserved, handle)
+	c.dropMeetClaimsLocked(handle)
 	delete(c.freed, handle)
 	delete(c.asideFull, handle)
 	maps.DeleteFunc(c.heldRuns, func(_ string, r heldRun) bool { return r.handle == handle })
@@ -6246,6 +6454,7 @@ func runReport(run PendingRun, result Result) string {
 	if len(result.ShellsStopped) > 0 {
 		lines = append(lines, shellsStoppedText(result))
 	}
+	lines = append(lines, harnessLeftText(result)...)
 	switch {
 	case len(result.DeliveredRefs) > 0:
 		delivered := "Delivered: " + strings.Join(result.DeliveredRefs, ", ")
@@ -6267,6 +6476,9 @@ func runReport(run PendingRun, result Result) string {
 	}
 	if opened := openedText(result); opened != "" {
 		lines = append(lines, opened)
+	}
+	if result.Withdrawn != "" {
+		lines = append(lines, "It had asked: "+result.Withdrawn+".")
 	}
 	switch {
 	case result.Text != "":
@@ -6343,6 +6555,10 @@ type AskedRun struct {
 	// having asked nothing else (waitover.go), never a person's answer.
 	Called        []types.CallReturned
 	CallsReturned bool
+
+	// Meet is what carried a run parked on a meet on ([PendingRun.MeetWait]):
+	// the message heard there, still sealed, or other mail; nil otherwise.
+	Meet *MeetHeard
 
 	// Refused is set where the question's outcome is no answer but the REFUSAL of a
 	// reply too large to be one ([PendingRun.AnswerRefusal]): what the run is told

@@ -150,12 +150,12 @@ func TestExtractTagsIgnoresAWrongTypedField(t *testing.T) {
 func TestCategoriesAreKnownValues(t *testing.T) {
 	t.Parallel()
 	known := map[string]bool{
-		"lifecycle": true, "task": true, "a2a": true,
+		"lifecycle": true, "task": true, "meet": true,
 		"decision": true, "notification": true,
 		"system": true, "turn": true,
 	}
 	for _, typ := range []string{
-		"org_started", "task_assigned", "a2a_channel_opened",
+		"org_started", "task_assigned", "meet_called",
 		"decision_requested", "external_notification",
 		"budget_exhausted", "prefetch_summary", "executor_launched",
 		"config_revision_activated",

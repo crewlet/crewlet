@@ -62,22 +62,6 @@ func TestReviewHeaderCarriesEveryDecisionRule(t *testing.T) {
 	excludes(t, ReviewHeader, "tools_needed", "Plan", "Execute phase", "completed_work")
 }
 
-// THE RULE ABOUT A TOOL FOLLOWS THE TOOL, like the executor's own sections:
-// `a2a_ask` is named among the ways to reach somebody only where the seat
-// holds it, or the reviewer writes notes the next round can only fail to
-// follow.
-func TestTheReviewRulesAboutAToolFollowTheSeatsSurface(t *testing.T) {
-	t.Parallel()
-	plain := BuildReview(engineer(), ReviewInput{}).Text
-	excludes(t, plain, "a2a_ask")
-
-	a2a := BuildReview(engineer(), ReviewInput{OffersA2A: true}).Text
-	contains(t, a2a, "`a2a_ask`")
-	// Inside the blocked rule it belongs to, after "not yet" and before the
-	// two answers past it.
-	order(t, a2a, "Not yet → `self_iterate`", "`a2a_ask`", "Already asked → `done`")
-}
-
 // THE RUN'S OWN WORK IS IN NO LOG, and every review is told so: every executor
 // is a harness's own run, whose edits, commands, tests and commits happen in
 // its box, while `## What the agent did` holds only its calls to the seat's
@@ -182,7 +166,7 @@ func TestTheReviewNamesThePeopleWhoUsedTheAgentsBrowserOnlyWhenSomebodyDid(t *te
 			"account of its browser with that in mind.",
 		"- jane had control from 14:05 to 14:09 UTC, and let it go.",
 		"- kim had control from 14:20 to 14:26 UTC, until it went without their input past the hold's idle limit.",
-		"- mo had control from 14:40 to 14:47 UTC, until Crewlet stopped hearing from them.",
+		"- mo had control from 14:40 to 14:47 UTC, until their control timed out.",
 		"- ana had control from 15:00 to 15:01 UTC, and handed it back, saying they could not do what they "+
 			"took it for.",
 		"- kai had control from 15:10 to 15:12 UTC, and handed it back.",

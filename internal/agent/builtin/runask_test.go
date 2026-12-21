@@ -6,11 +6,14 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/decision"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/tools"
 )
@@ -434,16 +437,59 @@ func TestAJobThatAskedCannotSubmit(t *testing.T) {
 		t.Fatalf("the asking job's submission answered %+v (called %d); want a not-running "+
 			"refusal telling it to end its turn", parked, inner.called)
 	}
-	if got := call(turnctx.WithJob(t.Context(), "an-earlier-job"), turn); got.Failed || inner.called != 2 {
+	// PUT WHILE THE RUN HOLDS (ADR-0213), it is refused as not parked yet.
+	if got, err := store.ClaimPut(t.Context(), "run-1", run.LaunchID); err != nil || got != sandbox.HeldPutClaimed {
+		t.Fatalf("ClaimPut = %q, %v", got, err)
+	}
+	if ok, err := store.MarkPut(t.Context(), "run-1", run.LaunchID, sandbox.Audience{}, time.Now()); err != nil || !ok {
+		t.Fatalf("MarkPut = %v, %v", ok, err)
+	}
+	if held := call(job, turn); !held.Failed || !strings.Contains(held.Output, "while the work you kept the run "+
+		"open for goes on") || strings.Contains(held.Output, "parked") || inner.called != 1 {
+		t.Fatalf("the held job's submission answered %+v (called %d); want it refused as not parked yet",
+			held, inner.called)
+	}
+	// ANSWERED WHILE HELD, the answer not yet said: the submission and a new
+	// question are refused, the answer named as the agent's next prompt.
+	if _, ok, err := store.RecordAnswer(t.Context(), "run-1", run.LaunchID, sandbox.RecordedAnswer{
+		Sealed: []byte("sealed: use main"), Via: types.AnswerViaChat, EventIDs: []string{"r1"},
+		RecordedAt: time.Now().UTC()}, sandbox.Fence{}); err != nil || !ok {
+		t.Fatalf("RecordAnswer = %v, %v", ok, err)
+	}
+	if answered := call(job, turn); !answered.Failed || !strings.Contains(answered.Output,
+		"their answer is your next prompt") || inner.called != 1 {
+		t.Fatalf("the answered job's submission answered %+v (called %d); want it told its answer comes next",
+			answered, inner.called)
+	}
+	if got, err := ask.CallForTurn(job, turn, branchAsk()); err != nil || !got.Failed ||
+		!strings.Contains(got.Output, "their answer is your next prompt") {
+		t.Fatalf("a question before the answer was said answered %+v, %v; want it told its answer comes next",
+			got, err)
+	}
+	// SAID: the turn it gives the agent submits, and asks afresh.
+	if _, ok, err := store.StepHold(t.Context(), "run-1", run.LaunchID,
+		func(h sandbox.RunHold, _ coord.StoreNow[coord.InRuns]) sandbox.RunHold {
+			h.Said, h.AnswerSaid = 1, 1
+			return h
+		}); err != nil || !ok {
+		t.Fatalf("StepHold = %v, %v", ok, err)
+	}
+	if got := call(job, turn); got.Failed || inner.called != 2 {
+		t.Fatalf("the submission in the answer's turn answered %+v (called %d); want it through", got, inner.called)
+	}
+	if got, err := ask.CallForTurn(job, turn, branchAsk()); err != nil || got.Failed {
+		t.Fatalf("a question in the answer's turn answered %+v, %v; want it recorded", got, err)
+	}
+	if got := call(turnctx.WithJob(t.Context(), "an-earlier-job"), turn); got.Failed || inner.called != 3 {
 		t.Fatalf("a job the row no longer holds was refused for the next job's question: %+v", got)
 	}
-	if got := call(t.Context(), nil); got.Failed || inner.called != 3 {
+	if got := call(t.Context(), nil); got.Failed || inner.called != 4 {
 		t.Fatalf("a call no run made was refused: %+v", got)
 	}
 
 	down := builtin.NewAskAndWait(builtin.RunAskDeps{Desk: &askDesk{err: errors.New("coord: unreachable")}})
 	got, err := down.Gate(inner).(tools.SeatCallable).CallForTurn(job, turn, map[string]any{})
-	if err != nil || !got.Failed || !strings.Contains(got.Output, "Nothing was submitted") || inner.called != 3 {
+	if err != nil || !got.Failed || !strings.Contains(got.Output, "Nothing was submitted") || inner.called != 4 {
 		t.Fatalf("an unreadable row answered %+v, %v; want the run told to submit again", got, err)
 	}
 }

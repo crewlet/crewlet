@@ -23,7 +23,7 @@ type surface string
 
 const (
 	// hosted is a surface the engine hosts — its own tracker, knowledge
-	// base, chat, artifacts, project files and agent-to-agent channels —
+	// base, chat, artifacts, project files and meets —
 	// whose text is trusted by [TrustForHosted] and nothing else.
 	hosted surface = "hosted"
 	// vendor is a site the company shares with the world, whose text is
@@ -80,8 +80,10 @@ var trustDoors = map[string]trustDoor{
 		// A hand-back's note, as wait_for_browser tells it.
 		"internal/agent/builtin.TestAHandBackNoteReachesTheModelFencedAsAColleaguesWords",
 	}},
-	"internal/events/types/a2a.go:colleagueLabel": {hosted, []string{
+	// A colleague's words in a meet: its call, and each message.
+	"internal/events/types/meet.go:colleagueLabel": {hosted, []string{
 		"internal/engine.TestEveryWakeTypeFencesSomebodyElsesWords",
+		"internal/events/types.TestAMeetsStartFencesTheCallersWords",
 	}},
 	// A due item's wait, in the words of whoever set it on the item.
 	"internal/events/types/task.go:waitLabel": {hosted, []string{
@@ -182,6 +184,15 @@ var trustDoors = map[string]trustDoor{
 	"internal/agent/builtin/fence.go:fenceRepository": {vendor, []string{
 		"internal/agent/builtin.TestEveryUntrustedReadIsFenced",
 	}},
+	// The repository's names a seat's trust of its config echoes.
+	"internal/agent/builtin/repoconfigtrust.go:repositoryAnswer": {vendor, []string{
+		"internal/agent/builtin.TestATrustsAnswerNamesTheRepositoryAsItsOwnersWords",
+	}},
+	// The repositories' names, paths and link targets the note helper lists
+	// for a run whose checkouts' config did not load.
+	"internal/notehelper/checkoutrepoconfig.go:list": {vendor, []string{
+		"internal/notehelper.TestTheListFencesTheRepositoriesWords",
+	}},
 	"internal/gitlet/query/page.go:init": {vendor, []string{
 		"internal/agent/builtin.TestAGitAnswerFitsOneToolAnswer",
 		"internal/agent/builtin.TestEveryUntrustedReadIsFenced",
@@ -243,15 +254,11 @@ var trustDoors = map[string]trustDoor{
 		"internal/agent/prompts.TestATriageReadsTheWakeAndTheTaskInTheirFences",
 	}},
 	// THE RUNS AROUND AN EXECUTOR'S RUN (ADR-0176): another run's task, as
-	// its record keeps what its turn was asked (ExecutorSession), and the
-	// message one run sends another, a harness's words whoever's seat sends
-	// them (Executor), each read at the least trust; and how a run waited for
-	// ended, its reviewer's account as the executor log keeps it.
+	// its record keeps what its turn was asked (ExecutorSession), read at the
+	// least trust; and how a run waited for ended, its reviewer's account as
+	// the executor log keeps it.
 	"internal/engine/runsaround.go:aroundOf": {vendor, []string{
 		"internal/engine.TestListRunsShowsATitleOnlyForTheSameRequester",
-	}},
-	"internal/engine/runsaround.go:file": {vendor, []string{
-		"internal/engine.TestAnotherRunsMessageIsReadFencedAtTheNextStepAsInformation",
 	}},
 	// A FOLLOW-UP'S TASK, as its fire's brief hands it back to the seat that
 	// scheduled it (ADR-0212): its own model's earlier words, so the rule for

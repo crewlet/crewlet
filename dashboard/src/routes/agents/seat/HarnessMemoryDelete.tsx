@@ -5,10 +5,12 @@
  * "Deleting a seat's harness memory").
  *
  * ASKED FIRST, NEVER OPTIMISTIC: the dialog says what goes with the delete
- * (every index line pointing at a file, and a file whose last entry it was)
- * and that a job running now keeps what its harness already loaded until its
- * next launch. Nothing on screen moves until the engine has the delete; its
- * refusal stays in the dialog, in the engine's words.
+ * (every index line pointing at a file, a file whose last entry it was, and
+ * the record of a skill its harness loads, `skill_records`) and that a job
+ * running now keeps what its harness already loaded until its next launch;
+ * the done toast names a record file the engine left as it was, and why
+ * (`records_kept`). Nothing on screen moves until the engine has the delete;
+ * its refusal stays in the dialog, in the engine's words.
  */
 
 import { useState } from "react";
@@ -19,13 +21,15 @@ import { RefusalNote, WriteButton, pressable } from "~/components/WriteButton.ts
 import { useAct } from "~/lib/useAct.ts";
 
 /** What one delete names: a file, one entry of it where `entry` is set, or a
- *  skill where `skill` is set and `path` is its directory. */
+ *  skill where `skill` is set and `path` is its directory, with the files its
+ *  delete takes its record out of (`records`, the listing's `skill_records`). */
 export interface MemoryTarget {
   handle: string;
   harness: string;
   path: string;
   entry?: string;
   skill?: boolean;
+  records?: readonly string[];
 }
 
 /** The delete's object, as a sentence names it. */
@@ -40,9 +44,13 @@ export function deleteMemoryWords(t: MemoryTarget): string {
     "A job running now keeps what its harness already loaded until its next launch. " +
     "Nothing brings it back.";
   if (t.skill) {
+    const record = t.records?.length
+      ? `, and its record in ${t.records.join(", ")}, unless another skill it keeps carries its name`
+      : "";
     return (
       `${t.handle}'s next launch starts without this skill: its directory and every file in it ` +
-      `are deleted, with every line of its other ${t.harness} files that points to one. ${loaded}`
+      `are deleted, with every line of its other ${t.harness} files that points to one${record}. ` +
+      loaded
     );
   }
   if (t.entry) {
@@ -55,6 +63,17 @@ export function deleteMemoryWords(t: MemoryTarget): string {
     `${t.handle}'s next launch starts without it, and every line of its other ${t.harness} ` +
     `files that points to it, as an index does, goes with it. ${loaded}`
   );
+}
+
+/** What a delete's answer adds to its toast: each record file that still holds
+ *  the deleted skill's record (`records_kept`), and the engine's why. */
+export function recordsKeptWords(receipt: unknown): string | undefined {
+  const answer = receipt as { records_kept?: unknown; records_kept_why?: unknown } | null;
+  const kept = answer?.records_kept;
+  if (!Array.isArray(kept) || kept.length === 0) return undefined;
+  const files = kept.filter((k): k is string => typeof k === "string").join(", ");
+  const why = typeof answer?.records_kept_why === "string" ? ` ${answer.records_kept_why}` : "";
+  return `Its record is still in ${files}.${why}`;
 }
 
 /** A file's, an entry's or a skill's delete control, drawn for every reader. */
@@ -103,6 +122,7 @@ function DeleteMemoryDialog({
     const args = { handle: target.handle, harness: target.harness, path: target.path };
     const result = await write.run(target.entry ? { ...args, entry: target.entry } : args, {
       done: `Deleted ${label} from ${target.handle}'s memory`,
+      landed: recordsKeptWords,
     });
     if (result && (result.kind === "applied" || result.kind === "pending")) onClose();
   };

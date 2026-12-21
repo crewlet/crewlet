@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -21,7 +22,7 @@ const HermesName = "hermes"
 // Hermes drives Nous Research's Hermes Agent headless: `hermes chat
 // --query-file … --format stream-json` in the box's own Hermes home, so the
 // box's configuration, skills, plugins and memories load as a person's
-// session loads them ([Hermes.Command]). Hermes runs every turn in a gateway
+// session loads them ([Hermes.Script]). Hermes runs every turn in a gateway
 // it starts per home in a session of its own, which the script stops at the
 // run's end and on every teardown ([hermesStopGateway]). The runner's plugin,
 // loaded in that gateway, takes the run's notes, reports its skill loads and
@@ -30,7 +31,10 @@ const HermesName = "hermes"
 // code-sandbox.md, "Hermes Agent", holds the measurements.
 type Hermes struct{}
 
-var _ Harness = Hermes{}
+var (
+	_ Harness     = Hermes{}
+	_ resumeGated = Hermes{}
+)
 
 // NewHermes returns the runner.
 func NewHermes() *Runner { return New(Hermes{}) }
@@ -75,6 +79,10 @@ func (Hermes) ResidentPeak() ResidentPeak {
 	p.ResumesUpTo = hermesResumeHistoryBytes
 	return p
 }
+
+// resumeRefusal is the loss the session gate refuses a session under where
+// its history is past what a resume carries ([hermesResumeHistoryBytes]).
+func (Hermes) resumeRefusal() executorkeep.Loss { return executorkeep.LossHistoryTooLarge }
 
 // HandsSkills reports that a Hermes run takes skills of its own, installed in
 // [Paths.HermesSkills] beside the box's.
@@ -128,10 +136,10 @@ func hermesRunTimes() hermesTimes {
 	return hermesTimes{stop: sandbox.JobStopGrace, gateway: hermesGatewayStop}
 }
 
-// Command is the run's script ([hermesScript]), run under sh as every runner's
+// Script is the run's script ([hermesScript]), run under sh as every runner's
 // is, so the wrapper's redirections reach every step.
-func (Hermes) Command(req sandbox.RunRequest, session Session, paths Paths, _ string) string {
-	return "sh -c " + shellword.Quote(hermesScript(req, session, paths, hermesRunTimes()))
+func (Hermes) Script(req sandbox.RunRequest, session Session, paths Paths, _ string) string {
+	return hermesScript(req, session, paths, hermesRunTimes())
 }
 
 // hermesReleaseRead reads the box's `hermes --version` once, as v: `Hermes
@@ -152,18 +160,18 @@ at %[2]s || { echo "crewlet: this box runs Hermes Agent $n; the hermes runner dr
 `, floor, floorArgs(floor))
 }
 
-// hermesScript is a Hermes run's script ([Hermes.Command]): the end protocol
+// hermesScript is a Hermes run's script ([Hermes.Script]): the end protocol
 // (end.go), whose end request stops the gateway before the client; the
 // release, refused below [hermesFloor]; the plugin and skills installed
-// ([hermesInstall]); any gateway an earlier run left stopped, so the run's
-// own starts with its environment; the checkouts handed in the run's system
-// prompt ([hermesCheckouts]); the session settled and the overlay installed
-// ([hermesSessionGate]); the run refused where the box would switch its own
-// server, plugin or hook off ([hermesGuard]); the session recorded; the client
-// under the end protocol ([launchHarness]), again after a discard Hermes asks
-// for ([hermesDiscard]); the gateway stopped, the checkouts' copies removed
-// and their skips said; the session indexed, the plugin's record and the
-// round cap's line added to the stream; the session packed ([hermesFinish]).
+// ([hermesInstall]); an earlier run's gateway stopped; the checkouts handed in
+// its system prompt ([hermesCheckouts]); the session settled and the overlay installed
+// ([hermesSessionGate]); the store holding it and the seat's other sessions
+// alone ([hermesSearched]); the run refused where the box would switch
+// its own server, plugin or hook off ([hermesGuard]); the session recorded; the
+// client under the end protocol ([launchHarness]), again after a discard
+// Hermes asks for ([hermesDiscard]); the gateway stopped, the checkouts'
+// copies removed and their skips said; the session indexed, the plugin's
+// record and the round cap's line added; the session packed ([hermesFinish]).
 func hermesScript(req sandbox.RunRequest, session Session, paths Paths, times hermesTimes) string {
 	q := shellword.Quote
 	var b strings.Builder
@@ -198,8 +206,9 @@ func hermesScript(req sandbox.RunRequest, session Session, paths Paths, times he
 	b.WriteString(home.gate())
 	b.WriteString(hermesSystemWithCheckouts(paths))
 	b.WriteString(hermesSessionGate(req, session, paths, req.FreshWiring != nil))
+	b.WriteString(hermesSearched(paths, req.Searched))
 	b.WriteString(hermesGuard(req))
-	line(`printf 'id %%s\ncontinued %%s\nwhy %%s\nrefused %%s\nrelease %%s\n' "$sid" "$k" "$w" "$refused" "$v" > %s`,
+	line(`printf 'id %%s\ncontinued %%s\nwhy %%s\nrefused %%s\nsearched %%s\nunremoved %%s\nrelease %%s\n' "$sid" "$k" "$w" "$refused" "$srch" "$srchun" "$v" > %s`,
 		q(paths.SessionRecord()))
 	line(`endbefore() { endedas=before; %s; exit 143; }`, strings.TrimSuffix(recordEnded(paths), "\n"))
 	line(`[ -z "$endasked" ] || endbefore`)
@@ -306,12 +315,12 @@ const hermesRequestEvent = "crewlet.hermes_request"
 // then SIGKILL. 0 where there was none. A pid file naming another process (a
 // gateway killed and its pid reused) is left alone: the kernel's start time of
 // the pid must be the one the file records, or, with no /proc, its command
-// line must be a `gateway run`. A gateway that exited is gone though its
-// parent, the client, has not reaped it yet, and one whose main thread alone
-// has exited is not (`gwgone`, reading its stat as internal/procgroup does).
+// line, read whole (-ww, for a ps that cuts at the terminal's width), must be a
+// `gateway run`. A gateway that exited is gone though its parent, the client,
+// has not reaped it yet, and one whose main thread alone has exited is not
+// ([goneFunction]).
 func hermesStopGateway(paths Paths, gateway time.Duration) string {
-	return fmt.Sprintf(`endgw() { gp=$(sed -n 's/.*"pid": *\([0-9][0-9]*\).*/\1/p' %[1]s 2> /dev/null | head -n 1); [ -n "$gp" ] || return 0; gs=$(sed -n 's/.*"start_time": *\([0-9][0-9]*\).*/\1/p' %[1]s 2> /dev/null | head -n 1); if [ -r /proc/"$gp"/stat ]; then [ -n "$gs" ] && [ "$(sed 's/.*) //' /proc/"$gp"/stat | cut -d' ' -f20)" = "$gs" ] || return 0; else case "$(ps -o args= -p "$gp" 2> /dev/null)" in *'gateway run'*) ;; *) return 0;; esac; fi; kill -s TERM -- "-$gp" 2> /dev/null || kill -s TERM "$gp" 2> /dev/null || return 0; i=0; while ! gwgone && [ "$i" -lt %[2]d ]; do sleep 0.1; i=$((i+1)); done; gwgone || kill -s KILL -- "-$gp" 2> /dev/null || kill -s KILL "$gp" 2> /dev/null; return 0; }
-gwgone() { ! kill -0 "$gp" 2> /dev/null || if [ -r /proc/self/stat ]; then { read -r gt < /proc/"$gp"/stat; } 2> /dev/null || return 0; set -- ${gt##*) }; case "$1" in [Xx]) true;; Z) case "${18}" in 0|1) true;; *) false;; esac;; *) false;; esac; else case "$(ps -o stat= -p "$gp" 2> /dev/null)" in Z*) true;; *) false;; esac; fi; }
+	return goneFunction + fmt.Sprintf(`endgw() { gp=$(sed -n 's/.*"pid": *\([0-9][0-9]*\).*/\1/p' %[1]s 2> /dev/null | head -n 1); [ -n "$gp" ] || return 0; gs=$(sed -n 's/.*"start_time": *\([0-9][0-9]*\).*/\1/p' %[1]s 2> /dev/null | head -n 1); if [ -r /proc/"$gp"/stat ]; then [ -n "$gs" ] && [ "$(sed 's/.*) //' /proc/"$gp"/stat | cut -d' ' -f20)" = "$gs" ] || return 0; else case "$(ps -ww -o args= -p "$gp" 2> /dev/null)" in *'gateway run'*) ;; *) return 0;; esac; fi; kill -s TERM -- "-$gp" 2> /dev/null || kill -s TERM "$gp" 2> /dev/null || return 0; i=0; while ! gone "$gp" && [ "$i" -lt %[2]d ]; do sleep 0.1; i=$((i+1)); done; gone "$gp" || kill -s KILL -- "-$gp" 2> /dev/null || kill -s KILL "$gp" 2> /dev/null; return 0; }
 `, shellword.Quote(paths.HermesGatewayPID()), int(gateway/(100*time.Millisecond)))
 }
 
@@ -416,9 +425,11 @@ func (Hermes) artifactFiles(p Paths) []string {
 		p.HermesRecord(), p.HermesOpenRequests(), p.HermesNotesURL(), p.HermesNotesURLFresh(), p.HermesSkillsURL(),
 		p.HermesSkillsURLFresh(), p.HermesBrief(), p.HermesStderr(), p.HermesCarry(), p.HermesCarryErrors(),
 		p.HermesRecordRead(), p.HermesRunStart(), p.HermesNoteHelper(), p.HermesCheckoutLaunch(),
-		p.HermesCheckoutSections(), p.HermesSystem()}
+		p.HermesCheckoutSections(), p.HermesSystem(), p.HermesSearched(), p.HermesInstalledSkills() + ".next",
+		p.HermesSessions() + ".next"}
 }
 
 // artifactDirs is the staging directory a Hermes run installs its plugin and
-// skills from ([Paths.HermesStage]).
-func (Hermes) artifactDirs(p Paths) []string { return []string{p.HermesStage()} }
+// skills from ([Paths.HermesStage]), and its managed scope, which every launch
+// writes afresh ([hermesInstallOverlay]).
+func (Hermes) artifactDirs(p Paths) []string { return []string{p.HermesStage(), p.HermesManaged()} }

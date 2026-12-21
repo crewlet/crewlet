@@ -53,12 +53,12 @@ const (
 	// putHarnessFileStatement writes one file whole.
 	putHarnessFileStatement = `
 		INSERT INTO executor_harness_files (agent_handle, harness, path, kind, format, digest, size,
-			executable, kept_bytes, content, object, object_hash, object_size, content_key, written_by,
-			written_at, version)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			executable, unloaded, kept_bytes, content, object, object_hash, object_size, content_key,
+			written_by, written_at, version)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (agent_handle, harness, path) DO UPDATE SET kind = excluded.kind,
 			format = excluded.format, digest = excluded.digest, size = excluded.size,
-			executable = excluded.executable, kept_bytes = excluded.kept_bytes,
+			executable = excluded.executable, unloaded = excluded.unloaded, kept_bytes = excluded.kept_bytes,
 			content = excluded.content, object = excluded.object,
 			object_hash = excluded.object_hash, object_size = excluded.object_size,
 			content_key = excluded.content_key, written_by = excluded.written_by,
@@ -248,7 +248,7 @@ func (w *harnessApply) put(f HarnessPut) error {
 		object = f.Object
 	}
 	if err := w.exec(putHarnessFileStatement, w.p.Handle, w.p.Harness, f.Path, string(f.Kind), f.Format,
-		f.Digest, f.Size, flag(f.Executable), f.keptBytes(), content, object, f.ObjectHash, f.ObjectSize, f.ContentKey,
+		f.Digest, f.Size, flag(f.Executable), flag(f.Unloaded), f.keptBytes(), content, object, f.ObjectHash, f.ObjectSize, f.ContentKey,
 		w.c.record.Actor, w.c.at(), w.c.packed); err != nil {
 		return err
 	}

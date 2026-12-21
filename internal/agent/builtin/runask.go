@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
@@ -53,12 +54,12 @@ type RunAskDeps struct {
 // answer resumes the same executor. A tool rather than a shell argument, so
 // the ask is validated whole before anything is written (ADR-0059) and its
 // options are a structure, not a paragraph. Offered only on the run's
-// surface, beside `submit_work`: no other phase has a run to park; a
-// question that only shapes what comes next goes on the work item. The
-// choice is a [decision.Decision], read with [choiceProperties] and
-// checked as a work item's is (ADR-0068), always with a recommended option
-// (ADR-0100), since a person can still answer in words. No `inform`: the
-// answer resumes the run itself.
+// surface, beside `submit_work`: no other phase has a run to park; a question
+// that only shapes what comes next is asked with the run's other tools
+// ([AskAndWait.DescriptionAmong]). The choice is a [decision.Decision], read
+// with [choiceProperties] and checked as a work item's is (ADR-0068), always
+// with a recommended option (ADR-0100), since a person can still answer in
+// words. No `inform`: the answer resumes the run itself.
 func NewAskAndWait(deps RunAskDeps) *AskAndWait {
 	if deps.Desk == nil {
 		return nil
@@ -69,26 +70,48 @@ func NewAskAndWait(deps RunAskDeps) *AskAndWait {
 // AskAndWait is the `ask_and_wait` tool ([NewAskAndWait]).
 type AskAndWait struct{ deps RunAskDeps }
 
-var _ tools.SeatCallable = (*AskAndWait)(nil)
+var (
+	_ tools.SeatCallable   = (*AskAndWait)(nil)
+	_ tools.DescribedAmong = (*AskAndWait)(nil)
+)
 
 // Name is the tool's wire name, [AskAndWaitTool].
 func (t *AskAndWait) Name() string { return AskAndWaitTool }
 
-// Description is what the run is told the tool is for and when to use it.
-func (t *AskAndWait) Description() string {
+// Description is what the run is told the tool is for and when to use it,
+// offered nothing beside it ([AskAndWait.DescriptionAmong]).
+func (t *AskAndWait) Description() string { return t.DescriptionAmong(nil) }
+
+// DescriptionAmong is [AskAndWait.Description] for a run offered the tools
+// named in offered: a question it can go on without goes on the work item
+// where it holds the comment tool, which a run of a company on another tracker
+// or none does not, and in a message otherwise, at no place a turn a schedule
+// woke lacks; and work still running holds the run open, by its agent's choice
+// or by default, where it holds finish_run, as only a run whose box asks does
+// (ADR-0213).
+func (t *AskAndWait) DescriptionAmong(offered []string) string {
+	instead := "goes in a message"
+	if slices.Contains(offered, CommentOnWorkTool) {
+		instead = "goes on the work item with `" + CommentOnWorkTool + "` and `ask`"
+	}
+	ends := "Asking ends this run, whoever in it asks, once its main agent ends its turn: every sub-agent and " +
+		"shell still running is stopped, so finish or wait for any whose work is needed before you ask."
+	if slices.Contains(offered, FinishRunTool) {
+		ends = "Asking ends this run, whoever in it asks, once its main agent ends its turn, unless work still " +
+			"running holds it open, as `" + FinishRunTool + "` says. Then the question is put to them at once, " +
+			"and the run ends when that work does, or goes on with their answer if it comes first."
+	}
 	return "Ask a person a question you cannot go on without, and park this run " +
 		"until they answer. Use it only when the work cannot proceed without a " +
 		"person's decision or information; a question that only shapes what comes " +
-		"next goes on the work item with `" + CommentOnWorkTool + "` and `ask`, and " +
+		"next " + instead + ", and " +
 		"you finish as usual. Before you call it, commit and push your work in " +
 		"progress and name the branch. Every question offers " +
 		fmt.Sprintf("%d to %d", decision.MinOptions, decision.MaxOptions) + " `options` " +
 		"the person answers with one press, the one you `recommended` and your " +
 		"`rationale`, never options written into the context: a question you would " +
 		"ask in words still has answers you expect, and the person can always answer " +
-		"in their own words instead. Asking ends this run, whoever in it asks: " +
-		"once its main agent ends its turn, every sub-agent and shell still running is stopped, " +
-		"so finish or wait for any whose work is needed before you ask. After it is recorded, " +
+		"in their own words instead. " + ends + " After it is recorded, " +
 		"END YOUR TURN at once: do not call " +
 		"`" + toolname.SubmitWork + "`. Their answer arrives as your next prompt in this session, " +
 		"on this machine or, if it is gone by then, on a fresh one from your branch; only " +
@@ -163,11 +186,15 @@ func (t *AskAndWait) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	}
 	if runID == "" || launch == "" {
 		// NOT AN EXECUTOR'S CALL: nothing names the launch to park. The tool is
-		// on the executor's surface alone, so this is a wiring fault, said as one.
+		// on the executor's surface alone, so this is a wiring fault, said as one,
+		// and the other way to ask named only to a caller offered it.
+		instead := "Ask in a message instead."
+		if tools.Offers(ctx, CommentOnWorkTool) {
+			instead = "Ask on the work item with `" + CommentOnWorkTool + "` and `ask` instead."
+		}
 		return refusedBy(tools.RefusalUnavailable, waitless(), AskAndWaitTool+
 			" is unavailable here: it parks a seat's executor in its box, and this call "+
-			"was not made by one. Ask on the work item with `"+CommentOnWorkTool+"` and "+
-			"`ask` instead."), nil
+			"was not made by one. "+instead), nil
 	}
 	ask, refusal := t.readAsk(ctx, args)
 	if refusal != nil {
@@ -187,6 +214,10 @@ func (t *AskAndWait) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		return refused(tools.RefusalNotRunning, onCall+" still running, so this run is parked on it and "+
 			"asks nothing now. END YOUR TURN NOW: you will be resumed with its result, and can ask then if "+
 			"you still need to."), nil
+	case outcome == sandbox.AskAlreadyAsked && t.answeredHeld(ctx, runID, launch):
+		return refused(tools.RefusalNotRunning, "A person answered the question you asked in this run, "+
+			"and their answer is your next prompt. END YOUR TURN NOW: read their answer, and ask again "+
+			"then if you still need to."), nil
 	case outcome == sandbox.AskAlreadyAsked:
 		// NOT RUNNING, not a conflict: a conflict clears on a retry, and this
 		// never does, since the job stays parked on the question it asked.
@@ -197,11 +228,27 @@ func (t *AskAndWait) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		return refused(tools.RefusalNotRunning, "This run is no longer running, so "+
 			"nothing can wait on a question here. End your turn."), nil
 	}
-	return tools.Result{Output: "Your question is recorded, and is put to a person once this run has ended. " +
-		"END YOUR TURN NOW: stop working and do not call `" + toolname.SubmitWork + "`. Their " +
-		"answer arrives as your next prompt in this session, on this machine or, if it is " +
-		"gone by then, on a fresh one from your branch; only where this session cannot be " +
+	put, arrives := "Your question is recorded, and is put to a person once this run has ended. ",
+		"in this session, on this machine or, if it is gone by then, on a fresh one from your branch; "
+	if tools.Offers(ctx, FinishRunTool) {
+		// HELD OPEN by work still running, its agent's choice or by default
+		// (ADR-0213), said only to a run offered finish_run, whose box asks.
+		put = "Your question is recorded, and is put to a person once this run has ended, or at once " +
+			"while work still running holds it open. "
+		arrives = "in this session: while that work runs, within about half a minute of their giving it; " +
+			"otherwise on this machine or, if it is gone by then, on a fresh one from your branch; "
+	}
+	return tools.Result{Output: put + "END YOUR TURN NOW: stop working and do not call `" + toolname.SubmitWork +
+		"`. Their answer arrives as your next prompt " + arrives + "only where this session cannot be " +
 		"continued does a fresh run start from your branch with your question and their answer."}, nil
+}
+
+// answeredHeld reports whether job launch of run runID asked while held and
+// was answered, the answer not yet said to it (ADR-0213); a row it cannot
+// read is no such job, and the refusal is the usual one.
+func (t *AskAndWait) answeredHeld(ctx context.Context, runID, launch string) bool {
+	run, found, err := t.deps.Desk.Get(ctx, runID)
+	return err == nil && found && run.LaunchID == launch && run.JobHold().Answered
 }
 
 // parkedOnCall names the calls job of run runID is parked on alone
@@ -261,7 +308,7 @@ func (t *AskAndWait) readAsk(ctx context.Context, args map[string]any) (sandbox.
 	}
 	// A RUN IS AN AGENT'S, so its decision recommends one option and says why.
 	checked, err := worklet.ValidateDecisionAt(ctx, *ask.Decision, worklet.AuthorAgent,
-		evidenceLookup{work: t.deps.Work, pages: t.deps.Pages}, "")
+		evidenceLookup{work: t.deps.Work, pages: t.deps.Pages}, "", tools.Offered(ctx))
 	switch {
 	case errors.Is(err, worklet.ErrInvalid):
 		said = append(said, worklet.Sentence(err))
@@ -328,6 +375,13 @@ func (g *submitGate) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 				return nodeFailure(ctx, g.submit.Name(), err, g.submit.Name()+" could not "+
 					"read whether this run is waiting on a person", "Nothing was submitted: "+
 					"call it again."), nil
+			case found && run.AnswerSaidWhileHeld(launch):
+				// THE TURN A HELD ANSWER GAVE (ADR-0213): the agent acts on the
+				// answer, and the question it answered waits on nobody.
+			case found && run.AskedBy(launch) && run.JobHold().Answered:
+				return refused(tools.RefusalNotRunning, "A person answered the question you asked in this "+
+					"run, and their answer is your next prompt, so this run takes no submission yet. END YOUR "+
+					"TURN NOW: you submit your work once you have read their answer and finished it."), nil
 			case found && run.AskedBy(launch) && run.HeldCall != nil:
 				// A CALL HELD FOR APPROVAL parks the job as its own question
 				// does (ADR-0077), and is said as the call it is.
@@ -349,6 +403,19 @@ func (g *submitGate) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 					" to leave its seat, so this run is parked and takes no submission. END YOUR TURN "+
 					"NOW: how that run went arrives as your next prompt, and you submit your work once "+
 					"you have finished it."), nil
+			case found && run.AskedBy(launch) && run.MeetWait != nil:
+				// A WAIT IN A MEET parks the job as a wait on a run does.
+				return refused(tools.RefusalNotRunning, "You are waiting for the next message in a meet, "+
+					"so this run is parked and takes no submission. END YOUR TURN NOW: that message, or "+
+					"other mail for you, arrives as your next prompt, and you submit your work once you "+
+					"have finished it."), nil
+			case found && run.AskedBy(launch) && run.AwaitsHeldAnswer(launch):
+				// PUT WHILE THE RUN HOLDS (ADR-0213): not parked yet, and the
+				// answer still comes before the work is done.
+				return refused(tools.RefusalNotRunning, "You asked a person a question in this run, and it "+
+					"is with them while the work you kept the run open for goes on, so it takes no submission "+
+					"yet. END YOUR TURN NOW: their answer arrives as your next prompt, and you submit your "+
+					"work once you have finished it."), nil
 			case found && run.AskedBy(launch):
 				return refused(tools.RefusalNotRunning, "You asked a person a question in "+
 					"this run, so it is parked on their answer and takes no submission. "+

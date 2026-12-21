@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 
@@ -147,7 +148,7 @@ func TestAReadSentBehindAFullWindowIsAnsweredInsideItsTerm(t *testing.T) {
 	sent := across.Link.Count(account, linktest.ToBroker).Read
 	read := make(chan error, 1)
 	go func() {
-		_, _, err := across.Leaf.Channel(ctx, "absent")
+		_, _, err := across.Leaf.Meet(ctx, uuid.New())
 		read <- err
 	}()
 	// THE READ IS ON THE LINK, behind the window, once the link has taken

@@ -4,6 +4,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
+
+	"github.com/crewlet/crewlet/internal/toolname"
 )
 
 // The measure is part of the contract: someone "simplifying" it to len(s)/4
@@ -36,10 +39,10 @@ func withinBudget(t *testing.T, name, prompt string, budget int) {
 // (referenceExecutor), measured with EVERY section a tool on it turns on
 // (escalation, every turn's for a lead on the default tracker, and the code
 // guidance, only a company hosting code's) and no tool catalogue, which the
-// harness delivers. Measured at ~1,284, with `## Your memory` at its longest
-// (~149, ADR-0211: five keepers and an unkept harness), the work left running
-// (~73, ADR-0213: chosen before the turn ends, so no tool's answer can teach
-// it) and the notes' room (MemoryNoteTokens, ~101): ~3% headroom.
+// harness delivers. Measured at ~1,703 with `## Your memory` at its longest
+// (~203, ADR-0211, ADR-0073: six keepers, an unkept harness and cell, a
+// vendor's, whom its past spans), both notes' room (MemoryNoteTokens, 283) and
+// the meet contract to a run that may call one (~276): ~1.3%.
 //
 // IT BOUNDS THE PROSE, NOT THE ROSTER: the reference lead has one report. A
 // roster grows with the company, so rosterAllowanceTokens bounds it instead,
@@ -47,7 +50,7 @@ func withinBudget(t *testing.T, name, prompt string, budget int) {
 func TestTheExecutorPromptStaysUnderBudget(t *testing.T) {
 	t.Parallel()
 	p := BuildExecutor(lead(), referenceExecutor(t)).Text
-	withinBudget(t, "executor", p, 1322)
+	withinBudget(t, "executor", p, 1726)
 }
 
 // THE REFERENCE RENDERS EVERY GATED SECTION: a budget measured on an input
@@ -56,7 +59,8 @@ func TestTheExecutorPromptStaysUnderBudget(t *testing.T) {
 func TestTheBudgetReferenceRendersEveryGatedSection(t *testing.T) {
 	t.Parallel()
 	p := BuildExecutor(lead(), referenceExecutor(t))
-	for _, key := range []string{"escalation", KeyWorkLeftRunning, KeyCodeHistory, KeyCodeSearch, KeyCodeWrites, KeyCodeMerging} {
+	for _, key := range []string{"escalation", KeyMeet, KeyCodeHistory, KeyCodeSearch, KeyCodeWrites,
+		KeyCodeMerging} {
 		if _, ok := slice(p, key); !ok {
 			t.Errorf("the reference executor renders no %q section, so the budgets "+
 				"below are measured on a smaller prompt than production's", key)
@@ -66,8 +70,8 @@ func TestTheBudgetReferenceRendersEveryGatedSection(t *testing.T) {
 
 // Review is identity plus the rules that decide its one decision (the evidence
 // pointer, the run's-work-is-in-no-log rule, the settled-delivery note, the
-// incomplete, duplicate, missing-tool and blocked rules), measured with the
-// gated `a2a_ask` rule rendered, the largest a review prompt gets. What a
+// incomplete, duplicate, missing-tool and blocked rules), the same for every
+// seat. What a
 // decision means and what `notes` and `completed_work` carry is the submission
 // schema's, beside its fields. Measured at ~589, so ~8% headroom: the next rule
 // must justify itself here, not slip in.
@@ -77,7 +81,7 @@ func TestTheBudgetReferenceRendersEveryGatedSection(t *testing.T) {
 // so the whole turn's budget below adds nothing for a second roster.
 func TestReviewPromptIsSmall(t *testing.T) {
 	t.Parallel()
-	withinBudget(t, "review", BuildReview(lead(), ReviewInput{OffersA2A: true}).Text, 640)
+	withinBudget(t, "review", BuildReview(lead(), ReviewInput{}).Text, 640)
 }
 
 // sectionText is sections rendered as one prompt renders them: their lines
@@ -105,15 +109,33 @@ func referenceExecutor(t *testing.T) ExecutorInput {
 		AvailableTools: append([]string{
 			escalationTool, "create_work_item", "submit_work",
 		}, slices.Concat(CodeHistoryTools(), CodeSearchTools(), CodeWriteTools(), CodeMergeTools())...),
+		// Every meet tool offered, call_meet among them: the whole contract.
+		OfferedTools: append(MeetTools(), toolname.CallMeet),
 		// The longest "## Your memory": every harness that keeps a seat's
-		// memory named, a member that keeps none, and the notes at the most
-		// they may take together.
+		// memory named (MemoryKeepersRunes), a member that keeps none and a
+		// keeper's cell where it keeps none, and the two kinds of note at the
+		// most they may take together.
 		Memory: SeatMemory{
-			Keepers: []string{"Antigravity CLI", "Claude Code", "Grok Build", "Hermes Agent", "Muse Code", "Qwen Code"},
-			Unkept:  true,
-			Note:    strings.Repeat("note", MemoryNoteTokens),
+			Keepers:    []string{"Antigravity CLI", "Claude Code", "Grok Build", "Hermes Agent", "Muse Code", "Qwen Code"},
+			Unkept:     true,
+			UnkeptCell: true,
+			Note:       strings.Repeat("note", MemoryNoteTokens/2),
+			Elsewhere:  strings.Repeat("else", MemoryNoteTokens-MemoryNoteTokens/2),
 		},
-		AsksHold: true,
+	}
+}
+
+// THE REFERENCE'S KEEPERS FILL THEIR ROOM: internal/sandbox/executor holds
+// every runner that keeps memory to MemoryKeepersRunes, so the budget is
+// measured on names at least as long as any chain's.
+//
+// Mutation, red: drop a keeper from the reference, or raise the room alone.
+func TestTheBudgetReferencesKeepersFillTheirRoom(t *testing.T) {
+	t.Parallel()
+	keepers := referenceExecutor(t).Memory.Keepers
+	if got := utf8.RuneCountInString(harnesses(keepers)); got != MemoryKeepersRunes {
+		t.Errorf("the reference's keepers, %q, take %d runes listed, and their room is %d: name every "+
+			"keeper and set MemoryKeepersRunes to what they take", keepers, got, MemoryKeepersRunes)
 	}
 }
 
@@ -122,18 +144,18 @@ func referenceExecutor(t *testing.T) ExecutorInput {
 // IT IS MEASURED ON A LEAD OF 500, because the roster is the one section that
 // grows with the company rather than with the diff.
 //
-// Measured at ~2,860 (the prose of both prompts with every gated section, the
-// ~1,000-token roster allowance, the `## Human colleagues` note this fixture
-// triggers and the notes' MemoryNoteTokens), ~0.8% under wholeTurnBudget: the
-// next thing that wants room takes it out of the allowance, or raises the
-// budget with its reason recorded here. The code sections are the exception,
-// charged here rather than to the allowance: they render only for a seat of a
-// company hosting code, while the allowance is every lead's in every company.
+// Measured at ~3,280 (both prompts' prose with every gated section, the meet
+// contract's ~270 among them, the ~1,000-token roster allowance, the `## Human
+// colleagues` note this fixture triggers, the notes' MemoryNoteTokens and ~30
+// for whom a seat's past spans), ~0.1% under wholeTurnBudget: the next thing
+// that wants room takes it from the allowance, or raises the budget with its
+// reason here. The code sections are charged here, not to the allowance: only
+// a seat of a company hosting code renders them, and the allowance is every lead's.
 func TestTheWholeTurnStaysUnderBudget(t *testing.T) {
 	t.Parallel()
 	seat := bigLead(500)
 	whole := BuildExecutor(seat, referenceExecutor(t)).Text +
-		BuildReview(seat, ReviewInput{OffersA2A: true}).Text
+		BuildReview(seat, ReviewInput{}).Text
 	withinBudget(t, "turn", whole, wholeTurnBudget)
 
 	// THE CONTROL: the same 500 reports uncapped, every one in full. Without it
@@ -151,7 +173,7 @@ func TestTheWholeTurnStaysUnderBudget(t *testing.T) {
 // wholeTurnBudget is the budget TestTheWholeTurnStaysUnderBudget holds the
 // turn to, and the size its control has to exceed: one number, so the control
 // cannot go on proving the allowance against a budget the assertion left.
-const wholeTurnBudget = 2883
+const wholeTurnBudget = 3283
 
 // THE LADDER, and it is an order rather than a set: a lead reads profiles,
 // then names, then one line telling it where the rest of its team went. A

@@ -19,6 +19,12 @@ afterEach(cleanup);
 
 function run(extra: Partial<ExecutorRow> = {}): ExecutorRow {
   return {
+    question_waits: false,
+    answer_taken: false,
+    declined_answers: [],
+    answer_ids: [],
+    answered_by: "",
+    answered_at: "",
     turn_id: "turn-1",
     agent_handle: "ada",
     role: "SWE",
@@ -256,7 +262,11 @@ test.each(["awaiting_clarification", "reseed"] as const)(
  * Mutation: gate the summary on `run.hold` alone, and the parked run shows it.
  */
 test("a parked held run shows no hold summary, and a running one does", () => {
-  render(<HeldRunSummary run={run({ status: "awaiting_clarification", hold: hold() })} />);
+  render(
+    <HeldRunSummary
+      run={run({ status: "awaiting_clarification", question_waits: true, hold: hold() })}
+    />,
+  );
   expect(screen.queryByText("Held open for")).toBeNull();
   render(<HeldRunSummary run={run({ hold: hold() })} />);
   expect(screen.getByText("Held open for")).toBeTruthy();
@@ -274,7 +284,7 @@ test("the board counts held runs apart from running and waiting ones", () => {
     run({ turn_id: "a" }),
     run({ turn_id: "b", hold: hold() }),
     run({ turn_id: "c", hold: null }),
-    run({ turn_id: "d", status: "awaiting_clarification", hold: hold() }),
+    run({ turn_id: "d", status: "awaiting_clarification", question_waits: true, hold: hold() }),
     run({
       turn_id: "e",
       hold: hold(),

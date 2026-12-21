@@ -43,18 +43,31 @@ type ProjectWriter interface {
 
 type writeProject struct{ deps WorkDeps }
 
-var _ tools.SeatCallable = (*writeProject)(nil)
+var (
+	_ tools.SeatCallable   = (*writeProject)(nil)
+	_ tools.DescribedAmong = (*writeProject)(nil)
+)
 
 func (t *writeProject) Name() string { return worklet.WriteProjectTool }
 
-func (t *writeProject) Description() string {
+// Description is [writeProject.DescriptionAmong] for a reader offered nothing
+// beside it.
+func (t *writeProject) Description() string { return t.DescriptionAmong(nil) }
+
+// DescriptionAmong is the tool for a reader offered the tools named in offered:
+// the create that refuses an undeclared tag, and the read a field set is sent
+// back from, each named where the reader holds it (ADR-0214).
+func (t *writeProject) DescriptionAmong(offered []string) string {
 	return "Change a project's own settings. `tags` is the one part any seat " +
 		"may add to — declare a label before filing work under it, because " +
-		worklet.CreateWorkItemTool + " refuses one this project does not have. Renaming or " +
+		"work is refused a tag its project does not have" + ifOffered(offered, worklet.CreateWorkItemTool,
+		" ("+worklet.CreateWorkItemTool+")") + ". Renaming or " +
 		"archiving a tag, declaring project fields, setting the default " +
 		"assignee, the target date and the stuck window are the project lead's; archiving " +
 		"the project itself takes a person. A project's name, purpose and " +
-		"owning unit come from the org chart and are not writable here."
+		"owning unit come from the org chart and are not writable here." + ifOffered(offered,
+		worklet.DescribeProjectTool, " Read the project's fields with "+worklet.DescribeProjectTool+
+			" before sending `fields`.")
 }
 
 func (t *writeProject) Parameters() map[string]any {
@@ -104,8 +117,8 @@ func (t *writeProject) Parameters() map[string]any {
 			"fields": map[string]any{
 				"type": "array",
 				"description": "REPLACES this project's own field " +
-					"declarations — send the whole set, read " + worklet.DescribeProjectTool + " " +
-					"first. These sit beside the workspace's, they do not " +
+					"declarations — send the whole set as it reads now, with your change in it. " +
+					"These sit beside the workspace's, they do not " +
 					"replace them. Each declaration is whole too: a key left " +
 					"out is cleared, `config` and its options included. The " +
 					"project lead's.",

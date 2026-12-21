@@ -311,8 +311,8 @@ func TestAParkedRunWhoseEndingIsDecidedIsPutToNobody(t *testing.T) {
 }
 
 // Telling somebody to "reply in the thread" when the run was started by a
-// schedule's fire, a task assignment or an A2A wake sends them to a thread that
-// does not exist: the last two store no conversation at all, and a fire stores
+// schedule's fire or a task assignment sends them to a thread that does not
+// exist: an assignment stores no conversation at all, and a fire stores
 // its schedule's, which nobody writes into — every later fire of the schedule
 // carries it, and none is ever offered to the run as a reply.
 //
@@ -331,7 +331,7 @@ func TestARunNoChatCanAnswerSaysSo(t *testing.T) {
 		sandbox.PendingRun{TurnID: "eventkey", AgentHandle: "swe", Status: sandbox.StatusAwaiting,
 			PartitionKey: "event:018f-…", ConversationKey: "event:018f-…",
 			CreatedAt: runBase.Add(time.Minute)},
-		// WHAT A TASK ASSIGNMENT OR AN A2A WAKE LEAVES: nothing at all.
+		// WHAT A TASK ASSIGNMENT LEAVES: nothing at all.
 		// Its trigger names neither key, so neither is stamped and neither
 		// is stored.
 		sandbox.PendingRun{TurnID: "none", AgentHandle: "swe", Status: sandbox.StatusAwaiting,
@@ -861,5 +861,47 @@ func TestARunsAskHasOneShapeOnTheBoard(t *testing.T) {
 	}
 	if d, present := row["decision"]; present {
 		t.Errorf("decision is %s on an open question, want it absent", d)
+	}
+}
+
+// A HELD RUN'S PUT QUESTION WAITS ON A PERSON, the run still running: the board
+// is told it waits, since when (the instant it was put, which no pause marks),
+// and to whom; a running run asking nothing waits on nobody (ADR-0213).
+//
+// Mutation: read only a parked run's question as waiting, or date it by the row.
+func TestAHeldRunsPutQuestionWaitsOnAPerson(t *testing.T) {
+	ctx := context.Background()
+	put := runBase.Add(time.Minute)
+	store := seedRuns(t, sandbox.PendingRun{
+		TurnID: "t1", AgentHandle: "swe", Status: sandbox.StatusRunning, CreatedAt: runBase,
+	}, sandbox.PendingRun{
+		TurnID: "t2", AgentHandle: "swe", Status: sandbox.StatusRunning, CreatedAt: runBase,
+	})
+	held, _, err := store.Get(ctx, "t1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ask := sandboxtest.Question("which branch?", sandbox.AskToManager)
+	if got, err := store.RecordAsk(ctx, "t1", held.LaunchID, ask); err != nil || got != sandbox.AskRecorded {
+		t.Fatalf("RecordAsk = %q, %v", got, err)
+	}
+	if got, err := store.ClaimPut(ctx, "t1", held.LaunchID); err != nil || got != sandbox.HeldPutClaimed {
+		t.Fatalf("ClaimPut = %q, %v", got, err)
+	}
+	if ok, err := store.MarkPut(ctx, "t1", held.LaunchID, sandbox.Audience{Handles: []string{"cto"}}, put); err != nil || !ok {
+		t.Fatalf("MarkPut = %v, %v", ok, err)
+	}
+	byTurn := map[string]map[string]any{}
+	for _, row := range askRuns(t, store) {
+		byTurn[row["turn_id"].(string)] = row
+	}
+	if got := byTurn["t1"]; got["question_waits"] != true || got["waiting_since"] != put.UTC().Format(time.RFC3339Nano) ||
+		got["status"] != sandbox.StatusRunning {
+		t.Errorf("the held run reads %v, waiting since %v, status %v; want it running with its question waiting "+
+			"since %v", got["question_waits"], got["waiting_since"], got["status"], put)
+	}
+	if got := byTurn["t2"]; got["question_waits"] == true || got["waiting_since"] != "" {
+		t.Errorf("a run asking nothing reads %v, waiting since %v; want it waiting on nobody",
+			got["question_waits"], got["waiting_since"])
 	}
 }

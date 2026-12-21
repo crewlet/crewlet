@@ -57,6 +57,12 @@ type museHookInput struct {
 // harness goes on with nothing handed over and the note is told again.
 func runMuseHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writer,
 	getenv func(string) string) int {
+	return museHook(ctx, f, stdin, stdout, stderr, getenv, hookAsk)
+}
+
+// museHook is [runMuseHook] asking through ask.
+func museHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writer,
+	getenv func(string) string, ask stopAsk) int {
 
 	logger := log.New(stderr, "notehelper: ", 0)
 	raw, err := io.ReadAll(io.LimitReader(stdin, museInputBytes))
@@ -78,10 +84,10 @@ func runMuseHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr i
 		logger.Print(err)
 		return exitDone
 	}
-	ctx, cancel := context.WithTimeout(ctx, onceBudget)
+	took, cancel := context.WithTimeout(ctx, onceBudget)
 	defer cancel()
 	if f.skillLoads && in.Event == "PostToolUse" && in.ToolName == "read_skill" && museSkillRead(in.ToolResponse) {
-		if err = reportLoad(ctx, cfg, in.ToolInput.Name); err != nil {
+		if err = reportLoad(took, cfg, in.ToolInput.Name); err != nil {
 			logger.Printf("the skill load was not reported: %v", err)
 		}
 	}
@@ -94,27 +100,44 @@ func runMuseHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr i
 		boundary = boundaryBatch
 	case "Stop":
 		boundary = boundaryFinish
+		defer ask.rest(f)()
 	default:
 		return exitDone
 	}
-	answer, token, err := take(ctx, cfg, boundary)
+	answer, token := "", ""
+	if cfg.Endpoint != "" {
+		if answer, token, err = take(took, cfg, boundary); err != nil {
+			logger.Printf("no note was taken: %v", err)
+		}
+	}
+	cancel()
 	switch {
-	case err != nil:
-		logger.Printf("no note was taken: %v", err)
-		return exitDone
-	case answer == "":
-		return exitDone
 	case len(answer) > museAnswerBytes:
 		logger.Printf("the take's answer is %d bytes, past the %d Muse Code reads of a hook", len(answer),
 			museAnswerBytes)
 		return exitDone
-	}
-	// THE ANSWER FIRST, then its token: a token on the record stands for an
-	// answer written whole.
-	if _, err := io.WriteString(stdout, answer); err != nil {
+	case answer != "":
+		// THE ANSWER FIRST, then its token: a token on the record stands for an
+		// answer written whole.
+		if _, err := io.WriteString(stdout, answer); err != nil {
+			return exitDone
+		}
+		_, _ = io.WriteString(stderr, token+"\n")
+		if in.Event == "Stop" {
+			ask.given(ctx, f, readSaid(f.say), stderr)
+		}
+		return exitDone
+	case in.Event != "Stop" || !hookHoldWired(f):
 		return exitDone
 	}
-	_, _ = io.WriteString(stderr, token+"\n")
+	// TELLS IS FALSE: Muse starts a run of its own once a sub-agent's result
+	// arrives after its last ended (measured), but not while its agent rests in
+	// this hook, so the engine says it.
+	word, said := ask.ask(ctx, f, stderr, "muse-hook", newMuseWatch(f.pointer).look,
+		hookLeft(f.limit, newMuseStepCount(f.pointer, f.children).made))
+	if word.Do == "say" && writeBlock(stdout, "block", word.Say, museAnswerBytes) {
+		ask.handed(ctx, f, word, said, stderr)
+	}
 	return exitDone
 }
 

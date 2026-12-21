@@ -27,7 +27,7 @@ func TestAnEndedHermesRunsPathFitsTheEnginesWait(t *testing.T) {
 			path, sandbox.JobEndWait)
 	}
 	session := executor.Hermes{}.Session(sandbox.RunRequest{})
-	script := scriptOf(t, executor.Hermes{}.Command(sandbox.RunRequest{}, session, executor.Paths{Home: "/box"}, ""))
+	script := executor.Hermes{}.Script(sandbox.RunRequest{}, session, executor.Paths{Home: "/box"}, "")
 	_, end, ok := strings.Cut(script, "endharness() {")
 	end, _, _ = strings.Cut(end, "}\n")
 	relay, gateway, client := strings.Index(end, `kill "$relay"`), strings.Index(end, "endgw"),

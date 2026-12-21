@@ -3,12 +3,15 @@ package executor_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
 
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
@@ -82,14 +85,14 @@ func TestStartLaunchesDetachedAndWritesBothMarkers(t *testing.T) {
 	if handle.CommandID == "" {
 		t.Fatal("Start returned no handle — nothing could ever probe the job")
 	}
-	// The whole thing is one shell-quoted argument to `sh -lc`, so the
-	// assertions are on what survives that quoting: the paths themselves,
-	// and the redirections around them.
+	// The wrapper the job's shell sources: the harness's script run as a
+	// file, and the redirections around it.
 	script := lastBackground(t, b)
 	for _, want := range []string{
+		"sh " + shellword.Quote(p.HarnessScript()) + " ",
 		// A headless agent must never block on input: its stdin is the
 		// brief's file, which ends.
-		`< '\''` + p.Brief() + `'\''`,
+		"< " + shellword.Quote(p.Brief()),
 		p.Stream(),   // stdout is the event stream
 		p.Result(),   // its last line is the result
 		p.Err(),      // stderr is the transcript fallback
@@ -195,15 +198,10 @@ func TestStartClearsThePriorRunsArtefacts(t *testing.T) {
 	if _, err := runner.Start(t.Context(), b, sandbox.RunRequest{Brief: "second pass"}); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	cleared := ""
 	// The clear may first put back a home file a killed run left ([homeKeeper]).
-	for _, cmd := range b.Commands() {
-		if strings.Contains(cmd, "rm -f ") && strings.Contains(cmd, p.Done()) {
-			cleared = cmd
-		}
-	}
-	if cleared == "" {
-		t.Fatal("the prior run's artefacts were never cleared")
+	cleared := executor.ClearOf(t, b)
+	if _, ok := executor.ClearedPaths(cleared); !ok || !strings.Contains(cleared, p.Done()) {
+		t.Fatalf("the prior run's artefacts were never cleared: %s", cleared)
 	}
 	for _, want := range []string{
 		p.Done(), p.ExitCode(), p.Result(), p.Stream(), p.Findings(),
@@ -231,27 +229,29 @@ func TestStartClearsThePriorRunsArtefacts(t *testing.T) {
 		}
 	}
 	// OpenCode's values and notes plugin, the commit attribution, the programs'
-	// staging, and each
-	// harness's run skills with their load reporter are DIRECTORIES, removed
-	// whole: a run with fewer than the last would keep the last one's beside
-	// its own (a plugin nothing names, a hook crediting the last run, loads
-	// reported to an endpoint that is over).
-	_, removed, _ := strings.Cut(cleared, "; rm -rf ")
+	// staging, and each harness's run skills with their load reporter are
+	// DIRECTORIES, removed whole: a run with fewer than the last would keep the
+	// last one's beside its own (a plugin nothing names, a hook crediting the
+	// last run, loads reported to an endpoint that is over).
+	removed, _ := executor.ClearedPaths(cleared)
 	for _, dir := range []string{p.OpenCodeValues(), p.OpenCodeSteerPlugin(), p.CommitAttribution(),
 		p.SessionStaging(), p.ProgramStaging(), p.ClaudeSkillsPlugin(), p.OpenCodeSkills(), p.OpenCodeSkillsPlugin()} {
-		if !strings.Contains(removed, "'"+dir+"'") {
+		if !slices.Contains(removed, shellword.Quote(dir)) {
 			t.Fatalf("the directory %q was not removed whole: %s", dir, cleared)
 		}
 	}
-	// AND EVERY SAVE'S FILES AND EVERY PACK ON DEMAND'S, each by its pattern
+	// AND EVERY SAVE'S FILES, EVERY PACK ON DEMAND'S, EVERY END MARK'S
+	// LEFTOVER AND EVERY OPENCODE CALL'S MARKER, whatever a run left at each (a directory too), by its pattern
 	// in a statement of its own (joined by `&&`, one removal that failed would
 	// keep them all), under the work directory quoted, so a home path holding a
 	// space is never split into words.
 	saves := "; rm -rf " + shellword.Quote(p.WorkDir()) + "/session-save*"
 	packs := "; rm -rf " + shellword.Quote(p.WorkDir()) + "/session-pack-staging.*"
-	if !strings.HasSuffix(cleared, saves+packs) {
-		t.Fatalf("the clear does not end with %q, every save's files and every pack's removed: %s", saves+packs,
-			cleared)
+	marks := "; rm -rf " + shellword.Quote(p.WorkDir()) + "/.hold-ended-*"
+	calls := "; rm -rf " + shellword.Quote(p.WorkDir()) + "/opencode-call-*"
+	if !strings.HasSuffix(cleared, saves+packs+marks+calls) {
+		t.Fatalf("the clear does not end with %q, every save's files, every pack's, every end mark's leftover "+
+			"and every OpenCode call's marker removed: %s", saves+packs+marks+calls, cleared)
 	}
 	// The CHECKOUT is left alone (that disk state is why a box is reused), and
 	// so are the harness's own session store, which a run here continues (the
@@ -717,12 +717,15 @@ func start(t *testing.T, r *executor.Runner, b *sandbox.FakeSandbox) sandbox.Run
 	return handle
 }
 
+// startAndScript starts req's run and answers both files its job runs: the
+// wrapper ([lastBackground]), then the harness's script it runs
+// ([harnessScriptOf]).
 func startAndScript(t *testing.T, r *executor.Runner, b *sandbox.FakeSandbox, req sandbox.RunRequest) string {
 	t.Helper()
 	if _, err := r.Start(t.Context(), b, req); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	return lastBackground(t, b)
+	return lastBackground(t, b) + "\n" + harnessScriptOf(t, b)
 }
 
 // alive answers the kill -0 probe.
@@ -735,14 +738,29 @@ func alive(yes bool) func(context.Context, string, sandbox.ExecOptions) (sandbox
 	}
 }
 
-// lastBackground is the script the fake was asked to run detached.
+// lastBackground is the script the fake was asked to run detached: the file
+// its login shell sources ([executor.Paths.Launch]).
 func lastBackground(t *testing.T, b *sandbox.FakeSandbox) string {
 	t.Helper()
-	cmds := b.Background()
-	if len(cmds) == 0 {
+	if len(b.Background()) == 0 {
 		t.Fatal("nothing was started in the background")
 	}
-	return cmds[len(cmds)-1]
+	script, err := b.ReadFile(t.Context(), paths(b).Launch())
+	if err != nil || len(script) == 0 {
+		t.Fatalf("the started job's script reads %d bytes (%v), want it written", len(script), err)
+	}
+	return string(script)
+}
+
+// harnessScriptOf is the harness's script the started job's wrapper runs
+// ([executor.Paths.HarnessScript]).
+func harnessScriptOf(t *testing.T, b *sandbox.FakeSandbox) string {
+	t.Helper()
+	script, err := b.ReadFile(t.Context(), paths(b).HarnessScript())
+	if err != nil || len(script) == 0 {
+		t.Fatalf("the harness's script reads %d bytes (%v), want it written", len(script), err)
+	}
+	return string(script)
 }
 
 // containerLike is a box whose network is not the engine host's, as a
@@ -868,26 +886,35 @@ func TestARunContinuingASessionCarriesEveryBriefItsBoxMayHand(t *testing.T) {
 	}
 }
 
-// A RUNNER REFUSES A SESSION AT ITS SCRIPT WHERE IT DECLARES THE MOST ITS
-// HARNESS RESUMES, and the box's word on it is its session record's `refused`
-// line: yes where the line says so, no where it says nothing, as on a record
-// not yet written.
+// A RUNNER REFUSES A SESSION AT ITS SCRIPT UNDER ITS OWN LOSS, and the box's
+// word on it is its session record's `refused` line: that loss where the line
+// names it, none where it names another's, or nothing, as on a record not yet
+// written. Hermes Agent's gate refuses a history past what it resumes
+// (history_too_large), Antigravity CLI's a root its start no longer adds
+// (roots_withheld); Claude Code's refuses none.
 //
-// Mutation: declare every runner refusing, read the word off another line, or
-// answer yes on a blank one, and a case goes red.
+// Mutation: declare another runner's loss, or none, for either, read the word
+// off another line, or believe a loss the runner does not refuse under, and a
+// case goes red.
 func TestARunnersRefusalIsItsRecordsWord(t *testing.T) {
 	t.Parallel()
-	if !executor.NewHermes().RefusesResume() || executor.NewClaudeCode().RefusesResume() {
-		t.Errorf("Hermes refuses %v and Claude Code %v, want only Hermes, which declares a bound",
-			executor.NewHermes().RefusesResume(), executor.NewClaudeCode().RefusesResume())
+	for runner, want := range map[*executor.Runner]executorkeep.Loss{
+		executor.NewHermes(): executorkeep.LossHistoryTooLarge, executor.NewAntigravityCLI(): executorkeep.LossRootsWithheld,
+		executor.NewClaudeCode(): "",
+	} {
+		if got := runner.ResumeRefusal(); got != want {
+			t.Errorf("%s refuses a resume under %q, want %q", runner.Name(), got, want)
+		}
 	}
 	for name, tc := range map[string]struct {
 		record string
-		said   bool
+		said   executorkeep.Loss
 	}{
-		"refused":     {record: "id s\ncontinued no\nwhy past its frame\nrefused yes\nrelease 0.23.3\n", said: true},
-		"not refused": {record: "id s\ncontinued no\nwhy its archive could not be restored\nrefused \nrelease 0.23.3\n"},
-		"no record":   {},
+		"refused": {record: "id s\ncontinued no\nwhy past its frame\nrefused history_too_large\nrelease 0.23.3\n",
+			said: executorkeep.LossHistoryTooLarge},
+		"another's loss": {record: "id s\ncontinued no\nwhy past its frame\nrefused roots_withheld\nrelease 0.23.3\n"},
+		"not refused":    {record: "id s\ncontinued no\nwhy its archive could not be restored\nrefused \nrelease 0.23.3\n"},
+		"no record":      {},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -898,10 +925,93 @@ func TestARunnersRefusalIsItsRecordsWord(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			said, err := runner.FellBackRefused(t.Context(), b)
+			said, err := runner.FellBackRefusal(t.Context(), b)
 			if err != nil || said != tc.said {
-				t.Errorf("the box says %v (%v), want %v", said, err, tc.said)
+				t.Errorf("the box says %q (%v), want %q", said, err, tc.said)
 			}
 		})
 	}
 }
+
+// NO LAUNCH IS AN ARGUMENT: Start writes the run's wrapper to
+// [executor.Paths.Launch] and the harness's script to
+// [executor.Paths.HarnessScript], and hands the box's login shell a command
+// sourcing the first, so no launch meets the one argument Linux takes
+// (MAX_ARG_STRLEN, 128 KiB), which Claude Code's script passes at 140 KB under
+// a home of 200 bytes. Nor does any command of the clear before it: under a
+// home of 3,800 bytes, every command any runner hands the box is under that.
+//
+// Mutation: hand the shell the script itself again, the wrapper the
+// harness's script, or the clear's steps their names as arguments, and every
+// runner goes red.
+func TestNoLaunchIsAnArgument(t *testing.T) {
+	t.Parallel()
+	long := "/" + strings.Repeat("h", 3799)
+	for _, h := range executor.Registered() {
+		for _, home := range []string{"", long} {
+			t.Run(fmt.Sprintf("%s/home of %d bytes", h.Name(), len(home)), func(t *testing.T) {
+				t.Parallel()
+				runner := executor.New(h)
+				// A script under the long home passes the default whole-read cap
+				// (Muse Code's is 1.5 MB), which the box's own shell never meets.
+				fake := box(t, runner).CapReads(16 << 20)
+				// A machine the note helper is built for, which Codex's launch asks.
+				fake.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
+					if cmd == executor.NoteHelperUname {
+						return sandbox.ExecResult{Stdout: "Linux x86_64\n"}, nil
+					}
+					return sandbox.ExecResult{}, nil
+				}
+				var b sandbox.Sandbox = fake
+				if home != "" {
+					b = homedAt{fake, home}
+				}
+				_, err := runner.Start(t.Context(), b, sandbox.RunRequest{Brief: "x"})
+				for _, e := range fake.Execs() {
+					// The kernel counts the argument's closing NUL: 131,072 bytes is refused.
+					if len(e.Command) >= 128<<10 {
+						t.Errorf("the box was handed a command of %d bytes, past the one argument Linux takes: %.200s",
+							len(e.Command), e.Command)
+					}
+				}
+				// A Codex run's socket is refused past a unix socket's path first.
+				if home != "" && h.Name() == executor.CodexName && err != nil &&
+					strings.Contains(err.Error(), "unix socket's path") {
+					return
+				}
+				if err != nil {
+					t.Fatalf("Start: %v", err)
+				}
+				want := "sh -lc " + shellword.Quote(". "+shellword.Quote(paths(b).Launch()))
+				if started := fake.Background(); len(started) != 1 || started[0] != want {
+					t.Errorf("the box was handed %d job(s), %d bytes in all; want one, %q", len(started),
+						len(strings.Join(started, "")), want)
+				}
+				launch, err := fake.ReadFile(t.Context(), paths(b).Launch())
+				if err != nil {
+					t.Fatalf("reading the wrapper: %v", err)
+				}
+				inner := "sh " + shellword.Quote(paths(b).HarnessScript()) + " <"
+				if !strings.Contains(string(launch), inner) || !strings.Contains(string(launch), paths(b).Done()) {
+					t.Errorf("the wrapper the job sources (%d bytes) does not run %q or never writes its done marker",
+						len(launch), inner)
+				}
+				script, err := fake.ReadFile(t.Context(), paths(b).HarnessScript())
+				if err != nil {
+					t.Fatalf("reading the harness's script: %v", err)
+				}
+				if len(script) == 0 || strings.Contains(string(launch), string(script)) {
+					t.Errorf("the harness's script (%d bytes) is not a file of its own", len(script))
+				}
+			})
+		}
+	}
+}
+
+// homedAt is a box whose home is home, for a case about a long one.
+type homedAt struct {
+	*sandbox.FakeSandbox
+	home string
+}
+
+func (b homedAt) Home() string { return b.home }

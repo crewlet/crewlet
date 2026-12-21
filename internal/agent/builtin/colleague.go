@@ -161,9 +161,9 @@
 // REFUSED as undecidable, the closed end; only the offering question ([Admits],
 // [Withheld]) decides outside any turn, and says so with [OutsideAnyTurn].
 //
-// A colleague's ask carries whoever the asking turn works for ([workingForOf],
-// from the bound ceiling, never the ask's arguments), and the woken turn reads it
-// first ([WorkingForCeiling]): a chain of asks never widens (ADR-0109's
+// A meet's call carries whoever the calling turn works for ([workingForOf],
+// from the bound ceiling, never the call's arguments), and the woken turn reads
+// it first ([WorkingForCeiling]): a chain of calls never widens (ADR-0109's
 // amendment). Every actor a seat's turn builds ([actorFor], [pageActor],
 // [chatActor]) states whom it writes for ([writtenForTurn]); a requester this
 // node cannot compose refuses the call unavailable ([unattributed]), and the
@@ -343,23 +343,32 @@ const LookupColleagueTool = toolname.LookupColleague
 // env resolves the chart's `${VAR}` contacts ([Deps.Env]).
 type lookupColleague struct{ env org.EnvLookup }
 
-var _ tools.SeatCallable = (*lookupColleague)(nil)
+var (
+	_ tools.SeatCallable   = (*lookupColleague)(nil)
+	_ tools.DescribedAmong = (*lookupColleague)(nil)
+)
 
 func (t *lookupColleague) Name() string { return LookupColleagueTool }
 
-func (t *lookupColleague) Description() string {
+// Description is [lookupColleague.DescriptionAmong] for a reader offered
+// nothing beside it.
+func (t *lookupColleague) Description() string { return t.DescriptionAmong(nil) }
+
+// DescriptionAmong is the tool for a reader offered the tools named in offered:
+// call_meet named where the reader holds it (ADR-0214).
+func (t *lookupColleague) DescriptionAmong(offered []string) string {
 	return "Look up a colleague — AI agent or human teammate — by any " +
 		"identifier: handle, name, title (what the seat does, e.g. " +
 		"'software engineer'), Slack user ID, Jira/Confluence account ID, " +
 		"GitHub or GitLab username. Returns the canonical handle, the " +
 		"title, the seat kind (agent | human), and every known " +
 		"cross-platform identity; human results add what they own and how " +
-		"to reach them (a mention and an asynchronous reply — never " +
-		A2AAskTool + ", which addresses agents only). Matching is " +
+		"to reach them (a mention and an asynchronous reply" + ifOffered(offered, CallMeetTool, " — never "+
+		CallMeetTool+", which calls agents only") + "). Matching is " +
 		"case-insensitive and falls back to partial and fuzzy matching, so " +
 		"'ceo' finds the seat 'Agent CEO'; when more than one colleague " +
 		"matches, the candidate list is returned instead of a guess. Use " +
-		"this before " + A2AAskTool + " or before @mentioning anyone."
+		"this before " + ifOffered(offered, CallMeetTool, CallMeetTool+" or before ") + "@mentioning anyone."
 }
 
 func (t *lookupColleague) Parameters() map[string]any {
@@ -383,7 +392,7 @@ func (t *lookupColleague) Call(ctx context.Context, args map[string]any) (tools.
 	return t.CallForTurn(ctx, nil, args)
 }
 
-func (t *lookupColleague) CallForTurn(_ context.Context, turn *turnctx.Turn, args map[string]any) (tools.Result, error) {
+func (t *lookupColleague) CallForTurn(ctx context.Context, turn *turnctx.Turn, args map[string]any) (tools.Result, error) {
 	query := strings.TrimSpace(argString(args, "query"))
 	if query == "" {
 		return failed(LookupColleagueTool + " needs a `query`: a handle, a name, a title, or an id on any connected platform."), nil
@@ -401,13 +410,14 @@ func (t *lookupColleague) CallForTurn(_ context.Context, turn *turnctx.Turn, arg
 	case len(found) == 0:
 		log.Debug("lookup_colleague_no_match", "query", safe, "corpus", len(seats))
 		// NOT FOUND: the colleague is what this call is about, unlike
-		// a2a_ask's `target`, where it is an argument to correct.
+		// call_meet's `colleagues`, where it is an argument to correct.
 		return refused(tools.RefusalNotFound, fmt.Sprintf(
 			"No colleague matches %q. Known handles: %s.",
 			safe, strings.Join(allHandles(seats), ", "))), nil
 
 	case len(found) == 1:
-		return tools.Result{Output: describe(found[0].Seat)}, nil
+		return tools.Result{Output: describe(found[0].Seat, ifOffers(ctx, CallMeetTool,
+			" "+CallMeetTool+" calls AGENTS only and will not reach them."))}, nil
 	}
 
 	// The word "ambiguous", so the model retries with a handle rather than
@@ -469,11 +479,11 @@ func Corpus(o *org.Organization, lookup org.EnvLookup, withheld func(handle stri
 	return out
 }
 
-// describe renders one resolved colleague.
+// describe renders one resolved colleague, a human's ending with notAMeet.
 //
-// A human's entry says how to reach them and that a2a_ask is not the way: an
-// agent that tries it waits on a channel no person watches.
-func describe(s colleague.Seat) string {
+// A human's entry says how to reach them and, to a caller offered call_meet,
+// that it is not the way: a meet calls agent seats alone.
+func describe(s colleague.Seat, notAMeet string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s (%s)\n  handle: %s\n", s.Name, s.Kind, s.Handle)
 	if s.Title != "" {
@@ -492,11 +502,10 @@ func describe(s colleague.Seat) string {
 		b.WriteString("  reach them: they cannot be reached on any chat or " +
 			"code-host account right now, so there is nobody to mention or " +
 			"message. Work for this seat goes in the PM tool, assigned to " +
-			"the seat. " + A2AAskTool + " addresses AGENTS only and will not reach them.\n")
+			"the seat." + notAMeet + "\n")
 	case s.Kind == string(org.KindHuman):
 		b.WriteString("  reach them: mention them on a shared surface and " +
-			"continue without waiting — a person answers asynchronously. " +
-			A2AAskTool + " addresses AGENTS only and will not reach them.\n")
+			"continue without waiting — a person answers asynchronously." + notAMeet + "\n")
 	}
 	return strings.TrimRight(b.String(), "\n")
 }
