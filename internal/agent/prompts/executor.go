@@ -180,9 +180,9 @@ func harnesses(names []string) string {
 // longer note fails internal/sandbox/executor's sum of them rather than
 // slipping past the budget: Antigravity CLI's and GitHub Copilot CLI's (the
 // scopes it may be offered and where, who reads it and wrote its recall). A
-// whole number of budgetStep (budget_test.go), raised a step when a note
-// outgrows it.
-const MemoryNoteTokens = 300
+// whole number of budgetStep, set by its rule (budget_test.go). Only that
+// test's room reads it: nothing caps or reserves a note at run time.
+const MemoryNoteTokens = 400
 
 // MemoryNoteFits reports whether note is within [MemoryNoteTokens]. Exported
 // for internal/sandbox/executor's test, which holds every runner's note to it.

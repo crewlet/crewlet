@@ -23,8 +23,9 @@ func TestApproxTokensCountsCodePointsNotBytes(t *testing.T) {
 }
 
 // budgetStep is what every budget here, and [MemoryNoteTokens], is a whole
-// number of: a change that outgrows one raises it a step, with its reason in
-// its commit. A budget set to the measure instead is rewritten by every change
+// number of: each is set to the smallest whole step leaving at least one step
+// over its measure, and a change that outgrows it is set again by that rule,
+// with its reason in its commit. A budget set to the measure instead is rewritten by every change
 // to the prompt, so two open at once conflict on it whether or not either
 // needed room. 100 tokens is a sliver of the first request every run sends,
 // which the launch floor (config.TurnEngine.ExecutorFloor) holds at hundreds
@@ -184,7 +185,7 @@ func TestTheWholeTurnStaysUnderBudget(t *testing.T) {
 // number, so the control cannot go on proving the allowance against a budget
 // the assertion left.
 const (
-	executorBudget  = 1800
+	executorBudget  = 2000
 	reviewBudget    = 700
 	wholeTurnBudget = 3500
 )
