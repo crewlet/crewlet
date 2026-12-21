@@ -144,7 +144,7 @@ func relaunchTellsTheCallOnce(t *testing.T, run bridgedRun, turnID string, row s
 	logged := run.calls(t, turnID)
 	resumed := run.row(t, turnID)
 	resumed.Launch.HarnessEnd = sandbox.HarnessEndOwnRun
-	collectedFarBelow(&resumed.Launch)
+	collectedWhole(&resumed.Launch)
 	brief := relaunchedInPlace(t, run, runnerResume(resumeInput{Run: resumed, Bridged: logged,
 		BridgedRead: logged.Read(), State: execstate.State{Version: execstate.Version, Round: 1},
 		Asked: &sandbox.AskedRun{Question: row.Question, Answer: "Your call to read_page returned.",
@@ -420,7 +420,7 @@ func TestARunParkedBeforeItsCeilingCarriesOnUnderItsNewJobsTokenAlone(t *testing
 	}
 	resumed := resume.req.Run
 	resumed.Launch.HarnessEnd = sandbox.HarnessEndOwnRun
-	collectedFarBelow(&resumed.Launch)
+	collectedWhole(&resumed.Launch)
 	carried := run.launch(t, relaunchedContinuation(t, run, runnerResume(resumeInput{Run: resumed,
 		Bridged: resume.req.Bridged, BridgedRead: resume.req.BridgedRead,
 		State: state, Asked: resume.req.Asked}, nil, nil, nil)))

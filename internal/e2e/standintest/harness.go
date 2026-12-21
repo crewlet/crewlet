@@ -394,6 +394,12 @@ func Run(endpoint string) int {
 		fmt.Println(codingRelease())
 		return 0
 	}
+	if controlAsked(args) {
+		if err := answerControl(os.Stdin, os.Stdout); err != nil {
+			return fail("%v", err)
+		}
+		return 0
+	}
 	// THE PROMPT IS STDIN'S, as `-p` with no prompt reads it: the runner
 	// points it at the brief's file, which ends.
 	brief, err := io.ReadAll(os.Stdin)

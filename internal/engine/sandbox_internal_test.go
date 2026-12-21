@@ -1611,11 +1611,6 @@ func TestAFakeRunStatesWhatItsHarnesssRunnerStates(t *testing.T) {
 				want.DefersMCPAt())
 		}
 		defers = defers || want.DefersMCPAt() != 0
-		for _, model := range []string{"sonnet", "opus", "anthropic/claude-sonnet-4-5"} {
-			if got, pinned := fake.PinnedWindow(model), want.PinnedWindow(model); got != pinned {
-				t.Errorf("%s: the fake pins %s to %d, its runner to %d", name, model, got, pinned)
-			}
-		}
 	}
 	if !stated {
 		t.Error("no harness's runner says what switches its notes off, so the copy above proves nothing")

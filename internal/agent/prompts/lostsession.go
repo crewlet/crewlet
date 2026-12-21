@@ -50,7 +50,7 @@ type LostSession struct {
 }
 
 // HandedSummary is a session's newest summary as a brief hands it: its kept
-// end within the hand-over's bound (internal/agent/runner's handOverBytes),
+// end within the hand-over's bound (internal/engine's handOverBytes),
 // fenced as the seat's own past session where it is rendered.
 type HandedSummary struct {
 	// Text is the summary, the harness's model's words from what others

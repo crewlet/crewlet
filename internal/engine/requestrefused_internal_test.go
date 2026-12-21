@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/runner"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -105,5 +106,54 @@ func TestARunWhoseResumeItsHarnessRefusedIsRelaunchedFreshOnce(t *testing.T) {
 				t.Errorf("a refused resume ends the round on %q, want no provider's message", got)
 			}
 		})
+	}
+}
+
+// A RUN WHOSE CONTINUED SESSION NO LONGER FITS ITS MODEL IS RELAUNCHED FRESH,
+// ONCE, where it ended on that before any work: by the same carry a provider's
+// refusal takes and under its one guard. A session written under a larger window
+// that its harness cannot bring under this model's comes to this. A run that
+// worked first is collected, its work the round's, and so is one whose spend
+// nobody read, whose zero output says nothing; and it ends no turn on a message,
+// since no provider said one.
+//
+// Mutation: drop the case from sessionRefused, any one of its conditions, or
+// give it a guard of its own, and a row here fails.
+func TestARunWhoseContinuedSessionNoLongerFitsIsRelaunchedFreshOnce(t *testing.T) {
+	t.Parallel()
+	outgrown := sandbox.RunEnding{Error: "Prompt is too long", ContextExhausted: true, At: time.Now()}
+	run := func(followUp sandbox.FollowUpReason) sandbox.PendingRun {
+		return sandbox.PendingRun{TurnID: "t0", AgentHandle: "swe", SessionID: "sess-1", SandboxID: "box-1",
+			Launch: sandbox.LaunchRecord{ProviderKey: "plan", FollowUp: followUp}}
+	}
+	for name, tc := range map[string]struct {
+		in       resumeInput
+		relaunch bool
+	}{
+		"before any work": {resumeInput{Run: run(""), Ended: outgrown}, true},
+		"before any work, a selector's spend uncounted": {resumeInput{Run: run(""), Ended: outgrown,
+			SpendGap: types.SpendCut}, true},
+		"after a call": {resumeInput{Run: run(""), Ended: outgrown,
+			Bridged: sandbox.BridgeLog{Calls: []sandbox.BridgeCall{{}}}}, false},
+		"after it wrote":           {resumeInput{Run: run(""), Ended: outgrown, OutputTokens: 12}, false},
+		"its spend read by nobody": {resumeInput{Run: run(""), Ended: outgrown, SpendGap: types.SpendUnknown}, false},
+		"again after a relaunch": {resumeInput{Run: run(sandbox.FollowUpSessionRefused), Ended: outgrown},
+			false},
+		"a person's answer carries it on":   {resumeInput{Run: run(""), Ended: outgrown, Asked: &sandbox.AskedRun{}}, false},
+		"a lost host carries it on already": {resumeInput{Run: run(""), Ended: outgrown, Lost: &sandbox.LostRun{}}, false},
+	} {
+		in := tc.in
+		in.Refused = sessionRefused(t.Context(), in)
+		if (in.Refused != nil) != tc.relaunch {
+			t.Errorf("%s: sessionRefused = %+v, want relaunch %v", name, in.Refused, tc.relaunch)
+			continue
+		}
+		if want := (runner.Refused{Cause: executorkeep.LossContextExhausted, BoxKept: true}); in.Refused != nil &&
+			*in.Refused != want {
+			t.Errorf("%s: the carried round = %+v, want %+v", name, *in.Refused, want)
+		}
+		if got := refusedSaid(in); got != "" {
+			t.Errorf("%s: the round ends on %q, want no provider's message", name, got)
+		}
 	}
 }

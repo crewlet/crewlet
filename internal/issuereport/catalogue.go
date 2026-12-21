@@ -157,7 +157,9 @@ var sessionSizeBuckets = []string{
 // kindError is the turn loop's one kind: what nothing classified.
 const kindError = types.ErrorKindUnclassified
 
-// maxWindowFact bounds the integer facts.
+// maxWindowFact bounds the window a report names: sixteen times the largest a
+// harness reports today, 1,000,000 tokens. The figure is a box's word, so a
+// larger one is left out of the report, never sent and never its refusal.
 const maxWindowFact = 1 << 24
 
 // deferCauses is the closed set a hand-back's cause takes ([queue.DeferCauses]).
@@ -186,15 +188,16 @@ var catalogue = []Entry{{
 		"The engine retires a session that runs out, so each launch should run on another session: with " +
 		"`session_continued` false, none of them fit its model's context, and the brief or the window is the " +
 		"likelier cause; with it true, a session that ran out was continued anyway. `first_request` is how the " +
-		"engine judges a continued session of the run's harness: by the run's `window`, or in its `box`.",
+		"engine judges a continued session of the run's harness: by the `window` it pins the run to, or at " +
+		"the point the harness states in its `box`.",
 	Component: "internal/sandbox",
 	Site:      "internal/sandbox.collectedRecord",
 	Facts: []Fact{
-		// OPTIONAL: only the record of a harness the engine pins a window for carries it.
+		// OPTIONAL: only a run whose harness reported a window carries it.
 		{Key: FactContextWindowTokens, Type: FactInteger, Max: maxWindowFact, Optional: true, example: intFact(1_000_000)},
 		{Key: FactSessionSizeBucket, Type: FactEnum, Enum: sessionSizeBuckets, example: enumFact("512KiB-1MiB")},
 		{Key: FactSessionContinued, Type: FactBoolean, example: boolFact(true)},
-		{Key: FactFirstRequest, Type: FactEnum, Enum: firstRequests(), example: enumFact(string(harnessprofile.FirstRequestWindow))},
+		{Key: FactFirstRequest, Type: FactEnum, Enum: firstRequests(), example: enumFact(string(harnessprofile.FirstRequestBox))},
 	},
 	// TWO DEFECTS PER WAY A CONTINUED SESSION IS JUDGED, the code path that chose
 	// it: harnesses grouped so, since one identity per harness outgrows the

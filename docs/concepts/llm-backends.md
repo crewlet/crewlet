@@ -1143,9 +1143,8 @@ whatever the box's working directory. Auto memory is off here
 host keeps no seat's memory; in a box it is the seat's own, on as in a person's
 session and carried between its runs
 ([Where a seat's harness files are kept](code-sandbox.md#where-a-seats-harness-files-are-kept)).
-A box also pins the context Claude Code compacts at
-(`CLAUDE_CODE_AUTO_COMPACT_WINDOW`), the window of the run's own model, which
-neither a seat's environment nor an image moves
+Where a run compacts its context is left to its harness, which knows its model's
+window; only Codex's runs are still held to a window of the engine's
 ([What a continued launch costs](code-sandbox.md#what-a-continued-launch-costs)).
 See [A Claude
 Code run's session](code-sandbox.md#a-claude-code-runs-session) and [An

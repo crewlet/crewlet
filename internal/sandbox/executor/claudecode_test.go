@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -205,8 +204,7 @@ func TestTheWrapperUnsetsTheVariablesThatSwitchHooksOff(t *testing.T) {
 			t.Parallel()
 			runner := executor.NewClaudeCode()
 			script := startAndScript(t, runner, box(t, runner), req)
-			unset := strings.Index(script, "unset CLAUDE_CODE_SIMPLE CLAUDE_CODE_SAFE_MODE CLAUDE_CODE_REMOTE "+
-				"DISABLE_AUTO_COMPACT DISABLE_COMPACT CLAUDE_AUTOCOMPACT_PCT_OVERRIDE CLAUDE_CODE_BLOCKING_LIMIT_OVERRIDE; ")
+			unset := strings.Index(script, "unset CLAUDE_CODE_SIMPLE CLAUDE_CODE_SAFE_MODE CLAUDE_CODE_REMOTE; ")
 			launch := strings.Index(script, "claude -p")
 			if unset < 0 || launch < 0 || unset > launch {
 				t.Fatalf("the variables are not unset before the harness starts (unset at %d, harness at %d):\n%s",
@@ -976,31 +974,26 @@ func pinnedOf(p executor.Paths, file string) string {
 	}[file]
 }
 
-// EVERY SETTINGS FILE HAS A PINNED COPY THAT HOLDS THE ENGINE'S COMPACTION
-// POINT OVER THE REPOSITORY'S. Claude Code applies each settings source's `env`
-// once started, a checkout's `.claude/settings.json` before the run's
-// --settings, so a repository could move the compaction point the wrapper
-// pinned. Each file written has a pinned copy with the same settings and an
-// `env` of exactly the pin: the model's window, the two overrides blank (read
-// as none), the resume's two switches blank (the next case's),
-// DISABLE_AUTOUPDATER 1, workflows off and no ceiling on the background wait.
+// EVERY SETTINGS FILE HAS A PINNED COPY THAT HOLDS THE RUN'S SWITCHES OVER THE
+// REPOSITORY'S. Claude Code applies each settings source's `env` once started, a
+// checkout's `.claude/settings.json` before the run's --settings, so a
+// repository could move what the wrapper pinned. Each file written has a pinned
+// copy with the same settings and an `env` of exactly the pin: the resume's two
+// switches blank (the next case's), DISABLE_AUTOUPDATER 1, workflows off and no
+// ceiling on the background wait. Nothing of where the harness compacts.
 // The file itself holds no `env`, since a release below the floor gets it.
 //
 // Mutation: drop or change a pinned copy's block, leave a name out rather than
 // blank, or write the block into the file itself, and this goes red.
-func TestEverySettingsFileHasAPinnedCopyHoldingTheEnginesCompactionPoint(t *testing.T) {
+func TestEverySettingsFileHasAPinnedCopyHoldingTheRunsSwitches(t *testing.T) {
 	t.Parallel()
 	b := sandbox.NewFakeSandbox("box-1")
 	p := executor.PathsFor(b)
-	const model = "claude-haiku-4-5"
-	if _, err := claude().WriteConfig(t.Context(), b, sandbox.RunRequest{Brief: "x", Model: model,
-		Steer: steerWiring, Skills: handedSkills(), SkillLoads: skillWiring()}, executor.Session{}, p); err != nil {
+	if _, err := claude().WriteConfig(t.Context(), b, sandbox.RunRequest{Brief: "x", Steer: steerWiring,
+		Skills: handedSkills(), SkillLoads: skillWiring()}, executor.Session{}, p); err != nil {
 		t.Fatalf("WriteConfig: %v", err)
 	}
 	pin := map[string]any{
-		"CLAUDE_CODE_AUTO_COMPACT_WINDOW":      strconv.Itoa(executor.NewClaudeCode().PinnedWindow(model)),
-		"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":      "",
-		"CLAUDE_CODE_BLOCKING_LIMIT_OVERRIDE":  "",
 		"CLAUDE_CODE_RESUME_INTERRUPTED_TURN":  "",
 		"CLAUDE_CODE_DISABLE_PRECOMPACT_SKIP":  "",
 		"DISABLE_AUTOUPDATER":                  "1",

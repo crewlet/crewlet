@@ -220,7 +220,7 @@ func askedBoundary(boundary string) bool {
 // collection, stop or loss the receipts of the hooks' serves the copy holds
 // ([askedTakes]). A job not over, and one whose harness did not end its own
 // run where the runner counts no cut-off copy ([ThreadTraits.CountsCutOff]),
-// are counted [CountUnread] with no count read. The count carries the least window the run
+// are counted [CountUnread] with no count read. The count carries the window the run
 // reported ([Result.ReportedWindow]). Every read asks the newest summary where
 // summary says to ([Coordinator.asksSummary]). Held within [Coordinator.mainThreadWait],
 // armed here: past it the read ends where it is, the count is [CountUnread]

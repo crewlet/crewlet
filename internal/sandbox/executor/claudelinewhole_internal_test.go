@@ -1248,7 +1248,7 @@ func renderedContent(content json.RawMessage) (threadEstimate, bool) {
 		return estimateUnits(quotedUnits(content)), string(content) != `""`
 	case '[':
 	default:
-		return threadEstimate{}, false
+		return 0, false
 	}
 	var (
 		sum    threadEstimate

@@ -267,8 +267,9 @@ type Continuation struct {
 	SignInReplaced bool
 
 	// SessionRefused is a launch carrying on a round whose job's continued
-	// session was refused, by its provider or its harness ([Refused]):
-	// recorded on the new job, so that job is not carried on again for it.
+	// session was refused, by its provider or its harness, or no longer fits its
+	// model ([Refused]): recorded on the new job, so that job is not carried on
+	// again for it.
 	SessionRefused bool
 
 	// LimitedBeforeWork is a launch carrying on a round whose job met its
@@ -655,15 +656,14 @@ type SessionBasis struct {
 	Count         *sandbox.ResumedCount
 	CountProvider string
 
-	// Window is what the seat's executor chain may hold a run to:
-	// the least standard window over its members whose harness compacts by
-	// its window, on each one's route, since the launch picks its member
-	// only as it launches; Known only where every one is known
-	// ([sandbox.ExecutorWindow.Least]). What every path's first request is
-	// judged under ([firstRequest]), lowered where the copy's run reported a
-	// smaller window. Set on every basis the launcher answers, whether or not
-	// it names a session; zero, not Known, for a launcher that cannot say,
-	// which reads as a session that may compact.
+	// Window is the least window the engine pins a run of the seat's executor
+	// chain to, over the members whose harness it pins one for (Codex), since
+	// the launch picks its member only as it launches; Known only where every
+	// one is known ([sandbox.ExecutorWindow.Least]). What such a harness's
+	// first request is judged under ([firstRequest]), lowered where the copy's
+	// run reported a smaller window. Set on every basis the launcher answers,
+	// whether or not it names a session; zero, not Known, for a launcher that
+	// cannot say, which reads as a session that may compact.
 	Window sandbox.ExecutorWindow
 
 	// Traits is what the relaunch reads of each harness a session it may
