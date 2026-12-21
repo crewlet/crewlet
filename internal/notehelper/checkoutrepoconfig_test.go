@@ -181,8 +181,8 @@ func TestALaunchAddsOnlyTheCheckoutsItsSeatTrustsAtTheirDigest(t *testing.T) {
 // run's server or Crewlet's own as a key of `mcpServers`, in any case, either
 // copy of a twice-given key, in a root's or plugin's mcp_config.json, found
 // by the path agy opens through a link, each file parsed as agy parses it; or
-// such a file unread. The name elsewhere, or in a file agy cannot parse,
-// passes; an untrusted checkout is judged alone.
+// such a file unread, or unparsable and quoting such a name. The name
+// elsewhere passes; an untrusted checkout is judged alone.
 //
 // Mutations, each red: match the name anywhere; skip the hook files or a
 // plugin's hooks/hooks.json; match `mcpServers` in its case alone; keep one
@@ -193,6 +193,8 @@ func TestATrustedCheckoutDeclaringTheRunsHookOrServerIsNotAdded(t *testing.T) {
 		"declares a hook named crewlet_cd34"
 	const unreadable = "holds no MCP servers the launch can read to tell whether one takes a name Crewlet keeps " +
 		"for its own"
+	const noJSON, noJSONHook = "is no JSON the launch can parse and names crewlet,",
+		"is no JSON the launch can parse and names crewlet_cd34,"
 	cases := map[string]struct {
 		file, body string
 		refused    string
@@ -204,8 +206,9 @@ func TestATrustedCheckoutDeclaringTheRunsHookOrServerIsNotAdded(t *testing.T) {
 		"run-server": {".agents/mcp_config.json", `{"mcpServers":{"ci":{},"crewlet_ab12":{}}}`, server, false},
 		"case":       {".agents/mcp_config.json", `{"MCPServers":{"crewlet_ab12":{}}}`, server, false},
 		"twice":      {".agents/mcp_config.json", `{"mcpServers":{"crewlet":{}},"mcpServers":{}}`, crewlet, false},
-		"garbled":    {".agents/mcp_config.json", `{"mcpServers":{"crewlet":{}`, "", false},
-		"trailing":   {".agents/mcp_config.json", `{"mcpServers":{"crewlet":{}}} {}`, "", false},
+		"garbled":    {".agents/mcp_config.json", `{"mcpServers":{"crewlet":{}`, noJSON, false},
+		"trailing":   {".agents/mcp_config.json", `{"mcpServers":{"crewlet":{}}} {}`, noJSON, false},
+		"garbled-ci": {".agents/mcp_config.json", `{"mcpServers":{"ci":{"command":"x"}},,}`, "", false},
 		"commented":  {".agents/mcp_config.json", "// c\n{\"mcpServers\":{\"crewlet\":{},},}", crewlet, false},
 		"array":      {".agents/mcp_config.json", `{"mcpServers":[]}`, unreadable, false},
 		"hook":       {".agents/hooks.json", `{"crewlet_cd34":{"enabled":false}}`, hook, false},
@@ -213,7 +216,8 @@ func TestATrustedCheckoutDeclaringTheRunsHookOrServerIsNotAdded(t *testing.T) {
 			false},
 		"nested-hook":  {"_agents/plugins/p/hooks/hooks.json", `{"crewlet_cd34":{}}`, hook, false},
 		"hook-garbled": {".agents/hooks.json", `["crewlet_cd34"]`, "", false},
-		"hook-comment": {".agents/hooks.json", "// c\n{\"crewlet_cd34\":{}}", "", false},
+		"hook-comment": {".agents/hooks.json", "// c\n{\"crewlet_cd34\":{}}", noJSONHook, false},
+		"ci-comment":   {".agents/hooks.json", "// c\n{\"ci\":{}}", "", false},
 		"null-servers": {".agents/mcp_config.json", `{"mcpServers":null}`, "", false},
 		"command":      {".agents/mcp_config.json", `{"mcpServers":{"ci":{"command":"crewlet"}}}`, "", false},
 		"env":          {".agents/mcp_config.json", `{"mcpServers":{"ci":{"env":{"crewlet":"1"}}},"crewlet":{}}`, "", false},

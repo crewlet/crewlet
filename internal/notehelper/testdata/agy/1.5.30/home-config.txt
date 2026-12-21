@@ -9,7 +9,8 @@
 # (0 bytes); no hooks.json is written anywhere.
 #
 # How a file is parsed (M), the same at ~/.gemini/config/, a root spelling
-# (.agents/, _agent/) and a plugin with a plugin.json under
+# (.agents/, _agent/; the rows marked * at ~/.gemini/config/ and .agents/
+# alone) and a plugin with a plugin.json under
 # ~/.gemini/config/plugins/, .agents/plugins/ and
 # ~/.gemini/antigravity-cli/plugins/:
 #                          mcp_config.json   hooks.json
@@ -20,6 +21,11 @@
 #   # comment              NOT loaded        NOT loaded
 #   unquoted key           NOT loaded        NOT loaded
 #   text after the JSON    NOT loaded        NOT loaded
+#   * an unclosed /*, after
+#     it or on its own line NOT loaded       NOT loaded
+#   * a doubled comma (,,}
+#     {"a":{},,"x"}, {,"x") NOT loaded       NOT loaded
+#   * single-quoted keys   NOT loaded        NOT loaded
 #   empty, blank, null,
 #   a string, [], [{..}]   nothing           nothing
 #

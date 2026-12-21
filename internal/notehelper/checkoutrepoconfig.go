@@ -415,11 +415,12 @@ func readPaths(fsys fs.FS, roots, plugins, patterns []string) []configPath {
 
 // declares is what the file c of fsys does with one of names among the keys
 // keys reads of it, read as the harness parses it ([handedForm]'s jsonAs):
-// declares it, or holds none this can read; "" for neither. A file whose JSON
-// the harness cannot parse, or that holds no object, declares nothing: the
-// harness loads none of it, and the run's own servers and hooks still load
-// (measured on Antigravity CLI 1.5.30: empty, a comment alone, `null`, an
-// array, trailing text).
+// declares it, or holds none this can read; "" for neither. A file that parses
+// but holds no object declares nothing: the harness loads none of it, and the
+// run's own servers and hooks still load (measured on Antigravity CLI 1.5.30:
+// `null`, a string, an array). One that does not parse declares nothing
+// unless it holds one of names as a string ([quotesName]): every form of that
+// measured loaded nothing, but a form nobody measured may load.
 func declares(fsys fs.FS, c configPath, kind, plural string, names []string, as func(string, []byte) []byte,
 	keys func([]byte) ([]string, error)) string {
 	err := errNotFileOrDir
@@ -436,8 +437,12 @@ func declares(fsys fs.FS, c configPath, kind, plural string, names []string, as 
 		err = errors.New("past the bound a launch reads")
 	}
 	var declared []string
-	if raw = as(c.path, raw); err == nil && json.Valid(raw) && bytes.TrimLeft(raw, " \t\r\n")[0] == '{' {
-		declared, err = keys(raw)
+	if parsed := as(c.path, raw); err == nil && !json.Valid(parsed) {
+		if name := quotesName(raw, names); name != "" {
+			return "is no JSON the launch can parse and names " + name + ", a name Crewlet keeps for its own"
+		}
+	} else if err == nil && bytes.TrimLeft(parsed, " \t\r\n")[0] == '{' {
+		declared, err = keys(parsed)
 	}
 	if err != nil {
 		return "holds no " + plural + " the launch can read to tell whether one takes a name Crewlet keeps " +
@@ -446,6 +451,32 @@ func declares(fsys fs.FS, c configPath, kind, plural string, names []string, as 
 	for _, name := range names {
 		if slices.Contains(declared, name) {
 			return "declares " + kind + " named " + name + ", a name Crewlet keeps for its own"
+		}
+	}
+	return ""
+}
+
+// quotesName is the first of names raw holds as a JSON string, its escapes
+// decoded, or written whole between double quotes, which a string read from
+// the wrong quote still holds; "". Single quotes are no string to agy 1.5.30
+// (measured: a single-quoted key loads nothing).
+func quotesName(raw []byte, names []string) string {
+	var said []string
+	for i := bytes.IndexByte(raw, '"'); i >= 0; {
+		end := stringEnd(raw, i)
+		var s string
+		if json.Unmarshal(raw[i:end], &s) == nil {
+			said = append(said, s)
+		}
+		next := bytes.IndexByte(raw[end:], '"')
+		if next < 0 {
+			break
+		}
+		i = end + next
+	}
+	for _, name := range names {
+		if slices.Contains(said, name) || bytes.Contains(raw, []byte(`"`+name+`"`)) {
+			return name
 		}
 	}
 	return ""
@@ -470,7 +501,8 @@ func bomless(raw []byte) []byte { return bytes.TrimPrefix(raw, []byte("\xef\xbb\
 // jwccAsJSON is raw read as JSON with comments and commas (JWCC), as
 // Antigravity CLI 1.5.30 reads an mcp_config.json (measured: a `//` or
 // `/* */` comment and a trailing comma load its servers; a `#` comment, an
-// unquoted key and trailing text load none), as plain JSON: bomless, each
+// unquoted or single-quoted key, an unclosed `/*`, a doubled comma and
+// trailing text load none), as plain JSON: bomless, each
 // comment a blank and each comma before a closing `}` or `]` dropped, a
 // string's content kept. What is no JWCC stays no JSON.
 func jwccAsJSON(raw []byte) []byte {

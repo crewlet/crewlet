@@ -207,20 +207,23 @@ func TestARefusedHomeFailsTheLaunchOnALineOfItsOwn(t *testing.T) {
 	}
 }
 
-// A HOME FILE IS READ AS AGY PARSES IT (measured on 1.5.30): an
-// mcp_config.json as JSON with comments and trailing commas, a hooks.json as
-// plain JSON, either past a byte order mark, so a name there refuses the
-// start, while one only inside a comment, a string or a file agy cannot parse
-// or that holds no object declares nothing (agy loads none of it, the run's
-// own still load). A file past the bound read refuses: its tail is unread.
+// A HOME FILE IS READ AS AGY PARSES IT (measured on 1.5.30): mcp_config.json
+// as JSON with comments and trailing commas, hooks.json as plain JSON, past a
+// byte order mark, escapes decoded, so a name there refuses the start; one
+// inside a comment or a string, or in a file holding no object, declares
+// nothing. A file that does not parse refuses where it quotes a run's name (a
+// form nobody measured may load), and one past the bound read refuses.
 //
-// Mutations, each red: drop the BOM; read mcp_config.json as plain JSON, or
-// a hooks.json with comments; cut a comment inside a string; refuse a file
-// agy cannot parse, or that holds no object; read past no bound.
+// Mutations, each red: drop the BOM; read mcp_config.json as plain JSON, or a
+// hooks.json with comments; cut a comment inside a string; match a name by its
+// bytes; pass an unparsable file whatever it quotes, or refuse one quoting no
+// run's name; refuse a file holding no object; read past no bound.
 func TestAHomeFileIsReadAsAgyParsesIt(t *testing.T) {
 	t.Parallel()
 	const hook, server = "declares a hook named crewlet_cd34", "declares an MCP server named crewlet_ab12"
 	const unread = "holds no MCP servers the launch can read"
+	const noJSON, noJSONHook = "is no JSON the launch can parse and names crewlet_ab12",
+		"is no JSON the launch can parse and names crewlet_cd34"
 	const servers, hooks = ".gemini/config/mcp_config.json", ".agents/hooks.json"
 	const own = `{"mcpServers":{"crewlet_ab12":{}}}`
 	big := `{"mcpServers":{"ci":{}},"pad":"` + strings.Repeat("x", repoconfig.MaxBytes) + `","mcpServers":{"crewlet_ab12":{}}}`
@@ -234,10 +237,16 @@ func TestAHomeFileIsReadAsAgyParsesIt(t *testing.T) {
 		"servers quote":          {servers, `{"mcpServers":{"ci":{"a":"\"//"},"crewlet_ab12":{}}}`, server},
 		"servers in a comment":   {servers, `{"mcpServers":{} /* ,"mcpServers":{"crewlet_ab12":{}} */}`, ""},
 		"servers in a string":    {servers, `{"mcpServers":{"ci":{"command":"{\"crewlet_ab12\":{}}"}}}`, ""},
-		"servers hash comment":   {servers, "# c\n" + own, ""},
+		"servers escaped":        {servers, `{"mcpServers":{"crewlet\u005fab12":{}}}`, server},
+		"servers hash comment":   {servers, "# c\n" + own, noJSON},
 		"servers unquoted":       {servers, `{mcpServers:{crewlet_ab12:{}}}`, ""},
-		"servers trailing text":  {servers, own + " x", ""},
-		"servers open comment":   {servers, own + " /*", ""},
+		"servers single-quoted":  {servers, `{'mcpServers':{'crewlet_ab12':{}}}`, ""},
+		"servers trailing text":  {servers, own + " x", noJSON},
+		"servers open comment":   {servers, own + " /*", noJSON},
+		"servers open, ci":       {servers, `{"mcpServers":{"ci":{}}} /*`, ""},
+		"servers double comma":   {servers, `{"mcpServers":{"crewlet_ab12":{},,}}`, noJSON},
+		"servers commas, ci":     {servers, `{"mcpServers":{"ci":{},,}}`, ""},
+		"servers escaped, open":  {servers, `{"mcpServers":{"crewlet\u005fab12":{}}} /*`, noJSON},
 		"servers in an array":    {servers, "[" + own + "]", ""},
 		"servers null":           {servers, "null", ""},
 		"servers string":         {servers, `"crewlet_ab12"`, ""},
@@ -248,8 +257,12 @@ func TestAHomeFileIsReadAsAgyParsesIt(t *testing.T) {
 		"servers past the bound": {servers, big, unread},
 		"hooks":                  {hooks, `{"crewlet_cd34":{}}`, hook},
 		"hooks bom":              {hooks, "\ufeff" + `{"crewlet_cd34":{}}`, hook},
-		"hooks line comment":     {hooks, "// c\n" + `{"crewlet_cd34":{}}`, ""},
-		"hooks comma":            {hooks, `{"crewlet_cd34":{},}`, ""},
+		"hooks escaped":          {hooks, `{"crewlet\u005fcd34":{}}`, hook},
+		"hooks line comment":     {hooks, "// c\n" + `{"crewlet_cd34":{}}`, noJSONHook},
+		"hooks comment, ci":      {hooks, "// c\n" + `{"ci":{}}`, ""},
+		"hooks comma":            {hooks, `{"crewlet_cd34":{},}`, noJSONHook},
+		"hooks double comma":     {hooks, `{"ci":{},,"crewlet_cd34":{}}`, noJSONHook},
+		"hooks single-quoted":    {hooks, `{'crewlet_cd34':{}}`, ""},
 		"hooks in an array":      {hooks, `[{"crewlet_cd34":{}}]`, ""},
 		"hooks empty":            {hooks, "", ""},
 		"nested hooks comment":   {".agents/plugins/p/hooks/hooks.json", "// c\n" + `{"crewlet_cd34":{},}`, hook},
