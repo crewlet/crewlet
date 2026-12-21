@@ -247,13 +247,15 @@ var (
 
 // artifactFiles is what a Qwen Code run leaves in a box beside the shared
 // artefacts ([artifactHolder]): its settings ([Paths.QwenSettings], in its
-// work directory, never the home's own), which hold its key, the helper,
-// the hold client it imports and its configuration, a fresh session's copies of both, and where the run
-// began in its session.
+// work directory, never the home's own), which hold its key, Crewlet's
+// defaults, the helper, the hold client it imports and its configuration, a
+// fresh session's copies of both, and where the run began in its session. The
+// defaults outlive no launch: each writes them anew, and the helper merges a
+// box's own into them from that box's file, not from an earlier merge.
 func (QwenCode) artifactFiles(p Paths) []string {
-	return []string{p.QwenSettings(), p.QwenSettings() + ".fresh", p.QwenHelper(), p.HoldClient(), p.QwenHelperConfig(),
-		p.QwenHelperConfig() + ".fresh", p.QwenRunStart(), p.QwenUsageBefore(), p.QwenNoteHelper(), p.QwenCheckoutLaunch(),
-		p.QwenCheckoutSections(), p.QwenContextHomes()}
+	return []string{p.QwenSettings(), p.QwenSettings() + ".fresh", p.QwenSystemDefaults(), p.QwenHelper(),
+		p.HoldClient(), p.QwenHelperConfig(), p.QwenHelperConfig() + ".fresh", p.QwenRunStart(), p.QwenUsageBefore(),
+		p.QwenNoteHelper(), p.QwenCheckoutLaunch(), p.QwenCheckoutSections(), p.QwenContextHomes()}
 }
 
 // artifactDirs is the directory a Qwen Code run leaves of its own
