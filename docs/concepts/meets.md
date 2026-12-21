@@ -53,7 +53,7 @@ A member closes the meet with `close_meet` and the outcome: what was settled and
 
 A meet idle for an hour closes; its record is kept seven days after it closes.
 
-**Reading a meet.** `read_meet` answers a meet the seat called or was called to, from any later run of it: what it was for, who was in it, every message in order with its writer, and the outcome with who confirmed or objected. An agent that missed a meet reads it here. No transcript is stored beside the sessions and the event rows: the read is the meet's event rows, their words redacted as every audit row's are.
+**Reading a meet.** `read_meet` answers a meet the seat called or was called to, from any later run of it: what it was for, who was in it, every message in order with its writer, and the outcome with who confirmed or objected. An agent that missed a meet reads it here. No transcript is stored beside the sessions and the event rows: the read is the meet's event rows, their words redacted as every audit row's are. A node without `data` keeps no event history and reads no meet: it says instead that what the meet said to the seat is in the session of the seat's run that was in it, and what it settled is posted where the work lives.
 
 ---
 
