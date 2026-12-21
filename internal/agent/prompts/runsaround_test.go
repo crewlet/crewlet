@@ -7,6 +7,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/provenance"
+	"github.com/crewlet/crewlet/internal/toolname"
 )
 
 // A RUN'S MESSAGE IS TOLD AS INFORMATION IN ITS SENDER'S FENCE. It opens with a
@@ -72,6 +73,27 @@ func TestTheRunsAroundARunAreListedByWhomEachWorksFor(t *testing.T) {
 	}
 	if fences := provenance.Fences(got, token); len(fences) != 1 || !strings.Contains(fences[0], "add the logout button") {
 		t.Errorf("the same requester's title is not one fence: %q", fences)
+	}
+}
+
+// A RUN OF THE SAME SEAT IS MET, NOT MESSAGED: where a listed run is the
+// caller's own seat's, the section offers a meet with it by its turn id in
+// `runs`; beside another seat's runs alone it offers none, since `runs` names
+// only the caller's own.
+//
+// Mutation: drop the line, or write it whatever the runs' seats, and this goes
+// red.
+func TestTheRunsAroundOfferAMeetWithTheSeatsOwnRuns(t *testing.T) {
+	t.Parallel()
+	token := provenance.NewBoundary()
+	offer := "`" + toolname.CallMeet + "` with its turn id in `runs`"
+	own := RunsAround([]RunAround{{Turn: "run-b", Seat: "swe", OwnSeat: true, Stage: "running"}}, token)
+	if !strings.Contains(own, offer) {
+		t.Errorf("beside its own seat's run, a run is not offered a meet with it:\n%s", own)
+	}
+	other := RunsAround([]RunAround{{Turn: "run-q", Seat: "qa", Stage: "running"}}, token)
+	if strings.Contains(other, offer) {
+		t.Errorf("beside another seat's run alone, a run is offered a meet by `runs`:\n%s", other)
 	}
 }
 

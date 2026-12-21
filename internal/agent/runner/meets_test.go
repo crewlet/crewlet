@@ -30,17 +30,22 @@ func (d meetsDesk) MayCall(context.Context, *turnctx.Turn) bool { return d.may }
 // A run is offered the tools used inside a meet on every launch with a desk,
 // since a colleague's call joins it later and its offer cannot grow, and
 // `call_meet` beside them only where the desk says its turn may call one (its
-// depth, the chart); its surface holds all seven either way, for a rebuild,
-// and its system prompt tells it of calling only where it is offered the call.
-// A node with no desk offers none.
+// depth, the chart) or another run of its own seat is in flight, which a call
+// meets in that run and starts nothing for; its surface holds all seven either
+// way, for a rebuild, and its system prompt tells it of calling only where it
+// is offered the call. A node with no desk offers none.
 //
-// Mutation: offer call_meet whatever MayCall says (always-call), or offer the
-// six only with call_meet, and this goes red.
+// Mutation: offer call_meet whatever MayCall says (always-call), offer the
+// six only with call_meet, or offer it beside its own seat's run only where
+// MayCall says, and this goes red.
 func TestALaunchOffersTheMeetToolsAndCallMeetOnlyWhereItsTurnMayCall(t *testing.T) {
 	t.Parallel()
 	entries := []phase.Entry{{Key: "default", Provider: &scriptedProvider{}}}
+	own := []prompts.RunAround{{Turn: "t-2", Seat: "cto", OwnSeat: true, Stage: "running", SameRequester: true}}
+	other := []prompts.RunAround{{Turn: "t-3", Seat: "qa", Stage: "running", SameRequester: true}}
 	for name, tc := range map[string]struct {
 		desk       *meetsDesk
+		around     []prompts.RunAround
 		inside     bool
 		call       bool
 		callPrompt bool
@@ -48,12 +53,18 @@ func TestALaunchOffersTheMeetToolsAndCallMeetOnlyWhereItsTurnMayCall(t *testing.
 		"no desk":          {},
 		"at the depth cap": {desk: &meetsDesk{may: false}, inside: true},
 		"free to call":     {desk: &meetsDesk{may: true}, inside: true, call: true, callPrompt: true},
+		"at the cap beside its own seat's run": {desk: &meetsDesk{may: false}, around: own, inside: true,
+			call: true, callPrompt: true},
+		"at the cap beside another seat's run": {desk: &meetsDesk{may: false}, around: other, inside: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			opts := buildOpts{}
 			if tc.desk != nil {
 				opts.meets = *tc.desk
+			}
+			if tc.around != nil {
+				opts.runs = aroundRuns{around: tc.around}
 			}
 			_, req := launch(t, entries, opts, 1, "", nil)
 			active := req.Surface.Active()

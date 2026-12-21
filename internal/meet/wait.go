@@ -12,7 +12,8 @@ import (
 var ErrEveryoneWaits = errors.New("meet: everyone else in the meet waits already; say what they need, " +
 	"or leave the meet")
 
-// Wait is m with seat's run waiting on it for job until until, a zero until
+// Wait is m with the run of the participant key names waiting on it for job
+// until until, a zero until
 // being a run parked on it. A wait changes no audit row, so none is answered.
 //
 // A meet wait ends at ANY message, so the meet is stuck only once every seat
@@ -23,21 +24,21 @@ var ErrEveryoneWaits = errors.New("meet: everyone else in the meet waits already
 // record's revision makes it exact within one meet: of the last two seats to
 // wait at once, one is refused. A wait whose until has passed is no longer
 // live, so a wait call that ended without clearing its own blocks nobody.
-func (m Meet) Wait(seat, job string, until, now time.Time, speaks func(Participant) bool) (Meet, error) {
+func (m Meet) Wait(key, job string, until, now time.Time, speaks func(Participant) bool) (Meet, error) {
 	if job == "" {
 		return Meet{}, errors.New("meet: a wait needs the job that waits")
 	}
 	if !m.Open() {
 		return Meet{}, ErrClosed
 	}
-	i := m.indexOf(seat)
+	i := m.indexOf(key)
 	if i < 0 || m.Participants[i].State != StateJoined {
 		return Meet{}, ErrNotParticipant
 	}
 	now = now.UTC()
 	another := slices.ContainsFunc(m.Participants, func(q Participant) bool {
 		switch {
-		case q.Seat == seat:
+		case q.Key() == key:
 			return false
 		case q.State == StateCalled:
 			return true
@@ -54,12 +55,12 @@ func (m Meet) Wait(seat, job string, until, now time.Time, speaks func(Participa
 	return m.with(i, p), nil
 }
 
-// Unwait is m with seat's wait for job over: the wait call returned, or the
+// Unwait is m with the wait for job of the participant key names over: the wait call returned, or the
 // run parked on it was carried on. A seat not waiting for job is
 // [ErrNoChange], so a wait cleared already (by a close, a leave or a later
 // wait of the seat's) is left as it stands.
-func (m Meet) Unwait(seat, job string, at time.Time) (Meet, error) {
-	i := m.indexOf(seat)
+func (m Meet) Unwait(key, job string, at time.Time) (Meet, error) {
+	i := m.indexOf(key)
 	if i < 0 {
 		return Meet{}, ErrNotParticipant
 	}
@@ -71,19 +72,19 @@ func (m Meet) Unwait(seat, job string, at time.Time) (Meet, error) {
 	return m.with(i, p), nil
 }
 
-// Owed is every seat still in the meet, seat aside, asked after it last
-// spoke: who a wait that heard nothing names as not having answered.
-func (m Meet) Owed(seat string) []string {
+// Owed is the key of every participant still in the meet, key aside, asked
+// after it last spoke: who a wait that heard nothing names as not answering.
+func (m Meet) Owed(key string) []string {
 	var owed []string
 	for _, p := range m.Participants {
-		if p.Seat != seat && p.State.in() && p.Asked > p.Spoke {
-			owed = append(owed, p.Seat)
+		if p.Key() != key && p.State.in() && p.Asked > p.Spoke {
+			owed = append(owed, p.Key())
 		}
 	}
 	return owed
 }
 
-// Seated is how many seats are still in m: called or joined. Below two, a
+// Seated is how many participants are still in m: called or joined. Below two, a
 // meet has nobody left to answer anybody, and the engine closes it.
 func (m Meet) Seated() int {
 	n := 0

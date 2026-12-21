@@ -987,12 +987,42 @@ func (r *waiterRig) launchVia(ctx context.Context, m *Manager, req LaunchRequest
 		Resume: &resumeSpy{}, Audience: &audienceSpy{},
 		Lease: leased(rigLease),
 		Now:   func() time.Time { return r.now }, Mint: r.minted,
+		FreshSession: r.freshSession,
 	})
 	if err != nil {
 		r.t.Fatalf("NewCoordinator: %v", err)
 	}
 	r.t.Cleanup(c.Stop)
 	return c.Launch(ctx, m, req)
+}
+
+// A LAUNCH THAT CONTINUES NO SESSION OF ITS RUN'S SAYS SO, ONCE: the job it
+// opened, once recorded, is named to FreshSession, so the run's meets learn it
+// no longer holds what was said there; a launch that lost nothing names none.
+//
+// Mutation: tell FreshSession of every launch, or of none, and this goes red.
+func TestALaunchThatLostItsSessionSaysSoOnce(t *testing.T) {
+	t.Parallel()
+	rig := newWaiterRig(t)
+	rig.runner.Fresh = true
+	var told []string
+	rig.freshSession = func(_ context.Context, turnID, launch string) { told = append(told, turnID+"/"+launch) }
+	if _, err := rig.launchVia(t.Context(), rig.manager, launchReq("t0")); err != nil {
+		t.Fatalf("Launch t0: %v", err)
+	}
+	if len(told) != 0 {
+		t.Fatalf("a launch that lost nothing told %v", told)
+	}
+	req := launchReq("t1")
+	req.NotContinued = executorkeep.Lost(executorkeep.LossHarnessChanged, executorkeep.InsteadFresh,
+		"the member the launch picked runs another harness")
+	got, err := rig.launchVia(t.Context(), rig.manager, req)
+	if err != nil {
+		t.Fatalf("Launch t1: %v", err)
+	}
+	if want := []string{"t1/" + got.LaunchID}; !slices.Equal(told, want) {
+		t.Errorf("the launch told %v, want %v", told, want)
+	}
 }
 
 // THE ANNOUNCEMENT NAMES THE MEMBER THAT TOOK THE RUN, and its model: a fallback

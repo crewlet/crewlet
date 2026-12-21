@@ -221,7 +221,7 @@ type holdEnd struct {
 func hold(ctx context.Context, e *Engine, job string, meet uuid.UUID, bound time.Duration) <-chan holdEnd {
 	out := make(chan holdEnd, 1)
 	go func() {
-		heard, ended, err := e.holdInMeet(ctx, "swe", "run-1", job, meet, bound, nil)
+		heard, ended, err := e.holdInMeet(ctx, "swe", "swe", "run-1", job, meet, bound, nil)
 		out <- holdEnd{heard, ended, err}
 	}()
 	return out

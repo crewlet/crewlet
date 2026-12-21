@@ -252,16 +252,18 @@ func TestACallSomeNeededSeatCannotJoinStartsNothingAndNamesEverySeat(t *testing.
 	}
 }
 
-// THE MEET TOOLS ACT ONLY FOR A SEAT'S EXECUTOR RUN AND HOLD THEIR ARGUMENTS.
-// A call naming no job, or made for no seat, is refused as unavailable before
-// the engine is asked;
-// a message past its bound is refused, never cut; a summary is one line; a
-// call names at most meet.MaxColleagues colleagues, each an agent other than
-// the caller, once; an objection carries its reason; and the engine's refusal
-// is said as it words it, under its class.
+// THE MEET TOOLS ACT ONLY FOR A SEAT'S EXECUTOR RUN AND HOLD THEIR ARGUMENTS:
+// a call naming no job, or made for no seat, is refused as unavailable before
+// the engine is asked; a message past its bound is refused, never cut; a
+// summary is one line; a call names at least one colleague or run and at most
+// meet.MaxColleagues of both, each colleague an agent other than the caller
+// and each run by its turn id, once, never the calling run; an objection
+// carries its reason; and the engine's refusal is said as it words it, under
+// its class.
 //
 // Mutation: cut a long message to fit (cut-message), let a person be called,
-// or act for a run of no seat, and this goes red.
+// let the calling run be named, drop a run's default need, or act for a run
+// of no seat, and this goes red.
 func TestTheMeetToolsActOnlyForASeatsRunAndHoldTheirArguments(t *testing.T) {
 	t.Parallel()
 	turn, _ := readerTurn(t)
@@ -273,6 +275,18 @@ func TestTheMeetToolsActOnlyForASeatsRunAndHoldTheirArguments(t *testing.T) {
 			out = append(out, map[string]any{"handle": h})
 		}
 		return out
+	}
+	runs := func(turns ...string) []any {
+		var out []any
+		for _, id := range turns {
+			out = append(out, map[string]any{"turn_id": id})
+		}
+		return out
+	}
+	otherRun := "0190f3a8-0000-7000-8000-0000000000b2"
+	var manyRuns []string
+	for range meet.MaxColleagues {
+		manyRuns = append(manyRuns, uuid.NewString())
 	}
 	long := strings.Repeat("a", steer.MaxWakeRunes+1)
 	for name, tc := range map[string]struct {
@@ -300,6 +314,17 @@ func TestTheMeetToolsActOnlyForASeatsRunAndHoldTheirArguments(t *testing.T) {
 		"too many colleagues": {builtin.CallMeetTool, ctx, map[string]any{
 			"colleagues": colleagues(slices.Repeat([]string{"agent-ceo"}, meet.MaxColleagues+1)...),
 			"summary":    "s", "message": "hi"}, tools.RefusalInvalid},
+		"nobody to meet": {builtin.CallMeetTool, ctx, map[string]any{"summary": "s", "message": "hi"},
+			tools.RefusalInvalid},
+		"a run with no turn id": {builtin.CallMeetTool, ctx, map[string]any{
+			"runs": []any{map[string]any{"needed": true}}, "summary": "s", "message": "hi"}, tools.RefusalInvalid},
+		"the calling run": {builtin.CallMeetTool, ctx, map[string]any{
+			"runs": runs(turn.RunID), "summary": "s", "message": "hi"}, tools.RefusalInvalid},
+		"a run twice": {builtin.CallMeetTool, ctx, map[string]any{
+			"runs": runs(otherRun, otherRun), "summary": "s", "message": "hi"}, tools.RefusalInvalid},
+		"too many colleagues and runs": {builtin.CallMeetTool, ctx, map[string]any{
+			"colleagues": colleagues("agent-ceo"), "runs": runs(manyRuns...), "summary": "s", "message": "hi"},
+			tools.RefusalInvalid},
 		"an objection with no reason": {builtin.AnswerMeetOutcomeTool, ctx, map[string]any{"meet_id": sweepMeet,
 			"verdict": string(meet.VerdictObject)}, tools.RefusalInvalid},
 		"a verdict it does not take": {builtin.AnswerMeetOutcomeTool, ctx, map[string]any{"meet_id": sweepMeet,
@@ -318,9 +343,18 @@ func TestTheMeetToolsActOnlyForASeatsRunAndHoldTheirArguments(t *testing.T) {
 			}
 		})
 	}
+	desk := &meetDesk{}
+	if _, err := meetTool(t, desk, builtin.CallMeetTool).CallForTurn(ctx, turn, map[string]any{
+		"runs": []any{map[string]any{"turn_id": strings.ToUpper(otherRun)},
+			map[string]any{"turn_id": manyRuns[0], "needed": false}},
+		"summary": "s", "message": "hi"}); err != nil || desk.called == nil ||
+		!slices.Equal(desk.called.Runs, []builtin.MeetRun{{Turn: otherRun, Needed: true}, {Turn: manyRuns[0]}}) {
+		t.Errorf("a call of two runs alone reached the engine as %+v (%v), want both as the engine mints "+
+			"turn ids, the first needed", desk.called, err)
+	}
 	seatless, _ := readerTurn(t)
 	seatless.RunID, seatless.Seat = turn.RunID, nil
-	desk := &meetDesk{}
+	desk = &meetDesk{}
 	got, _ := meetTool(t, desk, builtin.SpeakInMeetTool).CallForTurn(ctx, seatless, map[string]any{
 		"meet_id": sweepMeet, "text": "hi"})
 	if tools.RefusalOf(got) != tools.RefusalUnavailable || desk.said != nil {

@@ -526,6 +526,12 @@ type CoordinatorOptions struct {
 	// best effort and never holds an ending. Nil leaves none.
 	MeetsLeft func(ctx context.Context, run PendingRun)
 
+	// FreshSession tells whom the run talks with live (the engine: its meets)
+	// that the job launch opened on turnID's row continues no session of the
+	// run's own ([LaunchRecord.NotContinued]): once, by the launch that decided
+	// it, once its job is recorded. Best effort; nil tells nobody.
+	FreshSession func(ctx context.Context, turnID, launch string)
+
 	// SteersConfirmed publishes, as delivered, every note and wake item a hook's
 	// serve to the run's job is recorded as having handed over ([readByServeOf]),
 	// the engine claiming each wake. Called on every Claude Code box read, asked
@@ -856,6 +862,8 @@ type Coordinator struct {
 	wakesEnded      func(ctx context.Context, run PendingRun, wakes []RunNote)
 	// meetsLeft is [CoordinatorOptions.MeetsLeft].
 	meetsLeft func(ctx context.Context, run PendingRun)
+	// onFreshSession is [CoordinatorOptions.FreshSession].
+	onFreshSession func(ctx context.Context, turnID, launch string)
 	// served is [CoordinatorOptions.Served].
 	served func(ctx context.Context, run PendingRun) []string
 	// seatCap is [CoordinatorOptions.SeatCap].
@@ -1210,6 +1218,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		steersConfirmed:    opts.SteersConfirmed,
 		wakesEnded:         opts.WakesEnded,
 		meetsLeft:          opts.MeetsLeft,
+		onFreshSession:     opts.FreshSession,
 		served:             opts.Served,
 		seatCap:            opts.SeatCap,
 		readings:           opts.Readings,
