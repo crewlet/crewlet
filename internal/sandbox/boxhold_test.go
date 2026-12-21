@@ -134,7 +134,8 @@ func (p *slowTakes) TakeBox(ctx context.Context, kept KeptBox, spec Spec) (Sandb
 // launch, its lease passed on, runs nothing; the second starts only once that
 // has let the box go.
 //
-// Mutation: take the box without waiting for its holder, and this goes red.
+// Mutation: take the box without waiting for its holder, or keep a launch's
+// boxes held once it returned, and this goes red.
 func TestATurnLaunchedAgainWaitsForItsCutLaunchToLeaveTheBox(t *testing.T) {
 	t.Parallel()
 	inBubble(t, func(t *testing.T) {
@@ -149,8 +150,11 @@ func TestATurnLaunchedAgainWaitsForItsCutLaunchToLeaveTheBox(t *testing.T) {
 			req := continuingBase("t3", base)
 			req.Session = runnerWrote(t, rig, req.Base, req.Turn.TurnID, nil)
 			done := make(chan error, 1)
+			// ON THE BUBBLE'S CLOCK: a box never let go fails here, not by a hang.
+			ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
 			go func() {
-				_, err := rig.coordinator.Launch(t.Context(), m, req)
+				defer cancel()
+				_, err := rig.coordinator.Launch(ctx, m, req)
 				done <- err
 			}()
 			synctest.Wait()
