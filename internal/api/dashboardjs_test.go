@@ -56,6 +56,7 @@ func servedTree(t *testing.T) string {
 // plausible in a diff and serves a blank page.
 func TestTheBuiltDashboardIsWhole(t *testing.T) {
 	t.Parallel()
+	requireBuiltDashboard(t)
 	served := servedTree(t)
 	shell, err := os.ReadFile(filepath.Join(served, "index.html"))
 	if err != nil {
@@ -249,7 +250,7 @@ var staticRef = regexp.MustCompile("[\"'`(](/static/[^\"'`)\\s]*[^/\"'`)\\s])[\"
 // is the failure a reader finds before a test does.
 func TestTheShellLoadsFromTheBinary(t *testing.T) {
 	t.Parallel()
-	c := embeddedDashboard.crawl
+	c := builtDashboard(t).crawl
 
 	// A bundled shell names few assets by design: an entry module, a vendor
 	// chunk, a stylesheet, an icon. The floor is what distinguishes that from
@@ -305,7 +306,7 @@ var hashedName = regexp.MustCompile(`^.+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$`)
 // file as well as its name.
 func TestEveryFileUnderAssetsIsContentHashed(t *testing.T) {
 	t.Parallel()
-	a := embeddedDashboard.app
+	a := builtDashboard(t).app
 
 	names := 0
 	err := fs.WalkDir(static.FS(), "dashboard/assets", func(p string, d fs.DirEntry, err error) error {
@@ -351,7 +352,7 @@ func TestEveryFileUnderAssetsIsContentHashed(t *testing.T) {
 // arrives, so the app's sheet ahead of the boot screen leaves a blank page.
 func TestTheBootScreenPaintsBeforeTheAppsSheet(t *testing.T) {
 	t.Parallel()
-	shell := string(mustFetch(t, embeddedDashboard.app, "/dashboard", "text/html"))
+	shell := string(mustFetch(t, builtDashboard(t).app, "/dashboard", "text/html"))
 	head, body, ok := strings.Cut(shell, "</head>")
 	if !ok {
 		t.Fatalf("the shell has no head:\n%s", shell)
@@ -367,12 +368,12 @@ func TestTheBootScreenPaintsBeforeTheAppsSheet(t *testing.T) {
 	if root < 0 || sheet == nil || sheet[0] < root {
 		t.Errorf("the app's sheet must follow the root element, so nothing above it waits for it:\n%s", body)
 	}
-	mustFetch(t, embeddedDashboard.app, "/static/dashboard/boot.css", "text/css")
+	mustFetch(t, builtDashboard(t).app, "/static/dashboard/boot.css", "text/css")
 }
 
 func TestTheShellFitsTheDashboardPolicy(t *testing.T) {
 	t.Parallel()
-	a := embeddedDashboard.app
+	a := builtDashboard(t).app
 
 	res := fetch(t, a, "/dashboard", nil)
 	if got := res.Header.Get("Content-Security-Policy"); got != pagepolicy.Dashboard {
@@ -404,7 +405,7 @@ func TestTheShellFitsTheDashboardPolicy(t *testing.T) {
 	// policy governs the whole document, so a sheet a screen loads later is
 	// refused exactly as the one the shell links is — and it is refused on
 	// that screen alone, where nothing else here would ever look.
-	sheets := embeddedDashboard.crawl.ofKind(".css")
+	sheets := builtDashboard(t).crawl.ofKind(".css")
 	if len(sheets) == 0 {
 		t.Error("no stylesheet was reached, so no url() was checked")
 	}
@@ -447,7 +448,7 @@ func sameOrigin(url string) bool {
 // their modules, this application's sheets last.
 func TestTheDesignSystemCascadesInOrder(t *testing.T) {
 	t.Parallel()
-	a := embeddedDashboard.app
+	a := builtDashboard(t).app
 	shell := mustFetch(t, a, "/dashboard", "text/html")
 
 	sheets := 0
@@ -516,7 +517,7 @@ func TestTheDesignSystemCascadesInOrder(t *testing.T) {
 // import answered empty.
 func TestNoLazyStylesheetCarriesTheDesignSystem(t *testing.T) {
 	t.Parallel()
-	c := embeddedDashboard.crawl
+	c := builtDashboard(t).crawl
 	for _, p := range c.problems {
 		t.Error(p)
 	}
@@ -783,7 +784,7 @@ func pricesInModule(module []byte) []priceFound {
 // crawl, lazy chunks included; protocol.js (static/protocol) is served by nobody.
 func TestTheDashboardRendersNoPrice(t *testing.T) {
 	t.Parallel()
-	c := embeddedDashboard.crawl
+	c := builtDashboard(t).crawl
 	// A crawl that lost a file would scan less than the engine serves and
 	// call it clean. TestTheShellLoadsFromTheBinary names each problem; this
 	// only refuses to vouch for a bundle it could not read whole.
@@ -899,7 +900,7 @@ func TestThePriceScanReadsWhatTheMinifierWrites(t *testing.T) {
 // from the binary, as text a browser shows.
 func TestTheNoticesAreServedAsText(t *testing.T) {
 	t.Parallel()
-	a := embeddedDashboard.app
+	a := builtDashboard(t).app
 	for _, url := range []string{
 		"/static/dashboard/THIRD_PARTY_NOTICES.txt",
 		"/static/dashboard/fonts/OFL.txt",
@@ -1095,7 +1096,7 @@ const (
 // largest first, because the fix is almost always in the biggest one.
 func TestTheDashboardFitsItsBudget(t *testing.T) {
 	t.Parallel()
-	c := embeddedDashboard.crawl
+	c := builtDashboard(t).crawl
 	if len(c.problems) > 0 {
 		t.Fatalf("the crawl could not read %d of the files the shell reaches, so their "+
 			"size is unknown; TestTheShellLoadsFromTheBinary names them", len(c.problems))
@@ -1113,7 +1114,7 @@ func TestTheDashboardFitsItsBudget(t *testing.T) {
 		if ext != ".js" && ext != ".css" {
 			continue
 		}
-		size := servedSize(t, embeddedDashboard.app, f.url)
+		size := servedSize(t, builtDashboard(t).app, f.url)
 		if initial[f.url] {
 			first = append(first, measured{f.url, size})
 			firstTotal += size
@@ -1191,7 +1192,7 @@ func TestTheDashboardFitsItsBudget(t *testing.T) {
 // directory. One that folded back would grow the first click into Gitlet.
 func TestGitletIsThreeChunks(t *testing.T) {
 	t.Parallel()
-	c := embeddedDashboard.crawl
+	c := builtDashboard(t).crawl
 	initial := initialLoad(c)
 	named := regexp.MustCompile(`^/static/dashboard/assets/(gitlet|repo|change)-[A-Za-z0-9_-]{8}\.js$`)
 	found := map[string][]string{}
@@ -1204,7 +1205,7 @@ func TestGitletIsThreeChunks(t *testing.T) {
 		if initial[f.url] {
 			t.Errorf("%s is in the initial load; Gitlet's chunks are fetched by its screens", f.url)
 		}
-		t.Logf("%s: %s gzipped", f.url, kib(servedSize(t, embeddedDashboard.app, f.url)))
+		t.Logf("%s: %s gzipped", f.url, kib(servedSize(t, builtDashboard(t).app, f.url)))
 	}
 	for _, chunk := range []string{"gitlet", "repo", "change"} {
 		if len(found[chunk]) != 1 {

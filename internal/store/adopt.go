@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"os"
 )
@@ -19,7 +18,7 @@ import (
 // both databases must already be CLOSED, since the advisory lock is on the
 // path, not the inode.
 func AdoptFile(ctx context.Context, live, prepared string) error {
-	for _, step := range adoptSteps(live, prepared) {
+	for _, step := range adoptSteps(live, prepared, Options{}) {
 		if err := step.run(ctx); err != nil {
 			return err
 		}
@@ -43,11 +42,12 @@ type adoptStep struct {
 // (storetest's fault injectors arm it). The order IS the crash matrix, and a
 // table is something a test can walk, cut at each step. See
 // TestTheAdoptsStepsRunInTheOrderItsCrashMatrixAssumes and
-// TestAnInterruptedAdoptionLeavesOneDatabaseOrTheOther.
-func adoptSteps(live, prepared string) []adoptStep {
+// TestAnInterruptedAdoptionLeavesOneDatabaseOrTheOther. opts is the
+// checkpoints' handle options, a case's driver hooks alone.
+func adoptSteps(live, prepared string, opts Options) []adoptStep {
 	return []adoptStep{
 		{"checkpoint the prepared file", func(ctx context.Context) error {
-			if err := checkpointAndClose(ctx, prepared); err != nil {
+			if err := checkpointAndClose(ctx, prepared, opts); err != nil {
 				return fmt.Errorf("store: adopt: prepare %s: %w", prepared, err)
 			}
 			return nil
@@ -69,7 +69,7 @@ func adoptSteps(live, prepared string) []adoptStep {
 				}
 				return fmt.Errorf("store: adopt: stat %s: %w", live, err)
 			}
-			if err := checkpointAndClose(ctx, live); err != nil {
+			if err := checkpointAndClose(ctx, live, opts); err != nil {
 				return fmt.Errorf("store: adopt: quiesce %s: %w", live, err)
 			}
 			return nil
@@ -103,7 +103,7 @@ func adoptSteps(live, prepared string) []adoptStep {
 // lock). A copy has no peer, since a restore moves it first. The file must
 // already be CLOSED by whoever opened it.
 func QuiesceCopy(ctx context.Context, path string) error {
-	if err := checkpointAndClose(ctx, path); err != nil {
+	if err := checkpointAndClose(ctx, path, Options{}); err != nil {
 		return fmt.Errorf("store: quiesce %s: %w", path, err)
 	}
 	if err := removeSidecars(path); err != nil {
@@ -127,26 +127,18 @@ func RemoveCopy(path string) error {
 	return remove(path + lockSuffix)
 }
 
-// checkpointAndClose opens path, folds its -wal into it, and closes.
+// checkpointAndClose opens path, folds its -wal into it, and closes: a
+// checkpoint that left any of the log out is an error ([Checkpoint]), so no
+// caller removes a sidecar still holding its pages.
 //
 // TRUNCATE rather than PASSIVE: passive leaves the -wal file in place with
 // its pages already applied, and the whole point here is that the database is
 // self-contained the instant this returns.
-func checkpointAndClose(ctx context.Context, path string) error {
-	pool, err := openPrepared(ctx, path, Options{MaxOpenConns: 1})
+func checkpointAndClose(ctx context.Context, path string, opts Options) error {
+	pool, err := openPrepared(ctx, path, Options{MaxOpenConns: 1, WrapDriver: opts.WrapDriver})
 	if err != nil {
 		return err
 	}
 	defer func() { _ = pool.Close() }()
-
-	// The three columns a checkpoint answers with are read and discarded:
-	// a busy checkpoint reports how much it could not fold, and this
-	// process is the only opener, so anything other than "everything" is a
-	// bug in the layer below rather than a condition to handle.
-	var busy, logFrames, checkpointed sql.NullInt64
-	if err := pool.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).
-		Scan(&busy, &logFrames, &checkpointed); err != nil {
-		return fmt.Errorf("store: checkpoint %s: %w", path, err)
-	}
-	return nil
+	return Checkpoint(ctx, pool, path)
 }
