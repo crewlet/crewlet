@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -51,7 +52,8 @@ func TestAKubernetesReadSizesNothingInTheBox(t *testing.T) {
 		}
 	}
 
-	file := filepath.Join(t.TempDir(), "f")
+	home := t.TempDir()
+	file := filepath.Join(home, "f")
 	content := make([]byte, 2*kubeBlock+5)
 	for i := range content {
 		content[i] = byte(i % 251)
@@ -67,7 +69,8 @@ func TestAKubernetesReadSizesNothingInTheBox(t *testing.T) {
 		"handed its blocks": {stdin: "1 1\n", want: content[kubeBlock : 2*kubeBlock]},
 		"let go":            {fails: true},
 	} {
-		cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", kubeOpen(file, kubeSought))
+		cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c",
+			kubeOnHost(kubeOpen(path.Join(DefaultHome, "f"), kubeSought), home))
 		cmd.Stdin = strings.NewReader(tc.stdin)
 		out, err := cmd.Output()
 		header, read, _ := bytes.Cut(out, []byte("\n"))
@@ -77,6 +80,11 @@ func TestAKubernetesReadSizesNothingInTheBox(t *testing.T) {
 		}
 	}
 }
+
+// kubeOnHost is a box's script as it runs on this host with home standing for
+// the box's home: its spelling moved, as kubetest moves a pod's. A box's file
+// scripts reach only a path under its home ([kubeWay]).
+func kubeOnHost(script, home string) string { return strings.ReplaceAll(script, DefaultHome, home) }
 
 // A KUBERNETES READ'S IDENTITY LINE IS HELD TO ITS BOUND ([kubeHeaderMost]):
 // a first line of the bound is read whole, and one a byte past it, or far past
