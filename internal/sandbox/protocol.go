@@ -1148,10 +1148,12 @@ type ExecOptions struct {
 	Env        map[string]string
 	Cwd        string
 	TimeoutSec float64
-	// Stdin is what a foreground command reads on its standard input, read
-	// while it runs and never after Exec returns; nil is an input already at
-	// its end. A detached job is handed none: it outlives the caller's reader,
-	// so StartBackground refuses one ([errBackgroundStdin]).
+	// Stdin is what a foreground command reads on its standard input; nil is
+	// an input already at its end. No Read starts after Exec returns, but one
+	// in flight then may finish later, its bytes dropped: the caller must not
+	// reuse or change the reader's source until that Read returns. A detached
+	// job is handed none: it outlives the caller's reader, so StartBackground
+	// refuses one ([errBackgroundStdin]).
 	Stdin io.Reader
 }
 
