@@ -338,8 +338,9 @@ const kubeRegular = `if [ -L "$p" ] || { [ -e "$p" ] && [ ! -f "$p" ]; }; then `
 // $t is created exclusively, as a local box creates its stage: a name taken
 // (another writer's stage, a link, a pipe) fails the write and stays. The
 // claim is said, so only a stage the script made is ever removed after it.
-// noclobber may still open a non-regular file planted between `[ -e ]` and
-// the shell's stat; the planter is the run's own user, so it gains nothing.
+// noclobber may still open a non-regular file, or a link to one, planted
+// between `[ -e ]` and the shell's stat; the planter is the run's own user,
+// so it gains nothing.
 func staging(abs, stage string) string {
 	return kubeWalked(abs, stage) + kubeRegular + "umask 077\n" +
 		`if [ -e "$t" ] || [ -L "$t" ] || ! ( set -C; : > "$t" ); then echo "$t is taken" >&2; exit 1; fi` +
