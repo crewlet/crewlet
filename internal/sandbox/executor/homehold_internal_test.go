@@ -916,6 +916,55 @@ func TestAHoldRefresherLivesNoLongerThanItsRun(t *testing.T) {
 	}
 }
 
+// A RUN WHOSE HOLD LAPSED BEFORE ITS SCRIPT IS REFUSED: where the entry its
+// records name is gone by the time its script starts (another hold dropped it
+// past the lease), the script stops before its harness, saying so and naming
+// the file; where it stands the script goes on. Every runner's script checks
+// in its prologue, before anything of its harness's.
+//
+// Mutations, each red: check nothing; refuse whatever stands; leave the check
+// out of the prologue.
+func TestARunWhoseHoldLapsedBeforeItsScriptIsRefused(t *testing.T) {
+	t.Parallel()
+	for _, dropped := range []bool{false, true} {
+		t.Run(map[bool]string{false: "its entry standing", true: "its entry dropped"}[dropped], func(t *testing.T) {
+			t.Parallel()
+			target := filepath.Join(t.TempDir(), "settings.json")
+			putAt(t, target, `{"theme":"dark"}`)
+			boxes, paths := linkedBoxes(t, 1, target, false)
+			box, p := boxes[0], paths[0]
+			if err := execOK(t.Context(), box, holdHomeShell(p.CopilotSettings(), p.CopilotHeldSettings()),
+				"holding"); err != nil {
+				t.Fatal(err)
+			}
+			entries, _ := filepath.Glob(target + heldShared + ".d/*")
+			if len(entries) != 1 {
+				t.Fatalf("the hold's entries are %q, want the run's alone", entries)
+			}
+			if dropped {
+				if err := os.Remove(entries[0]); err != nil {
+					t.Fatal(err)
+				}
+			}
+			res, err := box.Exec(t.Context(), heldStands(p)+"echo harness\n", sandbox.ExecOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ran := strings.Contains(res.Stdout, "harness")
+			if ran == dropped || (res.ExitCode == 0) == dropped {
+				t.Errorf("the script went on to its harness %v, exit %d, want %v (%q)", ran, res.ExitCode, !dropped,
+					res.Stderr)
+			}
+			if said := strings.Contains(res.Stderr, target+" was no longer held for the run as it started"); said != dropped {
+				t.Errorf("the script said its hold lapsed naming the file: %v, want %v (%q)", said, dropped, res.Stderr)
+			}
+		})
+	}
+	if p := PathsFor(sandbox.NewFakeSandbox("box-1")); !strings.Contains(endPrologue(p, sandbox.JobStopGrace), heldStands(p)) {
+		t.Error("a run's script checks nothing of its holds before its harness")
+	}
+}
+
 // countingSleep is a stand-in `sleep` in a new directory, each call a line in
 // its calls file and, where change is set, a new holder written into the lock
 // at lock, as another take of it would.
@@ -976,8 +1025,8 @@ func TestALockIsBrokenOnlyOnceItsHolderStoodStill(t *testing.T) {
 }
 
 // A RUN'S SCRIPT KEEPS ITS SHARED HOLDS LIVE: as it starts ([endPrologue]),
-// the entry each of the run's records names is touched, so a holder on
-// another host takes it as live, and an entry gone (released, or dropped as
+// the entry each of the run's records names is touched, so every other
+// holder takes it as live, and an entry gone (released, or dropped as
 // dead) is never made again. The refresher ends with the script.
 //
 // Mutations, each red: start no refresher; touch an entry that is gone into
@@ -1008,7 +1057,13 @@ func TestARunsScriptKeepsItsSharedHoldsLive(t *testing.T) {
 	// THE GONE ONE'S RECORDS SORT FIRST (codex-… before copilot-…), so it is
 	// passed over before the kept one is touched.
 	k := shellword.Quote(kept)
-	script := endPrologue(paths[0], time.Second) + `i=0; until [ "$(stat -c %Y ` + k + `)" -gt ` +
+	// THE REFRESHER ALONE: a script whose entry is gone as it starts is refused
+	// (TestARunWhoseHoldLapsedBeforeItsScriptIsRefused); one dropped later is
+	// never made again.
+	if !strings.Contains(endPrologue(paths[0], time.Second), heldRefresh(paths[0])) {
+		t.Error("a run's script starts no refresher of its holds")
+	}
+	script := heldRefresh(paths[0]) + `i=0; until [ "$(stat -c %Y ` + k + `)" -gt ` +
 		fmt.Sprint(then.Unix()) + ` ] || [ "$i" -ge 300 ]; do sleep 0.1; i=$((i+1)); done; [ "$i" -lt 300 ]`
 	if err := execOK(t.Context(), boxes[0], script, "starting a run's script"); err != nil {
 		t.Errorf("the run's script never touched its entry: %v", err)

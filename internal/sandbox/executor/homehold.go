@@ -211,6 +211,21 @@ func heldRefresh(paths Paths) string {
 		" || :; fi\n"
 }
 
+// heldStands is the shell, run by every run's script before its harness
+// writes anything ([endPrologue]), refusing the run where an entry its records
+// name ([heldTarget], [heldToken]) is gone: nothing touched it between its
+// hold and the script's start, so the lease lapsed and another hold dropped
+// it, and a harness writing now would write over the person's own unheld,
+// with nothing putting it back. The refusal names the file and says to launch
+// again.
+func heldStands(paths Paths) string {
+	return fmt.Sprintf(`for hrr in %[1]s/*%[2]s; do hrc=${hrr%%%[2]s}; `+
+		`[ -f "$hrr" ] && [ ! -L "$hrr" ] && [ -f "$hrc%[3]s" ] && [ ! -L "$hrc%[3]s" ] || continue; `+
+		`hsf=$(cat "$hrc%[3]s"); [ -e "$hsf%[4]s.d/$(cat "$hrr")" ] || { echo "crewlet: $hsf was no longer held `+
+		`for the run as it started (its hold lapsed and another run dropped it), so the run was not started: `+
+		`launch it again" >&2; exit 1; }; done`+"\n", shellword.Quote(paths.WorkDir()), heldToken, heldTarget, heldShared)
+}
+
 // heldRefreshStop is the line of the next job's clear, after [holdStops],
 // whose holdstop it uses, ending a refresher a run's script left
 // ([heldRefresh]) before the put-backs: it marks no entry of the next run's.
