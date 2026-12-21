@@ -75,6 +75,7 @@
   - `internal/sandbox/executor.TestAStoreATakeCannotKeepIsNamedWithItsSize`
   - `internal/sandbox/executor.TestAStoreNotRestoredWholeLeavesTheSeatsCopyStanding`
   - `internal/engine.TestATakesStoreIsSealedOrNamedWithItsSize`
+  - `internal/executordomain.TestAStoreIsMergedWholeByItsDigest`
   - `internal/executordomain.TestASetsStoresAreBoundedTogetherApartFromItsText`
 - **Tag-status:** unreleased
 
@@ -244,10 +245,14 @@ session's store is, so neither a freed page nor a write-ahead log carries one
 out of the box.
 
 What this decision refused of an archive holds of one store: of two turns that
-both changed it, the one applied last stands. It is taken because no other
-merge is the engine's to make. Merging rows needs the meaning of a schema its
-vendor changes at any release, and a wrong merge is a database the harness
-refuses to open, which loses all of it. The loss is held to the one file: the
-text beside it still merges by entry, and a store neither run changed is never
-written. A store is declared by path, never told by its bytes, so a harness's
-new database is not carried before it is measured.
+ran at once and both changed it, one's change is lost. The one applied first
+stands, and the other's run names its own as left out (`changed_meanwhile`):
+the first run is over by then, so letting the last one stand would lose a
+change no run names.
+
+No other merge is the engine's to make. Merging rows needs the meaning of a
+schema its vendor changes at any release, and a wrong merge is a database the
+harness refuses to open, which loses all of it. The loss is held to the one
+file: the text beside it still merges by entry, and a store neither run
+changed is never written. A store is declared by path, never told by its
+bytes, so a harness's new database is not carried before it is measured.

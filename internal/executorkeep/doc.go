@@ -108,9 +108,10 @@
 //
 // A STORE IS A BINARY FILE KEPT WHOLE ([FileChange.Binary]): a harness's own
 // SQLite database, which the take rebuilds clean of every scrubbed value before
-// it leaves the box, then seals once into its object. It merges as a
-// [WholeFile] on digests alone, never read nor handed to a model, and its row
-// carries no bytes. A set's stores are bounded together, apart from its text
+// it leaves the box, then seals once into its object. It is kept or not on
+// digests alone, never read nor handed to a model, and its row carries no
+// bytes; of two turns that both changed it, the one applied first stands and
+// the other's change is named ([LeftChangedMeanwhile]). A set's stores are bounded together, apart from its text
 // ([HarnessStoresMaxBytes], for the collector's grace), and none is evicted.
 // One the rebuild refuses is named [LeftStoreRefused]; one a restore could not
 // write as stored is [LeftNotRestored], and its stored copy stands.

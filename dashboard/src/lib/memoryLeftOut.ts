@@ -38,9 +38,11 @@ export const LEFT_OUT_WHY: Record<HarnessLeftOutWhy, string> = {
   place_unusable:
     "its directory is a link, lies below a file, or could not be emptied or made, so the launch did not restore it there",
   store_refused:
-    "a database that could not be rebuilt without the run's secrets, so the seat's stored copy stands",
+    "a database that could not be rebuilt without the run's secrets, or had no room to be, so the seat's stored copy stands",
   not_restored:
     "a database the launch could not write into the box, so the seat's stored copy stands",
+  changed_meanwhile:
+    "a database another turn changed while this one ran, so the other turn's copy stands",
 };
 
 /** Why a file was left out, in words, or as it came where a newer build named

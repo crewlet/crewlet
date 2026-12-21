@@ -859,13 +859,22 @@ func (p *harnessPlanner) captured(t HarnessTurn, f executorkeep.FileChange) (*st
 	return &c, nil
 }
 
-// applyStore plans a store's change by [executorkeep.MergeOn]'s rule for a whole
-// file, on digests alone, the store never read: the turn's copy where the turn
-// changed it from its base or its box was given none, the stored one where it
-// did not, and a removal where its box was given it and the turn removed it.
+// applyStore plans a store's change on digests alone, the store never read: the
+// turn's copy where the turn changed it from its base or its box was given
+// none, the stored one where it did not, and a removal where its box was given
+// it and the turn removed it. WHERE ANOTHER TURN CHANGED IT MEANWHILE the
+// stored copy stands and this turn's change is named
+// ([executorkeep.LeftChangedMeanwhile]): no merge holds both, and the turn
+// applied first is over, so its loss would be named on no run.
 func (p *harnessPlanner) applyStore(t HarnessTurn, f executorkeep.FileChange) {
 	was := p.stored(f.Path)
+	meanwhile := was != nil && was.Binary && was.Digest != f.Digest &&
+		(f.Base == nil || f.Base.Digest != was.Digest)
 	if f.Removed() {
+		if f.Base != nil && meanwhile {
+			p.leaveSized(f.Path, executorkeep.LeftChangedMeanwhile, was.Size)
+			return
+		}
 		if f.Base != nil && was != nil && !p.keep(f.Path) {
 			p.removes = append(p.removes, f.Path)
 			p.goneMark(f.Path)
@@ -882,7 +891,7 @@ func (p *harnessPlanner) applyStore(t HarnessTurn, f executorkeep.FileChange) {
 		store:   &plannedStore{digest: f.Digest, size: f.Size, object: *f.Object}}
 	switch wrote := f.Base == nil || f.Base.Digest != f.Digest; {
 	case p.noRoom[f.Path]:
-		p.leave(f.Path, executorkeep.LeftNoRoom)
+		p.leaveSized(f.Path, executorkeep.LeftNoRoom, f.Size)
 		return
 	case !wrote && (was == nil || !was.Binary || was.Executable == executable):
 		return // UNCHANGED from what its box was given: the stored copy, or its removal, stands
@@ -893,6 +902,9 @@ func (p *harnessPlanner) applyStore(t HarnessTurn, f executorkeep.FileChange) {
 		}
 		put.store = &plannedStore{digest: was.Digest, size: was.Size,
 			object: executorkeep.SealedObject{Object: was.Object, ContentKey: was.ContentKey}}
+	case meanwhile:
+		p.leaveSized(f.Path, executorkeep.LeftChangedMeanwhile, f.Size)
+		return
 	case was != nil && was.Binary && was.Digest == f.Digest && was.Executable == executable:
 		return
 	}

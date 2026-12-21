@@ -7517,8 +7517,8 @@ harness's `left_out` is what its newest apply left out, kept on the log beside
 its files so it outlives the run (`null` where it left nothing out): the turn
 whose take it was, when it was applied, each file with why (the reasons are
 [the take's](../concepts/code-sandbox.md#where-a-seats-harness-files-are-kept); a
-newer build's is sent as it came), a refused store's `size` in bytes with its
-write-ahead log's (absent for any other file) and how many `more`. No text: one
+newer build's is sent as it came), a database's `size` in bytes, with its
+write-ahead log's where the box held one (absent for any other file), and how many `more`. No text: one
 file's is the next route.
 
 ### `GET /agents/{id}/memory/harness/{harness}/file`

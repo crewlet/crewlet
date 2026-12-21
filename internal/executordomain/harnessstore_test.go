@@ -207,11 +207,16 @@ func storeBase(content []byte) *executorkeep.FileBase {
 }
 
 // A STORE IS MERGED WHOLE, BY ITS DIGEST, AND NEVER READ: a turn that changed
-// it from its base writes its copy over a newer stored one, a turn that left
-// it as its base keeps the stored one, a turn that removed what its box was
-// given removes it, and a turn that took none removes nothing. Mutations, each
-// red: write a store its turn left as its base; keep a store its turn removed;
-// remove one its box was never given.
+// it from its base writes its copy, a turn that left it as its base keeps the
+// stored one, a turn that removed what its box was given removes it, and a
+// turn that took none removes nothing. A CHANGE ANOTHER TURN MADE MEANWHILE IS
+// NEVER LOST UNNAMED: a turn that changed or removed it from an older base, or
+// made one where another turn had, leaves the stored copy standing and is told
+// so, with the store's size, while one whose launch restored that change
+// changes or removes it as any. Mutations, each red: write a store its turn
+// left as its base; remove one its box was never given; write, or remove, over
+// a change made meanwhile; drop its name; hold the stored copy to the turn's
+// own digest rather than its base's.
 func TestAStoreIsMergedWholeByItsDigest(t *testing.T) {
 	t.Parallel()
 	n := newWriteNode(t, openExecutorLog(t), "node-a")
@@ -242,10 +247,28 @@ func TestAStoreIsMergedWholeByItsDigest(t *testing.T) {
 	}
 
 	newer := storeChange(path, three, sealStore(t, objects, path, three))
+	unmade, removed := newer, executorkeep.FileChange{Path: path, Kind: executorkeep.FileMemory,
+		Format: executorkeep.WholeFile.Name(), Binary: true, Base: storeBase(one)}
 	newer.Base = storeBase(one)
-	applyTurn(t, w, turnOf(newTurnID(), newer))
-	if got := digestAt(); got != executorkeep.FileDigest(string(three)) {
-		t.Errorf("a turn that changed the store from an older base left %q; want its copy, newest wins", got)
+	for name, c := range map[string]struct {
+		change executorkeep.FileChange
+		size   int
+	}{"changed it from an older base": {newer, len(three)}, "made one of its own": {unmade, len(three)},
+		"removed the older copy": {removed, len(two)}} {
+		res := applyTurn(t, w, turnOf(newTurnID(), c.change))
+		want := []executorkeep.LeftOut{{Path: path, Why: executorkeep.LeftChangedMeanwhile, Size: int64(c.size)}}
+		if got := digestAt(); got != executorkeep.FileDigest(string(two)) || !slices.Equal(res.LeftOut.Files, want) {
+			t.Errorf("a turn that %s left %q and named %+v; want the other turn's copy standing and %+v",
+				name, got, res.LeftOut.Files, want)
+		}
+	}
+
+	later := newer
+	later.Base = storeBase(two)
+	res := applyTurn(t, w, turnOf(newTurnID(), later))
+	if got := digestAt(); got != executorkeep.FileDigest(string(three)) || !res.LeftOut.Empty() {
+		t.Errorf("a turn whose launch restored the other's change left %q and named %+v; want its copy and nothing",
+			got, res.LeftOut.Files)
 	}
 
 	untaken := executorkeep.FileChange{Path: path, Kind: executorkeep.FileMemory,
@@ -255,9 +278,9 @@ func TestAStoreIsMergedWholeByItsDigest(t *testing.T) {
 		t.Error("a turn whose box was never given the store removed it")
 	}
 	untaken.Base = storeBase(three)
-	applyTurn(t, w, turnOf(newTurnID(), untaken))
-	if got := digestAt(); got != "" {
-		t.Errorf("a turn that removed the store its box was given left %q", got)
+	res = applyTurn(t, w, turnOf(newTurnID(), untaken))
+	if got := digestAt(); got != "" || !res.LeftOut.Empty() {
+		t.Errorf("a turn that removed the store its box was given left %q and named %+v", got, res.LeftOut.Files)
 	}
 }
 

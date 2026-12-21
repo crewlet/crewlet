@@ -482,6 +482,11 @@ const (
 	// its object holds it: the harness ran without it, so what the box holds
 	// there is not the seat's to take, and the stored copy stands.
 	LeftNotRestored LeftOutReason = "not_restored"
+
+	// LeftChangedMeanwhile is a store the turn changed or removed that another
+	// turn had changed since this one's box was given it: a store merges
+	// whole, so the change applied first stands and this one is named.
+	LeftChangedMeanwhile LeftOutReason = "changed_meanwhile"
 )
 
 // LeftOutReasons are this build's reasons.
@@ -489,7 +494,7 @@ var LeftOutReasons = []LeftOutReason{LeftTooLarge, LeftNotText, LeftBadPath, Lef
 	LeftDelivered, LeftUnbased, LeftUnapplied, LeftReadersUnknown, LeftStillRunning, LeftUnkeyed, LeftOtherKey,
 	LeftInCheckout, LeftNeverCarried, LeftSetupUnknown, LeftUnlisted, LeftEvicted, LeftOutsideHome,
 	LeftHoldsHarnessFiles, LeftPlaceUnchecked, LeftPlaceUnusable, LeftHeldBySeat, LeftPlaceUntimed,
-	LeftStoreRefused, LeftNotRestored}
+	LeftStoreRefused, LeftNotRestored, LeftChangedMeanwhile}
 
 // Valid is whether r is one of this build's reasons.
 func (r LeftOutReason) Valid() bool { return slices.Contains(LeftOutReasons, r) }
@@ -500,9 +505,9 @@ type LeftOut struct {
 	Path string        `json:"path" untrusted:"name"`
 	Why  LeftOutReason `json:"why"`
 
-	// Size is a store's bytes with its write-ahead log's, as the box held
-	// them ([LeftStoreRefused]), so a reader sees what was not kept is a
-	// store and how big; 0 for every other file.
+	// Size is a store's bytes, with its write-ahead log's where its box held
+	// one ([LeftStoreRefused]), so a reader sees what was not kept is a store
+	// and how big; 0 for every other file.
 	Size int64 `json:"size,omitempty"`
 }
 
