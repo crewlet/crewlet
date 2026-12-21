@@ -309,10 +309,17 @@ const (
 	// relaunch among them, whose delivery that let go of), or one nothing
 	// served it.
 	HandBackNotHanded HandBackWhy = "not_handed"
+
+	// HandBackInAMeet is a meet's message, which its meet settled as the run
+	// took it, so no turn of its own would ever run it: it is answered in the
+	// meet, or the run leaves the meet. Only the engine, which opens the wake,
+	// can tell, so it refuses one before either write, and the record's rule
+	// ([handBackPlace]) does not hold it.
+	HandBackInAMeet HandBackWhy = "in_a_meet"
 )
 
 // Valid reports whether w is one this build names.
-func (w HandBackWhy) Valid() bool { return w == HandBackNotHanded }
+func (w HandBackWhy) Valid() bool { return w == HandBackNotHanded || w == HandBackInAMeet }
 
 // WakeRefused is the wakes a hand-back refused, by id, and why: nothing was
 // handed back ([PendingStore.HandBackWakes]).
