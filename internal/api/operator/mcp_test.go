@@ -438,9 +438,9 @@ func TestTheOperatorCatalogueIsDrawnFromTheSeatOne(t *testing.T) {
 		}
 	}
 	// AND THE TURN-ONLY TOOLS ARE ABSENT. A skill is loaded into a phase,
-	// and a colleague ask is answered by waking a seat — there is nobody
-	// here for either.
-	for _, name := range []string{"load_tool_skill", "a2a_ask"} {
+	// and a meet is called from a run its colleagues answer — there is
+	// nobody here for either.
+	for _, name := range []string{"load_tool_skill", "call_meet"} {
 		if slices.Contains(s.Tools(), name) {
 			t.Errorf("the operator surface offers %q, which only means something inside a turn", name)
 		}

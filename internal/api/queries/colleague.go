@@ -45,8 +45,8 @@ type colleagueAnswer struct {
 }
 
 // colleague resolves free text to a seat through the SAME four tiers an
-// agent's `lookup_colleague` and `a2a_ask` resolve through, so a person and an
-// agent reach the same seat. `match` is set only when the text names exactly
+// agent's `lookup_colleague` resolves through, so a person and an agent reach
+// the same seat. `match` is set only when the text names exactly
 // one seat (`agent/colleague`'s rule): the engine does not guess.
 //
 // THE CHAT-ID TIER IS AN ADMIN'S: contact identities are read only by whoever

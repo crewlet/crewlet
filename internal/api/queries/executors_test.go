@@ -311,8 +311,8 @@ func TestAParkedRunWhoseEndingIsDecidedIsPutToNobody(t *testing.T) {
 }
 
 // Telling somebody to "reply in the thread" when the run was started by a
-// schedule's fire, a task assignment or an A2A wake sends them to a thread that
-// does not exist: the last two store no conversation at all, and a fire stores
+// schedule's fire or a task assignment sends them to a thread that does not
+// exist: an assignment stores no conversation at all, and a fire stores
 // its schedule's, which nobody writes into — every later fire of the schedule
 // carries it, and none is ever offered to the run as a reply.
 //
@@ -331,7 +331,7 @@ func TestARunNoChatCanAnswerSaysSo(t *testing.T) {
 		sandbox.PendingRun{TurnID: "eventkey", AgentHandle: "swe", Status: sandbox.StatusAwaiting,
 			PartitionKey: "event:018f-…", ConversationKey: "event:018f-…",
 			CreatedAt: runBase.Add(time.Minute)},
-		// WHAT A TASK ASSIGNMENT OR AN A2A WAKE LEAVES: nothing at all.
+		// WHAT A TASK ASSIGNMENT LEAVES: nothing at all.
 		// Its trigger names neither key, so neither is stamped and neither
 		// is stored.
 		sandbox.PendingRun{TurnID: "none", AgentHandle: "swe", Status: sandbox.StatusAwaiting,
