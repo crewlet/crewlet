@@ -844,9 +844,12 @@ func TestAHoldWaitsOutAnotherHoldsLock(t *testing.T) {
 	if err = os.Chmod(bin+"/sleep", 0o700); err != nil {
 		t.Fatal(err)
 	}
+	// The line is read before the pipe closes: a reader gone first kills the
+	// stand-in's echo by SIGPIPE, and the hold, under set -e, with it.
 	waited := make(chan struct{})
 	go func() {
 		if f, err := os.Open(waits); err == nil {
+			_, _ = f.Read(make([]byte, 1))
 			_ = f.Close()
 		}
 		close(waited)
