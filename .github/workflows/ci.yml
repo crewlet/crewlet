@@ -444,7 +444,7 @@ jobs:
   dashboard-build:
     name: dashboard build
     runs-on: *linux
-    timeout-minutes: 10
+    timeout-minutes: 5 # slowest green 0.6
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - *setup-node
@@ -457,13 +457,15 @@ jobs:
         with:
           name: dashboard-build
           # Both trees under static/, so the artifact's root is static/ and a
-          # leg downloads it there. Hidden files too: the embed is `all:`.
+          # leg downloads it there. Hidden files too: the embed is `all:`. Kept
+          # and overwritten as `test-plan` is, for a leg re-run alone.
           path: |
             static/dashboard
             static/protocol
           include-hidden-files: true
           if-no-files-found: error
-          retention-days: 1
+          overwrite: true
+          retention-days: 30
 
   # ONE SHARD OF THE UNIT SUITE per leg, by Vitest's own deal (`--shard=I/N`):
   # an equal count of files each, every file in one shard, and a shard with none
@@ -1039,13 +1041,17 @@ jobs:
   # THE SUITE'S BUILD CACHE: every test package of both halves compiled as the
   # test targets compile them (`make test-prebuild`), the one entry every shard
   # restores. Main only, beside the shards: it serves the runs after this one.
+  # Over the dashboard build the shards download: package static embeds it, so
+  # compiled without it every package importing static would miss in a shard.
   suitebuild:
     name: suite build cache
+    needs: dashboard-build
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: *linux
     timeout-minutes: 25 # slowest green 10.8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - *dashboard-download
       - *setup-go
       - *go-caches
       - *gomod-restore
