@@ -84,12 +84,13 @@ func TestAQwenMetadataFileIsOneEntryPerMember(t *testing.T) {
 // TWO BOXES' TAKES OF ONE meta.json KEEP EACH ONE'S NEWER FACTS: a member one
 // side changed is that side's; where both changed a group, the group goes whole
 // to the side whose own time is later, whichever side's updatedAt is: the dream
-// to the box that dreamt, the extraction to the later one, a finished capacity
-// dream over a pending one; updatedAt is the later, and a member of no group
+// to the box that dreamt, the extraction to the later one, the capacity dream
+// to the later completed, else started; updatedAt is the later, and a member of no group
 // the later updatedAt's side's.
 //
 // Mutations, each red: merge whole (the later take's file); decide a group by
-// updatedAt; decide a group member by member; keep the earlier updatedAt.
+// updatedAt; decide a group member by member; keep the earlier updatedAt; time
+// a pending capacity batch by nothing.
 func TestTwoTakesOfQwensMetaKeepEachOnesNewerFacts(t *testing.T) {
 	t.Parallel()
 	base := qwenMeta(t, "version", 1, "updatedAt", "2026-12-20T08:00:00.000Z",
@@ -102,12 +103,12 @@ func TestTwoTakesOfQwensMetaKeepEachOnesNewerFacts(t *testing.T) {
 		"lastExtractionAt", "2026-12-21T09:05:00.000Z", "lastExtractionSessionId", "sa",
 		"legacyMemoryImport", "stored", "lastCapacityDream", map[string]any{"fingerprint": "c", "completedAt": "2026-12-21T09:01:00.000Z"})
 	// The turn's: a box that only extracted, later, and saw a session since the
-	// old dream; its capacity batch still pending.
+	// old dream; its capacity batch started before the other box's completed.
 	captured := qwenMeta(t, "version", 1, "updatedAt", "2026-12-21T10:00:00.000Z",
 		"lastDreamAt", "2026-12-19T08:00:00.000Z", "lastDreamSessionId", "s0", "recentSessionIdsSinceDream", []string{"s0", "sb"},
 		"lastExtractionAt", "2026-12-21T10:00:00.000Z", "lastExtractionSessionId", "sb",
 		"legacyMemoryImport", "captured", "lastCapacityDream", map[string]any{"fingerprint": "d",
-			"pending": map[string]any{"startedAt": "2026-12-21T09:30:00.000Z", "inputHashes": []string{"h"}}})
+			"pending": map[string]any{"startedAt": "2026-12-21T08:50:00.000Z", "inputHashes": []string{"h"}}})
 	got := qwenMerged(t, stored, base, captured)
 	want := map[string]any{
 		"lastDreamAt": "2026-12-21T09:00:00.000Z", "lastDreamSessionId": "sa", // the box that dreamt
@@ -123,7 +124,17 @@ func TestTwoTakesOfQwensMetaKeepEachOnesNewerFacts(t *testing.T) {
 		t.Errorf("the dream's group split: recentSessionIdsSinceDream merged as %v, want the dreaming box's []", ids)
 	}
 	if c, _ := got["lastCapacityDream"].(map[string]any); c["fingerprint"] != "c" {
-		t.Errorf("lastCapacityDream merged as %v, want the finished one over the pending", got["lastCapacityDream"])
+		t.Errorf("lastCapacityDream merged as %v, want the one completed after the other started", got["lastCapacityDream"])
+	}
+
+	// Two pending capacity batches: the later started stands.
+	pending := func(fingerprint, started string) string {
+		return qwenMeta(t, "version", 1, "lastCapacityDream", map[string]any{"fingerprint": fingerprint,
+			"pending": map[string]any{"startedAt": started}})
+	}
+	if c, _ := qwenMerged(t, pending("late", "2026-12-21T09:30:00.000Z"), qwenMeta(t, "version", 1),
+		pending("early", "2026-12-21T09:00:00.000Z"))["lastCapacityDream"].(map[string]any); c["fingerprint"] != "late" {
+		t.Errorf("of two pending capacity batches the merge kept %v, want the later started", c)
 	}
 
 	// One side alone: the kept copy changed nothing the turn did not, so the turn's stands.

@@ -31,7 +31,8 @@ type qwenMetaGroup struct {
 // qwenMetaGroups are the fields 0.28.4 and 0.30.9 write together (read: their
 // bundles): the dream's (updateDreamMetadataResult and the dream's completion,
 // 0.30.9's user dream adding batchRound), the extraction's (bumpMetadata) and
-// 0.30.9's capacity dream's one object.
+// 0.30.9's capacity dream's one object, timed by when it completed, else when
+// its pending batch started.
 var qwenMetaGroups = []qwenMetaGroup{
 	{fields: []string{"lastDreamAt", "lastDreamSessionId", "lastDreamTouchedTopics", "lastDreamStatus",
 		"recentSessionIdsSinceDream", "batchRound"}, stamp: qwenStampOf("lastDreamAt")},
@@ -40,9 +41,15 @@ var qwenMetaGroups = []qwenMetaGroup{
 	{fields: []string{"lastCapacityDream"}, stamp: func(fields map[string]string) time.Time {
 		var capacity struct {
 			CompletedAt string `json:"completedAt"`
+			Pending     struct {
+				StartedAt string `json:"startedAt"`
+			} `json:"pending"`
 		}
 		_ = json.Unmarshal(qwenMetaValue(fields["lastCapacityDream"]), &capacity)
-		return qwenTime(capacity.CompletedAt)
+		if at := qwenTime(capacity.CompletedAt); !at.IsZero() {
+			return at
+		}
+		return qwenTime(capacity.Pending.StartedAt)
 	}},
 }
 
