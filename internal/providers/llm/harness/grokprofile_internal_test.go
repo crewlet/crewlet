@@ -283,9 +283,15 @@ func TestGrokPrunesWhatACallLeaves(t *testing.T) {
 // 2.0.25 answered it (harnessprofile/testdata/grok/refresh.measured.txt):
 // `login` writes the login and the config file the real one leaves beside it,
 // `whoami --format json` says whether auth.json holds a session and exits 0
-// either way, and `logout` empties auth.json, leaving loggedOut as its trace.
-func grokStandIn(t *testing.T, login []byte, loggedOut string) string {
+// either way, and `logout` of a session empties auth.json, leaving loggedOut as
+// its trace (and, unconfirmed, the line Cursor's silence prints), while with
+// none it says "No cached session to log out of." and leaves no trace.
+func grokStandIn(t *testing.T, login []byte, loggedOut string, unconfirmed bool) string {
 	t.Helper()
+	said := ""
+	if unconfirmed {
+		said = ` && echo "The server sign-out could not be confirmed, so this login's session may stay active until it expires." >&2`
+	}
 	// In a directory of its own: the entry keeps its state under <StateDir>/grok.
 	bin := filepath.Join(t.TempDir(), "grok")
 	script := `#!/bin/sh
@@ -296,7 +302,8 @@ login) mkdir -p "$HOME/.grok" && printf '%s' '` + string(login) + `' > "$f" &&
 "whoami --format json") if grep -q '"key"' "$f" 2>/dev/null; then
 	echo '{"status": "authenticated", "isAuthenticated": true, "message": "Logged in (unable to fetch user details)"}'
 	else echo '{"status": "unauthenticated", "isAuthenticated": false, "message": "Not logged in"}'; fi ;;
-logout) printf '{}' > "$f" && : > '` + loggedOut + `' && echo 'Logged out' >&2 ;;
+logout) if grep -q '"key"' "$f" 2>/dev/null; then printf '{}' > "$f" && : > '` + loggedOut + `' &&
+	echo 'Logged out' >&2` + said + `; else echo 'No cached session to log out of.' >&2; fi ;;
 *) echo "grok: unexpected arguments: $*" >&2; exit 2 ;;
 esac
 `
@@ -313,30 +320,12 @@ esac
 //
 // Mutations, each red: drop login_args (the login is refused), add --oauth to
 // it or drop whoami's --format json (the stand-in refuses), drop
-// status_fields.signed_in (signed in after the logout), drop logout_args
-// (Cursor's session is never ended), name another login file throughout the
-// profile (nothing was left where the entry reads its login).
+// status_fields.signed_in (signed in after the logout), drop logout_args or
+// remove the login before it runs (Cursor's session is never ended), name
+// another login file throughout the profile (nothing left where it is read).
 func TestGrokSignsInReportsAndSignsOutWithItsOwnCommands(t *testing.T) {
 	t.Parallel()
-	claims := base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"user_01FAKE","exp":4102444800}`))
-	login, err := json.Marshal(map[string]any{"cursor::session": map[string]any{
-		"key": "eyJhbGciOiJub25lIn0." + claims + ".c2ln", "auth_mode": "oidc",
-		"refresh_token": "fake-refresh", "expires_at": "2100-01-01T00:00:00Z",
-		"user_id": "user_01FAKE", "email": "nobody@example.com",
-		"oidc_issuer": "https://cursor.com", "api_origin": "https://api2.cursor.sh",
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	loggedOut := filepath.Join(t.TempDir(), "logged-out")
-	dir := t.TempDir()
-	t.Cleanup(func() { forgetWorkspace(dir) })
-	p, err := New(Config{Key: "grok", Model: "grok-4", Harness: "grok", StateDir: dir,
-		Timeout: 20 * time.Second, MaxConcurrent: 1, Auth: Auth{Mode: AuthSubscription},
-		Overrides: map[string]any{"binary": grokStandIn(t, login, loggedOut)}})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
+	p, login, loggedOut := grokEntry(t, false)
 	var errOut bytes.Buffer
 	if err := p.BrokerLogin(t.Context(), ownTime, nil, &bytes.Buffer{}, &errOut); err != nil {
 		t.Fatalf("crewlet llm login: %v\n%s", err, errOut.String())
@@ -355,7 +344,7 @@ func TestGrokSignsInReportsAndSignsOutWithItsOwnCommands(t *testing.T) {
 		t.Fatalf("crewlet llm logout: %v\n%s", err, errOut.String())
 	}
 	if _, err := os.Stat(loggedOut); err != nil {
-		t.Errorf("grok logout never ran (%v): Cursor's session outlives the logout", err)
+		t.Errorf("grok logout never ended a session (%v): Cursor's session outlives the logout", err)
 	}
 	if _, err := os.Stat(creds); !os.IsNotExist(err) {
 		t.Errorf("the login outlived the logout (%v)", err)
@@ -363,6 +352,63 @@ func TestGrokSignsInReportsAndSignsOutWithItsOwnCommands(t *testing.T) {
 	if got, err := p.LoginStatus(t.Context()); err != nil || got.State != LoginSignedOut {
 		t.Errorf("signed out, the status is %+v (%v), want signed out: whoami exits 0 either way", got, err)
 	}
+}
+
+// A LOGOUT CURSOR NEVER CONFIRMED FAILS: grok 2.0.25 exits 0 then too, saying
+// "The server sign-out could not be confirmed" (its record), and a logout
+// reported done would leave an operator believing a session revoked that stays
+// live until it expires. The login still goes, as for any vendor failure.
+//
+// Mutations, each red: drop grok's logout_failure_markers, or stop reading
+// what the logout said.
+func TestAGrokLogoutCursorNeverConfirmedFails(t *testing.T) {
+	t.Parallel()
+	p, _, loggedOut := grokEntry(t, true)
+	var errOut bytes.Buffer
+	if err := p.BrokerLogin(t.Context(), ownTime, nil, &bytes.Buffer{}, &errOut); err != nil {
+		t.Fatalf("crewlet llm login: %v\n%s", err, errOut.String())
+	}
+	err := p.Logout(t.Context(), &bytes.Buffer{}, &errOut)
+	if err == nil || !strings.Contains(err.Error(), "did not finish") ||
+		!strings.Contains(err.Error(), "could not be confirmed") {
+		t.Errorf("a logout Cursor never confirmed returned %v, want a vendor logout that did not finish, "+
+			"naming grok's line", err)
+	}
+	if !strings.Contains(errOut.String(), "could not be confirmed") {
+		t.Errorf("grok's own line did not reach the operator: %q", errOut.String())
+	}
+	if _, err := os.Stat(loggedOut); err != nil {
+		t.Errorf("grok logout never ran (%v)", err)
+	}
+	if _, err := os.Stat(filepath.Join(p.ws.CredentialsDir(), "auth.json")); !os.IsNotExist(err) {
+		t.Errorf("the login outlived the logout (%v): an unconfirmed revocation still removes it", err)
+	}
+}
+
+// grokEntry is a grok entry on the built-in profile whose binary is
+// [grokStandIn], with the login it writes and the trace its logout leaves.
+func grokEntry(t *testing.T, unconfirmed bool) (p *Provider, login []byte, loggedOut string) {
+	t.Helper()
+	claims := base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"user_01FAKE","exp":4102444800}`))
+	login, err := json.Marshal(map[string]any{"cursor::session": map[string]any{
+		"key": "eyJhbGciOiJub25lIn0." + claims + ".c2ln", "auth_mode": "oidc",
+		"refresh_token": "fake-refresh", "expires_at": "2100-01-01T00:00:00Z",
+		"user_id": "user_01FAKE", "email": "nobody@example.com",
+		"oidc_issuer": "https://cursor.com", "api_origin": "https://api2.cursor.sh",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	loggedOut = filepath.Join(t.TempDir(), "logged-out")
+	dir := t.TempDir()
+	t.Cleanup(func() { forgetWorkspace(dir) })
+	p, err = New(Config{Key: "grok", Model: "grok-4", Harness: "grok", StateDir: dir,
+		Timeout: 20 * time.Second, MaxConcurrent: 1, Auth: Auth{Mode: AuthSubscription},
+		Overrides: map[string]any{"binary": grokStandIn(t, login, loggedOut, unconfirmed)}})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	return p, login, loggedOut
 }
 
 // A GROK CALL STARTS WITH NOTHING FROM ITS HOME THAT THE PROFILE DOES NOT WRITE,

@@ -376,7 +376,16 @@ func (p *Provider) Logout(ctx context.Context, out, errOut io.Writer) error {
 	}
 	var vendorErr error
 	if len(p.profile.LogoutArgs) > 0 {
-		_, vendorErr = p.runInCredentialHome(ctx, syncRefresh, nil, p.profile.LogoutArgs, nil, out, errOut)
+		watch := &logoutWatch{markers: p.profile.LogoutFailureMarkers}
+		watch.split.on = watch.line
+		said := io.Writer(watch)
+		if errOut != nil {
+			said = io.MultiWriter(errOut, watch)
+		}
+		_, vendorErr = p.runInCredentialHome(ctx, syncRefresh, nil, p.profile.LogoutArgs, nil, out, said)
+		if vendorErr == nil {
+			vendorErr = watch.unconfirmed()
+		}
 	}
 	unlock, err := p.ws.lockShared(ctx)
 	if err != nil {
@@ -414,6 +423,39 @@ func (p *Provider) Logout(ctx context.Context, out, errOut io.Writer) error {
 			p.ws.CredentialsDir(), p.harness, vendorErr)
 	}
 	return nil
+}
+
+// logoutWatch reads a vendor's logout's stderr, as it passes to the operator,
+// for the profile's logout_failure_markers: a logout that exited 0 saying the
+// vendor never confirmed it (Grok Build 2.0.25, its record) did not revoke
+// the login, so it fails as one that exited non-zero does.
+type logoutWatch struct {
+	markers []string
+	split   lineSplitter
+	said    string
+}
+
+func (w *logoutWatch) Write(b []byte) (int, error) {
+	w.split.write(b)
+	return len(b), nil
+}
+
+func (w *logoutWatch) line(l string) {
+	l = strings.TrimSpace(ansiEscape.ReplaceAllString(l, ""))
+	if w.said == "" && slices.ContainsFunc(w.markers, func(m string) bool { return strings.Contains(l, m) }) {
+		w.said = l
+	}
+}
+
+// unconfirmed is the error a marker made of the logout, nil where none was said.
+func (w *logoutWatch) unconfirmed() error {
+	if rest := w.split.rest(); len(rest) > 0 {
+		w.line(string(rest))
+	}
+	if w.said == "" {
+		return nil
+	}
+	return fmt.Errorf("it exited 0 but said %q", w.said)
 }
 
 // discardLoginHome empties the login home of a login a command left there and
