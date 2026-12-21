@@ -7,9 +7,10 @@
 # All three work on git history, which no Go test reaches, and regress
 # silently: a maker whose R misses part of B leaves a build on main, and a
 # check that stops failing publishes a tag whose `go install` embeds no
-# dashboard, or one its source never built. Each case builds a throwaway repository and runs the REAL scripts
-# against it, with the person's git environment and configuration out of
-# reach, as check-signoff_test.sh says why.
+# dashboard, or one its source never built. Each case builds a throwaway
+# repository and runs the REAL scripts against it, with the person's git
+# environment and configuration out of reach, as check-signoff_test.sh says why.
+# The builds are stand-ins; release-check.yml rehearses the real one.
 set -euo pipefail
 
 for name in $(compgen -e); do
@@ -32,6 +33,16 @@ export GIT_AUTHOR_DATE='2026-01-01T00:00:00Z' GIT_COMMITTER_DATE='2026-01-01T00:
 mkdir -p "$HOME"
 git config --global user.name 'Release Bot'
 git config --global user.email 'release-bot@example.com'
+
+# The node the rebuild asks its version, whichever the machine has.
+fakenode() { # <dir> <version>
+	mkdir -p "$TMPROOT/$1"
+	printf '#!/bin/sh\necho %s\n' "$2" >"$TMPROOT/$1/node"
+	chmod +x "$TMPROOT/$1/node"
+}
+fakenode node v26.3.1
+fakenode othernode v26.4.0
+export PATH="$TMPROOT/node:$PATH"
 
 pass=0
 fail=0
@@ -123,6 +134,9 @@ rebuild "a file only the tag has fails, naming it" fail "D	static/dashboard/asse
 	"rm static/dashboard/assets/index-abc.js"
 rebuild "a file only the rebuild has fails, naming it" fail "A	static/protocol/extra.js" \
 	"echo extra >static/protocol/extra.js"
+# Mutation, red: do not ask node its version.
+run "a rebuild on another Node is refused, naming both" fail "Node 'v26.3.1' and the node on PATH is 'v26.4.0'" \
+	bash -c "cd '$r' && PATH='$TMPROOT/othernode':\$PATH '$REBUILD' v0.2.0 true"
 rebuild "a build that fails is not a match" fail "the build of" "exit 3"
 run "the rebuild leaves the caller's checkout alone" pass "" \
 	bash -c "cd '$r' && [ \"\$(git rev-parse --abbrev-ref HEAD)\" = main ] && git diff --quiet HEAD"

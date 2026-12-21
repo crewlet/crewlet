@@ -11,8 +11,9 @@
 #
 # Usage: scripts/check-release-build.sh <tag> <build command…>
 #   The command runs at the clone's root and writes static/dashboard and
-#   static/protocol, as release.yml's `npm ci && npm run build` does. Run it
-#   on the Node B's Node-Version trailer names.
+#   static/protocol, as release.yml's `npm ci && npm run build` does. The node
+#   on PATH must be the one B's Node-Version trailer names: another may write
+#   other bytes, which would read as a build its source never made.
 set -euo pipefail
 
 die() {
@@ -30,6 +31,10 @@ shift
 b="$(git rev-parse --verify --quiet "$tag^{commit}")" ||
 	die "'$tag' does not name a commit in this checkout." "run:  git fetch --tags origin"
 c="$(git rev-parse --verify --quiet "$b^")" || die "$tag's commit $b has no parent to build."
+want="$(git log -1 --format='%(trailers:key=Node-Version,valueonly,separator=%x2C)' "$b")"
+have="$(node --version 2>/dev/null)" || have="none"
+[ "$have" = "$want" ] ||
+	die "$tag's dashboard was built on Node '$want' and the node on PATH is '$have'." "rebuild it on the Node its commit names"
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT

@@ -7,9 +7,9 @@
 # history. release.yml runs this before it builds anything; that the build in B
 # is what C's source builds is check-release-build.sh's, which needs npm.
 #
-# A tag on any other commit is refused, an old-style tag on a plain main commit
-# included: its tree holds no dashboard build, so `go install …@<tag>` would
-# embed none.
+# A tag on any other commit is refused, one on a plain main commit included:
+# only a release commit is sure to hold the dashboard build `go install …@<tag>`
+# embeds.
 #
 # Usage: scripts/check-release-tag.sh <tag> <main>
 set -euo pipefail
