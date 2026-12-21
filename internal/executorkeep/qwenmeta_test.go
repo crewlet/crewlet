@@ -138,9 +138,9 @@ func TestTwoTakesOfQwensMetaKeepEachOnesNewerFacts(t *testing.T) {
 		t.Errorf("of two pending capacity batches the merge kept %v, want the later started", c)
 	}
 
-	// A dream writes a capacity fingerprint alone, timed by its lastDreamAt
-	// (0.30.9): it stands over a capacity dream completed before it, and not
-	// over one completed after, whichever side holds it.
+	// A dream writes a capacity fingerprint alone (0.30.9), which its side's
+	// lastDreamAt bounds from above: it stands over a capacity dream completed
+	// before that, and not over one completed after, whichever side holds it.
 	dreamt := qwenMeta(t, "version", 1, "lastDreamAt", "2026-12-21T09:30:00.000Z",
 		"lastCapacityDream", map[string]any{"fingerprint": "dream"})
 	for at, want := range map[string]string{"2026-12-21T09:00:00.000Z": "dream", "2026-12-21T10:00:00.000Z": "capacity"} {
@@ -151,6 +151,21 @@ func TestTwoTakesOfQwensMetaKeepEachOnesNewerFacts(t *testing.T) {
 			}
 		}
 	}
+
+	// THE ACCEPTED CASE: a fingerprint written at 09:00 and left by a dream at
+	// 10:00 reads as one that dream wrote, so it stands over a capacity dream
+	// completed between them, at the cost of at most one run again.
+	t.Run("accepted: a stale fingerprint under a later dream stands", func(t *testing.T) {
+		stale := qwenMeta(t, "version", 1, "lastDreamAt", "2026-12-21T10:00:00.000Z",
+			"lastCapacityDream", map[string]any{"fingerprint": "of 09:00"})
+		completed := qwenMeta(t, "version", 1, "lastCapacityDream", map[string]any{"fingerprint": "of 09:30",
+			"completedAt": "2026-12-21T09:30:00.000Z"})
+		for _, sides := range [][2]string{{stale, completed}, {completed, stale}} {
+			if c, _ := qwenMerged(t, sides[0], qwenMeta(t, "version", 1), sides[1])["lastCapacityDream"].(map[string]any); c["fingerprint"] != "of 09:00" {
+				t.Errorf("the capacity dream merged as %v, want the fingerprint the later dream bounds", c)
+			}
+		}
+	})
 
 	// A side holding no capacity dream is timed by nothing, its own dream
 	// neither: it takes back none the other side completed.

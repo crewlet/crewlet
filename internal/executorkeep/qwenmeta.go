@@ -32,8 +32,10 @@ type qwenMetaGroup struct {
 // bundles): the dream's (updateDreamMetadataResult and the dream's completion,
 // 0.30.9's user dream adding batchRound), the extraction's (bumpMetadata) and
 // 0.30.9's capacity dream's one object, timed by when it completed, else when
-// its pending batch started, else, a fingerprint alone, by the dream that wrote
-// it beside its own lastDreamAt (read: 0.30.9's runDream).
+// its pending batch started, else, a fingerprint alone, by lastDreamAt, its UPPER
+// BOUND: the dream that wrote it stamped that, and a later one may move it and
+// leave the fingerprint (read: 0.30.9's runDream). A stale one kept so costs at
+// most one capacity dream run again, never a note.
 var qwenMetaGroups = []qwenMetaGroup{
 	{fields: []string{"lastDreamAt", "lastDreamSessionId", "lastDreamTouchedTopics", "lastDreamStatus",
 		"recentSessionIdsSinceDream", "batchRound"}, stamp: qwenStampOf("lastDreamAt")},
