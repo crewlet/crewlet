@@ -118,6 +118,11 @@ one: put the `notehelper-*` files from the release archive of the same
 version beside it, or in a directory `CREWLET_NOTE_HELPER_DIR` names (while that
 is set, the engine looks nowhere else).
 
+A release tag carries the dashboard's build, so `go install …@<tag>` (and
+`@latest`) serves the dashboard. A binary built from a checkout embeds it only
+if `make dashboard` ran first (`make crewlet` does); one without it serves, in
+the dashboard's place, a page saying how to get a build that has it.
+
 Or take a signed release binary: every tag publishes archives for linux and
 macOS on amd64 and arm64, plus a `checksums.txt` with a keyless
 [Sigstore](https://www.sigstore.dev/) signature beside it
