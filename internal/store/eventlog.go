@@ -265,6 +265,11 @@ type ListQuery struct {
 	TraceID  string
 	Actor    string
 
+	// MeetID selects the events of one meet, by the meet id every meet event
+	// carries: the promoted `meet_id` column and its partial index. It is
+	// what a meet's page and the event log narrowed to one meet ask.
+	MeetID string
+
 	// AgentID selects the events about ONE agent seat, by the id every node
 	// derives for it ([org.DeriveAgentID], ADR-0013): the promoted, indexed
 	// `agent_id` column. Not by NAME, which two seats may share. NOT
@@ -921,6 +926,7 @@ func (q ListQuery) predicate(floorAt time.Time) (from string, where []string, ar
 	addEq("turn_id", q.TurnID)
 	addIndexed("work_key", q.WorkKey)
 	addIndexed("work_item", q.WorkItem)
+	addIndexed("meet_id", q.MeetID)
 	addIndexed("answered_by", q.AnsweredBy)
 	if q.Suspended != nil {
 		// [suspendedExpr]'s own rule, qualified for whichever FROM this is.

@@ -310,6 +310,10 @@ type Sources struct {
 	// question unregistered.
 	FleetBroker BrokerLister
 
+	// Meets is the fleet's meet record ([MeetRecords]). Nil leaves `meets`
+	// and `meet` unregistered.
+	Meets MeetRecords
+
 	// Knowledge resolves the company's ONE knowledge backend, behind the
 	// same seam a seat's own turn searches through, so an operator
 	// asking "what would an agent find" gets the answer an agent would
@@ -1222,6 +1226,14 @@ func Register(r *Registry, s Sources) {
 		r.Register("seat_harness_memory", DecidedBy(authz.ActionSeatTrailRead), s.seatHarnessMemory)
 		r.Register("seat_harness_file", DecidedBy(authz.ActionSeatTrailRead), s.seatHarnessFile)
 	}
+	if s.Meets != nil {
+		// EVERY SEAT'S MEETS AND WHAT WAS SAID IN THEM: the company-wide
+		// trail, so admin's, as `events` is.
+		r.Register("meets", Requires(iam.GrantAdmin), s.meets)
+		if s.Events != nil {
+			r.Register("meet", Requires(iam.GrantAdmin), s.meetByID)
+		}
+	}
 	if s.Files != nil {
 		// A PROJECT'S FILES, a page at a time in path order. The bytes are
 		// not an answer on this channel — a download streams from its own
@@ -1728,7 +1740,10 @@ func (s Sources) eventFilters(p Params) (store.ListQuery, error) {
 		// ONE TRACE, and the same trace the `trace` question answers — but
 		// as a FILTER, so it pages and takes a window and every other
 		// filter beside it, where `trace` is the whole trace oldest first.
-		TraceID:      p.String("trace_id"),
+		TraceID: p.String("trace_id"),
+		// ONE MEET, by the id its events carry. The meet's own page links
+		// here, and before this the link could only land on the unfiltered log.
+		MeetID:       strings.TrimSpace(p.String("meet_id")),
 		Actor:        p.String("actor"),
 		RelatedAgent: p.String("agent"),
 		// TURN_ID WAS DECLARED, DOCUMENTED AGAINST MIGRATION 0015, AND

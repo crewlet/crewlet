@@ -291,7 +291,7 @@ func TestEveryQuestionDeclaresAPosture(t *testing.T) {
 		"trace": "admin", "turn": "admin", "fleet": "admin",
 		"backups": "admin", "fleet_broker": "admin", "issue_reports": "admin", "advisor_findings": "admin", "advisor_finding": "admin", "advisor_run": "admin", "advisor_notices": "admin", "advisor_reports": "admin", "advisor_report": "admin", "advisor_snapshot": "admin", "advisor_capacity": "admin", "advisor_access": "admin", "go_live_review": "admin",
 		"diagnostics_insights": "admin",
-		"integrations":         "admin", "retention": "admin",
+		"integrations":         "admin", "retention": "admin", "meets": "admin", "meet": "admin",
 		"config": "admin", "config_audit": "admin", "config_diff": "admin",
 		"config_entities": "admin", "limits": "admin", "settings": "admin", "sign_in_policy": "admin",
 		// Where a model's executors can run, the catalogue a model step

@@ -618,15 +618,16 @@ func TestAHistogramSplitsEachBarsFailures(t *testing.T) {
 	}
 }
 
-// ONE SEAT, on the listing and its axis alike.
+// ONE MEET AND ONE SEAT, on the listing and its axis alike.
 //
-// `agent_id` names the events one seat published — the seat's derived id, which
-// two unit seats sharing a role name do not share. It goes through the one
-// predicate, so the axis counts exactly the rows the listing returns.
+// `meet_id` names a meet's events and `agent_id` the events one seat published
+// — the seat's derived id, which two unit seats sharing a role name do not
+// share. Both go through the one predicate, so the axis counts exactly the rows
+// the listing returns.
 //
-// Mutation: leave the filter out of [ListQuery]'s predicate and its rows are
+// Mutation: leave either filter out of [ListQuery]'s predicate and its rows are
 // every row.
-func TestTheSeatFilterNarrowsTheListingAndItsAxis(t *testing.T) {
+func TestTheMeetAndSeatFiltersNarrowTheListingAndItsAxis(t *testing.T) {
 	t.Parallel()
 	log := open(t).Events()
 	base := time.Now().UTC().Truncate(time.Hour).Add(-time.Hour)
@@ -635,6 +636,8 @@ func TestTheSeatFilterNarrowsTheListingAndItsAxis(t *testing.T) {
 		{ID: "answered", Type: "task_assigned", Tags: map[string]string{"agent_id": "id-ops"}},
 		{ID: "elsewhere", Type: "task_assigned", Tags: map[string]string{"agent_id": "id-sre"}},
 		{ID: "unrelated", Type: "agent_phase_completed", Tags: map[string]string{"agent_role": "Site Reliability"}},
+		{ID: "met", Type: "meet_joined", Tags: map[string]string{"meet_id": "m-1", "agent_id": "id-ops"}},
+		{ID: "other-meet", Type: "meet_joined", Tags: map[string]string{"meet_id": "m-2", "agent_id": "id-ops"}},
 	} {
 		r.Time, r.Category, r.Payload = base.Add(time.Duration(i)*time.Minute), "task", []byte(`{}`)
 		if err := log.Append(t.Context(), r); err != nil {
@@ -647,7 +650,8 @@ func TestTheSeatFilterNarrowsTheListingAndItsAxis(t *testing.T) {
 		want []string
 	}{
 		{"seat", store.ListQuery{FloorAt: time.Now(), At: time.Now(), AgentID: "id-sre"}, []string{"elsewhere", "asked"}},
-		{"another seat", store.ListQuery{FloorAt: time.Now(), At: time.Now(), AgentID: "id-ops"}, []string{"answered"}},
+		{"another seat", store.ListQuery{FloorAt: time.Now(), At: time.Now(), AgentID: "id-ops"}, []string{"other-meet", "met", "answered"}},
+		{"meet", store.ListQuery{FloorAt: time.Now(), At: time.Now(), MeetID: "m-1"}, []string{"met"}},
 	} {
 		rows, err := log.List(t.Context(), c.q)
 		if err != nil {

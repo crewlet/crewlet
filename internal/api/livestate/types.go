@@ -49,6 +49,12 @@ type Envelope struct {
 	// seat.
 	AgentID string `json:"agent_id,omitempty"`
 
+	// MeetID is the meet the event belongs to: the store's promoted `meet_id`,
+	// read by the same rule as AgentID and for its reason, so a meet's page
+	// reads its record again on each of its live rows and the event log
+	// narrows its live rows to one meet (`meet=`). Empty on every other event.
+	MeetID string `json:"meet_id,omitempty"`
+
 	// Failed says whether the work this event reports failed.
 	//
 	// It carries the SAME derivation FeedRow gets, from the same function,
@@ -84,6 +90,8 @@ type FeedRow struct {
 	Failed       bool        `json:"failed"`
 	// AgentID is [Envelope.AgentID], carried onto the payload-free row.
 	AgentID string `json:"agent_id,omitempty"`
+	// MeetID is the meet the event belongs to: see [Envelope.MeetID].
+	MeetID string `json:"meet_id,omitempty"`
 }
 
 // WebhookTopic is the topic a webhook delivery's envelope and feed row name.

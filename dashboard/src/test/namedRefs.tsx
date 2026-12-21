@@ -1,6 +1,6 @@
 /**
- * One engine line naming a task, a page, an artifact, a change and a task that
- * is gone, and a client whose engine resolves them (`references`), for every
+ * One engine line naming a task, a page, an artifact, a change, a meet and a
+ * task that is gone, and a client whose engine resolves them (`references`), for every
  * surface's suite to hold to one rule (`components/NamedRef.tsx`): what the
  * reader may open is a marked link to its page with its title on hover, and
  * what they may not, or what no longer exists, is its marked words, never a
@@ -17,11 +17,13 @@ export const NAMED_REFS: NamedRef[] = [
   { kind: "page", id: "page-1", text: "Runbook" },
   { kind: "artifact", id: "art-1", text: "Launch plan" },
   { kind: "code_change", id: "web!42", text: "web!42" },
+  { kind: "meet", id: "0199-meet", text: "release sync" },
   { kind: "work_item", id: "0198-gone", text: "ENG-1" },
 ];
 
 /** The line the refs are runs of, in order. */
-export const NAMED_LINE = "handed ENG-287 with Runbook, Launch plan and web!42, after ENG-1";
+export const NAMED_LINE =
+  "handed ENG-287 with Runbook, Launch plan and web!42 in release sync, after ENG-1";
 
 /** What the engine answers: every ref but the gone task is open. */
 const OPEN: ReferencesAnswer["references"] = [
@@ -29,6 +31,7 @@ const OPEN: ReferencesAnswer["references"] = [
   { kind: "page", id: "page-1", title: "Deploy runbook" },
   { kind: "artifact", id: "art-1", title: "Launch plan v2" },
   { kind: "code_change", id: "web!42", title: "Fix login" },
+  { kind: "meet", id: "0199-meet", title: "Release sync" },
 ];
 
 /**
@@ -68,8 +71,8 @@ export function drawnRef(root: ParentNode, words: string): HTMLElement {
 }
 
 /**
- * The rule every surface keeps: the task, the page, the artifact and the
- * change are marked links to their pages with their titles, and the gone task
+ * The rule every surface keeps: the task, the page, the artifact, the change
+ * and the meet are marked links to their pages with their titles, and the gone task
  * is its marked words with no link.
  */
 export function expectNamedLinks(root: ParentNode): void {
@@ -78,6 +81,7 @@ export function expectNamedLinks(root: ParentNode): void {
     ["Runbook", "#/doclet/pages/page-1", "Deploy runbook"],
     ["Launch plan", "#/artifacts/art-1", "Launch plan v2"],
     ["web!42", "#/gitlet/repos/web/changes/42", "Fix login"],
+    ["release sync", "#/live/meets/0199-meet", "Release sync"],
   ] as const) {
     const ref = drawnRef(root, words);
     expect(ref.tagName, words).toBe("A");

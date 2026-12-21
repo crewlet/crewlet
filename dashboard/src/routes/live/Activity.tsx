@@ -21,17 +21,19 @@
  *
  * # Every filter but the text search is the ENGINE's
  *
- * The category, the actor, the seat, one trace (`trace=`) and "Failures only"
- * (`failed=true`) are asked of the engine, so the axis, every page it fetches and the live rows merged over
- * them are one set. "Failures only" used to be applied here to whatever rows
- * the tab held — so the axis counted the whole window while the list showed
- * the failures among the newest hundred, and every older page came back
- * unfiltered for the mark to hide. The search box is the one filter the
+ * The category, the actor, the seat, one trace (`trace=`), one meet (`meet=`)
+ * and "Failures only" (`failed=true`) are asked of the engine, so the axis,
+ * every page it fetches and the live rows merged over them are one set.
+ * "Failures only" used to be applied here to whatever rows the tab held — so
+ * the axis counted the whole window while the list showed the failures among
+ * the newest hundred, and every older page came back unfiltered for the mark
+ * to hide. The search box is the one filter the
  * engine does not have, and the list says so where it matters: an empty
  * search result offers the older pages rather than claiming there is nothing.
  *
- * A trace arrives from a link — a trace's "In the log" — so it is a chip that
- * says what the log is narrowed to and takes itself off, like the seat.
+ * A trace and a meet arrive from a link — a trace's "In the log", a meet's
+ * "Open in the event log" — so each is a chip that says what the log is
+ * narrowed to and takes itself off, like the seat.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -116,6 +118,7 @@ export function Activity() {
   const failedOnly = onlyFailed === "true";
   // ONE TRACE, by id, as the links that open the log name it.
   const [trace, setTrace] = useParam("trace", "");
+  const [meet, setMeet] = useParam("meet", "");
   // ONE SEAT'S EVENTS, by its handle — what a profile's "Events" opens. The
   // engine resolves the handle to the id its events carry, so the pages it
   // answers are that seat's; the LIVE rows are narrowed here by the same id,
@@ -190,7 +193,7 @@ export function Activity() {
     setPageError(null);
     setPageCoverage([]);
     setFetched(false);
-  }, [category, actor, seat, trace, failedOnly, windowKey]);
+  }, [category, actor, seat, trace, meet, failedOnly, windowKey]);
 
   const held = useMemo(() => {
     const seen = new Set<string>();
@@ -228,6 +231,7 @@ export function Activity() {
         // the live rows by the same values: each row carries its trace and
         // its failure mark.
         .filter((e) => !trace || e.trace_id === trace)
+        .filter((e) => !meet || e.meet_id === meet)
         .filter((e) => !failedOnly || e.failed)
         .filter(
           (e) =>
@@ -238,7 +242,7 @@ export function Activity() {
         )
         .sort(newestFirst)
     );
-  }, [liveEvents, older, category, actor, seat, seatId, trace, failedOnly, q, since, until]);
+  }, [liveEvents, older, category, actor, seat, seatId, trace, meet, failedOnly, q, since, until]);
   // THE SAME LIST WHILE IT HOLDS THE SAME ROWS. `since` and `until` are the
   // clock, so the filter above runs once a second and hands back a new array
   // of the same rows every time; kept, a tick is no change to the grid, and a
@@ -252,7 +256,7 @@ export function Activity() {
   // has to ask, and a new filter or window starts again from one page.
   const page = useGridPage(
     rows,
-    [category, actor, seat, trace, onlyFailed, q, windowKey].join("\n"),
+    [category, actor, seat, trace, meet, onlyFailed, q, windowKey].join("\n"),
     PAGE,
   );
 
@@ -278,9 +282,10 @@ export function Activity() {
       ...(actor ? { actor } : {}),
       ...(seat ? { seat } : {}),
       ...(trace ? { trace_id: trace } : {}),
+      ...(meet ? { meet_id: meet } : {}),
       ...(failedOnly ? { failed: "true" } : {}),
     }),
-    [category, actor, seat, trace, failedOnly],
+    [category, actor, seat, trace, meet, failedOnly],
   );
   const series = useQuery("event_series", {
     since: axis.since,
@@ -332,7 +337,7 @@ export function Activity() {
     void loadOlder();
   }, [fetched, loadOlder]);
 
-  const filtered = !!(category || actor || seat || trace || q || failedOnly);
+  const filtered = !!(category || actor || seat || trace || meet || q || failedOnly);
   // ONE CONTROL FOR OLDER ROWS: the next page this tab holds, else the next
   // page the engine has, drawn as it lands.
   const showOlder =
@@ -360,6 +365,7 @@ export function Activity() {
               setActor("");
               setSeat("");
               setTrace("");
+              setMeet("");
               setQ("");
               setOnlyFailed("");
             }}
@@ -475,6 +481,18 @@ export function Activity() {
           >
             <span className="chip-removable">
               Trace <InlineCode>{trace.slice(0, 8)}</InlineCode>
+              <XGlyph size="xs" aria-hidden="true" />
+            </span>
+          </FilterChip>
+        )}
+        {meet && (
+          <FilterChip
+            pressed
+            onPressedChange={(on) => !on && setMeet("")}
+            aria-label={`Remove filter: only meet ${meet}'s events`}
+          >
+            <span className="chip-removable">
+              Meet <InlineCode>{meet.slice(0, 8)}</InlineCode>
               <XGlyph size="xs" aria-hidden="true" />
             </span>
           </FilterChip>

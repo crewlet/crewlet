@@ -91,6 +91,14 @@ var refAsks = map[named.Kind]refAsk{
 			}
 			return "", false
 		}},
+	// A MEET'S RECORD IS PURGED BEFORE ITS ROWS, and the page still draws
+	// them; a reference opens only while the record holds the meet.
+	named.Meet: {question: "meet", params: byParam("id"),
+		list: func(answer any, _ string) (string, bool) {
+			m, _ := lookup(answer, "meet").(map[string]any)
+			title, _ := m["summary"].(string)
+			return title, m != nil
+		}},
 }
 
 // byParam is the parameters of a question that takes the id under one name.

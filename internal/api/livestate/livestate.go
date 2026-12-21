@@ -1060,6 +1060,7 @@ func (s *LiveState) recordEvent(env *Envelope) {
 		// seeded one agreeing about the same event.
 		Failed:  env.Failed,
 		AgentID: env.AgentID,
+		MeetID:  env.MeetID,
 	}
 	s.feed = append(s.feed, row)
 	s.trimFeed()

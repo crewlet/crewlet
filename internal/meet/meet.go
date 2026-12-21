@@ -221,10 +221,12 @@ const (
 	StateLeft State = "left"
 )
 
+// States is every state this build knows, in the order a seat moves through
+// them; the dashboard's list is held to it (`TestTheDashboardKnowsEveryMeetCode`).
+var States = []State{StateCalled, StateJoined, StateDeclined, StateLeft}
+
 // Valid reports a state this build knows.
-func (s State) Valid() bool {
-	return slices.Contains([]State{StateCalled, StateJoined, StateDeclined, StateLeft}, s)
-}
+func (s State) Valid() bool { return slices.Contains(States, s) }
 
 // in reports a state whose seat still takes part: called or joined.
 func (s State) in() bool { return s == StateCalled || s == StateJoined }
@@ -309,10 +311,12 @@ const (
 	CloseEveryoneLeft CloseReason = "everyone_left"
 )
 
+// CloseReasons is every close reason this build knows, each a sentence on the
+// dashboard (`TestTheDashboardKnowsEveryMeetCode`).
+var CloseReasons = []CloseReason{CloseOutcome, CloseBudget, CloseIdle, CloseEveryoneLeft}
+
 // Valid reports a close reason this build knows.
-func (c CloseReason) Valid() bool {
-	return slices.Contains([]CloseReason{CloseOutcome, CloseBudget, CloseIdle, CloseEveryoneLeft}, c)
-}
+func (c CloseReason) Valid() bool { return slices.Contains(CloseReasons, c) }
 
 // Verdict is a participant's word on a closed meet's outcome.
 type Verdict string
@@ -323,8 +327,11 @@ const (
 	VerdictObject  Verdict = "object"
 )
 
+// Verdicts is every verdict this build knows (`TestTheDashboardKnowsEveryMeetCode`).
+var Verdicts = []Verdict{VerdictConfirm, VerdictObject}
+
 // Valid reports a verdict this build knows.
-func (v Verdict) Valid() bool { return v == VerdictConfirm || v == VerdictObject }
+func (v Verdict) Valid() bool { return slices.Contains(Verdicts, v) }
 
 // The refusals, each [errors.Is]-comparable; a tool words them for its agent.
 var (

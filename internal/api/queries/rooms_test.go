@@ -28,6 +28,7 @@ import (
 	"github.com/crewlet/crewlet/internal/eventfan"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/issuereport"
+	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/research"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/search"
@@ -141,6 +142,7 @@ func everySeam(t *testing.T) queries.Sources {
 		Company:  companySource(t, cfg),
 		Coord:    coordmemory.New(),
 		Plane:    coordmemory.NewFleet(),
+		Meets:    meet.NewStore(coordmemory.NewFleet()),
 		Budget:   coordmemory.NewFleet(),
 		Sandbox:  memorySandbox{},
 		Research: noResearch{},

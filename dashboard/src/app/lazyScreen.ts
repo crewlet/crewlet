@@ -289,6 +289,7 @@ const SCREEN_CHUNKS: Readonly<Record<FramedScreen["screen"], Chunk>> = {
   turns: "live",
   turn: "live",
   executors: "live",
+  meets: "live",
   trace: "live",
   events: "live",
   event: "live",

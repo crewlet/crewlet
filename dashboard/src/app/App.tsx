@@ -112,6 +112,8 @@ const Turns = lazyScreen("live", (m) => m.Turns);
 const TurnScreen = lazyScreen("live", (m) => m.TurnScreen);
 const Executors = lazyScreen("live", (m) => m.Executors);
 const ExecutorScreen = lazyScreen("live", (m) => m.ExecutorScreen);
+const Meets = lazyScreen("live", (m) => m.Meets);
+const MeetScreen = lazyScreen("live", (m) => m.MeetScreen);
 const TraceScreen = lazyScreen("live", (m) => m.TraceScreen);
 const Activity = lazyScreen("live", (m) => m.Activity);
 const EventScreen = lazyScreen("live", (m) => m.EventScreen);
@@ -266,6 +268,8 @@ export function screenFor(route: Resolved): ReactNode {
       return <TurnScreen key={route.id} turnId={route.id} />;
     case "executors":
       return route.id ? <ExecutorScreen key={route.id} turnId={route.id} /> : <Executors />;
+    case "meets":
+      return route.id ? <MeetScreen key={route.id} id={route.id} /> : <Meets />;
     case "trace":
       return <TraceScreen key={route.id} traceId={route.id} />;
     case "events":

@@ -149,8 +149,10 @@ func Envelope(ev *events.Event) (livestate.Envelope, bool) {
 		// THE STORE'S RULE, not a second reading of the payload: the row a
 		// restarted process seeds from the store carries the column this
 		// fills, and the two halves of one feed must name one seat alike —
-		// by its agent id, never its name.
+		// by its agent id, never its name — and one meet alike, which the
+		// event log narrows by too.
 		AgentID: tags["agent_id"],
+		MeetID:  tags["meet_id"],
 	}, true
 }
 
@@ -235,5 +237,6 @@ func FeedRow(rec store.EventRecord) livestate.FeedRow {
 		// The row's own copy of the promoted column, which is the same
 		// value [Envelope] reads off the tag.
 		AgentID: rec.AgentID,
+		MeetID:  rec.Tags["meet_id"],
 	}
 }
