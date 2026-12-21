@@ -4,9 +4,13 @@
 # the workspace's key.
 #
 # tier: the run's system tier a case ran under (qwenSettings with no MCP server, skill or hook) by its memory block,
-# managed memory on; a case with it off flips enableManagedAutoMemory. pinned is the one the run writes.
+# managed memory on; a case with it off flips enableManagedAutoMemory. pinned is the one the run writes, its dream
+# and skill review left to Crewlet's defaults file beside it ({"memory":{"enableManagedAutoDream":true,
+# "enableAutoSkill":true,"autoSkillConfirm":false}}), present in its cases. Its case lines were measured under it
+# again on 0.28.4, each as before, and on 0.30.9 alike (no notebook_edit offered); its root lines under the tier
+# that held both off, which no prompt or catalog differs by: both run after the turn.
 tier	before	{"enableAutoSkill":false,"enableManagedAutoDream":false,"enableManagedAutoMemory":true}
-tier	pinned	{"enableAutoSkill":false,"enableManagedAutoDream":false,"enableManagedAutoMemory":true,"enableStructuredRecall":false,"enableTeamMemory":false}
+tier	pinned	{"enableManagedAutoMemory":true,"enableStructuredRecall":false,"enableTeamMemory":false}
 #
 # case: the tier; managed memory; the helper's guard, run first as the run's script runs it (passed or refused; - not
 # run), Qwen Code run either way; what else the box or the harness's environment held; team where the main

@@ -386,8 +386,8 @@ func qwenSettings(req sandbox.RunRequest, paths Paths, helped, memory bool) map[
 		// checkout's .qwen/settings.json: on, the store the seat's memory is
 		// carried in, or off where its key would end the session. Its
 		// extraction's, recall's, the dream's and the skill review's requests
-		// are counted off the usage file (measured on 0.28.4,
-		// testdata/qwen/0.28.4/dream/measured.json). Structured recall off,
+		// are counted off the usage file (measured on 0.28.4 and 0.30.9,
+		// testdata/qwen/<release>/dream/measured.json). Structured recall off,
 		// which brings memory tools and a prompt of its own, and team memory,
 		// which writes outside what a take carries (harnessMemory's row), each
 		// stated here as a home or a checkout turned it on where it went
@@ -458,10 +458,10 @@ const qwenHookTimeout = 10 * time.Second
 
 // qwenDefaults is Crewlet's defaults for a run ([Paths.QwenSystemDefaults]),
 // below the home's and the working directory's settings, so an explicit
-// setting there wins as in a person's own session (measured on 0.28.4,
-// testdata/qwen/0.28.4/dream/measured.json): the dream on, as 0.28.4's own
-// default has it, and the skill review on, unconfirmed. 0.28.4 defaults
-// enableAutoSkill off and autoSkillConfirm on (read, its bundle's
+// setting there wins as in a person's own session (measured on 0.28.4 and
+// 0.30.9, testdata/qwen/<release>/dream/measured.json): the dream on, as their
+// own default has it, and the skill review on, unconfirmed. Both default
+// enableAutoSkill off and autoSkillConfirm on (read, each bundle's
 // DEFAULT_QWEN_MEMORY_SETTINGS), and a confirmed review stages its skills
 // under .qwen/pending-skills for a person who never answers a headless run.
 func qwenDefaults() map[string]any {

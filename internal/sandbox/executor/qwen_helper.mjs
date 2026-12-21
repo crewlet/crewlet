@@ -178,11 +178,11 @@ const exitWaitMs = 10_000
 // MEMORY'S OWN AGENTS OUTLIVE THE TURN: its extraction, its dream and its skill
 // review each start as the brief's turn ends, and a closed stdin ends Qwen Code
 // within 0.2 s, cutting them off before they write anything (measured on
-// 0.28.4, testdata/qwen/0.28.4/dream/measured.json). Nothing of ACP's lists
-// them, but each request of theirs is a session/update whose lifecycle names
-// the agent `managed-...`, so the run waits until none is out and none has
-// started for memoryIdleMs, as a person's headless `qwen -p` waits for its
-// memory tasks. memoryAgentPrefix is that name's start.
+// 0.28.4 and 0.30.9, testdata/qwen/<release>/dream/measured.json). Nothing of
+// ACP's lists them, but each request of theirs is a session/update whose
+// lifecycle names the agent `managed-...`, so the run waits until none is out
+// and none has started for memoryIdleMs, as a person's headless `qwen -p`
+// waits for its memory tasks. memoryAgentPrefix is that name's start.
 const memoryAgentPrefix = "managed-"
 
 // memoryIdleMs is how long no memory request may have been out before the

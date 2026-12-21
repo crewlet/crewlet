@@ -32,15 +32,17 @@ const qwenMemoryDir = ".qwen-memory"
 // testdata/qwen/0.28.4/memory/measured.txt) and gates the dream over the user
 // notes on its dirtyMutations and lastDreamAt (read, its bundle). Each
 // project's gate is its projects/<key>/meta.json, which extraction writes and
-// the dream stamps (testdata/qwen/0.28.4/dream/measured.json), 24 hours after
+// the dream stamps (testdata/qwen/<release>/dream/measured.json), 24 hours after
 // lastDreamAt beside five sessions since in the box's own chats, which only a
-// kept box holds (read, its bundle's scheduleDream).
+// kept box holds, or on 0.30.9 notes that need compacting, its capacity dream
+// (read, each bundle's scheduleDream).
 const qwenUserMeta = qwenMemoryDir + "/user-memory-meta.json"
 
-// qwenSkillsDir is where Qwen 0.28.4's skill review writes the skills it makes,
-// each `auto-skill-<name>/SKILL.md`: the project skills directory of the
-// directory it started in, the box's workspace, which it lists at the project
-// level beside the home's own (measured, testdata/qwen/0.28.4/dream).
+// qwenSkillsDir is where Qwen 0.28.4's and 0.30.9's skill review writes the
+// skills it makes, each `auto-skill-<name>/SKILL.md`: the project skills
+// directory of the directory it started in, the box's workspace, which it
+// lists at the project level beside the home's own (measured,
+// testdata/qwen/<release>/dream).
 const qwenSkillsDir = sandbox.WorkspaceSubdir + "/.qwen/skills"
 
 // qwenListedName is the name Qwen 0.28.4 lists a skill under: its SKILL.md

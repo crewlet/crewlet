@@ -3,7 +3,9 @@ package executor_test
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -170,17 +172,18 @@ func TestAQwenRunIsItsHelperUnderTheEndProtocol(t *testing.T) {
 // QWEN CODE'S DREAM AND SKILL REVIEW ARE CREWLET'S DEFAULTS, WHICH EVERY TIER
 // OUTRANKS, AND EVERY REQUEST THEY MAKE IS COUNTED. The run writes them in its
 // defaults file, below the home's and the workspace's settings, never in its
-// system tier, which would outrank a person's own. The fixture records 0.28.4
-// with those defaults: a tier setting a switch off turns its pass off, none
-// leaves it on, and every request of a session not cut off at the turn's end
-// is one the usage file counted.
+// system tier, which would outrank a person's own. Each release's fixture,
+// 0.28.4's and 0.30.9's, records it with those defaults: a tier setting a
+// switch off turns its pass off, none leaves it on, and every request of a
+// session not cut off at the turn's end is one the usage file counted.
 //
 // Mutations, each red: write either switch in the system tier; leave the
-// defaults file out; write autoSkillConfirm true (the review only stages).
+// defaults file out; write autoSkillConfirm true (the review only stages);
+// read one release's fixture alone.
 func TestQwensDreamAndSkillReviewAreDefaultsEveryTierOutranks(t *testing.T) {
 	t.Parallel()
 	type tier = map[string]any
-	var measured struct {
+	type measuredCases struct {
 		Cases []struct {
 			Name                      string
 			Defaults, Home, Workspace tier
@@ -192,12 +195,26 @@ func TestQwensDreamAndSkillReviewAreDefaultsEveryTierOutranks(t *testing.T) {
 			Skill                     string
 		} `json:"cases"`
 	}
-	raw, err := os.ReadFile("testdata/qwen/0.28.4/dream/measured.json")
+	files, err := filepath.Glob(filepath.Join("testdata", "qwen", "*", "dream", "measured.json"))
 	if err != nil {
-		t.Fatalf("read the fixture: %v", err)
+		t.Fatal(err)
 	}
-	if err := json.Unmarshal(raw, &measured); err != nil {
-		t.Fatalf("the fixture does not decode: %v", err)
+	measured := map[string]measuredCases{}
+	for _, f := range files {
+		raw, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatalf("read the fixture: %v", err)
+		}
+		var m measuredCases
+		if err := json.Unmarshal(raw, &m); err != nil {
+			t.Fatalf("%s does not decode: %v", f, err)
+		}
+		measured[filepath.Base(filepath.Dir(filepath.Dir(f)))] = m
+	}
+	for _, release := range []string{"0.28.4", "0.30.9"} {
+		if _, ok := measured[release]; !ok {
+			t.Fatalf("no dream was measured on %s: the releases measured are %v", release, slices.Sorted(maps.Keys(measured)))
+		}
 	}
 	const offs = `,"enableStructuredRecall":false,"enableTeamMemory":false}`
 	for workspace, want := range map[string]string{"/home/user/workspace": `{"enableManagedAutoMemory":true` + offs,
@@ -229,34 +246,38 @@ func TestQwensDreamAndSkillReviewAreDefaultsEveryTierOutranks(t *testing.T) {
 	}
 	ours, _ := json.Marshal(defaults.Memory)
 	off := func(c tier, key string) bool { v, set := c[key]; return set && v == false }
-	cases := 0
-	for _, c := range measured.Cases {
-		if theirs, _ := json.Marshal(c.Defaults); string(theirs) != string(ours) {
-			continue
-		}
-		cases++
-		for key, kind := range map[string]string{"enableAutoSkill": "skill-review", "enableManagedAutoDream": "dream"} {
-			turnedOff := off(c.Home, key) || off(c.Workspace, key) || off(c.BoxDefaults, key)
-			due := kind != "dream" || c.SessionsBefore == nil
-			if ran := c.Sent[kind] > 0; ran && turnedOff || !ran && !turnedOff && due {
-				t.Errorf("%s: with %s, the %s sent %d requests", c.Name, ours, kind, c.Sent[kind])
+	for release, m := range measured {
+		cases := 0
+		for _, c := range m.Cases {
+			if theirs, _ := json.Marshal(c.Defaults); string(theirs) != string(ours) {
+				continue
+			}
+			cases++
+			for key, kind := range map[string]string{"enableAutoSkill": "skill-review", "enableManagedAutoDream": "dream"} {
+				turnedOff := off(c.Home, key) || off(c.Workspace, key) || off(c.BoxDefaults, key)
+				due := kind != "dream" || c.SessionsBefore == nil
+				if ran := c.Sent[kind] > 0; ran && turnedOff || !ran && !turnedOff && due {
+					t.Errorf("%s, %s: with %s, the %s sent %d requests", release, c.Name, ours, kind, c.Sent[kind])
+				}
+			}
+			if c.Client == "close" {
+				continue
+			}
+			sent := 0
+			for _, n := range c.Sent {
+				sent += n
+			}
+			if c.UsageFile != sent {
+				t.Errorf("%s, %s: the usage file counted %d of the %d requests sent", release, c.Name, c.UsageFile, sent)
+			}
+			if c.Sent["skill-review"] > 0 && !strings.HasPrefix(c.Skill, ".qwen/skills/") {
+				t.Errorf("%s, %s: the skill review left its skill at %q, not where Qwen Code lists it", release, c.Name,
+					c.Skill)
 			}
 		}
-		if c.Client == "close" {
-			continue
+		if cases == 0 {
+			t.Errorf("the run's defaults %s are not ones %s's fixture measured: measure them and record the cases",
+				ours, release)
 		}
-		sent := 0
-		for _, n := range c.Sent {
-			sent += n
-		}
-		if c.UsageFile != sent {
-			t.Errorf("%s: the usage file counted %d of the %d requests sent", c.Name, c.UsageFile, sent)
-		}
-		if c.Sent["skill-review"] > 0 && !strings.HasPrefix(c.Skill, ".qwen/skills/") {
-			t.Errorf("%s: the skill review left its skill at %q, not where Qwen Code lists it", c.Name, c.Skill)
-		}
-	}
-	if cases == 0 {
-		t.Errorf("the run's defaults %s are not ones the fixture measured: measure them and record the cases", ours)
 	}
 }

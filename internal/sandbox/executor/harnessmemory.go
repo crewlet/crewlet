@@ -448,7 +448,8 @@ const qwenSystemAbove = "the run's settings are the system tier, read after the 
 // ([Paths.QwenSystemDefaults]): every other tier, the home's and the
 // workspace's among them, which a person or a repository sets.
 const qwenDefaultsAbove = "the home's and the workspace's settings and the run's system tier, read after the " +
-	"defaults tier and overriding it key by key (measured on 0.28.4, testdata/qwen/0.28.4/dream/measured.json): a " +
+	"defaults tier and overriding it key by key (measured on 0.28.4 and 0.30.9, " +
+	"testdata/qwen/<release>/dream/measured.json): a " +
 	"person's or a repository's explicit setting wins, as in their own session"
 
 // qwenVariableAbove is why nothing flips a Qwen Code memory variable, which
@@ -851,8 +852,10 @@ var harnessMemory = map[string]memoryStore{
 			"side call under the run's tier (s0-qwen19); the dream and the skill review each starting as the " +
 			"turn ends, cut off by its close unless waited for, then counted by the usage file, the review " +
 			"writing .qwen/skills/auto-skill-<name>/SKILL.md under the working directory, unconfirmed, after 20 " +
-			"tool calls, the dream after five sessions since its last (testdata/qwen/0.28.4/dream/measured.json); " +
-			"the defaults tier under the home's and the workspace's (the same); read from its bundle: " +
+			"tool calls, the dream after five sessions since its last, or on 0.30.9 fewer where its notes need " +
+			"compacting (its capacity dream), each measured on 0.30.9 too " +
+			"(testdata/qwen/<release>/dream/measured.json); " +
+			"the defaults tier under the home's and the workspace's (the same); read from both bundles: " +
 			"enableManagedAutoDream defaulting on, enableAutoSkill off and autoSkillConfirm on " +
 			"(DEFAULT_QWEN_MEMORY_SETTINGS), the skill name its frontmatter's (parseSkillContent), the loader's " +
 			"bounds; its web tools' names read there (s0-qwen20) as its stream names a tool (_meta.toolName, " +
