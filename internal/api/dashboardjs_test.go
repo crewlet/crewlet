@@ -3,14 +3,15 @@ package api_test
 // GATE G5 — the dashboard the binary embeds is a REAL, COMPLETE application.
 //
 // The build output (dashboard/ into static/dashboard, embedded by package
-// `static`) is COMMITTED so `go build` works with no Node, and CI's `dashboard`
-// job rebuilds and diffs it. This file asserts what a diff cannot see: every
-// file a browser is sent to fetch (the crawl is in dashboardcrawl_test.go) is
-// reachable from the server with a content type it accepts, since an ES module
-// as text/plain is REFUSED with a MIME error; nothing served renders a price
-// (TestTheDashboardRendersNoPrice, rule 19 of docs/reference/dashboard-design.md);
-// and the size fits TestTheDashboardFitsItsBudget. The dashboard's own
-// assertions run under Vitest (`make dashboard-test`), never from Go.
+// `static`) is never committed: `make test` builds it first, and CI's shards
+// download the one their run built. This file asserts what a build that
+// succeeded does not: every file a browser is sent to fetch (the crawl is in
+// dashboardcrawl_test.go) is reachable from the server with a content type it
+// accepts, since an ES module as text/plain is REFUSED with a MIME error;
+// nothing served renders a price (TestTheDashboardRendersNoPrice, rule 19 of
+// docs/reference/dashboard-design.md); and the size fits
+// TestTheDashboardFitsItsBudget. The dashboard's own assertions run under Vitest
+// (`make dashboard-test`), never from Go.
 
 import (
 	"bytes"
@@ -933,8 +934,9 @@ var unembeddedTrees = map[string]string{
 //
 // A tree [unembeddedTrees] declares is held the other way, since a pattern
 // that took it would put it back in every binary. The declaration is exact in
-// both directions: an entry whose tree holds no file excuses nothing today and
-// would let the next file to land there pass unread, so it is deleted.
+// both directions: an entry whose tree the build writes nothing to (its
+// .gitignore aside, which is there with no build at all) excuses nothing today
+// and would let the next file to land there pass unread, so it is deleted.
 func TestEveryStaticFileIsInTheBinary(t *testing.T) {
 	t.Parallel()
 	static := staticDir(t)
@@ -951,7 +953,9 @@ func TestEveryStaticFileIsInTheBinary(t *testing.T) {
 		rel = filepath.ToSlash(rel)
 		got, ok := embedded[rel]
 		if tree, _, below := strings.Cut(rel, "/"); below && unembeddedTrees[tree] != "" {
-			unembedded[tree]++
+			if path.Base(rel) != ".gitignore" {
+				unembedded[tree]++
+			}
 			if ok {
 				t.Errorf("%s is in the binary, and nothing under static/%s/ is to be: %s; take it out "+
 					"of the embed pattern in static/static.go", rel, tree, unembeddedTrees[tree])
@@ -977,8 +981,8 @@ func TestEveryStaticFileIsInTheBinary(t *testing.T) {
 	}
 	for tree, why := range unembeddedTrees {
 		if unembedded[tree] == 0 {
-			t.Errorf("unembeddedTrees excuses static/%s/, which holds no file: delete the entry. It was: %s",
-				tree, why)
+			t.Errorf("unembeddedTrees excuses static/%s/, which holds nothing the build wrote: run `make "+
+				"dashboard`, and delete the entry if it is still empty. It was: %s", tree, why)
 		}
 	}
 }
