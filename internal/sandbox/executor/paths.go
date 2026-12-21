@@ -1239,7 +1239,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"strconv"
-	"strings"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -1254,12 +1253,7 @@ type Paths struct{ Home string }
 
 // PathsFor returns the artefact paths for a box.
 func PathsFor(box sandbox.Sandbox) Paths {
-	home := sandbox.DefaultHome
-	if box != nil {
-		if h := strings.TrimRight(box.Home(), "/"); h != "" {
-			home = h
-		}
-	}
+	home := sandbox.BoxHome(box)
 	return Paths{Home: home}
 }
 
@@ -1270,7 +1264,7 @@ func (p Paths) WorkDir() string { return p.Home + "/" + workDirName }
 
 // workDirName is [Paths.WorkDir]'s name under the box's home, never memory
 // ([memoryStore.neverCarried]).
-const workDirName = ".crewlet"
+const workDirName = sandbox.WorkDirName
 
 // Result is where the agent's RESULT is read from whole: its stdout, for a
 // harness whose stdout is its result or its event stream; the stream's last line,

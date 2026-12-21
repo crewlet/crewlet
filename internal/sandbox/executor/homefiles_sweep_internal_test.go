@@ -52,7 +52,8 @@ func TestEveryRunnerEntryReachesItsBoxThroughHomeFiles(t *testing.T) {
 						}
 					case *ast.CallExpr:
 						name := sandboxCall(u.Info, n)
-						if name == "NewHomeFiles" && enclosing(f, n.Pos()) != "homeFiles" {
+						if (name == "NewHomeFiles" || name == "ThroughHomeFiles") &&
+							enclosing(f, n.Pos()) != "homeFiles" {
 							t.Errorf("%s: a HomeFiles made outside homeFiles", fset.Position(n.Pos()))
 						}
 						if name == "Inner" && !assertedOf(f, n) {

@@ -38,6 +38,8 @@ func HomeFiles(t *testing.T, fresh func(t *testing.T) (sandbox.Sandbox, InPlace)
 		{"ALinkOutOfTheHomeIsFollowedWhereverItLeads", testALinkOutOfTheHomeIsFollowedWhereverItLeads},
 		{"AWriteToAReadOnlyTargetFailsByName", testAWriteToAReadOnlyTargetFailsByName},
 		{"AWriteInADirectoryTheBoxCannotWriteFailsByName", testAWriteInADirectoryTheBoxCannotWriteFailsByName},
+		{"AFileTheEngineKeepsIsReplacedThroughItsLink", testAFileTheEngineKeepsIsReplacedThroughItsLink},
+		{"ARefusedWriteReadsAlikeEachTime", testARefusedWriteReadsAlikeEachTime},
 		{"ADirectoryAWriteMakesIsTheBoxUsersOwn", testADirectoryAWriteMakesIsTheBoxUsersOwn},
 		{"ATargetOutOfTheHomeThatIsNoFileIsRefused", testATargetOutOfTheHomeThatIsNoFileIsRefused},
 		{"AChainOutOfTheHomeIsFollowedThrough40LinksAndNoMore", testAChainOutOfTheHomeIsFollowedThrough40LinksAndNoMore},
@@ -699,6 +701,95 @@ func testAWriteInADirectoryTheBoxCannotWriteFailsByName(t *testing.T, box sandbo
 			t.Errorf("%s holds %q, want it untouched", at, got)
 		}
 	}
+}
+
+// A FILE THE ENGINE KEEPS WHOLE IS REPLACED THROUGH THE LINK A PERSON KEEPS IT
+// BY: a setup step's file, written at launch and again over itself, lands
+// where its link leads, in the home and beyond it, the link kept, and is read
+// back through it. A plain file is the engine's own, replaced though a step
+// closed it to 0400; a linked one that grants no write is the person's, left
+// as it is. A refusal names the path asked.
+//
+// Mutation: write a step's file through the box's own contract, replace the
+// link, or hold a plain file to its mode, and a check below goes red.
+func testAFileTheEngineKeepsIsReplacedThroughItsLink(t *testing.T, box sandbox.Sandbox, edit InPlace) {
+	setup := func(path, content string) error {
+		return sandbox.ApplySetup(t.Context(), box, []sandbox.SetupStep{{Name: "token",
+			Files: map[string]string{path: content}}}, nil)
+	}
+	for at, target := range map[string]string{"in the home": homePath(box, "dotfiles/token"),
+		"beyond": beyond(box, "secrets/token")} {
+		asked := homePath(box, ".config/linked-"+strings.ReplaceAll(at, " ", "-"))
+		edit.Plant(t, target, []byte("the person's"))
+		edit.Link(t, asked, target)
+		for _, content := range []string{"at launch", "renewed"} {
+			if err := setup(asked, content); err != nil {
+				t.Errorf("%s: a step's file kept as a link: %v", at, err)
+			}
+			if got, _ := edit.Peek(t, target); string(got) != content {
+				t.Errorf("%s: the link's target holds %q, want %q", at, got, content)
+			}
+			if got, err := sandbox.ReadHomeFile(t.Context(), box, asked); err != nil || string(got) != content {
+				t.Errorf("%s: the file reads %q (%v) through its link, want %q", at, got, err, content)
+			}
+		}
+		if _, err := box.ReadFile(t.Context(), asked); !linkRefused(err) {
+			t.Errorf("%s: the box's own read of %s = %v, want it refused: the link was replaced", at, asked, err)
+		}
+		edit.Chmod(t, target, 0o400)
+		if err := setup(asked, "over the person's"); !refusedFor(err, sandbox.PathDenied, asked) {
+			t.Errorf("%s: a step's file whose link leads to a read-only file = %v, want it refused naming %s",
+				at, err, asked)
+		}
+	}
+	plain := homePath(box, ".ssh/id_closed")
+	edit.Plant(t, plain, []byte("the last launch's"))
+	edit.Chmod(t, plain, 0o400)
+	if err := setup(plain, "this launch's"); err != nil {
+		t.Errorf("a step's own file closed to 0400: %v, want it replaced", err)
+	}
+	if got, _ := edit.Peek(t, plain); string(got) != "this launch's" {
+		t.Errorf("a step's own file closed to 0400 holds %q, want this launch's", got)
+	}
+	loop := homePath(box, ".config/round")
+	edit.Link(t, loop, "round")
+	if err := setup(loop, "x"); !refusedFor(err, sandbox.PathLoops, loop) {
+		t.Errorf("a step's file kept as a link to itself = %v, want it refused as looping, naming %s", err, loop)
+	}
+}
+
+// A REFUSED WRITE READS ALIKE EACH TIME: a write tried on every poll is told
+// once, by its words, so they never hold the name it staged or recorded
+// under, drawn afresh each time. A home whose directory the box cannot write,
+// of a plain file, a linked one, and the records' own.
+//
+// Mutation: hand back a backend's words with the staged name in them, or the
+// record's path, and two tries differ.
+func testARefusedWriteReadsAlikeEachTime(t *testing.T, box sandbox.Sandbox, edit InPlace) {
+	plain, linked := homePath(box, "shut/plain"), homePath(box, ".config/shut")
+	edit.Plant(t, plain, []byte("seed"))
+	edit.Plant(t, homePath(box, "shut/target"), []byte("seed"))
+	edit.Link(t, linked, homePath(box, "shut/target"))
+	alike := func(asked string) {
+		t.Helper()
+		first := sandbox.ReplaceHomeFile(t.Context(), box, asked, []byte("x"))
+		again := sandbox.ReplaceHomeFile(t.Context(), box, asked, []byte("x"))
+		if first == nil || again == nil {
+			t.Errorf("writes of %s in a directory closed to the box = %v, %v; want both refused", asked, first, again)
+		} else if first.Error() != again.Error() {
+			t.Errorf("a write of %s refused twice reads:\n%v\n%v\nwant one refusal alike each time", asked, first, again)
+		}
+	}
+	if !edit.Chmod(t, homePath(box, "shut"), 0o500) {
+		return // root writes any directory
+	}
+	alike(plain)
+	alike(linked)
+	records := homePath(box, ".crewlet/home-staged")
+	edit.Plant(t, records+"/seed", []byte("seed"))
+	edit.Chmod(t, records, 0o500)
+	alike(linked)
+	edit.Chmod(t, records, 0o700)
 }
 
 // A TARGET OUT OF THE HOME THAT IS NO FILE IS REFUSED as what it is, read or

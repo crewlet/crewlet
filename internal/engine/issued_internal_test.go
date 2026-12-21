@@ -644,6 +644,69 @@ func TestASettlingIssuersToolGoesLiveOnTheNextRetry(t *testing.T) {
 // running job's row does: the refresh writes whatever it is handed.
 func takesEveryToken(context.Context, string, time.Time) error { return nil }
 
+// A TOKEN FILE KEPT AS A LINK IS WRITTEN AT LAUNCH AND KEPT BY THE POLL, in the
+// home and beyond it: both land where the link leads, the link kept, and a
+// poll that finds the target current writes nothing. One no write reaches is
+// told once, naming the file asked. Not parallel: it adds a destination to
+// the process-wide logger.
+//
+// Mutation: read or write the file through the box's own contract, at the
+// launch or in the poll, and a check below goes red.
+func TestATokenFileKeptAsALinkIsKeptByThePoll(t *testing.T) {
+	logs := captureEngineLogs(t)
+	e, _, fake := twoIssuers(t)
+	e.issuers = []seatIssuer{fake}
+	const path = sandbox.DefaultHome + "/.config/crewlet/fake-token"
+	defaults := []sandbox.SetupStep{{Name: "auth", Files: map[string]string{path: "${" + builderFake + "}"}}}
+	run := sandbox.PendingRun{TurnID: "turn-1", LaunchID: "job-1", AgentHandle: "builder"}
+	records := 0
+	record := func(context.Context, string, time.Time) error { records++; return nil }
+	for at, target := range map[string]string{"in the home": sandbox.DefaultHome + "/dotfiles/token",
+		"beyond": "/srv/secrets/token"} {
+		box := sandbox.NewFakeSandbox("box-1")
+		box.PlantInPlace(target, []byte("the person's"))
+		box.LinkInPlace(path, target)
+		if err := sandbox.ApplySetup(t.Context(), box, []sandbox.SetupStep{{Name: "auth",
+			Files: map[string]string{path: "fake_expired"}}}, nil); err != nil {
+			t.Fatalf("%s: the launch's write through the link: %v", at, err)
+		}
+		if held, _ := box.PeekInPlace(target); string(held) != "fake_expired" {
+			t.Fatalf("%s: the launch left %q where the link leads, want its token", at, held)
+		}
+		records = 0
+		for range 2 {
+			e.refreshTokenFiles(t.Context(), defaults, run, box, record)
+			if held, _ := box.PeekInPlace(target); !strings.HasPrefix(string(held), "fake_issued_") {
+				t.Errorf("%s: the poll left %q where the link leads, want the renewed token", at, held)
+			}
+		}
+		if records != 1 {
+			t.Errorf("%s: two polls recorded the token %d times, want once: the second found it current", at, records)
+		}
+		if _, err := box.ReadFile(t.Context(), path); err == nil {
+			t.Errorf("%s: the box's own read of the token file succeeded: a write replaced the link", at)
+		}
+	}
+	if told := logs.records("sandbox_token_refresh_failed", "builder"); len(told) != 0 {
+		t.Errorf("a linked token file the poll wrote was told as failed: %v", told)
+	}
+
+	box := sandbox.NewFakeSandbox("box-2")
+	box.LinkInPlace(path, "/srv/secrets/closed")
+	box.PlantInPlace("/srv/secrets/closed", []byte("the person's"))
+	box.ChmodInPlace("/srv/secrets/closed", 0o444)
+	for range 3 {
+		e.refreshTokenFiles(t.Context(), defaults, run, box, record)
+	}
+	told := logs.records("sandbox_token_refresh_failed", "builder")
+	if len(told) != 1 {
+		t.Fatalf("three polls of a token file linked to a read-only one told %d lines, want one", len(told))
+	}
+	if detail, _ := told[0]["detail"].(string); !strings.Contains(detail, path) {
+		t.Errorf("the line does not name the file asked, %s: %s", path, detail)
+	}
+}
+
 // A TOKEN THE POLL RENEWS IS RECORDED BEFORE IT IS WRITTEN, once for every file
 // of its variable, with the expiry its issuer gave it: the job's sealed set,
 // which every capture of its session is scrubbed by, holds the token before any

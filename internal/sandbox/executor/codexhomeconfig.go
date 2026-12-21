@@ -31,7 +31,7 @@ func (p Paths) CodexHomeInstructions() string { return p.WorkDir() + "/codex-hom
 // it back where the run does not start. A configuration it could not put
 // back is refused first, nothing held ([sandbox.HomeFiles.Writable]).
 func codexHomeConfig(ctx context.Context, box sandbox.Sandbox, paths Paths) (string, error) {
-	if err := homeWritable(ctx, box, paths.CodexLiveConfig()); err != nil {
+	if err := sandbox.HomeWritable(ctx, box, paths.CodexLiveConfig()); err != nil {
 		return "", fmt.Errorf("executor: the box home's %s cannot be held and put back: %w",
 			paths.CodexLiveConfig(), err)
 	}

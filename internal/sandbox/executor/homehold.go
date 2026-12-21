@@ -270,7 +270,7 @@ func holdHome(ctx context.Context, box sandbox.Sandbox, live, held string) error
 // links would be refused is refused first ([sandbox.HomeFiles.Writable]),
 // nothing held, since its put-back would fail every clear after.
 func holdHomeBytes(ctx context.Context, box sandbox.Sandbox, live, held string) ([]byte, error) {
-	if err := homeWritable(ctx, box, live); err != nil {
+	if err := sandbox.HomeWritable(ctx, box, live); err != nil {
 		return nil, fmt.Errorf("executor: the box home's %s cannot be held and put back: %w", live, err)
 	}
 	res, err := box.Exec(ctx, holdHomeShell(live, held), sandbox.ExecOptions{})

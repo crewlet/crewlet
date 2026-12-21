@@ -577,10 +577,10 @@ func (h *HomeFiles) recorded(ctx context.Context, at string, beyond bool, write 
 		staged = path.Join(path.Dir(path.Clean(rel)), homeStagedPrefix+id)
 	}
 	if err := h.Sandbox.WriteFile(ctx, record, []byte(staged)); err != nil {
-		return fmt.Errorf("sandbox: recording where a write of %s stages, before it does: %w", at, err)
+		return fmt.Errorf("sandbox: recording where a write of %s stages, before it does: %w", at, unnamed(err, id))
 	}
 	if err := write(stage); err != nil {
-		return err
+		return unnamed(err, id)
 	}
 	drop, cancel := context.WithTimeout(context.WithoutCancel(ctx), ControlTimeout)
 	defer cancel()
@@ -594,6 +594,26 @@ func (h *HomeFiles) recorded(ctx context.Context, at string, beyond bool, write 
 	}
 	return nil
 }
+
+// unnamed is err, a write's failure, with name (one drawn at random for this
+// write) written "*": one failure tried again reads alike each time, so what
+// tells it once tells it once.
+func unnamed(err error, name string) error {
+	if err == nil || !strings.Contains(err.Error(), name) {
+		return err
+	}
+	return &unnamedError{err: err, name: name}
+}
+
+// unnamedError is [unnamed]'s answer, err for whoever asks what it is.
+type unnamedError struct {
+	err  error
+	name string
+}
+
+func (e *unnamedError) Error() string { return strings.ReplaceAll(e.err.Error(), e.name, "*") }
+
+func (e *unnamedError) Unwrap() error { return e.err }
 
 // ClearStaged removes the staged files the home's writes recorded and never
 // dropped (each a write that failed or was killed before its rename), then

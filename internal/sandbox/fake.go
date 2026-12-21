@@ -400,7 +400,7 @@ func (s *FakeSandbox) WriteStream(ctx context.Context, p string, content io.Read
 // taking the box's own otherwise.
 func (s *FakeSandbox) writeStream(ctx context.Context, p string, content io.Reader, keep bool) error {
 	s.mu.Lock()
-	_, refused := s.landLocked(p, true)
+	_, refused := s.stageLocked(p)
 	s.mu.Unlock()
 	if refused != nil {
 		return refused
@@ -417,7 +417,7 @@ func (s *FakeSandbox) writeStream(ctx context.Context, p string, content io.Read
 	if s.closed {
 		return errors.New("sandbox: box is closed")
 	}
-	at, err := s.landLocked(p, true)
+	at, err := s.stageLocked(p)
 	if err != nil {
 		return err
 	}
