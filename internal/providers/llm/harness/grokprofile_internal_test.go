@@ -279,16 +279,44 @@ func TestGrokPrunesWhatACallLeaves(t *testing.T) {
 	}
 }
 
-// GROK SIGNS IN WITH ITS OWN `grok login`, and what that writes to
-// ~/.grok/auth.json, one `cursor::session` entry (measured on 2.0.25,
-// harnessprofile/testdata/grok/refresh.measured.txt), is the entry's login: a
-// stand-in taking exactly those arguments writes that file and the config
-// file the real one leaves beside it, and only the login reaches credentials/.
+// grokStandIn is a grok taking exactly the commands the profile names, each as
+// 2.0.25 answered it (harnessprofile/testdata/grok/refresh.measured.txt):
+// `login` writes the login and the config file the real one leaves beside it,
+// `whoami --format json` says whether auth.json holds a session and exits 0
+// either way, and `logout` empties auth.json, leaving loggedOut as its trace.
+func grokStandIn(t *testing.T, login []byte, loggedOut string) string {
+	t.Helper()
+	// In a directory of its own: the entry keeps its state under <StateDir>/grok.
+	bin := filepath.Join(t.TempDir(), "grok")
+	script := `#!/bin/sh
+f="$HOME/.grok/auth.json"
+case "$*" in
+login) mkdir -p "$HOME/.grok" && printf '%s' '` + string(login) + `' > "$f" &&
+	printf 'model = "grok-4"\n' > "$HOME/.grok/config.toml" ;;
+"whoami --format json") if grep -q '"key"' "$f" 2>/dev/null; then
+	echo '{"status": "authenticated", "isAuthenticated": true, "message": "Logged in (unable to fetch user details)"}'
+	else echo '{"status": "unauthenticated", "isAuthenticated": false, "message": "Not logged in"}'; fi ;;
+logout) printf '{}' > "$f" && : > '` + loggedOut + `' && echo 'Logged out' >&2 ;;
+*) echo "grok: unexpected arguments: $*" >&2; exit 2 ;;
+esac
+`
+	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil { //nolint:gosec // the case's own stand-in
+		t.Fatal(err)
+	}
+	return bin
+}
+
+// GROK SIGNS IN, SAYS SO AND SIGNS OUT WITH ITS OWN COMMANDS: `grok login`'s
+// cursor::session entry is the entry's login and nothing else it leaves is,
+// whoami's JSON is read for the answer since it exits 0 signed out, and
+// `grok logout` runs before the login goes.
 //
 // Mutations, each red: drop login_args (the login is refused), add --oauth to
-// it (the stand-in refuses), name another login file throughout the profile
-// (nothing was left where the entry reads its login).
-func TestGrokSignsInWithItsOwnLoginCommand(t *testing.T) {
+// it or drop whoami's --format json (the stand-in refuses), drop
+// status_fields.signed_in (signed in after the logout), drop logout_args
+// (Cursor's session is never ended), name another login file throughout the
+// profile (nothing was left where the entry reads its login).
+func TestGrokSignsInReportsAndSignsOutWithItsOwnCommands(t *testing.T) {
 	t.Parallel()
 	claims := base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"user_01FAKE","exp":4102444800}`))
 	login, err := json.Marshal(map[string]any{"cursor::session": map[string]any{
@@ -300,19 +328,12 @@ func TestGrokSignsInWithItsOwnLoginCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// In a directory of its own: the entry keeps its state under <StateDir>/grok.
-	bin := filepath.Join(t.TempDir(), "grok")
-	script := "#!/bin/sh\n[ \"$*\" = login ] || { echo \"grok: unexpected arguments: $*\" >&2; exit 2; }\n" +
-		"mkdir -p \"$HOME/.grok\" || exit 1\nprintf '%s' '" + string(login) + "' > \"$HOME/.grok/auth.json\"\n" +
-		"printf 'model = \"grok-4\"\\n' > \"$HOME/.grok/config.toml\"\n"
-	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil { //nolint:gosec // the case's own stand-in
-		t.Fatal(err)
-	}
+	loggedOut := filepath.Join(t.TempDir(), "logged-out")
 	dir := t.TempDir()
 	t.Cleanup(func() { forgetWorkspace(dir) })
 	p, err := New(Config{Key: "grok", Model: "grok-4", Harness: "grok", StateDir: dir,
 		Timeout: 20 * time.Second, MaxConcurrent: 1, Auth: Auth{Mode: AuthSubscription},
-		Overrides: map[string]any{"binary": bin}})
+		Overrides: map[string]any{"binary": grokStandIn(t, login, loggedOut)}})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -320,15 +341,27 @@ func TestGrokSignsInWithItsOwnLoginCommand(t *testing.T) {
 	if err := p.BrokerLogin(t.Context(), ownTime, nil, &bytes.Buffer{}, &errOut); err != nil {
 		t.Fatalf("crewlet llm login: %v\n%s", err, errOut.String())
 	}
-	kept, err := os.ReadFile(filepath.Join(p.ws.CredentialsDir(), "auth.json"))
-	if err != nil {
-		t.Fatalf("the login grok login wrote is not the entry's: %v", err)
-	}
-	if !bytes.Equal(kept, login) {
-		t.Errorf("the entry's login is %s, want what grok login wrote, %s", kept, login)
+	creds := filepath.Join(p.ws.CredentialsDir(), "auth.json")
+	if kept, err := os.ReadFile(creds); err != nil || !bytes.Equal(kept, login) {
+		t.Fatalf("the entry's login is %s (%v), want what grok login wrote, %s", kept, err, login)
 	}
 	if _, err := os.Stat(filepath.Join(p.ws.CredentialsDir(), "config.toml")); !os.IsNotExist(err) {
 		t.Errorf("the harness's config reached credentials/ (%v): only the login is the entry's", err)
+	}
+	if got, err := p.LoginStatus(t.Context()); err != nil || got.State != LoginSignedIn {
+		t.Errorf("signed in, the status is %+v (%v), want signed in", got, err)
+	}
+	if err := p.Logout(t.Context(), &bytes.Buffer{}, &errOut); err != nil {
+		t.Fatalf("crewlet llm logout: %v\n%s", err, errOut.String())
+	}
+	if _, err := os.Stat(loggedOut); err != nil {
+		t.Errorf("grok logout never ran (%v): Cursor's session outlives the logout", err)
+	}
+	if _, err := os.Stat(creds); !os.IsNotExist(err) {
+		t.Errorf("the login outlived the logout (%v)", err)
+	}
+	if got, err := p.LoginStatus(t.Context()); err != nil || got.State != LoginSignedOut {
+		t.Errorf("signed out, the status is %+v (%v), want signed out: whoami exits 0 either way", got, err)
 	}
 }
 

@@ -2666,6 +2666,19 @@ grok:
   identity_env: ["GROK_XAI_API_BASE_URL", "GROK_MODELS_BASE_URL"]
   # `grok login`, which writes credential_paths' file (above).
   login_args: ["login"]
+  # `grok whoami` exits 0 signed in AND signed out, so its JSON's
+  # isAuthenticated is the answer; a refresh refused or not reaching Cursor
+  # exits 1 with no such field and the reason as message (measured on 2.0.25).
+  # It names no account: its GetMe answer was not measured.
+  status_args: ["whoami", "--format", "json"]
+  status_text_args: ["whoami"]
+  status_fields:
+    signed_in: [["isAuthenticated"]]
+    detail: [["message"]]
+  # `grok logout` ends the session at Cursor (POST /auth/logout with each
+  # token) and empties auth.json; a sign-out Cursor did not confirm still
+  # exits 0, saying so on stderr (measured on 2.0.25).
+  logout_args: ["logout"]
   # The harness's own framing of what the API refused, measured on 2.0.15
   # with the API at a local stand-in: a 402 reads "Internal error: {"message":
   # "API error (status 402 Payment Required): …", and a 429 is relayed as the

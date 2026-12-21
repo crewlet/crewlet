@@ -42,6 +42,34 @@
 # profile names no token_env, so grok takes no headless token, and it says
 # so, minting nothing.
 #
+# `grok whoami --format json` (M), under 0.2 s each:
+#   signed in       exit 0, {"status": "authenticated", "isAuthenticated":
+#                   true, "hasAccessToken": true, "hasRefreshToken": true,
+#                   "message": "Logged in (unable to fetch user details)"},
+#                   after POST /aiserver.v1.DashboardService/GetMe, which the
+#                   stand-in could not answer in a shape grok read (so no
+#                   account is printed or read)
+#   no login        exit 0, {"status": "unauthenticated", "isAuthenticated":
+#                   false, ..., "message": "Not logged in"}, no request, no
+#                   file written
+#   expired         a refresh first (the requests above), then as signed in
+#   refused         a refresh refused with 400 (tried twice): exit 1,
+#                   {"status": "error", "message": "Status check error: auth
+#                   refresh failed: HTTP 400 Bad Request"}, the file kept
+#   unreachable     an expired token with the stand-in gone: exit 1, the same
+#                   shape, "... tcp connect error: Connection refused ...";
+#                   a valid one: exit 0, signed in, GetMe unreached
+# `grok whoami` (text) says the same in words ("Not logged in"; "✓ Login
+# successful!" and the message), with the same exits; an error on stderr.
+#
+# `grok logout` (M): POST api2.cursor.sh/auth/logout twice, once with the
+# access token and once with the refresh token as the bearer, then writes
+# auth.json as {} (and a managed_config.lock). Answered 200, it printed
+# "Logged out"; answered 404 or unreachable, "Logged out" and "The server
+# sign-out could not be confirmed, so this login's session may stay active
+# until it expires." Either way it exited 0. With no session: "No cached
+# session to log out of.", exit 0.
+#
 # Requests (M): POST api2.cursor.sh/oauth/token, JSON {"grant_type":
 # "refresh_token", "refresh_token"}, no client id; then GET
 # /auth/grok-build-xai-team and /auth/grok-build-terms with the new token.
