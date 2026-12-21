@@ -934,9 +934,8 @@ var unembeddedTrees = map[string]string{
 //
 // A tree [unembeddedTrees] declares is held the other way, since a pattern
 // that took it would put it back in every binary. The declaration is exact in
-// both directions: an entry whose tree the build writes nothing to (its
-// .gitignore aside, which is there with no build at all) excuses nothing today
-// and would let the next file to land there pass unread, so it is deleted.
+// both directions: an entry whose tree holds nothing but its .gitignore excuses
+// nothing, and would let the next file to land there pass unread.
 func TestEveryStaticFileIsInTheBinary(t *testing.T) {
 	t.Parallel()
 	static := staticDir(t)
