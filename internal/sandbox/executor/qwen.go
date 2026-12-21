@@ -296,7 +296,7 @@ func (q QwenCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sand
 	if err != nil {
 		return "", err
 	}
-	// MEMORY ON BUT WHERE ITS KEY WOULD END THE SESSION ([qwenMemoryFits]).
+	// MEMORY ON BUT WHERE ITS PATH IS TOO LONG TO KEY ([qwenMemoryFits]).
 	realpath, err := boxWorkspace(ctx, box, paths)
 	if err != nil {
 		return "", err
@@ -365,7 +365,7 @@ var qwenDenied = []string{"ask_user_question", "enter_plan_mode", "exit_plan_mod
 // run's git hook credits a commit), the dream, the skill review, structured
 // recall, team memory, the follow-up suggestion, usage statistics and the
 // update check; managed memory on, its requests counted off the usage file
-// ([markTotal]), off where its key would end the session ([qwenMemoryFits]);
+// ([markTotal]), off where its path is too long to key ([qwenMemoryFits]);
 // the chat file kept, since a note is confirmed by its record there; the tools
 // denied ([qwenDenied]); the round cap, as model.maxSessionTurns; the run's
 // skills beside every other level's, with the hook reporting each load.

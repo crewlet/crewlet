@@ -173,8 +173,8 @@ func TestAQwenRunIsItsHelperUnderTheEndProtocol(t *testing.T) {
 // run's settings are Qwen Code's system tier, which outranks the user's and a
 // checkout's .qwen/settings.json. The fixture records what 0.28.4 sent with
 // each system tier against a checkout turning every switch on: with the
-// memory switches the run writes, memory on or (where its key would end the
-// session) off, every side request must be one the usage file counted.
+// memory switches the run writes, memory on or (where its path is too long to
+// key) off, every side request must be one the usage file counted.
 //
 // Mutation, red: drop enableAutoSkill or enableManagedAutoDream (the
 // checkout's file then made a skill review, measured), or write memory's

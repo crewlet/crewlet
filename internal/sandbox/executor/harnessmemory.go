@@ -294,11 +294,13 @@ type memoryScope struct {
 	Kind executorkeep.FileKind
 
 	// Key, on a keyed scope, is the directory under Dir its harness keeps
-	// the box's memory in, named from the realpath of the harness's start
-	// directory, and false where the harness's rule is not measured for that
-	// path ([executorkeep.LeftUnkeyed]). The set holds the directory as
+	// the box's memory in, named from the launch's facts: the realpath of the
+	// harness's start directory, by the rule of the release the box runs
+	// where the rule moved between releases (the row's Reads reads it), and
+	// false where no rule is measured for that path or release
+	// ([executorkeep.LeftUnkeyed]). The set holds the directory as
 	// [memoryKeyToken], and a take names each one beside it.
-	Key func(realpath string) (string, bool)
+	Key func(memoryFacts) (string, bool)
 
 	// Place, on a placed scope, is where its harness keeps it in a box, from
 	// the launch's facts ([memoryFacts]): a directory under Root, or why the
@@ -330,6 +332,12 @@ type memoryPlace struct {
 // memoryKeyToken is what a stored set names a keyed scope's directory.
 const memoryKeyToken = "crewlet-workspace"
 
+// byRealpath is the Key of a scope whose harness keys it by the realpath
+// alone, the rule every release measured keeps.
+func byRealpath(key func(realpath string) (string, bool)) func(memoryFacts) (string, bool) {
+	return func(f memoryFacts) (string, bool) { return key(f.Realpath) }
+}
+
 // placed reports whether a launch finds s's directory in each box.
 func (s memoryScope) placed() bool { return s.Key != nil || s.Place != nil }
 
@@ -338,7 +346,7 @@ func (s memoryScope) place(f memoryFacts) memoryPlace {
 	if s.Key == nil {
 		return s.Place(f)
 	}
-	if k, ok := s.Key(f.Realpath); ok {
+	if k, ok := s.Key(f); ok {
 		return memoryPlace{Dir: path.Join(s.Dir, k)}
 	}
 	return memoryPlace{Left: executorkeep.LeftUnkeyed}
@@ -593,7 +601,7 @@ var harnessMemory = map[string]memoryStore{
 			"(read, docs.github.com/en/copilot/concepts/agents/copilot-memory)"},
 	GrokName: {State: memoryOn, Name: "Grok Build", Root: Paths.grokMemoryDir,
 		Scopes: []memoryScope{{Dir: "global", Kind: executorkeep.FileMemory},
-			{Dir: "workspaces", Kind: executorkeep.FileMemory, Key: grokWorkspaceKey}},
+			{Dir: "workspaces", Kind: executorkeep.FileMemory, Key: byRealpath(grokWorkspaceKey)}},
 		// The box home: Grok runs there (grokScript), outside any repository.
 		StartsIn: func(p Paths) string { return p.Home },
 		HomeOff:  grokTempCell,
@@ -701,7 +709,7 @@ var harnessMemory = map[string]memoryStore{
 			"MEMORY.md (read)"},
 	MuseName: {State: memoryOn, Name: "Muse Code", Root: func(p Paths) string { return p.Home },
 		Scopes: []memoryScope{{Dir: museMemoryDir + "/personal", Kind: executorkeep.FileMemory},
-			{Dir: museMemoryDir + "/projects", Kind: executorkeep.FileMemory, Key: museProjectKey},
+			{Dir: museMemoryDir + "/projects", Kind: executorkeep.FileMemory, Key: byRealpath(museProjectKey)},
 			{Dir: sandbox.WorkspaceSubdir + "/.agents/memory", Kind: executorkeep.FileMemory}},
 		Formats: map[string]string{museMemoryDir + "/personal/MEMORY.md": executorkeep.MuseMemoryIndex.Name(),
 			museMemoryDir + "/projects/" + memoryKeyToken + "/MEMORY.md": executorkeep.MuseMemoryIndex.Name(),
@@ -733,6 +741,8 @@ var harnessMemory = map[string]memoryStore{
 	QwenCodeName: {State: memoryOn, Name: "Qwen Code", Root: Paths.QwenMemoryDir,
 		Scopes: []memoryScope{{Dir: "memories", Kind: executorkeep.FileMemory},
 			{Dir: "projects", Kind: executorkeep.FileMemory, Key: qwenProjectKey}},
+		// The release keys the project scope ([qwenProjectKey]).
+		Reads: &memoryReads{Version: QwenCode{}.VersionCommand()},
 		Formats: map[string]string{"memories/MEMORY.md": executorkeep.QwenMemoryIndex.Name(),
 			"projects/" + memoryKeyToken + "/memory/MEMORY.md": executorkeep.QwenMemoryIndex.Name()},
 		// Its extractor's own state beside each project's notes, and the dream's
@@ -745,7 +755,7 @@ var harnessMemory = map[string]memoryStore{
 		// next note written rebuilds the index whole.
 		Never: []string{qwenMemoryDir + "/projects/*/meta.json", qwenMemoryDir + "/projects/*/extract-cursor.json",
 			qwenMemoryDir + "/**/consolidation.lock"},
-		// Memory off where the box's key would end the session ([qwenMemoryFits]).
+		// Memory off where the box's path is too long to key ([qwenMemoryFits]).
 		// Structured recall and team memory each off at the system tier and at
 		// the variable that outranks it; local memory, which has no setting, at
 		// its variable.
@@ -783,9 +793,11 @@ var harnessMemory = map[string]memoryStore{
 		Why: "measured on 0.28.4: managed memory under QWEN_CODE_MEMORY_BASE_DIR (s0-qwen18, the run's " +
 			"~/.qwen-memory), a user root memories/ and each project's projects/<key>/memory/, keyed by " +
 			"the realpath of its working directory under QWEN_CODE_MEMORY_PROJECT_SCOPE=workspace " +
-			"(s0-qwen16: honored; testdata/qwen/0.28.4/key/measured.txt), a key past 255 bytes failing the " +
-			"session whole with memory on (s0-qwen16); notes under user, feedback, project and reference beside " +
-			"a MEMORY.md the runtime rebuilds from them after any note is written, the model's own write_file " +
+			"(s0-qwen16: honored) by its release's rule, sanitized to 0.29.3 and cut and hashed from 0.29.4 " +
+			"(read in every stable release's bundle to 0.30.9; measured on 0.28.4, 0.29.3, 0.29.4 and 0.30.9, " +
+			"testdata/qwen/<release>/key/measured.txt), a realpath past 255 UTF-16 units keying no directory " +
+			"on 0.28.4 and failing the session whole on 0.30.9; notes under user, feedback, project and " +
+			"reference beside a MEMORY.md the runtime rebuilds from them after any note is written, the model's own write_file " +
 			"as its prompt says or the extractor's, and the run's model offered no memory tool, memory on or " +
 			"off and whatever the home's or the workspace's settings say: save_memory registered nowhere, " +
 			"manage_memory and search_memory offered only under structured recall, which the run keeps off " +

@@ -8,18 +8,19 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf16"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
-// measuredQwenKeys is testdata/qwen/0.28.4/key/measured.txt: each realpath a
-// Qwen Code 0.28.4 session ran in, with its project scope pinned to the
-// working directory, and the projects/ directory it made, "none" where the
-// session made none.
-func measuredQwenKeys(t *testing.T) map[string]string {
+// measuredQwenKeys is testdata/qwen/<release>/key/measured.txt: each
+// realpath a run of that Qwen Code release started in, with its project scope
+// pinned to the working directory, and the projects/ directory it made,
+// "none" where it made none.
+func measuredQwenKeys(t *testing.T, release string) map[string]string {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("testdata", "qwen", "0.28.4", "key", "measured.txt"))
+	raw, err := os.ReadFile(filepath.Join("testdata", "qwen", release, "key", "measured.txt"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,15 +31,50 @@ func measuredQwenKeys(t *testing.T) map[string]string {
 		}
 		i := strings.LastIndexByte(line, '\t')
 		if i < 0 {
-			t.Fatalf("measured.txt line %q holds no tab", line)
+			t.Fatalf("%s's measured.txt line %q holds no tab", release, line)
 		}
 		out[line[:i]] = line[i+1:]
 	}
-	if len(out) < 12 {
-		t.Fatalf("measured.txt holds %d keys; the fixture reads nothing", len(out))
+	if len(out) < 4 {
+		t.Fatalf("%s's measured.txt holds %d keys; the fixture reads nothing", release, len(out))
 	}
 	return out
 }
+
+// qwenKeyReleases are the releases whose keys were measured, oldest first.
+func qwenKeyReleases(t *testing.T) []string {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join("testdata", "qwen", "*", "key", "measured.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, f := range files {
+		out = append(out, filepath.Base(filepath.Dir(filepath.Dir(f))))
+	}
+	slices.SortFunc(out, func(a, b string) int {
+		switch {
+		case a == b:
+			return 0
+		case releaseAtLeast(a, b):
+			return 1
+		}
+		return -1
+	})
+	for _, want := range []string{qwenRelease(), qwenKeyLastSanitized, qwenKeyHashedFrom, qwenKeyNewestRead} {
+		if !slices.Contains(out, want) {
+			t.Fatalf("no key was measured on %s: the releases measured are %v", want, out)
+		}
+	}
+	return out
+}
+
+// The stable release before [qwenKeyHashedFrom], and the newest whose bundle
+// was read, each measured.
+const (
+	qwenKeyLastSanitized = "0.29.3"
+	qwenKeyNewestRead    = "0.30.9"
+)
 
 // qwenMemoryCase is one case of testdata/qwen/0.28.4/memory/measured.txt: the
 // system tier it ran under, managed memory on or off, the guard's verdict,
@@ -234,98 +270,142 @@ func TestAQwenRunKeepsItsProjectNotesWhereItsRowCarriesThem(t *testing.T) {
 	}
 }
 
-// QWEN'S PROJECT KEY IS THE MEASURED ONE, NONE IS GUESSED, AND A BOX IT DOES
-// NOT FIT RUNS WITH MEMORY OFF: every directory Qwen 0.28.4 made for a
-// measured realpath is the key computed for it, a realpath it made none for
-// (its key past 255 bytes, where memory on ends the session) has no key and
-// runs with memory off, every class the key covers has a measured example,
-// and a path holding a character of no measured class has no key though its
-// memory stays on.
+// QWEN'S PROJECT KEY IS THE MEASURED ONE FOR EACH RELEASE, NONE IS GUESSED,
+// AND A BOX TOO LONG TO KEY RUNS WITH MEMORY OFF: every directory a measured
+// release made for a realpath that fits is the key computed from that release
+// and that realpath; past 255 UTF-16 units there is no key and memory is off;
+// the sanitized rule's bound and the hashed rule's cut at 120 units are each
+// measured on both sides; every class the key covers has a measured example
+// under each rule; and a path holding a character of no measured class has no
+// key though its memory stays on.
 //
-// Mutation: hyphen a four-byte character once, keep a key past 255 bytes,
-// turn memory off at a key of 255, or key a character no measurement covers,
-// and a case goes red.
+// Mutations, each red: hyphen a four-byte character once; cut the hashed key
+// at 119 or 121 units, or keep 15 hex digits; key past 255 units; turn memory
+// off at 255; key a character no measurement covers.
 func TestQwensProjectKeyIsTheMeasuredOne(t *testing.T) {
 	t.Parallel()
-	measured := measuredQwenKeys(t)
-	classes := map[string]bool{}
-	atMax, past := false, false
-	for realpath, dir := range measured {
-		got, ok := qwenProjectKey(realpath)
-		switch {
-		case dir == "none":
-			past = true
-			if ok || qwenMemoryFits(realpath) {
-				t.Errorf("%q has key %q (%v) and memory on (%v), though Qwen made no directory for it",
-					realpath, got, ok, qwenMemoryFits(realpath))
+	type seen struct{ atMax, pastNone, whole, cut bool }
+	byRule := map[bool]*seen{false: {}, true: {}}
+	classes := map[bool]map[string]bool{false: {}, true: {}}
+	for _, release := range qwenKeyReleases(t) {
+		hashed := releaseAtLeast(release, qwenKeyHashedFrom)
+		s := byRule[hashed]
+		for realpath, dir := range measuredQwenKeys(t, release) {
+			got, ok := qwenProjectKey(memoryFacts{Realpath: realpath, Release: release})
+			units := len(utf16.Encode([]rune(realpath)))
+			switch {
+			case !qwenMemoryFits(realpath):
+				s.pastNone = s.pastNone || dir == "none"
+				if ok {
+					t.Errorf("on %s %q (%d units) has key %q, though its box runs with memory off", release,
+						realpath, units, got)
+				}
+				if !hashed && dir != "none" {
+					t.Errorf("%s made %q for %q (%d units): the bound is wrong", release, dir, realpath, units)
+				}
+			case !ok || got != dir:
+				t.Errorf("on %s the key of %q is %q (%v), measured %q", release, realpath, got, ok, dir)
+			default:
+				s.atMax = s.atMax || units == qwenKeyMax
+				s.whole = s.whole || units == qwenKeyPrefixMax
+				s.cut = s.cut || units == qwenKeyPrefixMax+1
 			}
-		case !ok || got != dir:
-			t.Errorf("the key of %q is %q (%v), measured %q", realpath, got, ok, dir)
-		case !qwenMemoryFits(realpath):
-			t.Errorf("%q runs with memory off, though Qwen made its directory %q", realpath, dir)
-		default:
-			atMax = atMax || len(dir) == qwenKeyMax
-		}
-		for _, r := range realpath {
-			classes[qwenKeyClass(r)] = true
+			for _, r := range realpath {
+				classes[hashed][qwenKeyClass(r)] = true
+			}
 		}
 	}
-	if !atMax || !past {
-		t.Errorf("measured.txt holds a key of %d bytes: %v, and a realpath keyed past it: %v; the bound is a guess",
-			qwenKeyMax, atMax, past)
+	if s := byRule[false]; !s.atMax || !s.pastNone {
+		t.Errorf("the sanitized releases measured a key of %d units: %v, and none past it: %v; the bound is a guess",
+			qwenKeyMax, s.atMax, s.pastNone)
 	}
-	for _, c := range qwenKeyClasses {
-		if !classes[c] {
-			t.Errorf("the key covers class %q, of which measured.txt holds no example", c)
+	if s := byRule[true]; !s.whole || !s.cut || !s.atMax {
+		t.Errorf("the hashed releases measured a path of %d units: %v, of %d: %v, and of %d: %v; the cut is a guess",
+			qwenKeyPrefixMax, s.whole, qwenKeyPrefixMax+1, s.cut, qwenKeyMax, s.atMax)
+	}
+	for hashed, seen := range classes {
+		for _, c := range qwenKeyClasses {
+			if !seen[c] {
+				t.Errorf("the key covers class %q, of which no release hashing %v measured an example", c, hashed)
+			}
 		}
 	}
-	for _, realpath := range []string{"/tmp/new\nline/workspace", "/tmp/bell\a/workspace", "/tmp/del\x7f",
-		"/tmp/euro€/workspace", "/tmp/not-utf8-\xff", "relative/workspace"} {
-		if got, ok := qwenProjectKey(realpath); ok {
-			t.Errorf("%q has key %q, though no measurement covers it", realpath, got)
-		}
-		if strings.HasPrefix(realpath, "/") && !qwenMemoryFits(realpath) {
-			t.Errorf("%q runs with memory off, though its key fits", realpath)
+	for _, release := range []string{qwenRelease(), qwenKeyNewestRead} {
+		for _, realpath := range []string{"/tmp/new\nline/workspace", "/tmp/bell\a/workspace", "/tmp/del\x7f",
+			"/tmp/euro€/workspace", "/tmp/not-utf8-\xff", "relative/workspace"} {
+			if got, ok := qwenProjectKey(memoryFacts{Realpath: realpath, Release: release}); ok {
+				t.Errorf("on %s %q has key %q, though no measurement covers it", release, realpath, got)
+			}
+			if strings.HasPrefix(realpath, "/") && !qwenMemoryFits(realpath) {
+				t.Errorf("%q runs with memory off, though its key fits", realpath)
+			}
 		}
 	}
 }
 
-// A QWEN BOX WHOSE KEY WOULD END ITS SESSION RUNS WITH MEMORY OFF AND NAMES
-// ITS PROJECT NOTES UNKEYED: its workspace's realpath keys past 255 bytes, so
-// its launch turns memory off ([qwenMemoryFits]), the seat's project notes
-// are neither restored nor taken and the take names them `unkeyed`, while
-// its user notes, which no key names, are restored as any box's.
+// QWEN'S KEY RULE TURNS AT THE RELEASE THAT FIRST HASHED IT, AND A NEWER ONE
+// KEEPS THE NEWEST: the first stable release whose bundle holds the hashed key
+// (read off every stable release from 0.28.4 to 0.30.9) keys each measured
+// path by the hashed rule and the stable release before it by the sanitized
+// one, each as measured; and a release past the newest read keys each path
+// the newest measured one fits as that release keyed it.
 //
-// Mutation: key a path past 255 bytes, or keep memory on there, and the case
-// goes red.
-func TestAQwenBoxWhoseKeyWouldEndItsSessionLeavesItsProjectNotesUnkeyed(t *testing.T) {
+// Mutations, each red: move qwenKeyHashedFrom to 0.29.3 or 0.29.5; key a
+// release past the newest read by the sanitized rule, or leave it unkeyed.
+func TestQwensKeyRuleTurnsAtTheReleaseThatFirstHashedIt(t *testing.T) {
 	t.Parallel()
-	ctx := t.Context()
-	_, box, _ := memoryBox(t)
-	r, paths := NewQwenCode(), PathsFor(box)
-	// Inside the home and named relative to it, as a direct box refuses a
-	// workspace that escapes it.
-	rel := filepath.Join(strings.Repeat("l", 120), strings.Repeat("m", 120))
-	if err := os.MkdirAll(filepath.Join(paths.Home, rel), 0o755); err != nil {
+	for _, rule := range []struct {
+		release string
+		hashed  bool
+	}{{qwenKeyLastSanitized, false}, {qwenKeyHashedFrom, true}} {
+		release, hashed := rule.release, rule.hashed
+		for realpath, dir := range measuredQwenKeys(t, release) {
+			sanitized, _ := qwenSanitized(realpath)
+			want := sanitized
+			if hashed {
+				want = qwenHashedKey(sanitized, realpath)
+			}
+			if dir != "none" && qwenMemoryFits(realpath) && dir != want {
+				t.Errorf("%s made %q for %q, not the key its rule (hashed: %v) makes, %q", release, dir, realpath,
+					hashed, want)
+			}
+			if got, ok := qwenProjectKey(memoryFacts{Realpath: realpath, Release: release}); ok && got != dir {
+				t.Errorf("on %s the key of %q is %q, measured %q", release, realpath, got, dir)
+			}
+		}
+	}
+	for _, later := range []string{"0.30.10", "0.31.0", "1.0.0"} {
+		for realpath, dir := range measuredQwenKeys(t, qwenKeyNewestRead) {
+			if !qwenMemoryFits(realpath) {
+				continue
+			}
+			if got, ok := qwenProjectKey(memoryFacts{Realpath: realpath, Release: later}); !ok || got != dir {
+				t.Errorf("on %s, past the newest read, the key of %q is %q (%v); %s's is %q", later, realpath, got,
+					ok, qwenKeyNewestRead, dir)
+			}
+		}
+	}
+}
+
+// setQwenRelease makes the box's `qwen --version` print printed, as the
+// release the launch reads ([memoryFacts.Release]).
+func setQwenRelease(t *testing.T, paths Paths, printed string) {
+	t.Helper()
+	put(t, paths.BinDir(), "qwen", "#!/bin/sh\nprintf '%s\\n' '"+printed+"'\n")
+	if err := os.Chmod(filepath.Join(paths.BinDir(), "qwen"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	ws := filepath.Join(paths.Home, sandbox.WorkspaceSubdir)
-	if err := os.RemoveAll(ws); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(rel, ws); err != nil {
-		t.Fatal(err)
-	}
-	realpath, err := boxWorkspace(ctx, box, paths)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if qwenMemoryFits(realpath) {
-		t.Fatalf("the workspace %q keys within %d bytes; the case proves nothing", realpath, qwenKeyMax)
-	}
-	project := "projects/" + memoryKeyToken + "/memory/MEMORY.md"
+}
+
+// qwenUnkeyedLaunch restores a seat's user and project notes into box and
+// takes it straight after, and reports what the box's projects/ held, whether
+// its user notes were restored, and what the take left out.
+func qwenUnkeyedLaunch(t *testing.T, box sandbox.Sandbox, paths Paths) ([]os.DirEntry, bool,
+	map[string]executorkeep.LeftOutReason, int) {
+	t.Helper()
+	ctx, r := t.Context(), NewQwenCode()
 	mem := &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{
-		{Path: project, Content: "- [a](project/a.md) — a\n"},
+		{Path: "projects/" + memoryKeyToken + "/memory/MEMORY.md", Content: "- [a](project/a.md) — a\n"},
 		{Path: "memories/MEMORY.md", Content: "- [b](user/b.md) — b\n"}}}
 	req := sandbox.RunRequest{Memory: mem}
 	setup, err := r.clearMemory(ctx, box, paths, req, "")
@@ -335,19 +415,175 @@ func TestAQwenBoxWhoseKeyWouldEndItsSessionLeavesItsProjectNotesUnkeyed(t *testi
 	if _, err = r.restoreMemory(ctx, box, paths, req, setup); err != nil {
 		t.Fatal(err)
 	}
-	if entries, _ := os.ReadDir(filepath.Join(paths.QwenMemoryDir(), "projects")); len(entries) != 0 {
-		t.Errorf("a box whose key does not fit restored its project notes into %v", entries)
+	projects, _ := os.ReadDir(filepath.Join(paths.QwenMemoryDir(), "projects"))
+	user, err := os.ReadFile(filepath.Join(paths.QwenMemoryDir(), "memories", "MEMORY.md"))
+	take, takeErr := r.TakeMemory(ctx, box, nil)
+	if takeErr != nil {
+		t.Fatal(takeErr)
 	}
-	if got, err := os.ReadFile(filepath.Join(paths.QwenMemoryDir(), "memories", "MEMORY.md")); err != nil ||
-		string(got) != "- [b](user/b.md) — b\n" {
-		t.Errorf("the box's user notes read %q (%v), want the seat's", got, err)
+	return projects, err == nil && string(user) == "- [b](user/b.md) — b\n", leftByPath(take), len(take.Changes)
+}
+
+// A QWEN BOX TOO LONG TO KEY RUNS WITH MEMORY OFF AND NAMES ITS PROJECT NOTES
+// UNKEYED, ON EVERY RELEASE: its workspace's realpath is past 255 UTF-16
+// units, so its launch turns memory off ([qwenMemoryFits]), the seat's
+// project notes are neither restored nor taken and the take names them
+// `unkeyed`, while its user notes, which no key names, are restored as any
+// box's, on the oldest release and the newest read alike.
+//
+// Mutation: key a path past 255 units under either rule, or keep memory on
+// there, and the case goes red.
+func TestAQwenBoxTooLongToKeyLeavesItsProjectNotesUnkeyed(t *testing.T) {
+	t.Parallel()
+	for _, release := range []string{qwenRelease(), qwenKeyNewestRead} {
+		t.Run(release, func(t *testing.T) {
+			t.Parallel()
+			_, box, _ := memoryBox(t)
+			paths := PathsFor(box)
+			setQwenRelease(t, paths, release)
+			// Inside the home and named relative to it, as a direct box refuses a
+			// workspace that escapes it.
+			rel := filepath.Join(strings.Repeat("l", 120), strings.Repeat("m", 120))
+			if err := os.MkdirAll(filepath.Join(paths.Home, rel), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			ws := filepath.Join(paths.Home, sandbox.WorkspaceSubdir)
+			if err := os.RemoveAll(ws); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(rel, ws); err != nil {
+				t.Fatal(err)
+			}
+			realpath, err := boxWorkspace(t.Context(), box, paths)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if qwenMemoryFits(realpath) {
+				t.Fatalf("the workspace %q is within %d units; the case proves nothing", realpath, qwenKeyMax)
+			}
+			projects, user, left, changes := qwenUnkeyedLaunch(t, box, paths)
+			if len(projects) != 0 || !user || changes != 0 || left["projects/"+memoryKeyToken] != executorkeep.LeftUnkeyed {
+				t.Errorf("projects/ holds %v, the user notes restored: %v, the take changes %d and leaves out %v: "+
+					"want the user notes alone restored and the project notes named unkeyed", projects, user,
+					changes, left)
+			}
+		})
 	}
-	take, err := r.TakeMemory(ctx, box, nil)
-	if err != nil {
-		t.Fatal(err)
+}
+
+// A QWEN BOX WHOSE RELEASE NO RULE WAS MEASURED FOR LEAVES ITS PROJECT NOTES
+// UNKEYED: a box whose `qwen --version` prints a pre-release, nothing this
+// build reads, or a release older than the build runs keys no directory, so
+// its launch neither restores nor takes the seat's project notes and the take
+// names them unkeyed, while its user notes, which no key names, are restored;
+// the same box printing a measured release keys them.
+//
+// Mutations, each red: key an unread release by the newest rule or the oldest;
+// key a release older than the build runs; drop the row's Reads.
+func TestAQwenBoxWhoseReleaseNoRuleWasMeasuredForLeavesItsProjectNotesUnkeyed(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		printed string
+		keyed   bool
+	}{
+		{"0.30.9-nightly.20261220.15911151", false},
+		{"0.29.4-preview.0", false},
+		{"", false},
+		{"qwen code", false},
+		{"0.28.3", false},
+		{qwenRelease(), true},
+		{qwenKeyNewestRead, true},
+	} {
+		t.Run(tc.printed, func(t *testing.T) {
+			t.Parallel()
+			_, box, _ := memoryBox(t)
+			paths := PathsFor(box)
+			setQwenRelease(t, paths, tc.printed)
+			projects, user, left, changes := qwenUnkeyedLaunch(t, box, paths)
+			unkeyed := left["projects/"+memoryKeyToken] == executorkeep.LeftUnkeyed
+			if !user || changes != 0 || unkeyed == tc.keyed || (len(projects) == 1) != tc.keyed {
+				t.Errorf("printing %q, projects/ holds %v, the user notes restored: %v, the take changes %d and "+
+					"leaves out %v: want the project notes keyed: %v", tc.printed, projects, user, changes, left,
+					tc.keyed)
+			}
+		})
 	}
-	if left := leftByPath(take); len(take.Changes) != 0 || left["projects/"+memoryKeyToken] != executorkeep.LeftUnkeyed {
-		t.Errorf("the take changes %v and leaves out %v: want nothing taken and the project notes named unkeyed",
-			keysOf(changesByPath(take)), left)
+}
+
+// A QWEN SEAT'S PROJECT NOTES FOLLOW IT ACROSS AN UPDATE OF ITS BOX'S QWEN:
+// each launch restores the seat's notes under the key of the release the box
+// runs then, the last launch's directory emptied, and the take after it hands
+// back what the run wrote there under the token, so a seat whose last run was
+// on 0.28.4 finds every note on 0.30.9's key, the one its earlier run wrote
+// among them, and its 0.30.9 run's note is taken.
+//
+// Mutations, each red: key by the sanitized rule whatever the release, or by
+// the hashed one; drop the row's Reads, so no launch reads the release.
+func TestAQwenSeatsProjectNotesFollowItAcrossAnUpdate(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, from, to string }{
+		{"0.28.4 to 0.30.9", qwenRelease(), qwenKeyNewestRead},
+		{"across the boundary", qwenKeyLastSanitized, qwenKeyHashedFrom},
+		{"no update", qwenKeyNewestRead, qwenKeyNewestRead},
+		{"back to 0.28.4", qwenKeyNewestRead, qwenRelease()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			_, box, _ := memoryBox(t)
+			r, paths := NewQwenCode(), PathsFor(box)
+			stored := "projects/" + memoryKeyToken + "/memory/"
+			mem := &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{
+				{Path: stored + "MEMORY.md", Content: "- [deploys](deploys.md) — deploy day\n"},
+				{Path: stored + "deploys.md", Content: "Fridays\n"}}}
+			req := sandbox.RunRequest{Memory: mem}
+			var keys []string
+			for _, run := range []struct{ release, note string }{{tc.from, "first.md"}, {tc.to, "second.md"}} {
+				setQwenRelease(t, paths, run.release)
+				cleared, err := r.clearMemory(ctx, box, paths, req, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err = r.restoreMemory(ctx, box, paths, req, cleared); err != nil {
+					t.Fatal(err)
+				}
+				realpath, err := filepath.EvalSymlinks(filepath.Join(paths.Home, sandbox.WorkspaceSubdir))
+				if err != nil {
+					t.Fatal(err)
+				}
+				key, ok := qwenProjectKey(memoryFacts{Realpath: realpath, Release: run.release})
+				if !ok {
+					t.Fatalf("the test box's workspace %q has no key on %s", realpath, run.release)
+				}
+				keys = append(keys, key)
+				projects, _ := os.ReadDir(filepath.Join(paths.QwenMemoryDir(), "projects"))
+				if len(projects) != 1 || projects[0].Name() != key {
+					t.Errorf("on %s projects/ holds %v, want %s's key %s alone", run.release, projects,
+						run.release, key)
+				}
+				for _, f := range mem.Files {
+					at := filepath.Join(paths.QwenMemoryDir(), "projects", key, "memory", path.Base(f.Path))
+					if got, err := os.ReadFile(at); err != nil || string(got) != f.Content {
+						t.Errorf("on %s %s reads %q (%v), want the seat's %q", run.release, at, got, err, f.Content)
+					}
+				}
+				put(t, paths.QwenMemoryDir(), "projects/"+key+"/memory/"+run.note, run.note+" on "+run.release+"\n")
+				take, err := r.TakeMemory(ctx, box, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				changes := changesByPath(take)
+				c := changes[stored+run.note]
+				if len(changes) != 1 || c.Captured == nil || !take.LeftOut.Empty() {
+					t.Fatalf("on %s the take is %v, left out %v: want %s alone, under the token", run.release,
+						keysOf(changes), take.LeftOut, run.note)
+				}
+				mem.Files = append(mem.Files, sandbox.HarnessMemoryFile{Path: stored + run.note, Content: *c.Captured})
+			}
+			if hashed := func(rel string) bool { return releaseAtLeast(rel, qwenKeyHashedFrom) }; hashed(tc.from) !=
+				hashed(tc.to) && keys[0] == keys[1] {
+				t.Fatalf("%s and %s key the box alike, %s; the case proves nothing", tc.from, tc.to, keys[0])
+			}
+		})
 	}
 }

@@ -1,42 +1,61 @@
 package executor
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
 )
 
-// QWEN CODE'S PROJECT MEMORY IS KEYED BY THE BOX'S PATH: 0.28.4 keeps it in
-// `<base>/projects/<key>/memory/`, the key `sanitizeCwd` of its project root,
-// each UTF-16 unit but an ASCII letter or digit made a hyphen, none dropped
-// and no cut (read: paths.ts; measured: testdata/qwen/0.28.4/key/measured.txt,
-// every line of which [qwenProjectKey] reproduces). The run pins the root to
-// its working directory and the base to [Paths.QwenMemoryDir], so a `.git`
-// above the workspace never moves the key and the memory holds nothing but
-// memory ([QwenCode.Pins]). The set holds the directory as [memoryKeyToken].
+// QWEN CODE'S PROJECT MEMORY IS KEYED BY THE BOX'S PATH, BY ITS RELEASE'S
+// RULE: `<base>/projects/<key>/memory/`, the key `sanitizeCwd` of its project
+// root, each UTF-16 unit but an ASCII letter or digit a hyphen, on 0.28.4 to
+// 0.29.3; from 0.29.4 (`getProjectKey`) that cut to 120 units, a hyphen and
+// the first 16 hex digits of the root's SHA-256. Read in every stable
+// release's bundle from 0.28.4 to 0.30.9, the first to hash being 0.29.4;
+// measured on 0.28.4, 0.29.3, 0.29.4 and 0.30.9 (testdata/qwen/<release>/
+// key/measured.txt, every line of which [qwenProjectKey] reproduces). The run
+// pins the root to its working directory and the base to
+// [Paths.QwenMemoryDir], so a `.git` above the workspace never moves the key
+// and the memory holds nothing but memory ([QwenCode.Pins]). The set holds the
+// directory as [memoryKeyToken], so a seat's notes follow it across an update.
 
-// qwenKeyMax is the longest key Qwen 0.28.4 makes a directory of: a name of
-// 256 bytes fails the session whole with ENAMETOOLONG once memory is on
-// (measured, s0-qwen16), the filesystem's NAME_MAX. A box whose key passes it
-// runs with its memory off ([qwenMemoryFits]).
+// qwenKeyHashedFrom is the first release keying by [qwenHashedKey]. A newer
+// release than any measured keeps the newest rule: every release read since
+// 0.29.4 holds it, and were it to go stale, that release's runs would lose
+// only what leaving them unkeyed loses every one of them: the seat's project
+// notes unread and its new ones untaken.
+const qwenKeyHashedFrom = "0.29.4"
+
+// The hashed key's parts, `MAX_PROJECT_KEY_PREFIX` and `PROJECT_KEY_HASH_LENGTH`.
+const (
+	qwenKeyPrefixMax = 120
+	qwenKeyHashHex   = 16
+)
+
+// qwenKeyMax is the longest realpath, in UTF-16 units, whose box runs with
+// memory on ([qwenMemoryFits]). Past it 0.28.4 and 0.29.3 make no key
+// directory, past NAME_MAX's 255 bytes, and write no memory; 0.29.4 keys one
+// but records no chat; and 0.30.9 fails the whole session, memory on or off,
+// on its chats directory, keyed by the uncut path (measured, the fixtures').
 const qwenKeyMax = 255
 
 // qwenMemoryDir is the run's managed memory under the box's home
 // ([Paths.QwenMemoryDir]).
 const qwenMemoryDir = ".qwen-memory"
 
-// qwenMemoryFits reports whether Qwen 0.28.4 can make a directory of the key
-// of realpath, the box's workspace: one byte for each of its UTF-16 units,
-// whatever their class, so no unmeasured character turns a box's memory off.
-// A box it does not fit runs with memory off rather than failing whole
-// (measured, s0-qwen16: memory off, the session ran); its project scope is
-// left out of the take as unkeyed, as [qwenProjectKey] names it none.
+// qwenMemoryFits reports whether a box whose workspace is realpath runs
+// with Qwen's memory on, whatever its release ([qwenKeyMax]): one unit for
+// each UTF-16 unit, whatever its class, so no unmeasured character turns a
+// box's memory off. A box it does not fit leaves its project scope out of the
+// take as unkeyed, as [qwenProjectKey] names it none.
 func qwenMemoryFits(realpath string) bool {
 	return len(utf16.Encode([]rune(realpath))) <= qwenKeyMax
 }
 
 // The classes of character the key's measurement covers, each with a measured
-// example in testdata/qwen/0.28.4/key/measured.txt.
+// example in testdata/qwen/<release>/key/measured.txt.
 const (
 	qwenKeyKept     = "kept"     // an ASCII letter or digit
 	qwenKeyASCII    = "ascii"    // ASCII punctuation, the space and the tab: one hyphen
@@ -65,12 +84,36 @@ func qwenKeyClass(r rune) string {
 	return qwenKeyFourByte
 }
 
-// qwenProjectKey is the directory Qwen 0.28.4 keeps a working directory's
-// project memory in, for its realpath, and false where the path is not
-// absolute UTF-8, holds a character of no class [qwenKeyClass] names, or
-// keys past [qwenKeyMax]: a guessed key restores the seat's memory where
-// Qwen never reads it, and a long one ends the session.
-func qwenProjectKey(realpath string) (string, bool) {
+// qwenProjectKey is the directory the box's Qwen keeps the project memory
+// of its working directory in, from the launch's facts: its realpath, keyed
+// by the rule of the release the box runs. False for a release no rule was
+// measured for (none printed, a pre-release, one older than this build runs),
+// a path that is not absolute UTF-8 or holds a character of no class
+// [qwenKeyClass] names, and a box that runs with memory off: a guessed key
+// restores the seat's memory where Qwen never reads it.
+func qwenProjectKey(f memoryFacts) (string, bool) {
+	sanitized, ok := qwenSanitized(f.Realpath)
+	_, read := releaseNumbers(f.Release)
+	switch {
+	case !ok || !read || !releaseAtLeast(f.Release, qwenRelease()) || !qwenMemoryFits(f.Realpath):
+		return "", false
+	case releaseAtLeast(f.Release, qwenKeyHashedFrom):
+		return qwenHashedKey(sanitized, f.Realpath), true
+	}
+	return sanitized, true
+}
+
+// qwenHashedKey is the key from 0.29.4: sanitized, which holds one ASCII byte
+// for each UTF-16 unit, cut at [qwenKeyPrefixMax] units, a hyphen and the
+// first [qwenKeyHashHex] hex digits of the SHA-256 of realpath's UTF-8.
+func qwenHashedKey(sanitized, realpath string) string {
+	sum := sha256.Sum256([]byte(realpath))
+	return sanitized[:min(len(sanitized), qwenKeyPrefixMax)] + "-" + hex.EncodeToString(sum[:])[:qwenKeyHashHex]
+}
+
+// qwenSanitized is `sanitizeCwd` of realpath, and false where the path is not
+// absolute UTF-8 or holds a character of no class [qwenKeyClass] names.
+func qwenSanitized(realpath string) (string, bool) {
 	if !strings.HasPrefix(realpath, "/") || !utf8.ValidString(realpath) {
 		return "", false
 	}
@@ -87,5 +130,5 @@ func qwenProjectKey(realpath string) (string, bool) {
 			return "", false
 		}
 	}
-	return key.String(), key.Len() <= qwenKeyMax
+	return key.String(), true
 }
