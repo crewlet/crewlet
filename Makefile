@@ -43,8 +43,9 @@
 # THE BUILT DASHBOARD IS COMMITTED, and that is deliberate rather than lazy:
 # `go build ./...` and `go install …@latest` must work on a clean checkout with
 # no node on the machine, and an embed directive cannot run a bundler. So
-# `make dashboard` is NOT a prerequisite of `build` — it is a target you run
-# when you have changed dashboard/, and `make dashboard-check` is the gate that
+# `make dashboard` is NOT a prerequisite of `build` — the engine and test
+# targets rebuild it when dashboard/ changed (`UI_BUILT`), `make dashboard`
+# does it by hand, and `make dashboard-check` is the gate that
 # fails when the committed tree does not match its source. Same idiom as
 # `go mod tidy -diff` and the generated schema/.
 #
@@ -285,16 +286,22 @@ help: ## list every target
 	     $(MAKEFILE_LIST)
 	@echo
 
+# UI_BUILT stands for the dashboard's whole build (one `npm run build` writes
+# every UI_OUT tree): what an engine that serves the dashboard, and a suite that
+# reads it, depends on. Defined here, above the first rule naming it, since make
+# expands a rule's prerequisites as it reads the line.
+UI_BUILT := static/dashboard/index.html
+
 ##@ Build
 
 build: ## compile every package (ci: build + vet)
 	$(GO) build ./...
 
-crewlet: notehelper ## build the engine binary into ./crewlet, the note helper beside it
+crewlet: notehelper $(UI_BUILT) ## build the engine binary into ./crewlet, the note helper beside it
 	$(GO) build -o $(BIN) ./cmd/crewlet
 
 # The note helper beside the installed binary too, where the engine looks.
-install: ## go install the engine onto your PATH, the note helper beside it
+install: $(UI_BUILT) ## go install the engine onto your PATH, the note helper beside it
 	$(GO) install ./cmd/crewlet
 	@bin="$$($(GO) env GOBIN)"; [ -n "$$bin" ] || bin="$$($(GO) env GOPATH)/bin"; \
 	$(GO) run ./scripts/notehelper -out "$$bin"
@@ -357,6 +364,13 @@ UI := dashboard
 # `UI_OUT :=` line of directories directly under static/; that job refuses
 # any other shape rather than guess at it.
 UI_OUT := static/dashboard static/artifacts static/protocol
+
+# UI_BUILT's rule: rebuilt only when a tracked file under dashboard/ is newer,
+# so npm is needed only after a change there; CI's legs download the build
+# their run made, which is newer than the checkout.
+$(UI_BUILT): $(shell git ls-files -- $(UI) 2>/dev/null)
+	$(MAKE) dashboard
+	@touch $@
 
 # npm ci rather than npm install: the lockfile is the pin, and `install` is
 # allowed to move it. A build whose dependency versions drift is a build whose
@@ -931,7 +945,7 @@ lint: ## run golangci-lint (ci: golangci-lint)
 # prebuilt at the default -p first, as the solo half is (PREBUILD, below).
 PARALLEL_HALF_PACKAGES := 4
 
-test: require-node git chromium node playwright-tree ## the suite, minus the packages that run alone (ci: test (race))
+test: require-node git chromium node playwright-tree $(UI_BUILT) ## the suite, minus the packages that run alone (ci: test (race))
 	@test -n "$(PARALLEL_PKGS)" || { echo "the parallel partition printed no packages; internal/solo/partition said why above (a TEST_WEIGHTS file it refused, a TEST_SHARD it could not deal, or go list failing)" >&2; exit 1; }
 	$(call PREBUILD,$(GOTESTBUILD),$(PARALLEL_PKGS))
 	$(SUITE_ENV) $(PARALLEL_DEAL) -units parallel | $(TIMED_SKIPGATE) -p $(PARALLEL_HALF_PACKAGES) -units - -- $(GOTEST) -json
@@ -978,7 +992,7 @@ test: require-node git chromium node playwright-tree ## the suite, minus the pac
 # share action IDs — and $(2) the packages.
 PREBUILD = $(GO) list -e -export -test -deps $(1) -f '{{.ImportPath}}' $(2) > /dev/null
 
-test-solo: require-node git chromium node playwright-tree ## the packages that need a runner to themselves (ci: end-to-end gates)
+test-solo: require-node git chromium node playwright-tree $(UI_BUILT) ## the packages that need a runner to themselves (ci: end-to-end gates)
 	@test -n "$(SOLO_PKGS)" || { echo "the solo partition printed no packages; internal/solo/partition said why above (a TEST_WEIGHTS file it refused, a TEST_SHARD it could not deal, go list failing, or no package importing internal/solo)" >&2; exit 1; }
 	$(call PREBUILD,$(GOTESTBUILD),$(SOLO_PKGS))
 	$(SUITE_ENV) $(SOLO_DEAL) -units solo | $(TIMED_SKIPGATE) -p 1 -units - -- $(GOTEST) -json
@@ -1024,7 +1038,7 @@ test-prebuild: ## compile every test package of both halves, running nothing (ci
 # runs them: `override` beats a TEST_SHARD from the command line or the
 # environment.
 test-norace: override TEST_SHARD =
-test-norace: require-node git chromium node playwright-tree ## the full suite without -race (faster; not a gate)
+test-norace: require-node git chromium node playwright-tree $(UI_BUILT) ## the full suite without -race (faster; not a gate)
 	@$(SUITE_ENV) status=0; \
 	echo "==> parallel partition"; \
 	{ $(call PREBUILD,,$(PARALLEL_PKGS)) && $(GO) test $(GOTESTRUN) -p $(PARALLEL_HALF_PACKAGES) $(PARALLEL_PKGS); } || status=1; \
@@ -1383,7 +1397,7 @@ browser-holds: ## regenerate internal/events/types/testdata/browser_holds.json f
 # suites run as CREWLET_IMG, and read the commit from.
 IMAGE_PLATFORMS := linux/amd64 linux/arm64
 
-snapshot: ## rehearse a release locally: archives and both images (needs goreleaser, docker)
+snapshot: $(UI_BUILT) ## rehearse a release locally: archives and both images (needs goreleaser, docker)
 	goreleaser check
 	goreleaser release --snapshot --clean --skip=sign
 	@for platform in $(IMAGE_PLATFORMS); do \
@@ -1391,6 +1405,6 @@ snapshot: ## rehearse a release locally: archives and both images (needs gorelea
 	  docker buildx build --platform $$platform --load -t crewlet:snapshot-$${platform#*/} . || exit 1; \
 	done
 
-image: ## build the engine image for this machine as crewlet:dev (needs goreleaser, docker)
+image: $(UI_BUILT) ## build the engine image for this machine as crewlet:dev (needs goreleaser, docker)
 	GOOS=linux goreleaser build --snapshot --clean --single-target
 	docker buildx build --load --label org.opencontainers.image.revision=$$(git rev-parse HEAD) -t crewlet:dev .
