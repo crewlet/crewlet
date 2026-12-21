@@ -18,20 +18,16 @@ import (
 
 // THE DELIVERY ORDER, first match, on the facts the seat's holder reads: a
 // message reaches the run of the seat that is in the meet, or its run on the
-// meet's work, which joins; never another run, never a paused or held seat;
-// a run that cannot read it now leaves the seat busy rather than starting a
-// second turn on the work; and a turn of its own (rule 5) is asked for only
-// where nothing before it matched. A closed meet's words, and the engine's
-// own, reach a run already there or nobody.
-//
-// A run's key reaches the run its turn id names and no other, never rule 5,
-// leaving `ended` where that run is gone; the seat's own key passes over the
-// seat's runs that are in the meet as runs of their own.
+// meet's work, which joins; never another run, nor a paused or held seat; a
+// run that cannot read it now leaves the seat busy rather than starting a
+// second turn; a turn of its own (rule 5) is asked for only where nothing
+// before it matched, and never for a run's key, which leaves `ended` where
+// its run is gone. A closed meet's words, and the engine's own, reach a run
+// already there or nobody.
 //
 // Mutation: hand the note to the first routable run whatever its meets
-// (any-run), ask rule 5 before rule 4 (start-first), match a run key by
-// anything but its turn id, or let a seat key reach a run participant's run,
-// and this goes red.
+// (any-run), ask rule 5 before rule 4 (start-first), or match a run key by
+// anything but its turn id, and this goes red.
 func TestAMeetMessageFollowsTheDeliveryOrder(t *testing.T) {
 	t.Parallel()
 	id := uuid.New()
