@@ -107,7 +107,12 @@ func RunsAround(runs []RunAround, b provenance.Boundary) string {
 		"stands, `" + toolname.MessageRun + "` to tell it what you are doing or found (it reads your message " +
 		"at its next step; only a run working for the same requester as you takes one), or `" +
 		toolname.WaitForRun + "` to park until it finishes rather than duplicate or collide with its work. " +
-		"A run on unrelated work is unrelated: leave it be.\n")
+		"A run on unrelated work is unrelated: leave it be.")
+	if slices.ContainsFunc(runs, func(r RunAround) bool { return r.OwnSeat }) {
+		w.WriteString(" To work something out with one of your own seat's runs, meet it: `" + toolname.CallMeet +
+			"` with its turn id in `runs`, where both of you talk without ending your turns.")
+	}
+	w.WriteString("\n")
 	for _, r := range runs {
 		w.WriteString("\n- " + RunLine(r, b))
 	}

@@ -97,15 +97,23 @@ func (d *meetDesk) Call(ctx context.Context, t *turnctx.Turn, job string, call b
 	if _, err := d.runOf(ctx, tool, t, job, ""); err != nil {
 		return builtin.MeetCalled{}, err
 	}
-	needed := make(map[string]bool, len(call.Colleagues))
-	seats := make([]meetInvite, 0, len(call.Colleagues))
+	needed := make(map[string]bool, len(call.Colleagues)+len(call.Runs))
+	seats := make([]meetInvite, 0, len(call.Colleagues)+len(call.Runs))
 	for _, c := range call.Colleagues {
 		needed[c.Seat] = needed[c.Seat] || c.Needed
 		seats = append(seats, meetInvite{Seat: c.Seat, Needed: c.Needed})
 	}
+	for _, r := range call.Runs {
+		in := meetInvite{Seat: t.Seat.Handle(), Run: r.Turn, Needed: r.Needed}
+		needed[in.key()] = needed[in.key()] || r.Needed
+		seats = append(seats, in)
+	}
 	called, err := d.engine.callMeet(ctx, meetCalling{Turn: t.RunID, Summary: call.Summary,
 		Message: call.Message, AsksAnswer: call.AsksAnswer, Seats: seats})
+	var runRefused *meetRunRefused
 	switch {
+	case errors.As(err, &runRefused):
+		return builtin.MeetCalled{}, d.refuse(ctx, tool, t, "", builtin.MeetRefusedInvalid, runRefused.said)
 	case errors.Is(err, sandbox.ErrRunMeetsFull):
 		return builtin.MeetCalled{}, d.refuse(ctx, tool, t, "", builtin.MeetRefusedMeetsFull, fmt.Sprintf(
 			"Your run is in %d meets, as many as a run may be: leave or close one before you call another.",
@@ -143,16 +151,16 @@ func (d *meetDesk) Speak(ctx context.Context, t *turnctx.Turn, job string, id uu
 	if err != nil {
 		return builtin.MeetSpoken{}, err
 	}
-	seat := run.AgentHandle
+	key := meetSpeaker(m, run)
 	for _, to := range said.To {
-		if _, in := m.Participant(to); to == seat || !in {
+		if _, in := m.Participant(to); to == key || !in {
 			return builtin.MeetSpoken{}, d.refuse(ctx, tool, t, id.String(), builtin.MeetRefusedInvalid,
 				"`to` names "+to+", who is not one of the others in this meet: leave `to` out to speak to "+
 					"everyone in it.")
 		}
 	}
-	sent, err := d.engine.sendMeet(ctx, meetWriterOf(run), m,
-		m.Message(0, seat, run.TurnID, said.To, said.Text, said.AsksAnswer, false))
+	sent, err := d.engine.sendMeet(ctx, meetWriterAs(run, key), m,
+		m.Message(0, key, run.TurnID, said.To, said.Text, said.AsksAnswer, false))
 	switch {
 	case err != nil && sent.Seq == 0:
 		return builtin.MeetSpoken{}, d.refused(ctx, tool, t, run, id, err)
@@ -162,7 +170,7 @@ func (d *meetDesk) Speak(ctx context.Context, t *turnctx.Turn, job string, id uu
 	}
 	out := builtin.MeetSpoken{Seq: sent.Seq, To: sent.To, Closed: sent.Closed}
 	for _, a := range sent.Absent {
-		out.Absent = append(out.Absent, builtin.MeetAbsent{Seat: a.Seat, Reason: a.Reason})
+		out.Absent = append(out.Absent, builtin.MeetAbsent{Seat: a.Key, Reason: a.Reason})
 	}
 	d.count(ctx, tool, meetCallSent, t, id.String(), nil)
 	return out, nil
@@ -202,8 +210,8 @@ func (d *meetDesk) Wait(ctx context.Context, t *turnctx.Turn, job string, id uui
 	return out, nil
 }
 
-// Leave takes t's run's seat out of meet id ([Engine.leaveMeetIf]), why said
-// first as its own message where it gave one, and the meet off its row.
+// Leave takes t's run's participant out of meet id ([Engine.leaveMeetIf]), why
+// said first as its own message where it gave one, and the meet off its row.
 func (d *meetDesk) Leave(ctx context.Context, t *turnctx.Turn, job string, id uuid.UUID, why string) error {
 	const tool = builtin.LeaveMeetTool
 	run, err := d.runOf(ctx, tool, t, job, id.String())
@@ -214,17 +222,17 @@ func (d *meetDesk) Leave(ctx context.Context, t *turnctx.Turn, job string, id uu
 	if err != nil {
 		return err
 	}
-	seat := run.AgentHandle
+	key := meetSpeaker(m, run)
 	if why != "" {
 		// THE REASON IS THE SEAT'S WORDS, so it is the seat's message, fenced
 		// as its own: the engine's word that it left carries none of them.
-		sent, err := d.engine.sendMeet(ctx, meetWriterOf(run), m,
-			m.Message(0, seat, run.TurnID, nil, why, false, false))
+		sent, err := d.engine.sendMeet(ctx, meetWriterAs(run, key), m,
+			m.Message(0, key, run.TurnID, nil, why, false, false))
 		if err != nil && sent.Seq == 0 {
 			return d.refused(ctx, tool, t, run, id, err)
 		}
 	}
-	if !d.engine.leaveMeetIf(ctx, id, seat, meet.ReasonLeft, func(p meet.Participant) bool {
+	if !d.engine.leaveMeetIf(ctx, id, key, meet.ReasonLeft, func(p meet.Participant) bool {
 		return p.TurnID == run.TurnID
 	}) {
 		return d.fail(ctx, tool, t, id.String(), fmt.Errorf("engine: meet %s's record could not be reached", id))
@@ -247,10 +255,11 @@ func (d *meetDesk) Close(ctx context.Context, t *turnctx.Turn, job string, id uu
 	if err != nil {
 		return builtin.MeetAnswered{}, err
 	}
-	if _, err = d.placeOf(ctx, tool, t, run, id); err != nil {
+	m, err := d.placeOf(ctx, tool, t, run, id)
+	if err != nil {
 		return builtin.MeetAnswered{}, err
 	}
-	seat := run.AgentHandle
+	key := meetSpeaker(m, run)
 	var (
 		seq    int
 		closed types.MeetClosed
@@ -258,10 +267,10 @@ func (d *meetDesk) Close(ctx context.Context, t *turnctx.Turn, job string, id uu
 	at := d.engine.runSteers.now().UTC()
 	final, err := d.engine.meets.Update(ctx, id, func(cur meet.Meet) (meet.Meet, error) {
 		seq = 0
-		if p, in := cur.Participant(seat); !in || p.State != meet.StateJoined {
+		if p, in := cur.Participant(key); !in || p.State != meet.StateJoined {
 			return meet.Meet{}, errMeetLeft
 		}
-		next, n, row, werr := closeWithWord(cur, seat, meet.CloseOutcome, at)
+		next, n, row, werr := closeWithWord(cur, key, meet.CloseOutcome, at)
 		seq, closed = n, row
 		return next, werr
 	})
@@ -269,16 +278,16 @@ func (d *meetDesk) Close(ctx context.Context, t *turnctx.Turn, job string, id uu
 		return builtin.MeetAnswered{}, d.refused(ctx, tool, t, run, id, err)
 	}
 	closed.Outcome = redact.Secrets(outcome)
-	if err = d.engine.sayClosed(ctx, meetWriterOf(run), final, seq, meetClosedWord(seat), closed); err != nil {
+	if err = d.engine.sayClosed(ctx, meetWriterAs(run, key), final, seq, meetClosedWord(key), closed); err != nil {
 		log.WarnContext(ctx, "meet_word_unsent", "meet", id.String(), "error", err.Error())
 	}
-	answered, owed, err := awaitOutcome(ctx, d.outcomes, id, seat, bound)
+	answered, owed, err := awaitOutcome(ctx, d.outcomes, id, key, bound)
 	d.engine.dropMeet(ctx, run, id)
 	if err != nil {
 		// THE MEET IS CLOSED whatever the wait came to: its answers are as
 		// the close left them, which the closer's post may say.
 		log.WarnContext(ctx, "seat_meet_answers_unread", "meet_id", id.String(), "error", err.Error())
-		answered, owed = final, outcomeOwed(final, seat)
+		answered, owed = final, outcomeOwed(final, key)
 	}
 	out := builtin.MeetAnswered{Owed: owed}
 	for _, c := range answered.Confirmations {
@@ -289,11 +298,11 @@ func (d *meetDesk) Close(ctx context.Context, t *turnctx.Turn, job string, id uu
 	return out, nil
 }
 
-// meetClosedWord is Crewlet's word to the rest of a meet seat closed: that the
-// outcome is the closer's, theirs to answer, and the closer's to post. Their
-// meet tools name how; the word names no tool.
-func meetClosedWord(seat string) string {
-	return seat + " closed this meet with its outcome. Read it, then confirm or object to it once; " + seat +
+// meetClosedWord is Crewlet's word to the rest of a meet the participant key
+// names closed: that the outcome is the closer's, the other seats' to answer,
+// and the closer's to post. Their meet tools name how; the word names no tool.
+func meetClosedWord(key string) string {
+	return key + " closed this meet with its outcome. Read it, then confirm or object to it once; " + key +
 		" posts it where the work lives."
 }
 
@@ -346,19 +355,22 @@ func (d *meetDesk) Answer(ctx context.Context, t *turnctx.Turn, job string, id u
 	_, err = d.engine.meets.Update(ctx, id, func(cur meet.Meet) (meet.Meet, error) {
 		switch {
 		case cur.Open():
-		case cur.ClosedBy == seat:
+		case types.MeetSeatOf(cur.ClosedBy) == seat:
 			return meet.Meet{}, errOwnOutcome
 		case cur.ClosedBy == "":
 			return meet.Meet{}, errNoOutcome
 		}
-		next, r, aerr := cur.Answer(seat, verdict, at)
+		next, r, aerr := cur.Answer(meetSpeaker(cur, run), verdict, at)
 		row = r
 		return next, aerr
 	})
 	switch {
 	case errors.Is(err, errOwnOutcome):
-		return d.refuse(ctx, tool, t, id.String(), builtin.MeetRefusedInvalid, "You closed that meet: its "+
-			"outcome is yours to post, and the others answer it.")
+		return d.refuse(ctx, tool, t, id.String(), builtin.MeetRefusedInvalid, "Your seat closed that meet: "+
+			"its outcome is your seat's to post, and the others answer it.")
+	case errors.Is(err, meet.ErrRunAnswers):
+		return d.refuse(ctx, tool, t, id.String(), builtin.MeetRefusedInvalid, "This run was in that meet as "+
+			"a run of your seat, and its outcome is your seat's word: the run your seat met in answers it.")
 	case errors.Is(err, errNoOutcome):
 		return d.refuse(ctx, tool, t, id.String(), builtin.MeetRefusedInvalid, "Crewlet closed that meet with "+
 			"no outcome, so there is none to answer: whoever called it posts what was settled.")
@@ -402,7 +414,7 @@ func (d *meetDesk) Read(ctx context.Context, t *turnctx.Turn, id uuid.UUID, afte
 		return builtin.MeetRead{}, d.refuse(ctx, tool, t, id.String(), builtin.MeetRefusedUnknown,
 			"No meet has that id: check the id the call answered.")
 	case seat != read.CalledBy && !slices.ContainsFunc(read.Participants, func(p builtin.MeetSeat) bool {
-		return p.Seat == seat
+		return types.MeetSeatOf(p.Seat) == seat
 	}):
 		return builtin.MeetRead{}, d.refuse(ctx, tool, t, id.String(), builtin.MeetRefusedNotIn,
 			"Your seat neither called that meet nor was called to it, so it reads none of it.")
@@ -427,17 +439,19 @@ const (
 		"or written by a newer build."
 )
 
-// meetReadOf is meet id as rows hold it, the messages past after, its seats
-// the record's where it is kept still (it alone says which were needed), and
-// whether anything of it was found. A row this build cannot read cuts it.
+// meetReadOf is meet id as rows hold it, the messages past after, its
+// participants by key ([meet.Participant.Key]) the record's where it is kept
+// still (it alone says which were needed), and whether anything of it was
+// found. A row this build cannot read cuts it.
 func meetReadOf(id uuid.UUID, rows []store.EventRecord, record *meet.Meet, after int) (builtin.MeetRead, bool) {
 	out := builtin.MeetRead{Meet: id.String(), Participants: []builtin.MeetSeat{}, Messages: []builtin.MeetMessage{}}
 	found := false
-	place := func(seat string) *builtin.MeetSeat {
-		if i := slices.IndexFunc(out.Participants, func(p builtin.MeetSeat) bool { return p.Seat == seat }); i >= 0 {
+	place := func(seat, run string) *builtin.MeetSeat {
+		key := meet.Participant{Seat: seat, Run: run}.Key()
+		if i := slices.IndexFunc(out.Participants, func(p builtin.MeetSeat) bool { return p.Seat == key }); i >= 0 {
 			return &out.Participants[i]
 		}
-		out.Participants = append(out.Participants, builtin.MeetSeat{Seat: seat, State: meet.StateCalled})
+		out.Participants = append(out.Participants, builtin.MeetSeat{Seat: key, State: meet.StateCalled})
 		return &out.Participants[len(out.Participants)-1]
 	}
 	for _, row := range rows {
@@ -451,19 +465,22 @@ func meetReadOf(id uuid.UUID, rows []store.EventRecord, record *meet.Meet, after
 		switch r := ev.Data.(type) {
 		case *types.MeetCalled:
 			out.Summary, out.CalledBy, out.OpenedAt = r.Summary, r.Caller, at
-			caller := place(r.Caller)
+			caller := place(r.Caller, "")
 			caller.State, caller.How = meet.StateJoined, meet.HowRun
 			for _, seat := range r.Seats {
-				place(seat)
+				place(seat, "")
+			}
+			for _, run := range r.Runs {
+				place(r.Caller, run).How = meet.HowRun
 			}
 		case *types.MeetJoined:
-			p := place(r.Seat)
+			p := place(r.Seat, r.Run)
 			p.State, p.How, p.Reason = meet.StateJoined, meet.How(r.How), ""
 		case *types.MeetDeclined:
-			p := place(r.Seat)
+			p := place(r.Seat, r.Run)
 			p.State, p.Reason = meet.StateDeclined, meet.Reason(r.Reason)
 		case *types.MeetLeft:
-			p := place(r.Seat)
+			p := place(r.Seat, r.Run)
 			p.State, p.Reason = meet.StateLeft, meet.Reason(r.Reason)
 		case *types.MeetMessageSent:
 			if r.Seq > after {
@@ -488,8 +505,12 @@ func meetReadOf(id uuid.UUID, rows []store.EventRecord, record *meet.Meet, after
 	}
 	out.Participants = out.Participants[:0]
 	for _, p := range record.Participants {
-		out.Participants = append(out.Participants, builtin.MeetSeat{Seat: p.Seat, Needed: p.Needed,
-			State: p.State, How: p.How, Reason: p.Reason})
+		how := p.How
+		if p.Run != "" {
+			how = meet.HowRun
+		}
+		out.Participants = append(out.Participants, builtin.MeetSeat{Seat: p.Key(), Needed: p.Needed,
+			State: p.State, How: how, Reason: p.Reason})
 	}
 	return out, true
 }
@@ -523,8 +544,9 @@ func (d *meetDesk) runOf(ctx context.Context, tool string, t *turnctx.Turn, job,
 	return run, nil
 }
 
-// placeOf is meet id for a call of run's in it: the seat joined in the open
-// meet through this run, or the refusal of any other place.
+// placeOf is meet id for a call of run's in it: the participant it speaks as
+// ([meetSpeaker]) joined in the open meet through this run, or the refusal of
+// any other place.
 func (d *meetDesk) placeOf(ctx context.Context, tool string, t *turnctx.Turn, run sandbox.PendingRun,
 	id uuid.UUID) (meet.Meet, error) {
 
@@ -532,7 +554,8 @@ func (d *meetDesk) placeOf(ctx context.Context, tool string, t *turnctx.Turn, ru
 	if err != nil {
 		return meet.Meet{}, d.refused(ctx, tool, t, run, id, err)
 	}
-	p, in := m.Participant(run.AgentHandle)
+	key := meetSpeaker(m, run)
+	p, in := m.Participant(key)
 	switch {
 	case !in:
 		err = meet.ErrNotParticipant
@@ -540,7 +563,7 @@ func (d *meetDesk) placeOf(ctx context.Context, tool string, t *turnctx.Turn, ru
 		err = errMeetLeft
 	case !m.Open():
 		err = meet.ErrClosed
-	case p.State != meet.StateJoined || !runInMeet(run, m):
+	case p.State != meet.StateJoined || !runInMeet(run, m, key):
 		err = meet.ErrNotParticipant
 	}
 	if err != nil {

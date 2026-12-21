@@ -97,8 +97,9 @@ func (e *Engine) stopMeetHolds() {
 	<-e.meetHolds.done
 }
 
-// leaveHeldMeets takes every seat noted and marks it left in each meet it is
-// joined in, reporting whether one is noted again for a read that failed.
+// leaveHeldMeets takes every seat noted and marks each of its participants,
+// its own and its runs', left in each meet it is joined in, reporting whether
+// one is noted again for a read that failed.
 func (e *Engine) leaveHeldMeets(ctx context.Context) bool {
 	h := e.meetHolds
 	h.mu.Lock()
@@ -124,8 +125,10 @@ func (e *Engine) leaveHeldMeets(ctx context.Context) bool {
 			continue
 		}
 		for _, m := range meets {
-			if p, ok := m.Participant(handle); ok && p.State == meet.StateJoined {
-				e.leaveMeet(ctx, m.ID, handle, why)
+			for _, p := range m.Participants {
+				if p.Seat == handle && p.State == meet.StateJoined {
+					e.leaveMeet(ctx, m.ID, p.Key(), why)
+				}
 			}
 		}
 	}
