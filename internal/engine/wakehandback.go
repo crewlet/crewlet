@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/workkey"
 )
 
 // A run hands a wake it was served back to its writer (`hand_back_message`): its
@@ -23,8 +24,8 @@ import (
 // are, which dispatch reads before them ([Dispatcher.dropWorked]); the
 // message's receipt says it waits for its own turn; agent_turn_joined records
 // it handed_back. Only a wake of the job now running: a park lets the seat's
-// inbox go, and dispatch drops the delivery a read claimed. Never one another
-// run of the seat has taken ([runSteers.anotherRuns]), nor a meet's
+// inbox go, and dispatch drops the delivery a read claimed. Never one whose
+// delivery is gone already ([runSteers.deliveryGone]), nor a meet's
 // message, whose delivery its meet settled as the run took it, so no turn of
 // its own would run it ([sandbox.HandBackInAMeet]). The ledger is written
 // before the record ([runSteers.handBack]).
@@ -50,8 +51,9 @@ func (d runHandBacks) HandBack(ctx context.Context, turnID, launch string, ids [
 
 // handBack hands back the wakes ids of turnID's job launch: THE LEDGER FIRST,
 // then the record. It refuses as the record's write would
-// ([sandbox.PendingRun.HandBackRefused]), refuses a meet's message and another
-// run's ([runSteers.anotherRuns]), and fails on a wake this node cannot open.
+// ([sandbox.PendingRun.HandBackRefused]), refuses a meet's message and one
+// whose delivery is gone ([runSteers.deliveryGone]), and fails on a wake this
+// node cannot open.
 // Then it records [handedBackKey] by each delivery
 // ([runSteers.markHandedBack]), marks the wakes on the record
 // ([sandbox.PendingStore.HandBackWakes]), marks their messages' receipts and
@@ -94,7 +96,8 @@ func (s *runSteers) handBack(ctx context.Context, turnID, launch string, ids []s
 		return fmt.Errorf("engine: a hand-back on run %s names %d wakes and this node opens %d of them, so "+
 			"it records none: a node holding their key can", turnID, len(ids), len(handed))
 	}
-	if err := s.anotherRuns(ctx, ident, handed); err != nil {
+	// BEFORE ANY MARK, so a refusal of one wake leaves none of the others marked.
+	if _, err := s.deliveryGone(ctx, ident, handed); err != nil {
 		return err
 	}
 	if err := s.markHandedBack(ctx, ident, handed); err != nil {
@@ -120,9 +123,11 @@ func (s *runSteers) handBack(ctx context.Context, turnID, launch string, ids []s
 }
 
 // markHandedBack records [handedBackKey] by every delivery of each of wakes, which
-// the run hands back, detail its turn. The mark is a create, so one another run
-// made stands: the delivery runs its own turn once whichever run it names. The
-// first the ledger does not take is the error.
+// the run hands back, detail its turn, and refuses those the marks, read back,
+// show gone: dispatch dropped one first, or its own turn ran meanwhile
+// ([runSteers.deliveryGone]). A mark another run's hand-back made stands, and
+// starts the same one turn. A mark the ledger did not take, or does not show,
+// is an error.
 func (s *runSteers) markHandedBack(ctx context.Context, ident runIdentity, wakes []steer.Wake) error {
 	if s.completions == nil {
 		return nil
@@ -137,75 +142,54 @@ func (s *runSteers) markHandedBack(ctx context.Context, ident runIdentity, wakes
 			}
 		}
 	}
+	by, err := s.deliveryGone(ctx, ident, wakes)
+	if err != nil {
+		return err
+	}
+	for _, w := range wakes {
+		for _, trigger := range w.Triggers {
+			if !wasHandedBack(by, trigger) {
+				return fmt.Errorf("engine: the ledger does not show wake %s of turn %s handed back", w.ID,
+					ident.turn.TurnID)
+			}
+		}
+	}
 	return nil
 }
 
-// anotherRuns refuses ([sandbox.HandBackAnotherRuns]) each of wakes another run
-// of the seat has a delivery of, read before anything is written: one its live
-// record shows read and not handed back, or one it claimed first, by the join
-// mark's turn ([joinedKey], which names only the first claimer), where no run
-// handed it back. That run may have let the seat's inbox go, which drops the
-// delivery, so a mark could start nothing. ONE HANDED BACK ALREADY IS TAKEN:
-// its delivery runs its own turn, unless a run that read it answers it first
-// ([runSteers.takenOver]). A store or ledger unread refuses nothing.
-func (s *runSteers) anotherRuns(ctx context.Context, ident runIdentity, wakes []steer.Wake) error {
-	if s.completions == nil || len(wakes) == 0 {
-		return nil
+// deliveryGone refuses ([sandbox.HandBackDeliveryGone]) each of wakes no turn of
+// its own is left to run for: dispatch dropped its delivery as joined
+// ([Dispatcher.dropJoined]), or its own turn already ran, however that ended (a
+// settled delivery's keys name no turn, [Dispatcher.recordWorked]). One a run
+// that took it over answered is let go: its writer has the answer. So is one
+// this run's record shows handed back already. It answers what it read; a
+// ledger unread refuses nothing, and [runSteers.markHandedBack] then fails.
+func (s *runSteers) deliveryGone(ctx context.Context, ident runIdentity,
+	wakes []steer.Wake) (map[string]string, error) {
+	if s.completions == nil {
+		return nil, nil
 	}
 	keys := []string{}
 	for _, w := range wakes {
 		for _, t := range w.Triggers {
-			keys = append(keys, handedBackKey(t), joinedKey(t))
+			keys = append(keys, workkey.Derive([]string{t}), handedBackKey(t), handedBackWorkedKey(t))
 		}
 	}
 	by := s.completions.WorkedBy(ctx, ident.turn.AgentHandle, keys)
-	reading := s.readByOthers(ctx, ident)
+	settled := func(key string) bool { turn, recorded := by[key]; return recorded && turn == "" }
 	refused := map[string]sandbox.HandBackWhy{}
 	for _, w := range wakes {
 		for _, t := range w.Triggers {
-			back, handed := by[handedBackKey(t)]
-			if handed && back == ident.turn.TurnID {
-				continue
-			}
-			claimer := by[joinedKey(t)]
-			if reading[t] || (!handed && claimer != "" && claimer != ident.turn.TurnID) {
-				refused[w.ID] = sandbox.HandBackAnotherRuns
+			if !w.HandedBack && (by[handedBackKey(t)] == droppedAsJoined ||
+				settled(workkey.Derive([]string{t})) || settled(handedBackWorkedKey(t))) {
+				refused[w.ID] = sandbox.HandBackDeliveryGone
 			}
 		}
 	}
 	if len(refused) > 0 {
-		return &sandbox.WakeRefused{Wakes: refused}
+		return by, &sandbox.WakeRefused{Wakes: refused}
 	}
-	return nil
-}
-
-// readByOthers is each delivery that a live record of another of the seat's
-// runs shows read and not handed back.
-func (s *runSteers) readByOthers(ctx context.Context, ident runIdentity) map[string]bool {
-	runs, err := s.store.ListActiveForSeat(ctx, ident.turn.AgentHandle)
-	if err != nil {
-		log.WarnContext(ctx, "steer_hand_back_runs_unread", "turn_id", ident.turn.TurnID, "error", err.Error(),
-			"detail", "the seat's other runs could not be read, so a message one of them read may also run as "+
-				"its writer's own turn")
-		return nil
-	}
-	reading := map[string]bool{}
-	for _, other := range runs {
-		if other.TurnID == ident.turn.TurnID {
-			continue
-		}
-		for _, n := range other.Steer.Notes {
-			if n.WakeEnd() != types.JoinDelivered {
-				continue
-			}
-			for _, w := range s.openWakes(other.TurnID, n) {
-				for _, t := range w.Triggers {
-					reading[t] = reading[t] || !w.HandedBack
-				}
-			}
-		}
-	}
-	return reading
+	return by, nil
 }
 
 // takenOver records [handedBackWorkedKey] by each delivery that another run
@@ -237,10 +221,10 @@ func (s *runSteers) takenOver(ctx context.Context, run sandbox.PendingRun) {
 	if len(keys) == 0 {
 		return
 	}
-	handed := s.completions.Worked(ctx, ident.turn.AgentHandle, keys)
+	by := s.completions.WorkedBy(ctx, ident.turn.AgentHandle, keys)
 	at := s.now().UTC()
-	for i, t := range triggers {
-		if !handed[keys[i]] {
+	for _, t := range triggers {
+		if !wasHandedBack(by, t) {
 			continue
 		}
 		if err := s.completions.Record(ctx, ident.turn.AgentHandle, handedBackWorkedKey(t),

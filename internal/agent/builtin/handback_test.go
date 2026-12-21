@@ -75,21 +75,21 @@ func TestAHandBackNamesItsMessagesOnceAsItsJob(t *testing.T) {
 // back; one by a run no longer running says so.
 //
 // Mutation: drop the ids or the reason from handBackRefusal, word a meet's
-// message or another run's as one not filed, or map ErrWakeClosed as a node failure, and this
+// message or one whose delivery is gone as one not filed, or map ErrWakeClosed as a node failure, and this
 // goes red.
 func TestARefusedHandBackNamesEachMessageAndWhy(t *testing.T) {
 	t.Parallel()
 	desk := &handBackDesk{err: &sandbox.WakeRefused{Wakes: map[string]sandbox.HandBackWhy{
 		"w-old": sandbox.HandBackNotHanded, "w-new": sandbox.HandBackNotHanded,
-		"w-meet": sandbox.HandBackInAMeet, "w-other": sandbox.HandBackAnotherRuns}}}
-	got := handBackAs(t, desk, map[string]any{"messages": []any{"w-old", "w-new", "w-meet", "w-other", "w-ok"}})
+		"w-meet": sandbox.HandBackInAMeet, "w-gone": sandbox.HandBackDeliveryGone}}}
+	got := handBackAs(t, desk, map[string]any{"messages": []any{"w-old", "w-new", "w-meet", "w-gone", "w-ok"}})
 	if tools.RefusalOf(got) != tools.RefusalNotFound {
 		t.Fatalf("answered %v %q, want a not-found refusal", tools.RefusalOf(got), got.Output)
 	}
 	for _, want := range []string{"not filed for the job running now, the only job that hands back a message",
 		"stopped for an answer is not): \"w-new\" and \"w-old\";",
 		"said in a meet, which is answered in the meet, or left with leave_meet: \"w-meet\";",
-		"read and kept by another run of yours, so this hand-back would start no turn for it: \"w-other\".",
+		"no longer waiting on your inbox, so this hand-back would start no turn for it: \"w-gone\".",
 		"Nothing was handed back"} {
 		if !strings.Contains(got.Output, want) {
 			t.Errorf("the refusal %q does not say %q", got.Output, want)

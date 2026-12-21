@@ -59,8 +59,8 @@ func (t *HandBack) Description() string {
 		"it, so this run owes it nothing: use it for a message that asks for work your requester's ask " +
 		"does not cover. There is no undo. Only a message filed for the job running now can be handed " +
 		"back: one given before this run last started or stopped for an answer, or a note, which " +
-		"states no id, cannot be, so answer it, or escalate it. Nor can one another run of yours has " +
-		"read and kept: answer it yourself. Nor can a meet's message: answer it in the meet, or leave the meet."
+		"states no id, cannot be, so answer it, or escalate it. Nor can one with no turn of its own " +
+		"left to run: answer it yourself. Nor can a meet's message: answer it in the meet, or leave the meet."
 }
 
 // Parameters is the hand-back's schema.
@@ -161,9 +161,9 @@ func handBackRefusal(r *sandbox.WakeRefused) string {
 		case why == sandbox.HandBackInAMeet:
 			said = append(said, "said in a meet, which is answered in the meet, or left with "+
 				toolname.LeaveMeet+": "+words.And(ids))
-		case why == sandbox.HandBackAnotherRuns:
-			said = append(said, "read and kept by another run of yours, so this hand-back would start no "+
-				"turn for it: "+words.And(ids))
+		case why == sandbox.HandBackDeliveryGone:
+			said = append(said, "no longer waiting on your inbox, so this hand-back would start no turn "+
+				"for it: "+words.And(ids))
 		default:
 			said = append(said, "not filed for the job running now, the only job that hands back a message "+
 				"(one from before this run last started or stopped for an answer is not): "+words.And(ids))

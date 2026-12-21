@@ -1494,6 +1494,7 @@ func (d *Dispatcher) dropWorked(ctx context.Context, handle string, evs []*event
 		return evs, nil
 	}
 	marked := d.markedOf(ctx, handle, evs, worked)
+	isMarked := func(key string) bool { _, ok := marked[key]; return ok }
 	out := make([]*events.Event, 0, len(evs))
 	var skipped map[uuid.UUID]skipCause
 	skip := func(id uuid.UUID, cause skipCause) {
@@ -1514,15 +1515,18 @@ func (d *Dispatcher) dropWorked(ctx context.Context, handle string, evs []*event
 		// HANDED BACK BY THE RUN THAT READ IT, FIRST: the read's claim and
 		// whatever it read through stand on the ledger, and the delivery is
 		// its own turn's until that turn records it worked.
-		case marked[handedBackKey(id)] && !marked[handedBackWorkedKey(id)]:
+		case wasHandedBack(marked, id) && !isMarked(handedBackWorkedKey(id)):
 			out = append(out, ev)
-		case marked[handedBackKey(id)]:
+		case wasHandedBack(marked, id):
 			skip(ev.ID, skipWorked)
-		case marked[joinedKey(ev.ID.String())]:
+		case isMarked(joinedKey(id)) && !d.dropJoined(ctx, handle, id, marked):
+			// HANDED BACK AS IT WAS BEING DROPPED: its own turn's after all.
+			out = append(out, ev)
+		case isMarked(joinedKey(id)):
 			skip(ev.ID, skipJoined)
-		case marked[steeredKey(ev.ID.String())]:
+		case isMarked(steeredKey(id)):
 			skip(ev.ID, skipSteered)
-		case marked[absorbedKey(ev.ID.String())]:
+		case isMarked(absorbedKey(id)):
 			skip(ev.ID, skipTriaged)
 		case worked[workkey.Derive([]string{ev.ID.String()})]:
 			skip(ev.ID, skipWorked)
@@ -1537,6 +1541,26 @@ func (d *Dispatcher) dropWorked(ctx context.Context, handle string, evs []*event
 		}
 	}
 	return out, skipped
+}
+
+// dropJoined records that trigger's delivery, joined to a run, is dropped, and
+// reports whether it may be: false where that run's hand-back was recorded first
+// ([handedBackKey]). The run may still be working (the inbox flows below the
+// seat's cap), and a hand-back after the drop would start no turn, so it is
+// refused by this mark ([runSteers.deliveryGone]). A mark the ledger did not
+// take, or does not show, drops nothing: the message runs twice at worst.
+func (d *Dispatcher) dropJoined(ctx context.Context, handle, trigger string, marked map[string]string) bool {
+	key := handedBackKey(trigger)
+	if marked[key] == droppedAsJoined {
+		return true
+	}
+	if err := d.Completions.Record(ctx, handle, key, droppedAsJoined, d.now()); err != nil {
+		log.WarnContext(ctx, "joined_drop_not_recorded", "seat", handle, "trigger", trigger, "error", err,
+			"detail", "a message a running run read also runs as a turn of its own, since the ledger could "+
+				"not record its delivery dropped")
+		return false
+	}
+	return d.Completions.WorkedBy(ctx, handle, []string{key})[key] == droppedAsJoined
 }
 
 // deliveryKeys is every completion-ledger key that drops ev's delivery
@@ -1555,11 +1579,11 @@ func deliveryKeys(ev *events.Event) []string {
 // the mark it recorded: read as a wake ([joinedKey]), filed as its lead's steer
 // note ([steeredKey]), or absorbed by its triage ([absorbedKey]); and which it
 // handed back, and whether the turn of its own worked it since
-// ([handedBackKey], [handedBackWorkedKey]). Asked only of those whose own key
-// is worked, so a dispatch no turn worked any trigger of reads the ledger no
-// more than it did.
+// ([handedBackKey], [handedBackWorkedKey]). Each with its detail. Asked only of
+// those whose own key is worked, so a dispatch no turn worked any trigger of
+// reads the ledger no more than it did.
 func (d *Dispatcher) markedOf(ctx context.Context, handle string, evs []*events.Event,
-	worked map[string]bool) map[string]bool {
+	worked map[string]bool) map[string]string {
 	var keys []string
 	for _, ev := range evs {
 		if id := ev.ID.String(); d.ledgered(ev.Type) && worked[workkey.Derive([]string{id})] {
@@ -1570,7 +1594,7 @@ func (d *Dispatcher) markedOf(ctx context.Context, handle string, evs []*events.
 	if len(keys) == 0 || d.Completions == nil {
 		return nil
 	}
-	return d.Completions.Worked(ctx, handle, keys)
+	return d.Completions.WorkedBy(ctx, handle, keys)
 }
 
 // recordWorked writes the completion ledger after a turn.
@@ -1624,9 +1648,9 @@ func (d *Dispatcher) handedBackWorked(ctx context.Context, handle string, evs []
 	if len(keys) == 0 {
 		return
 	}
-	handed := d.Completions.Worked(ctx, handle, keys)
+	by := d.Completions.WorkedBy(ctx, handle, keys)
 	for _, ev := range evs {
-		if ev == nil || !handed[handedBackKey(ev.ID.String())] {
+		if ev == nil || !wasHandedBack(by, ev.ID.String()) {
 			continue
 		}
 		if err := d.Completions.Record(ctx, handle, handedBackWorkedKey(ev.ID.String()), "", now); err != nil {

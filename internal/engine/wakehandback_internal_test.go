@@ -398,39 +398,162 @@ func TestAHandBackTheLedgerDidNotTakeLeavesTheMessageTheRuns(t *testing.T) {
 	}
 }
 
-// refusedAsAnotherRuns fails unless err refuses id alone as another run's.
-func refusedAsAnotherRuns(t *testing.T, err error, id string) {
+// refusedAsGone fails unless err refuses id alone as one whose delivery is gone,
+// and run turnID still owes its answer.
+func (r *routerRig) refusedAsGone(t *testing.T, err error, turnID, id string) {
 	t.Helper()
 	var refused *sandbox.WakeRefused
-	if !errors.As(err, &refused) || len(refused.Wakes) != 1 || refused.Wakes[id] != sandbox.HandBackAnotherRuns {
-		t.Errorf("the hand-back = %v, want %s refused as %s", err, id, sandbox.HandBackAnotherRuns)
+	if !errors.As(err, &refused) || len(refused.Wakes) != 1 || refused.Wakes[id] != sandbox.HandBackDeliveryGone {
+		t.Errorf("the hand-back = %v, want %s refused as %s", err, id, sandbox.HandBackDeliveryGone)
+	}
+	if got := parkedReply(t, r.runs, mustRow(t, r.store, turnID)); !got.Awaited() {
+		t.Errorf("%s, refused its hand-back, owes %v, want the message's answer", turnID, got)
 	}
 }
 
-// A MESSAGE ANOTHER RUN CLAIMED IS NOT THIS RUN'S TO HAND BACK. The router files
-// a delivery into each related run before either reads it: one run reads and
-// claims it first, the other reads it later. Its hand-back is refused with
-// nothing written, so the claimer's answer stands and this run still owes its
-// own: refused rather than let go, because the claimer may hand it back too.
+// A MESSAGE WHOSE DELIVERY WAS DROPPED IS NOT HANDED BACK. Below the seat's cap
+// its inbox flows while the run works, so dispatch may drop a delivery the run
+// joined before the run hands it back: no turn is left to run it, so the
+// hand-back is refused and the run answers it.
 //
-// Mutation: drop the join mark's claimer from anotherRuns, and the hand-back
-// is taken.
-func TestAMessageAnotherRunClaimedIsNotHandedBack(t *testing.T) {
+// Mutation: drop dropJoined's record, and the hand-back lets go of a message
+// nothing runs.
+func TestAMessageAlreadyDroppedAsJoinedIsNotHandedBack(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	r := newRouterRig(t)
+	followUp := r.post(t, "lead", "chat:C1", "and also bump the version", 7)
+	r.readWakes(t, 1)
+	d := &Dispatcher{Completions: r.ledger, Ledgered: inbox.Ledgered}
+	for range 2 {
+		if surviving, skipped := d.dropWorked(ctx, "swe", []*events.Event{followUp}); len(surviving) != 0 ||
+			skipped[followUp.ID] != skipJoined {
+			t.Fatalf("a delivery its run read runs (%d, cause %v)", len(surviving), skipped[followUp.ID])
+		}
+		id := followUp.ID.String()
+		r.refusedAsGone(t, r.runs.handBack(ctx, "run-1", r.job, []string{id}), "run-1", id)
+	}
+}
+
+// racingLedger is a completion ledger on which another writer records key, as
+// first, just before the caller's own record of it: past its check.
+type racingLedger struct {
+	ledgerstore.Completions
+	key, first string
+}
+
+func (l racingLedger) Record(ctx context.Context, handle, key, turnID string, at time.Time) error {
+	if key == l.key {
+		if err := l.Completions.Record(ctx, handle, key, l.first, at); err != nil {
+			return err
+		}
+	}
+	return l.Completions.Record(ctx, handle, key, turnID, at)
+}
+
+// A HAND-BACK AND A DROP AT ONCE NEVER BOTH STAND: the ledger's one key names
+// whichever came first. A drop that lost keeps the delivery, which runs its own
+// turn; a hand-back that lost is refused, its record unmarked.
+//
+// Mutation: answer true from dropJoined without the read-back, and the handed
+// back delivery is dropped. Drop markHandedBack's second deliveryGone, and the
+// hand-back lets go of a dropped one.
+func TestAHandBackAndADropAtOnceNeverBothStand(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	r := newRouterRig(t)
 	followUp := r.post(t, "lead", "chat:C1", "and also bump the version", 7)
 	id := followUp.ID.String()
-	if err := r.ledger.Record(ctx, "swe", joinedKey(id), "run-2", time.Now().UTC()); err != nil {
-		t.Fatal(err)
-	}
 	r.readWakes(t, 1)
-	refusedAsAnotherRuns(t, r.runs.handBack(ctx, "run-1", r.job, []string{id}), id)
-	if r.ledger.Worked(ctx, "swe", []string{handedBackKey(id)})[handedBackKey(id)] {
-		t.Error("a refused hand-back marked the delivery handed back")
+	d := &Dispatcher{Ledgered: inbox.Ledgered,
+		Completions: racingLedger{Completions: r.ledger, key: handedBackKey(id), first: "run-1"}}
+	if surviving, _ := d.dropWorked(ctx, "swe", []*events.Event{followUp}); len(surviving) != 1 {
+		t.Error("a delivery handed back as it was being dropped was dropped")
 	}
-	if got := parkedReply(t, r.runs, mustRow(t, r.store, "run-1")); !got.Awaited() {
-		t.Errorf("a run refused its hand-back owes %v, want the follow-up's answer", got)
+
+	r = newRouterRig(t)
+	followUp = r.post(t, "lead", "chat:C1", "and also bump the version", 7)
+	id = followUp.ID.String()
+	r.runs.claimingIn(racingLedger{Completions: r.ledger, key: handedBackKey(id), first: droppedAsJoined})
+	r.readWakes(t, 1)
+	r.refusedAsGone(t, r.runs.handBack(ctx, "run-1", r.job, []string{id}), "run-1", id)
+	if held := r.runs.carriedWakes(mustRow(t, r.store, "run-1")); len(held) != 1 || held[0].Wake.HandedBack {
+		t.Errorf("the hand-back that lost marked the record: %+v", held)
+	}
+}
+
+// A MARK THE LEDGER WOULD NOT TAKE DROPS NOTHING: with no record that the
+// delivery was dropped, a later hand-back could not tell, so it runs instead.
+//
+// Mutation: answer true from dropJoined on a failed record, and it is dropped.
+func TestAJoinedDeliveryTheLedgerCannotMarkDroppedIsKept(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	r := newRouterRig(t)
+	followUp := r.post(t, "lead", "chat:C1", "and also bump the version", 7)
+	r.readWakes(t, 1)
+	refusing := &ledgerRefusing{Completions: r.ledger}
+	key := handedBackKey(followUp.ID.String())
+	refusing.refused.Store(&key)
+	d := &Dispatcher{Completions: refusing, Ledgered: inbox.Ledgered}
+	if surviving, _ := d.dropWorked(ctx, "swe", []*events.Event{followUp}); len(surviving) != 1 {
+		t.Error("a joined delivery was dropped with no record of it")
+	}
+}
+
+// ledgerUnread is a completion ledger that takes every record and shows none.
+type ledgerUnread struct{ ledgerstore.Completions }
+
+func (ledgerUnread) WorkedBy(context.Context, string, []string) map[string]string { return nil }
+
+// A HAND-BACK THE LEDGER DOES NOT SHOW LETS GO OF NOTHING: taken and not read
+// back, the mark may name a drop, so the call fails and the run still owes the
+// answer.
+//
+// Mutation: drop markHandedBack's check that its marks show, and the record is
+// marked.
+func TestAHandBackTheLedgerDoesNotShowMarksNoRecord(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	r := newRouterRig(t)
+	followUp := r.post(t, "lead", "chat:C1", "and also bump the version", 7)
+	r.readWakes(t, 1)
+	r.runs.claimingIn(ledgerUnread{r.ledger})
+	var refused *sandbox.WakeRefused
+	err := r.runs.handBack(ctx, "run-1", r.job, []string{followUp.ID.String()})
+	if err == nil || errors.As(err, &refused) {
+		t.Fatalf("a hand-back the ledger does not show = %v, want it failed", err)
+	}
+	if held := r.runs.carriedWakes(mustRow(t, r.store, "run-1")); len(held) != 1 || held[0].Wake.HandedBack {
+		t.Errorf("a hand-back the ledger does not show marked the record: %+v", held)
+	}
+}
+
+// A MESSAGE WHOSE OWN TURN ALREADY RAN IS NOT HANDED BACK, however that turn
+// ended: abandoned, nobody was answered, and no delivery is left. Handed back by
+// run-1 and run, or run as an unread wake before run-2's read of it.
+//
+// Mutation: drop either settled check from deliveryGone, and its case is taken.
+func TestAMessageWhoseOwnTurnRanIsNotHandedBack(t *testing.T) {
+	t.Parallel()
+	for name, handedFirst := range map[string]bool{"handed back first": true, "never read before": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			r := newRouterRig(t)
+			followUp := r.post(t, "lead", "chat:C1", "and also bump the version", 7)
+			id := followUp.ID.String()
+			if handedFirst {
+				r.readWakes(t, 1)
+				if err := r.runs.handBack(ctx, "run-1", r.job, []string{id}); err != nil {
+					t.Fatalf("run-1's hand-back: %v", err)
+				}
+			}
+			d := &Dispatcher{Completions: r.ledger, Ledgered: inbox.Ledgered}
+			d.recordUnrun(ctx, "swe", []*events.Event{followUp})
+			second := r.readOnSecondRun(t, followUp)
+			r.refusedAsGone(t, r.runs.handBack(ctx, "run-2", second, []string{id}), "run-2", id)
+		})
 	}
 }
 
@@ -568,41 +691,13 @@ func (r *routerRig) readOnSecondRun(t *testing.T, followUp *events.Event) string
 	return opened.LaunchID
 }
 
-// A MESSAGE TWO RUNS READ IS NEVER LET GO BY BOTH. Each is refused while the
-// other holds it, the first claimer by the other's record and the other by the
-// join mark, so each still owes its answer and the writer is never left with
-// none.
-//
-// Mutation: drop readByOthers from anotherRuns, and run-1's hand-back is taken
-// over run-2's read.
-func TestAMessageTwoRunsReadIsHandedBackByNeither(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	r := newRouterRig(t)
-	followUp := r.post(t, "lead", "chat:C1", "and also bump the version", 7)
-	r.readWakes(t, 1)
-	second := r.readOnSecondRun(t, followUp)
-	id := followUp.ID.String()
-	refusedAsAnotherRuns(t, r.runs.handBack(ctx, "run-1", r.job, []string{id}), id)
-	refusedAsAnotherRuns(t, r.runs.handBack(ctx, "run-2", second, []string{id}), id)
-	if r.ledger.Worked(ctx, "swe", []string{handedBackKey(id)})[handedBackKey(id)] {
-		t.Error("a refused hand-back marked the delivery handed back")
-	}
-	for _, run := range []string{"run-1", "run-2"} {
-		if got := parkedReply(t, r.runs, mustRow(t, r.store, run)); !got.Awaited() {
-			t.Errorf("%s, refused its hand-back, owes %v, want the follow-up's answer", run, got)
-		}
-	}
-}
-
 // A MESSAGE HANDED BACK BY ONE RUN MAY BE HANDED BACK BY ANOTHER, whichever
 // claimed it first: its delivery runs its own turn once, whatever run-2's end
 // says, and neither run owes its answer. Run-1's hand-back made again changes
 // nothing.
 //
-// Mutation: drop the hand-back mark from anotherRuns' claimer check, and
-// run-2's is refused by run-1's join mark. Drop takenOver's HandedBack skip,
-// and run-2's end settles a message it let go.
+// Mutation: drop takenOver's HandedBack skip, and run-2's end settles a message
+// it let go.
 func TestAMessageHandedBackMayBeHandedBackByAnotherRun(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

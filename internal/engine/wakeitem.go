@@ -302,13 +302,26 @@ func wakeWriters(wakes []steer.Wake, b provenance.Boundary) []string {
 // of a joined wake's delivery from any other worked one ([skipJoined]).
 func joinedKey(trigger string) string { return workkey.Derive([]string{"wake-joined", trigger}) }
 
-// handedBackKey is the completion-ledger key that marks a delivery its run
-// handed back to its writer (`hand_back_message`), detail the run's turn: dispatch
-// keeps it though the run's read claimed it, until [handedBackWorkedKey] says
-// its own turn worked it ([Dispatcher.dropWorked]). The ledger is create-only,
-// so a hand-back adds a key rather than taking the claim's back.
+// handedBackKey is the completion-ledger key that says what came first of a
+// delivery a run's read claimed: its hand-back (`hand_back_message`), detail the
+// run's turn, or its drop as joined, detail [droppedAsJoined]. ONE KEY FOR BOTH,
+// since the ledger is create-only: whichever of the two is recorded stands, so a
+// hand-back never lets go of a message whose delivery is gone, and dispatch never
+// drops one handed back, until [handedBackWorkedKey] says its own turn worked it
+// ([Dispatcher.dropWorked]).
 func handedBackKey(trigger string) string {
 	return workkey.Derive([]string{"wake-handed-back", trigger})
+}
+
+// droppedAsJoined is [handedBackKey]'s detail where dispatch dropped the
+// delivery first ([Dispatcher.dropJoined]). No turn is named so.
+const droppedAsJoined = "dropped-as-joined"
+
+// wasHandedBack reports whether by, a ledger read, says a run handed trigger's
+// delivery back before dispatch dropped it.
+func wasHandedBack(by map[string]string, trigger string) bool {
+	turn, recorded := by[handedBackKey(trigger)]
+	return recorded && turn != droppedAsJoined
 }
 
 // handedBackWorkedKey is the completion-ledger key that marks a handed-back

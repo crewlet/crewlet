@@ -317,15 +317,16 @@ const (
 	// ([handBackPlace]) does not hold it.
 	HandBackInAMeet HandBackWhy = "in_a_meet"
 
-	// HandBackAnotherRuns is a message another run of the seat read and keeps,
-	// whose delivery a hand-back could start no turn for, so this run answers
-	// it. One another run handed back is no such message. The engine's to tell, from the
-	// completion ledger and the seat's other runs, as [HandBackInAMeet] is.
-	HandBackAnotherRuns HandBackWhy = "another_runs"
+	// HandBackDeliveryGone is a message whose delivery has left the seat's
+	// inbox: dropped as joined while the run worked, or run as a turn of its
+	// own already. A hand-back would start no turn for it, so this run answers
+	// it. The engine's to tell, from the completion ledger, as
+	// [HandBackInAMeet] is.
+	HandBackDeliveryGone HandBackWhy = "delivery_gone"
 )
 
 // HandBackWhys is every reason a hand-back refuses a wake for.
-var HandBackWhys = []HandBackWhy{HandBackNotHanded, HandBackInAMeet, HandBackAnotherRuns}
+var HandBackWhys = []HandBackWhy{HandBackNotHanded, HandBackInAMeet, HandBackDeliveryGone}
 
 // Valid reports whether w is one this build names.
 func (w HandBackWhy) Valid() bool { return slices.Contains(HandBackWhys, w) }
