@@ -499,21 +499,27 @@ func (b *kubeBox) OpenWhole(ctx context.Context, p string) (io.ReadCloser, int64
 	return b.files().openWhole(ctx, p, abs)
 }
 
-// OpenFile implements [Sandbox]: the file front to back, as it grows.
+// OpenFile implements [Sandbox]: the file front to back, as it grows
+// ([scripted.openFile]).
 func (b *kubeBox) OpenFile(ctx context.Context, p string) (io.ReadCloser, error) {
 	abs, err := b.inHome(p)
 	if err != nil {
 		return nil, err
 	}
-	files := b.files()
-	id, s, err := files.open(ctx, p, kubeOpen(abs, "cat <&3"), nil)
+	return b.files().openFile(ctx, p, abs)
+}
+
+// openFile is p, walked as abs, front to back as it grows: no range, so the
+// stream reads all the file holds by the time it gets there.
+func (b scripted) openFile(ctx context.Context, p, abs string) (io.ReadCloser, error) {
+	id, s, err := b.open(ctx, p, openBy(b.walk, abs, "cat <&3"), nil)
 	switch {
 	case err != nil:
 		return nil, err
 	case id.Absent:
 		return absentFile(), nil
 	}
-	return &kubeRead{view: s, stream: s, files: files, ctx: ctx, path: abs, opened: id, most: id.Size}, nil
+	return &kubeRead{view: s, stream: s, files: b, ctx: ctx, path: abs, opened: id, most: id.Size}, nil
 }
 
 func (b *kubeBox) ReadTail(ctx context.Context, p string, n int) (FileTail, error) {

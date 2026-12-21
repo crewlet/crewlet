@@ -82,6 +82,15 @@ func (b *kubeBox) OpenWholeOutside(ctx context.Context, p string) (io.ReadCloser
 	return b.beyond().openWhole(ctx, p, abs)
 }
 
+// OpenFileOutside is [kubeBox.OpenFile] of p beyond the box's home.
+func (b *kubeBox) OpenFileOutside(ctx context.Context, p string) (io.ReadCloser, error) {
+	abs, err := beyondPath(p)
+	if err != nil {
+		return nil, err
+	}
+	return b.beyond().openFile(ctx, p, abs)
+}
+
 // OpenTailOutside is [kubeBox.OpenTail] of p beyond the box's home.
 func (b *kubeBox) OpenTailOutside(ctx context.Context, p string, n int64) (io.ReadCloser, int64, error) {
 	abs, err := beyondPath(p)
@@ -133,6 +142,15 @@ func (b *containerBox) runScript(ctx context.Context, script string, stdin io.Re
 	}
 	code, _ := hostExit(state, "")
 	return code, err
+}
+
+// OpenFileOutside is [containerBox.OpenFile] of p beyond the box's home.
+func (b *containerBox) OpenFileOutside(ctx context.Context, p string) (io.ReadCloser, error) {
+	abs, err := beyondPath(p)
+	if err != nil {
+		return nil, err
+	}
+	return b.beyond().openFile(ctx, p, abs)
 }
 
 // OpenWholeOutside is [containerBox.OpenWhole] of p beyond the box's home.

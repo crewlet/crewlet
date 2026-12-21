@@ -480,6 +480,51 @@ func (s *FakeSandbox) OpenWholeOutside(_ context.Context, p string) (io.ReadClos
 	return s.openWhole(p, s.beyondLocked)
 }
 
+// OpenFileOutside is [FakeSandbox.OpenFile] of p beyond the home, read as a
+// backend streams it: front to back, to the end the file has when the read
+// gets there ([fakeGrowing]).
+func (s *FakeSandbox) OpenFileOutside(_ context.Context, p string) (io.ReadCloser, error) {
+	if _, err := beyondPath(p); err != nil {
+		return nil, err
+	}
+	content, at, err := s.contentBy(p, s.beyondLocked)
+	if err != nil {
+		return nil, err
+	}
+	at = path.Clean(at)
+	s.mu.Lock()
+	_, there := s.files[at]
+	inode, edits := s.inodes[at], s.edits[at]
+	s.mu.Unlock()
+	return fakeBody{Reader: s.delivering(&fakeGrowing{box: s, path: at, inode: inode, last: content}), box: s,
+		path: at, absent: !there, inode: inode, edits: edits, opened: content, n: int64(len(content))}, nil
+}
+
+// fakeGrowing reads the twin's file at path from its start as it grows: the
+// file its open opened (inode), as an open file is, never a later one at path.
+type fakeGrowing struct {
+	box   *FakeSandbox
+	path  string
+	inode uint64
+	off   int
+	last  []byte
+}
+
+func (g *fakeGrowing) Read(b []byte) (int, error) {
+	g.box.mu.Lock()
+	if now, there := g.box.files[g.path]; there && g.box.inodes[g.path] == g.inode {
+		g.last = now
+	}
+	content := g.last
+	g.box.mu.Unlock()
+	if g.off >= len(content) {
+		return 0, io.EOF
+	}
+	n := copy(b, content[g.off:])
+	g.off += n
+	return n, nil
+}
+
 // OpenTailOutside is [FakeSandbox.OpenTail] of p beyond the home.
 func (s *FakeSandbox) OpenTailOutside(_ context.Context, p string, n int64) (io.ReadCloser, int64, error) {
 	if _, err := beyondPath(p); err != nil {

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"path"
 	"strings"
 	"sync"
@@ -52,9 +51,10 @@ type stagedWrites interface {
 // beyondHome is a box that reaches a file beyond its home as its own
 // processes do ([HomeFiles]), which its file contract never does: p absolute,
 // a write staged beside it under the name stage. A box that wraps another
-// forwards all four, as it forwards its staged writes ([stagedWrites]).
+// forwards all five, as it forwards its staged writes ([stagedWrites]).
 type beyondHome interface {
 	OpenWholeOutside(ctx context.Context, p string) (io.ReadCloser, int64, error)
+	OpenFileOutside(ctx context.Context, p string) (io.ReadCloser, error)
 	OpenTailOutside(ctx context.Context, p string, n int64) (io.ReadCloser, int64, error)
 	OpenRangeOutside(ctx context.Context, p string, off, n int64) (io.ReadCloser, int64, error)
 	WriteOutsideStaged(ctx context.Context, p string, content io.Reader, stage string) error
@@ -85,8 +85,8 @@ func NewHomeFiles(box Sandbox, workDir string) (*HomeFiles, error) {
 	beyond, ok := box.(beyondHome)
 	if !ok {
 		return nil, fmt.Errorf("sandbox: a %T reaches no file beyond its home (OpenWholeOutside, "+
-			"OpenTailOutside, OpenRangeOutside, WriteOutsideStaged), so a home file's link out of the home "+
-			"could not be followed: forward all four to the box it wraps", box)
+			"OpenFileOutside, OpenTailOutside, OpenRangeOutside, WriteOutsideStaged), so a home file's link out "+
+			"of the home could not be followed: forward all five to the box it wraps", box)
 	}
 	return &HomeFiles{Sandbox: box, staged: staged, beyond: beyond, work: path.Clean(work),
 		targets: map[string]homeTarget{}}, nil
@@ -554,15 +554,11 @@ func (h *HomeFiles) ReadFile(ctx context.Context, p string) ([]byte, error) {
 		})
 }
 
-// OpenFile implements [Sandbox] through the home file's links: beyond the
-// home, a range from its start to beyond any end, so the stream reads all
-// the file holds by the time it gets there, as a stream of the home does.
+// OpenFile implements [Sandbox] through the home file's links, beyond the
+// home as in it: front to back, as the file grows.
 func (h *HomeFiles) OpenFile(ctx context.Context, p string) (io.ReadCloser, error) {
 	return homeAccess(ctx, h, p, false, func(at string) (io.ReadCloser, error) { return h.Sandbox.OpenFile(ctx, at) },
-		func(at string) (io.ReadCloser, error) {
-			r, _, err := h.beyond.OpenRangeOutside(ctx, at, 0, math.MaxInt64)
-			return r, err
-		})
+		func(at string) (io.ReadCloser, error) { return h.beyond.OpenFileOutside(ctx, at) })
 }
 
 // ReadTail implements [Sandbox] through the home file's links.

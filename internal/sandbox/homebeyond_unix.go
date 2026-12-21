@@ -48,6 +48,16 @@ func (b *directBox) OpenWholeOutside(_ context.Context, p string) (io.ReadCloser
 	return r, size, b.beyondRead(p, err)
 }
 
+// OpenFileOutside is [directBox.OpenFile] of p beyond the box's home.
+func (b *directBox) OpenFileOutside(_ context.Context, p string) (io.ReadCloser, error) {
+	abs, err := beyondPath(p)
+	if err != nil {
+		return nil, err
+	}
+	r, err := openFileBy(b.layout, p, func() (*os.File, error) { return openBeyond(abs) })
+	return r, b.beyondRead(p, err)
+}
+
 // OpenTailOutside is [directBox.OpenTail] of p beyond the box's home.
 func (b *directBox) OpenTailOutside(_ context.Context, p string, n int64) (io.ReadCloser, int64, error) {
 	abs, err := beyondPath(p)

@@ -39,6 +39,7 @@ func HomeFiles(t *testing.T, fresh func(t *testing.T) (sandbox.Sandbox, InPlace)
 		{"AWriteInADirectoryTheBoxCannotWriteFailsByName", testAWriteInADirectoryTheBoxCannotWriteFailsByName},
 		{"ATargetOutOfTheHomeThatIsNoFileIsRefused", testATargetOutOfTheHomeThatIsNoFileIsRefused},
 		{"AChainOutOfTheHomeIsFollowedThrough40LinksAndNoMore", testAChainOutOfTheHomeIsFollowedThrough40LinksAndNoMore},
+		{"AStreamOutOfTheHomeReadsWhatTheFileGrows", testAStreamOutOfTheHomeReadsWhatTheFileGrows},
 		{"AKilledWriteOutOfTheHomeIsClearedByItsRecord", testAKilledWriteOutOfTheHomeIsClearedByItsRecord},
 		{"AStreamOutOfTheHomeWhoseSourceBreaksLeavesNoStage", testAStreamOutOfTheHomeWhoseSourceBreaksLeavesNoStage},
 		{"ALinkIntoTheWorkDirectoryIsRefused", testALinkIntoTheWorkDirectoryIsRefused},
@@ -74,6 +75,7 @@ type StagedWrites interface {
 // forwards.
 type BeyondHome interface {
 	OpenWholeOutside(ctx context.Context, path string) (io.ReadCloser, int64, error)
+	OpenFileOutside(ctx context.Context, path string) (io.ReadCloser, error)
 	OpenTailOutside(ctx context.Context, path string, n int64) (io.ReadCloser, int64, error)
 	OpenRangeOutside(ctx context.Context, path string, off, n int64) (io.ReadCloser, int64, error)
 	WriteOutsideStaged(ctx context.Context, path string, content io.Reader, stage string) error
@@ -155,6 +157,10 @@ func (w *watched) OpenWholeOutside(ctx context.Context, path string) (io.ReadClo
 	w.reads++
 	w.mu.Unlock()
 	return w.beyond.OpenWholeOutside(ctx, path)
+}
+
+func (w *watched) OpenFileOutside(ctx context.Context, path string) (io.ReadCloser, error) {
+	return w.beyond.OpenFileOutside(ctx, path)
 }
 
 func (w *watched) OpenTailOutside(ctx context.Context, path string, n int64) (io.ReadCloser, int64, error) {
@@ -415,6 +421,39 @@ func everyRead(t *testing.T, h *sandbox.HomeFiles, asked string, whole []byte) {
 	streamed("OpenTail", r, size, err, whole[len(whole)-10:])
 	r, size, err = h.OpenRange(ctx, asked, 100, 50)
 	streamed("OpenRange", r, size, err, whole[100:150])
+}
+
+// growingBytes is more than every buffer between a box's read and its reader
+// holds (a pipe, a stream's frames, a socket's), so the read is still short
+// of the file's end when the file grows.
+const growingBytes = 24 << 20
+
+// A STREAM OUT OF THE HOME READS WHAT THE FILE GROWS, as one in it does: an
+// OpenFile through a link out of the home reads to the end the file has when
+// the read gets there, never the size it had at the open.
+//
+// Mutation: read beyond the home as a range to the open's size, and the
+// appended bytes are missed.
+func testAStreamOutOfTheHomeReadsWhatTheFileGrows(t *testing.T, box sandbox.Sandbox, edit InPlace) {
+	_, h := homeFiles(t, box)
+	whole, more := pattern(growingBytes), []byte("appended after the open\n")
+	edit.Plant(t, beyond(box, "agent/events.jsonl"), whole)
+	edit.Link(t, homePath(box, ".agent/events.jsonl"), beyond(box, "agent/events.jsonl"))
+	r, err := h.OpenFile(t.Context(), homePath(box, ".agent/events.jsonl"))
+	if err != nil {
+		t.Fatalf("OpenFile through the link: %v", err)
+	}
+	defer func() { _ = r.Close() }()
+	head := make([]byte, 1024)
+	if _, err = io.ReadFull(r, head); err != nil {
+		t.Fatalf("reading the stream's start: %v", err)
+	}
+	edit.Append(t, beyond(box, "agent/events.jsonl"), more)
+	rest, err := io.ReadAll(r)
+	if err != nil || !bytes.Equal(append(head, rest...), append(whole, more...)) {
+		t.Errorf("the stream read %d bytes (%v), want the %d the file held once grown, its last %q",
+			len(head)+len(rest), err, len(whole)+len(more), more)
+	}
 }
 
 // A WRITE UNDER A LINKED DIRECTORY MAKES WHAT IS MISSING IN THE TARGET: the
