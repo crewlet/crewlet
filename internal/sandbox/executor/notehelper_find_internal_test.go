@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"testing"
 
@@ -123,6 +124,33 @@ func TestAHelperBuiltFromOtherSourceIsRefusedNamingBoth(t *testing.T) {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("the refusal %q does not say %q", err, want)
 			}
+		}
+	}
+}
+
+// A BUILD IS READ FROM WHAT IT RECORDED: a version, and a vcs.revision, which
+// cmd/go records only for a build in a checkout. Mutations, red: look for
+// another setting's key; read the version from anywhere but Main.
+func TestABuildIsReadFromItsRecordedVersionAndRevision(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		info *debug.BuildInfo
+		want engineBuild
+	}{
+		"no build info": {nil, engineBuild{}},
+		"go run":        {&debug.BuildInfo{Main: debug.Module{Version: "(devel)"}}, engineBuild{version: "(devel)"}},
+		"a release":     {&debug.BuildInfo{Main: debug.Module{Version: "v0.2.0"}}, engineBuild{version: "v0.2.0"}},
+		"a checkout at a tag": {&debug.BuildInfo{
+			Main:     debug.Module{Version: "v0.2.0"},
+			Settings: []debug.BuildSetting{{Key: "vcs", Value: "git"}, {Key: "vcs.revision", Value: "0123abcd"}},
+		}, engineBuild{version: "v0.2.0", fromVCS: true}},
+		"a build setting other than the revision": {&debug.BuildInfo{
+			Main:     debug.Module{Version: "v0.2.0"},
+			Settings: []debug.BuildSetting{{Key: "vcs.time", Value: "2026-01-01T00:00:00Z"}},
+		}, engineBuild{version: "v0.2.0"}},
+	} {
+		if got := buildOf(c.info); got != c.want {
+			t.Errorf("%s: read as %+v, want %+v", name, got, c.want)
 		}
 	}
 }

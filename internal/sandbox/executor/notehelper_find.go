@@ -172,8 +172,13 @@ func requiredStamp(digest string, b engineBuild) (stampRequirement, error) {
 
 // installedBuild is what this binary records of its build.
 func installedBuild() engineBuild {
-	info, ok := debug.ReadBuildInfo()
-	if !ok {
+	info, _ := debug.ReadBuildInfo()
+	return buildOf(info)
+}
+
+// buildOf is what a build's recorded info says of it: nil records nothing.
+func buildOf(info *debug.BuildInfo) engineBuild {
+	if info == nil {
 		return engineBuild{}
 	}
 	b := engineBuild{version: info.Main.Version}
