@@ -223,11 +223,11 @@ func shellBase(x string) string { return x[strings.LastIndex(x, "/")+1:] }
 // trimSlash is the script's `case $_d in */)`: one trailing slash dropped,
 // the root kept.
 func trimSlash(d string) string {
-	if d, cut := strings.CutSuffix(d, "/"); cut {
-		if d == "" {
+	if trimmed, cut := strings.CutSuffix(d, "/"); cut {
+		if trimmed == "" {
 			return "/"
 		}
-		return d
+		return trimmed
 	}
 	return d
 }
@@ -310,7 +310,7 @@ func (r *homeResolution) resolve(p string) (string, error) {
 		if !ok {
 			return d + "/" + b, nil
 		}
-		if err := r.hop(); err != nil {
+		if err = r.hop(); err != nil {
 			return "", err
 		}
 		if !path.IsAbs(target) {
@@ -318,8 +318,8 @@ func (r *homeResolution) resolve(p string) (string, error) {
 		}
 		switch tb := shellBase(target); tb {
 		case "", ".", "..":
-			got, err := r.real(target)
-			if err != nil {
+			var got string
+			if got, err = r.real(target); err != nil {
 				return "", err
 			}
 			d, b = shellDir(got), shellBase(got)

@@ -306,10 +306,6 @@ func (s *FakeSandbox) WriteFile(ctx context.Context, p string, content []byte) e
 	return s.WriteStream(ctx, p, bytes.NewReader(content))
 }
 
-// WriteStream stores what content yields, read whole BEFORE the box's lock is
-// taken (a source is the caller's and may be slow), so a source that fails part
-// way leaves the file as it was, as every real backend's staged write does
-// ([Sandbox.WriteStream]). An empty source stores nil, read as an empty file.
 // WriteFileStaged is [FakeSandbox.WriteFile] through the staged name stage,
 // which the twin, landing a write at once, never holds a file at.
 func (s *FakeSandbox) WriteFileStaged(ctx context.Context, p string, content []byte, stage string) error {
@@ -333,6 +329,10 @@ func (s *FakeSandbox) WriteStreamStaged(ctx context.Context, p string, content i
 	return s.WriteStream(ctx, p, content)
 }
 
+// WriteStream stores what content yields, read whole BEFORE the box's lock is
+// taken (a source is the caller's and may be slow), so a source that fails part
+// way leaves the file as it was, as every real backend's staged write does
+// ([Sandbox.WriteStream]). An empty source stores nil, read as an empty file.
 func (s *FakeSandbox) WriteStream(ctx context.Context, p string, content io.Reader) error {
 	s.mu.Lock()
 	_, refused := s.landLocked(p, true)
