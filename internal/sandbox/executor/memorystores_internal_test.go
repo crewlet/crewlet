@@ -65,12 +65,13 @@ func storeContent(t *testing.T, s *sandbox.HarnessStore) []byte {
 // its log replayed and no value of the job's in it, under the size and digest
 // of the copy, and names nothing SQLite keeps beside it; the next launch puts
 // that copy in the box, no older log left beside it; a box whose run left it
-// alone hands nothing back and rebuilds nothing; and one that removed it hands
-// back the removal.
+// alone hands nothing back, rebuilds nothing and holds no room for having set
+// it aside; and one that removed it hands back the removal.
 //
 // Mutations, each red: declare no store, leave its log out, take its -shm as a
 // file, digest what the box held, leave an older log beside the restored copy,
-// rebuild an untouched store, or drop the removal's Binary.
+// rebuild an untouched store, keep what was set aside, or drop the removal's
+// Binary.
 func TestADeclaredStoreTravelsWithItsSeatsMemory(t *testing.T) {
 	t.Parallel()
 	r, box, _ := memoryBox(t)
@@ -106,9 +107,13 @@ func TestADeclaredStoreTravelsWithItsSeatsMemory(t *testing.T) {
 		t.Errorf("beside the restored store the box holds %v", left)
 	}
 	rebuilds := len(room.asked)
+	spool, _ := room.held()
 	if again := takeStored(t, r, box, room.memoryRoom(t.TempDir())); !again.Empty() || len(room.asked) != rebuilds {
 		t.Errorf("a store left alone came back as %+v after %d rebuilds, want nothing and none", again,
 			len(room.asked)-rebuilds)
+	}
+	if after, _ := room.held(); after != spool {
+		t.Errorf("a store left alone holds %d more bytes of the spool room", after-spool)
 	}
 	if err := os.Remove(filepath.Join(home, declaredAt)); err != nil {
 		t.Fatal(err)
@@ -125,7 +130,7 @@ func TestADeclaredStoreTravelsWithItsSeatsMemory(t *testing.T) {
 // in is given back.
 //
 // Mutations, each red: drop the name or the size from what is left out, count
-// the store without its log, fail the whole take, or keep what was set aside.
+// the store without its log, or fail the whole take.
 func TestAStoreATakeCannotKeepIsNamedWithItsSize(t *testing.T) {
 	t.Parallel()
 	noise := strings.Repeat("no database\n", 20)
