@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/repoconfig"
@@ -371,10 +373,11 @@ func namesAgent(line, agent string) bool {
 
 // configPath is a config file's path, the [handedForm] pattern that found it
 // (its role, which a directory's name cannot tell: a plugin may be named
-// `hooks`), and whether its stat found a regular file: anything else (a FIFO, a device, a socket, or what could not be
-// stat'd) is never opened, a device's open being able to act on its own, and
-// is refused as unreadable. An open still waits on nothing ([checkoutFS]),
-// for what is swapped in after the stat.
+// `hooks`), and whether its stat found a regular file: anything else (a FIFO,
+// a device, a socket, or what could not be stat'd) is never opened, a
+// device's open being able to act on its own, and is refused as unreadable.
+// An open still waits on nothing ([checkoutFS]), for what is swapped in after
+// the stat.
 type configPath struct {
 	path, pattern string
 	regular       bool
@@ -458,29 +461,111 @@ func declares(fsys fs.FS, c configPath, kind, plural string, names []string, as 
 }
 
 // quotesName is the first of names raw holds as a JSON string, its escapes
-// decoded, or written whole between double quotes, which a string read from
-// the wrong quote still holds; "". Single quotes are no string to agy 1.5.30
-// (measured: a single-quoted key loads nothing).
+// decoded, or "". Raw does not parse, so which quote opens a string is
+// unknown: a quote in a comment or between single quotes pairs the rest
+// wrongly. So a string is read from EVERY double quote, each at most as long
+// as a name with every byte escaped (`\uXXXX`) between its quotes, which keeps
+// the work linear in raw and the memory one name long. Single quotes are no
+// string to agy 1.5.30 (measured: a single-quoted key loads nothing).
 func quotesName(raw []byte, names []string) string {
-	var said []string
-	for i := bytes.IndexByte(raw, '"'); i >= 0; {
-		end := stringEnd(raw, i)
-		var s string
-		if json.Unmarshal(raw[i:end], &s) == nil {
-			said = append(said, s)
-		}
-		next := bytes.IndexByte(raw[end:], '"')
-		if next < 0 {
-			break
-		}
-		i = end + next
-	}
+	longest := 0
 	for _, name := range names {
-		if slices.Contains(said, name) || bytes.Contains(raw, []byte(`"`+name+`"`)) {
-			return name
+		longest = max(longest, len(name))
+	}
+	if longest == 0 {
+		return ""
+	}
+	buf := make([]byte, 0, longest)
+	for i := bytes.IndexByte(raw, '"'); i >= 0; i = nextQuote(raw, i) {
+		s, ok := stringAt(raw[i:min(len(raw), i+6*longest+2)], buf)
+		for _, name := range names {
+			if ok && string(s) == name {
+				return name
+			}
 		}
 	}
 	return ""
+}
+
+// nextQuote is the index of the double quote after raw[i], -1 for none.
+func nextQuote(raw []byte, i int) int {
+	if next := bytes.IndexByte(raw[i+1:], '"'); next >= 0 {
+		return i + 1 + next
+	}
+	return -1
+}
+
+// stringAt is the JSON string window opens with, decoded into buf, as
+// encoding/json decodes it; ok false where it does not close within window,
+// is no JSON string, or decodes past buf's capacity, the longest name, so it
+// allocates nothing.
+func stringAt(window, buf []byte) (s []byte, ok bool) {
+	buf = buf[:0]
+	for j := 1; j < len(window); j++ {
+		switch c := window[j]; {
+		case c == '"':
+			return buf, true
+		case c < 0x20 || len(buf) == cap(buf):
+			return nil, false
+		case c != '\\':
+			buf = append(buf, c)
+		case j+1 == len(window):
+			return nil, false
+		default:
+			j++
+			if r, ok := jsonEscapes[window[j]]; ok {
+				buf = append(buf, r)
+				continue
+			}
+			r, n := unicodeEscape(window[j-1:])
+			if n == 0 || len(buf)+utf8.RuneLen(r) > cap(buf) {
+				return nil, false
+			}
+			buf = utf8.AppendRune(buf, r)
+			j += n - 2
+		}
+	}
+	return nil, false
+}
+
+// jsonEscapes is each one-letter JSON escape and the byte it stands for.
+var jsonEscapes = map[byte]byte{'"': '"', '\\': '\\', '/': '/', 'b': '\b', 'f': '\f', 'n': '\n', 'r': '\r',
+	't': '\t'}
+
+// unicodeEscape is the rune a `\uXXXX` escape at the start of b stands for,
+// a UTF-16 surrogate pair's two escapes read as one, and how many bytes it
+// took; 0 for none. A lone surrogate is U+FFFD, as encoding/json reads it.
+func unicodeEscape(b []byte) (rune, int) {
+	hex := func(b []byte) (rune, bool) {
+		if len(b) < 6 || b[0] != '\\' || b[1] != 'u' {
+			return 0, false
+		}
+		var r rune
+		for _, c := range b[2:6] {
+			switch {
+			case '0' <= c && c <= '9':
+				r = r<<4 | rune(c-'0')
+			case 'a' <= c|0x20 && c|0x20 <= 'f':
+				r = r<<4 | rune(c|0x20-'a'+10)
+			default:
+				return 0, false
+			}
+		}
+		return r, true
+	}
+	r, ok := hex(b)
+	switch {
+	case !ok:
+		return 0, 0
+	case !utf16.IsSurrogate(r):
+		return r, 6
+	}
+	if r2, ok := hex(b[6:]); ok {
+		if pair := utf16.DecodeRune(r, r2); pair != utf8.RuneError {
+			return pair, 12
+		}
+	}
+	return utf8.RuneError, 6
 }
 
 // agyJSON is the JSON Antigravity CLI 1.5.30 parses of a file the [handedForm]

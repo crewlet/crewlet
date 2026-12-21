@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -251,6 +252,10 @@ func TestAHomeFileIsReadAsAgyParsesIt(t *testing.T) {
 		"servers double comma":   {servers, `{"mcpServers":{"crewlet_ab12":{},,}}`, noJSON},
 		"servers commas, ci":     {servers, `{"mcpServers":{"ci":{},,}}`, ""},
 		"servers escaped, open":  {servers, `{"mcpServers":{"crewlet\u005fab12":{}}} /*`, noJSON},
+		"a quote in a comment":   {servers, `// see "notes` + "\n" + `{"mcpServers":{"crewlet\u005fab12":{}}} /*`, noJSON},
+		"one in a block comment": {servers, `/* a "b */` + "\n" + `{"mcpServers":{"crewlet\u005fab12":{},,}}`, noJSON},
+		"one in single quotes":   {servers, `{"mcpServers":{"ci":{"x":'a"b'},"crewlet\u005fab12":{}}}`, noJSON},
+		"every byte escaped":     {servers, `{"mcpServers":{"` + escaped("crewlet_ab12") + `":{}}} x`, noJSON},
 		"servers in an array":    {servers, "[" + own + "]", ""},
 		"servers null":           {servers, "null", ""},
 		"servers string":         {servers, `"crewlet_ab12"`, ""},
@@ -285,6 +290,39 @@ func TestAHomeFileIsReadAsAgyParsesIt(t *testing.T) {
 				t.Errorf("the refusal says %q, want %q", refused.what, tc.refused)
 			}
 		})
+	}
+}
+
+// escaped is name with every byte a `\uXXXX` escape, the longest a JSON
+// string holding it runs.
+func escaped(name string) string {
+	var b strings.Builder
+	for _, c := range []byte(name) {
+		fmt.Fprintf(&b, `\u%04x`, c)
+	}
+	return b.String()
+}
+
+// A FILE THAT DOES NOT PARSE IS SEARCHED IN MEMORY ONE NAME LONG: a launch
+// reads 64 MiB at most, and the search for a run's name in a file that size
+// of empty strings, of escapes, or of escaped quotes, each a string to try,
+// costs the allocations an empty file does, never one a string. Not
+// parallel: testing.AllocsPerRun counts the whole process's allocations.
+//
+// Mutations, each red: keep every string read; decode each with
+// encoding/json.
+func TestAnUnparsableFileIsSearchedInBoundedMemory(t *testing.T) {
+	names := []string{"crewlet", "crewlet_ab12"}
+	empty := testing.AllocsPerRun(1, func() { quotesName(nil, names) })
+	for name, body := range map[string]string{
+		"empty strings":  strings.Repeat(`"",`, repoconfig.MaxBytes/3),
+		"escapes":        strings.Repeat(`"\u0041\n",`, repoconfig.MaxBytes/12),
+		"escaped quotes": strings.Repeat(`\"`, repoconfig.MaxBytes/32),
+	} {
+		raw := []byte(body + " x")
+		if got := testing.AllocsPerRun(1, func() { quotesName(raw, names) }); got > empty+1 {
+			t.Errorf("%s: the search made %v allocations over %d bytes, want at most %v", name, got, len(raw), empty+1)
+		}
 	}
 }
 
