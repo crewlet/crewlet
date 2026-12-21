@@ -194,7 +194,7 @@ jobs:
       #
       # The cost: a new Node can turn CI red with no commit behind it. The fix
       # is `lts/*`, here and in dependabot-dashboard.yml's `build` job together,
-      # since that job rebuilds the bundle `dashboard gates` diffs.
+      # since that job rebuilds the tree `dashboard gates` diffs.
       #
       # Here it runs the Playwright tree recipe's own suite (`make
       # playwright-tree-test`), against a stand-in registry on 127.0.0.1 with
@@ -475,8 +475,10 @@ jobs:
       # WHAT THE CHANGE ADDS to the tree every binary carries. Its budget is a cap
       # with months of room (internal/api, treeBudget), so nothing else says a
       # change grew it. Against main's newest run that published its size, found
-      # as `test plan` finds main's timings. It reports and never fails the job.
+      # as `test plan` finds main's timings. It reports and NEVER FAILS THE JOB,
+      # which every race and e2e leg needs: hence both steps' continue-on-error.
       - name: say how far the dashboard's size moved from main's
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -497,6 +499,7 @@ jobs:
             print "."
           }' | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        continue-on-error: true
         with:
           name: dashboard-size
           path: ${{ runner.temp }}/size
@@ -849,7 +852,7 @@ jobs:
       # Node runs part of the suite, so `make test` refuses to start without it:
       # the executor's plugin and driver probes, the box helper's cases, which
       # install the Playwright tree with each Node's own npm, and internal/e2e's
-      # replay through the committed protocol module.
+      # replay through the protocol module this run built.
       - *setup-node
       # CHROMIUM'S OWN SANDBOX needs unprivileged user namespaces, which
       # AppArmor restricts on GitHub's Ubuntu runners. Lifted for the job, the
