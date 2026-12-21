@@ -144,13 +144,14 @@ roles:
 // first request carries where its harness sends them up front. The seat has a
 // colleague, as a seat in most companies does, so it is offered the meet tools.
 //
-// 141 300 is the 140 511 measured with a2a_ask gone and some 790 of headroom,
-// under the 141 790 at which the largest first request a minimal seat was
-// measured sending, Muse Code's 64 142 over 134 962 bytes of tools at 4.3
-// bytes a token, reaches the floor's default, 66000, beside the meet contract's
-// ~270 tokens (ADR-0066's amendments). Past it, that request may pass the
-// floor: measure the floor again (ADR-0066) and raise both together.
-const minimalSeatToolsBudget = 141_300
+// 143 500 is most of the 143 510 at which the largest first request a minimal
+// seat was measured sending, Muse Code's 64 142 over 134 962 bytes of tools at
+// 4.3 bytes a token, reaches the floor's default, 66400, beside the meet
+// contract's ~270 tokens: 4 719 over the 138 781 the seat weighs, at least the
+// 4 457 the budget carried before the meet tools (ADR-0066's amendment). Past
+// it, that request may pass the floor: measure the floor again (ADR-0066) and
+// raise both together.
+const minimalSeatToolsBudget = 143_500
 
 // A MINIMAL SEAT'S BRIDGED TOOLS STAY UNDER THEIR BUDGET: each listed tool's
 // name, description, schema and hints is in the first request of every run

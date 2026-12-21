@@ -222,7 +222,8 @@ type MeetAnswer struct {
 
 // MeetRead is a meet as `read_meet` answers it, from its event rows: what it
 // was for, who was in it, its messages in order, and its outcome with the
-// seats' answers. Cut is a read that could not hold every row.
+// seats' answers. Incomplete, where set, says why some of it may be missing,
+// so a message not read is never taken for one never said.
 type MeetRead struct {
 	Meet         string           `json:"meet_id"`
 	Summary      string           `json:"summary" untrusted:"name"`
@@ -235,8 +236,14 @@ type MeetRead struct {
 	Participants []MeetSeat       `json:"participants"`
 	Messages     []MeetMessage    `json:"messages"`
 	Answers      []MeetAnswer     `json:"answers,omitempty"`
-	Cut          bool             `json:"cut,omitempty"`
+	Incomplete   string           `json:"incomplete,omitempty"`
 }
+
+// ErrMeetUnheard is a read that found nothing of a meet while a node keeping
+// the company's history did not answer: the meet may be in that node's part,
+// so the read fails rather than call it unknown.
+var ErrMeetUnheard = errors.New("builtin: a node that keeps the company's history did not answer, " +
+	"and none that did holds the meet")
 
 // MeetRefusal is why the engine refused a meet call.
 type MeetRefusal string
@@ -411,12 +418,10 @@ func (t *callMeet) Description() string { return t.DescriptionAmong(nil) }
 // DescriptionAmong names the colleague lookup only to a run offered it.
 func (t *callMeet) DescriptionAmong(offered []string) string {
 	return fmt.Sprintf("Call a meet: talk with AI colleagues live, each in their own session, without ending "+
-		"your turn. Name up to %d colleagues by exact handle%s, and other runs of your own seat by turn id%s, "+
-		"each needed unless you say otherwise; say in one line what the meet is for, and send your first "+
-		"message. Crewlet answers at once for each: joined in their run on this work, a run starting for "+
-		"them, or why they cannot. If one you need cannot join, nothing starts, and the answer says who "+
-		"could and what to do instead. People are not called: ask them on the work. Then talk with `%s`, "+
-		"naming a member by its key: a seat's handle, or a run's `seat/turn id`.", meet.MaxColleagues,
+		"your turn. Name up to %d by exact handle%s, or runs of your own seat by turn id%s; say what it "+
+		"is for, and send your first message. Crewlet answers at once whether each joined; if one you "+
+		"need cannot, nothing starts, and the answer says what to do instead. People are not called: ask "+
+		"them on the work. Then talk with `%s`, naming a run `seat/turn id`.", meet.MaxColleagues,
 		ifOffered(offered, LookupColleagueTool, " (from `"+LookupColleagueTool+"`)"),
 		ifOffered(offered, ListRunsTool, " (from `"+ListRunsTool+"`)"), SpeakInMeetTool)
 }
@@ -427,13 +432,12 @@ func (t *callMeet) Parameters() map[string]any {
 		"properties": map[string]any{
 			"colleagues": map[string]any{
 				"type": "array", "maxItems": meet.MaxColleagues,
-				"description": "The AI colleagues to meet: other seats, by handle.",
 				"items": map[string]any{
 					"type": "object",
 					"properties": map[string]any{
-						"handle": map[string]any{"type": "string", "description": "The colleague's exact handle."},
-						"needed": map[string]any{"type": "boolean", "description": "Whether the meet is worth " +
-							"holding without them: true (the default) starts nothing unless they can join."},
+						"handle": map[string]any{"type": "string"},
+						"needed": map[string]any{"type": "boolean", "description": "Default true: nothing " +
+							"starts unless they can join."},
 					},
 					"required": []any{"handle"},
 				},
@@ -445,21 +449,18 @@ func (t *callMeet) Parameters() map[string]any {
 				"items": map[string]any{
 					"type": "object",
 					"properties": map[string]any{
-						"turn_id": map[string]any{"type": "string", "description": "The run's turn id."},
-						"needed": map[string]any{"type": "boolean", "description": "As a colleague's: " +
-							"true (the default) starts nothing unless it can join."},
+						"turn_id": map[string]any{"type": "string"},
+						"needed":  map[string]any{"type": "boolean", "description": "As a colleague's."},
 					},
 					"required": []any{"turn_id"},
 				},
 			},
-			"summary": map[string]any{"type": "string", "description": fmt.Sprintf("What the meet is for, "+
-				"in one line of at most %d characters: each colleague's seat reads it before it joins.",
-				meet.MaxSummaryRunes)},
-			"message": map[string]any{"type": "string", "description": fmt.Sprintf("Your first message, "+
-				"at most %d characters: what you need from them, with the context they lack.",
-				steer.MaxWakeRunes)},
-			"asks_answer": map[string]any{"type": "boolean", "description": "Whether you need their " +
-				"answer to it: true (the default) marks each one who has not answered yet."},
+			"summary": map[string]any{"type": "string", "description": fmt.Sprintf("One line, at most %d "+
+				"characters.", meet.MaxSummaryRunes)},
+			"message": map[string]any{"type": "string", "description": fmt.Sprintf("At most %d characters: "+
+				"what you need from them, with the context they lack.", steer.MaxWakeRunes)},
+			"asks_answer": map[string]any{"type": "boolean", "description": "Default true: you need " +
+				"their answer."},
 		},
 		"required": []any{"summary", "message"},
 	}
@@ -696,14 +697,11 @@ var _ tools.SeatCallable = (*speakInMeet)(nil)
 func (t *speakInMeet) Name() string { return SpeakInMeetTool }
 
 func (t *speakInMeet) Description() string {
-	return fmt.Sprintf("Send a message to a meet you are in: to everyone, or to some of its members by key, a "+
-		"seat's handle or a run's `seat/turn id`. "+
-		"At most %d characters, never cut: say it in one go. Set `asks_answer` when you need an answer, and "+
-		"`wait` to wait in this call for the meet's next message, up to %s, so a question and its "+
-		"answer cost no ended turn. Crewlet answers the message's number, whom it went to, and who is out "+
-		"of the meet and why; a member's run that cannot take it is told back to you later, as the "+
-		"engine's message in the meet. A meet carries a budget of messages; the one that spends it closes "+
-		"the meet.", steer.MaxWakeRunes, meetDescriptionBound())
+	return fmt.Sprintf("Send a message to a meet you are in, to everyone or to members by key: a handle, "+
+		"or `seat/turn id` for a run. It is never cut: say it in one go. Set `asks_answer` when you need an "+
+		"answer, and `wait` to wait in this call for the meet's next message, up to %s, so a question and its "+
+		"answer cost no ended turn. A meet carries a budget of messages; the one that spends it closes the "+
+		"meet.", meetDescriptionBound())
 }
 
 func (t *speakInMeet) Parameters() map[string]any {
@@ -714,11 +712,9 @@ func (t *speakInMeet) Parameters() map[string]any {
 			"text": map[string]any{"type": "string",
 				"description": fmt.Sprintf("Your message, at most %d characters.", steer.MaxWakeRunes)},
 			"to": map[string]any{"type": "array", "items": map[string]any{"type": "string"},
-				"description": "The members it is for, by key as `" + ReadMeetTool + "` shows it; leave it " +
-					"out for everyone."},
-			"asks_answer": map[string]any{"type": "boolean", "description": "Whether you need an answer."},
-			"wait": map[string]any{"type": "boolean",
-				"description": "Wait in this call for the meet's next message."},
+				"description": "Keys; everyone when absent."},
+			"asks_answer": map[string]any{"type": "boolean"},
+			"wait":        map[string]any{"type": "boolean"},
 		},
 		"required": []any{"meet_id", "text"},
 	}
@@ -777,7 +773,7 @@ func (t *speakInMeet) CallForTurn(ctx context.Context, turn *turnctx.Turn, args 
 
 // meetIDParam is the schema of every tool's `meet_id`.
 func meetIDParam() map[string]any {
-	return map[string]any{"type": "string", "description": "The meet's id, as the call that started it answered."}
+	return map[string]any{"type": "string"}
 }
 
 // meetAnswer is what `speak_in_meet`, `wait_in_meet` and `close_meet`
@@ -890,12 +886,10 @@ var _ tools.SeatCallable = (*waitInMeet)(nil)
 func (t *waitInMeet) Name() string { return WaitInMeetTool }
 
 func (t *waitInMeet) Description() string {
-	return fmt.Sprintf("Wait in this call for the next message of a meet you are in, up to %s. It "+
-		"ends early when other mail reaches your run, which you then read at your next step, and at its "+
-		"bound says no message has come yet and who has not answered: call it again, or go on with your "+
-		"work, where a message reaches you as a note at your next step. With `park` your run stops instead, "+
-		"and the next message arrives as your next prompt, in this session. A wait that would leave "+
-		"everyone in the meet waiting is refused.", meetDescriptionBound())
+	return fmt.Sprintf("Wait in this call for the next message of a meet you are in, up to %s. Other mail "+
+		"for your run ends it early. At its bound, call it again or go on with your work: a message then "+
+		"reaches you as a note at your next step. With `park` your run stops instead, and the next message "+
+		"arrives as your next prompt, in this session.", meetDescriptionBound())
 }
 
 func (t *waitInMeet) Parameters() map[string]any {
@@ -903,8 +897,7 @@ func (t *waitInMeet) Parameters() map[string]any {
 		"type": "object",
 		"properties": map[string]any{
 			"meet_id": meetIDParam(),
-			"park": map[string]any{"type": "boolean", "description": "End your turn and take the next " +
-				"message as your next prompt, rather than wait in this call."},
+			"park":    map[string]any{"type": "boolean"},
 		},
 		"required": []any{"meet_id"},
 	}
@@ -943,8 +936,8 @@ var _ tools.SeatCallable = (*leaveMeet)(nil)
 func (t *leaveMeet) Name() string { return LeaveMeetTool }
 
 func (t *leaveMeet) Description() string {
-	return "Leave a meet you are in: the others are told, with your reason if you give one, and no later " +
-		"message reaches you. A meet that has fewer than two members left closes."
+	return "Leave a meet you are in: the others are told why, and no later message reaches you. A meet " +
+		"left with fewer than two members closes."
 }
 
 func (t *leaveMeet) Parameters() map[string]any {
@@ -952,8 +945,8 @@ func (t *leaveMeet) Parameters() map[string]any {
 		"type": "object",
 		"properties": map[string]any{
 			"meet_id": meetIDParam(),
-			"why": map[string]any{"type": "string", "description": fmt.Sprintf("Why you leave, in one line of "+
-				"at most %d characters.", meet.MaxSummaryRunes)},
+			"why": map[string]any{"type": "string", "description": fmt.Sprintf("One line, at most %d "+
+				"characters.", meet.MaxSummaryRunes)},
 		},
 		"required": []any{"meet_id"},
 	}
@@ -993,12 +986,11 @@ var _ tools.SeatCallable = (*closeMeet)(nil)
 func (t *closeMeet) Name() string { return CloseMeetTool }
 
 func (t *closeMeet) Description() string {
-	return fmt.Sprintf("Close a meet you are in with its outcome: what was settled and what is still open, "+
-		"in at most %d characters. The others are told and confirm or object with `%s`; set `wait` to wait in "+
-		"this call until each has answered or left, up to %s. Then post the outcome once where the work "+
-		"lives (the work item, the change, the page, or chat where it belongs to none), citing the meet, "+
-		"and naming who confirmed, who objected and why, and who did not answer.", steer.MaxWakeRunes,
-		AnswerMeetOutcomeTool, meetDescriptionBound())
+	return fmt.Sprintf("Close a meet you are in with its outcome. The others confirm or object with `%s`; "+
+		"`wait` waits in this call until each has answered or left, up to %s. Then post the outcome once "+
+		"where the work lives (its work item, change or page, or chat where it has none), citing the meet "+
+		"and naming who confirmed, who objected and why, and who did not answer.", AnswerMeetOutcomeTool,
+		meetDescriptionBound())
 }
 
 func (t *closeMeet) Parameters() map[string]any {
@@ -1008,8 +1000,7 @@ func (t *closeMeet) Parameters() map[string]any {
 			"meet_id": meetIDParam(),
 			"meet_outcome": map[string]any{"type": "string", "description": fmt.Sprintf("What the meet settled and "+
 				"what is still open, at most %d characters.", steer.MaxWakeRunes)},
-			"wait": map[string]any{"type": "boolean",
-				"description": "Wait in this call until every member has answered the outcome or left."},
+			"wait": map[string]any{"type": "boolean"},
 		},
 		"required": []any{"meet_id", "meet_outcome"},
 	}
@@ -1072,9 +1063,8 @@ var _ tools.SeatCallable = (*answerMeetOutcome)(nil)
 func (t *answerMeetOutcome) Name() string { return AnswerMeetOutcomeTool }
 
 func (t *answerMeetOutcome) Description() string {
-	return "Confirm, or object to, the outcome a colleague closed a meet you were in with, once. An " +
-		"objection needs its reason, which the closer's post of the outcome carries; it does not reopen the " +
-		"meet."
+	return "Confirm or object, once, to the outcome a colleague closed a meet you were in with. An " +
+		"objection needs its reason, which the closer's post carries; it does not reopen the meet."
 }
 
 func (t *answerMeetOutcome) Parameters() map[string]any {
@@ -1084,8 +1074,8 @@ func (t *answerMeetOutcome) Parameters() map[string]any {
 			"meet_id": meetIDParam(),
 			"verdict": map[string]any{"type": "string",
 				"enum": []any{string(meet.VerdictConfirm), string(meet.VerdictObject)}},
-			"reason": map[string]any{"type": "string", "description": fmt.Sprintf("Why you object, at most %d "+
-				"characters; needed with an objection.", steer.MaxWakeRunes)},
+			"reason": map[string]any{"type": "string", "description": fmt.Sprintf("At most %d characters.",
+				steer.MaxWakeRunes)},
 		},
 		"required": []any{"meet_id", "verdict"},
 	}
@@ -1140,10 +1130,9 @@ var _ tools.SeatCallable = (*readMeet)(nil)
 func (t *readMeet) Name() string { return ReadMeetTool }
 
 func (t *readMeet) Description() string {
-	return "Read a meet you called or were called to, in order: what it was for, who was in it, each " +
-		"message with its writer, and its outcome with who confirmed or objected. Each member is named by its " +
-		"key: a seat's handle, or `seat/turn id` for a run. Use it when " +
-		"you missed a meet, or to read again what was said; `after` reads only the messages past that number."
+	return "Read a meet you called or were called to: what it was for, who was in it by key (a handle, " +
+		"or `seat/turn id` for a run), its messages in order, and its outcome with who confirmed or " +
+		"objected. `after` reads only the messages past that number."
 }
 
 func (t *readMeet) Parameters() map[string]any {
@@ -1151,8 +1140,7 @@ func (t *readMeet) Parameters() map[string]any {
 		"type": "object",
 		"properties": map[string]any{
 			"meet_id": meetIDParam(),
-			"after": map[string]any{"type": "integer", "minimum": 0,
-				"description": "Read only the messages numbered past this one."},
+			"after":   map[string]any{"type": "integer", "minimum": 0},
 		},
 		"required": []any{"meet_id"},
 	}
@@ -1175,11 +1163,13 @@ func (t *readMeet) CallForTurn(ctx context.Context, turn *turnctx.Turn, args map
 	}
 	after := max(argInt(args, "after", 0), 0)
 	got, err := t.desk.Read(ctx, turn, id, after)
+	if errors.Is(err, ErrMeetUnheard) {
+		return refusedBy(tools.RefusalUnavailable, fmt.Errorf("%w: %w", waits(), err), ReadMeetTool+
+			" read nothing of that meet, and a node that keeps the company's history did not answer: the "+
+			"meet may be there, so this is NOT an unknown meet. Try again shortly."), nil
+	}
 	if err != nil {
-		if _, refused := errors.AsType[*MeetRefused](err); refused {
-			return meetRefusal(ctx, ReadMeetTool, err, ""), nil
-		}
-		return readFailure(ctx, ReadMeetTool, err), nil
+		return meetRefusal(ctx, ReadMeetTool, err, ""), nil
 	}
 	read := newForeignRead(turn, turn.Seat.Handle())
 	// The summary is a name, the caller's: the envelope says whose.

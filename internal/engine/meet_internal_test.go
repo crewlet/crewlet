@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,13 +17,16 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/eventfan"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/store"
+	"github.com/crewlet/crewlet/internal/store/storetest"
 )
 
 // A RUN IS OFFERED THE CALL OF A MEET ONLY WHERE IT MAY MAKE ONE: where the
@@ -374,7 +378,7 @@ func TestAReadOfAMeetIsItsRowsWithTheRecordsSeats(t *testing.T) {
 	got, found := meetReadOf(id, rows, nil, 1)
 	if !found || got.Summary != "Friday" || got.CalledBy != "lead" || got.MeetOutcome != "Monday" ||
 		len(got.Messages) != 1 || got.Messages[0].Seq != 2 || len(got.Answers) != 1 ||
-		got.Answers[0].Reason != "late" || !got.Cut {
+		got.Answers[0].Reason != "late" || got.Incomplete != meetReadCut {
 		t.Fatalf("the read is %+v (found %v)", got, found)
 	}
 	if want := []builtin.MeetSeat{{Seat: "lead", State: meet.StateJoined, How: meet.HowRun},
@@ -449,22 +453,37 @@ func TestASeatsCloseIsToldToEveryoneElseAsTheClosersRow(t *testing.T) {
 	}
 }
 
-// A READ WHERE NO HISTORY IS KEPT SAYS WHERE THE MEET'S WORDS ARE: a node
-// without an event history reads no meet, and the run is told that what the
-// meet said to its seat is in its run's own session and what it settled is
-// posted where the work lives, so it can go on instead of trying again.
+// A MEET READ WHILE A NODE IS SILENT NEVER CALLS THE MEET UNKNOWN: on a node
+// without `data` no data node answering, a meet the record still keeps is
+// answered said to be incomplete, and one nothing holds fails as unheard, the
+// meet maybe in a silent node's part. Only a read every node answered refuses
+// an id as no meet's.
 //
-// Mutation: refuse the read without saying where the words are, and this
-// goes red.
-func TestAReadWhereNoHistoryIsKeptSaysWhereTheMeetsWordsAre(t *testing.T) {
+// Mutation: refuse an unheard meet as unknown, answer a meet read from nobody
+// with nothing said missing, or fail a whole read's unknown id as unheard, and
+// this goes red.
+func TestAMeetReadWhileANodeIsSilentNeverCallsTheMeetUnknown(t *testing.T) {
 	t.Parallel()
-	_, err := newMeetDesk(&Engine{id: "n1"}).Read(t.Context(), &turnctx.Turn{RunID: "t1"}, uuid.New(), 0)
-	if err == nil {
-		t.Fatal("a node with no event history read a meet")
+	meets, kept := closedMeet(t, "lead")
+	chart := &org.Organization{Name: "Co", Roles: []*org.Role{{Name: "Eng", DeclaredHandle: "eng"}}}
+	turn := &turnctx.Turn{RunID: "t-1", Seat: chart.SeatByHandle("eng")}
+	silent := newMeetDesk(&Engine{id: "agent-1", meets: meets, history: &eventfan.Fleet{Self: "agent-1",
+		Roster: func(context.Context) ([]string, error) { return nil, nil }, FleetTime: fleettime.New(nil, nil)}})
+
+	got, err := silent.Read(t.Context(), turn, kept.ID, 0)
+	if err != nil || got.Incomplete != meetReadUnheard || got.Summary != "settle the release" {
+		t.Errorf("a kept meet read from nobody = %+v, %v; want it, said to be incomplete", got, err)
 	}
-	for _, where := range []string{"session of the seat's run that was in it", "posted where the work lives"} {
-		if !strings.Contains(err.Error(), where) {
-			t.Errorf("the read's refusal %q does not say %q", err, where)
-		}
+	if _, err := silent.Read(t.Context(), turn, uuid.New(), 0); !errors.Is(err, builtin.ErrMeetUnheard) {
+		t.Errorf("a meet nothing holds, read from nobody, failed %v; want unheard", err)
+	}
+
+	db := storetest.OpenNode(t, filepath.Join(t.TempDir(), "node.db"), store.Options{})
+	t.Cleanup(func() { _ = db.Close() })
+	whole := newMeetDesk(&Engine{id: "data-1", meets: meets,
+		history: eventfan.Solo("data-1", db.Events(), fleettime.New(nil, nil))})
+	_, err = whole.Read(t.Context(), turn, uuid.New(), 0)
+	if refused, ok := errors.AsType[*builtin.MeetRefused](err); !ok || refused.Reason != builtin.MeetRefusedUnknown {
+		t.Errorf("an unknown id read whole failed %v; want refused as no meet's", err)
 	}
 }

@@ -3,6 +3,8 @@ package builtin_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -364,6 +366,40 @@ func TestTheMeetToolsActOnlyForASeatsRunAndHoldTheirArguments(t *testing.T) {
 	got, _ = meetTool(t, desk, builtin.WaitInMeetTool).CallForTurn(ctx, turn, map[string]any{"meet_id": sweepMeet})
 	if tools.RefusalOf(got) != tools.RefusalConflict || got.Output != "everyone else in the meet waits" {
 		t.Errorf("the engine's refusal is said as %+v", got)
+	}
+}
+
+// failedRead is a desk whose every read fails with err.
+type failedRead struct {
+	sweepMeets
+	err error
+}
+
+func (d failedRead) Read(context.Context, *turnctx.Turn, uuid.UUID, int) (builtin.MeetRead, error) {
+	return builtin.MeetRead{}, d.err
+}
+
+// A MEET READ THAT HEARD NOT EVERY NODE NEVER CALLS THE MEET UNKNOWN: the run
+// is told a node keeping the history did not answer, under a cause a wait
+// clears, and any other failed read is the meet's, never a read of Worklet.
+//
+// Mutation: tell an unheard read as any other failure, drop its wait mark, or
+// word a failed read as Worklet's, and this goes red.
+func TestAnUnheardMeetReadIsNeverCalledUnknown(t *testing.T) {
+	t.Parallel()
+	turn, _ := readerTurn(t)
+	turn.RunID = "0190f3a8-0000-7000-8000-0000000000a1"
+	args := map[string]any{"meet_id": sweepMeet}
+	unheard := fmt.Errorf("engine: read meet without [data-2]: %w", builtin.ErrMeetUnheard)
+	got, _ := meetTool(t, failedRead{err: unheard}, builtin.ReadMeetTool).CallForTurn(t.Context(), turn, args)
+	if tools.RefusalOf(got) != tools.RefusalUnavailable || builtin.RetryAfter(got.Cause, time.Second) == 0 ||
+		!strings.Contains(got.Output, "NOT an unknown meet") {
+		t.Errorf("an unheard read answered %v %q", tools.RefusalOf(got), got.Output)
+	}
+	got, _ = meetTool(t, failedRead{err: errors.New("disk on fire")}, builtin.ReadMeetTool).CallForTurn(
+		t.Context(), turn, args)
+	if !got.Failed || strings.Contains(got.Output, "Worklet") || !strings.Contains(got.Output, "meet") {
+		t.Errorf("a failed read answered %q", got.Output)
 	}
 }
 
