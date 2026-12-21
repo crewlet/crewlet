@@ -940,17 +940,17 @@ type Sandbox interface {
 	Job(ctx context.Context, commandID string) (JobState, error)
 
 	// EndJob asks the job commandID names to END: SIGUSR1 to script, ONE
-	// process of it, the run's script by the pid it recorded in the box
-	// (internal/sandbox/executor's Paths.JobScript). The script ends its
-	// harness and packs its session as its own exit does ([JobEnder],
-	// endjob.go). Not SIGTERM, which a teardown sends to every process of the
-	// job, and an end needs them alive to pack through.
-	//
-	// [ErrNotJobProcess] where script is no living process of the job: on the
-	// engine host, no member of its recorded group, checked engine-side
-	// ([procgroup.Leader.SignalMember]) since the pid is the job's word and it
-	// runs as the engine's user; in a box, no such pid in its namespace. A pid
-	// below 2 is refused unsent (1 is init). Other errors: box not askable.
+	// process of it, the pid the run's script recorded (executor's
+	// Paths.JobScript), which ends its harness and packs its session as its
+	// own exit does ([JobEnder]); not SIGTERM, which a teardown sends every
+	// process, and an end needs them alive to pack through. An empty
+	// commandID is the box's last job, for a start that failed once its job
+	// began. [ErrNotJobProcess] where script is no living process of the job:
+	// on the engine host, no member of the group recorded now, checked
+	// engine-side ([procgroup.Leader.SignalMember]) since the pid is the job's
+	// word and it runs as the engine's user; in a box, no such pid in its
+	// namespace. A pid below 2 is refused unsent (1 is init). Other errors:
+	// box not askable.
 	EndJob(ctx context.Context, commandID string, script int) error
 
 	// KillJob ends every process of the job commandID names and KEEPS the box
