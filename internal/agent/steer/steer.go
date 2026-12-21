@@ -442,8 +442,10 @@ type Wake struct {
 	Keys []string
 
 	// By and ByKind are who wrote it, by seat handle or else login, and what
-	// sort of writer that is; WorkingFor is whom it was written for, as its
-	// delivery names that one (notify.WorkingForKey), "" for nobody.
+	// sort of writer that is, both empty for a writer neither names (one
+	// outside the company is no agent); WorkingFor is whom it was written
+	// for, as its delivery names that one (notify.WorkingForKey), "" for
+	// nobody.
 	By         string
 	ByKind     iam.ActorKind
 	WorkingFor string
@@ -472,10 +474,27 @@ type Wake struct {
 	Text string `untrusted:"fence"`
 	Cut  int
 
-	// Informs says its writer is not whom the turn works for: the engine's
-	// triage found it information about the work (ADR-0168), which the run
-	// may read and answer, never a request it acts on (ADR-0109).
-	Informs bool
+	// Relation is its writer's relation to the turn ([Relation]), and
+	// OtherPin says it was written for the turn's requester under
+	// permissions the run does not hold. Zero for a message another run
+	// sent, whose heading says what it is ([Wake.FromRun]).
+	Relation Relation
+	OtherPin bool
+
+	// Name is its writer as its header names them: a seat by the chart's
+	// label, a credential by its login, an outside writer by the name their
+	// account shows, which they chose. Platform and Account are an outside
+	// writer's: the header leads with them, never with the name. A vendor
+	// may let its writer choose the account too. Each at most
+	// [MaxNameRunes].
+	Name     string `untrusted:"name"`
+	Platform string
+	Account  string `untrusted:"name"`
+
+	// WritesFor is whom it was written for, as its delivery carried them,
+	// the zero Principal for nobody carried; RunsFor whom the run works for,
+	// whose permissions it holds.
+	WritesFor, RunsFor Principal
 
 	// Message is the chat message it was written as, whose receipt the engine
 	// marks when a running turn takes it, as the engine names it; "" for a
@@ -491,8 +510,73 @@ type Wake struct {
 	FromRun, FromSeat string
 }
 
+// MaxNameRunes bounds a wake's writer's name and account as filed
+// ([Wake.Name], [Wake.Account]) and as its header shows them: a login's
+// sixty-four and room, so a name its writer chose never crowds their words
+// out of the item's bytes.
+const MaxNameRunes = 128
+
+// Relation is a wake's writer's relation to the turn its run works for,
+// decided by the engine from identity alone, never by a model, the first that
+// holds: the seat itself ([RelationSelf]), the engine ([RelationEngine]), its
+// [RelationRequester], a [RelationLead] of the seat by the chart, a
+// [RelationColleague] (any other seat, person or credential of the company),
+// or [RelationOutside] the company.
+type Relation string
+
+const (
+	// RelationSelf is the seat's own action, or its outcome: a record whose
+	// actor is the seat, as one that reaches its own actor anyway does
+	// (notify.WakesActor, a failed check of its own push).
+	RelationSelf Relation = "self"
+	// RelationEngine is a record the engine wrote as no actor (iam.ActorSystem):
+	// never a person's or a colleague's.
+	RelationEngine Relation = "engine"
+	// RelationRequester writes as whom the turn works for, under the run's
+	// pin.
+	RelationRequester Relation = "requester"
+	// RelationLead is a seat the chart puts above the turn's seat; never an
+	// administrator or a credential.
+	RelationLead Relation = "lead"
+	// RelationColleague is any other seat, person or credential.
+	RelationColleague Relation = "colleague"
+	// RelationOutside holds no seat, person or credential of the company.
+	RelationOutside Relation = "outside"
+)
+
+// Relations is the closed set.
+var Relations = []Relation{RelationSelf, RelationEngine, RelationRequester, RelationLead, RelationColleague,
+	RelationOutside}
+
+// Valid reports whether r is one of [Relations].
+func (r Relation) Valid() bool { return slices.Contains(Relations, r) }
+
+// Principal is somebody work is done for, as a wake's header names them: by
+// identity ([types.ActsAsKind] and ID, a seat's handle or a credential's
+// login), a seat shown by the chart's label and a credential by its login.
+// The zero Principal names nobody.
+type Principal struct {
+	Kind types.ActsAsKind `json:"kind"`
+	ID   string           `json:"id"`
+	Name string           `json:"name"`
+}
+
 // FromARun reports whether w is a message another run sent ([Wake.FromRun]).
 func (w Wake) FromARun() bool { return w.FromRun != "" }
+
+// WritesForAnother reports whether w was written for somebody other than its
+// writer ([Wake.WritesFor], [Wake.By]): BY IDENTITY, never by the names they
+// are shown by, which a cut or a credential's login may make agree.
+func (w Wake) WritesForAnother() bool {
+	if w.WritesFor.Kind == "" {
+		return false
+	}
+	writer := types.ActsAsSeat
+	if w.ByKind == iam.ActorOperator {
+		writer = types.ActsAsCredential
+	}
+	return w.By == "" || w.WritesFor.Kind != writer || w.WritesFor.ID != w.By
+}
 
 // Joined is the agent_turn_joined record of what became of w, handed to job:
 // outcome, at the step at names, nil where no step is known. THE ONE

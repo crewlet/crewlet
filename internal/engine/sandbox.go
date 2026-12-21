@@ -17,6 +17,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/execstate"
 	"github.com/crewlet/crewlet/internal/agent/inbox"
 	"github.com/crewlet/crewlet/internal/agent/ledger"
@@ -2603,6 +2604,9 @@ func sandboxTurnRef(ctx context.Context, t *turnctx.Turn, role string,
 		// is still bounded by — see [sandbox.PendingRun.RequesterLogin].
 		RequesterLogin: t.RequesterLogin,
 		RequesterApps:  slices.Clone(t.RequesterApps),
+		// AND THE KIND OF CEILING it acts under, which tells a stranger's run
+		// from the seat's own — see [sandbox.PendingRun.CeilingKind].
+		CeilingKind: builtin.TurnCeilingKind(t, t.Handle()),
 		// AND WHEN THE TURN'S CAP ENDS, for the poll to end a run that
 		// outlasts it — see [sandbox.PendingRun.Deadline].
 		Deadline: t.Deadline,
@@ -4004,12 +4008,21 @@ func (e *Engine) prepareSeatSandbox(ctx context.Context, rt *sandboxRuntime,
 	// (an apply bringing the runtime up) this node's admission alone did not
 	// keep from happening (internal/sandbox's recoverygate.go).
 	handler := queue.Handler(func(ctx context.Context, ev *events.Event) queue.Result {
+		// A MEET'S START rides the control topic too, never held, and is the
+		// engine's to take: it starts a turn (meetstart.go).
+		if start, ok := events.DataAs[*types.MeetStart](ev); ok && start != nil {
+			return e.takeMeetStart(ctx, rt, handle, ev, *start)
+		}
 		return controlOutcome(ctx, rt.coordinator.OnEvent(ctx, ev))
 	})
 	if e.controlHandler != nil {
 		handler = e.controlHandler(handler)
 	}
 	attach := func(ctx context.Context) error {
+		// BEFORE THE TOPIC ATTACHES, the starts its last holder claimed and
+		// never ran are declined, so one still on its way starts nothing
+		// (meetstart.go).
+		e.sweepLostMeetStarts(ctx, handle, epoch)
 		if err := e.backends.Queue.Subscribe(ctx, control, group, handler); err != nil {
 			return fmt.Errorf("attaching the sandbox control topic: %w", err)
 		}

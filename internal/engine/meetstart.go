@@ -1,0 +1,249 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/agent/inbox"
+	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/meet"
+	"github.com/crewlet/crewlet/internal/providers/llm"
+	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/tracing"
+)
+
+// A MEET'S START, ON THE SEAT'S HOLDER (meetcall.go publishes it). It comes on
+// the seat's control topic, which no cap, pause or park holds, so it is taken
+// at once: the record is read, the seat's claim bound to the turn the start
+// runs, and the seat recorded joined, all before the delivery is acked. The
+// turn then runs under the coordinator's lifetime, never on the control
+// consumer, since its admission can wait for a node slot and its launch for a
+// box. The record tells a copy of the start apart: a seat no longer called
+// starts nothing.
+
+// takeMeetStart is the control topic's answer to start, a meet's start of
+// handle's seat.
+func (e *Engine) takeMeetStart(ctx context.Context, rt *sandboxRuntime, handle string, ev *events.Event,
+	start types.MeetStart) queue.Result {
+
+	if start.Seat != handle {
+		log.WarnContext(ctx, "meet_start_misaddressed", "seat", handle, "names", start.Seat,
+			"meet", start.MeetID.String(), "detail", "a start on one seat's control topic names another; "+
+				"nothing is started")
+		return queue.Ack()
+	}
+	m, err := e.meets.Get(ctx, start.MeetID)
+	switch {
+	case errors.Is(err, meet.ErrNoMeet):
+		rt.coordinator.ReleaseMeetClaim(start.ClaimID)
+		return queue.Ack()
+	case err != nil:
+		return nakFailure(ctx, err)
+	}
+	if p, ok := m.Participant(handle); !ok || !m.Open() || p.State != meet.StateCalled {
+		rt.coordinator.ReleaseMeetClaim(start.ClaimID)
+		return queue.Ack()
+	}
+	runID := newRunID()
+	bound := e.bindMeetClaim(ctx, rt, m, handle, start.ClaimID, runID)
+	switch {
+	case bound.why != "":
+		if _, err = e.declineMeetSeat(ctx, meetWriter{Seat: handle}, m.ID, handle, bound.why); err != nil {
+			return nakFailure(ctx, err)
+		}
+		return queue.Ack()
+	case bound.run != nil:
+		if _, err = e.joinMeetSeat(ctx, m.ID, handle, meet.HowRun, bound.run.LaunchID, bound.run.TurnID); err != nil {
+			return nakFailure(ctx, err)
+		}
+		return queue.Ack()
+	}
+	release := bound.release
+	joined, err := e.joinMeetSeat(ctx, m.ID, handle, meet.HowStarted, "", runID)
+	switch {
+	case err != nil:
+		release()
+		return nakFailure(ctx, err)
+	case !joined:
+		release()
+		return queue.Ack()
+	}
+	evs := []*events.Event{ev}
+	if !rt.coordinator.Detach(func(life context.Context) {
+		defer release()
+		e.runMeetStart(life, handle, m, runID, evs)
+	}) {
+		release()
+		e.leaveMeetSeat(ctx, m.ID, handle, meet.ReasonUnavailable)
+	}
+	return queue.Ack()
+}
+
+// meetBound is what a start's claim came to: bound to its turn (release, which
+// the turn defers), the seat's run on the work to join instead, or why the
+// seat declines.
+type meetBound struct {
+	release func()
+	run     *meetSeatAnswer
+	why     meet.Reason
+}
+
+// bindMeetClaim binds handle's claim to the turn runID. A claim gone (it
+// lapsed while the start was on its way) is decided again, as the call decided
+// it: a new claim bound, the seat's run now on the work joined, or the seat
+// declined. A start reaching a holder that took the seat since finds it
+// declined `lost` already ([Engine.sweepLostMeetStarts]), and never comes here.
+func (e *Engine) bindMeetClaim(ctx context.Context, rt *sandboxRuntime, m meet.Meet, handle string,
+	claim uuid.UUID, runID string) meetBound {
+
+	if release, err := rt.coordinator.BindMeetClaim(claim, runID); err == nil {
+		return meetBound{release: release}
+	}
+	caller, err := e.callerRun(ctx, m.Caller.TurnID)
+	if err != nil {
+		return meetBound{why: meet.ReasonUnavailable}
+	}
+	switch answer := e.meetHolder().decide(ctx, m.ID, caller, m.Summary, []string{handle})[0]; answer.State {
+	case meet.StateCalled:
+		release, err := rt.coordinator.BindMeetClaim(answer.Claim, runID)
+		if err != nil {
+			return meetBound{why: meet.ReasonUnavailable}
+		}
+		return meetBound{release: release}
+	case meet.StateJoined:
+		return meetBound{run: &answer}
+	default:
+		return meetBound{why: answer.Reason}
+	}
+}
+
+// joinMeetSeat records handle joined in meet id, how, by its launch and turn:
+// a turn its start runs, or its run on the work. False where the seat is no
+// longer called (a copy of the start, or a decline that won).
+func (e *Engine) joinMeetSeat(ctx context.Context, id uuid.UUID, handle string, how meet.How,
+	launchID, turnID string) (bool, error) {
+	var row types.MeetJoined
+	_, err := e.meets.Update(ctx, id, func(m meet.Meet) (meet.Meet, error) {
+		p, ok := m.Participant(handle)
+		if !ok || !m.Open() || p.State != meet.StateCalled {
+			return m, meet.ErrNoChange
+		}
+		var err error
+		m, row, err = m.Join(handle, how, launchID, turnID, time.Now().UTC())
+		return m, err
+	})
+	switch {
+	case errors.Is(err, meet.ErrNoChange):
+		return false, nil
+	case err != nil:
+		return false, fmt.Errorf("engine: %s could not be recorded joined in meet %s: %w", handle, id, err)
+	}
+	e.publishMeetRow(ctx, meetWriter{Seat: handle}, &row)
+	return true, nil
+}
+
+// leaveMeetSeat records handle gone from meet id for why: a started seat whose
+// turn could not be admitted. A record that cannot be written is said here.
+func (e *Engine) leaveMeetSeat(ctx context.Context, id uuid.UUID, handle string, why meet.Reason) {
+	var row types.MeetLeft
+	_, err := e.meets.Update(ctx, id, func(m meet.Meet) (meet.Meet, error) {
+		var err error
+		m, row, err = m.Leave(handle, why, time.Now().UTC())
+		return m, err
+	})
+	switch {
+	case errors.Is(err, meet.ErrNoChange):
+	case err != nil:
+		log.WarnContext(ctx, "meet_leave_unrecorded", "meet", id.String(), "seat", handle,
+			"reason", string(why), "error", err.Error())
+	default:
+		e.publishMeetRow(ctx, meetWriter{Seat: handle}, &row)
+	}
+}
+
+// runMeetStart admits and runs the started turn runID of handle in m, on the
+// meet's conversation, one hop past its caller. Refused admission leaves the
+// meet, and why.
+func (e *Engine) runMeetStart(ctx context.Context, handle string, m meet.Meet, runID string,
+	evs []*events.Event) {
+
+	ctx = tracing.WithRemote(ctx, triggerTrace(evs))
+	admitted, done, err := e.admitResume(ctx, handle, m.Conversation, sandbox.ResumeAnswer)
+	if err != nil {
+		// A REFUSAL HANDS BACK NO CONTEXT, and one refused as the node stops
+		// has its lifetime ended: the leave is written regardless.
+		e.leaveMeetSeat(context.WithoutCancel(ctx), m.ID, handle, admissionReason(err))
+		return
+	}
+	defer done()
+	ctx = admitted
+	depth, chain := delegationOf(evs)
+	req := Request{
+		RunID: runID, Handle: handle, Events: evs, Trigger: evs,
+		WorkKey:         inbox.WorkKeyFor(evs, inbox.Ledgered),
+		WorkSince:       inbox.WorkSinceFor(evs, inbox.Ledgered),
+		TimeoutSeconds:  wallClockOf(evs),
+		ConversationKey: m.Conversation,
+		Depth:           depth,
+		DelegationChain: chain,
+	}
+	if _, err := e.runTurn(llm.WithSeat(ctx, handle), req); err != nil {
+		log.WarnContext(ctx, "meet_turn_failed", "seat", handle, "meet", m.ID.String(), "run_id", runID,
+			"error", err.Error())
+	}
+}
+
+// admissionReason is why a started turn's admission refused it, as the meet
+// records it: the budget or the models' limit where its conditions say so, the
+// seat's cap where its turns fill it, else unavailable.
+func admissionReason(err error) meet.Reason {
+	var refused *sandbox.TurnRefused
+	if !errors.As(err, &refused) {
+		return meet.ReasonUnavailable
+	}
+	switch refused.Condition {
+	case waitBudget:
+		return meet.ReasonOutOfBudget
+	case waitProvider:
+		return meet.ReasonModelsAtLimit
+	case waitSeatTurns:
+		return meet.ReasonAtCapacity
+	}
+	return meet.ReasonUnavailable
+}
+
+// sweepLostMeetStarts declines `lost`, in every open meet, handle's seat still
+// called under an epoch older than epoch, the one this node takes it under:
+// its claim was in its last holder's memory and went with the seat, so the
+// start on its way can never bind. Run as the seat is taken, before its
+// control topic attaches, so a start that reaches this holder afterwards finds
+// the seat declined and starts nothing. A store that cannot be read is said
+// and the seat taken regardless: the seat stays called on the record, and the
+// meet goes on without it.
+func (e *Engine) sweepLostMeetStarts(ctx context.Context, handle string, epoch int64) {
+	if e.meets == nil {
+		return
+	}
+	meets, err := e.meets.OpenFor(ctx, handle)
+	if err != nil {
+		log.WarnContext(ctx, "meet_lost_starts_unswept", "seat", handle, "error", err.Error(),
+			"detail", "a start its last holder claimed and never ran stays called until the meet ends")
+		return
+	}
+	for _, m := range meets {
+		p, ok := m.Participant(handle)
+		if !ok || p.State != meet.StateCalled || p.ClaimedBy == nil || p.ClaimedBy.Epoch >= epoch {
+			continue
+		}
+		if _, err := e.declineMeetSeat(ctx, meetWriter{}, m.ID, handle, meet.ReasonLost); err != nil {
+			log.WarnContext(ctx, "meet_lost_start_unrecorded", "seat", handle, "meet", m.ID.String(),
+				"error", err.Error())
+		}
+	}
+}

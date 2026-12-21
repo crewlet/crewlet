@@ -28,8 +28,10 @@ type Meet struct {
 	// Work is what the meet is about, as a reference a page can open (a
 	// named kind and its id); zero for a meet about no work.
 	Work MeetRef `json:"work,omitzero"`
-	// Summary is the meet's title, the caller's words.
-	Summary string `json:"summary,omitempty"`
+	// Summary is the meet's title, the caller's words: the one exception to
+	// the record holding no words, since every list of meets needs a title.
+	// Bounded by [MaxMeetSummaryBytes].
+	Summary string `json:"summary,omitempty" untrusted:"name"`
 	// Conversation is the identity key a turn the meet starts continues.
 	Conversation string `json:"conversation,omitempty"`
 	// WorkItem and Basis are the item every turn the meet starts is charged

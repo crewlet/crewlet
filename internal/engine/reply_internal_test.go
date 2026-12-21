@@ -39,6 +39,10 @@ func wake(t *testing.T, kind string) *events.Event {
 			events.TraceContext{})
 	case types.ExternalNotification{}.EventType():
 		return inbound(false)
+	case types.MeetStartType:
+		return events.New(types.MeetStart{Seat: "swe", Caller: "lead", Summary: "the deploy",
+			Message: types.MeetMessage{Seq: 1, From: "lead", Text: "can you check it?", AsksAnswer: true}},
+			events.TraceContext{})
 	}
 	// A ledgered type with no producer shape here: a bare envelope, so the
 	// coverage assertion below reports which type is missing.
@@ -67,6 +71,7 @@ func TestReplyIsDerivedForEveryLedgeredTriggerType(t *testing.T) {
 		types.WorkPickupType:                     turn.ReplyTool,
 		types.DelegatedReviewType:                turn.ReplyTool,
 		types.ExternalNotification{}.EventType(): turn.ReplyNone,
+		types.MeetStartType:                      turn.ReplyNone,
 	}
 	for _, kind := range inbox.LedgeredTypes() {
 		if _, ok := want[kind]; !ok {

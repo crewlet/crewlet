@@ -15,7 +15,7 @@
   - `internal/engine.TestAWaitingPersonIsToldWhyOncePerWake`
   - `internal/notify.TestAWaitingMessageIsToldWhyItWaits`
   - `internal/agent/prompts.TestATriageReadsTheWakeAndTheTaskInTheirFences`
-  - `internal/agent/prompts.TestAnotherWritersWakeIsToldAsInformation`
+  - `internal/agent/prompts.TestAWakeItemStatesItsWriterTheirRelationAndWhoseAppsTheRunHolds`
   - `internal/engine.TestTheRequestersWakeAboutWhatTheRunWroteJoinsAndAnyoneElsesIsTriaged`
   - `internal/engine.TestAWakeAboutARecordTheRunWroteReachesTheRunningRun`
   - `internal/engine.TestTheSameWordsFromAnotherConversationAreNeverAbsorbed`
