@@ -73,9 +73,9 @@ jobs:
           cache: false
 
       # THE DASHBOARD BUILD the engine embeds and the image's notices copy,
-      # made from this commit's source: a tag's commit carries its own. Node as ci.yml runs it (`&setup-node` there says why
-      # `latest`); npm ci from the lockfile, with no cache for this file's
-      # reason above.
+      # made from this commit's source: a tag's commit carries its own. Node as
+      # ci.yml runs it (`&setup-node` there says why `latest`); npm ci from the
+      # lockfile, with no cache for this file's reason above.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: latest
