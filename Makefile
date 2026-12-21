@@ -370,7 +370,13 @@ UI_OUT := static/dashboard static/artifacts static/protocol
 # there; CI's legs download the build their run made, which is newer than the
 # checkout. `wildcard` drops a file git still lists and the tree no longer has,
 # which make would otherwise have no rule to make.
-$(UI_BUILT): $(wildcard $(shell git ls-files --cached --others --exclude-standard -- $(UI) 2>/dev/null))
+#
+# The sources' DIRECTORIES too: the dashboard globs some imports (its widgets),
+# so a deletion changes the build, and only the directory's time shows it. Not
+# dashboard/ itself, where npm recreates node_modules and Vite writes its
+# compiled config: every build would leave itself out of date.
+UI_SOURCES := $(wildcard $(shell git ls-files --cached --others --exclude-standard -- $(UI) 2>/dev/null))
+$(UI_BUILT): $(UI_SOURCES) $(filter-out $(UI),$(sort $(patsubst %/,%,$(dir $(UI_SOURCES)))))
 	$(MAKE) dashboard
 	@touch $@
 
