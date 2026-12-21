@@ -218,8 +218,8 @@ func (p CapturePlace) After(o CapturePlace) bool {
 }
 
 // Validate refuses an ending the engine could not mean: an unknown outcome,
-// an engine word past [WordMaxBytes] or not UTF-8, a surface that is not a
-// [plainWord] ([checkSurface]), an unkept capture or a last
+// an engine word or a surface that is not a [plainWord] of UTF-8
+// ([checkWord]), an unkept capture or a last
 // word placed before the first capture, a spent session outside its bounds.
 // Prose is not refused here; [Ending.Fit] cuts it. The error names the field
 // and what is wrong with it; the executor log's writer answers it as its own
@@ -228,11 +228,15 @@ func (e Ending) Validate() error {
 	if !e.Outcome.Valid() {
 		return fmt.Errorf("the ending's outcome %q is not one of %s", e.Outcome, words.Or(Outcomes))
 	}
+	if e.Decision != "" {
+		if err := checkWord("decision", e.Decision); err != nil {
+			return err
+		}
+	}
 	for _, word := range []struct {
 		field, value string
 		max          int
 	}{
-		{"decision", e.Decision, WordMaxBytes},
 		{"stopped_by", e.StoppedBy, ActorMaxBytes},
 		{"kept_on", e.KeptOn, NodeIDMaxBytes},
 	} {
@@ -249,12 +253,12 @@ func (e Ending) Validate() error {
 			len(e.DeliveredAlso), DeliveredMaxSurfaces-1)
 	}
 	if e.DeliveredTo != "" {
-		if err := checkSurface("delivered_to", e.DeliveredTo); err != nil {
+		if err := checkWord("delivered_to", e.DeliveredTo); err != nil {
 			return err
 		}
 	}
 	for _, surface := range e.DeliveredAlso {
-		if err := checkSurface("delivered_also", surface); err != nil {
+		if err := checkWord("delivered_also", surface); err != nil {
 			return err
 		}
 	}
@@ -268,8 +272,8 @@ func (e Ending) Validate() error {
 				"is placed from (1, 1)", u.LaunchSeq, u.CaptureSeq)
 		}
 		if !u.Loss.Within() {
-			return fmt.Errorf("the ending's unkept capture's loss %q is not a word of 1 to %d bytes of UTF-8",
-				u.Loss, WordMaxBytes)
+			return fmt.Errorf("the ending's unkept capture's loss %q is not a word of 1 to %d bytes of UTF-8 "+
+				"that JSON writes as itself", u.Loss, WordMaxBytes)
 		}
 		prose = append(prose, struct{ field, value string }{"unkept reason", u.Reason})
 	}
@@ -298,8 +302,8 @@ func (e Ending) Validate() error {
 	}
 	if !e.spentWithin() {
 		return fmt.Errorf("the ending names %d spent sessions, and it holds at most %d, each a valid "+
-			"UTF-8 id of 1 to %d bytes spent by a loss of 1 to %d", len(e.SpentSessions), SpentMaxSessions,
-			SessionIDMaxBytes, WordMaxBytes)
+			"UTF-8 id of 1 to %d bytes spent by a loss word of 1 to %d that JSON writes as itself",
+			len(e.SpentSessions), SpentMaxSessions, SessionIDMaxBytes, WordMaxBytes)
 	}
 	return nil
 }
@@ -388,23 +392,22 @@ func (e Ending) surfacesWithin() bool {
 	return true
 }
 
-// checkSurface is [Ending.Validate]'s refusal of a surface field the reply was
-// owed on, the one rule [Ending.DeliveredTo] and [Ending.DeliveredAlso] share:
-// a [plainWord] of UTF-8.
-func checkSurface(field, surface string) error {
-	if !plainWord(surface) || !utf8.ValidString(surface) {
+// checkWord is [Ending.Validate]'s refusal of an engine word or a surface the
+// reply was owed on, the one rule they share ([wordWithin]).
+func checkWord(field, word string) error {
+	if !wordWithin(word) {
 		return fmt.Errorf("the ending's %s names %q, which is not a word of 1 to %d bytes of UTF-8 that "+
-			"JSON writes as itself", field, surface, WordMaxBytes)
+			"JSON writes as itself", field, word, WordMaxBytes)
 	}
 	return nil
 }
 
 // plainWord reports whether s is 1 to [WordMaxBytes] bytes, none of which JSON
-// escapes (a control byte, `"`, `\`, `<`, `>`, `&`, U+2028 or U+2029): so
-// [DeliveredMaxSurfaces] of them cost the end record their bytes, about 1.4
-// KiB, rather than six times that, which the record's bound has no room for
-// (internal/executordomain.MaxRecordBytes). Every surface is a source's
-// identifier, so none holds one.
+// escapes (a control byte, `"`, `\`, `<`, `>`, `&`, U+2028 or U+2029): so an
+// ending's surfaces and engine words cost the end record their bytes rather
+// than six times that, which the record's bound has no room for
+// (internal/executordomain.MaxRecordBytes). Each is a code constant (a
+// source's identifier, a decision, a loss), so none holds one.
 func plainWord(s string) bool {
 	if s == "" || len(s) > WordMaxBytes || strings.ContainsAny(s, "\"\\<>&\u2028\u2029") {
 		return false
@@ -424,7 +427,7 @@ func plainWord(s string) bool {
 // losses were (internal/executordomain's record version 7).
 func (e Ending) Within() bool {
 	return e.Outcome.Valid() &&
-		len(e.Decision) <= WordMaxBytes && e.surfacesWithin() &&
+		(e.Decision == "" || wordWithin(e.Decision)) && e.surfacesWithin() &&
 		len(e.StoppedBy) <= ActorMaxBytes &&
 		len(e.KeptOn) <= NodeIDMaxBytes && len(e.CompletedWork) <= CompletedWorkMaxBytes &&
 		len(e.BlockedOn) <= BlockedOnMaxBytes &&

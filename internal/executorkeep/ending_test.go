@@ -136,7 +136,7 @@ func TestAnEndingsSpentSessionsAreBounded(t *testing.T) {
 // AN ENDING'S FURTHER SURFACES ARE REFUSED PAST THEIR BOUNDS, NEVER CUT: a
 // surface dropped is a party the next turn is never told was waiting.
 // Mutation: drop the count, empty, size, escaping or UTF-8 check from
-// checkSurface, plainWord or surfacesWithin and a case goes red.
+// checkWord, plainWord or surfacesWithin and a case goes red.
 func TestAnEndingsFurtherSurfacesAreBounded(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -355,5 +355,49 @@ func TestALaterPlaceIsALaterLaunchsOrALaterCaptureOfIt(t *testing.T) {
 			t.Errorf("%s: (%d, %d) after (%d, %d) is %v, want %v", name, c.p.LaunchSeq, c.p.CaptureSeq,
 				c.o.LaunchSeq, c.o.CaptureSeq, got, c.after)
 		}
+	}
+}
+
+// EVERY ENGINE WORD ON AN ENDING WRITES AS ITSELF: the decision and each loss
+// and instead are code constants, so one JSON escapes is
+// refused by Validate and Within alike, and the end record's bound counts each
+// at its bytes (internal/executordomain.MaxRecordBytes).
+//
+// Mutation: hold wordWithin, or the decision, to size and UTF-8 alone, and a
+// case goes red.
+func TestEveryEngineWordOnAnEndingWritesAsItself(t *testing.T) {
+	t.Parallel()
+	place := CapturePlace{LaunchSeq: 1, CaptureSeq: 1}
+	for name, with := range map[string]func(e *Ending, word string){
+		"decision": func(e *Ending, w string) { e.Decision = w },
+		"an unkept capture's loss": func(e *Ending, w string) {
+			e.Unkept = &Unkept{Loss: Loss(w), LaunchSeq: place.LaunchSeq, CaptureSeq: place.CaptureSeq}
+		},
+		"a spent session's loss": func(e *Ending, w string) {
+			e.SpentSessions = []SpentSession{{Session: "s-1", Loss: Loss(w)}}
+		},
+		"a session not continued's loss": func(e *Ending, w string) {
+			e.NotContinued = []NotContinued{{Loss: Loss(w), Instead: InsteadFresh}}
+		},
+		"what the run did instead": func(e *Ending, w string) {
+			e.NotContinued = []NotContinued{{Loss: LossBoxLost, Instead: Instead(w)}}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			plain := Ending{Outcome: OutcomeCompleted}
+			with(&plain, "context_exhausted")
+			if err := plain.Validate(); err != nil || !plain.Within() {
+				t.Errorf("a plain word: Validate = %v, Within = %v, want both to take it", err, plain.Within())
+			}
+			for _, word := range []string{"<lost>", `lo"st`, "lo\u2028st"} {
+				escaped := Ending{Outcome: OutcomeCompleted}
+				with(&escaped, word)
+				if escaped.Validate() == nil || escaped.Within() {
+					t.Errorf("%q: Validate = %v, Within = %v, want both to refuse it", word,
+						escaped.Validate(), escaped.Within())
+				}
+			}
+		})
 	}
 }
