@@ -79,7 +79,7 @@ func TestALaunchOffersTheMeetToolsAndCallMeetOnlyWhereItsTurnMayCall(t *testing.
 			if _, held := req.Surface.Universe().Lookup(toolname.CallMeet); held != (tc.desk != nil) {
 				t.Errorf("the surface holds %s %v, want %v", toolname.CallMeet, held, tc.desk != nil)
 			}
-			if told := strings.Contains(req.System, "`"+toolname.CallMeet+"` meets"); told != tc.callPrompt {
+			if told := strings.Contains(req.System, prompts.MeetWhen); told != tc.callPrompt {
 				t.Errorf("the system prompt tells of calling a meet %v, want %v", told, tc.callPrompt)
 			}
 		})
