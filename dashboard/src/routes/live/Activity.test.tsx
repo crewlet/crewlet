@@ -127,6 +127,10 @@ function mount() {
 // one again, while the axis re-asked the engine for bars it had just drawn.
 // One tab, two queries a second, and a reader's fetched history gone.
 test("a passing second is not a new window: the log pages once and asks its axis once", async () => {
+  // Mid-hour, so the five ticks below cross no edge of the default day's
+  // hourly axis: a tick that did is a new bar, which the axis rightly asks
+  // for, and the wall clock put one there whenever the suite ran on the hour.
+  vi.setSystemTime(new Date("2026-11-18T13:20:00Z"));
   const { count } = mount();
   // The mount's own round trips, and nothing else.
   await act(async () => {

@@ -139,6 +139,11 @@ type TurnRef struct {
 	// [PendingRun.ColleagueAsk].
 	ColleagueAsk *ColleagueAsk
 
+	// Meets is the meets between seats the turn was started in, for the row
+	// it creates ([PendingRun.Meets]): a meet's start, or a later message of
+	// one no run of the seat was in. A relaunch keeps the row's own.
+	Meets []uuid.UUID
+
 	// Deadline is when the turn's wall-clock cap ends, zero for none —
 	// written onto the row so the poll can end a run that outlasts it. See
 	// [PendingRun.Deadline].
@@ -184,8 +189,8 @@ type LaunchRequest struct {
 	// a run reads names its own loss. Nil hands Brief as it is.
 	FreshFor func(verdict *executorkeep.NotContinued) FreshBrief
 
-	// RefusedFor is Brief told under the resume_refused a box whose runner
-	// refuses a session at its script stamps ([ResumeRefuser],
+	// RefusedFor is Brief told under the loss a box whose runner refuses a
+	// session at its script stamps ([ResumeRefuser.ResumeRefusal],
 	// [RunRequest.RefusedBrief]): a telling the box may hand in the fresh
 	// brief's place, never the one the launch hands, so the caller keeps it
 	// apart from FreshFor's. Nil tells none, and such a box hands FreshFor's.
@@ -257,6 +262,11 @@ type LaunchRequest struct {
 	// provenance ([PendingRun.MemoryAuthors]).
 	Memory        *HarnessMemory
 	MemoryAuthors []provenance.Author
+
+	// RepoConfig is the seat's trust in repositories' own config for the
+	// harness the launch runs, nil where that harness loads none at a trusted
+	// digest ([RunRequest.RepoConfig]).
+	RepoConfig *RepoConfigTrusts
 
 	// Browser is a browser seat's setting for the browser the launch readies
 	// in its box, nil for a seat with no browser; see [EnsureBrowser].
@@ -989,6 +999,9 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		// And the colleague's ask the turn answers, for the segment that
 		// ends it: that frame sees no trigger either.
 		ColleagueAsk: req.Turn.ColleagueAsk,
+		// And the meets it was started in, so the seat's holder hands their
+		// messages to it as notes from its first step ([PendingRun.Meets]).
+		Meets: slices.Clone(req.Turn.Meets),
 		// The turn's cap, for the poll — see [PendingRun.Deadline].
 		Deadline: req.Turn.Deadline,
 		// Whose host the box is on — see [PendingRun.LaunchNode]. This
@@ -1376,6 +1389,9 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		// THE REPOSITORIES WHOSE PUSHES ARE REPORTED FOR THE RUN, which its
 		// report is told not to name again ([RunRequest.ReportedRepos]).
 		ReportedRepos: repoNames(Pushable(req.Spec.Repos)),
+		// THE SEAT'S TRUSTED REPOSITORY CONFIG, each Gitlet repository keyed
+		// by the id its grant names ([RunRequest.RepoConfig]).
+		RepoConfig: repoConfigLaunch(req.RepoConfig, req.Spec.Repos),
 		// THE SKILLS ITS HARNESS IS HANDED AS ITS OWN, and where it reports
 		// loading one, as the job's own opening answered it — see
 		// [Opening.SkillLoads].

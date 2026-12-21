@@ -59,6 +59,7 @@ import (
 	"github.com/crewlet/crewlet/internal/issuereport"
 	"github.com/crewlet/crewlet/internal/maintenance"
 	"github.com/crewlet/crewlet/internal/mcp"
+	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/nodememory"
 	"github.com/crewlet/crewlet/internal/notify"
@@ -1253,6 +1254,15 @@ type Engine struct {
 	// the servers this node runs. Nil without a broker, which is the whole
 	// fleet and tests everything itself (mcpcheck.go).
 	mcpChecks *mcpChecks
+
+	// meets is the fleet's meet records (internal/meet), and meetClaims this
+	// node's half of a meet's call to the seats it holds: nil without a
+	// broker, which is the fleet and decides every seat itself (meetclaim.go).
+	meets      *meet.Store
+	meetClaims *meetClaims
+	// meetHolds takes a seat an inbox hold lands on out of its open meets
+	// (meethold.go): nil until the node is armed.
+	meetHolds *meetHolds
 	// mcpTesting is the tests running here, by [mcpTestKey]: one at a time per
 	// entry and seat.
 	mcpTesting sync.Map
@@ -1813,6 +1823,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		metrics:             opts.Metrics,
 		answerBudget:        queue.NewAnswerBudget(answerMeter{metrics: opts.Metrics}),
 		deadLetterLedger:    newDeadLetterLedger(backends.Queue, backends.Fleet),
+		meets:               meet.NewStore(backends.Fleet),
 		objectives:          newObjectives(opts.Metrics),
 		mode:                mode,
 		incarnation:         process,
@@ -1954,6 +1965,15 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		// A test of an MCP server where it runs starts a process or dials as the
 		// company, so it is signed too (mcpcheck.go).
 		if e.mcpChecks, err = newMCPChecks(records, idsHeld(e.metrics)); err != nil {
+			if ownsBackends {
+				backends.Close(ctx)
+			}
+			return nil, err
+		}
+		// A meet's claim takes a seat's slot on its holder, so it is signed
+		// too (meetclaim.go).
+		if e.meetClaims, err = newMeetClaims(records, e.incarnation, e.decideMeetClaim, e.releaseMeetClaims,
+			idsHeld(e.metrics)); err != nil {
 			if ownsBackends {
 				backends.Close(ctx)
 			}
@@ -2357,6 +2377,13 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	if err = e.armHeldParks(ctx); err != nil {
 		return nil, err
 	}
+	// And a meet's call to the seats it holds, whose room and claims are its
+	// own (meetclaim.go).
+	if err = e.armMeetClaims(ctx); err != nil {
+		return nil, err
+	}
+	// And what a hold on one of them does to its meets (meethold.go).
+	e.startMeetHolds(ctx)
 	// And the boxes on its host, which no other node can reach (sandboxhost.go),
 	// and the asks to seal the ones it keeps (boxarchiveask.go).
 	if err = e.armSandboxHost(ctx); err != nil {
@@ -2569,6 +2596,9 @@ func (e *Engine) buildDispatcher(opts Options, backends *Backends) *Dispatcher {
 	}
 	if d.Beside == nil {
 		d.Beside = e.beside
+	}
+	if d.Meet == nil {
+		d.Meet = e.dispatchMeet
 	}
 	if d.SetAside == nil {
 		d.SetAside = e.setAside
@@ -3283,6 +3313,9 @@ func (e *Engine) teardown(ctx context.Context) {
 	e.stopRelaunchTargets(ctx)
 	// Whether one of its parks holds a seat's inbox, likewise.
 	e.stopHeldParks(ctx)
+	// And a meet's call to them, and what a hold does to their meets.
+	e.stopMeetClaims(ctx)
+	e.stopMeetHolds()
 	e.stopSandboxHost(ctx)
 	e.stopArchiveAsks(ctx)
 	// The bridge's relay, whose exchanges serve sessions this node is about to
@@ -3676,6 +3709,9 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 	// frame where the turn ends here, from its run's record where it parks on
 	// its executor's run (a2a.go).
 	ask := colleagueAskOf(askOf(req.Events))
+	// And the meets whose message started it, which name it as the seat's
+	// turn in them from here (meetroute.go).
+	e.joinMeetTurn(ctx, req.Handle, req.RunID, req.Events)
 	// The turn's conversation, read once at dispatch under the turn's token
 	// (conversation.go): how its earlier turns ended, told in every brief as the
 	// runner freezes it, and the head the first launch continues and freezes for

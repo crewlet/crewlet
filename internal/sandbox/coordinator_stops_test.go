@@ -465,6 +465,41 @@ var coordinatorEntries = map[string][]entryDrive{
 		name: "whether a run still holds the key a delivery would wait aside under",
 		call: func(t *testing.T, rig *coordRig) { _, _ = rig.coordinator.KeyBusy(t.Context(), "swe", RunKey("t1")) },
 	}},
+	"ClaimMeet": {{
+		// IT ENDS NOTHING: a meet's claim reserves a slot in the
+		// coordinator's memory, and reads and writes no run's row.
+		name: "a meet's call claiming one of the seat's slots",
+		call: func(_ *testing.T, rig *coordRig) { _, _ = rig.coordinator.ClaimMeet("swe", "c-meet", uuid.New()) },
+	}},
+	"BindMeetClaim": {{
+		// IT ENDS NOTHING: the bind names the turn the start runs, in memory.
+		name: "a meet's start binding its claim to its turn",
+		call: func(_ *testing.T, rig *coordRig) {
+			id, err := rig.coordinator.ClaimMeet("swe", "c-meet", uuid.New())
+			if err != nil {
+				return
+			}
+			if release, err := rig.coordinator.BindMeetClaim(id, "t-meet"); err == nil {
+				release()
+			}
+		},
+	}},
+	"ReleaseMeetClaim": {{
+		// IT ENDS NOTHING: an unbound claim is given back in memory.
+		name: "a call giving back a claim no start bound",
+		call: func(_ *testing.T, rig *coordRig) {
+			if id, err := rig.coordinator.ClaimMeet("swe", "c-meet", uuid.New()); err == nil {
+				rig.coordinator.ReleaseMeetClaim(id)
+			}
+		},
+	}},
+	"Detach": {{
+		// IT ENDS NOTHING of its own: it runs the function under the
+		// coordinator's lifetime, and a started turn reaches its run as any
+		// turn does, through its launch.
+		name: "a meet's started turn run under the coordinator's lifetime",
+		call: func(_ *testing.T, rig *coordRig) { rig.coordinator.Detach(func(context.Context) {}) },
+	}},
 	"SeatCount": {{
 		name: "the seat's counts against its cap",
 		call: func(_ *testing.T, rig *coordRig) { rig.coordinator.SeatCount("swe") },
@@ -1568,6 +1603,13 @@ func (s *refusingStore) FileWake(ctx context.Context, turnID string, filing Wake
 		return RunNote{}, errRefusedCall
 	}
 	return s.inner.FileWake(ctx, turnID, filing)
+}
+
+func (s *refusingStore) JoinMeet(ctx context.Context, turnID string, id uuid.UUID) (bool, error) {
+	if s.called("JoinMeet") {
+		return false, errRefusedCall
+	}
+	return s.inner.JoinMeet(ctx, turnID, id)
 }
 
 func (s *refusingStore) CountRunSend(ctx context.Context, turnID, job string, delta int) error {

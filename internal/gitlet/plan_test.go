@@ -1263,7 +1263,8 @@ func registeredStatements() map[string]statement {
 				changeKey + " (id=?)"}},
 		"conversations of changes": {conversationsOfSQL, []any{`["repo-1-change-000001","repo-1-change-000002"]`},
 			[]string{"SCAN json_each AS j", conversationKey + " (change_id=?)"}},
-		"listed repos": {listedReposSQL, []any{`["repo-1","repo-2"]`}, []string{repoKey + " (id=?)"}},
+		"listed repos":        {listedReposSQL, []any{`["repo-1","repo-2"]`}, []string{repoKey + " (id=?)"}},
+		"repo statuses by id": {repoStatusesSQL, []any{`["repo-1","repo-2"]`}, []string{repoKey + " (id=?)"}},
 		// THE COUNTS' READS (counts.go): every tally row, and the facts of a page of repositories.
 		"change tallies": {changeTalliesSQL, nil, []string{"SCAN code_change_tallies"}},
 		"repo tallies":   {repoTalliesSQL, nil, []string{"SCAN code_repo_tallies"}},

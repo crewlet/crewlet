@@ -191,7 +191,7 @@ func (e A2ARequest) FencedBrief(b provenance.Boundary) string {
 // [A2ARequest.FencedBrief] renders, for a reader that keeps the label beside
 // the text rather than a fence around it.
 func (e A2ARequest) Quoted() (lead, words string, label provenance.Label) {
-	return e.lead(), e.Content, colleagueLabel(e.Requester)
+	return e.lead(), e.Content, colleagueLabel(provenance.SourceA2AMessage, e.Requester)
 }
 
 // lead is the line naming who asks, or "" when the ask names nobody.
@@ -206,17 +206,17 @@ func (e A2ARequest) lead() string {
 	return "A colleague (" + who + ") asks:"
 }
 
-// colleagueLabel is what a colleague seat's words on an agent-to-agent channel
-// are: an a2a message by that agent, read as a colleague's — the channel joins
-// two agent seats and nothing else, so its writer is always one, and the
-// engine hosts it ([provenance.LabelForHosted]): a message whose record names
-// no seat is still a colleague's.
-func colleagueLabel(handle string) provenance.Label {
+// colleagueLabel is what a colleague seat's words are on a surface only agent
+// seats write (an agent-to-agent channel, a meet): src by that agent, read as
+// a colleague's. Its writer is always one, and the engine hosts the surface
+// ([provenance.LabelForHosted]): words whose record names no seat are still a
+// colleague's.
+func colleagueLabel(src provenance.Source, handle string) provenance.Label {
 	var writers []provenance.Author
 	if handle != "" {
 		writers = []provenance.Author{{Kind: iam.ActorAgent, Seat: handle}}
 	}
-	return provenance.LabelForHosted("", provenance.SourceA2AMessage, writers, true)
+	return provenance.LabelForHosted("", src, writers, true)
 }
 
 // fencedBrief is a brief's lead, neutralised under b, above its words inside a
@@ -310,7 +310,7 @@ func joinTold(brief, told string) string {
 // the answer — the answering seat's words — and the label they are fenced
 // under. See [A2ARequest.Quoted].
 func (e A2AMessage) Quoted() (lead, words string, label provenance.Label) {
-	return e.lead(), e.Content, colleagueLabel(e.Sender)
+	return e.lead(), e.Content, colleagueLabel(provenance.SourceA2AMessage, e.Sender)
 }
 
 // lead is everything above the answer: the question it answers and who gave

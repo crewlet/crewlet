@@ -278,6 +278,7 @@ var (
 		{keys: coord.DocumentFilter(coord.ConversationHoldClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.ModelRetryClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.MCPAcceptedClass), class: smallValue},
+		{keys: coord.DocumentFilter(coord.RepoConfigTrustClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.MCPRestartClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.SSHTestClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.IssueReportClass), class: smallValue},

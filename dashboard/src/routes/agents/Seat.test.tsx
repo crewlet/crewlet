@@ -337,6 +337,12 @@ const DEFAULTS: Record<string, unknown> = {
   },
 };
 
+/** The seats' trusted repository configs, read with the seat they are asked for. */
+const TRUSTS = "/setup/access/repo-config-trusts";
+
+/** The REST reads answered, by path; every other is a 404. */
+const READS: Record<string, unknown> = { "/iam/seats": { seats: [] }, [TRUSTS]: { trusts: [] } };
+
 /** Every question the page asked: its kind and parameters, the wait it named
  *  (undefined for the socket's own) and the signal that gives it up. */
 let asked: {
@@ -365,10 +371,12 @@ beforeEach(() => {
       // `JSON.parse` threw inside the stub, which the page swallowed as a
       // failed read while every case here passed by accident.
       if ((init?.method ?? "GET").toUpperCase() === "GET") {
-        const path = new URL(String(url), "http://engine.test").pathname;
-        fetched.push(path);
-        return new Response(JSON.stringify(path === "/iam/seats" ? { seats: [] } : {}), {
-          status: path === "/iam/seats" ? 200 : 404,
+        const at = new URL(String(url), "http://engine.test");
+        const path = at.pathname;
+        fetched.push(path === TRUSTS ? path + at.search : path);
+        const answer = READS[path];
+        return new Response(JSON.stringify(answer ?? {}), {
+          status: answer ? 200 : 404,
           headers: { ...ENGINE_HEADERS, "Content-Type": "application/json" },
         });
       }
@@ -713,6 +721,32 @@ test("a tab= naming a section lands on the tab holding it, scrolled to the secti
   } finally {
     rect.mockRestore();
   }
+});
+
+// A SEAT'S REPOSITORY CONFIGS ARE AN ADMINISTRATOR'S, as Settings › Access ›
+// Repository configs is: an admin's Settings tab asks for this seat's alone,
+// by its agent id, the one spelling `?seat=` takes; anybody else is told what
+// would open them and nothing is asked. Mutation: ask by the handle, or ask
+// for a reader who is no admin, and this is red.
+test("a seat's repository configs are asked by its agent id, and only for an admin", async () => {
+  mount("#/company/org/seats/swe?tab=repo-configs", { agents: [WORKING] });
+  await settle();
+  await screen.findByText("No repository config is trusted");
+  expect(screen.getByRole("heading", { name: "Repository configs" })).toBeTruthy();
+  expect(fetched.filter((p) => p.startsWith(TRUSTS))).toEqual([`${TRUSTS}?seat=a-swe`]);
+  cleanup();
+
+  fetched = [];
+  mount("#/company/org/seats/swe?tab=repo-configs", {
+    agents: [WORKING],
+    answers: {
+      viewer: { login: "t-cto", grants: ["worklet"], handle: "cto", owner: "cto", acts: [] },
+    },
+  });
+  await settle();
+  const section = document.getElementById("seat-section-repo-configs")!;
+  await waitFor(() => expect(within(section).getByText("You need Admin access")).toBeTruthy());
+  expect(fetched.filter((p) => p.startsWith(TRUSTS))).toEqual([]);
 });
 
 // ---------------------------------------------------------------------------

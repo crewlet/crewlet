@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
@@ -1132,23 +1133,37 @@ func TestWhatTheRunDidIsItsScriptsRecord(t *testing.T) {
 			res.FellBack, err, why)
 	}
 
-	// AND THAT ITS HARNESS WOULD NOT LOAD THE SESSION only on an exact `refused
-	// yes` before the release, of a run that started anew: the box's word, as
-	// the reason is, and none past the script's own lines.
-	for record, want := range map[string]bool{
-		"continued no\nwhy " + why + "\nrefused yes\nrelease 0.23.3\n":        true,
-		"continued no\nwhy " + why + "\nrefused \nrelease 0.23.3\n":           false,
-		"continued no\nwhy " + why + "\nrefused yes, and\nrelease 0.23.3\n":   false,
-		"continued no\nwhy " + why + "\nrelease 0.23.3\nrefused yes\n":        false,
-		"continued no\nrelease 0.23.3\nrefused yes\nwhy " + why + "\n":        false,
-		"continued yes\nwhy \nrefused yes\nrelease 0.23.3\n":                  false,
-		"continued no\nwhy " + why + "\nrefused no\nrefused yes\nrelease 1\n": false,
+	// AND THE LOSS ITS SCRIPT REFUSED THE SESSION UNDER only where the
+	// `refused` line before the release names the runner's own, of a run that
+	// started anew: the box's word, as the reason is, and none past the
+	// script's own lines. Claude Code's script refuses none, so its record
+	// names none whatever it says.
+	hermes := executor.NewHermes()
+	hb := box(t, hermes)
+	own := string(executorkeep.LossHistoryTooLarge)
+	for record, want := range map[string]executorkeep.Loss{
+		"continued no\nwhy " + why + "\nrefused " + own + "\nrelease 0.23.3\n":             executorkeep.LossHistoryTooLarge,
+		"continued no\nwhy " + why + "\nrefused \nrelease 0.23.3\n":                        "",
+		"continued no\nwhy " + why + "\nrefused yes\nrelease 0.23.3\n":                     "",
+		"continued no\nwhy " + why + "\nrefused roots_withheld\nrelease 0.23.3\n":          "",
+		"continued no\nwhy " + why + "\nrefused " + own + ", and\nrelease 0.23.3\n":        "",
+		"continued no\nwhy " + why + "\nrelease 0.23.3\nrefused " + own + "\n":             "",
+		"continued no\nrelease 0.23.3\nrefused " + own + "\nwhy " + why + "\n":             "",
+		"continued yes\nwhy \nrefused " + own + "\nrelease 0.23.3\n":                       "",
+		"continued no\nwhy " + why + "\nrefused no\nrefused " + own + "\nrelease 0.23.3\n": "",
 	} {
-		b.Put(p.SessionRecord(), "id 9a8b7c6d-0000-4000-8000-000000000002\n"+record)
-		res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{}, queue.NewAnswerBudget(nil))
-		if err != nil || res.FellBackRefused != want {
-			t.Errorf("the record %q reads refused %v (%v), want %v", record, res.FellBackRefused, err, want)
+		hb.Put(paths(hb).SessionRecord(), "id 9a8b7c6d-0000-4000-8000-000000000002\n"+record)
+		res, err := hermes.Collect(t.Context(), hb, sandbox.RunHandle{}, queue.NewAnswerBudget(nil))
+		if err != nil || res.FellBackRefusal != want {
+			t.Errorf("the record %q reads refused %q (%v), want %q", record, res.FellBackRefusal, err, want)
 		}
+	}
+	b.Put(p.SessionRecord(), "id 9a8b7c6d-0000-4000-8000-000000000002\ncontinued no\nwhy "+why+"\nrefused "+own+
+		"\nrelease 2.1.310 (Claude Code)\n")
+	if res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{}, queue.NewAnswerBudget(nil)); err != nil ||
+		res.FellBackRefusal != "" {
+		t.Errorf("a Claude Code record reads refused %q (%v), want none: its script refuses no session",
+			res.FellBackRefusal, err)
 	}
 
 	// A RELEASE PAST WHAT THE EXECUTOR LOG RECORDS is none, on the run and on

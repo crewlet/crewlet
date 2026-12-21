@@ -70,6 +70,11 @@ func TestEveryIfMatchReaderIsAReviewedPrecondition(t *testing.T) {
 			"first, so a moved revision is no refusal but the answer's `reload` " +
 			"saying it was not re-activated (ADR-0070); " +
 			"TestACredentialThatSignsInIsSealedAndReactivated",
+		"repoconfigapi/repoconfigapi.go:ifMatch": "required, the trust's version: 428 " +
+			"bad_if_match without one, 412 version_moved with the trust as it stands " +
+			"where it moved, at the read or at the store's compare-and-set; " +
+			"TestARevokeRemovesNothingButTheVersionItRead and " +
+			"TestARevokeThatLosesItsRaceSaysWhatTheTrustIsNow",
 		"refusallog.go:logRefusals": "read to log the base revision a refused " +
 			"write named (`base_revision`), never to decide anything; " +
 			"TestAStaleCompanyWriteLogsOneLineThroughTheApp",

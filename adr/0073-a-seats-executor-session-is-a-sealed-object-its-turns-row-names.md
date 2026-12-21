@@ -1838,7 +1838,7 @@ the same one-relaunch guard (`sandbox.FollowUpSessionRefused`), told in its own
 words what happened. That is the backstop: Hermes's script counts the history a
 resume would carry before its client starts, and past the runner's declared
 bound starts a session of its own on the fresh brief, its verdict
-`resume_refused` (`sandbox.Result.FellBackRefused`), nothing retired.
+`history_too_large` (`sandbox.Result.FellBackRefusal`), nothing retired.
 
 ## Amendment: a job its turn's cap stopped is ended before its session is taken
 

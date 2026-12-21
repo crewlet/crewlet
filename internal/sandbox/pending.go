@@ -2886,9 +2886,18 @@ type PendingStore interface {
 	// while that waits served to nobody, within [MaxItemWakes] and
 	// [MaxWakeItemBytes], else opens one, past [MaxJobWakes] for the job or
 	// [MaxTurnWakes] for the turn [ErrWakesSpent]; a seal past
-	// [MaxWakeItemBytes] is [ErrWakeTooLarge]. A retry of a wake held answers
-	// its item. No fence. See the package doc, "A wake joins a running run".
+	// [MaxWakeItemBytes] is [ErrWakeTooLarge]. Its [MeetMove] moves
+	// [PendingRun.Meets] in the same write, a join past [MaxRunMeets]
+	// [ErrRunMeetsFull] with nothing filed. A retry of a wake held answers its
+	// item. No fence. See the package doc, "A wake joins a running run".
 	FileWake(ctx context.Context, turnID string, filing WakeFiling) (RunNote, error)
+
+	// JoinMeet adds meet id to the run's [PendingRun.Meets], reporting
+	// whether this call wrote it: false where the run is in it already, has
+	// no row or is ending. Past [MaxRunMeets] it is [ErrRunMeetsFull], the
+	// row unchanged. No fence: the meet's record already names the run, and
+	// the row follows it.
+	JoinMeet(ctx context.Context, turnID string, id uuid.UUID) (bool, error)
 
 	// CountRunSend counts delta messages the job names sent other runs
 	// ([PendingRun.RunSends]): a positive delta only while the record names that
@@ -3049,7 +3058,7 @@ type PendingStore interface {
 
 	// MarkHarnessEnd records how the job's harness ended and what the newest request of the
 	// session its box ran carried, as a read collecting the job found them
-	// ([LaunchRecord.HarnessEnd], [LaunchRecord.Context], [LaunchRecord.FellBackRefused],
+	// ([LaunchRecord.HarnessEnd], [LaunchRecord.Context], [LaunchRecord.FellBackRefusal],
 	// only ever set), in ONE WRITE, reporting whether
 	// the record changed. CUT OFF ONCE, CUT OFF FOR THE JOB ([HarnessEnd.after]): a cut-off
 	// end is recorded over an own-run end, never the reverse, and nothing over a word this
@@ -3871,11 +3880,12 @@ type LaunchRecord struct {
 	// box ran ([PendingRun.SessionRan]).
 	SessionStart SessionStart `json:"session_start,omitempty"`
 
-	// FellBackRefused is whether the job's box said it started a session of its own
-	// because its harness would not load the one chosen ([Result.FellBackRefused]),
-	// set by the read that collected it ([PendingStore.MarkHarnessEnd]):
-	// [PendingRun.launchVerdict]'s loss where SessionStart is fresh. The box's word.
-	FellBackRefused bool `json:"fell_back_refused,omitempty"`
+	// FellBackRefusal is the loss under which the job's box said its script
+	// refused the session chosen and started one of its own
+	// ([Result.FellBackRefusal]), set by the read that collected it
+	// ([PendingStore.MarkHarnessEnd]): [PendingRun.launchVerdict]'s loss where
+	// SessionStart is fresh. The box's word; "" where it refused none.
+	FellBackRefusal executorkeep.Loss `json:"fell_back_refusal,omitempty"`
 
 	// BridgeConnected is whether the job's harness connected its bridge: listed the tools
 	// of the engine's own MCP server (internal/api/mcpbridge, connected.go), written once

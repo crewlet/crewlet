@@ -87,6 +87,7 @@ describe("the tabs", () => {
       sessions: "activity",
       schedules: "settings",
       access: "settings",
+      "repo-configs": "settings",
     });
     for (const tab of Object.values(SECTION_TABS)) expect(AGENT_TABS).toContain(tab);
   });

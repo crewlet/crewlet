@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -48,4 +49,22 @@ func (r *PendingRun) LeaveMeet(id uuid.UUID) bool {
 		r.Meets = nil
 	}
 	return true
+}
+
+// JoinMeet records that run turnID is in meet id. See the contract on
+// [PendingStore].
+func (s *CoordStore) JoinMeet(ctx context.Context, turnID string, id uuid.UUID) (bool, error) {
+	var refused error
+	_, wrote, err := s.mutate(ctx, turnID, func(run *PendingRun) bool {
+		joined, err := run.JoinMeet(id)
+		refused = err
+		return joined
+	})
+	switch {
+	case refused != nil:
+		return false, fmt.Errorf("sandbox: run %s joins meet %s: %w", turnID, id, refused)
+	case err != nil:
+		return false, fmt.Errorf("sandbox: run %s joins meet %s: %w", turnID, id, err)
+	}
+	return wrote, nil
 }
