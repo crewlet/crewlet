@@ -360,3 +360,52 @@ func TestABoxScriptsWriteSyncsItsStageBeforeItsRenameInEveryShell(t *testing.T) 
 		}
 	}
 }
+
+// A WRITE BEYOND THE HOME ON A READ-ONLY FILESYSTEM IS SAID APART, IN EVERY
+// SHELL A BOX RUNS: a directory the box's user owns, whose mode lets it write
+// and yet `[ -w ]` refuses, is a read-only filesystem, said by name; one whose
+// mode grants its owner no write is an unwritable directory. stat stands in as
+// a function for the mode a read-only mount keeps (no test mounts one).
+//
+// Mutation: drop the mode's owner-write match, and the read-only filesystem
+// is said as an unwritable directory.
+func TestABeyondWriteOnAReadOnlyFilesystemIsSaidApartInEveryShell(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		return // root writes in any directory, `[ -w ]` passing
+	}
+	for shell, argv := range sweepShells(t) {
+		t.Run(shell, func(t *testing.T) {
+			t.Parallel()
+			dir, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Through a handle taken first: a directory's mode keeps its search
+			// bit, which no fork executes.
+			d, err := os.Open(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = d.Chmod(0o700); _ = d.Close() }) //nolint:gosec // the case's own directory
+			if err := d.Chmod(0o500); err != nil {
+				t.Fatal(err)
+			}
+			script := writingBy(beyondWalk, dir+"/f", dir+"/.crewlet-write-0", 3, true)
+			for fake, want := range map[string]string{
+				`stat() { echo drwx------; }` + "\n": kubeReadOnlyFS + " " + dir,
+				"":                                   kubeUnwritable + " " + dir,
+			} {
+				cmd := exec.CommandContext(t.Context(), argv[0], append(argv[1:], "-c", fake+script)...) //nolint:gosec // the case's own script
+				cmd.Stdin = strings.NewReader("new")
+				out, err := cmd.Output()
+				if said := lastLine(string(out)); err != nil || said != want {
+					t.Errorf("the write in a directory of mode %q said %q (%v), want %q", fake, said, err, want)
+				}
+			}
+			if _, err := os.Lstat(dir + "/f"); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("the refused writes left %s/f (%v), want nothing written", dir, err)
+			}
+		})
+	}
+}
