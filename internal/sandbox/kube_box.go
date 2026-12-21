@@ -542,17 +542,20 @@ fi
 // homeKeepMode is the script line that gives a home file's staged $t the
 // mode of the file at $p it replaces, so a write leaves the mode the person
 // gave it; a new file keeps the box's own. It follows [kubeSynced]: a sync
-// opens its file (GNU's to read, else to write; BusyBox's to read), which a
-// kept mode may deny the box's user.
+// opens its file (GNU coreutils' from 8.31 to read, else to write, from 8.24
+// to 8.30 to read only; BusyBox's to read), which a kept mode may deny the
+// box's user. A crash before writeback can leave the stricter 0600, never a
+// looser mode.
 const homeKeepMode = `if [ -f "$p" ]; then m=$(stat -L -c %a "./$p") && chmod "$m" "./$t" || exit 1; fi` + "\n"
 
 // kubeSynced is the script line that flushes the staged $t to its disk before
 // it is renamed into place, as a local box's write syncs its stage: a crash
 // between the two would otherwise leave the name holding an empty file. No
-// sync refuses the operand (measured: GNU coreutils 8.23 and BusyBox 1.21.1,
-// 1.26.2 and 1.35.0's musl build ignore it, flushing every filesystem; toybox
-// 0.7.3 to 0.8.11 silently; coreutils 9.7 and BusyBox 1.28.1 on fsync it), so
-// its failure is the file's, never retried as a sync that would hide its EIO.
+// sync refuses the operand (measured: GNU coreutils 8.23, BusyBox 1.21.1, and
+// 1.26.2 and 1.35.0 builds without FEATURE_SYNC_FANCY ignore it, flushing
+// every filesystem; toybox 0.7.3 to 0.8.11 silently; coreutils 9.7 and
+// BusyBox 1.28.1, 1.31.0 and 1.37.0 builds fsync it), so its failure is the
+// file's, never retried as a sync that would hide its EIO.
 const kubeSynced = `sync -- "./$t" || exit 1` + "\n"
 
 // homeGuard is the lines a home file's write adds before it looks at $p, and

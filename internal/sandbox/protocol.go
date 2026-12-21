@@ -988,9 +988,10 @@ type Sandbox interface {
 	// READ ONCE, A PIECE AT A TIME, and only while ctx lasts. A source that
 	// fails part way fails the write and leaves the file as it was, so an
 	// archive cut short is never read as whole. The write never closes
-	// content, and no Read starts after it returns, but one in flight then (a
-	// kubernetes box's exec copying it) may finish later, its bytes dropped:
-	// the caller must not reuse or change content's source until that Read ends.
+	// content, and no Read starts after it returns, but one in flight then
+	// (an exec copying it: a kubernetes box's, or a container box's script
+	// beyond its home) may finish later, its bytes dropped: the caller must
+	// not reuse or change content's source until that Read ends.
 	WriteStream(ctx context.Context, path string, content io.Reader) error
 
 	// ReadFile reads a file the engine means to read WHOLE (a report, question,
