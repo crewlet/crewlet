@@ -15,13 +15,13 @@
   },
   "claude-code": {
     "carried": {
-      ".credentials.json": "{\n  \"claudeAiOauth\": {\n    \"accessToken\": \"access-2\",\n    \"expiresAt\": 1795003600000,\n    \"refreshToken\": \"refresh-2\",\n    \"scopes\": [\n      \"user:inference\"\n    ],\n    \"subscriptionType\": \"max\"\n  }\n}\n"
+      ".credentials.json": "{\n  \"claudeAiOauth\": {\n    \"accessToken\": \"access-2\",\n    \"expiresAt\": 1795003600000,\n    \"rateLimitTier\": \"default_claude_max_20x\",\n    \"refreshToken\": \"refresh-2\",\n    \"scopes\": [\n      \"user:inference\",\n      \"user:profile\"\n    ],\n    \"subscriptionType\": \"max\"\n  }\n}\n"
     },
     "refresh": {
-      ".credentials.json": "{\n  \"claudeAiOauth\": {\n    \"accessToken\": \"access-2\",\n    \"refreshToken\": \"refresh-2\",\n    \"expiresAt\": 1795003600000,\n    \"scopes\": [\n      \"user:inference\"\n    ],\n    \"subscriptionType\": \"PINNED-CHANGE\"\n  }\n}\n"
+      ".credentials.json": "{\n  \"claudeAiOauth\": {\n    \"accessToken\": \"access-2\",\n    \"refreshToken\": \"refresh-2\",\n    \"expiresAt\": 1795003600000,\n    \"rateLimitTier\": \"default_claude_max_20x\",\n    \"scopes\": [\n      \"user:inference\",\n      \"user:profile\"\n    ],\n    \"subscriptionType\": \"PINNED-CHANGE\"\n  }\n}\n"
     },
     "seed": {
-      ".credentials.json": "{\n  \"claudeAiOauth\": {\n    \"accessToken\": \"access-1\",\n    \"refreshToken\": \"refresh-1\",\n    \"expiresAt\": 1795000000000,\n    \"scopes\": [\n      \"user:inference\"\n    ],\n    \"subscriptionType\": \"max\"\n  }\n}\n"
+      ".credentials.json": "{\n  \"claudeAiOauth\": {\n    \"accessToken\": \"access-1\",\n    \"refreshToken\": \"refresh-1\",\n    \"expiresAt\": 1795000000000,\n    \"rateLimitTier\": \"default_claude_max_5x\",\n    \"scopes\": [\n      \"user:inference\"\n    ],\n    \"subscriptionType\": \"max\"\n  }\n}\n"
     }
   },
   "codex": {

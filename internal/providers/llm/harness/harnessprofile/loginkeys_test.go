@@ -105,6 +105,38 @@ func TestALoginsAccountIsReadAtItsIdentityKeys(t *testing.T) {
 	}
 }
 
+// A REFRESH CARRIES AN ARRAY OF SCALARS WHOLE, AND NOTHING ELSE AS AN ARRAY:
+// Claude Code rewrites its scopes with every refresh, so an array the shared
+// copy holds takes the home's where both hold strings alone or numbers alone,
+// emptied included. An array over a scalar, a scalar over an array, an array
+// mixing kinds or holding an object carries nothing, so a home cannot plant an
+// object or change a leaf's kind in the shared login.
+//
+// Mutation: carry an array leaf as a scalar is carried (never), carry any
+// array over an array, or one over a scalar, and a row goes red.
+func TestARefreshCarriesAnArrayOfScalarsWhole(t *testing.T) {
+	t.Parallel()
+	rule := FileRule{Name: "auth.json", RefreshKeys: []string{"scopes", "nums", "tag", "objs"}}
+	shared := `{"nums":[1],"objs":[{"a":1}],"scopes":["a"],"tag":"x"}`
+	for name, tc := range map[string]struct{ home, want string }{
+		"strings over strings": {`{"nums":[1],"objs":[{"a":1}],"scopes":["a","b"],"tag":"x"}`,
+			`{"nums":[1],"objs":[{"a":1}],"scopes":["a","b"],"tag":"x"}`},
+		"numbers over numbers": {`{"nums":[1,2],"objs":[{"a":1}],"scopes":["a"],"tag":"x"}`,
+			`{"nums":[1,2],"objs":[{"a":1}],"scopes":["a"],"tag":"x"}`},
+		"emptied":                {`{"scopes":[]}`, `{"nums":[1],"objs":[{"a":1}],"scopes":[],"tag":"x"}`},
+		"an array over a scalar": {`{"tag":["y"]}`, shared},
+		"a scalar over an array": {`{"scopes":"a b"}`, shared},
+		"strings over numbers":   {`{"nums":["2"]}`, shared},
+		"kinds mixed":            {`{"scopes":["a",1]}`, shared},
+		"an object in the array": {`{"scopes":[{"planted":"x"}]}`, shared},
+		"objects over objects":   {`{"objs":[{"a":2}]}`, shared},
+	} {
+		if got, err := rule.Carry([]byte(tc.home), []byte(shared)); err != nil || string(got) != tc.want {
+			t.Errorf("%s: carried\n%s\n%v; want\n%s", name, got, err, tc.want)
+		}
+	}
+}
+
 // A REFRESH CARRIES ITS TOKENS ALONE AND FAILS CLOSED: a mixed file's login is
 // its login fields alone; a refresh carries exactly its refresh keys'
 // leaves the shared copy holds, of the same kind, in the shared copy's layout
@@ -195,7 +227,7 @@ func TestARefreshCarriesItsTokensAloneAndFailsClosed(t *testing.T) {
 
 // EVERY HARNESS SAYS HOW EACH LOGIN FILE TRAVELS: each built-in profile's
 // login_keys (the login fields of a file it also keeps settings in),
-// refresh_keys (the token fields a refresh carries back) and identity_keys
+// refresh_keys (the fields a refresh rewrites and carries back) and identity_keys
 // (what names the login) are decided here, a new profile included. On each
 // harness's own login shapes (testdata/logins.json) a refresh of the seeded
 // account is one login with the seed and carries exactly what the fixture
@@ -209,7 +241,8 @@ func TestEveryHarnessSaysHowEachLoginFileTravels(t *testing.T) {
 	type keys = map[string][]string
 	kimiTables := []string{"default_model", "default_provider", "models", "providers", "services", "thinking"}
 	want := map[string]struct{ login, refresh, identity keys }{
-		"claude-code": {refresh: keys{".credentials.json": {"claudeAiOauth.accessToken", "claudeAiOauth.refreshToken", "claudeAiOauth.expiresAt"}}},
+		"claude-code": {refresh: keys{".credentials.json": {"claudeAiOauth.accessToken", "claudeAiOauth.refreshToken", "claudeAiOauth.expiresAt",
+			"claudeAiOauth.scopes", "claudeAiOauth.rateLimitTier"}}},
 		"codex": {refresh: keys{"auth.json": {"tokens.id_token", "tokens.access_token", "tokens.refresh_token", "last_refresh"}},
 			identity: keys{"auth.json": {"tokens.account_id", "OPENAI_API_KEY", "tokens.id_token.@subject"}}},
 		"qwen-code": {refresh: keys{"subscription_credentials.json": {"tokens.access_token", "tokens.refresh_token", "tokens.expiresAt", "tokens.expires_in"}},
