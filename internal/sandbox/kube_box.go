@@ -542,6 +542,13 @@ fi
 // gave it; a new file keeps the box's own.
 const homeKeepMode = `if [ -f "$p" ]; then m=$(stat -L -c %a "./$p") && chmod "$m" "./$t" || exit 1; fi` + "\n"
 
+// kubeSynced is the script line that flushes the staged $t to its disk before
+// it is renamed into place, as a local box's write syncs its stage: a crash
+// between the two would otherwise leave the name holding an empty file. `sync
+// FILE` is GNU coreutils' (8.24 on) and BusyBox's; a sync that takes no file
+// flushes every filesystem, which holds the same.
+const kubeSynced = `sync -- "./$t" 2> /dev/null || sync || exit 1` + "\n"
+
 // homeGuard is the lines a home file's write adds before it looks at $p, and
 // none for a box's own write.
 func homeGuard(home bool) string {
@@ -577,7 +584,7 @@ func kubeWriting(abs, stage string, n int64) string { return writingBy(kubeWalk,
 // [stagingBy] says, its mode kept ([homeKeepMode]).
 func writingBy(walk scriptWalk, abs, stage string, n int64, home bool) string {
 	return stagingBy(walk, abs, stage, home) + `if ! ` + kubeSizeIs(n) + `; then echo "short $s" >&2; exit 1; fi` +
-		"\n" + kubeRegular + homeKept(home) + `mv -f -- "$t" "$p" || exit 1` + "\necho " + kubeWritten +
+		"\n" + kubeRegular + homeKept(home) + kubeSynced + `mv -f -- "$t" "$p" || exit 1` + "\necho " + kubeWritten +
 		"\n"
 }
 
@@ -595,7 +602,7 @@ func landingBy(walk scriptWalk, abs, staged string, n int64, home bool) string {
 	return "t=" + shellword.Quote(staged) + "\ntrap 'rm -f -- \"$t\"' EXIT\n" + walk(abs, true) +
 		`[ "$t" = "$w/${t##*/}" ] || { echo ` + kubeMoved + `; exit 0; }` + "\nt=${t##*/}\n" + kubeStagedSize +
 		"; if ! " + kubeSizeIs(n) + `; then echo "short $s" >&2; exit 1; fi` + "\n" + homeGuard(home) + kubeRegular +
-		homeKept(home) + `mv -f -- "$t" "$p" || exit 1` + "\necho " + kubeWritten + "\n"
+		homeKept(home) + kubeSynced + `mv -f -- "$t" "$p" || exit 1` + "\necho " + kubeWritten + "\n"
 }
 
 // kubeStagedAt is the staged file a WriteStream's first script named on its

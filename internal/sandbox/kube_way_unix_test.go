@@ -315,3 +315,48 @@ func TestAHomeFilesWriteJudgesItsTargetByModeInEveryShell(t *testing.T) {
 		})
 	}
 }
+
+// A BOX SCRIPT'S WRITE SYNCS ITS STAGE BEFORE ITS RENAME, IN EVERY SHELL A BOX
+// RUNS, a write and a streamed write's landing alike: a crash between the two
+// would otherwise leave the name holding a file whose bytes never reached the
+// disk, where a local box's write ([hostbox.ReplaceFileStaged]) syncs first.
+//
+// Mutation: drop the sync, or sync after the rename, and the stage is not
+// what was synced.
+func TestABoxScriptsWriteSyncsItsStageBeforeItsRenameInEveryShell(t *testing.T) {
+	t.Parallel()
+	prereqtest.OnPath(t, "readlink", "a kubernetes box's walk of a file's way runs it", "install GNU coreutils")
+	abs, stage := DefaultHome+"/f", DefaultHome+"/.crewlet-write-0"
+	for shell, argv := range sweepShells(t) {
+		for name, script := range map[string]string{"write": kubeWriting(abs, stage, 3),
+			"landing": kubeLanding(abs, stage, 3)} {
+			t.Run(shell+"/"+name, func(t *testing.T) {
+				t.Parallel()
+				home := filepath.Join(t.TempDir(), "home")
+				if err := os.MkdirAll(home, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if name == "landing" {
+					if err := os.WriteFile(filepath.Join(home, ".crewlet-write-0"), []byte("new"), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				synced := filepath.Join(t.TempDir(), "synced")
+				// sync a function, which no shell's own applet outranks: what it
+				// was asked to flush is the stage, still there, holding the write.
+				fake := `sync() { cat -- "./$t" >> "$SYNCED"; }` + "\n"
+				cmd := exec.CommandContext(t.Context(), argv[0], append(argv[1:], "-c", kubeOnHost(fake+script, home))...) //nolint:gosec // the case's own script
+				cmd.Env = append(os.Environ(), "SYNCED="+synced)
+				cmd.Stdin = strings.NewReader("new")
+				out, err := cmd.Output()
+				if err != nil || lastLine(string(out)) != kubeWritten {
+					t.Fatalf("the %s said %q (%v), want it written", name, out, err)
+				}
+				if got, err := os.ReadFile(synced); err != nil || string(got) != "new" {
+					t.Errorf("the %s synced %q (%v), want its stage, holding the write, before the rename",
+						name, got, err)
+				}
+			})
+		}
+	}
+}
