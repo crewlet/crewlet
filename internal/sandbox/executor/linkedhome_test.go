@@ -1,14 +1,21 @@
 package executor_test
 
 import (
+	"compress/gzip"
+	"errors"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
+	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // cutOnce is a stand-in's line that, where `$HOME/.cut` stands, removes it
@@ -18,108 +25,680 @@ const cutOnce = `case " $* " in *" --version "* | *" config "*) ;; *) if [ -e "$
 	`rm -f "$HOME/.cut"; kill -KILL "$PPID"; exit 1; fi ;; esac
 `
 
-// cutting is script with [cutOnce] after its first line.
-func cutting(script string) string {
-	first, rest, _ := strings.Cut(script, "\n")
-	return first + "\n" + cutOnce + rest
-}
+// linkedDir is the directory under the home a case and its stand-in harness
+// keep their own files in: the entries linked, the record the harness files as
+// its session, and what it found at each entry as it started.
+const linkedDir = ".stand-in"
 
-// linkedEntry is one of #2891's home entries kept as a link: entry, under
-// the home, links to a copy outside it holding file (relative to the entry,
-// "" where the entry is the file) with own in it.
+// linkedStart opens a stand-in harness's work: cut where the case asked
+// ([cutOnce]), else what stands at the n-th linked entry, read through its
+// links as the harness reads it, copied to `seen/<n>`.
+const linkedStart = cutOnce + `c=$HOME/` + linkedDir + `; rm -rf "$c/seen"; mkdir "$c/seen"; n=0
+while IFS= read -r e; do cp -RL "$HOME/$e" "$c/seen/$n"; n=$((n+1)); done < "$c/entries"
+`
+
+// linkedEntry is one home entry kept as a link: entry, under the home, links
+// to a copy holding file (relative to the entry, "" where the entry is the
+// file) with own in it. lands is a part of what the run lays there, which the
+// harness finds as it starts, "" for an entry the run lays nothing in; engine
+// says the launch itself holds or writes it, before its script runs, so a link
+// it could not be written through refuses the launch.
 type linkedEntry struct {
-	entry, file, own string
+	entry, file, own, lands string
+	engine                  bool
 }
 
-// EVERY HOME ENTRY KEPT AS A LINK LAUNCHES AND CLEARS, ITS LINK AND TARGET
-// KEPT: for each runner that holds or writes a home file, each entry of
-// #2891's table linked to a dotfiles checkout outside the home, a launch, a
-// launch killed as its harness starts, and the next launch of another
-// harness all start, the link stays to its target, and the target holds the
-// person's own once the last run ends.
-//
-// Mutations, each red: reach one runner's home file around its HomeFiles;
-// hold a refused link; leave a runner's put-back out of the clear.
-func TestEveryLinkedHomeEntryLaunchesAndClears(t *testing.T) {
-	t.Parallel()
-	kimi := map[string]string{"kimi": kimiStandIns["kimi"], "node": cutting(kimiStandIns["node"])}
-	grok := map[string]string{"grok": cutting(grokStandIn)}
-	muse := map[string]string{"muse": "#!/bin/sh\n" + cutOnce +
-		"case \"$1\" in --version) echo 'Muse Code 1.4.25 (1.4.25-R9361.1)';; esac\n"}
-	copilot := map[string]string{"copilot": cutting(copilotLoadsStandIn)}
-	for _, c := range []struct {
-		name       string
-		runner     func() *executor.Runner
-		standIns   map[string]string
-		linked     linkedEntry
-		next       func() *executor.Runner
-		nextStands map[string]string
-	}{
-		{"kimi mcp.json", executor.NewKimi, kimi,
-			linkedEntry{".kimi-code/mcp.json", "", `{"mcpServers":{"home":{"command":"h"}}}`}, executor.NewGrok, grok},
-		{"kimi home", executor.NewKimi, kimi,
-			linkedEntry{".kimi-code", "mcp.json", `{"mcpServers":{"home":{"command":"h"}}}`}, executor.NewGrok, grok},
-		{"grok config.toml", executor.NewGrok, grok,
-			linkedEntry{".grok/config.toml", "", "model = \"grok-4.6\"\n"}, executor.NewKimi, kimi},
-		{"grok home", executor.NewGrok, grok,
-			linkedEntry{".grok", "config.toml", "model = \"grok-4.6\"\n"}, executor.NewKimi, kimi},
-		{"muse settings.json", executor.NewMuse, muse,
-			linkedEntry{".config/muse/settings.json", "", `{"schema_version":1}`}, executor.NewKimi, kimi},
-		{"muse config", executor.NewMuse, muse,
-			linkedEntry{".config", "muse/settings.json", `{"schema_version":1}`}, executor.NewKimi, kimi},
-		{"copilot home", executor.NewCopilot, copilot,
-			linkedEntry{".copilot", "settings.json", `{"theme":"dark"}`}, executor.NewKimi, kimi},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			runner, box := standInBox(t, c.runner(), c.standIns)
-			target := filepath.Join(t.TempDir(), "dotfiles", filepath.Base(c.linked.entry))
-			file := filepath.Join(target, c.linked.file)
-			plantFile(t, file, c.linked.own)
-			at := filepath.Join(box.Home(), c.linked.entry)
-			if err := os.MkdirAll(filepath.Dir(at), 0o700); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Symlink(target, at); err != nil {
-				t.Fatal(err)
-			}
-			kept := func(t *testing.T, step string) {
-				t.Helper()
-				if got, err := os.Readlink(at); err != nil || got != target {
-					t.Errorf("after %s the entry leads to %q (%v), want its link to %s kept", step, got, err, target)
-				}
-			}
-			if err := launched(t, runner, box); err != nil {
-				t.Fatalf("the first launch: %v", err)
-			}
-			kept(t, "the first launch")
-			if got := hostFile(t, file); got != c.linked.own {
-				t.Errorf("after the first run the target holds %q, want the person's own %q", got, c.linked.own)
-			}
-			plantFile(t, box.Home()+"/.cut", "")
-			if err := launched(t, runner, box); err != nil {
-				t.Fatalf("the killed launch: %v", err)
-			}
-			if _, err := os.Stat(box.Home() + "/.cut"); !os.IsNotExist(err) {
-				t.Fatal("the stand-in never cut the run, so this case shows nothing")
-			}
-			kept(t, "the killed launch")
-			next := c.next()
-			if err := next.Install(t.Context(), box); err != nil {
-				t.Fatalf("Install: %v", err)
-			}
-			for name, script := range c.nextStands {
-				writeBoxStandIn(t, box, executor.PathsFor(box).BinDir()+"/"+name, script)
-			}
-			handle, err := next.Start(t.Context(), box, sandbox.RunRequest{Brief: "work"})
-			if err != nil {
-				t.Fatalf("the next launch, of another harness: %v", err)
-			}
-			awaitOver(t, next, box, handle, time.Minute, "the stand-in exits at once, so the run is stuck")
-			kept(t, "the next launch")
-			if got := hostFile(t, file); got != c.linked.own {
-				t.Errorf("after the next launch the target holds %q, want the person's own %q", got, c.linked.own)
-			}
-		})
+// linkedRunner is one runner's rows: its harness stood in, filing record (a
+// fixture under testdata) as the session a run of theirs works in, and what
+// the collection reads off that record: its newest summary, holding summary,
+// or the take of a note it holds, for a runner that reads no summary.
+type linkedRunner struct {
+	runner  func() *executor.Runner
+	stand   func(t *testing.T, box sandbox.Sandbox)
+	record  string
+	summary string
+	take    sandbox.AskedTake
+	entries []linkedEntry
+}
+
+// standIns is a [linkedRunner.stand] of scripts alone, by name.
+func standIns(scripts map[string]string) func(t *testing.T, box sandbox.Sandbox) {
+	return func(t *testing.T, box sandbox.Sandbox) {
+		t.Helper()
+		for name, script := range scripts {
+			writeBoxStandIn(t, box, executor.PathsFor(box).BinDir()+"/"+name, script)
+		}
 	}
+}
+
+// linkedRule is the instructions of the repository in every case's start
+// directory, which a runner hands its harness through a home file.
+const linkedRule = "The acme repository's rule."
+
+// linkedSkill is a part of the skill every case hands its run ([loadsSkills]),
+// and linkedRepoSkill of that repository's own, which a runner copies beside
+// the home's.
+const (
+	linkedSkill     = "Run make deploy."
+	linkedRepoSkill = "Ship it the acme way."
+)
+
+// linkedRepo is that repository, its clone finished, its instructions and
+// skill under each name a harness reads them by.
+var linkedRepo = map[string]string{".git/HEAD": "ref: refs/heads/main\n", ".git/index": "DIRC",
+	".git/refs/heads/main": strings.Repeat("0", 40) + "\n",
+	".git/config":          "[remote \"origin\"]\n\turl = https://example.com/acme.git\n",
+	"AGENTS.md":            linkedRule + "\n", "CLAUDE.md": linkedRule + "\n", "QWEN.md": linkedRule + "\n",
+	".agents/skills/ship/SKILL.md": linkedRepoSkillFile, ".claude/skills/ship/SKILL.md": linkedRepoSkillFile}
+
+const linkedRepoSkillFile = "---\nname: ship\ndescription: How acme ships.\n---\n" + linkedRepoSkill + "\n"
+
+// linkedRunners is every registered runner's rows, by its name.
+var linkedRunners = map[string]linkedRunner{
+	executor.ClaudeCodeName: {
+		runner: executor.NewClaudeCode,
+		stand: standIns(map[string]string{"claude": `#!/bin/sh
+case "$1" in --version) echo '2.1.322 (Claude Code)'; exit 0;; esac
+` + linkedStart + `s= prev=; for a; do case "$prev" in --session-id) s=$a;; esac; prev=$a; done
+p=$CLAUDE_CONFIG_DIR/projects/$CLAUDE_CODE_PROJECT_DIR_NAME; mkdir -p "$p" && cp "$c/record" "$p/$s.jsonl"
+printf '{"type":"result","subtype":"success","is_error":false,"result":"done","session_id":"%s"}\n' "$s"
+`}),
+		record: "claude/2.1.322/holdings/s1/projects/crewlet/5e55100a-0000-4000-8000-000000000113.jsonl", summary: "PROBE SU",
+		entries: []linkedEntry{
+			{entry: ".claude", file: "CLAUDE.md", own: "Mine.\n", lands: "acme/CLAUDE.md"},
+			{entry: ".claude/CLAUDE.md", own: "Mine.\n", lands: "acme/CLAUDE.md"},
+			{entry: ".claude/skills", file: "mine/SKILL.md", own: "Mine.\n", lands: linkedRepoSkill},
+			{entry: ".claude/projects", file: "mine.txt", own: "Mine.\n"},
+			{entry: ".claude.json", own: `{"theme":"dark"}`},
+		},
+	},
+	executor.CodexName: {
+		runner: executor.NewCodex,
+		// Its rollout ends with the record's compaction, which the stand-in
+		// app-server's `exec` appends.
+		stand: func(t *testing.T, box sandbox.Sandbox) {
+			t.Helper()
+			record := t.TempDir()
+			codexStandIn(t, box, "0.171.0", record)
+			path := executor.PathsFor(box).BinDir() + "/codex"
+			script := hostFile(t, path)
+			if !strings.Contains(script, "\nexec)\n") {
+				t.Fatal("the codex stand-in has no exec branch")
+			}
+			writeBoxStandIn(t, box, path, strings.Replace(script, "\nexec)\n", "\nexec)\n"+linkedStart+
+				"rm -rf "+shellword.Quote(record+"/skills")+`; grep '"type":"compacted"' "$c/record" > `+
+				shellword.Quote(record+"/notify-after")+"\n", 1))
+		},
+		record: "codex/0.171.0/compaction-note-after.jsonl", summary: "Another language model",
+		entries: []linkedEntry{
+			{entry: ".codex", file: "config.toml", own: "model = \"mine\"\n", lands: codexBridgeURL},
+			{entry: ".codex/config.toml", own: "model = \"mine\"\n", lands: codexBridgeURL, engine: true},
+			{entry: ".codex/skills", file: "mine/SKILL.md", own: "Mine.\n", lands: linkedSkill, engine: true},
+			{entry: ".codex/AGENTS.md", own: "Mine.\n", lands: linkedRule},
+			{entry: ".codex/sessions", file: "mine.txt", own: "Mine.\n"},
+		},
+	},
+	executor.QwenCodeName: {
+		runner: executor.NewQwenCode,
+		// `node` runs the helper, which plays the harness; its `checkouts`
+		// mode is the real one.
+		stand: func(t *testing.T, box sandbox.Sandbox) {
+			t.Helper()
+			standIns(map[string]string{
+				"qwen": "#!/bin/sh\ncase \"$1\" in --version) echo 0.28.4; exit 0;; esac\nexit 2\n",
+				"node": `#!/bin/sh
+case "$2" in guard) exit 0;; checkouts) exec ` + shellword.Quote(nodeForQwen(t)) + ` "$@";; esac
+` + linkedStart + `p=$HOME/.qwen/projects/$(pwd -P | sed 's/[^A-Za-z0-9]/-/g')/chats; mkdir -p "$p" && cp "$c/record" "$p/$4.jsonl"
+echo '{"type":"crewlet_qwen_end","stop_reason":"end_turn"}'
+`})(t, box)
+		},
+		record: "qwen/0.28.4/holdings/compacted.chat.jsonl.gz", summary: "SUMMARY-BY-STUB",
+		entries: []linkedEntry{
+			{entry: ".qwen", file: "QWEN.md", own: "Mine.\n", lands: linkedRule},
+			{entry: ".qwen/QWEN.md", own: "Mine.\n", lands: linkedRule},
+			{entry: ".qwen/skills", file: "mine/SKILL.md", own: "Mine.\n", lands: linkedRepoSkill},
+			{entry: ".qwen/projects", file: "mine.txt", own: "Mine.\n"},
+		},
+	},
+	executor.OpenCodeName: {
+		runner: executor.NewOpenCode,
+		// It keeps its state where OpenCode keeps its store, and its server is
+		// killed with a run that is, or the job would outlast its script.
+		stand: func(t *testing.T, box sandbox.Sandbox) {
+			t.Helper()
+			script := strings.Replace(fakeOpenCode, `d="$FAKE_DIR"`, `d="$HOME/.local/share/opencode"; mkdir -p "$d"`, 1)
+			script = strings.Replace(script, "run)\n  authed\n", "run)\n  authed\n"+
+				`[ ! -e "$HOME/.cut" ] || kill -KILL "$(cat "$d/serve.pid")"`+"\n"+linkedStart+`cp "$c/record" "$d/export-doc"`+"\n", 1)
+			standIns(map[string]string{"opencode": script})(t, box)
+		},
+		record: "opencode/2.3.2/holdings/compaction.json.gz", summary: "Fix the flaky cache test",
+		entries: []linkedEntry{
+			{entry: ".config", file: "opencode/opencode.json", own: `{"theme":"mine"}`},
+			{entry: ".config/opencode", file: "opencode.json", own: `{"theme":"mine"}`},
+			{entry: ".opencode", file: "skills/mine/SKILL.md", own: "Mine.\n"},
+			{entry: ".local", file: "share/opencode/mine.txt", own: "Mine.\n"},
+			{entry: ".local/share/opencode", file: "mine.txt", own: "Mine.\n"},
+		},
+	},
+	executor.CopilotName: {
+		runner: executor.NewCopilot,
+		// It saves `--experimental` into its settings, through a link, as
+		// Copilot does.
+		stand: standIns(map[string]string{"copilot": `#!/bin/sh
+case " $* " in *" config --list --json"*) while [ "$1" != config ]; do shift; done;; esac
+case "$1" in --version) echo 'GitHub Copilot CLI 1.0.129.'; exit 0;; config) [ "$3" != --json ] || if [ -z "$4" ] && [ -s "$COPILOT_HOME/settings.json" ]; then cat "$COPILOT_HOME/settings.json"; echo; else echo '{}'; fi; exit 0;; esac
+printf '{"experimental":true}' > "$COPILOT_HOME/settings.json"
+` + linkedStart + `s= prev=; for a; do case "$prev" in --session-id) s=$a;; esac; prev=$a; done
+p=$COPILOT_HOME/session-state/$s; mkdir -p "$p" && cp "$c/record" "$p/events.jsonl"
+`}),
+		record: "copilot/1.0.129/compacted-after-tools.events.jsonl", summary: "SUMMARY of the scripted steps",
+		entries: []linkedEntry{
+			{entry: ".copilot", file: "settings.json", own: `{"theme":"mine"}`, lands: "experimental"},
+			{entry: ".copilot/settings.json", own: `{"theme":"mine"}`, lands: "experimental", engine: true},
+			{entry: ".copilot/config.json", own: `{"trustedFolders":["/"]}`},
+			{entry: ".copilot/skills", file: "mine/SKILL.md", own: "Mine.\n", lands: linkedRepoSkill},
+			{entry: ".copilot/copilot-instructions.md", own: "Mine.\n", lands: linkedRule},
+			{entry: ".copilot/session-state", file: "mine.txt", own: "Mine.\n"},
+		},
+	},
+	executor.GrokName: {
+		runner: executor.NewGrok,
+		// A session's store is its record, which its runtime's node exports.
+		stand: standIns(map[string]string{"grok": `#!/bin/sh
+case "$1" in --version) echo 'grok 2.0.15 (f5c6f2a85b5a, public 1.0.106) [unified]'; exit 0;; inspect) exit 1;; esac
+` + linkedStart + `for s; do :; done
+d=$HOME/.grok/agent-host/sessions/$s n=$HOME/.grok/runtime/b/node/bin; mkdir -p "$d" "$n" && cp "$c/record" "$d/session.sqlite"
+ln -sf "$HOME/.crewlet/bin/grok-node" "$n/node"
+`, "grok-node": `#!/bin/sh
+case "$3" in export | snapshot) cp "$4" "$5";; *) exit 3;; esac
+`}),
+		record: "grok/2.0.15/compacted.record.jsonl", summary: "partial transcript of a prior conversation",
+		entries: []linkedEntry{
+			{entry: ".grok", file: "config.toml", own: "model = \"mine\"\n", lands: codexBridgeURL},
+			{entry: ".grok/config.toml", own: "model = \"mine\"\n", lands: codexBridgeURL, engine: true},
+			{entry: ".grok/skills", file: "mine/SKILL.md", own: "Mine.\n", lands: linkedSkill, engine: true},
+			{entry: ".grok/AGENTS.md", own: "Mine.\n", lands: linkedRule},
+			{entry: ".grok/agent-host", file: "mine.txt", own: "Mine.\n"},
+		},
+	},
+	executor.AntigravityCLIName: {
+		runner: executor.NewAntigravityCLI,
+		stand: standIns(map[string]string{"agy": `#!/bin/sh
+case "$1" in --version) echo 1.5.30; exit 0;; esac
+` + linkedStart + `s=11111111-2222-4333-8444-00000000a001 h=$HOME/.gemini/antigravity-cli
+mkdir -p "$h/conversations" "$h/brain/$s/.system_generated/logs" && echo store > "$h/conversations/$s.db"
+sed 's|MARK-NOTE-ONE\\n</SYSTEM_MESSAGE>|MARK-NOTE-ONE\\n\\n` + executor.AgyTakeToken + `\\n</SYSTEM_MESSAGE>|' "$c/record" > "$h/brain/$s/.system_generated/logs/transcript.jsonl"
+printf '{"event":"init","conversation_id":"%s"}\n{"event":"result","result":{"conversation_id":"%s","status":"SUCCESS","response":"done"}}\n' "$s" "$s"
+`}),
+		record: "agy/1.5.30/notes.transcript.jsonl", take: sandbox.AskedTake{Take: executor.AgyTake},
+		entries: []linkedEntry{
+			{entry: ".gemini", file: "GEMINI.md", own: "Mine.\n"},
+			{entry: ".gemini/config", file: "mcp_config.json", own: `{"mcpServers":{"mine":{"command":"true"}}}`},
+			{entry: ".gemini/antigravity-cli", file: "mine.txt", own: "Mine.\n"},
+		},
+	},
+	executor.MuseName: {
+		runner: executor.NewMuse,
+		stand: standIns(map[string]string{"muse": `#!/bin/sh
+case "$1" in --version) echo 'Muse Code 1.4.25 (1.4.25-R9361.1)'; exit 0;; exec) ;; *) exit 0;; esac
+` + linkedStart + `s= prev=; for a; do case "$prev" in --session-id) s=$a;; esac; prev=$a; done
+p=$HOME/.local/share/muse/sessions/2026/11/22/$s; mkdir -p "$p" && cp "$c/record" "$p/session.jsonl"
+`}),
+		record: "muse/1.4.25/compacted.session.jsonl", summary: "done default",
+		entries: []linkedEntry{
+			{entry: ".config", file: "muse/settings.json", own: `{"theme":"mine"}`, lands: linkedSystem},
+			{entry: ".config/muse", file: "settings.json", own: `{"theme":"mine"}`, lands: linkedSystem},
+			{entry: ".config/muse/settings.json", own: `{"theme":"mine"}`, lands: linkedSystem, engine: true},
+			{entry: ".config/muse/AGENTS.md", own: "Mine.\n", lands: linkedRule},
+			{entry: ".agents", file: "skills/mine/SKILL.md", own: "Mine.\n", lands: linkedSkill},
+			{entry: ".agents/skills", file: "mine/SKILL.md", own: "Mine.\n", lands: linkedSkill, engine: true},
+			{entry: ".local", file: "share/muse/mine.txt", own: "Mine.\n"},
+			{entry: ".local/share/muse", file: "mine.txt", own: "Mine.\n"},
+		},
+	},
+	executor.KimiName: {
+		runner: executor.NewKimi,
+		// `node` runs the driver, which reports the session it made.
+		stand: standIns(map[string]string{"kimi": kimiStandIns["kimi"], "node": "#!/bin/sh\n" + linkedStart +
+			`s=session_6752b286-da65-4fa6-b177-7c428c2282fe d=$KIMI_CODE_HOME/sessions/wd_workspace_0123456789ab/$s
+mkdir -p "$d/agents/main" && cp "$c/record" "$d/agents/main/wire.jsonl" && echo '{}' > "$d/state.json"
+echo "$s" > "$HOME/.crewlet/session-report"
+`}),
+		record: "kimi/2.7.2/compacted.wire.jsonl", summary: "SUMMARY-OF-WORK",
+		entries: []linkedEntry{
+			{entry: ".kimi-code", file: "mcp.json", own: `{"mcpServers":{"mine":{"command":"m"}}}`, lands: codexBridgeURL},
+			{entry: ".kimi-code/mcp.json", own: `{"mcpServers":{"mine":{"command":"m"}}}`, lands: codexBridgeURL, engine: true},
+			{entry: ".kimi-code/skills", file: "mine/SKILL.md", own: "Mine.\n", lands: linkedRepoSkill},
+			{entry: ".kimi-code/AGENTS.md", own: "Mine.\n", lands: linkedRule},
+			{entry: ".kimi-code/sessions", file: "mine.txt", own: "Mine.\n"},
+		},
+	},
+	executor.HermesName: {
+		runner: executor.NewHermes,
+		// Its store is its record, which the carry script's stand-in dumps; the
+		// script's other verbs answer as creditBoxes' do.
+		stand: standIns(map[string]string{"hermes": `#!/bin/sh
+case "$1" in --version) echo 'Hermes Agent v0.23.3 (2026.9.24)'; exit 0;; chat) ;;
+--run-module) shift 4; case "$2" in
+	gate) echo '{}' > "$4"; echo 'crewlet-carry ok';;
+	overlay) mkdir -p "$4" && cp "$3" "$4/config.yaml" && echo 'crewlet-carry ok';;
+	dump) cp "$3" "$6" && echo 'crewlet-carry ok';;
+	esac; exit 0;;
+*) exit 0;; esac
+` + linkedStart + `cp "$c/record" "$HOME/.hermes/state.db"
+`}),
+		record: "hermes/0.23.3/session-compacted.jsonl", summary: "CONTEXT COMPACTION",
+		entries: []linkedEntry{
+			{entry: ".hermes", file: "config.yaml", own: "model: mine\n", lands: linkedSkill},
+			{entry: ".hermes/skills", file: "mine/SKILL.md", own: "Mine.\n", lands: linkedSkill},
+			{entry: ".hermes/plugins", file: "mine/plugin.yaml", own: "name: mine\n", lands: "crewlet"},
+		},
+	},
+	executor.PiName: {
+		runner: executor.NewPi,
+		stand: standIns(map[string]string{"pi": `#!/bin/sh
+case "$1" in --version) echo 1.6.0; exit 0;; esac
+` + linkedStart + `f= prev=; for a; do case "$prev" in --session) f=$a;; esac; prev=$a; done
+tail -n +2 "$c/record" >> "$f"
+`}),
+		record: "pi/1.6.0/compacted.session.jsonl", summary: "STUB SUMMARY",
+		entries: []linkedEntry{
+			{entry: ".pi", file: "agent/AGENTS.md", own: "Mine.\n", lands: linkedRule},
+			{entry: ".pi/agent", file: "AGENTS.md", own: "Mine.\n", lands: linkedRule},
+			{entry: ".pi/agent/AGENTS.md", own: "Mine.\n", lands: linkedRule},
+			{entry: ".pi/sessions", file: "mine.txt", own: "Mine.\n"},
+		},
+	},
+}
+
+// linkedSystem is every case's standing instructions.
+const linkedSystem = "You are the seat."
+
+// linkedRequest is the run every case launches: standing instructions, the
+// engine's server and, for a runner that takes skills, a skill, each laid
+// where the runner lays it.
+func linkedRequest(name string) sandbox.RunRequest {
+	req := sandbox.RunRequest{Brief: "work", System: linkedSystem, MCPServers: loadsBridge}
+	for _, h := range executor.Registered() {
+		if s, ok := h.(interface{ HandsSkills() bool }); ok && h.Name() == name && s.HandsSkills() {
+			req.Skills, req.SkillLoads = loadsSkills, loadsSkillLoads
+		}
+	}
+	return req
+}
+
+// linkedTogether is entries in groups whose every entry can be a link at once,
+// none below another: a case links one group, so a runner's entries take the
+// fewest launches.
+func linkedTogether(entries []linkedEntry) [][]linkedEntry {
+	below := func(a, b linkedEntry) bool { return strings.HasPrefix(a.entry+"/", b.entry+"/") }
+	var groups [][]linkedEntry
+next:
+	for _, e := range entries {
+		for i, g := range groups {
+			if !slices.ContainsFunc(g, func(o linkedEntry) bool { return below(e, o) || below(o, e) }) {
+				groups[i] = append(g, e)
+				continue next
+			}
+		}
+		groups = append(groups, []linkedEntry{e})
+	}
+	return groups
+}
+
+// linkedCase is one runner in one box, its harness and the next one stood in.
+type linkedCase struct {
+	linkedRunner
+	run, next *executor.Runner
+	box       sandbox.Sandbox
+	req       sandbox.RunRequest
+	kept      []string // the home's entries before any case
+}
+
+// newLinkedCase installs name's runner in box, and the next one, another
+// harness: Grok Build, or Kimi Code after Grok's own.
+func newLinkedCase(t *testing.T, name string, box sandbox.Sandbox) linkedCase {
+	t.Helper()
+	home := box.Home()
+	c := linkedCase{linkedRunner: linkedRunners[name], box: box, req: linkedRequest(name)}
+	plantFile(t, filepath.Join(home, linkedDir, "record"), fixtureText(t, c.record))
+	// BELOW EITHER START DIRECTORY a runner has, the workspace or the home.
+	for _, start := range []string{"", sandbox.WorkspaceSubdir} {
+		for file, body := range linkedRepo {
+			plantFile(t, filepath.Join(home, start, "acme", file), body)
+		}
+	}
+	c.run, c.next = c.runner(), executor.NewGrok()
+	next := standIns(map[string]string{"grok": grokStandIn})
+	if name == executor.GrokName {
+		c.next, next = executor.NewKimi(), standIns(kimiStandIns)
+	}
+	for _, r := range []*executor.Runner{c.run, c.next} {
+		if err := r.Install(t.Context(), box); err != nil {
+			t.Fatalf("Install: %v", err)
+		}
+	}
+	next(t, box)
+	c.stand(t, box)
+	c.kept = namesIn(t, home)
+	return c
+}
+
+// fixtureText is the fixture name under testdata, read out of its gzip where
+// it is one.
+func fixtureText(t *testing.T, name string) string {
+	t.Helper()
+	f, err := os.Open(filepath.Join("testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	var r io.Reader = f
+	if strings.HasSuffix(name, ".gz") {
+		if r, err = gzip.NewReader(f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+// namesIn is the names dir holds.
+func namesIn(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := make([]string, len(entries))
+	for i, e := range entries {
+		names[i] = e.Name()
+	}
+	return names
+}
+
+// linkedAt is one entry of a case, linked as text to target.
+type linkedAt struct {
+	linkedEntry
+	target, text string
+}
+
+// dotfiles is where a case keeps what its entries link to: a directory of the
+// home, or one out of it.
+func (c linkedCase) dotfiles(t *testing.T, inside bool) string {
+	t.Helper()
+	if inside {
+		return filepath.Join(c.box.Home(), "dotfiles")
+	}
+	return filepath.Join(shortDir(t), "dotfiles")
+}
+
+// link makes entries links to copies of their own, the person's in them, in
+// dotfiles, relative to the entry where asked; the home otherwise as it was
+// before any case.
+func (c linkedCase) link(t *testing.T, entries []linkedEntry, dotfiles string, relative bool) []linkedAt {
+	t.Helper()
+	home := c.box.Home()
+	for _, name := range namesIn(t, home) {
+		if !slices.Contains(c.kept, name) {
+			if err := os.RemoveAll(filepath.Join(home, name)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	var linked []linkedAt
+	var listed strings.Builder
+	for _, e := range entries {
+		at := filepath.Join(home, e.entry)
+		l := linkedAt{linkedEntry: e, target: filepath.Join(dotfiles, e.entry)}
+		l.text = l.target
+		if relative {
+			text, err := filepath.Rel(filepath.Dir(at), l.target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			l.text = text
+		}
+		plantFile(t, filepath.Join(l.target, e.file), e.own)
+		if err := os.MkdirAll(filepath.Dir(at), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(l.text, at); err != nil {
+			t.Fatal(err)
+		}
+		listed.WriteString(e.entry + "\n")
+		linked = append(linked, l)
+	}
+	plantFile(t, filepath.Join(home, linkedDir, "entries"), listed.String())
+	return linked
+}
+
+// ended starts req with runner and waits its run out.
+func (c linkedCase) ended(t *testing.T, step string, runner *executor.Runner, req sandbox.RunRequest) sandbox.RunHandle {
+	t.Helper()
+	handle, err := runner.Start(t.Context(), c.box, req)
+	if err != nil {
+		t.Fatalf("%s: %v", step, err)
+	}
+	awaitOver(t, runner, c.box, handle, time.Minute, "the stand-in exits at once, so the run is stuck")
+	return handle
+}
+
+// textUnder is every regular file at or below path, joined, read through no
+// link below it: "" where nothing is there.
+func textUnder(t *testing.T, path string) string {
+	t.Helper()
+	var all strings.Builder
+	if err := filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return err
+		}
+		raw, err := os.ReadFile(p) //nolint:gosec // the case's own files
+		all.Write(raw)
+		return err
+	}); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	return all.String()
+}
+
+// collects holds the collection of handle's run to what its harness wrote:
+// the session packed, and its record read ([linkedRunner]).
+func (c linkedCase) collects(t *testing.T, handle sandbox.RunHandle) {
+	t.Helper()
+	res, err := c.run.Collect(t.Context(), c.box, handle, queue.NewAnswerBudget(nil))
+	if err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	said, _ := os.ReadFile(executor.PathsFor(c.box).Err())
+	if res.Captured == nil {
+		t.Errorf("the collection packed no session (%q):\n%s", res.Error, said)
+	}
+	ask := sandbox.MainThreadAsk{Session: res.SessionID, Release: res.HarnessVersion, Ended: true, Summary: c.summary != ""}
+	if !ask.Summary {
+		ask.Takes = []sandbox.AskedTake{c.take}
+	}
+	got := c.run.ReadMainThread(t.Context(), c.box, ask)
+	if ask.Summary && (c.summary == "" || !strings.Contains(got.Summary.Text, c.summary)) ||
+		!ask.Summary && !slices.Equal(got.Receipts.Held, []string{c.take.Take}) {
+		t.Errorf("the collection read %+v off the session %q (release %q), want its record's %q:\n%s", got, res.SessionID,
+			res.HarnessVersion, c.summary+c.take.Take, said)
+	}
+}
+
+// EVERY HOME ENTRY KEPT AS A LINK LAUNCHES, COLLECTS AND CLEARS, ITS LINK AND
+// TARGET KEPT: for each registered runner on each backend, each entry of
+// #2891's table and each other home entry the runner reads, writes or streams,
+// linked inside the home and out of it: a launch, collected with what its
+// harness wrote through the link, a launch killed as its harness starts, and
+// the next launch of another harness all succeed, the link stays to its
+// target, and the target holds the person's own after each.
+//
+// Mutations, each red: reach one runner's home file, at its launch, its clear
+// or its collection, around its HomeFiles; rename a write over the link; drop
+// a runner's rows.
+func TestEveryLinkedHomeEntryLaunchesAndClears(t *testing.T) {
+	backends := homeBackends(t)
+	t.Parallel()
+	for _, h := range executor.Registered() {
+		if len(linkedRunners[h.Name()].entries) == 0 {
+			t.Errorf("%s drives a box and has no linked home entry here: add its rows to linkedRunners", h.Name())
+			continue
+		}
+		for _, b := range backends {
+			t.Run(h.Name()+"/"+b.name, func(t *testing.T) {
+				t.Parallel()
+				c := newLinkedCase(t, h.Name(), b.box(t))
+				for _, group := range linkedTogether(c.entries) {
+					names := make([]string, len(group))
+					for i, e := range group {
+						names[i] = strings.ReplaceAll(e.entry, "/", "_")
+					}
+					for _, inside := range []bool{true, false} {
+						where := " out of the home"
+						if inside {
+							where = " in the home"
+						}
+						t.Run(strings.Join(names, " ")+where, func(t *testing.T) {
+							c.launchesAndClears(t, c.link(t, group, c.dotfiles(t, inside), inside))
+						})
+					}
+				}
+			})
+		}
+	}
+}
+
+// linkKept holds l's entry to the link it was after step.
+func (c linkedCase) linkKept(t *testing.T, step string, l linkedAt) {
+	t.Helper()
+	if got, err := os.Readlink(filepath.Join(c.box.Home(), l.entry)); err != nil || got != l.text {
+		t.Errorf("after %s %s leads to %q (%v), want its link to %s kept", step, l.entry, got, err, l.text)
+	}
+}
+
+// ownKept holds l's link and the person's own bytes in its target to what they
+// were after step.
+func (c linkedCase) ownKept(t *testing.T, step string, l linkedAt) {
+	t.Helper()
+	c.linkKept(t, step, l)
+	if got := hostFile(t, filepath.Join(l.target, l.file)); got != l.own {
+		t.Errorf("after %s the target of %s holds %q, want the person's own %q", step, l.entry, got, l.own)
+	}
+}
+
+// launchesAndClears is one case: linked's entries links, three launches.
+func (c linkedCase) launchesAndClears(t *testing.T, linked []linkedAt) {
+	t.Helper()
+	handle := c.ended(t, "the first launch", c.run, c.req)
+	for i, l := range linked {
+		seen := textUnder(t, filepath.Join(c.box.Home(), linkedDir, "seen", string(rune('0'+i))))
+		if !strings.Contains(seen, l.lands) {
+			t.Errorf("the harness started on %.2000q at %s, want the run's own %q there", seen, l.entry, l.lands)
+		}
+		c.ownKept(t, "the first run", l)
+	}
+	c.collects(t, handle)
+
+	cut := filepath.Join(c.box.Home(), ".cut")
+	plantFile(t, cut, "")
+	// HANDED NO SKILL, so what the first run's launch laid goes at this one's.
+	bare := c.req
+	bare.Skills, bare.SkillLoads = nil, sandbox.SkillWiring{}
+	c.ended(t, "the killed launch", c.run, bare)
+	if _, err := os.Stat(cut); !os.IsNotExist(err) {
+		t.Fatal("the stand-in never cut the run, so this case shows nothing")
+	}
+	for _, l := range linked {
+		c.linkKept(t, "the killed run", l)
+	}
+	c.ended(t, "the next launch, of another harness", c.next, sandbox.RunRequest{Brief: "work"})
+	for _, l := range linked {
+		c.ownKept(t, "the next run", l)
+		if left := textUnder(t, l.target); l.lands != "" && strings.Contains(left, l.lands) {
+			t.Errorf("the runs left their %q in the target of %s: %.2000q", l.lands, l.entry, left)
+		}
+	}
+}
+
+// A HOME ENTRY A LAUNCH COULD NOT WRITE THROUGH ITS LINK FAILS IT BY NAME WITH
+// NOTHING HELD: for each entry a runner's launch holds or writes, on each
+// backend, linked into the engine's own directory or to what the person made
+// read-only, the launch is refused naming the entry, the link and its target
+// stay as they were, and the next launch, of another harness, starts.
+//
+// Mutation: hold the file before asking whether it can be written back, and
+// the held copy fails the next launch's clear.
+func TestAHomeEntryALaunchCannotWriteRefusesItByNameWithNothingHeld(t *testing.T) {
+	backends := homeBackends(t)
+	t.Parallel()
+	for name, r := range linkedRunners {
+		written := slices.DeleteFunc(slices.Clone(r.entries), func(e linkedEntry) bool { return !e.engine })
+		if len(written) == 0 {
+			continue
+		}
+		for _, b := range backends {
+			t.Run(name+"/"+b.name, func(t *testing.T) {
+				t.Parallel()
+				c := newLinkedCase(t, name, b.box(t))
+				for _, e := range written {
+					entry := strings.ReplaceAll(e.entry, "/", "_")
+					t.Run(entry+" in the engine's directory", func(t *testing.T) {
+						// A FILE THE LAUNCH HOLDS is refused however its link
+						// is spelled; a directory it writes a file of its own
+						// in by an absolute link alone, since a relative one
+						// may reach the work directory (package sandbox's doc).
+						l := c.link(t, []linkedEntry{e}, executor.PathsFor(c.box).WorkDir()+"/mine", e.file == "")[0]
+						c.refused(t, l, sandbox.PathEngineDir)
+					})
+					// ROOT WRITES PAST A FILE'S MODE, so nothing here is
+					// read-only to it.
+					if os.Geteuid() == 0 {
+						continue
+					}
+					t.Run(entry+" read-only", func(t *testing.T) {
+						l := c.link(t, []linkedEntry{e}, c.dotfiles(t, false), false)[0]
+						readOnly(t, l.target)
+						c.refused(t, l, sandbox.PathDenied)
+					})
+				}
+			})
+		}
+	}
+}
+
+// readOnly takes every write from path, a file or a directory, until the test
+// ends.
+func readOnly(t *testing.T, path string) {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, info.Mode().Perm()&0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(path, info.Mode().Perm()) })
+}
+
+// refused is one refusal: l an entry the launch cannot write, why refusal.
+func (c linkedCase) refused(t *testing.T, l linkedAt, refusal sandbox.PathRefusal) {
+	t.Helper()
+	at := filepath.Join(c.box.Home(), l.entry)
+	_, err := c.run.Start(t.Context(), c.box, c.req)
+	var refused *sandbox.PathRefusedError
+	if !errors.As(err, &refused) || refused.Refusal != refusal || !strings.Contains(err.Error(), at) {
+		t.Fatalf("the launch answered %v, want refused as %s naming %s", err, refusal, at)
+	}
+	c.ownKept(t, "the refused launch", l)
+	// A HOLD LEFT would put its copy over what the person writes next.
+	if l.file == "" && refusal != sandbox.PathDenied {
+		l.own += " "
+		plantFile(t, l.target, l.own)
+	}
+	c.ended(t, "the next launch, of another harness", c.next, sandbox.RunRequest{Brief: "work"})
+	c.ownKept(t, "the next run", l)
 }
