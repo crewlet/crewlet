@@ -135,7 +135,8 @@ func TestTheDashboardWithATrailingSlashRedirectsToTheDashboard(t *testing.T) {
 // where package static holds no dashboard build, the address every guide names
 // answers a page naming how to get one, never a 404; with a build, the build's
 // own shell. Every other file is still a 404. Mutations, red: answer the
-// missing shell with the 404; serve the stand-in over a built shell.
+// missing shell with the 404; serve the stand-in over a built shell; serve it
+// for a shell that is there and cannot be read.
 func TestADashboardlessBuildAnswersTheShellWithHowToGetOne(t *testing.T) {
 	t.Parallel()
 	built := newApp(t, api.Options{Assets: tree()})
@@ -154,6 +155,15 @@ func TestADashboardlessBuildAnswersTheShellWithHowToGetOne(t *testing.T) {
 	}
 	if res := fetch(t, a, "/static/dashboard/assets/missing.js", nil); res.StatusCode != http.StatusNotFound {
 		t.Errorf("a missing asset answered %d, want 404: only the shell has a stand-in", res.StatusCode)
+	}
+
+	unreadable := tree()
+	delete(unreadable, "dashboard/index.html")
+	unreadable["dashboard/index.html/x"] = &fstest.MapFile{}
+	a = newApp(t, api.Options{Assets: unreadable})
+	if res := fetch(t, a, "/dashboard", nil); res.StatusCode != http.StatusNotFound {
+		t.Errorf("a shell that is there and cannot be read answered %d, want 404: the build is broken, not absent",
+			res.StatusCode)
 	}
 }
 
