@@ -50,7 +50,8 @@ the same string. A binary built any other way (`go install`, a local
 
 A well-formed but wrong number (one that skips a version, say) is caught by
 nothing but you: read the tag before pushing it, and if it is wrong, delete it
-and re-tag ([If a release goes wrong](#if-a-release-goes-wrong)).
+and re-tag, which takes an admin ([If a release goes
+wrong](#if-a-release-goes-wrong)).
 
 ---
 
@@ -718,7 +719,7 @@ For other prose titles cannot carry (a migration note, a breaking change), put i
 
 If the bad release is actively harmful (broken binary, wrong contents, a leaked credential), mark the Release as a pre-release so it stops being "Latest", cut the fix immediately, and say so in the fixing release's notes. Container tags are mutable and binaries are not, so re-point `latest` by releasing the fix, not by retagging the image by hand.
 
-Failures that name their cause:
+Failures that name their cause (deleting a tag and re-tagging take an admin, as step 8 says):
 
 - **The tag was refused**, as not semver, not on `main`, or not a release commit: nothing was built. Delete the tag, cut the release commit again (steps 6 to 8) and tag its B.
 - **The binary reports another version**: the stamp did not land. Fix `.goreleaser.yaml`'s `-X` flag or `internal/version`, then re-tag.
