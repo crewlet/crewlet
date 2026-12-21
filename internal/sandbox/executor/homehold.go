@@ -60,15 +60,16 @@ const (
 // heldRefreshSeconds and heldLapseSeconds are the lease of a shared hold's
 // holder on another host, whose records no box here can read: its run's
 // script touches its entry every minute while it lives ([heldRefresh]), and
-// one untouched for two is dead ([heldReap]). Nothing waits on it: it only
+// one untouched for three is dead ([heldReap]). Nothing waits on it: it only
 // says when a dead holder stops keeping the person's own from going back. A
-// minute costs a box one touch per held file, two ride out a refresh missed
-// by a box stalled under load, and hosts sharing a file keep their clocks
-// seconds apart. A run's life has no bound to lease by instead: a turn has a
-// wall-clock cap only where a schedule's timeout_seconds sets one.
+// minute costs a box one touch per held file; three ride out one missed touch
+// plus the loop's own drift (60 sleeps of a second and its work run past the
+// minute) and clocks seconds apart. A run's life has no bound to lease by
+// instead: a turn has a wall-clock cap only where a schedule's
+// timeout_seconds sets one.
 const (
 	heldRefreshSeconds = 60
-	heldLapseSeconds   = 2 * heldRefreshSeconds
+	heldLapseSeconds   = 3 * heldRefreshSeconds
 )
 
 // homeTarget is the shell setting the variable v to the file the home file

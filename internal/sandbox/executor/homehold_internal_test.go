@@ -478,6 +478,19 @@ func (s *sharedBoxes) entries() []string {
 	return left
 }
 
+// A HOLDER'S LEASE OUTLASTS ONE MISSED TOUCH AND ITS LOOP'S DRIFT: two
+// refresh periods pass between touches where one is missed, and the loop's
+// 60 sleeps of a second and its work run past each minute, so a lease of
+// two periods drops a live holder; three leave a period's room.
+//
+// Mutation: a lease of two periods, and this goes red.
+func TestAHoldersLeaseOutlastsOneMissedTouch(t *testing.T) {
+	if heldLapseSeconds < 3*heldRefreshSeconds {
+		t.Errorf("a holder's lease is %d s, refreshed every %d s: one missed touch and the loop's drift outlast it",
+			heldLapseSeconds, heldRefreshSeconds)
+	}
+}
+
 // A DEAD HOLDER NEVER KEEPS THE PERSON'S OWN FROM GOING BACK: a holder on this
 // host whose box's records of the hold are gone, or one on another host whose
 // entry went unrefreshed past the lease, is dropped by the next hold, which
