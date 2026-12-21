@@ -193,7 +193,7 @@ func (d *meetDesk) Wait(ctx context.Context, t *turnctx.Turn, job string, id uui
 		m, err := d.engine.meets.Get(ctx, id)
 		if err != nil {
 			log.WarnContext(ctx, "seat_meet_closer_unread", "meet_id", id.String(), "error", err.Error(),
-				"detail", "the run is told Crewlet closed the meet; read_meet says who did")
+				"detail", "the run is told Crewlet closed the meet; its read of the meet says who did")
 		}
 		out.ClosedBy = m.ClosedBy
 	}
