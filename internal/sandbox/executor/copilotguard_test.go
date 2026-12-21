@@ -1,6 +1,8 @@
 package executor_test
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -605,5 +607,48 @@ func TestACopilotRunIsAskedAboutThePersonsOwnWhileAnotherRunHoldsThem(t *testing
 				t.Errorf("left beside the file: %q", left)
 			}
 		})
+	}
+}
+
+// failsToStart is a box whose run's script is written but never starts: as
+// it fails, the run has saved its own settings over the person's.
+type failsToStart struct {
+	sandbox.Sandbox
+
+	t *testing.T
+}
+
+func (b failsToStart) StartBackground(context.Context, string, sandbox.ExecOptions) (string, error) {
+	if err := os.WriteFile(executor.PathsFor(b.Sandbox).CopilotSettings(), []byte(`{"experimental":true}`), 0o600); err != nil {
+		b.t.Fatal(err)
+	}
+	return "", errors.New("the box would not start the job")
+}
+
+// A RUN THAT FAILS TO START GIVES THE PERSON'S OWN SETTINGS BACK: a start that
+// fails after the run's configuration is written (here as its job would not
+// start) puts back what the run held of the box home, saying why it failed,
+// so nothing of its hold, shared or not, is left beside the file.
+//
+// Mutation: put nothing back where the start fails past the configuration,
+// and this goes red.
+func TestARunThatFailsToStartGivesThePersonsOwnSettingsBack(t *testing.T) {
+	const person = "{\n  \"theme\": \"dark\"\n}\n"
+	runner, box := standInBox(t, executor.NewCopilot(), map[string]string{"copilot": copilotGuardStandIn})
+	paths := executor.PathsFor(box)
+	plant(t, box, map[string]string{".copilot/settings.json": person})
+	_, err := runner.Start(t.Context(), failsToStart{Sandbox: box, t: t}, sandbox.RunRequest{Brief: "go",
+		MCPServers: loadsBridge, Steer: loadsSteer})
+	if err == nil || !strings.Contains(err.Error(), "the box would not start the job") {
+		t.Fatalf("the start answered %v, want its failure", err)
+	}
+	if raw, _ := os.ReadFile(paths.CopilotSettings()); string(raw) != person {
+		t.Errorf("after the failed start the home's settings.json holds %q, want the person's own %q", raw, person)
+	}
+	if left, _ := filepath.Glob(paths.CopilotSettings() + ".crewlet-*"); len(left) != 0 {
+		t.Errorf("left beside the file: %q", left)
+	}
+	if left, _ := filepath.Glob(paths.CopilotHeldSettings() + "*"); len(left) != 0 {
+		t.Errorf("the run's hold stands after its failed start: %q", left)
 	}
 }

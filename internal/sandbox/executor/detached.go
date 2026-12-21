@@ -786,7 +786,7 @@ func shellQuoteAll(paths []string) string {
 // file and the done marker (non-empty, for the reason on [Paths.Done]). Its
 // stdin is closed, or is the brief's file, which ends: with no timer, a
 // headless agent blocked on input would hang forever.
-func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest) (sandbox.RunHandle, error) {
+func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest) (_ sandbox.RunHandle, err error) {
 	if c, ok := r.harness.(resumer); req.Resume != "" && (!ok || !c.Resumes()) {
 		return sandbox.RunHandle{}, fmt.Errorf("executor: %s cannot continue an earlier "+
 			"session, and this run asks it to", r.harness.Name())
@@ -798,13 +798,13 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 		return sandbox.RunHandle{}, fmt.Errorf("executor: the session this run continues, %q, is "+
 			"not a session id a harness names", req.Resume)
 	}
-	if err := r.refuseCarried(req); err != nil {
+	if err = r.refuseCarried(req); err != nil {
 		return sandbox.RunHandle{}, err
 	}
-	if err := r.refuseSearched(req); err != nil {
+	if err = r.refuseSearched(req); err != nil {
 		return sandbox.RunHandle{}, err
 	}
-	if err := r.refuseSkills(req); err != nil {
+	if err = r.refuseSkills(req); err != nil {
 		return sandbox.RunHandle{}, err
 	}
 	// A SECOND WIRING IS A CONTINUING RUN'S ALONE: a run that starts a session
@@ -921,6 +921,15 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	if err != nil {
 		return sandbox.RunHandle{}, err
 	}
+	// A START THAT FAILS FROM HERE ON PUTS BACK what WriteConfig held of the
+	// box home, as WriteConfig's own failure does: a run that never started
+	// has no script to, and a shared hold it kept would keep the person's own
+	// from going back for every other run holding the file.
+	defer func() {
+		if err != nil {
+			err = r.putBackUnstarted(context.WithoutCancel(ctx), box, paths, err)
+		}
+	}()
 	if err = writeRelayWirings(ctx, box, paths, req); err != nil {
 		return sandbox.RunHandle{}, err
 	}
@@ -991,6 +1000,24 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 		"session", session.ID, "continues", session.Continues, "carried", req.Carried != nil)
 	return sandbox.RunHandle{CommandID: pid, SessionID: session.ID, FreshSessionID: session.Fresh,
 		MemoryLaunch: memoryLaunch, SearchedNotWritten: notWritten, HomeLeft: homeLeft}, nil
+}
+
+// putBackUnstarted puts back what the harness's run held of the box home
+// ([homeKeeper]) where the run failed to start after [Harness.WriteConfig],
+// answering err with what would not go back joined to it.
+func (r *Runner) putBackUnstarted(ctx context.Context, box sandbox.Sandbox, paths Paths, err error) error {
+	k, ok := r.harness.(homeKeeper)
+	if !ok {
+		return err
+	}
+	res, putErr := sourced(ctx, box, paths, k.homeRestore(paths))
+	if putErr == nil && res.ExitCode != 0 {
+		putErr = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
+	}
+	if putErr != nil {
+		return errors.Join(err, fmt.Errorf("executor: putting back the box home's own files the run held: %w", putErr))
+	}
+	return err
 }
 
 // writeSearched writes each of searched into box, the i-th written at
