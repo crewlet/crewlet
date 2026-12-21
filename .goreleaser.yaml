@@ -41,13 +41,13 @@ project_name: crewlet
 # clean for goreleaser's own checks; dist/ is not used because goreleaser owns
 # and cleans it.
 #
-# Each hook runs its `go run` for the machine goreleaser runs on: `make image`
-# sets GOOS=linux to pick its target, which a hook would otherwise inherit and
-# build a program its host cannot run.
+# Each hook runs its `go run` for the machine goreleaser runs on, through
+# `env -u`: `make image` sets GOOS=linux to pick its target, which a hook would
+# otherwise inherit and build a program its host cannot run. A hook is a
+# string run without a shell; the `cmd:`/`env:` form is goreleaser Pro's.
 before:
   hooks:
-    - cmd: go run ./scripts/notices -out build/notices/THIRD_PARTY_NOTICES.txt -main ./cmd/crewlet,./internal/notehelper -targets linux/amd64,linux/arm64,darwin/amd64,darwin/arm64
-      env: ["GOOS={{ .Runtime.Goos }}", "GOARCH={{ .Runtime.Goarch }}"]
+    - env -u GOOS -u GOARCH go run ./scripts/notices -out build/notices/THIRD_PARTY_NOTICES.txt -main ./cmd/crewlet,./internal/notehelper -targets linux/amd64,linux/arm64,darwin/amd64,darwin/arm64
     # The note helper a box runs, one build per box platform, into the archives
     # and the image (internal/notehelper/helperbuild's recipe). Built here, not
     # as a `builds` entry, because every archive carries both linux builds (a
@@ -56,8 +56,7 @@ before:
     # with the tag, for an engine `go install …@<tag>` builds to recognise
     # them, and their source digest written for the engine's stamp below
     # (`go doc ./internal/notehelper/helpersource`).
-    - cmd: go run ./scripts/notehelper -out build/notehelper -release {{ if .IsSnapshot }}{{ .Version }}{{ else }}{{ .Tag }}{{ end }} -digest-file build/notehelper.digest
-      env: ["GOOS={{ .Runtime.Goos }}", "GOARCH={{ .Runtime.Goarch }}"]
+    - env -u GOOS -u GOARCH go run ./scripts/notehelper -out build/notehelper -release {{ if .IsSnapshot }}{{ .Version }}{{ else }}{{ .Tag }}{{ end }} -digest-file build/notehelper.digest
 
 builds:
   - id: crewlet

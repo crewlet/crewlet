@@ -88,7 +88,7 @@ func TestEveryReleaseArchiveCarriesTheHelpersItsBoxesRun(t *testing.T) {
 // goreleaser fails on a file that is missing, but a hook or ldflag deleted
 // fails nothing until an executor launch. Mutations, red: drop the hook's
 // -release or -digest-file, or the engine's digest stamp; read another file;
-// let the hook inherit the build's GOOS.
+// let a hook inherit the build's GOOS.
 func TestAReleaseStampsItsHelpersWithItsTagAndItsEngineWithTheirSource(t *testing.T) {
 	t.Parallel()
 	raw, err := os.ReadFile(filepath.Join(sourcetree.Root(t), ".goreleaser.yaml"))
@@ -97,10 +97,7 @@ func TestAReleaseStampsItsHelpersWithItsTagAndItsEngineWithTheirSource(t *testin
 	}
 	var release struct {
 		Before struct {
-			Hooks []struct {
-				Cmd string   `yaml:"cmd"`
-				Env []string `yaml:"env"`
-			} `yaml:"hooks"`
+			Hooks []string `yaml:"hooks"`
 		} `yaml:"before"`
 		Builds []struct {
 			ID      string   `yaml:"id"`
@@ -110,17 +107,17 @@ func TestAReleaseStampsItsHelpersWithItsTagAndItsEngineWithTheirSource(t *testin
 	if err = yaml.Unmarshal(raw, &release); err != nil {
 		t.Fatal(err)
 	}
-	var hook, env []string
+	// EVERY HOOK RUNS FOR THE HOST: `make image` sets GOOS=linux for
+	// goreleaser, and a hook inheriting it builds a program its host cannot run.
+	host := []string{"env", "-u", "GOOS", "-u", "GOARCH", "go", "run"}
+	var hook []string
 	for _, h := range release.Before.Hooks {
-		if f := strings.Fields(h.Cmd); len(f) > 2 && f[0] == "go" && f[2] == "./scripts/notehelper" {
-			hook, env = f, h.Env
+		f := strings.Fields(h)
+		if len(f) < len(host) || !slices.Equal(f[:len(host)], host) {
+			t.Errorf("the before hook %q runs for the build's target, want it to start %q", h, strings.Join(host, " "))
 		}
-	}
-	// THE HOOK RUNS FOR THE HOST: `make image` sets GOOS=linux for goreleaser,
-	// and a hook inheriting it builds a helper builder its host cannot run.
-	for _, want := range []string{"GOOS={{ .Runtime.Goos }}", "GOARCH={{ .Runtime.Goarch }}"} {
-		if !slices.Contains(env, want) {
-			t.Errorf("the helpers' hook sets %q, without %s", env, want)
+		if slices.Contains(f, "./scripts/notehelper") {
+			hook = f
 		}
 	}
 	flag := func(name string) string {
@@ -131,7 +128,7 @@ func TestAReleaseStampsItsHelpersWithItsTagAndItsEngineWithTheirSource(t *testin
 	}
 	digestFile := flag("-digest-file")
 	if hook == nil || digestFile == "" {
-		t.Fatalf("no before hook runs ./scripts/notehelper with -digest-file: %+v", release.Before.Hooks)
+		t.Fatalf("no before hook runs ./scripts/notehelper with -digest-file: %q", release.Before.Hooks)
 	}
 	for _, b := range release.Builds {
 		if b.ID != "crewlet" {
