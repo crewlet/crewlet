@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"os"
@@ -275,6 +276,59 @@ func TestGrokPrunesWhatACallLeaves(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(home, rel)); !os.IsNotExist(err) {
 			t.Errorf("%s outlived the prune (%v): the next call of the seat would find it", rel, err)
 		}
+	}
+}
+
+// GROK SIGNS IN WITH ITS OWN `grok login`, and what that writes to
+// ~/.grok/auth.json, one `cursor::session` entry (measured on 2.0.25,
+// harnessprofile/testdata/grok/refresh.measured.txt), is the entry's login: a
+// stand-in taking exactly those arguments writes that file and the config
+// file the real one leaves beside it, and only the login reaches credentials/.
+//
+// Mutations, each red: drop login_args (the login is refused), add --oauth to
+// it (the stand-in refuses), name another login file throughout the profile
+// (nothing was left where the entry reads its login).
+func TestGrokSignsInWithItsOwnLoginCommand(t *testing.T) {
+	t.Parallel()
+	claims := base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"user_01FAKE","exp":4102444800}`))
+	login, err := json.Marshal(map[string]any{"cursor::session": map[string]any{
+		"key": "eyJhbGciOiJub25lIn0." + claims + ".c2ln", "auth_mode": "oidc",
+		"refresh_token": "fake-refresh", "expires_at": "2100-01-01T00:00:00Z",
+		"user_id": "user_01FAKE", "email": "nobody@example.com",
+		"oidc_issuer": "https://cursor.com", "api_origin": "https://api2.cursor.sh",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// In a directory of its own: the entry keeps its state under <StateDir>/grok.
+	bin := filepath.Join(t.TempDir(), "grok")
+	script := "#!/bin/sh\n[ \"$*\" = login ] || { echo \"grok: unexpected arguments: $*\" >&2; exit 2; }\n" +
+		"mkdir -p \"$HOME/.grok\" || exit 1\nprintf '%s' '" + string(login) + "' > \"$HOME/.grok/auth.json\"\n" +
+		"printf 'model = \"grok-4\"\\n' > \"$HOME/.grok/config.toml\"\n"
+	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil { //nolint:gosec // the case's own stand-in
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	t.Cleanup(func() { forgetWorkspace(dir) })
+	p, err := New(Config{Key: "grok", Model: "grok-4", Harness: "grok", StateDir: dir,
+		Timeout: 20 * time.Second, MaxConcurrent: 1, Auth: Auth{Mode: AuthSubscription},
+		Overrides: map[string]any{"binary": bin}})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	var errOut bytes.Buffer
+	if err := p.BrokerLogin(t.Context(), ownTime, nil, &bytes.Buffer{}, &errOut); err != nil {
+		t.Fatalf("crewlet llm login: %v\n%s", err, errOut.String())
+	}
+	kept, err := os.ReadFile(filepath.Join(p.ws.CredentialsDir(), "auth.json"))
+	if err != nil {
+		t.Fatalf("the login grok login wrote is not the entry's: %v", err)
+	}
+	if !bytes.Equal(kept, login) {
+		t.Errorf("the entry's login is %s, want what grok login wrote, %s", kept, login)
+	}
+	if _, err := os.Stat(filepath.Join(p.ws.CredentialsDir(), "config.toml")); !os.IsNotExist(err) {
+		t.Errorf("the harness's config reached credentials/ (%v): only the login is the entry's", err)
 	}
 }
 

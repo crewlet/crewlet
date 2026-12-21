@@ -2592,8 +2592,10 @@ grok:
   # stopped at that line and fails, rather than passing off what it had
   # written as an answer.
   failure_markers: ["a headless run cannot ask for approval"]
-  # The login file: `grok login --device-auth` signs in through Cursor's site
-  # and writes it (measured on 2.0.25 against a stand-in, the record below).
+  # The login file: `grok login` signs in through Cursor's site and writes it
+  # and nothing else of the login (measured on 2.0.25 against a stand-in, the
+  # record below). Bare, so the harness picks its route: --device-auth and
+  # --oauth signed in the same way there, with a terminal or without one.
   credential_paths: [".grok/auth.json"]
   # What a call leaves in the seat's home, measured on 2.0.15: agent-host/
   # (the daemon's state, every session's store, transcripts, leases, logs),
@@ -2662,6 +2664,8 @@ grok:
   # Where the key is sent, and the models list fetched from (measured on
   # 2.0.15: each call asks the base's /v1/api-key first).
   identity_env: ["GROK_XAI_API_BASE_URL", "GROK_MODELS_BASE_URL"]
+  # `grok login`, which writes credential_paths' file (above).
+  login_args: ["login"]
   # The harness's own framing of what the API refused, measured on 2.0.15
   # with the API at a local stand-in: a 402 reads "Internal error: {"message":
   # "API error (status 402 Payment Required): …", and a 429 is relayed as the

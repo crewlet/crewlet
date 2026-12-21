@@ -95,7 +95,7 @@ export const HARNESS_FACTS: Readonly<Record<string, HarnessFacts>> = {
     binary: "grok",
     signIns: ["api-key", "host-login"],
     keyEnv: "XAI_API_KEY",
-    login: "adopt",
+    login: "command",
     efforts: ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
   },
   "muse-code": {

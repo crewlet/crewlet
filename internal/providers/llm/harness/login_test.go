@@ -1214,7 +1214,7 @@ func TestALogoutIsNotUndoneByTheConfiguredBundle(t *testing.T) {
 
 // THE WAY BACK FROM A LOGOUT IS WHAT THE PROFILE OFFERS. The decline and the
 // notice once named `crewlet llm login <key>` to every entry, including ones
-// whose harness declares no login subcommand (qwen-code, grok), so the first
+// whose harness declares no login subcommand (qwen-code), so the first
 // remedy an operator tried refused. Each route is named exactly when the
 // profile has what it needs, and an import, which needs nothing, always is.
 //

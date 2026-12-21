@@ -26,6 +26,22 @@
 # written. xAI's own sign-in (auth.x.ai) was not reached: with the sign-in
 # chooser's flag unanswered both flags chose Cursor.
 #
+# The login command (M): bare `grok login`, `--device-auth` and `--oauth`,
+# each with stdin a terminal (under script(1)) and not, printed the same
+# "Open this URL in a browser to sign in:" and a cursor.com/loginDeepControl
+# address, polled /auth/poll, printed "✓ Signed in" and exited 0, leaving the
+# entry above. Of the login, a fresh home held only .grok/auth.json and its
+# two lock files (auth.json.lock, auth.json.commit.lock).
+#
+# `crewlet llm login <grok entry>` (M), with login_args [login]: it ran that
+# command in the entry's login home, the address on its stderr, printed
+# "Login written to <state_dir>/grok/credentials", and credentials/ held
+# auth.json alone (with the engine's own .crewlet-login record); the login
+# home's config.toml and lock files stayed there. With no login_args it
+# refused, naming `-from-host`. `-capture-token` refuses either way: the
+# profile names no token_env, so grok takes no headless token, and it says
+# so, minting nothing.
+#
 # Requests (M): POST api2.cursor.sh/oauth/token, JSON {"grant_type":
 # "refresh_token", "refresh_token"}, no client id; then GET
 # /auth/grok-build-xai-team and /auth/grok-build-terms with the new token.

@@ -122,8 +122,8 @@ func (p *Provider) loginLeftNothing() error {
 func (p *Provider) CaptureToken(ctx context.Context, stamp Stamper, in io.Reader, errOut io.Writer) (string, error) {
 	if len(p.profile.CaptureTokenArgs) == 0 {
 		// The login route this harness has ([Provider.loginRemedy]): Qwen Code
-		// and Grok declare no login subcommand, so "run `crewlet llm login`"
-		// sent them to a second refusal.
+		// declares no login subcommand, so "run `crewlet llm login`" sent it
+		// to a second refusal.
 		return "", fmt.Errorf("%w: the %q harness mints no headless token, so sign it in "+
 			"with a login instead: %s", ErrNoLoginCommand, p.harness, p.loginRemedy(nil))
 	}
@@ -839,8 +839,8 @@ func (p *Provider) headlessTokenRoute() string {
 // credential directory — what ends a logout — as THIS PROFILE offers them.
 //
 // From the profile, never a fixed list: a fixed list named `crewlet llm login
-// <key>` to an entry whose harness declares no login subcommand (qwen-code,
-// grok), and the one remedy offered first was a command that refuses.
+// <key>` to an entry whose harness declares no login subcommand (qwen-code),
+// and the one remedy offered first was a command that refuses.
 // `-from-host` needs a login it can find in a person's home, the harness's own
 // export or a file the profile names; an import needs nothing, so it is always
 // there.
