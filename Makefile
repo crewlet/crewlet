@@ -383,9 +383,12 @@ $(UI_BUILT): $(UI_SOURCES) $(UI_LIST)
 
 # A MISSING list starts as git's index, dated long ago, and is then compared
 # like any other: a source deleted before the first make still rebuilds, and a
-# CI leg, whose tree is the index, keeps the build it downloaded. `+` runs this under `make -n` too, which would otherwise always report a
-# rebuild. git writes the list, not $(UI_SOURCES): as one shell argument it
-# nears Linux's 128 KiB limit.
+# CI leg, whose tree is the index, keeps the build it downloaded. It misses a
+# deletion already in the index while an older build is there, as after `make
+# clean`, or build/ removed by hand, or on a tag's checkout. `+` runs this
+# under `make -n` too, which would otherwise always report a rebuild. git
+# writes the list, not $(UI_SOURCES): as one shell argument it nears Linux's
+# 128 KiB limit.
 .PHONY: FORCE
 FORCE:
 $(UI_LIST): FORCE
@@ -404,8 +407,14 @@ $(UI)/node_modules: $(UI)/package-lock.json | require-npm
 	cd $(UI) && npm ci
 	@touch $(UI)/node_modules
 
+# The build is three, and the FIRST writes UI_BUILT: one that fails later would
+# leave it newer than every source, and the next make would keep a stale
+# static/protocol. So a failure removes it. Here rather than in UI_BUILT's
+# rule, whose $(MAKE) line runs under `make -n`, and for dashboard-check too.
+UI_BUILD = (cd $(UI) && npm run build) || { rm -f $(UI_BUILT); exit 1; }
+
 dashboard: $(UI)/node_modules $(UI_LIST) ## build the dashboard into static/dashboard, static/artifacts and static/protocol (commit the result)
-	cd $(UI) && npm run build
+	$(UI_BUILD)
 
 dashboard-dev: $(UI)/node_modules ## run the dashboard dev server against a local engine on :8000
 	cd $(UI) && npm run dev
@@ -457,7 +466,7 @@ dashboard-lint: $(UI)/node_modules ## check the dashboard's formatting (ci: dash
 # drops the staged-only lines (`grep -v '^. '`, an unchanged second column)
 # for the same reason: what it prints is the drift and nothing else.
 dashboard-check: $(UI)/node_modules $(UI_LIST) ## fail if static/dashboard, static/artifacts or static/protocol is not what dashboard/ builds (ci: dashboard)
-	cd $(UI) && npm run build
+	$(UI_BUILD)
 	@untracked="$$(git ls-files --others -- $(UI_OUT))" || exit 1; \
 	if ! git diff --exit-code -- $(UI_OUT) || [ -n "$$untracked" ]; then \
 	  { echo; \
