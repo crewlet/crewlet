@@ -7630,8 +7630,9 @@ page handed out. Also served as the `executor_sessions` query.
   `lost`. The rest is sent only where the ending establishes it:
   - `decision`: the reviewer's. `completed_work`: the reviewer's. `blocked_on`:
     the executor's. `answer`: the engine's answer to a colleague's ask.
-  - `delivered`: whether the reply reached the party waiting; `delivered_to`: the
-    surface it was owed on (sent whether or not it went).
+  - `delivered`: whether the reply reached every party waiting; `delivered_to`:
+    the surface it was owed on (sent whether or not it went); `delivered_also`:
+    each further surface it was owed on, where it owed several writers.
   - `delivery_unknown`: whether it went is not known (the turn's call record was
     cut to stay bounded and the kept calls show no delivery); never beside
     `delivered`.

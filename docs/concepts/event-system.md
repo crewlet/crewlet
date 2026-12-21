@@ -791,7 +791,10 @@ agent_turn_joined          # what became of a wake the engine handed this
                            # wake_id, trigger_ids, written_by,
                            # written_by_kind, written_on, owes_answer and
                            # sent_at, never the message's words, which its
-                           # conversation keeps
+                           # conversation keeps. A wake the run handed back
+                           # with `hand_back_message` gets one more, `handed_back`,
+                           # under an id of its own: its delivery runs as its
+                           # writer's own turn
 agent_phase_started
 agent_phase_completed      # one phase's durable record: prompts, response,
                            # tool calls, and `rounds[]` — each provider call's

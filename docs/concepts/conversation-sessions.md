@@ -45,8 +45,8 @@ has the mechanism):
   brief, relaunch reseed, and the brief a continued session gets after its lead)
   carries `## How this conversation's earlier turns
   ended` above `## Task`. For each turn, oldest first: its outcome and its
-  reviewer's last word; whether its reply reached the party waiting and on what
-  surface, or that this is not known; what its reviewer said landed; what blocked
+  reviewer's last word; whether its reply reached each party waiting and on what
+  surfaces, every one it owed named, or that this is not known; what its reviewer said landed; what blocked
   it; who stopped it and why; what failed, as the engine recorded it; that its
   newest session was not kept, and why; the engine's answer to a colleague's ask
   it took up; and what it was asked. A reply that reached the party waiting is

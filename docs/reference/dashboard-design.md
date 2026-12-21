@@ -1928,7 +1928,7 @@ Under them are the seat's **Sessions** (`session=` opens one): every turn whose 
 The chosen session is subtitled with its conversation's KEY, the conversation's only identity, with a Worklet task's uuid cut to its head (`work:task:4d631f6d`) and a schedule's parts printed as written (`schedule/unit/eng/weekly report`, not `weekly%20report`), the whole key on the cell's title; or "No conversation". Then comes the engine's account of how the turn ended, as the list's row last read says it (a turn's end is recorded with no new capture, so it reaches the list's poll and never the transcript), each only where the ending carries it:
 
 - the decision;
-- whether its reply reached the party waiting and on what surface, that it did not, or that this is not known;
+- whether its reply reached each party waiting and on what surfaces, every one named, that it did not, or that this is not known;
 - that its newest session was not kept, and why;
 - its answer to a colleague; what landed, what blocked it, who stopped it and why, the failure;
 - what is kept of the session and its size, and a link to the turn;
