@@ -1,8 +1,8 @@
 name: release-commit
 
-# Cuts a release's commits (RELEASING.md, "Cutting a release"): on a commit main
-# has merged, B adds the dashboard build and R removes it again, pushed as the
-# branch release/<version>. A person opens that branch's pull request, merges it
+# Cuts a release's commits (RELEASING.md, "Cutting a release"): on the main
+# commit it is dispatched at, B adds the dashboard build and R restores that
+# commit's tree, pushed as the branch release/<version>. A person opens that branch's pull request, merges it
 # as a merge commit, and tags B. scripts/release-commit.sh makes the two
 # commits and says why a tag needs them; release.yml holds the tag to them.
 #
@@ -10,6 +10,11 @@ name: release-commit
 # dependabot-dashboard.yml: `build` runs `npm ci` and the bundler with a
 # read-only token and hands `commit` a directory of files; `commit` holds the
 # write token and runs only git and this repository's script, never npm.
+#
+# MAIN'S OWN COMMIT, NEVER ONE NAMED BY AN INPUT: a dispatch runs with the
+# default branch's cache scope, so code from a commit main has not merged,
+# built here, could poison the cache main's own workflows restore. Both jobs
+# refuse a dispatch from any other ref and check out the commit it ran at.
 #
 # THE PUSH USES GITHUB_TOKEN, which starts no workflow run, and none is wanted:
 # the pull request a person opens from the branch is what runs ci.yml. Its
@@ -20,10 +25,6 @@ on:
     inputs:
       version:
         description: The release version, v<major>.<minor>.<patch>[-<pre-release>]
-        required: true
-        type: string
-      commit:
-        description: The full SHA of the main commit to release
         required: true
         type: string
 
@@ -40,9 +41,15 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
+      - &on-main
+        name: refuse a dispatch from anywhere but main
+        run: |
+          [ "$GITHUB_REF" = refs/heads/main ] || {
+            echo "::error::dispatch release-commit from main, not ${GITHUB_REF}: it releases the main commit it runs at"
+            exit 1
+          }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.commit }}
           persist-credentials: false
       # Node as ci.yml runs it (its `&setup-node` says why `latest`); no
       # cache, as release.yml builds: what a tag carries is built from the
@@ -70,11 +77,10 @@ jobs:
     permissions:
       contents: write
     steps:
-      # Full history and tags: the script refuses a commit main has not merged
-      # and a version already tagged.
+      - *on-main
+      # Full history and tags: the script refuses a version already tagged.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.commit }}
           fetch-depth: 0
       # Into a directory of its own, then only the two trees copied over the
       # checkout: the artifact decides the files' bytes and nothing about where
@@ -86,12 +92,7 @@ jobs:
       - name: commit B and R
         env:
           VERSION: ${{ inputs.version }}
-          COMMIT: ${{ inputs.commit }}
         run: |
-          [ "$(git rev-parse HEAD)" = "$COMMIT" ] || {
-            echo "::error::the commit input must be a full SHA; it checked out $(git rev-parse HEAD)"
-            exit 1
-          }
           # Whatever is not tracked goes, so the build's files are the
           # artifact's alone; what main tracks there stays for the script's
           # clean-checkout check.

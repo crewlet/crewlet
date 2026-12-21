@@ -178,9 +178,9 @@ provenance the OIDC identity carries and produces binaries nobody checksummed.
 
 6. **Merge to `main`, then cut the release commit.** A tag's commit carries
    the dashboard build that `go install …@v0.2.0` embeds, in a commit of its
-   own, so `main` need not commit it. Run **Actions → release-commit** with the version and the full
-   SHA of the `main` commit to release. It builds the dashboard and pushes the
-   branch `release/v0.2.0` with two commits on that SHA: B adds the build, R
+   own, so `main` need not commit it. Run **Actions → release-commit** on `main` with the version. It
+   releases the `main` commit it runs at, builds the dashboard and pushes the
+   branch `release/v0.2.0` with two commits on that commit: B adds the build, R
    removes it again (`scripts/release-commit.sh` says why both).
 
 7. **Open the branch's pull request and merge it as a merge commit.** Open it
