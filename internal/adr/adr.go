@@ -247,9 +247,8 @@ func Load(root string) ([]Record, error) {
 		}
 		if prior, dup := byNumber[n]; dup {
 			return nil, fmt.Errorf("adr: %s and %s are both numbered %04d, so "+
-				"a citation of ADR-%04d reaches two different decisions; number "+
-				"the newer one by its pull request and move every citation "+
-				"that means it", prior, e.Name(), n, n)
+				"a citation of ADR-%04d reaches two different decisions; a "+
+				"second decision is a pull request of its own, numbered by it", prior, e.Name(), n, n)
 		}
 		byNumber[n] = e.Name()
 		rec, err := parse(filepath.Join(dir, e.Name()), e.Name(), n)
