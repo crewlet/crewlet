@@ -81,7 +81,18 @@ check "a record taking the next free number fails, naming it" fail "$r" 2950 "02
 r="$(newrepo renumber)"
 git -C "$r" mv adr/0216-an-old-decision.md adr/0217-an-old-decision.md
 commit "$r" "docs(adr): renumber a record"
-check "a renumbered record fails" fail "$r" 2950 "0217-an-old-decision.md"
+check "a renumbered record fails" fail "$r" 2950 "removes 0216-an-old-decision.md"
+
+r="$(newrepo own-number)"
+git -C "$r" mv adr/0216-an-old-decision.md adr/2950-an-old-decision.md
+commit "$r" "docs(adr): renumber a record"
+check "a record renumbered to its own pull request's number fails" fail "$r" 2950 \
+	"removes 0216-an-old-decision.md"
+
+r="$(newrepo removed)"
+git -C "$r" rm -q adr/0216-an-old-decision.md
+commit "$r" "docs(adr): remove a record"
+check "a removed record fails, naming it" fail "$r" 2950 "removes 0216-an-old-decision.md"
 
 r="$(newrepo edits)"
 echo edited >>"$r/adr/0216-an-old-decision.md"
@@ -104,6 +115,26 @@ git -C "$r" checkout -q change
 echo new >"$r/adr/2950-a-new-decision.md"
 commit "$r" "docs(adr): add a record"
 check "a record the base gained since is not this pull request's" pass "$r" 2950
+
+# Mutation, red: diff from the base rather than the merge base.
+r="$(newrepo base-renamed)"
+git -C "$r" checkout -q main
+git -C "$r" mv adr/0216-an-old-decision.md adr/0216-a-retitled-decision.md
+commit "$r" "docs(adr): another pull request retitles a record"
+git -C "$r" checkout -q change
+echo edited >>"$r/adr/0216-an-old-decision.md"
+commit "$r" "docs(adr): edit"
+check "a record the base retitled since is not this pull request's" pass "$r" 2950
+
+# Mutation, red: drop the README skip.
+r="$(newrepo readme)"
+git -C "$r" checkout -q main
+git -C "$r" rm -q adr/README.md
+commit "$r" "docs(adr): drop the README"
+git -C "$r" checkout -q -B change main
+echo index >"$r/adr/README.md"
+commit "$r" "docs(adr): add the README"
+check "adding the README passes" pass "$r" 2950
 
 r="$(newrepo usage)"
 check "a pull request that is not a number fails" fail "$r" "abc" "not a pull request number"

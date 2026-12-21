@@ -760,7 +760,8 @@ signoff-test: ## run the sign-off gate's own suite (ci: sign-off)
 # request's number (adr/README.md). It needs the number, which a checkout does
 # not know, so `make check` runs only its suite; ci.yml passes the pull
 # request's own base, head and number.
-adr-number-check: ## fail if a record this branch adds is not numbered PR=<its pull request> (ci: sign-off)
+adr-number-check: ## fail if a record this branch adds is not numbered by its pull request (PR=<n>) (ci: sign-off)
+	@git fetch -q origin main
 	@scripts/check-adr-numbers.sh origin/main HEAD "$(PR)"
 
 adr-number-test: ## run the ADR number gate's own suite (ci: sign-off)
