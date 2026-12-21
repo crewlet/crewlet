@@ -78,7 +78,9 @@ type MeetCaller struct {
 
 // MeetParticipant is one seat of a meet and where it stands.
 type MeetParticipant struct {
-	Seat     string `json:"seat"`
+	Seat string `json:"seat"`
+	// Run is a run participant's turn id, empty for a seat's.
+	Run      string `json:"run,omitempty"`
 	Needed   bool   `json:"needed,omitempty"`
 	State    string `json:"state"`
 	How      string `json:"how,omitempty"`
@@ -160,9 +162,9 @@ func utcOrZero(t time.Time) time.Time {
 // WHAT A MEET'S RECORD MAY HOLD: its widest is a small value read at the term
 // ([SmallValueBytes]); internal/coord/kv's widest-record test weighs it.
 
-// MaxMeetParticipants is the most seats one meet holds, the caller's own
-// included: internal/meet's MaxColleagues and the caller, which its tests hold
-// this to.
+// MaxMeetParticipants is the most participants one meet holds, seats and runs
+// together, the caller's own included: internal/meet's MaxColleagues and the
+// caller, which its tests hold this to.
 const MaxMeetParticipants = 8
 
 // MaxMeetSummaryBytes is the most the title takes as stored: internal/meet's
@@ -191,8 +193,9 @@ const MaxMeetWorkItemBytes = 1 << 10
 // stored: a kind, a seat handle or a login, and two lists of iam's few grants.
 const MaxMeetWorkingForBytes = 1 << 10
 
-// Check refuses a meet that names no id, holds more seats than
-// [MaxMeetParticipants], names a seat twice, or has a field past its bound
+// Check refuses a meet that names no id, holds more participants than
+// [MaxMeetParticipants], names one twice (a seat, or a run of it), or has a
+// field past its bound
 // as stored ([ErrValueTooLarge]). It reads no code: internal/meet holds the
 // vocabularies, and a newer build's code rides this build's writes whole.
 func (m Meet) Check() error {
@@ -200,7 +203,7 @@ func (m Meet) Check() error {
 	case m.ID == uuid.Nil:
 		return errors.New("coord: a meet needs an id")
 	case len(m.Participants) > MaxMeetParticipants:
-		return fmt.Errorf("%w: a meet of %d seats, past the %d it holds", ErrValueTooLarge,
+		return fmt.Errorf("%w: a meet of %d participants, past the %d it holds", ErrValueTooLarge,
 			len(m.Participants), MaxMeetParticipants)
 	case len(m.Confirmations) > MaxMeetParticipants:
 		return fmt.Errorf("%w: a meet of %d confirmations, past the %d it holds", ErrValueTooLarge,
@@ -240,10 +243,11 @@ func (m Meet) Check() error {
 		if err := p.check(); err != nil {
 			return err
 		}
-		if seen[p.Seat] {
-			return fmt.Errorf("coord: a meet names the seat %q twice", p.Seat)
+		key := p.Seat + "/" + p.Run
+		if seen[key] {
+			return fmt.Errorf("coord: a meet names the participant %q (run %q) twice", p.Seat, p.Run)
 		}
-		seen[p.Seat] = true
+		seen[key] = true
 	}
 	confirmed := map[string]bool{}
 	for _, c := range m.Confirmations {
@@ -275,7 +279,7 @@ func (p MeetParticipant) check() error {
 		field, value string
 		max          int
 	}{
-		{"seat", p.Seat, iam.MaxLogin}, {"state", p.State, MaxMeetCodeBytes},
+		{"seat", p.Seat, iam.MaxLogin}, {"run", p.Run, MaxMeetIDBytes}, {"state", p.State, MaxMeetCodeBytes},
 		{"way of joining", p.How, MaxMeetCodeBytes}, {"launch", p.LaunchID, MaxMeetIDBytes},
 		{"turn", p.TurnID, MaxMeetIDBytes}, {"claiming node", claim.Node, MaxNodeIDBytes},
 		{"reason", p.Reason, MaxMeetCodeBytes}, {"waiting job", waiting.Job, MaxMeetIDBytes},

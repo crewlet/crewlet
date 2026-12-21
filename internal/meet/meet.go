@@ -2,12 +2,15 @@ package meet
 
 import (
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/named"
 )
 
@@ -33,7 +36,8 @@ type Meet struct {
 	Caller Caller
 	// Depth is the call's delegation depth, charged once at the call.
 	Depth int
-	// Participants is every seat in the meet, the caller first.
+	// Participants is every seat in the meet, the caller first, then each
+	// called seat and each called run of the caller's seat.
 	Participants []Participant
 
 	// Seq numbers every message, the engine's included, so one order holds for
@@ -69,9 +73,15 @@ type Caller struct {
 	LaunchID string
 }
 
-// Participant is one seat of a meet and where it stands.
+// Participant is one seat of a meet, or one run of the caller's seat, and
+// where it stands. [Participant.Key] names it.
 type Participant struct {
 	Seat string
+	// Run is the turn id of a run participant: a run of the caller's seat the
+	// call named, which joins in that run and is never started. Empty for a
+	// seat participant. A run's turn id is the run's for every launch, as
+	// `list_runs` shows it.
+	Run string
 	// Needed is whether the caller needs the seat: a needed seat that cannot
 	// join starts nothing.
 	Needed bool
@@ -130,18 +140,43 @@ type Call struct {
 // Open reports whether the meet still carries messages.
 func (m Meet) Open() bool { return m.ClosedAt.IsZero() }
 
-// Participant is seat's entry, and whether the meet has one.
-func (m Meet) Participant(seat string) (Participant, bool) {
-	i := m.indexOf(seat)
+// Participant is the entry key names ([Participant.Key]), and whether the
+// meet has one.
+func (m Meet) Participant(key string) (Participant, bool) {
+	i := m.indexOf(key)
 	if i < 0 {
 		return Participant{}, false
 	}
 	return m.Participants[i], true
 }
 
-// indexOf is seat's index among the participants, -1 for none.
-func (m Meet) indexOf(seat string) int {
-	return slices.IndexFunc(m.Participants, func(p Participant) bool { return p.Seat == seat })
+// indexOf is key's index among the participants, -1 for none.
+func (m Meet) indexOf(key string) int {
+	return slices.IndexFunc(m.Participants, func(p Participant) bool { return p.Key() == key })
+}
+
+// Key names p in its meet: its seat's handle for a seat participant, and
+// `<seat>/<turn id>` for a run participant. A handle never holds "/"
+// ([iam.ValidSeatHandle]), so no run's key is a seat's. Every transition, a
+// message's addressees and its writer name a participant by its key.
+func (p Participant) Key() string {
+	if p.Run == "" {
+		return p.Seat
+	}
+	return p.Seat + "/" + p.Run
+}
+
+// ParseKey is the seat and run a participant's key names, run empty for a
+// seat's: refused where the seat half is no handle or a run half is empty.
+func ParseKey(key string) (seat, run string, err error) {
+	seat, run, isRun := strings.Cut(key, "/")
+	switch {
+	case !iam.ValidSeatHandle(seat):
+		return "", "", fmt.Errorf("meet: %q names no participant: its seat is no seat handle", key)
+	case isRun && run == "":
+		return "", "", fmt.Errorf("meet: %q names no participant: its run is empty", key)
+	}
+	return seat, run, nil
 }
 
 // The numbers; the package doc has the whole argument for each.
@@ -150,9 +185,10 @@ const (
 	// exchange that needs more is a discussion for the work, where people
 	// see it.
 	MessageBudget = 16
-	// MaxColleagues is how many seats a call names beside the caller: eight
-	// seats in all, a seat's most runs around it (sandbox.MaxRunsAround), and
-	// each speaking once spends half the budget.
+	// MaxColleagues is how many participants a call names beside the
+	// caller, its seats and its own runs together: eight in all, a seat's
+	// most runs around it (sandbox.MaxRunsAround), and each speaking once
+	// spends half the budget.
 	MaxColleagues = 7
 	// MaxSummaryRunes is the most a title holds: a line in a list.
 	MaxSummaryRunes = 200
@@ -305,6 +341,10 @@ var (
 	// ErrNotClosed: the meet is still open, so it has no outcome to answer
 	// yet. Close it first.
 	ErrNotClosed = errors.New("meet: the meet is still open; its outcome is answered once it is closed")
+	// ErrRunAnswers: a run participant gave a word on the outcome, which is
+	// its seat's, given once by the seat's own participant.
+	ErrRunAnswers = errors.New("meet: the outcome is the seat's to answer, through the seat's own place " +
+		"in the meet, not a run's")
 	// ErrNoChange: the transition would change nothing (a seat leaving a meet
 	// it already left). Nothing is written and nothing is published.
 	ErrNoChange = errors.New("meet: nothing to change")

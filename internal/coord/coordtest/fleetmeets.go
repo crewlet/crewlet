@@ -35,7 +35,7 @@ func WidestMeet(id uuid.UUID) coord.Meet {
 		OpenedAt: at, LastAt: at, ClosedAt: at}
 	for i := range coord.MaxMeetParticipants {
 		seat := widestSeat(i)
-		m.Participants = append(m.Participants, coord.MeetParticipant{Seat: seat, Needed: true,
+		m.Participants = append(m.Participants, coord.MeetParticipant{Seat: seat, Run: ident, Needed: true,
 			State: code, How: code, LaunchID: ident, TurnID: ident,
 			ClaimedBy: &coord.MeetClaim{Node: strings.Repeat("n", coord.MaxNodeIDBytes), Epoch: math.MinInt64},
 			Reason:    code, Since: math.MinInt64, Spoke: math.MinInt64, Asked: math.MinInt64,
@@ -257,6 +257,31 @@ var meetCases = []fleetCase{{
 		}
 	},
 }, {
+	// A RUN OF A SEAT IS A PARTICIPANT BESIDE THE SEAT: keyed by the two, so a
+	// meet holds the caller's seat and its runs, and any one of them twice is
+	// refused rather than shadowing the other.
+	name: "a seat and each of its runs are participants, and none is held twice",
+	fn: func(h *fleetHarness) {
+		m := meetAt(uuid.New(), h.now())
+		m.Participants = append(m.Participants, coord.MeetParticipant{Seat: "lead", Run: "turn-2", State: "called",
+			At: h.now()})
+		h.createMeet(m)
+		if got, _ := h.meet(m.ID); len(got.Participants) != 4 || got.Participants[3].Run != "turn-2" {
+			h.t.Errorf("a meet holding lead and its run turn-2 read back %+v", got.Participants)
+		}
+		for name, twice := range map[string]coord.MeetParticipant{
+			"the seat": {Seat: "lead", State: "called"},
+			"the run":  {Seat: "lead", Run: "turn-2", State: "called"},
+		} {
+			if _, _, err := h.f.UpdateMeet(h.ctx, m.ID, func(m coord.Meet) (coord.Meet, error) {
+				m.Participants = append(m.Participants, twice)
+				return m, nil
+			}); err == nil {
+				h.t.Errorf("a meet naming %s twice was written", name)
+			}
+		}
+	},
+}, {
 	// The idle close reads only the open ones, and a read surface both.
 	name: "the open listing holds only open meets and the whole listing every meet, in id order",
 	fn: func(h *fleetHarness) {
@@ -445,6 +470,7 @@ var meetRecordCases = []fleetCase{{
 			"a seat more":      func(m *coord.Meet) { m.Participants = append(m.Participants, coord.MeetParticipant{Seat: "x"}) },
 			"a reason":         func(m *coord.Meet) { m.Participants[1].Reason += "<" },
 			"a turn":           func(m *coord.Meet) { m.Participants[2].TurnID += "<" },
+			"a run":            func(m *coord.Meet) { m.Participants[5].Run += "<" },
 			"a node":           func(m *coord.Meet) { m.Participants[2].ClaimedBy.Node += "n" },
 			"a waiting job":    func(m *coord.Meet) { m.Participants[4].Waiting.Job += "<" },
 			"a verdict":        func(m *coord.Meet) { m.Confirmations[0].Verdict += "<" },
