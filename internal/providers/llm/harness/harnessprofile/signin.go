@@ -143,8 +143,16 @@ type DeviceCodePatterns struct {
 // non-empty string winning: Claude Code prints `authMethod` beside `email` and
 // `orgName`, of which an API-key login has neither.
 type StatusFields struct {
-	Method  []Path `yaml:"method,omitempty"`
-	Account []Path `yaml:"account,omitempty"`
+	// SignedIn is where the JSON says, as a boolean, whether the harness holds a
+	// login, for a harness whose exit does not say: Grok Build's whoami exits 0
+	// signed out. Set, the boolean is the answer whatever the exit, and a
+	// document without one is unknown.
+	SignedIn []Path `yaml:"signed_in,omitempty"`
+	Method   []Path `yaml:"method,omitempty"`
+	Account  []Path `yaml:"account,omitempty"`
+	// Detail is where the JSON says why an answer is unknown, for a harness
+	// that says it there rather than on stderr.
+	Detail []Path `yaml:"detail,omitempty"`
 }
 
 // ModelAlias is a model name the harness resolves itself ("sonnet" is the harness's
@@ -471,8 +479,9 @@ func (p Profile) cloneSignIn(out *Profile) {
 	}
 	out.StatusTextArgs = slices.Clone(p.StatusTextArgs)
 	if p.StatusFields != nil {
-		out.StatusFields = &StatusFields{Method: clonePaths(p.StatusFields.Method),
-			Account: clonePaths(p.StatusFields.Account)}
+		out.StatusFields = &StatusFields{SignedIn: clonePaths(p.StatusFields.SignedIn),
+			Method: clonePaths(p.StatusFields.Method), Account: clonePaths(p.StatusFields.Account),
+			Detail: clonePaths(p.StatusFields.Detail)}
 	}
 	out.ModelAliases = slices.Clone(p.ModelAliases)
 }
