@@ -45,13 +45,15 @@ func (Kimi) checkoutHome(paths Paths) checkoutHome {
 
 var _ homeKeeper = Kimi{}
 
-// homeRestore puts the home's own AGENTS.md back and removes the checkouts'
-// copies where a killed Kimi run held them ([checkoutHome.restore]), and drops
-// the skip log it left ([checkoutHome.dropSkipped]), run by the clear before
-// every run, whichever harness it runs.
+// homeRestore puts the home's own mcp.json back over the run's
+// ([kimiPutBackMCP]) and its AGENTS.md, removing the checkouts' copies
+// ([checkoutHome.restore]), and drops the skip log no script printed
+// ([checkoutHome.dropSkipped]), each whatever came of the others
+// ([everyStep]), run by the script as it exits and by the clear before every
+// run, whichever harness it runs.
 func (k Kimi) homeRestore(p Paths) string {
 	h := k.checkoutHome(p)
-	return everyStep(h.restore(), h.dropSkipped())
+	return everyStep(kimiPutBackMCP(p), h.restore(), h.dropSkipped())
 }
 
 // kimiNestedTimeout bounds one kimi-nested firing: Codex's nested bound

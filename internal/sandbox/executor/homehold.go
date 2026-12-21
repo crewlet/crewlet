@@ -3,7 +3,6 @@ package executor
 import (
 	"context"
 	"fmt"
-	"path"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -223,14 +222,30 @@ func holdHomeShell(live, held string) string {
 
 // holdHome runs [holdHomeShell] in box.
 func holdHome(ctx context.Context, box sandbox.Sandbox, live, held string) error {
+	_, err := holdHomeBytes(ctx, box, live, held)
+	return err
+}
+
+// holdHomeBytes is [holdHome], answering the home's own bytes as held, nil
+// where it had none: read from the hold's own answer, never from the held
+// copy, a record a run could have left lost. A file whose write through its
+// links would be refused is refused first ([sandbox.HomeFiles.Writable]),
+// nothing held, since its put-back would fail every clear after.
+func holdHomeBytes(ctx context.Context, box sandbox.Sandbox, live, held string) ([]byte, error) {
+	if err := homeWritable(ctx, box, live); err != nil {
+		return nil, fmt.Errorf("executor: the box home's %s cannot be held and put back: %w", live, err)
+	}
 	res, err := box.Exec(ctx, holdHomeShell(live, held), sandbox.ExecOptions{})
 	if err == nil && res.ExitCode != 0 {
 		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
 	}
 	if err != nil {
-		return fmt.Errorf("executor: holding the box home's own %s: %w", live, err)
+		return nil, fmt.Errorf("executor: holding the box home's own %s: %w", live, err)
 	}
-	return nil
+	if body, ok := strings.CutPrefix(res.Stdout, "h"); ok {
+		return []byte(body), nil
+	}
+	return nil, nil
 }
 
 // putBackHome is the shell putting a held home file back once the run has
@@ -361,84 +376,4 @@ func everyStep(steps ...string) string {
 	}
 	b.WriteString(`; [ "$r" = 0 ] )`)
 	return b.String()
-}
-
-// readHomeKept is live, a file of the home's, as the home keeps it: through the
-// link where live is one, by the box's own shell (a box's files are read from
-// outside it only where they lie), nothing where the link leads nowhere;
-// otherwise as a file, nothing where there is none.
-func readHomeKept(ctx context.Context, box sandbox.Sandbox, live string) ([]byte, error) {
-	q := shellword.Quote(live)
-	res, err := box.Exec(ctx, "if [ -L "+q+" ]; then printf l; if [ -e "+q+" ]; then cat -- "+q+"; fi; fi",
-		sandbox.ExecOptions{})
-	if err == nil && res.ExitCode != 0 {
-		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
-	}
-	if err != nil {
-		return nil, fmt.Errorf("executor: reading %s through its link: %w", live, err)
-	}
-	if body, linked := strings.CutPrefix(res.Stdout, "l"); linked {
-		return []byte(body), nil
-	}
-	return box.ReadFile(ctx, live)
-}
-
-// heldAside is where the clear sets the home's own copy of the home file
-// live aside, beside it, when it cannot tell what a run added to live
-// ([sandbox.HomeLeftHeld]): never deleted, as it is the only copy. A later
-// clear's goes beside it, numbered ([setAside]).
-func heldAside(live string) string { return live + ".crewlet-held" }
-
-// setAside moves held, the home's own copy of the home file live a run's
-// launch held, to [heldAside] of live, or that name numbered from 1 where
-// anything stands there: an earlier clear's copy, the only one of the home's
-// as it was, is never written over, nor a directory moved into.
-func setAside(ctx context.Context, box sandbox.Sandbox, held, live string) error {
-	return execOK(ctx, box, setAsideScript(held, live), "setting the home's own "+live+" aside")
-}
-
-// setAsideScript is [setAside]'s script. Its one number is its own count of
-// the names taken, from 0.
-func setAsideScript(held, live string) string {
-	at := shellword.Quote(heldAside(live))
-	return `sa=` + at + `; sai=0; while [ -e "$sa" ] || [ -L "$sa" ]; do sai=$((sai + 1)); sa=` + at +
-		`.$sai; done; mv -- ` + shellword.Quote(held) + ` "$sa"`
-}
-
-// writeHome writes body over live, a file of the home's, as the home keeps
-// it: through the link where live or a directory above it is one (a dotfiles
-// checkout), by the box's own shell from a staged copy in the run's work
-// directory (the box writes no file through a link from outside it), making
-// the directories it lacks; otherwise as a file. Above live, the nearest path
-// that stands is judged against the home resolved, so a home whose own path
-// passes a link reads as no link of the home's. A link at live leading to no
-// file, and anything but a file at live under a linked directory, is refused
-// as the box refuses it: the write would make a file where none of the home's
-// stood, which no put-back takes away.
-func writeHome(ctx context.Context, box sandbox.Sandbox, paths Paths, live string, body []byte) error {
-	q := shellword.Quote
-	dir := q(path.Dir(live))
-	res, err := box.Exec(ctx, "if [ -L "+q(live)+" ]; then if [ -f "+q(live)+" ]; then echo link; else echo astray; fi; "+
-		"else wh="+q(paths.Home)+" wd="+dir+
-		`; while [ "$wd" != "$wh" ] && [ ! -e "$wd" ] && [ ! -L "$wd" ]; do wd=$(dirname -- "$wd"); done; `+
-		`whr=$(cd -P -- "$wh" && pwd -P) && wdr=$(cd -P -- "$wd" 2> /dev/null && pwd -P) && `+
-		`[ "$wdr" != "$whr${wd#"$wh"}" ] && { if [ -e `+q(live)+` ] && [ ! -f `+q(live)+` ]; then echo astray; `+
-		`else echo link; fi; } || :; fi`, sandbox.ExecOptions{})
-	if err != nil {
-		return fmt.Errorf("executor: looking at %s: %w", live, err)
-	}
-	switch strings.TrimSpace(res.Stdout) {
-	case "astray":
-		return fmt.Errorf("executor: %s is kept through a link that leads to no file: make the file it names, "+
-			"or remove the link, and launch again", live)
-	case "link":
-	default:
-		return box.WriteFile(ctx, live, body)
-	}
-	staged := paths.HomeStaged()
-	if err = box.WriteFile(ctx, staged, body); err != nil {
-		return err
-	}
-	return execOK(ctx, box, "mkdir -p -- "+dir+" && cat "+q(staged)+" > "+q(live)+" && rm -f "+q(staged),
-		"writing "+live+" through its link")
 }

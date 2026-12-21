@@ -463,16 +463,12 @@ func addOperands(be *ast.BinaryExpr, seen map[ast.Expr]bool) []ast.Expr {
 
 // keptReaders is each function of the package that reads a kept record
 // ([keptRecords]) or a memory setup's file before its clear, by its name, with
-// the call that makes the read safe from what a run left there: the shape
-// looked at first ([recordShapes], [shapesOf]), a refusal read as no record
-// ([setupRecordRefused]), or the record staged afresh by the clear of what
-// stood there ([clearLaunchFiles], [memoryListCommand], [readSetupFiles]).
+// the call that makes the read safe from what a run left there: a refusal
+// read as no record ([setupRecordRefused]), or the record staged afresh by
+// the clear of what stood there ([clearLaunchFiles], [memoryListCommand],
+// [readSetupFiles]). A held copy is read by its hold alone ([holdHomeBytes]).
 var keptReaders = map[string]string{
-	"Grok.mendHome":      "shapesOf",
-	"Kimi.mendHome":      "shapesOf",
-	"Muse.mendHome":      "shapesOf",
 	"memorySetup":        "setupRecordRefused",
-	"museHold":           "recordShapes",
 	"Runner.priorPlaces": "setupRecordRefused",
 	"Runner.TakeMemory":  "setupRecordRefused",
 	"judgeSetup":         "readSetupFiles",
@@ -482,15 +478,15 @@ var keptReaders = map[string]string{
 	"readSetupFiles":     "clearLaunchFiles",
 }
 
-// EVERY READ OF A KEPT RECORD GOES THROUGH ITS SHAPE: a function that hands a
+// EVERY READ OF A KEPT RECORD GOES THROUGH A GUARD: a function that hands a
 // kept record's path, or one a memory setup reads before its clear, to a read
 // (a box's ReadFile or OpenFile, or a function of the package that reads its
 // argument) is in keptReaders, and calls the guard it is listed with. A read
 // a new function makes plainly fails here, named.
 //
-// Mutation: read a held copy plainly in kimiHomeMCP, or drop recordShapes from
-// a mend: this goes red.
-func TestEveryReadOfAKeptRecordGoesThroughItsShape(t *testing.T) {
+// Mutation: read a held copy plainly in Kimi.WriteConfig, or drop
+// setupRecordRefused from memorySetup: this goes red.
+func TestEveryReadOfAKeptRecordGoesThroughAGuard(t *testing.T) {
 	t.Parallel()
 	p := Paths{Home: "/h"}
 	kept := map[string]bool{}
@@ -520,8 +516,8 @@ func TestEveryReadOfAKeptRecordGoesThroughItsShape(t *testing.T) {
 		guard, listed := keptReaders[key]
 		switch {
 		case !listed:
-			t.Errorf("%s reads a kept record without looking at its shape: read it through recordShapes, "+
-				"or name it in keptReaders with the call that makes the read safe", key)
+			t.Errorf("%s reads a kept record unguarded: name it in keptReaders with the call that makes "+
+				"the read safe", key)
 		case !calls(funcs[key], guard):
 			t.Errorf("%s reads a kept record and no longer calls %s, its guard", key, guard)
 		}

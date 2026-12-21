@@ -131,8 +131,8 @@ func runShell(t *testing.T, dir, script string) {
 	}
 }
 
-// homeFiles is every file in dir, by name, with its text.
-func homeFiles(t *testing.T, dir string) map[string]string {
+// homeTree is every file in dir, by name, with its text.
+func homeTree(t *testing.T, dir string) map[string]string {
 	t.Helper()
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -193,11 +193,11 @@ func TestTheSectionsGoIntoTheHomeFileTheHarnessReads(t *testing.T) {
 				if own, ok := c.home[c.into]; ok {
 					want[c.into] = own + "\n\n" + section
 				}
-				if got := homeFiles(t, agent); !maps.Equal(got, want) {
+				if got := homeTree(t, agent); !maps.Equal(got, want) {
 					t.Errorf("killed %v: the home holds %q, want %q", kill, got, want)
 				}
 				runShell(t, work, h.restore()+" && "+h.restore())
-				if got := homeFiles(t, agent); !maps.Equal(got, c.home) {
+				if got := homeTree(t, agent); !maps.Equal(got, c.home) {
 					t.Errorf("killed %v: after the put-back the home holds %q, want %q", kill, got, c.home)
 				}
 				if left, _ := filepath.Glob(filepath.Join(agent, "*"+heldShared+"*")); len(left) != 0 {
@@ -261,7 +261,7 @@ func TestAHoldCutShortNeverReplacesTheHomesFile(t *testing.T) {
 				t.Fatalf("the gate ran to its end past a cp that killed it:\n%s", out)
 			}
 			runShell(t, work, h.restore())
-			if got := homeFiles(t, agent); !maps.Equal(got, map[string]string{"AGENTS.md": own}) {
+			if got := homeTree(t, agent); !maps.Equal(got, map[string]string{"AGENTS.md": own}) {
 				t.Errorf("after the put-back the home holds %q, want its own file whole", got)
 			}
 			for _, held := range []string{h.held, h.held + heldNone, h.held + heldLive, h.held + heldPart} {

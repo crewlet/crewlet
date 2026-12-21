@@ -144,7 +144,7 @@ func grokHomeSkills(out string) []grokHomeSkill {
 }
 
 // grokSkillsSwitchedOff refuses a run handed skills where the box home's own
-// settings (boxOwn, [grokBoxConfig]) switch one of them off: `[skills]
+// settings (boxOwn, held) switch one of them off: `[skills]
 // disabled` naming its listed name (as [skillname.GrokListed] gives it; the
 // raw `crewlet:<name>` matches nothing), or `[skills] ignore` naming its
 // directory, `~/` for the home (both measured on 1.0; an ignore entry as

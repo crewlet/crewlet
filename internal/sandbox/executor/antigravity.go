@@ -733,6 +733,7 @@ func agyAgent(name string) []byte {
 // one's place, each one `stream-json` input line ([agyBriefLine]).
 func (a AntigravityCLI) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest,
 	session Session, paths Paths) (string, error) {
+	box = homeFiles(box)
 
 	nonce, err := agyNonce()
 	if err != nil {

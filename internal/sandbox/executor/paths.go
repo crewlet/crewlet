@@ -1655,7 +1655,3 @@ func (p Paths) GitHooks() string { return p.CommitAttribution() + "/hooks" }
 // treats its presence as the success signal. Under WorkDir for the same reason
 // the rest is.
 func (p Paths) Findings() string { return p.WorkDir() + "/findings.md" }
-
-// HomeStaged is where the engine stages a home file it writes through a link
-// for the box's shell to copy ([writeHome]).
-func (p Paths) HomeStaged() string { return p.WorkDir() + "/home-staged" }

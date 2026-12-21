@@ -753,6 +753,7 @@ func (Copilot) Parse(stdout []byte) sandbox.Result { return decodeAll(&copilotEv
 // ([Copilot.homeRestore]).
 func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, _ Session,
 	paths Paths) (_ string, err error) {
+	box = homeFiles(box)
 	helper, helperErr := noteHelperFor(ctx, box)
 	if helperErr != nil && !errors.Is(helperErr, errNoHelperBuild) {
 		return "", helperErr
@@ -781,7 +782,7 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 	// THE LOGIN READ JUST BEFORE THE FIRST WRITE, after the guard's starts of
 	// the box's copilot, so the copy merged is the newest; a file refused
 	// still leaves the home untouched.
-	login, err := readHomeKept(ctx, box, paths.CopilotConfig())
+	login, err := box.ReadFile(ctx, paths.CopilotConfig())
 	if err != nil {
 		return "", fmt.Errorf("executor: reading Copilot's config %s: %w", paths.CopilotConfig(), err)
 	}
@@ -803,14 +804,14 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 	// THE TRUST STAYS: Copilot writes config.json itself as it runs, so a copy
 	// put back would undo its writes, and the folder is the box's own.
 	if trusts {
-		if err = writeHome(ctx, box, paths, paths.CopilotConfig(), trusted); err != nil {
+		if err = box.WriteFile(ctx, paths.CopilotConfig(), trusted); err != nil {
 			return "", fmt.Errorf("executor: trusting the run's start directory in Copilot's config: %w", err)
 		}
 	}
 	// ASIDE WHERE COPILOT APPLIES NONE OF IT ([copilotSettingsAside]): emptied
 	// through a link where it is one, which the put-back above restores.
 	if guarded.aside {
-		if err = writeHome(ctx, box, paths, paths.CopilotSettings(), nil); err != nil {
+		if err = box.WriteFile(ctx, paths.CopilotSettings(), nil); err != nil {
 			return "", fmt.Errorf("executor: holding Copilot's settings %s aside: %w", paths.CopilotSettings(), err)
 		}
 	}

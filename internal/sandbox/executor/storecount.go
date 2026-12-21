@@ -74,6 +74,7 @@ type storeCount struct {
 
 // Read implements [boxCount].
 func (c *storeCount) Read(ctx context.Context, box sandbox.Sandbox) (sandbox.RequestCount, error) {
+	box = homeFiles(box)
 	n, ok, err := c.harness.storeRequests(ctx, box, PathsFor(box))
 	if err != nil || !ok {
 		return c.most, err

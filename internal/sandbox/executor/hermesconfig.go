@@ -200,6 +200,7 @@ func hermesSkillDir(s sandbox.Skill) string { return s.Listed() }
 // ([withNoteInstruction]).
 func (h Hermes) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, _ Session,
 	paths Paths) (string, error) {
+	box = homeFiles(box)
 	// EVERY REFUSAL BEFORE THE BOX IS TOUCHED: a refused launch leaves the
 	// box as it found it, as every runner's WriteConfig does.
 	system := req.System

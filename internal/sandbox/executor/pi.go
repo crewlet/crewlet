@@ -514,6 +514,7 @@ func (Pi) Parse(stdout []byte) sandbox.Result { return decodeAll(&piEvents{}, st
 // removes first ([Pi.artifactDirs]).
 func (p Pi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, _ Session,
 	paths Paths) (string, error) {
+	box = homeFiles(box)
 	skills := make(map[string]string, len(req.Skills))
 	for _, s := range req.Skills {
 		file, err := skillFile(s.Listed(), s.Description, s.Body)

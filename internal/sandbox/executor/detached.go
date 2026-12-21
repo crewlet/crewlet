@@ -597,6 +597,7 @@ func (r *Runner) noteInstruction() string {
 // auth, registry credentials, toolchains) is the launch's setup steps, which
 // the manager applies after this returns.
 func (r *Runner) Install(ctx context.Context, box sandbox.Sandbox) error {
+	box = homeFiles(box)
 	paths := PathsFor(box)
 	if _, err := box.Exec(ctx, "mkdir -p "+shellword.Quote(paths.BinDir()), sandbox.ExecOptions{}); err != nil {
 		return fmt.Errorf("executor: preparing %s: %w", paths.BinDir(), err)
@@ -617,6 +618,14 @@ func (r *Runner) Install(ctx context.Context, box sandbox.Sandbox) error {
 // (across a VM mount a host-replaced file reads as missing for ~1 s). Never
 // the session store a run continues, nor its [Paths.SessionDigests].
 func (r *Runner) ClearArtifacts(ctx context.Context, box sandbox.Sandbox) ([]sandbox.HomeLeft, error) {
+	box = homeFiles(box)
+	return r.clear(ctx, box, false)
+}
+
+// clear is [Runner.ClearArtifacts], before a launch where launch is set: that
+// clear alone removes what a home write killed between its stage and its
+// rename left ([clearStaged]), every wrapper of the box done by then.
+func (r *Runner) clear(ctx context.Context, box sandbox.Sandbox, launch bool) ([]sandbox.HomeLeft, error) {
 	p := PathsFor(box)
 	// The work directory is opened first, a run having perhaps locked it, ahead
 	// of every step that reads or writes in it (a mend's record, a held home
@@ -627,18 +636,16 @@ func (r *Runner) ClearArtifacts(ctx context.Context, box sandbox.Sandbox) ([]san
 	if _, err := box.Exec(ctx, openWorkDir(p)+"\n"+holdStops(p)+heldRefreshStop(p), sandbox.ExecOptions{}); err != nil {
 		return nil, fmt.Errorf("executor: opening the work directory and ending a prior run's holds: %w", err)
 	}
+	if launch {
+		if err := clearStaged(ctx, box); err != nil {
+			return nil, err
+		}
+	}
 	var left []sandbox.HomeLeft
 	// EVERY HARNESS'S, not this run's alone: the box may last have run another.
 	// A home file a killed run left holding its settings, the bridge's token
-	// among them, is put back first ([homeMender], [homeKeeper]).
+	// among them, is put back first ([homeKeeper]).
 	for _, h := range Registered() {
-		if m, ok := h.(homeMender); ok {
-			mended, err := m.mendHome(ctx, box, p)
-			if err != nil {
-				return nil, fmt.Errorf("executor: taking a killed %s run's entries out of the box home: %w", h.Name(), err)
-			}
-			left = append(left, mended...)
-		}
 		if k, ok := h.(homeKeeper); ok {
 			// A PUT-BACK THAT FAILS FAILS THE CLEAR: the home file would keep the
 			// killed run's settings, its bridge token among them, for this run.
@@ -693,7 +700,7 @@ func (r *Runner) launchClears(p Paths) []string {
 	out := r.harness.Output(p)
 	files := []string{p.Done(), p.ExitCode(), p.MemoryBefore(), p.MemoryAfter(), p.Result(), p.Findings(), p.Brief(), p.FreshBrief(), p.RefusedBrief(), p.System(),
 		p.BaseResult(),
-		p.Launch(), p.HarnessScript(), p.ClearScript(), p.SessionRecord(), p.SessionRecord() + ".next", p.HomeStaged(), p.SessionReport(), p.sessionReportStaging(), p.SessionCarried(),
+		p.Launch(), p.HarnessScript(), p.ClearScript(), p.SessionRecord(), p.SessionRecord() + ".next", p.SessionReport(), p.sessionReportStaging(), p.SessionCarried(),
 		p.MCPConfig(), p.MCPConfigFresh(),
 		p.BrowserRelay(), p.BrowserRelayContinued(), p.BrowserRelayFresh(), p.BrowserRelayLog(),
 		p.JobScript(), p.JobScript() + ".next", p.JobEnded(), p.JobEnded() + ".next", p.HeldRefresh(), p.HeldRefresh() + ".next",
@@ -739,6 +746,7 @@ func (r *Runner) launchClears(p Paths) []string {
 // the box holds no record of a session of its own; and the capture, an
 // archive no credential scan reads into, goes with the rest.
 func (r *Runner) ForgetSessions(ctx context.Context, box sandbox.Sandbox) error {
+	box = homeFiles(box)
 	left, err := r.ClearArtifacts(ctx, box)
 	if err != nil {
 		return err
@@ -788,6 +796,7 @@ func shellQuoteAll(paths []string) string {
 // stdin is closed, or is the brief's file, which ends: with no timer, a
 // headless agent blocked on input would hang forever.
 func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest) (_ sandbox.RunHandle, err error) {
+	box = homeFiles(box)
 	if c, ok := r.harness.(resumer); req.Resume != "" && (!ok || !c.Resumes()) {
 		return sandbox.RunHandle{}, fmt.Errorf("executor: %s cannot continue an earlier "+
 			"session, and this run asks it to", r.harness.Name())
@@ -839,7 +848,7 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	// The artefacts are cleared unconditionally rather than only on a reuse
 	// path: the runner cannot tell a fresh box from a reused one, and
 	// clearing a fresh box's absent files costs one exec.
-	homeLeft, err := r.ClearArtifacts(ctx, box)
+	homeLeft, err := r.clear(ctx, box, true)
 	if err != nil {
 		return sandbox.RunHandle{}, err
 	}
@@ -1399,6 +1408,7 @@ func withBoxBin(cmd string, paths Paths) string {
 // "running". A live wrapper is RUNNING, or CLOSING once its harness is over
 // ([harnessOver]): the engine times a script, never a harness.
 func (r *Runner) Poll(ctx context.Context, box sandbox.Sandbox, handle sandbox.RunHandle) (sandbox.JobState, error) {
+	box = homeFiles(box)
 	paths := PathsFor(box)
 	marker, readErr := box.ReadFile(ctx, paths.Done())
 	if readErr == nil && isDone(marker) {
@@ -1442,6 +1452,7 @@ func (r *Runner) Poll(ctx context.Context, box sandbox.Sandbox, handle sandbox.R
 // in one place.
 func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbox.RunHandle,
 	answers *queue.AnswerBudget) (collected sandbox.Result, _ error) {
+	box = homeFiles(box)
 	paths := PathsFor(box)
 	out := r.harness.Output(paths)
 	// EVERY PIECE OPENED, WEIGHED AND HELD before any is read (collectpieces.go),
@@ -2072,6 +2083,7 @@ func endedSentence(ended sandbox.JobEnd, code string) string {
 // [sandbox.EndGone]: the read kills such a job instead. The record is parsed,
 // never handed on as text.
 func (r *Runner) AskEnd(ctx context.Context, box sandbox.Sandbox, handle sandbox.RunHandle) (sandbox.EndAsk, error) {
+	box = homeFiles(box)
 	paths := PathsFor(box)
 	recorded, refusal, err := readWhole(ctx, box, paths.JobScript(), "the end protocol its script recorded")
 	if err != nil {

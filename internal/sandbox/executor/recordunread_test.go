@@ -23,12 +23,12 @@ import (
 
 // pathBox is a box whose commands find the programs in bin first.
 type pathBox struct {
-	sandbox.Sandbox
+	homeBox
 	bin string
 }
 
 func (b pathBox) Exec(ctx context.Context, cmd string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
-	return b.Sandbox.Exec(ctx, "PATH="+shellword.Quote(b.bin)+":$PATH\n"+cmd, opts)
+	return b.homeBox.Exec(ctx, "PATH="+shellword.Quote(b.bin)+":$PATH\n"+cmd, opts)
 }
 
 // A RECORD OF WHAT A RUN SPENT THAT ITS SCRIPT CANNOT READ IS NEVER A LOWER
@@ -139,7 +139,7 @@ func TestARecordAScriptCannotReadIsSaid(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = real.Close(t.Context()) })
-			box := pathBox{real, t.TempDir()}
+			box := pathBox{asHomeBox(real), t.TempDir()}
 			p := executor.PathsFor(box)
 			session := fixtureSession
 			if c.harness.Name() == executor.KimiName {

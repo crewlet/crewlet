@@ -728,6 +728,7 @@ func (r *Runner) priorPlaces(ctx context.Context, box sandbox.Sandbox, paths Pat
 // clear keeps them. A record not the engine's or refused, or no listing, is
 // [sandbox.ErrSetupUnknown]; a box that did not answer, the read's error.
 func (r *Runner) RevertSetup(ctx context.Context, box sandbox.Sandbox, from string) ([]string, error) {
+	box = homeFiles(box)
 	if !r.RevertsSetup() {
 		return nil, nil
 	}
@@ -1288,6 +1289,7 @@ func memoryLaunchDigest(raw []byte) string {
 // whole, and each file and scope it cannot take, named. A box with no record
 // of a restore takes nothing.
 func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []string) (sandbox.MemoryTake, error) {
+	box = homeFiles(box)
 	row, on := memoryOf(r.harness.Name())
 	if !on {
 		return sandbox.MemoryTake{}, nil

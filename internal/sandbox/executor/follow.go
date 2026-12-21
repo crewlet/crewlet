@@ -106,6 +106,7 @@ type follower struct {
 
 // Read implements [sandbox.LiveReading].
 func (f *follower) Read(ctx context.Context, box sandbox.Sandbox) (sandbox.LiveRead, error) {
+	box = homeFiles(box)
 	began := f.now()
 	by := began.Add(liveReadShare)
 	paths := PathsFor(box)
@@ -147,6 +148,7 @@ func (f *follower) Read(ctx context.Context, box sandbox.Sandbox) (sandbox.LiveR
 // view for the next Read. A count's read takes the first line of the node's
 // stage buffers for its new bytes alone ([firstBatches]).
 func (f *follower) Advance(ctx context.Context, box sandbox.Sandbox, count bool) error {
+	box = homeFiles(box)
 	paths := PathsFor(box)
 	out := f.runner.harness.Output(paths)
 	if !out.Events {

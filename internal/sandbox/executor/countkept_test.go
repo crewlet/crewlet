@@ -137,7 +137,7 @@ func TestARunCountedOffAKeptCounterIsHeldToTheLargest(t *testing.T) {
 
 // unopenedBox is a box that fails every open of the file at path.
 type unopenedBox struct {
-	sandbox.Sandbox
+	homeBox
 	path string
 }
 
@@ -145,7 +145,7 @@ func (b unopenedBox) OpenRange(ctx context.Context, p string, off, n int64) (io.
 	if p == b.path {
 		return nil, 0, errors.New("the box did not answer")
 	}
-	return b.Sandbox.OpenRange(ctx, p, off, n)
+	return b.homeBox.OpenRange(ctx, p, off, n)
 }
 
 // A COUNTER THAT COULD NOT BE READ IS NOT ONE THAT NEVER STARTED: the read fails
@@ -162,7 +162,7 @@ func TestACounterThatCouldNotBeReadIsNotOneThatNeverStarted(t *testing.T) {
 	at := p.WorkDir() + "/" + keptName
 	b.Put(at, keptLine("2"))
 	b.Put(executor.ClaudeCode{}.Output(p).Stdout, requestStreams[executor.ClaudeCodeName](2))
-	got, err := executor.Watch(runner, runner.Count(sandbox.RunHandle{TurnCap: 2})).Read(t.Context(), unopenedBox{b, at})
+	got, err := executor.Watch(runner, runner.Count(sandbox.RunHandle{TurnCap: 2})).Read(t.Context(), unopenedBox{asHomeBox(b), at})
 	if err == nil || got.Requests != 2 || got.PastCap(2) || !got.PastCap(1) {
 		t.Errorf("read %+v (%v); want an error with the stream's 2 requests, within a cap of 2 and past one of 1", got, err)
 	}

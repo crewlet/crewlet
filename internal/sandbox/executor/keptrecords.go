@@ -9,8 +9,8 @@ import (
 
 // keptRecord is a record in the work directory that a launch's clear keeps
 // for a later launch or a take: a held home file or the names of what a run
-// added to the home, which the clear's put-backs and mends read first
-// ([homeKeeper], [homeMender]); a session's index or digests; a mark that the
+// added to the home, which the clear's put-backs read first
+// ([homeKeeper]); a session's index or digests; a mark that the
 // box's harness was set up once; the box's own login; where each harness last
 // kept its memory; or the box's own setup and bin directories.
 // Every other path a run's launch or script writes there is the clear's to
@@ -28,8 +28,8 @@ func keptRecords(p Paths) []keptRecord {
 		p.CopilotHeldSettings(), p.GrokConfigBox(), p.GrokHomeInstructions(), p.KimiHomeMCPConfig(),
 		p.KimiHomeInstructions(), p.MuseHeldSettings(), p.MuseHomeRules(), p.PiHomeInstructions(),
 		p.QwenHomeInstructions(),
-		// What a run added to the home, taken out by name ([homeMender]).
-		p.GrokConfigOurs(), p.KimiMCPOurs(), p.MuseServersAdded(), p.ClaudeRepoSkills(), p.CodexRepoSkills(),
+		// What a run added to the home, taken out by name ([homeKeeper]).
+		p.ClaudeRepoSkills(), p.CodexRepoSkills(),
 		p.CopilotRepoSkills(), p.GrokCheckoutCopied(), p.HermesCheckoutSkillsCopied(), p.KimiCheckoutSkillsCopied(),
 		p.MuseCheckoutCopied(), p.QwenCheckoutSkills(), p.HermesInstalledSkills(),
 		// The sessions the box holds, the plugin enabled in its Hermes, the

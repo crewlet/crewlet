@@ -77,6 +77,7 @@ func (*maxCount) Sources() (streamed, boxed bool) { return true, true }
 // count, and a part that failed fails the read, the others' count still
 // standing.
 func (m *maxCount) Read(ctx context.Context, box sandbox.Sandbox, stream sandbox.RequestCount) (sandbox.RequestCount, error) {
+	box = homeFiles(box)
 	counts := make([]sandbox.RequestCount, 0, 1+len(m.parts))
 	counts = append(counts, stream)
 	var errs []error
@@ -249,6 +250,7 @@ type recordCount struct {
 
 // Read implements [boxCount].
 func (c *recordCount) Read(ctx context.Context, box sandbox.Sandbox) (sandbox.RequestCount, error) {
+	box = homeFiles(box)
 	return c.read(ctx, box, false)
 }
 

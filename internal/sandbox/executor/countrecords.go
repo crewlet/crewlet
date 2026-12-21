@@ -50,6 +50,7 @@ type codexThreadsCount struct {
 // Read implements [boxCount]: a rollout that could not be read fails the read,
 // the others' count still standing.
 func (c *codexThreadsCount) Read(ctx context.Context, box sandbox.Sandbox) (sandbox.RequestCount, error) {
+	box = homeFiles(box)
 	err := c.spawned.read(ctx, box, false, c.root, func() error { return c.name(ctx, box) })
 	own, _ := c.root.rec.(*codexRolloutCount)
 	if own == nil {

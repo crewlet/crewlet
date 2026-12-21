@@ -12,17 +12,13 @@ func (p Paths) GrokHome() string { return p.Home + "/.grok" }
 func (p Paths) GrokConfig() string { return p.GrokHome() + "/config.toml" }
 
 // GrokConfigBox is the box's own ~/.grok/config.toml as it stood before a Grok
-// Build run wrote it ([grokBoxConfig]), which the run's settings start from,
-// kept until the run puts it back ([grokRestoreConfig]). The clear leaves it:
-// a run cut off before that leaves the box's own here.
+// Build run wrote it, held ([holdHomeAt]) and the run's settings started from
+// until the run, or the next run's clear, puts it back ([grokPutBackConfig]).
 func (p Paths) GrokConfigBox() string { return p.WorkDir() + "/grok-config-box.toml" }
 
 // GrokConfigOurs is the names the run's servers stand under in
-// [Paths.GrokConfig], one a line, then its rules directory, recorded before
-// they are written there and removed once the box's own settings are back:
-// the guard holds Grok to the servers ([grokGuard]), and the next run's start
-// takes a cut-off run's tables out of the settings as they then stand
-// ([grokLeftOut]).
+// [Paths.GrokConfig], one a line, then its rules directory, which the guard
+// holds Grok to ([grokGuard]).
 func (p Paths) GrokConfigOurs() string { return p.WorkDir() + "/grok-config-ours" }
 
 // GrokConfigFresh is [Paths.GrokConfig] for a session a continuing run's script

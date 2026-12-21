@@ -24,6 +24,7 @@ func TestAnOversizeRefusalNamesOnlyThePromptAndPolicies(t *testing.T) {
 	_, errs["muse"] = (Muse{}).WriteConfig(t.Context(), sandbox.NewFakeSandbox("m"),
 		sandbox.RunRequest{System: strings.Repeat("x", museSystemMax+1)}, Session{ID: "s"}, p)
 	held := sandbox.NewFakeSandbox("mh")
+	answersHolds(held, [2]string{p.MuseSettings(), p.MuseHeldSettings()})
 	home := `{"run":{"system_prompt_append":"` + strings.Repeat("h", museSystemMax-4) + `"}}`
 	if err := held.WriteFile(t.Context(), p.MuseSettings(), []byte(home)); err != nil {
 		t.Fatal(err)

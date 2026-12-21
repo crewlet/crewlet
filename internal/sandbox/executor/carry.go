@@ -408,6 +408,7 @@ func (r *Runner) archiveOf(rec sessionRecord, path string, size int64) *sandbox.
 // ([scrubTar]) reads what its first read; an agent rewriting it since is the
 // box's doing, which the restorer's checks meet.
 func (r *Runner) OpenCapture(ctx context.Context, box sandbox.Sandbox) (sandbox.SessionArchive, io.ReadCloser, error) {
+	box = homeFiles(box)
 	return r.openCapture(ctx, box, "")
 }
 
@@ -446,6 +447,7 @@ func (r *Runner) openCapture(ctx context.Context, box sandbox.Sandbox, bound str
 // Three answers, as a lease's: it can, it cannot (and why), and an error where
 // the box could not be asked, never read as either.
 func (r *Runner) CheckCarry(ctx context.Context, box sandbox.Sandbox, archive sandbox.SessionArchive) (sandbox.CarryCheck, error) {
+	box = homeFiles(box)
 	carries, ok := r.harness.(carrier)
 	if !ok {
 		return sandbox.CarryCheck{Loss: executorkeep.LossHarnessChanged,
@@ -485,6 +487,7 @@ type inPlaceGate interface {
 // writer's ([carrier.ContinuesWriter]), so a copy a newer release wrote is
 // not continued by a box downgraded since. Three answers, as CheckCarry's.
 func (r *Runner) CheckInPlace(ctx context.Context, box sandbox.Sandbox) (sandbox.CarryCheck, error) {
+	box = homeFiles(box)
 	gate, ok := r.harness.(inPlaceGate)
 	if !ok {
 		return sandbox.CarryCheck{Continues: true}, nil
@@ -615,6 +618,7 @@ type resumeGated interface{ resumeRefusal() executorkeep.Loss }
 // loss ([Runner.ResumeRefusal]); "" for any other line, or none. A record the
 // box refuses to hand over is an error, as one it could not be asked for is.
 func (r *Runner) FellBackRefusal(ctx context.Context, box sandbox.Sandbox) (executorkeep.Loss, error) {
+	box = homeFiles(box)
 	recorded, refusal, err := readWhole(ctx, box, PathsFor(box).SessionRecord(),
 		"the record of the session its harness runs in")
 	switch {

@@ -102,7 +102,7 @@ func TestClaudeCodesHooksCannotBeSwitchedOffUnseen(t *testing.T) {
 			}
 			runner, box := realBox(t)
 			if tc.machine != "" {
-				box = machineBox{Sandbox: box, machine: tc.machine}
+				box = machineBox{homeBox: asHomeBox(box), machine: tc.machine}
 			}
 			writeBoxStandIn(t, box, executor.PathsFor(box).BinDir()+"/claude", "#!/bin/sh\n"+
 				`case "$1" in --version) echo '`+release+` (Claude Code)'; exit 0;; esac`+"\ncat > /dev/null\n"+
@@ -118,7 +118,7 @@ func TestClaudeCodesHooksCannotBeSwitchedOffUnseen(t *testing.T) {
 // answer Linux and machine, so a launch takes it for a machine the note
 // helper has no build for.
 type machineBox struct {
-	sandbox.Sandbox
+	homeBox
 	machine string
 }
 
@@ -127,5 +127,5 @@ func (b machineBox) Exec(ctx context.Context, cmd string, opts sandbox.ExecOptio
 	if cmd == executor.NoteHelperUname {
 		return sandbox.ExecResult{Stdout: "Linux " + b.machine + "\n"}, nil
 	}
-	return b.Sandbox.Exec(ctx, cmd, opts)
+	return b.homeBox.Exec(ctx, cmd, opts)
 }

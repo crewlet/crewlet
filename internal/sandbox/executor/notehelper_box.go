@@ -111,7 +111,7 @@ func writeNoteHelper(ctx context.Context, box sandbox.Sandbox, path string) erro
 // noteHelperFor is the note helper's build for box's machine, read before
 // anything is written ([errNoHelperBuild] where none is built).
 func noteHelperFor(ctx context.Context, box sandbox.Sandbox) ([]byte, error) {
-	if host, ok := box.(hostBox); ok {
+	if host, ok := sandbox.Inner(box).(hostBox); ok {
 		goos, goarch := host.HostPlatform()
 		return noteHelperBinary(helperbuild.Platform{OS: goos, Arch: goarch})
 	}

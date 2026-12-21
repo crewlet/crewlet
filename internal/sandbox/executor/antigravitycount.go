@@ -39,6 +39,7 @@ func (*agyFiredCount) Sources() (streamed, boxed bool) { return true, true }
 // the stream's count; a read that fails leaves the last size read standing.
 func (c *agyFiredCount) Read(ctx context.Context, box sandbox.Sandbox,
 	stream sandbox.RequestCount) (sandbox.RequestCount, error) {
+	box = homeFiles(box)
 	tail, err := box.ReadTail(ctx, c.harness.firingsFile(PathsFor(box)), 0)
 	if err != nil {
 		err = fmt.Errorf("executor: reading the run's record of the requests it sent: %w", err)

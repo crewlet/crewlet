@@ -758,7 +758,7 @@ func TestTheClearBeforeEveryRunRemovesEveryPacksStagingDirectory(t *testing.T) {
 // archive, an OpenCode take's one pass, and a Claude Code take opens it again
 // by path for its scrub's second.
 type heldTake struct {
-	sandbox.Sandbox
+	homeBox
 	pack         bool
 	at           int
 	held, resume chan struct{}
@@ -770,7 +770,7 @@ type heldTake struct {
 // newHeldTake is a [heldTake] through b, held at its pack where pack is set
 // and at its at-th open where at is above zero.
 func newHeldTake(b sandbox.Sandbox, pack bool, at int) *heldTake {
-	return &heldTake{Sandbox: b, pack: pack, at: at, held: make(chan struct{}), resume: make(chan struct{})}
+	return &heldTake{homeBox: asHomeBox(b), pack: pack, at: at, held: make(chan struct{}), resume: make(chan struct{})}
 }
 
 // wait says the take is held, and waits for its word to go on.
@@ -796,14 +796,14 @@ func (b *heldTake) Exec(ctx context.Context, cmd string, opts sandbox.ExecOption
 			return sandbox.ExecResult{}, err
 		}
 	}
-	return b.Sandbox.Exec(ctx, cmd, opts)
+	return b.homeBox.Exec(ctx, cmd, opts)
 }
 
 func (b *heldTake) OpenFile(ctx context.Context, path string) (io.ReadCloser, error) {
 	if err := b.opening(ctx); err != nil {
 		return nil, err
 	}
-	return b.Sandbox.OpenFile(ctx, path)
+	return b.homeBox.OpenFile(ctx, path)
 }
 
 // OpenTail is an open of an archive too: a take's first, which sizes it.
@@ -811,7 +811,7 @@ func (b *heldTake) OpenTail(ctx context.Context, path string, n int64) (io.ReadC
 	if err := b.opening(ctx); err != nil {
 		return nil, 0, err
 	}
-	return b.Sandbox.OpenTail(ctx, path, n)
+	return b.homeBox.OpenTail(ctx, path, n)
 }
 
 // opening counts an open, held where it is the at-th.
@@ -1101,15 +1101,15 @@ func breakDigestList(ctx context.Context, t *testing.T, path, how string) {
 // a run's script starts: after the launch's clear, which removes a list a run
 // left a directory or a link ([keptInShape]), as the run itself may break it.
 type brokenAtStart struct {
-	sandbox.Sandbox
+	homeBox
 
 	t   *testing.T
 	how string
 }
 
 func (b brokenAtStart) StartBackground(ctx context.Context, cmd string, opts sandbox.ExecOptions) (string, error) {
-	breakDigestList(ctx, b.t, paths(b.Sandbox).SessionDigests(), b.how)
-	return b.Sandbox.StartBackground(ctx, cmd, opts)
+	breakDigestList(ctx, b.t, paths(b.homeBox).SessionDigests(), b.how)
+	return b.homeBox.StartBackground(ctx, cmd, opts)
 }
 
 // saysDigestUnrecorded is what a pack whose digest the box did not record says.
@@ -1155,7 +1155,7 @@ func TestAPackReportsItsArchiveMadeOnlyOnceItsDigestIsRecorded(t *testing.T) {
 			t.Run("a Claude Code run's own end", func(t *testing.T) {
 				t.Parallel()
 				runner, b := sessionBox(t, "2.1.310")
-				_, res := runToEnd(t, runner, brokenAtStart{Sandbox: b, t: t, how: list.how}, sandbox.RunRequest{Brief: "x"})
+				_, res := runToEnd(t, runner, brokenAtStart{homeBox: asHomeBox(b), t: t, how: list.how}, sandbox.RunRequest{Brief: "x"})
 				if res.Captured != nil || boxHas(t, b, paths(b).SessionCapture()) {
 					t.Errorf("the run's own end packed its session with no digest of it recorded: %+v", res.Captured)
 				}
@@ -1186,7 +1186,7 @@ func TestAPackReportsItsArchiveMadeOnlyOnceItsDigestIsRecorded(t *testing.T) {
 // releaseWatch is a box that records the deadline of every release of a pack
 // on demand's files (the `rm -rf` of its staging directory and held archive).
 type releaseWatch struct {
-	sandbox.Sandbox
+	homeBox
 
 	mu        sync.Mutex
 	deadlines []time.Time
@@ -1199,7 +1199,7 @@ func (b *releaseWatch) Exec(ctx context.Context, cmd string, opts sandbox.ExecOp
 		b.deadlines = append(b.deadlines, deadline)
 		b.mu.Unlock()
 	}
-	return b.Sandbox.Exec(ctx, cmd, opts)
+	return b.homeBox.Exec(ctx, cmd, opts)
 }
 
 // A PACK'S RELEASE IS HELD TO ITS TAKE'S OWN DEADLINE. A pack on demand removes
@@ -1241,7 +1241,7 @@ func TestAPacksReleaseIsHeldToItsTakesOwnDeadline(t *testing.T) {
 				made = deadline.Add(-tc.left)
 			}
 			executor.Clocked(runner, func() time.Time { return made })
-			watched := &releaseWatch{Sandbox: b}
+			watched := &releaseWatch{homeBox: asHomeBox(b)}
 			if got := takeWhole(ctx, t, runner, watched); got.err != nil {
 				t.Fatalf("the take was refused: %v", got.err)
 			}
@@ -1287,7 +1287,7 @@ func TestARestoreIsContinuedOnlyOnceItsDigestIsRecorded(t *testing.T) {
 				}
 				defer func() { _ = body.Close() }()
 				second, b := sessionBox(t, "2.1.310")
-				_, res := runToEnd(t, second, brokenAtStart{Sandbox: b, t: t, how: list.how}, sandbox.RunRequest{Brief: "carry on", Resume: ran.SessionID,
+				_, res := runToEnd(t, second, brokenAtStart{homeBox: asHomeBox(b), t: t, how: list.how}, sandbox.RunRequest{Brief: "carry on", Resume: ran.SessionID,
 					Carried: &sandbox.CarriedSession{Archive: described, Body: body}})
 				if argv := argvOf(t, b); after(argv, "--resume") != "" || res.Continued || res.SessionID == ran.SessionID {
 					t.Errorf("the run continued %q (argv %q) with no digest of its archive recorded in the box",

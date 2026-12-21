@@ -576,7 +576,7 @@ func TestAFirstTakeInABoxWithNoStatNamesItsScope(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			take, err := r.TakeMemory(t.Context(), noStat{Sandbox: box, path: bin}, nil)
+			take, err := r.TakeMemory(t.Context(), noStat{homeBox: asHomeBox(box), path: bin}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -590,7 +590,7 @@ func TestAFirstTakeInABoxWithNoStatNamesItsScope(t *testing.T) {
 
 // noStat is a box whose first-take command runs with only path on its PATH.
 type noStat struct {
-	sandbox.Sandbox
+	homeBox
 	path string
 }
 
@@ -598,7 +598,7 @@ func (b noStat) Exec(ctx context.Context, cmd string, opts sandbox.ExecOptions) 
 	if strings.HasPrefix(cmd, "command -v stat") {
 		cmd = "PATH=" + b.path + "; " + cmd
 	}
-	return b.Sandbox.Exec(ctx, cmd, opts)
+	return b.homeBox.Exec(ctx, cmd, opts)
 }
 
 // A RUN CANNOT BREAK A LAUNCH OR A TAKE BY WHAT IT LEAVES WHERE THE BOX KEEPS

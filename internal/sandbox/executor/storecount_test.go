@@ -188,7 +188,7 @@ var unreadableBy = map[string]string{
 // lateBox is a box whose every command runs out of its time, as each cell
 // answers one: no error, exit 124 and what was printed.
 type lateBox struct {
-	sandbox.Sandbox
+	homeBox
 	asked *float64
 }
 
@@ -210,7 +210,7 @@ func TestAStoreCountPastItsTimeIsNoCount(t *testing.T) {
 		fake.Put(executor.PathsFor(fake).HermesRunStart(), fixtureSession+" 0\n")
 		asked := 0.0
 		runner := executor.New(h)
-		got, err := executor.Watch(runner, runner.Count(sandbox.RunHandle{TurnCap: 3})).Read(t.Context(), lateBox{fake, &asked})
+		got, err := executor.Watch(runner, runner.Count(sandbox.RunHandle{TurnCap: 3})).Read(t.Context(), lateBox{asHomeBox(fake), &asked})
 		if err == nil || asked != sandbox.FailureReadWait.Seconds() {
 			t.Errorf("%s: read %+v (%v), asked within %v s; want an error, asked within %v", h.Name(), got, err, asked,
 				sandbox.FailureReadWait)

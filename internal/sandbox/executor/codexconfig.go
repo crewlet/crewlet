@@ -213,6 +213,7 @@ func tomlTable(m map[string]string) string {
 // renew config too ([Paths.CodexRenew]).
 func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, session Session,
 	paths Paths) (_ string, err error) {
+	box = homeFiles(box)
 	// EVERY REFUSAL BEFORE THE RUN WRITES ITS OWN, a home configuration that
 	// does not read and the guard's included: a refused launch puts the home's
 	// configuration back at once, leaving the box as it found it, less an

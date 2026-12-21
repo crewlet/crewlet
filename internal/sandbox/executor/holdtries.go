@@ -66,6 +66,7 @@ func (r *Runner) AsksHold() bool {
 // HoldTries is [sandbox.HoldAsker], read off [Paths.HoldTries]. THE RECORD FIRST,
 // THEN THE CLOCK, so a try made between the two is not read as one to come.
 func (r *Runner) HoldTries(ctx context.Context, box sandbox.Sandbox, _ sandbox.RunHandle) (sandbox.HoldTries, error) {
+	box = homeFiles(box)
 	file := shellword.Quote(PathsFor(box).HoldTries())
 	res, err := box.Exec(ctx, fmt.Sprintf(`if [ -e %[1]s ]; then cat %[1]s || exit 1; fi; echo; %[2]s`, file, holdClock),
 		sandbox.ExecOptions{})

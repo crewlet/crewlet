@@ -57,6 +57,7 @@ func threadRecordsOf(root *recordCount, of threadRecords) *threadRecordsCount {
 // Read implements [boxCount]: a record that could not be read fails the read,
 // the others' count still standing.
 func (c *threadRecordsCount) Read(ctx context.Context, box sandbox.Sandbox) (sandbox.RequestCount, error) {
+	box = homeFiles(box)
 	return c.read(ctx, box, false)
 }
 
@@ -154,6 +155,7 @@ func (besideThreads) Sources() (streamed, boxed bool) { return true, true }
 // Read implements [sandbox.Counter]: the stream's main-agent steps
 // ([sandbox.RequestCount.Main]) beside every agent's records.
 func (b besideThreads) Read(ctx context.Context, box sandbox.Sandbox, stream sandbox.RequestCount) (sandbox.RequestCount, error) {
+	box = homeFiles(box)
 	threads, err := b.threads.Read(ctx, box)
 	steps := b.root.steps()
 	threads.Requests = b.of.besideStream(stream.Main, steps, threads.Requests-steps)
@@ -198,6 +200,7 @@ func (childCounter) Sources() (streamed, boxed bool) { return true, true }
 // Read implements [sandbox.Counter]: a record that could not be read fails the
 // read, the others' count still standing.
 func (c childCounter) Read(ctx context.Context, box sandbox.Sandbox, stream sandbox.RequestCount) (sandbox.RequestCount, error) {
+	box = homeFiles(box)
 	return c.read(ctx, box, stream, false)
 }
 

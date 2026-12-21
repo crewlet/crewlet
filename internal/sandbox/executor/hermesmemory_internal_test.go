@@ -832,7 +832,7 @@ func TestAKeptBoxsSetupIsItsLastLaunchs(t *testing.T) {
 	if err := errors.Join(os.Remove(record), os.WriteFile(record, lastRecord, 0o600)); err != nil {
 		t.Fatal(err) // REPLACED, not written over: the last case may have closed its mode
 	}
-	silent := silentRecordBox{Sandbox: box, record: record}
+	silent := silentRecordBox{homeBox: asHomeBox(box), record: record}
 	if _, err := r.RevertSetup(ctx, silent, last); err == nil || errors.Is(err, sandbox.ErrSetupUnknown) {
 		t.Errorf("a box that did not answer: the revert answered %v, want its read's error", err)
 	}
@@ -840,7 +840,7 @@ func TestAKeptBoxsSetupIsItsLastLaunchs(t *testing.T) {
 
 // silentRecordBox is a box that does not answer a read of record.
 type silentRecordBox struct {
-	sandbox.Sandbox
+	homeBox
 	record string
 }
 
@@ -848,7 +848,7 @@ func (b silentRecordBox) ReadFile(ctx context.Context, p string) ([]byte, error)
 	if p == b.record {
 		return nil, errors.New("the box did not answer")
 	}
-	return b.Sandbox.ReadFile(ctx, p)
+	return b.homeBox.ReadFile(ctx, p)
 }
 
 // A KEPT BOX'S REVERT KEEPS WHAT A CLEAR KEEPS of the harness's own: the

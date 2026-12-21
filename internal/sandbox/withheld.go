@@ -59,7 +59,8 @@ const (
 	// WithheldNotRegular is a path that is no regular file.
 	WithheldNotRegular WithheldReason = "not_regular"
 	// WithheldUnreachable is a path the box refused to follow: one that leads
-	// out of it, that loops, or that its permissions close ([PathRefusedError]).
+	// out of it or into the engine's own directory, that loops, or that its
+	// permissions close ([PathRefusedError]).
 	WithheldUnreachable WithheldReason = "unreachable"
 	// WithheldUnsettled is a stream still being written whose redaction had
 	// settled too little of what was read to show its end.

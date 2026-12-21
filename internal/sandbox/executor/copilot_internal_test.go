@@ -1446,9 +1446,9 @@ func TestACopilotRunTrustsItsStartDirectoryInItsConfig(t *testing.T) {
 			t.Errorf("config %q: settings.json = %q, want nothing written before the refusal", bad.home, raw)
 		}
 	}
-	// THROUGH A LINK: the file it leads to is written, the link kept; a link
-	// leading nowhere is refused, naming it, and nothing is created where it
-	// points.
+	// THROUGH A LINK: the file it leads to is written, the link kept, nothing
+	// staged left beside it; a link leading nowhere makes the file
+	// it names, as Copilot's own write of config.json does.
 	linked := func(t *testing.T, content string) (sandbox.Sandbox, Paths, string) {
 		local, err := sandbox.NewLocal(sandbox.LocalOptions{Placement: sandbox.Direct, StateDir: t.TempDir()})
 		if err != nil {
@@ -1493,23 +1493,21 @@ func TestACopilotRunTrustsItsStartDirectoryInItsConfig(t *testing.T) {
 		if fi, err := os.Lstat(paths.CopilotConfig()); err != nil || fi.Mode()&os.ModeSymlink == 0 {
 			t.Errorf("config.json is no longer a link (%v)", err)
 		}
-		if _, err := os.Lstat(paths.HomeStaged()); !os.IsNotExist(err) {
-			t.Errorf("%s was left behind (%v)", paths.HomeStaged(), err)
+		if left, _ := filepath.Glob(path.Dir(target) + "/.crewlet-home-*"); len(left) > 0 {
+			t.Errorf("the write left its stage %v beside the file", left)
 		}
 	})
 	t.Run("a link leading nowhere", func(t *testing.T) {
 		box, paths, target := linked(t, "")
-		err := write(t, box, paths)
-		if err == nil || !strings.Contains(err.Error(), paths.CopilotConfig()) ||
-			!strings.Contains(err.Error(), "leads to no file") {
-			t.Errorf("WriteConfig through a link leading nowhere = %v, want a refusal naming %s",
-				err, paths.CopilotConfig())
+		if err := write(t, box, paths); err != nil {
+			t.Fatalf("WriteConfig through a link leading nowhere: %v", err)
 		}
-		if _, err := os.Lstat(target); !os.IsNotExist(err) {
-			t.Errorf("the run created %s through the link (%v)", target, err)
+		start := `"` + copilotStartDir(paths) + `"`
+		if raw, _ := os.ReadFile(target); string(raw) != "{\n  \"trustedFolders\": [\n    "+start+"\n  ]\n}\n" {
+			t.Errorf("the file the link names = %s, want it made trusting the start directory", raw)
 		}
-		if raw, _ := os.ReadFile(paths.CopilotSettings()); len(raw) != 0 {
-			t.Errorf("settings.json = %q, want nothing written before the refusal", raw)
+		if fi, err := os.Lstat(paths.CopilotConfig()); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+			t.Errorf("config.json is no longer a link (%v)", err)
 		}
 	})
 }

@@ -28,8 +28,13 @@ func (p Paths) CodexHomeInstructions() string { return p.WorkDir() + "/codex-hom
 // token in it, and instructions installed, the home's held beside them, so
 // the next run's start puts the held copies back ([codexRestoreHome]) before
 // anything else: no home file keeps an earlier run's entries. The caller puts
-// it back where the run does not start.
+// it back where the run does not start. A configuration it could not put
+// back is refused first, nothing held ([sandbox.HomeFiles.Writable]).
 func codexHomeConfig(ctx context.Context, box sandbox.Sandbox, paths Paths) (string, error) {
+	if err := homeWritable(ctx, box, paths.CodexLiveConfig()); err != nil {
+		return "", fmt.Errorf("executor: the box home's %s cannot be held and put back: %w",
+			paths.CodexLiveConfig(), err)
+	}
 	read := "set -e; " + codexRestoreHome(paths) + "; " + holdHomeShell(paths.CodexLiveConfig(), paths.CodexHomeConfig())
 	res, err := box.Exec(ctx, read, sandbox.ExecOptions{})
 	if err == nil && res.ExitCode != 0 {
