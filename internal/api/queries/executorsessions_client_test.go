@@ -47,8 +47,8 @@ func TestTheSessionsScreenReadsWhatTheAnswersSend(t *testing.T) {
 	read := sealedSession(t, store, "ana", gzipText(t, openCodeExport(texts...)))
 	read.EndedAtPosition = statelog.Position{Stream: stubAt.Stream, Generation: 1, Seq: 2}
 	read.Ending = &executorkeep.Ending{Outcome: executorkeep.OutcomeStopped, Decision: "done",
-		Delivered: true, DeliveredTo: "chatlet", Answer: "answered", CompletedWork: "Filed ENG-7.",
-		BlockedOn: "the review", StoppedBy: "ana.diaz", StopReason: "wrong branch",
+		Delivered: true, DeliveredTo: "chatlet", DeliveredAlso: []string{"jira"}, Answer: "answered",
+		CompletedWork: "Filed ENG-7.", BlockedOn: "the review", StoppedBy: "ana.diaz", StopReason: "wrong branch",
 		Failure: "the round cap ran out", WentOn: true,
 		NotContinued: []executorkeep.NotContinued{
 			{Loss: executorkeep.LossTooLarge, Instead: executorkeep.InsteadOlder, LostTurn: "t-lost",

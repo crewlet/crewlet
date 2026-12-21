@@ -514,6 +514,32 @@ test("a reply that did not reach the party waiting is said, and an unknown one a
   expect(screen.queryByText(/reply was delivered/)).toBeNull();
 });
 
+// A REPLY OWED ON SEVERAL SURFACES NAMES EVERY ONE, delivered or not, so a reader
+// never takes the first writer's answer for the whole of what the turn owed.
+test("a reply owed on several surfaces names every one", () => {
+  const owed = {
+    outcome: "completed" as const,
+    delivered_to: "chatlet",
+    delivered_also: ["jira", "github"],
+  };
+  const { unmount } = render(
+    <Router>
+      <SessionAccount row={session({ ending: { ...owed, delivered: true } })} />
+    </Router>,
+  );
+  expect(screen.getByText("Its reply was delivered on chatlet, jira and github.")).toBeTruthy();
+  unmount();
+
+  render(
+    <Router>
+      <SessionAccount row={session({ ending: owed })} />
+    </Router>,
+  );
+  expect(
+    screen.getByText("Its reply did not reach each party waiting on chatlet, jira and github."),
+  ).toBeTruthy();
+});
+
 // A NEWEST CAPTURE THAT WAS NOT KEPT IS SAID BY ITS LOSS, WITH ITS REASON,
 // closed once: the row then names none of the turn's sessions, and the reader
 // is told why in the engine's clause before the engine's detail.

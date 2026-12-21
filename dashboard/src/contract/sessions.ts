@@ -182,6 +182,9 @@ interface SessionEnding {
   /** The surface the party waiting on the turn waits on: where its reply was
    *  owed, whether or not it went. */
   delivered_to?: string;
+  /** Every further surface the reply was owed on, beside `delivered_to`, each
+   *  a party waiting on the turn; `delivered` says whether every one got it. */
+  delivered_also?: string[];
   /** Whether the reply went is not known: the turn's record of its calls was
    *  cut to stay bounded, and the calls it kept show no delivery. Never sent
    *  beside `delivered`. */
