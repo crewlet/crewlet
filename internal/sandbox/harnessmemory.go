@@ -2,6 +2,9 @@ package sandbox
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
 )
@@ -78,13 +81,16 @@ type MemoryWrites interface {
 // last and applies it, recording on the run what was left out. A job still
 // running (over false: its stop or cap did not end it) has every change named
 // [executorkeep.LeftStillRunning] instead, a harness mid-write leaving files
-// no merge can trust. Best effort: a failure is logged and costs this turn's
-// memory, never the take of its session.
+// no merge can trust. Best effort: a failure, or a take past its time
+// ([Coordinator.memoryContext]), is logged and costs this turn's memory, never
+// the take of its session, which is made after it.
 func (c *Coordinator) keepMemory(ctx context.Context, run PendingRun, box Sandbox, runner Runner, over bool) {
 	taker, ok := runner.(MemoryTaker)
 	if !ok || c.memory == nil {
 		return
 	}
+	ctx, cancel := c.memoryContext(ctx)
+	defer cancel()
 	scrub, err := c.scrubValues(ctx, run, box)
 	if err != nil {
 		log.WarnContext(ctx, "harness_memory_not_kept", "run", run.TurnID, "detail", err.Error())
@@ -92,6 +98,9 @@ func (c *Coordinator) keepMemory(ctx context.Context, run PendingRun, box Sandbo
 	}
 	take, err := taker.TakeMemory(ctx, box, scrub)
 	if err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			err = fmt.Errorf("it was not taken within the time a box's read gives it: %w", err)
+		}
 		log.WarnContext(ctx, "harness_memory_not_kept", "run", run.TurnID, "detail", err.Error())
 		return
 	}
@@ -99,6 +108,30 @@ func (c *Coordinator) keepMemory(ctx context.Context, run PendingRun, box Sandbo
 		take = take.leftAll(executorkeep.LeftStillRunning)
 	}
 	c.applyMemory(ctx, run, take)
+}
+
+// memoryTakeWait bounds the take of a seat's harness memory out of its box: the
+// scrub's wait at the text bound ([scrubWaitFor]), six minutes, since the take
+// reads and scrubs files as a session's does and holds fewer bytes of them.
+var memoryTakeWait = scrubWaitFor(atTextBound.limits().archive)
+
+// memoryContext is the context a seat's harness memory is taken and applied
+// under: [memoryTakeWait], and the run's row read and changed once at this
+// node's connection to the store. IT ENDS EARLIER WHERE THE READ'S OWN TIME IS
+// SHORT, so the session's take after it keeps its whole time, its reads of the
+// row and of who reads its media among it ([Coordinator.takeBy]): a box that
+// answers slowly costs the turn its memory, never the session the next round
+// continues.
+func (c *Coordinator) memoryContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	row := RowReadBudget(c.pending, c.recordBudget)
+	deadline := time.Now().Add(memoryTakeWait + row + RowBudget(c.pending, c.recordBudget))
+	if last := c.takeBy(c.recordsBy(ctx)); !last.IsZero() {
+		last = last.Add(-(row + MediaReadersRoom + SessionTakeBudget + c.reserveRoom()))
+		if last.Before(deadline) {
+			deadline = last
+		}
+	}
+	return context.WithDeadline(ctx, deadline)
 }
 
 // leftAll is take with every change named left out for why instead, ahead of

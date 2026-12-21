@@ -166,7 +166,8 @@ func BoxReadBudget(run PendingRun, read BoxRead, traits ThreadTraits) time.Durat
 // ([MediaReadersRoom]), its reservation's reason ([sessionRecordBudget]) and
 // graces, each change of the row at coord.MaxValueCrossing, the main-thread
 // read ([MainThreadReadWait]) with a hook's serve's verdict ([hookVerdictWait]),
-// and the newest summary's upload ([summaryUploadRoom]).
+// the newest summary's upload ([summaryUploadRoom]), and the harness's own
+// memory ([Coordinator.memoryContext]).
 func afterCollect(run PendingRun, read BoxRead, traits ThreadTraits) time.Duration {
 	// The kept bound's take on purpose: an asker cannot know the bound of the
 	// take its read makes.
@@ -180,6 +181,9 @@ func afterCollect(run PendingRun, read BoxRead, traits ThreadTraits) time.Durati
 	}
 	if traits.Summaries {
 		held += summaryUploadRoom
+	}
+	if traits.Memory {
+		held += memoryTakeWait + captureReadBudget + sessionRecordBudget + coord.MaxValueCrossing
 	}
 	return held
 }

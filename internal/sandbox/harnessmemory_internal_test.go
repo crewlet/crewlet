@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sync"
@@ -294,4 +295,138 @@ func TestALossCarriesTheWebItsTakeSaw(t *testing.T) {
 				"the web", got)
 		}
 	})
+}
+
+// memoryBeforeSession is a runner that notes the order its box's memory and
+// session are taken in, hold answering the memory's take.
+type memoryBeforeSession struct {
+	*FakeRunner
+	hold func(ctx context.Context) error
+
+	order   *[]string
+	session func(ctx context.Context) // told the session's take's context as it begins
+}
+
+func (r memoryBeforeSession) TakeMemory(ctx context.Context, box Sandbox, scrub []string) (MemoryTake, error) {
+	*r.order = append(*r.order, "memory")
+	if err := r.hold(ctx); err != nil {
+		return MemoryTake{}, err
+	}
+	return r.FakeRunner.TakeMemory(ctx, box, scrub)
+}
+
+func (r memoryBeforeSession) TakeSession(ctx context.Context, box Sandbox, take SessionTake) (TakenSession, error) {
+	*r.order = append(*r.order, "session")
+	r.session(ctx)
+	return r.FakeRunner.TakeSession(ctx, box, take)
+}
+
+// A COLLECTION TAKES ITS JOB'S MEMORY BEFORE ITS SESSION, AND NEVER AT ITS
+// COST. A take of the memory that fails, or that hangs until its own time is
+// out, is given up: the session is taken after it, whole, and kept. Where the
+// read's own time is short the memory's ends early, so the session's take
+// still has all of its.
+//
+// Mutations, each red: take the memory after the session, give the memory no
+// deadline of its own, never end it early for the session, or end the read on
+// its failure.
+func TestACollectionTakesItsMemoryBeforeItsSessionAndNeverAtItsCost(t *testing.T) {
+	t.Parallel()
+	hangs := func(ctx context.Context) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	for name, c := range map[string]struct {
+		hold    func(context.Context) error
+		spare   time.Duration // the read's time past what the session and its records take, 0 for no deadline
+		applied int
+		spent   time.Duration // the most the memory's take may last
+	}{
+		"a take that answers":       {hold: func(context.Context) error { return nil }, applied: 1},
+		"a take that fails":         {hold: func(context.Context) error { return errors.New("the box refused it") }},
+		"a take that hangs":         {hold: hangs, spent: memoryTakeWait + time.Second},
+		"a take in a read cut near": {hold: hangs, spare: time.Minute, spent: time.Minute},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, _, _ := keepingRig(t)
+				writes := &memoryApplies{}
+				rig.coordinator.memory = writes
+				rig.runner.Memory = func(context.Context, Sandbox) MemoryTake {
+					return MemoryTake{Harness: "claude-code", Launch: "launch-digest",
+						Changes: []executorkeep.FileChange{memoryChange("a.md", "a")}}
+				}
+				var order []string
+				var room, spent time.Duration
+				manager, err := NewManager(ManagerOptions{
+					Providers: map[Placement]Provider{Direct: rig.provider},
+					Runners: map[string]Runner{"claude-code": memoryBeforeSession{FakeRunner: rig.runner,
+						order: &order, session: func(ctx context.Context) {
+							if d, ok := ctx.Deadline(); ok {
+								room = time.Until(d)
+							}
+						}, hold: func(ctx context.Context) error {
+							start := time.Now()
+							defer func() { spent = time.Since(start) }()
+							return c.hold(ctx)
+						}}},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				rig.launchWith("t1", restoredAt("launch-digest"))
+				rig.handOver(t, "t1", HandedSecrets{Values: []string{handedToken}})
+				rig.coordinator.SetManager(manager)
+				read := t.Context()
+				if c.spare > 0 {
+					co := rig.coordinator
+					var cancel context.CancelFunc
+					read, cancel = context.WithTimeout(read, c.spare+RowReadBudget(co.pending, co.recordBudget)+
+						MediaReadersRoom+SessionTakeBudget+co.reserveRoom()+co.takeRecordsRoom()+co.pauseRoom())
+					defer cancel()
+				}
+				result, _, err := rig.coordinator.readBox(read, rig.get("t1"), BoxReadCollect)
+				if err != nil {
+					t.Fatalf("readBox: %v", err)
+				}
+				rig.awaitKeeps()
+				if !slices.Equal(order, []string{"memory", "session"}) {
+					t.Errorf("the read took %v, want the memory, then the session", order)
+				}
+				if row := rig.get("t1"); row.Capture == nil || row.Capture.State != CaptureLanded {
+					t.Errorf("the session came to %+v (%+v), want it kept", row.Capture, result.Kept)
+				}
+				if got := len(writes.applied()); got != c.applied {
+					t.Errorf("the memory was applied %d times, want %d", got, c.applied)
+				}
+				if spent > c.spent {
+					t.Errorf("the memory's take was given %v, want at most %v", spent, c.spent)
+				}
+				if whole := boundOf(false).limits().take; room < whole { // this rig's nodes read the text bound
+					t.Errorf("the session's take began with %v left, want its whole %v", room, whole)
+				}
+			})
+		})
+	}
+}
+
+// THE BOX READ'S BUDGET HOLDS THE MEMORY'S TAKE: a runner that carries its
+// harness's memory takes it at every read that is its job's last, so its asker
+// waits for the take, its read of the run's row and its one change of it, at
+// the host's share. The docs' figures are held: six minutes, and 1,920 s.
+//
+// Mutation: drop the memory's term from the budget, or one of its parts.
+func TestTheBoxReadBudgetHoldsTheMemorysTake(t *testing.T) {
+	t.Parallel()
+	run := PendingRun{Harness: "claude-code"}
+	for _, read := range []BoxRead{BoxReadCollect, BoxReadStop, BoxReadLoss} {
+		more := BoxReadBudget(run, read, ThreadTraits{Memory: true}) - BoxReadBudget(run, read, ThreadTraits{})
+		if got := more.Round(time.Second); got != 1920*time.Second {
+			t.Errorf("a %s of a run whose memory is carried waits %v more, and the docs say 1,920 s", read, got)
+		}
+	}
+	if memoryTakeWait != 6*time.Minute {
+		t.Errorf("a take of the memory is given %v, and the docs say six minutes", memoryTakeWait)
+	}
 }
