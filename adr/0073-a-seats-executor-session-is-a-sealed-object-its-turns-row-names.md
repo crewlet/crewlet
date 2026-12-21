@@ -3665,9 +3665,9 @@ an owed read came before its brief's read, so it is never the job's own.
 round on, held to the ledger's budgets. The fresh brief is the longer for every call of the round,
 and the launch's floor counts it (ADR-0066's amendment on a launch's brief). A
 set of reads left out is at most `sandbox.MaxBridgeCalls` places, refused past
-it at the launch and at a capture's stamp, and the row's measured figures
-(`sandbox.measuredOtherFields`) carry the two sets on the job's record and the
-one on each capture at that bound.
+it at the launch and at a capture's stamp, and the worst row
+(`sandbox.TestTheWholeRowFitsItsBudget`) carries the two sets on the job's
+record and the one on each capture at that bound.
 
 **Mid-upgrade.** The fields are wire-additive (`omitempty`): an older build
 carries `brief_omitted` and `fresh_omitted` in `LaunchRecord.Extra`, and
@@ -5089,7 +5089,7 @@ hold a stale save, and nothing reads the field but through one rule
 (`PendingRun.savingTake`, `PendingRun.saving`), which a walk of the module's
 sources holds every reader to. A save is never final, holds no note and is
 never stood by for, so the row's worst case carries a third capture short of
-those fields, and `measuredOtherFields` and `measuredSpare` restate the row.
+those fields, and `TestTheWholeRowFitsItsBudget` weighs that row.
 
 A save takes its place only while its job RUNS UNDECIDED
 (`PendingStore.ReserveSave`, `licensesSave`), decided in one read-decide-write
