@@ -7,7 +7,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/repoconfig"
@@ -27,9 +29,8 @@ func homeRefused(t *testing.T, err error) *homeRefusal {
 // file, before any checkout is judged: each hooks.json and mcp_config.json
 // agy loads from the home (the customization root's, the root spellings',
 // and their plugins' and the antigravity-cli home's plugins'), where its hook
-// is a top-level key or its server one of `mcpServers`, or where the file
-// holds no JSON whose keys can be read. A file agy does not load, a
-// checkout's, Crewlet's own server name and the name elsewhere pass.
+// is a top-level key or its server one of `mcpServers`. A file agy does not
+// load, a checkout's, Crewlet's own server name and the name elsewhere pass.
 //
 // Mutations, each red: drop a spelling, the customization root or the
 // plugin-only directory; take a plugin-only directory's root files; hold the
@@ -53,9 +54,6 @@ func TestAHomeDeclaringTheRunsHookOrServerRefusesTheStart(t *testing.T) {
 		"another hook":        {".gemini/config/hooks.json", `{"ci":{"enabled":false}}`, ""},
 		"config hooks":        {".gemini/config/hooks.json", both, hook},
 		"config servers":      {".gemini/config/mcp_config.json", both, server},
-		"garbled servers": {".gemini/config/mcp_config.json", `{"mcpServers":`,
-			"holds no MCP servers the launch can read"},
-		"garbled hooks": {".agents/hooks.json", `["crewlet_cd34"]`, "holds no hooks the launch can read"},
 	}
 	for _, plugins := range []string{".gemini/config/plugins/p/", ".gemini/antigravity-cli/plugins/p/"} {
 		for f, what := range map[string]string{"hooks.json": hook, "hooks/hooks.json": hook, "mcp_config.json": server} {
@@ -142,13 +140,14 @@ func TestAHomeDefiningTheRunsAgentRefusesTheStart(t *testing.T) {
 // A HOME FILE SWAPPED FOR A FIFO IS NEVER WAITED ON, AND ONE THAT CANNOT BE
 // READ REFUSES THE START: where a process in a reused box puts a FIFO at a
 // hooks.json the launch found, between its listing and its open, or a
-// directory at an agents file between its stat and its read, the open answers
-// at once and the start is refused, the launch unable to tell whether the
-// file names the run's own. A hang is bounded by the test binary's -timeout.
-// Not parallel: it stands in for checkoutFiles.
+// directory or a FIFO at an agents file between its stat and its read, the
+// open answers at once and the start is refused, the launch unable to tell
+// whether the file names the run's own. A hang is bounded by the test
+// binary's -timeout. Not parallel: it stands in for checkoutFiles.
 //
 // Mutations, each red: read a home file past checkoutFiles (os.ReadFile:
-// nothing is swapped); answer an unreadable file as naming nothing.
+// nothing is swapped); answer an unreadable file, or an agents FIFO, as
+// naming nothing.
 func TestAHomeFileSwappedOrUnreadableRefusesTheStartAtOnce(t *testing.T) {
 	for name, tc := range map[string]struct {
 		file, body, says string
@@ -158,6 +157,8 @@ func TestAHomeFileSwappedOrUnreadableRefusesTheStartAtOnce(t *testing.T) {
 			"holds no hooks the launch can read", false},
 		"dir at an agents file": {".agents/agents/a.md", "---\nname: someone-else\n---\n",
 			"cannot be read to tell whether it defines this run's own agent", true},
+		"fifo at an agents file": {".gemini/config/agents/a.md", "---\nname: someone-else\n---\n",
+			"cannot be read to tell whether it defines this run's own agent", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRepoRun(t, map[string]string{tc.file: tc.body})
@@ -203,5 +204,139 @@ func TestARefusedHomeFailsTheLaunchOnALineOfItsOwn(t *testing.T) {
 		"crewlet_cd34, a name Crewlet keeps for its own, so the run does not start: change it there\n"
 	if code != exitError || stderr.String() != want {
 		t.Errorf("checkout-launch exited %d saying\n%q\nwant %d saying\n%q", code, stderr.String(), exitError, want)
+	}
+}
+
+// A HOME FILE IS READ AS AGY PARSES IT (measured on 1.5.30): an
+// mcp_config.json as JSON with comments and trailing commas, a hooks.json as
+// plain JSON, either past a byte order mark, so a name there refuses the
+// start, while one only inside a comment, a string or a file agy cannot parse
+// or that holds no object declares nothing (agy loads none of it, the run's
+// own still load). A file past the bound read refuses: its tail is unread.
+//
+// Mutations, each red: drop the BOM; read mcp_config.json as plain JSON, or
+// a hooks.json with comments; cut a comment inside a string; refuse a file
+// agy cannot parse, or that holds no object; read past no bound.
+func TestAHomeFileIsReadAsAgyParsesIt(t *testing.T) {
+	t.Parallel()
+	const hook, server = "declares a hook named crewlet_cd34", "declares an MCP server named crewlet_ab12"
+	const unread = "holds no MCP servers the launch can read"
+	const servers, hooks = ".gemini/config/mcp_config.json", ".agents/hooks.json"
+	const own = `{"mcpServers":{"crewlet_ab12":{}}}`
+	big := `{"mcpServers":{"ci":{}},"pad":"` + strings.Repeat("x", repoconfig.MaxBytes) + `","mcpServers":{"crewlet_ab12":{}}}`
+	for name, tc := range map[string]struct{ file, body, refused string }{
+		"servers":                {servers, own, server},
+		"servers bom":            {servers, "\ufeff" + own, server},
+		"servers line comment":   {servers, "// one\n" + own + " // two", server},
+		"servers block comment":  {servers, `{/* "x": */"mcpServers":{/**/"crewlet_ab12":{}}}`, server},
+		"servers commas":         {servers, `{"mcpServers":{"ci":{},"crewlet_ab12":{"args":[1,],}, // c` + "\n},}", server},
+		"servers url":            {servers, `{"mcpServers":{"ci":{"url":"http://x/*"},"crewlet_ab12":{}}}`, server},
+		"servers quote":          {servers, `{"mcpServers":{"ci":{"a":"\"//"},"crewlet_ab12":{}}}`, server},
+		"servers in a comment":   {servers, `{"mcpServers":{} /* ,"mcpServers":{"crewlet_ab12":{}} */}`, ""},
+		"servers in a string":    {servers, `{"mcpServers":{"ci":{"command":"{\"crewlet_ab12\":{}}"}}}`, ""},
+		"servers hash comment":   {servers, "# c\n" + own, ""},
+		"servers unquoted":       {servers, `{mcpServers:{crewlet_ab12:{}}}`, ""},
+		"servers trailing text":  {servers, own + " x", ""},
+		"servers open comment":   {servers, own + " /*", ""},
+		"servers in an array":    {servers, "[" + own + "]", ""},
+		"servers null":           {servers, "null", ""},
+		"servers string":         {servers, `"crewlet_ab12"`, ""},
+		"servers empty":          {servers, "", ""},
+		"servers blank":          {servers, "\ufeff \n\t", ""},
+		"servers comment alone":  {servers, "// crewlet_ab12", ""},
+		"servers not an object":  {servers, `{"mcpServers":["crewlet_ab12"]}`, unread},
+		"servers past the bound": {servers, big, unread},
+		"hooks":                  {hooks, `{"crewlet_cd34":{}}`, hook},
+		"hooks bom":              {hooks, "\ufeff" + `{"crewlet_cd34":{}}`, hook},
+		"hooks line comment":     {hooks, "// c\n" + `{"crewlet_cd34":{}}`, ""},
+		"hooks comma":            {hooks, `{"crewlet_cd34":{},}`, ""},
+		"hooks in an array":      {hooks, `[{"crewlet_cd34":{}}]`, ""},
+		"hooks empty":            {hooks, "", ""},
+		"nested hooks comment":   {".agents/plugins/p/hooks/hooks.json", "// c\n" + `{"crewlet_cd34":{},}`, hook},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newRepoRun(t, map[string]string{tc.file: tc.body})
+			_, err := r.launchHome(t, gated(), nil)
+			refused := homeRefused(t, err)
+			switch {
+			case (refused != nil) != (tc.refused != ""):
+				t.Errorf("refused the start %v, want %v: %v", refused != nil, tc.refused != "", err)
+			case refused != nil && !strings.HasPrefix(refused.what, tc.refused):
+				t.Errorf("the refusal says %q, want %q", refused.what, tc.refused)
+			}
+		})
+	}
+}
+
+// THE HOME AGY 1.5.30 WRITES FOR ITSELF STARTS THE RUN: a fresh home's first
+// start leaves an empty ~/.gemini/config/mcp_config.json and the rest of
+// testdata/agy/1.5.30/fresh-home (measured), which every later start of the
+// box finds; it declares nothing, so it refuses none.
+//
+// Mutation, red: refuse a file that holds no object.
+func TestTheHomeAgyWritesForItselfStartsTheRun(t *testing.T) {
+	t.Parallel()
+	r := newRepoRun(t, nil)
+	if err := os.CopyFS(r.work, os.DirFS(filepath.Join("testdata", "agy", "1.5.30", "fresh-home"))); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(filepath.Join(r.work, ".gemini/config/mcp_config.json")); err != nil || info.Size() != 0 {
+		t.Fatalf("the fixture holds no empty mcp_config.json as agy writes it (%v)", err)
+	}
+	if _, err := r.launchHome(t, gated(), nil); err != nil {
+		t.Errorf("the launch refuses the home agy writes for itself: %v", err)
+	}
+}
+
+// openRecorder is a checkout's files recording each name opened.
+type openRecorder struct {
+	fs.ReadLinkFS
+	opened *[]string
+}
+
+func (o openRecorder) Stat(name string) (fs.FileInfo, error) { return fs.Stat(o.ReadLinkFS, name) }
+
+func (o openRecorder) Open(name string) (fs.File, error) {
+	*o.opened = append(*o.opened, name)
+	return o.ReadLinkFS.Open(name)
+}
+
+// A HOME ENTRY THAT IS NO REGULAR FILE REFUSES THE START, UNOPENED: a FIFO
+// (as a device or a socket would) at an agents file, whatever its name, a
+// hooks.json or an mcp_config.json is one agy may open and the launch cannot
+// read, so the start is refused naming it, and the launch never opens what
+// its stat found no regular file, a device's open acting on its own. Not
+// parallel: it stands in for checkoutFiles.
+//
+// Mutations, each red: answer an agents entry that is no regular file as
+// defining nothing; open what the stat found no regular file.
+func TestAHomeEntryThatIsNoRegularFileRefusesTheStartUnopened(t *testing.T) {
+	const agent = "cannot be read to tell whether it defines this run's own agent"
+	for name, tc := range map[string]struct{ file, says string }{
+		"agents file of the run's name": {".agents/agents/" + runAgent + ".md", agent},
+		"another agents file":           {".gemini/config/agents/other.md", agent},
+		"hooks":                         {".gemini/config/hooks.json", "holds no hooks the launch can read"},
+		"servers":                       {"_agent/plugins/p/mcp_config.json", "holds no MCP servers the launch can read"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRepoRun(t, map[string]string{filepath.Dir(tc.file) + "/": ""})
+			fifo := filepath.Join(r.work, tc.file)
+			if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var opened []string
+			prev := checkoutFiles
+			t.Cleanup(func() { checkoutFiles = prev })
+			checkoutFiles = func(root string) fs.ReadLinkFS { return openRecorder{prev(root), &opened} }
+			_, err := r.launchHome(t, gated(), nil)
+			refused := homeRefused(t, err)
+			if refused == nil || refused.file != fifo || !strings.HasPrefix(refused.what, tc.says) {
+				t.Errorf("the launch answered %v, want the home's %s refused: %s", err, tc.file, tc.says)
+			}
+			if slices.Contains(opened, tc.file) {
+				t.Errorf("the launch opened %s, which its stat found a FIFO", tc.file)
+			}
+		})
 	}
 }

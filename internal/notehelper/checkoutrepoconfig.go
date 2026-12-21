@@ -87,14 +87,16 @@ const minRuleMax = 1 << 10
 // only with `trigger: always_on` ([agyRule]), lists a skill by its
 // frontmatter's name over its directory's, keeping a ':' in the latter, so a
 // copy is named `<tag>:<skill>` by its directory alone, and loads a root's
-// and each plugin's servers and hooks from these files (measured); and agents,
-// the files whose name or frontmatter `name:` names an agent it may start as.
+// and each plugin's servers and hooks from these files (measured), each file
+// as the JSON jsonAs gives of it; and agents, the files whose name or
+// frontmatter `name:` names an agent it may start as.
 type handedForm struct {
 	front   string
 	unnamed bool
 	servers []string
 	hooks   []string
 	agents  []string
+	jsonAs  func(file string, raw []byte) []byte
 }
 
 // handedForms is each harness whose repository config a launch gates.
@@ -102,7 +104,7 @@ var handedForms = map[repoconfig.Harness]handedForm{
 	repoconfig.AntigravityCLI: {front: "trigger: always_on", unnamed: true,
 		servers: []string{"mcp_config.json", "plugins/*/mcp_config.json"},
 		hooks:   []string{"hooks.json", "plugins/*/hooks.json", "plugins/*/hooks/hooks.json"},
-		agents:  []string{"agents/*"}},
+		agents:  []string{"agents/*"}, jsonAs: agyJSON},
 }
 
 // check refuses a repoConfig the launch cannot follow.
@@ -125,6 +127,11 @@ func (rc *launchRepoConfig) check() error {
 	if rc.Home == nil || !filepath.IsAbs(rc.Home.Dir) || len(rc.Home.Roots) == 0 {
 		return errors.New("the launch config's repoConfig names no home, as an absolute dir with its config " +
 			"roots, whose config the harness loads beside the checkouts'")
+	}
+	for _, dir := range slices.Concat(rc.Home.Roots, rc.Home.Plugins) {
+		if dir == "." || !fs.ValidPath(dir) {
+			return fmt.Errorf("the launch config's repoConfig home names %q, no directory under the home", dir)
+		}
 	}
 	return nil
 }
@@ -297,38 +304,38 @@ func (rc *launchRepoConfig) ownNames(root string) (file, what string) {
 // load, servers the server names none may declare.
 func (rc *launchRepoConfig) ownNamesIn(fsys fs.FS, roots, plugins, servers []string) (file, what string) {
 	form := handedForms[rc.Harness]
-	for _, p := range readPaths(fsys, roots, plugins, form.servers) {
-		if what = declares(fsys, p, "an MCP server", "MCP servers", servers, serverKeys); what != "" {
-			return p, what
+	for _, c := range readPaths(fsys, roots, plugins, form.servers) {
+		if what = declares(fsys, c, "an MCP server", "MCP servers", servers, form.jsonAs, serverKeys); what != "" {
+			return c.path, what
 		}
 	}
-	for _, p := range readPaths(fsys, roots, plugins, form.hooks) {
-		if what = declares(fsys, p, "a hook", "hooks", rc.Hooks, objectKeys); what != "" {
-			return p, what
+	for _, c := range readPaths(fsys, roots, plugins, form.hooks) {
+		if what = declares(fsys, c, "a hook", "hooks", rc.Hooks, form.jsonAs, objectKeys); what != "" {
+			return c.path, what
 		}
 	}
-	for _, p := range readPaths(fsys, roots, plugins, form.agents) {
-		if what = rc.definesAgent(fsys, p); what != "" {
-			return p, what
+	for _, c := range readPaths(fsys, roots, plugins, form.agents) {
+		if what = rc.definesAgent(fsys, c); what != "" {
+			return c.path, what
 		}
 	}
 	return "", ""
 }
 
-// definesAgent is what the file p of fsys does with the run's Agent: defines
-// it, by its name `<Agent>.md` or a line `name: <Agent>` ([namesAgent]); or
-// holds nothing this can read; "" for neither, and for what is no regular
-// file, which defines no agent.
-func (rc *launchRepoConfig) definesAgent(fsys fs.FS, p string) string {
-	defines := "defines an agent named " + rc.Agent + ", the name of this run's own agent"
-	if info, err := fs.Stat(fsys, p); err != nil || !info.Mode().IsRegular() {
-		return ""
+// definesAgent is what the entry c of fsys does with the run's Agent:
+// defines it, by its name `<Agent>.md` or a line `name: <Agent>`
+// ([namesAgent]); or is no regular file, or one this cannot read, which the
+// harness may read as one; "" for neither, and for one gone since its listing.
+func (rc *launchRepoConfig) definesAgent(fsys fs.FS, c configPath) string {
+	unread := "cannot be read to tell whether it defines this run's own agent"
+	if !c.regular {
+		return unread
 	}
-	if path.Base(p) == rc.Agent+".md" {
-		return defines
+	if path.Base(c.path) == rc.Agent+".md" {
+		return "defines an agent named " + rc.Agent + ", the name of this run's own agent"
 	}
-	file, err := fsys.Open(p)
-	if errors.Is(err, errNotFileOrDir) || errors.Is(err, fs.ErrNotExist) {
+	file, err := fsys.Open(c.path)
+	if errors.Is(err, fs.ErrNotExist) {
 		return ""
 	}
 	var raw []byte
@@ -337,11 +344,11 @@ func (rc *launchRepoConfig) definesAgent(fsys fs.FS, p string) string {
 		_ = file.Close()
 	}
 	if err != nil || len(raw) > repoconfig.MaxBytes {
-		return "cannot be read to tell whether it defines this run's own agent"
+		return unread
 	}
 	for line := range strings.Lines(string(raw)) {
 		if namesAgent(strings.TrimSuffix(line, "\n"), rc.Agent) {
-			return defines
+			return "defines an agent named " + rc.Agent + ", the name of this run's own agent"
 		}
 	}
 	return ""
@@ -362,6 +369,16 @@ func namesAgent(line, agent string) bool {
 	return ok && name == agent
 }
 
+// configPath is a config file's path and whether its stat found a regular
+// file: anything else (a FIFO, a device, a socket, or what could not be
+// stat'd) is never opened, a device's open being able to act on its own, and
+// is refused as unreadable. An open still waits on nothing ([checkoutFS]),
+// for what is swapped in after the stat.
+type configPath struct {
+	path    string
+	regular bool
+}
+
 // readPaths is each file of patterns under roots in fsys ([checkoutFS]), and
 // of those under `plugins/` beneath plugins, by the path the harness reads it
 // through, a linked directory followed: [repoconfig.Walk] has bounded every
@@ -369,15 +386,16 @@ func namesAgent(line, agent string) bool {
 // under its own path, not the one the harness opens. Matched under fsys's
 // root, whose name may hold a pattern's metacharacters; what is missing or a
 // directory holds nothing.
-func readPaths(fsys fs.FS, roots, plugins, patterns []string) []string {
-	var out []string
+func readPaths(fsys fs.FS, roots, plugins, patterns []string) []configPath {
+	var out []configPath
 	add := func(dir, pattern string) {
 		matches, _ := fs.Glob(fsys, dir+"/"+pattern)
 		for _, p := range matches {
-			if info, err := fs.Stat(fsys, p); errors.Is(err, fs.ErrNotExist) || err == nil && info.IsDir() {
+			info, err := fs.Stat(fsys, p)
+			if errors.Is(err, fs.ErrNotExist) || err == nil && info.IsDir() {
 				continue
 			}
-			out = append(out, p)
+			out = append(out, configPath{path: p, regular: err == nil && info.Mode().IsRegular()})
 		}
 	}
 	for _, r := range roots {
@@ -395,17 +413,30 @@ func readPaths(fsys fs.FS, roots, plugins, patterns []string) []string {
 	return out
 }
 
-// declares is what the file p of fsys does with one of names among the keys
-// keys reads: declares it, or holds none this can read; "" for neither.
-func declares(fsys fs.FS, p, kind, plural string, names []string, keys func([]byte) ([]string, error)) string {
-	file, err := fsys.Open(p)
+// declares is what the file c of fsys does with one of names among the keys
+// keys reads of it, read as the harness parses it ([handedForm]'s jsonAs):
+// declares it, or holds none this can read; "" for neither. A file whose JSON
+// the harness cannot parse, or that holds no object, declares nothing: the
+// harness loads none of it, and the run's own servers and hooks still load
+// (measured on Antigravity CLI 1.5.30: empty, a comment alone, `null`, an
+// array, trailing text).
+func declares(fsys fs.FS, c configPath, kind, plural string, names []string, as func(string, []byte) []byte,
+	keys func([]byte) ([]string, error)) string {
+	err := errNotFileOrDir
+	var file fs.File
+	if c.regular {
+		file, err = fsys.Open(c.path)
+	}
 	var raw []byte
 	if err == nil {
-		raw, err = io.ReadAll(io.LimitReader(file, repoconfig.MaxBytes))
+		raw, err = io.ReadAll(io.LimitReader(file, repoconfig.MaxBytes+1))
 		_ = file.Close()
 	}
+	if err == nil && len(raw) > repoconfig.MaxBytes {
+		err = errors.New("past the bound a launch reads")
+	}
 	var declared []string
-	if err == nil {
+	if raw = as(c.path, raw); err == nil && json.Valid(raw) && bytes.TrimLeft(raw, " \t\r\n")[0] == '{' {
 		declared, err = keys(raw)
 	}
 	if err != nil {
@@ -418,6 +449,97 @@ func declares(fsys fs.FS, p, kind, plural string, names []string, keys func([]by
 		}
 	}
 	return ""
+}
+
+// agyJSON is the JSON Antigravity CLI 1.5.30 parses of file (measured,
+// testdata/agy/1.5.30/home-config.txt): a hooks.json's plain, past a byte
+// order mark, so one with a comment or a trailing comma loads none of its
+// hooks; any other's as [jwccAsJSON]. No plugin's hooks/hooks.json was seen
+// to load in any form, so it is read the more leniently: reading more refuses
+// more.
+func agyJSON(file string, raw []byte) []byte {
+	if path.Base(file) == "hooks.json" && path.Base(path.Dir(file)) != "hooks" {
+		return bomless(raw)
+	}
+	return jwccAsJSON(raw)
+}
+
+// bomless is raw without a leading UTF-8 byte order mark.
+func bomless(raw []byte) []byte { return bytes.TrimPrefix(raw, []byte("\xef\xbb\xbf")) }
+
+// jwccAsJSON is raw read as JSON with comments and commas (JWCC), as
+// Antigravity CLI 1.5.30 reads an mcp_config.json (measured: a `//` or
+// `/* */` comment and a trailing comma load its servers; a `#` comment, an
+// unquoted key and trailing text load none), as plain JSON: bomless, each
+// comment a blank and each comma before a closing `}` or `]` dropped, a
+// string's content kept. What is no JWCC stays no JSON.
+func jwccAsJSON(raw []byte) []byte {
+	raw = bomless(raw)
+	out := make([]byte, 0, len(raw))
+	for i := 0; i < len(raw); i++ {
+		switch c := raw[i]; {
+		case c == '"':
+			end := stringEnd(raw, i)
+			out = append(out, raw[i:end]...)
+			i = end - 1
+		case c == '/' && i+1 < len(raw) && raw[i+1] == '/':
+			for i+1 < len(raw) && raw[i+1] != '\n' {
+				i++
+			}
+			out = append(out, ' ')
+		case c == '/' && i+1 < len(raw) && raw[i+1] == '*':
+			end := bytes.Index(raw[i+2:], []byte("*/"))
+			if end < 0 {
+				return append(out, raw[i:]...)
+			}
+			out = append(out, ' ')
+			i += 2 + end + 1
+		case c == ',' && closes(raw[i+1:]):
+		default:
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// stringEnd is the index past the JSON string starting at raw[i], len(raw)
+// for one never closed.
+func stringEnd(raw []byte, i int) int {
+	for j := i + 1; j < len(raw); j++ {
+		switch raw[j] {
+		case '\\':
+			j++
+		case '"':
+			return j + 1
+		}
+	}
+	return len(raw)
+}
+
+// closes reports whether rest, past blanks and JWCC comments, starts with a
+// closing `}` or `]`, so the comma before it trails.
+func closes(rest []byte) bool {
+	for len(rest) > 0 {
+		switch {
+		case bytes.IndexByte([]byte(" \t\r\n"), rest[0]) >= 0:
+			rest = rest[1:]
+		case bytes.HasPrefix(rest, []byte("//")):
+			end := bytes.IndexByte(rest, '\n')
+			if end < 0 {
+				return false
+			}
+			rest = rest[end:]
+		case bytes.HasPrefix(rest, []byte("/*")):
+			end := bytes.Index(rest[2:], []byte("*/"))
+			if end < 0 {
+				return false
+			}
+			rest = rest[2+end+2:]
+		default:
+			return rest[0] == '}' || rest[0] == ']'
+		}
+	}
+	return false
 }
 
 // objectKeys is every key of the JSON object raw, a key given twice listed

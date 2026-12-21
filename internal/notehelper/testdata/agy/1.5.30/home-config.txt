@@ -1,0 +1,32 @@
+# antigravity-cli 1.5.30 (linux-x64), headless (stream-json), started from a
+# run directory with --add-dir <home>, a stand-in model and a placeholder API
+# key: no sign-in. Each home below held settings.json alone besides the file
+# measured. A server is "loaded" where its command ran; a hook where its
+# SessionStart and Stop commands ran. M: measured.
+#
+# fresh-home/: what the first start wrote that a later start reads (M); the
+# second start ran on it unchanged. ~/.gemini/config/mcp_config.json is EMPTY
+# (0 bytes); no hooks.json is written anywhere.
+#
+# How a file is parsed (M), the same at ~/.gemini/config/, a root spelling
+# (.agents/, _agent/) and a plugin with a plugin.json under
+# ~/.gemini/config/plugins/, .agents/plugins/ and
+# ~/.gemini/antigravity-cli/plugins/:
+#                          mcp_config.json   hooks.json
+#   plain JSON             loaded            loaded
+#   byte order mark        loaded            loaded
+#   // or /* */ comment    loaded            NOT loaded
+#   trailing comma         loaded            NOT loaded
+#   # comment              NOT loaded        NOT loaded
+#   unquoted key           NOT loaded        NOT loaded
+#   text after the JSON    NOT loaded        NOT loaded
+#   empty, blank, null,
+#   a string, [], [{..}]   nothing           nothing
+#
+# A file that is not loaded keeps nothing else from loading (M): beside each
+# such ~/.gemini/config file, the run directory's own .agents/mcp_config.json
+# server started and its .agents/hooks.json hooks fired.
+#
+# A plugin's hooks/hooks.json in the top-level-name form a hooks.json takes
+# ({"<name>":{"<Event>":[{"type":"command",...}]}}) fired in no form, with or
+# without a plugin.json.
