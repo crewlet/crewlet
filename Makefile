@@ -274,7 +274,7 @@ COMPANY ?=
 
 .PHONY: help build crewlet install fmt tidy image schema metrics-doc alarms-doc derived gate-answer setup-steps ssh-held-words objects-answer broker-answer assistant-fixtures retention-alarms browser-stream browser-holds \
         dashboard dashboard-check dashboard-dev dashboard-test dashboard-lint notehelper \
-        check fmt-check tidy-check signoff-check signoff-test adr-number-check adr-number-test git-test chromium-test node-test playwright-tree-test vet lint test test-norace test-cross cross-targets test-solo test-units test-solo-units test-prebuild \
+        check fmt-check tidy-check signoff-check signoff-test adr-number-check adr-number-test release-commit-test git-test chromium-test node-test playwright-tree-test vet lint test test-norace test-cross cross-targets test-solo test-units test-solo-units test-prebuild \
         require-npm bench git test-gitproc test-capture test-speech speech-pin-test chromium node playwright-tree \
         gitlab-up gitlab-down \
         snapshot clean require-node
@@ -710,7 +710,7 @@ SUITE_ENV = $(REQUIRED) $(GIT_ENV) $(CHROMIUM_ENV) $(NODE_FLOOR_ENV) $(PLAYWRIGH
 # environment and a sub-make inherits the parent's command line, so a value
 # exported in the shell or given to `make check` would run one shard of each
 # half and print that every gate passed.
-check: fmt-check tidy-check signoff-check signoff-test adr-number-test git-test chromium-test node-test speech-pin-test playwright-tree-test vet lint build test-cross dashboard-lint dashboard-check dashboard-test ## every gate CI runs on a PR
+check: fmt-check tidy-check signoff-check signoff-test adr-number-test release-commit-test git-test chromium-test node-test speech-pin-test playwright-tree-test vet lint build test-cross dashboard-lint dashboard-check dashboard-test ## every gate CI runs on a PR
 	@status=0; \
 	$(MAKE) test TEST_SHARD= || status=1; \
 	$(MAKE) test-solo TEST_SHARD= || status=1; \
@@ -784,6 +784,14 @@ adr-number-check: ## fail if a record this branch adds is not numbered by its pu
 
 adr-number-test: ## run the ADR number gate's own suite (ci: sign-off)
 	@scripts/check-adr-numbers_test.sh
+
+# The OWN SUITE of a release's commit: scripts/release-commit.sh, which makes
+# it, and scripts/check-release-tag.sh, which release.yml holds a tag to. Both
+# read git history no Go test reaches, and each fails silently: a maker whose
+# second commit misses part of the build leaves it on main, and a check that
+# stops failing publishes a tag whose `go install` embeds no dashboard.
+release-commit-test: ## run the release commit's own suite (ci: sign-off)
+	@scripts/release-commit_test.sh
 
 # The OWN SUITE of the git recipe (scripts/git.sh) and of the weekly pin check
 # (scripts/git-pin-check.sh, which .github/workflows/pins.yml runs). Both are

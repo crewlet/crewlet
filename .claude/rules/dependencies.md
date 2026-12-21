@@ -41,6 +41,7 @@ Dependabot watches every manifest (the workflows, `go.mod`, `dashboard/package.j
 - The GitLab dev-loop bootstrap.
 - The DCO gate, `check-signoff.sh`, and its suite `check-signoff_test.sh`.
 - The ADR number gate, `check-adr-numbers.sh`, and its suite `check-adr-numbers_test.sh`.
+- A release's commit: `release-commit.sh` (makes it, for `release-commit.yml`), `check-release-tag.sh` (holds a tag to it, in `release.yml`), and their suite `release-commit_test.sh`.
 - The git the engine runs: `git-pin.env` (the pins), `git.sh` (the one recipe that builds them), `git-pin-check.sh` (the weekly check above, with `git-signing-key.asc`), and their suite `git-pin_test.sh`.
 - The Chromiums the suite drives: `chromium-pin.env` (the Chrome for Testing pins), `chromium.sh` (the one recipe that fetches them), `chromium-pin-check.sh` (the weekly check above), and their suite `chromium-pin_test.sh`.
 - The floor Node, the oldest the box helper supports: `node-pin.env` (the release's pins), `node.sh` (the one recipe that fetches it, keeping its npm), `node-pin-check.sh` (the weekly check above, with `node-release-keys.asc`), and their suite `node-pin_test.sh`.

@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+#
+# release-commit.sh — make a release's two commits on the checked-out main
+# commit C: B, which adds the dashboard build already in the working tree, and
+# R, which restores C's tree. B is what the release tag names; R lands on main
+# with B, as a merge commit, so main's tree stays C's and B is in main's
+# history.
+#
+# Why a tag needs the build in its own commit: `go install …@<tag>` builds the
+# module's tree at the tag, and package static embeds whatever static/dashboard
+# holds there. Main need not commit it (a committed build is rewritten by every
+# pull request that touches the dashboard), so the tag's commit carries it. Why B stays in main's history rather than off it: `git
+# tag --merged` (the shipped check), Go's pseudo-versions (a later main commit
+# names its newest ancestor tag) and `git describe` all read ancestry.
+#
+# R is written from C's own tree, so it removes exactly what B added, B empty
+# or not (an empty B is a build main already carried). check-release-tag.sh
+# holds a pushed tag to this shape. RELEASING.md has the runbook; the
+# release-commit workflow runs this.
+#
+# Usage: scripts/release-commit.sh <version> <main>
+#   with C checked out, its dashboard built (`make dashboard`), and git's
+#   user.name and user.email set to the identity that signs both commits off.
+# Leaves branch release/<version> at R, and prints B and R.
+set -euo pipefail
+
+die() {
+	{
+		echo "release-commit.sh: $1"
+		shift
+		for line in "$@"; do echo "  $line"; done
+	} >&2
+	exit 1
+}
+
+[ $# -eq 2 ] || die "usage: scripts/release-commit.sh <version> <main>"
+version="$1" main="$2"
+[[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] ||
+	die "'$version' is not a release version: v<major>.<minor>.<patch>, with an optional -<pre-release>."
+git rev-parse --verify --quiet "refs/tags/$version" >/dev/null &&
+	die "$version is tagged already; a release version is never reused."
+c="$(git rev-parse --verify HEAD)"
+git rev-parse --verify --quiet "$main^{commit}" >/dev/null ||
+	die "'$main' does not name a commit in this checkout." "run:  git fetch origin main"
+git merge-base --is-ancestor "$c" "$main" ||
+	die "the checked-out commit $c is not on $main: a release is cut from a commit main has merged."
+[ -z "$(git status --porcelain --untracked-files=no)" ] ||
+	die "the checkout has changes to tracked files; check out the commit clean, then build."
+for built in static/dashboard/index.html static/protocol/protocol.js; do
+	[ -f "$built" ] || die "no $built: build the dashboard first." "run:  make dashboard"
+done
+name="$(git config user.name)" email="$(git config user.email)"
+[ -n "$name" ] && [ -n "$email" ] ||
+	die "git's user.name and user.email are unset: both commits are signed off by that identity."
+
+# Both commits through commit-tree, so neither the checkout's branch nor HEAD
+# moves: the index takes the build only long enough to write B's tree.
+git add --force -- static/dashboard static/protocol
+tree="$(git write-tree)"
+git read-tree HEAD
+for built in static/dashboard/index.html static/protocol/protocol.js; do
+	git cat-file -e "$tree:$built" 2>/dev/null ||
+		die "the commit would not hold $built: check that git adds the build (git check-ignore -v)."
+done
+b="$(git commit-tree "$tree" -p "$c" -F - <<EOF
+build(release): build the dashboard into $version
+
+The commit $version's tag names: $c with the dashboard build that
+\`go install …@$version\` embeds. The next commit restores $c's tree,
+so main's stays as it was (RELEASING.md).
+
+Signed-off-by: $name <$email>
+EOF
+)"
+r="$(git commit-tree "$c^{tree}" -p "$b" -F - <<EOF
+build(release): remove $version's dashboard build from main
+
+This commit's tree is $c's, so it removes exactly what the previous
+one added, and that one stays in main's history for $version's tag.
+
+Signed-off-by: $name <$email>
+EOF
+)"
+git branch --force "release/$version" "$r"
+echo "release-commit.sh: B $b (tag $version here), R $r, on branch release/$version"
