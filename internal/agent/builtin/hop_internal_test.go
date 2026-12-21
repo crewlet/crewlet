@@ -62,7 +62,7 @@ func TestWhoAHandOnWorksForIsTheHandingTurnsOwnCeiling(t *testing.T) {
 // stranger as one, and a kind this build does not know as a stranger.
 //
 // Mutation: read the turn's requester before its carrier, and the turn a
-// colleague's ask woke for mallory uses the asking agent's every app.
+// meet's call started for mallory uses the calling agent's every app.
 func TestAHandedOnTurnIsHeldToWhoeverItCarried(t *testing.T) {
 	t.Parallel()
 	asked := &atomic.Int64{}

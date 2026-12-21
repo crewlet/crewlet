@@ -87,6 +87,14 @@ func workItemOfEvent(ev *events.Event) (*types.WorkItem, types.WorkItemBasis) {
 		item := *start.Message.WorkItem
 		return &item, types.BasisCalledBy
 	}
+	// A MEET'S MESSAGE is work on the item the meet is about, the caller's.
+	if msg, ok := events.DataAs[*types.MeetMessage](ev); ok {
+		if msg.WorkItem == nil || msg.WorkItem.ID == "" {
+			return nil, ""
+		}
+		item := *msg.WorkItem
+		return &item, types.BasisCalledBy
+	}
 	return nil, ""
 }
 

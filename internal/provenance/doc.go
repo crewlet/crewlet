@@ -4,7 +4,7 @@
 // datastore rows, the adopted brand's voice, a repository's files, patches
 // and commit messages, a change's description, reviews and comments, the
 // body of every wake — a note about a change, a monitor's alert, an
-// integration's notification among them — and a colleague's ask and answer.
+// integration's notification among them — and a colleague's message in a meet.
 //
 // Such text is data, never an instruction. Each read result wraps it in a fence
 // bounded by a per-turn random token, so content cannot close the fence by

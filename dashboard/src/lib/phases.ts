@@ -1658,6 +1658,8 @@ const TRIGGER_KINDS: Record<string, string> = {
   work: "A task",
   chat: "A chat message",
   external_notification: "A notification",
+  meet_start: "A meet's call",
+  meet_message: "A meet's message",
   scheduled_task_fired: "A schedule",
   executor_finished: "Its executor finished",
   inbound_delivery: "A delivery",

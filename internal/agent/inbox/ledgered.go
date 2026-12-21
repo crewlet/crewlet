@@ -23,6 +23,7 @@ var ledgeredTypes = map[string]bool{
 	types.DelegatedReviewType:                true,
 	types.ExternalNotification{}.EventType(): true,
 	types.MeetStartType:                      true,
+	types.MeetMessageType:                    true,
 }
 
 // Ledgered reports whether the completion ledger records this event type.

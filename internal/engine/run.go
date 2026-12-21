@@ -1260,6 +1260,9 @@ type Engine struct {
 	// broker, which is the fleet and decides every seat itself (meetclaim.go).
 	meets      *meet.Store
 	meetClaims *meetClaims
+	// meetHolds takes a seat an inbox hold lands on out of its open meets
+	// (meethold.go): nil until the node is armed.
+	meetHolds *meetHolds
 	// mcpTesting is the tests running here, by [mcpTestKey]: one at a time per
 	// entry and seat.
 	mcpTesting sync.Map
@@ -2379,6 +2382,8 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	if err = e.armMeetClaims(ctx); err != nil {
 		return nil, err
 	}
+	// And what a hold on one of them does to its meets (meethold.go).
+	e.startMeetHolds(ctx)
 	// And the boxes on its host, which no other node can reach (sandboxhost.go),
 	// and the asks to seal the ones it keeps (boxarchiveask.go).
 	if err = e.armSandboxHost(ctx); err != nil {
@@ -2591,6 +2596,9 @@ func (e *Engine) buildDispatcher(opts Options, backends *Backends) *Dispatcher {
 	}
 	if d.Beside == nil {
 		d.Beside = e.beside
+	}
+	if d.Meet == nil {
+		d.Meet = e.dispatchMeet
 	}
 	if d.SetAside == nil {
 		d.SetAside = e.setAside
@@ -3305,8 +3313,9 @@ func (e *Engine) teardown(ctx context.Context) {
 	e.stopRelaunchTargets(ctx)
 	// Whether one of its parks holds a seat's inbox, likewise.
 	e.stopHeldParks(ctx)
-	// And a meet's call to them.
+	// And a meet's call to them, and what a hold does to their meets.
 	e.stopMeetClaims(ctx)
+	e.stopMeetHolds()
 	e.stopSandboxHost(ctx)
 	e.stopArchiveAsks(ctx)
 	// The bridge's relay, whose exchanges serve sessions this node is about to
@@ -3696,6 +3705,9 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 	reply := ReplyFor(req.Events)
 	turnIdentity := tel.runnerTurn(company, req.Depth, req.DelegationChain,
 		task, reply, e.WithheldContacts())
+	// The meets whose message started it, which name it as the seat's turn in
+	// them from here (meetroute.go).
+	e.joinMeetTurn(ctx, req.Handle, req.RunID, req.Events)
 	// The turn's conversation, read once at dispatch under the turn's token
 	// (conversation.go): how its earlier turns ended, told in every brief as the
 	// runner freezes it, and the head the first launch continues and freezes for

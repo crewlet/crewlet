@@ -27,7 +27,7 @@ func init() {
 
 // TaskAssigned hands a seat a schedule's task, or a follow-up it scheduled of
 // itself: the agent's wake for a fire, published by the scheduler. A hand-off
-// between seats is a tracker assignment or a colleague's ask, and an idle
+// between seats is a tracker assignment or a meet's call, and an idle
 // seat's next ready item a [WorkPickup], each with a wake of its own.
 type TaskAssigned struct {
 	// TaskID is the fire's run id — scope, schedule, instant and runner —

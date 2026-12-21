@@ -133,6 +133,11 @@ type TurnRef struct {
 	// ([PendingRun.CeilingKind]).
 	CeilingKind authz.CeilingKind
 
+	// Meets is the meets between seats the turn was started in, for the row
+	// it creates ([PendingRun.Meets]): a meet's start, or a later message of
+	// one no run of the seat was in. A relaunch keeps the row's own.
+	Meets []uuid.UUID
+
 	// Deadline is when the turn's wall-clock cap ends, zero for none —
 	// written onto the row so the poll can end a run that outlasts it. See
 	// [PendingRun.Deadline].
@@ -980,6 +985,9 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		// the base this read named, never one read again — see
 		// [LaunchRequest.Base].
 		Base: req.Base,
+		// And the meets it was started in, so the seat's holder hands their
+		// messages to it as notes from its first step ([PendingRun.Meets]).
+		Meets: slices.Clone(req.Turn.Meets),
 		// The turn's cap, for the poll — see [PendingRun.Deadline].
 		Deadline: req.Turn.Deadline,
 		// Whose host the box is on — see [PendingRun.LaunchNode]. This

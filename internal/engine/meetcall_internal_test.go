@@ -47,6 +47,8 @@ func newMeetRigAt(t *testing.T, depth func(*Engine) int) *meetRig {
 	t.Helper()
 	r := newDrainRig(t)
 	r.doc = meetCompanyDoc
+	// Every run reads notes, so a run on the work is one a meet joins.
+	r.runner.TakesNotes = true
 	e := r.start(t)
 	waitHeld(t, e, "qa")
 	eventually(t, "the seats' pause copy to be read", func() bool {

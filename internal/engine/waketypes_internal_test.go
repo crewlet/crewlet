@@ -21,11 +21,11 @@ import (
 // closes one (ADR-0040). A gate over [inbox.LedgeredTypes]: a wake type added
 // there without a case here fails. A notification's body is fenced by the
 // spine (each surface's by TestEveryWakeSurfaceFencesWhatSomebodyWrote); a
-// colleague's ask and answer as a colleague's, since an agent can carry an
+// meet's message as a colleague's, since an agent can carry an
 // outsider's words into them; a schedule's task, the company's own
 // instruction, is unfenced but neutralised so nothing in it passes for a fence.
 //
-// Mutation: render a colleague's ask through its plain brief, or a schedule's
+// Mutation: render a meet's message through its plain brief, or a schedule's
 // task without neutralising it, and its words reach the seat unfenced or the
 // closer it spells survives.
 func TestEveryWakeTypeFencesSomebodyElsesWords(t *testing.T) {
@@ -102,6 +102,10 @@ func wakeTypes(o *org.Organization, reg *notify.Registry, said string) map[strin
 		types.ExternalNotification{}.EventType(): {func(t *testing.T) *events.Event {
 			return wakeSurfaces()[promptlessSource].wake(t, o, reg, said)
 		}, provenance.SourceNotification, "trust=external authors=unknown]"},
+		types.MeetMessageType: {func(*testing.T) *events.Event {
+			return events.New(types.MeetMessage{MeetID: uuid.New(), Seq: 2, From: "cto",
+				Text: said, AsksAnswer: true}, events.NewTrace())
+		}, provenance.SourceMeetMessage, "trust=colleague authors=agent:cto]"},
 		types.TaskAssigned{}.EventType(): {func(*testing.T) *events.Event {
 			return events.New(types.TaskAssigned{TaskID: "fire-1", RoleName: "SWE",
 				Schedule: "nightly", Description: said}, events.NewTrace())

@@ -204,7 +204,7 @@ func TestATurnSomebodyOutsideTheCompanyWokeReachesNoServer(t *testing.T) {
 			senders: []types.CanonicalIdentity{{ExternalID: "U-out", Platform: "slack"}}},
 		{name: "a turn a webhook woke", stranger: true,
 			senders: []types.CanonicalIdentity{{ExternalID: "hook", Platform: "webhook"}}},
-		{name: "a turn a colleague's ask woke for a stranger", requester: "dev", senders: speaker("dev"),
+		{name: "a turn a meet's call started for a stranger", requester: "dev", senders: speaker("dev"),
 			carried: true, stranger: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {

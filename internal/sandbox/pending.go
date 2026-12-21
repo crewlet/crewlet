@@ -2849,9 +2849,18 @@ type PendingStore interface {
 	// while that waits served to nobody, within [MaxItemWakes] and
 	// [MaxWakeItemBytes], else opens one, past [MaxJobWakes] for the job or
 	// [MaxTurnWakes] for the turn [ErrWakesSpent]; a seal past
-	// [MaxWakeItemBytes] is [ErrWakeTooLarge]. A retry of a wake held answers
-	// its item. No fence. See the package doc, "A wake joins a running run".
+	// [MaxWakeItemBytes] is [ErrWakeTooLarge]. Its [MeetMove] moves
+	// [PendingRun.Meets] in the same write, a join past [MaxRunMeets]
+	// [ErrRunMeetsFull] with nothing filed. A retry of a wake held answers its
+	// item. No fence. See the package doc, "A wake joins a running run".
 	FileWake(ctx context.Context, turnID string, filing WakeFiling) (RunNote, error)
+
+	// JoinMeet adds meet id to the run's [PendingRun.Meets], reporting
+	// whether this call wrote it: false where the run is in it already, has
+	// no row or is ending. Past [MaxRunMeets] it is [ErrRunMeetsFull], the
+	// row unchanged. No fence: the meet's record already names the run, and
+	// the row follows it.
+	JoinMeet(ctx context.Context, turnID string, id uuid.UUID) (bool, error)
 
 	// ListActiveOn returns the unfinished runs of seats other than the one on
 	// excepts that are on its work: charged to an item it names, or in its

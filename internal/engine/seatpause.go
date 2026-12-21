@@ -144,8 +144,7 @@ func (e *Engine) acquirePausedInbox(ctx context.Context, seat uuid.UUID, at queu
 	if _, paused := e.pauses.pauses[seat]; !paused {
 		return nil
 	}
-	subject, group := topics.AgentInbox(seat), topics.AgentInboxGroup(seat)
-	if err := e.backends.Queue.PauseTopic(ctx, subject, group, at, seatPauseHold); err != nil {
+	if err := e.takeInboxHold(ctx, seat, at, seatPauseHold); err != nil {
 		return fmt.Errorf("hold the paused seat's inbox before it is attached: %w", err)
 	}
 	e.recordHeldLocked(seat, at)
@@ -166,12 +165,11 @@ func (e *Engine) holdPausedInbox(ctx context.Context, handle string) error {
 	if err != nil {
 		return err
 	}
-	subject, group := topics.AgentInbox(seat), topics.AgentInboxGroup(seat)
 	// FOR THE ATTACHMENT THE DELIVERY CAME IN ON, which the seat holds here
 	// until its release ends it (seatinbox.go).
 	at := e.inboxOf(seat)
 	e.pauses.mu.Lock()
-	err = e.backends.Queue.PauseTopic(ctx, subject, group, at, seatPauseHold)
+	err = e.takeInboxHold(ctx, seat, at, seatPauseHold)
 	if err == nil {
 		e.recordHeldLocked(seat, at)
 	}
@@ -473,8 +471,7 @@ func (e *Engine) takePauseHoldLocked(ctx context.Context, seat uuid.UUID) bool {
 	if at == 0 {
 		return false
 	}
-	subject, group := topics.AgentInbox(seat), topics.AgentInboxGroup(seat)
-	err := e.backends.Queue.PauseTopic(ctx, subject, group, at, seatPauseHold)
+	err := e.takeInboxHold(ctx, seat, at, seatPauseHold)
 	if errors.Is(err, queue.ErrAttachmentGone) {
 		return false
 	}

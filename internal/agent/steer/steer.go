@@ -499,6 +499,13 @@ type Wake struct {
 	// marks when a running turn takes it, as the engine names it; "" for a
 	// wake whose message keeps no receipt.
 	Message string
+
+	// Meet and Seq are the meet it was said in and its place in the meet's one
+	// order, "" and 0 for a wake from no meet. FromRun and FromSeat are the run
+	// and seat that said it, "" for the engine's word (a leave, a close).
+	Meet              string
+	Seq               int
+	FromRun, FromSeat string
 }
 
 // MaxNameRunes bounds a wake's writer's name and account as filed
@@ -551,6 +558,9 @@ type Principal struct {
 	ID   string           `json:"id"`
 	Name string           `json:"name"`
 }
+
+// InAMeet reports whether w was said in a meet ([Wake.Meet]).
+func (w Wake) InAMeet() bool { return w.Meet != "" }
 
 // WritesForAnother reports whether w was written for somebody other than its
 // writer ([Wake.WritesFor], [Wake.By]): BY IDENTITY, never by the names they

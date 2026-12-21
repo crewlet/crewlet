@@ -60,6 +60,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -179,6 +181,11 @@ type Turn struct {
 	// may say it carries out. Empty for a turn no answer woke.
 	Answered []string
 
+	// Meets is the meets between seats the turn was started in (a meet's
+	// start, or a message of one no run of the seat was in), for the row a
+	// run it launches opens ([sandbox.PendingRun.Meets]).
+	Meets []uuid.UUID
+
 	// Written records the work items this turn's own writes committed to,
 	// shared by every tool call of the turn — see
 	// [Written] for why it is the one mutable thing a Turn points at.
@@ -270,10 +277,10 @@ type Turn struct {
 	RequesterLogin string
 	RequesterApps  []iam.Grant
 
-	// WorkingFor is who the turn works for when a colleague's ask, the
-	// answer to this seat's own ask, or a colleague's write on Worklet,
-	// Doclet, Chatlet or Gitlet handed it on ([types.WorkingFor]): the
-	// requester ceiling is theirs whoever asked, answered or wrote, read
+	// WorkingFor is who the turn works for when a meet's call or message, or a
+	// colleague's write on Worklet, Doclet, Chatlet or Gitlet, handed it on
+	// ([types.WorkingFor]): the requester ceiling is theirs whoever called,
+	// spoke or wrote, read
 	// before Requester. Nil for a turn no hand-on woke, and for one handed on
 	// by a colleague working for itself. Carried on the run's row with
 	// Requester.

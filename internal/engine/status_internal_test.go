@@ -700,7 +700,7 @@ func TestAParkedRunTakesItsIndicatorDown(t *testing.T) {
 	ws.awaitShown(t, 1)
 	endWorkingStatus(t.Context(), coding, true)
 
-	// A colleague's ask lands in the same thread while the box runs, and it
+	// Another message lands in the same thread while the box runs, and it
 	// is a different turn: the session is shared and reference-counted.
 	alongside := e.beginWorkingStatus(t.Context(), "swe", "run-alongside",
 		[]*events.Event{chatTrigger("D0ANA")})
@@ -764,7 +764,7 @@ func TestASettledRunTakesItsIndicatorDown(t *testing.T) {
 	ws.awaitShown(t, 1)
 	endWorkingStatus(t.Context(), coding, true)
 
-	// A colleague's ask lands in the same thread while the box runs, and it
+	// Another message lands in the same thread while the box runs, and it
 	// is a different turn: the session is shared and reference-counted.
 	alongside := e.beginWorkingStatus(t.Context(), "swe", "run-alongside",
 		[]*events.Event{chatTrigger("D0ANA")})

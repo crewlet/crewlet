@@ -165,8 +165,12 @@ func (e *Engine) originOf(handle string, ev *events.Event) wakeOrigin {
 // recordActor reports, of notification ev woken for seat handle, whether its
 // actor is that seat (a first-party writer's seat, or a vendor actor the
 // registry resolves to it: [notify.SelfAction]), as its own action's outcome
-// is, and whether the engine wrote it as no actor ([iam.ActorSystem]).
+// is, and whether the engine wrote it as no actor ([iam.ActorSystem]), as it
+// writes a meet's message naming no seat.
 func recordActor(registry *notify.Registry, handle string, ev *events.Event) (self, engine bool) {
+	if msg, ok := events.DataAs[*types.MeetMessage](ev); ok && msg != nil {
+		return false, msg.From == ""
+	}
 	n, ok := events.DataAs[*types.ExternalNotification](ev)
 	if !ok || n == nil {
 		return false, false
@@ -256,8 +260,9 @@ func wroteAbout(wrote []types.WrittenRecord, o wakeOrigin) bool {
 		(conversation.Valid() && slices.Contains(wrote, conversation))
 }
 
-// ownChannel is the wake types answered on a channel of their own ([routeOf]).
-var ownChannel = []string{types.DelegatedReviewType}
+// ownChannel is the wake types answered on a channel of their own ([routeOf]):
+// a meet's message is decided before routing ([Engine.routeMeet]), never by it.
+var ownChannel = []string{types.DelegatedReviewType, types.MeetMessageType}
 
 // as is whom o writes as toward seat's runs ([types.ActingAs]), by identity
 // alone, with no directory read.
@@ -632,19 +637,22 @@ func (e *Engine) routeSeat(ctx context.Context, handle, subject, group string, m
 	if e.dispatch != nil && e.dispatch.Running(handle) {
 		return
 	}
-	runs, err := e.runSteers.store.ListActiveForSeat(ctx, handle)
+	listed, err := e.runSteers.store.ListActiveForSeat(ctx, handle)
 	if err != nil {
 		log.DebugContext(ctx, "seat_router_runs_unread", "seat", handle, "error", err.Error())
 		return
 	}
-	runs = routableRuns(runs)
+	runs := routableRuns(listed)
 	memo.prune(runs)
-	if len(runs) == 0 {
-		return
-	}
 	mail, err := e.backends.Queue.Backlog(ctx, subject, group, routeReadLimit)
 	if err != nil {
 		log.DebugContext(ctx, "seat_router_inbox_unread", "seat", handle, "error", err.Error())
+		return
+	}
+	// A MEET'S MESSAGE IS DECIDED HERE whatever runs take wakes, on the whole
+	// listing: it never waits on the held inbox (meetroute.go).
+	mail = e.routeMeets(ctx, handle, listed, mail)
+	if len(runs) == 0 {
 		return
 	}
 	mail = slices.DeleteFunc(mail, func(ev *events.Event) bool {
