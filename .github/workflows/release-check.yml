@@ -63,6 +63,17 @@ jobs:
           go-version-file: go.mod
           cache: false
 
+      # THE DASHBOARD BUILD the engine embeds and the image's notices copy:
+      # main commits none, a tag's commit carries it, and this build is
+      # neither. Node as ci.yml runs it (`&setup-node` there says why
+      # `latest`); npm ci from the lockfile, with no cache for this file's
+      # reason above.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: latest
+      - run: npm ci && npm run build
+        working-directory: dashboard
+
       # The image is built for linux/arm64 as well as amd64, and the base
       # image's package install RUNs on the target architecture. Without
       # binfmt registered, the arm64 leg fails at apt-get with an exit code
