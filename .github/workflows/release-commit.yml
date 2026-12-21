@@ -2,9 +2,10 @@ name: release-commit
 
 # Cuts a release's commits (RELEASING.md, "Cutting a release"): on the main
 # commit it is dispatched at, B adds the dashboard build and R restores that
-# commit's tree, pushed as the branch release/<version>. A person opens that branch's pull request, merges it
-# as a merge commit, and tags B. scripts/release-commit.sh makes the two
-# commits and says why a tag needs them; release.yml holds the tag to them.
+# commit's tree, pushed as the branch release/<version>. A person opens that
+# branch's pull request, merges it as a merge commit, and tags B.
+# scripts/release-commit.sh makes the two commits and says why a tag needs
+# them; release.yml holds the tag to them.
 #
 # TWO JOBS, because one of them runs somebody else's code, as in
 # dependabot-dashboard.yml: `build` runs `npm ci` and the bundler with a
@@ -40,6 +41,8 @@ jobs:
     name: build the dashboard
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    outputs:
+      node: ${{ steps.node.outputs.version }}
     steps:
       - &on-main
         name: refuse a dispatch from anywhere but main
@@ -57,6 +60,10 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: latest
+      # Read before any package's code runs. B names it, and release.yml
+      # rebuilds on it.
+      - id: node
+        run: echo "version=$(node --version)" >> "$GITHUB_OUTPUT"
       - run: npm ci && npm run build
         working-directory: dashboard
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -92,6 +99,7 @@ jobs:
       - name: commit B and R
         env:
           VERSION: ${{ inputs.version }}
+          NODE: ${{ needs.build.outputs.node }}
         run: |
           # Whatever is not tracked goes, so the build's files are the
           # artifact's alone; what main tracks there stays for the script's
@@ -103,7 +111,7 @@ jobs:
           done
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          scripts/release-commit.sh "$VERSION" origin/main
+          scripts/release-commit.sh "$VERSION" origin/main "$NODE"
       - name: push the release branch
         env:
           VERSION: ${{ inputs.version }}

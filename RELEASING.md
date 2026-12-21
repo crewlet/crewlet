@@ -1,8 +1,10 @@
 # Releasing
 
-Maintainer runbook for publishing Crewlet. A release is one command, pushing a
-`v*` tag; [`.github/workflows/release.yml`](.github/workflows/release.yml) does
-the rest, driving [goreleaser](https://goreleaser.com) from
+Maintainer runbook for publishing Crewlet. A release is a pull request that
+[`.github/workflows/release-commit.yml`](.github/workflows/release-commit.yml)
+prepares and a `v*` tag on its first commit;
+[`.github/workflows/release.yml`](.github/workflows/release.yml) does the rest
+once the tag is pushed, driving [goreleaser](https://goreleaser.com) from
 [`.goreleaser.yaml`](.goreleaser.yaml). The image of `main`, rebuilt on every
 push to `main` by
 [`.github/workflows/main-image.yml`](.github/workflows/main-image.yml), is not
@@ -20,8 +22,8 @@ flowchart TD
     C["<b>release-commit.yml</b><br/>B: the dashboard build on a main commit<br/>R: B's build removed again"] --> M
     M["<b>merge the release pull request</b><br/>as a merge commit"] --> T
     T["<b>git push origin v0.2.0</b><br/>the tag on B"] --> D
-    D["<b>hold the tag to its dashboard build</b><br/>B and R as release-commit.yml makes them<br/>the build what B's parent builds"] --> H
-    H["<b>hold the tag</b><br/>on main, its issue report catalogue frozen"] --> G
+    D["<b>hold the tag to its dashboard build</b><br/>B and R as release-commit.yml makes them<br/>on main, the build what B's parent builds"] --> H
+    H["<b>hold the tag to its issue report catalogue</b><br/>frozen in the tree"] --> G
     G["<b>goreleaser release</b><br/>4 targets, CGO_ENABLED=0, the tag stamped in<br/>archives, checksums, keyless cosign signature<br/>the GitHub Release, as a draft"] --> V
     V["<b>run the binary</b><br/>it must report the tag"] --> I
     I["<b>image</b><br/>the Dockerfile over goreleaser's dist/<br/>linux/amd64 + linux/arm64, pushed by digest, no tag"] --> Q
@@ -178,33 +180,42 @@ provenance the OIDC identity carries and produces binaries nobody checksummed.
 
 6. **Merge to `main`, then cut the release commit.** A tag's commit carries
    the dashboard build that `go install …@v0.2.0` embeds, in a commit of its
-   own, so `main` need not commit it. Run **Actions → release-commit** on `main` with the version. It
-   releases the `main` commit it runs at, builds the dashboard and pushes the
-   branch `release/v0.2.0` with two commits on that commit: B adds the build, R
-   removes it again (`scripts/release-commit.sh` says why both).
+   own, so `main` need not commit it. Run **Actions → release-commit** on
+   `main` with the version. It releases the `main` commit it runs at, builds
+   the dashboard and pushes the branch `release/v0.2.0` with two commits on
+   that commit: B adds the build and names the Node that made it, R removes it
+   again (`scripts/release-commit.sh` says why both).
+
+   To cut the same version again, delete the branch an earlier cut left first
+   (`git push --delete origin release/v0.2.0`): the run overwrites none.
 
 7. **Open the branch's pull request and merge it as a merge commit.** Open it
    yourself, with the `gh pr create` line the run's summary prints: a push by
    the workflow's own token starts no run, and your pull request runs
    `ci.yml`. It carries the `release` label, which keeps it out of the release
-   notes (`.github/release.yml`). Its diff is empty; its commits are B and R. A merge
-   commit keeps B in `main`'s history and `main`'s tree as it was; a squash or
-   a rebase would not.
+   notes (`.github/release.yml`). Its diff is empty; its commits are B and R.
+   A merge commit keeps B in `main`'s history and `main`'s tree as it was; a
+   squash or a rebase would not.
 
-8. **Tag B and push the tag**, then delete the branch:
+8. **Tag B and push the tag.** B is reached from the pull request's merge
+   commit, whose second parent is R, so it is there whether or not the merge
+   deleted the branch:
 
    ```bash
-   git fetch origin release/v0.2.0
-   git tag v0.2.0 origin/release/v0.2.0^
+   git fetch origin main
+   git tag v0.2.0 '<merge commit>^2^'
    git push origin v0.2.0
-   git push --delete origin release/v0.2.0
    ```
 
+   Delete `release/v0.2.0` if the merge did not.
+
    The run refuses a tag on any other commit
-   (`scripts/check-release-tag.sh`): one `main` has not merged, one whose R is
-   missing or does not restore its parent's tree, and one whose build is not
-   what B's parent builds, so a tag on a plain `main` commit publishes
-   nothing.
+   (`scripts/check-release-tag.sh`): one `main` has not merged, one built on a
+   commit `main` never stood at (inside a pull request), and one whose R is
+   missing or does not restore its parent's tree. It then rebuilds B's parent
+   on the Node B names and refuses a build that differs by a byte
+   (`scripts/check-release-build.sh`). So a tag on a plain `main` commit
+   publishes nothing.
 
 9. **Watch the run.** When green, the Release is public with the archives,
    checksums and signature, `ghcr.io/crewlet/crewlet:v0.2.0` is pullable, and
@@ -369,9 +380,11 @@ when it runs:
   release` refuses an invalid config before it builds.
 - **The build job holds a tag to its frozen issue report catalogue**: it
   refuses a tag whose export differs from `schema/issue-report-history/<schema>.json`.
-- **A tag is semver and on `main`**: goreleaser refuses a tag that is not
-  semver, and the build job a tag on a commit `main` has not merged, before
-  anything is built.
+- **A tag is semver and names a release commit on `main`**: goreleaser refuses
+  a tag that is not semver, and the first job a tag on any commit but one
+  release-commit.yml makes, or whose dashboard build its source does not
+  reproduce, before anything is built. `scripts/release-commit_test.sh` holds
+  the scripts that make the commit and check it.
 - **The release verifies the provenance it wrote**, with the
   `gh attestation verify` commands [Verifying a download](#verifying-a-download)
   gives: the build job for every archive, the publish job for the image.
