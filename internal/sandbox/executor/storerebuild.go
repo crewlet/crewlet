@@ -510,10 +510,9 @@ type rebuild struct {
 	ended   func() error
 	// room is what the copy and its log may hold of the store's rebuild room,
 	// beside the store and log it reads ([executorkeep.StoreCopyBytes]), each
-	// file held to it by the child's file-size limit; pastFileSize says a
-	// write passed that limit ([watchFileSize]).
-	room         int64
-	pastFileSize func() bool
+	// file held to it by the child's file-size limit; held is what the copy's
+	// pages are held to, the room or [executorkeep.StoreMaxBytes], the less.
+	room, held int64
 	// sequenced says the store holds sqlite_sequence.
 	sequenced bool
 }
@@ -548,14 +547,20 @@ func (r *rebuild) run(ctx context.Context, pageSize int) error {
 		return err
 	}
 	// A SCRATCH FILE: nothing of it outlives the take, so no commit waits on
-	// the disk; its pages are held to the room it rebuilds in. Its cache is
-	// twice those pages, so a row's pages reach the log once, as it commits:
-	// the driver spills a row's pages into the log past its cache, and the
-	// commit writes them again (measured: a 40 MiB row's log at 1.9 times it
-	// at the default, a 250 MiB row's at 1.07 times with the bound's pages),
-	// past the room its log holds. A cache takes memory only as it fills.
+	// the disk. Its pages are held within its room, so the copy's own file,
+	// which a checkpoint may write past its end, never meets the file-size
+	// limit ([rebuild.refused]); a room short of one page holds no copy, and
+	// the driver would write its first page past it. Its cache is twice those
+	// pages, so a row's pages reach the log once, as it commits: the driver
+	// spills a row's pages into the log past its cache, and the commit writes
+	// them again (measured: a 40 MiB row's log at 1.9 times it at the default,
+	// a 250 MiB row's at 1.07 with the bound's pages). It takes memory as it fills.
 	pageSize = max(pageSize, storeCopyPageFloor)
-	pages := executorkeep.StoreMaxBytes / int64(pageSize)
+	r.held = min(r.room, executorkeep.StoreMaxBytes)
+	pages := r.held / int64(pageSize)
+	if pages < 1 {
+		return r.pastRoom()
+	}
 	for _, p := range []string{fmt.Sprintf("PRAGMA page_size = %d", pageSize), "PRAGMA synchronous = OFF",
 		fmt.Sprintf("PRAGMA max_page_count = %d", pages), fmt.Sprintf("PRAGMA cache_size = %d", 2*pages)} {
 		if _, err = r.to.ExecContext(ctx, p); err != nil {
@@ -769,25 +774,37 @@ func (r *rebuild) exec(ctx context.Context, o storeObject) error {
 	return r.account(ctx)
 }
 
-// refused is a statement on the copy the copy refused: a file past its room
-// (the child's file-size limit, told by its signal), two values the scrub
-// made equal colliding in a unique column (the driver's constraint mark,
-// [store.ErrConstraint], its kind in the words behind it), a copy past its
-// pages (the driver's full mark, [store.ErrFull], which a full disk never
-// carries), or else what the driver said, a full disk among it.
+// refused is a statement on the copy the copy refused, the driver's marks
+// read first, since a mark names its refusal whatever the files hold: two
+// values the scrub made equal colliding in a unique column (the constraint
+// mark, [store.ErrConstraint], its kind in the words behind it); a copy past
+// its pages (the full mark, [store.ErrFull], which a full disk never
+// carries), told past whichever bound held them; a log at its room, the
+// file-size limit's refusal, which the driver hands on as words alone (the
+// kernel writes up to the limit and refuses past it, and the log is written
+// in order, so a log refused stands at its room); or else what the driver
+// said, a full disk among it.
 func (r *rebuild) refused(err error) error {
-	if r.pastFileSize() {
-		return errStoreRefused(r.e.name, "its copy or the copy's log would pass the %d bytes its rebuild holds "+
-			"for them", r.room)
-	}
 	if errors.Is(err, store.ErrConstraint) && strings.Contains(err.Error(), "UNIQUE constraint failed") {
 		return errStoreRefused(r.e.name, "two of its values the scrub made equal collide in a unique column: %v", err)
+	}
+	if errors.Is(err, store.ErrFull) && r.held < executorkeep.StoreMaxBytes {
+		return r.pastRoom()
 	}
 	if errors.Is(err, store.ErrFull) {
 		return errStoreRefused(r.e.name, "its copy would pass the %d bytes a store is rebuilt within",
 			executorkeep.StoreMaxBytes)
 	}
+	if fileBytes(r.e.copyPath()+storeLogSuffix) >= r.room {
+		return r.pastRoom()
+	}
 	return errStoreRefused(r.e.name, "its copy refused %v", err)
+}
+
+// pastRoom is a statement on a copy past the room its rebuild holds for it.
+func (r *rebuild) pastRoom() error {
+	return errStoreRefused(r.e.name, "its copy or the copy's log would pass the %d bytes its rebuild holds "+
+		"for them", r.room)
 }
 
 // copyTable copies table's every row at its rowid, each value scrubbed, one

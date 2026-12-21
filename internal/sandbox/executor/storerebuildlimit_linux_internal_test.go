@@ -244,3 +244,19 @@ func TestARebuildRunsUnderItsStackLimitWhateverItsEnginesIs(t *testing.T) {
 		}
 	}
 }
+
+// fileSizeSignalIgnored says whether the kernel ignores SIGXFSZ for this
+// process: the SigIgn mask its status reads, bit 25 for signal 25.
+func fileSizeSignalIgnored() (bool, error) {
+	status, err := os.ReadFile("/proc/self/status")
+	if err != nil {
+		return false, err
+	}
+	for line := range strings.Lines(string(status)) {
+		if mask, ok := strings.CutPrefix(line, "SigIgn:"); ok {
+			bits, err := strconv.ParseUint(strings.TrimSpace(mask), 16, 64)
+			return bits&(1<<(syscall.SIGXFSZ-1)) != 0, err
+		}
+	}
+	return false, errors.New("/proc/self/status holds no SigIgn")
+}

@@ -1117,37 +1117,54 @@ func TestAStoresValuesAreScrubbedThroughOneSetOfBuffers(t *testing.T) {
 }
 
 // A COPY PAST ITS ROOM OR ITS PAGES IS TOLD BY A CONDITION, NEVER BY THE
-// DRIVER'S WORDS: the driver hands EFBIG on as text wrapping its generic error
-// (measured: "turso: error: I/O error (pwrite): file too large"), so a refusal
-// is past the room once the file-size limit's signal came ([watchFileSize]);
-// a copy past max_page_count carries the driver's full mark ([store.ErrFull]),
-// which a full disk never does (measured: its I/O error, "no storage space").
-// Without either, whatever the words, it is the driver's own refusal.
+// DRIVER'S WORDS: the driver hands EFBIG on as words wrapping its generic
+// error ("turso: error: I/O error (pwrite): file too large"), so a refusal is
+// past the room once its log stands at the room, where the kernel leaves a
+// file it refused (TestAWritePastTheFileSizeLimitLeavesItsFileAtTheLimit); a
+// copy past max_page_count carries the full mark ([store.ErrFull]), which a
+// full disk never does ("no storage space"), and is past whichever bound held
+// its pages. A mark is read before the log; without either it is the driver's.
 //
-// Mutations, each red: decide the room by the words "file too large", or the
-// pages by "database or disk is full"; read a full disk as the pages.
+// Mutations, each red: decide the room by "file too large", or the pages by
+// "database or disk is full"; read a full disk as the pages; read the log
+// before the marks; drop the log's check; tell every full copy by the store's.
 func TestACopyPastItsRoomOrPagesIsToldByAConditionNotTheDriversWords(t *testing.T) {
 	t.Parallel()
-	room := "its copy or the copy's log would pass the 16384 bytes its rebuild holds for them"
+	const room = 16 << 10
+	past := "its copy or the copy's log would pass the 16384 bytes its rebuild holds for them"
 	pages := fmt.Sprintf("its copy would pass the %d bytes a store is rebuilt within", executorkeep.StoreMaxBytes)
+	collision := "two of its values the scrub made equal collide in a unique column"
+	efbig := errors.New("turso: error: I/O error (pwrite): file too large")
+	full := fmt.Errorf("%w: Database Full", store.ErrFull)
 	for _, c := range []struct {
 		name      string
 		err       error
-		signalled bool
+		log, held int64
 		want, not string
 	}{
-		{"signalled, in other words", errors.New("turso: error: I/O error (pwritev): File Too Large"), true,
-			room, pages},
-		{"the room's words, unsignalled", errors.New("turso: error: I/O error (pwrite): file too large"), false,
-			"its copy refused turso: error: I/O error (pwrite): file too large", room},
-		{"full, in other words", fmt.Errorf("%w: Database Full", store.ErrFull), false, pages, room},
-		{"the pages' words, unmarked", errors.New("database or disk is full"), false,
-			"its copy refused database or disk is full", pages},
-		{"a full disk", errors.New("turso: error: I/O error (pwritev): no storage space"), false,
-			"its copy refused turso: error: I/O error (pwritev): no storage space", pages},
+		{"a log at its room, in other words", errors.New("turso: error: I/O error (pwritev): File Too Large"),
+			room, executorkeep.StoreMaxBytes, past, pages},
+		{"the room's words, the log short of it", efbig, room - 1, executorkeep.StoreMaxBytes,
+			"its copy refused " + efbig.Error(), past},
+		{"a collision, its log at its room", fmt.Errorf("%w: UNIQUE constraint failed: t.a", store.ErrConstraint),
+			room, executorkeep.StoreMaxBytes, collision, past},
+		{"full, its log at its room", full, room, executorkeep.StoreMaxBytes, pages, past},
+		{"full, in other words", full, 0, executorkeep.StoreMaxBytes, pages, past},
+		{"full, its pages held to the room", full, 0, room, past, pages},
+		{"the pages' words, unmarked", errors.New("database or disk is full"), 0, room,
+			"its copy refused database or disk is full", past},
+		{"a full disk", errors.New("turso: error: I/O error (pwritev): no storage space"), 0, room,
+			"its copy refused turso: error: I/O error (pwritev): no storage space", past},
 	} {
-		r := &rebuild{e: &asideStore{name: "x.db"}, room: 16 << 10,
-			pastFileSize: func() bool { return c.signalled }}
+		r := &rebuild{e: &asideStore{name: "x.db", dir: t.TempDir()}, room: room, held: c.held}
+		if c.log > 0 {
+			if err := os.WriteFile(r.e.copyPath()+storeLogSuffix, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Truncate(r.e.copyPath()+storeLogSuffix, c.log); err != nil {
+				t.Fatal(err)
+			}
+		}
 		err := r.refused(c.err)
 		if !errors.Is(err, errRedaction) || !strings.Contains(err.Error(), c.want) ||
 			strings.Contains(err.Error(), c.not) {
@@ -1176,7 +1193,8 @@ func TestAStoresCollisionIsToldByTheConstraintMarkNotItsWordsAlone(t *testing.T)
 		{"the words, unmarked", errors.New("turso: error: UNIQUE constraint failed: t.a"),
 			"its copy refused turso: error: UNIQUE constraint failed: t.a"},
 	} {
-		r := &rebuild{e: &asideStore{name: "x.db"}, room: 16 << 10, pastFileSize: func() bool { return false }}
+		r := &rebuild{e: &asideStore{name: "x.db", dir: t.TempDir()}, room: 16 << 10,
+			held: executorkeep.StoreMaxBytes}
 		err := r.refused(c.err)
 		if !errors.Is(err, errRedaction) || !strings.Contains(err.Error(), c.want) ||
 			(c.want != collision && strings.Contains(err.Error(), collision)) {

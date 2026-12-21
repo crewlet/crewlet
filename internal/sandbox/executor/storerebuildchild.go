@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -229,13 +228,12 @@ func runStoreRebuild(args []string, stdin io.Reader, stdout io.Writer) error {
 	if err := json.NewDecoder(stdin).Decode(&req); err != nil {
 		return fmt.Errorf("%s: reading the request: %w", storeRebuildCommand, err)
 	}
-	pastFileSize := watchFileSize()
 	if err := limitStoreRebuild(req); err != nil {
 		return fmt.Errorf("%s: %w", storeRebuildCommand, err)
 	}
 	e := &asideStore{name: req.Name, dir: filepath.Clean(req.Dir)}
 	var answer storeRebuildAnswer
-	if err := rebuildCopy(context.Background(), e, req.Room, pastFileSize, scrubberOf(req.Values)); err != nil {
+	if err := rebuildCopy(context.Background(), e, req.Room, scrubberOf(req.Values)); err != nil {
 		answer.Failed = err.Error()
 		if refused := (*storeRefusal)(nil); errors.As(err, &refused) {
 			answer.Refused, answer.Failed = refused.why, ""
@@ -262,9 +260,8 @@ func limitStoreRebuild(req storeRebuildRequest) error {
 	if err := store.PrepareForeign(); err != nil {
 		return err
 	}
-	room := uint64(max(req.Room, 0))
-	if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &syscall.Rlimit{Cur: room, Max: room}); err != nil {
-		return fmt.Errorf("holding the rebuild's file size to %d: %w", room, err)
+	if err := holdFileSize(uint64(max(req.Room, 0))); err != nil {
+		return err
 	}
 	if err := holdCPU(req.CPUSeconds); err != nil {
 		return err
@@ -285,32 +282,23 @@ func killOnCPULimit() {
 	}()
 }
 
-// watchFileSize watches for the kernel's word that a write passed this
-// process's file-size limit, started before the limit is set: SIGXFSZ, sent
-// beside its EFBIG (by Linux to the writing thread, before the write returns).
-// The driver hands EFBIG on as its own words only, wrapping its generic error,
-// so a rebuild past its room is told by the signal ([rebuild.refused]). What
-// it returns ends the watch and says whether a write passed the limit:
-// os/signal's Stop returns only once every signal already raised is
-// delivered, so a write the driver has seen refused has its signal by then.
-func watchFileSize() (passed func() bool) {
-	signals := make(chan os.Signal, 1)
-	signal.Notify(signals, syscall.SIGXFSZ)
-	return sync.OnceValue(func() bool {
-		signal.Stop(signals)
-		select {
-		case <-signals:
-			return true
-		default:
-			return false
-		}
-	})
+// holdFileSize holds every file this process writes to room. The kernel
+// writes up to it and refuses a write past it with EFBIG, and the SIGXFSZ it
+// sends beside is ignored: a rebuild past its room is told by the file it
+// leaves at the room ([rebuild.refused]).
+func holdFileSize(room uint64) error {
+	// The kernel's SIG_IGN means no handler runs on any thread, which is more
+	// robust than Go's catch-and-drop.
+	signal.Ignore(syscall.SIGXFSZ)
+	if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &syscall.Rlimit{Cur: room, Max: room}); err != nil {
+		return fmt.Errorf("holding the rebuild's file size to %d: %w", room, err)
+	}
+	return nil
 }
 
 // rebuildCopy rebuilds the store e holds, its log replayed, into its copy
-// through the driver: the child's work ([rebuild.run]), in room, a file
-// past it told by pastFileSize ([watchFileSize]).
-func rebuildCopy(ctx context.Context, e *asideStore, room int64, pastFileSize func() bool, s scrubber) error {
+// through the driver: the child's work ([rebuild.run]), in room.
+func rebuildCopy(ctx context.Context, e *asideStore, room int64, s scrubber) error {
 	pageSize, err := readStoreHeader(e.name, e.storePath())
 	if err != nil {
 		return err
@@ -324,7 +312,7 @@ func rebuildCopy(ctx context.Context, e *asideStore, room int64, pastFileSize fu
 	if err != nil {
 		return err
 	}
-	r := &rebuild{e: e, from: from, to: copied, s: s, room: room, pastFileSize: pastFileSize,
+	r := &rebuild{e: e, from: from, to: copied, s: s, room: room,
 		marks: &storeMarkers{of: map[string]int{}}, buffers: redact.NewStageBuffers(1)}
 	err = r.run(ctx, pageSize)
 	if cerr := copied.Close(); err == nil {

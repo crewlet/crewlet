@@ -525,9 +525,9 @@ SUPERVISOR_CASES := ^(TestAJobsOwnTeardownRunsToItsEnd|TestWhatAJobDetached.*|Te
 # to is kept, and the rest of its bombs refused; one past its CPU time dies by
 # SIGKILL, killing itself on the SIGXCPU XNU sends, and is refused for its CPU
 # time as on Linux; the handler that kills it does so on the signal; and a
-# write past its file-size limit is told by XNU's SIGXFSZ by the time the
-# write's refusal is read, which a rebuild past its room is decided by.
-REBUILD_CASES := ^(TestABombInAStoresSchemaEndsTheChildNotTheEngine|TestARebuildPastItsCPUTimeDiesByKillAndIsRefusedForIt|TestARebuildKillsItselfOnItsCPULimitsSignal|TestAWritePastTheFileSizeLimitIsToldByItsSignal)$$
+# write past its file-size limit leaves its file at the limit, XNU clipping it
+# as Linux does, which a rebuild past its room is told by.
+REBUILD_CASES := ^(TestABombInAStoresSchemaEndsTheChildNotTheEngine|TestARebuildPastItsCPUTimeDiesByKillAndIsRefusedForIt|TestARebuildKillsItselfOnItsCPULimitsSignal|TestAWritePastTheFileSizeLimitLeavesItsFileAtTheLimit)$$
 
 test-capture: ## run the cases that are macOS's own: flock's pins, the harness capture, socket counts, a direct job's supervisor, a store's rebuild (ci: macOS)
 	$(REQUIRED) $(SKIPGATE) -- $(GOTEST) -json -run '$(CAPTURE_CASES)' ./internal/flock/ ./internal/providers/llm/harness/

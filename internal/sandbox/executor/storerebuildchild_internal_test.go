@@ -296,64 +296,64 @@ func TestAStoresRebuildIsHandedNoEnvironmentOfTheEngines(t *testing.T) {
 	}
 }
 
-// fileSizeSignalEnv marks this test binary run again as a child that writes
-// past its file-size limit ([TestAWritePastTheFileSizeLimitIsToldByItsSignal]).
-const fileSizeSignalEnv = "CREWLET_TEST_REBUILD_FILE_SIZE_SIGNAL"
+// fileSizeLimitEnv marks this test binary run again as a child that writes
+// past its file-size limit
+// ([TestAWritePastTheFileSizeLimitLeavesItsFileAtTheLimit]).
+const fileSizeLimitEnv = "CREWLET_TEST_REBUILD_FILE_SIZE_LIMIT"
 
-// fileSizeSignalTries is how many writes past its limit the child makes, each
-// watched afresh: a signal delivered after the write's refusal is read would
-// be missed by some of them.
-const fileSizeSignalTries = 500
-
-// A WRITE PAST THE FILE-SIZE LIMIT IS TOLD BY ITS SIGNAL, EVERY TIME, by the
-// time the write's refusal is read, and a write within it never is: what a
-// rebuild's refusal is decided by ([watchFileSize]), since the driver hands
-// EFBIG on as words alone. The child writes as the driver does, by pwrite.
+// A WRITE PAST THE FILE-SIZE LIMIT LEAVES ITS FILE AT THE LIMIT, AND ENDS
+// NOTHING, on Linux and macOS alike: the kernel writes up to the limit and
+// refuses the rest with EFBIG, its SIGXFSZ ignored at the kernel, so no
+// handler runs. A rebuild's log is written in order, so a log refused stands
+// at its room, which a rebuild past its room is told by ([rebuild.refused]).
+// The child holds itself as a rebuild does ([holdFileSize]) and writes as the
+// driver does, by pwrite.
 //
-// Mutation: watch without asking for SIGXFSZ, and every write past is missed.
-func TestAWritePastTheFileSizeLimitIsToldByItsSignal(t *testing.T) {
-	if os.Getenv(fileSizeSignalEnv) != "" {
-		fmt.Println(fileSizeSignalChild())
+// Mutation: hold the file size without ignoring SIGXFSZ, and the child says
+// it is handled.
+func TestAWritePastTheFileSizeLimitLeavesItsFileAtTheLimit(t *testing.T) {
+	if os.Getenv(fileSizeLimitEnv) != "" {
+		fmt.Println(fileSizeLimitChild())
 		return
 	}
 	t.Parallel()
 	cmd := exec.CommandContext(t.Context(), sandbox.SelfExe(),
-		"-test.run=^TestAWritePastTheFileSizeLimitIsToldByItsSignal$", "-test.timeout=1m")
-	cmd.Env = append(os.Environ(), fileSizeSignalEnv+"="+t.TempDir())
+		"-test.run=^TestAWritePastTheFileSizeLimitLeavesItsFileAtTheLimit$", "-test.timeout=1m")
+	cmd.Env = append(os.Environ(), fileSizeLimitEnv+"="+t.TempDir())
 	out, err := cmd.Output()
-	if want := fmt.Sprintf("told %d of %d\n", fileSizeSignalTries, fileSizeSignalTries); err != nil ||
-		!strings.HasPrefix(string(out), want) {
+	if want := "at the limit\n"; err != nil || !strings.HasPrefix(string(out), want) {
 		t.Errorf("the child said %q (%v), want %q", out, err, want)
 	}
 }
 
-// fileSizeSignalChild is the case's child: under a limit of one page, each try
-// writes a page within it and one past it, and says how many the watch told.
-func fileSizeSignalChild() string {
-	page := os.Getpagesize()
-	f, err := os.Create(filepath.Join(os.Getenv(fileSizeSignalEnv), "f"))
+// fileSizeLimitChild is the case's child: under a limit of one page, a write
+// across the limit and one at it are each refused with the file at the limit,
+// and a write within it is not.
+func fileSizeLimitChild() string {
+	page := int64(os.Getpagesize())
+	if err := holdFileSize(uint64(page)); err != nil {
+		return err.Error()
+	}
+	if ignored, err := fileSizeSignalIgnored(); err != nil || !ignored {
+		return fmt.Sprintf("SIGXFSZ is handled (%v), want it ignored", err)
+	}
+	f, err := os.Create(filepath.Join(os.Getenv(fileSizeLimitEnv), "f"))
 	if err != nil {
 		return err.Error()
 	}
 	defer func() { _ = f.Close() }()
-	limit := uint64(page)
-	if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &syscall.Rlimit{Cur: limit, Max: limit}); err != nil {
-		return err.Error()
-	}
-	b := make([]byte, page)
-	told := 0
-	for i := range fileSizeSignalTries {
-		within := watchFileSize()
-		if _, err := f.WriteAt(b, 0); err != nil || within() {
-			return fmt.Sprintf("try %d: a write within the limit came to %v, or was told past it", i, err)
-		}
-		past := watchFileSize()
-		if _, err := f.WriteAt(b, int64(page)); !errors.Is(err, syscall.EFBIG) {
-			return fmt.Sprintf("try %d: a write past the limit came to %v, want EFBIG", i, err)
-		}
-		if past() {
-			told++
+	for _, w := range []struct {
+		name    string
+		at, len int64
+	}{{"across the limit", page / 2, page}, {"at the limit", page, 1}} {
+		_, err := f.WriteAt(make([]byte, w.len), w.at)
+		if size := fileBytes(f.Name()); !errors.Is(err, syscall.EFBIG) || size != page {
+			return fmt.Sprintf("a write %s came to %v, its file at %d, want EFBIG and the file at %d", w.name,
+				err, size, page)
 		}
 	}
-	return fmt.Sprintf("told %d of %d", told, fileSizeSignalTries)
+	if _, err := f.WriteAt(make([]byte, page), 0); err != nil {
+		return fmt.Sprintf("a write within the limit: %v", err)
+	}
+	return "at the limit"
 }
