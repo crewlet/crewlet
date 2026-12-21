@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/crewlet/crewlet/internal/hostbox"
 	"github.com/crewlet/crewlet/internal/prereqtest"
 )
 
@@ -20,7 +19,7 @@ import (
 func homeTree(t *testing.T, dir string) {
 	t.Helper()
 	for _, d := range []string{"home/.crewlet", "home/dotfiles/kimi", "home/dotfiles/codex", "home/plain",
-		"home/.kimi/deep", "home/.qwen", "home/.loop", "home/.chain", "outside", "home/dotfiles/kimi/.crewlet-tmp-dir"} {
+		"home/.kimi/deep", "home/.qwen", "home/.loop", "home/.chain", "outside"} {
 		if err := os.MkdirAll(filepath.Join(dir, d), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -32,22 +31,21 @@ func homeTree(t *testing.T, dir string) {
 		}
 	}
 	links := map[string]string{
-		"home.link":                            "home",
-		"home/.kimi/mcp.json":                  filepath.Join(dir, "home.link/dotfiles/kimi/mcp.json"),
-		"home/.qwen/a.json":                    "../.kimi/mcp.json",
-		"home/.qwen/b.json":                    "../.kimi/deep/b.json",
-		"home/.kimi/deep/b.json":               "../../dotfiles/kimi/mcp.json",
-		"home/.codex":                          "dotfiles/codex",
-		"home/.new":                            "dotfiles/new/",
-		"home/.dir":                            "dotfiles/codex/",
-		"home/.tok":                            ".crewlet/tok",
-		"home/.out":                            "../outside/f",
-		"home/.loop/a":                         "b",
-		"home/.loop/b":                         "a",
-		"home/.gone":                           "dotfiles/gone",
-		"home/.away":                           "../away/",
-		"home/.dloop":                          ".dloop",
-		"home/dotfiles/kimi/.crewlet-tmp-link": "notes",
+		"home.link":              "home",
+		"home/.kimi/mcp.json":    filepath.Join(dir, "home.link/dotfiles/kimi/mcp.json"),
+		"home/.qwen/a.json":      "../.kimi/mcp.json",
+		"home/.qwen/b.json":      "../.kimi/deep/b.json",
+		"home/.kimi/deep/b.json": "../../dotfiles/kimi/mcp.json",
+		"home/.codex":            "dotfiles/codex",
+		"home/.new":              "dotfiles/new/",
+		"home/.dir":              "dotfiles/codex/",
+		"home/.tok":              ".crewlet/tok",
+		"home/.out":              "../outside/f",
+		"home/.loop/a":           "b",
+		"home/.loop/b":           "a",
+		"home/.gone":             "dotfiles/gone",
+		"home/.away":             "../away/",
+		"home/.dloop":            ".dloop",
 	}
 	for i := range homeLinkHops + 1 {
 		links["home/.chain/"+strings.Repeat("l", i+1)] = strings.Repeat("l", i+2)
@@ -67,14 +65,12 @@ func homeTree(t *testing.T, dir string) {
 // GNU coreutils' readlink and with BusyBox's: a link at the file, absolute or
 // relative and chained, one on the way, dangling too, one to a directory, a
 // path that does not exist yet beneath them, 40 links and no more, a loop, and
-// a home reached through a link of its own. With a sweep asked for, it removes the
-// staged files beside a file in the home, and nothing else.
+// a home reached through a link of its own.
 //
 // Mutation: resolve with `cd -L`, keep a dangling link on the way as a
-// missing directory, drop the appended missing components, join
-// a relative target to the asked directory rather than the link's, bound the
-// hops lower or not at all, or sweep a link, a directory, another file, or
-// beside a file in the work directory or out of the home.
+// missing directory, drop the appended missing components, join a relative
+// target to the asked directory rather than the link's, or bound the hops
+// lower or not at all.
 func TestAHomeFilesResolutionFollowsItsLinksInEveryShell(t *testing.T) {
 	t.Parallel()
 	gnu := prereqtest.OnPath(t, "readlink", "a box's resolution of its home files runs it",
@@ -114,15 +110,12 @@ func TestAHomeFilesResolutionFollowsItsLinksInEveryShell(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				run := func(asked string, sweep bool) string {
+				run := func(asked string) string {
 					t.Helper()
 					env := append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
 						homeAskedVar+"="+filepath.Join(dir, "home.link", asked),
 						homeDirVar+"="+filepath.Join(dir, "home.link"),
 						homeWorkVar+"="+filepath.Join(dir, "home.link/.crewlet"))
-					if sweep {
-						env = append(env, homeSweepVar+"=1")
-					}
 					cmd := exec.CommandContext(t.Context(), argv[0], append(argv[1:], "-c", homeResolveScript)...) //nolint:gosec // the case's own script
 					cmd.Env = env
 					out, err := cmd.Output()
@@ -137,30 +130,8 @@ func TestAHomeFilesResolutionFollowsItsLinksInEveryShell(t *testing.T) {
 						want = strings.Join([]string{homeResolved, filepath.Join(resolved, "home"),
 							filepath.Join(resolved, "home/.crewlet"), filepath.Join(resolved, c.want)}, "\n") + "\n"
 					}
-					if got := run(c.asked, false); got != want {
+					if got := run(c.asked); got != want {
 						t.Errorf("the resolution of %s said %q, want %q", c.asked, got, want)
-					}
-				}
-				staged := []string{"home/.crewlet/.crewlet-tmp-w", "outside/.crewlet-tmp-o",
-					"home/dotfiles/kimi/.crewlet-tmp-a", "home/dotfiles/kimi/.crewlet-write-b"}
-				for _, f := range staged {
-					if err := os.WriteFile(filepath.Join(dir, f), []byte("partial"), 0o600); err != nil {
-						t.Fatal(err)
-					}
-				}
-				for _, asked := range []string{".tok", ".out", ".kimi/mcp.json"} {
-					run(asked, true)
-				}
-				kept := []string{staged[0], staged[1], "home/dotfiles/kimi/notes",
-					"home/dotfiles/kimi/.crewlet-tmp-dir", "home/dotfiles/kimi/.crewlet-tmp-link"}
-				for _, f := range kept {
-					if _, err := os.Lstat(filepath.Join(dir, f)); err != nil {
-						t.Errorf("the sweep took %s: %v", f, err)
-					}
-				}
-				for _, f := range staged[2:] {
-					if _, err := os.Lstat(filepath.Join(dir, f)); err == nil {
-						t.Errorf("the sweep left %s, a staged file beside a file in the home", f)
 					}
 				}
 			})
@@ -168,21 +139,101 @@ func TestAHomeFilesResolutionFollowsItsLinksInEveryShell(t *testing.T) {
 	}
 }
 
-// THE HOPS A RESOLUTION FOLLOWS ARE LINUX'S, its pattern one past them, and
-// the staged names it sweeps are the contract's own.
+// THE HOPS A RESOLUTION FOLLOWS ARE LINUX'S, its pattern one past them.
 //
-// Mutation: change homeLinkPast's length, or the host's staged prefix alone.
-func TestAHomeFilesResolutionBoundAndSweepAreTheContracts(t *testing.T) {
+// Mutation: change homeLinkPast's length.
+func TestAHomeFilesResolutionBoundIsLinuxs(t *testing.T) {
 	t.Parallel()
 	if len(homeLinkPast) != homeLinkHops+1 || strings.Trim(homeLinkPast, "?") != "" {
 		t.Errorf("homeLinkPast is %q, want %d question marks", homeLinkPast, homeLinkHops+1)
 	}
-	if !hostbox.Staged(hostStagedPrefix + "x") {
-		t.Errorf("%q is not the prefix hostbox stages a write under", hostStagedPrefix)
-	}
-	stage, err := kubeStage("/home/user/f")
-	if err != nil || !strings.HasPrefix(filepath.Base(stage), kubeStagedPrefix) {
-		t.Errorf("a pod's write stages as %q (%v), not under %q", stage, err, kubeStagedPrefix)
+}
+
+// A CLEAR OF AN OWNER'S STAGED HOME WRITES REMOVES WHAT ITS RECORDS NAME AND
+// NOTHING ELSE, IN EVERY SHELL A BOX RUNS: a recorded stage goes, with its
+// records and what a killed record write staged among them; another writer's
+// stage beside it, a backend's own, another owner's, a link, a directory, a
+// recorded name without the stage's prefix, one physically out of the home,
+// all stay. Records reached through a link are refused whole; none at all is
+// nothing to clear.
+//
+// Mutation: drop the prefix check, the physical check of the records or of a
+// stage's directory, or the regular-file check, and a kept file goes.
+func TestAHomeFilesClearRemovesWhatItsRecordsNameAndNothingElseInEveryShell(t *testing.T) {
+	t.Parallel()
+	for shell, argv := range sweepShells(t) {
+		t.Run(shell, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			for _, d := range []string{"home/d/.crewlet-home-D", "home/.crewlet/home-staged/run-1",
+				"home/.crewlet/home-staged/run-2", "outside/recs"} {
+				if err := os.MkdirAll(filepath.Join(dir, d), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			spelled := filepath.Join(dir, "home.link")
+			files := map[string]string{
+				"home/d/.crewlet-home-A": "x", "home/d/.crewlet-home-B": "x", "home/d/.crewlet-tmp-x": "x",
+				"home/d/.crewlet-write-y": "x", "home/d/notes": "x", "home/d/.crewlet-home-C": "x",
+				"outside/.crewlet-home-O": "x", "outside/.crewlet-home-V": "x", "outside/.crewlet-home-E": "x",
+				"home/.crewlet/home-staged/run-1/A":              "d/.crewlet-home-A",
+				"home/.crewlet/home-staged/run-1/L":              "d/.crewlet-home-L",
+				"home/.crewlet/home-staged/run-1/D":              "d/.crewlet-home-D",
+				"home/.crewlet/home-staged/run-1/O":              "../outside/.crewlet-home-O",
+				"home/.crewlet/home-staged/run-1/N":              "d/notes",
+				"home/.crewlet/home-staged/run-1/V":              "via/.crewlet-home-V",
+				"home/.crewlet/home-staged/run-1/.crewlet-tmp-r": "partial",
+				"home/.crewlet/home-staged/run-2/C":              "d/.crewlet-home-C",
+				"outside/recs/E":                                 "../outside/.crewlet-home-E",
+			}
+			for f, content := range files {
+				if err := os.WriteFile(filepath.Join(dir, f), []byte(content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for at, target := range map[string]string{"home.link": "home", "home/via": "../outside",
+				"home/d/.crewlet-home-L": "notes", "home/.crewlet/home-staged/run-3": "../../../outside/recs"} {
+				if err := os.Symlink(target, filepath.Join(dir, at)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			clear := func(owner string) string {
+				t.Helper()
+				at := ".crewlet/home-staged/" + owner
+				cmd := exec.CommandContext(t.Context(), argv[0], append(argv[1:], "-c", homeClearScript)...) //nolint:gosec // the case's own script
+				cmd.Env = append(os.Environ(), homeDirVar+"="+spelled, homeRecordsVar+"="+spelled+"/"+at,
+					homeRecordsAt+"="+at)
+				out, err := cmd.Output()
+				if err != nil {
+					t.Fatalf("the clear of %s failed: %v (%s)", owner, err, out)
+				}
+				return string(out)
+			}
+			for owner, want := range map[string]string{"run-1": homeCleared, "run-3": kubeOutside,
+				"run-4": homeCleared} {
+				if got := clear(owner); got != want+"\n" {
+					t.Errorf("the clear of %s said %q, want %q", owner, got, want+"\n")
+				}
+			}
+			for _, gone := range []string{"home/d/.crewlet-home-A", "home/.crewlet/home-staged/run-1"} {
+				if _, err := os.Lstat(filepath.Join(dir, gone)); err == nil {
+					t.Errorf("the clear left %s", gone)
+				}
+			}
+			for f := range files {
+				if f == "home/d/.crewlet-home-A" || strings.HasPrefix(f, "home/.crewlet/home-staged/run-1/") {
+					continue
+				}
+				if _, err := os.Lstat(filepath.Join(dir, f)); err != nil {
+					t.Errorf("the clear took %s: %v", f, err)
+				}
+			}
+			for _, kept := range []string{"home/d/.crewlet-home-L", "home/d/.crewlet-home-D"} {
+				if _, err := os.Lstat(filepath.Join(dir, kept)); err != nil {
+					t.Errorf("the clear took %s: %v", kept, err)
+				}
+			}
+		})
 	}
 }
 

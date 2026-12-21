@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strconv"
 	"strings"
@@ -13,7 +14,8 @@ import (
 )
 
 // boxAccesses is every read and write of a box's file, each answering the
-// content it read or wrote, or its error.
+// content it read or wrote, or its error: a staged write among them
+// ([StagedWrites]), so every refusal a row asks of a write it asks of that.
 func boxAccesses(box sandbox.Sandbox) map[string]func(ctx context.Context, path string, content []byte) ([]byte, error) {
 	accesses := map[string]func(ctx context.Context, path string, content []byte) ([]byte, error){
 		"ReadFile": func(ctx context.Context, path string, _ []byte) ([]byte, error) { return box.ReadFile(ctx, path) },
@@ -28,6 +30,19 @@ func boxAccesses(box sandbox.Sandbox) map[string]func(ctx context.Context, path 
 			return content, box.WriteStream(ctx, path, bytes.NewReader(content))
 		},
 	}
+	staged, _ := box.(StagedWrites)
+	accesses["WriteFileStaged"] = func(ctx context.Context, path string, content []byte) ([]byte, error) {
+		if staged == nil {
+			return nil, fmt.Errorf("a %T stages no write under a name its caller gives", box)
+		}
+		return content, staged.WriteFileStaged(ctx, path, content, suiteStage(path))
+	}
+	accesses["WriteStreamStaged"] = func(ctx context.Context, path string, content []byte) ([]byte, error) {
+		if staged == nil {
+			return nil, fmt.Errorf("a %T stages no write under a name its caller gives", box)
+		}
+		return content, staged.WriteStreamStaged(ctx, path, bytes.NewReader(content), suiteStage(path))
+	}
 	for name, open := range opens(box) {
 		accesses[name] = func(ctx context.Context, path string, _ []byte) ([]byte, error) {
 			r, err := open(ctx, path)
@@ -39,6 +54,12 @@ func boxAccesses(box sandbox.Sandbox) map[string]func(ctx context.Context, path 
 		}
 	}
 	return accesses
+}
+
+// suiteStage is the staged name the suite's staged writes of path go through:
+// one name a directory, so a write that left its stage behind fails the next.
+func suiteStage(path string) string {
+	return path[:strings.LastIndex(path, "/")+1] + ".crewlet-home-suite"
 }
 
 // A LINK ON A FILE'S WAY IS FOLLOWED AS A LOCAL BOX'S ROOT FOLLOWS IT, by
@@ -118,7 +139,7 @@ func testAFileOnTheWayIsRefusedAsOnTheWay(t *testing.T, box sandbox.Sandbox, _ I
 		for _, beneath := range []string{"f/x", "f/y/z"} {
 			_, err := access(t.Context(), homePath(box, beneath), []byte(name))
 			var refused *sandbox.NotRegularFileError
-			wrote := name == "WriteFile" || name == "WriteStream"
+			wrote := strings.HasPrefix(name, "Write")
 			if !errors.As(err, &refused) || !refused.OnTheWay || refused.Kind != "a regular file" ||
 				refused.Write != wrote || !strings.HasSuffix(refused.Path, "/f") {
 				t.Errorf("%s ~/%s = %v, want it refused as ~/f, a regular file on the way", name, beneath, err)
@@ -143,7 +164,7 @@ func testALinkLeadingToNothingOnAWritesWayIsRefused(t *testing.T, box sandbox.Sa
 	for name, access := range boxAccesses(box) {
 		for _, beneath := range []string{".x/f", ".x/sub/f", ".y/f"} {
 			got, err := access(t.Context(), homePath(box, beneath), []byte(name))
-			if name != "WriteFile" && name != "WriteStream" {
+			if !strings.HasPrefix(name, "Write") {
 				if err != nil || len(got) != 0 {
 					t.Errorf("%s ~/%s = %q, %v; want nothing there", name, beneath, got, err)
 				}
@@ -183,6 +204,59 @@ func testADirectoryClosedOnAFilesWayIsRefusedAsDenied(t *testing.T, box sandbox.
 			case !binds && err != nil:
 				t.Errorf("%s ~/%s = %v, want it through: the directory's mode binds nothing", name, beneath, err)
 			}
+		}
+	}
+}
+
+// A STAGED WRITE GOES THROUGH ITS NAME AND NO OTHER, on every backend: it
+// lands its content as the plain write does, its stage gone after; a stage
+// that is not another name beside the file is refused before anything is
+// written, and one already taken (another writer's) is refused and left as
+// it is. Every refusal a row asks of a plain write it asks of the staged one
+// too ([boxAccesses]).
+//
+// Mutation: let a backend stage under a name of its own, accept a stage in
+// another directory, or write over a taken one, and a row goes red.
+func testAStagedWriteGoesThroughItsNameAndNoOther(t *testing.T, box sandbox.Sandbox, _ InPlace) {
+	staged, ok := box.(StagedWrites)
+	if !ok {
+		t.Fatalf("a %T stages no write under a name its caller gives", box)
+	}
+	file := homePath(box, "staged/f")
+	taken := homePath(box, "staged/.crewlet-home-theirs")
+	write(t, box, file, []byte("old"))
+	write(t, box, taken, []byte("theirs"))
+	writes := map[string]func(stage, content string) error{
+		"WriteFileStaged": func(stage, content string) error {
+			return staged.WriteFileStaged(t.Context(), file, []byte(content), stage)
+		},
+		"WriteStreamStaged": func(stage, content string) error {
+			return staged.WriteStreamStaged(t.Context(), file, strings.NewReader(content), stage)
+		},
+	}
+	astray := []string{homePath(box, "elsewhere/.crewlet-home-x"), homePath(box, "staged/sub/.crewlet-home-x")}
+	for name, write := range writes {
+		for _, stage := range append([]string{file, taken}, astray...) {
+			if err := write(stage, name); err == nil {
+				t.Errorf("%s staged at %s went through", name, stage)
+			}
+		}
+		for at, want := range map[string]string{file: "old", taken: "theirs", astray[0]: "", astray[1]: ""} {
+			if got := read(t, box, at); got != want {
+				t.Errorf("after %s's refusals, %s holds %q, want %q", name, at, got, want)
+			}
+		}
+	}
+	for name, write := range writes {
+		stage := homePath(box, "staged/.crewlet-home-"+name)
+		if err := write(stage, name); err != nil {
+			t.Fatalf("%s staged beside the file: %v", name, err)
+		}
+		if got := read(t, box, file); got != name {
+			t.Errorf("%s landed %q, want %q", name, got, name)
+		}
+		if got := read(t, box, stage); got != "" {
+			t.Errorf("%s left its stage holding %q", name, got)
 		}
 	}
 }

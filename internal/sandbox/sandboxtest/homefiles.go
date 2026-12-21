@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -37,7 +40,10 @@ func HomeFiles(t *testing.T, fresh func(t *testing.T) (sandbox.Sandbox, InPlace)
 		{"ALinkSwappedInAfterTheResolveIsRefused", testALinkSwappedInAfterTheResolveIsRefused},
 		{"AStaleTargetIsResolvedAgainOnceAndNoMore", testAStaleTargetIsResolvedAgainOnceAndNoMore},
 		{"AReadKeepsItsTargetForTheWrappersLifeAndAWriteNone", testAReadKeepsItsTargetForTheWrappersLifeAndAWriteNone},
-		{"AStagedLeftoverBesideALinkedTargetIsRemovedByAWrite", testAStagedLeftoverBesideALinkedTargetIsRemovedByAWrite},
+		{"AKilledWriteLeavesItsTargetWholeAndAClearTakesItsStage", testAKilledWriteLeavesItsTargetWholeAndAClearTakesItsStage},
+		{"AClearTakesOneOwnersStagesAndLeavesAnothers", testAClearTakesOneOwnersStagesAndLeavesAnothers},
+		{"AnotherWritersStageSurvivesAWriteAndAClear", testAnotherWritersStageSurvivesAWriteAndAClear},
+		{"AClearOfRecordsReachedThroughALinkIsRefused", testAClearOfRecordsReachedThroughALinkIsRefused},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -47,16 +53,37 @@ func HomeFiles(t *testing.T, fresh func(t *testing.T) (sandbox.Sandbox, InPlace)
 	}
 }
 
-// watched is a box counting its execs and its whole reads and writes. after
-// runs once the next exec has answered, every after each.
+// StagedWrites is a box's write through a staged name its caller gives
+// ([sandbox.HomeFiles]), which a box that wraps another forwards.
+type StagedWrites interface {
+	WriteFileStaged(ctx context.Context, path string, content []byte, stage string) error
+	WriteStreamStaged(ctx context.Context, path string, content io.Reader, stage string) error
+}
+
+// homeAskedVar is the variable a home file's resolution is handed: an exec
+// carrying it is one, and [watched] counts no other.
+const homeAskedVar = "CREWLET_HOME_FILE"
+
+// watched is a box counting the resolutions it was asked and its whole reads
+// and writes, the engine's records in the work directory not among them, and
+// keeping every stage its writes were handed. after runs once the next
+// resolution has answered, every after each. A staged write while kill is set
+// is killed ([killedWrite]).
 type watched struct {
 	sandbox.Sandbox
+	staged               StagedWrites
+	work                 string
 	mu                   sync.Mutex
 	execs, reads, writes int
 	after, every         func()
+	stages               []string
+	kill                 bool
 }
 
 func (w *watched) Exec(ctx context.Context, cmd string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
+	if opts.Env[homeAskedVar] == "" {
+		return w.Sandbox.Exec(ctx, cmd, opts)
+	}
 	res, err := w.Sandbox.Exec(ctx, cmd, opts)
 	w.mu.Lock()
 	w.execs++
@@ -80,10 +107,66 @@ func (w *watched) ReadFile(ctx context.Context, path string) ([]byte, error) {
 }
 
 func (w *watched) WriteFile(ctx context.Context, path string, content []byte) error {
+	if !strings.HasPrefix(path, w.work) {
+		w.mu.Lock()
+		w.writes++
+		w.mu.Unlock()
+	}
+	return w.Sandbox.WriteFile(ctx, path, content)
+}
+
+func (w *watched) WriteFileStaged(ctx context.Context, path string, content []byte, stage string) error {
+	w.staging(ctx, stage, bytes.NewReader(content))
+	return w.staged.WriteFileStaged(ctx, path, content, stage)
+}
+
+func (w *watched) WriteStreamStaged(ctx context.Context, path string, content io.Reader, stage string) error {
+	w.staging(ctx, stage, content)
+	return w.staged.WriteStreamStaged(ctx, path, content, stage)
+}
+
+// staging counts a staged write and keeps its stage. While kill is set it
+// leaves the stage holding content, as a write killed before its rename
+// does, and ends the goroutine there, as a killed engine never returns.
+func (w *watched) staging(ctx context.Context, stage string, content io.Reader) {
 	w.mu.Lock()
 	w.writes++
+	w.stages = append(w.stages, stage)
+	kill := w.kill
 	w.mu.Unlock()
-	return w.Sandbox.WriteFile(ctx, path, content)
+	if !kill {
+		return
+	}
+	got, err := io.ReadAll(content)
+	if err == nil {
+		err = w.Sandbox.WriteFile(ctx, stage, got)
+	}
+	if err != nil {
+		panic(fmt.Sprintf("leaving the stage %s of a killed write: %v", stage, err))
+	}
+	runtime.Goexit()
+}
+
+// killedWrite runs write with w killing its staged write, as an engine killed
+// between a write's stage and its rename, and is the stage it left.
+func killedWrite(t *testing.T, w *watched, write func()) string {
+	t.Helper()
+	w.mu.Lock()
+	w.kill, w.stages = true, nil
+	w.mu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		write()
+	}()
+	<-done
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.kill = false
+	if len(w.stages) != 1 {
+		t.Fatalf("the killed write staged at %q, want one stage", w.stages)
+	}
+	return w.stages[0]
 }
 
 // counts is how many execs, whole reads and writes the box was asked for.
@@ -101,11 +184,21 @@ func (w *watched) set(after, every func()) {
 }
 
 // homeFiles is box watched, and its home files with the work directory at
-// ~/.crewlet.
+// ~/.crewlet, written for the run run-1.
 func homeFiles(t *testing.T, box sandbox.Sandbox) (*watched, *sandbox.HomeFiles) {
 	t.Helper()
-	w := &watched{Sandbox: box}
-	h, err := sandbox.NewHomeFiles(w, homePath(box, ".crewlet"))
+	return homeFilesOf(t, box, "run-1")
+}
+
+// homeFilesOf is [homeFiles] written for the run owner.
+func homeFilesOf(t *testing.T, box sandbox.Sandbox, owner string) (*watched, *sandbox.HomeFiles) {
+	t.Helper()
+	staged, ok := box.(StagedWrites)
+	if !ok {
+		t.Fatalf("a %T stages no write under a name its caller gives", box)
+	}
+	w := &watched{Sandbox: box, staged: staged, work: homePath(box, ".crewlet") + "/"}
+	h, err := sandbox.NewHomeFiles(w, homePath(box, ".crewlet"), owner)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -535,52 +628,146 @@ func testAReadKeepsItsTargetForTheWrappersLifeAndAWriteNone(t *testing.T, box sa
 	}
 }
 
-// A STAGED LEFTOVER BESIDE A LINKED TARGET IS REMOVED BY A WRITE: a write
-// killed before its rename leaves its staged file (".crewlet-tmp-" on the
-// engine host, ".crewlet-write-" in a pod) in the person's own directory, and
-// the next write there through the link removes it. A read removes nothing,
-// and nothing else is touched.
+// writeAs is content written to path through h by how, WriteFile or
+// WriteStream.
+func writeAs(ctx context.Context, h *sandbox.HomeFiles, how, path, content string) error {
+	if how == "WriteFile" {
+		return h.WriteFile(ctx, path, []byte(content))
+	}
+	return h.WriteStream(ctx, path, strings.NewReader(content))
+}
+
+// A KILLED WRITE LEAVES ITS TARGET WHOLE, AND A CLEAR TAKES ITS STAGE: a write
+// killed between its stage and its rename leaves the file it was replacing as
+// it was, and its stage, recorded under its run before the stage existed; the
+// next engine's clear of that run removes the stage and its record, so a file
+// put at that name later is no longer the run's.
 //
-// Mutation: sweep on a read, sweep no prefix, or sweep every file.
-func testAStagedLeftoverBesideALinkedTargetIsRemovedByAWrite(t *testing.T, box sandbox.Sandbox, edit InPlace) {
+// Mutation: record after staging, drop the record in a defer, or keep the
+// record through a clear, and a row goes red.
+func testAKilledWriteLeavesItsTargetWholeAndAClearTakesItsStage(t *testing.T, box sandbox.Sandbox, _ InPlace) {
+	w, h := homeFiles(t, box)
+	target := homePath(box, ".config/tool/settings.json")
+	write(t, box, target, []byte("old"))
+	for _, how := range []string{"WriteFile", "WriteStream"} {
+		stage := killedWrite(t, w, func() { _ = writeAs(t.Context(), h, how, target, how) })
+		if got := read(t, box, target); got != "old" {
+			t.Errorf("a %s killed before its rename left the target holding %q, want %q", how, got, "old")
+		}
+		if got := read(t, box, stage); got != how {
+			t.Fatalf("a %s killed before its rename left %s holding %q, want its content", how, stage, got)
+		}
+		_, next := homeFiles(t, box)
+		for _, want := range []string{"", "planted"} {
+			if err := next.ClearStaged(t.Context(), "run-1"); err != nil {
+				t.Fatalf("ClearStaged of the killed %s's run: %v", how, err)
+			}
+			if got := read(t, box, stage); got != want {
+				t.Errorf("after a clear, %s holds %q, want %q", stage, got, want)
+			}
+			write(t, box, stage, []byte("planted"))
+		}
+	}
+}
+
+// A CLEAR TAKES ONE OWNER'S STAGES AND LEAVES ANOTHER'S: two runs write in one
+// box, each killed part way in one directory; a clear of one run's writes
+// leaves the other's stage, which its own clear takes once that run is gone.
+//
+// Mutation: record every owner's stages in one place, or clear them all.
+func testAClearTakesOneOwnersStagesAndLeavesAnothers(t *testing.T, box sandbox.Sandbox, _ InPlace) {
+	stages := map[string]string{}
+	var first *sandbox.HomeFiles
+	for _, owner := range []string{"run-a", "run-b"} {
+		w, h := homeFilesOf(t, box, owner)
+		if first == nil {
+			first = h
+		}
+		stages[owner] = killedWrite(t, w, func() {
+			_ = h.WriteFile(t.Context(), homePath(box, ".config/tool/"+owner), []byte(owner))
+		})
+	}
+	if err := first.ClearStaged(t.Context(), "run-a"); err != nil {
+		t.Fatalf("ClearStaged of run-a: %v", err)
+	}
+	if got := read(t, box, stages["run-a"]); got != "" {
+		t.Errorf("run-a's clear left its stage holding %q", got)
+	}
+	if got := read(t, box, stages["run-b"]); got != "run-b" {
+		t.Errorf("run-a's clear left run-b's stage holding %q, want it untouched", got)
+	}
+	if err := first.ClearStaged(t.Context(), "run-b"); err != nil {
+		t.Fatalf("ClearStaged of run-b, gone: %v", err)
+	}
+	if got := read(t, box, stages["run-b"]); got != "" {
+		t.Errorf("run-b's clear left its stage holding %q", got)
+	}
+}
+
+// ANOTHER WRITER'S STAGE SURVIVES A WRITE AND A CLEAR: what stands beside a
+// home file under a staged name the run did not record (another engine's,
+// the backends' own, one under the run's own prefix) is never removed, and a
+// write that landed keeps no record, so a file put later at the name it
+// staged under stays through a clear.
+//
+// Mutation: sweep beside the target on a write, clear by prefix, or keep a
+// landed write's record.
+func testAnotherWritersStageSurvivesAWriteAndAClear(t *testing.T, box sandbox.Sandbox, edit InPlace) {
+	w, h := homeFiles(t, box)
 	dir := func(rel string) string { return homePath(box, "dotfiles/kimi/"+rel) }
-	leftovers := []string{dir(".crewlet-tmp-left"), dir(".crewlet-write-left")}
+	others := []string{dir(".crewlet-home-OTHER"), dir(".crewlet-tmp-left"), dir(".crewlet-write-left")}
 	write(t, box, dir("mcp.json"), []byte("seed"))
-	write(t, box, dir("notes"), []byte("keep"))
+	for _, other := range others {
+		write(t, box, other, []byte("theirs"))
+	}
 	asked := homePath(box, ".kimi-code/mcp.json")
 	edit.Link(t, asked, dir("mcp.json"))
 	for _, how := range []string{"WriteFile", "WriteStream"} {
-		_, h := homeFiles(t, box)
-		for _, left := range leftovers {
-			write(t, box, left, []byte("partial"))
-		}
-		if _, err := h.ReadFile(t.Context(), asked); err != nil {
-			t.Fatalf("ReadFile through the link: %v", err)
-		}
-		for _, left := range leftovers {
-			if got := read(t, box, left); got != "partial" {
-				t.Errorf("a read through the link left %s holding %q, want it untouched", left, got)
-			}
-		}
-		var err error
-		if how == "WriteFile" {
-			err = h.WriteFile(t.Context(), asked, []byte(how))
-		} else {
-			err = h.WriteStream(t.Context(), asked, strings.NewReader(how))
-		}
-		if err != nil {
+		if err := writeAs(t.Context(), h, how, asked, how); err != nil {
 			t.Fatalf("%s through the link: %v", how, err)
-		}
-		for _, left := range leftovers {
-			if got := read(t, box, left); got != "" {
-				t.Errorf("%s through the link left %s holding %q, want it removed", how, left, got)
-			}
-		}
-		if got := read(t, box, dir("notes")); got != "keep" {
-			t.Errorf("%s through the link left the directory's own file holding %q, want %q", how, got, "keep")
 		}
 		if got := read(t, box, dir("mcp.json")); got != how {
 			t.Errorf("%s through the link: the target holds %q, want %q", how, got, how)
 		}
+	}
+	w.mu.Lock()
+	landed := slices.Clone(w.stages)
+	w.mu.Unlock()
+	for _, stage := range landed {
+		write(t, box, stage, []byte("planted"))
+	}
+	if err := h.ClearStaged(t.Context(), "run-1"); err != nil {
+		t.Fatalf("ClearStaged: %v", err)
+	}
+	for _, other := range others {
+		if got := read(t, box, other); got != "theirs" {
+			t.Errorf("a write and a clear left %s holding %q, want it untouched", other, got)
+		}
+	}
+	for _, stage := range landed {
+		if got := read(t, box, stage); got != "planted" {
+			t.Errorf("a clear took %s, where a landed write staged: %q", stage, got)
+		}
+	}
+}
+
+// A CLEAR OF RECORDS REACHED THROUGH A LINK IS REFUSED, removing nothing: a
+// run that points its owner's records at a directory of its own making would
+// otherwise have the clear remove whatever its forged records name.
+//
+// Mutation: enter the records wherever a link leads, and the forged record's
+// file goes.
+func testAClearOfRecordsReachedThroughALinkIsRefused(t *testing.T, box sandbox.Sandbox, edit InPlace) {
+	_, h := homeFiles(t, box)
+	stage := homePath(box, "dotfiles/kimi/.crewlet-home-FORGED")
+	write(t, box, stage, []byte("theirs"))
+	write(t, box, homePath(box, "elsewhere/R"), []byte("dotfiles/kimi/.crewlet-home-FORGED"))
+	write(t, box, homePath(box, ".crewlet/home-staged/.keep"), []byte("x"))
+	edit.Link(t, homePath(box, ".crewlet/home-staged/run-x"), "../../elsewhere")
+	if err := h.ClearStaged(t.Context(), "run-x"); !refusedFor(err, sandbox.PathOutside) {
+		t.Errorf("ClearStaged of records reached through a link = %v, want it refused as leading out", err)
+	}
+	if got := read(t, box, stage); got != "theirs" {
+		t.Errorf("the refused clear left %s holding %q, want it untouched", stage, got)
 	}
 }

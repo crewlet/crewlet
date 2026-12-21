@@ -181,6 +181,7 @@ var kubeKinds = map[string]string{
 const (
 	kubeWritten = "crewlet-written"
 	kubeStaged  = "crewlet-staged"
+	kubeClaimed = "crewlet-claimed"
 	kubeMoved   = "crewlet-moved"
 )
 
@@ -334,9 +335,14 @@ const kubeRegular = `if [ -L "$p" ] || { [ -e "$p" ] && [ ! -f "$p" ]; }; then `
 
 // staging is the script lines that stage stdin beside the walked $p as $t, under the
 // box's own file mode, removed on any exit until the script clears the trap.
+// $t is created exclusively, as a local box creates its stage: a name taken
+// (another writer's stage, a link, a pipe) fails the write and stays. The
+// claim is said, so only a stage the script made is ever removed after it.
 func staging(abs, stage string) string {
-	return kubeWalked(abs, stage) + kubeRegular +
-		"umask 077\ntrap 'rm -f -- \"$t\"' EXIT\ncat > \"$t\" || exit 1\n" + kubeStagedSize + "\n"
+	return kubeWalked(abs, stage) + kubeRegular + "umask 077\n" +
+		`if [ -e "$t" ] || [ -L "$t" ] || ! ( set -C; : > "$t" ); then echo "$t is taken" >&2; exit 1; fi` +
+		"\ntrap 'rm -f -- \"$t\"' EXIT\necho \"" + kubeClaimed + " $w/$t\"\ncat > \"$t\" || exit 1\n" +
+		kubeStagedSize + "\n"
 }
 
 // kubeStagedSize sets s to the size of the staged $t, its digits alone (a
@@ -367,15 +373,22 @@ func kubeLanding(abs, staged string, n int64) string {
 }
 
 // kubeStagedAt is the staged file a WriteStream's first script named on its
-// kubeStaged line, else stage, the path the engine asked it to stage at: one
-// that never answered names nothing better.
-func kubeStagedAt(said, stage string) string {
-	rest, ok := strings.CutPrefix(said, kubeStaged+" ")
-	if _, at, named := strings.Cut(rest, " "); ok && named && path.IsAbs(at) && path.Base(at) == path.Base(stage) {
-		return at
+// kubeStaged or kubeClaimed line, and whether it named one: a script that
+// said neither never made its stage, and what stands at that name (a taken
+// one, another writer's) is not the write's to remove.
+func kubeStagedAt(said, stage string) (string, bool) {
+	at, claimed := strings.CutPrefix(said, kubeClaimed+" ")
+	if rest, ok := strings.CutPrefix(said, kubeStaged+" "); ok {
+		_, at, claimed = strings.Cut(rest, " ")
 	}
-	return stage
+	if claimed && path.IsAbs(at) && path.Base(at) == path.Base(stage) {
+		return at, true
+	}
+	return stage, false
 }
+
+// kubeStagedPrefix starts the name a pod's write stages under ([kubeStage]).
+const kubeStagedPrefix = ".crewlet-write-"
 
 // kubeStage is a fresh name to stage a write of abs under, beside it.
 func kubeStage(abs string) (string, error) {
@@ -397,7 +410,36 @@ func (b *kubeBox) WriteFile(ctx context.Context, p string, content []byte) error
 	if err != nil {
 		return err
 	}
-	_, err = b.write(ctx, p, kubeWriting(abs, stage, int64(len(content))), bytes.NewReader(content))
+	return b.writeFileAt(ctx, p, abs, stage, content)
+}
+
+// WriteFileStaged is [kubeBox.WriteFile] through the staged file stage, a
+// name beside p its caller recorded ([HomeFiles]).
+func (b *kubeBox) WriteFileStaged(ctx context.Context, p string, content []byte, stage string) error {
+	abs, at, err := b.stagedIn(p, stage)
+	if err != nil {
+		return err
+	}
+	return b.writeFileAt(ctx, p, abs, at, content)
+}
+
+// stagedIn is p and stage, a name beside it, in the home.
+func (b *kubeBox) stagedIn(p, stage string) (string, string, error) {
+	abs, err := b.inHome(p)
+	if err != nil {
+		return "", "", err
+	}
+	at, err := b.inHome(stage)
+	if err != nil {
+		return "", "", err
+	}
+	return abs, at, stagedBeside(p, abs, at)
+}
+
+// writeFileAt is p, abs in the home, written whole through the staged file
+// stage.
+func (b *kubeBox) writeFileAt(ctx context.Context, p, abs, stage string, content []byte) error {
+	_, err := b.write(ctx, p, kubeWriting(abs, stage, int64(len(content))), bytes.NewReader(content))
 	return err
 }
 
@@ -440,11 +482,28 @@ func (b *kubeBox) WriteStream(ctx context.Context, p string, content io.Reader) 
 	if err != nil {
 		return err
 	}
+	return b.writeStreamAt(ctx, p, abs, stage, content)
+}
+
+// WriteStreamStaged is [kubeBox.WriteStream] through the staged file stage.
+func (b *kubeBox) WriteStreamStaged(ctx context.Context, p string, content io.Reader, stage string) error {
+	abs, at, err := b.stagedIn(p, stage)
+	if err != nil {
+		return err
+	}
+	return b.writeStreamAt(ctx, p, abs, at, content)
+}
+
+// writeStreamAt is p, abs in the home, streamed through the staged file stage.
+func (b *kubeBox) writeStreamAt(ctx context.Context, p, abs, stage string, content io.Reader) error {
 	source := &kubeCounted{held: &heldReader{r: readUnder(ctx, content)}}
 	said, staged := b.write(ctx, p, staging(abs, stage)+"trap - EXIT\necho \""+kubeStaged+" $s $w/$t\"\n", source)
 	source.held.release()
-	at := kubeStagedAt(said, stage)
+	at, made := kubeStagedAt(said, stage)
 	unstage := func() {
+		if !made {
+			return
+		}
 		script := "rm -f -- " + shellword.Quote(at)
 		if err := b.control(context.WithoutCancel(ctx), "remove a staged write", script); err != nil {
 			log.WarnContext(ctx, "kubernetes_box_stage_not_removed", "sandbox_id", b.id, "error", err.Error())
@@ -463,7 +522,7 @@ func (b *kubeBox) WriteStream(ctx context.Context, p string, content io.Reader) 
 		unstage()
 		return fmt.Errorf("sandbox: kubernetes box %s staged %s before its content ended", b.id, p)
 	}
-	_, err = b.write(context.WithoutCancel(ctx), p, kubeLanding(abs, at, n), nil)
+	_, err := b.write(context.WithoutCancel(ctx), p, kubeLanding(abs, at, n), nil)
 	return err
 }
 

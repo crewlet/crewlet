@@ -207,8 +207,8 @@ func TestAKubernetesStagedWriteIsRemovedWhereItsLandingIsRefused(t *testing.T) {
 					}
 					return strings.ReplaceAll(lastLine(string(out)), home, DefaultHome)
 				}
-				at := kubeStagedAt(run(staging(abs, stage)+"trap - EXIT\necho \""+kubeStaged+" $s $w/$t\"\n", "abc"), stage)
-				if at != DefaultHome+"/real/.crewlet-write-0" {
+				at, made := kubeStagedAt(run(staging(abs, stage)+"trap - EXIT\necho \""+kubeStaged+" $s $w/$t\"\n", "abc"), stage)
+				if !made || at != DefaultHome+"/real/.crewlet-write-0" {
 					t.Fatalf("the staging named %q, want the staged file where its walk reached", at)
 				}
 				if repoint {

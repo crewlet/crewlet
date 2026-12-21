@@ -519,6 +519,36 @@ func (b *directBox) WriteStream(ctx context.Context, path string, content io.Rea
 	if err != nil {
 		return err
 	}
+	return b.writeAt(ctx, path, rel, content, hostbox.ReplaceFileIn)
+}
+
+// WriteFileStaged is [directBox.WriteFile] through the staged file stage, a name
+// beside path its caller recorded ([HomeFiles]).
+func (b *directBox) WriteFileStaged(ctx context.Context, path string, content []byte, stage string) error {
+	return b.WriteStreamStaged(ctx, path, bytes.NewReader(content), stage)
+}
+
+// WriteStreamStaged is [directBox.WriteStream] through the staged file stage.
+func (b *directBox) WriteStreamStaged(ctx context.Context, path string, content io.Reader, stage string) error {
+	rel, err := b.homeRel(path)
+	if err != nil {
+		return err
+	}
+	at, err := b.homeRel(stage)
+	if err != nil {
+		return err
+	}
+	if err := stagedBeside(path, rel, at); err != nil {
+		return err
+	}
+	return b.writeAt(ctx, path, rel, content, func(root *os.Root, name string, content io.Reader) error {
+		return hostbox.ReplaceFileStaged(root, name, at, content)
+	})
+}
+
+// writeAt is a write of path, rel in the home, by replace once its directory
+// is made.
+func (b *directBox) writeAt(ctx context.Context, path, rel string, content io.Reader, replace boxReplace) error {
 	if err := b.layout.mkdirHome(filepath.Dir(rel)); err != nil {
 		if errors.Is(err, ErrNotRegularFile) {
 			return err
@@ -526,7 +556,7 @@ func (b *directBox) WriteStream(ctx context.Context, path string, content io.Rea
 		return b.explain(path, rel, localCausef(err, "local sandbox %s could not create %s: %v",
 			b.layout.id, filepath.Join(b.layout.home(), filepath.Dir(rel)), err))
 	}
-	return b.explain(path, rel, writeHomeFile(b.layout, rel, path, readUnder(ctx, content)))
+	return b.explain(path, rel, writeHomeFile(b.layout, rel, path, readUnder(ctx, content), replace))
 }
 
 // ReadFile is EMPTY-ON-MISSING: the detached runner polls for marker and
@@ -953,6 +983,36 @@ func (b *containerBox) WriteStream(ctx context.Context, path string, content io.
 	if err != nil {
 		return err
 	}
+	return b.writeAt(ctx, path, rel, content, hostbox.ReplaceFileIn)
+}
+
+// WriteFileStaged is [containerBox.WriteFile] through the staged file stage, a name
+// beside path its caller recorded ([HomeFiles]).
+func (b *containerBox) WriteFileStaged(ctx context.Context, path string, content []byte, stage string) error {
+	return b.WriteStreamStaged(ctx, path, bytes.NewReader(content), stage)
+}
+
+// WriteStreamStaged is [containerBox.WriteStream] through the staged file stage.
+func (b *containerBox) WriteStreamStaged(ctx context.Context, path string, content io.Reader, stage string) error {
+	rel, err := b.homeRel(path)
+	if err != nil {
+		return err
+	}
+	at, err := b.homeRel(stage)
+	if err != nil {
+		return err
+	}
+	if err := stagedBeside(path, rel, at); err != nil {
+		return err
+	}
+	return b.writeAt(ctx, path, rel, content, func(root *os.Root, name string, content io.Reader) error {
+		return hostbox.ReplaceFileStaged(root, name, at, content)
+	})
+}
+
+// writeAt is a write of path, rel in the home, by replace once its directory
+// is made.
+func (b *containerBox) writeAt(ctx context.Context, path, rel string, content io.Reader, replace boxReplace) error {
 	if err := b.layout.mkdirHome(filepath.Dir(rel)); err != nil {
 		if errors.Is(err, ErrNotRegularFile) {
 			return err
@@ -960,7 +1020,7 @@ func (b *containerBox) WriteStream(ctx context.Context, path string, content io.
 		return b.explain(path, rel, localCausef(err, "container sandbox %s could not create %s: %v",
 			b.layout.id, filepath.Join(b.layout.home(), filepath.Dir(rel)), err))
 	}
-	return b.explain(path, rel, writeHomeFile(b.layout, rel, path, readUnder(ctx, content)))
+	return b.explain(path, rel, writeHomeFile(b.layout, rel, path, readUnder(ctx, content), replace))
 }
 
 func (b *containerBox) ReadFile(ctx context.Context, path string) ([]byte, error) {
@@ -1183,13 +1243,13 @@ func (l boxLayout) opened(f *os.File, path string) (hostFile, error) {
 // component of the path leads out of the box; and anything at rel that is not
 // a regular file is refused as a [NotRegularFileError] and left as it was. A
 // source failing part way leaves rel as it was ([hostbox.ReplaceFileIn]).
-func writeHomeFile(l boxLayout, rel, path string, content io.Reader) error {
+func writeHomeFile(l boxLayout, rel, path string, content io.Reader, replace boxReplace) error {
 	home, err := l.openHome()
 	if err != nil {
 		return fmt.Errorf("local sandbox: open %s for writing: %w", path, err)
 	}
 	defer func() { _ = home.Close() }()
-	if err := replaceFrom(home, rel, content); err != nil {
+	if err := replaceWith(home, rel, content, replace); err != nil {
 		return fmt.Errorf("local sandbox: write %s: %w", path, err)
 	}
 	return nil

@@ -116,9 +116,10 @@ func replaceFrom(root *os.Root, name string, content io.Reader) error {
 }
 
 // boxReplace is how [replaceWith] puts a whole file beneath a root:
-// [hostbox.ReplaceFileIn], in every box. A parameter so a test can put an
-// obstacle at the name between the look and the replacement, the one refusal
-// nothing left in the tree beforehand reaches.
+// [hostbox.ReplaceFileIn], or [hostbox.ReplaceFileStaged] under a name its
+// caller recorded. A parameter, so also a test can put an obstacle at the name
+// between the look and the replacement, the one refusal nothing left in the
+// tree beforehand reaches.
 type boxReplace func(root *os.Root, name string, content io.Reader) error
 
 // replaceWith is [replaceFrom] with its replacement handed in ([boxReplace]).

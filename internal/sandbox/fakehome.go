@@ -334,8 +334,7 @@ func (r *homeResolution) resolve(p string) (string, error) {
 
 // resolveHome answers [homeResolveScript] from the model as a box's shell
 // would ([homeResolution]): the asked file, the home and the work directory
-// resolved, and the staged leftovers beside a file in the home and out of the
-// work directory removed where asked.
+// resolved.
 func (s *FakeSandbox) resolveHome(env map[string]string) ExecResult {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -354,14 +353,53 @@ func (s *FakeSandbox) resolveHome(env map[string]string) ExecResult {
 	case err != nil:
 		return ExecResult{ExitCode: 1, Stderr: err.Error()}
 	}
-	if dir := path.Dir(file); env[homeSweepVar] != "" && beneathOrAt(home, dir) && !beneathOrAt(work, dir) {
-		for at := range s.files {
-			base := path.Base(at)
-			if path.Dir(at) == dir && (strings.HasPrefix(base, hostStagedPrefix) ||
-				strings.HasPrefix(base, kubeStagedPrefix)) {
-				s.clearLocked(at)
+	return ExecResult{Stdout: strings.Join([]string{homeResolved, home, work, file}, "\n") + "\n"}
+}
+
+// dropRecord answers [homeDropScript] as `rm -f` does: whatever but a
+// directory stands at the record, its directory resolved by the kernel.
+func (s *FakeSandbox) dropRecord(env map[string]string) ExecResult {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	record := env[homeRecordVar]
+	if dir, ok := s.cdLocked(path.Dir(record)); ok && !s.dirLocked(path.Join(dir, path.Base(record))) {
+		s.clearLocked(path.Join(dir, path.Base(record)))
+	}
+	return ExecResult{}
+}
+
+// clearStaged answers [homeClearScript] from the model: refused where the
+// records' directory is not physically where it is asked to be, else each
+// record's stage removed where it is a regular file of that name in the home,
+// then every file among the records.
+func (s *FakeSandbox) clearStaged(env map[string]string) ExecResult {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	home, ok := s.cdLocked(env[homeDirVar])
+	if !ok {
+		return ExecResult{ExitCode: 1}
+	}
+	dir, ok := s.cdLocked(env[homeRecordsVar])
+	switch {
+	case !ok:
+		return ExecResult{Stdout: homeCleared + "\n"}
+	case dir != path.Join(home, env[homeRecordsAt]):
+		return ExecResult{Stdout: kubeOutside + "\n"}
+	}
+	for record, said := range s.files {
+		if path.Dir(record) != dir {
+			continue
+		}
+		stage := string(said)
+		if base := path.Base(stage); !strings.HasPrefix(path.Base(record), ".") &&
+			strings.HasPrefix(base, homeStagedPrefix) && len(base) > len(homeStagedPrefix) {
+			if at, ok := s.cdLocked(home + "/" + path.Dir(stage)); ok && strings.HasPrefix(at+"/", home+"/") {
+				if _, file := s.files[path.Join(at, base)]; file {
+					s.clearLocked(path.Join(at, base))
+				}
 			}
 		}
+		s.clearLocked(record)
 	}
-	return ExecResult{Stdout: strings.Join([]string{homeResolved, home, work, file}, "\n") + "\n"}
+	return ExecResult{Stdout: homeCleared + "\n"}
 }

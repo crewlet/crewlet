@@ -53,6 +53,7 @@ func Box(t *testing.T, fresh func(t *testing.T) (sandbox.Sandbox, InPlace)) {
 		{"AFileOnTheWayIsRefusedAsOnTheWay", testAFileOnTheWayIsRefusedAsOnTheWay},
 		{"ALinkLeadingToNothingOnAWritesWayIsRefused", testALinkLeadingToNothingOnAWritesWayIsRefused},
 		{"ADirectoryClosedOnAFilesWayIsRefusedAsDenied", testADirectoryClosedOnAFilesWayIsRefusedAsDenied},
+		{"AStagedWriteGoesThroughItsNameAndNoOther", testAStagedWriteGoesThroughItsNameAndNoOther},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

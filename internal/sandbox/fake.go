@@ -211,8 +211,13 @@ func (s *FakeSandbox) Exec(ctx context.Context, cmd string, opts ExecOptions) (E
 		kernel, _ := s.EngineKernel()
 		return ExecResult{Stdout: hostreach.Answer(kernel)}, nil
 	}
-	if cmd == homeResolveScript {
+	switch cmd {
+	case homeResolveScript:
 		return s.resolveHome(opts.Env), nil
+	case homeDropScript:
+		return s.dropRecord(opts.Env), nil
+	case homeClearScript:
+		return s.clearStaged(opts.Env), nil
 	}
 	if s.ExecFunc != nil {
 		return s.ExecFunc(ctx, cmd, opts)
@@ -305,6 +310,29 @@ func (s *FakeSandbox) WriteFile(ctx context.Context, p string, content []byte) e
 // taken (a source is the caller's and may be slow), so a source that fails part
 // way leaves the file as it was, as every real backend's staged write does
 // ([Sandbox.WriteStream]). An empty source stores nil, read as an empty file.
+// WriteFileStaged is [FakeSandbox.WriteFile] through the staged name stage,
+// which the twin, landing a write at once, never holds a file at.
+func (s *FakeSandbox) WriteFileStaged(ctx context.Context, p string, content []byte, stage string) error {
+	return s.WriteStreamStaged(ctx, p, bytes.NewReader(content), stage)
+}
+
+// WriteStreamStaged is [FakeSandbox.WriteStream] through the staged name
+// stage, refused as every box refuses it unless it is beside p and free: a
+// box creates its stage exclusively.
+func (s *FakeSandbox) WriteStreamStaged(ctx context.Context, p string, content io.Reader, stage string) error {
+	if err := stagedBeside(p, p, stage); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	_, link := s.links[path.Clean(stage)]
+	taken := link || s.existsLocked(stage)
+	s.mu.Unlock()
+	if taken {
+		return fmt.Errorf("sandbox: %s is taken, so a write of %s cannot stage there", stage, p)
+	}
+	return s.WriteStream(ctx, p, content)
+}
+
 func (s *FakeSandbox) WriteStream(ctx context.Context, p string, content io.Reader) error {
 	s.mu.Lock()
 	_, refused := s.landLocked(p, true)

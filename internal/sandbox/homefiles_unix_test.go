@@ -5,6 +5,7 @@ package sandbox_test
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -98,4 +99,45 @@ func (b hostExecs) Exec(ctx context.Context, cmd string, opts sandbox.ExecOption
 		return sandbox.ExecResult{ExitCode: exited.ExitCode(), Stdout: stdout.String(), Stderr: stderr.String()}, nil
 	}
 	return sandbox.ExecResult{Stdout: stdout.String(), Stderr: stderr.String()}, err
+}
+
+func (b hostExecs) WriteFileStaged(ctx context.Context, path string, content []byte, stage string) error {
+	return b.Sandbox.(sandboxtest.StagedWrites).WriteFileStaged(ctx, path, content, stage)
+}
+
+func (b hostExecs) WriteStreamStaged(ctx context.Context, path string, content io.Reader, stage string) error {
+	return b.Sandbox.(sandboxtest.StagedWrites).WriteStreamStaged(ctx, path, content, stage)
+}
+
+// unstaged is a box that wraps another and forwards no staged write.
+type unstaged struct{ sandbox.Sandbox }
+
+// HOME FILES TAKE ONLY A PLAIN OWNER AND A BOX THAT STAGES ITS WRITES: the
+// owner names a directory of records, so one that is not a single plain path
+// element is refused, by the constructor and by a clear; a box that would
+// stage under names of its own (a wrapper forwarding no staged write, whose
+// writes would skip its own WriteFile) is refused naming its type, never
+// written through unrecorded.
+//
+// Mutation: accept a '/' or a leading '.', or fall back to the plain write.
+func TestHomeFilesTakeOnlyAPlainOwnerAndABoxThatStagesItsWrites(t *testing.T) {
+	t.Parallel()
+	box := sandbox.NewFakeSandbox("box-1")
+	work := box.Home() + "/.crewlet"
+	h, err := sandbox.NewHomeFiles(box, work, "0b9e8a52-5d1c-4f7e-9a51-7c1b5e0d2f3a")
+	if err != nil {
+		t.Fatalf("NewHomeFiles of a run's id: %v", err)
+	}
+	for _, owner := range []string{"", ".", "..", ".hidden", "a/b", "../x", "a b", "run\n", "run\x00"} {
+		if _, err := sandbox.NewHomeFiles(box, work, owner); err == nil {
+			t.Errorf("NewHomeFiles took the owner %q", owner)
+		}
+		if err := h.ClearStaged(t.Context(), owner); err == nil {
+			t.Errorf("ClearStaged took the owner %q", owner)
+		}
+	}
+	_, err = sandbox.NewHomeFiles(unstaged{box}, work, "run-1")
+	if err == nil || !strings.Contains(err.Error(), "sandbox_test.unstaged") {
+		t.Errorf("NewHomeFiles of a box forwarding no staged write = %v, want it refused naming its type", err)
+	}
 }
