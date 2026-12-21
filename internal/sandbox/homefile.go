@@ -20,7 +20,7 @@ import (
 // so a link swapped in after the resolve is refused, never followed. A target
 // out of the home or in the work directory (the engine's own records) is
 // refused. A write lands by the contract's staged rename beside the target,
-// the link kept, through a staged name recorded first under its owner, so
+// the link kept, through a staged name recorded first, so
 // [HomeFiles.ClearStaged] removes what a killed write left and nothing
 // another writer staged. A stream is read once, so its path is asked first by
 // a read of nothing.
@@ -29,16 +29,14 @@ type HomeFiles struct {
 	staged stagedWrites
 	// work is the engine's own directory, relative to the home: never resolved.
 	work string
-	// owner names this wrapper's records of its staged writes: its run.
-	owner string
 
 	mu sync.Mutex
 	// targets is where each home path's links led when a read last resolved
 	// them, relative to the home: read from for the wrapper's life
 	// ([HomeFiles.target]).
 	targets map[string]string
-	// writing holds every home write, so a clear of the owner's own staged
-	// leftovers ([HomeFiles.ClearStaged]) never takes a write under way.
+	// writing holds every home write, so a clear of staged leftovers
+	// ([HomeFiles.ClearStaged]) never takes this wrapper's write under way.
 	writing sync.Mutex
 }
 
@@ -51,16 +49,12 @@ type stagedWrites interface {
 }
 
 // NewHomeFiles is box's file contract for its home files, workDir (the
-// engine's own directory, under the home) excepted, its staged writes
-// recorded under owner: the run it writes for, one plain path element.
-func NewHomeFiles(box Sandbox, workDir, owner string) (*HomeFiles, error) {
+// engine's own directory, under the home) excepted.
+func NewHomeFiles(box Sandbox, workDir string) (*HomeFiles, error) {
 	work, inside := hostbox.InHome(box.Home(), workDir)
 	if !inside {
 		return nil, fmt.Errorf("sandbox: the work directory %q is not under the box's home %s: name the "+
 			"directory the engine keeps its own files in, under the home", workDir, box.Home())
-	}
-	if err := homeOwnerValid(owner); err != nil {
-		return nil, err
 	}
 	staged, ok := box.(stagedWrites)
 	if !ok {
@@ -68,24 +62,7 @@ func NewHomeFiles(box Sandbox, workDir, owner string) (*HomeFiles, error) {
 			"WriteStreamStaged), so its home files' writes could not be recorded: forward both to the box it "+
 			"wraps, as its WriteFile and WriteStream", box)
 	}
-	return &HomeFiles{Sandbox: box, staged: staged, work: path.Clean(work), owner: owner,
-		targets: map[string]string{}}, nil
-}
-
-// homeOwnerValid refuses owner unless it is one plain path element, as it
-// names a directory of records: letters, digits, '.', '_' and '-', not
-// leading '.'.
-func homeOwnerValid(owner string) error {
-	plain := owner != "" && owner[0] != '.'
-	for _, c := range owner {
-		plain = plain && (c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' ||
-			c == '.' || c == '_' || c == '-')
-	}
-	if !plain {
-		return fmt.Errorf("sandbox: the home files' owner %q is not one plain path element (letters, digits, "+
-			"'.', '_' and '-', not leading '.'): pass the run's id", owner)
-	}
-	return nil
+	return &HomeFiles{Sandbox: box, staged: staged, work: path.Clean(work), targets: map[string]string{}}, nil
 }
 
 // homeLinkHops is the most links a resolution follows at a path's last
@@ -107,9 +84,8 @@ const (
 )
 
 // A home write's staged file and its record ([HomeFiles.recorded]): the
-// stage's name beside the file, the records' directory in the work directory
-// (one directory an owner), and the variables [homeDropScript] and
-// [homeClearScript] are handed.
+// stage's name beside the file, the records' directory in the work directory,
+// and the variables [homeDropScript] and [homeClearScript] are handed.
 const (
 	homeStagedPrefix = ".crewlet-home-"
 	homeRecordsDir   = "home-staged"
@@ -424,7 +400,7 @@ func (h *HomeFiles) stream(ctx context.Context, at string, content io.Reader) er
 }
 
 // recorded is write, a write of at through the staged name it is handed, that
-// name recorded under the owner before the file exists and the record dropped
+// name recorded before the file exists and the record dropped
 // once write returns. Each costs one record write and one exec beyond the
 // write itself. The drop is not deferred: a write killed between its stage and
 // its rename never returns, and keeps its record for [HomeFiles.ClearStaged].
@@ -433,7 +409,7 @@ func (h *HomeFiles) recorded(ctx context.Context, at string, write func(stage st
 	rel, _ := hostbox.InHome(h.Home(), at)
 	id := rand.Text()
 	stage := path.Join(path.Dir(at), homeStagedPrefix+id)
-	record := h.spell(path.Join(h.work, homeRecordsDir, h.owner, id))
+	record := h.spell(path.Join(h.work, homeRecordsDir, id))
 	staged := path.Join(path.Dir(path.Clean(rel)), homeStagedPrefix+id)
 	if err := h.Sandbox.WriteFile(ctx, record, []byte(staged)); err != nil {
 		return fmt.Errorf("sandbox: recording where a write of %s stages, before it does: %w", at, err)
@@ -452,37 +428,34 @@ func (h *HomeFiles) recorded(ctx context.Context, at string, write func(stage st
 	return err
 }
 
-// ClearStaged removes the staged files owner's home writes recorded and never
-// dropped (each a write killed between its stage and its rename), then their
-// records. A file is removed only where a record names it, so another
-// writer's stage beside it stays. For this wrapper's own owner it waits for
-// the write under way; another owner's (a killed run's) the caller clears only
-// once that run is gone, as a write of its under way would lose its stage.
-func (h *HomeFiles) ClearStaged(ctx context.Context, owner string) error {
-	if err := homeOwnerValid(owner); err != nil {
-		return err
-	}
-	if owner == h.owner {
-		h.writing.Lock()
-		defer h.writing.Unlock()
-	}
-	at := path.Join(h.work, homeRecordsDir, owner)
+// ClearStaged removes the staged files the box's home writes recorded and
+// never dropped (each a write killed between its stage and its rename), then
+// their records; a file only where a record names it, so another writer's
+// stage stays. It runs only while no run holds the box, before a launch
+// (executor's Runner.ClearArtifacts): a box is one run's at a time, made per
+// launch ([Manager.Acquire]), continued only once its job is over
+// ([PriorBox.ContinuesIn]), or taken by one next turn ([KeptFiles.Take]). It
+// waits for this wrapper's own write under way.
+func (h *HomeFiles) ClearStaged(ctx context.Context) error {
+	h.writing.Lock()
+	defer h.writing.Unlock()
+	at := path.Join(h.work, homeRecordsDir)
 	ctx, cancel := context.WithTimeout(ctx, ControlTimeout)
 	defer cancel()
 	res, err := h.Exec(ctx, homeClearScript, ExecOptions{Env: map[string]string{
 		homeDirVar: h.Home(), homeRecordsVar: h.spell(at), homeRecordsAt: at}})
 	if err != nil {
-		return fmt.Errorf("sandbox: box %s could not clear the staged home writes of %s: %w", h.ID(), owner, err)
+		return fmt.Errorf("sandbox: box %s could not clear its staged home writes: %w", h.ID(), err)
 	}
 	switch said := lastLine(res.Stdout); {
 	case res.ExitCode == 0 && said == homeCleared:
 		return nil
 	case said == kubeOutside:
 		return &PathRefusedError{Path: h.spell(at), Refusal: PathOutside, err: fmt.Errorf("sandbox: %s, where "+
-			"the box records the staged home writes of %s, leads out of ~/%s, so nothing was cleared: remove "+
-			"the link on its way", h.spell(at), owner, h.work)}
+			"the box records its staged home writes, leads out of ~/%s, so nothing was cleared: remove the link "+
+			"on its way", h.spell(at), h.work)}
 	}
-	return fmt.Errorf("sandbox: box %s could not clear the staged home writes of %s (exit %d): %s", h.ID(), owner,
+	return fmt.Errorf("sandbox: box %s could not clear its staged home writes (exit %d): %s", h.ID(),
 		res.ExitCode, strings.TrimSpace(res.Stderr))
 }
 

@@ -41,7 +41,6 @@ func HomeFiles(t *testing.T, fresh func(t *testing.T) (sandbox.Sandbox, InPlace)
 		{"AStaleTargetIsResolvedAgainOnceAndNoMore", testAStaleTargetIsResolvedAgainOnceAndNoMore},
 		{"AReadKeepsItsTargetForTheWrappersLifeAndAWriteNone", testAReadKeepsItsTargetForTheWrappersLifeAndAWriteNone},
 		{"AKilledWriteLeavesItsTargetWholeAndAClearTakesItsStage", testAKilledWriteLeavesItsTargetWholeAndAClearTakesItsStage},
-		{"AClearTakesOneOwnersStagesAndLeavesAnothers", testAClearTakesOneOwnersStagesAndLeavesAnothers},
 		{"AnotherWritersStageSurvivesAWriteAndAClear", testAnotherWritersStageSurvivesAWriteAndAClear},
 		{"AClearOfRecordsReachedThroughALinkIsRefused", testAClearOfRecordsReachedThroughALinkIsRefused},
 	}
@@ -184,21 +183,15 @@ func (w *watched) set(after, every func()) {
 }
 
 // homeFiles is box watched, and its home files with the work directory at
-// ~/.crewlet, written for the run run-1.
+// ~/.crewlet.
 func homeFiles(t *testing.T, box sandbox.Sandbox) (*watched, *sandbox.HomeFiles) {
-	t.Helper()
-	return homeFilesOf(t, box, "run-1")
-}
-
-// homeFilesOf is [homeFiles] written for the run owner.
-func homeFilesOf(t *testing.T, box sandbox.Sandbox, owner string) (*watched, *sandbox.HomeFiles) {
 	t.Helper()
 	staged, ok := box.(StagedWrites)
 	if !ok {
 		t.Fatalf("a %T stages no write under a name its caller gives", box)
 	}
 	w := &watched{Sandbox: box, staged: staged, work: homePath(box, ".crewlet") + "/"}
-	h, err := sandbox.NewHomeFiles(w, homePath(box, ".crewlet"), owner)
+	h, err := sandbox.NewHomeFiles(w, homePath(box, ".crewlet"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -639,9 +632,9 @@ func writeAs(ctx context.Context, h *sandbox.HomeFiles, how, path, content strin
 
 // A KILLED WRITE LEAVES ITS TARGET WHOLE, AND A CLEAR TAKES ITS STAGE: a write
 // killed between its stage and its rename leaves the file it was replacing as
-// it was, and its stage, recorded under its run before the stage existed; the
-// next engine's clear of that run removes the stage and its record, so a file
-// put at that name later is no longer the run's.
+// it was, and its stage, recorded before the stage existed; the next engine's
+// clear of the box removes the stage and its record, so a file put at that
+// name later is no longer the write's.
 //
 // Mutation: record after staging, drop the record in a defer, or keep the
 // record through a clear, and a row goes red.
@@ -659,48 +652,14 @@ func testAKilledWriteLeavesItsTargetWholeAndAClearTakesItsStage(t *testing.T, bo
 		}
 		_, next := homeFiles(t, box)
 		for _, want := range []string{"", "planted"} {
-			if err := next.ClearStaged(t.Context(), "run-1"); err != nil {
-				t.Fatalf("ClearStaged of the killed %s's run: %v", how, err)
+			if err := next.ClearStaged(t.Context()); err != nil {
+				t.Fatalf("ClearStaged after the killed %s: %v", how, err)
 			}
 			if got := read(t, box, stage); got != want {
 				t.Errorf("after a clear, %s holds %q, want %q", stage, got, want)
 			}
 			write(t, box, stage, []byte("planted"))
 		}
-	}
-}
-
-// A CLEAR TAKES ONE OWNER'S STAGES AND LEAVES ANOTHER'S: two runs write in one
-// box, each killed part way in one directory; a clear of one run's writes
-// leaves the other's stage, which its own clear takes once that run is gone.
-//
-// Mutation: record every owner's stages in one place, or clear them all.
-func testAClearTakesOneOwnersStagesAndLeavesAnothers(t *testing.T, box sandbox.Sandbox, _ InPlace) {
-	stages := map[string]string{}
-	var first *sandbox.HomeFiles
-	for _, owner := range []string{"run-a", "run-b"} {
-		w, h := homeFilesOf(t, box, owner)
-		if first == nil {
-			first = h
-		}
-		stages[owner] = killedWrite(t, w, func() {
-			_ = h.WriteFile(t.Context(), homePath(box, ".config/tool/"+owner), []byte(owner))
-		})
-	}
-	if err := first.ClearStaged(t.Context(), "run-a"); err != nil {
-		t.Fatalf("ClearStaged of run-a: %v", err)
-	}
-	if got := read(t, box, stages["run-a"]); got != "" {
-		t.Errorf("run-a's clear left its stage holding %q", got)
-	}
-	if got := read(t, box, stages["run-b"]); got != "run-b" {
-		t.Errorf("run-a's clear left run-b's stage holding %q, want it untouched", got)
-	}
-	if err := first.ClearStaged(t.Context(), "run-b"); err != nil {
-		t.Fatalf("ClearStaged of run-b, gone: %v", err)
-	}
-	if got := read(t, box, stages["run-b"]); got != "" {
-		t.Errorf("run-b's clear left its stage holding %q", got)
 	}
 }
 
@@ -736,7 +695,7 @@ func testAnotherWritersStageSurvivesAWriteAndAClear(t *testing.T, box sandbox.Sa
 	for _, stage := range landed {
 		write(t, box, stage, []byte("planted"))
 	}
-	if err := h.ClearStaged(t.Context(), "run-1"); err != nil {
+	if err := h.ClearStaged(t.Context()); err != nil {
 		t.Fatalf("ClearStaged: %v", err)
 	}
 	for _, other := range others {
@@ -752,7 +711,7 @@ func testAnotherWritersStageSurvivesAWriteAndAClear(t *testing.T, box sandbox.Sa
 }
 
 // A CLEAR OF RECORDS REACHED THROUGH A LINK IS REFUSED, removing nothing: a
-// run that points its owner's records at a directory of its own making would
+// run that points the box's records at a directory of its own making would
 // otherwise have the clear remove whatever its forged records name.
 //
 // Mutation: enter the records wherever a link leads, and the forged record's
@@ -762,9 +721,9 @@ func testAClearOfRecordsReachedThroughALinkIsRefused(t *testing.T, box sandbox.S
 	stage := homePath(box, "dotfiles/kimi/.crewlet-home-FORGED")
 	write(t, box, stage, []byte("theirs"))
 	write(t, box, homePath(box, "elsewhere/R"), []byte("dotfiles/kimi/.crewlet-home-FORGED"))
-	write(t, box, homePath(box, ".crewlet/home-staged/.keep"), []byte("x"))
-	edit.Link(t, homePath(box, ".crewlet/home-staged/run-x"), "../../elsewhere")
-	if err := h.ClearStaged(t.Context(), "run-x"); !refusedFor(err, sandbox.PathOutside) {
+	write(t, box, homePath(box, ".crewlet/.keep"), []byte("x"))
+	edit.Link(t, homePath(box, ".crewlet/home-staged"), "../elsewhere")
+	if err := h.ClearStaged(t.Context()); !refusedFor(err, sandbox.PathOutside) {
 		t.Errorf("ClearStaged of records reached through a link = %v, want it refused as leading out", err)
 	}
 	if got := read(t, box, stage); got != "theirs" {

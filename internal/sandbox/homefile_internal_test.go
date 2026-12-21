@@ -149,13 +149,13 @@ func TestAHomeFilesResolutionBoundIsLinuxs(t *testing.T) {
 	}
 }
 
-// A CLEAR OF AN OWNER'S STAGED HOME WRITES REMOVES WHAT ITS RECORDS NAME AND
-// NOTHING ELSE, IN EVERY SHELL A BOX RUNS: a recorded stage goes, with its
-// records and what a killed record write staged among them; another writer's
-// stage beside it, a backend's own, another owner's, a link, a directory, a
-// recorded name without the stage's prefix, one physically out of the home,
-// all stay. Records reached through a link are refused whole; none at all is
-// nothing to clear.
+// A CLEAR OF STAGED HOME WRITES REMOVES WHAT ITS RECORDS NAME AND NOTHING
+// ELSE, IN EVERY SHELL A BOX RUNS: a recorded stage goes, with its records and
+// what a killed record write staged among them; another writer's stage beside
+// it, a backend's own, one another directory's records name, a link, a
+// directory, a recorded name without the stage's prefix, one physically out of
+// the home, all stay. Records reached through a link are refused whole; none
+// at all is nothing to clear.
 //
 // Mutation: drop the prefix check, the physical check of the records or of a
 // stage's directory, or the regular-file check, and a kept file goes.
