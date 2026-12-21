@@ -30,8 +30,8 @@
 // outright: its own contract directory and its own kit version directory are
 // emptied first, so a file renamed between builds leaves nothing behind.
 //
-// CI rebuilds and diffs the tree (`make dashboard-check`), as it does the
-// dashboard's.
+// CI rebuilds and diffs the tree (`make dashboard-check`): of the source's three
+// builds it is the one commits carry.
 import { defineConfig, type Plugin } from "vite";
 import { cpSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";

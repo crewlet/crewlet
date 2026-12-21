@@ -44,10 +44,10 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 // THE PROTOCOL MODULE UNDER TEST. CREWLET_PROTOCOL_ROOT names the directory
 // the second build wrote it into; unset, it is `static/protocol`, this
-// checkout's committed build — the one that matters, since this replay is the
+// checkout's build — the one that matters, since this replay is the
 // compatibility reference for the client's half of the wire protocol and has
-// to run the source the bundle a browser is served was built from, which
-// `make dashboard-check` holds the two builds to together. Not inside
+// to run the source the bundle a browser is served was built from, and one
+// `npm run build` writes both. Not inside
 // `static/dashboard`: no page loads the module, and there it rode the embed
 // into every engine binary. golden_test.go always names it, so the gate never
 // rests on the default.

@@ -28,7 +28,7 @@ paths:
 - `go vet ./...`, the only vet (both test targets run `go test -vet=off`)
 - `golangci-lint run`, a prebuilt release (`CLAUDE.md` says which Go)
 - `go build ./...`, and a cross-compile of every release target
-- the dashboard's `dashboard-lint` (`npm run format:check`), `dashboard-check` (rebuild and diff the committed bundle) and `dashboard-test` (`npm run typecheck && npm test && npm run test:layout`, the last in a headless browser)
+- the dashboard's `dashboard-lint` (`npm run format:check`), `dashboard-check` (rebuild and diff `static/artifacts`) and `dashboard-test` (`npm run typecheck && npm test && npm run test:layout`, the last in a headless browser)
 - `make git`, `make chromium`, `make node` and `make playwright-tree`: the pinned gits (built), Chromiums (fetched: the newest and the floor, `internal/browser.MinChromiumMajor`) and floor Node with its npm (fetched: the newest release of Node `internal/browser/boxhelper.MinNodeMajor`), once per machine, and the Playwright tree (installed with npm from `internal/browser/boxhelper/tree`'s lock, once per lock), and the dashboard (npm) where it changed. Both test targets depend on them, so no gate runs the machine's own git or Chrome, nor hands the box helper's cases the newest Node alone
 - `make test`, then `make test-solo`
 

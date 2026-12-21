@@ -295,11 +295,6 @@ jobs:
   # rebuild-and-diff below) and `dashboard-test` (typecheck, Vitest and the
   # layout suites in a headless browser).
   #
-  # `dashboard-check` is the load-bearing one. The bundle is committed, since
-  # `go build` and `go install …@latest` must work with no node and an embed
-  # cannot run a bundler, so a bundle that drifted from its source would
-  # compile, serve and pass every Go test while running code nobody wrote.
-  #
   # Three jobs: this one runs all but the unit suite, `dashboard unit I/N` runs
   # a shard of it each, and `dashboard`, the check `main`'s ruleset requires,
   # passes only when all of them did.
@@ -415,22 +410,29 @@ jobs:
           npx --no playwright install --only-shell chromium
       - run: npm run test:layout
         working-directory: dashboard
-      # The same predicate as `make dashboard-check`, whose comment carries the
-      # reasoning; change the two together. `git ls-files --others` catches a
-      # new content-hashed chunk the commit left out, which `git diff` cannot
-      # see, with no `--exclude-standard`, since the embed (`all:dashboard`)
-      # ships ignored files too.
-      - name: the committed bundle is what this source builds
+      # The same predicates as `make dashboard-check`, whose comment carries the
+      # reasoning; change the two together.
+      - name: no commit carries the dashboard's build
+        run: |
+          committed="$(git ls-files -- static/dashboard static/protocol ':(exclude)*/.gitignore')"
+          if [ -n "$committed" ]; then
+            echo "::error::the dashboard's build is committed, and no commit on main carries it."
+            echo "$committed" | head -5
+            echo "Run:"
+            echo "  git rm -rq --cached -- static/dashboard static/protocol && git add -- static/dashboard/.gitignore static/protocol/.gitignore"
+            exit 1
+          fi
+      - name: the committed artifact tree is what this source builds
         run: |
           npm --prefix dashboard run build
-          untracked="$(git ls-files --others -- static/dashboard static/artifacts static/protocol)"
-          if ! git diff --exit-code -- static/dashboard static/artifacts static/protocol || [ -n "$untracked" ]; then
-            echo "::error::static/dashboard, static/artifacts or static/protocol is not what dashboard/ builds."
+          untracked="$(git ls-files --others -- static/artifacts)"
+          if ! git diff --exit-code -- static/artifacts static/dashboard static/protocol || [ -n "$untracked" ]; then
+            echo "::error::static/artifacts or a build tree's .gitignore is not what dashboard/ builds."
             echo "What a rebuild changed or wrote that the commit does not carry:"
             git status --porcelain --untracked-files=all --ignored=matching \
-              -- static/dashboard static/artifacts static/protocol | grep -v '^. ' || true
+              -- static/artifacts static/dashboard/.gitignore static/protocol/.gitignore | grep -v '^. ' || true
             echo "Run:"
-            echo "  make dashboard && git add -A -- static/dashboard static/artifacts static/protocol"
+            echo "  make dashboard && git add -A -- static/artifacts static/dashboard static/protocol"
             exit 1
           fi
 

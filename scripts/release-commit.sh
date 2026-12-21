@@ -8,16 +8,15 @@
 #
 # Why a tag needs the build in its own commit: `go install …@<tag>` builds the
 # module's tree at the tag, and package static embeds whatever static/dashboard
-# holds there. Main need not commit it (a committed build is rewritten by every
+# holds there. Main does not commit it (a committed build is rewritten by every
 # pull request that touches the dashboard), so the tag's commit carries it. Why
 # B stays in main's history rather than off it: `git tag --merged` (the shipped
 # check), Go's pseudo-versions (a later main commit names its newest ancestor
 # tag) and `git describe` all read ancestry.
 #
-# R is written from C's own tree, so it removes exactly what B added, B empty
-# or not (an empty B is a build main already carried). B's Node-Version trailer
-# names the Node that built it, for release.yml to rebuild on: a newer one may
-# write other bytes. check-release-tag.sh and check-release-build.sh hold a
+# R is written from C's own tree, so it removes exactly what B added. B's
+# Node-Version trailer names the Node that built it, for release.yml to rebuild
+# on: a newer one may write other bytes. check-release-tag.sh and check-release-build.sh hold a
 # pushed tag to all of it. RELEASING.md has the runbook; the release-commit
 # workflow runs this.
 #

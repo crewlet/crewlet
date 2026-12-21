@@ -32,8 +32,8 @@ import (
 	"github.com/crewlet/crewlet/static"
 )
 
-// staticDir is package static's directory on disk: the dashboard's committed
-// build output, which the package embeds all of but the trees
+// staticDir is package static's directory on disk: the dashboard source's build
+// output, which the package embeds all of but the trees
 // [unembeddedTrees] declares.
 func staticDir(t *testing.T) string {
 	t.Helper()
@@ -46,14 +46,13 @@ func servedTree(t *testing.T) string {
 	return filepath.Join(staticDir(t), "dashboard")
 }
 
-// TestTheBuiltDashboardIsWhole checks the committed tree is an application
-// rather than a half-finished build.
+// TestTheBuiltDashboardIsWhole checks the built tree is an application rather
+// than a half-finished build.
 //
-// Every one of these is a real failure mode of a committed build artifact: a
-// merge that took one side's index.html and the other's assets, a `git add`
-// that missed the fonts directory, a build run with the protocol config
-// skipped or writing into the served tree. Each leaves a tree that looks
-// plausible in a diff and serves a blank page.
+// Every one of these is a real failure mode of a build no reviewer reads: one
+// that lost the fonts directory, or ran with the protocol config skipped or
+// writing into the served tree. Each leaves a tree that looks plausible and
+// serves a blank page.
 func TestTheBuiltDashboardIsWhole(t *testing.T) {
 	t.Parallel()
 	requireBuiltDashboard(t)
@@ -339,7 +338,7 @@ func TestEveryFileUnderAssetsIsContentHashed(t *testing.T) {
 	}
 }
 
-// TestTheShellFitsTheDashboardPolicy checks the committed shell and every
+// TestTheShellFitsTheDashboardPolicy checks the built shell and every
 // stylesheet it reaches use nothing the dashboard's Content-Security-Policy
 // refuses.
 //
@@ -914,10 +913,9 @@ func TestTheNoticesAreServedAsText(t *testing.T) {
 // exception TestEveryStaticFileIsInTheBinary makes, holding each to the
 // opposite rule, that none of its files is in the binary.
 //
-// Declared here rather than moved out of static/, because static/ is where
-// every build target of dashboard/ is committed: `make dashboard` writes it,
-// `make dashboard-check` judges it, and .gitattributes keeps it out of text
-// merges. The embed takes the targets a browser asks for; a target that is
+// Declared here rather than moved out of static/, because static/ is where one
+// build of dashboard/ writes every target, and where a release commit carries
+// them. The embed takes the targets a browser asks for; a target that is
 // build output and no asset stays beside them, and is named here.
 var unembeddedTrees = map[string]string{
 	"protocol": "the wire protocol alone (dashboard/vite.protocol.config.ts), which internal/e2e's " +

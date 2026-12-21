@@ -42,7 +42,7 @@ type corpusFile struct {
 
 // benchCorpus is every file of this repository's tree the index would read
 // (codeindex.Skip admits it): real source — Go, TypeScript, Markdown, YAML,
-// the committed dashboard bundle — rather than text a generator guesses the
+// the dashboard bundle where it is built — rather than text a generator guesses the
 // trigrams of. build/ is the suite's own scratch, ignored by git.
 func benchCorpus(b *testing.B) []corpusFile {
 	root := sourcetree.Root(b)

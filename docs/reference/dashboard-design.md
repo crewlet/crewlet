@@ -5258,21 +5258,23 @@ dashboard/                  the source — React 19 + TypeScript, built by Vite
                             either (see below)
   src/styles/               tokens, base, components, shell, frame, screens —
                             what the design system does not draw
-static/dashboard/           THE BUILD OUTPUT — committed, and what the binary embeds
+static/dashboard/           THE BUILD OUTPUT — what the binary embeds, never
+                            committed
 static/artifacts/           the third build target's output — the page runtime and
-                            the artifact kit — committed and embedded beside it
-static/protocol/            the second's, the wire protocol alone — committed, and
-                            embedded nowhere (see below)
+                            the artifact kit — committed, and embedded beside it
+static/protocol/            the second's, the wire protocol alone — never
+                            committed, and embedded nowhere (see below)
 ```
 
-**The build output is committed**: `go build ./...` and `go install …@latest` must work on a clean checkout with no Node, and an embed directive cannot run a bundler. A stale bundle would compile, embed, serve and pass every Go test while running code nobody wrote, so CI rebuilds all three trees (the Makefile's `UI_OUT`) and fails on any difference from the commit (`make dashboard-check`), like `go mod tidy -diff` and the generated `schema/`. A difference includes a file the rebuild wrote that the commit lacks: emitted names are content-hashed, so a changed chunk is a new path that `git diff` cannot see and `git commit -a` never stages.
+**The dashboard's build is not committed**: its names are content-hashed, so every change rewrote it and conflicted with every other. The make targets, CI and the images build it, a release's tag names a commit that carries it, and an engine built without it serves a page saying how to get it ([Installation](../getting-started/installation.md)). `static/artifacts` is committed, because a published page keeps the kit version it was made with; CI rebuilds it and fails on any difference, and on a commit that carries the other two trees (`make dashboard-check`).
 
 | To | Run |
 |---|---|
-| change the dashboard | `make dashboard && git add -A -- static/dashboard static/artifacts static/protocol` — then commit it with your source change |
+| change the dashboard | edit `dashboard/src` and commit it; `make crewlet` builds an engine with it |
+| change the page runtime or the artifact kit | `make dashboard && git add -A -- static/artifacts` — then commit it with your source change |
 | develop against a running engine | `make dashboard-dev` (proxies to `localhost:8000`) |
 | run its suites | `make dashboard-test` |
-| check the committed bundle is current | `make dashboard-check` |
+| check the committed artifact tree is current | `make dashboard-check` |
 
 **The dev server forwards exactly what the source reaches.** `make
 dashboard-dev` proxies to an engine on `localhost:8000`, and
@@ -5680,13 +5682,9 @@ Structure shows the draft as an Org chart and a Table, both reading one module (
     `--color-text-tertiary` (6.1–6.6:1). Ten marks remain on the faint rung (two
     tree characters, a breadcrumb slash, four icons, three icon-only controls),
     each named in `styles/rungs.test.ts` with the reason it is one.
-17. **Run `make dashboard` and commit every tree it writes with the change —
-    `git add -A -- static/dashboard static/artifacts static/protocol`, not
-    `git add -u`.** CI rebuilds and fails on a diff AND on an untracked file in
-    any of them (`make dashboard-check`): a lazy chunk is a NEW hashed file each
-    time its source changes, so `git add -u` stages the entry that imports it
-    and leaves the chunk behind, and a binary built from that commit serves a
-    screen whose code is not in it.
+17. **Commit the source, never the dashboard's build.** Only
+    `static/artifacts` is committed, and only a change to the page runtime or
+    the kit's version moves it (`make dashboard-check`).
 18. **Everything the page runs or loads is its own bundle.** The engine serves
     the shell under a Content-Security-Policy allowing scripts, styles, fonts,
     images and connections from this origin only (images also as `data:`, and
@@ -5742,4 +5740,4 @@ Structure shows the draft as an Org chart and a Table, both reading one module (
     every module the engine serves, lazy chunks included, and admits exactly
     the sheet model's currency format and the signs it strips from typed
     input, and `Money`'s formatter and its ISO 4217 table, each written as the
-    whole construct, because the committed bundle is what a browser runs.
+    whole construct, because the built bundle is what a browser runs.
