@@ -271,7 +271,7 @@ COMPANY ?=
 
 .DEFAULT_GOAL := help
 
-.PHONY: help build crewlet install fmt tidy image schema metrics-doc alarms-doc derived gate-answer setup-steps ssh-held-words objects-answer broker-answer assistant-fixtures retention-alarms browser-stream browser-holds \
+.PHONY: help build crewlet install fmt tidy image schema derived gate-answer setup-steps ssh-held-words objects-answer broker-answer assistant-fixtures retention-alarms browser-stream browser-holds \
         dashboard dashboard-check dashboard-dev dashboard-test dashboard-lint notehelper \
         check fmt-check tidy-check signoff-check signoff-test adr-number-check adr-number-test git-test chromium-test node-test playwright-tree-test vet lint test test-norace test-cross cross-targets test-solo test-units test-solo-units test-prebuild \
         require-npm bench git test-gitproc test-capture test-speech speech-pin-test chromium node playwright-tree \
@@ -1245,20 +1245,6 @@ schema: ## regenerate schema/ from the config models and the issue report and in
 	$(GO) run ./cmd/crewlet schema company -o schema/company.schema.json
 	$(GO) run ./cmd/crewlet schema issue-report-catalogue -o schema/issue-report-catalogue.json
 	$(GO) run ./cmd/crewlet schema insights-catalogue -o schema/insights-catalogue.json
-
-# docs/reference/metrics.md is generated from the instrument catalogue for the
-# same reason and with the same guard — internal/statelog/metrics regenerates
-# it and compares, so an instrument added without running this is a failing
-# test rather than a reference an operator cannot find their metric in.
-metrics-doc: ## regenerate docs/reference/metrics.md from the instrument catalogue
-	$(GO) run ./internal/statelog/metrics/gen > docs/reference/metrics.md
-
-# docs/reference/alarms.md is generated from the alarm table, and diffed by
-# internal/statelog for the same reason: an operator meets an alarm for the
-# first time in a log line at an inconvenient hour, and the page is where they
-# look it up.
-alarms-doc: ## regenerate docs/reference/alarms.md from the alarm table
-	$(GO) run ./internal/statelog/alarmgen > docs/reference/alarms.md
 
 # internal/config/testdata/derived/*.derived.json are generated and never
 # hand-edited, and they are the only place several org-model conclusions are

@@ -27,6 +27,14 @@
 // dead on the renderer everybody reads this tree on, so the rule is written
 // out once (internal/enginedocs' Anchor) and pinned by a table of headings.
 //
+// # A generated part is not a reader's on GitHub
+//
+// Two reference pages commit their prose and a marker where a generated table
+// goes (internal/reference). TestEveryGeneratedPageIsPlacedOnce holds each
+// marker to one the docs site's build takes. The links the generated part renders
+// are checked as the page's own, but an anchor to one of its headings is
+// refused: the heading exists on the docs site and nowhere on github.com.
+//
 // # What it reads, and what it deliberately does not
 //
 // Every markdown page on disk in THIS tree, as [internal/sourcetree] defines

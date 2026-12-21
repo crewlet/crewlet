@@ -90,10 +90,12 @@ type Index struct {
 	corpus   textindex.Corpus
 }
 
-// New indexes every Markdown page in tree, named by its path in tree. Pages are
-// cut and analysed concurrently and merged in path order, so the index is the
-// same whatever the scheduling.
-func New(tree fs.FS) (*Index, error) {
+// New indexes every Markdown page in tree, named by its path in tree. whole turns
+// a page as committed into the page a reader is served, for a page that commits a
+// marker where a generated table goes (internal/reference's Expand); nil indexes
+// each as it stands. Pages are cut and analysed concurrently and merged in path
+// order, so the index is the same whatever the scheduling.
+func New(tree fs.FS, whole func(body string) (string, error)) (*Index, error) {
 	var paths []string
 	err := fs.WalkDir(tree, ".", func(p string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() && path.Ext(p) == ".md" {
@@ -121,7 +123,14 @@ func New(tree fs.FS) (*Index, error) {
 					pages[i].err = fmt.Errorf("enginedocs: read %s: %w", paths[i], readErr)
 					continue
 				}
-				pages[i].sections = sectionsOf(paths[i], string(body))
+				text := string(body)
+				if whole != nil {
+					if text, readErr = whole(text); readErr != nil {
+						pages[i].err = fmt.Errorf("enginedocs: %s: %w", paths[i], readErr)
+						continue
+					}
+				}
+				pages[i].sections = sectionsOf(paths[i], text)
 				for _, sec := range pages[i].sections {
 					// The page's title and the heading are part of what a section is about.
 					pages[i].terms = append(pages[i].terms,
