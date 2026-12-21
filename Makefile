@@ -371,14 +371,29 @@ UI_OUT := static/dashboard static/artifacts static/protocol
 # checkout. `wildcard` drops a file git still lists and the tree no longer has,
 # which make would otherwise have no rule to make.
 #
-# The sources' DIRECTORIES too: the dashboard globs some imports (its widgets),
-# so a deletion changes the build, and only the directory's time shows it. Not
-# dashboard/ itself, where npm recreates node_modules and Vite writes its
-# compiled config: every build would leave itself out of date.
+# UI_LIST catches a DELETED source, which leaves no newer file: the dashboard
+# globs its widgets, so losing one changes the build. It is the list of
+# sources, rewritten only when the list changes. Not the directories' own
+# times, which npm and an editor's swap file move and which miss dashboard/.
+UI_LIST := build/dashboard.sources
 UI_SOURCES := $(wildcard $(shell git ls-files --cached --others --exclude-standard -- $(UI) 2>/dev/null))
-$(UI_BUILT): $(UI_SOURCES) $(filter-out $(UI),$(sort $(patsubst %/,%,$(dir $(UI_SOURCES)))))
+$(UI_BUILT): $(UI_SOURCES) $(UI_LIST)
 	$(MAKE) dashboard
 	@touch $@
+
+# The FIRST list is dated long ago: with none to compare, the build is judged by
+# its sources' times alone, or every CI leg would rebuild the one it downloaded.
+# `+` runs this under `make -n` too, which would otherwise always report a
+# rebuild. git writes the list, not $(UI_SOURCES): as one shell argument it
+# nears Linux's 128 KiB limit.
+.PHONY: FORCE
+FORCE:
+$(UI_LIST): FORCE
+	+@mkdir -p $(@D); export LC_ALL=C; \
+	{ git ls-files --cached --others --exclude-standard -- $(UI) | sort -u; \
+	  git ls-files --deleted -- $(UI) | sort -u; } 2>/dev/null | sort | uniq -u > $@.new; \
+	if [ ! -e $@ ]; then mv $@.new $@; touch -t 200001010000 $@; \
+	elif cmp -s $@.new $@; then rm $@.new; else mv $@.new $@; fi
 
 # npm ci rather than npm install: the lockfile is the pin, and `install` is
 # allowed to move it. A build whose dependency versions drift is a build whose
@@ -388,7 +403,7 @@ $(UI)/node_modules: $(UI)/package-lock.json | require-npm
 	cd $(UI) && npm ci
 	@touch $(UI)/node_modules
 
-dashboard: $(UI)/node_modules ## build the dashboard into static/dashboard, static/artifacts and static/protocol (commit the result)
+dashboard: $(UI)/node_modules $(UI_LIST) ## build the dashboard into static/dashboard, static/artifacts and static/protocol (commit the result)
 	cd $(UI) && npm run build
 
 dashboard-dev: $(UI)/node_modules ## run the dashboard dev server against a local engine on :8000

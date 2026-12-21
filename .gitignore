@@ -170,3 +170,9 @@ node_modules
 
 # What a browser run of the layout suites writes beside them (failure screenshots).
 .vitest
+
+# An editor's swap, lock and backup files. Under dashboard/ an untracked file
+# counts as a source, so opening one in vim would rebuild the dashboard.
+.*.sw?
+.#*
+*~
