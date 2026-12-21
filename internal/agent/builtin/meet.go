@@ -152,11 +152,14 @@ type MeetAbsent struct {
 }
 
 // MeetHeard is what a wait came to: the messages heard, how it ended, and at
-// its bound the seats asked and not yet answered.
+// its bound the seats asked and not yet answered. ClosedBy is the seat that
+// closed the meet with its outcome where a message heard is Crewlet's closing
+// word on that close, empty where Crewlet closed it with none.
 type MeetHeard struct {
 	Messages []MeetMessage
 	Ended    MeetWaitEnd
 	Owed     []string
+	ClosedBy string
 }
 
 // MeetWaitEnd is how a wait ended.
@@ -244,10 +247,9 @@ const (
 	MeetRefusedBudget MeetRefusal = "budget"
 	// MeetRefusedEveryoneWaits is a wait that would leave every member waiting.
 	MeetRefusedEveryoneWaits MeetRefusal = "everyone_waits"
-	// MeetRefusedDepth is a call from a turn at the delegation depth limit.
-	MeetRefusedDepth MeetRefusal = "depth"
-	// MeetRefusedUnreachable is a seat the chart does not let the caller call.
-	MeetRefusedUnreachable MeetRefusal = "unreachable"
+	// MeetRefusedMeetsFull is a call from a run in as many meets as a run may
+	// be.
+	MeetRefusedMeetsFull MeetRefusal = "meets_full"
 	// MeetRefusedCallerDone is a caller whose own job is no longer running.
 	MeetRefusedCallerDone MeetRefusal = "caller_done"
 	// MeetRefusedInvalid is an argument the record does not take: `to` naming
@@ -257,8 +259,8 @@ const (
 
 // MeetRefusals is the closed set.
 var MeetRefusals = []MeetRefusal{MeetRefusedUnknown, MeetRefusedNotIn, MeetRefusedLeft, MeetRefusedClosed,
-	MeetRefusedNotClosed, MeetRefusedAnswered, MeetRefusedBudget, MeetRefusedEveryoneWaits, MeetRefusedDepth,
-	MeetRefusedUnreachable, MeetRefusedCallerDone, MeetRefusedInvalid}
+	MeetRefusedNotClosed, MeetRefusedAnswered, MeetRefusedBudget, MeetRefusedEveryoneWaits, MeetRefusedMeetsFull,
+	MeetRefusedCallerDone, MeetRefusedInvalid}
 
 // Valid reports whether r is one of [MeetRefusals].
 func (r MeetRefusal) Valid() bool { return slices.Contains(MeetRefusals, r) }
@@ -268,11 +270,11 @@ func (r MeetRefusal) class() tools.Refusal {
 	switch r {
 	case MeetRefusedUnknown:
 		return tools.RefusalNotFound
-	case MeetRefusedNotIn, MeetRefusedDepth, MeetRefusedUnreachable:
+	case MeetRefusedNotIn:
 		return tools.RefusalForbidden
 	case MeetRefusedLeft, MeetRefusedCallerDone:
 		return tools.RefusalNotRunning
-	case MeetRefusedClosed, MeetRefusedEveryoneWaits:
+	case MeetRefusedClosed, MeetRefusedEveryoneWaits, MeetRefusedMeetsFull:
 		return tools.RefusalConflict
 	case MeetRefusedNotClosed:
 		return tools.RefusalNotReady
@@ -668,8 +670,9 @@ func (t *speakInMeet) CallForTurn(ctx context.Context, turn *turnctx.Turn, args 
 	spoken, err := t.desk.Speak(ctx, turn, job, id, MeetSaid{Text: text, To: to,
 		AsksAnswer: argBool(args, "asks_answer")})
 	if err != nil {
-		return meetRefusal(ctx, SpeakInMeetTool, err, "Nothing may have been sent: call it again, and each "+
-			"member reads one message however often it was sent."), nil
+		return meetRefusal(ctx, SpeakInMeetTool, err, "It may be in the meet without reaching every member: "+
+			"read the meet before you say it again"+ifOffers(ctx, ReadMeetTool, ", with `"+ReadMeetTool+"`")+
+			"."), nil
 	}
 	answer := meetAnswer{Meet: id.String(), Sent: spoken.Seq, To: spoken.To, Absent: spoken.Absent}
 	switch {
@@ -727,7 +730,7 @@ func (a *meetAnswer) heard(ctx context.Context, heard MeetHeard) {
 		a.Next = "Your run is parked on the meet. END YOUR TURN NOW: do not call `" + toolname.SubmitWork +
 			"`. The meet's next message arrives as your next prompt, in this session."
 	default:
-		a.Next = heardNext(ctx, heard.Messages)
+		a.Next = heardNext(ctx, heard)
 	}
 }
 
@@ -744,17 +747,17 @@ func owedSaid(owed []string) string {
 }
 
 // heardNext is what a run that heard messages does next: answer, or, where
-// one of them closed the meet, confirm or object to the outcome.
-func heardNext(ctx context.Context, messages []MeetMessage) string {
-	for _, m := range messages {
-		if !m.Closing {
-			continue
-		}
-		if m.From == "" {
+// one of them is Crewlet's closing word, confirm or object to the outcome the
+// closer gave, which its closer posts; a close with no outcome is the
+// caller's to write up.
+func heardNext(ctx context.Context, heard MeetHeard) string {
+	if slices.ContainsFunc(heard.Messages, func(m MeetMessage) bool { return m.Closing }) {
+		if heard.ClosedBy == "" {
 			return "Crewlet closed the meet with no outcome: whoever called it posts what was settled where " +
 				"the work lives."
 		}
-		return m.From + " closed the meet with the outcome in its last message." + ifOffers(ctx,
+		return heard.ClosedBy + " closed the meet with its outcome, and posts it where the work lives." +
+			ifOffers(ctx, ReadMeetTool, " Read it with `"+ReadMeetTool+"`.") + ifOffers(ctx,
 			AnswerMeetOutcomeTool, " Confirm or object with `"+AnswerMeetOutcomeTool+"`, once.")
 	}
 	return "Weigh what they said against your task and whom you work for, then answer" +
@@ -960,7 +963,23 @@ func (t *closeMeet) CallForTurn(ctx context.Context, turn *turnctx.Turn, args ma
 	return meetAnswer{Meet: id.String(), Answers: answered.Answers, Owed: answered.Owed,
 		Next: "The meet is closed. Post its outcome once where the work lives, citing meet " + id.String() +
 			", and naming who confirmed, who objected and why, and who did not answer." +
-			owedSaid(answered.Owed)}.render(ctx, turn, CloseMeetTool)
+			owedSaid(answered.Owed) + unreadObjections(ctx, answered.Answers)}.render(ctx, turn, CloseMeetTool)
+}
+
+// unreadObjections names the seats whose objection came without the reason it
+// carries, which the meet's record holds apart from the answer, "" for none.
+func unreadObjections(ctx context.Context, answers []MeetAnswer) string {
+	var unread []words.Said
+	for _, a := range answers {
+		if a.Verdict == meet.VerdictObject && a.Reason == "" {
+			unread = append(unread, words.Said(a.Seat))
+		}
+	}
+	if len(unread) == 0 {
+		return ""
+	}
+	return " Why " + words.And(unread) + " objected could not be read yet" +
+		ifOffers(ctx, ReadMeetTool, ": read it with `"+ReadMeetTool+"`") + "."
 }
 
 // ---- answer_meet_outcome ----------------------------------------------- //

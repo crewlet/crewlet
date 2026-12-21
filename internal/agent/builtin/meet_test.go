@@ -165,6 +165,7 @@ type meetDesk struct {
 	said   *builtin.MeetSaid
 	spoken builtin.MeetSpoken
 	heard  builtin.MeetHeard
+	closed builtin.MeetAnswered
 	waits  []bool
 	bounds []time.Duration
 	asked  []string
@@ -193,7 +194,7 @@ func (d *meetDesk) Wait(_ context.Context, _ *turnctx.Turn, _ string, _ uuid.UUI
 func (d *meetDesk) Close(_ context.Context, _ *turnctx.Turn, _ string, _ uuid.UUID, _ string,
 	bound time.Duration) (builtin.MeetAnswered, error) {
 	d.bounds = append(d.bounds, bound)
-	return builtin.MeetAnswered{}, d.refuse
+	return d.closed, d.refuse
 }
 
 func (d *meetDesk) Answer(_ context.Context, _ *turnctx.Turn, _ string, _ uuid.UUID, verdict meet.Verdict, reason string) error {
@@ -335,12 +336,13 @@ func TestTheMeetToolsActOnlyForASeatsRunAndHoldTheirArguments(t *testing.T) {
 // A WAIT SAYS HOW IT ENDED AND WHAT TO DO NEXT. A wait at its bound names the
 // seats that owe an answer and leaves the run its choice; a parked run is told
 // to end its turn; one ended by other mail is told the mail reaches it next;
-// and speaking with `wait` holds for the next message in the same call, never
-// parking.
+// Crewlet's closing word on a seat's close asks for an answer to its outcome,
+// and on its own close with none sends the outcome to the caller; and speaking
+// with `wait` holds for the next message in the same call, never parking.
 //
 // Mutation: speak with wait without waiting (no-wait), close with a bound
-// whatever `wait` says, or drop the owed seats from a wait at its bound, and
-// this goes red.
+// whatever `wait` says, drop the owed seats from a wait at its bound, or say
+// every close alike whoever closed it, and this goes red.
 func TestAWaitSaysHowItEndedAndWhatToDoNext(t *testing.T) {
 	t.Parallel()
 	turn, _ := readerTurn(t)
@@ -350,10 +352,16 @@ func TestAWaitSaysHowItEndedAndWhatToDoNext(t *testing.T) {
 		heard builtin.MeetHeard
 		want  string
 	}{
-		"at its bound":    {builtin.MeetHeard{Ended: builtin.MeetHeardNothing, Owed: []string{"agent-ceo"}}, "Not answered yet: agent-ceo."},
-		"parked":          {builtin.MeetHeard{Ended: builtin.MeetHeardParked}, "END YOUR TURN NOW"},
-		"other mail":      {builtin.MeetHeard{Ended: builtin.MeetHeardOtherMail}, "Other mail reached your run"},
-		"a closing heard": {builtin.MeetHeard{Ended: builtin.MeetHeardMessages, Messages: []builtin.MeetMessage{{Seq: 5, From: "agent-ceo", Text: "ship Friday", Closing: true}}}, "`" + builtin.AnswerMeetOutcomeTool + "`"},
+		"at its bound": {builtin.MeetHeard{Ended: builtin.MeetHeardNothing, Owed: []string{"agent-ceo"}}, "Not answered yet: agent-ceo."},
+		"parked":       {builtin.MeetHeard{Ended: builtin.MeetHeardParked}, "END YOUR TURN NOW"},
+		"other mail":   {builtin.MeetHeard{Ended: builtin.MeetHeardOtherMail}, "Other mail reached your run"},
+		"a seat's close heard": {builtin.MeetHeard{Ended: builtin.MeetHeardMessages, ClosedBy: "agent-ceo",
+			Messages: []builtin.MeetMessage{{Seq: 5, Text: "agent-ceo closed this meet.", Closing: true}}},
+			"agent-ceo closed the meet with its outcome, and posts it where the work lives. Read it with `" +
+				builtin.ReadMeetTool + "`. Confirm or object with `" + builtin.AnswerMeetOutcomeTool + "`, once."},
+		"Crewlet's close heard": {builtin.MeetHeard{Ended: builtin.MeetHeardMessages,
+			Messages: []builtin.MeetMessage{{Seq: 5, Text: "The meet's messages are spent.", Closing: true}}},
+			"Crewlet closed the meet with no outcome"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -385,6 +393,16 @@ func TestAWaitSaysHowItEndedAndWhatToDoNext(t *testing.T) {
 		if got.Failed || len(desk.bounds) != 1 || (desk.bounds[0] > 0) != wait {
 			t.Errorf("a close with wait %v answered %q after waiting %v", wait, got.Output, desk.bounds)
 		}
+	}
+	// AN OBJECTION WHOSE REASON WAS NOT READ is named, with where to read it:
+	// the closer's post owes why.
+	desk = &meetDesk{closed: builtin.MeetAnswered{Answers: []builtin.MeetAnswer{
+		{Seat: "agent-ceo", Verdict: meet.VerdictObject}, {Seat: "agent-cto", Verdict: meet.VerdictConfirm}}}}
+	got, _ = meetTool(t, desk, builtin.CloseMeetTool).CallForTurn(ctx, turn, map[string]any{
+		"meet_id": sweepMeet, "meet_outcome": "ship Friday", "wait": true})
+	want := "Why agent-ceo objected could not be read yet: read it with `" + builtin.ReadMeetTool + "`."
+	if got.Failed || !strings.Contains(got.Output, want) {
+		t.Errorf("a close with an unread objection answered %q, want it to say %q", got.Output, want)
 	}
 }
 
