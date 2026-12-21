@@ -633,8 +633,9 @@ func meetRunsArg(turn *turnctx.Turn, args map[string]any, colleagues int) ([]Mee
 	var out []MeetRun
 	for _, item := range list {
 		fields, _ := argval.Object(item)
-		id := strings.TrimSpace(argString(fields, "turn_id"))
-		switch _, err := uuid.Parse(id); {
+		parsed, err := uuid.Parse(strings.TrimSpace(argString(fields, "turn_id")))
+		id := parsed.String() // canonical, as the engine mints a turn id, in whatever form it came
+		switch {
 		case err != nil:
 			r := failedArg("runs", CallMeetTool+": each run needs its `turn_id`, as `"+ListRunsTool+"` shows it.")
 			return nil, &r

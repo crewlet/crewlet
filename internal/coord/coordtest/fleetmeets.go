@@ -24,6 +24,7 @@ import (
 func WidestMeet(id uuid.UUID) coord.Meet {
 	at := time.Date(2026, 11, 24, 10, 0, 0, 123456789, time.UTC)
 	code, ident := escapedText(coord.MaxMeetCodeBytes), escapedText(coord.MaxMeetIDBytes)
+	run := escapedText(coord.MaxMeetRunBytes)
 	ref := coord.MeetRef{Kind: code, ID: escapedText(coord.MaxMeetRefBytes)}
 	m := coord.Meet{ID: id, Work: ref, Summary: escapedText(coord.MaxMeetSummaryBytes),
 		Conversation: escapedText(coord.MaxConversationIDBytes),
@@ -31,11 +32,11 @@ func WidestMeet(id uuid.UUID) coord.Meet {
 		WorkingFor: widestJSON(coord.MaxMeetWorkingForBytes),
 		Caller:     coord.MeetCaller{Seat: escapedText(iam.MaxLogin), TurnID: ident, LaunchID: ident},
 		Depth:      math.MinInt64, Seq: math.MinInt64, Used: math.MinInt64, Budget: math.MinInt64,
-		CloseReason: code, ClosedBy: escapedText(iam.MaxLogin), OutcomePosted: &ref,
+		CloseReason: code, ClosedBy: escapedText(coord.MaxMeetKeyBytes), OutcomePosted: &ref,
 		OpenedAt: at, LastAt: at, ClosedAt: at}
 	for i := range coord.MaxMeetParticipants {
 		seat := widestSeat(i)
-		m.Participants = append(m.Participants, coord.MeetParticipant{Seat: seat, Run: ident, Needed: true,
+		m.Participants = append(m.Participants, coord.MeetParticipant{Seat: seat, Run: run, Needed: true,
 			State: code, How: code, LaunchID: ident, TurnID: ident,
 			ClaimedBy: &coord.MeetClaim{Node: strings.Repeat("n", coord.MaxNodeIDBytes), Epoch: math.MinInt64},
 			Reason:    code, Since: math.MinInt64, Spoke: math.MinInt64, Asked: math.MinInt64,
@@ -475,6 +476,7 @@ var meetRecordCases = []fleetCase{{
 			"a waiting job":    func(m *coord.Meet) { m.Participants[4].Waiting.Job += "<" },
 			"a verdict":        func(m *coord.Meet) { m.Confirmations[0].Verdict += "<" },
 			"the caller":       func(m *coord.Meet) { m.Caller.Seat += "<" },
+			"the closer":       func(m *coord.Meet) { m.ClosedBy += "<" },
 			"the work":         func(m *coord.Meet) { m.Work.ID += "<" },
 			"the outcome":      func(m *coord.Meet) { m.OutcomePosted.Kind += "<" },
 			"the summary":      func(m *coord.Meet) { m.Summary += "<" },
