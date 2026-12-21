@@ -80,6 +80,17 @@ func (e MeetMessage) PhraseFor(string) named.Line {
 	return leadLine(e.From, named.Words("said in meet ").Name(named.MeetRef(e.MeetID.String())))
 }
 
+// Brief is the message as a turn's ask: who said it in which meet, its number,
+// then its words. A turn's prompt reads it as its note does instead
+// (internal/agent/prompts' MeetBrief); this is the plain statement.
+func (e MeetMessage) Brief() string {
+	writer := e.From
+	if writer == "" {
+		writer = "Crewlet"
+	}
+	return fmt.Sprintf("%s said in meet %s, message %d:\n\n%s", writer, e.MeetID, e.Seq, e.Text)
+}
+
 // Quoted is the message's words and the label they are fenced under, with no
 // lead: the line naming its writer and its meet is the reader's to write
 // (internal/agent/prompts' meet note). A seat's words are a colleague's, as
