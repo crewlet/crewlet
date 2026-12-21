@@ -6,6 +6,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/named"
 	"github.com/crewlet/crewlet/internal/provenance"
 )
@@ -125,7 +126,7 @@ func (e MeetStart) FencedBrief(b provenance.Boundary) string {
 func (e MeetStart) Quoted() (lead, words string, label provenance.Label) {
 	lead = fmt.Sprintf("%s called you into meet %s. Its title and first message, in %s's words:",
 		e.Caller, e.MeetID, e.Caller)
-	return lead, e.Summary + "\n\n" + e.Message.Text, colleagueLabel(provenance.SourceMeetMessage, e.Caller)
+	return lead, e.Summary + "\n\n" + e.Message.Text, colleagueLabel(e.Caller)
 }
 
 // MeetRef is what a meet is about as its rows name it: a named kind and its
@@ -312,4 +313,16 @@ func meetCount(n int, one, many string) string {
 		return "1 " + one
 	}
 	return fmt.Sprintf("%d %s", n, many)
+}
+
+// colleagueLabel is what a colleague seat's words in a meet are: a meet
+// message by that agent, read as a colleague's. Only agent seats speak in a
+// meet and the engine hosts it ([provenance.LabelForHosted]), so words whose
+// record names no seat are still a colleague's.
+func colleagueLabel(handle string) provenance.Label {
+	var writers []provenance.Author
+	if handle != "" {
+		writers = []provenance.Author{{Kind: iam.ActorAgent, Seat: handle}}
+	}
+	return provenance.LabelForHosted("", provenance.SourceMeetMessage, writers, true)
 }

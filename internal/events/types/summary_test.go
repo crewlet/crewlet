@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/events"
 )
 
@@ -583,11 +585,11 @@ func TestSummaryLeadsWithTheResolvedActor(t *testing.T) {
 		// message the bus published on somebody's behalf is still that
 		// person's message.
 		name: "from the payload's own sender",
-		payload: A2AMessageSent{
-			ChannelID: "chan-1", Sender: "PM", Recipient: "Dev",
+		payload: MeetMessageSent{
+			MeetID: uuid.MustParse("7f3c2a90-0000-4000-8000-000000000001"), Seq: 3, Sender: "PM",
 		},
-		source: "a2a_service",
-		want:   "PM sent A2A message on chan-1 → Dev",
+		source: "meet",
+		want:   "PM said in meet 7f3c2a90-0000-4000-8000-000000000001 (message 3)",
 	}}
 
 	for _, tc := range cases {

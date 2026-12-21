@@ -167,7 +167,7 @@ func (p ChatPrompt) Build(n Inbound, parties Parties) string {
 	}
 	// Annotate a known colleague, and a HUMAN one especially: the agent
 	// then treats the counterparty as a person — who replies on their own
-	// time and cannot be reached by an agent-to-agent ask — rather than as
+	// time and is never called into a meet — rather than as
 	// an opaque platform id.
 	if parties != nil {
 		if party, ok := parties.ByExternalID(p.Backend, meta[UserField]); ok {

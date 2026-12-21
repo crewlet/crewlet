@@ -238,7 +238,7 @@ func TestAnUnresolvedIdentityStillReads(t *testing.T) {
 }
 
 // A colleague is annotated so the agent treats a person as a person — who
-// replies on their own time and cannot be reached by an agent-to-agent ask —
+// replies on their own time and is never called into a meet —
 // rather than as an opaque platform id.
 func TestAKnownColleagueIsAnnotated(t *testing.T) {
 	r := registry(t)

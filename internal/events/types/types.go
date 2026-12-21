@@ -145,8 +145,8 @@ type IntegrationTrigger interface {
 //
 // It rides on the per-phase telemetry events (AgentPhaseStarted,
 // AgentPhaseCompleted, AgentTurnProgress, AgentTurnCompleted) so a dashboard can
-// show what caused each LLM invocation — the task assignment, notification, A2A
-// request or schedule tick — as the source of the turn. ID is what lets it link
+// show what caused each LLM invocation — the task assignment, notification, meet
+// message or schedule tick — as the source of the turn. ID is what lets it link
 // through to the full event when the trigger was persisted.
 //
 // The zero Trigger means there was no trigger at all (an engine-internal turn).
@@ -197,11 +197,11 @@ type Trigger struct {
 // thing a person holds: a message's id, a work item's key, a schedule's name.
 type TriggerOrigin struct {
 	// Kind is what ID names: [OriginChatMessage], [OriginWorkItem],
-	// [OriginSchedule], [OriginColleagueAsk], [OriginCodeChange],
+	// [OriginSchedule], [OriginCodeChange],
 	// [OriginAlarm], [OriginDelegatedRequest] or [OriginFollowUp].
 	Kind string `json:"kind"`
 	// ID is the object's own id in that kind: a chat message's id, a work
-	// item's key, a schedule's name, a colleague channel's id, a change as
+	// item's key, a schedule's name, a change as
 	// the Gitlet screens name it (web!42), an alarm instance as the alarms
 	// page names it.
 	ID string `json:"id"`
@@ -219,12 +219,11 @@ type TriggerOrigin struct {
 // what it did (fired, cleared, found firing). Without them a turn a review
 // request or a firing alarm started could be found only by its delivery.
 const (
-	OriginChatMessage  = "chat_message"
-	OriginWorkItem     = "work_item"
-	OriginSchedule     = "schedule"
-	OriginColleagueAsk = "colleague_ask"
-	OriginCodeChange   = "code_change"
-	OriginAlarm        = "alarm"
+	OriginChatMessage = "chat_message"
+	OriginWorkItem    = "work_item"
+	OriginSchedule    = "schedule"
+	OriginCodeChange  = "code_change"
+	OriginAlarm       = "alarm"
 	// OriginDelegatedRequest is a request put to a delegate (ADR-0125), by
 	// its id: a held call's.
 	OriginDelegatedRequest = "delegated_request"
@@ -422,8 +421,8 @@ func (t *Trigger) UnmarshalJSON(data []byte) error {
 // lead renders an actor-led summary line: "Engineer completed task T-42".
 //
 // Its first argument is normally the RESOLVED actor an ActorSummarizer is
-// handed; a few lines lead with a party the payload names itself (an A2A
-// channel's requester, a message's sender) and pass that instead.
+// handed; a few lines lead with a party the payload names itself (a message's
+// sender) and pass that instead.
 //
 // An empty actor opens the sentence with its verb, not a blank. The envelope
 // always resolves one, so that branch is for a direct caller and for

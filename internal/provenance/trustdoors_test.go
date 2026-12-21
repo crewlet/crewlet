@@ -23,7 +23,7 @@ type surface string
 
 const (
 	// hosted is a surface the engine hosts — its own tracker, knowledge
-	// base, chat, artifacts, project files and agent-to-agent channels —
+	// base, chat, artifacts, project files and meets —
 	// whose text is trusted by [TrustForHosted] and nothing else.
 	hosted surface = "hosted"
 	// vendor is a site the company shares with the world, whose text is
@@ -80,8 +80,8 @@ var trustDoors = map[string]trustDoor{
 		// A hand-back's note, as wait_for_browser tells it.
 		"internal/agent/builtin.TestAHandBackNoteReachesTheModelFencedAsAColleaguesWords",
 	}},
-	// A colleague's words on an agent-to-agent channel or a meet's call.
-	"internal/events/types/a2a.go:colleagueLabel": {hosted, []string{
+	// A colleague's words in a meet: its call, and each message.
+	"internal/events/types/meet.go:colleagueLabel": {hosted, []string{
 		"internal/engine.TestEveryWakeTypeFencesSomebodyElsesWords",
 		"internal/events/types.TestAMeetsStartFencesTheCallersWords",
 	}},
@@ -245,15 +245,11 @@ var trustDoors = map[string]trustDoor{
 		"internal/agent/prompts.TestATriageReadsTheWakeAndTheTaskInTheirFences",
 	}},
 	// THE RUNS AROUND AN EXECUTOR'S RUN (ADR-0176): another run's task, as
-	// its record keeps what its turn was asked (ExecutorSession), and the
-	// message one run sends another, a harness's words whoever's seat sends
-	// them (Executor), each read at the least trust; and how a run waited for
-	// ended, its reviewer's account as the executor log keeps it.
+	// its record keeps what its turn was asked (ExecutorSession), read at the
+	// least trust; and how a run waited for ended, its reviewer's account as
+	// the executor log keeps it.
 	"internal/engine/runsaround.go:aroundOf": {vendor, []string{
 		"internal/engine.TestListRunsShowsATitleOnlyForTheSameRequester",
-	}},
-	"internal/engine/runsaround.go:file": {vendor, []string{
-		"internal/engine.TestAnotherRunsMessageIsReadFencedAtTheNextStepAsInformation",
 	}},
 	// A FOLLOW-UP'S TASK, as its fire's brief hands it back to the seat that
 	// scheduled it (ADR-0212): its own model's earlier words, so the rule for

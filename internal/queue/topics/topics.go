@@ -2,7 +2,7 @@
 //
 // An agent's inbox subject (crewlet.agent.{seat-id}.inbox) is the engine's
 // routing primitive: the notification service publishes to it, the scheduler
-// fires into it, an A2A ask wakes a colleague through it, the sandbox
+// fires into it, a meet wakes a colleague through it, the sandbox
 // coordinator resumes a suspended turn on it, and the engine subscribes one
 // consumer per seat to it. Formatted by hand, that string has nine call sites
 // — nine chances for a producer and a consumer to disagree about a name that

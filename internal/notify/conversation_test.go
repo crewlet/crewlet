@@ -358,10 +358,10 @@ func TestEveryWriterIsAPartitionOfItsOwn(t *testing.T) {
 		seen[key] = name
 	}
 
-	ask := events.New(types.A2ARequest{Requester: "cto"}, events.TraceContext{})
-	notify.Stamp(ask, "a2a:cto", "a2a:cto")
-	if got := notify.KeyOf(ask); got != "a2a:cto" {
-		t.Errorf("a colleague's ask partitions on %q, want its stamped key unsplit", got)
+	start := events.New(types.MeetStart{Seat: "eng", Caller: "cto"}, events.TraceContext{})
+	notify.Stamp(start, "meet:m-1", "meet:m-1")
+	if got := notify.KeyOf(start); got != "meet:m-1" {
+		t.Errorf("a meet's start partitions on %q, want its stamped key unsplit", got)
 	}
 	unstamped := events.New(types.ExternalNotification{NotificationSource: "chat", Sender: "Jane"},
 		events.TraceContext{})

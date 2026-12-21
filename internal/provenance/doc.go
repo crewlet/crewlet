@@ -68,7 +68,7 @@
 // # One rule for the engine's own surfaces
 //
 // Text on a surface the ENGINE hosts — its tracker, knowledge base, chat,
-// artifacts, project files and agent-to-agent channels — is trusted by
+// artifacts, project files and meets — is trusted by
 // [TrustForHosted] ([LabelForHosted]) whichever door it reaches a model
 // through: a wake, a read tool, a search hit, the thread a turn is handed.
 // Named in full, it earns what its writers earn; short of that it is
