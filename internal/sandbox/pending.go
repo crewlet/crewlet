@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -1454,6 +1455,13 @@ type PendingRun struct {
 	// credential: "requester" resolves to the fallback, as with no requester.
 	RequesterLogin string      `json:"requester_login,omitempty"`
 	RequesterApps  []iam.Grant `json:"requester_apps,omitempty"`
+
+	// CeilingKind is the kind of ceiling the launching turn acts under, set
+	// by the engine at launch from identity: what tells a stranger's run
+	// from the seat's own work, which both name nobody above. A wake's header
+	// says whose permissions the run holds by it. The turn's, kept by every
+	// relaunch with the fields above.
+	CeilingKind authz.CeilingKind `json:"ceiling_kind,omitempty"`
 
 	// WorkingFor is who the turn works for when a colleague's ask, answer, or
 	// write on Worklet, Doclet, Chatlet or Gitlet handed it on
@@ -2905,9 +2913,18 @@ type PendingStore interface {
 	// while that waits served to nobody, within [MaxItemWakes] and
 	// [MaxWakeItemBytes], else opens one, past [MaxJobWakes] for the job or
 	// [MaxTurnWakes] for the turn [ErrWakesSpent]; a seal past
-	// [MaxWakeItemBytes] is [ErrWakeTooLarge]. A retry of a wake held answers
-	// its item. No fence. See the package doc, "A wake joins a running run".
+	// [MaxWakeItemBytes] is [ErrWakeTooLarge]. Its [MeetMove] moves
+	// [PendingRun.Meets] in the same write, a join past [MaxRunMeets]
+	// [ErrRunMeetsFull] with nothing filed. A retry of a wake held answers its
+	// item. No fence. See the package doc, "A wake joins a running run".
 	FileWake(ctx context.Context, turnID string, filing WakeFiling) (RunNote, error)
+
+	// JoinMeet adds meet id to the run's [PendingRun.Meets], reporting
+	// whether this call wrote it: false where the run is in it already, has
+	// no row or is ending. Past [MaxRunMeets] it is [ErrRunMeetsFull], the
+	// row unchanged. No fence: the meet's record already names the run, and
+	// the row follows it.
+	JoinMeet(ctx context.Context, turnID string, id uuid.UUID) (bool, error)
 
 	// CountRunSend counts delta messages the job names sent other runs
 	// ([PendingRun.RunSends]): a positive delta only while the record names that

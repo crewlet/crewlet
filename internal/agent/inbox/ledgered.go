@@ -24,6 +24,8 @@ var ledgeredTypes = map[string]bool{
 	types.ExternalNotification{}.EventType(): true,
 	types.A2ARequestType:                     true,
 	types.A2AMessageType:                     true,
+	types.MeetStartType:                      true,
+	types.MeetMessageType:                    true,
 }
 
 // Ledgered reports whether the completion ledger records this event type.

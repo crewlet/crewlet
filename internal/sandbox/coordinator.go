@@ -972,6 +972,9 @@ type Coordinator struct {
 	// conversations (seatcap.go). Under mu.
 	reserved map[string]int
 	heldRuns map[string]heldRun
+	// claims are the meets' claims this node holds, by claim id, each one of
+	// reserved's slots (meetclaim.go). Under mu.
+	claims map[uuid.UUID]*meetClaim
 	// waitingRuns is each run parked by `wait_for_run` this node counts, by
 	// turn: out of [Holding], its keys stay held while it waits, so its mail
 	// waits aside behind it (ADR-0176's amendment). Under mu.
@@ -1242,6 +1245,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		runs:         map[string]seatRuns{},
 		reserved:     map[string]int{},
 		heldRuns:     map[string]heldRun{},
+		claims:       map[uuid.UUID]*meetClaim{},
 		waitingRuns:  map[string]heldRun{},
 		freed:        map[string][]freedKey{},
 		asideFull:    map[string]bool{},
@@ -6353,6 +6357,7 @@ func (c *Coordinator) ReleaseSeat(handle string) {
 	maps.DeleteFunc(c.writing, func(_ string, w *runWrites) bool { return w.handle == handle })
 	// AND ITS SLOTS AND HELD RUNS with them: a recovery here counts afresh.
 	delete(c.reserved, handle)
+	c.dropMeetClaimsLocked(handle)
 	delete(c.freed, handle)
 	delete(c.asideFull, handle)
 	maps.DeleteFunc(c.heldRuns, func(_ string, r heldRun) bool { return r.handle == handle })

@@ -324,7 +324,7 @@ var allowed = []Entry{
 	{File: "internal/coord/coordtest/listings.go", Func: "listingCases", ElapsedBound: 2, Piece: 11},
 	{File: "internal/coord/coordtest/minting.go", Func: "mintingCases", ExemptWait: 1, Piece: 11},
 	{File: "internal/coord/coordtest/modelrecords.go", Func: "next", ExemptWait: 1, Piece: 11},
-	{File: "internal/coord/coordtest/sandboxruns.go", Func: "fleetHarness.awaitClosed", ExemptWait: 1, Piece: 11},
+	{File: "internal/coord/coordtest/sandboxruns.go", Func: "awaitClosed", ExemptWait: 1, Piece: 11},
 	{File: "internal/coord/coordtest/sandboxruns.go", Func: "fleetHarness.nextRunUpdate", ExemptWait: 1, Piece: 11},
 	{File: "internal/coord/coordtest/seatpauses.go", Func: "fleetHarness.nextPauseUpdate", ExemptWait: 1, Piece: 11},
 	{File: "internal/coord/coordtest/seatpauses.go", Func: "seatPauseCases", ExemptWait: 1, Piece: 11},

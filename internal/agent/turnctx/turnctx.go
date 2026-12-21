@@ -60,6 +60,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -178,6 +180,11 @@ type Turn struct {
 	// deliveries woke the turn, by id: what a call the turn holds for approval
 	// may say it carries out. Empty for a turn no answer woke.
 	Answered []string
+
+	// Meets is the meets between seats the turn was started in (a meet's
+	// start, or a message of one no run of the seat was in), for the row a
+	// run it launches opens ([sandbox.PendingRun.Meets]).
+	Meets []uuid.UUID
 
 	// Written records the work items this turn's own writes committed to,
 	// shared by every tool call of the turn — see

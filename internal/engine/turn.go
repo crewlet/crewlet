@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/inbox"
 	"github.com/crewlet/crewlet/internal/agent/ledger/ledgerstore"
 	"github.com/crewlet/crewlet/internal/agent/phase"
+	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/coord"
@@ -130,6 +131,13 @@ type Dispatcher struct {
 	Beside    func(ctx context.Context, handle string, evs []*events.Event) (besideAnswer, error)
 	SetAside  func(ctx context.Context, handle string, at besideAnswer, evs []*events.Event)
 	HoldAside func(ctx context.Context, handle string)
+
+	// Meet decides a delivery of a meet's message by the meet's delivery
+	// order, before the screening acts on it: decided with the result for
+	// every rule but the turn the order starts, which the dispatch then runs
+	// as any other. Not decided for every other delivery. Nil decides none.
+	Meet func(ctx context.Context, handle string, evs []*events.Event, c inbox.Conditions,
+		screening inbox.Screening) (queue.Result, bool)
 
 	// Budget parks the seat when one of its capped token windows is
 	// refusing, or leaves less room than the delivery's launch needs, and
@@ -532,6 +540,14 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 	screening := inbox.Screen(conditions, evs)
 	if screening.NoteDeferred && d.NoteDeferred != nil {
 		d.NoteDeferred(handle)
+	}
+	// A MEET'S MESSAGE IS DECIDED BEFORE THE SCREENING ACTS: a pause would
+	// park it and a seat at its cap defer it, and the meet's delivery order
+	// queues nothing ([Dispatcher.Meet]).
+	if d.Meet != nil {
+		if result, decided := d.Meet(ctx, handle, evs, conditions, screening); decided {
+			return result
+		}
 	}
 	switch screening.Action {
 	case inbox.ActionDrop, inbox.ActionDefer:
@@ -1629,7 +1645,7 @@ func partitionKeyOf(evs []*events.Event) string { return notify.KeyOfAll(evs) }
 // surrounds them (a display name) is neutralised ([provenance.Rekey]); no
 // token keeps the wake's. A parked run's answer is no reader of the trigger
 // ([replyWords]). EVERY OTHER WAKE is rendered here under the turn's fence: a
-// colleague's words inside one ([fencedBriefer]), every other brief (a
+// colleague's words inside one ([fencedBriefer], [prompts.MeetBrief]), every other brief (a
 // schedule's task) neutralised whole, as the company's own instruction.
 func DescribeTrigger(evs []*events.Event, fence provenance.Boundary) string {
 	var parts []string
@@ -1643,6 +1659,11 @@ func DescribeTrigger(evs []*events.Event, fence provenance.Boundary) string {
 				parts = append(parts, b)
 				continue
 			}
+		}
+		// A MEET'S MESSAGE reads as a running turn's note of it does.
+		if msg, ok := events.DataAs[*types.MeetMessage](ev); ok && msg != nil {
+			parts = append(parts, prompts.MeetBrief(*msg, fence))
+			continue
 		}
 		if brief, ok := ev.Data.(fencedBriefer); ok {
 			if b := strings.TrimSpace(brief.FencedBrief(fence)); b != "" {
@@ -2017,7 +2038,9 @@ func ReplyFor(evs []*events.Event) turn.Reply {
 			// types.A2AMessageType is deliberately absent: that hop wakes
 			// the REQUESTER with an answer it asked for, on a channel that
 			// is already closed. Nobody is waiting on what this turn does
-			// with it.
+			// with it. So are types.MeetStartType and MeetMessageType: a
+			// seat a meet starts or tells speaks in the meet, which no tool
+			// of its turn writes yet, so no delivery check holds it to that.
 		}
 		out = strongerReply(out, owed)
 	}

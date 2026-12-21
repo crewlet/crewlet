@@ -28,6 +28,7 @@ fired it).
 | A relaunch of a turn that has kept no session of its own (its first job lost with its box, its capture refused or unanswered), in a box of its own | The head its first launch was handed (the turn's **base**), never a second read of the conversation, handed after its lead the relaunch's reseed whole: what became of the run before it, and every call the round's runs made so far ([A relaunch continues the turn's session](code-sandbox.md#a-relaunch-continues-the-turns-session)) |
 | A schedule's **next fire** | The session the schedule's last fire left on the seat: a schedule is a conversation of each seat that runs it ([Schedules](#schedules)) |
 | A seat's **follow-up** | The conversation of the turn that scheduled it, as that conversation's next turn ([Schedules](#schedules)) |
+| A seat **started by a meet**, at its call or by a later message no run of it was there to hear | The meet's conversation, as its next turn: the caller's conversation where two seats can share it, else its Worklet task's, else the meet's own `meet:<id>` ([A meet's claim](../../adr/0169-a-seat-runs-up-to-its-cap-of-runs-one-per-conversation.md#amendment-a-meets-claim)) |
 | Any launch, of a session a run [ran out of context](#a-session-that-ran-out-of-context-is-retired) in | Never that session: a session of its own |
 | Anything else | A session of its own, and where a session was lost, it says why ([When a run does not continue its session](#when-a-run-does-not-continue-its-session)) |
 

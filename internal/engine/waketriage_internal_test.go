@@ -53,6 +53,7 @@ func TestOnlyTheRequestersOrALeadsWakeAboutTheRunIsTriaged(t *testing.T) {
 		{stayWriter, wakeRelations{}, false, false},
 		{stayOtherWork, wakeRelations{}, false, false},
 		{stayKind, wakeRelations{conversation: true, lead: true}, false, false},
+		{stayBurst, wakeRelations{conversation: true, lead: true}, false, false},
 		{stayScheduled, wakeRelations{conversation: true}, false, false},
 		{stayWorked, wakeRelations{conversation: true}, false, false},
 		{stayNoWords, wakeRelations{conversation: true}, false, false},
@@ -341,7 +342,7 @@ func personNotes(t *testing.T, r *routerRig) []steer.Note {
 // binds the resumed turn as the requester's own wake does (ADR-0109's
 // amendment).
 //
-// Mutation: drop the Informs flag from the filed wake, or its owed answer
+// Mutation: stamp the filed wake as the requester's, or drop its owed answer
 // from turnReply, and this goes red.
 func TestAnInputWakeFromALeadJoinsAsInformationAndBindsTheTurn(t *testing.T) {
 	t.Parallel()
@@ -355,7 +356,7 @@ func TestAnInputWakeFromALeadJoinsAsInformationAndBindsTheTurn(t *testing.T) {
 	box := boundInbox(t, r.runs, r.store, "run-1", r.job)
 	viewHolds(t, box, 1)
 	read := box.Take(ctx, mcpbridge.SteerEventToolBatch, hookCall())
-	if !strings.Contains(read, "is not whom this turn works for") ||
+	if !strings.Contains(read, "leads this seat, and is not whom this turn works for") ||
 		!strings.Contains(read, "the customer is on the EU region") {
 		t.Fatalf("the run was not told the wake is another writer's information:\n%s", read)
 	}

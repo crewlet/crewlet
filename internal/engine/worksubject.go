@@ -85,6 +85,23 @@ func workItemOfEvent(ev *events.Event) (*types.WorkItem, types.WorkItemBasis) {
 		item := *ask.WorkItem
 		return &item, types.BasisAskedBy
 	}
+	// A MEET'S START is charged to its caller's item: a meet held on a task is
+	// work on it.
+	if start, ok := events.DataAs[*types.MeetStart](ev); ok && start != nil {
+		if start.Message.WorkItem == nil || start.Message.WorkItem.ID == "" {
+			return nil, ""
+		}
+		item := *start.Message.WorkItem
+		return &item, types.BasisCalledBy
+	}
+	// A MEET'S MESSAGE is work on the item the meet is about, the caller's.
+	if msg, ok := events.DataAs[*types.MeetMessage](ev); ok {
+		if msg.WorkItem == nil || msg.WorkItem.ID == "" {
+			return nil, ""
+		}
+		item := *msg.WorkItem
+		return &item, types.BasisCalledBy
+	}
 	return nil, ""
 }
 
