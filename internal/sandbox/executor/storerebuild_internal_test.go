@@ -1173,6 +1173,45 @@ func TestACopyPastItsRoomOrPagesIsToldByAConditionNotTheDriversWords(t *testing.
 	}
 }
 
+// A PRAGMA THE COPY REFUSED IS READ AS ANY OTHER STATEMENT: the copy's opening
+// and closing pragmas write frames too, so one refused with its log at the room
+// is past the room, and one refused short of it is the driver's.
+//
+// Mutation: word a pragma's refusal apart from refused, and the room's row
+// goes red.
+func TestAPragmaTheCopyRefusedIsReadAsAnyOtherStatement(t *testing.T) {
+	t.Parallel()
+	const room = 16 << 10
+	for _, c := range []struct {
+		name string
+		log  int64
+		want string
+	}{
+		{"its log at the room", room, "would pass the 16384 bytes its rebuild holds for them"},
+		{"its log short of it", room - 1, `its copy refused "PRAGMA user_version = 1": sql: database is closed`},
+	} {
+		dir := t.TempDir()
+		to, err := store.CreateForeign(t.Context(), filepath.Join(dir, "copy"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = to.Close(); err != nil {
+			t.Fatal(err)
+		}
+		r := &rebuild{e: &asideStore{name: "x.db", dir: dir}, to: to, room: room, held: room}
+		if err = os.Truncate(r.e.copyPath()+storeLogSuffix, c.log); errors.Is(err, os.ErrNotExist) {
+			err = os.WriteFile(r.e.copyPath()+storeLogSuffix, make([]byte, c.log), 0o600)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = r.pragmas(t.Context(), "PRAGMA user_version = 1"); !errors.Is(err, errRedaction) ||
+			!strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: a refused pragma came to %v, want a refusal saying %q", c.name, err, c.want)
+		}
+	}
+}
+
 // A STORE'S COLLISION IS TOLD BY THE DRIVER'S CONSTRAINT MARK, its kind by
 // SQLite's words behind it ([store.ErrConstraint]): every constraint shares
 // the one mark, so the words name UNIQUE, but words without the mark (a

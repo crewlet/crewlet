@@ -561,11 +561,9 @@ func (r *rebuild) run(ctx context.Context, pageSize int) error {
 	if pages < 1 {
 		return r.pastRoom()
 	}
-	for _, p := range []string{fmt.Sprintf("PRAGMA page_size = %d", pageSize), "PRAGMA synchronous = OFF",
-		fmt.Sprintf("PRAGMA max_page_count = %d", pages), fmt.Sprintf("PRAGMA cache_size = %d", 2*pages)} {
-		if _, err = r.to.ExecContext(ctx, p); err != nil {
-			return errStoreRefused(r.e.name, "its copy's %q: %v", p, err)
-		}
+	if err = r.pragmas(ctx, fmt.Sprintf("PRAGMA page_size = %d", pageSize), "PRAGMA synchronous = OFF",
+		fmt.Sprintf("PRAGMA max_page_count = %d", pages), fmt.Sprintf("PRAGMA cache_size = %d", 2*pages)); err != nil {
+		return err
 	}
 	for _, o := range objects {
 		if o.kind == "table" {
@@ -593,11 +591,9 @@ func (r *rebuild) run(ctx context.Context, pageSize int) error {
 			}
 		}
 	}
-	for _, p := range []string{fmt.Sprintf("PRAGMA user_version = %d", userVersion),
-		fmt.Sprintf("PRAGMA application_id = %d", appID), "PRAGMA wal_checkpoint(TRUNCATE)"} {
-		if _, err = r.to.ExecContext(ctx, p); err != nil {
-			return errStoreRefused(r.e.name, "its copy's %q: %v", p, err)
-		}
+	if err = r.pragmas(ctx, fmt.Sprintf("PRAGMA user_version = %d", userVersion),
+		fmt.Sprintf("PRAGMA application_id = %d", appID), "PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
+		return err
 	}
 	var integrity string
 	if err = r.to.QueryRowContext(ctx, "PRAGMA integrity_check").Scan(&integrity); err != nil || integrity != "ok" {
@@ -772,6 +768,17 @@ func (r *rebuild) exec(ctx context.Context, o storeObject) error {
 		return r.refused(err)
 	}
 	return r.account(ctx)
+}
+
+// pragmas runs each of ps on the copy, a refusal read as any statement's
+// ([rebuild.refused]): a pragma writes frames too, which can pass the room.
+func (r *rebuild) pragmas(ctx context.Context, ps ...string) error {
+	for _, p := range ps {
+		if _, err := r.to.ExecContext(ctx, p); err != nil {
+			return r.refused(fmt.Errorf("%q: %w", p, err))
+		}
+	}
+	return nil
 }
 
 // refused is a statement on the copy the copy refused, the driver's marks
