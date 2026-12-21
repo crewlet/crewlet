@@ -22,6 +22,17 @@ func TestApproxTokensCountsCodePointsNotBytes(t *testing.T) {
 	}
 }
 
+// budgetStep is what every budget here, and [MemoryNoteTokens], is a whole
+// number of: each is set to the smallest whole step leaving at least one step
+// over its measure, and a change that outgrows it is set again by that rule,
+// with its reason in its commit. A budget set to the measure instead is rewritten by every change
+// to the prompt, so two open at once conflict on it whether or not either
+// needed room. 100 tokens is a sliver of the first request every run sends,
+// which the launch floor (config.TurnEngine.ExecutorFloor) holds at hundreds
+// of times that, less than anybody would weigh, while a section is one:
+// ## Your memory, the meet contract.
+const budgetStep = 100
+
 // withinBudget reports the measurement whether it passes or fails, so a
 // change that spends the remaining headroom is visible in `go test -v`
 // rather than only on the day it breaks.
@@ -39,10 +50,10 @@ func withinBudget(t *testing.T, name, prompt string, budget int) {
 // (referenceExecutor), measured with EVERY section a tool on it turns on
 // (escalation, every turn's for a lead on the default tracker, and the code
 // guidance, only a company hosting code's) and no tool catalogue, which the
-// harness delivers. Measured at ~1,703 with `## Your memory` at its longest
-// (~203, ADR-0211, ADR-0073: six keepers, an unkept harness and cell, a
-// vendor's, whom its past spans), both notes' room (MemoryNoteTokens, 283) and
-// the meet contract to a run that may call one (~276): ~1.3%.
+// harness delivers: `## Your memory` at its longest (ADR-0211, ADR-0073: six
+// keepers, an unkept harness and cell, a vendor's, whom its past spans), both
+// notes' whole room ([MemoryNoteTokens]) and the meet contract to a run that
+// may call one.
 //
 // IT BOUNDS THE PROSE, NOT THE ROSTER: the reference lead has one report. A
 // roster grows with the company, so rosterAllowanceTokens bounds it instead,
@@ -50,7 +61,7 @@ func withinBudget(t *testing.T, name, prompt string, budget int) {
 func TestTheExecutorPromptStaysUnderBudget(t *testing.T) {
 	t.Parallel()
 	p := BuildExecutor(lead(), referenceExecutor(t)).Text
-	withinBudget(t, "executor", p, 1726)
+	withinBudget(t, "executor", p, executorBudget)
 }
 
 // THE REFERENCE RENDERS EVERY GATED SECTION: a budget measured on an input
@@ -73,15 +84,15 @@ func TestTheBudgetReferenceRendersEveryGatedSection(t *testing.T) {
 // incomplete, duplicate, missing-tool and blocked rules), the same for every
 // seat. What a
 // decision means and what `notes` and `completed_work` carry is the submission
-// schema's, beside its fields. Measured at ~589, so ~8% headroom: the next rule
-// must justify itself here, not slip in.
+// schema's, beside its fields. The next rule that takes it past its step must
+// justify itself here, not slip in.
 //
 // The roster allowance never reaches this prompt: review renders
 // [BuildIdentityLine], naming the reviewer's manager and none of its reports,
 // so the whole turn's budget below adds nothing for a second roster.
 func TestReviewPromptIsSmall(t *testing.T) {
 	t.Parallel()
-	withinBudget(t, "review", BuildReview(lead(), ReviewInput{}).Text, 640)
+	withinBudget(t, "review", BuildReview(lead(), ReviewInput{}).Text, reviewBudget)
 }
 
 // sectionText is sections rendered as one prompt renders them: their lines
@@ -144,13 +155,12 @@ func TestTheBudgetReferencesKeepersFillTheirRoom(t *testing.T) {
 // IT IS MEASURED ON A LEAD OF 500, because the roster is the one section that
 // grows with the company rather than with the diff.
 //
-// Measured at ~3,280 (both prompts' prose with every gated section, the meet
-// contract's ~270 among them, the ~1,000-token roster allowance, the `## Human
-// colleagues` note this fixture triggers, the notes' MemoryNoteTokens and ~30
-// for whom a seat's past spans), ~0.1% under wholeTurnBudget: the next thing
-// that wants room takes it from the allowance, or raises the budget with its
-// reason here. The code sections are charged here, not to the allowance: only
-// a seat of a company hosting code renders them, and the allowance is every lead's.
+// It holds both prompts' prose with every gated section, the ~1,000-token
+// roster allowance, the `## Human colleagues` note this fixture triggers and
+// the notes' MemoryNoteTokens. The next thing that wants room past its step
+// takes it from the allowance, or raises the budget a step with its reason.
+// The code sections are charged here, not to the allowance: only a seat of a
+// company hosting code renders them, and the allowance is every lead's.
 func TestTheWholeTurnStaysUnderBudget(t *testing.T) {
 	t.Parallel()
 	seat := bigLead(500)
@@ -170,10 +180,30 @@ func TestTheWholeTurnStaysUnderBudget(t *testing.T) {
 	}
 }
 
-// wholeTurnBudget is the budget TestTheWholeTurnStaysUnderBudget holds the
-// turn to, and the size its control has to exceed: one number, so the control
-// cannot go on proving the allowance against a budget the assertion left.
-const wholeTurnBudget = 3283
+// The budgets, each a whole number of [budgetStep]s. wholeTurnBudget is also
+// the size TestTheWholeTurnStaysUnderBudget's control has to exceed: one
+// number, so the control cannot go on proving the allowance against a budget
+// the assertion left.
+const (
+	executorBudget  = 2000
+	reviewBudget    = 700
+	wholeTurnBudget = 3500
+)
+
+// EVERY BUDGET IS A WHOLE STEP, so none is set to the measure and rewritten by
+// every change to a prompt ([budgetStep]).
+//
+// Mutation, red: set a budget, or MemoryNoteTokens, to a measured figure.
+func TestEveryBudgetIsAWholeStep(t *testing.T) {
+	t.Parallel()
+	for name, budget := range map[string]int{"executorBudget": executorBudget, "reviewBudget": reviewBudget,
+		"wholeTurnBudget": wholeTurnBudget, "MemoryNoteTokens": MemoryNoteTokens} {
+		if budget%budgetStep != 0 {
+			t.Errorf("%s is %d, not a whole number of %d-token steps: raise it to the next step", name, budget,
+				budgetStep)
+		}
+	}
+}
 
 // THE LADDER, and it is an order rather than a set: a lead reads profiles,
 // then names, then one line telling it where the rest of its team went. A

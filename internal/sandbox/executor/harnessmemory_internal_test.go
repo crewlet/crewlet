@@ -997,14 +997,13 @@ func TestEveryRunnersNoteSaysItsFactsOfItsHarnessNeverOfYou(t *testing.T) {
 }
 
 // EVERY RUNNER'S NOTE, TOGETHER, FITS THE ROOM THE PROMPT'S BUDGET CHARGES
-// ([prompts.MemoryNoteTokens], 283): a chain may name every harness with a
-// note, a keeper's or a vendor's, and a longer note added later fails here
-// rather than past the executor prompt's budget, which is measured with that
-// room and no more. Antigravity CLI's is ~103: its two places, their
-// frontmatter, the 20,000-token rules budget it measured
-// (testdata/agy/1.5.30/memory) and what else its run writes; GitHub Copilot
-// CLI's ~179: the scopes it may be offered and where, whose account that is,
-// who reads it and wrote its recall.
+// ([prompts.MemoryNoteTokens]): a chain may name every harness with a note, a
+// keeper's or a vendor's, and a longer note added later fails here rather than
+// past the executor prompt's budget, which is measured with that room and no
+// more. Antigravity CLI's: its two places, their frontmatter, the
+// 20,000-token rules budget it measured (testdata/agy/1.5.30/memory) and what
+// else its run writes; GitHub Copilot CLI's: the scopes it may be offered and
+// where, whose account that is, who reads it and wrote its recall.
 func TestEveryRunnersMemoryNoteFitsThePromptsRoomTogether(t *testing.T) {
 	t.Parallel()
 	all := memoryNotes(harnessMemory, membersOf(Names())) + "\n" + memoryElsewhere(harnessMemory, Names())
