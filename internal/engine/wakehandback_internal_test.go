@@ -435,6 +435,73 @@ func TestAMessageAlreadyDroppedAsJoinedIsNotHandedBack(t *testing.T) {
 	}
 }
 
+// A DROP REDELIVERED IS DROPPED ON ITS OWN MARK: a node that died between the
+// mark and the ack leaves the delivery to come back, and it is dropped again
+// with nothing more to write, by a ledger that would refuse the write.
+//
+// Mutation: drop dropJoined's early answer, and the redelivery runs.
+func TestAJoinedDeliveryRedeliveredAfterItsMarkIsDroppedAgain(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	r := newRouterRig(t)
+	followUp := r.post(t, "lead", "chat:C1", "and also bump the version", 7)
+	r.readWakes(t, 1)
+	refusing := &ledgerRefusing{Completions: r.ledger}
+	d := &Dispatcher{Completions: refusing, Ledgered: inbox.Ledgered}
+	if surviving, _ := d.dropWorked(ctx, "swe", []*events.Event{followUp}); len(surviving) != 0 {
+		t.Fatal("a delivery its run read runs")
+	}
+	key := handedBackKey(followUp.ID.String())
+	refusing.refused.Store(&key)
+	if surviving, _ := d.dropWorked(ctx, "swe", []*events.Event{followUp}); len(surviving) != 0 {
+		t.Error("a delivery already marked dropped runs when it comes back")
+	}
+}
+
+// A WAKE OF SEVERAL DELIVERIES IS HANDED BACK WHOLE OR NOT AT ALL: with one of
+// them dropped, the hand-back is refused with none marked, the call's other
+// wakes among them, and the run still owes the answer.
+//
+// Mutation: drop handBack's deliveryGone before the marks, and the deliveries
+// still on the inbox are marked.
+func TestAHandBackWithOneDeliveryGoneMarksNone(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	r := newRouterRig(t)
+	first := r.publish(t, "lead", "chat:C1", "bump the version", 7, true)
+	second := r.publish(t, "lead", "chat:C1", "and tag it", 8, true)
+	whole := r.publish(t, "lead", "chat:C1", "ping me after", 9, true)
+	wakeOf := func(evs ...*events.Event) steer.Wake {
+		w := steer.Wake{ID: evs[0].ID.String(), By: "lead", ByKind: iam.ActorHuman,
+			Relation: steer.RelationRequester, OwesAnswer: true, Owes: turn.ToolReply("chatlet").String(),
+			At: evs[0].Timestamp, Text: "bump the version", Conversation: "chat:C1",
+			Label: provenance.Label{Source: provenance.SourceChatThread, Trust: provenance.TrustColleague}}
+		for _, ev := range evs {
+			w.Triggers, w.Keys = append(w.Triggers, ev.ID.String()), append(w.Keys, deliveryKeys(ev)...)
+		}
+		return w
+	}
+	burst, other := wakeOf(first, second), wakeOf(whole)
+	for _, w := range []steer.Wake{burst, other} {
+		if err := r.runs.fileWake(ctx, "run-1", r.job, w); err != nil {
+			t.Fatalf("filing wake %s: %v", w.ID, err)
+		}
+	}
+	r.serveWakes(t, 1)
+	r.runs.claim(ctx, identityOfRun(mustRow(t, r.store, "run-1")), []steer.Wake{burst, other})
+	d := &Dispatcher{Completions: r.ledger, Ledgered: inbox.Ledgered}
+	if surviving, _ := d.dropWorked(ctx, "swe", []*events.Event{first}); len(surviving) != 0 {
+		t.Fatal("a delivery its run read runs")
+	}
+	r.refusedAsGone(t, r.runs.handBack(ctx, "run-1", r.job, []string{burst.ID, other.ID}), "run-1", burst.ID)
+	for _, ev := range []*events.Event{first, second, whole} {
+		if key := handedBackKey(ev.ID.String()); wasHandedBack(r.ledger.WorkedBy(ctx, "swe", []string{key}),
+			ev.ID.String()) {
+			t.Errorf("the refused hand-back marked delivery %s", ev.ID)
+		}
+	}
+}
+
 // racingLedger is a completion ledger on which another writer records key, as
 // first, just before the caller's own record of it: past its check.
 type racingLedger struct {
