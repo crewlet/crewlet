@@ -2542,11 +2542,23 @@ func refusedPiecePath(err error, path, what string) (string, sandbox.WithheldRea
 	var refused *sandbox.PathRefusedError
 	switch {
 	case errors.As(err, &notRegular):
-		return fmt.Sprintf("%s (%s) %s", what, path, notRegular.Reason()), sandbox.WithheldNotRegular
+		return fmt.Sprintf("%s (%s) %s", what, refusedAt(path, notRegular.Path), notRegular.Reason()),
+			sandbox.WithheldNotRegular
 	case errors.As(err, &refused):
-		return fmt.Sprintf("%s (%s) %s", what, path, refused.Reason()), sandbox.WithheldUnreachable
+		return fmt.Sprintf("%s (%s) %s", what, refusedAt(path, refused.Path), refused.Reason()),
+			sandbox.WithheldUnreachable
 	}
 	return "", ""
+}
+
+// refusedAt is path as its refusal names it: through a link out of the home
+// the refusal is the target's, its Path the target, so both are named, the
+// path asked first, never the target alone.
+func refusedAt(path, target string) string {
+	if path == "" || target == "" || target == path {
+		return path
+	}
+	return path + ", a link to " + target
 }
 
 // refusedRecord is why a count's or a total's read failed where the box
