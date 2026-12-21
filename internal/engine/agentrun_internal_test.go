@@ -876,6 +876,66 @@ func TestALaunchTheFloorRefusesAnnouncesNoHandOff(t *testing.T) {
 	refusedCleanly(t, e, "t1", jobs)
 }
 
+// A TURN OWING PAST THE ROW'S BOUND IS ABANDONED, RECORDED, NEVER RETRIED. A
+// coalesced partition of mixed surfaces (vendors addressed directly, and chats
+// a tracker's decision promised) owes one answer on each, one past what a run's
+// row holds: the launch refuses it for good, before any row or box, and the
+// dispatcher acks the trigger and notes why, rather than redelivering it into
+// the same refusal or leaving the run half-written.
+//
+// Mutation: drop the refusal's permanent mark, and the delivery is retried.
+func TestATurnOwingPastTheRowsBoundIsAbandonedNotRetried(t *testing.T) {
+	t.Parallel()
+	c, seat := executorCompany(t)
+	e, jobs := launchRig(t, c, bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil),
+		Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
+	}))
+	evs := make([]*events.Event, sandbox.MaxOwedAnswers+1)
+	for i := range evs {
+		n := types.ExternalNotification{NotificationSource: fmt.Sprintf("vendor-%d", i),
+			SourceEventType: "message", Sender: "ana", Body: "a prompt", Addressed: true}
+		if i%2 == 1 {
+			n.NotificationSource, n.Addressed, n.Owes = "jira", false, fmt.Sprintf("chat-%d", i)
+		}
+		evs[i] = events.New(n, events.TraceContext{})
+	}
+	reply := ReplyFor(evs)
+	if owed := len(reply.AlsoStrings()) + 1; owed != sandbox.MaxOwedAnswers+1 {
+		t.Fatalf("the partition owes %d answers, want %d", owed, sandbox.MaxOwedAnswers+1)
+	}
+	l := launcherOn(e, c, seat, "t1")
+	l.turn.Reply, l.turn.ReplyAlso = reply.String(), reply.AlsoStrings()
+	var (
+		launchErr error
+		noted     []string
+	)
+	d := &Dispatcher{
+		Observe: func(_ context.Context, ev *events.Event) {
+			if skipped, ok := events.DataAs[*types.TurnTriggerSkipped](ev); ok && skipped != nil {
+				noted = append(noted, skipped.Reason)
+			}
+		},
+		Turn: func(ctx context.Context, _ Request) (turn.Result, error) {
+			_, launchErr = l.LaunchExecutor(ctx, launchRequest(l, nil))
+			// AS THE RUNNER WRAPS IT on its way to the dispatcher.
+			return turn.Result{}, fmt.Errorf("runner: %s: launching the executor's run: %w",
+				phase.Execute, launchErr)
+		},
+	}
+	got := d.Dispatch(t.Context(), seat.Handle(), evs)
+	if !errors.Is(launchErr, turn.ErrPermanent) || !strings.Contains(launchErr.Error(), "MaxOwedAnswers") {
+		t.Fatalf("the launch answered %v, want a refusal for good naming the bound", launchErr)
+	}
+	if got.Outcome != queue.OutcomeAck {
+		t.Errorf("the delivery's outcome is %v, want it acked as abandoned rather than retried", got.Outcome)
+	}
+	if len(noted) != len(evs) || !strings.Contains(noted[0], "MaxOwedAnswers") {
+		t.Errorf("the abandoned trigger was noted %d times (%q), want each of its %d events, "+
+			"naming the bound", len(noted), noted, len(evs))
+	}
+	refusedCleanly(t, e, "t1", jobs)
+}
+
 // The floor's three answers, at the boundary the launch asks them at.
 func TestTheExecutorFloorIsThreeValued(t *testing.T) {
 	t.Parallel()

@@ -477,3 +477,28 @@ func newTriageRigFor(t *testing.T, r *routerRig, runs ...llmtest.Run) *routerRig
 	r.e.sessions = host
 	return r
 }
+
+// A LEAD'S NOTE OWES ONE ANSWER, AND A BURST OWING TWO IS FILED AS TWO NOTES.
+// The note is cut before the first wake owing another surface, which waits
+// for the next note rather than being folded into this one's obligation or
+// dropped from it; a burst owing nothing owes nothing.
+//
+// Mutation: let a note hold a second answer, or file it owing none, and this
+// goes red.
+func TestALeadsNoteOwesOneAnswerAndABurstOwingTwoIsTwoNotes(t *testing.T) {
+	t.Parallel()
+	burst := []steer.Wake{{Owes: "tool:slack"}, {Owes: ""}, {Owes: "tool:slack"}, {Owes: "tool:jira"}, {Owes: "tool:slack"}}
+	held := oneAnswer(burst)
+	if held != 3 {
+		t.Fatalf("the first note holds %d of the burst, want the 3 before the jira answer", held)
+	}
+	if got := burstOwes(burst[:held]); got != "tool:slack" {
+		t.Errorf("the first note owes %q, want tool:slack", got)
+	}
+	if rest := burst[held:]; oneAnswer(rest) != 1 || burstOwes(rest[:1]) != "tool:jira" {
+		t.Errorf("the next note holds %d owing %q, want the jira wake alone", oneAnswer(rest), burstOwes(rest[:1]))
+	}
+	if got := burstOwes([]steer.Wake{{Owes: ""}, {Owes: "none"}}); got != "" {
+		t.Errorf("a burst owing nothing files a note owing %q, want nothing", got)
+	}
+}

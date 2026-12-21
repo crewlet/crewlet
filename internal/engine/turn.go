@@ -1016,6 +1016,7 @@ func (d *Dispatcher) recordUnrun(ctx context.Context, handle string, evs []*even
 				"error", err, "detail", "the trigger may be redelivered and run")
 		}
 	}
+	d.handedBackWorked(ctx, handle, evs, d.now())
 }
 
 // errConversationHeld is why a held conversation's wake was settled unrun.
@@ -1063,6 +1064,7 @@ func (d *Dispatcher) stopped(ctx context.Context, handle string, req Request, ca
 						"turn a person stopped once the seat is resumed")
 			}
 		}
+		d.handedBackWorked(ctx, handle, req.Events, now)
 	}
 	if d.Observe != nil {
 		var role, agentID string
@@ -1486,7 +1488,15 @@ func (d *Dispatcher) dropWorked(ctx context.Context, handle string, evs []*event
 			continue
 		}
 		chat, edit, isChat := chatKeyOf(ev)
+		id := ev.ID.String()
 		switch {
+		// HANDED BACK BY THE RUN THAT READ IT, FIRST: the read's claim and
+		// whatever it read through stand on the ledger, and the delivery is
+		// its own turn's until that turn records it worked.
+		case marked[handedBackKey(id)] && !marked[handedBackWorkedKey(id)]:
+			out = append(out, ev)
+		case marked[handedBackKey(id)]:
+			skip(ev.ID, skipWorked)
 		case marked[joinedKey(ev.ID.String())]:
 			skip(ev.ID, skipJoined)
 		case marked[steeredKey(ev.ID.String())]:
@@ -1522,15 +1532,18 @@ func deliveryKeys(ev *events.Event) []string {
 
 // markedOf is which of evs a running turn took while its run held the seat, by
 // the mark it recorded: read as a wake ([joinedKey]), filed as its lead's steer
-// note ([steeredKey]), or absorbed by its triage ([absorbedKey]). Asked only of
-// those whose own key is worked, so a dispatch no turn worked any trigger of
-// reads the ledger no more than it did.
+// note ([steeredKey]), or absorbed by its triage ([absorbedKey]); and which it
+// handed back, and whether the turn of its own worked it since
+// ([handedBackKey], [handedBackWorkedKey]). Asked only of those whose own key
+// is worked, so a dispatch no turn worked any trigger of reads the ledger no
+// more than it did.
 func (d *Dispatcher) markedOf(ctx context.Context, handle string, evs []*events.Event,
 	worked map[string]bool) map[string]bool {
 	var keys []string
 	for _, ev := range evs {
 		if id := ev.ID.String(); d.ledgered(ev.Type) && worked[workkey.Derive([]string{id})] {
-			keys = append(keys, joinedKey(id), steeredKey(id), absorbedKey(id))
+			keys = append(keys, joinedKey(id), steeredKey(id), absorbedKey(id), handedBackKey(id),
+				handedBackWorkedKey(id))
 		}
 	}
 	if len(keys) == 0 || d.Completions == nil {
@@ -1570,8 +1583,37 @@ func (d *Dispatcher) recordWorked(ctx context.Context, handle string, req Reques
 				break
 			}
 		}
+		d.handedBackWorked(ctx, handle, req.Events, now)
 	}
 	d.advanceSeen(ctx, handle, req.Events)
+}
+
+// handedBackWorked records each of evs a running run handed back
+// ([handedBackKey]) worked by the turn that settles it, its own
+// ([handedBackWorkedKey]): its own key was recorded by the run's read, so
+// without this a redelivery would run it again. One ledger read, and a write
+// only for those handed back. FAILS OPEN, like every completion write.
+func (d *Dispatcher) handedBackWorked(ctx context.Context, handle string, evs []*events.Event, now time.Time) {
+	var keys []string
+	for _, ev := range evs {
+		if ev != nil && d.ledgered(ev.Type) {
+			keys = append(keys, handedBackKey(ev.ID.String()))
+		}
+	}
+	if len(keys) == 0 {
+		return
+	}
+	handed := d.Completions.Worked(ctx, handle, keys)
+	for _, ev := range evs {
+		if ev == nil || !handed[handedBackKey(ev.ID.String())] {
+			continue
+		}
+		if err := d.Completions.Record(ctx, handle, handedBackWorkedKey(ev.ID.String()), "", now); err != nil {
+			log.WarnContext(ctx, "completion_not_recorded", "seat", handle, "error", err,
+				"detail", "a message a running run handed back may run its own turn again if redelivered")
+			return
+		}
+	}
 }
 
 func (d *Dispatcher) conditions(handle string) inbox.Conditions {
@@ -1947,7 +1989,7 @@ func triggerTrace(evs []*events.Event) events.TraceContext {
 // DERIVED FROM THE TRIGGER, not from the model's say: a declared `skip` on a
 // direct @mention read like the message never arriving. STRONGEST WINS across a coalesced partition, in any arrival order, so a
 // merge cannot launder an obligation: [turn.ReplyTool] beats [turn.ReplyEngine]
-// beats [turn.ReplyNone]. A tool obligation is the one the engine ENFORCES
+// beats [turn.ReplyNone], and every tool answer owed is held ([turn.Reply.With]). A tool obligation is the one the engine ENFORCES
 // ([turn.Check], [turn.OverrideDone]); an A2A ask is answered from the
 // artifact either way, and engine would let the turn end in text a tool-side
 // requester never sees. The inbox builds no such partition today
@@ -2019,30 +2061,9 @@ func ReplyFor(evs []*events.Event) turn.Reply {
 			// is already closed. Nobody is waiting on what this turn does
 			// with it.
 		}
-		out = strongerReply(out, owed)
+		out = out.With(owed)
 	}
 	return out
-}
-
-// strongerReply is out with owed merged in as [ReplyFor] merges a partition's:
-// a stronger kind wins, and A PICKUP'S ITEM SURVIVES A MERGE with another tool
-// obligation, the typed answer it owes being the stricter; otherwise out
-// stands. Also how a wake a run read joins its turn's (ADR-0167).
-func strongerReply(out, owed turn.Reply) turn.Reply {
-	if replyRank[owed.Kind] > replyRank[out.Kind] ||
-		owed.Kind == out.Kind && out.Item == "" && owed.Item != "" {
-		return owed
-	}
-	return out
-}
-
-// replyRank orders the obligations for [ReplyFor]: the one the engine
-// enforces outranks the one it answers itself, and both outrank none. A
-// value not in the map ranks zero, below every real obligation.
-var replyRank = map[turn.ReplyKind]int{
-	turn.ReplyNone:   1,
-	turn.ReplyEngine: 2,
-	turn.ReplyTool:   3,
 }
 
 // accessReviewsOnly reports a delivery made only of access reviews.

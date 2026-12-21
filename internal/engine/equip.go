@@ -126,6 +126,8 @@ func (e *Engine) equip(ctx context.Context, c *Company) error {
 		c.AskTool = tool
 	}
 	c.FinishTool = builtin.NewFinishRun(runAsks{engine: e})
+	// AND ITS HAND-BACK of a message it was given, through the run steers.
+	c.HandBackTool = builtin.NewHandBack(runHandBacks{engine: e})
 	// AND THE RUNS IN FLIGHT AROUND IT, which it lists, messages and waits
 	// for through the same rows (ADR-0176).
 	if desk := newRunsDesk(e); desk != nil {

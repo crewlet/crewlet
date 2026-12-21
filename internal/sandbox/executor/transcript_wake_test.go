@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
+	"github.com/crewlet/crewlet/internal/toolname"
 )
 
 // wakeMessage is a wake from bob as the engine hands one to a running job, its
@@ -45,6 +46,33 @@ func TestTheStandingInstructionQuotesTheHeadingAWakeOpensWith(t *testing.T) {
 		if instruction := reader.NoteInstruction(); !strings.Contains(instruction, quoted) {
 			t.Errorf("%s's instruction does not quote the heading a wake opens with (%s):\n%s", h.Name(), quoted,
 				instruction)
+		}
+	}
+}
+
+// EVERY RUNNER'S STANDING INSTRUCTION SAYS WHAT A RUN DOES WITH ANOTHER
+// WRITER'S MESSAGE: information that may also be a request, folded in where the
+// task covers it and answered where it asks; what it asks beyond the task
+// escalated or handed back by its id; one read after submit_work answered or
+// handed back.
+//
+// Mutation: drop any of those sentences from steerInstructionTail, and this
+// goes red.
+func TestTheStandingInstructionSaysWhatARunDoesWithAnotherWritersMessage(t *testing.T) {
+	t.Parallel()
+	for _, h := range executor.Registered() {
+		reader, reads := h.(interface{ NoteInstruction() string })
+		if !reads {
+			continue
+		}
+		instruction := reader.NoteInstruction()
+		for _, said := range []string{"its id", "may also be a request", "fold it into the work",
+			"answer it where it was written where it asks", "escalate it, or hand it back with `" +
+				toolname.HandBack + "` by its id", "One read after `" + toolname.SubmitWork +
+				"` is answered, then `" + toolname.SubmitWork + "` called again, or handed back."} {
+			if !strings.Contains(instruction, said) {
+				t.Errorf("%s's instruction does not say %q", h.Name(), said)
+			}
 		}
 	}
 }

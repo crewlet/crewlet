@@ -384,7 +384,7 @@ func (t turnTelemetry) runnerTurn(company *Company,
 			// same reason: a resumed turn sees neither its trigger nor
 			// this frame, so both have to reach the row from here.
 			Task:  task,
-			Reply: reply.String(),
+			Reply: reply.String(), ReplyAlso: reply.AlsoStrings(),
 			// What a run it launches is listed under, where the brief above
 			// would show a person its fence lines.
 			Title: t.title,

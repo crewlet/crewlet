@@ -284,7 +284,8 @@ func TestALostTurnEndsAsLostOnTheExecutorLog(t *testing.T) {
 //
 // Mutation: read the current round's calls alone, answer an elided log with a
 // definite no, read an unread log as empty, ignore the identities, or ignore
-// the calls in flight, and a row below misreports the reply.
+// the calls in flight, or read the row's head answer alone or name its surface
+// alone, and a row below misreports the reply.
 func TestAStopsAccountReadsEveryRoundsCalls(t *testing.T) {
 	t.Parallel()
 	e, _ := loggingEngine(t)
@@ -332,6 +333,23 @@ func TestAStopsAccountReadsEveryRoundsCalls(t *testing.T) {
 	if inFlight.Delivered || !inFlight.DeliveryUnknown {
 		t.Fatalf("a log holding a call still in flight ended %+v, want whether it replied not known", inFlight)
 	}
+	// EVERY ANSWER THE ROW OWES, the further ones off their own key: a reply on
+	// the vendor alone leaves the jira answer owed.
+	if err := company.Tools.Register(namedTool("jira_comment"), tools.Origin("jira")); err != nil {
+		t.Fatalf("registering the second delivering tool: %v", err)
+	}
+	two := run
+	two.ReplyAlso = []string{turn.ToolReply("jira").String()}
+	for calls, want := range map[string]bool{"vendor_post": false, "vendor_post jira_comment": true} {
+		got := e.runEnding(t.Context(), company, two, sandbox.RunCalls{Log: sandbox.BridgeLog{
+			PriorCalls: strings.Fields(calls)}}, colleagueAnswer{})
+		if got.Delivered != want || got.DeliveryUnknown {
+			t.Errorf("a turn owing the vendor and jira that called %s ended %+v, want delivered = %v", calls, got, want)
+		}
+		if got.DeliveredTo != "vendor" || !slices.Equal(got.DeliveredAlso, []string{"jira"}) {
+			t.Errorf("the ending names %q and %v, want the vendor and jira", got.DeliveredTo, got.DeliveredAlso)
+		}
+	}
 }
 
 // A LOST OR STOPPED PICKUP'S RUN IS HELD TO ITS ITEM (ADR-0122): a comment the
@@ -363,19 +381,19 @@ func TestALostPickupsRunIsHeldToItsItem(t *testing.T) {
 		{"a read that failed", "", errors.New("no data node answered"), false, false},
 		{"an answer this build does not know", "pondered", nil, false, false},
 	} {
-		delivered, known := heldToItem(t.Context(), "turn-1", "w-1", true, true, read(c.answer, c.err))
+		delivered, known := heldToItem(t.Context(), "turn-1", []string{"w-1"}, true, true, read(c.answer, c.err))
 		if delivered != c.delivered || known != c.known {
 			t.Errorf("%s: delivered %v known %v, want %v and %v", c.name, delivered, known,
 				c.delivered, c.known)
 		}
 	}
 	before := reads
-	if delivered, known := heldToItem(t.Context(), "turn-1", "w-1", false, true,
+	if delivered, known := heldToItem(t.Context(), "turn-1", []string{"w-1"}, false, true,
 		read(types.PickupTyped, nil)); delivered || !known || reads != before {
 		t.Errorf("a run whose calls delivered nothing: delivered %v known %v after %d reads",
 			delivered, known, reads-before)
 	}
-	if delivered, known := heldToItem(t.Context(), "turn-1", "", true, true, nil); !delivered || !known {
+	if delivered, known := heldToItem(t.Context(), "turn-1", nil, true, true, nil); !delivered || !known {
 		t.Errorf("a turn with no pickup's item: delivered %v known %v, want its calls' answer",
 			delivered, known)
 	}
@@ -852,5 +870,35 @@ func TestAResumedTurnThatPanicsOnceBegunEndsFailed(t *testing.T) {
 				t.Fatalf("recorded %+v, want the turn failed, saying it panicked, redacted", ends)
 			}
 		})
+	}
+}
+
+// AN ENDING NAMES EACH SURFACE A REPLY WAS OWED ON ONCE, its head's first: a
+// pickup's item owes no surface of its own, so the first that names one leads,
+// and items owed on one surface name it once.
+//
+// Mutation: name the head alone, or a surface twice, and this goes red.
+func TestAnEndingNamesEachOwedSurfaceOnce(t *testing.T) {
+	t.Parallel()
+	pickup := turn.Reply{Kind: turn.ReplyTool, Item: "w-1"}
+	for _, c := range []struct {
+		reply turn.Reply
+		head  string
+		also  []string
+	}{
+		{turn.NoReply(), "", nil},
+		{turn.EngineReply(), replyA2A, nil},
+		{turn.ToolReply("slack").With(turn.ToolReply("jira")).With(turn.ToolReply("slack")), "slack", []string{"jira"}},
+		{pickup.With(turn.ToolReply("slack")).With(turn.ToolReply("jira")), "slack", []string{"jira"}},
+		// TWO ITEMS OWED ON ONE SURFACE are two answers and one surface.
+		{turn.ParseReply("tool:jira@w-1").With(turn.ParseReply("tool:jira@w-2")).With(turn.ToolReply("slack")),
+			"jira", []string{"slack"}},
+		{turn.ParseReply("tool:jira@w-1").With(turn.ToolReply("slack")).With(turn.ParseReply("tool:slack@w-2")),
+			"jira", []string{"slack"}},
+	} {
+		head, also := replySurfaces(c.reply)
+		if head != c.head || !slices.Equal(also, c.also) {
+			t.Errorf("a reply owing %v names %q and %v, want %q and %v", c.reply.Owed(), head, also, c.head, c.also)
+		}
 	}
 }

@@ -54,6 +54,33 @@ func TestAWakeIsHandedInItsWritersFence(t *testing.T) {
 	}
 }
 
+// A WAKE STATES THE ID `hand_back_message` TAKES, OUTSIDE ITS FENCE, AND ONE THE RUN
+// HANDED BACK SAYS SO INSTEAD: a continued session told it again owes it
+// nothing, and is never offered it to hand back twice.
+//
+// Mutation: drop the id from the engine's line, or state it for a wake handed
+// back, and this goes red.
+func TestAWakeStatesItsIDOrThatItWasHandedBack(t *testing.T) {
+	t.Parallel()
+	token := provenance.NewBoundary()
+	w := steer.Wake{ID: "0f4c2a1e-3b5d-4e6f-8a9b-0c1d2e3f4a5b", By: "ceo", Relation: steer.RelationColleague,
+		Conversation: "chat:C1", OwesAnswer: true, Text: "can you also update the changelog?",
+		Label: provenance.Label{Source: provenance.SourceChatThread, Trust: provenance.TrustColleague}}
+	msg := WakeMessage(w, token, "chat:C1")
+	outside := msg
+	for _, f := range provenance.Fences(msg, token) {
+		outside = strings.Replace(outside, f, "", 1)
+	}
+	if !strings.Contains(outside, "Its id is `"+w.ID+"`.") {
+		t.Errorf("the wake does not state its id outside its fence:\n%s", msg)
+	}
+	w.HandedBack = true
+	back := WakeMessage(w, token, "chat:C1")
+	if strings.Contains(back, w.ID) || !strings.Contains(back, "This run handed it back with `hand_back_message`") {
+		t.Errorf("a wake the run handed back is not told so, or offers its id again:\n%s", back)
+	}
+}
+
 // A WAKE ITEM STATES ITS WRITER, THEIR RELATION AND WHOSE APPS THE RUN HOLDS,
 // outside the fence and as the engine stamped them: a seat by the chart's
 // label, an outside writer by platform and account with the name it shows

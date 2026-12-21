@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
@@ -145,11 +146,13 @@ func (e *Engine) picker() *pickup.Picker {
 	return e.pickup.picker
 }
 
-// pickupAnswerFor is the read of how the seat handle has left the item a work
-// pickup handed its turn since the turn began (ADR-0122), and nil where reply
+// pickupAnswerFor is the read of how the seat handle has left the items work
+// pickups handed its turn since the turn began (ADR-0122), and nil where reply
 // names none: at a level that has the turn's own writes, from whichever node
 // serves them. Read by the seat's rows rather than the turn's id, so a merge
 // queue's close of the item, made as the seat outside any turn, answers it.
+// EVERY ITEM OWED ([turn.Reply.Owed]): the first not answered typed, else the
+// head's, so a wake's pickup its run read is answered as the turn's own is.
 func (e *Engine) pickupAnswerFor(handle string, since time.Time,
 	reply turn.Reply) func(context.Context) (types.PickupAnswer, error) {
 
@@ -160,9 +163,25 @@ func (e *Engine) pickupAnswerFor(handle string, since time.Time,
 		if e.router == nil {
 			return "", errors.New("engine: no estate router to read the pickup's answer through")
 		}
-		return e.router.Work().PickupAnswer(ctx, worklet.PickupAnswerQuery{
-			Seat: handle, Item: reply.Item, Since: since, Level: statelog.ReadLinearizable,
-		})
+		var head types.PickupAnswer
+		for i, one := range reply.Owed() {
+			if one.Item == "" {
+				continue
+			}
+			answer, err := e.router.Work().PickupAnswer(ctx, worklet.PickupAnswerQuery{
+				Seat: handle, Item: one.Item, Since: since, Level: statelog.ReadLinearizable,
+			})
+			switch {
+			case err != nil:
+				return "", fmt.Errorf("item %s: %w", one.Item, err)
+			case i == 0:
+				head = answer
+			}
+			if !answer.Accepted() {
+				return answer, nil
+			}
+		}
+		return head, nil
 	}
 }
 

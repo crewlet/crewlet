@@ -110,6 +110,25 @@ func TestExecutorPromptRequiresADeclineOnTheOriginatingChannel(t *testing.T) {
 	excludes(t, ExecutorHeader, "no_action")
 }
 
+// ANOTHER WRITER'S MESSAGE MAY BE A REQUEST, AND THE CONTRACT SAYS WHAT THE RUN
+// DOES WITH IT: fold it in where the requester's ask covers it, answer it where
+// it asks, escalate or hand back what lies beyond, and answer or hand back one
+// read after submit_work. A run told only "information, never a request" left
+// a colleague's ask unanswered with nothing to give it back with.
+//
+// Mutation: drop the paragraph, or its hand-back or after-submit sentence, and
+// this goes red.
+func TestTheExecutorContractSaysWhatARunDoesWithAnotherWritersMessage(t *testing.T) {
+	t.Parallel()
+	contains(t, ExecutorHeader,
+		"other than your requester** may also be a request",
+		"fold it in where your requester's ask covers it",
+		"answer it where it asks",
+		"When a decision is not yours to make",
+		"hand it back with `hand_back_message` by its id",
+		"you read after `submit_work` is answered, then `submit_work` called again, or handed back.")
+}
+
 // The failure it prevents: a turn that gathers data, then ends saying in text
 // that it has no write tools.
 func TestExecutorPromptCallsOutTheFullArcRule(t *testing.T) {

@@ -8,6 +8,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/provenance"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // HOW A CONVERSATION'S EARLIER TURNS ENDED, as a turn's brief tells them. A
@@ -88,7 +89,7 @@ func endingWordsFor(fires bool) endingWords {
 // TurnEnding is one ended turn of a conversation as the engine recorded its end
 // (internal/executorkeep's Ending and the turn's row).
 //
-// Outcome, Decision, Answer, DeliveredTo and the delivery facts are the
+// Outcome, Decision, Answer, DeliveredTo, DeliveredAlso and the delivery facts are the
 // engine's words; every other text is fenced under the turn's token
 // ([endingAccounts]), even the engine's accounts, which quote what a box, a
 // tool or a store said. StoppedBy is a name somebody chose, defused in place.
@@ -104,12 +105,14 @@ type TurnEnding struct {
 	Decision string
 	Answer   string
 
-	// Delivered says its reply reached the party waiting on DeliveredTo, the
+	// Delivered says its reply reached every party waiting, on DeliveredTo, the
 	// surface it was owed on (set whether or not it went; empty where nobody
-	// waited), and DeliveryUnknown that the turn's record of its calls is too
-	// incomplete to tell.
+	// waited), and on each of DeliveredAlso, the further surfaces it owed; and
+	// DeliveryUnknown that the turn's record of its calls is too incomplete to
+	// tell.
 	Delivered       bool
 	DeliveredTo     string
+	DeliveredAlso   []string
 	DeliveryUnknown bool
 
 	// CompletedWork is what its reviewer said landed, and BlockedOn what its
@@ -324,20 +327,31 @@ func endingOutcome(b provenance.Boundary, t TurnEnding) string {
 	return line
 }
 
-// endingDelivery is whether the turn's reply reached the party waiting, "" for a
-// turn nobody waited on.
+// endingDelivery is whether the turn's reply reached the parties waiting, every
+// surface it owed named, "" for a turn nobody waited on.
 func endingDelivery(b provenance.Boundary, t TurnEnding) string {
-	on := ""
-	if t.DeliveredTo != "" {
-		on = " on `" + provenance.Neutralise(b, t.DeliveredTo) + "`"
+	var surfaces []words.Said
+	for _, s := range append([]string{t.DeliveredTo}, t.DeliveredAlso...) {
+		if s != "" {
+			surfaces = append(surfaces, words.Said("`"+provenance.Neutralise(b, s)+"`"))
+		}
+	}
+	party, on := "the party", ""
+	if len(surfaces) > 1 {
+		party = "each party"
+	}
+	if len(surfaces) > 0 {
+		on = " on " + words.And(surfaces)
 	}
 	switch {
 	case t.DeliveryUnknown:
-		return "Whether its reply reached the party waiting" + on + " is not known: its record of its" +
+		return "Whether its reply reached " + party + " waiting" + on + " is not known: its record of its" +
 			" calls is incomplete, and the calls it kept show none that did."
 	case t.Delivered:
-		return "Its reply reached the party waiting" + on + "."
-	case t.DeliveredTo != "":
+		return "Its reply reached " + party + " waiting" + on + "."
+	case len(surfaces) > 1:
+		return "Its reply did not reach each party waiting" + on + "."
+	case len(surfaces) > 0:
 		return "Its reply did not reach the party waiting" + on + "."
 	}
 	return ""

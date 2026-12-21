@@ -2289,15 +2289,15 @@ func resumeInputFor(in resumeInput, reply turn.Reply) turn.Input {
 // ([sandbox.ErrResumeUnavailable]). The package doc's "A resume another node or
 // build can make" says why.
 func resumeReply(run sandbox.PendingRun) (turn.Reply, error) {
-	reply := turn.ParseReply(run.Reply)
+	reply := turn.ParseReply(run.Reply).WithAlso(run.ReplyAlso)
 	if !reply.Valid() {
 		routed := sandbox.ErrResumeElsewhere
 		if run.Reply == "" {
 			routed = sandbox.ErrResumeUnavailable
 		}
 		return turn.Reply{}, fmt.Errorf(
-			"%w: run %s carries reply %q, which is not one of %q, %q or %q",
-			routed, run.TurnID, run.Reply,
+			"%w: run %s carries reply %q with further answers %s, which is not one of %q, %q or %q",
+			routed, run.TurnID, run.Reply, words.And(run.ReplyAlso),
 			turn.ReplyNone, turn.ReplyTool, turn.ReplyEngine)
 	}
 	return reply, nil
@@ -2593,7 +2593,7 @@ func sandboxTurnRef(ctx context.Context, t *turnctx.Turn, role string,
 		// The delivery obligation, so the resumed turn knows whether
 		// anybody is waiting: it sees neither its trigger nor this frame,
 		// and the row is the only place this can reach it from.
-		Reply: t.Reply,
+		Reply: t.Reply, ReplyAlso: t.ReplyAlso,
 		// AND THE ITEM, for the same reason: the resumed turn is charged
 		// to what this one was on, and has no trigger to resolve it from.
 		WorkItem: t.WorkItem, Answered: slices.Clone(t.Answered),

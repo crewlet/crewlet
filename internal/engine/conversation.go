@@ -324,6 +324,7 @@ func turnEndingOf(s executordomain.Session) prompts.TurnEnding {
 	}
 	t.Outcome, t.Decision, t.Answer = string(e.Outcome), e.Decision, e.Answer
 	t.Delivered, t.DeliveredTo, t.DeliveryUnknown = e.Delivered, e.DeliveredTo, e.DeliveryUnknown
+	t.DeliveredAlso = e.DeliveredAlso
 	t.CompletedWork, t.BlockedOn = e.CompletedWork, e.BlockedOn
 	t.StoppedBy, t.StopReason, t.Failure = e.StoppedBy, e.StopReason, e.Failure
 	// THE UNKEPT CAPTURE AS THE REDACTION SHOWS IT, which is as it stands on
