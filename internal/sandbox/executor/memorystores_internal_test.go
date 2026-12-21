@@ -136,7 +136,7 @@ func TestAStoreATakeCannotKeepIsNamedWithItsSize(t *testing.T) {
 	}{
 		"no SQLite file": {files: map[string]string{"": noise, "-wal": "log"}, size: len(noise) + 3},
 		"a write that did not end": {files: map[string]string{"": storeFixture(t, "wal-only.store"),
-			"-journal": "journal"}, size: len(storeFixture(t, "wal-only.store"))},
+			"-journal": hotJournalFile}, size: len(storeFixture(t, "wal-only.store"))},
 		"no room on the node": {files: map[string]string{"": storeFixture(t, "wal-only.store")}, full: true,
 			size: len(storeFixture(t, "wal-only.store"))},
 	} {
@@ -166,6 +166,62 @@ func TestAStoreATakeCannotKeepIsNamedWithItsSize(t *testing.T) {
 				t.Errorf("the refused store left %d bytes of the spool room and %d of the rebuild room taken", spool, rebuilt)
 			}
 		})
+	}
+}
+
+// A STORE WHOSE JOURNAL'S WRITE ENDED IS TAKEN: journal_mode=PERSIST leaves the
+// file beside the store between writes. Mutation: refuse every journal.
+func TestAStoreBesideAnEndedJournalIsTaken(t *testing.T) {
+	t.Parallel()
+	r, box, _ := memoryBox(t)
+	home := PathsFor(box).Home
+	restoreStored(t, r, box)
+	put(t, home, declaredAt, storeFixture(t, "agy-1.5.30.store"))
+	put(t, home, declaredAt+"-journal", endedJournalFile)
+	take := takeStored(t, r, box, (&storeRoom{}).memoryRoom(t.TempDir()))
+	if len(take.Changes) != 1 || take.Changes[0].Path != declaredAt || !take.LeftOut.Empty() {
+		t.Errorf("the take hands on %+v and left out %+v, want the store and nothing", take.Changes, take.LeftOut)
+	}
+}
+
+// A TAKE OF A JOB THAT STILL RUNS MEASURES A STORE AND REBUILDS NONE: handed no
+// room, it names one the run made or changed still_running with its bytes and
+// its log's, and says nothing of one still as the launch restored it.
+//
+// Mutations, each red: name every store; refuse the store instead; size it
+// without its log; hand the store on.
+func TestATakeOfARunningJobMeasuresItsStores(t *testing.T) {
+	t.Parallel()
+	body := storeFixture(t, "wal-only.store")
+	stored := sandbox.HarnessMemoryFile{Path: declaredAt, Store: &sandbox.HarnessStore{Size: int64(len(body)),
+		Digest: executorkeep.FileDigest(body), Open: func(context.Context) (io.ReadCloser, error) {
+			return io.NopCloser(strings.NewReader(body)), nil
+		}}}
+	for name, c := range map[string]struct {
+		restored []sandbox.HarnessMemoryFile
+		files    map[string]string
+		size     int
+	}{
+		"left as restored":    {restored: []sandbox.HarnessMemoryFile{stored}},
+		"a write in its log":  {restored: []sandbox.HarnessMemoryFile{stored}, files: map[string]string{"-wal": "log"}, size: len(body) + 3},
+		"changed in place":    {restored: []sandbox.HarnessMemoryFile{stored}, files: map[string]string{"": body + "more"}, size: len(body) + 4},
+		"made by the run":     {files: map[string]string{"": body}, size: len(body)},
+		"a write still going": {files: map[string]string{"": body, "-journal": hotJournalFile}, size: len(body)},
+	} {
+		r, box, _ := memoryBox(t)
+		restoreStored(t, r, box, c.restored...)
+		for side, content := range c.files {
+			put(t, PathsFor(box).Home, declaredAt+side, content)
+		}
+		take := takeStored(t, r, box, nil)
+		var want []executorkeep.LeftOut
+		if c.size > 0 {
+			want = []executorkeep.LeftOut{{Path: declaredAt, Why: executorkeep.LeftStillRunning, Size: int64(c.size)}}
+		}
+		if len(take.Changes) != 0 || len(take.Stores) != 0 || !slices.Equal(take.LeftOut.Files, want) {
+			t.Errorf("%s: the take hands on %+v and left out %+v, want nothing and %+v", name, take.Changes,
+				take.LeftOut.Files, want)
+		}
 	}
 }
 

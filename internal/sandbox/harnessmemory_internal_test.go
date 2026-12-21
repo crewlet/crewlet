@@ -1,11 +1,15 @@
 package sandbox
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -213,9 +217,10 @@ func agents(prefix string, n int) []provenance.Author {
 // OUT WHERE IT IS NOT. A stop whose end (its ask, then its kill) ended the job
 // applies what the run changed; one whose job outlived even its kill hands on
 // every changed file named still_running and changes none, so the log keeps
-// the naming and no merge trusts a file a harness may be mid-way through.
+// the naming and no merge trusts a file a harness may be mid-way through, and
+// is handed no room, so it rebuilds no store.
 //
-// Mutation: take a stopped job's memory as final whether or not its end took,
+// Mutations: hand a running job's take a room; take a stopped job's memory as final whether or not its end took,
 // or take none from a job still running, and a case goes red.
 func TestAStopTakesItsMemoryOnceTheHarnessIsGone(t *testing.T) {
 	for name, killEnds := range map[string]bool{"a kill that ends it": true, "a kill that does not": false} {
@@ -225,7 +230,9 @@ func TestAStopTakesItsMemoryOnceTheHarnessIsGone(t *testing.T) {
 				rig.coordinator.endWait = 50 * time.Millisecond
 				writes := &memoryApplies{}
 				rig.coordinator.memory = writes
-				rig.runner.Memory = func(context.Context, Sandbox) MemoryTake {
+				var roomed []bool
+				rig.runner.Memory = func(_ context.Context, _ Sandbox, room MemoryRoom) MemoryTake {
+					roomed = append(roomed, room != nil)
 					return MemoryTake{Harness: "claude-code", Launch: "launch-digest",
 						Changes: []executorkeep.FileChange{memoryChange("a.md", "a")}}
 				}
@@ -250,6 +257,10 @@ func TestAStopTakesItsMemoryOnceTheHarnessIsGone(t *testing.T) {
 				got := writes.applied()
 				if len(got) != 1 {
 					t.Fatalf("the stop handed on %d takes of the job's memory, want one", len(got))
+				}
+				if !slices.Equal(roomed, []bool{killEnds}) {
+					t.Errorf("the takes were handed a room to rebuild stores in %v, want %v: a job that still runs "+
+						"has none kept", roomed, []bool{killEnds})
 				}
 				want := executorkeep.LeftOuts{Files: []executorkeep.LeftOut{{Path: "a.md",
 					Why: executorkeep.LeftStillRunning}}}
@@ -277,7 +288,7 @@ func TestALossCarriesTheWebItsTakeSaw(t *testing.T) {
 		rig, _, _ := keepingRig(t)
 		writes := &memoryApplies{}
 		rig.coordinator.memory = writes
-		rig.runner.Memory = func(context.Context, Sandbox) MemoryTake {
+		rig.runner.Memory = func(context.Context, Sandbox, MemoryRoom) MemoryTake {
 			return MemoryTake{Harness: "claude-code", Launch: "launch-digest", Web: true,
 				Changes: []executorkeep.FileChange{memoryChange("a.md", "a")}}
 		}
@@ -355,7 +366,7 @@ func TestACollectionTakesItsMemoryBeforeItsSessionAndNeverAtItsCost(t *testing.T
 				rig, _, _ := keepingRig(t)
 				writes := &memoryApplies{}
 				rig.coordinator.memory = writes
-				rig.runner.Memory = func(context.Context, Sandbox) MemoryTake {
+				rig.runner.Memory = func(context.Context, Sandbox, MemoryRoom) MemoryTake {
 					return MemoryTake{Harness: "claude-code", Launch: "launch-digest",
 						Changes: []executorkeep.FileChange{memoryChange("a.md", "a")}}
 				}
@@ -433,35 +444,10 @@ func TestTheBoxReadBudgetHoldsTheMemorysTake(t *testing.T) {
 	}
 }
 
-// roomTaker is a runner whose memory take asks for its room, twice, and hands
-// on a store in it.
-type roomTaker struct {
-	*FakeRunner
-	dir *string
-	err *error
-}
-
-func (r roomTaker) TakeMemory(ctx context.Context, box Sandbox, scrub []string, room MemoryRoom) (MemoryTake, error) {
-	at, err := room(ctx)
-	if err == nil {
-		again, _ := room(ctx)
-		if *r.dir = at.Dir; again.Dir != at.Dir {
-			err = errors.New("a second asking was answered another room")
-		}
-	}
-	*r.err = err
-	if err != nil {
-		return MemoryTake{}, err
-	}
-	take, err := r.FakeRunner.TakeMemory(ctx, box, scrub, room)
-	take.Stores = map[string]*HarnessStore{"a.sqlite": {Size: 1}}
-	return take, err
-}
-
 // A MEMORY TAKE'S ROOM IS HELD UNTIL ITS STORES ARE APPLIED, AND GIVEN BACK
-// BEFORE THE SESSION'S TAKE ASKS FOR IT: one directory of the take's own, there
-// while the apply reads the stores and gone after, and one take's room, so a
-// node whose room holds one take still keeps the session.
+// BEFORE THE SESSION'S TAKE ASKS FOR IT: one directory of the take's own, whose
+// store the apply reads byte for byte and which is gone after, and one take's
+// room, so a node whose room holds one take still keeps the session.
 //
 // Mutations, each red: give the room back before the apply, or never; make a
 // directory at each asking; drop the stores from what is applied.
@@ -470,40 +456,51 @@ func TestAMemoryTakesRoomIsHeldUntilItsStoresAreApplied(t *testing.T) {
 	inBubble(t, func(t *testing.T) {
 		rig, _, _ := keepingRig(t)
 		co := rig.coordinator
+		content := []byte(strings.Repeat("a store's page\x00", 4<<10))
 		var dir string
 		var asked error
-		held, there := int64(-1), false
+		held, read := int64(-1), []byte(nil)
 		writes := &memoryApplies{}
-		co.memory = memoryApplied{MemoryWrites: writes, before: func() {
+		co.memory = memoryApplied{MemoryWrites: writes, before: func(c MemoryCapture) {
 			held = co.spoolRoom.heldBytes()
-			_, err := os.Stat(dir)
-			there = dir != "" && err == nil
+			if store := c.Stores["a.sqlite"]; store != nil {
+				if body, err := store.Open(t.Context()); err == nil {
+					read, _ = io.ReadAll(body)
+					_ = body.Close()
+				}
+			}
 		}}
-		rig.runner.Memory = func(context.Context, Sandbox) MemoryTake {
-			return MemoryTake{Harness: "claude-code", Launch: "launch-digest",
-				Changes: []executorkeep.FileChange{memoryChange("a.md", "a")}}
-		}
-		manager, err := NewManager(ManagerOptions{Providers: map[Placement]Provider{Direct: rig.provider},
-			Runners: map[string]Runner{"claude-code": roomTaker{FakeRunner: rig.runner, dir: &dir, err: &asked}}})
-		if err != nil {
-			t.Fatal(err)
+		rig.runner.Memory = func(ctx context.Context, _ Sandbox, room MemoryRoom) MemoryTake {
+			at, err := room(ctx)
+			if dir, asked = at.Dir, err; err != nil {
+				return MemoryTake{}
+			}
+			if again, _ := room(ctx); again.Dir != at.Dir {
+				asked = errors.New("a second asking was answered another room")
+			}
+			file := filepath.Join(at.Dir, "kept")
+			if err = os.WriteFile(file, content, 0o600); err != nil {
+				asked = err
+			}
+			change := executorkeep.FileChange{Path: "a.sqlite", Kind: executorkeep.FileMemory, Binary: true,
+				Format: executorkeep.WholeFile.Name(), Digest: executorkeep.FileDigest(string(content)),
+				Size: int64(len(content))}
+			return MemoryTake{Harness: "claude-code", Launch: "launch-digest", Changes: []executorkeep.FileChange{change},
+				Stores: map[string]*HarnessStore{"a.sqlite": {Size: change.Size, Digest: change.Digest,
+					Open: func(context.Context) (io.ReadCloser, error) { return os.Open(file) }}}}
 		}
 		rig.launchWith("t1", restoredAt("launch-digest"))
 		rig.handOver(t, "t1", HandedSecrets{Values: []string{handedToken}})
-		co.SetManager(manager)
-		if _, _, err = co.readBox(t.Context(), rig.get("t1"), BoxReadCollect); err != nil || asked != nil {
+		if _, _, err := co.readBox(t.Context(), rig.get("t1"), BoxReadCollect); err != nil || asked != nil {
 			t.Fatalf("readBox: %v; the take's room: %v", err, asked)
 		}
 		rig.awaitKeeps()
-		if held != takeRoomBytes || !there {
-			t.Errorf("the apply ran with %d bytes of room held and the take's directory there %v, want %d and true",
-				held, there, takeRoomBytes)
+		if held != takeRoomBytes || !bytes.Equal(read, content) {
+			t.Errorf("the apply ran with %d bytes of room held and read %d bytes of the store, want %d and its %d",
+				held, len(read), takeRoomBytes, len(content))
 		}
-		if got := writes.applied(); len(got) != 1 || got[0].Stores["a.sqlite"] == nil {
-			t.Errorf("the apply was handed %+v, want the take's store", got)
-		}
-		if _, err = os.Stat(dir); !os.IsNotExist(err) {
-			t.Errorf("the take's directory outlived it (stat: %v)", err)
+		if _, err := os.Stat(dir); dir == "" || !os.IsNotExist(err) {
+			t.Errorf("the take's directory %q outlived it (stat: %v)", dir, err)
 		}
 		if left := co.spoolRoom.heldBytes(); left != 0 {
 			t.Errorf("%d bytes of the room are still held once the read is over", left)
@@ -514,13 +511,13 @@ func TestAMemoryTakesRoomIsHeldUntilItsStoresAreApplied(t *testing.T) {
 	})
 }
 
-// memoryApplied is writes, telling before each apply.
+// memoryApplied is writes, telling before of each apply.
 type memoryApplied struct {
 	MemoryWrites
-	before func()
+	before func(MemoryCapture)
 }
 
 func (m memoryApplied) ApplyMemory(ctx context.Context, c MemoryCapture) (executorkeep.LeftOuts, error) {
-	m.before()
+	m.before(c)
 	return m.MemoryWrites.ApplyMemory(ctx, c)
 }

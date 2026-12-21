@@ -84,7 +84,8 @@ type MemoryTaker interface {
 // directory of the take's own on this node's disk, and the room of a session's
 // take ([takeRoomBytes]), waited for at the first call and answered again by
 // every later one. Asked only for a box that holds a store, so a harness that
-// keeps text alone never waits for it. A nil room refuses every store.
+// keeps text alone never waits for it. NIL IS A JOB THAT STILL RUNS: the take
+// measures each store changed and names it [executorkeep.LeftStillRunning].
 type MemoryRoom func(ctx context.Context) (SessionSpool, error)
 
 // MemoryCapture is a turn's take of its seat's harness memory, as the
@@ -130,7 +131,11 @@ func (c *Coordinator) keepMemory(ctx context.Context, run PendingRun, box Sandbo
 	}
 	room := memorySpool{c: c}
 	defer room.release()
-	take, err := taker.TakeMemory(ctx, box, scrub, room.spool)
+	rebuildIn := room.spool
+	if !over {
+		rebuildIn = nil // nothing of it is kept, so its stores are measured alone
+	}
+	take, err := taker.TakeMemory(ctx, box, scrub, rebuildIn)
 	if err != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			err = fmt.Errorf("it was not taken within the time a box's read gives it: %w", err)

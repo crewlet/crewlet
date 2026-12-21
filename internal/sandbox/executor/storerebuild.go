@@ -46,12 +46,38 @@ const (
 
 // storeLogSuffix names a store's write-ahead log beside it, which the driver
 // replays as it reads the store; storeJournalSuffix its rollback journal,
-// which no take keeps: replayed over the store rebuilt, it would write the
-// old store's pages back over the new one's.
+// which no take keeps: a hot one refuses its store ([hotJournal]), and any
+// other says nothing of it.
 const (
 	storeLogSuffix     = "-wal"
 	storeJournalSuffix = "-journal"
 )
+
+// sqliteJournalMagic begins a rollback journal's header, and the count of the
+// pages it holds follows it.
+const sqliteJournalMagic = "\xd9\xd5\x05\xf9\x20\xa1\x63\xd7"
+
+// hotJournal reports whether r, a rollback journal, holds pages of a write that
+// did not end, which SQLite would play back before anything reads the store and
+// the driver does not: its header's magic, and a page count that is not zero.
+// Between writes journal_mode=PERSIST leaves the file with its header zeroed,
+// and a count of zero is a write that had not yet reached the store.
+func hotJournal(r io.Reader) (bool, error) {
+	var head [len(sqliteJournalMagic) + 4]byte
+	switch _, err := io.ReadFull(r, head[:]); {
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		return false, nil // shorter than a header, which SQLite plays nothing of
+	case err != nil:
+		return false, err
+	}
+	magic, count := head[:len(sqliteJournalMagic)], head[len(sqliteJournalMagic):]
+	return string(magic) == sqliteJournalMagic && binary.BigEndian.Uint32(count) != 0, nil
+}
+
+// errHotJournal refuses the store name for its hot journal.
+func errHotJournal(name string) error {
+	return errStoreRefused(name, "its rollback journal holds pages of a write that did not end")
+}
 
 // memberAside is the plan's kind for a member set aside ([storeAside]): no
 // tar kind, so the second reading writes nothing where it stood. Its store is
@@ -89,7 +115,7 @@ func errStoreRefused(name, why string, args ...any) error {
 type storeRefusal struct{ name, why string }
 
 func (r *storeRefusal) Error() string {
-	return fmt.Sprintf("%v: the session store %s is not kept: %s", errRedaction, memberNamed(r.name), r.why)
+	return fmt.Sprintf("%v: the store %s is not kept: %s", errRedaction, memberNamed(r.name), r.why)
 }
 
 func (r *storeRefusal) Unwrap() error { return errRedaction }
@@ -129,15 +155,18 @@ type asideStore struct {
 func (a *storeAside) setAside(member int, h *tar.Header, kept string, body io.Reader) error {
 	name, log, journal, _ := storeMember(h.Name)
 	if journal {
-		return errStoreRefused(name, "its rollback journal %s is in the archive, and replayed over the "+
-			"rebuilt store it would write the old store's pages back", memberNamed(h.Name))
+		hot, err := hotJournal(body)
+		if err == nil && hot {
+			err = errHotJournal(name)
+		}
+		return err
 	}
 	a.dropFrom(member)
 	e := a.find(name)
 	if e == nil {
 		dir, err := os.MkdirTemp(a.place.dir, storeDirPrefix+"*")
 		if err != nil {
-			return fmt.Errorf("executor: a directory to rebuild a session store in on this node's disk: %w", err)
+			return fmt.Errorf("executor: a directory to rebuild a store in on this node's disk: %w", err)
 		}
 		e = &asideStore{name: name, dir: dir, storeAt: -1, logAt: -1}
 		a.stores = append(a.stores, e)
@@ -146,12 +175,12 @@ func (a *storeAside) setAside(member int, h *tar.Header, kept string, body io.Re
 		return errStoreRefused(name, "the archive holds %s twice", memberNamed(h.Name))
 	}
 	if h.Size < 0 || h.Size > executorkeep.StoreMaxBytes-a.raw {
-		return errStoreRefused(name, "the session's stores and their logs come to more than the %d bytes a take "+
+		return errStoreRefused(name, "the take's stores and their logs come to more than the %d bytes a take "+
 			"rebuilds", executorkeep.StoreMaxBytes)
 	}
 	f, err := os.OpenFile(e.packedPath(log), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
-		return fmt.Errorf("executor: setting a session store aside on this node's disk: %w", err)
+		return fmt.Errorf("executor: setting a store aside on this node's disk: %w", err)
 	}
 	if log {
 		e.logAt, e.logN = member, h.Size
@@ -350,7 +379,7 @@ func (a *storeAside) rebuildOne(ctx context.Context, e *asideStore, gate pieceGa
 	if a.place.rebuild != nil {
 		var err error
 		if release, err = a.place.rebuild(ctx, e.storeN+e.logN); err != nil {
-			return fmt.Errorf("executor: the session store %s was not rebuilt: %w", memberNamed(e.name), err)
+			return fmt.Errorf("executor: the store %s was not rebuilt: %w", memberNamed(e.name), err)
 		}
 	}
 	defer release()
@@ -392,11 +421,11 @@ func unpackFile(from, to string, n int64, ended func() error) error {
 	defer func() { _ = in.Close() }()
 	zr, err := gzip.NewReader(in)
 	if err != nil {
-		return fmt.Errorf("executor: reading a session store set aside: %w", err)
+		return fmt.Errorf("executor: reading a store set aside: %w", err)
 	}
 	out, err := os.OpenFile(to, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
-		return fmt.Errorf("executor: writing a session store out to rebuild it: %w", err)
+		return fmt.Errorf("executor: writing a store out to rebuild it: %w", err)
 	}
 	_, err = io.CopyN(out, endingRead{r: zr, ended: ended}, n)
 	if cerr := out.Close(); err == nil {

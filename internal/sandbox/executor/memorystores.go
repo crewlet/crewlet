@@ -25,7 +25,8 @@ import (
 // through the driver with every value scrubbed ([rebuildStore]), and keeps the
 // copy gzipped in the take's room until it is applied; a launch streams the
 // kept copy into the box and checks it there. A store the take cannot keep is
-// named with its size, and its stored copy stands.
+// named with its size, and its stored copy stands. A TAKE HANDED NO ROOM is of
+// a job that still runs, and measures its stores alone.
 
 // storeSides are what SQLite keeps beside a store: never files of the seat's
 // memory, and stale beside a store written in its place.
@@ -64,13 +65,20 @@ type storeTake struct {
 // replay: nothing to keep.
 var errStoreUnchanged = errors.New("executor: the store is as the launch restored it")
 
+// errStoreMeasured is a store of a job that still runs: measured, not taken.
+var errStoreMeasured = errors.New("executor: the store's job still runs")
+
 // keep takes the store at in the box as change, its content beside it in
 // take's Stores; one it cannot keep is named with its size
-// ([executorkeep.LeftStoreRefused]). Its error is the take's end alone.
+// ([executorkeep.LeftStoreRefused]), or [executorkeep.LeftStillRunning] by a
+// take with no room. Its error is the take's end alone.
 func (t *storeTake) keep(ctx context.Context, take *sandbox.MemoryTake, change executorkeep.FileChange,
 	at string) error {
 	size, store, err := t.rebuilt(ctx, change, at)
 	switch {
+	case errors.Is(err, errStoreMeasured) && ctx.Err() == nil:
+		take.LeftOut.AddStore(change.Path, executorkeep.LeftStillRunning, size)
+		return nil
 	case ctx.Err() != nil:
 		return fmt.Errorf("executor: taking the seat's store %q: %w", change.Path, ctx.Err())
 	case errors.Is(err, errStoreUnchanged):
@@ -102,11 +110,12 @@ func (t *storeTake) rebuilt(ctx context.Context, change executorkeep.FileChange,
 	switch {
 	case err != nil:
 		return size, nil, err
-	case n.journal > 0:
-		return size, nil, errStoreRefused(change.Path, "a rollback journal of %d bytes lies beside it, so its "+
-			"last write did not end", n.journal)
 	case t.room == nil:
-		return size, nil, errors.New("executor: the take was handed no room to rebuild a store in")
+		return size, nil, t.measured(ctx, change, at, n)
+	case n.journal > 0:
+		if err = t.settled(ctx, change.Path, at); err != nil {
+			return size, nil, err
+		}
 	}
 	spool, err := t.room(ctx)
 	if err != nil {
@@ -140,6 +149,45 @@ func (t *storeTake) rebuilt(ctx context.Context, change executorkeep.FileChange,
 	}
 	return size, &sandbox.HarnessStore{Size: kept.n, Digest: hex.EncodeToString(kept.sum.Sum(nil)),
 		Open: kept.open}, nil
+}
+
+// measured is [errStoreMeasured] for a store of a job that still runs, or
+// [errStoreUnchanged] where the box holds its base with no log.
+func (t *storeTake) measured(ctx context.Context, change executorkeep.FileChange, at string, n storeBytes) error {
+	if change.Base == nil || n.log > 0 {
+		return errStoreMeasured
+	}
+	body, err := t.box.OpenFile(ctx, at)
+	if err != nil {
+		return fmt.Errorf("executor: reading the seat's store %q: %w", change.Path, err)
+	}
+	defer func() { _ = body.Close() }()
+	sum := sha256.New()
+	if _, err = io.Copy(sum, endingRead{r: body, ended: ctx.Err}); err != nil {
+		return fmt.Errorf("executor: reading the seat's store %q: %w", change.Path, err)
+	}
+	if hex.EncodeToString(sum.Sum(nil)) == change.Base.Digest {
+		return errStoreUnchanged
+	}
+	return errStoreMeasured
+}
+
+// settled refuses the store name at in the box whose rollback journal is hot
+// ([hotJournal]).
+func (t *storeTake) settled(ctx context.Context, name, at string) error {
+	body, err := t.box.OpenFile(ctx, at+storeJournalSuffix)
+	if err != nil {
+		return fmt.Errorf("executor: reading the rollback journal of the seat's store %q: %w", name, err)
+	}
+	defer func() { _ = body.Close() }()
+	hot, err := hotJournal(body)
+	switch {
+	case err != nil:
+		return fmt.Errorf("executor: reading the rollback journal of the seat's store %q: %w", name, err)
+	case hot:
+		return errHotJournal(name)
+	}
+	return nil
 }
 
 // setBoxStoreAside sets the store at in box and its log, of n's sizes, aside

@@ -1045,8 +1045,9 @@ type FakeRunner struct {
 	Pin func(model string) int
 
 	// Memory, when set, is the harness memory a read takes of a job's box
-	// ([FakeRunner.TakeMemory]); unset, a take finds nothing.
-	Memory func(ctx context.Context, box Sandbox) MemoryTake
+	// ([FakeRunner.TakeMemory]), keeping its stores in room; unset, a take
+	// finds nothing.
+	Memory func(ctx context.Context, box Sandbox, room MemoryRoom) MemoryTake
 
 	// Fresh is what [FakeRunner.StartsFresh] answers: the harness this fake
 	// stands in for continues no earlier session. Set it before the first
@@ -1482,11 +1483,11 @@ func (r *FakeRunner) Start(ctx context.Context, box Sandbox, req RunRequest) (Ru
 
 // TakeMemory is [FakeRunner.Memory]'s take of box, or nothing where it is
 // unset ([MemoryTaker]).
-func (r *FakeRunner) TakeMemory(ctx context.Context, box Sandbox, _ []string, _ MemoryRoom) (MemoryTake, error) {
+func (r *FakeRunner) TakeMemory(ctx context.Context, box Sandbox, _ []string, room MemoryRoom) (MemoryTake, error) {
 	if r.Memory == nil {
 		return MemoryTake{}, nil
 	}
-	return r.Memory(ctx, box), nil
+	return r.Memory(ctx, box, room), nil
 }
 
 // Poll reports the job ended once [FakeRunner.Finish] has been called — or,
