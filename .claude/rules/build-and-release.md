@@ -1,11 +1,13 @@
 ---
 paths:
   - "{.goreleaser.yaml,Dockerfile,.dockerignore,Makefile,RELEASING.md,.github/release.yml}"
-  - ".github/workflows/{release,release-check,main-image,docs-publish}.yml"
+  - ".github/workflows/{release,release-commit,release-check,main-image,docs-publish}.yml"
+  - "scripts/{release-commit,check-release-tag}.sh"
   - "internal/version/**"
   - "internal/store/{turso,platform}.go"
   - ".claude/worktrees/*/{.goreleaser.yaml,Dockerfile,.dockerignore,Makefile,RELEASING.md,.github/release.yml}"
-  - ".claude/worktrees/*/.github/workflows/{release,release-check,main-image,docs-publish}.yml"
+  - ".claude/worktrees/*/.github/workflows/{release,release-commit,release-check,main-image,docs-publish}.yml"
+  - ".claude/worktrees/*/scripts/{release-commit,check-release-tag}.sh"
   - ".claude/worktrees/*/internal/version/**"
   - ".claude/worktrees/*/internal/store/{turso,platform}.go"
 ---
@@ -24,7 +26,8 @@ paths:
 ## Releases
 Signed binaries and a container image from a `v*` tag, built ONCE: goreleaser builds every binary (`.goreleaser.yaml`), and every engine image is the `Dockerfile` over the repository root after goreleaser ran, copying its binary from `dist/` (`.dockerignore` admits only what it copies).
 - **The tag is the version** (`CLAUDE.md`): goreleaser refuses a tag that is not semver; a snapshot (`main`'s image, every rehearsal) is stamped `main-` plus twelve hex digits of the commit, and a binary built any other way reports its module build info
-- **Pushing the tag is the whole release** (`release.yml`): four targets, keyless Sigstore signatures on the checksums and the image, SLSA build provenance on every archive and the image, the image on GHCR as `v<version>`, and a GitHub Release whose notes are generated from the merged pull request titles. A pre-release gets neither "Latest" nor the `latest` image tag. A tag must be on `main`. Two consecutive releases run side by side and upgrade in place (`RELEASING.md`, "Versions and compatibility")
+- **A tag names a release commit** (`release-commit.yml`, `scripts/release-commit.sh`): B, the dashboard build on a `main` commit, merged with R, which restores that commit's tree, as a merge commit; `release.yml` refuses any other tag (`scripts/check-release-tag.sh`) and one whose build is not what B's parent builds
+- **Pushing the tag publishes the release** (`release.yml`): four targets, keyless Sigstore signatures on the checksums and the image, SLSA build provenance on every archive and the image, the image on GHCR as `v<version>`, and a GitHub Release whose notes are generated from the merged pull request titles. A pre-release gets neither "Latest" nor the `latest` image tag. A tag must be on `main`. Two consecutive releases run side by side and upgrade in place (`RELEASING.md`, "Versions and compatibility")
 - **`main` gets an image, not a release**: `.github/workflows/main-image.yml` rebuilds `ghcr.io/crewlet/crewlet:main` on every push to `main` with `goreleaser build --snapshot` and the same `Dockerfile`. Nothing builds it before a merge, so read its run on `main` after one (`RELEASING.md`, "Images from main")
 - **Nothing is public until the image is scanned**: `release.yml` and `main-image.yml` push the image by digest, scan each platform's digest with no fixable HIGH or CRITICAL vulnerability accepted, and only then sign and tag it; a release stays a draft until then. `release-check.yml` builds and scans the snapshot on every pull request touching the release surface (`RELEASING.md`, "The image scan"). There is no ignore file
 - **The image holds no setuid or setgid file**: the `Dockerfile` strips the bits and its last `RUN` fails a build that keeps one. The engine's user runs configured shell commands, so a setuid binary would be a path to root

@@ -17,7 +17,10 @@ so it lives beside [CONTRIBUTING.md](CONTRIBUTING.md) rather than in `docs/`.
 
 ```mermaid
 flowchart TD
-    T["<b>git push origin v0.2.0</b>"] --> H
+    C["<b>release-commit.yml</b><br/>B: the dashboard build on a main commit<br/>R: B's build removed again"] --> M
+    M["<b>merge the release pull request</b><br/>as a merge commit"] --> T
+    T["<b>git push origin v0.2.0</b><br/>the tag on B"] --> D
+    D["<b>hold the tag to its dashboard build</b><br/>B and R as release-commit.yml makes them<br/>the build what B's parent builds"] --> H
     H["<b>hold the tag</b><br/>on main, its issue report catalogue frozen"] --> G
     G["<b>goreleaser release</b><br/>4 targets, CGO_ENABLED=0, the tag stamped in<br/>archives, checksums, keyless cosign signature<br/>the GitHub Release, as a draft"] --> V
     V["<b>run the binary</b><br/>it must report the tag"] --> I
@@ -28,7 +31,7 @@ flowchart TD
     R["<b>publish the Release</b><br/>the draft goes public"]
 ```
 
-Pushing the tag is the whole release. The **GitHub Release is created
+Pushing the tag publishes the release. The **GitHub Release is created
 automatically**; never open the *Draft a new release* form. goreleaser titles
 it from the version, has GitHub generate the body from the pull requests merged
 since the previous tag, and attaches every archive, the checksum file and its
@@ -173,16 +176,35 @@ provenance the OIDC identity carries and produces binaries nobody checksummed.
    a tag whose export differs from it. Nothing changed since an earlier tag at the
    same schema leaves the file as it is.
 
-6. **Merge to `main`, then tag it.** The build job refuses a tag on a
-   commit `main` has not merged, so a tag pushed from a branch publishes
-   nothing:
+6. **Merge to `main`, then cut the release commit.** A tag's commit carries
+   the dashboard build that `go install …@v0.2.0` embeds, in a commit of its
+   own, so `main` need not commit it. Run **Actions → release-commit** with the version and the full
+   SHA of the `main` commit to release. It builds the dashboard and pushes the
+   branch `release/v0.2.0` with two commits on that SHA: B adds the build, R
+   removes it again (`scripts/release-commit.sh` says why both).
+
+7. **Open the branch's pull request and merge it as a merge commit.** Open it
+   yourself: a push by the workflow's own token starts no run, and your pull
+   request runs `ci.yml`. Its diff is empty; its commits are B and R. A merge
+   commit keeps B in `main`'s history and `main`'s tree as it was; a squash or
+   a rebase would not.
+
+8. **Tag B and push the tag**, then delete the branch:
 
    ```bash
-   git tag v0.2.0
+   git fetch origin release/v0.2.0
+   git tag v0.2.0 origin/release/v0.2.0^
    git push origin v0.2.0
+   git push --delete origin release/v0.2.0
    ```
 
-7. **Watch the run.** When green, the Release is public with the archives,
+   The run refuses a tag on any other commit
+   (`scripts/check-release-tag.sh`): one `main` has not merged, one whose R is
+   missing or does not restore its parent's tree, and one whose build is not
+   what B's parent builds, so a tag on a plain `main` commit publishes
+   nothing.
+
+9. **Watch the run.** When green, the Release is public with the archives,
    checksums and signature, `ghcr.io/crewlet/crewlet:v0.2.0` is pullable, and
    both carry build provenance the run has already verified; nothing is
    published by hand.
@@ -674,7 +696,7 @@ If the bad release is actively harmful (broken binary, wrong contents, a leaked 
 
 Failures that name their cause:
 
-- **The tag was refused**, as not semver or not on `main`: nothing was built. Delete the tag and push a semver tag on a commit `main` has merged.
+- **The tag was refused**, as not semver, not on `main`, or not a release commit: nothing was built. Delete the tag, cut the release commit again (steps 6 to 8) and tag its B.
 - **The binary reports another version**: the stamp did not land. Fix `.goreleaser.yaml`'s `-X` flag or `internal/version`, then re-tag.
 - **The scan failed**: fix the finding (a toolchain or module to bump, or a rebuild that takes a Debian fix), then re-tag.
 - **The image push was rejected**: the build job's token could not write packages. Check **Settings → Actions → General** (workflow permissions) and that the package at `ghcr.io/crewlet/crewlet`, if it exists, lists this repository under its *Manage Actions access*.

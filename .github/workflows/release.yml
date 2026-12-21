@@ -3,9 +3,10 @@ name: release
 # Publishes a `v*` tag: the archives, checksums and GitHub Release, and the
 # container image. See RELEASING.md for the runbook.
 #
-# A release is one command: `git tag v0.2.0 && git push origin v0.2.0`. The
-# TAG is the version: goreleaser stamps it into internal/version at link time,
-# and refuses a tag that is not semver.
+# A release is release-commit.yml's two commits, merged to main, and a tag on
+# the first pushed: `git tag v0.2.0 <B> && git push origin v0.2.0`. The TAG is
+# the version: goreleaser stamps it into internal/version at link time, and
+# refuses a tag that is not semver.
 #
 # A TAG IS THE ONLY TRIGGER, so every job here publishes and none is skipped.
 # release-check.yml rehearses the same build on every pull request touching
@@ -13,6 +14,9 @@ name: release
 # completed run of this workflow as a published tag.
 #
 # ONE BUILD, AND NOTHING IS PUBLIC UNTIL THE IMAGE IS SCANNED:
+# - dashboard: the tag's commit is the release commit release-commit.yml made,
+#   B (the dashboard build on a main commit, removed again on main by R), and
+#   the build in it is what that main commit's source builds.
 # - build: goreleaser builds the binaries, archives and checksums, signs the
 #   checksums and creates the Release as a DRAFT. The image is built from
 #   goreleaser's dist/ (Dockerfile) and pushed by digest, with no tag.
@@ -33,8 +37,42 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  dashboard:
+    name: hold the tag to its dashboard build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # Read-only and no secret: it runs npm over the lockfile's packages.
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Hold the tag to its release commit
+        run: scripts/check-release-tag.sh "${GITHUB_REF_NAME}" origin/main
+      # Node as ci.yml runs it (its `&setup-node` says why `latest`); no cache,
+      # as below.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: latest
+      # THE BUILD THE TAG CARRIES IS ITS SOURCE'S: rebuilt from the main commit
+      # it is on, every file of both trees compared, added or missing included.
+      # The build is deterministic; ci.yml's drift gate has relied on that.
+      - name: Hold the tag's dashboard build to its source
+        run: |
+          git checkout -q --detach "${GITHUB_SHA}^"
+          git clean -fdxq -- static/dashboard static/protocol
+          (cd dashboard && npm ci && npm run build)
+          git add --force -- static/dashboard static/protocol
+          git diff --cached --stat --exit-code "${GITHUB_SHA}" -- static/dashboard static/protocol || {
+            echo "::error::${GITHUB_REF_NAME}'s dashboard build is not what ${GITHUB_SHA}^ builds: cut it again with release-commit.yml (RELEASING.md)"
+            exit 1
+          }
+
   build:
     name: build the release
+    needs: dashboard
     # A fixed LTS image, never `ubuntu-latest`: ci.yml's `build` job says why.
     runs-on: ubuntu-24.04
     # release-check.yml's snapshot does this job's work (goreleaser's four cold
