@@ -712,6 +712,65 @@ func TestAnEntrysAgeIsReadOffTheClocksLastDigits(t *testing.T) {
 	}
 }
 
+// countingSleep is a stand-in `sleep` in a new directory, each call a line in
+// its calls file and, where change is set, a new holder written into the lock
+// at lock, as another take of it would.
+func countingSleep(t *testing.T, lock string, change bool) (bin, calls string) {
+	t.Helper()
+	bin = t.TempDir()
+	calls = bin + "/calls"
+	body := "#!/bin/sh\necho >> " + shellword.Quote(calls) + "\n"
+	if change {
+		body += "wc -l < " + shellword.Quote(calls) + " > " + shellword.Quote(lock) + "\n"
+	}
+	putAt(t, bin+"/sleep", body)
+	if err := os.Chmod(bin+"/sleep", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return bin, calls
+}
+
+// A LOCK IS BROKEN ONLY ONCE ITS HOLDER STOOD STILL: a lock whose holder never
+// changes is broken after [heldLockBreak] polls, 30 s, and the hold goes on;
+// one whose holder keeps changing (takes of it coming and going) is never
+// broken, and the hold fails after [heldLockGiveUp] polls, 60 s, naming the
+// lock. The polls are counted by a stand-in `sleep`, with no real wait.
+//
+// Mutations, each red: break the lock whatever holds it; break it a poll
+// early; give up a poll late.
+func TestALockIsBrokenOnlyOnceItsHolderStoodStill(t *testing.T) {
+	t.Parallel()
+	for _, change := range []bool{false, true} {
+		t.Run(map[bool]string{false: "a holder that stood still", true: "holders coming and going"}[change], func(t *testing.T) {
+			t.Parallel()
+			const person = `{"theme":"dark"}`
+			s := newSharedBoxes(t, 1, person)
+			lock := s.target + heldShared + ".lock"
+			putAt(t, lock, "a-killed-hold")
+			bin, calls := countingSleep(t, lock, change)
+			res, err := s.boxes[0].Exec(t.Context(), "PATH="+shellword.Quote(bin)+`:"$PATH"; `+
+				holdHomeShell(s.paths[0].CopilotSettings(), s.paths[0].CopilotHeldSettings()), sandbox.ExecOptions{})
+			if err == nil && res.ExitCode != 0 {
+				err = fmt.Errorf("exit %d: %s", res.ExitCode, res.Stderr)
+			}
+			polls := strings.Count(readAt(calls), "\n")
+			if !change {
+				if err != nil || polls != heldLockBreak {
+					t.Errorf("the hold answered %v after %d polls, want it held after %d", err, polls, heldLockBreak)
+				}
+				if got := readAt(s.paths[0].CopilotHeldSettings()); got != person {
+					t.Errorf("the hold holds %q, want the person's own %q", got, person)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), lock+" stayed taken") || polls != heldLockGiveUp {
+				t.Errorf("the hold answered %v after %d polls, want a failure naming %s after %d", err, polls, lock,
+					heldLockGiveUp)
+			}
+		})
+	}
+}
+
 // A RUN'S SCRIPT KEEPS ITS SHARED HOLDS LIVE: as it starts ([endPrologue]),
 // the entry each of the run's records names is touched, so a holder on
 // another host takes it as live, and an entry gone (released, or dropped as
