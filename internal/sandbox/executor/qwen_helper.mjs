@@ -186,10 +186,11 @@ const exitWaitMs = 10_000
 const memoryAgentPrefix = "managed-"
 
 // memoryIdleMs is how long no memory request may have been out before the
-// agents are taken as done: the gap between two of an agent's rounds is its
-// local file tools (31 ms measured), and its first request started before the
-// turn's answer (0.6 s measured), so two seconds is room on a busy box. The
-// wait is bounded by config.memoryWaitMs (qwen.go, qwenMemoryWait).
+// agents are taken as done: across 38 runs on 0.28.4 and 0.30.9 the longest
+// time with none out past the turn's answer was 0.36 s (a dream scanning 400
+// notes), and the first started within 0.1 s of the answer (measured), so two
+// seconds is five times the worst seen, room on a slower box. The wait is
+// bounded by memoryBoundMs.
 const memoryIdleMs = 2_000
 
 const [mode, configPath, sessionID, fourth] = process.argv.slice(2)
@@ -304,7 +305,9 @@ class Host {
     // reaches the helper, which stops the turn with session/cancel, and never
     // Qwen Code itself; a helper killed outright closes Qwen Code's stdin,
     // and it exits.
-    this.child = spawn("qwen", args, { stdio: ["pipe", "pipe", "inherit"], detached: true, env: defaultsEnv(this.config) })
+    const env = defaultsEnv(this.config)
+    this.memoryBound = memoryBoundMs(this.config, env)
+    this.child = spawn("qwen", args, { stdio: ["pipe", "pipe", "inherit"], detached: true, env })
     this.exited = new Promise((resolve) => {
       this.child.on("exit", (code, signal) => resolve({ code, signal }))
       this.child.on("error", (err) => {
@@ -909,11 +912,11 @@ class Host {
 
   // memorySettle waits for memory's own agents (memoryAgentPrefix): until no
   // request of theirs is out and none started or ended for memoryIdleMs, the
-  // turn's end counting as one, up to config.memoryWaitMs, a signal or Qwen
-  // Code's going.
+  // turn's end counting as one, up to memoryBoundMs (none where Qwen Code's
+  // own limit is 0), a signal or Qwen Code's going.
   async memorySettle() {
     this.memoryWaiting = true
-    const bound = this.config.memoryWaitMs
+    const bound = this.memoryBound
     const deadline = Date.now() + bound
     this.memoryAt = Math.max(this.memoryAt, Date.now())
     while (!this.stopping && !this.outputClosed) {
@@ -2029,6 +2032,28 @@ function defaultsEnv(config) {
     return process.env
   }
   return { ...process.env, QWEN_CODE_SYSTEM_DEFAULTS_PATH: config.defaults }
+}
+
+// memoryBoundMs is how long the run waits for memory's own agents past the
+// turn, from Qwen Code's own limit on each, memory.agentTimeoutMinutes, as it
+// resolves the limit in env: the system tier over the home's over the defaults
+// file, a working directory's dropped (with a warning, read: 0.30.9's settings
+// schema), the value kept only where its Config keeps it (not null, at or
+// above 0 as JavaScript compares). Unset, config.memoryChainMs, the agents'
+// own limits' longest chain; T, twice T, a chain being two agents; each with
+// config.memoryAnswerMs for the last answer (qwen.go, qwenMemoryChain). 0 is
+// Qwen Code's no limit: none here either, the run's own end bounding it.
+function memoryBoundMs(config, env) {
+  const system = env.QWEN_CODE_SYSTEM_SETTINGS_PATH || "/etc/qwen-code/settings.json"
+  for (const file of [system, path.join(os.homedir(), ".qwen", "settings.json"),
+    env.QWEN_CODE_SYSTEM_DEFAULTS_PATH || path.join(path.dirname(system), "system-defaults.json")]) {
+    const memory = readSettings(file)?.memory
+    if (memory === null || typeof memory !== "object" || !Object.hasOwn(memory, "agentTimeoutMinutes")) continue
+    const minutes = memory.agentTimeoutMinutes
+    if (minutes === null || !(minutes >= 0)) break
+    return Number(minutes) === 0 ? Infinity : 2 * Number(minutes) * 60_000 + config.memoryAnswerMs
+  }
+  return config.memoryChainMs + config.memoryAnswerMs
 }
 
 // settingsFiles is the settings files below the run's system tier, lowest

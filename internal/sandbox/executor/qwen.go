@@ -534,9 +534,11 @@ type qwenHelperConfig struct {
 	// the helper hands Qwen Code under the keys of a defaults file the box
 	// names itself (QWEN_CODE_SYSTEM_DEFAULTS_PATH), 0.28.4 reading only one.
 	Defaults string `json:"defaults"`
-	// MemoryWaitMs bounds the wait for memory's own agents past the turn
-	// ([qwenMemoryWait]).
-	MemoryWaitMs int64 `json:"memoryWaitMs"`
+	// MemoryChainMs and MemoryAnswerMs make the helper's bound on its wait for
+	// memory's own agents past the turn, with Qwen Code's own limit on them
+	// ([qwenMemoryChain], [qwenMemoryAnswer]).
+	MemoryChainMs  int64 `json:"memoryChainMs"`
+	MemoryAnswerMs int64 `json:"memoryAnswerMs"`
 }
 
 // qwenMCPWait bounds the wait for the run's MCP servers to connect before its
@@ -546,26 +548,35 @@ type qwenHelperConfig struct {
 // seat for a bridge that is not coming.
 const qwenMCPWait = 60 * time.Second
 
-// qwenMemoryWait bounds the helper's wait for Qwen Code's memory agents once
-// the turn is over (qwen_helper.mjs, memorySettle), which a closed stdin cuts
-// off before they write anything (measured on 0.28.4,
-// testdata/qwen/0.28.4/dream/measured.json): 0.28.4 gives its slowest, the
-// dream, five minutes (its MAX_TIME_MINUTES; the skill review and extraction
-// two, memory.memoryAgentTimeoutMinutes moving them all), and half a minute
-// more is its last request's answer. A request cut off is marked interrupted.
-const qwenMemoryWait = 330 * time.Second
+// qwenMemoryChain is the longest Qwen Code's memory agents run past the turn,
+// which a closed stdin cuts off (measured on 0.28.4 and 0.30.9), where its
+// memory.agentTimeoutMinutes is unset: each agent's own limit is its
+// maxTimeMinutes default (read: 0.28.4's chunk-SDZQBXJZ.js, 0.30.9's
+// chunk-2C6M7G4D.js), the extraction's and the skill review's 2
+// (DEFAULT_AUTO_SKILL_TIMEOUT_MS), the dream's and the user dream's 5
+// (MAX_TIME_MINUTES); they run side by side (measured), but an extraction that
+// writes user memory starts the user dream as it ends (runExtract,
+// scheduleUserDream), so 2 + 5. The helper takes 2T for a limit T set, and no
+// bound for 0, Qwen Code's none (qwen_helper.mjs, memoryBoundMs).
+const qwenMemoryChain = 7 * time.Minute
+
+// qwenMemoryAnswer is room past an agent's limit for its last request's
+// answer, which the limit does not cut short. A request cut off by the bound
+// is marked interrupted.
+const qwenMemoryAnswer = 30 * time.Second
 
 // qwenHelperConfigOf is req's [qwenHelperConfig].
 func qwenHelperConfigOf(req sandbox.RunRequest, paths Paths) qwenHelperConfig {
 	c := qwenHelperConfig{
-		AuthType:     qwenSignIn(req.Env),
-		QwenHome:     paths.QwenDir(),
-		Servers:      slices.Sorted(maps.Keys(req.MCPServers)),
-		MCPWaitMs:    qwenMCPWait.Milliseconds(),
-		Namespace:    sandbox.SkillNamespace,
-		Kept:         paths.QwenRunStart(),
-		Defaults:     paths.QwenSystemDefaults(),
-		MemoryWaitMs: qwenMemoryWait.Milliseconds(),
+		AuthType:       qwenSignIn(req.Env),
+		QwenHome:       paths.QwenDir(),
+		Servers:        slices.Sorted(maps.Keys(req.MCPServers)),
+		MCPWaitMs:      qwenMCPWait.Milliseconds(),
+		Namespace:      sandbox.SkillNamespace,
+		Kept:           paths.QwenRunStart(),
+		Defaults:       paths.QwenSystemDefaults(),
+		MemoryChainMs:  qwenMemoryChain.Milliseconds(),
+		MemoryAnswerMs: qwenMemoryAnswer.Milliseconds(),
 	}
 	if bridge, ok := req.MCPServers[config.ToolServerName]; ok {
 		c.Bridge, c.BridgeURL = config.ToolServerName, bridge.URL
