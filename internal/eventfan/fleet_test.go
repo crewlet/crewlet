@@ -651,7 +651,7 @@ func TestAPeerOnAnotherProtocolIsNamedOnEveryQuestion(t *testing.T) {
 		}
 	}
 	t.Run("events", func(t *testing.T) {
-		for _, q := range []store.ListQuery{{Limit: 10}, {AgentID: "id-1", Limit: 10}} {
+		for _, q := range []store.ListQuery{{Limit: 10}, {AgentID: "agent-a", Limit: 10}} {
 			got, c, err := fan.List(t.Context(), q)
 			if err != nil {
 				t.Fatal(err)
