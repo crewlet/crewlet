@@ -365,10 +365,12 @@ UI := dashboard
 # any other shape rather than guess at it.
 UI_OUT := static/dashboard static/artifacts static/protocol
 
-# UI_BUILT's rule: rebuilt only when a tracked file under dashboard/ is newer,
-# so npm is needed only after a change there; CI's legs download the build
-# their run made, which is newer than the checkout.
-$(UI_BUILT): $(shell git ls-files -- $(UI) 2>/dev/null)
+# UI_BUILT's rule: rebuilt only when a source under dashboard/ is newer, a new
+# one git does not track yet included, so npm is needed only after a change
+# there; CI's legs download the build their run made, which is newer than the
+# checkout. `wildcard` drops a file git still lists and the tree no longer has,
+# which make would otherwise have no rule to make.
+$(UI_BUILT): $(wildcard $(shell git ls-files --cached --others --exclude-standard -- $(UI) 2>/dev/null))
 	$(MAKE) dashboard
 	@touch $@
 
