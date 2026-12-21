@@ -2037,8 +2037,8 @@ function defaultsEnv(config) {
 // memoryBoundMs is how long the run waits for memory's own agents past the
 // turn, from Qwen Code's own limit on each, memory.agentTimeoutMinutes, as it
 // resolves the limit in env: the system tier over the home's over the defaults
-// file, a working directory's dropped (with a warning, read: 0.30.9's settings
-// schema), the value kept only where its Config keeps it (not null, at or
+// file, a working directory's dropped (with a warning, read: 0.28.4's and
+// 0.30.9's WORKSPACE_RESTRICTED_SETTINGS), the value kept only where its Config keeps it (not null, at or
 // above 0 as JavaScript compares). Unset, config.memoryChainMs, the agents'
 // own limits' longest chain; T, twice T, a chain being two agents; each with
 // config.memoryAnswerMs for the last answer (qwen.go, qwenMemoryChain). 0 is
