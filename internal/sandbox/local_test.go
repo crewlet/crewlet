@@ -1910,6 +1910,34 @@ func TestAnEnvFileAKilledExecLeftIsSweptOnReattach(t *testing.T) {
 	}
 }
 
+// AN ENV FILE A SWEEP IS REMOVING IS NO EXEC'S: the sweep holds each file it
+// takes before it lets go of the lock, removing it outside, so an exec that
+// starts meanwhile cannot hold that name, and one an exec holds is not taken.
+//
+// Mutation: take a file without holding it, and an exec holds what is being
+// removed.
+func TestAnEnvFileASweepIsRemovingIsNoExecs(t *testing.T) {
+	t.Parallel()
+	e := envFiles{held: map[string]struct{}{}}
+	dir := "/records"
+	live := filepath.Join(dir, envRecord+"-00000000000000aa")
+	if !e.hold(live) {
+		t.Fatal("a free name could not be held")
+	}
+	taken := e.sweepable(dir, []string{envRecord + "-00000000000000aa", envRecord + "-00000000000000bb", pidRecord})
+	left := filepath.Join(dir, envRecord+"-00000000000000bb")
+	if !slices.Equal(taken, []string{left}) {
+		t.Fatalf("the sweep took %q, want the one env file nothing held", taken)
+	}
+	if e.hold(left) {
+		t.Error("an exec held the name a sweep is removing")
+	}
+	e.release(left)
+	if !e.hold(left) {
+		t.Error("the name stayed held once the sweep let it go")
+	}
+}
+
 func TestTheContainerMapsInBoxPathsOntoItsSideOfTheMount(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()

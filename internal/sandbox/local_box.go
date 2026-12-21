@@ -799,13 +799,18 @@ func (b *containerBox) envArgs(extra map[string]string) ([]string, func(), error
 		}
 		lines = append(lines, assignment)
 	}
-	var id [8]byte
-	if _, err := rand.Read(id[:]); err != nil {
-		return nil, nil, localErrorf("container sandbox %s could not name its env file: %v", b.layout.id, err)
+	var name, at string
+	for {
+		var id [8]byte
+		if _, err := rand.Read(id[:]); err != nil {
+			return nil, nil, localErrorf("container sandbox %s could not name its env file: %v", b.layout.id, err)
+		}
+		name = envRecord + "-" + hex.EncodeToString(id[:])
+		at = filepath.Join(b.layout.records(), name)
+		if liveEnv.hold(at) {
+			break // a name a sweep or another exec holds is drawn again
+		}
 	}
-	name := envRecord + "-" + hex.EncodeToString(id[:])
-	at := filepath.Join(b.layout.records(), name)
-	liveEnv.hold(at)
 	remove := func() {
 		defer liveEnv.release(at)
 		if err := removeRecord(b.layout, name); err != nil {
@@ -828,16 +833,40 @@ func (b *containerBox) envArgs(extra map[string]string) ([]string, func(), error
 // removed ([containerBox.envArgs]): what a sweep of a box's records must keep.
 var liveEnv = envFiles{held: map[string]struct{}{}}
 
-// envFiles is a set of env files' paths, held by the execs that wrote them.
+// envFiles is a set of env files' paths, each held by the exec that wrote it
+// or by the sweep removing it.
 type envFiles struct {
 	mu   sync.Mutex
 	held map[string]struct{}
 }
 
-func (e *envFiles) hold(at string) {
+// hold holds at, and is whether it was free: one held already is not.
+func (e *envFiles) hold(at string) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if _, held := e.held[at]; held {
+		return false
+	}
 	e.held[at] = struct{}{}
+	return true
+}
+
+// sweepable holds for a sweep every env file of names in dir that nothing
+// holds, and is their paths: removed outside the lock, so a slow filesystem
+// stalls no exec, and no exec takes a name while it is going.
+func (e *envFiles) sweepable(dir string, names []string) []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var taken []string
+	for _, name := range names {
+		at := filepath.Join(dir, name)
+		if _, held := e.held[at]; held || !strings.HasPrefix(name, envRecord+"-") {
+			continue
+		}
+		e.held[at] = struct{}{}
+		taken = append(taken, at)
+	}
+	return taken
 }
 
 func (e *envFiles) release(at string) {
@@ -848,15 +877,19 @@ func (e *envFiles) release(at string) {
 
 // sweepEnvFiles removes every env file in the box's records that no exec of
 // this process holds: one an engine killed mid-exec left, holding the run's
-// secrets, which no exec's own removal will now reach. Held under liveEnv's
-// lock, so an exec's file is held before it is written and never swept.
+// secrets, which no exec's own removal will now reach. An exec's file is held
+// before it is written, and each file swept is held until it is gone.
 // Only this process reaches these records: a box is attached by its launch
 // node alone, and a node is one process (the store's flock), so a file not
 // held here is a dead engine's, whose exec read it at its start or never ran.
 func (b *containerBox) sweepEnvFiles() {
 	records, err := b.layout.openRecords()
-	if err != nil {
+	if absent(err) {
 		return // no records yet: nothing was left
+	}
+	if err != nil {
+		localLog.Warn("local_sandbox_env_files_unswept", "sandbox_id", b.layout.id, "error", err.Error())
+		return
 	}
 	defer func() { _ = records.Close() }()
 	dir, err := records.Open(".")
@@ -870,16 +903,11 @@ func (b *containerBox) sweepEnvFiles() {
 		localLog.Warn("local_sandbox_env_files_unswept", "sandbox_id", b.layout.id, "error", err.Error())
 		return
 	}
-	liveEnv.mu.Lock()
-	defer liveEnv.mu.Unlock()
-	for _, name := range names {
-		if _, held := liveEnv.held[filepath.Join(b.layout.records(), name)]; held ||
-			!strings.HasPrefix(name, envRecord+"-") {
-			continue
-		}
-		if err := records.Remove(name); err != nil && !absent(err) {
+	for _, at := range liveEnv.sweepable(b.layout.records(), names) {
+		if err := records.Remove(filepath.Base(at)); err != nil && !absent(err) {
 			localLog.Warn("local_sandbox_env_file_unremoved", "sandbox_id", b.layout.id, "error", err.Error())
 		}
+		liveEnv.release(at)
 	}
 }
 
