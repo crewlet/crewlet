@@ -60,8 +60,8 @@ func noteHelperSearch() helperSearch {
 // here.
 func noteHelperBinary(p helperbuild.Platform) ([]byte, error) {
 	if !slices.Contains(helperbuild.Platforms, p) {
-		return nil, fmt.Errorf("executor: no note helper is built for a %s box; the builds are %s: %w",
-			p, words.And(platformNames()), errNoHelperBuild)
+		return nil, fmt.Errorf("executor: no note helper is built for a %s box; the builds are %s: %w; %s",
+			p, words.And(platformNames()), errNoHelperBuild, noHelperBuildFix)
 	}
 	return findNoteHelper(p, noteHelperSearch())
 }

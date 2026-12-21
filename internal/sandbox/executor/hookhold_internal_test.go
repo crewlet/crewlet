@@ -113,7 +113,7 @@ func TestAStopHookThatAsksOutlastsTheLongestHold(t *testing.T) {
 
 	t.Run("agy", func(t *testing.T) {
 		t.Parallel()
-		raw, err := agyHooks(paths, "crewlet_ab12", 0, true, true, true)
+		raw, err := agyHooks(paths, "crewlet_ab12", 0, true, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -238,7 +238,7 @@ func TestAnAntigravityRunNamesItsContinuedTranscriptsStart(t *testing.T) {
 	if !strings.Contains(script, agyTranscriptStart(paths)) {
 		t.Error("an Antigravity run that asks never names its transcript's start")
 	}
-	raw, err := agyHooks(paths, "crewlet_ab12", 0, false, true, true)
+	raw, err := agyHooks(paths, "crewlet_ab12", 0, false, true)
 	if err != nil || !strings.Contains(strings.ReplaceAll(string(raw), "'", ""), "-pointer "+paths.AgyTranscriptStart()) {
 		t.Errorf("the Stop hook %s (%v) is not handed the transcript's start", raw, err)
 	}
@@ -396,7 +396,7 @@ func TestACappedRunThatAsksReportsItsStepsLeft(t *testing.T) {
 	if strings.Contains(strings.Join(museAsks(req, paths), " "), "-limit") {
 		t.Error("an uncapped Muse run's hook reports a cap")
 	}
-	raw, err := agyHooks(paths, "crewlet_ab12", 30, false, true, true)
+	raw, err := agyHooks(paths, "crewlet_ab12", 30, false, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -409,7 +409,7 @@ func TestACappedRunThatAsksReportsItsStepsLeft(t *testing.T) {
 	events := hooks["crewlet_ab12"]
 	has(t, "Antigravity's Stop", events["Stop"][0].Command, "-step-cap 30",
 		"-stream "+AntigravityCLI{}.Output(paths).Stdout, "-fired "+paths.AgyFired())
-	if raw, err = agyHooks(paths, "crewlet_ab12", 0, false, true, true); err != nil {
+	if raw, err = agyHooks(paths, "crewlet_ab12", 0, false, true); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(string(raw), "-stream") {

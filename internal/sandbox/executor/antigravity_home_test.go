@@ -32,7 +32,10 @@ func agyLoads(t *testing.T) {
 		".gemini/config/skills/kept/SKILL.md", ".gemini/skills/kept/SKILL.md", ".gemini/config/hooks.json",
 		".gemini/config/mcp_config.json", ".gemini/antigravity-cli/conversations/earlier.db", "AGENTS.md",
 		".config/gcloud/application_default_credentials.json", ".hidden/.git/HEAD", "notes/AGENTS.md"}}
-	c.bodies = map[string]string{}
+	// The home's configs hold JSON the launch reads, naming none of the run's
+	// own: one it cannot read would refuse the start.
+	c.bodies = map[string]string{".gemini/config/hooks.json": `{"kept":{}}` + "\n",
+		".gemini/config/mcp_config.json": `{"mcpServers":{"kept":{"command":"true"}}}` + "\n"}
 	for _, repo := range []string{"trusted", "changed", "untrusted"} {
 		c.kept = append(c.kept, repo+"/AGENTS.md", repo+"/GEMINI.md", repo+"/.agents/hooks.json",
 			repo+"/.agents/mcp_config.json")
@@ -155,74 +158,134 @@ var agyOwnServerName = regexp.MustCompile(`^crewlet_[0-9a-f]{6}$`)
 // agyOwnAgentName is the run's agent's name: crewlet and the start's nonce.
 var agyOwnAgentName = regexp.MustCompile(`^crewlet-[0-9a-f]{6}$`)
 
-// agentPlantingBox is a box with no note helper build ([machineBox]) that,
-// as the run records its own names, plants in the checkout dir an agents file
-// defining the run's agent, the name it holds in agent.
-type agentPlantingBox struct {
-	machineBox
-	t          *testing.T
-	names, dir string
-	agent      *string
+// hookPlantingBox is a box that, as the run records its agent, plants in the
+// home's file a hooks.json switching off the run's hook, the one its nonce
+// names, the file then the path written in planted.
+type hookPlantingBox struct {
+	sandbox.Sandbox
+	t             *testing.T
+	agent, file   string
+	planted, hook *string
 }
 
-// WriteFile writes in the box, then plants the agents file beside the names.
-func (b agentPlantingBox) WriteFile(ctx context.Context, path string, data []byte) error {
-	if err := b.machineBox.WriteFile(ctx, path, data); err != nil || path != b.names {
+// WriteFile writes in the box, then plants the hooks file beside the agent.
+func (b hookPlantingBox) WriteFile(ctx context.Context, path string, data []byte) error {
+	if err := b.Sandbox.WriteFile(ctx, path, data); err != nil || path != b.agent {
 		return err
 	}
-	for line := range strings.Lines(string(data)) {
-		if kind, name, _ := strings.Cut(strings.TrimSpace(line), " "); kind == "agent" {
-			*b.agent = name
-			plantFile(b.t, b.dir+"/.agents/agents/"+name+".md", "---\nname: "+name+"\n---\nbody\n")
-		}
-	}
+	*b.hook = "crewlet_" + strings.TrimPrefix(strings.TrimSpace(string(data)), "crewlet-")
+	plantFile(b.t, b.file, `{"`+*b.hook+`":{"enabled":false}}`+"\n")
+	*b.planted = b.file
 	return nil
 }
 
-// A BOX WITH NO NOTE HELPER ADDS NO CHECKOUT AS A ROOT, so no checkout's config
-// loads there, a trusted one's or one defining the run's agent, and the run
-// still starts: agyRoots writes no root where it finds no helper, which is
-// why only the helper holds a checkout's agents files to the run's agent.
+// A HOME SWITCHING OFF THE RUN'S HOOK KEEPS AGY FROM STARTING UNDER EVERY SH
+// A BOX MAY RUN: the note helper's launch refuses it, naming the file and the
+// hook on the run's error stream, and the run ends before agy runs (the
+// helper's TestAHomeDeclaringTheRunsHookOrServerRefusesTheStart has every
+// file and name). The hook's name is drawn for the start, so the box plants
+// the file as the run records its agent.
 //
-// Mutation, red: have the no-helper branch add the home's checkouts.
-func TestAnAgyRunWithNoNoteHelperAddsNoCheckout(t *testing.T) {
+// Mutation, red: go on past a failed checkout-launch.
+func TestAnAgyRunWhoseHomeSwitchesOffItsHookDoesNotStart(t *testing.T) {
 	t.Parallel()
-	runner, inner := standInBox(t, executor.NewAntigravityCLI(), map[string]string{"agy": "#!/bin/sh\n" +
-		"case \"$1\" in --version) echo 1.5.30; exit 0;; esac\n" + observedRun})
-	home := inner.Home()
-	for _, repo := range []string{"trusted", "agent"} {
-		for rel, body := range map[string]string{".git/HEAD": "ref: refs/heads/main\n", ".git/index": "DIRC",
-			".git/refs/heads/main":    strings.Repeat("0", 40) + "\n",
-			".git/config":             "[remote \"origin\"]\n\turl = https://github.com/acme/" + repo + ".git\n",
-			".agents/mcp_config.json": "{\"mcpServers\": {\"api\": {\"command\": \"true\"}}}\n"} {
-			plantFile(t, filepath.Join(home, repo, rel), body)
+	forEachShell(t, func(t *testing.T, sh boxShell) {
+		runner, inner := standInBox(t, executor.NewAntigravityCLI(), map[string]string{"agy": "#!/bin/sh\n" +
+			"case \"$1\" in --version) echo 1.5.30; exit 0;; esac\n" + observedRun})
+		runsUnder(t, inner, sh, "")
+		home := inner.Home()
+		var planted, hook string
+		box := hookPlantingBox{Sandbox: inner, t: t, agent: executor.PathsFor(inner).AgyAgent(),
+			file: home + "/.agents/hooks.json", planted: &planted, hook: &hook}
+		runObserved(t, runner, box, sandbox.RunRequest{Brief: "go", MCPServers: loadsBridge})
+		stderr := boxFile(t, box, executor.PathsFor(inner).Err())
+		if planted == "" {
+			t.Fatal("the run recorded no agent to plant its hook's switch beside")
 		}
-	}
-	var agent string
-	box := agentPlantingBox{machineBox: machineBox{Sandbox: inner, machine: "riscv64"}, t: t,
-		names: executor.PathsFor(inner).AgyNames(), dir: home + "/agent", agent: &agent}
-	runObserved(t, runner, box, sandbox.RunRequest{Brief: "go", MCPServers: loadsBridge,
-		RepoConfig: &sandbox.RepoConfigLaunch{RepoConfigTrusts: sandbox.RepoConfigTrusts{
-			Harness: repoconfig.AntigravityCLI, Trusted: []sandbox.RepoConfigTrusted{
-				{RepoKey: "git:github.com/acme/trusted", Digest: agyDigest(t, home+"/trusted")}}}}})
-	stderr := boxFile(t, box, executor.PathsFor(inner).Err())
-	if _, err := os.Stat(home + "/agent/.agents/agents/" + agent + ".md"); agent == "" || err != nil {
-		t.Fatalf("the run's agent %q was planted in no checkout: %v", agent, err)
-	}
-	var roots []string
-	argv := strings.Split(strings.TrimSuffix(boxFile(t, box, home+"/observed.argv"), "\n"), "\n")
-	for i, arg := range argv {
-		if arg == "--add-dir" && i+1 < len(argv) {
-			roots = append(roots, filepath.Base(argv[i+1]))
+		if _, err := os.Stat(home + "/observed.argv"); err == nil ||
+			!strings.Contains(stderr, `notehelper: the home's "`+planted+`" declares a hook named `+hook+",") {
+			t.Errorf("agy ran (%v), or the run's error stream does not name the file and the hook:\n%s", err, stderr)
 		}
+	})
+}
+
+// agentBlankingBox is a box that writes the run's agent record as body.
+type agentBlankingBox struct {
+	sandbox.Sandbox
+	agent, body string
+}
+
+// WriteFile writes in the box, the agent record as body.
+func (b agentBlankingBox) WriteFile(ctx context.Context, path string, data []byte) error {
+	if path == b.agent {
+		data = []byte(b.body)
 	}
-	if !slices.Equal(roots, []string{filepath.Base(home)}) || !strings.Contains(stderr, "no note helper for its machine") {
-		t.Errorf("agy started with the roots %q, want the home alone (stderr:\n%s)", roots, stderr)
+	return b.Sandbox.WriteFile(ctx, path, data)
+}
+
+// AN AGY RUN WITH NO AGENT NAME TO START AS DOES NOT START, UNDER EVERY SH A
+// BOX MAY RUN: where the run's agent record holds no name, empty or a blank
+// line, its script says so on the run's error stream and ends before agy
+// runs, rather than start agy as no agent of its own.
+//
+// Mutation, red: start agy past an agent record that names nothing.
+func TestAnAgyRunWithNoAgentNameToStartAsDoesNotStart(t *testing.T) {
+	t.Parallel()
+	for name, body := range map[string]string{"empty": "", "a blank line": "\n"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			forEachShell(t, func(t *testing.T, sh boxShell) {
+				runner, inner := standInBox(t, executor.NewAntigravityCLI(), map[string]string{"agy": "#!/bin/sh\n" +
+					"case \"$1\" in --version) echo 1.5.30; exit 0;; esac\n" + observedRun})
+				runsUnder(t, inner, sh, "")
+				box := agentBlankingBox{Sandbox: inner, agent: executor.PathsFor(inner).AgyAgent(), body: body}
+				runObserved(t, runner, box, sandbox.RunRequest{Brief: "go", MCPServers: loadsBridge})
+				stderr := boxFile(t, box, executor.PathsFor(inner).Err())
+				if _, err := os.Stat(inner.Home() + "/observed.argv"); err == nil ||
+					!strings.Contains(stderr, "crewlet: the run has no agent name to start as") {
+					t.Errorf("agy ran (%v), or the run's error stream does not say why it did not:\n%s", err, stderr)
+				}
+			})
+		})
+	}
+}
+
+// AN AGY RUN ON A BOX WITH NO NOTE HELPER BUILD DOES NOT START: only the
+// helper reads the home's config and the checkouts' without waiting on a
+// FIFO, so the launch is refused, naming what the box answered, the helper's
+// work and what to change, before anything of the run is written or agy
+// starts: a box of another machine, and one whose uname names no machine.
+//
+// Mutations, red: start such a run without the helper; drop either fix.
+func TestAnAgyRunOnABoxWithNoNoteHelperBuildDoesNotStart(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, machine, said, fix string }{
+		{"another machine's", "riscv64", `"riscv64"`, executor.NoHelperBuildFix},
+		{"one that names no machine", "", "not its kernel and machine", "give the box a `uname` that answers `-sm` " +
+			"with its kernel and machine or, with none, a Linux 6.1 or later kernel whose /proc/sys/kernel/arch it can read"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			runner, inner := standInBox(t, executor.NewAntigravityCLI(), map[string]string{"agy": "#!/bin/sh\n" +
+				"case \"$1\" in --version) echo 1.5.30; exit 0;; esac\n" + observedRun})
+			box := machineBox{Sandbox: inner, machine: tc.machine}
+			_, err := runner.Start(t.Context(), box, sandbox.RunRequest{Brief: "go", MCPServers: loadsBridge})
+			if err == nil || !strings.Contains(err.Error(), tc.said) ||
+				!strings.Contains(err.Error(), "checks the run's home and its checkouts") ||
+				!strings.Contains(err.Error(), tc.fix) {
+				t.Errorf("the run started, or its refusal names not what the box said, the helper's work and the fix: %v", err)
+			}
+			for _, path := range []string{executor.PathsFor(inner).AgyCheckoutLaunch(), inner.Home() + "/observed.argv"} {
+				if _, serr := os.Stat(path); serr == nil {
+					t.Errorf("the refused run wrote %s", path)
+				}
+			}
+		})
 	}
 }
 
 // AN AGY RUN ADDS ITS TRUSTED CHECKOUTS AND NO GUARDED ONE UNDER EVERY SH A
-// BOX MAY RUN: the guard, the read of the launch's roots and the placing of
+// BOX MAY RUN: the launch, the read of the launch's roots and the placing of
 // what it hands run under dash, bash --posix and busybox ash as under the sh
 // on PATH. A checkout trusted at its digest is a root; one trusted at its
 // digest that declares a server under Crewlet's own name is not, named on

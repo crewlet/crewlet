@@ -29,7 +29,8 @@ const (
 	// minted session was not bound).
 	LossKeepFailed Loss = "keep_failed"
 
-	// LossNoSpoolRoom is when the node found no spool room within its wait.
+	// LossNoSpoolRoom is when the node found no spool room, or no room to
+	// rebuild a session store, within its wait.
 	LossNoSpoolRoom Loss = "no_spool_room"
 
 	// LossStoreRefused is when the object store refused the upload, or its byte

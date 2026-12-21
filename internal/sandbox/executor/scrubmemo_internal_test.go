@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
@@ -22,7 +23,7 @@ import (
 // read the archive: once for a take that read its first reading once.
 func memoTake(t *testing.T, layout archiveLayout, archive []byte, s scrubber, use *memoUse) (string, int) {
 	t.Helper()
-	kept, opened, err := scrubTake(layout, archive, s, use)
+	kept, opened, err := scrubTake(t.Context(), layout, archive, s, use)
 	if err != nil {
 		t.Fatalf("the take: %v", err)
 	}
@@ -31,14 +32,15 @@ func memoTake(t *testing.T, layout archiveLayout, archive []byte, s scrubber, us
 
 // scrubTake is [memoTake]'s scrub: what it kept, how many times it read the
 // archive (its first reading, and each it read again), and its error.
-func scrubTake(layout archiveLayout, archive []byte, s scrubber, use *memoUse) ([]byte, int, error) {
+func scrubTake(ctx context.Context, layout archiveLayout, archive []byte, s scrubber,
+	use *memoUse) ([]byte, int, error) {
 	opened := 0
 	reopen := func() (io.ReadCloser, error) {
 		opened++
 		return io.NopCloser(bytes.NewReader(archive)), nil
 	}
 	var out bytes.Buffer
-	err := scrubArchive(layout, bytes.NewReader(archive), reopen, &out, s, testBounds.remembering(use))
+	err := scrubArchive(ctx, layout, bytes.NewReader(archive), reopen, &out, s, testBounds.remembering(use))
 	return out.Bytes(), opened + 1, err
 }
 
@@ -372,7 +374,8 @@ func TestTakesShareTheMemoSafely(t *testing.T) {
 	errs := make([]error, 8)
 	for i := range kept {
 		wg.Go(func() {
-			kept[i], _, errs[i] = scrubTake(archiveTar, archive, s, &memoUse{memo: memo, scope: fmt.Sprint("agent-", i%2)})
+			kept[i], _, errs[i] = scrubTake(t.Context(), archiveTar, archive, s,
+				&memoUse{memo: memo, scope: fmt.Sprint("agent-", i%2)})
 		})
 	}
 	wg.Wait()
