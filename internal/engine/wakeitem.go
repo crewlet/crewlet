@@ -342,7 +342,8 @@ func handedBackWorkedKey(trigger string) string {
 // create, so a claim made again changes nothing. A key the ledger does not
 // take is said (steer_wake_unclaimed): that delivery runs as a turn of its
 // own, the safe direction, and the ending claims it again. Then its
-// conversation is read through its position ([runSteers.seeThrough]).
+// conversation is read through its position ([runSteers.seeThrough]), and one
+// another run handed back is taken from it ([runSteers.takeHandedBack]).
 func (s *runSteers) claim(ctx context.Context, ident runIdentity, wakes []steer.Wake) {
 	if s.completions == nil {
 		return
@@ -369,6 +370,7 @@ func (s *runSteers) claim(ctx context.Context, ident runIdentity, wakes []steer.
 		}
 		s.seeThrough(ctx, ident.turn.AgentHandle, w)
 	}
+	s.takeHandedBack(ctx, ident, wakes)
 }
 
 // seeThrough moves the seat's seen-through mark for w's conversation to the
@@ -468,9 +470,9 @@ func (s *runSteers) publishJoined(ctx context.Context, ident runIdentity, w stee
 // endWakes reports what became of every wake of items as run's record knows it
 // ([sandbox.RunNote.WakeEnd]), at at: a wake read is claimed again, its report
 // made as it was read; one unconfirmed or unread is published so, its delivery
-// left on the seat's inbox for a turn of its own; one handed back is marked so
-// again ([runSteers.markHandedBack]). An error is a publish's or a mark's, for
-// an ending to retry under the same ids.
+// left on the seat's inbox for a turn of its own; one handed back is neither,
+// its ledger mark written before the record's ([runSteers.handBack]). An error
+// is a publish's, for an ending to retry under the same ids.
 func (s *runSteers) endWakes(ctx context.Context, run sandbox.PendingRun, items []sandbox.RunNote,
 	at time.Time) error {
 	ident := identityOfRun(run)
@@ -480,11 +482,6 @@ func (s *runSteers) endWakes(ctx context.Context, run sandbox.PendingRun, items 
 			continue
 		}
 		wakes := s.openWakes(run.TurnID, n)
-		// A HANDED-BACK WAKE IS MARKED SO AGAIN, its hand-back's own write
-		// lost or not: its delivery is its own turn's ([handedBackKey]).
-		if err := s.markHandedBack(ctx, ident, wakes); err != nil {
-			return err
-		}
 		if outcome == types.JoinDelivered {
 			s.claim(ctx, ident, wakes)
 			continue
