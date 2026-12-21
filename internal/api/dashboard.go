@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net/http"
@@ -169,8 +171,19 @@ func dashboardPolicy(b *config.Bootstrap) (string, error) {
 // renders comes from an authenticated fetch. That is what lets the page that
 // prompts for a token load without one.
 func (a *assets) serveIndex(w http.ResponseWriter, r *http.Request) {
-	a.serve(w, r, "dashboard/index.html")
+	a.serve(w, r, shellName)
 }
+
+// shellName is the dashboard shell's path in the tree.
+const shellName = "dashboard/index.html"
+
+// unbuiltShell is the shell an engine built without its dashboard serves:
+// package static holds only what the dashboard build wrote, and `go build`
+// cannot run it. A page saying how to get one, rather than a 404, since the
+// address is the one every guide and link names.
+//
+//go:embed dashboard_unbuilt.html
+var unbuiltShell []byte
 
 // serveStatic answers one asset under /static/.
 //
@@ -249,7 +262,10 @@ func (a *assets) lookup(name string) (*asset, bool) {
 	}
 
 	data, err := fs.ReadFile(a.tree, name)
-	if err != nil {
+	switch {
+	case errors.Is(err, fs.ErrNotExist) && name == shellName:
+		data = unbuiltShell
+	case err != nil:
 		return nil, false
 	}
 	built := newAsset(name, data)

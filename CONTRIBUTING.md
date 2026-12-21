@@ -243,6 +243,7 @@ go mod tidy -diff        # go.mod / go.sum are already what tidy would write
 scripts/check-signoff.sh # every commit the branch adds is signed off
 scripts/check-signoff_test.sh  # ... and that gate's own suite
 scripts/check-adr-numbers_test.sh  # the ADR number gate's own suite (CI also runs the gate, which needs the PR's number)
+scripts/release-commit_test.sh # the release commit's maker's and checks' own suite (release-commit-test)
 scripts/git-pin_test.sh        # the git recipe's and the pin check's own suite (git-test)
 scripts/chromium-pin_test.sh   # the Chromium recipe's and the pin check's own suite (chromium-test)
 scripts/node-pin_test.sh       # the floor Node's recipe's and the pin check's own suite (node-test)
@@ -256,6 +257,7 @@ make git         # the pinned gits, built once a machine (both test targets need
 make chromium    # the pinned Chromiums, fetched once a machine (both test targets need them)
 make node        # the floor Node with its npm, fetched once a machine (both test targets need it)
 make playwright-tree  # the Playwright tree, installed with npm once per lock (both test targets need it)
+make dashboard   # the dashboard, with npm (both test targets rebuild it where dashboard/ changed)
 make test        # the suite, minus the packages that run alone, on the node pin, four at a time
 make test-solo   # ... and those, at -p 1, with a runner to themselves
 # then, for each of CROSS_TARGETS (linux and darwin x amd64/arm64):

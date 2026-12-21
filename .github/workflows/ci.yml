@@ -290,6 +290,11 @@ jobs:
         run: scripts/check-adr-numbers.sh "$BASE_SHA" "$HEAD_SHA" "$PR_NUMBER"
       - if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         run: scripts/check-adr-numbers_test.sh
+      # The release commit's own suite (`make release-commit-test`), for the
+      # same reason: git history no Go test reaches, failing silently.
+      - name: the release commit's own suite
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        run: scripts/release-commit_test.sh
 
   # THE DASHBOARD'S GATES: `dashboard-lint` (prettier), `dashboard-check` (the
   # rebuild-and-diff below) and `dashboard-test` (typecheck, Vitest and the
@@ -433,6 +438,39 @@ jobs:
             echo "  make dashboard && git add -A -- static/dashboard static/artifacts static/protocol"
             exit 1
           fi
+
+  # THE DASHBOARD BUILD THE SUITE READS, made once and handed to every test
+  # leg: internal/api serves and crawls the real shell, and internal/e2e
+  # replays frames through the protocol module. Its own job rather than a step
+  # of the gates above, which install a browser and run the layout suites
+  # first; this is npm ci and the build alone, so the legs wait on little. A
+  # leg downloads it over its checkout, newer than every source, so the
+  # Makefile's UI_BUILT finds it current and runs no npm.
+  dashboard-build:
+    name: dashboard build
+    runs-on: *linux
+    timeout-minutes: 5 # slowest green 0.6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - *setup-node
+      - *npm-locate
+      - *npm-restore
+      - *npm-ci
+      - run: npm run build
+        working-directory: dashboard
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dashboard-build
+          # Both trees under static/, so the artifact's root is static/ and a
+          # leg downloads it there. Hidden files too: the embed is `all:`. Kept
+          # and overwritten as `test-plan` is, for a leg re-run alone.
+          path: |
+            static/dashboard
+            static/protocol
+          include-hidden-files: true
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
 
   # ONE SHARD OF THE UNIT SUITE per leg, by Vitest's own deal (`--shard=I/N`):
   # an equal count of files each, every file in one shard, and a shard with none
@@ -616,7 +654,7 @@ jobs:
   # has, and each shard hands on its timings, which a cancelled leg never does.
   race-shards:
     name: test (race) ${{ matrix.shard }}/${{ matrix.of }}
-    needs: plan
+    needs: [plan, dashboard-build]
     runs-on: *linux
     timeout-minutes: 90 # TEST_TIMEOUT 45 + slowest green 43.7
     env:
@@ -628,6 +666,12 @@ jobs:
         include: ${{ fromJSON(needs.plan.outputs.race) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &dashboard-download
+        name: the dashboard build this run made
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dashboard-build
+          path: static
       - *setup-go
       - *go-caches
       - *gomod-restore
@@ -861,7 +905,7 @@ jobs:
   # fetches the same builds.
   e2e-shards:
     name: end-to-end gates ${{ matrix.shard }}/${{ matrix.of }}
-    needs: plan
+    needs: [plan, dashboard-build]
     runs-on: *linux
     timeout-minutes: 65 # TEST_TIMEOUT 45 + slowest green 17.9
     env:
@@ -873,6 +917,7 @@ jobs:
         include: ${{ fromJSON(needs.plan.outputs.e2e) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - *dashboard-download
       - *setup-go
       - *go-caches
       - *gomod-restore
@@ -1001,13 +1046,17 @@ jobs:
   # THE SUITE'S BUILD CACHE: every test package of both halves compiled as the
   # test targets compile them (`make test-prebuild`), the one entry every shard
   # restores. Main only, beside the shards: it serves the runs after this one.
+  # Over the dashboard build the shards download: package static embeds it, so
+  # compiled without it every package importing static would miss in a shard.
   suitebuild:
     name: suite build cache
+    needs: dashboard-build
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: *linux
     timeout-minutes: 25 # slowest green 10.8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - *dashboard-download
       - *setup-go
       - *go-caches
       - *gomod-restore

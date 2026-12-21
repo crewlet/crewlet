@@ -163,17 +163,15 @@ func TestTheBridgeCheckRefusesEveryServerThatWouldRenameTheBridge(t *testing.T) 
 	}
 }
 
-// fakeCodexForCheck is an app-server answering config/read with read and
-// mcpServerStatus/list with listing, a server a page, recording each
-// config/read's parameters.
-func fakeCodexForCheck(t *testing.T, read codexConfigRead, listing []codexServerStatus) (string, *record[json.RawMessage]) {
+// fakeCodex is an app-server on a unix socket that answers each request as
+// answer does, with a result or a refusal, and is its path.
+func fakeCodex(t *testing.T, answer func(method string, params json.RawMessage) (any, *rpcError)) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "s")
 	ln, err := net.Listen("unix", path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	asked := &record[json.RawMessage]{}
 	srv := &http.Server{Handler: websocket.Server{Handler: func(ws *websocket.Conn) {
 		dec := json.NewDecoder(ws)
 		for {
@@ -181,37 +179,54 @@ func fakeCodexForCheck(t *testing.T, read codexConfigRead, listing []codexServer
 			if dec.Decode(&m) != nil {
 				return
 			}
-			var result any = map[string]any{}
-			switch m.Method {
-			case "initialized":
+			if m.Method == "initialized" {
 				continue
-			case "config/read":
-				asked.add(m.Params)
-				result = read
-			case "mcpServerStatus/list":
-				var p struct {
-					Cursor string `json:"cursor"`
-				}
-				_ = json.Unmarshal(m.Params, &p)
-				i := 0
-				if p.Cursor != "" {
-					i = int(p.Cursor[0] - '0')
-				}
-				page := map[string]any{"data": listing[i : i+1], "nextCursor": nil}
-				if i+1 < len(listing) {
-					page["nextCursor"] = string(rune('0' + i + 1))
-				}
-				result = page
 			}
-			answer, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": result})
-			if _, err := ws.Write(answer); err != nil {
+			reply := map[string]any{"jsonrpc": "2.0", "id": m.ID}
+			if result, refused := answer(m.Method, m.Params); refused != nil {
+				reply["error"] = refused
+			} else {
+				reply["result"] = result
+			}
+			raw, _ := json.Marshal(reply)
+			if _, err := ws.Write(raw); err != nil {
 				return
 			}
 		}
 	}}}
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() { _ = srv.Close() })
-	return path, asked
+	return path
+}
+
+// fakeCodexForCheck is a [fakeCodex] answering config/read with read and
+// mcpServerStatus/list with listing, a server a page, recording each
+// config/read's parameters.
+func fakeCodexForCheck(t *testing.T, read codexConfigRead, listing []codexServerStatus) (string, *record[json.RawMessage]) {
+	t.Helper()
+	asked := &record[json.RawMessage]{}
+	return fakeCodex(t, func(method string, params json.RawMessage) (any, *rpcError) {
+		switch method {
+		case "config/read":
+			asked.add(params)
+			return read, nil
+		case "mcpServerStatus/list":
+			var p struct {
+				Cursor string `json:"cursor"`
+			}
+			_ = json.Unmarshal(params, &p)
+			i := 0
+			if p.Cursor != "" {
+				i = int(p.Cursor[0] - '0')
+			}
+			page := map[string]any{"data": listing[i : i+1], "nextCursor": nil}
+			if i+1 < len(listing) {
+				page["nextCursor"] = string(rune('0' + i + 1))
+			}
+			return page, nil
+		}
+		return map[string]any{}, nil
+	}), asked
 }
 
 // THE CHECK READS CODEX'S OWN ANSWERS as the thread will start: the

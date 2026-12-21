@@ -91,17 +91,16 @@ func serveCodexStandIn(socket, record string) int {
 }
 
 // answerCodexStandIn answers one client: the threads record/threads holds
-// ([standInThreads]), each listed and read; initialize, thread/resume and
-// thread/turns/list with a turn in flight, then as many token-usage updates
-// as record/steps says (each a model response); turn/steer, recorded to
-// record/steers; and turn/interrupt, recorded to record/interrupted; where
-// record/server-dies exists, the first thread/backgroundTerminals/list ends
-// the server, as a crash would. Where
-// record/idle exists no turn is in flight, and where record/final exists the
-// turn completed before the interrupt reached it: either way an interrupt is
-// refused as Codex refuses one of no turn, and recorded to
-// record/interrupt-refused instead. A thread's commands left running are
-// record/shells-<id>'s `<item> <command>` lines.
+// ([standInThreads]), each listed and read; initialize; thread/resume, recorded
+// to record/resumes, refused in record/resume-refused's words; thread/turns/list
+// with a turn in flight, then as many token-usage updates as record/steps says
+// (each a model response); turn/steer, recorded to record/steers; turn/interrupt,
+// recorded to record/interrupted. Where record/server-dies exists, the first
+// thread/backgroundTerminals/list ends the server, as a crash would. Where
+// record/idle exists no turn is in flight, where record/final does the turn ended
+// before the interrupt reached it: either way it is refused as Codex refuses one
+// of no turn, and recorded to record/interrupt-refused. A thread's commands left
+// running are record/shells-<id>'s `<item> <command>` lines.
 func answerCodexStandIn(ws *websocket.Conn, record string) {
 	dec := json.NewDecoder(ws)
 	thread := ""
@@ -133,7 +132,13 @@ func answerCodexStandIn(ws *websocket.Conn, record string) {
 			}
 			_ = json.Unmarshal(call.Params, &p)
 			thread = p.ThreadID
+			standInNote(record, "resumes", call.Params)
 			result = map[string]any{"thread": map[string]any{"turns": turns}}
+			if why, err := os.ReadFile(filepath.Join(record, "resume-refused")); err == nil { //nolint:gosec // the case's own file
+				refusal = map[string]any{"code": -32600, "message": string(why)}
+			}
+		case "modelProvider/list":
+			result = map[string]any{"defaultProviderId": "openai", "data": []any{}}
 		case "thread/turns/list":
 			result = map[string]any{"data": turns}
 		case "config/read":
@@ -352,6 +357,7 @@ exec)
     if [ -e "$rec/again" ]; then printf '%%s %%s\n' "$(cat "$rec/again")" "$6" >> "$rec/threads"; : > "$rec/active-$(cat "$rec/again")"; rm "$rec/again"; fi
     printf '%%s\n' '{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"after-subagents"}}' '{"type":"turn.completed","usage":{"input_tokens":1,"cached_input_tokens":0,"output_tokens":1}}'; exit 0; fi
   printf '%%s\n' "$@" > "$rec/exec-argv"; pwd > "$rec/exec-cwd"; env > "$rec/env"; mv "$rec/stdin.in" "$rec/stdin"
+  cp "$rec/resumes" "$rec/resumed-before-exec" 2> /dev/null || :
   [ ! -e "$rec/block-follow" ] || mkdir -p -- "$(cat "$rec/block-follow")"
 %[9]s
   tid=%[6]s; [ "$5" != resume ] || tid=$6
