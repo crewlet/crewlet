@@ -247,6 +247,11 @@ func (b *directBox) workdir(cwd string) (string, error) {
 		named, rel = cwd, resolved
 	}
 	if err := b.layout.mkdirHome(rel); err != nil {
+		if notDir := (*NotRegularFileError)(nil); errors.As(err, &notDir) {
+			return "", localCausef(err, "local sandbox %s cannot run a command in %s: %s is %s, not a "+
+				"directory, so nothing runs beneath it: name a working directory whose way under the home "+
+				"is directories", b.layout.id, named, notDir.Path, notDir.Kind)
+		}
 		return "", b.explain(named, rel, localCausef(err, "local sandbox %s could not create %s: %v",
 			b.layout.id, filepath.Join(b.layout.home(), rel), err))
 	}
