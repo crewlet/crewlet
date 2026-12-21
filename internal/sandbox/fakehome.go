@@ -482,24 +482,12 @@ func (s *FakeSandbox) OpenWholeOutside(_ context.Context, p string) (io.ReadClos
 	return s.openWhole(p, s.beyondLocked)
 }
 
-// OpenFileOutside is [FakeSandbox.OpenFile] of p beyond the home, read as a
-// backend streams it: front to back, to the end the file has when the read
-// gets there ([fakeGrowing]).
+// OpenFileOutside is [FakeSandbox.OpenFile] of p beyond the home.
 func (s *FakeSandbox) OpenFileOutside(_ context.Context, p string) (io.ReadCloser, error) {
 	if _, err := beyondPath(p); err != nil {
 		return nil, err
 	}
-	content, at, err := s.contentBy(p, s.beyondLocked)
-	if err != nil {
-		return nil, err
-	}
-	at = path.Clean(at)
-	s.mu.Lock()
-	_, there := s.files[at]
-	inode, edits := s.inodes[at], s.edits[at]
-	s.mu.Unlock()
-	return fakeBody{Reader: s.delivering(&fakeGrowing{box: s, path: at, inode: inode, last: content}), box: s,
-		path: at, absent: !there, inode: inode, edits: edits, opened: content, n: int64(len(content))}, nil
+	return s.openGrowing(p, s.beyondLocked)
 }
 
 // fakeGrowing reads the twin's file at path from its start as it grows: the

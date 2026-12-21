@@ -461,13 +461,30 @@ func (s *FakeSandbox) openWhole(p string, land fakeLand) (io.ReadCloser, int64, 
 }
 
 // OpenFile streams the file whole, as every real backend does: a machine
-// stream is never refused for its size.
+// stream is never refused for its size, and reads to the end the file has
+// when the read gets there ([fakeGrowing]).
 func (s *FakeSandbox) OpenFile(ctx context.Context, p string) (io.ReadCloser, error) {
-	content, at, err := s.content(p)
+	return s.openGrowing(p, s.landLocked)
+}
+
+// openGrowing is a stream of p as land reaches it, front to back, through
+// [FakeSandbox.Streams] when a test set it ([fakeGrowing]).
+func (s *FakeSandbox) openGrowing(p string, land fakeLand) (io.ReadCloser, error) {
+	content, at, err := s.contentBy(p, land)
 	if err != nil {
 		return nil, err
 	}
-	return s.body(at, content, 0, int64(len(content))), nil
+	at = path.Clean(at)
+	s.mu.Lock()
+	_, there := s.files[at]
+	inode, edits, wrap := s.inodes[at], s.edits[at], s.Streams
+	s.mu.Unlock()
+	var r io.Reader = &fakeGrowing{box: s, path: at, inode: inode, last: content}
+	if wrap != nil {
+		r = wrap(at, r)
+	}
+	return fakeBody{Reader: s.delivering(r), box: s, path: at, absent: !there, inode: inode, edits: edits,
+		opened: content, n: int64(len(content))}, nil
 }
 
 // ReadTail answers the file's last n bytes and its whole size.

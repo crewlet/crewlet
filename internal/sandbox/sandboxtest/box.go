@@ -43,6 +43,7 @@ func Box(t *testing.T, fresh func(t *testing.T) (sandbox.Sandbox, InPlace)) {
 		{"AFileAtTheCapIsReadWhole", testAFileAtTheCapIsReadWhole},
 		{"AWholeOpenSizesTheFileAndRefusesOnePastTheCap", testAWholeOpenSizesTheFileAndRefusesOnePastTheCap},
 		{"AStreamClosedEarlyIsReleased", testAStreamClosedEarlyIsReleased},
+		{"AStreamReadsWhatTheFileGrows", testAStreamReadsWhatTheFileGrows},
 		{"ARewriteIsNeverReadHalfDone", testARewriteIsNeverReadHalfDone},
 		{"AStreamedWriteIsReadBackByteForByte", testAStreamedWriteIsReadBackByteForByte},
 		{"AnEmptyStreamWritesAnEmptyFile", testAnEmptyStreamWritesAnEmptyFile},
@@ -964,6 +965,33 @@ func testAStreamPastTheReadCapIsWrittenWhole(t *testing.T, box sandbox.Sandbox, 
 	}
 	if !bytes.Equal(got.Sum(nil), want.Sum(nil)) {
 		t.Error("the file holds the right length and the wrong bytes")
+	}
+}
+
+// A STREAM READS WHAT THE FILE GROWS: an OpenFile reads to the end the file
+// has when the read gets there, never the size it had at the open, as a run's
+// collection reads a harness's stream while the harness writes it.
+//
+// Mutation: answer the twin's OpenFile as the file stood at the open, and
+// the appended bytes are missed.
+func testAStreamReadsWhatTheFileGrows(t *testing.T, box sandbox.Sandbox, edit InPlace) {
+	path := pathIn(box, "events.jsonl")
+	whole, more := pattern(growingBytes), []byte("appended after the open\n")
+	stream(t, box, path, bytes.NewReader(whole))
+	r, err := box.OpenFile(t.Context(), path)
+	if err != nil {
+		t.Fatalf("OpenFile: %v", err)
+	}
+	defer func() { _ = r.Close() }()
+	head := make([]byte, 1024)
+	if _, err = io.ReadFull(r, head); err != nil {
+		t.Fatalf("reading the stream's start: %v", err)
+	}
+	edit.Append(t, path, more)
+	rest, err := io.ReadAll(r)
+	if err != nil || !bytes.Equal(append(head, rest...), append(whole, more...)) {
+		t.Errorf("the stream read %d bytes (%v), want the %d the file held once grown, its last %q",
+			len(head)+len(rest), err, len(whole)+len(more), more)
 	}
 }
 
