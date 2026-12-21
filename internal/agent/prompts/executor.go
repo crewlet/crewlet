@@ -472,7 +472,7 @@ func meetSection(offered []string) []string {
 	}
 	out := []string{"\n## Meeting colleagues live"}
 	if slices.Contains(offered, toolname.CallMeet) {
-		out = append(out, "`"+toolname.CallMeet+"` meets AI colleagues live: name them, say in one line what "+
+		out = append(out, "`"+toolname.CallMeet+"` meets AI colleagues or your seat's other runs live: name them, say in one line what "+
 			"it is for, and send your first message. Crewlet answers at once for each: joined, or why not. "+
 			"If one you need cannot join, nothing starts. Then either meet those who can and afterwards post "+
 			"the outcome where the work lives for whoever missed it, with what is still needed from them; or "+
