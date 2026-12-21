@@ -188,8 +188,8 @@ func TestEveryBoxScriptOfTheSandboxHoldsItsNumbersInAShellOf32BitIntegers(t *tes
 		"a home file's resolve":  homeResolveScript,
 		"a home write's drop":    homeDropScript,
 		"a home writes' clear":   homeClearScript,
-		"a write beyond a home":  writingBy(beyondWalk, "/srv/f", "/srv/.s", 5),
-		"a stream beyond a home": landingBy(beyondWalk, "/srv/f", "/srv/.s", 5),
+		"a write beyond a home":  writingBy(beyondWalk, "/srv/f", "/srv/.s", 5, true),
+		"a stream beyond a home": landingBy(beyondWalk, "/srv/f", "/srv/.s", 5, true),
 		"a read beyond a home":   openBy(beyondWalk, "/srv/f", kubeSought),
 	}
 	for which, script := range scripts {

@@ -536,7 +536,9 @@ func (b *directBox) WriteFileStaged(ctx context.Context, path string, content []
 	return b.WriteStreamStaged(ctx, path, bytes.NewReader(content), stage)
 }
 
-// WriteStreamStaged is [directBox.WriteStream] through the staged file stage.
+// WriteStreamStaged is [directBox.WriteStream] through the staged file stage:
+// a home file's write, refused where its mode grants no write and keeping
+// the mode of the file it replaces ([homeReplaced]).
 func (b *directBox) WriteStreamStaged(ctx context.Context, path string, content io.Reader, stage string) error {
 	rel, err := b.homeRel(path)
 	if err != nil {
@@ -549,9 +551,10 @@ func (b *directBox) WriteStreamStaged(ctx context.Context, path string, content 
 	if err := stagedBeside(path, rel, at); err != nil {
 		return err
 	}
-	return b.writeAt(ctx, path, rel, content, func(root *os.Root, name string, content io.Reader) error {
-		return hostbox.ReplaceFileStaged(root, name, at, content)
-	})
+	if err := homeReadOnlyIn(b.layout, path, rel); err != nil {
+		return err
+	}
+	return b.writeAt(ctx, path, rel, content, homeReplaced(b.layout.id, path, filepath.Dir(path), at))
 }
 
 // writeAt is a write of path, rel in the home, by replace once its directory
@@ -1024,7 +1027,9 @@ func (b *containerBox) WriteFileStaged(ctx context.Context, path string, content
 	return b.WriteStreamStaged(ctx, path, bytes.NewReader(content), stage)
 }
 
-// WriteStreamStaged is [containerBox.WriteStream] through the staged file stage.
+// WriteStreamStaged is [containerBox.WriteStream] through the staged file stage:
+// a home file's write, refused where its mode grants no write and keeping
+// the mode of the file it replaces ([homeReplaced]).
 func (b *containerBox) WriteStreamStaged(ctx context.Context, path string, content io.Reader, stage string) error {
 	rel, err := b.homeRel(path)
 	if err != nil {
@@ -1037,9 +1042,10 @@ func (b *containerBox) WriteStreamStaged(ctx context.Context, path string, conte
 	if err := stagedBeside(path, rel, at); err != nil {
 		return err
 	}
-	return b.writeAt(ctx, path, rel, content, func(root *os.Root, name string, content io.Reader) error {
-		return hostbox.ReplaceFileStaged(root, name, at, content)
-	})
+	if err := homeReadOnlyIn(b.layout, path, rel); err != nil {
+		return err
+	}
+	return b.writeAt(ctx, path, rel, content, homeReplaced(b.layout.id, path, filepath.Dir(path), at))
 }
 
 // writeAt is a write of path, rel in the home, by replace once its directory

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/iotest"
 
@@ -126,28 +127,34 @@ func hostEdits(boxHome, hostHome string) sandboxtest.InPlace {
 				t.Fatal(err)
 			}
 		},
-		ReadOnly: func(t *testing.T, path string) bool {
+		Chmod: func(t *testing.T, path string, mode fs.FileMode) bool {
 			// Through a handle taken first, as Close: a directory's mode keeps
-			// its search bit, which no fork executes.
-			f, err := os.Open(at(path))
+			// its search bit, which no fork executes, and a file's here none.
+			// Non-blocking, so a named pipe opens with no writer.
+			f, err := os.OpenFile(at(path), os.O_RDONLY|syscall.O_NONBLOCK, 0)
 			if err != nil {
-				t.Fatalf("making %s read-only: %v", path, err)
+				t.Fatalf("changing %s's mode: %v", path, err)
 			}
 			info, err := f.Stat()
 			if err != nil {
-				t.Fatalf("making %s read-only: %v", path, err)
+				t.Fatalf("changing %s's mode: %v", path, err)
 			}
+			restore := fs.FileMode(0o600)
 			if info.IsDir() {
-				t.Cleanup(func() { _ = f.Chmod(0o700); _ = f.Close() }) //nolint:gosec // the case's own directory
-				err = f.Chmod(0o500)
-			} else {
-				t.Cleanup(func() { _ = f.Chmod(0o600); _ = f.Close() })
-				err = f.Chmod(0o400)
+				restore = 0o700
 			}
+			t.Cleanup(func() { _ = f.Chmod(restore); _ = f.Close() }) //nolint:gosec // the case's own file
+			if err := f.Chmod(mode); err != nil {
+				t.Fatalf("changing %s's mode: %v", path, err)
+			}
+			return !info.IsDir() || os.Geteuid() != 0
+		},
+		Mode: func(t *testing.T, path string) fs.FileMode {
+			info, err := os.Lstat(at(path))
 			if err != nil {
-				t.Fatalf("making %s read-only: %v", path, err)
+				t.Fatalf("the mode of %s: %v", path, err)
 			}
-			return os.Geteuid() != 0
+			return info.Mode() & (fs.ModePerm | fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky)
 		},
 	}
 }

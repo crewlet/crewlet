@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"io"
+	"io/fs"
 	"math"
 	"strings"
 	"testing"
@@ -92,8 +93,8 @@ func Box(t *testing.T, fresh func(t *testing.T) (sandbox.Sandbox, InPlace)) {
 // AgainByPath is a box that reads a range again by its path, checked to name
 // the file its open opened (a kubernetes box): a file replaced at its path
 // since is [sandbox.ErrCannotReadAgain], never another file's bytes. Plant
-// puts a file at path, out of the home too, making its directory; ReadOnly
-// makes the file or directory at path read-only, binding as Close does.
+// puts a file at path, making its directory; Chmod gives path a mode and is
+// whether it binds (a directory's as Close's, a file's always); Mode reads it.
 type InPlace struct {
 	Append      func(t *testing.T, path string, more []byte)
 	Truncate    func(t *testing.T, path string, n int64)
@@ -102,7 +103,8 @@ type InPlace struct {
 	Peek        func(t *testing.T, path string) ([]byte, bool)
 	Close       func(t *testing.T, path string) bool
 	Plant       func(t *testing.T, path string, content []byte)
-	ReadOnly    func(t *testing.T, path string) bool
+	Chmod       func(t *testing.T, path string, mode fs.FileMode) bool
+	Mode        func(t *testing.T, path string) fs.FileMode
 	AgainByPath bool
 }
 

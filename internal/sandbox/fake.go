@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"path"
 	"slices"
@@ -46,9 +47,9 @@ type FakeSandbox struct {
 	// shut is the directories [FakeSandbox.CloseInPlace] closed to the box's
 	// user, which no access passes.
 	shut map[string]bool
-	// readOnly is the files and directories [FakeSandbox.ReadOnlyInPlace]
-	// made read-only to the box's user.
-	readOnly map[string]bool
+	// modes is the modes [FakeSandbox.ChmodInPlace] gave files and
+	// directories; one not here has the box's own ([FakeSandbox.ModeInPlace]).
+	modes map[string]fs.FileMode
 	// inodes is each file's identity, a new one each time a write replaces
 	// it, kept by an edit in place ([FakeSandbox.AppendInPlace]): a body asks
 	// it as a host box asks its descriptor ([ChangeOf]).
@@ -135,7 +136,7 @@ var _ Sandbox = (*FakeSandbox)(nil)
 func NewFakeSandbox(id string) *FakeSandbox {
 	return &FakeSandbox{id: id, home: DefaultHome, files: map[string][]byte{}, inodes: map[string]uint64{},
 		edits: map[string]uint64{}, links: map[string]string{}, specials: map[string]string{},
-		shut: map[string]bool{}, readOnly: map[string]bool{}}
+		shut: map[string]bool{}, modes: map[string]fs.FileMode{}}
 }
 
 // EngineHost is the name the engine host answers to inside the box, as a
@@ -362,7 +363,9 @@ func (s *FakeSandbox) WriteFileStaged(ctx context.Context, p string, content []b
 
 // WriteStreamStaged is [FakeSandbox.WriteStream] through the staged name
 // stage, refused as every box refuses it unless it is beside p and free: a
-// box creates its stage exclusively.
+// box creates its stage exclusively. It is a home file's write ([HomeFiles]):
+// refused where p's mode grants no write, looked at before what p is, and
+// keeping p's mode, as every backend's is.
 func (s *FakeSandbox) WriteStreamStaged(ctx context.Context, p string, content io.Reader, stage string) error {
 	if err := stagedBeside(p, p, stage); err != nil {
 		return err
@@ -370,11 +373,15 @@ func (s *FakeSandbox) WriteStreamStaged(ctx context.Context, p string, content i
 	s.mu.Lock()
 	_, link := s.links[path.Clean(stage)]
 	taken := link || s.existsLocked(stage)
+	readOnly := s.readOnlyLocked(p)
 	s.mu.Unlock()
-	if taken {
+	switch {
+	case readOnly:
+		return readOnlyRefused(s.id, p)
+	case taken:
 		return fmt.Errorf("sandbox: %s is taken, so a write of %s cannot stage there", stage, p)
 	}
-	return s.WriteStream(ctx, p, content)
+	return s.writeStream(ctx, p, content, true)
 }
 
 // WriteStream stores what content yields, read whole BEFORE the box's lock is
@@ -382,6 +389,13 @@ func (s *FakeSandbox) WriteStreamStaged(ctx context.Context, p string, content i
 // way leaves the file as it was, as every real backend's staged write does
 // ([Sandbox.WriteStream]). An empty source stores nil, read as an empty file.
 func (s *FakeSandbox) WriteStream(ctx context.Context, p string, content io.Reader) error {
+	return s.writeStream(ctx, p, content, false)
+}
+
+// writeStream is [FakeSandbox.WriteStream], the file it lands keeping the
+// mode of the one it replaces where keep is set (a home file's write), and
+// taking the box's own otherwise.
+func (s *FakeSandbox) writeStream(ctx context.Context, p string, content io.Reader, keep bool) error {
 	s.mu.Lock()
 	_, refused := s.landLocked(p, true)
 	s.mu.Unlock()
@@ -405,6 +419,9 @@ func (s *FakeSandbox) WriteStream(ctx context.Context, p string, content io.Read
 		return err
 	}
 	s.replaceLocked(at, got)
+	if !keep {
+		delete(s.modes, path.Clean(at))
+	}
 	return nil
 }
 

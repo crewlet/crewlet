@@ -83,23 +83,31 @@ func (b *directBox) OpenRangeOutside(_ context.Context, p string, off, n int64) 
 
 // WriteOutsideStaged is [directBox.WriteStreamStaged] of p beyond the box's
 // home: its directory made, refused where the engine's user cannot write it
-// or p ([beyondUnwritable], [beyondReadOnly]), and p replaced through stage.
+// ([beyondUnwritable]), it is on a read-only filesystem ([readOnlyFS]) or p's
+// mode grants no write ([readOnlyRefused]), and p replaced through stage,
+// keeping its mode ([homeReplaced]).
 func (b *directBox) WriteOutsideStaged(ctx context.Context, p string, content io.Reader, stage string) error {
 	abs, at, err := beyondStaged(p, stage)
 	if err != nil {
 		return err
 	}
 	dir := filepath.Dir(abs)
-	if err = os.MkdirAll(dir, hostbox.DirMode); err != nil && unwritable(err) {
-		return beyondUnwritable(b.layout.id, p, dir)
-	} else if err != nil {
+	if err = os.MkdirAll(dir, hostbox.DirMode); err != nil {
+		switch {
+		case errors.Is(err, unix.EROFS):
+			return readOnlyFS(b.layout.id, p, dir)
+		case errors.Is(err, fs.ErrPermission):
+			return beyondUnwritable(b.layout.id, p, dir)
+		}
 		return refusedPath(p, fmt.Errorf("local sandbox %s could not create %s: %w", b.layout.id, dir, err), err)
 	}
-	if unix.Access(dir, unix.W_OK) != nil {
+	if err = unix.Access(dir, unix.W_OK); errors.Is(err, unix.EROFS) {
+		return readOnlyFS(b.layout.id, p, dir)
+	} else if err != nil {
 		return beyondUnwritable(b.layout.id, p, dir)
 	}
-	if err = unix.Access(abs, unix.W_OK); err != nil && unwritable(err) {
-		return beyondReadOnly(b.layout.id, abs)
+	if info, statErr := os.Stat(abs); statErr == nil && info.Mode()&0o222 == 0 {
+		return readOnlyRefused(b.layout.id, abs)
 	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -107,17 +115,42 @@ func (b *directBox) WriteOutsideStaged(ctx context.Context, p string, content io
 	}
 	defer func() { _ = root.Close() }()
 	err = replaceWith(root, filepath.Base(abs), readUnder(ctx, content),
-		func(root *os.Root, name string, content io.Reader) error {
-			return hostbox.ReplaceFileStaged(root, name, filepath.Base(at), content)
-		})
+		homeReplaced(b.layout.id, p, dir, filepath.Base(at)))
 	if err != nil {
 		return refusedPath(p, fmt.Errorf("local sandbox %s: write %s: %w", b.layout.id, p, err), err)
 	}
 	return nil
 }
 
-// unwritable is whether err is the system refusing a write for permission
-// or a read-only filesystem.
-func unwritable(err error) bool {
-	return errors.Is(err, fs.ErrPermission) || errors.Is(err, unix.EROFS)
+// homeReplaced is the replacement of a home file's write of p ([HomeFiles]),
+// staged as stage beside it in dir: the stage given the mode of the file it
+// replaces, so a write leaves the mode the person gave it, [hostbox.FileMode]
+// for a new one; a read-only filesystem said by name ([readOnlyFS]).
+func homeReplaced(box, p, dir, stage string) boxReplace {
+	return func(root *os.Root, name string, content io.Reader) error {
+		mode := hostbox.FileMode
+		if info, err := root.Lstat(name); err == nil && info.Mode().IsRegular() {
+			mode = info.Mode() & (fs.ModePerm | fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky)
+		}
+		err := hostbox.ReplaceFileStagedMode(root, name, stage, content, mode)
+		if errors.Is(err, unix.EROFS) {
+			return readOnlyFS(box, p, dir)
+		}
+		return err
+	}
+}
+
+// homeReadOnlyIn is the refusal of a home file's write of p, rel in l's
+// home, whose mode grants no write ([readOnlyRefused]), or nil: a look,
+// following its links, so what stands there is judged before what it is.
+func homeReadOnlyIn(l boxLayout, p, rel string) error {
+	home, err := l.openHome()
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = home.Close() }()
+	if info, err := home.Stat(rel); err == nil && info.Mode()&0o222 == 0 {
+		return readOnlyRefused(l.id, p)
+	}
+	return nil
 }

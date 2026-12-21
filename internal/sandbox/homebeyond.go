@@ -57,18 +57,28 @@ func beyondUnwritable(box, p, dir string) error {
 		"replaces: make the directory writable, or point the link at a file in one that is", box, p, dir)}
 }
 
-// beyondReadOnly is the refusal of a write of p, beyond box's home, which is
-// read-only to the box's user (a /nix/store file): it is not replaced though
-// its directory would let it be, since its owner made it so.
-func beyondReadOnly(box, p string) error {
+// readOnlyRefused is the refusal of a home file's write of p, in the home
+// or beyond it, whose mode grants no write to anyone (a /nix/store file):
+// the person made it read-only, so it is not replaced though its directory
+// would let it be. Its mode decides, not the box user's access, which root
+// passes.
+func readOnlyRefused(box, p string) error {
 	return &PathRefusedError{Path: p, Refusal: PathDenied, err: fmt.Errorf("sandbox: box %s did not write %s: "+
-		"it is read-only to the box's user, so it was not replaced: make it writable, or point the link at a "+
-		"writable copy", box, p)}
+		"it is read-only, its mode granting no write, so it was not replaced: make it writable (chmod u+w), "+
+		"or point the link at a writable copy", box, p)}
+}
+
+// readOnlyFS is the refusal of a write of p whose directory dir is on a
+// read-only filesystem: nothing can be staged there, by any user.
+func readOnlyFS(box, p, dir string) error {
+	return &PathRefusedError{Path: p, Refusal: PathDenied, err: fmt.Errorf("sandbox: box %s did not write %s: "+
+		"its directory %s is on a read-only filesystem, and a write is staged beside the file it replaces: "+
+		"point the link at a file on a writable one", box, p, dir)}
 }
 
 // beyond is what a kubernetes box reaches beyond its home, by its scripts.
 func (b *kubeBox) beyond() scripted {
-	s := b.files()
+	s := b.homeFiles()
 	s.walk, s.said = beyondWalk, beyondSaid(b.id)
 	return s
 }
@@ -122,7 +132,7 @@ func (b *kubeBox) WriteOutsideStaged(ctx context.Context, p string, content io.R
 // the container ([containerBox.runScript]), which alone sees the box's root.
 func (b *containerBox) beyond() scripted {
 	return scripted{id: b.layout.id, name: "container sandbox " + b.layout.id, run: b.runScript,
-		walk: beyondWalk, said: beyondSaid(b.layout.id), readCap: b.readCap}
+		walk: beyondWalk, said: beyondSaid(b.layout.id), readCap: b.readCap, home: true}
 }
 
 // runScript runs script in the container from its home, stdin handed on

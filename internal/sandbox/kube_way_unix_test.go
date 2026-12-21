@@ -235,3 +235,83 @@ func TestAKubernetesStagedWriteIsRemovedWhereItsLandingIsRefused(t *testing.T) {
 		}
 	}
 }
+
+// A HOME FILE'S WRITE JUDGES ITS TARGET BY ITS MODE, IN EVERY SHELL A BOX
+// RUNS: a file whose mode grants no write is refused by name and untouched,
+// one whose owner may not write it but its group may is replaced, its mode
+// kept, a directory the write makes is 0700 whatever the umask, and a stage
+// no file can be made at is said with the shell's words, never as taken.
+//
+// Mutation: judge by `[ -w ]`, drop the mode's copy or the directories'
+// umask, or say an uncreated stage as taken, and a row goes red.
+func TestAHomeFilesWriteJudgesItsTargetByModeInEveryShell(t *testing.T) {
+	t.Parallel()
+	prereqtest.OnPath(t, "readlink", "a kubernetes box's walk of a file's way runs it", "install GNU coreutils")
+	for shell, argv := range sweepShells(t) {
+		t.Run(shell, func(t *testing.T) {
+			t.Parallel()
+			home := filepath.Join(t.TempDir(), "home")
+			if err := os.MkdirAll(filepath.Join(home, "shut"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range []string{"ro", "grp"} {
+				if err := os.WriteFile(filepath.Join(home, name), []byte("seed"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := errors.Join(os.Chmod(filepath.Join(home, "ro"), 0o444),
+				os.Chmod(filepath.Join(home, "grp"), 0o464)); err != nil {
+				t.Fatal(err)
+			}
+			// Through a handle taken first: a directory's mode keeps its search
+			// bit, which no fork executes.
+			shut, err := os.Open(filepath.Join(home, "shut"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = shut.Chmod(0o700); _ = shut.Close() }) //nolint:gosec // the case's own directory
+			if err := shut.Chmod(0o500); err != nil {
+				t.Fatal(err)
+			}
+			write := func(rel string) string {
+				abs := DefaultHome + "/" + rel
+				script := writingBy(kubeWalk, abs, path.Dir(abs)+"/.crewlet-write-0", 3, true)
+				cmd := exec.CommandContext(t.Context(), argv[0], append(argv[1:], "-c", kubeOnHost(script, home))...) //nolint:gosec // the case's own script
+				cmd.Stdin = strings.NewReader("new")
+				out, err := cmd.Output()
+				if err != nil {
+					t.Fatalf("the write of ~/%s failed: %v", rel, err)
+				}
+				return strings.ReplaceAll(lastLine(string(out)), home, DefaultHome)
+			}
+			modeOf := func(rel string) fs.FileMode {
+				info, err := os.Stat(filepath.Join(home, rel))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return info.Mode().Perm()
+			}
+			if said := write("ro"); said != kubeReadOnly+" "+DefaultHome+"/ro" {
+				t.Errorf("the write of a read-only file said %q, want it refused by name", said)
+			}
+			if got, err := os.ReadFile(filepath.Join(home, "ro")); err != nil || string(got) != "seed" {
+				t.Errorf("the read-only file holds %q (%v), want it untouched", got, err)
+			}
+			if said := write("grp"); said != kubeWritten || modeOf("grp") != 0o464 {
+				t.Errorf("the write of a group-writable file said %q, its mode %v; want it written, 0464 kept",
+					said, modeOf("grp"))
+			}
+			if said := write("made/deep/f"); said != kubeWritten || modeOf("made") != 0o700 ||
+				modeOf("made/deep") != 0o700 || modeOf("made/deep/f") != 0o600 {
+				t.Errorf("the write of a new file said %q, made %v and %v, the file %v; want 0700 and 0600",
+					said, modeOf("made"), modeOf("made/deep"), modeOf("made/deep/f"))
+			}
+			if os.Geteuid() == 0 {
+				return // root stages in any directory
+			}
+			if said := write("shut/f"); !strings.HasPrefix(said, kubeUncreated+" ") || strings.Contains(said, "taken") {
+				t.Errorf("the write in a directory no stage can be made in said %q, want the shell's own words", said)
+			}
+		})
+	}
+}

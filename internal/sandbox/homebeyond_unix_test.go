@@ -3,7 +3,9 @@
 package sandbox
 
 import (
+	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,11 +22,12 @@ import (
 // 40 links and no more; a file on the way, a directory closed to the box's
 // user and a loop refused as what each is, and a directory not there read as
 // no file. A write makes what is missing, and refuses by name a directory the
-// box's user cannot write and a file it may not replace.
+// box's user cannot write; the file it replaces is judged by the write
+// ([homeReadOnly]).
 //
 // Mutation: refuse an absolute link, take a ".." by the spelling, bound the
-// links lower or not at all, or drop a write's check of its directory or its
-// file, and a row goes red.
+// links lower or not at all, or drop a write's check of its directory, and a
+// row goes red.
 func TestAWalkBeyondTheHomeReachesAFileAsTheKernelDoesInEveryShell(t *testing.T) {
 	t.Parallel()
 	prereqtest.OnPath(t, "readlink", "a box's walk beyond its home runs it", "install GNU coreutils")
@@ -83,13 +86,12 @@ func TestAWalkBeyondTheHomeReachesAFileAsTheKernelDoesInEveryShell(t *testing.T)
 	}
 	writes := map[string]string{
 		"out/new/deep/f": dir + "/out/new/deep/f", "dangles/f": dir + "/nothere/deep/f",
-		"ro/f": kubeUnwritable + " " + dir + "/ro", "out/rofile": kubeReadOnly + " " + dir + "/out/rofile",
+		"ro/f": kubeUnwritable + " " + dir + "/ro", "out/rofile": dir + "/out/rofile",
 		"a/f": dir + "/out/f",
 	}
 	if root {
 		delete(reads, "closed/f") // permissions close nothing to root
 		delete(writes, "ro/f")
-		delete(writes, "out/rofile")
 	}
 	for shell, argv := range sweepShells(t) {
 		for _, write := range []bool{false, true} {
@@ -109,5 +111,31 @@ func TestAWalkBeyondTheHomeReachesAFileAsTheKernelDoesInEveryShell(t *testing.T)
 				}
 			}
 		}
+	}
+}
+
+// A WRITE ON A READ-ONLY FILESYSTEM IS REFUSED NAMING IT, never as a stage
+// taken: a directory its owner may write by its mode yet may not write is
+// said apart ([beyondEnterWrite]), and a stage no file could be made at is
+// refused with the shell's own words ([stagingBy]).
+//
+// Mutation: say either as the directory unwritable or the stage taken, and
+// a row goes red.
+func TestAWriteOnAReadOnlyFilesystemIsRefusedNamingIt(t *testing.T) {
+	t.Parallel()
+	var refused *PathRefusedError
+	err := beyondSaid("box-1")("/srv/f", kubeReadOnlyFS+" /srv", true)
+	if !errors.As(err, &refused) || refused.Refusal != PathDenied || !strings.Contains(err.Error(), "read-only filesystem") {
+		t.Errorf("a directory on a read-only filesystem = %v; want it refused naming the filesystem", err)
+	}
+	box := scripted{id: "box-1", name: "box box-1", said: func(string, string, bool) error { return nil },
+		run: func(_ context.Context, _ string, _ io.Reader, stdout, _ io.Writer) (int, error) {
+			_, err := io.WriteString(stdout, kubeUncreated+" sh: can't create .crewlet-write-0: Read-only file system\n")
+			return 0, err
+		}}
+	_, err = box.write(t.Context(), "/srv/f", "", nil)
+	if !errors.As(err, &refused) || refused.Refusal != PathDenied || !strings.Contains(err.Error(), "Read-only file system") ||
+		strings.Contains(err.Error(), "taken") {
+		t.Errorf("a stage no file could be made at = %v; want it refused in the shell's words", err)
 	}
 }

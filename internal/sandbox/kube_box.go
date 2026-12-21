@@ -164,13 +164,16 @@ func (b *kubeBox) inHome(p string) (string, error) {
 // ([kubeBox.files]), and what a kubernetes or container box reaches beyond
 // its home ([beyondWalk]). name is the box as an error names it; run execs a
 // script; walk is how its scripts walk a path, and said the refusal a walk
-// says ([kubeBox.waySaid], [beyondSaid]); readCap is the box's whole-read cap.
+// says ([kubeBox.waySaid], [beyondSaid]); readCap is the box's whole-read cap;
+// home is whether its writes are a home file's ([HomeFiles]), which refuse a
+// file whose mode grants no write and keep the mode of the one they replace.
 type scripted struct {
 	id, name string
 	run      func(ctx context.Context, script string, stdin io.Reader, stdout, stderr io.Writer) (int, error)
 	walk     scriptWalk
 	said     func(p, said string, write bool) error
 	readCap  int
+	home     bool
 }
 
 // files is the box's home as its scripts reach it.
@@ -238,12 +241,15 @@ const (
 	kubeClosedOnWay = "crewlet-closed"
 )
 
-// The words a write beyond the home says, first, of a directory the box's
-// user cannot write or a file it may not replace ([beyondEnterWrite]), each
-// followed by the path.
+// The words a write says, first, of a directory the box's user cannot write
+// or one on a read-only filesystem ([beyondEnterWrite]), of a home file whose
+// mode grants no write ([homeReadOnly]), and of a staged file it could not
+// create, each followed by the path, the last by what the shell said.
 const (
 	kubeUnwritable = "crewlet-unwritable"
+	kubeReadOnlyFS = "crewlet-rofs"
 	kubeReadOnly   = "crewlet-readonly"
+	kubeUncreated  = "crewlet-uncreated"
 )
 
 // boxLinkHops is how many links a box follows on a file's way before it
@@ -331,6 +337,8 @@ func (b *kubeBox) waySaid(p, said string, write bool) error {
 	case kubeClosedOnWay:
 		return &PathRefusedError{Path: p, Refusal: PathDenied, err: fmt.Errorf("sandbox: kubernetes box %s may "+
 			"not reach %s: %s on its way is closed to the box's user by its permissions", b.id, p, value)}
+	case kubeReadOnly:
+		return readOnlyRefused(b.id, value)
 	}
 	return nil
 }
@@ -361,7 +369,7 @@ const kubeEnterRead = `cd -P -- "$w" 2> /dev/null || { echo ` + kubeAbsent + `; 
 
 // kubeEnterWrite makes and enters the walked directory for a write
 // ([kubeHeld]).
-const kubeEnterWrite = `mkdir -p -- "$w" && cd -P -- "$w" || exit 1
+const kubeEnterWrite = `(umask 077 && mkdir -p -- "$w") && cd -P -- "$w" || exit 1
 ` + kubeHeld
 
 // kubeWalk is the script lines that walk p ([kubeWay]) for a write or a read
@@ -425,15 +433,18 @@ p=$r
 `
 
 // beyondEnterWrite makes and enters the walked directory for a write beyond
-// the home, refusing one the box's user cannot write, where a write stages,
-// and a file there it cannot write, which a write would replace though the
-// person made it read-only (a /nix/store file): each said by name.
-const beyondEnterWrite = `mkdir -p -- "${w:-/}" 2> /dev/null
-if ! cd -P -- "${w:-/}" 2> /dev/null || [ ! -w . ]; then
-	echo "` + kubeUnwritable + ` ${w:-/}"
+// the home, refusing one the box's user cannot write, where a write stages:
+// said by name, and apart where its filesystem is read-only, as one is whose
+// mode lets the box's user, its owner, write it and yet it may not. A
+// directory made is the box user's own (umask 077), as every write makes one.
+const beyondEnterWrite = `(umask 077 && mkdir -p -- "${w:-/}") 2> /dev/null
+cd -P -- "${w:-/}" 2> /dev/null || { printf '%s %s\n' ` + kubeUnwritable + ` "${w:-/}"; exit 0; }
+if [ ! -w . ]; then
+	m=$(stat -c %A .) || exit 1
+	case $m in ??w*) if [ -O . ]; then printf '%s %s\n' ` + kubeReadOnlyFS + ` "${w:-/}"; exit 0; fi ;; esac
+	printf '%s %s\n' ` + kubeUnwritable + ` "${w:-/}"
 	exit 0
 fi
-if [ -e "$r" ] && [ ! -w "$r" ]; then echo "` + kubeReadOnly + ` $w/$r"; exit 0; fi
 p=$r
 `
 
@@ -462,8 +473,10 @@ func beyondSaid(box string) func(p, said string, write bool) error {
 				"reach %s: %s on its way is closed to the box's user by its permissions", box, p, value)}
 		case kubeUnwritable:
 			return beyondUnwritable(box, p, value)
+		case kubeReadOnlyFS:
+			return readOnlyFS(box, p, value)
 		case kubeReadOnly:
-			return beyondReadOnly(box, value)
+			return readOnlyRefused(box, value)
 		case kubeOutside:
 			return fmt.Errorf("sandbox: box %s was asked to reach %q, which is no absolute path", box, p)
 		}
@@ -490,19 +503,61 @@ const kubeRegular = `if [ -L "$p" ] || { [ -e "$p" ] && [ ! -f "$p" ]; }; then `
 // staging is the script lines that stage stdin beside the walked $p as $t, under the
 // box's own file mode, removed on any exit until the script clears the trap.
 // $t is created exclusively, as a local box creates its stage: a name taken
-// (another writer's stage, a link, a pipe) fails the write and stays. The
-// claim is said, so only a stage the script made is ever removed after it.
+// (another writer's stage, a link, a pipe) fails the write and stays, and a
+// name no file could be made at is said with the shell's own words (a
+// read-only filesystem, a directory the box's user cannot write). The claim
+// is said, so only a stage the script made is ever removed after it.
 // noclobber may still open a non-regular file, or a link to one, planted
 // between `[ -e ]` and the shell's stat; the planter is the run's own user,
 // so it gains nothing.
-func staging(abs, stage string) string { return stagingBy(kubeWalk, abs, stage) }
+func staging(abs, stage string) string { return stagingBy(kubeWalk, abs, stage, false) }
 
-// stagingBy is [staging] of abs walked by walk.
-func stagingBy(walk scriptWalk, abs, stage string) string {
-	return kubeWalked(walk, abs, stage) + kubeRegular + "umask 077\n" +
-		`if [ -e "$t" ] || [ -L "$t" ] || ! ( set -C; : > "$t" ); then echo "$t is taken" >&2; exit 1; fi` +
-		"\ntrap 'rm -f -- \"$t\"' EXIT\necho \"" + kubeClaimed + " $w/$t\"\ncat > \"$t\" || exit 1\n" +
+// stagingBy is [staging] of abs walked by walk; a home file's ([HomeFiles])
+// refuses a file whose mode grants no write ([homeReadOnly]).
+func stagingBy(walk scriptWalk, abs, stage string, home bool) string {
+	return kubeWalked(walk, abs, stage) + homeGuard(home) + kubeRegular + "umask 077\n" + kubeTaken +
+		`if ! e=$( (set -C; : > "$t") 2>&1 ); then` + "\n\t" + kubeTaken +
+		"\tprintf '%s %s\\n' " + kubeUncreated + ` "$(printf '%s' "$e" | tr '\n' ' ')"` + "\n\texit 0\nfi\n" +
+		"trap 'rm -f -- \"$t\"' EXIT\necho \"" + kubeClaimed + " $w/$t\"\ncat > \"$t\" || exit 1\n" +
 		kubeStagedSize + "\n"
+}
+
+// kubeTaken is the script line that fails a write whose stage's name $t is
+// taken, by anything, a dangling link among them.
+const kubeTaken = `if [ -e "$t" ] || [ -L "$t" ]; then printf '%s is taken\n' "$t" >&2; exit 1; fi` + "\n"
+
+// homeReadOnly is the script lines that refuse a home file's write of $p
+// whose mode grants no write to anyone: the person made it read-only (a
+// /nix/store file). Judged by the mode's bits, never by the box user's
+// access, which root passes, so a box whose exec runs as root (a rootless
+// runtime's) refuses what any other does; looked at before what $p is.
+const homeReadOnly = `if [ -e "$p" ]; then
+	m=$(stat -L -c %A "./$p") || exit 1
+	case $m in ??w* | ?????w* | ????????w*) ;; *) printf '%s %s\n' ` + kubeReadOnly + ` "$w/$p"; exit 0 ;; esac
+fi
+`
+
+// homeKeepMode is the script line that gives a home file's staged $t the
+// mode of the file at $p it replaces, so a write leaves the mode the person
+// gave it; a new file keeps the box's own.
+const homeKeepMode = `if [ -f "$p" ]; then m=$(stat -L -c %a "./$p") && chmod "$m" "./$t" || exit 1; fi` + "\n"
+
+// homeGuard is the lines a home file's write adds before it looks at $p, and
+// none for a box's own write.
+func homeGuard(home bool) string {
+	if home {
+		return homeReadOnly
+	}
+	return ""
+}
+
+// homeKept is the lines a home file's write adds before it lands, and none
+// for a box's own write, whose file takes the box's own mode.
+func homeKept(home bool) string {
+	if home {
+		return homeKeepMode
+	}
+	return ""
 }
 
 // kubeStagedSize sets s to the size of the staged $t, its digits alone (a
@@ -516,26 +571,31 @@ func kubeSizeIs(n int64) string { return `[ "$s" = ` + strconv.FormatInt(n, 10) 
 
 // kubeWriting is WriteFile's script: content of n bytes staged beside abs as
 // stage, held to its length and renamed over a regular file or nothing.
-func kubeWriting(abs, stage string, n int64) string { return writingBy(kubeWalk, abs, stage, n) }
+func kubeWriting(abs, stage string, n int64) string { return writingBy(kubeWalk, abs, stage, n, false) }
 
-// writingBy is [kubeWriting] of abs walked by walk.
-func writingBy(walk scriptWalk, abs, stage string, n int64) string {
-	return stagingBy(walk, abs, stage) + `if ! ` + kubeSizeIs(n) + `; then echo "short $s" >&2; exit 1; fi` + "\n" +
-		kubeRegular + `mv -f -- "$t" "$p" || exit 1` + "\necho " + kubeWritten + "\n"
+// writingBy is [kubeWriting] of abs walked by walk, a home file's as
+// [stagingBy] says, its mode kept ([homeKeepMode]).
+func writingBy(walk scriptWalk, abs, stage string, n int64, home bool) string {
+	return stagingBy(walk, abs, stage, home) + `if ! ` + kubeSizeIs(n) + `; then echo "short $s" >&2; exit 1; fi` +
+		"\n" + kubeRegular + homeKept(home) + `mv -f -- "$t" "$p" || exit 1` + "\necho " + kubeWritten +
+		"\n"
 }
 
 // kubeLanding is WriteStream's second script: the file staged at staged, as
 // the first named it, n bytes as the engine sent it, renamed over a regular
 // file or nothing beside it. It is removed on any other exit, a refused walk
 // included, since its path is held before the walk.
-func kubeLanding(abs, staged string, n int64) string { return landingBy(kubeWalk, abs, staged, n) }
+func kubeLanding(abs, staged string, n int64) string {
+	return landingBy(kubeWalk, abs, staged, n, false)
+}
 
-// landingBy is [kubeLanding] of abs walked by walk.
-func landingBy(walk scriptWalk, abs, staged string, n int64) string {
+// landingBy is [kubeLanding] of abs walked by walk, a home file's as
+// [writingBy] says.
+func landingBy(walk scriptWalk, abs, staged string, n int64, home bool) string {
 	return "t=" + shellword.Quote(staged) + "\ntrap 'rm -f -- \"$t\"' EXIT\n" + walk(abs, true) +
 		`[ "$t" = "$w/${t##*/}" ] || { echo ` + kubeMoved + `; exit 0; }` + "\nt=${t##*/}\n" + kubeStagedSize +
-		"; if ! " + kubeSizeIs(n) + `; then echo "short $s" >&2; exit 1; fi` + "\n" + kubeRegular +
-		`mv -f -- "$t" "$p" || exit 1` + "\necho " + kubeWritten + "\n"
+		"; if ! " + kubeSizeIs(n) + `; then echo "short $s" >&2; exit 1; fi` + "\n" + homeGuard(home) + kubeRegular +
+		homeKept(home) + `mv -f -- "$t" "$p" || exit 1` + "\necho " + kubeWritten + "\n"
 }
 
 // kubeStagedAt is the staged file a WriteStream's first script named on its
@@ -580,13 +640,20 @@ func (b *kubeBox) WriteFile(ctx context.Context, p string, content []byte) error
 }
 
 // WriteFileStaged is [kubeBox.WriteFile] through the staged file stage, a
-// name beside p its caller recorded ([HomeFiles]).
+// name beside p its caller recorded: a home file's write ([HomeFiles]).
 func (b *kubeBox) WriteFileStaged(ctx context.Context, p string, content []byte, stage string) error {
 	abs, at, err := b.stagedIn(p, stage)
 	if err != nil {
 		return err
 	}
-	return b.files().writeFile(ctx, p, abs, at, content)
+	return b.homeFiles().writeFile(ctx, p, abs, at, content)
+}
+
+// homeFiles is the box's home as a home file's writes reach it ([scripted]).
+func (b *kubeBox) homeFiles() scripted {
+	s := b.files()
+	s.home = true
+	return s
 }
 
 // stagedIn is p and stage, a name beside it, in the home.
@@ -604,7 +671,7 @@ func (b *kubeBox) stagedIn(p, stage string) (string, string, error) {
 
 // writeFile is p, walked as abs, written whole through the staged file stage.
 func (b scripted) writeFile(ctx context.Context, p, abs, stage string, content []byte) error {
-	_, err := b.write(ctx, p, writingBy(b.walk, abs, stage, int64(len(content))), bytes.NewReader(content))
+	_, err := b.write(ctx, p, writingBy(b.walk, abs, stage, int64(len(content)), b.home), bytes.NewReader(content))
 	return err
 }
 
@@ -622,6 +689,9 @@ func (b scripted) write(ctx context.Context, p, script string, payload io.Reader
 		return said, refused
 	}
 	switch word, value, _ := strings.Cut(said, " "); word {
+	case kubeUncreated:
+		return said, &PathRefusedError{Path: p, Refusal: PathDenied, err: fmt.Errorf("sandbox: %s could not "+
+			"stage a write of %s beside it: %s", b.name, p, strings.TrimSpace(value))}
 	case kubeNotRegular:
 		return said, &NotRegularFileError{Path: p, Kind: kubeKindNamed(value), Write: true}
 	case kubeMoved:
@@ -657,14 +727,14 @@ func (b *kubeBox) WriteStreamStaged(ctx context.Context, p string, content io.Re
 	if err != nil {
 		return err
 	}
-	return b.files().writeStream(ctx, p, abs, at, content)
+	return b.homeFiles().writeStream(ctx, p, abs, at, content)
 }
 
 // writeStream is p, walked as abs, streamed through the staged file stage.
 func (b scripted) writeStream(ctx context.Context, p, abs, stage string, content io.Reader) error {
 	source := &heldReader{r: readUnder(ctx, content)}
-	said, staged := b.write(ctx, p, stagingBy(b.walk, abs, stage)+"trap - EXIT\necho \""+kubeStaged+" $s $w/$t\"\n",
-		source)
+	said, staged := b.write(ctx, p, stagingBy(b.walk, abs, stage, b.home)+"trap - EXIT\necho \""+kubeStaged+
+		" $s $w/$t\"\n", source)
 	source.release()
 	at, made := kubeStagedAt(said, stage)
 	unstage := func() {
@@ -688,7 +758,7 @@ func (b scripted) writeStream(ctx context.Context, p, abs, stage string, content
 		unstage()
 		return fmt.Errorf("sandbox: %s staged %s before its content ended", b.name, p)
 	}
-	_, err := b.write(context.WithoutCancel(ctx), p, landingBy(b.walk, abs, at, n), nil)
+	_, err := b.write(context.WithoutCancel(ctx), p, landingBy(b.walk, abs, at, n, b.home), nil)
 	return err
 }
 

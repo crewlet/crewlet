@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"runtime"
 	"slices"
 	"strconv"
@@ -23,7 +24,7 @@ import (
 //
 // ONE SUITE FOR EVERY BACKEND, the twin included, as [Box] is: each resolves a
 // link in its own box and accesses its own files. fresh is as [Box]'s, its
-// [InPlace] with Link, Pipe, Peek, Plant and ReadOnly.
+// [InPlace] with Link, Pipe, Peek, Plant, Chmod and Mode.
 func HomeFiles(t *testing.T, fresh func(t *testing.T) (sandbox.Sandbox, InPlace)) {
 	t.Helper()
 	cases := []struct {
@@ -37,6 +38,7 @@ func HomeFiles(t *testing.T, fresh func(t *testing.T) (sandbox.Sandbox, InPlace)
 		{"ALinkOutOfTheHomeIsFollowedWhereverItLeads", testALinkOutOfTheHomeIsFollowedWhereverItLeads},
 		{"AWriteToAReadOnlyTargetFailsByName", testAWriteToAReadOnlyTargetFailsByName},
 		{"AWriteInADirectoryTheBoxCannotWriteFailsByName", testAWriteInADirectoryTheBoxCannotWriteFailsByName},
+		{"ADirectoryAWriteMakesIsTheBoxUsersOwn", testADirectoryAWriteMakesIsTheBoxUsersOwn},
 		{"ATargetOutOfTheHomeThatIsNoFileIsRefused", testATargetOutOfTheHomeThatIsNoFileIsRefused},
 		{"AChainOutOfTheHomeIsFollowedThrough40LinksAndNoMore", testAChainOutOfTheHomeIsFollowedThrough40LinksAndNoMore},
 		{"AStreamOutOfTheHomeReadsWhatTheFileGrows", testAStreamOutOfTheHomeReadsWhatTheFileGrows},
@@ -563,31 +565,98 @@ func testALinkOutOfTheHomeIsFollowedWhereverItLeads(t *testing.T, box sandbox.Sa
 	}
 }
 
-// A WRITE TO A READ-ONLY TARGET FAILS BY NAME, the target untouched: a file
-// its owner made read-only (a /nix/store file) is not replaced, though its
-// directory would let it be, and nothing is written in its stead.
+// A WRITE TO A READ-ONLY TARGET FAILS BY NAME, the target untouched, in the
+// home or beyond it, at the link's end or a plain file: one whose mode grants
+// no write (a /nix/store file) is not replaced, though its directory would
+// let it be. The mode decides, never the box user's access, so a box whose
+// exec runs as root refuses it too, and a file whose owner may not write it
+// but its group may is written, its mode kept. It is judged before what it
+// is: a read-only pipe is refused as read-only.
 //
-// Mutation: replace the target whatever its mode, and it holds the write.
+// Mutation: judge by access, replace the target whatever its mode, or look
+// at what it is first, and a row goes red.
 func testAWriteToAReadOnlyTargetFailsByName(t *testing.T, box sandbox.Sandbox, edit InPlace) {
 	_, h := homeFiles(t, box)
-	target := beyond(box, "ro/settings.json")
-	edit.Plant(t, target, []byte("seed"))
-	if !edit.ReadOnly(t, target) {
-		return // root replaces any file it may rename over
+	for _, c := range []struct{ name, asked, target string }{
+		{"beyond, at a link's end", homePath(box, ".config/ro/settings.json"), beyond(box, "ro/settings.json")},
+		{"in the home, at a link's end", homePath(box, ".config/rolink"), homePath(box, "rotarget")},
+		{"in the home, a plain file", homePath(box, ".config/roplain"), ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			target := c.target
+			if target == "" {
+				target = c.asked
+			} else {
+				edit.Link(t, c.asked, target)
+			}
+			edit.Plant(t, target, []byte("seed"))
+			edit.Chmod(t, target, 0o444)
+			for _, how := range []string{"WriteFile", "WriteStream"} {
+				if err := writeAs(t.Context(), h, how, c.asked, how); !refusedFor(err, sandbox.PathDenied, "read-only",
+					"writable") {
+					t.Errorf("%s of a read-only target = %v; want it refused by name, saying what to do", how, err)
+				}
+			}
+			if got, _ := edit.Peek(t, target); string(got) != "seed" {
+				t.Errorf("the read-only target holds %q, want it untouched", got)
+			}
+			if got, err := h.ReadFile(t.Context(), c.asked); err != nil || string(got) != "seed" {
+				t.Errorf("ReadFile of the read-only target = %q, %v; want it read", got, err)
+			}
+		})
 	}
-	asked := homePath(box, ".config/ro/settings.json")
-	edit.Link(t, asked, target)
-	for _, how := range []string{"WriteFile", "WriteStream"} {
-		if err := writeAs(t.Context(), h, how, asked, how); !refusedFor(err, sandbox.PathDenied, asked, "read-only",
-			"writable") {
-			t.Errorf("%s of a read-only target = %v; want it refused by name, saying what to do", how, err)
+	edit.Pipe(t, beyond(box, "ro/pipe"))
+	edit.Chmod(t, beyond(box, "ro/pipe"), 0o444)
+	edit.Link(t, homePath(box, ".config/ropipe"), beyond(box, "ro/pipe"))
+	if err := h.WriteFile(t.Context(), homePath(box, ".config/ropipe"), []byte("x")); !refusedFor(err,
+		sandbox.PathDenied, "read-only") {
+		t.Errorf("WriteFile of a read-only pipe = %v; want it refused as read-only, before what it is", err)
+	}
+	for _, mode := range []fs.FileMode{0o464, 0o640} {
+		for at, target := range map[string]string{"beyond": beyond(box, "kept/settings.json"),
+			"in the home": homePath(box, "kept/settings.json")} {
+			asked := homePath(box, ".config/kept-"+strconv.Itoa(int(mode))+"-"+strings.ReplaceAll(at, " ", "-"))
+			edit.Plant(t, target, []byte("seed"))
+			edit.Link(t, asked, target)
+			edit.Chmod(t, target, mode)
+			for _, how := range []string{"WriteFile", "WriteStream"} {
+				if err := writeAs(t.Context(), h, how, asked, how); err != nil {
+					t.Errorf("%s of a %s target of mode %v = %v; want it written, its mode granting a write",
+						how, at, mode, err)
+				}
+				if got := edit.Mode(t, target); got != mode {
+					t.Errorf("after a %s, the %s target's mode is %v, want %v kept", how, at, got, mode)
+				}
+			}
+			if got, _ := edit.Peek(t, target); string(got) != "WriteStream" {
+				t.Errorf("the %s target of mode %v holds %q, want the last write", at, mode, got)
+			}
 		}
 	}
-	if got, _ := edit.Peek(t, target); string(got) != "seed" {
-		t.Errorf("the read-only target holds %q, want it untouched", got)
-	}
-	if got, err := h.ReadFile(t.Context(), asked); err != nil || string(got) != "seed" {
-		t.Errorf("ReadFile of the read-only target = %q, %v; want it read", got, err)
+}
+
+// A DIRECTORY A WRITE MAKES IS THE BOX USER'S OWN, mode 0700, on every
+// backend, in the home and beyond it: a link leading to nothing is written
+// where it leads, and what the write makes there opens to nobody else.
+//
+// Mutation: make the directories under the box's umask, and a row goes red.
+func testADirectoryAWriteMakesIsTheBoxUsersOwn(t *testing.T, box sandbox.Sandbox, edit InPlace) {
+	_, h := homeFiles(t, box)
+	for at, target := range map[string]string{"beyond": beyond(box, "made/deep"), "in the home": "made/deep"} {
+		asked := homePath(box, ".made-"+strings.ReplaceAll(at, " ", "-"))
+		edit.Link(t, asked, target)
+		if err := h.WriteFile(t.Context(), asked+"/f", []byte("w")); err != nil {
+			t.Fatalf("WriteFile through a link %s leading to nothing: %v", at, err)
+		}
+		made := target
+		if !strings.HasPrefix(made, "/") {
+			made = homePath(box, made)
+		}
+		for _, dir := range []string{made[:strings.LastIndex(made, "/")], made} {
+			if got := edit.Mode(t, dir); got != 0o700 {
+				t.Errorf("the write %s made %s with mode %v, want 0700", at, dir, got)
+			}
+		}
 	}
 }
 
@@ -601,7 +670,7 @@ func testAWriteInADirectoryTheBoxCannotWriteFailsByName(t *testing.T, box sandbo
 	_, h := homeFiles(t, box)
 	target := beyond(box, "locked/settings.json")
 	edit.Plant(t, target, []byte("seed"))
-	if !edit.ReadOnly(t, beyond(box, "locked")) {
+	if !edit.Chmod(t, beyond(box, "locked"), 0o500) {
 		return // root writes any directory
 	}
 	asked := homePath(box, ".config/locked/settings.json")

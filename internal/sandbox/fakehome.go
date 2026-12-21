@@ -5,9 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"path"
 	"slices"
 	"strings"
+
+	"github.com/crewlet/crewlet/internal/hostbox"
 )
 
 // THE TWIN'S LINKS, held to the file contract by sandboxtest's HomeFiles as
@@ -50,13 +53,35 @@ func (s *FakeSandbox) PlantInPlace(p string, content []byte) {
 	s.replaceLocked(s.clearLocked(p), slices.Clone(content))
 }
 
-// ReadOnlyInPlace makes the file or directory at p read-only to the box's
-// user, as a mode without write or a read-only mount (/nix/store) does: no
-// write replaces it, or stages in it.
-func (s *FakeSandbox) ReadOnlyInPlace(p string) {
+// ChmodInPlace gives the file or directory at p mode, as chmod does: a file
+// whose mode grants no write is one no home file's write replaces, and a
+// directory without its owner's (the box's user's) write is one no write
+// stages in.
+func (s *FakeSandbox) ChmodInPlace(p string, mode fs.FileMode) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.readOnly[path.Clean(p)] = true
+	s.modes[path.Clean(p)] = mode
+}
+
+// ModeInPlace is the mode at p: as [FakeSandbox.ChmodInPlace] left it, else
+// the box's own, 0700 for a directory and 0600 for anything else.
+func (s *FakeSandbox) ModeInPlace(p string) fs.FileMode {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p = path.Clean(p)
+	if mode, ok := s.modes[p]; ok {
+		return mode
+	}
+	if s.dirLocked(p) {
+		return hostbox.DirMode
+	}
+	return hostbox.FileMode
+}
+
+// readOnlyLocked is whether p stands with a mode that grants no write.
+func (s *FakeSandbox) readOnlyLocked(p string) bool {
+	mode, ok := s.modes[path.Clean(p)]
+	return ok && mode&0o222 == 0
 }
 
 // PeekInPlace is the file at p as the twin holds it, wherever p is, and
@@ -436,6 +461,16 @@ func (s *FakeSandbox) clearStaged(env map[string]string) ExecResult {
 // directory on the way refused as what it is, a closed directory as closed;
 // a link or a special file at p refused as what it is. s.mu is held.
 func (s *FakeSandbox) beyondLocked(p string, write bool) (string, error) {
+	at, err := s.beyondWayLocked(p, write)
+	if err != nil {
+		return "", err
+	}
+	return at, s.beyondAtLocked(at, write)
+}
+
+// beyondWayLocked is [FakeSandbox.beyondLocked]'s walk of p's way alone, its
+// last element not looked at.
+func (s *FakeSandbox) beyondWayLocked(p string, write bool) (string, error) {
 	w, rest, hops := "/", strings.Split(path.Clean(p), "/"), 0
 	for len(rest) > 1 {
 		c := rest[0]
@@ -462,14 +497,19 @@ func (s *FakeSandbox) beyondLocked(p string, write bool) (string, error) {
 			w = at
 		}
 	}
-	at := path.Join(w, rest[0])
+	return path.Join(w, rest[0]), nil
+}
+
+// beyondAtLocked refuses a link or a special file at at, the walked path's
+// last element, as what it is.
+func (s *FakeSandbox) beyondAtLocked(at string, write bool) error {
 	if _, ok := s.links[at]; ok {
-		return "", &NotRegularFileError{Path: at, Kind: kindSymlink, Write: write}
+		return &NotRegularFileError{Path: at, Kind: kindSymlink, Write: write}
 	}
 	if kind, ok := s.specials[at]; ok {
-		return "", &NotRegularFileError{Path: at, Kind: kind, Write: write}
+		return &NotRegularFileError{Path: at, Kind: kind, Write: write}
 	}
-	return at, nil
+	return nil
 }
 
 // OpenWholeOutside is [FakeSandbox.OpenWhole] of p beyond the home.
@@ -542,32 +582,36 @@ func (s *FakeSandbox) OpenRangeOutside(_ context.Context, p string, off, n int64
 }
 
 // WriteOutsideStaged is [FakeSandbox.WriteStreamStaged] of p beyond the
-// home, refused as the backends refuse it: a read-only file, or a directory
-// the box's user cannot write, the nearest that stands where the directory
-// would be made.
+// home, refused as the backends refuse it and in their order: its way, a
+// directory the box's user cannot write (the nearest that stands where the
+// directory would be made), a file whose mode grants no write, anything but
+// a file, a stage taken.
 func (s *FakeSandbox) WriteOutsideStaged(ctx context.Context, p string, content io.Reader, stage string) error {
 	if _, _, err := beyondStaged(p, stage); err != nil {
 		return err
 	}
 	check := func() (string, error) {
-		at, err := s.beyondLocked(p, true)
+		at, err := s.beyondWayLocked(p, true)
 		if err != nil {
 			return "", err
-		}
-		_, link := s.links[path.Clean(stage)]
-		if link || s.existsLocked(stage) {
-			return "", fmt.Errorf("sandbox: %s is taken, so a write of %s cannot stage there", stage, p)
 		}
 		dir := path.Dir(at)
 		standing := dir
 		for standing != "/" && !s.dirLocked(standing) {
 			standing = path.Dir(standing)
 		}
-		switch {
-		case s.readOnly[standing]:
+		if mode, ok := s.modes[standing]; ok && mode&0o200 == 0 {
 			return "", beyondUnwritable(s.id, p, dir)
-		case s.readOnly[at]:
-			return "", beyondReadOnly(s.id, at)
+		}
+		if s.readOnlyLocked(at) {
+			return "", readOnlyRefused(s.id, at)
+		}
+		if err := s.beyondAtLocked(at, true); err != nil {
+			return "", err
+		}
+		_, link := s.links[path.Clean(stage)]
+		if link || s.existsLocked(stage) {
+			return "", fmt.Errorf("sandbox: %s is taken, so a write of %s cannot stage there", stage, p)
 		}
 		return at, nil
 	}

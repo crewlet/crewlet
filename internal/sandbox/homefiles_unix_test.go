@@ -3,6 +3,7 @@
 package sandbox_test
 
 import (
+	"io/fs"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -26,7 +27,11 @@ func TestTheFakeKeepsTheHomeFileContract(t *testing.T) {
 			Pipe:     func(_ *testing.T, path string) { box.PipeInPlace(path) },
 			Peek:     func(_ *testing.T, path string) ([]byte, bool) { return box.PeekInPlace(path) },
 			Plant:    func(_ *testing.T, path string, content []byte) { box.PlantInPlace(path, content) },
-			ReadOnly: func(_ *testing.T, path string) bool { box.ReadOnlyInPlace(path); return true },
+			Chmod: func(_ *testing.T, path string, mode fs.FileMode) bool {
+				box.ChmodInPlace(path, mode)
+				return true
+			},
+			Mode: func(_ *testing.T, path string) fs.FileMode { return box.ModeInPlace(path) },
 		}
 	})
 }
