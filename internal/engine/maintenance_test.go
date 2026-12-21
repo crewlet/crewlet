@@ -141,6 +141,11 @@ func TestTheEngineSweepsEveryShortHorizonTable(t *testing.T) {
 		// register: registered whatever Tier A says, so a fleet that removed
 		// platform_mail does not keep what it queued for ever.
 		"platform_mail",
+		// Each seat's trust in a Gitlet repository's config, in the ageless
+		// positions register: unswept, a purged repository's trusts stay for
+		// the life of the deployment (a deleted one keeps them, since a
+		// restore brings back the same id).
+		"repo_config_trusts",
 		// No native backend sweeps rows: the knowledge base's prune rides
 		// each commit, a create is one transaction, and history is a
 		// Replicated table only an applier deletes.

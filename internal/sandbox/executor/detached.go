@@ -959,8 +959,8 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 				return sandbox.RunHandle{}, fmt.Errorf("executor: writing the brief a new session is handed: %w", err)
 			}
 		}
-		// AND THAT BRIEF TOLD UNDER A REFUSAL, for a script that refuses the
-		// session its harness would not load ([sandbox.RunRequest.RefusedBrief]).
+		// AND THAT BRIEF TOLD UNDER A REFUSAL, for a script that refuses to
+		// resume the session ([sandbox.RunRequest.RefusedBrief]).
 		if session.Continues && refused != "" {
 			if err = box.WriteFile(ctx, paths.RefusedBrief(), []byte(refused)); err != nil {
 				return sandbox.RunHandle{}, fmt.Errorf("executor: writing the brief a refused session's run is handed: %w", err)
@@ -1674,7 +1674,9 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	}
 	result.Continued, result.HarnessVersion = rec.continued, releaseOf(rec.release)
 	result.FellBack = sandbox.BoundFellBack(rec.why)
-	result.FellBackRefused = result.FellBack != "" && rec.refused
+	if result.FellBack != "" {
+		result.FellBackRefusal = r.refusedAs(rec)
+	}
 	result.SearchSkipped = rec.searchSkipped()
 	result.SearchUnremoved = rec.unremoved
 	if result.Captured, err = r.captured(ctx, box, paths, rec); err != nil {

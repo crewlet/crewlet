@@ -150,6 +150,12 @@ func (e *Engine) equip(ctx context.Context, c *Company) error {
 			c.CheckoutTool = tool
 		}
 	}
+	// AND ITS TRUST IN A REPOSITORY'S OWN HARNESS CONFIG, kept in the
+	// coordination store whatever hosts the repository, so not gated on the
+	// code tools: a remote's config is trusted by its URL.
+	if tool := builtin.NewTrustRepositoryConfig(runTrusts{engine: e}); tool != nil {
+		c.TrustTool = tool
+	}
 	// AND ITS WAIT FOR A PERSON TO HAND ITS BROWSER BACK, on the job's control
 	// in this node's bridge when it is called; a browser seat's run's alone
 	// ([Company.RunnerFor]).

@@ -103,20 +103,22 @@ func TestTheFreshBriefARunMayReadNamesItsOwnLoss(t *testing.T) {
 }
 
 // A BOX THAT REFUSES A SESSION AT ITS SCRIPT IS HANDED THE REFUSAL'S WORDS TOO.
-// Beside a continuation on a runner whose script starts a session of its own
-// where its harness would not load the one continued, the run carries the
-// fresh brief told under resume_refused beside the one told under
-// restore_failed, for its box to hand the one its verdict stamps, and its
-// caller is told where to read that verdict. A runner that refuses nothing
-// carries no such brief, is told nowhere to read one, and its fresh brief is
-// told as before.
+// Beside a continuation on a runner whose script refuses to resume a session
+// and starts one of its own, the run carries the fresh brief told under the
+// loss that runner's script refuses under (roots_withheld for one, as
+// Antigravity CLI's) beside the one told under restore_failed, for its box to
+// hand the one its verdict stamps, and its caller is told where to read that
+// verdict. A runner that refuses nothing carries no such brief, is told
+// nowhere to read one, and its fresh brief is told as before.
 //
-// Mutation: tell the refused brief under restore_failed (refused=false), drop
-// the runner's gate (tell it for every runner), or hand no refusal reader, and
-// a case goes red.
+// Mutation: tell the refused brief under restore_failed or resume_refused,
+// drop the runner's gate (tell it for every runner), or hand no refusal
+// reader, and a case goes red.
 func TestABoxThatRefusesASessionIsHandedTheRefusalsWords(t *testing.T) {
 	t.Parallel()
-	for name, refuses := range map[string]bool{"a runner that refuses": true, "a runner that refuses none": false} {
+	for name, refuses := range map[string]executorkeep.Loss{
+		"a runner that refuses": executorkeep.LossRootsWithheld, "a runner that refuses none": "",
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			inBubble(t, func(t *testing.T) {
@@ -133,14 +135,14 @@ func TestABoxThatRefusesASessionIsHandedTheRefusalsWords(t *testing.T) {
 				started := rig.runner.Started()
 				last := started[len(started)-1]
 				restoreWords := executorkeep.LossRestoreFailed.Words()
-				refusedWords := executorkeep.LossResumeRefused.Words()
+				refusedWords := executorkeep.LossRootsWithheld.Words()
 				if !strings.Contains(last.FreshBrief, restoreWords) || strings.Contains(last.FreshBrief, refusedWords) {
 					t.Errorf("the fresh brief is %q, want restore_failed's words alone", last.FreshBrief)
 				}
 				if len(decided) != 1 {
 					t.Fatalf("the caller was told %d decisions, want one", len(decided))
 				}
-				if !refuses {
+				if refuses == "" {
 					if last.RefusedBrief != "" || len(refused.asked()) != 0 || decided[0].Refusal != nil {
 						t.Errorf("a runner that refuses none carries %q, told %d times, reader %v; want none",
 							last.RefusedBrief, len(refused.asked()), decided[0].Refusal)
@@ -148,17 +150,17 @@ func TestABoxThatRefusesASessionIsHandedTheRefusalsWords(t *testing.T) {
 					return
 				}
 				told := refused.asked()
-				if len(told) != 1 || told[0] == nil || told[0].Loss != executorkeep.LossResumeRefused ||
+				if len(told) != 1 || told[0] == nil || told[0].Loss != refuses ||
 					told[0].Instead != executorkeep.InsteadFresh {
-					t.Fatalf("the refused brief was told under %+v, want once under resume_refused", told)
+					t.Fatalf("the refused brief was told under %+v, want once under roots_withheld", told)
 				}
 				if !strings.Contains(last.RefusedBrief, refusedWords) || strings.Contains(last.RefusedBrief, restoreWords) {
-					t.Errorf("the refused brief is %q, want resume_refused's words alone", last.RefusedBrief)
+					t.Errorf("the refused brief is %q, want roots_withheld's words alone", last.RefusedBrief)
 				}
 				if decided[0].Refusal == nil {
 					t.Fatal("the caller is told nowhere to read the box's word on a refusal")
 				}
-				rig.runner.RefusedSaid = true
+				rig.runner.RefusedSaid = refuses
 				if said, err := decided[0].Refusal.Refused(t.Context()); err != nil || !said {
 					t.Errorf("the box's word reads %v, %v; want the runner's refusal", said, err)
 				}

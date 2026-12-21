@@ -111,8 +111,8 @@ type AgentRunRequest struct {
 	// starts a session of its own. Nil from a runner that tells none.
 	FreshFor func(verdict *executorkeep.NotContinued) sandbox.FreshBrief
 
-	// RefusedFor is Brief told under the resume_refused a box that refuses a
-	// session at its script stamps (sandbox's LaunchRequest.RefusedFor): kept
+	// RefusedFor is Brief told under the loss a box that refuses a session at
+	// its script stamps (sandbox's LaunchRequest.RefusedFor): kept
 	// apart from FreshFor's, and published as the run's prompt where its box
 	// says it refused ([SessionDecision.Refusal]). Nil from a runner that
 	// tells none.

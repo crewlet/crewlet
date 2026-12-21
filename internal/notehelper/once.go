@@ -51,6 +51,7 @@ var oneShots = map[string]oneShot{
 	"hold-stdio":        {run: runHoldStdio},
 	"hook-beat":         {run: runHookBeat},
 	"agy-save":          {run: runAgySave},
+	"repo-config":       {run: runRepoConfig},
 	"copilot-launch":    {run: runCopilotLaunch, config: true},
 	"copilot-nested":    {run: runCopilotNested, config: true},
 }
@@ -117,6 +118,8 @@ func runOnce(ctx context.Context, args []string, getenv func(string) string, std
 	set.StringVar(&f.kept, "kept", "", "")
 	set.StringVar(&f.db, "db", "", "")
 	set.StringVar(&f.out, "out", "", "")
+	set.StringVar(&f.harness, "harness", "", "")
+	set.StringVar(&f.dir, "dir", "", "")
 	if set.Parse(args) != nil {
 		return 0, false
 	}

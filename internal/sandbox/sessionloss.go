@@ -193,7 +193,7 @@ func finalNotContinued(run PendingRun, facts LaunchRecord, result Result) *execu
 	if result.FellBack == "" {
 		return facts.NotContinued
 	}
-	fitted := fellBack(facts.Brief, run.Base, result.FellBackRefused, BoundFellBack(result.FellBack)).Fit()
+	fitted := fellBack(facts.Brief, run.Base, result.FellBackRefusal, BoundFellBack(result.FellBack)).Fit()
 	return &fitted
 }
 
@@ -205,11 +205,11 @@ func (r PendingRun) launchVerdict() *executorkeep.NotContinued {
 	if !r.Launch.Brief.Continues() || r.Launch.SessionStart != SessionStartFresh {
 		return r.Launch.NotContinued
 	}
-	if r.Launch.FellBackRefused {
-		return fellBack(r.Launch.Brief, r.Base, true,
-			"the box's harness would not load the session it was handed, and its script started a session of its own")
+	if r.Launch.FellBackRefusal != "" {
+		return fellBack(r.Launch.Brief, r.Base, r.Launch.FellBackRefusal,
+			"the box's script refused to resume the session it was handed, and started a session of its own")
 	}
-	return fellBack(r.Launch.Brief, r.Base, false,
+	return fellBack(r.Launch.Brief, r.Base, "",
 		"the box's restore of the session it was handed failed, and its script started a session of its own")
 }
 

@@ -75,6 +75,9 @@ func (e *Engine) maintenanceJobs() []maintenance.Job {
 	// THE FLEET'S MCP LISTINGS, which no age may forget: what a node that
 	// died or restarted left behind, and the schemas nothing names any more.
 	jobs = append(jobs, e.mcpListingJobs()...)
+	// AND THE TRUSTS IN A PURGED GITLET REPOSITORY'S CONFIG, which no age
+	// may forget either: a trust holds until withdrawn (repoconfigsweep.go).
+	jobs = append(jobs, e.repoConfigTrustJobs()...)
 	if fleet := e.backends.Fleet; fleet != nil {
 		// The coordination store expires buckets on age, which cannot tell
 		// an OPEN channel from a closed one, so closing an idle ask and

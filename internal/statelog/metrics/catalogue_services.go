@@ -507,6 +507,7 @@ func serviceInstruments() []Instrument {
 				"`capture_late`, `release_floor`, `box_refused`, " +
 				"`restore_failed`, `box_lost`, and the deliberate " +
 				"`context_exhausted`, `request_refused`, `resume_refused`, " +
+				"`roots_withheld`, `history_too_large`, " +
 				"`harness_changed`, `budget_floor`, `entry_changed`, `node_memory`), " +
 				"`instead` " +
 				"(`fresh`, a session of its " +
@@ -516,7 +517,7 @@ func serviceInstruments() []Instrument {
 				"`unread`, kept and not read, which the launch's " +
 				"`executor_session_summary_unhanded` line says why of). Every launch that had a session " +
 				"to continue is also an event of the `session_carry` " +
-				"objective, bad for every reason but the deliberate seven. A " +
+				"objective, bad for every reason but the deliberate nine. A " +
 				"rising fault is read beside the launch's " +
 				"`executor_session_not_continued` and the capture's " +
 				"`executor_session_not_kept` lines, which name it.",

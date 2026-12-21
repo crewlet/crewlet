@@ -177,7 +177,9 @@ older session instead, which ends before that work."
 | `box_lost` | yes | the job was lost with its box before any capture of it |
 | `context_exhausted` | no | the session ran out of its model's context, and is [retired](#a-session-that-ran-out-of-context-is-retired) |
 | `request_refused` | no | the model's provider refused the request the session makes, and it is [retired](#a-session-its-provider-refuses-is-retired-too) |
-| `resume_refused` | no | the harness refused to resume the session before any model request, and it is [retired](#a-session-its-harness-will-not-resume-is-retired-too); or the run's script found the harness could not load it and started a session of its own |
+| `resume_refused` | no | the harness refused to resume the session before any model request, and it is [retired](#a-session-its-harness-will-not-resume-is-retired-too) |
+| `roots_withheld` | no | the run's script refused to resume the session because its resume would load a repository's config its start does not, and started a session of its own ([Antigravity CLI](code-sandbox.md#antigravity-cli)) |
+| `history_too_large` | no | the run's script refused to resume the session because its history is past what its harness loads on a resume, and started a session of its own ([Hermes Agent](code-sandbox.md#hermes-agent)) |
 | `harness_changed` | no | the member the launch picked runs another harness: a session is continued only by the harness that wrote it |
 | `budget_floor` | no | the seat's capped windows cannot carry what the session sends again (where one could but is full now, the seat's mail waits instead, [Cost](#cost)) |
 | `entry_changed` | no | the launch runs under another `providers.llm` entry (key, auth mode or route) than the session ran under, on a harness not measured to resume on its launch's route ([Code sandbox](code-sandbox.md#a-relaunch-continues-the-turns-session)) |
@@ -348,8 +350,12 @@ The conversation is not held for it: a fresh session has nothing to resume.
 
 Hermes's run counts the history its resume would carry before its client
 starts, so this is its backstop: a session whose history its client cannot
-load continues fresh, with its summary, its verdict `resume_refused`, and
+load continues fresh, with its summary, its verdict `history_too_large`, and
 nothing is retired or relaunched ([Hermes Agent](code-sandbox.md#hermes-agent)).
+Antigravity CLI's run does the same, its verdict `roots_withheld`, where the
+conversation was given a checkout as a root that its start no longer adds,
+since a resume loads every root the conversation was ever given
+([Antigravity CLI](code-sandbox.md#antigravity-cli)).
 
 ## Where a session lives
 

@@ -218,7 +218,8 @@ func (Hermes) trimRecord(src, dst string) string {
 // ([Session.Replaces]), when the archive is RESTORED ([hermesRestore]); only
 // under the launch and model route Hermes froze with it ([hermesPolicy],
 // `route`), once it holds the run's own standing instructions (`renew`), and
-// while its client can load its history (`live`); refused is yes where not.
+// while its client can load its history (`live`); refused is history_too_large
+// where not ([Hermes.resumeRefusal]).
 func hermesSessionGate(req sandbox.RunRequest, session Session, paths Paths, rewired bool) string {
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
@@ -279,8 +280,8 @@ func hermesSessionGate(req sandbox.RunRequest, session Session, paths Paths, rew
 	// size. Counted never low (`live`); a history it cannot count is resumed,
 	// and a resume Hermes refuses retires it ([sandbox.Result.ResumeRefused]).
 	if bound := (Hermes{}).ResidentPeak().ResumesUpTo; bound > 0 {
-		line(`if [ -z "$w" ]; then hl=$(hcarry live %s "$sid" %d); case "$hl" in 'crewlet-carry over '[0-9]*) refused=yes w="its history is ${hl#crewlet-carry over } bytes as Hermes resumes it, past the %d its client is let load in one frame, and Hermes drops no live row to fit it";; esac; fi`,
-			q(paths.HermesStateDB()), bound, bound)
+		line(`if [ -z "$w" ]; then hl=$(hcarry live %s "$sid" %d); case "$hl" in 'crewlet-carry over '[0-9]*) refused=%s w="its history is ${hl#crewlet-carry over } bytes as Hermes resumes it, past the %d its client is let load in one frame, and Hermes drops no live row to fit it";; esac; fi`,
+			q(paths.HermesStateDB()), bound, q(string(Hermes{}.resumeRefusal())), bound)
 	}
 	line(`if [ -z "$w" ]; then`)
 	if rewired {
@@ -292,7 +293,7 @@ func hermesSessionGate(req sandbox.RunRequest, session Session, paths Paths, rew
 	line(`  %s`, keep)
 	line(`  printf '%%s%%s\n' %s "$w" >&2`, q("crewlet: this run was asked to continue the Hermes session "+
 		session.ID+", and starts a new session instead: "))
-	// THE FRESH BRIEF TOLD UNDER THE VERDICT THIS GATE STAMPS: resume_refused's
+	// THE FRESH BRIEF TOLD UNDER THE VERDICT THIS GATE STAMPS: history_too_large's
 	// where it refused the session, restore_failed's otherwise
 	// ([sandbox.RunRequest.RefusedBrief]).
 	line(`  if [ -n "$refused" ] && [ -s %[1]s ]; then exec < %[1]s; elif [ -s %[2]s ]; then exec < %[2]s; fi`,

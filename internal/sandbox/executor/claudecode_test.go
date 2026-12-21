@@ -796,6 +796,12 @@ func (b *writesRecorded) WriteFile(ctx context.Context, path string, content []b
 	return b.FakeSandbox.WriteFile(ctx, path, content)
 }
 
+// WriteFileStaged records as WriteFile does: a home file's write takes it.
+func (b *writesRecorded) WriteFileStaged(ctx context.Context, path string, content []byte, stage string) error {
+	b.written = append(b.written, path)
+	return b.FakeSandbox.WriteFileStaged(ctx, path, content, stage)
+}
+
 // claudeSettingsSince is, for each key a run's settings may hold, the oldest
 // Claude Code release read whose shipped settings schema declares it (the
 // first that does, where the release before it was read too).
