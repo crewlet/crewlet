@@ -128,8 +128,18 @@ func (r PendingRun) WaitsOnCall() bool { return len(r.ParkedCalls) > 0 }
 func (r PendingRun) WaitsOnOwnCalls() bool { return len(r.ParkedCalls) > 0 && r.ParkedCalls[0].Ask }
 
 // EngineAnswers reports whether run's ask is put to nobody and carried on by
-// the engine: a wait on a run ([PendingRun.WaitsFor]) or on its own calls.
-func (r PendingRun) EngineAnswers() bool { return r.WaitsFor != nil || r.WaitsOnOwnCalls() }
+// the engine: a wait on a run ([PendingRun.WaitsFor]), in a meet
+// ([PendingRun.MeetWait]) or on its own calls.
+func (r PendingRun) EngineAnswers() bool {
+	return r.WaitsFor != nil || r.MeetWait != nil || r.WaitsOnOwnCalls()
+}
+
+// WaitsOnRuns reports whether run is parked waiting on other runs: on one to
+// leave its seat ([PendingRun.WaitsFor]), or on a message in a meet
+// ([PendingRun.MeetWait]). Neither is a turn running, nor one on a person.
+func (r PendingRun) WaitsOnRuns() bool {
+	return slices.Contains(Awaiting, r.Status) && (r.WaitsFor != nil || r.MeetWait != nil)
+}
 
 // WaitsOnPerson reports whether run is parked on a person's answer: a question
 // ([Awaiting]) the engine does not carry on itself ([PendingRun.EngineAnswers]).

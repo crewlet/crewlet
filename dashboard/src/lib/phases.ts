@@ -1660,6 +1660,8 @@ const TRIGGER_KINDS: Record<string, string> = {
   external_notification: "A notification",
   a2a_request: "A colleague's ask",
   a2a_message: "A colleague's message",
+  meet_start: "A meet's call",
+  meet_message: "A meet's message",
   scheduled_task_fired: "A schedule",
   executor_finished: "Its executor finished",
   inbound_delivery: "A delivery",

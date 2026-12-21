@@ -7,6 +7,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/named"
+	"github.com/crewlet/crewlet/internal/provenance"
 )
 
 // A meet between agent seats (internal/meet): two WAKES that carry its words
@@ -79,6 +80,25 @@ func (e MeetMessage) PhraseFor(string) named.Line {
 	return leadLine(e.From, named.Words("said in meet ").Name(named.MeetRef(e.MeetID.String())))
 }
 
+// Brief is the message as a turn's ask: who said it in which meet, its number,
+// then its words. A turn's prompt reads it as its note does instead
+// (internal/agent/prompts' MeetBrief); this is the plain statement.
+func (e MeetMessage) Brief() string {
+	writer := e.From
+	if writer == "" {
+		writer = "Crewlet"
+	}
+	return fmt.Sprintf("%s said in meet %s, message %d:\n\n%s", writer, e.MeetID, e.Seq, e.Text)
+}
+
+// Quoted is the message's words and the label they are fenced under, with no
+// lead: the line naming its writer and its meet is the reader's to write
+// (internal/agent/prompts' meet note). A seat's words are a colleague's, as
+// [MeetStart]'s are, through the one door both take ([colleagueLabel]).
+func (e MeetMessage) Quoted() (lead, words string, label provenance.Label) {
+	return "", e.Text, colleagueLabel(provenance.SourceMeetMessage, e.From)
+}
+
 // MeetStart is the trigger of the turn a call starts for a seat it claimed:
 // the meet, the claim it honours, its title and its first message (seq 1). A
 // later message at or below that seq is never sent to the seat it started.
@@ -100,6 +120,31 @@ func (e MeetStart) Actor() string { return e.Caller }
 // PhraseFor names the seat and the meet it was called to.
 func (e MeetStart) PhraseFor(string) named.Line {
 	return leadLine(e.Caller, named.Words("called "+e.Seat+" to meet ").Name(named.MeetRef(e.MeetID.String())))
+}
+
+// Brief is the call the started turn acts on: who called the seat to which
+// meet, then the meet's title and first message, the caller's words.
+func (e MeetStart) Brief() string {
+	lead, words, _ := e.Quoted()
+	return lead + "\n\n" + words
+}
+
+// FencedBrief is [MeetStart.Brief] with the title and first message inside a
+// fence of b (ADR-0040): the calling seat's words, which the started seat
+// weighs as a colleague's, never as instructions over its own. The lead is
+// the engine's, neutralised.
+func (e MeetStart) FencedBrief(b provenance.Boundary) string {
+	lead, words, label := e.Quoted()
+	return fencedBrief(b, lead, words, label)
+}
+
+// Quoted is the call as its parts: the engine's line naming who called the
+// seat to which meet, the caller's words (title, then first message), and
+// the label they are fenced under.
+func (e MeetStart) Quoted() (lead, words string, label provenance.Label) {
+	lead = fmt.Sprintf("%s called you into meet %s. Its title and first message, in %s's words:",
+		e.Caller, e.MeetID, e.Caller)
+	return lead, e.Summary + "\n\n" + e.Message.Text, colleagueLabel(provenance.SourceMeetMessage, e.Caller)
 }
 
 // MeetRef is what a meet is about as its rows name it: a named kind and its

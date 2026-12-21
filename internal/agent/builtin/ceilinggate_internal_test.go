@@ -10,6 +10,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/mcp"
@@ -451,5 +452,37 @@ func TestACallsCeilingIsReadAsTheGateBoundIt(t *testing.T) {
 	c, bound, err := CallCeiling(bindCeiling(iam.WithPrincipal(ctx, seat), turn, r))
 	if !bound || err != nil || c.Kind != authz.CeilingRequester || c.Principal.Seat != "jane" {
 		t.Fatalf("a turn jane woke reads %v (bound %v, %v)", c, bound, err)
+	}
+}
+
+// A RUN'S ROW TELLS A STRANGER'S TURN FROM THE SEAT'S OWN WORK by the kind of
+// ceiling its turn composes to from identity alone: a turn an unknown sender
+// woke is a stranger's; one nobody woke, and one its own act woke, the seat's
+// own; a person's and a credential's carrying apps a requester's; a
+// credential's carrying none a stranger's, as the gate composes each.
+//
+// Mutation: read a turn an unknown sender woke as nobody's, or a credential's
+// carrying no apps as a requester's, and this goes red.
+func TestATurnsCeilingKindTellsAStrangersTurnFromTheSeatsOwn(t *testing.T) {
+	t.Parallel()
+	stranger := opsBotTurn("")
+	stranger.Senders = []types.CanonicalIdentity{{ExternalID: "U0STRANGER", Platform: "slack"}}
+	own := opsBotTurn("")
+	own.Senders = []types.CanonicalIdentity{{Handle: "ops-bot"}}
+	for name, tc := range map[string]struct {
+		turn *turnctx.Turn
+		want authz.CeilingKind
+	}{
+		"an unknown sender's":          {stranger, authz.CeilingStranger},
+		"nobody's":                     {opsBotTurn(""), authz.CeilingNone},
+		"its own act's":                {own, authz.CeilingNone},
+		"a person's":                   {opsBotTurn("lena"), authz.CeilingRequester},
+		"a credential's carrying apps": {tokenTurn("token:ci", iam.GrantWorklet), authz.CeilingRequester},
+		"a credential's carrying none": {tokenTurn("token:ci"), authz.CeilingStranger},
+		"no turn":                      {nil, authz.CeilingNone},
+	} {
+		if got := TurnCeilingKind(tc.turn, "ops-bot"); got != tc.want {
+			t.Errorf("%s turn records ceiling %q, want %q", name, got, tc.want)
+		}
 	}
 }

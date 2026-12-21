@@ -8,6 +8,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/atlas"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -35,7 +36,8 @@ func (Parser) Source() string { return Source }
 
 // Parse implements [notify.Parser]: one wake, its id from [WakeID] and its
 // instant the claim's, the same on every copy. No sender and no body: the
-// turn is the company's own (ADR-0109), and nothing somebody wrote rides it.
+// turn is the company's own (ADR-0109), and nothing somebody wrote rides it;
+// its writer is the engine ([iam.ActorSystem]).
 func (Parser) Parse(_ context.Context, w types.RawWebhook, reg *notify.Registry) ([]notify.Routed, error) {
 	r, err := Decode(w)
 	if err != nil {
@@ -64,6 +66,7 @@ func (Parser) Parse(_ context.Context, w types.RawWebhook, reg *notify.Registry)
 				ChangesField: strings.Join(changes, ","),
 				DayField:     r.Day,
 			},
+			Writer: notify.FirstPartyWriter(iam.ActorSystem, "", nil, nil),
 		},
 		To:     notify.Recipient{Handle: r.Handle},
 		WakeID: WakeID(r),

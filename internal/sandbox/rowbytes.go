@@ -308,8 +308,8 @@ const (
 // stated before them was read by nothing, and stayed what it was while the row
 // grew.
 const (
-	measuredOtherFields = 2_484_965
-	measuredSpare       = 348_827
+	measuredOtherFields = 2_484_992
+	measuredSpare       = 348_800
 	measuredHold        = 25_076
 )
 

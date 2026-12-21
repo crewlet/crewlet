@@ -9,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/accessreview"
 	"github.com/crewlet/crewlet/internal/capability"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/toolname"
 )
@@ -147,12 +148,14 @@ func TestAQuestionIsStaleUntilTheChangeIsTold(t *testing.T) {
 	}
 }
 
-// A REVIEW IS THE COMPANY'S OWN TURN: its wake names no sender and no writer,
-// so the turn it starts is held to the seat's own authority alone (ADR-0109),
-// and nobody waits on an answer from it.
+// A REVIEW IS THE COMPANY'S OWN TURN: its wake names no sender and the engine
+// as its writer, so the turn it starts is held to the seat's own authority
+// alone (ADR-0109), a running run is told it is the engine's record, and
+// nobody waits on an answer from it.
 //
 // Mutation: name the engine as the wake's sender and the requester ceiling
-// reads the turn as a stranger's.
+// reads the turn as a stranger's; leave its writer off and a run is told a
+// colleague wrote it.
 func TestAReviewIsTheCompanysOwnTurn(t *testing.T) {
 	t.Parallel()
 	w, err := accessreview.Encode(request())
@@ -164,7 +167,7 @@ func TestAReviewIsTheCompanysOwnTurn(t *testing.T) {
 		t.Fatalf("Parse answered %d wakes (%v), want one", len(routed), err)
 	}
 	r := routed[0]
-	if r.To.Handle != "sre" || r.Sender != "" || r.Writer != nil ||
+	if r.To.Handle != "sre" || r.Sender != "" || r.Writer == nil || r.Writer.Kind != iam.ActorSystem ||
 		r.WakeID != accessreview.WakeID(request()) || !r.WakeAt.Equal(request().BaselineAt) {
 		t.Errorf("the wake is %+v, want the SRE's, named by nobody, with its derived id", r)
 	}

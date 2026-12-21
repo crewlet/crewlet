@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -128,11 +129,20 @@ type TurnRef struct {
 	RequesterLogin string
 	RequesterApps  []iam.Grant
 
+	// CeilingKind is the kind of ceiling the turn acts under, for the row
+	// ([PendingRun.CeilingKind]).
+	CeilingKind authz.CeilingKind
+
 	// ColleagueAsk is the colleague's A2A question the turn answers, nil
 	// for a turn no ask woke — written onto the row, because the segment
 	// that ends a parked turn has no trigger to read it from. See
 	// [PendingRun.ColleagueAsk].
 	ColleagueAsk *ColleagueAsk
+
+	// Meets is the meets between seats the turn was started in, for the row
+	// it creates ([PendingRun.Meets]): a meet's start, or a later message of
+	// one no run of the seat was in. A relaunch keeps the row's own.
+	Meets []uuid.UUID
 
 	// Deadline is when the turn's wall-clock cap ends, zero for none —
 	// written onto the row so the poll can end a run that outlasts it. See
@@ -975,6 +985,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		// turn: each call it makes is still bounded by it.
 		RequesterLogin: req.Turn.RequesterLogin,
 		RequesterApps:  slices.Clone(req.Turn.RequesterApps),
+		CeilingKind:    req.Turn.CeilingKind,
 		// THE TURN'S READ OF ITS CONVERSATION, frozen by the write that
 		// creates the record and kept by every reset: a relaunch continues
 		// the base this read named, never one read again — see
@@ -983,6 +994,9 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		// And the colleague's ask the turn answers, for the segment that
 		// ends it: that frame sees no trigger either.
 		ColleagueAsk: req.Turn.ColleagueAsk,
+		// And the meets it was started in, so the seat's holder hands their
+		// messages to it as notes from its first step ([PendingRun.Meets]).
+		Meets: slices.Clone(req.Turn.Meets),
 		// The turn's cap, for the poll — see [PendingRun.Deadline].
 		Deadline: req.Turn.Deadline,
 		// Whose host the box is on — see [PendingRun.LaunchNode]. This

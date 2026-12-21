@@ -55,21 +55,24 @@ func joinedRecords(p *pub) map[uuid.UUID]types.AgentTurnJoined {
 // is somebody's words a run's model reads, on a record any writer of the
 // coordination store can rewrite: so one sealed for another turn, another job
 // or another wake's id, one a note's seal holds, and one a node without its key
-// reads never opens; and a wake's seal never opens as a person's note.
+// reads never opens; and a wake's seal never opens as a person's note. A
+// meet's message opens naming its meet and its place in the meet's order.
 //
-// Mutation: seal wakes in the note's domain, or drop the job from openWake's
-// check (wake-any-job), and this goes red.
+// Mutation: seal wakes in the note's domain, drop the job from openWake's
+// check (wake-any-job), or leave Seq out of the seal, and this goes red.
 func TestAWakeOpensOnlyUnderItsOwnSealForItsTurnJobAndID(t *testing.T) {
 	t.Parallel()
 	runs, _ := steersOver(t, steerRing, sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet))
 	w := wakeAbout("w-1", "use staging, not production")
+	w.Meet, w.Seq = "meet-1", 3
 	sealed, err := runs.sealWake("run-1", "job-1", w)
 	if err != nil {
 		t.Fatal(err)
 	}
 	got, ok := runs.openWake("run-1", "job-1", sealed)
 	if !ok || got.Text != w.Text || got.By != "bob" || !got.OwesAnswer || !slices.Equal(got.Keys, w.Keys) ||
-		got.Label.Source != provenance.SourceChatThread || got.Conversation != "chat:C1" {
+		got.Label.Source != provenance.SourceChatThread || got.Conversation != "chat:C1" ||
+		got.Meet != "meet-1" || got.Seq != 3 {
 		t.Fatalf("the wake opens as %+v, %v, want what was sealed", got, ok)
 	}
 	note, err := runs.seal("run-1", steer.Note{ID: "w-1", Text: "use staging, not production", By: "bob"})
@@ -282,6 +285,24 @@ func TestAWakeItemsMessageFitsBesideAPersonsWidestNote(t *testing.T) {
 	if executor.UTF16Len(cut) > maxWakeItemUnits || !strings.Contains(cut, "characters past what is shown here") {
 		t.Errorf("a lone wake past the room runs %d units, or says nothing of its cut:\n%s",
 			executor.UTF16Len(cut), cut)
+	}
+}
+
+// A WAKE ITEM FITS ITS BOUND WHATEVER NAME AN OUTSIDE WRITER CHOSE: a name and
+// an account at their bound, every rune of them one with no glyph, whose
+// quoting could spell each as ten, still leave the item within its units.
+//
+// Mutation: quote a glyphless rune as it is, and this goes red.
+func TestAWakeItemFitsItsBoundWhateverNameItsWriterChose(t *testing.T) {
+	t.Parallel()
+	glyphless := strings.Repeat("\U000E0041", steer.MaxNameRunes)
+	w := wakeAbout("w-1", strings.Repeat("\U0001F680", steer.MaxWakeRunes))
+	w.By, w.ByKind, w.Conversation = "", "", "chat:C2"
+	w.Relation, w.Name, w.Platform, w.Account = steer.RelationOutside, glyphless, "slack", glyphless
+	msg := wakeItemMessage([]steer.Wake{w}, provenance.NewBoundary(), "chat:C1")
+	if units := executor.UTF16Len(msg); units > maxWakeItemUnits || strings.Contains(msg, `\U000e0041`) {
+		t.Errorf("the item runs %d units, past its %d, or spells a glyphless rune out:\n%s", units,
+			maxWakeItemUnits, msg)
 	}
 }
 

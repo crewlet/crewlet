@@ -41,7 +41,8 @@ const (
 	StageParkedQuestion RunStage = "parked_on_question"
 	// StageParkedHeldCall is a run parked on a call held for a person's approval.
 	StageParkedHeldCall RunStage = "parked_on_held_call"
-	// StageWaiting is a run parked until another run leaves its seat's slots.
+	// StageWaiting is a run parked until another run leaves its seat's slots,
+	// or until a run speaks to it in a meet ([PendingRun.MeetWait]).
 	StageWaiting RunStage = "waiting_for_run"
 	// StageAnswered is a run whose question is answered and whose resume waits.
 	StageAnswered RunStage = "answered"
@@ -74,7 +75,9 @@ func StageOf(run PendingRun) RunStage {
 			return StageRunning
 		case run.HeldCall != nil:
 			return StageParkedHeldCall
-		case run.WaitsFor != nil:
+		case run.WaitsFor != nil, run.MeetWait != nil:
+			// WAITING ON OTHER RUNS: one to leave its seat, or a message in
+			// a meet.
 			return StageWaiting
 		}
 		return StageParkedQuestion
@@ -362,10 +365,10 @@ type RunsOn struct {
 	Except       string
 }
 
-// on reports whether run, of a seat other than the one excepted, is on the
+// Finds reports whether run, of a seat other than the one excepted, is on the
 // work on names: on its item or one linked to it, in its conversation, on what
 // its caller wrote, or having written its item or conversation.
-func (on RunsOn) on(run PendingRun) bool {
+func (on RunsOn) Finds(run PendingRun) bool {
 	if run.AgentHandle == on.Except || !slices.Contains(Active, run.Status) {
 		return false
 	}
@@ -442,7 +445,7 @@ func (s *CoordStore) ListActiveOn(ctx context.Context, on RunsOn) ([]PendingRun,
 	if on.Item == "" && len(on.Linked) == 0 && on.Conversation == "" && len(on.Wrote) == 0 {
 		return nil, nil
 	}
-	runs, err := s.list(ctx, on.on)
+	runs, err := s.list(ctx, on.Finds)
 	if err != nil {
 		return nil, err
 	}
