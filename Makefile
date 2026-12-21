@@ -388,6 +388,14 @@ $(UI_BUILT): $(UI_SOURCES) $(UI_LIST)
 	$(MAKE) dashboard
 	@touch $@
 
+# With no build there yet, the rule above is certain to run, so npm's install is
+# this make's own: under -j the sub-make's would run beside another target's, two
+# `npm ci` in one directory. A build that is there names no prerequisite, since
+# a current one needs no npm.
+ifeq ($(wildcard $(UI_BUILT)),)
+$(UI_BUILT): | $(UI)/node_modules
+endif
+
 # A MISSING list starts as git's index, dated long ago, and is then compared
 # like any other: a source deleted before the first make still rebuilds, and a
 # CI leg, whose tree is the index, keeps the build it downloaded. It misses a
