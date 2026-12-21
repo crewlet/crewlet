@@ -13,6 +13,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/redact"
+	"github.com/crewlet/crewlet/internal/store"
 )
 
 // A SESSION STORE IS REBUILT THROUGH THE DRIVER, never rewritten in place
@@ -337,7 +339,7 @@ func (a *storeAside) rebuildOne(ctx context.Context, e *asideStore, plan *tarPla
 	release := func() {}
 	if a.place.rebuild != nil {
 		var err error
-		if release, err = a.place.rebuild(ctx, executorkeep.StoreRebuildBytes(e.storeN+e.logN)); err != nil {
+		if release, err = a.place.rebuild(ctx, e.storeN+e.logN); err != nil {
 			return fmt.Errorf("executor: the session store %s was not rebuilt: %w", memberNamed(e.name), err)
 		}
 	}
@@ -448,8 +450,7 @@ func rebuildStore(ctx context.Context, e *asideStore, dst io.Writer, s scrubber,
 			_ = os.Remove(p)
 		}
 	}()
-	room := executorkeep.StoreCopyBytes(e.storeN + e.logN)
-	if err := rebuildInChild(ctx, e, storeRebuildLimitsOf(room), s); err != nil {
+	if err := rebuildInChild(ctx, e, storeRebuildLimitsOf(e.storeN+e.logN), s); err != nil {
 		return err
 	}
 	if err := checkRebuilt(e.name, e.copyPath(), s); err != nil {
@@ -508,8 +509,10 @@ type rebuild struct {
 	buffers *redact.StageBuffers
 	ended   func() error
 	// room is what the copy and its log may hold of the store's rebuild room,
-	// beside the store and log it reads ([executorkeep.StoreCopyBytes]).
-	room int64
+	// beside the store and log it reads ([executorkeep.StoreCopyBytes]), each
+	// file held to it by the child's file-size limit; held is what the copy's
+	// pages are held to, the room or [executorkeep.StoreMaxBytes], the less.
+	room, held int64
 	// sequenced says the store holds sqlite_sequence.
 	sequenced bool
 }
@@ -521,6 +524,14 @@ const (
 	driverTablePrefix    = "__turso_internal_"
 	driverSequencePrefix = driverTablePrefix + "seq___turso_internal_autoincrement_"
 )
+
+// storeCopyPageFloor is the least page size a copy is written at: SQLite's
+// default. The store's own is kept above it; below it, the driver's insert of
+// a row costs twice the memory (measured: a 239 MiB row at 512-byte pages, the
+// child's peak 1.83 GiB resident with the copy at 4096 and 2.07 at 512).
+// Readers take a file's page size from its header, so nothing reads it
+// differently.
+const storeCopyPageFloor = 4096
 
 // run writes the copy.
 func (r *rebuild) run(ctx context.Context, pageSize int) error {
@@ -536,18 +547,23 @@ func (r *rebuild) run(ctx context.Context, pageSize int) error {
 		return err
 	}
 	// A SCRATCH FILE: nothing of it outlives the take, so no commit waits on
-	// the disk; its pages are held to the room it rebuilds in. Its cache is
-	// twice those pages, so a row's pages reach the log once, as it commits:
-	// the driver spills a row's pages into the log past its cache, and the
-	// commit writes them again (measured: a 40 MiB row's log at 1.9 times it
-	// at the default, a 250 MiB row's at 1.07 times with the bound's pages),
-	// past the room its log holds. A cache takes memory only as it fills.
-	pages := executorkeep.StoreMaxBytes / int64(pageSize)
-	for _, p := range []string{fmt.Sprintf("PRAGMA page_size = %d", pageSize), "PRAGMA synchronous = OFF",
-		fmt.Sprintf("PRAGMA max_page_count = %d", pages), fmt.Sprintf("PRAGMA cache_size = %d", 2*pages)} {
-		if _, err = r.to.ExecContext(ctx, p); err != nil {
-			return errStoreRefused(r.e.name, "its copy's %q: %v", p, err)
-		}
+	// the disk. Its pages are held within its room, so the copy's own file,
+	// which a checkpoint may write past its end, never meets the file-size
+	// limit ([rebuild.refused]); a room short of one page holds no copy, and
+	// the driver would write its first page past it. Its cache is twice those
+	// pages, so a row's pages reach the log once, as it commits: the driver
+	// spills a row's pages into the log past its cache, and the commit writes
+	// them again (measured: a 40 MiB row's log at 1.9 times it at the default,
+	// a 250 MiB row's at 1.07 with the bound's pages). It takes memory as it fills.
+	pageSize = max(pageSize, storeCopyPageFloor)
+	r.held = min(r.room, executorkeep.StoreMaxBytes)
+	pages := r.held / int64(pageSize)
+	if pages < 1 {
+		return r.pastRoom()
+	}
+	if err = r.pragmas(ctx, fmt.Sprintf("PRAGMA page_size = %d", pageSize), "PRAGMA synchronous = OFF",
+		fmt.Sprintf("PRAGMA max_page_count = %d", pages), fmt.Sprintf("PRAGMA cache_size = %d", 2*pages)); err != nil {
+		return err
 	}
 	for _, o := range objects {
 		if o.kind == "table" {
@@ -575,11 +591,9 @@ func (r *rebuild) run(ctx context.Context, pageSize int) error {
 			}
 		}
 	}
-	for _, p := range []string{fmt.Sprintf("PRAGMA user_version = %d", userVersion),
-		fmt.Sprintf("PRAGMA application_id = %d", appID), "PRAGMA wal_checkpoint(TRUNCATE)"} {
-		if _, err = r.to.ExecContext(ctx, p); err != nil {
-			return errStoreRefused(r.e.name, "its copy's %q: %v", p, err)
-		}
+	if err = r.pragmas(ctx, fmt.Sprintf("PRAGMA user_version = %d", userVersion),
+		fmt.Sprintf("PRAGMA application_id = %d", appID), "PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
+		return err
 	}
 	var integrity string
 	if err = r.to.QueryRowContext(ctx, "PRAGMA integrity_check").Scan(&integrity); err != nil || integrity != "ok" {
@@ -756,78 +770,235 @@ func (r *rebuild) exec(ctx context.Context, o storeObject) error {
 	return r.account(ctx)
 }
 
-// refused is a statement on the copy the copy refused: two values the scrub
-// made equal colliding in a unique column, a copy past its pages or a file
-// past its room (the child's file-size limit), or else what the driver said.
+// pragmas runs each of ps on the copy, a refusal read as any statement's
+// ([rebuild.refused]): a pragma writes frames too, which can pass the room.
+func (r *rebuild) pragmas(ctx context.Context, ps ...string) error {
+	for _, p := range ps {
+		if _, err := r.to.ExecContext(ctx, p); err != nil {
+			return r.refused(fmt.Errorf("%q: %w", p, err))
+		}
+	}
+	return nil
+}
+
+// refused is a statement on the copy the copy refused, the driver's marks
+// read first, since a mark names its refusal whatever the files hold: two
+// values the scrub made equal colliding in a unique column (the constraint
+// mark, [store.ErrConstraint], its kind in the words behind it); a copy past
+// its pages (the full mark, [store.ErrFull], which a full disk never
+// carries), told past whichever bound held them; a log at its room, the
+// file-size limit's refusal, which the driver hands on as words alone (the
+// kernel writes up to the limit and refuses past it, and the log is written
+// in order, so a log refused stands at its room); or else what the driver
+// said, a full disk among it.
 func (r *rebuild) refused(err error) error {
-	if strings.Contains(err.Error(), "UNIQUE constraint failed") {
+	if errors.Is(err, store.ErrConstraint) && strings.Contains(err.Error(), "UNIQUE constraint failed") {
 		return errStoreRefused(r.e.name, "two of its values the scrub made equal collide in a unique column: %v", err)
 	}
-	if strings.Contains(err.Error(), "database or disk is full") {
+	if errors.Is(err, store.ErrFull) && r.held < executorkeep.StoreMaxBytes {
+		return r.pastRoom()
+	}
+	if errors.Is(err, store.ErrFull) {
 		return errStoreRefused(r.e.name, "its copy would pass the %d bytes a store is rebuilt within",
 			executorkeep.StoreMaxBytes)
 	}
-	if strings.Contains(err.Error(), "file too large") {
-		return errStoreRefused(r.e.name, "its copy or the copy's log would pass the %d bytes its rebuild holds "+
-			"for them", r.room)
+	if fileBytes(r.e.copyPath()+storeLogSuffix) >= r.room {
+		return r.pastRoom()
 	}
 	return errStoreRefused(r.e.name, "its copy refused %v", err)
+}
+
+// pastRoom is a statement on a copy past the room its rebuild holds for it.
+func (r *rebuild) pastRoom() error {
+	return errStoreRefused(r.e.name, "its copy or the copy's log would pass the %d bytes its rebuild holds "+
+		"for them", r.room)
 }
 
 // copyTable copies table's every row at its rowid, each value scrubbed, one
 // row a transaction, so the copy's log holds one row's pages past what
 // [rebuild.account] last let it reach. INSERT OR ABORT overrides a table's own
 // REPLACE: a row the scrub made equal to another refuses the store rather than
-// replacing it.
+// replacing it. Each column is read as `+column`, SQLite's no-op on any value,
+// so the driver sees no declared type: it parses a text in a column declared
+// DATE, DATETIME or TIMESTAMP into a time and writes it back in its own format.
+//
+// A ROW PAST [storeRowApartBytes] IS COPIED APART, once the table's read has
+// ended: read again by its rowid and its read closed before its write, so the
+// driver's hold of it as read and the engine's as scanned are gone while the
+// driver writes it, the costliest moment of a rebuild.
 func (r *rebuild) copyTable(ctx context.Context, table string) error {
-	rows, err := r.from.QueryContext(ctx, "SELECT rowid, * FROM "+quoteIdent(table))
+	cols, err := r.columns(ctx, table)
 	if err != nil {
-		return refusedRead(r.e, err)
-	}
-	defer func() { _ = rows.Close() }()
-	cols, err := rows.Columns()
-	if err != nil {
-		return refusedRead(r.e, err)
-	}
-	names := []string{"rowid"}
-	for _, c := range cols[1:] {
-		names = append(names, quoteIdent(c))
-	}
-	if table, err = r.scrubbedName(ctx, table); err != nil {
 		return err
 	}
-	insert, err := r.to.PrepareContext(ctx, "INSERT OR ABORT INTO "+quoteIdent(table)+"("+strings.Join(names, ", ")+
+	names, reads := []string{"rowid"}, []string{"rowid"}
+	for _, c := range cols {
+		names, reads = append(names, quoteIdent(c)), append(reads, "+"+quoteIdent(c))
+	}
+	read := "SELECT " + strings.Join(reads, ", ") + " FROM " + quoteIdent(table)
+	copied, err := r.scrubbedName(ctx, table)
+	if err != nil {
+		return err
+	}
+	insert, err := r.to.PrepareContext(ctx, "INSERT OR ABORT INTO "+quoteIdent(copied)+"("+strings.Join(names, ", ")+
 		") VALUES("+strings.TrimSuffix(strings.Repeat("?, ", len(names)), ", ")+")")
 	if err != nil {
 		return r.refused(err)
 	}
 	defer func() { _ = insert.Close() }()
-	values, ptrs := make([]any, len(cols)), make([]any, len(cols))
-	for i := range values {
-		ptrs[i] = &values[i]
+	row := newStoreRow(len(names))
+	apart, err := r.copyRows(ctx, read, row, insert)
+	if err != nil {
+		return err
 	}
+	for _, rowid := range apart {
+		debug.FreeOSMemory() // the read's copies of this row, and the last row's
+		if err = r.readApart(ctx, read+" WHERE rowid = "+strconv.FormatInt(rowid, 10), row); err != nil {
+			return err
+		}
+		if err = r.copyRow(ctx, row, insert, true); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// storeRowApartBytes is the row past which [rebuild.copyTable] copies a row
+// apart: at 1 MiB the extra read by rowid costs nothing beside the row's own
+// copies, and no harness's row is near it. Measured, a 239 MiB row at
+// 512-byte pages peaked at 3.0 GiB resident copied in place and at 2.07 GiB
+// apart.
+const storeRowApartBytes = 1 << 20
+
+// storeRow is one row as read and as written: its cells as scanned, the
+// pointers the scan writes through, and its values as scrubbed.
+type storeRow struct {
+	cells  []storeCell
+	ptrs   []any
+	values []any
+}
+
+func newStoreRow(n int) *storeRow {
+	row := &storeRow{cells: make([]storeCell, n), ptrs: make([]any, n), values: make([]any, n)}
+	for i := range row.cells {
+		row.ptrs[i] = &row.cells[i]
+	}
+	return row
+}
+
+// bytes is what the row's texts and blobs hold.
+func (row *storeRow) bytes() int64 {
+	var n int64
+	for _, c := range row.cells {
+		switch v := c.v.(type) {
+		case string:
+			n += int64(len(v))
+		case []byte:
+			n += int64(len(v))
+		}
+	}
+	return n
+}
+
+// copyRows copies the rows read reads through insert, and answers the rowid
+// of each row past [storeRowApartBytes] in place of copying it.
+func (r *rebuild) copyRows(ctx context.Context, read string, row *storeRow, insert *sql.Stmt) ([]int64, error) {
+	rows, err := r.from.QueryContext(ctx, read)
+	if err != nil {
+		return nil, refusedRead(r.e, err)
+	}
+	defer func() { _ = rows.Close() }()
+	var large []int64
 	for rows.Next() {
 		if err = readEnded(r.ended); err != nil {
-			return err
+			return nil, err
 		}
-		if err = rows.Scan(ptrs...); err != nil {
-			return refusedRead(r.e, err)
+		if err = rows.Scan(row.ptrs...); err != nil {
+			return nil, refusedRead(r.e, err)
 		}
-		for i, v := range values {
-			if values[i], err = r.scrubbed(ctx, v); err != nil {
-				return err
-			}
+		if rowid, ok := row.cells[0].v.(int64); ok && row.bytes() > storeRowApartBytes {
+			large = append(large, rowid)
+			clear(row.cells)
+			continue
 		}
-		if _, err = insert.ExecContext(ctx, values...); err != nil {
-			return r.refused(err)
-		}
-		if err = r.account(ctx); err != nil {
-			return err
+		if err = r.copyRow(ctx, row, insert, false); err != nil {
+			return nil, err
 		}
 	}
 	if err = rows.Err(); err != nil {
+		return nil, refusedRead(r.e, err)
+	}
+	return large, nil
+}
+
+// readApart scans the one row read reads into row and closes its read, so
+// neither the driver nor database/sql holds a copy of it once it returns.
+func (r *rebuild) readApart(ctx context.Context, read string, row *storeRow) error {
+	if err := readEnded(r.ended); err != nil {
+		return err
+	}
+	rows, err := r.from.QueryContext(ctx, read)
+	if err != nil {
 		return refusedRead(r.e, err)
 	}
+	defer func() { _ = rows.Close() }()
+	if !rows.Next() {
+		if err = rows.Err(); err == nil {
+			err = errors.New("the row is gone")
+		}
+		return refusedRead(r.e, err)
+	}
+	if err = rows.Scan(row.ptrs...); err != nil {
+		return refusedRead(r.e, err)
+	}
+	return nil
+}
+
+// copyRow writes row, each value scrubbed, through insert; for a row copied
+// apart, with the garbage of its read and scrub given back to the system
+// first.
+func (r *rebuild) copyRow(ctx context.Context, row *storeRow, insert *sql.Stmt, large bool) error {
+	var err error
+	for i := range row.cells {
+		v := row.cells[i].v
+		row.cells[i].v, row.values[i] = nil, nil
+		if row.values[i], err = r.scrubbed(ctx, v); err != nil {
+			return err
+		}
+	}
+	if large {
+		debug.FreeOSMemory()
+	}
+	_, err = insert.ExecContext(ctx, row.values...)
+	clear(row.values)
+	if err != nil {
+		return r.refused(err)
+	}
+	return r.account(ctx)
+}
+
+// columns are table's columns as `SELECT *` names them, read off a statement
+// that reads no row.
+func (r *rebuild) columns(ctx context.Context, table string) ([]string, error) {
+	rows, err := r.from.QueryContext(ctx, "SELECT * FROM "+quoteIdent(table)+" LIMIT 0")
+	if err != nil {
+		return nil, refusedRead(r.e, err)
+	}
+	defer func() { _ = rows.Close() }()
+	cols, err := rows.Columns()
+	if err != nil {
+		return nil, refusedRead(r.e, err)
+	}
+	return cols, nil
+}
+
+// storeCell is one value of a row as the driver hands it over: database/sql
+// passes a Scanner the driver's value itself, where a scan into an any copies
+// a blob first.
+type storeCell struct{ v any }
+
+func (c *storeCell) Scan(src any) error {
+	c.v = src
 	return nil
 }
 
@@ -839,14 +1010,17 @@ func (r *rebuild) scrubbedName(ctx context.Context, name string) (string, error)
 
 // scrubbed is a value read from the store as the copy holds it: text and blob
 // scrubbed at their own length, each kept its own kind; a number or NULL as
-// it came.
+// it came. ONE COPY IS WORKED ON and one written out, the value's own let go
+// once copied: a row is as large as the store, and every copy of it is held in
+// the child's memory at once (docs/concepts/code-sandbox.md).
 func (r *rebuild) scrubbed(ctx context.Context, v any) (any, error) {
 	switch x := v.(type) {
 	case string:
 		out, err := scrubStoreValue(ctx, []byte(x), r.s, r.marks, r.buffers)
-		return string(out), err
+		return handOver(out), err
 	case []byte:
-		return scrubStoreValue(ctx, x, r.s, r.marks, r.buffers)
+		// The driver's bytes, which the scrub may not write.
+		return scrubStoreValue(ctx, slices.Clone(x), r.s, r.marks, r.buffers)
 	}
 	return v, nil
 }
@@ -864,8 +1038,9 @@ func (r *rebuild) account(ctx context.Context) error {
 		logBytes = fileBytes(r.e.copyPath() + storeLogSuffix)
 	}
 	if now := fileBytes(r.e.copyPath()) + logBytes; now > r.room {
-		return errStoreRefused(r.e.name, "its copy and the copy's log came to %d bytes, past the %d its "+
-			"rebuild holds for them", now, r.room)
+		return errStoreRefused(r.e.name, "%d bytes with its log, its copy and the copy's log came to %d bytes, "+
+			"past the %d its rebuild holds for them", fileBytes(r.e.storePath())+fileBytes(r.e.logPath()), now,
+			r.room)
 	}
 	return nil
 }
@@ -937,10 +1112,11 @@ func ownMarker(b []byte) bool {
 // A value's length is its record's layout, and a blob's (a protobuf's frames)
 // its own, so nothing moves. Its redaction writes through a set of buffers
 // lent by buffers and given back: a stream's own are sized to its stages'
-// bounds, whose allocation took most of a small row's rebuild.
+// bounds, whose allocation took most of a small row's rebuild. v is the
+// caller's own copy, which the scrub writes over.
 func scrubStoreValue(ctx context.Context, v []byte, s scrubber, marks *storeMarkers,
 	buffers *redact.StageBuffers) ([]byte, error) {
-	out := slices.Clone(v)
+	out := v
 	if s.values != nil {
 		for at := 0; at < len(out); {
 			matched := s.values.match(out[at:])

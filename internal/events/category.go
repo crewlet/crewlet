@@ -187,6 +187,9 @@ var categories = map[string]placement{
 	// A person's gesture on an MCP server (Settings › MCP & tools): a
 	// restart, on every node or one seat's instance.
 	"mcp_server_acted": {"lifecycle", RateAuthenticated},
+	// A seat trusting a repository's harness config in its run, or a seat or
+	// person revoking it: FED, since a lead acts on what a seat now loads.
+	"repo_config_trust_acted": {"lifecycle", RateAuthenticated},
 	// An administrator's compliance read of a person's assistant
 	// conversation (D06), with the reason they gave.
 	"assistant_conversation_read": {"lifecycle", RateAuthenticated},
@@ -261,9 +264,15 @@ var categories = map[string]placement{
 	// later fire of the same schedule ran in its place.
 	"scheduled_fire_superseded": {"task", RateEngine},
 
-	"a2a_channel_opened": {"a2a", RateEngine},
-	"a2a_message_sent":   {"a2a", RateEngine},
-	"a2a_channel_closed": {"a2a", RateEngine},
+	// A meet's record changing, one row per write (internal/meet), its
+	// words redacted where the row is built.
+	"meet_called":       {"meet", RateEngine},
+	"meet_joined":       {"meet", RateEngine},
+	"meet_declined":     {"meet", RateEngine},
+	"meet_left":         {"meet", RateEngine},
+	"meet_message_sent": {"meet", RateEngine},
+	"meet_closed":       {"meet", RateEngine},
+	"meet_confirmed":    {"meet", RateEngine},
 
 	// Nothing in Crewlet publishes these four. DACI discussion is
 	// behavioural guidance carried on the org's own chat surfaces, and a
@@ -465,14 +474,12 @@ var excluded = map[string]Exclusion{
 	"agent_terminated": {Cause: CausePlacement, Reason: "the counterpart of agent_spawned, and excluded for " +
 		"the same reason; it is what returns a released seat to `terminated` " +
 		"on a live screen rather than leaving it showing whatever it last did"},
-	"a2a_request": {Cause: CauseAlreadyRecorded, Reason: "the ASK is already a row: the A2A service publishes " +
-		"a2a_channel_opened and a2a_message_sent for the same exchange, under " +
-		"the ids the audit trail is keyed on. This event is the WAKE it puts " +
-		"on the target seat's inbox, so categorising it would write a second " +
-		"row per ask saying the same thing — the same reason raw_webhook is " +
-		"kept out below"},
-	"a2a_message": {Cause: CauseAlreadyRecorded, Reason: "the ANSWER is already a row (a2a_message_sent). This " +
-		"event is the wake it puts on the requester's inbox; see a2a_request"},
+	"meet_start": {Cause: CauseAlreadyRecorded, Reason: "the call is already a row (meet_called) and its first " +
+		"message another (meet_message_sent). This event is the command that starts a called seat's turn, " +
+		"on the seat's control topic, carrying the words the rows hold redacted"},
+	"meet_message": {Cause: CauseAlreadyRecorded, Reason: "the message is already a row (meet_message_sent). " +
+		"This event is the wake it puts on each addressee's inbox, one per seat, so categorising it would " +
+		"write a row per recipient saying the same thing"},
 	"seat_inbox_waiting": {Cause: CauseSampled, Reason: "a SNAPSHOT of what waits in the inboxes of the seats " +
 		"one node holds, published on a five-second tick when a count moved and " +
 		"every thirty seconds when none did, so a durable row per report would be " +
@@ -505,7 +512,7 @@ var excluded = map[string]Exclusion{
 		"inbox, and never a turn. What the answer became is " +
 		"executor_answered, and that a person gave it is their " +
 		"operator_acted row, so categorising this would write a third row " +
-		"for one answer — the reason a2a_request is kept out above"},
+		"for one answer — the reason meet_message is kept out above"},
 	"executor_wait_over": {Cause: CauseAlreadyRecorded, Reason: "the WAKE the engine puts on the seat's " +
 		"control topic once a parked run's wait is over, and never a turn. " +
 		"The run's carrying on is its own executor_launched row, so " +

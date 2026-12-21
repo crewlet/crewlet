@@ -55,3 +55,22 @@ func TestAPutOffQuestionComesBackAsAskAgain(t *testing.T) {
 		t.Errorf("a seat's own wait's brief = %q, want no check back", plain)
 	}
 }
+
+// AN AI COLLEAGUE'S ANSWER A PICKUP NEEDS IS MET FOR BEFORE IT IS WRITTEN FOR
+// (docs/concepts/meets.md): the brief offers settling it in a meet, then working
+// the item, ahead of the written `ask`, which stays for a person and for a meet
+// that cannot start. Asked in writing, the item waits until the colleague's own
+// turn has answered it.
+//
+// Mutation: drop the meet from the brief, or list it after the written ask, and
+// this goes red.
+func TestAPickupsBriefMeetsAnAIColleagueBeforeAskingInWriting(t *testing.T) {
+	t.Parallel()
+	brief := types.WorkPickup{Key: "ENG-1", Status: "in_progress", Why: types.PickupInProgress}.Brief()
+	meet := strings.Index(brief, "settle it with an AI colleague in a meet")
+	ask := strings.Index(brief, "and `ask`")
+	if meet < 0 || ask < 0 || meet > ask {
+		t.Errorf("the brief offers a meet at %d and a written ask at %d, want the meet first:\n%s", meet, ask,
+			brief)
+	}
+}

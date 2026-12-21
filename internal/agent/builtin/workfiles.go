@@ -130,14 +130,24 @@ func filePathParameter(what string) map[string]any {
 
 type listProjectFiles struct{ deps WorkDeps }
 
-var _ tools.Callable = (*listProjectFiles)(nil)
+var (
+	_ tools.Callable       = (*listProjectFiles)(nil)
+	_ tools.DescribedAmong = (*listProjectFiles)(nil)
+)
 
 func (t *listProjectFiles) Name() string { return worklet.ListProjectFilesTool }
 
-func (t *listProjectFiles) Description() string {
+// Description is [listProjectFiles.DescriptionAmong] for a reader offered
+// nothing beside it.
+func (t *listProjectFiles) Description() string { return t.DescriptionAmong(nil) }
+
+// DescriptionAmong is the tool for a reader offered the tools named in offered:
+// the read of one file named where the reader holds it, which a node without
+// the store the files' bytes live in does not (ADR-0214).
+func (t *listProjectFiles) DescriptionAmong(offered []string) string {
 	return "List the files kept in a project — reports, specs, notes and " +
-		"anything else its work produced — in path order, a page at a time. " +
-		"Read one with " + worklet.ReadProjectFileTool + "."
+		"anything else its work produced — in path order, a page at a time." + ifOffered(offered,
+		worklet.ReadProjectFileTool, " Read one with "+worklet.ReadProjectFileTool+".")
 }
 
 func (t *listProjectFiles) Parameters() map[string]any {
@@ -497,15 +507,26 @@ func objectFailure(ctx context.Context, tool string, class tools.Refusal, err er
 
 type writeProjectFile struct{ deps WorkDeps }
 
-var _ tools.Callable = (*writeProjectFile)(nil)
+var (
+	_ tools.Callable       = (*writeProjectFile)(nil)
+	_ tools.DescribedAmong = (*writeProjectFile)(nil)
+)
 
 func (t *writeProjectFile) Name() string { return worklet.WriteProjectFileTool }
 
-func (t *writeProjectFile) Description() string {
+// Description is [writeProjectFile.DescriptionAmong] for a reader offered
+// nothing beside it.
+func (t *writeProjectFile) Description() string { return t.DescriptionAmong(nil) }
+
+// DescriptionAmong is the tool for a reader offered the tools named in offered:
+// the read whose version makes a write conditional named where the reader
+// holds it (ADR-0214).
+func (t *writeProjectFile) DescriptionAmong(offered []string) string {
 	return "Write a file into a project, creating it or replacing what is " +
 		"there. Use it for what the work produced — the report, the plan, the " +
 		"notes — so everybody on the project finds it in one place. Pass the " +
-		"`version` " + worklet.ReadProjectFileTool + " gave you as `if_version` to refuse the " +
+		"`version` a read of the file gave you" + ifOffered(offered, worklet.ReadProjectFileTool,
+		" ("+worklet.ReadProjectFileTool+")") + " as `if_version` to refuse the " +
 		"write if somebody changed the file since."
 }
 

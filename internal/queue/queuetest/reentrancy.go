@@ -12,13 +12,13 @@ import (
 // runReentrancy certifies that a subscription dispatches ONE handler at a time.
 //
 // The engine's inbox guards assume this, and assuming it wrongly is silent: a
-// publish from inside a seat's turn (an A2A ask that wakes the asker) delivered
-// back to the busy seat would, on an inline backend, run inside the first
-// turn's own stack. Every backend forecloses that structurally, so no guard
-// exists: pull loops fetch again only after a handler returns, and the twin
-// defers a nested drain to the loop already running. This group pins the
-// reason: the halves every backend can show, and beside each the half only it
-// can decide (memory's TestAHandlerNeverRunsBesideItself, jetstream's
+// publish from inside a seat's turn delivered back to the busy seat would, on
+// an inline backend, run inside the first turn's own stack. Every backend
+// forecloses that structurally, so no guard exists: pull loops fetch again only
+// after a handler returns, and the twin defers a nested drain to the loop
+// already running. This group pins the reason: the halves every backend can
+// show, and beside each the half only it can decide (memory's
+// TestAHandlerNeverRunsBesideItself, jetstream's
 // TestAHandlerRunsInlineOnTheGoroutineThatTookItsDelivery).
 func (s *suite) runReentrancy(t *testing.T) {
 	ctx := t.Context()

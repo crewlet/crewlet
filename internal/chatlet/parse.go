@@ -48,7 +48,7 @@ const (
 	// the `kind: human` seat they hold — so the roster ordinarily names
 	// them as that person, and the kind is what is left to say when it no
 	// longer does. Either way a person replies on their own time and
-	// cannot be reached by an agent-to-agent ask.
+	// is never called into a meet.
 	MetaAuthorKind = "chat_author_kind"
 
 	// MetaTruncated marks a collective address that reached fewer seats

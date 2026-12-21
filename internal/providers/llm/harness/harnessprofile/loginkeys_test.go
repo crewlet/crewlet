@@ -105,6 +105,38 @@ func TestALoginsAccountIsReadAtItsIdentityKeys(t *testing.T) {
 	}
 }
 
+// A REFRESH CARRIES AN ARRAY OF SCALARS WHOLE, AND NOTHING ELSE AS AN ARRAY:
+// Claude Code rewrites its scopes with every refresh, so an array the shared
+// copy holds takes the home's where both hold strings alone or numbers alone,
+// emptied included. An array over a scalar, a scalar over an array, an array
+// mixing kinds or holding an object carries nothing, so a home cannot plant an
+// object or change a leaf's kind in the shared login.
+//
+// Mutation: carry an array leaf as a scalar is carried (never), carry any
+// array over an array, or one over a scalar, and a row goes red.
+func TestARefreshCarriesAnArrayOfScalarsWhole(t *testing.T) {
+	t.Parallel()
+	rule := FileRule{Name: "auth.json", RefreshKeys: []string{"scopes", "nums", "tag", "objs"}}
+	shared := `{"nums":[1],"objs":[{"a":1}],"scopes":["a"],"tag":"x"}`
+	for name, tc := range map[string]struct{ home, want string }{
+		"strings over strings": {`{"nums":[1],"objs":[{"a":1}],"scopes":["a","b"],"tag":"x"}`,
+			`{"nums":[1],"objs":[{"a":1}],"scopes":["a","b"],"tag":"x"}`},
+		"numbers over numbers": {`{"nums":[1,2],"objs":[{"a":1}],"scopes":["a"],"tag":"x"}`,
+			`{"nums":[1,2],"objs":[{"a":1}],"scopes":["a"],"tag":"x"}`},
+		"emptied":                {`{"scopes":[]}`, `{"nums":[1],"objs":[{"a":1}],"scopes":[],"tag":"x"}`},
+		"an array over a scalar": {`{"tag":["y"]}`, shared},
+		"a scalar over an array": {`{"scopes":"a b"}`, shared},
+		"strings over numbers":   {`{"nums":["2"]}`, shared},
+		"kinds mixed":            {`{"scopes":["a",1]}`, shared},
+		"an object in the array": {`{"scopes":[{"planted":"x"}]}`, shared},
+		"objects over objects":   {`{"objs":[{"a":2}]}`, shared},
+	} {
+		if got, err := rule.Carry([]byte(tc.home), []byte(shared)); err != nil || string(got) != tc.want {
+			t.Errorf("%s: carried\n%s\n%v; want\n%s", name, got, err, tc.want)
+		}
+	}
+}
+
 // A REFRESH CARRIES ITS TOKENS ALONE AND FAILS CLOSED: a mixed file's login is
 // its login fields alone; a refresh carries exactly its refresh keys'
 // leaves the shared copy holds, of the same kind, in the shared copy's layout
@@ -193,9 +225,31 @@ func TestARefreshCarriesItsTokensAloneAndFailsClosed(t *testing.T) {
 	}
 }
 
+// A REFUSED KIMI CODE REFRESH CARRIES NOTHING BACK. Kimi Code answers a
+// refused refresh by emptying kimi-code.json's tokens and expiry, keeping its
+// scope (measured on 2.10.1, testdata/kimi-code/refresh.measured.txt). Read at
+// the profile's identity keys that copy names no login, so it is never the
+// shared login's account and its empty tokens never land on it.
+//
+// Mutation: drop kimi-code.json's identity key (the emptied copy reads as the
+// same account).
+func TestARefusedKimiCodeRefreshCarriesNothingBack(t *testing.T) {
+	t.Parallel()
+	p, ok := Builtin("kimi-code")
+	if !ok {
+		t.Fatal("no kimi-code profile")
+	}
+	shared := `{"access_token":"` + testJWT(t, map[string]any{"sub": "u-seat", "user_id": "u-seat"}) +
+		`","refresh_token":"refresh-1","expires_at":1795000000,"scope":"kimi-code","token_type":"Bearer","expires_in":900}`
+	refused := `{"access_token":"","refresh_token":"","expires_at":0,"scope":"kimi-code","token_type":"Bearer","expires_in":0}`
+	if p.FileRule("kimi-code.json").SameAccount([]byte(refused), []byte(shared)) {
+		t.Error("a refused refresh's emptied kimi-code.json reads as the shared login's account, so its empty tokens carry back")
+	}
+}
+
 // EVERY HARNESS SAYS HOW EACH LOGIN FILE TRAVELS: each built-in profile's
 // login_keys (the login fields of a file it also keeps settings in),
-// refresh_keys (the token fields a refresh carries back) and identity_keys
+// refresh_keys (the fields a refresh rewrites and carries back) and identity_keys
 // (what names the login) are decided here, a new profile included. On each
 // harness's own login shapes (testdata/logins.json) a refresh of the seeded
 // account is one login with the seed and carries exactly what the fixture
@@ -209,26 +263,31 @@ func TestEveryHarnessSaysHowEachLoginFileTravels(t *testing.T) {
 	type keys = map[string][]string
 	kimiTables := []string{"default_model", "default_provider", "models", "providers", "services", "thinking"}
 	want := map[string]struct{ login, refresh, identity keys }{
-		"claude-code": {refresh: keys{".credentials.json": {"claudeAiOauth.accessToken", "claudeAiOauth.refreshToken", "claudeAiOauth.expiresAt"}}},
+		"claude-code": {refresh: keys{".credentials.json": {"claudeAiOauth.accessToken", "claudeAiOauth.refreshToken", "claudeAiOauth.expiresAt",
+			"claudeAiOauth.scopes", "claudeAiOauth.rateLimitTier"}}},
 		"codex": {refresh: keys{"auth.json": {"tokens.id_token", "tokens.access_token", "tokens.refresh_token", "last_refresh"}},
 			identity: keys{"auth.json": {"tokens.account_id", "OPENAI_API_KEY", "tokens.id_token.@subject"}}},
-		"qwen-code": {refresh: keys{"subscription_credentials.json": {"tokens.access_token", "tokens.refresh_token", "tokens.expiresAt", "tokens.expires_in"}},
+		"qwen-code": {refresh: keys{"subscription_credentials.json": {"tokens.access_token", "tokens.refresh_token", "tokens.expiresAt", "tokens.expires_in",
+			"tokens.scope"}},
 			identity: keys{"subscription_credentials.json": {"tokens.access_token.@subject"}}},
 		"opencode":        {},
 		"custom":          {},
 		"antigravity-cli": {identity: keys{"application_default_credentials.json": {"client_email", "refresh_token"}}},
 		"copilot": {login: keys{"config.json": {"copilotTokens", "authTokens", "lastLoggedInUser", "loggedInUsers"}},
 			identity: keys{"config.json": {"lastLoggedInUser", "loggedInUsers"}}},
-		"grok": {refresh: keys{"auth.json": {"*.key", "*.refresh_token", "*.expires_at"}},
+		"grok": {refresh: keys{"auth.json": {"*.key", "*.refresh_token", "*.expires_at", "*.create_time", "*.linked_xai_team_id",
+			"*.cursor_team_id"}},
 			identity: keys{"auth.json": {"*.user_id", "*.key.@subject"}}},
 		"muse-code": {refresh: keys{"auth.json": {"providers.meta.access_token", "providers.meta.refresh_token", "providers.meta.expires_at"}},
 			identity: keys{"auth.json": {"providers.meta.access_token.@subject"}}},
-		"kimi-code": {login: keys{"config.toml": kimiTables}, refresh: keys{"kimi-code.json": {"access_token", "refresh_token", "expires_at", "expires_in"}},
+		"kimi-code": {login: keys{"config.toml": kimiTables}, refresh: keys{"kimi-code.json": {"access_token", "refresh_token", "expires_at", "expires_in",
+			"scope"}},
 			identity: keys{"config.toml": {"default_provider", "providers", "services"}, "kimi-code.json": {"access_token.@subject"}}},
 		"hermes": {refresh: keys{
 			"auth.json": {"providers.nous.access_token", "providers.nous.refresh_token", "providers.nous.obtained_at",
-				"providers.nous.expires_at", "providers.nous.expires_in"},
-			"nous_auth.json": {"access_token", "refresh_token", "obtained_at", "expires_at"}},
+				"providers.nous.expires_at", "providers.nous.expires_in", "providers.nous.scope",
+				"providers.nous.refresh_expires_at"},
+			"nous_auth.json": {"access_token", "refresh_token", "obtained_at", "expires_at", "scope", "refresh_expires_at"}},
 			identity: keys{"auth.json": {"providers.nous.user_id", "providers.nous.access_token.@subject"},
 				"nous_auth.json": {"user_id", "access_token.@subject"}}},
 		"pi": {refresh: keys{"auth.json": {"*.access", "*.refresh", "*.expires"}},

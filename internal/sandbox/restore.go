@@ -1503,9 +1503,9 @@ type LaunchDecision struct {
 	// whole, so its guard arms nothing.
 	Summarized bool
 
-	// Refusal reads the box's word on whether its script started a session of
-	// its own because its harness would not load the one continued, so the
-	// run's record states the brief it then read. Nil where the run carries no
+	// Refusal reads the box's word on whether its script refused to resume the
+	// session continued and started one of its own, so the run's record states
+	// the brief it then read. Nil where the run carries no
 	// [RunRequest.RefusedBrief].
 	Refusal *BoxRefusal
 }
@@ -1522,10 +1522,11 @@ func NewBoxRefusal(box Sandbox, refuser ResumeRefuser) *BoxRefusal {
 	return &BoxRefusal{box: box, refuser: refuser}
 }
 
-// Refused is the box's word ([ResumeRefuser.FellBackRefused]): one read of the
+// Refused is the box's word ([ResumeRefuser.FellBackRefusal]): one read of the
 // job's record, under ctx.
 func (r *BoxRefusal) Refused(ctx context.Context) (bool, error) {
-	return r.refuser.FellBackRefused(ctx, r.box)
+	loss, err := r.refuser.FellBackRefusal(ctx, r.box)
+	return loss != "", err
 }
 
 // continuedLaunch is how one launch continues the turn's session, if it does:
@@ -1540,8 +1541,8 @@ type continuedLaunch struct {
 	handover, freshHandover SummaryHandover
 
 	brief, fresh, session string
-	// refused is fresh told under resume_refused, for a box whose runner
-	// refuses a session at its script ([RunRequest.RefusedBrief]).
+	// refused is fresh told under the loss a box's runner refuses a session
+	// under at its script ([RunRequest.RefusedBrief]).
 	refused string
 	carried *CarriedSession
 	// plansReset says a person reset the plans of the session continued since
@@ -1785,7 +1786,7 @@ func (c *Coordinator) ownPlansReset(ctx context.Context, req LaunchRequest) bool
 // would have ([toldFresh]): l's own where it continues no session, so the brief
 // names the loss the launch decided after it was built; restore_failed's of
 // the session it continues where its box falls back from it ([fellBack]), and
-// beside it resume_refused's where runner's script refuses a session too
+// beside it the loss's runner's script refuses a session under, where it does
 // ([ResumeRefuser]): the box hands the one its verdict stamps.
 func (l continuedLaunch) toldFresh(req LaunchRequest, opened PendingRun, runner Runner) continuedLaunch {
 	if !l.kind.Continues() {
@@ -1793,10 +1794,10 @@ func (l continuedLaunch) toldFresh(req LaunchRequest, opened PendingRun, runner 
 		l.brief, l.handover = told.Text, told.Handover
 		return l
 	}
-	told := toldFresh(req, fellBack(l.kind, opened.Base, false, ""))
+	told := toldFresh(req, fellBack(l.kind, opened.Base, "", ""))
 	l.fresh, l.freshHandover = told.Text, told.Handover
-	if refuser(runner) != nil && req.RefusedFor != nil {
-		l.refused = req.RefusedFor(fellBack(l.kind, opened.Base, true, "")).Text
+	if r := refuser(runner); r != nil && req.RefusedFor != nil {
+		l.refused = req.RefusedFor(fellBack(l.kind, opened.Base, r.ResumeRefusal(), "")).Text
 	}
 	return l
 }

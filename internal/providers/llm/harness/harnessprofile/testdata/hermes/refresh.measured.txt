@@ -1,0 +1,58 @@
+# What a Hermes Agent Nous Portal token refresh writes to ~/.hermes/auth.json
+# and ~/.hermes/shared/nous_auth.json, measured on 1.0.8 (the newest
+# release, built from its tag with its own lock), 1.0.3 and 0.23.3.
+# M: measured. I: inferred, read from the 1.0.8 source.
+#
+# Rig: a fresh HOME, HTTPS_PROXY and SSL_CERT_FILE pointing at a stand-in
+# that terminates every CONNECT with a leaf from its own CA and dials
+# nothing, so no request leaves the box. First `hermes auth add nous --type
+# oauth --no-browser` signs in against it (POST portal.nousresearch.com
+# /api/oauth/device/code, then /api/oauth/token with the device code), so
+# both files are the harness's own; the tokens are fake, the access token a
+# JWT whose signature is junk. Then obtained_at and expires_at are set in the
+# past in both files and `hermes -z hi --provider nous -m rig-model-1` runs.
+# The run ends "hi", exit 0. Not measured against Nous's service.
+#
+# Request (M): POST portal.nousresearch.com/api/oauth/token, form
+# grant_type refresh_token, client_id hermes-cli and scope (the login's scope
+# plus cloud_agents:manage), the refresh token in the x-nous-refresh-token
+# header; then inference-api.nousresearch.com/v1 with the new access token.
+#
+# What a refresh rewrites (M), in providers.nous and in nous_auth.json alike:
+#   access_token, refresh_token (rotated), scope   the answer's
+#   obtained_at, expires_at, expires_in            now; the JWT's lifetime
+#   refresh_expires_at                             now + the answer's
+#                                                  refresh_token_expires_in
+#   inference_base_url                             the answer's, held to
+#                                                  Nous's own hosts, else the
+#                                                  default (I for the default)
+# and, in auth.json alone, agent_key and its expiry and time (a copy of the
+# access token) and the pool's device_code entry. grant_obtained_at,
+# portal_base_url, client_id, token_type, tls and active_provider stay.
+#
+# What the next run reads (M): a home seeded with the refresh's tokens,
+# expiry, scope and horizon carried into the earlier login, its agent key and
+# pool still the earlier token's, ran on the carried access token without a
+# refresh, rewrote the agent key and the pool from providers.nous, and once
+# expired again sent the carried refresh token and asked for the carried
+# scope. With scope not carried it asked for the earlier one; with
+# refresh_expires_at not carried the earlier horizon stayed, which says when
+# the sign-in dies (the status warning, the shared-copy import; I).
+#
+# A refused refresh (M): a 400 invalid_grant removes the tokens, expiry and
+# agent key from providers.nous, records last_auth_error, empties the pool
+# and deletes nous_auth.json. The run ends asking for setup, exit 1.
+#
+# Another account (M): a refresh whose token names another subject rewrites
+# auth.json to it and keeps nous_auth.json's login, putting the new one
+# under its "renewal" key.
+#
+# Without a refresh (M): a run on a token still valid rewrote only the
+# pool's request_count and auth.json's updated_at.
+#
+# 1.0.3 (M, the plain and refused cases): as 1.0.8, but a refused refresh
+# leaves nous_auth.json as it was.
+#
+# 0.23.3, the floor (M, the plain case): the same request without a scope,
+# the same rewrites but no refresh_expires_at, which it never writes, so a
+# login of its own holds none to carry.

@@ -65,6 +65,13 @@ func HostWrites(t *testing.T, fresh func(t *testing.T) (sandbox.Sandbox, string)
 		"WriteStream": func(ctx context.Context, box sandbox.Sandbox, path string, content []byte) error {
 			return box.WriteStream(ctx, path, &pieces{rest: content, size: streamPiece})
 		},
+		"WriteFileStaged": func(ctx context.Context, box sandbox.Sandbox, path string, content []byte) error {
+			return box.(StagedWrites).WriteFileStaged(ctx, path, content, suiteStage(path))
+		},
+		"WriteStreamStaged": func(ctx context.Context, box sandbox.Sandbox, path string, content []byte) error {
+			return box.(StagedWrites).WriteStreamStaged(ctx, path, &pieces{rest: content, size: streamPiece},
+				suiteStage(path))
+		},
 	}
 	for shape, write := range writes {
 		for kind, create := range kinds {
@@ -142,7 +149,8 @@ func HostWrites(t *testing.T, fresh func(t *testing.T) (sandbox.Sandbox, string)
 }
 
 // noneStagedIn fails the test where dir holds a file a write staged and never
-// moved over its path (hostbox.ReplaceFileIn's `.crewlet-tmp-` names).
+// moved over its path (hostbox.ReplaceFileIn's `.crewlet-tmp-` names, and the
+// suite's staged writes' `.crewlet-home-`).
 func noneStagedIn(t *testing.T, dir string) {
 	t.Helper()
 	entries, err := os.ReadDir(dir)
@@ -150,7 +158,7 @@ func noneStagedIn(t *testing.T, dir string) {
 		t.Fatalf("listing %s: %v", dir, err)
 	}
 	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), ".crewlet-tmp-") {
+		if strings.HasPrefix(entry.Name(), ".crewlet-tmp-") || strings.HasPrefix(entry.Name(), ".crewlet-home-") {
 			t.Errorf("%s holds %s, a file a write staged and left behind", dir, entry.Name())
 		}
 	}

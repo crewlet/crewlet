@@ -1074,10 +1074,12 @@ type Profile struct {
 
 	// RefreshKeys names, by a credential file's NAME, the key paths (`*` for
 	// every key of an object or index of an array there) a refresh carries back
-	// from a seat's or a local box's copy: its tokens and their expiry. Every
-	// other byte, an endpoint, a provider choice, a key a run minted, stays as
-	// the shared login holds it ([FileRule.Carry]); a file not named here
-	// carries nothing back. A login command takes the whole file.
+	// from a seat's or a local box's copy: its tokens, their expiry and what
+	// the harness rewrites with them (Claude Code's scopes, an array of
+	// strings, and rate-limit tier). Every other byte, an endpoint, a provider
+	// choice, a key a run minted, stays as the shared login holds it
+	// ([FileRule.Carry]); a file not named here carries nothing back. A login
+	// command takes the whole file.
 	RefreshKeys map[string][]string `yaml:"refresh_keys,omitempty"`
 
 	// IdentityKeys names, by a credential file's NAME, the key paths (`*` for
@@ -1122,6 +1124,12 @@ type Profile struct {
 
 	// LogoutArgs revokes the login.
 	LogoutArgs []string `yaml:"logout_args,omitempty"`
+
+	// LogoutFailureMarkers are sentinels LogoutArgs writes on stderr when it
+	// exited 0 without the vendor confirming the revocation, which the logout
+	// then reports as a vendor logout that did not finish. Grok Build's "server
+	// sign-out could not be confirmed" is one.
+	LogoutFailureMarkers []string `yaml:"logout_failure_markers,omitempty"`
 
 	// StdinLogin is a real credential login, where one exists.
 	StdinLogin *StdinLogin `yaml:"stdin_login,omitempty"`
@@ -1196,8 +1204,9 @@ type Profile struct {
 	// StatusArgs' own output.
 	StatusTextArgs []string `yaml:"status_text_args,omitempty"`
 
-	// StatusFields locates the sign-in method and account in StatusArgs' JSON
-	// ([StatusFields]). Nil reads only the exit code.
+	// StatusFields locates the sign-in state, method, account and the reason
+	// for an unknown answer in StatusArgs' JSON ([StatusFields]). Nil reads only
+	// the exit code.
 	StatusFields *StatusFields `yaml:"status_fields,omitempty"`
 
 	// ModelAliases are model names the harness resolves itself ([ModelAlias]).
@@ -2348,12 +2357,12 @@ func (p *Profile) validateHomePaths(add func(string, ...any)) {
 				"refresh keys say which fields of a credential file a refresh carries back", name)
 		}
 		if len(p.RefreshKeys[name]) == 0 {
-			add("refresh_keys.%s is empty — name the token fields a refresh carries back", name)
+			add("refresh_keys.%s is empty — name the fields a refresh rewrites, which it carries back", name)
 		}
 		for i, key := range p.RefreshKeys[name] {
 			if parts := strings.Split(key, "."); slices.Contains(parts, "") || slices.Contains(parts, subjectPart) ||
 				parts[len(parts)-1] == "*" {
-				add("refresh_keys.%s[%d] %q is no key path to a token — name the key, its parents' keys "+
+				add("refresh_keys.%s[%d] %q is no key path to a field — name the key, its parents' keys "+
 					"before it, each joined by a dot, and a field last, never *", name, i, key)
 			}
 		}

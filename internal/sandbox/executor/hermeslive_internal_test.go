@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
@@ -245,7 +246,7 @@ func hermesRecordLine(t *testing.T, home string) string {
 
 // A HERMES SESSION WHOSE HISTORY ITS CLIENT CANNOT LOAD STARTS FRESH, SAYING
 // SO: past the declared bound the gate starts the run's own session, says why
-// and records `refused yes`, the box's word for resume_refused; under it, or
+// and records `refused history_too_large`, the box's word for that loss; under it, or
 // where the history cannot be counted at all, the session is continued (a
 // resume Hermes then refuses is the backstop's, #2396).
 //
@@ -284,11 +285,13 @@ func TestAHermesSessionWhoseHistoryItsClientCannotLoadStartsFresh(t *testing.T) 
 			rec := parseSessionRecord(string(raw))
 			bound := strconv.FormatInt(hermesResumeHistoryBytes, 10)
 			switch {
-			case tc.fresh && (got[1] != "no" || got[3] != "yes" || !rec.refused ||
+			case tc.fresh && (got[1] != "no" || got[3] != string(executorkeep.LossHistoryTooLarge) ||
+				rec.refused != string(executorkeep.LossHistoryTooLarge) ||
 				!strings.Contains(got[2], "bytes as Hermes resumes it, past the "+bound)):
-				t.Errorf("gate = %q, record refused %v; want a session of its own, saying why, refused", got, rec.refused)
-			case !tc.fresh && (got[1] != "yes" || got[2] != "" || got[3] != "" || rec.refused):
-				t.Errorf("gate = %q, record refused %v; want the session continued", got, rec.refused)
+				t.Errorf("gate = %q, record refused %q; want a session of its own, saying why, history_too_large",
+					got, rec.refused)
+			case !tc.fresh && (got[1] != "yes" || got[2] != "" || got[3] != "" || rec.refused != ""):
+				t.Errorf("gate = %q, record refused %q; want the session continued", got, rec.refused)
 			}
 		})
 	}
@@ -308,7 +311,7 @@ func TestARunnerDeclaringTheMostHistoryItResumesHoldsItsRunsToIt(t *testing.T) {
 	for _, name := range Names() {
 		h := harnessNamed(name)
 		bound := New(h).ResidentPeak().ResumesUpTo
-		script := h.Command(sandbox.RunRequest{Model: "m"}, session, paths, "")
+		script := h.Script(sandbox.RunRequest{Model: "m"}, session, paths, "")
 		if bound > 0 && !strings.Contains(script, strconv.FormatInt(bound, 10)) {
 			t.Errorf("%s declares it resumes up to %d bytes, and its script holds no run to it", name, bound)
 		}
@@ -319,7 +322,7 @@ func TestARunnerDeclaringTheMostHistoryItResumesHoldsItsRunsToIt(t *testing.T) {
 		t.Errorf("Hermes's script does not count its history against its declaration: no %q", want)
 	}
 	grok := New(Grok{}).ResidentPeak().ResumesUpTo
-	if script := (Grok{}).Command(sandbox.RunRequest{Model: "m"}, session, paths, ""); grok != 0 ||
+	if script := (Grok{}).Script(sandbox.RunRequest{Model: "m"}, session, paths, ""); grok != 0 ||
 		strings.Contains(script, "crewlet-carry over") {
 		t.Errorf("Grok Build declares it resumes up to %d bytes and checks its history: it resumed every size "+
 			"measured, so it declares none and checks nothing", grok)
@@ -327,7 +330,7 @@ func TestARunnerDeclaringTheMostHistoryItResumesHoldsItsRunsToIt(t *testing.T) {
 }
 
 // A HERMES RUN THAT STARTS FRESH READS THE BRIEF TOLD UNDER ITS OWN VERDICT:
-// the fresh brief told under resume_refused where its gate refused the session
+// the fresh brief told under history_too_large where its gate refused the session
 // its client cannot load, and the one told under restore_failed where the
 // session's archive did not restore, each beside the other; a run handed no
 // refused telling reads the fresh brief either way, and one that continues
@@ -338,7 +341,7 @@ func TestARunnerDeclaringTheMostHistoryItResumesHoldsItsRunsToIt(t *testing.T) {
 func TestAFreshHermesRunReadsTheBriefToldUnderItsOwnVerdict(t *testing.T) {
 	t.Parallel()
 	req := sandbox.RunRequest{Model: "stub-model"}
-	const fresh, refused = "TOLD UNDER restore_failed", "TOLD UNDER resume_refused"
+	const fresh, refused = "TOLD UNDER restore_failed", "TOLD UNDER history_too_large"
 	unrestorable := func(home string) string {
 		return fmt.Sprintf("printf 'not an archive' > %s\n", shellword.Quote(Paths{Home: home}.SessionCarried())) +
 			hermesCarryRun(Paths{Home: home})

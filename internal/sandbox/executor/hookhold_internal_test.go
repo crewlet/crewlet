@@ -113,7 +113,7 @@ func TestAStopHookThatAsksOutlastsTheLongestHold(t *testing.T) {
 
 	t.Run("agy", func(t *testing.T) {
 		t.Parallel()
-		raw, err := agyHooks(paths, "crewlet_ab12", 0, true, true, true)
+		raw, err := agyHooks(paths, "crewlet_ab12", 0, true, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -238,7 +238,7 @@ func TestAnAntigravityRunNamesItsContinuedTranscriptsStart(t *testing.T) {
 	if !strings.Contains(script, agyTranscriptStart(paths)) {
 		t.Error("an Antigravity run that asks never names its transcript's start")
 	}
-	raw, err := agyHooks(paths, "crewlet_ab12", 0, false, true, true)
+	raw, err := agyHooks(paths, "crewlet_ab12", 0, false, true)
 	if err != nil || !strings.Contains(strings.ReplaceAll(string(raw), "'", ""), "-pointer "+paths.AgyTranscriptStart()) {
 		t.Errorf("the Stop hook %s (%v) is not handed the transcript's start", raw, err)
 	}
@@ -364,7 +364,7 @@ func TestGrokIsNeverEndedUnderItsStopHooksAsk(t *testing.T) {
 	}
 }
 
-// A CAPPED RUN THAT ASKS REPORTS ITS REQUESTS LEFT, off what its count reads:
+// A CAPPED RUN THAT ASKS REPORTS ITS STEPS LEFT, off what its count reads:
 // Grok's daemon logs past their size at the launch, Muse's main and sub-agents'
 // records, and agy's job's stream with the firings its PreInvocation records,
 // what its run's requests are counted off; an uncapped run reports none.
@@ -372,7 +372,7 @@ func TestGrokIsNeverEndedUnderItsStopHooksAsk(t *testing.T) {
 // Mutations: the cap left out of any harness's hook; agy's Stop counting off
 // no stream, or off another file than the one the run is counted by, or
 // without the firings.
-func TestACappedRunThatAsksReportsItsRequestsLeft(t *testing.T) {
+func TestACappedRunThatAsksReportsItsStepsLeft(t *testing.T) {
 	t.Parallel()
 	paths := PathsFor(sandbox.NewFakeSandbox("b"))
 	has := func(t *testing.T, harness, command string, parts ...string) {
@@ -396,7 +396,7 @@ func TestACappedRunThatAsksReportsItsRequestsLeft(t *testing.T) {
 	if strings.Contains(strings.Join(museAsks(req, paths), " "), "-limit") {
 		t.Error("an uncapped Muse run's hook reports a cap")
 	}
-	raw, err := agyHooks(paths, "crewlet_ab12", 30, false, true, true)
+	raw, err := agyHooks(paths, "crewlet_ab12", 30, false, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -409,7 +409,7 @@ func TestACappedRunThatAsksReportsItsRequestsLeft(t *testing.T) {
 	events := hooks["crewlet_ab12"]
 	has(t, "Antigravity's Stop", events["Stop"][0].Command, "-step-cap 30",
 		"-stream "+AntigravityCLI{}.Output(paths).Stdout, "-fired "+paths.AgyFired())
-	if raw, err = agyHooks(paths, "crewlet_ab12", 0, false, true, true); err != nil {
+	if raw, err = agyHooks(paths, "crewlet_ab12", 0, false, true); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(string(raw), "-stream") {

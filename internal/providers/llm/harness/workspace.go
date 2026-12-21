@@ -1323,6 +1323,26 @@ func (w *Workspace) syncCredentialsOut(
 	return holds, err
 }
 
+// readHomeLogin reads the login file at src in a home, false where it holds
+// none, refused past [hostbox.MaxCredentialBytes] ([hostbox.ReadCredentialFile])
+// as a box's copy is: what the home's harness wrote does not get to size the
+// engine's memory, and the shared login would not hold it.
+func readHomeLogin(src string) ([]byte, bool, error) {
+	in, err := os.Open(src) //nolint:gosec // path is rooted by harnessprofile.UnderRoot
+	if os.IsNotExist(err) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("harness: reading the refreshed login %q: %w", src, err)
+	}
+	defer func() { _ = in.Close() }()
+	content, err := hostbox.ReadCredentialFile(in, src)
+	if err != nil {
+		return nil, false, fmt.Errorf("harness: the refreshed login: %w", err)
+	}
+	return content, true, nil
+}
+
 // carryChanged is [Workspace.syncCredentialsOut], reporting besides the digests
 // of the login the shared directory holds once the carry is made, by file name
 // — when that is this home's login, written or found there already — and nil
@@ -1344,12 +1364,12 @@ func (w *Workspace) carryChanged(
 		if err != nil {
 			return false, nil, err
 		}
-		content, err := os.ReadFile(src) //nolint:gosec // path is rooted by harnessprofile.UnderRoot
-		if os.IsNotExist(err) {
-			continue
-		}
+		content, present, err := readHomeLogin(src)
 		if err != nil {
-			return false, nil, fmt.Errorf("harness: reading the refreshed login %q: %w", src, err)
+			return false, nil, err
+		}
+		if !present {
+			continue
 		}
 		name := filepath.Base(rel)
 		held[name] = content

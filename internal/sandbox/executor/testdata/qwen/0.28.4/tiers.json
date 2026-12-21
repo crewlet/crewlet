@@ -1,5 +1,5 @@
 {
-  "measured": "Qwen Code 0.28.4 under ACP against a stand-in model, one turn of 21 glob calls (past its auto-skill threshold of 20), 25 s kept open after the turn; side lists every request no session/update counted, by kind; usage_file, where recorded, is the requests the run's usage_record.jsonl line counted (the last case, s0-qwen19)",
+  "measured": "Qwen Code 0.28.4 under ACP against a stand-in model, one turn of 21 glob calls (past its auto-skill threshold of 20), 25 s kept open after the turn; side lists every request no session/update counted, by kind; usage_file, where recorded, is the requests the run's usage_record.jsonl line counted",
   "cases": [
     {
       "system": {"enableManagedAutoMemory": false, "enableManagedAutoDream": false, "enableAutoSkill": false},
@@ -30,6 +30,20 @@
       "counted": 23,
       "side": {"extraction": 1},
       "usage_file": 24
+    },
+    {
+      "system": {"enableManagedAutoMemory": true, "enableManagedAutoDream": false, "enableAutoSkill": false, "enableStructuredRecall": false, "enableTeamMemory": false},
+      "workspace": {"enableManagedAutoMemory": true, "enableManagedAutoDream": true, "enableAutoSkill": true, "autoSkillConfirm": false, "enableStructuredRecall": true, "enableTeamMemory": true, "enableTeamMemorySync": true},
+      "counted": 22,
+      "side": {"extraction": 1},
+      "usage_file": 23
+    },
+    {
+      "system": {"enableManagedAutoMemory": false, "enableManagedAutoDream": false, "enableAutoSkill": false, "enableStructuredRecall": false, "enableTeamMemory": false},
+      "workspace": {"enableManagedAutoMemory": true, "enableManagedAutoDream": true, "enableAutoSkill": true, "autoSkillConfirm": false, "enableStructuredRecall": true, "enableTeamMemory": true, "enableTeamMemorySync": true},
+      "counted": 22,
+      "side": {},
+      "usage_file": 22
     }
   ]
 }

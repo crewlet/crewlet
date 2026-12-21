@@ -313,12 +313,11 @@ test("a link to a head no route owns is reported, and the live address is not", 
  * A LINK'S FILTERS ARE READ BY THE SCREEN IT OPENS.
  *
  * A link that names a live route and carries a query the screen there never
- * reads resolves, renders, and silently drops what it was for. Four did after
+ * reads resolves, renders, and silently drops what it was for. Three did after
  * the event log moved from `#/activity` to `#/live/events`: "Its events" on a
- * seat, "In the log" on a trace, "Read this channel's events" on an
- * agent-to-agent channel and Live's own "Event log" button were rewritten to
- * the workspace's head, `#/live` — which is Live's landing screen, not the log
- * — so each opened the running seats with its `actor=`, `q=` and `category=`
+ * seat, "In the log" on a trace and Live's own "Event log" button were
+ * rewritten to the workspace's head, `#/live` — which is Live's landing
+ * screen, not the log — so each opened the running seats with its filter
  * thrown away.
  *
  * Held for the screens whose every parameter is read in ONE module, which is
@@ -403,7 +402,7 @@ test("a link's query names only what the screen it opens reads", () => {
 test("the query reading sees both link spellings", () => {
   const read = (text: string) => linksWithQuery(text, "tsx").map((l) => [l.path, l.keys]);
   expect(read('const a = href(["live"], { actor: who });')).toEqual([[["live"], ["actor"]]]);
-  expect(read('nav.to(["live", "events"], { q: id, "category": "a2a" });')).toEqual([
+  expect(read('nav.to(["live", "events"], { q: id, "category": "meet" });')).toEqual([
     [
       ["live", "events"],
       ["q", "category"],

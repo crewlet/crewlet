@@ -3,7 +3,7 @@ package executor
 // OpenCodeConfig is where an OpenCode run's own configuration is written
 // ([OpenCode.WriteConfig]), and read from by the run's script, which hands its
 // content to the run's server alone as OPENCODE_CONFIG_CONTENT
-// ([OpenCode.Command]).
+// ([OpenCode.Script]).
 //
 // BESIDE the run's other artefacts, never in the checkout: the checkout is the
 // repository's, and an opencode.json written there would replace the
@@ -106,6 +106,10 @@ func (p Paths) OpenCodeCheckouts() string { return p.WorkDir() + "/opencode-chec
 // checkouts plugin the opencode-nested adapter.
 func (p Paths) OpenCodeNoteHelper() string { return p.OpenCodeCheckouts() + "/notehelper" }
 
+// OpenCodePoint is where a read of the box's compaction point answers
+// ([OpenCode.readBoxPoint]), removed as the read ends and by every clear.
+func (p Paths) OpenCodePoint() string { return p.WorkDir() + "/opencode-point" }
+
 // OpenCodeCheckoutState is the run's checkout state ([OpenCode.checkoutHome]):
 // the checkouts handed, the lock, the skip log and the nested adapter's
 // config, remade by every run's gate.
@@ -140,3 +144,28 @@ func (p Paths) OpenCodeCheckoutsOffBy() string { return p.OpenCodeCheckouts() + 
 // written and named as the notes plugin is ([Paths.OpenCodeSteerPlugin]), and
 // for the same reasons a directory of its own.
 func (p Paths) OpenCodeCheckoutsPlugin() string { return p.WorkDir() + "/opencode-checkouts-plugin" }
+
+// OpenCodeServer is where a run's script keeps its OpenCode server's address
+// while it runs.
+func (p Paths) OpenCodeServer() string { return p.WorkDir() + "/opencode-server" }
+
+// OpenCodeVersionRead is where a run's script reads OpenCode's version into.
+func (p Paths) OpenCodeVersionRead() string { return p.WorkDir() + "/opencode-version" }
+
+// OpenCodeAnswer is the answer of the one OpenCode call a run's script has
+// under way ([openCodeAnswerFile]).
+func (p Paths) OpenCodeAnswer() string { return p.WorkDir() + "/opencode-answer" }
+
+// OpenCodeContext is where a run's script measures the message list's pages
+// ([openCodeContext]).
+func (p Paths) OpenCodeContext() string { return p.WorkDir() + "/opencode-context" }
+
+// OpenCodeCall is the pid and status files' stem of a bounded call tag names
+// ([openCodeBounded]), the clear removing every tag's ([openCodeCallFiles]).
+func (p Paths) OpenCodeCall(tag string) string { return p.WorkDir() + "/" + openCodeCallStem + tag }
+
+// openCodeCallStem begins every [Paths.OpenCodeCall].
+const openCodeCallStem = "opencode-call-"
+
+// openCodeCallFiles is the pattern every bounded call's files match.
+const openCodeCallFiles = openCodeCallStem + "*"

@@ -214,7 +214,7 @@ export type AssistantTaintSource =
   | "change_note"
   | "alert"
   | "notification"
-  | "a2a_message"
+  | "meet_message"
   | "executor"
   | "executor_session"
   | "brand_voice"

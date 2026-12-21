@@ -178,10 +178,11 @@ func harnesses(names []string) string {
 // ([SeatMemory.Note], [SeatMemory.Elsewhere]): the room
 // TestTheExecutorPromptStaysUnderBudget charges its reference with, so a
 // longer note fails internal/sandbox/executor's sum of them rather than
-// slipping past the budget. Antigravity CLI's (~101) and GitHub Copilot
-// CLI's (~184, the scopes it may be offered and where, who reads it and wrote
-// its recall), ~285 together, which fills it.
-const MemoryNoteTokens = 285
+// slipping past the budget: Antigravity CLI's and GitHub Copilot CLI's (the
+// scopes it may be offered and where, who reads it and wrote its recall). A
+// whole number of budgetStep, set by its rule (budget_test.go). Only that
+// test's room reads it: nothing caps or reserves a note at run time.
+const MemoryNoteTokens = 400
 
 // MemoryNoteFits reports whether note is within [MemoryNoteTokens]. Exported
 // for internal/sandbox/executor's test, which holds every runner's note to it.
@@ -201,20 +202,6 @@ const MemoryKeepersRunes = 79
 func MemoryKeepersFit(keepers []string) bool {
 	return utf8.RuneCountInString(harnesses(keepers)) <= MemoryKeepersRunes
 }
-
-// KeyWorkLeftRunning is the outline key of what becomes of the work a run's
-// main agent leaves running.
-const KeyWorkLeftRunning = "work_left_running"
-
-// workLeftRunningSection is the choice an agent makes before it ends its turn,
-// and what happens where it makes none. Said here as well as in the tool's
-// description, since a harness may show its tools only once they are searched.
-// "Where you have it" because a chain can fall back to a harness that never asks
-// (internal/sandbox's HoldAsker), whose run is not given the tool.
-const workLeftRunningSection = "\n## Work still running when you finish" +
-	"\nBefore you end your turn with sub-agents or shells still running, say what becomes of them with `" +
-	toolname.FinishRun + "`, where you have it: end the run, which stops them, or keep it open for them. " +
-	"Say nothing, and sub-agents are waited for and shells are stopped."
 
 // KeyCodeHistory is the outline key of the guidance on answering questions
 // about the company's own code.
@@ -313,6 +300,11 @@ type ExecutorInput struct {
 	// snapshot, which lacks those. It gates every section naming a tool.
 	AvailableTools []string
 
+	// OfferedTools is the names the run is offered (the surface's active
+	// names): it gates a section naming a tool the surface holds for a
+	// rebuild but may not offer, as `call_meet` past the depth limit.
+	OfferedTools []string
+
 	// OpenAsks is the seat's own open questions to the people who triggered
 	// the turn, each with the call that withdraws it.
 	OpenAsks string
@@ -330,11 +322,6 @@ type ExecutorInput struct {
 	// is told the truth of its own. The zero value is a chain none of whose
 	// harnesses keeps any.
 	Memory SeatMemory
-
-	// AsksHold is whether a harness of the seat's executor chain asks what
-	// becomes of the work its agent leaves running, so the seat is told of the
-	// choice. From the chain's configuration, as Memory is.
-	AsksHold bool
 
 	// Access is the rendered "## Your access" section (internal/capability's
 	// YourAccess), current on every turn, so it outranks what an earlier turn
@@ -387,9 +374,9 @@ func BuildExecutor(seat Seat, in ExecutorInput) Prompt {
 	// After the contract: the one case where finishing the arc means stopping
 	// until somebody answers.
 	b.Heading("escalation", BuildEscalationSection(in.AvailableTools)...)
-	if in.AsksHold {
-		b.Heading(KeyWorkLeftRunning, workLeftRunningSection)
-	}
+	// Beside it, the other way an exchange with somebody resolves: live, with
+	// colleagues, on the tools the run is offered (not merely holds).
+	b.Heading(KeyMeet, meetSection(in.OfferedTools)...)
 	// How to read fenced text, before any of it. Unconditional and constant
 	// ([provenance.StandingInstruction]): the token lives in the fences, so
 	// these bytes never vary and cost the prompt cache nothing.
@@ -462,3 +449,67 @@ const (
 	KeyOpenAsks      = "open_asks"
 	KeySystems       = "systems"
 )
+
+// KeyMeet is the outline key of the guidance on meeting colleagues live.
+const KeyMeet = "meet"
+
+// MeetTools is the tools a run uses inside a meet, which every launch whose
+// node holds the engine's meet desk is offered; [toolname.CallMeet] joins them
+// where the run may call one. Exported for internal/agent/builtin's test
+// holding them to the tools it makes, which this package cannot import.
+func MeetTools() []string {
+	return []string{toolname.SpeakInMeet, toolname.WaitInMeet, toolname.LeaveMeet, toolname.CloseMeet,
+		toolname.AnswerMeetOutcome, toolname.ReadMeet}
+}
+
+// meetSection is the executor's contract for a meet (docs/concepts/meets.md):
+// when to call one rather than write, and what to do when it cannot start, only
+// where the run is offered `call_meet`, whose description says how to call one;
+// what a colleague's message in one is and how a meet ends, wherever it is
+// offered the tools used inside one. The refusal of a call carries the fallback
+// again (internal/agent/builtin's MeetFallback), naming the seats.
+func meetSection(offered []string) []string {
+	if !holdsAll(offered, MeetTools()) {
+		return nil
+	}
+	out := []string{"\n## Meeting colleagues live"}
+	if slices.Contains(offered, toolname.CallMeet) {
+		out = append(out, MeetWhen+" If one you need cannot join, nothing starts. Then either meet those who can "+
+			"and afterwards post the outcome where the work lives for whoever missed it, with what is still "+
+			"needed from them; or write your question where you would without a meet (the work item, the "+
+			"change, the page, or chat where it belongs to none) and say it is open to a meet.")
+	}
+	out = append(out, MeetWeigh)
+	if slices.Contains(offered, toolname.CallMeet) {
+		out = append(out, "When you read a question marked open to a meet, call that meet before you answer "+
+			"in writing; if it cannot start, answer in writing as far as you can.")
+	}
+	return append(out, "`"+toolname.SpeakInMeet+"` with `wait`, or `"+toolname.WaitInMeet+"`, hears the "+
+		"answer without ending your turn. One of you closes with `"+toolname.CloseMeet+"` and the outcome, "+
+		"and posts it once where the work lives, citing the meet; the others confirm or object with `"+
+		toolname.AnswerMeetOutcome+"`.")
+}
+
+// MeetWhen is when a run meets rather than writes, and why, which nothing else
+// tells it: a written round between agents ends one turn and waits on another's
+// (docs/concepts/meets.md), so an answer a run needs to go on is met for, and
+// the more rounds it takes the more that saves. Told only how to meet, a run
+// has nothing to weigh against writing as it would to a person. It covers the
+// side that was asked too: a run that must ask back to answer needs an answer.
+// Exported for internal/agent/runner's test of what a launch is told.
+const MeetWhen = "Writing to an AI colleague is slow: each answer waits for your turn to end and theirs to " +
+	"run, while in a meet it comes back within your turn, so the more rounds a question takes, the more a " +
+	"meet saves. When you need an AI colleague's answer to go on, call a meet (`" + toolname.CallMeet + "`)."
+
+// MeetContractTokens is the meet contract at its longest in this package's
+// estimate ([approxTokens]): what a seat beside a colleague carries in its
+// standing instructions, which internal/engine's launch floor test charges
+// beside its tools (ADR-0066). Measured from the text, so a sentence added to
+// the contract is a decision about the floor rather than drift.
+func MeetContractTokens() int { return approxTokens(meetContract()) }
+
+// meetContract is the meet contract at its longest: the section a run offered
+// every meet tool, `call_meet` among them, renders.
+func meetContract() string {
+	return strings.Join(meetSection(append(MeetTools(), toolname.CallMeet)), "\n")
+}

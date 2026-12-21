@@ -29,7 +29,7 @@ import (
 func TestACallNobodyWaitedForIsToldPastEverySavePoint(t *testing.T) {
 	t.Parallel()
 	const lateHeading = "## Calls the run that made them stopped waiting for, or whose outcome is unknown"
-	gaveUp := numbered("a2a_ask", map[string]any{"question": "the question it gave up on"}, 2, 2)
+	gaveUp := numbered("lookup_colleague", map[string]any{"query": "the colleague it gave up on"}, 2, 2)
 	gaveUp.Abandoned = true
 	bridged := []runner.BridgedCall{
 		numbered("slack_post", map[string]any{"text": "before it"}, 1, 1),
@@ -41,8 +41,8 @@ func TestACallNobodyWaitedForIsToldPastEverySavePoint(t *testing.T) {
 	tells := func(t *testing.T, brief string, others bool) {
 		t.Helper()
 		at := strings.Index(brief, lateHeading)
-		if at < 0 || strings.Count(brief, "the question it gave up on") != 1 ||
-			!strings.Contains(brief[at:], "the question it gave up on") {
+		if at < 0 || strings.Count(brief, "the colleague it gave up on") != 1 ||
+			!strings.Contains(brief[at:], "the colleague it gave up on") {
 			t.Errorf("the call nobody waited for is not told once, under the late calls' words:\n%s", brief)
 		}
 		if told := strings.Contains(brief, "slack_post"); told != others {

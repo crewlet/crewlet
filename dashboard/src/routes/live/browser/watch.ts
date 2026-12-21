@@ -2,7 +2,9 @@
  * A seat's browser as one place on a page watches it: the state the engine
  * answers (`status.ts`), the screen a stream shows while the panel is seen
  * (`lib/useBrowserStream.ts`), and the one answer the panel and the box
- * card's row both say. Each place that draws the panel composes it once.
+ * card's row both say. Each place that draws the panel composes it once, and
+ * the panel's controls are fed from it alone: the job shown, each view of it
+ * and when it arrived, and the frame drawn (`control/ControlLayer.tsx`).
  *
  * ONE ANSWER, THE NEWEST BY ARRIVAL, IN EVERY RENDER THAT COMMITS: of the
  * status answers, the stream's views and the outcome a stop named. Each source
@@ -80,6 +82,9 @@ export function statusOf(answer: BrowserAnswer): string {
 }
 
 export interface BrowserWatch {
+  /** The run, and the job of it whose screen is shown: the one followed, or one it [replaced]. */
+  turnId: string;
+  launchId: string;
   /** The panel's root, which takes it: what is watched only while seen. */
   ref: (el: HTMLElement | null) => void;
   /** The newest readable answer, by arrival, or null before any. */
@@ -266,6 +271,8 @@ export function useBrowserWatch(
   }, [toldReplaced, onReplaced]);
 
   return {
+    turnId,
+    launchId: now.shown,
     ref,
     answer,
     latest: latest?.said ?? null,

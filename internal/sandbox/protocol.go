@@ -152,7 +152,7 @@ type Spec struct {
 
 	// CredentialRules is, by a path of CredentialFiles, the rule a local box
 	// seeds that file and writes it back by (harnessprofile.FileRule): a mixed
-	// file's login fields alone, a refresh's token fields alone, and only a
+	// file's login fields alone, the fields a refresh rewrites alone, and only a
 	// copy of the seeded login's account. A file with none is seeded whole and
 	// never written back.
 	CredentialRules map[string]harnessprofile.FileRule
@@ -419,6 +419,12 @@ type RunHandle struct {
 	// write into the box, and why, which its run does not search.
 	SearchedNotWritten []executorkeep.SearchedLeftOut
 
+	// HomeLeft is what the clear before the job's launch could not take out of
+	// its harness's home, a killed run's record of it lost, which the job's
+	// transcript says ([LaunchRecord.HomeLeft]); a later read takes it from
+	// the record, each valid pair once.
+	HomeLeft []HomeLeft
+
 	// BridgeHolderChanged says the job is collected for another node than the
 	// one that launched it: its seat moved since the launch, so a connection
 	// the node serving its bridge saw may have been lost with that node before
@@ -490,6 +496,43 @@ type Result struct {
 	ShellsStopped     []string
 	ShellsStoppedMore int
 
+	// Scheduled names the jobs the run scheduled in its harness's own
+	// scheduler that were still pending as it ended, by schedule and prompt,
+	// which a later run may fire where its harness keeps them; TimedOut names the work its
+	// harness's own time limit stopped before it finished. Each bounded as
+	// [BoundShells] bounds a shell's name, its More counting the rest, and set
+	// by a runner's collection off its harness's records; the run's report
+	// says both ([harnessLeftText]). No mark: neither is missing from the
+	// answer unsaid, its agent was told of a stop, and a job is the run's own.
+	Scheduled     []string
+	ScheduledMore int
+	TimedOut      []string
+	TimedOutMore  int
+
+	// Folded names the jobs of its harness's own scheduler whose fire its
+	// harness folded into the turn of a note the engine gave the run, by
+	// schedule and prompt: the agent read the prompt there, and no turn of the
+	// job's own ran. Dropped names the other jobs due then whose fires the
+	// harness may have dropped as it did so, and DroppedUnnamed says it may have
+	// dropped others the runner could not name. Bounded and set as [Scheduled];
+	// the run's report says them ([harnessLeftText]). No mark: the agent was
+	// not asked to act on them, and a job is the run's own.
+	Folded         []string
+	FoldedMore     int
+	Dropped        []string
+	DroppedMore    int
+	DroppedUnnamed bool
+
+	// NotesKept names, by the hook and what it said, each person's note its
+	// harness's own hook kept from the agent: the note was not delivered, and
+	// the run went on, as the hook is the person's own. Bounded and set as
+	// [Scheduled]; the run's report says them ([harnessLeftText]). No mark: a
+	// block that cut the agent's work short says so in its entry, and fails
+	// the run where no later turn carried that work on (Qwen Code's drained
+	// note, internal/sandbox/executor's qwenEvents).
+	NotesKept     []string
+	NotesKeptMore int
+
 	// SessionID is the harness session the run worked in, as its harness reported it
 	// or, where it reported nothing — or nothing shaped as a harness's session
 	// id — as the run's script recorded it before the harness started.
@@ -517,12 +560,12 @@ type Result struct {
 	// ([BoundFellBack]): the line it is read from is a file in the box.
 	FellBack string
 
-	// FellBackRefused says the run fell back ([Result.FellBack]) because its
-	// harness would not load the session's history, which its script judged
-	// before the harness started (Hermes Agent's alone, a history past its
-	// client's frame): [executorkeep.LossResumeRefused] rather than
-	// [executorkeep.LossRestoreFailed] ([finalNotContinued]). The box's word.
-	FellBackRefused bool
+	// FellBackRefusal is the loss under which the run's script refused the
+	// session before its harness started, where it fell back for that
+	// ([Result.FellBack], [ResumeRefuser]): its verdict's loss in place of
+	// [executorkeep.LossRestoreFailed] ([finalNotContinued]). "" where the
+	// script refused none. The box's word, as its runner's own loss.
+	FellBackRefusal executorkeep.Loss
 
 	// SearchSkipped is each of [RunRequest.Searched] the run's script did not
 	// take into its harness's store, by session id, and why: the box's word,
@@ -939,15 +982,16 @@ type Sandbox interface {
 
 	// WriteStream puts what content yields at path whole, exactly as
 	// [Sandbox.WriteFile] puts a byte slice there (staged and renamed, with the
-	// same refusals), for content the engine must not hold in
-	// memory: a harness's session archive from the object store, which grows
-	// with the session.
+	// same refusals), for content the engine must not hold in memory: a
+	// harness's session archive from the object store, which grows with it.
 	//
-	// READ ONCE, A PIECE AT A TIME, and only while ctx lasts: a write whose
-	// caller gave up stops at the next piece. A source that fails part way
-	// fails the write and leaves the file as it was (the staged one is
-	// removed), so an archive cut short is never read as whole. The caller
-	// keeps content: the write neither closes it nor reads it after returning.
+	// READ ONCE, A PIECE AT A TIME, and only while ctx lasts. A source that
+	// fails part way fails the write and leaves the file as it was, so an
+	// archive cut short is never read as whole. The write never closes
+	// content, and no Read starts after it returns, but one in flight then
+	// (an exec copying it: a kubernetes box's, or a container box's script
+	// beyond its home) may finish later, its bytes dropped: the caller must
+	// not reuse or change content's source until that Read ends.
 	WriteStream(ctx context.Context, path string, content io.Reader) error
 
 	// ReadFile reads a file the engine means to read WHOLE (a report, question,
@@ -1105,6 +1149,25 @@ type ExecOptions struct {
 	Env        map[string]string
 	Cwd        string
 	TimeoutSec float64
+	// Stdin is what a foreground command reads on its standard input; nil is
+	// an input already at its end. No Read starts after Exec returns, but one
+	// in flight then may finish later, its bytes dropped: the caller must not
+	// reuse or change the reader's source until that Read returns. A detached
+	// job is handed none: it outlives the caller's reader, so StartBackground
+	// refuses one ([errBackgroundStdin]).
+	Stdin io.Reader
+}
+
+// errBackgroundStdin is a detached job handed a standard input.
+var errBackgroundStdin = errors.New("sandbox: a background job reads no standard input, since it outlives " +
+	"the reader its caller holds: hand the job its input as a file in the box")
+
+// backgroundStdin refuses opts for a detached job where it carries a Stdin.
+func backgroundStdin(opts ExecOptions) error {
+	if opts.Stdin != nil {
+		return errBackgroundStdin
+	}
+	return nil
 }
 
 // JobState is what is known of a detached job ([Sandbox.Job], [Runner.Poll]).
@@ -1431,12 +1494,11 @@ type RunRequest struct {
 	// where Resume is: a run that starts a session is handed Brief.
 	FreshBrief string
 
-	// RefusedBrief is FreshBrief told under resume_refused, for a runner whose
-	// script starts a session of its own where its harness would not load the
-	// one continued ([ResumeRefuser]): the script hands it in FreshBrief's
-	// place on that verdict alone, so the model reads the loss the record
-	// says ([Result.FellBackRefused]). Empty for every other runner, and
-	// where FreshBrief is.
+	// RefusedBrief is FreshBrief told under the loss a runner's script refuses
+	// to resume a session under ([ResumeRefuser]): the script hands it in
+	// FreshBrief's place on that verdict alone, so the model reads the loss
+	// the record says ([Result.FellBackRefusal]). Empty for every other
+	// runner, and where FreshBrief is.
 	RefusedBrief string
 
 	Env map[string]string
@@ -1512,6 +1574,13 @@ type RunRequest struct {
 	// `Delivered:` line only for what it delivered somewhere else: a line
 	// for a push the record already names is the same delivery said twice.
 	ReportedRepos []string
+
+	// RepoConfig is the seat's trust in repositories' own config for the
+	// run's harness, with the key of each Gitlet repository the run is
+	// granted ([RepoConfigLaunch]). Nil where the harness loads no
+	// repository's config at a trusted digest, or the launch carries none: a
+	// runner whose harness does then loads no checkout's config.
+	RepoConfig *RepoConfigLaunch
 
 	// Skills are skills the run's harness is handed as its OWN — see [Skill]:
 	// written where the harness reads skills of its own, listed to its model

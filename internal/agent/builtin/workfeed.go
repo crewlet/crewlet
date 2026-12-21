@@ -191,14 +191,26 @@ func changeKindNames() string {
 
 type myWork struct{ deps WorkDeps }
 
-var _ tools.SeatCallable = (*myWork)(nil)
+var (
+	_ tools.SeatCallable   = (*myWork)(nil)
+	_ tools.DescribedAmong = (*myWork)(nil)
+)
 
 func (t *myWork) Name() string { return worklet.MyWorkTool }
 
-func (t *myWork) Description() string {
+// Description is [myWork.DescriptionAmong] for a reader offered nothing beside
+// it.
+func (t *myWork) Description() string { return t.DescriptionAmong(nil) }
+
+// DescriptionAmong is the tool for a reader offered the tools named in offered:
+// the call that answers a question is handed only to a reader offered the
+// comment tool it names, which a surface serving the reads alone is not
+// (ADR-0214).
+func (t *myWork) DescriptionAmong(offered []string) string {
 	return "Everything you are expected to look at, in one call: your " +
 		"priorities in the order somebody put them, the work you hold, the " +
-		"questions waiting on your answer with the call that answers each, " +
+		"questions waiting on your answer" + ifOffered(offered, worklet.CommentOnWorkTool,
+		" with the call that answers each") + ", " +
 		"the checklist items you claimed on other people's tasks, what you " +
 		"were brought onto, what moved on what you follow, what just " +
 		"became workable, and the work you hold that others' work waits on, " +
@@ -242,6 +254,13 @@ func (t *myWork) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	if err != nil {
 		return readFailure(ctx, worklet.MyWorkTool, err), nil
 	}
+	// THE CALL THAT ANSWERS AN ASK, for a caller offered the comment tool it
+	// names, which a surface serving the reads alone does not (ADR-0214).
+	if !tools.Offers(ctx, worklet.CommentOnWorkTool) {
+		for i := range out.AskedOfMe {
+			out.AskedOfMe[i].Answer = ""
+		}
+	}
 	// AN ASK IS ITS ASKER'S WORDS, fenced under them, its decision theirs
 	// too; every title and checklist line is a name no row records a writer
 	// of (ADR-0040).
@@ -263,8 +282,8 @@ func (t *myWork) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		namesBy(read)
 	}
 	return read.answer(ctx, worklet.MyWorkTool, out,
-		"Read the blocks one at a time: "+ListWorkItemsTool+" for the tasks, "+
-			worklet.WorkInboxTool+" for what is waiting on you.")
+		"Read the blocks one at a time: "+ListWorkItemsTool+" for the tasks"+ifOffers(ctx,
+			worklet.WorkInboxTool, ", "+worklet.WorkInboxTool+" for what is waiting on you")+".")
 }
 
 // fenceWithdrawn fences a withdrawn question's reason at ask's path, under its

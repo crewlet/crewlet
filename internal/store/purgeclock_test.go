@@ -124,6 +124,8 @@ func TestEveryHistoryReadIsRefusedUnpinned(t *testing.T) {
 		"TurnNodes":       func() error { _, err := log.TurnNodes(ctx, "x", zero); return err },
 		"TraceEventCount": func() error { _, err := log.TraceEventCount(ctx, "x", zero); return err },
 		"TurnClosing":     func() error { _, err := log.TurnClosing(ctx, "x", 1, 0, zero); return err },
+		"Meet":            func() error { _, _, err := log.Meet(ctx, "x", 0, zero); return err },
+		"MeetEventCount":  func() error { _, err := log.MeetEventCount(ctx, "x", zero); return err },
 		"AgentPhases":     func() error { _, _, err := log.AgentPhases(ctx, "x", 0, nil, zero); return err },
 		"Phases":          func() error { _, _, err := log.Phases(ctx, "x", 1, 0, nil, zero); return err },
 		"Turns":           func() error { _, err := log.Turns(ctx, store.TurnQuery{At: at}); return err },

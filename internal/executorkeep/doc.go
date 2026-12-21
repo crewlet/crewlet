@@ -154,4 +154,50 @@
 // THE HARNESS READS THEM UNFENCED, as its search hands them, where
 // read_session fences every word: an exception to ADR-0040 that ADR-0073's
 // amendment decides, naming what stands in for the fence.
+//
+// # A session store's rebuild: its data
+//
+// A harness's SQLite store is rebuilt in a process of its own
+// (internal/sandbox/executor's storerebuildchild.go), held by RLIMIT_DATA to
+// [StoreRebuildDataBytes] of data: the private writable memory the kernel
+// counts as VmData, checked on every mmap, brk, mremap and mprotect that makes
+// memory writable (Linux 4.7 on). Every private page a process can make
+// resident is in such a mapping but its main thread's stack, which the kernel
+// counts apart (VmStk) and RLIMIT_STACK holds to [StoreRebuildStackBytes], a
+// limit the child is started under; so its resident anonymous memory is within
+// the limit and that stack, bounds the kernel enforces, and its room reserves
+// both ([StoreRebuildMemoryBytes]). What it reserves
+// without writing (Go's page summary and scavenge index, about 1.1 GiB of
+// PROT_NONE; the C allocator's arenas, 64 MiB each) is not counted until it is
+// made writable, and then is. Its file-backed pages are not data: the binary's
+// and the driver's text, at most 147 MiB resident in every case below, the
+// page cache of the engine's own binary, reclaimable. It maps nothing shared
+// (RssShmem 0 throughout; no shared mapping in its smaps), so nothing it holds
+// escapes the limit that way. Measured by bisection to 8 MiB on a release
+// build of the engine's binary, run as the engine runs it (GOMAXPROCS 2), the
+// limit absolute, the 239 and 250 MiB stores each one row:
+//
+//	store                          fails at    rebuilt at   its limit
+//	96 KiB, a few rows             156 MiB     160 MiB      225 MiB
+//	1 MiB, one row                 171 MiB     175 MiB      235 MiB
+//	16 MiB, one row                311 MiB     318 MiB      401 MiB
+//	64 MiB, one row                792 MiB     799 MiB      934 MiB
+//	239 MiB, text, 512-byte pages  2,572 MiB   2,578 MiB    2,863 MiB
+//	239 MiB, blob, 512-byte pages  2,578 MiB   2,583 MiB    2,863 MiB
+//	250 MiB, text, 4096-byte pages 2,697 MiB   2,703 MiB    2,977 MiB
+//	243 MiB of 4 KiB rows          440 MiB     446 MiB      2,898 MiB
+//
+// Past what it holds when it sets its limit (122 to 130 MiB, within
+// [StoreRebuildBaseBytes]), a large row takes about 10.3 MiB of data for each
+// of its own (the driver's insert, the row as read, scrubbed and written), so
+// eleven and one Go heap arena keep 10 to 17% over the least for a row of
+// 64 MiB or more: margin for what one machine's bisection cannot show, a
+// later driver's or runtime's allocations. A child past its limit ends on its
+// own allocation's failure (the driver's, the C allocator's or Go's) and its
+// store is refused. A race build holds the detector's shadow as data too
+// (437 MiB at its limit), so it is held to what it holds then and twice the
+// rest; a release is never race-built. A row is never larger than its store.
+// The node's rebuilds share one store at the bound's, its data and its main
+// stack ([StoreRoomMemoryBytes], 3,048 MiB), the line internal/nodebudget
+// keeps.
 package executorkeep

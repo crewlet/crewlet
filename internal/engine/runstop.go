@@ -112,13 +112,13 @@ func (e *Engine) closeStopped(ctx context.Context, tel turnTelemetry, stop error
 
 // closeStoppedTurn ends the turn of a run a person stopped
 // ([sandbox.CoordinatorOptions.CloseStopped]) and answers, for the executor
-// log, who stopped it and why, whether its reply reached anybody
-// ([sandbox.RunCalls]) and what the colleague whose ask it took up was told.
+// log, who stopped it and why, and whether its reply reached anybody
+// ([sandbox.RunCalls]).
 //
 // A turn parked on the run is closed on the record here ([Engine.closeParkedTurn]);
 // one stopped before its park is closed by its launching frame when the park
-// is refused. Its colleague's answer and its end are this step's either way:
-// only the run's ending records them. It reads the row alone, since any node
+// is refused. Its end is this step's either way: only the run's ending records
+// it. It reads the row alone, since any node
 // may finish the ending long after the turn's frames are gone. A parked state
 // this build cannot read closes nothing on the record, but the turn still ends:
 // refusing the ending would keep a person's stopped run in the store for good.
@@ -135,12 +135,7 @@ func (e *Engine) closeStoppedTurn(ctx context.Context, run sandbox.PendingRun,
 			return executorkeep.Ending{}, err
 		}
 	}
-	// The colleague whose ask the turn took up is told it was stopped: the
-	// frame that saw the ask answered nothing for a turn that parked or was
-	// stopped at launch (a2a.go). Best effort, never this step's error, and
-	// once: a repeat of the ending finds the owed end on the row.
-	answered := e.answerColleague(ctx, company, answeringRun(run), run.ColleagueAsk, turn.Result{}, stop)
-	return e.runEnding(ctx, company, run, bridged, answered), nil
+	return e.runEnding(ctx, company, run, bridged), nil
 }
 
 // closeParkedTurn closes ON THE RECORD the turn that was parked on a run a

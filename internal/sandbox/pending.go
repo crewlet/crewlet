@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -401,32 +402,6 @@ type RecordedEnding struct {
 
 	// Reclaim is the decision's ([Decision.Reclaim]).
 	Reclaim bool `json:"reclaim,omitempty"`
-}
-
-// ColleagueAsk is the A2A question a colleague put to the seat whose turn
-// launched a run: what the engine replies to, on the channel the ask opened,
-// once that turn ends ([PendingRun.ColleagueAsk]).
-//
-// ON THE ROW because the frame ending a parked turn never saw the ask: it resumes
-// off the control topic on any node, days later, or closes by stop or loss
-// ([CoordinatorOptions.TurnLost]), with no trigger left to read it from.
-// ONLY WHAT THE REPLY NEEDS: channel, echoed question, chain and trace; not the
-// depth ([PendingRun.DelegationDepth]). No Extra, so a later field is a top-level
-// key (wirekeys.go).
-type ColleagueAsk struct {
-	ChannelID string `json:"channel_id"`
-	// question is the colleague's words as asked, `question` on the wire: read
-	// through [ColleagueAsk.Question], redacted, and by the answer alone
-	// [ColleagueAsk.RawQuestion]. Its two encodings are in colleagueask.go.
-	question     string
-	Chain        []string `json:"chain,omitempty"`
-	TraceID      string   `json:"trace_id,omitempty"`
-	SpanID       string   `json:"span_id,omitempty"`
-	ParentSpanID string   `json:"parent_span_id,omitempty"`
-	// WorkingFor is who the answering turn works for
-	// ([types.A2AMessage.WorkingFor]): the ask's carrier, or the asking seat
-	// where the ask was its own work.
-	WorkingFor *types.WorkingFor `json:"working_for,omitempty"`
 }
 
 // RunStop is who ENDED a run by pausing its seat with a stop
@@ -1191,14 +1166,15 @@ type PendingRun struct {
 	// PartitionKey is the inbox PARTITION key the run was launched under: the batch
 	// its kick-off trigger arrived in.
 	//
-	// NOT WHAT ADMITS AN ANSWER (the chat prompt tells a seat to reply AS A THREAD,
-	// so an answer to a top-level DM question arrives in a finer partition and
-	// equality never met), but what tells two admitted runs apart: a DM's identity is
-	// the whole channel, so a reply in either of two threads admits both and this
-	// alone says which thread each was asked in ([ConversationRef.Best]). Empty for
-	// wakes naming no conversation (A2A ask, task assignment); a scheduled fire names
-	// its schedule's conversation here and as ConversationKey
-	// (internal/notify's ScheduleConversation).
+	// NOT WHAT ADMITS AN ANSWER (the chat prompt tells a seat to reply AS A
+	// THREAD, so an answer to a top-level DM question arrives in a finer
+	// partition and equality never met), but what tells two admitted runs
+	// apart: a DM's identity is the whole channel, so a reply in either of two
+	// threads admits both and this alone says which thread each was asked in
+	// ([ConversationRef.Best]). Empty for wakes naming no conversation (a
+	// meet's start, task assignment); a scheduled fire names its schedule's
+	// conversation here and as ConversationKey (internal/notify's
+	// ScheduleConversation).
 	PartitionKey string `json:"partition_key,omitempty"`
 
 	// ConversationKey is the durable conversation this run belongs to: what the
@@ -1254,6 +1230,15 @@ type PendingRun struct {
 	// carrying later keys inside it ([RunWait.Extra]).
 	WaitsFor *RunWait `json:"waits_for,omitempty"`
 
+	// MeetWait is the meet the job parked in, waiting for its next message
+	// past one held call, nil for any other ask: written with the question by
+	// [PendingStore.RecordAsk], carried on by the engine once a message for
+	// the run in that meet, or other mail for it, comes ([PendingStore.HearInMeet]),
+	// and cleared when the next job opens. A KEY OF ITS OWN AT THE TOP OF THE
+	// ROW, carrying later keys inside it ([MeetWait.Extra]), never a
+	// [RunWait]: an older build reads a WaitsFor as a wait on the run it names.
+	MeetWait *MeetWait `json:"meet_wait,omitempty"`
+
 	// ParkedCalls is every bridged call of the job answered still running
 	// before its harness's ceiling, its job parked on it ([Ask.Call],
 	// callwait.go), in the order they parked: each told with what it returned
@@ -1269,12 +1254,6 @@ type PendingRun struct {
 	// the claim, taken by its turn, revived by the seat's next holder, and
 	// cleared with the question and by an answer recorded.
 	WaitOver *WaitOver `json:"wait_over,omitempty"`
-
-	// RunSendsFor and RunSends are how many messages the job RunSendsFor names
-	// sent other runs ([PendingStore.CountRunSend]), within [MaxJobRunSends]: a
-	// count for an older job counts nothing.
-	RunSendsFor string `json:"run_sends_for,omitempty"`
-	RunSends    int    `json:"run_sends,omitempty"`
 
 	// OwedCall is the person-approved call the round's log is owed ([OwedCall]):
 	// set by the reset that clears a held call whose result is recorded
@@ -1446,16 +1425,17 @@ type PendingRun struct {
 	RequesterLogin string      `json:"requester_login,omitempty"`
 	RequesterApps  []iam.Grant `json:"requester_apps,omitempty"`
 
-	// WorkingFor is who the turn works for when a colleague's ask, answer, or
+	// CeilingKind is the kind of ceiling the launching turn acts under, set
+	// by the engine at launch from identity: what tells a stranger's run
+	// from the seat's own work, which both name nobody above. A wake's header
+	// says whose permissions the run holds by it. The turn's, kept by every
+	// relaunch with the fields above.
+	CeilingKind authz.CeilingKind `json:"ceiling_kind,omitempty"`
+
+	// WorkingFor is who the turn works for when a meet's call, or a
 	// write on Worklet, Doclet, Chatlet or Gitlet handed it on
 	// ([types.WorkingFor]); its resumed turn works for them too.
 	WorkingFor *types.WorkingFor `json:"working_for,omitempty"`
-
-	// ColleagueAsk is the colleague's A2A question the turn answers, nil for a
-	// turn no ask woke ([ColleagueAsk]). THE TURN'S, kept by every relaunch's
-	// reset like the identity fields: a reviewer's send-back is the same turn
-	// answering the same ask.
-	ColleagueAsk *ColleagueAsk `json:"colleague_ask,omitempty"`
 
 	// TraceID and SpanID are the trace the run started under, so the follow-up
 	// turn nests beneath it.
@@ -1711,6 +1691,13 @@ type PendingRun struct {
 	// opens and ends ([PendingStore.RecordBrowserHold]). Cleared by a new
 	// round; read through [PendingRun.RoundBrowserHolds].
 	BrowserHolds *BrowserHolds `json:"browser_holds,omitempty"`
+
+	// Meets is every meet between seats the run is in (internal/meet), oldest
+	// first, at most [MaxRunMeets]: written by the join that puts it in one,
+	// cleared by its leave ([PendingRun.JoinMeet], [PendingRun.LeaveMeet]).
+	// What the seat's holder reads to hand a meet's message to this run and
+	// no other. An older build carries it whole in [PendingRun.Extra].
+	Meets []uuid.UUID `json:"meets,omitempty"`
 
 	// Hold is the hold of the job whose main agent came to rest with work still
 	// running: what the agent chose for it and, while the run is held, what a
@@ -2782,6 +2769,24 @@ type PendingStore interface {
 	// take and revival are exclusive.
 	ReviveWaitOver(ctx context.Context, turnID string, revival Revival) (PendingRun, bool, error)
 
+	// HearInMeet records what carries a job parked on a meet on
+	// ([PendingRun.MeetWait]): the message at h's place, or other mail where
+	// h holds none. [HeardNow] where this call wrote it, the meet dropped
+	// from the run's [PendingRun.Meets] where the message closes it;
+	// [HeardBefore] where the run has it already (the message the row holds,
+	// or mail beside it); [HeardNotParked] where no job of the row waits in
+	// that meet now, parked or asked and not yet parked ([hearsInMeet]).
+	// [ErrHeardPending] where another message, or mail, carries the job on and
+	// the next job has not opened. No fence: the delivery is the seat
+	// holder's, and a row that moved on hears nothing.
+	HearInMeet(ctx context.Context, turnID string, h Hearing) (HeardOutcome, error)
+
+	// LeaveMeet drops meet id from the run's [PendingRun.Meets], reporting
+	// whether this call wrote it: false where the run is not in it, has no
+	// row or is ending. No fence: a meet the run is out of is out of it,
+	// whoever learns it (the meet's closing word, a refused wait).
+	LeaveMeet(ctx context.Context, turnID string, id uuid.UUID) (bool, error)
+
 	// MarkHeldCall records that the resume a claim drives is making the held call its
 	// run's job made ([PendingRun.HeldCall]), and answers the held call as the row
 	// then holds it and whether this write marked it: false for a call some resume
@@ -2871,16 +2876,18 @@ type PendingStore interface {
 	// while that waits served to nobody, within [MaxItemWakes] and
 	// [MaxWakeItemBytes], else opens one, past [MaxJobWakes] for the job or
 	// [MaxTurnWakes] for the turn [ErrWakesSpent]; a seal past
-	// [MaxWakeItemBytes] is [ErrWakeTooLarge]. A retry of a wake held answers
-	// its item. No fence. See the package doc, "A wake joins a running run".
+	// [MaxWakeItemBytes] is [ErrWakeTooLarge]. Its [MeetMove] moves
+	// [PendingRun.Meets] in the same write, a join past [MaxRunMeets]
+	// [ErrRunMeetsFull] with nothing filed. A retry of a wake held answers its
+	// item. No fence. See the package doc, "A wake joins a running run".
 	FileWake(ctx context.Context, turnID string, filing WakeFiling) (RunNote, error)
 
-	// CountRunSend counts delta messages the job names sent other runs
-	// ([PendingRun.RunSends]): a positive delta only while the record names that
-	// job, launching or running, its ending undecided, else [ErrWakeClosed], and
-	// within [MaxJobRunSends], else [ErrRunSendsSpent]; a negative one gives a
-	// send back whose message no run took, never below none. No fence.
-	CountRunSend(ctx context.Context, turnID, job string, delta int) error
+	// JoinMeet adds meet id to the run's [PendingRun.Meets], reporting
+	// whether this call wrote it: false where the run is in it already, has
+	// no row or is ending. Past [MaxRunMeets] it is [ErrRunMeetsFull], the
+	// row unchanged. No fence: the meet's record already names the run, and
+	// the row follows it.
+	JoinMeet(ctx context.Context, turnID string, id uuid.UUID) (bool, error)
 
 	// ListActiveOn returns the unfinished runs of seats other than the one on
 	// excepts that are on its work: charged to an item it names, or in its
@@ -3034,7 +3041,7 @@ type PendingStore interface {
 
 	// MarkHarnessEnd records how the job's harness ended and what the newest request of the
 	// session its box ran carried, as a read collecting the job found them
-	// ([LaunchRecord.HarnessEnd], [LaunchRecord.Context], [LaunchRecord.FellBackRefused],
+	// ([LaunchRecord.HarnessEnd], [LaunchRecord.Context], [LaunchRecord.FellBackRefusal],
 	// only ever set), in ONE WRITE, reporting whether
 	// the record changed. CUT OFF ONCE, CUT OFF FOR THE JOB ([HarnessEnd.after]): a cut-off
 	// end is recorded over an own-run end, never the reverse, and nothing over a word this
@@ -3087,13 +3094,15 @@ type ConversationRef struct {
 
 // Answers reports whether this delivery is the reply parked run is waiting for.
 //
-// ON THE IDENTITY, where a person answers: a seat replying to a top-level DM replies AS A
-// THREAD, a FINER partition than the channel the run parked under, so partition equality
-// never met; so a top-level reply now also answers a run parked from a thread. A DM is ONE conversation however threaded. Wider means SEVERAL rows can be
-// admitted; [ConversationRef.Best] chooses. AN EMPTY VALUE NEVER MATCHES, either side: two
-// absences would make every A2A or task delivery the answer to every such run, and the
-// engine never offers a delivery nobody can reply into (internal/notify's Derived). A HELD
-// CALL IS NEVER A CONVERSATION'S TO ANSWER (ADR-0077): approval has its own route.
+// ON THE IDENTITY, where a person answers: a seat replying to a top-level DM
+// replies AS A THREAD, a FINER partition than the channel the run parked under,
+// so partition equality never met; so a top-level reply now also answers a run
+// parked from a thread. A DM is ONE conversation however threaded. Wider means
+// SEVERAL rows can be admitted; [ConversationRef.Best] chooses. AN EMPTY VALUE
+// NEVER MATCHES, either side: two absences would make every meet's start or
+// task delivery the answer to every such run, and the engine never offers a
+// delivery nobody can reply into (internal/notify's Derived). A HELD CALL IS
+// NEVER A CONVERSATION'S TO ANSWER (ADR-0077): approval has its own route.
 func (c ConversationRef) Answers(run PendingRun) bool {
 	return run.HeldCall == nil && run.ConversationKey != "" && run.ConversationKey == c.Identity
 }
@@ -3531,6 +3540,10 @@ type BoxRef struct {
 	// senders that woke its turn, added to the run's [PendingRun.MemoryAuthors].
 	MemoryLaunch  string
 	MemoryAuthors []provenance.Author
+
+	// HomeLeft is the job's [RunHandle.HomeLeft], written onto its record by the
+	// same attach ([LaunchRecord.HomeLeft]).
+	HomeLeft []HomeLeft
 }
 
 // PriorBox is the box a relaunch found on its run's row ([PendingRun.Prior]).
@@ -3852,11 +3865,12 @@ type LaunchRecord struct {
 	// box ran ([PendingRun.SessionRan]).
 	SessionStart SessionStart `json:"session_start,omitempty"`
 
-	// FellBackRefused is whether the job's box said it started a session of its own
-	// because its harness would not load the one chosen ([Result.FellBackRefused]),
-	// set by the read that collected it ([PendingStore.MarkHarnessEnd]):
-	// [PendingRun.launchVerdict]'s loss where SessionStart is fresh. The box's word.
-	FellBackRefused bool `json:"fell_back_refused,omitempty"`
+	// FellBackRefusal is the loss under which the job's box said its script
+	// refused the session chosen and started one of its own
+	// ([Result.FellBackRefusal]), set by the read that collected it
+	// ([PendingStore.MarkHarnessEnd]): [PendingRun.launchVerdict]'s loss where
+	// SessionStart is fresh. The box's word; "" where it refused none.
+	FellBackRefusal executorkeep.Loss `json:"fell_back_refusal,omitempty"`
 
 	// BridgeConnected is whether the job's harness connected its bridge: listed the tools
 	// of the engine's own MCP server (internal/api/mcpbridge, connected.go), written once
@@ -4112,6 +4126,12 @@ type LaunchRecord struct {
 	// setup listing alone, which a take applies nothing from.
 	MemoryLaunch string `json:"memory_launch,omitempty"`
 
+	// HomeLeft is what the clear before this job's launch could not take out of
+	// its harness's home ([RunHandle.HomeLeft]): each valid pair once, so the
+	// record holds at most every kind for every runner ([homeLeftRowBytes]). A
+	// kind a later build names is a value, its words this build's generic ones.
+	HomeLeft []HomeLeft `json:"home_left,omitempty"`
+
 	// Extra is every key of the job's record THIS BUILD DOES NOT KNOW, kept verbatim and
 	// written back by every write that is not a relaunch's (a later build's fact survives
 	// this build's status flips, leases, bridged calls and notes, wirekeys.go) and dropped
@@ -4293,5 +4313,5 @@ func (r PendingRun) Held(c fleettime.Clock) bool {
 // command and session.
 func (r PendingRun) Handle() RunHandle {
 	return RunHandle{CommandID: r.CommandID, SessionID: r.SessionID, TurnCap: r.Launch.TurnCap,
-		BridgeUnconnected: !r.Launch.BridgeConnected}
+		BridgeUnconnected: !r.Launch.BridgeConnected, HomeLeft: r.Launch.HomeLeft}
 }

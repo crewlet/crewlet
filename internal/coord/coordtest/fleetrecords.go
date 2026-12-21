@@ -59,16 +59,6 @@ var fleetRecordCases = []fleetCase{
 		}
 
 		party := escapedText(iam.MaxLogin)
-		if err = h.f.OpenChannel(h.ctx, coord.Channel{ID: "ch-at", Requester: party, Target: party,
-			OpenedAt: at, LastAt: at}); err != nil {
-			h.t.Errorf("a channel naming its parties at their bound = %v, want it opened", err)
-		}
-		h.tooLarge("a channel's requester", h.f.OpenChannel(h.ctx, coord.Channel{ID: "ch-past",
-			Requester: over(party), Target: party, OpenedAt: at, LastAt: at}))
-		if _, found, _ := h.f.Channel(h.ctx, "ch-past"); found {
-			h.t.Error("a channel whose requester is past its bound was opened")
-		}
-
 		seat := uuid.MustParse("01938a6e-7a3e-7cd1-9b2a-0f1e2d3c4b5a")
 		_, _, err = h.f.CreateMailbox(h.ctx, coord.MailboxRecord{Seat: seat, Handle: over(party)})
 		h.tooLarge("a mailbox record's handle", err)

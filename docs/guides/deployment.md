@@ -709,7 +709,7 @@ INFO queue.jetstream  embedded_broker_starting server=node-1 store_dir=/var/lib/
 
 Every wait is cancellable: Ctrl-C ends it at once, unless the member is still recovering its file store. Then the boot waits for the recovery and logs `embedded_start_cancel_waits`; a second Ctrl-C exits immediately (see [Force stop](../concepts/agent-runtime.md#graceful-shutdown)). Every other error returns at once: a bad subject or conflicting retention does not clear by waiting.
 
-**`store_dir` is required on every member, and the engine refuses to boot one without it.** Empty selects an in-memory member: a restart loses its replicas and the KV buckets carrying the fleet's shared records (token counters, completion ledger, open agent-to-agent asks, claimed scheduled fires, records of executors out in their boxes). Every **member** (every `data` node on the embedded broker, a single node included) sets `store_dir`, because an in-memory member creates every stream it provisions in memory. A leaf and a client of an external cluster hold no streams, so both are refused a `store_dir`; see [Satellite nodes](satellite-nodes.md).
+**`store_dir` is required on every member, and the engine refuses to boot one without it.** Empty selects an in-memory member: a restart loses its replicas and the KV buckets carrying the fleet's shared records (token counters, completion ledger, open meets, claimed scheduled fires, records of executors out in their boxes). Every **member** (every `data` node on the embedded broker, a single node included) sets `store_dir`, because an in-memory member creates every stream it provisions in memory. A leaf and a client of an external cluster hold no streams, so both are refused a `store_dir`; see [Satellite nodes](satellite-nodes.md).
 
 **The company's own records live there whatever backends it names.** Every data node keeps its **identity estate** (people, credentials, sessions) on a state log, and a domain's log is a stream. With `tracker.backend: worklet`, `knowledge.backend: doclet` or a chat that resolves to `chatlet` (all three defaults), work items, pages and messages are there too, as are the pushes of a company hosting its repositories in the engine (`code.backend: gitlet`). An unset `store_dir` recreates those logs empty on restart, and a node whose rows are ahead of a log that restarted from nothing stops serving for good. So the engine refuses to boot without one, and `crewlet validate` refuses it, naming `stream.store_dir`. This holds for a company on Jira and Confluence too: it still has people who sign in.
 
@@ -1235,18 +1235,42 @@ Docker and Podman set neither, so the engine there loses only the process the ke
 and the engine compete on size alone: macOS gives an unprivileged
 process no such priority to set.
 
+The rebuild of a kept session's SQLite store runs as a process of its own
+beside the engine too
+([its account](../concepts/code-sandbox.md#each-launchs-session-kept)), at a
+box's priority, so the kernel takes it before the engine. Under either default
+above, its kill would still take the engine, so a node hosting boxes keeps a
+line of its memory for its rebuilds: the memory they share, 3 048 MiB, one
+store at the bound (256 MiB: 160 MiB its process may hold before its limit,
+64 MiB and eleven times its store, and 8 MiB for its main thread's stack),
+however many smaller ones rebuild side by side within it. Each rebuild is held
+by `RLIMIT_DATA` to its own store's share of data, and one that reaches it ends
+and its store is refused. Data is the private writable memory the kernel counts
+(`VmData`), so a rebuild's resident anonymous memory is always within it and
+its main thread's stack, which the kernel counts apart and holds to the 8 MiB
+`RLIMIT_STACK` the rebuild is started under: bounds the kernel enforces, both
+in the line. Its file pages (the engine's own binary and the driver's
+library, at most 147 MiB resident) are page cache the kernel can reclaim, and
+it maps nothing shared. The limit needs Linux 4.7 or later with the kernel's
+`ignore_rlimit_data` unset: a rebuild that finds it unenforced refuses its
+store. macOS holds a process to no such limit, so on a macOS engine a rebuild
+runs with no bound on its memory, whatever cell its boxes run in (`direct`, or
+a container runtime such as Docker Desktop): it runs on the engine's host, held
+to its CPU time, file size and life alone.
+
 ### The engine's memory limit
 
 The engine sets the Go runtime's memory limit (`GOMEMLIMIT`) as its runtime
 starts, to nine tenths of what its process may hold: the node's memory (the
-least of the machine's and every cgroup limit) less what the node holds
-outside the runtime. That is the store's [page cache](#the-page-cache), its
-[boxes' line](#the-boxes-line) and, on a node serving Gitlet, 224 MiB for each
-admitted git transfer, the background budget its maintenance may hold and its
-read lane's git processes. Near the
-limit the collector works harder rather than let the heap grow, so the
-executor's pools are kept at half again their live size, not twice it, and a
-Gitlet node keeps the same lines from its background work
+least of the machine's and every cgroup limit) less what the node holds outside
+the runtime. That is the store's [page cache](#the-page-cache), its
+[boxes' line](#the-boxes-line), on a node hosting boxes its session stores'
+rebuilds ([above](#when-the-host-runs-out-of-memory)) and, on a node serving
+Gitlet, 224 MiB for each admitted git transfer, the background budget its
+maintenance may hold and its read lane's git processes. Near the limit the
+collector works harder rather than let the heap grow, so the executor's pools
+are kept at half again their live size, not twice it, and a Gitlet node keeps
+the same lines from its background work
 ([Memory](../concepts/gitlet.md#the-cache-on-a-gitlet-node)). The tenth it
 leaves is for what no line counts: native fragmentation. `engine_memory_limit`
 logs the limit, the memory and where it was read, what git holds, everything
@@ -1359,9 +1383,9 @@ further run it holds at once, of what is past its floors: with
 holds at the lightest one-turn peak among its harnesses; with no such line
 (`container` boxes with a memory of their own), a reading for each turn it runs
 at once (`node.max_concurrent`), at most 458 MiB at the defaults, 764 MiB of
-the runtime's line, which such a node reaches from about 8 GiB (341 MiB at
-4 GiB). A node of two cores with a line of Claude Code's `direct` runs keeps
-94 MiB at 4 GiB, 282 MiB at 8 GiB and 646 MiB at 16 GiB. After
+the runtime's line, which such a node reaches from about 8 GiB (247 MiB at
+7 GiB). A node of two cores with a line of Claude Code's `direct` runs keeps
+141 MiB at 8 GiB, 505 MiB at 16 GiB and 1 293 MiB at 32 GiB. After
 each charge the readings least recently advanced are let go until the rest fit,
 and one that alone holds past the budget is let go itself, so the readings
 never hold more; each is counted on `crewlet.executor.readings.dropped` and
@@ -1369,8 +1393,8 @@ logged as `sandbox_reading_dropped` with what it held, and that run's
 collection reads its event stream
 from the first byte, as it would with no reading: slower, never wrong. A
 capped run's reading goes last, demoted to its turn cap's count, which is never
-let go: it is charged about 76 bytes an agent step on a base of about 68 KB, so
-below a cap of about 162 000 agent steps a count is charged less than a typical
+let go: it is charged about 76 bytes a step or request it counted on a base of
+about 68 KB, so below a cap of about 162 000 a count is charged less than a typical
 reading. Counts alone past the budget raise `reading_counts_over_budget`: give
 the node more memory, or lower the caps.
 
@@ -1392,11 +1416,11 @@ A node whose memory cannot hold the engine's lines, the readings' floor and
 the first set among them, and one run (or the set line) does not start; nor
 does one hosting boxes with no line of its own (`container` boxes with a
 memory of their own) whose memory cannot hold the engine's lines. On eight
-cores or fewer such a node needs 2 710 MiB with `data`, `ingress` and `seats`
-at the default `node.max_concurrent`, and 2 412 MiB running only seats at
+cores or fewer such a node needs 5 961 MiB with `data`, `ingress` and `seats`
+at the default `node.max_concurrent`, and 5 598 MiB running only seats at
 `node.max_concurrent` 8; where its objects are in a bucket
 (`store.objects.backend: s3`), so it seals and restores its kept boxes, these
-are 2 969 MiB and 2 671 MiB. Its error names its memory and what bound it (the
+are 6 220 MiB and 5 840 MiB. Its error names its memory and what bound it (the
 container's or EngineClass's limit, `memory.max`, where that is the least,
 else the machine's own memory, MemTotal), what the engine keeps and
 the readings' floor among it, the runs and the harness, the shortfall, and
@@ -1778,7 +1802,7 @@ What a fleet gets right, each of which was a real defect before:
 - *Config activation.* Delivered by the [control plane](../concepts/control-plane.md) — a shared activation pointer whose own revision is the epoch, polled by every node — rather than the competing-consumer subscription that used to let exactly one replica apply a revision while the rest ran the previous company.
 - *Token budgets.* Shared counters in the coordination slot, one slot per calendar window, so an org cap of 500 k a day is 500 k a day across the fleet — and they cover **every** completion the engine makes on a seat's behalf, the turn loop, the coding sandbox and the wake triage alike.
 - *Company-wide work done N times over.* Work that belongs to the company rather than a seat runs as [singleton duties](../concepts/seat-ownership.md#singleton-duties), each under its own `worker:` lease, so a fleet runs each of them on exactly one node: the scheduler tick, the launch-node watch, the integration reconcile, the atlas collect duty, the atlas wake duty, the maintenance sweep, the state logs' trim, the embedding duty, the object store's collector, the storage count, the identity sweep, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter and the delegated decisions sweep. Each lease is claimed per tick: a node that stops gracefully gives its duties back as it exits, and one that dies mid-duty hands them back by lapsing, which for the longer duties takes up to their TTL (45 minutes for the maintenance sweep and the trim, three hours for the chat prune).
-- *Unbounded table growth.* `scheduled_runs` answers a short-horizon question and is written on every event that asks it. The migrations always said they were swept on a TTL; the sweep exists, behind the `maintenance` duty. Most fleet-shared records — the delivery dedupe, the rate valve, the completion ledger and each node's apply status — are not swept here at all: each lives in a [coordination](../concepts/coordination.md) bucket whose own age is its retention, so the broker expires them. Agent-to-agent channels are the exception and *are* swept by the duty, because a bucket age cannot tell an open ask from an answered one — and so is the chat read state of a human seat the company no longer has, which no age could tell from a person who simply has not opened chat for a while, forgotten 24 hours after a sweep first finds the seat gone — and so are the removal markers every bucket with no age keeps, which the duty sweeps after three hours so a listing never re-reads every record the company has ever removed. The apply status is the one that hides: it is keyed by *node* rather than by event, so it does not look short-horizon — but a node that is scaled in, redeployed or crashed would leave its last report behind, which under generated pod names is one per pod that ever ran, and the bucket's one-minute age is what makes that node *vanish* instead.
+- *Unbounded table growth.* `scheduled_runs` answers a short-horizon question and is written on every event that asks it. The migrations always said they were swept on a TTL; the sweep exists, behind the `maintenance` duty. Most fleet-shared records — the delivery dedupe, the rate valve, the completion ledger and each node's apply status — are not swept here at all: each lives in a [coordination](../concepts/coordination.md) bucket whose own age is its retention, so the broker expires them. The chat read state of a human seat the company no longer has is the exception and *is* swept by the duty, because no age could tell it from a person who simply has not opened chat for a while: it is forgotten 24 hours after a sweep first finds the seat gone. So are the removal markers every bucket with no age keeps, which the duty sweeps after three hours so a listing never re-reads every record the company has ever removed. The apply status is the one that hides: it is keyed by *node* rather than by event, so it does not look short-horizon — but a node that is scaled in, redeployed or crashed would leave its last report behind, which under generated pod names is one per pod that ever ran, and the bucket's one-minute age is what makes that node *vanish* instead.
 
 Two things are still per-process. `max_concurrent`: Tier A's
 `node.max_concurrent` (default 32) gates every turn segment the node runs,
@@ -2238,7 +2262,7 @@ running seats also holds its harness calls and boxes
 alone take it past its memory, leaving nothing for its background work's
 floor ([Memory](../concepts/gitlet.md#the-cache-on-a-gitlet-node)).
 It is refused at boot: at the default `node.max_concurrent` give a node running
-seats beside Gitlet 4 GiB of memory or more in all, or run Gitlet on a node of
+seats beside Gitlet 8 GiB of memory or more in all, or run Gitlet on a node of
 its own.
 
 The node that publishes also holds:
@@ -2319,7 +2343,7 @@ published it (no queue round-trip, no consumer group), so two nodes can never
 write the same row and a group rebalance can never
 lose one. Events land with dedicated columns for the common filterable
 dimensions (`event_type`, `source`, `category`, `agent_id`, `agent_role`,
-`task_id`, `channel_id`, `sender`, `trace_id`) plus a JSON column for
+`task_id`, `meet_id`, `sender`, `trace_id`) plus a JSON column for
 everything else.
 
 So a fleet's event store is *per node*: each data
@@ -2372,10 +2396,10 @@ from that map — a guard test fails if the two drift.
 
 | Category | Event types |
 |---|---|
-| `a2a` | `a2a_channel_closed`, `a2a_channel_opened`, `a2a_message_sent` |
 | `auth` | `iam_credential_minted`, `iam_credential_revoked`, `iam_grants_changed`, `iam_invitation_cancelled`, `iam_login_failures`, `iam_mfa_reset`, `iam_password_changed`, `iam_password_reset`, `iam_password_reset_issued`, `iam_recovery_code_used`, `iam_second_factor_throttled`, `iam_session_ended`, `iam_session_generation_bumped`, `iam_session_started`, `iam_stepup_completed`, `statelog_record_tampered`, `statelog_record_unverifiable` |
 | `decision` | `contribution_received`, `contribution_requested`, `decision_requested`, `decision_resolved` |
-| `lifecycle` | `agent_capability_told`, `assistant_conversation_read`, `assistant_turn_completed`, `backup_requested`, `config_revision_activated`, `config_revision_applied`, `executor_browser_controlled`, `executor_browser_watched`, `mcp_server_acted`, `model_acted`, `operator_acted`, `org_started`, `own_record_marked`, `org_stopped`, `seat_access_drift_restored`, `seat_grant_changed`, `seat_memory_deleted`, `seat_paused`, `seat_resumed`, `session_plans_reset` |
+| `lifecycle` | `agent_capability_told`, `assistant_conversation_read`, `assistant_turn_completed`, `backup_requested`, `config_revision_activated`, `config_revision_applied`, `executor_browser_controlled`, `executor_browser_watched`, `mcp_server_acted`, `model_acted`, `operator_acted`, `org_started`, `own_record_marked`, `org_stopped`, `repo_config_trust_acted`, `seat_access_drift_restored`, `seat_grant_changed`, `seat_memory_deleted`, `seat_paused`, `seat_resumed`, `session_plans_reset` |
+| `meet` | `meet_called`, `meet_closed`, `meet_confirmed`, `meet_declined`, `meet_joined`, `meet_left`, `meet_message_sent` — one row per change to a meet's record, its words redacted |
 | `notification` | `external_notification`, `notification_skipped`, `notifications_coalesced`, `turn_trigger_skipped`, `wake_held` |
 | `system` | `agent_phase_completed`, `agent_phase_started`, `agent_turn_browser_held`, `agent_turn_completed`, `agent_turn_joined`, `agent_turn_started`, `agent_turn_steered`, `agent_turn_stopped`, `auxiliary_spend`, `budget_exhausted`, `executor_collected`, `change_merged`, `change_opened`, `code_check_finished`, `code_expunged`, `code_fetched`, `code_imported`, `code_mirror_pushed`, `code_queue_ejected`, `code_target_broken`, `llm_fleet_full`, `llm_fleet_moved`, `llm_fleet_room`, `llm_unavailable`, `phase.tool_skill_blocked`, `prompt.size`, `provider_fallback`, `review_submitted`, `seat_placed`, `seat_provider_parked`, `seat_provider_released`, `seat_released`, `turn.guard_breach` |
 | `task` | `executor_asked`, `executor_answered`, `executor_finished`, `executor_failed`, `executor_launched`, `executor_stopped`, `scheduled_fire_superseded`, `scheduled_task_fired`, `task_assigned`, `work_pickup`, `delegated_review` |
@@ -2397,9 +2421,9 @@ decision as a value, so the rule below can be checked rather than remembered.
 | `agent_spawned` | Placement | Placement moves a seat between nodes on every rebalance, so a durable row per claim would fill the log with a fact about **scheduling** rather than about the company. It still drives the live projection, which is what asks "is this seat running, and where". |
 | `agent_terminated` | Placement | The counterpart, excluded for the same reason. It is what takes a released instance's call off a live screen rather than leaving it showing whatever it last did; whether the seat still runs anywhere is the seat leases' to say. |
 | `raw_webhook` | Already recorded | The delivery is **already** a row (`inbound_delivery`, in the `webhook` category above). This event is the wake an inbound edge publishes for the transports to route, so categorising it too would store every delivery twice — once as what arrived and once as what was forwarded. |
-| `a2a_request` | Already recorded | The ask is **already** a row: `a2a_channel_opened` and `a2a_message_sent` record the same exchange under the ids the audit trail is keyed on. This event is the wake it puts on the target seat's inbox — same reason as `raw_webhook`. |
-| `a2a_message` | Already recorded | The answer is **already** a row (`a2a_message_sent`). This event is the wake it puts on the requester's inbox. |
-| `executor_answer_given` | Already recorded | The command an [answer by turn](../concepts/code-sandbox.md#answering-a-parked-run) puts on the seat's control topic, and never a turn. What the answer became is **already** a row (`executor_answered`), and that a person gave it is their `operator_acted` row, same reason as `a2a_request`. |
+| `meet_start` | Already recorded | The call is **already** a row (`meet_called`) and its first message another (`meet_message_sent`). This event is the command that starts a called seat's turn, on the seat's control topic. |
+| `meet_message` | Already recorded | The message is **already** a row (`meet_message_sent`). This event is the wake it puts on each addressee's inbox, one per seat. |
+| `executor_answer_given` | Already recorded | The command an [answer by turn](../concepts/code-sandbox.md#answering-a-parked-run) puts on the seat's control topic, and never a turn. What the answer became is **already** a row (`executor_answered`), and that a person gave it is their `operator_acted` row, same reason as `meet_start`. |
 | `executor_wait_over` | Already recorded | The wake the engine puts on the seat's control topic once a run [waiting on another run](../concepts/code-sandbox.md#a-seats-runs-see-each-other) or on its own calls may carry on, and never a turn or an answer. The run carrying on is **already** a row (`executor_launched`). |
 | `tool_skill_page_changed` | Already recorded | A **nudge** between nodes that one tool-skill page moved, so every node's registry re-reads it rather than only the node that won the webhook. The delivery that caused it is **already** a row (the `webhook` category above), and what the change did is a log line on each node, so a durable row would record one wiki edit once more per member of the fleet. |
 | `operator_tools_changed` | Already recorded | A **nudge** between nodes that what one node's [operator catalogue](../reference/api-endpoints.md#operatormcp--your-own-assistant) is built from changed, so every node tells the MCP clients listening on it to list their tools again — the listing may reach any node, and the last nudge follows the last node's change. The apply that moved the catalogue is **already** a row (`config_revision_applied`), so a durable row per node per change would record one revision once more per member of the fleet. |
@@ -2936,7 +2960,7 @@ behind a gate that reads the room left *before* it starts:
   collected, and they reach the seat's counter and the company's in the windows
   of collection. A launch that takes a counter past its cap is logged as
   `sandbox_spend_over_budget`. Its gate is
-  `turn_engine.executor_min_budget_tokens` (default 65 000), with the launch's
+  `turn_engine.executor_min_budget_tokens` ([its default](../concepts/code-sandbox.md#budgets)), with the launch's
   brief counted beside it: every launch, a turn's first and each relaunch, is
   refused while a capped window of the seat or company has less than that left,
   and the seat [parks](../concepts/agent-runtime.md#the-budget-park) until the
@@ -3007,6 +3031,6 @@ engine loads no plugins.
 - **Scope isolation** — agents can only access knowledge within their permitted scopes
 - **Tool availability** — all registered tools available; per-role MCP tools carry role-specific credentials
 - **Communication permissions** — agents can only post to channels they're members of
-- **Manager handoffs**: agents identify their manager from their identity prompt and reach them through the colleague-surface tools (Slack/Jira/Confluence/A2A); engine-detected failures surface to the operator dashboard as the seat's `last_error`, and a model at its usage limit as the seat state `stopped`/`provider`
+- **Manager handoffs**: agents identify their manager from their identity prompt and reach them through the colleague-surface tools (Slack/Jira/Confluence) or a [meet](../concepts/meets.md); engine-detected failures surface to the operator dashboard as the seat's `last_error`, and a model at its usage limit as the seat state `stopped`/`provider`
 - **LLM sandboxing** — tool execution results are validated before returning to the agent
 - **Executor runs** — every agent seat's executor is its harness's own fully permissioned run; `direct` runs it on the engine host as the engine's own user, which keeps each box's state apart and not the host, so it is for a dedicated host you are willing to hand to an autonomous agent, the entry that needs the host itself, or a first run on your own machine while its seats take work from you alone, and any other deployment places its seats' runs in `container`, through each `providers.llm` entry's `run_in` or `providers.sandbox.default_run_in` (see [Code Sandbox § Choosing a cell](../concepts/code-sandbox.md#choosing-a-cell))

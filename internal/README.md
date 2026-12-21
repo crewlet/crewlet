@@ -89,7 +89,7 @@
 | `agent/skills` | Tool-skill subsystem: guidance from the knowledge base that the registry keeps by source page and that is offered to a phase, with the load-before-use guard. |
 | `agent/skillsync` | The one loop per node that keeps the tool-skill registry current: walks, single-page reads, fleet broadcast, periodic walk and bounded retry, all on one goroutine |
 | `agent/builtin` | The tools the engine itself ships to a seat and the operator, and the one authorizer that gates every one of them at registration. |
-| `agent/colleague` | Resolving a free-text query to one seat or an honest list of candidates, never a guess: the lookup before an A2A ask, a chat mention or a page mention |
+| `agent/colleague` | Resolving a free-text query to one seat or an honest list of candidates, never a guess: the lookup before a meet call, a chat mention or a page mention |
 | `agent/turnctx` | What a turn IS, carried as an explicit argument rather than ambient state: work key, run id, holds, lookups, call log and answers seen, shared safely across its goroutines. |
 | `tools` | The tool registry and the per-phase surfaces built from it: four kinds of tool under one contract, with where each came from recorded at registration. |
 | `tools/argval` | How a first-party tool reads one argument a model sent: one reader per declared type that both decides whether a value is one and returns it, shared by the surface check and the builtin tools (ADR-0059). A leaf over the standard library |
@@ -104,7 +104,7 @@
 | `oidc` | The OpenID Connect relying party for the one issuer a node configures (ADR-0185): discovery, PKCE S256, the code exchange and every ID token check. Holds no session; `api/authapi` signs the person in |
 | `oidc/oidctest` | An OpenID Connect issuer a test serves itself over https: discovery, keys, PKCE-checked codes and ID tokens a test reshapes to prove each refusal |
 | `mcp/catalogue` | The MCP servers this build knows: the curated table, the one recognition of a configured server by address or command, and the search of a community registry |
-| `a2a` | Agent-to-agent asking: one ask, one answer, then closed; the channel is an authorization record over the durable seat inbox, with a `Service` that addresses and a `Sweeper` that retires. |
+| `meet` | A meet between agent seats: its record (who is in it and in which run, its budget, how it closed; no words but its title), the transitions that return each change with its row, and the store over the fleet's. |
 | `decision` | The shape of a structured ask (question, two to four options, recommendation, evidence, role) and its validation, shared by the tracker and executor asks that put a choice to a person. |
 | `delegated` | Delegated decisions (ADR-0125): the typed act of a request that waits on a person, how a panel's verdicts combine, and the engine's limits, escalating paths and required checks that bound a delegate; values only. |
 | `growth` | The marketing and growth integrations' vocabulary: the six classes, seat levels, each product's catalog of every vendor operation, money in micros, account-local days, report answers and the metrics (ADR-0170, ADR-0171). |
@@ -142,11 +142,12 @@
 | `sandbox/kubetest/kubemsg` | TEST-ONLY: the refusals Kubernetes' scheduler and API server word, adapted from its source under the Apache License 2.0 (its LICENSE beside it), for `sandbox/kubetest`. |
 | `notehelper` | A `main` package built per box arch with the engine and written into a box: beside a harness with no hook or plugin, hands it the bridge's notes, caps a turn's model responses and reports skill loads, through an adapter (Codex app-server). |
 | `notehelper/helperbuild` | The one recipe that builds the note helper per box arch, for the release, the image, `make notehelper` and the tests (`WithHelpers`). |
-| `notehelper/helpersource` | The committed digest of the note helper's source, which the helper carries and the engine checks, so a helper from other source is refused. |
+| `notehelper/helpersource` | The stamped digest of the note helper's source, which the helper carries and the engine checks, so a helper from other source is refused. |
 | `hostbox` | The primitives for running somebody else's process on the engine host: one environment allowlist, safe file placement, and journaled shared-login writes, shared by the harness backend, local sandbox and MCP stdio children. |
 | `hostbox/hostboxtest` | The kill matrix every writer of a shared login passes: it SIGKILLs the re-executed writer at each named step of its journaled writes and judges what the kill left. |
 | `shellword` | The one quoting of a value as a word of a POSIX shell, for every command the engine writes for a shell to read. |
 | `skillname` | The one rewrite of a skill's name as a harness lists it (Grok Build's), for the engine and the note helper alike. |
+| `repoconfig` | The one reading of a checkout's own harness config a seat may trust: which files count, their digest and a remote's key, for the engine and the note helper alike. |
 | `flock` | The one exclusive cross-process file lock (`store`, `queue/jetstream`, `hostbox`, `gitlet/cache`), plus a pin: a lock on a file description a child inherits, held while any process holds it. |
 | `nativelib` | The native-library cache a library the binary embeds is unpacked into (Turso's, the speech recognizer's), its cross-process lock and the verified archive extraction. |
 | `sockcount` | What a TCP socket's kernel holds unacknowledged and has had acknowledged, read from the connection's own descriptor (Linux and darwin). |
@@ -196,6 +197,7 @@
 | `api/configapi` | `/config`: the versioned company document, its revision history and diffs, entity routes over seats, units and charter, and the one write path onto it (`/setup`, the charter and the engine's own writers use it too). |
 | `api/setupapi` | `/setup`: connecting an integration from the dashboard, admin-only; it writes through `/secrets` and `PATCH /config`, never on its own. |
 | `api/llmapi` | The model routes Settings › Models writes through: a credential tested before it is stored, model checks run on the node's own time, retries, host-login checks and Codex device sign-ins, each audited |
+| `api/repoconfigapi` | Settings › Access's view of the repository configs seats trust: every seat's or one's, and a person's revoke at the version read, audited |
 | `api/mcpapi` | Settings › MCP & tools' own routes: the catalogue, a server's detail, restart, the tests, tool levels, write-only values and the OAuth sign-in, each guarded and audited |
 | `api/operator` | The operator catalogue: Worklet, Doclet, Chatlet, code and health tools, built per call and served to the people running the company through one dispatch over MCP, the dashboard act route and the write surface. |
 | `assistant` | The Dashboard Assistant's orchestrator: a person's question answered by a model through `agent/toolloop`, every read made as that person and every write a proposal they approve; not a seat (ADR-0050). |
@@ -316,6 +318,6 @@
 | `scenario` | Test-only: synthetic timelines of a company's work, each the shape of a measured operating pattern and nothing else, held to a closed vocabulary so no company data enters; imports no engine package. |
 | `conflictmarkers` | A test-only package that fails the build when a file in the tree still carries a merge conflict's markers; its package doc has the reasoning. |
 | `decisioncites` | Test-only: refuses a design decision cited by a bare number in the tree's comments, scripts and pages, where no reader can look it up; its package doc has the reasoning. |
-| `adr` | The gate behind `adr/`: checks every decision record's fields, Authority, Enforced-by and citations, and that the index lists each |
+| `adr` | The gate behind `adr/`: checks every decision record's fields, Authority, Enforced-by and citations |
 | `version` | What the binary calls itself: the stamped release tag, else the module build info, else `dev`; `IsDevelopment` allowlists the unversioned spellings so the credential-free development principal never runs on an unknown one. |
 | `testbinary` | Says whether this process is a test binary, for the few rules shipping code holds only a test to, and names the directories a test broker keeps its store in. |

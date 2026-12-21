@@ -147,6 +147,20 @@ func TestARuntimeAuditRecordIsItsAuthors(t *testing.T) {
 		actor: "jane-founder",
 		summary: "jane-founder's device sign-in for model codex was approved, and its login " +
 			"was not stored everywhere",
+	}, {
+		name: "a seat trusting a repository's config in its own run",
+		payload: NewRepoConfigTrustActed(RepoConfigTrustActed{ActorName: "cto", ActorKind: "agent",
+			Action: RepoConfigTrust, AgentHandle: "cto", Repo: "web", Harness: "antigravity-cli",
+			Digest: "3f2a9c1b7d04e5f6", Outcome: AuditApplied}),
+		actor:   "cto",
+		summary: "cto trusted the antigravity-cli config of repository web (3f2a9c1b7d04)",
+	}, {
+		name: "a person revoking a seat's trust",
+		payload: NewRepoConfigTrustActed(RepoConfigTrustActed{ActorName: "jane-founder", ActorKind: "human",
+			OperatorID: "session:0f3c", Action: RepoConfigRevoke, AgentHandle: "cto", Repo: "web",
+			Harness: "antigravity-cli", Digest: "3f2a9c1b7d04e5f6", Outcome: AuditApplied}),
+		actor:   "jane-founder",
+		summary: "jane-founder revoked seat cto's trust in the antigravity-cli config of repository web (3f2a9c1b7d04)",
 	}}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -193,6 +207,9 @@ func TestOnlyARefusedOrFailedCallIsMarkedFailed(t *testing.T) {
 		}
 		if got := NewBackupRequested(BackupRequested{Outcome: o}).Failed; got != want {
 			t.Errorf("a backup that was %s is failed=%v, want %v", o, got, want)
+		}
+		if got := NewRepoConfigTrustActed(RepoConfigTrustActed{Outcome: o}).Failed; got != want {
+			t.Errorf("a repository config trust that was %s is failed=%v, want %v", o, got, want)
 		}
 	}
 	if AuditOutcome("maybe").Valid() || slices.Contains(all, "") {

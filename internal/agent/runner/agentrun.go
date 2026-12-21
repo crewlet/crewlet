@@ -111,8 +111,8 @@ type AgentRunRequest struct {
 	// starts a session of its own. Nil from a runner that tells none.
 	FreshFor func(verdict *executorkeep.NotContinued) sandbox.FreshBrief
 
-	// RefusedFor is Brief told under the resume_refused a box that refuses a
-	// session at its script stamps (sandbox's LaunchRequest.RefusedFor): kept
+	// RefusedFor is Brief told under the loss a box that refuses a session at
+	// its script stamps (sandbox's LaunchRequest.RefusedFor): kept
 	// apart from FreshFor's, and published as the run's prompt where its box
 	// says it refused ([SessionDecision.Refusal]). Nil from a runner that
 	// tells none.
@@ -827,20 +827,6 @@ func (r *Runner) seatMemory(ctx context.Context) prompts.SeatMemory {
 	return prompts.SeatMemory{}
 }
 
-// HoldAsker is an [AgentLauncher] that says whether a harness of the seat's
-// executor chain asks what becomes of the work its agent leaves running
-// ([prompts.ExecutorInput.AsksHold]), asked as [MemoryTeller] is. OPTIONAL: a
-// launcher without it has none that does.
-type HoldAsker interface {
-	AsksHold(ctx context.Context) bool
-}
-
-// asksHold is the launcher's [HoldAsker] answer, false where it has none.
-func (r *Runner) asksHold(ctx context.Context) bool {
-	a, ok := r.cfg.Launcher.(HoldAsker)
-	return ok && a.AsksHold(ctx)
-}
-
 // HoldingsAsker is an [AgentLauncher] that reads which of a round's calls the
 // cut-off kept session a relaunch continues holds (internal/sandbox's
 // HoldingsOf), off the capture basis names, through the runner of the member
@@ -918,9 +904,12 @@ func (r *Runner) executeAsAgentRun(ctx context.Context, round int, notes string,
 	// AND THE RUNS IN FLIGHT AROUND IT, read once for its brief and for
 	// whether its surface offers the tools that reach them.
 	around := r.runsAround(ctx)
-	user = user.Then(prompts.KeyRunsAround, prompts.RunsAround(around, r.cfg.Turn.Context.FenceBoundary()))
+	colleagues := r.mayCallColleagues(ctx)
+	meets := r.meetTools(around, colleagues)
+	user = user.Then(prompts.KeyRunsAround, prompts.RunsAround(around, r.cfg.Turn.Context.FenceBoundary(),
+		runsMeet(meets, colleagues)))
 	built, err := r.surfaceWith(phase.Execute, round, snapshot, submit,
-		append(executorActive(snapshot, r.boxServers()), r.runTools(around)...))
+		slices.Concat(executorActive(snapshot, r.boxServers()), r.runTools(around), meets))
 	if err != nil {
 		r.steerReturn(ctx, Launched{}, fresh)
 		return turn.Work{}, turn.Surface{}, err

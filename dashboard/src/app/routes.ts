@@ -443,7 +443,7 @@ export type FramedScreen =
   | { screen: "turns" }
   | { screen: "turn"; id: string }
   | { screen: "executors"; id?: string }
-  | { screen: "a2a"; id?: string }
+  | { screen: "meets"; id?: string }
   | { screen: "trace"; id: string }
   | { screen: "events" }
   | { screen: "event"; id: string }
@@ -473,6 +473,7 @@ export type FramedScreen =
   | { screen: "sign-in" }
   | { screen: "audit" }
   | { screen: "delegated-decisions" }
+  | { screen: "repo-configs" }
   | { screen: "nodes"; node?: string }
   | { screen: "config"; revisions: boolean; revision?: string }
   | { screen: "backups"; domain?: string }
@@ -846,8 +847,8 @@ function live(rest: string[], screen: Make, under: Under): Route {
       return screen(id ? { screen: "turn", id } : { screen: "turns" });
     case "executors":
       return screen(id ? { screen: "executors", id } : { screen: "executors" });
-    case "a2a":
-      return screen(id ? { screen: "a2a", id } : { screen: "a2a" });
+    case "meets":
+      return screen(id ? { screen: "meets", id } : { screen: "meets" });
     case "events":
       return screen(id ? { screen: "event", id } : { screen: "events" });
     case "traces":
@@ -976,6 +977,7 @@ function settings(rest: string[], screen: Make, under: Under): Route {
     "sign-in": { screen: "sign-in" },
     audit: { screen: "audit" },
     "delegated-decisions": { screen: "delegated-decisions" },
+    "repo-configs": { screen: "repo-configs" },
     storage: { screen: "storage" },
     gitlet: { screen: "code-settings" },
     diagnostics: { screen: "diagnostics" },

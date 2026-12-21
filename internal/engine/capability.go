@@ -113,9 +113,12 @@ func (e *Engine) capabilityFor(ctx context.Context, company *Company, handle, tu
 		return &toldTurn{}
 	}
 	snap := capability.Take(in)
+	// HOW THE SEAT ASKS FOR MORE is said from the builtins its turns are
+	// offered: request_access only to a seat that holds it (ADR-0214).
+	offered := company.offeredBuiltins(ctx, handle, e.FleetTime())
 	reads, ok := e.accessReads()
 	if !ok {
-		return &toldTurn{access: capability.YourAccess(snap)}
+		return &toldTurn{access: capability.YourAccess(snap, offered)}
 	}
 	now := time.Now().UTC()
 	recent, err := seatTold(ctx, reads, handle, now)
@@ -123,9 +126,9 @@ func (e *Engine) capabilityFor(ctx context.Context, company *Company, handle, tu
 		log.WarnContext(ctx, "capability_baseline_unread", "agent", handle, "error", err.Error(),
 			"detail", "what the seat was last told could not be read, so this turn tells no change; "+
 				"its \"Your access\" section still states its access")
-		return &toldTurn{access: capability.YourAccess(snap)}
+		return &toldTurn{access: capability.YourAccess(snap, offered)}
 	}
-	out := decideTold(snap, recent, handle, turnID, accessdomain.SnapshotMaxBytes)
+	out := decideTold(snap, offered, recent, handle, turnID, accessdomain.SnapshotMaxBytes)
 	out.keyedTo = recent.KeyedTo
 	if out.changes != "" && out.review {
 		// THE TURN THAT TELLS A CHANGE ASKS FOR THE REVIEW, whatever woke
@@ -171,13 +174,14 @@ func ownRecord(recent accessdomain.Recent, handle, turn string) types.ToldPositi
 // whether the access moved and not what moved.
 var toldWithheld = json.RawMessage(`{"v":1,"withheld":true}`)
 
-// decideTold is what a turn whose seat's snapshot is snap is told, given what
-// the seat was last told, and the record its first launch writes; maxSnapshot
-// is the most of a snapshot a told record keeps.
-func decideTold(snap capability.Snapshot, recent accessdomain.Recent, handle, turn string,
+// decideTold is what a turn whose seat's snapshot is snap, offered the builtins
+// named in offered, is told, given what the seat was last told, and the record
+// its first launch writes; maxSnapshot is the most of a snapshot a told record
+// keeps.
+func decideTold(snap capability.Snapshot, offered []string, recent accessdomain.Recent, handle, turn string,
 	maxSnapshot int) *toldTurn {
 
-	out := &toldTurn{access: capability.YourAccess(snap)}
+	out := &toldTurn{access: capability.YourAccess(snap, offered)}
 	if !recent.Complete {
 		// A RECORD OF THE SEAT THIS NODE COULD NOT DECODE may be the seat's
 		// newest: no diff from a baseline that may be stale, and no record.

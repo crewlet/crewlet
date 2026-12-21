@@ -24,8 +24,8 @@ import (
 // A lease answers "who runs this seat"; these contracts answer what else a
 // fleet must agree on. Most were on a node's own database (internal/store is
 // "one file, one process") though their comments described a fleet: a per-node
-// valve let a seat emit N times its rate, and the claims, ledgers, channel and
-// executor records were invisible to the peer that needed them. The sign-in
+// valve let a seat emit N times its rate, and the claims, ledgers and executor
+// records were invisible to the peer that needed them. The sign-in
 // throttle is deliberately each node's own: sharing it put a coordination round
 // trip on the sign-in path to buy back a factor of N (internal/iam/credential).
 // Every contract fails in a stated direction, because an unreachable store must
@@ -202,22 +202,12 @@ const (
 	// clock margin. Longer keeps records no vendor can resend against.
 	DeliveryRetention = 8 * 24 * time.Hour
 
-	// SandboxRunRetention is absent for the same reason as the channel
-	// bucket's, one step sharper: a detached executor can sit parked on
+	// SandboxRunRetention is deliberately absent: a bucket TTL cannot tell an
+	// open record from a closed one, and a detached executor can sit parked on
 	// a person's answer for DAYS (see sandbox.StatusAwaiting), and its
 	// record is the only thing that knows a billed box exists. A bucket
 	// age would reap it and leak the box for ever. The run's own reaper
 	// and its terminal delete are what end it.
-
-	// ChannelRetention is deliberately absent too, and for a third
-	// reason: a channel's bucket can have NO age at all because an OPEN
-	// channel must survive however long its ask goes unanswered. A bucket
-	// TTL cannot tell an open record from a closed one, so it would reap
-	// the authorization row out from under an answer still in flight —
-	// which the responder then reads as "no such channel". Closing an idle
-	// channel and deleting a closed one are BOTH decisions, taken by the
-	// maintenance sweep against [Channels.OpenChannels] and
-	// [Channels.PurgeChannels], not by a broker's clock.
 
 	// FollowRetention is how long a seat's chat thread-follow survives with no
 	// activity, enforced by the bucket's age: every re-assert (a mention, a
@@ -907,92 +897,6 @@ type Plane interface {
 	Fleet(ctx context.Context) ([]NodeApply, error)
 }
 
-// Channel is one agent-to-agent ask, as the FLEET records it.
-//
-// A record rather than a lease: nothing here is owned, held or fenced. What
-// makes it shared is that the two parties are usually on different nodes. The
-// requester's node opens the channel; the answer is published from whichever
-// node owns the TARGET's seat, and that node has to read this record to decide
-// whether the reply it is about to deliver is authorized at all. On the node's
-// own database that read found nothing, so a cross-node ask was accepted, woke
-// the target, and then silently swallowed its answer.
-type Channel struct {
-	ID        string
-	Requester string
-	Target    string
-
-	// Messages counts what crossed the channel. One ask and one answer is
-	// the whole protocol, so a count above two is the anomaly it looks
-	// like rather than ordinary traffic.
-	Messages int
-
-	OpenedAt time.Time
-	LastAt   time.Time
-
-	// ClosedAt is zero while open. A zero time rather than a status field,
-	// so "when did it close" and "is it closed" cannot disagree.
-	ClosedAt time.Time
-}
-
-// Open reports whether the channel still accepts messages.
-func (c Channel) Open() bool { return c.ClosedAt.IsZero() }
-
-// Channels is the fleet's agent-to-agent authorization record.
-//
-// RAISES rather than answering empty, everywhere. This is the contract's
-// three-valued rule at its sharpest: "no such channel" is an authorization
-// refusal the requester sees as a colleague who never answered, and "the store
-// could not be read" is a round to retry. A backend that collapsed the second
-// into the first would turn a two-second broker blip into a company where
-// every agent has stopped replying to every other one.
-type Channels interface {
-	// OpenChannel records a new channel, IGNORING an id that already
-	// exists rather than erroring or overwriting: the id is minted per
-	// ask, so a collision means a retried publish of ONE ask, and
-	// overwriting would reset the counter and replace the participants of
-	// a channel that is already carrying an answer.
-	OpenChannel(ctx context.Context, ch Channel) error
-
-	// Channel reads one record, reporting whether it exists.
-	Channel(ctx context.Context, id string) (Channel, bool, error)
-
-	// CloseChannel marks the channel closed and returns its stored state.
-	//
-	// Closing an already-closed channel returns it UNCHANGED — both
-	// parties may close, and the first close is when it actually happened.
-	// The caller tells the two apart by comparing the returned ClosedAt
-	// against the instant it passed in, which is what stops a sweep
-	// reporting a close somebody else already made.
-	CloseChannel(ctx context.Context, id string, at time.Time) (Channel, bool, error)
-
-	// CountChannelMessage increments the message counter, bumps LastAt and
-	// returns the stored state.
-	CountChannelMessage(ctx context.Context, id string, at time.Time) (Channel, bool, error)
-
-	// OpenChannels returns every channel still open, by id.
-	//
-	// The idle sweep's read half. Only the OPEN ones, because a closed
-	// channel re-reported is a second close event for one channel, which
-	// draws two closes on a dashboard.
-	OpenChannels(ctx context.Context) ([]Channel, error)
-
-	// AllChannels returns every channel this store still holds, open and
-	// closed alike, by id.
-	//
-	// Separate from OpenChannels rather than a flag on it, because the rules
-	// are opposite: the idle sweep must see only open channels, while a read
-	// surface must see both, or the history kept until the purge horizon is
-	// shown by nothing. Bounded by the same purge: a closed channel is deleted
-	// past the horizon.
-	AllChannels(ctx context.Context) ([]Channel, error)
-
-	// PurgeChannels deletes channels closed before cutoff, returning the
-	// count. An open channel is never purged however old, or a long
-	// running ask loses its authorization record while its answer is still
-	// in flight.
-	PurgeChannels(ctx context.Context, cutoff time.Time) (int64, error)
-}
-
 // Fires is the fleet's at-most-once guard for scheduled work.
 //
 // One claim per dispatch identity, a minute and the runner it was addressed
@@ -1677,7 +1581,7 @@ func (r MailboxRecord) Present() bool { return !r.Absent && !r.Retiring }
 // Every change is compare-and-set: a write carries the version read, false is
 // a lost race to re-read and re-decide, and a success returns the next version.
 // Last write wins would let a sweep overwrite a returning seat's registration.
-// No retention, for the channel bucket's reason: age cannot tell a present seat
+// No retention, for the meets bucket's reason: age cannot tell a present seat
 // from one that left, so removal is the sweep's decision.
 type Mailboxes interface {
 	// Mailbox reads one record, by the seat's id.
@@ -1708,7 +1612,7 @@ type Mailboxes interface {
 // caller: removing the record that a key was removed.
 //
 // A KV backend removes a key by appending a delete or purge marker. Families
-// no clock may reap (activation pointer, runs, channels, mailboxes, secrets,
+// no clock may reap (activation pointer, runs, meets, mailboxes, secrets,
 // statuses, registers, read state) keep every marker for the deployment's
 // life, each a leader read on every listing meeting it (internal/coord/kv
 // walk.go). So markers are swept as a decision under the maintenance duty.
@@ -1751,7 +1655,7 @@ type Fleet interface {
 	SeenMarks
 	Budgets
 	Plane
-	Channels
+	Meets
 	Follows
 	ChatReads
 	HomeBoards
@@ -1799,6 +1703,7 @@ type Fleet interface {
 	StorageCounts
 	UsageTotalsRecords
 	MCPAccepted
+	RepoConfigTrusts
 	PositionRegister
 	HoldRegister
 	FloorRegister

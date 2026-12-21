@@ -64,18 +64,33 @@ const (
 	// tellings, and [BrowserHolds.Extra] and its holds'), carried without reading:
 	// STATED HERE, so the next field a build adds is added inside it, and that
 	// build moves its own figure out, as the wake items, writes, captures'
-	// media and browser holds took theirs ([wakeRowBytes], [wroteRowBytes],
-	// [mediaRowBytes], [browserHoldRowBytes]).
+	// media, browser holds and meets took theirs ([wakeRowBytes], [wroteRowBytes],
+	// [mediaRowBytes], [browserHoldRowBytes], [meetsRowBytes]).
 	// The conversation's read ([PendingRun.Base]) is at [ConversationBaseMaxBytes].
 	ExtraRowBytes = 256<<10 - wakeRowBytes - wroteRowBytes - parkedRowBytes - mediaRowBytes -
-		browserHoldRowBytes - memoryRowBytes - holdRowBytes
+		browserHoldRowBytes - memoryRowBytes - holdRowBytes - homeLeftRowBytes - meetsRowBytes
+
+	// homeLeftRowBytes is the figure of what the clear before the job's launch
+	// could not take out of its harness's home ([LaunchRecord.HomeLeft]),
+	// moved out of the room a later build adds keys in: every kind this build
+	// names for [HomeLeftHarnessesMax] runners, each name at its bound, 5,166
+	// bytes with the field's name, which 5.5 KiB leaves a little over
+	// (TestWhatAClearLeftInAHomeFitsItsFigure weighs it).
+	homeLeftRowBytes = 5<<10 + 512
+
+	// meetsRowBytes is the figure of the meets the run is in
+	// ([PendingRun.Meets]), moved out of the room a later build adds keys in:
+	// [MaxRunMeets] ids as JSON writes them, 322 bytes with the field's name,
+	// which half a KiB leaves a little over (TestTheWholeRowFitsItsBudget
+	// weighs them).
+	meetsRowBytes = 512
 
 	// holdRowBytes is the figure of the job's hold ([PendingRun.Hold]), moved
 	// out of the room a later build adds keys in: three lists of [MaxHeldWork]
 	// ids, [MaxShellsNamed] pieces of work shown with their names at
 	// [MaxShellNameRunes], a withdrawn question at [decision.MaxQuestion]
-	// ([RunHold.Withdrawn]), and the hold's own fields. 26 KiB for the worst
-	// hold ([measuredHold]), the headroom the figure kept before the question.
+	// ([RunHold.Withdrawn]), and the hold's own fields. 26 KiB: the worst hold
+	// with the headroom the figure kept before the question.
 	holdRowBytes = 26 << 10
 
 	// memoryRowBytes is the figure of the turn's harness memory fields
@@ -281,23 +296,6 @@ const (
 	MaxAudienceHandles = 256
 )
 
-// The figures the table above measures rather than shares out: what every
-// other field of the row weighs at its worst, what the rest's share leaves to
-// spare beside it and the room a later build adds fields in, and what the
-// worst job's hold weighs, each as TestTheWholeRowFitsItsBudget measures its
-// model of the worst row.
-//
-// PINNED, so they cannot go stale: that test compares each with what the model
-// weighs, exactly, and fails until a change that moves one (a field the row
-// gains, above all) restates it here and in the table. The figure the table
-// stated before them was read by nothing, and stayed what it was while the row
-// grew.
-const (
-	measuredOtherFields = 2_479_477
-	measuredSpare       = 348_171
-	measuredHold        = 25_076
-)
-
 // The per-call bounds of the bridged call log. See [MaxBridgeCallBytes].
 const (
 	// MaxBridgeCallNameBytes bounds a recorded call's tool name, raw. No tool
@@ -380,11 +378,11 @@ const (
 	MaxElidedIdentityBytes = 64 << 10
 
 	// MaxRunTitleBytes bounds each copy of what a person reads a run by that
-	// its row keeps — its task description, its label — and the question of
-	// the colleague its turn answers, as the row holds them. A trigger's own
-	// words, which no surface bounds below the broker's payload; past it the
-	// row keeps their opening with the cut said. A page: what a board shows
-	// of a run's ask, and where its turn's own record keeps the whole.
+	// its row keeps — its task description, its label — as the row holds
+	// them. A trigger's own words, which no surface bounds below the broker's
+	// payload; past it the row keeps their opening with the cut said. A page:
+	// what a board shows of a run's ask, and where its turn's own record keeps
+	// the whole.
 	MaxRunTitleBytes = 16 << 10
 
 	// MaxCallsInFlight bounds the calls of a round a run's log holds IN FLIGHT
@@ -1003,30 +1001,6 @@ func keptTitle(s string) string {
 		}
 	}
 	return title
-}
-
-// keptQuestion is a colleague's question as the row keeps it, raw: within
-// [keptTitle]'s bound, and CUT WHERE ITS REDACTION ([ColleagueAsk.Question]) IS
-// AN OPENING OF THE WHOLE QUESTION'S. A cut inside a credential leaves a part
-// the redaction no longer knows as one, so such a cut moves back to where the
-// redaction settles ([redact.Settled]): the last line break before it. That
-// gives up as much as a line of the opening (all of it, for a question on one
-// line), which a question past 16 KiB can spare: the turn's own record keeps
-// the whole, and no shorter cut is known to settle. The second check holds what
-// is served, the redaction of the opening WITH the cut's note, to the opening's
-// own, so the guarantee never rests on how a rule reads the note's words.
-func keptQuestion(q string) string {
-	held := keptTitle(q)
-	opening, cut := rowRecord.Opening(held, len(q))
-	if !cut || held == q {
-		return held
-	}
-	shown := redact.Secrets(opening)
-	if strings.HasPrefix(redact.Secrets(q), shown) && strings.HasPrefix(redact.Secrets(held), shown) {
-		return held
-	}
-	held, _ = rowRecord.TextOf(opening[:redact.Settled(opening)], len(q), MaxRunTitleBytes)
-	return held
 }
 
 // answerFits reports why answer is past its share of the row

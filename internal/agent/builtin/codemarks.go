@@ -43,19 +43,29 @@ const codeMarkVerb = "code-mark"
 
 type codeMarkInbox struct{ deps CodeDeps }
 
-var _ tools.SeatCallable = (*codeMarkInbox)(nil)
+var (
+	_ tools.SeatCallable   = (*codeMarkInbox)(nil)
+	_ tools.DescribedAmong = (*codeMarkInbox)(nil)
+)
 
 func (t *codeMarkInbox) Name() string { return CodeMarkInboxTool }
 
-func (t *codeMarkInbox) Description() string {
+// Description is [codeMarkInbox.DescriptionAmong] for a reader offered nothing
+// beside it.
+func (t *codeMarkInbox) Description() string { return t.DescriptionAmong(nil) }
+
+// DescriptionAmong is the tool for a reader offered the tools named in offered:
+// the work notices' own marks named where the reader holds that tool, which a
+// company on another tracker does not (ADR-0214).
+func (t *codeMarkInbox) DescriptionAmong(offered []string) string {
 	return "Move your own CODE inbox by one gesture — the notices about changes the `inbox` question lists " +
 		"from Gitlet. Name notices by their `record_id`: `read` marks them done, `unread` brings them " +
 		"back, `snooze` puts them off until a time, `unsnooze` brings a snoozed one back now. `read_through` " +
 		"reads everything up to a position on the code log — the newest code notice you have seen, as " +
 		"`<stream>@<generation>:<sequence>` — and never moves your position backwards. Only what you name " +
 		"changes. Pass `seen`, the newest code-log position you read (a notice's own `position`), so the " +
-		"mark waits for the notices you were shown rather than being refused by a node not yet at them. " +
-		"Your work notices are marked with " + worklet.MarkInboxTool + ": each domain keeps its own marks."
+		"mark waits for the notices you were shown rather than being refused by a node not yet at them." +
+		otherMarks(offered, worklet.MarkInboxTool)
 }
 
 func (t *codeMarkInbox) Parameters() map[string]any {

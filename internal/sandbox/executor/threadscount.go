@@ -161,8 +161,7 @@ func (b besideThreads) Read(ctx context.Context, box sandbox.Sandbox, stream san
 }
 
 // mainRequester is a decoder that tells its main agent's requests from its
-// sub-agents' ([childrenBesideStream]), or its main loop's from its summaries'
-// ([agyFiredCount]).
+// sub-agents' ([childrenBesideStream]).
 type mainRequester interface{ mainRequests() int }
 
 // mainRequests is the main agent's own requests dec shows, 0 where it does not
@@ -267,6 +266,13 @@ func kimiRequest(line []byte) bool {
 	return bytes.HasPrefix(line, []byte(`{"type":"usage.record"`)) && json.Unmarshal(line, &u) == nil && u.Scope == "session"
 }
 
+// kimiStepBegun reports whether a wire.jsonl line begins one of its agent's
+// steps, the [kimiRequest] that is a step: never a compaction's usage, which
+// is spend.
+func kimiStepBegun(line []byte) bool {
+	return bytes.HasPrefix(line, []byte(kimiLoopPrefix)) && bytes.Contains(line, []byte(kimiStepNeedle))
+}
+
 // kimiMain is the main agent's id, the directory its record is in.
 const kimiMain = "main"
 
@@ -304,40 +310,26 @@ func kimiAgentPlace(_ Paths, root, p string) bool {
 }
 
 // kimiWireCount counts one agent's wire.jsonl as the collection counts the
-// lines the script appends of it ([kimiRequest], [kimiUsage]): its steps
-// ([stepTally]) and its compactions apart.
-type kimiWireCount struct{ stepped, compacted, unread int }
+// lines the script appends of it ([kimiRequest]): its steps ([stepTally]),
+// never a compaction's usage, which is spend.
+type kimiWireCount struct{ stepped int }
 
 func (k *kimiWireCount) Line(line []byte) {
-	switch {
-	case !kimiRequest(line):
-	case bytes.HasPrefix(line, []byte(kimiLoopPrefix)):
+	if kimiStepBegun(line) {
 		k.stepped++
-	default:
-		k.compacted++
 	}
 }
 
 // Skipped judges a line too long to decode by its opening, where the wire
 // names its type and an event's.
 func (k *kimiWireCount) Skipped(line LongLine) {
-	switch {
-	case bytes.HasPrefix(line.Head, []byte(kimiLoopPrefix)):
-		if bytes.Contains(line.Head, []byte(kimiStepNeedle)) {
-			k.stepped++
-		}
-	case bytes.HasPrefix(line.Head, []byte(`{"type":"usage.record"`)):
-		switch windowField(line.Head, "usageScope", false) {
-		case "session":
-			k.compacted++
-		case "":
-			k.unread++
-		}
+	if kimiStepBegun(line.Head) {
+		k.stepped++
 	}
 }
 
-func (k *kimiWireCount) requests() int  { return k.stepped + k.compacted }
-func (k *kimiWireCount) undecided() int { return k.unread }
+func (k *kimiWireCount) requests() int  { return k.stepped }
+func (k *kimiWireCount) undecided() int { return 0 }
 func (k *kimiWireCount) steps() int     { return k.stepped }
 
 // kimiThreads is the part of a run's script that defines what its watcher names
@@ -392,15 +384,15 @@ func (claudeAgentRecord) recordTally(context.Context, sandbox.Sandbox, Paths) (r
 
 // claudeAgentCount counts one sub-agent's transcript by the stream's rule
 // ([claudeEvents.Requests]): each assistant message's id once, however many
-// lines repeat it, never a `<synthetic>` one, and one for each compaction.
+// lines repeat it, never a `<synthetic>` one nor a compaction's.
 //
 // A FORK'S OPENS WITH ITS PARENT'S REPLY, the one that started it, between its
 // `fork-context-ref` line and its first user line (measured on 2.1.310 and
 // 2.1.330): the stream counts that one as the main agent's.
 type claudeAgentCount struct {
-	ids                 idSet
-	compactions, unread int
-	parents             bool
+	ids     idSet
+	unread  int
+	parents bool
 }
 
 // claudeForkRef is the type of the line a fork's transcript opens with.
@@ -408,13 +400,11 @@ const claudeForkRef = "fork-context-ref"
 
 func (c *claudeAgentCount) Line(line []byte) {
 	assistant := bytes.Contains(line, []byte(`"assistant"`))
-	if !assistant && !c.parents && !bytes.Contains(line, []byte(subtypeCompactBoundary)) &&
-		!bytes.Contains(line, []byte(claudeForkRef)) {
+	if !assistant && !c.parents && !bytes.Contains(line, []byte(claudeForkRef)) {
 		return
 	}
 	var entry struct {
 		Type    string `json:"type"`
-		Subtype string `json:"subtype"`
 		Message struct {
 			ID    string `json:"id"`
 			Model string `json:"model"`
@@ -429,8 +419,6 @@ func (c *claudeAgentCount) Line(line []byte) {
 		c.parents = true
 	case entry.Type == "user":
 		c.parents = false
-	case entry.Type == "system" && entry.Subtype == subtypeCompactBoundary:
-		c.compactions++
 	case entry.Type == "assistant" && !c.parents && entry.Message.ID != "" && entry.Message.Model != claudeSynthetic:
 		c.ids.add(entry.Message.ID)
 	}
@@ -457,7 +445,7 @@ func (c *claudeAgentCount) Skipped(line LongLine) {
 	}
 }
 
-func (c *claudeAgentCount) requests() int  { return c.ids.len() + c.compactions }
+func (c *claudeAgentCount) requests() int  { return c.ids.len() }
 func (c *claudeAgentCount) undecided() int { return c.unread }
 
 // ClaudeThreadLines is where a Claude Code run's script records how many lines

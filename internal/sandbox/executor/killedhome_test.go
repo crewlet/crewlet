@@ -29,7 +29,7 @@ func TestAKilledRunsEntriesLeaveTheHomeAtAnotherHarnesssStart(t *testing.T) {
 		URL: "http://engine.example.com/mcp/" + token, AlwaysLoaded: true}}
 	next := func(t *testing.T, box sandbox.Sandbox) {
 		t.Helper()
-		if err := executor.NewClaudeCode().ClearArtifacts(t.Context(), box); err != nil {
+		if _, err := executor.NewClaudeCode().ClearArtifacts(t.Context(), box); err != nil {
 			t.Fatalf("the next run's clear: %v", err)
 		}
 		homeHoldsNo(t, box, token)

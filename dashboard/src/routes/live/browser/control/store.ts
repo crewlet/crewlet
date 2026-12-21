@@ -8,9 +8,23 @@
  *
  * Three places draw a launch's panel, each with its own watch, and a release
  * must outlive the panel that asked for it, so [controlOf] keeps one store a
- * launch at module level, fed each view's `control` by whichever panel shows
- * it ([ControlStore.viewed]). A store nothing shows and nothing is left to
- * send for is forgotten, so a panel shown again starts afresh.
+ * launch at module level. A store nothing shows and nothing is left to send
+ * for is forgotten, so a panel shown again starts afresh; until then a panel
+ * drawn anew finds it ([keptControl]).
+ *
+ * # Fed by the stream's views, and by nothing else
+ *
+ * Whichever panel shows the launch tells the store what each view its stream
+ * reads says of control, and the boot it was numbered under
+ * ([ControlStore.viewed]). Never a polled answer: a node answers one from a
+ * read it shares among askers for a while, so one asked after a view may be
+ * older than it, and it names no boot. So while no stream is open (a panel out
+ * of view, a screen that stopped) the store keeps the last view's word, and
+ * the hold's renewals alone judge it. A panel keeps the last view of a stream
+ * it closed, and controls drawn late are handed it, so a view comes with when
+ * it arrived, and one older than the newest told is dropped. Arrival is the
+ * views' own order: the node serving this page follows each job once for all
+ * its streams (`internal/browser/screen`).
  *
  * # A take is one gesture
  *
@@ -214,7 +228,9 @@ export type ControlState =
   /** Hand back asked, renewals going on until it is answered. */
   | { phase: "handing_back"; take: string; taken: BrowserControlTaken }
   /** Control ended: how, what became of a hand-back's note, the note that
-   *  hand-back carried (null where `note` is), and the words for both. */
+   *  hand-back carried where the agent did not get it or may not have, which
+   *  the page keeps for the person (null for any other), and the words for
+   *  both. */
   | ({
       phase: "ended";
       end: ControlEnd;
@@ -461,6 +477,8 @@ export class ControlStore {
   private control: BrowserControl | null | undefined;
   /** The boot the newest view was numbered under; "" before any. */
   private viewBoot = "";
+  /** When the newest view arrived, by `performance.now()`. */
+  private viewedAt = 0;
   /** Holds over but still sending: a cancelled take finishing, or a release asking. */
   private readonly background = new Set<Hold>();
   private readonly releasing = new Set<Hold>();
@@ -507,11 +525,15 @@ export class ControlStore {
   }
 
   /**
-   * What the newest view of the launch says of control, and the boot it was
-   * numbered under, from whichever panel shows it. A change of boot alone is
-   * told to every listener too: the outbox reads it ([outboxOf]).
+   * What a view of the launch says of control, and the boot it was numbered
+   * under, from whichever panel shows it: `at`, when it arrived, now unless
+   * said, since one older than the newest told says nothing (the module doc's
+   * "Fed by the stream's views"). A change of boot alone is told to every
+   * listener too: the outbox reads it ([outboxOf]).
    */
-  viewed(control: BrowserControl | null, boot: string): void {
+  viewed(control: BrowserControl | null, boot: string, at = performance.now()): void {
+    if (at < this.viewedAt) return;
+    this.viewedAt = at;
     this.control = control;
     const booted = boot !== this.viewBoot;
     this.viewBoot = boot;
@@ -764,7 +786,10 @@ export class ControlStore {
     for (const name of [...hold.timers.keys()]) if (name !== "take") this.clear(hold, name);
     const handing = hold.lease?.handing;
     const fate = note === null || !handing ? null : handing.note === "" ? "none" : note;
-    const sent = fate === null || !handing ? null : handing.note;
+    // A NOTE THE AGENT GOT GOES WITH THE HOLD: only one the page keeps for the
+    // person, lost or perhaps lost, outlives it (`ControlLayer.tsx`, [keptAt]).
+    const kept = handing && fate !== null && fate !== "delivered" && fate !== "none";
+    const sent = kept ? handing.note : null;
     const words = endedWords(end, fate, hold.lease?.taken ?? null);
     if (this.live() === hold) this.set({ kind: "ended", end, note: fate, sent, words });
     this.forgetIfSettled();
@@ -1220,6 +1245,11 @@ const listen = (() => {
     });
   };
 })();
+
+/** The store of launchId this page keeps, or null where no panel has drawn its controls, or all have gone. */
+export function keptControl(launchId: string): ControlStore | null {
+  return stores.get(launchId) ?? null;
+}
 
 /** The store of launchId, a job of turnId's run, made the first time it is asked for. */
 export function controlOf(turnId: string, launchId: string): ControlStore {

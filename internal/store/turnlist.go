@@ -251,7 +251,7 @@ type Turn struct {
 	Trigger string `json:"trigger,omitempty"`
 
 	// Origin is WHAT STARTED THE TURN: the object its first trigger named
-	// (a chat message, a work item, a schedule, a colleague's ask) and why
+	// (a chat message, a work item, a schedule, a meet's call) and why
 	// it reached the seat ([types.TriggerOrigin]). The EARLIEST record that
 	// names one decides, so a turn a person's answer resumed later is still
 	// filed under what started it. Absent for a trigger that names none.

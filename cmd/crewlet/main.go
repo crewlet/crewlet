@@ -50,11 +50,11 @@ import (
 	"github.com/crewlet/crewlet/internal/jobsupervisor"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/mcprelay"
+	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/observe"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/research"
 	"github.com/crewlet/crewlet/internal/sandbox"
-	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/speech"
@@ -255,9 +255,6 @@ func runIn(inv invocation, args []string, stdout, stderr io.Writer) (err error) 
 	case "speech-worker":
 		// The literal is speech.WorkerCommand, held together as mcp-relay's.
 		return speech.RunWorker(rest, os.Stdin, stdout, stderr)
-	case "store-rebuild":
-		// The literal is executor.StoreRebuildCommand, held together as mcp-relay's.
-		return executor.RunStoreRebuild(rest, os.Stdin, stdout)
 	case "gitlab", "github", "jira", "slack", "confluence":
 		return runIntegration(inv, cmd, rest, stdout, stderr)
 	default:
@@ -332,8 +329,6 @@ Usage:
                               DIR, for dictation.recognizer_dir or an image
   crewlet speech-worker       Not for people: the dictation recognizer the engine
                               runs as a child process
-  crewlet store-rebuild       Not for people: a session store's rebuild, which the
-                              engine runs as a child process
   crewlet gitlab <cmd>        Register a GitLab group's webhook and its signing secret
   crewlet github <cmd>        Report a GitHub deployment's seat accounts and hook it
   crewlet jira <cmd>          Report a Jira instance's seat accounts and projects
@@ -2062,10 +2057,10 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			// agreed with the fleet, through the reader the collector's duty
 			// resumes from, so one left by a move of the files is none here.
 			Objects: e.Backends(),
-			// The fleet's agent-to-agent authorization record, not this node's:
-			// a channel is opened by the node owning the requester's seat, so
-			// a per-node read would differ by answerer.
-			Channels: e.Backends().Fleet,
+			// The fleet's meet record, not this node's: a meet is written by
+			// whichever node holds the seat that moves it, so a per-node read
+			// would differ by answerer.
+			Meets: meet.NewStore(e.Backends().Fleet),
 			// The fleet's record of the operating insights it shares (ADR-0119).
 			Insights: e.Backends().Fleet,
 			// The company's limits record, whose notices every member reads.

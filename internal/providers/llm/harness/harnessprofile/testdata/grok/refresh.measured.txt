@@ -1,0 +1,105 @@
+# What a Grok Build token refresh writes to ~/.grok/auth.json, measured on
+# 2.0.25 (`grok 2.0.25 (d45bc0d81417, public 1.0.116) [unified]`, xAI's own
+# from x.ai/cli/unified, the newest its `latest` names). M: measured.
+# I: inferred.
+#
+# Rig: a fresh HOME, HTTPS_PROXY pointing at a stand-in that terminates every
+# CONNECT with a leaf from its own CA (SSL_CERT_FILE, which the binary
+# trusts). The stand-in dials nothing, so no request leaves the box. First
+# `grok login --device-auth` signs in against it, so the login file is the
+# harness's own: the stand-in answers Cursor's sign-in poll with a fake
+# access token (a JWT whose signature is junk), a refresh token and an auth
+# id. Then expires_at is set in the past and `grok -p hi` runs. Its model
+# call never completes (the stand-in speaks no HTTP/2 to the agent's worker);
+# the refresh is before it. Not measured against Cursor's or xAI's service.
+#
+# The login (M): `grok login --device-auth` and `grok login --oauth` alike
+# signed in through Cursor (POST api2.cursor.sh/auth/poll, then GET
+# /auth/grok-build-xai-team) and wrote one entry:
+#   {"cursor::session": {"key", "auth_mode": "oidc", "create_time",
+#    "user_id", "email", "linked_xai_team_id", "cursor_team_id",
+#    "coding_data_retention_opt_out", "refresh_token", "expires_at",
+#    "oidc_issuer": "https://cursor.com", "api_origin": "https://api2.cursor.sh"}}
+# key is the access token, user_id its JWT subject, expires_at its JWT exp
+# as RFC 3339, and the two team ids the team lookup's xaiTeamId and
+# cursorTeamId (the latter as a string); with no lookup answer neither is
+# written. xAI's own sign-in (auth.x.ai) was not reached: with the sign-in
+# chooser's flag unanswered both flags chose Cursor.
+#
+# The login command (M): bare `grok login`, `--device-auth` and `--oauth`,
+# each with stdin a terminal (under script(1)) and not, printed the same
+# "Open this URL in a browser to sign in:" and a cursor.com/loginDeepControl
+# address, polled /auth/poll, printed "✓ Signed in" and exited 0, leaving the
+# entry above. Of the login, a fresh home held only .grok/auth.json and its
+# two lock files (auth.json.lock, auth.json.commit.lock).
+#
+# `crewlet llm login <grok entry>` (M), with login_args [login]: it ran that
+# command in the entry's login home, the address on its stderr, printed
+# "Login written to <state_dir>/grok/credentials", and credentials/ held
+# auth.json alone (with the engine's own .crewlet-login record); the login
+# home's config.toml and lock files stayed there. With no login_args it
+# refused, naming `-from-host`. `-capture-token` refuses either way: the
+# profile names no token_env, so grok takes no headless token, and it says
+# so, minting nothing.
+#
+# `grok whoami --format json` (M), under 0.2 s each:
+#   signed in       exit 0, {"status": "authenticated", "isAuthenticated":
+#                   true, "hasAccessToken": true, "hasRefreshToken": true,
+#                   "message": "Logged in (unable to fetch user details)"},
+#                   after POST /aiserver.v1.DashboardService/GetMe, which the
+#                   stand-in could not answer in a shape grok read (so no
+#                   account is printed or read)
+#   no login        exit 0, {"status": "unauthenticated", "isAuthenticated":
+#                   false, ..., "message": "Not logged in"}, no request, no
+#                   file written
+#   expired         a refresh first (the requests above), then as signed in
+#   refused         a refresh refused with 400 (tried twice): exit 1,
+#                   {"status": "error", "message": "Status check error: auth
+#                   refresh failed: HTTP 400 Bad Request"}, the file kept
+#   unreachable     an expired token with the stand-in gone: exit 1, the same
+#                   shape, "... tcp connect error: Connection refused ...";
+#                   a valid one: exit 0, signed in, GetMe unreached
+# `grok whoami` (text) says the same in words ("Not logged in"; "✓ Login
+# successful!" and the message), with the same exits; an error on stderr.
+#
+# `grok logout` (M): POST api2.cursor.sh/auth/logout twice, once with the
+# access token and once with the refresh token as the bearer, then writes
+# auth.json as {} (and a managed_config.lock). Answered 200, it printed
+# "Logged out"; answered 404 or unreachable, "Logged out" and "The server
+# sign-out could not be confirmed, so this login's session may stay active
+# until it expires." Either way it exited 0. Both answered 401 or 500: the
+# same line, exit 0. One refused and the other 200 (access 200 and refresh
+# 401, or the reverse): "Logged out" alone, exit 0. One answered 404 or 500,
+# or its connection closed unanswered, and the other 200, either way round:
+# "Logged out" and the line, exit 0. So the line follows a 404, a 500 or no
+# answer to either sign-out, or 401s to both; a 401 beside a 200 goes
+# unreported.
+# The two requests go out together, in either order. With no session: "No
+# cached session to log out of.", exit 0.
+#
+# Nothing grok starts outlives it (M): no grok process stood after `grok
+# login` or `grok logout`, and one pipe holding logout's stdout and stderr
+# reached its end within 5 ms of grok's exit.
+#
+# Requests (M): POST api2.cursor.sh/oauth/token, JSON {"grant_type":
+# "refresh_token", "refresh_token"}, no client id; then GET
+# /auth/grok-build-xai-team and /auth/grok-build-terms with the new token.
+#
+# What a refresh leaves (M), in the one entry:
+#   key                 the answer's access_token
+#   expires_at          the new token's JWT exp; a token that is no JWT left
+#                       no expires_at at all
+#   user_id             the new token's JWT subject (a subject naming another
+#                       account rewrote it)
+#   create_time         now
+#   linked_xai_team_id  the team lookup's answer, rewritten
+#   cursor_team_id      likewise
+# and every other key as it was. refresh_token is never rewritten: an answer
+# carrying a new one left the old.
+#
+# Without a refresh (M): a run on a token still valid made no team lookup and
+# left the file byte for byte, so only a refresh (or a sign-in) moves the
+# team ids the next run reads.
+#
+# A refused refresh (M): a 400 invalid_grant is retried, 17 times in 40 s,
+# and the file is left as it was.

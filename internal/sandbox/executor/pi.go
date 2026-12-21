@@ -107,10 +107,10 @@ func (Pi) Session(req sandbox.RunRequest) Session {
 	return Session{ID: uuid.NewString()}
 }
 
-// Command is the run as ONE SCRIPT ([piScript]), so the wrapper's redirections
+// Script is the run as ONE SCRIPT ([piScript]), so the wrapper's redirections
 // (the brief on stdin, the stream, the error file) reach each step.
-func (Pi) Command(req sandbox.RunRequest, session Session, paths Paths, configPath string) string {
-	return "sh -c " + shellword.Quote(piScript(req, session, paths, configPath, sandbox.JobStopGrace))
+func (Pi) Script(req sandbox.RunRequest, session Session, paths Paths, configPath string) string {
+	return piScript(req, session, paths, configPath, sandbox.JobStopGrace)
 }
 
 // piExtensionMark is the type of the line a run's script prints before its

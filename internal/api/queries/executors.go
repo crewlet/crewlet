@@ -1010,7 +1010,7 @@ func answeredAt(answer *sandbox.RecordedAnswer) string {
 // answerableInChat reports whether a reply on a chat surface could ever reach
 // this run.
 //
-// A task assignment's or A2A wake's run stored NOTHING: no key names a
+// A task assignment's run stored NOTHING: no key names a
 // conversation, so [notify.ConversationIdentityOfAll] answers "". A
 // schedule's run stored the SCHEDULE'S conversation
 // ([notify.ScheduleConversation]), which nobody writes into. Neither is

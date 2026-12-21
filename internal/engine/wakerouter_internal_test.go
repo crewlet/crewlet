@@ -3,11 +3,14 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/agent/inbox"
 	"github.com/crewlet/crewlet/internal/agent/ledger/ledgerstore"
@@ -97,8 +100,6 @@ func TestOnlyTheRunsRequesterJoinsItAndOnlyAboutItsWork(t *testing.T) {
 			ruleNone, stayKind},
 		{"a delegated review", run, &events.Event{Type: types.DelegatedReviewType}, lead, false, ruleNone,
 			stayKind},
-		{"a colleague's ask, answered on its own channel", run, &events.Event{Type: types.A2ARequestType},
-			lead, false, ruleNone, stayKind},
 		{"a schedule's fire", sandbox.PendingRun{Requester: "lead", ConversationKey: "schedule/nightly"},
 			&events.Event{Type: types.TaskAssigned{}.EventType()},
 			with(lead, func(o *wakeOrigin) { o.conversation = "schedule/nightly" }), false, ruleNone, stayScheduled},
@@ -151,8 +152,8 @@ func TestAWakeIsClaimedByTheKeysItsDeliveryIsDroppedBy(t *testing.T) {
 		SourceEventType: "message", Sender: "lead", Body: "use staging",
 		Metadata: map[string]string{notify.TransportField: "slack", "channel": "C9",
 			"thread_ts": "root-post", "ts": "post-2"}}, events.TraceContext{})
-	plain := events.New(types.A2ARequest{Requester: "lead", Content: "and the old flag"}, events.TraceContext{})
-	for name, ev := range map[string]*events.Event{"chat in a thread": inThread, "a colleague's ask": plain} {
+	plain := events.New(types.TaskAssigned{TaskID: "t-1", Description: "and the old flag"}, events.TraceContext{})
+	for name, ev := range map[string]*events.Event{"chat in a thread": inThread, "an assignment": plain} {
 		asked := &askedLedger{MemoryCompletions: ledgerstore.NewMemoryCompletions()}
 		d := &Dispatcher{Completions: asked, Ledgered: inbox.Ledgered}
 		d.dropWorked(t.Context(), "swe", []*events.Event{ev})
@@ -556,4 +557,57 @@ func TestAReplyToAHeldRunsPutQuestionIsItsAnswerNotAWake(t *testing.T) {
 		surviving[0].ID != other.ID {
 		t.Errorf("after the run, %d deliveries run, want the other writer's alone", len(surviving))
 	}
+}
+
+// A BUSY SEAT'S ROUTER READS AGAIN WITHIN SECONDS WHILE ONE OF ITS RUNS IS IN
+// A MEET, a parked one included: a joined run between its own steps is
+// carried by the next read, never by a nudge alone. With none in a meet it
+// keeps the two-minute backstop, and a pass that read nothing says nothing,
+// so the router keeps what it decided last.
+//
+// Mutation: read the meets off the routable runs alone, or answer the long
+// backstop whatever the rows say, and the parked run's meet goes unread.
+func TestTheRouterReadsAgainWithinSecondsWhileARunIsInAMeet(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	r := newRouterRig(t)
+	if got := r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo()); got != routeBackstop {
+		t.Fatalf("no run in a meet: the next read in %v, want %v", got, routeBackstop)
+	}
+
+	parked := sandbox.PendingRun{TurnID: "run-2", AgentID: sweAgent, AgentHandle: "swe", Role: "SWE",
+		Harness: "claude-code", Meets: []uuid.UUID{uuid.New()},
+		Steer: sandbox.RunSteer{Seat: r.runs.anchor("run-2", sweAgent, "swe")}}
+	opened, err := r.store.BeginLaunch(ctx, parked, sandbox.Fence{})
+	if err != nil {
+		t.Fatalf("BeginLaunch: %v", err)
+	}
+	ask := sandbox.Ask{Question: sandbox.MeetWaitQuestion, Meet: &sandbox.MeetWait{Meet: parked.Meets[0]}}
+	if got, err := r.store.RecordAsk(ctx, "run-2", opened.LaunchID, ask); err != nil || got != sandbox.AskRecorded {
+		t.Fatalf("RecordAsk = %v, %v", got, err)
+	}
+	if err := r.store.MarkAwaiting(ctx, "run-2", sandbox.Clarification{AskedAt: time.Now().UTC()}); err != nil {
+		t.Fatalf("MarkAwaiting: %v", err)
+	}
+	if got := r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo()); got != routeMeetBackstop {
+		t.Fatalf("a parked run in a meet: the next read in %v, want %v", got, routeMeetBackstop)
+	}
+
+	r.e.runSteers.store = unlistedRuns{r.store}
+	if got := r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo()); got != 0 {
+		t.Fatalf("a listing that failed answers %v, want 0 (the router keeps its last)", got)
+	}
+	r.e.runSteers.store = r.store
+	r.e.dispatch = &Dispatcher{}
+	r.e.dispatch.enter("swe") // a turn of the seat dispatching: nothing is read
+	if got := r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo()); got != 0 {
+		t.Fatalf("an unread listing answers %v, want 0 (the router keeps its last)", got)
+	}
+}
+
+// unlistedRuns is a run store whose listing of a seat's runs fails.
+type unlistedRuns struct{ sandbox.PendingStore }
+
+func (unlistedRuns) ListActiveForSeat(context.Context, string) ([]sandbox.PendingRun, error) {
+	return nil, errors.New("the fleet's store is unreachable")
 }

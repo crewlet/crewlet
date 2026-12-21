@@ -349,7 +349,8 @@
 // decided once per job. A claimed wake's delivery is skipped `joined`, naming
 // its turn, its seen-through mark moved at the claim and its owed answer the
 // resumed turn's ([runSteers.turnReply]); an unread one runs on its own
-// (ADR-0167).
+// (ADR-0167). Each filed wake states its writer, their relation by identity
+// ([wakeRelation]) and whose permissions the run holds ([Engine.stamped]).
 //
 // A wake that rule leaves about the run's work ([candidate]), from its
 // requester or a lead ([weighed]), is described once a job by one call on the

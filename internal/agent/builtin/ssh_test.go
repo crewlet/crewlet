@@ -204,7 +204,7 @@ func TestATurnSomebodyOutsideTheCompanyWokeReachesNoServer(t *testing.T) {
 			senders: []types.CanonicalIdentity{{ExternalID: "U-out", Platform: "slack"}}},
 		{name: "a turn a webhook woke", stranger: true,
 			senders: []types.CanonicalIdentity{{ExternalID: "hook", Platform: "webhook"}}},
-		{name: "a turn a colleague's ask woke for a stranger", requester: "dev", senders: speaker("dev"),
+		{name: "a turn a meet's call started for a stranger", requester: "dev", senders: speaker("dev"),
 			carried: true, stranger: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -604,27 +604,6 @@ func TestWhatAServerPrintedReachesTheTurnAndNoRecord(t *testing.T) {
 	if len(recorded) != 1 || strings.Contains(recorded[0].Output, "hunter2") ||
 		!strings.Contains(recorded[0].Output, "output not kept") {
 		t.Fatalf("the surface recorded %+v", recorded)
-	}
-}
-
-// A COLLEAGUE'S ASK FROM A STRANGER'S TURN CARRIES THE STRANGER: the ask says
-// so, and an ask from a turn nobody outside woke carries nobody.
-func TestAnAskFromAStrangersTurnCarriesTheStranger(t *testing.T) {
-	t.Parallel()
-	svc := &asker{}
-	tool := registered(t, builtin.Deps{A2A: svc}, builtin.A2AAskTool)
-	turn := turnFor(t, "agent-ceo")
-	turn.Senders = []types.CanonicalIdentity{{ExternalID: "U-out", Platform: "slack"}}
-	if res := callFor(t, tool, turn, map[string]any{"target": "agent-cto", "brief": "Tail the api log."}); res.Failed {
-		t.Fatalf("the ask failed: %s", res.Output)
-	}
-	if res := callFor(t, tool, turnFor(t, "agent-ceo"), map[string]any{"target": "agent-cto",
-		"brief": "Tail the api log."}); res.Failed {
-		t.Fatalf("the ask failed: %s", res.Output)
-	}
-	if len(svc.asks) != 2 || svc.asks[0].WorkingFor == nil ||
-		svc.asks[0].WorkingFor.Kind != types.WorkingForStranger || svc.asks[1].WorkingFor != nil {
-		t.Fatalf("the asks carried %+v, want the first a stranger's and the second nobody", svc.asks)
 	}
 }
 

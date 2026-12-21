@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/maintenance"
+	"github.com/crewlet/crewlet/internal/meet"
 )
 
 var base = time.Date(2026, 8, 23, 12, 0, 0, 0, time.UTC)
@@ -618,8 +619,8 @@ func TestAbsentLedgersContributeNoJobs(t *testing.T) {
 	if jobs := maintenance.StoreJobs(nil, fleettime.New(nil, nil)); len(jobs) != 0 {
 		t.Fatalf("a nil database produced %d jobs", len(jobs))
 	}
-	if jobs := maintenance.ChannelJobs(nil); len(jobs) != 0 {
-		t.Fatalf("a nil channel store produced %d jobs", len(jobs))
+	if jobs := maintenance.MeetJobs(nil); len(jobs) != 0 {
+		t.Fatalf("a nil meet sweep produced %d jobs", len(jobs))
 	}
 	if jobs := maintenance.ScheduleJobs(nil); len(jobs) != 0 {
 		t.Fatalf("a nil schedule ledger produced %d jobs", len(jobs))
@@ -706,60 +707,50 @@ func TestAnUnreadableGateIsReportedRatherThanReadAsNoWork(t *testing.T) {
 	}
 }
 
-// fakeChannels records what the idle job asked of the A2A surface.
-type fakeChannels struct {
+// fakeMeets records what the idle job asked of the engine's meet sweep.
+type fakeMeets struct {
 	cutoffs []time.Time
 	closed  int
 	purged  int64
 }
 
-func (f *fakeChannels) SweepIdle(_ context.Context, cutoff time.Time) (int, error) {
+func (f *fakeMeets) SweepIdle(_ context.Context, cutoff time.Time) (int, error) {
 	f.cutoffs = append(f.cutoffs, cutoff)
 	return f.closed, nil
 }
 
-func (f *fakeChannels) Purge(_ context.Context, _ time.Time) (int64, error) {
+func (f *fakeMeets) Purge(_ context.Context, _ time.Time) (int64, error) {
 	return f.purged, nil
 }
 
-// TestTheIdleChannelJobDrivesTheSweeperThatAnnounces holds the one thing that
-// changed about this job's shape.
+// A MEET GONE QUIET FOR AN HOUR IS CLOSED BY THE ENGINE'S SWEEP, AND ONE
+// CLOSED A WEEK IS DELETED, both once per fleet: the idle job hands the
+// sweeper the tick's cutoff, never its now, and answers the sweeper's count.
 //
-// It used to close idle channels through the channel store directly and
-// DISCARD the channels that close returned — which was the only reason it
-// returned them rather than a count, so a swept close published no event at
-// all. An operator's single signal that an ask went unanswered was silence: the
-// requester's turn ended when it asked, so a channel reaching this sweep means
-// some turn never finished. The job drives internal/a2a's sweeper now, which
-// owns what a close means on the wire and asks, before each one, whether the
-// channel's answer is still owed — and this is what stops it quietly going back
-// to the store.
-func TestTheIdleChannelJobDrivesTheSweeperThatAnnounces(t *testing.T) {
+// Mutation: drive the store's purge from the idle job, swap the horizons, or
+// run either per node, and this goes red.
+func TestTheMeetSweepClosesAQuietMeetAndDeletesAClosedOne(t *testing.T) {
 	t.Parallel()
-	ch := &fakeChannels{closed: 3, purged: 5}
-	jobs := maintenance.ChannelJobs(ch)
+	m := &fakeMeets{closed: 2, purged: 4}
+	jobs := maintenance.MeetJobs(m)
 	if len(jobs) != 2 {
 		t.Fatalf("jobs = %d, want the idle close and the purge", len(jobs))
 	}
-	idle := jobs[0]
-	if idle.Name != "a2a_channels_idle" || idle.Scope != maintenance.Fleet {
-		t.Fatalf("job = %q scope %v", idle.Name, idle.Scope)
+	idle, purge := jobs[0], jobs[1]
+	if idle.Name != "meets_idle" || idle.Scope != maintenance.Fleet || idle.Horizon() != meet.IdleClose {
+		t.Fatalf("idle job = %q scope %v horizon %v", idle.Name, idle.Scope, idle.Horizon())
 	}
-	if got := idle.Horizon(); got != maintenance.ChannelIdleTimeout {
-		t.Errorf("horizon = %v, want the idle timeout", got)
+	if purge.Scope != maintenance.Fleet || purge.Horizon() != meet.Retention {
+		t.Fatalf("purge job = %q scope %v horizon %v", purge.Name, purge.Scope, purge.Horizon())
 	}
-	cutoff := base.Add(-maintenance.ChannelIdleTimeout)
-	n, err := idle.Run(context.Background(), base, cutoff)
-	if err != nil || n != 3 {
-		t.Fatalf("Run = (%d, %v), want the sweeper's own count", n, err)
+	cutoff := base.Add(-meet.IdleClose)
+	if n, err := idle.Run(context.Background(), base, cutoff); err != nil || n != 2 {
+		t.Fatalf("idle Run = (%d, %v), want the sweeper's own count", n, err)
 	}
-	// THE CUTOFF AND NOT THE TICK'S `now`: the sweeper reads its own clock
-	// for the close instant, so a channel's closed_at and the duration on
-	// the event it publishes come from one reading rather than two.
-	if len(ch.cutoffs) != 1 || !ch.cutoffs[0].Equal(cutoff) {
-		t.Errorf("the sweep saw cutoffs %v, want the tick's %v", ch.cutoffs, cutoff)
+	if len(m.cutoffs) != 1 || !m.cutoffs[0].Equal(cutoff) {
+		t.Errorf("the sweep saw cutoffs %v, want the tick's %v", m.cutoffs, cutoff)
 	}
-	if n, err := jobs[1].Run(context.Background(), base, cutoff); err != nil || n != 5 {
+	if n, err := purge.Run(context.Background(), base, cutoff); err != nil || n != 4 {
 		t.Fatalf("purge Run = (%d, %v), want the store's count", n, err)
 	}
 }

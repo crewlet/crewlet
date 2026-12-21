@@ -2,11 +2,13 @@ package builtin_test
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -139,25 +141,58 @@ func TestRequestAccessOffersWhatASeatCanHoldAndWhereItIsSet(t *testing.T) {
 }
 
 // NO AUTHOR'S DECISION MAY OFFER A GRANT: a reader takes a `grant-` choice as
-// that grant, so only the decision request_access builds may carry one.
+// that grant, so only the decision request_access builds may carry one. The
+// refusal, of a work item's ask and of a run's, sends the author to
+// request_access only where its call's offer holds the tool, as a seat's of a
+// company running no Worklet does not, and to another id or a message
+// otherwise.
+//
+// Mutation: name request_access whatever the offer, or hand either check no
+// offer, and this goes red.
 func TestNoAuthorsDecisionMayOfferAGrant(t *testing.T) {
 	t.Parallel()
-	trk := newFakeTracker()
-	reg := decisionRegistry(t, trk, newFakeKB())
-	asked := decisionArg()
-	asked["options"] = []any{
+	options := []any{
 		map[string]any{"id": string(advisor.AccessHealth), "label": "Approve", "detail": "Ship it"},
 		map[string]any{"id": "hold", "label": "Hold"},
 	}
-	asked["recommended"] = string(advisor.AccessHealth)
-	got := callWork(t, reg, builtin.CommentOnWorkTool, map[string]any{"asks": true,
-		"item": "ENG-1", "body": "Approve the release?", "ask": "pm", "decision": asked})
-	if !got.Failed || tools.RefusalOf(got) != tools.RefusalInvalid ||
-		!strings.Contains(got.Output, "request_access") {
-		t.Errorf("a decision offering %s gave %+v, want it refused", advisor.AccessHealth, got)
-	}
-	if len(trk.patched) != 0 {
-		t.Error("a decision offering a grant was posted")
+	for _, offered := range [][]string{
+		{builtin.CommentOnWorkTool, builtin.RequestAccessTool, builtin.AskAndWaitTool},
+		{builtin.CommentOnWorkTool, builtin.AskAndWaitTool},
+	} {
+		named := slices.Contains(offered, builtin.RequestAccessTool)
+		trk := newFakeTracker()
+		reg := decisionRegistry(t, trk, newFakeKB())
+		asked := decisionArg()
+		asked["options"], asked["recommended"] = options, string(advisor.AccessHealth)
+		posted := callWorkAs(tools.WithOffered(everyGrant(), offered), t, reg, builtin.CommentOnWorkTool,
+			map[string]any{"asks": true, "item": "ENG-1", "body": "Approve the release?", "ask": "pm",
+				"decision": asked})
+		if len(trk.patched) != 0 {
+			t.Errorf("offered %v: a decision offering a grant was posted", offered)
+		}
+		desk := &askDesk{}
+		run := askArgs()
+		run["options"], run["recommended"] = options, string(advisor.AccessHealth)
+		parked, err := builtin.NewAskAndWait(builtin.RunAskDeps{Desk: desk,
+			Work: builtin.WorkDeps{Reader: newFakeTracker()}, Pages: newFakeKB()}).CallForTurn(
+			tools.WithOffered(turnctx.WithJob(t.Context(), "launch-1"), offered),
+			&turnctx.Turn{RunID: "run-1"}, run)
+		if err != nil || len(desk.recorded) != 0 {
+			t.Fatalf("offered %v: a run's ask offering a grant answered %v and was recorded %d times",
+				offered, err, len(desk.recorded))
+		}
+		for name, got := range map[string]tools.Result{"a work item's ask": posted, "a run's ask": parked} {
+			if !got.Failed || tools.RefusalOf(got) != tools.RefusalInvalid ||
+				!strings.Contains(got.Output, "which only an access request the engine builds may use") {
+				t.Fatalf("offered %v: %s offering %s gave %+v, want it refused", offered, name,
+					advisor.AccessHealth, got)
+			}
+			if strings.Contains(got.Output, builtin.RequestAccessTool) != named ||
+				!named && !strings.Contains(got.Output, "give the option another id, or ask an "+
+					"administrator for access in a message") {
+				t.Errorf("offered %v: %s is refused %q", offered, name, got.Output)
+			}
+		}
 	}
 }
 

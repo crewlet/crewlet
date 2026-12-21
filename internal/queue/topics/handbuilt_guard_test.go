@@ -245,6 +245,11 @@ var anotherVocabulary = map[driftKey]string{
 	{"control", "browser.control"}: "the component internal/browser/control's logger names its " +
 		"lines with (logging.Get), as browser.screen names the screen's, which a reader of a " +
 		"node's log filters on and this engine never publishes",
+	{"executor", "agent-memory"}: "the name Claude Code gives the directory of a user's or a " +
+		"project's agent memory (internal/sandbox/executor/claudememorydir.go), where a seat's " +
+		"memory is placed in its box, which this engine never publishes",
+	{"executor", "agent-memory-local"}: "the name Claude Code gives the directory of a start " +
+		"directory's local agent memory, beside the last (claudememorydir.go)",
 	{"authz", "executors.browser.control"}: "the verb a person's take of a seat's browser is " +
 		"decided by (authz.ActionBrowserControl), which a role names and the audit log records, " +
 		"and this engine never publishes",

@@ -398,9 +398,9 @@ func backstopFor(cfg Config) int { return budgetFor(cfg) + keepRetries }
 // handoff path: a seat that loses its lease Naks explicitly.
 //
 // Exported because it is how long a dead node's delivery stays silent before
-// redelivery, which internal/maintenance's ChannelIdleTimeout is sized against
-// so it does not close the channel of an ask about to come round again
-// (internal/engine holds the order between the two).
+// redelivery, which internal/meet's IdleClose is sized against so it does not
+// close a meet whose message is about to come round again (internal/engine
+// holds the order between the two).
 const DefaultAckWait = 30 * time.Minute
 
 // defaultEventRetention bounds the event stream. The stream's age limit is the

@@ -112,8 +112,8 @@ const Turns = lazyScreen("live", (m) => m.Turns);
 const TurnScreen = lazyScreen("live", (m) => m.TurnScreen);
 const Executors = lazyScreen("live", (m) => m.Executors);
 const ExecutorScreen = lazyScreen("live", (m) => m.ExecutorScreen);
-const Conversations = lazyScreen("live", (m) => m.Conversations);
-const ChannelScreen = lazyScreen("live", (m) => m.ChannelScreen);
+const Meets = lazyScreen("live", (m) => m.Meets);
+const MeetScreen = lazyScreen("live", (m) => m.MeetScreen);
 const TraceScreen = lazyScreen("live", (m) => m.TraceScreen);
 const Activity = lazyScreen("live", (m) => m.Activity);
 const EventScreen = lazyScreen("live", (m) => m.EventScreen);
@@ -160,6 +160,7 @@ const ApiTokens = lazyScreen("access", (m) => m.ApiTokens);
 const SignInPolicy = lazyScreen("settings", (m) => m.SignInPolicy);
 const Audit = lazyScreen("settings", (m) => m.Audit);
 const DelegatedDecisions = lazyScreen("settings", (m) => m.DelegatedDecisions);
+const RepoConfigs = lazyScreen("settings", (m) => m.RepoConfigs);
 const Fleet = lazyScreen("settings", (m) => m.Fleet);
 const ConfigScreen = lazyScreen("settings", (m) => m.ConfigScreen);
 const Backups = lazyScreen("settings", (m) => m.Backups);
@@ -267,8 +268,8 @@ export function screenFor(route: Resolved): ReactNode {
       return <TurnScreen key={route.id} turnId={route.id} />;
     case "executors":
       return route.id ? <ExecutorScreen key={route.id} turnId={route.id} /> : <Executors />;
-    case "a2a":
-      return route.id ? <ChannelScreen key={route.id} id={route.id} /> : <Conversations />;
+    case "meets":
+      return route.id ? <MeetScreen key={route.id} id={route.id} /> : <Meets />;
     case "trace":
       return <TraceScreen key={route.id} traceId={route.id} />;
     case "events":
@@ -378,6 +379,8 @@ export function screenFor(route: Resolved): ReactNode {
       return <Audit />;
     case "delegated-decisions":
       return <DelegatedDecisions />;
+    case "repo-configs":
+      return <RepoConfigs />;
     case "account":
       return <Account />;
   }

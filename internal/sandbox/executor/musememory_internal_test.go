@@ -124,10 +124,11 @@ func TestASeatsMuseProjectMemoryFollowsItIntoABoxOfAnotherHome(t *testing.T) {
 		{Path: museMemoryDir + "/personal/MEMORY.md", Content: "- [me](me.md): who\n"},
 		{Path: sandbox.WorkspaceSubdir + "/.agents/memory/MEMORY.md", Content: "- [p](p.md): project\n"},
 	}}
-	if _, err := r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}); err != nil {
+	cleared, err := r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}, "")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.restoreMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}, noSetup); err != nil {
+	if _, err = r.restoreMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}, cleared); err != nil {
 		t.Fatal(err)
 	}
 	key := museKeyOf(t, paths)
@@ -156,10 +157,11 @@ func TestASeatsMuseProjectMemoryFollowsItIntoABoxOfAnotherHome(t *testing.T) {
 	}
 	mem.Files = append(mem.Files, sandbox.HarnessMemoryFile{Path: stored + "owners.md",
 		Content: *changes[stored+"owners.md"].Captured})
-	if _, err = r2.clearMemory(ctx, box2, paths2, sandbox.RunRequest{Memory: mem}); err != nil {
+	cleared2, err := r2.clearMemory(ctx, box2, paths2, sandbox.RunRequest{Memory: mem}, "")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = r2.restoreMemory(ctx, box2, paths2, sandbox.RunRequest{Memory: mem}, noSetup); err != nil {
+	if _, err = r2.restoreMemory(ctx, box2, paths2, sandbox.RunRequest{Memory: mem}, cleared2); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := os.ReadFile(filepath.Join(paths2.Home, museProjects+key2, "owners.md")); err != nil ||
@@ -194,10 +196,11 @@ func TestAMuseTakeNamesWhatItCannotKeyAndWhatIsNotTheBoxs(t *testing.T) {
 		r, paths := NewMuse(), PathsFor(box)
 		stored := museProjects + memoryKeyToken + "/MEMORY.md"
 		mem := &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{{Path: stored, Content: "- [a](a.md): a\n"}}}
-		if _, err = r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}); err != nil {
+		cleared, err := r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}, "")
+		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err = r.restoreMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}, noSetup); err != nil {
+		if _, err = r.restoreMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}, cleared); err != nil {
 			t.Fatal(err)
 		}
 		if entries, _ := os.ReadDir(filepath.Join(paths.Home, museProjects)); len(entries) != 0 {
@@ -219,10 +222,11 @@ func TestAMuseTakeNamesWhatItCannotKeyAndWhatIsNotTheBoxs(t *testing.T) {
 		ctx := t.Context()
 		r, box, paths := museBox(t)
 		mem := &sandbox.HarnessMemory{}
-		if _, err := r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}); err != nil {
+		cleared, err := r.clearMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}, "")
+		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := r.restoreMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}, noSetup); err != nil {
+		if _, err = r.restoreMemory(ctx, box, paths, sandbox.RunRequest{Memory: mem}, cleared); err != nil {
 			t.Fatal(err)
 		}
 		const others = memoryOtherKeysNamedMax + 2
@@ -289,10 +293,11 @@ func TestNoMemoryScopeLiesInACheckout(t *testing.T) {
 	put(t, home.Home, sandbox.WorkspaceSubdir+"/.agents/.git/HEAD", "ref: refs/heads/main\n")
 	put(t, home.Home, scope+"/MEMORY.md", "the repository's\n")
 	mem := &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{{Path: scope + "/seat.md", Content: "seat\n"}}}
-	if _, err = r.clearMemory(ctx, box, home, sandbox.RunRequest{Memory: mem}); err != nil {
+	cleared, err := r.clearMemory(ctx, box, home, sandbox.RunRequest{Memory: mem}, "")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = r.restoreMemory(ctx, box, home, sandbox.RunRequest{Memory: mem}, noSetup); err != nil {
+	if _, err = r.restoreMemory(ctx, box, home, sandbox.RunRequest{Memory: mem}, cleared); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := os.ReadFile(filepath.Join(home.Home, scope, "MEMORY.md")); err != nil ||

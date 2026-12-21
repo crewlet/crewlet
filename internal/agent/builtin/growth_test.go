@@ -81,6 +81,15 @@ type fakeAds struct {
 	refuse  *growth.Refusal
 	report  bool
 	class   growth.Class
+	// offered is the offer the last call the product was handed carried.
+	offered []string
+}
+
+// offeredLast is the offer the last call the product was handed carried.
+func (f *fakeAds) offeredLast() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.offered
 }
 
 func (f *fakeAds) Catalog() growth.Catalog {
@@ -94,6 +103,7 @@ func (f *fakeAds) Run(_ context.Context, call growth.Call) (any, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, call.Tool)
+	f.offered = call.Offered
 	if f.report {
 		return growth.Report{Columns: []growth.Column{{Name: "query", Type: growth.ColumnText, Untrusted: true},
 			{Name: "clicks", Type: growth.ColumnNumber}},
@@ -135,6 +145,7 @@ func (f *fakeAds) binding() string {
 func (f *fakeAds) Prepare(_ context.Context, call growth.Call) (growth.Hold, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.offered = call.Offered
 	if f.refuse != nil {
 		return growth.Hold{}, f.refuse
 	}
@@ -156,6 +167,7 @@ func (f *fakeAds) Card(context.Context, growth.Call, string) (growth.Card, error
 func (f *fakeAds) Apply(_ context.Context, call growth.Call, binding string) (any, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.offered = call.Offered
 	if !growth.BindingHolds(binding, f.binding()) {
 		return nil, growth.ErrMoved
 	}
@@ -324,7 +336,7 @@ func TestAGrowthCallIsMadeOnlyAtTheLevelItsClassNeeds(t *testing.T) {
 		{"dev", growthReadTool, "View (read)"}} {
 		got, err := byName[c.tool].CallForTurn(asSeat(c.handle), growthTurn(t, c.handle), map[string]any{})
 		if err != nil || !got.Failed || tools.RefusalOf(got) != tools.RefusalForbidden ||
-			!strings.Contains(got.Output, c.tool+" makes it, offered to an agent at "+c.level) {
+			!strings.Contains(got.Output, "An agent at "+c.level+" makes it") {
 			t.Errorf("%s calling %s answered %q, want it refused naming its level", c.handle, c.tool, got.Output)
 		}
 	}
@@ -341,8 +353,9 @@ func TestAGrowthCallIsMadeOnlyAtTheLevelItsClassNeeds(t *testing.T) {
 // A write is classed by its product against its target before it is made, and
 // made only where that class is its tool's or lower: a raise or an account
 // change sent through a lesser tool is refused before any vendor is changed or
-// anybody asked, naming the tool that asks for it, and a write its product
-// cannot class is never made.
+// anybody asked, naming the tool that asks for it where the seat holds it, as
+// at operate it holds the raise, and the level that does otherwise, as for an
+// account change (ADR-0214); and a write its product cannot class is never made.
 //
 // Mutation: make an operate call without preparing it, or hold a call above
 // its tool's class, and a pause tool raises a budget unasked, or an account
@@ -352,24 +365,27 @@ func TestAGrowthWriteIsMadeOnlyWithinItsToolsClass(t *testing.T) {
 	ads := &fakeAds{levels: map[string]growth.Level{"sre": growth.LevelOperate}, budget: "50"}
 	byName, reg := growthTools(t, ads)
 	pause := byName[growthOperateTool]
-	if got, _ := pause.CallForTurn(asSeat("sre"), growthTurn(t, "sre"), map[string]any{"status": "PAUSED"}); got.Failed ||
+	offered := tools.WithOffered(asSeat("sre"), []string{growthReadTool, growthOperateTool, growthSpendTool})
+	if got, _ := pause.CallForTurn(offered, growthTurn(t, "sre"), map[string]any{"status": "PAUSED"}); got.Failed ||
 		len(ads.applied) != 1 {
 		t.Fatalf("a pause answered %q and applied %v", got.Output, ads.applied)
 	}
-	for args, through := range map[string]string{"daily_budget": growthSpendTool, "owner": growthAdminTool} {
-		got, _ := pause.CallForTurn(asSeat("sre"), growthTurn(t, "sre"), map[string]any{args: "900"})
+	for args, through := range map[string]string{"daily_budget": growthSpendTool + " ",
+		"owner": "An agent at Administer makes it"} {
+		got, _ := pause.CallForTurn(offered, growthTurn(t, "sre"), map[string]any{args: "900"})
 		if !got.Failed || tools.RefusalOf(got) != tools.RefusalForbidden || len(ads.applied) != 1 ||
-			!strings.Contains(got.Output, through+" ") {
+			!strings.Contains(got.Output, through) || strings.Contains(got.Output, growthAdminTool) {
 			t.Errorf("%s through the pause tool answered %q and applied %v", args, got.Output, ads.applied)
 		}
 	}
 	desk := &askDesk{outcome: sandbox.AskRecorded}
 	hold := builtin.NewCallHold(desk, callSeal(t), nil, nil, sandboxtest.Fleet(nil))
 	entry, _ := reg.Lookup(growthSpendTool)
-	ctx := turnctx.WithJob(asSeat("sre"), "launch-1")
+	ctx := turnctx.WithJob(offered, "launch-1")
 	got, _ := hold.Hold(ctx, growthTurn(t, "sre"), tools.HeldCall{Name: growthSpendTool, Entry: entry,
 		Args: map[string]any{"owner": "someone"}})
-	if !got.Failed || len(desk.recorded) != 0 || !strings.Contains(got.Output, growthAdminTool) {
+	if !got.Failed || len(desk.recorded) != 0 || !strings.Contains(got.Output, "An agent at Administer makes it") ||
+		strings.Contains(got.Output, growthAdminTool) {
 		t.Errorf("an account change through the spend tool answered %q and asked %d", got.Output, len(desk.recorded))
 	}
 	ads.class = "operat"

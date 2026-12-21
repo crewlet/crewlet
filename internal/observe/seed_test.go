@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/api/livestate"
 	"github.com/crewlet/crewlet/internal/eventfan"
 	"github.com/crewlet/crewlet/internal/events"
@@ -734,39 +736,36 @@ func TestALiveRowAndASeededRowNameTheSameSeat(t *testing.T) {
 	}
 }
 
-// AN A2A ROW NAMES ITS CHANNEL, LIVE OR SEEDED, BY THE STORE'S OWN RULE.
+// A MEET'S ROW NAMES ITS MEET, LIVE OR SEEDED, by the store's own rule: a
+// meet's page reads again on a live row naming it, and the event log narrowed
+// to one meet (`meet=`) keeps the live rows of that meet alone.
 //
-// The event log narrows to one agent-to-agent channel (`channel=`) — the link
-// a channel's page carries — and the rows it pages in are narrowed by the
-// store's promoted `channel_id`. The rows the socket pushes carried no channel
-// at all, so under that filter the log could show no live row of the very
-// conversation it was opened on. Both halves carry it now, filled by
-// `store.ExtractTags` in both places.
-//
-// Mutation: leave ChannelID off the envelope, and the live row names none.
-func TestALiveRowAndASeededRowNameTheSameChannel(t *testing.T) {
+// Mutation: leave MeetID off the envelope or the feed row, and the live row
+// names none.
+func TestALiveRowAndASeededRowNameTheSameMeet(t *testing.T) {
 	t.Parallel()
 	log := openStore(t).Events()
-	ev := events.New(types.A2AMessageSent{
-		ChannelID: "ch-9", Sender: "lead", Recipient: "eng", MessageID: "m-1", Content: "status?",
+	id := uuid.New()
+	ev := events.New(types.MeetMessageSent{
+		MeetID: id, Seq: 2, Sender: "lead", To: []string{"eng"}, Content: "status?", TurnID: "t-1",
 	}, events.TraceContext{})
 	ev.Source = "Lead"
 	ev.Timestamp = time.Now().UTC().Add(-time.Minute)
 
 	env, ok := observe.Envelope(ev)
 	if !ok {
-		t.Fatal("an A2A message did not render as a live envelope")
+		t.Fatal("a meet's message did not render as a live envelope")
 	}
 	live := livestate.New()
 	live.Apply(&env)
 	pushed := live.RecentEvents(0)
-	if len(pushed) != 1 || pushed[0].ChannelID != "ch-9" {
-		t.Fatalf("the live feed row = %+v, want one naming ch-9", pushed)
+	if len(pushed) != 1 || pushed[0].MeetID != id.String() {
+		t.Fatalf("the live feed row = %+v, want one naming meet %s", pushed, id)
 	}
 
 	rec, ok := observe.Record(ev)
 	if !ok {
-		t.Fatal("an A2A message did not render as a store row")
+		t.Fatal("a meet's message did not render as a store row")
 	}
 	if err := log.Append(t.Context(), rec); err != nil {
 		t.Fatalf("append: %v", err)
@@ -776,7 +775,7 @@ func TestALiveRowAndASeededRowNameTheSameChannel(t *testing.T) {
 		t.Fatalf("Seed: %v", err)
 	}
 	rows := seeded.RecentEvents(0)
-	if len(rows) != 1 || rows[0].ChannelID != "ch-9" {
-		t.Errorf("the seeded row = %+v, want it to name ch-9 as the live one did", rows)
+	if len(rows) != 1 || rows[0].MeetID != id.String() {
+		t.Errorf("the seeded row = %+v, want it to name meet %s as the live one did", rows, id)
 	}
 }

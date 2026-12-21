@@ -24,13 +24,18 @@ import (
 // the run's script, and the next job's clear, end a Stop hook and a turn's beat
 // the harness left ([holdStops]).
 
+// holdAnswered is the longest a run that asks waits on the engine's word: it
+// answers within one check interval of a hold's start, at most
+// config.MaxHoldCheckSeconds, plus the last beat before it ([sandbox.HoldBeat])
+// and the ask's own tries, which a second beat covers. Whatever a harness
+// would cut a held run at waits at least this long: a Stop hook's limit
+// ([hookHoldSeconds]), Kimi's idle reclaim ([kimiIdleReclaim]).
+const holdAnswered = config.MaxHoldCheckSeconds*time.Second + 2*sandbox.HoldBeat
+
 // hookHoldSeconds is the limit a run that asks sets on its Stop hook, in
-// seconds: the engine answers within one check interval of a hold's start, at
-// most config.MaxHoldCheckSeconds, plus the last beat before it
-// ([sandbox.HoldBeat]) and the ask's own tries, which a second beat covers. No
-// harness showed a cap of its own below the limit given (7500 s held at 10800,
-// measured); a whole day's hold was not run.
-const hookHoldSeconds = config.MaxHoldCheckSeconds + int(2*sandbox.HoldBeat/time.Second)
+// seconds ([holdAnswered]). No harness showed a cap of its own below the limit
+// given (7500 s held at 10800, measured); a whole day's hold was not run.
+const hookHoldSeconds = int(holdAnswered / time.Second)
 
 // HoldSaid is where a Stop hook keeps the number of the last note it handed
 // over, heard once the next Stop fires.
@@ -74,9 +79,9 @@ func hookHoldArgs(paths Paths, ended bool) []string {
 	return args
 }
 
-// hookCapArgs is the note helper's flags that report the requests a run capped
-// at turnCap has left, counted off what its count reads (count); none for a
-// run with no cap.
+// hookCapArgs is the note helper's flags that report the agent steps a run
+// capped at turnCap has left, counted off what its count reads (count); none
+// for a run with no cap.
 func hookCapArgs(turnCap int, count ...string) []string {
 	if turnCap <= 0 {
 		return nil

@@ -67,6 +67,9 @@ type made struct {
 	// own is the seat's own system user's token, which signs the call; nil
 	// for the company's ([Product.ownOf]).
 	own *token
+	// offered is the tools the calling seat is offered ([growth.Call.Offered]),
+	// which a refusal names a tool to ask with from.
+	offered []string
 }
 
 // toolClass is the class each tool calls with.
@@ -82,11 +85,11 @@ var toolClass = map[string]growth.Class{ToolOperations: growth.ClassRead, ToolRe
 var genericTool = map[growth.Class]string{growth.ClassRead: ToolRead, growth.ClassOperate: ToolOperate,
 	growth.ClassSpend: ToolSpend, growth.ClassPublic: ToolPublish, growth.ClassAdmin: ToolAdmin}
 
-// concrete makes args, a call of tool by handle, concrete: its requests held
-// to their shapes, placed in one of the seat's ad accounts (or, for what no
-// ad account owns, a seat given business_resources), with every object they
-// name held to the seat.
-func (p *Product) concrete(ctx context.Context, handle, tool string, args map[string]any) (made, error) {
+// concrete makes call concrete: its requests held to their shapes, placed in
+// one of the seat's ad accounts (or, for what no ad account owns, a seat given
+// business_resources), with every object they name held to the seat.
+func (p *Product) concrete(ctx context.Context, call growth.Call) (made, error) {
+	handle, args := call.Handle, call.Args
 	seat, err := p.seat(handle)
 	if err != nil {
 		return made{}, err
@@ -101,8 +104,8 @@ func (p *Product) concrete(ctx context.Context, handle, tool string, args map[st
 	if err != nil {
 		return made{}, err
 	}
-	m := made{tool: tool, seat: seat, conn: c, own: own}
-	switch tool {
+	m := made{tool: call.Tool, seat: seat, conn: c, own: own, offered: call.Offered}
+	switch call.Tool {
 	case ToolPause:
 		err = m.statuses(args, "PAUSED")
 	case ToolEnable:
@@ -148,7 +151,7 @@ func (m *made) generic(args map[string]any) error {
 	def, _ := Catalog().Tool(m.tool)
 	r, ok := rowOf()[id]
 	if !ok || !slices.Contains(def.Operations, id) {
-		return Catalog().Outside(m.tool, id, growth.LevelOf(m.seat.Level))
+		return Catalog().Outside(m.tool, id, growth.LevelOf(m.seat.Level), m.offered)
 	}
 	t := target{row: r}
 	var err error

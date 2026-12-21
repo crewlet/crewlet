@@ -36,11 +36,13 @@ func Category(eventType string) (string, bool) { return events.Category(eventTyp
 // field, the value the tag name; they differ only for `role`, `agent_role` in
 // the tags because every filter and index uses that name.
 var tagKeys = map[string]string{
-	"agent_id":   "agent_id",
-	"role":       "agent_role",
-	"task_id":    "task_id",
-	"channel_id": "channel_id",
-	"sender":     "sender",
+	"agent_id": "agent_id",
+	"role":     "agent_role",
+	"task_id":  "task_id",
+	"sender":   "sender",
+	// WHICH MEET between agent seats the row records (internal/meet): every
+	// row of one meet carries it, and node/0088 makes it a column.
+	"meet_id": "meet_id",
 	// The identity of one unit of agent work. Almost every event a turn
 	// publishes carries it — each phase record, the turn's own completion,
 	// a provider fallback, a guard breach, a sandbox suspend and its
@@ -67,8 +69,7 @@ var tagKeys = map[string]string{
 	// and the only identity a re-run reproduces. See ADR-0017.
 	"work_key": "work_key",
 	// WHICH CONVERSATION (a chat thread, a work item, a page) the event
-	// belongs to. channel_id does NOT cover it: it is set on A2A events
-	// alone, never on the phase records carrying the model's reasoning.
+	// belongs to.
 	//
 	// ONE MEANING ACROSS EVERY EVENT TYPE: every payload spelling a field
 	// `conversation_key` holds the conversation IDENTITY, never the inbox
@@ -90,7 +91,7 @@ var tagKeys = map[string]string{
 	// the reason stated there: on a direct message the two differ, and one
 	// tag meaning either is a dimension that answers neither question.
 	"partition_key": "partition_key",
-	// A2A participants, for cross-referencing a channel's traffic.
+	// A record's parties by handle ([seatTagKeys]).
 	"requester": "requester",
 	"target":    "target",
 	"recipient": "recipient",

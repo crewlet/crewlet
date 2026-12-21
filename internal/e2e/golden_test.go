@@ -18,6 +18,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
@@ -34,6 +35,7 @@ import (
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/presence"
+	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/sourcetree"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
@@ -1785,7 +1787,6 @@ func TestTheSeatCanReachItsBuiltins(t *testing.T) {
 	}
 	for _, want := range []string{
 		builtin.LookupColleagueTool, // needs only the turn's org
-		builtin.A2AAskTool,          // needs the channel store and the queue
 		builtin.ListSessionsTool,
 		builtin.ReadSessionTool,
 	} {
@@ -1811,26 +1812,46 @@ func TestAToolActsForTheSeatThatCalledIt(t *testing.T) {
 	if !ok {
 		t.Fatal("lookup_colleague is not registered")
 	}
-	seated, ok := entry.Tool.(tools.SeatCallable)
-	if !ok {
+	if _, ok := entry.Tool.(tools.SeatCallable); !ok {
 		t.Fatalf("%s is a plain Callable, so it cannot know who called it",
 			builtin.LookupColleagueTool)
 	}
 
-	// With a turn: it resolves against that turn's pinned org.
-	res, err := seated.CallForTurn(t.Context(),
-		&turnctx.Turn{Seat: seat, Org: company.Org},
-		map[string]any{"query": "founder"})
-	if err != nil {
-		t.Fatalf("CallForTurn: %v", err)
+	// With a turn: it resolves against that turn's pinned org, called through
+	// a surface bound to the turn, as a runner's is. The human seat's entry
+	// says call_meet will not reach them to a caller offered call_meet, which
+	// would otherwise call a meet nobody joins, and never names it to a
+	// caller not offered it: the surface puts its offer on the call
+	// (ADR-0214). The meet tools join an executor's snapshot as the runner
+	// adds them, over a desk this lookup never calls.
+	turn := &turnctx.Turn{Seat: seat, Org: company.Org}
+	snapshot := company.Tools.Snapshot()
+	for _, entry := range builtin.NewMeetTools(uncalledMeets{}) {
+		var err error
+		if snapshot, err = snapshot.With(entry); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if res.Failed || !strings.Contains(res.Output, "founder") {
-		t.Errorf("lookup failed: %+v", res)
-	}
-	// The human seat's entry must say a2a_ask will not reach them —
-	// otherwise an agent opens a channel no turn ever answers and waits.
-	if !strings.Contains(res.Output, builtin.A2AAskTool) {
-		t.Errorf("a human result does not warn about a2a_ask:\n%s", res.Output)
+	for _, c := range []struct {
+		name  string
+		offer []string
+		warns bool
+	}{
+		{"a caller offered call_meet", []string{builtin.LookupColleagueTool, builtin.CallMeetTool}, true},
+		{"a caller not offered it", []string{builtin.LookupColleagueTool}, false},
+	} {
+		surface := tools.NewSurface(phase.Execute.String(), snapshot, c.offer).ForTurn(turn)
+		res, err := surface.Execute(t.Context(),
+			llm.ToolCall{Name: builtin.LookupColleagueTool, Arguments: map[string]any{"query": "founder"}})
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if res.Failed || !strings.Contains(res.Output, "founder") {
+			t.Errorf("%s: lookup failed: %+v", c.name, res)
+		}
+		if strings.Contains(res.Output, builtin.CallMeetTool) != c.warns {
+			t.Errorf("%s: a human result names call_meet %t, want %t:\n%s", c.name, !c.warns, c.warns, res.Output)
+		}
 	}
 
 	// Without one: refused, not guessed at.
@@ -1838,6 +1859,10 @@ func TestAToolActsForTheSeatThatCalledIt(t *testing.T) {
 		t.Errorf("a seatless call resolved anyway: %+v", res)
 	}
 }
+
+// uncalledMeets is a meet desk no call reaches: its tools are on a surface
+// only so the surface can offer them.
+type uncalledMeets struct{ builtin.MeetDesk }
 
 // withoutExecutorFloor switches off the executor's budget floor
 // (turn_engine.executor_min_budget_tokens) in a golden company document.

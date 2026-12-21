@@ -300,8 +300,8 @@ func NotDeliveredOn(surface string) string {
 }
 
 // citations checks that a delivery claim names calls that actually happened,
-// only where a TOOL was the way to deliver: a colleague's ask is answered by
-// the engine, and an unaddressed turn owes nobody a post, so a citation there
+// only where a TOOL was the way to deliver: a meet is answered in the meet,
+// and an unaddressed turn owes nobody a post, so a citation there
 // would loop a turn that did right.
 //
 // The refusal lists what IS citable: the usual failure is a model naming the

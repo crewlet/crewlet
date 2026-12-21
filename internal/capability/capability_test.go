@@ -94,7 +94,7 @@ func TestASnapshotReadsWhatTheSeatReaches(t *testing.T) {
 	if !slices.Equal(s.NotGranted, []string{"datadog"}) {
 		t.Errorf("not granted = %v", s.NotGranted)
 	}
-	text := capability.YourAccess(s)
+	text := capability.YourAccess(s, nil)
 	for _, want := range []string{
 		"## Your access",
 		"Crewlet narrows every credential you hold to the grant an administrator sets for you in Crewlet",
@@ -132,7 +132,7 @@ func TestAPermissionOnlyTheAppHoldsIsTheGrantsToAdd(t *testing.T) {
 	if got := held.Integrations[1].AppHolds; !maps.Equal(got, map[string]string{"checks": "read", "workflows": "write"}) {
 		t.Fatalf("app holds = %v, want checks read-only and workflows", got)
 	}
-	if text := capability.YourAccess(held); !strings.Contains(text,
+	if text := capability.YourAccess(held, nil); !strings.Contains(text,
 		"Not in your Crewlet grant: Checks (the app already holds it at Read-only, so that waits on "+
 			"nothing at GitHub; Read and write waits on an organization owner accepting it there), "+
 			"Workflows (the app already holds it at Read and write, so nothing at GitHub waits).") {
@@ -189,7 +189,7 @@ func TestYourAccessIsAbsentWithNoIntegration(t *testing.T) {
 	t.Parallel()
 	c := company()
 	c.Integrations = config.Integrations{}
-	if got := capability.YourAccess(capability.Take(input(c))); got != "" {
+	if got := capability.YourAccess(capability.Take(input(c)), nil); got != "" {
 		t.Errorf("Your access = %q, want none", got)
 	}
 	c = company()
@@ -204,7 +204,7 @@ func TestYourAccessIsAbsentWithNoIntegration(t *testing.T) {
 // policies, as YourAccess renders it.
 func TestYourAccessIsInEverySystemPrompt(t *testing.T) {
 	t.Parallel()
-	access := capability.YourAccess(capability.Take(input(company())))
+	access := capability.YourAccess(capability.Take(input(company())), nil)
 	seat := prompts.Seat{Role: &org.Role{Name: "Site Reliability Engineer"},
 		Org: &org.Organization{Name: "Example", Policies: []string{"Only the SRE operates production."}}}
 	for _, in := range []prompts.ExecutorInput{
@@ -263,14 +263,14 @@ func TestYourAccessIsByteStableWhileAccessIs(t *testing.T) {
 		in := input(c)
 		change(c, &in)
 		got := capability.Take(in)
-		if got.Digest() != base.Digest() || capability.YourAccess(got) != capability.YourAccess(base) {
+		if got.Digest() != base.Digest() || capability.YourAccess(got, nil) != capability.YourAccess(base, nil) {
 			t.Errorf("variant %d moved the digest:\n%s\n%s", i, base.JSON(), got.JSON())
 		}
 	}
 	c := company()
 	c.Roles[0].Integrations.Cloudflare.Level = "secure"
 	moved := capability.Take(input(c))
-	if moved.Digest() == base.Digest() || capability.YourAccess(moved) == capability.YourAccess(base) {
+	if moved.Digest() == base.Digest() || capability.YourAccess(moved, nil) == capability.YourAccess(base, nil) {
 		t.Errorf("a level change left the digest and the section as they were")
 	}
 	parsed, err := capability.Parse(base.JSON())
@@ -326,7 +326,7 @@ func TestASnapshotHoldsNoCredential(t *testing.T) {
 		in.Observed[seataccess.LaneCloudflare] = cf
 
 		s := capability.Take(in)
-		rendered := string(s.JSON()) + capability.YourAccess(s) +
+		rendered := string(s.JSON()) + capability.YourAccess(s, nil) +
 			capability.ChangesBlock(capability.Diff(capability.Snapshot{}, s)) +
 			capability.ChangesBlock(capability.Diff(s, capability.Snapshot{}))
 		for _, p := range planted {
@@ -499,7 +499,7 @@ func TestYourAccessListsEachHostsReadCommands(t *testing.T) {
 	t.Parallel()
 	in := input(sshCompany())
 	in.Observed[seataccess.LaneSSH] = seataccess.Observed{Exists: true, Enabled: true}
-	got := capability.YourAccess(capability.Take(in))
+	got := capability.YourAccess(capability.Take(in), nil)
 	for _, want := range []string{"Read commands on api-1: `uptime`", "`sudo -n docker ps`",
 		"`sudo -n docker logs --tail <n> <container>`", "`systemctl status <unit>`"} {
 		if !strings.Contains(got, want) {
@@ -535,7 +535,7 @@ func TestAChangedAllowlistIsSaidAndIsNoChange(t *testing.T) {
 	if was.Digest() != now.Digest() {
 		t.Error("the allowlist alone moved the digest, which unsettles a pending review")
 	}
-	if strings.Contains(capability.YourAccess(now), "docker") {
+	if strings.Contains(capability.YourAccess(now, nil), "docker") {
 		t.Error("Your access still lists docker after the host stopped admitting it")
 	}
 	if changes := capability.Diff(was, now); len(changes) != 0 {

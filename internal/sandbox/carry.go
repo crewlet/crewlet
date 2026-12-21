@@ -519,17 +519,17 @@ type SessionTake struct {
 }
 
 // SessionSpool is the room a take's scrub spools in ([SessionTake.Spool]): a
-// directory of the process's own, so the sweep that removes a crashed
-// process's spools removes the scrub's too; Take, which takes n bytes of the
-// take's room before the spool writes them and refuses past it, and Give,
-// which gives them back as they leave the disk, to the TAKE's room, never the
-// node's, so the take's sealed spools write into what its second reading
-// drained; Rebuild, which reserves n bytes of the node's rebuild room for one
-// session store the first reading sets aside and rebuilds in the directory,
-// waiting for them within ctx, and returns what gives them back; and Spooled,
-// told once the first reading has written all it keeps (again for a take that
-// falls back to a trimmed archive, [CarryFellBack]). Every byte is given back
-// before the take's body ends.
+// directory of the process's own, so the sweep that removes a crashed process's
+// spools removes the scrub's too; Take, which takes n bytes of the take's room
+// before the spool writes them and refuses past it, and Give, which gives them
+// back as they leave the disk, to the TAKE's room, never the node's, so the
+// take's sealed spools write into what its second reading drained; Rebuild,
+// which reserves of the node's rebuild room what a session store of n bytes
+// with its log, set aside by the first reading, takes to rebuild, waiting
+// within ctx, and returns what gives it back; and Spooled, told once the first
+// reading has written all it keeps (again for a take that falls back to a
+// trimmed archive, [CarryFellBack]). Every byte is given back before the take's
+// body ends.
 type SessionSpool struct {
 	Dir     string
 	Take    func(n int64) error

@@ -159,6 +159,12 @@ var contract = []Entry{
 	{"CHAT_SEARCH_PAGE", ReadScalar, "internal/search.TestTheDashboardAsksForTheChatSearchPageTheEngineServes"},
 	{"MAX_READER_MARKS", ReadScalar, "internal/coord.TestTheDashboardsReaderMarkCapIsTheEngines"},
 
+	// meet.ts
+	{"MEET_REASONS", ReadLiteral, "internal/meet.TestTheDashboardKnowsEveryMeetCode"},
+	{"MEET_CLOSE_REASONS", ReadLiteral, "internal/meet.TestTheDashboardKnowsEveryMeetCode"},
+	{"MEET_PARTICIPANT_STATES", ReadLiteral, "internal/meet.TestTheDashboardKnowsEveryMeetCode"},
+	{"MEET_VERDICTS", ReadLiteral, "internal/meet.TestTheDashboardKnowsEveryMeetCode"},
+
 	// named.ts
 	{"NAMED_REF_KINDS", ReadLiteral, "internal/api/queries.TestTheDashboardNamesWhatTheEngineNames"},
 	{"MAX_REFERENCES", ReadScalar, "internal/api/queries.TestTheDashboardNamesWhatTheEngineNames"},
@@ -1319,6 +1325,13 @@ var contract = []Entry{
 		"internal/api/queries.TestTheDelegatedDecisionsScreenReadsWhatTheAnswerSends"},
 	{"DelegatedGiver", ReadUnion, "internal/api/queries.TestTheDelegatedDecisionsScreenReadsWhatTheAnswerSends"},
 	{"DelegatedPath", ReadUnion, "internal/api/queries.TestTheDelegatedDecisionsScreenReadsWhatTheAnswerSends"},
+	// repoConfig.ts
+	{"RepoConfigRoot", ReadInterface, "internal/api/repoconfigapi.TestTheTrustScreensReadWhatTheRoutesSend"},
+	{"RepoConfigTrust", ReadInterface, "internal/api/repoconfigapi.TestTheTrustScreensReadWhatTheRoutesSend"},
+	{"RepoConfigTrustsAnswer", ReadInterface,
+		"internal/api/repoconfigapi.TestTheTrustScreensReadWhatTheRoutesSend"},
+	{"RepoConfigRevokeAnswer", ReadInterface,
+		"internal/api/repoconfigapi.TestTheTrustScreensReadWhatTheRoutesSend"},
 	// growth.ts
 	{"GrowthClass", ReadUnion, "internal/growth.TestTheDashboardReadsTheGrowthWire"},
 	{"GrowthAct", ReadUnion, "internal/growth.TestTheDashboardReadsTheGrowthWire"},

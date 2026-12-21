@@ -17,7 +17,7 @@ import (
 //
 //  1. TRIGGER: the wake names it — a Worklet wake, a code wake on a change
 //     implementing one (ADR-0097), a Jira, GitHub or GitLab issue webhook.
-//  2. ASKED_BY: an answer to a colleague's ask inherits the asker's item.
+//  2. CALLED_BY: a seat a meet's call started inherits the caller's item.
 //  3. RESUME: the parked executor's row recorded it.
 //  4. SOLE_WRITE: the turn's writes committed to exactly one; at completion
 //     only, when "exactly one" is a fact; see [completedWorkItem].
@@ -77,13 +77,23 @@ func workItemOfEvent(ev *events.Event) (*types.WorkItem, types.WorkItemBasis) {
 		}
 		return &item, types.BasisTrigger
 	}
-	if ask, ok := events.DataAs[*types.A2ARequest](ev); ok {
-		if ask.WorkItem == nil || ask.WorkItem.ID == "" {
+	// A MEET'S START is charged to its caller's item: a meet held on a task is
+	// work on it. A COPY: the event is shared with every reader of this
+	// delivery.
+	if start, ok := events.DataAs[*types.MeetStart](ev); ok && start != nil {
+		if start.Message.WorkItem == nil || start.Message.WorkItem.ID == "" {
 			return nil, ""
 		}
-		// A COPY: the event is shared with every reader of this delivery.
-		item := *ask.WorkItem
-		return &item, types.BasisAskedBy
+		item := *start.Message.WorkItem
+		return &item, types.BasisCalledBy
+	}
+	// A MEET'S MESSAGE is work on the item the meet is about, the caller's.
+	if msg, ok := events.DataAs[*types.MeetMessage](ev); ok {
+		if msg.WorkItem == nil || msg.WorkItem.ID == "" {
+			return nil, ""
+		}
+		item := *msg.WorkItem
+		return &item, types.BasisCalledBy
 	}
 	return nil, ""
 }

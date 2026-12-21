@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/repoconfig"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -34,6 +35,12 @@ type checkoutHome struct {
 	// own is the run's own instructions, written ahead of the home's
 	// (Copilot's share its one file), "" for none.
 	own string
+}
+
+// checkoutHolder is a runner that hands the checkouts below its run's start
+// directory what its harness would load at their roots ([checkoutHome]).
+type checkoutHolder interface {
+	checkoutHome(paths Paths) checkoutHome
 }
 
 // gateFile is where [checkoutHome]'s gateCmd writes the gate
@@ -105,6 +112,44 @@ type checkoutSpec struct {
 	// Reserved is the tags no checkout takes beside the seats' namespace: a
 	// prefix the harness refuses a skill's name under.
 	Reserved []string
+	// RepoConfig is, for a harness that loads a checkout's own config only as
+	// a root its run adds, which the launch may add; nil for every other.
+	RepoConfig *checkoutRepoConfig
+}
+
+// checkoutRepoConfig is the helper's launchRepoConfig: the seat's trusts for
+// Harness as the launch handed them (sandbox.RepoConfigLaunch), Unread where
+// it handed none; RuleMax, the most bytes of a rule file the harness keeps;
+// Servers, Hooks and Agent, the MCP server, hook and agent names Crewlet
+// keeps for its own and the run's, which no added checkout may declare; Home,
+// the box home, whose config naming the run's own refuses the start.
+type checkoutRepoConfig struct {
+	Harness repoconfig.Harness `json:"harness"`
+	Unread  bool               `json:"unread,omitempty"`
+	Trusted []checkoutTrust    `json:"trusted,omitempty"`
+	Gitlet  map[string]string  `json:"gitlet,omitempty"`
+	RuleMax int                `json:"ruleMax"`
+	Servers []string           `json:"servers"`
+	Hooks   []string           `json:"hooks"`
+	Agent   string             `json:"agent"`
+	Home    *checkoutRepoHome  `json:"home"`
+}
+
+// checkoutRepoHome is the helper's launchHome: Dir, the box home; Roots, the
+// directories under it the harness loads as a config root; Plugins, those
+// whose plugins alone it loads; Servers, the run's own servers.
+type checkoutRepoHome struct {
+	Dir     string   `json:"dir"`
+	Roots   []string `json:"roots"`
+	Plugins []string `json:"plugins,omitempty"`
+	Agents  []string `json:"agents,omitempty"`
+	Servers []string `json:"servers,omitempty"`
+}
+
+// checkoutTrust is one trusted digest of one repository's config.
+type checkoutTrust struct {
+	RepoKey string `json:"repoKey"`
+	Digest  string `json:"digest"`
 }
 
 // checkoutBudget is the bound a launch's sections share with the text the
@@ -252,8 +297,11 @@ func (h checkoutHome) launchConfig(spec checkoutSpec, repos []string) []byte {
 	if len(spec.Skipped) > 0 {
 		config["skipped"] = spec.Skipped
 	}
+	if spec.RepoConfig != nil {
+		config["repoConfig"] = spec.RepoConfig
+	}
 	launch, _ := json.Marshal(config)
-	return launch // strings, lists, booleans and ints cannot fail to encode
+	return launch // strings, lists, maps of strings, booleans and ints cannot fail to encode
 }
 
 // gate is the part of a run's script that hands the harness its checkouts'
@@ -380,9 +428,14 @@ func (h checkoutHome) compose() string {
 // before it ran.
 func (h checkoutHome) restore() string {
 	q := shellword.Quote
-	ended := fmt.Sprintf(`[ ! -d %[1]s ] || flock -w %[2]d %[1]s/lock touch %[1]s/ended 2> /dev/null || : > %[1]s/ended`,
+	// A state a run left closed is opened, and a lock it left no file (a fifo
+	// would hold flock's open) is never taken; an ended it left a directory
+	// still says the run ended.
+	ended := fmt.Sprintf(`[ ! -d %[1]s ] || [ -L %[1]s ] || { chmod u+rwx -- %[1]s 2> /dev/null; `+
+		`{ [ ! -e %[1]s/lock ] || { [ -f %[1]s/lock ] && [ ! -L %[1]s/lock ]; }; } && `+
+		`flock -w %[2]d %[1]s/lock touch %[1]s/ended 2> /dev/null || : > %[1]s/ended || [ -e %[1]s/ended ]; }`,
 		q(h.state), checkoutEndedWait)
-	return everyStep(ended, h.putBack(), h.removeCopies(), "rm -rf "+q(h.staging()),
+	return everyStep(ended, h.putBack(), h.removeCopies(), removeAny(q(h.staging())),
 		h.removeSiblingStaging())
 }
 
@@ -392,10 +445,11 @@ func (h checkoutHome) restore() string {
 func (h checkoutHome) removeCopies() string {
 	q := shellword.Quote
 	if h.skills == "" { // a home its harness's roots load their skills in place of: nothing is copied
-		return "rm -f " + q(h.copied)
+		return removeAny(q(h.copied))
 	}
-	return fmt.Sprintf(`{ if [ -f %[1]s ]; then while IFS= read -r rl; do case "$rl" in ""|*/*|.|..) ;; *) rm -rf %[2]s/"$rl";; `+
-		`esac; done < %[1]s; fi && rm -f %[1]s; }`, q(h.copied), q(h.skills))
+	return fmt.Sprintf(`{ if %[3]s; then %[4]s; else { if [ -f %[1]s ]; then while IFS= read -r rl; do case "$rl" in ""|*/*|.|..) ;; *) rm -rf %[2]s/"$rl";; `+
+		`esac; done < %[1]s; fi && rm -f %[1]s; }; fi; }`, q(h.copied), q(h.skills), lostFile(q(h.copied)),
+		homeLost(q(h.copied), sandbox.HomeLeftSkills, q(h.skills)))
 }
 
 // checkoutEndedWait is the most seconds restore waits for a firing to let go
@@ -409,7 +463,7 @@ const checkoutEndedWait = codexNestedTimeout
 // run, so the next run's script, ended before its gate remakes the state,
 // prints no line of another run's as its own.
 func (h checkoutHome) dropSkipped() string {
-	return "rm -f " + shellword.Quote(h.state+"/skipped")
+	return removeAny(shellword.Quote(h.state + "/skipped"))
 }
 
 // saySkipped is the shell printing what the run's nested hook left out
@@ -419,7 +473,8 @@ func (h checkoutHome) dropSkipped() string {
 // run's output (measured: Codex 0.171.0, and 0.172.0, keep it nowhere; Claude
 // Code 2.1.330 only in its session transcript).
 func (h checkoutHome) saySkipped() string {
-	return fmt.Sprintf(`if [ -s %[1]s ]; then cat %[1]s >&2; rm -f %[1]s; fi`, shellword.Quote(h.skipped()))
+	return fmt.Sprintf(`if [ -f %[1]s ] && [ ! -L %[1]s ] && [ -s %[1]s ]; then cat %[1]s >&2; rm -f %[1]s; fi`,
+		shellword.Quote(h.skipped()))
 }
 
 // skipped is the run's skip log (internal/notehelper's skippedLog), which
@@ -436,11 +491,35 @@ func (h checkoutHome) putBack() string {
 	}
 	if len(h.agents) == 1 {
 		live := shellword.Quote(h.agents[0])
-		return "{ " + putBackHomeAt(live, h.held) + " && " + h.removeMade(live) + "; }"
+		return "{ " + putBackHomeAt(live, h.held, sandbox.HomeLeftInstructions) + " && " + h.removeMade(live) + "; }"
 	}
-	at := shellword.Quote(h.held + heldLive)
-	return fmt.Sprintf(`{ if [ -f %[1]s ]; then rhl=$(cat %[1]s) && %[2]s && %[3]s && rm -f %[1]s; fi; }`, at,
-		putBackHomeAt(`"$rhl"`, h.held), h.removeMade(`"$rhl"`))
+	q := shellword.Quote
+	at := q(h.held + heldLive)
+	// WHICH CANDIDATE WAS HELD, LOST, or naming no candidate, leaves the held
+	// copy nowhere to go: never written over a file the harness does not read.
+	// The made record goes with it, as no later live may be judged by it.
+	lost := homeLost(strings.Join([]string{at, q(h.held), q(h.held + heldNone), q(h.held + heldLink),
+		q(h.held + heldMade)}, " "),
+		sandbox.HomeLeftInstructions, at)
+	return fmt.Sprintf(`{ if %[4]s; then %[5]s; elif [ -f %[1]s ]; then rhl=$(cat %[1]s) && if %[6]s; then %[2]s && %[3]s && rm -f %[1]s; `+
+		`else %[5]s; fi; fi; }`, at, putBackHomeAt(`"$rhl"`, h.held, sandbox.HomeLeftInstructions), h.removeMade(`"$rhl"`),
+		lostFile(at), lost, h.candidate(`"$rhl"`))
+}
+
+// candidate is the shell test for the shell word live naming one of the home
+// files the harness reads: one of h.agents, or a line of agentsFrom where that
+// is a file of the run's own.
+func (h checkoutHome) candidate(live string) string {
+	q := shellword.Quote
+	if h.agentsFrom != "" {
+		from := q(h.agentsFrom)
+		return `{ [ -f ` + from + ` ] && [ ! -L ` + from + ` ] && grep -Fxq -- ` + live + ` ` + from + `; }`
+	}
+	words := make([]string, len(h.agents))
+	for i, a := range h.agents {
+		words[i] = q(a)
+	}
+	return `{ case ` + live + ` in ` + strings.Join(words, "|") + `) true;; *) false;; esac; }`
 }
 
 // removeMade is the shell removing, once the home file at the shell word live
@@ -449,6 +528,7 @@ func (h checkoutHome) putBack() string {
 // record naming no directory above live, is left alone.
 func (h checkoutHome) removeMade(live string) string {
 	m := shellword.Quote(h.held + heldMade)
-	return fmt.Sprintf(`if [ -f %[1]s ]; then rmt=$(cat %[1]s) && rmd=$(dirname %[2]s) && case $rmd in "$rmt"|"$rmt"/*) `+
-		`while rmdir "$rmd" 2> /dev/null && [ "$rmd" != "$rmt" ]; do rmd=$(dirname "$rmd"); done;; esac; rm -f %[1]s; fi`, m, live)
+	return fmt.Sprintf(`if %[3]s; then %[4]s; elif [ -f %[1]s ]; then rmt=$(cat %[1]s) && rmd=$(dirname %[2]s) && case $rmd in "$rmt"|"$rmt"/*) `+
+		`while rmdir "$rmd" 2> /dev/null && [ "$rmd" != "$rmt" ]; do rmd=$(dirname "$rmd"); done;; esac; rm -f %[1]s; fi`, m, live,
+		lostFile(m), removeAny(m))
 }

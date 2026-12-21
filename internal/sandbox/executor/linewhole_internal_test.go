@@ -365,7 +365,7 @@ func qwenHeldOf(read func(context.Context, io.Reader, []ServedTake, int, int) ([
 
 // qwenNotesAlone is a Qwen Code record's walk for its notes asked no summary.
 func qwenNotesAlone(ctx context.Context, r io.Reader, takes []ServedTake, from, bound int) ([]string, error) {
-	return qwenNotesHeld(ctx, r, takes, from, bound, nil)
+	return qwenNotesHeld(ctx, r, takes, nil, from, bound, nil)
 }
 
 // digestedHeld is read asked of takes whose note's text is their inbox id.

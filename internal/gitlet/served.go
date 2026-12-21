@@ -194,6 +194,15 @@ func (s Served) TurnsMovedCode(ctx context.Context, q TurnsMovedQuery) (map[stri
 	return s.Reader.TurnsMovedCode(ctx, q)
 }
 
+// RepoStatusesOf answers the status of each repository named that holds a row
+// — see [Reader.RepoStatusesOf].
+func (s Served) RepoStatusesOf(ctx context.Context, q RepoStatusQuery) (map[string]RepoStatus, error) {
+	if s.Reader == nil {
+		return nil, errNoReader
+	}
+	return s.Reader.RepoStatusesOf(ctx, q)
+}
+
 // ResolveRef answers one ref of one repository — see [Reader.ResolveRef].
 func (s Served) ResolveRef(ctx context.Context, q RefQuery) (RefAnswer, error) {
 	if s.Reader == nil {

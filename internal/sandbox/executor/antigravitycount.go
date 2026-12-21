@@ -21,11 +21,11 @@ type firingsBeside interface {
 func (AntigravityCLI) firingsFile(paths Paths) string { return paths.AgyFired() }
 
 // agyFiredCount is the live count of a capped [firingsBeside] run: the larger
-// of the stream's count and the requests its box recorded as sent, with the
-// stream's requests no firing records (its summaries', [sandbox.RequestCount]'s
-// Requests past Main). Its collection counts the same way, off the stream
-// whole once the harness is over ([collectedFirings]). An uncapped run records
-// none, and is counted off the stream, as no watch holds it to a cap.
+// of the stream's count and the requests its box recorded as sent, every step
+// the stream counts being one a firing records. Its collection counts the same
+// way, off the stream whole once the harness is over ([collectedFirings]). An
+// uncapped run records none, and is counted off the stream, as no watch holds
+// it to a cap.
 type agyFiredCount struct {
 	harness firingsBeside
 	fired   int
@@ -47,8 +47,7 @@ func (c *agyFiredCount) Read(ctx context.Context, box sandbox.Sandbox,
 	} else {
 		c.fired = max(c.fired, int(n))
 	}
-	return reachOf(stream, sandbox.RequestCount{Requests: c.fired + stream.Requests - stream.Main,
-		InFlight: stream.InFlight}), err
+	return reachOf(stream, sandbox.RequestCount{Requests: c.fired, InFlight: stream.InFlight}), err
 }
 
 // collectedFirings is a capped [firingsBeside] run's count at its collection,

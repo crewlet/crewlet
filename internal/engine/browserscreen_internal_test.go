@@ -139,6 +139,14 @@ type screenedLaunch struct {
 // given, readies first, as New arms a node before its host claims a seat.
 func launchScreened(t *testing.T, browserSeat bool, ensure string, arm func(*Engine)) screenedLaunch {
 	t.Helper()
+	return launchScreenedOffering(t, browserSeat, ensure, arm, nil)
+}
+
+// launchScreenedOffering is [launchScreened] of a run offered surface, nil for
+// one offered no tool.
+func launchScreenedOffering(t *testing.T, browserSeat bool, ensure string, arm func(*Engine),
+	surface *tools.Surface) screenedLaunch {
+	t.Helper()
 	server := httptest.NewServer(http.NotFoundHandler())
 	t.Cleanup(server.Close)
 	bridge := bridgeFor(t, mcpbridge.Options{Clock: fleettime.New(nil, nil), Material: runtoken.OneKey("k", "test-key"), BaseURL: server.URL})
@@ -179,7 +187,11 @@ func launchScreened(t *testing.T, browserSeat bool, ensure string, arm func(*Eng
 	}
 	turn := uuid.NewString()
 	l := launcherOn(e, c, seat, turn)
-	if _, err := l.LaunchExecutor(t.Context(), launchRequest(l, nil)); err != nil {
+	req := launchRequest(l, nil)
+	if surface != nil {
+		req.Surface = surface.ForTurn(l.turn)
+	}
+	if _, err := l.LaunchExecutor(t.Context(), req); err != nil {
 		t.Fatalf("LaunchExecutor: %v", err)
 	}
 	started := jobs.Started()

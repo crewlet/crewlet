@@ -135,3 +135,7 @@ Since [ADR-0127](0127-reading-the-atlas-takes-the-atlas-permission.md) there are
 so no stored row moved. It is the one app an invitation and a person's create do not carry when nothing
 names their access (`iam.OptInApps`, `iam.DefaultApps`): somebody ticks it on purpose, and admin
 includes it as it includes every app.
+
+## Amendment: calling a meet replaces asking a colleague
+
+`a2a_ask` is gone ([ADR-0216](0216-agents-meet-live.md)). Calling a colleague into a meet (`meet.call`) takes its place among the seat-only verbs, so no person takes it, admin included.

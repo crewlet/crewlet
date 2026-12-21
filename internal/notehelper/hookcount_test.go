@@ -18,19 +18,19 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
-// EACH HARNESS REPORTS THE REQUESTS ITS RUN HAS LEFT, off the record the run
-// is counted by: agy's stream's responses and checkpoints done, Muse's traces
-// and compactions' summaries past each record's lines at the launch, its
-// sub-agents' too, a line within the engine's bound read whole and one past it
-// by either end; Grok's agents' steps past each daemon log's size at the
-// launch, a subagent's too, never a request, an unlisted log whole, one gone
-// passed over, none for requests and no step; none uncapped.
+// EACH HARNESS REPORTS WHAT ITS RUN HAS LEFT UNDER ITS CAP, off the record it is
+// counted by: agy's stream's responses done, never a checkpoint; Muse's traces, never
+// its summaries, past each record's lines at the launch, its sub-agents' too, a
+// line past the engine's bound by either end, unknown where a session event's show
+// none; Grok's agents' steps past each daemon log's size at the launch, a subagent's
+// too, never a request, an unlisted log whole, one gone passed over; none uncapped.
 //
-// Mutations: agy's or Muse's line past the bound uncounted, or one within it
-// skipped; agy's checkpoints uncounted, or a step not done; a long line read off
-// its head; Grok's requests counted, a subagent's step not, no step as 0, a log
-// read whole or one gone failing; Muse's earlier lines counted, or its child not.
-func TestEachHarnessReportsTheRequestsItsRunHasLeft(t *testing.T) {
+// Mutations: agy's or Muse's line past the bound uncounted, one within it skipped,
+// or Muse's showing no trace counted as none; agy's checkpoints counted, or a
+// step not done; a long line read off its head; Grok's requests counted, a
+// subagent's not, no step as 0, a log read whole or one gone failing; Muse's
+// earlier lines or summaries counted, its child not.
+func TestEachHarnessReportsWhatItsRunHasLeftUnderItsCap(t *testing.T) {
 	t.Parallel()
 	trace := `{"payload_type":"runtime.session","payload":{"event":{"kind":"model_input_trace_recorded"}}}` + "\n"
 	compaction := `{"payload_type":"runtime.session","payload":{"event":{"kind":"context_compaction_candidate",` +
@@ -44,7 +44,7 @@ func TestEachHarnessReportsTheRequestsItsRunHasLeft(t *testing.T) {
 		fire func(t *testing.T, ask stopAsk) // its Stop, after what the run made
 		want *int
 	}{
-		{name: "agy", want: new(4), fire: func(t *testing.T, ask stopAsk) {
+		{name: "agy", want: new(6), fire: func(t *testing.T, ask stopAsk) {
 			if engineLineBytes != sandbox.MaxFileBytes {
 				t.Errorf("agy's count reads a line whole within %d bytes, the engine's within %d",
 					engineLineBytes, sandbox.MaxFileBytes)
@@ -105,7 +105,7 @@ func TestEachHarnessReportsTheRequestsItsRunHasLeft(t *testing.T) {
 			b := newGrokBox(t)
 			b.fire(t.Context(), ask, b.stop)
 		}},
-		{name: "muse", want: new(4), fire: func(t *testing.T, ask stopAsk) {
+		{name: "muse", want: new(6), fire: func(t *testing.T, ask stopAsk) {
 			f := museStopBox(t)
 			dir := t.TempDir()
 			main := filepath.Join(dir, "session.jsonl")
@@ -114,9 +114,8 @@ func TestEachHarnessReportsTheRequestsItsRunHasLeft(t *testing.T) {
 			}
 			pad := func(n int) string { return strings.Repeat("x", n) }
 			write(t, main, trace+trace+compaction+
-				// Past the engine's bound: a trace by its head, and a completion.
+				// Past the engine's bound: a trace by its head.
 				event(`"kind":"model_input_trace_recorded","input":"`+pad(engineLineBytes)+`"`)+
-				event(`"kind":"model_completed","text":"`+pad(engineLineBytes)+`"`)+
 				// Within it, its kind at neither end: read whole, as the engine reads it.
 				event(`"input":"`+pad(engineLineBytes*2/3)+`","kind":"model_input_trace_recorded","z":"`+pad(32<<10)+`"`))
 			write(t, f.pointer, main+"\n1\n")
@@ -124,6 +123,17 @@ func TestEachHarnessReportsTheRequestsItsRunHasLeft(t *testing.T) {
 			write(t, child, trace+trace)
 			f.limit, f.children = 10, filepath.Join(dir, "children")
 			write(t, f.children, "1 "+child+"\n")
+			fireOn(t.Context(), museHook, f, ask, museStop, museHoldEnv)
+		}},
+		{name: "muse, an event past the bound showing no trace", fire: func(t *testing.T, ask stopAsk) {
+			f := museStopBox(t)
+			main := filepath.Join(t.TempDir(), "session.jsonl")
+			// Past the bound, its kind in the middle: neither end the hook keeps shows it.
+			write(t, main, trace+`{"payload_type":"runtime.session","payload":{"event":{"input":"`+
+				strings.Repeat("x", engineLineBytes)+`","kind":"model_input_trace_recorded","z":"`+
+				strings.Repeat("x", 32<<10)+`"}}}`+"\n")
+			write(t, f.pointer, main+"\n0\n")
+			f.limit = 10
 			fireOn(t.Context(), museHook, f, ask, museStop, museHoldEnv)
 		}},
 	} {
@@ -136,8 +146,8 @@ func TestEachHarnessReportsTheRequestsItsRunHasLeft(t *testing.T) {
 				if len(tries) != 1 {
 					t.Fatalf("the Stop reported %d times, want once", len(tries))
 				}
-				if got := tries[0].report.RequestsLeft; !reflect.DeepEqual(got, tc.want) {
-					t.Errorf("the report has %v requests left, want %v", leftOf(got), leftOf(tc.want))
+				if got := tries[0].report.StepsLeft; !reflect.DeepEqual(got, tc.want) {
+					t.Errorf("the report has %v steps left, want %v", leftOf(got), leftOf(tc.want))
 				}
 			})
 		})
@@ -200,12 +210,12 @@ func TestTheHookCountsEveryRecordedGrokLogsStepsAsTheEngineDoes(t *testing.T) {
 // AN AGY STOP COUNTS THE REQUESTS ITS STREAM HAS NOT WRITTEN YET: while a
 // background command runs, agy's stream stops at the command's `tool ACTIVE`
 // step (measured on 1.5.30), so the Stop counts the PreInvocation firings
-// whose requests were sent, over the run's turns (invocationNum runs on),
-// with the stream's checkpoints, or the stream's own count where that is
-// larger; a firing the cap stops is no request.
+// whose requests were sent, over the run's turns (invocationNum runs on), or
+// the stream's own steps where that is larger, a checkpoint counted by
+// neither; a firing the cap stops is no request.
 //
 // Mutations: the stream alone counted; the firings alone; a capped firing
-// recorded, or none; the checkpoints left off the firings.
+// recorded, or none; the checkpoints counted beside the firings.
 func TestAnAgyStopCountsTheRequestsItsStreamHasNotWrittenYet(t *testing.T) {
 	t.Parallel()
 	frozen := agyStreamLine("user_input", "DONE", "") + agyStreamLine("checkpoint", "DONE", "") +
@@ -217,9 +227,9 @@ func TestAnAgyStopCountsTheRequestsItsStreamHasNotWrittenYet(t *testing.T) {
 		want    int
 	}{
 		{name: "three sent, one stopped at the cap, the stream frozen", stream: frozen,
-			invoked: []int{0, 1, 2, 10}, want: 10 - 3 - 1},
+			invoked: []int{0, 1, 2, 10}, want: 10 - 3},
 		{name: "fewer recorded than the stream shows", stream: frozen + agyStreamLine("agent_response", "DONE", ""),
-			invoked: []int{0}, want: 10 - 3},
+			invoked: []int{0}, want: 10 - 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -239,8 +249,8 @@ func TestAnAgyStopCountsTheRequestsItsStreamHasNotWrittenYet(t *testing.T) {
 				if len(tries) != 1 {
 					t.Fatalf("the Stop reported %d times, want once", len(tries))
 				}
-				if got := tries[0].report.RequestsLeft; leftOf(got) != tc.want {
-					t.Errorf("the report has %v requests left, want %d", leftOf(got), tc.want)
+				if got := tries[0].report.StepsLeft; leftOf(got) != tc.want {
+					t.Errorf("the report has %v steps left, want %d", leftOf(got), tc.want)
 				}
 			})
 		})
@@ -296,7 +306,7 @@ func TestACountThatNeverReadsGivesTheAskUp(t *testing.T) {
 				case !tc.asked && time.Since(start) >= time.Minute:
 					t.Errorf("the ask gave up after %v, want within its first look's bound and a backoff",
 						time.Since(start))
-				case tc.asked && (word.Do != "end" || len(tries) != 1 || leftOf(tries[0].report.RequestsLeft) != 7):
+				case tc.asked && (word.Do != "end" || len(tries) != 1 || leftOf(tries[0].report.StepsLeft) != 7):
 					t.Errorf("counted late, the ask is %+v after %d tries, want asked once with 7 left",
 						word, len(tries))
 				}

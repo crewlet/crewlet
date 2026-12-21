@@ -57,16 +57,18 @@ const (
 
 	// --- a colleague's ordinary work -------------------------------- //
 	//
-	// AN ASK IS AN AGENT'S, the only one in this block: it spends the
-	// colleague seat's turn — see [rule.seatOnly].
-	ActionColleagueAsk Action = toolname.A2AAsk
-	ActionWorkCreate   Action = toolname.CreateWorkItem
-	ActionWorkUpdate   Action = "update_work_item"
-	ActionWorkComment  Action = toolname.CommentOnWorkItem
-	ActionWorkMerge    Action = "merge_work_item"
-	ActionPageCreate   Action = "write_page"
-	ActionPageSave     Action = "save_page"
-	ActionPageComment  Action = "comment_on_page"
+	// A MEET'S CALL IS AN AGENT'S, the only one in this block: it spends each
+	// called seat's turn — see [rule.seatOnly]. It is DOTTED: whom a seat may
+	// call, which the engine asks seat by seat (docs/concepts/meets.md), never
+	// a tool's gate.
+	ActionMeetCall    Action = "meet.call"
+	ActionWorkCreate  Action = toolname.CreateWorkItem
+	ActionWorkUpdate  Action = "update_work_item"
+	ActionWorkComment Action = toolname.CommentOnWorkItem
+	ActionWorkMerge   Action = "merge_work_item"
+	ActionPageCreate  Action = "write_page"
+	ActionPageSave    Action = "save_page"
+	ActionPageComment Action = "comment_on_page"
 	// Keeping a file in a project is ordinary work, as filing an item is.
 	ActionFileWrite Action = "write_project_file"
 	// A WATCH IS AN ITEM'S OWN WAIT: the tool takes the app, and registering
@@ -1524,10 +1526,9 @@ var rules = map[Action]rule{
 	// A SEAT ASKING FOR ACCESS is posted through the work comment's own gate;
 	// the grant is a person's write.
 	ActionRequestAccess: {class: ClassSelf, seatOnly: true, recency: iam.RecencyAny, assist: AssistApprove},
-	// AN ASK IS AN AGENT'S, whichever apps it uses: it spends a colleague
-	// seat's turn, and the ROLE decides which seats are offered it
-	// ([rule.seatOnly]).
-	ActionColleagueAsk: {class: ClassEverybody, seatOnly: true, recency: iam.RecencyAny,
+	// A MEET'S CALL IS AN AGENT'S, whichever apps it uses: it spends each
+	// called seat's turn ([rule.seatOnly]).
+	ActionMeetCall: {class: ClassEverybody, seatOnly: true, recency: iam.RecencyAny,
 		assist: AssistApprove},
 
 	// --- whether a seat works, and what its turn is doing ------------- //
@@ -1756,8 +1757,8 @@ var rules = map[Action]rule{
 	// read ([ActionFleetHealthRead]): the grant decides what, this row for whom.
 	ActionSSHRequester:    {class: ClassEverybody, recency: iam.RecencyAny, assist: AssistRead},
 	ActionGrowthRequester: {class: ClassEverybody, recency: iam.RecencyAny, assist: AssistRead},
-	// THE COMPANY-WIDE TRAIL (events, turns, phases, agent-to-agent channels,
-	// the identity estate's audit) is admin's; one seat's trail is its lead's
+	// THE COMPANY-WIDE TRAIL (events, turns, phases, meets, the
+	// identity estate's audit) is admin's; one seat's trail is its lead's
 	// too ([ActionSeatTrailRead]).
 	ActionAuditRead: {class: ClassAdmin, recency: iam.RecencyAny, assist: AssistRead},
 
@@ -2195,7 +2196,8 @@ var assistantNever = sync.OnceValue(func() map[Action]neverEntry {
 			"administrator's own, recorded beside their name", tellOwn},
 		ActionArtifactReady: {"render telemetry an open frame reports; a grant renders nothing, " +
 			"so its report would falsify the service objective", tellReady},
-		ActionColleagueAsk: {"an agent seat's own verb, which no person takes", tellSeat},
+		ActionMeetCall: {"an agent seat's own verb: a person is asked on the work, and calls no meet",
+			tellSeat},
 		ActionWithdrawAsk: {"an agent seat's own verb: a person resolves their own question from its " +
 			"work item, and withdraws nothing an agent's run waits on", tellSeat},
 		ActionRequestAccess: {"an agent seat's own verb: a person changes an agent's access in the " +

@@ -3,20 +3,17 @@ package engine
 import (
 	"cmp"
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"unicode/utf8"
 
-	"github.com/google/uuid"
-
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/runner"
-	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
+	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/authz/orgchart"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -31,11 +28,10 @@ import (
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
-// The runs in flight around an executor's run, as it sees and reaches them
-// (ADR-0176): the read its launch's brief lists and `list_runs` answers, a
-// message `message_run` files on another run's record as an item of its own
-// sealed in [SteerRunDomain], and the park `wait_for_run` records, answered by
-// this node once the run waited for leaves its seat's slots (runwaits.go).
+// The runs in flight around an executor's run, as it sees and waits on them
+// (ADR-0176): the read its launch's brief lists and `list_runs` answers, and the
+// park `wait_for_run` records, answered by this node once the run waited for
+// leaves its seat's slots (runwaits.go).
 // Every refusal is decided here, on the rows; the tools only word the call.
 
 // runsDesk is the engine's [builtin.RunsDesk] and the runner's
@@ -55,7 +51,7 @@ var (
 	_ runner.RunsAround = (*runsDesk)(nil)
 )
 
-// newRunsDesk is the desk and its three tools, nil without an engine.
+// newRunsDesk is the desk and its two tools, nil without an engine.
 func newRunsDesk(e *Engine) *runsDesk {
 	if e == nil {
 		return nil
@@ -67,7 +63,7 @@ func newRunsDesk(e *Engine) *runsDesk {
 	return d
 }
 
-// Tools is the three tools a run is offered while runs are in flight around it.
+// Tools is the two tools a run is offered while runs are in flight around it.
 func (d *runsDesk) Tools() []tools.Callable { return d.tools }
 
 // maxRunTitleRunes bounds the title a run is listed by: the first line of what
@@ -77,13 +73,12 @@ func (d *runsDesk) Tools() []tools.Callable { return d.tools }
 const maxRunTitleRunes = 120
 
 // runCallOutcome is what became of one call of the run tools, the
-// [metrics.SeatRunCalls] counter's `outcome`: listed, sent, waited, resumed,
-// failed, or refused for a [builtin.RunRefusal] ("refused_" and its reason).
+// [metrics.SeatRunCalls] counter's `outcome`: listed, waited, resumed, failed,
+// or refused for a [builtin.RunRefusal] ("refused_" and its reason).
 type runCallOutcome string
 
 const (
 	runListed  runCallOutcome = "listed"
-	runSent    runCallOutcome = "sent"
 	runWaited  runCallOutcome = "waited"
 	runResumed runCallOutcome = "resumed"
 	runFailed  runCallOutcome = "failed"
@@ -95,7 +90,7 @@ func refusedOutcome(reason builtin.RunRefusal) runCallOutcome {
 }
 
 // runCallOutcomes is every outcome but a refusal's.
-var runCallOutcomes = []runCallOutcome{runListed, runSent, runWaited, runResumed, runFailed}
+var runCallOutcomes = []runCallOutcome{runListed, runWaited, runResumed, runFailed}
 
 // Valid reports whether o is one this build counts.
 func (o runCallOutcome) Valid() bool {
@@ -106,19 +101,18 @@ func (o runCallOutcome) Valid() bool {
 	return ok && builtin.RunRefusal(reason).Valid()
 }
 
-// runCallTool is the counter's `tool`: one of the three, or the engine's answer
+// runCallTool is the counter's `tool`: one of the two, or the engine's answer
 // to a wait.
 type runCallTool string
 
 const (
-	runToolList    runCallTool = runCallTool(builtin.ListRunsTool)
-	runToolMessage runCallTool = runCallTool(builtin.MessageRunTool)
-	runToolWait    runCallTool = runCallTool(builtin.WaitForRunTool)
-	runToolAnswer  runCallTool = "wait_answered"
+	runToolList   runCallTool = runCallTool(builtin.ListRunsTool)
+	runToolWait   runCallTool = runCallTool(builtin.WaitForRunTool)
+	runToolAnswer runCallTool = "wait_answered"
 )
 
 // runCallTools is every `tool` the counter counts.
-var runCallTools = []runCallTool{runToolList, runToolMessage, runToolWait, runToolAnswer}
+var runCallTools = []runCallTool{runToolList, runToolWait, runToolAnswer}
 
 // Valid reports whether t is one this build counts.
 func (t runCallTool) Valid() bool { return slices.Contains(runCallTools, t) }
@@ -139,10 +133,10 @@ func (d *runsDesk) count(ctx context.Context, tool runCallTool, outcome runCallO
 	log.InfoContext(ctx, "seat_run_call", attrs...)
 }
 
-// refuse is the refusal for reason, said as said, counted for tool.
-func (d *runsDesk) refuse(ctx context.Context, tool runCallTool, caller, target string,
-	reason builtin.RunRefusal, said string) error {
-	d.count(ctx, tool, refusedOutcome(reason), caller, target, nil)
+// refuse is a wait's refusal for reason, said as said: only a wait is refused.
+func (d *runsDesk) refuse(ctx context.Context, caller, target string, reason builtin.RunRefusal,
+	said string) error {
+	d.count(ctx, runToolWait, refusedOutcome(reason), caller, target, nil)
 	return &builtin.RunRefused{Reason: reason, Said: said}
 }
 
@@ -400,160 +394,6 @@ func titleOf(task string) string {
 	return string([]rune(line)[:maxRunTitleRunes]) + "…"
 }
 
-// runMessageNamespace derives a message's id from its sender's turn and job,
-// its target and its words, so a retried call files one message.
-var runMessageNamespace = uuid.MustParse("4f7c2a1e-8b3d-5c6e-9a0f-1d2e3f4a5b6c")
-
-// runMessageID is the id of the message text that job of sender sends target.
-func runMessageID(sender, job, target, text string) string {
-	digest := sha256.Sum256([]byte(text))
-	return "msg-" + uuid.NewSHA1(runMessageNamespace,
-		[]byte(sender+"/"+job+"/"+target+"/"+fmt.Sprintf("%x", digest))).String()
-}
-
-// Message files text from turnID's job on target's run as an item of its own
-// (ADR-0176): only between two runs of one requester, to a run working under a
-// harness that reads notes, never to the caller, within the sending job's
-// [sandbox.MaxJobRunSends] and the receiving job's
-// [sandbox.MaxJobRunMessages]. The send is counted before the filing, and
-// given back where the filing is refused, so no message is counted twice nor
-// sent past the bound.
-func (d *runsDesk) Message(ctx context.Context, turnID, job, target, text string) error {
-	caller, runs, err := d.seatRuns(ctx, turnID)
-	switch {
-	case err != nil:
-		d.count(ctx, runToolMessage, runFailed, turnID, target, err)
-		return fmt.Errorf("engine: reading the runs around run %s: %w", turnID, err)
-	case caller == nil:
-		return d.refuse(ctx, runToolMessage, turnID, target, builtin.RunRefusedCallerDone,
-			"This run's record is gone, so it sends nothing now. End your turn.")
-	case target == turnID:
-		return d.refuse(ctx, runToolMessage, turnID, target, builtin.RunRefusedSelf,
-			"That turn is this run's own: a message goes to another run.")
-	}
-	run, ok := runs[target]
-	if !ok {
-		return d.refuse(ctx, runToolMessage, turnID, target, builtin.RunRefusedUnknown,
-			"No run in flight around this one has turn "+target+": call `"+builtin.ListRunsTool+
-				"` for the runs there are.")
-	}
-	if refusal := d.messageRefusal(ctx, *caller, run); refusal != nil {
-		return refusal
-	}
-	return d.file(ctx, *caller, run, job, text)
-}
-
-// messageRefusal is why run takes no message from caller's run, nil where it
-// does: another requester's, not working, or under a harness reading no notes.
-func (d *runsDesk) messageRefusal(ctx context.Context, caller, run sandbox.PendingRun) error {
-	switch {
-	case sandbox.PinApart(caller, run):
-		return d.refuse(ctx, runToolMessage, caller.TurnID, run.TurnID, builtin.RunRefusedRequester,
-			"Run "+run.TurnID+" works for your requester under other permissions than this run's: each run "+
-				"is held to the apps its own hand-on carried for them, so no message passes between the two. If "+
-				"its work bears on yours, say it in your final reply.")
-	case !sandbox.SameRequester(caller, run):
-		return d.refuse(ctx, runToolMessage, caller.TurnID, run.TurnID, builtin.RunRefusedRequester,
-			"Run "+run.TurnID+" works for another requester. A run's words carry its requester's data, and no "+
-				"label decides whom data is for, so no message passes between runs working for different "+
-				"people. If its work bears on yours, tell your requester instead: say it in your final reply.")
-	case run.AgentHandle != caller.AgentHandle && !d.reaches(ctx, caller.AgentHandle, run.AgentHandle):
-		return d.refuse(ctx, runToolMessage, caller.TurnID, run.TurnID, builtin.RunRefusedUnreachable,
-			unreachableSaid(run))
-	case run.Ending == nil && run.WaitsOnOwnCalls() && !slices.Contains(sandbox.ItemStatuses, run.Status):
-		return d.refuse(ctx, runToolMessage, caller.TurnID, run.TurnID, builtin.RunRefusedNotWorking,
-			"Run "+run.TurnID+" is between its steps, carried on at once from a call of its own, and a message "+
-				"reaches a run only while it works. Send it again in a moment.")
-	case run.Ending != nil || !slices.Contains(sandbox.ItemStatuses, run.Status):
-		return d.refuse(ctx, runToolMessage, caller.TurnID, run.TurnID, builtin.RunRefusedNotWorking,
-			"Run "+run.TurnID+" is "+strings.ReplaceAll(string(sandbox.StageOf(run)), "_", " ")+", not working "+
-				"now, and a message reaches a run only while it works. Leave it to its requester, or wait for it "+
-				"with `"+builtin.WaitForRunTool+"` where your work has to come after its.")
-	case !d.takesMessages(run):
-		return d.refuse(ctx, runToolMessage, caller.TurnID, run.TurnID, builtin.RunRefusedHarness,
-			"Run "+run.TurnID+"'s harness reads no message between its steps, so nothing you send reaches it.")
-	}
-	return nil
-}
-
-// file counts the send, seals text as caller's message to run's current job
-// and files it, giving the send back where the filing is refused.
-func (d *runsDesk) file(ctx context.Context, caller, run sandbox.PendingRun, job, text string) error {
-	rt, steers := d.engine.sandbox.Load(), d.engine.runSteers
-	if rt == nil || steers == nil {
-		err := errors.New("engine: this node holds no run steers to file a message with")
-		d.count(ctx, runToolMessage, runFailed, caller.TurnID, run.TurnID, err)
-		return err
-	}
-	id := runMessageID(caller.TurnID, job, run.TurnID, text)
-	if heldAlready(run, id) {
-		// A RETRY of a message filed: it is one message, counted once.
-		d.count(ctx, runToolMessage, runSent, caller.TurnID, run.TurnID, nil)
-		return nil
-	}
-	if err := rt.pending.CountRunSend(ctx, caller.TurnID, job, 1); err != nil {
-		switch {
-		case errors.Is(err, sandbox.ErrRunSendsSpent):
-			return d.refuse(ctx, runToolMessage, caller.TurnID, run.TurnID, builtin.RunRefusedBound,
-				fmt.Sprintf("This launch has sent %d messages to other runs, the most one sends. Nothing was "+
-					"sent: carry on, and say what is left in your final reply.", sandbox.MaxJobRunSends))
-		case errors.Is(err, sandbox.ErrWakeClosed):
-			return d.refuse(ctx, runToolMessage, caller.TurnID, run.TurnID, builtin.RunRefusedCallerDone,
-				"This run is no longer working in the launch that called, so it sends nothing. End your turn.")
-		}
-		d.count(ctx, runToolMessage, runFailed, caller.TurnID, run.TurnID, err)
-		return fmt.Errorf("engine: counting run %s's message: %w", caller.TurnID, err)
-	}
-	// THE REQUESTER RIDES THE MESSAGE as an ask's does (ADR-0109): composed
-	// from the sending run's row, never from what its model wrote.
-	w := steer.Wake{ID: id, By: sandbox.RequesterName(caller), At: d.engine.now().UTC(), Text: text,
-		WorkingFor: notify.WorkingForKey(sandbox.CarrierOf(caller)),
-		Label:      provenance.Executor(caller.AgentHandle), FromRun: caller.TurnID, FromSeat: caller.AgentHandle}
-	err := steers.fileRunMessage(ctx, run.TurnID, run.LaunchID, w)
-	if err == nil {
-		d.count(ctx, runToolMessage, runSent, caller.TurnID, run.TurnID, nil)
-		return nil
-	}
-	if back := rt.pending.CountRunSend(context.WithoutCancel(ctx), caller.TurnID, job, -1); back != nil {
-		log.WarnContext(ctx, "seat_run_send_kept", "turn_id", caller.TurnID, "target", run.TurnID,
-			"error", back.Error(), "detail", "a message no run took is still counted against the launch's bound")
-	}
-	switch {
-	case errors.Is(err, sandbox.ErrRunMessagesSpent), errors.Is(err, sandbox.ErrWakesSpent),
-		errors.Is(err, sandbox.ErrWakeTooLarge):
-		return d.refuse(ctx, runToolMessage, caller.TurnID, run.TurnID, builtin.RunRefusedBound,
-			fmt.Sprintf("Run %s takes no more messages in this launch: it holds %d from other runs, or every "+
-				"message its record carries. Nothing was sent.", run.TurnID, sandbox.MaxJobRunMessages))
-	case errors.Is(err, sandbox.ErrWakeClosed):
-		return d.refuse(ctx, runToolMessage, caller.TurnID, run.TurnID, builtin.RunRefusedNotWorking,
-			"Run "+run.TurnID+" stopped working before your message reached it. Nothing was sent.")
-	}
-	d.count(ctx, runToolMessage, runFailed, caller.TurnID, run.TurnID, err)
-	return fmt.Errorf("engine: filing run %s's message for run %s: %w", caller.TurnID, run.TurnID, err)
-}
-
-// heldAlready reports whether run's record holds the message named id.
-func heldAlready(run sandbox.PendingRun, id string) bool {
-	return slices.ContainsFunc(run.Steer.Notes, func(n sandbox.RunNote) bool {
-		return n.IsWake() && slices.ContainsFunc(n.Wake.Wakes, func(w sandbox.SealedWake) bool { return w.ID == id })
-	})
-}
-
-// fileRunMessage seals w, a message from another run, for job of turnID's run
-// and files it ([sandbox.PendingStore.FileWake]): never cut, a seal past an
-// item's bytes refused.
-func (s *runSteers) fileRunMessage(ctx context.Context, turnID, job string, w steer.Wake) error {
-	sealed, err := s.sealWake(turnID, job, w)
-	if err != nil {
-		return err
-	}
-	if len(sealed.Sealed) > sandbox.MaxWakeItemBytes {
-		return fmt.Errorf("engine: message %s for run %s: %w", w.ID, turnID, sandbox.ErrWakeTooLarge)
-	}
-	_, err = s.store.FileWake(ctx, turnID, sandbox.WakeFiling{Launch: job, Wake: sealed})
-	return err
-}
-
 // Wait records turnID's job parking until target leaves its seat's slots
 // (ADR-0176): on a run of its seat holding a slot, never the caller, never one
 // that waits on the caller however many runs between; the run's requester is
@@ -565,41 +405,41 @@ func (d *runsDesk) Wait(ctx context.Context, turnID, job, target, reason, branch
 		d.count(ctx, runToolWait, runFailed, turnID, target, err)
 		return fmt.Errorf("engine: reading the runs around run %s: %w", turnID, err)
 	case caller == nil:
-		return d.refuse(ctx, runToolWait, turnID, target, builtin.RunRefusedCallerDone,
+		return d.refuse(ctx, turnID, target, builtin.RunRefusedCallerDone,
 			"This run's record is gone, so it waits on nothing. End your turn.")
 	case target == turnID:
-		return d.refuse(ctx, runToolWait, turnID, target, builtin.RunRefusedSelf,
+		return d.refuse(ctx, turnID, target, builtin.RunRefusedSelf,
 			"That turn is this run's own: a run waits for another.")
 	}
 	run, ok := runs[target]
 	switch {
 	case !ok:
-		return d.refuse(ctx, runToolWait, turnID, target, builtin.RunRefusedUnknown,
+		return d.refuse(ctx, turnID, target, builtin.RunRefusedUnknown,
 			"No run in flight around this one has turn "+target+": call `"+builtin.ListRunsTool+
 				"` for the runs there are.")
 	case run.AgentHandle != caller.AgentHandle && sandbox.PinApart(*caller, run):
-		return d.refuse(ctx, runToolWait, turnID, target, builtin.RunRefusedRequester,
+		return d.refuse(ctx, turnID, target, builtin.RunRefusedRequester,
 			"Run "+target+" is another seat's, working for your requester under other permissions than this "+
 				"run's: a run waits on another seat's run only where both work for one requester under the "+
 				"same permissions. Tell your requester instead.")
 	case run.AgentHandle != caller.AgentHandle && !sandbox.SameRequester(*caller, run):
-		return d.refuse(ctx, runToolWait, turnID, target, builtin.RunRefusedRequester,
+		return d.refuse(ctx, turnID, target, builtin.RunRefusedRequester,
 			"Run "+target+" is another seat's, working for another requester: a run waits on another seat's "+
 				"run only where both work for one requester. Tell your requester instead.")
 	case run.AgentHandle != caller.AgentHandle && !d.reaches(ctx, caller.AgentHandle, run.AgentHandle):
-		return d.refuse(ctx, runToolWait, turnID, target, builtin.RunRefusedUnreachable, unreachableSaid(run))
+		return d.refuse(ctx, turnID, target, builtin.RunRefusedUnreachable, unreachableSaid(run))
 	case !slices.Contains(sandbox.Holding, run.Status) && !run.WaitsOnOwnCalls():
 		// A RUN PARKED ON ITS OWN CALLS is carried straight on, so it is
 		// waited for as a working one (internal/sandbox's callwait.go).
-		return d.refuse(ctx, runToolWait, turnID, target, builtin.RunRefusedNotWorking,
+		return d.refuse(ctx, turnID, target, builtin.RunRefusedNotWorking,
 			"Run "+target+" is "+strings.ReplaceAll(string(sandbox.StageOf(run)), "_", " ")+", so it holds no "+
 				"slot of its seat, and nothing says when it would carry on. Carry on with your own work, or ask "+
 				"your requester.")
 	case d.waitCycle(ctx, turnID, target, withRun(runs, *caller)):
-		return d.refuse(ctx, runToolWait, turnID, target, builtin.RunRefusedCycle,
+		return d.refuse(ctx, turnID, target, builtin.RunRefusedCycle,
 			"Run "+target+" waits, directly or through other runs, on this one: waiting for it would leave "+
-				"each run waiting on the other. Carry on with your own work, or tell it what you need with `"+
-				builtin.MessageRunTool+"`.")
+				"each run waiting on the other. Carry on with your own work, and say what you need from it in "+
+				"your final reply.")
 	}
 	ask := sandbox.Ask{Question: sandbox.RunWaitQuestion(reason), Branch: branch,
 		Context: "This run waits for run " + target + " of " + run.AgentHandle + " to leave its seat's slots; " +
@@ -609,7 +449,7 @@ func (d *runsDesk) Wait(ctx context.Context, turnID, job, target, reason, branch
 	if invalid := ask.Validate(); invalid != nil {
 		// THE RUN'S BRANCH, the one thing it wrote that the ask checks beside
 		// the reason the tool held already.
-		return d.refuse(ctx, runToolWait, turnID, target, builtin.RunRefusedInvalid,
+		return d.refuse(ctx, turnID, target, builtin.RunRefusedInvalid,
 			"The wait was refused: "+invalid.Error()+". Nothing was recorded.")
 	}
 	rt := d.engine.sandbox.Load()
@@ -619,11 +459,11 @@ func (d *runsDesk) Wait(ctx context.Context, turnID, job, target, reason, branch
 		d.count(ctx, runToolWait, runFailed, turnID, target, err)
 		return fmt.Errorf("engine: recording run %s's wait: %w", turnID, err)
 	case outcome == sandbox.AskAlreadyAsked:
-		return d.refuse(ctx, runToolWait, turnID, target, builtin.RunRefusedCallerDone,
+		return d.refuse(ctx, turnID, target, builtin.RunRefusedCallerDone,
 			"This run already asked a question, or waits on a run or on a call of its own, in this launch, and "+
 				"that stands. End your turn.")
 	case outcome != sandbox.AskRecorded:
-		return d.refuse(ctx, runToolWait, turnID, target, builtin.RunRefusedCallerDone,
+		return d.refuse(ctx, turnID, target, builtin.RunRefusedCallerDone,
 			"This run is no longer working in the launch that called, so it waits on nothing. End your turn.")
 	}
 	d.count(ctx, runToolWait, runWaited, turnID, target, nil)
@@ -653,11 +493,11 @@ func otherSeat(a aroundRun) int {
 // unreachableSaid is why run, another seat's, cannot be reached from the
 // caller's.
 func unreachableSaid(run sandbox.PendingRun) string {
-	return "Run " + run.TurnID + " is " + run.AgentHandle + "'s, which your seat may not reach as a colleague's " +
-		"ask does: tell your requester what bears on its work instead."
+	return "Run " + run.TurnID + " is " + run.AgentHandle + "'s, which your seat may not call into a meet: " +
+		"tell your requester what bears on its work instead."
 }
 
-// reaches reports whether from's seat may reach to's as a colleague's ask does
+// reaches reports whether from's seat may reach to's as a meet's call does
 // (ADR-0176's amendment), in the chart this node runs now ([reachesIn]).
 func (d *runsDesk) reaches(ctx context.Context, from, to string) bool {
 	c := d.engine.Company()
@@ -672,20 +512,21 @@ func (d *runsDesk) reaches(ctx context.Context, from, to string) bool {
 	return ok
 }
 
-// reachesIn is the A2A reachability `a2a_ask` is held to, asked of o for one
-// seat reaching another: the seat to is an agent's the A2A directory addresses
-// ([agentSeats]), never from's own, and the chart's authority offers from's
-// seat the ask's verb, as the tool's gate decides it ([builtin.Admits]).
+// reachesIn is whether from's seat may call to's into a meet, asked of o: the
+// seat to is an agent's, never from's own, and the chart's authority offers
+// from's seat the call's verb ([authz.ActionMeetCall], decided as
+// [builtin.Admits] decides a tool's). A run's wait for another seat's run is
+// held to it too.
 func reachesIn(ctx context.Context, o *org.Organization, from, to string, fleet fleettime.Clock) (bool, error) {
 	seat := o.SeatByHandle(from)
 	if seat == nil || from == to {
 		return false, nil
 	}
-	if _, agent := (agentSeats{org: o}).SeatInbox(to); !agent {
+	if _, agent := o.AgentIDFor(o.AgentSeatByHandle(to)); !agent {
 		return false, nil
 	}
 	ctx = iam.WithPrincipal(ctx, turnctx.SeatPrincipal(o, seat))
-	switch err := builtin.Admits(ctx, builtin.Decide(orgchart.Of(o), fleet), builtin.A2AAskTool); {
+	switch err := builtin.Admits(ctx, builtin.Decide(orgchart.Of(o), fleet), string(authz.ActionMeetCall)); {
 	case err == nil:
 		return true, nil
 	case errors.Is(err, builtin.ErrRefused):

@@ -124,7 +124,7 @@ func chatLinePastTheBoundOnItsMedia(t *testing.T) {
 		t.Errorf("a 100 MiB medium fails the count: %v", err)
 	}
 	var s summaryRead
-	if _, err := qwenNotesHeld(t.Context(), strings.NewReader(qwenMediaLines(12 << 20)[3]+"\n"), nil, 0, maxLineBytes,
+	if _, err := qwenNotesHeld(t.Context(), strings.NewReader(qwenMediaLines(12 << 20)[3]+"\n"), nil, nil, 0, maxLineBytes,
 		&s); err != nil || s.reading().Unread != "" || s.reading().Text == "" {
 		t.Errorf("a Qwen Code compaction holding media reads its summary %+v (%v), want it read", s.reading(), err)
 	}
@@ -132,7 +132,7 @@ func chatLinePastTheBoundOnItsMedia(t *testing.T) {
 		note := `{"type":"user","subtype":"mid_turn_user_message","message":{"role":"user","parts":[{"text":` +
 			boundedQuoted("\n"+qwenNoteFraming+"one") + `}]}}`
 		record := line + "\n" + note + "\n" + qwenRecord("assistant", `{"text":"ok"}`) + "\n"
-		held, err := qwenNotesHeld(t.Context(), strings.NewReader(record), noteOne, 0, maxLineBytes, nil)
+		held, err := qwenNotesHeld(t.Context(), strings.NewReader(record), noteOne, nil, 0, maxLineBytes, nil)
 		if err != nil || len(held) != 1 {
 			t.Errorf("a Qwen Code collection holds %v (%v) past %.60q, want the note", held, err, line)
 		}
@@ -290,7 +290,7 @@ func TestReadingAChatLinesMediaHoldsNoneOfIt(t *testing.T) {
 		{"Qwen Code's collection", func(ctx context.Context, n int) func() error {
 			body := []byte(qwenMediaLines(n)[2] + "\n")
 			return func() error {
-				_, err := qwenNotesHeld(ctx, bytes.NewReader(body), noteOne, 0, maxLineBytes, nil)
+				_, err := qwenNotesHeld(ctx, bytes.NewReader(body), noteOne, nil, 0, maxLineBytes, nil)
 				return err
 			}
 		}},

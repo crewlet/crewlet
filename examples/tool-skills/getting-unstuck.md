@@ -8,7 +8,7 @@ trigger:
     - tool: slack_conversations_add_message
     - tool: comment_on_work_item
     - tool: comment_on_page
-    - tool: a2a_ask
+    - tool: call_meet
 phases: [execute, review]
 required: false
 title: Getting unstuck — manager handoff
@@ -60,7 +60,7 @@ Hand off on the surface where the problem already lives. The audit trail belongs
 | Page review | Comment on the page | `comment_on_page` + @-mention them by handle — a page does not subscribe its commenters, so a mention is the only thing that reaches anybody |
 | Merge request | Comment on the MR / request review | Your code-host MCP comment tool + mention |
 | Cross-team coordination | Their team's channel | See `channel-discovery` skill |
-| Tight-loop mechanical sync | A2A | `a2a_ask` (only when the other side is also an agent and the question is short / mechanical) |
+| A question to settle live with an agent manager | A meet | `call_meet`, then post the outcome where the problem lives (only when the other side is also an agent) |
 
 Your manager's handle is in your identity prompt under **Your manager**.  If your role has no defined manager, hand off in your team's channel (also in the identity prompt) so any peer can pick it up.
 
@@ -78,7 +78,7 @@ A handoff message must include all four:
 - ❌ Asking for help without saying what you tried.
 - ❌ Asking the same person on multiple surfaces (a chat DM + a work-item comment) — pick one.
 - ❌ Pinging the team channel for a question only one person can answer — DM that person.
-- ❌ Using A2A for a complex / strategic question — the conversation disappears from any human surface.
+- ❌ Closing a meet without posting its outcome where the work lives — the exchange reaches no human surface.
 - ❌ Reaching for a colleague because you don't want to think harder.  Re-plan first.
 
 # Worked example (work-item comment)

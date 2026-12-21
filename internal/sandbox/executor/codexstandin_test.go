@@ -46,8 +46,6 @@ const (
 func TestMain(m *testing.M) {
 	// A direct box's job runs under this binary as its supervisor.
 	jobsupervisor.DispatchIfSupervisor()
-	// A take's store is rebuilt by this binary run again (storerebuildchild.go).
-	executor.DispatchIfStoreRebuild()
 	kubetest.RunReaper()
 	if socket := os.Getenv(codexStandInSocket); socket != "" {
 		os.Exit(serveCodexStandIn(socket, os.Getenv(codexStandInRecord)))
@@ -354,6 +352,7 @@ exec)
     if [ -e "$rec/again" ]; then printf '%%s %%s\n' "$(cat "$rec/again")" "$6" >> "$rec/threads"; : > "$rec/active-$(cat "$rec/again")"; rm "$rec/again"; fi
     printf '%%s\n' '{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"after-subagents"}}' '{"type":"turn.completed","usage":{"input_tokens":1,"cached_input_tokens":0,"output_tokens":1}}'; exit 0; fi
   printf '%%s\n' "$@" > "$rec/exec-argv"; pwd > "$rec/exec-cwd"; env > "$rec/env"; mv "$rec/stdin.in" "$rec/stdin"
+  [ ! -e "$rec/block-follow" ] || mkdir -p -- "$(cat "$rec/block-follow")"
 %[9]s
   tid=%[6]s; [ "$5" != resume ] || tid=$6
   printf '{"type":"thread.started","thread_id":"%%s"}\n{"type":"turn.started"}\n' "$tid"

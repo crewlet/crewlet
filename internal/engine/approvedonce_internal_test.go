@@ -43,7 +43,7 @@ func TestALaterAttemptAtAnAnswerTellsTheCallItApprovedOnceOffTheRoundsLog(t *tes
 	}
 	if begun, err := asking.pending.AppendBridgeCall(ctx, turnID, sandbox.BridgeAppend{Step: sandbox.AppendBegin,
 		Launch: launch, Round: asking.row(t, turnID).Round,
-		Call: sandbox.BridgeCall{Name: "a2a_ask", Seq: 3, StartedAt: time.Now().UTC()}}); err != nil || !begun {
+		Call: sandbox.BridgeCall{Name: "call_meet", Seq: 3, StartedAt: time.Now().UTC()}}); err != nil || !begun {
 		t.Fatalf("the entry of the call in flight = %v, %v", begun, err)
 	}
 	parkedOnAHeldCall(t, asking.pending, turnID, launch)

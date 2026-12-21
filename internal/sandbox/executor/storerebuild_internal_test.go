@@ -243,8 +243,8 @@ func TestARebuiltStoreHoldsNoValueTheScrubTakesOut(t *testing.T) {
 	if strings.Join(order, " ") != "notes.txt conversations/c1.db" {
 		t.Errorf("the kept archive holds %v, want the note, then the store", order)
 	}
-	if want := executorkeep.StoreRebuildBytes(int64(len(src))); !slices.Equal(room.asked, []int64{want}) {
-		t.Errorf("the rebuild reserved %v bytes, want %d: twice the store and its copy's log", room.asked, want)
+	if want := int64(len(src)); !slices.Equal(room.asked, []int64{want}) {
+		t.Errorf("the rebuild reserved room for %v bytes, want the store's %d", room.asked, want)
 	}
 	if room.spoolPeak == 0 || room.spoolPeak >= int64(len(src)) {
 		t.Errorf("the spool's room held %d bytes at most, want the store set aside gzipped, under its %d",
@@ -333,10 +333,9 @@ func TestAStoresWriteAheadLogIsReplayedIntoItsRebuild(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: the scrub: %v", name, err)
 		}
-		if want := executorkeep.StoreRebuildBytes(int64(len(db) + len(log))); !slices.Equal(room.asked,
-			[]int64{want}) {
-			t.Errorf("%s: the rebuild reserved %v bytes, want %d for the store and its log", name, room.asked,
-				want)
+		if want := int64(len(db) + len(log)); !slices.Equal(room.asked, []int64{want}) {
+			t.Errorf("%s: the rebuild reserved room for %v bytes, want the %d of the store and its log", name,
+				room.asked, want)
 		}
 		if strings.Join(order, " ") != "s/session.sqlite" {
 			t.Errorf("%s: the kept archive holds %v, want the store alone", name, order)
@@ -415,6 +414,203 @@ func TestARebuildCarriesTheStoresHeaderAndSchema(t *testing.T) {
 	}
 }
 
+// A REBUILD KEEPS A STORE'S VALUES BYTE FOR BYTE, whatever type a column
+// declares: a text in a column declared DATE, DATETIME or TIMESTAMP, which
+// the driver would read as a time and write in its own format, and a value
+// past the size the rebuild copies apart, at its rowid. A store of 512-byte
+// pages is written at 4096.
+//
+// Mutations, each red: read the columns by name, not `+column`; leave out
+// the rows set apart; write the copy at the store's page size below 4096.
+func TestARebuildKeepsAStoresValuesByteForByte(t *testing.T) {
+	t.Parallel()
+	built := filepath.Join(t.TempDir(), "s")
+	db, err := store.CreateForeign(t.Context(), built)
+	if err != nil {
+		t.Fatal(err)
+	}
+	large := strings.Repeat("a large value, ", storeRowApartBytes/8)
+	for _, q := range []string{"PRAGMA page_size = 512",
+		"CREATE TABLE t (at TIMESTAMP, d DATETIME, day DATE, v TEXT)",
+		"INSERT INTO t VALUES ('2025-01-02 03:04:05', '2025-01-02 03:04:05.123', '2025-01-02', 'small')",
+		"INSERT INTO t VALUES ('Jan 2', 'not a time', '', '" + large + "')",
+		"INSERT INTO t VALUES (1735787045, NULL, 'x', 'after the large one')",
+		"PRAGMA wal_checkpoint(TRUNCATE)"} {
+		if _, err = db.ExecContext(t.Context(), q); err != nil {
+			t.Fatalf("%.60s: %v", q, err)
+		}
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(built)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, _, err := scrubbedStores(t, []tarMember{storeFile("s.db", string(body))}, []string{storeValue},
+		&storeRoom{}, nil)
+	if err != nil {
+		t.Fatalf("the scrub: %v", err)
+	}
+	raw := func(db *sql.DB) []string {
+		rows, err := db.QueryContext(t.Context(),
+			"SELECT rowid, typeof(at), hex(at), hex(d), hex(day), hex(v) FROM t ORDER BY rowid")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = rows.Close() }()
+		var out []string
+		for rows.Next() {
+			var id, typ, at, d, day, v string
+			if err := rows.Scan(&id, &typ, &at, &d, &day, &v); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, strings.Join([]string{id, typ, at, d, day, v}, " "))
+		}
+		return out
+	}
+	copied := openStore(t, kept["s.db"])
+	if want, got := raw(openStore(t, body)), raw(copied); !slices.Equal(got, want) || len(got) != 3 {
+		for i := range min(len(got), len(want)) {
+			if got[i] != want[i] {
+				t.Errorf("row %d of the rebuilt store is %.120s, want the store's %.120s", i, got[i], want[i])
+			}
+		}
+		t.Errorf("the rebuilt store holds %d rows, want the store's %d byte for byte", len(got), len(want))
+	}
+	if got := pragma(t, copied, "page_size"); got != storeCopyPageFloor {
+		t.Errorf("a store of 512-byte pages was written at %d, want %d", got, storeCopyPageFloor)
+	}
+}
+
+// A REBUILD FIRES NO TRIGGER ON THE ROWS IT COPIES: its triggers are created
+// once every row is in, the rows copied apart included, so the copy holds
+// the rows a trigger wrote in the store and no more. A large row sits between
+// two small ones, so the copy inserts it last, out of rowid order.
+//
+// Mutation: create the triggers before the rows, and the trigger writes its
+// rows again (the copy of its table then collides, or holds them twice).
+func TestARebuildFiresNoTriggerOnTheRowsItCopies(t *testing.T) {
+	t.Parallel()
+	built := filepath.Join(t.TempDir(), "s")
+	db, err := store.CreateForeign(t.Context(), built)
+	if err != nil {
+		t.Fatal(err)
+	}
+	large := strings.Repeat("a large value, ", storeRowApartBytes/8)
+	for _, q := range []string{"CREATE TABLE t (v TEXT)", "CREATE TABLE seen (id INTEGER)",
+		"CREATE TRIGGER g AFTER INSERT ON t BEGIN INSERT INTO seen VALUES (new.rowid); END",
+		"INSERT INTO t VALUES ('small')", "INSERT INTO t VALUES ('" + large + "')",
+		"INSERT INTO t VALUES ('after the large one')", "PRAGMA wal_checkpoint(TRUNCATE)"} {
+		if _, err = db.ExecContext(t.Context(), q); err != nil {
+			t.Fatalf("%.60s: %v", q, err)
+		}
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(built)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, _, err := scrubbedStores(t, []tarMember{storeFile("s.db", string(body))}, []string{storeValue},
+		&storeRoom{}, nil)
+	if err != nil {
+		t.Fatalf("the scrub: %v", err)
+	}
+	read := func(db *sql.DB, q string) []string {
+		rows, err := db.QueryContext(t.Context(), q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = rows.Close() }()
+		var out []string
+		for rows.Next() {
+			var a, b string
+			if err := rows.Scan(&a, &b); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, a+" "+b)
+		}
+		return out
+	}
+	original, copied := openStore(t, body), openStore(t, kept["s.db"])
+	for _, q := range []string{"SELECT rowid, hex(v) FROM t ORDER BY rowid",
+		"SELECT rowid, id FROM seen ORDER BY rowid",
+		"SELECT name, tbl_name FROM sqlite_schema WHERE type = 'trigger'"} {
+		want, got := read(original, q), read(copied, q)
+		if len(want) == 0 || len(want) != 3 && !strings.Contains(q, "sqlite_schema") {
+			t.Fatalf("%s: the store holds %q, want its rows to compare", q, want)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: the rebuilt store holds %.200q, want the store's %.200q", q, got, want)
+		}
+	}
+}
+
+// A STORE OF SMALL PAGES WHOSE ROWS OVERFLOW 4096 IS REFUSED PAST ITS ROOM,
+// naming the store and its size: written at 4096-byte pages, a 4 KiB row no
+// longer fits one and its copy grows an eighth (12.6%, measured), past the
+// 3/64 and 4 MiB of slack its rebuild's room holds from about 51 MiB. No
+// harness writes pages under 4096.
+//
+// Mutations, each red: write the copy at the store's 512-byte pages (a CPU
+// refusal, or kept); leave the store's name or size out of the refusal.
+func TestAStoreOfSmallPagesPastItsRoomIsRefusedNamingIt(t *testing.T) {
+	t.Parallel()
+	built := filepath.Join(t.TempDir(), "s")
+	db, err := store.CreateForeign(t.Context(), built)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{"PRAGMA page_size = 512", "CREATE TABLE t (v BLOB)"} {
+		if _, err = db.ExecContext(t.Context(), q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	tx, err := db.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := make([]byte, 4<<10)
+	for i := range 56 << 20 / len(row) {
+		row[0], row[1] = byte(i), byte(i>>8) // no two alike, as a harness's rows are not
+		if _, err = tx.ExecContext(t.Context(), "INSERT INTO t VALUES (?)", row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.ExecContext(t.Context(), "PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(built)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log, _ := os.ReadFile(built + storeLogSuffix)
+	n := int64(len(body) + len(log))
+	e := &asideStore{name: "pages.db", dir: t.TempDir(), storeN: int64(len(body)), logN: int64(len(log))}
+	if err := os.WriteFile(e.storePath(), body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if len(log) > 0 {
+		if err := os.WriteFile(e.logPath(), log, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err = rebuildStore(t.Context(), e, io.Discard, newScrubber([]string{storeValue}), nil)
+	if says := fmt.Sprintf("the session store pages.db is not kept: %d bytes with its log, its copy", n); err == nil ||
+		!strings.Contains(err.Error(), says) || !strings.Contains(err.Error(), "its rebuild holds for them") {
+		t.Errorf("a store of %d bytes of 4 KiB rows at 512-byte pages rebuilt with %v, want refused past its "+
+			"room saying %q", n, err, says)
+	}
+}
+
 // A STORE THE REBUILD CANNOT KEEP REFUSES THE TAKE, NAMED, AND LEAVES NOTHING
 // BEHIND: no SQLite file, UTF-16 text, a virtual table, a table WITHOUT ROWID,
 // a table named as the driver's own, the driver's sequence of a table with no
@@ -455,7 +651,7 @@ func TestAStoreTheRebuildCannotKeepIsRefusedByName(t *testing.T) {
 		"a rollback journal": {members: []tarMember{storeFile("x.db", agy), storeFile("x.db-journal", "pages")},
 			says: "rollback journal"},
 		"a store twice": {members: []tarMember{storeFile("x.db", agy), storeFile("x.db", agy)}, says: "twice"},
-		"no rebuild room": {members: []tarMember{storeFile("x.db", agy)}, rebuild: 600 << 10,
+		"no rebuild room": {members: []tarMember{storeFile("x.db", agy)}, rebuild: 1,
 			says: "rebuild: the test's room is full"},
 		"no spool room to set it aside": {members: []tarMember{storeFile("x.db", agy)}, spool: 1,
 			says: "spool: the test's room is full"},
@@ -806,10 +1002,20 @@ func TestARebuiltCopyIsHeldToItsRebuildsRoom(t *testing.T) {
 			t.Fatal(err)
 		}
 		log, _ := os.ReadFile(built + storeLogSuffix)
-		for _, c := range []struct {
+		cases := []struct {
 			counted int64
 			refused bool
-		}{{counted: int64(len(body) + len(log))}, {counted: 0, refused: true}} {
+		}{{counted: int64(len(body) + len(log))}}
+		// Counted at nothing, its data is a store of nothing's too
+		// (executorkeep.StoreRebuildDataBytes), which a 40 MiB row is past:
+		// only rows of 1 MiB reach the room before it.
+		if rows > 1 {
+			cases = append(cases, struct {
+				counted int64
+				refused bool
+			}{counted: 0, refused: true})
+		}
+		for _, c := range cases {
 			e := &asideStore{name: "big.db", dir: t.TempDir(), storeN: c.counted}
 			if err := os.WriteFile(e.storePath(), body, 0o600); err != nil {
 				t.Fatal(err)
@@ -891,7 +1097,7 @@ func TestAStoresValuesAreScrubbedThroughOneSetOfBuffers(t *testing.T) {
 	buffers := redact.NewStageBuffers(1)
 	value := bytes.Repeat([]byte("a tool call read main.go and said "+storeValue+" "), 60)
 	scrub := func() {
-		out, err := scrubStoreValue(t.Context(), value, s, marks, buffers)
+		out, err := scrubStoreValue(t.Context(), bytes.Clone(value), s, marks, buffers)
 		if err != nil || bytes.Contains(out, []byte(storeValue)) {
 			t.Fatalf("a value scrubbed to %q, %v", out, err)
 		}
@@ -907,5 +1113,131 @@ func TestAStoresValuesAreScrubbedThroughOneSetOfBuffers(t *testing.T) {
 	if each, set := (after.TotalAlloc-before.TotalAlloc)/values, uint64(redact.StageSetBytes()); each > set/8 {
 		t.Errorf("a value of %d bytes allocated %d bytes to scrub, want under an eighth of a set of stage "+
 			"buffers' %d", len(value), each, set)
+	}
+}
+
+// A COPY PAST ITS ROOM OR ITS PAGES IS TOLD BY A CONDITION, NEVER BY THE
+// DRIVER'S WORDS: the driver hands EFBIG on as words wrapping its generic
+// error ("turso: error: I/O error (pwrite): file too large"), so a refusal is
+// past the room once its log stands at the room, where the kernel leaves a
+// file it refused (TestAWritePastTheFileSizeLimitLeavesItsFileAtTheLimit); a
+// copy past max_page_count carries the full mark ([store.ErrFull]), which a
+// full disk never does ("no storage space"), and is past whichever bound held
+// its pages. A mark is read before the log; without either it is the driver's.
+//
+// Mutations, each red: decide the room by "file too large", or the pages by
+// "database or disk is full"; read a full disk as the pages; read the log
+// before the marks; drop the log's check; tell every full copy by the store's.
+func TestACopyPastItsRoomOrPagesIsToldByAConditionNotTheDriversWords(t *testing.T) {
+	t.Parallel()
+	const room = 16 << 10
+	past := "its copy or the copy's log would pass the 16384 bytes its rebuild holds for them"
+	pages := fmt.Sprintf("its copy would pass the %d bytes a store is rebuilt within", executorkeep.StoreMaxBytes)
+	collision := "two of its values the scrub made equal collide in a unique column"
+	efbig := errors.New("turso: error: I/O error (pwrite): file too large")
+	full := fmt.Errorf("%w: Database Full", store.ErrFull)
+	for _, c := range []struct {
+		name      string
+		err       error
+		log, held int64
+		want, not string
+	}{
+		{"a log at its room, in other words", errors.New("turso: error: I/O error (pwritev): File Too Large"),
+			room, executorkeep.StoreMaxBytes, past, pages},
+		{"the room's words, the log short of it", efbig, room - 1, executorkeep.StoreMaxBytes,
+			"its copy refused " + efbig.Error(), past},
+		{"a collision, its log at its room", fmt.Errorf("%w: UNIQUE constraint failed: t.a", store.ErrConstraint),
+			room, executorkeep.StoreMaxBytes, collision, past},
+		{"full, its log at its room", full, room, executorkeep.StoreMaxBytes, pages, past},
+		{"full, in other words", full, 0, executorkeep.StoreMaxBytes, pages, past},
+		{"full, its pages held to the room", full, 0, room, past, pages},
+		{"the pages' words, unmarked", errors.New("database or disk is full"), 0, room,
+			"its copy refused database or disk is full", past},
+		{"a full disk", errors.New("turso: error: I/O error (pwritev): no storage space"), 0, room,
+			"its copy refused turso: error: I/O error (pwritev): no storage space", past},
+	} {
+		r := &rebuild{e: &asideStore{name: "x.db", dir: t.TempDir()}, room: room, held: c.held}
+		if c.log > 0 {
+			if err := os.WriteFile(r.e.copyPath()+storeLogSuffix, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Truncate(r.e.copyPath()+storeLogSuffix, c.log); err != nil {
+				t.Fatal(err)
+			}
+		}
+		err := r.refused(c.err)
+		if !errors.Is(err, errRedaction) || !strings.Contains(err.Error(), c.want) ||
+			strings.Contains(err.Error(), c.not) {
+			t.Errorf("%s: a copy refused with %q came to %v, want a refusal saying %q", c.name, c.err, err, c.want)
+		}
+	}
+}
+
+// A PRAGMA THE COPY REFUSED IS READ AS ANY OTHER STATEMENT: the copy's opening
+// and closing pragmas write frames too, so one refused with its log at the room
+// is past the room, and one refused short of it is the driver's.
+//
+// Mutation: word a pragma's refusal apart from refused, and the room's row
+// goes red.
+func TestAPragmaTheCopyRefusedIsReadAsAnyOtherStatement(t *testing.T) {
+	t.Parallel()
+	const room = 16 << 10
+	for _, c := range []struct {
+		name string
+		log  int64
+		want string
+	}{
+		{"its log at the room", room, "would pass the 16384 bytes its rebuild holds for them"},
+		{"its log short of it", room - 1, `its copy refused "PRAGMA user_version = 1": sql: database is closed`},
+	} {
+		dir := t.TempDir()
+		to, err := store.CreateForeign(t.Context(), filepath.Join(dir, "copy"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = to.Close(); err != nil {
+			t.Fatal(err)
+		}
+		r := &rebuild{e: &asideStore{name: "x.db", dir: dir}, to: to, room: room, held: room}
+		if err = os.Truncate(r.e.copyPath()+storeLogSuffix, c.log); errors.Is(err, os.ErrNotExist) {
+			err = os.WriteFile(r.e.copyPath()+storeLogSuffix, make([]byte, c.log), 0o600)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = r.pragmas(t.Context(), "PRAGMA user_version = 1"); !errors.Is(err, errRedaction) ||
+			!strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: a refused pragma came to %v, want a refusal saying %q", c.name, err, c.want)
+		}
+	}
+}
+
+// A STORE'S COLLISION IS TOLD BY THE DRIVER'S CONSTRAINT MARK, its kind by
+// SQLite's words behind it ([store.ErrConstraint]): every constraint shares
+// the one mark, so the words name UNIQUE, but words without the mark (a
+// store's own value quoted in another error) are the driver's own refusal.
+//
+// Mutation: decide by the words alone, and the unmarked case goes red.
+func TestAStoresCollisionIsToldByTheConstraintMarkNotItsWordsAlone(t *testing.T) {
+	t.Parallel()
+	collision := "two of its values the scrub made equal collide in a unique column"
+	for _, c := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"marked", fmt.Errorf("%w: UNIQUE constraint failed: t.a", store.ErrConstraint), collision},
+		{"another constraint", fmt.Errorf("%w: NOT NULL constraint failed: t.a", store.ErrConstraint),
+			"its copy refused turso: constraint failed: NOT NULL constraint failed: t.a"},
+		{"the words, unmarked", errors.New("turso: error: UNIQUE constraint failed: t.a"),
+			"its copy refused turso: error: UNIQUE constraint failed: t.a"},
+	} {
+		r := &rebuild{e: &asideStore{name: "x.db", dir: t.TempDir()}, room: 16 << 10,
+			held: executorkeep.StoreMaxBytes}
+		err := r.refused(c.err)
+		if !errors.Is(err, errRedaction) || !strings.Contains(err.Error(), c.want) ||
+			(c.want != collision && strings.Contains(err.Error(), collision)) {
+			t.Errorf("%s: a copy refused with %q came to %v, want a refusal saying %q", c.name, c.err, err, c.want)
+		}
 	}
 }

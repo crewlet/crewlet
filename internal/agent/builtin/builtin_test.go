@@ -2,7 +2,6 @@ package builtin_test
 
 import (
 	"context"
-	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -10,7 +9,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/crewlet/crewlet/internal/a2a"
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/colleague"
 	"github.com/crewlet/crewlet/internal/agent/skills"
@@ -220,9 +218,6 @@ func TestEveryBuiltinDeclaresWhetherItIsARead(t *testing.T) {
 func TestEveryBuiltinDeclaresWhetherItWritesWhereAHumanCanRead(t *testing.T) {
 	t.Parallel()
 	shared := map[string]bool{
-		// Leaves the process.
-		builtin.A2AAskTool: true,
-
 		// Pure reads, short-circuited before OpenWorld is consulted.
 		builtin.LookupColleagueTool: false,
 		builtin.LoadToolSkillTool:   false,
@@ -568,198 +563,6 @@ func handedFounder(t *testing.T, variable string) (*turnctx.Turn, org.EnvLookup)
 	}
 }
 
-// --- a2a_ask -------------------------------------------------------------- //
-
-type asker struct {
-	asks []a2a.Ask
-	err  error
-}
-
-func (a *asker) Open(_ context.Context, ask a2a.Ask) (string, error) {
-	if a.err != nil {
-		return "", a.err
-	}
-	a.asks = append(a.asks, ask)
-	return "ch-1", nil
-}
-
-func TestAnAskCarriesTheCallingSeatNotAnArgument(t *testing.T) {
-	t.Parallel()
-	// The requester comes from the surface. A model that wrote a different
-	// handle in its arguments cannot become somebody else — and is told so,
-	// by name, rather than asking under its own seat as though it had meant
-	// to: the forged ask sends nothing.
-	svc := &asker{}
-	tool := registered(t, builtin.Deps{A2A: svc}, builtin.A2AAskTool)
-	forged := callFor(t, tool, turnFor(t, "agent-ceo"), map[string]any{
-		"target": "agent-cto", "brief": "What broke last night?",
-		"requester": "agent-cto",
-	})
-	if !forged.Failed || !errors.Is(forged.Cause, builtin.ErrUndeclaredArgument) ||
-		!strings.Contains(forged.Output, `"requester"`) {
-		t.Fatalf("an ask naming its own requester answered %q (cause %v), want "+
-			"the argument refused by name", forged.Output, forged.Cause)
-	}
-	if len(svc.asks) != 0 {
-		t.Fatalf("the forged ask was sent: %+v", svc.asks)
-	}
-	res := callFor(t, tool, turnFor(t, "agent-ceo"), map[string]any{
-		"target": "agent-cto", "brief": "What broke last night?",
-	})
-	if res.Failed {
-		t.Fatalf("failed: %s", res.Output)
-	}
-	if len(svc.asks) != 1 {
-		t.Fatalf("asks = %d", len(svc.asks))
-	}
-	got := svc.asks[0]
-	if got.Requester != "agent-ceo" || got.Target != "agent-cto" {
-		t.Errorf("ask = %+v", got)
-	}
-	if got.SenderRole != "Agent CEO" {
-		t.Errorf("sender role = %q, so the answering prompt cannot say who asked",
-			got.SenderRole)
-	}
-	// The chain travels so the answering seat can refuse past the cap. THE
-	// TURN'S OWN DEPTH, unincremented: a2a.Service.Open is the chokepoint
-	// that adds the hop, so adding one here too would charge two per ask,
-	// halving the configured budget.
-	if got.DelegationDepth != 0 || len(got.DelegationChain) != 1 {
-		t.Errorf("delegation = depth %d chain %v, want this turn's own depth "+
-			"and a chain naming the asker", got.DelegationDepth, got.DelegationChain)
-	}
-	// AND THE TURN THAT IS ASKING: EventLog.Turn reads the ask's audit
-	// records by `turn_id`, so without the run id the ask is missing from
-	// its turn's page, silently. THE RUN as well as the work key: a
-	// redelivered trigger re-derives one work key across several runs
-	// (ADR-0017).
-	if got.TurnID != "run-1" || got.WorkKey != "wk-1" {
-		t.Errorf("the ask names turn %q / work %q, want the asking turn's",
-			got.TurnID, got.WorkKey)
-	}
-}
-
-// ONE ASK IS ONE HOP, wherever the turn started: the tool passes the turn's
-// depth through and the service adds exactly one, as the config field states
-// (a turn triggered by another agent inherits its depth plus one).
-func TestAnAskChargesOneHopFromTheTurnsOwnDepth(t *testing.T) {
-	t.Parallel()
-	for _, depth := range []int{0, 1, 2, 7} {
-		svc := &asker{}
-		tool := registered(t, builtin.Deps{A2A: svc}, builtin.A2AAskTool)
-		tc := turnFor(t, "agent-ceo")
-		tc.Depth = depth
-		res := callFor(t, tool, tc, map[string]any{
-			"target": "agent-cto", "brief": "?",
-		})
-		if res.Failed {
-			t.Fatalf("failed: %s", res.Output)
-		}
-		if got := svc.asks[0].DelegationDepth; got != depth {
-			t.Errorf("a turn at depth %d asked at depth %d", depth, got)
-		}
-	}
-}
-
-func TestAnAskToAHumanExplainsWhyItCannotWork(t *testing.T) {
-	t.Parallel()
-	// A human seat is addressable and never spawned, so no turn answers
-	// the channel. Without this the agent waits for an answer that is
-	// never coming and nothing fails.
-	svc := &asker{}
-	tool := registered(t, builtin.Deps{A2A: svc}, builtin.A2AAskTool)
-	res := callFor(t, tool, turnFor(t, "agent-ceo"), map[string]any{
-		"target": "founder", "brief": "Approve the budget?",
-	})
-	if !res.Failed {
-		t.Fatalf("an ask to a human was accepted:\n%s", res.Output)
-	}
-	if len(svc.asks) != 0 {
-		t.Errorf("a channel was opened to a human: %+v", svc.asks)
-	}
-	lower := strings.ToLower(res.Output)
-	if !strings.Contains(lower, "human") || !strings.Contains(lower, "mention") {
-		t.Errorf("the refusal does not say what to do instead:\n%s", res.Output)
-	}
-}
-
-// AN ASK FINDS ITS TARGET THROUGH THE LOOKUP THE NODE HANDS IN, as
-// lookup_colleague does: an id only the node's chain resolves names the
-// founder — so the answer is the refusal that says a person cannot be asked
-// this way — and never "no colleague matches", which sends the model looking
-// for somebody the chart already has.
-func TestAnAskFindsItsTargetThroughTheNodesOwnLookup(t *testing.T) {
-	t.Parallel()
-	turn, handed := handedFounder(t, "CREWLET_BUILTIN_TEST_ASKED_SLACK_ID")
-	ask := map[string]any{"target": "U0HANDED", "brief": "Approve the budget?"}
-
-	svc := &asker{}
-	tool := registered(t, builtin.Deps{A2A: svc, Env: handed}, builtin.A2AAskTool)
-	res := callFor(t, tool, turn, ask)
-	if !res.Failed || !strings.Contains(strings.ToLower(res.Output), "human") {
-		t.Fatalf("an ask to the id the node's lookup gives the founder was not "+
-			"resolved to them:\n%s", res.Output)
-	}
-	if len(svc.asks) != 0 {
-		t.Errorf("a channel was opened to a human: %+v", svc.asks)
-	}
-	// THE CONTROL: with no lookup handed the process environment is read,
-	// and it has no such variable — so nobody matches.
-	plain := registered(t, builtin.Deps{A2A: &asker{}}, builtin.A2AAskTool)
-	if res := callFor(t, plain, turn, ask); !strings.Contains(res.Output, "No colleague matches") {
-		t.Fatalf("an id no process environment holds named somebody with no "+
-			"lookup handed in:\n%s", res.Output)
-	}
-}
-
-func TestAnAskToAnUnknownHandleIsRefusedBeforeItIsSent(t *testing.T) {
-	t.Parallel()
-	// An ask to a handle that does not exist is a turn spent waiting for an
-	// answer that can never come, with nothing failing.
-	svc := &asker{}
-	tool := registered(t, builtin.Deps{A2A: svc}, builtin.A2AAskTool)
-	res := callFor(t, tool, turnFor(t, "agent-ceo"), map[string]any{
-		"target": "nobody-at-all", "brief": "hello",
-	})
-	if !res.Failed || len(svc.asks) != 0 {
-		t.Errorf("res = %+v, asks = %+v", res, svc.asks)
-	}
-	if !strings.Contains(res.Output, builtin.LookupColleagueTool) {
-		t.Errorf("the refusal does not point at lookup_colleague:\n%s", res.Output)
-	}
-}
-
-func TestASelfAskIsRefused(t *testing.T) {
-	t.Parallel()
-	// A channel to yourself has no responder: the answering side decides
-	// who replies by comparing the woken seat against the requester, so a
-	// self-ask wakes this seat, reads as an incoming ANSWER, and is never
-	// replied to — a turn spent on nothing.
-	svc := &asker{}
-	tool := registered(t, builtin.Deps{A2A: svc}, builtin.A2AAskTool)
-	res := callFor(t, tool, turnFor(t, "agent-ceo"), map[string]any{
-		"target": "agent-ceo", "brief": "hello",
-	})
-	if !res.Failed || len(svc.asks) != 0 {
-		t.Errorf("res = %+v, asks = %+v", res, svc.asks)
-	}
-}
-
-func TestAnEmptyBriefIsRefusedWithTheReason(t *testing.T) {
-	t.Parallel()
-	// The colleague sees ONLY the brief — not the plan, not the
-	// conversation — so an empty one wakes a seat with nothing to act on.
-	svc := &asker{}
-	tool := registered(t, builtin.Deps{A2A: svc}, builtin.A2AAskTool)
-	res := callFor(t, tool, turnFor(t, "agent-ceo"), map[string]any{"target": "agent-cto"})
-	if !res.Failed || len(svc.asks) != 0 {
-		t.Errorf("res = %+v", res)
-	}
-	if !strings.Contains(res.Output, "brief") {
-		t.Errorf("the refusal does not name the missing field:\n%s", res.Output)
-	}
-}
-
 // --- the seat boundary ---------------------------------------------------- //
 
 func TestEverySeatScopedToolRefusesWithoutASeat(t *testing.T) {
@@ -805,7 +608,7 @@ func (searcher) Search(context.Context, knowledge.Query) knowledge.Result {
 
 func fullDeps(t *testing.T) builtin.Deps {
 	t.Helper()
-	return builtin.Deps{A2A: &asker{},
+	return builtin.Deps{
 		// AND THE WITHDRAWAL, both its halves.
 		Withdraw: builtin.WithdrawDeps{Clock: fleettime.New(nil, nil), Resolver: (&resolverFake{}).as, Desk: &deskFake{}},
 		// EVERY builtin, so a test that asks "is each one classified" asks

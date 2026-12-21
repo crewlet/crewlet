@@ -40,7 +40,7 @@ func playHold(t *testing.T, more map[string]any, steps ...string) holdPlay {
 	t.Helper()
 	dir := t.TempDir()
 	options := map[string]any{"file": filepath.Join(dir, "over"), "hold": "https://engine.example.com/mcp/t/hold",
-		"helper": "/box/notehelper", "tries": filepath.Join(dir, "tries"), "notes": "msg_0123456789abcdef01234567"}
+		"helper": "/box/notehelper", "tries": filepath.Join(dir, "tries"), "notes": "msg_0123456789abcdef01234567", "unheardMs": 60000}
 	for k, v := range more {
 		options[k] = v
 	}
@@ -177,7 +177,7 @@ func TestAnOpenCodeRunThatAsksEndsOnTheEnginesWordAlone(t *testing.T) {
 		t.Errorf("at rest it reported %v, want %v", rests(play), want)
 	}
 	for _, r := range play.reported {
-		if r["said"] != 0.0 || r["tells"] != nil || r["requests_left"] != nil {
+		if r["said"] != 0.0 || r["tells"] != nil || r["steps_left"] != nil {
 			t.Errorf("reported %+v, want no note heard, and nothing of the helper's flags or a cap", r)
 		}
 	}
@@ -266,6 +266,57 @@ func TestAnEnginesNoteOpensOneTurnOfAnOpenCodeRun(t *testing.T) {
 				t.Errorf("%s: it reported %v, want no note heard", name, r)
 			}
 		}
+	}
+}
+
+// AN OPENCODE NOTE QUEUED BEHIND A LONG TURN IS NOT LOST: OpenCode's inbox
+// holds a note given while the main agent works until that turn ends, so time
+// it waits there never counts toward the minute after which it counts as not
+// given; the turn's end does not report the agent at rest before the note's
+// own turn is heard, and its delivery is read by its id whatever came before.
+//
+// Mutations: run the clock while the agent works: the note counts as lost
+// behind the turn, and the turn's end reports the agent at rest with it
+// unheard; stop it at rest too: a note never delivered is never given up.
+func TestAnOpenCodeNoteQueuedBehindALongTurnIsNotLost(t *testing.T) {
+	t.Parallel()
+	const id = "msg_0123456789abcdef0123456700000001"
+	var h holdEvents
+	delivered := h.event("session.inbox.delivered", `"sessionID":"ses_main","inboxID":"`+id+`"`)
+	// The clock looks every twelfth of its minute, and the probe's clock runs a
+	// look a tick, so thirteen ticks of that twelfth pass the minute.
+	steps := []string{h.emit(h.shell("sh_1"), h.turn("ses_main", "msg_1")), sayWord,
+		h.emit(h.of("session.execution.started", "ses_main"))}
+	for range 13 {
+		steps = append(steps, `{"tick":5000}`)
+	}
+	steps = append(steps, h.emit(h.of("session.execution.succeeded", "ses_main")),
+		h.emit(delivered, h.of("session.execution.started", "ses_main")), h.emit(h.turn("ses_main", "msg_2")))
+	play := playHold(t, nil, steps...)
+	var said []string
+	for _, r := range play.reported {
+		said = append(said, fmt.Sprint(r["said"], " ", r["working"] == true))
+	}
+	if want := []string{"0 false", "0 true", "1 false"}; !slices.Equal(said, want) {
+		t.Errorf("it reported %v, want %v: the note kept behind the turn, then heard", said, want)
+	}
+	if len(play.prompted) != 1 || !slices.Equal(play.given, []bool{true}) || !slices.Equal(play.delivered, []int{1}) {
+		t.Errorf("it said %v, told the helper given %v and delivered %v, want the note once, given and delivered",
+			play.prompted, play.given, play.delivered)
+	}
+
+	// Undelivered past the minute with the agent at rest, it counts as not
+	// given: the agent is reported at rest with it unheard.
+	steps = []string{h.emit(h.shell("sh_2"), h.turn("ses_main", "msg_3")), sayWord}
+	for range 13 {
+		steps = append(steps, `{"tick":5000}`)
+	}
+	said = nil
+	for _, r := range playHold(t, nil, steps...).reported {
+		said = append(said, fmt.Sprint(r["said"], " ", r["working"] == true))
+	}
+	if want := []string{"0 false", "0 true", "0 false"}; !slices.Equal(said, want) {
+		t.Errorf("at rest, it reported %v, want %v: the note given up past the minute", said, want)
 	}
 }
 
@@ -375,7 +426,7 @@ func TestACappedOpenCodeRunSaysWhatItsCapLeaves(t *testing.T) {
 	for file, want := range map[string]float64{count: 5, count + ".none": 0} {
 		var h holdEvents
 		play := playHold(t, map[string]any{"count": file, "cap": 12}, h.emit(h.shell("sh_1"), h.turn("ses_main", "msg_1")))
-		if len(play.reported) != 1 || play.reported[0]["requests_left"] != want {
+		if len(play.reported) != 1 || play.reported[0]["steps_left"] != want {
 			t.Errorf("it reported %v, want %v left", play.reported, want)
 		}
 	}
@@ -438,7 +489,8 @@ func TestAnOpenCodeRunIsToldWhereToAskOnlyWhereItHasARoute(t *testing.T) {
 		if got, err := b.ReadFile(t.Context(), at); err != nil || string(got) != route {
 			t.Errorf("its plugin asks at %q, which holds %q (%v), want the route", named, got, err)
 		}
-		if over.Options["tries"] != p.HoldTries() || over.Options["count"] != p.OpenCodeCount() || over.Options["cap"] != 9.0 {
+		if over.Options["tries"] != p.HoldTries() || over.Options["count"] != p.OpenCodeCount() || over.Options["cap"] != 9.0 ||
+			over.Options["unheardMs"] != 60000.0 {
 			t.Errorf("its plugin is told %v", over.Options)
 		}
 		ids[over.Options["notes"]] = true

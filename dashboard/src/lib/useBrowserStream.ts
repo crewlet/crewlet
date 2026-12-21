@@ -81,6 +81,12 @@ export interface BrowserScreen {
   frame: BrowserPicture | null;
   /** The newest view this mount's streams carried that [readableView] reads. */
   view: BrowserView | null;
+  /**
+   * When [view] arrived, by `performance.now()`, 0 before any. The view
+   * outlives its stream, so a reader fed by every panel of the job (the
+   * controls' store) tells it by this from a newer one another panel heard.
+   */
+  viewedAt: number;
   /** The newest view was refused; [view] keeps the last one read. */
   viewRefused: boolean;
   /** The newest view as it came, refused or not, for a reader that words either. */
@@ -135,7 +141,7 @@ export function useBrowserStream(
   const { visible, mayOpen } = opts;
   const key = `${turnId}|${launchId}`;
   const [frame, setFrame] = useState<BrowserPicture | null>(null);
-  const [view, setView] = useState<BrowserView | null>(null);
+  const [viewed, setViewed] = useState<{ view: BrowserView; at: number } | null>(null);
   const [viewRefused, setViewRefused] = useState(false);
   const [received, setReceived] = useState<BrowserView | null>(null);
   const [state, setState] = useState<BrowserStreamState>("closed");
@@ -204,7 +210,7 @@ export function useBrowserStream(
   if (screened !== key) {
     setScreened(key);
     setFrame(null);
-    setView(null);
+    setViewed(null);
     setViewRefused(false);
     setReceived(null);
     setFresh(false);
@@ -271,7 +277,7 @@ export function useBrowserStream(
       if (record.kind === "view") {
         setReceived(record.head.view);
         setViewRefused(!record.readable);
-        if (record.readable) setView(record.head.view);
+        if (record.readable) setViewed({ view: record.head.view, at: performance.now() });
         return;
       }
       const url = URL.createObjectURL(new Blob(record.parts as BlobPart[], { type: "image/jpeg" }));
@@ -331,7 +337,8 @@ export function useBrowserStream(
 
   return {
     frame,
-    view,
+    view: viewed?.view ?? null,
+    viewedAt: viewed?.at ?? 0,
     viewRefused,
     received,
     state: isOpen || opening ? (state === "closed" ? "connecting" : state) : "closed",
