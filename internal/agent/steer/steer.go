@@ -501,11 +501,9 @@ type Wake struct {
 	Message string
 
 	// Meet and Seq are the meet it was said in and its place in the meet's one
-	// order, "" and 0 for a wake from no meet. FromRun and FromSeat are the run
-	// and seat that said it, "" for the engine's word (a leave, a close).
-	Meet              string
-	Seq               int
-	FromRun, FromSeat string
+	// order, "" and 0 for a wake from no meet.
+	Meet string
+	Seq  int
 }
 
 // MaxNameRunes bounds a wake's writer's name and account as filed

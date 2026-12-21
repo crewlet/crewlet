@@ -161,8 +161,6 @@ func runsFor(p steer.Principal, b provenance.Boundary) string {
 // record and the engine's name no person.
 func WakeWriter(w steer.Wake, b provenance.Boundary) string {
 	switch {
-	case w.InAMeet() && w.FromSeat != "":
-		return wakeName(b, cmp.Or(w.Name, w.FromSeat), "a seat")
 	case w.Relation == steer.RelationSelf:
 		return "this seat"
 	case w.Relation == steer.RelationEngine:
