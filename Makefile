@@ -381,19 +381,20 @@ $(UI_BUILT): $(UI_SOURCES) $(UI_LIST)
 	$(MAKE) dashboard
 	@touch $@
 
-# The FIRST list is dated long ago: with none to compare, the build is judged by
-# its sources' times alone, or every CI leg would rebuild the one it downloaded.
-# `+` runs this under `make -n` too, which would otherwise always report a
+# A MISSING list starts as git's index, dated long ago, and is then compared
+# like any other: a source deleted before the first make still rebuilds, and a
+# CI leg, whose tree is the index, keeps the build it downloaded. `+` runs this under `make -n` too, which would otherwise always report a
 # rebuild. git writes the list, not $(UI_SOURCES): as one shell argument it
 # nears Linux's 128 KiB limit.
 .PHONY: FORCE
 FORCE:
 $(UI_LIST): FORCE
 	+@mkdir -p $(@D); export LC_ALL=C; \
+	if [ ! -e $@ ]; then \
+	  git ls-files --cached -- $(UI) 2>/dev/null | sort -u > $@; touch -t 200001010000 $@; fi; \
 	{ git ls-files --cached --others --exclude-standard -- $(UI) | sort -u; \
 	  git ls-files --deleted -- $(UI) | sort -u; } 2>/dev/null | sort | uniq -u > $@.new; \
-	if [ ! -e $@ ]; then mv $@.new $@; touch -t 200001010000 $@; \
-	elif cmp -s $@.new $@; then rm $@.new; else mv $@.new $@; fi
+	if cmp -s $@.new $@; then rm $@.new; else mv $@.new $@; fi
 
 # npm ci rather than npm install: the lockfile is the pin, and `install` is
 # allowed to move it. A build whose dependency versions drift is a build whose
@@ -455,7 +456,7 @@ dashboard-lint: $(UI)/node_modules ## check the dashboard's formatting (ci: dash
 # checkout the index IS HEAD, so the two readings agree there. The listing
 # drops the staged-only lines (`grep -v '^. '`, an unchanged second column)
 # for the same reason: what it prints is the drift and nothing else.
-dashboard-check: $(UI)/node_modules ## fail if static/dashboard, static/artifacts or static/protocol is not what dashboard/ builds (ci: dashboard)
+dashboard-check: $(UI)/node_modules $(UI_LIST) ## fail if static/dashboard, static/artifacts or static/protocol is not what dashboard/ builds (ci: dashboard)
 	cd $(UI) && npm run build
 	@untracked="$$(git ls-files --others -- $(UI_OUT))" || exit 1; \
 	if ! git diff --exit-code -- $(UI_OUT) || [ -n "$$untracked" ]; then \
