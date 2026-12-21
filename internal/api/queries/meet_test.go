@@ -69,13 +69,11 @@ func publish(t *testing.T, log *store.EventLog, id string, at time.Time, e inter
 
 // A MEET IS READ WHOLE, ACROSS THE FLEET, IN ITS OWN ORDER.
 //
-// Its seats' turns run on whichever nodes hold them, so its rows are split
-// across data nodes, and their clocks are not its order: the meet numbers
-// every message (`seq`). The record says who was called and where each
-// stands; the rows say what was said, the outcome and why a seat objected,
-// which the record keeps no words of. A run of the caller's seat is a
-// participant of its own, named by its turn id, and answers nothing for its
-// seat.
+// Its rows are split across data nodes whose clocks are not its order: the
+// meet numbers every message (`seq`). The record says who was called and
+// where each stands, a run of the caller's seat by its turn id and with no
+// verdict of its own; the rows say what was said, the outcome and why a seat
+// objected, which the record keeps no words of.
 //
 // Mutation: read the rows from the asker's store alone, order the messages by
 // time, file a confirmation as an objection, leave the verdicts off the
