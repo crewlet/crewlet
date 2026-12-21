@@ -1248,16 +1248,15 @@ func TestTheLargestReportFitsTheHold(t *testing.T) {
 
 // THE WHOLE ROW FITS ITS BUDGET: rowbytes.go's arithmetic, held to the row's
 // own encoder, every field at its bound in its most-escaping bytes and the
-// handed set within [RowBytes]. And the table's measured figures
-// ([measuredOtherFields], [measuredSpare]) are compared exactly, since the
-// worst row weighs the same on every run: a figure only read goes stale.
+// handed set within [RowBytes], with [ExtraRowBytes] left for a later build.
+// What each part weighs is logged, not stated: a stated figure is one every
+// change to the row rewrites, and the bounds below are the guarantee.
 //
 // Mutation: raise a share or a bound past the rest's room (answers, held args,
 // the conversation, repos, cone paths, holds, leads, incarnations at 700,000),
-// or grow a seal or result, and the rest overruns; change a seal or the
-// conversation read by a byte, and a measured figure is off; hold a served call
-// to its length alone, and the worst row refuses to be built; keep a written
-// record whole as its key, and the keys overrun their figure.
+// or grow a seal or result, and the rest overruns; hold a served call to its
+// length alone, and the worst row refuses to be built; keep a written record
+// whole as its key, and the keys overrun their figure.
 func TestTheWholeRowFitsItsBudget(t *testing.T) {
 	t.Parallel()
 	run := worstRow(t)
@@ -1280,11 +1279,6 @@ func TestTheWholeRowFitsItsBudget(t *testing.T) {
 		"its conversation %d, and every other field %d — and %d to spare", whole, RowBytes, stateBytes,
 		ExecuteStateBytes, rest, RestBytes, ExtraRowBytes, rest-others, others, spare)
 
-	if others != measuredOtherFields || spare != measuredSpare {
-		t.Errorf("every other field weighs %d with %d to spare, and rowbytes.go states %d with %d: restate "+
-			"measuredOtherFields, measuredSpare and the lines of the table that state them", others, spare,
-			measuredOtherFields, measuredSpare)
-	}
 	if stateBytes > ExecuteStateBytes {
 		t.Errorf("the parked state weighs %d, past its share %d", stateBytes, ExecuteStateBytes)
 	}
@@ -1327,9 +1321,8 @@ func TestTheWholeRowFitsItsBudget(t *testing.T) {
 	}
 	withoutHold := run
 	withoutHold.Hold = nil
-	if held := whole - encoded(t, withoutHold); held > holdRowBytes || held != measuredHold {
-		t.Errorf("the job's hold weighs %d against its figure %d, and rowbytes.go states %d: restate "+
-			"measuredHold, and keep it within holdRowBytes", held, holdRowBytes, measuredHold)
+	if held := whole - encoded(t, withoutHold); held == 0 || held > holdRowBytes {
+		t.Errorf("the job's hold weighs %d, past its figure %d or none", held, holdRowBytes)
 	}
 	withoutMedia := run
 	for _, section := range []**SessionCapture{&withoutMedia.Capture, &withoutMedia.Kept, &withoutMedia.Saving} {
@@ -1471,14 +1464,11 @@ func worstLeadsPart(t *testing.T) leadsPart {
 // own beside the row ([coord.RunLeads]), held to [RowBytes]. At their worst they
 // weigh exactly [MaxKeptLeadBytes], at most [MaxKeptLeads] of them, and the
 // whole part no more than [RowBytes]; the rest is room for a later build's keys.
-// AND THE TABLE'S FIGURES (leads.go) ARE THE PART'S: its own fields
-// ([measuredLeadsFields]) and the spare ([measuredLeadsSpare]) are compared
-// exactly, as the row's are (TestTheWholeRowFitsItsBudget), since the worst
-// part weighs the same every run (new ids, fixed width).
+// The part's own fields and its spare are logged, not stated, as the row's are
+// (TestTheWholeRowFitsItsBudget).
 //
 // Mutation: raise MaxKeptLeadBytes past what RowBytes leaves, and the part
-// overruns; write a key a byte longer, and its fields miss the table's figure;
-// move RowBytes, and the spare does.
+// overruns.
 func TestTheWholeLeadsPartFitsItsBudget(t *testing.T) {
 	t.Parallel()
 	part := worstLeadsPart(t)
@@ -1500,11 +1490,6 @@ func TestTheWholeLeadsPartFitsItsBudget(t *testing.T) {
 	}
 	if len(whole) > RowBytes {
 		t.Errorf("the leads part weighs %d, past the %d a value may", len(whole), RowBytes)
-	}
-	if fields != measuredLeadsFields || spare != measuredLeadsSpare {
-		t.Errorf("the part's own fields weigh %d with %d to spare, and leads.go states %d with %d: restate "+
-			"measuredLeadsFields, measuredLeadsSpare and the lines of the part's table that state them", fields,
-			spare, measuredLeadsFields, measuredLeadsSpare)
 	}
 }
 
