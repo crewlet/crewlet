@@ -9,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/browserapi"
 	"github.com/crewlet/crewlet/internal/api/mcpapi"
 	"github.com/crewlet/crewlet/internal/api/queries"
+	"github.com/crewlet/crewlet/internal/api/repoconfigapi"
 	"github.com/crewlet/crewlet/internal/api/webhooks"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
@@ -341,6 +342,17 @@ func (r engineRuntime) MCPApprovals() mcpapi.Approvals {
 // MCPAccepted is the fleet's store of accepted definitions; untyped nil
 // without a fleet store, which answers a review unavailable.
 func (r engineRuntime) MCPAccepted() AcceptedStore {
+	backends := r.engine.Backends()
+	if backends == nil || backends.Fleet == nil {
+		return nil
+	}
+	return backends.Fleet
+}
+
+// RepoConfigTrusts is the fleet's record of the seats' trusted repository
+// configs; untyped nil without a fleet store, which answers its routes
+// unavailable.
+func (r engineRuntime) RepoConfigTrusts() repoconfigapi.Store {
 	backends := r.engine.Backends()
 	if backends == nil || backends.Fleet == nil {
 		return nil

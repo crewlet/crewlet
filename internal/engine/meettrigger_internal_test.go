@@ -1,0 +1,74 @@
+package engine
+
+import (
+	"testing"
+
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/agent/inbox"
+	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/provenance"
+	"github.com/crewlet/crewlet/internal/sandbox"
+)
+
+// A MEET'S MESSAGE IS READ AS ITS WRITING SEAT'S, WORKED FOR WHOM ITS CALLER
+// WORKS FOR, ON THE ITEM THE MEET IS ABOUT: the requester is the seat that
+// said it and never a credential, the carrier and item are the meet's (under
+// called_by), the ledger keys it, routing never decides it, and it obliges
+// only where its writer asked. The engine's own word names nobody, is the
+// engine's record, and asks nothing.
+//
+// Mutation: drop any one reader's meet case (requesterOf, workingForIn,
+// workItemOfEvent, recordActor, obliges, Ledgered, ownChannel), and this goes red.
+func TestAMeetsMessageIsReadAsItsSeatsForItsCallersWork(t *testing.T) {
+	t.Parallel()
+	item := &types.WorkItem{Backend: "worklet", ID: "W-7"}
+	carrier := &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "cto"}
+	said := types.MeetMessage{MeetID: uuid.New(), Seq: 3, From: "ops", FromTurn: "turn-ops", Text: "Is the flake ours?",
+		AsksAnswer: true, Conversation: "meet:m", WorkItem: item, WorkItemBasis: types.BasisCalledBy,
+		WorkingFor: carrier}
+	ev := events.New(said, events.TraceContext{})
+	evs := []*events.Event{ev}
+
+	if got := requesterOf(evs, nil, "swe"); got != "ops" {
+		t.Errorf("the requester is %q, want the seat that said it", got)
+	}
+	if login, _ := credentialRequesterOf(evs, evs, nil, "swe"); login != "" {
+		t.Errorf("a meet's message is a credential's, %q", login)
+	}
+	if got := workingForIn(evs); got != carrier {
+		t.Errorf("it is worked for %+v, want the caller's carrier", got)
+	}
+	if got, basis := workItemOfEvent(ev); got == nil || *got != *item || basis != types.BasisCalledBy {
+		t.Errorf("it is charged to %+v under %q, want the meet's item under called_by", got, basis)
+	}
+	if self, engine := recordActor(nil, "swe", ev); self || engine {
+		t.Errorf("a seat's message reads as self %v, engine %v", self, engine)
+	}
+	if !obliges(ev) {
+		t.Error("a message asking an answer obliges nothing")
+	}
+	if !inbox.Ledgered(ev.Type) {
+		t.Error("the completion ledger does not key a meet's message")
+	}
+	if rule, stay := routeOf(sandbox.PendingRun{}, ev, wakeOrigin{}, false, false); rule != ruleNone || stay != stayKind {
+		t.Errorf("routing decided a meet's message: %q, %q", rule, stay)
+	}
+	if _, words, label := said.Quoted(); words != said.Text || label.Source != provenance.SourceMeetMessage {
+		t.Errorf("its words are %q under %+v, want its text as a meet's message", words, label)
+	}
+
+	word := said
+	word.From, word.FromTurn, word.AsksAnswer, word.Closing = "", "", false, true
+	closing := events.New(word, events.TraceContext{})
+	if got := requesterOf([]*events.Event{closing}, nil, "swe"); got != "" {
+		t.Errorf("the engine's word names requester %q", got)
+	}
+	if _, engine := recordActor(nil, "swe", closing); !engine {
+		t.Error("the engine's word is not the engine's record")
+	}
+	if obliges(closing) {
+		t.Error("the engine's word obliges an answer")
+	}
+}

@@ -31,6 +31,13 @@ func (p Paths) AgyConversations() string { return p.AgyHome() + "/conversations"
 // subagents' conversations.
 func (p Paths) AgyBrain() string { return p.AgyHome() + "/brain" }
 
+// AgyGiven is where a run records, a file per conversation named for its id,
+// the checkouts that conversation was ever given as roots, an absolute path a
+// line ([agyGiven]): beside its store, so it is packed with it, since a
+// resume loads every root its conversation was ever given (measured on
+// 1.5.30). Crewlet's own: agy names no such directory.
+func (p Paths) AgyGiven() string { return p.AgyHome() + "/" + agyGivenDir }
+
 // AgyLogs is where each Antigravity CLI process writes a log of its own, named
 // for the second it started (measured on 1.5.30).
 func (p Paths) AgyLogs() string { return p.AgyHome() + "/log" }
@@ -54,6 +61,11 @@ func (p Paths) AgyBrief() string { return p.WorkDir() + "/agy-brief.jsonl" }
 // starts of its own.
 func (p Paths) AgyFreshBrief() string { return p.WorkDir() + "/agy-brief-fresh.jsonl" }
 
+// AgyRefusedBrief is [Paths.AgyFreshBrief] told under roots_withheld
+// ([sandbox.RunRequest.RefusedBrief]), handed where the script refuses the
+// conversation for a root its start no longer adds ([agyGiven]).
+func (p Paths) AgyRefusedBrief() string { return p.WorkDir() + "/agy-brief-refused.jsonl" }
+
 // AgyTakeConfig is the note helper's take config ([takeConfig]), which every
 // hook of the run reads; AgyTakeConfigFresh a fresh session's.
 func (p Paths) AgyTakeConfig() string { return p.WorkDir() + "/agy-take.json" }
@@ -72,19 +84,23 @@ func (p Paths) AgyNames() string { return p.WorkDir() + "/agy-names" }
 func (p Paths) AgyNoteHelper() string { return p.WorkDir() + "/agy-notehelper" }
 
 // AgyCheckouts is the state checkout-launch writes for the run's checkouts
-// ([checkoutHome]): the ones it started with, each an `--add-dir` root
-// ([agyRoots]), which the note helper's agy-nested firing hands nothing of.
+// ([checkoutHome]), remade by every start: the ones it started with, which the
+// note helper's agy-nested firing hands nothing of; the roots it adds, and the
+// rules and skill copies it hands the rest, which the script places
+// ([agyRoots]).
 func (p Paths) AgyCheckouts() string { return p.WorkDir() + "/agy-checkouts" }
 
 // AgyCheckoutLaunch is the helper's checkout-launch config ([agyCheckouts]).
 func (p Paths) AgyCheckoutLaunch() string { return p.WorkDir() + "/agy-checkout-launch.json" }
 
-// AgyCheckoutSections is where checkout-launch writes the checkouts'
-// instructions, which no file of the run's takes: each is a root.
+// AgyCheckoutSections is where checkout-launch would write the checkouts'
+// instructions as one file, which it only removes: it hands each file as a
+// rule of its own ([agyRoots]).
 func (p Paths) AgyCheckoutSections() string { return p.WorkDir() + "/agy-checkout-sections" }
 
-// AgyCheckoutCopied lists the skills the launch copied: none, as each root's
-// load where it is ([agyCheckouts]).
+// AgyCheckoutCopied lists the skills the launch copied for the run's end to
+// remove: none, as its copies are under [Paths.AgyCheckouts], which every
+// start remakes ([agyCheckouts]).
 func (p Paths) AgyCheckoutCopied() string { return p.WorkDir() + "/agy-checkout-copied" }
 
 // AgyDenied is where the run's watch writes the refused tool it saw run, the

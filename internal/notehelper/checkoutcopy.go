@@ -293,7 +293,7 @@ func planCheckoutSkills(root, tag string, spec checkoutSpec, said *skips) ([]pla
 			said.say("the skill %s is left out: %s", d.src, why)
 			continue
 		}
-		plan, cost, err := planEntry(d, realRoot, name, grok)
+		plan, cost, err := planEntry(d, realRoot, name, grok, spec.unnamed)
 		if err != nil {
 			if !errors.Is(err, errNoFrontmatter) {
 				said.say("the skill %s is left out: %v", d.src, err)
@@ -327,14 +327,15 @@ type planRead struct {
 // realRoot, to be listed as name ([copyWalk.plan]), and is what it read,
 // whether the plan was refused or not.
 func planSkill(src, realRoot, name string) (plannedSkill, planRead, error) {
-	return planEntry(skillDir{src: src}, realRoot, name, false)
+	return planEntry(skillDir{src: src}, realRoot, name, false, false)
 }
 
 // planEntry is [planSkill] for d, a skill directory or a command file, whose
 // copy is its SKILL.md alone; bare, a SKILL.md or command opening with no
 // frontmatter is planned with one naming it ([bareSkill]) rather than
-// refused, as Grok Build lists one (measured).
-func planEntry(d skillDir, realRoot, name string, bare bool) (plannedSkill, planRead, error) {
+// refused, as Grok Build lists one (measured); unnamed, the copy's SKILL.md
+// keeps no name, so its directory, name, names it ([renameSkill]).
+func planEntry(d skillDir, realRoot, name string, bare, unnamed bool) (plannedSkill, planRead, error) {
 	src := d.src
 	real, err := filepath.EvalSymlinks(src)
 	if err != nil {
@@ -355,7 +356,11 @@ func planEntry(d skillDir, realRoot, name string, bare bool) (plannedSkill, plan
 	if err != nil {
 		return plannedSkill{}, cost, err
 	}
-	renamed, description, ok := renameSkill(raw, name)
+	front := name
+	if unnamed {
+		front = ""
+	}
+	renamed, description, ok := renameSkill(raw, front)
 	if !ok && bare {
 		renamed, ok = bareSkill(raw, name), true
 	}
@@ -448,7 +453,7 @@ func within(root, path string) bool {
 // readDirBounded is dir's entries by name, at most [maxCopyFiles] read, and
 // whether it holds more, so no directory costs more than the bound to list.
 func readDirBounded(dir string) ([]os.DirEntry, bool, error) {
-	f, err := os.Open(dir) //nolint:gosec // a checkout's directory the harness itself would read
+	f, err := openDir(dir)
 	if err != nil {
 		return nil, false, err
 	}

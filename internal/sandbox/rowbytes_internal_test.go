@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/decision"
@@ -890,7 +891,8 @@ func worstRow(t *testing.T) PendingRun {
 		TurnCap: math.MaxInt, Brief: BriefKind(plain(32)), NotContinued: worstVerdict(),
 		Handover: SummaryHandover(plain(32)), FreshHandover: SummaryHandover(plain(32)),
 		BriefOmitted: omitted, FreshOmitted: omitted, BriefLateOmitted: lateOmitted, FreshLateOmitted: lateOmitted,
-		LeadMarks: marks, FreshSessionID: plain(128), MemoryLaunch: plain(64), HomeLeft: worstHomeLeft(), SessionStart: SessionStart(plain(32)), FellBackRefused: true, BridgeConnected: true,
+		LeadMarks: marks, FreshSessionID: plain(128), MemoryLaunch: plain(64), HomeLeft: worstHomeLeft(), SessionStart: SessionStart(plain(32)),
+		FellBackRefusal: executorkeep.Loss(plain(executorkeep.WordMaxBytes)), BridgeConnected: true,
 		Minted:      plain(128),
 		ResumeCarry: ResumeCarry(plain(32)), Iteration: math.MaxInt, Published: true, CollectFailures: math.MaxInt,
 		CollectFailingSince: worstAt, CollectFailingOn: worstWindow(),
@@ -1048,6 +1050,10 @@ func worstRow(t *testing.T) PendingRun {
 		AgentHandle: plain(64), AgentID: uuid.NewString(), Role: markup(128),
 		SandboxID: plain(128), Harness: plain(32), Placement: plain(64), CommandID: plain(128),
 		Status: StatusAnswered, LaunchID: launchID, LaunchSeq: math.MaxInt64,
+		// THE LONGEST CEILING KIND a launch records ([authz.CeilingKinds]).
+		CeilingKind: slices.MaxFunc(authz.CeilingKinds, func(x, y authz.CeilingKind) int {
+			return cmp.Compare(len(x), len(y))
+		}),
 		// A STORE STAMP IS WRITTEN IN UTC ([coord.StoredOn]), at its widest.
 		LaunchOpened: coord.StoredOn[coord.InRuns](worstAt),
 		// THE MESSAGES ITS JOB SENT OTHER RUNS, at their bound, for a job id.
@@ -1384,6 +1390,9 @@ var zeroInTheWorstRow = func() map[string]string {
 			"at their bound",
 		"WaitsFor": "a wait is the job's one question, never beside a held call (RecordAsk takes one per job, " +
 			"and a wait holds no call), and the held call, which the worst row sets, weighs more",
+		"MeetWait": "a wait in a meet is the job's one question, never beside a held call (RecordAsk takes one " +
+			"per job, and a wait holds no call), and the held call, which the worst row sets, weighs more: its " +
+			"arguments at MaxHeldArgsBytes against one message sealed at MaxWakeItemBytes",
 		"WaitOver": "the engine's carrying a run on claims only a run holding no answer (ClaimWaitOver), and an " +
 			"answer recorded clears it (recordOutcome), so it is never beside the answer, which the worst row " +
 			"sets and which weighs more",

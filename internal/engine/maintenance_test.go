@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/maintenance"
+	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -119,6 +120,10 @@ func TestTheEngineSweepsEveryShortHorizonTable(t *testing.T) {
 		// may age: a listing no reader counts and a schema no listing named
 		// for two sweeps. Nothing else removes them (ADR-0074).
 		"mcp_listings",
+		// The meets between seats: closed a week, then the quiet ones
+		// closed, as the channels'.
+		"meets",
+		"meets_idle",
 		// Every registered domain's `<domain>_ops` ledger, a row per applied
 		// record. Per node, because the rows record what THIS applier
 		// wrote: a fleet singleton would tidy one node only.
@@ -136,6 +141,11 @@ func TestTheEngineSweepsEveryShortHorizonTable(t *testing.T) {
 		// register: registered whatever Tier A says, so a fleet that removed
 		// platform_mail does not keep what it queued for ever.
 		"platform_mail",
+		// Each seat's trust in a Gitlet repository's config, in the ageless
+		// positions register: unswept, a purged repository's trusts stay for
+		// the life of the deployment (a deleted one keeps them, since a
+		// restore brings back the same id).
+		"repo_config_trusts",
 		// No native backend sweeps rows: the knowledge base's prune rides
 		// each commit, a create is one transaction, and history is a
 		// Replicated table only an applier deletes.
@@ -314,6 +324,8 @@ func TestEveryRetentionOutlastsTheSweepInterval(t *testing.T) {
 		"assistant_instructions": maintenance.HomeBoardForgetGrace,
 		"platform_mail":          maintenance.PlatformMailExpiredGrace,
 		"kept_homes":             sandbox.KeptBoxMaxAge,
+		"meets":                  meet.Retention,
+		"meets_idle":             meet.IdleClose,
 		// No native backend has a row sweep: an applier writes its rows,
 		// and chat's message horizon is a prune record a fleet duty
 		// publishes. Their operation ledgers are the exception, one entry

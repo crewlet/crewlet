@@ -95,6 +95,14 @@ type Company struct {
 	// serve ([Engine.equip]); nil on an epoch whose company hosts no code.
 	CheckoutTool tools.Callable
 
+	// TrustTool is `trust_repository_config`, an executor's run's trust in a
+	// repository's own harness config, on that run's surface alone
+	// ([runner.Config.RepoTrust]) for AskTool's reason, and only a seat's whose
+	// executor chain has a harness that config gates ([Company.RunnerFor]).
+	// Built with the builtins ([Engine.equip]), whatever hosts the code: a
+	// remote's config is trusted too. Nil on an epoch built without an engine.
+	TrustTool tools.Callable
+
 	// BrowserWaitTool is `wait_for_browser`, an executor's run's wait for a
 	// person to hand its browser back (ADR-0191), on that run's surface alone
 	// ([runner.Config.Browser]) and only a browser seat's ([Company.RunnerFor]):
@@ -108,6 +116,12 @@ type Company struct {
 	// Built with the builtins ([Engine.equip]); nil on an epoch built without
 	// an engine.
 	RunsAround runner.RunsAround
+
+	// Meets is the engine's meet desk (docs/concepts/meets.md): the seven
+	// meet tools on an executor's run's surface, `call_meet` offered where
+	// the run may call ([runner.Config.Meets]). Built with the builtins
+	// ([Engine.equip]); nil on an epoch built without an engine.
+	Meets runner.Meets
 	// HoldTool records an executor's run's call to a tool at Needs approval
 	// as the question it parks on (ADR-0077), on that run's surface alone
 	// ([runner.Config.Hold]). Nil without an engine or the fleet keyring's
@@ -324,6 +338,12 @@ func (c *Company) RunnerFor(ctx context.Context, handle string, reg *tools.Regis
 	if role.Sandbox != nil && role.Sandbox.Browser {
 		browserWait = c.BrowserWaitTool
 	}
+	// A RUN WHOSE HARNESS GATES A REPOSITORY'S CONFIG ALONE TRUSTS ONE: the
+	// trust does nothing for any other harness's run.
+	var repoTrust tools.Callable
+	if c.TrustTool != nil && gatesRepoConfig(c, role) {
+		repoTrust = c.TrustTool
+	}
 	return runner.New(runner.Config{
 		// The turn's own reading of who may be reached, so the prompt's
 		// roster leaves out exactly whom its tools do, and the chain its
@@ -363,12 +383,14 @@ func (c *Company) RunnerFor(ctx context.Context, handle string, reg *tools.Regis
 		Launcher: in.Launcher,
 		// Built with the epoch's builtins, so the run's evidence is checked
 		// against the tracker and knowledge base a work item's decision is.
-		Ask:      c.AskTool,
-		Checkout: c.CheckoutTool,
-		Browser:  browserWait,
-		Finish:   c.FinishTool,
-		Hold:     c.HoldTool,
-		Runs:     c.RunsAround,
+		Ask:       c.AskTool,
+		Checkout:  c.CheckoutTool,
+		RepoTrust: repoTrust,
+		Browser:   browserWait,
+		Finish:    c.FinishTool,
+		Hold:      c.HoldTool,
+		Runs:      c.RunsAround,
+		Meets:     c.Meets,
 		// Opened by the caller, which files it where a person's note finds it.
 		Steer: in.Steer,
 	})
@@ -377,9 +399,9 @@ func (c *Company) RunnerFor(ctx context.Context, handle string, reg *tools.Regis
 // RunToolNames is the names of the tools this epoch hands an executor's run
 // beside its registry's ([Company.RunnerFor]): ask_and_wait, its checkout, a
 // browser seat's wait for its browser, finish_run, which a run's bridge lists
-// only where its box asks, and the tools for the runs around it. No registry
-// holds them, so a tool's description, read as a run reads it, is rendered
-// among them and the registry's ([tools.DescriptionAmong]).
+// only where its box asks, the tools for the runs around it and the meet
+// tools. No registry holds them, so a tool's description, read as a run reads
+// it, is rendered among them and the registry's ([tools.DescriptionAmong]).
 func (c *Company) RunToolNames() []string {
 	var out []string
 	for _, tool := range []tools.Callable{c.AskTool, c.CheckoutTool, c.BrowserWaitTool, c.FinishTool} {
@@ -390,6 +412,11 @@ func (c *Company) RunToolNames() []string {
 	if c.RunsAround != nil {
 		for _, tool := range c.RunsAround.Tools() {
 			out = append(out, tool.Name())
+		}
+	}
+	if c.Meets != nil {
+		for _, entry := range c.Meets.Entries() {
+			out = append(out, entry.Tool.Name())
 		}
 	}
 	return out

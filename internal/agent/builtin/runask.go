@@ -403,6 +403,12 @@ func (g *submitGate) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 					" to leave its seat, so this run is parked and takes no submission. END YOUR TURN "+
 					"NOW: how that run went arrives as your next prompt, and you submit your work once "+
 					"you have finished it."), nil
+			case found && run.AskedBy(launch) && run.MeetWait != nil:
+				// A WAIT IN A MEET parks the job as a wait on a run does.
+				return refused(tools.RefusalNotRunning, "You are waiting for the next message in a meet, "+
+					"so this run is parked and takes no submission. END YOUR TURN NOW: that message, or "+
+					"other mail for you, arrives as your next prompt, and you submit your work once you "+
+					"have finished it."), nil
 			case found && run.AskedBy(launch) && run.AwaitsHeldAnswer(launch):
 				// PUT WHILE THE RUN HOLDS (ADR-0213): not parked yet, and the
 				// answer still comes before the work is done.

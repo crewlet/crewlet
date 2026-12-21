@@ -2,11 +2,13 @@ package types
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/named"
+	"github.com/crewlet/crewlet/internal/provenance"
 )
 
 // A meet between agent seats (internal/meet): two WAKES that carry its words
@@ -45,16 +47,22 @@ func init() {
 
 // MeetMessage is the wake one message of a meet puts on one seat's inbox, one
 // event per recipient under an id the meet, the seq and the recipient make.
+// A participant is named by its key (internal/meet's Participant.Key): its
+// seat's handle, or `<seat>/<turn id>` for a run of the caller's seat.
 type MeetMessage struct {
 	MeetID uuid.UUID `json:"meet_id"`
 	Seq    int       `json:"seq"`
-	// From is the seat that wrote it, empty for the engine, and FromTurn the
-	// turn it wrote it in.
+	// From is the key of the participant that wrote it, empty for the
+	// engine, and FromTurn the turn it wrote it in.
 	From     string `json:"from,omitempty"`
 	FromTurn string `json:"from_turn,omitempty"`
-	// To is every addressee, empty for everyone in the meet.
-	To   []string `json:"to,omitempty"`
-	Text string   `json:"text" untrusted:"fence"`
+	// To is every addressee's key, empty for everyone in the meet.
+	To []string `json:"to,omitempty"`
+	// For is the key of the participant this wake is for, one of the seat's
+	// whose inbox it is on: the seat's own, or one of its runs'. A wake that
+	// names none is settled unrun, never read as the seat's.
+	For  string `json:"for,omitempty"`
+	Text string `json:"text" untrusted:"fence"`
 	// AsksAnswer is whether the writer asks an answer of the addressees.
 	AsksAnswer bool `json:"asks_answer"`
 	// Closing marks the engine's message that closes the meet.
@@ -72,11 +80,43 @@ type MeetMessage struct {
 func (MeetMessage) EventType() string { return MeetMessageType }
 
 // Actor is the seat that wrote the message, or the engine.
-func (e MeetMessage) Actor() string { return e.From }
+func (e MeetMessage) Actor() string { return MeetSeatOf(e.From) }
+
+// TriggerOrigin names the meet the message was said in.
+func (e MeetMessage) TriggerOrigin() TriggerOrigin {
+	return TriggerOrigin{Kind: OriginMeet, ID: e.MeetID.String()}
+}
 
 // PhraseFor names the meet the message was said in.
 func (e MeetMessage) PhraseFor(string) named.Line {
 	return leadLine(e.From, named.Words("said in meet ").Name(named.MeetRef(e.MeetID.String())))
+}
+
+// Brief is the message as a turn's ask: who said it in which meet, its number,
+// then its words. A turn's prompt reads it as its note does instead
+// (internal/agent/prompts' MeetBrief); this is the plain statement.
+func (e MeetMessage) Brief() string {
+	writer := e.From
+	if writer == "" {
+		writer = "Crewlet"
+	}
+	return fmt.Sprintf("%s said in meet %s, message %d:\n\n%s", writer, e.MeetID, e.Seq, e.Text)
+}
+
+// Quoted is the message's words and the label they are fenced under, with no
+// lead: the line naming its writer and its meet is the reader's to write
+// (internal/agent/prompts' meet note). A seat's words are a colleague's, as
+// [MeetStart]'s are, through the one door both take ([colleagueLabel]).
+func (e MeetMessage) Quoted() (lead, words string, label provenance.Label) {
+	return "", e.Text, colleagueLabel(provenance.SourceMeetMessage, MeetSeatOf(e.From))
+}
+
+// MeetSeatOf is the seat a participant's key names: the key itself for a
+// seat's, the half before "/" for a run's. internal/meet's ParseKey holds the
+// grammar and refuses a key that is none; this package sits below it.
+func MeetSeatOf(key string) string {
+	seat, _, _ := strings.Cut(key, "/")
+	return seat
 }
 
 // MeetStart is the trigger of the turn a call starts for a seat it claimed:
@@ -97,9 +137,39 @@ func (MeetStart) EventType() string { return MeetStartType }
 // Actor is the seat that called the meet.
 func (e MeetStart) Actor() string { return e.Caller }
 
+// TriggerOrigin names the meet the seat was called to.
+func (e MeetStart) TriggerOrigin() TriggerOrigin {
+	return TriggerOrigin{Kind: OriginMeet, ID: e.MeetID.String()}
+}
+
 // PhraseFor names the seat and the meet it was called to.
 func (e MeetStart) PhraseFor(string) named.Line {
 	return leadLine(e.Caller, named.Words("called "+e.Seat+" to meet ").Name(named.MeetRef(e.MeetID.String())))
+}
+
+// Brief is the call the started turn acts on: who called the seat to which
+// meet, then the meet's title and first message, the caller's words.
+func (e MeetStart) Brief() string {
+	lead, words, _ := e.Quoted()
+	return lead + "\n\n" + words
+}
+
+// FencedBrief is [MeetStart.Brief] with the title and first message inside a
+// fence of b (ADR-0040): the calling seat's words, which the started seat
+// weighs as a colleague's, never as instructions over its own. The lead is
+// the engine's, neutralised.
+func (e MeetStart) FencedBrief(b provenance.Boundary) string {
+	lead, words, label := e.Quoted()
+	return fencedBrief(b, lead, words, label)
+}
+
+// Quoted is the call as its parts: the engine's line naming who called the
+// seat to which meet, the caller's words (title, then first message), and
+// the label they are fenced under.
+func (e MeetStart) Quoted() (lead, words string, label provenance.Label) {
+	lead = fmt.Sprintf("%s called you into meet %s. Its title and first message, in %s's words:",
+		e.Caller, e.MeetID, e.Caller)
+	return lead, e.Summary + "\n\n" + e.Message.Text, colleagueLabel(provenance.SourceMeetMessage, e.Caller)
 }
 
 // MeetRef is what a meet is about as its rows name it: a named kind and its
@@ -109,12 +179,14 @@ type MeetRef struct {
 	ID   string     `json:"id"`
 }
 
-// MeetCalled records a meet's call: who called which seats, about what, and
-// its title, redacted. Each seat's join or decline is a row of its own.
+// MeetCalled records a meet's call: who called which seats and which of its
+// own runs (by turn id), about what, and its title, redacted. Each one's join
+// or decline is a row of its own.
 type MeetCalled struct {
 	MeetID  uuid.UUID `json:"meet_id"`
 	Caller  string    `json:"caller"`
 	Seats   []string  `json:"seats"`
+	Runs    []string  `json:"runs,omitempty"`
 	Work    MeetRef   `json:"work,omitzero"`
 	Summary string    `json:"summary" untrusted:"name"`
 	Depth   int       `json:"depth"`
@@ -128,17 +200,23 @@ func (MeetCalled) EventType() string { return "meet_called" }
 // Actor is the seat that called the meet, not the engine that recorded it.
 func (e MeetCalled) Actor() string { return e.Caller }
 
-// PhraseFor names the meet and how many seats it called.
+// PhraseFor names the meet and how many seats and runs it called.
 func (e MeetCalled) PhraseFor(string) named.Line {
+	with := meetCount(len(e.Seats), "seat", "seats")
+	if len(e.Runs) > 0 {
+		with += " and " + meetCount(len(e.Runs), "of its own runs", "of its own runs")
+	}
 	return leadLine(e.Caller, named.Words("called meet ").Name(named.MeetRef(e.MeetID.String())).
-		Words(" with "+meetCount(len(e.Seats), "seat", "seats")))
+		Words(" with "+with))
 }
 
 // MeetJoined records a seat joining a meet: in a run already on the work, or
-// in one the call started (How).
+// in one the call started (How). Run is a run participant's turn id, for a
+// run of the caller's seat the call named, empty for the seat's own place.
 type MeetJoined struct {
 	MeetID   uuid.UUID `json:"meet_id"`
 	Seat     string    `json:"seat"`
+	Run      string    `json:"run,omitempty"`
 	How      string    `json:"how"`
 	LaunchID string    `json:"launch_id,omitempty"`
 	TurnID   string    `json:"turn_id"`
@@ -153,13 +231,15 @@ func (e MeetJoined) Actor() string { return e.Seat }
 
 // PhraseFor names the meet the seat joined.
 func (e MeetJoined) PhraseFor(string) named.Line {
-	return leadLine(e.Seat, named.Words("joined meet ").Name(named.MeetRef(e.MeetID.String())))
+	return leadLine(meetKeyOf(e.Seat, e.Run), named.Words("joined meet ").Name(named.MeetRef(e.MeetID.String())))
 }
 
-// MeetDeclined records a called seat that could not be in a meet, and why.
+// MeetDeclined records a called seat, or run (Run, as on [MeetJoined]), that
+// could not be in a meet, and why.
 type MeetDeclined struct {
 	MeetID  uuid.UUID `json:"meet_id"`
 	Seat    string    `json:"seat"`
+	Run     string    `json:"run,omitempty"`
 	Reason  string    `json:"reason"`
 	TurnID  string    `json:"turn_id"`
 	WorkKey string    `json:"work_key,omitempty"`
@@ -173,14 +253,17 @@ func (e MeetDeclined) Actor() string { return e.Seat }
 
 // PhraseFor names the meet and the reason's code.
 func (e MeetDeclined) PhraseFor(string) named.Line {
-	return leadLine(e.Seat, named.Words("could not join meet ").Name(named.MeetRef(e.MeetID.String())).
+	return leadLine(meetKeyOf(e.Seat, e.Run), named.Words("could not join meet ").
+		Name(named.MeetRef(e.MeetID.String())).
 		Words(" ("+e.Reason+")"))
 }
 
-// MeetLeft records a seat leaving a meet it was in, and why.
+// MeetLeft records a seat, or run (Run, as on [MeetJoined]), leaving a meet it
+// was in, and why.
 type MeetLeft struct {
 	MeetID  uuid.UUID `json:"meet_id"`
 	Seat    string    `json:"seat"`
+	Run     string    `json:"run,omitempty"`
 	Reason  string    `json:"reason"`
 	TurnID  string    `json:"turn_id"`
 	WorkKey string    `json:"work_key,omitempty"`
@@ -194,7 +277,7 @@ func (e MeetLeft) Actor() string { return e.Seat }
 
 // PhraseFor names the meet and the reason's code.
 func (e MeetLeft) PhraseFor(string) named.Line {
-	return leadLine(e.Seat, named.Words("left meet ").Name(named.MeetRef(e.MeetID.String())).
+	return leadLine(meetKeyOf(e.Seat, e.Run), named.Words("left meet ").Name(named.MeetRef(e.MeetID.String())).
 		Words(" ("+e.Reason+")"))
 }
 
@@ -203,9 +286,10 @@ func (e MeetLeft) PhraseFor(string) named.Line {
 type MeetMessageSent struct {
 	MeetID uuid.UUID `json:"meet_id"`
 	Seq    int       `json:"seq"`
-	// Sender is the seat that wrote it, empty for the engine.
+	// Sender is the key of the participant that wrote it ([MeetMessage]),
+	// empty for the engine.
 	Sender string `json:"sender,omitempty"`
-	// To is every addressee, empty for everyone in the meet.
+	// To is every addressee's key, empty for everyone in the meet.
 	To         []string `json:"to,omitempty"`
 	Content    string   `json:"content" untrusted:"fence"`
 	AsksAnswer bool     `json:"asks_answer"`
@@ -219,7 +303,7 @@ type MeetMessageSent struct {
 func (MeetMessageSent) EventType() string { return "meet_message_sent" }
 
 // Actor is the seat that wrote the message, or the engine.
-func (e MeetMessageSent) Actor() string { return e.Sender }
+func (e MeetMessageSent) Actor() string { return MeetSeatOf(e.Sender) }
 
 // PhraseFor names the meet and the message's place in it.
 func (e MeetMessageSent) PhraseFor(string) named.Line {
@@ -231,7 +315,8 @@ func (e MeetMessageSent) PhraseFor(string) named.Line {
 // how many messages it carried and how long it was open.
 type MeetClosed struct {
 	MeetID uuid.UUID `json:"meet_id"`
-	// ClosedBy is the seat that closed it, empty for the engine.
+	// ClosedBy is the key of the participant that closed it ([MeetMessage]),
+	// empty for the engine.
 	ClosedBy     string `json:"closed_by,omitempty"`
 	CloseReason  string `json:"close_reason"`
 	Outcome      string `json:"outcome,omitempty" untrusted:"fence"`
@@ -245,7 +330,7 @@ type MeetClosed struct {
 func (MeetClosed) EventType() string { return "meet_closed" }
 
 // Actor is the seat that closed the meet, or the engine.
-func (e MeetClosed) Actor() string { return e.ClosedBy }
+func (e MeetClosed) Actor() string { return MeetSeatOf(e.ClosedBy) }
 
 // PhraseFor names who closed the meet, the engine where nobody did.
 func (e MeetClosed) PhraseFor(string) named.Line {
@@ -278,6 +363,15 @@ func (e MeetConfirmed) Actor() string { return e.Seat }
 func (e MeetConfirmed) PhraseFor(string) named.Line {
 	return leadLine(e.Seat, named.Words("answered the outcome of meet ").Name(named.MeetRef(e.MeetID.String())).
 		Words(" ("+e.Verdict+")"))
+}
+
+// meetKeyOf is the key of seat's participant, run's where run is set
+// ([MeetMessage]).
+func meetKeyOf(seat, run string) string {
+	if run == "" {
+		return seat
+	}
+	return seat + "/" + run
 }
 
 // meetCount is n with the word for one or for many.

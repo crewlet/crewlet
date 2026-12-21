@@ -131,6 +131,10 @@ func (e *Engine) equip(ctx context.Context, c *Company) error {
 	if desk := newRunsDesk(e); desk != nil {
 		c.RunsAround = desk
 	}
+	// AND THE MEETS IT CALLS OR IS CALLED TO (docs/concepts/meets.md).
+	if desk := newMeetDesk(e); desk != nil {
+		c.Meets = desk
+	}
 	// AND ITS CALLS THAT NEED APPROVAL, on the same row, their arguments
 	// sealed under the fleet keyring.
 	if hold := builtin.NewCallHold(runAsks{engine: e}, sandbox.NewCallSeal(e.cipher), heldActs{engine: e},
@@ -145,6 +149,12 @@ func (e *Engine) equip(ctx context.Context, c *Company) error {
 		if tool := builtin.NewCodeCheckout(runCheckouts{engine: e}); tool != nil {
 			c.CheckoutTool = tool
 		}
+	}
+	// AND ITS TRUST IN A REPOSITORY'S OWN HARNESS CONFIG, kept in the
+	// coordination store whatever hosts the repository, so not gated on the
+	// code tools: a remote's config is trusted by its URL.
+	if tool := builtin.NewTrustRepositoryConfig(runTrusts{engine: e}); tool != nil {
+		c.TrustTool = tool
 	}
 	// AND ITS WAIT FOR A PERSON TO HAND ITS BROWSER BACK, on the job's control
 	// in this node's bridge when it is called; a browser seat's run's alone

@@ -90,7 +90,7 @@ type sealedLead struct {
 func shapeRefusal(lead Lead) string {
 	switch lead.Kind {
 	case LeadKindAnswer:
-		if lead.Answer == nil || lead.Task != nil || lead.Answer.Waited != nil {
+		if lead.Answer == nil || lead.Task != nil || lead.Answer.Waited != nil || lead.Answer.Meet != nil {
 			return "an answer lead carries its answer and nothing else"
 		}
 	case LeadKindCalled, LeadKindWaited:
@@ -98,10 +98,17 @@ func shapeRefusal(lead Lead) string {
 		switch {
 		case a == nil || lead.Task != nil || a.Held != nil || a.Refused != nil:
 			return "the engine's answer carries what it answered and nothing else"
+		case a.Meet != nil:
+			return "the engine's answer to a wait or to calls carries no meet"
 		case lead.Kind == LeadKindCalled && (len(a.Called) == 0 || a.Waited != nil):
 			return "a lead of calls that returned carries those calls"
 		case lead.Kind == LeadKindWaited && a.Waited == nil:
 			return "a wait's lead carries the account of the run it waited for"
+		}
+	case LeadKindMeet:
+		a := lead.Answer
+		if a == nil || lead.Task != nil || a.Held != nil || a.Refused != nil || a.Waited != nil || a.Meet == nil {
+			return "a meet's lead carries what came in the meet and nothing else"
 		}
 	case LeadKindTask, LeadKindFresh:
 		if lead.Task == nil || lead.Answer != nil {

@@ -8,6 +8,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/schedule"
 	"github.com/crewlet/crewlet/internal/store"
 )
@@ -242,6 +243,42 @@ func ChannelJobs(c Channels) []Job {
 			},
 		},
 		Purge("a2a_channels", Fleet, Fixed(ChannelRetention), c.Purge),
+	}
+}
+
+// Meets is the sweep's side of the meets between seats (internal/meet).
+// Declared here, by the consumer: what a close means on the wire (the
+// engine's word to every seat in it, its row) is the engine's, and this
+// package only schedules it.
+type Meets interface {
+	// SweepIdle closes every open meet whose last message came before
+	// cutoff and in which no seat's run is still working, telling each seat
+	// in it, and reports how many it closed.
+	SweepIdle(ctx context.Context, cutoff time.Time) (int, error)
+
+	// Purge deletes the meets closed before cutoff.
+	Purge(ctx context.Context, cutoff time.Time) (int64, error)
+}
+
+// MeetJobs is the sweep for the meets between seats: close what has gone
+// quiet, then delete what has been closed long enough, for [ChannelJobs]'
+// reasons (two jobs; a record the coordination store's age cannot tell open
+// from closed), at the meet's own figures ([meet.IdleClose],
+// [meet.Retention]). The idle close is the cutoff's alone, as the channels'
+// is: the sweeper reads its own clock for the close instant.
+func MeetJobs(m Meets) []Job {
+	if m == nil {
+		return nil
+	}
+	return []Job{
+		{
+			Name: "meets_idle", Scope: Fleet, Horizon: Fixed(meet.IdleClose),
+			Run: func(ctx context.Context, _, cutoff time.Time) (int64, error) {
+				closed, err := m.SweepIdle(ctx, cutoff)
+				return int64(closed), err
+			},
+		},
+		Purge("meets", Fleet, Fixed(meet.Retention), m.Purge),
 	}
 }
 

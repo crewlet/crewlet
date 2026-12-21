@@ -3,11 +3,14 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/agent/inbox"
 	"github.com/crewlet/crewlet/internal/agent/ledger/ledgerstore"
@@ -556,4 +559,57 @@ func TestAReplyToAHeldRunsPutQuestionIsItsAnswerNotAWake(t *testing.T) {
 		surviving[0].ID != other.ID {
 		t.Errorf("after the run, %d deliveries run, want the other writer's alone", len(surviving))
 	}
+}
+
+// A BUSY SEAT'S ROUTER READS AGAIN WITHIN SECONDS WHILE ONE OF ITS RUNS IS IN
+// A MEET, a parked one included: a joined run between its own steps is
+// carried by the next read, never by a nudge alone. With none in a meet it
+// keeps the two-minute backstop, and a pass that read nothing says nothing,
+// so the router keeps what it decided last.
+//
+// Mutation: read the meets off the routable runs alone, or answer the long
+// backstop whatever the rows say, and the parked run's meet goes unread.
+func TestTheRouterReadsAgainWithinSecondsWhileARunIsInAMeet(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	r := newRouterRig(t)
+	if got := r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo()); got != routeBackstop {
+		t.Fatalf("no run in a meet: the next read in %v, want %v", got, routeBackstop)
+	}
+
+	parked := sandbox.PendingRun{TurnID: "run-2", AgentID: sweAgent, AgentHandle: "swe", Role: "SWE",
+		Harness: "claude-code", Meets: []uuid.UUID{uuid.New()},
+		Steer: sandbox.RunSteer{Seat: r.runs.anchor("run-2", sweAgent, "swe")}}
+	opened, err := r.store.BeginLaunch(ctx, parked, sandbox.Fence{})
+	if err != nil {
+		t.Fatalf("BeginLaunch: %v", err)
+	}
+	ask := sandbox.Ask{Question: sandbox.MeetWaitQuestion, Meet: &sandbox.MeetWait{Meet: parked.Meets[0]}}
+	if got, err := r.store.RecordAsk(ctx, "run-2", opened.LaunchID, ask); err != nil || got != sandbox.AskRecorded {
+		t.Fatalf("RecordAsk = %v, %v", got, err)
+	}
+	if err := r.store.MarkAwaiting(ctx, "run-2", sandbox.Clarification{AskedAt: time.Now().UTC()}); err != nil {
+		t.Fatalf("MarkAwaiting: %v", err)
+	}
+	if got := r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo()); got != routeMeetBackstop {
+		t.Fatalf("a parked run in a meet: the next read in %v, want %v", got, routeMeetBackstop)
+	}
+
+	r.e.runSteers.store = unlistedRuns{r.store}
+	if got := r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo()); got != 0 {
+		t.Fatalf("a listing that failed answers %v, want 0 (the router keeps its last)", got)
+	}
+	r.e.runSteers.store = r.store
+	r.e.dispatch = &Dispatcher{}
+	r.e.dispatch.enter("swe") // a turn of the seat dispatching: nothing is read
+	if got := r.e.routeSeat(ctx, "swe", r.subject, r.group, newRouteMemo()); got != 0 {
+		t.Fatalf("an unread listing answers %v, want 0 (the router keeps its last)", got)
+	}
+}
+
+// unlistedRuns is a run store whose listing of a seat's runs fails.
+type unlistedRuns struct{ sandbox.PendingStore }
+
+func (unlistedRuns) ListActiveForSeat(context.Context, string) ([]sandbox.PendingRun, error) {
+	return nil, errors.New("the fleet's store is unreachable")
 }

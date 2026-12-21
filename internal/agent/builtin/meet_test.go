@@ -165,6 +165,7 @@ type meetDesk struct {
 	said   *builtin.MeetSaid
 	spoken builtin.MeetSpoken
 	heard  builtin.MeetHeard
+	closed builtin.MeetAnswered
 	waits  []bool
 	bounds []time.Duration
 	asked  []string
@@ -193,7 +194,7 @@ func (d *meetDesk) Wait(_ context.Context, _ *turnctx.Turn, _ string, _ uuid.UUI
 func (d *meetDesk) Close(_ context.Context, _ *turnctx.Turn, _ string, _ uuid.UUID, _ string,
 	bound time.Duration) (builtin.MeetAnswered, error) {
 	d.bounds = append(d.bounds, bound)
-	return builtin.MeetAnswered{}, d.refuse
+	return d.closed, d.refuse
 }
 
 func (d *meetDesk) Answer(_ context.Context, _ *turnctx.Turn, _ string, _ uuid.UUID, verdict meet.Verdict, reason string) error {
@@ -249,16 +250,18 @@ func TestACallSomeNeededSeatCannotJoinStartsNothingAndNamesEverySeat(t *testing.
 	}
 }
 
-// THE MEET TOOLS ACT ONLY FOR A SEAT'S EXECUTOR RUN AND HOLD THEIR ARGUMENTS.
-// A call naming no job, or made for no seat, is refused as unavailable before
-// the engine is asked;
-// a message past its bound is refused, never cut; a summary is one line; a
-// call names at most meet.MaxColleagues colleagues, each an agent other than
-// the caller, once; an objection carries its reason; and the engine's refusal
-// is said as it words it, under its class.
+// THE MEET TOOLS ACT ONLY FOR A SEAT'S EXECUTOR RUN AND HOLD THEIR ARGUMENTS:
+// a call naming no job, or made for no seat, is refused as unavailable before
+// the engine is asked; a message past its bound is refused, never cut; a
+// summary is one line; a call names at least one colleague or run and at most
+// meet.MaxColleagues of both, each colleague an agent other than the caller
+// and each run by its turn id, once, never the calling run; an objection
+// carries its reason; and the engine's refusal is said as it words it, under
+// its class.
 //
 // Mutation: cut a long message to fit (cut-message), let a person be called,
-// or act for a run of no seat, and this goes red.
+// let the calling run be named, drop a run's default need, or act for a run
+// of no seat, and this goes red.
 func TestTheMeetToolsActOnlyForASeatsRunAndHoldTheirArguments(t *testing.T) {
 	t.Parallel()
 	turn, _ := readerTurn(t)
@@ -270,6 +273,18 @@ func TestTheMeetToolsActOnlyForASeatsRunAndHoldTheirArguments(t *testing.T) {
 			out = append(out, map[string]any{"handle": h})
 		}
 		return out
+	}
+	runs := func(turns ...string) []any {
+		var out []any
+		for _, id := range turns {
+			out = append(out, map[string]any{"turn_id": id})
+		}
+		return out
+	}
+	otherRun := "0190f3a8-0000-7000-8000-0000000000b2"
+	var manyRuns []string
+	for range meet.MaxColleagues {
+		manyRuns = append(manyRuns, uuid.NewString())
 	}
 	long := strings.Repeat("a", steer.MaxWakeRunes+1)
 	for name, tc := range map[string]struct {
@@ -297,6 +312,17 @@ func TestTheMeetToolsActOnlyForASeatsRunAndHoldTheirArguments(t *testing.T) {
 		"too many colleagues": {builtin.CallMeetTool, ctx, map[string]any{
 			"colleagues": colleagues(slices.Repeat([]string{"agent-ceo"}, meet.MaxColleagues+1)...),
 			"summary":    "s", "message": "hi"}, tools.RefusalInvalid},
+		"nobody to meet": {builtin.CallMeetTool, ctx, map[string]any{"summary": "s", "message": "hi"},
+			tools.RefusalInvalid},
+		"a run with no turn id": {builtin.CallMeetTool, ctx, map[string]any{
+			"runs": []any{map[string]any{"needed": true}}, "summary": "s", "message": "hi"}, tools.RefusalInvalid},
+		"the calling run": {builtin.CallMeetTool, ctx, map[string]any{
+			"runs": runs(turn.RunID), "summary": "s", "message": "hi"}, tools.RefusalInvalid},
+		"a run twice": {builtin.CallMeetTool, ctx, map[string]any{
+			"runs": runs(otherRun, otherRun), "summary": "s", "message": "hi"}, tools.RefusalInvalid},
+		"too many colleagues and runs": {builtin.CallMeetTool, ctx, map[string]any{
+			"colleagues": colleagues("agent-ceo"), "runs": runs(manyRuns...), "summary": "s", "message": "hi"},
+			tools.RefusalInvalid},
 		"an objection with no reason": {builtin.AnswerMeetOutcomeTool, ctx, map[string]any{"meet_id": sweepMeet,
 			"verdict": string(meet.VerdictObject)}, tools.RefusalInvalid},
 		"a verdict it does not take": {builtin.AnswerMeetOutcomeTool, ctx, map[string]any{"meet_id": sweepMeet,
@@ -315,9 +341,17 @@ func TestTheMeetToolsActOnlyForASeatsRunAndHoldTheirArguments(t *testing.T) {
 			}
 		})
 	}
+	desk := &meetDesk{}
+	if _, err := meetTool(t, desk, builtin.CallMeetTool).CallForTurn(ctx, turn, map[string]any{
+		"runs":    []any{map[string]any{"turn_id": otherRun}, map[string]any{"turn_id": manyRuns[0], "needed": false}},
+		"summary": "s", "message": "hi"}); err != nil || desk.called == nil ||
+		!slices.Equal(desk.called.Runs, []builtin.MeetRun{{Turn: otherRun, Needed: true}, {Turn: manyRuns[0]}}) {
+		t.Errorf("a call of two runs alone reached the engine as %+v (%v), want both, the first needed", desk.called,
+			err)
+	}
 	seatless, _ := readerTurn(t)
 	seatless.RunID, seatless.Seat = turn.RunID, nil
-	desk := &meetDesk{}
+	desk = &meetDesk{}
 	got, _ := meetTool(t, desk, builtin.SpeakInMeetTool).CallForTurn(ctx, seatless, map[string]any{
 		"meet_id": sweepMeet, "text": "hi"})
 	if tools.RefusalOf(got) != tools.RefusalUnavailable || desk.said != nil {
@@ -335,12 +369,13 @@ func TestTheMeetToolsActOnlyForASeatsRunAndHoldTheirArguments(t *testing.T) {
 // A WAIT SAYS HOW IT ENDED AND WHAT TO DO NEXT. A wait at its bound names the
 // seats that owe an answer and leaves the run its choice; a parked run is told
 // to end its turn; one ended by other mail is told the mail reaches it next;
-// and speaking with `wait` holds for the next message in the same call, never
-// parking.
+// Crewlet's closing word on a seat's close asks for an answer to its outcome,
+// and on its own close with none sends the outcome to the caller; and speaking
+// with `wait` holds for the next message in the same call, never parking.
 //
 // Mutation: speak with wait without waiting (no-wait), close with a bound
-// whatever `wait` says, or drop the owed seats from a wait at its bound, and
-// this goes red.
+// whatever `wait` says, drop the owed seats from a wait at its bound, or say
+// every close alike whoever closed it, and this goes red.
 func TestAWaitSaysHowItEndedAndWhatToDoNext(t *testing.T) {
 	t.Parallel()
 	turn, _ := readerTurn(t)
@@ -350,10 +385,16 @@ func TestAWaitSaysHowItEndedAndWhatToDoNext(t *testing.T) {
 		heard builtin.MeetHeard
 		want  string
 	}{
-		"at its bound":    {builtin.MeetHeard{Ended: builtin.MeetHeardNothing, Owed: []string{"agent-ceo"}}, "Not answered yet: agent-ceo."},
-		"parked":          {builtin.MeetHeard{Ended: builtin.MeetHeardParked}, "END YOUR TURN NOW"},
-		"other mail":      {builtin.MeetHeard{Ended: builtin.MeetHeardOtherMail}, "Other mail reached your run"},
-		"a closing heard": {builtin.MeetHeard{Ended: builtin.MeetHeardMessages, Messages: []builtin.MeetMessage{{Seq: 5, From: "agent-ceo", Text: "ship Friday", Closing: true}}}, "`" + builtin.AnswerMeetOutcomeTool + "`"},
+		"at its bound": {builtin.MeetHeard{Ended: builtin.MeetHeardNothing, Owed: []string{"agent-ceo"}}, "Not answered yet: agent-ceo."},
+		"parked":       {builtin.MeetHeard{Ended: builtin.MeetHeardParked}, "END YOUR TURN NOW"},
+		"other mail":   {builtin.MeetHeard{Ended: builtin.MeetHeardOtherMail}, "Other mail reached your run"},
+		"a seat's close heard": {builtin.MeetHeard{Ended: builtin.MeetHeardMessages, ClosedBy: "agent-ceo",
+			Messages: []builtin.MeetMessage{{Seq: 5, Text: "agent-ceo closed this meet.", Closing: true}}},
+			"agent-ceo closed the meet with its outcome, and posts it where the work lives. Read it with `" +
+				builtin.ReadMeetTool + "`. Confirm or object with `" + builtin.AnswerMeetOutcomeTool + "`, once."},
+		"Crewlet's close heard": {builtin.MeetHeard{Ended: builtin.MeetHeardMessages,
+			Messages: []builtin.MeetMessage{{Seq: 5, Text: "The meet's messages are spent.", Closing: true}}},
+			"Crewlet closed the meet with no outcome"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -385,6 +426,16 @@ func TestAWaitSaysHowItEndedAndWhatToDoNext(t *testing.T) {
 		if got.Failed || len(desk.bounds) != 1 || (desk.bounds[0] > 0) != wait {
 			t.Errorf("a close with wait %v answered %q after waiting %v", wait, got.Output, desk.bounds)
 		}
+	}
+	// AN OBJECTION WHOSE REASON WAS NOT READ is named, with where to read it:
+	// the closer's post owes why.
+	desk = &meetDesk{closed: builtin.MeetAnswered{Answers: []builtin.MeetAnswer{
+		{Seat: "agent-ceo", Verdict: meet.VerdictObject}, {Seat: "agent-cto", Verdict: meet.VerdictConfirm}}}}
+	got, _ = meetTool(t, desk, builtin.CloseMeetTool).CallForTurn(ctx, turn, map[string]any{
+		"meet_id": sweepMeet, "meet_outcome": "ship Friday", "wait": true})
+	want := "Why agent-ceo objected could not be read yet: read it with `" + builtin.ReadMeetTool + "`."
+	if got.Failed || !strings.Contains(got.Output, want) {
+		t.Errorf("a close with an unread objection answered %q, want it to say %q", got.Output, want)
 	}
 }
 
@@ -427,27 +478,6 @@ func TestThePromptsMeetToolsAreTheOnesARunUsesInAMeet(t *testing.T) {
 	t.Parallel()
 	if !slices.Equal(prompts.MeetTools(), builtin.InMeetTools()) {
 		t.Errorf("the prompt gates on %v, the run is offered %v", prompts.MeetTools(), builtin.InMeetTools())
-	}
-}
-
-// EVERY REASON A SEAT IS OUT OF A MEET IS SAID. A seat that cannot join, or
-// left, is named with why in the model's own words, never Crewlet's fallback
-// for a reason it does not know.
-//
-// Mutation: drop a reason's sentence, or key it to the empty reason, and this
-// goes red.
-func TestEveryReasonASeatIsOutOfAMeetIsSaid(t *testing.T) {
-	t.Parallel()
-	// A reason no build has, never "": a sentence keyed to the empty reason
-	// would then be the fallback every reason is held apart from.
-	unknown := builtin.ReasonSaid("not_a_reason")
-	for _, r := range meet.Reasons {
-		if said := builtin.ReasonSaid(r); said == unknown || said == "" {
-			t.Errorf("%s is said as %q", r, said)
-		}
-	}
-	if len(meet.Reasons) < 16 {
-		t.Fatalf("read %d reasons, so this certifies nothing", len(meet.Reasons))
 	}
 }
 

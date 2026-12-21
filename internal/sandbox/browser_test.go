@@ -1058,6 +1058,14 @@ func (b refusingBox) WriteFile(ctx context.Context, p string, content []byte) er
 	return b.FakeSandbox.WriteFile(ctx, p, content)
 }
 
+// WriteFileStaged refuses as WriteFile does: a home file's write takes it.
+func (b refusingBox) WriteFileStaged(ctx context.Context, p string, content []byte, stage string) error {
+	if strings.HasPrefix(p, boxhelper.Folder(b.Home())+"/") {
+		return fmt.Errorf("writing %s: %w", p, b.err)
+	}
+	return b.FakeSandbox.WriteFileStaged(ctx, p, content, stage)
+}
+
 // refusingBoxes is a provider of [refusingBox]es, each refusing with err.
 type refusingBoxes struct {
 	*FakeProvider

@@ -156,6 +156,7 @@ import { runStanding } from "~/lib/runStanding.ts";
 import { useViewer } from "~/lib/viewer.ts";
 import { ADMIN, GITLET, WORKLET } from "~/lib/access.ts";
 import { RunQuestionNotice } from "~/components/RunQuestion.tsx";
+import { RepoConfigTrusts } from "~/components/RepoConfigTrusts.tsx";
 import { useHumanSeats } from "~/lib/directory.ts";
 import {
   canManagePeople,
@@ -637,6 +638,22 @@ export function SeatScreen({ handle }: { handle: string }) {
               {!human && (
                 <SeatSectionBlock section="access" title="Access">
                   <Access handle={seat.handle} name={seat.name} />
+                </SeatSectionBlock>
+              )}
+              {/* AN ADMINISTRATOR'S, as Settings › Access › Repository configs
+                  is: anybody else is told what would open it, and nothing is
+                  asked. Asked by the seat's agent id, which its live row carries. */}
+              {!human && (
+                <SeatSectionBlock section="repo-configs" title="Repository configs">
+                  {viewer.loading ? (
+                    <AccessPending />
+                  ) : !viewer.admin ? (
+                    <GrantRequired size="compact" grants={[ADMIN]} reader={viewer.login} />
+                  ) : agent ? (
+                    <RepoConfigTrusts seat={agent.agent_id} />
+                  ) : (
+                    <Skeleton variant="text" rows={3} label="Loading the seat" />
+                  )}
                 </SeatSectionBlock>
               )}
             </div>

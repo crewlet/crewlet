@@ -111,8 +111,8 @@ type AgentRunRequest struct {
 	// starts a session of its own. Nil from a runner that tells none.
 	FreshFor func(verdict *executorkeep.NotContinued) sandbox.FreshBrief
 
-	// RefusedFor is Brief told under the resume_refused a box that refuses a
-	// session at its script stamps (sandbox's LaunchRequest.RefusedFor): kept
+	// RefusedFor is Brief told under the loss a box that refuses a session at
+	// its script stamps (sandbox's LaunchRequest.RefusedFor): kept
 	// apart from FreshFor's, and published as the run's prompt where its box
 	// says it refused ([SessionDecision.Refusal]). Nil from a runner that
 	// tells none.
@@ -906,7 +906,7 @@ func (r *Runner) executeAsAgentRun(ctx context.Context, round int, notes string,
 	around := r.runsAround(ctx)
 	user = user.Then(prompts.KeyRunsAround, prompts.RunsAround(around, r.cfg.Turn.Context.FenceBoundary()))
 	built, err := r.surfaceWith(phase.Execute, round, snapshot, submit,
-		slices.Concat(executorActive(snapshot, r.boxServers()), r.runTools(around), r.meetTools(ctx)))
+		slices.Concat(executorActive(snapshot, r.boxServers()), r.runTools(around), r.meetTools(ctx, around)))
 	if err != nil {
 		r.steerReturn(ctx, Launched{}, fresh)
 		return turn.Work{}, turn.Surface{}, err

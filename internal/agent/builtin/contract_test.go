@@ -20,7 +20,8 @@ import (
 )
 
 // everySchema is every builtin's advertised schema, by where it is served and
-// its name: each one a seat is registered with, and each one the operator
+// its name: each one a seat is registered with, each one the engine hands an
+// executor run's surface outside the registry, and each one the operator
 // surface serves (an operator's assistant, the work API's dispatch), which
 // is a set of its own.
 func everySchema(t *testing.T) map[string]map[string]any {
@@ -33,12 +34,32 @@ func everySchema(t *testing.T) map[string]map[string]any {
 	for _, e := range reg.Snapshot().Entries() {
 		out["seat:"+e.Tool.Name()] = e.Tool.Parameters()
 	}
+	for _, tool := range runSurface() {
+		out["run:"+tool.Name()] = tool.Parameters()
+	}
 	operator := builtin.OperatorTools(operatorDeps(t))
 	if len(operator) == 0 {
 		t.Fatal("the operator surface serves no tool")
 	}
 	for _, tool := range operator {
 		out["operator:"+tool.Name()] = tool.Parameters()
+	}
+	return out
+}
+
+// runSurface is every tool the engine hands an executor run's surface beside
+// the registry's (engine/equip.go), each over a desk that is never called:
+// only its schema is read.
+func runSurface() []tools.Callable {
+	out := []tools.Callable{
+		builtin.NewAskAndWait(builtin.RunAskDeps{Desk: &askDesk{}}),
+		builtin.NewFinishRun(deadDesk{}),
+		builtin.NewCodeCheckout(&checkoutDesk{}),
+		builtin.NewWaitForBrowser(sweepBrowserWaits{}),
+		builtin.NewTrustRepositoryConfig(&trustDesk{}),
+	}
+	for _, tool := range builtin.NewRunTools(sweepRuns{}) {
+		out = append(out, tool)
 	}
 	return out
 }

@@ -80,8 +80,10 @@ var trustDoors = map[string]trustDoor{
 		// A hand-back's note, as wait_for_browser tells it.
 		"internal/agent/builtin.TestAHandBackNoteReachesTheModelFencedAsAColleaguesWords",
 	}},
+	// A colleague's words on an agent-to-agent channel or a meet's call.
 	"internal/events/types/a2a.go:colleagueLabel": {hosted, []string{
 		"internal/engine.TestEveryWakeTypeFencesSomebodyElsesWords",
+		"internal/events/types.TestAMeetsStartFencesTheCallersWords",
 	}},
 	// A due item's wait, in the words of whoever set it on the item.
 	"internal/events/types/task.go:waitLabel": {hosted, []string{
@@ -181,6 +183,15 @@ var trustDoors = map[string]trustDoor{
 	}},
 	"internal/agent/builtin/fence.go:fenceRepository": {vendor, []string{
 		"internal/agent/builtin.TestEveryUntrustedReadIsFenced",
+	}},
+	// The repository's names a seat's trust of its config echoes.
+	"internal/agent/builtin/repoconfigtrust.go:repositoryAnswer": {vendor, []string{
+		"internal/agent/builtin.TestATrustsAnswerNamesTheRepositoryAsItsOwnersWords",
+	}},
+	// The repositories' names, paths and link targets the note helper lists
+	// for a run whose checkouts' config did not load.
+	"internal/notehelper/checkoutrepoconfig.go:list": {vendor, []string{
+		"internal/notehelper.TestTheListFencesTheRepositoriesWords",
 	}},
 	"internal/gitlet/query/page.go:init": {vendor, []string{
 		"internal/agent/builtin.TestAGitAnswerFitsOneToolAnswer",

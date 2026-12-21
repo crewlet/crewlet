@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 )
 
@@ -159,21 +160,22 @@ func startsFresh(runner Runner) bool {
 	return ok && starter.StartsFresh()
 }
 
-// ResumeRefuser is a [Runner] whose script starts a session of its own where
-// its harness would not load the one a run continues ([Result.FellBackRefused]),
-// so the run carries [RunRequest.RefusedBrief]. FellBackRefused is the box's
-// word on it, off the job's record of its session, written before its harness
+// ResumeRefuser is a [Runner] whose script refuses to resume a session a run
+// continues and starts one of its own ([Result.FellBackRefusal]), under the
+// one loss ResumeRefusal names ("" where it refuses none), so the run carries
+// [RunRequest.RefusedBrief] told under it. FellBackRefusal is the box's word
+// on it, off the job's record of its session, written before its harness
 // starts. Optional, and EXPORTED so a runner asserts it implements it: a
 // renamed method would hand a refused session's model the restore's words.
 type ResumeRefuser interface {
-	RefusesResume() bool
-	FellBackRefused(ctx context.Context, box Sandbox) (bool, error)
+	ResumeRefusal() executorkeep.Loss
+	FellBackRefusal(ctx context.Context, box Sandbox) (executorkeep.Loss, error)
 }
 
 // refuser is runner as a [ResumeRefuser] that refuses, nil where it refuses
 // none.
 func refuser(runner Runner) ResumeRefuser {
-	if r, ok := runner.(ResumeRefuser); ok && r.RefusesResume() {
+	if r, ok := runner.(ResumeRefuser); ok && r.ResumeRefusal() != "" {
 		return r
 	}
 	return nil

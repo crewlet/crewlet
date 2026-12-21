@@ -162,6 +162,7 @@ const ApiTokens = lazyScreen("access", (m) => m.ApiTokens);
 const SignInPolicy = lazyScreen("settings", (m) => m.SignInPolicy);
 const Audit = lazyScreen("settings", (m) => m.Audit);
 const DelegatedDecisions = lazyScreen("settings", (m) => m.DelegatedDecisions);
+const RepoConfigs = lazyScreen("settings", (m) => m.RepoConfigs);
 const Fleet = lazyScreen("settings", (m) => m.Fleet);
 const ConfigScreen = lazyScreen("settings", (m) => m.ConfigScreen);
 const Backups = lazyScreen("settings", (m) => m.Backups);
@@ -382,6 +383,8 @@ export function screenFor(route: Resolved): ReactNode {
       return <Audit />;
     case "delegated-decisions":
       return <DelegatedDecisions />;
+    case "repo-configs":
+      return <RepoConfigs />;
     case "account":
       return <Account />;
   }

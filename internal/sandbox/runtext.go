@@ -146,6 +146,11 @@ func (e *NotRegularFileError) Is(target error) bool { return target == ErrNotReg
 // kindSymlink is the [NotRegularFileError.Kind] of a symbolic link.
 const kindSymlink = "a symbolic link"
 
+// kindDangling is the [NotRegularFileError.Kind] of a link on a write's way
+// whose target is not there: a directory os.Root will not make through it,
+// so no box writes beneath it; a read finds nothing there.
+const kindDangling = "a link that leads to nothing"
+
 // readCapped reads r whole, REFUSING more than limit ([readLimit]) rather than
 // returning its first part: the rule every backend's [Sandbox.ReadFile]
 // follows. It reads limit+1 so an overrun is visible.

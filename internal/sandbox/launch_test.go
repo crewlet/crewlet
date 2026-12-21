@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -517,6 +518,39 @@ func TestARunIsToldOfTheWorkItLeavesRunningOnlyWhereItIsListedTheChoice(t *testi
 	}
 }
 
+// THE ROW CARRIES THE KIND OF CEILING ITS TURN ACTS UNDER, and a relaunch
+// keeps it: a run a stranger's turn launched acts as nobody, as the seat's own
+// work does, and only the row tells a running run's wakes which it is. A
+// resumed frame's relaunch states no ceiling, since its ref carries no
+// requester, so the row keeps the kind its first launch recorded.
+//
+// Mutation: leave the launch's ceiling kind off the row, or take a relaunch's,
+// and this goes red.
+func TestTheRowCarriesTheKindOfCeilingItsTurnActsUnder(t *testing.T) {
+	t.Parallel()
+	rig := newWaiterRig(t)
+	req := launchReq("t1")
+	req.Turn.CeilingKind = authz.CeilingStranger
+	if _, err := rig.launchVia(t.Context(), rig.manager, req); err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	if got := rig.get("t1").CeilingKind; got != authz.CeilingStranger {
+		t.Errorf("after its launch the row records ceiling %q, want a stranger's", got)
+	}
+	if _, err := rig.launchVia(t.Context(), rig.manager, launchReq("t1")); err != nil {
+		t.Fatalf("relaunch: %v", err)
+	}
+	if got := rig.get("t1").CeilingKind; got != authz.CeilingStranger {
+		t.Errorf("after a relaunch stating none the row records ceiling %q, want the stranger's it kept", got)
+	}
+	if _, err := rig.launchVia(t.Context(), rig.manager, launchReq("t2")); err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	if got := rig.get("t2").CeilingKind; got != "" {
+		t.Errorf("a turn that stated no ceiling records %q", got)
+	}
+}
+
 // THE ROW CARRIES THE CREDENTIAL A TOKEN'S TURN IS WORKED FOR (ADR-0109): every
 // resuming segment, and every call the box makes after a takeover, stays
 // bounded by that credential and its write's apps, which reach them only from
@@ -953,12 +987,42 @@ func (r *waiterRig) launchVia(ctx context.Context, m *Manager, req LaunchRequest
 		Resume: &resumeSpy{}, Audience: &audienceSpy{},
 		Lease: leased(rigLease),
 		Now:   func() time.Time { return r.now }, Mint: r.minted,
+		FreshSession: r.freshSession,
 	})
 	if err != nil {
 		r.t.Fatalf("NewCoordinator: %v", err)
 	}
 	r.t.Cleanup(c.Stop)
 	return c.Launch(ctx, m, req)
+}
+
+// A LAUNCH THAT CONTINUES NO SESSION OF ITS RUN'S SAYS SO, ONCE: the job it
+// opened, once recorded, is named to FreshSession, so the run's meets learn it
+// no longer holds what was said there; a launch that lost nothing names none.
+//
+// Mutation: tell FreshSession of every launch, or of none, and this goes red.
+func TestALaunchThatLostItsSessionSaysSoOnce(t *testing.T) {
+	t.Parallel()
+	rig := newWaiterRig(t)
+	rig.runner.Fresh = true
+	var told []string
+	rig.freshSession = func(_ context.Context, turnID, launch string) { told = append(told, turnID+"/"+launch) }
+	if _, err := rig.launchVia(t.Context(), rig.manager, launchReq("t0")); err != nil {
+		t.Fatalf("Launch t0: %v", err)
+	}
+	if len(told) != 0 {
+		t.Fatalf("a launch that lost nothing told %v", told)
+	}
+	req := launchReq("t1")
+	req.NotContinued = executorkeep.Lost(executorkeep.LossHarnessChanged, executorkeep.InsteadFresh,
+		"the member the launch picked runs another harness")
+	got, err := rig.launchVia(t.Context(), rig.manager, req)
+	if err != nil {
+		t.Fatalf("Launch t1: %v", err)
+	}
+	if want := []string{"t1/" + got.LaunchID}; !slices.Equal(told, want) {
+		t.Errorf("the launch told %v, want %v", told, want)
+	}
 }
 
 // THE ANNOUNCEMENT NAMES THE MEMBER THAT TOOK THE RUN, and its model: a fallback

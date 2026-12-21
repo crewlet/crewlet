@@ -35,7 +35,7 @@ func WidestMeet(id uuid.UUID) coord.Meet {
 		OpenedAt: at, LastAt: at, ClosedAt: at}
 	for i := range coord.MaxMeetParticipants {
 		seat := widestSeat(i)
-		m.Participants = append(m.Participants, coord.MeetParticipant{Seat: seat, Needed: true,
+		m.Participants = append(m.Participants, coord.MeetParticipant{Seat: seat, Run: ident, Needed: true,
 			State: code, How: code, LaunchID: ident, TurnID: ident,
 			ClaimedBy: &coord.MeetClaim{Node: strings.Repeat("n", coord.MaxNodeIDBytes), Epoch: math.MinInt64},
 			Reason:    code, Since: math.MinInt64, Spoke: math.MinInt64, Asked: math.MinInt64,
@@ -257,6 +257,31 @@ var meetCases = []fleetCase{{
 		}
 	},
 }, {
+	// A RUN OF A SEAT IS A PARTICIPANT BESIDE THE SEAT: keyed by the two, so a
+	// meet holds the caller's seat and its runs, and any one of them twice is
+	// refused rather than shadowing the other.
+	name: "a seat and each of its runs are participants, and none is held twice",
+	fn: func(h *fleetHarness) {
+		m := meetAt(uuid.New(), h.now())
+		m.Participants = append(m.Participants, coord.MeetParticipant{Seat: "lead", Run: "turn-2", State: "called",
+			At: h.now()})
+		h.createMeet(m)
+		if got, _ := h.meet(m.ID); len(got.Participants) != 4 || got.Participants[3].Run != "turn-2" {
+			h.t.Errorf("a meet holding lead and its run turn-2 read back %+v", got.Participants)
+		}
+		for name, twice := range map[string]coord.MeetParticipant{
+			"the seat": {Seat: "lead", State: "called"},
+			"the run":  {Seat: "lead", Run: "turn-2", State: "called"},
+		} {
+			if _, _, err := h.f.UpdateMeet(h.ctx, m.ID, func(m coord.Meet) (coord.Meet, error) {
+				m.Participants = append(m.Participants, twice)
+				return m, nil
+			}); err == nil {
+				h.t.Errorf("a meet naming %s twice was written", name)
+			}
+		}
+	},
+}, {
 	// The idle close reads only the open ones, and a read surface both.
 	name: "the open listing holds only open meets and the whole listing every meet, in id order",
 	fn: func(h *fleetHarness) {
@@ -338,9 +363,11 @@ var meetCases = []fleetCase{{
 		}
 	},
 }, {
-	// A seat's wait call returns on the meet's next message, so a watch must
-	// hand it the state the meet is in and then every write's newest state.
-	name: "a meet's watch hears its state, then the newest of each write after",
+	// A seat's wait call returns on the meet's next message, so a watch hands
+	// it the state the meet is in, then never an older one, and the latest
+	// once writers on every node are done; and it ends with its context, or
+	// each wait call would leak one.
+	name: "a meet's watch hears the newest state through concurrent writes and ends at cancel",
 	fn: func(h *fleetHarness) {
 		m := meetAt(uuid.New(), h.now())
 		h.createMeet(m)
@@ -354,22 +381,35 @@ var meetCases = []fleetCase{{
 			first.Meet.Summary != m.Summary {
 			h.t.Fatalf("the watch's first state = %+v, want the meet as created", first)
 		}
-		const writes = 3
-		for range writes {
-			if _, _, err := h.nodes(2)[1].UpdateMeet(h.ctx, m.ID, func(m coord.Meet) (coord.Meet, error) {
-				m.Seq++
-				return m, nil
-			}); err != nil {
-				h.t.Fatalf("UpdateMeet: %v", err)
-			}
+		nodes := h.nodes(ContendingNodes)
+		const each = 3
+		var wg sync.WaitGroup
+		errs := make(chan error, each*len(nodes))
+		for i := range each * len(nodes) {
+			wg.Go(func() {
+				if _, _, err := nodes[i%len(nodes)].UpdateMeet(h.ctx, m.ID,
+					func(m coord.Meet) (coord.Meet, error) {
+						m.Seq++
+						return m, nil
+					}); err != nil {
+					errs <- err
+				}
+			})
 		}
-		for seq := 0; seq < writes; {
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			h.t.Fatalf("a concurrent update failed: %v", err)
+		}
+		for seq := 0; seq < each*len(nodes); {
 			u := next(h, updates, "meet")
 			if !u.Found || u.Meet.Seq <= seq {
 				h.t.Fatalf("after seq %d the watch delivered %+v, want a later state of the meet", seq, u)
 			}
 			seq = u.Meet.Seq
 		}
+		cancel()
+		awaitClosed(h, updates, "meet")
 	},
 }, {
 	// A watch of a meet nobody created says so, and then hears its create:
@@ -430,6 +470,7 @@ var meetRecordCases = []fleetCase{{
 			"a seat more":      func(m *coord.Meet) { m.Participants = append(m.Participants, coord.MeetParticipant{Seat: "x"}) },
 			"a reason":         func(m *coord.Meet) { m.Participants[1].Reason += "<" },
 			"a turn":           func(m *coord.Meet) { m.Participants[2].TurnID += "<" },
+			"a run":            func(m *coord.Meet) { m.Participants[5].Run += "<" },
 			"a node":           func(m *coord.Meet) { m.Participants[2].ClaimedBy.Node += "n" },
 			"a waiting job":    func(m *coord.Meet) { m.Participants[4].Waiting.Job += "<" },
 			"a verdict":        func(m *coord.Meet) { m.Confirmations[0].Verdict += "<" },
