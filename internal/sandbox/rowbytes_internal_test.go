@@ -1390,6 +1390,9 @@ var zeroInTheWorstRow = func() map[string]string {
 			"at their bound",
 		"WaitsFor": "a wait is the job's one question, never beside a held call (RecordAsk takes one per job, " +
 			"and a wait holds no call), and the held call, which the worst row sets, weighs more",
+		"MeetWait": "a wait in a meet is the job's one question, never beside a held call (RecordAsk takes one " +
+			"per job, and a wait holds no call), and the held call, which the worst row sets, weighs more: its " +
+			"arguments at MaxHeldArgsBytes against one message sealed at MaxWakeItemBytes",
 		"WaitOver": "the engine's carrying a run on claims only a run holding no answer (ClaimWaitOver), and an " +
 			"answer recorded clears it (recordOutcome), so it is never beside the answer, which the worst row " +
 			"sets and which weighs more",

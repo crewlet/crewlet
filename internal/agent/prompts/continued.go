@@ -1583,6 +1583,9 @@ const (
 	EarlierCalls
 	// EarlierWait is the engine's account of the run a run waited for.
 	EarlierWait
+	// EarlierMeet is what came in a meet a run waited in: a colleague's
+	// message there, or other mail.
+	EarlierMeet
 )
 
 // EarlierLead is one lead [EarlierAnswers] tells: Text under its own heading,
@@ -1650,6 +1653,9 @@ func earlierIntro(leads []EarlierLead, cut int, fresh bool) string {
 		case EarlierWait:
 			return run + " waited for another run, and was carried on by the engine's account below of how " +
 				"that run left its seat, in the round its heading names." + held
+		case EarlierMeet:
+			return run + " waited in a meet, and was carried on by what came there, below, in the round its " +
+				"heading names." + held
 		}
 		return run + " stopped to ask, and was carried on by the answer below, in the round its heading names." +
 			held
@@ -1670,7 +1676,7 @@ func earlierIntro(leads []EarlierLead, cut int, fresh bool) string {
 	case kinds[EarlierAnswer] == len(leads):
 		return runs + " stopped to ask, and were carried on by the " + n + " answers below, in the order they " +
 			"came, each in the round its heading names" + stands
-	case kinds[EarlierAnswer] == 0:
+	case kinds[EarlierAnswer] == 0 && kinds[EarlierMeet] == 0:
 		waited := "calls of their own or other runs"
 		switch {
 		case kinds[EarlierWait] == 0:
@@ -1682,8 +1688,9 @@ func earlierIntro(leads []EarlierLead, cut int, fresh bool) string {
 			"them below, in the order they came, each in the round its heading names." + held
 	}
 	return runs + " were carried on by the " + n + " messages below, in the order they came, each in the round " +
-		"its heading names: answers to questions a run asked, and the engine's accounts of what a run waited " +
-		"for, as each heading says." + held + " Where two answers differ, the later one stands."
+		"its heading names: answers to questions a run asked, the engine's accounts of what a run waited " +
+		"for, and what came in a meet a run waited in, as each heading says." + held +
+		" Where two answers differ, the later one stands."
 }
 
 // AnswerRound is how an answer told to a run names the round of the turn it
