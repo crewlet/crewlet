@@ -74,6 +74,8 @@ jobs:
             static/protocol
           include-hidden-files: true
           if-no-files-found: error
+          # A re-run of this job uploads again under the same name.
+          overwrite: true
           retention-days: 1
 
   commit:

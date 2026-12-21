@@ -52,7 +52,7 @@ jobs:
   release-commit:
     name: release commit rehearsal
     runs-on: ubuntu-24.04
-    timeout-minutes: 5 # slowest green 1.6 (ci.yml's THE TIMEOUTS)
+    timeout-minutes: 5 # slowest green 1.7 (ci.yml's THE TIMEOUTS)
     env:
       VERSION: v0.0.0-rehearsal
     steps:
@@ -76,6 +76,8 @@ jobs:
             static/protocol
           include-hidden-files: true
           if-no-files-found: error
+          # A re-run of this job uploads again under the same name.
+          overwrite: true
           retention-days: 1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
