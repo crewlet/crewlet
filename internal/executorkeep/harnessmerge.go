@@ -10,7 +10,7 @@ import (
 // against the copy its box was given, applied onto the copy kept NOW, per
 // entry where the file's format has entries and per file otherwise. A
 // person's delete made during the turn sticks: an entry comes back only if the
-// turn wrote it.
+// turn wrote it, and a file kept whole never does ([ChangedMeanwhile]).
 
 // Entry is one entry of a harness file, as its [Format] splits it: its key,
 // the format's own name for it, and its text as the file holds it.
@@ -236,6 +236,16 @@ func MergeOn(f Format, stored *string, base *FileBase, captured *string) (Merged
 		prior, ok := was[e.Key]
 		return wrote[e.Key] && (!ok || prior != e.Text)
 	}), nil
+}
+
+// ChangedMeanwhile reports whether a turn's change to a file kept whole met
+// another's: the turn left it otherwise than its base, and what is kept now is
+// neither that base nor what the turn left. Each is a [FileDigest], empty for a
+// copy that does not exist, so a file made, changed or deleted meanwhile all
+// answer alike. No merge holds both, so the caller keeps what is stored and
+// names the turn's change ([LeftChangedMeanwhile]).
+func ChangedMeanwhile(stored, base, captured string) bool {
+	return captured != base && stored != base && stored != captured
 }
 
 // MergeExecutable is whether a turn leaves a file kept executable, by

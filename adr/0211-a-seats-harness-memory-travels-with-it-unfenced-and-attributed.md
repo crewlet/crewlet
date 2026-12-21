@@ -75,7 +75,7 @@
   - `internal/sandbox/executor.TestAStoreATakeCannotKeepIsNamedWithItsSize`
   - `internal/sandbox/executor.TestAStoreNotRestoredWholeLeavesTheSeatsCopyStanding`
   - `internal/engine.TestATakesStoreIsSealedOrNamedWithItsSize`
-  - `internal/executordomain.TestAStoreIsMergedWholeByItsDigest`
+  - `internal/executordomain.TestAFileKeptWholeIsHeldToTheCopyItsLaunchRestored`
   - `internal/executordomain.TestASetsStoresAreBoundedTogetherApartFromItsText`
 - **Tag-status:** unreleased
 
@@ -244,11 +244,16 @@ file: it rebuilds it row by row with the job's values scrubbed out, as a
 session's store is, so neither a freed page nor a write-ahead log carries one
 out of the box.
 
-What this decision refused of an archive holds of one store: of two turns that
-ran at once and both changed it, one's change is lost. The one applied first
-stands, and the other's run names its own as left out (`changed_meanwhile`):
-the first run is over by then, so letting the last one stand would lose a
-change no run names.
+What this decision refused of an archive holds of any file kept whole, a
+store, a text file with no entries or one its format can't split: of two turns
+that ran at once and both changed it, one's change is lost. A change is held to
+the copy its launch restored. Where that was changed or deleted since, what was
+applied first stands and the later run names its own as left out
+(`changed_meanwhile`): the first run is over by then, so letting the last one
+stand would lose a change no run names. A delete stands too, a person's or
+another run's: writing the file back would undo it unsaid. A copy evicted from a
+full set reads as deleted, since the set keeps no row saying why a file went; no
+store is ever evicted. A file merged by entry keeps the entry's rule.
 
 No other merge is the engine's to make. Merging rows needs the meaning of a
 schema its vendor changes at any release, and a wrong merge is a database the

@@ -753,9 +753,32 @@ func (p *harnessPlanner) write(file plannedPut, m executorkeep.Merged, wroteBy s
 	p.puts = append(p.puts, file)
 }
 
+// changedMeanwhile leaves f, a file kept whole, out and named where another
+// turn or a person changed or deleted it since f's turn was given it, was being
+// what is stored now ([executorkeep.ChangedMeanwhile]). WHAT WAS APPLIED FIRST
+// STANDS: the turn behind it is over, so its loss would be named on no run. The
+// size is the change's own, or the standing copy's for a removal.
+func (p *harnessPlanner) changedMeanwhile(f executorkeep.FileChange, was *HarnessFile) bool {
+	stored, base, size := "", "", f.Size
+	if was != nil {
+		stored = was.Digest
+		if f.Removed() {
+			size = was.Size
+		}
+	}
+	if f.Base != nil {
+		base = f.Base.Digest
+	}
+	if !executorkeep.ChangedMeanwhile(stored, base, f.Digest) {
+		return false
+	}
+	p.leaveSized(f.Path, executorkeep.LeftChangedMeanwhile, size)
+	return true
+}
+
 // merge is [executorkeep.MergeOn] in the named format, and in the whole file
-// where that format cannot split a copy: what the plan keeps then is the
-// turn's file, never a refusal that would lose it.
+// where that format cannot split a copy, which [harnessPlanner.changedMeanwhile]
+// then judges as one.
 func (p *harnessPlanner) merge(format string, stored *string, base *executorkeep.FileBase,
 	captured *string) (executorkeep.Merged, string, error) {
 
@@ -823,6 +846,9 @@ func (p *harnessPlanner) applyTurn(t HarnessTurn) error {
 		if err != nil {
 			return err
 		}
+		if p.format(format).Name() == executorkeep.WholeFile.Name() && p.changedMeanwhile(f, was) {
+			continue
+		}
 		executable := executorkeep.MergeExecutable(wasExecutable, f.Base, f.Executable)
 		// AN UNCHANGED FILE IS SKIPPED whatever its unloaded bit, which
 		// follows from its path alone, as each runner's row declares it.
@@ -862,19 +888,14 @@ func (p *harnessPlanner) captured(t HarnessTurn, f executorkeep.FileChange) (*st
 // applyStore plans a store's change on digests alone, the store never read: the
 // turn's copy where the turn changed it from its base or its box was given
 // none, the stored one where it did not, and a removal where its box was given
-// it and the turn removed it. WHERE ANOTHER TURN CHANGED IT MEANWHILE the
-// stored copy stands and this turn's change is named
-// ([executorkeep.LeftChangedMeanwhile]): no merge holds both, and the turn
-// applied first is over, so its loss would be named on no run.
+// it and the turn removed it, unless it was changed or deleted meanwhile
+// ([harnessPlanner.changedMeanwhile]).
 func (p *harnessPlanner) applyStore(t HarnessTurn, f executorkeep.FileChange) {
 	was := p.stored(f.Path)
-	meanwhile := was != nil && was.Binary && was.Digest != f.Digest &&
-		(f.Base == nil || f.Base.Digest != was.Digest)
+	if p.changedMeanwhile(f, was) {
+		return
+	}
 	if f.Removed() {
-		if f.Base != nil && meanwhile {
-			p.leaveSized(f.Path, executorkeep.LeftChangedMeanwhile, was.Size)
-			return
-		}
 		if f.Base != nil && was != nil && !p.keep(f.Path) {
 			p.removes = append(p.removes, f.Path)
 			p.goneMark(f.Path)
@@ -902,9 +923,6 @@ func (p *harnessPlanner) applyStore(t HarnessTurn, f executorkeep.FileChange) {
 		}
 		put.store = &plannedStore{digest: was.Digest, size: was.Size,
 			object: executorkeep.SealedObject{Object: was.Object, ContentKey: was.ContentKey}}
-	case meanwhile:
-		p.leaveSized(f.Path, executorkeep.LeftChangedMeanwhile, f.Size)
-		return
 	case was != nil && was.Binary && was.Digest == f.Digest && was.Executable == executable:
 		return
 	}

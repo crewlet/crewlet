@@ -483,9 +483,10 @@ const (
 	// there is not the seat's to take, and the stored copy stands.
 	LeftNotRestored LeftOutReason = "not_restored"
 
-	// LeftChangedMeanwhile is a store the turn changed or removed that another
-	// turn had changed since this one's box was given it: a store merges
-	// whole, so the change applied first stands and this one is named.
+	// LeftChangedMeanwhile is a file kept whole, a store or a text file, that
+	// the turn changed or removed and another turn or a person had changed or
+	// deleted since its box was given it: what was applied first stands, a
+	// delete too, and this change is named ([ChangedMeanwhile]).
 	LeftChangedMeanwhile LeftOutReason = "changed_meanwhile"
 )
 
@@ -505,9 +506,11 @@ type LeftOut struct {
 	Path string        `json:"path" untrusted:"name"`
 	Why  LeftOutReason `json:"why"`
 
-	// Size is a store's bytes, with its write-ahead log's where its box held
-	// one ([LeftStoreRefused]), so a reader sees what was not kept is a store
-	// and how big; 0 for every other file.
+	// Size is how big what was not kept is, by why: a store's own bytes in its
+	// box with its write-ahead log's ([LeftStoreRefused], [LeftStillRunning]);
+	// its stored copy's ([LeftNotRestored]); its rebuilt copy's for every other
+	// reason. [LeftChangedMeanwhile] alone sizes a text file too: the turn's
+	// copy, or for a removal the copy that stands. 0 is a file not sized.
 	Size int64 `json:"size,omitempty"`
 }
 
@@ -524,7 +527,7 @@ type LeftOuts struct {
 // that is no path is named by as much of it as is one.
 func (l *LeftOuts) Add(p string, why LeftOutReason) { l.add(LeftOut{Path: p, Why: why}) }
 
-// AddStore names the store at p left out for why, of size bytes with its log.
+// AddStore names the store at p left out for why, of size bytes ([LeftOut.Size]).
 func (l *LeftOuts) AddStore(p string, why LeftOutReason, size int64) {
 	l.add(LeftOut{Path: p, Why: why, Size: size})
 }

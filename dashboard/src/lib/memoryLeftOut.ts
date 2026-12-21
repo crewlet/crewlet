@@ -42,11 +42,11 @@ export const LEFT_OUT_WHY: Record<HarnessLeftOutWhy, string> = {
   not_restored:
     "a database the launch could not write into the box, so the seat's stored copy stands",
   changed_meanwhile:
-    "a database another turn changed while this one ran, so the other turn's copy stands",
+    "changed or deleted by another turn or a person while this one ran, and theirs stands",
 };
 
 /** Why a file was left out, in words, or as it came where a newer build named
- *  it, led by a store's size where the engine sent one. */
+ *  it, led by its size where the engine sent one. */
 export function leftOutWords(file: { why: string; size?: number }): string {
   const words = (LEFT_OUT_WHY as Record<string, string>)[file.why] ?? file.why;
   return file.size ? `${fmtBytes(file.size)}, ${words}` : words;

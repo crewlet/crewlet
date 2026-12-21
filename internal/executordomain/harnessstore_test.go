@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"strings"
@@ -206,81 +207,150 @@ func storeBase(content []byte) *executorkeep.FileBase {
 	return &executorkeep.FileBase{Digest: executorkeep.FileDigest(string(content))}
 }
 
-// A STORE IS MERGED WHOLE, BY ITS DIGEST, AND NEVER READ: a turn that changed
-// it from its base writes its copy, a turn that left it as its base keeps the
-// stored one, a turn that removed what its box was given removes it, and a
-// turn that took none removes nothing. A CHANGE ANOTHER TURN MADE MEANWHILE IS
-// NEVER LOST UNNAMED: a turn that changed or removed it from an older base, or
-// made one where another turn had, leaves the stored copy standing and is told
-// so, with the store's size, while one whose launch restored that change
-// changes or removes it as any. Mutations, each red: write a store its turn
-// left as its base; remove one its box was never given; write, or remove, over
-// a change made meanwhile; drop its name; hold the stored copy to the turn's
-// own digest rather than its base's.
-func TestAStoreIsMergedWholeByItsDigest(t *testing.T) {
+// wholeKind is one kind of file a turn's change is kept whole or not at all:
+// a take's change of the file at a path from base to captured, nil for none.
+type wholeKind struct {
+	ext    string
+	writer *executordomain.Writer
+	change func(path string, base, captured *string) executorkeep.FileChange
+}
+
+// unsplit is a format this build cannot split a copy in, so it merges whole.
+type unsplit struct{ executorkeep.Format }
+
+func (unsplit) Split(string) ([]executorkeep.Entry, error) {
+	return nil, errors.New("a layout this build no longer reads")
+}
+
+// A CHANGE TO A FILE KEPT WHOLE IS HELD TO THE COPY ITS LAUNCH RESTORED: a turn
+// changes, makes or removes it where what is stored is still that copy, another
+// turn's own later change included. WHERE IT WAS CHANGED, MADE OR DELETED
+// MEANWHILE, by a turn or a person, what is stored stands, a delete too, and
+// the turn is told so (changed_meanwhile) with the size of its change, or of
+// the copy that stands for a removal. A turn that leaves what is stored
+// already, or changed the executable bit alone, loses nothing and names
+// nothing. The same of a store, a text file and an entry file no format splits.
+//
+// Mutations, each red: write, remove or restore over what moved; drop the name
+// or its size; compare what is stored with the change, not its base; call a gone
+// copy unmoved; name a change that is what is stored; judge one kind alone.
+func TestAFileKeptWholeIsHeldToTheCopyItsLaunchRestored(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	objects, _ := sessionStore(t, "k1")
+	w := harnessWriter(t, n, objects)
+	kinds := map[string]wholeKind{
+		"a store": {ext: ".sqlite", writer: w, change: func(path string, base, captured *string) executorkeep.FileChange {
+			c := executorkeep.FileChange{Path: path, Kind: executorkeep.FileMemory,
+				Format: executorkeep.WholeFile.Name(), Binary: true}
+			if captured != nil {
+				c = storeChange(path, []byte(*captured), sealStore(t, objects, path, []byte(*captured)))
+			}
+			if base != nil {
+				c.Base = storeBase([]byte(*base))
+			}
+			return c
+		}},
+		"a text file": {ext: ".md", writer: w, change: memory},
+		"an entry file no format splits": {ext: ".idx", writer: harnessWriterWith(t, n, objects,
+			executorkeep.Formats{memoryIndex{}.Name(): unsplit{memoryIndex{}}}),
+			change: func(path string, base, captured *string) executorkeep.FileChange {
+				return change(path, memoryIndex{}, base, captured)
+			}},
+	}
+	one, two, three := some("- one.md 1\n"), some("- two.md 22\n"), some("- three.md 333\n")
+	type step struct {
+		base, captured *string
+		executable     bool
+		person         bool // a person's delete instead of a turn
+	}
+	made := step{captured: one}
+	for i, c := range []struct {
+		name       string
+		steps      []step // the last is the one judged
+		want       *string
+		named      *string // whose size the last is named with
+		executable bool
+	}{
+		{name: "changed after another's change it was given", steps: []step{made, {base: one, captured: two},
+			{base: two, captured: three}}, want: three},
+		{name: "removed after another's change it was given", steps: []step{made, {base: one, captured: two},
+			{base: two}}},
+		{name: "changed beside another's change", steps: []step{made, {base: one, captured: two},
+			{base: one, captured: three}}, want: two, named: three},
+		{name: "removed beside another's change", steps: []step{made, {base: one, captured: two}, {base: one}},
+			want: two, named: two},
+		{name: "made beside another's", steps: []step{made, {captured: two}}, want: one, named: two},
+		{name: "changed beside another's removal", steps: []step{made, {base: one}, {base: one, captured: two}},
+			named: two},
+		{name: "changed beside a person's delete", steps: []step{made, {person: true}, {base: one, captured: two}},
+			named: two},
+		{name: "taken twice", steps: []step{made, {base: one, captured: two}, {base: one, captured: two}}, want: two},
+		{name: "made alike by both", steps: []step{made, made}, want: one},
+		{name: "removed by both", steps: []step{made, {base: one}, {base: one}}},
+		{name: "its bit alone changed beside another's change", steps: []step{made, {base: one, captured: two},
+			{base: one, captured: one, executable: true}}, want: two, executable: true},
+		{name: "its bit alone changed beside another's removal", steps: []step{made, {base: one},
+			{base: one, captured: one, executable: true}}},
+	} {
+		for kind, k := range kinds {
+			path := fmt.Sprintf("memory/case%02d%s", i, k.ext)
+			var res executordomain.HarnessResult
+			for _, s := range c.steps {
+				if s.person {
+					if _, err := k.writer.RemoveHarnessFile(t.Context(), personDelete(path, ""), "ana",
+						"claude-code", path); err != nil {
+						t.Fatalf("%s, %s: %v", kind, c.name, err)
+					}
+					n.drain()
+					continue
+				}
+				f := k.change(path, s.base, s.captured)
+				f.Executable = s.executable
+				res = applyTurn(t, k.writer, turnOf(newTurnID(), f))
+			}
+			var left []executorkeep.LeftOut
+			if c.named != nil {
+				left = []executorkeep.LeftOut{{Path: path, Why: executorkeep.LeftChangedMeanwhile,
+					Size: int64(len(*c.named))}}
+			}
+			if !slices.Equal(res.LeftOut.Files, left) {
+				t.Errorf("%s, %s: the turn was told %+v was left out, want %+v", kind, c.name, res.LeftOut.Files, left)
+			}
+			want := ""
+			if c.want != nil {
+				want = executorkeep.FileDigest(*c.want)
+			}
+			if f, _ := fileIn(harnessSet(t, n), path); f.Digest != want || f.Executable != c.executable {
+				t.Errorf("%s, %s: the set holds digest %q, executable %v; want %q, %v", kind, c.name, f.Digest,
+					f.Executable, want, c.executable)
+			}
+		}
+	}
+}
+
+// A STORE A TURN DID NOT CHANGE IS NEVER WRITTEN OR REMOVED: one it left as its
+// base keeps the newer stored copy, and one its box was never given is not
+// missing from it. Mutations, each red: write a store its turn left as its
+// base; remove one its box was never given.
+func TestAStoreItsTurnDidNotChangeIsLeftAsStored(t *testing.T) {
 	t.Parallel()
 	n := newWriteNode(t, openExecutorLog(t), "node-a")
 	objects, _ := sessionStore(t, "k1")
 	w := harnessWriter(t, n, objects)
 	const path = "memory/state.sqlite"
-	one, two, three := storeBytes(1<<10), storeBytes(2<<10), storeBytes(3<<10)
-	digestAt := func() string {
-		f, ok := fileIn(harnessSet(t, n), path)
-		if !ok {
-			return ""
-		}
-		return f.Digest
-	}
-	applyTurn(t, w, turnOf(newTurnID(), storeChange(path, one, sealStore(t, objects, path, one))))
-	changed := storeChange(path, two, sealStore(t, objects, path, two))
-	changed.Base = storeBase(one)
-	applyTurn(t, w, turnOf(newTurnID(), changed))
-	if got := digestAt(); got != executorkeep.FileDigest(string(two)) {
-		t.Fatalf("a turn that changed the store from its base left %q; want its copy", got)
-	}
-
+	one, two := storeBytes(1<<10), storeBytes(2<<10)
+	applyTurn(t, w, turnOf(newTurnID(), storeChange(path, two, sealStore(t, objects, path, two))))
 	left := storeChange(path, one, sealStore(t, objects, path, one))
 	left.Base = storeBase(one)
-	applyTurn(t, w, turnOf(newTurnID(), left))
-	if got := digestAt(); got != executorkeep.FileDigest(string(two)) {
-		t.Errorf("a turn that left the store as its base wrote %q over the newer stored copy", got)
-	}
-
-	newer := storeChange(path, three, sealStore(t, objects, path, three))
-	unmade, removed := newer, executorkeep.FileChange{Path: path, Kind: executorkeep.FileMemory,
-		Format: executorkeep.WholeFile.Name(), Binary: true, Base: storeBase(one)}
-	newer.Base = storeBase(one)
-	for name, c := range map[string]struct {
-		change executorkeep.FileChange
-		size   int
-	}{"changed it from an older base": {newer, len(three)}, "made one of its own": {unmade, len(three)},
-		"removed the older copy": {removed, len(two)}} {
-		res := applyTurn(t, w, turnOf(newTurnID(), c.change))
-		want := []executorkeep.LeftOut{{Path: path, Why: executorkeep.LeftChangedMeanwhile, Size: int64(c.size)}}
-		if got := digestAt(); got != executorkeep.FileDigest(string(two)) || !slices.Equal(res.LeftOut.Files, want) {
-			t.Errorf("a turn that %s left %q and named %+v; want the other turn's copy standing and %+v",
-				name, got, res.LeftOut.Files, want)
+	for name, f := range map[string]executorkeep.FileChange{"left as its base": left,
+		"never given": {Path: path, Kind: executorkeep.FileMemory, Format: executorkeep.WholeFile.Name(), Binary: true}} {
+		res := applyTurn(t, w, turnOf(newTurnID(), f))
+		if got, _ := fileIn(harnessSet(t, n), path); got.Digest != executorkeep.FileDigest(string(two)) ||
+			!res.LeftOut.Empty() {
+			t.Errorf("a store %s is %q, %+v left out; want the stored copy and nothing", name, got.Digest,
+				res.LeftOut.Files)
 		}
-	}
-
-	later := newer
-	later.Base = storeBase(two)
-	res := applyTurn(t, w, turnOf(newTurnID(), later))
-	if got := digestAt(); got != executorkeep.FileDigest(string(three)) || !res.LeftOut.Empty() {
-		t.Errorf("a turn whose launch restored the other's change left %q and named %+v; want its copy and nothing",
-			got, res.LeftOut.Files)
-	}
-
-	untaken := executorkeep.FileChange{Path: path, Kind: executorkeep.FileMemory,
-		Format: executorkeep.WholeFile.Name(), Binary: true}
-	applyTurn(t, w, turnOf(newTurnID(), untaken))
-	if digestAt() == "" {
-		t.Error("a turn whose box was never given the store removed it")
-	}
-	untaken.Base = storeBase(three)
-	res = applyTurn(t, w, turnOf(newTurnID(), untaken))
-	if got := digestAt(); got != "" || !res.LeftOut.Empty() {
-		t.Errorf("a turn that removed the store its box was given left %q and named %+v", got, res.LeftOut.Files)
 	}
 }
 

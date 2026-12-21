@@ -176,12 +176,12 @@ func mapsEqual(a, b map[string]string) bool {
 	return true
 }
 
-// A PERSON'S DELETE BETWEEN A TURN'S RESTORE AND ITS CAPTURE STICKS, UNLESS THE
-// TURN REWROTE WHAT WAS DELETED: removing a file also drops the index entry
-// naming it, a turn that still holds both as it was given them changes
-// nothing, and a turn that rewrote the file brings it back. Mutation: write
-// every captured file rather than the turn's diff, and the delete is undone.
-func TestADeleteDuringATurnSticksUnlessTheTurnRewroteIt(t *testing.T) {
+// A PERSON'S DELETE BETWEEN A TURN'S RESTORE AND ITS CAPTURE STICKS: removing a
+// file also drops the index entry naming it, a turn that still holds both as it
+// was given them changes nothing, and one that rewrote the file is told its
+// change was left out. Mutation: write every captured file rather than the
+// turn's diff, and the delete is undone.
+func TestADeleteDuringATurnSticks(t *testing.T) {
 	t.Parallel()
 	n := newWriteNode(t, openExecutorLog(t), "node-a")
 	objects, _ := sessionStore(t, "k1")
@@ -208,12 +208,14 @@ func TestADeleteDuringATurnSticksUnlessTheTurnRewroteIt(t *testing.T) {
 		t.Errorf("a turn that did not touch the index's deleted entry brought it back: %q", f.Content)
 	}
 
-	rewriting := newTurnID()
-	applyTurn(t, w, turnOf(rewriting, memory("memory/b.md", some("B"), some("B, learned again"))))
-	f, ok := fileIn(harnessSet(t, n), "memory/b.md")
-	if !ok || f.Content != "B, learned again" || len(f.Entries) != 1 || f.Entries[0].Turn != rewriting {
-		t.Errorf("a turn that rewrote the deleted file left it %+v (held %v); want it back as written by %s",
-			f, ok, rewriting)
+	const again = "B, learned again"
+	rewrote := applyTurn(t, w, turnOf(newTurnID(), memory("memory/b.md", some("B"), some(again))))
+	if f, ok := fileIn(harnessSet(t, n), "memory/b.md"); ok {
+		t.Errorf("a turn that rewrote the deleted file brought it back: %+v", f)
+	}
+	if want := []executorkeep.LeftOut{{Path: "memory/b.md", Why: executorkeep.LeftChangedMeanwhile,
+		Size: int64(len(again))}}; !slices.Equal(rewrote.LeftOut.Files, want) {
+		t.Errorf("a turn that rewrote the deleted file was told %+v was left out, want %+v", rewrote.LeftOut.Files, want)
 	}
 }
 
