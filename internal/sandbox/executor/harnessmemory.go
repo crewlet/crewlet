@@ -186,7 +186,9 @@ type memoryStore struct {
 	// Stated, where set, reads where the run's harness said it kept the scope
 	// StatedScope (a stored Dir) names: an absolute path, or one under the
 	// home it ran with as `~/`, "" where it kept none, and what the run's
-	// record of it was ([statedRead]). A take holds the launch's place to it.
+	// record of it was ([statedRead]); for a harness that says nothing, where
+	// the run evidently kept it ([qwenStatedProjects]). A take holds the
+	// launch's place to it.
 	Stated      func(ctx context.Context, box sandbox.Sandbox, paths Paths) (dir string, read statedRead, err error)
 	StatedScope string
 
@@ -740,9 +742,12 @@ var harnessMemory = map[string]memoryStore{
 		Why:        "1.6.0 offers read, bash, edit and write only (measured, testdata/pi/1.6.0/plans)"},
 	QwenCodeName: {State: memoryOn, Name: "Qwen Code", Root: Paths.QwenMemoryDir,
 		Scopes: []memoryScope{{Dir: "memories", Kind: executorkeep.FileMemory},
-			{Dir: "projects", Kind: executorkeep.FileMemory, Key: qwenProjectKey}},
-		// The release keys the project scope ([qwenProjectKey]).
-		Reads: &memoryReads{Version: QwenCode{}.VersionCommand()},
+			{Dir: qwenProjects, Kind: executorkeep.FileMemory, Key: qwenProjectKey}},
+		// The release keys the project scope ([qwenProjectKey]), and where the run
+		// kept it elsewhere the take finds it there ([qwenStatedProjects]).
+		Reads:       &memoryReads{Version: QwenCode{}.VersionCommand()},
+		Stated:      qwenStatedProjects,
+		StatedScope: qwenProjects,
 		Formats: map[string]string{"memories/MEMORY.md": executorkeep.QwenMemoryIndex.Name(),
 			"projects/" + memoryKeyToken + "/memory/MEMORY.md": executorkeep.QwenMemoryIndex.Name()},
 		// Its extractor's own state beside each project's notes, and the dream's
@@ -797,9 +802,10 @@ var harnessMemory = map[string]memoryStore{
 			"(read in every stable release's bundle to 0.30.9; measured on 0.28.4, 0.29.3, 0.29.4 and 0.30.9, " +
 			"testdata/qwen/<release>/key/measured.txt), a realpath past 255 UTF-16 units keying no directory " +
 			"on 0.28.4 and failing the session whole on 0.30.9; notes under user, feedback, project and " +
-			"reference beside a MEMORY.md the runtime rebuilds from them after any note is written, the model's own write_file " +
-			"as its prompt says or the extractor's, and the run's model offered no memory tool, memory on or " +
-			"off and whatever the home's or the workspace's settings say: save_memory registered nowhere, " +
+			"reference beside a MEMORY.md the runtime rebuilds from them after any note is written, the " +
+			"model's own write_file as its prompt says or the extractor's, and the run's model offered no " +
+			"memory tool, memory on or off and whatever the home's or the workspace's settings say: " +
+			"save_memory registered nowhere, " +
 			"manage_memory and search_memory offered only under structured recall, which the run keeps off " +
 			"with team memory, and the project's notes kept where the row carries them, the seat's restored ones " +
 			"read, unless QWEN_CODE_MEMORY_LOCAL, which the run unsets, moves them into the working directory " +

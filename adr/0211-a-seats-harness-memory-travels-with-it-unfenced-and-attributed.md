@@ -213,12 +213,18 @@ seat's memory. What it adds is kept: its take carries each note at the place
 its init line names whose status changed no earlier than the launch's record
 (a run cannot set that time), as an addition only. Its changes to notes the
 seat already held are not kept, and the seat's version stands
-(`held_by_seat`). A note the launch left out of its restore that the run
-writes again can overwrite the seat's, as two boxes adding one path can; a
-place on a mount whose times come from another clock may be judged wrongly;
-a file the box's setup writes there in the launch's own second is taken as
-the run's; and a box with no `stat`, or one that will not time the launch's
-record, takes none (`place_untimed`).
+(`held_by_seat`). A directory its harness names after the box's path (Qwen
+Code's project notes) is one per box, so the launch restores it at the place
+instead of where it predicted, two copies leaving the take unable to tell
+which the run wrote; its harness says nothing, so the place is the one
+directory under the scope the launch did not make, the scope having been
+emptied, and of several the one a measured rule names for the box, else none.
+A note the launch left out of its restore that the run writes again can
+overwrite the seat's, as two boxes adding one path can; a place on a mount
+whose times come from another clock may be judged wrongly; a file the box's
+setup writes there in the launch's own second is taken as the run's; and a box
+with no `stat`, or one that will not time the launch's record, takes none
+(`place_untimed`).
 
 Defence in depth, not a gap: a harness or a box image that loads a markdown
 file from a home directory no runner declares (a shell's `~/.bashrc.d/`, an

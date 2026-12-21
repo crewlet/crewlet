@@ -32,6 +32,11 @@ type memoryFacts struct {
 	// Release is the harness's bare release, "" where it printed none.
 	Release string
 
+	// Prerelease is the release a pre-release it printed builds toward, its
+	// MAJOR.MINOR.PATCH (0.30.9 of 0.30.9-nightly.20261220.15911151), ""
+	// where it printed none ([prereleaseOf]).
+	Prerelease string
+
 	// Env is each variable the row reads that the run's environment sets,
 	// as its pins and the box's login shell leave it, before any settings
 	// source's own.
@@ -150,7 +155,7 @@ func parseMemoryFacts(paths Paths, out string) (memoryFacts, error) {
 		case 'G':
 			f.GitRoot = at
 		case 'V':
-			f.Release = releaseOf(at)
+			f.Release, f.Prerelease = releaseOf(at), prereleaseOf(at)
 		case 'E':
 			if name, value, ok := strings.Cut(at, "="); ok {
 				f.Env[name] = value
@@ -168,6 +173,23 @@ func parseMemoryFacts(paths Paths, out string) (memoryFacts, error) {
 			f.Realpath)
 	}
 	return f, nil
+}
+
+// prereleaseOf is the MAJOR.MINOR.PATCH of the pre-release a harness's
+// `--version` printed, read as [releaseOf] reads a release, the word cut at
+// its first hyphen; "" where the word is a bare release or no pre-release.
+func prereleaseOf(printed string) string {
+	for _, word := range strings.Fields(printed) {
+		word = strings.TrimSuffix(strings.TrimPrefix(word, "v"), ".")
+		if word == "" || word[0] < '0' || word[0] > '9' {
+			continue
+		}
+		if base, _, cut := strings.Cut(word, "-"); cut {
+			return releaseOf(base)
+		}
+		return ""
+	}
+	return ""
 }
 
 // memoryPlaces is where row's placed scopes lie in a box whose launch read

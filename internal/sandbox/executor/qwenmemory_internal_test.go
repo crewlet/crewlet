@@ -2,6 +2,7 @@ package executor
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -69,12 +70,9 @@ func qwenKeyReleases(t *testing.T) []string {
 	return out
 }
 
-// The stable release before [qwenKeyHashedFrom], and the newest whose bundle
-// was read, each measured.
-const (
-	qwenKeyLastSanitized = "0.29.3"
-	qwenKeyNewestRead    = "0.30.9"
-)
+// qwenKeyLastSanitized is the stable release before [qwenKeyHashedFrom],
+// measured.
+const qwenKeyLastSanitized = "0.29.3"
 
 // qwenMemoryCase is one case of testdata/qwen/0.28.4/memory/measured.txt: the
 // system tier it ran under, managed memory on or off, the guard's verdict,
@@ -472,21 +470,26 @@ func TestAQwenBoxTooLongToKeyLeavesItsProjectNotesUnkeyed(t *testing.T) {
 }
 
 // A QWEN BOX WHOSE RELEASE NO RULE WAS MEASURED FOR LEAVES ITS PROJECT NOTES
-// UNKEYED: a box whose `qwen --version` prints a pre-release, nothing this
-// build reads, or a release older than the build runs keys no directory, so
-// its launch neither restores nor takes the seat's project notes and the take
-// names them unkeyed, while its user notes, which no key names, are restored;
-// the same box printing a measured release keys them.
+// UNKEYED: a box whose `qwen --version` prints a pre-release of a release
+// before the newest read, nothing this build reads, or a release older than
+// the build runs keys no directory, so its launch restores none of the seat's
+// project notes and the take, the run having written none, names them
+// unkeyed, while its user notes, which no key names, are restored; the same
+// box printing a measured release, or a pre-release of the newest read or a
+// later one, keys them.
 //
 // Mutations, each red: key an unread release by the newest rule or the oldest;
-// key a release older than the build runs; drop the row's Reads.
+// key a release older than the build runs; key a pre-release of 0.30.8, or
+// none; drop the row's Reads.
 func TestAQwenBoxWhoseReleaseNoRuleWasMeasuredForLeavesItsProjectNotesUnkeyed(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		printed string
 		keyed   bool
 	}{
-		{"0.30.9-nightly.20261220.15911151", false},
+		{"0.30.9-nightly.20261220.15911151", true},
+		{"0.31.0-preview.1", true},
+		{"0.30.8-nightly.20261219.ae885622", false},
 		{"0.29.4-preview.0", false},
 		{"", false},
 		{"qwen code", false},
@@ -585,5 +588,150 @@ func TestAQwenSeatsProjectNotesFollowItAcrossAnUpdate(t *testing.T) {
 				t.Fatalf("%s and %s key the box alike, %s; the case proves nothing", tc.from, tc.to, keys[0])
 			}
 		})
+	}
+}
+
+// qwenLaunch launches as a run's launch does: where the box's last run kept
+// its notes read and kept ([Runner.lastStated]), the scopes emptied and the
+// seat's memory restored.
+func qwenLaunch(t *testing.T, r *Runner, box sandbox.Sandbox, paths Paths, req sandbox.RunRequest) {
+	t.Helper()
+	ctx := t.Context()
+	stated, err := r.lastStated(ctx, box, paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleared, err := r.clearMemory(ctx, box, paths, req, stated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = r.restoreMemory(ctx, box, paths, req, cleared); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A QWEN RUN'S NOTES ARE KEPT WHATEVER KEY IT USED: where its Qwen kept its
+// project notes in a directory the launch did not predict (an unread release,
+// an early pre-release, one updated under the run, an unmeasured rule), the
+// take carries what the run added there under the token and names no directory
+// the launch made, and the next launch restores the seat's notes there and
+// takes from there. Of two, the one a measured rule names is the seat's; where
+// neither or both are, nothing is taken ([qwenStatedProjects]).
+//
+// Mutations, each red: drop the row's Stated; restore a keyed scope at both
+// places; name the launch's own place as another key; refuse two one rule
+// singles out, or take one of two rules both name; judge or check the stated
+// place under the home, not Qwen's root.
+func TestAQwenRunsNotesAreKeptWhateverKeyItUsed(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, printed string
+		dirs          func(sanitized, hashed string) []string
+		// ambiguous is a row of which nothing is taken: named, its scope unkeyed
+		// where the launch predicted no directory, else each other_key.
+		ambiguous bool
+	}{
+		{name: "unreadable version", printed: "qwen code",
+			dirs: func(_, h string) []string { return []string{h} }},
+		{name: "pre-release below the boundary", printed: "0.29.4-preview.0",
+			dirs: func(_, h string) []string { return []string{h} }},
+		{name: "key changed under the run", printed: qwenRelease(),
+			dirs: func(_, h string) []string { return []string{h} }},
+		{name: "a rule no release measured has", printed: qwenKeyNewestRead,
+			dirs: func(string, string) []string { return []string{"-tmp-a-later-rule-0123"} }},
+		{name: "two, one by a measured rule", printed: "qwen code",
+			dirs: func(s, _ string) []string { return []string{s, "-elsewhere"} }},
+		{name: "two, neither by a measured rule", printed: qwenKeyNewestRead, ambiguous: true,
+			dirs: func(string, string) []string { return []string{"-elsewhere", "-yet-elsewhere"} }},
+		{name: "two, each by a measured rule", printed: "qwen code", ambiguous: true,
+			dirs: func(s, h string) []string { return []string{h, s} }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			_, box, _ := memoryBox(t)
+			r, paths := NewQwenCode(), PathsFor(box)
+			setQwenRelease(t, paths, tc.printed)
+			stored := qwenProjects + "/" + memoryKeyToken + "/memory/"
+			mem := &sandbox.HarnessMemory{Files: []sandbox.HarnessMemoryFile{
+				{Path: stored + "deploys.md", Content: "Fridays\n"}}}
+			req := sandbox.RunRequest{Memory: mem}
+			qwenLaunch(t, r, box, paths, req)
+			realpath, err := filepath.EvalSymlinks(filepath.Join(paths.Home, sandbox.WorkspaceSubdir))
+			if err != nil {
+				t.Fatal(err)
+			}
+			sanitized, _ := qwenSanitized(realpath)
+			dirs := tc.dirs(sanitized, qwenHashedKey(sanitized, realpath))
+			for _, d := range dirs {
+				put(t, paths.QwenMemoryDir(), qwenProjects+"/"+d+"/memory/first.md", "written in "+d+"\n")
+			}
+			take, err := r.TakeMemory(ctx, box, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			changes, left := changesByPath(take), leftByPath(take)
+			if tc.ambiguous {
+				token := qwenProjects + "/" + memoryKeyToken
+				want := map[string]executorkeep.LeftOutReason{token: executorkeep.LeftUnkeyed}
+				if _, keyed := qwenProjectKey(memoryFacts{Realpath: realpath, Release: releaseOf(tc.printed),
+					Prerelease: prereleaseOf(tc.printed)}); keyed {
+					want = map[string]executorkeep.LeftOutReason{token: executorkeep.LeftPlaceUnchecked}
+					for _, d := range dirs {
+						want[qwenProjects+"/"+d] = executorkeep.LeftOtherKey
+					}
+				}
+				if len(changes) != 0 || !maps.Equal(left, want) {
+					t.Errorf("the take changes %v and leaves out %v: want nothing taken, %v left out", keysOf(changes),
+						left, want)
+				}
+				return
+			}
+			c := changes[stored+"first.md"]
+			if len(changes) != 1 || c.Captured == nil || *c.Captured != "written in "+dirs[0]+"\n" {
+				t.Fatalf("the take changes %v: want first.md from %s alone", keysOf(changes), dirs[0])
+			}
+			for p, why := range left {
+				if p != qwenProjects+"/"+dirs[len(dirs)-1] || len(dirs) == 1 || why != executorkeep.LeftOtherKey {
+					t.Errorf("the take leaves out %s (%s)", p, why)
+				}
+			}
+			mem.Files = append(mem.Files, sandbox.HarnessMemoryFile{Path: stored + "first.md", Content: *c.Captured})
+			qwenLaunch(t, r, box, paths, req)
+			projects, _ := os.ReadDir(filepath.Join(paths.QwenMemoryDir(), qwenProjects))
+			if len(projects) != 1 || projects[0].Name() != dirs[0] {
+				t.Fatalf("the next launch restored into %v, want %s alone, where the run kept them", projects, dirs[0])
+			}
+			for _, f := range mem.Files {
+				at := filepath.Join(paths.QwenMemoryDir(), qwenProjects, dirs[0], "memory", path.Base(f.Path))
+				if got, err := os.ReadFile(at); err != nil || string(got) != f.Content {
+					t.Errorf("%s reads %q (%v), want the seat's %q", at, got, err, f.Content)
+				}
+			}
+			put(t, paths.QwenMemoryDir(), qwenProjects+"/"+dirs[0]+"/memory/second.md", "and then\n")
+			if take, err = r.TakeMemory(ctx, box, nil); err != nil {
+				t.Fatal(err)
+			}
+			if changes = changesByPath(take); len(changes) != 1 || changes[stored+"second.md"].Captured == nil ||
+				!take.LeftOut.Empty() {
+				t.Errorf("the next take changes %v, leaves out %v: want second.md alone", keysOf(changes), take.LeftOut)
+			}
+		})
+	}
+}
+
+// A PRE-RELEASE NAMES THE RELEASE IT BUILDS TOWARD, a bare release or a word
+// that is no release none, read as a release is read.
+//
+// Mutation: read a bare release as a pre-release, or the word after the
+// hyphen, and a case goes red.
+func TestAPreReleaseNamesTheReleaseItBuildsToward(t *testing.T) {
+	t.Parallel()
+	for printed, want := range map[string]string{"0.30.9-nightly.20261220.15911151": "0.30.9",
+		"v0.31.0-preview.1": "0.31.0", "qwen 0.29.4-preview.0 (x)": "0.29.4", "0.30.9": "", "": "",
+		"qwen code": "", "0.30-nightly.1": "", "0.30.9.1-rc.1": ""} {
+		if got := prereleaseOf(printed); got != want {
+			t.Errorf("%q names the pre-release of %q, want %q", printed, got, want)
+		}
 	}
 }

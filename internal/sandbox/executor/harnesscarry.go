@@ -1050,7 +1050,7 @@ func (r *Runner) restoreMemory(ctx context.Context, box sandbox.Sandbox, paths P
 		dirs[path.Dir(path.Join(root, at))] = true
 		if s, ok := placing.also[scope.Dir]; ok {
 			at = path.Join(s, strings.TrimPrefix(f.Path, scope.stored()))
-			if alsoCarries(at, f.Executable, loads) {
+			if alsoCarries(row.inHome(paths, at), f.Executable, loads) {
 				files, boxPaths = append(files, f), append(boxPaths, path.Join(root, at))
 				dirs[path.Dir(path.Join(root, at))] = true
 				rec.AlsoFiles[scope.Dir] = append(rec.AlsoFiles[scope.Dir], f.Path)
@@ -1366,6 +1366,10 @@ func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 		skipped[p] = true
 		take.LeftOut.Add(p, executorkeep.LeftInCheckout)
 	}
+	// THE LAUNCH'S OWN PLACE IS NO OTHER KEY where the run's harness kept the
+	// scope elsewhere ([memoryStore.heldToStated]): the launch wrote it.
+	launchPlaces := slices.Collect(maps.Values(rec.Places))
+	read.otherKeys = slices.DeleteFunc(read.otherKeys, func(p string) bool { return slices.Contains(launchPlaces, p) })
 	for i, p := range read.otherKeys {
 		if i == memoryOtherKeysNamedMax {
 			take.LeftOut.Count(len(read.otherKeys) - i)
@@ -1423,7 +1427,8 @@ func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 		}
 		scope, _ := row.scopeOf(paths, p)
 		st, at := atAlso[scope.Dir]
-		if at && !alsoCarries(path.Join(st.place, strings.TrimPrefix(p, scope.stored())), read.executable[p], loads) {
+		if at && !alsoCarries(row.inHome(paths, path.Join(st.place, strings.TrimPrefix(p, scope.stored()))),
+			read.executable[p], loads) {
 			take.LeftOut.Add(p, executorkeep.LeftNeverCarried)
 			continue
 		}
@@ -1512,7 +1517,7 @@ type statedAt struct {
 // answers where the take reads it, by Dir, keeping that place for the box's
 // next launch ([keepStated]). Where the harness kept it where the launch also
 // restored it ([memoryLaunch.Also]), it is taken there. Where elsewhere under
-// the home and the place passes every check a launch makes, by name and in
+// the row's root and the place passes every check a launch makes, by name and in
 // the box, it is the first take there: what the run added is taken and the
 // seat's own notes stand ([firstAtStated]). Else the scope is left out, its
 // stored copy standing, named why. Where the harness said nothing a take
@@ -1549,22 +1554,22 @@ func (row memoryStore) heldToStated(ctx context.Context, box sandbox.Sandbox, pa
 	if stated = path.Clean(stated); stated == path.Clean(rec.Dirs[sc.Dir]) {
 		return nil, nil
 	}
-	rel, under := homeRelative(paths.Home, stated)
+	rel, under := homeRelative(row.Root(paths), stated)
 	if s, ok := also[sc.Dir]; ok && under && rel == s {
 		places[sc.Dir] = s
 		return map[string]statedAt{sc.Dir: {place: s}}, nil
 	}
 	why := executorkeep.LeftOutsideHome
 	switch {
-	case stated == paths.Home:
+	case stated == row.Root(paths):
 		why = executorkeep.LeftHoldsHarnessFiles
 	case under:
-		why = row.alsoRefuses(sc, rel, places, allHomeLoads(paths))
+		why = row.alsoRefuses(paths, sc, rel, places, allHomeLoads(paths))
 		if r := rec.AlsoRefused[sc.Dir]; why == "" && r.Place == rel && r.Why.Valid() {
 			why = r.Why
 		}
 		if why == "" {
-			if why, err = runAlso(ctx, box, paths.Home, rel, alsoCheck); err != nil {
+			if why, err = runAlso(ctx, box, paths.Home, row.inHome(paths, rel), alsoCheck); err != nil {
 				return nil, err
 			}
 		}

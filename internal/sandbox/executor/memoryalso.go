@@ -37,18 +37,18 @@ type alsoRefused struct {
 // or lying in a directory any runner loads its configuration from, at any
 // depth ([homeLoads.holds]); or holding or lying in a directory another scope,
 // or sc itself, lies in at places.
-func (row memoryStore) alsoRefuses(sc memoryScope, s string, places map[string]string,
+func (row memoryStore) alsoRefuses(paths Paths, sc memoryScope, s string, places map[string]string,
 	loads homeLoads) executorkeep.LeftOutReason {
 	switch {
 	case !executorkeep.ValidHarnessPath(s):
 		return executorkeep.LeftBadPath
-	case within(s, sandbox.WorkspaceSubdir):
+	case within(row.inHome(paths, s), sandbox.WorkspaceSubdir):
 		return executorkeep.LeftInCheckout
 	}
 	if why := sc.refuses(s); why != "" {
 		return why
 	}
-	if loads.holds(s) {
+	if loads.holds(row.inHome(paths, s)) {
 		return executorkeep.LeftHoldsHarnessFiles
 	}
 	for _, o := range row.Scopes {
@@ -126,16 +126,26 @@ func runAlso(ctx context.Context, box sandbox.Sandbox, home, rel string, act als
 }
 
 // statedPlace is stated, a directory as a harness names it (absolute, or `~/`
-// and one under the home it ran with, tilde), as a place under the box's
-// home, and false for one outside it or the home itself.
-func statedPlace(stated, tilde, home string) (string, bool) {
+// and one under the home it ran with, tilde), as a place under root, the
+// row's, which is the box's home or lies in it, and false for one outside it
+// or root itself.
+func statedPlace(stated, tilde, home, root string) (string, bool) {
 	if stated == "" {
 		return "", false
 	}
 	if rest, ok := strings.CutPrefix(stated, "~/"); ok {
 		stated = path.Join(cmp.Or(tilde, home), rest)
 	}
-	return homeRelative(home, path.Clean(stated))
+	return homeRelative(root, path.Clean(stated))
+}
+
+// inHome is s, a path under row's root, as one under the box's home, which
+// is where a stated place's checks judge it ([alsoCommand], [homeLoads]).
+func (row memoryStore) inHome(paths Paths, s string) string {
+	if root, ok := homeRelative(paths.Home, row.Root(paths)); ok {
+		return path.Join(root, s)
+	}
+	return s
 }
 
 // memoryStated is where a box keeps, per harness, the directory its harness
@@ -204,29 +214,37 @@ func keepStated(ctx context.Context, box sandbox.Sandbox, paths Paths, harness, 
 
 // placeAlso decides where this launch also restores row's stated scope
 // ([memoryPlacing.also]), stated being where this box's harness last said it
-// kept it ([Runner.lastStated]): where that is under the home and not where
-// the launch places it, checked by name and in the box, emptied and made, or
-// refused ([memoryPlacing.alsoRefused]). It empties a place the box's last
-// launch restored to that this one does not, as it empties a moved directory.
+// kept it ([Runner.lastStated]): where that is under the row's root and not
+// where the launch places it, checked by name and in the box, emptied and
+// made, or refused ([memoryPlacing.alsoRefused]). A keyed scope is restored
+// there INSTEAD, its key predicted or none: its harness keeps one directory
+// per box, so two restored copies would leave the take unable to tell which
+// the run wrote, and the box's own word outranks a rule read off its
+// packages. It empties a place the box's last launch restored to that this
+// one does not, as it empties a moved directory.
 func (r *Runner) placeAlso(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore,
 	stated string, prior priorMemory, p *memoryPlacing) error {
 	loads := allHomeLoads(paths)
 	p.also, p.alsoRefused = map[string]string{}, map[string]alsoRefused{}
 	at := slices.IndexFunc(row.Scopes, func(s memoryScope) bool { return s.Dir == row.StatedScope })
-	s, named := statedPlace(stated, p.home, paths.Home)
-	if at >= 0 && row.Scopes[at].Key == nil && named {
+	s, named := statedPlace(stated, p.home, paths.Home, row.Root(paths))
+	if at >= 0 && named {
 		sc := row.Scopes[at]
-		if c, placed := p.places[sc.Dir]; placed && s != c {
-			why := row.alsoRefuses(sc, s, p.places, loads)
+		if c, placed := p.places[sc.Dir]; s != c && (placed || sc.Key != nil) {
+			why := row.alsoRefuses(paths, sc, s, p.places, loads)
 			if why == "" {
 				var err error
-				if why, err = runAlso(ctx, box, paths.Home, s, alsoMake); err != nil {
+				if why, err = runAlso(ctx, box, paths.Home, row.inHome(paths, s), alsoMake); err != nil {
 					return err
 				}
 			}
-			if why != "" {
+			switch {
+			case why != "":
 				p.alsoRefused[sc.Dir] = alsoRefused{Place: s, Why: why}
-			} else {
+			case sc.Key != nil:
+				p.places[sc.Dir] = s
+				delete(p.left, sc.Dir)
+			default:
 				p.also[sc.Dir] = s
 			}
 		}
@@ -235,7 +253,7 @@ func (r *Runner) placeAlso(ctx context.Context, box sandbox.Sandbox, paths Paths
 		if was == p.also[dir] || was == p.places[dir] {
 			continue
 		}
-		if _, err := runAlso(ctx, box, paths.Home, was, alsoEmpty); err != nil {
+		if _, err := runAlso(ctx, box, paths.Home, row.inHome(paths, was), alsoEmpty); err != nil {
 			return err
 		}
 	}
@@ -251,7 +269,7 @@ func (row memoryStore) recordedAlso(paths Paths, recorded, places map[string]str
 	for _, sc := range row.Scopes {
 		s, ok := recorded[sc.Dir]
 		if !ok || sc.Dir != row.StatedScope || sc.Key != nil || s == places[sc.Dir] ||
-			row.alsoRefuses(sc, s, places, loads) != "" {
+			row.alsoRefuses(paths, sc, s, places, loads) != "" {
 			continue
 		}
 		out[sc.Dir] = s

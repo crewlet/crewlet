@@ -1,11 +1,19 @@
 package executor
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"path"
+	"slices"
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
+
+	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // QWEN CODE'S PROJECT MEMORY IS KEYED BY THE BOX'S PATH, BY ITS RELEASE'S
@@ -27,6 +35,11 @@ import (
 // only what leaving them unkeyed loses every one of them: the seat's project
 // notes unread and its new ones untaken.
 const qwenKeyHashedFrom = "0.29.4"
+
+// qwenKeyNewestRead is the newest release whose bundle was read and whose key
+// was measured. A pre-release of it or a later one keys by the newest rule, as
+// a later release does; an older one may lie before a rule's first release.
+const qwenKeyNewestRead = "0.30.9"
 
 // The hashed key's parts, `MAX_PROJECT_KEY_PREFIX` and `PROJECT_KEY_HASH_LENGTH`.
 const (
@@ -87,15 +100,21 @@ func qwenKeyClass(r rune) string {
 // qwenProjectKey is the directory the box's Qwen keeps the project memory
 // of its working directory in, from the launch's facts: its realpath, keyed
 // by the rule of the release the box runs. False for a release no rule was
-// measured for (none printed, a pre-release, one older than this build runs),
-// a path that is not absolute UTF-8 or holds a character of no class
-// [qwenKeyClass] names, and a box that runs with memory off: a guessed key
-// restores the seat's memory where Qwen never reads it.
+// measured for (none printed, a pre-release of one before [qwenKeyNewestRead],
+// one older than this build runs), a path that is not absolute UTF-8 or holds
+// a character of no class [qwenKeyClass] names, and a box that runs with
+// memory off. Where this is not the directory the run wrote, the take finds
+// that one ([qwenStatedProjects]).
 func qwenProjectKey(f memoryFacts) (string, bool) {
 	sanitized, ok := qwenSanitized(f.Realpath)
 	_, read := releaseNumbers(f.Release)
+	_, pre := releaseNumbers(f.Prerelease)
 	switch {
-	case !ok || !read || !releaseAtLeast(f.Release, qwenRelease()) || !qwenMemoryFits(f.Realpath):
+	case !ok || !qwenMemoryFits(f.Realpath):
+		return "", false
+	case !read && pre && releaseAtLeast(f.Prerelease, qwenKeyNewestRead):
+		return qwenHashedKey(sanitized, f.Realpath), true
+	case !read || !releaseAtLeast(f.Release, qwenRelease()):
 		return "", false
 	case releaseAtLeast(f.Release, qwenKeyHashedFrom):
 		return qwenHashedKey(sanitized, f.Realpath), true
@@ -131,4 +150,69 @@ func qwenSanitized(realpath string) (string, bool) {
 		}
 	}
 	return key.String(), true
+}
+
+// qwenProjects is the Dir of Qwen's keyed project scope, its stated one.
+const qwenProjects = "projects"
+
+// qwenStatedProjects is where the box's Qwen kept its project notes in the
+// run of the box's last launch ([memoryStore.Stated]): the directory under
+// projects/ that launch did not place them in. The launch empties projects/
+// first, so any other one there the run made, which a key the launch did not
+// know (an unread or unmeasured release, one updated under the run) does.
+// Silent where there is none, or no Qwen launch record; of several, the one
+// named by a measured rule for the box's workspace, where exactly one is, else
+// unread: the run started Qwen in another working directory too, or ran two
+// releases, so which is the seat's is not known.
+func qwenStatedProjects(ctx context.Context, box sandbox.Sandbox, paths Paths) (string, statedRead, error) {
+	raw, err := box.ReadFile(ctx, paths.memoryLaunchRecord())
+	switch {
+	case err != nil && setupRecordRefused(err):
+		return "", statedUnread, nil
+	case err != nil:
+		return "", "", fmt.Errorf("executor: reading the box's record of its memory restore: %w", err)
+	}
+	var rec memoryLaunch
+	_ = json.Unmarshal(raw, &rec) // one that does not read is no record, as a take reads it
+	if rec.Harness != QwenCodeName {
+		return "", statedSilent, nil // no Qwen launch, so no run of its to speak of
+	}
+	q := shellword.Quote
+	res, err := box.Exec(ctx, `w=$(cd -P -- `+q(path.Join(paths.Home, sandbox.WorkspaceSubdir))+
+		` 2>/dev/null && pwd -P) && printf 'W%s\0' "$w"
+cd -P -- `+q(path.Join(paths.QwenMemoryDir(), qwenProjects))+` 2>/dev/null || exit 0
+for d in * .[!.]* ..?*; do [ -d "$d" ] && [ ! -L "$d" ] && printf 'D%s\0' "$d"; done; exit 0`,
+		sandbox.ExecOptions{})
+	if err == nil && res.ExitCode != 0 {
+		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
+	}
+	if err != nil {
+		return "", "", fmt.Errorf("executor: reading where Qwen kept the seat's project notes: %w", err)
+	}
+	var realpath string
+	var made []string
+	for w := range strings.SplitSeq(res.Stdout, "\x00") {
+		switch {
+		case strings.HasPrefix(w, "W"):
+			realpath = w[1:]
+		case strings.HasPrefix(w, "D") && path.Join(qwenProjects, w[1:]) != rec.Places[qwenProjects]:
+			made = append(made, w[1:])
+		}
+	}
+	if len(made) == 0 {
+		return "", statedSilent, nil
+	}
+	if len(made) > 1 {
+		made = slices.DeleteFunc(made, func(d string) bool { return !qwenMeasuredKey(realpath, d) })
+	}
+	if len(made) != 1 {
+		return "", statedUnread, nil
+	}
+	return path.Join(paths.QwenMemoryDir(), qwenProjects, made[0]), statedSaid, nil
+}
+
+// qwenMeasuredKey reports whether dir is realpath's key by a measured rule.
+func qwenMeasuredKey(realpath, dir string) bool {
+	sanitized, ok := qwenSanitized(realpath)
+	return ok && (dir == sanitized || dir == qwenHashedKey(sanitized, realpath))
 }
