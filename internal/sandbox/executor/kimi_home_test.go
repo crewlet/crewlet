@@ -3,6 +3,7 @@ package executor_test
 import (
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -162,13 +163,13 @@ func kimiLoads(t *testing.T) {
 // A KIMI RUN CUT OFF LEAVES NO SERVER OF ITS OWN IN THE HOME PAST THE NEXT
 // RUN. The home's MCP file holds a server of its own and one by the bridge's
 // name; the first run's script is killed as its driver starts, so the run's
-// servers stand in the file. A person then adds a server. The next run starts
-// from the file as it stands less the cut-off run's servers, its own beside
-// them, and once it ends the file holds the home's servers, the bridge's name
-// its own again, and the person's, with no run's server or token in it.
-// Mutations, each red: start from the held copy as before (the person's
-// server is lost); take nothing out by the record (the cut-off run's second
-// server stays); delete a recorded name the home held (its own entry is gone).
+// servers stand in the file. The next run's clear puts the home's own back
+// whole ([holdHomeAt]), the next run starts from it with its own beside it,
+// and once it ends the file is the home's own again, byte for byte, with no
+// run's server or token in it and nothing held left.
+// Mutations, each red: leave Kimi's put-back out of the clear (the cut-off
+// run's servers stay); merge the run's servers into the file as it stands
+// rather than the held bytes (the next run starts on the cut-off run's).
 func TestAKimiRunCutOffLeavesNoServerOfItsOwnInTheHome(t *testing.T) {
 	t.Parallel()
 	runner, box := standInBox(t, executor.NewKimi(), map[string]string{
@@ -208,34 +209,21 @@ func TestAKimiRunCutOffLeavesNoServerOfItsOwnInTheHome(t *testing.T) {
 	if _, ok := cut["seat-tools"]; !ok {
 		t.Fatalf("the home's MCP file after the cut-off run is %v, want the run's servers left in it", cut)
 	}
-	cut["added-later"] = map[string]any{"command": "added-later"}
-	edited, err := json.Marshal(map[string]any{"mcpServers": cut, "note": "the home's"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	plantFile(t, p.KimiMCPConfig(), string(edited))
 
 	run(map[string]sandbox.MCPServer{"crewlet": bridge("TOKEN-NEXT")})
 	t.Run("the next run starts without the cut-off run's servers", func(t *testing.T) {
 		seen := read(t, box.Home()+"/seen-mcp")
-		if _, ok := seen["seat-tools"]; ok || seen["added-later"] == nil || seen["home-mcp"] == nil ||
+		if _, ok := seen["seat-tools"]; ok || seen["home-mcp"] == nil ||
 			!strings.Contains(fmt.Sprint(seen["crewlet"]), "TOKEN-NEXT") {
-			t.Errorf("the next run's driver started on %v, want the home's and the person's servers and its own", seen)
+			t.Errorf("the next run's driver started on %v, want the home's servers and its own", seen)
 		}
 	})
-	t.Run("after it the home's file holds the home's and the person's alone", func(t *testing.T) {
-		raw := boxFile(t, box, p.KimiMCPConfig())
-		after := read(t, p.KimiMCPConfig())
-		if strings.Contains(raw, "TOKEN") || after["seat-tools"] != nil || after["added-later"] == nil ||
-			fmt.Sprint(after["home-mcp"]) != "map[command:home-mcp]" ||
-			fmt.Sprint(after["crewlet"]) != "map[command:home-crewlet]" {
-			t.Errorf("after the next run the home's MCP file is %s, want the home's own servers and the "+
-				"person's, no run's", raw)
+	t.Run("after it the home's file is the home's own", func(t *testing.T) {
+		if got := boxFile(t, box, p.KimiMCPConfig()); got != homeMCP {
+			t.Errorf("after the next run the home's MCP file is %s, want the home's own %s", got, homeMCP)
 		}
-		for _, f := range []string{p.KimiHomeMCPConfig(), p.KimiMCPOurs()} {
-			if got := boxFile(t, box, f); got != "" {
-				t.Errorf("%s is left after the run: %q", f, got)
-			}
+		if left, _ := filepath.Glob(p.KimiHomeMCPConfig() + "*"); len(left) != 0 {
+			t.Errorf("held records are left after the run: %q", left)
 		}
 	})
 }

@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1051,6 +1050,7 @@ func TestEveryGrokLaunchKeepsMemoryOnAndCaptured(t *testing.T) {
 			}
 			return sandbox.ExecResult{Stdout: out.String()}, nil
 		}
+		answersHolds(box, [2]string{p.GrokConfig(), p.GrokConfigBox()})
 		if _, err := (Grok{}).WriteConfig(t.Context(), box, fresh, Session{ID: session}, p); err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
@@ -1066,43 +1066,6 @@ func TestEveryGrokLaunchKeepsMemoryOnAndCaptured(t *testing.T) {
 			if flat[k] != v {
 				t.Errorf("%s: the run's settings hold %s %q, want the box's %q", c.name, k, flat[k], v)
 			}
-		}
-	}
-}
-
-// A CUT-OFF GROK RUN'S MEMORY SWITCH LEAVES THE BOX'S SETTINGS WITH ITS TABLES:
-// the run turned memory_v2.enabled on only where the box's own set no memory
-// key, so there it is taken out, its table too where the box had none, and
-// where the box's own set one, the switch stands as live holds it.
-//
-// Mutation, red: keep the run's switch, or take out the box's own.
-func TestACutOffGrokRunsMemorySwitchLeavesTheBoxsSettings(t *testing.T) {
-	t.Parallel()
-	for _, c := range []struct {
-		name, kept, live string
-		want             map[string]string
-	}{
-		{"the run's alone", "", "[memory_v2]\nenabled = true\n", map[string]string{}},
-		{"beside the box's other key", "[memory_v2]\nbatch_dream_enabled = true\n",
-			"[memory_v2]\nenabled = true\nbatch_dream_enabled = true\n",
-			map[string]string{"memory_v2.batch_dream_enabled": "true"}},
-		{"the box's own", "[memory_v2]\nenabled = false\n", "[memory_v2]\nenabled = false\n",
-			map[string]string{"memory_v2.enabled": "false"}},
-		{"the box's memory key", "[memory]\nenabled = true\n", "[memory]\nenabled = true\n",
-			map[string]string{"memory.enabled": "true"}},
-	} {
-		out, err := grokLeftOut([]byte(c.kept), []byte(c.live+"[paths]\nx = 1\n"), nil, nil, "/helper", true)
-		if err != nil {
-			t.Fatalf("%s: %v", c.name, err)
-		}
-		settings := map[string]any{}
-		if _, err := toml.Decode(string(out), &settings); err != nil {
-			t.Fatal(err)
-		}
-		flat := flatSettings(t, settings)
-		delete(flat, "paths.x")
-		if !maps.Equal(flat, c.want) {
-			t.Errorf("%s: the box's settings left %v, want %v", c.name, flat, c.want)
 		}
 	}
 }

@@ -1,7 +1,6 @@
 package executor_test
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,11 +16,10 @@ import (
 // Muse Code each lay a run's entries, its bridge's token among them, into a
 // file of the box home's own and take them out as the run ends; a run killed
 // first leaves them. The next run may drive another harness, so its clear
-// takes them out: the home's own entries stay, an edit made since included
-// (Kimi Code, Grok Build, Muse Code), and no file of the home holds the token.
+// puts the home's own back whole, and no file of the home holds the token.
 // Muse's row plants what its killed run leaves, since its stand-in writes no
-// settings. Mutations, each red: leave the menders out of the clear (Kimi
-// Code's, Grok Build's and Muse Code's rows); leave Codex's restore out (its).
+// settings. Mutations, each red: leave a harness's put-back out of the clear
+// (its row).
 func TestAKilledRunsEntriesLeaveTheHomeAtAnotherHarnesssStart(t *testing.T) {
 	t.Parallel()
 	const token = "KILLED-RUN-TOKEN"
@@ -51,27 +49,16 @@ func TestAKilledRunsEntriesLeaveTheHomeAtAnotherHarnesssStart(t *testing.T) {
 			"node": "#!/bin/sh\nkill -KILL \"$PPID\"\n",
 		})
 		p := executor.PathsFor(box)
-		plantFile(t, p.KimiMCPConfig(), `{"mcpServers":{"home-mcp":{"command":"home-mcp"}}}`)
+		const own = `{"mcpServers":{"home-mcp":{"command":"home-mcp"}}}`
+		plantFile(t, p.KimiMCPConfig(), own)
 		killed(t, runner, box, sandbox.SteerWiring{})
-		var left struct {
-			Servers map[string]any `json:"mcpServers"`
-		}
-		if raw := boxFile(t, box, p.KimiMCPConfig()); json.Unmarshal([]byte(raw), &left) != nil ||
-			!strings.Contains(raw, token) {
+		if raw := boxFile(t, box, p.KimiMCPConfig()); !strings.Contains(raw, token) {
 			t.Fatalf("the killed run left the home's mcp.json as %q, not with its servers, so this case "+
 				"shows nothing", raw)
 		}
-		left.Servers["added-later"] = map[string]any{"command": "added-later"}
-		edited, err := json.Marshal(left)
-		if err != nil {
-			t.Fatal(err)
-		}
-		plantFile(t, p.KimiMCPConfig(), string(edited))
 		next(t, box)
-		if got := boxFile(t, box, p.KimiMCPConfig()); !strings.Contains(got, "home-mcp") ||
-			!strings.Contains(got, "added-later") || strings.Contains(got, `"crewlet"`) {
-			t.Errorf("after the next run's clear the home's mcp.json is %s, want the home's and the "+
-				"person's servers alone", got)
+		if got := boxFile(t, box, p.KimiMCPConfig()); got != own {
+			t.Errorf("after the next run's clear the home's mcp.json is %s, want its own %s", got, own)
 		}
 	})
 
@@ -81,17 +68,15 @@ func TestAKilledRunsEntriesLeaveTheHomeAtAnotherHarnesssStart(t *testing.T) {
 			"case \"$1\" in --version) echo 'grok 2.0.15 (f5c6f2a85b5a, public 1.0.106) [unified]'; exit 0;; inspect) exit 1;; esac\n" +
 			"kill -KILL \"$PPID\"; exit 1\n"})
 		p := executor.PathsFor(box)
-		plantFile(t, p.GrokConfig(), "model = \"grok-4.6\"\n\n[mcp_servers.homesrv]\ncommand = \"home-srv\"\n")
+		const own = "model = \"grok-4.6\"\n\n[mcp_servers.homesrv]\ncommand = \"home-srv\"\n"
+		plantFile(t, p.GrokConfig(), own)
 		killed(t, runner, box, loadsSteer)
 		if !strings.Contains(boxFile(t, box, p.GrokConfig()), token) {
 			t.Fatal("the killed run left the box's settings without its tables, so this case shows nothing")
 		}
-		plantFile(t, p.GrokConfig(), boxFile(t, box, p.GrokConfig())+"\n[mcp_servers.added]\ncommand = \"added\"\n")
 		next(t, box)
-		if got := boxFile(t, box, p.GrokConfig()); !strings.Contains(got, "home-srv") ||
-			!strings.Contains(got, "[mcp_servers.added]") || strings.Contains(got, p.GrokNoteHelper()) {
-			t.Errorf("after the next run's clear the box's settings are %s, want the box's and the "+
-				"person's tables alone", got)
+		if got := boxFile(t, box, p.GrokConfig()); got != own {
+			t.Errorf("after the next run's clear the box's settings are %s, want its own %s", got, own)
 		}
 	})
 
@@ -99,17 +84,16 @@ func TestAKilledRunsEntriesLeaveTheHomeAtAnotherHarnesssStart(t *testing.T) {
 		t.Parallel()
 		_, box := standInBox(t, executor.NewMuse(), map[string]string{"muse": museLoadsStandIn})
 		p := executor.PathsFor(box)
+		const own = `{"schema_version":1,"mcpServers":{"home":{"command":"home-server"}}}`
+		plantFile(t, p.MuseHeldSettings(), own)
 		plantFile(t, p.MuseSettings(), `{"schema_version":1,"mcpServers":{"home":{"command":"home-server"},`+
-			`"added-later":{"command":"added-later"},"crewlet-0ld000":{"type":"http","url":"http://e/mcp/`+token+`"}}}`)
-		plantFile(t, p.MuseServersAdded(), "crewlet-0ld000\n")
+			`"crewlet-0ld000":{"type":"http","url":"http://e/mcp/`+token+`"}}}`)
 		next(t, box)
-		if got := boxFile(t, box, p.MuseSettings()); !strings.Contains(got, "home-server") ||
-			!strings.Contains(got, "added-later") || strings.Contains(got, "crewlet-0ld000") {
-			t.Errorf("after the next run's clear the home's settings are %s, want the home's and the "+
-				"person's servers alone", got)
+		if got := boxFile(t, box, p.MuseSettings()); got != own {
+			t.Errorf("after the next run's clear the home's settings are %s, want its own %s", got, own)
 		}
-		if got := boxFile(t, box, p.MuseServersAdded()); got != "" {
-			t.Errorf("the record of the killed run's servers outlived the next run's clear: %q", got)
+		if got := boxFile(t, box, p.MuseHeldSettings()); got != "" {
+			t.Errorf("the home's held settings outlived the next run's clear: %q", got)
 		}
 	})
 
