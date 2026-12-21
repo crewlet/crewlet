@@ -127,9 +127,9 @@ func TestACopyWhoseCheckpointLeftItsLogUnfoldedIsAFullVolumes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var answer storeRebuildAnswer
-	if err = json.Unmarshal(line, &answer); err != nil {
-		t.Fatal(err)
+	answer, read := readStoreRebuildAnswer(line)
+	if !read {
+		t.Fatalf("the child's own answer %s was not read", line)
 	}
 	got := answer.err(e.name, scrubberOf(nil))
 	if !errors.Is(got, syscall.ENOSPC) || errors.Is(got, errRedaction) || !strings.Contains(got.Error(), e.name) {
