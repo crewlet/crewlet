@@ -97,10 +97,19 @@ func hostEdits(boxHome, hostHome string) sandboxtest.InPlace {
 			}
 		},
 		Close: func(t *testing.T, path string) bool {
+			// Reopened through a handle taken first: a directory, which no fork
+			// executes, so writeExecutable's fork lock has nothing to hold.
+			dir, err := os.Open(at(path))
+			if err != nil {
+				t.Fatalf("opening %s: %v", path, err)
+			}
+			t.Cleanup(func() {
+				_ = dir.Chmod(0o700) //nolint:gosec // the box's own directory, reopened
+				_ = dir.Close()
+			})
 			if err := os.Chmod(at(path), 0); err != nil {
 				t.Fatalf("closing %s: %v", path, err)
 			}
-			t.Cleanup(func() { _ = os.Chmod(at(path), 0o700) }) //nolint:gosec // the box's own directory, reopened
 			return os.Geteuid() != 0
 		},
 	}
