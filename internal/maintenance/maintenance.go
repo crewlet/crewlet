@@ -157,9 +157,9 @@ type Job struct {
 	// it touched and the error: the mailbox retirement can retire three
 	// seats and fail on a fourth, and the three are real.
 	//
-	// It takes BOTH times: a range delete needs the cutoff, while closing an
-	// abandoned channel needs the cutoff to select it AND now to stamp it
-	// closed. The worker derives cutoff from Horizon on every sweep, so a
+	// It takes BOTH times: a range delete needs the cutoff, while a job that
+	// stamps what it selects needs the cutoff to select it AND now to stamp
+	// it. The worker derives cutoff from Horizon on every sweep, so a
 	// moved or raised horizon takes effect without rebuilding the job.
 	Run func(ctx context.Context, now, cutoff time.Time) (int64, error)
 

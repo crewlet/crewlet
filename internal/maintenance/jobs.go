@@ -8,6 +8,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/schedule"
 	"github.com/crewlet/crewlet/internal/store"
 )
@@ -171,6 +172,46 @@ func StatelogJobs(domains map[string]OpsHorizon) []Job {
 		}
 	}
 	return jobs
+}
+
+// Meets is the sweep's side of the meets between seats (internal/meet).
+// Declared here, by the consumer: what a close means on the wire (the
+// engine's word to every seat in it, its row) is the engine's, and this
+// package only schedules it.
+type Meets interface {
+	// SweepIdle closes every open meet whose last message came before
+	// cutoff and in which no seat's run is still working, telling each seat
+	// in it, and reports how many it closed.
+	SweepIdle(ctx context.Context, cutoff time.Time) (int, error)
+
+	// Purge deletes the meets closed before cutoff.
+	Purge(ctx context.Context, cutoff time.Time) (int64, error)
+}
+
+// MeetJobs is the sweep for the meets between seats: close what has gone
+// quiet, then delete what has been closed long enough, at the meet's own
+// figures ([meet.IdleClose], [meet.Retention]).
+//
+// TWO jobs: closing is a state change, deleting is garbage collection, and a
+// meet closed this tick is kept for its retention to be read. A shared record
+// swept here, an exception to the coordination store's retention rule (the
+// mailboxes and [MarkerJobs] are the others): a bucket's age cannot tell an
+// OPEN meet from a closed one. The idle close is the cutoff's alone: the
+// sweeper reads its own clock for the close instant.
+func MeetJobs(m Meets) []Job {
+	if m == nil {
+		return nil
+	}
+	return []Job{
+		{
+			Name: "meets_idle", Scope: Fleet, Horizon: Fixed(meet.IdleClose),
+			Run: func(ctx context.Context, _, cutoff time.Time) (int64, error) {
+				closed, err := m.SweepIdle(ctx, cutoff)
+				return int64(closed), err
+			},
+		},
+		Purge("meets", Fleet, Fixed(meet.Retention), m.Purge),
+	}
 }
 
 // Markers is the coordination store's marker sweep. Declared here, by the

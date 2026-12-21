@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"slices"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/provenance"
 )
@@ -41,6 +43,11 @@ const (
 	// ([LeadAnswer.Waited]), a kind of its own as LeadKindCalled is. It
 	// carries a [LeadAnswer].
 	LeadKindWaited LeadKind = "waited"
+	// LeadKindMeet is what carried a run parked in a meet on
+	// ([LeadAnswer.Meet]): a colleague's message there, or other mail, a kind
+	// of its own as LeadKindWaited is, so no build tells it as a person's
+	// answer. It carries a [LeadAnswer], the message's words as its Words.
+	LeadKindMeet LeadKind = "meet"
 	// LeadKindReview is a review that sent the round back, recomposed from
 	// the round it closed ([KeptLead.Round]), and said as not kept once a park
 	// has dropped that round.
@@ -56,9 +63,9 @@ const (
 	LeadKindFresh LeadKind = "fresh"
 )
 
-// LeadKinds are the six.
-var LeadKinds = []LeadKind{LeadKindAnswer, LeadKindCalled, LeadKindWaited, LeadKindReview, LeadKindTask,
-	LeadKindFresh}
+// LeadKinds are the seven.
+var LeadKinds = []LeadKind{LeadKindAnswer, LeadKindCalled, LeadKindWaited, LeadKindMeet, LeadKindReview,
+	LeadKindTask, LeadKindFresh}
 
 // Valid reports whether k is one of [LeadKinds]. A newer build's kind is kept as
 // sealed and told as a message that cannot be read here.
@@ -187,6 +194,20 @@ type LeadAnswer struct {
 	// the engine answered it (ADR-0176), under [LeadKindWaited] alone: told
 	// again as that run's account, never as a person's answer.
 	Waited *types.RunWaited `json:"waited"`
+
+	// Meet is what came in the meet a run waited in, under [LeadKindMeet]
+	// alone: the message's words are Words, its writer By and their fence
+	// Label, told again as a colleague's message, never as a person's answer.
+	Meet *LeadMeet `json:"meet"`
+}
+
+// LeadMeet is the meet a run waited in and what carried it on there: a
+// message, whose words are the lead's, or other mail, or a message the node
+// that told it could not open ([MeetHeard]).
+type LeadMeet struct {
+	Meet     uuid.UUID `json:"meet"`
+	Mail     bool      `json:"mail"`
+	Unopened bool      `json:"unopened"`
 }
 
 // LeadRefused is a refused reply's figures as the run was told them: its

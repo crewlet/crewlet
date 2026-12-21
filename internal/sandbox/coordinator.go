@@ -514,6 +514,14 @@ type CoordinatorOptions struct {
 	// nothing.
 	SteersEnded func(ctx context.Context, run PendingRun) error
 
+	// MeetsLeft takes an ending run out of every meet its row names
+	// ([PendingRun.Meets]): the engine records its seat left each, with how
+	// the run ended, and tells the rest. A STEP OF THE ENDING like
+	// SteersEnded, from the row alone, made before the record is deleted and
+	// repeated by a later attempt; it answers nothing, since a meet's word is
+	// best effort and never holds an ending. Nil leaves none.
+	MeetsLeft func(ctx context.Context, run PendingRun)
+
 	// SteersConfirmed publishes, as delivered, every note and wake item a hook's
 	// serve to the run's job is recorded as having handed over ([readByServeOf]),
 	// the engine claiming each wake. Called on every Claude Code box read, asked
@@ -842,6 +850,8 @@ type Coordinator struct {
 	steersEnded     func(ctx context.Context, run PendingRun) error
 	steersConfirmed func(ctx context.Context, run PendingRun, notes []RunNote)
 	wakesEnded      func(ctx context.Context, run PendingRun, wakes []RunNote)
+	// meetsLeft is [CoordinatorOptions.MeetsLeft].
+	meetsLeft func(ctx context.Context, run PendingRun)
 	// served is [CoordinatorOptions.Served].
 	served func(ctx context.Context, run PendingRun) []string
 	// seatCap is [CoordinatorOptions.SeatCap].
@@ -1195,6 +1205,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		steersEnded:        opts.SteersEnded,
 		steersConfirmed:    opts.SteersConfirmed,
 		wakesEnded:         opts.WakesEnded,
+		meetsLeft:          opts.MeetsLeft,
 		served:             opts.Served,
 		seatCap:            opts.SeatCap,
 		readings:           opts.Readings,
@@ -5002,7 +5013,7 @@ func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, mayAsk, 
 		run, rowRead = current, true
 	}
 	var handed []string
-	reclaimed, announced, withdrawn, ended, named := false, false, false, false, false
+	reclaimed, announced, withdrawn, ended, named, leftMeets := false, false, false, false, false, false
 	for range endingRounds {
 		if run.answerOwed() {
 			owing, err := c.letGoAnswer(ctx, run)
@@ -5150,6 +5161,13 @@ func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, mayAsk, 
 					"recorded: %w", run.TurnID, err)
 			}
 			ended = true
+		}
+		// THE MEETS ITS ROW STILL NAMES are left, the rest told how it ended:
+		// best effort, as a colleague's answer is, so a meet's record never
+		// holds the run's ending. Once each attempt, harmless repeated.
+		if !leftMeets && c.meetsLeft != nil && len(run.Meets) > 0 {
+			c.meetsLeft(ctx, run)
+			leftMeets = true
 		}
 		if len(run.OwedEnd) > 0 {
 			if !mayAsk && c.keepsSessions() {
@@ -6528,6 +6546,10 @@ type AskedRun struct {
 	// having asked nothing else (waitover.go), never a person's answer.
 	Called        []types.CallReturned
 	CallsReturned bool
+
+	// Meet is what carried a run parked on a meet on ([PendingRun.MeetWait]):
+	// the message heard there, still sealed, or other mail; nil otherwise.
+	Meet *MeetHeard
 
 	// Refused is set where the question's outcome is no answer but the REFUSAL of a
 	// reply too large to be one ([PendingRun.AnswerRefusal]): what the run is told

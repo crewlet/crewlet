@@ -1230,6 +1230,15 @@ type PendingRun struct {
 	// carrying later keys inside it ([RunWait.Extra]).
 	WaitsFor *RunWait `json:"waits_for,omitempty"`
 
+	// MeetWait is the meet the job parked in, waiting for its next message
+	// past one held call, nil for any other ask: written with the question by
+	// [PendingStore.RecordAsk], carried on by the engine once a message for
+	// the run in that meet, or other mail for it, comes ([PendingStore.HearInMeet]),
+	// and cleared when the next job opens. A KEY OF ITS OWN AT THE TOP OF THE
+	// ROW, carrying later keys inside it ([MeetWait.Extra]), never a
+	// [RunWait]: an older build reads a WaitsFor as a wait on the run it names.
+	MeetWait *MeetWait `json:"meet_wait,omitempty"`
+
 	// ParkedCalls is every bridged call of the job answered still running
 	// before its harness's ceiling, its job parked on it ([Ask.Call],
 	// callwait.go), in the order they parked: each told with what it returned
@@ -2759,6 +2768,24 @@ type PendingStore interface {
 	// THIS CALL WON. One a turn took answers [ErrWaitOverTaken] with the row:
 	// take and revival are exclusive.
 	ReviveWaitOver(ctx context.Context, turnID string, revival Revival) (PendingRun, bool, error)
+
+	// HearInMeet records what carries a job parked on a meet on
+	// ([PendingRun.MeetWait]): the message at h's place, or other mail where
+	// h holds none. [HeardNow] where this call wrote it, the meet dropped
+	// from the run's [PendingRun.Meets] where the message closes it;
+	// [HeardBefore] where the run has it already (the message the row holds,
+	// or mail beside it); [HeardNotParked] where no job of the row waits in
+	// that meet now, parked or asked and not yet parked ([hearsInMeet]).
+	// [ErrHeardPending] where another message, or mail, carries the job on and
+	// the next job has not opened. No fence: the delivery is the seat
+	// holder's, and a row that moved on hears nothing.
+	HearInMeet(ctx context.Context, turnID string, h Hearing) (HeardOutcome, error)
+
+	// LeaveMeet drops meet id from the run's [PendingRun.Meets], reporting
+	// whether this call wrote it: false where the run is not in it, has no
+	// row or is ending. No fence: a meet the run is out of is out of it,
+	// whoever learns it (the meet's closing word, a refused wait).
+	LeaveMeet(ctx context.Context, turnID string, id uuid.UUID) (bool, error)
 
 	// MarkHeldCall records that the resume a claim drives is making the held call its
 	// run's job made ([PendingRun.HeldCall]), and answers the held call as the row

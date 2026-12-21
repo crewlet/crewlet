@@ -60,6 +60,15 @@
 // caller publishes nothing. That is what makes the hold guard, the router's
 // stale-delivery rules and an idle close safe to race one another.
 //
+// # Waiting
+//
+// A seat's wait in a meet is its place on the record ([Meet.Wait], [Waiting]),
+// cleared when the wait ends ([Meet.Unwait]). Any message ends a wait, so a
+// meet is stuck only once every seat in it waits: Wait refuses the wait that
+// would make it so ([ErrEveryoneWaits]), decided in the record's write. Below
+// two seats in it ([Meet.Seated]) nobody is left to answer anybody, and the
+// engine closes it.
+//
 // # The numbers
 //
 //   - [MessageBudget], sixteen messages from the participants (the engine's

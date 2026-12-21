@@ -36,7 +36,8 @@ const (
 	StageParkedQuestion RunStage = "parked_on_question"
 	// StageParkedHeldCall is a run parked on a call held for a person's approval.
 	StageParkedHeldCall RunStage = "parked_on_held_call"
-	// StageWaiting is a run parked until another run leaves its seat's slots.
+	// StageWaiting is a run parked until another run leaves its seat's slots,
+	// or until a run speaks to it in a meet ([PendingRun.MeetWait]).
 	StageWaiting RunStage = "waiting_for_run"
 	// StageAnswered is a run whose question is answered and whose resume waits.
 	StageAnswered RunStage = "answered"
@@ -69,7 +70,9 @@ func StageOf(run PendingRun) RunStage {
 			return StageRunning
 		case run.HeldCall != nil:
 			return StageParkedHeldCall
-		case run.WaitsFor != nil:
+		case run.WaitsFor != nil, run.MeetWait != nil:
+			// WAITING ON OTHER RUNS: one to leave its seat, or a message in
+			// a meet.
 			return StageWaiting
 		}
 		return StageParkedQuestion

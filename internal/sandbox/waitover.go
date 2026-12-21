@@ -106,7 +106,8 @@ func waitsForEngine(run PendingRun) bool {
 }
 
 // forgetOtherJobs drops what r holds of a job it no longer runs, its parked
-// calls ([CallWait.Job]) and its wait's claim ([WaitOver.Job]): a build
+// calls ([CallWait.Job]), its wait's claim ([WaitOver.Job]) and its wait in a
+// meet ([MeetWait.Job]): a build
 // without them carried them through its relaunch, unread. Every row this build
 // reads goes through it ([decodeRun]), and its next write drops them.
 func (r *PendingRun) forgetOtherJobs() {
@@ -116,6 +117,9 @@ func (r *PendingRun) forgetOtherJobs() {
 	}
 	if r.WaitOver != nil && r.WaitOver.Job != r.LaunchID {
 		r.WaitOver = nil
+	}
+	if r.MeetWait != nil && r.MeetWait.Job != r.LaunchID {
+		r.MeetWait = nil
 	}
 }
 
@@ -268,13 +272,23 @@ func (c *Coordinator) OnWaitOver(ctx context.Context, over types.ExecutorWaitOve
 }
 
 // carriedOn is what run is carried on with, its wait over: how the run it
-// waited for left, as the engine reads it now, or that its own calls returned;
-// false where its run has not left. Never a person's answer.
+// waited for left, as the engine reads it now, that its own calls returned, or
+// what was heard in the meet it waited in; false where none is over. Never a
+// person's answer.
 func (c *Coordinator) carriedOn(ctx context.Context, run PendingRun) (*AskedRun, bool) {
 	asked := &AskedRun{Question: run.Question, Branch: run.Branch, SessionID: run.SessionRan(),
 		BoxKept: run.SandboxID != "", Called: run.CallsReturned()}
 	if run.WaitsOnOwnCalls() {
 		asked.CallsReturned = true
+		return asked, true
+	}
+	if wait := run.MeetWait; wait != nil {
+		// CARRIED ON BY WHAT ITS DELIVERY WROTE, never read now: the message
+		// is on the row until the job carrying the run on opens.
+		if !wait.Over() {
+			return nil, false
+		}
+		asked.Meet = &MeetHeard{Meet: wait.Meet, Job: wait.Job, Heard: wait.Heard, Mail: wait.Mail}
 		return asked, true
 	}
 	if c.waitedFor == nil {

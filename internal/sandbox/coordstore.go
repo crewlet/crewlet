@@ -349,6 +349,7 @@ func (s *CoordStore) resetLaunch(ctx context.Context, run PendingRun, fence Fenc
 		existing.QuestionContext, existing.Decision = "", nil
 		// The held call and its audience are the old job's.
 		existing.HeldCall, existing.WaitsFor, existing.ParkedCalls, existing.WaitOver = nil, nil, nil, nil
+		existing.MeetWait = nil
 		existing.AudienceHandles, existing.AudienceFallback = nil, false
 		// EVERYTHING ITS ANSWER WAS MEASURED AGAINST: the next question is
 		// anchored on its own asking, and a reply one question declined may be
@@ -2884,6 +2885,12 @@ func (s *CoordStore) RecordAsk(ctx context.Context, turnID, launch string, ask A
 		run.Question, run.QuestionContext = ask.Question, ask.Context
 		run.Decision, run.Audience = ask.Decision, ask.To
 		run.WaitsFor = ask.Wait
+		if ask.Meet != nil {
+			// THE PARK'S OWN JOB, whatever the ask carried ([MeetWait.Job]).
+			wait := *ask.Meet
+			wait.Job = launch
+			run.MeetWait = &wait
+		}
 		if ask.Held != nil {
 			// A HELD CALL NAMES NO BRANCH (the run did not choose to stop): an
 			// earlier question's branch stays for the job carrying on.

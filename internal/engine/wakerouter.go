@@ -38,6 +38,13 @@ import (
 // two minutes keeps a seat's runs of an hour to thirty reads.
 const routeBackstop = 2 * time.Minute
 
+// routeMeetBackstop is [routeBackstop] while a listed run is in a meet: a
+// joined run between its own steps is read again within this, so a missed
+// nudge costs a meet's wait call at most a twenty-fourth of its four minutes.
+// Six reads a minute per busy seat, bounded by the meet's life; a value to
+// measure again from `meet_closed` durations.
+const routeMeetBackstop = 10 * time.Second
+
 // routeReadLimit is the most mail one read of a held inbox takes. A job holds
 // at most [sandbox.MaxJobWakes] wake items, and a follow-up deeper than 64
 // messages behind a run is on a seat so far behind that it waits its turn;
@@ -575,7 +582,8 @@ const routerStreamBudget = 5 * time.Second
 // runRouter is r's goroutine, until ctx ends: once prev (the seat's router
 // before it) has ended, it reads the seat's held inbox at once, then on every
 // nudge (a publish to the inbox or its lane, a dispatch of the seat ending)
-// and at least every [routeBackstop], one read at a time.
+// and at least every [routeBackstop] ([routeMeetBackstop] while the last read
+// listed a run in a meet), one read at a time.
 func (e *Engine) runRouter(ctx context.Context, handle string, r *seatRouter, prev <-chan struct{}) {
 	defer close(r.done)
 	defer r.cancel()
@@ -608,19 +616,22 @@ func (e *Engine) runRouter(ctx context.Context, handle string, r *seatRouter, pr
 		}()
 	}
 	route := e.seatRoute(handle)
-	backstop := time.NewTimer(routeBackstop)
+	wait := routeBackstop
+	backstop := time.NewTimer(wait)
 	defer backstop.Stop()
 	for {
 		route.mu.Lock()
-		e.routeSeat(ctx, handle, subject, group, route.memo)
+		if next := e.routeSeat(ctx, handle, subject, group, route.memo); next > 0 {
+			wait = next // an unread listing keeps what the last read decided
+		}
 		route.mu.Unlock()
+		backstop.Reset(wait)
 		select {
 		case <-ctx.Done():
 			return
 		case <-r.nudge:
 		case <-backstop.C:
 		}
-		backstop.Reset(routeBackstop)
 	}
 }
 
@@ -632,16 +643,36 @@ func (e *Engine) runRouter(ctx context.Context, handle string, r *seatRouter, pr
 // run may not have recorded its own triggers worked yet ([Dispatcher.Idle]
 // nudges after). NOR WITHOUT EACH RUN'S WRITTEN SET ([Engine.writtenOf]): a
 // wake is decided once per job, so one decided without it is never weighed
-// with it.
-func (e *Engine) routeSeat(ctx context.Context, handle, subject, group string, memo *routeMemo) {
+// with it. It answers how long the router waits for a nudge before the next
+// read ([routeBackstopFor]), zero where it could not list the seat's runs.
+func (e *Engine) routeSeat(ctx context.Context, handle, subject, group string, memo *routeMemo) time.Duration {
 	if e.dispatch != nil && e.dispatch.Running(handle) {
-		return
+		return 0
 	}
 	listed, err := e.runSteers.store.ListActiveForSeat(ctx, handle)
 	if err != nil {
 		log.DebugContext(ctx, "seat_router_runs_unread", "seat", handle, "error", err.Error())
-		return
+		return 0
 	}
+	backstop := routeBackstopFor(listed)
+	e.routeRuns(ctx, handle, subject, group, memo, listed)
+	return backstop
+}
+
+// routeBackstopFor is [routeMeetBackstop] where any of runs, parked rows
+// included, is in a meet, else [routeBackstop].
+func routeBackstopFor(runs []sandbox.PendingRun) time.Duration {
+	if slices.ContainsFunc(runs, func(run sandbox.PendingRun) bool { return len(run.Meets) > 0 }) {
+		return routeMeetBackstop
+	}
+	return routeBackstop
+}
+
+// routeRuns is [Engine.routeSeat]'s read of the inbox for listed, the seat's
+// active listing.
+func (e *Engine) routeRuns(ctx context.Context, handle, subject, group string, memo *routeMemo,
+	listed []sandbox.PendingRun) {
+
 	runs := routableRuns(listed)
 	memo.prune(runs)
 	mail, err := e.backends.Queue.Backlog(ctx, subject, group, routeReadLimit)

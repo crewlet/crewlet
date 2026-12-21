@@ -78,6 +78,12 @@ func (e *Engine) maintenanceJobs() []maintenance.Job {
 	// may forget either: a trust holds until withdrawn (repoconfigsweep.go).
 	jobs = append(jobs, e.repoConfigTrustJobs()...)
 	if fleet := e.backends.Fleet; fleet != nil {
+		// AND THE MEETS BETWEEN SEATS: an open meet goes quiet without
+		// closing, and its record has no age, so closing one and deleting a
+		// closed one are decisions under the singleton duty. The engine, not
+		// the store, closes one, because its close is the engine's word to
+		// every seat in it (meetclose.go).
+		jobs = append(jobs, maintenance.MeetJobs(meetSweep{e: e})...)
 		// AND THE COORDINATION STORE'S OWN REMOVAL MARKERS: their buckets
 		// have no age, so a marker stays unless a decision removes it, and
 		// every listing that meets one pays a leader read. See
@@ -160,7 +166,7 @@ func (e *Engine) maintenanceJobs() []maintenance.Job {
 		}
 	}
 	if e.mailboxes != nil {
-		// For the channels' reason: a mailbox has no age that tells a seat
+		// For the meets' reason: a mailbox has no age that tells a seat
 		// in the company from one that left, so retiring a removed seat's
 		// mailbox is a decision against the active revision.
 		jobs = append(jobs, e.mailboxes.Jobs()...)

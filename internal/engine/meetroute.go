@@ -10,6 +10,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/inbox"
+	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/meet"
@@ -42,6 +43,9 @@ const (
 	meetNote
 	// meetStart: a turn of its own starts in the seat's session for the work.
 	meetStart
+	// meetHeardBy: a run of the seat listening in the meet heard it (rules 2
+	// and 3), held or parked; its delivery is settled under that run.
+	meetHeardBy
 )
 
 // meetVerdict is one decision: its act, the run a note goes to, whether that
@@ -55,12 +59,14 @@ type meetVerdict struct {
 
 // meetSeat is what the node holding a seat knows of it as it decides one
 // message: its runs here (the whole listing), which of them reads a note now,
-// and its conditions as every delivery reads them.
+// its conditions as every delivery reads them, and hear, rules 2 and 3 for
+// the message being decided ([Engine.meetHearing]; nil hears nothing).
 type meetSeat struct {
 	handle string
 	runs   []sandbox.PendingRun
 	takes  func(sandbox.PendingRun) bool
 	c      inbox.Conditions
+	hear   func(meet.Meet) (meetVerdict, bool)
 }
 
 // meetStaleFor reports whether a message of m says nothing to seat now: it is
@@ -142,6 +148,11 @@ func decideMeet(m meet.Meet, s meetSeat, from string, start func() meetVerdict) 
 	if v, ok := meetHeld(s.c); ok && (v.act == meetUndecided || m.Open()) {
 		return v
 	}
+	if s.hear != nil {
+		if v, ok := s.hear(m); ok {
+			return v
+		}
+	}
 	if v, ok := meetRuleNote(m, s); ok {
 		return v
 	}
@@ -189,6 +200,7 @@ func (e *Engine) routeMeets(ctx context.Context, handle string, listed []sandbox
 			continue
 		}
 		s := e.meetSeatOf(handle, listed)
+		s.hear = e.meetHearing(ctx, handle, ev, msg, listed)
 		e.actOnMeet(ctx, handle, ev, msg, m,
 			decideMeet(m, s, msg.From, func() meetVerdict {
 				return meetVerdict{act: meetLeave, why: meet.ReasonAtCapacity}
@@ -227,7 +239,7 @@ func (e *Engine) dispatchMeet(ctx context.Context, handle string, evs []*events.
 		return nakFailure(ctx, err), true
 	}
 	s := e.meetSeatOf(handle, listed)
-	s.c = c
+	s.c, s.hear = c, e.meetHearing(ctx, handle, ev, msg, listed)
 	v := decideMeet(m, s, msg.From, func() meetVerdict { return e.meetRoom(ctx, m, c, handle) })
 	switch e.actOnMeet(ctx, handle, ev, msg, m, v) {
 	case meetUndecided:
@@ -295,14 +307,41 @@ func (e *Engine) actOnMeet(ctx context.Context, handle string, ev *events.Event,
 		e.settleMeet(ctx, handle, ev, meetTurn(msg.MeetID))
 	case meetNote:
 		return e.noteMeet(ctx, handle, ev, msg, m, v)
+	case meetHeardBy:
+		e.settleMeet(ctx, handle, ev, v.run.TurnID)
 	}
 	return v.act
 }
 
-// noteMeet files ev into v's run as a note, joining it to the meet in the
-// same write where v says so and taking it out with the meet's closing word.
-func (e *Engine) noteMeet(ctx context.Context, handle string, ev *events.Event, msg *types.MeetMessage,
-	m meet.Meet, v meetVerdict) meetAct {
+// meetHearing is rules 2 and 3 for ev, msg to seat handle, over listed, its
+// whole listing ([Engine.heardInMeet]): heard by a run listening in the meet,
+// undecided where its write did not land, else no verdict, for rule 4.
+func (e *Engine) meetHearing(ctx context.Context, handle string, ev *events.Event, msg *types.MeetMessage,
+	listed []sandbox.PendingRun) func(meet.Meet) (meetVerdict, bool) {
+
+	return func(m meet.Meet) (meetVerdict, bool) {
+		stamp, ok := e.meetStamp(ctx, handle, ev, msg, m)
+		if !ok {
+			return meetVerdict{}, false
+		}
+		run, heard, err := e.heardInMeet(ctx, handle, listed, *msg, stamp)
+		switch {
+		case err != nil:
+			log.DebugContext(ctx, "meet_wake_unheard", "seat", handle, "meet", msg.MeetID.String(),
+				"error", err.Error())
+			return meetVerdict{act: meetUndecided}, true
+		case heard:
+			return meetVerdict{act: meetHeardBy, run: run}, true
+		}
+		return meetVerdict{}, false
+	}
+}
+
+// meetStamp is ev, msg of m to seat handle, as the run it reaches reads it: its
+// wake, stamped for that run, naming the meet and the message. false is a
+// wake this node cannot build, which no run is handed.
+func (e *Engine) meetStamp(ctx context.Context, handle string, ev *events.Event, msg *types.MeetMessage,
+	m meet.Meet) (func(sandbox.PendingRun) steer.Wake, bool) {
 
 	o := e.originOf(handle, ev)
 	if msg.From != m.Caller.Seat {
@@ -313,12 +352,26 @@ func (e *Engine) noteMeet(ctx context.Context, handle string, ev *events.Event, 
 	}
 	wake, ok := e.wakeFor(handle, ev, o)
 	if !ok {
+		return nil, false
+	}
+	return func(run sandbox.PendingRun) steer.Wake {
+		w := e.stamped(wake, run, o, func(as wakeOrigin) bool { return e.writesAsLead(ctx, handle, run, as) })
+		w.Meet, w.Seq = msg.MeetID.String(), msg.Seq
+		return w
+	}, true
+}
+
+// noteMeet files ev into v's run as a note, joining it to the meet in the
+// same write where v says so and taking it out with the meet's closing word.
+func (e *Engine) noteMeet(ctx context.Context, handle string, ev *events.Event, msg *types.MeetMessage,
+	m meet.Meet, v meetVerdict) meetAct {
+
+	stamp, ok := e.meetStamp(ctx, handle, ev, msg, m)
+	if !ok {
 		e.settleMeet(ctx, handle, ev, meetTurn(msg.MeetID))
 		return meetStale
 	}
-	wake = e.stamped(wake, v.run, o, func(as wakeOrigin) bool { return e.writesAsLead(ctx, handle, v.run, as) })
-	wake.Meet, wake.Seq = msg.MeetID.String(), msg.Seq
-	sealed, err := e.runSteers.sealWake(v.run.TurnID, v.run.LaunchID, wake)
+	sealed, err := e.runSteers.sealWake(v.run.TurnID, v.run.LaunchID, stamp(v.run))
 	if err == nil {
 		_, err = e.runSteers.store.FileWake(ctx, v.run.TurnID, sandbox.WakeFiling{Launch: v.run.LaunchID,
 			Wake: sealed, Meet: sandbox.MeetMove{ID: msg.MeetID, Join: v.joins, Leave: msg.Closing}})
@@ -372,14 +425,43 @@ func (e *Engine) joinMeetRun(ctx context.Context, id uuid.UUID, seat string, run
 // rest in it; false where the record could not be reached. A seat out of it
 // already, or a meet closed or gone, is no change, and true.
 func (e *Engine) leaveMeet(ctx context.Context, id uuid.UUID, seat string, why meet.Reason) bool {
-	var row types.MeetLeft
+	return e.leaveMeetIf(ctx, id, seat, why, nil)
+}
+
+// leaveMeetIf is [Engine.leaveMeet] where seat's place in the meet passes
+// mine (nil passes every place): a run's ending leaves only the place its own
+// run holds. A leave that leaves fewer than two seats in the meet closes it,
+// everyone_left, in the same write: the engine's word to whoever is left says
+// both, so its run hears the close.
+func (e *Engine) leaveMeetIf(ctx context.Context, id uuid.UUID, seat string, why meet.Reason,
+	mine func(meet.Participant) bool) bool {
+
+	var (
+		row        types.MeetLeft
+		closingSeq int
+		closed     types.MeetClosed
+	)
 	at := e.runSteers.now().UTC()
 	m, err := e.meets.Update(ctx, id, func(m meet.Meet) (meet.Meet, error) {
+		closingSeq = 0
+		if p, ok := m.Participant(seat); ok && mine != nil && !mine(p) {
+			return m, meet.ErrNoChange
+		}
 		next, left, err := m.Leave(seat, why, at)
 		row = left
+		if err != nil || next.Seated() >= 2 {
+			return next, err
+		}
+		next, closingSeq, closed, err = closeWithWord(next, meet.CloseEveryoneLeft, at)
 		return next, err
 	})
 	switch {
+	case err == nil && closingSeq > 0:
+		e.publishMeetRow(ctx, meetWriter{}, &row)
+		if unsent := e.sayClosed(ctx, m, closingSeq, meetLastLeftWord(seat, why), closed); unsent != nil {
+			log.WarnContext(ctx, "meet_word_unsent", "meet", m.ID.String(), "error", unsent.Error())
+		}
+		return true
 	case err == nil:
 		e.publishMeetRow(ctx, meetWriter{}, &row)
 		e.tellMeet(ctx, m, meetLeftWord(seat, why))
@@ -477,10 +559,7 @@ func (e *Engine) sendMeet(ctx context.Context, by meetWriter, m meet.Meet, msg t
 		if msg.From == "" || next.Used < next.Budget {
 			return next, nil
 		}
-		if next, closingSeq, err = next.Send("", nil, false, true, at); err != nil {
-			return meet.Meet{}, err
-		}
-		next, closed, err = next.Close("", meet.CloseBudget, at)
+		next, closingSeq, closed, err = closeWithWord(next, meet.CloseBudget, at)
 		return next, err
 	})
 	if err != nil {
@@ -497,12 +576,7 @@ func (e *Engine) sendMeet(ctx context.Context, by meetWriter, m meet.Meet, msg t
 	if closingSeq == 0 {
 		return sent, nil
 	}
-	word := final.Message(closingSeq, "", "", nil, meetBudgetWord, false, true)
-	wordRow := meet.MessageSent(final.ID, closingSeq, "", nil, meetBudgetWord, false, true)
-	e.publishMeetRow(ctx, meetWriter{}, &wordRow)
-	e.publishMeetRow(ctx, meetWriter{}, &closed)
-	everyone, _ := meetAddressees(final, "", nil)
-	return sent, e.deliverMeet(ctx, final, word, meetWriter{}, everyone)
+	return sent, e.sayClosed(ctx, final, closingSeq, meetBudgetWord, closed)
 }
 
 // meetBudgetWord is the engine's closing word on a meet whose messages are
