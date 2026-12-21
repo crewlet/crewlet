@@ -70,8 +70,8 @@ func TestTheBudgetReferenceRendersEveryGatedSection(t *testing.T) {
 
 // Review is identity plus the rules that decide its one decision (the evidence
 // pointer, the run's-work-is-in-no-log rule, the settled-delivery note, the
-// incomplete, duplicate, missing-tool and blocked rules), measured with the
-// gated `a2a_ask` rule rendered, the largest a review prompt gets. What a
+// incomplete, duplicate, missing-tool and blocked rules), the same for every
+// seat. What a
 // decision means and what `notes` and `completed_work` carry is the submission
 // schema's, beside its fields. Measured at ~589, so ~8% headroom: the next rule
 // must justify itself here, not slip in.
@@ -81,7 +81,7 @@ func TestTheBudgetReferenceRendersEveryGatedSection(t *testing.T) {
 // so the whole turn's budget below adds nothing for a second roster.
 func TestReviewPromptIsSmall(t *testing.T) {
 	t.Parallel()
-	withinBudget(t, "review", BuildReview(lead(), ReviewInput{OffersA2A: true}).Text, 640)
+	withinBudget(t, "review", BuildReview(lead(), ReviewInput{}).Text, 640)
 }
 
 // sectionText is sections rendered as one prompt renders them: their lines
@@ -155,7 +155,7 @@ func TestTheWholeTurnStaysUnderBudget(t *testing.T) {
 	t.Parallel()
 	seat := bigLead(500)
 	whole := BuildExecutor(seat, referenceExecutor(t)).Text +
-		BuildReview(seat, ReviewInput{OffersA2A: true}).Text
+		BuildReview(seat, ReviewInput{}).Text
 	withinBudget(t, "turn", whole, wholeTurnBudget)
 
 	// THE CONTROL: the same 500 reports uncapped, every one in full. Without it

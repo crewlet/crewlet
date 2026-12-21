@@ -157,10 +157,14 @@ const (
 	// MaxSummaryRunes is the most a title holds: a line in a list.
 	MaxSummaryRunes = 200
 	// IdleClose is how long a meet goes without a message before the engine
-	// closes it, as an a2a channel's idle close.
+	// closes it: twice the longest silence of a message still on its way, a
+	// delivery a dead node held unacknowledged (the ack wait,
+	// jetstream.DefaultAckWait, 30 min, then the next holder's lease and
+	// dispatch). Closing early drops a message on its way; closing late only
+	// delays the close.
 	IdleClose = time.Hour
-	// Retention is how long a closed meet's record is kept, as a closed a2a
-	// channel's.
+	// Retention is how long a closed meet's record is kept: a week, long
+	// enough for an operator to reconstruct a meet after a weekend.
 	Retention = 7 * 24 * time.Hour
 )
 

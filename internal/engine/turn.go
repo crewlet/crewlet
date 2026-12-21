@@ -304,9 +304,9 @@ type Request struct {
 	ConversationKey string
 
 	// Depth is the delegation depth this turn inherited: zero for a turn a
-	// person or a schedule started, higher for one a colleague asked for.
-	// Carried so an A2A ask can refuse past the cap
-	// rather than discovering the loop at runtime.
+	// person or a schedule started, higher for one a colleague's call started.
+	// Carried so a meet's call can refuse past the cap rather than
+	// discovering the loop at runtime.
 	Depth int
 
 	// TimeoutSeconds is the wall-clock cap this turn's trigger carried, zero
@@ -973,7 +973,7 @@ func (d *Dispatcher) parkOn(ctx context.Context, handle, what string,
 // abandon stops redelivering a trigger whose turn must not run again.
 //
 // THE REDELIVERY IS THE HARM, not the failure: only the two writes [workkey]
-// guards are safe to replay; every MCP write, chat post, `a2a_ask` and
+// guards are safe to replay; every MCP write, chat post, meet's call and
 // executor launch is unkeyed, so a deterministic failure replayed them for the
 // broker's whole budget (twenty-five attempts, about ten minutes of backoff).
 // So the trigger is recorded and acked, which LOSES the rest of the turn and
@@ -1927,7 +1927,7 @@ func notificationSourceOf(evs []*events.Event) string {
 // root says something it did not react to.
 //
 // An empty result is ordinary rather than exceptional: an event its publisher
-// gave no trace context (an A2A wake, an operator's answer to a parked run)
+// gave no trace context (an operator's answer to a parked run)
 // carries no ids, and WithRemote turns that into a fresh root.
 func triggerTrace(evs []*events.Event) events.TraceContext {
 	for _, ev := range evs {
@@ -1945,14 +1945,12 @@ func triggerTrace(evs []*events.Event) events.TraceContext {
 // get an answer.
 //
 // DERIVED FROM THE TRIGGER, not from the model's say: a declared `skip` on a
-// direct @mention read like the message never arriving. STRONGEST WINS across a coalesced partition, in any arrival order, so a
-// merge cannot launder an obligation: [turn.ReplyTool] beats [turn.ReplyEngine]
-// beats [turn.ReplyNone]. A tool obligation is the one the engine ENFORCES
-// ([turn.Check], [turn.OverrideDone]); an A2A ask is answered from the
-// artifact either way, and engine would let the turn end in text a tool-side
-// requester never sees. The inbox builds no such partition today
-// ([inbox.Route]); the ranking is a contract. The default [turn.ReplyNone] is
-// the safe half: a seat wrongly told somebody waits must post on every broadcast.
+// direct @mention read like the message never arriving. STRONGEST WINS across
+// a coalesced partition, in any arrival order, so a merge cannot launder an
+// obligation: [turn.ReplyTool] beats [turn.ReplyNone]. A tool obligation is the
+// one the engine ENFORCES ([turn.Check], [turn.OverrideDone]). The default
+// [turn.ReplyNone] is the safe half: a seat wrongly told somebody waits must
+// post on every broadcast.
 func ReplyFor(evs []*events.Event) turn.Reply {
 	out := turn.NoReply()
 	for _, ev := range evs {
@@ -1961,14 +1959,6 @@ func ReplyFor(evs []*events.Event) turn.Reply {
 		}
 		var owed turn.Reply
 		switch ev.Type {
-		case types.A2ARequestType:
-			// A colleague asked, and the ENGINE answers: engine/a2a.go
-			// returns the turn's artifact on the channel the ask opened.
-			// Nothing here calls a tool to deliver, so demanding one
-			// for the ask alone would loop every colleague exchange to
-			// exhaustion.
-			owed = turn.EngineReply()
-
 		case types.TaskAssigned{}.EventType():
 			// Work was assigned to this seat. The answer lives wherever
 			// the tracker is, and only a tool puts it there.
@@ -2014,12 +2004,9 @@ func ReplyFor(evs []*events.Event) turn.Reply {
 				owed = turn.ToolReply(cmp.Or(n.Owes, n.NotificationSource))
 			}
 
-			// types.A2AMessageType is deliberately absent: that hop wakes
-			// the REQUESTER with an answer it asked for, on a channel that
-			// is already closed. Nobody is waiting on what this turn does
-			// with it. So is types.MeetStartType: a seat a meet starts
-			// speaks in the meet, which no tool of its turn writes yet, so
-			// no delivery check can hold the turn to it.
+			// types.MeetStartType is deliberately absent: a seat a meet
+			// starts speaks in the meet, which no tool of its turn writes
+			// yet, so no delivery check can hold the turn to it.
 		}
 		out = strongerReply(out, owed)
 	}
@@ -2039,12 +2026,11 @@ func strongerReply(out, owed turn.Reply) turn.Reply {
 }
 
 // replyRank orders the obligations for [ReplyFor]: the one the engine
-// enforces outranks the one it answers itself, and both outrank none. A
-// value not in the map ranks zero, below every real obligation.
+// enforces outranks none. A value not in the map ranks zero, below every real
+// obligation.
 var replyRank = map[turn.ReplyKind]int{
-	turn.ReplyNone:   1,
-	turn.ReplyEngine: 2,
-	turn.ReplyTool:   3,
+	turn.ReplyNone: 1,
+	turn.ReplyTool: 2,
 }
 
 // accessReviewsOnly reports a delivery made only of access reviews.

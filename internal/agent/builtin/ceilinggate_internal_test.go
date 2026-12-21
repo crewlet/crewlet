@@ -160,7 +160,7 @@ func TestAnInToolDecisionIsHeldToTheCeiling(t *testing.T) {
 	ran := &atomic.Int64{}
 	// A row the gate leaves alone (no app), whose tool decides a Worklet verb
 	// inside itself.
-	tool := gate(rowTool{name: string(authz.ActionColleagueAsk), authorize: authorize,
+	tool := gate(rowTool{name: string(authz.ActionMeetCall), authorize: authorize,
 		asks: []authz.Action{authz.ActionWorkCreate}, ran: ran}, authorize, people)
 	res, _, err := tools.Invoke(t.Context(), tools.Invocation{Name: tool.Name(), Tool: tool,
 		Args: tools.ArgsOf(tool, false, map[string]any{}), AsSeat: true, Turn: opsBotTurn("mallory")})
@@ -218,7 +218,7 @@ func TestOneCallComposesItsRequesterOnce(t *testing.T) {
 			t.Fatalf("%s answered %+v (%v), want it run", tool.Name(), res, err)
 		}
 	}
-	thrice := gate(rowTool{name: string(authz.ActionColleagueAsk), authorize: authorize, ran: &atomic.Int64{},
+	thrice := gate(rowTool{name: string(authz.ActionMeetCall), authorize: authorize, ran: &atomic.Int64{},
 		asks: []authz.Action{authz.ActionWorkCreate, authz.ActionWorkCreate, authz.ActionWorkCreate}},
 		authorize, people)
 	invoke(thrice)
@@ -229,7 +229,7 @@ func TestOneCallComposesItsRequesterOnce(t *testing.T) {
 	if n := asked.Load(); n != 2 {
 		t.Errorf("the next call composed %d requesters in all, want a fresh one (2)", n)
 	}
-	appless := gate(rowTool{name: string(authz.ActionColleagueAsk), authorize: authorize, ran: &atomic.Int64{}},
+	appless := gate(rowTool{name: string(authz.ActionMeetCall), authorize: authorize, ran: &atomic.Int64{}},
 		authorize, people)
 	invoke(appless)
 	if n := asked.Load(); n != 2 {
@@ -313,7 +313,7 @@ func TestATokensWorkUsesTheAppsItHolds(t *testing.T) {
 		if subjectOf[string(verb)].inTool {
 			// A ROW ITS TOOL DECIDES, asked from inside a tool whose own row
 			// names no app — as the comment tool asks it.
-			row = rowTool{name: string(authz.ActionColleagueAsk), authorize: authorize,
+			row = rowTool{name: string(authz.ActionMeetCall), authorize: authorize,
 				asks: []authz.Action{verb}, ran: &atomic.Int64{}}
 		}
 		tool := gate(row, authorize, people)

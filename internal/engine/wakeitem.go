@@ -70,8 +70,6 @@ type wakeSealBody struct {
 	Account      string           `json:"account" untrusted:"name"`
 	WritesFor    steer.Principal  `json:"writes_for"`
 	RunsFor      steer.Principal  `json:"runs_for"`
-	FromRun      string           `json:"from_run"`
-	FromSeat     string           `json:"from_seat"`
 	Message      string           `json:"message"`
 }
 
@@ -85,7 +83,7 @@ var errNoWakeSeal = errors.New("engine: these run steers hold no seal for a wake
 // ([steer.Wake.Cut]).
 func (s *runSteers) sealWake(turnID, job string, w steer.Wake) (_ sandbox.SealedWake, err error) {
 	defer origin.Stamp(&err)
-	if s.wake == nil || (w.FromARun() && s.run == nil) {
+	if s.wake == nil {
 		return sandbox.SealedWake{}, errNoWakeSeal
 	}
 	if w.At.IsZero() {
@@ -102,17 +100,11 @@ func (s *runSteers) sealWake(turnID, job string, w steer.Wake) (_ sandbox.Sealed
 			Partition: w.Partition, Label: w.Label, OwesAnswer: w.OwesAnswer, At: w.At.UTC(),
 			Owes: w.Owes, Seen: w.Seen, Text: string(runes), Cut: w.Cut, Relation: w.Relation,
 			OtherPin: w.OtherPin, Name: w.Name, Platform: w.Platform, Account: w.Account,
-			WritesFor: w.WritesFor, RunsFor: w.RunsFor,
-			FromRun: w.FromRun, FromSeat: w.FromSeat, Message: w.Message,
+			WritesFor: w.WritesFor, RunsFor: w.RunsFor, Message: w.Message,
 		})
 		if marshalErr != nil {
 			return sandbox.SealedWake{}, fmt.Errorf("engine: sealing wake %s to turn %s: %w", w.ID, turnID,
 				marshalErr)
-		}
-		if w.FromARun() {
-			// A RUN'S MESSAGE IS NEVER CUT (ADR-0176): its sender was held to
-			// [steer.MaxWakeRunes], and a seal past the item's bytes is refused.
-			return sandbox.SealedWake{ID: w.ID, Sealed: s.run.signer.Seal(body), From: w.FromRun}, nil
 		}
 		sealed := s.wake.signer.Seal(body)
 		if len(sealed) <= sandbox.MaxWakeItemBytes || len(runes) == 0 {
@@ -128,7 +120,7 @@ func (s *runSteers) sealWake(turnID, job string, w steer.Wake) (_ sandbox.Sealed
 // this node lacks the key it is sealed under, at ERROR where it does not
 // verify or opens as another turn's, job's or wake's.
 func (s *runSteers) openWake(turnID, job string, sealed sandbox.SealedWake) (steer.Wake, bool) {
-	pair := s.sealOf(sealed)
+	pair := s.wake
 	if pair == nil {
 		return steer.Wake{}, false
 	}
@@ -152,7 +144,7 @@ func (s *runSteers) openWake(turnID, job string, sealed sandbox.SealedWake) (ste
 		s.wakeUnverified(turnID, sealed.ID, "the sealed body does not decode")
 		return steer.Wake{}, false
 	}
-	if body.TurnID != turnID || body.Job != job || body.ID != sealed.ID || body.FromRun != sealed.From {
+	if body.TurnID != turnID || body.Job != job || body.ID != sealed.ID {
 		s.wakeUnverified(turnID, sealed.ID, fmt.Sprintf("it was sealed as wake %q of job %q of turn %q",
 			body.ID, body.Job, body.TurnID))
 		return steer.Wake{}, false
@@ -163,17 +155,7 @@ func (s *runSteers) openWake(turnID, job string, sealed sandbox.SealedWake) (ste
 		Owes: body.Owes, Seen: body.Seen, Text: body.Text, Cut: body.Cut,
 		Relation: body.Relation, OtherPin: body.OtherPin, Name: body.Name,
 		Platform: body.Platform, Account: body.Account, WritesFor: body.WritesFor, RunsFor: body.RunsFor,
-		FromRun: body.FromRun, FromSeat: body.FromSeat, Message: body.Message}, true
-}
-
-// sealOf is the seal a wake item's entry is opened in: another run's message's
-// own ([SteerRunDomain]) where it names its sending run, a wake's otherwise;
-// nil where these run steers hold none.
-func (s *runSteers) sealOf(sealed sandbox.SealedWake) *sealPair {
-	if sealed.From != "" {
-		return s.run
-	}
-	return s.wake
+		Message: body.Message}, true
 }
 
 // wakeUnverified says once that a wake on turnID's record does not open.
@@ -205,12 +187,11 @@ func (s *runSteers) wakeKeyUnknown(n sandbox.RunNote) bool {
 	if !n.IsWake() {
 		return false
 	}
+	if s.wake == nil {
+		return false
+	}
 	return slices.ContainsFunc(n.Wake.Wakes, func(w sandbox.SealedWake) bool {
-		pair := s.sealOf(w)
-		if pair == nil {
-			return false
-		}
-		_, verdict := pair.verifier.Open(w.Sealed)
+		_, verdict := s.wake.verifier.Open(w.Sealed)
 		return verdict == recordseal.KeyUnknown
 	})
 }
@@ -395,11 +376,6 @@ func (s *runSteers) joined(ctx context.Context, ident runIdentity, items []opene
 		for _, item := range items {
 			read := readingOf(*item.held.Read)
 			for _, w := range item.wakes {
-				if w.FromARun() {
-					// ANOTHER RUN'S MESSAGE IS NO DELIVERY OF THE SEAT'S: no
-					// record says it joined, and nothing is owed on its read.
-					continue
-				}
 				if err := s.publishJoined(ctx, ident, w, item.held.For, types.JoinDelivered, &read,
 					read.At); err != nil {
 					log.ErrorContext(ctx, "steer_wake_end_unrecorded", "turn_id", ident.turn.TurnID,
@@ -447,9 +423,6 @@ func (s *runSteers) endWakes(ctx context.Context, run sandbox.PendingRun, items 
 		}
 		step := servedStep(n)
 		for _, w := range wakes {
-			if w.FromARun() {
-				continue
-			}
 			if err := s.publishJoined(ctx, ident, w, n.For, outcome, step, at); err != nil {
 				return fmt.Errorf("engine: recording what became of wake %s of turn %s: %w", w.ID, run.TurnID, err)
 			}

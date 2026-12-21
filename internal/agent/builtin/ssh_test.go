@@ -607,27 +607,6 @@ func TestWhatAServerPrintedReachesTheTurnAndNoRecord(t *testing.T) {
 	}
 }
 
-// A COLLEAGUE'S ASK FROM A STRANGER'S TURN CARRIES THE STRANGER: the ask says
-// so, and an ask from a turn nobody outside woke carries nobody.
-func TestAnAskFromAStrangersTurnCarriesTheStranger(t *testing.T) {
-	t.Parallel()
-	svc := &asker{}
-	tool := registered(t, builtin.Deps{A2A: svc}, builtin.A2AAskTool)
-	turn := turnFor(t, "agent-ceo")
-	turn.Senders = []types.CanonicalIdentity{{ExternalID: "U-out", Platform: "slack"}}
-	if res := callFor(t, tool, turn, map[string]any{"target": "agent-cto", "brief": "Tail the api log."}); res.Failed {
-		t.Fatalf("the ask failed: %s", res.Output)
-	}
-	if res := callFor(t, tool, turnFor(t, "agent-ceo"), map[string]any{"target": "agent-cto",
-		"brief": "Tail the api log."}); res.Failed {
-		t.Fatalf("the ask failed: %s", res.Output)
-	}
-	if len(svc.asks) != 2 || svc.asks[0].WorkingFor == nil ||
-		svc.asks[0].WorkingFor.Kind != types.WorkingForStranger || svc.asks[1].WorkingFor != nil {
-		t.Fatalf("the asks carried %+v, want the first a stranger's and the second nobody", svc.asks)
-	}
-}
-
 // A READ THE SERVER'S GATE REFUSED IS ANSWERED WITH THE HOST'S READ COMMANDS,
 // as the seat types them, so the seat retries correctly in the same turn; a
 // read that ran carries no list.

@@ -1185,7 +1185,7 @@ func TestAnUnreadableConversationIsLessContextNotAFailedTurn(t *testing.T) {
 // before its first round (at the delegation cap) ends in its own frame with no
 // run, and its end is recorded on the executor log under its conversation,
 // failed and naming the guard, so the next turn is told. A turn of no
-// conversation refused the same way (an agent-to-agent ask) leaves no row: no
+// conversation refused the same way (a scheduled fire) leaves no row: no
 // later turn would read it.
 //
 // Mutation: record an end only for a turn that launched, and the conversation's

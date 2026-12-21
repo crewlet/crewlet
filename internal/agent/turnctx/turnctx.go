@@ -154,8 +154,8 @@ type Turn struct {
 	Withheld func(handle string) bool
 
 	// Depth is the delegation depth this turn inherited, and Chain is who
-	// it came through. Both travel on the work this turn starts — an A2A
-	// ask, a detached executor — so the turn that work wakes inherits
+	// it came through. Both travel on the work this turn starts — a meet's
+	// call, a detached executor — so the turn that work wakes inherits
 	// them and is refused at the cap before it runs, rather than the loop
 	// being discovered at runtime.
 	Depth int

@@ -132,8 +132,8 @@ type turnTelemetry struct {
 	// ([turnctx.Turn.Requester]), off the trigger's first event or, on a
 	// resume, the parked row, by handle (ADR-0013).
 	requester string
-	// workingFor is who a colleague's ask, or the answer to this seat's
-	// own ask, handed the turn on to work for ([turnctx.Turn.WorkingFor]).
+	// workingFor is who the wake that started the turn handed it on to work
+	// for ([workingForIn], [turnctx.Turn.WorkingFor]).
 	workingFor *types.WorkingFor
 
 	// requesterLogin and requesterApps are the credential acting as no seat
@@ -367,7 +367,7 @@ func (t turnTelemetry) runnerTurn(company *Company,
 			// tools make leave out the same people.
 			Withheld: withheld,
 			Depth:    depth,
-			// The whole path that got here, so an ask this turn makes
+			// The whole path that got here, so a meet this turn calls
 			// carries its full provenance.
 			Chain: chain,
 			// The conversation the turn owes an answer to, for work it
@@ -971,8 +971,8 @@ func requesterIdentity(company *Company, handle string) string {
 // requesterOf is the seat whose wake started seat's turn, or "" when no other
 // seat's did.
 //
-// OFF THE FIRST EVENT, as [Engine.describeTurn] reads the trigger: a
-// colleague's ask names its asker; otherwise the first speaker of the
+// OFF THE FIRST EVENT, as [Engine.describeTurn] reads the trigger: a meet's
+// start names its caller; otherwise the first speaker of the
 // interactions, resolved to a handle in the chart or nothing. ONLY the first:
 // a later voice in the thread did not start the conversation.
 //
@@ -984,10 +984,6 @@ func requesterOf(evs []*events.Event, interactions []types.InboundInteraction, s
 		if ev == nil {
 			continue
 		}
-		if ask, ok := events.DataAs[*types.A2ARequest](ev); ok {
-			return ask.Requester
-		}
-		// A MEET'S START names its caller, as an ask names its asker.
 		if start, ok := events.DataAs[*types.MeetStart](ev); ok && start != nil {
 			return start.Caller
 		}
@@ -1024,9 +1020,6 @@ func credentialRequesterOf(evs, ask []*events.Event, interactions []types.Inboun
 	for _, ev := range evs {
 		if ev == nil {
 			continue
-		}
-		if _, ok := events.DataAs[*types.A2ARequest](ev); ok {
-			return "", nil
 		}
 		if _, ok := events.DataAs[*types.MeetStart](ev); ok {
 			return "", nil
@@ -1080,26 +1073,18 @@ func writersIn(evs []*events.Event) []*types.NotificationWriter {
 }
 
 // workingForIn is who the wake that started a turn handed it on to work for
-// ([types.WorkingFor]), off the first event as [requesterOf] reads the asker:
-// a colleague's ask carries whom the asking turn worked for; the answer to
-// this seat's own ask, whom this seat worked for when it asked; a follow-up's
-// fire, whom the turn that scheduled it worked for; an agent's
-// write on Worklet, Doclet, Chatlet or Gitlet, or the engine's Gitlet record
-// about an agent's earlier enqueue, whom that was made for ([writtenForIn]).
-// Nil for any other wake, and for one that carried nobody.
+// ([types.WorkingFor]), off the first event as [requesterOf] reads the caller:
+// a meet's start carries whom the calling turn worked for; a follow-up's fire,
+// whom the turn that scheduled it worked for; an agent's write on Worklet,
+// Doclet, Chatlet or Gitlet, or the engine's Gitlet record about an agent's
+// earlier enqueue, whom that was made for ([writtenForIn]). Nil for any other
+// wake, and for one that carried nobody.
 func workingForIn(evs []*events.Event) *types.WorkingFor {
 	for _, ev := range evs {
 		if ev == nil {
 			continue
 		}
-		if ask, ok := events.DataAs[*types.A2ARequest](ev); ok && ask != nil {
-			return ask.WorkingFor
-		}
-		if answer, ok := events.DataAs[*types.A2AMessage](ev); ok && answer != nil {
-			return answer.WorkingFor
-		}
-		// A MEET'S START IS WORKED FOR WHOM ITS CALLER WORKED FOR, as an
-		// ask's turn is.
+		// A MEET'S START IS WORKED FOR WHOM ITS CALLER WORKED FOR.
 		if start, ok := events.DataAs[*types.MeetStart](ev); ok && start != nil {
 			return start.Message.WorkingFor
 		}

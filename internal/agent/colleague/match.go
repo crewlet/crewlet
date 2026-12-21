@@ -1,6 +1,6 @@
 // Package colleague resolves a free-text query to a seat in the org.
 //
-// The lookup an agent does before it addresses anyone: before an A2A ask,
+// The lookup an agent does before it addresses anyone: before a meet's call,
 // before a Slack mention, before a Confluence @mention. What makes it more
 // than a map lookup is that a model types what it remembers — "ceo", "the
 // eng lead", "Yazılım" — and the answer has to be either one seat or an

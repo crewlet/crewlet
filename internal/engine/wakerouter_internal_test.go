@@ -97,8 +97,6 @@ func TestOnlyTheRunsRequesterJoinsItAndOnlyAboutItsWork(t *testing.T) {
 			ruleNone, stayKind},
 		{"a delegated review", run, &events.Event{Type: types.DelegatedReviewType}, lead, false, ruleNone,
 			stayKind},
-		{"a colleague's ask, answered on its own channel", run, &events.Event{Type: types.A2ARequestType},
-			lead, false, ruleNone, stayKind},
 		{"a schedule's fire", sandbox.PendingRun{Requester: "lead", ConversationKey: "schedule/nightly"},
 			&events.Event{Type: types.TaskAssigned{}.EventType()},
 			with(lead, func(o *wakeOrigin) { o.conversation = "schedule/nightly" }), false, ruleNone, stayScheduled},
@@ -151,8 +149,8 @@ func TestAWakeIsClaimedByTheKeysItsDeliveryIsDroppedBy(t *testing.T) {
 		SourceEventType: "message", Sender: "lead", Body: "use staging",
 		Metadata: map[string]string{notify.TransportField: "slack", "channel": "C9",
 			"thread_ts": "root-post", "ts": "post-2"}}, events.TraceContext{})
-	plain := events.New(types.A2ARequest{Requester: "lead", Content: "and the old flag"}, events.TraceContext{})
-	for name, ev := range map[string]*events.Event{"chat in a thread": inThread, "a colleague's ask": plain} {
+	plain := events.New(types.TaskAssigned{TaskID: "t-1", Description: "and the old flag"}, events.TraceContext{})
+	for name, ev := range map[string]*events.Event{"chat in a thread": inThread, "an assignment": plain} {
 		asked := &askedLedger{MemoryCompletions: ledgerstore.NewMemoryCompletions()}
 		d := &Dispatcher{Completions: asked, Ledgered: inbox.Ledgered}
 		d.dropWorked(t.Context(), "swe", []*events.Event{ev})

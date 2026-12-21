@@ -14,8 +14,7 @@ func TestTheTypesThatRunATurnAreLedgered(t *testing.T) {
 	for _, kind := range []string{
 		types.TaskAssigned{}.EventType(),
 		types.ExternalNotification{}.EventType(),
-		types.A2ARequestType,
-		types.A2AMessageType,
+		types.MeetStartType,
 	} {
 		if !inbox.Ledgered(kind) {
 			t.Errorf("%q runs a turn but is not ledgered, so every "+
@@ -33,7 +32,7 @@ func TestTypesThatRunNoTurnAreNotLedgered(t *testing.T) {
 		types.OrgStarted{}.EventType(),
 		types.ConfigRevisionApplied{}.EventType(),
 		types.TurnTriggerSkipped{}.EventType(),
-		types.A2AMessageSent{}.EventType(),
+		types.MeetMessageSent{}.EventType(),
 		"",
 		"a_type_nothing_publishes",
 	} {
@@ -48,8 +47,8 @@ func TestTypesThatRunNoTurnAreNotLedgered(t *testing.T) {
 // A set like this collects defensive aliases, such as a "notification" nothing
 // emits; a dead name is invisible, never matching while the type appears
 // covered. Every ledgered name must be a REGISTERED PAYLOAD TYPE, with no
-// exemptions (a free-form bag let the ask travel under a key nothing read, so a
-// woken seat got "(a2a_request)" instead of the question).
+// exemptions (a free-form bag let a trigger's words travel under a key nothing
+// read, so a woken seat got the bare type name instead of the work).
 //
 // It reads LedgeredTypes rather than a list of its own: iterating expected
 // names asks whether each is ledgered, a different question, and leaves a wrong
@@ -76,14 +75,12 @@ func TestNoLedgeredTypeIsANameNothingPublishes(t *testing.T) {
 //
 // LedgeredTypes is what the guard above reads, so a name added to the map is
 // only as visible as the assertions over it. This is the one that notices a
-// EIGHTH covered type appearing without anyone deciding it should be: the
+// SIXTH covered type appearing without anyone deciding it should be: the
 // guard above accepts any registered type, and every trigger type is
 // registered.
 func TestTheLedgeredSetIsExactlyWhatItClaims(t *testing.T) {
 	t.Parallel()
 	want := []string{
-		types.A2AMessageType,
-		types.A2ARequestType,
 		types.ExternalNotification{}.EventType(),
 		types.TaskAssigned{}.EventType(),
 		types.WorkPickupType,

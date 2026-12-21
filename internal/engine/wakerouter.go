@@ -203,8 +203,8 @@ func roomOf(ev *events.Event) string {
 func routeOf(run sandbox.PendingRun, ev *events.Event, o wakeOrigin, worked, wrote bool) (routeRule, string) {
 	switch {
 	// A TYPE THE LEDGER DOES NOT KEY would be claimed and run again. A
-	// delegated review and a colleague's ask or answer are answered on a
-	// channel of their own, which a run's turn answers only for its trigger.
+	// delegated review is answered on a channel of its own, which a run's
+	// turn answers only for its trigger.
 	case !inbox.Ledgered(ev.Type) || slices.Contains(ownChannel, ev.Type):
 		return ruleNone, stayKind
 	// ONE WAKE, ONE WRITER: a wake's header states one writer and their
@@ -257,7 +257,7 @@ func wroteAbout(wrote []types.WrittenRecord, o wakeOrigin) bool {
 }
 
 // ownChannel is the wake types answered on a channel of their own ([routeOf]).
-var ownChannel = []string{types.DelegatedReviewType, types.A2ARequestType, types.A2AMessageType}
+var ownChannel = []string{types.DelegatedReviewType}
 
 // as is whom o writes as toward seat's runs ([types.ActingAs]), by identity
 // alone, with no directory read.

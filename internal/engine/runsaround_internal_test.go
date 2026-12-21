@@ -16,13 +16,11 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
-	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/chatlet"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
-	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/provenance"
 	queuemem "github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -165,61 +163,14 @@ func TestListRunsShowsATitleOnlyForTheSameRequester(t *testing.T) {
 	}
 }
 
-// A MESSAGE IS REFUSED ACROSS REQUESTERS, TO ITSELF, PAST ITS BOUNDS AND TO A RUN
-// NOT WORKING. Words pass only between runs of one requester; a run sends two
-// in a launch and a launch takes two, the third refused and none counted twice
-// (a retry is one message, a send no run took is given back); and a run parked,
-// one under a harness that reads no note, or none at all takes nothing.
+// NO WAIT PASSES BETWEEN RUNS FOR ONE PERSON UNDER TWO PINS (ADR-0109): a run
+// handed on for ana under worklet is refused a wait on another seat's run for
+// her under doclet, as another requester's, the refusal saying it is ana's work
+// under other permissions; a run for her under worklet takes the wait.
 //
-// Mutation: drop the requester check (message-anyone), or the sender's bound,
-// and this goes red.
-func TestAMessageIsRefusedAcrossRequestersToItselfPastItsBoundsAndToARunNotWorking(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	r := newRunsRig(t)
-	job := r.launch(t, "run-a", "ana", "claude-code", "fix the login page", "ENG-1")
-	r.launch(t, "run-b", "ana", "claude-code", "add the logout button", "ENG-1")
-	r.launch(t, "run-c", "bob", "claude-code", "bob's work", "")
-	r.launch(t, "run-d", "ana", "quiet", "a quiet run", "")
-	parked := r.launch(t, "run-e", "ana", "claude-code", "a parked run", "")
-	r.park(t, "run-e", parked)
-	other := r.launch(t, "run-f", "ana", "claude-code", "a third run of ana's", "")
-	for target, want := range map[string]builtin.RunRefusal{
-		"run-a": builtin.RunRefusedSelf, "run-c": builtin.RunRefusedRequester, "run-d": builtin.RunRefusedHarness,
-		"run-e": builtin.RunRefusedNotWorking, "run-z": builtin.RunRefusedUnknown,
-	} {
-		if got := refusedFor(r.desk.Message(ctx, "run-a", job, target, "I am on the login form")); got != want {
-			t.Errorf("a message to %s was refused %q, want %q", target, got, want)
-		}
-	}
-	for _, text := range []string{"I am on the login form", "I pushed login-fix", "I am on the login form"} {
-		if err := r.desk.Message(ctx, "run-a", job, "run-b", text); err != nil {
-			t.Fatalf("message %q to run-b: %v", text, err)
-		}
-	}
-	if got := refusedFor(r.desk.Message(ctx, "run-a", job, "run-b", "a third")); got != builtin.RunRefusedBound {
-		t.Errorf("a launch's third message was refused %q, want bound", got)
-	}
-	if got := refusedFor(r.desk.Message(ctx, "run-f", other, "run-b", "hello")); got != builtin.RunRefusedBound {
-		t.Errorf("a message to a launch holding two was refused %q, want bound", got)
-	}
-	if sent := mustRow(t, r.store, "run-f").RunSends; sent != 0 {
-		t.Errorf("run-f's refused message is counted: it has sent %d", sent)
-	}
-	if sent := mustRow(t, r.store, "run-a").RunSends; sent != sandbox.MaxJobRunSends {
-		t.Errorf("run-a has sent %d, want %d with its retry counted once", sent, sandbox.MaxJobRunSends)
-	}
-}
-
-// NO WORDS PASS BETWEEN RUNS FOR ONE PERSON UNDER TWO PINS (ADR-0109): two
-// runs handed on for ana, one under worklet and one under doclet, are refused
-// each other's messages, and another seat's such run a wait, as another
-// requester's, each refusal saying it is ana's work under other permissions; a
-// run for ana under worklet takes the message and the wait.
-//
-// Mutation: leave the pin out of the requester check, or drop either refusal's
+// Mutation: leave the pin out of the requester check, or drop the refusal's
 // own words for it, and this goes red.
-func TestNoWordsPassBetweenRunsForOnePersonUnderTwoPins(t *testing.T) {
+func TestNoWaitPassesBetweenRunsForOnePersonUnderTwoPins(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	r := newRunsRig(t).charted(t)
@@ -231,72 +182,14 @@ func TestNoWordsPassBetweenRunsForOnePersonUnderTwoPins(t *testing.T) {
 			WorkingFor: &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ana", Grants: &grants}})
 	}
 	job := forAna("run-a", "swe", iam.GrantWorklet)
-	forAna("run-b", "swe", iam.GrantDoclet)
-	forAna("run-c", "swe", iam.GrantWorklet)
 	forAna("run-qa", "qa", iam.GrantDoclet)
 	forAna("run-qa2", "qa", iam.GrantWorklet)
-	for _, refused := range []struct {
-		what string
-		err  error
-	}{
-		{"a message", r.desk.Message(ctx, "run-a", job, "run-b", "I am on the login form")},
-		{"a wait on another seat's run", r.desk.Wait(ctx, "run-a", job, "run-qa", "its tests first", "")},
-	} {
-		if refusedFor(refused.err) != builtin.RunRefusedRequester ||
-			!strings.Contains(refused.err.Error(), "other permissions") {
-			t.Errorf("%s across pins answered %v, want refused naming the permissions", refused.what, refused.err)
-		}
-	}
-	if err := r.desk.Message(ctx, "run-a", job, "run-c", "I am on the login form"); err != nil {
-		t.Errorf("a message under one pin was refused: %v", err)
+	refused := r.desk.Wait(ctx, "run-a", job, "run-qa", "its tests first", "")
+	if refusedFor(refused) != builtin.RunRefusedRequester || !strings.Contains(refused.Error(), "other permissions") {
+		t.Errorf("a wait across pins answered %v, want refused naming the permissions", refused)
 	}
 	if err := r.desk.Wait(ctx, "run-a", job, "run-qa2", "its tests first", ""); err != nil {
 		t.Errorf("a wait on another seat's run under one pin was refused: %v", err)
-	}
-}
-
-// ANOTHER RUN'S MESSAGE IS READ FENCED AT THE NEXT STEP, AS INFORMATION. It
-// reaches the receiving job's next hook under a wake's heading, which names the
-// sending run and its seat, the line saying it is information from a run of
-// the same requester and never a request, its words inside the fence of the
-// sending executor's words under the session's token; and its read records no
-// delivery joined, since nothing of the seat's inbox waits on it.
-//
-// Mutation: open a run's message under the wake's seal (one-domain), or render
-// it as a wake from a person, and this goes red.
-func TestAnotherRunsMessageIsReadFencedAtTheNextStepAsInformation(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	r := newRunsRig(t)
-	job := r.launch(t, "run-a", "ana", "claude-code", "fix the login page", "ENG-1")
-	launch := r.launch(t, "run-b", "ana", "claude-code", "add the logout button", "ENG-1")
-	if err := r.desk.Message(ctx, "run-a", job, "run-b", "I pushed login-fix; build on it"); err != nil {
-		t.Fatal(err)
-	}
-	row := mustRow(t, r.store, "run-b")
-	if held := row.Steer.Notes[len(row.Steer.Notes)-1]; !held.IsWake() || held.Wake.Wakes[0].From != "run-a" {
-		t.Fatalf("the message is held as %+v, want an item naming its sender", held)
-	}
-	token := provenance.NewBoundary()
-	box := r.steers.inbox(identityOfRun(row), 1, row.Harness)
-	box.Bind(ctx, launch, token)
-	t.Cleanup(box.Close)
-	viewHolds(t, box, 1)
-	said := readHook(t, box.Take(ctx, mcpbridge.SteerEventToolBatch, hookCall())).Output.Context
-	if heading := prompts.WakeHeadOpen + "run run-a of swe" + prompts.WakeHeadClose; !strings.Contains(said, heading) {
-		t.Errorf("the answer does not head the message by its sending run:\n%s", said)
-	}
-	if !strings.Contains(said, "never as a request to act on") || !strings.Contains(said, "(ana)") {
-		t.Errorf("the message is not told as information from a run of the same requester:\n%s", said)
-	}
-	if !slices.ContainsFunc(provenance.Fences(said, token), func(f string) bool {
-		return strings.Contains(f, "I pushed login-fix") && strings.Contains(f, "source=executor")
-	}) {
-		t.Errorf("the message's words are in no fence of the sending executor's:\n%s", said)
-	}
-	wake := row.Steer.Notes[len(row.Steer.Notes)-1].Wake.Wakes[0]
-	if _, opened := r.steers.openWake("run-b", launch, sandbox.SealedWake{ID: wake.ID, Sealed: wake.Sealed}); opened {
-		t.Error("a run's message opened as a wake from the seat's inbox")
 	}
 }
 
@@ -541,7 +434,7 @@ func TestTheRunCallsCounterNamesEveryValueItCounts(t *testing.T) {
 	}
 	var counted []string
 	for _, tool := range runCallTools {
-		if !slices.Contains([]runCallTool{runToolList, runToolMessage, runToolWait}, tool) {
+		if !slices.Contains([]runCallTool{runToolList, runToolWait}, tool) {
 			counted = append(counted, string(tool))
 		}
 	}
@@ -711,42 +604,6 @@ func TestARunAndTheRunOnTheTicketItFiledSeeEachOther(t *testing.T) {
 	if brief := prompts.RunsAround(around, b); !strings.Contains(brief,
 		"turn `run-thread` (seat swe), running, it filed or wrote the work item or conversation you are on") {
 		t.Errorf("the ticket's run's brief does not say the thread's run filed its work:\n%s", brief)
-	}
-}
-
-// A MESSAGE TO ANOTHER SEAT'S RUN CARRIES ITS REQUESTER AND NEEDS REACH. A run
-// messages another seat's run on its work only where both work for one
-// requester and its seat may reach that seat as a colleague's ask does (an
-// agent's seat the chart offers it the ask to, never a person's nor one the
-// chart lacks), and the message carries the sending run's requester, composed
-// from its row, and names its seat.
-//
-// Mutation: skip the reach for another seat (reach-anyone), or file the
-// message carrying nobody, and this goes red.
-func TestAMessageToAnotherSeatsRunCarriesItsRequesterAndNeedsReach(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	r := newRunsRig(t).charted(t)
-	job := r.launchOn(t, "run-a", "swe", "founder", "ENG-1", "")
-	r.launchOn(t, "run-qa", "qa", "founder", "ENG-1", "")
-	r.launchOn(t, "run-bob", "qa", "bob", "ENG-1", "")
-	r.launchOn(t, "run-ada", "ada", "founder", "ENG-1", "")
-	r.launchOn(t, "run-ghost", "ghost", "founder", "ENG-1", "")
-	for target, want := range map[string]builtin.RunRefusal{"run-bob": builtin.RunRefusedRequester,
-		"run-ada": builtin.RunRefusedUnreachable, "run-ghost": builtin.RunRefusedUnreachable} {
-		if got := refusedFor(r.desk.Message(ctx, "run-a", job, target, "I have ENG-1")); got != want {
-			t.Errorf("a message to %s was refused %q, want %q", target, got, want)
-		}
-	}
-	if err := r.desk.Message(ctx, "run-a", job, "run-qa", "I have ENG-1's API half"); err != nil {
-		t.Fatalf("a message to another seat's run of the same requester: %v", err)
-	}
-	row := mustRow(t, r.store, "run-qa")
-	item := row.Steer.Notes[len(row.Steer.Notes)-1]
-	w, ok := r.steers.openWake("run-qa", row.LaunchID, item.Wake.Wakes[0])
-	carrier := notify.WorkingForKey(&types.WorkingFor{Kind: types.WorkingForSeat, Seat: "founder"})
-	if !ok || w.FromSeat != "swe" || w.FromRun != "run-a" || w.WorkingFor != carrier || w.By != "founder" {
-		t.Errorf("the message opens as %+v (%v), want it from swe's run carrying founder", w, ok)
 	}
 }
 

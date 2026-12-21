@@ -609,13 +609,9 @@ func TestALaunchRefusedBelowTheFloorParksTheSeat(t *testing.T) {
 // session's context beside its brief, more than the static floor; refused
 // between the two, the delivery is parked — never NAKed into the same refusal —
 // on the floor the launch was refused below, where a window with room for the
-// static floor alone is not a window with room. And a colleague's ask waiting
-// behind the park is still owed, though a recount of the counters on the
-// static floor finds room: the park holds the inbox, and the node holding it
-// says so (on another node, [TestAnAskBehindAParkIsOwedOnWhicheverNodeTheSweepRuns]).
+// static floor alone is not a window with room.
 //
-// Mutation: park on the static floor, or judge an ask behind the park by the
-// static recount alone, and a check goes red.
+// Mutation: park on the static floor, and a check goes red.
 func TestAFirstLaunchHeldBelowItsContinuedFloorParksTheSeatOnThatFloor(t *testing.T) {
 	t.Parallel()
 	r := newFlooredParkRig(t, "100", "30")
@@ -636,12 +632,6 @@ func TestAFirstLaunchHeldBelowItsContinuedFloorParksTheSeatOnThatFloor(t *testin
 	if r.runs() != 1 || handed != 1 || !slices.Contains(r.holds(), pauseReasonBudget) {
 		t.Fatalf("a first launch refused below its continued floor: runs %d, handed %d, holds %v; want the "+
 			"seat parked", r.runs(), handed, r.holds())
-	}
-	r.e.adoptSeatPauses(t.Context(), nil)
-	owed, err := colleagueOwed{engine: r.e, runs: fakeSeatRuns{}}.AnswerOwed(t.Context(), quietAsk)
-	if err != nil || !owed {
-		t.Fatalf("an ask behind the park reads owed = %v (%v), want owed while the park holds the inbox",
-			owed, err)
 	}
 }
 

@@ -1,14 +1,11 @@
 package builtin
 
 import (
-	"context"
 	"reflect"
 	"slices"
-	"sync"
 	"sync/atomic"
 	"testing"
 
-	"github.com/crewlet/crewlet/internal/a2a"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -115,32 +112,16 @@ func TestAHandedOnTurnIsHeldToWhoeverItCarried(t *testing.T) {
 	}
 }
 
-// recordingAsker records every ask it is handed.
-type recordingAsker struct {
-	mu   sync.Mutex
-	asks []a2a.Ask
-}
-
-func (a *recordingAsker) Open(_ context.Context, ask a2a.Ask) (string, error) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.asks = append(a.asks, ask)
-	return "c1", nil
-}
-
-// A COLLEAGUE'S ASK CARRIES WHOEVER THE ASKING TURN WORKS FOR, from the
-// call's own ceiling: a person's turn asks for the person at the grants it
-// holds them to, a credential's for the credential at the apps it is held to
-// here, a turn a hand-on woke for whoever that carried, within what it pinned
-// (so a chain never widens, and a grant gained since never reaches it), and a
-// turn nobody woke for nobody beyond its seat. NEVER FROM THE CALL'S
-// ARGUMENTS: an ask whose arguments name somebody to work for is no wider than
-// the turn's own.
+// A HAND-ON CARRIES WHOEVER THE HANDING TURN WORKS FOR, from the call's own
+// ceiling ([workingForOf]): a person's turn hands on for the person at the
+// grants it holds them to, a credential's for the credential at the apps it is
+// held to here, a turn a hand-on woke for whoever that carried, within what it
+// pinned (so a chain never widens, and a grant gained since never reaches it),
+// and a turn nobody woke for nobody beyond its seat.
 //
-// Mutation: read a `working_for` off the arguments, and the turn nobody woke
-// asks its colleague to work for the CEO; leave a seat's grants off the ask,
-// and the turn pinned to nothing for lena asks for her Worklet.
-func TestAColleaguesAskCarriesWhoeverTheAskingTurnWorksFor(t *testing.T) {
+// Mutation: leave a seat's grants off, and the turn pinned to nothing for lena
+// hands on for her Worklet.
+func TestAHandOnCarriesWhoeverTheHandingTurnWorksFor(t *testing.T) {
 	t.Parallel()
 	o := &org.Organization{Name: "Acme", Roles: []*org.Role{
 		{Name: "Ops Bot", DeclaredHandle: "ops-bot"},
@@ -170,34 +151,22 @@ func TestAColleaguesAskCarriesWhoeverTheAskingTurnWorksFor(t *testing.T) {
 	}
 	for name, tc := range map[string]struct {
 		turn *turnctx.Turn
-		args map[string]any
 		want *types.WorkingFor
 	}{
-		"a person's turn": {turnOf("lena"), nil, lenaHeld(iam.GrantWorklet)},
-		"a credential's turn": {token, nil, &types.WorkingFor{Kind: types.WorkingForCredential,
+		"a person's turn": {turnOf("lena"), lenaHeld(iam.GrantWorklet)},
+		"a credential's turn": {token, &types.WorkingFor{Kind: types.WorkingForCredential,
 			Login: "token:ci", Apps: []iam.Grant{iam.GrantWorklet}}},
-		"a turn a hand-on woke for lena":        {chained, nil, lenaHeld(iam.GrantWorklet)},
-		"a turn a pinned hand-on woke for lena": {pinned, nil, lenaHeld()},
-		"a turn nobody woke":                    {turnOf(""), nil, nil},
-		"a turn nobody woke, arguments naming the CEO": {turnOf(""), map[string]any{
-			"working_for": map[string]any{"kind": "seat", "seat": "ceo"}}, nil},
+		"a turn a hand-on woke for lena":        {chained, lenaHeld(iam.GrantWorklet)},
+		"a turn a pinned hand-on woke for lena": {pinned, lenaHeld()},
+		"a turn nobody woke":                    {turnOf(""), nil},
 	} {
-		svc := &recordingAsker{}
-		tool := &a2aAsk{svc: svc, requesters: r}
-		args := map[string]any{"target": "cto", "brief": "Tail the api log."}
-		for k, v := range tc.args {
-			args[k] = v
-		}
-		if tc.turn == chained || tc.turn == pinned {
-			args["target"] = "ceo"
-		}
-		res, err := tool.CallForTurn(t.Context(), tc.turn, args)
-		if err != nil || res.Failed || len(svc.asks) != 1 {
-			t.Errorf("%s: the ask answered %+v (%v) and opened %d channels", name, res, err, len(svc.asks))
+		ceiling, err := composeCeiling(t.Context(), tc.turn, "ops-bot", r)
+		if err != nil {
+			t.Errorf("%s: compose the handing turn's ceiling: %v", name, err)
 			continue
 		}
-		if got := svc.asks[0].WorkingFor; !reflect.DeepEqual(got, tc.want) {
-			t.Errorf("%s: the ask carries %+v, want %+v", name, got, tc.want)
+		if got := workingForOf(ceiling); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: the hand-on carries %+v, want %+v", name, got, tc.want)
 		}
 	}
 }

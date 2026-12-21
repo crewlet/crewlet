@@ -56,11 +56,6 @@ type agentLauncher struct {
 	turn    *turnctx.Turn
 	seat    *org.Role
 	company *Company
-	// ask is the colleague's question the turn answers, nil for none,
-	// which the run's record carries to the frame that ends the turn
-	// ([sandbox.ColleagueAsk]).
-	ask *sandbox.ColleagueAsk
-
 	// conversation is what the turn's dispatch read of its conversation
 	// ([Engine.readConversation]): the base its first launch continues and
 	// freezes, answered with no further read. Set on a dispatched segment's
@@ -1538,7 +1533,7 @@ func bridgeServers(endpoint string, s *mcpbridge.Session, wait time.Duration) ma
 // resumed one; nil otherwise. See [agentLauncher.delivery],
 // [agentLauncher.notes] and [agentLauncher.relaunchRefusedIn].
 func (e *Engine) agentRunFor(company *Company, handle string, t *turnctx.Turn,
-	ask *sandbox.ColleagueAsk, conversation *conversationRead, told *toldTurn, delivery []uuid.UUID,
+	conversation *conversationRead, told *toldTurn, delivery []uuid.UUID,
 	notes *rowSource, relaunchRefusedIn *sandbox.BudgetWindow,
 ) runner.AgentLauncher {
 	if t == nil || company == nil || company.Models == nil {
@@ -1548,7 +1543,7 @@ func (e *Engine) agentRunFor(company *Company, handle string, t *turnctx.Turn,
 	if seat == nil {
 		return nil
 	}
-	return &agentLauncher{engine: e, turn: t, seat: seat, company: company, ask: ask,
+	return &agentLauncher{engine: e, turn: t, seat: seat, company: company,
 		conversation: conversation, told: told, delivery: delivery, notes: notes,
 		relaunchRefusedIn: relaunchRefusedIn}
 }
@@ -1591,5 +1586,5 @@ func maxTurnsFor(settings *org.RoleSandbox) *int {
 // runTurnRef is what the run's durable row records about the turn that
 // launched it. See [sandboxTurnRef].
 func (l *agentLauncher) runTurnRef(ctx context.Context) sandbox.TurnRef {
-	return sandboxTurnRef(ctx, l.turn, l.seat.Name, l.ask)
+	return sandboxTurnRef(ctx, l.turn, l.seat.Name)
 }

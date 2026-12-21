@@ -284,9 +284,9 @@ func sweepCalls(t *testing.T) []sweepCall {
 			if name == builtin.AskToMergeTool || name == builtin.AskToDeployTool {
 				c.refused = tools.RefusalForbidden
 			}
-			// A MESSAGE OR A WAIT acts for the job that calls, which the
-			// sweep's turn names none of; neither answers anybody's words.
-			if name == builtin.MessageRunTool || name == builtin.WaitForRunTool {
+			// A WAIT acts for the job that calls, which the sweep's turn names
+			// none of, and answers nobody's words.
+			if name == builtin.WaitForRunTool {
 				c.refused = tools.RefusalUnavailable
 			}
 			// A WAIT FOR A HAND-BACK is made from the job whose browser it
@@ -449,7 +449,7 @@ func newSweepRig(t *testing.T) *sweepRig {
 	poison(t, reflect.ValueOf(&pending).Elem(), words)
 	followUps := &followUpLedger{pending: map[string][]executordomain.FollowUp{"agent-cto": {pending}}}
 
-	deps := builtin.Deps{A2A: &asker{},
+	deps := builtin.Deps{
 		Sessions:   kept.deps(),
 		FollowUps:  followUps.deps(),
 		ToolSkills: sweepToolSkills{}, Knowledge: sweepSearcher{words: words},
@@ -607,7 +607,6 @@ func commentSweepArgs(artifact string, th artifactsdomain.CommentThread) map[str
 // plain words, so whatever an answer carries of the sweep's came from a store.
 func sweepArgs(artifact string) map[string]map[string]any {
 	return map[string]map[string]any{
-		builtin.A2AAskTool:               {"target": "agent-ceo", "brief": "a plain brief"},
 		builtin.AnswerExecutorTool:       {"turn_id": "turn-1", "launch_id": "launch-turn-1", "answer": "yes"},
 		builtin.ArtifactFormatTool:       {"kind": "doc"},
 		builtin.ArtifactMarkInboxTool:    {"read": []any{"r-1"}},

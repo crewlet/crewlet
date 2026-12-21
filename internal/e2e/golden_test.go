@@ -1787,7 +1787,6 @@ func TestTheSeatCanReachItsBuiltins(t *testing.T) {
 	}
 	for _, want := range []string{
 		builtin.LookupColleagueTool, // needs only the turn's org
-		builtin.A2AAskTool,          // needs the channel store and the queue
 		builtin.ListSessionsTool,
 		builtin.ReadSessionTool,
 	} {
@@ -1820,21 +1819,23 @@ func TestAToolActsForTheSeatThatCalledIt(t *testing.T) {
 
 	// With a turn: it resolves against that turn's pinned org, called through
 	// a surface bound to the turn, as a runner's is. The human seat's entry
-	// says a2a_ask will not reach them to a caller offered a2a_ask, which
-	// would otherwise open a channel no turn answers and wait, and never
-	// names it to a caller not offered it: the surface puts its offer on the
-	// call (ADR-0214).
+	// says call_meet will not reach them to a caller offered call_meet, which
+	// would otherwise call a meet nobody joins, and never names it to a
+	// caller not offered it. call_meet is the run's own family, not the
+	// company's registry, so its offer is the one the call already carries
+	// (ADR-0214).
 	turn := &turnctx.Turn{Seat: seat, Org: company.Org}
 	for _, c := range []struct {
 		name  string
 		offer []string
 		warns bool
 	}{
-		{"a caller offered a2a_ask", []string{builtin.LookupColleagueTool, builtin.A2AAskTool}, true},
+		{"a caller offered call_meet", []string{builtin.LookupColleagueTool, builtin.CallMeetTool}, true},
 		{"a caller not offered it", []string{builtin.LookupColleagueTool}, false},
 	} {
-		surface := tools.NewSurface(phase.Execute.String(), company.Tools.Snapshot(), c.offer).ForTurn(turn)
-		res, err := surface.Execute(t.Context(),
+		surface := tools.NewSurface(phase.Execute.String(), company.Tools.Snapshot(),
+			[]string{builtin.LookupColleagueTool}).ForTurn(turn)
+		res, err := surface.Execute(tools.WithOffered(t.Context(), c.offer),
 			llm.ToolCall{Name: builtin.LookupColleagueTool, Arguments: map[string]any{"query": "founder"}})
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
@@ -1842,8 +1843,8 @@ func TestAToolActsForTheSeatThatCalledIt(t *testing.T) {
 		if res.Failed || !strings.Contains(res.Output, "founder") {
 			t.Errorf("%s: lookup failed: %+v", c.name, res)
 		}
-		if strings.Contains(res.Output, builtin.A2AAskTool) != c.warns {
-			t.Errorf("%s: a human result names a2a_ask %t, want %t:\n%s", c.name, !c.warns, c.warns, res.Output)
+		if strings.Contains(res.Output, builtin.CallMeetTool) != c.warns {
+			t.Errorf("%s: a human result names call_meet %t, want %t:\n%s", c.name, !c.warns, c.warns, res.Output)
 		}
 	}
 

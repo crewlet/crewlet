@@ -324,12 +324,6 @@ func TestTheAuthorityTableDecidesEveryClass(t *testing.T) {
 			false, authz.ReasonNotSelf},
 
 		// --- an agent's own -------------------------------------------- //
-		{"a seat asks a colleague holding no permission", seat("sre"),
-			authz.ActionColleagueAsk, authz.Object{Kind: authz.KindPerson, Owner: "cto"},
-			true, authz.ReasonEverybody},
-		{"a person holding admin does not", person("jane.doe", admin),
-			authz.ActionColleagueAsk, authz.Object{Kind: authz.KindPerson, Owner: "cto"},
-			false, authz.ReasonSeatOnly},
 		{"a seat calls a colleague into a meet holding no permission", seat("sre"),
 			authz.ActionMeetCall, authz.Object{Kind: authz.KindPerson, Owner: "cto"},
 			true, authz.ReasonEverybody},

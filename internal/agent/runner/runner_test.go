@@ -155,16 +155,13 @@ func TestASubmissionWithNoSummaryIsRefused(t *testing.T) {
 // model can still act on it rather than corrected a phase later.
 func TestNoActionIsRefusedOnAnAwaitedTurn(t *testing.T) {
 	t.Parallel()
-	for _, reply := range []turn.Reply{turn.ToolReply(""), turn.EngineReply()} {
-		tool := workTool(reply)
-		res, _ := tool.Call(context.Background(),
-			args(t, `{"outcome":"no_action","summary":"not for me"}`))
-		if !res.Failed {
-			t.Errorf("%s: no_action was accepted on a turn somebody asked for", reply)
-		}
-		if !strings.Contains(res.Output, "even to decline") {
-			t.Errorf("%s: the refusal does not say what to do instead: %s", reply, res.Output)
-		}
+	res, _ := workTool(turn.ToolReply("")).Call(context.Background(),
+		args(t, `{"outcome":"no_action","summary":"not for me"}`))
+	if !res.Failed {
+		t.Error("no_action was accepted on a turn somebody asked for")
+	}
+	if !strings.Contains(res.Output, "even to decline") {
+		t.Errorf("the refusal does not say what to do instead: %s", res.Output)
 	}
 	// The counterfactual: nobody asking makes it the right answer, and
 	// without this the assertion above passes for a decoder that refuses
@@ -520,16 +517,13 @@ func TestANoActionRefusalNamesFiveOfEachKindAndCountsTheRest(t *testing.T) {
 	}
 }
 
-// The engine answers a colleague's ask on its own channel, and an unaddressed
-// turn owes nobody a posted answer, so demanding a citation in either case
+// An unaddressed turn owes nobody a posted answer, so demanding a citation
 // would loop a turn that did exactly the right thing.
 func TestOnlyAToolAwaitedTurnMustCiteACall(t *testing.T) {
 	t.Parallel()
-	for _, reply := range []turn.Reply{turn.NoReply(), turn.EngineReply()} {
-		decode := decodeWork(reply, func() []ledger.Call { return nil }, deliverySurface)
-		if _, err := decode(args(t, `{"outcome":"delivered","summary":"answered in prose"}`)); err != nil {
-			t.Errorf("%s: a delivery with no tool call was refused: %v", reply, err)
-		}
+	decode := decodeWork(turn.NoReply(), func() []ledger.Call { return nil }, deliverySurface)
+	if _, err := decode(args(t, `{"outcome":"delivered","summary":"answered in prose"}`)); err != nil {
+		t.Errorf("a delivery with no tool call was refused: %v", err)
 	}
 }
 

@@ -49,7 +49,7 @@ func heldBoxCall(ctx context.Context, session *mcp.ClientSession, name string) <
 // before its cut), and the box is not answered while its call is held.
 func TestASeatHandedOnWhileACallOfItsRunIsHeldIsReleasedAtOnce(t *testing.T) {
 	t.Parallel()
-	held := newHeldTool("a2a_ask")
+	held := newHeldTool("call_meet")
 	rig := bridgedRig(t, "t-handed-on", held)
 	if err := rig.engine.backends.Queue.Start(t.Context()); err != nil {
 		t.Fatalf("Start: %v", err)
@@ -61,7 +61,7 @@ func TestASeatHandedOnWhileACallOfItsRunIsHeldIsReleasedAtOnce(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 
-	answered := heldBoxCall(ctx, run.session, "a2a_ask")
+	answered := heldBoxCall(ctx, run.session, "call_meet")
 	select {
 	case <-held.entered:
 	case <-ctx.Done():

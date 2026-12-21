@@ -22,20 +22,13 @@ var ledgeredTypes = map[string]bool{
 	types.WorkPickupType:                     true,
 	types.DelegatedReviewType:                true,
 	types.ExternalNotification{}.EventType(): true,
-	types.A2ARequestType:                     true,
-	types.A2AMessageType:                     true,
 	types.MeetStartType:                      true,
 }
 
 // Ledgered reports whether the completion ledger records this event type.
 //
-// Both A2A hops are covered, and exempting them is the mistake to avoid. It is
-// tempting while the content rides a process-local queue that a turn drains
-// DESTRUCTIVELY: a re-run on any node then finds an empty channel and tells the
-// agent nobody sent anything, so neither branch of a
-// short-circuit-or-re-run choice can be honoured and the ledger stays out
-// of it. The content rides the durable wake event here, which makes an A2A
-// trigger re-runnable and therefore ledgerable like any other.
+// A meet's start is covered: its content rides the durable wake event, which
+// makes it re-runnable and therefore ledgerable like any other trigger.
 func Ledgered(eventType string) bool { return ledgeredTypes[eventType] }
 
 // LedgeredTypes lists the covered types, sorted.

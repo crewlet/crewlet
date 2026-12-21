@@ -1,6 +1,7 @@
 // Package meet keeps the record of a meet: a live exchange between agent
 // seats about one piece of work, which a seat calls and its colleagues join in
-// their own runs.
+// their own runs. A meet is the only path agents' words take to each other
+// (ADR-0215).
 //
 // # The record authorizes and counts; it never carries
 //
@@ -30,9 +31,9 @@
 //
 // # The whole company agrees on it now
 //
-// The record lives in the fleet's coordination store ([coord.Meets]), as an
-// agent-to-agent channel's does, because its seats are on different nodes and
-// each node decides deliveries from it at the moment they happen. A node's own
+// The record lives in the fleet's coordination store ([coord.Meets]), because
+// its seats are on different nodes and each node decides deliveries from it at
+// the moment they happen. A node's own
 // database would answer "no such meet" to the node that did not write it, and
 // a replicated log would answer late. Every write is a compare-and-swap on
 // the record's revision, asked again on a conflict, so two seats moving at
@@ -71,8 +72,9 @@
 //     prompt in each recipient's session, eight seats is a seat's own most
 //     runs around it (sandbox.MaxRunsAround), and at seven each speaking once
 //     is half the budget.
-//   - [IdleClose], an hour without a message, and [Retention], seven days
-//     after the close: an a2a channel's, for the same exchange.
+//   - [IdleClose], an hour without a message: twice the silence of a message
+//     still on its way; and [Retention], seven days after the close, a
+//     weekend's reading.
 //   - [MaxSummaryRunes], two hundred: a title, not a brief, which goes in the
 //     first message.
 package meet
