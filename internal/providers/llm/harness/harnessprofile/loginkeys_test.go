@@ -193,6 +193,28 @@ func TestARefreshCarriesItsTokensAloneAndFailsClosed(t *testing.T) {
 	}
 }
 
+// A REFUSED KIMI CODE REFRESH CARRIES NOTHING BACK. Kimi Code answers a
+// refused refresh by emptying kimi-code.json's tokens and expiry, keeping its
+// scope (measured on 2.10.1, testdata/kimi-code/refresh.measured.txt). Read at
+// the profile's identity keys that copy names no login, so it is never the
+// shared login's account and its empty tokens never land on it.
+//
+// Mutation: drop kimi-code.json's identity key (the emptied copy reads as the
+// same account).
+func TestARefusedKimiCodeRefreshCarriesNothingBack(t *testing.T) {
+	t.Parallel()
+	p, ok := Builtin("kimi-code")
+	if !ok {
+		t.Fatal("no kimi-code profile")
+	}
+	shared := `{"access_token":"` + testJWT(t, map[string]any{"sub": "u-seat", "user_id": "u-seat"}) +
+		`","refresh_token":"refresh-1","expires_at":1795000000,"scope":"kimi-code","token_type":"Bearer","expires_in":900}`
+	refused := `{"access_token":"","refresh_token":"","expires_at":0,"scope":"kimi-code","token_type":"Bearer","expires_in":0}`
+	if p.FileRule("kimi-code.json").SameAccount([]byte(refused), []byte(shared)) {
+		t.Error("a refused refresh's emptied kimi-code.json reads as the shared login's account, so its empty tokens carry back")
+	}
+}
+
 // EVERY HARNESS SAYS HOW EACH LOGIN FILE TRAVELS: each built-in profile's
 // login_keys (the login fields of a file it also keeps settings in),
 // refresh_keys (the token fields a refresh carries back) and identity_keys
@@ -225,7 +247,8 @@ func TestEveryHarnessSaysHowEachLoginFileTravels(t *testing.T) {
 			identity: keys{"auth.json": {"*.user_id", "*.key.@subject"}}},
 		"muse-code": {refresh: keys{"auth.json": {"providers.meta.access_token", "providers.meta.refresh_token", "providers.meta.expires_at"}},
 			identity: keys{"auth.json": {"providers.meta.access_token.@subject"}}},
-		"kimi-code": {login: keys{"config.toml": kimiTables}, refresh: keys{"kimi-code.json": {"access_token", "refresh_token", "expires_at", "expires_in"}},
+		"kimi-code": {login: keys{"config.toml": kimiTables}, refresh: keys{"kimi-code.json": {"access_token", "refresh_token", "expires_at", "expires_in",
+			"scope"}},
 			identity: keys{"config.toml": {"default_provider", "providers", "services"}, "kimi-code.json": {"access_token.@subject"}}},
 		"hermes": {refresh: keys{
 			"auth.json": {"providers.nous.access_token", "providers.nous.refresh_token", "providers.nous.obtained_at",

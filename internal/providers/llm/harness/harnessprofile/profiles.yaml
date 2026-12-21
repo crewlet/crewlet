@@ -3596,13 +3596,17 @@ kimi-code:
   # those tables alone, a box with the file whole, as a person's own home
   # holds it, and nothing of it is carried back. Which login it is: the provider and
   # services, where its token is sent. A run refreshes only kimi-code.json, a
-  # login file seeded whole whose tokens and expiry alone a refresh carries
-  # back; it names no account, and where its access token is a JWT its
-  # subject is held (not measured).
+  # login file seeded whole, rewriting it whole from the token answer
+  # (measured on 2.10.1, harnessprofile/testdata/kimi-code/refresh.measured.txt):
+  # its tokens, expiry and scope (the grant of the token beside it) are
+  # carried back, not token_type, which no call acts on. It names no account;
+  # its access token, a JWT (read from the bundle), is held by its subject, so
+  # a refused refresh, which empties the tokens, reads as another login and
+  # carries nothing.
   login_keys:
     config.toml: [default_model, default_provider, models, providers, services, thinking]
   refresh_keys:
-    kimi-code.json: [access_token, refresh_token, expires_at, expires_in]
+    kimi-code.json: [access_token, refresh_token, expires_at, expires_in, scope]
   identity_keys:
     config.toml: [default_provider, providers, services]
     kimi-code.json: [access_token.@subject]

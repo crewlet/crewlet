@@ -161,7 +161,7 @@
     ],
     "carried": {
       "config.toml": "default_model = \"kimi-code/kimi-for-coding\"\ndefault_provider = \"managed:kimi-code\"\nthinking = true\n\n[providers.\"managed:kimi-code\"]\ntype = \"kimi\"\napi_key = \"\"\nbase_url = \"https://api.example.com/coding/v1\"\n\n[providers.\"managed:kimi-code\".oauth]\nstorage = \"file\"\nkey = \"oauth/kimi-code\"\n\n[models.\"kimi-code/kimi-for-coding\"]\nprovider = \"managed:kimi-code\"\nmodel = \"kimi-for-coding\"\n\n[services.moonshot_search]\nbase_url = \"https://api.example.com/coding/v1/search\"\n\n[[hooks]]\nname = \"SHARED-SETTING\"\n",
-      "kimi-code.json": "{\n  \"access_token\": \"access-2\",\n  \"expires_at\": 1795003600,\n  \"expires_in\": 900,\n  \"refresh_token\": \"refresh-2\",\n  \"scope\": \"kimi-code\",\n  \"token_type\": \"Bearer\"\n}\n"
+      "kimi-code.json": "{\n  \"access_token\": \"access-2\",\n  \"expires_at\": 1795003600,\n  \"expires_in\": 900,\n  \"refresh_token\": \"refresh-2\",\n  \"scope\": \"kimi-code search\",\n  \"token_type\": \"Bearer\"\n}\n"
     },
     "other": {
       "config.toml": "default_model = \"kimi-code/kimi-for-coding\"\ndefault_provider = \"managed:kimi-code\"\nthinking = true\n\n[providers.\"managed:kimi-code\"]\ntype = \"kimi\"\napi_key = \"\"\nbase_url = \"https://other.example.com/coding/v1\"\n\n[providers.\"managed:kimi-code\".oauth]\nstorage = \"file\"\nkey = \"oauth/kimi-code\"\n\n[models.\"kimi-code/kimi-for-coding\"]\nprovider = \"managed:kimi-code\"\nmodel = \"kimi-for-coding\"\n\n[services.moonshot_search]\nbase_url = \"https://other.example.com/coding/v1/search\"\n",
@@ -173,7 +173,7 @@
     },
     "refresh": {
       "config.toml": "default_model = \"kimi-code/kimi-for-coding\"\ndefault_provider = \"managed:kimi-code\"\nthinking = true\n\n[providers.\"managed:kimi-code\"]\ntype = \"kimi\"\napi_key = \"\"\nbase_url = \"https://api.example.com/coding/v1\"\n\n[providers.\"managed:kimi-code\".oauth]\nstorage = \"file\"\nkey = \"oauth/kimi-code\"\n\n[models.\"kimi-code/kimi-for-coding\"]\nprovider = \"managed:kimi-code\"\nmodel = \"kimi-for-coding\"\n\n[services.moonshot_search]\nbase_url = \"https://api.example.com/coding/v1/search\"\n",
-      "kimi-code.json": "{\n  \"access_token\": \"access-2\",\n  \"refresh_token\": \"refresh-2\",\n  \"expires_at\": 1795003600,\n  \"scope\": \"PINNED-CHANGE\",\n  \"token_type\": \"Bearer\",\n  \"expires_in\": 900\n}\n"
+      "kimi-code.json": "{\n  \"access_token\": \"access-2\",\n  \"refresh_token\": \"refresh-2\",\n  \"expires_at\": 1795003600,\n  \"scope\": \"kimi-code search\",\n  \"token_type\": \"PINNED-CHANGE\",\n  \"expires_in\": 900\n}\n"
     },
     "seed": {
       "config.toml": "default_model = \"kimi-code/kimi-for-coding\"\ndefault_provider = \"managed:kimi-code\"\nthinking = true\n\n[providers.\"managed:kimi-code\"]\ntype = \"kimi\"\napi_key = \"\"\nbase_url = \"https://api.example.com/coding/v1\"\n\n[providers.\"managed:kimi-code\".oauth]\nstorage = \"file\"\nkey = \"oauth/kimi-code\"\n\n[models.\"kimi-code/kimi-for-coding\"]\nprovider = \"managed:kimi-code\"\nmodel = \"kimi-for-coding\"\n\n[services.moonshot_search]\nbase_url = \"https://api.example.com/coding/v1/search\"\n\n[[hooks]]\nname = \"SHARED-SETTING\"\n",
