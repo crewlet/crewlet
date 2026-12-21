@@ -575,8 +575,8 @@ func TestASeatIsToldOfASessionInProgressOrOneItsTurnWentPastAsAPersonIs(t *testi
 // not read every record, is answered whole; and the pages' own measure of a
 // row leaves no room for one more.
 //
-// Mutation: raise listedSessionsMax to ten, or show a listed row's note
-// uncut, and the page is refused for its size; lower it to eight, and the page
+// Mutation: raise listedSessionsMax to eight, or show a listed row's note
+// uncut, and the page is refused for its size; lower it to six, and the page
 // has room for another row.
 func TestAPageOfSessionsAtItsWorstFitsOneAnswer(t *testing.T) {
 	t.Parallel()
