@@ -123,7 +123,8 @@
 // changed is that side's. Where both changed, a group Qwen writes together
 // goes as a unit to the side whose own time is later: the dream's by
 // lastDreamAt, the extraction's by lastExtractionAt, 0.30.9's capacity dream
-// by lastCapacityDream.completedAt, else its pending batch's startedAt.
+// by lastCapacityDream.completedAt, else its pending batch's startedAt, else
+// (a fingerprint alone, which its dream writes) that side's lastDreamAt.
 // updatedAt is the later of the two, and so is any other member: the side
 // whose updatedAt is later, the turn's on a tie, as for a group whose times
 // tie. The user file's dirtyMutations counts the notes no dream has reviewed:

@@ -85,12 +85,13 @@ func TestAQwenMetadataFileIsOneEntryPerMember(t *testing.T) {
 // side changed is that side's; where both changed a group, the group goes whole
 // to the side whose own time is later, whichever side's updatedAt is: the dream
 // to the box that dreamt, the extraction to the later one, the capacity dream
-// to the later completed, else started; updatedAt is the later, and a member of no group
-// the later updatedAt's side's.
+// to the later completed, else started, else (a fingerprint alone) dreamt;
+// updatedAt is the later, and a member of no group the later updatedAt's side's.
 //
 // Mutations, each red: merge whole (the later take's file); decide a group by
 // updatedAt; decide a group member by member; keep the earlier updatedAt; time
-// a pending capacity batch by nothing.
+// a pending capacity batch, or a fingerprint alone, by nothing;
+// time a side holding no capacity dream by its lastDreamAt.
 func TestTwoTakesOfQwensMetaKeepEachOnesNewerFacts(t *testing.T) {
 	t.Parallel()
 	base := qwenMeta(t, "version", 1, "updatedAt", "2026-12-20T08:00:00.000Z",
@@ -135,6 +136,28 @@ func TestTwoTakesOfQwensMetaKeepEachOnesNewerFacts(t *testing.T) {
 	if c, _ := qwenMerged(t, pending("late", "2026-12-21T09:30:00.000Z"), qwenMeta(t, "version", 1),
 		pending("early", "2026-12-21T09:00:00.000Z"))["lastCapacityDream"].(map[string]any); c["fingerprint"] != "late" {
 		t.Errorf("of two pending capacity batches the merge kept %v, want the later started", c)
+	}
+
+	// A dream writes a capacity fingerprint alone, timed by its lastDreamAt
+	// (0.30.9): it stands over a capacity dream completed before it, and not
+	// over one completed after, whichever side holds it.
+	dreamt := qwenMeta(t, "version", 1, "lastDreamAt", "2026-12-21T09:30:00.000Z",
+		"lastCapacityDream", map[string]any{"fingerprint": "dream"})
+	for at, want := range map[string]string{"2026-12-21T09:00:00.000Z": "dream", "2026-12-21T10:00:00.000Z": "capacity"} {
+		capacity := qwenMeta(t, "version", 1, "lastCapacityDream", map[string]any{"fingerprint": "capacity", "completedAt": at})
+		for _, sides := range [][2]string{{dreamt, capacity}, {capacity, dreamt}} {
+			if c, _ := qwenMerged(t, sides[0], qwenMeta(t, "version", 1), sides[1])["lastCapacityDream"].(map[string]any); c["fingerprint"] != want {
+				t.Errorf("a dream at 09:30 and a capacity dream completed at %s merged as %v, want the %s's", at, c, want)
+			}
+		}
+	}
+
+	// A side holding no capacity dream is timed by nothing, its own dream
+	// neither: it takes back none the other side completed.
+	if c, _ := qwenMerged(t, qwenMeta(t, "version", 1, "lastCapacityDream", map[string]any{"fingerprint": "capacity",
+		"completedAt": "2026-12-21T09:00:00.000Z"}), qwenMeta(t, "version", 1, "lastCapacityDream", map[string]any{"fingerprint": "was"}),
+		qwenMeta(t, "version", 1, "lastDreamAt", "2026-12-21T09:30:00.000Z"))["lastCapacityDream"].(map[string]any); c["fingerprint"] != "capacity" {
+		t.Errorf("a side without a capacity dream merged the other's completed one as %v", c)
 	}
 
 	// One side alone: the kept copy changed nothing the turn did not, so the turn's stands.
