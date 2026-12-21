@@ -133,7 +133,7 @@ var standingRoutes = map[string]standingProbe{
 	// resumed one too (measured on 1.5.30), and the run directory's, a root,
 	// is staged fresh with this launch's text.
 	AntigravityCLIName: {routeReload, func(t *testing.T, h Harness, req sandbox.RunRequest, session Session) {
-		box, p := standingWritten(t, h, req, session)
+		box, p := standingWrittenIn(t, agyBox(), h, req, session)
 		if got := standingFile(t, box, p.AgyStage()+"/AGENTS.md"); !strings.Contains(got, req.System) {
 			t.Errorf("a continued run's AGENTS.md is %q, not this launch's text", got)
 		}

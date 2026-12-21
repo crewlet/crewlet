@@ -542,7 +542,7 @@ func TestARunCannotBreakALaunchByWhatItLeavesWhereItsHarnessIsStaged(t *testing.
 		}},
 		"antigravity's staged run": {Paths.AgyStage, func(ctx context.Context, box sandbox.Sandbox, p Paths) error {
 			_, err := AntigravityCLI{}.agyStage(ctx, box, sandbox.RunRequest{Brief: "x", Model: "m"}, nil,
-				sandbox.SteerWiring{}, p.AgyStage(), "n", false, p)
+				sandbox.SteerWiring{}, p.AgyStage(), "n", p)
 			return err
 		}},
 		"a kept box's session digests": {Paths.SessionDigests, func(ctx context.Context, box sandbox.Sandbox, _ Paths) error {

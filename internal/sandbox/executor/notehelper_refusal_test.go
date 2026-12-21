@@ -65,17 +65,18 @@ func x86Box(name string) *sandbox.FakeSandbox {
 	return box
 }
 
-// A BOX THE HELPER HAS NO BUILD FOR REFUSES CODEX AND A HELD OPENCODE RUN,
-// CLEARLY, AND NOTHING ELSE: a container's or a pod's box is asked its kernel
-// and machine, and runs a Linux build on x86_64 or aarch64 alone, so one that
-// says another kernel, one that can say neither (no uname, and a kernel before
-// 6.1 naming no arch) and one of another machine each refuse a Codex run and
-// an OpenCode run that asks how it ends, which need the helper, naming what
-// the box answered, while every other run starts there without it.
+// A BOX THE HELPER HAS NO BUILD FOR REFUSES CODEX, ANTIGRAVITY CLI AND A HELD
+// OPENCODE RUN, CLEARLY, AND NOTHING ELSE: a container's or a pod's box is
+// asked its kernel and machine, and runs a Linux build on x86_64 or aarch64
+// alone, so one that says another kernel, one that can say neither (no uname,
+// and a kernel before 6.1 naming no arch) and one of another machine each
+// refuse a Codex run, an Antigravity CLI run and an OpenCode run that asks how
+// it ends, which need the helper, naming what the box answered, while every
+// other run starts there without it.
 //
 // Mutations: drop the kernel's check, and the other kernel's box takes the
-// Linux build; start a held OpenCode run without the helper.
-func TestABoxTheHelperHasNoBuildForRefusesCodexAndAHeldOpenCodeRun(t *testing.T) {
+// Linux build; start a held OpenCode run or an agy run without the helper.
+func TestABoxTheHelperHasNoBuildForRefusesCodexAgyAndAHeldOpenCodeRun(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name   string
@@ -100,10 +101,11 @@ func TestABoxTheHelperHasNoBuildForRefusesCodexAndAHeldOpenCodeRun(t *testing.T)
 				}
 				req := sandbox.RunRequest{Brief: "x"}
 				_, err := h.WriteConfig(t.Context(), box, req, h.Session(req), executor.PathsFor(box))
+				needs := h.Name() == executor.CodexName || h.Name() == executor.AntigravityCLIName
 				switch {
-				case h.Name() == executor.CodexName && (err == nil || !strings.Contains(err.Error(), tc.said)):
-					t.Errorf("codex in %s box: WriteConfig answered %v, want a refusal saying %s", tc.name, err, tc.said)
-				case h.Name() != executor.CodexName && err != nil:
+				case needs && (err == nil || !strings.Contains(err.Error(), tc.said)):
+					t.Errorf("%s in %s box: WriteConfig answered %v, want a refusal saying %s", h.Name(), tc.name, err, tc.said)
+				case !needs && err != nil:
 					t.Errorf("%s in %s box: WriteConfig answered %v, want it started without the helper", h.Name(), tc.name, err)
 				}
 				if h.Name() != executor.OpenCodeName {
