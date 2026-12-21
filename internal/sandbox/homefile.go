@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -14,27 +15,26 @@ import (
 )
 
 // HomeFiles is a box whose file contract follows the links of the person's
-// home files, as the harness reading them does (a dotfiles checkout:
-// `~/.codex -> ~/dotfiles/codex`). Only a refused access is resolved, in the
-// box, so an unlinked home pays nothing; the retry goes through the contract,
-// so a link swapped in after the resolve is refused, never followed. A target
-// out of the home or in the work directory (the engine's own records) is
-// refused. A write lands by the contract's staged rename beside the target,
-// the link kept, through a staged name recorded first, so
-// [HomeFiles.ClearStaged] removes what a killed write left and nothing
-// another writer staged. A stream is read once, so its path is asked first by
-// a read of nothing.
+// home files wherever they lead, as the harness reading them does (a dotfiles
+// checkout, a /nix/store file): on the engine host at the person's risk, in a
+// box within what the box holds. Only a refused access is resolved, in the
+// box. A target in the home is tried through the contract, so a link swapped
+// in after the resolve is refused; one beyond it is reached as the box's own
+// processes reach it ([beyondHome]); one in the work directory (cleared before
+// every launch) is refused. A write lands by a staged rename beside the
+// target, the link kept, its stage recorded first for [HomeFiles.ClearStaged].
+// A stream is read once, so its path is asked first by a read of nothing.
 type HomeFiles struct {
 	Sandbox
 	staged stagedWrites
+	beyond beyondHome
 	// work is the engine's own directory, relative to the home: never resolved.
 	work string
 
 	mu sync.Mutex
 	// targets is where each home path's links led when a read last resolved
-	// them, relative to the home: read from for the wrapper's life
-	// ([HomeFiles.target]).
-	targets map[string]string
+	// them: read from for the wrapper's life ([HomeFiles.target]).
+	targets map[string]homeTarget
 	// writing holds every home write, so a clear of staged leftovers
 	// ([HomeFiles.ClearStaged]) never takes this wrapper's write under way.
 	writing sync.Mutex
@@ -46,6 +46,25 @@ type HomeFiles struct {
 type stagedWrites interface {
 	WriteFileStaged(ctx context.Context, p string, content []byte, stage string) error
 	WriteStreamStaged(ctx context.Context, p string, content io.Reader, stage string) error
+}
+
+// beyondHome is a box that reaches a file beyond its home as its own
+// processes do ([HomeFiles]), which its file contract never does: p absolute,
+// a write staged beside it under the name stage. A box that wraps another
+// forwards all five, as it forwards its staged writes ([stagedWrites]).
+type beyondHome interface {
+	OpenWholeOutside(ctx context.Context, p string) (io.ReadCloser, int64, error)
+	OpenFileOutside(ctx context.Context, p string) (io.ReadCloser, error)
+	OpenTailOutside(ctx context.Context, p string, n int64) (io.ReadCloser, int64, error)
+	OpenRangeOutside(ctx context.Context, p string, off, n int64) (io.ReadCloser, int64, error)
+	WriteOutsideStaged(ctx context.Context, p string, content io.Reader, stage string) error
+}
+
+// homeTarget is where a home path's links lead: at relative to the home, or
+// absolute where beyond it.
+type homeTarget struct {
+	at     string
+	beyond bool
 }
 
 // NewHomeFiles is box's file contract for its home files, workDir (the
@@ -63,17 +82,33 @@ func NewHomeFiles(box Sandbox, workDir string) (*HomeFiles, error) {
 			"WriteStreamStaged), so its home files' writes could not be recorded: forward both to the box it "+
 			"wraps, as its WriteFile and WriteStream", box)
 	}
-	return &HomeFiles{Sandbox: box, staged: staged, work: path.Clean(work), targets: map[string]string{}}, nil
+	beyond, ok := box.(beyondHome)
+	if !ok {
+		return nil, fmt.Errorf("sandbox: a %T reaches no file beyond its home (OpenWholeOutside, "+
+			"OpenFileOutside, OpenTailOutside, OpenRangeOutside, WriteOutsideStaged), so a home file's link out "+
+			"of the home could not be followed: forward all five to the box it wraps", box)
+	}
+	return &HomeFiles{Sandbox: box, staged: staged, beyond: beyond, work: path.Clean(work),
+		targets: map[string]homeTarget{}}, nil
 }
 
-// homeLinkHops is the most links a resolution follows at a path's last
-// element: Linux's SYMLOOP_MAX, so a chain the kernel would follow is.
-const homeLinkHops = 40
+// homeLinkHops is the most links a resolution follows, every one on the way
+// counted, as the kernel counts a lookup's: Linux's SYMLOOP_MAX, so a chain
+// the kernel would follow is, and one it refuses is refused.
+// homeLinkHopsDarwin is macOS's, which a direct box there resolves under.
+const (
+	homeLinkHops       = 40
+	homeLinkHopsDarwin = 32
+)
 
-// homeLinkPast is a [homeResolveScript] count of hops, one character each,
-// past [homeLinkHops]: a pattern, so the count is never a number a shell of
-// 32-bit integers reads (boxscripttest).
-const homeLinkPast = "?????????????????????????????????????????"
+// homeLinkPast and homeLinkPastDarwin are [homeResolveScript] counts of hops,
+// one character each, past [homeLinkHops] and [homeLinkHopsDarwin]: patterns,
+// so the count is never a number a shell of 32-bit integers reads
+// (boxscripttest).
+const (
+	homeLinkPast       = "?????????????????????????????????????????"
+	homeLinkPastDarwin = "?????????????????????????????????"
+)
 
 // The environment a [homeResolveScript] is handed, and its answers.
 const (
@@ -82,6 +117,7 @@ const (
 	homeWorkVar  = "CREWLET_WORK_DIR"
 	homeResolved = "crewlet-resolved"
 	homeLoops    = "crewlet-loops"
+	homeNewline  = "crewlet-newline"
 )
 
 // A home write's staged file and its record ([HomeFiles.recorded]): the
@@ -96,52 +132,46 @@ const (
 	homeCleared      = "crewlet-cleared"
 )
 
-// homeResolveScript resolves $CREWLET_HOME_FILE in the box: its directory's
-// longest existing prefix by `cd -P`, a dangling link past it followed and the
-// rest appended, then its last element while a link (plain readlink: GNU
-// coreutils and BusyBox both have it). It prints the home, the work directory
-// and the file, each resolved, one a line; the engine judges them. ONE
-// CONSTANT, so the twin answers it by name ([FakeSandbox.Exec]).
-const homeResolveScript = `real() {
-	_d=${1:-/} _rest=
-	case $_d in */) _d=${_d%/}; _d=${_d:-/} ;; esac
-	until _r=$(cd -P "$_d" 2> /dev/null && pwd -P && echo .); do
-		[ "$_d" != / ] || exit 1
-		if [ -L "$_d" ]; then
+// homeResolveScript resolves $CREWLET_HOME_FILE in the box a component at a
+// time, as the kernel does: a link followed by plain readlink (GNU coreutils
+// and BusyBox both have it) and counted, every one on the way, against the
+// system's limit ([homeLinkHops]); from the first element not there on, the
+// rest appended. A link target holding a newline is refused by name, since
+// the answer is lines. It prints the home, the work directory and the file,
+// each resolved, one a line; the engine judges them. ONE CONSTANT, so the
+// twin answers it by name ([FakeSandbox.Exec]).
+const homeResolveScript = `case $(uname -s 2> /dev/null) in
+Darwin) past='` + homeLinkPastDarwin + `' ;;
+*) past='` + homeLinkPast + `' ;;
+esac
+real() {
+	_w= _q=${1#/} _rest=
+	while [ -n "$_q" ]; do
+		case $_q in */*) _c=${_q%%/*} _q=${_q#*/} ;; *) _c=$_q _q= ;; esac
+		case $_c in '' | .) continue ;; esac
+		if [ -n "$_rest" ]; then _rest=$_rest/$_c; continue; fi
+		case $_c in ..) _w=${_w%/*}; continue ;; esac
+		if [ -L "$_w/$_c" ]; then
 			n=$n.
-			case $n in ` + homeLinkPast + `*) printf '%s\n' ` + homeLoops + `; exit 0 ;; esac
-			_t=$(readlink "$_d" && echo .) || exit 1
+			case $n in $past*) printf '%s\n' ` + homeLoops + `; exit 0 ;; esac
+			_t=$(readlink "$_w/$_c" && echo .) || exit 1
 			_t=${_t%??}
-			case $_t in /*) ;; *) _t=${_d%/*}/$_t ;; esac
-			_d=$_t
-			case $_d in */) _d=${_d%/}; _d=${_d:-/} ;; esac
-			continue
+			case $_t in *'
+'*) printf '%s\n' ` + homeNewline + `; exit 0 ;; esac
+			case $_t in /*) _w= ;; esac
+			_q=${_t#/}${_q:+/$_q}
+		elif [ -d "$_w/$_c" ]; then
+			_w=$_w/$_c
+		else
+			_rest=/$_c
 		fi
-		_rest=/${_d##*/}$_rest
-		_d=${_d%/*}
-		_d=${_d:-/}
 	done
-	_r=${_r%??}
-	[ "$_r" != / ] || _r=
-	r=$_r$_rest
+	r=$_w$_rest
 }
-p=$` + homeAskedVar + ` n=
-real "${p%/*}"
-d=$r b=${p##*/}
-while [ -L "$d/$b" ]; do
-	n=$n.
-	case $n in ` + homeLinkPast + `*) printf '%s\n' ` + homeLoops + `; exit 0 ;; esac
-	t=$(readlink "$d/$b" && echo .) || exit 1
-	t=${t%??}
-	case $t in /*) ;; *) t=$d/$t ;; esac
-	case ${t##*/} in
-	'' | . | ..) real "$t"; d=${r%/*} b=${r##*/} ;;
-	*) real "${t%/*}"; d=$r b=${t##*/} ;;
-	esac
-done
-real "$` + homeDirVar + `"; h=$r
-real "$` + homeWorkVar + `"; w=$r
-printf '%s\n' ` + homeResolved + ` "$h" "$w" "$d/$b"
+n=; real "$` + homeAskedVar + `"; f=$r
+n=; real "$` + homeDirVar + `"; h=$r
+n=; real "$` + homeWorkVar + `"; w=$r
+printf '%s\n' ` + homeResolved + ` "${h:-/}" "${w:-/}" "${f:-/}"
 `
 
 // homeDropScript removes $CREWLET_STAGED_RECORD, the record of a write that
@@ -150,26 +180,31 @@ printf '%s\n' ` + homeResolved + ` "$h" "$w" "$d/$b"
 const homeDropScript = `rm -f -- "$` + homeRecordVar + `"`
 
 // homeClearScript removes the staged files the records in
-// $CREWLET_STAGED_RECORDS name, each relative to the home, then the records
-// and what a killed record write staged among them ([HomeFiles.ClearStaged]).
-// The records' directory is entered only where it physically is
-// $CREWLET_STAGED_RECORDS_AT under the home, so a link a run put there leads
-// no removal elsewhere; a stage is removed only under its own name, a regular
-// file, from within its directory once that is physically in the home.
+// $CREWLET_STAGED_RECORDS name, each absolute or relative to the home, then
+// the records and what a killed record write staged among them
+// ([HomeFiles.ClearStaged]). The records' directory is entered only where it
+// physically is $CREWLET_STAGED_RECORDS_AT under the home, so a link a run put
+// there leads no removal elsewhere; a stage is removed only under its own
+// name, a regular file, from within its directory once that is physically
+// out of the work directory, whose files are the engine's own. A stage beyond
+// the home is one a home file's link led a write to; the run that could plant
+// a record naming another file there runs as the user the removal runs as, so
+// it could remove that file itself.
 const homeClearScript = `h=$(cd -P -- "$` + homeDirVar + `" && pwd -P && echo .) || exit 1
 h=${h%??}
 cd -P -- "$` + homeRecordsVar + `" 2> /dev/null || { printf '%s\n' ` + homeCleared + `; exit 0; }
 [ "$(pwd -P)" = "$h/$` + homeRecordsAt + `" ] || { printf '%s\n' ` + kubeOutside + `; exit 0; }
+w=$h/${` + homeRecordsAt + `%/*}
 for r in *; do
 	if [ ! -f "$r" ] || [ -L "$r" ]; then continue; fi
 	s=$(cat -- "$r" && echo .) || exit 1
 	s=${s%.} b=${s##*/}
 	case $b in
 	` + homeStagedPrefix + `?*)
-		case $s in */*) d=${s%/*} ;; *) d=. ;; esac
-		( cd -P -- "$h/$d/" 2> /dev/null || exit 0
+		case $s in /*) d=${s%/*} ;; */*) d=$h/${s%/*} ;; *) d=$h ;; esac
+		( cd -P -- "$d/" 2> /dev/null || exit 0
 		p=$(pwd -P && echo .) || exit 1
-		case ${p%??}/ in "$h"/*) ;; *) exit 0 ;; esac
+		case ${p%??}/ in "$w"/*) exit 0 ;; esac
 		if [ -f "./$b" ] && [ ! -L "./$b" ]; then rm -f -- "./$b"; fi ) || exit 1 ;;
 	esac
 	rm -f -- "$r" || exit 1
@@ -209,10 +244,11 @@ func beneathOrAt(dir, rel string) bool {
 func (h *HomeFiles) spell(rel string) string { return path.Join(h.Home(), rel) }
 
 // homeAccess is access of p, and where p is a home file the contract refused
-// for what is on its way, access once more where its links lead. A target
-// cached from an earlier resolution and refused is resolved again once.
+// for what is on its way, access once more where its links lead: through the
+// contract in the home, by beyond out of it ([homeTarget]). A target cached
+// from an earlier resolution and refused is resolved again once.
 func homeAccess[T any](ctx context.Context, h *HomeFiles, p string, write bool,
-	access func(string) (T, error)) (T, error) {
+	access, beyond func(string) (T, error)) (T, error) {
 	var none T
 	rel, ok := h.linkable(p)
 	got, err := access(p)
@@ -224,10 +260,10 @@ func homeAccess[T any](ctx context.Context, h *HomeFiles, p string, write bool,
 	switch {
 	case err != nil:
 		return none, err
-	case target == rel:
+	case target == (homeTarget{at: rel}):
 		return none, refused
 	}
-	got, err = access(h.spell(target))
+	got, err = homeReach(h, p, target, access, beyond)
 	if !cached || !linkRefused(err) {
 		return got, err
 	}
@@ -235,12 +271,26 @@ func homeAccess[T any](ctx context.Context, h *HomeFiles, p string, write bool,
 	switch {
 	case err != nil:
 		return none, err
-	case again == rel:
+	case again == (homeTarget{at: rel}):
 		return none, refused
 	case again == target:
 		return got, err
 	}
-	return access(h.spell(again))
+	return homeReach(h, p, again, access, beyond)
+}
+
+// homeReach is access of target, p's links followed: through the contract in the
+// home, by beyond out of it, its failure then naming the link.
+func homeReach[T any](h *HomeFiles, p string, target homeTarget,
+	access, beyond func(string) (T, error)) (T, error) {
+	if !target.beyond {
+		return access(h.spell(target.at))
+	}
+	got, err := beyond(target.at)
+	if err != nil {
+		return got, fmt.Errorf("sandbox: %s is a link to %s: %w", p, target.at, err)
+	}
+	return got, nil
 }
 
 // target is where rel's links lead: for a read, where they led when a read
@@ -249,7 +299,7 @@ func homeAccess[T any](ctx context.Context, h *HomeFiles, p string, write bool,
 // old target for the wrapper's life; its caller bounds that by giving a
 // wrapper one launch or one collection. A write resolves afresh each time:
 // what it replaces is the file the link names now.
-func (h *HomeFiles) target(ctx context.Context, p, rel string, refused error, write bool) (string, bool, error) {
+func (h *HomeFiles) target(ctx context.Context, p, rel string, refused error, write bool) (homeTarget, bool, error) {
 	if !write {
 		h.mu.Lock()
 		held, ok := h.targets[rel]
@@ -263,37 +313,48 @@ func (h *HomeFiles) target(ctx context.Context, p, rel string, refused error, wr
 }
 
 // resolve asks the box where rel's links lead ([homeResolveScript]), for a
-// read caching the answer ([HomeFiles.target]). A target out of the home or in the work directory, or
-// a loop, is refused; a box whose script failed leaves the access refused as
-// it was, saying why.
-func (h *HomeFiles) resolve(ctx context.Context, p, rel string, refused error, write bool) (string, error) {
+// read caching the answer ([HomeFiles.target]). A target in the work
+// directory, or a loop, is refused; a box whose script failed leaves the
+// access refused as it was, saying why.
+func (h *HomeFiles) resolve(ctx context.Context, p, rel string, refused error, write bool) (homeTarget, error) {
 	if !write {
 		h.mu.Lock()
 		delete(h.targets, rel)
 		h.mu.Unlock()
 	}
 	env := map[string]string{homeAskedVar: h.spell(rel), homeDirVar: h.Home(), homeWorkVar: h.spell(h.work)}
+	for _, asked := range env {
+		if strings.Contains(asked, "\n") {
+			return homeTarget{}, &PathRefusedError{Path: p, Refusal: PathDenied, err: fmt.Errorf("sandbox: %q "+
+				"holds a newline, which the engine follows no link through: rename it", asked)}
+		}
+	}
 	ctx, cancel := context.WithTimeout(ctx, ControlTimeout)
 	defer cancel()
 	res, err := h.Exec(ctx, homeResolveScript, ExecOptions{Env: env})
 	if err != nil {
-		return "", fmt.Errorf("sandbox: box %s could not resolve the links of %s: %w", h.ID(), p, err)
+		return homeTarget{}, fmt.Errorf("sandbox: box %s could not resolve the links of %s: %w", h.ID(), p, err)
 	}
 	said, ok := homeAnswer(res.Stdout)
 	switch {
 	case ok && len(said) == 1 && said[0] == homeLoops:
-		return "", &PathRefusedError{Path: p, Refusal: PathLoops, err: fmt.Errorf("sandbox: %s leads through "+
-			"more than %d links, or round to one it passed, so the engine did not follow it: point the link "+
-			"at the file itself", h.spell(rel), homeLinkHops)}
+		return homeTarget{}, &PathRefusedError{Path: p, Refusal: PathLoops, err: fmt.Errorf("sandbox: %s leads "+
+			"through more links than the box's system follows (%d on Linux, %d on macOS), or round to one it "+
+			"passed, so the engine did not follow it: point the link at the file itself", h.spell(rel),
+			homeLinkHops, homeLinkHopsDarwin)}
+	case ok && len(said) == 1 && said[0] == homeNewline:
+		return homeTarget{}, &PathRefusedError{Path: p, Refusal: PathDenied, err: fmt.Errorf("sandbox: %s leads "+
+			"through a link whose target holds a newline, which the engine follows no link through: point the "+
+			"link at a path without one", h.spell(rel))}
 	case !ok || res.ExitCode != 0 || len(said) != 4 || said[0] != homeResolved:
-		return "", fmt.Errorf("%w (box %s could not resolve where it leads, exit %d: %s)", refused, h.ID(),
-			res.ExitCode, strings.TrimSpace(res.Stderr))
+		return homeTarget{}, fmt.Errorf("%w (box %s could not resolve where it leads, exit %d: %s)", refused,
+			h.ID(), res.ExitCode, strings.TrimSpace(res.Stderr))
 	}
-	target, err := h.judge(p, rel, said[1], said[2], said[3])
+	target, err := h.judge(p, rel, refused, said[1], said[2], said[3])
 	if err != nil {
-		return "", err
+		return homeTarget{}, err
 	}
-	if target != rel && !write {
+	if target != (homeTarget{at: rel}) && !write {
 		h.mu.Lock()
 		h.targets[rel] = target
 		h.mu.Unlock()
@@ -306,7 +367,7 @@ func (h *HomeFiles) resolve(ctx context.Context, p, rel string, refused error, w
 func homeAnswer(out string) ([]string, bool) {
 	lines := strings.Split(out, "\n")
 	for i, line := range lines {
-		if line == homeResolved || line == homeLoops {
+		if line == homeResolved || line == homeLoops || line == homeNewline {
 			said := lines[i:]
 			if said[len(said)-1] != "" {
 				return nil, false
@@ -317,30 +378,28 @@ func homeAnswer(out string) ([]string, bool) {
 	return nil, false
 }
 
-// judge is file, where rel's links led as the box resolved it, relative to the
-// home, which home and work are as resolved: refused out of the home, in the
-// work directory, or spelled with a "..", which only a path the box could not
-// resolve keeps.
-func (h *HomeFiles) judge(p, rel, home, work, file string) (string, error) {
+// judge is file, where rel's links led as the box resolved it, which home
+// and work are as resolved: relative to the home in it, absolute beyond it,
+// and refused in the work directory. An answer that is not a resolved path
+// (relative, or spelled with a "..", which only a path the box could not
+// resolve keeps) leaves the access refused as it was.
+func (h *HomeFiles) judge(p, rel string, refused error, home, work, file string) (homeTarget, error) {
 	if !path.IsAbs(home) || !path.IsAbs(work) || !path.IsAbs(file) || strings.Contains("/"+file+"/", "/../") {
-		return "", &PathRefusedError{Path: p, Refusal: PathOutside, err: fmt.Errorf("sandbox: %s leads to %q, "+
-			"which the box could not resolve, so the engine did not follow it: point the link at a file under "+
-			"the home", h.spell(rel), file)}
+		return homeTarget{}, fmt.Errorf("%w (box %s resolved where it leads as %q, %q and %q, which are no "+
+			"resolved paths)", refused, h.ID(), file, home, work)
 	}
 	file = path.Clean(file)
 	target, inHome := strings.CutPrefix(file, strings.TrimSuffix(home, "/")+"/")
+	if beneathOrAt(path.Clean(work), file) || (inHome && beneathOrAt(h.work, target)) {
+		return homeTarget{}, &PathRefusedError{Path: p, Refusal: PathEngineDir, err: fmt.Errorf("sandbox: %s is "+
+			"a link into ~/%s, the engine's own directory, which the engine clears before every launch and keeps "+
+			"its own records in, so a file there would be deleted or collide with one of them: keep the file "+
+			"anywhere else and point the link at it", h.spell(rel), h.work)}
+	}
 	if !inHome {
-		return "", &PathRefusedError{Path: p, Refusal: PathOutside, err: fmt.Errorf("sandbox: %s is a link to "+
-			"%s, outside the box's home %s, so the engine did not follow it: keep the file the link names under "+
-			"the home (a dotfiles checkout in ~/dotfiles), outside ~/%s", h.spell(rel), file, h.Home(), h.work)}
+		return homeTarget{at: file, beyond: true}, nil
 	}
-	if beneathOrAt(path.Clean(work), file) || beneathOrAt(h.work, target) {
-		return "", &PathRefusedError{Path: p, Refusal: PathOutside, err: fmt.Errorf("sandbox: %s is a link to "+
-			"%s, in the engine's own directory ~/%s, so the engine did not follow it: keep the file the link "+
-			"names under the home (a dotfiles checkout in ~/dotfiles), outside ~/%s", h.spell(rel),
-			h.spell(target), h.work, h.work)}
-	}
-	return target, nil
+	return homeTarget{at: target}, nil
 }
 
 // WriteFile implements [Sandbox] through the home file's links, its stage
@@ -352,8 +411,12 @@ func (h *HomeFiles) WriteFile(ctx context.Context, p string, content []byte) err
 	h.writing.Lock()
 	defer h.writing.Unlock()
 	_, err := homeAccess(ctx, h, p, true, func(at string) (struct{}, error) {
-		return struct{}{}, h.recorded(ctx, at, func(stage string) error {
+		return struct{}{}, h.recorded(ctx, at, false, func(stage string) error {
 			return h.staged.WriteFileStaged(ctx, at, content, stage)
+		})
+	}, func(at string) (struct{}, error) {
+		return struct{}{}, h.recorded(ctx, at, true, func(stage string) error {
+			return h.beyond.WriteOutsideStaged(ctx, at, bytes.NewReader(content), stage)
 		})
 	})
 	return err
@@ -385,33 +448,44 @@ func (h *HomeFiles) WriteStream(ctx context.Context, p string, content io.Reader
 	switch {
 	case err != nil:
 		return err
-	case target == rel:
+	case target == (homeTarget{at: rel}):
 		return h.stream(ctx, p, content)
 	}
-	return h.stream(ctx, h.spell(target), content)
+	_, err = homeReach(h, p, target, func(at string) (struct{}, error) {
+		return struct{}{}, h.stream(ctx, at, content)
+	}, func(at string) (struct{}, error) {
+		return struct{}{}, h.recorded(ctx, at, true, func(stage string) error {
+			return h.beyond.WriteOutsideStaged(ctx, at, content, stage)
+		})
+	})
+	return err
 }
 
 // stream is content streamed to at, its stage recorded ([HomeFiles.recorded]).
 func (h *HomeFiles) stream(ctx context.Context, at string, content io.Reader) error {
-	return h.recorded(ctx, at, func(stage string) error {
+	return h.recorded(ctx, at, false, func(stage string) error {
 		return h.staged.WriteStreamStaged(ctx, at, content, stage)
 	})
 }
 
-// recorded is write, a write of at through the staged name it is handed, that
-// name recorded before the file exists and the record dropped once the write
-// lands. Each costs one record write and one exec beyond the write itself. A
-// write killed before its rename never returns, and one that failed may leave
-// its stage (a backend's removal is best effort): both keep the record for
-// [HomeFiles.ClearStaged], which passes over a name nothing stands at: one a
-// failed drop leaves, or one a link's refused first attempt recorded and never
-// staged.
-func (h *HomeFiles) recorded(ctx context.Context, at string, write func(stage string) error) error {
-	rel, _ := hostbox.InHome(h.Home(), at)
+// recorded is write, a write of at (beyond the home where beyond is set)
+// through the staged name it is handed, that name recorded before the file
+// exists, relative to the home in it and absolute beyond it, and the record
+// dropped once the write lands. Each costs one record write and one exec
+// beyond the write itself. A write killed before its rename never returns,
+// and one that failed may leave its stage (a backend's removal is best
+// effort): both keep the record for [HomeFiles.ClearStaged], which passes
+// over a name nothing stands at: one a failed drop leaves, or one a link's
+// refused first attempt recorded and never staged.
+func (h *HomeFiles) recorded(ctx context.Context, at string, beyond bool, write func(stage string) error) error {
 	id := rand.Text()
 	stage := path.Join(path.Dir(at), homeStagedPrefix+id)
 	record := h.spell(path.Join(h.work, homeRecordsDir, id))
-	staged := path.Join(path.Dir(path.Clean(rel)), homeStagedPrefix+id)
+	staged := stage
+	if !beyond {
+		rel, _ := hostbox.InHome(h.Home(), at)
+		staged = path.Join(path.Dir(path.Clean(rel)), homeStagedPrefix+id)
+	}
 	if err := h.Sandbox.WriteFile(ctx, record, []byte(staged)); err != nil {
 		return fmt.Errorf("sandbox: recording where a write of %s stages, before it does: %w", at, err)
 	}
@@ -478,19 +552,45 @@ func stagedBeside(p, at, stage string) error {
 	return nil
 }
 
-// ReadFile implements [Sandbox] through the home file's links.
+// ReadFile implements [Sandbox] through the home file's links: beyond the
+// home, its whole open read to its end ([HomeFiles.OpenWhole]).
 func (h *HomeFiles) ReadFile(ctx context.Context, p string) ([]byte, error) {
-	return homeAccess(ctx, h, p, false, func(at string) ([]byte, error) { return h.Sandbox.ReadFile(ctx, at) })
+	return homeAccess(ctx, h, p, false, func(at string) ([]byte, error) { return h.Sandbox.ReadFile(ctx, at) },
+		func(at string) ([]byte, error) {
+			r, size, err := h.beyond.OpenWholeOutside(ctx, at)
+			if err != nil {
+				return nil, err
+			}
+			defer func() { _ = r.Close() }()
+			if size == 0 {
+				return nil, nil
+			}
+			return io.ReadAll(r)
+		})
 }
 
-// OpenFile implements [Sandbox] through the home file's links.
+// OpenFile implements [Sandbox] through the home file's links, beyond the
+// home as in it: front to back, as the file grows.
 func (h *HomeFiles) OpenFile(ctx context.Context, p string) (io.ReadCloser, error) {
-	return homeAccess(ctx, h, p, false, func(at string) (io.ReadCloser, error) { return h.Sandbox.OpenFile(ctx, at) })
+	return homeAccess(ctx, h, p, false, func(at string) (io.ReadCloser, error) { return h.Sandbox.OpenFile(ctx, at) },
+		func(at string) (io.ReadCloser, error) { return h.beyond.OpenFileOutside(ctx, at) })
 }
 
 // ReadTail implements [Sandbox] through the home file's links.
 func (h *HomeFiles) ReadTail(ctx context.Context, p string, n int) (FileTail, error) {
-	return homeAccess(ctx, h, p, false, func(at string) (FileTail, error) { return h.Sandbox.ReadTail(ctx, at, n) })
+	return homeAccess(ctx, h, p, false, func(at string) (FileTail, error) { return h.Sandbox.ReadTail(ctx, at, n) },
+		func(at string) (FileTail, error) {
+			r, size, err := h.beyond.OpenTailOutside(ctx, at, int64(n))
+			if err != nil {
+				return FileTail{}, err
+			}
+			defer func() { _ = r.Close() }()
+			data, err := io.ReadAll(r)
+			if err != nil {
+				return FileTail{}, err
+			}
+			return FileTail{Data: data, Size: size}, nil
+		})
 }
 
 // sized is an open and the size it answered.
@@ -499,29 +599,29 @@ type sized struct {
 	size int64
 }
 
+// opened is an open's answer as a [sized].
+func opened(r io.ReadCloser, size int64, err error) (sized, error) { return sized{r, size}, err }
+
 // OpenWhole implements [Sandbox] through the home file's links.
 func (h *HomeFiles) OpenWhole(ctx context.Context, p string) (io.ReadCloser, int64, error) {
-	got, err := homeAccess(ctx, h, p, false, func(at string) (sized, error) {
-		r, size, err := h.Sandbox.OpenWhole(ctx, at)
-		return sized{r, size}, err
-	})
+	got, err := homeAccess(ctx, h, p, false,
+		func(at string) (sized, error) { return opened(h.Sandbox.OpenWhole(ctx, at)) },
+		func(at string) (sized, error) { return opened(h.beyond.OpenWholeOutside(ctx, at)) })
 	return got.r, got.size, err
 }
 
 // OpenTail implements [Sandbox] through the home file's links.
 func (h *HomeFiles) OpenTail(ctx context.Context, p string, n int64) (io.ReadCloser, int64, error) {
-	got, err := homeAccess(ctx, h, p, false, func(at string) (sized, error) {
-		r, size, err := h.Sandbox.OpenTail(ctx, at, n)
-		return sized{r, size}, err
-	})
+	got, err := homeAccess(ctx, h, p, false,
+		func(at string) (sized, error) { return opened(h.Sandbox.OpenTail(ctx, at, n)) },
+		func(at string) (sized, error) { return opened(h.beyond.OpenTailOutside(ctx, at, n)) })
 	return got.r, got.size, err
 }
 
 // OpenRange implements [Sandbox] through the home file's links.
 func (h *HomeFiles) OpenRange(ctx context.Context, p string, off, n int64) (io.ReadCloser, int64, error) {
-	got, err := homeAccess(ctx, h, p, false, func(at string) (sized, error) {
-		r, size, err := h.Sandbox.OpenRange(ctx, at, off, n)
-		return sized{r, size}, err
-	})
+	got, err := homeAccess(ctx, h, p, false,
+		func(at string) (sized, error) { return opened(h.Sandbox.OpenRange(ctx, at, off, n)) },
+		func(at string) (sized, error) { return opened(h.beyond.OpenRangeOutside(ctx, at, off, n)) })
 	return got.r, got.size, err
 }

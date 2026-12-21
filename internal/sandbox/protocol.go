@@ -1148,6 +1148,23 @@ type ExecOptions struct {
 	Env        map[string]string
 	Cwd        string
 	TimeoutSec float64
+	// Stdin is what a foreground command reads on its standard input, read
+	// while it runs and never after Exec returns; nil is an input already at
+	// its end. A detached job is handed none: it outlives the caller's reader,
+	// so StartBackground refuses one ([errBackgroundStdin]).
+	Stdin io.Reader
+}
+
+// errBackgroundStdin is a detached job handed a standard input.
+var errBackgroundStdin = errors.New("sandbox: a background job reads no standard input, since it outlives " +
+	"the reader its caller holds: hand the job its input as a file in the box")
+
+// backgroundStdin refuses opts for a detached job where it carries a Stdin.
+func backgroundStdin(opts ExecOptions) error {
+	if opts.Stdin != nil {
+		return errBackgroundStdin
+	}
+	return nil
 }
 
 // JobState is what is known of a detached job ([Sandbox.Job], [Runner.Poll]).

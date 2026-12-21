@@ -3,6 +3,8 @@ package sandbox
 import (
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -21,6 +23,52 @@ func NewContainerBoxAt(root string) (Sandbox, string) {
 		panic(fmt.Sprintf("NewContainerBoxAt: %v", err))
 	}
 	return &containerBox{layout: layout, cli: containerCLI{path: "docker"}, container: "contract"}, layout.home()
+}
+
+// NewContainerBoxOnHost is [NewContainerBoxAt] with a runtime that runs each
+// `exec` on this host ([containerOnHost]), so the box's execs, its home files'
+// resolution and its scripts beyond the home run as a container's do, from
+// the argv the box builds, with no runtime installed.
+func NewContainerBoxOnHost(t *testing.T, root string) (Sandbox, string) {
+	t.Helper()
+	box, home := NewContainerBoxAt(root)
+	if strings.ContainsAny(home, "|&\\\n") {
+		t.Fatalf("the box's host home %q holds a character sed's replacement reads as its own", home)
+	}
+	runtime := filepath.Join(t.TempDir(), "docker")
+	writeExecutable(t, runtime, containerOnHost(home))
+	box.(*containerBox).cli.path = runtime
+	return box, home
+}
+
+// containerOnHost is a stand-in runtime whose `exec` runs its command in this
+// host's /bin/sh, with the box's home spelled as home, the mount's host side,
+// in the command, its directory and its environment file, as kubetest's pods
+// run theirs; its stdin is handed on only under -i, as a runtime hands it.
+func containerOnHost(home string) string {
+	return `#!/bin/sh
+[ "$1" = exec ] || exit 0
+shift
+in= cwd=` + DefaultHome + ` envf=
+while :; do
+	case $1 in
+	-i) in=1; shift ;;
+	-w) cwd=$2; shift 2 ;;
+	--env-file) envf=$2; shift 2 ;;
+	*) break ;;
+	esac
+done
+shift
+move() { printf '%s\n' "$1" | sed 's|` + DefaultHome + `|` + home + `|g'; }
+if [ -n "$envf" ]; then
+	while IFS= read -r kv; do export "$(move "$kv")"; done < "$envf"
+fi
+cwd=$(move "$cwd")
+mkdir -p -- "$cwd" && cd -- "$cwd" || exit 126
+cmd=$(move "$3")
+[ -n "$in" ] || exec /bin/sh -c "$cmd" < /dev/null
+exec /bin/sh -c "$cmd"
+`
 }
 
 // WriteExecutable is [writeExecutable] for the stubs the external suite's

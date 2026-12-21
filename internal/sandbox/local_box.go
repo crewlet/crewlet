@@ -3,6 +3,8 @@ package sandbox
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -39,6 +41,8 @@ type hostCommand struct {
 	cwd     string
 	env     map[string]string
 	timeout time.Duration
+	// stdin is what the command reads, nil for nothing ([ExecOptions.Stdin]).
+	stdin io.Reader
 }
 
 // captureLimit bounds one control command's output in memory, for the
@@ -278,6 +282,7 @@ func (b *directBox) Exec(ctx context.Context, cmd string, opts ExecOptions) (Exe
 		cwd:     b.layout.home(),
 		env:     b.childEnv(opts.Env),
 		timeout: time.Duration(opts.TimeoutSec * float64(time.Second)),
+		stdin:   opts.Stdin,
 	})
 }
 
@@ -294,6 +299,9 @@ func (b *directBox) Exec(ctx context.Context, cmd string, opts ExecOptions) (Exe
 // reads a zombie as ALIVE, so the runner's completion probe would never see
 // the job end. Its stdio is /dev/null: the runner's script redirects output.
 func (b *directBox) StartBackground(ctx context.Context, cmd string, opts ExecOptions) (string, error) {
+	if err := backgroundStdin(opts); err != nil {
+		return "", err
+	}
 	rel, err := b.workdir(opts.Cwd)
 	if err != nil {
 		return "", err
@@ -528,7 +536,9 @@ func (b *directBox) WriteFileStaged(ctx context.Context, path string, content []
 	return b.WriteStreamStaged(ctx, path, bytes.NewReader(content), stage)
 }
 
-// WriteStreamStaged is [directBox.WriteStream] through the staged file stage.
+// WriteStreamStaged is [directBox.WriteStream] through the staged file stage:
+// a home file's write, refused where its mode grants no write and keeping
+// the mode of the file it replaces ([homeReplaced]).
 func (b *directBox) WriteStreamStaged(ctx context.Context, path string, content io.Reader, stage string) error {
 	rel, err := b.homeRel(path)
 	if err != nil {
@@ -541,9 +551,10 @@ func (b *directBox) WriteStreamStaged(ctx context.Context, path string, content 
 	if err := stagedBeside(path, rel, at); err != nil {
 		return err
 	}
-	return b.writeAt(ctx, path, rel, content, func(root *os.Root, name string, content io.Reader) error {
-		return hostbox.ReplaceFileStaged(root, name, at, content)
-	})
+	if err := homeReadOnlyIn(b.layout, path, rel); err != nil {
+		return err
+	}
+	return b.writeAt(ctx, path, rel, content, homeReplaced(b.layout.id, path, filepath.Dir(path), at))
 }
 
 // writeAt is a write of path, rel in the home, by replace once its directory
@@ -754,16 +765,18 @@ func (b *containerBox) explain(path, rel string, err error) error {
 	return refusedPath(path, err, err)
 }
 
-// envArgs renders the run env as --env-file arguments.
+// envArgs renders the run env as --env-file arguments, and how to remove the
+// file once the exec they start has returned.
 //
 // NOT "-e KEY=value": argv is world-readable (/proc/<pid>/cmdline, ps), and
 // this env carries the seat's LLM key and role.sandbox.env's tokens. The file
 // is one of the box's RECORDS (0700 directory, 0600 file), beside its home and
 // never in it: inside the mount the job could swap it between execs for a link
 // the rewrite would follow onto a host file, or a pipe whose open never returns.
-// Rewritten per call because extra differs between the setup steps and the
-// launched job, and a stale file would hand one phase another's environment.
-func (b *containerBox) envArgs(extra map[string]string) ([]string, error) {
+// ONE PER EXEC, under a name drawn for it: extra differs between execs (the
+// setup steps, the launched job, a home file's resolution), and execs run at
+// once, so a shared file would hand one another's environment.
+func (b *containerBox) envArgs(extra map[string]string) ([]string, func(), error) {
 	merged := make(map[string]string, len(b.env)+len(extra))
 	for key, value := range b.env {
 		merged[key] = value
@@ -772,7 +785,7 @@ func (b *containerBox) envArgs(extra map[string]string) ([]string, error) {
 		merged[key] = value
 	}
 	if len(merged) == 0 {
-		return nil, nil
+		return nil, func() {}, nil
 	}
 	// --env-file is line-oriented KEY=value with no quoting, so a newline in a
 	// value would forge a variable: such a value is dropped LOUDLY, never
@@ -786,37 +799,55 @@ func (b *containerBox) envArgs(extra map[string]string) ([]string, error) {
 		}
 		lines = append(lines, assignment)
 	}
+	var id [8]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return nil, nil, localErrorf("container sandbox %s could not name its env file: %v", b.layout.id, err)
+	}
+	name := envRecord + "-" + hex.EncodeToString(id[:])
 	if err := os.MkdirAll(b.layout.records(), hostbox.DirMode); err != nil {
-		return nil, localErrorf("container sandbox %s could not write its env file: %v", b.layout.id, err)
+		return nil, nil, localErrorf("container sandbox %s could not write its env file: %v", b.layout.id, err)
 	}
 	blob := strings.Join(lines, "\n") + "\n"
-	if err := writeRecord(b.layout, envRecord, []byte(blob)); err != nil {
-		return nil, localErrorf("container sandbox %s could not write its env file: %v", b.layout.id, err)
+	if err := writeRecord(b.layout, name, []byte(blob)); err != nil {
+		return nil, nil, localErrorf("container sandbox %s could not write its env file: %v", b.layout.id, err)
 	}
-	return []string{"--env-file", b.layout.envFile()}, nil
+	remove := func() {
+		if err := removeRecord(b.layout, name); err != nil {
+			localLog.Warn("local_sandbox_env_file_unremoved", "sandbox_id", b.layout.id, "error", err.Error())
+		}
+	}
+	return []string{"--env-file", filepath.Join(b.layout.records(), name)}, remove, nil
 }
 
-func (b *containerBox) execArgv(cmd string, opts ExecOptions) ([]string, error) {
+// execArgv is the runtime's argv for an exec of cmd, and how to remove what
+// it names once the exec has returned ([containerBox.envArgs]).
+func (b *containerBox) execArgv(cmd string, opts ExecOptions) ([]string, func(), error) {
 	cwd := opts.Cwd
 	if cwd == "" {
 		cwd = b.workdir()
 	}
 	args := []string{"exec", "-w", cwd}
-	envArgs, err := b.envArgs(opts.Env)
+	if opts.Stdin != nil {
+		// Without -i the runtime hands the command no input at all.
+		args = append(args, "-i")
+	}
+	envArgs, done, err := b.envArgs(opts.Env)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	args = append(args, envArgs...)
-	return append(args, b.container, "/bin/sh", "-c", cmd), nil
+	return append(args, b.container, "/bin/sh", "-c", cmd), done, nil
 }
 
 func (b *containerBox) Exec(ctx context.Context, cmd string, opts ExecOptions) (ExecResult, error) {
-	args, err := b.execArgv(cmd, opts)
+	args, done, err := b.execArgv(cmd, opts)
 	if err != nil {
 		return ExecResult{}, err
 	}
-	return runHost(ctx, b.cli.command(
-		time.Duration(opts.TimeoutSec*float64(time.Second)), args...))
+	defer done()
+	run := b.cli.command(time.Duration(opts.TimeoutSec*float64(time.Second)), args...)
+	run.stdin = opts.Stdin
+	return runHost(ctx, run)
 }
 
 // StartBackground backgrounds the job inside the container and echoes its pid,
@@ -827,16 +858,20 @@ func (b *containerBox) Exec(ctx context.Context, cmd string, opts ExecOptions) (
 // kill tells the job's processes from the box's others (sweep.go), read by
 // this shell before the job exists ([jobGap]).
 func (b *containerBox) StartBackground(ctx context.Context, cmd string, opts ExecOptions) (string, error) {
+	if err := backgroundStdin(opts); err != nil {
+		return "", err
+	}
 	// THE LAST JOB'S RECORD GOES BEFORE THIS ONE STARTS, so a start failing part
 	// way leaves this job with none, never with that one's.
 	if err := removeRecord(b.layout, startRecord); err != nil {
 		localLog.Warn("local_sandbox_job_start_unremoved", "sandbox_id", b.layout.id, "error", err.Error())
 	}
-	args, err := b.execArgv(startJob(cmd), opts)
+	args, done, err := b.execArgv(startJob(cmd), opts)
 	if err != nil {
 		return "", err
 	}
 	result, err := runHost(ctx, b.cli.command(0, args...))
+	done()
 	if err != nil {
 		return "", err
 	}
@@ -992,7 +1027,9 @@ func (b *containerBox) WriteFileStaged(ctx context.Context, path string, content
 	return b.WriteStreamStaged(ctx, path, bytes.NewReader(content), stage)
 }
 
-// WriteStreamStaged is [containerBox.WriteStream] through the staged file stage.
+// WriteStreamStaged is [containerBox.WriteStream] through the staged file stage:
+// a home file's write, refused where its mode grants no write and keeping
+// the mode of the file it replaces ([homeReplaced]).
 func (b *containerBox) WriteStreamStaged(ctx context.Context, path string, content io.Reader, stage string) error {
 	rel, err := b.homeRel(path)
 	if err != nil {
@@ -1005,9 +1042,10 @@ func (b *containerBox) WriteStreamStaged(ctx context.Context, path string, conte
 	if err := stagedBeside(path, rel, at); err != nil {
 		return err
 	}
-	return b.writeAt(ctx, path, rel, content, func(root *os.Root, name string, content io.Reader) error {
-		return hostbox.ReplaceFileStaged(root, name, at, content)
-	})
+	if err := homeReadOnlyIn(b.layout, path, rel); err != nil {
+		return err
+	}
+	return b.writeAt(ctx, path, rel, content, homeReplaced(b.layout.id, path, filepath.Dir(path), at))
 }
 
 // writeAt is a write of path, rel in the home, by replace once its directory
@@ -1096,7 +1134,12 @@ func (b *containerBox) OpenRange(ctx context.Context, path string, off, n int64)
 // ([openRegularIn]). The home is closed once the file is open; the open file
 // holds no path anything could move.
 func openHomeFile(l boxLayout, rel, path string) (io.ReadCloser, error) {
-	f, err := openHomeRegular(l, rel)
+	return openFileBy(l, path, func() (*os.File, error) { return openHomeRegular(l, rel) })
+}
+
+// openFileBy is [openHomeFile] of the file open opens.
+func openFileBy(l boxLayout, path string, open func() (*os.File, error)) (io.ReadCloser, error) {
+	f, err := open()
 	switch {
 	case absent(err):
 		return absentFile(), nil
@@ -1114,7 +1157,12 @@ func openHomeFile(l boxLayout, rel, path string) (io.ReadCloser, error) {
 // home: the file's last n bytes as its size stood at the open, a SECTION for
 // [readHomeTail]'s reason, closed with the file.
 func openHomeTail(l boxLayout, rel, path string, n int64) (io.ReadCloser, int64, error) {
-	f, err := openHomeRegular(l, rel)
+	return openTailBy(l, path, n, func() (*os.File, error) { return openHomeRegular(l, rel) })
+}
+
+// openTailBy is [openHomeTail] of the file open opens.
+func openTailBy(l boxLayout, path string, n int64, open func() (*os.File, error)) (io.ReadCloser, int64, error) {
+	f, err := open()
 	switch {
 	case absent(err):
 		return absentFile(), 0, nil
@@ -1133,7 +1181,13 @@ func openHomeTail(l boxLayout, rel, path string, n int64) (io.ReadCloser, int64,
 // SECTION for [readHomeTail]'s reason, closed with the file. An offset at or
 // past that size is nothing, with the size.
 func openHomeRange(l boxLayout, rel, path string, off, n int64) (io.ReadCloser, int64, error) {
-	f, err := openHomeRegular(l, rel)
+	return openRangeBy(l, path, off, n, func() (*os.File, error) { return openHomeRegular(l, rel) })
+}
+
+// openRangeBy is [openHomeRange] of the file open opens.
+func openRangeBy(l boxLayout, path string, off, n int64, open func() (*os.File, error)) (io.ReadCloser, int64,
+	error) {
+	f, err := open()
 	switch {
 	case absent(err):
 		return absentFile(), 0, nil
@@ -1204,7 +1258,12 @@ func readHomeFile(l boxLayout, rel, path string, limit int) ([]byte, error) {
 // a SECTION to that size, so bytes written after the open are not read.
 // Refused past limit as [readHomeFile] refuses it, the file closed.
 func openHomeWhole(l boxLayout, rel, path string, limit int) (io.ReadCloser, int64, error) {
-	f, err := openHomeRegular(l, rel)
+	return openWholeBy(l, path, limit, func() (*os.File, error) { return openHomeRegular(l, rel) })
+}
+
+// openWholeBy is [openHomeWhole] of the file open opens.
+func openWholeBy(l boxLayout, path string, limit int, open func() (*os.File, error)) (io.ReadCloser, int64, error) {
+	f, err := open()
 	switch {
 	case absent(err):
 		return absentFile(), 0, nil

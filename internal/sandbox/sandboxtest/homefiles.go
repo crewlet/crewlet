@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -16,12 +18,13 @@ import (
 )
 
 // HomeFiles drives the file contract for a HOME FILE kept as a link
-// ([sandbox.HomeFiles]): a link in the home is read and written where it
-// leads, through the contract, and every other link stays refused.
+// ([sandbox.HomeFiles]): a link in the home is read and written wherever it
+// leads, through the contract in the home and by the box's own reach beyond
+// it; only a link into the work directory, or past 40 links, is refused.
 //
 // ONE SUITE FOR EVERY BACKEND, the twin included, as [Box] is: each resolves a
 // link in its own box and accesses its own files. fresh is as [Box]'s, its
-// [InPlace] with Link and Pipe.
+// [InPlace] with Link, Pipe, Peek, Plant, Chmod and Mode.
 func HomeFiles(t *testing.T, fresh func(t *testing.T) (sandbox.Sandbox, InPlace)) {
 	t.Helper()
 	cases := []struct {
@@ -32,10 +35,19 @@ func HomeFiles(t *testing.T, fresh func(t *testing.T) (sandbox.Sandbox, InPlace)
 		{"EveryReadOfAHomeFileFollowsItsLink", testEveryReadOfAHomeFileFollowsItsLink},
 		{"AWriteUnderALinkedDirectoryMakesWhatIsMissing", testAWriteUnderALinkedDirectoryMakesWhatIsMissing},
 		{"AWriteThroughALinkLeadingToNothingLandsWhereItLeads", testAWriteThroughALinkLeadingToNothingLandsWhereItLeads},
-		{"ALinkOutOfTheHomeIsRefusedSayingWhereItLeads", testALinkOutOfTheHomeIsRefusedSayingWhereItLeads},
+		{"ALinkOutOfTheHomeIsFollowedWhereverItLeads", testALinkOutOfTheHomeIsFollowedWhereverItLeads},
+		{"AWriteToAReadOnlyTargetFailsByName", testAWriteToAReadOnlyTargetFailsByName},
+		{"AWriteInADirectoryTheBoxCannotWriteFailsByName", testAWriteInADirectoryTheBoxCannotWriteFailsByName},
+		{"ADirectoryAWriteMakesIsTheBoxUsersOwn", testADirectoryAWriteMakesIsTheBoxUsersOwn},
+		{"ATargetOutOfTheHomeThatIsNoFileIsRefused", testATargetOutOfTheHomeThatIsNoFileIsRefused},
+		{"AChainOutOfTheHomeIsFollowedThrough40LinksAndNoMore", testAChainOutOfTheHomeIsFollowedThrough40LinksAndNoMore},
+		{"AStreamOutOfTheHomeReadsWhatTheFileGrows", testAStreamOutOfTheHomeReadsWhatTheFileGrows},
+		{"AKilledWriteOutOfTheHomeIsClearedByItsRecord", testAKilledWriteOutOfTheHomeIsClearedByItsRecord},
+		{"AStreamOutOfTheHomeWhoseSourceBreaksLeavesNoStage", testAStreamOutOfTheHomeWhoseSourceBreaksLeavesNoStage},
 		{"ALinkIntoTheWorkDirectoryIsRefused", testALinkIntoTheWorkDirectoryIsRefused},
 		{"APathInTheWorkDirectoryIsNeverResolved", testAPathInTheWorkDirectoryIsNeverResolved},
 		{"ALinkLoopIsRefused", testALinkLoopIsRefused},
+		{"ALinkWhoseTargetHoldsANewlineIsRefusedByName", testALinkWhoseTargetHoldsANewlineIsRefusedByName},
 		{"ARefusalNoLinkMadeIsTheBoxsOwn", testARefusalNoLinkMadeIsTheBoxsOwn},
 		{"ALinkSwappedInAfterTheResolveIsRefused", testALinkSwappedInAfterTheResolveIsRefused},
 		{"AStaleTargetIsResolvedAgainOnceAndNoMore", testAStaleTargetIsResolvedAgainOnceAndNoMore},
@@ -44,6 +56,7 @@ func HomeFiles(t *testing.T, fresh func(t *testing.T) (sandbox.Sandbox, InPlace)
 		{"AFailedWritesLeftStageIsClearedByItsRecord", testAFailedWritesLeftStageIsClearedByItsRecord},
 		{"AnotherWritersStageSurvivesAWriteAndAClear", testAnotherWritersStageSurvivesAWriteAndAClear},
 		{"AClearOfRecordsReachedThroughALinkIsRefused", testAClearOfRecordsReachedThroughALinkIsRefused},
+		{"AClearTakesNoStageInTheWorkDirectory", testAClearTakesNoStageInTheWorkDirectory},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -60,6 +73,17 @@ type StagedWrites interface {
 	WriteStreamStaged(ctx context.Context, path string, content io.Reader, stage string) error
 }
 
+// BeyondHome is a box's reach of a file beyond its home ([sandbox.HomeFiles]
+// follows a home file's link there), which a box that wraps another
+// forwards.
+type BeyondHome interface {
+	OpenWholeOutside(ctx context.Context, path string) (io.ReadCloser, int64, error)
+	OpenFileOutside(ctx context.Context, path string) (io.ReadCloser, error)
+	OpenTailOutside(ctx context.Context, path string, n int64) (io.ReadCloser, int64, error)
+	OpenRangeOutside(ctx context.Context, path string, off, n int64) (io.ReadCloser, int64, error)
+	WriteOutsideStaged(ctx context.Context, path string, content io.Reader, stage string) error
+}
+
 // homeAskedVar is the variable a home file's resolution is handed: an exec
 // carrying it is one, and [watched] counts no other.
 const homeAskedVar = "CREWLET_HOME_FILE"
@@ -73,7 +97,8 @@ const homeAskedVar = "CREWLET_HOME_FILE"
 type watched struct {
 	sandbox.Sandbox
 	staged               StagedWrites
-	work                 string
+	beyond               BeyondHome
+	work, home           string
 	mu                   sync.Mutex
 	execs, reads, writes int
 	after, every         func()
@@ -130,6 +155,32 @@ func (w *watched) WriteStreamStaged(ctx context.Context, path string, content io
 	return w.landing(stage, w.staged.WriteStreamStaged(ctx, path, content, stage))
 }
 
+func (w *watched) OpenWholeOutside(ctx context.Context, path string) (io.ReadCloser, int64, error) {
+	w.mu.Lock()
+	w.reads++
+	w.mu.Unlock()
+	return w.beyond.OpenWholeOutside(ctx, path)
+}
+
+func (w *watched) OpenFileOutside(ctx context.Context, path string) (io.ReadCloser, error) {
+	return w.beyond.OpenFileOutside(ctx, path)
+}
+
+func (w *watched) OpenTailOutside(ctx context.Context, path string, n int64) (io.ReadCloser, int64, error) {
+	return w.beyond.OpenTailOutside(ctx, path, n)
+}
+
+func (w *watched) OpenRangeOutside(ctx context.Context, path string, off, n int64) (io.ReadCloser, int64, error) {
+	return w.beyond.OpenRangeOutside(ctx, path, off, n)
+}
+
+func (w *watched) WriteOutsideStaged(ctx context.Context, path string, content io.Reader, stage string) error {
+	if err := w.staging(ctx, stage, content); err != nil {
+		return err
+	}
+	return w.landing(stage, w.beyond.WriteOutsideStaged(ctx, path, content, stage))
+}
+
 // landing keeps stage among the landed writes' where err is nil, and is err.
 func (w *watched) landing(stage string, err error) error {
 	if err == nil {
@@ -158,8 +209,14 @@ func (w *watched) staging(ctx context.Context, stage string, content io.Reader) 
 		return nil
 	}
 	got, err := io.ReadAll(content)
-	if err == nil {
+	switch {
+	case err != nil:
+	case strings.HasPrefix(stage, w.home):
 		err = w.Sandbox.WriteFile(ctx, stage, got)
+	default:
+		// Beyond the home the contract writes nothing: the stage is left by
+		// the box's own reach there, through a stage of its own beside it.
+		err = w.beyond.WriteOutsideStaged(ctx, stage, bytes.NewReader(got), stage+".cut")
 	}
 	if err != nil {
 		panic(fmt.Sprintf("leaving the stage %s of a cut write: %v", stage, err))
@@ -223,7 +280,12 @@ func homeFiles(t *testing.T, box sandbox.Sandbox) (*watched, *sandbox.HomeFiles)
 	if !ok {
 		t.Fatalf("a %T stages no write under a name its caller gives", box)
 	}
-	w := &watched{Sandbox: box, staged: staged, work: homePath(box, ".crewlet") + "/"}
+	beyond, ok := box.(BeyondHome)
+	if !ok {
+		t.Fatalf("a %T reaches no file beyond its home", box)
+	}
+	w := &watched{Sandbox: box, staged: staged, beyond: beyond, work: homePath(box, ".crewlet") + "/",
+		home: homePath(box, "")}
 	h, err := sandbox.NewHomeFiles(w, homePath(box, ".crewlet"))
 	if err != nil {
 		t.Fatal(err)
@@ -321,11 +383,18 @@ func testAHomeFileIsReadAndWrittenWhereItsLinkLeads(t *testing.T, box sandbox.Sa
 // Mutation: leave one of the reads on the box's own contract.
 func testEveryReadOfAHomeFileFollowsItsLink(t *testing.T, box sandbox.Sandbox, edit InPlace) {
 	_, h := homeFiles(t, box)
-	ctx := t.Context()
 	whole := pattern(1000)
 	write(t, box, homePath(box, "dotfiles/agent/events.jsonl"), whole)
 	edit.Link(t, homePath(box, ".agent/events.jsonl"), homePath(box, "dotfiles/agent/events.jsonl"))
-	asked := homePath(box, ".agent/events.jsonl")
+	everyRead(t, h, homePath(box, ".agent/events.jsonl"), whole)
+}
+
+// everyRead holds every read of asked through h to whole, its target's
+// content: the whole read, the whole open, the stream, the tail and its
+// stream, and a range, each sized as the target.
+func everyRead(t *testing.T, h *sandbox.HomeFiles, asked string, whole []byte) {
+	t.Helper()
+	ctx := t.Context()
 	streamed := func(name string, r io.ReadCloser, size int64, err error, want []byte) {
 		t.Helper()
 		if err != nil {
@@ -347,14 +416,47 @@ func testEveryReadOfAHomeFileFollowsItsLink(t *testing.T, box sandbox.Sandbox, e
 	r, err = h.OpenFile(ctx, asked)
 	streamed("OpenFile", r, int64(len(whole)), err, whole)
 	tail, err := h.ReadTail(ctx, asked, 10)
-	if err != nil || !bytes.Equal(tail.Data, whole[990:]) || tail.Size != int64(len(whole)) {
+	if err != nil || !bytes.Equal(tail.Data, whole[len(whole)-10:]) || tail.Size != int64(len(whole)) {
 		t.Errorf("ReadTail through the link = %d bytes of %d, %v; want the target's last 10 of %d",
 			len(tail.Data), tail.Size, err, len(whole))
 	}
 	r, size, err = h.OpenTail(ctx, asked, 10)
-	streamed("OpenTail", r, size, err, whole[990:])
+	streamed("OpenTail", r, size, err, whole[len(whole)-10:])
 	r, size, err = h.OpenRange(ctx, asked, 100, 50)
 	streamed("OpenRange", r, size, err, whole[100:150])
+}
+
+// growingBytes is more than every buffer between a box's read and its reader
+// holds (a pipe, a stream's frames, a socket's), so the read is still short
+// of the file's end when the file grows.
+const growingBytes = 24 << 20
+
+// A STREAM OUT OF THE HOME READS WHAT THE FILE GROWS, as one in it does: an
+// OpenFile through a link out of the home reads to the end the file has when
+// the read gets there, never the size it had at the open.
+//
+// Mutation: read beyond the home as a range to the open's size, and the
+// appended bytes are missed.
+func testAStreamOutOfTheHomeReadsWhatTheFileGrows(t *testing.T, box sandbox.Sandbox, edit InPlace) {
+	_, h := homeFiles(t, box)
+	whole, more := pattern(growingBytes), []byte("appended after the open\n")
+	edit.Plant(t, beyond(box, "agent/events.jsonl"), whole)
+	edit.Link(t, homePath(box, ".agent/events.jsonl"), beyond(box, "agent/events.jsonl"))
+	r, err := h.OpenFile(t.Context(), homePath(box, ".agent/events.jsonl"))
+	if err != nil {
+		t.Fatalf("OpenFile through the link: %v", err)
+	}
+	defer func() { _ = r.Close() }()
+	head := make([]byte, 1024)
+	if _, err = io.ReadFull(r, head); err != nil {
+		t.Fatalf("reading the stream's start: %v", err)
+	}
+	edit.Append(t, beyond(box, "agent/events.jsonl"), more)
+	rest, err := io.ReadAll(r)
+	if err != nil || !bytes.Equal(append(head, rest...), append(whole, more...)) {
+		t.Errorf("the stream read %d bytes (%v), want the %d the file held once grown, its last %q",
+			len(head)+len(rest), err, len(whole)+len(more), more)
+	}
 }
 
 // A WRITE UNDER A LINKED DIRECTORY MAKES WHAT IS MISSING IN THE TARGET: the
@@ -409,50 +511,320 @@ func testAWriteThroughALinkLeadingToNothingLandsWhereItLeads(t *testing.T, box s
 	}
 }
 
-// A LINK OUT OF THE HOME IS REFUSED, SAYING WHERE IT LEADS and what to do: keep
-// the file under the home. Neither read nor write reaches the target, whether
-// the link is at the file or on its way, relative or absolute.
+// beyond is rel in a directory beside the box's home, spelled from the home
+// ("~/../outside/rel"), so every box's edits and the links a case makes reach
+// the same place: the person's files out of the home.
+func beyond(box sandbox.Sandbox, rel string) string { return homePath(box, "../outside/"+rel) }
+
+// A LINK OUT OF THE HOME IS FOLLOWED WHEREVER IT LEADS, at the file or on its
+// way, relative or absolute: every read reads the target, a write and a
+// stream replace it, the link kept and no stage left beside it.
 //
-// Mutation: follow a target out of the home, or refuse it without the link,
-// where it leads or the remedy.
-func testALinkOutOfTheHomeIsRefusedSayingWhereItLeads(t *testing.T, box sandbox.Sandbox, edit InPlace) {
-	for _, c := range []struct{ name, asked, link, target string }{
-		{"at the file", ".kimi-code/mcp.json", ".kimi-code/mcp.json", "../../outside/mcp.json"},
-		{"relative, on the way", ".kimi/mcp.json", ".kimi", "../outside"},
-		{"absolute, on the way", ".qwen/mcp.json", ".qwen", homePath(box, "../outside")},
+// Mutation: refuse a target beyond the home, reach it through the box's own
+// contract, or write the link's own path, and a row goes red.
+func testALinkOutOfTheHomeIsFollowedWhereverItLeads(t *testing.T, box sandbox.Sandbox, edit InPlace) {
+	for _, c := range []struct{ name, asked, link, target, file string }{
+		{"relative, at the file", ".kimi-code/mcp.json", ".kimi-code/mcp.json", "../../outside/kimi/mcp.json",
+			"kimi/mcp.json"},
+		{"absolute, at the file", ".nix/mcp.json", ".nix/mcp.json", beyond(box, "nix/mcp.json"), "nix/mcp.json"},
+		{"relative, on the way", ".grok/mcp.json", ".grok", "../outside/grok", "grok/mcp.json"},
+		{"absolute, on the way", ".qwen/mcp.json", ".qwen", beyond(box, "qwen"), "qwen/mcp.json"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			_, h := homeFiles(t, box)
+			w, h := homeFiles(t, box)
+			whole := pattern(1000)
+			edit.Plant(t, beyond(box, c.file), whole)
 			asked := homePath(box, c.asked)
 			edit.Link(t, homePath(box, c.link), c.target)
-			words := []string{asked, "outside/mcp.json", "~/dotfiles", "~/.crewlet"}
-			if got, err := h.ReadFile(t.Context(), asked); !refusedFor(err, sandbox.PathOutside, words...) ||
-				got != nil {
-				t.Errorf("ReadFile of a link out of the home = %q, %v; want it refused as leading out, naming %q",
-					got, err, words)
+			everyRead(t, h, asked, whole)
+			for _, how := range []string{"WriteFile", "WriteStream"} {
+				if err := writeAs(t.Context(), h, how, asked, how); err != nil {
+					t.Errorf("%s through the link: %v", how, err)
+				} else if got, _ := edit.Peek(t, beyond(box, c.file)); string(got) != how {
+					t.Errorf("the target holds %q after a %s through the link, want %q", got, how, how)
+				}
 			}
-			if err := h.WriteFile(t.Context(), asked, []byte("x")); !refusedFor(err, sandbox.PathOutside, words...) {
-				t.Errorf("WriteFile of a link out of the home = %v; want it refused as leading out, naming %q",
-					err, words)
+			if _, err := box.ReadFile(t.Context(), asked); !linkRefused(err) {
+				t.Errorf("the box's own read of %s = %v, want it refused: the writes replaced the link", asked, err)
 			}
-			if err := h.WriteStream(t.Context(), asked, strings.NewReader("x")); !refusedFor(err,
-				sandbox.PathOutside, words...) {
-				t.Errorf("WriteStream of a link out of the home = %v; want it refused as leading out, naming %q",
-					err, words)
+			w.mu.Lock()
+			stages := slices.Clone(w.stages)
+			w.mu.Unlock()
+			beyondStages := 0
+			for _, stage := range stages {
+				if !strings.HasPrefix(stage, w.home) {
+					beyondStages++
+				}
+				if got, there := edit.Peek(t, stage); there {
+					t.Errorf("a write through the link left its stage %s holding %q", stage, got)
+				}
 			}
-			if got, there := edit.Peek(t, homePath(box, "../outside/mcp.json")); there {
-				t.Errorf("a write through the link put %q out of the home", got)
+			if beyondStages != 2 {
+				t.Errorf("the writes staged at %q, want one stage beyond the home each", stages)
 			}
 		})
 	}
 }
 
-// A LINK INTO THE WORK DIRECTORY IS REFUSED as one out of the home is, at the
-// file or, absolute, on its way: a home file must not read or forge the
-// engine's own records. (A relative link on the way is the box's own to
-// follow, as it follows one anywhere in the home.)
+// A WRITE TO A READ-ONLY TARGET FAILS BY NAME, the target untouched, in the
+// home or beyond it, at the link's end or a plain file: one whose mode grants
+// no write (a /nix/store file) is not replaced, though its directory would
+// let it be. The mode decides, never the box user's access, so a box whose
+// exec runs as root refuses it too, and a file whose owner may not write it
+// but its group may is written, its mode kept. It is judged before what it
+// is: a read-only pipe is refused as read-only.
 //
-// Mutation: judge the target by the home alone.
+// Mutation: judge by access, replace the target whatever its mode, or look
+// at what it is first, and a row goes red.
+func testAWriteToAReadOnlyTargetFailsByName(t *testing.T, box sandbox.Sandbox, edit InPlace) {
+	_, h := homeFiles(t, box)
+	for _, c := range []struct{ name, asked, target string }{
+		{"beyond, at a link's end", homePath(box, ".config/ro/settings.json"), beyond(box, "ro/settings.json")},
+		{"in the home, at a link's end", homePath(box, ".config/rolink"), homePath(box, "rotarget")},
+		{"in the home, a plain file", homePath(box, ".config/roplain"), ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			target := c.target
+			if target == "" {
+				target = c.asked
+			} else {
+				edit.Link(t, c.asked, target)
+			}
+			edit.Plant(t, target, []byte("seed"))
+			edit.Chmod(t, target, 0o444)
+			for _, how := range []string{"WriteFile", "WriteStream"} {
+				if err := writeAs(t.Context(), h, how, c.asked, how); !refusedFor(err, sandbox.PathDenied, "read-only",
+					"writable") {
+					t.Errorf("%s of a read-only target = %v; want it refused by name, saying what to do", how, err)
+				}
+			}
+			if got, _ := edit.Peek(t, target); string(got) != "seed" {
+				t.Errorf("the read-only target holds %q, want it untouched", got)
+			}
+			if got, err := h.ReadFile(t.Context(), c.asked); err != nil || string(got) != "seed" {
+				t.Errorf("ReadFile of the read-only target = %q, %v; want it read", got, err)
+			}
+		})
+	}
+	edit.Pipe(t, beyond(box, "ro/pipe"))
+	edit.Chmod(t, beyond(box, "ro/pipe"), 0o444)
+	edit.Link(t, homePath(box, ".config/ropipe"), beyond(box, "ro/pipe"))
+	if err := h.WriteFile(t.Context(), homePath(box, ".config/ropipe"), []byte("x")); !refusedFor(err,
+		sandbox.PathDenied, "read-only") {
+		t.Errorf("WriteFile of a read-only pipe = %v; want it refused as read-only, before what it is", err)
+	}
+	for _, mode := range []fs.FileMode{0o464, 0o640} {
+		for at, target := range map[string]string{"beyond": beyond(box, "kept/settings.json"),
+			"in the home": homePath(box, "kept/settings.json")} {
+			asked := homePath(box, ".config/kept-"+strconv.Itoa(int(mode))+"-"+strings.ReplaceAll(at, " ", "-"))
+			edit.Plant(t, target, []byte("seed"))
+			edit.Link(t, asked, target)
+			edit.Chmod(t, target, mode)
+			for _, how := range []string{"WriteFile", "WriteStream"} {
+				if err := writeAs(t.Context(), h, how, asked, how); err != nil {
+					t.Errorf("%s of a %s target of mode %v = %v; want it written, its mode granting a write",
+						how, at, mode, err)
+				}
+				if got := edit.Mode(t, target); got != mode {
+					t.Errorf("after a %s, the %s target's mode is %v, want %v kept", how, at, got, mode)
+				}
+			}
+			if got, _ := edit.Peek(t, target); string(got) != "WriteStream" {
+				t.Errorf("the %s target of mode %v holds %q, want the last write", at, mode, got)
+			}
+		}
+	}
+}
+
+// A DIRECTORY A WRITE MAKES IS THE BOX USER'S OWN, mode 0700, on every
+// backend, in the home and beyond it: a link leading to nothing is written
+// where it leads, and what the write makes there opens to nobody else.
+//
+// Mutation: make the directories under the box's umask, and a row goes red.
+func testADirectoryAWriteMakesIsTheBoxUsersOwn(t *testing.T, box sandbox.Sandbox, edit InPlace) {
+	_, h := homeFiles(t, box)
+	for at, target := range map[string]string{"beyond": beyond(box, "made/deep"), "in the home": "made/deep"} {
+		asked := homePath(box, ".made-"+strings.ReplaceAll(at, " ", "-"))
+		edit.Link(t, asked, target)
+		if err := h.WriteFile(t.Context(), asked+"/f", []byte("w")); err != nil {
+			t.Fatalf("WriteFile through a link %s leading to nothing: %v", at, err)
+		}
+		made := target
+		if !strings.HasPrefix(made, "/") {
+			made = homePath(box, made)
+		}
+		for _, dir := range []string{made[:strings.LastIndex(made, "/")], made} {
+			if got := edit.Mode(t, dir); got != 0o700 {
+				t.Errorf("the write %s made %s with mode %v, want 0700", at, dir, got)
+			}
+		}
+	}
+}
+
+// A WRITE IN A DIRECTORY THE BOX CANNOT WRITE FAILS BY NAME: a write stages
+// beside the file it replaces, so a writable target whose directory the
+// box's user cannot write is refused naming the directory, never written in
+// place, where a reader could find it half written.
+//
+// Mutation: write the target in place where its directory refuses a stage.
+func testAWriteInADirectoryTheBoxCannotWriteFailsByName(t *testing.T, box sandbox.Sandbox, edit InPlace) {
+	_, h := homeFiles(t, box)
+	target := beyond(box, "locked/settings.json")
+	edit.Plant(t, target, []byte("seed"))
+	if !edit.Chmod(t, beyond(box, "locked"), 0o500) {
+		return // root writes any directory
+	}
+	asked := homePath(box, ".config/locked/settings.json")
+	edit.Link(t, asked, target)
+	for _, how := range []string{"WriteFile", "WriteStream"} {
+		if err := writeAs(t.Context(), h, how, asked, how); !refusedFor(err, sandbox.PathDenied, asked, "locked",
+			"cannot be written") {
+			t.Errorf("%s in a directory the box cannot write = %v; want it refused naming the directory", how, err)
+		}
+	}
+	if got, _ := edit.Peek(t, target); string(got) != "seed" {
+		t.Errorf("the target holds %q, want it untouched", got)
+	}
+}
+
+// A TARGET OUT OF THE HOME THAT IS NO FILE IS REFUSED as what it is, read or
+// written, never opened to wait on: a named pipe the link leads to.
+//
+// Mutation: open the target without the box's checks, and the read waits on
+// the pipe's writer, or the write replaces it.
+func testATargetOutOfTheHomeThatIsNoFileIsRefused(t *testing.T, box sandbox.Sandbox, edit InPlace) {
+	_, h := homeFiles(t, box)
+	asked := homePath(box, ".config/pipe")
+	edit.Pipe(t, beyond(box, "pipe"))
+	edit.Link(t, asked, beyond(box, "pipe"))
+	if got, err := h.ReadFile(t.Context(), asked); !errors.Is(err, sandbox.ErrNotRegularFile) || got != nil {
+		t.Errorf("ReadFile of a pipe out of the home = %q, %v; want it refused as no file", got, err)
+	}
+	for _, how := range []string{"WriteFile", "WriteStream"} {
+		if err := writeAs(t.Context(), h, how, asked, how); !errors.Is(err, sandbox.ErrNotRegularFile) {
+			t.Errorf("%s of a pipe out of the home = %v; want it refused as no file", how, err)
+		}
+	}
+}
+
+// A CHAIN OUT OF THE HOME IS FOLLOWED THROUGH 40 LINKS AND NO MORE, as the
+// kernel follows one: the 41st is refused as a loop, read or written.
+//
+// Mutation: bound the resolution's hops lower, or not at all.
+func testAChainOutOfTheHomeIsFollowedThrough40LinksAndNoMore(t *testing.T, box sandbox.Sandbox, edit InPlace) {
+	_, h := homeFiles(t, box)
+	for _, n := range []int{40, 41} {
+		dir := beyond(box, "chain"+strconv.Itoa(n))
+		edit.Plant(t, dir+"/f", []byte("end"))
+		asked := homePath(box, ".chain"+strconv.Itoa(n))
+		edit.Link(t, asked, dir+"/c1")
+		for i := 1; i < n-1; i++ {
+			edit.Link(t, dir+"/c"+strconv.Itoa(i), "c"+strconv.Itoa(i+1))
+		}
+		edit.Link(t, dir+"/c"+strconv.Itoa(n-1), "f")
+		got, err := h.ReadFile(t.Context(), asked)
+		werr := h.WriteFile(t.Context(), asked, []byte("x"))
+		switch {
+		case n == 40 && (err != nil || string(got) != "end" || werr != nil):
+			t.Errorf("a chain of 40 links read %q, %v and wrote %v; want it followed", got, err, werr)
+		case n == 41 && (!refusedFor(err, sandbox.PathLoops, asked) || !refusedFor(werr, sandbox.PathLoops, asked)):
+			t.Errorf("a chain of 41 links read %q, %v and wrote %v; want both refused as looping", got, err, werr)
+		}
+	}
+}
+
+// A LINK WHOSE TARGET HOLDS A NEWLINE IS REFUSED BY NAME, read or written,
+// never followed: the box answers its resolution in lines, so such a target
+// could make it answer another path.
+//
+// Mutation: let the resolution follow it, and the answer is misread.
+func testALinkWhoseTargetHoldsANewlineIsRefusedByName(t *testing.T, box sandbox.Sandbox, edit InPlace) {
+	_, h := homeFiles(t, box)
+	asked := homePath(box, ".nl/f")
+	edit.Link(t, homePath(box, ".nl"), homePath(box, "real")+"\n"+homePath(box, "other"))
+	if got, err := h.ReadFile(t.Context(), asked); !refusedFor(err, sandbox.PathDenied, "newline") {
+		t.Errorf("ReadFile through a link whose target holds a newline = %q, %v; want it refused by name", got, err)
+	}
+	for _, how := range []string{"WriteFile", "WriteStream"} {
+		if err := writeAs(t.Context(), h, how, asked, how); !refusedFor(err, sandbox.PathDenied, "newline") {
+			t.Errorf("%s through a link whose target holds a newline = %v; want it refused by name", how, err)
+		}
+	}
+}
+
+// A KILLED WRITE OUT OF THE HOME IS CLEARED BY ITS RECORD: its stage, beside
+// the target, is recorded before it exists, so the next launch's clear, a
+// new wrapper over the home, removes it and the record, the target whole.
+//
+// Mutation: record only a stage in the home, or clear only one there, and
+// the stage outlives the clear.
+func testAKilledWriteOutOfTheHomeIsClearedByItsRecord(t *testing.T, box sandbox.Sandbox, edit InPlace) {
+	w, h := homeFiles(t, box)
+	target := beyond(box, "killed/settings.json")
+	edit.Plant(t, target, []byte("old"))
+	asked := homePath(box, ".config/killed/settings.json")
+	edit.Link(t, asked, target)
+	for _, how := range []string{"WriteFile", "WriteStream"} {
+		stage := killedWrite(t, w, func() { _ = writeAs(t.Context(), h, how, asked, how) })
+		if got, _ := edit.Peek(t, stage); string(got) != how {
+			t.Fatalf("a %s killed before its rename left %s holding %q, want its content", how, stage, got)
+		}
+		_, next := homeFiles(t, box)
+		if err := next.ClearStaged(t.Context()); err != nil {
+			t.Fatalf("ClearStaged after the killed %s: %v", how, err)
+		}
+		if got, there := edit.Peek(t, stage); there {
+			t.Errorf("the clear left %s holding %q", stage, got)
+		}
+		if got, _ := edit.Peek(t, target); string(got) != "old" {
+			t.Errorf("a %s killed before its rename left the target holding %q, want %q", how, got, "old")
+		}
+	}
+	if got, there := edit.Peek(t, homePath(box, ".crewlet/home-staged")); there {
+		t.Errorf("the clear left the records: %q", got)
+	}
+}
+
+// A STREAM OUT OF THE HOME WHOSE SOURCE BREAKS LEAVES NO STAGE: the box's
+// exec fails for its input, after the script made and filled its stage, and
+// the write still removes that stage by what the script said, never leaving
+// it to the next launch's clear; the target is as it was.
+//
+// Mutation: answer nothing the failed exec said, and its stage stays.
+func testAStreamOutOfTheHomeWhoseSourceBreaksLeavesNoStage(t *testing.T, box sandbox.Sandbox, edit InPlace) {
+	w, h := homeFiles(t, box)
+	target := beyond(box, "broken/settings.json")
+	edit.Plant(t, target, []byte("old"))
+	asked := homePath(box, ".config/broken/settings.json")
+	edit.Link(t, asked, target)
+	w.mu.Lock()
+	w.stages = nil
+	w.mu.Unlock()
+	broken := &brokenSource{head: pieces{rest: pattern(wholeReadBytes / 2), size: streamPiece}}
+	if err := h.WriteStream(t.Context(), asked, broken); err == nil {
+		t.Fatal("a stream out of the home whose source broke off succeeded")
+	}
+	w.mu.Lock()
+	stages := slices.Clone(w.stages)
+	w.mu.Unlock()
+	if len(stages) != 1 {
+		t.Fatalf("the broken stream staged at %q, want one stage", stages)
+	}
+	if got, there := edit.Peek(t, stages[0]); there {
+		t.Errorf("the broken stream left its stage %s holding %d bytes", stages[0], len(got))
+	}
+	if got, _ := edit.Peek(t, target); string(got) != "old" {
+		t.Errorf("the broken stream left the target holding %q, want %q", got, "old")
+	}
+}
+
+// A LINK INTO THE WORK DIRECTORY IS REFUSED, at the file or, absolute, on its
+// way, saying why: the engine clears ~/.crewlet before every launch and keeps
+// its own records there, so a home file there would be deleted or collide
+// with one; the remedy is to keep it anywhere else. (A relative link on the
+// way is the box's own to follow, as it follows one anywhere in the home.)
+//
+// Mutation: judge the target by the home alone, or follow it.
 func testALinkIntoTheWorkDirectoryIsRefused(t *testing.T, box sandbox.Sandbox, edit InPlace) {
 	for _, c := range []struct{ name, asked, link, target string }{
 		{"at the file", ".codex/auth.json", ".codex/auth.json", "../.crewlet/token"},
@@ -463,17 +835,17 @@ func testALinkIntoTheWorkDirectoryIsRefused(t *testing.T, box sandbox.Sandbox, e
 			write(t, box, homePath(box, ".crewlet/token"), []byte("secret"))
 			asked := homePath(box, c.asked)
 			edit.Link(t, homePath(box, c.link), c.target)
-			if got, err := h.ReadFile(t.Context(), asked); !refusedFor(err, sandbox.PathOutside, asked,
-				"~/.crewlet") || got != nil {
-				t.Errorf("ReadFile of a link into the work directory = %q, %v; want it refused, naming it", got, err)
+			words := []string{asked, "~/.crewlet", "clears", "anywhere else"}
+			if got, err := h.ReadFile(t.Context(), asked); !refusedFor(err, sandbox.PathEngineDir, words...) ||
+				got != nil {
+				t.Errorf("ReadFile of a link into the work directory = %q, %v; want it refused, naming %q", got, err,
+					words)
 			}
-			if err := h.WriteFile(t.Context(), asked, []byte("forged")); !refusedFor(err, sandbox.PathOutside,
-				asked, "~/.crewlet") {
-				t.Errorf("WriteFile of a link into the work directory = %v; want it refused", err)
-			}
-			if err := h.WriteStream(t.Context(), asked, strings.NewReader("forged")); !refusedFor(err,
-				sandbox.PathOutside, asked, "~/.crewlet") {
-				t.Errorf("WriteStream of a link into the work directory = %v; want it refused", err)
+			for _, how := range []string{"WriteFile", "WriteStream"} {
+				if err := writeAs(t.Context(), h, how, asked, "forged"); !refusedFor(err, sandbox.PathEngineDir,
+					words...) {
+					t.Errorf("%s of a link into the work directory = %v; want it refused, naming %q", how, err, words)
+				}
 			}
 			if got := read(t, box, homePath(box, ".crewlet/token")); got != "secret" {
 				t.Errorf("the work directory's file holds %q, want it untouched", got)
@@ -783,6 +1155,42 @@ func testAnotherWritersStageSurvivesAWriteAndAClear(t *testing.T, box sandbox.Sa
 	for _, stage := range landed {
 		if got := read(t, box, stage); got != "planted" {
 			t.Errorf("a clear took %s, where a landed write staged: %q", stage, got)
+		}
+	}
+}
+
+// A CLEAR TAKES NO STAGE IN THE WORK DIRECTORY, however its record names it
+// (relative to the home, absolute, or through a link into it): the files there
+// are the engine's own, and a record a run planted must not remove one. The
+// records themselves go.
+//
+// Mutation: drop the work directory's check from the clear, and the planted
+// records' files go.
+func testAClearTakesNoStageInTheWorkDirectory(t *testing.T, box sandbox.Sandbox, edit InPlace) {
+	_, h := homeFiles(t, box)
+	kept := map[string]string{
+		".crewlet/.crewlet-home-RELATIVE":     ".crewlet/.crewlet-home-RELATIVE",
+		".crewlet/sub/.crewlet-home-ABSOLUTE": homePath(box, ".crewlet/sub/.crewlet-home-ABSOLUTE"),
+		".crewlet/.crewlet-home-LINKED":       "work/.crewlet-home-LINKED",
+	}
+	edit.Link(t, homePath(box, "work"), ".crewlet")
+	n := 0
+	for file, named := range kept {
+		write(t, box, homePath(box, file), []byte("engine's"))
+		n++
+		write(t, box, homePath(box, ".crewlet/home-staged/R"+strconv.Itoa(n)), []byte(named))
+	}
+	if err := h.ClearStaged(t.Context()); err != nil {
+		t.Fatalf("ClearStaged: %v", err)
+	}
+	for file, named := range kept {
+		if got := read(t, box, homePath(box, file)); got != "engine's" {
+			t.Errorf("a clear took %s, which a record named as %s: %q", file, named, got)
+		}
+	}
+	for i := 1; i <= n; i++ {
+		if _, there := edit.Peek(t, homePath(box, ".crewlet/home-staged/R"+strconv.Itoa(i))); there {
+			t.Errorf("a clear left the record R%d", i)
 		}
 	}
 }

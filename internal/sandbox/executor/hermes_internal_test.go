@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -86,6 +87,13 @@ func (w *writeLog) WriteFile(ctx context.Context, p string, content []byte) erro
 func (w *writeLog) WriteFileStaged(ctx context.Context, p string, content []byte, stage string) error {
 	w.paths = append(w.paths, p)
 	return w.FakeSandbox.WriteFileStaged(ctx, p, content, stage)
+}
+
+// WriteOutsideStaged keeps the path as WriteFile does: a home file's write
+// out of the home takes it.
+func (w *writeLog) WriteOutsideStaged(ctx context.Context, p string, content io.Reader, stage string) error {
+	w.paths = append(w.paths, p)
+	return w.FakeSandbox.WriteOutsideStaged(ctx, p, content, stage)
 }
 
 // A HERMES RUN NAMES ITS SESSION ITSELF AND CREATES IT ONLY WHERE IT IS NEW:
