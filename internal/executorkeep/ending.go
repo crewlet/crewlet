@@ -62,13 +62,9 @@ type Ending struct {
 
 	// Delivered reports that the turn's reply reached the party waiting on
 	// it, and DeliveredTo is the surface it was delivered on (a chat
-	// backend, a tracker, `a2a` for a colleague's channel, `meet` for a
-	// colleague in a meet). Answer is the
-	// engine's own outcome of an agent-to-agent ask the turn answered,
-	// where it answered one.
+	// backend, a tracker, `meet` for a colleague in a meet).
 	Delivered   bool   `json:"delivered,omitempty"`
 	DeliveredTo string `json:"delivered_to,omitempty"`
-	Answer      string `json:"answer,omitempty"`
 
 	// DeliveryUnknown says the engine cannot tell whether the reply went:
 	// the turn's record of its calls is incomplete — calls were elided from
@@ -228,7 +224,6 @@ func (e Ending) Validate() error {
 	}{
 		{"decision", e.Decision, WordMaxBytes},
 		{"delivered_to", e.DeliveredTo, WordMaxBytes},
-		{"answer", e.Answer, WordMaxBytes},
 		{"stopped_by", e.StoppedBy, ActorMaxBytes},
 		{"kept_on", e.KeptOn, NodeIDMaxBytes},
 	} {
@@ -363,7 +358,7 @@ func Excerpt(text string, bound int) string {
 func (e Ending) Within() bool {
 	return e.Outcome.Valid() &&
 		len(e.Decision) <= WordMaxBytes && len(e.DeliveredTo) <= WordMaxBytes &&
-		len(e.Answer) <= WordMaxBytes && len(e.StoppedBy) <= ActorMaxBytes &&
+		len(e.StoppedBy) <= ActorMaxBytes &&
 		len(e.KeptOn) <= NodeIDMaxBytes && len(e.CompletedWork) <= CompletedWorkMaxBytes &&
 		len(e.BlockedOn) <= BlockedOnMaxBytes &&
 		len(e.StopReason) <= StopReasonMaxBytes && len(e.Failure) <= FailureMaxBytes &&

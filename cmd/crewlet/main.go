@@ -2056,10 +2056,6 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			// agreed with the fleet, through the reader the collector's duty
 			// resumes from, so one left by a move of the files is none here.
 			Objects: e.Backends(),
-			// The fleet's agent-to-agent authorization record, not this node's:
-			// a channel is opened by the node owning the requester's seat, so
-			// a per-node read would differ by answerer.
-			Channels: e.Backends().Fleet,
 			// The fleet's record of the operating insights it shares (ADR-0119).
 			Insights: e.Backends().Fleet,
 			// The company's limits record, whose notices every member reads.

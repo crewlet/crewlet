@@ -39,8 +39,8 @@
 // against an in-memory set first and refuses with [queue.ErrUnavailable]
 // otherwise. It backstops boot (every mailbox exists before a producer starts)
 // and apply ([Node.EnsureMailboxesFor] before parties are indexed). A producer
-// that spends something first (the scheduler's claim, an agent-to-agent
-// channel) asks [Node.ConfirmMailbox] before it does.
+// that spends something first (the scheduler's claim of a fire) asks
+// [Node.ConfirmMailbox] before it does.
 //
 // # Drain
 //

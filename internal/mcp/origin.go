@@ -15,9 +15,9 @@ import "strings"
 // Callable, Result and Annotations, and re-exports these as it re-exports
 // those, keeping ONE definition.
 const (
-	// OriginBuiltin marks a tool the engine itself ships. The
-	// agent-to-agent tools are builtins too: a2a_ask is registered by the
-	// same walk, so "a2a" is a capability rather than an origin.
+	// OriginBuiltin marks a tool the engine itself ships. The meet tools
+	// are builtins too: call_meet is registered by the same walk, so "meet"
+	// is a capability rather than an origin.
 	OriginBuiltin = "builtin"
 
 	// OriginMCPPrefix prefixes the BARE name of the MCP server serving the

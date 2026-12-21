@@ -186,10 +186,10 @@ func TestTheAskBriefNamesWhomTheParkCanResolve(t *testing.T) {
 // voice, never the seat itself, and nobody for a wake no seat made.
 func TestTheRequesterIsWhoseWakeStartedTheTurn(t *testing.T) {
 	t.Parallel()
-	ask := events.New(types.A2ARequest{ChannelID: "c1", Requester: "cto", Content: "why?"},
-		events.TraceContext{})
-	if got := requesterOf([]*events.Event{ask}, nil, "swe"); got != "cto" {
-		t.Errorf("an ask's requester = %q, want the asking seat", got)
+	call := events.New(types.MeetStart{Seat: "swe", Caller: "cto",
+		Message: types.MeetMessage{Seq: 1, From: "cto", Text: "why?"}}, events.TraceContext{})
+	if got := requesterOf([]*events.Event{call}, nil, "swe"); got != "cto" {
+		t.Errorf("a meet's call's requester = %q, want the calling seat", got)
 	}
 	spoke := []types.InboundInteraction{
 		{Sender: types.CanonicalIdentity{Handle: ""}},
@@ -228,7 +228,7 @@ func TestTheRequesterIsWhoseWakeStartedTheTurn(t *testing.T) {
 // paths share — the park that resolves "requester" reads nothing else.
 func TestALaunchedRunRecordsWhoWokeItsTurn(t *testing.T) {
 	t.Parallel()
-	ref := sandboxTurnRef(t.Context(), &turnctx.Turn{RunID: "run-1", Requester: "ada"}, "SWE", nil)
+	ref := sandboxTurnRef(t.Context(), &turnctx.Turn{RunID: "run-1", Requester: "ada"}, "SWE")
 	if ref.Requester != "ada" {
 		t.Fatalf("the run's turn reference names requester %q, want ada", ref.Requester)
 	}

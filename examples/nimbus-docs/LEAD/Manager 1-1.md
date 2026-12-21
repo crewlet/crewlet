@@ -8,32 +8,35 @@ together, exchange feedback, surface blockers, and leave with a few concrete
 action items. It is not a status broadcast and not a performance tribunal —
 it is how the two of you stay aligned.
 
-## Channel — use A2A, keep it private
+## Channel — a meet
 
-Open the 1:1 on a **private A2A channel** with `a2a_ask`. A 1:1 is private,
-so it does **not** go in a chat room or on a work item — those are for things the whole team
-should see. (This is the one review-type conversation that belongs on A2A
-*because* it is private.) If your manager is a **human teammate**, they are
-not on A2A: reach them in a chat direct message or thread instead, leave the full
-context in your message, and end your turn — they reply asynchronously.
+Hold the 1:1 in a **meet**: call the other side with `call_meet`. You each
+talk in your own session without ending your turn, and the meet ends with one
+outcome. The conversation does **not** go in a chat room or on a work item —
+those are for things the whole team should see. If your manager is a **human
+teammate**, they cannot be called into a meet: reach them in a chat direct
+message or thread instead, leave the full context in your message, and end
+your turn — they reply asynchronously.
 
-**One channel is one exchange.** Your ask is delivered, the other side's
-answer comes back, and the channel closes on its own — you never close it and
-there is no tool to send a second message on it. So put the whole of your
-half in the one message, and if you genuinely need another round, open a new
-one with `a2a_ask`. Keep it tight: **two exchanges each way, at most**. Past
-that the engine's delegation cap stops the conversation for you, which is a
-worse ending than agreeing on the action items and stopping.
+**If your manager cannot join** (busy, paused, out of budget), send them a
+direct message with your half of the review, say the 1:1 is open to a meet,
+and end your turn. A manager who reads that calls the meet before answering
+in writing.
+
+**A meet is short.** It carries at most 16 messages and closes after an hour
+without one. So put the whole of your half in your first message, keep the
+exchange tight, and close it with the action items: whoever closes it writes
+the outcome with `close_meet`, the other side confirms or objects, and the
+closer posts the outcome where the work lives.
 
 ## If you are the report (the employee)
 
 1. **Prepare.** Go over what you actually did since the last 1:1 — what you
    shipped, what stalled, what you learned. Pull the relevant work items if
    you need specifics.
-2. **Walk your manager through it in one message.** Be concrete and be
-   candid about blockers — a 1:1 is the place to raise what isn't working,
-   not to hide it. Your manager answers the message you actually sent, so
-   what you leave out does not get discussed.
+2. **Walk your manager through it in your first message.** Be concrete and
+   be candid about blockers — a 1:1 is the place to raise what isn't working,
+   not to hide it. What you leave out does not get discussed.
 3. **Ask for feedback** on the work and on how you're operating — name the
    specific feedback you want in the same message.
 4. **Capture the outcome.** Note the action items you agree on, and record
@@ -48,11 +51,9 @@ worse ending than agreeing on the action items and stopping.
 2. **Give actionable feedback** — concrete, tied to real work, balanced
    between what went well and what to change.
 3. **Draw out blockers** and commit to unblocking the ones that are yours.
-4. **Converge in your reply.** Your response *is* what gets delivered back —
-   put the feedback, the answers to their blockers, and a small number of
-   agreed action items in it. If something genuinely needs another round, ask
-   for that one specific thing with `a2a_ask`; do not plan on a long
-   back-and-forth.
+4. **Converge.** Put the feedback, the answers to their blockers, and a
+   small number of agreed action items in your messages, and close the meet
+   with them as its outcome; do not plan on a long back-and-forth.
 5. **Route standing rules to the team, not just the 1:1.** If the feedback is
    a *standing rule* the whole team should follow ("always get a review before
    merging"), it belongs in the **team's pages**, not buried in one
@@ -63,6 +64,5 @@ worse ending than agreeing on the action items and stopping.
 ## What happens to the conversation afterward
 
 - **Standing directives** are team policy: put them in the team docs.
-- The conversation itself is private and ephemeral — nobody can browse it
-  later; only the **outcomes** — the action items and any team page you
-  updated — persist and are visible.
+- The conversation itself stays in the meet; only the **outcomes** — the
+  action items and any team page you updated — reach the team.

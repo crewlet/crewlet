@@ -27,8 +27,8 @@ import (
 // EVERY APP, not per seat: the ROLE bounds a seat (no knowledge tools, no page
 // writes), so a permission agreeing with the registry would be a second answer.
 // NEVER ADMIN: an agent rewriting its company or reading every credential and
-// prompt is the blast radius the vocabulary bounds. The seat-only verb
-// (`a2a_ask`) is the table's `seatOnly` row. Grants are a CLONE (no shared list).
+// prompt is the blast radius the vocabulary bounds. A seat-only verb
+// (`meet.call`) is the table's `seatOnly` row. Grants are a CLONE (no shared list).
 func Principal(t *Turn) iam.Principal {
 	seat, err := t.RequireSeat()
 	if err != nil {

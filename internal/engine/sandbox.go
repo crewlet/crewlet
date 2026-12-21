@@ -1524,35 +1524,24 @@ func (e *Engine) resumeTurn(ctx context.Context, in resumeInput) error {
 		published.Suspended = true
 	}
 	e.endSegment(ctx, tel, spend, published, err, charge)
-	// THE COLLEAGUE WHOSE ASK THE TURN TOOK UP IS ANSWERED BY THE SEGMENT
-	// THAT ENDS IT — this one, wherever it ends the turn below — off the ask
-	// its launch wrote onto the run's record: the dispatch frame that saw
-	// the ask answers nothing for a turn that parked (a2a.go). After the
-	// completion above, as on that frame, and only on a way out that ends
-	// the turn: a retry, a hold and a park again leave it to a later segment.
-	answer := func(res turn.Result, err error) colleagueAnswer {
-		return e.answerColleague(ctx, company, answeringRun(in.Run), in.Run.ColleagueAsk, res, err)
-	}
 	// stopped settles the resumed turn as a person's stop ended it: said
-	// (agent_turn_stopped, under the pause that stopped it), its colleague
-	// answered, its end owed on the run's record for the run's ending to
-	// record on the executor log, and the run settled rather than reverted
-	// (below).
+	// (agent_turn_stopped, under the pause that stopped it), its end owed on
+	// the run's record for the run's ending to record on the executor log,
+	// and the run settled rather than reverted (below).
 	//
 	// UNLESS THE STOP WAS DECIDED ON THE RUN this segment's relaunch was
-	// launching ([stoppedByRun]): that stop's own ending answers the
-	// colleague and owes the turn's end, from the run's record, once this
-	// frame has returned and the stop's read has kept the relaunched job's
-	// session ([sandbox.CoordinatorOptions.CloseStopped]); answered here as
-	// well, the colleague was answered twice.
+	// launching ([stoppedByRun]): that stop's own ending owes the turn's end,
+	// from the run's record, once this frame has returned and the stop's read
+	// has kept the relaunched job's session
+	// ([sandbox.CoordinatorOptions.CloseStopped]); owed here as well, the end
+	// was recorded twice.
 	stopped := func(stop error, why string) error {
 		pause, _ := stopOf(stop)
 		role, agentID := seatIdentity(company, in.Turn.Handle())
 		e.observe(ctx, turnStoppedEvent(in.Turn.Handle(), role, agentID,
 			in.Run.TurnID, in.Run.WorkKey, pause, tracing.TraceOf(ctx)))
 		if !stoppedByRun(stop) {
-			answered := answer(res, stop)
-			e.oweExecutorEnd(ctx, in.Run, stoppedEnding(res, resumedReply, stop, answered))
+			e.oweExecutorEnd(ctx, in.Run, stoppedEnding(res, resumedReply, stop))
 		}
 		return fmt.Errorf("%w (%s): %w", sandbox.ErrResumeAbandoned, why, stop)
 	}
@@ -1584,16 +1573,16 @@ func (e *Engine) resumeTurn(ctx context.Context, in resumeInput) error {
 			//
 			// The indicator comes down with it: the run is settled,
 			// the box reclaimed and the record deleted, so nothing is
-			// coming back for this turn — and the colleague is told it
-			// could not be answered, and the executor log how it ended.
-			e.oweExecutorEnd(ctx, in.Run, abandonedEnding(res, resumedReply, answer(res, err), fate.abandon, err))
+			// coming back for this turn — and the executor log is told
+			// how it ended.
+			e.oweExecutorEnd(ctx, in.Run, abandonedEnding(res, resumedReply, fate.abandon, err))
 			return fmt.Errorf("%w (%s): %w", sandbox.ErrResumeAbandoned, fate.abandon, err)
 		}
 		// A RUN WHOSE ENDING IS DECIDED, or whose record is gone, ends the
 		// turn here, as one abandoned, and settles rather than reverts
 		// ([Engine.judgeResumeFailure]).
 		if fate.runEnded {
-			e.oweExecutorEnd(ctx, in.Run, abandonedEnding(res, resumedReply, answer(res, err),
+			e.oweExecutorEnd(ctx, in.Run, abandonedEnding(res, resumedReply,
 				"its relaunch failed, and its run was ended with it", err))
 			return fmt.Errorf("%w (the resumed turn's relaunch failed and its run was ended with it): %w",
 				sandbox.ErrResumeAbandoned, err)
@@ -1661,21 +1650,18 @@ func (e *Engine) resumeTurn(ctx context.Context, in resumeInput) error {
 			e.observe(ctx, turnStoppedEvent(in.Turn.Handle(), role, agentID,
 				in.Run.TurnID, in.Run.WorkKey, pause, tracing.TraceOf(ctx)))
 			// Not parked after all: the run it relaunched is ended, and so
-			// is the turn. Its colleague's answer and its end are that
-			// stop's own ending's, which records them from the run's record
-			// once its read has kept the relaunched job's session
-			// ([sandbox.CoordinatorOptions.CloseStopped]); answered here
-			// as well, the colleague would find the channel the first answer
-			// closed.
+			// is the turn. Its end is that stop's own ending's, which records
+			// it from the run's record once its read has kept the relaunched
+			// job's session ([sandbox.CoordinatorOptions.CloseStopped]).
 			res.Suspended = false
 			return fmt.Errorf("%w (a person stopped the run the resumed turn relaunched): %w",
 				sandbox.ErrResumeAbandoned, parkErr)
 		}
 		working = stillWorking(parked, parkErr)
 	}
-	// A SEGMENT THAT PARKED AGAIN answers nothing here: answerColleague
+	// A SEGMENT THAT PARKED AGAIN owes no end here: [Engine.recordResume]
 	// leaves a suspended result to the segment that ends the turn.
-	e.recordResume(ctx, in, res, resumedReply, answer(res, nil))
+	e.recordResume(ctx, in, res, resumedReply)
 	return nil
 }
 
@@ -1735,7 +1721,7 @@ func (e *Engine) parkedTurnRunner(ctx context.Context, company *Company, in resu
 		// window the run's last relaunch was refused below its floor in, off
 		// its job's record, so this segment's relaunch waits for its brief's
 		// room no longer than that window ([agentLauncher.continuedFloor]).
-		Launcher: e.agentRunFor(company, in.Turn.Handle(), turnIdentity.Context, in.Run.ColleagueAsk, nil, nil,
+		Launcher: e.agentRunFor(company, in.Turn.Handle(), turnIdentity.Context, nil, nil,
 			nil, notes, &refusedIn),
 		Budget: tel.budget.budget(),
 
@@ -2216,19 +2202,17 @@ func limitedBeforeWork(ctx context.Context, in resumeInput, spent bool) *runner.
 // an unknown outcome ([sandbox.BridgeLog.InFlight], [ledger.Call.Unfinished],
 // [ledger.Elided.Unfinished]): it may be the reply, so the end says delivery is
 // unknown, never that the turn did not reply.
-func (e *Engine) recordResume(ctx context.Context, in resumeInput, res turn.Result, reply turn.Reply,
-	answered colleagueAnswer) {
+func (e *Engine) recordResume(ctx context.Context, in resumeInput, res turn.Result, reply turn.Reply) {
 	if !res.Suspended {
-		e.oweExecutorEnd(ctx, in.Run, resumedEnding(in, res, reply, answered))
+		e.oweExecutorEnd(ctx, in.Run, resumedEnding(in, res, reply))
 	}
 }
 
 // resumedEnding is how a finished resumed turn ended ([endingOf]), its delivery
 // read as unknown where the record shows no reply beside a call whose outcome
 // nobody knows ([unfinishedIn]).
-func resumedEnding(in resumeInput, res turn.Result, reply turn.Reply, answered colleagueAnswer,
-) executorkeep.Ending {
-	ending := endingOf(res, reply, answered)
+func resumedEnding(in resumeInput, res turn.Result, reply turn.Reply) executorkeep.Ending {
+	ending := endingOf(res, reply)
 	if !ending.Delivered && unfinishedIn(in) {
 		ending.DeliveryUnknown = true
 	}
@@ -2303,9 +2287,9 @@ func resumeReply(run sandbox.PendingRun) (turn.Reply, error) {
 			routed = sandbox.ErrResumeUnavailable
 		}
 		return turn.Reply{}, fmt.Errorf(
-			"%w: run %s carries reply %q, which is not one of %q, %q, %q or %q",
+			"%w: run %s carries reply %q, which is not one of %q, %q or %q",
 			routed, run.TurnID, run.Reply,
-			turn.ReplyNone, turn.ReplyTool, turn.ReplyEngine, turn.ReplyMeet)
+			turn.ReplyNone, turn.ReplyTool, turn.ReplyMeet)
 	}
 	return reply, nil
 }
@@ -2571,9 +2555,7 @@ func (e *Engine) seatEpochOf(handle string) int64 {
 // seat, splitting it in two on every surface grouping by id. The TRACE comes
 // from the ACTIVE span so the box's spans nest under the call that started
 // them; an empty trace id gets no telemetry token (RunEnv refuses to scope one).
-func sandboxTurnRef(ctx context.Context, t *turnctx.Turn, role string,
-	ask *sandbox.ColleagueAsk,
-) sandbox.TurnRef {
+func sandboxTurnRef(ctx context.Context, t *turnctx.Turn, role string) sandbox.TurnRef {
 	runTrace := tracing.TraceOf(ctx)
 	return sandbox.TurnRef{
 		// The id is derived from the turn's PINNED organization, like every
@@ -2617,9 +2599,6 @@ func sandboxTurnRef(ctx context.Context, t *turnctx.Turn, role string,
 		// AND WHEN THE TURN'S CAP ENDS, for the poll to end a run that
 		// outlasts it — see [sandbox.PendingRun.Deadline].
 		Deadline: t.Deadline,
-		// AND THE COLLEAGUE'S ASK the turn answers, for the frame that ends
-		// it — see [sandbox.PendingRun.ColleagueAsk].
-		ColleagueAsk: ask,
 		// AND THE MEETS IT WAS STARTED IN, so their messages reach its run
 		// as notes — see [sandbox.PendingRun.Meets].
 		Meets: slices.Clone(t.Meets),
@@ -3091,10 +3070,9 @@ func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandb
 		CloseStopped: e.closeStoppedTurn,
 		// AND A TURN LOST WITH ITS RUN — the run's box gone, its
 		// suspension never recorded, its tail abandoned — tells the
-		// colleague whose ask it took up that it was lost, and the
 		// executor log how it ended, by whichever node finishes the run's
-		// ending: no frame of that turn is left to. See a2a.go.
-		TurnLost: e.answerLostTurn,
+		// ending: no frame of that turn is left to.
+		TurnLost: e.lostTurnEnding,
 		// EVERY LAUNCH'S HARNESS SESSION IS KEPT, and every turn's end
 		// recorded, through the ESTATE ROUTER's executor writes — a seat's
 		// box is wherever its seat runs, a seats-only node included, which

@@ -30,8 +30,8 @@ func notification(source, sender string, meta map[string]string) *events.Event {
 	}, events.NewTrace())
 }
 
-// A waking event that is no notification (a scheduled fire, an agent-to-agent
-// ask) has no sender or thread.
+// A waking event that is no notification (a scheduled fire, a meet's
+// start) has no sender or thread.
 func TestANonNotificationTriggerContributesNothing(t *testing.T) {
 	t.Parallel()
 	scheduled := events.New(types.TaskAssigned{TaskID: "t-1"}, events.NewTrace())
@@ -41,11 +41,10 @@ func TestANonNotificationTriggerContributesNothing(t *testing.T) {
 	if got := threadOf([]*events.Event{scheduled}); got.Root != "" {
 		t.Fatalf("a scheduled fire named thread %+v", got)
 	}
-	a2a := events.New(types.ExternalNotification{
-		NotificationSource: "a2a", Sender: "lead", Body: "can you check staging",
-	}, events.NewTrace())
-	if got := threadOf([]*events.Event{a2a}); got.Root != "" {
-		t.Fatalf("an agent-to-agent ask named thread %+v", got)
+	call := events.New(types.MeetStart{Seat: "swe", Caller: "lead",
+		Message: types.MeetMessage{Seq: 1, From: "lead", Text: "can you check staging"}}, events.NewTrace())
+	if got := threadOf([]*events.Event{call}); got.Root != "" {
+		t.Fatalf("a colleague's call into a meet named thread %+v", got)
 	}
 }
 

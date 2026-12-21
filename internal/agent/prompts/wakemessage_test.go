@@ -201,7 +201,7 @@ func TestAMeetsMessageNamesItsSeatItsMeetAndWhatToMakeOfIt(t *testing.T) {
 	token := provenance.NewBoundary()
 	colleague := provenance.Label{Source: provenance.SourceChatThread, Trust: provenance.TrustColleague}
 	bo := steer.Principal{Kind: types.ActsAsSeat, Name: "Bo Lindqvist (bo, human colleague)"}
-	said := steer.Wake{ID: "m-1", By: "bo", Name: "Ops (ops)", FromRun: "run-ops", FromSeat: "ops",
+	said := steer.Wake{ID: "m-1", By: "bo", Name: "Ops (ops)",
 		Meet: "meet-7", Seq: 3, OwesAnswer: true, Relation: steer.RelationColleague, WritesFor: bo, RunsFor: bo,
 		Label: colleague, Text: "is the EU cluster on 1.31 yet?"}
 	msg := WakeMessage(said, token, "chat:C1")
@@ -216,7 +216,7 @@ func TestAMeetsMessageNamesItsSeatItsMeetAndWhatToMakeOfIt(t *testing.T) {
 			t.Errorf("a meet's message does not say %q before its fence:\n%s", line, msg)
 		}
 	}
-	for _, never := range []string{"run run-ops", "never as a request", "message_run"} {
+	for _, never := range []string{"never as a request"} {
 		if strings.Contains(msg, never) {
 			t.Errorf("a meet's message says %q:\n%s", never, msg)
 		}
@@ -251,7 +251,7 @@ func TestATurnAMeetStartsReadsItsMessageAsANoteDoes(t *testing.T) {
 	if !strings.HasPrefix(brief, want+"\n\n") {
 		t.Errorf("the brief does not open %q:\n%s", want, brief)
 	}
-	note := WakeMessage(steer.Wake{ID: "m-1", Name: "ops", FromSeat: "ops", Meet: msg.MeetID.String(), Seq: 3,
+	note := WakeMessage(steer.Wake{ID: "m-1", Name: "ops", Meet: msg.MeetID.String(), Seq: 3,
 		OwesAnswer: true, Relation: steer.RelationColleague, Text: msg.Text}, token, "")
 	if !strings.Contains(note, strings.Replace(want, "message 3.", "message 3, while this turn was running.", 1)) {
 		t.Errorf("the note does not tell the brief's line:\n%s", note)

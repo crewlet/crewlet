@@ -95,8 +95,6 @@ const FinishRun = "finish_run"
 const (
 	// ListRuns lists the other runs in flight around the caller's.
 	ListRuns = "list_runs"
-	// MessageRun sends one of them a message, read at its next step.
-	MessageRun = "message_run"
 	// WaitForRun parks the caller's run until one of them leaves its seat.
 	WaitForRun = "wait_for_run"
 )
@@ -136,12 +134,6 @@ const WaitForBrowser = "wait_for_browser"
 // row, since a seat decides only its own trust. The builtins implement it, and
 // the engine hands it to the runner.
 const TrustRepositoryConfig = "trust_repository_config"
-
-// A2AAsk asks a colleague agent one question. The builtins implement it, the
-// authority table names its row,
-// and the review prompt tells a reviewer the next round can reach a colleague
-// with it.
-const A2AAsk = "a2a_ask"
 
 // ReadSession reads a page of one of the calling seat's own kept executor
 // sessions. The builtins implement it; the authority table names its row, and

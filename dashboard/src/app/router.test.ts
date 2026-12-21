@@ -518,7 +518,7 @@ describe("the navigation grammar", () => {
       expect(opens(path, ["worklet", "doclet", "chatlet", "gitlet"]), path.join("/")).toBe(false);
       expect(opens(path, []), path.join("/")).toBe(false);
     }
-    const ADMIN_ONLY = [["live", "turns"], ["live", "a2a"], ["live", "events"], ...settingsPaths()];
+    const ADMIN_ONLY = [["live", "turns"], ["live", "events"], ...settingsPaths()];
     expect(ADMIN_ONLY.length).toBeGreaterThan(10);
     for (const path of ADMIN_ONLY) {
       expect(opens(path, ["admin"]), path.join("/")).toBe(true);

@@ -369,7 +369,6 @@ describe("routing", () => {
       ["live", "traces", "22222222-2222-4222-8222-222222222222"],
       ["live", "executors", "33333333-3333-4333-8333-333333333333"],
       ["live", "events", "44444444-4444-4444-8444-444444444444"],
-      ["live", "a2a", "55555555-5555-4555-8555-555555555555"],
       ["company", "schedules", "role", "ceo", "standup"],
       ["company", "org", "seats", "ada"],
       ["company", "org", "teams", "platform"],
@@ -599,9 +598,7 @@ describe("a section, for a reader holding none of its grants", () => {
       ]),
     );
     // AND THE AUDIT TRAIL'S READS ARE ADMIN'S, wherever they sit.
-    expect(everywhere.map((s) => s.key)).toEqual(
-      expect.arrayContaining(["turns", "a2a", "events"]),
-    );
+    expect(everywhere.map((s) => s.key)).toEqual(expect.arrayContaining(["turns", "events"]));
   });
 
   // ONE CASE A SECTION, for this and for the failed viewer read below. Each

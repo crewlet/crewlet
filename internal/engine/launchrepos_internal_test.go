@@ -511,7 +511,7 @@ func TestARunChecksOutForWhoeverWokeItsTurn(t *testing.T) {
 // (ADR-0109): a checkout writes it on the job's row as the turn's code tools
 // compose it (sandbox.PendingRun.CodeWorkingFor); Gitlet's box admission reads
 // it back (boxRuns.Run) and every push the box makes carries it; a round
-// carried on keeps it, a fresh launch has none. A colleague's ask makes it the
+// carried on keeps it, a fresh launch has none. A meet's call makes it the
 // colleague's seat, a person's the seat they hold.
 //
 // Mutations: the checkout's grant leaving it off, boxRuns.Run not copying it,
@@ -523,7 +523,7 @@ func TestARunsRowCarriesWhomItsTurnWorksForToItsBoxAndItsNextRound(t *testing.T)
 		want            *types.WorkingFor
 	}{
 		// Each pinned to what the turn held for them: every app ([colleagues]).
-		{"a colleague's ask", "designer", &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "designer",
+		{"a meet's call", "designer", &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "designer",
 			Grants: new(slices.Clone(iam.Apps))}},
 		{"a person's ask", "founder", &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "founder",
 			Grants: new(slices.Clone(iam.Apps))}},

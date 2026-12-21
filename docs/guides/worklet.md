@@ -997,7 +997,7 @@ not use Worklet is refused `[worklet]`.
 | Place a task in the manual order (`place_work_item`, the board drag) | `worklet`, **never an agent**: a seat files work and moves its status; the board's order is a person's |
 | Remove and restore a task | the task's **reporter** (whoever filed it), the lead of its project, or `admin`. A reporter tidies their own task, never a subtree beneath it; no seat is given the tools, see [What a seat can do](#what-a-seat-can-do) |
 | Purge a task | `admin`, with a recent proof, **never an agent**; see [below](#removing-deleting-and-purging) |
-| Ask a colleague (`a2a_ask`) | an agent seat whose role offers it, with no permission, **never a person or a token**: it spends that colleague's turn |
+| Call a colleague into a [meet](../concepts/meets.md) (`call_meet`) | an agent seat the chart lets call that colleague (`meet.call`), with no permission, **never a person or a token**: it spends that colleague's turn |
 
 **You may answer what you were asked without Worklet.** A colleague's
 [structured ask](#asking-for-a-decision) names the person it is put to, who may

@@ -45,11 +45,6 @@ const KINDS: Record<WakeKind, (reason: string, seat: string) => WakeWords> = {
     who: "People and agents who write to it",
     path: ["chatlet"],
   }),
-  colleague_ask: (_, seat) => ({
-    label: "Other agents' questions",
-    who: "The agents that ask it",
-    path: ["company", "org", "seats", seat],
-  }),
   code_change: (reason) => ({
     label: `Code changes${why(reason)}`,
     who: "Whoever asks it to review",

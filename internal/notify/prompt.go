@@ -276,11 +276,11 @@ type Party struct {
 	// node is running.
 	AgentID uuid.UUID
 
-	// Human marks a seat that is addressable and never spawned. It changes
-	// what a prompt TELLS the agent: a human replies on the external
-	// surface, asynchronously, and cannot be reached by an agent-to-agent
-	// ask — so a prompt that rendered a person as an agent would send the
-	// seat looking for a tool that will never answer.
+	// Human marks a seat that is addressable and never spawned. It changes what
+	// a prompt TELLS the agent: a human replies on the external surface,
+	// asynchronously, and is never called into a meet — so a prompt that
+	// rendered a person as an agent would send the seat looking for a tool that
+	// will never answer.
 	Human bool
 }
 

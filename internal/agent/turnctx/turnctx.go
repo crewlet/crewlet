@@ -156,8 +156,8 @@ type Turn struct {
 	Withheld func(handle string) bool
 
 	// Depth is the delegation depth this turn inherited, and Chain is who
-	// it came through. Both travel on the work this turn starts — an A2A
-	// ask, a detached executor — so the turn that work wakes inherits
+	// it came through. Both travel on the work this turn starts — a meet's
+	// call, a detached executor — so the turn that work wakes inherits
 	// them and is refused at the cap before it runs, rather than the loop
 	// being discovered at runtime.
 	Depth int
@@ -277,10 +277,10 @@ type Turn struct {
 	RequesterLogin string
 	RequesterApps  []iam.Grant
 
-	// WorkingFor is who the turn works for when a colleague's ask, the
-	// answer to this seat's own ask, or a colleague's write on Worklet,
-	// Doclet, Chatlet or Gitlet handed it on ([types.WorkingFor]): the
-	// requester ceiling is theirs whoever asked, answered or wrote, read
+	// WorkingFor is who the turn works for when a meet's call or message, or a
+	// colleague's write on Worklet, Doclet, Chatlet or Gitlet, handed it on
+	// ([types.WorkingFor]): the requester ceiling is theirs whoever called,
+	// spoke or wrote, read
 	// before Requester. Nil for a turn no hand-on woke, and for one handed on
 	// by a colleague working for itself. Carried on the run's row with
 	// Requester.

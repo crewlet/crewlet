@@ -188,8 +188,7 @@ func TestAMeetMessageNeverWaitsOnAHeldInbox(t *testing.T) {
 	m := r.meetWithSwe(t)
 	ev := events.New(meetFor("swe", m.Message(2, "lead", "lead-turn", nil, "ping", false, false)),
 		tracing.TraceOf(t.Context()))
-	mail := events.New(types.A2AMessage{ChannelID: "a2a-1", Sender: "lead", Content: "hi"},
-		tracing.TraceOf(t.Context()))
+	mail := events.New(types.TaskAssigned{TaskID: "t-1", Agent: "swe"}, tracing.TraceOf(t.Context()))
 	rest := r.e.routeMeets(t.Context(), "swe", nil, []*events.Event{ev, mail})
 	if len(rest) != 1 || rest[0] != mail {
 		t.Errorf("routing was left %v, want the other mail alone", rest)

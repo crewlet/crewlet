@@ -194,9 +194,9 @@ func TestStoppingTheEngineStopsTheScheduler(t *testing.T) {
 // or under their sum ends a ritual's run before it does anything.
 //
 // Two constants in two packages, so only the ORDER is asserted, as
-// TestAnIdleAskOutlastsTheSilenceOfOneStillOwed does: the run's own need is no
-// constant, and a demanded multiple would fail a sound change. The rest of the
-// derivation is at the definition.
+// TestAnIdleMeetOutlastsTheSilenceOfAMessageStillOnItsWay does: the run's own
+// need is no constant, and a demanded multiple would fail a sound change. The
+// rest of the derivation is at the definition.
 func TestADefaultScheduleCapOutlastsTheTurnBeforeItsRun(t *testing.T) {
 	t.Parallel()
 	setup := time.Duration(org.DefaultSetupTimeoutSeconds * float64(time.Second))

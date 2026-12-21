@@ -21,8 +21,8 @@ import (
 // a family's objects carry one, the relation ([authz.DecideWithin];
 // codetools.go). It is composed here once: per family, an unmapped sender's
 // turn could be a stranger's to one family and nobody's to the next, which
-// reads for the stranger all the agent may. It never widens down a hand-on: an
-// a2a_ask, its answer and every write that wakes another seat carry it
+// reads for the stranger all the agent may. It never widens down a hand-on: a
+// meet's call and every write that wakes another seat carry it
 // ([workingForOf], [writtenForTurn]), and the store refuses an agent's write
 // stating nothing (types.WrittenFor). A vendor's webhook wake is its edge
 // (docs/concepts/gitlet.md, "Reads made for somebody else").

@@ -62,11 +62,11 @@ func TestAStreamInfoAMemberDropsIsAskedAgain(t *testing.T) {
 		t.Parallel()
 		ns, nc := embeddedServer(t)
 		f := openFleetForTest(t, nc, fmt.Sprintf("f%d", bucketSeq.Add(1)))
-		putBudget(t.Context(), t, f.channels, "org", 1)
-		held := jsapitest.DropFirst(t, ns, jsapitest.StreamInfo(bucketStream(f.channels)), 1)
+		putBudget(t.Context(), t, f.meets, "org", 1)
+		held := jsapitest.DropFirst(t, ns, jsapitest.StreamInfo(bucketStream(f.meets)), 1)
 		// THE TAP counts requests after the drop: the index is ONE request
 		// a page, never a stream handle's info and then the index.
-		tap, err := nc.SubscribeSync(jsapitest.StreamInfo(bucketStream(f.channels)))
+		tap, err := nc.SubscribeSync(jsapitest.StreamInfo(bucketStream(f.meets)))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -74,7 +74,7 @@ func TestAStreamInfoAMemberDropsIsAskedAgain(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		names, err := keysUnder(context.Background(), f.js, f.channels, jetstream.AllKeys)
+		names, err := keysUnder(context.Background(), f.js, f.meets, jetstream.AllKeys)
 		if err != nil {
 			t.Fatalf("a key index the broker dropped once was not asked again: %v", err)
 		}
@@ -140,14 +140,14 @@ func TestAListingsCertifyingReadAMemberDropsIsAskedAgain(t *testing.T) {
 	f := openFleetForTest(t, nc, fmt.Sprintf("f%d", bucketSeq.Add(1)))
 	ctx := t.Context()
 	for _, scope := range []string{"org", "gone"} {
-		putBudget(ctx, t, f.channels, scope, 1)
+		putBudget(ctx, t, f.meets, scope, 1)
 	}
-	if err := f.channels.Delete(ctx, encodeKey("gone")); err != nil {
+	if err := f.meets.Delete(ctx, encodeKey("gone")); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
-	held := jsapitest.DropFirst(t, ns, jsapitest.MsgGet(bucketStream(f.channels)), 1)
+	held := jsapitest.DropFirst(t, ns, jsapitest.MsgGet(bucketStream(f.meets)), 1)
 
-	got, err := listScopes(context.Background(), f, f.channels)
+	got, err := listScopes(context.Background(), f, f.meets)
 	if err != nil {
 		t.Fatalf("a listing whose certifying read the broker dropped once "+
 			"failed rather than asking again: %v", err)

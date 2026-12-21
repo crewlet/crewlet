@@ -987,10 +987,9 @@ type AgentPhaseCompleted struct {
 	ErrorKind string `json:"error_kind"`
 	// ConversationKey is which conversation this phase's turn served.
 	//
-	// This event is where what the model said is durably kept, and until
-	// this field existed it was addressable only by agent id and time: the
-	// store tags a channel id for A2A events alone, so no query could ask
-	// for one thread's phases.
+	// This event is where what the model said is durably kept, and without
+	// this field it is addressable only by agent id and time, so no query
+	// could ask for one thread's phases.
 	ConversationKey string `json:"conversation_key"`
 }
 

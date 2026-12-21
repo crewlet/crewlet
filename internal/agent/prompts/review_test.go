@@ -62,22 +62,6 @@ func TestReviewHeaderCarriesEveryDecisionRule(t *testing.T) {
 	excludes(t, ReviewHeader, "tools_needed", "Plan", "Execute phase", "completed_work")
 }
 
-// THE RULE ABOUT A TOOL FOLLOWS THE TOOL, like the executor's own sections:
-// `a2a_ask` is named among the ways to reach somebody only where the seat
-// holds it, or the reviewer writes notes the next round can only fail to
-// follow.
-func TestTheReviewRulesAboutAToolFollowTheSeatsSurface(t *testing.T) {
-	t.Parallel()
-	plain := BuildReview(engineer(), ReviewInput{}).Text
-	excludes(t, plain, "a2a_ask")
-
-	a2a := BuildReview(engineer(), ReviewInput{OffersA2A: true}).Text
-	contains(t, a2a, "`a2a_ask`")
-	// Inside the blocked rule it belongs to, after "not yet" and before the
-	// two answers past it.
-	order(t, a2a, "Not yet → `self_iterate`", "`a2a_ask`", "Already asked → `done`")
-}
-
 // THE RUN'S OWN WORK IS IN NO LOG, and every review is told so: every executor
 // is a harness's own run, whose edits, commands, tests and commits happen in
 // its box, while `## What the agent did` holds only its calls to the seat's
