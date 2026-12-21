@@ -1821,10 +1821,17 @@ func TestAToolActsForTheSeatThatCalledIt(t *testing.T) {
 	// a surface bound to the turn, as a runner's is. The human seat's entry
 	// says call_meet will not reach them to a caller offered call_meet, which
 	// would otherwise call a meet nobody joins, and never names it to a
-	// caller not offered it. call_meet is the run's own family, not the
-	// company's registry, so its offer is the one the call already carries
-	// (ADR-0214).
+	// caller not offered it: the surface puts its offer on the call
+	// (ADR-0214). The meet tools join an executor's snapshot as the runner
+	// adds them, over a desk this lookup never calls.
 	turn := &turnctx.Turn{Seat: seat, Org: company.Org}
+	snapshot := company.Tools.Snapshot()
+	for _, entry := range builtin.NewMeetTools(uncalledMeets{}) {
+		var err error
+		if snapshot, err = snapshot.With(entry); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, c := range []struct {
 		name  string
 		offer []string
@@ -1833,9 +1840,8 @@ func TestAToolActsForTheSeatThatCalledIt(t *testing.T) {
 		{"a caller offered call_meet", []string{builtin.LookupColleagueTool, builtin.CallMeetTool}, true},
 		{"a caller not offered it", []string{builtin.LookupColleagueTool}, false},
 	} {
-		surface := tools.NewSurface(phase.Execute.String(), company.Tools.Snapshot(),
-			[]string{builtin.LookupColleagueTool}).ForTurn(turn)
-		res, err := surface.Execute(tools.WithOffered(t.Context(), c.offer),
+		surface := tools.NewSurface(phase.Execute.String(), snapshot, c.offer).ForTurn(turn)
+		res, err := surface.Execute(t.Context(),
 			llm.ToolCall{Name: builtin.LookupColleagueTool, Arguments: map[string]any{"query": "founder"}})
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
@@ -1853,6 +1859,10 @@ func TestAToolActsForTheSeatThatCalledIt(t *testing.T) {
 		t.Errorf("a seatless call resolved anyway: %+v", res)
 	}
 }
+
+// uncalledMeets is a meet desk no call reaches: its tools are on a surface
+// only so the surface can offer them.
+type uncalledMeets struct{ builtin.MeetDesk }
 
 // withoutExecutorFloor switches off the executor's budget floor
 // (turn_engine.executor_min_budget_tokens) in a golden company document.
