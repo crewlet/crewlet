@@ -2303,9 +2303,9 @@ func resumeReply(run sandbox.PendingRun) (turn.Reply, error) {
 			routed = sandbox.ErrResumeUnavailable
 		}
 		return turn.Reply{}, fmt.Errorf(
-			"%w: run %s carries reply %q, which is not one of %q, %q or %q",
+			"%w: run %s carries reply %q, which is not one of %q, %q, %q or %q",
 			routed, run.TurnID, run.Reply,
-			turn.ReplyNone, turn.ReplyTool, turn.ReplyEngine)
+			turn.ReplyNone, turn.ReplyTool, turn.ReplyEngine, turn.ReplyMeet)
 	}
 	return reply, nil
 }

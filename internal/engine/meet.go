@@ -388,12 +388,17 @@ func (d *meetDesk) Answer(ctx context.Context, t *turnctx.Turn, job string, id u
 // Read is meet id as its rows across the fleet hold it ([eventfan.Fleet.Meet]),
 // the record's seats where it is kept still, for a seat that called it or was
 // called to it, from any run of it.
+// errMeetUnread is a read on a node with no event history: the run is told
+// where the meet's words are instead, since it may need them to go on.
+var errMeetUnread = errors.New("engine: this node keeps no event history, so it reads no meet: the " +
+	"messages the meet addressed to this seat are in the session of the seat's run that was in it, " +
+	"and what it settled is posted where the work lives")
+
 func (d *meetDesk) Read(ctx context.Context, t *turnctx.Turn, id uuid.UUID, after int) (builtin.MeetRead, error) {
 	const tool = builtin.ReadMeetTool
 	fleet := d.engine.History()
 	if fleet == nil || d.engine.meets == nil {
-		return builtin.MeetRead{}, d.fail(ctx, tool, t, id.String(), errors.New("engine: this node keeps no "+
-			"event history, so it reads no meet"))
+		return builtin.MeetRead{}, d.fail(ctx, tool, t, id.String(), errMeetUnread)
 	}
 	detail, coverage, err := fleet.Meet(ctx, id)
 	if err != nil {
