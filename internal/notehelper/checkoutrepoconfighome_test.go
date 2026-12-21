@@ -28,8 +28,9 @@ func homeRefused(t *testing.T, err error) *homeRefusal {
 // A HOME DECLARING THE RUN'S HOOK OR SERVER REFUSES THE START, naming the
 // file, before any checkout is judged: each hooks.json and mcp_config.json
 // agy loads from the home (the customization root's, the root spellings',
-// and their plugins' and the antigravity-cli home's plugins'), where its hook
-// is a top-level key or its server one of `mcpServers`. A file agy does not
+// and their plugins', and the antigravity-cli home's own and builtin
+// plugins'), where its hook is a top-level key or its server one of
+// `mcpServers`. A file agy does not
 // load, a checkout's, Crewlet's own server name and the name elsewhere pass.
 //
 // Mutations, each red: drop a spelling, the customization root or the
@@ -46,6 +47,7 @@ func TestAHomeDeclaringTheRunsHookOrServerRefusesTheStart(t *testing.T) {
 		"too deep":            {".agents/plugins/m/p/hooks.json", both, ""},
 		"cli home root":       {".gemini/antigravity-cli/hooks.json", both, ""},
 		"cli home servers":    {".gemini/antigravity-cli/mcp_config.json", both, ""},
+		"builtin root":        {".gemini/antigravity-cli/builtin/mcp_config.json", both, ""},
 		"a checkout's":        {"repo/.agents/hooks.json", both, ""},
 		"a checkout's plugin": {"repo/.agent/plugins/p/hooks/hooks.json", both, ""},
 		"crewlet's own":       {".gemini/config/mcp_config.json", `{"mcpServers":{"crewlet":{}}}`, ""},
@@ -55,7 +57,8 @@ func TestAHomeDeclaringTheRunsHookOrServerRefusesTheStart(t *testing.T) {
 		"config hooks":        {".gemini/config/hooks.json", both, hook},
 		"config servers":      {".gemini/config/mcp_config.json", both, server},
 	}
-	for _, plugins := range []string{".gemini/config/plugins/p/", ".gemini/antigravity-cli/plugins/p/"} {
+	for _, plugins := range []string{".gemini/config/plugins/p/", ".gemini/antigravity-cli/plugins/p/",
+		".gemini/antigravity-cli/builtin/plugins/swarm/"} {
 		for f, what := range map[string]string{"hooks.json": hook, "hooks/hooks.json": hook, "mcp_config.json": server} {
 			cases[plugins+f] = homeCase{plugins + f, both, what}
 		}

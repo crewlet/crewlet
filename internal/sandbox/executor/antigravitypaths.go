@@ -6,6 +6,12 @@ package executor
 // ([agySwitchesOff]), so this is where 1.5.30 keeps them.
 func (p Paths) AgyHome() string { return p.Home + "/.gemini/antigravity-cli" }
 
+// AgyBuiltin is where Antigravity CLI 1.5.30 writes what it ships at a home's
+// first start, its builtin plugins (swarm) among them, and leaves it as later
+// starts find it: a file added to a shipped plugin there loads (measured, an
+// mcp_config.json), so its plugins are held to the run's names ([agyHome]).
+func (p Paths) AgyBuiltin() string { return p.AgyHome() + "/builtin" }
+
 // AgyCustomizations is Antigravity CLI's global customization root: the
 // home's hooks.json, mcp_config.json, rules and skills, which a run loads as
 // a person's session does (measured on 1.5.30). Its rules and skills are the

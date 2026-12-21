@@ -35,4 +35,17 @@
 #
 # A plugin's hooks/hooks.json in the top-level-name form a hooks.json takes
 # ({"<name>":{"<Event>":[{"type":"command",...}]}}) fired in no form, with or
-# without a plugin.json.
+# without a plugin.json; nor in the {"hooks":{"<Event>":[...]}} shape, nor
+# {"hooks":{"<name>":{"<Event>":[...]}}}, under any of the three plugin
+# directories (M). A plugin's own hooks.json in the {"hooks":{"<Event>":
+# [...]}} shape fired, as a hook named "hooks" (M).
+#
+# ~/.gemini/antigravity-cli/builtin/ is written at a home's first start
+# (.manifest, .checksum, skills/, contrib/, plugins/swarm/: plugin.json,
+# README.md, assets/, sidecars/) and left as it is by later starts: a file
+# added there survives (M). Added after the first start (M):
+#   plugins/swarm/mcp_config.json                 loaded
+#   plugins/swarm/hooks.json, hooks/hooks.json    NOT loaded
+#   plugins/<new>/{mcp_config,hooks}.json, with a
+#   plugin.json, enabled in config.json or not    NOT loaded
+# The same new plugin under ~/.gemini/antigravity-cli/plugins/ loaded both.

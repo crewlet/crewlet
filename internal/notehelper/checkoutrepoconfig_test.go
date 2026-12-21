@@ -42,7 +42,7 @@ func gated(trusted ...launchTrust) *launchRepoConfig {
 // (internal/sandbox/executor's agyHome), its own server crewlet_ab12.
 func agyHome(dir string) *launchHome {
 	return &launchHome{Dir: dir, Roots: append([]string{".gemini/config"}, repoconfig.Roots(repoconfig.AntigravityCLI)...),
-		Plugins: []string{".gemini/antigravity-cli"}, Servers: []string{"crewlet_ab12"}}
+		Plugins: []string{".gemini/antigravity-cli", ".gemini/antigravity-cli/builtin"}, Servers: []string{"crewlet_ab12"}}
 }
 
 // launchGated runs checkout-launch in r's working directory under the agy

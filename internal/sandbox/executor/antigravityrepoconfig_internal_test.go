@@ -44,7 +44,7 @@ func TestARunsTrustsReachTheHelperInTheShapeItReads(t *testing.T) {
 		Trusted: []sandbox.RepoConfigTrusted{{RepoKey: "git:example.com/acme/api", Digest: "d0"}}}
 	const tail = `"ruleMax":24000,"servers":["crewlet","crewlet_ab12"],"hooks":["crewlet_cd34"],` +
 		`"agent":"crewlet-ef56ab","home":{"dir":"/home/u","roots":[".gemini/config",".agents",".agent","_agents",` +
-		`"_agent"],"plugins":[".gemini/antigravity-cli"],"servers":["crewlet_ab12"]}}`
+		`"_agent"],"plugins":[".gemini/antigravity-cli",".gemini/antigravity-cli/builtin"],"servers":["crewlet_ab12"]}}`
 	unread := `{"harness":"antigravity-cli","unread":true,` + tail
 	for name, tc := range map[string]struct {
 		rc   *sandbox.RepoConfigLaunch
@@ -197,7 +197,7 @@ func TestARunsLaunchHoldsItsHomeAndCheckoutsToTheNamesItStages(t *testing.T) {
 	}
 	if !slices.Equal(home.Servers, own) || home.Dir != p.Home ||
 		!slices.Equal(home.Roots, append([]string{".gemini/config"}, agyRootDirs...)) ||
-		!slices.Equal(home.Plugins, []string{".gemini/antigravity-cli"}) {
+		!slices.Equal(home.Plugins, []string{".gemini/antigravity-cli", ".gemini/antigravity-cli/builtin"}) {
 		t.Errorf("the launch holds the home %+v, want %s's roots held to the servers %q", home, p.Home, own)
 	}
 }
