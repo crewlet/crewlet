@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -178,6 +179,16 @@ const (
 	refusedWritesSaid = "refused writes judged"
 )
 
+// refusedWritesTimeout is how long that child may run before it ends itself,
+// saying where it stood: it was measured at 1.2 s under the race detector on
+// two cores, so a minute is a stuck child on any runner, and well within the
+// package's own. refusedWritesWaitDelay bounds the wait for its output past
+// its end: it starts no process, so its pipes close with it.
+const (
+	refusedWritesTimeout   = time.Minute
+	refusedWritesWaitDelay = 5 * time.Second
+)
+
 // A VOLUME'S REFUSAL IS TOLD BY ITS KIND, on real refusals: a full disk, a
 // quota spent and a read-only filesystem, the last two of which no test can
 // mount without root. A child process has the kernel refuse its every
@@ -203,8 +214,9 @@ func TestAVolumesRefusalIsToldByItsKind(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			cmd := exec.CommandContext(t.Context(), os.Args[0], //nolint:gosec // os.Args[0] is this test binary
-				"-test.run=^TestAVolumesRefusalIsToldByItsKind$")
+				"-test.run=^TestAVolumesRefusalIsToldByItsKind$", "-test.timeout="+refusedWritesTimeout.String())
 			cmd.Env = append(os.Environ(), refusedWritesEnv+"="+strconv.Itoa(int(errno)))
+			cmd.WaitDelay = refusedWritesWaitDelay
 			out, err := cmd.CombinedOutput()
 			if err != nil || !strings.Contains(string(out), refusedWritesSaid) {
 				t.Errorf("a store whose writes meet %v: %v\n%s", errno, err, out)
