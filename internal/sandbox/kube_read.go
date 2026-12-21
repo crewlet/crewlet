@@ -386,7 +386,7 @@ func (r *kubeRead) ReadAgain(p []byte, off int64) (int, error) {
 	want := min(int64(len(p)), r.most-off)
 	start := r.from + off
 	id, s, err := r.box.open(r.ctx, r.path, kubeOpen(r.path, kubeSought), kubeRange(start, want))
-	if notRegular := (*NotRegularFileError)(nil); errors.As(err, &notRegular) {
+	if errors.Is(err, ErrNotRegularFile) || errors.As(err, new(*PathRefusedError)) {
 		return 0, fmt.Errorf("%w: %s is no longer the file the read opened", ErrCannotReadAgain, r.path)
 	}
 	if err != nil {

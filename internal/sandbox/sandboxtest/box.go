@@ -320,6 +320,22 @@ func testARangeIsReadAgainFromTheFileItsOpenOpened(t *testing.T, box sandbox.San
 		t.Errorf("a range read again once its file was cut to 300 gave %d bytes (%v), want the 20 left "+
 			"from 280 and the end", len(got), err)
 	}
+	if !edit.AgainByPath {
+		return
+	}
+	// A way the box now refuses is no longer the way to the file the open read.
+	write(t, box, pathIn(box, "again-real/f"), want)
+	edit.Link(t, pathIn(box, "again-way"), "again-real")
+	r, _, err := box.OpenRange(t.Context(), pathIn(box, "again-way/f"), 0, 500)
+	if err != nil {
+		t.Fatalf("OpenRange through a link on the way: %v", err)
+	}
+	defer func() { _ = r.Close() }()
+	edit.Link(t, pathIn(box, "again-way"), "/")
+	if got, err := again(r, 10, 50); !errors.Is(err, sandbox.ErrCannotReadAgain) {
+		t.Errorf("a range read again by its path once a link on its way led out of the home gave %q (%v), "+
+			"want ErrCannotReadAgain: the path no longer names the file the open read", got, err)
+	}
 }
 
 // ReadCap is the whole-read cap a backend builds the suite's boxes at: a MiB,
