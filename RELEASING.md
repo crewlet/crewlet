@@ -253,8 +253,13 @@ leg fails inside `apt-get` with an exit code and no explanation.
 CI runs the snapshot, `release-check.yml`, on demand (**Actions → release check → Run workflow**) and
 on any pull request touching `.goreleaser.yaml`, `Dockerfile`, `.dockerignore`,
 `go.mod`, `internal/version/**`, `scripts/notices/**`, `scripts/notehelper/**`,
-the git pin or its recipe (`scripts/git-pin.env`, `scripts/git.sh`) or the
-workflow, so the build never first runs on the tag that publishes. Beyond
+the git pin or its recipe (`scripts/git-pin.env`, `scripts/git.sh`), the scripts
+that make and check a release's commit (`scripts/release-commit.sh`,
+`scripts/check-release-tag.sh`, `scripts/check-release-build.sh`) or the
+workflow, so the build never first runs on the tag that publishes. A second job
+rehearses the release commit: it cuts one on the commit it runs at, lands and
+tags it in its own checkout, and holds the tag to it and to a rebuild, as
+`release.yml` does. Beyond
 `make snapshot`, it runs the built binary, which must report the snapshot's
 version, finds the note helpers' source digest in every engine and helper it
 built, and holds both platforms' images to [the image scan](#the-image-scan).

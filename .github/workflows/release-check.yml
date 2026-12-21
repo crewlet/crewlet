@@ -3,8 +3,10 @@ name: release check
 # release.yml's build in SNAPSHOT mode, publishing nothing: goreleaser builds
 # the four targets, archives and checksums, the built binary must report its
 # stamped version, and both platforms' images are built from dist/ and
-# scanned. On demand, and on every pull request touching the release surface,
-# so the build never runs for the first time on the tag that publishes.
+# scanned. Beside it, release.yml's first job over a release commit made here:
+# cut, landed, tagged, checked and rebuilt, none of it pushed. On demand, and on
+# every pull request touching the release surface, so neither runs for the first
+# time on the tag that publishes.
 
 on:
   workflow_dispatch:
@@ -29,6 +31,10 @@ on:
       # The git the image builds, checked by the image's own build.
       - "scripts/git.sh"
       - "scripts/git-pin.env"
+      # What makes a release's commit and what holds a tag to it.
+      - "scripts/release-commit.sh"
+      - "scripts/check-release-tag.sh"
+      - "scripts/check-release-build.sh"
 
 permissions:
   contents: read
@@ -39,6 +45,44 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # A RELEASE COMMIT, CUT AND CHECKED as release-commit.yml and release.yml do,
+  # over the real bundle and with the real npm, which their scripts' suite
+  # stands in for. The commit it runs at plays main's: what is under test is
+  # this tree's build and scripts, and a pull request's commit is not on main.
+  release-commit:
+    name: release commit rehearsal
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10 # not measured yet: ci.yml's dashboard build, 0.6, twice, npm's cache cold
+    env:
+      VERSION: v0.0.0-rehearsal
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: latest
+      - run: npm ci && npm run build
+        working-directory: dashboard
+      - name: Cut the release commit, land it and tag it
+        run: |
+          git config user.name 'release rehearsal'
+          git config user.email 'rehearsal@example.com'
+          scripts/release-commit.sh "$VERSION" HEAD "$(node --version)"
+          git merge --quiet --no-ff --no-edit "release/$VERSION"
+          git tag "$VERSION" 'HEAD^2^'
+      - name: Hold the tag to its release commit
+        id: commit
+        run: |
+          scripts/check-release-tag.sh "$VERSION" HEAD
+          echo "node=$(git log -1 --format='%(trailers:key=Node-Version,valueonly,separator=%x2C)' "$VERSION")" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ steps.commit.outputs.node }}
+      - name: Hold the tag's dashboard build to its source
+        run: scripts/check-release-build.sh "$VERSION" bash -c 'cd dashboard && npm ci && npm run build'
+
   snapshot:
     name: goreleaser snapshot
     # A fixed LTS image, never `ubuntu-latest`: ci.yml's `build` job says why.
@@ -63,9 +107,8 @@ jobs:
           go-version-file: go.mod
           cache: false
 
-      # THE DASHBOARD BUILD the engine embeds and the image's notices copy:
-      # main commits none, a tag's commit carries it, and this build is
-      # neither. Node as ci.yml runs it (`&setup-node` there says why
+      # THE DASHBOARD BUILD the engine embeds and the image's notices copy,
+      # made from this tree's source: a tag's commit carries its own. Node as ci.yml runs it (`&setup-node` there says why
       # `latest`); npm ci from the lockfile, with no cache for this file's
       # reason above.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
