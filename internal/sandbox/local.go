@@ -723,8 +723,7 @@ type loginCommit func(dir string, names []string, login map[string][]byte) error
 // OPENED ONCE ([openRegularIn]), since the box's side names the path: a pipe
 // answers at once rather than blocking a teardown, a link is refused, no
 // directory on the way leads out, and what is written back is what was read.
-// Past [hostbox.MaxCredentialBytes] it is refused: the shared login would not
-// hold it, and a box is not handed the engine's memory.
+// Past [hostbox.MaxCredentialBytes] it is refused ([hostbox.ReadCredentialFile]).
 func readBoxFile(home *os.Root, name string) ([]byte, bool, error) {
 	src := filepath.Join(home.Name(), name)
 	in, err := openRegularIn(home, name)
@@ -735,13 +734,9 @@ func readBoxFile(home *os.Root, name string) ([]byte, bool, error) {
 		return nil, false, err
 	}
 	defer func() { _ = in.Close() }()
-	content, err := io.ReadAll(io.LimitReader(in, hostbox.MaxCredentialBytes+1))
+	content, err := hostbox.ReadCredentialFile(in, src)
 	if err != nil {
-		return nil, false, fmt.Errorf("reading %s: %w", src, err)
-	}
-	if len(content) > hostbox.MaxCredentialBytes {
-		return nil, false, fmt.Errorf("%s is larger than %d bytes, which is not a login",
-			src, hostbox.MaxCredentialBytes)
+		return nil, false, err
 	}
 	return content, true, nil
 }

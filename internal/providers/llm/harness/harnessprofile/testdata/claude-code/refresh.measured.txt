@@ -1,0 +1,42 @@
+# What a Claude Code token refresh writes to ~/.claude/.credentials.json,
+# measured on 2.1.330 and 2.1.353 (npm @anthropic-ai/claude-code, linux-x64),
+# identical on both. M: measured. I: inferred.
+#
+# Rig: a fresh HOME seeded with a fake login whose expiresAt has passed, then
+# `claude -p hi --debug --output-format json` with HTTPS_PROXY pointing at a
+# stand-in that terminates every CONNECT with a leaf from its own CA
+# (NODE_EXTRA_CA_CERTS; the debug log shows it appended). The stand-in answers
+# the token endpoint, the profile and /v1/messages and dials nothing, so no
+# request leaves the box. Its token answer: access_token, refresh_token,
+# expires_in 28800, refresh_token_expires_in 2592000, scope, account and
+# organization. Each fact is read off the requests the stand-in was sent and
+# the file the run left.
+#
+# Requests (M): POST platform.claude.com/v1/oauth/token, grant_type
+# refresh_token; GET api.anthropic.com/api/oauth/profile twice, with the new
+# access token; then /v1/messages with it. The run ends "hi", exit 0.
+#
+# What a refresh leaves (M): claudeAiOauth rewritten whole, holding exactly
+#   accessToken        the token answer's access_token
+#   refreshToken       the token answer's refresh_token
+#   expiresAt          now + expires_in, in milliseconds
+#   scopes             the token answer's scope, split on spaces (a seed of 3
+#                      scopes and an answer of 4 left the 4)
+#   subscriptionType   the seed's, kept: a profile saying claude_pro over a
+#                      seed of "max" left "max" ("stored login plan not
+#                      recorded from the profile (unstamped)" in the log)
+#   rateLimitTier      the profile's organization.rate_limit_tier: added to a
+#                      seed without one, and over a seed's "old_tier"
+# and no other key, at that level or beside claudeAiOauth.
+#
+# refreshTokenExpiresAt (M): never written, though the answer carried
+# refresh_token_expires_in; a seed holding one loses it. A refresh rewrites
+# the object from the answer and the profile, so a key neither names is
+# dropped (I). Nor is it read (M): one in the past beside an access token
+# still valid made no refresh and changed nothing; beside an expired one the
+# refresh went ahead as without it.
+#
+# Not routed (M): USE_LOCAL_OAUTH with CLAUDE_LOCAL_OAUTH_API_BASE did not
+# reach the stand-in, and the failed refresh left accessToken "",
+# refreshToken "" and expiresAt 0. CLAUDE_CODE_CUSTOM_OAUTH_URL made no
+# refresh: the expired token went to ANTHROPIC_BASE_URL as it stood.

@@ -22,7 +22,7 @@ import (
 // A box is seeded with a file whole, a MIXED one's settings with its login, as
 // a person's own home holds it; a seat home on the engine host, which nothing
 // sandboxes, with its login alone, a MIXED file's LoginKeys' fields. A refresh
-// carries back its token fields alone (RefreshKeys); every other byte, an
+// carries back the fields it rewrites alone (RefreshKeys); every other byte, an
 // endpoint, a provider choice or a setting, stays as the shared copy holds it.
 // A zero FileRule's login is the whole file, and it carries nothing back.
 type FileRule struct {
@@ -43,7 +43,8 @@ type FileRule struct {
 	LoginKeys []string `json:"login_keys,omitempty"`
 
 	// RefreshKeys are the key paths a refresh carries back from a home's copy
-	// ([Profile.RefreshKeys]): its tokens and their expiry.
+	// ([Profile.RefreshKeys]): its tokens, their expiry and what the harness
+	// rewrites with them, such as a scope set.
 	RefreshKeys []string `json:"refresh_keys,omitempty"`
 
 	// IdentityKeys are the key paths saying which login the file is: whose

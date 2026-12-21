@@ -310,3 +310,47 @@ func TestABoxRefreshThatCommittedIsWrittenThoughAFileWasRefused(t *testing.T) {
 		t.Errorf("the next reader read %v, want the refresh the write committed %v", got, want)
 	}
 }
+
+// A BOX'S LOGIN FILE PAST THE LOGIN BOUND CARRIES NOTHING BACK, though what it
+// carries would fit: Claude Code's scopes, an array a refresh carries whole,
+// grown to most of [hostbox.MaxCredentialBytes] beside padding no key carries.
+// The bound the box's copy is read under holds it, no new one, so the shared
+// login keeps its seed.
+//
+// Mutation: read the box's copy past the bound, and the swollen scopes are
+// written into the shared login.
+func TestABoxLoginFilePastTheBoundCarriesNothing(t *testing.T) {
+	t.Parallel()
+	profile, ok := harnessprofile.Builtin("claude-code")
+	if !ok {
+		t.Fatal("no claude-code profile")
+	}
+	rule := profile.FileRule(".credentials.json")
+	dir := filepath.Join(t.TempDir(), "credentials")
+	const relative = ".claude/.credentials.json"
+	seed := `{"claudeAiOauth":{"accessToken":"access-1","refreshToken":"refresh-1","expiresAt":1,"scopes":["user:inference"]}}`
+	putLogin(t, dir, map[string]string{".credentials.json": seed})
+	scope := `"user:inference",`
+	scopes := strings.Repeat(scope, hostbox.MaxCredentialBytes*9/10/len(scope))
+	swollen := `{"claudeAiOauth":{"accessToken":"access-2","refreshToken":"refresh-2","expiresAt":2,"scopes":[` +
+		scopes + `"user:profile"],"padding":"` + strings.Repeat("x", hostbox.MaxCredentialBytes/5) + `"}}`
+	carried, err := rule.Carry([]byte(swollen), []byte(seed))
+	if len(swollen) <= hostbox.MaxCredentialBytes || err != nil || len(carried) > hostbox.MaxCredentialBytes ||
+		!strings.Contains(string(carried), `"user:profile"`) {
+		t.Fatalf("the premise: a box copy of %d bytes past the bound whose carry (%d bytes, %v) fits and holds the scopes",
+			len(swollen), len(carried), err)
+	}
+	layout := boxLayout{id: "swollen", root: t.TempDir()}
+	writeFile(t, filepath.Join(layout.home(), relative), swollen)
+	files := map[string]string{relative: filepath.Join(dir, ".credentials.json")}
+	seeded := map[string]seededCredential{relative: {Source: files[relative], Seed: seedDigest(rule, []byte(seed)), Rule: rule}}
+	commit := func(d string, names []string, login map[string][]byte) error {
+		return hostbox.WriteCredentials(d, names, login, nil)
+	}
+	if _, err := writeBackLogin(t.Context(), layout, boxLogin{dir: dir, files: files}, seeded, commit); err == nil {
+		t.Error("a box login file past the bound was read for its write-back")
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, ".credentials.json")); err != nil || string(got) != seed {
+		t.Errorf("the shared login is %.200q, %v; want its seed", got, err)
+	}
+}
