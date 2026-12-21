@@ -325,15 +325,18 @@ func (c *Conn) end(err error) error {
 // endLocked records err as the connection's end and ends every session with
 // it; it reports whether this was the end that did so. The caller closes the
 // transport once it has let go of c.mu.
+//
+// DONE BEFORE ANY CALL IS TOLD, as endSessionLocked does for its session: a
+// caller holding [ErrClosed] must never find the connection still open.
 func (c *Conn) endLocked(err error) bool {
 	if c.err != nil {
 		return false
 	}
 	c.err = err
+	close(c.done)
 	for _, s := range c.sessions {
 		c.endSessionLocked(s, err)
 	}
-	close(c.done)
 	return true
 }
 
