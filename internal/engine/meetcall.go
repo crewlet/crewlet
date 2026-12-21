@@ -504,7 +504,7 @@ func (e *Engine) joinMeetRuns(ctx context.Context, m meet.Meet, caller sandbox.P
 		case err == nil:
 		case errors.Is(err, sandbox.ErrRunMeetsFull) && p.Seat != caller.AgentHandle:
 			e.leaveMeet(ctx, m.ID, p.Seat, meet.ReasonBusyOnWork)
-			if left, err := e.meets.Get(ctx, m.ID); err == nil {
+			if left, readErr := e.meets.Get(ctx, m.ID); readErr == nil {
 				m = left
 			}
 		default:

@@ -60,8 +60,8 @@ func (e *Engine) takeMeetStart(ctx context.Context, rt *sandboxRuntime, handle s
 		}
 		return queue.Ack()
 	case bound.run != nil:
-		joined, err := e.joinMeetSeat(ctx, m.ID, handle, meet.HowRun, bound.run.LaunchID, bound.run.TurnID)
-		if err != nil {
+		var joined bool
+		if joined, err = e.joinMeetSeat(ctx, m.ID, handle, meet.HowRun, bound.run.LaunchID, bound.run.TurnID); err != nil {
 			return nakFailure(ctx, err)
 		}
 		if joined {
