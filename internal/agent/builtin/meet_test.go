@@ -343,11 +343,12 @@ func TestTheMeetToolsActOnlyForASeatsRunAndHoldTheirArguments(t *testing.T) {
 	}
 	desk := &meetDesk{}
 	if _, err := meetTool(t, desk, builtin.CallMeetTool).CallForTurn(ctx, turn, map[string]any{
-		"runs":    []any{map[string]any{"turn_id": otherRun}, map[string]any{"turn_id": manyRuns[0], "needed": false}},
+		"runs": []any{map[string]any{"turn_id": strings.ToUpper(otherRun)},
+			map[string]any{"turn_id": manyRuns[0], "needed": false}},
 		"summary": "s", "message": "hi"}); err != nil || desk.called == nil ||
 		!slices.Equal(desk.called.Runs, []builtin.MeetRun{{Turn: otherRun, Needed: true}, {Turn: manyRuns[0]}}) {
-		t.Errorf("a call of two runs alone reached the engine as %+v (%v), want both, the first needed", desk.called,
-			err)
+		t.Errorf("a call of two runs alone reached the engine as %+v (%v), want both as the engine mints "+
+			"turn ids, the first needed", desk.called, err)
 	}
 	seatless, _ := readerTurn(t)
 	seatless.RunID, seatless.Seat = turn.RunID, nil

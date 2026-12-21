@@ -46,7 +46,8 @@ type Meet struct {
 	Budget int
 	Used   int
 
-	// ClosedBy is the seat that closed it, empty for the engine.
+	// ClosedBy is the key of the participant that closed it, empty for the
+	// engine.
 	ClosedBy    string
 	CloseReason CloseReason
 	// OutcomePosted is where the closing seat posted the outcome.
