@@ -804,19 +804,80 @@ func (b *containerBox) envArgs(extra map[string]string) ([]string, func(), error
 		return nil, nil, localErrorf("container sandbox %s could not name its env file: %v", b.layout.id, err)
 	}
 	name := envRecord + "-" + hex.EncodeToString(id[:])
-	if err := os.MkdirAll(b.layout.records(), hostbox.DirMode); err != nil {
-		return nil, nil, localErrorf("container sandbox %s could not write its env file: %v", b.layout.id, err)
-	}
-	blob := strings.Join(lines, "\n") + "\n"
-	if err := writeRecord(b.layout, name, []byte(blob)); err != nil {
-		return nil, nil, localErrorf("container sandbox %s could not write its env file: %v", b.layout.id, err)
-	}
+	at := filepath.Join(b.layout.records(), name)
+	liveEnv.hold(at)
 	remove := func() {
+		defer liveEnv.release(at)
 		if err := removeRecord(b.layout, name); err != nil {
 			localLog.Warn("local_sandbox_env_file_unremoved", "sandbox_id", b.layout.id, "error", err.Error())
 		}
 	}
-	return []string{"--env-file", filepath.Join(b.layout.records(), name)}, remove, nil
+	if err := os.MkdirAll(b.layout.records(), hostbox.DirMode); err != nil {
+		remove()
+		return nil, nil, localErrorf("container sandbox %s could not write its env file: %v", b.layout.id, err)
+	}
+	blob := strings.Join(lines, "\n") + "\n"
+	if err := writeRecord(b.layout, name, []byte(blob)); err != nil {
+		remove()
+		return nil, nil, localErrorf("container sandbox %s could not write its env file: %v", b.layout.id, err)
+	}
+	return []string{"--env-file", at}, remove, nil
+}
+
+// liveEnv is every env file an exec of this process wrote and has not yet
+// removed ([containerBox.envArgs]): what a sweep of a box's records must keep.
+var liveEnv = envFiles{held: map[string]struct{}{}}
+
+// envFiles is a set of env files' paths, held by the execs that wrote them.
+type envFiles struct {
+	mu   sync.Mutex
+	held map[string]struct{}
+}
+
+func (e *envFiles) hold(at string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.held[at] = struct{}{}
+}
+
+func (e *envFiles) release(at string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	delete(e.held, at)
+}
+
+// sweepEnvFiles removes every env file in the box's records that no exec of
+// this process holds: one an engine killed mid-exec left, holding the run's
+// secrets, which no exec's own removal will now reach. Held under liveEnv's
+// lock, so an exec's file is held before it is written and never swept.
+func (b *containerBox) sweepEnvFiles() {
+	records, err := b.layout.openRecords()
+	if err != nil {
+		return // no records yet: nothing was left
+	}
+	defer func() { _ = records.Close() }()
+	dir, err := records.Open(".")
+	if err != nil {
+		localLog.Warn("local_sandbox_env_files_unswept", "sandbox_id", b.layout.id, "error", err.Error())
+		return
+	}
+	names, err := dir.Readdirnames(-1)
+	_ = dir.Close()
+	if err != nil {
+		localLog.Warn("local_sandbox_env_files_unswept", "sandbox_id", b.layout.id, "error", err.Error())
+		return
+	}
+	liveEnv.mu.Lock()
+	defer liveEnv.mu.Unlock()
+	for _, name := range names {
+		if _, held := liveEnv.held[filepath.Join(b.layout.records(), name)]; held ||
+			!strings.HasPrefix(name, envRecord+"-") {
+			continue
+		}
+		if err := records.Remove(name); err != nil && !absent(err) {
+			localLog.Warn("local_sandbox_env_file_unremoved", "sandbox_id", b.layout.id, "error", err.Error())
+		}
+	}
 }
 
 // execArgv is the runtime's argv for an exec of cmd, and how to remove what

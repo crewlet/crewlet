@@ -1864,6 +1864,52 @@ func TestEachExecHasAnEnvFileOfItsOwn(t *testing.T) {
 	}
 }
 
+// AN ENV FILE A KILLED EXEC LEFT IS SWEPT WHEN ITS BOX IS REATTACHED: it holds
+// the run's secrets, and the exec that would have removed it is gone with the
+// engine. An env file an exec of this process still holds stays, since a
+// reattach runs beside that box's execs.
+//
+// Mutation: sweep nothing, or every env file, and a row goes red.
+func TestAnEnvFileAKilledExecLeftIsSweptOnReattach(t *testing.T) {
+	t.Parallel()
+	l := &Local{opts: LocalOptions{Placement: Container}, root: t.TempDir(), cli: containerCLI{path: "/usr/bin/docker"}}
+	layout, err := l.layout("box")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(layout.records(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	left := filepath.Join(layout.records(), envRecord+"-00000000000000ff")
+	if err := os.WriteFile(left, []byte("TOKEN=secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	live := &containerBox{layout: layout, cli: l.cli, container: "c", env: map[string]string{"TOKEN": "s"}}
+	argv, done, err := live.envArgs(nil)
+	if err != nil {
+		t.Fatalf("envArgs: %v", err)
+	}
+	if _, err := l.reattach("box"); err != nil {
+		t.Fatalf("reattach: %v", err)
+	}
+	if _, err := os.Stat(left); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the reattach left the killed exec's env file (%v), want it swept", err)
+	}
+	if _, err := os.Stat(envFileOf(t, argv)); err != nil {
+		t.Errorf("the reattach swept the env file a live exec holds: %v", err)
+	}
+	done()
+	if _, err := os.Stat(envFileOf(t, argv)); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the live exec's env file outlived its exec: %v", err)
+	}
+	liveEnv.mu.Lock()
+	_, held := liveEnv.held[envFileOf(t, argv)]
+	liveEnv.mu.Unlock()
+	if held {
+		t.Errorf("the live exec's env file is still held once its exec returned")
+	}
+}
+
 func TestTheContainerMapsInBoxPathsOntoItsSideOfTheMount(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
