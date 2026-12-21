@@ -612,6 +612,8 @@ func TestAPageOfSessionsAtItsWorstFitsOneAnswer(t *testing.T) {
 			Summary:    &executorkeep.Summary{Bytes: math.MaxInt64, Kept: executorkeep.SummaryMaxBytes},
 			Ending: &executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted,
 				Decision: letters(executorkeep.WordMaxBytes), DeliveredTo: letters(executorkeep.WordMaxBytes),
+				DeliveredAlso: slices.Repeat([]string{letters(executorkeep.WordMaxBytes)},
+					executorkeep.DeliveredMaxSurfaces-1),
 				Answer: letters(executorkeep.WordMaxBytes), DeliveryUnknown: true,
 				CompletedWork: letters(executorkeep.CompletedWorkMaxBytes),
 				BlockedOn:     letters(executorkeep.BlockedOnMaxBytes),

@@ -3,6 +3,7 @@ package executorkeep
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/redact"
@@ -62,12 +63,19 @@ type Ending struct {
 
 	// Delivered reports that the turn's reply reached the party waiting on
 	// it, and DeliveredTo is the surface it was delivered on (a chat
-	// backend, a tracker, `a2a` for a colleague's channel). Answer is the
-	// engine's own outcome of an agent-to-agent ask the turn answered,
-	// where it answered one.
+	// backend, a tracker, `a2a` for a colleague's channel), a word JSON
+	// writes as itself ([plainWord]). Answer is the engine's own outcome of
+	// an agent-to-agent ask the turn answered, where it answered one.
 	Delivered   bool   `json:"delivered,omitempty"`
 	DeliveredTo string `json:"delivered_to,omitempty"`
 	Answer      string `json:"answer,omitempty"`
+
+	// DeliveredAlso is every further surface the reply was owed on, beside
+	// DeliveredTo, each held to DeliveredTo's rule: a turn owing several
+	// writers names them all, and Delivered says whether every one was
+	// answered. Its own key, which an older build never reads into
+	// DeliveredTo (internal/executordomain, 24).
+	DeliveredAlso []string `json:"delivered_also,omitempty"`
 
 	// DeliveryUnknown says the engine cannot tell whether the reply went:
 	// the turn's record of its calls is incomplete — calls were elided from
@@ -212,7 +220,8 @@ func (p CapturePlace) After(o CapturePlace) bool {
 }
 
 // Validate refuses an ending the engine could not mean: an unknown outcome,
-// an engine word past [WordMaxBytes] or not UTF-8, an unkept capture or a last
+// an engine word past [WordMaxBytes] or not UTF-8, a surface that is not a
+// [plainWord] ([checkSurface]), an unkept capture or a last
 // word placed before the first capture, a spent session outside its bounds.
 // Prose is not refused here; [Ending.Fit] cuts it. The error names the field
 // and what is wrong with it; the executor log's writer answers it as its own
@@ -226,7 +235,6 @@ func (e Ending) Validate() error {
 		max          int
 	}{
 		{"decision", e.Decision, WordMaxBytes},
-		{"delivered_to", e.DeliveredTo, WordMaxBytes},
 		{"answer", e.Answer, WordMaxBytes},
 		{"stopped_by", e.StoppedBy, ActorMaxBytes},
 		{"kept_on", e.KeptOn, NodeIDMaxBytes},
@@ -237,6 +245,20 @@ func (e Ending) Validate() error {
 		case len(word.value) > word.max:
 			return fmt.Errorf("the ending's %s is %d bytes and the maximum is %d",
 				word.field, len(word.value), word.max)
+		}
+	}
+	if len(e.DeliveredAlso) >= DeliveredMaxSurfaces {
+		return fmt.Errorf("the ending names %d further surfaces a reply was owed on, and it holds at most %d",
+			len(e.DeliveredAlso), DeliveredMaxSurfaces-1)
+	}
+	if e.DeliveredTo != "" {
+		if err := checkSurface("delivered_to", e.DeliveredTo); err != nil {
+			return err
+		}
+	}
+	for _, surface := range e.DeliveredAlso {
+		if err := checkSurface("delivered_also", surface); err != nil {
+			return err
 		}
 	}
 	prose := []struct{ field, value string }{
@@ -354,6 +376,50 @@ func Excerpt(text string, bound int) string {
 	return textcut.Opening(kept, bound)
 }
 
+// surfacesWithin reports whether [Ending.DeliveredTo] and
+// [Ending.DeliveredAlso] are inside their bounds, as [Ending.Validate] holds
+// them: one rule for both ([plainWord]), DeliveredTo empty where nobody waited.
+func (e Ending) surfacesWithin() bool {
+	if (e.DeliveredTo != "" && !plainWord(e.DeliveredTo)) || len(e.DeliveredAlso) >= DeliveredMaxSurfaces {
+		return false
+	}
+	for _, surface := range e.DeliveredAlso {
+		if !plainWord(surface) {
+			return false
+		}
+	}
+	return true
+}
+
+// checkSurface is [Ending.Validate]'s refusal of a surface field the reply was
+// owed on, the one rule [Ending.DeliveredTo] and [Ending.DeliveredAlso] share:
+// a [plainWord] of UTF-8.
+func checkSurface(field, surface string) error {
+	if !plainWord(surface) || !utf8.ValidString(surface) {
+		return fmt.Errorf("the ending's %s names %q, which is not a word of 1 to %d bytes of UTF-8 that "+
+			"JSON writes as itself", field, surface, WordMaxBytes)
+	}
+	return nil
+}
+
+// plainWord reports whether s is 1 to [WordMaxBytes] bytes, none of which JSON
+// escapes (a control byte, `"`, `\`, `<`, `>`, `&`, U+2028 or U+2029): so
+// [DeliveredMaxSurfaces] of them cost the end record their bytes, about 1.4
+// KiB, rather than six times that, which the record's bound has no room for
+// (internal/executordomain.MaxRecordBytes). Every surface is a source's
+// identifier, so none holds one.
+func plainWord(s string) bool {
+	if s == "" || len(s) > WordMaxBytes || strings.ContainsAny(s, "\"\\<>&\u2028\u2029") {
+		return false
+	}
+	for i := range len(s) {
+		if s[i] < 0x20 {
+			return false
+		}
+	}
+	return true
+}
+
 // Within reports whether every field of the ending is inside its bound: what
 // the executor log's applier holds a record to before it writes one through,
 // so a writer that skipped [Ending.Fit] writes nothing rather than an
@@ -361,7 +427,7 @@ func Excerpt(text string, bound int) string {
 // losses were (internal/executordomain's record version 7).
 func (e Ending) Within() bool {
 	return e.Outcome.Valid() &&
-		len(e.Decision) <= WordMaxBytes && len(e.DeliveredTo) <= WordMaxBytes &&
+		len(e.Decision) <= WordMaxBytes && e.surfacesWithin() &&
 		len(e.Answer) <= WordMaxBytes && len(e.StoppedBy) <= ActorMaxBytes &&
 		len(e.KeptOn) <= NodeIDMaxBytes && len(e.CompletedWork) <= CompletedWorkMaxBytes &&
 		len(e.BlockedOn) <= BlockedOnMaxBytes &&

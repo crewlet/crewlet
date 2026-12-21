@@ -123,7 +123,12 @@ func worst(n int) string { return strings.Repeat("<", n) }
 func worstEnding() executorkeep.Ending {
 	return executorkeep.Ending{
 		Outcome: executorkeep.OutcomeStopped, Decision: worst(executorkeep.WordMaxBytes),
-		Delivered: true, DeliveredTo: worst(executorkeep.WordMaxBytes), Answer: worst(executorkeep.WordMaxBytes),
+		// EVERY SURFACE IS A WORD JSON WRITES AS ITSELF (the ending refuses one
+		// it escapes), so its heaviest is its bound.
+		Delivered: true, DeliveredTo: strings.Repeat("s", executorkeep.WordMaxBytes),
+		Answer: worst(executorkeep.WordMaxBytes),
+		DeliveredAlso: slices.Repeat([]string{strings.Repeat("s", executorkeep.WordMaxBytes)},
+			executorkeep.DeliveredMaxSurfaces-1),
 		CompletedWork: worst(executorkeep.CompletedWorkMaxBytes), BlockedOn: worst(executorkeep.BlockedOnMaxBytes),
 		StoppedBy: worst(executorkeep.ActorMaxBytes), StopReason: worst(executorkeep.StopReasonMaxBytes),
 		Failure: worst(executorkeep.FailureMaxBytes), KeptOn: worst(executorkeep.NodeIDMaxBytes),
