@@ -1,0 +1,53 @@
+# What a Qwen Code token refresh writes to ~/.qwen/subscription_credentials.json
+# (`--auth-type qwen-subscription`), measured on 0.28.4 and 0.30.9 (npm
+# @qwen-code/qwen-code), identical on both but where said. M: measured.
+# I: inferred, read from the 0.30.9 bundle.
+#
+# Rig: a fresh HOME seeded with a fake login whose tokens.expiresAt has
+# passed, then `qwen -p hi --auth-type qwen-subscription --output-format json`
+# with HTTPS_PROXY and NODE_USE_ENV_PROXY pointing at a stand-in that
+# terminates every CONNECT with a leaf from its own CA (NODE_EXTRA_CA_CERTS).
+# The stand-in answers the token endpoint, /models and /chat/completions and
+# dials nothing, so no request leaves the box. Its token answer: access_token,
+# refresh_token, token_type "Bearer", expires_in 7200, a scope wider than the
+# seed's, and resource_url, baseUrl and id_token, which a real answer need not
+# hold, to see whether any is written. Each fact is read off the requests the
+# stand-in was sent and the file the run left. Not measured against Qwen's
+# service.
+#
+# The seed, the shape the harness itself writes at sign-in (I):
+#   {"revision", "baseUrl": "https://auth.qwen.ai", "clientId": "qwen-code-cli",
+#    "models": [...], "tokens": {"access_token", "refresh_token",
+#    "token_type": "Bearer", "scope", "expires_in", "expiresAt"}}
+#
+# Requests (M): POST auth.qwen.ai/api/oauth/token, form grant_type
+# refresh_token, client_id qwen-code-cli, refresh_token; then
+# api.qwen.ai/compatible-mode/v1/chat/completions with the new access token
+# (0.28.4 first GETs /models there too). Both hosts are constants of the
+# bundle; HTTPS_PROXY reaches them. The run ends "hi", exit 0.
+#
+# What a refresh leaves (M): tokens rewritten whole, holding exactly
+#   access_token   the answer's
+#   refresh_token  the answer's
+#   token_type     the answer's, which the harness refuses unless "Bearer" (I)
+#   scope          the answer's (a seed of 2 scopes and an answer of 3 left 3);
+#                  required by the file's schema, its value never acted on (I)
+#   expires_in     the answer's
+#   expiresAt      now + expires_in, in milliseconds
+# and revision, baseUrl, clientId and models as seeded. The answer's
+# resource_url, baseUrl and id_token are written nowhere: the harness parses
+# the answer to its five token keys and drops the rest (I).
+#
+# baseUrl steers nothing (M): the next call went to api.qwen.ai, never to the
+# answer's baseUrl or resource_url. A seed whose baseUrl is not the bundle's
+# auth.qwen.ai is not a login at all: the run made no request with it and
+# ended "The selected model, qwen3.8-max, is no longer available" (the
+# harness's check, matches(), wants baseUrl and clientId equal to its
+# constants (I)).
+#
+# A refused refresh (M): a 400 invalid_grant answer deletes the file, and the
+# run ends "Your login credentials are no longer valid", exit 1.
+#
+# models (M): 0.28.4 GETs /models on every call and rewrites models when the
+# list differs, with no refresh; 0.30.9 made no such request in a -p call and
+# left models as seeded, whether or not the token was refreshed.

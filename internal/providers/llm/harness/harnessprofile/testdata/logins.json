@@ -213,13 +213,13 @@
   },
   "qwen-code": {
     "carried": {
-      "subscription_credentials.json": "{\n  \"baseUrl\": \"https://auth.qwen.ai\",\n  \"clientId\": \"qwen-code-cli\",\n  \"models\": [\n    \"qwen3-coder-plus\"\n  ],\n  \"revision\": 1,\n  \"tokens\": {\n    \"access_token\": \"access-2\",\n    \"expiresAt\": 1795003600000,\n    \"expires_in\": 3600,\n    \"refresh_token\": \"refresh-2\",\n    \"scope\": \"openid\",\n    \"token_type\": \"Bearer\"\n  }\n}\n"
+      "subscription_credentials.json": "{\n  \"baseUrl\": \"https://auth.qwen.ai\",\n  \"clientId\": \"qwen-code-cli\",\n  \"models\": [\n    \"qwen3-coder-plus\"\n  ],\n  \"revision\": \"rev-1\",\n  \"tokens\": {\n    \"access_token\": \"access-2\",\n    \"expiresAt\": 1795003600000,\n    \"expires_in\": 3600,\n    \"refresh_token\": \"refresh-2\",\n    \"scope\": \"model:invoke profile:read\",\n    \"token_type\": \"Bearer\"\n  }\n}\n"
     },
     "refresh": {
-      "subscription_credentials.json": "{\n  \"revision\": 1,\n  \"baseUrl\": \"https://PINNED-CHANGE.example.com\",\n  \"clientId\": \"qwen-code-cli\",\n  \"models\": [\n    \"qwen3-coder-plus\"\n  ],\n  \"tokens\": {\n    \"access_token\": \"access-2\",\n    \"refresh_token\": \"refresh-2\",\n    \"token_type\": \"Bearer\",\n    \"scope\": \"openid\",\n    \"expires_in\": 3600,\n    \"expiresAt\": 1795003600000\n  }\n}\n"
+      "subscription_credentials.json": "{\n  \"revision\": \"rev-1\",\n  \"baseUrl\": \"https://PINNED-CHANGE.example.com\",\n  \"clientId\": \"qwen-code-cli\",\n  \"models\": [\n    \"qwen3-coder-plus\"\n  ],\n  \"tokens\": {\n    \"access_token\": \"access-2\",\n    \"refresh_token\": \"refresh-2\",\n    \"token_type\": \"Bearer\",\n    \"scope\": \"model:invoke profile:read\",\n    \"expires_in\": 3600,\n    \"expiresAt\": 1795003600000\n  }\n}\n"
     },
     "seed": {
-      "subscription_credentials.json": "{\n  \"revision\": 1,\n  \"baseUrl\": \"https://auth.qwen.ai\",\n  \"clientId\": \"qwen-code-cli\",\n  \"models\": [\n    \"qwen3-coder-plus\"\n  ],\n  \"tokens\": {\n    \"access_token\": \"access-1\",\n    \"refresh_token\": \"refresh-1\",\n    \"token_type\": \"Bearer\",\n    \"scope\": \"openid\",\n    \"expires_in\": 3600,\n    \"expiresAt\": 1795000000000\n  }\n}\n"
+      "subscription_credentials.json": "{\n  \"revision\": \"rev-1\",\n  \"baseUrl\": \"https://auth.qwen.ai\",\n  \"clientId\": \"qwen-code-cli\",\n  \"models\": [\n    \"qwen3-coder-plus\"\n  ],\n  \"tokens\": {\n    \"access_token\": \"access-1\",\n    \"refresh_token\": \"refresh-1\",\n    \"token_type\": \"Bearer\",\n    \"scope\": \"model:invoke\",\n    \"expires_in\": 3600,\n    \"expiresAt\": 1795000000000\n  }\n}\n"
     }
   }
 }

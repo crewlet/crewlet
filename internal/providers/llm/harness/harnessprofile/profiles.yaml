@@ -1496,21 +1496,26 @@ qwen-code:
   #
   # The login is 0.28's "Qwen Account with Subscription" (Plus or Pro),
   # `--auth-type qwen-subscription`, made with the harness by hand and
-  # adopted: its tokens in subscription_credentials.json in the home's .qwen
-  # (baseUrl, clientId, tokens {access_token, refresh_token, expiresAt},
-  # models), its endpoint a constant of the bundle that no variable moves. Read from
-  # 0.28.4's bundle and Qwen Code's docs, NOT MEASURED against Qwen's service. Free Qwen
-  # OAuth stays refused by the harness itself ("Qwen OAuth free tier was
-  # discontinued on 2026-04-15").
+  # adopted: subscription_credentials.json in the home's .qwen (revision,
+  # baseUrl, clientId, models, tokens), its endpoints constants of the bundle
+  # that no variable moves. Measured against a stand-in on 0.28.4 and 0.30.9
+  # (harnessprofile/testdata/qwen-code/refresh.measured.txt), NOT against
+  # Qwen's service. Free Qwen OAuth stays refused by the harness itself ("Qwen
+  # OAuth free tier was discontinued on 2026-04-15").
   key_args: ["--auth-type", "openai"]
   subscription_args: ["--auth-type", "qwen-subscription"]
   credential_paths: [".qwen/subscription_credentials.json"]
-  # A login file, seeded whole. A refresh carries back its tokens and expiry
-  # alone, never its baseUrl, clientId or model list (the 0.28.4 schema,
-  # measured against stubs). It names no account; where its access token is a
-  # JWT, its subject is held (not measured).
+  # A login file, seeded whole. A refresh rewrites tokens whole from the token
+  # answer and nothing else (measured, the record above), so its tokens,
+  # expiry and scope (the grant of the token beside it) are carried back. Not
+  # token_type, which the harness refuses unless "Bearer"; nor baseUrl, which
+  # a refresh never writes, no call goes to, and which is no login unless it
+  # is the bundle's; nor models, which only 0.28.4 rewrites, from /models on
+  # every call. It names no account; where its access token is a JWT, its
+  # subject is held (not measured).
   refresh_keys:
-    subscription_credentials.json: [tokens.access_token, tokens.refresh_token, tokens.expiresAt, tokens.expires_in]
+    subscription_credentials.json: [tokens.access_token, tokens.refresh_token, tokens.expiresAt, tokens.expires_in,
+      tokens.scope]
   identity_keys:
     subscription_credentials.json: [tokens.access_token.@subject]
   api_key_env: "OPENAI_API_KEY"
