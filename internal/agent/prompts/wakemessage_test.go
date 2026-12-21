@@ -89,9 +89,8 @@ func TestAWakeStatesItsIDOrThatItWasHandedBack(t *testing.T) {
 // after, each it may have chosen quoted (a rune with no glyph as U+FFFD, none
 // left as unnamed), whom they wrote for, and whom the run works for. Anybody
 // but the requester's is information that may also be a request; a seat
-// writing for the requester is said to write for them, never to be them; the
-// seat's own record and the engine's are this work's state to weigh, answered
-// where they ask.
+// writing for the requester writes for them, never is them; the seat's own
+// record and the engine's are state to weigh, answered where they ask.
 //
 // Mutation: omit the principal line, name an outside writer by the name it
 // shows, say nothing of a write under another pin, or quote a glyphless rune
