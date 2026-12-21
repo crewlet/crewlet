@@ -207,6 +207,9 @@ provenance the OIDC identity carries and produces binaries nobody checksummed.
    git push origin v0.2.0
    ```
 
+   A tag ruleset on `v*` lets only an organization or repository admin create,
+   move or delete a release tag.
+
    Delete `release/v0.2.0` if the merge did not.
 
    The run refuses a tag on any other commit
@@ -709,7 +712,7 @@ For other prose titles cannot carry (a migration note, a breaking change), put i
 
 ## If a release goes wrong
 
-**Before the Release was published** (any failure up to the publish job's last step): nothing is public but, at most, an image no tag names. Delete the draft Release on GitHub and the tag (`git push --delete origin v0.2.0 && git tag -d v0.2.0`), fix the problem, merge, re-tag. The untagged image is deleted by `main`'s next cleanup. Before deleting anything, a publish job that failed on something transient (a registry or attestation blip) can instead be re-run within the hour; after that the cleanup may have deleted the untagged image, and its steps fail with *manifest unknown*.
+**Before the Release was published** (any failure up to the publish job's last step): nothing is public but, at most, an image no tag names. Delete the draft Release on GitHub and the tag (`git push --delete origin v0.2.0 && git tag -d v0.2.0`; only an admin can, by the tag ruleset), fix the problem, merge, re-tag. The untagged image is deleted by `main`'s next cleanup. Before deleting anything, a publish job that failed on something transient (a registry or attestation blip) can instead be re-run within the hour; after that the cleanup may have deleted the untagged image, and its steps fail with *manifest unknown*.
 
 **After the Release was published**: the artifacts and image tag are public, so treat the version as spent and fix forward with a new patch release. Deleting a Release and re-pushing the tag is the wrong instinct: anyone who pulled the image by digest or scripted the download URL is left with something that no longer matches what the tag means.
 
