@@ -252,7 +252,8 @@ jobs:
     runs-on: *linux
     timeout-minutes: 5 # slowest green 2.0
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Not shallow: a single-commit fetch has neither the base nor the
           # branch's history, so there would be no range to walk.
@@ -273,15 +274,16 @@ jobs:
       # A record the pull request adds under adr/ takes its number
       # (adr/README.md), so two open at once never take one: the other half of
       # what a pull request adds that only its history shows. Run even when the
-      # sign-off steps fail, so a pull request sees both answers at once.
+      # sign-off steps fail, so a pull request sees both answers at once; never
+      # after a failed checkout, which has nothing to judge.
       - name: every decision record added is numbered by its pull request
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: scripts/check-adr-numbers.sh "$BASE_SHA" "$HEAD_SHA" "$PR_NUMBER"
-      - if: ${{ !cancelled() }}
+      - if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         run: scripts/check-adr-numbers_test.sh
 
   # THE DASHBOARD'S GATES: `dashboard-lint` (prettier), `dashboard-check` (the
