@@ -165,8 +165,8 @@ const EventPrefix = "event:"
 // Fallback is the key for an event with no derivable conversation.
 //
 // UNIQUE PER EVENT: an event that cannot name its conversation must never
-// merge with another, which a shared fallback would do. A task assignment and
-// an A2A wake each become a partition of one. A schedule's fire is not among
+// merge with another, which a shared fallback would do. A task assignment
+// becomes a partition of one. A schedule's fire is not among
 // them: it names its schedule's conversation ([ScheduleConversation]).
 //
 // IT SERVES BOTH KEYS: [Derived] refuses it under either reading, so a key
@@ -397,8 +397,8 @@ func KeyOfAll(evs []*events.Event) string {
 //
 // NEVER THE PARTITION. Every producer that stamps a partition stamps the
 // identity it refines beside it ([Prompt.ConversationIdentity], a schedule's
-// [ScheduleConversation] as both), so an event naming none (an A2A wake, a
-// task assignment) names no conversation and gets its own fallback.
+// [ScheduleConversation] as both), so an event naming none (a task
+// assignment) names no conversation and gets its own fallback.
 func ConversationIdentityOf(ev *events.Event) string {
 	if ev == nil {
 		return ""

@@ -476,8 +476,7 @@ type Wake struct {
 
 	// Relation is its writer's relation to the turn ([Relation]), and
 	// OtherPin says it was written for the turn's requester under
-	// permissions the run does not hold. Zero for a message another run
-	// sent, whose heading says what it is ([Wake.FromRun]).
+	// permissions the run does not hold.
 	Relation Relation
 	OtherPin bool
 
@@ -501,18 +500,8 @@ type Wake struct {
 	// wake whose message keeps no receipt.
 	Message string
 
-	// FromRun and FromSeat are the run that sent it with `message_run` and
-	// that run's seat, "" for a wake from the seat's inbox (ADR-0176): a
-	// message from a run working for the same requester, read as information
-	// and never a request. By names that requester, Label is the sending
-	// executor's ([provenance.Executor]), and it carries no keys, owes nothing
-	// and names no conversation.
-	FromRun, FromSeat string
-
 	// Meet and Seq are the meet it was said in and its place in the meet's one
-	// order, "" and 0 for a wake from no meet. A meet's message from a seat
-	// names its run and seat as a run's message does (FromRun, FromSeat); one
-	// the engine says (a leave, a close) names neither.
+	// order, "" and 0 for a wake from no meet.
 	Meet string
 	Seq  int
 }
@@ -567,9 +556,6 @@ type Principal struct {
 	ID   string           `json:"id"`
 	Name string           `json:"name"`
 }
-
-// FromARun reports whether w is a message another run sent ([Wake.FromRun]).
-func (w Wake) FromARun() bool { return w.FromRun != "" }
 
 // InAMeet reports whether w was said in a meet ([Wake.Meet]).
 func (w Wake) InAMeet() bool { return w.Meet != "" }

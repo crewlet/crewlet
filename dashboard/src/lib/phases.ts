@@ -55,8 +55,8 @@ export interface ToolCall {
    *  took four minutes is asking this. 0 when the producer did not record it. */
   durationMs: number;
   /** WHERE THE TOOL THAT ANSWERED CAME FROM, recorded at registration and the
-   *  one frame that knows: `builtin` or `mcp:<server>` (the agent-to-agent
-   *  tools are builtins). Without it a reader cannot tell an engine builtin
+   *  one frame that knows: `builtin` or `mcp:<server>` (the meet tools
+   *  are builtins). Without it a reader cannot tell an engine builtin
    *  from somebody else's MCP server inside the round that called it. "" on a
    *  call no tool answered — an unknown name, one not offered, one a guard
    *  refused — and on a row the engine did not attribute. */
@@ -1658,8 +1658,6 @@ const TRIGGER_KINDS: Record<string, string> = {
   work: "A task",
   chat: "A chat message",
   external_notification: "A notification",
-  a2a_request: "A colleague's ask",
-  a2a_message: "A colleague's message",
   meet_start: "A meet's call",
   meet_message: "A meet's message",
   scheduled_task_fired: "A schedule",

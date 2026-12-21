@@ -39,8 +39,8 @@ import (
 // DepthError reports a delegation chain that has hit its cap.
 //
 // The always-on backstop against runaway and circular delegation: it is
-// checked at the top of every turn however the turn was triggered, and an
-// agent-to-agent ask propagates the chain so the recipient inherits the
+// checked at the top of every turn however the turn was triggered, and a
+// meet's call propagates the chain so the turn it starts inherits the
 // accumulated depth.
 type DepthError struct{ Depth, Limit int }
 

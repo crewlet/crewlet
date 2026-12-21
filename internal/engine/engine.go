@@ -111,8 +111,8 @@ type Company struct {
 	BrowserWaitTool tools.Callable
 
 	// RunsAround is what an executor's run sees the runs in flight around it
-	// with (ADR-0176): the read its launch's brief lists, and `list_runs`,
-	// `message_run` and `wait_for_run` on its surface ([runner.Config.Runs]).
+	// with (ADR-0176): the read its launch's brief lists, and `list_runs` and
+	// `wait_for_run` on its surface ([runner.Config.Runs]).
 	// Built with the builtins ([Engine.equip]); nil on an epoch built without
 	// an engine.
 	RunsAround runner.RunsAround
@@ -316,10 +316,10 @@ func (c *Company) RunnerFor(ctx context.Context, handle string, reg *tools.Regis
 	// resume paths must both carry it.
 	if !in.Reply.Valid() {
 		return nil, fmt.Errorf(
-			"engine: RunnerInput.Reply is %q for %q, which is not one of %q, %q, "+
+			"engine: RunnerInput.Reply is %q for %q, which is not one of %q, "+
 				"%q or %q — derive it from the trigger (ReplyFor) or carry it off the "+
 				"pending run's row, because the submission check reads it",
-			in.Reply.Kind, handle, turn.ReplyNone, turn.ReplyTool, turn.ReplyEngine, turn.ReplyMeet)
+			in.Reply.Kind, handle, turn.ReplyNone, turn.ReplyTool, turn.ReplyMeet)
 	}
 	// A pickup's turn carries the read of its answer, for the same reason:
 	// without it the submission checks hold the turn to nothing on its item

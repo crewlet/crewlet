@@ -258,3 +258,10 @@ func carriedGrants(ctx context.Context, pending sandbox.PendingStore, turnID str
 	return runGrants{Repos: run.Repos, CodeFloor: run.CodeFloor, CodeCeiling: run.CodeCeiling,
 		CodeWorkingFor: run.CodeWorkingFor}, nil
 }
+
+// seatRunLister is the read [branchWorkedBeside] makes of the fleet's executor
+// records: a seat's unfinished runs, by its handle. [sandbox.CoordStore] is the
+// implementation.
+type seatRunLister interface {
+	ListActiveForSeat(ctx context.Context, handle string) ([]sandbox.PendingRun, error)
+}

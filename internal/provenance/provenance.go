@@ -145,21 +145,16 @@ const (
 	// no one surface describes.
 	SourceNotification Source = "notification"
 
-	// SourceA2AMessage is a message on an agent-to-agent channel: the
-	// question a colleague asked, or the answer one gave.
-	SourceA2AMessage Source = "a2a_message"
-
 	// SourceMeetMessage is a colleague's message in a meet between agent
 	// seats (internal/meet), or the engine's word on one.
 	SourceMeetMessage Source = "meet_message"
 
 	// SourceExecutor is what a seat's executor said to a person: the
 	// question it stopped to ask, the context it gave with it and the
-	// options it offered; or to another run, a message it sent with
-	// `message_run` (ADR-0176). The harness writes it in the seat's name, and
-	// it is neither a message in a room nor a colleague's ask — the run
-	// reached nobody through either, and a reader auditing a transcript has
-	// to tell it from both. Every door labels it by one rule ([Executor]).
+	// options it offered. The harness writes it in the seat's name, and it
+	// is neither a message in a room nor a meet's — the run reached nobody
+	// through either, and a reader auditing a transcript has to tell it from
+	// both. Every door labels it by one rule ([Executor]).
 	SourceExecutor Source = "executor"
 	// SourceExecutorSession is what one of a seat's kept executor sessions
 	// holds, read back by the seat itself: a past run's transcript — its
@@ -227,7 +222,7 @@ var Sources = []Source{
 	SourcePageBody, SourcePageComment, SourceWorkDescription, SourceWorkComment,
 	SourceProjectFile, SourceChatThread, SourceChatRoom, SourceArtifactFile,
 	SourceArtifactRow, SourceArtifactComment, SourceChangeNote, SourceAlert, SourceNotification,
-	SourceA2AMessage, SourceMeetMessage, SourceExecutor, SourceExecutorSession, SourceBrandVoice, SourceAPIAnswer,
+	SourceMeetMessage, SourceExecutor, SourceExecutorSession, SourceBrandVoice, SourceAPIAnswer,
 	SourcePageContext,
 	SourceRepoFile, SourceRepoPatch, SourceRepoCommit,
 	SourceChangeDescription, SourceChangeReview, SourceChangeComment, SourceCheckLog,
@@ -689,7 +684,7 @@ func TrustForPartial(self string, named []Author) Trust {
 }
 
 // TrustForHosted is THE ONE RULE for text on a surface the engine hosts (its
-// tracker, knowledge base, chat, artifacts, files, A2A channels), whichever
+// tracker, knowledge base, chat, artifacts, files, meets), whichever
 // door it comes through, so no text is trusted by its door. named is who the
 // record says wrote it, and complete says it names EVERY writer. Named in
 // full, it is [TrustFor]; short of that (a body edited by writers its row no

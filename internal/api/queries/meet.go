@@ -32,9 +32,10 @@ type MeetRecords interface {
 
 var _ MeetRecords = (*meet.Store)(nil)
 
-// MaxMeets bounds one page of the record: the a2a channel record's own bound
-// ([MaxA2AChannels]) and for its reason. The open set is bounded by the calls in
-// flight; the closed set is kept until the purge and is what needs the bound.
+// MaxMeets bounds one page of the record. The open set is bounded by the calls
+// in flight; the closed set is kept until the purge, a busy company's is
+// thousands of meets, and a listing of all of them would page the coordination
+// bucket through this process to draw one screen.
 const MaxMeets = 200
 
 // meetStates is what `state=` selects.
@@ -148,8 +149,8 @@ type MeetObjection struct {
 
 // meets answers the record's meets, by state and by seat.
 //
-// `available` is the load-bearing field, as on `a2a_channels`: a record this
-// node could not read is said so, never answered as a company with no meets.
+// `available` is the load-bearing field: a record this node could not read is
+// said so, never answered as a company with no meets.
 func (s Sources) meets(ctx context.Context, p Params) (any, error) {
 	state := firstOf(p.String("state"), "open")
 	keep, known := meetStates[state]

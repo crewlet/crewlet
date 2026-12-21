@@ -5,35 +5,8 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
-	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/tools"
 )
-
-// AN ASK CARRIES THE ITEM THE ASKING TURN IS ON, off the turn and never off an
-// argument: the answering turn is charged to it, and a model naming the item
-// could charge a colleague's work to anything. An argument naming one is
-// refused by the undeclared-argument gate; this holds the rest: the item that
-// rides the ask is the turn's.
-func TestAnAskCarriesTheTurnsItem(t *testing.T) {
-	t.Parallel()
-	svc := &asker{}
-	tool := registered(t, builtin.Deps{A2A: svc}, builtin.A2AAskTool)
-	turn := turnFor(t, "agent-ceo")
-	turn.WorkItem = &types.WorkItem{Backend: types.WorkWorklet, ID: "task-1", Key: "ENG-1", Project: "ENG"}
-	turn.WorkItemBasis = types.BasisTrigger
-	res := callFor(t, tool, turn, map[string]any{
-		"target": "agent-cto", "brief": "Is the build green?",
-	})
-	if res.Failed || len(svc.asks) != 1 {
-		t.Fatalf("the ask did not go out: %s", res.Output)
-	}
-	got := svc.asks[0]
-	if got.WorkItem == nil || *got.WorkItem != *turn.WorkItem ||
-		got.WorkItemBasis != types.BasisTrigger {
-		t.Errorf("the ask carries %+v (%q), want the turn's own item", got.WorkItem,
-			got.WorkItemBasis)
-	}
-}
 
 // A SEAT'S WRITES REPORT INTO ITS TURN'S SET, through every writer the surface
 // derives — which is what lets the completion charge a turn by the one item it

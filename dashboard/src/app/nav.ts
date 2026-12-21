@@ -1175,14 +1175,6 @@ export const WORKSPACES: WorkspaceRow[] = [
         hint: "Every executor in its box, live and finished",
       },
       {
-        key: "a2a",
-        label: "Agent-to-agent",
-        icon: "link",
-        path: ["live", "a2a"],
-        hint: "The private channels seats opened with each other",
-        grants: ["admin"],
-      },
-      {
         key: "meets",
         label: "Meets",
         icon: "messages-square",
@@ -1615,7 +1607,6 @@ export const RESERVED_SEGMENTS: string[] = [
   "seats",
   "turns",
   "executors",
-  "a2a",
   "meets",
   "traces",
   "events",

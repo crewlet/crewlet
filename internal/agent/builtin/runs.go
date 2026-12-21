@@ -6,12 +6,10 @@ import (
 	"fmt"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/agent/prompts"
-	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/toolname"
@@ -19,7 +17,7 @@ import (
 )
 
 // The tools an executor's run sees the runs around it with (ADR-0176):
-// `list_runs`, `message_run` and `wait_for_run`, offered on the run's surface
+// `list_runs` and `wait_for_run`, offered on the run's surface
 // of its own beside `ask_and_wait` while other runs are in flight around it.
 // Each reads and writes through the engine's [RunsDesk], which decides every
 // refusal; the tools word the call and its answer.
@@ -27,7 +25,6 @@ import (
 // The tools' wire names, each declared once in internal/toolname.
 const (
 	ListRunsTool   = toolname.ListRuns
-	MessageRunTool = toolname.MessageRun
 	WaitForRunTool = toolname.WaitForRun
 )
 
@@ -37,11 +34,6 @@ type RunsDesk interface {
 	// Around is every other run in flight around turnID's run, in the order
 	// they started. An error is a store that could not say.
 	Around(ctx context.Context, turnID string) ([]prompts.RunAround, error)
-
-	// Message files text from turnID's job on target's run, read at its next
-	// step. A [*RunRefused] is the engine's refusal; any other error a filing
-	// that may not have landed.
-	Message(ctx context.Context, turnID, job, target, text string) error
 
 	// Wait records turnID's job parking until target leaves its seat's slots,
 	// with the run's reason and the branch it pushed. A [*RunRefused] is the
@@ -61,13 +53,9 @@ const (
 	// nobody can tell, or for the caller's under another pin, so no words pass
 	// between the two (ADR-0109).
 	RunRefusedRequester RunRefusal = "requester"
-	// RunRefusedNotWorking is a run not working now: a message reaches only
-	// a run launching or running, a wait only a run holding its seat.
+	// RunRefusedNotWorking is a run not working now: a wait reaches only a
+	// run holding its seat.
 	RunRefusedNotWorking RunRefusal = "not_working"
-	// RunRefusedHarness is a run whose harness reads no message between its steps.
-	RunRefusedHarness RunRefusal = "harness"
-	// RunRefusedBound is a bound on messages, sent or taken, that is spent.
-	RunRefusedBound RunRefusal = "bound"
 	// RunRefusedCycle is a run that waits, directly or through others, on the caller.
 	RunRefusedCycle RunRefusal = "cycle"
 	// RunRefusedCallerDone is a caller whose own job is no longer running, or has
@@ -77,14 +65,13 @@ const (
 	// wait's branch or reason) that is not one it takes.
 	RunRefusedInvalid RunRefusal = "invalid"
 	// RunRefusedUnreachable is a run of another seat, which the chart does
-	// not let the caller's seat reach as a colleague's ask does.
+	// not let the caller's seat call into a meet.
 	RunRefusedUnreachable RunRefusal = "unreachable"
 )
 
 // RunRefusals is the closed set.
 var RunRefusals = []RunRefusal{RunRefusedSelf, RunRefusedUnknown, RunRefusedRequester, RunRefusedNotWorking,
-	RunRefusedHarness, RunRefusedBound, RunRefusedCycle, RunRefusedCallerDone, RunRefusedInvalid,
-	RunRefusedUnreachable}
+	RunRefusedCycle, RunRefusedCallerDone, RunRefusedInvalid, RunRefusedUnreachable}
 
 // Valid reports whether r is one of [RunRefusals].
 func (r RunRefusal) Valid() bool {
@@ -101,10 +88,8 @@ func (r RunRefusal) class() tools.Refusal {
 	switch r {
 	case RunRefusedRequester, RunRefusedUnreachable:
 		return tools.RefusalForbidden
-	case RunRefusedNotWorking, RunRefusedHarness, RunRefusedCallerDone:
+	case RunRefusedNotWorking, RunRefusedCallerDone:
 		return tools.RefusalNotRunning
-	case RunRefusedBound:
-		return tools.RefusalNotesSpent
 	case RunRefusedCycle:
 		return tools.RefusalConflict
 	}
@@ -120,12 +105,12 @@ type RunRefused struct {
 
 func (e *RunRefused) Error() string { return "builtin: refused (" + string(e.Reason) + "): " + e.Said }
 
-// NewRunTools is the three tools over desk, nil without one.
+// NewRunTools is the two tools over desk, nil without one.
 func NewRunTools(desk RunsDesk) []tools.SeatCallable {
 	if desk == nil {
 		return nil
 	}
-	return []tools.SeatCallable{&listRuns{desk: desk}, &messageRun{desk: desk}, &waitForRun{desk: desk}}
+	return []tools.SeatCallable{&listRuns{desk: desk}, &waitForRun{desk: desk}}
 }
 
 // runCall is the run and job a call is made in, and the refusal of one made
@@ -180,7 +165,7 @@ func (t *listRuns) Description() string {
 		"run working for the same requester as you, its conversation, the branch it named and its task's " +
 		"title. A run for another requester shows its stage and item only. Use it to tell whether a run " +
 		"works on the same item, branch or conversation as you before you duplicate or collide with its " +
-		"work; then `" + MessageRunTool + "` or `" + WaitForRunTool + "`."
+		"work; then `" + WaitForRunTool + "` where your work has to come after its."
 }
 
 func (t *listRuns) Parameters() map[string]any {
@@ -244,69 +229,6 @@ func (t *listRuns) CallForTurn(ctx context.Context, turn *turnctx.Turn, _ map[st
 		out.Runs = append(out.Runs, listed)
 	}
 	return read.answer(ctx, ListRunsTool, out, "")
-}
-
-// ---- message_run ------------------------------------------------------- //
-
-// messageRun is `message_run`: a message to another run, read at its next step.
-type messageRun struct{ desk RunsDesk }
-
-var _ tools.SeatCallable = (*messageRun)(nil)
-
-func (t *messageRun) Name() string { return MessageRunTool }
-
-func (t *messageRun) Description() string {
-	return fmt.Sprintf("Send another run in flight a short message, which it reads at its next step as "+
-		"information from you, never as a request it works for: what you are doing that overlaps its work, "+
-		"what you found, or an answer to a message it sent you. Only a run working for the same requester as "+
-		"you takes one, only while it is working, and another seat's only where your seat may ask that seat as "+
-		"a colleague. At most %d characters, and %d messages a launch sent "+
-		"and %d taken: say it in one go. It does not wait for an answer; one arrives as a message at your "+
-		"next step.", steer.MaxWakeRunes, sandbox.MaxJobRunSends, sandbox.MaxJobRunMessages)
-}
-
-func (t *messageRun) Parameters() map[string]any {
-	return map[string]any{
-		"type": "object",
-		"properties": map[string]any{
-			"turn_id": map[string]any{"type": "string",
-				"description": "The run to message, by its turn id as `" + ListRunsTool + "` shows it."},
-			"text": map[string]any{"type": "string",
-				"description": fmt.Sprintf("Your message, at most %d characters.", steer.MaxWakeRunes)},
-		},
-		"required": []any{"turn_id", "text"},
-	}
-}
-
-func (t *messageRun) Call(ctx context.Context, args map[string]any) (tools.Result, error) {
-	return t.CallForTurn(ctx, nil, args)
-}
-
-func (t *messageRun) CallForTurn(ctx context.Context, turn *turnctx.Turn, args map[string]any) (tools.Result, error) {
-	runID, job, refusal := runCall(ctx, turn, MessageRunTool)
-	if refusal != nil {
-		return *refusal, nil
-	}
-	target, refusal := turnArg(args, MessageRunTool)
-	if refusal != nil {
-		return *refusal, nil
-	}
-	text := strings.TrimSpace(argString(args, "text"))
-	switch n := utf8.RuneCountInString(text); {
-	case text == "" || !utf8.ValidString(text):
-		return failedArg("text", MessageRunTool+" needs `text`, the message, in UTF-8."), nil
-	case n > steer.MaxWakeRunes:
-		// NEVER CUT: the run reads all of what is sent or nothing.
-		return failedArg("text", fmt.Sprintf("%s: `text` is %d characters, past the %d one message to a "+
-			"run carries. Nothing was sent: say it in fewer words.", MessageRunTool, n, steer.MaxWakeRunes)), nil
-	}
-	if err := t.desk.Message(ctx, runID, job, target, text); err != nil {
-		return runRefusal(ctx, MessageRunTool, err, "Nothing may have been sent: call it again, and the run "+
-			"reads one message however often it was sent."), nil
-	}
-	return tools.Result{Output: "Your message is filed for run " + target + ": it reads it at its next step, as " +
-		"information from you. Carry on with your own work; an answer, if it sends one, reaches you the same " +
-		"way."}, nil
 }
 
 // ---- wait_for_run ------------------------------------------------------ //

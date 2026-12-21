@@ -49,7 +49,6 @@ const UnitPeek = lazyScreen("agents", (m) => m.UnitPeek);
 const SchedulePeek = lazyScreen("agents", (m) => m.SchedulePeek);
 const TurnPeek = lazyScreen("live", (m) => m.TurnPeek);
 const RunPeek = lazyScreen("live", (m) => m.RunPeek);
-const ChannelPeek = lazyScreen("live", (m) => m.ChannelPeek);
 const MeetPeek = lazyScreen("live", (m) => m.MeetPeek);
 const EventPeek = lazyScreen("live", (m) => m.EventPeek);
 const NodePeek = lazyScreen("settings", (m) => m.NodePeek);
@@ -95,7 +94,6 @@ export const PEEKS: Partial<Record<ObjectKind, (props: PeekProps) => React.React
   unit: ({ id }) => <UnitPeek id={id} />,
   turn: ({ id }) => <TurnPeek turnId={id} />,
   run: ({ id }) => <RunPeek turnId={id} />,
-  channel: ({ id }) => <ChannelPeek id={id} />,
   meet: ({ id }) => <MeetPeek id={id} />,
   event: ({ id }) => <EventPeek eventId={id} />,
   schedule: ({ id }) => <SchedulePeek scope={id} />,

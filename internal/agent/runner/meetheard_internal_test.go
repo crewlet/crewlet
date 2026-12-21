@@ -15,7 +15,7 @@ import (
 func heardIn(meet uuid.UUID) Asked {
 	return Asked{Question: sandbox.MeetWaitQuestion, Meet: &MeetHeard{Meet: meet, Heard: &steer.Wake{ID: "mw-1",
 		By: "u-ana", Text: "the API is ready",
-		Label: provenance.Label{Source: provenance.SourceA2AMessage, Trust: provenance.TrustColleague}}}}
+		Label: provenance.Label{Source: provenance.SourceMeetMessage, Trust: provenance.TrustColleague}}}}
 }
 
 // A MEET CARRIES A RUN ON WITH A COLLEAGUE'S WORDS, NEVER AN ANSWER. Its next

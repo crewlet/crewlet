@@ -185,7 +185,6 @@ type listParams struct {
 	Before       *cursorWire `json:"before,omitempty"`
 	Limit        int         `json:"limit"`
 
-	ChannelID  string `json:"channel_id,omitempty"`
 	MeetID     string `json:"meet_id,omitempty"`
 	AgentID    string `json:"agent_id,omitempty"`
 	AnsweredBy string `json:"answered_by,omitempty"`
@@ -206,7 +205,7 @@ func listParamsOf(q store.ListQuery) listParams {
 		TraceID: q.TraceID, Actor: q.Actor, TurnID: q.TurnID,
 		WorkKey: q.WorkKey, WorkItem: q.WorkItem, RelatedAgent: q.RelatedAgent,
 		Since: q.Since, Until: q.Until, Before: cursorOf(q.Before), Limit: q.Limit,
-		ChannelID: q.ChannelID, MeetID: q.MeetID, AgentID: q.AgentID, AnsweredBy: q.AnsweredBy,
+		MeetID: q.MeetID, AgentID: q.AgentID, AnsweredBy: q.AnsweredBy,
 		Suspended: q.Suspended, Failed: q.Failed, FeedOnly: q.FeedOnly, FloorAt: q.FloorAt,
 	}
 }
@@ -217,7 +216,7 @@ func (p listParams) query() store.ListQuery {
 		TraceID: p.TraceID, Actor: p.Actor, TurnID: p.TurnID,
 		WorkKey: p.WorkKey, WorkItem: p.WorkItem, RelatedAgent: p.RelatedAgent,
 		Since: p.Since, Until: p.Until, Before: p.Before.cursor(), Limit: p.Limit,
-		ChannelID: p.ChannelID, MeetID: p.MeetID, AgentID: p.AgentID, AnsweredBy: p.AnsweredBy,
+		MeetID: p.MeetID, AgentID: p.AgentID, AnsweredBy: p.AnsweredBy,
 		Suspended: p.Suspended, Failed: p.Failed, FeedOnly: p.FeedOnly, FloorAt: p.FloorAt,
 	}
 }

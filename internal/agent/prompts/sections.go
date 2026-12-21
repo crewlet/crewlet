@@ -400,7 +400,7 @@ func capitalize(s string) string {
 // BuildHumanColleaguesNote renders the working-with-humans contract, only in
 // an org with a human seat, so pure-agent prompts are unchanged. It tells
 // every agent how human seats behave (external surfaces, asynchronous
-// replies, no A2A, no engine turns) so handoffs and mentions land first time.
+// replies, no meets, no engine turns) so handoffs and mentions land first time.
 //
 // It is the one copy: a roster profile says only how its person differs from
 // it. It names both markers, since the identity line and the roster mark a
@@ -422,7 +422,7 @@ func BuildHumanColleaguesNote(s Seat) []string {
 	note := "Seats marked (human) or **human teammate** — `kind: human` in " +
 		"`" + toolname.LookupColleague + "` — are held by people. Reach them with an " +
 		"@-mention on the team's chat or a comment where the work lives, " +
-		"never over A2A, and hand them work by assigning it in the PM " +
+		"never in a meet, and hand them work by assigning it in the PM " +
 		"tool. They reply asynchronously: give them the full context, " +
 		"then finish your turn — their reply wakes you."
 	if s.Chatlet {

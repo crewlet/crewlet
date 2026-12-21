@@ -34,7 +34,7 @@ The org hierarchy is the primary orchestration structure. Knowledge, permissions
 | **Config style** | A YAML org chart, versioned in the store and edited live |
 | **Extensibility** | Out of process: MCP servers for anything an agent calls; the REST API, `/ws/stream` and OTLP for anything built around the engine. No plugins |
 
-The hierarchy is informational and delegation-routing, with no special upward escalation. A stuck agent hands off to its manager with the same colleague-surface tools a human would use (a chat mention, a work-item comment, A2A); the manager's handle comes from the agent's identity prompt. Engine-detected failures (stall, max-iter, unhandled exception, LLM unavailable) surface via structured logs and the seat's `last_error` on the dashboard (a model at its usage limit shows as seat state `stopped`/`provider`); see [Turn Engine](turn-engine.md) and [The Tracker](task-engine.md).
+The hierarchy is informational and delegation-routing, with no special upward escalation. A stuck agent hands off to its manager with the same colleague-surface tools a human would use (a chat mention, a work-item comment, a meet); the manager's handle comes from the agent's identity prompt. Engine-detected failures (stall, max-iter, unhandled exception, LLM unavailable) surface via structured logs and the seat's `last_error` on the dashboard (a model at its usage limit shows as seat state `stopped`/`provider`); see [Turn Engine](turn-engine.md) and [The Tracker](task-engine.md).
 
 ---
 
@@ -59,7 +59,7 @@ flowchart TB
     subgraph proc["<b>crewlet run</b> — one process by default; node.roles picks the groups"]
         direction TB
         API["<b>ingress — API + dashboard</b><br/>webhook routes · REST · /config · /secrets<br/>/ws/stream · OTLP ingest · /health · /ready"]
-        SEAT["<b>seats — the agents</b><br/>Seat host: leases, mailboxes, MCP children<br/>Turn engine: executor → reviewer, one per running turn<br/>Tool registry: builtins · per-role MCP · a2a_ask<br/>Provider chain: fallback models, each a harness"]
+        SEAT["<b>seats — the agents</b><br/>Seat host: leases, mailboxes, MCP children<br/>Turn engine: executor → reviewer, one per running turn<br/>Tool registry: builtins · per-role MCP · meets<br/>Provider chain: fallback models, each a harness"]
         DUTY["<b>workers: company-wide singletons</b><br/>scheduler · launch-node watch · maintenance sweep<br/>log trim · embeddings · identity sweep · object collector · storage count<br/>chat prune · trash reaper · integration reconcile · code retention<br/>box meter · delegated decisions sweep · atlas collect<br/>atlas wake"]
         CORE["<b>always on, whatever the roles</b><br/>notification service — parse, resolve, wake<br/>config reconciler · node presence · observability edge · chat hub<br/>usage publisher, on a data node"]
     end
@@ -271,7 +271,7 @@ internal/
 │                         #   s3obj/ — plus collect/ (the collector) and
 │                         #   references/ (the tables that name an object)
 ├── events/               # The envelope and the typed-payload registry
-├── a2a/                  # Agent-to-agent channels (one ask, one answer)
+├── meet/                 # A meet's record: who is in it, its budget, its close
 ├── schedule/             # Role/unit cron-style recurring work
 ├── knowledge/            # The backend-neutral knowledge-search seam
 ├── providers/            # llm/ (+ chain, and harness: the harnesses), embeddings/

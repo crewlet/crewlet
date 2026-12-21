@@ -33,7 +33,6 @@ export type ObjectKind =
   | "event"
   | "node"
   | "schedule"
-  | "channel"
   | "meet"
   | "tool"
   | "integration"
@@ -123,7 +122,6 @@ export const KINDS: Record<ObjectKind, KindSpec> = {
     label: "Schedule",
     pathOf: (id) => ["company", "schedules", ...id.split("/")],
   },
-  channel: { label: "Channel", pathOf: (id) => ["live", "a2a", id], mono: true },
   meet: { label: "Meet", pathOf: (id) => ["live", "meets", id], mono: true },
   tool: { label: "Tool", pathOf: (id) => ["settings", "mcp-tools", id], mono: true },
   integration: { label: "Integration", pathOf: (id) => ["company", "integrations", id] },

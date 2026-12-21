@@ -310,20 +310,6 @@ type Sources struct {
 	// question unregistered.
 	FleetBroker BrokerLister
 
-	// Channels is the fleet's agent-to-agent authorization record. A
-	// consumer-defined interface rather than the whole coord.Fleet: this
-	// surface reads open channels and nothing else, and a source that could
-	// reach the activation pointer would eventually be given a reason to.
-	Channels interface {
-		// TWO LISTINGS WITH OPPOSITE RULES — see the coordination
-		// contract. The idle sweep's is open-only, because a closed
-		// channel re-reported is a second close for one channel; a read
-		// surface needs both, or the record the fleet keeps until the
-		// purge horizon is one nothing can ever show.
-		OpenChannels(ctx context.Context) ([]coord.Channel, error)
-		AllChannels(ctx context.Context) ([]coord.Channel, error)
-	}
-
 	// Meets is the fleet's meet record ([MeetRecords]). Nil leaves `meets`
 	// and `meet` unregistered.
 	Meets MeetRecords
@@ -1240,14 +1226,9 @@ func Register(r *Registry, s Sources) {
 		r.Register("seat_harness_memory", DecidedBy(authz.ActionSeatTrailRead), s.seatHarnessMemory)
 		r.Register("seat_harness_file", DecidedBy(authz.ActionSeatTrailRead), s.seatHarnessFile)
 	}
-	if s.Channels != nil {
-		// EVERY SEAT'S ASKS OF EVERY OTHER: the company-wide trail, so
-		// admin's, as `events` is.
-		r.Register("a2a_channels", Requires(iam.GrantAdmin), s.a2aChannels)
-	}
 	if s.Meets != nil {
 		// EVERY SEAT'S MEETS AND WHAT WAS SAID IN THEM: the company-wide
-		// trail, so admin's, as `events` and `a2a_channels` are.
+		// trail, so admin's, as `events` is.
 		r.Register("meets", Requires(iam.GrantAdmin), s.meets)
 		if s.Events != nil {
 			r.Register("meet", Requires(iam.GrantAdmin), s.meetByID)
@@ -1643,16 +1624,6 @@ func (s Sources) phaseHistory(ctx context.Context, agentID string, p Params) ([]
 	return records, next, &coverage
 }
 
-// firstOf returns the first non-empty value.
-func firstOf(values ...string) string {
-	for _, v := range values {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
-}
-
 // events answers a page of the log.
 //
 // The filters are the store's own, passed through rather than re-implemented:
@@ -1770,10 +1741,8 @@ func (s Sources) eventFilters(p Params) (store.ListQuery, error) {
 		// as a FILTER, so it pages and takes a window and every other
 		// filter beside it, where `trace` is the whole trace oldest first.
 		TraceID: p.String("trace_id"),
-		// ONE AGENT-TO-AGENT CONVERSATION, by the channel id its events
-		// carry, and ONE MEET by its id. Each one's own page links here,
-		// and before this the link could only land on the unfiltered log.
-		ChannelID:    strings.TrimSpace(p.String("channel_id")),
+		// ONE MEET, by the id its events carry. The meet's own page links
+		// here, and before this the link could only land on the unfiltered log.
 		MeetID:       strings.TrimSpace(p.String("meet_id")),
 		Actor:        p.String("actor"),
 		RelatedAgent: p.String("agent"),

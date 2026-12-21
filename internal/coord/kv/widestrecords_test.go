@@ -71,7 +71,6 @@ func widestFleetRecords(t *testing.T) []widestRecord {
 		Endpoint: "http://" + strings.Repeat("😀", config.MaxExternalURLLength-len("http://")),
 		Bucket:   strings.Repeat("😀", config.MaxS3BucketLength),
 		Prefix:   strings.Repeat("😀", config.MaxS3PrefixLength)}}
-	closed := widestInstant
 	return []widestRecord{
 		{"a rate window", counterHolding, counterKey("valve", time.Hour, widestInstant),
 			must(encodeRate(rateRecord{Count: math.MinInt}))},
@@ -91,9 +90,6 @@ func widestFleetRecords(t *testing.T) []widestRecord {
 			Epoch: math.MinInt64, RevisionID: name, Applied: math.MinInt64, Serving: name, Boots: name,
 			Status: name, Error: coord.TruncateApplyError(widestText(6 * 4 * coord.MaxApplyErrorLength)),
 			UpdatedAt: widestInstant}))},
-		{"a channel", chatterHolding, encodeKey("channel"), must(encodeChannel(coord.Channel{
-			Requester: party, Target: party, Messages: math.MinInt, OpenedAt: widestInstant,
-			LastAt: widestInstant, ClosedAt: closed}))},
 		{"a follow", chatterHolding, encodeKey("follow"), must(json.Marshal(followRecord{
 			Reason: widestText(coord.MaxFollowReasonBytes), At: widestInstant}))},
 		{"a mailbox record", chatterHolding, encodeKey(uuid.NewString()), must(encodeMailbox(

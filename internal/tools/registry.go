@@ -208,8 +208,8 @@ type Entry struct {
 	// its SERVER ([deliverySurface]). First-party because keying on ORIGIN
 	// fails for a builtin that reaches the asker (a work-item comment). Not
 	// derived from Annotations: a write (ReadOnly==No && OpenWorld!=No) is
-	// also a2a_ask, which would count though the engine carries its answer
-	// back.
+	// also call_meet, which would count though its words reach only the
+	// seats in the meet.
 	Surface string
 
 	// ServerDescription is what the operator says this tool's MCP server is
@@ -551,7 +551,7 @@ func (r *Registry) MCPNames() []string {
 // POSITIVELY say it is a read (fail closed), to its own SERVER, the name an
 // inbound notification from that vendor reports itself under. A first-party
 // tool delivers only when registered with [DeliversTo]: a work-item comment
-// reaches the tracker, a2a_ask nobody (the engine carries its answer back).
+// reaches the tracker, call_meet nobody (its words stay among the meet's seats).
 //
 // Not an origin test (a seat answering in in-process Worklet looped to
 // failure), nor a flat set of NAMES (a tracker write would discharge a Slack

@@ -9,14 +9,12 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/agent/runner"
-	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/knowledge"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/llmtest"
-	"github.com/crewlet/crewlet/internal/toolname"
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
@@ -92,35 +90,6 @@ type anySearcher struct{}
 func (anySearcher) CanSearch(*org.Role, *org.Organization) bool { return true }
 func (anySearcher) Search(context.Context, knowledge.Query) knowledge.Result {
 	return knowledge.Result{}
-}
-
-// THE REVIEW'S RULE ABOUT A TOOL FOLLOWS THE SEAT'S SURFACE: `a2a_ask` is
-// named only where the registry carries it, not on every seat's review.
-func TestTheReviewNamesOnlyTheToolsTheSeatHolds(t *testing.T) {
-	t.Parallel()
-	review := func(t *testing.T, opts buildOpts) string {
-		t.Helper()
-		prov := &scriptedProvider{review: []llmtest.Response{
-			submitCall(t, runner.SubmitReviewTool, `{"decision":"done"}`)}}
-		r, _ := buildWith(t, []phase.Entry{{Key: "default", Provider: prov}}, opts)
-		if _, err := r.Review(context.Background(), 1, turn.Work{Summary: "s"}, nil); err != nil {
-			t.Fatalf("Review: %v", err)
-		}
-		return prov.requestsFor("review")[0].Messages[0].Content
-	}
-	asker := func(t *testing.T, reg *tools.Registry) {
-		t.Helper()
-		if err := reg.Register(stubTool{name: toolname.A2AAsk}, tools.OriginBuiltin); err != nil {
-			t.Fatalf("Register: %v", err)
-		}
-	}
-
-	if plain := review(t, buildOpts{}); strings.Contains(plain, "a2a_ask") {
-		t.Error("a seat not holding a2a_ask was told about it")
-	}
-	if held := review(t, buildOpts{register: asker}); !strings.Contains(held, "`a2a_ask`") {
-		t.Error("a seat holding a2a_ask was not told the next round can use it")
-	}
 }
 
 // THE REVIEWER IS OFFERED ONLY ITS SUBMISSION.

@@ -443,7 +443,6 @@ export type FramedScreen =
   | { screen: "turns" }
   | { screen: "turn"; id: string }
   | { screen: "executors"; id?: string }
-  | { screen: "a2a"; id?: string }
   | { screen: "meets"; id?: string }
   | { screen: "trace"; id: string }
   | { screen: "events" }
@@ -848,8 +847,6 @@ function live(rest: string[], screen: Make, under: Under): Route {
       return screen(id ? { screen: "turn", id } : { screen: "turns" });
     case "executors":
       return screen(id ? { screen: "executors", id } : { screen: "executors" });
-    case "a2a":
-      return screen(id ? { screen: "a2a", id } : { screen: "a2a" });
     case "meets":
       return screen(id ? { screen: "meets", id } : { screen: "meets" });
     case "events":

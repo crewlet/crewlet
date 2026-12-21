@@ -359,7 +359,7 @@ type StatusOptions struct {
 //
 // Sessions are keyed by (handle, channel, thread) and REFERENCE-COUNTED by
 // turn id: two DIFFERENT turns for one agent in one thread (a queued
-// follow-up, a colleague's ask) share a heartbeat, and the indicator clears
+// follow-up, a meet's call) share a heartbeat, and the indicator clears
 // when the last finishes, not while somebody is still waiting.
 //
 // A suspend/resume pair is ONE turn id, so its hold is one, taken back by

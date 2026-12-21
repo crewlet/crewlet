@@ -317,7 +317,7 @@ func (e *MeetRefused) Error() string {
 
 // NewMeetTools is the seven tools over desk with their annotations, nil
 // without one. Every call but `read_meet` and `wait_in_meet` changes what
-// colleagues are told, so each acts as `a2a_ask` does (OpenWorld); none
+// colleagues are told, so each acts outside the turn (OpenWorld); none
 // delivers, since an outcome reaches the work only when its closer posts it.
 func NewMeetTools(desk MeetDesk) []tools.Entry {
 	if desk == nil {

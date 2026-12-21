@@ -105,7 +105,6 @@ func TestReviewPromptIsByteStableAcrossRounds(t *testing.T) {
 		// The gated rule ON and delivered refs set, so their bytes are held
 		// stable too.
 		Delivered: DeliveredRefs([]string{"acme/api#41"}, 0),
-		OffersA2A: true,
 		Skills:    allSkills(),
 	}
 	stableAcrossRounds(t, "review",

@@ -440,8 +440,8 @@ func TestAnInformCanNameTheEnginesOwnChat(t *testing.T) {
 // or its rationale is refused; a person's, who may have no view, is posted.
 //
 // Mutation: return nil from checkAskOfPerson, and the two prose questions to
-// a person are posted; drop the roster lookup, and every agent-to-agent
-// question in words is refused.
+// a person are posted; drop the roster lookup, and every question to an
+// agent in words is refused.
 func TestAnAgentsQuestionToAPersonIsADecision(t *testing.T) {
 	t.Parallel()
 	roster := func() []colleague.Seat {

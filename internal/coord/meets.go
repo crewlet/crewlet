@@ -303,9 +303,13 @@ func (p MeetParticipant) check() error {
 
 // Meets is the fleet's record of the meets between agent seats.
 //
-// RAISES rather than answering empty, everywhere, as [Channels] does: "no
-// such meet" refuses a message, and "the store could not be read" is a round
-// to retry. Every write is a compare-and-swap on the record's revision.
+// RAISES rather than answering empty, everywhere: "no such meet" refuses a
+// message, and "the store could not be read" is a round to retry. A backend
+// that collapsed the second into the first would turn a broker blip into
+// meets that refuse every message. Every write is a compare-and-swap on the
+// record's revision. NO AGE: a bucket TTL cannot tell an open record from a
+// closed one, so the idle close and the purge are decisions
+// ([Meets.OpenMeets], [Meets.PurgeMeets]), never a broker's clock.
 type Meets interface {
 	// CreateMeet records a new meet, IGNORING an id that already exists and
 	// answering false: the id is minted per call, so a collision is a retried
@@ -329,8 +333,9 @@ type Meets interface {
 	OpenMeets(ctx context.Context) ([]Meet, error)
 
 	// AllMeets returns every meet this store still holds, open and closed, by
-	// id: a read surface's, apart from OpenMeets for [Channels.AllChannels]'
-	// reason.
+	// id: a read surface's. Apart from OpenMeets because the rules are
+	// opposite: the idle close must see only open meets, while a read surface
+	// must see both, or the history kept until the purge is shown by nothing.
 	AllMeets(ctx context.Context) ([]Meet, error)
 
 	// PurgeMeets deletes meets closed before cutoff, returning the count. An

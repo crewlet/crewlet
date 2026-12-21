@@ -56,8 +56,6 @@
   - `internal/engine.TestALaunchStoppedBeforeItsParkEndsOnTheExecutorLogOnce`
   - `internal/engine.TestALostTurnEndsAsLostOnTheExecutorLog`
   - `internal/engine.TestTheEndCarriesTheTurnsOwnDecisionAndBreach`
-  - `internal/engine.TestTheEndSaysWhatTheEngineAnsweredAColleague`
-  - `internal/engine.TestWhatTheEngineAnsweredAColleagueIsWhatItsReplyDid`
   - `internal/engine.TestAStopsAccountReadsEveryRoundsCalls`
   - `internal/engine.TestAResumeThatParksAgainRecordsNoEndUntilItsTurnEnds`
   - `internal/engine.TestAResumedTurnStoppedAtItsFirstRoundEndsAsStopped`
@@ -7222,3 +7220,7 @@ a node hosting boxes keeps of its memory (`internal/executorkeep`'s package
 doc, "A session store's rebuild: its data"). `takeRoomBytes` (96.23 MiB) and
 `spoolRoomBytes` (481.17 MiB) stay; each engine process's temporary
 directory needs the two rooms, 1281.17 MiB (`docs/guides/deployment.md`).
+
+## Amendment: an end names no answer to a colleague
+
+A turn's end records no engine answer to a colleague's ask: colleagues speak in a meet ([ADR-0216](0216-agents-meet-live.md)), and the engine answers nobody on a turn's behalf.

@@ -466,8 +466,6 @@ function ownCrumbs(path: string[], labels: Labels): Crumb[] {
     }
     case "executors":
       return where.id ? inside("executors", named(labels, where.id)) : sectionPage("executors");
-    case "a2a":
-      return where.id ? inside("a2a", named(labels, where.id)) : sectionPage("a2a");
     case "meets":
       return where.id ? inside("meets", named(labels, where.id)) : sectionPage("meets");
     case "trace":

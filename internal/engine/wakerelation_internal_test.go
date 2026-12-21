@@ -160,7 +160,7 @@ func TestAStrangersWakeIsNoAgentsAndNamesItsAccount(t *testing.T) {
 	}
 	// THE RUN THE STRANGER'S OWN TURN LAUNCHED, its row as the launch writes it.
 	ref := sandboxTurnRef(t.Context(), &turnctx.Turn{Org: o, Seat: o.AgentSeatByHandle("swe"),
-		Senders: []types.CanonicalIdentity{origin.sender}}, "SWE", nil)
+		Senders: []types.CanonicalIdentity{origin.sender}}, "SWE")
 	if ref.CeilingKind != authz.CeilingStranger {
 		t.Errorf("the launch of the stranger's turn records ceiling %q, want a stranger's", ref.CeilingKind)
 	}

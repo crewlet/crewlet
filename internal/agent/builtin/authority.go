@@ -229,8 +229,7 @@ func (e *DecisionRefused) Unwrap() error { return ErrRefused }
 // an admin. A tool with no row is about nothing, which every field-reading
 // class refuses. Rows deliberately absent read no field: an app's own verbs
 // ([authz.ClassApp], decided on the app alone), the overview's and the code
-// tools' ([authz.ClassEverybody]; see codetools.go), the seat-only `a2a_ask`
-// (the table bars a person before any class reads), `code_checkout`, offered
+// tools' ([authz.ClassEverybody]; see codetools.go), `code_checkout`, offered
 // only by an executor run's bridge, decided by [CodeDeps.ResolveRunRepos], and
 // `trust_repository_config` beside it, which acts on the calling seat's trusts alone.
 var subjectOf = map[string]subject{

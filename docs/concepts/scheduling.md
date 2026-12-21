@@ -206,10 +206,10 @@ member never blocks the others and none continues another's session. It
 resolves **direct** roles only, never descendant units.
 
 A standup is just a scheduled task: the runner does any fan-in with the tools it
-has (`a2a_ask`, Slack reads, the roster). There is no "standup" primitive; the
+has (a meet, Slack reads, the roster). There is no "standup" primitive; the
 same shape covers retros, sprint kickoffs, demo-prep, on-call handoffs and
-[manager 1:1s](one-on-ones.md) (an `each` schedule where each report opens a
-private A2A review with its manager).
+[manager 1:1s](one-on-ones.md) (an `each` schedule where each report calls its
+manager into a meet).
 
 ---
 
