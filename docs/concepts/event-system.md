@@ -296,6 +296,16 @@ A run joined in an open meet waits for its next message in one of two ways:
 
 A wait is a place on the meet's record, and any message ends it, so a meet is stuck only once every seat in it waits. A wait that would leave nobody able to speak is refused (`everyone_waits`): another seat must be called, or joined with no live wait and a run that holds its slot and waits on nothing. The record's compare-and-set decides it, so of the last two seats to wait at once, exactly one is refused.
 
+#### The engine closes a meet
+
+Beside a seat's own close, the engine closes a meet in three cases:
+
+- its 16 messages are spent;
+- nothing was said in it for an hour, unless a joined seat's run still holds its slot and waits on nothing;
+- a leave leaves fewer than two seats in it.
+
+Each close is the engine's closing word and the close in one write, the word then delivered to every seat joined, so every waiting run hears it. A run that ends (`ended`), is lost (`lost`) or is stopped by a person (`stopped`) leaves every meet its row names, and the engine tells the rest. The [`maintenance` duty](seat-ownership.md#singleton-duties) runs the idle close and deletes a meet seven days after it closed.
+
 ### A seat's mailbox exists before the seat is running
 
 A durable subscription **is** the mailbox, and it exists whether or not anyone is consuming it. Publishing to a topic that no subscription covers **drops the event silently**, with nothing reporting a loss: on the shipped backend the agent and notification streams use interest retention, which keeps a message exactly while some durable consumer that has not acked it exists.

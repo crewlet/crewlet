@@ -425,14 +425,43 @@ func (e *Engine) joinMeetRun(ctx context.Context, id uuid.UUID, seat string, run
 // rest in it; false where the record could not be reached. A seat out of it
 // already, or a meet closed or gone, is no change, and true.
 func (e *Engine) leaveMeet(ctx context.Context, id uuid.UUID, seat string, why meet.Reason) bool {
-	var row types.MeetLeft
+	return e.leaveMeetIf(ctx, id, seat, why, nil)
+}
+
+// leaveMeetIf is [Engine.leaveMeet] where seat's place in the meet passes
+// mine (nil passes every place): a run's ending leaves only the place its own
+// run holds. A leave that leaves fewer than two seats in the meet closes it,
+// everyone_left, in the same write: the engine's word to whoever is left says
+// both, so its run hears the close.
+func (e *Engine) leaveMeetIf(ctx context.Context, id uuid.UUID, seat string, why meet.Reason,
+	mine func(meet.Participant) bool) bool {
+
+	var (
+		row        types.MeetLeft
+		closingSeq int
+		closed     types.MeetClosed
+	)
 	at := e.runSteers.now().UTC()
 	m, err := e.meets.Update(ctx, id, func(m meet.Meet) (meet.Meet, error) {
+		closingSeq = 0
+		if p, ok := m.Participant(seat); ok && mine != nil && !mine(p) {
+			return m, meet.ErrNoChange
+		}
 		next, left, err := m.Leave(seat, why, at)
 		row = left
+		if err != nil || next.Seated() >= 2 {
+			return next, err
+		}
+		next, closingSeq, closed, err = closeWithWord(next, meet.CloseEveryoneLeft, at)
 		return next, err
 	})
 	switch {
+	case err == nil && closingSeq > 0:
+		e.publishMeetRow(ctx, meetWriter{}, &row)
+		if unsent := e.sayClosed(ctx, m, closingSeq, meetLastLeftWord(seat, why), closed); unsent != nil {
+			log.WarnContext(ctx, "meet_word_unsent", "meet", m.ID.String(), "error", unsent.Error())
+		}
+		return true
 	case err == nil:
 		e.publishMeetRow(ctx, meetWriter{}, &row)
 		e.tellMeet(ctx, m, meetLeftWord(seat, why))
@@ -530,10 +559,7 @@ func (e *Engine) sendMeet(ctx context.Context, by meetWriter, m meet.Meet, msg t
 		if msg.From == "" || next.Used < next.Budget {
 			return next, nil
 		}
-		if next, closingSeq, err = next.Send("", nil, false, true, at); err != nil {
-			return meet.Meet{}, err
-		}
-		next, closed, err = next.Close("", meet.CloseBudget, at)
+		next, closingSeq, closed, err = closeWithWord(next, meet.CloseBudget, at)
 		return next, err
 	})
 	if err != nil {
@@ -550,12 +576,7 @@ func (e *Engine) sendMeet(ctx context.Context, by meetWriter, m meet.Meet, msg t
 	if closingSeq == 0 {
 		return sent, nil
 	}
-	word := final.Message(closingSeq, "", "", nil, meetBudgetWord, false, true)
-	wordRow := meet.MessageSent(final.ID, closingSeq, "", nil, meetBudgetWord, false, true)
-	e.publishMeetRow(ctx, meetWriter{}, &wordRow)
-	e.publishMeetRow(ctx, meetWriter{}, &closed)
-	everyone, _ := meetAddressees(final, "", nil)
-	return sent, e.deliverMeet(ctx, final, word, meetWriter{}, everyone)
+	return sent, e.sayClosed(ctx, final, closingSeq, meetBudgetWord, closed)
 }
 
 // meetBudgetWord is the engine's closing word on a meet whose messages are

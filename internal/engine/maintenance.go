@@ -98,6 +98,11 @@ func (e *Engine) maintenanceJobs() []maintenance.Job {
 				jobs = append(jobs, maintenance.ChannelJobs(sweeper)...)
 			}
 		}
+		// AND THE MEETS BETWEEN SEATS, for the channels' reason: an open meet
+		// goes quiet without closing, and its record has no age. The engine,
+		// not the store, closes one, because its close is the engine's word
+		// to every seat in it (meetclose.go).
+		jobs = append(jobs, maintenance.MeetJobs(meetSweep{e: e})...)
 		// AND THE COORDINATION STORE'S OWN REMOVAL MARKERS, for the
 		// channels' reason: their buckets have no age, so a marker stays
 		// unless a decision removes it, and every listing that meets one

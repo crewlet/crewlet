@@ -3052,6 +3052,9 @@ func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandb
 		// the relaunch's write removed it, its delivery left to a turn of its
 		// own. See wakeitem.go.
 		WakesEnded: e.runSteers.wakesEnded,
+		// AND A RUN STILL IN A MEET LEAVES IT AS IT ENDS, the rest told by the
+		// engine how it ended (meetclose.go).
+		MeetsLeft: e.leaveRunMeets,
 		// AND EVERY OTHER CONVERSATION WHOSE WAKE A STEP READ is named by the
 		// turn's end, so its next turn continues the session the turn kept.
 		// See wakeitem.go.
