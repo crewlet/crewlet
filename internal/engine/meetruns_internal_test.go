@@ -245,8 +245,8 @@ func TestARunGoingOnInAFreshSessionTellsItsMeets(t *testing.T) {
 // outcome waits on the other seats alone, and the closer's seat is never
 // asked, whichever of its places closed.
 //
-// Mutation: ask every joined participant but the closer's key, and this goes
-// red.
+// Mutation: ask a joined run of a seat other than the closer's, or every
+// joined participant but the closer's key, and this goes red.
 func TestTheOutcomeIsNotAskedOfARun(t *testing.T) {
 	t.Parallel()
 	m := meet.Meet{ClosedBy: "lead/lead-two", Participants: []meet.Participant{
@@ -256,6 +256,9 @@ func TestTheOutcomeIsNotAskedOfARun(t *testing.T) {
 		{Seat: "swe", State: meet.StateJoined}}}
 	if got := outcomeOwed(m, "lead/lead-two"); !slices.Equal(got, []string{"swe"}) {
 		t.Errorf("the outcome is owed by %v, want swe alone", got)
+	}
+	if got := outcomeOwed(m, "swe"); !slices.Equal(got, []string{"lead"}) {
+		t.Errorf("closed by swe, the outcome is owed by %v, want lead's seat alone, never its runs", got)
 	}
 }
 
