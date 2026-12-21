@@ -188,8 +188,8 @@ func TestADirectBoxMakesACommandsDirectoryOnlyBeneathItsHome(t *testing.T) {
 	}
 	before := outsideHolds(t, outside)
 	_, err := box.Exec(t.Context(), "true", ExecOptions{Cwd: home + "/repo/build"})
-	if err == nil || !strings.Contains(err.Error(), "refuses to touch") {
-		t.Fatalf("Exec in a directory under the link = %v; want it refused as an escape", err)
+	if err == nil || !strings.Contains(err.Error(), "is absolute or leads out of the home") {
+		t.Fatalf("Exec in a directory under the link = %v; want it refused as leading out", err)
 	}
 	if after := outsideHolds(t, outside); !slices.Equal(after, before) {
 		t.Errorf("the directory beside the box now holds %v, want %v", after, before)
