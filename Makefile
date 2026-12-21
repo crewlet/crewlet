@@ -442,7 +442,9 @@ dashboard-lint: $(UI)/node_modules ## check the dashboard's formatting (ci: dash
 #
 # THE TREES NO COMMIT CARRIES are held to that first: emitted names are
 # content-hashed, so a branch that committed its build merges into main without
-# a conflict, and main would carry chunks nothing loads. Their .gitignore is
+# a conflict, and main would carry chunks nothing loads. The TREE is judged, not
+# each commit, so a release's pull request passes: its commit B adds the build
+# and R restores main's tree (scripts/release-commit.sh). Their .gitignore is
 # diffed with the rest, since the build writes it.
 #
 # Rebuild, then judge. It prints the drift and fails; it does not repair it,
