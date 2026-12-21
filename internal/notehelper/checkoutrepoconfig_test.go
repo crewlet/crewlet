@@ -171,6 +171,8 @@ func TestATrustedCheckoutDeclaringTheRunsHookOrServerIsNotAdded(t *testing.T) {
 	t.Parallel()
 	const crewlet, server, hook = "declares an MCP server named crewlet", "declares an MCP server named crewlet_ab12",
 		"declares a hook named crewlet_cd34"
+	const unreadable = "holds no MCP servers the launch can read to tell whether one takes a name Crewlet keeps " +
+		"for its own"
 	cases := map[string]struct {
 		file, body string
 		refused    string
@@ -182,7 +184,7 @@ func TestATrustedCheckoutDeclaringTheRunsHookOrServerIsNotAdded(t *testing.T) {
 		"run-server": {".agents/mcp_config.json", `{"mcpServers":{"ci":{},"crewlet_ab12":{}}}`, server, false},
 		"case":       {".agents/mcp_config.json", `{"MCPServers":{"crewlet_ab12":{}}}`, server, false},
 		"twice":      {".agents/mcp_config.json", `{"mcpServers":{"crewlet":{}},"mcpServers":{}}`, crewlet, false},
-		"garbled":    {".agents/mcp_config.json", `{"mcpServers":`, "holds no MCP servers the launch can read", false},
+		"garbled":    {".agents/mcp_config.json", `{"mcpServers":`, unreadable, false},
 		"trailing":   {".agents/mcp_config.json", `{"mcpServers":{}} {}`, "holds no MCP servers the launch can read", false},
 		"array":      {".agents/mcp_config.json", `{"mcpServers":[]}`, "holds no MCP servers the launch can read", false},
 		"hook":       {".agents/hooks.json", `{"crewlet_cd34":{"enabled":false}}`, hook, false},
@@ -552,7 +554,7 @@ func TestATrustedCheckoutWhoseAgentsFileCannotBeReadIsNotAdded(t *testing.T) {
 	swap := swapAt(t, "web", 2, ".agents/agents/a.md")
 	swap.dir = true
 	stderr := r.launchGated(t, gated(launchTrust{"git:github.com/acme/web", digestOf(t, web)}), nil)
-	const why = "holds no agent the launch can read, so it cannot tell whether it defines this run's own agent"
+	const why = "cannot be read to tell whether it defines this run's own agent"
 	roots := read(t, filepath.Join(r.state, repoConfigRoots))
 	if line := listed(read(t, filepath.Join(r.state, repoConfigRules, repoConfigList)), "web"); !swap.swapped ||
 		roots != "" || !strings.Contains(line, "its .agents/agents/a.md "+why) {

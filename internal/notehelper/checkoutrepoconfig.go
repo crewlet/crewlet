@@ -289,7 +289,7 @@ func (rc *launchRepoConfig) definesAgent(fsys fs.FS, p string) string {
 		_ = file.Close()
 	}
 	if err != nil || len(raw) > repoconfig.MaxBytes {
-		return "holds no agent the launch can read, so it cannot tell whether it defines this run's own agent"
+		return "cannot be read to tell whether it defines this run's own agent"
 	}
 	for line := range strings.Lines(string(raw)) {
 		if namesAgent(strings.TrimSuffix(line, "\n"), rc.Agent) {
@@ -346,8 +346,8 @@ func declares(root, p, kind, plural string, names []string, keys func([]byte) ([
 		declared, err = keys(raw)
 	}
 	if err != nil {
-		return "holds no " + plural + " the launch can read, so it cannot tell whether one takes a name " +
-			"Crewlet keeps for its own"
+		return "holds no " + plural + " the launch can read to tell whether one takes a name Crewlet keeps " +
+			"for its own"
 	}
 	for _, name := range names {
 		if slices.Contains(declared, name) {
