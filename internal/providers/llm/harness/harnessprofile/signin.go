@@ -151,7 +151,8 @@ type StatusFields struct {
 	Method   []Path `yaml:"method,omitempty"`
 	Account  []Path `yaml:"account,omitempty"`
 	// Detail is where the JSON says why an answer is unknown, for a harness
-	// that says it there rather than on stderr.
+	// that says it there rather than on stderr. Read only beside SignedIn,
+	// without which the exit is the answer; validation refuses it alone.
 	Detail []Path `yaml:"detail,omitempty"`
 }
 
@@ -301,6 +302,10 @@ func (p *Profile) validateSignIn(add func(string, ...any)) {
 	p.validateDeviceLogin(add)
 	if p.StatusFields != nil && len(p.StatusArgs) == 0 {
 		add("status_fields is set with no status_args: nothing prints the JSON they read")
+	}
+	if p.StatusFields != nil && len(p.StatusFields.Detail) > 0 && len(p.StatusFields.SignedIn) == 0 {
+		add("status_fields.detail is set with no status_fields.signed_in: it says why a JSON " +
+			"answer is unknown, and without signed_in the exit is the answer")
 	}
 	if len(p.StatusTextArgs) > 0 && len(p.StatusArgs) == 0 {
 		add("status_text_args is set with no status_args: the text form is the doctor's " +

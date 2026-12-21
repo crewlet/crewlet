@@ -102,6 +102,10 @@ func TestASignInOrLimitFieldTheEngineCannotUseIsRefused(t *testing.T) {
 			overrides: map[string]any{"model_aliases": []any{map[string]any{"id": "opus", "version": "5.5"}}},
 			want:      "model_aliases[0] (opus) sets one of model and version",
 		},
+		"a status detail with no signed_in": {
+			overrides: map[string]any{"status_fields": map[string]any{"detail": []any{[]any{"message"}}}},
+			want:      "status_fields.detail is set with no status_fields.signed_in",
+		},
 		"an alias version its model does not name": {
 			overrides: map[string]any{"model_aliases": []any{map[string]any{"id": "opus",
 				"model": "claude-opus-5-5", "version": "6"}}},
