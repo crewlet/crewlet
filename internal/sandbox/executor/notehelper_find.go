@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime/debug"
 	"slices"
 
@@ -97,7 +98,7 @@ func findNoteHelper(p helperbuild.Platform, search helperSearch) ([]byte, error)
 // (internal/notehelper/helpersource). The stamp is read from the file's bytes,
 // since a darwin engine cannot run a linux helper to ask it.
 func sameSource(path string, helper []byte) error {
-	want, err := requiredStamp(helpersource.Digest(), moduleVersion())
+	want, err := requiredStamp(helpersource.Digest(), installedBuild())
 	if err != nil {
 		return err
 	}
@@ -122,34 +123,64 @@ func carries(path string, helper []byte, want stampRequirement) error {
 // digestLen is the length of a source digest: its prefix and 64 hex digits.
 const digestLen = len(helpersource.Prefix) + 64
 
+// sourceDigest is the whole of a source digest, so a stamp cut short, which
+// would be found inside any helper's, is never required.
+var sourceDigest = regexp.MustCompile(`^` + regexp.QuoteMeta(helpersource.Prefix) + `[0-9a-f]{64}$`)
+
 // stampRequirement is the stamp a helper must carry, and how a refusal names
 // it.
 type stampRequirement struct{ stamp, says string }
 
-// requiredStamp is what this engine requires of a helper: the source digest
-// its build stamped, else the release stamp of the module version it was
-// installed at (`go install …@vX` beside vX's archive). With neither, a
-// `go run` or a `go build` with no VCS stamp, it can tell no helper its own.
-func requiredStamp(digest, version string) (stampRequirement, error) {
-	switch {
-	case digest != "":
-		return stampRequirement{stamp: digest, says: "from " + digest}, nil
-	case version != "" && version != "(devel)":
-		return stampRequirement{stamp: helpersource.ReleaseStamp(version),
-			says: "carries no source digest, so it takes only a helper stamped for its module version, " +
-				version + ", as that release's are"}, nil
-	}
-	return stampRequirement{}, errors.New("executor: this engine was built with no note helper source " +
-		"stamped and no module version (`go run`, or a `go build` with no VCS stamp), so no helper " +
-		"is its own and it launches no executor: build it with `make crewlet`, which builds the " +
-		"helpers beside it and stamps both from one source")
+// engineBuild is what this binary records of how it was built: the main module's
+// version, and whether a VCS checkout stamped it.
+type engineBuild struct {
+	version string
+	fromVCS bool
 }
 
-// moduleVersion is the main module's version this binary records, empty when
-// it records none.
-func moduleVersion() string {
-	if info, ok := debug.ReadBuildInfo(); ok {
-		return info.Main.Version
+// releaseTag matches a release tag, and pseudoVersion the commit a pseudo-version names.
+var (
+	releaseTag    = regexp.MustCompile(`^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$`)
+	pseudoVersion = regexp.MustCompile(`\d{14}-[0-9a-f]{12}$`)
+)
+
+// requiredStamp is what this engine requires of a helper: the source digest
+// its build stamped, else the release stamp of the tag `go install …@vX` built
+// it at, beside vX's archive. Anything else (`go run`, a `go build` or `go
+// install` in a checkout, `go install …@<commit>`) names no helper's source,
+// since no release was built from it, and is refused.
+func requiredStamp(digest string, b engineBuild) (stampRequirement, error) {
+	switch {
+	case digest != "" && !sourceDigest.MatchString(digest):
+		return stampRequirement{}, fmt.Errorf("executor: this engine was stamped with %q, which is not a "+
+			"note helper source digest, so it launches no executor: build it with `make crewlet`", digest)
+	case digest != "":
+		return stampRequirement{stamp: digest, says: "from " + digest}, nil
+	case !b.fromVCS && releaseTag.MatchString(b.version) && !pseudoVersion.MatchString(b.version):
+		return stampRequirement{stamp: helpersource.ReleaseStamp(b.version),
+			says: "carries no source digest, so it takes only the helpers of its release, " + b.version}, nil
 	}
-	return ""
+	built := "no module version"
+	if b.version != "" && b.version != "(devel)" {
+		built = "module version " + b.version + ", which names no release"
+	}
+	return stampRequirement{}, fmt.Errorf("executor: this engine was built with no note helper source "+
+		"stamped and %s (`go run`, `go build`, or `go install` from a checkout or at a commit), so no "+
+		"helper is its own and it launches no executor: build it with `make crewlet`, which builds the "+
+		"helpers beside it and stamps both from one source", built)
+}
+
+// installedBuild is what this binary records of its build.
+func installedBuild() engineBuild {
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return engineBuild{}
+	}
+	b := engineBuild{version: info.Main.Version}
+	for _, s := range info.Settings {
+		if s.Key == "vcs.revision" {
+			b.fromVCS = true
+		}
+	}
+	return b
 }

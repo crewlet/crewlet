@@ -130,27 +130,30 @@ func TestAHelperBuiltFromOtherSourceIsRefusedNamingBoth(t *testing.T) {
 // AN ENGINE REQUIRES THE SOURCE ITS BUILD STAMPED, ELSE ITS RELEASE, ELSE
 // REFUSES: a stamped engine (make, goreleaser, a test binary handed its
 // helpers' digest) takes only a helper of its digest, even one stamped for a
-// release; an unstamped one installed at a version takes only a helper
-// stamped for that version, so v0.2.0 is not served by v0.2.0-rc.1's; and one
-// with neither (`go run`) takes none, naming `make crewlet`. Mutations, red:
-// prefer the release stamp; match a stamp by prefix; accept "(devel)".
+// release; one `go install …@vX` built takes only vX's helpers, so v0.2.0 is
+// not served by v0.2.0-rc.1's; and every other build (`go run`, a checkout's,
+// a commit's pseudo-version, a stamp cut short) takes none, naming
+// `make crewlet`. Mutations, red: prefer the release stamp; accept a checkout's
+// build or a pseudo-version as a release; accept any stamp.
 func TestAnEngineRequiresTheSourceItsBuildStampedElseItsReleaseElseRefuses(t *testing.T) {
 	t.Parallel()
 	digest := helpersource.Prefix + strings.Repeat("cd", 32)
 	other := helpersource.Prefix + strings.Repeat("ab", 32)
 	release := func(tag string) string { return helpersource.ReleaseStamp(tag) }
+	tagged := engineBuild{version: "v0.2.0"}
 	for _, c := range []struct {
-		name, digest, version, helper string
-		taken                         bool
+		name, digest string
+		build        engineBuild
+		helper       string
+		taken        bool
 	}{
-		{"stamped, the helper of its source", digest, "v0.2.0", digest, true},
-		{"stamped, a helper of other source for its release", digest, "v0.2.0", other + release("v0.2.0"), false},
-		{"a release, its own release's helper", "", "v0.2.0", other + release("v0.2.0"), true},
-		{"a release, another release's helper", "", "v0.2.0", other + release("v0.2.0-rc.1"), false},
-		{"a release, a helper of no release", "", "v0.2.0", other, false},
-		{"a commit, a checkout's helper", "", "v0.1.1-0.20261221151300-6b95aac069b1+dirty", other, false},
+		{"stamped, the helper of its source", digest, tagged, digest, true},
+		{"stamped, a helper of other source for its release", digest, tagged, other + release("v0.2.0"), false},
+		{"a release, its own release's helper", "", tagged, other + release("v0.2.0"), true},
+		{"a release, another release's helper", "", tagged, other + release("v0.2.0-rc.1"), false},
+		{"a release, a helper of no release", "", tagged, other, false},
 	} {
-		want, err := requiredStamp(c.digest, c.version)
+		want, err := requiredStamp(c.digest, c.build)
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
@@ -159,10 +162,21 @@ func TestAnEngineRequiresTheSourceItsBuildStampedElseItsReleaseElseRefuses(t *te
 			t.Errorf("%s: the helper is taken %t (%v), want %t", c.name, taken, err, c.taken)
 		}
 	}
-	for _, version := range []string{"", "(devel)"} {
-		if _, err := requiredStamp("", version); err == nil || !strings.Contains(err.Error(), "`make crewlet`") {
-			t.Errorf("an engine with no stamp and version %q answered %v, want a refusal naming `make crewlet`",
-				version, err)
+	for name, c := range map[string]struct {
+		digest string
+		build  engineBuild
+	}{
+		"go run":                          {"", engineBuild{version: "(devel)"}},
+		"no build info":                   {"", engineBuild{}},
+		"go build in a checkout at a tag": {"", engineBuild{version: "v0.2.0", fromVCS: true}},
+		"go build in a dirty checkout": {"", engineBuild{version: "v0.1.1-0.20261221151300-6b95aac069b1+dirty",
+			fromVCS: true}},
+		"go install at a commit":   {"", engineBuild{version: "v0.1.1-0.20261221151300-6b95aac069b1"}},
+		"a stamp cut short":        {helpersource.Prefix + "cd", tagged},
+		"a stamp of other letters": {helpersource.Prefix + strings.Repeat("CD", 32), tagged},
+	} {
+		if _, err := requiredStamp(c.digest, c.build); err == nil || !strings.Contains(err.Error(), "`make crewlet`") {
+			t.Errorf("%s answered %v, want a refusal naming `make crewlet`", name, err)
 		}
 	}
 }
