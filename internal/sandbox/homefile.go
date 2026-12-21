@@ -49,7 +49,8 @@ type stagedWrites interface {
 }
 
 // NewHomeFiles is box's file contract for its home files, workDir (the
-// engine's own directory, under the home) excepted.
+// engine's own directory, under the home) excepted. Its records of staged
+// writes outlive it, and who clears them, when, is [HomeFiles.ClearStaged]'s.
 func NewHomeFiles(box Sandbox, workDir string) (*HomeFiles, error) {
 	work, inside := hostbox.InHome(box.Home(), workDir)
 	if !inside {
@@ -402,8 +403,9 @@ func (h *HomeFiles) stream(ctx context.Context, at string, content io.Reader) er
 // lands. Each costs one record write and one exec beyond the write itself. A
 // write killed before its rename never returns, and one that failed may leave
 // its stage (a backend's removal is best effort): both keep the record for
-// [HomeFiles.ClearStaged], which passes over a name nothing stands at, as a
-// drop that fails leaves.
+// [HomeFiles.ClearStaged], which passes over a name nothing stands at: one a
+// failed drop leaves, or one a link's refused first attempt recorded and never
+// staged.
 func (h *HomeFiles) recorded(ctx context.Context, at string, write func(stage string) error) error {
 	rel, _ := hostbox.InHome(h.Home(), at)
 	id := rand.Text()
@@ -429,14 +431,17 @@ func (h *HomeFiles) recorded(ctx context.Context, at string, write func(stage st
 	return nil
 }
 
-// ClearStaged removes the staged files the box's home writes recorded and
-// never dropped (each a write killed between its stage and its rename), then
+// ClearStaged removes the staged files the home's writes recorded and never
+// dropped (each a write that failed or was killed before its rename), then
 // their records; a file only where a record names it, so another writer's
-// stage stays. It runs only while no run holds the box, before a launch
-// (executor's Runner.ClearArtifacts): a box is one run's at a time, made per
-// launch ([Manager.Acquire]), continued only once its job is over
-// ([PriorBox.ContinuesIn]), or taken by one next turn ([KeptFiles.Take]). It
-// waits for this wrapper's own write under way.
+// stage stays. The records live in the home, so they outlive a run and its
+// box (a kept local box, a kubernetes home kept on a claim). Its one caller is
+// the clear before a launch, a new wrapper over the home, once every wrapper
+// of it is done (their writes returned), while no run holds the home: a home
+// is one run's at a time, made per launch ([Manager.Acquire]), continued once
+// its job is over ([PriorBox.ContinuesIn]), or taken by exactly one next turn
+// ([KeptFiles.Take]; a claim by a write at the resourceVersion it read,
+// [kubeClaims.Take]).
 func (h *HomeFiles) ClearStaged(ctx context.Context) error {
 	h.writing.Lock()
 	defer h.writing.Unlock()
