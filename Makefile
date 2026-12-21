@@ -273,7 +273,7 @@ COMPANY ?=
 
 .PHONY: help build crewlet install fmt tidy image schema metrics-doc alarms-doc derived gate-answer setup-steps ssh-held-words objects-answer broker-answer assistant-fixtures retention-alarms browser-stream browser-holds \
         dashboard dashboard-check dashboard-dev dashboard-test dashboard-lint notehelper \
-        check fmt-check tidy-check signoff-check signoff-test git-test chromium-test node-test playwright-tree-test vet lint test test-norace test-cross cross-targets test-solo test-units test-solo-units test-prebuild \
+        check fmt-check tidy-check signoff-check signoff-test adr-number-check adr-number-test git-test chromium-test node-test playwright-tree-test vet lint test test-norace test-cross cross-targets test-solo test-units test-solo-units test-prebuild \
         require-npm bench git test-gitproc test-capture test-speech speech-pin-test chromium node playwright-tree \
         gitlab-up gitlab-down \
         snapshot clean require-node
@@ -291,13 +291,13 @@ build: ## compile every package (ci: build + vet)
 	$(GO) build ./...
 
 crewlet: notehelper ## build the engine binary into ./crewlet, the note helper beside it
-	$(GO) build -o $(BIN) ./cmd/crewlet
+	$(GO) build $(NOTEHELPER_STAMP) -o $(BIN) ./cmd/crewlet
 
 # The note helper beside the installed binary too, where the engine looks.
 install: ## go install the engine onto your PATH, the note helper beside it
-	$(GO) install ./cmd/crewlet
 	@bin="$$($(GO) env GOBIN)"; [ -n "$$bin" ] || bin="$$($(GO) env GOPATH)/bin"; \
-	$(GO) run ./scripts/notehelper -out "$$bin"
+	$(GO) run ./scripts/notehelper -out "$$bin" -digest-file $(NOTEHELPER_DIGEST)
+	$(GO) install $(NOTEHELPER_STAMP) ./cmd/crewlet
 
 # -s, AND THAT IS NOT THE SAME FLAG `fmt-check` OMITS.
 #
@@ -440,9 +440,15 @@ dashboard-check: $(UI)/node_modules ## fail if static/dashboard, static/artifact
 # helper built from its own source. One recipe for all of them
 # (`go doc ./internal/notehelper/helperbuild`).
 NOTEHELPER_FILES := notehelper-linux-amd64 notehelper-linux-arm64 notehelper-darwin-amd64 notehelper-darwin-arm64
+# The source digest the helpers were last built from, which the engine built
+# beside them is stamped with: an engine refuses a helper of other source, and
+# one stamped with nothing launches no executor
+# (`go doc ./internal/notehelper/helpersource`).
+NOTEHELPER_DIGEST := build/notehelper.digest
+NOTEHELPER_STAMP = -ldflags "-X github.com/crewlet/crewlet/internal/notehelper/helpersource.digest=$$(cat $(NOTEHELPER_DIGEST))"
 
 notehelper: ## build the note helper for every box platform beside ./crewlet
-	$(GO) run ./scripts/notehelper -out $(dir $(BIN))
+	$(GO) run ./scripts/notehelper -out $(dir $(BIN)) -digest-file $(NOTEHELPER_DIGEST)
 
 ##@ The pinned gits
 
@@ -696,7 +702,7 @@ SUITE_ENV = $(REQUIRED) $(GIT_ENV) $(CHROMIUM_ENV) $(NODE_FLOOR_ENV) $(PLAYWRIGH
 # environment and a sub-make inherits the parent's command line, so a value
 # exported in the shell or given to `make check` would run one shard of each
 # half and print that every gate passed.
-check: fmt-check tidy-check signoff-check signoff-test git-test chromium-test node-test speech-pin-test playwright-tree-test vet lint build test-cross dashboard-lint dashboard-check dashboard-test ## every gate CI runs on a PR
+check: fmt-check tidy-check signoff-check signoff-test adr-number-test git-test chromium-test node-test speech-pin-test playwright-tree-test vet lint build test-cross dashboard-lint dashboard-check dashboard-test ## every gate CI runs on a PR
 	@status=0; \
 	$(MAKE) test TEST_SHARD= || status=1; \
 	$(MAKE) test-solo TEST_SHARD= || status=1; \
@@ -755,6 +761,21 @@ signoff-check: ## fail if a commit on this branch is not signed off (ci: sign-of
 # why the suite exists and why it mutation-tests its own assertions.
 signoff-test: ## run the sign-off gate's own suite (ci: sign-off)
 	@scripts/check-signoff_test.sh
+
+# The ADR number gate: a record a pull request adds under adr/ takes that pull
+# request's number (adr/README.md). It needs the number, which a checkout does
+# not know, so `make check` runs only its suite; ci.yml passes the pull
+# request's own base, head and number.
+# ADR_BASE is the main the pull request targets; a fork's clone sets
+# ADR_BASE=upstream/main, since its origin's main may lag and judge others'
+# records. Prefixed, since `?=` takes an exported variable of the same name.
+ADR_BASE ?= origin/main
+adr-number-check: ## fail if a record this branch adds is not numbered by its pull request (ADR_PR=<n>; a fork: ADR_BASE=upstream/main) (ci: sign-off)
+	@git fetch -q "$(firstword $(subst /, ,$(ADR_BASE)))" "$(patsubst $(firstword $(subst /, ,$(ADR_BASE)))/%,%,$(ADR_BASE))"
+	@scripts/check-adr-numbers.sh "$(ADR_BASE)" HEAD "$(ADR_PR)"
+
+adr-number-test: ## run the ADR number gate's own suite (ci: sign-off)
+	@scripts/check-adr-numbers_test.sh
 
 # The OWN SUITE of the git recipe (scripts/git.sh) and of the weekly pin check
 # (scripts/git-pin-check.sh, which .github/workflows/pins.yml runs). Both are

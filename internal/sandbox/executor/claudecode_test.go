@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -800,6 +801,13 @@ func (b *writesRecorded) WriteFile(ctx context.Context, path string, content []b
 func (b *writesRecorded) WriteFileStaged(ctx context.Context, path string, content []byte, stage string) error {
 	b.written = append(b.written, path)
 	return b.FakeSandbox.WriteFileStaged(ctx, path, content, stage)
+}
+
+// WriteOutsideStaged records as WriteFile does: a home file's write out of
+// the home takes it.
+func (b *writesRecorded) WriteOutsideStaged(ctx context.Context, path string, content io.Reader, stage string) error {
+	b.written = append(b.written, path)
+	return b.FakeSandbox.WriteOutsideStaged(ctx, path, content, stage)
 }
 
 // claudeSettingsSince is, for each key a run's settings may hold, the oldest

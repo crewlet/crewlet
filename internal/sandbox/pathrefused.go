@@ -19,11 +19,14 @@ const (
 	PathLoops PathRefusal = "loops"
 	// PathDenied is a path the box's permissions keep the engine from.
 	PathDenied PathRefusal = "denied"
+	// PathEngineDir is a home file whose link leads into the engine's own
+	// directory, which the engine clears and keeps its records in ([HomeFiles]).
+	PathEngineDir PathRefusal = "engine-dir"
 )
 
 // Valid reports whether r is a refusal a box gives.
 func (r PathRefusal) Valid() bool {
-	return r == PathOutside || r == PathLoops || r == PathDenied
+	return r == PathOutside || r == PathLoops || r == PathDenied || r == PathEngineDir
 }
 
 // PathRefusedError is an access a box refused for where its path leads: the
@@ -52,6 +55,8 @@ func (e *PathRefusedError) Reason() string {
 		return "leads out of the box, so it was not read"
 	case PathLoops:
 		return "leads through links that never end, so it was not read"
+	case PathEngineDir:
+		return "leads into the engine's own directory, so it was not read"
 	default:
 		return "is closed to the engine by its permissions, so it was not read"
 	}

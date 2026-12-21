@@ -3,6 +3,7 @@
 package sandbox
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -46,6 +47,7 @@ func homeTree(t *testing.T, dir string) {
 		"home/.gone":             "dotfiles/gone",
 		"home/.away":             "../away/",
 		"home/.dloop":            ".dloop",
+		"home/.nl":               "dot\nfiles",
 	}
 	for i := range homeLinkHops + 1 {
 		links["home/.chain/"+strings.Repeat("l", i+1)] = strings.Repeat("l", i+2)
@@ -64,13 +66,15 @@ func homeTree(t *testing.T, dir string) {
 // A HOME FILE'S RESOLUTION FOLLOWS ITS LINKS IN EVERY SHELL A BOX RUNS, with
 // GNU coreutils' readlink and with BusyBox's: a link at the file, absolute or
 // relative and chained, one on the way, dangling too, one to a directory, a
-// path that does not exist yet beneath them, 40 links and no more, a loop, and
-// a home reached through a link of its own.
+// path that does not exist yet beneath them, a loop, and a home reached
+// through a link of its own; 40 links and no more counted over the whole
+// path, the home's link among them, 32 where the box's system is macOS's; a
+// link target holding a newline refused by name.
 //
-// Mutation: resolve with `cd -L`, keep a dangling link on the way as a
-// missing directory, drop the appended missing components, join a relative
-// target to the asked directory rather than the link's, or bound the hops
-// lower or not at all.
+// Mutation: resolve with `cd -L` or `cd -P`, keep a dangling link on the way
+// as a missing directory, drop the appended missing components, join a
+// relative target to the asked directory rather than the link's, bound the
+// hops lower, per lookup or not at all, or let a newline through.
 func TestAHomeFilesResolutionFollowsItsLinksInEveryShell(t *testing.T) {
 	t.Parallel()
 	gnu := prereqtest.OnPath(t, "readlink", "a box's resolution of its home files runs it",
@@ -89,8 +93,9 @@ func TestAHomeFilesResolutionFollowsItsLinksInEveryShell(t *testing.T) {
 		{".dir", "home/dotfiles/codex"},
 		{".tok", "home/.crewlet/tok"},
 		{".out", "outside/f"},
-		{".chain/ll", "home/.chain/" + strings.Repeat("l", homeLinkHops+2)},
-		{".chain/l", ""},
+		{".chain/lll", "home/.chain/" + strings.Repeat("l", homeLinkHops+2)},
+		{".chain/ll", ""},
+		{".nl/f", homeNewline},
 		{".loop/a", ""},
 		{".gone/sub/f", "home/dotfiles/gone/sub/f"},
 		{".away/f", "away/f"},
@@ -110,13 +115,17 @@ func TestAHomeFilesResolutionFollowsItsLinksInEveryShell(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				run := func(asked string) string {
+				runAs := func(system, asked string) string {
 					t.Helper()
 					env := append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
 						homeAskedVar+"="+filepath.Join(dir, "home.link", asked),
 						homeDirVar+"="+filepath.Join(dir, "home.link"),
 						homeWorkVar+"="+filepath.Join(dir, "home.link/.crewlet"))
-					cmd := exec.CommandContext(t.Context(), argv[0], append(argv[1:], "-c", homeResolveScript)...) //nolint:gosec // the case's own script
+					script := homeResolveScript
+					if system != "" { // a function, which no shell's own applet outranks
+						script = "uname() { echo " + system + "; }\n" + script
+					}
+					cmd := exec.CommandContext(t.Context(), argv[0], append(argv[1:], "-c", script)...) //nolint:gosec // the case's own script
 					cmd.Env = env
 					out, err := cmd.Output()
 					if err != nil {
@@ -124,9 +133,14 @@ func TestAHomeFilesResolutionFollowsItsLinksInEveryShell(t *testing.T) {
 					}
 					return string(out)
 				}
+				run := func(asked string) string { return runAs("", asked) }
 				for _, c := range cases {
 					want := homeLoops + "\n"
-					if c.want != "" {
+					switch c.want {
+					case "":
+					case homeNewline:
+						want = homeNewline + "\n"
+					default:
 						want = strings.Join([]string{homeResolved, filepath.Join(resolved, "home"),
 							filepath.Join(resolved, "home/.crewlet"), filepath.Join(resolved, c.want)}, "\n") + "\n"
 					}
@@ -134,32 +148,46 @@ func TestAHomeFilesResolutionFollowsItsLinksInEveryShell(t *testing.T) {
 						t.Errorf("the resolution of %s said %q, want %q", c.asked, got, want)
 					}
 				}
+				// A box whose system is macOS's follows 32, the home's link and the
+				// chain's from l_k to the file's l42 counted: 43-k.
+				for k, loops := range map[int]bool{homeLinkHops - homeLinkHopsDarwin + 3: false,
+					homeLinkHops - homeLinkHopsDarwin + 2: true} {
+					asked := ".chain/" + strings.Repeat("l", k)
+					got := runAs("Darwin", asked)
+					if (got == homeLoops+"\n") != loops {
+						t.Errorf("under macOS the resolution of %s said %q, want it looping %t", asked, got, loops)
+					}
+				}
 			})
 		}
 	}
 }
 
-// THE HOPS A RESOLUTION FOLLOWS ARE LINUX'S, its pattern one past them.
+// THE HOPS A RESOLUTION FOLLOWS ARE THE SYSTEM'S, Linux's and macOS's, each
+// pattern one past them.
 //
-// Mutation: change homeLinkPast's length.
-func TestAHomeFilesResolutionBoundIsLinuxs(t *testing.T) {
+// Mutation: change either pattern's length.
+func TestAHomeFilesResolutionBoundIsTheSystems(t *testing.T) {
 	t.Parallel()
-	if len(homeLinkPast) != homeLinkHops+1 || strings.Trim(homeLinkPast, "?") != "" {
-		t.Errorf("homeLinkPast is %q, want %d question marks", homeLinkPast, homeLinkHops+1)
+	for past, hops := range map[string]int{homeLinkPast: homeLinkHops, homeLinkPastDarwin: homeLinkHopsDarwin} {
+		if len(past) != hops+1 || strings.Trim(past, "?") != "" {
+			t.Errorf("the pattern %q past %d hops wants %d question marks", past, hops, hops+1)
+		}
 	}
 }
 
 // A CLEAR OF STAGED HOME WRITES REMOVES WHAT ITS RECORDS NAME AND NOTHING
-// ELSE, IN EVERY SHELL A BOX RUNS: a recorded stage goes, with its records and
-// what a killed record write staged among them; another writer's stage beside
-// it, a backend's own, one another directory's records name, a link, a
-// directory, a recorded name without the stage's prefix, one physically out of
-// the home, one a record that is a link names, all stay. Records reached
-// through a link are refused whole; none at all is nothing to clear.
+// ELSE, IN EVERY SHELL A BOX RUNS: a recorded stage goes, in the home or out
+// of it (named relative to the home, through a link, or absolute), with its
+// records and what a killed record write staged among them; another writer's
+// stage beside it, a backend's own, one another directory's records name, a
+// link, a directory, a recorded name without the stage's prefix, one in the
+// work directory however named, one a linked record names, all stay. Records
+// reached through a link are refused whole; none is nothing to clear.
 //
 // Mutation: drop the prefix check, the physical check of the records or of a
 // stage's directory, or the regular-file check of a stage or a record, and a
-// kept file goes.
+// kept file goes; clear only a stage in the home, and one beyond it stays.
 func TestAHomeFilesClearRemovesWhatItsRecordsNameAndNothingElseInEveryShell(t *testing.T) {
 	t.Parallel()
 	for shell, argv := range sweepShells(t) {
@@ -178,12 +206,18 @@ func TestAHomeFilesClearRemovesWhatItsRecordsNameAndNothingElseInEveryShell(t *t
 				"home/d/forged":           "d/.crewlet-home-B",
 				"home/d/.crewlet-write-y": "x", "home/d/notes": "x", "home/d/.crewlet-home-C": "x",
 				"outside/.crewlet-home-O": "x", "outside/.crewlet-home-V": "x", "outside/.crewlet-home-E": "x",
+				"outside/.crewlet-home-S": "x", "home/.crewlet/other/.crewlet-home-W": "x",
+				"home/.crewlet/.crewlet-home-X": "x", "home/.crewlet/.crewlet-home-Y": "x",
 				"home/.crewlet/home-staged/A":              "d/.crewlet-home-A",
 				"home/.crewlet/home-staged/L":              "d/.crewlet-home-L",
 				"home/.crewlet/home-staged/D":              "d/.crewlet-home-D",
 				"home/.crewlet/home-staged/O":              "../outside/.crewlet-home-O",
 				"home/.crewlet/home-staged/N":              "d/notes",
 				"home/.crewlet/home-staged/V":              "via/.crewlet-home-V",
+				"home/.crewlet/home-staged/S":              filepath.Join(dir, "outside/.crewlet-home-S"),
+				"home/.crewlet/home-staged/W":              ".crewlet/other/.crewlet-home-W",
+				"home/.crewlet/home-staged/X":              filepath.Join(dir, "home/.crewlet/.crewlet-home-X"),
+				"home/.crewlet/home-staged/Y":              "work/.crewlet-home-Y",
 				"home/.crewlet/home-staged/.crewlet-tmp-r": "partial",
 				"home/.crewlet/other/C":                    "d/.crewlet-home-C",
 				"outside/recs/E":                           "../outside/.crewlet-home-E",
@@ -194,6 +228,7 @@ func TestAHomeFilesClearRemovesWhatItsRecordsNameAndNothingElseInEveryShell(t *t
 				}
 			}
 			for at, target := range map[string]string{"home.link": "home", "home/via": "../outside",
+				"home/work":              dir + "/home.link/.crewlet",
 				"home/d/.crewlet-home-L": "notes", "home/.crewlet/linked": "../../outside/recs",
 				"home/.crewlet/home-staged/K": "../../d/forged"} {
 				if err := os.Symlink(target, filepath.Join(dir, at)); err != nil {
@@ -219,7 +254,10 @@ func TestAHomeFilesClearRemovesWhatItsRecordsNameAndNothingElseInEveryShell(t *t
 			}
 			for f := range files {
 				_, err := os.Lstat(filepath.Join(dir, f))
-				switch cleared := f == "home/d/.crewlet-home-A" || strings.HasPrefix(f, "home/.crewlet/home-staged/"); {
+				cleared := f == "home/d/.crewlet-home-A" || f == "outside/.crewlet-home-O" ||
+					f == "outside/.crewlet-home-V" || f == "outside/.crewlet-home-S" ||
+					strings.HasPrefix(f, "home/.crewlet/home-staged/")
+				switch {
 				case cleared && err == nil:
 					t.Errorf("the clear left %s", f)
 				case !cleared && err != nil:
@@ -237,13 +275,12 @@ func TestAHomeFilesClearRemovesWhatItsRecordsNameAndNothingElseInEveryShell(t *t
 }
 
 // THE TWIN RESOLVES A HOME FILE AS THE SCRIPT DOES, step for step, over the
-// same tree: the kernel's own lookups physical, so a ".." after a link climbs
-// from where the link led, and only the links the script follows itself
-// counted against its bound, so a directory chain the kernel follows whole
-// costs none of it.
+// same tree: a component at a time, physical, so a ".." after a link climbs
+// from where the link led, and every link on the way counted against the
+// bound, a directory chain's too; a link target holding a newline refused.
 //
-// Mutation: resolve the twin's lookups by their spelling, or count every hop
-// against the bound, and the twin parts from the shell.
+// Mutation: resolve the twin's lookups by their spelling, or count only the
+// links at the file, and the twin parts from the shell.
 func TestTheTwinResolvesAHomeFileAsTheScriptDoes(t *testing.T) {
 	t.Parallel()
 	prereqtest.OnPath(t, "readlink", "a box's resolution of its home files runs it", "install GNU coreutils")
@@ -287,7 +324,8 @@ func TestTheTwinResolvesAHomeFileAsTheScriptDoes(t *testing.T) {
 	}
 	for _, asked := range []string{"plain/f", "a/b/c", ".kimi/mcp.json", ".qwen/a.json", ".qwen/b.json",
 		".codex/sessions/x.jsonl", ".new", ".dir", ".tok", ".out", ".chain/ll", ".chain/l", ".loop/a",
-		".gone/sub/f", ".away/f", ".dloop/f", ".q/x", ".r", ".dchain/d1/f", ".dchain/d2/f"} {
+		".gone/sub/f", ".away/f", ".dloop/f", ".q/x", ".r", ".dchain/d1/f", ".dchain/d2/f", ".dchain/d3/f",
+		".chain/lll", ".nl/f"} {
 		env := map[string]string{homeAskedVar: filepath.Join(dir, "home.link", asked),
 			homeDirVar: filepath.Join(dir, "home.link"), homeWorkVar: filepath.Join(dir, "home.link/.crewlet")}
 		cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", homeResolveScript)
@@ -304,5 +342,26 @@ func TestTheTwinResolvesAHomeFileAsTheScriptDoes(t *testing.T) {
 			t.Errorf("the twin resolved ~/%s as %q (exit %d), the script as %q (exit %d)", asked, got.Stdout,
 				got.ExitCode, out, code)
 		}
+	}
+}
+
+// A HOME FILE ASKED BY A PATH HOLDING A NEWLINE IS REFUSED BY NAME where its
+// links would be resolved, never handed to the box's resolution, whose answer
+// is lines.
+//
+// Mutation: drop the asked path's check, and the twin resolves it.
+func TestAHomeFileAskedThroughANewlineIsRefusedByName(t *testing.T) {
+	t.Parallel()
+	box := NewFakeSandbox("box-1")
+	box.PlantInPlace(DefaultHome+"/real/f", []byte("x"))
+	box.LinkInPlace(DefaultHome+"/.a\nb", DefaultHome+"/real")
+	h, err := NewHomeFiles(box, DefaultHome+"/.crewlet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var refused *PathRefusedError
+	if got, err := h.ReadFile(t.Context(), DefaultHome+"/.a\nb/f"); !errors.As(err, &refused) ||
+		refused.Refusal != PathDenied || !strings.Contains(err.Error(), "newline") {
+		t.Errorf("ReadFile through ~/.a\\nb = %q, %v; want it refused naming the newline", got, err)
 	}
 }

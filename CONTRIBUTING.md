@@ -242,6 +242,7 @@ files="$(go run ./internal/sourcetree/gofiles)" && gofmt -l $files  # formatting
 go mod tidy -diff        # go.mod / go.sum are already what tidy would write
 scripts/check-signoff.sh # every commit the branch adds is signed off
 scripts/check-signoff_test.sh  # ... and that gate's own suite
+scripts/check-adr-numbers_test.sh  # the ADR number gate's own suite (CI also runs the gate, which needs the PR's number)
 scripts/git-pin_test.sh        # the git recipe's and the pin check's own suite (git-test)
 scripts/chromium-pin_test.sh   # the Chromium recipe's and the pin check's own suite (chromium-test)
 scripts/node-pin_test.sh       # the floor Node's recipe's and the pin check's own suite (node-test)
@@ -462,12 +463,13 @@ helper (`internal/notehelper`), which runs inside a box, needs only Go, so it is
 built, never committed: the release archives carry a build per box arch beside
 the binary, the image under `/usr/local/share/crewlet`, and tests build their own
 (`go doc ./internal/notehelper/helperbuild`). `make crewlet` builds it beside
-`./crewlet`, where the engine looks; an engine with none (a bare `go build`)
-refuses every executor launch, naming where it looked. A change to the helper's source
-(any package of this module it links) regenerates its committed digest with
-`go run ./scripts/notehelper -digest`: the engine refuses a helper built from
-other source, and `internal/notehelper/helperbuild`'s suite fails while the
-digest is stale.
+`./crewlet`, where the engine looks, and stamps both with the helper's source
+digest: the engine refuses a helper built from other source. Nothing about it is
+committed, so a change to the helper's source regenerates nothing. An engine
+built with no stamp (`go run ./cmd/crewlet`, a bare `go build`) launches no
+executor and says so, naming `make crewlet`; use those only for what needs no
+box (`go run ./cmd/crewlet schema …`). Tests build and stamp their own helpers
+(`go doc ./internal/notehelper/helpersource`).
 
 `go mod tidy -diff` gates the silent half of tidiness (an *under*-tidy module
 already stops `go build ./...`): a `require` left behind when its last import was
@@ -2077,6 +2079,13 @@ detail), an **Enforced-by** (a named test, a compile error, or the literal
 record back, and `internal/adr` checks that anchor both ways inside `make
 check`: a record whose authority does not cite it fails, and so does a doc
 citing a record that does not exist.
+
+A record takes the number of the pull request that adds it, written with at
+least four digits (`adr/2950-a-short-title.md`, its heading the same number):
+open the pull request first, then name the record by it. One pull request adds
+one record, and an existing record keeps its number, and its file but for a
+retitle. The sign-off job's `scripts/check-adr-numbers.sh` holds this; `make
+adr-number-check ADR_PR=<n>` runs it locally.
 
 `Enforced-by: nothing` is allowed and often honest. It goes in `adr.Unenforced`
 with a sentence saying what a gate would have to look at, checked two-sided, so

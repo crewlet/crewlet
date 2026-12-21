@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -21,11 +22,7 @@ import (
 // guard. No other platform builds the engine at all (internal/store's
 // platform.go), so there is no fallback to refuse at run time.
 
-// runHost runs one command on the engine host and captures it.
-//
-// The command gets its own session, as a launched job does, so a timeout kills
-// the whole tree: a stuck child of `docker run` outlives a kill of the process
-// the engine holds.
+// runHost runs one command on the engine host and captures it ([hostProc]).
 //
 // ITS OWN TIMEOUT, or the caller's deadline, IS EXIT 124; A CALLER THAT
 // CANCELLED IS AN ERROR wrapping that cancellation. The tree dies either way,
@@ -33,74 +30,101 @@ import (
 // timing out, or an image the runtime would not start, for a launch this node
 // cancelled.
 func runHost(ctx context.Context, cmd hostCommand) (ExecResult, error) {
+	timeout := cmd.timeout
+	if timeout <= 0 {
+		timeout = ControlTimeout
+	}
+	caller := ctx
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	var stdout, stderr capture
+	state, err := hostProc(ctx, cmd, &stdout, &stderr)
+	switch {
+	case state != nil:
+		code, said := hostExit(state, stderr.String())
+		return ExecResult{ExitCode: code, Stdout: stdout.String(), Stderr: said}, err
+	case ctx.Err() == nil:
+		return ExecResult{}, err
+	case cancelledBy(caller):
+		return ExecResult{Stdout: stdout.String(), Stderr: stderr.String()},
+			fmt.Errorf("sandbox: %s was stopped by its caller: %w", cmd.argv[0], caller.Err())
+	}
+	// THE NOTICE, THEN WHAT IT SAID: stderr is where a stuck child explains
+	// itself (a registry auth prompt, a stalled pull, a missing image), and the
+	// timeout line alone leaves nothing to act on.
+	detail := fmt.Sprintf("timed out after %s", timeout)
+	if said := strings.TrimSpace(stderr.String()); said != "" {
+		detail += "\n" + said
+	}
+	return ExecResult{ExitCode: 124, Stdout: stdout.String(), Stderr: detail}, nil
+}
+
+// hostProc runs cmd on the engine host, its output to stdout and stderr, and
+// answers how it exited. Where ctx ends first its whole session is killed and
+// reaped, and it answers no state and ctx's error.
+//
+// The command gets its own session, as a launched job does, so a kill takes
+// the whole tree: a stuck child of `docker run` outlives a kill of the process
+// the engine holds. Not exec.CommandContext, whose Cancel kills the immediate
+// child only.
+func hostProc(ctx context.Context, cmd hostCommand, stdout, stderr io.Writer) (*os.ProcessState, error) {
 	if len(cmd.argv) == 0 {
-		return ExecResult{}, errors.New("sandbox: runHost needs a command")
+		return nil, errors.New("sandbox: runHost needs a command")
 	}
 	// A MISSING ENVIRONMENT IS NOT AN EMPTY ONE: os/exec hands a child whose
 	// Env is nil the ENGINE's — its keyring, Tier A tokens and every
 	// credential. Refused, so a caller that forgets leaks none of it.
 	if cmd.env == nil {
-		return ExecResult{}, fmt.Errorf("sandbox: %s was about to run with no "+
+		return nil, fmt.Errorf("sandbox: %s was about to run with no "+
 			"environment of its own, which os/exec would fill with the engine's; "+
 			"it was not started", cmd.argv[0])
 	}
-	timeout := cmd.timeout
-	if timeout <= 0 {
-		timeout = ControlTimeout
-	}
-	// Not exec.CommandContext: its Cancel kills the immediate child only,
-	// and the whole reason for the session is that the tree outlives it.
-	caller := ctx
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-
-	proc := exec.Command(cmd.argv[0], cmd.argv[1:]...) //nolint:noctx // the timeout is enforced below, on the GROUP
+	proc := exec.Command(cmd.argv[0], cmd.argv[1:]...) //nolint:noctx // ctx is enforced below, on the GROUP
 	proc.Dir = cmd.cwd
 	proc.Env = hostbox.Environ(cmd.env)
 	procgroup.Detach(proc)
-
-	var stdout, stderr capture
-	proc.Stdout = &stdout
-	proc.Stderr = &stderr
-
+	// THE COPY OF ITS INPUT IS OURS, NOT os/exec's, whose Wait waits for it: a
+	// source that blocks (a read's range, sent once the read has its header)
+	// would hold the reap of a command that exited, or was killed, without
+	// reading it. Held ([heldReader]), it is released at the reap; Wait closes
+	// the pipe, so a copy into a command that is gone fails.
+	var feed io.WriteCloser
+	if cmd.stdin != nil {
+		var err error
+		if feed, err = proc.StdinPipe(); err != nil {
+			return nil, fmt.Errorf("sandbox: a pipe for %q's input: %w", cmd.argv[0], err)
+		}
+	}
+	proc.Stdout, proc.Stderr = stdout, stderr
 	if err := proc.Start(); err != nil {
-		return ExecResult{}, fmt.Errorf("sandbox: starting %q: %w", cmd.argv[0], err)
+		return nil, fmt.Errorf("sandbox: starting %q: %w", cmd.argv[0], err)
+	}
+	var held *heldReader
+	if feed != nil {
+		held = &heldReader{r: readUnder(ctx, cmd.stdin)}
+		defer held.release()
+		go func() {
+			_, _ = io.Copy(feed, held)
+			_ = feed.Close()
+		}()
 	}
 	done := make(chan error, 1)
 	go func() { done <- proc.Wait() }()
-
 	select {
-	case err := <-done:
-		code, said := hostExit(proc.ProcessState, stderr.String())
-		return ExecResult{
-			ExitCode: code,
-			Stdout:   stdout.String(),
-			Stderr:   said,
-		}, exitOnly(err)
+	case waited := <-done:
+		if err := exitOnly(waited); err != nil {
+			return proc.ProcessState, err
+		}
+		return proc.ProcessState, stdinUnread(held)
 	case <-ctx.Done():
 		logSignal("kill", proc.Process.Pid, procgroup.Kill(proc.Process.Pid))
 		// Reap it, so the liveness probe does not read a zombie as alive.
-		// Wait answers the kill's own exit, which the timeout reports;
-		// anything else (the output copy failing) is logged, not lost.
+		// Wait answers the kill's own exit; anything else (the output copy
+		// failing) is logged, not lost.
 		if err := exitOnly(<-done); err != nil {
 			localLog.Warn("local_sandbox_wait_failed", "pgid", proc.Process.Pid, "error", err.Error())
 		}
-		// THE NOTICE, THEN WHAT IT SAID: stderr is where a stuck child
-		// explains itself (a registry auth prompt, a stalled pull, a missing
-		// image), and the timeout line alone leaves nothing to act on.
-		if cancelledBy(caller) {
-			return ExecResult{Stdout: stdout.String(), Stderr: stderr.String()},
-				fmt.Errorf("sandbox: %s was stopped by its caller: %w", cmd.argv[0], caller.Err())
-		}
-		detail := fmt.Sprintf("timed out after %s", timeout)
-		if said := strings.TrimSpace(stderr.String()); said != "" {
-			detail += "\n" + said
-		}
-		return ExecResult{
-			ExitCode: 124,
-			Stdout:   stdout.String(),
-			Stderr:   detail,
-		}, nil
+		return nil, ctx.Err()
 	}
 }
 

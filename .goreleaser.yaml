@@ -40,15 +40,23 @@ project_name: crewlet
 # The output lands under build/, which is ignored, so the tree stays
 # clean for goreleaser's own checks; dist/ is not used because goreleaser owns
 # and cleans it.
+#
+# Each hook runs its `go run` for the machine goreleaser runs on, through
+# `env -u`: `make image` sets GOOS=linux to pick its target, which a hook would
+# otherwise inherit and build a program its host cannot run. A hook is a
+# string run without a shell; the `cmd:`/`env:` form is goreleaser Pro's.
 before:
   hooks:
-    - go run ./scripts/notices -out build/notices/THIRD_PARTY_NOTICES.txt -main ./cmd/crewlet,./internal/notehelper -targets linux/amd64,linux/arm64,darwin/amd64,darwin/arm64
+    - env -u GOOS -u GOARCH go run ./scripts/notices -out build/notices/THIRD_PARTY_NOTICES.txt -main ./cmd/crewlet,./internal/notehelper -targets linux/amd64,linux/arm64,darwin/amd64,darwin/arm64
     # The note helper a box runs, one build per box platform, into the archives
     # and the image (internal/notehelper/helperbuild's recipe). Built here, not
     # as a `builds` entry, because every archive carries both linux builds (a
     # container's or a pod's box is Linux, and its arch is its own), and a
-    # build's artifacts reach only the archives of their own platform.
-    - go run ./scripts/notehelper -out build/notehelper
+    # build's artifacts reach only the archives of their own platform. Stamped
+    # with the tag, for an engine `go install …@<tag>` builds to recognise
+    # them, and their source digest written for the engine's stamp below
+    # (`go doc ./internal/notehelper/helpersource`).
+    - env -u GOOS -u GOARCH go run ./scripts/notehelper -out build/notehelper -release {{ if .IsSnapshot }}{{ .Version }}{{ else }}{{ .Tag }}{{ end }} -digest-file build/notehelper.digest
 
 builds:
   - id: crewlet
@@ -107,6 +115,9 @@ builds:
       # snapshot stamps its own version (below), never .Tag, which there is
       # the PREVIOUS release's.
       - -X github.com/crewlet/crewlet/internal/version.value={{ if .IsSnapshot }}{{ .Version }}{{ else }}{{ .Tag }}{{ end }}
+      # The source digest of the helpers the before hook built: the engine
+      # refuses a helper of other source.
+      - -X github.com/crewlet/crewlet/internal/notehelper/helpersource.digest={{ mustReadFile "build/notehelper.digest" }}
     # Pinned to the commit's own timestamp rather than the build's, for the
     # same reason as -trimpath: a rebuild of a tag must be verifiable
     # against the artifact that shipped.

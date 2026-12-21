@@ -11,6 +11,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
@@ -147,22 +148,22 @@ roles:
 // DERIVED FROM THE FLOOR'S DEFAULT, so the two move together: the bytes of
 // tools at which the largest first request a minimal seat was measured
 // sending, Muse Code's (ADR-0066's amendments), reaches the floor beside the
-// meet contract. Past it, that request may pass the floor: measure the floor
-// again (ADR-0066) and move it, and this moves with it.
+// meet contract, measured from the prompt's own text. Past it, that request
+// may pass the floor: measure the floor again (ADR-0066) and move it, and this
+// moves with it.
 var minimalSeatToolsBudget = func() int {
 	te := config.DefaultTurnEngine()
-	room := te.ExecutorFloor() - museFirstRequestTokens - meetContractTokens
+	room := te.ExecutorFloor() - museFirstRequestTokens - prompts.MeetContractTokens()
 	return museFirstRequestToolBytes + int(float64(room)*bridgedBytesPerToken)
 }()
 
 // The measures minimalSeatToolsBudget is derived from, ADR-0066's: Muse Code's
 // first request for a minimal seat, in o200k tokens, the bytes of tools it
-// carried, the meet contract's tokens beside it, and the bytes a token of
-// tool schema takes. Measured again only when the floor is (ADR-0066).
+// carried, and the bytes a token of tool schema takes. Measured again only
+// when the floor is (ADR-0066), since the harnesses run only in their boxes.
 const (
 	museFirstRequestTokens    = 64_142
 	museFirstRequestToolBytes = 134_962
-	meetContractTokens        = 270
 	bridgedBytesPerToken      = 4.3
 )
 

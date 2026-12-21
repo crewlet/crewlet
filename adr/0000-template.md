@@ -10,8 +10,8 @@
 - **Tag-status:** unreleased
 
 <!--
-Copy this file, take the next free number, name it after the decision, and
-delete this comment.
+Copy this file, number it by the pull request that adds it (README.md says
+why), name it after the decision, and delete this comment.
 
 Before writing anything: is this decision inside ONE package? Then it belongs
 in that package's doc comment and not here. This directory is for a decision
