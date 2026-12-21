@@ -1605,6 +1605,13 @@ func (s *refusingStore) FileWake(ctx context.Context, turnID string, filing Wake
 	return s.inner.FileWake(ctx, turnID, filing)
 }
 
+func (s *refusingStore) JoinMeet(ctx context.Context, turnID string, id uuid.UUID) (bool, error) {
+	if s.called("JoinMeet") {
+		return false, errRefusedCall
+	}
+	return s.inner.JoinMeet(ctx, turnID, id)
+}
+
 func (s *refusingStore) CountRunSend(ctx context.Context, turnID, job string, delta int) error {
 	if s.called("CountRunSend") {
 		return errRefusedCall

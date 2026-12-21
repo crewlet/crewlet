@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -59,8 +60,12 @@ func (e *Engine) takeMeetStart(ctx context.Context, rt *sandboxRuntime, handle s
 		}
 		return queue.Ack()
 	case bound.run != nil:
-		if _, err = e.joinMeetSeat(ctx, m.ID, handle, meet.HowRun, bound.run.LaunchID, bound.run.TurnID); err != nil {
+		var joined bool
+		if joined, err = e.joinMeetSeat(ctx, m.ID, handle, meet.HowRun, bound.run.LaunchID, bound.run.TurnID); err != nil {
 			return nakFailure(ctx, err)
+		}
+		if joined {
+			e.startInRun(ctx, m, handle, ev, start, bound.run.TurnID)
 		}
 		return queue.Ack()
 	}
@@ -83,6 +88,32 @@ func (e *Engine) takeMeetStart(ctx context.Context, rt *sandboxRuntime, handle s
 		e.leaveMeetSeat(ctx, m.ID, handle, meet.ReasonUnavailable)
 	}
 	return queue.Ack()
+}
+
+// startInRun hands the meet's first message to handle's run turnID, which the
+// start joined in place of a turn of its own: the run's row names the meet,
+// and the message reaches it as any later one does, one hop past the caller,
+// as the start was. A run in as many meets as it may be leaves it busy.
+func (e *Engine) startInRun(ctx context.Context, m meet.Meet, handle string, ev *events.Event,
+	start types.MeetStart, turnID string) {
+
+	_, err := e.runSteers.store.JoinMeet(ctx, turnID, m.ID)
+	switch {
+	case errors.Is(err, sandbox.ErrRunMeetsFull):
+		e.leaveMeet(ctx, m.ID, handle, meet.ReasonBusyOnWork)
+		return
+	case err != nil:
+		log.WarnContext(ctx, "meet_run_unjoined", "meet", m.ID.String(), "seat", handle, "turn_id", turnID,
+			"error", err.Error())
+	}
+	caller := meetWriter{Seat: m.Caller.Seat, TurnID: m.Caller.TurnID, Depth: max(ev.DelegationDepth-1, 0)}
+	if n := len(ev.DelegationChain); n > 0 {
+		caller.Chain = slices.Clone(ev.DelegationChain[:n-1])
+	}
+	if err := e.deliverMeet(ctx, m, start.Message, caller, []string{handle}); err != nil {
+		log.WarnContext(ctx, "meet_first_message_undelivered", "meet", m.ID.String(), "seat", handle,
+			"error", err.Error())
+	}
 }
 
 // meetBound is what a start's claim came to: bound to its turn (release, which
@@ -152,7 +183,7 @@ func (e *Engine) joinMeetSeat(ctx context.Context, id uuid.UUID, handle string, 
 // turn could not be admitted. A record that cannot be written is said here.
 func (e *Engine) leaveMeetSeat(ctx context.Context, id uuid.UUID, handle string, why meet.Reason) {
 	var row types.MeetLeft
-	_, err := e.meets.Update(ctx, id, func(m meet.Meet) (meet.Meet, error) {
+	m, err := e.meets.Update(ctx, id, func(m meet.Meet) (meet.Meet, error) {
 		var err error
 		m, row, err = m.Leave(handle, why, time.Now().UTC())
 		return m, err
@@ -164,6 +195,7 @@ func (e *Engine) leaveMeetSeat(ctx context.Context, id uuid.UUID, handle string,
 			"reason", string(why), "error", err.Error())
 	default:
 		e.publishMeetRow(ctx, meetWriter{Seat: handle}, &row)
+		e.tellMeet(ctx, m, meetLeftWord(handle, why))
 	}
 }
 

@@ -151,6 +151,8 @@ type turnTelemetry struct {
 	// answered are the answers whose deliveries woke the turn ([turnctx.Turn.Answered]).
 	answered      []string
 	workItemBasis types.WorkItemBasis
+	// meets are the meets the turn was started in ([turnctx.Turn.Meets]).
+	meets []uuid.UUID
 
 	// written is the set of items this turn's writes commit to, shared with
 	// every tool call through the turn context and read
@@ -304,6 +306,7 @@ func (e *Engine) describeTurn(ctx context.Context, company *Company, req Request
 	// and a fresh set for what the turn is about to write.
 	t.workItem, t.workItemBasis = workItemOf(req)
 	t.answered = worklet.AnswersIn(req.Events)
+	t.meets = meetsIn(req.Events)
 	t.written = &turnctx.Written{}
 	// AND A FRESH HOLD SET, with no row behind it until a launch opens one:
 	// held in this process's memory while the turn runs, which this node
@@ -405,6 +408,7 @@ func (t turnTelemetry) runnerTurn(company *Company,
 			WorkItem:      t.workItem,
 			WorkItemBasis: t.workItemBasis,
 			Answered:      t.answered,
+			Meets:         t.meets,
 			Written:       t.written,
 			// AND WHAT IT HOLDS FROM GITLET'S EXPIRY, which every
 			// tool call takes its hold in before its request.
@@ -863,6 +867,7 @@ func (e *Engine) describeResume(ctx context.Context, company *Company, in resume
 	t.workItem, t.workItemBasis = resumedWorkItem(in.Run)
 	// AND THE ANSWERS THAT WOKE IT, off the row for the same reason.
 	t.answered = slices.Clone(in.Run.Answered)
+	t.meets = slices.Clone(in.Run.Meets)
 	committed := make([]types.CommittedChange, 0, len(in.State.Committed))
 	for _, c := range in.State.Committed {
 		committed = append(committed, types.CommittedChange(c))
@@ -991,6 +996,10 @@ func requesterOf(evs []*events.Event, interactions []types.InboundInteraction, s
 		if start, ok := events.DataAs[*types.MeetStart](ev); ok && start != nil {
 			return start.Caller
 		}
+		// A MEET'S MESSAGE is its writing seat's, and the engine's names nobody.
+		if msg, ok := events.DataAs[*types.MeetMessage](ev); ok {
+			return msg.From
+		}
 		break
 	}
 	return speakerOf(interactions, seat).Handle
@@ -1029,6 +1038,9 @@ func credentialRequesterOf(evs, ask []*events.Event, interactions []types.Inboun
 			return "", nil
 		}
 		if _, ok := events.DataAs[*types.MeetStart](ev); ok {
+			return "", nil
+		}
+		if _, ok := events.DataAs[*types.MeetMessage](ev); ok {
 			return "", nil
 		}
 		break
@@ -1102,6 +1114,11 @@ func workingForIn(evs []*events.Event) *types.WorkingFor {
 		// ask's turn is.
 		if start, ok := events.DataAs[*types.MeetStart](ev); ok && start != nil {
 			return start.Message.WorkingFor
+		}
+		// A MEET'S MESSAGE IS WORKED FOR WHOM ITS CALLER WORKED FOR, off the
+		// meet's record, whoever in it said the words.
+		if msg, ok := events.DataAs[*types.MeetMessage](ev); ok && msg != nil {
+			return msg.WorkingFor
 		}
 		// A PICKUP IS WORKED FOR WHOM ITS ITEM IS FOR (ADR-0109, ADR-0112).
 		if pickup, ok := events.DataAs[*types.WorkPickup](ev); ok && pickup != nil {
