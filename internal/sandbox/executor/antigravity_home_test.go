@@ -252,26 +252,35 @@ func TestAnAgyRunWithNoAgentNameToStartAsDoesNotStart(t *testing.T) {
 
 // AN AGY RUN ON A BOX WITH NO NOTE HELPER BUILD DOES NOT START: only the
 // helper reads the home's config and the checkouts' without waiting on a
-// FIFO, so the launch is refused, naming the box's machine, the helper's work
-// and where the run can run instead, before anything of the run is written or
-// agy starts.
+// FIFO, so the launch is refused, naming what the box answered, the helper's
+// work and what to change, before anything of the run is written or agy
+// starts: a box of another machine, and one whose uname names no machine.
 //
-// Mutations, red: start such a run without the helper; drop the fix.
+// Mutations, red: start such a run without the helper; drop either fix.
 func TestAnAgyRunOnABoxWithNoNoteHelperBuildDoesNotStart(t *testing.T) {
 	t.Parallel()
-	runner, inner := standInBox(t, executor.NewAntigravityCLI(), map[string]string{"agy": "#!/bin/sh\n" +
-		"case \"$1\" in --version) echo 1.5.30; exit 0;; esac\n" + observedRun})
-	box := machineBox{Sandbox: inner, machine: "riscv64"}
-	_, err := runner.Start(t.Context(), box, sandbox.RunRequest{Brief: "go", MCPServers: loadsBridge})
-	if err == nil || !strings.Contains(err.Error(), `"riscv64"`) ||
-		!strings.Contains(err.Error(), "checks the run's home and its checkouts") ||
-		!strings.Contains(err.Error(), executor.NoHelperBuildFix) {
-		t.Errorf("the run started, or its refusal names not the machine, the helper's work and the fix: %v", err)
-	}
-	for _, path := range []string{executor.PathsFor(inner).AgyCheckoutLaunch(), inner.Home() + "/observed.argv"} {
-		if _, serr := os.Stat(path); serr == nil {
-			t.Errorf("the refused run wrote %s", path)
-		}
+	for _, tc := range []struct{ name, machine, said, fix string }{
+		{"another machine's", "riscv64", `"riscv64"`, executor.NoHelperBuildFix},
+		{"one that names no machine", "", "not its kernel and machine", "give the box a `uname` that answers `-sm` " +
+			"with its kernel and machine or, with none, a Linux 6.1 or later kernel whose /proc/sys/kernel/arch it can read"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			runner, inner := standInBox(t, executor.NewAntigravityCLI(), map[string]string{"agy": "#!/bin/sh\n" +
+				"case \"$1\" in --version) echo 1.5.30; exit 0;; esac\n" + observedRun})
+			box := machineBox{Sandbox: inner, machine: tc.machine}
+			_, err := runner.Start(t.Context(), box, sandbox.RunRequest{Brief: "go", MCPServers: loadsBridge})
+			if err == nil || !strings.Contains(err.Error(), tc.said) ||
+				!strings.Contains(err.Error(), "checks the run's home and its checkouts") ||
+				!strings.Contains(err.Error(), tc.fix) {
+				t.Errorf("the run started, or its refusal names not what the box said, the helper's work and the fix: %v", err)
+			}
+			for _, path := range []string{executor.PathsFor(inner).AgyCheckoutLaunch(), inner.Home() + "/observed.argv"} {
+				if _, serr := os.Stat(path); serr == nil {
+					t.Errorf("the refused run wrote %s", path)
+				}
+			}
+		})
 	}
 }
 
