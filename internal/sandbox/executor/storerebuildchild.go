@@ -185,10 +185,11 @@ var volumeErrnos = []syscall.Errno{syscall.ENOSPC, syscall.EDQUOT, syscall.EROFS
 
 // copyVolumeErrno is the errno the volume under a rebuild's copy refused it
 // with ([volumeErrnos]), or 0 for a failure that is not the volume's. A
-// CHECKPOINT THAT LEFT THE COPY'S LOG UNFOLDED IS A FULL VOLUME'S: the row alone cannot tell one from a reader
-// holding the log, but the copy has one connection, in the take's own
-// directory, so nothing reads its log, and the busy row left is the one a full
-// ext4 volume was measured to answer (internal/store's package doc).
+// CHECKPOINT THAT LEFT THE COPY'S LOG UNFOLDED IS A FULL VOLUME'S: the row
+// alone cannot tell one from a reader holding the log, but the copy has one
+// connection, in the take's own directory, so nothing reads its log, and the
+// busy row left is the one a full ext4 volume was measured to answer
+// (internal/store's package doc).
 func copyVolumeErrno(err error) syscall.Errno {
 	for _, errno := range volumeErrnos {
 		if errors.Is(err, errno) {
@@ -202,8 +203,9 @@ func copyVolumeErrno(err error) syscall.Errno {
 }
 
 // err is what an answer read whole ([readStoreRebuildAnswer]) says of the
-// store named name, nil for a copy written, the child's words scrubbed and redacted ([keptString]). A volume's refusal is its errno, as the
-// take's other writes to that volume meet it (the unpack beside the copy, the
+// store named name, nil for a copy written, the child's words scrubbed and
+// redacted ([keptString]). A volume's refusal is its errno, as the take's
+// other writes to that volume meet it (the unpack beside the copy, the
 // spool), which the take's caller reads alike; never the store's refusal.
 func (a storeRebuildAnswer) err(name string, s scrubber) error {
 	switch {
