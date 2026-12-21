@@ -94,8 +94,10 @@ type MeetDesk interface {
 // its depth are the turn's, never the call's.
 type MeetCall struct {
 	Colleagues []MeetColleague
-	Summary    string
-	Message    string
+	// Runs is the runs of the caller's own seat it calls, each by turn id.
+	Runs    []MeetRun
+	Summary string
+	Message string
 	// AsksAnswer is whether the first message asks the colleagues for an
 	// answer, as a message's does ([MeetSaid]).
 	AsksAnswer bool
@@ -107,6 +109,13 @@ type MeetColleague struct {
 	Needed bool
 }
 
+// MeetRun is one run of the caller's own seat called, by its turn id as
+// `list_runs` shows it, and whether the caller needs it.
+type MeetRun struct {
+	Turn   string
+	Needed bool
+}
+
 // MeetCalled is a call's answer: the meet it started, uuid.Nil where it
 // started none, and every seat's answer.
 type MeetCalled struct {
@@ -114,9 +123,11 @@ type MeetCalled struct {
 	Seats []MeetSeat
 }
 
-// MeetSeat is one seat of a meet as the engine answers it: in the meet
-// ([meet.StateJoined], or [meet.StateCalled] while a turn starts for it, How
-// saying which), or out of it with its Reason.
+// MeetSeat is one member of a meet as the engine answers it, by its key: a
+// seat's handle, or `<seat>/<turn id>` for a run of the caller's seat, which
+// is always in it as a run ([meet.HowRun]). In the meet ([meet.StateJoined],
+// or [meet.StateCalled] while a turn starts for it, How saying which), or out
+// of it with its Reason.
 type MeetSeat struct {
 	Seat   string      `json:"seat"`
 	Needed bool        `json:"needed"`
@@ -400,12 +411,14 @@ func (t *callMeet) Description() string { return t.DescriptionAmong(nil) }
 // DescriptionAmong names the colleague lookup only to a run offered it.
 func (t *callMeet) DescriptionAmong(offered []string) string {
 	return fmt.Sprintf("Call a meet: talk with AI colleagues live, each in their own session, without ending "+
-		"your turn. Name up to %d colleagues by exact handle%s, each needed unless you say otherwise, say in "+
-		"one line what the meet is for, and send your first message. Crewlet answers at once for each: "+
-		"joined in their run on this work, a run starting for them, or why they cannot. If one you need "+
-		"cannot join, nothing starts, and the answer says who could and what to do instead. People are not "+
-		"called: ask them on the work. Then talk with `%s`.", meet.MaxColleagues,
-		ifOffered(offered, LookupColleagueTool, " (from `"+LookupColleagueTool+"`)"), SpeakInMeetTool)
+		"your turn. Name up to %d colleagues by exact handle%s, and other runs of your own seat by turn id%s, "+
+		"each needed unless you say otherwise; say in one line what the meet is for, and send your first "+
+		"message. Crewlet answers at once for each: joined in their run on this work, a run starting for "+
+		"them, or why they cannot. If one you need cannot join, nothing starts, and the answer says who "+
+		"could and what to do instead. People are not called: ask them on the work. Then talk with `%s`, "+
+		"naming a member by its key: a seat's handle, or a run's `seat/turn id`.", meet.MaxColleagues,
+		ifOffered(offered, LookupColleagueTool, " (from `"+LookupColleagueTool+"`)"),
+		ifOffered(offered, ListRunsTool, " (from `"+ListRunsTool+"`)"), SpeakInMeetTool)
 }
 
 func (t *callMeet) Parameters() map[string]any {
@@ -413,8 +426,8 @@ func (t *callMeet) Parameters() map[string]any {
 		"type": "object",
 		"properties": map[string]any{
 			"colleagues": map[string]any{
-				"type": "array", "minItems": 1, "maxItems": meet.MaxColleagues,
-				"description": "The AI colleagues to meet.",
+				"type": "array", "maxItems": meet.MaxColleagues,
+				"description": "The AI colleagues to meet: other seats, by handle.",
 				"items": map[string]any{
 					"type": "object",
 					"properties": map[string]any{
@@ -423,6 +436,20 @@ func (t *callMeet) Parameters() map[string]any {
 							"holding without them: true (the default) starts nothing unless they can join."},
 					},
 					"required": []any{"handle"},
+				},
+			},
+			"runs": map[string]any{
+				"type": "array", "maxItems": meet.MaxColleagues,
+				"description": "Other runs of your own seat to meet, each in the run it is: by the turn id `" +
+					ListRunsTool + "` shows. A run is never started for a meet.",
+				"items": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"turn_id": map[string]any{"type": "string", "description": "The run's turn id."},
+						"needed": map[string]any{"type": "boolean", "description": "Whether the meet is worth " +
+							"holding without it: true (the default) starts nothing unless it can join."},
+					},
+					"required": []any{"turn_id"},
 				},
 			},
 			"summary": map[string]any{"type": "string", "description": fmt.Sprintf("What the meet is for, "+
@@ -434,7 +461,7 @@ func (t *callMeet) Parameters() map[string]any {
 			"asks_answer": map[string]any{"type": "boolean", "description": "Whether you need their " +
 				"answer to it: true (the default) marks each one who has not answered yet."},
 		},
-		"required": []any{"colleagues", "summary", "message"},
+		"required": []any{"summary", "message"},
 	}
 }
 
@@ -451,6 +478,10 @@ func (t *callMeet) CallForTurn(ctx context.Context, turn *turnctx.Turn, args map
 	if refusal != nil {
 		return *refusal, nil
 	}
+	runs, refusal := meetRunsArg(turn, args, len(colleagues))
+	if refusal != nil {
+		return *refusal, nil
+	}
 	summary, refusal := lineArg(args, "summary", CallMeetTool, "what the meet is for", false)
 	if refusal != nil {
 		return *refusal, nil
@@ -463,7 +494,7 @@ func (t *callMeet) CallForTurn(ctx context.Context, turn *turnctx.Turn, args map
 	if v, ok := argval.Bool(args["asks_answer"]); ok {
 		asks = v
 	}
-	called, err := t.desk.Call(ctx, turn, job, MeetCall{Colleagues: colleagues, Summary: summary,
+	called, err := t.desk.Call(ctx, turn, job, MeetCall{Colleagues: colleagues, Runs: runs, Summary: summary,
 		Message: message, AsksAnswer: asks})
 	if err != nil {
 		return meetRefusal(ctx, CallMeetTool, err, ""), nil
@@ -512,6 +543,8 @@ func seatsSaid(seats []MeetSeat, refused bool) string {
 	var out []string
 	for _, s := range seats {
 		switch {
+		case s.State == meet.StateJoined && s.How == meet.HowRun && strings.Contains(s.Seat, "/"):
+			out = append(out, "your run "+s.Seat+couldOr(refused, " could join", " joined"))
 		case s.State == meet.StateJoined && s.How == meet.HowRun:
 			out = append(out, s.Seat+couldOr(refused, " could join", " joined")+" in its run on this work")
 		case inMeet(s):
@@ -536,12 +569,13 @@ func couldOr(refused bool, could, did string) string {
 
 // colleaguesArg is the colleagues argument resolved against the turn's chart,
 // or its refusal: no more than [meet.MaxColleagues], each an agent's seat
-// other than the caller's, named once.
+// other than the caller's, named once. None is a call of runs alone
+// ([meetRunsArg]).
 func colleaguesArg(turn *turnctx.Turn, args map[string]any) ([]MeetColleague, *tools.Result) {
 	list, _ := argval.List(args["colleagues"])
-	if len(list) == 0 || len(list) > meet.MaxColleagues {
-		r := failedArg("colleagues", fmt.Sprintf("%s needs `colleagues`, 1 to %d of them, each with its "+
-			"`handle`.", CallMeetTool, meet.MaxColleagues))
+	if len(list) > meet.MaxColleagues {
+		r := failedArg("colleagues", fmt.Sprintf("%s names at most %d `colleagues` and `runs` together.",
+			CallMeetTool, meet.MaxColleagues))
 		return nil, &r
 	}
 	self := turn.Seat.Handle()
@@ -563,7 +597,8 @@ func colleaguesArg(turn *turnctx.Turn, args map[string]any) ([]MeetColleague, *t
 				"them on the work, as you would without a meet. Nothing started.", seat.Name, seat.Handle))
 			return nil, &r
 		case seat.Handle == self:
-			r := failedArg("colleagues", CallMeetTool+" calls colleagues, and "+seat.Handle+" is your own seat.")
+			r := failedArg("colleagues", CallMeetTool+" calls colleagues, and "+seat.Handle+" is your own seat: "+
+				"to meet its other runs, name them in `runs` by the turn ids `"+ListRunsTool+"` shows.")
 			return nil, &r
 		case slices.ContainsFunc(out, func(c MeetColleague) bool { return c.Seat == seat.Handle }):
 			r := failedArg("colleagues", CallMeetTool+" names "+seat.Handle+" twice: name each colleague once.")
@@ -574,6 +609,48 @@ func colleaguesArg(turn *turnctx.Turn, args map[string]any) ([]MeetColleague, *t
 			needed = v
 		}
 		out = append(out, MeetColleague{Seat: seat.Handle, Needed: needed})
+	}
+	return out, nil
+}
+
+// meetRunsArg is the runs argument, or its refusal: other runs of the caller's
+// seat by turn id, each once, never the calling run, with the colleagues
+// already named (colleagues of them) at least one and at most
+// [meet.MaxColleagues] together. Whether each is a live run of the caller's
+// seat is the engine's to decide, from its row.
+func meetRunsArg(turn *turnctx.Turn, args map[string]any, colleagues int) ([]MeetRun, *tools.Result) {
+	list, _ := argval.List(args["runs"])
+	switch n := colleagues + len(list); {
+	case n == 0:
+		r := failedArg("colleagues", fmt.Sprintf("%s needs someone to meet: `colleagues` by handle, `runs` of "+
+			"your own seat by turn id, or both, %d at most together.", CallMeetTool, meet.MaxColleagues))
+		return nil, &r
+	case n > meet.MaxColleagues:
+		r := failedArg("runs", fmt.Sprintf("%s names at most %d `colleagues` and `runs` together; %d were named.",
+			CallMeetTool, meet.MaxColleagues, n))
+		return nil, &r
+	}
+	var out []MeetRun
+	for _, item := range list {
+		fields, _ := argval.Object(item)
+		id := strings.TrimSpace(argString(fields, "turn_id"))
+		switch _, err := uuid.Parse(id); {
+		case err != nil:
+			r := failedArg("runs", CallMeetTool+": each run needs its `turn_id`, as `"+ListRunsTool+"` shows it.")
+			return nil, &r
+		case turn != nil && id == turn.RunID:
+			r := failedArg("runs", CallMeetTool+": "+id+" is this run, already in the meet it calls: name "+
+				"the other runs of your seat.")
+			return nil, &r
+		case slices.ContainsFunc(out, func(r MeetRun) bool { return r.Turn == id }):
+			r := failedArg("runs", CallMeetTool+" names run "+id+" twice: name each run once.")
+			return nil, &r
+		}
+		needed := true
+		if v, ok := argval.Bool(fields["needed"]); ok {
+			needed = v
+		}
+		out = append(out, MeetRun{Turn: id, Needed: needed})
 	}
 	return out, nil
 }
@@ -618,7 +695,8 @@ var _ tools.SeatCallable = (*speakInMeet)(nil)
 func (t *speakInMeet) Name() string { return SpeakInMeetTool }
 
 func (t *speakInMeet) Description() string {
-	return fmt.Sprintf("Send a message to a meet you are in: to everyone, or to some of its members by handle. "+
+	return fmt.Sprintf("Send a message to a meet you are in: to everyone, or to some of its members by key, a "+
+		"seat's handle or a run's `seat/turn id`. "+
 		"At most %d characters, never cut: say it in one go. Set `asks_answer` when you need an answer, and "+
 		"`wait` to wait in this call for the meet's next message, up to %s, so a question and its "+
 		"answer cost no ended turn. Crewlet answers the message's number, whom it went to, and who is out "+
@@ -635,7 +713,8 @@ func (t *speakInMeet) Parameters() map[string]any {
 			"text": map[string]any{"type": "string",
 				"description": fmt.Sprintf("Your message, at most %d characters.", steer.MaxWakeRunes)},
 			"to": map[string]any{"type": "array", "items": map[string]any{"type": "string"},
-				"description": "The members it is for, by handle; leave it out for everyone."},
+				"description": "The members it is for, by key as `" + ReadMeetTool + "` shows it; leave it " +
+					"out for everyone."},
 			"asks_answer": map[string]any{"type": "boolean", "description": "Whether you need an answer."},
 			"wait": map[string]any{"type": "boolean",
 				"description": "Wait in this call for the meet's next message."},
@@ -1061,8 +1140,9 @@ func (t *readMeet) Name() string { return ReadMeetTool }
 
 func (t *readMeet) Description() string {
 	return "Read a meet you called or were called to, in order: what it was for, who was in it, each " +
-		"message with its writer, and its outcome with who confirmed or objected. Use it when you missed a " +
-		"meet, or to read again what was said; `after` reads only the messages past that number."
+		"message with its writer, and its outcome with who confirmed or objected. Each member is named by its " +
+		"key: a seat's handle, or `seat/turn id` for a run of the caller's seat, in it as a run. Use it when " +
+		"you missed a meet, or to read again what was said; `after` reads only the messages past that number."
 }
 
 func (t *readMeet) Parameters() map[string]any {
