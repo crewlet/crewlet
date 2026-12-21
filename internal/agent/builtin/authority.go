@@ -230,8 +230,9 @@ func (e *DecisionRefused) Unwrap() error { return ErrRefused }
 // class refuses. Rows deliberately absent read no field: an app's own verbs
 // ([authz.ClassApp], decided on the app alone), the overview's and the code
 // tools' ([authz.ClassEverybody]; see codetools.go), the seat-only `a2a_ask`
-// (the table bars a person before any class reads), and `code_checkout`,
-// offered only by an executor run's bridge, decided by [CodeDeps.ResolveRunRepos].
+// (the table bars a person before any class reads), `code_checkout`, offered
+// only by an executor run's bridge, decided by [CodeDeps.ResolveRunRepos], and
+// `trust_repository_config` beside it, which acts on the calling seat's trusts alone.
 var subjectOf = map[string]subject{
 	// An item and its thread are decided on the item: somebody without
 	// Worklet may still read and answer an item an OPEN ASK names them on,

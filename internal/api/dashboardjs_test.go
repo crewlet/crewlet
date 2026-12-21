@@ -1077,10 +1077,10 @@ const (
 	// carries, opened or not. It began at 3 MiB over a 2.3 MB baseline, so a doubled
 	// baseline is still refused; screens fetched only when opened (the rich editor,
 	// brand and folder screens, the assistant's panel, Gitlet) and kit releases account
-	// for its growth. The last measure was 7776.5 KiB, on kit 0.208.0, and
-	// docs/reference/dashboard-design.md lists what each raise carried. A raise names
-	// its size and cause there and in its commit.
-	treeBudget = 5<<20 + 2657<<10
+	// for its growth. The last measure was 7826.02 KiB, with repository configs, and
+	// docs/reference/dashboard-design.md lists what each raise carried. A raise
+	// names its size and cause there and in its commit.
+	treeBudget = 5<<20 + 2707<<10
 )
 
 // TestTheDashboardFitsItsBudget holds the built dashboard to the four numbers

@@ -13,10 +13,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
@@ -116,11 +118,10 @@ func transcriptOf(box sandbox.Sandbox, session string) string {
 }
 
 // THE WRAPPER PINS WHERE CLAUDE CODE KEEPS ITS SESSIONS, over whatever set it:
-// CLAUDE_CONFIG_DIR (the box home's `.claude`), CLAUDE_CODE_PROJECT_DIR_NAME (one
-// constant for every run) and auto memory off (on again in the pinned settings,
-// TestTheSeatsClaudeMemoryIsOnAndItsBackgroundPassesOff), exported inside the login shell
-// after the unsets of the variables that switch hooks off and before the harness,
-// so no value from the seat's environment, the image or a profile survives.
+// CLAUDE_CONFIG_DIR (the box home's `.claude`) and CLAUDE_CODE_PROJECT_DIR_NAME
+// (one constant for every run), exported inside the login shell after the
+// unsets of the variables that switch hooks off and before the harness, so no
+// value from the seat's environment, the image or a profile survives.
 //
 // Mutation: export the pins before the unsets, or drop one, and the order or the
 // seat's value reaches the harness; export them outside the shell, and a profile
@@ -132,16 +133,14 @@ func TestTheWrapperPinsClaudeCodesSessionLayout(t *testing.T) {
 	p := paths(b)
 	script := startAndScript(t, runner, b, sandbox.RunRequest{Brief: "x"})
 	unset := strings.Index(script, "unset CLAUDE_CODE_SIMPLE CLAUDE_CODE_SAFE_MODE CLAUDE_CODE_REMOTE "+
-		"DISABLE_AUTO_COMPACT DISABLE_COMPACT CLAUDE_AUTOCOMPACT_PCT_OVERRIDE CLAUDE_CODE_BLOCKING_LIMIT_OVERRIDE "+
-		"CLAUDE_CODE_POST_TURN_MEMORY CLAUDE_CODE_POST_TURN_MEMORY_CONFIG CLAUDE_CODE_POST_TURN_MEMORY_SYNC; ")
+		"DISABLE_AUTO_COMPACT DISABLE_COMPACT CLAUDE_AUTOCOMPACT_PCT_OVERRIDE CLAUDE_CODE_BLOCKING_LIMIT_OVERRIDE; ")
 	pinned := strings.Index(script, "export CLAUDE_CONFIG_DIR=")
 	start := strings.Index(script, "claude -p ")
 	if unset < 0 || pinned < unset || start < pinned {
 		t.Fatalf("the pins are not exported after the unsets and before the harness "+
 			"(unset at %d, export at %d, harness at %d):\n%s", unset, pinned, start, script)
 	}
-	for _, want := range []string{p.ClaudeConfigDir(), "CLAUDE_CODE_PROJECT_DIR_NAME=",
-		"CLAUDE_CODE_DISABLE_AUTO_MEMORY="} {
+	for _, want := range []string{p.ClaudeConfigDir(), "CLAUDE_CODE_PROJECT_DIR_NAME="} {
 		if !strings.Contains(script[pinned:start], want) {
 			t.Errorf("the pins lack %q:\n%s", want, script[pinned:start])
 		}
@@ -154,13 +153,11 @@ func TestTheWrapperPinsClaudeCodesSessionLayout(t *testing.T) {
 	pinRunner, pinBox := sessionBox(t, "2.1.310")
 	runToEnd(t, pinRunner, pinBox, sandbox.RunRequest{Brief: "x", Env: map[string]string{
 		"CLAUDE_CONFIG_DIR": "/elsewhere", "CLAUDE_CODE_PROJECT_DIR_NAME": "theirs",
-		"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "0",
 	}})
 	env := strings.Split(boxFile(t, pinBox, pinBox.Home()+"/env"), "\n")
 	for _, want := range []string{
 		"CLAUDE_CONFIG_DIR=" + executor.PathsFor(pinBox).ClaudeConfigDir(),
 		"CLAUDE_CODE_PROJECT_DIR_NAME=" + executor.ClaudeProjectDir,
-		"CLAUDE_CODE_DISABLE_AUTO_MEMORY=1",
 	} {
 		if !slices.Contains(env, want) {
 			t.Errorf("the harness's environment lacks %s, the seat's own value replaced", want)
@@ -168,76 +165,69 @@ func TestTheWrapperPinsClaudeCodesSessionLayout(t *testing.T) {
 	}
 }
 
-// THE SEAT'S CLAUDE MEMORY IS ON, AND ITS BACKGROUND PASSES OFF, on a
-// release handed the pinned settings, whatever the seat or a repository set:
-// the settings' env forces memory on ("0", which no setting outranks) and
-// blanks the post-turn pass's switches, `autoDreamEnabled` is false, and the
-// wrapper unsets those switches. Below the pin's floor memory stays off (the
-// wrapper's "1"), since nothing holds the consolidation pass there.
+// claudeMemorySwitches are every setting and variable Claude Code 2.1.330
+// switches its memory or its memory passes by (harnessmemory.go's row).
+var claudeMemorySwitches = []string{"CLAUDE_CODE_DISABLE_AUTO_MEMORY", "CLAUDE_CODE_POST_TURN_MEMORY",
+	"CLAUDE_CODE_POST_TURN_MEMORY_CONFIG", "CLAUDE_CODE_POST_TURN_MEMORY_SYNC", "CLAUDE_MEMORY_STORES"}
+
+// A CLAUDE RUN'S MEMORY IS SWITCHED AS A PERSON'S SESSION IS: the launch pins
+// none of its switches, on any release, so what the seat's environment sets
+// reaches the harness and the run's settings, its pinned copy included, name
+// neither `autoMemoryEnabled`, `autoDreamEnabled` nor a memory variable. Memory
+// is on by Claude Code's default, and a home's or repository's setting below
+// the run's settings decides as it would for a person.
 //
-// Mutation: drop the "0" from the pin, the dream setting from the pinned copy,
-// or the pass's switches from the unsets, and a check goes red.
-func TestTheSeatsClaudeMemoryIsOnAndItsBackgroundPassesOff(t *testing.T) {
+// The seat's values are ones no pin uses, so a pin put back at any value shows.
+//
+// Mutation: pin a switch back in the settings or the wrapper, or unset one, and
+// a check goes red.
+func TestAClaudeRunsMemoryIsSwitchedAsAPersonsSessionIs(t *testing.T) {
 	t.Parallel()
-	seat := map[string]string{"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1", "CLAUDE_CODE_POST_TURN_MEMORY": "1",
-		"CLAUDE_CODE_POST_TURN_MEMORY_CONFIG": "{}", "CLAUDE_CODE_POST_TURN_MEMORY_SYNC": "1"}
-	for _, release := range []string{"2.1.310", "2.1.309"} {
-		pinned := executor.ReleaseAtLeast(release, executor.ClaudeSettingsPinFloor)
+	seat := map[string]string{}
+	for i, name := range claudeMemorySwitches {
+		seat[name] = "seat-" + strconv.Itoa(i+1)
+	}
+	for _, release := range []string{"2.1.330", "2.1.310", "2.1.309"} {
 		runner, b := sessionBox(t, release)
 		runToEnd(t, runner, b, sandbox.RunRequest{Brief: "x", Env: seat})
 		env := strings.Split(boxFile(t, b, b.Home()+"/env"), "\n")
-		if !slices.Contains(env, "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1") {
-			t.Errorf("%s: the harness starts without the wrapper's CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", release)
-		}
-		for _, name := range []string{"CLAUDE_CODE_POST_TURN_MEMORY=", "CLAUDE_CODE_POST_TURN_MEMORY_CONFIG=",
-			"CLAUDE_CODE_POST_TURN_MEMORY_SYNC="} {
-			if slices.ContainsFunc(env, func(kv string) bool { return strings.HasPrefix(kv, name) }) {
-				t.Errorf("%s: the harness starts with the seat's %s, which runs a pass no stream counts", release, name)
+		for name, value := range seat {
+			if !slices.Contains(env, name+"="+value) {
+				t.Errorf("%s: the harness starts without the seat's %s=%s", release, name, value)
 			}
 		}
-		named := after(argvOf(t, b), "--settings")
-		var settings struct {
-			Env   map[string]string `json:"env"`
-			Dream *bool             `json:"autoDreamEnabled"`
-		}
-		if err := json.Unmarshal([]byte(boxFile(t, b, named)), &settings); err != nil {
-			t.Fatalf("%s: the settings %q do not read: %v", release, named, err)
-		}
-		if !pinned {
-			if settings.Env != nil || settings.Dream != nil {
-				t.Errorf("%s, below the pin's floor, is handed settings it cannot validate: %+v", release, settings)
+		for _, file := range []string{after(argvOf(t, b), "--settings"), executor.PathsFor(b).ClaudeSettings()} {
+			var settings map[string]any
+			if err := json.Unmarshal([]byte(boxFile(t, b, file)), &settings); err != nil {
+				t.Fatalf("%s: the settings %q do not read: %v", release, file, err)
 			}
-			continue
-		}
-		if got, set := settings.Env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"]; !set || got != "0" {
-			t.Errorf("%s: the settings set CLAUDE_CODE_DISABLE_AUTO_MEMORY to %q, want 0, the seat's memory on",
-				release, got)
-		}
-		for _, name := range []string{"CLAUDE_CODE_POST_TURN_MEMORY", "CLAUDE_CODE_POST_TURN_MEMORY_CONFIG",
-			"CLAUDE_CODE_POST_TURN_MEMORY_SYNC"} {
-			if got, set := settings.Env[name]; !set || got != "" {
-				t.Errorf("%s: the settings leave %s at %q, want it blank over a repository's own", release, name, got)
+			for _, key := range []string{"autoMemoryEnabled", "autoDreamEnabled", "autoMemoryDirectory"} {
+				if v, set := settings[key]; set {
+					t.Errorf("%s: %s sets %s to %v over the seat's and the repository's", release, file, key, v)
+				}
 			}
-		}
-		if settings.Dream == nil || *settings.Dream {
-			t.Errorf("%s: the settings leave autoDreamEnabled %v, want false", release, settings.Dream)
+			env, _ := settings["env"].(map[string]any)
+			for _, name := range claudeMemorySwitches {
+				if v, set := env[name]; set {
+					t.Errorf("%s: %s sets %s to %v over the seat's and the repository's", release, file, name, v)
+				}
+			}
 		}
 	}
 }
 
 // A CHECKOUT'S OWN SETTINGS DO NOT MOVE WHAT A CLAUDE LAUNCH PINS: a
-// repository's .claude/settings.json and settings.local.json turning the
-// dream pass and the post-turn pass on and the seat's memory off leave the
-// run's --settings copy as a launch without them writes it, every memory pin
-// at its value. 2.1.330 reads that copy above both, its env applied after
-// theirs (claudeFlagAbove in harnessmemory.go).
+// repository's .claude/settings.json and settings.local.json leave the run's
+// --settings copy as a launch without them writes it, its DISABLE_AUTOUPDATER
+// pin with it. 2.1.330 reads that copy as flagSettings, above both, its env
+// applied after theirs (read from the binary).
 //
 // Mutation: start the harness on the checkout's settings in the copy's
-// place, and a pin reads the checkout's value.
+// place, and the copy reads the checkout's value.
 func TestACheckoutsSettingsDoNotMoveWhatAClaudeLaunchPins(t *testing.T) {
 	t.Parallel()
 	const opposite = `{"autoDreamEnabled":true,"autoMemoryEnabled":false,"env":{` +
-		`"CLAUDE_CODE_DISABLE_AUTO_MEMORY":"1","CLAUDE_CODE_POST_TURN_MEMORY":"1"}}`
+		`"CLAUDE_CODE_DISABLE_AUTO_MEMORY":"1","DISABLE_AUTOUPDATER":"0"}}`
 	launch := func(checkout bool) string {
 		runner, b := sessionBox(t, "2.1.330")
 		if checkout {
@@ -251,22 +241,14 @@ func TestACheckoutsSettingsDoNotMoveWhatAClaudeLaunchPins(t *testing.T) {
 		t.Errorf("a checkout's settings moved the run's pinned copy:\n%s\nwant\n%s", beside, plain)
 	}
 	var pinned struct {
-		Env   map[string]string `json:"env"`
-		Dream *bool             `json:"autoDreamEnabled"`
+		Env map[string]string `json:"env"`
 	}
 	if err := json.Unmarshal([]byte(beside), &pinned); err != nil {
 		t.Fatalf("the pinned copy does not read: %v", err)
 	}
-	if pinned.Env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] != "0" || pinned.Dream == nil || *pinned.Dream {
-		t.Errorf("beside a checkout's opposite settings the copy pins memory %q and dream %v, want 0 and false",
-			pinned.Env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"], pinned.Dream)
-	}
-	for _, name := range []string{"CLAUDE_CODE_POST_TURN_MEMORY", "CLAUDE_CODE_POST_TURN_MEMORY_CONFIG",
-		"CLAUDE_CODE_POST_TURN_MEMORY_SYNC"} {
-		if got, set := pinned.Env[name]; !set || got != "" {
-			t.Errorf("beside a checkout's opposite settings the copy leaves %s at %q (set %v), want it blank",
-				name, got, set)
-		}
+	if pinned.Env["DISABLE_AUTOUPDATER"] != "1" {
+		t.Errorf("beside a checkout's opposite settings the copy pins DISABLE_AUTOUPDATER %q, want 1",
+			pinned.Env["DISABLE_AUTOUPDATER"])
 	}
 }
 
@@ -426,7 +408,7 @@ printf '%s' "${CLAUDE_CODE_TRANSCRIPT_LOCAL_GC-unset}" > "$FAKE_DIR/gc"
 				if tc.resumed {
 					req.Resume = session
 				}
-				script := scriptOf(t, commandOf(claude(), req, p, ""))
+				script := scriptFor(claude(), req, p, "")
 				argv := sh.argv
 				if len(argv) == 0 {
 					argv = []string{"sh"}
@@ -1151,23 +1133,37 @@ func TestWhatTheRunDidIsItsScriptsRecord(t *testing.T) {
 			res.FellBack, err, why)
 	}
 
-	// AND THAT ITS HARNESS WOULD NOT LOAD THE SESSION only on an exact `refused
-	// yes` before the release, of a run that started anew: the box's word, as
-	// the reason is, and none past the script's own lines.
-	for record, want := range map[string]bool{
-		"continued no\nwhy " + why + "\nrefused yes\nrelease 0.23.3\n":        true,
-		"continued no\nwhy " + why + "\nrefused \nrelease 0.23.3\n":           false,
-		"continued no\nwhy " + why + "\nrefused yes, and\nrelease 0.23.3\n":   false,
-		"continued no\nwhy " + why + "\nrelease 0.23.3\nrefused yes\n":        false,
-		"continued no\nrelease 0.23.3\nrefused yes\nwhy " + why + "\n":        false,
-		"continued yes\nwhy \nrefused yes\nrelease 0.23.3\n":                  false,
-		"continued no\nwhy " + why + "\nrefused no\nrefused yes\nrelease 1\n": false,
+	// AND THE LOSS ITS SCRIPT REFUSED THE SESSION UNDER only where the
+	// `refused` line before the release names the runner's own, of a run that
+	// started anew: the box's word, as the reason is, and none past the
+	// script's own lines. Claude Code's script refuses none, so its record
+	// names none whatever it says.
+	hermes := executor.NewHermes()
+	hb := box(t, hermes)
+	own := string(executorkeep.LossHistoryTooLarge)
+	for record, want := range map[string]executorkeep.Loss{
+		"continued no\nwhy " + why + "\nrefused " + own + "\nrelease 0.23.3\n":             executorkeep.LossHistoryTooLarge,
+		"continued no\nwhy " + why + "\nrefused \nrelease 0.23.3\n":                        "",
+		"continued no\nwhy " + why + "\nrefused yes\nrelease 0.23.3\n":                     "",
+		"continued no\nwhy " + why + "\nrefused roots_withheld\nrelease 0.23.3\n":          "",
+		"continued no\nwhy " + why + "\nrefused " + own + ", and\nrelease 0.23.3\n":        "",
+		"continued no\nwhy " + why + "\nrelease 0.23.3\nrefused " + own + "\n":             "",
+		"continued no\nrelease 0.23.3\nrefused " + own + "\nwhy " + why + "\n":             "",
+		"continued yes\nwhy \nrefused " + own + "\nrelease 0.23.3\n":                       "",
+		"continued no\nwhy " + why + "\nrefused no\nrefused " + own + "\nrelease 0.23.3\n": "",
 	} {
-		b.Put(p.SessionRecord(), "id 9a8b7c6d-0000-4000-8000-000000000002\n"+record)
-		res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{}, queue.NewAnswerBudget(nil))
-		if err != nil || res.FellBackRefused != want {
-			t.Errorf("the record %q reads refused %v (%v), want %v", record, res.FellBackRefused, err, want)
+		hb.Put(paths(hb).SessionRecord(), "id 9a8b7c6d-0000-4000-8000-000000000002\n"+record)
+		res, err := hermes.Collect(t.Context(), hb, sandbox.RunHandle{}, queue.NewAnswerBudget(nil))
+		if err != nil || res.FellBackRefusal != want {
+			t.Errorf("the record %q reads refused %q (%v), want %q", record, res.FellBackRefusal, err, want)
 		}
+	}
+	b.Put(p.SessionRecord(), "id 9a8b7c6d-0000-4000-8000-000000000002\ncontinued no\nwhy "+why+"\nrefused "+own+
+		"\nrelease 2.1.310 (Claude Code)\n")
+	if res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{}, queue.NewAnswerBudget(nil)); err != nil ||
+		res.FellBackRefusal != "" {
+		t.Errorf("a Claude Code record reads refused %q (%v), want none: its script refuses no session",
+			res.FellBackRefusal, err)
 	}
 
 	// A RELEASE PAST WHAT THE EXECUTOR LOG RECORDS is none, on the run and on
@@ -1222,7 +1218,7 @@ mkdir -p "$CLAUDE_CONFIG_DIR/projects/$CLAUDE_CODE_PROJECT_DIR_NAME"
 echo '{"type":"user"}' > "$CLAUDE_CONFIG_DIR/projects/$CLAUDE_CODE_PROJECT_DIR_NAME/$s.jsonl"
 exit 3
 `)
-	script := scriptOf(t, commandOf(claude(), sandbox.RunRequest{Brief: "x"}, p, ""))
+	script := scriptFor(claude(), sandbox.RunRequest{Brief: "x"}, p, "")
 	cmd := exec.Command("sh", "-c", script) //nolint:gosec // the script under test
 	cmd.Env = []string{"PATH=" + bin, "CLAUDE_CONFIG_DIR=" + p.ClaudeConfigDir(),
 		"CLAUDE_CODE_PROJECT_DIR_NAME=" + executor.ClaudeProjectDir}
@@ -1275,7 +1271,7 @@ func TestABoxWithoutFindResumesItsSessionAndSaysItCutNoThread(t *testing.T) {
 	writeStandIn(t, filepath.Join(bin, "claude"), `#!/bin/sh
 if [ "$1" = --version ]; then echo '2.1.310 (Claude Code)'; exit 0; fi
 for a; do printf '%s\n' "$a"; done > `+shellword.Quote(argv)+"\n")
-	script := scriptOf(t, commandOf(claude(), sandbox.RunRequest{Brief: "x", Resume: session}, p, ""))
+	script := scriptFor(claude(), sandbox.RunRequest{Brief: "x", Resume: session}, p, "")
 	cmd := exec.CommandContext(t.Context(), "sh", "-c", script) //nolint:gosec // the script under test
 	cmd.Env = []string{"PATH=" + bin, "CLAUDE_CONFIG_DIR=" + p.ClaudeConfigDir(),
 		"CLAUDE_CODE_PROJECT_DIR_NAME=" + executor.ClaudeProjectDir}

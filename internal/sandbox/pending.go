@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -1254,6 +1255,15 @@ type PendingRun struct {
 	// carrying later keys inside it ([RunWait.Extra]).
 	WaitsFor *RunWait `json:"waits_for,omitempty"`
 
+	// MeetWait is the meet the job parked in, waiting for its next message
+	// past one held call, nil for any other ask: written with the question by
+	// [PendingStore.RecordAsk], carried on by the engine once a message for
+	// the run in that meet, or other mail for it, comes ([PendingStore.HearInMeet]),
+	// and cleared when the next job opens. A KEY OF ITS OWN AT THE TOP OF THE
+	// ROW, carrying later keys inside it ([MeetWait.Extra]), never a
+	// [RunWait]: an older build reads a WaitsFor as a wait on the run it names.
+	MeetWait *MeetWait `json:"meet_wait,omitempty"`
+
 	// ParkedCalls is every bridged call of the job answered still running
 	// before its harness's ceiling, its job parked on it ([Ask.Call],
 	// callwait.go), in the order they parked: each told with what it returned
@@ -1445,6 +1455,13 @@ type PendingRun struct {
 	// credential: "requester" resolves to the fallback, as with no requester.
 	RequesterLogin string      `json:"requester_login,omitempty"`
 	RequesterApps  []iam.Grant `json:"requester_apps,omitempty"`
+
+	// CeilingKind is the kind of ceiling the launching turn acts under, set
+	// by the engine at launch from identity: what tells a stranger's run
+	// from the seat's own work, which both name nobody above. A wake's header
+	// says whose permissions the run holds by it. The turn's, kept by every
+	// relaunch with the fields above.
+	CeilingKind authz.CeilingKind `json:"ceiling_kind,omitempty"`
 
 	// WorkingFor is who the turn works for when a colleague's ask, answer, or
 	// write on Worklet, Doclet, Chatlet or Gitlet handed it on
@@ -1711,6 +1728,13 @@ type PendingRun struct {
 	// opens and ends ([PendingStore.RecordBrowserHold]). Cleared by a new
 	// round; read through [PendingRun.RoundBrowserHolds].
 	BrowserHolds *BrowserHolds `json:"browser_holds,omitempty"`
+
+	// Meets is every meet between seats the run is in (internal/meet), oldest
+	// first, at most [MaxRunMeets]: written by the join that puts it in one,
+	// cleared by its leave ([PendingRun.JoinMeet], [PendingRun.LeaveMeet]).
+	// What the seat's holder reads to hand a meet's message to this run and
+	// no other. An older build carries it whole in [PendingRun.Extra].
+	Meets []uuid.UUID `json:"meets,omitempty"`
 
 	// Hold is the hold of the job whose main agent came to rest with work still
 	// running: what the agent chose for it and, while the run is held, what a
@@ -2782,6 +2806,24 @@ type PendingStore interface {
 	// take and revival are exclusive.
 	ReviveWaitOver(ctx context.Context, turnID string, revival Revival) (PendingRun, bool, error)
 
+	// HearInMeet records what carries a job parked on a meet on
+	// ([PendingRun.MeetWait]): the message at h's place, or other mail where
+	// h holds none. [HeardNow] where this call wrote it, the meet dropped
+	// from the run's [PendingRun.Meets] where the message closes it;
+	// [HeardBefore] where the run has it already (the message the row holds,
+	// or mail beside it); [HeardNotParked] where no job of the row waits in
+	// that meet now, parked or asked and not yet parked ([hearsInMeet]).
+	// [ErrHeardPending] where another message, or mail, carries the job on and
+	// the next job has not opened. No fence: the delivery is the seat
+	// holder's, and a row that moved on hears nothing.
+	HearInMeet(ctx context.Context, turnID string, h Hearing) (HeardOutcome, error)
+
+	// LeaveMeet drops meet id from the run's [PendingRun.Meets], reporting
+	// whether this call wrote it: false where the run is not in it, has no
+	// row or is ending. No fence: a meet the run is out of is out of it,
+	// whoever learns it (the meet's closing word, a refused wait).
+	LeaveMeet(ctx context.Context, turnID string, id uuid.UUID) (bool, error)
+
 	// MarkHeldCall records that the resume a claim drives is making the held call its
 	// run's job made ([PendingRun.HeldCall]), and answers the held call as the row
 	// then holds it and whether this write marked it: false for a call some resume
@@ -2871,9 +2913,18 @@ type PendingStore interface {
 	// while that waits served to nobody, within [MaxItemWakes] and
 	// [MaxWakeItemBytes], else opens one, past [MaxJobWakes] for the job or
 	// [MaxTurnWakes] for the turn [ErrWakesSpent]; a seal past
-	// [MaxWakeItemBytes] is [ErrWakeTooLarge]. A retry of a wake held answers
-	// its item. No fence. See the package doc, "A wake joins a running run".
+	// [MaxWakeItemBytes] is [ErrWakeTooLarge]. Its [MeetMove] moves
+	// [PendingRun.Meets] in the same write, a join past [MaxRunMeets]
+	// [ErrRunMeetsFull] with nothing filed. A retry of a wake held answers its
+	// item. No fence. See the package doc, "A wake joins a running run".
 	FileWake(ctx context.Context, turnID string, filing WakeFiling) (RunNote, error)
+
+	// JoinMeet adds meet id to the run's [PendingRun.Meets], reporting
+	// whether this call wrote it: false where the run is in it already, has
+	// no row or is ending. Past [MaxRunMeets] it is [ErrRunMeetsFull], the
+	// row unchanged. No fence: the meet's record already names the run, and
+	// the row follows it.
+	JoinMeet(ctx context.Context, turnID string, id uuid.UUID) (bool, error)
 
 	// CountRunSend counts delta messages the job names sent other runs
 	// ([PendingRun.RunSends]): a positive delta only while the record names that
@@ -3034,7 +3085,7 @@ type PendingStore interface {
 
 	// MarkHarnessEnd records how the job's harness ended and what the newest request of the
 	// session its box ran carried, as a read collecting the job found them
-	// ([LaunchRecord.HarnessEnd], [LaunchRecord.Context], [LaunchRecord.FellBackRefused],
+	// ([LaunchRecord.HarnessEnd], [LaunchRecord.Context], [LaunchRecord.FellBackRefusal],
 	// only ever set), in ONE WRITE, reporting whether
 	// the record changed. CUT OFF ONCE, CUT OFF FOR THE JOB ([HarnessEnd.after]): a cut-off
 	// end is recorded over an own-run end, never the reverse, and nothing over a word this
@@ -3531,6 +3582,10 @@ type BoxRef struct {
 	// senders that woke its turn, added to the run's [PendingRun.MemoryAuthors].
 	MemoryLaunch  string
 	MemoryAuthors []provenance.Author
+
+	// HomeLeft is the job's [RunHandle.HomeLeft], written onto its record by the
+	// same attach ([LaunchRecord.HomeLeft]).
+	HomeLeft []HomeLeft
 }
 
 // PriorBox is the box a relaunch found on its run's row ([PendingRun.Prior]).
@@ -3852,11 +3907,12 @@ type LaunchRecord struct {
 	// box ran ([PendingRun.SessionRan]).
 	SessionStart SessionStart `json:"session_start,omitempty"`
 
-	// FellBackRefused is whether the job's box said it started a session of its own
-	// because its harness would not load the one chosen ([Result.FellBackRefused]),
-	// set by the read that collected it ([PendingStore.MarkHarnessEnd]):
-	// [PendingRun.launchVerdict]'s loss where SessionStart is fresh. The box's word.
-	FellBackRefused bool `json:"fell_back_refused,omitempty"`
+	// FellBackRefusal is the loss under which the job's box said its script
+	// refused the session chosen and started one of its own
+	// ([Result.FellBackRefusal]), set by the read that collected it
+	// ([PendingStore.MarkHarnessEnd]): [PendingRun.launchVerdict]'s loss where
+	// SessionStart is fresh. The box's word; "" where it refused none.
+	FellBackRefusal executorkeep.Loss `json:"fell_back_refusal,omitempty"`
 
 	// BridgeConnected is whether the job's harness connected its bridge: listed the tools
 	// of the engine's own MCP server (internal/api/mcpbridge, connected.go), written once
@@ -4112,6 +4168,12 @@ type LaunchRecord struct {
 	// setup listing alone, which a take applies nothing from.
 	MemoryLaunch string `json:"memory_launch,omitempty"`
 
+	// HomeLeft is what the clear before this job's launch could not take out of
+	// its harness's home ([RunHandle.HomeLeft]): each valid pair once, so the
+	// record holds at most every kind for every runner ([homeLeftRowBytes]). A
+	// kind a later build names is a value, its words this build's generic ones.
+	HomeLeft []HomeLeft `json:"home_left,omitempty"`
+
 	// Extra is every key of the job's record THIS BUILD DOES NOT KNOW, kept verbatim and
 	// written back by every write that is not a relaunch's (a later build's fact survives
 	// this build's status flips, leases, bridged calls and notes, wirekeys.go) and dropped
@@ -4293,5 +4355,5 @@ func (r PendingRun) Held(c fleettime.Clock) bool {
 // command and session.
 func (r PendingRun) Handle() RunHandle {
 	return RunHandle{CommandID: r.CommandID, SessionID: r.SessionID, TurnCap: r.Launch.TurnCap,
-		BridgeUnconnected: !r.Launch.BridgeConnected}
+		BridgeUnconnected: !r.Launch.BridgeConnected, HomeLeft: r.Launch.HomeLeft}
 }

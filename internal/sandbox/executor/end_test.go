@@ -49,16 +49,16 @@ func harnessWorking(t *testing.T, box sandbox.Sandbox) {
 }
 
 // timedClaude is Claude Code with its harness given stop to go once its run is
-// asked to end ([executor.ClaudeCodeCommandTimed]), for a case about a harness
+// asked to end ([executor.ClaudeCodeScriptTimed]), for a case about a harness
 // that outlives its grace.
 type timedClaude struct {
 	executor.ClaudeCode
 	stop time.Duration
 }
 
-func (c timedClaude) Command(req sandbox.RunRequest, session executor.Session, paths executor.Paths,
+func (c timedClaude) Script(req sandbox.RunRequest, session executor.Session, paths executor.Paths,
 	configPath string) string {
-	return executor.ClaudeCodeCommandTimed(req, session, paths, configPath, c.stop)
+	return executor.ClaudeCodeScriptTimed(req, session, paths, configPath, c.stop)
 }
 
 // boxFileAppears waits for path in a real box to exist, failing the case after
@@ -380,7 +380,7 @@ func TestTheScriptPublishesItsPIDOnlyOnceItsTrapIsSet(t *testing.T) {
 	t.Parallel()
 	p := executor.Paths{Home: "/box"}
 	for _, harness := range []executor.Harness{executor.ClaudeCode{}, executor.OpenCode{}} {
-		script := scriptOf(t, commandOf(harness, sandbox.RunRequest{Brief: "x"}, p, ""))
+		script := scriptFor(harness, sandbox.RunRequest{Brief: "x"}, p, "")
 		trap := strings.Index(script, "trap endask USR1\n")
 		published := strings.Index(script, `printf '1 %s\n' "$$" > '`+p.JobScript()+`.next'`)
 		first := strings.Index(script, harness.Name())
@@ -534,7 +534,7 @@ func TestAPackKilledMidwayLeavesNoArchiveWhereTheTakeReads(t *testing.T) {
 		if _, err := os.Stat(p.SessionStaging()); err != nil {
 			t.Fatalf("the premise: the killed pack left no staging directory (%v)", err)
 		}
-		if err := runner.ClearArtifacts(t.Context(), box); err != nil {
+		if _, err := runner.ClearArtifacts(t.Context(), box); err != nil {
 			t.Fatalf("ClearArtifacts: %v", err)
 		}
 		if _, err := os.Stat(p.SessionStaging()); !errors.Is(err, os.ErrNotExist) {
@@ -694,5 +694,58 @@ func TestATakeOfAnEndedJobPacksOnlyWhereItsScriptLeftNoArchive(t *testing.T) {
 	}
 	if now := boxFile(t, box, p.SessionDigests()); len(now) <= len(digests) {
 		t.Errorf("the pack made now kept no digest in the box: %q", now)
+	}
+}
+
+// grokWorkingStandIn is a stand-in `grok` that WORKS ON, a sleep only a signal
+// ends, once it has written [workingMarker].
+const grokWorkingStandIn = `#!/bin/sh
+case "$1" in --version) echo 'grok 2.0.15 (f5c6f2a85b5a, public 1.0.106) [unified]'; exit 0;; inspect) exit 1;; esac
+cat > /dev/null
+echo working > "$HOME/` + workingMarker + `"
+exec sleep 300
+`
+
+// grokCapturingNode is a stand-in for the node Grok unpacks, running the run's
+// helper: a capture job still out (j1) to every look, each look noted, and a
+// refusal (exit 3) to anything else.
+const grokCapturingNode = `#!/bin/sh
+[ "$3" = capturing ] || exit 3
+echo looked >> "$HOME/capture-looked"
+echo j1
+`
+
+// AN ORDERED END CUTS A GROK CAPTURE STILL OUT: with the engine's hold having
+// told the run it is over and a capture job pending, the over-watch waits on
+// the capture, up to its 240 s, as a natural end does; an end request (a
+// person's stop, the engine's turn cap, the deadline, a retire) ends Grok
+// through the script's own end, within the bound the engine gives it
+// ([sandbox.JobEndWait]), recorded as asked.
+//
+// Mutation: the end request waiting on the over-watch, and the run outlasts
+// the bound.
+func TestAnOrderedEndCutsAGrokCaptureStillOut(t *testing.T) {
+	t.Parallel()
+	runner, box := standInBox(t, executor.NewGrok(), map[string]string{"grok": grokWorkingStandIn})
+	p := executor.PathsFor(box)
+	node := p.GrokHome() + "/runtime/build/node/bin/node"
+	if res, err := box.Exec(t.Context(), "mkdir -p "+shellword.Quote(node[:strings.LastIndex(node, "/")]),
+		sandbox.ExecOptions{}); err != nil || res.ExitCode != 0 {
+		t.Fatalf("make the node's directory: %v (exit %d) %s", err, res.ExitCode, res.Stderr)
+	}
+	writeBoxStandIn(t, box, node, grokCapturingNode)
+	handle, err := runner.Start(t.Context(), box, sandbox.RunRequest{Brief: "go"})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	harnessWorking(t, box)
+	if err := box.WriteFile(t.Context(), p.HoldEnded(), []byte("1\n")); err != nil {
+		t.Fatalf("mark the hold ended: %v", err)
+	}
+	boxFileAppears(t, box, box.Home()+"/capture-looked", "the over-watch to look for a capture still out")
+	askEnd(t, runner, box, handle)
+	awaitOver(t, runner, box, handle, sandbox.JobEndWait, "an ordered end waits on no capture")
+	if ended := boxFile(t, box, p.JobEnded()); ended != "asked\n" {
+		t.Errorf("the job's end is recorded as %q, want asked", ended)
 	}
 }

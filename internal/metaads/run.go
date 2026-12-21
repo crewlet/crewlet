@@ -50,7 +50,7 @@ func (p *Product) Run(ctx context.Context, call growth.Call) (any, error) {
 // generic makes a read of any read operation, answering only the seat's ad
 // accounts' objects where its list can name others'.
 func (p *Product) generic(ctx context.Context, call growth.Call) (any, error) {
-	m, err := p.concrete(ctx, call.Handle, call.Tool, call.Args)
+	m, err := p.concrete(ctx, call)
 	if err != nil {
 		return nil, err
 	}

@@ -150,29 +150,36 @@
  * # How fast the input shows
  *
  * Each batch is stamped with the instant of the first thing the person did of
- * it, as the DOM event the panel read it from says ([actedAt]), so the wait of
- * a page too busy to read the event at once counts; what waited on their word,
- * no earlier than the word, the time they took to give it being theirs. What
- * goes ahead of a word ([Group.ahead]) waited on none, and keeps its own. A
- * release made as their hands leave, or in place of what was dropped, is
- * nothing they did on the page ([Group.theirs]) and dates no batch; one for a
- * button they let go off the page goes with their let go. The panel says which
- * batches a frame it painted shows, and when ([Outbox.painted]), as the frame's
- * tag lists them: those it is the first to show the change of, which only the
- * box knows. From stamp to paint is the batch's sample, in whole milliseconds,
- * taken once: numbers alone, never a word of what it carried. It rides the next
- * batch made, and one is made only once the batch before it is answered or
- * given up, so a sample goes once both its batch's answer and its paint are
- * known, in either order; it goes once, whatever becomes of the batch carrying
- * it. At most `BROWSER_LATENCY_MAX_SAMPLES` ride one batch, the oldest dropped
- * past that, and only where they fit beside the person's events, else they wait
- * for the next. The engine refuses a batch whole for one sample it does not
- * take, the person's events with it, so a sample past `BROWSER_LATENCY_MAX_MS`,
- * or of another hold, is never sent. A batch no tag lists gives none: it
- * changed nothing on screen, or was refused. Nor does one holding nothing the
- * person did, one done before the stream showing it opened (the person had
- * looked away, and that wait is no screen's), nor a hold's last, which no batch
- * follows.
+ * it but move the pointer, as the DOM event the panel read it from says
+ * ([actedAt]), so the wait of a page too busy to read the event at once counts;
+ * what waited on their word, no earlier than the word, the time they took to
+ * give it being theirs. What goes ahead of a word ([Group.ahead]) waited on
+ * none, and keeps its own. A move, no act of the person's ("Input waits a lease
+ * at most"), dates no batch, a button held or not: the box lists a batch on the
+ * first frame showing a change drawn within 250 ms of it, so a move that draws
+ * nothing, on its way to a click or to a button's let go, is listed on the
+ * frame showing that, and would time the pointer's travel, not how fast input
+ * shows. How fast hovering and dragging show goes unmeasured, even where a move
+ * draws at once, as a slider's does. A release made as their hands leave, or in
+ * place of what was dropped, is nothing they did on the page ([Group.theirs])
+ * and dates no batch either; one for a button they let go off the page goes
+ * with their let go. The panel says which batches a frame it painted shows, and
+ * when ([Outbox.painted]), as the frame's tag lists them: those it is the first
+ * to show the change of, which only the box knows. From stamp to paint is the
+ * batch's sample, in whole milliseconds, taken once: numbers alone, never a
+ * word of what it carried. It rides the next batch made, and one is made only
+ * once the batch before it is answered or given up, so a sample goes once both
+ * its batch's answer and its paint are known, in either order; it goes once,
+ * whatever becomes of the batch carrying it. At most
+ * `BROWSER_LATENCY_MAX_SAMPLES` ride one batch, the oldest dropped past that,
+ * and only where they fit beside the person's events, else they wait for the
+ * next. The engine refuses a batch whole for one sample it does not take, the
+ * person's events with it, so a sample past `BROWSER_LATENCY_MAX_MS`, or of
+ * another hold, is never sent. A batch no tag lists gives none: it changed
+ * nothing on screen, or was refused. Nor does one holding nothing the person
+ * did but move the pointer, one done before the stream showing it opened (the
+ * person had looked away, and that wait is no screen's), nor a hold's last,
+ * which no batch follows.
  *
  * Nothing a person types, pastes or copies is logged here.
  */
@@ -259,7 +266,13 @@ export type InputNotice =
   /** A text past the bound, not sent. */
   | { kind: "too_long" }
   /** The browser restarted, what it had not played dropped. */
-  | { kind: "restarted" };
+  | { kind: "restarted" }
+  /**
+   * A press, or a drag's let go, made as the picture moved where it could
+   * not be kept (`steady.ts`), kept from the point of the page it was aimed
+   * at.
+   */
+  | { kind: "moved" };
 
 /** The person's input as the panel draws it. */
 export interface OutboxState {
@@ -398,9 +411,14 @@ function answersDialog(events: readonly BrowserInputEvent[]): boolean {
   );
 }
 
-/** Whether e is an act of the person's: anything but a move, which hovering makes, and a release. */
-function acted(e: BrowserInputEvent): boolean {
-  return e.kind !== "release" && !(e.kind === "mouse" && e.action === "move");
+/** Whether e only moves the pointer, a button held or not. */
+function moving(e: BrowserInputEvent): boolean {
+  return e.kind === "mouse" && e.action === "move";
+}
+
+/** Whether e is an act of the person's: anything but a move ([moving]) and a release. */
+export function acted(e: BrowserInputEvent): boolean {
+  return e.kind !== "release" && !moving(e);
 }
 
 /** Whether e is typing: a text, or a key. */
@@ -784,6 +802,15 @@ export class Outbox {
   }
 
   /**
+   * A press, or a drag's let go, the person made as the picture moved where it
+   * could not be kept did not reach where they aimed: said, while input is
+   * taken.
+   */
+  moved(): void {
+    if (this.accepting()) this.say({ kind: "moved" });
+  }
+
+  /**
    * A frame is painted on the person's screen (`lib/useBrowserStream.ts`'s
    * `onPaint`): each batch its tag lists, of the hold, done since that screen's
    * stream opened and not measured yet, gives its sample.
@@ -1079,10 +1106,13 @@ export class Outbox {
     Object.freeze(events);
     Object.freeze(latency);
     Object.freeze(body);
-    // From the first thing the person did of it, never from a release made
-    // for nothing they did ([Group.theirs]), which would date what they did
-    // early. The word floors only what waited on it, never what goes ahead.
-    const did = groups.filter((g) => g.theirs).map((g) => g.at);
+    // From the first thing the person did of it but move the pointer, which
+    // would time the pointer's travel to what it clicks or lets go (the module
+    // doc), and never from a release made for nothing they did
+    // ([Group.theirs]), which would date what they did early: a batch of those
+    // alone is not measured. The word floors only what waited on it, never
+    // what goes ahead.
+    const did = groups.filter((g) => g.theirs && !g.events.every(moving)).map((g) => g.at);
     const first = did.length > 0 ? Math.min(...did) : null;
     const floored = first === null || groups[0]!.ahead ? first : Math.max(this.worded, first);
     this.stamp(head.seq, floored);

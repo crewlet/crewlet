@@ -85,6 +85,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/browserapi"
 	"github.com/crewlet/crewlet/internal/api/mcpapi"
 	"github.com/crewlet/crewlet/internal/api/queries"
+	"github.com/crewlet/crewlet/internal/api/repoconfigapi"
 	"github.com/crewlet/crewlet/internal/api/webhooks"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/logging"
@@ -405,6 +406,12 @@ type NodeRuntime interface {
 	// decides a call by (`POST /mcp-servers/{name}/changes`, and an
 	// approval's Always allow); nil on a node that holds no fleet store.
 	MCPAccepted() AcceptedStore
+
+	// RepoConfigTrusts is the fleet's record of the repository configs each
+	// seat trusts, which Settings › Access lists and a person revokes
+	// (`/setup/access/repo-config-trusts`); nil on a node that holds no
+	// fleet store.
+	RepoConfigTrusts() repoconfigapi.Store
 }
 
 // AcceptedStore writes one tool's accepted definition at a version

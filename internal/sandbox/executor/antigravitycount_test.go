@@ -18,13 +18,13 @@ func agyCountStep(index, typ string) string {
 // A CAPPED AGY RUN IS COUNTED LIVE BY THE REQUESTS IT SENT: while a background
 // command runs, agy's stream stops at the command's `tool ACTIVE` step
 // (measured on 1.5.30), so the live count of a capped run is the larger of the
-// stream's and the PreInvocation firings its box recorded with the stream's
-// checkpoints, never lowered; an uncapped run records none and is counted off
-// its stream.
+// stream's steps and the PreInvocation firings its box recorded, never
+// lowered, a checkpoint counted by neither; an uncapped run records none and is
+// counted off its stream.
 //
-// Mutations: the stream alone; the firings alone; the checkpoints left off the
-// firings; a smaller record lowering the count; an uncapped run read off the
-// box.
+// Mutations: the stream alone; the firings alone; the checkpoints counted
+// beside the firings; a smaller record lowering the count; an uncapped run read
+// off the box.
 func TestACappedAgyRunIsCountedLiveByTheRequestsItSent(t *testing.T) {
 	t.Parallel()
 	runner := executor.New(executor.AntigravityCLI{})
@@ -39,11 +39,11 @@ func TestACappedAgyRunIsCountedLiveByTheRequestsItSent(t *testing.T) {
 		turnCap int
 		want    int
 	}{
-		{name: "three sent, the stream frozen", stream: frozen, fired: []string{"\n\n\n"}, turnCap: 30, want: 4},
-		{name: "fewer recorded than the stream shows", turnCap: 30, want: 3, fired: []string{"\n"},
+		{name: "three sent, the stream frozen", stream: frozen, fired: []string{"\n\n\n"}, turnCap: 30, want: 3},
+		{name: "fewer recorded than the stream shows", turnCap: 30, want: 2, fired: []string{"\n"},
 			stream: append(append([]string{}, frozen...), agyCountStep("4", "agent_response"))},
-		{name: "a smaller record later", stream: frozen, fired: []string{"\n\n\n", "\n"}, turnCap: 30, want: 4},
-		{name: "uncapped", stream: frozen, fired: []string{"\n\n\n"}, want: 2},
+		{name: "a smaller record later", stream: frozen, fired: []string{"\n\n\n", "\n"}, turnCap: 30, want: 3},
+		{name: "uncapped", stream: frozen, fired: []string{"\n\n\n"}, want: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -83,7 +83,8 @@ func TestACappedAgyRunIsCollectedByTheRequestsItSent(t *testing.T) {
 	const conv = `"conversation_id":"0b5e0000-0000-4000-8000-000000000001"`
 	start := `{"event":"init",` + conv + `,"init":{"cwd":"/tmp/r","tools":[]}}`
 	done := `{"event":"result","result":{` + conv + `,"status":"SUCCESS","response":"done"}}`
-	// TWO MAIN-LOOP RESPONSES AND A CHECKPOINT: three requests off the stream.
+	// TWO MAIN-LOOP RESPONSES AND A CHECKPOINT: two steps off the stream, the
+	// checkpoint's summary spend alone.
 	answered := streamOf(start, agyCountStep("1", "agent_response"), agyCountStep("2", "checkpoint"),
 		agyCountStep("3", "agent_response"), done)
 	failed := streamOf(start, `{"event":"result","result":{`+conv+`,"status":"ERROR","response":""}}`)
@@ -95,9 +96,9 @@ func TestACappedAgyRunIsCollectedByTheRequestsItSent(t *testing.T) {
 		within  bool
 		refused bool
 	}{
-		{name: "a 500 past the stream's two, under a cap of three", stream: answered, fired: "\n\n\n", turnCap: 3},
-		{name: "as many fired as the stream shows", stream: answered, fired: "\n\n", turnCap: 3, within: true},
-		{name: "none recorded", stream: answered, turnCap: 3, within: true},
+		{name: "a 500 past the stream's two, under a cap of two", stream: answered, fired: "\n\n\n", turnCap: 2},
+		{name: "as many fired as the stream shows", stream: answered, fired: "\n\n", turnCap: 2, within: true},
+		{name: "none recorded", stream: answered, turnCap: 2, within: true},
 		{name: "uncapped", stream: answered, fired: "\n\n\n\n\n", within: true, refused: true},
 		{name: "its one request a 500", stream: failed, fired: "\n", turnCap: 1, within: true},
 	} {
@@ -124,8 +125,8 @@ func TestACappedAgyRunIsCollectedByTheRequestsItSent(t *testing.T) {
 				t.Errorf("collected exceeded %v under a cap of %d, want %v: %q", res.TurnCapExceeded, tc.turnCap,
 					!tc.within, res.Error)
 			}
-			if !tc.within && !strings.Contains(res.Error, "the run made 4 model requests") {
-				t.Errorf("the verdict says %q, want the 4 requests sent", res.Error)
+			if !tc.within && !strings.Contains(res.Error, "the run took 3 agent steps") {
+				t.Errorf("the verdict says %q, want the 3 requests sent", res.Error)
 			}
 			if tc.refused && (len(res.Withheld) != 0 || !res.Success) {
 				t.Errorf("an uncapped run beside a refused record withheld %v, success %v (%q); want its "+

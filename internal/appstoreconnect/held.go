@@ -129,7 +129,7 @@ func (p *Product) Prepare(ctx context.Context, call growth.Call) (growth.Hold, e
 	if call.Tool == ToolReply {
 		return p.prepareReplies(ctx, call)
 	}
-	m, err := p.concrete(ctx, call.Handle, call.Tool, call.Args)
+	m, err := p.concrete(ctx, call)
 	if err != nil {
 		return growth.Hold{}, err
 	}
@@ -188,7 +188,7 @@ func (p *Product) Card(ctx context.Context, call growth.Call, approved string) (
 	if call.Tool == ToolReply {
 		return p.replyCard(ctx, call, approved)
 	}
-	m, err := p.concrete(ctx, call.Handle, call.Tool, call.Args)
+	m, err := p.concrete(ctx, call)
 	if err != nil {
 		return growth.Card{}, err
 	}
@@ -240,7 +240,7 @@ func (p *Product) Apply(ctx context.Context, call growth.Call, approved string) 
 		return nil, growth.Refuse(growth.RefusedForbidden, fmt.Sprintf("%s calls are %s, which is made only "+
 			"once an administrator allows it. No call was made.", call.Tool, class))
 	}
-	m, err := p.concrete(ctx, call.Handle, call.Tool, call.Args)
+	m, err := p.concrete(ctx, call)
 	rec := p.heldRecord(call, m, err == nil)
 	if held {
 		// THE ANSWER FIRST, then one outcome for every way the act ends.
@@ -322,7 +322,7 @@ func (p *Product) Denied(ctx context.Context, call growth.Call) error {
 			rec.Operation = replyBinding(m.app, rs)
 		}
 	} else {
-		m, err := p.concrete(ctx, call.Handle, call.Tool, call.Args)
+		m, err := p.concrete(ctx, call)
 		rec = p.heldRecord(call, m, err == nil)
 	}
 	rec.Answerer = answerer

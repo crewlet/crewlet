@@ -1,8 +1,11 @@
 package executor
 
 import (
+	"encoding/json"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -35,6 +38,200 @@ func measuredQwenKeys(t *testing.T) map[string]string {
 		t.Fatalf("measured.txt holds %d keys; the fixture reads nothing", len(out))
 	}
 	return out
+}
+
+// qwenMemoryCase is one case of testdata/qwen/0.28.4/memory/measured.txt: the
+// system tier it ran under, managed memory on or off, the guard's verdict,
+// what else the box held, whether the main request named team memory, and the
+// main request's tools.
+type qwenMemoryCase struct {
+	tier, memory, guard, held, team string
+	tools                           []string
+}
+
+// qwenRootCase is one root line of testdata/qwen/0.28.4/memory/measured.txt:
+// the tier, managed memory, the guard's verdict, what else the box or the
+// harness's environment held, the project memory directory the main request's
+// prompt named, and whether it read the seat's restored notes.
+type qwenRootCase struct {
+	tier, memory, guard, held, project, seat string
+}
+
+// qwenMemoryFixture is testdata/qwen/0.28.4/memory/measured.txt: each system
+// tier its cases ran under, by its memory block with managed memory on, each
+// case, and each root case.
+type qwenMemoryFixture struct {
+	tiers map[string]string
+	cases []qwenMemoryCase
+	roots []qwenRootCase
+}
+
+// measuredQwenMemory reads testdata/qwen/0.28.4/memory/measured.txt.
+func measuredQwenMemory(t *testing.T) qwenMemoryFixture {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", "qwen", "0.28.4", "memory", "measured.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := qwenMemoryFixture{tiers: map[string]string{}}
+	for _, line := range strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n") {
+		f := strings.Split(line, "\t")
+		switch {
+		case f[0] == "tier" && len(f) == 3:
+			m.tiers[f[1]] = f[2]
+		case f[0] == "case" && len(f) == 7:
+			m.cases = append(m.cases, qwenMemoryCase{tier: f[1], memory: f[2], guard: f[3], held: f[4], team: f[5],
+				tools: strings.Fields(f[6])})
+		case f[0] == "root" && len(f) == 7:
+			m.roots = append(m.roots, qwenRootCase{tier: f[1], memory: f[2], guard: f[3], held: f[4], project: f[5],
+				seat: f[6]})
+		case f[0] == "tier" || f[0] == "case" || f[0] == "root":
+			t.Fatalf("measured.txt line %q has %d fields", line, len(f))
+		}
+	}
+	if len(m.tiers) < 2 || len(m.cases) < 12 || len(m.roots) < 4 {
+		t.Fatalf("measured.txt holds %d tiers, %d cases and %d root cases; the fixture reads nothing", len(m.tiers),
+			len(m.cases), len(m.roots))
+	}
+	return m
+}
+
+// A QWEN RUN IS OFFERED THE MEMORY TOOLS ITS ROW DECLARES, NONE, AND NO TEAM
+// MEMORY, WHATEVER ITS HOME OR WORKSPACE SETTINGS SAY: the run's settings are
+// the measured "pinned" tier, under which every case the guard passed, a
+// home's and a workspace's settings turning structured recall and team memory
+// on among them, offered the main request no memory tool and named no team
+// memory, where the same files under the tier without the two pins did both;
+// every case the guard refused turned one of them on; and the row pins each
+// switch that tier adds, and each memory variable the wrapper unsets.
+//
+// Mutations, each red: drop enableStructuredRecall or enableTeamMemory from
+// qwenSettings; declare a memory tool on Qwen Code's row; drop a pin of either
+// from the row.
+func TestAQwenRunIsOfferedNoMemoryToolWhateverItsSettingsSay(t *testing.T) {
+	t.Parallel()
+	m := measuredQwenMemory(t)
+	tiers, cases := m.tiers, m.cases
+	var measured map[string]any
+	if err := json.Unmarshal([]byte(tiers["pinned"]), &measured); err != nil {
+		t.Fatalf("the pinned tier does not decode: %v", err)
+	}
+	want, _ := json.Marshal(measured)
+	got, _ := json.Marshal(qwenSettings(sandbox.RunRequest{}, Paths{Home: "/home/crewlet"}, false, true)["memory"])
+	if string(got) != string(want) {
+		t.Errorf("the run's memory settings are %s, not the tier measured: %s", got, want)
+	}
+	memoryTools := func(tools []string) []string {
+		return slices.DeleteFunc(slices.Clone(tools), func(tool string) bool { return !strings.Contains(tool, "memory") })
+	}
+	settingsFile := func(held string) string {
+		file, _, _ := strings.Cut(held, " memory.")
+		return file
+	}
+	turnedOn, keptOff := map[string]bool{}, map[string]bool{}
+	for _, c := range cases {
+		if c.tier == "before" && c.team == "team" && len(memoryTools(c.tools)) > 0 {
+			turnedOn[settingsFile(c.held)] = true
+		}
+	}
+	row := harnessMemory[QwenCodeName]
+	for _, c := range cases {
+		if c.tier != "pinned" {
+			continue
+		}
+		offered := memoryTools(c.tools)
+		switch c.guard {
+		case "passed":
+			if !slices.Equal(offered, row.Tools) || c.team != "-" {
+				t.Errorf("under the run's settings, with %s, Qwen Code offered the memory tools %v and named team "+
+					"memory: %q; its row declares %v", c.held, offered, c.team, row.Tools)
+			}
+			keptOff[settingsFile(c.held)] = turnedOn[settingsFile(c.held)]
+		case "refused":
+			if len(offered) == 0 && c.team == "-" {
+				t.Errorf("the guard refused a run with %s, which turned no memory on", c.held)
+			}
+		default:
+			t.Errorf("the case with %s under the run's settings says the guard %q", c.held, c.guard)
+		}
+	}
+	for _, file := range []string{"<home>/.qwen/settings.json", "<ws>/.qwen/settings.json"} {
+		if !keptOff[file] {
+			t.Errorf("the premise: no case shows %s turning structured recall and team memory on, and the run's "+
+				"settings keeping both off", file)
+		}
+	}
+	var before map[string]any
+	if err := json.Unmarshal([]byte(tiers["before"]), &before); err != nil {
+		t.Fatalf("the tier before the pins does not decode: %v", err)
+	}
+	pins := map[string]memoryPin{}
+	for _, p := range row.Pins {
+		pins[p.Setting] = p
+	}
+	for key := range measured {
+		if _, had := before[key]; !had {
+			if p := pins["memory."+key]; p.Layer != layerSettingsFile || p.Value != "false" || !p.Off {
+				t.Errorf("the row pins memory.%s as %+v; the measured tier holds it off at the run's settings", key, p)
+			}
+		}
+	}
+	for _, name := range (QwenCode{}).Output(Paths{}).Unset {
+		if p := pins[name]; strings.Contains(name, "_MEMORY_") && (p.Layer != layerEnv || p.Value != "" || !p.Off) {
+			t.Errorf("the row pins %s as %+v; the wrapper unsets it to keep memory off", name, p)
+		}
+	}
+}
+
+// A QWEN RUN KEEPS ITS PROJECT NOTES WHERE ITS ROW CARRIES THEM: under the
+// run's settings, every measured case with managed memory on that the guard
+// passed named the row's projects/<key>/memory as the project's and read the
+// seat's notes restored there; one that named another directory was refused,
+// or held the variable that moved it in the harness's environment, which the
+// wrapper unsets; and with managed memory off no case named any.
+//
+// Mutations, each red: drop QWEN_CODE_MEMORY_LOCAL from Qwen's Unset; move
+// the row's project index.
+func TestAQwenRunKeepsItsProjectNotesWhereItsRowCarriesThem(t *testing.T) {
+	t.Parallel()
+	row := harnessMemory[QwenCodeName]
+	var dir string
+	for file := range row.Formats {
+		if strings.HasPrefix(file, "projects/") {
+			dir = "<base>/" + strings.ReplaceAll(path.Dir(file), memoryKeyToken, "<key>")
+		}
+	}
+	unset := (QwenCode{}).Output(Paths{}).Unset
+	kept, moved := 0, 0
+	for _, c := range measuredQwenMemory(t).roots {
+		switch {
+		case c.tier != "pinned":
+			t.Errorf("the root case with %s ran under the tier %q, not the run's", c.held, c.tier)
+		case c.memory == "off":
+			if c.project != "-" {
+				t.Errorf("with managed memory off and %s, the prompt named %s as the project's notes", c.held, c.project)
+			}
+		case c.project == dir:
+			kept++
+			if c.seat != "read" {
+				t.Errorf("with %s the prompt named the row's %s and did not read the seat's notes there", c.held, dir)
+			}
+		case c.guard == "passed":
+			t.Errorf("the guard passed a run with %s, which kept the project's notes in %s, not the row's %s", c.held,
+				c.project, dir)
+		default:
+			moved++
+			name, inEnv := strings.CutSuffix(c.held, "=1 in the harness's environment")
+			if c.guard != "refused" && (!inEnv || !slices.Contains(unset, name)) {
+				t.Errorf("a run with %s kept the project's notes in %s: the wrapper does not unset it and the "+
+					"guard did not refuse it", c.held, c.project)
+			}
+		}
+	}
+	if kept == 0 || moved == 0 {
+		t.Fatalf("measured.txt holds %d runs keeping the project's notes in the row's %s and %d moving them; the "+
+			"fixture reads nothing", kept, dir, moved)
+	}
 }
 
 // QWEN'S PROJECT KEY IS THE MEASURED ONE, NONE IS GUESSED, AND A BOX IT DOES
@@ -131,7 +328,7 @@ func TestAQwenBoxWhoseKeyWouldEndItsSessionLeavesItsProjectNotesUnkeyed(t *testi
 		{Path: project, Content: "- [a](project/a.md) — a\n"},
 		{Path: "memories/MEMORY.md", Content: "- [b](user/b.md) — b\n"}}}
 	req := sandbox.RunRequest{Memory: mem}
-	setup, err := r.clearMemory(ctx, box, paths, req)
+	setup, err := r.clearMemory(ctx, box, paths, req, "")
 	if err != nil {
 		t.Fatal(err)
 	}

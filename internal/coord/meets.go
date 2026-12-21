@@ -1,0 +1,340 @@
+package coord
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/iam"
+)
+
+// Meet is one live exchange between agent seats, as the FLEET stores it:
+// internal/meet's record, in the shape this package bounds, every code a string
+// (internal/meet holds the vocabularies and the rules).
+//
+// AN AUTHORIZATION AND ACCOUNTING RECORD, NEVER A TRANSPORT, so it holds no
+// words but its title (Summary, short, redacted where meet writes it): every
+// message, the outcome and an objection's reason ride the events and the
+// sessions that read them. Shared because its seats are on different nodes,
+// and the node holding each decides from it whether a message reaches its run.
+type Meet struct {
+	ID uuid.UUID `json:"id"`
+
+	// Work is what the meet is about, as a reference a page can open (a
+	// named kind and its id); zero for a meet about no work.
+	Work MeetRef `json:"work,omitzero"`
+	// Summary is the meet's title, the caller's words: the one exception to
+	// the record holding no words, since every list of meets needs a title.
+	// Bounded by [MaxMeetSummaryBytes].
+	Summary string `json:"summary,omitempty" untrusted:"name"`
+	// Conversation is the identity key a turn the meet starts continues.
+	Conversation string `json:"conversation,omitempty"`
+	// WorkItem and Basis are the item every turn the meet starts is charged
+	// to and the rule that charged it, and WorkingFor whom the caller works
+	// for: JSON internal/meet types as types.WorkItem and types.WorkingFor,
+	// which coord cannot import (they import coord), so it bounds their bytes.
+	WorkItem   json.RawMessage `json:"work_item,omitempty"`
+	Basis      string          `json:"basis,omitempty"`
+	WorkingFor json.RawMessage `json:"working_for,omitempty"`
+
+	Caller MeetCaller `json:"caller"`
+	Depth  int        `json:"depth"`
+	// Participants is every seat called, the caller's own included.
+	Participants []MeetParticipant `json:"participants,omitempty"`
+
+	Seq    int `json:"seq"`
+	Budget int `json:"budget"`
+	Used   int `json:"used"`
+
+	ClosedBy      string             `json:"closed_by,omitempty"`
+	CloseReason   string             `json:"close_reason,omitempty"`
+	OutcomePosted *MeetRef           `json:"outcome_posted,omitempty"`
+	Confirmations []MeetConfirmation `json:"confirmations,omitempty"`
+
+	OpenedAt time.Time `json:"opened_at"`
+	LastAt   time.Time `json:"last_at"`
+	// ClosedAt is zero while open: a zero time rather than a status, so
+	// "when did it close" and "is it closed" cannot disagree.
+	ClosedAt time.Time `json:"closed_at,omitzero"`
+}
+
+// MeetRef is an object a meet names: a named kind (internal/named) and its id.
+type MeetRef struct {
+	Kind string `json:"kind"`
+	ID   string `json:"id"`
+}
+
+// MeetCaller is the turn that called a meet.
+type MeetCaller struct {
+	Seat     string `json:"seat"`
+	TurnID   string `json:"turn_id,omitempty"`
+	LaunchID string `json:"launch_id,omitempty"`
+}
+
+// MeetParticipant is one seat of a meet and where it stands.
+type MeetParticipant struct {
+	Seat     string `json:"seat"`
+	Needed   bool   `json:"needed,omitempty"`
+	State    string `json:"state"`
+	How      string `json:"how,omitempty"`
+	Reason   string `json:"reason,omitempty"`
+	LaunchID string `json:"launch_id,omitempty"`
+	TurnID   string `json:"turn_id,omitempty"`
+	// ClaimedBy is the holder that claimed a called seat's slot.
+	ClaimedBy *MeetClaim `json:"claimed_by,omitempty"`
+	Since     int        `json:"since,omitempty"`
+	Spoke     int        `json:"spoke,omitempty"`
+	Asked     int        `json:"asked,omitempty"`
+	// Waiting is its run's wait on the meet.
+	Waiting *MeetWaiting `json:"waiting,omitempty"`
+	At      time.Time    `json:"at"`
+}
+
+// MeetClaim is a holder's claim on a seat's slot: its node and its tenure.
+type MeetClaim struct {
+	Node  string `json:"node"`
+	Epoch int64  `json:"epoch"`
+}
+
+// MeetWaiting is a run's wait on a meet: its job, and when the wait call ends
+// (zero for a run parked on it).
+type MeetWaiting struct {
+	Job   string    `json:"job"`
+	Until time.Time `json:"until,omitzero"`
+}
+
+// MeetConfirmation is one participant's word on a closed meet's outcome.
+type MeetConfirmation struct {
+	Seat    string    `json:"seat"`
+	Verdict string    `json:"verdict"`
+	At      time.Time `json:"at"`
+}
+
+// Open reports whether the meet still carries messages.
+func (m Meet) Open() bool { return m.ClosedAt.IsZero() }
+
+// Clone is m with nothing shared with it and every instant in UTC: what a
+// store hands out, so a caller changing what it read changes nothing stored.
+func (m Meet) Clone() Meet {
+	m.WorkItem = slices.Clone(m.WorkItem)
+	m.WorkingFor = slices.Clone(m.WorkingFor)
+	if m.OutcomePosted != nil {
+		posted := *m.OutcomePosted
+		m.OutcomePosted = &posted
+	}
+	m.Participants = slices.Clone(m.Participants)
+	for i := range m.Participants {
+		p := &m.Participants[i]
+		p.At = p.At.UTC()
+		if p.ClaimedBy != nil {
+			claim := *p.ClaimedBy
+			p.ClaimedBy = &claim
+		}
+		if p.Waiting != nil {
+			waiting := *p.Waiting
+			waiting.Until = utcOrZero(waiting.Until)
+			p.Waiting = &waiting
+		}
+	}
+	m.Confirmations = slices.Clone(m.Confirmations)
+	for i := range m.Confirmations {
+		m.Confirmations[i].At = m.Confirmations[i].At.UTC()
+	}
+	m.OpenedAt, m.LastAt, m.ClosedAt = m.OpenedAt.UTC(), m.LastAt.UTC(), utcOrZero(m.ClosedAt)
+	return m
+}
+
+// utcOrZero is t in UTC, the zero time left zero.
+func utcOrZero(t time.Time) time.Time {
+	if t.IsZero() {
+		return time.Time{}
+	}
+	return t.UTC()
+}
+
+// WHAT A MEET'S RECORD MAY HOLD: its widest is a small value read at the term
+// ([SmallValueBytes]); internal/coord/kv's widest-record test weighs it.
+
+// MaxMeetParticipants is the most seats one meet holds, the caller's own
+// included: internal/meet's MaxColleagues and the caller, which its tests hold
+// this to.
+const MaxMeetParticipants = 8
+
+// MaxMeetSummaryBytes is the most the title takes as stored: internal/meet's
+// 200 runes at the six bytes JSON writes the most-escaping one in.
+const MaxMeetSummaryBytes = 200 * 6
+
+// MaxMeetCodeBytes is the most a code a meet holds takes: a state, a way of
+// joining, a reason, a verdict, a close reason, a basis or a ref's kind, each
+// a word internal/meet, internal/events/types or internal/named defines, the
+// longest fifteen bytes.
+const MaxMeetCodeBytes = 32
+
+// MaxMeetIDBytes is the most an identifier a meet holds takes: a turn's, a
+// launch's or a job's, each a UUID or an engine-minted key of one.
+const MaxMeetIDBytes = 128
+
+// MaxMeetRefBytes is the most a ref's id takes: a work item's id or key, a
+// change's `<repository>!<number>`, a page's or a room's id.
+const MaxMeetRefBytes = 256
+
+// MaxMeetWorkItemBytes is the most the work item takes as stored: a backend,
+// an id, a key and a project.
+const MaxMeetWorkItemBytes = 1 << 10
+
+// MaxMeetWorkingForBytes is the most whom the caller works for takes as
+// stored: a kind, a seat handle or a login, and two lists of iam's few grants.
+const MaxMeetWorkingForBytes = 1 << 10
+
+// Check refuses a meet that names no id, holds more seats than
+// [MaxMeetParticipants], names a seat twice, or has a field past its bound
+// as stored ([ErrValueTooLarge]). It reads no code: internal/meet holds the
+// vocabularies, and a newer build's code rides this build's writes whole.
+func (m Meet) Check() error {
+	switch {
+	case m.ID == uuid.Nil:
+		return errors.New("coord: a meet needs an id")
+	case len(m.Participants) > MaxMeetParticipants:
+		return fmt.Errorf("%w: a meet of %d seats, past the %d it holds", ErrValueTooLarge,
+			len(m.Participants), MaxMeetParticipants)
+	case len(m.Confirmations) > MaxMeetParticipants:
+		return fmt.Errorf("%w: a meet of %d confirmations, past the %d it holds", ErrValueTooLarge,
+			len(m.Confirmations), MaxMeetParticipants)
+	}
+	var posted MeetRef
+	if m.OutcomePosted != nil {
+		posted = *m.OutcomePosted
+	}
+	fields := []struct {
+		field, value string
+		max          int
+	}{
+		{"work's kind", m.Work.Kind, MaxMeetCodeBytes}, {"work's id", m.Work.ID, MaxMeetRefBytes},
+		{"summary", m.Summary, MaxMeetSummaryBytes},
+		{"conversation", m.Conversation, MaxConversationIDBytes}, {"basis", m.Basis, MaxMeetCodeBytes},
+		{"caller's seat", m.Caller.Seat, iam.MaxLogin}, {"caller's turn", m.Caller.TurnID, MaxMeetIDBytes},
+		{"caller's launch", m.Caller.LaunchID, MaxMeetIDBytes},
+		{"close reason", m.CloseReason, MaxMeetCodeBytes}, {"closer", m.ClosedBy, iam.MaxLogin},
+		{"outcome's kind", posted.Kind, MaxMeetCodeBytes}, {"outcome's id", posted.ID, MaxMeetRefBytes},
+	}
+	for _, f := range fields {
+		if err := holdField("a meet", f.field, f.value, f.max); err != nil {
+			return err
+		}
+	}
+	if n := encodedJSON(m.WorkItem); n > MaxMeetWorkItemBytes {
+		return fmt.Errorf("%w: a meet's work item of %d bytes as stored, past the %d it holds",
+			ErrValueTooLarge, n, MaxMeetWorkItemBytes)
+	}
+	if n := encodedJSON(m.WorkingFor); n > MaxMeetWorkingForBytes {
+		return fmt.Errorf("%w: a meet's requester of %d bytes as stored, past the %d it holds",
+			ErrValueTooLarge, n, MaxMeetWorkingForBytes)
+	}
+	seen := map[string]bool{}
+	for _, p := range m.Participants {
+		if err := p.check(); err != nil {
+			return err
+		}
+		if seen[p.Seat] {
+			return fmt.Errorf("coord: a meet names the seat %q twice", p.Seat)
+		}
+		seen[p.Seat] = true
+	}
+	confirmed := map[string]bool{}
+	for _, c := range m.Confirmations {
+		if err := holdField("a meet's confirmation", "seat", c.Seat, iam.MaxLogin); err != nil {
+			return err
+		}
+		if err := holdField("a meet's confirmation", "verdict", c.Verdict, MaxMeetCodeBytes); err != nil {
+			return err
+		}
+		if confirmed[c.Seat] {
+			return fmt.Errorf("coord: a meet holds the seat %q's word twice", c.Seat)
+		}
+		confirmed[c.Seat] = true
+	}
+	return nil
+}
+
+// check refuses a participant with a field past its bound as stored.
+func (p MeetParticipant) check() error {
+	var claim MeetClaim
+	if p.ClaimedBy != nil {
+		claim = *p.ClaimedBy
+	}
+	var waiting MeetWaiting
+	if p.Waiting != nil {
+		waiting = *p.Waiting
+	}
+	for _, f := range []struct {
+		field, value string
+		max          int
+	}{
+		{"seat", p.Seat, iam.MaxLogin}, {"state", p.State, MaxMeetCodeBytes},
+		{"way of joining", p.How, MaxMeetCodeBytes}, {"launch", p.LaunchID, MaxMeetIDBytes},
+		{"turn", p.TurnID, MaxMeetIDBytes}, {"claiming node", claim.Node, MaxNodeIDBytes},
+		{"reason", p.Reason, MaxMeetCodeBytes}, {"waiting job", waiting.Job, MaxMeetIDBytes},
+	} {
+		if err := holdField("a meet's participant", f.field, f.value, f.max); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Meets is the fleet's record of the meets between agent seats.
+//
+// RAISES rather than answering empty, everywhere, as [Channels] does: "no
+// such meet" refuses a message, and "the store could not be read" is a round
+// to retry. Every write is a compare-and-swap on the record's revision.
+type Meets interface {
+	// CreateMeet records a new meet, IGNORING an id that already exists and
+	// answering false: the id is minted per call, so a collision is a retried
+	// write of one call, and overwriting would reset a meet already carrying
+	// messages. A meet [Meet.Check] refuses is an error, nothing written.
+	CreateMeet(ctx context.Context, m Meet) (bool, error)
+
+	// Meet reads one record, reporting whether it exists.
+	Meet(ctx context.Context, id uuid.UUID) (Meet, bool, error)
+
+	// UpdateMeet writes apply's answer to the stored meet under a
+	// compare-and-swap on its revision, asked again on a conflict, and
+	// returns what it wrote. apply may be called more than once and is
+	// handed a copy each time. Its error, or a meet [Meet.Check] refuses,
+	// aborts with nothing written and is returned as it is. A meet not there
+	// is false and no error, apply never called.
+	UpdateMeet(ctx context.Context, id uuid.UUID, apply func(Meet) (Meet, error)) (Meet, bool, error)
+
+	// OpenMeets returns every meet still open, by id: the idle close's read,
+	// and a seat's open meets.
+	OpenMeets(ctx context.Context) ([]Meet, error)
+
+	// AllMeets returns every meet this store still holds, open and closed, by
+	// id: a read surface's, apart from OpenMeets for [Channels.AllChannels]'
+	// reason.
+	AllMeets(ctx context.Context) ([]Meet, error)
+
+	// PurgeMeets deletes meets closed before cutoff, returning the count. An
+	// open meet is never purged however old: its seats still act on it.
+	PurgeMeets(ctx context.Context, cutoff time.Time) (int64, error)
+
+	// WatchMeet streams one meet's record on [SandboxRuns.WatchSandboxRun]'s
+	// contract: its state when the watch began ([MeetUpdate.Found] false
+	// where there is none), then each state it reaches, a purge as Found
+	// false; a state a later write replaced may be passed over, never one
+	// delivered out of order. A later record this build cannot read is passed
+	// over; a first one is the call's error. A CLOSED CHANNEL (ctx ended,
+	// watch failed) IS NOT A PURGE.
+	WatchMeet(ctx context.Context, id uuid.UUID) (<-chan MeetUpdate, error)
+}
+
+// MeetUpdate is one state of a watched meet: the record, or none.
+type MeetUpdate struct {
+	Meet  Meet
+	Found bool
+}

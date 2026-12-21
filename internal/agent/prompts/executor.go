@@ -3,6 +3,7 @@ package prompts
 import (
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/toolname"
@@ -63,8 +64,9 @@ type SeatMemory struct {
 	Keepers []string
 
 	// Unkept is whether another harness of the chain keeps none, so that a
-	// run on it starts without the seat's memory and saves nothing to it.
-	Unkept bool
+	// run on it starts without the seat's memory and saves nothing to it;
+	// UnkeptCell whether a keeper keeps none in another member's cell.
+	Unkept, UnkeptCell bool
 
 	// Note is where the keepers keep it and how, in their own words, for a
 	// harness that would not otherwise find it ([MemoryNoteTokens]).
@@ -98,7 +100,7 @@ const memorySpans = " Your sessions and memory " + spanPeople
 const memoryKept = memoryUse + memorySave + memorySpans
 
 // memoryNone is the section where no harness of the chain keeps memory:
-// Codex's and Grok Build's are off, and Kimi Code, OpenCode and Pi keep none.
+// Codex's is off, and Kimi Code, OpenCode and Pi keep none.
 const memoryNone = "Your harness keeps no memory for this seat: nothing you save in it outlasts this run. " +
 	"Your sessions " + spanPeople
 
@@ -128,10 +130,19 @@ func memorySection(m SeatMemory) []string {
 		return []string{yourMemoryHeading, memoryNoneOwn + " " + memorySave + memorySpans, m.Elsewhere}
 	}
 	kept := "Your harness's own memory is this seat's only memory, and it stays with the seat. "
-	if m.Unkept {
-		keep := "keeps"
+	if m.Unkept || m.UnkeptCell {
+		keep, same := "keeps", "this harness"
 		if len(m.Keepers) > 1 {
-			keep = "keep"
+			keep, same = "keep", "one of them"
+		}
+		var without string
+		switch {
+		case m.Unkept && m.UnkeptCell:
+			without = "a run on another of its harnesses, or of " + same + " in another cell,"
+		case m.Unkept:
+			without = "a run on another of its harnesses"
+		default:
+			without = "a run of " + same + " in another cell"
 		}
 		// A VENDOR'S MEMORY IS WRITTEN BY THE RUN THAT IS NOT A KEEPER'S, so
 		// that run saves where its note says rather than nowhere.
@@ -140,7 +151,7 @@ func memorySection(m SeatMemory) []string {
 			other = "starts without it, and what it saves outlasts it only as the last note below says. "
 		}
 		kept = "This seat's only memory is its harness's own, and only " + harnesses(m.Keepers) + " " + keep +
-			" it between runs: a run on another of its harnesses " + other
+			" it between runs: " + without + " " + other
 	}
 	section := []string{yourMemoryHeading, kept + memoryKept}
 	if m.Note != "" {
@@ -167,28 +178,29 @@ func harnesses(names []string) string {
 // ([SeatMemory.Note], [SeatMemory.Elsewhere]): the room
 // TestTheExecutorPromptStaysUnderBudget charges its reference with, so a
 // longer note fails internal/sandbox/executor's sum of them rather than
-// slipping past the budget. Antigravity CLI's (~101) and GitHub Copilot
-// CLI's (~184, the scopes it may be offered and where, who reads it and wrote
-// its recall), ~285 together, which fills it.
-const MemoryNoteTokens = 285
+// slipping past the budget. Antigravity CLI's (~103) and GitHub Copilot
+// CLI's (~179, the scopes it may be offered and where, who reads it and wrote
+// its recall), ~283 together, which fills it.
+const MemoryNoteTokens = 283
 
 // MemoryNoteFits reports whether note is within [MemoryNoteTokens]. Exported
 // for internal/sandbox/executor's test, which holds every runner's note to it.
 func MemoryNoteFits(note string) bool { return approxTokens(note) <= MemoryNoteTokens }
 
-// KeyWorkLeftRunning is the outline key of what becomes of the work a run's
-// main agent leaves running.
-const KeyWorkLeftRunning = "work_left_running"
+// MemoryKeepersRunes is the most the harnesses that carry a seat's memory may
+// take, listed as [SeatMemory.Keepers] renders them: the room
+// TestTheExecutorPromptStaysUnderBudget's reference fills, so a runner turned
+// on fails internal/sandbox/executor's roll of them rather than passing the
+// budget unmeasured. Counted in runes, not tokens, so a short name fails too.
+// The six keepers' names fill it.
+const MemoryKeepersRunes = 79
 
-// workLeftRunningSection is the choice an agent makes before it ends its turn,
-// and what happens where it makes none. Said here as well as in the tool's
-// description, since a harness may show its tools only once they are searched.
-// "Where you have it" because a chain can fall back to a harness that never asks
-// (internal/sandbox's HoldAsker), whose run is not given the tool.
-const workLeftRunningSection = "\n## Work still running when you finish" +
-	"\nBefore you end your turn with sub-agents or shells still running, say what becomes of them with `" +
-	toolname.FinishRun + "`, where you have it: end the run, which stops them, or keep it open for them. " +
-	"Say nothing, and sub-agents are waited for and shells are stopped."
+// MemoryKeepersFit reports whether keepers, listed, are within
+// [MemoryKeepersRunes]. Exported for internal/sandbox/executor's test, which
+// holds every runner that keeps memory to it.
+func MemoryKeepersFit(keepers []string) bool {
+	return utf8.RuneCountInString(harnesses(keepers)) <= MemoryKeepersRunes
+}
 
 // KeyCodeHistory is the outline key of the guidance on answering questions
 // about the company's own code.
@@ -305,11 +317,6 @@ type ExecutorInput struct {
 	// harnesses keeps any.
 	Memory SeatMemory
 
-	// AsksHold is whether a harness of the seat's executor chain asks what
-	// becomes of the work its agent leaves running, so the seat is told of the
-	// choice. From the chain's configuration, as Memory is.
-	AsksHold bool
-
 	// Access is the rendered "## Your access" section (internal/capability's
 	// YourAccess), current on every turn, so it outranks what an earlier turn
 	// of a continued session said. Empty where no integration is connected.
@@ -361,9 +368,6 @@ func BuildExecutor(seat Seat, in ExecutorInput) Prompt {
 	// After the contract: the one case where finishing the arc means stopping
 	// until somebody answers.
 	b.Heading("escalation", BuildEscalationSection(in.AvailableTools)...)
-	if in.AsksHold {
-		b.Heading(KeyWorkLeftRunning, workLeftRunningSection)
-	}
 	// How to read fenced text, before any of it. Unconditional and constant
 	// ([provenance.StandingInstruction]): the token lives in the fences, so
 	// these bytes never vary and cost the prompt cache nothing.

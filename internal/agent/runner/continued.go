@@ -852,7 +852,7 @@ func (t *toldFresh) handedOnFallBack(ctx context.Context, refusal RefusalReader)
 		log.WarnContext(ctx, "agent_run_refusal_unread", "error", err.Error(),
 			"detail", "the box started a session of its own and its word on whether it refused the session "+
 				"continued could not be read, so the run's prompt record names neither fresh brief it may have "+
-				"handed: the one told under restore_failed, or the one told under resume_refused")
+				"handed: the one told under restore_failed, or the one told under its script's refusal")
 		return prompts.Prompt{Text: unreadFreshBrief}
 	}
 	if said {

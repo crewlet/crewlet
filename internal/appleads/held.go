@@ -112,7 +112,7 @@ func (p *Product) fill(ctx context.Context, m made) error {
 // ready is a write made concrete, its amounts' currency filled, read and
 // classed, and for spend checked against the caps.
 func (p *Product) ready(ctx context.Context, call growth.Call) (prepared, error) {
-	m, err := p.concrete(ctx, call.Handle, call.Tool, call.Args)
+	m, err := p.concrete(ctx, call)
 	if err != nil {
 		return prepared{}, err
 	}
@@ -347,7 +347,7 @@ type Result struct {
 // recorded before it runs, and every way it ends after that is its outcome.
 func (p *Product) Apply(ctx context.Context, call growth.Call, approved string) (any, error) {
 	held := call.HeldCall != ""
-	m, err := p.concrete(ctx, call.Handle, call.Tool, call.Args)
+	m, err := p.concrete(ctx, call)
 	rec := p.heldRecord(call, m, err == nil)
 	if held {
 		if aerr := p.allow(ctx, rec, call.Approver); aerr != nil {
@@ -506,7 +506,7 @@ func (p *Product) Denied(ctx context.Context, call growth.Call) error {
 	if call.Approver == "" || call.Approver == engineActor {
 		step, answerer = growth.StepLapsed, ""
 	}
-	m, err := p.concrete(ctx, call.Handle, call.Tool, call.Args)
+	m, err := p.concrete(ctx, call)
 	rec := p.heldRecord(call, m, err == nil)
 	rec.Answerer = answerer
 	p.note(ctx, step, rec)

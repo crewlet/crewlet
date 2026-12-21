@@ -35,7 +35,9 @@ func (p Paths) QwenHelperConfig() string { return p.WorkDir() + "/qwen-helper.js
 
 // QwenRunStart is where the box's last run began in its session: the session's
 // id and the count of its chat file's lines as the run started
-// ([qwenScript]), which the run's notes are confirmed past ([qwenNotesHeld]).
+// ([qwenScript]), which the run's notes are confirmed past ([qwenNotesHeld]),
+// then a `kept <inbox id>` line for each note a hook kept from the model, which
+// the helper adds and which is never confirmed ([qwenRunFrom]).
 func (p Paths) QwenRunStart() string { return p.WorkDir() + "/qwen-run-start" }
 
 // QwenNoteHelper is where a Qwen Code run's launch writes the note helper its

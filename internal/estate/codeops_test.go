@@ -282,6 +282,15 @@ func (f *fakeNode) TurnsMovedCode(context.Context, gitlet.TurnsMovedQuery) (map[
 	return map[string]bool{}, nil
 }
 
+// RepoStatusesOf answers that no repository is held, or refuses with codeErr.
+func (f *fakeNode) RepoStatusesOf(context.Context, gitlet.RepoStatusQuery) (map[string]gitlet.RepoStatus, error) {
+	f.note("code.repo_statuses")
+	if err := f.codeRefusal(); err != nil {
+		return nil, err
+	}
+	return map[string]gitlet.RepoStatus{}, nil
+}
+
 // ResolveRef answers the ref named for the query at the next position past
 // every one this node committed at — or refuses with codeErr.
 func (f *fakeNode) ResolveRef(_ context.Context, q gitlet.RefQuery) (gitlet.RefAnswer, error) {
@@ -349,6 +358,10 @@ func codeReads(ctx context.Context, seam CodeSeam) []struct {
 		}},
 		{opCodeTurnsMoved.spec.name, func() error {
 			_, err := seam.TurnsMovedCode(ctx, gitlet.TurnsMovedQuery{Turns: []string{"t-1"}, Level: statelog.ReadStale})
+			return err
+		}},
+		{opCodeRepoStatuses.spec.name, func() error {
+			_, err := seam.RepoStatusesOf(ctx, gitlet.RepoStatusQuery{IDs: []string{"019a0c2e-0000-7000-8000-0000000000a1"}})
 			return err
 		}},
 		{opCodeResolveRef.spec.name, func() error {
@@ -631,6 +644,7 @@ type codeAnswers struct {
 	wrote     gitlet.EngineWriteResult
 	previewed gitlet.MergePreviewAnswer
 	moved     map[string]bool
+	statuses  map[string]gitlet.RepoStatus
 }
 
 func (d *codeDesk) For(context.Context, string) (Backend, bool) { return Backend{Code: d}, true }
@@ -741,6 +755,12 @@ func (d *codeDesk) QueueDue(_ context.Context, q gitlet.QueueDueQuery) (gitlet.Q
 func (d *codeDesk) TurnsMovedCode(_ context.Context, q gitlet.TurnsMovedQuery) (map[string]bool, error) {
 	held, err := d.took(q)
 	return held.moved, err
+}
+
+func (d *codeDesk) RepoStatusesOf(_ context.Context, q gitlet.RepoStatusQuery) (map[string]gitlet.RepoStatus,
+	error) {
+	held, err := d.took(q)
+	return held.statuses, err
 }
 
 func (d *codeDesk) ResolveRef(_ context.Context, q gitlet.RefQuery) (gitlet.RefAnswer, error) {

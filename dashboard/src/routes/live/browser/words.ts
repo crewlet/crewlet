@@ -1,7 +1,8 @@
 /**
  * What a seat's browser is called on a run's box card and in the panel that
- * watches it: its state, why a launch withheld it, what its box claims of it,
- * and what the panel shows and why.
+ * shows it: its state, why a launch withheld it, what its box claims of it,
+ * and what the panel shows and why. What a person's control of it is called is
+ * the controls' own (`control/words.ts`), which arrive with them.
  *
  * `Record`s over the contract's lists, so a value the engine adds is a type
  * error here rather than a state drawn with no words. Every word states the
@@ -223,14 +224,22 @@ export function panelLabel(agent: string): string {
 /** The executor page's card that holds the panel. */
 export const PANEL_TITLE = "Its browser";
 
-/** The panel's controls: none acts on the browser itself. */
+/**
+ * The panel's own presses: each acts on its picture or on this page, and none
+ * on the browser, which only the controls' presses act on (`control/words.ts`).
+ */
 export const PANEL_ACTIONS = {
   stop: "Stop watching",
   watch: "Watch",
   here: "Watch here",
   again: "Watch again",
   reload: "Reload",
+  retry: "Try again",
 } as const;
+
+/** The browser's controls did not load, so the panel says neither who has it nor how to take it. */
+export const CONTROLS_FAILED_WORDS =
+  "The controls of this browser could not be loaded. If the engine was updated, reload the page.";
 
 /** What the panel says before the first answer, where it is drawn without one. */
 export const ASKING_WORDS = "Asking the node that holds the agent's browser…";

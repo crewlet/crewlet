@@ -37,15 +37,25 @@ type ProjectReader interface {
 
 type listProjects struct{ deps WorkDeps }
 
-var _ tools.SeatCallable = (*listProjects)(nil)
+var (
+	_ tools.SeatCallable   = (*listProjects)(nil)
+	_ tools.DescribedAmong = (*listProjects)(nil)
+)
 
 func (t *listProjects) Name() string { return worklet.ListProjectsTool }
 
-func (t *listProjects) Description() string {
+// Description is [listProjects.DescriptionAmong] for a reader offered nothing
+// beside it.
+func (t *listProjects) Description() string { return t.DescriptionAmong(nil) }
+
+// DescriptionAmong is the tool for a reader offered the tools named in offered:
+// the create that refuses any other project named where the reader holds it,
+// which a surface serving the reads alone does not (ADR-0214).
+func (t *listProjects) DescriptionAmong(offered []string) string {
 	return "The projects this company files work into, with how much work " +
 		"each holds — waiting (todo), started (active), done and closed — " +
-		"who leads it and when it is meant to be finished. " +
-		worklet.CreateWorkItemTool + " refuses a project that is not here."
+		"who leads it and when it is meant to be finished." + ifOffered(offered, worklet.CreateWorkItemTool,
+		" "+worklet.CreateWorkItemTool+" refuses a project that is not here.")
 }
 
 func (t *listProjects) Parameters() map[string]any {

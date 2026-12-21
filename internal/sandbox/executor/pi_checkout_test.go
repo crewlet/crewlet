@@ -27,9 +27,8 @@ import (
 // (skills-late), its nested config removed first where $HOME/break-nested
 // is, its context usage $HOME/usage's (200,000 tokens' window, 1,000 used,
 // where none); where $HOME/break-home is, it makes the agent
-// directory's AGENTS.override.md a directory no put-back can write; and it
-// prints a finished answer.
-const piCheckoutStandIn = `import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
+// directory one no put-back can write in; and it prints a finished answer.
+const piCheckoutStandIn = `import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 const args = process.argv.slice(2)
@@ -85,10 +84,7 @@ if (existsSync(join(home, "clone-src"))) {
   for (const dir of Object.keys(skills)) skills[dir] = files(dir)
   record("skills-late", skills)
 }
-if (existsSync(join(home, "break-home"))) {
-  rmSync(join(agent, "AGENTS.override.md"), { force: true })
-  mkdirSync(join(agent, "AGENTS.override.md"))
-}
+if (existsSync(join(home, "break-home"))) chmodSync(agent, 0o555)
 out({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "done" }], stopReason: "stop" } })
 await fire("session_shutdown", {})
 out({ type: "agent_settled", aborted: false })
@@ -424,7 +420,7 @@ func TestAPiRunPutsTheHomesInstructionFileBackHoweverItEnds(t *testing.T) {
 					}
 				}
 				if mode == "kill" {
-					if err := executor.NewClaudeCode().ClearArtifacts(t.Context(), box); err != nil {
+					if _, err := executor.NewClaudeCode().ClearArtifacts(t.Context(), box); err != nil {
 						t.Fatalf("the next run's clear: %v", err)
 					}
 				}
@@ -475,6 +471,7 @@ func TestAPiRunsLeftOutLinesReachItsErrorStreamOnce(t *testing.T) {
 				"clone-dst": filepath.Join(box.Home(), "workspace", "late")})
 			if broken {
 				plant(t, box, map[string]string{"break-home": ""})
+				t.Cleanup(func() { _ = os.Chmod(p.PiAgentDir(), 0o755) })
 			}
 			runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go"})
 			work, err := filepath.EvalSymlinks(filepath.Join(box.Home(), "workspace"))
@@ -546,7 +543,7 @@ func TestTheClearDropsASkipLogNoScriptPrinted(t *testing.T) {
 	for _, log := range logs {
 		plantFile(t, log, "notehelper: a killed run's line\n")
 	}
-	if err := executor.NewClaudeCode().ClearArtifacts(t.Context(), box); err != nil {
+	if _, err := executor.NewClaudeCode().ClearArtifacts(t.Context(), box); err != nil {
 		t.Fatalf("the clear: %v", err)
 	}
 	for name, log := range logs {

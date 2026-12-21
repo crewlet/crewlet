@@ -27,7 +27,7 @@ func TestAManagedNoProxyLeavingTheBridgeOutEndsTheRun(t *testing.T) {
 	hosts := []string{"bridge.crewlet.example", "127.0.0.1"}
 	bridge := map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP,
 		URL: "http://bridge.crewlet.example:8080/mcp/t", AlwaysLoaded: true}}
-	if script := (ClaudeCode{}).Command(sandbox.RunRequest{MCPServers: bridge}, Session{ID: "s"},
+	if script := (ClaudeCode{}).Script(sandbox.RunRequest{MCPServers: bridge}, Session{ID: "s"},
 		PathsFor(sandbox.NewFakeSandbox("b")), ""); !strings.Contains(script, "ranks managed settings above") {
 		t.Error("a Claude Code run's script does not check the managed settings' NO_PROXY")
 	}

@@ -172,7 +172,7 @@ func (w *skillWalk) walk(dir string, depth int, on []os.FileInfo) error {
 // costs its reading alone, never memory; one holding more than limit of them
 // is refused, the bound named.
 func readSubdirs(dir string, limit int) ([]os.DirEntry, error) {
-	f, err := os.Open(dir) //nolint:gosec // a checkout's directory the harness itself would read
+	f, err := openDir(dir)
 	if err != nil {
 		return nil, err
 	}

@@ -353,6 +353,7 @@ func (s *CoordStore) resetLaunch(ctx context.Context, run PendingRun, fence Fenc
 		existing.QuestionContext, existing.Decision = "", nil
 		// The held call and its audience are the old job's.
 		existing.HeldCall, existing.WaitsFor, existing.ParkedCalls, existing.WaitOver = nil, nil, nil, nil
+		existing.MeetWait = nil
 		existing.AudienceHandles, existing.AudienceFallback = nil, false
 		// EVERYTHING ITS ANSWER WAS MEASURED AGAINST: the next question is
 		// anchored on its own asking, and a reply one question declined may be
@@ -2034,6 +2035,9 @@ func (s *CoordStore) AttachSandbox(ctx context.Context, turnID string, box BoxRe
 			// What its launch restored of its harness's memory, by the box's
 			// record's digest ([LaunchRecord.MemoryLaunch]).
 			run.Launch.MemoryLaunch = box.MemoryLaunch
+			// What the clear before it could not take out of its harness's
+			// home ([LaunchRecord.HomeLeft]).
+			run.Launch.HomeLeft = homeLeftOnce(box.HomeLeft)
 			// And who woke its turn, to the turn's memory ledger
 			// ([PendingRun.MemoryAuthors]).
 			for _, a := range box.MemoryAuthors {
@@ -2885,6 +2889,12 @@ func (s *CoordStore) RecordAsk(ctx context.Context, turnID, launch string, ask A
 		run.Question, run.QuestionContext = ask.Question, ask.Context
 		run.Decision, run.Audience = ask.Decision, ask.To
 		run.WaitsFor = ask.Wait
+		if ask.Meet != nil {
+			// THE PARK'S OWN JOB, whatever the ask carried ([MeetWait.Job]).
+			wait := *ask.Meet
+			wait.Job = launch
+			run.MeetWait = &wait
+		}
 		if ask.Held != nil {
 			// A HELD CALL NAMES NO BRANCH (the run did not choose to stop): an
 			// earlier question's branch stays for the job carrying on.
@@ -3344,15 +3354,15 @@ func (s *CoordStore) MarkHarnessEnd(ctx context.Context, turnID, launch string, 
 		next, measure := run.Launch.HarnessEnd.after(read.End), run.Launch.measured(read.Request, launch)
 		count, provider, release := run.Launch.counted(read.Count, read.CountProvider, read.CountRelease)
 		estimate := run.Launch.nextRequested(read.Next)
-		refused := run.Launch.FellBackRefused || read.FellBackRefused
+		refused := cmp.Or(run.Launch.FellBackRefusal, read.FellBackRefusal)
 		if next == run.Launch.HarnessEnd && measure.same(run.Launch.Context) &&
 			count.same(run.Launch.ResumedCount) && provider == run.Launch.CountProvider &&
 			release == run.Launch.CountRelease && estimate == run.Launch.NextRequest() &&
-			refused == run.Launch.FellBackRefused {
+			refused == run.Launch.FellBackRefusal {
 			return false
 		}
 		run.Launch.HarnessEnd, run.Launch.Context, run.Launch.ResumedCount = next, measure, count
-		run.Launch.FellBackRefused = refused
+		run.Launch.FellBackRefusal = refused
 		run.Launch.CountProvider, run.Launch.CountRelease = provider, release
 		run.Launch.setNextRequest(estimate)
 		return true

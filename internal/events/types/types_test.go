@@ -39,6 +39,9 @@ func catalogue() []events.Payload {
 		// a2a.go
 		A2ARequest{}, A2AMessage{},
 		A2AChannelOpened{}, A2AMessageSent{}, A2AChannelClosed{},
+		// meet.go
+		MeetMessage{}, MeetStart{},
+		MeetCalled{}, MeetJoined{}, MeetDeclined{}, MeetLeft{}, MeetMessageSent{}, MeetClosed{}, MeetConfirmed{},
 		// budget.go
 		BudgetExhausted{}, BudgetMeters{},
 		// waiting.go
@@ -88,6 +91,8 @@ func catalogue() []events.Payload {
 		OperatorToolsChanged{},
 		// mcpservers.go
 		MCPServerActed{},
+		// repoconfig.go
+		RepoConfigTrustActed{},
 		// assistant_read.go
 		AssistantConversationRead{},
 		// assistant.go
@@ -166,6 +171,15 @@ var wireTypes = []string{
 	"llm_fleet_moved",
 	"llm_fleet_room",
 	"llm_unavailable",
+	"meet_called",
+	"meet_closed",
+	"meet_confirmed",
+	"meet_declined",
+	"meet_joined",
+	"meet_left",
+	"meet_message",
+	"meet_message_sent",
+	"meet_start",
 	"notification_skipped",
 	"notifications_coalesced",
 	"operator_acted",
@@ -178,6 +192,7 @@ var wireTypes = []string{
 	"prompt.size",
 	"provider_fallback",
 	"raw_webhook",
+	"repo_config_trust_acted",
 	"review_submitted",
 	"executor_answer_given",
 	"executor_asked",
@@ -373,34 +388,47 @@ var wireTags = map[string][]string{
 		"operator_id", "outcome", "provider_key", "refusal", "revision_id", "status"},
 	"mcp_server_acted": {"accepted", "action", "actor", "actor_kind", "address", "answer", "approval", "blocked", "changes", "draft",
 		"dry_run", "failed", "key", "mcp_server", "operator_id", "outcome", "refusal", "seat", "tool", "variable"},
-	"config_revision_applied":       {"applied_subsystems", "error", "revision_id", "status"},
-	"task_assigned":                 {"agent_id", "description", "followup", "missed", "requested_by", "role", "schedule", "scheduled_at", "scope_id", "scope_type", "task_id", "timeout_seconds"},
-	"work_pickup":                   {"agent_id", "check_back", "dead_waits", "item", "key", "moved", "progressed", "quiet", "ready", "ready_capped", "role", "status", "submitted_by", "wait_by", "wait_reason", "waited", "waits_on", "why", "working_for"},
-	"delegated_review":              {"agent_handle", "agent_id", "at", "held_launch", "held_turn", "kind", "panel", "request", "requester", "rule"},
-	"scheduled_fire_superseded":     {"schedule_name", "scheduled_at", "scope_id", "scope_type", "superseded_by", "target_handle", "task_id"},
-	"scheduled_task_fired":          {"requested_by", "schedule_name", "scheduled_at", "scope_id", "scope_name", "scope_type", "target_handle"},
-	"external_notification":         {"addressed", "agent_id", "body", "fence_boundary", "messages", "metadata", "notification_source", "origin", "owes", "recipient_email", "salient_body", "sender", "sender_name", "source_event_type", "subject", "subject_is_label", "subject_refs", "writer"},
-	"turn_trigger_skipped":          {"agent_handle", "agent_id", "disposition", "reason", "trigger_id", "trigger_type", "wake"},
-	"notifications_coalesced":       {"agent_handle", "count", "first_at", "last_at", "notification_source", "partition_key"},
-	"notification_skipped":          {"detail", "handle", "notification_source", "reason"},
-	"wake_held":                     {"agent_handle", "agent_id", "notification_source", "origin"},
-	"a2a_request":                   {"channel_id", "content", "requester", "sender_role", "work_item", "work_item_basis", "working_for"},
-	"a2a_message":                   {"channel_id", "content", "question", "sender", "sender_role", "session_not_continued", "working_for"},
-	"a2a_channel_opened":            {"channel_id", "participants", "requester", "target", "turn_id", "work_key"},
-	"a2a_message_sent":              {"channel_id", "content", "message_id", "recipient", "sender", "sender_role", "turn_id", "work_key"},
-	"a2a_channel_closed":            {"channel_id", "closed_by", "duration_ms", "message_count", "participants", "turn_id", "work_key"},
-	"budget_exhausted":              {"agent_id", "budget_type", "max_tokens", "period", "resets_at", "role", "turn_id", "used_tokens", "window", "work_key"},
-	"budget_meters":                 {"meter_id", "org", "seats", "seq", "timezone"},
-	"seat_inbox_waiting":            {"reporter_id", "seats", "seq"},
-	"assistant_conversation_read":   {"actor", "actor_kind", "conversation_id", "file_id", "operator_id", "owner_id", "reason"},
-	"assistant_turn_completed":      {"actor", "actor_kind", "assistant_turn_id", "conversation_id", "duration_ms", "error_code", "failed", "fleet", "fleet_reason", "model", "operator_id", "outside_unlinked", "plan_missed", "prompt_version", "provider_key", "share_at_pick", "state", "steps", "strategy"},
-	"auxiliary_spend":               {"actor_role", "actor_seat", "agent_handle", "agent_id", "cache_read_tokens", "cache_write_tokens", "calls", "duration_ms", "ended_at", "failed_calls", "input_tokens", "model", "output_tokens", "provider_key", "purpose", "role", "spend_days", "stage", "started_at", "total_tokens", "turn_id", "work_key"},
-	"custody_batch":                 {"events"},
-	"event_recorded":                {"record_id", "record_type", "turn_id"},
-	"llm_unavailable":               {"agent_id", "attempt_count", "last_error", "last_error_kind", "provider_chain", "role", "turn_id", "work_key"},
-	"llm_fleet_moved":               {"agent_id", "fleet", "from", "job", "role", "subject", "to", "turn_id", "why", "work"},
-	"llm_fleet_full":                {"first_room_at", "first_room_member", "fleet", "waiting"},
-	"llm_fleet_room":                {"fleet", "member", "released"},
+	"repo_config_trust_acted": {"action", "actor", "actor_kind", "agent_handle", "agent_id", "commit", "digest", "dropped",
+		"failed", "harness", "operator_id", "outcome", "reason", "refusal", "repo", "repo_key"},
+	"config_revision_applied":     {"applied_subsystems", "error", "revision_id", "status"},
+	"task_assigned":               {"agent_id", "description", "followup", "missed", "requested_by", "role", "schedule", "scheduled_at", "scope_id", "scope_type", "task_id", "timeout_seconds"},
+	"work_pickup":                 {"agent_id", "check_back", "dead_waits", "item", "key", "moved", "progressed", "quiet", "ready", "ready_capped", "role", "status", "submitted_by", "wait_by", "wait_reason", "waited", "waits_on", "why", "working_for"},
+	"delegated_review":            {"agent_handle", "agent_id", "at", "held_launch", "held_turn", "kind", "panel", "request", "requester", "rule"},
+	"scheduled_fire_superseded":   {"schedule_name", "scheduled_at", "scope_id", "scope_type", "superseded_by", "target_handle", "task_id"},
+	"scheduled_task_fired":        {"requested_by", "schedule_name", "scheduled_at", "scope_id", "scope_name", "scope_type", "target_handle"},
+	"external_notification":       {"addressed", "agent_id", "body", "fence_boundary", "messages", "metadata", "notification_source", "origin", "owes", "recipient_email", "salient_body", "sender", "sender_name", "source_event_type", "subject", "subject_is_label", "subject_refs", "writer"},
+	"turn_trigger_skipped":        {"agent_handle", "agent_id", "disposition", "reason", "trigger_id", "trigger_type", "wake"},
+	"notifications_coalesced":     {"agent_handle", "count", "first_at", "last_at", "notification_source", "partition_key"},
+	"notification_skipped":        {"detail", "handle", "notification_source", "reason"},
+	"wake_held":                   {"agent_handle", "agent_id", "notification_source", "origin"},
+	"a2a_request":                 {"channel_id", "content", "requester", "sender_role", "work_item", "work_item_basis", "working_for"},
+	"a2a_message":                 {"channel_id", "content", "question", "sender", "sender_role", "session_not_continued", "working_for"},
+	"a2a_channel_opened":          {"channel_id", "participants", "requester", "target", "turn_id", "work_key"},
+	"a2a_message_sent":            {"channel_id", "content", "message_id", "recipient", "sender", "sender_role", "turn_id", "work_key"},
+	"a2a_channel_closed":          {"channel_id", "closed_by", "duration_ms", "message_count", "participants", "turn_id", "work_key"},
+	"budget_exhausted":            {"agent_id", "budget_type", "max_tokens", "period", "resets_at", "role", "turn_id", "used_tokens", "window", "work_key"},
+	"budget_meters":               {"meter_id", "org", "seats", "seq", "timezone"},
+	"seat_inbox_waiting":          {"reporter_id", "seats", "seq"},
+	"assistant_conversation_read": {"actor", "actor_kind", "conversation_id", "file_id", "operator_id", "owner_id", "reason"},
+	"assistant_turn_completed":    {"actor", "actor_kind", "assistant_turn_id", "conversation_id", "duration_ms", "error_code", "failed", "fleet", "fleet_reason", "model", "operator_id", "outside_unlinked", "plan_missed", "prompt_version", "provider_key", "share_at_pick", "state", "steps", "strategy"},
+	"auxiliary_spend":             {"actor_role", "actor_seat", "agent_handle", "agent_id", "cache_read_tokens", "cache_write_tokens", "calls", "duration_ms", "ended_at", "failed_calls", "input_tokens", "model", "output_tokens", "provider_key", "purpose", "role", "spend_days", "stage", "started_at", "total_tokens", "turn_id", "work_key"},
+	"custody_batch":               {"events"},
+	"event_recorded":              {"record_id", "record_type", "turn_id"},
+	"llm_unavailable":             {"agent_id", "attempt_count", "last_error", "last_error_kind", "provider_chain", "role", "turn_id", "work_key"},
+	"llm_fleet_moved":             {"agent_id", "fleet", "from", "job", "role", "subject", "to", "turn_id", "why", "work"},
+	"llm_fleet_full":              {"first_room_at", "first_room_member", "fleet", "waiting"},
+	"llm_fleet_room":              {"fleet", "member", "released"},
+	"meet_message": {"asks_answer", "closing", "conversation", "from", "from_turn", "meet_id", "seq", "text", "to",
+		"work_item", "work_item_basis", "working_for"},
+	"meet_start":        {"caller", "claim_id", "meet_id", "message", "seat", "summary"},
+	"meet_called":       {"caller", "depth", "meet_id", "seats", "summary", "turn_id", "work", "work_key"},
+	"meet_joined":       {"how", "launch_id", "meet_id", "seat", "turn_id", "work_key"},
+	"meet_declined":     {"meet_id", "reason", "seat", "turn_id", "work_key"},
+	"meet_left":         {"meet_id", "reason", "seat", "turn_id", "work_key"},
+	"meet_message_sent": {"asks_answer", "closing", "content", "meet_id", "sender", "seq", "to", "turn_id", "work_key"},
+	"meet_closed": {"close_reason", "closed_by", "duration_ms", "meet_id", "message_count", "outcome", "turn_id",
+		"work_key"},
+	"meet_confirmed":                {"meet_id", "reason", "seat", "turn_id", "verdict", "work_key"},
 	"provider_fallback":             {"agent_id", "error_kind", "from_harness", "from_provider_key", "from_subscription", "iteration", "phase", "resets_at", "role", "to_provider_key", "turn_id", "work_key"},
 	"seat_provider_parked":          {"agent_handle", "agent_id", "harness", "provider_keys", "resets_at", "retry_at", "role", "said", "subscription"},
 	"seat_provider_released":        {"agent_handle", "agent_id", "reason", "role"},
@@ -997,6 +1025,12 @@ func (f *filler) fill(v reflect.Value, name string) {
 			f.fill(slice.Index(i), name)
 		}
 		v.Set(slice)
+	case reflect.Array:
+		// A uuid.UUID: every element its own value, so the round trip proves
+		// the id arrives whole rather than that two zero ids match.
+		for i := range v.Len() {
+			f.fill(v.Index(i), name)
+		}
 	case reflect.Map:
 		m := reflect.MakeMap(v.Type())
 		for range 2 {

@@ -288,10 +288,10 @@ type AgentTurnBrowserHeld struct {
 
 // HoldLatency is how fast a person's input to a seat's browser showed during
 // one hold, by two measures on two clocks, never compared: KeyToPaint, their
-// panel's, from the first thing they did of a batch, or their word where it
-// waited on one, to the first paint showing it; and Box, the box's, from its
-// relay handing over the newest batch a tag lists to the frame it tags. Each is
-// null without a sample.
+// panel's, from the first thing they did of a batch but move the pointer, or
+// their word where it waited on one, to the first paint showing it; and Box,
+// the box's, from its relay handing over the newest batch a tag lists to the
+// frame it tags. Each is null without a sample.
 type HoldLatency struct {
 	KeyToPaint *LatencyMeasure `json:"key_to_paint"`
 	Box        *LatencyMeasure `json:"box"`

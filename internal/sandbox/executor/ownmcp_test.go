@@ -17,7 +17,7 @@ import (
 // fails.
 func TestASeatsClaudeCodeRunStartsItsOwnMCPServersToo(t *testing.T) {
 	t.Parallel()
-	cmd := scriptOf(t, commandOf(claude(), sandbox.RunRequest{Brief: "x"}, executor.Paths{}, "/box/.crewlet/mcp.json"))
+	cmd := scriptFor(claude(), sandbox.RunRequest{Brief: "x"}, executor.Paths{}, "/box/.crewlet/mcp.json")
 	if !strings.Contains(cmd, "--mcp-config '/box/.crewlet/mcp.json'") {
 		t.Fatalf("the engine's servers are not handed to the run:\n%s", cmd)
 	}

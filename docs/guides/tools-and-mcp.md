@@ -13,7 +13,7 @@ Registered into each epoch's tool registry with origin `builtin`. A tool whose d
 | `lookup_colleague` | Resolve a colleague identifier (handle, name, title, a human's contact ID) to one seat, case-insensitively, with partial and fuzzy fallbacks; an ambiguous query returns the candidates so the LLM picks. A person the identity directory withholds shows no accounts, and their ids name nobody |
 | `list_sessions` | List the agent's own [executor sessions](../concepts/code-sandbox.md#a-seat-reads-its-own), latest begun first, or search them by the words of what each turn was asked, its conversation and how it ended. Registered where the company keeps executor sessions, on a node with an object store |
 | `read_session` | Read a page of one of the agent's own session transcripts, narrowed to some entry kinds or to entries holding every word of `match`, or with `plans` the session's plans and task lists, whole. Registered beside `list_sessions` |
-| `schedule_followup` | Schedule a later turn of the agent's own: `task`, and `at` (an instant, a date or a relative word on the company's clock) or `after` (`45m`, `2h`, `3d`) for one turn, or a five-field `cron` (on the company's clock unless `timezone` names one) until `until`. It continues the conversation this turn is on and works for whoever this turn works for, never an argument; every fault is told at once, and nothing is written for a refused call. The way to come back to work later: a harness's own scheduling tools are off in a seat's run ([A seat's follow-ups](../concepts/scheduling.md#a-seats-follow-ups)). Registered on a node with the executor log |
+| `schedule_followup` | Schedule a later turn of the agent's own: `task`, and `at` (an instant, a date or a relative word on the company's clock) or `after` (`45m`, `2h`, `3d`) for one turn, or a five-field `cron` (on the company's clock unless `timezone` names one) until `until`. It continues the conversation this turn is on and works for whoever this turn works for, never an argument; every fault is told at once, and nothing is written for a refused call. The way to come back to work later: a harness's own scheduling tools start no turn of the agent's ([A seat's follow-ups](../concepts/scheduling.md#a-seats-follow-ups)). Registered on a node with the executor log |
 | `list_followups` | List the agent's own pending follow-ups, soonest first: each one's task (fenced as the model's words it is), next fire, recurrence, end and the conversation it continues. Registered beside `schedule_followup` |
 | `cancel_followup` | Take off one of the agent's own follow-ups by its id: the same tool a person cancels one with, and an agent's call is about its own seat alone. Registered beside `schedule_followup` |
 | `a2a_ask` | Ask one AI colleague one question over the private A2A channel (see [Turn Engine § Colleague-surface tools](../concepts/turn-engine.md#colleague-surface-tools)) |
@@ -561,6 +561,32 @@ run's next browser call, where its box kept it. It answers at once where there
 are ends to tell, once the box has reported each or 10 seconds after it, and
 where that node knows nobody can take the browser at all, and otherwise waits
 up to four minutes for the hold it finds, or one taken meanwhile, to end.
+
+**Nor is `trust_repository_config`,** offered on an executor's run's surface
+beside `ask_and_wait` where a harness of its seat's executor chain loads a
+repository's own config (hooks, servers, agents, plugins, rules, skills) only
+at a digest the seat trusted: Antigravity CLI. It records the seat's trust in
+one digest of a repository's config for one `harness`: `repo` (a Gitlet name
+the run checked out, kept by the repository's id, or a remote URL of another
+host; a URL of the company's own Gitlet is refused with the name to pass
+instead), the `digest` and `roots` (each config directory with its file and
+byte counts), `reason`, and optionally `commit` and `branch`. The box's note
+helper prints all but `reason` as one JSON object, run in the checkout as
+`-adapter repo-config -harness <harness>`: a Gitlet clone named by its name,
+any other by its remote's host and path, never a credential. The box digests
+the files again at each start and loads them only while the digest matches, so
+a file changed since loads nothing ([what an untrusted checkout is handed
+instead](../concepts/code-sandbox.md#which-checkouts-config-loads)).
+`harness` may be any harness of the seat's executor chain, not only the one
+this run runs: a fallover launch runs another member, which loads its own
+trusts. A seat holds at most 16 trusts of one repository and harness; one more
+drops the oldest, named in `dropped`. With `revoke: true` it withdraws one,
+named by `repo`, `harness` and `digest`. The answer's `result` is `trusted`,
+`already trusted`, `withdrawn` or `nothing to withdraw`, the repository's
+names under its label. Each call that reaches the engine is audited as
+`repo_config_trust_acted`. An administrator lists every seat's trusts and
+revokes one on **Settings › Access › Repository configs** or the seat's
+Settings tab, or through [`/setup/access/repo-config-trusts`](../reference/api-endpoints.md#a-seats-trusted-repository-configs).
 
 **Every revision is a commit id or a ref.** A whole or abbreviated commit id
 (7 or more hex digits) costs nothing; anything else — a branch, a tag, a

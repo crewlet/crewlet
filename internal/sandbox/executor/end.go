@@ -15,7 +15,7 @@ import (
 //
 // SIGUSR1, NOT SIGTERM. SIGTERM is a teardown's: it reaches every process of
 // the job at once, and an OpenCode script answers it by exporting its login
-// beside a server going away ([OpenCode.Command]). An end needs that server
+// beside a server going away ([OpenCode.Script]). An end needs that server
 // alive, so its signal goes only to the script (internal/sandbox's endjob.go),
 // and exec resets the trap, so the harness never inherits it. A script of an
 // older build records no pid and is never asked: the read kills its job.

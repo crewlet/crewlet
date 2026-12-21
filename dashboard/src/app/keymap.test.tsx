@@ -13,6 +13,7 @@ import {
   KEY_SCOPES,
   ariaKeysOf,
   capsOf,
+  isRowKey,
   keyRow,
   layerScoped,
   liveTogether,
@@ -104,6 +105,25 @@ describe("the table", () => {
       }
       expect(clashes).toEqual([]);
     }
+  });
+
+  // A HELD BROWSER'S PICTURE KEEPS THE KEYBOARD in a field of its own and
+  // claims every press a page key bound while typing answers (the capture's
+  // suite holds it to this table), so its one row is live only while every
+  // page key stands aside, and never beside a layer, which takes the keyboard
+  // from it.
+  //
+  // Mutations: scope the row to the page, or let it be live beside a layer,
+  // and the collision case above fails with this one.
+  test("a held browser's way out is Escape, in a scope of its own, never live beside a layer", () => {
+    const row = keyRow("browser.leave");
+    expect([row.scope, row.presses, row.does]).toEqual([
+      "browser",
+      [{ key: "escape" }],
+      "Hold Escape for 2 seconds to take your keys back from the page",
+    ]);
+    expect(layerScoped(row.scope)).toBe(true);
+    expect(liveTogether(row.scope, "layer")).toBe(false);
   });
 
   test("a message box's Enter and a list's Enter share their press, and only because they are apart", () => {
@@ -444,6 +464,23 @@ describe("binding a row", () => {
     expect(matchesRow("draft.undo", russian)).toBe(true);
     expect(matchesRow("draft.undo", new KeyboardEvent("keydown", { key: "z" }))).toBe(false);
   });
+
+  // A ROW'S KEY, WHATEVER IS HELD WITH IT: a key let go after a modifier went
+  // down beside it is still that key, and a press claimed with any modifier
+  // is read off the table too.
+  //
+  // Mutation: compare the modifiers, as a press of the row does.
+  test("a row's key is its key whatever is held with it", () => {
+    for (const held of [{}, { ctrlKey: true }, { altKey: true }, { metaKey: true }]) {
+      expect(
+        isRowKey("browser.leave", new KeyboardEvent("keyup", { key: "Escape", ...held })),
+      ).toBe(true);
+    }
+    expect(isRowKey("browser.leave", new KeyboardEvent("keyup", { key: "Enter" }))).toBe(false);
+    expect(isRowKey("draft.undo", new KeyboardEvent("keyup", { key: "я", code: "KeyZ" }))).toBe(
+      true,
+    );
+  });
 });
 
 describe("a screen's search", () => {
@@ -531,6 +568,20 @@ describe("the table is the only way a key is bound", () => {
     expect([...listening].sort()).toEqual(Object.keys(LISTENERS).sort());
     const undoKeys = modules().find((m) => m.path === "lib/useUndoKeys.ts")!;
     expect(undoKeys.text).toContain('matchesRow("draft.undo", e)');
+    // A HELD BROWSER'S CAPTURE binds no key: it reads its way out from the
+    // table, as it goes down and as it is let go, and so does the panel that
+    // keeps that Escape from what is round it. Neither spells the key.
+    for (const [reader, reads] of [
+      [
+        "routes/live/browser/control/capture.ts",
+        ['matchesRow("browser.leave", ', 'isRowKey("browser.leave", '],
+      ],
+      ["routes/live/browser/BrowserPanel.tsx", ['isRowKey("browser.leave", ']],
+    ] as const) {
+      const text = modules().find((m) => m.path === reader)!.text;
+      for (const read of reads) expect(text, reader).toContain(read);
+      expect(text, reader).not.toMatch(/key\s*[!=]==?\s*["']Escape["']/);
+    }
     for (const surface of ["routes/org/builder/Builder.tsx", "routes/home/Home.tsx"]) {
       expect(modules().find((m) => m.path === surface)!.text).toContain("useUndoKeys(");
     }

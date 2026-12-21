@@ -85,7 +85,7 @@ func qwenSummaryOnTheWalk(ctx context.Context, chat string) sandbox.ThreadSummar
 // reads it on its walk ([QwenCode.notesHeld]), the run begun after from lines.
 func qwenSummaryOnTheNotesWalk(ctx context.Context, chat string, from int) sandbox.ThreadSummary {
 	var read summaryRead
-	if _, err := qwenNotesHeld(ctx, strings.NewReader(chat), nil, from, maxLineBytes, &read); err != nil {
+	if _, err := qwenNotesHeld(ctx, strings.NewReader(chat), nil, nil, from, maxLineBytes, &read); err != nil {
 		read.fail(err.Error())
 	}
 	return read.reading()
@@ -237,9 +237,9 @@ func TestAQwenNoteACompactionKeepsIsHeldWithItsSummaryRead(t *testing.T) {
 			qwenSummaryOf("1", qwenSummaryEntry("user", "the summary"), qwenSummaryEntry("user", framed)) + "\n" +
 			qwenRecord("assistant", `{"text":"ok"}`) + "\n"
 		takes := qwenTakes(text)
-		alone, err := qwenNotesHeld(t.Context(), strings.NewReader(record), takes, 0, maxLineBytes, nil)
+		alone, err := qwenNotesHeld(t.Context(), strings.NewReader(record), takes, nil, 0, maxLineBytes, nil)
 		var summary summaryRead
-		held, summaryErr := qwenNotesHeld(t.Context(), strings.NewReader(record), takes, 0, maxLineBytes, &summary)
+		held, summaryErr := qwenNotesHeld(t.Context(), strings.NewReader(record), takes, nil, 0, maxLineBytes, &summary)
 		if err != nil || summaryErr != nil || len(alone) != 1 || !slices.Equal(held, alone) ||
 			!reflect.DeepEqual(summary.reading(), foundSummary("the summary")) {
 			t.Errorf("a note of %d bytes is held %v (%v) alone and %v (%v) beside the summary %s; want it held both "+

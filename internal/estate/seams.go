@@ -1571,6 +1571,13 @@ func (c CodeSeam) TurnsMovedCode(ctx context.Context, q gitlet.TurnsMovedQuery) 
 	return call(ctx, c.r, opCodeTurnsMoved, nil, q)
 }
 
+// RepoStatusesOf answers the status of each repository q names that the code
+// log holds a row for — see [gitlet.Reader.RepoStatusesOf].
+func (c CodeSeam) RepoStatusesOf(ctx context.Context, q gitlet.RepoStatusQuery) (map[string]gitlet.RepoStatus,
+	error) {
+	return call(ctx, c.r, opCodeRepoStatuses, nil, q)
+}
+
 // Lifecycle asks a data node to decide one lifecycle request (a tool's create,
 // rename, settings change, archive, unarchive, delete, restore or protection,
 // or a live turn's hold), and raises this node's floors past the record it

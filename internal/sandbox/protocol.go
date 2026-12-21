@@ -419,6 +419,12 @@ type RunHandle struct {
 	// write into the box, and why, which its run does not search.
 	SearchedNotWritten []executorkeep.SearchedLeftOut
 
+	// HomeLeft is what the clear before the job's launch could not take out of
+	// its harness's home, a killed run's record of it lost, which the job's
+	// transcript says ([LaunchRecord.HomeLeft]); a later read takes it from
+	// the record, each valid pair once.
+	HomeLeft []HomeLeft
+
 	// BridgeHolderChanged says the job is collected for another node than the
 	// one that launched it: its seat moved since the launch, so a connection
 	// the node serving its bridge saw may have been lost with that node before
@@ -490,6 +496,43 @@ type Result struct {
 	ShellsStopped     []string
 	ShellsStoppedMore int
 
+	// Scheduled names the jobs the run scheduled in its harness's own
+	// scheduler that were still pending as it ended, by schedule and prompt,
+	// which a later run may fire where its harness keeps them; TimedOut names the work its
+	// harness's own time limit stopped before it finished. Each bounded as
+	// [BoundShells] bounds a shell's name, its More counting the rest, and set
+	// by a runner's collection off its harness's records; the run's report
+	// says both ([harnessLeftText]). No mark: neither is missing from the
+	// answer unsaid, its agent was told of a stop, and a job is the run's own.
+	Scheduled     []string
+	ScheduledMore int
+	TimedOut      []string
+	TimedOutMore  int
+
+	// Folded names the jobs of its harness's own scheduler whose fire its
+	// harness folded into the turn of a note the engine gave the run, by
+	// schedule and prompt: the agent read the prompt there, and no turn of the
+	// job's own ran. Dropped names the other jobs due then whose fires the
+	// harness may have dropped as it did so, and DroppedUnnamed says it may have
+	// dropped others the runner could not name. Bounded and set as [Scheduled];
+	// the run's report says them ([harnessLeftText]). No mark: the agent was
+	// not asked to act on them, and a job is the run's own.
+	Folded         []string
+	FoldedMore     int
+	Dropped        []string
+	DroppedMore    int
+	DroppedUnnamed bool
+
+	// NotesKept names, by the hook and what it said, each person's note its
+	// harness's own hook kept from the agent: the note was not delivered, and
+	// the run went on, as the hook is the person's own. Bounded and set as
+	// [Scheduled]; the run's report says them ([harnessLeftText]). No mark: a
+	// block that cut the agent's work short says so in its entry, and fails
+	// the run where no later turn carried that work on (Qwen Code's drained
+	// note, internal/sandbox/executor's qwenEvents).
+	NotesKept     []string
+	NotesKeptMore int
+
 	// SessionID is the harness session the run worked in, as its harness reported it
 	// or, where it reported nothing — or nothing shaped as a harness's session
 	// id — as the run's script recorded it before the harness started.
@@ -517,12 +560,12 @@ type Result struct {
 	// ([BoundFellBack]): the line it is read from is a file in the box.
 	FellBack string
 
-	// FellBackRefused says the run fell back ([Result.FellBack]) because its
-	// harness would not load the session's history, which its script judged
-	// before the harness started (Hermes Agent's alone, a history past its
-	// client's frame): [executorkeep.LossResumeRefused] rather than
-	// [executorkeep.LossRestoreFailed] ([finalNotContinued]). The box's word.
-	FellBackRefused bool
+	// FellBackRefusal is the loss under which the run's script refused the
+	// session before its harness started, where it fell back for that
+	// ([Result.FellBack], [ResumeRefuser]): its verdict's loss in place of
+	// [executorkeep.LossRestoreFailed] ([finalNotContinued]). "" where the
+	// script refused none. The box's word, as its runner's own loss.
+	FellBackRefusal executorkeep.Loss
 
 	// SearchSkipped is each of [RunRequest.Searched] the run's script did not
 	// take into its harness's store, by session id, and why: the box's word,
@@ -778,7 +821,7 @@ type Result struct {
 	StoppedAtCap bool
 
 	// TurnCapExceeded says the engine's count of the run, off its stream or
-	// the record that replaces it, shows more model requests than the round
+	// the record that replaces it, shows more agent steps than the round
 	// cap its launch handed it ([RunHandle.TurnCap],
 	// types.ExecutorErrorTurnCapExceeded): whatever held the cap in its box
 	// did not, so the run fails whatever it reported. Set by the runner's
@@ -1431,12 +1474,11 @@ type RunRequest struct {
 	// where Resume is: a run that starts a session is handed Brief.
 	FreshBrief string
 
-	// RefusedBrief is FreshBrief told under resume_refused, for a runner whose
-	// script starts a session of its own where its harness would not load the
-	// one continued ([ResumeRefuser]): the script hands it in FreshBrief's
-	// place on that verdict alone, so the model reads the loss the record
-	// says ([Result.FellBackRefused]). Empty for every other runner, and
-	// where FreshBrief is.
+	// RefusedBrief is FreshBrief told under the loss a runner's script refuses
+	// to resume a session under ([ResumeRefuser]): the script hands it in
+	// FreshBrief's place on that verdict alone, so the model reads the loss
+	// the record says ([Result.FellBackRefusal]). Empty for every other
+	// runner, and where FreshBrief is.
 	RefusedBrief string
 
 	Env map[string]string
@@ -1512,6 +1554,13 @@ type RunRequest struct {
 	// `Delivered:` line only for what it delivered somewhere else: a line
 	// for a push the record already names is the same delivery said twice.
 	ReportedRepos []string
+
+	// RepoConfig is the seat's trust in repositories' own config for the
+	// run's harness, with the key of each Gitlet repository the run is
+	// granted ([RepoConfigLaunch]). Nil where the harness loads no
+	// repository's config at a trusted digest, or the launch carries none: a
+	// runner whose harness does then loads no checkout's config.
+	RepoConfig *RepoConfigLaunch
 
 	// Skills are skills the run's harness is handed as its OWN — see [Skill]:
 	// written where the harness reads skills of its own, listed to its model

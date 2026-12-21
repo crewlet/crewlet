@@ -136,10 +136,12 @@ func reportedRun(t testing.TB, h executor.Harness, stream string) (*executor.Run
 	b.Put(p.ExitCode(), "0")
 	if h.Name() == executor.HermesName {
 		// ITS SESSION STORE BESIDE IT, asked through the box: as many answers
-		// as the plugin's record the stream carries holds responses, and the
-		// summary a run its round cap stopped asks for, which the store
-		// records and the plugin's record leaves out.
-		made := strings.Count(stream, `"crewlet.hermes_request"`) + strings.Count(stream, `"crewlet.round_cap"`)
+		// as the plugin's record the stream carries holds loop responses, and
+		// the summary a run its round cap stopped asks for, which the store
+		// records and the plugin's record leaves out; an auxiliary call leaves
+		// no row (measured on 0.23.3).
+		made := strings.Count(stream, `"crewlet.hermes_request"`) - strings.Count(stream, `"aux_task"`) +
+			strings.Count(stream, `"crewlet.round_cap"`)
 		b.Put(p.HermesRunStart(), fixtureSession+" 0\n")
 		b.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
 			if strings.Contains(cmd, "hcarry requests") {
@@ -168,6 +170,45 @@ func reportedRun(t testing.TB, h executor.Harness, stream string) (*executor.Run
 		b.Put(p.OpenCodeCount(), keptLine(strconv.Itoa(strings.Count(stream, `"type":"step_start"`))))
 	}
 	return runner, b
+}
+
+// A GROK COUNT THAT SHOWS NO STEP FAILS A CAPPED RUN: daemon logs that gained
+// answered requests and no agent's step, as a release that words the step's
+// line otherwise writes them, leave the run's turn count unknown, never 0 nor
+// the requests charged (5, past a cap of 3). The live watch never ends the
+// run for it; the collection fails a capped run, its cap not held and said so
+// in its error and transcript, and leaves an uncapped one the success it
+// reported. Neither counts the request record withheld.
+//
+// Mutation: read the unknown count as 0 or as the requests charged, or let a
+// capped run with it succeed, and a check goes red.
+func TestAGrokCountThatShowsNoStepFailsACappedRun(t *testing.T) {
+	t.Parallel()
+	for _, turnCap := range []int{3, 0} {
+		runner, b := reportedRun(t, executor.Grok{}, requestStreams[executor.GrokName](5))
+		b.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
+			if strings.Contains(cmd, "daemon-logs") {
+				return sandbox.ExecResult{Stdout: "unmarked\n"}, nil
+			}
+			return sandbox.ExecResult{}, nil
+		}
+		live, err := executor.Watch(runner, runner.Count(sandbox.RunHandle{TurnCap: 3})).Read(t.Context(), b)
+		if err == nil || live.PastCap(3) {
+			t.Errorf("the live read is %+v (%v), want no count and the run not past its cap", live, err)
+		}
+		res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{TurnCap: turnCap}, queue.NewAnswerBudget(nil))
+		if err != nil || res.TurnCapExceeded || len(res.Withheld) > 0 {
+			t.Errorf("cap %d: collected exceeded %v, withheld %v (%v); want no verdict and nothing withheld",
+				turnCap, res.TurnCapExceeded, res.Withheld, err)
+		}
+		const said = "its record of them showed answered requests and no agent's step, so its steps were not counted"
+		capped := turnCap > 0
+		if res.Success == capped || strings.Contains(res.Error, said) != capped ||
+			strings.Contains(res.Transcript, "this run's turn count is unknown") != capped {
+			t.Errorf("cap %d: collected success %v, %q, transcript %q; want a capped run failed with its cap "+
+				"not held, an uncapped one the success it reported", turnCap, res.Success, res.Error, res.Transcript)
+		}
+	}
 }
 
 // A RUN PAST ITS CAP NEVER COLLECTS AS A SUCCESS, for every runner: the
@@ -201,7 +242,7 @@ func TestARunPastItsTurnCapNeverCollectsAsASuccess(t *testing.T) {
 				}
 			}
 			res := collectCapped(t, h, stream(made), made-1)
-			want := fmt.Sprintf("the turn cap of %d was exceeded: the run made %d model requests", made-1, made)
+			want := fmt.Sprintf("the turn cap of %d was exceeded: the run took %d agent steps", made-1, made)
 			if res.Success || !res.TurnCapExceeded || res.RoundCapped || !strings.HasPrefix(res.Error, want) {
 				t.Fatalf("%d requests past a cap of %d: success %v, exceeded %v, capped %v, error %q; want %q first",
 					made, made-1, res.Success, res.TurnCapExceeded, res.RoundCapped, res.Error, want)
@@ -380,7 +421,7 @@ func TestAMuseRunEndedMidRequestCollectsItsRequests(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Collect: %v", err)
 	}
-	const want = "the turn cap of 3 was exceeded: the run made 4 model requests"
+	const want = "the turn cap of 3 was exceeded: the run took 4 agent steps"
 	if res.Success || !res.TurnCapExceeded || !strings.Contains(res.Error, want) {
 		t.Fatalf("a run ended mid-request with 4 traces under a cap of 3: success %v, exceeded %v, error %q; "+
 			"want %q", res.Success, res.TurnCapExceeded, res.Error, want)
@@ -549,5 +590,52 @@ func TestAKimiRunIsStoppedAtItsCapByItsDriversLineAlone(t *testing.T) {
 				t.Errorf("its gap is %q, want its sub-agent cut", res.SpendGapWhy)
 			}
 		})
+	}
+}
+
+// A HERMES AUXILIARY CALL IS SPEND, NEVER A STEP: a compression's summary
+// reaches the run's charge off the plugin's record, while the cap's count is
+// the responses the session store holds, where the summary leaves no row, so
+// a run of one step and one summary holds a cap of 1 and is charged both. The
+// box's count reads the store alone, never the plugin's record: the store's
+// stand-in here subtracts the summary itself, so the case holds the count to
+// the store by the command it asks, and hermes_carry.py's own count of a
+// compacted store is TestAHermesRunsStepsAreItsResponsesNotACompactionsCopies.
+//
+// Mutation: charge no auxiliary call, or count the plugin's record (the
+// summary counted as a step), and it goes red.
+func TestAHermesAuxiliaryCallIsSpendNeverAStep(t *testing.T) {
+	t.Parallel()
+	stream := streamOf(`{"type": "system", "subtype": "init", "model": "", "session_id": ""}`,
+		`{"type": "result", "session_id": "local-1", "exit_code": 0, "text": "done"}`,
+		`{"type":"crewlet.hermes_request","line":{"turn_id":"t_1","finish_reason":"stop",`+
+			`"usage":{"input_tokens":600,"output_tokens":7}}}`,
+		`{"type":"crewlet.hermes_request","line":{"aux_task":"compression",`+
+			`"usage":{"input_tokens":80004,"output_tokens":11}}}`)
+	runner, b := reportedRun(t, executor.Hermes{}, stream)
+	res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{TurnCap: 1}, queue.NewAnswerBudget(nil))
+	if err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	if res.TurnCapExceeded || !res.Success {
+		t.Errorf("one step and a summary under a cap of 1 collected exceeded %v, success %v: %q",
+			res.TurnCapExceeded, res.Success, res.Error)
+	}
+	if res.InputTokens != 600+80004 || res.OutputTokens != 7+11 {
+		t.Errorf("charged %d input and %d output tokens, want the step's and the summary's, 80604 and 18",
+			res.InputTokens, res.OutputTokens)
+	}
+	counted := 0
+	for _, e := range b.Execs() {
+		if !strings.Contains(e.Command, "hcarry requests") {
+			continue
+		}
+		counted++
+		if strings.Contains(e.Command, paths(b).HermesRecord()) {
+			t.Errorf("the count reads the plugin's record, where the summary is a line: %s", e.Command)
+		}
+	}
+	if counted == 0 {
+		t.Error("the collection never asked the session store for the run's steps")
 	}
 }

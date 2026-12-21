@@ -224,9 +224,9 @@ func (s *Decisions) audited(w http.ResponseWriter, r *http.Request, a auditCall,
 	return false
 }
 
-// publishAudit publishes a compliance read's runtime audit record, once what
-// was read opened and before it is answered: file is uuid.Nil for a read of
-// the transcript.
+// publishAudit publishes a compliance read's runtime audit record once what
+// was read opened, sent after its answer ([operator.AnswerFirst]): file is
+// uuid.Nil for a read of the transcript.
 func (s *Decisions) publishAudit(r *http.Request, a auditCall, owner, file uuid.UUID) {
 	ev := types.AssistantConversationRead{
 		ActorName: a.by.Name, ActorKind: string(a.by.Kind), OperatorID: a.by.OperatorID,

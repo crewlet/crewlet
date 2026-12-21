@@ -64,9 +64,21 @@ type LocalError struct {
 	// for a failure of the engine host's own — a directory it could not
 	// create — which is the node's fault to report as one.
 	class Why
+	// cause is the failure the box's refusals are classed by ([leftRoot],
+	// [refusedPath]), where the message words one: nil for most.
+	cause error
 }
 
 func (e *LocalError) Error() string { return e.msg }
+
+// Unwrap is the failure the message words, nil where there is none.
+func (e *LocalError) Unwrap() error { return e.cause }
+
+// localCausef is a [LocalError] wording cause: a directory a box's root would
+// not make, refused for where its way leads as a read of it is.
+func localCausef(cause error, format string, args ...any) error {
+	return &LocalError{msg: fmt.Sprintf(format, args...), cause: cause}
+}
 
 func (e *LocalError) why() (Why, bool) { return e.class, e.class != "" }
 
@@ -197,14 +209,26 @@ func (l boxLayout) openHome() (*os.Root, error) { return os.OpenRoot(l.home()) }
 func (l boxLayout) openRecords() (*os.Root, error) { return os.OpenRoot(l.records()) }
 
 // mkdirHome makes rel, and every directory above it, in the box's home,
-// through its root.
+// through its root. Something other than a directory on the way is refused
+// as what it is ([notDirOnWay]), as a read of a file beneath it is: looked at
+// first, since the root's MkdirAll makes a directory a link leading to nothing
+// names once it is beneath it, and again where the making failed.
 func (l boxLayout) mkdirHome(rel string) error {
 	home, err := l.openHome()
 	if err != nil {
 		return err
 	}
 	defer func() { _ = home.Close() }()
-	return home.MkdirAll(rel, hostbox.DirMode)
+	if refused := notDirOnWay(home, rel, true); refused != nil {
+		return refused
+	}
+	err = home.MkdirAll(rel, hostbox.DirMode)
+	if err != nil {
+		if refused := notDirOnWay(home, rel, true); refused != nil {
+			return refused
+		}
+	}
+	return err
 }
 
 // pidFile records the detached job's process group so teardown can reach it
@@ -1211,6 +1235,36 @@ func (l *Local) EngineHost() string {
 		return ""
 	}
 	return l.cli.hostAlias()
+}
+
+// BoxHome is the directory every box this backend makes keeps its home at or
+// under, known before one exists ([Manager.BoxHome]): a container's fixed
+// home; a direct box's fixed one where set, else the directory its boxes are
+// made in, as the host resolves it (each box's home lies below it).
+func (l *Local) BoxHome() string {
+	if l.opts.Placement == Container {
+		return DefaultHome
+	}
+	if l.opts.Home != "" {
+		return l.opts.Home
+	}
+	return resolvedPath(filepath.Join(l.root, "boxes"))
+}
+
+// resolvedPath is path with every link of its longest existing ancestor
+// resolved, the rest of it joined on as written: a directory not yet made
+// resolves as the one it will be made in.
+func resolvedPath(path string) string {
+	rest := ""
+	for at := filepath.Clean(path); ; at = filepath.Dir(at) {
+		if real, err := filepath.EvalSymlinks(at); err == nil {
+			return filepath.Join(real, rest)
+		}
+		if filepath.Dir(at) == at {
+			return filepath.Clean(path)
+		}
+		rest = filepath.Join(filepath.Base(at), rest)
+	}
 }
 
 // Create mints a box and, in container mode, starts the container behind it.

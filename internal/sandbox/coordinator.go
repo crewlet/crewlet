@@ -518,6 +518,14 @@ type CoordinatorOptions struct {
 	// nothing.
 	SteersEnded func(ctx context.Context, run PendingRun) error
 
+	// MeetsLeft takes an ending run out of every meet its row names
+	// ([PendingRun.Meets]): the engine records its seat left each, with how
+	// the run ended, and tells the rest. A STEP OF THE ENDING like
+	// SteersEnded, from the row alone, made before the record is deleted and
+	// repeated by a later attempt; it answers nothing, since a meet's word is
+	// best effort and never holds an ending. Nil leaves none.
+	MeetsLeft func(ctx context.Context, run PendingRun)
+
 	// SteersConfirmed publishes, as delivered, every note and wake item a hook's
 	// serve to the run's job is recorded as having handed over ([readByServeOf]),
 	// the engine claiming each wake. Called on every Claude Code box read, asked
@@ -846,6 +854,8 @@ type Coordinator struct {
 	steersEnded     func(ctx context.Context, run PendingRun) error
 	steersConfirmed func(ctx context.Context, run PendingRun, notes []RunNote)
 	wakesEnded      func(ctx context.Context, run PendingRun, wakes []RunNote)
+	// meetsLeft is [CoordinatorOptions.MeetsLeft].
+	meetsLeft func(ctx context.Context, run PendingRun)
 	// served is [CoordinatorOptions.Served].
 	served func(ctx context.Context, run PendingRun) []string
 	// seatCap is [CoordinatorOptions.SeatCap].
@@ -972,6 +982,9 @@ type Coordinator struct {
 	// conversations (seatcap.go). Under mu.
 	reserved map[string]int
 	heldRuns map[string]heldRun
+	// claims are the meets' claims this node holds, by claim id, each one of
+	// reserved's slots (meetclaim.go). Under mu.
+	claims map[uuid.UUID]*meetClaim
 	// waitingRuns is each run parked by `wait_for_run` this node counts, by
 	// turn: out of [Holding], its keys stay held while it waits, so its mail
 	// waits aside behind it (ADR-0176's amendment). Under mu.
@@ -1196,6 +1209,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		steersEnded:        opts.SteersEnded,
 		steersConfirmed:    opts.SteersConfirmed,
 		wakesEnded:         opts.WakesEnded,
+		meetsLeft:          opts.MeetsLeft,
 		served:             opts.Served,
 		seatCap:            opts.SeatCap,
 		readings:           opts.Readings,
@@ -1242,6 +1256,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		runs:         map[string]seatRuns{},
 		reserved:     map[string]int{},
 		heldRuns:     map[string]heldRun{},
+		claims:       map[uuid.UUID]*meetClaim{},
 		waitingRuns:  map[string]heldRun{},
 		freed:        map[string][]freedKey{},
 		asideFull:    map[string]bool{},
@@ -2057,7 +2072,7 @@ func (c *Coordinator) collectClaimed(ctx context.Context, run PendingRun) (Pendi
 	run.Launch.HarnessEnd = run.Launch.HarnessEnd.after(result.HarnessEnd)
 	// And why its box fell back, as the read recorded it too, for the verdict
 	// its turn's end says ([PendingRun.launchVerdict]): only ever set.
-	run.Launch.FellBackRefused = run.Launch.FellBackRefused || result.FellBackRefused
+	run.Launch.FellBackRefusal = cmp.Or(run.Launch.FellBackRefusal, result.FellBackRefusal)
 	run.Launch.Context = run.Launch.measured(result.LastRequest, run.LaunchID)
 	run.Launch.ResumedCount, run.Launch.CountProvider, run.Launch.CountRelease = run.Launch.counted(
 		result.ResumedCount, result.CountProvider, result.HarnessVersion)
@@ -2492,7 +2507,7 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	// same write.
 	c.markHarnessEnd(ctx, run, EndRead{End: result.HarnessEnd, Request: result.LastRequest,
 		Count: result.ResumedCount, CountProvider: result.CountProvider, CountRelease: result.HarnessVersion,
-		Next: result.NextRequest, FellBackRefused: result.FellBackRefused})
+		Next: result.NextRequest, FellBackRefusal: result.FellBackRefusal})
 	if err := box.Pause(ctx); err != nil {
 		log.WarnContext(ctx, "sandbox_pause_failed", "turn_id", run.TurnID, "error", err.Error())
 	} else if err := c.markBoxPaused(ctx, run); err != nil {
@@ -2682,8 +2697,8 @@ func cutShort(result Result, why, asked string) Result {
 // worded as the wall-clock cap: the two endings are told apart.
 func endedAtTurnCap(result Result, turnCap int, asked string) Result {
 	result.TurnCapExceeded, result.RoundCapped = true, false
-	return cutShort(result, fmt.Sprintf("the engine ended the run at its turn cap of %d model requests: while it "+
-		"worked, the engine's count of its record showed more requests than the cap allows, or the record held "+
+	return cutShort(result, fmt.Sprintf("the engine ended the run at its turn cap of %d agent steps: while it "+
+		"worked, the engine's count of its record showed more steps than the cap allows, or the record held "+
 		"lines too long to read that could hide them; what it had done by then is collected", turnCap), asked)
 }
 
@@ -5002,7 +5017,7 @@ func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, mayAsk, 
 		run, rowRead = current, true
 	}
 	var handed []string
-	reclaimed, announced, withdrawn, ended, named := false, false, false, false, false
+	reclaimed, announced, withdrawn, ended, named, leftMeets := false, false, false, false, false, false
 	for range endingRounds {
 		if run.answerOwed() {
 			owing, err := c.letGoAnswer(ctx, run)
@@ -5150,6 +5165,13 @@ func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, mayAsk, 
 					"recorded: %w", run.TurnID, err)
 			}
 			ended = true
+		}
+		// THE MEETS ITS ROW STILL NAMES are left, the rest told how it ended:
+		// best effort, as a colleague's answer is, so a meet's record never
+		// holds the run's ending. Once each attempt, harmless repeated.
+		if !leftMeets && c.meetsLeft != nil && len(run.Meets) > 0 {
+			c.meetsLeft(ctx, run)
+			leftMeets = true
 		}
 		if len(run.OwedEnd) > 0 {
 			if !mayAsk && c.keepsSessions() {
@@ -6353,6 +6375,7 @@ func (c *Coordinator) ReleaseSeat(handle string) {
 	maps.DeleteFunc(c.writing, func(_ string, w *runWrites) bool { return w.handle == handle })
 	// AND ITS SLOTS AND HELD RUNS with them: a recovery here counts afresh.
 	delete(c.reserved, handle)
+	c.dropMeetClaimsLocked(handle)
 	delete(c.freed, handle)
 	delete(c.asideFull, handle)
 	maps.DeleteFunc(c.heldRuns, func(_ string, r heldRun) bool { return r.handle == handle })
@@ -6426,6 +6449,7 @@ func runReport(run PendingRun, result Result) string {
 	if len(result.ShellsStopped) > 0 {
 		lines = append(lines, shellsStoppedText(result))
 	}
+	lines = append(lines, harnessLeftText(result)...)
 	switch {
 	case len(result.DeliveredRefs) > 0:
 		delivered := "Delivered: " + strings.Join(result.DeliveredRefs, ", ")
@@ -6526,6 +6550,10 @@ type AskedRun struct {
 	// having asked nothing else (waitover.go), never a person's answer.
 	Called        []types.CallReturned
 	CallsReturned bool
+
+	// Meet is what carried a run parked on a meet on ([PendingRun.MeetWait]):
+	// the message heard there, still sealed, or other mail; nil otherwise.
+	Meet *MeetHeard
 
 	// Refused is set where the question's outcome is no answer but the REFUSAL of a
 	// reply too large to be one ([PendingRun.AnswerRefusal]): what the run is told

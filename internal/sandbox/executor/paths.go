@@ -1474,6 +1474,25 @@ const saveTagBytes = 16
 // box's.
 func (p Paths) SessionDigests() string { return p.WorkDir() + "/session-digests" }
 
+// Launch is where the run's wrapper is written for the box's login shell to
+// source ([Runner.Start]): handed as an argument it would be held to the one
+// Linux takes (MAX_ARG_STRLEN, 128 KiB), which a launch under a long home
+// passes. A later launch's write replaces it by rename, so a wrapper still
+// reading this one reads it whole; removed by the clear before every run.
+func (p Paths) Launch() string { return p.WorkDir() + "/launch.sh" }
+
+// HarnessScript is where the harness's own script ([Harness.Script]) is
+// written for the wrapper to run as a file, `sh <path>`, for [Paths.Launch]'s
+// reason: it is nearly the whole launch. Written, replaced and cleared as
+// [Paths.Launch] is.
+func (p Paths) HarnessScript() string { return p.WorkDir() + "/harness.sh" }
+
+// ClearScript is where the clear before a launch writes each step that names
+// the home's paths for the box's shell to source ([sourced]), for
+// [Paths.Launch]'s reason. Its last, the removal of a prior run's files,
+// removes it too, its shell having it open.
+func (p Paths) ClearScript() string { return p.WorkDir() + "/clear.sh" }
+
 // Brief is where the brief is written for a harness that reads it on stdin
 // ([Output.BriefOnStdin]) rather than on its argv.
 func (p Paths) Brief() string { return p.WorkDir() + "/brief.md" }
@@ -1485,8 +1504,8 @@ func (p Paths) Brief() string { return p.WorkDir() + "/brief.md" }
 // session is never handed a brief written for a model that remembers.
 func (p Paths) FreshBrief() string { return p.WorkDir() + "/brief-fresh.md" }
 
-// RefusedBrief is where a run whose script refuses a session its harness would
-// not load has the fresh brief told under that refusal written
+// RefusedBrief is where a run whose script refuses to resume a session has the
+// fresh brief told under that refusal's loss written
 // ([sandbox.RunRequest.RefusedBrief]): its script hands it in [Paths.FreshBrief]'s
 // place on that verdict alone.
 func (p Paths) RefusedBrief() string { return p.WorkDir() + "/brief-refused.md" }
@@ -1636,3 +1655,7 @@ func (p Paths) GitHooks() string { return p.CommitAttribution() + "/hooks" }
 // treats its presence as the success signal. Under WorkDir for the same reason
 // the rest is.
 func (p Paths) Findings() string { return p.WorkDir() + "/findings.md" }
+
+// HomeStaged is where the engine stages a home file it writes through a link
+// for the box's shell to copy ([writeHome]).
+func (p Paths) HomeStaged() string { return p.WorkDir() + "/home-staged" }

@@ -75,6 +75,9 @@ func (e *Engine) maintenanceJobs() []maintenance.Job {
 	// THE FLEET'S MCP LISTINGS, which no age may forget: what a node that
 	// died or restarted left behind, and the schemas nothing names any more.
 	jobs = append(jobs, e.mcpListingJobs()...)
+	// AND THE TRUSTS IN A PURGED GITLET REPOSITORY'S CONFIG, which no age
+	// may forget either: a trust holds until withdrawn (repoconfigsweep.go).
+	jobs = append(jobs, e.repoConfigTrustJobs()...)
 	if fleet := e.backends.Fleet; fleet != nil {
 		// The coordination store expires buckets on age, which cannot tell
 		// an OPEN channel from a closed one, so closing an idle ask and
@@ -98,6 +101,11 @@ func (e *Engine) maintenanceJobs() []maintenance.Job {
 				jobs = append(jobs, maintenance.ChannelJobs(sweeper)...)
 			}
 		}
+		// AND THE MEETS BETWEEN SEATS, for the channels' reason: an open meet
+		// goes quiet without closing, and its record has no age. The engine,
+		// not the store, closes one, because its close is the engine's word
+		// to every seat in it (meetclose.go).
+		jobs = append(jobs, maintenance.MeetJobs(meetSweep{e: e})...)
 		// AND THE COORDINATION STORE'S OWN REMOVAL MARKERS, for the
 		// channels' reason: their buckets have no age, so a marker stays
 		// unless a decision removes it, and every listing that meets one

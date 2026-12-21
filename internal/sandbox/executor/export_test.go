@@ -21,6 +21,33 @@ import (
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
+// ClearOf is the script box's clear wrote for its shell to source
+// ([Paths.ClearScript]), failing t where none was written and sourced.
+func ClearOf(t testing.TB, box *sandbox.FakeSandbox) string {
+	t.Helper()
+	p := PathsFor(box)
+	sourced := slices.ContainsFunc(box.Execs(), func(e sandbox.FakeExec) bool {
+		return e.Command == ". "+shellword.Quote(p.ClearScript())
+	})
+	script, err := box.ReadFile(t.Context(), p.ClearScript())
+	if !sourced || err != nil {
+		t.Fatalf("the clear's script was sourced %v, reads %d bytes (%v)", sourced, len(script), err)
+	}
+	return string(script)
+}
+
+// ClearedPaths is the quoted paths a clear removes, each whatever a run left
+// there ([clearLaunchFiles]), run alone or within a command
+// ([Runner.ClearArtifacts]); false where cmd holds no such clear.
+func ClearedPaths(cmd string) ([]string, bool) {
+	_, list, ok := strings.Cut(cmd, "cl=0; clo=; for f in ")
+	if !ok {
+		return nil, false
+	}
+	list, _, ok = strings.Cut(list, "; do ")
+	return strings.Fields(list), ok
+}
+
 // GoneFunction is the script text defining `gone` ([goneFunction]).
 const GoneFunction = goneFunction
 
@@ -80,7 +107,7 @@ const NoteHelperUname = noteHelperUname
 const ClaudeResultModelsMax = claudeResultModelsMax
 
 // OpenCodeTimes is the waits a timed case runs a run's script at
-// ([OpenCodeCommandTimed]); a field left zero is [OpenCode.Command]'s own.
+// ([OpenCodeScriptTimed]); a field left zero is [OpenCode.Script]'s own.
 type OpenCodeTimes struct {
 	// Listen is how long the script waits for its server to listen, MCP for
 	// its MCP servers to connect, Sync how often it exports a login it was
@@ -93,17 +120,17 @@ type OpenCodeTimes struct {
 	Clock string
 }
 
-// OpenCodeCommandTimed is [OpenCode.Command] with the script run at times —
+// OpenCodeScriptTimed is [OpenCode.Script] with the script run at times —
 // for the cases about a wait running out, a sync coming round or a stop that
 // must not wait, at lengths a test can tell apart.
-func OpenCodeCommandTimed(req sandbox.RunRequest, session Session, paths Paths, times OpenCodeTimes) string {
+func OpenCodeScriptTimed(req sandbox.RunRequest, session Session, paths Paths, times OpenCodeTimes) string {
 	run := openCodeRunTimes()
-	return "sh -c " + shellword.Quote(openCodeScript(req, session, paths, openCodeTimes{
+	return openCodeScript(req, session, paths, openCodeTimes{
 		listen: cmp.Or(times.Listen, run.listen), mcp: cmp.Or(times.MCP, run.mcp),
 		sync: cmp.Or(times.Sync, run.sync), stop: cmp.Or(times.Stop, run.stop),
 		call: cmp.Or(times.Call, run.call), sessionCall: cmp.Or(times.SessionCall, run.sessionCall),
 		clock: cmp.Or(times.Clock, run.clock),
-	}))
+	})
 }
 
 // RecordStart is where the run a session record names began in its session,
@@ -165,13 +192,13 @@ func RelayPrologue() string { return relayPrologue() }
 // step ([endHarness]).
 func EndHarness(first string) string { return endHarness(first) }
 
-// ClaudeCodeCommandTimed is [ClaudeCode.Command] with the harness given stop to
+// ClaudeCodeScriptTimed is [ClaudeCode.Script] with the harness given stop to
 // go once its run is asked to end, rather than [sandbox.JobStopGrace]: for the
 // cases about a harness that outlives its grace, at a length a test can wait
 // out.
-func ClaudeCodeCommandTimed(req sandbox.RunRequest, session Session, paths Paths, configPath string,
+func ClaudeCodeScriptTimed(req sandbox.RunRequest, session Session, paths Paths, configPath string,
 	stop time.Duration) string {
-	return "sh -c " + shellword.Quote(claudeScript(req, session, paths, configPath, stop))
+	return claudeScript(req, session, paths, configPath, stop)
 }
 
 // ClaudeProjectDir is the project directory every Claude Code run in a box
@@ -633,6 +660,28 @@ func QwenRecallParts(p Paths) (start, read string) {
 	return qwenRecallStart(p), qwenLocate(p) + "\n" + qwenLost() + qwenRecallRead()
 }
 
+// ClaudeMemoryEvent is the type of the line that says a run's memory selector ran.
+const ClaudeMemoryEvent = claudeMemoryEvent
+
+// ClaudeMemorySeen is where a run's script notes its memory selector's traces.
+func (p Paths) ClaudeMemorySeen() string { return p.claudeMemorySeen() }
+
+// ClaudeMemoryLooks is where a run's selector watcher keeps its looks.
+func (p Paths) ClaudeMemoryLooks() string { return p.claudeMemoryLooks() }
+
+// ClaudeClear is the clear of every file and directory a Claude Code run
+// leaves of its own ([Runner.ClearArtifacts]), run alone.
+func (p Paths) ClaudeClear() string {
+	return "(" + clearLaunchFiles(p.WorkDir(), append(ClaudeCode{}.artifactFiles(p), ClaudeCode{}.artifactDirs(p)...)...) + ")"
+}
+
+// ClaudeMemoryIndex is where Claude Code keeps the seat's memory index.
+func (p Paths) ClaudeMemoryIndex() string { return p.claudeMemoryDir() + "/" + claudeMemoryIndex }
+
+// MemoryAnnounced is where a launch names its harness's memory directory for
+// the run's script ([Paths.memoryAnnounced]).
+func (p Paths) MemoryAnnounced() string { return p.memoryAnnounced() }
+
 // UnansweredMark is the line that says a request had no answer when its run ended.
 const UnansweredMark = unansweredMark
 
@@ -652,7 +701,11 @@ func recordParts(t *testing.T, h Harness, p Paths, session string) (before, afte
 	s := "s=" + q(session) + "\n"
 	switch h.Name() {
 	case ClaudeCodeName:
-		return s + "printf 'id %s\\n' \"$s\" > " + q(p.SessionRecord()) + "\n" + claudeTotalsRead + claudeTotalsBefore(p),
+		// The release as `claude --version` prints it, the newest read or
+		// crrelease's where a case sets one, so no case runs the machine's claude.
+		return s + "claude() { echo \"${crrelease:-2.1.330} (Claude Code)\"; }\n" + claudeRelease +
+				"printf 'id %s\\n' \"$s\" > " + q(p.SessionRecord()) + "\n" + claudeTotalsRead +
+				claudeMemorySelected(p) + claudeTotalsBefore(p),
 			"claudeended() {\n" + claudeEndedRead(p) + "\n}\nclaudeended\n"
 	case CodexName:
 		// The record, as the launch writes it before the run: a sub-agent's
@@ -682,7 +735,15 @@ func recordParts(t *testing.T, h Harness, p Paths, session string) (before, afte
 // OverConditions is each runner's [overWatch] condition judged by its stream
 // alone, by harness.
 func OverConditions(p Paths) map[string]string {
-	return map[string]string{ClaudeCodeName: claudeOver(p), Copilot{}.Name(): copilotOver(p), Grok{}.Name(): grokAgents(p) + grokTurns(p) + grokOver(p)}
+	defs, cond := GrokWatch(p)
+	return map[string]string{ClaudeCodeName: claudeOver(p), Copilot{}.Name(): copilotOver(p), Grok{}.Name(): defs + cond}
+}
+
+// GrokWatch is Grok Build's [overWatch] condition apart from the functions it
+// calls: a case acts between their definition, which takes the log's size at
+// the launch, and a look.
+func GrokWatch(p Paths) (defs, cond string) {
+	return grokAgents(p) + grokTurns(p) + sinceShell(openCodeClock), grokOver(p)
 }
 
 // GrokOverStores puts a main session's store whose agent has answered its
@@ -695,6 +756,16 @@ func GrokOverStores(t *testing.T, p Paths, dir string) string {
 		t.Fatal(err)
 	}
 	return grokNodeRuntime(t)
+}
+
+// GrokCaptureJob puts in p's memory-v2 a workspace's database holding one
+// capture job of status, on the node of runtime (GrokOverStores).
+func GrokCaptureJob(t *testing.T, p Paths, runtime, status string) {
+	t.Helper()
+	grokMemoryDB(t, runtime+"/build/node/bin/node",
+		p.GrokHome()+"/memory-v2/workspaces/box-0a1b2c3d", true,
+		"INSERT INTO capture_sessions(session_id, safe_session) VALUES ('s', 's')", "INSERT INTO capture_jobs(job_id, session_id, "+
+			"from_turn, through_turn, status) VALUES ('cap_1', 's', 0, 0, '"+status+"')")
 }
 
 // OverScript is a script that runs harness as a runner's does, ended under
@@ -741,3 +812,20 @@ func MeasuredApart(t *testing.T) bool { return measuredApart(t) }
 
 // RequireApart is requireApart, for a case outside the package.
 func RequireApart(t testing.TB) { requireApart(t) }
+
+// HoldHelper is holdHelper, a stand-in hold client, for a case outside the
+// package; HoldHeard is holdHeard, what it logged.
+func HoldHelper(t *testing.T, words ...string) (helper, log string) { return holdHelper(t, words...) }
+
+// LocalImportsStaged is localImportsStaged, for a case outside the package.
+func LocalImportsStaged(t *testing.T, box interface {
+	ReadFile(context.Context, string) ([]byte, error)
+}, entry string, source []byte) {
+	t.Helper()
+	localImportsStaged(t, box, entry, source)
+}
+
+// HoldHeard is holdHeard, for a case outside the package.
+func HoldHeard(t *testing.T, log string) (started map[string]any, lines []map[string]any) {
+	return holdHeard(t, log)
+}

@@ -23,6 +23,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/browserapi"
 	"github.com/crewlet/crewlet/internal/api/mcpapi"
 	"github.com/crewlet/crewlet/internal/api/queries"
+	"github.com/crewlet/crewlet/internal/api/repoconfigapi"
 	"github.com/crewlet/crewlet/internal/api/stream"
 	"github.com/crewlet/crewlet/internal/api/webhooks"
 	"github.com/crewlet/crewlet/internal/atlassian"
@@ -128,6 +129,9 @@ type fakeRuntime struct {
 	// api.New refuses one beside no run records, which a case names in its
 	// Sources.Sandbox.
 	controls browserapi.Controls
+	// trusts is the fleet's record of the seats' trusted repository
+	// configs, none by default: its routes answer unavailable.
+	trusts repoconfigapi.Store
 
 	// presenceHangs makes Fleet's presence read one that never returns on
 	// its own, the way a wedged broker's key scan does: it answers only
@@ -280,6 +284,9 @@ func (f *fakeRuntime) AgentAccess() queries.AgentAccess { return nil }
 func (f *fakeRuntime) MCPApprovals() mcpapi.Approvals  { return nil }
 func (f *fakeRuntime) GrowthCards() mcpapi.GrowthCards { return nil }
 func (f *fakeRuntime) MCPAccepted() api.AcceptedStore  { return nil }
+
+// RepoConfigTrusts is the case's record of trusts, none where it sets none.
+func (f *fakeRuntime) RepoConfigTrusts() repoconfigapi.Store { return f.trusts }
 
 // MCPValues is a secret store over a memory fleet of its own: what a stored
 // value does is held by mcpapi's own suite.

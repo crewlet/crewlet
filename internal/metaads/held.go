@@ -125,7 +125,7 @@ func beforesDigest(pr prepared) string {
 // ready is a write made concrete, read and classed, and for spend checked
 // against the caps.
 func (p *Product) ready(ctx context.Context, call growth.Call) (prepared, error) {
-	m, err := p.concrete(ctx, call.Handle, call.Tool, call.Args)
+	m, err := p.concrete(ctx, call)
 	if err != nil {
 		return prepared{}, err
 	}
@@ -418,7 +418,7 @@ func (p *Product) Apply(ctx context.Context, call growth.Call, approved string) 
 		return nil, growth.Refuse(growth.RefusedForbidden, call.Tool+" is made at once, never as an approved call. "+
 			"No call was made.")
 	}
-	m, err := p.concrete(ctx, call.Handle, call.Tool, call.Args)
+	m, err := p.concrete(ctx, call)
 	rec := heldRecord(call, m, err == nil)
 	if held {
 		if aerr := p.allow(ctx, rec, call.Approver); aerr != nil {
@@ -607,7 +607,7 @@ func (p *Product) Denied(ctx context.Context, call growth.Call) error {
 	if call.Approver == "" || call.Approver == engineActor {
 		step, answerer = growth.StepLapsed, ""
 	}
-	m, err := p.concrete(ctx, call.Handle, call.Tool, call.Args)
+	m, err := p.concrete(ctx, call)
 	rec := heldRecord(call, m, err == nil)
 	rec.Answerer = answerer
 	p.note(ctx, step, rec)

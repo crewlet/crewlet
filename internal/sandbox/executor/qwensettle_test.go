@@ -15,8 +15,12 @@ import (
 
 // qwenTask is one entry of Qwen Code's list of a session's tasks (0.28.4).
 func qwenTask(kind, call, status string) map[string]any {
-	if kind == "shell" {
+	switch kind {
+	case "shell":
 		return map[string]any{"kind": kind, "id": call, "label": "make watch", "description": "make watch", "status": status}
+	case "monitor":
+		return map[string]any{"kind": kind, "id": call, "label": "watch the deploy", "description": "watch the deploy",
+			"command": "tail -f deploy.log", "status": status}
 	}
 	return map[string]any{"kind": kind, "id": "general-purpose-" + call, "toolUseId": call, "isBackgrounded": true, "status": status}
 }
@@ -44,13 +48,14 @@ func qwenLeft(t *testing.T, background map[string]any) (run *qwenHelperRun, stre
 // A QWEN RUN IS OVER ONCE EVERY SUB-AGENT IT LEFT IN THE BACKGROUND HAS
 // REPORTED TO ITS MAIN AGENT, WHATEVER SHELL STILL RUNS: in a turn of its own,
 // the last of which holds the answer, or inside one under way. A cancelled one is
-// told of nowhere, a paused one is marked and a shell named, none waited for.
+// told of nowhere, a paused one is marked and a shell or a monitor named, none
+// waited for.
 //
-// Mutations, each red: end at the turn's end; wait on a paused sub-agent, a
-// stopped one's notice or a shell; take an end as told before its notice, or the
-// end of more work by the notice before it; wait for a turn where the notice came
-// inside one; keep Qwen Code's own words in the answer; lose the first answer
-// where the cap ended the turn.
+// Mutations, each red: end at the turn's end; leave a monitor unnamed; wait on a
+// paused sub-agent, a stopped one's notice or a shell; take an end as told before
+// its notice, or the end of more work by the notice before it; wait for a turn
+// where the notice came inside one; keep Qwen Code's own words in the answer;
+// lose the first answer where the cap ended the turn.
 func TestAQwenRunWaitsForItsBackgroundSubAgents(t *testing.T) {
 	t.Parallel()
 	type turn = map[string]any
@@ -95,6 +100,8 @@ func TestAQwenRunWaitsForItsBackgroundSubAgents(t *testing.T) {
 			asks: []ask{{"tasks": []any{completed, qwenTask("shell", "bg_1", "running")}, "turns": heard}}},
 		"a shell alone": {asked: 1, text: "Final answer.", shells: []string{"make watch"},
 			asks: []ask{{"tasks": []any{qwenTask("shell", "bg_1", "running")}}}},
+		"a monitor beside a shell": {asked: 1, text: "Final answer.", shells: []string{"make watch", "watch the deploy"},
+			asks: []ask{{"tasks": []any{qwenTask("shell", "bg_1", "running"), qwenTask("monitor", "mon_0123456789abcdef", "running")}}}},
 		"one the cap kept from its main agent": {launched: []string{"c1"}, asked: 2, text: "Final answer.", capped: true, gap: types.SubagentCut,
 			asks: []ask{{"tasks": []any{completed}, "turns": []turn{{"toolUseId": "c1", "reason": "max_turn_requests"}}}}},
 	} {

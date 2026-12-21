@@ -496,6 +496,7 @@ func serviceInstruments() []Instrument {
 				"`capture_late`, `release_floor`, `box_refused`, " +
 				"`restore_failed`, `box_lost`, and the deliberate " +
 				"`context_exhausted`, `request_refused`, `resume_refused`, " +
+				"`roots_withheld`, `history_too_large`, " +
 				"`harness_changed`, `budget_floor`, `entry_changed`, `node_memory`), " +
 				"`instead` " +
 				"(`fresh`, a session of its " +
@@ -505,7 +506,7 @@ func serviceInstruments() []Instrument {
 				"`unread`, kept and not read, which the launch's " +
 				"`executor_session_summary_unhanded` line says why of). Every launch that had a session " +
 				"to continue is also an event of the `session_carry` " +
-				"objective, bad for every reason but the deliberate seven. A " +
+				"objective, bad for every reason but the deliberate nine. A " +
 				"rising fault is read beside the launch's " +
 				"`executor_session_not_continued` and the capture's " +
 				"`executor_session_not_kept` lines, which name it.",
@@ -536,7 +537,7 @@ func serviceInstruments() []Instrument {
 				"show; `event_stream`; `whole_piece`, the result, report, session " +
 				"record or another file read whole; `session_record`, a harness's " +
 				"record walked for its notes and newest summary; `request_record`, a " +
-				"harness's own record of its requests, counted against the turn cap) and `reason` " +
+				"harness's own record of its agent steps, counted against the turn cap) and `reason` " +
 				"(`bound`, the error stream's read ran out of time first; `refused`, the redaction " +
 				"stream refused the text; `changed`, the file was cut or written over " +
 				"while it was read, or read short; `grown`, a file read whole grew " +
@@ -740,7 +741,7 @@ func serviceInstruments() []Instrument {
 				"`seat.steer`, `mcpbridge.open`, `mcpbridge.frame`, " +
 				"`assistant.replay`, `assistant.stop`, `fleet.broker`, " +
 				"`browser.view`, `browser.input`, `sandbox.box_read`, " +
-				"`sandbox.box_archive`). Each costs " +
+				"`sandbox.box_archive`, `meet.claim`). Each costs " +
 				"about 20 bytes until its window ends, and there is no cap, so " +
 				"the count is the channel's request rate times its window: a " +
 				"climb with flat traffic is ids held past their window, and a " +

@@ -39,6 +39,7 @@ type CodeServer interface {
 	Read(ctx context.Context, q gitlet.ReadQuery) (gitlet.ReadAnswer, error)
 	QueueDue(ctx context.Context, q gitlet.QueueDueQuery) (gitlet.QueueDueAnswer, error)
 	TurnsMovedCode(ctx context.Context, q gitlet.TurnsMovedQuery) (map[string]bool, error)
+	RepoStatusesOf(ctx context.Context, q gitlet.RepoStatusQuery) (map[string]gitlet.RepoStatus, error)
 	ResolveRef(ctx context.Context, q gitlet.RefQuery) (gitlet.RefAnswer, error)
 	Lifecycle(ctx context.Context, r gitlet.LifecycleRequest) (gitlet.LifecycleResult, error)
 }
@@ -363,6 +364,18 @@ var opCodeTurnsMoved = define("code.turns_moved", opRead, codeDomain, false,
 		}
 		moved, err := b.Code.TurnsMovedCode(ctx, q)
 		return moved, ranNothing(err)
+	}).perAsked()
+
+// opCodeRepoStatuses is the status of each repository a set names by id,
+// read linearizably: the engine's sweep of trusts in a purged repository's
+// config, which names no asker.
+var opCodeRepoStatuses = define("code.repo_statuses", opRead, codeDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, q gitlet.RepoStatusQuery) (map[string]gitlet.RepoStatus, error) {
+		if b.Code == nil {
+			return nil, errNoHalf
+		}
+		statuses, err := b.Code.RepoStatusesOf(ctx, q)
+		return statuses, ranNothing(err)
 	}).perAsked()
 
 // opCodeResolveRef is one ref of one repository at the level the query names,

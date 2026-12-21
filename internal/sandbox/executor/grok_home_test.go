@@ -60,7 +60,7 @@ func grokLoads(t *testing.T) {
 	bridge := map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP, URL: "http://127.0.0.1:1/mcp"}}
 	for run := range 2 {
 		if run > 0 {
-			if err := runner.ClearArtifacts(t.Context(), box); err != nil {
+			if _, err := runner.ClearArtifacts(t.Context(), box); err != nil {
 				t.Fatal(err)
 			}
 		}

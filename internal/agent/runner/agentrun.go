@@ -111,8 +111,8 @@ type AgentRunRequest struct {
 	// starts a session of its own. Nil from a runner that tells none.
 	FreshFor func(verdict *executorkeep.NotContinued) sandbox.FreshBrief
 
-	// RefusedFor is Brief told under the resume_refused a box that refuses a
-	// session at its script stamps (sandbox's LaunchRequest.RefusedFor): kept
+	// RefusedFor is Brief told under the loss a box that refuses a session at
+	// its script stamps (sandbox's LaunchRequest.RefusedFor): kept
 	// apart from FreshFor's, and published as the run's prompt where its box
 	// says it refused ([SessionDecision.Refusal]). Nil from a runner that
 	// tells none.
@@ -825,20 +825,6 @@ func (r *Runner) seatMemory(ctx context.Context) prompts.SeatMemory {
 		return n.SeatMemory(ctx)
 	}
 	return prompts.SeatMemory{}
-}
-
-// HoldAsker is an [AgentLauncher] that says whether a harness of the seat's
-// executor chain asks what becomes of the work its agent leaves running
-// ([prompts.ExecutorInput.AsksHold]), asked as [MemoryTeller] is. OPTIONAL: a
-// launcher without it has none that does.
-type HoldAsker interface {
-	AsksHold(ctx context.Context) bool
-}
-
-// asksHold is the launcher's [HoldAsker] answer, false where it has none.
-func (r *Runner) asksHold(ctx context.Context) bool {
-	a, ok := r.cfg.Launcher.(HoldAsker)
-	return ok && a.AsksHold(ctx)
 }
 
 // HoldingsAsker is an [AgentLauncher] that reads which of a round's calls the

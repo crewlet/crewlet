@@ -1752,6 +1752,7 @@ type Fleet interface {
 	Budgets
 	Plane
 	Channels
+	Meets
 	Follows
 	ChatReads
 	HomeBoards
@@ -1799,6 +1800,7 @@ type Fleet interface {
 	StorageCounts
 	UsageTotalsRecords
 	MCPAccepted
+	RepoConfigTrusts
 	PositionRegister
 	HoldRegister
 	FloorRegister

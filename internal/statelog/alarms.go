@@ -1962,20 +1962,20 @@ var table = []rule{
 		// the node holds what it sized.
 		kind:  KindReadingCountsOver,
 		local: true,
-		title: "Counting agents' requests outgrows a server's memory",
-		person: "Counting the requests of agents with large request caps holds more memory than this " +
-			"server set aside. Give it more memory, or lower the caps.",
+		title: "Counting capped runs outgrows a server's memory",
+		person: "Counting steps or requests of agents with large turn caps holds more memory than this " +
+			"server set aside. Give it more, or lower the caps.",
 		fires: func(r Reading) (string, bool) {
 			return fmt.Sprintf("the counts of %d capped run(s) hold %s, past the %s budget of this node's "+
 					"readings of its runs", r.ReadingCounts, bytesHuman(r.ReadingCountsHeld),
 					bytesHuman(r.ReadingBudget)),
 				r.ReadingBudget > 0 && r.ReadingCountsHeld > r.ReadingBudget
 		},
-		remedy: "A capped run's request count is never let go while it runs: past the budget, the node " +
+		remedy: "A capped run's count is never let go while it runs: past the budget, the node " +
 			"lets go of its runs' readings and keeps each capped run's count alone, which is charged about " +
-			"76 bytes a request it counted on a base of about 68 KB, bounded by the run's cap. Give the node " +
+			"76 bytes a step or request it counted on a base of about 68 KB, bounded by the run's cap. Give the node " +
 			"more memory (the readings' budget is sized with its memory lines) and restart it, or lower " +
-			"the round caps of the seats it runs (role.sandbox.max_turns, " +
+			"the turn caps of the seats it runs (role.sandbox.max_turns, " +
 			"providers.sandbox.default_max_turns). Each crossing is counted on " +
 			"crewlet.executor.readings.counts_over_budget and logged as " +
 			"sandbox_reading_counts_over_budget. See docs/concepts/code-sandbox.md, What ends a run.",

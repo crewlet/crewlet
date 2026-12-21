@@ -82,8 +82,8 @@ func (e *Engine) followCompany(ctx context.Context, c *Company) []string {
 		// State keyed on a seat, model or server this company removed goes
 		// with it: seatpause.go, accessreview.go (so a reused handle starts
 		// with no review), boxuse.go, modelretry.go, mcprestart.go,
-		// mcpcheck.go, ssh.go (the SSH tests), modelcheckrun.go and
-		// devicesignin.go.
+		// mcpcheck.go, ssh.go (the SSH tests), modelcheckrun.go,
+		// devicesignin.go and repoconfigsweep.go.
 		e.clearRemovedSeatPauses(ctx, c)
 		e.liftChangedFailurePauses(ctx, c)
 		e.clearRemovedConversationHolds(ctx, c)
@@ -97,6 +97,7 @@ func (e *Engine) followCompany(ctx context.Context, c *Company) []string {
 		e.clearRemovedSSHTests(ctx, c)
 		e.clearRemovedModelChecks(ctx, c)
 		e.clearRemovedDeviceSignIns(ctx, c)
+		e.clearRemovedRepoConfigTrusts(ctx, c)
 		steps = append(steps, "mailboxes")
 	}
 

@@ -203,6 +203,9 @@ var (
 	// mailboxes' buckets: a seat handle or two ([iam.MaxLogin]), a reason
 	// word ([coord.MaxFollowReasonBytes]), a count and instants.
 	chatterHolding = holding{rest: smallValue}
+	// meetsHolding is the meets bucket's: a meet's record, which names no
+	// words, at most coord.MaxMeetParticipants seats each at its bounds.
+	meetsHolding = holding{rest: smallValue}
 	// objectsHolding is the objects bucket's: the agreed store's identity,
 	// 13,292 bytes at most (internal/config's S3 bounds), and the
 	// collector's and the trash reaper's reports, each cut to fit.
@@ -275,6 +278,7 @@ var (
 		{keys: coord.DocumentFilter(coord.ConversationHoldClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.ModelRetryClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.MCPAcceptedClass), class: smallValue},
+		{keys: coord.DocumentFilter(coord.RepoConfigTrustClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.MCPRestartClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.SSHTestClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.IssueReportClass), class: smallValue},

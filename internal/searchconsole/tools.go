@@ -103,7 +103,9 @@ func toolDefs(ops []growth.Operation) []growth.Tool {
 			}, "site", "url")},
 		{Name: toolVerificationToken, Class: growth.ClassRead, Operations: []string{"siteVerification.webResource.getToken"},
 			Description: "Get the token that proves this agent's Google identity owns a property, and where " +
-				"to place it; then search_console_verify_site.",
+				"to place it. Verifying the property with it is an admin-class call, held for an administrator's " +
+				"approval.",
+			Then:       toolVerifySite,
 			Parameters: toolschema.Object(map[string]any{"site": siteArg(), "method": method}, "site", "method")},
 		{Name: toolSitemapSubmit, Class: growth.ClassOperate, Operations: []string{"webmasters.sitemaps.submit"},
 			Description: "Submit a sitemap to a property, or submit it again so Google fetches it again. " +

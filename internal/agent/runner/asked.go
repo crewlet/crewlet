@@ -76,6 +76,11 @@ type Asked struct {
 	Called        []types.CallReturned
 	CallsReturned bool
 
+	// Meet is what carried a run parked in a meet on, where the engine did
+	// ([MeetHeard]): told as a colleague's message there, or as other mail,
+	// never as a person's answer ([Asked.meetContinuation]). Nil otherwise.
+	Meet *MeetHeard
+
 	// returned is each of Called as the round's log keeps it, by place, on
 	// the relaunch's own copy ([Asked.withReturned]); nil where the log keeps
 	// it no longer.
@@ -308,6 +313,9 @@ func (a Asked) answerContinuation(b provenance.Boundary) string {
 	if a.Refused != nil {
 		return a.refusedContinuation(b)
 	}
+	if a.Meet != nil {
+		return a.meetContinuation(b)
+	}
 	if a.Waited != nil {
 		return "## The run you waited for has left its seat\n\n" + a.waited(b, "You") + "\n\n" +
 			"Carry on with the task from where you stopped, with this in mind, and finish it as the task asks."
@@ -359,6 +367,9 @@ func (a Asked) Reseed(b provenance.Boundary) string {
 func (a Asked) answerReseed(b provenance.Boundary) string {
 	if a.Refused != nil {
 		return a.refusedReseed(b)
+	}
+	if a.Meet != nil {
+		return a.meetReseed(b)
 	}
 	if a.Waited != nil {
 		return "## A run before you on this task waited for another run, which has left its seat\n\n" +

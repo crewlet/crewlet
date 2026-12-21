@@ -26,7 +26,28 @@ const (
 	qwenLimitEvent   = "crewlet_qwen_limit"
 	qwenShellsEvent  = "crewlet_qwen_shells"
 	qwenEndEvent     = "crewlet_qwen_end"
+	// qwenScheduledEvent names the jobs the run scheduled with Qwen Code's own
+	// scheduler that were still pending as it ended (qwen_helper.mjs, Schedule).
+	qwenScheduledEvent = "crewlet_qwen_scheduled"
+	// qwenSaidEvent is a note of the engine's said to a held run as a prompt of
+	// its own: its turn's first words start the answer over. qwenCrossedEvent
+	// is a scheduled fire, a cron job's or a wakeup's, whose turn crossed such
+	// a note (qwen_helper.mjs, crossings).
+	qwenSaidEvent    = "crewlet_qwen_said"
+	qwenCrossedEvent = "crewlet_qwen_crossed"
+	// qwenKeptEvent is a person's note a hook of the person's own kept from the
+	// model, by the hook and what it said: not delivered, and the run went on
+	// (qwen_helper.mjs, block). It comes before Qwen Code's notice of the
+	// block, which starts with qwenBlockedNotice.
+	qwenKeptEvent = "crewlet_qwen_kept"
+	// qwenEngineEndEvent is the engine's end of a held run, as the helper
+	// starts to stop what the run left running (qwen_helper.mjs, holdSettle).
+	qwenEngineEndEvent = "crewlet_qwen_engine_end"
 )
+
+// qwenBlockedNotice starts the chunk, with no _meta, in which Qwen Code says a
+// UserPromptSubmit hook kept a prompt from the model (measured on 0.28.4).
+const qwenBlockedNotice = "\u2717 **UserPromptSubmit blocked**"
 
 // qwenEndTurn is the stopReason of a turn Qwen Code finished: the one success.
 const qwenEndTurn = "end_turn"
@@ -66,8 +87,20 @@ type qwenLineWire struct {
 	// own on its background subagents followed it.
 	BriefReason json.RawMessage `json:"brief_reason"`
 	Error       json.RawMessage `json:"error"`
-	// Shells is the background shells the run's end stopped ([qwenShellsEvent]).
+	// Shells is the background shells and monitors the run's end stopped
+	// ([qwenShellsEvent]).
 	Shells json.RawMessage `json:"shells"`
+	// Jobs is the scheduled jobs still pending ([qwenScheduledEvent]).
+	Jobs json.RawMessage `json:"jobs"`
+	// By is the hook that kept a person's note ([qwenKeptEvent]), and Cut
+	// whether the note was drained into a turn under way, which the block
+	// ended there.
+	By  json.RawMessage `json:"by"`
+	Cut json.RawMessage `json:"cut"`
+	// Folded, Dropped and Unsure are a crossing's jobs ([qwenCrossedEvent]).
+	Folded  json.RawMessage `json:"folded"`
+	Dropped json.RawMessage `json:"dropped"`
+	Unsure  json.RawMessage `json:"unsure"`
 }
 
 // qwenUpdateWire is one session/update's update.
@@ -172,9 +205,13 @@ type qwenEvents struct {
 	undecidedLines
 	subagentLedger
 	backgroundShells
-	// fresh is whether a notice opened a turn that has said nothing yet: its
-	// first words start the answer over.
+	// fresh is whether a notice, or a note of the engine's, opened a turn that
+	// has said nothing yet: its first words start the answer over.
 	fresh bool
+	// firesFolded, firesDropped and firesUnnamed are what the run's crossings
+	// named ([qwenCrossedEvent]).
+	firesFolded, firesDropped []string
+	firesUnnamed              bool
 
 	transcript transcriptLines
 
@@ -189,6 +226,24 @@ type qwenEvents struct {
 	asked peakMap[string, struct{}]
 	// answered is whether any request of them ended in an answer.
 	answered bool
+
+	// scheduled is the jobs still pending as the run ended ([qwenScheduledEvent]).
+	scheduled []string
+	// kept is each hook that kept a person's note ([qwenKeptEvent]).
+	kept []string
+	// noted is the answer as the newest person's notes went in, until a reply
+	// of the main agent's follows them: a hook keeping them gives it back, and
+	// notice is set until Qwen Code's notice of that block, which is neither
+	// answer nor transcript, has passed.
+	noted  *qwenNoted
+	notice bool
+	// cut is the newest hook to keep a note drained into the brief's turn,
+	// which the block ended there before its agent finished, while no reply of
+	// the main agent's has followed to carry the work on: the run is no
+	// success. A reply after the engine's end (engineEnded) is teardown, the
+	// turn telling of a sub-agent that end stopped, and carries nothing on.
+	cut         string
+	engineEnded bool
 
 	session  string
 	window   int64
@@ -243,6 +298,9 @@ func (d *qwenEvents) Line(line []byte) {
 	case qwenSessionEvent:
 		d.session = looseString(ev.SessionID)
 	case qwenNoteEvent:
+		if d.noted == nil {
+			d.noted = &qwenNoted{answer: d.answer.String(), dropped: d.dropped}
+		}
 		d.resetAnswer()
 		if l := firstLine(looseString(ev.Message), transcriptDetailLimit); l != "" {
 			d.transcript.add(activityline.Words(activityline.TagSteer, l))
@@ -260,6 +318,36 @@ func (d *qwenEvents) Line(line []byte) {
 		for _, sh := range shells {
 			d.shellStopped(sh.ID, sh.Command)
 		}
+	case qwenSaidEvent:
+		d.fresh = true
+		if l := firstLine(looseString(ev.Message), transcriptDetailLimit); l != "" {
+			d.transcript.add(activityline.Words(activityline.TagSteer, l))
+		}
+	case qwenCrossedEvent:
+		var folded, dropped []string
+		_ = json.Unmarshal(ev.Folded, &folded)
+		_ = json.Unmarshal(ev.Dropped, &dropped)
+		d.firesFolded, d.firesDropped = append(d.firesFolded, folded...), append(d.firesDropped, dropped...)
+		d.firesUnnamed = d.firesUnnamed || string(ev.Unsure) == "true"
+	case qwenScheduledEvent:
+		d.scheduled = nil
+		_ = json.Unmarshal(ev.Jobs, &d.scheduled)
+	case qwenEngineEndEvent:
+		d.engineEnded = true
+	case qwenKeptEvent:
+		if d.noted != nil {
+			d.resetAnswer()
+			d.answer.WriteString(d.noted.answer)
+			d.dropped, d.noted = d.noted.dropped, nil
+		}
+		d.notice = true
+		by := firstNonBlank(looseString(ev.By), "a hook Qwen Code did not name")
+		// THE CUT FIRST: the report keeps an entry's head (sandbox.BoundShells).
+		if string(ev.Cut) == "true" {
+			by = "Qwen Code ended the brief's turn the note came into, before its agent finished; " + by
+			d.cut = by
+		}
+		d.kept = append(d.kept, by)
 	case qwenLimitEvent:
 		if !d.following {
 			d.limit = bytes.Clone(line)
@@ -300,6 +388,10 @@ func (d *qwenEvents) update(raw json.RawMessage) {
 	}
 	if chunk && wireObject(meta.Usage) {
 		d.mainReplied()
+		d.noted = nil
+		if !d.engineEnded {
+			d.cut = ""
+		}
 	}
 	if chunk && wireObject(meta.BackgroundTask) && looseString(meta.Source) != qwenReplied {
 		// QWEN CODE'S OWN WORDS about a background task, no reply of the model's.
@@ -313,6 +405,12 @@ func (d *qwenEvents) update(raw json.RawMessage) {
 		}
 		if wireObject(u.Content) && wireAlias(u.Content, &content) == nil {
 			chunk := looseString(content.Text)
+			if d.notice && !wireObject(u.Meta) {
+				d.notice = false
+				if strings.HasPrefix(chunk, qwenBlockedNotice) {
+					return
+				}
+			}
 			if wireObject(meta.BackgroundTurn) && looseString(meta.Source) == "" && strings.HasPrefix(chunk, qwenTurnFailed) {
 				// NO REPLY OF THE MODEL'S, whose words there name their source: the
 				// answer before the turn stands.
@@ -503,6 +601,13 @@ func (d *qwenEvents) resetAnswer() {
 	d.dropped = 0
 }
 
+// qwenNoted is the answer, and what of it lay past its bound, as a person's
+// note went in ([qwenEvents.noted]).
+type qwenNoted struct {
+	answer  string
+	dropped int
+}
+
 // keepAnswer adds chunk to the answer within [sandbox.MaxFileBytes], counting
 // what lies past it.
 func (d *qwenEvents) keepAnswer(chunk string) {
@@ -570,7 +675,7 @@ func (d *qwenEvents) Result() sandbox.Result {
 		text = withNote(strings.TrimSpace(kept), fmt.Sprintf("(%s more of the answer not kept: past the %s "+
 			"a run's answer is read to)", humanSize(int64(d.dropped+held)), humanSize(sandbox.MaxFileBytes)))
 	}
-	success := d.endSaid && d.stop == qwenEndTurn
+	success := d.endSaid && d.stop == qwenEndTurn && d.cut == ""
 	if !success && d.briefed != qwenEndTurn {
 		// A FAILED RUN'S WORDS ARE ITS ERROR'S, but where its brief was answered
 		// before a later turn failed.
@@ -579,6 +684,11 @@ func (d *qwenEvents) Result() sandbox.Result {
 	res := sandbox.Result{Text: text, Success: success, SessionID: d.session,
 		DeliveredRefs: deliveredRefs(text), Turns: d.requests}
 	res.Transcript, res.TranscriptElidedLines, res.TranscriptElidedBytes = d.transcript.result()
+	res.Scheduled, res.ScheduledMore = sandbox.BoundShells(d.scheduled)
+	res.NotesKept, res.NotesKeptMore = sandbox.BoundShells(d.kept)
+	res.Folded, res.FoldedMore = sandbox.BoundShells(d.firesFolded)
+	res.Dropped, res.DroppedMore = sandbox.BoundShells(d.firesDropped)
+	res.DroppedUnnamed = d.firesUnnamed
 	if spend, ok := d.runSpend(); ok {
 		res = spend.on(res)
 	}
@@ -588,6 +698,9 @@ func (d *qwenEvents) Result() sandbox.Result {
 	switch {
 	case !d.endSaid:
 		res.Error = "the harness stopped before it reported how its run ended: its stream has no end line"
+	case d.stop == qwenEndTurn:
+		res.Error = "a UserPromptSubmit hook of the person's own kept a person's note from the model, and no turn of " +
+			"the agent's carried on the work it stopped: " + d.cut
 	default:
 		res.Error = firstNonBlank(d.errText, qwenStopSaid(d.stop))
 		res.StoppedAtCap = d.stop == qwenMaxTurns

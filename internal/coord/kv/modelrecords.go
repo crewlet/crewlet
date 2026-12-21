@@ -122,12 +122,18 @@ func (c entryClass[T]) read(ctx context.Context, f *FleetStore, entry string) (T
 // list reads every record of the class, ordered by entry key. A decode failure
 // is RAISED; a key naming no entry is skipped, as this build files none.
 func (c entryClass[T]) list(ctx context.Context, f *FleetStore) ([]T, error) {
+	return c.listUnder(ctx, f, c.filter)
+}
+
+// listUnder is [entryClass.list] of the keys filter selects, a narrowing of
+// the class's own filter built from its constants.
+func (c entryClass[T]) listUnder(ctx context.Context, f *FleetStore, filter string) ([]T, error) {
 	type row struct {
 		entry string
 		v     T
 	}
 	var rows []row
-	err := f.eachUnder(ctx, f.positions, c.filter, c.name, func(kve jetstream.KeyValueEntry) error {
+	err := f.eachUnder(ctx, f.positions, filter, c.name, func(kve jetstream.KeyValueEntry) error {
 		entry, ok := c.entry(kve.Key())
 		if !ok {
 			return nil
