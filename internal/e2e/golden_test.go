@@ -1743,7 +1743,13 @@ func TestTheDashboardClientCanReadWhatThisServerSends(t *testing.T) {
 		t.Fatalf("writing the capture: %v", err)
 	}
 
+	// The dashboard build's protocol module, which main does not commit: the
+	// make targets build it first (the Makefile's UI_BUILT).
 	protocol := filepath.Join(sourcetree.Root(t), "static", "protocol")
+	if _, err := os.Stat(filepath.Join(protocol, "protocol.js")); err != nil {
+		prereqtest.Missing(t, "no protocol module is built in static/protocol, and the client replay runs through it",
+			"run `make dashboard`, or the make target that runs the suite, which builds it")
+	}
 
 	runCtx, runCancel := context.WithTimeout(t.Context(), replayTimeout)
 	defer runCancel()
