@@ -56,8 +56,6 @@
   - `internal/engine.TestALaunchStoppedBeforeItsParkEndsOnTheExecutorLogOnce`
   - `internal/engine.TestALostTurnEndsAsLostOnTheExecutorLog`
   - `internal/engine.TestTheEndCarriesTheTurnsOwnDecisionAndBreach`
-  - `internal/engine.TestTheEndSaysWhatTheEngineAnsweredAColleague`
-  - `internal/engine.TestWhatTheEngineAnsweredAColleagueIsWhatItsReplyDid`
   - `internal/engine.TestAStopsAccountReadsEveryRoundsCalls`
   - `internal/engine.TestAResumeThatParksAgainRecordsNoEndUntilItsTurnEnds`
   - `internal/engine.TestAResumedTurnStoppedAtItsFirstRoundEndsAsStopped`
@@ -7187,3 +7185,7 @@ fenced when its run first read them; the executor prompt's rule that the seat
 judges what of one person's material it passes to another; and a person's
 delete of the turn, after which no launch hands it and the next search
 deletes it from the store.
+
+## Amendment: an end names no answer to a colleague
+
+A turn's end records no engine answer to a colleague's ask: colleagues speak in a meet ([ADR-0215](0215-agents-meet-live.md)), and the engine answers nobody on a turn's behalf.

@@ -152,7 +152,6 @@
   - `internal/coalesce.TestARecordSealedWithNoInstantCarriesOneInstantThroughEveryAttempt`
   - `internal/sandbox.TestALaunchsTwoCopiesCarryOneInstant`
   - `internal/sandbox.TestACompletionsTwoCopiesCarryOneInstant`
-  - `internal/a2a.TestAWakeCarriesTheInstantItsChannelRecorded`
   - `internal/engine.TestTheEventMintNeverStepsBackAcrossMeasures`
   - `internal/notify.TestAnAppsInstantIsHeldToItsReceipt`
   - `internal/notify.TestAWakeWithNoInstantTakesItsDeliverys`
@@ -491,3 +490,7 @@ own signatures, the MCP bridge's), and the long-lived box and OTLP tokens,
 which stay on the verifying node's clock. Records the coordination store
 times on its own clock (leases, and every stamp ADR-0210 judges) are
 ADR-0201's sibling and stay as they are.
+
+## Amendment: no A2A channel stamps an instant
+
+The A2A channels this record counts among the producers with no sequencer are gone ([ADR-0215](0215-agents-meet-live.md)), and so is their gate.

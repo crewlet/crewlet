@@ -79,3 +79,7 @@ It moved, in node migration `0028`, to a coordination bucket whose own age is
 the retention. That is what makes this record's `Enforced-by:` mean something:
 the gate made the table state its case, the case did not hold, and the table
 went where the case pointed.
+
+## Amendment: the channels record is gone
+
+The `a2a_channels` record went with A2A asks ([ADR-0215](0215-agents-meet-live.md)). A meet's record is the same kind of state, for the same reason: its seats are on different nodes, each deciding deliveries from it, so it lives in the coordination store's `meets` slot.

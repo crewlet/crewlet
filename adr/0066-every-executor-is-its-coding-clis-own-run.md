@@ -34,7 +34,6 @@
   - `internal/engine.TestAConversationNoWindowCanCarryStartsFresh`
   - `internal/engine.TestEveryFreshFallbackIsToldTheFrozenEndings`
   - `internal/agent/runner.TestABaseContinuationArmsAnEmptyGuard`
-  - `internal/engine.TestAnAskBehindAParkIsOwedOnWhicheverNodeTheSweepRuns`
   - `internal/engine.TestWhetherAParkHoldsASeatsInboxIsAskedOfItsHolder`
   - `internal/engine.TestEachSessionALaunchMayContinueIsHeldToItsOwnFloor`
   - `internal/engine.TestAFreshLaunchIsHeldToItsBrief`

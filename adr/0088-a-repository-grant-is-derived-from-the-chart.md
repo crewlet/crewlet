@@ -175,3 +175,7 @@ answer or write woke are decided again for whom that colleague worked for, by th
 the colleague's grant as well as the seat's only where the colleague worked for nobody but itself,
 and otherwise for the person, the credential or, along a chain, the colleague it carried. What
 carries nobody stays outside: a vendor's surface. Nothing here bounds what a seat already knows.
+
+## Amendment: a meet's call carries the requester
+
+A colleague is no longer asked with `a2a_ask` ([ADR-0215](0215-agents-meet-live.md)). A colleague the seat calls into a meet works, in the turn the call starts, for whom the calling turn works for, so the grant this record derives is held to the same requester.
