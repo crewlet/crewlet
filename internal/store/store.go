@@ -166,6 +166,17 @@
 // QuotaExceeded, "quota exceeded") is not read: no test can make a real one
 // to pin its words, so it stays the driver's generic failure.
 //
+// # An explicit checkpoint is read by its row
+//
+// A TRUNCATE checkpoint can leave the log whole and raise nothing: on a full
+// ext4 volume the driver answered busy 1, log and checkpointed NULL (#2910's
+// measurement), where XFS's and a roomy volume's answer is 0, 0, 0. So every
+// explicit checkpoint is [Checkpoint], which reads the row: no row, busy, a
+// NULL count, or fewer frames folded than logged is [ErrCheckpointIncomplete],
+// and its caller stops before it trusts the file alone (an adoption's rename,
+// a scrub's removal of the sidecars, a session store's copy handed back). It
+// is not ENOSPC: a reader holding the log answers busy too.
+//
 // # One driver
 //
 // Turso (turso.tech/database/tursogo) is the database, and it is the only
