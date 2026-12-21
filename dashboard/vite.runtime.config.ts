@@ -1,9 +1,9 @@
 // A third build: what the artifact origin serves beside a page.
 //
 // Two trees under ../static/artifacts, the directory package `static` embeds
-// for the api.artifacts listener (internal/artifactserve), committed for the
-// reason the dashboard is: `go build ./...` must work with no Node on the
-// machine, and an embed directive cannot run a bundler.
+// for the api.artifacts listener (internal/artifactserve). Committed, unlike
+// the dashboard's build: a build writes only the newest contract and kit, and a
+// published page is served the ones it was made with.
 //
 //   runtime/<contract>/runtime.js    `window.crewlet`, built from
 //                                    src/runtime/runtime.ts, one classic

@@ -460,26 +460,25 @@ conflict still happens; only the damage stops), and `static/merge_test.go` holds
 that. The resolution is always the same command, merging or rebasing.
 
 **A branch from before `main` stopped committing the build** conflicts in
-`static/dashboard` and `static/protocol` when it merges `main`. Take `main`'s
-side of both:
+`static/dashboard` and `static/protocol` when it merges or rebases onto `main`.
+Take `main`'s side of both, which also removes the old build from your disk:
 
 ```bash
-git rm -rq --cached -- static/dashboard static/protocol
+git rm -rfq -- static/dashboard static/protocol
 git checkout origin/main -- static/dashboard/.gitignore static/protocol/.gitignore
 ```
 
-The note
-helper (`internal/notehelper`), which runs inside a box, needs only Go, so it is
-built, never committed: the release archives carry a build per box arch beside
-the binary, the image under `/usr/local/share/crewlet`, and tests build their own
-(`go doc ./internal/notehelper/helperbuild`). `make crewlet` builds it beside
-`./crewlet`, where the engine looks, and stamps both with the helper's source
-digest: the engine refuses a helper built from other source. Nothing about it is
-committed, so a change to the helper's source regenerates nothing. An engine
-built with no stamp (`go run ./cmd/crewlet`, a bare `go build`) launches no
-executor and says so, naming `make crewlet`; use those only for what needs no
-box (`go run ./cmd/crewlet schema …`). Tests build and stamp their own helpers
-(`go doc ./internal/notehelper/helpersource`).
+The note helper (`internal/notehelper`), which runs inside a box, needs only Go,
+so it is built, never committed: the release archives carry a build per box arch
+beside the binary, the image under `/usr/local/share/crewlet`, and tests build
+their own (`go doc ./internal/notehelper/helperbuild`). `make crewlet` builds it
+beside `./crewlet`, where the engine looks, and stamps both with the helper's
+source digest: the engine refuses a helper built from other source. Nothing
+about it is committed, so a change to the helper's source regenerates nothing.
+An engine built with no stamp (`go run ./cmd/crewlet`, a bare `go build`)
+launches no executor and says so, naming `make crewlet`; use those only for what
+needs no box (`go run ./cmd/crewlet schema …`). Tests build and stamp their own
+helpers (`go doc ./internal/notehelper/helpersource`).
 
 `go mod tidy -diff` gates the silent half of tidiness (an *under*-tidy module
 already stops `go build ./...`): a `require` left behind when its last import was
@@ -781,14 +780,15 @@ The prerequisites that legitimately vary by machine:
   **Which node.** CI installs `latest` (the newest entry in Node's release
   index, a prerelease such as a new major's alpha included, resolved by
   setup-node when the job runs) in the `build + vet` job, for the Playwright
-  tree recipe's suite, the `dashboard gates` job and the `dashboard unit`
-  shards (one step, which the shards reuse), the race shards, the `end-to-end
+  tree recipe's suite, the `dashboard gates` and `dashboard build` jobs and the
+  `dashboard unit` shards (one step, which the shards reuse), the race shards, the `end-to-end
   gates` shards and
   [`dependabot-dashboard.yml`](.github/workflows/dependabot-dashboard.yml)'s
   `build` job. The last must always answer this the same way as `dashboard
-  gates`, because it rebuilds the bundle that job diffs. The two sets of Go
-  shards need not match: what they run under plain node is a committed file
-  (a plugin, the box helper's modules, the built bundle), not a fresh build.
+  gates`, because it rebuilds the tree that job diffs. The two sets of Go
+  shards need not match: what they run under plain node is a committed file (a
+  plugin, the box helper's modules) or the protocol module `dashboard build`
+  made, never a build of their own.
 
   **Nothing in this repository names the node you install**, by decision:
   nothing would maintain a pin. Dependabot moves the versions in
@@ -1552,15 +1552,15 @@ whoever holds this token. Turning on **Require approval of the most recent revie
 person in front of that, at the price that a bump whose bundle was rebuilt then
 waits for one.
 
-**When one bump merges the others conflict**, because each carries its own
-rebuilt bundle and the emitted names are content-hashed. Dependabot rebases a
-conflicted bump itself (#167 conflicted when #168 merged and was rebased two
-minutes later), but only while every commit on the branch is its own or carries
-`[dependabot skip]`, GitHub's marker for "Dependabot may force-push over this
-commit", which is why the bundle commit carries it. Each rebase drops the bundle
-commit, and the workflow runs again and pushes a fresh one. Dependabot will not
-rebase a branch holding a commit without the marker, or a bump left open for 30
-days; the next section asks again.
+**When one bump merges, others can conflict**: in the lockfile, or in
+`static/artifacts` where both rebuilt it. Dependabot rebases a conflicted bump
+itself (#167 conflicted when #168 merged and was rebased two minutes later), but
+only while every commit on the branch is its own or carries `[dependabot skip]`,
+GitHub's marker for "Dependabot may force-push over this commit", which is why
+the bundle commit carries it. Each rebase drops the bundle commit, and the
+workflow runs again and pushes a fresh one. Dependabot will not rebase a branch
+holding a commit without the marker, or a bump left open for 30 days; the next
+section asks again.
 
 Nothing checks any of this, and the workflow holds a credential that can write
 to a branch. Read the `if:` on both jobs, each job's `permissions:` and the

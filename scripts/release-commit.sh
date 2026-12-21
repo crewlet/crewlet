@@ -16,9 +16,9 @@
 #
 # R is written from C's own tree, so it removes exactly what B added. B's
 # Node-Version trailer names the Node that built it, for release.yml to rebuild
-# on: a newer one may write other bytes. check-release-tag.sh and check-release-build.sh hold a
-# pushed tag to all of it. RELEASING.md has the runbook; the release-commit
-# workflow runs this.
+# on: a newer one may write other bytes. check-release-tag.sh and
+# check-release-build.sh hold a pushed tag to all of it. RELEASING.md has the
+# runbook; the release-commit workflow runs this.
 #
 # Usage: scripts/release-commit.sh <version> <main> <node version>
 #   with C checked out, its dashboard built (`make dashboard`) on the Node whose

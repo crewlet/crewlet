@@ -501,8 +501,8 @@ func TestTheCrawlNamesEveryFileABrowserWouldMiss(t *testing.T) {
 // file nothing reaches is one of two things, and both are worth a red build.
 // Either the build has started naming a file in a form this crawl does not
 // read, in which case every check above is passing over a chunk it never
-// fetched; or the file is dead weight in every binary, which the embed and the
-// drift gate both carry without complaint.
+// fetched; or the file is dead weight in every binary, which the embed carries
+// without complaint.
 func TestEveryFileUnderAssetsIsReachedFromTheShell(t *testing.T) {
 	t.Parallel()
 	c := builtDashboard(t).crawl

@@ -21,11 +21,11 @@ import { withPackageNotices } from "./notices.ts";
 //
 // Two halves, one file. Vite's own `build.license` writes every npm package the
 // bundle contains, each with its license text, sorted by package, so the output
-// is as reproducible as the bundle the CI diff checks. It only sees what a
-// MODULE GRAPH reaches, so `sourceNotices` appends what travels as files: the
-// faces, and the Lucide drawings behind every glyph, both
-// redistributed by a package under a license of their own that the package's
-// own MIT text does not cover.
+// is as reproducible as the bundle a release rebuilds and compares. It only sees
+// what a MODULE GRAPH reaches, so `sourceNotices` appends what travels as files:
+// the faces, and the Lucide drawings behind every glyph, both redistributed by a
+// package under a license of their own that the package's own MIT text does not
+// cover.
 //
 // A `.txt` name rather than Vite's default `.vite/license.md`: the engine serves
 // this tree, and a notice under a dot directory with a Markdown type is one
