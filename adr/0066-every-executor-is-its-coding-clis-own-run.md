@@ -381,3 +381,11 @@ not measured again, since the harnesses run only in their boxes.
 `TestAMinimalSeatsBridgedToolsStayUnderBudget` now weighs the seat beside a
 colleague, against 141,500 bytes, most of the 141,790 at which Muse Code's
 request would reach 66000.
+
+## Amendment: a2a_ask's removal leaves the floor at 66000
+
+With `a2a_ask` gone ([ADR-0216](0216-agents-meet-live.md)), the minimal seat
+beside a colleague is offered 80 tools of 140,511 bytes, so Muse Code's first
+request is about 65.7k tokens by the measures above: still past 65000, so the
+floor's fixed part stays 66000. `TestAMinimalSeatsBridgedToolsStayUnderBudget`
+holds the seat to 141,300 bytes, the measured weight with the headroom it had.

@@ -60,7 +60,7 @@ const (
 	// cover the FIRST REQUEST of a run, which the launch cannot shrink: the
 	// harness's own prompt and tool definitions, the seat's bridged tools
 	// and its standing instructions. For a minimal seat beside a colleague,
-	// so offered the meet tools, that is at most about 65.8k tokens (o200k),
+	// so offered the meet tools, that is at most about 65.7k tokens (o200k),
 	// on Muse Code, and less on every other runner (ADR-0066 has the measure).
 	// A floor below one such request refuses nothing it was meant to. It
 	// holds no brief: a brief's size is known only once the launch has it,
