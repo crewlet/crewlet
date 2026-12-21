@@ -221,10 +221,7 @@ func copilotScript(req sandbox.RunRequest, session Session, paths Paths, configP
 	b.WriteString(copilotRelease)
 	line(`if ! at %s; then printf 'crewlet: this box runs GitHub Copilot CLI %%s, older than %s, the oldest a run is started on\n' "$n" >&2; exit 1; fi`,
 		floorArgs(copilotFloor()), copilotFloor())
-	if off := copilotProviderOff(req.Env); len(off) > 0 {
-		line(`unset %s`, strings.Join(off, " "))
-	}
-	b.WriteString(copilotSignIn())
+	b.WriteString(copilotRunEnv(req))
 	// THE CAP NAMED IN THE STREAM, for the decoder to fail a run whose
 	// extension, which enforces it, never ran ([copilotEvents]).
 	if req.Limits.MaxTurns > 0 {
@@ -314,6 +311,18 @@ func copilotProviderOff(env map[string]string) []string {
 		}
 	}
 	return off
+}
+
+// copilotRunEnv is the part of a run's script, and of its guard's asks
+// ([copilotAskPrologue]), that sets the environment Copilot starts in: each
+// provider variable the run's own does not set unset ([copilotProviderOff]),
+// then its sign-in ([copilotSignIn]).
+func copilotRunEnv(req sandbox.RunRequest) string {
+	unset := ""
+	if off := copilotProviderOff(req.Env); len(off) > 0 {
+		unset = "unset " + strings.Join(off, " ") + "\n"
+	}
+	return unset + copilotSignIn()
 }
 
 // copilotSignInNames is every variable Copilot signs in to GitHub by, in the

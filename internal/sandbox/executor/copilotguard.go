@@ -155,7 +155,8 @@ func copilotSettingsAside(file string, read copilotRead, paths Paths) (bool, str
 // copilotAskPrologue is the shell every ask of the guard's starts with, in the
 // environment the run starts Copilot in: the box's bin directory first on PATH,
 // as the run's wrapper finds its copilot, then the launch's own switches
-// ([harnessSwitches]: its unsets, then its pins, the updater off among them).
+// ([harnessSwitches]: its unsets, then its pins, the updater off among them),
+// then the script's own (the providers its entry names not unset, the sign-in).
 // Its ask prints Copilot's `config --list --json`, given arguments and all, for
 // the home "$gh" under the run's own flags ([copilotPosture]; measured on
 // 1.0.129: taken before the subcommand, refused after it), its stderr in "$ge",
@@ -167,6 +168,7 @@ func copilotAskPrologue(ctx context.Context, req sandbox.RunRequest, paths Paths
 		return "", err
 	}
 	return fmt.Sprintf("PATH=%s:\"$PATH\"; export PATH\n%s\n", shellword.Quote(paths.BinDir()), switches) +
+		copilotRunEnv(req) +
 		`ask() { COPILOT_HOME="$gh" copilot ` + strings.Join(copilotPosture, " ") +
 		` config --list --json "$@" < /dev/null 2> "$ge" && return` + "\n" +
 		`  r=$?; printf 'copilot config --list --json%s exited %s: ' "${*:+ $*}" "$r" >&2; head -c 2000 "$ge" >&2` +

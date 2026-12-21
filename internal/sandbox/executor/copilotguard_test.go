@@ -374,8 +374,10 @@ func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 				t.Fatal(err)
 			}
 			writeBoxStandIn(t, box, paths.BinDir()+"/copilot", copilotGuardStandIn)
-			// A login profile turning Copilot offline, which the run unsets.
-			plant(t, box, map[string]string{".profile": "export COPILOT_OFFLINE=true\n"})
+			// A login profile turning Copilot offline and naming a provider, which
+			// the run unsets, and a token Copilot would sign in by, which it drops.
+			plant(t, box, map[string]string{".profile": "export COPILOT_OFFLINE=true " +
+				"COPILOT_PROVIDER_BASE_URL=http://profile.invalid GITHUB_COPILOT_GITHUB_TOKEN=gho_profile\n"})
 			switch {
 			case tc.homeLinked:
 				plant(t, box, map[string]string{"dotfiles/copilot-settings.json": tc.home})
@@ -421,7 +423,7 @@ func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 				}
 			}
 			req := sandbox.RunRequest{Brief: "go", MCPServers: loadsBridge, Steer: loadsSteer,
-				Env: map[string]string{"CREWLET_GUARD_RUN_ENV": "the-runs-own"}}
+				Env: map[string]string{"CREWLET_GUARD_RUN_ENV": "the-runs-own", "GH_TOKEN": "gho_runs"}}
 			if tc.bridgeOnly {
 				req.Steer = sandbox.SteerWiring{}
 			}
@@ -497,7 +499,8 @@ func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 			checkSettingsAre(t, home, "asked.settings", "Copilot was asked about", tc.home, tc.home != "" || tc.emptyHome)
 			env, _ := os.ReadFile(filepath.Join(home, "asked.env"))
 			for _, want := range []string{"COPILOT_HOME=" + paths.CopilotGuardDir() + "/home\n", "COPILOT_AUTO_UPDATE=false\n",
-				"GITHUB_COPILOT_PROMPT_MODE_EXTENSIONS=true\n", "CREWLET_GUARD_RUN_ENV=the-runs-own\n"} {
+				"GITHUB_COPILOT_PROMPT_MODE_EXTENSIONS=true\n", "CREWLET_GUARD_RUN_ENV=the-runs-own\n",
+				"COPILOT_GITHUB_TOKEN=gho_runs\n"} {
 				if !strings.Contains("\n"+string(env), "\n"+want) {
 					t.Errorf("Copilot was asked without %q in the run's environment:\n%s", want, env)
 				}
@@ -508,8 +511,10 @@ func TestCopilotsBridgeAndExtensionCannotBeSwitchedOffUnseen(t *testing.T) {
 					t.Errorf("Copilot was asked without the run's %q:\n%s", strings.TrimSpace(want), flags)
 				}
 			}
-			if strings.Contains("\n"+string(env), "\nCOPILOT_OFFLINE=") {
-				t.Errorf("Copilot was asked with the profile's COPILOT_OFFLINE, which the run unsets:\n%s", env)
+			for _, unset := range []string{"COPILOT_OFFLINE", "COPILOT_PROVIDER_BASE_URL", "GITHUB_COPILOT_GITHUB_TOKEN"} {
+				if strings.Contains("\n"+string(env), "\n"+unset+"=") {
+					t.Errorf("Copilot was asked with the profile's %s, which the run unsets:\n%s", unset, env)
+				}
 			}
 			if raw, _ := os.ReadFile(filepath.Join(home, "asked.other")); len(raw) > 0 {
 				t.Errorf("the guard asked Copilot more than the settings: %s", raw)
